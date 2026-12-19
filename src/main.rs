@@ -5340,7 +5340,8 @@ async fn main() {
             kbd_thr = 0.0;
             disq_t = -1.0;
             started = false;
-            countdown = 3.0;
+            // freestyle has no start gate to hold for: go live immediately
+            countdown = if race_mode == 1 { 0.0 } else { 3.0 };
             cd_prev = 4;
             was_finished = false;
             paused = false;
@@ -5488,8 +5489,9 @@ async fn main() {
             ghost_rec.record(drone.race_t, drone.pos, drone.rot);
         }
         // leaving the valley volume trips DisqualifySphere (AC_GateManager
-        // spawns one per course); DQ plays the fail sting then restarts
-        if !menu && !drone.finished && disq_t < 0.0 {
+        // spawns one per course); DQ plays the fail sting then restarts.
+        // Freestyle is an open playground: the valley box does not apply.
+        if race_mode != 1 && !menu && !drone.finished && disq_t < 0.0 {
             let p = drone.pos;
             if p.x.abs() > 430.0 || p.z > 50.0 || p.z < -880.0 || p.y > 90.0 || p.y < -2.0 {
                 disq_t = 2.0;
@@ -5512,7 +5514,7 @@ async fn main() {
             for o in obstacles.iter_mut() {
                 o.restore();
             }
-            countdown = 3.0;
+            countdown = if race_mode == 1 { 0.0 } else { 3.0 };
             cd_prev = 4;
             was_finished = false;
             started = false;
@@ -5527,7 +5529,7 @@ async fn main() {
                 for o in obstacles.iter_mut() {
                     o.restore();
                 }
-                countdown = 3.0;
+                countdown = if race_mode == 1 { 0.0 } else { 3.0 };
                 cd_prev = 4;
                 was_finished = false;
                 started = false;
