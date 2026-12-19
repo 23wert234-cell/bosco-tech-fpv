@@ -3495,7 +3495,14 @@ async fn main() {
             .unwrap_or(0)
     });
     let ui_click = macroquad::audio::load_sound("assets/ui_click.wav").await.ok();
-    let hover_snd = macroquad::audio::load_sound_from_bytes(&synth_blip()).await.ok();
+    // the original's own UI ratchet click; synth blip as fallback
+    let hover_snd = match macroquad::audio::load_sound("assets/orig/ui_ratchet01.wav")
+        .await
+        .ok()
+    {
+        Some(s) => Some(s),
+        None => macroquad::audio::load_sound_from_bytes(&synth_blip()).await.ok(),
+    };
     // race stings: TRYP_FPV_RaceSounds_* from pakchunk100 (PCM16 stereo)
     let race_ready = macroquad::audio::load_sound("assets/race_Start_Ready_3.wav").await.ok();
     let race_go = macroquad::audio::load_sound("assets/race_Start_Go_3.wav").await.ok();
