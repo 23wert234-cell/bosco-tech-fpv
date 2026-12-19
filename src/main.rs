@@ -726,8 +726,10 @@ fn gamepad_thread() {
 }
 
 fn libc_read(fd: i32, buf: &mut [u8]) -> isize {
-    unsafe extern "C" { fn read(fd: i32, buf: *mut u8, count: usize) -> isize; }
-    unsafe { read(fd, buf.as_mut_ptr(), buf.len()) }
+    unsafe extern "C" {
+        fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
+    }
+    unsafe { read(fd, buf.as_mut_ptr() as *mut std::ffi::c_void, buf.len()) }
 }
 
 /// body -> world orientation from yaw / pitch / roll. Body axes: +x right,

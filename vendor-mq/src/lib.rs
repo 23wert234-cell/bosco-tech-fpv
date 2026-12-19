@@ -36,6 +36,10 @@
 //! }
 //!```
 
+// vendored copy: these are upstream-code lints from newer rustc (2024
+// compatibility warnings about static mut + lifetime syntax), not bugs
+#![allow(static_mut_refs, mismatched_lifetime_syntaxes, unexpected_cfgs)]
+
 use miniquad::*;
 
 use std::collections::{HashMap, HashSet, VecDeque};
