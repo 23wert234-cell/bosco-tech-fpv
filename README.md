@@ -152,6 +152,15 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Map porting (per-world real terrain): the fp16-plane heightmap extractor
+  (`tools/rar-extract/heightmap.mjs`, validated against the quarry plane) now
+  feeds ChinaRace (L_HuiyangSCE ubulk, 512x512 at offset 720896) and Luminy
+  (L_Luminy ubulk, 256x256 at offset 9132032) from `data/chinacourse_height.f32`
+  and `data/luminy_height.f32`; `real_height` generalised to
+  `sample_height(grid, w, x, sz)` and `Palette.height` selects the plane.
+  IronMine / Bardwell / MegaBando ubulks scanned dead (no smooth plane) and
+  stay procedural. Both worlds verified in shotbox with their own hill
+  silhouettes.
 - Round-18: the AXIS CHECK (up/right) phase is back, as the original's
   `GUI__Common_NewScreens_W_InputsCalibration` shuffle (`Input_ShuffleRound`,
   `Input_ToUP`, arrow-pointer widget): connect → an arrow points UP then

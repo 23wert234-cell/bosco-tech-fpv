@@ -78,6 +78,9 @@ struct Palette {
     snow: bool,
     /// QuarryValley only: use the real extracted landscape heightmap
     real: bool,
+    /// worlds whose own landscape heightmap was extracted from their ubulk:
+    /// (f32 LE grid, grid width in samples)
+    height: Option<(&'static [u8], usize)>,
     /// world family: picks the course shape, terrain profile and landmarks
     kind: WorldKind,
     course: CourseProfile,
@@ -200,17 +203,26 @@ fn course_profile(world: &str, kind: WorldKind) -> CourseProfile {
 /// garbage specks, p8..p80 clamped to -30..+80 m). Sampling is bilinear;
 /// (x, sz) are world coords with the map centred on the basin (sz = z - ZC).
 static QUARRY_HEIGHT: &[u8] = include_bytes!("../data/quarry_height.f32");
-fn real_height(x: f32, sz: f32) -> f32 {
-    let u = ((x + 1000.0) / 2000.0 * 1023.0).clamp(0.0, 1023.0);
-    let v = ((sz + 1000.0) / 2000.0 * 1023.0).clamp(0.0, 1023.0);
+/// ChinaRace (L_HuiyangSCE) landscape: 512x512 f32 metres, fp16 plane at
+/// ubulk offset 720896, 3x3 median, clamped like the quarry plane.
+static CHINACOURSE_HEIGHT: &[u8] = include_bytes!("../data/chinacourse_height.f32");
+/// Luminy (L_Luminy) landscape: 256x256 f32 metres, fp16 plane at ubulk
+/// offset 9132032.
+static LUMINY_HEIGHT: &[u8] = include_bytes!("../data/luminy_height.f32");
+/// Bilinear sample of an f32 height grid over the same 2 km sheet; (x, sz)
+/// are world coords centred on the basin (sz = z - ZC).
+fn sample_height(grid: &[u8], w: usize, x: f32, sz: f32) -> f32 {
+    let m = (w as f32) - 1.0;
+    let u = ((x + 1000.0) / 2000.0 * m).clamp(0.0, m);
+    let v = ((sz + 1000.0) / 2000.0 * m).clamp(0.0, m);
     let i0 = u as usize;
     let j0 = v as usize;
-    let i1 = (i0 + 1).min(1023);
-    let j1 = (j0 + 1).min(1023);
+    let i1 = (i0 + 1).min(w - 1);
+    let j1 = (j0 + 1).min(w - 1);
     let fu = u - i0 as f32;
     let fv = v - j0 as f32;
     let at = |i: usize, j: usize| -> f32 {
-        f32::from_le_bytes(QUARRY_HEIGHT[(j * 1024 + i) * 4..][..4].try_into().unwrap())
+        f32::from_le_bytes(grid[(j * w + i) * 4..][..4].try_into().unwrap())
     };
     let a = at(i0, j0);
     let b = at(i1, j0);
@@ -218,7 +230,9 @@ fn real_height(x: f32, sz: f32) -> f32 {
     let d = at(i1, j1);
     (a * (1.0 - fu) + b * fu) * (1.0 - fv) + (c * (1.0 - fu) + d * fu) * fv
 }
-
+fn real_height(x: f32, sz: f32) -> f32 {
+    sample_height(QUARRY_HEIGHT, 1024, x, sz)
+}
 fn palette_for(world: &str) -> Palette {
     let (sky, ground, cliff) = match world {
         "AlpineRide" => ([0.45, 0.65, 0.90], [0.50, 0.66, 0.40], [0.75, 0.78, 0.80]),
@@ -253,6 +267,11 @@ fn palette_for(world: &str) -> Palette {
         seed: course_seed(world, ""),
         snow: world == "WinterMood",
         real: world == "QuarryValley",
+        height: match world {
+            "ChinaRace" => Some((CHINACOURSE_HEIGHT, 512)),
+            "Luminy" => Some((LUMINY_HEIGHT, 256)),
+            _ => None,
+        },
         kind,
         course: course_profile(world, kind),
     }
@@ -372,7 +391,9 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                     * (60.0 + 40.0 * (x * 0.004 + 1.3 + pal.seed).sin() * (z * 0.0037 - 0.7 + pal.seed * 0.8).cos());
             // real QuarryValley relief when available, else the procedural
             // undulation + pit; the cliff step and plateau ring stay either way
-            let relief = if pal.real {
+            let relief = if let Some((g, w)) = pal.height {
+                sample_height(g, w, x, z - ZC) * f
+            } else if pal.real {
                 real_height(x, z - ZC) * f
             } else {
                 und + pit
