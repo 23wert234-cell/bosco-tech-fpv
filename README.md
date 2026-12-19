@@ -181,6 +181,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   audited clean: make_prop's noise is band-limited 300 Hz-4 kHz under a
   tone-dominant stack, make_wind is a 60-700 Hz band and only runs as
   the fallback when the original bands are missing.
+- Music ducking (issue #116): the music bed dips ~6 dB for 1.5 s after a
+  crash or the finish flag so the one-shot stack and the finish sting read
+  clearly, then ramps back up over 0.35 s (0.08 s attack). Triggered at
+  the crash-stack and the finish-transition sites; PR #130.
 
 - Start-gate trigger (#23): the match is held until the drone crosses gate 0
   (the only gate checked while held; crossing latches the clock, HUD shows

@@ -3677,6 +3677,13 @@ async fn main() {
     let mut tick: u32 = 0;
     let mut was_finished = false;
     let mut want_finish_shot = false;
+    // music duck (issue #116): after a crash or the finish flag the music
+    // bed dips ~6 dB so the one-shots read clearly, then ramps back up;
+    // music_duck counts the dip down to zero
+    const DUCK_HOLD: f32 = 1.5;
+    const DUCK_RELEASE: f32 = 0.35;
+    const DUCK_ATTACK: f32 = 0.08;
+    let mut music_duck = 0.0f32;
     // pre-race countdown, mirroring ReadyToStartMatch -> StartMatch in the exe
     let mut countdown = 3.0f32;
     if std::env::var("TRYP_COUNT0").is_ok() {
@@ -4644,6 +4651,8 @@ async fn main() {
             }
         }
         if std::mem::take(&mut drone.ev_crash) {
+            // issue #116: duck the bed so the crash stack reads clearly
+            music_duck = DUCK_HOLD + DUCK_RELEASE;
             if let Some(sn) = &snd_crash {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv });
             }
@@ -4771,6 +4780,8 @@ async fn main() {
         }
         if drone.finished && !was_finished {
             was_finished = true;
+            // issue #116: duck the bed under the finish sting + results card
+            music_duck = DUCK_HOLD + DUCK_RELEASE;
             if let Some(m) = &race_finish {
                 macroquad::audio::play_sound(
                     m,
@@ -4909,9 +4920,27 @@ async fn main() {
             }
         }
         if let Some(m) = &music_snd {
+            // issue #116: duck envelope - 0.08 s attack down to -6 dB,
+            // hold for DUCK_HOLD, then a 0.35 s ramp back up
+            let duck_gain = if music_duck > 0.0 {
+                music_duck = (music_duck - dt).max(0.0);
+                let md = music_duck;
+                if md > DUCK_RELEASE {
+                    let elapsed = DUCK_HOLD + DUCK_RELEASE - md;
+                    if elapsed < DUCK_ATTACK {
+                        1.0 - 0.5 * (elapsed / DUCK_ATTACK)
+                    } else {
+                        0.5
+                    }
+                } else {
+                    0.5 + 0.5 * (1.0 - md / DUCK_RELEASE)
+                }
+            } else {
+                1.0
+            };
             macroquad::audio::set_sound_volume(
                 m,
-                (0.16 * mv * if set_music { 1.0 } else { 0.0 }).clamp(0.0, 1.0),
+                (0.16 * mv * duck_gain * if set_music { 1.0 } else { 0.0 }).clamp(0.0, 1.0),
             );
         }
 
