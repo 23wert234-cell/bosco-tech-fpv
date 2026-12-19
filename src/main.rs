@@ -2290,6 +2290,12 @@ struct Obstacle {
     flash: f32,
     /// what it looks like and how tall it is (issues #31/#32)
     sp: Species,
+    /// damage left before it breaks (issue #30); INFINITY = indestructible
+    hp: f32,
+    /// 0 = standing, rises to 1 as it topples after breaking
+    fall: f32,
+    /// horizontal direction it topples toward (unit, xz)
+    fall_dir: Vec3,
 }
 
 /// Obstacle looks, picked per world (issue #31 species, #32 rocks/props).
@@ -2323,9 +2329,86 @@ impl Species {
     }
 }
 
+impl Species {
+    /// hit points in m/s of impact speed (issue #30): crates and dead
+    /// trees snap easily, thin trees take a hard hit, rock and concrete
+    /// never break
+    fn hp(self, r: f32) -> f32 {
+        match self {
+            Species::Crate => 6.0,
+            Species::DeadTree => 8.0,
+            Species::Palm => 14.0,
+            Species::Pine | Species::Broadleaf if r < 2.4 => 18.0,
+            _ => f32::INFINITY,
+        }
+    }
+}
+
+/// below this impact speed nothing takes damage (a brush, not a hit)
+const OBSTACLE_DMG_MIN_V: f32 = 3.0;
+/// share of the drone's velocity kept when it smashes through
+const OBSTACLE_BREAK_KEEP: f32 = 0.7;
+
 impl Obstacle {
+    fn new(p: Vec3, r: f32, sp: Species) -> Self {
+        Obstacle { p, r, tree: sp.is_tree(), flash: 0.0, sp, hp: sp.hp(r), fall: 0.0, fall_dir: Vec3::X }
+    }
     fn top(&self) -> f32 {
         self.p.y + self.r * self.sp.height_k()
+    }
+    fn broken(&self) -> bool {
+        self.hp <= 0.0
+    }
+    /// stand it back up (race restart)
+    fn restore(&mut self) {
+        self.hp = self.sp.hp(self.r);
+        self.fall = 0.0;
+        self.flash = 0.0;
+    }
+    /// Drone vs obstacle. Returns true when the drone touched it. Standing
+    /// obstacles push the drone out and kill the incoming velocity (#29);
+    /// a hit faster than the remaining hp breaks it, and the drone smashes
+    /// through keeping most of its speed (#30). Broken ones don't collide.
+    fn collide(&mut self, pos: &mut Vec3, vel: &mut Vec3) -> bool {
+        if self.broken() {
+            return false;
+        }
+        let d = *pos - self.p;
+        let rr = self.r + 1.1;
+        if d.length() >= rr || pos.y >= self.top() {
+            return false;
+        }
+        let n = d.normalize_or_zero();
+        let vn = vel.dot(n);
+        self.flash = 1.0;
+        let impact = (-vn).max(0.0);
+        if impact > OBSTACLE_DMG_MIN_V {
+            self.hp -= impact;
+        }
+        if self.broken() {
+            let h = Vec3::new(-n.x, 0.0, -n.z);
+            self.fall_dir = if h.length() > 1e-3 { h.normalize() } else { Vec3::X };
+            *vel *= OBSTACLE_BREAK_KEEP;
+            return true;
+        }
+        *pos = self.p + n * rr;
+        if vn < 0.0 {
+            *vel -= n * vn * 1.4;
+        }
+        true
+    }
+    /// model matrix for a broken obstacle: topple about its base toward
+    /// fall_dir; crates are crushed flat instead
+    fn fallen_model(&self) -> Mat4 {
+        let t = self.fall.clamp(0.0, 1.0);
+        let e = 1.0 - (1.0 - t) * (1.0 - t);
+        let to = Mat4::from_translation(self.p);
+        let back = Mat4::from_translation(-self.p);
+        if self.sp == Species::Crate {
+            return to * Mat4::from_scale(Vec3::new(1.0 + 0.5 * e, 1.0 - 0.8 * e, 1.0 + 0.5 * e)) * back;
+        }
+        let axis = Vec3::Y.cross(self.fall_dir).normalize_or_zero();
+        to * Mat4::from_quat(Quat::from_axis_angle(axis, e * 1.45)) * back
     }
 }
 
@@ -2391,7 +2474,7 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Obstacle> {
             Species::Crate => 1.0 + rs * 0.8,
         };
         let y = terr.height(x, z);
-        out.push(Obstacle { p: Vec3::new(x, y, z), r, tree: sp.is_tree(), flash: 0.0, sp });
+        out.push(Obstacle::new(Vec3::new(x, y, z), r, sp));
     }
     out
 }
@@ -4287,6 +4370,9 @@ async fn main() {
                 was_finished = false;
                 disq_t = -1.0;
                 drone = Drone::new();
+                for o in obstacles.iter_mut() {
+                    o.restore();
+                }
                 kbd_thr = 0.0;
                 started = false;
                 trick_acc = 0.0;
@@ -4394,6 +4480,9 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::R) && !menu && cal_phase == 0 {
             drone = Drone::new();
+            for o in obstacles.iter_mut() {
+                o.restore();
+            }
             kbd_thr = 0.0;
             disq_t = -1.0;
             started = false;
@@ -4403,7 +4492,14 @@ async fn main() {
             paused = false;
         }
         for g in gates.iter_mut() { if g.flash > 0.0 { g.flash -= dt * 2.0; } }
-        for o in obstacles.iter_mut() { if o.flash > 0.0 { o.flash -= dt * 2.0; } }
+        for o in obstacles.iter_mut() {
+            if o.flash > 0.0 {
+                o.flash -= dt * 2.0;
+            }
+            if o.broken() && o.fall < 1.0 {
+                o.fall = (o.fall + dt / 0.7).min(1.0);
+            }
+        }
         // the main menu is an overlay, like the original's: the world, the
         // drone and its motors keep living behind it. Only the ESC pause
         // (PAUSED overlay) stops the sim. The old `!menu` gate froze the
@@ -4431,25 +4527,16 @@ async fn main() {
                 &terrain,
                 !menu,
             );
-            // obstacles are hard bodies: push the drone out of the radius and
-            // kill the incoming velocity component (issue #29)
+            // obstacles are hard bodies (issue #29); breakable ones snap or
+            // topple when hit hard enough (issue #30)
             for o in obstacles.iter_mut() {
-                let d = drone.pos - o.p;
-                let rr = o.r + 1.1;
-                let top = o.top();
-                if d.length() < rr && drone.pos.y < top {
-                    let n = d.normalize_or_zero();
-                    drone.pos = o.p + n * rr;
-                    let vn = drone.vel.dot(n);
-                    if vn < 0.0 {
-                        drone.vel -= n * vn * 1.4;
-                    }
-                    o.flash = 1.0;
+                if o.collide(&mut drone.pos, &mut drone.vel) {
                     eprintln!(
-                        "hit obstacle {} {:?} r={:.1}",
+                        "hit obstacle {} {:?} r={:.1}{}",
                         if o.tree { "tree" } else { "rock" },
                         o.sp,
-                        o.r
+                        o.r,
+                        if o.broken() { " BROKEN" } else { "" }
                     );
                 }
             }
@@ -4554,6 +4641,9 @@ async fn main() {
             && finish_wall.map_or(false, |w| w.elapsed().as_secs_f32() > 6.0)
         {
             drone = Drone::new();
+            for o in obstacles.iter_mut() {
+                o.restore();
+            }
             countdown = 3.0;
             cd_prev = 4;
             was_finished = false;
@@ -4566,6 +4656,9 @@ async fn main() {
             drone.racing = false;
             if disq_t <= 0.0 {
                 drone = Drone::new();
+                for o in obstacles.iter_mut() {
+                    o.restore();
+                }
                 countdown = 3.0;
                 cd_prev = 4;
                 was_finished = false;
@@ -4834,7 +4927,14 @@ async fn main() {
         draw_mesh(&rocks);
         // foliage + rock scatter with hit flash (issues #29/#31/#32)
         for o in &obstacles {
-            draw_obstacle(o, &cur_pal);
+            if o.broken() {
+                let gl = unsafe { get_internal_gl() };
+                gl.quad_gl.push_model_matrix(o.fallen_model());
+                draw_obstacle(o, &cur_pal);
+                unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+            } else {
+                draw_obstacle(o, &cur_pal);
+            }
         }
         // runway
         draw_cube(Vec3::new(0.0, 0.03, 40.0), Vec3::new(480.0, 0.06, 16.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
@@ -6533,6 +6633,44 @@ mod collision_tests {
         }
         assert!(obstacle_profile("WinterMood", WorldKind::Alpine).tree_sp == [Species::Pine]);
         assert!(obstacle_profile("Paris", WorldKind::City).rock_sp.contains(&Species::Barrier));
+    }
+
+    #[test]
+    fn breakables_snap_on_hard_hits_and_rock_never_does() {
+        let base = Vec3::new(0.0, 0.0, 0.0);
+        // slow brush into a crate: bounce, no damage
+        let mut c = Obstacle::new(base, 1.2, Species::Crate);
+        let (mut p, mut v) = (Vec3::new(2.0, 0.5, 0.0), Vec3::new(-2.0, 0.0, 0.0));
+        assert!(c.collide(&mut p, &mut v));
+        assert!(!c.broken() && v.x >= 0.0 && (p - base).length() >= 2.29);
+        // fast hit: it breaks, the drone keeps 70 % and is not pushed back
+        let (mut p, mut v) = (Vec3::new(2.0, 0.5, 0.0), Vec3::new(-20.0, 0.0, 0.0));
+        assert!(c.collide(&mut p, &mut v));
+        assert!(c.broken());
+        assert!((v.x + 14.0).abs() < 1e-3 && p.x == 2.0);
+        assert!(c.fall_dir.x < -0.99, "topples away from the drone");
+        // broken: no more collision
+        assert!(!c.collide(&mut p, &mut v));
+        c.fall = 1.0;
+        assert!(c.fallen_model().transform_point3(base + Vec3::Y).y < 0.5);
+        c.restore();
+        assert!(!c.broken() && c.fall == 0.0);
+        // boulders and big trees never break, even at full speed
+        for (sp, r) in [(Species::Boulder, 3.0), (Species::Barrier, 1.4), (Species::Broadleaf, 3.2)] {
+            let mut o = Obstacle::new(base, r, sp);
+            let (mut p, mut v) = (Vec3::new(r + 1.0, 0.5, 0.0), Vec3::new(-60.0, 0.0, 0.0));
+            assert!(o.collide(&mut p, &mut v));
+            assert!(!o.broken(), "{sp:?}");
+            assert!(v.x > 0.0);
+        }
+        // a toppled tree leans toward fall_dir
+        let mut t = Obstacle::new(base, 1.8, Species::Pine);
+        let (mut p, mut v) = (Vec3::new(0.0, 1.0, -2.5), Vec3::new(0.0, 0.0, 25.0));
+        t.collide(&mut p, &mut v);
+        assert!(t.broken());
+        t.fall = 1.0;
+        let tip = t.fallen_model().transform_point3(Vec3::new(0.0, 6.0, 0.0));
+        assert!(tip.z > 5.0 && tip.y < 1.5, "{tip:?}");
     }
 }
 
