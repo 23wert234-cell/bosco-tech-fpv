@@ -238,6 +238,7 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   the seam has no click) plus whole-cycle-quantized blade-pass tones
   (360/720/1080 Hz), 6 Hz blade AM and a 128 Hz rumble in a 4 s loop. The old
   four-sine-bin crossfade beat audibly whenever the throttle moved - the
+<<<<<<< HEAD
   "ringing" report. The original's propeller recordings
   (`SoundWaves/Propellers/Prop_5p_4k.ubulk`, UE5 "SEEK" magic container) are
   decoded: the payload is plain IMA-ADPCM, 48 kHz mono, decoded continuously
@@ -247,6 +248,19 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   band-limited synth body layer (`make_prop`) rides at 0.65x underneath the
   decoded wash at 0.9x so the low-mid prop presence stays; both share the
   smoothed throttle envelope.
+=======
+  "ringing" report. The synth wash is now only the fallback: the game ships
+  the original prop loop (see next bullet).
+- Drone audio swapped to the original game's propeller recording: the
+  "SEEK"-magic .ubulk turned out to be plain IMA-ADPCM, not FAudioSeekFreeData
+  compression. Container recipe: u32 BE block count at offset 8, u16 BE size
+  table at 16, audio bytes from 180; decode as continuous IMA ADPCM (standard
+  step/adaptive tables, 48 kHz mono) and equal-power crossfade the last 100 ms
+  over the head so the loop seam is silent. Result `assets/orig/prop_5p4k.wav`
+  (12.75 s) from `Prop_5p_4k.ubulk`; `main.rs` loads it for the motor loop and
+  falls back to `make_prop` when the file is missing. Spectrum check shows
+  stable blade-pass harmonics over prop wash, not noise.
+>>>>>>> origin/main
 - Real winter ground: `T_Snow_road_1_BaseColor.ubulk` (2048x1024 BC3 chain,
   `Assets/Snow_set_1/Textures/Snow_road_1/`, pakchunk103-Windows.ucas pulled
   out of TRYP_FPV.rar with node-unrar-js) decoded with the fixed toRGBA and
