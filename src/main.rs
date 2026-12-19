@@ -849,11 +849,15 @@ impl Drone {
         rate: [f32; 3],
         gates: &mut [Gate],
         terrain: &Terrain,
+        race_live: bool,
     ) {
         // throttle is absolute on a real radio; 0..1 (a negative value made
         // powf(1.6) NaN and froze the whole sim)
         self.thr_cmd = thr.clamp(0.0, 1.0);
-        if self.racing && !self.finished {
+        // race_live = false while the main menu is up: the world and the
+        // physics keep running behind the overlay, but the race clock and
+        // gate scoring are suspended
+        if self.racing && !self.finished && race_live {
             self.race_t += dt;
         }
         let target = RPM_IDLE + (RPM_FULL - RPM_IDLE) * self.thr_cmd.powf(1.6);
@@ -935,7 +939,7 @@ impl Drone {
         let n_gates = gates.len();
         for (i, g) in gates.iter_mut().enumerate().take(self.prev.len()) {
             let s = g.side_of(self.pos);
-            if i == self.next && self.prev[i] <= 0.0 && s > 0.0 {
+            if race_live && i == self.next && self.prev[i] <= 0.0 && s > 0.0 {
                 let d = self.pos - g.c;
                 let lat = d.dot(g.side()).abs();
                 let h = d.y;
@@ -1379,6 +1383,12 @@ async fn main() {
         ],
     ];
     let mut menu = std::env::var("TRYP_NOMENU").is_err();
+    // true while the menu was opened from a live race (pause -> Q): ESC on
+    // its top level goes back to that race instead of doing nothing
+    let mut menu_from_race = false;
+    // dev hook: open the menu over the live race at tick N (same as
+    // pause -> Q), to verify the world keeps running behind it headless
+    let menu_at: Option<u32> = std::env::var("TRYP_MENU_AT").ok().and_then(|v| v.parse().ok());
     let mut menu_tab = std::env::var("TRYP_TAB")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -1561,10 +1571,19 @@ async fn main() {
         last = std::time::Instant::now();
         let _ = start.elapsed().as_secs_f32();
 
-        // keyboard throttle only moves in flight (W/S also drive the menus)
-        let stick_dt = if menu || cal_phase > 0 { 0.0 } else { dt };
+        // W/S/A/D/arrows navigate the menus, so while a menu or the
+        // calibration screen is up they do not fly the quad: the held
+        // keyboard throttle stays where it was and the rates centre (the
+        // pilot let go). A gamepad is not used by the menus and keeps
+        // flying the quad behind the overlay.
+        let in_ui = menu || cal_phase > 0;
+        let flight_keys = move |k: KeyCode| !in_ui && is_key_down(k);
+        let stick_dt = if in_ui { 0.0 } else { dt };
+        // menu state at the top of the frame: ESC that closes the menu
+        // this frame must not also toggle the pause further down
+        let menu_was = menu;
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
-            &is_key_down,
+            &flight_keys,
             EXPO_LEVELS[set_expo],
             set_invert,
             &mut kbd_thr,
@@ -1599,6 +1618,19 @@ async fn main() {
             ]
         };
         tick += 1;
+        if menu_at == Some(tick) {
+            menu = true;
+            menu_sub = 0;
+            menu_sel = 0;
+            menu_from_race = true;
+            eprintln!("menu: opened from race (env)");
+        }
+        if menu_at.is_some() && tick % 30 == 0 {
+            eprintln!(
+                "live: menu={menu} pos=({:.1},{:.1},{:.1}) race_t={:.2} thr={:.2} rpm={:.0}",
+                drone.pos.x, drone.pos.y, drone.pos.z, drone.race_t, drone.thr_cmd, drone.rpm
+            );
+        }
         if pause_env && tick == 2 {
             paused = true; // headless shot of the pause overlay
             eprintln!("pause forced by env");
@@ -1863,9 +1895,16 @@ async fn main() {
         // cal_was: the frame calibration ends (save/skip) must not leak its
         // ENTER/click into the menu, or saving calibration launches a race
         if menu && cal_phase == 0 && !cal_was {
-            if is_key_pressed(KeyCode::Escape) && menu_sub > 0 {
-                menu_sub -= 1;
-                menu_sel = 0;
+            if is_key_pressed(KeyCode::Escape) {
+                if menu_sub > 0 {
+                    menu_sub -= 1;
+                    menu_sel = 0;
+                } else if menu_from_race {
+                    // back to the race that is still live behind the menu
+                    menu = false;
+                    menu_from_race = false;
+                    eprintln!("menu: back to race");
+                }
             }
             let items: Vec<String> = if menu_sub == 0 {
                 if menu_tab == 4 {
@@ -2014,6 +2053,7 @@ async fn main() {
             if start_race {
                 start_race = false;
                 menu = false;
+                menu_from_race = false;
                 countdown = 3.0;
                 cd_prev = 4;
                 was_finished = false;
@@ -2054,14 +2094,19 @@ async fn main() {
             eprintln!("rates profile: {}", RATE_PROFILE_NAMES[rate_profile]);
         }
         // ESC pauses the race in flight; Q on the pause screen bails to menu
-        if !menu && is_key_pressed(KeyCode::Escape) {
+        if !menu && !menu_was && is_key_pressed(KeyCode::Escape) {
             paused = !paused;
             eprintln!("pause: {paused}");
         }
         if paused && is_key_pressed(KeyCode::Q) {
+            // leave the pause for the menu overlay: the sim resumes behind
+            // it (ESC on the menu's top level returns to this race)
             paused = false;
             menu = true;
             menu_sub = 0;
+            menu_sel = 0;
+            menu_from_race = true;
+            eprintln!("menu: opened from race");
         }
         if is_key_pressed(KeyCode::R) && !menu && cal_phase == 0 {
             drone = Drone::new();
@@ -2073,7 +2118,11 @@ async fn main() {
             paused = false;
         }
         for g in gates.iter_mut() { if g.flash > 0.0 { g.flash -= dt * 2.0; } }
-        if !menu && !paused {
+        // the main menu is an overlay, like the original's: the world, the
+        // drone and its motors keep living behind it. Only the ESC pause
+        // (PAUSED overlay) stops the sim. The old `!menu` gate froze the
+        // quad mid-air with its motor droning at the last throttle.
+        if !paused {
             if flip && drone.racing {
                 pit = 1.0; // forced full-forward: proves acro keeps looping
             }
@@ -2087,6 +2136,7 @@ async fn main() {
                 RATE_PROFILE_MULT[rate_profile],
                 &mut gates,
                 &terrain,
+                !menu,
             );
         }
         // gate-pass blip (MSS_Race_Gate is a MetaSound synth; short sine
@@ -2216,8 +2266,12 @@ async fn main() {
             motor_fade = (motor_fade + dt * 3.0).min(1.0);
         }
         {
-            let vol =
-                (0.45 * (0.12 + 0.88 * drone.thr_cmd) * mv * motor_fade).clamp(0.0, 1.0);
+            // the ESC pause freezes the sim, so the motors go quiet with it
+            // (a smooth duck through motor_sm, no cut); the menu overlay
+            // does not touch the motor level - it follows the live sim
+            let run = if paused { 0.0 } else { 1.0 };
+            let vol = (0.45 * (0.12 + 0.88 * drone.thr_cmd) * mv * motor_fade * run)
+                .clamp(0.0, 1.0);
             motor_sm += (vol - motor_sm) * (dt * 25.0).min(1.0);
             if let Some(m) = &prop {
                 macroquad::audio::set_sound_volume(m, motor_sm);
@@ -2865,7 +2919,12 @@ async fn main() {
                 draw_text("A/D or click cycles the value · W/S picks a row · Tab switches tab",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
             } else {
-                draw_text("W/S or arrows · Enter flies · QUIT exits",
+                draw_text(
+                    if menu_from_race {
+                        "W/S or arrows · Enter flies · ESC back to race · QUIT exits"
+                    } else {
+                        "W/S or arrows · Enter flies · QUIT exits"
+                    },
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
             }
         }
@@ -3238,7 +3297,7 @@ mod tests {
         d.pos.y = 50.0;
         let mut gates: Vec<Gate> = Vec::new();
         for _ in 0..10 {
-            d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t);
+            d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true);
         }
         let f = d.fwd();
         assert!(f.x > 0.5, "nose {f:?}");
@@ -3257,20 +3316,20 @@ mod tests {
         let g0 = gates[0].c;
         let n = gates[0].normal();
         // hold on the pad seeds the detectors (no false crossing)
-        d.update(0.01, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t);
+        d.update(0.01, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
         assert_eq!(d.next, 0);
         d.racing = true;
         // fly backwards through the opening: must not count
         d.vel = Vec3::ZERO;
         d.pos = g0 - n * 0.2 + Vec3::Y * 1.2;
         d.prev[0] = 0.5;
-        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t);
+        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true);
         assert_eq!(d.next, 0);
         // forward through the middle: counts
         d.prev[0] = -0.2;
         d.pos = g0 + n * 0.2 + Vec3::Y * 1.2;
         d.vel = Vec3::ZERO;
-        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t);
+        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true);
         assert_eq!(d.next, 1);
     }
 
@@ -3280,7 +3339,7 @@ mod tests {
         d.racing = true;
         let t = Terrain { h: vec![0.0; 161 * 161] };
         let mut gates: Vec<Gate> = Vec::new();
-        d.update(0.016, 0.0, 0.0, 0.0, -1.0, 1.0, [1.0; 3], &mut gates, &t);
+        d.update(0.016, 0.0, 0.0, 0.0, -1.0, 1.0, [1.0; 3], &mut gates, &t, true);
         assert!(d.rpm.is_finite() && d.pos.is_finite());
     }
 }
