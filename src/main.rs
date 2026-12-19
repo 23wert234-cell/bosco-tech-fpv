@@ -290,6 +290,13 @@ fn course_list(w: &WorldEntry) -> Vec<String> {
     v
 }
 
+/// HUD text with a 1.5 px dark drop shadow, so telemetry stays legible
+/// over bright sky, snow and sand
+fn hud_text(text: &str, x: f32, y: f32, size: f32, col: Color) {
+    draw_text(text, x + 1.5, y + 1.5, size, Color::new(0.0, 0.0, 0.0, 0.65 * col.a));
+    draw_text(text, x, y, size, col);
+}
+
 /// menu row pitch: 9 rows from y 330 end above the hint line at 720 px
 const MENU_ROW_H: f32 = 38.0;
 
@@ -1687,6 +1694,12 @@ async fn main() {
     // ghost / best time / best medal belong to one course
     let mut course_key = String::from("QuarryValley/QuarryMaster");
     let mut kbd_thr = 0.0f32;
+    // gate-pass popup ("GATE 7/26  +3.4 s") and the split it shows
+    let mut gate_pop = 0.0f32;
+    let mut gate_pop_txt = String::new();
+    let mut last_gate_t = 0.0f32;
+    // finish screen: this run set a new best time on the course
+    let mut new_record = false;
 
     let mut drone = Drone::new();
     let mut fpv = std::env::var("TRYP_CHASE").is_err();
@@ -2513,6 +2526,14 @@ async fn main() {
         // only on progress: a restart drops next back to 0, which used to
         // ring the chime on every reset
         if !menu && drone.next > prev_next {
+            let split = drone.race_t - last_gate_t;
+            last_gate_t = drone.race_t;
+            gate_pop = 1.3;
+            gate_pop_txt = if drone.next >= gates.len() {
+                format!("FINISH  {:.2} s", drone.race_t)
+            } else {
+                format!("GATE {}/{}   +{:.1} s", drone.next, gates.len(), split)
+            };
             if let Some(s) = &gate_snd {
                 macroquad::audio::play_sound(
                     s,
@@ -2520,7 +2541,15 @@ async fn main() {
                 );
             }
         }
+        if drone.next < prev_next || (drone.race_t == 0.0 && last_gate_t != 0.0) {
+            // restart: splits count from the new start
+            last_gate_t = 0.0;
+            gate_pop = 0.0;
+        }
         prev_next = drone.next;
+        if gate_pop > 0.0 {
+            gate_pop -= dt;
+        }
         // record the current run for the ghost (every other frame)
         if !menu && drone.racing && !drone.finished && tick % 2 == 0 {
             ghost_rec.push((drone.race_t, drone.pos.x, drone.pos.y, drone.pos.z));
@@ -2593,6 +2622,7 @@ async fn main() {
                 );
             }
             // the NewMedal sting is the *record* sting: only on a best time
+            new_record = drone.race_t < best_t;
             if drone.race_t < best_t {
                 best_t = drone.race_t;
                 ghost_best = ghost_rec.clone();
@@ -2917,9 +2947,9 @@ async fn main() {
         }
 
         // ---- HUD ----
-        draw_text(&format!("TRYP FPV"), 16.0, 30.0, 24.0, WHITE);
-        draw_text(&format!("ALT {:.1} m", drone.pos.y), 16.0, 56.0, 18.0, WHITE);
-        draw_text(&format!("SPD {:.0} km/h", drone.vel.length() * 3.6), 16.0, 78.0, 18.0, WHITE);
+        hud_text(&format!("TRYP FPV"), 16.0, 30.0, 24.0, WHITE);
+        hud_text(&format!("ALT {:.1} m", drone.pos.y), 16.0, 56.0, 18.0, WHITE);
+        hud_text(&format!("SPD {:.0} km/h", drone.vel.length() * 3.6), 16.0, 78.0, 18.0, WHITE);
         draw_texture_ex(
             &batt_icon,
             16.0,
@@ -2930,8 +2960,8 @@ async fn main() {
                 ..Default::default()
             },
         );
-        draw_text(&format!("BAT {:.0}%", drone.soc * 100.0), 44.0, 100.0, 18.0, WHITE);
-        draw_text(
+        hud_text(&format!("BAT {:.0}%", drone.soc * 100.0), 44.0, 100.0, 18.0, WHITE);
+        hud_text(
             &format!(
                 "WIND {:.1} m/s @{:.0} deg {}",
                 WIND_MS * WIND_PRESET_MULT[wind_preset],
@@ -2960,7 +2990,7 @@ async fn main() {
         // the sim's own loaded pack voltage and draw (sag included)
         let volt = drone.pack_v;
         let amps = drone.amps;
-        draw_text(
+        hud_text(
             &format!(
                 "ANG {:.0}/{:.0}",
                 d_pitch.to_degrees(),
@@ -2971,16 +3001,16 @@ async fn main() {
             18.0,
             WHITE,
         );
-        draw_text(
+        hud_text(
             &format!("V {:.1} V  {:.2}/c", volt, volt / 6.0),
             16.0,
             166.0,
             18.0,
             WHITE,
         );
-        draw_text(&format!("A {:.1}  RPM {}", amps, drone.rpm as u32), 16.0, 188.0, 18.0, WHITE);
+        hud_text(&format!("A {:.1}  RPM {}", amps, drone.rpm as u32), 16.0, 188.0, 18.0, WHITE);
         let armed = drone.rpm > 2000.0;
-        draw_text(
+        hud_text(
             if armed { "ARMED" } else { "DISARMED" },
             16.0,
             210.0,
@@ -2992,21 +3022,21 @@ async fn main() {
             },
         );
         // FlightMode + ProfileName elements (WB_DefaultGameOverlay element set)
-        draw_text(
+        hud_text(
             &format!("MODE {}", if drone.acro { "ACRO" } else { "ANGLE" }),
             16.0,
             232.0,
             16.0,
             Color::new(0.8, 0.9, 1.0, 1.0),
         );
-        draw_text(
+        hud_text(
             &format!("PROFILE {}", RATE_PROFILE_NAMES[rate_profile]),
             16.0,
             254.0,
             16.0,
             Color::new(0.8, 0.9, 1.0, 1.0),
         );
-        draw_text(&race_label, 16.0, 276.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.45));
+        hud_text(&race_label, 16.0, 276.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.45));
         // HorizonLine element: roll-rotated horizon with a pitch ladder,
         // behind the crosshair like the original overlay
         {
@@ -3047,17 +3077,79 @@ async fn main() {
             }
             draw_rectangle(cx - 1.0, cy - 1.0, 2.0, 2.0, WHITE);
         }
-        draw_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
-        draw_text(&format!("RPM {}", drone.rpm as u32), screen_width() - 150.0, 58.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
-        draw_text(
+        hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        hud_text(&format!("RPM {}", drone.rpm as u32), screen_width() - 150.0, 58.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        hud_text(
             &format!("TIME {:.1}", drone.race_t),
             screen_width() - 150.0,
             86.0,
             18.0,
             Color::new(0.45, 1.0, 0.6, 1.0),
         );
+        if best_t < f32::MAX {
+            hud_text(
+                &format!("BEST {:.2}", best_t),
+                screen_width() - 150.0,
+                110.0,
+                18.0,
+                Color::new(0.95, 0.85, 0.3, 1.0),
+            );
+        }
+        // gate-pass popup with the split since the previous gate
+        if gate_pop > 0.0 && !menu {
+            let a = gate_pop.min(0.4) / 0.4;
+            let w = measure_text(&gate_pop_txt, None, 30, 1.0).width;
+            hud_text(
+                &gate_pop_txt,
+                (screen_width() - w) / 2.0,
+                screen_height() * 0.30,
+                30.0,
+                Color::new(0.45, 1.0, 0.6, a),
+            );
+        }
+        // next-gate marker: a diamond on the opening with its distance, or
+        // an edge arrow when the gate is off-screen / behind the camera
+        if !menu && drone.racing && !drone.finished {
+            if let Some(g) = gates.get(drone.next) {
+                let target = g.c + Vec3::Y * (g.height() * 0.5);
+                let dist = (target - drone.pos).length();
+                let (w, h) = (screen_width(), screen_height());
+                let clip = cam.matrix() * target.extend(1.0);
+                let col = Color::new(0.95, 0.9, 0.2, 0.95);
+                let on = clip.w > 0.0 && {
+                    let nx = clip.x / clip.w;
+                    let ny = clip.y / clip.w;
+                    nx.abs() < 0.95 && ny.abs() < 0.92
+                };
+                if on {
+                    let sx = (clip.x / clip.w + 1.0) * 0.5 * w;
+                    let sy = (1.0 - clip.y / clip.w) * 0.5 * h;
+                    let r = 9.0;
+                    draw_line(sx, sy - r, sx + r, sy, 2.0, col);
+                    draw_line(sx + r, sy, sx, sy + r, 2.0, col);
+                    draw_line(sx, sy + r, sx - r, sy, 2.0, col);
+                    draw_line(sx - r, sy, sx, sy - r, 2.0, col);
+                    hud_text(&format!("{:.0} m", dist), sx + 14.0, sy + 5.0, 16.0, col);
+                } else {
+                    // direction in screen space (flip when behind)
+                    let sgn = if clip.w < 0.0 { -1.0 } else { 1.0 };
+                    let dx = clip.x * sgn;
+                    let dy = -clip.y * sgn;
+                    let len = (dx * dx + dy * dy).sqrt().max(1e-4);
+                    let (ux, uy) = (dx / len, dy / len);
+                    let (cx, cy) = (w / 2.0, h / 2.0);
+                    let k = ((w / 2.0 - 40.0) / ux.abs().max(1e-4)).min((h / 2.0 - 40.0) / uy.abs().max(1e-4));
+                    let (ax, ay) = (cx + ux * k, cy + uy * k);
+                    let tip = vec2(ax + ux * 12.0, ay + uy * 12.0);
+                    let b1 = vec2(ax - uy * 9.0, ay + ux * 9.0);
+                    let b2 = vec2(ax + uy * 9.0, ay - ux * 9.0);
+                    draw_triangle(tip, b1, b2, col);
+                    hud_text(&format!("{:.0} m", dist), ax - ux * 30.0 - 14.0, ay - uy * 30.0 + 5.0, 16.0, col);
+                }
+            }
+        }
         if disq_t > 0.0 {
-            draw_text(
+            hud_text(
                 "DISQUALIFIED",
                 screen_width() / 2.0 - 110.0,
                 screen_height() / 2.0 - 40.0,
@@ -3067,7 +3159,7 @@ async fn main() {
         }
         if countdown > 0.0 {
             let n = countdown.ceil() as i32;
-            draw_text(
+            hud_text(
                 &format!("{}", n),
                 screen_width() / 2.0 - 12.0,
                 screen_height() / 2.0 - 40.0,
@@ -3075,7 +3167,7 @@ async fn main() {
                 WHITE,
             );
         } else if go_flash > 0.0 {
-            draw_text(
+            hud_text(
                 "GO",
                 screen_width() / 2.0 - 26.0,
                 screen_height() / 2.0 - 40.0,
@@ -3084,19 +3176,28 @@ async fn main() {
             );
         }
         if drone.finished {
-            draw_text(
+            hud_text(
                 &format!("FINISH {:.2} s", drone.race_t),
                 screen_width() / 2.0 - 80.0,
                 120.0,
                 32.0,
                 WHITE,
             );
+            if new_record {
+                hud_text(
+                    "NEW RECORD",
+                    screen_width() / 2.0 - 70.0,
+                    190.0,
+                    26.0,
+                    Color::new(0.45, 1.0, 0.6, 1.0),
+                );
+            }
             // medal ladder anchored to DA_QuarryValley_SimpleLine floats
             let mi = MEDAL_T
                 .iter()
                 .position(|t| drone.race_t < *t)
                 .unwrap_or(5);
-            draw_text(
+            hud_text(
                 &format!("MEDAL {}", MEDAL_N[mi]),
                 screen_width() / 2.0 - 70.0,
                 156.0,
@@ -3107,7 +3208,7 @@ async fn main() {
             // its threshold, the earned one highlighted
             let px = screen_width() - 262.0;
             draw_rectangle(px - 12.0, 110.0, 250.0, 196.0, Color::new(0.04, 0.05, 0.07, 0.75));
-            draw_text("RACE RESULTS", px, 118.0, 18.0, Color::new(0.8, 0.8, 0.85, 1.0));
+            hud_text("RACE RESULTS", px, 118.0, 18.0, Color::new(0.8, 0.8, 0.85, 1.0));
             for (i, (n, t)) in MEDAL_N.iter().zip(MEDAL_T.iter()).enumerate() {
                 let earned = i == mi;
                 let col = if earned {
@@ -3116,7 +3217,7 @@ async fn main() {
                     Color::new(0.55, 0.55, 0.58, 1.0)
                 };
                 let mark = if earned { "> " } else { "  " };
-                draw_text(
+                hud_text(
                     &format!("{mark}{n:<9}{:>5.1}s", t),
                     px,
                     146.0 + i as f32 * 26.0,
@@ -3125,8 +3226,8 @@ async fn main() {
                 );
             }
         }
-        draw_text(&format!("THR {:.0}%", drone.thr_cmd * 100.0), 16.0, screen_height() - 30.0, 18.0, WHITE);
-        draw_text("W/S thr · A/D yaw · arrows pitch/roll · pad works · C cam · V acro · R reset",
+        hud_text(&format!("THR {:.0}%", drone.thr_cmd * 100.0), 16.0, screen_height() - 30.0, 18.0, WHITE);
+        hud_text("W/S thr · A/D yaw · arrows pitch/roll · pad works · C cam · V acro · R reset",
             16.0, screen_height() - 56.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.7));
 
         // Sticks element: both radio sticks as live crosshairs, centred at

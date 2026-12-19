@@ -605,3 +605,9 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
     slew-limited (keyboard tau 90 ms, pad 20 ms); attitude integration is
     untouched, so flips still spin past 360. Menu rows are 38 px apart so
     the 11 OPTIONS rows scroll inside the screen.
+  * HUD / race flow: next-gate marker (yellow diamond on the opening with
+    its distance; an edge arrow when the gate is off-screen or behind),
+    gate-pass popup "GATE n/N  +split s" for 1.3 s, BEST time line under
+    TIME once a run finishes, NEW RECORD on the finish screen, and every
+    HUD string drawn with a dark drop shadow (`hud_text`) so it reads over
+    snow, sand and bright sky.
