@@ -2560,7 +2560,11 @@ async fn main() {
             // the ESC pause freezes the sim, so the motors go quiet with it
             // (a smooth duck through motor_sm, no cut); the menu overlay
             // does not touch the motor level - it follows the live sim
-            let run = if paused { 0.0 } else { 1.0 };
+            // and before the quad is armed (countdown on the pad with the
+            // stick at zero, a fresh race start) they are silent instead of
+            // idling at 12% - a restart now begins quiet and spools up
+            let armed = drone.racing || drone.thr_cmd > 0.05;
+            let run = if paused || !armed { 0.0 } else { 1.0 };
             let vol = (0.45 * (0.12 + 0.88 * drone.thr_cmd) * mv * motor_fade * run)
                 .clamp(0.0, 1.0);
             motor_sm += (vol - motor_sm) * (dt * 25.0).min(1.0);
