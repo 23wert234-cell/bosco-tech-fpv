@@ -288,6 +288,101 @@ const GROUND_TEX: &[(&str, &str)] = &[
 ];
 
 
+/// Terrain textures are tiled with UVs far outside 0..1, but miniquad
+/// creates every texture with ClampToEdge: past the first repeat the
+/// sampler smeared the edge texels into long streaks, and for negative
+/// x/z everything was one clamped column (issue #7). Tiled world textures
+/// get Repeat wrapping.
+fn set_repeat(t: &Texture2D) {
+    use macroquad::miniquad::TextureWrap;
+    let id = t.raw_miniquad_id();
+    let gl_ctx = unsafe { get_internal_gl() };
+    gl_ctx.quad_context.texture_set_wrap(id, TextureWrap::Repeat, TextureWrap::Repeat);
+}
+
+/// A decoded ground BaseColor as an opaque, repeating, mip-mapped,
+/// anisotropically filtered texture. The PNGs carry the BC3 alpha block
+/// (a height/opacity mask, mean ~50%), and drawn as-is the ground was
+/// half transparent: the sky colour showed through as blue streaks.
+async fn load_ground_texture(path: &str) -> Texture2D {
+    let mut img = load_image(path).await.unwrap();
+    for px in img.bytes.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    let t = Texture2D::from_image(&img);
+    set_repeat(&t);
+    t.set_trilinear_mipmaps();
+    set_anisotropy(&t, 8);
+    t
+}
+
+/// Anisotropic filtering (GL_EXT_texture_filter_anisotropic, core in GL
+/// 4.6) on top of the trilinear mip chain. Trilinear alone picks the mip
+/// by the steepest screen derivative, so a ground texture tiled at a few
+/// metres smears to its average colour a few metres in front of a low
+/// FPV camera; anisotropic sampling keeps it sharp along the view. Done
+/// with raw GL from here (macroquad has no API for it) so vendor-mq stays
+/// as is; the previous texture binding is restored so miniquad's binding
+/// cache stays valid. No-op where the extension is missing.
+fn set_anisotropy(t: &Texture2D, amount: i32) {
+    use macroquad::miniquad::{gl, RawId};
+    const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
+    const MAX_TEXTURE_MAX_ANISOTROPY: u32 = 0x84FF;
+    const TEXTURE_BINDING_2D: u32 = 0x8069;
+    let id = t.raw_miniquad_id();
+    let gl_ctx = unsafe { get_internal_gl() };
+    #[allow(unreachable_patterns)] // Metal exists only on Apple targets
+    let raw = match unsafe { gl_ctx.quad_context.texture_raw_id(id) } {
+        RawId::OpenGl(r) => r,
+        _ => return,
+    };
+    unsafe {
+        let mut max = 0i32;
+        gl::glGetIntegerv(MAX_TEXTURE_MAX_ANISOTROPY, &mut max);
+        while gl::glGetError() != 0 {}
+        if max <= 1 {
+            return;
+        }
+        let mut prev = 0i32;
+        gl::glGetIntegerv(TEXTURE_BINDING_2D, &mut prev);
+        gl::glBindTexture(gl::GL_TEXTURE_2D, raw);
+        gl::glTexParameterf(gl::GL_TEXTURE_2D, TEXTURE_MAX_ANISOTROPY, amount.min(max) as f32);
+        gl::glBindTexture(gl::GL_TEXTURE_2D, prev as u32);
+    }
+}
+
+/// Ground UV tiling per world: metres of terrain covered by one repeat of
+/// the ground texture (issue #7). Was a flat 65 m for every world, which
+/// blew 2-4 m Megascans surfaces up 15-30x (pebbles read as boulders,
+/// cracks as canyons). Values are set from the physical size of what each
+/// texture shows: a 512 px repeat over T metres is 512/T texels per metre.
+/// No original-game captures are in the repo yet, so this is a documented
+/// table rather than a screenshot-measured one (see README round 24).
+fn ground_tile_m(world: &str) -> f32 {
+    match world {
+        // fine gravel / terrazzo, ~1-3 cm grains
+        "ChinaRace" => 4.0,
+        // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
+        "Forges" | "OderTwins" | "IronMine" | "SanCarlo" => 5.0,
+        // grass and dirt fields: clumps of ~10-30 cm
+        "AlpineRide" | "Stadium" | "Luminy" | "Disney" | "Bardwell" | "MegaBando"
+        | "Festival" => 6.0,
+        // asphalt / concrete slabs with cracks, joints 1-2 m apart
+        "Paris" | "Rudersdorf" | "CementFactory" | "61RA" => 8.0,
+        // sand ripples; snow road with tyre tracks (2048x1024 source)
+        "DesertLostTemple" | "WinterMood" => 8.0,
+        // quarry floor: blasted rock with 1-3 m fracture lines
+        "QuarryValley" => 12.0,
+        // grass-card texture with a vertical gradient: small repeats band
+        "SpecialBeef" => 24.0,
+        // decodes as a foliage atlas, not a ground surface: keep it coarse
+        // until the right texture is pulled from the paks
+        "Alizol" => 65.0,
+        // shared fallback grass / snow
+        _ => 8.0,
+    }
+}
+
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 fn pretty_world(s: &str) -> String {
     let mut out = String::new();
@@ -361,6 +456,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
     const HALF: f32 = 1000.0;
     const ZC: f32 = -430.0;
     const CELL: f32 = 2.0 * HALF / N as f32;
+    let tile = ground_tile_m(&pal.world);
     let ss = |t: f32| {
         let t = t.clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
@@ -414,7 +510,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             // dusty quarry-floor tint: the promo shots show grey/tan gravel
             gv.push(Vertex::new2(
                 p,
-                vec2(x / 65.0, z / 65.0),
+                vec2(x / tile, z / tile),
                 Color::new(pal.ground[0], pal.ground[1], pal.ground[2], 1.0),
             ));
             cv.push(Vertex::new2(
@@ -1744,7 +1840,7 @@ async fn main() {
     let cliff_snow = load_texture("assets/cliff_snow.png").await.unwrap();
     // real winter ground: T_Snow_road_1_BaseColor (2048x1024 BC3) decoded out of
     // pakchunk103-Windows.ucas — snow with tire tracks, same as the UE world
-    let snow_road = load_texture("assets/snow_road.png").await.unwrap();
+    let snow_road = load_ground_texture("assets/snow_road.png").await;
     // real HUD battery icon: BC4 alpha decoded out of T_BatteryIcon.uasset
     let batt_icon = load_texture("assets/battery_icon.png").await.unwrap();
     // per-world ground library: every decoded world surface that exists on
@@ -1753,7 +1849,7 @@ async fn main() {
         std::collections::HashMap::new();
     for (w, p) in GROUND_TEX {
         if std::path::Path::new(p).exists() {
-            ground_lib.insert(w.to_string(), load_texture(p).await.unwrap());
+            ground_lib.insert(w.to_string(), load_ground_texture(p).await);
         }
     }
     eprintln!("ground: {} world surfaces loaded", ground_lib.len());
@@ -1770,6 +1866,11 @@ async fn main() {
         &snow_road,
     ] {
         t.set_trilinear_mipmaps();
+        set_anisotropy(t, 8);
+    }
+    // the tiled terrain/cliff textures repeat (the gate atlases stay clamped)
+    for t in [&grass, &cliff_tex, &grass_snow, &cliff_snow] {
+        set_repeat(t);
     }
     // motor audio: one synthesized propeller loop (make_prop); the old
     // four-sine-bin crossfade beat audibly whenever the throttle moved

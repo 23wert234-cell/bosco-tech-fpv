@@ -641,3 +641,51 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - Headless check: a 86.76 s demo run saved 1949 samples; the next boot
   logged `ghost: loaded`, showed BEST 86.76, and the cyan ghost flew ahead
   through gate 4.
+
+## Round 24 - ground texture tiling and filtering (issue #7)
+
+- Bug: miniquad creates every texture with ClampToEdge, and the terrain
+  and cliff UVs run far outside 0..1. So the ground was only ever textured
+  inside the first 65 m repeat at x, z >= 0; everywhere else the sampler
+  smeared edge texels into long streaks (and x < 0 was a single clamped
+  column). `set_repeat` gives the tiled ground and cliff textures Repeat
+  wrapping; the gate atlases stay clamped.
+- Bug: the ground PNGs carry the BC3 alpha block (a mask, mean ~50%), so
+  the ground was drawn half transparent and the sky colour showed through
+  as blue streaks. `load_ground_texture` forces alpha to 255 at load
+  (the PNGs on disk are unchanged).
+- Bug: the 21 per-world ground textures in `ground_lib` never got a mip
+  chain (only the old fixed textures went through
+  `set_trilinear_mipmaps`), so every world's ground aliased into streaks
+  and blue/grey moire at range. They now get trilinear mips.
+- Trilinear alone smears a finely tiled ground to its average colour a
+  few metres ahead of a low FPV camera, so `set_anisotropy(t, 8)` adds 8x
+  anisotropic filtering (GL_EXT_texture_filter_anisotropic, raw GL from
+  main.rs; vendor-mq untouched; the previous texture binding is restored
+  so miniquad's binding cache stays valid; no-op if the driver lacks it).
+- `ground_tile_m(world)` replaces the flat `x / 65` UV with a per-world
+  repeat size in metres. No original-game captures are in the repo, so
+  the table is set from the physical size of what each texture shows
+  (512 px per repeat, texels/m = 512 / tile):
+
+  | world | tile (m) | texels/m | texture shows |
+  |---|---|---|---|
+  | ChinaRace | 4 | 128 | fine gravel / terrazzo |
+  | Forges, OderTwins, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
+  | AlpineRide, Stadium, Luminy, Disney, Bardwell, MegaBando, Festival | 6 | 85 | grass / dirt fields |
+  | Paris, Rudersdorf, CementFactory, 61RA | 8 | 64 | asphalt, concrete slabs |
+  | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
+  | QuarryValley | 12 | 43 | blasted rock floor, 1-3 m fractures |
+  | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
+  | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |
+  | fallback grass/snow | 8 | 32 (256 px) | |
+
+- Before/after sheet (Alpine, Paris, Forges, on the pad and in flight):
+  grass, asphalt and cobbles now read at their real scale instead of
+  streaks.
+- Open: a screenshot-measured calibration needs original-game captures
+  (3 distances per world). Drop them in the repo and the table can be
+  refined. Texture problems seen while checking: `ground_alizol.png` is a
+  foliage card atlas, and forges / odertwins / 61ra / cement show
+  smeared mirrored bands (2:1 sources squeezed to 512x512), which read as
+  streaks at grazing angles.
