@@ -94,6 +94,9 @@ struct Palette {
     course: CourseProfile,
     /// world id, used to pick its real ground texture from the ground library
     world: String,
+    /// freestyle sessions rebuild the terrain as an open playground:
+    /// no flat race-corridor ribbon anywhere
+    open: bool,
     /// unit vector toward the sun (issues #13/#15: one field, used by the
     /// baked Lambert shading and by the sky's sun disc)
     sun: Vec3,
@@ -202,7 +205,7 @@ fn world_kind(world: &str) -> WorldKind {
             WorldKind::Industrial
         }
         "Paris" | "ChinaRace" | "Disney" | "Festival" | "61RA" | "SpecialBeef" => WorldKind::City,
-        "AlpineRide" | "WinterMood" => WorldKind::Alpine,
+        "AlpineRide" | "WinterMood" | "Fjordland" => WorldKind::Alpine,
         "DesertLostTemple" => WorldKind::Desert,
         "Stadium" => WorldKind::Stadium,
         _ => WorldKind::Rural,
@@ -284,6 +287,8 @@ fn palette_for(world: &str) -> Palette {
         "Festival" => ([0.42, 0.60, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
         "SpecialBeef" => ([0.42, 0.60, 0.80], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
         "OderTwins" => ([0.44, 0.60, 0.78], [0.80, 0.78, 0.74], [0.68, 0.68, 0.66]),
+        // Fjordland: cold sea air, wet dark rock, deep green grass
+        "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
         // QuarryValley: dusty quarry floor, anchored by extracted textures
         _ => ([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0]),
     };
@@ -303,6 +308,7 @@ fn palette_for(world: &str) -> Palette {
         kind,
         course: course_profile(world, kind),
         world: world.to_string(),
+        open: false,
         sun: sun_dir(world, kind),
         sun_col: match kind {
             WorldKind::Desert => [1.0, 0.93, 0.80],
@@ -409,6 +415,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("SpecialBeef", "assets/ground_specialbeef.png"),
     ("Forges", "assets/ground_forges.png"),
     ("OderTwins", "assets/ground_odertwins.png"),
+    ("Fjordland", "assets/ground_alpine.png"),
 ];
 
 
@@ -510,7 +517,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 7] = [
+const FREE_WORLDS: [&str; 8] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -518,6 +525,7 @@ const FREE_WORLDS: [&str; 7] = [
     "SanCarlo",
     "Paris",
     "Disney",
+    "Fjordland",
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -619,7 +627,11 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let cx = pal.course.center_x(z, pal.seed);
             // per-world corridor width and roughness (city worlds are flat
             // and narrow, alpine ones rough)
-            let f = ss(((x - cx).abs() - pal.course.corridor) / 60.0);
+            let f = if pal.open {
+                1.0
+            } else {
+                ss(((x - cx).abs() - pal.course.corridor) / 60.0)
+            };
             let rough = pal.course.rough;
             let und = rough * f
                 * (5.0 * (x * 0.013 + pal.seed).sin() * (z * 0.011 + pal.seed * 0.7).cos()
@@ -630,13 +642,27 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let pit = pal.course.pit * pf * (-90.0 + 40.0 * (x * 0.008 + 2.0 + pal.seed).sin() * (z * 0.006 + pal.seed * 0.9).cos());
             // cliff step; per-angle height variation, as the old quad ring had.
             // faded inside the corridor so the valley opens at both ends
+            // horizon ring profile per world: every map used to share the
+            // same 96 m cliff step; cities get a low haze rim, deserts smooth
+            // dunes, alpine/fjord worlds tall spires, stadium a smooth bowl
+            let (wb, wv, pb, sp) = match pal.world.as_str() {
+                "Fjordland" => (150.0, 60.0, 40.0, 0.9),
+                "WinterMood" => (150.0, 70.0, 90.0, 1.0),
+                "AlpineRide" => (130.0, 60.0, 80.0, 1.0),
+                "Paris" | "Rudersdorf" | "ChinaRace" | "61RA" => (26.0, 10.0, 30.0, 0.25),
+                "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
+                "SanCarlo" => (60.0, 20.0, 40.0, 0.3),
+                "Stadium" => (120.0, 8.0, 24.0, 0.08),
+                "IronMine" | "CementFactory" | "Forges" => (110.0, 30.0, 70.0, 0.9),
+                _ => (96.0, 44.0, 60.0, 0.8),
+            };
             let wall = ss((rr - 430.0) / 210.0)
                 * f
-                * (96.0 + 44.0 * ((ang * 13.0).sin() * 437.5 + pal.seed * 50.0).fract());
+                * (wb + wv * sp * ((ang * 13.0).sin() * 437.5 + pal.seed * 50.0).fract());
             // plateau hills up to the +180 m foliage bound
             let plateau =
                 ss((rr - 640.0) / 360.0)
-                    * (60.0 + 40.0 * (x * 0.004 + 1.3 + pal.seed).sin() * (z * 0.0037 - 0.7 + pal.seed * 0.8).cos());
+                    * (pb + 40.0 * (x * 0.004 + 1.3 + pal.seed).sin() * (z * 0.0037 - 0.7 + pal.seed * 0.8).cos());
             // real QuarryValley relief when available, else the procedural
             // undulation + pit; the cliff step and plateau ring stay either way
             let relief = if let Some((g, w)) = pal.height {
@@ -1200,6 +1226,7 @@ fn draw_results_card(
     cmp: &(Vec<f32>, Vec<f32>, f32),
     medal: &str,
     record: bool,
+    lb_rank: Option<usize>,
 ) {
     let (w, h) = (360.0, 236.0);
     let x = (screen_width() - w) / 2.0;
@@ -1225,6 +1252,16 @@ fn draw_results_card(
         hud_text("BEST   first run", x + 20.0, y + 126.0, 20.0, gold);
     }
     hud_text(&format!("MEDAL  {medal}"), x + 20.0, y + 178.0, 20.0, gold);
+    // issue #96: this run made the course's local top five
+    if let Some(k) = lb_rank {
+        hud_text(
+            &format!("TOP-5 #{k}"),
+            x + w - 120.0,
+            y + 178.0,
+            20.0,
+            green,
+        );
+    }
     hud_text("R retry  ·  Q menu", x + 20.0, y + 218.0, 18.0, Color::new(1.0, 1.0, 1.0, 0.7));
     // gate-by-gate splits vs the best run
     let (mine, best) = (&cmp.0, &cmp.1);
@@ -1526,6 +1563,87 @@ fn list_ghosts() -> Vec<(String, f32)> {
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
+}
+
+// ---- issue #96: local leaderboard, best five times per course ----
+/// one finished run kept on the course leaderboard
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+struct LbEntry {
+    time: f32,
+    /// "pad" or "keyboard" - the input that flew the run
+    controller: String,
+    /// YYYY-MM-DD (UTC) the run was flown
+    date: String,
+}
+
+/// data/leaderboard.json: course key -> up to five best times, fastest first
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug)]
+struct Leaderboard {
+    #[serde(default)]
+    entries: std::collections::BTreeMap<String, Vec<LbEntry>>,
+}
+
+/// days since the epoch -> YYYY-MM-DD (Howard Hinnant's civil_from_days)
+fn civil_date(days: i64) -> String {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{:02}-{:02}", y + i64::from(m <= 2), m, d)
+}
+
+fn today_utc() -> String {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_secs() / 86400) as i64)
+        .unwrap_or(0);
+    civil_date(days)
+}
+
+fn load_leaderboard() -> Leaderboard {
+    for p in data_paths("leaderboard.json") {
+        if let Ok(js) = std::fs::read(&p) {
+            if let Ok(lb) = serde_json::from_slice::<Leaderboard>(&js) {
+                return lb;
+            }
+        }
+    }
+    Leaderboard::default()
+}
+
+fn save_leaderboard(lb: &Leaderboard) {
+    if let Ok(js) = serde_json::to_string(lb) {
+        for p in data_paths("leaderboard.json") {
+            if std::fs::write(&p, &js).is_ok() {
+                return;
+            }
+        }
+    }
+    eprintln!("leaderboard: save FAILED - no writable location");
+}
+
+/// record a finished run; returns its 1-based rank when it made the top five
+fn lb_add(lb: &mut Leaderboard, course: &str, time: f32, controller: &str) -> Option<usize> {
+    const LB_TOP: usize = 5;
+    let entry = LbEntry {
+        time,
+        controller: controller.to_string(),
+        date: today_utc(),
+    };
+    let e = lb.entries.entry(course.to_string()).or_default();
+    e.push(entry.clone());
+    e.sort_by(|a, b| a.time.total_cmp(&b.time));
+    e.truncate(LB_TOP);
+    e.iter()
+        .position(|x| {
+            x.time == entry.time && x.controller == entry.controller && x.date == entry.date
+        })
+        .map(|p| p + 1)
 }
 
 /// the CREATION tab's track editor persists its gate list here
@@ -3337,6 +3455,19 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, dx + 12.0, z, 40.0, 26.0, 1.5, 1.5, yel);
             put(&mut out, dx - 6.0, z, 40.0, 10.0, 3.0, 3.0, Color::new(0.3, 0.3, 0.32, 1.0));
         }
+        "Fjordland" => {
+            // sea all around: one huge water slab under the island; the deep
+            // pits flood into fjord inlets. Boats + red boathouse shore-side.
+            out.push((
+                Vec3::new(0.0, -9.9, -430.0),
+                Vec3::new(19000.0, 0.4, 19000.0),
+                Color::new(0.10, 0.28, 0.38, 1.0),
+            ));
+            put(&mut out, 64.0, -470.0, 0.0, 4.0, 2.5, 10.0, Color::new(0.72, 0.16, 0.14, 1.0));
+            put(&mut out, 58.0, -430.0, 0.0, 2.5, 1.6, 7.0, Color::new(0.92, 0.92, 0.90, 1.0));
+            put(&mut out, 70.0, -400.0, 0.0, 2.5, 1.6, 7.0, Color::new(0.92, 0.92, 0.90, 1.0));
+            put(&mut out, 58.0, -430.0, 1.6, 0.4, 6.0, 0.4, Color::new(0.55, 0.42, 0.30, 1.0));
+        }
         _ => {}
     }
     out
@@ -4243,6 +4374,10 @@ async fn main() {
     if best_t < f32::MAX {
         eprintln!("ghost: loaded {} ({:.2} s, {} samples)", course_key, best_t, ghost_best.s.len());
     }
+    // issue #96: local top-five board; every finish is a candidate and the
+    // rank feeds the results card when the run makes the list
+    let mut leaderboard = load_leaderboard();
+    let mut lb_rank: Option<usize> = None;
     let mut finish_wall: Option<std::time::Instant> = None;
     // issue #42: live delta vs the best run's split at the last gate, and
     // the finished run's (my splits, best's splits, previous best time)
@@ -5050,6 +5185,7 @@ async fn main() {
                         .unwrap_or_else(|| cl[0].clone());
                 }
                 cur_pal = palette_for(&w.world);
+                cur_pal.open = race_mode == 1;
                 if set_night {
                     apply_night(&mut cur_pal);
                 }
@@ -5416,6 +5552,19 @@ async fn main() {
                     save_ghost(&ghost_best);
                 }
             }
+            // issue #96: every finish is a leaderboard candidate, not just
+            // a record; persist the board and remember the rank for the card
+            let ctl = if PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) {
+                "pad"
+            } else {
+                "keyboard"
+            };
+            lb_rank = lb_add(&mut leaderboard, &course_key, drone.race_t, ctl);
+            save_leaderboard(&leaderboard);
+            eprintln!(
+                "leaderboard: rank {:?} for {} at {:.2} s",
+                lb_rank, course_key, drone.race_t
+            );
             finish_wall = Some(std::time::Instant::now());
             let mi = MEDAL_T.iter().position(|t| drone.race_t < *t).unwrap_or(5);
             let record = best_medal.map_or(true, |b| mi < b);
@@ -6438,6 +6587,7 @@ async fn main() {
                 &finish_cmp,
                 MEDAL_N[mi],
                 new_record,
+                lb_rank,
             );
             // results ladder mirroring W_MedalsTimesRace: every rank with
             // its threshold, the earned one highlighted
@@ -6586,6 +6736,37 @@ async fn main() {
                     26.0,
                     col,
                 );
+                }
+            }
+            // issue #96: the highlighted course's top-five times under the
+            // course list, clamped to whatever fits on screen
+            if menu_sub == 2 && !items.is_empty() {
+                let course = &items[menu_sel.min(items.len() - 1)];
+                let key = format!("{}/{}", worlds[menu_world].world, course);
+                let lb = load_leaderboard();
+                if let Some(entries) = lb.entries.get(&key) {
+                    let last_y = 330.0 + ((items.len().min(9) - 1) as f32 - wstart as f32)
+                        * MENU_ROW_H;
+                    let mut y = last_y + MENU_ROW_H + 2.0;
+                    for (n, e) in entries.iter().enumerate() {
+                        if y > screen_height() - 14.0 {
+                            break;
+                        }
+                        hud_text(
+                            &format!(
+                                "TOP{}  {:>6.2}s  {}  {}",
+                                n + 1,
+                                e.time,
+                                e.controller,
+                                e.date
+                            ),
+                            cw / 2.0 - 120.0,
+                            y,
+                            18.0,
+                            Color::new(0.6, 0.72, 0.9, 1.0),
+                        );
+                        y += 20.0;
+                    }
                 }
             }
             // info screens (HOME spotlight/masterclass/news + multi spotlight)
@@ -7211,6 +7392,53 @@ mod tests {
         // same law at any resolution
         let (rx2, _, _, _) = pause_options_rect(640.0, 480.0);
         assert!(rx2 > 0.0);
+    }
+
+    #[test]
+    fn civil_date_matches_known_epochs() {
+        // issue #96: the leaderboard stamps runs with a UTC date
+        assert_eq!(civil_date(0), "1970-01-01");
+        assert_eq!(civil_date(10957), "2000-01-01");
+        assert_eq!(civil_date(20000), "2024-10-04");
+        assert_eq!(civil_date(20089), "2025-01-01");
+    }
+
+    #[test]
+    fn leaderboard_keeps_the_five_best_and_ranks_new_runs() {
+        // issue #96: top five per course, fastest first; slow runs drop off
+        let mut lb = Leaderboard::default();
+        for t in [30.0f32, 20.0, 40.0, 10.0, 50.0, 60.0, 70.0] {
+            lb_add(&mut lb, "W/C", t, "keyboard");
+        }
+        let e = &lb.entries["W/C"];
+        assert_eq!(e.len(), 5);
+        let times: Vec<f32> = e.iter().map(|x| x.time).collect();
+        assert_eq!(times, vec![10.0, 20.0, 30.0, 40.0, 50.0]);
+        // a slow run does not make the board ...
+        assert_eq!(lb_add(&mut lb, "W/C", 99.0, "keyboard"), None);
+        // ... a fast one does, at rank 1, with its controller recorded
+        assert_eq!(lb_add(&mut lb, "W/C", 5.0, "pad"), Some(1));
+        let e = &lb.entries["W/C"];
+        assert_eq!(e.len(), 5);
+        assert_eq!(e[0].time, 5.0);
+        assert_eq!(e[0].controller, "pad");
+        // courses are separate boards
+        assert!(lb.entries.get("OTHER").is_none());
+        assert_eq!(lb_add(&mut lb, "OTHER", 12.0, "keyboard"), Some(1));
+    }
+
+    #[test]
+    fn leaderboard_round_trips_through_json() {
+        // issue #96: the board persists in the ghost plumbing's data paths
+        let mut lb = Leaderboard::default();
+        lb_add(&mut lb, "W/C", 12.5, "keyboard");
+        let js = serde_json::to_string(&lb).unwrap();
+        let back: Leaderboard = serde_json::from_str(&js).unwrap();
+        let e = &back.entries["W/C"];
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].time, 12.5);
+        assert_eq!(e[0].controller, "keyboard");
+        assert!(!e[0].date.is_empty());
     }
 
     #[test]
