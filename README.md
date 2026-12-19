@@ -239,9 +239,14 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   (360/720/1080 Hz), 6 Hz blade AM and a 128 Hz rumble in a 4 s loop. The old
   four-sine-bin crossfade beat audibly whenever the throttle moved - the
   "ringing" report. The original's propeller recordings
-  (`SoundWaves/Propellers/5p_21kRPM_359Hz_Propeller.ubulk`) are UE5
-  FAudioSeekFreeData ("SEEK" magic, 178 chunks, no Ogg/Opus/RIFF magic, payload
-  reads as iid noise at every offset) and stay undecoded.
+  (`SoundWaves/Propellers/Prop_5p_4k.ubulk`, UE5 "SEEK" magic container) are
+  decoded: the payload is plain IMA-ADPCM, 48 kHz mono, decoded continuously
+  with a 100 ms equal-power loop-seam crossfade and band-shaped (HP 180 Hz,
+  two 5 kHz + one 8 kHz one-poles) because the raw recording is mic'd prop
+  wash - 94% of its energy above 6 kHz, which read as worse white noise. A
+  band-limited synth body layer (`make_prop`) rides at 0.65x underneath the
+  decoded wash at 0.9x so the low-mid prop presence stays; both share the
+  smoothed throttle envelope.
 - Real winter ground: `T_Snow_road_1_BaseColor.ubulk` (2048x1024 BC3 chain,
   `Assets/Snow_set_1/Textures/Snow_road_1/`, pakchunk103-Windows.ucas pulled
   out of TRYP_FPV.rar with node-unrar-js) decoded with the fixed toRGBA and
