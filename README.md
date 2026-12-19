@@ -177,8 +177,8 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   (L_Luminy ubulk, 256x256 at offset 9132032) from `data/chinacourse_height.f32`
   and `data/luminy_height.f32`; `real_height` generalised to
   `sample_height(grid, w, x, sz)` and `Palette.height` selects the plane.
-  IronMine / Bardwell / MegaBando ubulks scanned dead (no smooth plane) and
-  stay procedural. Both worlds verified in shotbox with their own hill
+  IronMine / Bardwell / MegaBando / CementFactory / OderTwins ubulks scanned
+  dead (no smooth fp16 plane: rowdiff 0.00, p8 = p80 = 0) and stay procedural. Both worlds verified in shotbox with their own hill
   silhouettes.
 - Per-world ground surfaces: every world now renders a real BaseColor
   surface decoded from the game's own bulks (toRGBA bc3/bc1 → 512² PNGs in
