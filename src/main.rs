@@ -1102,6 +1102,9 @@ struct Opts {
     /// added with issue #16; older options.json files load with it on
     #[serde(default = "default_true")]
     minimap: bool,
+    /// analog VTX glitch emulation (issue #22); old files load with it off
+    #[serde(default)]
+    vtx: bool,
 }
 
 fn default_true() -> bool {
@@ -3308,7 +3311,10 @@ async fn main() {
     let mut set_sens = 5usize; // SENS_LEVELS index -> 100%
     let mut set_dz = 2usize; // DEADZONE_LEVELS index -> 5%
     let mut set_minimap = true;
+    let mut set_vtx = false;
     let mut stick_sm = [0.0f32; 3];
+    // weather particles (issue #35), seeded on first race frame
+    let mut wx: Vec<[f32; 4]> = Vec::new();
     if let Some(o) = load_opts() {
         wind_preset = o.wind.min(WIND_PRESET_NAMES.len() - 1);
         rate_profile = o.rate.min(RATE_PROFILE_NAMES.len() - 1);
@@ -3321,6 +3327,7 @@ async fn main() {
         set_invert = o.invert;
         set_music = o.music;
         set_minimap = o.minimap;
+        set_vtx = o.vtx;
         eprintln!(
             "options: loaded (invert_pitch={} sens={}% dz={}%)",
             set_invert,
@@ -3407,6 +3414,7 @@ async fn main() {
                 format!("SENSITIVITY    {}%", (SENS_LEVELS[set_sens] * 100.0).round() as i32),
                 format!("PAD DEADZONE   {}%", (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32),
                 format!("MINIMAP        {}", onoff(set_minimap)),
+                format!("ANALOG VTX     {}", onoff(set_vtx)),
                 format!(
                     "RECALIBRATE    {}",
                     if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
@@ -3750,7 +3758,8 @@ async fn main() {
                     8 => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
                     9 => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
                     10 => set_minimap = !set_minimap,
-                    11 => {
+                    11 => set_vtx = !set_vtx,
+                    12 => {
                         cal_phase = 1;
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
@@ -3771,6 +3780,7 @@ async fn main() {
                     invert: set_invert,
                     music: set_music,
                     minimap: set_minimap,
+                    vtx: set_vtx,
                 });
             };
             let wstart = menu_window(menu_sel, items.len());
@@ -4490,7 +4500,10 @@ async fn main() {
             cam.position = drone.pos + fwd * 0.066 + up * 0.071;
             cam.target = cam.position + fwd * 1.0 + up * 0.42; // mount tilt up
             cam.up = up;
-            cam.fovy = FOV_LEVELS[set_fov].to_radians();
+            // speed feel (issue #46): FOV opens with airspeed so dives and
+            // sprints read faster; clamped so it never goes fisheye
+            cam.fovy = FOV_LEVELS[set_fov].to_radians()
+                + (drone.vel.length() * 0.012).min(0.22);
         } else {
             // chase follows the heading, level: trailing the full body
             // axis parked the camera under the quad and aimed it at the
@@ -4825,6 +4838,103 @@ async fn main() {
             }
             // centre pointer
             draw_rectangle(cx - 1.0, 6.0, 2.0, 20.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        }
+
+        // ---- weather (issue #35): screen-space precipitation / dust ----
+        // snow falls and sways in WinterMood, sand blows sideways in the
+        // desert; other worlds stay clear
+        if !menu {
+            let (sw, sh) = (screen_width(), screen_height());
+            let wxn = if cur_pal.world == "WinterMood" {
+                240
+            } else if cur_pal.world == "DesertLostTemple" {
+                160
+            } else {
+                0
+            };
+            if wxn > 0 {
+                while wx.len() < wxn {
+                    let n = wx.len() as f32;
+                    wx.push([
+                        (n * 0.61803399).fract() * sw,
+                        (n * 0.38196601).fract() * sh,
+                        0.4 + (n * 0.77).fract(),
+                        1.0 + (n * 1.3).fract() * 2.0,
+                    ]);
+                }
+                wx.truncate(wxn);
+                let gt = get_time() as f32;
+                for p in wx.iter_mut() {
+                    if cur_pal.world == "WinterMood" {
+                        p[1] += (26.0 + p[2] * 60.0) * dt;
+                        p[0] += (gt * 1.7 + p[2] * 9.0).sin() * 14.0 * dt;
+                        if p[1] > sh {
+                            p[1] -= sh;
+                            p[0] = p[0].rem_euclid(sw);
+                        }
+                        if p[0] > sw {
+                            p[0] -= sw;
+                        }
+                        if p[0] < 0.0 {
+                            p[0] += sw;
+                        }
+                    } else {
+                        p[0] += (140.0 + p[2] * 160.0) * dt;
+                        p[1] += (gt * 0.9 + p[2] * 5.0).sin() * 6.0 * dt;
+                        if p[0] > sw {
+                            p[0] -= sw;
+                        }
+                    }
+                }
+                for p in &wx {
+                    if cur_pal.world == "WinterMood" {
+                        draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
+                    } else {
+                        draw_rectangle(p[0], p[1], 6.0 + p[3] * 3.0, 1.0, Color::new(0.9, 0.8, 0.6, 0.22));
+                    }
+                }
+            }
+        }
+        // ---- analog VTX emulation (issue #22): a rolling sync-tear band,
+        // per-frame scanline noise and a slight desaturation wash ----
+        if set_vtx && !menu {
+            let gt = get_time() as f32;
+            let (sw, sh) = (screen_width(), screen_height());
+            let ph = gt % 2.3;
+            if ph < 0.30 {
+                draw_rectangle(0.0, (ph / 0.30) * sh, sw, 5.0, Color::new(1.0, 1.0, 1.0, 0.16));
+            }
+            for k in 0..24 {
+                let r = (k as f32 * 12.9898 + gt * 3.1).sin().abs();
+                draw_rectangle(
+                    r * sw,
+                    r * sh * 0.9 + 30.0,
+                    20.0 + r * 90.0,
+                    1.0,
+                    Color::new(1.0, 1.0, 1.0, 0.05),
+                );
+            }
+            draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.55, 0.55, 0.55, 0.10));
+        }
+        // ---- speed lines (issue #46): radial streaks past the centre once
+        // airspeed is high enough to read as motion ----
+        if !menu && drone.vel.length() > 14.0 {
+            let sp = ((drone.vel.length() - 14.0) / 10.0).clamp(0.0, 1.0);
+            let gt = get_time() as f32;
+            let (cx, cy) = (screen_width() / 2.0, screen_height() / 2.0);
+            for k in 0..20 {
+                let a = k as f32 * 2.39996 + gt * 0.7;
+                let r0 = 140.0 + (k as f32 * 37.0).sin().abs() * 60.0;
+                let r1 = r0 + 40.0 + sp * 120.0;
+                draw_line(
+                    cx + a.cos() * r0,
+                    cy + a.sin() * r0,
+                    cx + a.cos() * r1,
+                    cy + a.sin() * r1,
+                    1.0 + sp,
+                    Color::new(1.0, 1.0, 1.0, 0.10 + sp * 0.12),
+                );
+            }
         }
 
         // ---- HUD ----
