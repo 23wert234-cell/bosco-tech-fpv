@@ -1020,10 +1020,20 @@ fn sticks(
     // gamepad overrides when active; axes come raw from jsdev and are
     // normalized through the saved calibration (or observed-max fallback)
     if let Some(raw) = *PAD_RAW.lock().unwrap() {
-        // slots: 0 pitch, 1 roll, 2 yaw, 3 throttle; axis and sign come
-        // from the fixed per-kind assignment (chan_axes/chan_sign) exactly
-        // like the original's stick getters - no per-user axis map
-        let o = |slot: usize| norm_ch(slot, raw[chan_axes(pad_kind())[slot]]);
+        // slots: 0 pitch, 1 roll, 2 yaw, 3 throttle. The physical axis +
+        // sign come from the saved calibration's AXIS CHECK discovery
+        // (c.ax/c.sgn) when present - that is what makes a mis-wired pad
+        // fly with its real axes - else the fixed per-kind table (which is
+        // what the original's stick getters use).
+        let o = |slot: usize| {
+            let ax = CAL
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|c| c.ax[slot].min(7))
+                .unwrap_or_else(|| chan_axes(pad_kind())[slot]);
+            norm_ch(slot, raw[ax])
+        };
         if (0..4).any(|s| o(s).abs() > 0.02) && !kbd_used {
             PAD_LATCH.store(true, Ordering::Relaxed);
         }
