@@ -2325,6 +2325,16 @@ fn pick_blip<'a>(
         .or_else(|| set.iter().find_map(|s| s.as_ref()))
 }
 
+/// issue #117: pick one slot of the UI click pool. macroquad ships no rng
+/// reachable from here, so this is a small LCG seeded from the clock at
+/// startup - pure so the spread is unit-testable.
+fn click_slot(seed: &mut u64, n: usize) -> usize {
+    *seed = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    ((*seed >> 33) as usize) % n
+}
+
 /// one-shot collision sounds (issue #14), synthesized: "thud" = a 120 ms
 /// low knock for a gate bump, "crash" = a 600 ms noisy crunch falling in
 /// pitch. 16-bit mono 22050 Hz, byte-rate = sample_rate * block_align.
@@ -3713,6 +3723,18 @@ async fn main() {
             .unwrap_or(0)
     });
     let ui_click = macroquad::audio::load_sound("assets/ui_click.wav").await.ok();
+    // issue #117: two more short click variants so hover and confirm do not
+    // repeat one identical sample on every event; each event picks uniformly
+    // at random among its own pool (the original plus the variants).
+    let click_var_b = macroquad::audio::load_sound("assets/ui_click_b.wav").await.ok();
+    let click_var_c = macroquad::audio::load_sound("assets/ui_click_c.wav").await.ok();
+    let click_variants =
+        click_var_b.is_some() as usize + click_var_c.is_some() as usize;
+    eprintln!("ui click: {click_variants}/2 variants loaded (issue #117)");
+    let mut click_rng = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0x9E3779B97F4A7C15, |d| d.as_nanos() as u64)
+        | 1;
     // the original's own UI ratchet click; synth blip as fallback
     let hover_snd = match macroquad::audio::load_sound("assets/orig/ui_ratchet01.wav")
         .await
@@ -4278,7 +4300,20 @@ async fn main() {
                 // rows used to machine-gun ui_swap once per row boundary
                 if hov >= 0 && hover_cd <= 0.0 {
                     hover_cd = 0.25;
+                    // issue #117: vary the hover blip among the original
+                    // ratchet and the two synth variants
+                    let mut pool: Vec<&macroquad::audio::Sound> = Vec::new();
                     if let Some(s) = &hover_snd {
+                        pool.push(s);
+                    }
+                    if let Some(s) = &click_var_b {
+                        pool.push(s);
+                    }
+                    if let Some(s) = &click_var_c {
+                        pool.push(s);
+                    }
+                    if !pool.is_empty() {
+                        let s = pool[click_slot(&mut click_rng, pool.len())];
                         macroquad::audio::play_sound(
                             s,
                             macroquad::audio::PlaySoundParams { looped: false, volume: 0.4 * mv },
@@ -4375,7 +4410,20 @@ async fn main() {
                 usize::MAX
             };
             if act != usize::MAX && clicked {
+                // issue #117: vary the confirm click among the original
+                // and the two synth variants
+                let mut pool: Vec<&macroquad::audio::Sound> = Vec::new();
                 if let Some(s) = &ui_click {
+                    pool.push(s);
+                }
+                if let Some(s) = &click_var_b {
+                    pool.push(s);
+                }
+                if let Some(s) = &click_var_c {
+                    pool.push(s);
+                }
+                if !pool.is_empty() {
+                    let s = pool[click_slot(&mut click_rng, pool.len())];
                     macroquad::audio::play_sound(
                         s,
                         macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv },
@@ -6798,6 +6846,20 @@ mod collision_tests {
         assert_eq!(blip_slot(3), 1);
         assert_eq!(blip_slot(4), 2);
         assert_eq!(blip_slot(99), 2);
+    }
+
+    #[test]
+    fn click_slot_spreads_over_the_pool_and_stays_in_range() {
+        // issue #117: the click-pool picker must hit every slot and never
+        // go out of range
+        let mut seed = 0x123456789abcdef0u64;
+        let mut seen = [false; 3];
+        for _ in 0..3000 {
+            let s = click_slot(&mut seed, 3);
+            assert!(s < 3);
+            seen[s] = true;
+        }
+        assert!(seen.iter().all(|&x| x), "every pool slot must be reachable");
     }
 
     #[test]
