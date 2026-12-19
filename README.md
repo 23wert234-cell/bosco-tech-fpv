@@ -883,3 +883,11 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   gate popup gets the delta too. After the finish, a SPLITS VS BEST panel
   lists every gate's delta (13 per column) when a best existed.
 - Test: an old ghost JSON without splits loads, and splits round-trip.
+
+## Round 33: per-world obstacles (#29, #31, #32)
+
+- Extends Timothy's `build_obstacles` layer instead of rewriting it. `Obstacle` keeps `{p, r, tree, flash}` and gains `sp: Species` (Broadleaf, Pine, Palm, DeadTree, Boulder, Barrier, Crate). Destructibles (#30, #41) can add `hp` on top.
+- `obstacle_profile(world, kind)` sets density, tree share, species lists and the race-line clearance per world family: Alpine/WinterMood dense pines (620 tries, 70 % trees), Rural mixed broadleaf/pine, Desert sparse palms, dead trees and sandstone boulders, City and Stadium concrete jersey barriers and crates with the odd park tree, Industrial dead trees, crates, barriers and boulders, QuarryValley mostly boulders.
+- Collision height comes from `Species::height_k` via `Obstacle::top()`; the push-out + velocity kill + flash contract is unchanged.
+- `draw_obstacle` draws each species as a draw_cube stack. Boulders take the world cliff colour, snow worlds get frosted canopies and snow-tipped pines.
+- Test `every_world_scatters_its_own_species_off_the_race_line` checks species per world, the clear corridor, collision tops and a stable layout across rebuilds.
