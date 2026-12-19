@@ -552,7 +552,9 @@ const ANGLE_MAX: f32 = 55f32.to_radians();
 #[cfg(test)]
 const DEADZONE: f32 = 0.05;
 const EXPO_LEVELS: [f32; 5] = [0.1, 0.2, 0.3, 0.4, 0.5];
-const AUDIO_LEVELS: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
+// six steps down to 10%: the ported original recordings are much hotter
+// than the synths they replaced, so the bottom of the range had to move
+const AUDIO_LEVELS: [f32; 6] = [0.1, 0.2, 0.35, 0.55, 0.8, 1.0];
 const FOV_LEVELS: [f32; 4] = [90.0, 100.0, 110.0, 120.0];
 /// OPTIONS SENSITIVITY: global multiplier on the rate profile (all devices)
 const SENS_LEVELS: [f32; 9] = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5];
@@ -3175,7 +3177,7 @@ async fn main() {
     let mut wind_preset = 2usize; // DA_DefaultWIndPreset unless cycled
     let mut rate_profile = 1usize; // MEDIUM default
     // OPTIONS-tab settings: the menu rows below cycle these live
-    let mut set_audio = 3usize; // AUDIO_LEVELS index -> 100%
+    let mut set_audio = 4usize; // AUDIO_LEVELS index -> 80%
     let mut set_expo = 2usize; // EXPO_LEVELS index -> 0.30
     let mut set_fov = 2usize; // FOV_LEVELS index -> 110
     let mut set_sticks = true;
@@ -4743,7 +4745,7 @@ async fn main() {
         if let Some(m) = &music_snd {
             macroquad::audio::set_sound_volume(
                 m,
-                (0.22 * mv * if set_music { 1.0 } else { 0.0 }).clamp(0.0, 1.0),
+                (0.16 * mv * if set_music { 1.0 } else { 0.0 }).clamp(0.0, 1.0),
             );
         }
 
