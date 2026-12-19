@@ -4025,7 +4025,7 @@ async fn main() {
             // pause holds through the menu overlay now: say so, because the
             // world behind is frozen and that is not obvious from a still
             let (sw, sh) = (screen_width(), screen_height());
-            let msg = "PAUSED — world frozen behind menu";
+            let msg = "PAUSED - world frozen behind menu";
             let w = measure_text(msg, None, 18, 1.0).width;
             draw_rectangle(
                 (sw - w) / 2.0 - 10.0,
