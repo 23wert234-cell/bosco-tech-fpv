@@ -837,3 +837,20 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - Test: the WAV header byte-rate = sample_rate * block_align, the loop is
   >= 4 s, the seam step is no bigger than a normal sample step, and the
   gain curve endpoints hold.
+
+## Round 30 - crash feedback (issues #27, #28)
+
+- Builds on the round 27 collisions (#14). `Drone` records `crash_v`
+  (impact speed) and `crashes` (per run; R or a new race resets it).
+- On a crash: the motors cut to 0 rpm, so the props visibly spin down and
+  the motor sound follows them down; after the respawn they spool up from
+  zero. Camera shake (three incommensurate sines on position and target,
+  amplitude from the impact, decaying ~5/s) in both cameras. Red screen-
+  edge vignette fading over ~1 s, plus a brief full-frame tint on hard
+  hits. "CRASHED  NN km/h" in red while down, and "CRASHES n" under the
+  HUD's GATES/TIME block. Gate bumps give a small shake and flash.
+- `TRYP_CRASH_AT=<tick>` slams the drone into the ground for headless
+  checks: the shot shows the red vignette, CRASHED 49 km/h, CRASHES 1 and
+  the tumbling quad.
+- Not done: controller rumble (Linux joydev has no force feedback; that
+  needs evdev FF and is issue #43).

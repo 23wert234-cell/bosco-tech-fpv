@@ -1108,6 +1108,29 @@ fn default_true() -> bool {
     true
 }
 
+/// screen-edge vignette: a frame of quads whose outer edge has the colour
+/// and inner edge is transparent (used for the crash flash)
+fn draw_vignette(col: Color) {
+    let (w, h) = (screen_width(), screen_height());
+    let (ix, iy) = (w * 0.22, h * 0.22);
+    let clear = Color::new(col.r, col.g, col.b, 0.0);
+    let o = [vec2(0.0, 0.0), vec2(w, 0.0), vec2(w, h), vec2(0.0, h)];
+    let i = [vec2(ix, iy), vec2(w - ix, iy), vec2(w - ix, h - iy), vec2(ix, h - iy)];
+    let mut vs = Vec::with_capacity(8);
+    for p in o {
+        vs.push(Vertex::new2(p.extend(0.0), vec2(0.0, 0.0), col));
+    }
+    for p in i {
+        vs.push(Vertex::new2(p.extend(0.0), vec2(0.0, 0.0), clear));
+    }
+    let mut is: Vec<u16> = Vec::new();
+    for k in 0..4u16 {
+        let (a, b) = (k, (k + 1) % 4);
+        is.extend_from_slice(&[a, b, 4 + b, a, 4 + b, 4 + a]);
+    }
+    draw_mesh(&Mesh { vertices: vs, indices: is, texture: None });
+}
+
 /// Course minimap (issue #16): a square panel with the gate polyline from
 /// the live gate list (start pad first), passed gates dimmed, the next
 /// gate highlighted, the finish marked, and the drone as a heading arrow.
@@ -1592,6 +1615,9 @@ struct Drone {
     ev_bump: bool,
     ev_crash: bool,
     ev_respawn: bool,
+    /// impact speed of the last crash (m/s) and crashes this run (issue #27)
+    crash_v: f32,
+    crashes: u32,
 }
 
 /// collision tuning (issue #14)
@@ -1623,6 +1649,7 @@ impl Drone {
             prev: [0.0; 32], prop: 0.0,
             crash_t: 0.0, tumble: Vec3::ZERO,
             ev_bump: false, ev_crash: false, ev_respawn: false,
+            crash_v: 0.0, crashes: 0,
         }
     }
 
@@ -1645,11 +1672,13 @@ impl Drone {
         self.rot * Vec3::Y
     }
 
-    fn crash(&mut self) {
+    fn crash(&mut self, impact: f32) {
         if self.crash_t > 0.0 {
             return;
         }
         self.crash_t = CRASH_RESPAWN_S;
+        self.crash_v = impact;
+        self.crashes += 1;
         // tumble about the axis the impact would roll it over
         let h = Vec3::new(self.vel.x, 0.0, self.vel.z);
         let axis = self.rot.inverse() * h.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
@@ -1705,7 +1734,7 @@ impl Drone {
                     self.vel -= n * vn * 1.3;
                     g.flash = 1.0;
                     if impact > CRASH_GATE_V {
-                        self.crash();
+                        self.crash(impact);
                     } else if impact > 0.5 {
                         self.ev_bump = true;
                     }
@@ -1736,7 +1765,13 @@ impl Drone {
         if self.racing && !self.finished && race_live {
             self.race_t += dt;
         }
-        let target = RPM_IDLE + (RPM_FULL - RPM_IDLE) * self.thr_cmd.powf(1.6);
+        // crashed: the ESC cuts the motors and the props spin down to a
+        // stop (issue #28); after the respawn they spool up from zero
+        let target = if self.crash_t > 0.0 {
+            0.0
+        } else {
+            RPM_IDLE + (RPM_FULL - RPM_IDLE) * self.thr_cmd.powf(1.6)
+        };
         self.rpm += (target - self.rpm) * (dt / MOTOR_SPOOL).min(1.0);
         // pre-start hold: motors spool and telemetry runs, but the drone
         // stays pinned to the pad until StartMatch (isStarting in the exe).
@@ -1814,7 +1849,7 @@ impl Drone {
             // impact speed into the slope decides land vs crash
             let n = terrain.normal(self.pos.x, self.pos.z);
             if -self.vel.dot(n) > CRASH_GROUND_V {
-                self.crash();
+                self.crash(-self.vel.dot(n));
             }
             if self.crash_t > 0.0 {
                 self.tumble *= 0.6;
@@ -2896,6 +2931,11 @@ async fn main() {
     let mut last_gate_t = 0.0f32;
     // finish screen: this run set a new best time on the course
     let mut new_record = false;
+    // crash feedback (issues #27/#28): camera shake amplitude and the red
+    // flash/vignette level, both 0..1 and decaying
+    let mut shake = 0.0f32;
+    let mut hit_flash = 0.0f32;
+    let crash_at: Option<u32> = std::env::var("TRYP_CRASH_AT").ok().and_then(|v| v.parse().ok());
 
     let mut drone = Drone::new();
     let mut fpv = std::env::var("TRYP_CHASE").is_err();
@@ -4054,6 +4094,23 @@ async fn main() {
                 }
             }
         }
+        // dev hook: TRYP_CRASH_AT=<tick> slams the drone into the ground
+        if crash_at == Some(tick) {
+            drone.pos.y = terrain.height(drone.pos.x, drone.pos.z).max(0.0) + 0.4;
+            drone.vel = Vec3::new(4.0, -14.0, -6.0);
+        }
+        // crash feedback (issues #27/#28): shake + red flash scale with the
+        // impact; a bump gives a small kick
+        if drone.ev_crash {
+            let k = (drone.crash_v / 15.0).clamp(0.35, 1.0);
+            shake = shake.max(k);
+            hit_flash = hit_flash.max(k);
+        } else if drone.ev_bump {
+            shake = shake.max(0.12);
+            hit_flash = hit_flash.max(0.15);
+        }
+        shake *= (-5.0 * dt).exp();
+        hit_flash = (hit_flash - dt).max(0.0);
         // collision sounds (issue #14)
         if std::mem::take(&mut drone.ev_bump) {
             if let Some(sn) = &snd_thud {
@@ -4247,8 +4304,13 @@ async fn main() {
             // idling at 12% - a restart now begins quiet and spools up
             let armed = drone.racing || drone.thr_cmd > 0.05;
             let run = if paused || !armed { 0.0 } else { 1.0 };
-            let vol = (0.45 * (0.12 + 0.88 * drone.thr_cmd) * mv * motor_fade * run)
-                .clamp(0.0, 1.0);
+            // crashed: the motor level follows the props spinning down
+            let level = if drone.crash_t > 0.0 {
+                0.12 * (drone.rpm / RPM_IDLE).min(1.0)
+            } else {
+                0.12 + 0.88 * drone.thr_cmd
+            };
+            let vol = (0.45 * level * mv * motor_fade * run).clamp(0.0, 1.0);
             motor_sm += (vol - motor_sm) * (dt * 25.0).min(1.0);
             // the decoded recording is mic'd wash (hiss-forward) so it sits
             // under the synth as "air"; the synth carries the tone
@@ -4300,6 +4362,17 @@ async fn main() {
             cam.target = drone.pos + hf * 0.4;
             cam.up = Vec3::new(0.0, 1.0, 0.0);
             cam.fovy = 70f32.to_radians();
+        }
+        if shake > 0.01 {
+            // camera shake: a few incommensurate sines, amplitude from the hit
+            let t = get_time() as f32;
+            let j = Vec3::new(
+                (t * 53.0).sin() + 0.5 * (t * 97.0).sin(),
+                (t * 61.0).cos() + 0.5 * (t * 89.0).sin(),
+                (t * 47.0).sin(),
+            ) * (0.09 * shake);
+            cam.position += j;
+            cam.target += j * 1.6;
         }
         if std::env::var("TRYP_TOP").is_ok() {
             cam.position = Vec3::new(0.0, 500.0, -430.0);
@@ -4763,6 +4836,23 @@ async fn main() {
             draw_rectangle(cx - 1.0, cy - 1.0, 2.0, 2.0, WHITE);
         }
         hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        if drone.crashes > 0 {
+            hud_text(&format!("CRASHES {}", drone.crashes), screen_width() - 150.0, 134.0, 18.0, Color::new(1.0, 0.4, 0.35, 1.0));
+        }
+        // crash flash (issues #27/#28): a red vignette fading over ~1 s
+        // plus a brief full-frame tint, and CRASHED with the impact speed
+        if hit_flash > 0.0 {
+            draw_vignette(Color::new(0.9, 0.05, 0.02, (0.75 * hit_flash).min(0.75)));
+            let tint = ((hit_flash - 0.7) / 0.3).clamp(0.0, 1.0) * 0.35;
+            if tint > 0.0 {
+                draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.9, 0.05, 0.02, tint));
+            }
+        }
+        if drone.crash_t > 0.0 {
+            let msg = format!("CRASHED  {:.0} km/h", drone.crash_v * 3.6);
+            let tw = measure_text(&msg, None, 48, 1.0).width;
+            hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * 0.36, 48.0, Color::new(1.0, 0.25, 0.2, 1.0));
+        }
         hud_text(&format!("RPM {}", drone.rpm as u32), screen_width() - 150.0, 58.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
         hud_text(
             &format!("TIME {:.1}", drone.race_t),
@@ -5796,6 +5886,14 @@ mod collision_tests {
         d.vel = Vec3::new(0.0, -12.0, -4.0);
         d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
         assert!(d.crash_t > 0.0);
+        assert_eq!(d.crashes, 1);
+        assert!(d.crash_v > 10.0, "impact speed recorded: {}", d.crash_v);
+        // motors cut: the props spin down to (almost) a stop before respawn
+        let rpm0 = d.rpm;
+        for _ in 0..80 {
+            d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        assert!(d.crash_t > 0.0 && d.rpm < rpm0 * 0.1, "rpm {rpm0} -> {}", d.rpm);
         let mut d = Drone::new();
         d.racing = true;
         d.on_pad = false;
