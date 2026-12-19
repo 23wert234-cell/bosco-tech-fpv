@@ -78,6 +78,121 @@ struct Palette {
     snow: bool,
     /// QuarryValley only: use the real extracted landscape heightmap
     real: bool,
+    /// world family: picks the course shape, terrain profile and landmarks
+    kind: WorldKind,
+    course: CourseProfile,
+}
+
+/// World families. The real gate transforms are not in the paks (scanned
+/// negative, see Parked), so courses stay ours: each family flies a
+/// different polyline shape and gets its own landmark set, so worlds stop
+/// looking like palette swaps of one map.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum WorldKind {
+    /// quarries / plants / mines: factory halls, silos, container yards
+    Industrial,
+    /// city and park worlds: building rows, tight chicanes
+    City,
+    /// mountain / snow: pines and a chalet, climbing S-curves
+    Alpine,
+    /// desert: step pyramids and obelisks, long sweeps
+    Desert,
+    /// stadium: grandstands and floodlight masts
+    Stadium,
+    /// countryside: barns, trees, a wind turbine
+    Rural,
+}
+
+/// Course polyline family + terrain profile for one world.
+#[derive(Clone, Copy, Debug)]
+struct CourseProfile {
+    /// 0 classic sine, 1 long sweep, 2 chicane, 3 climbing S-curve
+    family: u8,
+    /// lateral amplitude (m) and phase speed per gate
+    amp: f32,
+    freq: f32,
+    /// gate-to-gate distance along -z (m)
+    spacing: f32,
+    /// gate bottom-bar height and its variation (m)
+    y_base: f32,
+    y_var: f32,
+    /// half-width of the flat race corridor (m)
+    corridor: f32,
+    /// multiplier on the procedural undulation outside the corridor
+    rough: f32,
+    /// depth multiplier of the sunken pit floor (quarry = 1; city and
+    /// stadium worlds sit on level ground so their buildings stay in view)
+    pit: f32,
+}
+
+impl CourseProfile {
+    /// course extent: the last gate sits no further than z = -810
+    fn t_max(&self) -> f32 {
+        (750.0 / self.spacing).floor()
+    }
+    /// centre of the course at gate parameter t: (x, gate bottom y)
+    fn at(&self, t: f32, seed: f32) -> (f32, f32) {
+        let x = match self.family {
+            1 => self.amp * ((self.freq * t + seed).sin() + 0.35 * (self.freq * 0.37 * t + 2.1 * seed).sin()) / 1.35,
+            2 => {
+                // chicane: fast alternation with a slow drift so the line
+                // is not a pure zig-zag
+                self.amp * (self.freq * t + seed).sin() + 0.6 * self.amp * (0.21 * t + seed).sin()
+            }
+            _ => self.amp * (self.freq * t + seed).sin(),
+        };
+        let y = if self.family == 3 {
+            // climbing S: the line rises and falls over the course
+            self.y_base + self.y_var * 0.5 * (1.0 - (0.32 * t + seed * 0.5).cos())
+        } else {
+            self.y_base + self.y_var * (0.55 * t + seed * 0.7).sin()
+        };
+        (x, y)
+    }
+    /// course centre x at world z (shared by the terrain corridor and the
+    /// landmark placement so both follow the gate line)
+    fn center_x(&self, z: f32, seed: f32) -> f32 {
+        if z > 0.0 {
+            0.0
+        } else if z > -60.0 {
+            // blend from the spawn pad into the first gate's meander so the
+            // flat ribbon meets the gate line without a kink
+            self.at(0.0, seed).0 * (-z / 60.0).min(1.0)
+        } else {
+            let t = ((-z - 60.0) / self.spacing).min(self.t_max());
+            self.at(t, seed).0
+        }
+    }
+}
+
+fn world_kind(world: &str) -> WorldKind {
+    match world {
+        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | "Rudersdorf" => {
+            WorldKind::Industrial
+        }
+        "Paris" | "ChinaRace" | "Disney" | "Festival" | "61RA" | "SpecialBeef" => WorldKind::City,
+        "AlpineRide" | "WinterMood" => WorldKind::Alpine,
+        "DesertLostTemple" => WorldKind::Desert,
+        "Stadium" => WorldKind::Stadium,
+        _ => WorldKind::Rural,
+    }
+}
+
+fn course_profile(world: &str, kind: WorldKind) -> CourseProfile {
+    let p = |family, amp, freq, spacing, y_base, y_var, corridor, rough, pit| CourseProfile {
+        family, amp, freq, spacing, y_base, y_var, corridor, rough, pit,
+    };
+    match kind {
+        // QuarryValley keeps 30 m spacing: QuarryMaster's 26 real gates
+        // must fit the basin. Long sweeps across the pit floor.
+        WorldKind::Industrial if world == "QuarryValley" => p(1, 34.0, 0.32, 30.0, 4.0, 3.0, 80.0, 1.0, 1.0),
+        WorldKind::Industrial => p(0, 24.0, 0.9, 30.0, 4.0, 3.0, 65.0, 0.8, 0.8),
+        WorldKind::City => p(2, 7.0, 1.55, 22.0, 3.0, 1.2, 40.0, 0.35, 0.0),
+        WorldKind::Alpine => p(3, 26.0, 0.55, 30.0, 3.0, 9.0, 55.0, 1.6, 0.6),
+        WorldKind::Desert => p(1, 45.0, 0.22, 34.0, 4.5, 2.5, 90.0, 0.7, 0.3),
+        WorldKind::Stadium => p(0, 14.0, 1.1, 24.0, 3.0, 1.5, 50.0, 0.3, 0.0),
+        WorldKind::Rural => p(0, 24.0, 0.9, 30.0, 4.0, 3.0, 70.0, 1.0, 0.4),
+    }
 }
 
 /// Real QuarryValley landscape relief: 1024x1024 f32 metres, extracted from
@@ -130,6 +245,7 @@ fn palette_for(world: &str) -> Palette {
         // QuarryValley: dusty quarry floor, anchored by extracted textures
         _ => ([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0]),
     };
+    let kind = world_kind(world);
     Palette {
         sky,
         ground,
@@ -137,6 +253,8 @@ fn palette_for(world: &str) -> Palette {
         seed: course_seed(world, ""),
         snow: world == "WinterMood",
         real: world == "QuarryValley",
+        kind,
+        course: course_profile(world, kind),
     }
 }
 
@@ -161,11 +279,6 @@ fn course_seed(world: &str, course: &str) -> f32 {
         h = h.wrapping_mul(16777619);
     }
     (h % 6283) as f32 / 1000.0
-}
-
-/// lateral offset of the course centreline at t gates downstream
-fn course_x(t: f32, seed: f32) -> f32 {
-    (t * 0.9 + seed).sin() * 24.0
 }
 
 fn course_list(w: &WorldEntry) -> Vec<String> {
@@ -220,25 +333,18 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let ang = dz.atan2(x);
             // distance to the race-course polyline (gate centres), so the flat
             // corridor ribbon follows the course instead of a straight band
-            let cx = if z > 0.0 {
-                0.0
-            } else if z > -60.0 {
-                // blend from the spawn pad into the first gate's meander so
-                // the flat ribbon meets the gate line without a kink
-                course_x(0.0, pal.seed) * (-z / 60.0).min(1.0)
-            } else if z > -810.0 {
-                course_x((-z - 60.0) / 30.0, pal.seed)
-            } else {
-                course_x(25.0, pal.seed)
-            };
-            let f = ss(((x - cx).abs() - 70.0) / 60.0);
-            let und = f
+            let cx = pal.course.center_x(z, pal.seed);
+            // per-world corridor width and roughness (city worlds are flat
+            // and narrow, alpine ones rough)
+            let f = ss(((x - cx).abs() - pal.course.corridor) / 60.0);
+            let rough = pal.course.rough;
+            let und = rough * f
                 * (5.0 * (x * 0.013 + pal.seed).sin() * (z * 0.011 + pal.seed * 0.7).cos()
                     + 2.5 * (x * 0.031 + 1.7 + pal.seed).sin() * (z * 0.027 + pal.seed * 1.3).sin());
             // undulating pit floor between the corridor and the cliff foot;
             // faded out inside the race corridor or the course floor sinks
             let pf = ss((rr - 200.0) / 230.0) * f;
-            let pit = pf * (-90.0 + 40.0 * (x * 0.008 + 2.0 + pal.seed).sin() * (z * 0.006 + pal.seed * 0.9).cos());
+            let pit = pal.course.pit * pf * (-90.0 + 40.0 * (x * 0.008 + 2.0 + pal.seed).sin() * (z * 0.006 + pal.seed * 0.9).cos());
             // cliff step; per-angle height variation, as the old quad ring had.
             // faded inside the corridor so the valley opens at both ends
             let wall = ss((rr - 430.0) / 210.0)
@@ -1111,23 +1217,24 @@ fn synth_blip() -> Vec<u8> {
 /// gate chain along the course meander; qv_master reproduces the real
 /// QuarryMaster shape order (square checkpoints, door, 5x5, tower, end),
 /// other courses get a seeded shape pattern
-fn build_gates(seed: f32, qv_master: bool) -> Vec<Gate> {
+fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
     const SHAPES: [u8; 26] = [
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 5,
     ];
+    // the gate count fits the basin (last gate z >= -810) and the 32-slot
+    // crossing detector array
+    let n_max = (prof.t_max() as usize + 1).min(32);
     let n = if qv_master {
         26
     } else {
         14 + ((seed * 977.0).floor() as usize % 12)
-    };
+    }
+    .min(n_max);
     let mut gates = Vec::new();
     for i in 0..n {
         let t = i as f32;
-        let c = Vec3::new(
-            course_x(t, seed),
-            4.0 + (t * 0.55 + seed * 0.7).sin() * 3.0,
-            -60.0 - t * 30.0,
-        );
+        let (x, y) = prof.at(t, seed);
+        let c = Vec3::new(x, y.max(1.0), -60.0 - t * prof.spacing);
         let shape = if qv_master {
             SHAPES[i]
         } else if i + 1 == n {
@@ -1163,6 +1270,187 @@ fn conf() -> macroquad::conf::Conf {
     c.draw_call_vertex_capacity = 65536;
     c.draw_call_index_capacity = 524288;
     c
+}
+
+/// One static box of world dressing: centre, FULL size (draw_cube extents),
+/// colour.
+type Landmark = (Vec3, Vec3, Color);
+
+/// Per-family static landmarks, built once per race start off the racing
+/// line (relative to the course centre at that z) and sat on the terrain.
+/// Only boxes: no new mesh formats, drawn with draw_cube.
+fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
+    let mut out: Vec<Landmark> = Vec::new();
+    let prof = pal.course;
+    let seed = pal.seed;
+    let mut st = (seed * 100_000.0) as u32 ^ 0x9e37_79b9;
+    let mut rnd = move || {
+        st = st.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (st >> 8) as f32 / 16_777_216.0
+    };
+    // box with its bottom on the ground at (cx + dx, z); sunk 1 m so slopes
+    // show no gap
+    let put = |out: &mut Vec<Landmark>, dx: f32, z: f32, lift: f32, w: f32, h: f32, d: f32, col: Color| {
+        let x = prof.center_x(z, seed) + dx;
+        let gy = terrain.height(x, z) - 1.0 + lift;
+        out.push((Vec3::new(x, gy + (h + 1.0) * 0.5, z), Vec3::new(w, h + 1.0, d), col));
+    };
+    let side = |i: usize| if i % 2 == 0 { 1.0f32 } else { -1.0 };
+    let edge = prof.corridor;
+    match pal.kind {
+        WorldKind::Industrial => {
+            // quarry factory cluster (promo shot c10b995c): halls, silos, a
+            // chimney and stacked containers between the valley walls
+            let fac = |t: f32| Color::new(0.35 + 0.3 * t, 0.33 + 0.28 * t, 0.3 + 0.26 * t, 1.0);
+            for &(x, z, w, h, d, t) in &[
+                (95.0f32, -250.0f32, 34.0, 14.0, 20.0, 0.3),
+                (120.0, -290.0, 22.0, 10.0, 26.0, 0.5),
+                (78.0, -320.0, 16.0, 18.0, 16.0, 0.2),
+                (110.0, -360.0, 40.0, 12.0, 24.0, 0.4),
+                (-95.0, -300.0, 28.0, 12.0, 22.0, 0.35),
+                (-125.0, -350.0, 20.0, 16.0, 20.0, 0.5),
+                (-80.0, -420.0, 36.0, 11.0, 22.0, 0.3),
+                (-120.0, -470.0, 24.0, 13.0, 18.0, 0.45),
+            ] {
+                put(&mut out, x, z, 0.0, w, h, d, fac(t));
+            }
+            for &(x, z, h, r, t) in &[
+                (70.0f32, -290.0f32, 24.0f32, 10.0f32, 0.7f32),
+                (70.0, -278.0, 24.0, 10.0, 0.7),
+                (88.0, -262.0, 44.0, 5.0, 0.15),
+            ] {
+                put(&mut out, x, z, 0.0, r, h, r, fac(t));
+            }
+            for &(x, z, stack, r, g, b) in &[
+                (62.0f32, -310.0f32, 0.0f32, 0.55f32, 0.15f32, 0.1f32),
+                (62.0, -316.0, 0.0, 0.2, 0.3, 0.5),
+                (62.0, -322.0, 0.0, 0.5, 0.45, 0.2),
+                (62.0, -310.0, 1.0, 0.55, 0.15, 0.1),
+                (62.0, -316.0, 1.0, 0.6, 0.55, 0.2),
+                (70.0, -330.0, 0.0, 0.25, 0.35, 0.55),
+                (70.0, -336.0, 0.0, 0.5, 0.2, 0.15),
+                (70.0, -330.0, 1.0, 0.3, 0.4, 0.4),
+                (-70.0, -360.0, 0.0, 0.55, 0.5, 0.15),
+                (-70.0, -366.0, 0.0, 0.2, 0.25, 0.45),
+                (-70.0, -360.0, 1.0, 0.45, 0.2, 0.2),
+                (-78.0, -380.0, 0.0, 0.3, 0.4, 0.5),
+            ] {
+                put(&mut out, x, z, stack * 2.6, 2.6, 1.6, 6.2, Color::new(r, g, b, 1.0));
+            }
+        }
+        WorldKind::City => {
+            // building rows lining both sides of the course
+            for i in 0..36 {
+                let z = -70.0 - i as f32 * 21.0 - rnd() * 8.0;
+                let w = 10.0 + rnd() * 10.0;
+                let dx = side(i) * (edge * 0.6 + 6.0 + w * 0.5 + rnd() * 20.0);
+                let h = 10.0 + rnd() * rnd() * 50.0;
+                let g = 0.55 + rnd() * 0.3;
+                let col = Color::new(g, g * (0.92 + rnd() * 0.08), g * (0.84 + rnd() * 0.1), 1.0);
+                put(&mut out, dx, z, 0.0, w, h, 10.0 + rnd() * 8.0, col);
+            }
+            // landmark tower near mid-course: four tapering tiers + spire
+            let z = -380.0;
+            let dx = edge + 40.0;
+            let tc = Color::new(0.42, 0.36, 0.30, 1.0);
+            let mut lift = 0.0;
+            for (w, h) in [(22.0f32, 20.0f32), (14.0, 26.0), (8.0, 24.0), (4.0, 18.0), (1.2, 14.0)] {
+                put(&mut out, dx, z, lift, w, h, w, tc);
+                lift += h;
+            }
+        }
+        WorldKind::Alpine => {
+            let (needle, trunk) = if pal.snow {
+                (Color::new(0.80, 0.86, 0.84, 1.0), Color::new(0.30, 0.24, 0.20, 1.0))
+            } else {
+                (Color::new(0.10, 0.30, 0.14, 1.0), Color::new(0.32, 0.22, 0.14, 1.0))
+            };
+            // pines scattered off the course, three shrinking tiers each
+            for i in 0..60 {
+                let z = -40.0 - rnd() * 760.0;
+                let dx = side(i) * (edge * 0.7 + 4.0 + rnd() * 140.0);
+                let s = 0.7 + rnd() * 0.8;
+                put(&mut out, dx, z, 0.0, 0.8 * s, 3.0 * s, 0.8 * s, trunk);
+                let mut lift = 2.5 * s;
+                for (w, h) in [(6.0f32, 4.0f32), (4.4, 3.6), (2.6, 3.2)] {
+                    put(&mut out, dx, z, lift, w * s, h * s, w * s, needle);
+                    lift += h * s * 0.8;
+                }
+            }
+            // chalet: wooden body + two-step roof
+            let z = -300.0;
+            let dx = -(edge + 18.0);
+            put(&mut out, dx, z, 0.0, 14.0, 7.0, 10.0, Color::new(0.45, 0.30, 0.18, 1.0));
+            put(&mut out, dx, z, 7.0, 16.0, 1.6, 12.0, Color::new(0.30, 0.12, 0.10, 1.0));
+            put(&mut out, dx, z, 8.6, 10.0, 1.6, 7.0, Color::new(0.30, 0.12, 0.10, 1.0));
+        }
+        WorldKind::Desert => {
+            let sand = |k: f32| Color::new(0.78 - k, 0.64 - k, 0.42 - k, 1.0);
+            // two step pyramids
+            for &(dx, z, base) in &[(edge + 60.0, -260.0f32, 70.0f32), (-(edge + 90.0), -560.0, 90.0)] {
+                let mut lift = 0.0;
+                let mut w = base;
+                for k in 0..7 {
+                    put(&mut out, dx, z, lift, w, 6.0, w, sand(k as f32 * 0.02));
+                    lift += 6.0;
+                    w *= 0.8;
+                }
+            }
+            // obelisks flanking the course
+            for i in 0..6 {
+                let z = -120.0 - i as f32 * 120.0;
+                let dx = side(i) * (edge * 0.6 + 10.0);
+                put(&mut out, dx, z, 0.0, 3.0, 2.0, 3.0, sand(0.1));
+                put(&mut out, dx, z, 2.0, 1.8, 14.0, 1.8, sand(0.04));
+            }
+        }
+        WorldKind::Stadium => {
+            // tiered grandstands on both sides + floodlight masts
+            let stand = Color::new(0.50, 0.52, 0.58, 1.0);
+            for sgn in [-1.0f32, 1.0] {
+                for seg in 0..4 {
+                    let z = -150.0 - seg as f32 * 140.0;
+                    for tier in 0..4 {
+                        let dx = sgn * (edge + 10.0 + tier as f32 * 6.0);
+                        put(&mut out, dx, z, 0.0, 6.0, 3.0 + tier as f32 * 3.0, 110.0, stand);
+                    }
+                    let dx = sgn * (edge + 40.0);
+                    put(&mut out, dx, z + 60.0, 0.0, 1.2, 36.0, 1.2, Color::new(0.3, 0.3, 0.32, 1.0));
+                    put(&mut out, dx, z + 60.0, 36.0, 5.0, 2.5, 1.0, Color::new(0.95, 0.95, 0.85, 1.0));
+                }
+            }
+        }
+        WorldKind::Rural => {
+            let leaf = Color::new(0.20, 0.38, 0.16, 1.0);
+            let trunk = Color::new(0.32, 0.22, 0.14, 1.0);
+            for i in 0..30 {
+                let z = -40.0 - rnd() * 760.0;
+                let dx = side(i) * (edge * 0.7 + 4.0 + rnd() * 160.0);
+                let s = 0.8 + rnd() * 0.7;
+                put(&mut out, dx, z, 0.0, 0.9 * s, 3.5 * s, 0.9 * s, trunk);
+                put(&mut out, dx, z, 3.0 * s, 5.0 * s, 4.5 * s, 5.0 * s, leaf);
+            }
+            // barns with darker roofs
+            for (k, &(dx, z)) in [(edge + 25.0, -200.0f32), (-(edge + 35.0), -470.0), (edge + 50.0, -640.0)]
+                .iter()
+                .enumerate()
+            {
+                let red = Color::new(0.55 - k as f32 * 0.05, 0.16, 0.12, 1.0);
+                put(&mut out, dx, z, 0.0, 16.0, 8.0, 24.0, red);
+                put(&mut out, dx, z, 8.0, 17.0, 2.0, 25.0, Color::new(0.25, 0.22, 0.22, 1.0));
+            }
+            // wind turbine: mast, nacelle, three static blades
+            let dx = -(edge + 90.0);
+            let z = -330.0;
+            let white = Color::new(0.92, 0.92, 0.92, 1.0);
+            put(&mut out, dx, z, 0.0, 2.0, 50.0, 2.0, white);
+            put(&mut out, dx, z, 50.0, 3.0, 3.0, 6.0, white);
+            put(&mut out, dx, z, 51.0, 1.0, 22.0, 0.6, white);
+            put(&mut out, dx + 9.5, z, 45.5, 19.0, 1.0, 0.6, white);
+            put(&mut out, dx - 9.5, z, 45.5, 19.0, 1.0, 0.6, white);
+        }
+    }
+    out
 }
 
 /// scattered quarry boulders: one irregular-octahedron template baked into a
@@ -1317,13 +1605,13 @@ async fn main() {
     cur_pal.seed = course_seed("QuarryValley", "QuarryMaster");
     // gates and the terrain corridor must share ONE seed or the flat ribbon
     // misses the gate line and the map looks unlevel
-    let mut gates = build_gates(cur_pal.seed, true);
+    let mut gates = build_gates(cur_pal.seed, true, &cur_pal.course);
     let mut race_label = String::from("QUARRY VALLEY / QUARRYMASTER");
     // the terrain meshes, height sampler and boulder scatter only change with
     // the world/course, so they are built once per race start - they used to
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
     // logged on EVERY frame
-    let make_world = |pal: &Palette| -> (Mesh, Mesh, Terrain, Mesh) {
+    let make_world = |pal: &Palette| -> (Mesh, Mesh, Terrain, Mesh, Vec<Landmark>) {
         let (g, c, t) = if pal.snow {
             build_terrain(&snow_road, &cliff_snow, pal)
         } else {
@@ -1337,9 +1625,11 @@ async fn main() {
             c.indices.len()
         );
         let rocks = build_rocks(&t);
-        (g, c, t, rocks)
+        let marks = build_landmarks(pal, &t);
+        eprintln!("world: {:?} course {:?} landmarks {}", pal.kind, pal.course, marks.len());
+        (g, c, t, rocks, marks)
     };
-    let (mut relief, mut cliffs, mut terrain, mut rocks) = make_world(&cur_pal);
+    let (mut relief, mut cliffs, mut terrain, mut rocks, mut landmarks) = make_world(&cur_pal);
     // ghost / best time / best medal belong to one course
     let mut course_key = String::from("QuarryValley/QuarryMaster");
     let mut kbd_thr = 0.0f32;
@@ -2069,8 +2359,9 @@ async fn main() {
                 gates = build_gates(
                     cur_pal.seed,
                     w.world == "QuarryValley" && course == "QuarryMaster",
+                    &cur_pal.course,
                 );
-                (relief, cliffs, terrain, rocks) = make_world(&cur_pal);
+                (relief, cliffs, terrain, rocks, landmarks) = make_world(&cur_pal);
                 // (the gate crossing detectors are seeded by Drone::update
                 // during the countdown hold, for every restart path)
                 let key = format!("{}/{}", w.world, course);
@@ -2357,64 +2648,10 @@ async fn main() {
             None,
             Color::new(lamp.0, lamp.1, lamp.2, 1.0),
         );
-        // quarry factory cluster off the racing line (promo shot c10b995c):
-        // halls, silos and a chimney between the valley walls
-        let fac_col = |t: f32| Color::new(0.35 + 0.3 * t, 0.33 + 0.28 * t, 0.3 + 0.26 * t, 1.0);
-        for &(x, z, w, h, d, t) in &[
-            (95.0f32, -250.0f32, 34.0, 14.0, 20.0, 0.3),
-            (120.0, -290.0, 22.0, 10.0, 26.0, 0.5),
-            (78.0, -320.0, 16.0, 18.0, 16.0, 0.2),
-            (110.0, -360.0, 40.0, 12.0, 24.0, 0.4),
-            (-95.0, -300.0, 28.0, 12.0, 22.0, 0.35),
-            (-125.0, -350.0, 20.0, 16.0, 20.0, 0.5),
-            (-80.0, -420.0, 36.0, 11.0, 22.0, 0.3),
-            (-120.0, -470.0, 24.0, 13.0, 18.0, 0.45),
-        ] {
-            // footprint sits on the relief; sunk 1 m so the low side of a
-            // slope does not show a gap
-            let gy = terrain.height(x, z) - 1.0;
-            draw_cube(
-                // draw_cube takes FULL extents: the old half-size cube
-                // centred at h/2 floated a quarter of its height in the air
-                Vec3::new(x, gy + (h + 1.0) * 0.5, z),
-                Vec3::new(w, h + 1.0, d),
-                None,
-                fac_col(t),
-            );
-        }
-        for &(x, z, hh, r, t) in &[
-            (70.0f32, -290.0f32, 12.0f32, 5.0f32, 0.7f32),
-            (70.0, -278.0, 12.0, 5.0, 0.7),
-            (88.0, -262.0, 22.0, 2.5, 0.15),
-        ] {
-            let gy = terrain.height(x, z) - 1.0;
-            // silos / chimney: hh = half height, r = half width
-            draw_cube(Vec3::new(x, gy + hh, z), Vec3::new(2.0 * r, 2.0 * hh, 2.0 * r), None, fac_col(t));
-        }
-        // container yards off the racing line (the promo quarry shot shows
-        // stacked shipping containers and clutter by the factory halls)
-        const CONT: [(f32, f32, f32, f32, f32, f32); 12] = [
-            (62.0, -310.0, 0.0, 0.55, 0.15, 0.1), // x, z, stack, r, g, b
-            (62.0, -316.0, 0.0, 0.2, 0.3, 0.5),
-            (62.0, -322.0, 0.0, 0.5, 0.45, 0.2),
-            (62.0, -310.0, 1.0, 0.55, 0.15, 0.1),
-            (62.0, -316.0, 1.0, 0.6, 0.55, 0.2),
-            (70.0, -330.0, 0.0, 0.25, 0.35, 0.55),
-            (70.0, -336.0, 0.0, 0.5, 0.2, 0.15),
-            (70.0, -330.0, 1.0, 0.3, 0.4, 0.4),
-            (-70.0, -360.0, 0.0, 0.55, 0.5, 0.15),
-            (-70.0, -366.0, 0.0, 0.2, 0.25, 0.45),
-            (-70.0, -360.0, 1.0, 0.45, 0.2, 0.2),
-            (-78.0, -380.0, 0.0, 0.3, 0.4, 0.5),
-        ];
-        for &(x, z, st, r, g, b) in CONT.iter() {
-            let y = terrain.height(x, z) + 1.3 + st * 2.6;
-            draw_cube(
-                Vec3::new(x, y, z),
-                Vec3::new(2.6, 2.6, 6.2),
-                None,
-                Color::new(r, g, b, 1.0),
-            );
+        // per-world landmarks (factory cluster for industrial worlds,
+        // buildings, pines, pyramids, grandstands, barns), built per race
+        for (c, sz, col) in &landmarks {
+            draw_cube(*c, *sz, None, *col);
         }
         // gates
         for (i, g) in gates.iter().enumerate() {
@@ -3306,7 +3543,8 @@ mod tests {
 
     #[test]
     fn gates_face_the_course_and_count_forward_only() {
-        let mut gates = build_gates(1.234, true);
+        let pal = palette_for("QuarryValley");
+        let mut gates = build_gates(1.234, true, &pal.course);
         for w in gates.windows(2) {
             let dir = (w[1].c - w[0].c).normalize();
             assert!(w[0].normal().dot(dir) > 0.99);
