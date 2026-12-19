@@ -134,6 +134,18 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Round-16 playtest residuals, three fixes: (a) the calibration bar panels
+  now rewire mis-wired sticks - per-axis travel from rest (`cal_act`) is
+  tracked and if either of a panel's default axes stays silent the panel
+  pair is replaced by the most active axes of the same candidate pool
+  (gamepad left {0,1,4,5}, right {2,3,6,7}; radio {0..3}), so a pad whose
+  right stick sits on unexpected axes calibrates and flies correctly;
+  (b) the propeller loop mix went noise-forward (hiss 0.55→0.80, blade-pass
+  tones 0.34→0.16, AM depth 0.15→0.06) because the tonal partials were the
+  "ringing" heard whenever the throttle moved; (c) `TRYP_DBGAXES=1` prints
+  raw + normalised stick readings once a second so a misbehaving pad can be
+  reported with exact numbers. Verified: headless render byte-identical to
+  the round-15 shot (no pad in the sandbox, so the default pair path).
 - Original calibration ported exactly: `GUI__Common_Dialogs_W_Calibration`
   (pakchunk100) is one dialog - "Move your axes in the corners until all the
   bars are full.", a LEFT/RIGHT stick panel each with horizontal + vertical

@@ -359,12 +359,15 @@ fn make_prop() -> Vec<u8> {
             let hiss = (lp1 - lp2) * 2.2;
             // blade-pass tones: 360/720/1080 Hz + 128 Hz rumble, whole
             // cycles in t_last; 6 Hz blade wobble (24 cycles in the loop)
-            let am = 0.85 + 0.15 * (2.0 * std::f32::consts::PI * 6.0 * t).sin();
+            let am = 0.94 + 0.06 * (2.0 * std::f32::consts::PI * 6.0 * t).sin();
             let tone = 0.50 * (2.0 * std::f32::consts::PI * 360.0 * t).sin()
                 + 0.28 * (2.0 * std::f32::consts::PI * 720.0 * t).sin()
                 + 0.16 * (2.0 * std::f32::consts::PI * 1080.0 * t).sin()
                 + 0.30 * (2.0 * std::f32::consts::PI * 128.0 * t).sin();
-            let v = (hiss * 0.55 + tone * am * 0.34).clamp(-1.0, 1.0) * 0.6;
+            // noise-forward mix: the blade-pass tones are what read as
+            // "ringing" whenever the throttle moved, so they stay a hint
+            // under the wash instead of a feature of it
+            let v = (hiss * 0.80 + tone * am * 0.16).clamp(-1.0, 1.0) * 0.6;
             pcm.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes());
         }
     }
@@ -1125,6 +1128,8 @@ async fn main() {
     let demo = std::env::var("TRYP_DEMO").is_ok();
     let flip = std::env::var("TRYP_FLIP").is_ok();
     let pause_env = std::env::var("TRYP_PAUSE").is_ok();
+    // TRYP_DBGAXES=1 prints raw + normalised stick readings once a second
+    let dbg_axes = std::env::var("TRYP_DBGAXES").is_ok();
     eprintln!("env: pause={pause_env}");
     // dev hook: force a finished race so the finish/medal HUD can be verified
     let warp_t: Option<f32> = std::env::var("TRYP_WARP").ok().and_then(|v| v.parse().ok());
@@ -1174,6 +1179,10 @@ async fn main() {
     // stick position when each calibration sweep started: coverage is the
     // travel reached from this rest point relative to the group's largest
     let mut cal_rest = [0f32; 8];
+    // largest observed travel per axis from rest: the calibration panels
+    // use it to find a mis-wired pad's real stick pair (a pad whose right
+    // stick sits on unexpected axes still calibrates and flies correctly)
+    let mut cal_act = [0f32; 8];
     // LIMIT THROTTLE checkbox from the original dialog
     let mut cal_limit_thr = false;
     let pad_cal_loaded = match std::fs::read("controller.json") {
@@ -1269,6 +1278,16 @@ async fn main() {
 
         let (mut thr, mut pit, mut rol, mut yw) =
             sticks(&is_key_down, EXPO_LEVELS[set_expo], set_invert);
+        if dbg_axes && frame % 60 == 0 {
+            eprintln!(
+                "dbg: raw={:?} thr={:.2} pit={:.2} rol={:.2} yw={:.2}",
+                *PAD_RAW.lock().unwrap(),
+                thr,
+                pit,
+                rol,
+                yw
+            );
+        }
         let mv = AUDIO_LEVELS[set_audio];
         let opts_rows: Vec<String> = {
             let onoff = |b: bool| if b { "ON" } else { "OFF" };
@@ -1394,6 +1413,10 @@ async fn main() {
                         if v > cal_hi[a] {
                             cal_hi[a] = v;
                         }
+                        let d = (v - cal_rest[a]).abs();
+                        if d > cal_act[a] {
+                            cal_act[a] = d;
+                        }
                     }
                 }
             }
@@ -1449,6 +1472,7 @@ async fn main() {
                 cal_phase -= 1;
                 cal_lo = [f32::MAX; 8];
                 cal_hi = [f32::MIN; 8];
+                cal_act = [0f32; 8];
             }
             if confirm {
                 match cal_phase {
@@ -1462,6 +1486,7 @@ async fn main() {
                             cal_phase = 2;
                             cal_lo = [f32::MAX; 8];
                             cal_hi = [f32::MIN; 8];
+                            cal_act = [0f32; 8];
                             // Mode-2 defaults; the mapping screen fixes
                             // pads whose wiring differs
                             cal_map =
@@ -1593,6 +1618,7 @@ async fn main() {
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
                         cal_hi = [f32::MIN; 8];
+                        cal_act = [0f32; 8];
                     }
                     _ => {}
                 }
@@ -2642,9 +2668,37 @@ async fn main() {
                     d
                 };
                 for stick in 0..2 {
-                    let (a0, a1) = if cal_kind == 1 {
+                    let (d0, d1) = if cal_kind == 1 {
                         if stick == 0 { (2, 3) } else { (0, 1) }
                     } else if stick == 0 { (0, 1) } else { (2, 3) };
+                    // a mis-wired pad (dead or crossed axis) gets its
+                    // panel rewired to the most active axes of the same
+                    // candidate pool; untouched when both defaults move
+                    let pool: [usize; 4] = if cal_kind == 1 {
+                        [0, 1, 2, 3]
+                    } else if stick == 0 {
+                        [0, 1, 4, 5]
+                    } else {
+                        [2, 3, 6, 7]
+                    };
+                    let mut a0 = d0;
+                    let mut a1 = d1;
+                    let most = |cand: &dyn Fn(usize) -> bool| -> Option<usize> {
+                        let mut best: Option<usize> = None;
+                        for &a in pool.iter().filter(|&&a| cand(a)) {
+                            if best.map_or(true, |b| cal_act[a] > cal_act[b]) {
+                                best = Some(a);
+                            }
+                        }
+                        best
+                    };
+                    if cal_act[a0] < 100.0 {
+                        a0 = most(&|a| a != a1).unwrap_or(d0);
+                    }
+                    if cal_act[a1] < 100.0 && a1 != a0 {
+                        a1 = most(&|a| a != a0).unwrap_or(d1);
+                    }
+                    let (a0, a1) = (a0, a1);
                     let cx = sw / 2.0 + if stick == 0 { -170.0 } else { 170.0 };
                     let cy = 340.0;
                     let track = 240.0;
