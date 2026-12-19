@@ -134,6 +134,17 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Round-18: the AXIS CHECK (up/right) phase is back, as the original's
+  `GUI__Common_NewScreens_W_InputsCalibration` shuffle (`Input_ShuffleRound`,
+  `Input_ToUP`, arrow-pointer widget): connect → an arrow points UP then
+  RIGHT on each stick in turn, follow it; the check watches all 8 axes, the
+  first movement past 20% of full scale from rest latches that axis + sign
+  for the prompt, re-arms at rest (a held stick cannot race through the
+  remaining prompts), and it advances on its own like the original. DONE /
+  ENTER skips the rest. The discovery is saved (`PadCal` ver 3: `ax`/`sgn`
+  per channel via `cal_axes_sgn`) so a mis-wired pad flies with its REAL
+  axes; undetected sticks fall back to the fixed per-kind table. The bars
+  screen (W_Calibration port) is unchanged and now phase 3.
 - Round-17: calibration system deleted and rebuilt from the original's
   ground-truth assets (GUI__Common_Dialogs_W_Calibration + IMC_Player in
   pakchunk100). The user's symptoms (right stick half-dead, left stick Y

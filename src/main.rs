@@ -499,9 +499,10 @@ struct AxisCal { min: f32, max: f32 }
 /// channel MIN/MAX (the original's PitchMin/PitchMax/RollMin/RollMax/
 /// YawMin/YawMax/TrottleMin/TrottleMax) plus its LimitThrottle checkbox.
 /// Channel-to-physical-axis assignment is FIXED per controller kind, like
-/// the original's getLeft/Right Horizontal/VerticalStickValue getters -
-/// there is no axis-assignment logic here. `ver` gates older file formats:
-/// anything not ver 2 is discarded and the user is recalibrated.
+/// the original's getLeft/Right Horizontal/VerticalStickValue getters;
+/// the AXIS CHECK step (the original's InputsCalibration shuffle) can
+/// override the table for mis-wired pads. `ver` gates older file formats:
+/// anything not ver 3 is discarded and the user is recalibrated.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
 struct PadCal {
     ver: u8,
@@ -509,6 +510,11 @@ struct PadCal {
     kind: u8,
     /// channels in order: pitch, roll, yaw, throttle
     ch: [AxisCal; 4],
+    /// physical axis per channel: AXIS CHECK discovery when both prompts of
+    /// a stick were detected, else the fixed per-kind table
+    ax: [usize; 4],
+    /// per-channel sign so up/right read +1 regardless of wiring
+    sgn: [f32; 4],
     #[serde(default)]
     limit_thr: bool,
 }
@@ -540,19 +546,50 @@ fn chan_sign(slot: usize) -> f32 {
 }
 
 fn norm_ch(slot: usize, raw: i16) -> f32 {
-    let ax = chan_axes(pad_kind())[slot];
     if let Some(c) = CAL.lock().unwrap().as_ref() {
         let s = (c.ch[slot].max - c.ch[slot].min) / 2.0;
         let c0 = (c.ch[slot].max + c.ch[slot].min) / 2.0;
         if s > 1.0 {
-            return (((raw as f32 - c0) / s) * chan_sign(slot)).clamp(-1.0, 1.0);
+            return (((raw as f32 - c0) / s) * c.sgn[slot]).clamp(-1.0, 1.0);
         }
         // span <= 1 raw unit means a stale calibration captured from button
         // presses (values only ever 0/1): fall through to the live fallback
         // instead of clamping every stick input to +-1.
     }
+    let ax = chan_axes(pad_kind())[slot];
     let m = PAD_MAX.lock().unwrap()[ax].max(0.25);
     (raw as f32 / m * chan_sign(slot)).clamp(-1.0, 1.0)
+}
+
+/// channel axes + signs from the AXIS CHECK (the original's
+/// InputsCalibration shuffle) when both prompts of a stick were detected,
+/// else the fixed per-kind table. Signs make up/right read +1 on every
+/// channel; yaw right reads -1 because +yaw turns left in the flight model.
+fn cal_axes_sgn(
+    kind: u8,
+    chk_ax: &[[usize; 2]; 2],
+    chk_sgn: &[[f32; 2]; 2],
+) -> ([usize; 4], [f32; 4]) {
+    let mut axes = chan_axes(kind);
+    let mut sgs = [0f32; 4];
+    if chk_ax[0][0] != usize::MAX && chk_ax[0][1] != usize::MAX {
+        axes[2] = chk_ax[0][1];
+        sgs[2] = -chk_sgn[0][1]; // yaw: stick right -> -1
+        axes[3] = chk_ax[0][0];
+        sgs[3] = chk_sgn[0][0]; // throttle: stick up -> +1
+    }
+    if chk_ax[1][0] != usize::MAX && chk_ax[1][1] != usize::MAX {
+        axes[0] = chk_ax[1][0];
+        sgs[0] = chk_sgn[1][0]; // pitch: stick up -> +1
+        axes[1] = chk_ax[1][1];
+        sgs[1] = chk_sgn[1][1]; // roll: stick right -> +1
+    }
+    for i in 0..4 {
+        if sgs[i] == 0.0 {
+            sgs[i] = chan_sign(i);
+        }
+    }
+    (axes, sgs)
 }
 
 fn gamepad_thread() {
@@ -1187,25 +1224,36 @@ async fn main() {
     let mut menu_hover = -1isize;
     let mut hover_cd = 0.0f32;
     // controller calibration state, ported from the original game's
-    // GUI__Common_Dialogs_W_Calibration (phases: 0 off, 1 device choice,
-    // 2 the bars screen that records the per-channel min/max)
+    // GUI__Common_Dialogs_W_Calibration + GUI__Common_NewScreens_
+    // W_InputsCalibration (phases: 0 off, 1 device choice, 2 the AXIS
+    // CHECK shuffle that discovers each stick's real axes, 3 the bars
+    // screen that records the per-channel min/max)
     let mut cal_phase = 0usize;
     let mut cal_sel = 0usize;
     let mut cal_dev = 0usize;
     let mut cal_kind = 0usize;
     let mut cal_lo = [f32::MAX; 8];
     let mut cal_hi = [f32::MIN; 8];
-    // stick position when the calibration sweep started: coverage is the
-    // travel reached from this rest point relative to the group's largest
+    // stick position when the calibration started: coverage and the axis
+    // check both measure travel from this rest point
     let mut cal_rest = [0f32; 8];
     // LIMIT THROTTLE checkbox from the original dialog
     let mut cal_limit_thr = false;
+    // AXIS CHECK state (the original's Input_ShuffleRound / Input_ToUP):
+    // per stick, per prompt (UP then RIGHT), the axis that moved and the
+    // sign of its delta. usize::MAX = not yet discovered.
+    let mut chk_step = 0usize;
+    let mut chk_ax = [[usize::MAX; 2]; 2];
+    let mut chk_sgn = [[0f32; 2]; 2];
+    let mut chk_armed = false;
     // save the sweep as per-channel min/max - exactly the fields the
     // original dialog records (PitchMin/Max, RollMin/Max, YawMin/Max,
-    // TrottleMin/Max, incl. its spelling) plus its LimitThrottle checkbox
+    // TrottleMin/Max, incl. its spelling) plus its LimitThrottle checkbox;
+    // axes/signs come from the AXIS CHECK when it ran, else the fixed table
     macro_rules! save_cal {
         () => {{
-            let axes = chan_axes(cal_kind as u8);
+            let (axes, sgs) =
+                cal_axes_sgn(cal_kind as u8, &chk_ax, &chk_sgn);
             let mut ch = [AxisCal { min: 0.0, max: 0.0 }; 4];
             for (i, &a) in axes.iter().enumerate() {
                 let pr = PAD_RANGE.lock().unwrap()[a];
@@ -1218,9 +1266,11 @@ async fn main() {
                 };
             }
             let cal = PadCal {
-                ver: 2,
+                ver: 3,
                 kind: cal_kind as u8,
                 ch,
+                ax: axes,
+                sgn: sgs,
                 limit_thr: cal_limit_thr,
             };
             if let Ok(js) = serde_json::to_string_pretty(&cal) {
@@ -1231,11 +1281,20 @@ async fn main() {
             eprintln!("controller: calibration saved");
         }};
     }
+    // reset the AXIS CHECK discovery (connect, back-step, recalibrate)
+    macro_rules! chk_reset {
+        () => {{
+            chk_step = 0;
+            chk_ax = [[usize::MAX; 2]; 2];
+            chk_sgn = [[0f32; 2]; 2];
+            chk_armed = false;
+        }};
+    }
     let pad_cal_loaded = match std::fs::read("controller.json") {
         Ok(js) => match serde_json::from_slice::<PadCal>(&js) {
             // ver gates older file formats: a stale axis map from an
             // earlier calibration build must not leak into the fixed one
-            Ok(c) if c.ver == 2 => {
+            Ok(c) if c.ver == 3 => {
                 *CAL.lock().unwrap() = Some(c);
                 true
             }
@@ -1253,7 +1312,7 @@ async fn main() {
     // dev hook: jump straight into a calibration phase for headless shots
     if let Ok(v) = std::env::var("TRYP_CALPH") {
         if let Ok(p) = v.parse::<usize>() {
-            cal_phase = p.min(2);
+            cal_phase = p.min(3);
             if cal_phase > 0 {
                 cal_kind = std::env::var("TRYP_CALKIND")
                     .ok()
@@ -1451,7 +1510,7 @@ async fn main() {
                 is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
             // every axis is recorded for the whole calibration walk so
             // nothing the user moves is ever lost
-            if cal_phase == 2 {
+            if cal_phase == 2 || cal_phase == 3 {
                 if let Some(r) = *PAD_RAW.lock().unwrap() {
                     for a in 0..8 {
                         let v = r[a] as f32;
@@ -1464,7 +1523,57 @@ async fn main() {
                     }
                 }
             }
+            // the original's InputsCalibration shuffle: follow the arrow
+            // (UP then RIGHT, left stick then right stick). The check
+            // watches every axis and records which one each prompt really
+            // moves, plus the sign of its delta - a mis-wired pad ends up
+            // with its real axes in the saved calibration. Done-per-step:
+            // nothing times out; DONE/ENTER continues.
             if cal_phase == 2 {
+                if let Some(r) = *PAD_RAW.lock().unwrap() {
+                    let pm = *PAD_MAX.lock().unwrap();
+                    let pmx = pm.iter().cloned().fold(0.25f32, f32::max);
+                    let th = (pmx * 0.2).max(100.0);
+                    let mut best = (usize::MAX, 0f32, 0f32);
+                    for a in 0..8 {
+                        let d = r[a] as f32 - cal_rest[a];
+                        if d.abs() > best.1 {
+                            best = (a, d.abs(), d);
+                        }
+                    }
+                    // re-arm at rest so drifting back to centre between
+                    // prompts never latches the wrong axis
+                    if best.1 < th * 0.3 {
+                        chk_armed = true;
+                    }
+                    if chk_armed && best.0 != usize::MAX && best.1 > th {
+                        let st = chk_step / 2;
+                        let slot = if chk_step % 2 == 0 { 0 } else { 1 };
+                        chk_ax[st][slot] = best.0;
+                        chk_sgn[st][slot] =
+                            if best.2 >= 0.0 { 1.0 } else { -1.0 };
+                        // the original's shuffle advances on its own once a
+                        // round is followed; arming keeps a held stick from
+                        // racing through the remaining prompts
+                        chk_step += 1;
+                        chk_armed = false;
+                        if chk_step >= 4 {
+                            cal_phase = 3;
+                        }
+                    }
+                }
+                let (sw2, sh2) = (screen_width(), screen_height());
+                let (cmx, cmy) = mouse_position();
+                if is_mouse_button_pressed(MouseButton::Left)
+                    && cmx >= sw2 - 190.0
+                    && cmx <= sw2 - 40.0
+                    && cmy >= sh2 - 74.0
+                    && cmy <= sh2 - 30.0
+                {
+                    cal_phase = 3;
+                }
+            }
+            if cal_phase == 3 {
                 // the original dialog: live bars, no prompts, no timer.
                 // L toggles the LIMIT THROTTLE checkbox like the original.
                 if is_key_pressed(KeyCode::L) {
@@ -1511,6 +1620,9 @@ async fn main() {
                 cal_phase -= 1;
                 cal_lo = [f32::MAX; 8];
                 cal_hi = [f32::MIN; 8];
+                if cal_phase < 2 {
+                    chk_reset!();
+                }
             }
             if confirm {
                 match cal_phase {
@@ -1524,6 +1636,7 @@ async fn main() {
                             cal_phase = 2;
                             cal_lo = [f32::MAX; 8];
                             cal_hi = [f32::MIN; 8];
+                            chk_reset!();
                             if let Some(r) = *PAD_RAW.lock().unwrap() {
                                 for a in 0..8 {
                                     cal_rest[a] = r[a] as f32;
@@ -1531,7 +1644,10 @@ async fn main() {
                             }
                         }
                     }
-                    2 => save_cal!(),
+                    2 => {
+                        cal_phase = 3;
+                    }
+                    3 => save_cal!(),
                     _ => {}
                 }
             }
@@ -1591,6 +1707,7 @@ async fn main() {
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
                         cal_hi = [f32::MIN; 8];
+                        chk_reset!();
                     }
                     _ => {}
                 }
@@ -2533,7 +2650,8 @@ async fn main() {
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.88));
             let title = match cal_phase {
                 1 => "CONNECT CONTROLLER",
-                2 => "CALIBRATION",
+                2 => "AXIS CHECK",
+                3 => "CALIBRATION",
                 _ => "CONTROLLER CALIBRATION",
             };
             let w = measure_text(title, None, 40, 1.0).width;
@@ -2583,6 +2701,80 @@ async fn main() {
                 }
                 draw_text("W/S device · A/D type · ENTER connect",
                     16.0, sh - 40.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
+            } else if cal_phase == 2 {
+                // the original's InputsCalibration shuffle: an arrow points
+                // UP then RIGHT on each stick in turn; follow it and the
+                // check records which physical axis that direction really
+                // is, so mis-wired pads still end up correctly assigned
+                let stick = (chk_step / 2).min(1);
+                let up = chk_step % 2 == 0;
+                let label =
+                    if stick == 0 { "LEFT STICK" } else { "RIGHT STICK" };
+                let dir = if up { "MOVE IT UP" } else { "MOVE IT RIGHT" };
+                let lw = measure_text(label, None, 24, 1.0).width;
+                draw_text(label, (sw - lw) / 2.0, 170.0, 24.0,
+                    Color::new(0.4, 0.9, 1.0, 1.0));
+                let dw = measure_text(dir, None, 32, 1.0).width;
+                draw_text(dir, (sw - dw) / 2.0, 220.0, 32.0, WHITE);
+                // the arrow to follow
+                let cx = sw / 2.0;
+                let cy = sh / 2.0 - 40.0;
+                if up {
+                    draw_triangle(
+                        Vec2::new(cx, cy - 80.0),
+                        Vec2::new(cx - 36.0, cy - 30.0),
+                        Vec2::new(cx + 36.0, cy - 30.0),
+                        WHITE,
+                    );
+                    draw_rectangle(cx - 13.0, cy - 30.0, 26.0, 100.0, WHITE);
+                } else {
+                    draw_triangle(
+                        Vec2::new(cx + 80.0, cy),
+                        Vec2::new(cx + 30.0, cy - 36.0),
+                        Vec2::new(cx + 30.0, cy + 36.0),
+                        WHITE,
+                    );
+                    draw_rectangle(cx - 100.0, cy - 13.0, 130.0, 26.0, WHITE);
+                }
+                // what the check has recorded so far
+                let mut y = sh / 2.0 + 100.0;
+                for (st, sname) in [(0usize, "LEFT"), (1, "RIGHT")] {
+                    for (slot, dname) in [(0usize, "UP"), (1, "RIGHT")] {
+                        let txt = if chk_ax[st][slot] != usize::MAX {
+                            format!(
+                                "{} {}: axis {} {}",
+                                sname,
+                                dname,
+                                chk_ax[st][slot],
+                                if chk_sgn[st][slot] >= 0.0 { "+" } else { "-" }
+                            )
+                        } else {
+                            format!("{} {}: -", sname, dname)
+                        };
+                        let cur = st == stick && slot == if up { 0 } else { 1 };
+                        draw_text(txt, sw / 2.0 - 150.0, y, 18.0,
+                            if cur {
+                                Color::new(0.4, 0.9, 1.0, 1.0)
+                            } else {
+                                Color::new(1.0, 1.0, 1.0, 0.7)
+                            });
+                        y += 28.0;
+                    }
+                }
+                // DONE button, same rect the bars screen uses
+                let bx = sw - 190.0;
+                let by = sh - 74.0;
+                draw_rectangle(bx, by, 150.0, 44.0,
+                    Color::new(0.4, 0.9, 1.0, 0.18));
+                draw_rectangle_lines(bx, by, 150.0, 44.0, 2.0,
+                    Color::new(0.4, 0.9, 1.0, 0.9));
+                let tw2 = measure_text("DONE", None, 24, 1.0).width;
+                draw_text("DONE", bx + (150.0 - tw2) / 2.0, by + 30.0,
+                    24.0, WHITE);
+                draw_text(
+                    "follow the arrow · it advances on its own · DONE or ENTER to skip",
+                    16.0, sh - 40.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6),
+                );
             } else {
                 // port of GUI__Common_Dialogs_W_Calibration: two stick
                 // panels with live horizontal + vertical coverage bars, the
@@ -2608,10 +2800,12 @@ async fn main() {
                     d
                 };
                 for stick in 0..2 {
-                    // fixed assignment, same as the original's stick getters:
-                    // left panel = yaw (horizontal) + throttle (vertical),
-                    // right panel = roll (horizontal) + pitch (vertical)
-                    let axes = chan_axes(cal_kind as u8);
+                    // panels show the AXIS CHECK discovery when it ran
+                    // (left = yaw horizontal + throttle vertical, right =
+                    // roll horizontal + pitch vertical), else the fixed
+                    // per-kind table
+                    let (axes, _) =
+                        cal_axes_sgn(cal_kind as u8, &chk_ax, &chk_sgn);
                     let (a0, a1) = if stick == 0 {
                         (axes[2], axes[3])
                     } else {
