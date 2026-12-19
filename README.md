@@ -152,6 +152,13 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Freestyle + real menu rows: every world's course list leads with
+  FREESTYLE (free flight, no gates/countdown, trick score from attitude
+  change, 0-gate finish guard); SOLO tab gained FREESTYLE; RANKED is the
+  ghost-duel label; QUICK TRYP randomises; LAST TRYP replays; HOME/MULTI
+  info screens and a JOIN SESSION ghost-duel list replaced rows that only
+  launched races; CREATION tab is a track editor (gate shapes, target time,
+  test fly) persisted to custom_course.json. PR #47.
 - Map porting (per-world real terrain): the fp16-plane heightmap extractor
   (`tools/rar-extract/heightmap.mjs`, validated against the quarry plane) now
   feeds ChinaRace (L_HuiyangSCE ubulk, 512x512 at offset 720896) and Luminy
