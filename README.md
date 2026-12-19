@@ -1019,3 +1019,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - It follows the change in yaw, not the yaw rate itself, so a held yaw doesn't slowly drift the quad over. A real flight controller cancels the steady torque, and only the spin-up transient shows through.
 - Test `yaw_input_kicks_a_small_opposite_roll_that_fades`: the peak is between 0.5 and 12 degrees in both modes, it fades under steady yaw, angle mode levels out, left yaw rolls the same way as a right-roll input, and it scales with the rate.
 - Demo autopilot: gates in order with no crash.
+
+## Round 40: tired pack + battery OSD (#89, #102)
+
+- The pack voltage follows the load with a 0.35 s lag (`PACK_V_TAU`), so it dips on a punch and visibly recovers at idle. Thrust already scales with volts², so the sag is felt as well as shown.
+- `low_battery_limits(soc)`: below 20 % charge, the rpm ceiling falls linearly to 55 % of the throttle range and spool-up gets up to 1.8x slower, so full throttle goes soft before the pack dies. An empty pack still cuts the motors (#39).
+- OSD battery line: `BAT 23.1V 94%  3:25`, with pack volts from the sag model and time left at the 4 s averaged draw.
+- Test `tired_pack_sags_recovers_and_softens_full_throttle`.
