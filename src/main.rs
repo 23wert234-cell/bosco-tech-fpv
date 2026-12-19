@@ -3363,8 +3363,28 @@ async fn main() {
     let race_finish = macroquad::audio::load_sound("assets/race_Finish.wav").await.ok();
     let gate_snd = macroquad::audio::load_sound("assets/gate_blip.wav").await.ok();
     let race_fail = macroquad::audio::load_sound("assets/race_Fail_03.wav").await.ok();
-    let snd_thud = macroquad::audio::load_sound_from_bytes(&synth_hit(false)).await.ok();
-    let snd_crash = macroquad::audio::load_sound_from_bytes(&synth_hit(true)).await.ok();
+    // the original's own impact SFX (decoded from the game's audio paks);
+    // the synth thud/crash stay as fallback when the wavs are absent
+    let snd_thud = match macroquad::audio::load_sound("assets/orig/Impact_Dirt_F1_1.wav")
+        .await
+        .ok()
+    {
+        Some(s) => Some(s),
+        None => macroquad::audio::load_sound_from_bytes(&synth_hit(false)).await.ok(),
+    };
+    let snd_crash = match macroquad::audio::load_sound("assets/orig/Impact_Metal_F3_1.wav")
+        .await
+        .ok()
+    {
+        Some(s) => Some(s),
+        None => macroquad::audio::load_sound_from_bytes(&synth_hit(true)).await.ok(),
+    };
+    let snd_cam = macroquad::audio::load_sound("assets/orig/TrypFPV_Damaged_CameraBreaking_Transient_01.wav")
+        .await
+        .ok();
+    let snd_stop = macroquad::audio::load_sound("assets/orig/props_stopNgo.wav")
+        .await
+        .ok();
     let start = std::time::Instant::now();
     let mut last = start;
     let mut tick: u32 = 0;
@@ -4311,6 +4331,14 @@ async fn main() {
         if std::mem::take(&mut drone.ev_crash) {
             if let Some(sn) = &snd_crash {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.9 * mv });
+            }
+            // the original layers a camera-break transient and the prop
+            // spool-down on a hard hit
+            if let Some(sn) = &snd_cam {
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv });
+            }
+            if let Some(sn) = &snd_stop {
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.7 * mv });
             }
         }
         drone.ev_respawn = false;
