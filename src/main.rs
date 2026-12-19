@@ -1546,9 +1546,19 @@ fn sticks(
             // throttle is a 0..1 channel: LIMIT THROTTLE (copied from the
             // original's checkbox) pins the stick's middle to zero instead
             // of mapping the whole travel
-            let lim = cal.map(|c| c.limit_thr).unwrap_or(false);
-            thr = if lim {
-                o(3).clamp(0.0, 1.0)
+            let lim = cal.map(|c| c.limit_thr).unwrap_or(true);
+            // a centring game-controller stick rests at zero, so the
+            // throttle channel must snap to the bottom of the overlay
+            // (the radio slider keeps its (x+1)/2 mapping); LIMIT
+            // THROTTLE forces the same snap on a radio as the original's
+            // "* THROTTLE 0 AT MIDDLE" checkbox does
+            let centring = pad_kind() == 0;
+            thr = if lim || centring {
+                if o(3) < 0.02 {
+                    0.0
+                } else {
+                    o(3).clamp(0.0, 1.0)
+                }
             } else {
                 ((o(3) + 1.0) * 0.5).clamp(0.0, 1.0)
             };
@@ -2115,7 +2125,7 @@ async fn main() {
     // check both measure travel from this rest point
     let mut cal_rest = [0f32; 8];
     // LIMIT THROTTLE checkbox from the original dialog
-    let mut cal_limit_thr = false;
+    let mut cal_limit_thr = true;
     // AXIS CHECK state (the original's Input_ShuffleRound / Input_ToUP):
     // per stick, per prompt (UP then RIGHT), the axis that moved and the
     // sign of its delta. usize::MAX = not yet discovered.
@@ -2821,6 +2831,7 @@ async fn main() {
             if start_race {
                 start_race = false;
                 menu = false;
+                paused = false;
                 menu_from_race = false;
                 countdown = 3.0;
                 cd_prev = 4;
@@ -2868,9 +2879,11 @@ async fn main() {
             eprintln!("pause: {paused}");
         }
         if paused && is_key_pressed(KeyCode::Q) {
-            // leave the pause for the menu overlay: the sim resumes behind
-            // it (ESC on the menu's top level returns to this race)
-            paused = false;
+            // leave the pause for the menu overlay but STAY paused: the
+            // user expects the pause to hold through the menu (the drone
+            // must not fly around behind it). Starting a race or ESCing
+            // back out clears paused again.
+            paused = true;
             menu = true;
             menu_sub = 0;
             menu_sel = 0;
