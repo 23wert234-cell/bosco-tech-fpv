@@ -3153,7 +3153,11 @@ async fn main() {
                 menu = false;
                 paused = false;
                 menu_from_race = false;
-                countdown = if race_mode == 1 { 0.0 } else { 3.0 };
+                countdown = if race_mode == 1 || std::env::var("TRYP_COUNT0").is_ok() {
+                    0.0
+                } else {
+                    3.0
+                };
                 cd_prev = 4;
                 was_finished = false;
                 disq_t = -1.0;
