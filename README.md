@@ -155,6 +155,20 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Race/freestyle map split: the FREESTYLE row and SELECT TRYP MAP now open
+  two separate map lists (FREE_WORLDS = the four spot maps plus the
+  real-location worlds; everything else races). Picking a freestyle world
+  flies straight into a freestyle session; race entry points (QUICK RACE,
+  RANKED, QUICK TRYP, row defaults) stay on the racing side.
+- Real-location signatures on the freestyle side: each freestyle world
+  carries one recognisable landmark on top of its family kit - Paris
+  Eiffel Tower, Disney fairytale castle, SanCarlo harbour with yachts and
+  casino, WinterMood ski jump, AlpineRide rock castle, DesertLostTemple
+  ruined colonnade, QuarryValley crane.
+- Crash stack rebalanced (issue #76): the BINKA-decoded impacts are
+  RMS-0.5 hits, so the one-shot volumes dropped (thud 0.8->0.45, crash
+  0.9->0.5, camera transient 0.8->0.4, spool-down 0.7->0.35).
+
 - Start-gate trigger (#23): the match is held until the drone crosses gate 0
   (the only gate checked while held; crossing latches the clock, HUD shows
   CROSS THE START GATE). `on_pad` pins the drone to the pad until GO. Course
