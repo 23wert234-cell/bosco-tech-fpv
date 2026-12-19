@@ -996,3 +996,8 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - G meter (#101): `GMeter` takes proper acceleration (gravity included, so 1.0 when hovering and 0 in free fall) from the velocity history, smoothed over ~0.12 s. The peak holds for 2 s and then decays. Steps above 30 G are respawn teleports and are ignored. Shown as "G x.x  PK y.y" with a 0–6 G bar in the right column. Display only, with no gameplay effect.
 - Pitch ladder (#103): the old +-30 degree ticks become a full +-90 range with bars every 10 degrees. Bars are numbered at both ends, solid above the horizon, dashed below, with end ticks pointing toward the horizon. Only bars within +-130 px of the centre are drawn. The ladder rolls with the horizon line.
 - Tests `g_meter_reads_hover_freefall_and_turns` and `compass_bearing_matches_the_heading_tape`.
+## Round 37: colour-blind safe gates (#125)
+
+- OPTIONS row 13 COLOURBLIND (RECALIBRATE moves to row 14). Saved as `Opts.cb_gates` with `#[serde(default)]`, so old options.json files load with it off. TRYP_CB=1 forces it on for headless shots.
+- `gate_colors(i, next, n, cb)` returns (frame, corners). The default palette is unchanged: rainbow frames, a green next gate and yellow next corners. Colour-blind mode codes by brightness instead of hue: the next gate is orange with black corners, upcoming gates are white and gates already flown are dim grey. `next_marker_color` turns the next-gate diamond and edge arrow orange to match.
+- Test `colourblind_gates_are_luminance_coded_and_old_options_load` checks the luminance steps, corner contrast, the unchanged default and an old options file.
