@@ -81,6 +81,8 @@ struct Palette {
     /// world family: picks the course shape, terrain profile and landmarks
     kind: WorldKind,
     course: CourseProfile,
+    /// world id, used to pick its real ground texture from the ground library
+    world: String,
 }
 
 /// World families. The real gate transforms are not in the paks (scanned
@@ -225,23 +227,23 @@ fn palette_for(world: &str) -> Palette {
         // warm hazy desert sky, not overcast grey
         "DesertLostTemple" => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
         "WinterMood" => ([0.66, 0.76, 0.88], [1.0, 1.03, 1.1], [1.0, 1.02, 1.08]),
-        "SanCarlo" => ([0.35, 0.62, 0.86], [0.55, 0.70, 0.45], [0.72, 0.72, 0.70]),
-        "Forges" => ([0.46, 0.46, 0.50], [0.55, 0.50, 0.45], [0.55, 0.55, 0.55]),
-        "Stadium" => ([0.35, 0.55, 0.80], [0.45, 0.65, 0.35], [0.70, 0.72, 0.70]),
+        "SanCarlo" => ([0.35, 0.62, 0.86], [0.80, 0.78, 0.72], [0.72, 0.72, 0.70]),
+        "Forges" => ([0.46, 0.46, 0.50], [0.78, 0.76, 0.72], [0.55, 0.55, 0.55]),
+        "Stadium" => ([0.35, 0.55, 0.80], [0.80, 0.74, 0.58], [0.70, 0.72, 0.70]),
         "Alizol" => ([0.40, 0.70, 0.85], [0.50, 0.72, 0.40], [0.72, 0.70, 0.66]),
-        "Bardwell" => ([0.42, 0.60, 0.78], [0.50, 0.65, 0.38], [0.68, 0.68, 0.66]),
-        "CementFactory" => ([0.50, 0.52, 0.55], [0.60, 0.57, 0.52], [0.62, 0.62, 0.62]),
-        "Luminy" => ([0.42, 0.62, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
+        "Bardwell" => ([0.42, 0.60, 0.78], [0.75, 0.72, 0.60], [0.68, 0.68, 0.66]),
+        "CementFactory" => ([0.50, 0.52, 0.55], [0.82, 0.80, 0.76], [0.62, 0.62, 0.62]),
+        "Luminy" => ([0.42, 0.62, 0.80], [0.80, 0.78, 0.74], [0.70, 0.70, 0.68]),
         "MegaBando" => ([0.40, 0.60, 0.80], [0.55, 0.60, 0.42], [0.68, 0.68, 0.66]),
-        "Rudersdorf" => ([0.44, 0.60, 0.76], [0.50, 0.62, 0.40], [0.68, 0.68, 0.66]),
-        "ChinaRace" => ([0.40, 0.58, 0.78], [0.50, 0.64, 0.40], [0.68, 0.68, 0.66]),
-        "IronMine" => ([0.45, 0.47, 0.52], [0.50, 0.46, 0.40], [0.52, 0.52, 0.52]),
-        "61RA" => ([0.42, 0.58, 0.76], [0.52, 0.62, 0.42], [0.68, 0.68, 0.66]),
-        "Paris" => ([0.45, 0.60, 0.78], [0.50, 0.62, 0.42], [0.70, 0.70, 0.68]),
+        "Rudersdorf" => ([0.44, 0.60, 0.76], [0.80, 0.79, 0.76], [0.68, 0.68, 0.66]),
+        "ChinaRace" => ([0.40, 0.58, 0.78], [0.80, 0.78, 0.74], [0.68, 0.68, 0.66]),
+        "IronMine" => ([0.45, 0.47, 0.52], [0.75, 0.72, 0.66], [0.52, 0.52, 0.52]),
+        "61RA" => ([0.42, 0.58, 0.76], [0.80, 0.79, 0.76], [0.68, 0.68, 0.66]),
+        "Paris" => ([0.45, 0.60, 0.78], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
         "Disney" => ([0.42, 0.60, 0.80], [0.50, 0.66, 0.40], [0.70, 0.70, 0.68]),
         "Festival" => ([0.42, 0.60, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
-        "SpecialBeef" => ([0.42, 0.60, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
-        "OderTwins" => ([0.44, 0.60, 0.78], [0.50, 0.64, 0.40], [0.68, 0.68, 0.66]),
+        "SpecialBeef" => ([0.42, 0.60, 0.80], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
+        "OderTwins" => ([0.44, 0.60, 0.78], [0.80, 0.78, 0.74], [0.68, 0.68, 0.66]),
         // QuarryValley: dusty quarry floor, anchored by extracted textures
         _ => ([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0]),
     };
@@ -255,8 +257,36 @@ fn palette_for(world: &str) -> Palette {
         real: world == "QuarryValley",
         kind,
         course: course_profile(world, kind),
+        world: world.to_string(),
     }
 }
+
+/// Real ground surface per world, decoded out of the original paks (see
+/// README). Worlds without their own pack share the nearest biome surface.
+const GROUND_TEX: &[(&str, &str)] = &[
+    ("QuarryValley", "assets/ground_quarry.png"),
+    ("AlpineRide", "assets/ground_alpine.png"),
+    ("DesertLostTemple", "assets/ground_desert.png"),
+    ("WinterMood", "assets/snow_road.png"),
+    ("SanCarlo", "assets/ground_sancarlo.png"),
+    ("Stadium", "assets/ground_stadium.png"),
+    ("CementFactory", "assets/ground_cement.png"),
+    ("Luminy", "assets/ground_luminy.png"),
+    ("Rudersdorf", "assets/ground_rudersdorf.png"),
+    ("ChinaRace", "assets/ground_chinacourse.png"),
+    ("61RA", "assets/ground_61ra.png"),
+    ("Paris", "assets/ground_paris.png"),
+    ("Disney", "assets/ground_disney.png"),
+    ("Alizol", "assets/ground_alizol.png"),
+    ("Bardwell", "assets/ground_bardwell.png"),
+    ("MegaBando", "assets/ground_megabando.png"),
+    ("IronMine", "assets/ground_ironmine.png"),
+    ("Festival", "assets/ground_festival.png"),
+    ("SpecialBeef", "assets/ground_specialbeef.png"),
+    ("Forges", "assets/ground_forges.png"),
+    ("OderTwins", "assets/ground_odertwins.png"),
+];
+
 
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 fn pretty_world(s: &str) -> String {
@@ -1193,7 +1223,6 @@ const PAD_SMOOTH_TAU: f32 = 0.02;
 fn sticks(
     keys_down: &dyn Fn(KeyCode) -> bool,
     expo: f32,
-    invert: bool,
     kbd_thr: &mut f32,
     thr_dt: f32,
     dt: f32,
@@ -1277,9 +1306,6 @@ fn sticks(
     for (sm, v) in smooth.iter_mut().zip([&mut pit, &mut rol, &mut yw]) {
         *sm += (*v - *sm) * k;
         *v = *sm;
-    }
-    if invert {
-        pit = -pit;
     }
     (thr, pit, rol, yw)
 }
@@ -1644,6 +1670,16 @@ async fn main() {
     let snow_road = load_texture("assets/snow_road.png").await.unwrap();
     // real HUD battery icon: BC4 alpha decoded out of T_BatteryIcon.uasset
     let batt_icon = load_texture("assets/battery_icon.png").await.unwrap();
+    // per-world ground library: every decoded world surface that exists on
+    // disk, keyed by world id; make_world falls back to grass/snow otherwise
+    let mut ground_lib: std::collections::HashMap<String, Texture2D> =
+        std::collections::HashMap::new();
+    for (w, p) in GROUND_TEX {
+        if std::path::Path::new(p).exists() {
+            ground_lib.insert(w.to_string(), load_texture(p).await.unwrap());
+        }
+    }
+    eprintln!("ground: {} world surfaces loaded", ground_lib.len());
     // mip chains for the world textures: kills distance aliasing like UE's
     // default LODBias/forced-lod texture streaming
     for t in [
@@ -1715,10 +1751,15 @@ async fn main() {
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
     // logged on EVERY frame
     let make_world = |pal: &Palette| -> (Mesh, Mesh, Terrain, Mesh, Vec<Landmark>) {
+        // every world flies on its own real ground surface when the decoded
+        // texture is present; otherwise fall back to the shared grass/snow
+        let gtex = ground_lib
+            .get(&pal.world)
+            .unwrap_or(if pal.snow { &snow_road } else { &grass });
         let (g, c, t) = if pal.snow {
-            build_terrain(&snow_road, &cliff_snow, pal)
+            build_terrain(gtex, &cliff_snow, pal)
         } else {
-            build_terrain(&grass, &cliff_tex, pal)
+            build_terrain(gtex, &cliff_tex, pal)
         };
         eprintln!(
             "terrain gv={} gi={} cv={} ci={}",
@@ -1966,7 +2007,7 @@ async fn main() {
     let mut set_expo = 2usize; // EXPO_LEVELS index -> 0.30
     let mut set_fov = 2usize; // FOV_LEVELS index -> 110
     let mut set_sticks = true;
-    let mut set_invert = false;
+    let mut set_invert = true; // pilot default: pads report up as positive
     let mut set_music = true;
     let mut set_sens = 5usize; // SENS_LEVELS index -> 100%
     let mut set_dz = 2usize; // DEADZONE_LEVELS index -> 5%
@@ -2019,13 +2060,19 @@ async fn main() {
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
             &flight_keys,
             EXPO_LEVELS[set_expo],
-            set_invert,
             &mut kbd_thr,
             thr_dt,
             dt,
             DEADZONE_LEVELS[set_dz],
             &mut stick_sm,
         );
+        // INVERT PITCH flips the AIRFRAME response only: the stick overlay
+        // keeps showing the physical stick direction, so a pilot watching
+        // the overlay sees the stick move the way their hands move it
+        let raw_pit = pit;
+        if set_invert {
+            pit = -pit;
+        }
         if dbg_axes && frame % 60 == 0 {
             eprintln!(
                 "dbg: raw={:?} thr={:.2} pit={:.2} rol={:.2} yw={:.2}",
@@ -3330,7 +3377,7 @@ async fn main() {
                 let (hx, hy) = if side == 0 {
                     (mid - yw * (mid - 6.0), sy + sw - 6.0 - thr * (sw - 12.0))
                 } else {
-                    (mid + rol * (mid - 6.0), mid - pit * (mid - 6.0) + sy)
+                    (mid + rol * (mid - 6.0), mid - raw_pit * (mid - 6.0) + sy)
                 };
                 draw_rectangle(
                     sx + hx - 3.0, hy - 3.0, 6.0, 6.0,
@@ -3860,7 +3907,7 @@ mod pad_lock_tests {
             *PAD_RAW.lock().unwrap() = Some([0, 0, 12000, 0, 0, 0, 0, 0]);
             let mut kt = 0.0;
             let mut sm = [0.0; 3];
-            let r = sticks(&|_| false, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+            let r = sticks(&|_| false, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
             *PAD_RAW.lock().unwrap() = None;
             tx.send(r).unwrap();
         });
@@ -3893,14 +3940,14 @@ mod input_tests {
         let up = |k: KeyCode| k == KeyCode::Up;
         let mut kt = 0.0;
         let mut sm = [0.0; 3];
-        let (_, p1, _, _) = sticks(&up, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+        let (_, p1, _, _) = sticks(&up, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
         assert!(p1 > 0.0 && p1 < KBD_SENS * 0.5, "{p1}");
         let mut p = p1;
         for _ in 0..60 {
-            p = sticks(&up, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm).1;
+            p = sticks(&up, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm).1;
         }
         assert!((p - KBD_SENS).abs() < 1e-3, "{p}");
-        let (_, p2, _, _) = sticks(&|_| false, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+        let (_, p2, _, _) = sticks(&|_| false, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
         assert!(p2 > 0.0 && p2 < p, "{p2}");
     }
 }
