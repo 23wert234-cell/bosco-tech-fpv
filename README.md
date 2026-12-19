@@ -873,6 +873,14 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - Wind: the original's five speed-band wind loops (wind_5to30 ... wind_
   110toEnd) decoded the same way and crossfaded linearly between band
   centres by airspeed; the synth wind layer remains the fallback.
+- Impacts: Impact_Dirt_F1_1 (thud), Impact_Metal_F3_1 + CameraBreaking_
+  Transient_01 + props_stopNgo layered on a crash, all from the game's
+  SoundWaves/SFX/Surfaces/Impacts paks; the synth hit stays as fallback.
+- UI: TrypFPV_SFX_UI_RatchetClicking_01 is the menu hover/confirm click;
+  the synth blip stays as fallback.
+- Levels: the ported originals are much hotter than the synths, so
+  AUDIO_LEVELS gained six steps down to 10% (default 80%) and the music
+  bed drops 0.22 -> 0.16.
 
 ## Round 32 - finish sequence (issue #37) and ghost duel splits (issue #42)
 
