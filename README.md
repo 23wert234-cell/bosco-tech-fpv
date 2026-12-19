@@ -880,7 +880,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   the synth blip stays as fallback.
 - Levels: the ported originals are much hotter than the synths, so
   AUDIO_LEVELS gained six steps down to 10% (default 80%) and the music
-  bed drops 0.22 -> 0.16.
+  bed drops 0.22 -> 0.16. Every decoded file is normalized by RMS
+  target (music 0.28, wind 0.35, impacts 0.5, camera/UI 0.4-0.45):
+  peak-normalizing crushed source material left RMS ~0.7, a wall of
+  sound ~5x the synth bed, which is what made the menu music loud.
 
 ## Round 32 - finish sequence (issue #37) and ghost duel splits (issue #42)
 
