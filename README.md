@@ -976,3 +976,11 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - Collision height comes from `Species::height_k` via `Obstacle::top()`; the push-out + velocity kill + flash contract is unchanged.
 - `draw_obstacle` draws each species as a draw_cube stack. Boulders take the world cliff colour, snow worlds get frosted canopies and snow-tipped pines.
 - Test `every_world_scatters_its_own_species_off_the_race_line` checks species per world, the clear corridor, collision tops and a stable layout across rebuilds.
+
+## Round 34: destructible obstacles (#30)
+
+- `Obstacle` gains `hp`, `fall` and `fall_dir` on top of `{p, r, tree, flash, sp}`. `Species::hp(r)`: crates 6, dead trees 8, palms 14, pines and broadleaf trees under r 2.4 take 18 (m/s of impact speed). Boulders, jersey barriers and big trees never break.
+- Collision moved into `Obstacle::collide`. Below 3 m/s nothing takes damage. A hit that uses up the hp breaks the obstacle: the drone smashes through keeping 70 % of its speed instead of bouncing, and the obstacle stops colliding. Otherwise the #29 push-out + velocity kill + flash is unchanged.
+- Broken trees topple about their base away from the drone over 0.7 s (ease-out to ~83 degrees). Crates are crushed flat. Drawn by pushing `Obstacle::fallen_model()` around `draw_obstacle`.
+- Everything stands back up on every restart path (R, auto-restart after the results card, disqualification, race start).
+- Test `breakables_snap_on_hard_hits_and_rock_never_does`.
