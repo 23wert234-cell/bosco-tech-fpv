@@ -1030,3 +1030,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - `low_battery_limits(soc)`: below 20 % charge, the rpm ceiling falls linearly to 55 % of the throttle range and spool-up gets up to 1.8x slower, so full throttle goes soft before the pack dies. An empty pack still cuts the motors (#39).
 - OSD battery line: `BAT 23.1V 94%  3:25`, with pack volts from the sag model and time left at the 4 s averaged draw.
 - Test `tired_pack_sags_recovers_and_softens_full_throttle`.
+
+## Round 41: next-gate ground chevrons (#78)
+
+- `gate_chevrons(gate, terrain, from)`: three V marks on the ground 4, 7 and 10 m before a gate, pointing through it along the direction of travel (+normal, the same side as the crossing test). They fade in from 150 m to 110 m.
+- Drawn for the next three gates while racing. Each mark is two flat arms under a model matrix (gate heading, then ±0.65 rad per arm), in the next-gate marker colour, so colour-blind mode turns them orange too. Frustum-culled.
+- Original geometry, no texture from the original game.
+- Test `ground_chevrons_point_through_the_gate_and_fade_in`. Headless FPV shot confirms the marks point at the gate ahead.

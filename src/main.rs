@@ -2810,6 +2810,30 @@ fn low_battery_limits(soc: f32) -> (f32, f32) {
     (0.55 + 0.45 * k, 1.0 + 0.8 * (1.0 - k))
 }
 
+/// how close a gate has to be before its ground chevrons show (issue #78)
+const CHEVRON_RANGE: f32 = 150.0;
+
+/// Ground chevrons in front of a gate (issue #78): three V marks 4, 7 and
+/// 10 m before the opening, pointing through it along the direction of
+/// travel. Returns (centre on the ground, heading yaw, alpha); alpha fades
+/// in from CHEVRON_RANGE to 110 m. Empty when the gate is out of range.
+fn gate_chevrons(g: &Gate, terrain: &Terrain, from: Vec3) -> Vec<(Vec3, f32, f32)> {
+    let d = (g.c - from).length();
+    if d > CHEVRON_RANGE {
+        return Vec::new();
+    }
+    let alpha = ((CHEVRON_RANGE - d) / 40.0).clamp(0.0, 1.0);
+    let n = g.normal();
+    let yaw = (-n.x).atan2(-n.z);
+    [4.0f32, 7.0, 10.0]
+        .iter()
+        .map(|&back| {
+            let p = g.c - n * back;
+            (Vec3::new(p.x, terrain.height(p.x, p.z).max(0.0) + 0.05, p.z), yaw, alpha)
+        })
+        .collect()
+}
+
 fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
     const SHAPES: [u8; 26] = [
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 5,
@@ -5504,6 +5528,30 @@ async fn main() {
                 draw_obstacle(o, &cur_pal);
             }
         }
+        // next-gate ground chevrons (issue #78): V marks pointing through
+        // the upcoming gates, fading in inside 150 m
+        if !menu && drone.racing && !drone.finished {
+            let base = next_marker_color(set_cb);
+            for g in gates.iter().skip(drone.next).take(3) {
+                for (p, yaw, a) in gate_chevrons(g, &terrain, drone.pos) {
+                    if !frustum.sees(p, 2.0) {
+                        continue;
+                    }
+                    let col = Color::new(base.r, base.g, base.b, 0.85 * a);
+                    // two arms meeting at the tip (local -Z = travel)
+                    for s in [-1.0f32, 1.0] {
+                        let m = Mat4::from_translation(p)
+                            * Mat4::from_rotation_y(yaw)
+                            * Mat4::from_translation(Vec3::new(0.0, 0.0, -0.6))
+                            * Mat4::from_rotation_y(s * 0.65)
+                            * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.8));
+                        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+                        draw_cube(Vec3::ZERO, Vec3::new(0.35, 0.04, 1.6), None, col);
+                        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+                    }
+                }
+            }
+        }
         // runway
         draw_cube(Vec3::new(0.0, 0.03, 40.0), Vec3::new(480.0, 0.06, 16.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
         draw_cube(Vec3::new(0.0, 0.07, 40.0), Vec3::new(480.0, 0.02, 0.5), None, WHITE);
@@ -7616,6 +7664,26 @@ mod collision_tests {
         let v_punch = a.pack_v;
         fly(0.8, 0.0, 240, &mut a);
         assert!(a.pack_v > v_punch + 0.5, "recovers: {v_punch} -> {}", a.pack_v);
+    }
+
+    #[test]
+    fn ground_chevrons_point_through_the_gate_and_fade_in() {
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        let g = Gate { c: Vec3::new(10.0, 4.0, -100.0), yaw: 0.7, flash: 0.0, shape: 0 };
+        assert!(gate_chevrons(&g, &t, Vec3::new(10.0, 4.0, 200.0)).is_empty(), "out of range");
+        let near = gate_chevrons(&g, &t, g.c - g.normal() * 30.0);
+        assert_eq!(near.len(), 3);
+        for (p, yaw, a) in &near {
+            assert!((a - 1.0).abs() < 1e-6);
+            assert!((p.y - 0.05).abs() < 1e-3, "on the ground");
+            // before the gate along the direction of travel
+            assert!((g.c - *p).dot(g.normal()) > 3.0);
+            // local -Z (the chevron tip) maps onto the travel direction
+            let fwd = Quat::from_rotation_y(*yaw) * Vec3::NEG_Z;
+            assert!(fwd.dot(g.normal()) > 0.999, "{fwd:?}");
+        }
+        let far = gate_chevrons(&g, &t, g.c + Vec3::new(0.0, 0.0, 140.0));
+        assert!(far[0].2 > 0.0 && far[0].2 < 0.5, "fading in: {}", far[0].2);
     }
 }
 
