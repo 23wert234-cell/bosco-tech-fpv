@@ -1389,6 +1389,13 @@ struct Terrain {
 }
 
 impl Terrain {
+    /// surface normal from the height sampler (central differences)
+    fn normal(&self, x: f32, z: f32) -> Vec3 {
+        let e = 0.5;
+        let dx = self.height(x + e, z) - self.height(x - e, z);
+        let dz = self.height(x, z + e) - self.height(x, z - e);
+        Vec3::new(-dx, 2.0 * e, -dz).normalize()
+    }
     const N: usize = 160;
     const HALF: f32 = 1000.0;
     const ZC: f32 = -430.0;
@@ -1436,6 +1443,28 @@ struct Drone {
     acro: bool,
     prev: [f32; 32],
     prop: f32,
+    /// > 0 while crashed (issue #14): seconds until the respawn
+    crash_t: f32,
+    /// body-frame tumble rates while crashed (rad/s)
+    tumble: Vec3,
+    /// one-frame events for the main loop's sounds
+    ev_bump: bool,
+    ev_crash: bool,
+    ev_respawn: bool,
+}
+
+/// collision tuning (issue #14)
+const DRONE_R: f32 = 0.17; // prop tips
+const BAR_R: f32 = 0.1; // gate planks are 0.2 m thick
+const CRASH_GATE_V: f32 = 7.0; // m/s into a gate bar
+const CRASH_GROUND_V: f32 = 5.0; // m/s into the terrain
+const CRASH_RESPAWN_S: f32 = 1.5;
+const CRASH_PENALTY_S: f32 = 2.0;
+
+fn closest_on_segment(p: Vec3, a: Vec3, b: Vec3) -> Vec3 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    a + ab * t
 }
 
 impl Drone {
@@ -1451,6 +1480,8 @@ impl Drone {
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true,
             prev: [0.0; 32], prop: 0.0,
+            crash_t: 0.0, tumble: Vec3::ZERO,
+            ev_bump: false, ev_crash: false, ev_respawn: false,
         }
     }
 
@@ -1471,6 +1502,75 @@ impl Drone {
     }
     fn up(&self) -> Vec3 {
         self.rot * Vec3::Y
+    }
+
+    fn crash(&mut self) {
+        if self.crash_t > 0.0 {
+            return;
+        }
+        self.crash_t = CRASH_RESPAWN_S;
+        // tumble about the axis the impact would roll it over
+        let h = Vec3::new(self.vel.x, 0.0, self.vel.z);
+        let axis = self.rot.inverse() * h.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+        self.tumble = axis * -(6.0 + self.vel.length() * 0.8) + Vec3::new(0.0, 3.0, 0.0);
+        self.ev_crash = true;
+        eprintln!("*** CRASH *** at {:.1},{:.1},{:.1} v={:.1}", self.pos.x, self.pos.y, self.pos.z, self.vel.length());
+    }
+
+    /// back in the air just past the last passed gate (or on the pad),
+    /// level and facing down the course, +2 s on the race clock
+    fn respawn(&mut self, gates: &[Gate]) {
+        if self.next > 0 && self.next <= gates.len() {
+            let g = &gates[self.next - 1];
+            self.pos = g.c + g.normal() * 2.5 + Vec3::new(0.0, 1.2, 0.0);
+            self.rot = orient(g.yaw + std::f32::consts::PI, 0.0, 0.0);
+        } else {
+            self.pos = Vec3::new(0.0, 0.06, 0.0);
+            self.rot = Quat::IDENTITY;
+        }
+        self.vel = Vec3::ZERO;
+        self.tumble = Vec3::ZERO;
+        self.crash_t = 0.0;
+        if self.racing && !self.finished {
+            self.race_t += CRASH_PENALTY_S;
+        }
+        for (i, g) in gates.iter().enumerate().take(self.prev.len()) {
+            self.prev[i] = g.side_of(self.pos);
+        }
+        self.ev_respawn = true;
+        eprintln!("respawn at gate {} (+{CRASH_PENALTY_S} s)", self.next);
+    }
+
+    /// gate frames as capsules: push the drone out of any bar it touches,
+    /// kill the velocity into it (small bounce); hard hits crash
+    fn collide_gates(&mut self, gates: &mut [Gate], terrain: &Terrain) {
+        let r = DRONE_R + BAR_R;
+        for g in gates.iter_mut() {
+            if (g.c - self.pos).length_squared() > 15.0 * 15.0 {
+                continue;
+            }
+            for (a, b) in g.bars(terrain) {
+                let q = closest_on_segment(self.pos, a, b);
+                let d = self.pos - q;
+                let dist = d.length();
+                if dist >= r || dist < 1e-5 {
+                    continue;
+                }
+                let n = d / dist;
+                self.pos += n * (r - dist);
+                let vn = self.vel.dot(n);
+                if vn < 0.0 {
+                    let impact = -vn;
+                    self.vel -= n * vn * 1.3;
+                    g.flash = 1.0;
+                    if impact > CRASH_GATE_V {
+                        self.crash();
+                    } else if impact > 0.5 {
+                        self.ev_bump = true;
+                    }
+                }
+            }
+        }
     }
 
     fn update(
@@ -1509,6 +1609,15 @@ impl Drone {
             }
             return;
         }
+        // crashed: motors cut, the airframe tumbles, then respawns
+        if self.crash_t > 0.0 {
+            self.thr_cmd = 0.0;
+            self.crash_t -= dt;
+            if self.crash_t <= 0.0 {
+                self.respawn(gates);
+                return;
+            }
+        }
 
         // battery: sag under load, capacity drain
         let load = (self.rpm / RPM_FULL).powi(2);
@@ -1519,7 +1628,10 @@ impl Drone {
         let volts = self.pack_v / 22.2;
         self.soc = (self.soc - amps / self.batt_mah * dt / 3.6).max(0.0);
 
-        if self.acro {
+        if self.crash_t > 0.0 {
+            self.rot = (self.rot * Quat::from_scaled_axis(self.tumble * dt)).normalize();
+            self.tumble *= (-1.2 * dt).exp();
+        } else if self.acro {
             // expo/deadzone already applied upstream by shape(). Body-frame
             // rotation vector: x = pitch (nose up), y = yaw (left),
             // z = -roll (right bank)
@@ -1558,6 +1670,14 @@ impl Drone {
         // ground = the drawn heightfield (cliffs and hills are solid now)
         let gy = terrain.height(self.pos.x, self.pos.z).max(0.0) + 0.06;
         if self.pos.y < gy {
+            // impact speed into the slope decides land vs crash
+            let n = terrain.normal(self.pos.x, self.pos.z);
+            if -self.vel.dot(n) > CRASH_GROUND_V {
+                self.crash();
+            }
+            if self.crash_t > 0.0 {
+                self.tumble *= 0.6;
+            }
             self.pos.y = gy;
             if self.vel.y < 0.0 {
                 self.vel.y = 0.0;
@@ -1570,7 +1690,11 @@ impl Drone {
         // test unreachable and left invisible walls instead)
         if self.pos.y > 150.0 { self.pos.y = 150.0; if self.vel.y > 0.0 { self.vel.y = 0.0; } }
 
+        self.collide_gates(gates, terrain);
+
         // gate crossings: forward through the opening only, in order
+        // (not while crashed: a tumbling wreck does not score)
+        let race_live = race_live && self.crash_t <= 0.0;
         let n_gates = gates.len();
         for (i, g) in gates.iter_mut().enumerate().take(self.prev.len()) {
             let s = g.side_of(self.pos);
@@ -1604,9 +1728,39 @@ impl Drone {
     }
 }
 
+#[derive(Clone)]
 struct Gate { c: Vec3, yaw: f32, flash: f32, shape: u8 }
 
 impl Gate {
+    /// the solid frame as segments (issue #14): posts + top bar, or the
+    /// triangle's three sides, plus the support legs down to the ground,
+    /// matching what the draw code puts on screen
+    fn bars(&self, terrain: &Terrain) -> Vec<(Vec3, Vec3)> {
+        let side = self.side();
+        let up = Vec3::Y;
+        let (hw, ht) = (self.half_width(), self.height());
+        let mut v = Vec::with_capacity(6);
+        if self.shape != 6 {
+            for s in [-1.0f32, 1.0] {
+                let p = self.c + side * (s * hw);
+                v.push((p, p + up * ht));
+            }
+            v.push((self.c + side * hw + up * ht, self.c - side * hw + up * ht));
+        } else {
+            let apex = self.c + up * (ht + 1.0);
+            let (bl, br) = (self.c - side * hw, self.c + side * hw);
+            v.extend_from_slice(&[(bl, apex), (apex, br), (br, bl)]);
+        }
+        for s in [-1.0f32, 1.0] {
+            let p = self.c + side * (s * hw);
+            let gy = terrain.height(p.x, p.z);
+            if p.y - gy > 0.1 {
+                v.push((Vec3::new(p.x, gy, p.z), p));
+            }
+        }
+        v
+    }
+
     /// gate plane normal = direction of travel, (sin yaw, 0, cos yaw)
     fn normal(&self) -> Vec3 {
         let (sn, cs) = self.yaw.sin_cos();
@@ -1763,6 +1917,53 @@ fn synth_blip() -> Vec<u8> {
             * ((2.0 * std::f32::consts::PI * 1046.0 * ph).sin()
                 + 0.5 * (2.0 * std::f32::consts::PI * 1568.0 * ph).sin());
         pcm.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&22050u32.to_le_bytes());
+    wav.extend_from_slice(&44100u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    wav
+}
+
+/// one-shot collision sounds (issue #14), synthesized: "thud" = a 120 ms
+/// low knock for a gate bump, "crash" = a 600 ms noisy crunch falling in
+/// pitch. 16-bit mono 22050 Hz, byte-rate = sample_rate * block_align.
+fn synth_hit(crash: bool) -> Vec<u8> {
+    let sr = 22050.0f32;
+    let dur = if crash { 0.6 } else { 0.12 };
+    let n = (sr * dur) as usize;
+    let mut pcm = Vec::with_capacity(n * 2);
+    let mut rng = 0x1234_5678u32;
+    let mut lp = 0.0f32;
+    let mut ph = 0.0f32;
+    for i in 0..n {
+        let t = i as f32 / sr;
+        let u = t / dur;
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        let noise = (rng as f32 / u32::MAX as f32) * 2.0 - 1.0;
+        let v = if crash {
+            lp += (noise - lp) * (0.35 - 0.3 * u);
+            let f = 180.0 - 120.0 * u;
+            ph += f / sr;
+            (0.7 * lp + 0.5 * (std::f32::consts::TAU * ph).sin()) * (1.0 - u).powf(1.5) * (u * 60.0).min(1.0)
+        } else {
+            lp += (noise - lp) * 0.2;
+            ph += 95.0 / sr;
+            (0.8 * (std::f32::consts::TAU * ph).sin() + 0.4 * lp) * (-t * 38.0).exp() * (u * 80.0).min(1.0)
+        };
+        pcm.extend_from_slice(&(((v * 0.8).clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
     }
     let mut wav = Vec::with_capacity(44 + pcm.len());
     wav.extend_from_slice(b"RIFF");
@@ -2780,6 +2981,8 @@ async fn main() {
     let race_finish = macroquad::audio::load_sound("assets/race_Finish.wav").await.ok();
     let gate_snd = macroquad::audio::load_sound("assets/gate_blip.wav").await.ok();
     let race_fail = macroquad::audio::load_sound("assets/race_Fail_03.wav").await.ok();
+    let snd_thud = macroquad::audio::load_sound_from_bytes(&synth_hit(false)).await.ok();
+    let snd_crash = macroquad::audio::load_sound_from_bytes(&synth_hit(true)).await.ok();
     let start = std::time::Instant::now();
     let mut last = start;
     let mut tick: u32 = 0;
@@ -3698,6 +3901,18 @@ async fn main() {
                 }
             }
         }
+        // collision sounds (issue #14)
+        if std::mem::take(&mut drone.ev_bump) {
+            if let Some(sn) = &snd_thud {
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv });
+            }
+        }
+        if std::mem::take(&mut drone.ev_crash) {
+            if let Some(sn) = &snd_crash {
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.9 * mv });
+            }
+        }
+        drone.ev_respawn = false;
         // gate-pass blip (MSS_Race_Gate is a MetaSound synth; short sine
         // stands in for the trigger chime)
         // only on progress: a restart drops next back to 0, which used to
@@ -5241,12 +5456,14 @@ mod ghost_tests {
     /// 60 s of simulated flight at a fixed 120 Hz step with scripted stick
     /// input, recorded exactly like the main loop records a run
     fn fly_60s() -> (Ghost, Vec<(f32, Vec3, Quat)>) {
-        let pal = palette_for("QuarryValley");
-        let mut gates = build_gates(pal.seed, true, &pal.course);
+        // no gates: since issue #14 they are solid, and this test is about
+        // the replay, not about where the scripted flight hits a post
+        let mut gates: Vec<Gate> = Vec::new();
         let terrain = Terrain { h: vec![-80.0; 161 * 161] };
         let mut d = Drone::new();
         d.racing = true;
         d.pos.y = 20.0;
+        d.acro = false;
         let mut g = Ghost { course: "QuarryValley/QuarryMaster".into(), ..Default::default() };
         let mut truth = Vec::new();
         let dt = 1.0 / 120.0;
@@ -5256,7 +5473,11 @@ mod ghost_tests {
             let pitch = (t * 0.7).sin() * 0.3;
             let roll = (t * 0.45).sin() * 0.4;
             let yaw = (t * 0.2).cos() * 0.3;
-            let thr = 0.55 + (t * 0.9).sin() * 0.1;
+            // scripted altitude hold around 20 m (+-3 m wave), so the
+            // flight stays airborne for the whole minute
+            let want = 20.0 + (t * 0.3).sin() * 3.0;
+            let thr = (0.6 + (want - d.pos.y) * 0.04 - d.vel.y * 0.08).clamp(0.0, 1.0);
+            assert!(d.crash_t <= 0.0, "scripted flight crashed at t={t} pos={:?}", d.pos);
             d.update(dt, pitch, roll, yaw, thr, 1.0, [1.0; 3], &mut gates, &terrain, true);
             g.record(d.race_t, d.pos, d.rot);
             truth.push((d.race_t, d.pos, d.rot));
@@ -5296,6 +5517,79 @@ mod ghost_tests {
         assert!(worst.0 < 0.05 && worst.1 < 1.0, "worst replay error {worst:?}");
         // outside the recorded span there is no ghost
         assert!(back.at(-1.0).is_none() && back.at(back.time + 1.0).is_none());
+    }
+}
+
+#[cfg(test)]
+mod collision_tests {
+    use super::*;
+
+    fn setup() -> (Vec<Gate>, Terrain, Drone) {
+        let pal = palette_for("QuarryValley");
+        let gates = build_gates(pal.seed, true, &pal.course);
+        let t = Terrain { h: vec![-50.0; 161 * 161] };
+        let mut d = Drone::new();
+        d.racing = true;
+        d.acro = false;
+        (gates, t, d)
+    }
+
+    /// aim at gate i's left post from 1 m out along the side axis, at speed v
+    fn at_post(d: &mut Drone, g: &Gate, v: f32) {
+        let post = g.c - g.side() * g.half_width() + Vec3::Y * 1.0;
+        d.pos = post - g.side() * 1.0;
+        d.vel = g.side() * v;
+    }
+
+    #[test]
+    fn soft_gate_bump_bounces_without_crashing() {
+        let (mut gates, t, mut d) = setup();
+        let g = gates[3].clone();
+        at_post(&mut d, &g, 3.0);
+        for _ in 0..60 {
+            d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        let post = g.c - g.side() * g.half_width();
+        let lat = (d.pos - post).dot(g.side());
+        assert!(lat < -(DRONE_R + BAR_R) + 0.05, "passed through the post: lat {lat}");
+        assert!(d.crash_t <= 0.0, "a 3 m/s bump must not crash");
+        assert!(gates[3].flash > 0.0);
+    }
+
+    #[test]
+    fn hard_gate_hit_crashes_then_respawns_at_last_gate_with_penalty() {
+        let (mut gates, t, mut d) = setup();
+        d.next = 4; // gates 0..3 passed
+        let g = gates[5].clone();
+        at_post(&mut d, &g, 15.0);
+        let t0 = d.race_t;
+        let mut crashed = false;
+        for _ in 0..(2.0 * 120.0) as usize {
+            d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true);
+            crashed |= d.crash_t > 0.0;
+        }
+        assert!(crashed, "15 m/s into a post must crash");
+        assert!(d.ev_respawn, "respawned after 1.5 s");
+        let last = &gates[3];
+        assert!((d.pos - (last.c + last.normal() * 2.5)).length() < 2.0, "respawn at the last passed gate, got {:?}", d.pos);
+        assert!(d.race_t - t0 > 2.0 + 1.9, "clock {:.2} -> {:.2} must include the +2 s penalty", t0, d.race_t);
+        assert_eq!(d.next, 4, "no gate scored while crashed or on respawn");
+    }
+
+    #[test]
+    fn nose_dive_into_terrain_crashes_but_soft_landing_does_not() {
+        let (mut gates, _, mut d) = setup();
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        d.pos = Vec3::new(300.0, 0.1, 300.0);
+        d.vel = Vec3::new(0.0, -12.0, -4.0);
+        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
+        assert!(d.crash_t > 0.0);
+        let mut d = Drone::new();
+        d.racing = true;
+        d.pos = Vec3::new(300.0, 0.1, 300.0);
+        d.vel = Vec3::new(0.0, -2.0, 0.0);
+        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
+        assert!(d.crash_t <= 0.0, "a 2 m/s touchdown lands");
     }
 }
 

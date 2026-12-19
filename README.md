@@ -761,3 +761,26 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   translucent disc fades in (motion blur). Rebuilt per frame (~200 verts).
 - Both draw under `push_model_matrix(rot, pos)`: one instance, model
   matrix only. Chase cam shows it; FPV hides it as before.
+
+## Round 27 - gate and terrain collisions, crash + respawn (issue #14)
+
+- `Gate::bars()` gives the solid frame as segments, matching what is
+  drawn: two posts + top bar (or the triangle's three sides) plus the
+  support legs. The drone (radius 0.17 m, prop tips) collides with them
+  as capsules (bar radius 0.1 m): pushed out along the contact normal,
+  velocity into the bar removed with a 0.3 bounce, the gate flashes, and a
+  synthesized thud plays.
+- Hits faster than 7 m/s into a bar, or 5 m/s into the terrain (along
+  `Terrain::normal`), crash: motors cut, the airframe tumbles about the
+  impact axis, a synthesized crunch plays, and after 1.5 s the drone
+  respawns 2.5 m past the last passed gate (or on the pad), level and
+  facing down the course, with +2 s on the race clock. No gate scores
+  while crashed or on the respawn frame. Softer ground contact still lands.
+- Collision only runs inside `Drone::update`, so it is paused with the sim.
+- Tests: `collision_tests` (3 m/s bump bounces without passing through;
+  15 m/s hit crashes and respawns at the last gate with the penalty; a
+  12 m/s nose dive crashes, a 2 m/s touchdown lands). The ghost test now
+  flies a scripted altitude hold in angle mode with no gates, so it stays
+  airborne for the whole minute instead of sliding on the ground.
+- The demo autopilot still flies all 26 QuarryMaster gates with no crash
+  (86.8 s).
