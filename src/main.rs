@@ -84,6 +84,8 @@ struct Palette {
     /// world family: picks the course shape, terrain profile and landmarks
     kind: WorldKind,
     course: CourseProfile,
+    /// world id, used to pick its real ground texture from the ground library
+    world: String,
 }
 
 /// World families. The real gate transforms are not in the paks (scanned
@@ -239,23 +241,23 @@ fn palette_for(world: &str) -> Palette {
         // warm hazy desert sky, not overcast grey
         "DesertLostTemple" => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
         "WinterMood" => ([0.66, 0.76, 0.88], [1.0, 1.03, 1.1], [1.0, 1.02, 1.08]),
-        "SanCarlo" => ([0.35, 0.62, 0.86], [0.55, 0.70, 0.45], [0.72, 0.72, 0.70]),
-        "Forges" => ([0.46, 0.46, 0.50], [0.55, 0.50, 0.45], [0.55, 0.55, 0.55]),
-        "Stadium" => ([0.35, 0.55, 0.80], [0.45, 0.65, 0.35], [0.70, 0.72, 0.70]),
+        "SanCarlo" => ([0.35, 0.62, 0.86], [0.80, 0.78, 0.72], [0.72, 0.72, 0.70]),
+        "Forges" => ([0.46, 0.46, 0.50], [0.78, 0.76, 0.72], [0.55, 0.55, 0.55]),
+        "Stadium" => ([0.35, 0.55, 0.80], [0.80, 0.74, 0.58], [0.70, 0.72, 0.70]),
         "Alizol" => ([0.40, 0.70, 0.85], [0.50, 0.72, 0.40], [0.72, 0.70, 0.66]),
-        "Bardwell" => ([0.42, 0.60, 0.78], [0.50, 0.65, 0.38], [0.68, 0.68, 0.66]),
-        "CementFactory" => ([0.50, 0.52, 0.55], [0.60, 0.57, 0.52], [0.62, 0.62, 0.62]),
-        "Luminy" => ([0.42, 0.62, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
+        "Bardwell" => ([0.42, 0.60, 0.78], [0.75, 0.72, 0.60], [0.68, 0.68, 0.66]),
+        "CementFactory" => ([0.50, 0.52, 0.55], [0.82, 0.80, 0.76], [0.62, 0.62, 0.62]),
+        "Luminy" => ([0.42, 0.62, 0.80], [0.80, 0.78, 0.74], [0.70, 0.70, 0.68]),
         "MegaBando" => ([0.40, 0.60, 0.80], [0.55, 0.60, 0.42], [0.68, 0.68, 0.66]),
-        "Rudersdorf" => ([0.44, 0.60, 0.76], [0.50, 0.62, 0.40], [0.68, 0.68, 0.66]),
-        "ChinaRace" => ([0.40, 0.58, 0.78], [0.50, 0.64, 0.40], [0.68, 0.68, 0.66]),
-        "IronMine" => ([0.45, 0.47, 0.52], [0.50, 0.46, 0.40], [0.52, 0.52, 0.52]),
-        "61RA" => ([0.42, 0.58, 0.76], [0.52, 0.62, 0.42], [0.68, 0.68, 0.66]),
-        "Paris" => ([0.45, 0.60, 0.78], [0.50, 0.62, 0.42], [0.70, 0.70, 0.68]),
+        "Rudersdorf" => ([0.44, 0.60, 0.76], [0.80, 0.79, 0.76], [0.68, 0.68, 0.66]),
+        "ChinaRace" => ([0.40, 0.58, 0.78], [0.80, 0.78, 0.74], [0.68, 0.68, 0.66]),
+        "IronMine" => ([0.45, 0.47, 0.52], [0.75, 0.72, 0.66], [0.52, 0.52, 0.52]),
+        "61RA" => ([0.42, 0.58, 0.76], [0.80, 0.79, 0.76], [0.68, 0.68, 0.66]),
+        "Paris" => ([0.45, 0.60, 0.78], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
         "Disney" => ([0.42, 0.60, 0.80], [0.50, 0.66, 0.40], [0.70, 0.70, 0.68]),
         "Festival" => ([0.42, 0.60, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
-        "SpecialBeef" => ([0.42, 0.60, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
-        "OderTwins" => ([0.44, 0.60, 0.78], [0.50, 0.64, 0.40], [0.68, 0.68, 0.66]),
+        "SpecialBeef" => ([0.42, 0.60, 0.80], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
+        "OderTwins" => ([0.44, 0.60, 0.78], [0.80, 0.78, 0.74], [0.68, 0.68, 0.66]),
         // QuarryValley: dusty quarry floor, anchored by extracted textures
         _ => ([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0]),
     };
@@ -274,6 +276,129 @@ fn palette_for(world: &str) -> Palette {
         },
         kind,
         course: course_profile(world, kind),
+        world: world.to_string(),
+    }
+}
+
+/// Real ground surface per world, decoded out of the original paks (see
+/// README). Worlds without their own pack share the nearest biome surface.
+const GROUND_TEX: &[(&str, &str)] = &[
+    ("QuarryValley", "assets/ground_quarry.png"),
+    ("AlpineRide", "assets/ground_alpine.png"),
+    ("DesertLostTemple", "assets/ground_desert.png"),
+    ("WinterMood", "assets/snow_road.png"),
+    ("SanCarlo", "assets/ground_sancarlo.png"),
+    ("Stadium", "assets/ground_stadium.png"),
+    ("CementFactory", "assets/ground_cement.png"),
+    ("Luminy", "assets/ground_luminy.png"),
+    ("Rudersdorf", "assets/ground_rudersdorf.png"),
+    ("ChinaRace", "assets/ground_chinacourse.png"),
+    ("61RA", "assets/ground_61ra.png"),
+    ("Paris", "assets/ground_paris.png"),
+    ("Disney", "assets/ground_disney.png"),
+    ("Alizol", "assets/ground_alizol.png"),
+    ("Bardwell", "assets/ground_bardwell.png"),
+    ("MegaBando", "assets/ground_megabando.png"),
+    ("IronMine", "assets/ground_ironmine.png"),
+    ("Festival", "assets/ground_festival.png"),
+    ("SpecialBeef", "assets/ground_specialbeef.png"),
+    ("Forges", "assets/ground_forges.png"),
+    ("OderTwins", "assets/ground_odertwins.png"),
+];
+
+
+/// Terrain textures are tiled with UVs far outside 0..1, but miniquad
+/// creates every texture with ClampToEdge: past the first repeat the
+/// sampler smeared the edge texels into long streaks, and for negative
+/// x/z everything was one clamped column (issue #7). Tiled world textures
+/// get Repeat wrapping.
+fn set_repeat(t: &Texture2D) {
+    use macroquad::miniquad::TextureWrap;
+    let id = t.raw_miniquad_id();
+    let gl_ctx = unsafe { get_internal_gl() };
+    gl_ctx.quad_context.texture_set_wrap(id, TextureWrap::Repeat, TextureWrap::Repeat);
+}
+
+/// A decoded ground BaseColor as an opaque, repeating, mip-mapped,
+/// anisotropically filtered texture. The PNGs carry the BC3 alpha block
+/// (a height/opacity mask, mean ~50%), and drawn as-is the ground was
+/// half transparent: the sky colour showed through as blue streaks.
+async fn load_ground_texture(path: &str) -> Texture2D {
+    let mut img = load_image(path).await.unwrap();
+    for px in img.bytes.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    let t = Texture2D::from_image(&img);
+    set_repeat(&t);
+    t.set_trilinear_mipmaps();
+    set_anisotropy(&t, 8);
+    t
+}
+
+/// Anisotropic filtering (GL_EXT_texture_filter_anisotropic, core in GL
+/// 4.6) on top of the trilinear mip chain. Trilinear alone picks the mip
+/// by the steepest screen derivative, so a ground texture tiled at a few
+/// metres smears to its average colour a few metres in front of a low
+/// FPV camera; anisotropic sampling keeps it sharp along the view. Done
+/// with raw GL from here (macroquad has no API for it) so vendor-mq stays
+/// as is; the previous texture binding is restored so miniquad's binding
+/// cache stays valid. No-op where the extension is missing.
+fn set_anisotropy(t: &Texture2D, amount: i32) {
+    use macroquad::miniquad::{gl, RawId};
+    const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
+    const MAX_TEXTURE_MAX_ANISOTROPY: u32 = 0x84FF;
+    const TEXTURE_BINDING_2D: u32 = 0x8069;
+    let id = t.raw_miniquad_id();
+    let gl_ctx = unsafe { get_internal_gl() };
+    #[allow(unreachable_patterns)] // Metal exists only on Apple targets
+    let raw = match unsafe { gl_ctx.quad_context.texture_raw_id(id) } {
+        RawId::OpenGl(r) => r,
+        _ => return,
+    };
+    unsafe {
+        let mut max = 0i32;
+        gl::glGetIntegerv(MAX_TEXTURE_MAX_ANISOTROPY, &mut max);
+        while gl::glGetError() != 0 {}
+        if max <= 1 {
+            return;
+        }
+        let mut prev = 0i32;
+        gl::glGetIntegerv(TEXTURE_BINDING_2D, &mut prev);
+        gl::glBindTexture(gl::GL_TEXTURE_2D, raw);
+        gl::glTexParameterf(gl::GL_TEXTURE_2D, TEXTURE_MAX_ANISOTROPY, amount.min(max) as f32);
+        gl::glBindTexture(gl::GL_TEXTURE_2D, prev as u32);
+    }
+}
+
+/// Ground UV tiling per world: metres of terrain covered by one repeat of
+/// the ground texture (issue #7). Was a flat 65 m for every world, which
+/// blew 2-4 m Megascans surfaces up 15-30x (pebbles read as boulders,
+/// cracks as canyons). Values are set from the physical size of what each
+/// texture shows: a 512 px repeat over T metres is 512/T texels per metre.
+/// No original-game captures are in the repo yet, so this is a documented
+/// table rather than a screenshot-measured one (see README round 24).
+fn ground_tile_m(world: &str) -> f32 {
+    match world {
+        // fine gravel / terrazzo, ~1-3 cm grains
+        "ChinaRace" => 4.0,
+        // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
+        "Forges" | "OderTwins" | "IronMine" | "SanCarlo" => 5.0,
+        // grass and dirt fields: clumps of ~10-30 cm
+        "AlpineRide" | "Stadium" | "Luminy" | "Disney" | "Bardwell" | "MegaBando"
+        | "Festival" => 6.0,
+        // asphalt / concrete slabs with cracks, joints 1-2 m apart
+        "Paris" | "Rudersdorf" | "CementFactory" | "61RA" => 8.0,
+        // sand ripples; snow road with tyre tracks (2048x1024 source)
+        "DesertLostTemple" | "WinterMood" => 8.0,
+        // quarry floor: blasted rock with 1-3 m fracture lines
+        "QuarryValley" => 12.0,
+        // grass-card texture with a vertical gradient: small repeats band
+        "SpecialBeef" => 24.0,
+        // decodes as a foliage atlas, not a ground surface: keep it coarse
+        // until the right texture is pulled from the paks
+        "Alizol" => 65.0,
+        // shared fallback grass / snow
+        _ => 8.0,
     }
 }
 
@@ -350,6 +475,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
     const HALF: f32 = 1000.0;
     const ZC: f32 = -430.0;
     const CELL: f32 = 2.0 * HALF / N as f32;
+    let tile = ground_tile_m(&pal.world);
     let ss = |t: f32| {
         let t = t.clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
@@ -405,7 +531,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             // dusty quarry-floor tint: the promo shots show grey/tan gravel
             gv.push(Vertex::new2(
                 p,
-                vec2(x / 65.0, z / 65.0),
+                vec2(x / tile, z / tile),
                 Color::new(pal.ground[0], pal.ground[1], pal.ground[2], 1.0),
             ));
             cv.push(Vertex::new2(
@@ -441,6 +567,71 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 idx_at(i, j + 1),
                 idx_at(i + 1, j + 1),
             ]);
+        }
+    }
+    // Skirt + far apron: the 2 km sheet ends in open air, so flying past
+    // its edge or looking down from above used to show the void under the
+    // mesh. A wall drops every boundary vertex to -420 m and a dark plain
+    // closes the world beyond it.
+    let mut loop_pts: Vec<(usize, usize)> = Vec::with_capacity(4 * N);
+    for i in 0..=N {
+        loop_pts.push((i, 0));
+    }
+    for j in 1..=N {
+        loop_pts.push((N, j));
+    }
+    for i in (0..N).rev() {
+        loop_pts.push((i, N));
+    }
+    for j in (1..N).rev() {
+        loop_pts.push((0, j));
+    }
+    let skirt_base = cv.len() as u16;
+    let dim = Color::new(
+        pal.cliff[0] * 0.45,
+        pal.cliff[1] * 0.45,
+        pal.cliff[2] * 0.45,
+        1.0,
+    );
+    for &(i, j) in &loop_pts {
+        let p = cv[idx_at(i, j) as usize].position;
+        cv.push(Vertex::new2(
+            Vec3::new(p.x, -420.0, p.z),
+            vec2(p.x / 40.0, 8.0),
+            dim,
+        ));
+    }
+    for k in 0..loop_pts.len() {
+        let (i0, j0) = loop_pts[k];
+        let (i1, j1) = loop_pts[(k + 1) % loop_pts.len()];
+        let a = idx_at(i0, j0) as u16;
+        let b = idx_at(i1, j1) as u16;
+        let a2 = skirt_base + k as u16;
+        let b2 = skirt_base + (k as u16 + 1) % loop_pts.len() as u16;
+        // both windings: the wall must read from inside and outside
+        ci.extend_from_slice(&[a, a2, b, b, a2, b2, a, b, a2, b, b2, a2]);
+    }
+    // far apron: one dark plain under everything, from the skirt out
+    let apron_base = cv.len() as u16;
+    const AP: f32 = 9000.0;
+    for j in 0..5usize {
+        for i in 0..5usize {
+            let x = -AP + (2.0 * AP / 4.0) * i as f32;
+            let z = -AP + (2.0 * AP / 4.0) * j as f32 + ZC;
+            cv.push(Vertex::new2(
+                Vec3::new(x, -419.0, z),
+                vec2(x / 300.0, z / 300.0),
+                dim,
+            ));
+        }
+    }
+    for j in 0..4usize {
+        for i in 0..4usize {
+            let a = apron_base + (j * 5 + i) as u16;
+            let b = apron_base + (j * 5 + i + 1) as u16;
+            let c = apron_base + ((j + 1) * 5 + i) as u16;
+            let d = apron_base + ((j + 1) * 5 + i + 1) as u16;
+            ci.extend_from_slice(&[a, c, b, b, c, d]);
         }
     }
     (
@@ -752,6 +943,83 @@ fn save_opts(o: &Opts) {
             }
         }
     }
+}
+
+/// AC_GhostRecorder: the replica records its own best run per course (the
+/// shipped SG_RaceGhost.uasset has an empty GhostData array). One sample per
+/// GHOST_DT of race time, [t, px, py, pz, qx, qy, qz, qw], so the replay is
+/// indexed by race time and independent of the frame rate it was flown at.
+const GHOST_DT: f32 = 1.0 / 30.0;
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, Debug, PartialEq)]
+struct Ghost {
+    course: String,
+    time: f32,
+    s: Vec<[f32; 8]>,
+}
+
+impl Ghost {
+    fn clear(&mut self) {
+        self.s.clear();
+        self.time = 0.0;
+    }
+    fn record(&mut self, t: f32, pos: Vec3, rot: Quat) {
+        if self.s.last().map_or(true, |l| t >= l[0] + GHOST_DT) {
+            self.s.push([t, pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w]);
+        }
+    }
+    /// pose at race time t: position lerp + attitude slerp between the two
+    /// bracketing samples (a recorded sample replays bit-exact); None
+    /// before the first or after the last sample
+    fn at(&self, t: f32) -> Option<(Vec3, Quat)> {
+        let s = &self.s;
+        let (first, last) = (s.first()?, s.last()?);
+        if t < first[0] || t > last[0] {
+            return None;
+        }
+        let k = s.partition_point(|x| x[0] <= t).saturating_sub(1);
+        let a = s[k];
+        let b = s[(k + 1).min(s.len() - 1)];
+        let pa = Vec3::new(a[1], a[2], a[3]);
+        let qa = Quat::from_xyzw(a[4], a[5], a[6], a[7]);
+        if b[0] <= a[0] || t == a[0] {
+            return Some((pa, qa));
+        }
+        let f = (t - a[0]) / (b[0] - a[0]);
+        let pb = Vec3::new(b[1], b[2], b[3]);
+        let qb = Quat::from_xyzw(b[4], b[5], b[6], b[7]);
+        Some((pa.lerp(pb, f), qa.slerp(qb, f)))
+    }
+}
+
+/// ghost_<World>_<Course>.json, next to controller.json / options.json
+fn ghost_name(course: &str) -> String {
+    format!("ghost_{}.json", course.replace(['/', '\\', ' '], "_"))
+}
+
+fn load_ghost(course: &str) -> Option<Ghost> {
+    for p in data_paths(&ghost_name(course)) {
+        if let Ok(js) = std::fs::read(&p) {
+            if let Ok(g) = serde_json::from_slice::<Ghost>(&js) {
+                if g.course == course && !g.s.is_empty() && g.time > 0.0 {
+                    return Some(g);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn save_ghost(g: &Ghost) {
+    if let Ok(js) = serde_json::to_string(g) {
+        for p in data_paths(&ghost_name(&g.course)) {
+            if std::fs::write(&p, &js).is_ok() {
+                eprintln!("ghost: saved {} samples ({:.2} s) to {}", g.s.len(), g.time, p.display());
+                return;
+            }
+        }
+    }
+    eprintln!("ghost: save FAILED - no writable location for {}", ghost_name(&g.course));
 }
 
 /// fixed per-channel sign: Linux js reports X-right = +, Y-up = -, so
@@ -1214,7 +1482,6 @@ const PAD_SMOOTH_TAU: f32 = 0.02;
 fn sticks(
     keys_down: &dyn Fn(KeyCode) -> bool,
     expo: f32,
-    invert: bool,
     kbd_thr: &mut f32,
     thr_dt: f32,
     dt: f32,
@@ -1298,9 +1565,6 @@ fn sticks(
     for (sm, v) in smooth.iter_mut().zip([&mut pit, &mut rol, &mut yw]) {
         *sm += (*v - *sm) * k;
         *v = *sm;
-    }
-    if invert {
-        pit = -pit;
     }
     (thr, pit, rol, yw)
 }
@@ -1662,9 +1926,19 @@ async fn main() {
     let cliff_snow = load_texture("assets/cliff_snow.png").await.unwrap();
     // real winter ground: T_Snow_road_1_BaseColor (2048x1024 BC3) decoded out of
     // pakchunk103-Windows.ucas — snow with tire tracks, same as the UE world
-    let snow_road = load_texture("assets/snow_road.png").await.unwrap();
+    let snow_road = load_ground_texture("assets/snow_road.png").await;
     // real HUD battery icon: BC4 alpha decoded out of T_BatteryIcon.uasset
     let batt_icon = load_texture("assets/battery_icon.png").await.unwrap();
+    // per-world ground library: every decoded world surface that exists on
+    // disk, keyed by world id; make_world falls back to grass/snow otherwise
+    let mut ground_lib: std::collections::HashMap<String, Texture2D> =
+        std::collections::HashMap::new();
+    for (w, p) in GROUND_TEX {
+        if std::path::Path::new(p).exists() {
+            ground_lib.insert(w.to_string(), load_ground_texture(p).await);
+        }
+    }
+    eprintln!("ground: {} world surfaces loaded", ground_lib.len());
     // mip chains for the world textures: kills distance aliasing like UE's
     // default LODBias/forced-lod texture streaming
     for t in [
@@ -1678,6 +1952,11 @@ async fn main() {
         &snow_road,
     ] {
         t.set_trilinear_mipmaps();
+        set_anisotropy(t, 8);
+    }
+    // the tiled terrain/cliff textures repeat (the gate atlases stay clamped)
+    for t in [&grass, &cliff_tex, &grass_snow, &cliff_snow] {
+        set_repeat(t);
     }
     // motor audio: one synthesized propeller loop (make_prop); the old
     // four-sine-bin crossfade beat audibly whenever the throttle moved
@@ -1736,10 +2015,15 @@ async fn main() {
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
     // logged on EVERY frame
     let make_world = |pal: &Palette| -> (Mesh, Mesh, Terrain, Mesh, Vec<Landmark>) {
+        // every world flies on its own real ground surface when the decoded
+        // texture is present; otherwise fall back to the shared grass/snow
+        let gtex = ground_lib
+            .get(&pal.world)
+            .unwrap_or(if pal.snow { &snow_road } else { &grass });
         let (g, c, t) = if pal.snow {
-            build_terrain(&snow_road, &cliff_snow, pal)
+            build_terrain(gtex, &cliff_snow, pal)
         } else {
-            build_terrain(&grass, &cliff_tex, pal)
+            build_terrain(gtex, &cliff_tex, pal)
         };
         eprintln!(
             "terrain gv={} gi={} cv={} ci={}",
@@ -1987,7 +2271,7 @@ async fn main() {
     let mut set_expo = 2usize; // EXPO_LEVELS index -> 0.30
     let mut set_fov = 2usize; // FOV_LEVELS index -> 110
     let mut set_sticks = true;
-    let mut set_invert = false;
+    let mut set_invert = true; // pilot default: pads report up as positive
     let mut set_music = true;
     let mut set_sens = 5usize; // SENS_LEVELS index -> 100%
     let mut set_dz = 2usize; // DEADZONE_LEVELS index -> 5%
@@ -2011,9 +2295,13 @@ async fn main() {
         );
     }
     // AC_GhostRecorder: current-run trace and the best run for replay
-    let mut ghost_rec: Vec<(f32, f32, f32, f32)> = Vec::new();
-    let mut ghost_best: Vec<(f32, f32, f32, f32)> = Vec::new();
-    let mut best_t = f32::MAX;
+    let mut ghost_rec = Ghost::default();
+    // the best run of the current course, persisted across restarts
+    let mut ghost_best = load_ghost(&course_key).unwrap_or_default();
+    let mut best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
+    if best_t < f32::MAX {
+        eprintln!("ghost: loaded {} ({:.2} s, {} samples)", course_key, best_t, ghost_best.s.len());
+    }
     let mut finish_wall: Option<std::time::Instant> = None;
 
     eprintln!(
@@ -2040,13 +2328,19 @@ async fn main() {
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
             &flight_keys,
             EXPO_LEVELS[set_expo],
-            set_invert,
             &mut kbd_thr,
             thr_dt,
             dt,
             DEADZONE_LEVELS[set_dz],
             &mut stick_sm,
         );
+        // INVERT PITCH flips the AIRFRAME response only: the stick overlay
+        // keeps showing the physical stick direction, so a pilot watching
+        // the overlay sees the stick move the way their hands move it
+        let raw_pit = pit;
+        if set_invert {
+            pit = -pit;
+        }
         if dbg_axes && frame % 60 == 0 {
             eprintln!(
                 "dbg: raw={:?} thr={:.2} pit={:.2} rol={:.2} yw={:.2}",
@@ -2551,8 +2845,8 @@ async fn main() {
                 let key = format!("{}/{}", w.world, course);
                 if key != course_key {
                     course_key = key;
-                    ghost_best.clear();
-                    best_t = f32::MAX;
+                    ghost_best = load_ghost(&course_key).unwrap_or_default();
+                    best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
                     best_medal = None;
                 }
                 race_label = format!("{} / {}", pretty_world(&w.world), course.to_uppercase());
@@ -2643,9 +2937,9 @@ async fn main() {
         if gate_pop > 0.0 {
             gate_pop -= dt;
         }
-        // record the current run for the ghost (every other frame)
-        if !menu && drone.racing && !drone.finished && tick % 2 == 0 {
-            ghost_rec.push((drone.race_t, drone.pos.x, drone.pos.y, drone.pos.z));
+        // record the current run for the ghost (GHOST_DT of race time)
+        if !menu && drone.racing && !drone.finished {
+            ghost_rec.record(drone.race_t, drone.pos, drone.rot);
         }
         // leaving the valley volume trips DisqualifySphere (AC_GateManager
         // spawns one per course); DQ plays the fail sting then restarts
@@ -2719,12 +3013,18 @@ async fn main() {
             if drone.race_t < best_t {
                 best_t = drone.race_t;
                 ghost_best = ghost_rec.clone();
-                if warp_t.is_some() && ghost_best.len() < 10 {
+                ghost_best.course = course_key.clone();
+                ghost_best.time = drone.race_t;
+                if warp_t.is_some() && ghost_best.s.len() < 10 {
                     // a warped run records nothing useful: seed a synthetic
                     // sweep of the course so the replay path can be checked
-                    ghost_best = (0..=60)
-                        .map(|i| (i as f32, 0.0, 5.0, -(i as f32) * 11.0))
-                        .collect();
+                    ghost_best.s.clear();
+                    for i in 0..=60 {
+                        let t = i as f32;
+                        ghost_best.record(t, Vec3::new(0.0, 5.0, -t * 11.0), Quat::IDENTITY);
+                    }
+                } else if !ghost_best.s.is_empty() {
+                    save_ghost(&ghost_best);
                 }
             }
             finish_wall = Some(std::time::Instant::now());
@@ -2968,29 +3268,24 @@ async fn main() {
             }
         }
         // ghost replay (AC_GhostRecorder): the best run flies the course
-        // again as a dark quad while the current run is live
-        if !menu && !ghost_best.is_empty() && drone.racing && !drone.finished {
-            let t = drone.race_t;
-            let mut k = 0usize;
-            while k + 1 < ghost_best.len() && ghost_best[k + 1].0 < t {
-                k += 1;
+        // again as a translucent quad while the current run is live
+        if !menu && drone.racing && !drone.finished {
+            if let Some((gp, gq)) = ghost_best.at(drone.race_t) {
+                let m = Mat4::from_quat(gq);
+                let body = Color::new(0.45, 0.9, 1.0, 0.55);
+                let prop = Color::new(0.7, 0.95, 1.0, 0.35);
+                let put = |local: Vec3, size: Vec3, col: Color| {
+                    draw_cube(gp + (m * local.extend(1.0)).truncate(), size, None, col);
+                };
+                put(Vec3::ZERO, Vec3::new(0.16, 0.06, 0.22), body);
+                for k in 0..4 {
+                    let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
+                    let tip = Vec3::new(a.sin() * 0.16, 0.0, a.cos() * 0.16);
+                    put(tip * 0.5, Vec3::new(0.05, 0.03, 0.05), body);
+                    put(tip, Vec3::new(0.05, 0.04, 0.05), body);
+                    put(tip + Vec3::new(0.0, 0.04, 0.0), Vec3::new(0.14, 0.01, 0.14), prop);
+                }
             }
-            let a = ghost_best[k];
-            let b = ghost_best[(k + 1).min(ghost_best.len() - 1)];
-            let span = (b.0 - a.0).max(1e-4);
-            let f = ((t - a.0) / span).clamp(0.0, 1.0);
-            let gp = Vec3::new(
-                a.1 + (b.1 - a.1) * f,
-                a.2 + (b.2 - a.2) * f,
-                a.3 + (b.3 - a.3) * f,
-            );
-            draw_cube(gp, Vec3::new(0.45, 0.18, 0.45), None, Color::new(0.16, 0.17, 0.2, 1.0));
-            draw_cube(
-                gp + Vec3::new(0.0, 0.16, 0.0),
-                Vec3::new(0.12, 0.1, 0.12),
-                None,
-                Color::new(0.1, 0.1, 0.12, 1.0),
-            );
         }
         // drone model (chase view)
         if !fpv {
@@ -3351,7 +3646,7 @@ async fn main() {
                 let (hx, hy) = if side == 0 {
                     (mid - yw * (mid - 6.0), sy + sw - 6.0 - thr * (sw - 12.0))
                 } else {
-                    (mid + rol * (mid - 6.0), mid - pit * (mid - 6.0) + sy)
+                    (mid + rol * (mid - 6.0), mid - raw_pit * (mid - 6.0) + sy)
                 };
                 draw_rectangle(
                     sx + hx - 3.0, hy - 3.0, 6.0, 6.0,
@@ -3741,6 +4036,7 @@ async fn main() {
                     d_pitch.to_degrees(), d_roll.to_degrees()
                 );
                 eprintln!("screen {}x{}", screen_width(), screen_height());
+                eprintln!("shot ghost: {:?} drone {:?} cam {:?} -> {:?} menu {}", ghost_best.at(drone.race_t).map(|g| g.0), drone.pos, cam.position, cam.target, menu);
                 let img = get_screen_data();
                 eprintln!("framebuffer {}x{}", img.width as i32, img.height as i32);
                 img.export_png(path);
@@ -3858,6 +4154,71 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod ghost_tests {
+    use super::*;
+
+    /// 60 s of simulated flight at a fixed 120 Hz step with scripted stick
+    /// input, recorded exactly like the main loop records a run
+    fn fly_60s() -> (Ghost, Vec<(f32, Vec3, Quat)>) {
+        let pal = palette_for("QuarryValley");
+        let mut gates = build_gates(pal.seed, true, &pal.course);
+        let terrain = Terrain { h: vec![-80.0; 161 * 161] };
+        let mut d = Drone::new();
+        d.racing = true;
+        d.pos.y = 20.0;
+        let mut g = Ghost { course: "QuarryValley/QuarryMaster".into(), ..Default::default() };
+        let mut truth = Vec::new();
+        let dt = 1.0 / 120.0;
+        let mut t = 0.0f32;
+        while d.race_t < 60.0 {
+            t += dt;
+            let pitch = (t * 0.7).sin() * 0.3;
+            let roll = (t * 0.45).sin() * 0.4;
+            let yaw = (t * 0.2).cos() * 0.3;
+            let thr = 0.55 + (t * 0.9).sin() * 0.1;
+            d.update(dt, pitch, roll, yaw, thr, 1.0, [1.0; 3], &mut gates, &terrain, true);
+            g.record(d.race_t, d.pos, d.rot);
+            truth.push((d.race_t, d.pos, d.rot));
+        }
+        g.time = d.race_t;
+        (g, truth)
+    }
+
+    #[test]
+    fn ghost_replay_is_deterministic_over_60s() {
+        let (g, truth) = fly_60s();
+        assert!(g.time >= 60.0 && g.s.len() >= 1700, "{} samples", g.s.len());
+        assert!(truth.iter().all(|(_, p, q)| p.is_finite() && q.is_finite()));
+        // the sim itself is deterministic: a second run records the same file
+        let (g2, _) = fly_60s();
+        assert_eq!(g, g2);
+        // save -> load round trip through the real file path
+        let dir = std::env::temp_dir().join(format!("tryp_ghost_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join(ghost_name(&g.course));
+        std::fs::write(&f, serde_json::to_string(&g).unwrap()).unwrap();
+        let back: Ghost = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(back, g);
+        // every recorded sample replays bit-exact, and every live frame in
+        // between replays within a few cm / a degree of where the drone was
+        for s in &back.s {
+            let (p, q) = back.at(s[0]).unwrap();
+            assert_eq!(&[p.x, p.y, p.z, q.x, q.y, q.z, q.w][..], &s[1..]);
+        }
+        let mut worst = (0.0f32, 0.0f32);
+        for (t, p, q) in &truth {
+            let Some((gp, gq)) = back.at(*t) else { continue };
+            worst.0 = worst.0.max((gp - *p).length());
+            worst.1 = worst.1.max(gq.angle_between(*q).to_degrees());
+        }
+        assert!(worst.0 < 0.05 && worst.1 < 1.0, "worst replay error {worst:?}");
+        // outside the recorded span there is no ghost
+        assert!(back.at(-1.0).is_none() && back.at(back.time + 1.0).is_none());
+    }
+}
+
 /// tests that touch the input globals (PAD_RAW, CAL, PAD_LATCH) run one
 /// at a time
 #[cfg(test)]
@@ -3881,7 +4242,7 @@ mod pad_lock_tests {
             *PAD_RAW.lock().unwrap() = Some([0, 0, 12000, 0, 0, 0, 0, 0]);
             let mut kt = 0.0;
             let mut sm = [0.0; 3];
-            let r = sticks(&|_| false, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+            let r = sticks(&|_| false, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
             *PAD_RAW.lock().unwrap() = None;
             tx.send(r).unwrap();
         });
@@ -3914,14 +4275,14 @@ mod input_tests {
         let up = |k: KeyCode| k == KeyCode::Up;
         let mut kt = 0.0;
         let mut sm = [0.0; 3];
-        let (_, p1, _, _) = sticks(&up, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+        let (_, p1, _, _) = sticks(&up, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
         assert!(p1 > 0.0 && p1 < KBD_SENS * 0.5, "{p1}");
         let mut p = p1;
         for _ in 0..60 {
-            p = sticks(&up, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm).1;
+            p = sticks(&up, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm).1;
         }
         assert!((p - KBD_SENS).abs() < 1e-3, "{p}");
-        let (_, p2, _, _) = sticks(&|_| false, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+        let (_, p2, _, _) = sticks(&|_| false, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
         assert!(p2 > 0.0 && p2 < p, "{p2}");
     }
 }

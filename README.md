@@ -161,6 +161,14 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   IronMine / Bardwell / MegaBando ubulks scanned dead (no smooth plane) and
   stay procedural. Both worlds verified in shotbox with their own hill
   silhouettes.
+- Per-world ground surfaces: every world now renders a real BaseColor
+  surface decoded from the game's own bulks (toRGBA bc3/bc1 → 512² PNGs in
+  `assets/ground_<world>.png`, mapped by `GROUND_TEX` in main.rs; WinterMood
+  keeps `snow_road`). `ground_lib` is built at boot and `make_world` picks
+  the per-world surface, falling back to grass/cliff when a file is missing.
+- INVERT PITCH is on by default and flips the AIRFRAME response only: the
+  stick overlay keeps drawing the physical stick direction, so the overlay
+  never shows a stick moving opposite to the hands.
 - Round-18: the AXIS CHECK (up/right) phase is back, as the original's
   `GUI__Common_NewScreens_W_InputsCalibration` shuffle (`Input_ShuffleRound`,
   `Input_ToUP`, arrow-pointer widget): connect → an arrow points UP then
@@ -620,3 +628,73 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
     TIME once a run finishes, NEW RECORD on the finish screen, and every
     HUD string drawn with a dark drop shadow (`hud_text`) so it reads over
     snow, sand and bright sky.
+
+## Round 23 - ghost replay persisted (issue #6)
+
+- `Ghost { course, time, s: Vec<[t, px,py,pz, qx,qy,qz,qw]> }`, one sample
+  per `GHOST_DT` (1/30 s) of race time, so the replay does not depend on
+  the frame rate the run was flown at. `Ghost::at(t)` lerps position and
+  slerps attitude between the bracketing samples; a recorded sample
+  replays bit-exact.
+- A new best time writes `ghost_<World>_<Course>.json` next to
+  controller.json/options.json (cwd first, then the exe dir, via
+  `data_paths`). It is loaded at boot and on every course switch, so BEST
+  and the ghost survive a restart. `ghost_*.json` is git-ignored.
+  TRYP_WARP runs never write a file.
+- The ghost is a translucent cyan quad (body, arms, motor pods, prop
+  discs, alpha 0.55/0.35) oriented with the recorded attitude.
+- `ghost_tests::ghost_replay_is_deterministic_over_60s`: 60 s of scripted
+  flight at 120 Hz, recorded like the main loop; a second run produces the
+  identical ghost, the JSON round trip is lossless, every sample replays
+  exactly and every live frame replays within 5 cm / 1 deg.
+- Headless check: a 86.76 s demo run saved 1949 samples; the next boot
+  logged `ghost: loaded`, showed BEST 86.76, and the cyan ghost flew ahead
+  through gate 4.
+
+## Round 24 - ground texture tiling and filtering (issue #7)
+
+- Bug: miniquad creates every texture with ClampToEdge, and the terrain
+  and cliff UVs run far outside 0..1. So the ground was only ever textured
+  inside the first 65 m repeat at x, z >= 0; everywhere else the sampler
+  smeared edge texels into long streaks (and x < 0 was a single clamped
+  column). `set_repeat` gives the tiled ground and cliff textures Repeat
+  wrapping; the gate atlases stay clamped.
+- Bug: the ground PNGs carry the BC3 alpha block (a mask, mean ~50%), so
+  the ground was drawn half transparent and the sky colour showed through
+  as blue streaks. `load_ground_texture` forces alpha to 255 at load
+  (the PNGs on disk are unchanged).
+- Bug: the 21 per-world ground textures in `ground_lib` never got a mip
+  chain (only the old fixed textures went through
+  `set_trilinear_mipmaps`), so every world's ground aliased into streaks
+  and blue/grey moire at range. They now get trilinear mips.
+- Trilinear alone smears a finely tiled ground to its average colour a
+  few metres ahead of a low FPV camera, so `set_anisotropy(t, 8)` adds 8x
+  anisotropic filtering (GL_EXT_texture_filter_anisotropic, raw GL from
+  main.rs; vendor-mq untouched; the previous texture binding is restored
+  so miniquad's binding cache stays valid; no-op if the driver lacks it).
+- `ground_tile_m(world)` replaces the flat `x / 65` UV with a per-world
+  repeat size in metres. No original-game captures are in the repo, so
+  the table is set from the physical size of what each texture shows
+  (512 px per repeat, texels/m = 512 / tile):
+
+  | world | tile (m) | texels/m | texture shows |
+  |---|---|---|---|
+  | ChinaRace | 4 | 128 | fine gravel / terrazzo |
+  | Forges, OderTwins, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
+  | AlpineRide, Stadium, Luminy, Disney, Bardwell, MegaBando, Festival | 6 | 85 | grass / dirt fields |
+  | Paris, Rudersdorf, CementFactory, 61RA | 8 | 64 | asphalt, concrete slabs |
+  | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
+  | QuarryValley | 12 | 43 | blasted rock floor, 1-3 m fractures |
+  | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
+  | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |
+  | fallback grass/snow | 8 | 32 (256 px) | |
+
+- Before/after sheet (Alpine, Paris, Forges, on the pad and in flight):
+  grass, asphalt and cobbles now read at their real scale instead of
+  streaks.
+- Open: a screenshot-measured calibration needs original-game captures
+  (3 distances per world). Drop them in the repo and the table can be
+  refined. Texture problems seen while checking: `ground_alizol.png` is a
+  foliage card atlas, and forges / odertwins / 61ra / cement show
+  smeared mirrored bands (2:1 sources squeezed to 512x512), which read as
+  streaks at grazing angles.
