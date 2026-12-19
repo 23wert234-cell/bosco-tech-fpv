@@ -535,8 +535,17 @@ fn chan_axes(kind: u8) -> [usize; 4] {
     }
 }
 
+/// copy of the saved calibration. Always read CAL through this: holding the
+/// guard while calling anything else that locks CAL (pad_kind, norm_ch)
+/// deadlocks - std Mutex is not re-entrant. That exact pattern froze the
+/// first frame (no window) whenever a pad was plugged in before any
+/// controller.json existed.
+fn cal_now() -> Option<PadCal> {
+    *CAL.lock().unwrap()
+}
+
 fn pad_kind() -> u8 {
-    CAL.lock().unwrap().map(|c| c.kind).unwrap_or(0)
+    cal_now().map(|c| c.kind).unwrap_or(0)
 }
 
 /// fixed per-channel sign: Linux js reports X-right = +, Y-up = -, so
@@ -550,7 +559,7 @@ fn chan_sign(slot: usize) -> f32 {
 }
 
 fn norm_ch(slot: usize, raw: i16) -> f32 {
-    if let Some(c) = CAL.lock().unwrap().as_ref() {
+    if let Some(c) = cal_now() {
         let s = (c.ch[slot].max - c.ch[slot].min) / 2.0;
         let c0 = (c.ch[slot].max + c.ch[slot].min) / 2.0;
         if s > 1.0 {
@@ -1021,19 +1030,21 @@ fn sticks(
     }
     // gamepad overrides when active; axes come raw from jsdev and are
     // normalized through the saved calibration (or observed-max fallback)
-    if let Some(raw) = *PAD_RAW.lock().unwrap() {
+    // copy out first so the PAD_RAW guard is not held across the block
+    // (the js thread needs that lock for every event)
+    let pad_raw = *PAD_RAW.lock().unwrap();
+    if let Some(raw) = pad_raw {
         // slots: 0 pitch, 1 roll, 2 yaw, 3 throttle. The physical axis +
         // sign come from the saved calibration's AXIS CHECK discovery
         // (c.ax/c.sgn) when present - that is what makes a mis-wired pad
         // fly with its real axes - else the fixed per-kind table (which is
         // what the original's stick getters use).
+        let cal = cal_now();
         let o = |slot: usize| {
-            let ax = CAL
-                .lock()
-                .unwrap()
-                .as_ref()
-                .map(|c| c.ax[slot].min(7))
-                .unwrap_or_else(|| chan_axes(pad_kind())[slot]);
+            let ax = match cal {
+                Some(c) => c.ax[slot].min(7),
+                None => chan_axes(pad_kind())[slot],
+            };
             norm_ch(slot, raw[ax])
         };
         if (0..4).any(|s| o(s).abs() > 0.02) && !kbd_used {
@@ -1043,12 +1054,7 @@ fn sticks(
             // throttle is a 0..1 channel: LIMIT THROTTLE (copied from the
             // original's checkbox) pins the stick's middle to zero instead
             // of mapping the whole travel
-            let lim = CAL
-                .lock()
-                .unwrap()
-                .as_ref()
-                .map(|c| c.limit_thr)
-                .unwrap_or(false);
+            let lim = cal.map(|c| c.limit_thr).unwrap_or(false);
             thr = if lim {
                 o(3).clamp(0.0, 1.0)
             } else {
@@ -3276,5 +3282,32 @@ mod tests {
         let mut gates: Vec<Gate> = Vec::new();
         d.update(0.016, 0.0, 0.0, 0.0, -1.0, 1.0, [1.0; 3], &mut gates, &t);
         assert!(d.rpm.is_finite() && d.pos.is_finite());
+    }
+}
+
+#[cfg(test)]
+mod pad_lock_tests {
+    use super::*;
+
+    /// A pad sending events with no controller.json yet (first run) used to
+    /// self-deadlock on CAL inside sticks(): the CAL guard from
+    /// `CAL.lock().unwrap().as_ref().map(..)` was still alive when
+    /// `unwrap_or_else` called pad_kind(), which locks CAL again. That froze
+    /// the very first frame, so no window ever appeared.
+    #[test]
+    fn sticks_with_pad_and_no_calibration_does_not_deadlock() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            *CAL.lock().unwrap() = None;
+            *PAD_RAW.lock().unwrap() = Some([0, 0, 12000, 0, 0, 0, 0, 0]);
+            let mut kt = 0.0;
+            let r = sticks(&|_| false, 0.3, false, &mut kt, 0.016);
+            *PAD_RAW.lock().unwrap() = None;
+            tx.send(r).unwrap();
+        });
+        let r = rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("sticks() deadlocked with a live pad and no calibration");
+        assert!(r.0.is_finite() && r.1.is_finite() && r.2.is_finite() && r.3.is_finite());
     }
 }

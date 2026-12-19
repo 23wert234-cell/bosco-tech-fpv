@@ -545,3 +545,17 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   * `cargo test` (link with the same libasound setup) runs 5 unit tests:
     deadzone curve, attitude sign conventions, body-relative acro, gate
     facing + forward-only crossing, and the NaN throttle case.
+- Round 19 (startup hang, Arch/Wayland, real gamepad): no window ever
+  appeared because the first frame self-deadlocked on the `CAL` mutex.
+  In `sticks()` the channel closure ran
+  `CAL.lock().unwrap().as_ref().map(..).unwrap_or_else(|| chan_axes(pad_kind()))`;
+  the guard lives to the end of that expression, and with no
+  controller.json yet (CAL = None) `unwrap_or_else` called `pad_kind()`,
+  which locks CAL again. std Mutex is not re-entrant, so the main thread
+  blocked forever before the first present (XWayland only maps a window
+  once a frame is committed). It needs a live pad (PAD_RAW = Some), which
+  is why headless/Xvfb never reproduced it. All CAL reads now go through
+  `cal_now()` (copy, guard dropped immediately) and PAD_RAW is copied out
+  before the stick block. Regression test:
+  `pad_lock_tests::sticks_with_pad_and_no_calibration_does_not_deadlock`
+  (times out at 3 s on the old code).
