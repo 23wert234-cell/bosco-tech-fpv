@@ -2348,9 +2348,14 @@ async fn main() {
     for t in [&grass, &cliff_tex, &grass_snow, &cliff_snow] {
         set_repeat(t);
     }
-    // motor audio: one synthesized propeller loop (make_prop); the old
-    // four-sine-bin crossfade beat audibly whenever the throttle moved
-    let prop = match macroquad::audio::load_sound_from_bytes(&make_prop()).await {
+    // motor audio: the original game's propeller loop (decoded from the
+    // cooked UE bulk data to 48k mono PCM, loop-seam crossfaded) when the
+    // asset ships; the synthesized make_prop wash is the fallback
+    let prop_bytes = std::fs::read("assets/orig/prop_5p4k.wav").unwrap_or_else(|_| {
+        eprintln!("audio: prop_5p4k.wav missing, falling back to synth");
+        make_prop()
+    });
+    let prop = match macroquad::audio::load_sound_from_bytes(&prop_bytes).await {
         Ok(s) => Some(s),
         Err(e) => {
             eprintln!("audio unavailable: {e}");
