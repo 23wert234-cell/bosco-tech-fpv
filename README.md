@@ -865,6 +865,14 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   are weaker near the ground and stay under 6 m/s^2; an empty pack cuts
   the motors at full stick and the quad comes down; draw grows with
   throttle.
+- Music: the game's own menu track (Chill/valley_by_lolek from
+  TrypFPV/Content/Audio/Music/playlist) decoded from its SEEK/IMA-ADPCM
+  container and played as the menu music; the synth pad stays as fallback
+  when assets/orig/music_menu.wav is absent (tools/rar-extract/musdec.mjs
+  is the decoder, windtrim.mjs resamples/trims).
+- Wind: the original's five speed-band wind loops (wind_5to30 ... wind_
+  110toEnd) decoded the same way and crossfaded linearly between band
+  centres by airspeed; the synth wind layer remains the fallback.
 
 ## Round 32 - finish sequence (issue #37) and ghost duel splits (issue #42)
 
