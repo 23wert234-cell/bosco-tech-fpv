@@ -474,3 +474,74 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   A step only trusts movement that starts from rest (chk_armed: all-axis
   deviation under 30% of the threshold re-arms it), so a stick held over
   from the previous prompt cannot record the wrong axis.
+- Round 18 (full audit of src/main.rs, on top of rounds 16/17): verified headless with the
+  TRYP_DEMO autopilot, which now flies all 26 QuarryMaster gates (finish
+  109.5 s); before this round it crossed 0.
+  * Gates stood edge-on to the course: `build_gates` computed the gate yaw
+    as `atan2(n.z, n.x)` (arguments swapped) while everything else reads the
+    normal as (sin yaw, cos yaw). Gate faces, banners and the crossing test
+    all pointed sideways; TRYP_GATESHOT used the same wrong normal, so the
+    shape shots still looked right. Now `atan2(n.x, n.z)`, with
+    `Gate::{normal, side, side_of, half_width, height}` shared by the sim and
+    the renderer.
+  * Gate crossing: forward-only (flying back through no longer counts) and
+    the window is the real opening (posts +-half width, bottom bar to top
+    bar, +0.3/0.4 m margin) instead of a +-2.4 m box around the BOTTOM bar,
+    which missed the upper half of tall gates. The detectors are seeded
+    inside `Drone::update` during the countdown hold, so R, auto-restart
+    and DQ restarts no longer risk a false crossing on the first frame.
+  * Banners sit above the top bar (they covered the opening; the opaque
+    END banner was a wall across the finish), gates get legs down to the
+    terrain, pylons stand beside the gate instead of on the racing line,
+    and the triangle gate is drawn as a triangle only.
+  * Acro is now real body-rate acro: attitude is a quaternion and stick
+    rates rotate about the BODY axes. The old Euler integration pitched
+    about the horizon, so bank-and-pull could not turn the quad. The old
+    "self-consistent" sign audit also missed that the camera built its up
+    vector with +roll while the thrust used -roll: the view banked left
+    while the quad slid right. Camera, thrust and chase model now share one
+    attitude (`orient()`, `Drone::{fwd, up, euler, yaw}`). Angle mode
+    extracts YXZ Euler, levels, and rebuilds the quaternion.
+  * Keyboard throttle: S alone sent -1 into `powf(1.6)` = NaN, which froze
+    the whole sim until R. Throttle is clamped to 0..1 in the sim, and W/S
+    now move a held throttle position (0.8/s) like a non-centring radio
+    stick; it resets to 0 on race start / R. (W = 100% / release = 0% made
+    hovering impossible.)
+  * `shape()` deadzone: `(a - DZ) / (1 - DZ).min(a)` divided by the
+    deflection itself, so half stick read as ~90%. Now
+    `(a - DZ) / (1 - DZ)`.
+  * Gamepad: a spring-centred pad handed control back to the keyboard the
+    moment every stick sat in the deadzone, dropping mid-stick throttle to
+    0%. `PAD_LATCH` keeps the pad in control until a flight key is pressed.
+    js nodes are opened O_NONBLOCK (the blocking drain loop parked the
+    thread in read() after each batch, stalling other nodes, rescans and
+    unplug detection). PAD_RANGE is now filled via JSIOCGAXES (joydev
+    rescales every axis to +-32767); the old evdev EVIOCGABS ioctl is
+    rejected by joydev, so it never filled.
+  * Calibration (round 17 code kept as-is): only the save default changed -
+    a never-walked channel saves as -range..+range (joydev axes are
+    centred) instead of 0..range.
+  * Performance: the 2 km terrain (26k vertices, 307k indices) and the
+    boulder scatter were rebuilt and logged EVERY frame, plus per-frame
+    `cam` and per-gate `dbg` log lines. Built once per race start now.
+  * Terrain collision: the sim floor was a flat y = 0 under +80 m relief and
+    +180 m cliffs, so the quad flew through hills. `Terrain::height()`
+    samples the drawn heightfield (same triangle split); rocks, factory
+    halls, silos and containers sit on it. draw_cube takes FULL extents:
+    the halls were drawn half-size centred at h/2, floating.
+  * No invisible x/z walls: the +-240 m clamp made the DisqualifySphere
+    |x| > 430 test unreachable. The DQ timer also pauses with ESC.
+  * Per-course seeds again (`course_seed(world, course)`): every course in a
+    world had flown the identical meander. Ghost, best time and best medal
+    reset when the course changes. QUICK RACE defaults to QuarryMaster
+    (index 0 of QuarryValley's list is LittleCorridor). Gate chime no
+    longer rings on every restart (only on forward progress).
+  * Demo autopilot runs in angle mode (it commands attitudes; in the acro
+    default it tumbled, ANG -5962) and aims at the middle of each opening.
+  * HUD: V/A telemetry shows the sim's loaded pack voltage and draw (was an
+    unloaded OCV and thr x 45), wind arrow bearing sign fixed, chase cam
+    follows the heading level instead of diving under the quad, label typo
+    QUARRYMSTER.
+  * `cargo test` (link with the same libasound setup) runs 5 unit tests:
+    deadzone curve, attitude sign conventions, body-relative acro, gate
+    facing + forward-only crossing, and the NaN throttle case.

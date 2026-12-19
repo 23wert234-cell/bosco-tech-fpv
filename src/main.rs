@@ -12,6 +12,7 @@ mod tuning;
 const G: f32 = 9.81;
 const MASS: f32 = 1.25;
 const MAX_THRUST: f32 = 34.0;
+#[allow(dead_code)]
 const HOVER_THR: f32 = 0.6005; // sqrt(MASS*G/MAX_THRUST), precomputed for const
 const RPM_IDLE: f32 = 1900.0;
 const RPM_FULL: f32 = 26000.0;
@@ -59,6 +60,7 @@ struct WorldEntry {
     races: Vec<String>,
     challenges: Vec<String>,
     #[serde(default)]
+    #[allow(dead_code)]
     spots: Vec<String>,
 }
 const WORLDS_JSON: &str = include_str!("../data/worlds.json");
@@ -189,14 +191,13 @@ const FOV_LEVELS: [f32; 4] = [90.0, 100.0, 110.0, 120.0];
 // uncontrollable, so keyboard axes get scaled (gamepads are untouched)
 const KBD_SENS: f32 = 0.3;
 const BATT_R: f32 = 0.013 * 6.0 / 6.0; // per-cell ohms, sag applied per pack
-const GATE_WINDOW: f32 = 2.4;
 
 /// Quarry heightfield at real-world scale. The foliage-instance table in
 /// QuarryValley.umap spans ~2000 x 2000 m and -133..+182 m of relief, so the
 /// world is a 2 km basin: flat race corridor, undulating pit floor, a
 /// per-angle cliff step out to ~140 m, then plateau hills toward +180 m.
 /// Steep triangles go to the cliff mesh, gentle ones to grass.
-fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh) {
+fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh, Terrain) {
     const N: usize = 160;
     const HALF: f32 = 1000.0;
     const ZC: f32 = -430.0;
@@ -310,6 +311,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             indices: ci,
             texture: Some(cliff.clone()),
         },
+        Terrain { h },
     )
 }
 
@@ -461,8 +463,10 @@ fn hsv(h: f32, s: f32, v: f32) -> Color {
 fn shape(v: f32, expo: f32) -> f32 {
     let a = v.abs();
     if a <= DEADZONE { return 0.0; }
-    let n = (a - DEADZONE) / (1.0 - DEADZONE).min(a);
-    let n = n.min(1.0);
+    // rescale so travel just past the deadzone starts at 0 and full
+    // deflection still reaches 1 (the old `/ (1-DZ).min(a)` divided by the
+    // deflection itself, so half stick read as ~90%)
+    let n = ((a - DEADZONE) / (1.0 - DEADZONE)).min(1.0);
     let e = n * n * n * expo + n * (1.0 - expo);
     if v < 0.0 { -e } else { e }
 }
@@ -621,55 +625,36 @@ fn gamepad_thread() {
                     let pos = open.iter().position(|&(_, n)| n == i);
                     if pad_dev_exists(i) {
                         if pos.is_none() {
+                            // O_NONBLOCK: the drain loop below reads until
+                            // EAGAIN. A blocking fd parked the whole thread in
+                            // read() after the first batch, so other nodes,
+                            // hotplug rescans and unplug detection stalled
+                            // until that pad sent its next event.
+                            use std::os::unix::fs::OpenOptionsExt;
                             if let Ok(f) = std::fs::OpenOptions::new()
                                 .read(true)
+                                .custom_flags(0o4000) // O_NONBLOCK
                                 .open(format!("/dev/input/js{i}"))
                             {
-                                // ask the kernel for the true axis range so
-                                // axes that emit nothing at rest (triggers)
-                                // are still known to exist
+                                // joydev rescales every absolute axis onto
+                                // -32767..32767 (its default correction), so
+                                // the true travel of each axis the node
+                                // exposes is known up front: quiet axes
+                                // (triggers) still count as present. The old
+                                // code sent the evdev EVIOCGABS ioctl to the
+                                // js node, which joydev rejects, so
+                                // PAD_RANGE was never filled.
                                 unsafe extern "C" {
                                     fn ioctl(fd: i32, req: u64, arg: *mut u8) -> i32;
                                 }
-                                #[repr(C)]
-                                struct absinfo {
-                                    value: i32,
-                                    min: i32,
-                                    max: i32,
-                                    fuzz: i32,
-                                    flat: i32,
-                                }
-                                let mut ai = absinfo {
-                                    value: 0,
-                                    min: 0,
-                                    max: 0,
-                                    fuzz: 0,
-                                    flat: 0,
-                                };
-                                for a in 0..8usize {
-                                    // EVIOCGABS(a) = _IOR('E', 0x40 + a, 20)
-                                    let req: u64 = (2u64 << 30)
-                                        | (0x45u64 << 8)
-                                        | ((0x40 + a) as u64)
-                                        | (20u64 << 16);
-                                    if unsafe {
-                                        ioctl(
-                                            f.as_raw_fd(),
-                                            req,
-                                            &mut ai as *mut absinfo as *mut u8,
-                                        )
-                                    } == 0
-                                        && ai.max.unsigned_abs()
-                                            > ai.min.unsigned_abs()
-                                    {
-                                        let hi = ai
-                                            .max
-                                            .unsigned_abs()
-                                            .max(ai.min.unsigned_abs());
-                                        if hi > 1 {
-                                            let mut pr = PAD_RANGE.lock().unwrap();
-                                            pr[a] = (hi as f32).max(pr[a]);
-                                        }
+                                // JSIOCGAXES = _IOR('j', 0x11, __u8)
+                                const JSIOCGAXES: u64 =
+                                    (2u64 << 30) | (1u64 << 16) | (0x6au64 << 8) | 0x11;
+                                let mut naxes: u8 = 0;
+                                if unsafe { ioctl(f.as_raw_fd(), JSIOCGAXES, &mut naxes) } == 0 {
+                                    let mut pr = PAD_RANGE.lock().unwrap();
+                                    for a in 0..(naxes as usize).min(8) {
+                                        pr[a] = 32767.0;
                                     }
                                 }
                                 eprintln!("gamepad: listening on js{i}");
@@ -709,7 +694,7 @@ fn gamepad_thread() {
                 // out at 255/1024. PAD_MAX tracks the largest deflection seen
                 // so uncalibrated sticks still read full travel.
                 loop {
-                    let n = unsafe { libc_read(open[k].0.as_raw_fd(), &mut buf) };
+                    let n = libc_read(open[k].0.as_raw_fd(), &mut buf);
                     if n <= 0 { break; }
                     // js_event = { __u32 time; __s16 value; __u8 type; __u8 number; } = 8 bytes
                     for i in 0..(n as usize / 8) {
@@ -745,17 +730,58 @@ fn libc_read(fd: i32, buf: &mut [u8]) -> isize {
     unsafe { read(fd, buf.as_mut_ptr(), buf.len()) }
 }
 
+/// body -> world orientation from yaw / pitch / roll. Body axes: +x right,
+/// +y up, -z forward. +pitch = nose up, +roll = bank right, +yaw = turn
+/// left (fwd = -(sin yaw, cos yaw) on the ground plane).
+fn orient(yaw: f32, pitch: f32, roll: f32) -> Quat {
+    Quat::from_euler(EulerRot::YXZ, yaw, pitch, -roll)
+}
+
+/// Sampled ground height of the current world's heightfield, so the drone
+/// lands on (and cannot fly through) the relief it is drawn on. The old
+/// sim only knew a flat y = 0 floor while the quarry walls rise to +180 m.
+struct Terrain {
+    h: Vec<f32>,
+}
+
+impl Terrain {
+    const N: usize = 160;
+    const HALF: f32 = 1000.0;
+    const ZC: f32 = -430.0;
+    fn height(&self, x: f32, z: f32) -> f32 {
+        let cell = 2.0 * Self::HALF / Self::N as f32;
+        let u = ((x + Self::HALF) / cell).clamp(0.0, Self::N as f32 - 1e-3);
+        let v = ((z - Self::ZC + Self::HALF) / cell).clamp(0.0, Self::N as f32 - 1e-3);
+        let (i, j) = (u as usize, v as usize);
+        let (fu, fv) = (u - i as f32, v - j as f32);
+        let at = |i: usize, j: usize| self.h[j * (Self::N + 1) + i];
+        // same diagonal split as the drawn triangles (i+1,j)-(i,j+1)
+        if fu + fv <= 1.0 {
+            at(i, j) + (at(i + 1, j) - at(i, j)) * fu + (at(i, j + 1) - at(i, j)) * fv
+        } else {
+            at(i + 1, j + 1)
+                + (at(i, j + 1) - at(i + 1, j + 1)) * (1.0 - fu)
+                + (at(i + 1, j) - at(i + 1, j + 1)) * (1.0 - fv)
+        }
+    }
+}
+
 // ---- flight state ----
 struct Drone {
     pos: Vec3,
     vel: Vec3,
-    pitch: f32,
-    roll: f32,
-    yaw: f32,
+    /// body -> world attitude. Acro integrates the stick rates about the
+    /// BODY axes (like a real gyro/flight controller); the old Euler-angle
+    /// integration pitched about the world horizon, so a banked pull could
+    /// never turn the quad and the camera rolled opposite to the thrust.
+    rot: Quat,
     rpm: f32,
     thr_cmd: f32,
     soc: f32,
     batt_mah: f32,
+    /// live pack draw and loaded pack voltage, for the HUD telemetry
+    amps: f32,
+    pack_v: f32,
     gates: u32,
     next: usize,
     race_t: f32,
@@ -771,14 +797,34 @@ impl Drone {
         Drone {
             pos: Vec3::new(0.0, 0.06, 0.0),
             vel: Vec3::ZERO,
-            pitch: 0.0, roll: 0.0, yaw: 0.0,
+            rot: Quat::IDENTITY,
             rpm: RPM_IDLE, thr_cmd: 0.0, soc: 1.0,
             batt_mah: tuning::val("battery/DA_battery_6s_1300", 633, 1300.0),
+            amps: 0.0, pack_v: 25.2,
             // the original ships in acro by default; angle is the opt-in
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false,
             prev: [0.0; 32], prop: 0.0,
         }
+    }
+
+    /// (pitch, roll, yaw) in radians, bounded (pitch +-90, roll/yaw +-180)
+    fn euler(&self) -> (f32, f32, f32) {
+        let (y, p, r) = self.rot.to_euler(EulerRot::YXZ);
+        (p, -r, y)
+    }
+    fn yaw(&self) -> f32 {
+        // heading of the nose projected on the ground; stays defined when
+        // the quad is pointing straight up/down (falls back to the belly)
+        let f = self.fwd();
+        let f = if f.x * f.x + f.z * f.z > 1e-4 { f } else { -self.up() * f.y.signum() };
+        (-f.x).atan2(-f.z)
+    }
+    fn fwd(&self) -> Vec3 {
+        self.rot * Vec3::NEG_Z
+    }
+    fn up(&self) -> Vec3 {
+        self.rot * Vec3::Y
     }
 
     fn update(
@@ -791,18 +837,26 @@ impl Drone {
         wind_mult: f32,
         rate: [f32; 3],
         gates: &mut [Gate],
+        terrain: &Terrain,
     ) {
-        // throttle is absolute on a real radio
-        self.thr_cmd = thr;
+        // throttle is absolute on a real radio; 0..1 (a negative value made
+        // powf(1.6) NaN and froze the whole sim)
+        self.thr_cmd = thr.clamp(0.0, 1.0);
         if self.racing && !self.finished {
             self.race_t += dt;
         }
         let target = RPM_IDLE + (RPM_FULL - RPM_IDLE) * self.thr_cmd.powf(1.6);
         self.rpm += (target - self.rpm) * (dt / MOTOR_SPOOL).min(1.0);
         // pre-start hold: motors spool and telemetry runs, but the drone
-        // stays pinned to the pad until StartMatch (isStarting in the exe)
+        // stays pinned to the pad until StartMatch (isStarting in the exe).
+        // The gate crossing detectors are seeded here with the true side of
+        // every gate, so no restart path can fire a false crossing on the
+        // first live frame.
         if !self.racing && !self.finished {
             self.vel = Vec3::ZERO;
+            for (i, g) in gates.iter().enumerate().take(self.prev.len()) {
+                self.prev[i] = g.side_of(self.pos);
+            }
             return;
         }
 
@@ -810,30 +864,36 @@ impl Drone {
         let load = (self.rpm / RPM_FULL).powi(2);
         let amps = load * 45.0;
         let ocv = 19.2 + (25.2 - 19.2) * self.soc;
-        let volts = ((ocv - amps * BATT_R * 6.0).max(15.0)) / 22.2;
+        self.pack_v = (ocv - amps * BATT_R * 6.0).max(15.0);
+        self.amps = amps;
+        let volts = self.pack_v / 22.2;
         self.soc = (self.soc - amps / self.batt_mah * dt / 3.6).max(0.0);
 
         if self.acro {
-            // expo/deadzone already applied upstream by shape()
-            self.pitch += pitch * RATE_PITCH * rate[1] * dt;
-            self.roll += roll * RATE_ROLL * rate[0] * dt;
-            self.yaw += yaw * RATE_YAW * rate[2] * dt;
-            // no clamp: acro rates wrap forever through sin/cos, like a real gyro
+            // expo/deadzone already applied upstream by shape(). Body-frame
+            // rotation vector: x = pitch (nose up), y = yaw (left),
+            // z = -roll (right bank)
+            let w = Vec3::new(
+                pitch * RATE_PITCH * rate[1],
+                yaw * RATE_YAW * rate[2],
+                -roll * RATE_ROLL * rate[0],
+            ) * dt;
+            if w.length_squared() > 0.0 {
+                self.rot = (self.rot * Quat::from_scaled_axis(w)).normalize();
+            }
         } else {
+            let (p0, r0, y0) = self.euler();
             let k = (10.0 * dt).min(1.0);
-            self.pitch += (pitch * ANGLE_MAX - self.pitch) * k;
-            self.roll += (roll * ANGLE_MAX - self.roll) * k;
-            self.yaw += yaw * 220f32.to_radians() * dt;
+            let p = p0 + (pitch * ANGLE_MAX - p0) * k;
+            let r = r0 + (roll * ANGLE_MAX - r0) * k;
+            let y = y0 + yaw * 220f32.to_radians() * dt;
+            self.rot = orient(y, p, r);
         }
 
         // thrust along body up, rotated into world
         let thrust = MAX_THRUST * (self.rpm / RPM_FULL).powi(2) * volts * volts;
         let a = thrust / MASS;
-        let (sp, cp) = self.pitch.sin_cos();
-        let (sr, cr) = (-self.roll).sin_cos();
-        let (sy, cy) = self.yaw.sin_cos();
-        let up = Vec3::new(-sr * cy + sp * cr * sy, cp * cr, sr * sy + sp * cr * cy);
-        self.vel += up * (a * dt);
+        self.vel += self.up() * (a * dt);
         self.vel.y -= G * dt;
         let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
         self.vel += Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_K * wind_mult * dt);
@@ -845,44 +905,40 @@ impl Drone {
         }
         self.pos += self.vel * dt;
 
-        if self.pos.y < 0.06 {
-            self.pos.y = 0.06;
-            if self.vel.y < -3.0 { println!("bump"); }
-            self.vel.y = 0.0;
+        // ground = the drawn heightfield (cliffs and hills are solid now)
+        let gy = terrain.height(self.pos.x, self.pos.z).max(0.0) + 0.06;
+        if self.pos.y < gy {
+            self.pos.y = gy;
+            if self.vel.y < 0.0 {
+                self.vel.y = 0.0;
+            }
             self.vel.x *= 0.9;
             self.vel.z *= 0.9;
         }
-        self.pos.x = self.pos.x.clamp(-240.0, 240.0);
-        // the 26-gate QuarryMaster course runs z -60..-710
-        self.pos.z = self.pos.z.clamp(-880.0, 60.0);
+        // no hard x/z walls: leaving the valley trips the DisqualifySphere
+        // check in the main loop (the old +-240 m clamp made its |x| > 430
+        // test unreachable and left invisible walls instead)
         if self.pos.y > 150.0 { self.pos.y = 150.0; if self.vel.y > 0.0 { self.vel.y = 0.0; } }
 
-        // gate crossings
+        // gate crossings: forward through the opening only, in order
         let n_gates = gates.len();
-        for (i, g) in gates.iter_mut().enumerate() {
-            let (sn, cs) = g.yaw.sin_cos();
-            let s = (self.pos.x - g.c.x) * sn + (self.pos.z - g.c.z) * cs;
-            let crossed = (self.prev[i] <= 0.0 && s > 0.0) || (self.prev[i] >= 0.0 && s < 0.0);
-            let lat = ((self.pos.x - g.c.x) * cs - (self.pos.z - g.c.z) * sn).abs();
-            let vert = (self.pos.y - g.c.y).abs();
-            // the real game's GateManager activates gates in order
-            if crossed && lat < GATE_WINDOW && vert < GATE_WINDOW && i == self.next {
-                self.gates += 1;
-                g.flash = 1.0;
-                self.next += 1;
-                eprintln!("gate {} t={:.1}", i, self.race_t);
-                if self.next >= n_gates {
-                    self.finished = true;
+        for (i, g) in gates.iter_mut().enumerate().take(self.prev.len()) {
+            let s = g.side_of(self.pos);
+            if i == self.next && self.prev[i] <= 0.0 && s > 0.0 {
+                let d = self.pos - g.c;
+                let lat = d.dot(g.side()).abs();
+                let h = d.y;
+                // the opening spans the posts (+-half width) from the bottom
+                // bar up to the top bar, with a small forgiveness margin
+                if lat < g.half_width() + 0.3 && h > -0.4 && h < g.height() + 0.4 {
+                    self.gates += 1;
+                    g.flash = 1.0;
+                    self.next += 1;
+                    eprintln!("gate {} t={:.1}", i, self.race_t);
+                    if self.next >= n_gates {
+                        self.finished = true;
+                    }
                 }
-            }
-            // dev debug: track why the autopilot misses the plane
-            static DT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            let dt_n = DT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if i == self.next && dt_n % 30 == 0 {
-                eprintln!(
-                    "dbg i={i} s={s:.2} lat={lat:.2} vert={vert:.2} pv={:.2}",
-                    self.prev[i.min(self.prev.len() - 1)]
-                );
             }
             self.prev[i] = s;
         }
@@ -892,12 +948,58 @@ impl Drone {
 
 struct Gate { c: Vec3, yaw: f32, flash: f32, shape: u8 }
 
+impl Gate {
+    /// gate plane normal = direction of travel, (sin yaw, 0, cos yaw)
+    fn normal(&self) -> Vec3 {
+        let (sn, cs) = self.yaw.sin_cos();
+        Vec3::new(sn, 0.0, cs)
+    }
+    /// lateral axis across the opening
+    fn side(&self) -> Vec3 {
+        let (sn, cs) = self.yaw.sin_cos();
+        Vec3::new(cs, 0.0, -sn)
+    }
+    /// signed distance along the travel direction: < 0 before, > 0 past
+    fn side_of(&self, p: Vec3) -> f32 {
+        (p - self.c).dot(self.normal())
+    }
+    /// per-route gate shapes: 0 square, 3 tower, 4 gate5x5, 5 end,
+    /// 6 triangle (NewCheckpointTriangle)
+    fn half_width(&self) -> f32 {
+        match self.shape { 4 => 2.5, 5 => 3.2, _ => 2.2 }
+    }
+    fn height(&self) -> f32 {
+        match self.shape { 3 => 7.0, 4 => 5.0, _ => 2.5 }
+    }
+}
+
 // ---- input ----
-fn sticks(keys_down: &dyn Fn(KeyCode) -> bool, expo: f32, invert: bool) -> (f32, f32, f32, f32) {
+/// set while the gamepad is the active input; cleared by any flight key.
+/// Without the latch a spring-centred pad fell back to the keyboard the
+/// moment every stick sat inside the deadzone, so a pad hovering at
+/// mid-stick throttle dropped to 0% as soon as the pilot let go of pitch/roll
+static PAD_LATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// keyboard throttle rate (full travel in ~1.25 s while W/S is held)
+const KBD_THR_RATE: f32 = 0.8;
+
+fn sticks(
+    keys_down: &dyn Fn(KeyCode) -> bool,
+    expo: f32,
+    invert: bool,
+    kbd_thr: &mut f32,
+    dt: f32,
+) -> (f32, f32, f32, f32) {
+    use std::sync::atomic::Ordering;
     // keyboard Mode 2. Pilot faces -z, so positive yaw turns LEFT (fwd.x =
     // -sin yaw): the turn axis is wired negative so D / stick-right turns
     // right. Roll and pitch already match the eye and stay positive.
-    let mut thr = (if keys_down(KeyCode::W) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::S) { 1.0 } else { 0.0 });
+    // W/S move a held throttle position like a radio's non-centring
+    // stick: the old W = 100% / released = 0% was unflyable (no hover
+    // possible) and S alone produced -100%, which NaN'd the motor model
+    let thr_in = (if keys_down(KeyCode::W) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::S) { 1.0 } else { 0.0 });
+    *kbd_thr = (*kbd_thr + thr_in * KBD_THR_RATE * dt).clamp(0.0, 1.0);
+    let mut thr = *kbd_thr;
     let mut pit = (if keys_down(KeyCode::Up) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::Down) { 1.0 } else { 0.0 });
     let mut rol = (if keys_down(KeyCode::Right) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::Left) { 1.0 } else { 0.0 });
     let mut yw = (if keys_down(KeyCode::A) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::D) { 1.0 } else { 0.0 });
@@ -906,6 +1008,15 @@ fn sticks(keys_down: &dyn Fn(KeyCode) -> bool, expo: f32, invert: bool) -> (f32,
     pit *= KBD_SENS;
     rol *= KBD_SENS;
     yw *= KBD_SENS;
+    let kbd_used = [
+        KeyCode::W, KeyCode::S, KeyCode::A, KeyCode::D,
+        KeyCode::Up, KeyCode::Down, KeyCode::Left, KeyCode::Right,
+    ]
+    .iter()
+    .any(|&k| keys_down(k));
+    if kbd_used {
+        PAD_LATCH.store(false, Ordering::Relaxed);
+    }
     // gamepad overrides when active; axes come raw from jsdev and are
     // normalized through the saved calibration (or observed-max fallback)
     if let Some(raw) = *PAD_RAW.lock().unwrap() {
@@ -913,8 +1024,10 @@ fn sticks(keys_down: &dyn Fn(KeyCode) -> bool, expo: f32, invert: bool) -> (f32,
         // from the fixed per-kind assignment (chan_axes/chan_sign) exactly
         // like the original's stick getters - no per-user axis map
         let o = |slot: usize| norm_ch(slot, raw[chan_axes(pad_kind())[slot]]);
-        let active = (0..4).any(|s| o(s).abs() > 0.02);
-        if active {
+        if (0..4).any(|s| o(s).abs() > 0.02) && !kbd_used {
+            PAD_LATCH.store(true, Ordering::Relaxed);
+        }
+        if PAD_LATCH.load(Ordering::Relaxed) {
             // throttle is a 0..1 channel: LIMIT THROTTLE (copied from the
             // original's checkbox) pins the stick's middle to zero instead
             // of mapping the whole travel
@@ -934,7 +1047,6 @@ fn sticks(keys_down: &dyn Fn(KeyCode) -> bool, expo: f32, invert: bool) -> (f32,
             yw = shape(o(2), expo);
         }
     }
-    let _ = (&mut thr, &mut pit, &mut rol, &mut yw);
     if invert {
         pit = -pit;
     }
@@ -1009,7 +1121,11 @@ fn build_gates(seed: f32, qv_master: bool) -> Vec<Gate> {
         let c = gates[i].c;
         let nxt = if i + 1 < gates.len() { gates[i + 1].c } else { c + (c - gates[0].c) };
         let n = nxt - c;
-        gates[i].yaw = n.z.atan2(n.x); // gate normal = direction of travel
+        // gate normal = direction of travel = (sin yaw, cos yaw). This was
+        // atan2(z, x) - arguments swapped - so every gate stood edge-on to
+        // the course (opening facing sideways) and the crossing test
+        // measured the lateral axis instead of the travel axis.
+        gates[i].yaw = n.x.atan2(n.z);
     }
     gates
 }
@@ -1029,7 +1145,7 @@ fn conf() -> macroquad::conf::Conf {
 
 /// scattered quarry boulders: one irregular-octahedron template baked into a
 /// single mesh with a deterministic scatter off the racing corridor
-fn build_rocks() -> Mesh {
+fn build_rocks(terrain: &Terrain) -> Mesh {
     // unit octahedron, jittered so no two facets read flat
     let pts = [
         Vec3::new(1.0, 0.0, 0.0),
@@ -1055,6 +1171,8 @@ fn build_rocks() -> Mesh {
         let cx = side * (75.0 + rnd() * 290.0);
         let cz = -30.0 - rnd() * 730.0;
         let s = 2.0 + rnd() * 9.0;
+        // sit on the relief instead of floating over / buried in it
+        let gy = terrain.height(cx, cz);
         let sq: [f32; 3] = [0.7 + rnd() * 0.8, 0.5 + rnd() * 0.7, 0.7 + rnd() * 0.8];
         let g = 0.38 + rnd() * 0.16;
         let col = Color::new(g, g * 0.96, g * 0.9, 1.0);
@@ -1064,7 +1182,7 @@ fn build_rocks() -> Mesh {
                 verts.push(Vertex::new2(
                     Vec3::new(
                         cx + p.x * s * sq[0],
-                        p.y * s * sq[1] * 0.8 - s * 0.2,
+                        gy + p.y * s * sq[1] * 0.8 - s * 0.2,
                         cz + p.z * s * sq[2],
                     ),
                     Vec2::ZERO,
@@ -1172,10 +1290,37 @@ async fn main() {
     // Positions are a procedural meander in the basin: the real per-checkpoint
     // transforms are still locked behind the sublevel name map.
     let mut cur_pal = palette_for("QuarryValley");
+    // one seed per (world, course): gates and the terrain corridor share it,
+    // and different courses of one world fly different meanders
+    cur_pal.seed = course_seed("QuarryValley", "QuarryMaster");
     // gates and the terrain corridor must share ONE seed or the flat ribbon
     // misses the gate line and the map looks unlevel
     let mut gates = build_gates(cur_pal.seed, true);
-    let mut race_label = String::from("QUARRY VALLEY / QUARRYMSTER");
+    let mut race_label = String::from("QUARRY VALLEY / QUARRYMASTER");
+    // the terrain meshes, height sampler and boulder scatter only change with
+    // the world/course, so they are built once per race start - they used to
+    // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
+    // logged on EVERY frame
+    let make_world = |pal: &Palette| -> (Mesh, Mesh, Terrain, Mesh) {
+        let (g, c, t) = if pal.snow {
+            build_terrain(&snow_road, &cliff_snow, pal)
+        } else {
+            build_terrain(&grass, &cliff_tex, pal)
+        };
+        eprintln!(
+            "terrain gv={} gi={} cv={} ci={}",
+            g.vertices.len(),
+            g.indices.len(),
+            c.vertices.len(),
+            c.indices.len()
+        );
+        let rocks = build_rocks(&t);
+        (g, c, t, rocks)
+    };
+    let (mut relief, mut cliffs, mut terrain, mut rocks) = make_world(&cur_pal);
+    // ghost / best time / best medal belong to one course
+    let mut course_key = String::from("QuarryValley/QuarryMaster");
+    let mut kbd_thr = 0.0f32;
 
     let mut drone = Drone::new();
     let mut fpv = std::env::var("TRYP_CHASE").is_err();
@@ -1260,7 +1405,9 @@ async fn main() {
                 ch[i] = if cal_hi[a] - cal_lo[a] > 1.0 {
                     AxisCal { min: cal_lo[a], max: cal_hi[a] }
                 } else if pr > 1.0 {
-                    AxisCal { min: 0.0, max: pr }
+                    // joydev axes are centred: -range..+range (min 0 put
+                    // the centre of a never-walked axis at half travel)
+                    AxisCal { min: -pr, max: pr }
                 } else {
                     AxisCal { min: 0.0, max: 0.0 }
                 };
@@ -1326,14 +1473,13 @@ async fn main() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(0usize); // 0 main menu, 1 world list, 2 course list
     let mut menu_world = 0usize;
-    let mut sel_world = std::env::var("TRYP_WIDX")
+    let mut sel_world: usize = std::env::var("TRYP_WIDX")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0usize);
-    let mut sel_course = std::env::var("TRYP_CIDX")
+    let mut sel_course: Option<usize> = std::env::var("TRYP_CIDX")
         .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0usize);
+        .and_then(|v| v.parse().ok());
     let mut start_race = std::env::var("TRYP_AUTOSTART").is_ok();
     if std::env::var("TRYP_MENUNW").is_ok() {
         menu_sub = 2;
@@ -1341,6 +1487,15 @@ async fn main() {
     let worlds: Vec<WorldEntry> =
         serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
     let world_names: Vec<String> = worlds.iter().map(|w| pretty_world(&w.world)).collect();
+    sel_world = sel_world.min(worlds.len() - 1);
+    // QUICK RACE flies the real QuarryMaster route by default, like the
+    // TRYP_NOMENU boot; index 0 of QuarryValley's list is LittleCorridor
+    let mut sel_course: usize = sel_course.take().unwrap_or_else(|| {
+        course_list(&worlds[sel_world])
+            .iter()
+            .position(|c| c == "QuarryMaster")
+            .unwrap_or(0)
+    });
     let ui_click = macroquad::audio::load_sound("assets/ui_click.wav").await.ok();
     let hover_snd = macroquad::audio::load_sound_from_bytes(&synth_blip()).await.ok();
     // race stings: TRYP_FPV_RaceSounds_* from pakchunk100 (PCM16 stereo)
@@ -1383,8 +1538,15 @@ async fn main() {
         last = std::time::Instant::now();
         let _ = start.elapsed().as_secs_f32();
 
-        let (mut thr, mut pit, mut rol, mut yw) =
-            sticks(&is_key_down, EXPO_LEVELS[set_expo], set_invert);
+        // keyboard throttle only moves in flight (W/S also drive the menus)
+        let stick_dt = if menu || cal_phase > 0 { 0.0 } else { dt };
+        let (mut thr, mut pit, mut rol, mut yw) = sticks(
+            &is_key_down,
+            EXPO_LEVELS[set_expo],
+            set_invert,
+            &mut kbd_thr,
+            stick_dt,
+        );
         if dbg_axes && frame % 60 == 0 {
             eprintln!(
                 "dbg: raw={:?} thr={:.2} pit={:.2} rol={:.2} yw={:.2}",
@@ -1452,16 +1614,23 @@ async fn main() {
             }
         }
         if demo {
+            // the autopilot commands attitudes, not rates: it needs angle
+            // mode (acro became the default and sent it tumbling)
+            drone.acro = false;
             // dev-only autopilot: steer at the next gate so a full course can be verified
-            // altitude target tracks the next gate's height (gates sit at y 0..9)
-            let gy = gates.get(drone.next).map(|g| g.c.y).unwrap_or(3.0);
+            // aim at the middle of the opening (c is the bottom bar)
+            let gy = gates
+                .get(drone.next)
+                .map(|g| g.c.y + g.height() * 0.5)
+                .unwrap_or(3.0);
             thr = (0.62 + (gy - drone.pos.y) * 0.25 - drone.vel.y * 0.12 + pit.abs() * 0.25)
                 .clamp(0.3, 1.0);
             if let Some(g) = gates.get(drone.next) {
                 let dx = g.c.x - drone.pos.x;
                 let dz = g.c.z - drone.pos.z;
                 let dist = (dx * dx + dz * dz).sqrt().max(0.5);
-                let mut err = (-dx).atan2(-dz) - drone.yaw;
+                let dyaw = drone.yaw();
+                let mut err = (-dx).atan2(-dz) - dyaw;
                 while err > std::f32::consts::PI {
                     err -= std::f32::consts::TAU;
                 }
@@ -1472,8 +1641,8 @@ async fn main() {
                 // velocity control in the body frame: pitch drives the forward
                 // speed error, roll the lateral one. Yawing into the gate
                 // instead made the drone circle it at tight turn radius.
-                let sy = drone.yaw.sin();
-                let cy = drone.yaw.cos();
+                let sy = dyaw.sin();
+                let cy = dyaw.cos();
                 let fx = -sy;
                 let fz = -cy;
                 let rx = cy;
@@ -1827,22 +1996,26 @@ async fn main() {
                 was_finished = false;
                 disq_t = -1.0;
                 drone = Drone::new();
+                kbd_thr = 0.0;
+                sel_world = sel_world.min(worlds.len() - 1);
                 let w = &worlds[sel_world];
                 let cl = course_list(w);
                 let course = cl[sel_course.min(cl.len() - 1)].clone();
                 cur_pal = palette_for(&w.world);
+                cur_pal.seed = course_seed(&w.world, &course);
                 gates = build_gates(
                     cur_pal.seed,
                     w.world == "QuarryValley" && course == "QuarryMaster",
                 );
-                // seed the crossing detectors with the true side of each
-                // gate: prev defaults to 0.0, and (0.0 <= 0.0 && s > 0.0)
-                // reads as "crossed" on frame one - a false gate chime at
-                // spawn that landed right on the first throttle input
-                for (i, g) in gates.iter().enumerate() {
-                    let (sn, cs) = g.yaw.sin_cos();
-                    drone.prev[i] =
-                        (drone.pos.x - g.c.x) * sn + (drone.pos.z - g.c.z) * cs;
+                (relief, cliffs, terrain, rocks) = make_world(&cur_pal);
+                // (the gate crossing detectors are seeded by Drone::update
+                // during the countdown hold, for every restart path)
+                let key = format!("{}/{}", w.world, course);
+                if key != course_key {
+                    course_key = key;
+                    ghost_best.clear();
+                    best_t = f32::MAX;
+                    best_medal = None;
                 }
                 race_label = format!("{} / {}", pretty_world(&w.world), course.to_uppercase());
             }
@@ -1867,8 +2040,9 @@ async fn main() {
             menu = true;
             menu_sub = 0;
         }
-        if is_key_pressed(KeyCode::R) {
+        if is_key_pressed(KeyCode::R) && !menu && cal_phase == 0 {
             drone = Drone::new();
+            kbd_thr = 0.0;
             disq_t = -1.0;
             countdown = 3.0;
             cd_prev = 4;
@@ -1889,11 +2063,14 @@ async fn main() {
                 WIND_PRESET_MULT[wind_preset],
                 RATE_PROFILE_MULT[rate_profile],
                 &mut gates,
+                &terrain,
             );
         }
         // gate-pass blip (MSS_Race_Gate is a MetaSound synth; short sine
         // stands in for the trigger chime)
-        if !menu && drone.next != prev_next {
+        // only on progress: a restart drops next back to 0, which used to
+        // ring the chime on every reset
+        if !menu && drone.next > prev_next {
             if let Some(s) = &gate_snd {
                 macroquad::audio::play_sound(
                     s,
@@ -1933,7 +2110,7 @@ async fn main() {
             finish_wall = None;
             ghost_rec.clear();
         }
-        if disq_t > 0.0 {
+        if disq_t > 0.0 && !paused {
             disq_t -= dt;
             drone.racing = false;
             if disq_t <= 0.0 {
@@ -1955,14 +2132,11 @@ async fn main() {
             if let Some(i) = gate_shot {
                 if i < gates.len() {
                     let g = &gates[i];
-                    let (sn, cs) = g.yaw.sin_cos();
-                    drone.pos = g.c - Vec3::new(sn, 0.0, cs) * 14.0 + Vec3::new(0.0, 1.5, 0.0);
+                    drone.pos = g.c - g.normal() * 14.0 + Vec3::new(0.0, 1.5, 0.0);
                     drone.vel = Vec3::new(0.0, 0.0, 0.0);
-                    // yaw points opposite the direction of travel
-                    // (nose-down = forward, see flight model)
-                    drone.yaw = g.yaw + std::f32::consts::PI;
-                    drone.pitch = 0.0;
-                    drone.roll = 0.0;
+                    // nose along the gate normal: fwd = -(sin, cos) yaw, so
+                    // the drone yaw is the gate yaw + 180 deg
+                    drone.rot = orient(g.yaw + std::f32::consts::PI, 0.0, 0.0);
                     drone.next = i;
                     drone.finished = false;
                 }
@@ -2036,20 +2210,25 @@ async fn main() {
         clear_background(Color::new(cur_pal.sky[0], cur_pal.sky[1], cur_pal.sky[2], 1.0));
 
         // ---- camera ----
-        let (sp, cp) = drone.pitch.sin_cos();
-        let (sr, cr) = drone.roll.sin_cos();
-        let (sy, cy) = drone.yaw.sin_cos();
-        let fwd = Vec3::new(-sy * cp, sp, -cy * cp);
-        let up = Vec3::new(-sr * cy + sp * cr * sy, cp * cr, sr * sy + sp * cr * cy);
-        let _right = up.cross(fwd).normalize();
+        // the camera rides the same attitude the thrust uses (the old
+        // camera built its up vector with +roll while the physics used
+        // -roll, so the view banked left while the quad slid right)
+        let fwd = drone.fwd();
+        let up = drone.up();
+        let (d_pitch, d_roll, _) = drone.euler();
+        let d_yaw = drone.yaw();
         if fpv {
             cam.position = drone.pos + fwd * 0.066 + up * 0.071;
             cam.target = cam.position + fwd * 1.0 + up * 0.42; // mount tilt up
             cam.up = up;
             cam.fovy = FOV_LEVELS[set_fov].to_radians();
         } else {
-            cam.position = drone.pos - fwd * 1.6 + up * 0.55;
-            cam.target = drone.pos + fwd * 0.4;
+            // chase follows the heading, level: trailing the full body
+            // axis parked the camera under the quad and aimed it at the
+            // ground whenever the nose was down (i.e. whenever flying fast)
+            let hf = Vec3::new(-d_yaw.sin(), 0.0, -d_yaw.cos());
+            cam.position = drone.pos - hf * 1.6 + Vec3::Y * 0.55;
+            cam.target = drone.pos + hf * 0.4;
             cam.up = Vec3::new(0.0, 1.0, 0.0);
             cam.fovy = 70f32.to_radians();
         }
@@ -2064,25 +2243,11 @@ async fn main() {
         // ---- world ----
         // quarry basin ground: tiled draw_plane (proven path); heightfield
         // draw_mesh mystery: same mesh invisible from above, visible from below
-        let (relief, cliffs) = if cur_pal.snow {
-            build_terrain(&snow_road, &cliff_snow, &cur_pal)
-        } else {
-            build_terrain(&grass, &cliff_tex, &cur_pal)
-        };
-        eprintln!(
-            "terrain gv={} gi={} cv={} ci={}",
-            relief.vertices.len(),
-            relief.indices.len(),
-            cliffs.vertices.len(),
-            cliffs.indices.len()
-        );
         draw_mesh(&relief);
         draw_mesh(&cliffs);
         // boulder scatter off the corridor (the promo quarry floor is rock,
         // not just grass)
-        let rocks = build_rocks();
         draw_mesh(&rocks);
-        eprintln!("cam {:?}", cam.position);
         // runway
         draw_cube(Vec3::new(0.0, 0.03, 40.0), Vec3::new(480.0, 0.06, 16.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
         draw_cube(Vec3::new(0.0, 0.07, 40.0), Vec3::new(480.0, 0.02, 0.5), None, WHITE);
@@ -2128,16 +2293,27 @@ async fn main() {
             (-80.0, -420.0, 36.0, 11.0, 22.0, 0.3),
             (-120.0, -470.0, 24.0, 13.0, 18.0, 0.45),
         ] {
+            // footprint sits on the relief; sunk 1 m so the low side of a
+            // slope does not show a gap
+            let gy = terrain.height(x, z) - 1.0;
             draw_cube(
-                Vec3::new(x, h * 0.5, z),
-                Vec3::new(w * 0.5, h * 0.5, d * 0.5),
+                // draw_cube takes FULL extents: the old half-size cube
+                // centred at h/2 floated a quarter of its height in the air
+                Vec3::new(x, gy + (h + 1.0) * 0.5, z),
+                Vec3::new(w, h + 1.0, d),
                 None,
                 fac_col(t),
             );
         }
-        draw_cube(Vec3::new(70.0, 12.0, -290.0), Vec3::new(5.0, 12.0, 5.0), None, fac_col(0.7));
-        draw_cube(Vec3::new(70.0, 12.0, -278.0), Vec3::new(5.0, 12.0, 5.0), None, fac_col(0.7));
-        draw_cube(Vec3::new(88.0, 22.0, -262.0), Vec3::new(2.5, 22.0, 2.5), None, fac_col(0.15));
+        for &(x, z, hh, r, t) in &[
+            (70.0f32, -290.0f32, 12.0f32, 5.0f32, 0.7f32),
+            (70.0, -278.0, 12.0, 5.0, 0.7),
+            (88.0, -262.0, 22.0, 2.5, 0.15),
+        ] {
+            let gy = terrain.height(x, z) - 1.0;
+            // silos / chimney: hh = half height, r = half width
+            draw_cube(Vec3::new(x, gy + hh, z), Vec3::new(2.0 * r, 2.0 * hh, 2.0 * r), None, fac_col(t));
+        }
         // container yards off the racing line (the promo quarry shot shows
         // stacked shipping containers and clutter by the factory halls)
         const CONT: [(f32, f32, f32, f32, f32, f32); 12] = [
@@ -2155,7 +2331,7 @@ async fn main() {
             (-78.0, -380.0, 0.0, 0.3, 0.4, 0.5),
         ];
         for &(x, z, st, r, g, b) in CONT.iter() {
-            let y = 1.3 + st * 2.6;
+            let y = terrain.height(x, z) + 1.3 + st * 2.6;
             draw_cube(
                 Vec3::new(x, y, z),
                 Vec3::new(2.6, 2.6, 6.2),
@@ -2165,9 +2341,8 @@ async fn main() {
         }
         // gates
         for (i, g) in gates.iter().enumerate() {
-            let (sn, cs) = g.yaw.sin_cos();
-            let side = Vec3::new(cs, 0.0, -sn); // lateral
-            let nrm = Vec3::new(sn, 0.0, cs); // gate plane normal
+            let side = g.side(); // lateral
+            let nrm = g.normal(); // gate plane normal = direction of travel
             let up = Vec3::new(0.0, 1.0, 0.0);
             let col = if g.flash > 0.0 {
                 WHITE
@@ -2176,23 +2351,38 @@ async fn main() {
             } else {
                 hsv(i as f32 / 26.0, 0.8, 0.9)
             };
-            // per-route gate shapes: 0 square, 3 tower, 4 gate5x5, 5 end,
-            // 6 triangle (NewCheckpointTriangle)
-            let hw = match g.shape { 4 => 2.5, 5 => 3.2, _ => 2.2 };
-            let ht = match g.shape { 3 => 7.0, 4 => 5.0, _ => 2.5 };
+            let hw = g.half_width();
+            let ht = g.height();
+            // support legs: the opening floats 1-7 m up, so stand the frame
+            // on the ground instead of leaving it hanging in the air
             for s in [-1.0f32, 1.0f32] {
                 let p = g.c + side * (s * hw);
-                draw_mesh(&bar3d(p, p + up * ht, nrm, 0.2, col, None));
+                let gy = terrain.height(p.x, p.z);
+                if p.y - gy > 0.1 {
+                    draw_mesh(&bar3d(
+                        Vec3::new(p.x, gy, p.z),
+                        p,
+                        nrm,
+                        0.12,
+                        Color::new(0.2, 0.2, 0.22, 1.0),
+                        None,
+                    ));
+                }
             }
-            draw_mesh(&bar3d(
-                g.c + side * hw + up * ht,
-                g.c - side * hw + up * ht,
-                nrm,
-                0.2,
-                col,
-                None,
-            ));
-            if g.shape == 6 {
+            if g.shape != 6 {
+                for s in [-1.0f32, 1.0f32] {
+                    let p = g.c + side * (s * hw);
+                    draw_mesh(&bar3d(p, p + up * ht, nrm, 0.2, col, None));
+                }
+                draw_mesh(&bar3d(
+                    g.c + side * hw + up * ht,
+                    g.c - side * hw + up * ht,
+                    nrm,
+                    0.2,
+                    col,
+                    None,
+                ));
+            } else {
                 // triangle: apex above centre, base across the opening
                 let apex = g.c + up * (ht + 1.0);
                 let bl = g.c - side * hw;
@@ -2201,14 +2391,17 @@ async fn main() {
                 draw_mesh(&bar3d(apex, br, nrm, 0.2, col, None));
                 draw_mesh(&bar3d(br, bl, nrm, 0.2, col, None));
             }
-            // banner facing the direction of travel: vertical quad mesh
+            // banner facing the direction of travel, mounted ABOVE the top
+            // bar: it used to be centred at 0.8 x height with +-2 m extent,
+            // which covered the whole opening (the opaque END banner was a
+            // wall across the finish gate)
             if g.shape != 6 {
                 let tex = if g.shape == 5 { &end_tex } else { &big_tex };
                 let bh = if g.shape == 3 { 2.2 } else { 2.0 };
-                let bc = g.c + nrm * 0.06 + up * (ht * 0.8);
+                let bc = g.c + nrm * 0.06 + up * (ht + 0.1 + bh * 0.5);
                 let a = side * hw;
-                let b = up * bh;
-                let bcol = if g.flash > 0.0 { Color::new(255.0, 255.0, 255.0, 1.0) } else { WHITE };
+                let b = up * (bh * 0.5);
+                let bcol = WHITE;
                 let vs = vec![
                     Vertex::new2(bc - a - b, vec2(0.0, 0.0), bcol),
                     Vertex::new2(bc - a + b, vec2(0.0, 1.0), bcol),
@@ -2224,7 +2417,15 @@ async fn main() {
             }
             // pylon
             if i % 2 == 0 {
-                draw_cube(g.c + Vec3::new(sn * 6.0, 4.0, cs * 6.0), Vec3::new(0.5, 8.0, 0.5), None, Color::new(0.1, 0.1, 0.11, 1.0));
+                // beside the gate (lateral), not on the racing line
+                let pp = g.c + side * (hw + 3.8);
+                let gy = terrain.height(pp.x, pp.z);
+                draw_cube(
+                    Vec3::new(pp.x, gy + 4.0, pp.z),
+                    Vec3::new(0.5, 8.0, 0.5),
+                    None,
+                    Color::new(0.1, 0.1, 0.11, 1.0),
+                );
             }
             // corner trigger markers: the original gates carry T_Corner_*
             // corner textures / M_BannerDirection arrows; approximated with
@@ -2274,9 +2475,7 @@ async fn main() {
         }
         // drone model (chase view)
         if !fpv {
-            let e = Vec3::new(drone.pitch, drone.yaw, drone.roll);
-            let rot = Quat::from_euler(EulerRot::YXZ, e.y, e.x, e.z);
-            let m = Mat4::from_quat(rot);
+            let m = Mat4::from_quat(drone.rot);
             let put = |local: Vec3, size: Vec3, col: Color| {
                 draw_cube(drone.pos + (m * local.extend(1.0)).truncate(), size, None, col);
             };
@@ -2296,7 +2495,7 @@ async fn main() {
         // original UMG overlay): horizontal heading tape, top centre ----
         {
             let cx = screen_width() / 2.0;
-            let hdg = ((-drone.yaw.to_degrees()) % 360.0 + 360.0) % 360.0;
+            let hdg = ((-d_yaw.to_degrees()) % 360.0 + 360.0) % 360.0;
             let px_per_deg = 4.0;
             draw_rectangle(cx - 260.0, 8.0, 520.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.35));
             for d in 0..360 {
@@ -2350,7 +2549,9 @@ async fn main() {
         );
         // wind compass arrow (the original has a TrypWindIndicator widget):
         // screen-space bearing of the wind direction relative to drone yaw
-        let wa = (WIND_DIR_DEG - drone.yaw.to_degrees()).to_radians();
+        // relative bearing = wind heading - drone heading, and the compass
+        // heading is -yaw (the old `- yaw` mirrored the arrow in turns)
+        let wa = (WIND_DIR_DEG + d_yaw.to_degrees()).to_radians();
         let (sa, ca) = wa.sin_cos();
         let cx = 150.0;
         let cy = 131.0;
@@ -2360,13 +2561,14 @@ async fn main() {
         draw_triangle(tip, b1, b2, Color::new(0.75, 0.9, 1.0, 1.0));
         // telemetry fields matching WB_DefaultGameOverlay's element set
         // (Altitude, Speed, Angle, TotalVolt, VoltPerCell, TotalAmp, Armed):
-        let volt = 19.2 + (25.2 - 19.2) * drone.soc;
-        let amps = drone.thr_cmd * 45.0;
+        // the sim's own loaded pack voltage and draw (sag included)
+        let volt = drone.pack_v;
+        let amps = drone.amps;
         draw_text(
             &format!(
                 "ANG {:.0}/{:.0}",
-                drone.pitch.to_degrees(),
-                drone.roll.to_degrees()
+                d_pitch.to_degrees(),
+                d_roll.to_degrees()
             ),
             16.0,
             144.0,
@@ -2415,8 +2617,8 @@ async fn main() {
             let (w, h) = (screen_width(), screen_height());
             let cx = w / 2.0;
             let cy = h / 2.0;
-            let roll = -drone.roll;
-            let pitch_px = drone.pitch.to_degrees() * 4.0;
+            let roll = -d_roll;
+            let pitch_px = d_pitch.to_degrees() * 4.0;
             let (sr, cr) = roll.sin_cos();
             let len = 170.0;
             let oy = cy + pitch_px;
@@ -2938,7 +3140,7 @@ async fn main() {
                 eprintln!(
                     "shot state: tick={tick} countdown={:.2} race_t={:.2} racing={} pitch={:.0}deg roll={:.0}deg",
                     countdown, drone.race_t, drone.racing,
-                    drone.pitch.to_degrees(), drone.roll.to_degrees()
+                    d_pitch.to_degrees(), d_roll.to_degrees()
                 );
                 eprintln!("screen {}x{}", screen_width(), screen_height());
                 let img = get_screen_data();
@@ -2956,5 +3158,103 @@ async fn main() {
             }
         }
         next_frame().await;
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shape_deadzone_and_endpoints() {
+        assert_eq!(shape(0.04, 0.0), 0.0);
+        assert!((shape(1.0, 0.3) - 1.0).abs() < 1e-6);
+        assert!((shape(-1.0, 0.3) + 1.0).abs() < 1e-6);
+        // linear (expo 0): half stick is ~half output, not ~90%
+        let h = shape(0.5, 0.0);
+        assert!((h - 0.45 / 0.95).abs() < 1e-5, "{h}");
+        // monotonic
+        let mut last = 0.0;
+        for i in 0..=100 {
+            let v = shape(i as f32 / 100.0, 0.3);
+            assert!(v >= last);
+            last = v;
+        }
+    }
+
+    #[test]
+    fn attitude_conventions() {
+        // +roll banks right: thrust leans to +x when facing -z
+        let q = orient(0.0, 0.0, 0.3);
+        assert!((q * Vec3::Y).x > 0.2);
+        // +pitch is nose up and tilts thrust backwards (+z)
+        let q = orient(0.0, 0.3, 0.0);
+        assert!((q * Vec3::NEG_Z).y > 0.2);
+        assert!((q * Vec3::Y).z > 0.2);
+        // +yaw turns left: nose swings toward -x
+        let q = orient(0.3, 0.0, 0.0);
+        assert!((q * Vec3::NEG_Z).x < -0.2);
+        // euler round trip
+        let mut d = Drone::new();
+        d.rot = orient(0.4, -0.2, 0.7);
+        let (p, r, y) = d.euler();
+        assert!((p + 0.2).abs() < 1e-4 && (r - 0.7).abs() < 1e-4 && (y - 0.4).abs() < 1e-4);
+        assert!((d.yaw() - 0.4).abs() < 1e-3);
+    }
+
+    #[test]
+    fn acro_pitch_is_body_relative() {
+        // banked 90 deg right, pulling pitch must turn the nose RIGHT
+        // (a coordinated turn), not up toward the sky
+        let mut d = Drone::new();
+        d.rot = orient(0.0, 0.0, std::f32::consts::FRAC_PI_2);
+        d.racing = true;
+        let t = Terrain { h: vec![-50.0; 161 * 161] };
+        d.pos.y = 50.0;
+        let mut gates: Vec<Gate> = Vec::new();
+        for _ in 0..10 {
+            d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t);
+        }
+        let f = d.fwd();
+        assert!(f.x > 0.5, "nose {f:?}");
+        assert!(f.y.abs() < 0.2, "nose {f:?}");
+    }
+
+    #[test]
+    fn gates_face_the_course_and_count_forward_only() {
+        let mut gates = build_gates(1.234, true);
+        for w in gates.windows(2) {
+            let dir = (w[1].c - w[0].c).normalize();
+            assert!(w[0].normal().dot(dir) > 0.99);
+        }
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        let mut d = Drone::new();
+        let g0 = gates[0].c;
+        let n = gates[0].normal();
+        // hold on the pad seeds the detectors (no false crossing)
+        d.update(0.01, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t);
+        assert_eq!(d.next, 0);
+        d.racing = true;
+        // fly backwards through the opening: must not count
+        d.vel = Vec3::ZERO;
+        d.pos = g0 - n * 0.2 + Vec3::Y * 1.2;
+        d.prev[0] = 0.5;
+        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t);
+        assert_eq!(d.next, 0);
+        // forward through the middle: counts
+        d.prev[0] = -0.2;
+        d.pos = g0 + n * 0.2 + Vec3::Y * 1.2;
+        d.vel = Vec3::ZERO;
+        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t);
+        assert_eq!(d.next, 1);
+    }
+
+    #[test]
+    fn keyboard_throttle_never_negative() {
+        let mut d = Drone::new();
+        d.racing = true;
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        let mut gates: Vec<Gate> = Vec::new();
+        d.update(0.016, 0.0, 0.0, 0.0, -1.0, 1.0, [1.0; 3], &mut gates, &t);
+        assert!(d.rpm.is_finite() && d.pos.is_finite());
     }
 }
