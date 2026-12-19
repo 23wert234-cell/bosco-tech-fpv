@@ -2302,6 +2302,29 @@ fn pick<'a>(
     set[slot].as_ref().or_else(|| set.iter().find_map(|s| s.as_ref()))
 }
 
+/// Gate-blip slot for a combo streak (issue #118): the pitch rises as
+/// the streak builds - base for streaks 0-1, +2 semitones for 2-3,
+/// +4 semitones for 4 and up.
+fn blip_slot(streak: u32) -> usize {
+    if streak >= 4 {
+        2
+    } else if streak >= 2 {
+        1
+    } else {
+        0
+    }
+}
+
+fn pick_blip<'a>(
+    set: &'a [Option<macroquad::audio::Sound>; 3],
+    streak: u32,
+) -> Option<&'a macroquad::audio::Sound> {
+    set[blip_slot(streak)]
+        .as_ref()
+        .or_else(|| set[0].as_ref())
+        .or_else(|| set.iter().find_map(|s| s.as_ref()))
+}
+
 /// one-shot collision sounds (issue #14), synthesized: "thud" = a 120 ms
 /// low knock for a gate bump, "crash" = a 600 ms noisy crunch falling in
 /// pitch. 16-bit mono 22050 Hz, byte-rate = sample_rate * block_align.
@@ -3702,7 +3725,18 @@ async fn main() {
     let race_ready = macroquad::audio::load_sound("assets/race_Start_Ready_3.wav").await.ok();
     let race_go = macroquad::audio::load_sound("assets/race_Start_Go_3.wav").await.ok();
     let race_finish = macroquad::audio::load_sound("assets/race_Finish.wav").await.ok();
-    let gate_snd = macroquad::audio::load_sound("assets/gate_blip.wav").await.ok();
+    // gate-pass blip: issue #118 raises the pitch with the combo streak.
+    // macroquad has no pitch API, so the streak picks among three
+    // pre-generated pitch variants (base, +2, +4 semitones) resampled
+    // offline from the base blip; a missing raised slot falls back to
+    // the base blip.
+    let gate_blips: [Option<macroquad::audio::Sound>; 3] = [
+        macroquad::audio::load_sound("assets/gate_blip.wav").await.ok(),
+        macroquad::audio::load_sound("assets/gate_blip_s2.wav").await.ok(),
+        macroquad::audio::load_sound("assets/gate_blip_s4.wav").await.ok(),
+    ];
+    let blip_slots = gate_blips.iter().filter(|s| s.is_some()).count();
+    eprintln!("gate blip: {blip_slots}/3 pitch variants loaded (issue #118)");
     let race_fail = macroquad::audio::load_sound("assets/race_Fail_03.wav").await.ok();
     // the original's own impact SFX (decoded from the game's audio paks);
     // issue #115: each impact loads as a set of five pre-panned stereo
@@ -3757,6 +3791,7 @@ async fn main() {
     let mut started = false;
     let mut best_medal: Option<usize> = None;
     let mut prev_next = 0usize;
+    let mut gate_streak = 0u32;
     // DisqualifySphere: >0 runs the DQ pause before the restart
     let mut disq_t = -1.0f32;
     // AC_GhostRecorder: current-run trace and the best run for replay
@@ -4714,6 +4749,8 @@ async fn main() {
         if std::mem::take(&mut drone.ev_crash) {
             // issue #116: duck the bed so the crash stack reads clearly
             music_duck = DUCK_HOLD + DUCK_RELEASE;
+            // issue #118: a crash breaks the combo streak
+            gate_streak = 0;
             if let Some(sn) = pick(&snd_crash, hit_slot) {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv });
             }
@@ -4735,6 +4772,9 @@ async fn main() {
             let split = drone.race_t - last_gate_t;
             last_gate_t = drone.race_t;
             gate_pop = 1.3;
+            // issue #118: the streak builds while gates chain without a
+            // crash; the blip pitch rises with it
+            gate_streak += 1;
             // per-gate split for the ghost duel (issue #42)
             ghost_rec.splits.push(drone.race_t);
             live_delta = ghost_best
@@ -4747,7 +4787,7 @@ async fn main() {
             } else {
                 format!("GATE {}/{}   +{:.1} s{vs}", drone.next, gates.len(), split)
             };
-            if let Some(s) = &gate_snd {
+            if let Some(s) = pick_blip(&gate_blips, gate_streak) {
                 macroquad::audio::play_sound(
                     s,
                     macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv },
@@ -4759,6 +4799,8 @@ async fn main() {
             last_gate_t = 0.0;
             gate_pop = 0.0;
             live_delta = None;
+            // issue #118: a restart starts the streak over
+            gate_streak = 0;
         }
         prev_next = drone.next;
         if gate_pop > 0.0 {
@@ -4843,6 +4885,8 @@ async fn main() {
             was_finished = true;
             // issue #116: duck the bed under the finish sting + results card
             music_duck = DUCK_HOLD + DUCK_RELEASE;
+            // issue #118: the run is over; the next one starts at base
+            gate_streak = 0;
             if let Some(m) = &race_finish {
                 macroquad::audio::play_sound(
                     m,
@@ -6742,6 +6786,18 @@ mod collision_tests {
         assert!((d.pos - (last.c + last.normal() * 2.5)).length() < 2.0, "respawn at the last passed gate, got {:?}", d.pos);
         assert!(d.race_t - t0 > 2.0 + 1.9, "clock {:.2} -> {:.2} must include the +2 s penalty", t0, d.race_t);
         assert_eq!(d.next, 4, "no gate scored while crashed or on respawn");
+    }
+
+    #[test]
+    fn blip_pitch_rises_with_the_combo_streak() {
+        // issue #118: base blip for streaks 0-1, +2 semitones for 2-3,
+        // +4 semitones from 4 up
+        assert_eq!(blip_slot(0), 0);
+        assert_eq!(blip_slot(1), 0);
+        assert_eq!(blip_slot(2), 1);
+        assert_eq!(blip_slot(3), 1);
+        assert_eq!(blip_slot(4), 2);
+        assert_eq!(blip_slot(99), 2);
     }
 
     #[test]
