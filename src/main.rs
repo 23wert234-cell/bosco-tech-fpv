@@ -2017,11 +2017,17 @@ impl Drone {
             self.rot = orient(y, p, r);
         }
 
-        // thrust along body up, rotated into world
-        let thrust = MAX_THRUST * (self.rpm / RPM_FULL).powi(2) * volts * volts;
+        // thrust along body up, rotated into world; ground effect (issue
+        // #88) boosts it and damps the sink rate in the last ~2 m
+        let agl = self.pos.y - (terrain.height(self.pos.x, self.pos.z).max(0.0) + 0.06);
+        let (ge_lift, ge_damp) = ground_effect(agl);
+        let thrust = MAX_THRUST * (self.rpm / RPM_FULL).powi(2) * volts * volts * ge_lift;
         let a = thrust / MASS;
         self.vel += self.up() * (a * dt);
         self.vel.y -= G * dt;
+        if self.vel.y < 0.0 {
+            self.vel.y *= 1.0 / (1.0 + ge_damp * dt);
+        }
         let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
         self.vel += Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_K * wind_mult * dt);
         self.vel += self.gust * dt;
@@ -2712,6 +2718,23 @@ impl GMeter {
         }
         self.prev_v = Some(vel);
     }
+}
+
+/// Ground-effect cushion (issue #88): below GE_H metres above the terrain
+/// the prop wash bounces off the ground, so thrust gets up to GE_LIFT more
+/// and a descent is damped by up to GE_DAMP per second. Both fade with the
+/// square of the remaining height and vanish at GE_H. Returns
+/// (thrust multiplier, sink damping 1/s).
+const GE_H: f32 = 2.0;
+const GE_LIFT: f32 = 0.12;
+const GE_DAMP: f32 = 2.5;
+
+fn ground_effect(agl: f32) -> (f32, f32) {
+    if agl >= GE_H {
+        return (1.0, 0.0);
+    }
+    let k = (1.0 - agl.max(0.0) / GE_H).powi(2);
+    (1.0 + GE_LIFT * k, GE_DAMP * k)
 }
 
 fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
@@ -7298,6 +7321,34 @@ mod collision_tests {
         )
         .unwrap();
         assert!(!o.cb_gates && o.minimap);
+    }
+
+    #[test]
+    fn ground_effect_cushions_low_and_vanishes_high() {
+        assert_eq!(ground_effect(2.0), (1.0, 0.0));
+        assert_eq!(ground_effect(40.0), (1.0, 0.0));
+        let (l0, d0) = ground_effect(0.0);
+        assert!((l0 - 1.12).abs() < 1e-6 && (d0 - 2.5).abs() < 1e-6);
+        let (l1, d1) = ground_effect(1.0);
+        assert!(l1 > 1.0 && l1 < l0 && d1 > 0.0 && d1 < d0);
+        // an unpowered drop from 2 m with a 6 m/s sink: without the cushion
+        // gravity alone would bring it in at ~8.6 m/s; the cushion takes a
+        // real bite out of that
+        let (mut gates, _, mut d) = setup();
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        d.pos = Vec3::new(300.0, 2.0, 300.0);
+        d.vel = Vec3::new(0.0, -6.0, 0.0);
+        d.rpm = 0.0;
+        let mut last = d.vel.y;
+        for _ in 0..120 {
+            if d.pos.y <= 0.07 {
+                break;
+            }
+            last = d.vel.y;
+            d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        assert!(-last < 8.0, "touchdown {}", -last);
+        assert!(-last > 5.0, "cushion, not a wall: {}", -last);
     }
 }
 

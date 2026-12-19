@@ -1001,3 +1001,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - OPTIONS row 13 COLOURBLIND (RECALIBRATE moves to row 14). Saved as `Opts.cb_gates` with `#[serde(default)]`, so old options.json files load with it off. TRYP_CB=1 forces it on for headless shots.
 - `gate_colors(i, next, n, cb)` returns (frame, corners). The default palette is unchanged: rainbow frames, a green next gate and yellow next corners. Colour-blind mode codes by brightness instead of hue: the next gate is orange with black corners, upcoming gates are white and gates already flown are dim grey. `next_marker_color` turns the next-gate diamond and edge arrow orange to match.
 - Test `colourblind_gates_are_luminance_coded_and_old_options_load` checks the luminance steps, corner contrast, the unchanged default and an old options file.
+## Round 38: ground-effect cushion (#88)
+
+- `ground_effect(agl)`: below 2 m above the drawn terrain, thrust gets up to +12 % and a descent is damped by up to 2.5 /s. Both scale with (1 - h/2)^2 and are exactly zero from 2 m up, so cruising flight is unchanged. Climbing is never damped, only sinking.
+- Applied inside `Drone::update` before integration, from the same terrain height the ground contact uses.
+- A hard nose-in still crashes: a 12 m/s dive at 0.1 m loses about 4 % in the last frame. The existing crash test passes unchanged.
+- Test `ground_effect_cushions_low_and_vanishes_high`: the curve values, plus an unpowered 2 m drop at 6 m/s that touches down slower than gravity alone would give (5–8 m/s).
+- Demo autopilot run: gates in order with no crash.
