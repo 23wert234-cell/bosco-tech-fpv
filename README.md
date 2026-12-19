@@ -859,3 +859,21 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   are weaker near the ground and stay under 6 m/s^2; an empty pack cuts
   the motors at full stick and the quad comes down; draw grows with
   throttle.
+
+## Round 32 - finish sequence (issue #37) and ghost duel splits (issue #42)
+
+- Finish: for the first 3 s the camera breaks to a slow orbit around the
+  drone (4 m out, rising), then the race view returns behind the card.
+  The old scattered FINISH / MEDAL / NEW RECORD texts are one centred
+  results card: TIME, GATES n/N, BEST (the best before this run, or
+  "first run"), DELTA vs that best (green ahead, red behind), MEDAL, NEW
+  RECORD, and "R retry · Q menu". Q on the card opens the menu. The medal
+  ladder on the right stays. The auto-restart waits 6 s instead of 4 s,
+  so the card can be read. The gate popup is hidden once the card is up.
+- Ghost duel: `Ghost.splits` holds the race time at every gate pass
+  (`#[serde(default)]`, so older ghost files load with none). During a
+  run, each gate pass compares with the best run's split at that gate:
+  "DELTA +0.42" plus a small +-2 s bar under the HUD time block, and the
+  gate popup gets the delta too. After the finish, a SPLITS VS BEST panel
+  lists every gate's delta (13 per column) when a best existed.
+- Test: an old ghost JSON without splits loads, and splits round-trip.
