@@ -769,3 +769,71 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   fog range, max 92%). All world geometry draws with it; the HUD goes
   back to the default material. Fog lives in the shader because vertex
   colours clamp at 1.0; the haze colour is <= 1.0 so nothing clips.
+
+## Round 26 - quad airframe with spinning props (issue #17)
+
+- `build_quad_mesh()`: one body-space mesh built at boot (bottom + top
+  carbon plates, stack, orange battery, camera pod at the nose, four X
+  arms, four motor cans with orange bells), fixed per-face shading.
+  QUAD_ARM 0.11 m (220 mm motor-to-motor), PROP_R 0.0635 m (5").
+- `build_props(spin, rpm/RPM_FULL)`: two crossed blades per motor,
+  alternating spin direction; from 20% to 40% rpm the blades fade and a
+  translucent disc fades in (motion blur). Rebuilt per frame (~200 verts).
+- Both draw under `push_model_matrix(rot, pos)`: one instance, model
+  matrix only. Chase cam shows it; FPV hides it as before.
+
+## Round 27 - gate and terrain collisions, crash + respawn (issue #14)
+
+- `Gate::bars()` gives the solid frame as segments, matching what is
+  drawn: two posts + top bar (or the triangle's three sides) plus the
+  support legs. The drone (radius 0.17 m, prop tips) collides with them
+  as capsules (bar radius 0.1 m): pushed out along the contact normal,
+  velocity into the bar removed with a 0.3 bounce, the gate flashes, and a
+  synthesized thud plays.
+- Hits faster than 7 m/s into a bar, or 5 m/s into the terrain (along
+  `Terrain::normal`), crash: motors cut, the airframe tumbles about the
+  impact axis, a synthesized crunch plays, and after 1.5 s the drone
+  respawns 2.5 m past the last passed gate (or on the pad), level and
+  facing down the course, with +2 s on the race clock. No gate scores
+  while crashed or on the respawn frame. Softer ground contact still lands.
+- Collision only runs inside `Drone::update`, so it is paused with the sim.
+- Tests: `collision_tests` (3 m/s bump bounces without passing through;
+  15 m/s hit crashes and respawns at the last gate with the penalty; a
+  12 m/s nose dive crashes, a 2 m/s touchdown lands). The ghost test now
+  flies a scripted altitude hold in angle mode with no gates, so it stays
+  airborne for the whole minute instead of sliding on the ground.
+- The demo autopilot still flies all 26 QuarryMaster gates with no crash
+  (86.8 s).
+
+## Round 28 - course minimap (issue #16)
+
+- `draw_minimap`: 180 px panel, bottom-right. North-up (screen up = -z).
+  Polyline from the start pad through every gate of the live gate list,
+  flown legs green and the rest grey; passed gates as solid dots, the next
+  gate a yellow dot, the finish a small checker, the start a green square.
+  The drone is an orange heading arrow (nose direction projected on the
+  ground). The fit (uniform scale, 12 px margin) is recomputed from the
+  gates every frame, so a course change rescales it.
+- Hidden while a menu or calibration screen is up.
+- OPTIONS row 10 MINIMAP ON/OFF (RECALIBRATE moves to row 11), persisted in
+  options.json; files written before this load with the minimap on
+  (`#[serde(default)]`, covered by a test).
+
+## Round 29 - wind layer (issue #5, item 3 only)
+
+- `make_wind()`: a 6 s seamless loop of low gusty air noise (two
+  lowpasses band it to ~60-700 Hz; 0.5/1.5 Hz gust swell in whole cycles;
+  filters run twice over the periodic noise, so the seam does not click).
+  Fully synthesized.
+- Started with the prop loop on arming, looped at volume 0. Volume is
+  `0.5 * wind_gain(airspeed)`, where airspeed = drone velocity minus the
+  wind preset's air movement and `wind_gain` is a smoothstep from 2 to
+  32 m/s. Smoothed at ~6 Hz, ducked by the ESC pause, scaled by AUDIO
+  VOLUME. The prop loop and its arm/spool behaviour are unchanged.
+- Not done: items 1, 2 and 4 of issue #5 (loading decoded loops from the
+  original game's sound files). Those files are another studio's
+  copyrighted assets and this repo is public, so the replica keeps
+  synthesizing its motor sound.
+- Test: the WAV header byte-rate = sample_rate * block_align, the loop is
+  >= 4 s, the seam step is no bigger than a normal sample step, and the
+  gain curve endpoints hold.
