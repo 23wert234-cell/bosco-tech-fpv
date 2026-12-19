@@ -2227,7 +2227,10 @@ impl Drone {
 
         // thrust along body up, rotated into world; ground effect (issue
         // #88) boosts it and damps the sink rate in the last ~2 m
-        let agl = self.pos.y - (terrain.height(self.pos.x, self.pos.z).max(0.0) + 0.06);
+        // raw heightfield height: clamping to 0.0 used to put an invisible
+        // floor at spawn height wherever the map dips below zero (pits,
+        // ravines, valleys)
+        let agl = self.pos.y - (terrain.height(self.pos.x, self.pos.z) + 0.06);
         let (ge_lift, ge_damp) = ground_effect(agl);
         let thrust = MAX_THRUST * (self.rpm / RPM_FULL).powi(2) * volts * volts * ge_lift;
         let a = thrust / MASS;
@@ -2248,7 +2251,7 @@ impl Drone {
         self.pos += self.vel * dt;
 
         // ground = the drawn heightfield (cliffs and hills are solid now)
-        let gy = terrain.height(self.pos.x, self.pos.z).max(0.0) + 0.06;
+        let gy = terrain.height(self.pos.x, self.pos.z) + 0.06;
         if self.pos.y < gy {
             // impact speed into the slope decides land vs crash
             let n = terrain.normal(self.pos.x, self.pos.z);
@@ -5281,7 +5284,7 @@ async fn main() {
             if flip && drone.racing {
                 pit = 1.0; // forced full-forward: proves acro keeps looping
             }
-            let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z).max(0.0);
+            let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
             drone.gust = gust_accel(
                 get_time() as f32,
                 WIND_PRESET_MULT[wind_preset],
@@ -5317,7 +5320,7 @@ async fn main() {
         }
         // dev hook: TRYP_CRASH_AT=<tick> slams the drone into the ground
         if crash_at == Some(tick) {
-            drone.pos.y = terrain.height(drone.pos.x, drone.pos.z).max(0.0) + 0.4;
+            drone.pos.y = terrain.height(drone.pos.x, drone.pos.z) + 0.4;
             drone.vel = Vec3::new(4.0, -14.0, -6.0);
         }
         // crash feedback (issues #27/#28): shake + red flash scale with the
