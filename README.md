@@ -178,6 +178,19 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   Eiffel Tower, Disney fairytale castle, SanCarlo harbour with yachts and
   casino, WinterMood ski jump, AlpineRide rock castle, DesertLostTemple
   ruined colonnade, QuarryValley crane.
+- Horizon rings are per-world now: every map used to end in the same
+  96 m cliff step. build_terrain picks a ring profile per world family -
+  cities a low haze rim, deserts smooth dunes, stadium a smooth bowl,
+  pits/mesa worlds stepped plateaus, alpine and Fjordland tall spires -
+  and freestyle sessions set Palette.open so the terrain is an open
+  playground instead of a flat race-corridor ribbon (PR #145).
+- Fjordland: new freestyle-only map. Sea slab around the island (deep
+  pits flood into inlets), steep dark-rock fjord walls, green grass,
+  shore-side boathouse and boats; listed on the freestyle side only.
+- Ground collision follows the heightfield: the ground-contact and
+  ground-effect code used to clamp terrain height at 0.0, so pits, ravines
+  and valley floors had an invisible floor at spawn height. All four
+  sites now use the raw heightfield height (PR #146).
 - Crash stack rebalanced (issue #76): the BINKA-decoded impacts are
   RMS-0.5 hits, so the one-shot volumes dropped (thud 0.8->0.45, crash
   0.9->0.5, camera transient 0.8->0.4, spool-down 0.7->0.35).
