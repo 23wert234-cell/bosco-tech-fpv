@@ -990,3 +990,9 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - `Frustum::from_matrix(cam.matrix())` pulls the six clip planes out of the camera matrix every frame (Gribb/Hartmann, GL clip space). `sees(c, r)` rejects a bounding sphere only when it lies fully outside one plane.
 - Landmarks are culled with their box half-diagonal. Obstacles are culled with a sphere around the whole stack (centre at half height, radius max(height, 3r)), so a toppled tree still fits. Collision is untouched because only drawing is skipped.
 - Test `frustum_culls_only_what_is_fully_off_screen` (ahead, behind, far right, above, and a sphere straddling the edge).
+## Round 35: OSD instruments (#100, #101, #103)
+
+- Compass tape (#100): an amber caret marks the next gate's bearing. When the gate is outside the tape's +-62 degree window, an arrow pinned to that edge points toward it. `compass_deg(v)` uses the tape's convention (heading = -yaw, 0 = N).
+- G meter (#101): `GMeter` takes proper acceleration (gravity included, so 1.0 when hovering and 0 in free fall) from the velocity history, smoothed over ~0.12 s. The peak holds for 2 s and then decays. Steps above 30 G are respawn teleports and are ignored. Shown as "G x.x  PK y.y" with a 0–6 G bar in the right column. Display only, with no gameplay effect.
+- Pitch ladder (#103): the old +-30 degree ticks become a full +-90 range with bars every 10 degrees. Bars are numbered at both ends, solid above the horizon, dashed below, with end ticks pointing toward the horizon. Only bars within +-130 px of the centre are drawn. The ladder rolls with the horizon line.
+- Tests `g_meter_reads_hover_freefall_and_turns` and `compass_bearing_matches_the_heading_tape`.

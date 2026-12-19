@@ -2641,6 +2641,50 @@ fn draw_obstacle(o: &Obstacle, pal: &Palette) {
     }
 }
 
+/// Compass heading in degrees (0 = N, clockwise) of a world direction, in
+/// the same convention as the compass tape (heading = -Drone::yaw).
+fn compass_deg(v: Vec3) -> f32 {
+    (-((-v.x).atan2(-v.z))).to_degrees().rem_euclid(360.0)
+}
+
+/// G meter (issue #101): proper acceleration (what an accelerometer on the
+/// quad reads, gravity included) from the velocity history, smoothed, with
+/// a peak hold that decays after 2 s. 1.0 hovering, 0 in free fall.
+#[derive(Default)]
+struct GMeter {
+    prev_v: Option<Vec3>,
+    g: f32,
+    peak: f32,
+    peak_t: f32,
+}
+
+impl GMeter {
+    fn update(&mut self, vel: Vec3, dt: f32) {
+        if dt <= 0.0 {
+            return;
+        }
+        if let Some(pv) = self.prev_v {
+            let a = (vel - pv) / dt + Vec3::new(0.0, 9.81, 0.0);
+            let g = a.length() / 9.81;
+            // > 30 G is a respawn/reset teleport, not flight
+            if g < 30.0 {
+                let k = (dt / 0.12).min(1.0);
+                self.g += (g - self.g) * k;
+                if self.g >= self.peak {
+                    self.peak = self.g;
+                    self.peak_t = 0.0;
+                } else {
+                    self.peak_t += dt;
+                    if self.peak_t > 2.0 {
+                        self.peak = (self.peak - dt * 1.5).max(self.g);
+                    }
+                }
+            }
+        }
+        self.prev_v = Some(vel);
+    }
+}
+
 fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
     const SHAPES: [u8; 26] = [
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 5,
@@ -3663,6 +3707,7 @@ async fn main() {
     const GATE_SHAPE_NAMES: [&str; 5] = ["RING", "LOW", "NARROW", "FINISH", "PLAIN"];
     const TARGET_TIMES: [f32; 5] = [0.0, 45.0, 60.0, 90.0, 120.0];
     let mut hover_cd = 0.0f32;
+    let mut gmeter = GMeter::default();
     // controller calibration state, ported from the original game's
     // GUI__Common_Dialogs_W_Calibration + GUI__Common_NewScreens_
     // W_InputsCalibration (phases: 0 off, 1 device choice, 2 the AXIS
@@ -4858,6 +4903,7 @@ async fn main() {
                 &terrain,
                 !menu,
             );
+            gmeter.update(drone.vel, dt);
             // obstacles are hard bodies (issue #29); breakable ones snap or
             // topple when hit hard enough (issue #30)
             for o in obstacles.iter_mut() {
@@ -5577,6 +5623,20 @@ async fn main() {
                     draw_text(lbl, x - 6.0, 28.0, 16.0, WHITE);
                 }
             }
+            // next gate bearing (issue #100): amber caret on the tape, pinned
+            // to the tape edge with an arrow when it is outside the window
+            if let Some(g) = gates.get(drone.next).filter(|_| !menu && !drone.finished) {
+                let b = compass_deg(g.c - drone.pos);
+                let rel = ((b - hdg + 540.0) % 360.0) - 180.0;
+                let amber = Color::new(1.0, 0.75, 0.2, 1.0);
+                let x = cx + rel.clamp(-62.0, 62.0) * px_per_deg;
+                if rel.abs() <= 62.0 {
+                    draw_triangle(vec2(x, 26.0), vec2(x - 6.0, 36.0), vec2(x + 6.0, 36.0), amber);
+                } else {
+                    let s = rel.signum();
+                    draw_triangle(vec2(x + s * 8.0, 18.0), vec2(x, 12.0), vec2(x, 24.0), amber);
+                }
+            }
             // centre pointer
             draw_rectangle(cx - 1.0, 6.0, 2.0, 20.0, Color::new(0.45, 1.0, 0.6, 1.0));
         }
@@ -5830,17 +5890,45 @@ async fn main() {
                 cx + cr * len, oy + sr * len,
                 1.5, Color::new(1.0, 1.0, 1.0, 0.5),
             );
-            // pitch ladder ticks along the roll frame's vertical
+            // pitch ladder (issue #103): bars every 10 deg over the full
+            // +-90 range, numbered at both ends, solid above the horizon and
+            // dashed below, only drawn within +-130 px of the centre
             let tx = -sr;
             let ty = cr;
-            for p in [-30.0f32, -20.0, -10.0, 10.0, 20.0, 30.0] {
-                let dy = pitch_px - p * 4.0;
-                let tw = if p.abs() % 20.0 < 0.01 { 14.0 } else { 8.0 };
-                draw_line(
-                    cx - cr * tw + tx * dy, oy - sr * tw + ty * dy,
-                    cx + cr * tw + tx * dy, oy + sr * tw + ty * dy,
-                    1.0, Color::new(1.0, 1.0, 1.0, 0.35),
-                );
+            let col = Color::new(1.0, 1.0, 1.0, 0.55);
+            let at = |u: f32, v: f32| vec2(cx + cr * u + tx * v, oy + sr * u + ty * v);
+            for k in -9i32..=9 {
+                if k == 0 {
+                    continue;
+                }
+                let p = k as f32 * 10.0;
+                let dy = -p * 4.0;
+                if (pitch_px + dy).abs() > 130.0 {
+                    continue;
+                }
+                let (gap, bar) = (34.0, if k % 3 == 0 { 40.0 } else { 26.0 });
+                for side in [-1.0f32, 1.0] {
+                    let (u0, u1) = (side * gap, side * (gap + bar));
+                    if k > 0 {
+                        let (a0, a1) = (at(u0, dy), at(u1, dy));
+                        draw_line(a0.x, a0.y, a1.x, a1.y, 1.5, col);
+                    } else {
+                        for seg in 0..3 {
+                            let f0 = seg as f32 / 3.0;
+                            let f1 = f0 + 0.2;
+                            let (a0, a1) = (at(u0 + (u1 - u0) * f0, dy), at(u0 + (u1 - u0) * f1, dy));
+                            draw_line(a0.x, a0.y, a1.x, a1.y, 1.5, col);
+                        }
+                    }
+                    // end tick toward the horizon
+                    let (e0, e1) = (at(u1, dy), at(u1, dy + if k > 0 { 5.0 } else { -5.0 }));
+                    draw_line(e0.x, e0.y, e1.x, e1.y, 1.5, col);
+                }
+                let lbl = format!("{}", k.abs() * 10);
+                let lp = at(gap + bar + 6.0, dy + 4.0);
+                draw_text(&lbl, lp.x, lp.y, 14.0, col);
+                let lp = at(-(gap + bar + 20.0), dy + 4.0);
+                draw_text(&lbl, lp.x, lp.y, 14.0, col);
             }
         }
         // FPV crosshair (WB_DefaultGameOverlay cross_target styles)
@@ -5866,6 +5954,16 @@ async fn main() {
             let x0 = if d <= 0.0 { x + 60.0 - w } else { x + 60.0 };
             draw_rectangle(x0, 164.0, w, 4.0, col);
             draw_rectangle(x + 59.0, 162.0, 2.0, 8.0, WHITE);
+        }
+        // G meter (issue #101): current G, a 0..6 G bar and the peak hold
+        if !menu {
+            let x = screen_width() - 150.0;
+            let gc = if gmeter.g > 4.0 { Color::new(1.0, 0.6, 0.3, 1.0) } else { WHITE };
+            hud_text(&format!("G {:.1}  PK {:.1}", gmeter.g, gmeter.peak), x, 188.0, 18.0, gc);
+            draw_rectangle(x, 194.0, 120.0, 4.0, Color::new(1.0, 1.0, 1.0, 0.2));
+            draw_rectangle(x, 194.0, (gmeter.g / 6.0).min(1.0) * 120.0, 4.0, gc);
+            let pk = x + (gmeter.peak / 6.0).min(1.0) * 120.0;
+            draw_rectangle(pk - 1.0, 192.0, 2.0, 8.0, WHITE);
         }
         if drone.crashes > 0 {
             hud_text(&format!("CRASHES {}", drone.crashes), screen_width() - 150.0, 134.0, 18.0, Color::new(1.0, 0.4, 0.35, 1.0));
@@ -7115,6 +7213,49 @@ mod collision_tests {
         let edge = Vec3::new(10.0 * 16.0 / 9.0 + 3.0, 2.0, -10.0);
         assert!(!f.sees(edge, 0.5));
         assert!(f.sees(edge, 5.0));
+    }
+
+    #[test]
+    fn g_meter_reads_hover_freefall_and_turns() {
+        let dt = 1.0 / 60.0;
+        let mut m = GMeter::default();
+        for _ in 0..120 {
+            m.update(Vec3::new(0.0, 0.0, -10.0), dt);
+        }
+        assert!((m.g - 1.0).abs() < 0.01, "hover/cruise {}", m.g);
+        let mut m = GMeter::default();
+        let mut v = Vec3::ZERO;
+        for _ in 0..120 {
+            v.y -= 9.81 * dt;
+            m.update(v, dt);
+        }
+        assert!(m.g < 0.02, "free fall {}", m.g);
+        // level turn pulling 2 G horizontally: sqrt(1 + 4) G total
+        let mut m = GMeter::default();
+        let (r, sp) = (20.0f32, (2.0f32 * 9.81 * 20.0).sqrt());
+        for k in 0..240 {
+            let a = k as f32 * dt * sp / r;
+            m.update(Vec3::new(-a.sin(), 0.0, -a.cos()) * sp, dt);
+        }
+        assert!((m.g - 5f32.sqrt()).abs() < 0.05, "turn {}", m.g);
+        assert!(m.peak >= m.g);
+        // a respawn teleport doesn't spike the peak
+        m.update(Vec3::ZERO, dt);
+        assert!(m.peak < 3.0);
+    }
+
+    #[test]
+    fn compass_bearing_matches_the_heading_tape() {
+        // yaw 0 faces -Z = north on the tape
+        assert!(compass_deg(Vec3::NEG_Z).abs() < 1e-3);
+        let mut d = Drone::new();
+        for yaw in [0.3f32, 1.2, -2.0] {
+            d.rot = Quat::from_rotation_y(yaw);
+            let hdg = (-d.yaw().to_degrees()).rem_euclid(360.0);
+            let b = compass_deg(d.fwd());
+            let diff = ((b - hdg + 540.0) % 360.0) - 180.0;
+            assert!(diff.abs() < 1e-2, "yaw {yaw}: {b} vs {hdg}");
+        }
     }
 }
 
