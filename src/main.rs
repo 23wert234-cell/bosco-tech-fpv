@@ -2349,8 +2349,9 @@ async fn main() {
         set_repeat(t);
     }
     // motor audio: the original game's propeller loop (decoded from the
-    // cooked UE bulk data to 48k mono PCM, loop-seam crossfaded) when the
-    // asset ships; the synthesized make_prop wash is the fallback
+    // cooked UE bulk data to 48k mono PCM, loop-seam crossfaded, band-shaped
+    // HP180 + LP5k/8k) when the asset ships; the synthesized make_prop wash
+    // is the fallback
     let prop_bytes = std::fs::read("assets/orig/prop_5p4k.wav").unwrap_or_else(|_| {
         eprintln!("audio: prop_5p4k.wav missing, falling back to synth");
         make_prop()
@@ -2362,6 +2363,10 @@ async fn main() {
             None
         }
     };
+    // the decoded recording is mic'd prop wash - mostly hiss even after the
+    // rumble/fizz band-shaping - so a band-limited synth layer carries the
+    // low-mid body underneath it; both ride the same throttle envelope
+    let prop_body = macroquad::audio::load_sound_from_bytes(&make_prop()).await.ok();
     let mut motors_started = false;
     let mut motor_fade = 0.0f32;
     // volume low-pass at ~25 Hz: react to throttle noise without jitter
@@ -3748,6 +3753,12 @@ async fn main() {
                     macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
                 );
             }
+            if let Some(b) = &prop_body {
+                macroquad::audio::play_sound(
+                    b,
+                    macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
+                );
+            }
             motors_started = true;
             eprintln!("snd: motors arm");
         }
@@ -3768,7 +3779,10 @@ async fn main() {
                 .clamp(0.0, 1.0);
             motor_sm += (vol - motor_sm) * (dt * 25.0).min(1.0);
             if let Some(m) = &prop {
-                macroquad::audio::set_sound_volume(m, motor_sm);
+                macroquad::audio::set_sound_volume(m, motor_sm * 0.9);
+            }
+            if let Some(b) = &prop_body {
+                macroquad::audio::set_sound_volume(b, motor_sm * 0.65);
             }
         }
         if let Some(m) = &music_snd {
