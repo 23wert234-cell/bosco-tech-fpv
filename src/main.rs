@@ -155,6 +155,15 @@ impl CourseProfile {
             }
             _ => self.amp * (self.freq * t + seed).sin(),
         };
+        // align the course start with the spawn pad: every line begins at x 0
+        // so gate 0 sits straight ahead of the spawn instead of off to the
+        // side by amp*sin(seed)
+        let x0 = match self.family {
+            1 => self.amp * (seed.sin() + 0.35 * (2.1 * seed).sin()) / 1.35,
+            2 => self.amp * seed.sin() + 0.6 * self.amp * seed.sin(),
+            _ => self.amp * seed.sin(),
+        };
+        let x = x - x0;
         let y = if self.family == 3 {
             // climbing S: the line rises and falls over the course
             self.y_base + self.y_var * 0.5 * (1.0 - (0.32 * t + seed * 0.5).cos())
@@ -504,11 +513,11 @@ fn course_seed(world: &str, course: &str) -> f32 {
 }
 
 fn course_list(w: &WorldEntry) -> Vec<String> {
-    let mut v = w.races.clone();
+    // every world also offers a free-flight run: the original game is not
+    // all racing, some maps exist for freestyle flying
+    let mut v = vec!["FREESTYLE".to_string()];
+    v.extend(w.races.clone());
     v.extend(w.challenges.clone());
-    if v.is_empty() {
-        v.push("FREESTYLE".into());
-    }
     v
 }
 
@@ -1117,6 +1126,61 @@ fn save_ghost(g: &Ghost) {
     eprintln!("ghost: save FAILED - no writable location for {}", ghost_name(&g.course));
 }
 
+/// every saved ghost duel, for the MULTIPLAYER tab's JOIN SESSION list
+fn list_ghosts() -> Vec<(String, f32)> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for p in data_paths("options.json") {
+        let dir = match p.parent() {
+            Some(d) => d,
+            None => continue,
+        };
+        let rd = match std::fs::read_dir(dir) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !name.starts_with("ghost_") || !name.ends_with(".json") {
+                continue;
+            }
+            if let Ok(txt) = std::fs::read_to_string(e.path()) {
+                if let Ok(g) = serde_json::from_str::<Ghost>(&txt) {
+                    if seen.insert(g.course.clone()) {
+                        out.push((g.course.clone(), g.time));
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// the CREATION tab's track editor persists its gate list here
+fn load_custom_shapes() -> Vec<u8> {
+    for p in data_paths("custom_course.json") {
+        if let Ok(txt) = std::fs::read_to_string(&p) {
+            if let Ok(v) = serde_json::from_str::<Vec<u8>>(&txt) {
+                return v;
+            }
+        }
+    }
+    vec![0; 14]
+}
+
+fn save_custom_shapes(v: &[u8]) {
+    if let Ok(js) = serde_json::to_string(v) {
+        for p in data_paths("custom_course.json") {
+            if std::fs::write(&p, &js).is_ok() {
+                eprintln!("editor: saved {} gates to {}", v.len(), p.display());
+                return;
+            }
+        }
+    }
+    eprintln!("editor: save FAILED for custom_course.json");
+}
+
 /// fixed per-channel sign: Linux js reports X-right = +, Y-up = -, so
 /// pitch/throttle/yaw need flipping (+yaw turns left in the flight model)
 /// and roll does not. Applied once here; gameplay code stays sign-free.
@@ -1365,6 +1429,8 @@ struct Drone {
     gates: u32,
     next: usize,
     race_t: f32,
+    /// pinned to the spawn pad until the start gate fires (StartMatch)
+    on_pad: bool,
     finished: bool,
     racing: bool,
     acro: bool,
@@ -1383,7 +1449,7 @@ impl Drone {
             amps: 0.0, pack_v: 25.2,
             // the original ships in acro by default; angle is the opt-in
             gates: 0, acro: true,
-            next: 0, race_t: 0.0, finished: false, racing: false,
+            next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true,
             prev: [0.0; 32], prop: 0.0,
         }
     }
@@ -1436,7 +1502,7 @@ impl Drone {
         // The gate crossing detectors are seeded here with the true side of
         // every gate, so no restart path can fire a false crossing on the
         // first live frame.
-        if !self.racing && !self.finished {
+        if self.on_pad && !self.finished {
             self.vel = Vec3::ZERO;
             for (i, g) in gates.iter().enumerate().take(self.prev.len()) {
                 self.prev[i] = g.side_of(self.pos);
@@ -1508,7 +1574,14 @@ impl Drone {
         let n_gates = gates.len();
         for (i, g) in gates.iter_mut().enumerate().take(self.prev.len()) {
             let s = g.side_of(self.pos);
-            if race_live && i == self.next && self.prev[i] <= 0.0 && s > 0.0 {
+            // gate 0 is the start trigger: it is the only gate checked while
+            // the match is held, so crossing it starts the clock
+            if race_live
+                && (self.racing || i == 0)
+                && i == self.next
+                && self.prev[i] <= 0.0
+                && s > 0.0
+            {
                 let d = self.pos - g.c;
                 let lat = d.dot(g.side()).abs();
                 let h = d.y;
@@ -1519,7 +1592,8 @@ impl Drone {
                     g.flash = 1.0;
                     self.next += 1;
                     eprintln!("gate {} t={:.1}", i, self.race_t);
-                    if self.next >= n_gates {
+                    // n_gates == 0 is a freestyle run: there is no finish
+                    if n_gates > 0 && self.next >= n_gates {
                         self.finished = true;
                     }
                 }
@@ -1747,6 +1821,29 @@ fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
         // atan2(z, x) - arguments swapped - so every gate stood edge-on to
         // the course (opening facing sideways) and the crossing test
         // measured the lateral axis instead of the travel axis.
+        gates[i].yaw = n.x.atan2(n.z);
+    }
+    gates
+}
+
+/// lay gates out along the course profile from an explicit shape list
+/// (the CREATION tab's track editor test-flies these)
+fn gates_from_shapes(seed: f32, shapes: &[u8], prof: &CourseProfile) -> Vec<Gate> {
+    let mut gates = Vec::new();
+    for (i, &shape) in shapes.iter().enumerate() {
+        let t = i as f32;
+        let (x, y) = prof.at(t, seed);
+        let c = Vec3::new(x, y.max(1.0), -60.0 - t * prof.spacing);
+        gates.push(Gate { c, yaw: 0.0, flash: 0.0, shape });
+    }
+    for i in 0..gates.len() {
+        let c = gates[i].c;
+        let nxt = if i + 1 < gates.len() {
+            gates[i + 1].c
+        } else {
+            c + (c - gates[0].c)
+        };
+        let n = nxt - c;
         gates[i].yaw = n.x.atan2(n.z);
     }
     gates
@@ -2335,7 +2432,15 @@ async fn main() {
     const MENU_TABS: [&str; 5] = ["HOME", "SOLO", "MULTIPLAYER", "CREATION", "OPTIONS"];
     const MENU_TAB_ITEMS: [&[&str]; 5] = [
         &["SPOTLIGHT", "MASTERCLASS", "WHATS NEW", "NEWS", "TRAINING", "QUIT"],
-        &["QUICK RACE", "QUICK TRYP", "SELECT TRYP MAP", "LAST TRYP", "RANKED", "QUIT"],
+        &[
+            "QUICK RACE",
+            "FREESTYLE",
+            "QUICK TRYP",
+            "SELECT TRYP MAP",
+            "LAST TRYP",
+            "RANKED",
+            "QUIT",
+        ],
         &["RANKED", "SPOTLIGHT MULTI", "JOIN SESSION", "QUIT"],
         &["TRACK EDITOR", "CHALLENGE EDITOR", "QUIT"],
         &[
@@ -2360,6 +2465,27 @@ async fn main() {
         .unwrap_or(1usize); // SOLO as the landing tab
     let mut menu_sel = 0usize;
     let mut menu_hover = -1isize;
+    // race mode: 0 = race, 1 = freestyle (free flight, trick score, no
+    // gates/timer), 2 = ranked (ghost duel)
+    let mut race_mode: u8 = std::env::var("TRYP_MODE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let mut trick_acc = 0.0f32;
+    let mut prev_drone_rot = Quat::IDENTITY;
+    let mut challenge_t = 0.0f32;
+    let mut challenge_missed = false;
+    let mut last_course: Option<(String, String)> = None;
+    let mut info_from = String::new();
+    let mut info_scroll = 0usize;
+    // CREATION tab track editor
+    let mut ed_shapes: Vec<u8> = load_custom_shapes();
+    let mut ed_cur = 0usize;
+    let mut ed_target_idx = 0usize;
+    let mut use_custom = false;
+    const GATE_SHAPES: [u8; 5] = [0, 3, 4, 5, 6];
+    const GATE_SHAPE_NAMES: [&str; 5] = ["RING", "LOW", "NARROW", "FINISH", "PLAIN"];
+    const TARGET_TIMES: [f32; 5] = [0.0, 45.0, 60.0, 90.0, 120.0];
     let mut hover_cd = 0.0f32;
     // controller calibration state, ported from the original game's
     // GUI__Common_Dialogs_W_Calibration + GUI__Common_NewScreens_
@@ -2518,9 +2644,16 @@ async fn main() {
     let mut want_finish_shot = false;
     // pre-race countdown, mirroring ReadyToStartMatch -> StartMatch in the exe
     let mut countdown = 3.0f32;
+    if std::env::var("TRYP_COUNT0").is_ok() {
+        // headless shots: skip the 3 s hold so the post-GO state shows at frame ~5
+        countdown = 0.0;
+    }
     let mut paused = false;
     let mut go_flash = 0.0f32;
     let mut cd_prev = 4i32;
+    // the match stays held until the drone crosses the start gate (gate 0);
+    // freestyle runs have no gates so they go live at GO
+    let mut started = false;
     let mut best_medal: Option<usize> = None;
     let mut prev_next = 0usize;
     // DisqualifySphere: >0 runs the DQ pause before the restart
@@ -2669,6 +2802,8 @@ async fn main() {
             }
             if countdown <= 0.0 {
                 go_flash = 0.7;
+                started = gates.is_empty();
+                drone.on_pad = false;
                 if let Some(s) = &race_go {
                     macroquad::audio::play_sound(
                         s,
@@ -2680,8 +2815,13 @@ async fn main() {
                 eprintln!("*** START MATCH ***");
             }
         } else if !menu {
-            // countdown finished and no menu in the way: the race is live
-            drone.racing = true;
+            // countdown finished and no menu in the way: the race is live once
+            // the start gate has been crossed
+            if !started && drone.gates > 0 {
+                started = true;
+                eprintln!("START GATE");
+            }
+            drone.racing = started;
             if go_flash > 0.0 {
                 go_flash -= dt;
             }
@@ -2932,6 +3072,15 @@ async fn main() {
                 }
             } else if menu_sub == 1 {
                 world_names.clone()
+            } else if menu_sub == 4 {
+                let gh = list_ghosts();
+                if gh.is_empty() {
+                    vec!["NO GHOSTS YET - SET ONE IN RANKED".to_string()]
+                } else {
+                    gh.iter().map(|(c, t)| format!("{c}  {t:.1}s")).collect()
+                }
+            } else if menu_sub == 3 {
+                Vec::new()
             } else {
                 course_list(&worlds[menu_world])
             };
@@ -3034,10 +3183,59 @@ async fn main() {
                 menu_sel = 0;
             }
             if is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up) {
-                menu_sel = (menu_sel + items.len() - 1) % items.len();
+                if !items.is_empty() {
+                    menu_sel = (menu_sel + items.len() - 1) % items.len();
+                }
+                if menu_sub == 3 {
+                    info_scroll = info_scroll.saturating_sub(1);
+                }
             }
             if is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down) {
-                menu_sel = (menu_sel + 1) % items.len();
+                if !items.is_empty() {
+                    menu_sel = (menu_sel + 1) % items.len();
+                }
+                if menu_sub == 3 {
+                    info_scroll += 1;
+                }
+            }
+            // CREATION tab track editor: the shape list is edited in place
+            if menu_sub == 5 && !ed_shapes.is_empty() {
+                let ci = ed_cur.min(ed_shapes.len().saturating_sub(1));
+                if is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left) {
+                    let pi =
+                        GATE_SHAPES.iter().position(|s| *s == ed_shapes[ci]).unwrap_or(0);
+                    ed_shapes[ci] = GATE_SHAPES[(pi + 4) % 5];
+                }
+                if is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right) {
+                    let pi =
+                        GATE_SHAPES.iter().position(|s| *s == ed_shapes[ci]).unwrap_or(0);
+                    ed_shapes[ci] = GATE_SHAPES[(pi + 1) % 5];
+                }
+                if is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up) {
+                    ed_cur = ed_cur.saturating_sub(1);
+                }
+                if is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down) {
+                    ed_cur = (ed_cur + 1).min(ed_shapes.len().saturating_sub(1));
+                }
+                if is_key_pressed(KeyCode::Backspace) {
+                    ed_shapes.remove(ed_cur.min(ed_shapes.len() - 1));
+                    ed_cur = ed_cur.saturating_sub(1);
+                }
+            }
+            if menu_sub == 5 && is_key_pressed(KeyCode::Enter) {
+                // ENTER inserts a copy of the cursor gate after it
+                let s = ed_shapes.get(ed_cur).copied().unwrap_or(0);
+                ed_shapes.insert((ed_cur + 1).min(ed_shapes.len()), s);
+                ed_cur += 1;
+            }
+            if menu_sub == 5 && is_key_pressed(KeyCode::T) {
+                ed_target_idx = (ed_target_idx + 1) % TARGET_TIMES.len();
+            }
+            if menu_sub == 5 && is_key_pressed(KeyCode::R) {
+                save_custom_shapes(&ed_shapes);
+                use_custom = true;
+                challenge_t = TARGET_TIMES[ed_target_idx];
+                start_race = true;
             }
             let kb = is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
             let clicked = kb || is_mouse_button_pressed(MouseButton::Left);
@@ -3060,25 +3258,137 @@ async fn main() {
                     );
                 }
                 if menu_sub == 0 {
-                    if items[act].as_str() == "QUIT" {
+                    let row = items[act].as_str().to_string();
+                    if row == "QUIT" {
                         std::process::exit(0);
                     } else if menu_tab == 4 {
                         // options rows are live settings: clicking cycles them
                         cycle_opt(act, 1);
-                    } else if items[act].as_str() == "SELECT TRYP MAP" {
+                    } else if row == "SELECT TRYP MAP" {
                         menu_sub = 1;
                         menu_world = sel_world;
                         menu_sel = 0;
-                    } else {
-                        start_race = true;
+                    } else if menu_tab == 0 {
+                        info_from = row.clone();
+                        match row.as_str() {
+                            "TRAINING" => {
+                                race_mode = 1;
+                                start_race = true;
+                            }
+                            "SPOTLIGHT" | "MASTERCLASS" | "WHATS NEW" | "NEWS" => {
+                                menu_sub = 3;
+                                menu_sel = 0;
+                                info_scroll = 0;
+                            }
+                            _ => {
+                                race_mode = 0;
+                                start_race = true;
+                            }
+                        }
+                    } else if menu_tab == 1 {
+                        match row.as_str() {
+                            "FREESTYLE" => {
+                                race_mode = 1;
+                                start_race = true;
+                            }
+                            "QUICK TRYP" => {
+                                // random world + random course, straight in
+                                let h = (tick as u64)
+                                    .wrapping_mul(6364136223846793005)
+                                    >> 33;
+                                sel_world = (h as usize) % worlds.len();
+                                let cl = course_list(&worlds[sel_world]);
+                                sel_course = ((h >> 8) as usize % cl.len()).min(cl.len() - 1);
+                                race_mode = if cl[sel_course] == "FREESTYLE" { 1 } else { 0 };
+                                start_race = true;
+                            }
+                            "LAST TRYP" => {
+                                if let Some((wname, cname)) = &last_course {
+                                    if let Some(wi) =
+                                        worlds.iter().position(|w| &w.world == wname)
+                                    {
+                                        sel_world = wi;
+                                        let cl = course_list(&worlds[wi]);
+                                        sel_course =
+                                            cl.iter().position(|c| c == cname).unwrap_or(0);
+                                        race_mode = 0;
+                                        start_race = true;
+                                    }
+                                }
+                            }
+                            "RANKED" => {
+                                race_mode = 2;
+                                start_race = true;
+                            }
+                            _ => {
+                                race_mode = 0;
+                                start_race = true;
+                            }
+                        }
+                    } else if menu_tab == 2 {
+                        match row.as_str() {
+                            "RANKED" => {
+                                race_mode = 2;
+                                start_race = true;
+                            }
+                            "SPOTLIGHT MULTI" => {
+                                info_from = row.to_string();
+                                menu_sub = 3;
+                                menu_sel = 0;
+                                info_scroll = 0;
+                            }
+                            "JOIN SESSION" => {
+                                menu_sub = 4;
+                                menu_sel = 0;
+                            }
+                            _ => {
+                                race_mode = 0;
+                                start_race = true;
+                            }
+                        }
+                    } else if menu_tab == 3 {
+                        match row.as_str() {
+                            "TRACK EDITOR" | "CHALLENGE EDITOR" => {
+                                menu_sub = 5;
+                                menu_sel = 0;
+                                ed_cur = 0;
+                            }
+                            _ => {
+                                race_mode = 0;
+                                start_race = true;
+                            }
+                        }
                     }
                 } else if menu_sub == 1 {
                     menu_world = act;
                     menu_sel = 0;
                     menu_sub = 2;
+                } else if menu_sub == 4 {
+                    // ghost duel: fly the selected saved best
+                    let gh = list_ghosts();
+                    if let Some((ck, _)) = gh.get(act) {
+                        let mut it = ck.splitn(2, '/');
+                        if let (Some(w), Some(c)) = (it.next(), it.next()) {
+                            if let Some(wi) = worlds.iter().position(|x| x.world == w) {
+                                sel_world = wi;
+                                let cl = course_list(&worlds[wi]);
+                                sel_course = cl.iter().position(|x| x == c).unwrap_or(0);
+                                race_mode = 2;
+                                start_race = true;
+                            }
+                        }
+                    }
+                } else if menu_sub == 5 {
+                    // the editor handles its own keys (see above)
                 } else {
                     sel_world = menu_world;
-                    sel_course = act;
+                    let cl = course_list(&worlds[menu_world]);
+                    if act < cl.len() && cl[act] == "FREESTYLE" {
+                        race_mode = 1;
+                    } else {
+                        sel_course = act.min(cl.len() - 1);
+                        race_mode = 0;
+                    }
                     start_race = true;
                 }
             }
@@ -3087,23 +3397,52 @@ async fn main() {
                 menu = false;
                 paused = false;
                 menu_from_race = false;
-                countdown = 3.0;
+                countdown = if race_mode == 1 || std::env::var("TRYP_COUNT0").is_ok() {
+                    0.0
+                } else {
+                    3.0
+                };
                 cd_prev = 4;
                 was_finished = false;
                 disq_t = -1.0;
                 drone = Drone::new();
                 kbd_thr = 0.0;
+                started = false;
+                trick_acc = 0.0;
+                prev_drone_rot = Quat::IDENTITY;
+                challenge_missed = false;
                 sel_world = sel_world.min(worlds.len() - 1);
                 let w = &worlds[sel_world];
                 let cl = course_list(w);
-                let course = cl[sel_course.min(cl.len() - 1)].clone();
+                let mut course = cl[sel_course.min(cl.len() - 1)].clone();
+                if race_mode == 1 {
+                    // free flight has no course name of its own
+                    course = "FREESTYLE".to_string();
+                    ghost_rec.clear();
+                    go_flash = 0.7;
+                } else if race_mode == 0 && course == "FREESTYLE" {
+                    // the course list leads with FREESTYLE; a plain race
+                    // takes the first real course instead
+                    course = cl
+                        .iter()
+                        .find(|c| c.as_str() != "FREESTYLE")
+                        .cloned()
+                        .unwrap_or_else(|| cl[0].clone());
+                }
                 cur_pal = palette_for(&w.world);
                 cur_pal.seed = course_seed(&w.world, &course);
-                gates = build_gates(
-                    cur_pal.seed,
-                    w.world == "QuarryValley" && course == "QuarryMaster",
-                    &cur_pal.course,
-                );
+                gates = if race_mode == 1 {
+                    Vec::new()
+                } else if use_custom {
+                    gates_from_shapes(cur_pal.seed, &ed_shapes, &cur_pal.course)
+                } else {
+                    build_gates(
+                        cur_pal.seed,
+                        w.world == "QuarryValley" && course == "QuarryMaster",
+                        &cur_pal.course,
+                    )
+                };
+                use_custom = false;
                 (relief, cliffs, terrain, rocks, landmarks) = make_world(&cur_pal);
                 // (the gate crossing detectors are seeded by Drone::update
                 // during the countdown hold, for every restart path)
@@ -3114,7 +3453,22 @@ async fn main() {
                     best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
                     best_medal = None;
                 }
-                race_label = format!("{} / {}", pretty_world(&w.world), course.to_uppercase());
+                race_label = match race_mode {
+                    1 => format!("FREESTYLE / {}", pretty_world(&w.world)),
+                    2 => format!(
+                        "RANKED / {} / {}",
+                        pretty_world(&w.world),
+                        course.to_uppercase()
+                    ),
+                    _ => format!("{} / {}", pretty_world(&w.world), course.to_uppercase()),
+                };
+                last_course = Some((w.world.clone(), course.clone()));
+                eprintln!(
+                    "race: mode {race_mode} world {} course {} gates {}",
+                    w.world,
+                    course,
+                    gates.len()
+                );
             }
         }
         if is_key_pressed(KeyCode::C) { fpv = !fpv; }
@@ -3148,6 +3502,7 @@ async fn main() {
             drone = Drone::new();
             kbd_thr = 0.0;
             disq_t = -1.0;
+            started = false;
             countdown = 3.0;
             cd_prev = 4;
             was_finished = false;
@@ -3232,6 +3587,7 @@ async fn main() {
             countdown = 3.0;
             cd_prev = 4;
             was_finished = false;
+            started = false;
             finish_wall = None;
             ghost_rec.clear();
         }
@@ -3243,6 +3599,7 @@ async fn main() {
                 countdown = 3.0;
                 cd_prev = 4;
                 was_finished = false;
+                started = false;
             }
         }
         if let Some(wt) = warp_t {
@@ -3266,6 +3623,15 @@ async fn main() {
                     drone.finished = false;
                 }
             }
+        }
+        // freestyle trick score: total attitude change while flying
+        if race_mode == 1 && drone.racing {
+            let d = drone.rot.dot(prev_drone_rot).abs().min(1.0);
+            trick_acc += 2.0 * d.acos();
+        }
+        prev_drone_rot = drone.rot;
+        if challenge_t > 0.0 && drone.racing && drone.race_t > challenge_t {
+            challenge_missed = true;
         }
         if drone.finished && !was_finished {
             was_finished = true;
@@ -3739,6 +4105,33 @@ async fn main() {
             Color::new(0.8, 0.9, 1.0, 1.0),
         );
         hud_text(&race_label, 16.0, 276.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.45));
+        if race_mode == 1 {
+            hud_text(
+                &format!("TRICKS {}", (trick_acc / (2.0 * std::f32::consts::PI)).floor()),
+                16.0,
+                296.0,
+                14.0,
+                Color::new(0.55, 1.0, 0.65, 0.8),
+            );
+        }
+        if challenge_t > 0.0 {
+            let col = if challenge_missed {
+                Color::new(1.0, 0.4, 0.35, 0.9)
+            } else {
+                Color::new(1.0, 0.9, 0.4, 0.85)
+            };
+            hud_text(
+                &format!(
+                    "TARGET {:.0}s{}",
+                    challenge_t,
+                    if challenge_missed { " MISSED" } else { "" }
+                ),
+                16.0,
+                316.0,
+                14.0,
+                col,
+            );
+        }
         // HorizonLine element: roll-rotated horizon with a pitch ladder,
         // behind the crosshair like the original overlay
         {
@@ -3788,6 +4181,15 @@ async fn main() {
             18.0,
             Color::new(0.45, 1.0, 0.6, 1.0),
         );
+        if !drone.racing && !drone.finished && !menu && countdown <= 0.0 && !gates.is_empty() {
+            hud_text(
+                "CROSS THE START GATE",
+                screen_width() - 150.0,
+                114.0,
+                16.0,
+                Color::new(1.0, 0.85, 0.3, 1.0),
+            );
+        }
         if best_t < f32::MAX {
             hud_text(
                 &format!("BEST {:.2}", best_t),
@@ -4017,11 +4419,21 @@ async fn main() {
                 }
             } else if menu_sub == 1 {
                 world_names.clone()
+            } else if menu_sub == 4 {
+                let gh = list_ghosts();
+                if gh.is_empty() {
+                    vec!["NO GHOSTS YET - SET ONE IN RANKED".to_string()]
+                } else {
+                    gh.iter().map(|(c, t)| format!("{c}  {t:.1}s")).collect()
+                }
+            } else if menu_sub == 3 {
+                Vec::new()
             } else {
                 course_list(&worlds[menu_world])
             };
             let wstart = menu_window(menu_sel, items.len());
-            for i in wstart..(wstart + 9).min(items.len()) {
+            if menu_sub != 3 && menu_sub != 5 {
+                for i in wstart..(wstart + 9).min(items.len()) {
                 let sel = i == menu_sel;
                 let col = if sel {
                     Color::new(0.45, 1.0, 0.6, 1.0)
@@ -4035,6 +4447,137 @@ async fn main() {
                     330.0 + (i - wstart) as f32 * MENU_ROW_H,
                     26.0,
                     col,
+                );
+                }
+            }
+            // info screens (HOME spotlight/masterclass/news + multi spotlight)
+            if menu_sub == 3 {
+                let wn = world_names
+                    .get(sel_world.min(world_names.len() - 1))
+                    .cloned()
+                    .unwrap_or_default();
+                let lines: Vec<String> = match info_from.as_str() {
+                    "SPOTLIGHT" => {
+                        let w = &worlds[sel_world.min(worlds.len() - 1)];
+                        let cl = course_list(w);
+                        let best = cl
+                            .iter()
+                            .find_map(|c| {
+                                let g = load_ghost(&format!("{}/{}", w.world, c));
+                                g.map(|g| format!("best ghost {c}: {:.2}s", g.time))
+                            });
+                        let mut v = vec![
+                            wn.clone(),
+                            format!("races: {}", w.races.len()),
+                            format!("challenges: {}", w.challenges.len()),
+                            format!("freestyle spots: {}", w.spots.len()),
+                        ];
+                        if let Some(b) = best {
+                            v.push(b);
+                        }
+                        v
+                    }
+                    "MASTERCLASS" => vec![
+                        "ARROWS / WASD fly · sticks when calibrated".to_string(),
+                        "C camera view · V acro on/off".to_string(),
+                        "B wind preset · X rate profile".to_string(),
+                        "ESC pause · R restart · Q quit to menu".to_string(),
+                        "stick overlay + invert in OPTIONS".to_string(),
+                    ],
+                    "WHATS NEW" => vec![
+                        "freestyle mode on every map".to_string(),
+                        "real ground textures + heightmaps".to_string(),
+                        "ghost duels and ranked times".to_string(),
+                        "track editor in CREATION".to_string(),
+                    ],
+                    "NEWS" => vec![
+                        "porting the remaining maps".to_string(),
+                        "sampled prop audio layers in".to_string(),
+                        "collision + minimap in progress".to_string(),
+                        "github.com/23wert234-cell/tryp-fpv-rust".to_string(),
+                    ],
+                    _ => {
+                        let pads = (0..4usize).filter(|i| pad_dev_exists(*i)).count();
+                        vec![
+                            wn.clone(),
+                            format!("controllers detected: {pads}"),
+                            format!("ghost duels saved: {}", list_ghosts().len()),
+                            "JOIN SESSION flies your saved bests".to_string(),
+                        ]
+                    }
+                };
+                draw_text(
+                    &info_from.to_uppercase(),
+                    cw / 2.0 - info_from.len() as f32 * 7.0,
+                    300.0,
+                    24.0,
+                    Color::new(0.45, 1.0, 0.6, 1.0),
+                );
+                let ws = info_scroll.min(lines.len().saturating_sub(9));
+                for (i, l) in lines.iter().enumerate().skip(ws).take(9) {
+                    draw_text(
+                        l,
+                        cw / 2.0 - 300.0,
+                        340.0 + (i - ws) as f32 * MENU_ROW_H,
+                        19.0,
+                        Color::new(0.82, 0.84, 0.88, 1.0),
+                    );
+                }
+                draw_text(
+                    "W/S scroll · ESC back",
+                    16.0,
+                    chh - 52.0,
+                    14.0,
+                    Color::new(1.0, 1.0, 1.0, 0.6),
+                );
+            }
+            // CREATION tab track editor
+            if menu_sub == 5 {
+                draw_text(
+                    "TRACK EDITOR",
+                    cw / 2.0 - 100.0,
+                    300.0,
+                    24.0,
+                    Color::new(0.45, 1.0, 0.6, 1.0),
+                );
+                let ew = menu_window(ed_cur, ed_shapes.len().max(1));
+                for i in ew..(ew + 9).min(ed_shapes.len()) {
+                    let sel = i == ed_cur;
+                    let pi = GATE_SHAPES
+                        .iter()
+                        .position(|s| *s == ed_shapes[i])
+                        .unwrap_or(0);
+                    let prefix = if sel { "> " } else { "  " };
+                    draw_text(
+                        &format!("{prefix}GATE {:02}  {}", i + 1, GATE_SHAPE_NAMES[pi]),
+                        cw / 2.0 - 120.0,
+                        336.0 + (i - ew) as f32 * MENU_ROW_H,
+                        22.0,
+                        if sel {
+                            Color::new(0.45, 1.0, 0.6, 1.0)
+                        } else {
+                            Color::new(0.75, 0.78, 0.82, 1.0)
+                        },
+                    );
+                }
+                let tgt = if TARGET_TIMES[ed_target_idx] > 0.0 {
+                    format!("{:.0}s", TARGET_TIMES[ed_target_idx])
+                } else {
+                    "OFF".to_string()
+                };
+                draw_text(
+                    &format!("gates: {} · target: {tgt}", ed_shapes.len()),
+                    cw / 2.0 - 120.0,
+                    336.0 + 9.0 * MENU_ROW_H,
+                    18.0,
+                    Color::new(1.0, 0.9, 0.4, 0.9),
+                );
+                draw_text(
+                    "A/D shape · W/S cursor · ENTER insert · BKSP delete · T target · R test fly",
+                    16.0,
+                    chh - 52.0,
+                    14.0,
+                    Color::new(1.0, 1.0, 1.0, 0.6),
                 );
             }
             if menu_tab == 4 && menu_sub == 0 {
@@ -4424,6 +4967,7 @@ mod tests {
         let mut d = Drone::new();
         d.rot = orient(0.0, 0.0, std::f32::consts::FRAC_PI_2);
         d.racing = true;
+        d.on_pad = false;
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         d.pos.y = 50.0;
         let mut gates: Vec<Gate> = Vec::new();
@@ -4451,6 +4995,7 @@ mod tests {
         d.update(0.01, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
         assert_eq!(d.next, 0);
         d.racing = true;
+        d.on_pad = false;
         // fly backwards through the opening: must not count
         d.vel = Vec3::ZERO;
         d.pos = g0 - n * 0.2 + Vec3::Y * 1.2;
@@ -4463,6 +5008,24 @@ mod tests {
         d.vel = Vec3::ZERO;
         d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true);
         assert_eq!(d.next, 1);
+    }
+
+    #[test]
+    fn start_gate_holds_clock_until_crossed() {
+        let pal = palette_for("QuarryValley");
+        let mut gates = build_gates(1.234, true, &pal.course);
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        let mut d = Drone::new();
+        // GO fired (on_pad false) but the match is still held: racing false
+        d.on_pad = false;
+        d.pos = gates[0].c - gates[0].normal() * 0.2 + Vec3::Y * 1.2;
+        d.update(0.016, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true);
+        assert_eq!(d.gates, 0);
+        d.prev[0] = -0.2;
+        d.pos = gates[0].c + gates[0].normal() * 0.2 + Vec3::Y * 1.2;
+        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true);
+        assert_eq!(d.gates, 1, "crossing gate 0 counts even while held");
+        assert_eq!(d.race_t, 0.0, "the clock stays held until main latches it");
     }
 
     #[test]
