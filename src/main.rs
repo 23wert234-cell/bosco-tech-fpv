@@ -5794,6 +5794,7 @@ mod tests {
     fn empty_battery_cuts_the_motors() {
         let mut d = Drone::new();
         d.racing = true;
+        d.on_pad = false;
         d.acro = false;
         d.pos.y = 30.0;
         let t = Terrain { h: vec![0.0; 161 * 161] };
@@ -5807,9 +5808,11 @@ mod tests {
         // and draw grows with throttle
         let mut a = Drone::new();
         a.racing = true;
+        a.on_pad = false;
         a.update(0.5, 0.0, 0.0, 0.0, 0.3, 0.0, [1.0; 3], &mut gates, &t, true);
         let mut b = Drone::new();
         b.racing = true;
+        b.on_pad = false;
         b.update(0.5, 0.0, 0.0, 0.0, 0.9, 0.0, [1.0; 3], &mut gates, &t, true);
         assert!(b.amps > a.amps * 2.0, "{} vs {}", a.amps, b.amps);
     }
