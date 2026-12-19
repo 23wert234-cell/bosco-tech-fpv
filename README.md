@@ -1,0 +1,439 @@
+# tryp-replica — TRYP FPV in Rust (macroquad)
+
+A from-scratch recreation of the original TRYP FPV game (extracted from
+`TRYP_FPV.rar` / UE5 pak chunks), in Rust with macroquad. No draum, no web
+runtime: one binary, real extracted assets.
+
+## Build
+
+```sh
+export CARGO_HOME=/data/agent-home/.cargo RUSTUP_HOME=/data/agent-home/.rustup \
+  PATH=/data/agent-home/.cargo/bin:/data/agent-home/toolchain-sysroot/bin:$PATH \
+  CC=/data/agent-home/toolchain-sysroot/bin/cc
+cargo build --release
+```
+
+(`toolchain-sysroot/bin/cc` is a link-only gcc→rust-lld wrapper; the box has
+no real C compiler.)
+
+## Run
+
+```sh
+DISPLAY=:99 ./target/release/tryp-replica   # or any X display / desktop
+```
+
+Xvfb for headless verification: `Xvfb :99 -screen 0 1280x720x24 &`.
+Headless has no PCM device — quad-snd panics harmlessly on its own thread.
+
+The host container lost its X11/Mesa/ALSA stack (no libX11/libGL/libasound
+anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
+
+- `toolchain-sysroot/lib/libasound.so.2` is a stub (no_std cdylib, 21
+  `snd_*` symbols returning -1) built from `/tmp/alsastub2.rs`; link with
+  `RUSTFLAGS="-C link-arg=-Wl,-rpath,/data/agent-home/toolchain-sysroot/lib"`
+  so the runtime loader finds it.
+- `/data/agent-home/shotbox/ctx/` runs the whole thing in a throwaway
+  debian:bookworm container (docker MCP): `docker_run` on
+  `shotbox/ctx/docker-compose.yml`, game writes `shotbox/out/shot.png` via a
+  shared volume. Use `TRYP_NOMENU=1` in the compose command to shoot the race
+  HUD instead of the menu.
+
+## Controls
+
+- Mode-2 sticks from `/dev/input/js0` (LX yaw, LY throttle, RX roll, RY
+  pitch) or keyboard: W/S throttle, A/D yaw, arrows pitch/roll.
+- `C` FPV/chase camera, `V` angle/acro, `R` reset.
+- `B` cycle wind preset (WEAK/MID/DEFAULT/STRONG), `X` cycle rate profile
+  (the six DT_RatesProfiless names).
+- Main menu: W/S or arrows select, A/D or arrows switch tabs, Enter/click
+  launches, QUIT exits. `TRYP_NOMENU=1` skips the menu.
+
+## Dev hooks (env)
+
+- `TRYP_DEMO=1` — gate-steering autopilot flies the whole course.
+- `TRYP_SHOT=<path>` + `TRYP_SHOT_FRAME=<n>` — capture frame n to png.
+- `TRYP_SHOT_ON_FINISH=<path>` — capture the finish frame.
+- `TRYP_WARP=<s>` — force finished with race_t = s (medal ladder checks).
+- `TRYP_GATESHOT=<i>` — park in front of gate i for shape verification.
+- `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
+
+## Fidelity sources
+
+- Course = the real QuarryMaster route (26 gates: Square19..26,31,
+  Checkpoint9,32,Tower_7x6_TRYP,27,4×NewCheckpointSquare,Gate5x5,NCS,29×2,
+  NewCheckpointTriangle,3×NCS,End) from `DA_QuarryValley_QuarryMaster.uasset`.
+  Gate shapes (square/circle/triangle/tower/door/end) per BP type.
+- HUD element set from `WB_DefaultGameOverlay` / `WB_AnalogGameOverlay`:
+  telemetry (ALT/SPD/BAT/WIND/ANG/V-per-cell/A/RPM/ARMED), compass tape,
+  horizon + pitch ladder, stick preview, MODE/PROFILE lines, results ladder
+  (six EQuestRaceLevel ranks; thresholds 6.9/7.5/8.7/10.0/16.7/21.2 s from
+  `DA_QuarryValley_SimpleLine` offsets 1124-1144).
+- Sounds: real PCM16 waves from pakchunk100 (`RaceSounds/*`, `SFX_UI_*`,
+  `TRYP_FPV_RaceSounds_NewMedal`), decoded stereo→mono. NOTE: several of
+  these say MS-ADPCM in the fmt tag but are really PCM16 — ADPCM decode pins
+  at -32768, that's the tell.
+- Terrain/cliff/grass/banner art: real Megascans + TRYP textures through the
+  BC3/DXT5 decoder in `/data/agent-home/tools/tex/toRGBA.mjs`.
+- Battery icon = `T_BatteryIcon.uasset` (2579 B): 64x64 BC4 in the last 2048
+  bytes, F[531..2579); decoded to `assets/battery_icon.png` and drawn beside
+  the BAT telemetry line. (Offset matters: the pixel data does not start at
+  the texture-header t-offsets; F[531] is exact — anything earlier straddles
+  block boundaries and renders as combs.)
+- Race layer mirrors GM_Race: 3-2-1-GO countdown with real blips, ordered
+  gate crossings, DisqualifySphere bounds, ghost recorder + best-time replay,
+  4 s auto-restart, medal award on record only.
+
+## Parked (with dead ends recorded in project memory)
+
+- Exact per-checkpoint RelativeLocation/Rotation: name map of
+  `subLevel_QuarryValley_Gameplay.umap` decoded far enough to identify
+  records but not transforms. Package layout is UE5 "magic-at-EOF": the
+  `C1 83 2A 9E` magic sits at end-4, names are packed NUL-less strings
+  (blob at ~0x8c0..0x16bc) referenced by dictionary index — no (offset,len)
+  table exists anywhere (u16/u32 offset probes all negative). Actor records
+  are fixed 96 B: [u32 nlen][name+NUL][16 B guid][zeros][01 0c 41 03]
+  [u32 pair 2k,2k+1][u32 id][u32 n][u32 n+1][u32 n+2][u32 m][zeros]
+  (first record ~0x3892d, 105+ "Checkpoint" names). Only 3 real transforms
+  exist in the file, as f64 pos/rot-deg/scale units at 0x3ff76
+  (22.64,-24.23,-71.42 | 21.9,10.8,-62.9), 0x4004c (5.60,3.02,-61.09 |
+  87.6,67.5,-85.1), 0x40122 (6.57,-6.57,-71.01 | 87.6,67.5,-85.1); the
+  other ~116 actors' placement data is not plain f32/f64 (scanned: f32
+  pos+quat+scale, f32 euler, f64 euler, f64 scale==1, u64/u32 export-offset
+  runs, nested zlib and Oodle streams — all zero hits). A final f32 scan of
+  the sublevel with bound 1e5 returns 196 records but they are all zero-pos
+  stride-68 B units from 0x30698..0x32148 (per-component defaults), i.e.
+  placement data is not in the static package at all. Course order IS
+  real: `race301/DA_QuarryValley_*.uasset` hold ordered
+  "PersistentLevel.<Class>_<n>" lists (QuarryMaster/TheTour/SimpleLine/
+  LittleCorridor/TurnFactory). Course coords in the replica stay synthetic
+  but follow the real sequence and basin extents.
+- `QuarryValley.ubulk` (41.8 MB): PARTIALLY CRACKED — first 2 MB = 1024x1024
+  fp16 landscape heightmap, now extracted and used (see Done since parking).
+  Remainder is still a bundle of map texture bulks: smooth fp16 pockets at
+  ~4.2, 6.2–6.7, 8.3–8.5, 15.9–21.8, 29.1–33.4, 41.4 MB with zero-filled
+  pockets between; individual textures not yet identified. Parked beyond the
+  heightmap.
+- Real gate/frame/prop meshes from bulk data (vertex factory is opaque).
+  `SM_Tryp_door_square_V2.ubulk` (371 852 B) has two data regions,
+  0xa8c+307 200 and 0x4bc8c+61 440; neither decodes as f32, fp16, byte-swapped
+  f32, or Oodle (oodle-wasm at every guessed size x 4 header skips), and the
+  704 972 B uasset carries only name strings + `NavCollision_ChaosBodySetup`.
+  `SG_RaceGhost.uasset` (1 489 B) has an empty GhostData array — no recorded
+  route ships in the package either.
+- Gate LOOKS closed via the material graph (not the vertex bulk):
+  `MI_Shapes_Gates_V1.uasset` → `M_Master_FPV_Gate` references
+  `T_Forme_Gates_V1_BC/E/N/ORM` plus the animated arrow overlay
+  `T_ArrowsDoorSquareOuter/Inner` (MF_ArrowsAnim + BoundingBoxBased_0-1_UVW).
+  Decoding `T_Forme_Gates_V1_BC.ubulk` (2048x1024 BC3, from a pakchunk98/99
+  copy — the pakchunk100_s1 copy's blocks live in a missing segment ucas and
+  oodle-throw, now skipped) shows the real gate atlas on a mustard ground:
+  teal+white oval rings, teal teardrops, white/teal rounded rectangles, each
+  with checkered flags and the TRYF logo. The replica's teal/checker gate
+  textures match that palette; the raw vertex bulk stays opaque (entropy
+  7.35, only tiny index-like pockets at 0x0 / 0x640 / 0x4ba80).
+
+## Done since parking
+
+- Original calibration ported exactly: `GUI__Common_Dialogs_W_Calibration`
+  (pakchunk100) is one dialog - "Move your axes in the corners until all the
+  bars are full.", a LEFT/RIGHT stick panel each with horizontal + vertical
+  coverage bars, a LIMIT THROTTLE checkbox ("* THROTTLE 0 AT MIDDLE is
+  activated"), CANCEL and SB_Button_Confirm. The replica's phases 2-5 (axis
+  check prompts, per-stick sweeps, other-controls walk, timers/DONE buttons)
+  are replaced by that single screen; CONFIRM/ENTER goes to the channel-mapping
+  screen, which saves `controller.json`. No prompts, no time limit.
+- Motor audio rebuilt as one noise-based propeller loop (`make_prop`):
+  band-shaped noise (300 Hz-4 kHz one-poles, run twice over periodic noise so
+  the seam has no click) plus whole-cycle-quantized blade-pass tones
+  (360/720/1080 Hz), 6 Hz blade AM and a 128 Hz rumble in a 4 s loop. The old
+  four-sine-bin crossfade beat audibly whenever the throttle moved - the
+  "ringing" report. The original's propeller recordings
+  (`SoundWaves/Propellers/5p_21kRPM_359Hz_Propeller.ubulk`) are UE5
+  FAudioSeekFreeData ("SEEK" magic, 178 chunks, no Ogg/Opus/RIFF magic, payload
+  reads as iid noise at every offset) and stay undecoded.
+- Real winter ground: `T_Snow_road_1_BaseColor.ubulk` (2048x1024 BC3 chain,
+  `Assets/Snow_set_1/Textures/Snow_road_1/`, pakchunk103-Windows.ucas pulled
+  out of TRYP_FPV.rar with node-unrar-js) decoded with the fixed toRGBA and
+  shipped as `assets/snow_road.png`; the snow world's ground now uses it
+  (snow with tire tracks, verified in shotbox). The old brightened-quarry
+  `grass_snow.png` remains as cliff fallback source.
+- Real quarry door texture: `T_SM_Obstacles2_BaseColor.ubulk`
+  (1024x512 BC3, `Maps/QuarryValley/Meshes/MultiGP_Door/`) decodes to blue
+  barrier panels on white — matches the door-gate look already in the
+  replica; left as reference only.
+- WinterMood world bundles: `WinterMood.umap` (425 MB) is the packed-name
+  dictionary (PAINT_Snow1..4_LayerInfo, AUTOLAYER, M_LandMatWinterMood_Inst,
+  Megascans Snow_Road_uexmcaer 8K); `WinterMood.ubulk` (915 MB, 14641 oodle
+  blocks) is a high-entropy texture/weight bundle — 1 MB-window scan shows
+  2-24% zero bytes and 256 distinct bytes nearly everywhere, no contiguous
+  smooth heightmap region (same verdict as QuarryValley.ubulk).
+- Extraction toolchain: node-unrar-js `createExtractorFromFile({filepath,
+  targetPath})` + `extract({files:[member]})` writes members to disk (no
+  in-memory buffer — that API is createExtractorFromData only);
+  tools/rar-extract/extract-pat.mjs now preallocates block output (V8 spread
+  limit kills `push(...65536)`).
+
+- Rate profiles: `DT_RatesProfiless.uasset` stores two numeric rows
+  `[1.0, 0.3, a, b, c] x3` (expo 0.3 + rate triple; the replica already
+  applied expo 0.3 in `shape()`). The 1.75/1.7625/1.45 and 1.875/1.825/1.45
+  triples are now the per-axis MEDIUM/FAST multipliers in
+  `RATE_PROFILE_MULT` (axis order [roll, pitch, yaw] assumed; row-to-name
+  assignment chosen so FAST >= MEDIUM). Profile names were already anchored
+  from the same asset.
+
+- Mipmaps: upstream macroquad 0.4.16 hardcodes `MipmapFilterMode::None`, so no
+  texture ever got a mip chain. Vendored it at `vendor-mq/` (Cargo.toml path
+  dep) with one added method, `Texture2D::set_trilinear_mipmaps()` (sets min
+  filter LINEAR_MIPMAP_LINEAR + glGenerateMipmap via the private
+  `get_quad_context()`), applied to grass/end/door/big/cliff (+ the snow
+  variants below) at load. Verified in shotbox: distance aliasing gone,
+  HUD icon still crisp.
+
+- World scale: the replica world was a ~700 m synthetic basin; the real
+  QuarryValley foliage table spans ~2000 x 2000 m and -133..+182 m.
+  `build_terrain()` now bakes a 2 km heightfield (flat race corridor ribbon
+  following the gate polyline, undulating pit floor, per-angle cliff step at
+  r 430-640, plateau hills to +180 m) and splits triangles into grass/cliff
+  meshes by slope. The old flat tile planes and 32-quad cliff ring are gone.
+
+- Worlds + courses: `data/worlds.json` (generated by
+  `/data/agent-home/tools/rar-extract/gen-worlds.mjs` from every pak utoc:
+  `Datas/(Race|Cinematic)/<World>/DA_*` names) feeds a "SELECT TRYP MAP" menu:
+  21 worlds, per-world course lists from the real DA names, per-world
+  palette + FNV course seed, procedural gate polyline per world. Verified
+  headless via TRYP_MENUSUB/TRYP_WIDX/TRYP_AUTOSTART shotbox env hooks.
+
+- Snow worlds (WinterMood): macroquad clamps mesh vertex colors to 1.0
+  (u8-normalized attribute), so tints >1.0 are wasted — a pale sky-grey floor
+  at best. Fix is texture-side: `assets/grass_snow.png` / `cliff_snow.png`
+  (darkness-compressed copies of grass/cliff_wall, `/tmp/snowtex.mjs`),
+  selected via `Palette::snow`. Verified in shotbox: reads as a snowfield.
+
+- Real QuarryValley terrain: `QuarryValley.ubulk` offset 0 is a 1024x1024
+  fp16 landscape heightmap (width proven by a row-difference test: 1024 scores
+  35.7 vs 51+ for every other candidate width; 3x3 median filter drops
+  garbage specks; p8..p80 clamped into -30..+80 m). Extracted to
+  `data/quarry_height.f32` (4 MB, include_bytes!) and sampled bilinearly in
+  `build_terrain()` for the QuarryValley world (`Palette::real`); the cliff
+  step and plateau ring still come from the procedural terms. Verified in
+  shotbox: eroded spurs/gullies on the basin sides, flat corridor intact.
+
+- Shotbox hardening: compose sources `/out/env.sh` (TRYP_* dev hooks), waits
+  for the X socket, removes a stale `/tmp/.X99-lock`, and retries the game up
+  to 5x on `XOpenDisplay() failed!` (flaky miniquad 0.4.11 linux_x11 race);
+  game log at `/out/game.log`. Compose `command:` shell vars need `$$` —
+  docker-compose interpolates bare `$i`/`$n` to empty and dash then chokes
+  (`[: -ge: unexpected operator`). `TRYP_SHOT` is the OUTPUT PATH (no
+  extension => image-rs `Format(Unknown)` panic at vendor-mq/src/texture.rs:336).
+
+- Drawcall capacity (the long-standing "heightfield invisible from above"
+  bug): macroquad clamps every `geometry()` call to `draw_call_vertex_capacity`
+  (default 10000) and `draw_call_index_capacity` (default 5000) and only warns
+  on the clamp (vendor-mq/src/quad_gl.rs geometry()). The 25921-vertex /
+  283056-index terrain silently lost everything past index 5000. `conf()` now
+  sets 65536 / 524288. Any future big mesh needs this in mind.
+
+- DT_DronesConfig dig (8 preset blocks, ~5007 B each): the physics floats are
+  byte-identical across all 8 presets (aligned by the 22.2 V anchor, 111/111
+  values equal); only the preset name strings differ: Freestyle 5" (x4),
+  CineFree 5", Long range 7", Racer 5". Confirmed anchor: 22.2 = 6S pack
+  nominal, matching the replica's `volts = (...)/22.2` divisor and the
+  19.2..25.2 V OCV range (6S). Everything else (141.05, 1500, 1350, 2000,
+  0.065/0.035/0.04, 1.9, 89090/89210, 32.25/47.22 ...) has no offset->property
+  table in the package (FNames are dictionary-indexed, names[] empty), so no
+  further mapping is provable; candidate list kept in tuning.json.
+
+- Desert sky: `palette_for("DesertLostTemple")` sky was overcast grey
+  [0.62,0.62,0.62]; now warm haze [0.80,0.72,0.58] to match the tan floor.
+- Final world-verification sweep (shotbox, TRYP_AUTOSTART): QuarryValley
+  (dusty basin + real heightmap), AlpineRide (green), DesertLostTemple (tan
+  + hazy sky), WinterMood (snow_road ground), SanCarlo, IronMine, Paris all
+  render correct palette, HUD, gates and course subtitle. No crashes.
+
+- Flight/terrain/audio fixes after first real playtest (user report):
+  - Default flight mode is ACRO now (the original ships in acro; V still
+    toggles angle). HUD `MODE ACRO` at boot.
+  - Gate line and terrain corridor shared different seeds (gates
+    `build_gates(0.0, true)` / `course_seed(world, course)` vs terrain
+    `pal.seed = course_seed(world, "")`), so the flat corridor ribbon missed
+    the gate meander and the map read as unlevel. One seed everywhere
+    (`cur_pal.seed`) plus a 60 m blend from the spawn pad into the first
+    gate's meander.
+  - Motor audio: the four seamless loops used to start at boot; starting
+    them on first arm/spool (racing or throttle > 0.05) removes the loop
+    stutter at device open and keeps the menu silent like the original.
+  - Radio overlay: both sticks now drawn as two crosshair boxes centred at
+    the bottom (left = throttle+yaw, right = pitch+roll); previously a single
+    pitch/roll box plus a throttle bar sat bottom-right.
+  - Motor loop WAVs lengthened 0.5 s -> 4 s: device resamplers leave a
+    one-sample phase jump at each loop rewind; on a 0.5 s loop that tick was
+    audible ~2x/s.
+  - quad-snd vendored at `vendor-qnds/` (`[patch.crates-io]` in Cargo.toml):
+    the ALSA audio thread dropped the pending 4096-frame buffer on EPIPE,
+    so every underrun became a ~90 ms silence gap — heard as the motor
+    cutting out or restarting mid-flight. The write loop now retries until
+    the buffer is accepted (EPIPE/EAGAIN recover + re-write, other errors
+    logged once).
+- OPTIONS tab is now live: seven cycle-able rows (AUDIO VOLUME, EXPO, RATE
+  PROFILE, WIND, STICKS OVERLAY, INVERT PITCH, FIELD OF VIEW). A/D or click
+  cycles the selected row, W/S picks, Tab switches tabs. Rates/wind share
+  state with the in-flight X/B keys; volume scales every play_sound call and
+  the motor bank; expo feeds shape(); FOV feeds the FPV camera.
+- Acro rotation no longer clamped to +-180 deg on pitch/roll (the old clamp
+  made loops stop mid-flip); rates integrate through sin/cos so pitch, roll
+  and yaw all spin forever like a real gyro.
+- Control-sign audit: the flight/camera model is self-consistent (+roll =
+  bank right, +pitch = nose up, +yaw = turn LEFT because fwd = -(sin,cos)
+  yaw), so only the yaw key/pad wiring was backwards vs. player expectation;
+  yaw is now negated at the input stage (keys and gamepad), roll/pitch left
+  alone. The demo autopilot sets stick values directly in the body frame and
+  is unaffected. Keyboard axes are scaled by KBD_SENS = 0.3 because binary
+  keys at rate-profile speeds are uncontrollable; gamepads keep full rate.
+  Motor bank fades in over ~0.3 s on arm (motor_fade) so spool is not a click.
+- ESC pause menu: ESC in flight pauses (dim overlay + PAUSED + hint line);
+  the countdown and the sim step (drone.update) are gated on !paused, R does
+  a clean restart (countdown/cd_prev/was_finished reset), Q bails to the main
+  menu. Shotbox gotcha learned while verifying it: get_screen_data() must run
+  after every draw call of the frame - the first pause screenshot came out
+  without the overlay because the capture sat above the overlay block.
+- Background music stand-in: 12 s synthesized ambient pad loop (Am-F-C-G,
+  chords crossfaded, all partials whole-cycle-quantized so the loop closes
+  seamlessly - same trick as the motor wavs). Looped at volume 0 at boot and
+  raised per frame to 0.22 * master; the OPTIONS tab gained a MUSIC ON/OFF
+  row (index 7). The idle motor hum base was dropped 0.2 -> 0.12 of thr so
+  spool idle stops dominating the mix before you fly.
+- Audio diagnostics: every one-shot sound now logs ("snd: countdown N",
+  "snd: GO", "snd: motors arm"; gate blips already log "gate N t=") so an
+  unexpected beep/hum report can be pinned to a source from game.log.
+- Spawn beep fix: the gate-crossing test flips on `prev[i] <= 0.0 && s > 0.0`,
+  and prev defaulted to 0.0, so frame one of every race read as "crossed" and
+  fired a false gate chime - audible right when the first throttle input
+  lands. prev is now seeded with the true signed side of each gate when the
+  race starts. The gate blip itself was also replaced: soft two-tone chime
+  (1318.5/1760 Hz) under a raised-cosine envelope. WAV lesson while doing it:
+  the RIFF byte-rate field must be sample_rate * block_align (22050*2 = 44100
+  for mono-16-bit); writing 22050 there makes audrey fail with
+  UnsupportedFormat and the game panics at load, before any frame renders.
+- Sound jitter + controller fixes (playtest round 3):
+  * the menu hover blip (ui_swap) fired on every row boundary crossed, so
+    sweeping the mouse machine-gunned it - it is now rate-limited to one blip
+    per 0.25 s (hover_cd);
+  * the motor bank's crossfade weights react to per-frame dt and rpm noise,
+    which audibly jittered the spool - each bin's volume now low-passes at
+    ~25 Hz (motor_vol_sm) before set_sound_volume;
+  * gamepad: the js thread only ever opened /dev/input/js0 and divided raw
+    axis units by 32767, so a pad on js1 or one whose joydev range tops out
+    at 255/1024 read as dead. It now scans js0..js3, logs which node it
+    listens on, auto-calibrates each axis to the largest deflection seen,
+    and the Mode-2 signs are corrected: throttle = -stickY (stick up =
+    throttle), pitch = -stickY (stick up = nose-up). Roll/yaw signs were
+    already right.
+- Controller calibration (playtest round 4): first run (no controller.json)
+  opens a CONNECT CONTROLLER screen - GAME CONTROLLER / FPV RADIO CONTROLLER /
+  SKIP, like the original - then a 6 s "move both sticks in full circles"
+  sweep, a 4 s "move throttle stick and triggers" sweep collecting per-axis
+  min/max from the raw jsdev stream, then a channel-mapping screen
+  (PITCH/ROLL/YAW/THROTTLE rows: W/S row, A/D axis, T invert, ENTER saves
+  controller.json and loads it live). The js thread now publishes RAW i16
+  units (PAD_RAW) instead of pre-normalized floats; norm_axis() divides by
+  the saved center/half-span, falling back to observed-max before any
+  calibration. OPTIONS gained a CALIBRATE row to re-run the flow. Hover
+  sound no longer uses the shipped ui_swap.wav (reads as a whoosh) - it is a
+  synthesized 90 ms two-partial blip (synth_blip).
+- Calibration UX round 5: the sweeps now show a controller glyph - two stick
+  circles with live dots (gamepad: L=axes 0/1, R=2/3; radio Mode 2: R=0/1,
+  L=2/3) plus trigger slots - so it is visible which stick moves which axis,
+  and a per-axis coverage checklist (travel from the sweep-start rest point
+  relative to the group's largest travel) showing what is left to cover; a
+  step auto-advances once every axis in it is >=95% covered, or ENTER skips.
+  TRYP_CALPH / TRYP_CALKIND env hooks jump into a phase for headless shots.
+- Calibration copied from the original game's W_Calibration dialog
+  (extracted from pakchunk100 as w_calib.bin): one stick at a time, exactly
+  like the original — phase 2 sweeps the LEFT stick to all corners (big live
+  stick circle + per-axis coverage bars), phase 3 the RIGHT stick, phase 4
+  the mapping screen; axes per step are gamepad 0/1 then 2/3, radio Mode 2
+  3/2 then 0/1. LIMIT THROTTLE checkbox (L; pins stick middle to zero instead
+  of mapping whole travel, stored as PadCal.limit_thr with #[serde(default)]).
+  A connected pad with no events yet reads as "move the sticks - no input
+  yet" instead of "no controller detected" (the old gate on PAD_RAW.is_some()
+  hid it until the first event). Source of truth: /data/agent-home/tryp-fpv/
+  extracted/assets/w_calib.bin + imc_default.bin (extract-entry2.mjs, UTOC
+  env var).
+- Mouse: the hardware cursor was reported invisible on some setups, so the
+  game hides it (show_mouse(false) at boot) and draws its own white arrow at
+  mouse_position() on every screen the mouse is used on (menu, calibration,
+  pause). Click/hover logic is unchanged — it never needed the OS cursor.
+- CONNECT CONTROLLER screen now lists detected input devices (/dev/input/js0-3
+  with their /sys/class/input/jsN/name labels) and takes the pick: W/S
+  device, A/D type, ENTER connects. The js thread reads and merges EVERY
+  live js node at once (see round 9), so the pick is only a preference.
+- Round 9 (controller "works in the main game, not here"): the js reader
+  used to open ONE node and block on it, so a pad whose events arrive on a
+  different node, or plugged in after boot, was ignored. gamepad_thread()
+  now uses poll() over every open /dev/input/js0..3 (200 ms timeout),
+  drains all readable fds, and merges axis events from ALL nodes
+  into PAD_RAW - selection is a preference, not a gate. A 500 ms rescan
+  opens newly plugged nodes and drops unplugged ones (POLLHUP/POLLERR), so
+  hotplug works. A connected pad with no events yet still reads as "move the
+  sticks - no input yet".
+- Round 9 calibration: the sweep time limit is gone. Each stick step ends
+  on full coverage OR a DONE button (bottom-right, clickable) / ENTER - no
+  countdown. cal_timer was removed entirely; the sweep draws the DONE button
+  in place of the old "{n}s" text.
+- Round 10 ("pressing A goes up, pressing B goes right"): the js reader
+  filtered events on `typ == 1`, but per the kernel uapi (joystick.h)
+  JS_EVENT_BUTTON=0x01 and JS_EVENT_AXIS=0x02 - so face BUTTONS were stored
+  as axes and the sticks (typ==2) were never read at all. Fixed to
+  `typ & 0x7f == 2` (0x80 = initial-state flag, accepted on open). This bug
+  was present since the first js-reader implementation and explains every
+  earlier "controller doesn't work" report. Also: norm_axis() now ignores a
+  saved calibration whose axis span is <= 1 raw unit (button-era garbage)
+  and falls back to the live PAD_MAX scaling instead of clamping to +-1.
+- Round 11 ("add a way to recalibrate" + bad-manufacturing pre-check):
+  the OPTIONS row is now labelled RECALIBRATE and BACKSPACE steps back one
+  phase on any calibration screen. New phase 2 "AXIS CHECK - UP THEN RIGHT"
+  runs before the corner sweep: sequential UP / RIGHT prompts per stick
+  watch which physical axis actually moves and its sign, so pads with
+  swapped or flipped axes are caught before corners are walked. The save
+  folds the result into PadCal.sgn (per-axis sign, makes up/right read +1)
+  and swaps the two map entries when the UP/RIGHT prompts hit the wrong
+  pair; slots fed by a stick that never answered the check keep the old
+  invert defaults. Phases renumbered: 1 connect, 2 check, 3/4 corners,
+  5 mapping; TRYP_CALPH clamps to 5.
+- Round 12 ("not recording all axes / inaccurate calibration / thrown into
+  a race when calibration ends"):
+  * the frame calibration ends no longer leaks its ENTER/click into the
+    menu input (menu block also requires the frame not to have started
+    inside calibration), so saving calibration stays in the menu instead
+    of launching QUICK RACE.
+  * every axis is min/max-recorded for the whole walk (phases 2-5), not
+    only the corner-sweep phases, and a new phase 5 "MOVE EVERY OTHER
+    CONTROL" walks triggers / d-pad / sliders with a span bar per axis.
+  * the js thread asks the kernel for each axis' true range with ioctl
+    EVIOCGABS at open (PAD_RANGE), so controls that emit nothing at rest
+    (triggers) are known to exist, show in the axis list, are required by
+    the walk, and save with the kernel range when never walked. Phases
+    are now 1 connect, 2 check, 3/4 corners, 5 other controls, 6 mapping;
+    TRYP_CALPH clamps to 6; TRYP_CALHOLD=1 pins phase 5 for screenshots.
+  * sweep coverage is per-axis (deviation vs that axis' largest-ever /
+    kernel-reported deflection) instead of relative to the stick's
+    dominant axis, so pads with unequal stick ranges can reach the 95%
+    green on both axes; the draw block uses the same formula.
+- Round 13 ("left stick up measures up and left, right stick up does
+  nothing"): the axis check watches ALL 8 axes instead of only the
+  default-map pair for the stick being prompted, so pads whose sticks
+  live on unusual js axes (right stick dead-axed) are still detected.
+  Each detection records which axis moved: UP teaches that stick's
+  vertical axis, RIGHT its horizontal one (stick_ax). The corner sweeps,
+  their coverage bars and the mapping defaults then follow the discovered
+  axes (right stick v/h = pitch/roll, left stick v/h = throttle/yaw),
+  falling back to the old kind-based pairs when a stick was never
+  checked. stick_ax resets wherever the chk state resets (BACKSPACE,
+  connect, RECALIBRATE).
+- Round 14 ("one move goes through all of them"): the check auto-advanced
+  whenever the held stick satisfied the next prompt, so a single movement
+  burned all four. Each prompt now ends only on its own DONE button (or
+  ENTER); detection just records the axis live ("DETECTED axis N +/-").
+  A step only trusts movement that starts from rest (chk_armed: all-axis
+  deviation under 30% of the threshold re-arms it), so a stick held over
+  from the previous prompt cannot record the wrong axis.

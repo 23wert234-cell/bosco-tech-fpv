@@ -1,0 +1,313 @@
+[
+ {
+  "world": "QuarryValley",
+  "races": [
+   "LittleCorridor",
+   "QuarryMaster",
+   "SimpleLine",
+   "TheTour",
+   "TurnFactory"
+  ],
+  "challenges": [
+   "AroundAndDown",
+   "CloseToGround",
+   "EasyDiveFactory",
+   "LittleSewerVisit",
+   "MetalCorridor",
+   "QuarryCliffs",
+   "QuarryGap",
+   "QuarryTour",
+   "SharpTurn",
+   "SiloGap",
+   "StarterSlope",
+   "TowersOpenings",
+   "TyreCorridor",
+   "tightDrop"
+  ],
+  "spots": [
+   "Spots_QV_QuarryFactory",
+   "Spots_QV_QuarryMountain",
+   "Spots_QV_QuarryStorage",
+   "Spots_QV_VillagesValley"
+  ]
+ },
+ {
+  "world": "AlpineRide",
+  "races": [
+   "EdgeWay",
+   "LakeScrapper",
+   "StartingLine",
+   "TopRun",
+   "castleDive",
+   "lakeRuins"
+  ],
+  "challenges": [
+   "AlpineRuinsCrissCross",
+   "DiveIt",
+   "EagleTower",
+   "EagleWindows",
+   "EasyExplore",
+   "GroundHugging",
+   "RuinedCastleDrop",
+   "RuinsPowerLoop",
+   "RuinsSimple",
+   "SlalomValley",
+   "SpeedTest",
+   "ThroughRockAndTrees",
+   "castleTour",
+   "ruinsPlank"
+  ],
+  "spots": [
+   "Spots_AR_CastleInTheClouds",
+   "Spots_AR_ChapelRuins",
+   "Spots_AR_LakeSideRuins",
+   "Spots_AR_RuinsCastle",
+   "Spots_AR_RuinsTopLake"
+  ]
+ },
+ {
+  "world": "DesertLostTemple",
+  "races": [
+   "CrashRace",
+   "DesertVillage",
+   "LongRoad",
+   "PyramidTour",
+   "TempleRun"
+  ],
+  "challenges": [
+   "ArchPowerLoop",
+   "EasyPowerLoops",
+   "EasySpeedTest",
+   "FullinPalm",
+   "GetSomePrecision",
+   "HotAirBallonPowerLoop",
+   "PyramidYawRoll",
+   "Slalom",
+   "TempleRun",
+   "WarmingUp",
+   "WaterSkipping",
+   "crashedPlaned",
+   "soukEntrance_hard",
+   "soukEntrance_hard_medium",
+   "soukGap",
+   "soukTour"
+  ],
+  "spots": [
+   "Spots_DLT_AncientCity",
+   "Spots_DLT_LostTemple",
+   "Spots_DLT_OldRuinsInTheDesert",
+   "Spots_DLT_Pyramids"
+  ]
+ },
+ {
+  "world": "WinterMood",
+  "races": [
+   "ArrivalsTour",
+   "CalmRace",
+   "ResortRace",
+   "SkiJump",
+   "StarterPark"
+  ],
+  "challenges": [
+   "ArcticRun",
+   "BridgeDive",
+   "BusTunnel",
+   "CabinLoop",
+   "ConstructionSlalom",
+   "CraneIsHOT",
+   "DamMaintenance",
+   "DamSkating",
+   "DeliveryRun",
+   "LetsTakeTheBus",
+   "SkiLiftSpiral",
+   "StationEntrance",
+   "Telecabins",
+   "TowerDive",
+   "deepcliffdive"
+  ],
+  "spots": [
+   "Spot_SO_Antenna",
+   "Spot_SO_BuildingsSkiJump",
+   "Spot_SO_BusStationInside",
+   "Spot_SO_BusStationOutside",
+   "Spot_SO_CottagesInside",
+   "Spot_SO_DamInside",
+   "Spot_SO_DamTop",
+   "Spot_SO_ResidentialCottagesArea",
+   "Spot_SO_SkiJump",
+   "Spot_SO_SkiLift",
+   "Spot_SO_SnowPark",
+   "Spot_SO_WarehouseInside"
+  ]
+ },
+ {
+  "world": "SanCarlo",
+  "races": [
+   "AbandonnedBuilding",
+   "BandoFabricaDeCorcho",
+   "BeachSlalom",
+   "Beez",
+   "BeezGroundRun",
+   "CarlosPlains",
+   "ConstructionFlow",
+   "DolphinParkour",
+   "EasyPowerLoop",
+   "GlassSurfing",
+   "Glider",
+   "LoopDeLoop",
+   "Observatory",
+   "ObservatoryDrop",
+   "ObservatoryDropHardOne",
+   "ObservatoryLoop",
+   "PartidaCotesAltes",
+   "SanCharpu",
+   "SerpentSlope",
+   "SidePoolDive",
+   "SimpleDive",
+   "Skyrazor",
+   "StCharpuTour",
+   "StraightShot",
+   "ThroughAndUp",
+   "TowerUTurn",
+   "TownSeaFront",
+   "TunnelEndurance"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "Forges",
+  "races": [],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "Stadium",
+  "races": [
+   "AllSkills",
+   "SportsTrack",
+   "Stadium"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "Alizol",
+  "races": [
+   "Alizol"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "Bardwell",
+  "races": [
+   "Bardwell"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "CementFactory",
+  "races": [
+   "BandoFabrica",
+   "CementFactory"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "Luminy",
+  "races": [
+   "JustKeepFlying",
+   "Luminy"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "MegaBando",
+  "races": [
+   "Megabando"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "Rudersdorf",
+  "races": [
+   "Rudersdorf",
+   "RudersrofEndurance"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "ChinaRace",
+  "races": [
+   "Huiyang",
+   "WalkInThePark"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "IronMine",
+  "races": [
+   "MineLoop"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "61RA",
+  "races": [
+   "61RA",
+   "SecondRace"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "Paris",
+  "races": [
+   "Freefalling",
+   "MarsRampage",
+   "eiffelDive",
+   "roadToEiffel"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "Disney",
+  "races": [
+   "Disnay_BandoLoverRace1",
+   "Disnay_BandoLoversGP26x3Laps"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "Festival",
+  "races": [
+   "Festival"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "SpecialBeef",
+  "races": [
+   "SpecialBeef"
+  ],
+  "challenges": [],
+  "spots": []
+ },
+ {
+  "world": "OderTwins",
+  "races": [],
+  "challenges": [],
+  "spots": []
+ }
+]

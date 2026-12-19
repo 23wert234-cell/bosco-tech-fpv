@@ -1,0 +1,16 @@
+[package]
+name = "tryp-replica"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# vendored 0.4.16 + one-line patch: Texture2D::set_trilinear_mipmaps()
+# (upstream hardcodes MipmapFilterMode::None, so no texture ever gets mips)
+macroquad = { path = "vendor-mq", features = ["audio"] }
+serde_json = "1.0.157"
+serde = { version = "1.0", features = ["derive"] }
+
+# vendored quad-snd 0.2.8: ALSA write loop retries instead of dropping the
+# buffer on EPIPE (underrun gaps read as motor cut-outs / restarts)
+[patch.crates-io]
+quad-snd = { path = "vendor-qnds" }

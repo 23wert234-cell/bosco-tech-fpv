@@ -1,0 +1,2788 @@
+// TRYP FPV — a Rust recreation of the original game (TRYP_FPV.rar).
+// No engine framework: macroquad renders, everything else is hand-rolled:
+// Mode 2 radio (keyboard + gamepad), Acro/Angle flight with motor spool and
+// battery sag, FPV camera, gates, HUD.
+use macroquad::prelude::*;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+mod tuning;
+
+// ---- real-game-derived constants (see tryp-fpv/tuning.json) ----
+const G: f32 = 9.81;
+const MASS: f32 = 1.25;
+const MAX_THRUST: f32 = 34.0;
+const HOVER_THR: f32 = 0.6005; // sqrt(MASS*G/MAX_THRUST), precomputed for const
+const RPM_IDLE: f32 = 1900.0;
+const RPM_FULL: f32 = 26000.0;
+const MOTOR_SPOOL: f32 = 0.09;
+const DRAG: f32 = 0.012;
+// medal rank thresholds + names from DA_QuarryValley_SimpleLine offsets
+// 1124-1144 (six EQuestRaceLevel ranks, MASTER..BRONZE ascending)
+const MEDAL_T: [f32; 6] = [6.9, 7.5, 8.7, 10.0, 16.7, 21.2];
+const MEDAL_N: [&str; 6] = ["MASTER", "TITANE", "PLATINUM", "GOLD", "SILVER", "BRONZE"];
+// Quarry wind (the original HUD has a TrypWindIndicator widget, so wind is
+// real in the sim). Direction anchored to Wind/DA_DefaultWIndPreset off335
+// = 45.57 deg; strength multiplier anchored to off387/391 = 1.0 (Weak 0.1 at
+// off371, Mid 0.5 at off369, Strong 5 at off381). Base 2.0 m/s unanchored.
+const WIND_DIR_DEG: f32 = 45.57;
+const WIND_MS: f32 = 2.0;
+const WIND_K: f32 = 0.25;
+// wind strength presets: DA_WeakWIndPreset 0.1, DA_MidWIndPreset 0.5,
+// DA_DefaultWIndPreset 1.0, DA_StrongWIndPreset 5.0 multipliers
+const WIND_PRESET_NAMES: [&str; 4] = ["WEAK", "MID", "DEFAULT", "STRONG"];
+const WIND_PRESET_MULT: [f32; 4] = [0.1, 0.5, 1.0, 5.0];
+const RATE_PITCH: f32 = 720f32.to_radians();
+const RATE_ROLL: f32 = 720f32.to_radians();
+const RATE_YAW: f32 = 320f32.to_radians();
+// rate profiles: names anchored from DT_RatesProfiless; the two numeric
+// rows in that asset read [1.0, 0.3, r, r2, y] x3 (expo 0.3 + rate triple).
+// Row order in the file is not provably the name order; assigning the
+// 1.875/1.825/1.45 row to FAST keeps fast >= medium, which the 1.75 row
+// assigned to MEDIUM satisfies. None/Smooth/Super* have no row: kept as
+// before. Axis order within a triple assumed [roll, pitch, yaw].
+const RATE_PROFILE_NAMES: [&str; 6] = ["FAST", "MEDIUM", "NONE", "SMOOTH", "SUPER SMOOTH", "SUPER_SMOOTH"];
+const RATE_PROFILE_MULT: [[f32; 3]; 6] = [
+    [1.875, 1.825, 1.45], // FAST
+    [1.75, 1.7625, 1.45], // MEDIUM
+    [1.0, 1.0, 1.0],      // NONE
+    [0.8, 0.8, 0.8],      // SMOOTH
+    [0.65, 0.65, 0.65],   // SUPER SMOOTH
+    [0.55, 0.55, 0.55],   // SUPER_SMOOTH
+];
+/// One row per real world, extracted from the paks' Datas/Race and
+/// Datas/Cinematic folders (data/worlds.json); course names are verbatim
+/// asset names from the package directories.
+#[derive(serde::Deserialize)]
+struct WorldEntry {
+    world: String,
+    races: Vec<String>,
+    challenges: Vec<String>,
+    #[serde(default)]
+    spots: Vec<String>,
+}
+const WORLDS_JSON: &str = include_str!("../data/worlds.json");
+
+/// Per-world look: sky, ground tint, cliff tint, terrain noise phase. The
+/// asset packs ship no colour table we could anchor to, so these are
+/// inferred from the world names and promo shots; QuarryValley's dusty
+/// floor tint is the one anchored by the extracted textures.
+struct Palette {
+    sky: [f32; 3],
+    ground: [f32; 3],
+    cliff: [f32; 3],
+    seed: f32,
+    /// snow worlds swap in brightened texture variants (vertex colors clamp to 1.0)
+    snow: bool,
+    /// QuarryValley only: use the real extracted landscape heightmap
+    real: bool,
+}
+
+/// Real QuarryValley landscape relief: 1024x1024 f32 metres, extracted from
+/// QuarryValley.ubulk (fp16 plane at offset 0, 3x3 median filter to drop
+/// garbage specks, p8..p80 clamped to -30..+80 m). Sampling is bilinear;
+/// (x, sz) are world coords with the map centred on the basin (sz = z - ZC).
+static QUARRY_HEIGHT: &[u8] = include_bytes!("../data/quarry_height.f32");
+fn real_height(x: f32, sz: f32) -> f32 {
+    let u = ((x + 1000.0) / 2000.0 * 1023.0).clamp(0.0, 1023.0);
+    let v = ((sz + 1000.0) / 2000.0 * 1023.0).clamp(0.0, 1023.0);
+    let i0 = u as usize;
+    let j0 = v as usize;
+    let i1 = (i0 + 1).min(1023);
+    let j1 = (j0 + 1).min(1023);
+    let fu = u - i0 as f32;
+    let fv = v - j0 as f32;
+    let at = |i: usize, j: usize| -> f32 {
+        f32::from_le_bytes(QUARRY_HEIGHT[(j * 1024 + i) * 4..][..4].try_into().unwrap())
+    };
+    let a = at(i0, j0);
+    let b = at(i1, j0);
+    let c = at(i0, j1);
+    let d = at(i1, j1);
+    (a * (1.0 - fu) + b * fu) * (1.0 - fv) + (c * (1.0 - fu) + d * fu) * fv
+}
+
+fn palette_for(world: &str) -> Palette {
+    let (sky, ground, cliff) = match world {
+        "AlpineRide" => ([0.45, 0.65, 0.90], [0.50, 0.66, 0.40], [0.75, 0.78, 0.80]),
+        // warm hazy desert sky, not overcast grey
+        "DesertLostTemple" => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
+        "WinterMood" => ([0.66, 0.76, 0.88], [1.0, 1.03, 1.1], [1.0, 1.02, 1.08]),
+        "SanCarlo" => ([0.35, 0.62, 0.86], [0.55, 0.70, 0.45], [0.72, 0.72, 0.70]),
+        "Forges" => ([0.46, 0.46, 0.50], [0.55, 0.50, 0.45], [0.55, 0.55, 0.55]),
+        "Stadium" => ([0.35, 0.55, 0.80], [0.45, 0.65, 0.35], [0.70, 0.72, 0.70]),
+        "Alizol" => ([0.40, 0.70, 0.85], [0.50, 0.72, 0.40], [0.72, 0.70, 0.66]),
+        "Bardwell" => ([0.42, 0.60, 0.78], [0.50, 0.65, 0.38], [0.68, 0.68, 0.66]),
+        "CementFactory" => ([0.50, 0.52, 0.55], [0.60, 0.57, 0.52], [0.62, 0.62, 0.62]),
+        "Luminy" => ([0.42, 0.62, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
+        "MegaBando" => ([0.40, 0.60, 0.80], [0.55, 0.60, 0.42], [0.68, 0.68, 0.66]),
+        "Rudersdorf" => ([0.44, 0.60, 0.76], [0.50, 0.62, 0.40], [0.68, 0.68, 0.66]),
+        "ChinaRace" => ([0.40, 0.58, 0.78], [0.50, 0.64, 0.40], [0.68, 0.68, 0.66]),
+        "IronMine" => ([0.45, 0.47, 0.52], [0.50, 0.46, 0.40], [0.52, 0.52, 0.52]),
+        "61RA" => ([0.42, 0.58, 0.76], [0.52, 0.62, 0.42], [0.68, 0.68, 0.66]),
+        "Paris" => ([0.45, 0.60, 0.78], [0.50, 0.62, 0.42], [0.70, 0.70, 0.68]),
+        "Disney" => ([0.42, 0.60, 0.80], [0.50, 0.66, 0.40], [0.70, 0.70, 0.68]),
+        "Festival" => ([0.42, 0.60, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
+        "SpecialBeef" => ([0.42, 0.60, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
+        "OderTwins" => ([0.44, 0.60, 0.78], [0.50, 0.64, 0.40], [0.68, 0.68, 0.66]),
+        // QuarryValley: dusty quarry floor, anchored by extracted textures
+        _ => ([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0]),
+    };
+    Palette {
+        sky,
+        ground,
+        cliff,
+        seed: course_seed(world, ""),
+        snow: world == "WinterMood",
+        real: world == "QuarryValley",
+    }
+}
+
+/// "QuarryValley" -> "QUARRY VALLEY" for menu display
+fn pretty_world(s: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 && !out.ends_with(' ') {
+            out.push(' ');
+        }
+        out.extend(c.to_uppercase());
+    }
+    out
+}
+
+/// deterministic per (world, course) phase so every course flies a different
+/// meander but the same course always flies the same one
+fn course_seed(world: &str, course: &str) -> f32 {
+    let mut h = 2166136261u32;
+    for b in world.bytes().chain(course.bytes()) {
+        h ^= b as u32;
+        h = h.wrapping_mul(16777619);
+    }
+    (h % 6283) as f32 / 1000.0
+}
+
+/// lateral offset of the course centreline at t gates downstream
+fn course_x(t: f32, seed: f32) -> f32 {
+    (t * 0.9 + seed).sin() * 24.0
+}
+
+fn course_list(w: &WorldEntry) -> Vec<String> {
+    let mut v = w.races.clone();
+    v.extend(w.challenges.clone());
+    if v.is_empty() {
+        v.push("FREESTYLE".into());
+    }
+    v
+}
+
+/// keep the selected row on screen in long submenu lists
+fn menu_window(sel: usize, len: usize) -> usize {
+    sel.saturating_sub(4).min(len.saturating_sub(9))
+}
+
+const ANGLE_MAX: f32 = 55f32.to_radians();
+const DEADZONE: f32 = 0.05;
+const EXPO_LEVELS: [f32; 5] = [0.1, 0.2, 0.3, 0.4, 0.5];
+const AUDIO_LEVELS: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
+const FOV_LEVELS: [f32; 4] = [90.0, 100.0, 110.0, 120.0];
+// keyboard sticks are binary; full deflection at rate-profile speeds is
+// uncontrollable, so keyboard axes get scaled (gamepads are untouched)
+const KBD_SENS: f32 = 0.3;
+const BATT_R: f32 = 0.013 * 6.0 / 6.0; // per-cell ohms, sag applied per pack
+const GATE_WINDOW: f32 = 2.4;
+
+/// Quarry heightfield at real-world scale. The foliage-instance table in
+/// QuarryValley.umap spans ~2000 x 2000 m and -133..+182 m of relief, so the
+/// world is a 2 km basin: flat race corridor, undulating pit floor, a
+/// per-angle cliff step out to ~140 m, then plateau hills toward +180 m.
+/// Steep triangles go to the cliff mesh, gentle ones to grass.
+fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh) {
+    const N: usize = 160;
+    const HALF: f32 = 1000.0;
+    const ZC: f32 = -430.0;
+    const CELL: f32 = 2.0 * HALF / N as f32;
+    let ss = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let mut h = vec![0.0f32; (N + 1) * (N + 1)];
+    let mut gv = Vec::with_capacity((N + 1) * (N + 1));
+    let mut gi = Vec::new();
+    let mut cv = Vec::with_capacity((N + 1) * (N + 1));
+    let mut ci = Vec::new();
+    for j in 0..=N {
+        for i in 0..=N {
+            let x = -HALF + CELL * i as f32;
+            let z = -HALF + CELL * j as f32 + ZC;
+            let dz = z - ZC;
+            let rr = (x * x + dz * dz).sqrt();
+            let ang = dz.atan2(x);
+            // distance to the race-course polyline (gate centres), so the flat
+            // corridor ribbon follows the course instead of a straight band
+            let cx = if z > 0.0 {
+                0.0
+            } else if z > -60.0 {
+                // blend from the spawn pad into the first gate's meander so
+                // the flat ribbon meets the gate line without a kink
+                course_x(0.0, pal.seed) * (-z / 60.0).min(1.0)
+            } else if z > -810.0 {
+                course_x((-z - 60.0) / 30.0, pal.seed)
+            } else {
+                course_x(25.0, pal.seed)
+            };
+            let f = ss(((x - cx).abs() - 70.0) / 60.0);
+            let und = f
+                * (5.0 * (x * 0.013 + pal.seed).sin() * (z * 0.011 + pal.seed * 0.7).cos()
+                    + 2.5 * (x * 0.031 + 1.7 + pal.seed).sin() * (z * 0.027 + pal.seed * 1.3).sin());
+            // undulating pit floor between the corridor and the cliff foot;
+            // faded out inside the race corridor or the course floor sinks
+            let pf = ss((rr - 200.0) / 230.0) * f;
+            let pit = pf * (-90.0 + 40.0 * (x * 0.008 + 2.0 + pal.seed).sin() * (z * 0.006 + pal.seed * 0.9).cos());
+            // cliff step; per-angle height variation, as the old quad ring had.
+            // faded inside the corridor so the valley opens at both ends
+            let wall = ss((rr - 430.0) / 210.0)
+                * f
+                * (96.0 + 44.0 * ((ang * 13.0).sin() * 437.5 + pal.seed * 50.0).fract());
+            // plateau hills up to the +180 m foliage bound
+            let plateau =
+                ss((rr - 640.0) / 360.0)
+                    * (60.0 + 40.0 * (x * 0.004 + 1.3 + pal.seed).sin() * (z * 0.0037 - 0.7 + pal.seed * 0.8).cos());
+            // real QuarryValley relief when available, else the procedural
+            // undulation + pit; the cliff step and plateau ring stay either way
+            let relief = if pal.real {
+                real_height(x, z - ZC) * f
+            } else {
+                und + pit
+            };
+            let y = 0.08 + relief + wall + plateau;
+            let p = Vec3::new(x, y, z);
+            h[j * (N + 1) + i] = y;
+            // shared grid vertices, one copy per mesh type (uv differs)
+            // dusty quarry-floor tint: the promo shots show grey/tan gravel
+            gv.push(Vertex::new2(
+                p,
+                vec2(x / 65.0, z / 65.0),
+                Color::new(pal.ground[0], pal.ground[1], pal.ground[2], 1.0),
+            ));
+            cv.push(Vertex::new2(
+                p,
+                vec2(ang * 460.0 / 40.0, y / 40.0),
+                Color::new(pal.cliff[0], pal.cliff[1], pal.cliff[2], 1.0),
+            ));
+        }
+    }
+    let idx_at = |i: usize, j: usize| -> u16 {
+        (j * (N + 1) + i) as u16
+    };
+    for j in 0..N {
+        for i in 0..N {
+            let a = h[idx_at(i, j) as usize];
+            let b = h[idx_at(i + 1, j) as usize];
+            let c = h[idx_at(i, j + 1) as usize];
+            let d = h[idx_at(i + 1, j + 1) as usize];
+            let rough = (a.max(b).max(c).max(d) - a.min(b).min(c).min(d)) / CELL;
+            let idx = if rough > 0.55 { &mut ci } else { &mut gi };
+            // two-sided so the basin is visible from any winding
+            idx.extend_from_slice(&[
+                idx_at(i, j),
+                idx_at(i + 1, j),
+                idx_at(i, j + 1),
+                idx_at(i + 1, j),
+                idx_at(i + 1, j + 1),
+                idx_at(i, j + 1),
+                idx_at(i, j),
+                idx_at(i, j + 1),
+                idx_at(i + 1, j),
+                idx_at(i + 1, j),
+                idx_at(i, j + 1),
+                idx_at(i + 1, j + 1),
+            ]);
+        }
+    }
+    (
+        Mesh {
+            vertices: gv,
+            indices: gi,
+            texture: Some(grass.clone()),
+        },
+        Mesh {
+            vertices: cv,
+            indices: ci,
+            texture: Some(cliff.clone()),
+        },
+    )
+}
+
+/// Seamless 4 s sawtooth loop WAV (16-bit mono 22050 Hz) at f0 Hz.
+/// f0 chosen as a multiple of 2 Hz so the loop closes exactly. The loop is
+/// long on purpose: every ALSA/device resampler leaves a one-sample phase
+/// jump at each buffer rewind, and on a 0.5 s loop that tick was audible
+/// twice a second; at 4 s it is a non-event.
+/// The original's propeller recordings (SoundWaves/Propellers/*.ubulk) live
+/// in UE5 FAudioSeekFreeData chunks we cannot decode - "SEEK" magic, 178
+/// chunks, no Ogg/Opus/RIFF magic anywhere, and the payload reads as iid
+/// noise at every offset - so this is a synthesized propeller loop instead:
+/// band-shaped noise for the blade wash plus whole-cycle-quantized
+/// blade-pass tones and a rumble, all integer cycles in 4 s so the loop
+/// closes seamlessly. A single noise-based loop replaces the old
+/// four-sine-bin crossfade, whose beating read as "ringing" whenever the
+/// throttle moved.
+fn make_prop() -> Vec<u8> {
+    let sr = 22050.0f32;
+    let t_last = 4.0f32;
+    let n = (sr * t_last) as usize;
+    let mut s: u32 = 0x9e3779b9;
+    let mut w = Vec::with_capacity(n);
+    for _ in 0..n {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        w.push((s as f32 / u32::MAX as f32) * 2.0 - 1.0);
+    }
+    // one-pole lowpasses shaping the wash: keep 300 Hz .. 4 kHz
+    let a1 = (-2.0 * std::f32::consts::PI * 4000.0 / sr).exp();
+    let a2 = (-2.0 * std::f32::consts::PI * 300.0 / sr).exp();
+    // run the filter twice over the same periodic noise so the loop point
+    // sees a steady-state state instead of a reset (no seam click)
+    let mut lp1 = 0.0f32;
+    let mut lp2 = 0.0f32;
+    let mut pcm = Vec::with_capacity(n * 2);
+    for rep in 0..2 {
+        for i in 0..n {
+            let x = w[i];
+            lp1 = a1 * lp1 + (1.0 - a1) * x;
+            lp2 = a2 * lp2 + (1.0 - a2) * x;
+            if rep == 0 {
+                continue;
+            }
+            let t = i as f32 / sr;
+            let hiss = (lp1 - lp2) * 2.2;
+            // blade-pass tones: 360/720/1080 Hz + 128 Hz rumble, whole
+            // cycles in t_last; 6 Hz blade wobble (24 cycles in the loop)
+            let am = 0.85 + 0.15 * (2.0 * std::f32::consts::PI * 6.0 * t).sin();
+            let tone = 0.50 * (2.0 * std::f32::consts::PI * 360.0 * t).sin()
+                + 0.28 * (2.0 * std::f32::consts::PI * 720.0 * t).sin()
+                + 0.16 * (2.0 * std::f32::consts::PI * 1080.0 * t).sin()
+                + 0.30 * (2.0 * std::f32::consts::PI * 128.0 * t).sin();
+            let v = (hiss * 0.55 + tone * am * 0.34).clamp(-1.0, 1.0) * 0.6;
+            pcm.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes());
+        }
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&22050u32.to_le_bytes());
+    wav.extend_from_slice(&44100u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    wav
+}
+
+/// Background music stand-in: the original's soundtrack lives in music banks
+/// we cannot pull, so this is a synthesized ambient pad - a slow minor chord
+/// bed (Am - F - C - G, one chord per 3 s of a 12 s loop) with a gentle
+/// amplitude LFO and whole-cycle-quantized partials so the loop closes
+/// seamlessly, same trick as make_wav.
+fn make_music() -> Vec<u8> {
+    let sr = 22050.0f32;
+    let t_last = 12.0f32;
+    let n = (sr * t_last) as usize;
+    // A minor, F major, C major, G major root+fifth+octave voicings (Hz)
+    let chords: [[f32; 4]; 4] = [
+        [220.0, 261.63, 329.63, 440.0],
+        [174.61, 220.0, 261.63, 349.23],
+        [130.81, 196.0, 261.63, 329.63],
+        [196.0, 246.94, 293.66, 392.0],
+    ];
+    let mut pcm = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let t = i as f32 / sr;
+        let ph = i as f32 / n as f32;
+        let ci = (t / 3.0).floor() as usize % 4;
+        let ct = (t / 3.0) % 1.0; // position inside the chord
+        // crossfade chords over the last 0.5 s of each 3 s slot
+        let fade = if ct > 0.833 { (ct - 0.833) / 0.167 } else { 0.0 };
+        let mut v = 0.0f32;
+        for (slot, f) in [(ci, 1.0 - fade), ((ci + 1) % 4, fade)] {
+            for (j, &fk0) in chords[slot].iter().enumerate() {
+                let fk = fk0 * [1.0, 2.0, 0.5, 1.003][j];
+                let cyc = (fk * t_last).round().max(1.0);
+                v += (2.0 * std::f32::consts::PI * cyc * ph).sin() * f;
+            }
+        }
+        // slow breathing amplitude, whole cycles too
+        let lfo = 0.75 + 0.25 * (2.0 * std::f32::consts::PI * (t_last / 6.0).round() / t_last * t).sin();
+        let v = (v / 6.0) * lfo * 0.85;
+        pcm.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes());
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&22050u32.to_le_bytes());
+    wav.extend_from_slice(&44100u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    wav
+}
+
+fn hsv(h: f32, s: f32, v: f32) -> Color {
+    let i = (h * 6.0).floor();
+    let f = h * 6.0 - i;
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - f * s);
+    let t = v * (1.0 - (1.0 - f) * s);
+    match i as i32 % 6 {
+        0 => Color::new(v, t, p, 1.0),
+        1 => Color::new(q, v, p, 1.0),
+        2 => Color::new(p, v, t, 1.0),
+        3 => Color::new(p, q, v, 1.0),
+        4 => Color::new(t, p, v, 1.0),
+        _ => Color::new(v, p, q, 1.0),
+    }
+}
+
+fn shape(v: f32, expo: f32) -> f32 {
+    let a = v.abs();
+    if a <= DEADZONE { return 0.0; }
+    let n = (a - DEADZONE) / (1.0 - DEADZONE).min(a);
+    let n = n.min(1.0);
+    let e = n * n * n * expo + n * (1.0 - expo);
+    if v < 0.0 { -e } else { e }
+}
+
+// ---- gamepad via /dev/input/jsN (macroquad has no gamepad API) ----
+// the js thread publishes RAW device units; normalization happens in
+// norm_axis() against the saved calibration (controller.json) or, before
+// any calibration, against the largest deflection observed per axis.
+static PAD_RAW: Mutex<Option<[i16; 8]>> = Mutex::new(None);
+static PAD_MAX: Mutex<[f32; 8]> = Mutex::new([0.25; 8]);
+// kernel-reported axis range (ioctl EVIOCGABS at open): the true full
+// travel per axis, so quiet axes (triggers that sit at rest and emit
+// nothing) are still known to exist and get walked during calibration.
+// 0 = unknown.
+static PAD_RANGE: Mutex<[f32; 8]> = Mutex::new([0.0; 8]);
+// js node picked on the connect-controller screen; informational only -
+// the input thread reads and merges every live js node
+static PAD_DEV: Mutex<Option<usize>> = Mutex::new(None);
+
+fn pad_dev_exists(i: usize) -> bool {
+    std::fs::metadata(format!("/dev/input/js{i}")).is_ok()
+}
+
+fn pad_dev_name(i: usize) -> String {
+    std::fs::read_to_string(format!("/sys/class/input/js{i}/name"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| format!("CONTROLLER {i}"))
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
+struct AxisCal { min: f32, max: f32 }
+
+/// saved stick calibration: per-axis min/max plus the channel map
+/// (pitch/roll/yaw/throttle -> axis index) and per-row invert flags
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
+struct PadCal {
+    axes: [AxisCal; 8],
+    map: [usize; 4],
+    inv: [bool; 4],
+    #[serde(default)]
+    limit_thr: bool,
+    // per-axis sign from the axis pre-check: makes up/right read +1 no
+    // matter how the pad is wired; 0.0 (missing in old files) = neutral
+    #[serde(default)]
+    sgn: [f32; 8],
+}
+
+static CAL: Mutex<Option<PadCal>> = Mutex::new(None);
+
+fn norm_axis(a: usize, raw: i16) -> f32 {
+    if let Some(c) = CAL.lock().unwrap().as_ref() {
+        let s = (c.axes[a].max - c.axes[a].min) / 2.0;
+        let c0 = (c.axes[a].max + c.axes[a].min) / 2.0;
+        if s > 1.0 {
+            let g = c.sgn[a];
+            let g = if g == 0.0 { 1.0 } else { g };
+            return (((raw as f32 - c0) / s) * g).clamp(-1.0, 1.0);
+        }
+        // span <= 1 raw unit means a stale calibration captured from button
+        // presses (values only ever 0/1): fall through to the live fallback
+        // instead of clamping every stick input to +-1.
+    }
+    let m = PAD_MAX.lock().unwrap()[a].max(0.25);
+    (raw as f32 / m).clamp(-1.0, 1.0)
+}
+
+fn gamepad_thread() {
+    std::thread::spawn(|| {
+        use std::os::unix::io::AsRawFd;
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct pollfd { fd: i32, events: i16, revents: i16 }
+        unsafe extern "C" {
+            fn poll(fds: *mut pollfd, nfds: usize, timeout_ms: i32) -> i32;
+        }
+        const POLLIN: i16 = 0x001;
+        const POLLERR: i16 = 0x008;
+        const POLLHUP: i16 = 0x010;
+        // every live js node is read at once and merged into PAD_RAW: a pad
+        // whose events arrive on a node other than the first one, or that is
+        // plugged in after boot, still works - like in the original game
+        let mut open: Vec<(std::fs::File, usize)> = Vec::new();
+        let mut buf = [0u8; 512];
+        let mut last_scan: Option<Instant> = None;
+        loop {
+            // rescan every 500 ms: hotplug, unplug, reconnect
+            if last_scan
+                .map(|t| t.elapsed() >= Duration::from_millis(500))
+                .unwrap_or(true)
+            {
+                last_scan = Some(Instant::now());
+                for i in 0..4usize {
+                    let pos = open.iter().position(|&(_, n)| n == i);
+                    if pad_dev_exists(i) {
+                        if pos.is_none() {
+                            if let Ok(f) = std::fs::OpenOptions::new()
+                                .read(true)
+                                .open(format!("/dev/input/js{i}"))
+                            {
+                                // ask the kernel for the true axis range so
+                                // axes that emit nothing at rest (triggers)
+                                // are still known to exist
+                                unsafe extern "C" {
+                                    fn ioctl(fd: i32, req: u64, arg: *mut u8) -> i32;
+                                }
+                                #[repr(C)]
+                                struct absinfo {
+                                    value: i32,
+                                    min: i32,
+                                    max: i32,
+                                    fuzz: i32,
+                                    flat: i32,
+                                }
+                                let mut ai = absinfo {
+                                    value: 0,
+                                    min: 0,
+                                    max: 0,
+                                    fuzz: 0,
+                                    flat: 0,
+                                };
+                                for a in 0..8usize {
+                                    // EVIOCGABS(a) = _IOR('E', 0x40 + a, 20)
+                                    let req: u64 = (2u64 << 30)
+                                        | (0x45u64 << 8)
+                                        | ((0x40 + a) as u64)
+                                        | (20u64 << 16);
+                                    if unsafe {
+                                        ioctl(
+                                            f.as_raw_fd(),
+                                            req,
+                                            &mut ai as *mut absinfo as *mut u8,
+                                        )
+                                    } == 0
+                                        && ai.max.unsigned_abs()
+                                            > ai.min.unsigned_abs()
+                                    {
+                                        let hi = ai
+                                            .max
+                                            .unsigned_abs()
+                                            .max(ai.min.unsigned_abs());
+                                        if hi > 1 {
+                                            let mut pr = PAD_RANGE.lock().unwrap();
+                                            pr[a] = (hi as f32).max(pr[a]);
+                                        }
+                                    }
+                                }
+                                eprintln!("gamepad: listening on js{i}");
+                                open.push((f, i));
+                            }
+                        }
+                    } else if let Some(k) = pos {
+                        open.remove(k);
+                    }
+                }
+            }
+            if open.is_empty() {
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            let mut pfds: Vec<pollfd> = open
+                .iter()
+                .map(|&(ref f, _)| {
+                    pollfd { fd: f.as_raw_fd(), events: POLLIN, revents: 0 }
+                })
+                .collect();
+            let r = unsafe { poll(pfds.as_mut_ptr(), pfds.len(), 200) };
+            if r < 0 {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            let mut dead = Vec::new();
+            for (k, p) in pfds.iter().enumerate() {
+                if p.revents & (POLLERR | POLLHUP) != 0 {
+                    dead.push(k);
+                    continue;
+                }
+                if p.revents & POLLIN == 0 {
+                    continue;
+                }
+                // jsdev reports raw device units, not +-32767: many pads top
+                // out at 255/1024. PAD_MAX tracks the largest deflection seen
+                // so uncalibrated sticks still read full travel.
+                loop {
+                    let n = unsafe { libc_read(open[k].0.as_raw_fd(), &mut buf) };
+                    if n <= 0 { break; }
+                    // js_event = { __u32 time; __s16 value; __u8 type; __u8 number; } = 8 bytes
+                    for i in 0..(n as usize / 8) {
+                        let value = i16::from_le_bytes([buf[i * 8 + 4], buf[i * 8 + 5]]);
+                        let typ = buf[i * 8 + 6];
+                        let num = buf[i * 8 + 7] as usize;
+                        // js_event type: 0x01 = button, 0x02 = axis, 0x80 =
+                        // initial-state flag (sent on open). Only AXIS events
+                        // feed PAD_RAW; the old `typ == 1` check read buttons
+                        // as axes, so face buttons moved the axes and the
+                        // sticks read as dead.
+                        if typ & 0x7f == 2 && num < 8 {
+                            if let Ok(mut p2) = PAD_RAW.lock() {
+                                let mut cur = p2.unwrap_or([0; 8]);
+                                cur[num] = value;
+                                *p2 = Some(cur);
+                            }
+                            let av = (value as f32).abs();
+                            let mut pm = PAD_MAX.lock().unwrap();
+                            if av > pm[num] { pm[num] = av; }
+                        }
+                    }
+                    if (n as usize) % 8 != 0 { break; }
+                }
+            }
+            for k in dead.into_iter().rev() { open.remove(k); }
+        }
+    });
+}
+
+fn libc_read(fd: i32, buf: &mut [u8]) -> isize {
+    unsafe extern "C" { fn read(fd: i32, buf: *mut u8, count: usize) -> isize; }
+    unsafe { read(fd, buf.as_mut_ptr(), buf.len()) }
+}
+
+// ---- flight state ----
+struct Drone {
+    pos: Vec3,
+    vel: Vec3,
+    pitch: f32,
+    roll: f32,
+    yaw: f32,
+    rpm: f32,
+    thr_cmd: f32,
+    soc: f32,
+    batt_mah: f32,
+    gates: u32,
+    next: usize,
+    race_t: f32,
+    finished: bool,
+    racing: bool,
+    acro: bool,
+    prev: [f32; 32],
+    prop: f32,
+}
+
+impl Drone {
+    fn new() -> Self {
+        Drone {
+            pos: Vec3::new(0.0, 0.06, 0.0),
+            vel: Vec3::ZERO,
+            pitch: 0.0, roll: 0.0, yaw: 0.0,
+            rpm: RPM_IDLE, thr_cmd: 0.0, soc: 1.0,
+            batt_mah: tuning::val("battery/DA_battery_6s_1300", 633, 1300.0),
+            // the original ships in acro by default; angle is the opt-in
+            gates: 0, acro: true,
+            next: 0, race_t: 0.0, finished: false, racing: false,
+            prev: [0.0; 32], prop: 0.0,
+        }
+    }
+
+    fn update(
+        &mut self,
+        dt: f32,
+        pitch: f32,
+        roll: f32,
+        yaw: f32,
+        thr: f32,
+        wind_mult: f32,
+        rate: [f32; 3],
+        gates: &mut [Gate],
+    ) {
+        // throttle is absolute on a real radio
+        self.thr_cmd = thr;
+        if self.racing && !self.finished {
+            self.race_t += dt;
+        }
+        let target = RPM_IDLE + (RPM_FULL - RPM_IDLE) * self.thr_cmd.powf(1.6);
+        self.rpm += (target - self.rpm) * (dt / MOTOR_SPOOL).min(1.0);
+        // pre-start hold: motors spool and telemetry runs, but the drone
+        // stays pinned to the pad until StartMatch (isStarting in the exe)
+        if !self.racing && !self.finished {
+            self.vel = Vec3::ZERO;
+            return;
+        }
+
+        // battery: sag under load, capacity drain
+        let load = (self.rpm / RPM_FULL).powi(2);
+        let amps = load * 45.0;
+        let ocv = 19.2 + (25.2 - 19.2) * self.soc;
+        let volts = ((ocv - amps * BATT_R * 6.0).max(15.0)) / 22.2;
+        self.soc = (self.soc - amps / self.batt_mah * dt / 3.6).max(0.0);
+
+        if self.acro {
+            // expo/deadzone already applied upstream by shape()
+            self.pitch += pitch * RATE_PITCH * rate[1] * dt;
+            self.roll += roll * RATE_ROLL * rate[0] * dt;
+            self.yaw += yaw * RATE_YAW * rate[2] * dt;
+            // no clamp: acro rates wrap forever through sin/cos, like a real gyro
+        } else {
+            let k = (10.0 * dt).min(1.0);
+            self.pitch += (pitch * ANGLE_MAX - self.pitch) * k;
+            self.roll += (roll * ANGLE_MAX - self.roll) * k;
+            self.yaw += yaw * 220f32.to_radians() * dt;
+        }
+
+        // thrust along body up, rotated into world
+        let thrust = MAX_THRUST * (self.rpm / RPM_FULL).powi(2) * volts * volts;
+        let a = thrust / MASS;
+        let (sp, cp) = self.pitch.sin_cos();
+        let (sr, cr) = (-self.roll).sin_cos();
+        let (sy, cy) = self.yaw.sin_cos();
+        let up = Vec3::new(-sr * cy + sp * cr * sy, cp * cr, sr * sy + sp * cr * cy);
+        self.vel += up * (a * dt);
+        self.vel.y -= G * dt;
+        let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
+        self.vel += Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_K * wind_mult * dt);
+
+        let spv = self.vel.length();
+        if spv > 0.01 {
+            let d = DRAG * spv * spv;
+            self.vel -= self.vel.normalize() * (d * dt);
+        }
+        self.pos += self.vel * dt;
+
+        if self.pos.y < 0.06 {
+            self.pos.y = 0.06;
+            if self.vel.y < -3.0 { println!("bump"); }
+            self.vel.y = 0.0;
+            self.vel.x *= 0.9;
+            self.vel.z *= 0.9;
+        }
+        self.pos.x = self.pos.x.clamp(-240.0, 240.0);
+        // the 26-gate QuarryMaster course runs z -60..-710
+        self.pos.z = self.pos.z.clamp(-880.0, 60.0);
+        if self.pos.y > 150.0 { self.pos.y = 150.0; if self.vel.y > 0.0 { self.vel.y = 0.0; } }
+
+        // gate crossings
+        let n_gates = gates.len();
+        for (i, g) in gates.iter_mut().enumerate() {
+            let (sn, cs) = g.yaw.sin_cos();
+            let s = (self.pos.x - g.c.x) * sn + (self.pos.z - g.c.z) * cs;
+            let crossed = (self.prev[i] <= 0.0 && s > 0.0) || (self.prev[i] >= 0.0 && s < 0.0);
+            let lat = ((self.pos.x - g.c.x) * cs - (self.pos.z - g.c.z) * sn).abs();
+            let vert = (self.pos.y - g.c.y).abs();
+            // the real game's GateManager activates gates in order
+            if crossed && lat < GATE_WINDOW && vert < GATE_WINDOW && i == self.next {
+                self.gates += 1;
+                g.flash = 1.0;
+                self.next += 1;
+                eprintln!("gate {} t={:.1}", i, self.race_t);
+                if self.next >= n_gates {
+                    self.finished = true;
+                }
+            }
+            // dev debug: track why the autopilot misses the plane
+            static DT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let dt_n = DT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if i == self.next && dt_n % 30 == 0 {
+                eprintln!(
+                    "dbg i={i} s={s:.2} lat={lat:.2} vert={vert:.2} pv={:.2}",
+                    self.prev[i.min(self.prev.len() - 1)]
+                );
+            }
+            self.prev[i] = s;
+        }
+        self.prop += self.rpm / 60.0 * 4.0 * dt;
+    }
+}
+
+struct Gate { c: Vec3, yaw: f32, flash: f32, shape: u8 }
+
+// ---- input ----
+fn sticks(keys_down: &dyn Fn(KeyCode) -> bool, expo: f32, invert: bool) -> (f32, f32, f32, f32) {
+    // keyboard Mode 2. Pilot faces -z, so positive yaw turns LEFT (fwd.x =
+    // -sin yaw): the turn axis is wired negative so D / stick-right turns
+    // right. Roll and pitch already match the eye and stay positive.
+    let mut thr = (if keys_down(KeyCode::W) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::S) { 1.0 } else { 0.0 });
+    let mut pit = (if keys_down(KeyCode::Up) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::Down) { 1.0 } else { 0.0 });
+    let mut rol = (if keys_down(KeyCode::Right) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::Left) { 1.0 } else { 0.0 });
+    let mut yw = (if keys_down(KeyCode::A) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::D) { 1.0 } else { 0.0 });
+    // binary keys are full-deflection: a keyboard rate of 700+ deg/s is
+    // uncontrollable, so scale the sticks down (the pad keeps full rate)
+    pit *= KBD_SENS;
+    rol *= KBD_SENS;
+    yw *= KBD_SENS;
+    // gamepad overrides when active; axes come raw from jsdev and are
+    // normalized through the saved calibration (or observed-max fallback)
+    if let Some(raw) = *PAD_RAW.lock().unwrap() {
+        let (map, inv) = match CAL.lock().unwrap().as_ref() {
+            Some(c) => (c.map, c.inv),
+            None => ([3usize, 2, 0, 1], [true, false, false, true]),
+        };
+        let o = |slot: usize| {
+            let v = norm_axis(map[slot], raw[map[slot]]);
+            if inv[slot] { -v } else { v }
+        };
+        // slots: 0 pitch, 1 roll, 2 yaw, 3 throttle
+        let active = (0..4).any(|s| o(s).abs() > 0.02);
+        if active {
+            // throttle is a 0..1 channel: LIMIT THROTTLE (copied from the
+            // original's checkbox) pins the stick's middle to zero instead
+            // of mapping the whole travel
+            let lim = CAL
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|c| c.limit_thr)
+                .unwrap_or(false);
+            thr = if lim {
+                o(3).clamp(0.0, 1.0)
+            } else {
+                ((o(3) + 1.0) * 0.5).clamp(0.0, 1.0)
+            };
+            pit = shape(o(0), expo);
+            rol = shape(o(1), expo);
+            yw = -shape(o(2), expo);
+        }
+    }
+    let _ = (&mut thr, &mut pit, &mut rol, &mut yw);
+    if invert {
+        pit = -pit;
+    }
+    (thr, pit, rol, yw)
+}
+
+/// soft UI hover click: the shipped ui_swap.wav reads as a whoosh and
+/// machine-guns badly on row sweeps, so hover uses a synthesized 90 ms
+/// two-partial blip instead
+fn synth_blip() -> Vec<u8> {
+    let sr = 22050.0f32;
+    let n = (sr * 0.09) as usize;
+    let mut pcm = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let ph = i as f32 / n as f32;
+        let env = (std::f32::consts::PI * ph).sin().powf(1.4);
+        let v = 0.30
+            * env
+            * ((2.0 * std::f32::consts::PI * 1046.0 * ph).sin()
+                + 0.5 * (2.0 * std::f32::consts::PI * 1568.0 * ph).sin());
+        pcm.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&22050u32.to_le_bytes());
+    wav.extend_from_slice(&44100u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    wav
+}
+
+/// gate chain along the course meander; qv_master reproduces the real
+/// QuarryMaster shape order (square checkpoints, door, 5x5, tower, end),
+/// other courses get a seeded shape pattern
+fn build_gates(seed: f32, qv_master: bool) -> Vec<Gate> {
+    const SHAPES: [u8; 26] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 5,
+    ];
+    let n = if qv_master {
+        26
+    } else {
+        14 + ((seed * 977.0).floor() as usize % 12)
+    };
+    let mut gates = Vec::new();
+    for i in 0..n {
+        let t = i as f32;
+        let c = Vec3::new(
+            course_x(t, seed),
+            4.0 + (t * 0.55 + seed * 0.7).sin() * 3.0,
+            -60.0 - t * 30.0,
+        );
+        let shape = if qv_master {
+            SHAPES[i]
+        } else if i + 1 == n {
+            5
+        } else if i == 12 && n > 20 {
+            4
+        } else {
+            0
+        };
+        gates.push(Gate { c, yaw: 0.0, flash: 0.0, shape });
+    }
+    for i in 0..gates.len() {
+        let c = gates[i].c;
+        let nxt = if i + 1 < gates.len() { gates[i + 1].c } else { c + (c - gates[0].c) };
+        let n = nxt - c;
+        gates[i].yaw = n.z.atan2(n.x); // gate normal = direction of travel
+    }
+    gates
+}
+
+fn conf() -> macroquad::conf::Conf {
+    let mut c = macroquad::conf::Conf::default();
+    c.miniquad_conf.window_title = "TRYP FPV".into();
+    c.miniquad_conf.window_width = 1280;
+    c.miniquad_conf.window_height = 720;
+    c.miniquad_conf.high_dpi = false;
+    // default drawcall caps (10000 verts / 5000 indices) silently clamp
+    // geometry() calls: the 2 km heightfield needs far more per draw call
+    c.draw_call_vertex_capacity = 65536;
+    c.draw_call_index_capacity = 524288;
+    c
+}
+
+/// scattered quarry boulders: one irregular-octahedron template baked into a
+/// single mesh with a deterministic scatter off the racing corridor
+fn build_rocks() -> Mesh {
+    // unit octahedron, jittered so no two facets read flat
+    let pts = [
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(-0.9, 0.12, 0.2),
+        Vec3::new(0.0, 0.8, 0.0),
+        Vec3::new(0.0, -0.55, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+        Vec3::new(0.12, 0.0, -0.8),
+    ];
+    let faces: [[usize; 3]; 8] = [
+        [0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4],
+        [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5],
+    ];
+    let mut verts = Vec::new();
+    let mut idx = Vec::new();
+    let mut seed = 987654321u32;
+    let mut rnd = move || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / 8388608.0
+    };
+    for i in 0..56 {
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let cx = side * (75.0 + rnd() * 290.0);
+        let cz = -30.0 - rnd() * 730.0;
+        let s = 2.0 + rnd() * 9.0;
+        let sq: [f32; 3] = [0.7 + rnd() * 0.8, 0.5 + rnd() * 0.7, 0.7 + rnd() * 0.8];
+        let g = 0.38 + rnd() * 0.16;
+        let col = Color::new(g, g * 0.96, g * 0.9, 1.0);
+        for f in faces {
+            for &pi in f.iter() {
+                let p = pts[pi];
+                verts.push(Vertex::new2(
+                    Vec3::new(
+                        cx + p.x * s * sq[0],
+                        p.y * s * sq[1] * 0.8 - s * 0.2,
+                        cz + p.z * s * sq[2],
+                    ),
+                    Vec2::ZERO,
+                    col,
+                ));
+            }
+            let b = (verts.len() - 3) as u16;
+            idx.extend_from_slice(&[b, b + 1, b + 2]);
+        }
+    }
+    Mesh { vertices: verts, indices: idx, texture: None }
+}
+
+/// oriented double-sided quad between two 3D points (gate frames / bars)
+fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<Texture2D>) -> Mesh {
+    let dir = (p2 - p1).normalize();
+    let perp = n.cross(dir).normalize() * (t * 0.5);
+    let vs = vec![
+        Vertex::new2(p1 - perp, vec2(0.0, 0.0), col),
+        Vertex::new2(p2 - perp, vec2(1.0, 0.0), col),
+        Vertex::new2(p2 + perp, vec2(1.0, 1.0), col),
+        Vertex::new2(p1 + perp, vec2(0.0, 1.0), col),
+    ];
+    Mesh {
+        vertices: vs,
+        indices: vec![0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2],
+        texture: tex,
+    }
+}
+
+#[macroquad::main(conf)]
+async fn main() {
+    gamepad_thread();
+    // the UI draws its own pointer (the hardware cursor was reported
+    // invisible on some setups), so the system one stays off
+    show_mouse(false);
+    let grass = load_texture("assets/grass.png").await.unwrap();
+    let end_tex = load_texture("assets/end_gate.png").await.unwrap();
+    let door_tex = load_texture("assets/door.png").await.unwrap();
+    let big_tex = load_texture("assets/big_gate.png").await.unwrap();
+    let cliff_tex = load_texture("assets/cliff_wall.png").await.unwrap();
+    let grass_snow = load_texture("assets/grass_snow.png").await.unwrap();
+    let cliff_snow = load_texture("assets/cliff_snow.png").await.unwrap();
+    // real winter ground: T_Snow_road_1_BaseColor (2048x1024 BC3) decoded out of
+    // pakchunk103-Windows.ucas — snow with tire tracks, same as the UE world
+    let snow_road = load_texture("assets/snow_road.png").await.unwrap();
+    // real HUD battery icon: BC4 alpha decoded out of T_BatteryIcon.uasset
+    let batt_icon = load_texture("assets/battery_icon.png").await.unwrap();
+    // mip chains for the world textures: kills distance aliasing like UE's
+    // default LODBias/forced-lod texture streaming
+    for t in [
+        &grass,
+        &end_tex,
+        &door_tex,
+        &big_tex,
+        &cliff_tex,
+        &grass_snow,
+        &cliff_snow,
+        &snow_road,
+    ] {
+        t.set_trilinear_mipmaps();
+    }
+    // motor audio: one synthesized propeller loop (make_prop); the old
+    // four-sine-bin crossfade beat audibly whenever the throttle moved
+    let prop = match macroquad::audio::load_sound_from_bytes(&make_prop()).await {
+        Ok(s) => Some(s),
+        Err(e) => {
+            eprintln!("audio unavailable: {e}");
+            None
+        }
+    };
+    let mut motors_started = false;
+    let mut motor_fade = 0.0f32;
+    // volume low-pass at ~25 Hz: react to throttle noise without jitter
+    let mut motor_sm = 0.0f32;
+    // background music: synthesized pad, looped at volume 0 and raised by
+    // the per-frame music volume (MUSIC row in OPTIONS silences it)
+    let music_snd = macroquad::audio::load_sound_from_bytes(&make_music()).await.ok();
+    if let Some(m) = &music_snd {
+        macroquad::audio::play_sound(
+            m,
+            macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
+        );
+    }
+    // real new-medal wave from the original pak (TRYP_FPV_RaceSounds_NewMedal)
+    let medal_snd = match macroquad::audio::load_sound("assets/medal.wav").await {
+        Ok(s) => Some(s),
+        Err(e) => {
+            eprintln!("medal sound unavailable: {e}");
+            None
+        }
+    };
+    grass.set_filter(FilterMode::Linear);
+    end_tex.set_filter(FilterMode::Linear);
+    door_tex.set_filter(FilterMode::Linear);
+    big_tex.set_filter(FilterMode::Linear);
+
+    // course following the real QuarryValley gameplay sublevel sequence:
+    // race start -> checkpoints (squares/circles) -> big door -> gate 5x5 -> tower -> end
+    let _ring: f32 = std::env::var("TRYP_RING").ok().and_then(|v| v.parse().ok()).unwrap_or(70.0);
+    // the real QuarryMaster route (DA_QuarryValley_QuarryMaster actor order):
+    // Square19..26, 31, Checkpoint9, 32, Tower_7x6_TRYP, 27, 4x
+    // NewCheckpointSquare, Gate5x5, NewCheckpointSquare, 29 x2,
+    // NewCheckpointTriangle, 3x NewCheckpointSquare, End (26 gates).
+    // Positions are a procedural meander in the basin: the real per-checkpoint
+    // transforms are still locked behind the sublevel name map.
+    let mut cur_pal = palette_for("QuarryValley");
+    // gates and the terrain corridor must share ONE seed or the flat ribbon
+    // misses the gate line and the map looks unlevel
+    let mut gates = build_gates(cur_pal.seed, true);
+    let mut race_label = String::from("QUARRY VALLEY / QUARRYMSTER");
+
+    let mut drone = Drone::new();
+    let mut fpv = std::env::var("TRYP_CHASE").is_err();
+    let mut cam = Camera3D::default();
+    let shot = std::env::var("TRYP_SHOT").ok();
+    let mut frame: u32 = 0;
+    let shot_frame: u32 = std::env::var("TRYP_SHOT_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(90);
+    let demo = std::env::var("TRYP_DEMO").is_ok();
+    let flip = std::env::var("TRYP_FLIP").is_ok();
+    let pause_env = std::env::var("TRYP_PAUSE").is_ok();
+    eprintln!("env: pause={pause_env}");
+    // dev hook: force a finished race so the finish/medal HUD can be verified
+    let warp_t: Option<f32> = std::env::var("TRYP_WARP").ok().and_then(|v| v.parse().ok());
+    // dev hook: park the drone in front of gate N to inspect gate shapes
+    let gate_shot: Option<usize> = std::env::var("TRYP_GATESHOT").ok().and_then(|v| v.parse().ok());
+    // dev hook: dump a screenshot at the moment of finishing
+    let finish_shot: Option<String> = std::env::var("TRYP_SHOT_ON_FINISH").ok();
+    // main menu mirroring WB_MainMenu_NEW_FRESH's button set
+    // tabbed main menu: tab names anchored from WB_MainMenu_NEW_FRESH strings
+    // (HOME/SOLO/MULTIPLAYER/CREATION/OPTIONS); the item->tab assignment and
+    // the OPTIONS rows come from the BTTN_* / options-submenu strings. The
+    // original ships one map, so every non-OPTIONS entry launches the race.
+    const MENU_TABS: [&str; 5] = ["HOME", "SOLO", "MULTIPLAYER", "CREATION", "OPTIONS"];
+    const MENU_TAB_ITEMS: [&[&str]; 5] = [
+        &["SPOTLIGHT", "MASTERCLASS", "WHATS NEW", "NEWS", "TRAINING", "QUIT"],
+        &["QUICK RACE", "QUICK TRYP", "SELECT TRYP MAP", "LAST TRYP", "RANKED", "QUIT"],
+        &["RANKED", "SPOTLIGHT MULTI", "JOIN SESSION", "QUIT"],
+        &["TRACK EDITOR", "CHALLENGE EDITOR", "QUIT"],
+        &[
+            "AUDIO",
+            "CONTROLS",
+            "DRONES",
+            "HUD SETTINGS",
+            "RACES",
+            "VIDEO SETTINGS",
+        ],
+    ];
+    let mut menu = std::env::var("TRYP_NOMENU").is_err();
+    let mut menu_tab = std::env::var("TRYP_TAB")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1usize); // SOLO as the landing tab
+    let mut menu_sel = 0usize;
+    let mut menu_hover = -1isize;
+    let mut hover_cd = 0.0f32;
+    // controller calibration state, ported from the original game's
+    // GUI__Common_Dialogs_W_Calibration (phases: 0 off, 1 device choice,
+    // 2 the bars screen, 3 channel mapping)
+    let mut cal_phase = 0usize;
+    let mut cal_sel = 0usize;
+    let mut cal_dev = 0usize;
+    let mut cal_kind = 0usize;
+    let mut cal_lo = [f32::MAX; 8];
+    let mut cal_hi = [f32::MIN; 8];
+    let mut cal_map = [3usize, 2, 0, 1];
+    let mut cal_inv = [true, false, false, true];
+    // stick position when each calibration sweep started: coverage is the
+    // travel reached from this rest point relative to the group's largest
+    let mut cal_rest = [0f32; 8];
+    // LIMIT THROTTLE checkbox from the original dialog
+    let mut cal_limit_thr = false;
+    let pad_cal_loaded = match std::fs::read("controller.json") {
+        Ok(js) => match serde_json::from_slice::<PadCal>(&js) {
+            Ok(c) => {
+                *CAL.lock().unwrap() = Some(c);
+                true
+            }
+            Err(_) => false,
+        },
+        Err(_) => false,
+    };
+    eprintln!(
+        "controller: calibration {}",
+        if pad_cal_loaded { "loaded" } else { "missing" }
+    );
+    if !pad_cal_loaded && std::env::var("TRYP_NOCAL").is_err() {
+        cal_phase = 1; // first run: ask gamepad vs radio, like the original
+    }
+    // dev hook: jump straight into a calibration phase for headless shots
+    if let Ok(v) = std::env::var("TRYP_CALPH") {
+        if let Ok(p) = v.parse::<usize>() {
+            cal_phase = p.min(3);
+            if cal_phase > 0 {
+                cal_kind = std::env::var("TRYP_CALKIND")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+            }
+        }
+    }
+    let mut menu_sub = std::env::var("TRYP_MENUSUB")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0usize); // 0 main menu, 1 world list, 2 course list
+    let mut menu_world = 0usize;
+    let mut sel_world = std::env::var("TRYP_WIDX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0usize);
+    let mut sel_course = std::env::var("TRYP_CIDX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0usize);
+    let mut start_race = std::env::var("TRYP_AUTOSTART").is_ok();
+    if std::env::var("TRYP_MENUNW").is_ok() {
+        menu_sub = 2;
+    }
+    let worlds: Vec<WorldEntry> =
+        serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
+    let world_names: Vec<String> = worlds.iter().map(|w| pretty_world(&w.world)).collect();
+    let ui_click = macroquad::audio::load_sound("assets/ui_click.wav").await.ok();
+    let hover_snd = macroquad::audio::load_sound_from_bytes(&synth_blip()).await.ok();
+    // race stings: TRYP_FPV_RaceSounds_* from pakchunk100 (PCM16 stereo)
+    let race_ready = macroquad::audio::load_sound("assets/race_Start_Ready_3.wav").await.ok();
+    let race_go = macroquad::audio::load_sound("assets/race_Start_Go_3.wav").await.ok();
+    let race_finish = macroquad::audio::load_sound("assets/race_Finish.wav").await.ok();
+    let gate_snd = macroquad::audio::load_sound("assets/gate_blip.wav").await.ok();
+    let race_fail = macroquad::audio::load_sound("assets/race_Fail_03.wav").await.ok();
+    let start = std::time::Instant::now();
+    let mut last = start;
+    let mut tick: u32 = 0;
+    let mut was_finished = false;
+    let mut want_finish_shot = false;
+    // pre-race countdown, mirroring ReadyToStartMatch -> StartMatch in the exe
+    let mut countdown = 3.0f32;
+    let mut paused = false;
+    let mut go_flash = 0.0f32;
+    let mut cd_prev = 4i32;
+    let mut best_medal: Option<usize> = None;
+    let mut prev_next = 0usize;
+    // DisqualifySphere: >0 runs the DQ pause before the restart
+    let mut disq_t = -1.0f32;
+    let mut wind_preset = 2usize; // DA_DefaultWIndPreset unless cycled
+    let mut rate_profile = 1usize; // MEDIUM default
+    // OPTIONS-tab settings: the menu rows below cycle these live
+    let mut set_audio = 3usize; // AUDIO_LEVELS index -> 100%
+    let mut set_expo = 2usize; // EXPO_LEVELS index -> 0.30
+    let mut set_fov = 2usize; // FOV_LEVELS index -> 110
+    let mut set_sticks = true;
+    let mut set_invert = false;
+    let mut set_music = true;
+    // AC_GhostRecorder: current-run trace and the best run for replay
+    let mut ghost_rec: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let mut ghost_best: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let mut best_t = f32::MAX;
+    let mut finish_wall: Option<std::time::Instant> = None;
+
+    loop {
+        let dt = last.elapsed().as_secs_f32().min(0.05);
+        last = std::time::Instant::now();
+        let _ = start.elapsed().as_secs_f32();
+
+        let (mut thr, mut pit, mut rol, mut yw) =
+            sticks(&is_key_down, EXPO_LEVELS[set_expo], set_invert);
+        let mv = AUDIO_LEVELS[set_audio];
+        let opts_rows: Vec<String> = {
+            let onoff = |b: bool| if b { "ON" } else { "OFF" };
+            vec![
+                format!("AUDIO VOLUME   {}%", (AUDIO_LEVELS[set_audio] * 100.0) as i32),
+                format!("EXPO           {:.2}", EXPO_LEVELS[set_expo]),
+                format!("RATE PROFILE   {}", RATE_PROFILE_NAMES[rate_profile]),
+                format!("WIND           {}", WIND_PRESET_NAMES[wind_preset]),
+                format!("STICKS OVERLAY {}", onoff(set_sticks)),
+                format!("INVERT PITCH   {}", onoff(set_invert)),
+                format!("FIELD OF VIEW  {}", FOV_LEVELS[set_fov] as i32),
+                format!("MUSIC          {}", onoff(set_music)),
+                format!(
+                    "RECALIBRATE    {}",
+                    if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
+                ),
+            ]
+        };
+        tick += 1;
+        if pause_env && tick == 2 {
+            paused = true; // headless shot of the pause overlay
+            eprintln!("pause forced by env");
+        }
+        if countdown > 0.0 && !menu && !paused {
+            countdown -= dt;
+            drone.racing = false;
+            let c = countdown.ceil() as i32;
+            if countdown > 0.0 && c != cd_prev {
+                cd_prev = c;
+                if let Some(s) = &race_ready {
+                    macroquad::audio::play_sound(
+                        s,
+                        macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv },
+                    );
+                }
+                eprintln!("snd: countdown {c}");
+            }
+            if countdown <= 0.0 {
+                go_flash = 0.7;
+                if let Some(s) = &race_go {
+                    macroquad::audio::play_sound(
+                        s,
+                        macroquad::audio::PlaySoundParams { looped: false, volume: 0.9 * mv },
+                    );
+                }
+                ghost_rec.clear();
+                eprintln!("snd: GO");
+                eprintln!("*** START MATCH ***");
+            }
+        } else if !menu {
+            // countdown finished and no menu in the way: the race is live
+            drone.racing = true;
+            if go_flash > 0.0 {
+                go_flash -= dt;
+            }
+        }
+        if demo {
+            // dev-only autopilot: steer at the next gate so a full course can be verified
+            // altitude target tracks the next gate's height (gates sit at y 0..9)
+            let gy = gates.get(drone.next).map(|g| g.c.y).unwrap_or(3.0);
+            thr = (0.62 + (gy - drone.pos.y) * 0.25 - drone.vel.y * 0.12 + pit.abs() * 0.25)
+                .clamp(0.3, 1.0);
+            if let Some(g) = gates.get(drone.next) {
+                let dx = g.c.x - drone.pos.x;
+                let dz = g.c.z - drone.pos.z;
+                let dist = (dx * dx + dz * dz).sqrt().max(0.5);
+                let mut err = (-dx).atan2(-dz) - drone.yaw;
+                while err > std::f32::consts::PI {
+                    err -= std::f32::consts::TAU;
+                }
+                while err < -std::f32::consts::PI {
+                    err += std::f32::consts::TAU;
+                }
+                yw = (err * 2.0).clamp(-1.0, 1.0);
+                // velocity control in the body frame: pitch drives the forward
+                // speed error, roll the lateral one. Yawing into the gate
+                // instead made the drone circle it at tight turn radius.
+                let sy = drone.yaw.sin();
+                let cy = drone.yaw.cos();
+                let fx = -sy;
+                let fz = -cy;
+                let rx = cy;
+                let rz = -sy;
+                let vf = drone.vel.x * fx + drone.vel.z * fz;
+                let vr = drone.vel.x * rx + drone.vel.z * rz;
+                let vf_des = (dist * 0.8).clamp(2.0, 16.0);
+                let vr_des = ((dx * rx + dz * rz) * 0.8).clamp(-8.0, 8.0);
+                pit = ((vf - vf_des) * 0.06).clamp(-0.9, 0.5);
+                rol = ((vr_des - vr) * 0.06).clamp(-0.8, 0.8);
+                if tick % 60 == 0 {
+                    eprintln!(
+                        "d t={:.1} p=({:.0},{:.0}) v=({:.1},{:.1}) vf={:.1} vr={:.1} d={:.1} ye={:.0} pit={:.2} rol={:.2}",
+                        drone.race_t,
+                        drone.pos.x,
+                        drone.pos.z,
+                        drone.vel.x,
+                        drone.vel.z,
+                        vf,
+                        vr,
+                        dist,
+                        err.to_degrees(),
+                        pit,
+                        rol
+                    );
+                }
+            }
+        }
+        // controller calibration overlay: the original game asks gamepad vs
+        // FPV radio on first run, then walks every axis through full travel
+        let cal_was = cal_phase > 0;
+        if cal_phase > 0 {
+            let confirm =
+                is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
+            // every axis is recorded for the whole calibration walk so
+            // nothing the user moves is ever lost
+            if cal_phase == 2 || cal_phase == 3 {
+                if let Some(r) = *PAD_RAW.lock().unwrap() {
+                    for a in 0..8 {
+                        let v = r[a] as f32;
+                        if v < cal_lo[a] {
+                            cal_lo[a] = v;
+                        }
+                        if v > cal_hi[a] {
+                            cal_hi[a] = v;
+                        }
+                    }
+                }
+            }
+            if cal_phase == 2 {
+                // the original dialog: live bars, no prompts, no timer.
+                // L toggles the LIMIT THROTTLE checkbox like the original.
+                if is_key_pressed(KeyCode::L) {
+                    cal_limit_thr = !cal_limit_thr;
+                }
+                let (sw, sh) = (screen_width(), screen_height());
+                let (cmx, cmy) = mouse_position();
+                let click = is_mouse_button_pressed(MouseButton::Left);
+                let cbx = 60.0;
+                let cby = sh - 150.0;
+                if click
+                    && cmx >= cbx
+                    && cmx <= cbx + 22.0
+                    && cmy >= cby
+                    && cmy <= cby + 22.0
+                {
+                    cal_limit_thr = !cal_limit_thr;
+                }
+                // CANCEL aborts and keeps the previous calibration
+                let ax = 60.0;
+                let ay = sh - 74.0;
+                if click
+                    && cmx >= ax
+                    && cmx <= ax + 150.0
+                    && cmy >= ay
+                    && cmy <= ay + 44.0
+                {
+                    cal_phase = 0;
+                }
+                // CONFIRM advances to the mapping screen
+                let fx = sw - 210.0;
+                let fy = sh - 74.0;
+                if click
+                    && cmx >= fx
+                    && cmx <= fx + 150.0
+                    && cmy >= fy
+                    && cmy <= fy + 44.0
+                {
+                    cal_phase = 3;
+                    if let Some(r) = *PAD_RAW.lock().unwrap() {
+                        for a in 0..8 {
+                            cal_rest[a] = r[a] as f32;
+                        }
+                    }
+                }
+            }
+            // BACKSPACE steps back one calibration phase (recalibrate)
+            if is_key_pressed(KeyCode::Backspace) && cal_phase > 1 {
+                cal_phase -= 1;
+                cal_lo = [f32::MAX; 8];
+                cal_hi = [f32::MIN; 8];
+            }
+            if confirm {
+                match cal_phase {
+                    1 => {
+                        cal_sel = cal_sel.min(2);
+                        if cal_sel == 2 {
+                            cal_phase = 0; // skip: keep auto-calibration
+                        } else {
+                            cal_kind = cal_sel;
+                            *PAD_DEV.lock().unwrap() = Some(cal_dev);
+                            cal_phase = 2;
+                            cal_lo = [f32::MAX; 8];
+                            cal_hi = [f32::MIN; 8];
+                            // Mode-2 defaults; the mapping screen fixes
+                            // pads whose wiring differs
+                            cal_map =
+                                if cal_kind == 1 { [1, 0, 3, 2] } else { [3, 2, 0, 1] };
+                            cal_inv = if cal_kind == 1 {
+                                [false, false, false, false]
+                            } else {
+                                [true, false, false, true]
+                            };
+                            if let Some(r) = *PAD_RAW.lock().unwrap() {
+                                for a in 0..8 {
+                                    cal_rest[a] = r[a] as f32;
+                                }
+                            }
+                        }
+                    }
+                    2 => {
+                        cal_phase = 3;
+                        if let Some(r) = *PAD_RAW.lock().unwrap() {
+                            for a in 0..8 {
+                                cal_rest[a] = r[a] as f32;
+                            }
+                        }
+                    }
+                    3 => {
+                        let axes: [AxisCal; 8] = std::array::from_fn(|a| {
+                            // never-walked axes fall back to the kernel's
+                            // reported range when we know one, so quiet
+                            // controls (triggers) still calibrate sensibly
+                            let pr = *PAD_RANGE.lock().unwrap();
+                            if cal_hi[a] - cal_lo[a] > 1.0 {
+                                AxisCal {
+                                    min: cal_lo[a],
+                                    max: cal_hi[a],
+                                }
+                            } else if pr[a] > 1.0 {
+                                AxisCal { min: 0.0, max: pr[a] }
+                            } else {
+                                AxisCal { min: 0.0, max: 0.0 }
+                            }
+                        });
+                        let cal = PadCal {
+                            axes,
+                            map: cal_map,
+                            inv: cal_inv,
+                            limit_thr: cal_limit_thr,
+                            sgn: [1.0; 8],
+                        };
+                        if let Ok(js) = serde_json::to_string_pretty(&cal) {
+                            let _ = std::fs::write("controller.json", js);
+                        }
+                        *CAL.lock().unwrap() = Some(cal);
+                        cal_phase = 0;
+                        eprintln!("controller: calibration saved");
+                    }
+                    _ => {}
+                }
+            }
+            if cal_phase == 1 {
+                let n = (0..4).filter(|&i| pad_dev_exists(i)).count().max(1);
+                if is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up) {
+                    cal_dev = (cal_dev + n - 1) % n;
+                }
+                if is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down) {
+                    cal_dev = (cal_dev + 1) % n;
+                }
+                if is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left) {
+                    cal_sel = (cal_sel + 2) % 3;
+                }
+                if is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right) {
+                    cal_sel = (cal_sel + 1) % 3;
+                }
+            }
+            if cal_phase == 3 {
+                if is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up) {
+                    cal_sel = (cal_sel + 3) % 4;
+                }
+                if is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down) {
+                    cal_sel = (cal_sel + 1) % 4;
+                }
+                if is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left) {
+                    cal_map[cal_sel] = (cal_map[cal_sel] + 7) % 8;
+                }
+                if is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right) {
+                    cal_map[cal_sel] = (cal_map[cal_sel] + 1) % 8;
+                }
+                if is_key_pressed(KeyCode::T) {
+                    cal_inv[cal_sel] = !cal_inv[cal_sel];
+                }
+            }
+        }
+        // main-menu input: arrows/W-S to pick, Enter/Space/click to launch.
+        // cal_was: the frame calibration ends (save/skip) must not leak its
+        // ENTER/click into the menu, or saving calibration launches a race
+        if menu && cal_phase == 0 && !cal_was {
+            if is_key_pressed(KeyCode::Escape) && menu_sub > 0 {
+                menu_sub -= 1;
+                menu_sel = 0;
+            }
+            let items: Vec<String> = if menu_sub == 0 {
+                if menu_tab == 4 {
+                    opts_rows.clone()
+                } else {
+                    MENU_TAB_ITEMS[menu_tab].iter().map(|s| s.to_string()).collect()
+                }
+            } else if menu_sub == 1 {
+                world_names.clone()
+            } else {
+                course_list(&worlds[menu_world])
+            };
+            let opts = menu_tab == 4 && menu_sub == 0;
+            // cycle the value on the selected OPTIONS row; rows 2 and 3 share
+            // state with the in-flight X / B keys on purpose
+            let mut cycle_opt = |row: usize, dir: i32| {
+                let up = |i: usize, n: usize, d: i32| -> usize {
+                    ((i as i32 + d).rem_euclid(n as i32)) as usize
+                };
+                match row {
+                    0 => set_audio = up(set_audio, AUDIO_LEVELS.len(), dir),
+                    1 => set_expo = up(set_expo, EXPO_LEVELS.len(), dir),
+                    2 => rate_profile = up(rate_profile, RATE_PROFILE_NAMES.len(), dir),
+                    3 => wind_preset = up(wind_preset, WIND_PRESET_NAMES.len(), dir),
+                    4 => set_sticks = !set_sticks,
+                    5 => set_invert = !set_invert,
+                    6 => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
+                    7 => set_music = !set_music,
+                    8 => {
+                        cal_phase = 1;
+                        cal_sel = 0;
+                        cal_lo = [f32::MAX; 8];
+                        cal_hi = [f32::MIN; 8];
+                    }
+                    _ => {}
+                }
+            };
+            let wstart = menu_window(menu_sel, items.len());
+            let (mx, my) = mouse_position();
+            let cw = screen_width();
+            let mut hov = -1isize;
+            for i in wstart..(wstart + 9).min(items.len()) {
+                let y = 330.0 + (i - wstart) as f32 * 46.0;
+                let x0 = cw / 2.0 - 210.0;
+                if mx >= x0 && mx <= x0 + 420.0 && my >= y - 30.0 && my <= y + 16.0 {
+                    hov = i as isize;
+                }
+            }
+            // tab-row hit boxes across the top of the panel
+            let tw = 150.0;
+            let tx0 = cw / 2.0 - tw * 2.5;
+            let mut hov_tab = -1isize;
+            for t in 0..MENU_TABS.len() {
+                let x0 = tx0 + t as f32 * tw;
+                if mx >= x0 && mx <= x0 + tw && my >= 252.0 && my <= 282.0 {
+                    hov_tab = t as isize;
+                }
+            }
+            if hover_cd > 0.0 {
+                hover_cd -= dt;
+            }
+            if hov != menu_hover {
+                menu_hover = hov;
+                // rate-limit the hover blip: sweeping the mouse across the
+                // rows used to machine-gun ui_swap once per row boundary
+                if hov >= 0 && hover_cd <= 0.0 {
+                    hover_cd = 0.25;
+                    if let Some(s) = &hover_snd {
+                        macroquad::audio::play_sound(
+                            s,
+                            macroquad::audio::PlaySoundParams { looped: false, volume: 0.4 * mv },
+                        );
+                    }
+                }
+            }
+            if is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left) {
+                if opts {
+                    cycle_opt(menu_sel, -1);
+                } else {
+                    menu_tab = (menu_tab + MENU_TABS.len() - 1) % MENU_TABS.len();
+                    menu_sel = 0;
+                }
+            }
+            if is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right) {
+                if opts {
+                    cycle_opt(menu_sel, 1);
+                } else {
+                    menu_tab = (menu_tab + 1) % MENU_TABS.len();
+                    menu_sel = 0;
+                }
+            }
+            if is_key_pressed(KeyCode::Tab) {
+                menu_tab = (menu_tab + 1) % MENU_TABS.len();
+                menu_sel = 0;
+            }
+            if is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up) {
+                menu_sel = (menu_sel + items.len() - 1) % items.len();
+            }
+            if is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down) {
+                menu_sel = (menu_sel + 1) % items.len();
+            }
+            let kb = is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
+            let clicked = kb || is_mouse_button_pressed(MouseButton::Left);
+            let act = if kb {
+                menu_sel
+            } else if hov >= 0 {
+                hov as usize
+            } else if hov_tab >= 0 {
+                menu_tab = hov_tab as usize;
+                menu_sel = 0;
+                usize::MAX
+            } else {
+                usize::MAX
+            };
+            if act != usize::MAX && clicked {
+                if let Some(s) = &ui_click {
+                    macroquad::audio::play_sound(
+                        s,
+                        macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv },
+                    );
+                }
+                if menu_sub == 0 {
+                    if items[act].as_str() == "QUIT" {
+                        std::process::exit(0);
+                    } else if menu_tab == 4 {
+                        // options rows are live settings: clicking cycles them
+                        cycle_opt(act, 1);
+                    } else if items[act].as_str() == "SELECT TRYP MAP" {
+                        menu_sub = 1;
+                        menu_world = sel_world;
+                        menu_sel = 0;
+                    } else {
+                        start_race = true;
+                    }
+                } else if menu_sub == 1 {
+                    menu_world = act;
+                    menu_sel = 0;
+                    menu_sub = 2;
+                } else {
+                    sel_world = menu_world;
+                    sel_course = act;
+                    start_race = true;
+                }
+            }
+            if start_race {
+                start_race = false;
+                menu = false;
+                countdown = 3.0;
+                cd_prev = 4;
+                was_finished = false;
+                disq_t = -1.0;
+                drone = Drone::new();
+                let w = &worlds[sel_world];
+                let cl = course_list(w);
+                let course = cl[sel_course.min(cl.len() - 1)].clone();
+                cur_pal = palette_for(&w.world);
+                gates = build_gates(
+                    cur_pal.seed,
+                    w.world == "QuarryValley" && course == "QuarryMaster",
+                );
+                // seed the crossing detectors with the true side of each
+                // gate: prev defaults to 0.0, and (0.0 <= 0.0 && s > 0.0)
+                // reads as "crossed" on frame one - a false gate chime at
+                // spawn that landed right on the first throttle input
+                for (i, g) in gates.iter().enumerate() {
+                    let (sn, cs) = g.yaw.sin_cos();
+                    drone.prev[i] =
+                        (drone.pos.x - g.c.x) * sn + (drone.pos.z - g.c.z) * cs;
+                }
+                race_label = format!("{} / {}", pretty_world(&w.world), course.to_uppercase());
+            }
+        }
+        if is_key_pressed(KeyCode::C) { fpv = !fpv; }
+        if is_key_pressed(KeyCode::V) { drone.acro = !drone.acro; }
+        if is_key_pressed(KeyCode::B) {
+            wind_preset = (wind_preset + 1) % WIND_PRESET_NAMES.len();
+            eprintln!("wind preset: {}", WIND_PRESET_NAMES[wind_preset]);
+        }
+        if is_key_pressed(KeyCode::X) {
+            rate_profile = (rate_profile + 1) % RATE_PROFILE_NAMES.len();
+            eprintln!("rates profile: {}", RATE_PROFILE_NAMES[rate_profile]);
+        }
+        // ESC pauses the race in flight; Q on the pause screen bails to menu
+        if !menu && is_key_pressed(KeyCode::Escape) {
+            paused = !paused;
+            eprintln!("pause: {paused}");
+        }
+        if paused && is_key_pressed(KeyCode::Q) {
+            paused = false;
+            menu = true;
+            menu_sub = 0;
+        }
+        if is_key_pressed(KeyCode::R) {
+            drone = Drone::new();
+            disq_t = -1.0;
+            countdown = 3.0;
+            cd_prev = 4;
+            was_finished = false;
+            paused = false;
+        }
+        for g in gates.iter_mut() { if g.flash > 0.0 { g.flash -= dt * 2.0; } }
+        if !menu && !paused {
+            if flip && drone.racing {
+                pit = 1.0; // forced full-forward: proves acro keeps looping
+            }
+            drone.update(
+                dt,
+                pit,
+                rol,
+                yw,
+                thr,
+                WIND_PRESET_MULT[wind_preset],
+                RATE_PROFILE_MULT[rate_profile],
+                &mut gates,
+            );
+        }
+        // gate-pass blip (MSS_Race_Gate is a MetaSound synth; short sine
+        // stands in for the trigger chime)
+        if !menu && drone.next != prev_next {
+            if let Some(s) = &gate_snd {
+                macroquad::audio::play_sound(
+                    s,
+                    macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv },
+                );
+            }
+        }
+        prev_next = drone.next;
+        // record the current run for the ghost (every other frame)
+        if !menu && drone.racing && !drone.finished && tick % 2 == 0 {
+            ghost_rec.push((drone.race_t, drone.pos.x, drone.pos.y, drone.pos.z));
+        }
+        // leaving the valley volume trips DisqualifySphere (AC_GateManager
+        // spawns one per course); DQ plays the fail sting then restarts
+        if !menu && !drone.finished && disq_t < 0.0 {
+            let p = drone.pos;
+            if p.x.abs() > 430.0 || p.z > 50.0 || p.z < -880.0 || p.y > 90.0 || p.y < -2.0 {
+                disq_t = 2.0;
+                eprintln!("*** DISQUALIFIED ***");
+                if let Some(s) = &race_fail {
+                    macroquad::audio::play_sound(
+                        s,
+                        macroquad::audio::PlaySoundParams { looped: false, volume: 0.9 * mv },
+                    );
+                }
+            }
+        }
+        // auto-restart a few seconds after the finish so the ghost of the
+        // previous run can be flown against (mirrors nbRestart in GM_Race)
+        if drone.finished
+            && finish_wall.map_or(false, |w| w.elapsed().as_secs_f32() > 4.0)
+        {
+            drone = Drone::new();
+            countdown = 3.0;
+            cd_prev = 4;
+            was_finished = false;
+            finish_wall = None;
+            ghost_rec.clear();
+        }
+        if disq_t > 0.0 {
+            disq_t -= dt;
+            drone.racing = false;
+            if disq_t <= 0.0 {
+                drone = Drone::new();
+                countdown = 3.0;
+                cd_prev = 4;
+                was_finished = false;
+            }
+        }
+        if let Some(wt) = warp_t {
+            if tick == 3 {
+                drone.finished = true;
+                drone.race_t = wt;
+                drone.gates = gates.len() as u32;
+                drone.next = gates.len();
+            }
+        }
+        if tick == 3 {
+            if let Some(i) = gate_shot {
+                if i < gates.len() {
+                    let g = &gates[i];
+                    let (sn, cs) = g.yaw.sin_cos();
+                    drone.pos = g.c - Vec3::new(sn, 0.0, cs) * 14.0 + Vec3::new(0.0, 1.5, 0.0);
+                    drone.vel = Vec3::new(0.0, 0.0, 0.0);
+                    // yaw points opposite the direction of travel
+                    // (nose-down = forward, see flight model)
+                    drone.yaw = g.yaw + std::f32::consts::PI;
+                    drone.pitch = 0.0;
+                    drone.roll = 0.0;
+                    drone.next = i;
+                    drone.finished = false;
+                }
+            }
+        }
+        if drone.finished && !was_finished {
+            was_finished = true;
+            if let Some(m) = &race_finish {
+                macroquad::audio::play_sound(
+                    m,
+                    macroquad::audio::PlaySoundParams { looped: false, volume: 0.9 * mv },
+                );
+            }
+            // the NewMedal sting is the *record* sting: only on a best time
+            if drone.race_t < best_t {
+                best_t = drone.race_t;
+                ghost_best = ghost_rec.clone();
+                if warp_t.is_some() && ghost_best.len() < 10 {
+                    // a warped run records nothing useful: seed a synthetic
+                    // sweep of the course so the replay path can be checked
+                    ghost_best = (0..=60)
+                        .map(|i| (i as f32, 0.0, 5.0, -(i as f32) * 11.0))
+                        .collect();
+                }
+            }
+            finish_wall = Some(std::time::Instant::now());
+            let mi = MEDAL_T.iter().position(|t| drone.race_t < *t).unwrap_or(5);
+            let record = best_medal.map_or(true, |b| mi < b);
+            best_medal = Some(best_medal.map_or(mi, |b| b.min(mi)));
+            if record {
+                if let Some(m) = &medal_snd {
+                    macroquad::audio::play_sound(
+                        m,
+                        macroquad::audio::PlaySoundParams { looped: false, volume: 0.9 * mv },
+                    );
+                }
+            }
+            want_finish_shot = true;
+        }
+        if !motors_started && (drone.racing || drone.thr_cmd > 0.05) {
+            // first arm/spool: start the seamless loop once, at volume 0,
+            // and let the per-frame fade bring it up
+            if let Some(m) = &prop {
+                macroquad::audio::play_sound(
+                    m,
+                    macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
+                );
+            }
+            motors_started = true;
+            eprintln!("snd: motors arm");
+        }
+        // fade the prop loop in over ~0.3 s so arming is a spool, not a click
+        if motors_started {
+            motor_fade = (motor_fade + dt * 3.0).min(1.0);
+        }
+        {
+            let vol =
+                (0.45 * (0.12 + 0.88 * drone.thr_cmd) * mv * motor_fade).clamp(0.0, 1.0);
+            motor_sm += (vol - motor_sm) * (dt * 25.0).min(1.0);
+            if let Some(m) = &prop {
+                macroquad::audio::set_sound_volume(m, motor_sm);
+            }
+        }
+        if let Some(m) = &music_snd {
+            macroquad::audio::set_sound_volume(
+                m,
+                (0.22 * mv * if set_music { 1.0 } else { 0.0 }).clamp(0.0, 1.0),
+            );
+        }
+
+        clear_background(Color::new(cur_pal.sky[0], cur_pal.sky[1], cur_pal.sky[2], 1.0));
+
+        // ---- camera ----
+        let (sp, cp) = drone.pitch.sin_cos();
+        let (sr, cr) = drone.roll.sin_cos();
+        let (sy, cy) = drone.yaw.sin_cos();
+        let fwd = Vec3::new(-sy * cp, sp, -cy * cp);
+        let up = Vec3::new(-sr * cy + sp * cr * sy, cp * cr, sr * sy + sp * cr * cy);
+        let _right = up.cross(fwd).normalize();
+        if fpv {
+            cam.position = drone.pos + fwd * 0.066 + up * 0.071;
+            cam.target = cam.position + fwd * 1.0 + up * 0.42; // mount tilt up
+            cam.up = up;
+            cam.fovy = FOV_LEVELS[set_fov].to_radians();
+        } else {
+            cam.position = drone.pos - fwd * 1.6 + up * 0.55;
+            cam.target = drone.pos + fwd * 0.4;
+            cam.up = Vec3::new(0.0, 1.0, 0.0);
+            cam.fovy = 70f32.to_radians();
+        }
+        if std::env::var("TRYP_TOP").is_ok() {
+            cam.position = Vec3::new(0.0, 500.0, -430.0);
+            cam.target = Vec3::new(0.0, 0.0, -429.0);
+            cam.up = Vec3::new(0.0, 0.0, -1.0);
+            cam.fovy = 70f32.to_radians();
+        }
+        set_camera(&cam);
+
+        // ---- world ----
+        // quarry basin ground: tiled draw_plane (proven path); heightfield
+        // draw_mesh mystery: same mesh invisible from above, visible from below
+        let (relief, cliffs) = if cur_pal.snow {
+            build_terrain(&snow_road, &cliff_snow, &cur_pal)
+        } else {
+            build_terrain(&grass, &cliff_tex, &cur_pal)
+        };
+        eprintln!(
+            "terrain gv={} gi={} cv={} ci={}",
+            relief.vertices.len(),
+            relief.indices.len(),
+            cliffs.vertices.len(),
+            cliffs.indices.len()
+        );
+        draw_mesh(&relief);
+        draw_mesh(&cliffs);
+        // boulder scatter off the corridor (the promo quarry floor is rock,
+        // not just grass)
+        let rocks = build_rocks();
+        draw_mesh(&rocks);
+        eprintln!("cam {:?}", cam.position);
+        // runway
+        draw_cube(Vec3::new(0.0, 0.03, 40.0), Vec3::new(480.0, 0.06, 16.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
+        draw_cube(Vec3::new(0.0, 0.07, 40.0), Vec3::new(480.0, 0.02, 0.5), None, WHITE);
+        // start arch at the race line (BP_RaceStart): posts + lit beacon,
+        // amber while the countdown runs, green at GO
+        for sx in [-4.0f32, 4.0f32] {
+            draw_cube(
+                Vec3::new(sx, 2.0, -40.0),
+                Vec3::new(0.4, 4.0, 0.4),
+                None,
+                Color::new(0.85, 0.85, 0.88, 1.0),
+            );
+        }
+        draw_cube(
+            Vec3::new(0.0, 4.2, -40.0),
+            Vec3::new(4.4, 0.35, 0.35),
+            None,
+            Color::new(0.85, 0.85, 0.88, 1.0),
+        );
+        let lamp = if countdown <= 0.0 {
+            (0.3, 1.0, 0.4)
+        } else if (tick / 30) % 2 == 0 {
+            (1.0, 0.8, 0.2)
+        } else {
+            (0.25, 0.2, 0.1)
+        };
+        draw_cube(
+            Vec3::new(0.0, 4.8, -40.0),
+            Vec3::new(0.5, 0.3, 0.3),
+            None,
+            Color::new(lamp.0, lamp.1, lamp.2, 1.0),
+        );
+        // quarry factory cluster off the racing line (promo shot c10b995c):
+        // halls, silos and a chimney between the valley walls
+        let fac_col = |t: f32| Color::new(0.35 + 0.3 * t, 0.33 + 0.28 * t, 0.3 + 0.26 * t, 1.0);
+        for &(x, z, w, h, d, t) in &[
+            (95.0f32, -250.0f32, 34.0, 14.0, 20.0, 0.3),
+            (120.0, -290.0, 22.0, 10.0, 26.0, 0.5),
+            (78.0, -320.0, 16.0, 18.0, 16.0, 0.2),
+            (110.0, -360.0, 40.0, 12.0, 24.0, 0.4),
+            (-95.0, -300.0, 28.0, 12.0, 22.0, 0.35),
+            (-125.0, -350.0, 20.0, 16.0, 20.0, 0.5),
+            (-80.0, -420.0, 36.0, 11.0, 22.0, 0.3),
+            (-120.0, -470.0, 24.0, 13.0, 18.0, 0.45),
+        ] {
+            draw_cube(
+                Vec3::new(x, h * 0.5, z),
+                Vec3::new(w * 0.5, h * 0.5, d * 0.5),
+                None,
+                fac_col(t),
+            );
+        }
+        draw_cube(Vec3::new(70.0, 12.0, -290.0), Vec3::new(5.0, 12.0, 5.0), None, fac_col(0.7));
+        draw_cube(Vec3::new(70.0, 12.0, -278.0), Vec3::new(5.0, 12.0, 5.0), None, fac_col(0.7));
+        draw_cube(Vec3::new(88.0, 22.0, -262.0), Vec3::new(2.5, 22.0, 2.5), None, fac_col(0.15));
+        // container yards off the racing line (the promo quarry shot shows
+        // stacked shipping containers and clutter by the factory halls)
+        const CONT: [(f32, f32, f32, f32, f32, f32); 12] = [
+            (62.0, -310.0, 0.0, 0.55, 0.15, 0.1), // x, z, stack, r, g, b
+            (62.0, -316.0, 0.0, 0.2, 0.3, 0.5),
+            (62.0, -322.0, 0.0, 0.5, 0.45, 0.2),
+            (62.0, -310.0, 1.0, 0.55, 0.15, 0.1),
+            (62.0, -316.0, 1.0, 0.6, 0.55, 0.2),
+            (70.0, -330.0, 0.0, 0.25, 0.35, 0.55),
+            (70.0, -336.0, 0.0, 0.5, 0.2, 0.15),
+            (70.0, -330.0, 1.0, 0.3, 0.4, 0.4),
+            (-70.0, -360.0, 0.0, 0.55, 0.5, 0.15),
+            (-70.0, -366.0, 0.0, 0.2, 0.25, 0.45),
+            (-70.0, -360.0, 1.0, 0.45, 0.2, 0.2),
+            (-78.0, -380.0, 0.0, 0.3, 0.4, 0.5),
+        ];
+        for &(x, z, st, r, g, b) in CONT.iter() {
+            let y = 1.3 + st * 2.6;
+            draw_cube(
+                Vec3::new(x, y, z),
+                Vec3::new(2.6, 2.6, 6.2),
+                None,
+                Color::new(r, g, b, 1.0),
+            );
+        }
+        // gates
+        for (i, g) in gates.iter().enumerate() {
+            let (sn, cs) = g.yaw.sin_cos();
+            let side = Vec3::new(cs, 0.0, -sn); // lateral
+            let nrm = Vec3::new(sn, 0.0, cs); // gate plane normal
+            let up = Vec3::new(0.0, 1.0, 0.0);
+            let col = if g.flash > 0.0 {
+                WHITE
+            } else if i == drone.next {
+                Color::new(0.45, 1.0, 0.6, 1.0)
+            } else {
+                hsv(i as f32 / 26.0, 0.8, 0.9)
+            };
+            // per-route gate shapes: 0 square, 3 tower, 4 gate5x5, 5 end,
+            // 6 triangle (NewCheckpointTriangle)
+            let hw = match g.shape { 4 => 2.5, 5 => 3.2, _ => 2.2 };
+            let ht = match g.shape { 3 => 7.0, 4 => 5.0, _ => 2.5 };
+            for s in [-1.0f32, 1.0f32] {
+                let p = g.c + side * (s * hw);
+                draw_mesh(&bar3d(p, p + up * ht, nrm, 0.2, col, None));
+            }
+            draw_mesh(&bar3d(
+                g.c + side * hw + up * ht,
+                g.c - side * hw + up * ht,
+                nrm,
+                0.2,
+                col,
+                None,
+            ));
+            if g.shape == 6 {
+                // triangle: apex above centre, base across the opening
+                let apex = g.c + up * (ht + 1.0);
+                let bl = g.c - side * hw;
+                let br = g.c + side * hw;
+                draw_mesh(&bar3d(bl, apex, nrm, 0.2, col, None));
+                draw_mesh(&bar3d(apex, br, nrm, 0.2, col, None));
+                draw_mesh(&bar3d(br, bl, nrm, 0.2, col, None));
+            }
+            // banner facing the direction of travel: vertical quad mesh
+            if g.shape != 6 {
+                let tex = if g.shape == 5 { &end_tex } else { &big_tex };
+                let bh = if g.shape == 3 { 2.2 } else { 2.0 };
+                let bc = g.c + nrm * 0.06 + up * (ht * 0.8);
+                let a = side * hw;
+                let b = up * bh;
+                let bcol = if g.flash > 0.0 { Color::new(255.0, 255.0, 255.0, 1.0) } else { WHITE };
+                let vs = vec![
+                    Vertex::new2(bc - a - b, vec2(0.0, 0.0), bcol),
+                    Vertex::new2(bc - a + b, vec2(0.0, 1.0), bcol),
+                    Vertex::new2(bc + a + b, vec2(1.0, 1.0), bcol),
+                    Vertex::new2(bc + a - b, vec2(1.0, 0.0), bcol),
+                ];
+                let mesh = Mesh {
+                    vertices: vs,
+                    indices: vec![0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2],
+                    texture: Some(tex.clone()),
+                };
+                draw_mesh(&mesh);
+            }
+            // pylon
+            if i % 2 == 0 {
+                draw_cube(g.c + Vec3::new(sn * 6.0, 4.0, cs * 6.0), Vec3::new(0.5, 8.0, 0.5), None, Color::new(0.1, 0.1, 0.11, 1.0));
+            }
+            // corner trigger markers: the original gates carry T_Corner_*
+            // corner textures / M_BannerDirection arrows; approximated with
+            // bright corner cubes on the pass-through opening
+            let cc = if g.flash > 0.0 {
+                WHITE
+            } else if i == drone.next {
+                Color::new(0.95, 0.9, 0.2, 1.0)
+            } else {
+                Color::new(0.5, 0.5, 0.52, 1.0)
+            };
+            for s in [-1.0f32, 1.0f32] {
+                for yy in [0.15f32, ht - 0.15] {
+                    draw_cube(
+                        g.c + side * (s * hw) + Vec3::new(0.0, yy, 0.0),
+                        Vec3::new(0.22, 0.22, 0.22),
+                        None,
+                        cc,
+                    );
+                }
+            }
+        }
+        // ghost replay (AC_GhostRecorder): the best run flies the course
+        // again as a dark quad while the current run is live
+        if !menu && !ghost_best.is_empty() && drone.racing && !drone.finished {
+            let t = drone.race_t;
+            let mut k = 0usize;
+            while k + 1 < ghost_best.len() && ghost_best[k + 1].0 < t {
+                k += 1;
+            }
+            let a = ghost_best[k];
+            let b = ghost_best[(k + 1).min(ghost_best.len() - 1)];
+            let span = (b.0 - a.0).max(1e-4);
+            let f = ((t - a.0) / span).clamp(0.0, 1.0);
+            let gp = Vec3::new(
+                a.1 + (b.1 - a.1) * f,
+                a.2 + (b.2 - a.2) * f,
+                a.3 + (b.3 - a.3) * f,
+            );
+            draw_cube(gp, Vec3::new(0.45, 0.18, 0.45), None, Color::new(0.16, 0.17, 0.2, 1.0));
+            draw_cube(
+                gp + Vec3::new(0.0, 0.16, 0.0),
+                Vec3::new(0.12, 0.1, 0.12),
+                None,
+                Color::new(0.1, 0.1, 0.12, 1.0),
+            );
+        }
+        // drone model (chase view)
+        if !fpv {
+            let e = Vec3::new(drone.pitch, drone.yaw, drone.roll);
+            let rot = Quat::from_euler(EulerRot::YXZ, e.y, e.x, e.z);
+            let m = Mat4::from_quat(rot);
+            let put = |local: Vec3, size: Vec3, col: Color| {
+                draw_cube(drone.pos + (m * local.extend(1.0)).truncate(), size, None, col);
+            };
+            for k in 0..4 {
+                let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
+                let arm = Vec3::new(a.sin() * 0.11, 0.0, a.cos() * 0.11);
+                put(arm * 0.5, Vec3::new(0.02, 0.02, 0.02), Color::new(0.15, 0.15, 0.16, 1.0));
+                put(arm + Vec3::new(0.0, 0.02, 0.0), Vec3::new(0.03, 0.02, 0.03), Color::new(0.9, 0.45, 0.1, 1.0));
+                put(arm + Vec3::new(0.0, 0.05, 0.0), Vec3::new(0.09 * drone.prop.cos(), 0.004, 0.09 * drone.prop.sin()), Color::new(0.2, 0.2, 0.22, 1.0));
+            }
+            put(Vec3::new(0.0, 0.01, 0.0), Vec3::new(0.09, 0.03, 0.12), Color::new(0.1, 0.1, 0.11, 1.0));
+        }
+
+        set_default_camera();
+
+        // ---- compass tape (Compass element + WBP_Base_CompassBar in the
+        // original UMG overlay): horizontal heading tape, top centre ----
+        {
+            let cx = screen_width() / 2.0;
+            let hdg = ((-drone.yaw.to_degrees()) % 360.0 + 360.0) % 360.0;
+            let px_per_deg = 4.0;
+            draw_rectangle(cx - 260.0, 8.0, 520.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.35));
+            for d in 0..360 {
+                let rel = ((d as f32 - hdg + 540.0) % 360.0) - 180.0;
+                if rel.abs() > 62.0 {
+                    continue;
+                }
+                let x = cx + rel * px_per_deg;
+                let (h, w, lbl) = if d % 45 == 0 {
+                    (14.0, 2.0, ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][d / 45])
+                } else if d % 15 == 0 {
+                    (9.0, 2.0, "")
+                } else {
+                    (5.0, 1.0, "")
+                };
+                draw_rectangle(x, 10.0, w, h, WHITE);
+                if !lbl.is_empty() {
+                    draw_text(lbl, x - 6.0, 28.0, 16.0, WHITE);
+                }
+            }
+            // centre pointer
+            draw_rectangle(cx - 1.0, 6.0, 2.0, 20.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        }
+
+        // ---- HUD ----
+        draw_text(&format!("TRYP FPV"), 16.0, 30.0, 24.0, WHITE);
+        draw_text(&format!("ALT {:.1} m", drone.pos.y), 16.0, 56.0, 18.0, WHITE);
+        draw_text(&format!("SPD {:.0} km/h", drone.vel.length() * 3.6), 16.0, 78.0, 18.0, WHITE);
+        draw_texture_ex(
+            &batt_icon,
+            16.0,
+            97.0,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(Vec2::new(24.0, 24.0)),
+                ..Default::default()
+            },
+        );
+        draw_text(&format!("BAT {:.0}%", drone.soc * 100.0), 44.0, 100.0, 18.0, WHITE);
+        draw_text(
+            &format!(
+                "WIND {:.1} m/s @{:.0} deg {}",
+                WIND_MS * WIND_PRESET_MULT[wind_preset],
+                WIND_DIR_DEG,
+                WIND_PRESET_NAMES[wind_preset]
+            ),
+            16.0,
+            122.0,
+            18.0,
+            Color::new(0.75, 0.9, 1.0, 1.0),
+        );
+        // wind compass arrow (the original has a TrypWindIndicator widget):
+        // screen-space bearing of the wind direction relative to drone yaw
+        let wa = (WIND_DIR_DEG - drone.yaw.to_degrees()).to_radians();
+        let (sa, ca) = wa.sin_cos();
+        let cx = 150.0;
+        let cy = 131.0;
+        let tip = vec2(cx + sa * 9.0, cy - ca * 9.0);
+        let b1 = vec2(cx - sa * 7.0 + ca * 5.0, cy + ca * 7.0 + sa * 5.0);
+        let b2 = vec2(cx - sa * 7.0 - ca * 5.0, cy + ca * 7.0 - sa * 5.0);
+        draw_triangle(tip, b1, b2, Color::new(0.75, 0.9, 1.0, 1.0));
+        // telemetry fields matching WB_DefaultGameOverlay's element set
+        // (Altitude, Speed, Angle, TotalVolt, VoltPerCell, TotalAmp, Armed):
+        let volt = 19.2 + (25.2 - 19.2) * drone.soc;
+        let amps = drone.thr_cmd * 45.0;
+        draw_text(
+            &format!(
+                "ANG {:.0}/{:.0}",
+                drone.pitch.to_degrees(),
+                drone.roll.to_degrees()
+            ),
+            16.0,
+            144.0,
+            18.0,
+            WHITE,
+        );
+        draw_text(
+            &format!("V {:.1} V  {:.2}/c", volt, volt / 6.0),
+            16.0,
+            166.0,
+            18.0,
+            WHITE,
+        );
+        draw_text(&format!("A {:.1}  RPM {}", amps, drone.rpm as u32), 16.0, 188.0, 18.0, WHITE);
+        let armed = drone.rpm > 2000.0;
+        draw_text(
+            if armed { "ARMED" } else { "DISARMED" },
+            16.0,
+            210.0,
+            18.0,
+            if armed {
+                Color::new(0.45, 1.0, 0.6, 1.0)
+            } else {
+                Color::new(0.9, 0.5, 0.4, 1.0)
+            },
+        );
+        // FlightMode + ProfileName elements (WB_DefaultGameOverlay element set)
+        draw_text(
+            &format!("MODE {}", if drone.acro { "ACRO" } else { "ANGLE" }),
+            16.0,
+            232.0,
+            16.0,
+            Color::new(0.8, 0.9, 1.0, 1.0),
+        );
+        draw_text(
+            &format!("PROFILE {}", RATE_PROFILE_NAMES[rate_profile]),
+            16.0,
+            254.0,
+            16.0,
+            Color::new(0.8, 0.9, 1.0, 1.0),
+        );
+        draw_text(&race_label, 16.0, 276.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.45));
+        // HorizonLine element: roll-rotated horizon with a pitch ladder,
+        // behind the crosshair like the original overlay
+        {
+            let (w, h) = (screen_width(), screen_height());
+            let cx = w / 2.0;
+            let cy = h / 2.0;
+            let roll = -drone.roll;
+            let pitch_px = drone.pitch.to_degrees() * 4.0;
+            let (sr, cr) = roll.sin_cos();
+            let len = 170.0;
+            let oy = cy + pitch_px;
+            draw_line(
+                cx - cr * len, oy - sr * len,
+                cx + cr * len, oy + sr * len,
+                1.5, Color::new(1.0, 1.0, 1.0, 0.5),
+            );
+            // pitch ladder ticks along the roll frame's vertical
+            let tx = -sr;
+            let ty = cr;
+            for p in [-30.0f32, -20.0, -10.0, 10.0, 20.0, 30.0] {
+                let dy = pitch_px - p * 4.0;
+                let tw = if p.abs() % 20.0 < 0.01 { 14.0 } else { 8.0 };
+                draw_line(
+                    cx - cr * tw + tx * dy, oy - sr * tw + ty * dy,
+                    cx + cr * tw + tx * dy, oy + sr * tw + ty * dy,
+                    1.0, Color::new(1.0, 1.0, 1.0, 0.35),
+                );
+            }
+        }
+        // FPV crosshair (WB_DefaultGameOverlay cross_target styles)
+        if fpv {
+            let (w, h) = (screen_width(), screen_height());
+            let cx = w / 2.0;
+            let cy = h / 2.0;
+            for d in [-1.0f32, 1.0f32] {
+                draw_line(cx + d * 12.0, cy, cx + d * 4.0, cy, 1.5, WHITE);
+                draw_line(cx, cy + d * 12.0, cx, cy + d * 4.0, 1.5, WHITE);
+            }
+            draw_rectangle(cx - 1.0, cy - 1.0, 2.0, 2.0, WHITE);
+        }
+        draw_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        draw_text(&format!("RPM {}", drone.rpm as u32), screen_width() - 150.0, 58.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        draw_text(
+            &format!("TIME {:.1}", drone.race_t),
+            screen_width() - 150.0,
+            86.0,
+            18.0,
+            Color::new(0.45, 1.0, 0.6, 1.0),
+        );
+        if disq_t > 0.0 {
+            draw_text(
+                "DISQUALIFIED",
+                screen_width() / 2.0 - 110.0,
+                screen_height() / 2.0 - 40.0,
+                40.0,
+                Color::new(0.95, 0.3, 0.25, 1.0),
+            );
+        }
+        if countdown > 0.0 {
+            let n = countdown.ceil() as i32;
+            draw_text(
+                &format!("{}", n),
+                screen_width() / 2.0 - 12.0,
+                screen_height() / 2.0 - 40.0,
+                64.0,
+                WHITE,
+            );
+        } else if go_flash > 0.0 {
+            draw_text(
+                "GO",
+                screen_width() / 2.0 - 26.0,
+                screen_height() / 2.0 - 40.0,
+                64.0,
+                Color::new(0.45, 1.0, 0.6, 1.0),
+            );
+        }
+        if drone.finished {
+            draw_text(
+                &format!("FINISH {:.2} s", drone.race_t),
+                screen_width() / 2.0 - 80.0,
+                120.0,
+                32.0,
+                WHITE,
+            );
+            // medal ladder anchored to DA_QuarryValley_SimpleLine floats
+            let mi = MEDAL_T
+                .iter()
+                .position(|t| drone.race_t < *t)
+                .unwrap_or(5);
+            draw_text(
+                &format!("MEDAL {}", MEDAL_N[mi]),
+                screen_width() / 2.0 - 70.0,
+                156.0,
+                24.0,
+                Color::new(0.95, 0.85, 0.3, 1.0),
+            );
+            // results ladder mirroring W_MedalsTimesRace: every rank with
+            // its threshold, the earned one highlighted
+            let px = screen_width() - 262.0;
+            draw_rectangle(px - 12.0, 110.0, 250.0, 196.0, Color::new(0.04, 0.05, 0.07, 0.75));
+            draw_text("RACE RESULTS", px, 118.0, 18.0, Color::new(0.8, 0.8, 0.85, 1.0));
+            for (i, (n, t)) in MEDAL_N.iter().zip(MEDAL_T.iter()).enumerate() {
+                let earned = i == mi;
+                let col = if earned {
+                    Color::new(0.95, 0.85, 0.3, 1.0)
+                } else {
+                    Color::new(0.55, 0.55, 0.58, 1.0)
+                };
+                let mark = if earned { "> " } else { "  " };
+                draw_text(
+                    &format!("{mark}{n:<9}{:>5.1}s", t),
+                    px,
+                    146.0 + i as f32 * 26.0,
+                    16.0,
+                    col,
+                );
+            }
+        }
+        draw_text(&format!("THR {:.0}%", drone.thr_cmd * 100.0), 16.0, screen_height() - 30.0, 18.0, WHITE);
+        draw_text("W/S thr · A/D yaw · arrows pitch/roll · pad works · C cam · V acro · R reset",
+            16.0, screen_height() - 56.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.7));
+
+        // Sticks element: both radio sticks as live crosshairs, centred at
+        // the bottom of the screen (mode 2: left = throttle+yaw, right =
+        // pitch+roll), matching the original's radio overlay
+        if set_sticks {
+            let sw = 74.0;
+            let gap = 22.0;
+            let x0 = (screen_width() - sw * 2.0 - gap) / 2.0;
+            let sy = screen_height() - sw - 46.0;
+            let mid = sw / 2.0;
+            for side in 0..2usize {
+                let sx = x0 + side as f32 * (sw + gap);
+                draw_rectangle(
+                    sx - 4.0, sy - 4.0, sw + 8.0, sw + 8.0,
+                    Color::new(0.05, 0.06, 0.08, 0.55),
+                );
+                draw_line(
+                    sx + 4.0, sy + mid, sx + sw - 4.0, sy + mid, 1.0,
+                    Color::new(1.0, 1.0, 1.0, 0.3),
+                );
+                draw_line(
+                    sx + mid, sy + 4.0, sx + mid, sy + sw - 4.0, 1.0,
+                    Color::new(1.0, 1.0, 1.0, 0.3),
+                );
+                // left stick: throttle up/down, yaw left/right; right stick:
+                // pitch up/down, roll left/right
+                let (hx, hy) = if side == 0 {
+                    (mid - yw * (mid - 6.0), sy + sw - 6.0 - thr * (sw - 12.0))
+                } else {
+                    (mid + rol * (mid - 6.0), mid - pit * (mid - 6.0) + sy)
+                };
+                draw_rectangle(
+                    sx + hx - 3.0, hy - 3.0, 6.0, 6.0,
+                    Color::new(0.45, 1.0, 0.6, 0.9),
+                );
+            }
+        }
+        if menu {
+            // WB_MainMenu_NEW_FRESH: dark full-screen menu over the live scene
+            let cw = screen_width();
+            let chh = screen_height();
+            draw_rectangle(0.0, 0.0, cw, chh, Color::new(0.05, 0.06, 0.08, 0.92));
+            draw_text("TRYP FPV", cw / 2.0 - 150.0, 130.0, 64.0, Color::new(0.95, 0.35, 0.15, 1.0));
+            let sub = &world_names[if menu_sub == 1 { menu_world } else { sel_world }];
+            draw_text(
+                sub,
+                cw / 2.0 - sub.len() as f32 * 6.0,
+                215.0,
+                22.0,
+                Color::new(0.8, 0.8, 0.85, 1.0),
+            );
+            // tab row (A/D or arrows switch tabs)
+            let tw = 150.0;
+            let tx0 = cw / 2.0 - tw * 2.5;
+            for (t, tab) in MENU_TABS.iter().enumerate() {
+                let sel = t == menu_tab;
+                let col = if sel {
+                    Color::new(0.45, 1.0, 0.6, 1.0)
+                } else {
+                    Color::new(0.6, 0.63, 0.68, 1.0)
+                };
+                draw_text(
+                    *tab,
+                    tx0 + t as f32 * tw + 20.0,
+                    274.0,
+                    22.0,
+                    col,
+                );
+                if sel {
+                    draw_rectangle(
+                        tx0 + t as f32 * tw + 14.0,
+                        282.0,
+                        tab.len() as f32 * 11.0,
+                        3.0,
+                        Color::new(0.45, 1.0, 0.6, 1.0),
+                    );
+                }
+            }
+            let items: Vec<String> = if menu_sub == 0 {
+                if menu_tab == 4 {
+                    opts_rows.clone()
+                } else {
+                    MENU_TAB_ITEMS[menu_tab].iter().map(|s| s.to_string()).collect()
+                }
+            } else if menu_sub == 1 {
+                world_names.clone()
+            } else {
+                course_list(&worlds[menu_world])
+            };
+            let wstart = menu_window(menu_sel, items.len());
+            for i in wstart..(wstart + 9).min(items.len()) {
+                let sel = i == menu_sel;
+                let col = if sel {
+                    Color::new(0.45, 1.0, 0.6, 1.0)
+                } else {
+                    Color::new(0.75, 0.78, 0.82, 1.0)
+                };
+                let prefix = if sel { "> " } else { "  " };
+                draw_text(
+                    &format!("{prefix}{}", items[i]),
+                    cw / 2.0 - 120.0,
+                    330.0 + (i - wstart) as f32 * 46.0,
+                    26.0,
+                    col,
+                );
+            }
+            if menu_tab == 4 && menu_sub == 0 {
+                draw_text("A/D or click cycles the value · W/S picks a row · Tab switches tab",
+                    16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
+            } else {
+                draw_text("W/S or arrows · Enter flies · QUIT exits",
+                    16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
+            }
+        }
+
+        if cal_phase > 0 {
+            let (sw, sh) = (screen_width(), screen_height());
+            draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.88));
+            let title = match cal_phase {
+                1 => "CONNECT CONTROLLER",
+                2 => "CALIBRATION",
+                3 => "MAP CONTROLS",
+                _ => "CONTROLLER CALIBRATION",
+            };
+            let w = measure_text(title, None, 40, 1.0).width;
+            draw_text(title, (sw - w) / 2.0, 80.0, 40.0, WHITE);
+            if cal_phase == 1 {
+                // device picker first, then the controller kind, so the
+                // chosen js node is the one that gets read
+                draw_text("DEVICES", 80.0, 170.0, 20.0,
+                    Color::new(1.0, 1.0, 1.0, 0.7));
+                let mut k = 0usize;
+                for d in (0..4).filter(|&i| pad_dev_exists(i)) {
+                    let y = 210.0 + k as f32 * 34.0;
+                    draw_text(
+                        format!("{}   /dev/input/js{d}", pad_dev_name(d)),
+                        100.0,
+                        y,
+                        20.0,
+                        if k == cal_dev {
+                            Color::new(0.4, 0.9, 1.0, 1.0)
+                        } else {
+                            Color::new(1.0, 1.0, 1.0, 0.7)
+                        },
+                    );
+                    k += 1;
+                }
+                if k == 0 {
+                    draw_text("none detected - plug in a controller",
+                        100.0, 210.0, 20.0, Color::new(1.0, 0.6, 0.4, 1.0));
+                }
+                const OPTS: [&str; 3] =
+                    ["GAME CONTROLLER", "FPV RADIO CONTROLLER", "SKIP"];
+                draw_text("TYPE", sw / 2.0 + 60.0, 170.0, 20.0,
+                    Color::new(1.0, 1.0, 1.0, 0.7));
+                for (i, o) in OPTS.iter().enumerate() {
+                    let y = 210.0 + i as f32 * 34.0;
+                    draw_text(
+                        o,
+                        sw / 2.0 + 80.0,
+                        y,
+                        20.0,
+                        if i == cal_sel {
+                            Color::new(0.4, 0.9, 1.0, 1.0)
+                        } else {
+                            Color::new(1.0, 1.0, 1.0, 0.7)
+                        },
+                    );
+                }
+                draw_text("W/S device · A/D type · ENTER connect",
+                    16.0, sh - 40.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
+            } else if cal_phase == 3 {
+                const ROWS: [&str; 4] = ["PITCH", "ROLL", "YAW", "THROTTLE"];
+                let raw = *PAD_RAW.lock().unwrap();
+                for (i, r) in ROWS.iter().enumerate() {
+                    let y = 190.0 + i as f32 * 44.0;
+                    let ax = cal_map[i];
+                    let v = raw.map(|r| norm_axis(ax, r[ax])).unwrap_or(0.0);
+                    draw_text(
+                        format!("{}   axis {}   {}",
+                            r, ax, if cal_inv[i] { "INVERTED" } else { "" }),
+                        60.0,
+                        y,
+                        22.0,
+                        if i == cal_sel {
+                            Color::new(0.4, 0.9, 1.0, 1.0)
+                        } else {
+                            WHITE
+                        },
+                    );
+                    draw_rectangle(500.0, y - 18.0, 300.0, 22.0,
+                        Color::new(1.0, 1.0, 1.0, 0.15));
+                    draw_rectangle(
+                        647.0 + v * 147.0,
+                        y - 18.0,
+                        6.0,
+                        22.0,
+                        Color::new(0.4, 0.9, 1.0, 0.9),
+                    );
+                }
+                draw_text("W/S row · A/D axis · T invert · ENTER save & continue",
+                    16.0, sh - 40.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
+            } else {
+                // port of GUI__Common_Dialogs_W_Calibration: two stick
+                // panels with live horizontal + vertical coverage bars, the
+                // instruction line, the LIMIT THROTTLE checkbox and the
+                // CANCEL / CONFIRM buttons - no prompts, no timer
+                let raw = *PAD_RAW.lock().unwrap();
+                let instr = "Move your axes in the corners until all the bars are full.";
+                let iw = measure_text(instr, None, 22, 1.0).width;
+                draw_text(instr, (sw - iw) / 2.0, 140.0, 22.0,
+                    Color::new(1.0, 1.0, 1.0, 0.85));
+                let detected = raw.is_some() || (0..4).any(pad_dev_exists);
+                if !detected {
+                    draw_text("no controller detected - plug it in",
+                        16.0, 176.0, 16.0, Color::new(1.0, 0.6, 0.4, 1.0));
+                }
+                let pm = {
+                    let pr = PAD_RANGE.lock().unwrap();
+                    let g = PAD_MAX.lock().unwrap();
+                    let mut d = [0.0f32; 8];
+                    for a in 0..8 {
+                        d[a] = pr[a].max(g[a]);
+                    }
+                    d
+                };
+                for stick in 0..2 {
+                    let (a0, a1) = if cal_kind == 1 {
+                        if stick == 0 { (2, 3) } else { (0, 1) }
+                    } else if stick == 0 { (0, 1) } else { (2, 3) };
+                    let cx = sw / 2.0 + if stick == 0 { -170.0 } else { 170.0 };
+                    let cy = 340.0;
+                    let track = 240.0;
+                    let x0 = cx - track / 2.0;
+                    let y0 = cy - track / 2.0;
+                    let label = if stick == 0 { "LEFT STICK" } else { "RIGHT STICK" };
+                    let lw = measure_text(label, None, 20, 1.0).width;
+                    draw_text(label, cx - lw / 2.0, y0 - 16.0, 20.0,
+                        Color::new(1.0, 1.0, 1.0, 0.8));
+                    draw_rectangle_lines(x0, y0, track, track, 2.0,
+                        Color::new(1.0, 1.0, 1.0, 0.4));
+                    // coverage bars: vertical up the left edge and horizontal
+                    // along the bottom, green once the axis is full
+                    for (k, &a) in [a1, a0].iter().enumerate() {
+                        let d_of =
+                            (cal_hi[a] - cal_rest[a]).max(cal_rest[a] - cal_lo[a]);
+                        let c = (d_of / pm[a].max(1.0)).clamp(0.0, 1.0);
+                        let col = if c >= 0.95 {
+                            Color::new(0.4, 1.0, 0.5, 0.85)
+                        } else {
+                            Color::new(0.4, 0.9, 1.0, 0.8)
+                        };
+                        if k == 0 {
+                            draw_rectangle(
+                                x0 + 8.0,
+                                y0 + track - 8.0 - c * (track - 16.0),
+                                14.0,
+                                c * (track - 16.0),
+                                col,
+                            );
+                        } else {
+                            draw_rectangle(
+                                x0 + 8.0,
+                                y0 + track - 22.0,
+                                c * (track - 16.0),
+                                14.0,
+                                col,
+                            );
+                        }
+                    }
+                    // live crosshair so the user sees exactly which axes move
+                    let v0 = raw.map(|r| norm_axis(a0, r[a0])).unwrap_or(0.0);
+                    let v1 = raw.map(|r| norm_axis(a1, r[a1])).unwrap_or(0.0);
+                    draw_circle(
+                        cx + v0 * (track / 2.0 - 16.0),
+                        cy - v1 * (track / 2.0 - 16.0),
+                        9.0,
+                        Color::new(1.0, 1.0, 1.0, 0.9),
+                    );
+                }
+                // LIMIT THROTTLE checkbox, copied from the original dialog
+                let cbx = 60.0;
+                let cby = sh - 150.0;
+                draw_rectangle(cbx, cby, 22.0, 22.0, Color::new(1.0, 1.0, 1.0, 0.5));
+                if cal_limit_thr {
+                    draw_line(cbx + 3.0, cby + 9.0, cbx + 8.0, cby + 16.0, 2.0,
+                        Color::new(0.4, 1.0, 0.5, 1.0));
+                    draw_line(cbx + 8.0, cby + 16.0, cbx + 18.0, cby + 5.0, 2.0,
+                        Color::new(0.4, 1.0, 0.5, 1.0));
+                    draw_text("* THROTTLE 0 AT MIDDLE is activated",
+                        cbx, cby + 44.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
+                }
+                draw_text("LIMIT THROTTLE  (L)", cbx + 32.0, cby + 18.0, 18.0, WHITE);
+                // CANCEL / SB_Button_Confirm, like the original dialog
+                for (bx, txt, col) in [
+                    (60.0f32, "CANCEL", Color::new(1.0, 1.0, 1.0, 0.8)),
+                    (sw - 210.0, "CONFIRM", Color::new(0.4, 0.9, 1.0, 0.9)),
+                ] {
+                    let by = sh - 74.0;
+                    draw_rectangle(
+                        bx, by, 150.0, 44.0,
+                        Color::new(col.r, col.g, col.b, 0.18),
+                    );
+                    draw_rectangle_lines(bx, by, 150.0, 44.0, 2.0, col);
+                    let tw2 = measure_text(txt, None, 24, 1.0).width;
+                    draw_text(txt, bx + (150.0 - tw2) / 2.0, by + 30.0, 24.0, WHITE);
+                }
+            }
+        }
+
+        if paused && !menu {
+            let (sw, sh) = (screen_width(), screen_height());
+            draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.55));
+            let msg = "PAUSED";
+            let w = measure_text(msg, None, 56, 1.0).width;
+            draw_text(msg, (sw - w) / 2.0, sh / 2.0 - 20.0, 56.0, WHITE);
+            let msg2 = "ESC resume   ·   R restart   ·   Q quit to menu";
+            let w2 = measure_text(msg2, None, 20, 1.0).width;
+            draw_text(msg2, (sw - w2) / 2.0, sh / 2.0 + 24.0, 20.0, Color::new(1.0, 1.0, 1.0, 0.8));
+        }
+
+        // drawn mouse pointer for every screen the mouse is used on: the
+        // hardware cursor was reported invisible on the user's setup
+        if menu || cal_phase > 0 || paused {
+            let (mx, my) = mouse_position();
+            draw_triangle(
+                Vec2::new(mx, my),
+                Vec2::new(mx, my + 17.0),
+                Vec2::new(mx + 5.5, my + 12.0),
+                WHITE,
+            );
+            draw_triangle(
+                Vec2::new(mx, my + 17.0),
+                Vec2::new(mx + 5.5, my + 12.0),
+                Vec2::new(mx + 9.5, my + 21.0),
+                WHITE,
+            );
+            draw_triangle(
+                Vec2::new(mx, my),
+                Vec2::new(mx + 5.5, my + 12.0),
+                Vec2::new(mx + 9.5, my + 21.0),
+                Color::new(0.0, 0.0, 0.0, 0.6),
+            );
+        }
+
+        frame += 1;
+        if let Some(path) = &shot {
+            if frame == shot_frame {
+                eprintln!(
+                    "shot state: tick={tick} countdown={:.2} race_t={:.2} racing={} pitch={:.0}deg roll={:.0}deg",
+                    countdown, drone.race_t, drone.racing,
+                    drone.pitch.to_degrees(), drone.roll.to_degrees()
+                );
+                eprintln!("screen {}x{}", screen_width(), screen_height());
+                let img = get_screen_data();
+                eprintln!("framebuffer {}x{}", img.width as i32, img.height as i32);
+                img.export_png(path);
+                println!("shot -> {}", path);
+            }
+        }
+        if want_finish_shot {
+            want_finish_shot = false;
+            if let Some(p) = &finish_shot {
+                let img = get_screen_data();
+                img.export_png(p);
+                eprintln!("shot on finish -> {p}");
+            }
+        }
+        next_frame().await;
+    }
+}
