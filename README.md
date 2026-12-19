@@ -619,3 +619,25 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
     TIME once a run finishes, NEW RECORD on the finish screen, and every
     HUD string drawn with a dark drop shadow (`hud_text`) so it reads over
     snow, sand and bright sky.
+
+## Round 23 - ghost replay persisted (issue #6)
+
+- `Ghost { course, time, s: Vec<[t, px,py,pz, qx,qy,qz,qw]> }`, one sample
+  per `GHOST_DT` (1/30 s) of race time, so the replay does not depend on
+  the frame rate the run was flown at. `Ghost::at(t)` lerps position and
+  slerps attitude between the bracketing samples; a recorded sample
+  replays bit-exact.
+- A new best time writes `ghost_<World>_<Course>.json` next to
+  controller.json/options.json (cwd first, then the exe dir, via
+  `data_paths`). It is loaded at boot and on every course switch, so BEST
+  and the ghost survive a restart. `ghost_*.json` is git-ignored.
+  TRYP_WARP runs never write a file.
+- The ghost is a translucent cyan quad (body, arms, motor pods, prop
+  discs, alpha 0.55/0.35) oriented with the recorded attitude.
+- `ghost_tests::ghost_replay_is_deterministic_over_60s`: 60 s of scripted
+  flight at 120 Hz, recorded like the main loop; a second run produces the
+  identical ghost, the JSON round trip is lossless, every sample replays
+  exactly and every live frame replays within 5 cm / 1 deg.
+- Headless check: a 86.76 s demo run saved 1949 samples; the next boot
+  logged `ghost: loaded`, showed BEST 86.76, and the cyan ghost flew ahead
+  through gate 4.

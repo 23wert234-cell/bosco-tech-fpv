@@ -763,6 +763,83 @@ fn save_opts(o: &Opts) {
     }
 }
 
+/// AC_GhostRecorder: the replica records its own best run per course (the
+/// shipped SG_RaceGhost.uasset has an empty GhostData array). One sample per
+/// GHOST_DT of race time, [t, px, py, pz, qx, qy, qz, qw], so the replay is
+/// indexed by race time and independent of the frame rate it was flown at.
+const GHOST_DT: f32 = 1.0 / 30.0;
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, Debug, PartialEq)]
+struct Ghost {
+    course: String,
+    time: f32,
+    s: Vec<[f32; 8]>,
+}
+
+impl Ghost {
+    fn clear(&mut self) {
+        self.s.clear();
+        self.time = 0.0;
+    }
+    fn record(&mut self, t: f32, pos: Vec3, rot: Quat) {
+        if self.s.last().map_or(true, |l| t >= l[0] + GHOST_DT) {
+            self.s.push([t, pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w]);
+        }
+    }
+    /// pose at race time t: position lerp + attitude slerp between the two
+    /// bracketing samples (a recorded sample replays bit-exact); None
+    /// before the first or after the last sample
+    fn at(&self, t: f32) -> Option<(Vec3, Quat)> {
+        let s = &self.s;
+        let (first, last) = (s.first()?, s.last()?);
+        if t < first[0] || t > last[0] {
+            return None;
+        }
+        let k = s.partition_point(|x| x[0] <= t).saturating_sub(1);
+        let a = s[k];
+        let b = s[(k + 1).min(s.len() - 1)];
+        let pa = Vec3::new(a[1], a[2], a[3]);
+        let qa = Quat::from_xyzw(a[4], a[5], a[6], a[7]);
+        if b[0] <= a[0] || t == a[0] {
+            return Some((pa, qa));
+        }
+        let f = (t - a[0]) / (b[0] - a[0]);
+        let pb = Vec3::new(b[1], b[2], b[3]);
+        let qb = Quat::from_xyzw(b[4], b[5], b[6], b[7]);
+        Some((pa.lerp(pb, f), qa.slerp(qb, f)))
+    }
+}
+
+/// ghost_<World>_<Course>.json, next to controller.json / options.json
+fn ghost_name(course: &str) -> String {
+    format!("ghost_{}.json", course.replace(['/', '\\', ' '], "_"))
+}
+
+fn load_ghost(course: &str) -> Option<Ghost> {
+    for p in data_paths(&ghost_name(course)) {
+        if let Ok(js) = std::fs::read(&p) {
+            if let Ok(g) = serde_json::from_slice::<Ghost>(&js) {
+                if g.course == course && !g.s.is_empty() && g.time > 0.0 {
+                    return Some(g);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn save_ghost(g: &Ghost) {
+    if let Ok(js) = serde_json::to_string(g) {
+        for p in data_paths(&ghost_name(&g.course)) {
+            if std::fs::write(&p, &js).is_ok() {
+                eprintln!("ghost: saved {} samples ({:.2} s) to {}", g.s.len(), g.time, p.display());
+                return;
+            }
+        }
+    }
+    eprintln!("ghost: save FAILED - no writable location for {}", ghost_name(&g.course));
+}
+
 /// fixed per-channel sign: Linux js reports X-right = +, Y-up = -, so
 /// pitch/throttle/yaw need flipping (+yaw turns left in the flight model)
 /// and roll does not. Applied once here; gameplay code stays sign-free.
@@ -2031,9 +2108,13 @@ async fn main() {
         );
     }
     // AC_GhostRecorder: current-run trace and the best run for replay
-    let mut ghost_rec: Vec<(f32, f32, f32, f32)> = Vec::new();
-    let mut ghost_best: Vec<(f32, f32, f32, f32)> = Vec::new();
-    let mut best_t = f32::MAX;
+    let mut ghost_rec = Ghost::default();
+    // the best run of the current course, persisted across restarts
+    let mut ghost_best = load_ghost(&course_key).unwrap_or_default();
+    let mut best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
+    if best_t < f32::MAX {
+        eprintln!("ghost: loaded {} ({:.2} s, {} samples)", course_key, best_t, ghost_best.s.len());
+    }
     let mut finish_wall: Option<std::time::Instant> = None;
 
     eprintln!(
@@ -2577,8 +2658,8 @@ async fn main() {
                 let key = format!("{}/{}", w.world, course);
                 if key != course_key {
                     course_key = key;
-                    ghost_best.clear();
-                    best_t = f32::MAX;
+                    ghost_best = load_ghost(&course_key).unwrap_or_default();
+                    best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
                     best_medal = None;
                 }
                 race_label = format!("{} / {}", pretty_world(&w.world), course.to_uppercase());
@@ -2669,9 +2750,9 @@ async fn main() {
         if gate_pop > 0.0 {
             gate_pop -= dt;
         }
-        // record the current run for the ghost (every other frame)
-        if !menu && drone.racing && !drone.finished && tick % 2 == 0 {
-            ghost_rec.push((drone.race_t, drone.pos.x, drone.pos.y, drone.pos.z));
+        // record the current run for the ghost (GHOST_DT of race time)
+        if !menu && drone.racing && !drone.finished {
+            ghost_rec.record(drone.race_t, drone.pos, drone.rot);
         }
         // leaving the valley volume trips DisqualifySphere (AC_GateManager
         // spawns one per course); DQ plays the fail sting then restarts
@@ -2745,12 +2826,18 @@ async fn main() {
             if drone.race_t < best_t {
                 best_t = drone.race_t;
                 ghost_best = ghost_rec.clone();
-                if warp_t.is_some() && ghost_best.len() < 10 {
+                ghost_best.course = course_key.clone();
+                ghost_best.time = drone.race_t;
+                if warp_t.is_some() && ghost_best.s.len() < 10 {
                     // a warped run records nothing useful: seed a synthetic
                     // sweep of the course so the replay path can be checked
-                    ghost_best = (0..=60)
-                        .map(|i| (i as f32, 0.0, 5.0, -(i as f32) * 11.0))
-                        .collect();
+                    ghost_best.s.clear();
+                    for i in 0..=60 {
+                        let t = i as f32;
+                        ghost_best.record(t, Vec3::new(0.0, 5.0, -t * 11.0), Quat::IDENTITY);
+                    }
+                } else if !ghost_best.s.is_empty() {
+                    save_ghost(&ghost_best);
                 }
             }
             finish_wall = Some(std::time::Instant::now());
@@ -2994,29 +3081,24 @@ async fn main() {
             }
         }
         // ghost replay (AC_GhostRecorder): the best run flies the course
-        // again as a dark quad while the current run is live
-        if !menu && !ghost_best.is_empty() && drone.racing && !drone.finished {
-            let t = drone.race_t;
-            let mut k = 0usize;
-            while k + 1 < ghost_best.len() && ghost_best[k + 1].0 < t {
-                k += 1;
+        // again as a translucent quad while the current run is live
+        if !menu && drone.racing && !drone.finished {
+            if let Some((gp, gq)) = ghost_best.at(drone.race_t) {
+                let m = Mat4::from_quat(gq);
+                let body = Color::new(0.45, 0.9, 1.0, 0.55);
+                let prop = Color::new(0.7, 0.95, 1.0, 0.35);
+                let put = |local: Vec3, size: Vec3, col: Color| {
+                    draw_cube(gp + (m * local.extend(1.0)).truncate(), size, None, col);
+                };
+                put(Vec3::ZERO, Vec3::new(0.16, 0.06, 0.22), body);
+                for k in 0..4 {
+                    let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
+                    let tip = Vec3::new(a.sin() * 0.16, 0.0, a.cos() * 0.16);
+                    put(tip * 0.5, Vec3::new(0.05, 0.03, 0.05), body);
+                    put(tip, Vec3::new(0.05, 0.04, 0.05), body);
+                    put(tip + Vec3::new(0.0, 0.04, 0.0), Vec3::new(0.14, 0.01, 0.14), prop);
+                }
             }
-            let a = ghost_best[k];
-            let b = ghost_best[(k + 1).min(ghost_best.len() - 1)];
-            let span = (b.0 - a.0).max(1e-4);
-            let f = ((t - a.0) / span).clamp(0.0, 1.0);
-            let gp = Vec3::new(
-                a.1 + (b.1 - a.1) * f,
-                a.2 + (b.2 - a.2) * f,
-                a.3 + (b.3 - a.3) * f,
-            );
-            draw_cube(gp, Vec3::new(0.45, 0.18, 0.45), None, Color::new(0.16, 0.17, 0.2, 1.0));
-            draw_cube(
-                gp + Vec3::new(0.0, 0.16, 0.0),
-                Vec3::new(0.12, 0.1, 0.12),
-                None,
-                Color::new(0.1, 0.1, 0.12, 1.0),
-            );
         }
         // drone model (chase view)
         if !fpv {
@@ -3767,6 +3849,7 @@ async fn main() {
                     d_pitch.to_degrees(), d_roll.to_degrees()
                 );
                 eprintln!("screen {}x{}", screen_width(), screen_height());
+                eprintln!("shot ghost: {:?} drone {:?} cam {:?} -> {:?} menu {}", ghost_best.at(drone.race_t).map(|g| g.0), drone.pos, cam.position, cam.target, menu);
                 let img = get_screen_data();
                 eprintln!("framebuffer {}x{}", img.width as i32, img.height as i32);
                 img.export_png(path);
@@ -3881,6 +3964,71 @@ mod tests {
         let mut gates: Vec<Gate> = Vec::new();
         d.update(0.016, 0.0, 0.0, 0.0, -1.0, 1.0, [1.0; 3], &mut gates, &t, true);
         assert!(d.rpm.is_finite() && d.pos.is_finite());
+    }
+}
+
+#[cfg(test)]
+mod ghost_tests {
+    use super::*;
+
+    /// 60 s of simulated flight at a fixed 120 Hz step with scripted stick
+    /// input, recorded exactly like the main loop records a run
+    fn fly_60s() -> (Ghost, Vec<(f32, Vec3, Quat)>) {
+        let pal = palette_for("QuarryValley");
+        let mut gates = build_gates(pal.seed, true, &pal.course);
+        let terrain = Terrain { h: vec![-80.0; 161 * 161] };
+        let mut d = Drone::new();
+        d.racing = true;
+        d.pos.y = 20.0;
+        let mut g = Ghost { course: "QuarryValley/QuarryMaster".into(), ..Default::default() };
+        let mut truth = Vec::new();
+        let dt = 1.0 / 120.0;
+        let mut t = 0.0f32;
+        while d.race_t < 60.0 {
+            t += dt;
+            let pitch = (t * 0.7).sin() * 0.3;
+            let roll = (t * 0.45).sin() * 0.4;
+            let yaw = (t * 0.2).cos() * 0.3;
+            let thr = 0.55 + (t * 0.9).sin() * 0.1;
+            d.update(dt, pitch, roll, yaw, thr, 1.0, [1.0; 3], &mut gates, &terrain, true);
+            g.record(d.race_t, d.pos, d.rot);
+            truth.push((d.race_t, d.pos, d.rot));
+        }
+        g.time = d.race_t;
+        (g, truth)
+    }
+
+    #[test]
+    fn ghost_replay_is_deterministic_over_60s() {
+        let (g, truth) = fly_60s();
+        assert!(g.time >= 60.0 && g.s.len() >= 1700, "{} samples", g.s.len());
+        assert!(truth.iter().all(|(_, p, q)| p.is_finite() && q.is_finite()));
+        // the sim itself is deterministic: a second run records the same file
+        let (g2, _) = fly_60s();
+        assert_eq!(g, g2);
+        // save -> load round trip through the real file path
+        let dir = std::env::temp_dir().join(format!("tryp_ghost_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join(ghost_name(&g.course));
+        std::fs::write(&f, serde_json::to_string(&g).unwrap()).unwrap();
+        let back: Ghost = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(back, g);
+        // every recorded sample replays bit-exact, and every live frame in
+        // between replays within a few cm / a degree of where the drone was
+        for s in &back.s {
+            let (p, q) = back.at(s[0]).unwrap();
+            assert_eq!(&[p.x, p.y, p.z, q.x, q.y, q.z, q.w][..], &s[1..]);
+        }
+        let mut worst = (0.0f32, 0.0f32);
+        for (t, p, q) in &truth {
+            let Some((gp, gq)) = back.at(*t) else { continue };
+            worst.0 = worst.0.max((gp - *p).length());
+            worst.1 = worst.1.max(gq.angle_between(*q).to_degrees());
+        }
+        assert!(worst.0 < 0.05 && worst.1 < 1.0, "worst replay error {worst:?}");
+        // outside the recorded span there is no ghost
+        assert!(back.at(-1.0).is_none() && back.at(back.time + 1.0).is_none());
     }
 }
 
