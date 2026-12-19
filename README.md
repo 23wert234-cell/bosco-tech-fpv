@@ -984,3 +984,9 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - Broken trees topple about their base away from the drone over 0.7 s (ease-out to ~83 degrees). Crates are crushed flat. Drawn by pushing `Obstacle::fallen_model()` around `draw_obstacle`.
 - Everything stands back up on every restart path (R, auto-restart after the results card, disqualification, race start).
 - Test `breakables_snap_on_hard_hits_and_rock_never_does`.
+
+## Round 36: frustum culling (#120)
+
+- `Frustum::from_matrix(cam.matrix())` pulls the six clip planes out of the camera matrix every frame (Gribb/Hartmann, GL clip space). `sees(c, r)` rejects a bounding sphere only when it lies fully outside one plane.
+- Landmarks are culled with their box half-diagonal. Obstacles are culled with a sphere around the whole stack (centre at half height, radius max(height, 3r)), so a toppled tree still fits. Collision is untouched because only drawing is skipped.
+- Test `frustum_culls_only_what_is_fully_off_screen` (ahead, behind, far right, above, and a sphere straddling the edge).
