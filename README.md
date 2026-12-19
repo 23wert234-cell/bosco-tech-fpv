@@ -134,6 +134,20 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Round-17: calibration system deleted and rebuilt from the original's
+  ground-truth assets (GUI__Common_Dialogs_W_Calibration + IMC_Player in
+  pakchunk100). The user's symptoms (right stick half-dead, left stick Y
+  inverted) came from the assignment machinery, so it is gone: channels are
+  bound to physical axes by ONE fixed table per controller kind
+  (`chan_axes`: gamepad pitch/roll/yaw/thr = axes 3/2/0/1, radio 3/0/1/2),
+  exactly like the original's getLeft/RightHorizontal/VerticalStickValue
+  getters; per-channel signs (`chan_sign`: roll +1, the rest -1 for Linux
+  js_event Y-up and the replica's yaw convention) are folded in at
+  normalisation. Saved files are ver 2 - `controller.json` from older
+  builds is discarded and the user recalibrates. Phases are now just
+  1=CONNECT and 2=the bar screen; CONFIRM/ENTER writes
+  `controller.json` with per-channel min/max (the original's
+  PitchMin/Max…TrottleMin/Max fields) and returns to the menu.
 - Round-16 playtest residuals, three fixes: (a) the calibration bar panels
   now rewire mis-wired sticks - per-axis travel from rest (`cal_act`) is
   tracked and if either of a panel's default axes stays silent the panel
