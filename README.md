@@ -840,3 +840,28 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   the tumbling quad.
 - Not done: controller rumble (Linux joydev has no force feedback; that
   needs evdev FF and is issue #43).
+
+## Round 31 - wind gusts (issue #36) and a real battery (issue #39)
+
+- Gusts: `gust_accel(t, wind_preset_mult, exposure, agl)` is slow noise from
+  incommensurate sines: bursts along the wind direction (up to ~2.2 m/s^2
+  at full exposure) plus a smaller lateral sway, scaled by the WIND preset
+  (OFF = none), the world's `gust_exposure` (alpine 1.3, desert 1.15,
+  industrial/rural 1.0, stadium 0.6, city 0.45) and height above ground
+  (sheltered near the floor, full by ~25 m). The main loop sets
+  `drone.gust` each frame and `Drone::update` integrates it; tests leave it
+  at zero. Gusts also feed the wind audio layer (round 29). No foliage
+  sway yet: there is no foliage to sway (#31).
+- Battery: pack current is now 45 A x (rpm fraction)^1.5 + 0.25 A per m/s
+  of airspeed (was rpm^2 only). The OSD BAT line shows percent plus
+  minutes left at the smoothed current draw ("BAT 90%  3:26"). Under 10%
+  it blinks red with a LOW BATTERY banner; at 0% the motors cut (target
+  rpm 0), the quad drops and lands or crashes (the round 27 ground rule),
+  and the banner reads BATTERY EMPTY.
+- Demo: still finishes all 26 QuarryMaster gates, but in 117.8 s instead
+  of 86.8 s. The autopilot does not correct for gusts and sometimes
+  grinds along a post before it gets through.
+- Tests: gusts are zero with WIND off, a ridge gusts >2x a street, gusts
+  are weaker near the ground and stay under 6 m/s^2; an empty pack cuts
+  the motors at full stick and the quad comes down; draw grows with
+  throttle.

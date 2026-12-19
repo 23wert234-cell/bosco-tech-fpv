@@ -1618,6 +1618,38 @@ struct Drone {
     /// impact speed of the last crash (m/s) and crashes this run (issue #27)
     crash_v: f32,
     crashes: u32,
+    /// gust acceleration (m/s^2, world) set by the main loop each frame
+    /// from `gust_accel` (issue #36); zero in tests unless set
+    gust: Vec3,
+    /// smoothed pack current for the OSD's minutes-left estimate (#39)
+    amps_avg: f32,
+}
+
+/// how exposed a world is to gusts (issue #36): ridges and open pits
+/// catch the wind, city streets and stadium bowls shelter it
+fn gust_exposure(kind: WorldKind) -> f32 {
+    match kind {
+        WorldKind::Alpine => 1.3,
+        WorldKind::Desert => 1.15,
+        WorldKind::Industrial | WorldKind::Rural => 1.0,
+        WorldKind::Stadium => 0.6,
+        WorldKind::City => 0.45,
+    }
+}
+
+/// Gust acceleration at time t (issue #36): slow noise built from
+/// incommensurate sines, mostly along the wind direction (bursts on top of
+/// the steady push) with a smaller lateral sway, scaled by the WIND preset,
+/// the world's exposure and height above ground (sheltered near the floor).
+fn gust_accel(t: f32, wind_mult: f32, exposure: f32, agl: f32) -> Vec3 {
+    let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
+    let along = Vec3::new(wr, 0.0, -wc);
+    let side = Vec3::new(wc, 0.0, wr);
+    let burst = (0.5 + 0.5 * (t * 0.37).sin() * (t * 0.13 + 1.1).sin()).powi(3)
+        + 0.25 * (t * 0.91 + 0.4).sin();
+    let sway = 0.6 * (t * 0.23 + 2.0).sin() + 0.4 * (t * 0.67).sin();
+    let height = (0.35 + agl / 25.0).min(1.4);
+    (along * burst * 2.2 + side * sway * 0.9) * (wind_mult * exposure * height)
 }
 
 /// collision tuning (issue #14)
@@ -1650,6 +1682,7 @@ impl Drone {
             crash_t: 0.0, tumble: Vec3::ZERO,
             ev_bump: false, ev_crash: false, ev_respawn: false,
             crash_v: 0.0, crashes: 0,
+            gust: Vec3::ZERO, amps_avg: 0.0,
         }
     }
 
@@ -1767,7 +1800,9 @@ impl Drone {
         }
         // crashed: the ESC cuts the motors and the props spin down to a
         // stop (issue #28); after the respawn they spool up from zero
-        let target = if self.crash_t > 0.0 {
+        // an empty pack also cuts the motors (issue #39): the quad drops
+        // and lands, or crashes if it comes down fast
+        let target = if self.crash_t > 0.0 || self.soc <= 0.0 {
             0.0
         } else {
             RPM_IDLE + (RPM_FULL - RPM_IDLE) * self.thr_cmd.powf(1.6)
@@ -1796,13 +1831,16 @@ impl Drone {
         }
 
         // battery: sag under load, capacity drain
-        let load = (self.rpm / RPM_FULL).powi(2);
-        let amps = load * 45.0;
+        // pack current (issue #39): motors draw ~ throttle^1.5 (as rpm
+        // fraction), plus drag work rising with airspeed
+        let load = (self.rpm / RPM_FULL).powf(1.5);
+        let amps = load * 45.0 + 0.25 * self.vel.length();
         let ocv = 19.2 + (25.2 - 19.2) * self.soc;
         self.pack_v = (ocv - amps * BATT_R * 6.0).max(15.0);
         self.amps = amps;
         let volts = self.pack_v / 22.2;
         self.soc = (self.soc - amps / self.batt_mah * dt / 3.6).max(0.0);
+        self.amps_avg += (amps - self.amps_avg) * (dt / 4.0).min(1.0);
 
         if self.crash_t > 0.0 {
             self.rot = (self.rot * Quat::from_scaled_axis(self.tumble * dt)).normalize();
@@ -1835,6 +1873,7 @@ impl Drone {
         self.vel.y -= G * dt;
         let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
         self.vel += Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_K * wind_mult * dt);
+        self.vel += self.gust * dt;
 
         let spv = self.vel.length();
         if spv > 0.01 {
@@ -4060,6 +4099,13 @@ async fn main() {
             if flip && drone.racing {
                 pit = 1.0; // forced full-forward: proves acro keeps looping
             }
+            let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z).max(0.0);
+            drone.gust = gust_accel(
+                get_time() as f32,
+                WIND_PRESET_MULT[wind_preset],
+                gust_exposure(cur_pal.kind),
+                agl,
+            );
             drone.update(
                 dt,
                 pit,
@@ -4323,7 +4369,9 @@ async fn main() {
             // wind layer: airspeed = ground velocity minus the wind preset's
             // air movement; ducks with the ESC pause like the motors
             let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
-            let air = drone.vel - Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_PRESET_MULT[wind_preset]);
+            // gusts (issue #36) are heard as well as felt
+            let air = drone.vel - Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_PRESET_MULT[wind_preset])
+                - drone.gust * 2.5;
             let wvol = (0.5 * wind_gain(air.length()) * mv * motor_fade * if paused { 0.0 } else { 1.0 })
                 .clamp(0.0, 1.0);
             wind_sm += (wvol - wind_sm) * (dt * 6.0).min(1.0);
@@ -4691,7 +4739,25 @@ async fn main() {
                 ..Default::default()
             },
         );
-        hud_text(&format!("BAT {:.0}%", drone.soc * 100.0), 44.0, 100.0, 18.0, WHITE);
+        // battery (issue #39): percent + minutes left at the current draw,
+        // like a real OSD's mAh/time estimate; flashes under 10%
+        {
+            let left_min = drone.soc * drone.batt_mah / 1000.0 / drone.amps_avg.max(1.0) * 60.0;
+            let low = drone.soc < 0.10;
+            let blink = (get_time() * 3.0) as i64 % 2 == 0;
+            let col = if low && blink { Color::new(1.0, 0.3, 0.25, 1.0) } else { WHITE };
+            let txt = if drone.soc <= 0.0 {
+                "BAT EMPTY".to_string()
+            } else {
+                format!("BAT {:.0}%  {}:{:02}", drone.soc * 100.0, left_min as u32, (left_min.fract() * 60.0) as u32)
+            };
+            hud_text(&txt, 44.0, 100.0, 18.0, col);
+            if low && blink {
+                let msg = if drone.soc <= 0.0 { "BATTERY EMPTY" } else { "LOW BATTERY" };
+                let tw = measure_text(msg, None, 32, 1.0).width;
+                hud_text(msg, (screen_width() - tw) / 2.0, screen_height() * 0.28, 32.0, Color::new(1.0, 0.3, 0.25, 1.0));
+            }
+        }
         hud_text(
             &format!(
                 "WIND {:.1} m/s @{:.0} deg {}",
@@ -5737,6 +5803,47 @@ mod tests {
         assert_eq!(wind_gain(0.0), 0.0);
         assert!(wind_gain(15.0) > 0.2 && wind_gain(15.0) < 0.6);
         assert!((wind_gain(40.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gusts_scale_with_preset_exposure_and_height() {
+        let calm = gust_accel(12.0, 0.0, 1.0, 20.0);
+        assert_eq!(calm, Vec3::ZERO, "WIND off = no gusts");
+        let peak = |exp: f32, agl: f32| {
+            (0..2000).map(|i| gust_accel(i as f32 * 0.1, 1.0, exp, agl).length()).fold(0.0f32, f32::max)
+        };
+        let ridge = peak(gust_exposure(WorldKind::Alpine), 20.0);
+        let street = peak(gust_exposure(WorldKind::City), 20.0);
+        assert!(ridge > 2.0 * street, "ridge {ridge} vs street {street}");
+        assert!(peak(1.0, 1.0) < peak(1.0, 20.0), "sheltered near the ground");
+        assert!(ridge < 6.0, "gusts push, they do not throw: {ridge} m/s^2");
+    }
+
+    #[test]
+    fn empty_battery_cuts_the_motors() {
+        let mut d = Drone::new();
+        d.racing = true;
+        d.on_pad = false;
+        d.acro = false;
+        d.pos.y = 30.0;
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        let mut gates: Vec<Gate> = Vec::new();
+        d.soc = 0.0;
+        for _ in 0..120 {
+            d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        assert!(d.rpm < 500.0, "full stick on an empty pack: rpm {}", d.rpm);
+        assert!(d.pos.y < 25.0, "it comes down: y {}", d.pos.y);
+        // and draw grows with throttle
+        let mut a = Drone::new();
+        a.racing = true;
+        a.on_pad = false;
+        a.update(0.5, 0.0, 0.0, 0.0, 0.3, 0.0, [1.0; 3], &mut gates, &t, true);
+        let mut b = Drone::new();
+        b.racing = true;
+        b.on_pad = false;
+        b.update(0.5, 0.0, 0.0, 0.0, 0.9, 0.0, [1.0; 3], &mut gates, &t, true);
+        assert!(b.amps > a.amps * 2.0, "{} vs {}", a.amps, b.amps);
     }
 
     #[test]
