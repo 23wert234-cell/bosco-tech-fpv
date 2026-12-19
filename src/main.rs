@@ -654,6 +654,20 @@ fn pad_kind() -> u8 {
     cal_now().map(|c| c.kind).unwrap_or(0)
 }
 
+/// controller.json is looked up in the current directory first, then next
+/// to the executable: running the binary from elsewhere (desktop shortcut,
+/// another folder) used to silently lose the calibration and fall back to
+/// the fixed axis table, which inverts sticks whose wiring differs.
+fn cal_paths() -> Vec<std::path::PathBuf> {
+    let mut v = vec![std::path::PathBuf::from("controller.json")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            v.push(dir.join("controller.json"));
+        }
+    }
+    v
+}
+
 /// fixed per-channel sign: Linux js reports X-right = +, Y-up = -, so
 /// pitch/throttle/yaw need flipping (+yaw turns left in the flight model)
 /// and roll does not. Applied once here; gameplay code stays sign-free.
@@ -1739,7 +1753,17 @@ async fn main() {
                 limit_thr: cal_limit_thr,
             };
             if let Ok(js) = serde_json::to_string_pretty(&cal) {
-                let _ = std::fs::write("controller.json", js);
+                let mut wrote = None;
+                for p in cal_paths() {
+                    if std::fs::write(&p, &js).is_ok() {
+                        wrote = Some(p);
+                        break;
+                    }
+                }
+                match wrote {
+                    Some(p) => eprintln!("controller: calibration saved to {}", p.display()),
+                    None => eprintln!("controller: calibration save FAILED - no writable controller.json location"),
+                }
             }
             *CAL.lock().unwrap() = Some(cal);
             cal_phase = 0;
@@ -1755,22 +1779,26 @@ async fn main() {
             chk_armed = false;
         }};
     }
-    let pad_cal_loaded = match std::fs::read("controller.json") {
-        Ok(js) => match serde_json::from_slice::<PadCal>(&js) {
-            // ver gates older file formats: a stale axis map from an
-            // earlier calibration build must not leak into the fixed one
-            Ok(c) if c.ver == 3 => {
-                *CAL.lock().unwrap() = Some(c);
-                true
+    // ver gates older file formats: a stale axis map from an earlier
+    // calibration build must not leak into the fixed one
+    let mut pad_cal_loaded = false;
+    for p in cal_paths() {
+        if let Ok(js) = std::fs::read(&p) {
+            if let Ok(c) = serde_json::from_slice::<PadCal>(&js) {
+                if c.ver == 3 {
+                    *CAL.lock().unwrap() = Some(c);
+                    pad_cal_loaded = true;
+                    eprintln!("controller: calibration loaded from {}", p.display());
+                    break;
+                }
             }
-            _ => false,
-        },
-        Err(_) => false,
-    };
-    eprintln!(
-        "controller: calibration {}",
-        if pad_cal_loaded { "loaded" } else { "missing" }
-    );
+        }
+    }
+    if !pad_cal_loaded {
+        eprintln!(
+            "controller: no ver-3 calibration file found (cwd or exe dir) - using the fixed axis table; if stick directions feel wrong run OPTIONS > RECALIBRATE"
+        );
+    }
     if !pad_cal_loaded && std::env::var("TRYP_NOCAL").is_err() {
         cal_phase = 1; // first run: ask gamepad vs radio, like the original
     }
