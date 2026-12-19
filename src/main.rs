@@ -1753,6 +1753,10 @@ struct Drone {
     gust: Vec3,
     /// smoothed pack current for the OSD's minutes-left estimate (#39)
     amps_avg: f32,
+    /// motor-torque roll kick (issue #87), rad/s of roll, decays fast
+    torque_roll: f32,
+    /// last frame's commanded yaw rate, rad/s (for the torque kick)
+    yaw_rate_prev: f32,
 }
 
 /// how exposed a world is to gusts (issue #36): ridges and open pits
@@ -1812,7 +1816,7 @@ impl Drone {
             crash_t: 0.0, tumble: Vec3::ZERO,
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, crashes: 0,
-            gust: Vec3::ZERO, amps_avg: 0.0,
+            gust: Vec3::ZERO, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
         }
     }
 
@@ -1993,6 +1997,15 @@ impl Drone {
         self.soc = (self.soc - amps / self.batt_mah * dt / 3.6).max(0.0);
         self.amps_avg += (amps - self.amps_avg) * (dt / 4.0).min(1.0);
 
+        // motor torque (issue #87): speeding up one diagonal pair to yaw
+        // left kicks the frame into a short right roll (and vice versa)
+        // until the props settle. Driven by the change of commanded yaw
+        // rate, so it follows the RATE profile and a steady yaw doesn't
+        // drift. The kick decays with a ~0.2 s time constant.
+        let yaw_rate = if self.acro { yaw * RATE_YAW * rate[2] } else { yaw * 220f32.to_radians() };
+        self.torque_roll = torque_kick(self.torque_roll, yaw_rate - self.yaw_rate_prev, dt);
+        self.yaw_rate_prev = yaw_rate;
+
         if self.crash_t > 0.0 {
             self.rot = (self.rot * Quat::from_scaled_axis(self.tumble * dt)).normalize();
             self.tumble *= (-1.2 * dt).exp();
@@ -2003,7 +2016,7 @@ impl Drone {
             let w = Vec3::new(
                 pitch * RATE_PITCH * rate[1],
                 yaw * RATE_YAW * rate[2],
-                -roll * RATE_ROLL * rate[0],
+                -roll * RATE_ROLL * rate[0] - self.torque_roll,
             ) * dt;
             if w.length_squared() > 0.0 {
                 self.rot = (self.rot * Quat::from_scaled_axis(w)).normalize();
@@ -2012,7 +2025,8 @@ impl Drone {
             let (p0, r0, y0) = self.euler();
             let k = (10.0 * dt).min(1.0);
             let p = p0 + (pitch * ANGLE_MAX - p0) * k;
-            let r = r0 + (roll * ANGLE_MAX - r0) * k;
+            // the torque kick leans the frame; angle mode then levels it
+            let r = r0 + (roll * ANGLE_MAX - r0) * k + self.torque_roll * dt;
             let y = y0 + yaw * 220f32.to_radians() * dt;
             self.rot = orient(y, p, r);
         }
@@ -2735,6 +2749,18 @@ fn ground_effect(agl: f32) -> (f32, f32) {
     }
     let k = (1.0 - agl.max(0.0) / GE_H).powi(2);
     (1.0 + GE_LIFT * k, GE_DAMP * k)
+}
+
+/// roll kick per rad/s of yaw-rate change (issue #87)
+const TORQUE_K: f32 = 0.18;
+/// decay of the kick, 1/s
+const TORQUE_DECAY: f32 = 5.0;
+
+/// one step of the motor-torque roll kick: add TORQUE_K per rad/s of yaw
+/// rate change (opposite sign: left yaw rolls right, so the kick has the
+/// yaw change's sign and is subtracted from the -roll axis), then decay
+fn torque_kick(prev: f32, d_yaw_rate: f32, dt: f32) -> f32 {
+    (prev + d_yaw_rate * TORQUE_K) * (-TORQUE_DECAY * dt).exp()
 }
 
 fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
@@ -7349,6 +7375,59 @@ mod collision_tests {
         }
         assert!(-last < 8.0, "touchdown {}", -last);
         assert!(-last > 5.0, "cushion, not a wall: {}", -last);
+    }
+
+    #[test]
+    fn yaw_input_kicks_a_small_opposite_roll_that_fades() {
+        let (mut gates, t, _) = setup();
+        let run = |acro: bool, gates: &mut Vec<Gate>| {
+            let mut d = Drone::new();
+            d.racing = true;
+            d.on_pad = false;
+            d.acro = acro;
+            d.pos = Vec3::new(300.0, 20.0, 300.0);
+            let dt = 1.0 / 120.0;
+            let mut peak = 0.0f32;
+            for k in 0..240 {
+                // full left yaw from t = 0, hover-ish throttle
+                d.update(dt, 0.0, 0.0, 1.0, 0.5, 0.0, [1.0; 3], gates, &t, true);
+                let r = d.euler().1;
+                if k < 60 {
+                    peak = peak.max(-r).max(r);
+                }
+            }
+            (peak, d.euler().1, d.torque_roll)
+        };
+        for acro in [true, false] {
+            let (peak, end_roll, end_kick) = run(acro, &mut gates);
+            assert!(peak > 0.5f32.to_radians(), "acro={acro}: kick too small {}", peak.to_degrees());
+            assert!(peak < 12f32.to_radians(), "acro={acro}: kick too big {}", peak.to_degrees());
+            assert!(end_kick.abs() < 1e-3, "kick fades under steady yaw");
+            if !acro {
+                assert!(end_roll.abs() < 1f32.to_radians(), "angle mode levels out");
+            }
+        }
+        // left yaw (positive) rolls right: same sign as a right-roll input
+        let mut d = Drone::new();
+        d.racing = true;
+        d.on_pad = false;
+        d.acro = true;
+        d.pos = Vec3::new(300.0, 20.0, 300.0);
+        for _ in 0..10 {
+            d.update(1.0 / 120.0, 0.0, 0.0, 1.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        let kicked = d.euler().1;
+        let mut d = Drone::new();
+        d.racing = true;
+        d.on_pad = false;
+        d.acro = true;
+        d.pos = Vec3::new(300.0, 20.0, 300.0);
+        for _ in 0..10 {
+            d.update(1.0 / 120.0, 0.0, 0.2, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        assert!(kicked * d.euler().1 > 0.0, "left yaw rolls right ({kicked} vs {})", d.euler().1);
+        // the kick scales with the RATE profile through the yaw-rate change
+        assert!(torque_kick(0.0, 2.0 * RATE_YAW, 0.0) > torque_kick(0.0, RATE_YAW, 0.0));
     }
 }
 
