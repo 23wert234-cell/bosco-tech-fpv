@@ -1121,7 +1121,7 @@ fn cal_paths() -> Vec<std::path::PathBuf> {
 /// OPTIONS-tab settings, persisted so a one-time fix (e.g. INVERT PITCH for
 /// a pad whose stick polarity differs from the fixed table) survives a
 /// restart instead of resetting every boot.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
 struct Opts {
     wind: usize,
     rate: usize,
@@ -1145,6 +1145,10 @@ struct Opts {
     /// colour-blind safe gates (issue #125); old files load with it off
     #[serde(default)]
     cb_gates: bool,
+    /// schema version (issue #123): files without it predate the version
+    /// field; load_opts bumps it to OPTIONS_VERSION while migrating
+    #[serde(default)]
+    version: u32,
 }
 
 /// Gate colours (issue #125). Default: rainbow frames, green next gate,
@@ -1329,13 +1333,74 @@ fn draw_minimap(x0: f32, y0: f32, size: f32, gates: &[Gate], next: usize, pos: V
     draw_triangle_lines(a, b, c, 1.0, BLACK);
 }
 
-fn load_opts() -> Option<Opts> {
-    for p in data_paths("options.json") {
-        if let Ok(js) = std::fs::read(&p) {
-            if let Ok(o) = serde_json::from_slice::<Opts>(&js) {
-                return Some(o);
+/// options.json schema version (issue #123): bump whenever a field is
+/// added; load_opts recognises older files and migrates them in place
+const OPTIONS_VERSION: u32 = 2;
+
+/// Every default an options.json key takes when an older schema file
+/// lacks it - the same values a fresh boot starts with, so migration and
+/// a fresh install cannot disagree (issue #123)
+fn opts_defaults() -> Opts {
+    Opts {
+        wind: 2,      // DA_DefaultWIndPreset
+        rate: 1,      // MEDIUM
+        audio: 4,     // AUDIO_LEVELS index -> 80%
+        expo: 2,      // EXPO_LEVELS index -> 0.30
+        fov: 2,       // FOV_LEVELS index -> 110
+        sens: 5,      // SENS_LEVELS index -> 100%
+        dz: 2,        // DEADZONE_LEVELS index -> 5%
+        sticks: true,
+        invert: true, // pilot default: pads report up as positive
+        music: true,
+        minimap: true,
+        vtx: false,
+        night: false,
+        cb_gates: false,
+        version: OPTIONS_VERSION,
+    }
+}
+
+/// issue #123: fill every schema key a parsed options.json is missing
+/// (or null) from opts_defaults, bump the schema version, and return the
+/// options plus the keys that had to be migrated so the caller can log
+/// it and write the file back. None if the merged object still does not
+/// typecheck against Opts.
+fn migrate_opts(v: &mut serde_json::Value) -> Option<(Opts, Vec<String>)> {
+    let mut migrated: Vec<String> = Vec::new();
+    let def = serde_json::to_value(opts_defaults()).ok()?;
+    if let (Some(obj), Some(dobj)) = (v.as_object_mut(), def.as_object()) {
+        for (k, dv) in dobj {
+            if !matches!(obj.get(k), Some(x) if !x.is_null()) {
+                obj.insert(k.clone(), dv.clone());
+                migrated.push(k.clone());
             }
         }
+        if obj.get("version").and_then(|x| x.as_u64()).unwrap_or(0) < OPTIONS_VERSION as u64 {
+            obj.insert("version".to_string(), serde_json::json!(OPTIONS_VERSION));
+        }
+    }
+    let o: Opts = serde_json::from_value(v.clone()).ok()?;
+    Some((o, migrated))
+}
+
+fn load_opts() -> Option<Opts> {
+    for p in data_paths("options.json") {
+        let Ok(js) = std::fs::read(&p) else { continue };
+        let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&js) else { continue };
+        // issue #123: an older schema must not silently lose the whole
+        // file - fill the missing keys, say which, and write it back on
+        // the current schema
+        let Some((o, migrated)) = migrate_opts(&mut v) else { continue };
+        if !migrated.is_empty() {
+            eprintln!(
+                "options: migrated missing key(s) {} -> schema v{OPTIONS_VERSION}",
+                migrated.join(", ")
+            );
+            if let Ok(js) = serde_json::to_string(&o) {
+                let _ = std::fs::write(&p, js);
+            }
+        }
+        return Some(o);
     }
     None
 }
@@ -3676,20 +3741,23 @@ async fn main() {
     // NewCheckpointTriangle, 3x NewCheckpointSquare, End (26 gates).
     // Positions are a procedural meander in the basin: the real per-checkpoint
     // transforms are still locked behind the sublevel name map.
-    let mut wind_preset = 2usize; // DA_DefaultWIndPreset unless cycled
-    let mut rate_profile = 1usize; // MEDIUM default
+    // issue #123: one defaults table shared by a fresh boot and the
+    // migration of an older options.json
+    let od = opts_defaults();
+    let mut wind_preset = od.wind; // DA_DefaultWIndPreset unless cycled
+    let mut rate_profile = od.rate; // MEDIUM default
     // OPTIONS-tab settings: the menu rows below cycle these live
-    let mut set_audio = 4usize; // AUDIO_LEVELS index -> 80%
-    let mut set_expo = 2usize; // EXPO_LEVELS index -> 0.30
-    let mut set_fov = 2usize; // FOV_LEVELS index -> 110
-    let mut set_sticks = true;
-    let mut set_invert = true; // pilot default: pads report up as positive
-    let mut set_music = true;
-    let mut set_sens = 5usize; // SENS_LEVELS index -> 100%
-    let mut set_dz = 2usize; // DEADZONE_LEVELS index -> 5%
-    let mut set_minimap = true;
-    let mut set_vtx = false;
-    let mut set_night = false;
+    let mut set_audio = od.audio; // AUDIO_LEVELS index -> 80%
+    let mut set_expo = od.expo; // EXPO_LEVELS index -> 0.30
+    let mut set_fov = od.fov; // FOV_LEVELS index -> 110
+    let mut set_sticks = od.sticks;
+    let mut set_invert = od.invert; // pilot default: pads report up as positive
+    let mut set_music = od.music;
+    let mut set_sens = od.sens; // SENS_LEVELS index -> 100%
+    let mut set_dz = od.dz; // DEADZONE_LEVELS index -> 5%
+    let mut set_minimap = od.minimap;
+    let mut set_vtx = od.vtx;
+    let mut set_night = od.night;
     let mut set_cb = std::env::var("TRYP_CB").is_ok();
     let mut stick_sm = [0.0f32; 3];
     // weather particles (issue #35), seeded on first race frame
@@ -4568,6 +4636,7 @@ async fn main() {
                     vtx: set_vtx,
                     night: set_night,
                     cb_gates: set_cb,
+                    version: OPTIONS_VERSION,
                 });
             };
             let wstart = menu_window(menu_sel, items.len());
@@ -7124,6 +7193,38 @@ mod tests {
         let js = r#"{"wind":1,"rate":1,"audio":3,"expo":2,"fov":2,"sens":5,"dz":2,"sticks":true,"invert":true,"music":true}"#;
         let o: Opts = serde_json::from_str(js).unwrap();
         assert!(o.minimap);
+    }
+
+    #[test]
+    fn migrate_opts_fills_missing_keys_and_bumps_version() {
+        // issue #123: an old schema file loads instead of vanishing
+        let mut v: serde_json::Value = serde_json::from_str(r#"{"wind":1}"#).unwrap();
+        let (o, migrated) = migrate_opts(&mut v).unwrap();
+        assert_eq!(o.wind, 1); // the key that was there survives
+        assert!(o.minimap); // and the missing ones take the defaults
+        assert!(!o.vtx);
+        assert_eq!(o.version, OPTIONS_VERSION);
+        assert!(migrated.contains(&"minimap".to_string()));
+        assert!(migrated.contains(&"version".to_string()));
+        assert!(!migrated.contains(&"wind".to_string()));
+    }
+
+    #[test]
+    fn migrate_opts_keeps_a_complete_file_untouched() {
+        let full = serde_json::to_value(opts_defaults()).unwrap();
+        let mut v = full.clone();
+        let (o, migrated) = migrate_opts(&mut v).unwrap();
+        assert!(migrated.is_empty());
+        assert_eq!(o, serde_json::from_value::<Opts>(full).unwrap());
+    }
+
+    #[test]
+    fn migrate_opts_bumps_an_older_version_field() {
+        let mut v = serde_json::to_value(opts_defaults()).unwrap();
+        v["version"] = serde_json::json!(1);
+        let (o, migrated) = migrate_opts(&mut v).unwrap();
+        assert_eq!(o.version, OPTIONS_VERSION);
+        assert!(migrated.is_empty()); // nothing missing: no log noise
     }
 
     #[test]
