@@ -1108,6 +1108,66 @@ fn default_true() -> bool {
     true
 }
 
+/// Results card (issue #37) + gate-by-gate duel (issue #42): centred card
+/// with time, gates, best, delta vs the previous best, medal, record and
+/// the keys; a split list on the left, each gate's delta vs the best run
+/// (green ahead, red behind) when a best existed.
+fn draw_results_card(
+    t: f32,
+    gates_done: u32,
+    gates_n: usize,
+    cmp: &(Vec<f32>, Vec<f32>, f32),
+    medal: &str,
+    record: bool,
+) {
+    let (w, h) = (360.0, 236.0);
+    let x = (screen_width() - w) / 2.0;
+    let y = 96.0;
+    draw_rectangle(x, y, w, h, Color::new(0.04, 0.05, 0.07, 0.82));
+    draw_rectangle_lines(x, y, w, h, 1.5, Color::new(0.45, 1.0, 0.6, 0.6));
+    let green = Color::new(0.45, 1.0, 0.6, 1.0);
+    let red = Color::new(1.0, 0.4, 0.35, 1.0);
+    let gold = Color::new(0.95, 0.85, 0.3, 1.0);
+    let grey = Color::new(0.75, 0.75, 0.8, 1.0);
+    hud_text("FINISH", x + 20.0, y + 36.0, 30.0, WHITE);
+    if record {
+        hud_text("NEW RECORD", x + w - 150.0, y + 34.0, 22.0, green);
+    }
+    hud_text(&format!("TIME   {t:.2} s"), x + 20.0, y + 72.0, 22.0, WHITE);
+    hud_text(&format!("GATES  {gates_done}/{gates_n}"), x + 20.0, y + 100.0, 20.0, grey);
+    let prev = cmp.2;
+    if prev < f32::MAX {
+        let d = t - prev;
+        hud_text(&format!("BEST   {prev:.2} s"), x + 20.0, y + 126.0, 20.0, gold);
+        hud_text(&format!("DELTA  {d:+.2} s"), x + 20.0, y + 152.0, 20.0, if d <= 0.0 { green } else { red });
+    } else {
+        hud_text("BEST   first run", x + 20.0, y + 126.0, 20.0, gold);
+    }
+    hud_text(&format!("MEDAL  {medal}"), x + 20.0, y + 178.0, 20.0, gold);
+    hud_text("R retry  ·  Q menu", x + 20.0, y + 218.0, 18.0, Color::new(1.0, 1.0, 1.0, 0.7));
+    // gate-by-gate splits vs the best run
+    let (mine, best) = (&cmp.0, &cmp.1);
+    if !mine.is_empty() && !best.is_empty() {
+        let rows = mine.len().min(best.len());
+        let per_col = 13usize;
+        let cols = rows.div_ceil(per_col);
+        let (px, py) = (16.0, 300.0);
+        draw_rectangle(px - 8.0, py - 24.0, 16.0 + cols as f32 * 118.0, 30.0 + per_col.min(rows) as f32 * 18.0, Color::new(0.04, 0.05, 0.07, 0.75));
+        hud_text("SPLITS VS BEST", px, py - 6.0, 16.0, grey);
+        for i in 0..rows {
+            let d = mine[i] - best[i];
+            let (c, r) = (i / per_col, i % per_col);
+            hud_text(
+                &format!("G{:<2} {d:+.2}", i + 1),
+                px + c as f32 * 118.0,
+                py + 16.0 + r as f32 * 18.0,
+                15.0,
+                if d <= 0.0 { green } else { red },
+            );
+        }
+    }
+}
+
 /// screen-edge vignette: a frame of quads whose outer edge has the colour
 /// and inner edge is transparent (used for the crash flash)
 fn draw_vignette(col: Color) {
@@ -1224,11 +1284,16 @@ struct Ghost {
     course: String,
     time: f32,
     s: Vec<[f32; 8]>,
+    /// race time at each gate pass (issue #42); older ghost files have
+    /// none and load with an empty list
+    #[serde(default)]
+    splits: Vec<f32>,
 }
 
 impl Ghost {
     fn clear(&mut self) {
         self.s.clear();
+        self.splits.clear();
         self.time = 0.0;
     }
     fn record(&mut self, t: f32, pos: Vec3, rot: Quat) {
@@ -3272,6 +3337,10 @@ async fn main() {
         eprintln!("ghost: loaded {} ({:.2} s, {} samples)", course_key, best_t, ghost_best.s.len());
     }
     let mut finish_wall: Option<std::time::Instant> = None;
+    // issue #42: live delta vs the best run's split at the last gate, and
+    // the finished run's (my splits, best's splits, previous best time)
+    let mut live_delta: Option<f32> = None;
+    let mut finish_cmp: (Vec<f32>, Vec<f32>, f32) = (Vec::new(), Vec::new(), f32::MAX);
 
     eprintln!(
         "boot: entering main loop, screen {}x{}",
@@ -4067,6 +4136,15 @@ async fn main() {
             paused = !paused;
             eprintln!("pause: {paused}");
         }
+        // results card: Q goes to the menu (R retry is the usual reset)
+        if drone.finished && !paused && !menu && is_key_pressed(KeyCode::Q) {
+            menu = true;
+            menu_sub = 0;
+            menu_sel = 0;
+            menu_from_race = true;
+            finish_wall = None;
+            eprintln!("menu: opened from the results card");
+        }
         if paused && is_key_pressed(KeyCode::Q) {
             // leave the pause for the menu overlay but STAY paused: the
             // user expects the pause to hold through the menu (the drone
@@ -4177,10 +4255,17 @@ async fn main() {
             let split = drone.race_t - last_gate_t;
             last_gate_t = drone.race_t;
             gate_pop = 1.3;
+            // per-gate split for the ghost duel (issue #42)
+            ghost_rec.splits.push(drone.race_t);
+            live_delta = ghost_best
+                .splits
+                .get(drone.next - 1)
+                .map(|b| drone.race_t - b);
+            let vs = live_delta.map_or(String::new(), |d| format!("   {d:+.2}"));
             gate_pop_txt = if drone.next >= gates.len() {
-                format!("FINISH  {:.2} s", drone.race_t)
+                format!("FINISH  {:.2} s{vs}", drone.race_t)
             } else {
-                format!("GATE {}/{}   +{:.1} s", drone.next, gates.len(), split)
+                format!("GATE {}/{}   +{:.1} s{vs}", drone.next, gates.len(), split)
             };
             if let Some(s) = &gate_snd {
                 macroquad::audio::play_sound(
@@ -4193,6 +4278,7 @@ async fn main() {
             // restart: splits count from the new start
             last_gate_t = 0.0;
             gate_pop = 0.0;
+            live_delta = None;
         }
         prev_next = drone.next;
         if gate_pop > 0.0 {
@@ -4219,8 +4305,9 @@ async fn main() {
         }
         // auto-restart a few seconds after the finish so the ghost of the
         // previous run can be flown against (mirrors nbRestart in GM_Race)
+        // (6 s: long enough to read the results card, issue #37)
         if drone.finished
-            && finish_wall.map_or(false, |w| w.elapsed().as_secs_f32() > 4.0)
+            && finish_wall.map_or(false, |w| w.elapsed().as_secs_f32() > 6.0)
         {
             drone = Drone::new();
             countdown = 3.0;
@@ -4282,6 +4369,9 @@ async fn main() {
             }
             // the NewMedal sting is the *record* sting: only on a best time
             new_record = drone.race_t < best_t;
+            // keep the run vs the best it raced against before a record
+            // overwrites the ghost (issue #42)
+            finish_cmp = (ghost_rec.splits.clone(), ghost_best.splits.clone(), best_t);
             if drone.race_t < best_t {
                 best_t = drone.race_t;
                 ghost_best = ghost_rec.clone();
@@ -4410,6 +4500,18 @@ async fn main() {
             cam.target = drone.pos + hf * 0.4;
             cam.up = Vec3::new(0.0, 1.0, 0.0);
             cam.fovy = 70f32.to_radians();
+        }
+        // finish (issue #37): the camera breaks to a slow orbit around the
+        // drone for the first 3 s of the results card
+        if let Some(w) = finish_wall.filter(|_| drone.finished) {
+            let e = w.elapsed().as_secs_f32();
+            if e < 3.0 {
+                let a = d_yaw + e * 1.1;
+                cam.position = drone.pos + Vec3::new(a.sin() * 4.0, 1.4 + e * 0.3, a.cos() * 4.0);
+                cam.target = drone.pos;
+                cam.up = Vec3::Y;
+                cam.fovy = 60f32.to_radians();
+            }
         }
         if shake > 0.01 {
             // camera shake: a few incommensurate sines, amplitude from the hit
@@ -4902,6 +5004,18 @@ async fn main() {
             draw_rectangle(cx - 1.0, cy - 1.0, 2.0, 2.0, WHITE);
         }
         hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        if let Some(d) = live_delta.filter(|_| !drone.finished) {
+            // live delta vs the best run at the last gate: OSD-style text
+            // plus a small bar (green ahead, red behind, +-2 s full scale)
+            let col = if d <= 0.0 { Color::new(0.45, 1.0, 0.6, 1.0) } else { Color::new(1.0, 0.4, 0.35, 1.0) };
+            let x = screen_width() - 150.0;
+            hud_text(&format!("DELTA {d:+.2}"), x, 158.0, 18.0, col);
+            draw_rectangle(x, 164.0, 120.0, 4.0, Color::new(1.0, 1.0, 1.0, 0.2));
+            let w = (d.abs() / 2.0).min(1.0) * 60.0;
+            let x0 = if d <= 0.0 { x + 60.0 - w } else { x + 60.0 };
+            draw_rectangle(x0, 164.0, w, 4.0, col);
+            draw_rectangle(x + 59.0, 162.0, 2.0, 8.0, WHITE);
+        }
         if drone.crashes > 0 {
             hud_text(&format!("CRASHES {}", drone.crashes), screen_width() - 150.0, 134.0, 18.0, Color::new(1.0, 0.4, 0.35, 1.0));
         }
@@ -4946,7 +5060,7 @@ async fn main() {
             );
         }
         // gate-pass popup with the split since the previous gate
-        if gate_pop > 0.0 && !menu {
+        if gate_pop > 0.0 && !menu && !drone.finished {
             let a = gate_pop.min(0.4) / 0.4;
             let w = measure_text(&gate_pop_txt, None, 30, 1.0).width;
             hud_text(
@@ -5026,33 +5140,18 @@ async fn main() {
             );
         }
         if drone.finished {
-            hud_text(
-                &format!("FINISH {:.2} s", drone.race_t),
-                screen_width() / 2.0 - 80.0,
-                120.0,
-                32.0,
-                WHITE,
-            );
-            if new_record {
-                hud_text(
-                    "NEW RECORD",
-                    screen_width() / 2.0 - 70.0,
-                    190.0,
-                    26.0,
-                    Color::new(0.45, 1.0, 0.6, 1.0),
-                );
-            }
             // medal ladder anchored to DA_QuarryValley_SimpleLine floats
             let mi = MEDAL_T
                 .iter()
                 .position(|t| drone.race_t < *t)
                 .unwrap_or(5);
-            hud_text(
-                &format!("MEDAL {}", MEDAL_N[mi]),
-                screen_width() / 2.0 - 70.0,
-                156.0,
-                24.0,
-                Color::new(0.95, 0.85, 0.3, 1.0),
+            draw_results_card(
+                drone.race_t,
+                drone.gates,
+                gates.len(),
+                &finish_cmp,
+                MEDAL_N[mi],
+                new_record,
             );
             // results ladder mirroring W_MedalsTimesRace: every rank with
             // its threshold, the earned one highlighted
@@ -5844,6 +5943,17 @@ mod tests {
         b.on_pad = false;
         b.update(0.5, 0.0, 0.0, 0.0, 0.9, 0.0, [1.0; 3], &mut gates, &t, true);
         assert!(b.amps > a.amps * 2.0, "{} vs {}", a.amps, b.amps);
+    }
+
+    #[test]
+    fn old_ghost_files_load_without_splits() {
+        let js = r#"{"course":"QuarryValley/QuarryMaster","time":86.8,"s":[[0.05,0,0,0,0,0,0,1]]}"#;
+        let g: Ghost = serde_json::from_str(js).unwrap();
+        assert!(g.splits.is_empty() && g.s.len() == 1);
+        let mut g2 = g.clone();
+        g2.splits = vec![3.1, 6.2];
+        let back: Ghost = serde_json::from_str(&serde_json::to_string(&g2).unwrap()).unwrap();
+        assert_eq!(back.splits, vec![3.1, 6.2]);
     }
 
     #[test]
