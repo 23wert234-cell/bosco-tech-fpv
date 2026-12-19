@@ -198,6 +198,11 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   resampled offline from the base blip (macroquad has no pitch API, same
   trick as the #115 pan variants). A crash, a restart or the finish resets
   the streak; a missing raised slot falls back to the base blip. PR #134.
+- UI click variation (issue #117): hover and confirm no longer repeat one
+  identical sample - two more short synth variants (ui_click_b/c.wav, 44.1
+  kHz mono, sine-envelope blips at different partials) join each event's
+  pool and a small clock-seeded LCG picks a slot uniformly at random per
+  event; the originals (ui_ratchet01, ui_click) stay in the pools. PR #136.
 
 - Start-gate trigger (#23): the match is held until the drone crosses gate 0
   (the only gate checked while held; crossing latches the clock, HUD shows
