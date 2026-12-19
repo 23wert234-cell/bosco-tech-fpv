@@ -797,17 +797,29 @@ fn make_prop() -> Vec<u8> {
             }
             let t = i as f32 / sr;
             let hiss = (lp1 - lp2) * 2.2;
-            // blade-pass tones: 360/720/1080 Hz + 128 Hz rumble, whole
-            // cycles in t_last; 6 Hz blade wobble (24 cycles in the loop)
-            let am = 0.94 + 0.06 * (2.0 * std::f32::consts::PI * 6.0 * t).sin();
-            let tone = 0.50 * (2.0 * std::f32::consts::PI * 360.0 * t).sin()
-                + 0.28 * (2.0 * std::f32::consts::PI * 720.0 * t).sin()
-                + 0.16 * (2.0 * std::f32::consts::PI * 1080.0 * t).sin()
-                + 0.30 * (2.0 * std::f32::consts::PI * 128.0 * t).sin();
-            // noise-forward mix: the blade-pass tones are what read as
-            // "ringing" whenever the throttle moved, so they stay a hint
-            // under the wash instead of a feature of it
-            let v = (hiss * 0.80 + tone * am * 0.16).clamp(-1.0, 1.0) * 0.6;
+            // a quad is tone-dominant, not noise: blade-pass fundamental +
+            // harmonic stack (whole cycles in t_last so the loop closes),
+            // chopped at the blade rate, narrow motor whine, 105 Hz rumble,
+            // and only a low wash of noise underneath - the old noise-forward
+            // mix read as white noise
+            let q = |f: f32| (f * t_last).round() / t_last;
+            let f0 = q(210.0);
+            let chop = 0.72 + 0.28 * (2.0 * std::f32::consts::PI * f0 * t).sin();
+            let mut tone = 0.0f32;
+            for (k, a) in [(1, 0.40f32), (2, 0.28), (3, 0.20), (4, 0.13), (5, 0.09), (6, 0.06)] {
+                let fc = q(210.0 * k as f32);
+                let fd = q(210.0 * k as f32 * 1.004);
+                tone += a * (2.0 * std::f32::consts::PI * fc * t).sin();
+                // detune pair -> slow beating, like two real props
+                tone += a * 0.5 * (2.0 * std::f32::consts::PI * fd * t).sin();
+            }
+            let whine = 0.10 * (2.0 * std::f32::consts::PI * q(3100.0) * t).sin()
+                + 0.05 * (2.0 * std::f32::consts::PI * q(5200.0) * t).sin();
+            let rumble = 0.22 * (2.0 * std::f32::consts::PI * q(105.0) * t).sin();
+            // soft saturation, not a hard clamp: clipping the tone stack
+            // added buzzy harmonics up near Nyquist (the "choppy" edge)
+            let mix = tone * 0.5 * chop + whine + rumble + hiss * 0.22;
+            let v = (mix / (1.0 + 0.25 * mix * mix)) * 0.9;
             pcm.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes());
         }
     }
@@ -3778,11 +3790,13 @@ async fn main() {
             let vol = (0.45 * (0.12 + 0.88 * drone.thr_cmd) * mv * motor_fade * run)
                 .clamp(0.0, 1.0);
             motor_sm += (vol - motor_sm) * (dt * 25.0).min(1.0);
+            // the decoded recording is mic'd wash (hiss-forward) so it sits
+            // under the synth as "air"; the synth carries the tone
             if let Some(m) = &prop {
-                macroquad::audio::set_sound_volume(m, motor_sm * 0.9);
+                macroquad::audio::set_sound_volume(m, motor_sm * 0.35);
             }
             if let Some(b) = &prop_body {
-                macroquad::audio::set_sound_volume(b, motor_sm * 0.65);
+                macroquad::audio::set_sound_volume(b, motor_sm * 0.9);
             }
         }
         if let Some(m) = &music_snd {
