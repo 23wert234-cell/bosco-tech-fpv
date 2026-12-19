@@ -152,6 +152,15 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Start-gate trigger (#23): the match is held until the drone crosses gate 0
+  (the only gate checked while held; crossing latches the clock, HUD shows
+  CROSS THE START GATE). `on_pad` pins the drone to the pad until GO. Course
+  lines now start at x 0 so the start gate sits straight ahead of the spawn on
+  every world. `TRYP_COUNT0=1` skips the hold for headless shots. PR #53.
+- Asset provenance neutralised: the UI dig artifacts were raw UE exports with
+  UE names and `/Game/...` path dictionaries; renamed to `assets/ui/*.bin` and
+  the embedded path strings scrubbed in place (same length, binaries stay
+  byte-valid). PR #48.
 - Freestyle + real menu rows: every world's course list leads with
   FREESTYLE (free flight, no gates/countdown, trick score from attitude
   change, 0-gate finish guard); SOLO tab gained FREESTYLE; RANKED is the
