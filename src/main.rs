@@ -1784,6 +1784,38 @@ fn synth_blip() -> Vec<u8> {
 /// gate chain along the course meander; qv_master reproduces the real
 /// QuarryMaster shape order (square checkpoints, door, 5x5, tower, end),
 /// other courses get a seeded shape pattern
+struct Obstacle {
+    p: Vec3,
+    r: f32,
+    tree: bool,
+    flash: f32,
+}
+
+/// collidable scatter: rocks and trees off the course corridor, seeded per
+/// world so the layout is stable across runs (issue #29/#31/#32)
+fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Obstacle> {
+    let mut s = ((seed * 977.0).abs() as u32 | 1) + 7;
+    let mut rnd = move || {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        (s >> 8) as f32 * 3.0518e-5
+    };
+    let mut out = Vec::new();
+    for _ in 0..160 {
+        let z = -70.0 - rnd() * 1750.0;
+        let cx = pal.course.center_x(z, seed);
+        let side = if rnd() < 0.5 { -1.0 } else { 1.0 };
+        let off = 24.0 + rnd() * 300.0;
+        let x = cx + side * off;
+        let tree = rnd() < 0.45;
+        let r = if tree { 2.2 + rnd() * 1.4 } else { 1.6 + rnd() * 3.2 };
+        let y = terr.height(x, z);
+        out.push(Obstacle { p: Vec3::new(x, y, z), r, tree, flash: 0.0 });
+    }
+    out
+}
+
 fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
     const SHAPES: [u8; 26] = [
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 5,
@@ -2395,6 +2427,7 @@ async fn main() {
         (g, c, t, rocks, marks)
     };
     let (mut relief, mut cliffs, mut terrain, mut rocks, mut landmarks) = make_world(&cur_pal);
+    let mut obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain);
     // ghost / best time / best medal belong to one course
     let mut course_key = String::from("QuarryValley/QuarryMaster");
     let mut kbd_thr = 0.0f32;
@@ -3446,6 +3479,7 @@ async fn main() {
                 };
                 use_custom = false;
                 (relief, cliffs, terrain, rocks, landmarks) = make_world(&cur_pal);
+                obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain);
                 // (the gate crossing detectors are seeded by Drone::update
                 // during the countdown hold, for every restart path)
                 let key = format!("{}/{}", w.world, course);
@@ -3511,6 +3545,7 @@ async fn main() {
             paused = false;
         }
         for g in gates.iter_mut() { if g.flash > 0.0 { g.flash -= dt * 2.0; } }
+        for o in obstacles.iter_mut() { if o.flash > 0.0 { o.flash -= dt * 2.0; } }
         // the main menu is an overlay, like the original's: the world, the
         // drone and its motors keep living behind it. Only the ESC pause
         // (PAUSED overlay) stops the sim. The old `!menu` gate froze the
@@ -3531,6 +3566,27 @@ async fn main() {
                 &terrain,
                 !menu,
             );
+            // obstacles are hard bodies: push the drone out of the radius and
+            // kill the incoming velocity component (issue #29)
+            for o in obstacles.iter_mut() {
+                let d = drone.pos - o.p;
+                let rr = o.r + 1.1;
+                let top = o.p.y + if o.tree { o.r * 3.6 } else { o.r };
+                if d.length() < rr && drone.pos.y < top {
+                    let n = d.normalize_or_zero();
+                    drone.pos = o.p + n * rr;
+                    let vn = drone.vel.dot(n);
+                    if vn < 0.0 {
+                        drone.vel -= n * vn * 1.4;
+                    }
+                    o.flash = 1.0;
+                    eprintln!(
+                        "hit obstacle {} r={:.1}",
+                        if o.tree { "tree" } else { "rock" },
+                        o.r
+                    );
+                }
+            }
         }
         // gate-pass blip (MSS_Race_Gate is a MetaSound synth; short sine
         // stands in for the trigger chime)
@@ -3772,6 +3828,39 @@ async fn main() {
         // boulder scatter off the corridor (the promo quarry floor is rock,
         // not just grass)
         draw_mesh(&rocks);
+        // foliage + rock scatter with hit flash (issues #29/#31/#32)
+        for o in &obstacles {
+            let hit = o.flash > 0.0;
+            if o.tree {
+                draw_cube(
+                    o.p + Vec3::new(0.0, o.r, 0.0),
+                    Vec3::new(o.r * 0.35, o.r * 2.0, o.r * 0.35),
+                    None,
+                    Color::new(0.30, 0.20, 0.12, 1.0),
+                );
+                draw_cube(
+                    o.p + Vec3::new(0.0, o.r * 2.6, 0.0),
+                    Vec3::new(o.r * 1.8, o.r * 2.2, o.r * 1.8),
+                    None,
+                    if hit {
+                        Color::new(0.9, 0.3, 0.2, 1.0)
+                    } else {
+                        Color::new(0.16, 0.34, 0.14, 1.0)
+                    },
+                );
+            } else {
+                draw_cube(
+                    o.p + Vec3::new(0.0, o.r * 0.5, 0.0),
+                    Vec3::new(o.r * 1.8, o.r, o.r * 1.6),
+                    None,
+                    if hit {
+                        Color::new(0.9, 0.3, 0.2, 1.0)
+                    } else {
+                        Color::new(0.45, 0.42, 0.40, 1.0)
+                    },
+                );
+            }
+        }
         // runway
         draw_cube(Vec3::new(0.0, 0.03, 40.0), Vec3::new(480.0, 0.06, 16.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
         draw_cube(Vec3::new(0.0, 0.07, 40.0), Vec3::new(480.0, 0.02, 0.5), None, WHITE);
