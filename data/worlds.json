@@ -309,5 +309,15 @@
   "races": [],
   "challenges": [],
   "spots": []
+ },
+ {
+  "world": "Fjordland",
+  "races": [],
+  "challenges": [],
+  "spots": [
+   "Spot_FJ_Cliffside",
+   "Spot_FJ_Boathouse",
+   "Spot_FJ_Village"
+  ]
  }
 ]
