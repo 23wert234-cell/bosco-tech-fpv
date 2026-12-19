@@ -798,3 +798,22 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - OPTIONS row 10 MINIMAP ON/OFF (RECALIBRATE moves to row 11), persisted in
   options.json; files written before this load with the minimap on
   (`#[serde(default)]`, covered by a test).
+
+## Round 29 - wind layer (issue #5, item 3 only)
+
+- `make_wind()`: a 6 s seamless loop of low gusty air noise (two
+  lowpasses band it to ~60-700 Hz; 0.5/1.5 Hz gust swell in whole cycles;
+  filters run twice over the periodic noise, so the seam does not click).
+  Fully synthesized.
+- Started with the prop loop on arming, looped at volume 0. Volume is
+  `0.5 * wind_gain(airspeed)`, where airspeed = drone velocity minus the
+  wind preset's air movement and `wind_gain` is a smoothstep from 2 to
+  32 m/s. Smoothed at ~6 Hz, ducked by the ESC pause, scaled by AUDIO
+  VOLUME. The prop loop and its arm/spool behaviour are unchanged.
+- Not done: items 1, 2 and 4 of issue #5 (loading decoded loops from the
+  original game's sound files). Those files are another studio's
+  copyrighted assets and this repo is public, so the replica keeps
+  synthesizing its motor sound.
+- Test: the WAV header byte-rate = sample_rate * block_align, the loop is
+  >= 4 s, the seam step is no bigger than a normal sample step, and the
+  gain curve endpoints hold.

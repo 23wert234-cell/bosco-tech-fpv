@@ -767,6 +767,66 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
 /// closes seamlessly. A single noise-based loop replaces the old
 /// four-sine-bin crossfade, whose beating read as "ringing" whenever the
 /// throttle moved.
+/// Wind layer (issue #5, item 3): a 6 s seamless loop of low, gusty air
+/// noise, mixed under the prop loop with its volume driven by airspeed.
+/// Fully synthesized. Two lowpasses band it to ~60-700 Hz; the gust swell
+/// uses whole cycles of 0.5 and 1.5 Hz so the loop point matches, and the
+/// filters run twice over the periodic noise so the seam does not click.
+/// 16-bit mono 22050 Hz, byte-rate = sample_rate * block_align.
+fn make_wind() -> Vec<u8> {
+    let sr = 22050.0f32;
+    let t_last = 6.0f32;
+    let n = (sr * t_last) as usize;
+    let mut st: u32 = 0x2545_f491;
+    let mut w = Vec::with_capacity(n);
+    for _ in 0..n {
+        st ^= st << 13;
+        st ^= st >> 17;
+        st ^= st << 5;
+        w.push((st as f32 / u32::MAX as f32) * 2.0 - 1.0);
+    }
+    let a1 = (-2.0 * std::f32::consts::PI * 700.0 / sr).exp();
+    let a2 = (-2.0 * std::f32::consts::PI * 60.0 / sr).exp();
+    let (mut lp1, mut lp2) = (0.0f32, 0.0f32);
+    let mut pcm = Vec::with_capacity(n * 2);
+    for rep in 0..2 {
+        for i in 0..n {
+            lp1 = a1 * lp1 + (1.0 - a1) * w[i];
+            lp2 = a2 * lp2 + (1.0 - a2) * w[i];
+            if rep == 0 {
+                continue;
+            }
+            let t = i as f32 / sr;
+            let tau = std::f32::consts::TAU;
+            let gust = 0.72 + 0.18 * (tau * 0.5 * t).sin() + 0.10 * (tau * 1.5 * t + 1.3).sin();
+            let v = ((lp1 - lp2) * 3.2 * gust).clamp(-1.0, 1.0) * 0.7;
+            pcm.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes());
+        }
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&22050u32.to_le_bytes());
+    wav.extend_from_slice(&44100u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    wav
+}
+
+/// wind-layer gain (0..1) from airspeed in m/s: silent in a hover, a
+/// whisper at cruise, full rush near top speed; smoothstep 2..32 m/s
+fn wind_gain(airspeed: f32) -> f32 {
+    let x = ((airspeed - 2.0) / 30.0).clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
 fn make_prop() -> Vec<u8> {
     let sr = 22050.0f32;
     let t_last = 4.0f32;
@@ -2734,6 +2794,8 @@ async fn main() {
             None
         }
     };
+    let wind_snd = macroquad::audio::load_sound_from_bytes(&make_wind()).await.ok();
+    let mut wind_sm = 0.0f32;
     let mut motors_started = false;
     let mut motor_fade = 0.0f32;
     // volume low-pass at ~25 Hz: react to throttle noise without jitter
@@ -4139,6 +4201,12 @@ async fn main() {
                     macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
                 );
             }
+            if let Some(w) = &wind_snd {
+                macroquad::audio::play_sound(
+                    w,
+                    macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
+                );
+            }
             motors_started = true;
             eprintln!("snd: motors arm");
         }
@@ -4160,6 +4228,16 @@ async fn main() {
             motor_sm += (vol - motor_sm) * (dt * 25.0).min(1.0);
             if let Some(m) = &prop {
                 macroquad::audio::set_sound_volume(m, motor_sm);
+            }
+            // wind layer: airspeed = ground velocity minus the wind preset's
+            // air movement; ducks with the ESC pause like the motors
+            let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
+            let air = drone.vel - Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_PRESET_MULT[wind_preset]);
+            let wvol = (0.5 * wind_gain(air.length()) * mv * motor_fade * if paused { 0.0 } else { 1.0 })
+                .clamp(0.0, 1.0);
+            wind_sm += (wvol - wind_sm) * (dt * 6.0).min(1.0);
+            if let Some(w) = &wind_snd {
+                macroquad::audio::set_sound_volume(w, wind_sm);
             }
         }
         if let Some(m) = &music_snd {
@@ -5520,6 +5598,26 @@ mod tests {
         let js = r#"{"wind":1,"rate":1,"audio":3,"expo":2,"fov":2,"sens":5,"dz":2,"sticks":true,"invert":true,"music":true}"#;
         let o: Opts = serde_json::from_str(js).unwrap();
         assert!(o.minimap);
+    }
+
+    #[test]
+    fn wind_loop_is_a_valid_seamless_4s_plus_wav() {
+        let w = make_wind();
+        assert_eq!(&w[0..4], b"RIFF");
+        let sr = u32::from_le_bytes(w[24..28].try_into().unwrap());
+        let byte_rate = u32::from_le_bytes(w[28..32].try_into().unwrap());
+        let block = u16::from_le_bytes(w[32..34].try_into().unwrap()) as u32;
+        assert_eq!(byte_rate, sr * block);
+        let n = (w.len() - 44) / 2;
+        assert!(n as f32 / sr as f32 >= 4.0, "loops under 4 s click");
+        let smp = |i: usize| i16::from_le_bytes([w[44 + 2 * i], w[45 + 2 * i]]) as i32;
+        // the seam step is no bigger than a typical sample-to-sample step
+        let seam = (smp(0) - smp(n - 1)).abs();
+        let typical = (1..n).map(|i| (smp(i) - smp(i - 1)).abs()).sum::<i32>() / (n as i32 - 1);
+        assert!(seam <= typical * 4 + 50, "seam {seam} vs typical {typical}");
+        assert_eq!(wind_gain(0.0), 0.0);
+        assert!(wind_gain(15.0) > 0.2 && wind_gain(15.0) < 0.6);
+        assert!((wind_gain(40.0) - 1.0).abs() < 1e-6);
     }
 
     #[test]
