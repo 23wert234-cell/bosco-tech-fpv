@@ -191,6 +191,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   ground-effect code used to clamp terrain height at 0.0, so pits, ravines
   and valley floors had an invisible floor at spawn height. All four
   sites now use the raw heightfield height (PR #146).
+- Freestyle is timer- and DQ-free: the 3-2-1 countdown, the race-clock hold
+  and the DisqualifySphere valley box only apply to racing sessions.
+  Freestyle restarts (R, auto-restart, post-DQ) go live immediately and
+  flying anywhere over the open terrain is legal (PR #148).
 - Crash stack rebalanced (issue #76): the BINKA-decoded impacts are
   RMS-0.5 hits, so the one-shot volumes dropped (thud 0.8->0.45, crash
   0.9->0.5, camera transient 0.8->0.4, spool-down 0.7->0.35).
