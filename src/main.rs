@@ -1802,12 +1802,14 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Obstacle> {
         (s >> 8) as f32 * 3.0518e-5
     };
     let mut out = Vec::new();
-    for _ in 0..160 {
-        let z = -70.0 - rnd() * 1750.0;
+    for _ in 0..420 {
+        let z = -40.0 - rnd() * 1910.0;
         let cx = pal.course.center_x(z, seed);
-        let side = if rnd() < 0.5 { -1.0 } else { 1.0 };
-        let off = 24.0 + rnd() * 300.0;
-        let x = cx + side * off;
+        let x = -950.0 + rnd() * 1900.0;
+        // keep the race line itself clear, scatter everywhere else
+        if (x - cx).abs() < 18.0 {
+            continue;
+        }
         let tree = rnd() < 0.45;
         let r = if tree { 2.2 + rnd() * 1.4 } else { 1.6 + rnd() * 3.2 };
         let y = terr.height(x, z);
