@@ -248,6 +248,14 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   band-limited synth body layer (`make_prop`) rides at 0.65x underneath the
   decoded wash at 0.9x so the low-mid prop presence stays; both share the
   smoothed throttle envelope.
+- Motor synth is tone-dominant (PR #62): a real quad is not white noise, so
+  `make_prop` now builds a blade-pass fundamental + 6-harmonic stack with
+  detune pairs (slow beating), blade-rate chop, 3.1k/5.2k motor whine and a
+  105 Hz rumble, with the noise wash demoted to 0.22 and soft saturation
+  (`m/(1+0.25m^2)`) instead of a hard clamp - clipping the old mix added
+  buzzy near-Nyquist harmonics that read as "choppy". Measured spectrum:
+  67% of energy in 150-800 Hz. The decoded recording sits under it at 0.35x
+  as an air layer only.
 =======
   "ringing" report. The synth wash is now only the fallback: the game ships
   the original prop loop (see next bullet).
