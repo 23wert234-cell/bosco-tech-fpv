@@ -1049,3 +1049,11 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - `windsock_pose(wind_ms, t, phase)`: droop is 1.35 rad × (1 − ws/8), so a calm sock hangs and one from ~8 m/s stands level. Flutter amplitude (0.04 + 0.035·ws, capped at 0.4 rad) and frequency (1.5 + 0.6·ws Hz) both grow with the WIND preset (0.2 / 1 / 2 / 10 m/s).
 - `draw_wind_marker` chains a model matrix down the segments: the downwind heading matches the sim's wind push, each segment adds its own flutter and a little extra droop. Socks are orange and white, flags red and white. Frustum-culled.
 - Test `windsocks_read_the_wind_preset` checks droop and flutter ordering across presets, that the heading matches the sim's wind vector, and that socks are clear of the gate openings.
+
+## Round 43: local top-5 leaderboard (#96)
+
+- `Leaderboard { courses: BTreeMap<"World/Course", Vec<LbEntry { time, ctrl, date }>> }` keeps the best five per course. `insert` returns the new run's rank when it makes the board.
+- Saved as leaderboard.json through `data_paths`, next to options.json and the ghost files, and gitignored like them. The issue asked for data/leaderboard.json, but data/ holds compiled-in game data, so runtime saves stay out of it.
+- `ctrl` is PAD when a joystick is live, otherwise KBD. `date` is the UTC date from `ymd_from_days` (civil-from-days), so no date crate is needed. Warped test runs don't count.
+- `draw_top5`: on the finish screen under the medal ladder (the new entry in green, "YOU MADE IT"), and in the menu's course list for the highlighted course.
+- Test `leaderboard_keeps_the_best_five_in_order` covers ordering, the cap, ranks, a JSON round trip and dates. A headless full lap shows the run inserted at #3 on a seeded board.

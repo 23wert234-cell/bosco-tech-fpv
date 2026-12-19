@@ -1497,6 +1497,105 @@ fn save_ghost(g: &Ghost) {
     eprintln!("ghost: save FAILED - no writable location for {}", ghost_name(&g.course));
 }
 
+/// Local leaderboard (issue #96): best five times per world/course with
+/// the controller kind and the date, in leaderboard.json next to the
+/// ghosts (data_paths, like options.json; data/ holds compiled-in game
+/// data, so runtime saves stay out of it).
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug, Clone, PartialEq)]
+struct LbEntry {
+    time: f32,
+    ctrl: String,
+    date: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug)]
+struct Leaderboard {
+    courses: std::collections::BTreeMap<String, Vec<LbEntry>>,
+}
+
+const LB_KEEP: usize = 5;
+
+impl Leaderboard {
+    /// insert a finished run; returns its 0-based rank if it made the top 5
+    fn insert(&mut self, course: &str, e: LbEntry) -> Option<usize> {
+        let v = self.courses.entry(course.to_string()).or_default();
+        let rank = v.iter().position(|x| e.time < x.time).unwrap_or(v.len());
+        if rank >= LB_KEEP {
+            return None;
+        }
+        v.insert(rank, e);
+        v.truncate(LB_KEEP);
+        Some(rank)
+    }
+    fn top(&self, course: &str) -> &[LbEntry] {
+        self.courses.get(course).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+}
+
+fn load_board() -> Leaderboard {
+    for p in data_paths("leaderboard.json") {
+        if let Ok(js) = std::fs::read(&p) {
+            if let Ok(b) = serde_json::from_slice::<Leaderboard>(&js) {
+                return b;
+            }
+        }
+    }
+    Leaderboard::default()
+}
+
+fn save_board(b: &Leaderboard) {
+    if let Ok(js) = serde_json::to_string_pretty(b) {
+        for p in data_paths("leaderboard.json") {
+            if std::fs::write(&p, &js).is_ok() {
+                return;
+            }
+        }
+    }
+    eprintln!("leaderboard: save FAILED - no writable location");
+}
+
+/// UTC calendar date for days since 1970-01-01 (Howard Hinnant's
+/// civil_from_days), so the board needs no date crate
+fn ymd_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+fn today() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (y, m, d) = ymd_from_days(secs.div_euclid(86_400));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// TOP 5 panel (issue #96): under the course list and on the finish
+/// screen; `hi` marks the run that just made the board
+fn draw_top5(x: f32, y: f32, title: &str, rows: &[LbEntry], hi: Option<usize>) {
+    let h = 34.0 + LB_KEEP as f32 * 20.0;
+    draw_rectangle(x - 10.0, y - 22.0, 250.0, h, Color::new(0.04, 0.05, 0.07, 0.78));
+    hud_text(title, x, y, 16.0, Color::new(0.8, 0.8, 0.85, 1.0));
+    for i in 0..LB_KEEP {
+        let yy = y + 22.0 + i as f32 * 20.0;
+        let (txt, col) = match rows.get(i) {
+            Some(e) => (
+                format!("{}. {:>7.2}  {:<3} {}", i + 1, e.time, e.ctrl, e.date),
+                if hi == Some(i) { Color::new(0.45, 1.0, 0.6, 1.0) } else { WHITE },
+            ),
+            None => (format!("{}.     ---", i + 1), Color::new(1.0, 1.0, 1.0, 0.4)),
+        };
+        hud_text(&txt, x, yy, 16.0, col);
+    }
+}
+
 /// every saved ghost duel, for the MULTIPLAYER tab's JOIN SESSION list
 fn list_ghosts() -> Vec<(String, f32)> {
     let mut out = Vec::new();
@@ -4239,6 +4338,8 @@ async fn main() {
     let mut ghost_rec = Ghost::default();
     // the best run of the current course, persisted across restarts
     let mut ghost_best = load_ghost(&course_key).unwrap_or_default();
+    let mut board = load_board();
+    let mut lb_rank: Option<usize> = None;
     let mut best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
     if best_t < f32::MAX {
         eprintln!("ghost: loaded {} ({:.2} s, {} samples)", course_key, best_t, ghost_best.s.len());
@@ -5399,6 +5500,18 @@ async fn main() {
             // keep the run vs the best it raced against before a record
             // overwrites the ghost (issue #42)
             finish_cmp = (ghost_rec.splits.clone(), ghost_best.splits.clone(), best_t);
+            // local top 5 (issue #96); warped test runs don't count
+            lb_rank = None;
+            if warp_t.is_none() {
+                let ctrl = if PAD_RAW.lock().unwrap().is_some() { "PAD" } else { "KBD" };
+                lb_rank = board.insert(
+                    &course_key,
+                    LbEntry { time: drone.race_t, ctrl: ctrl.to_string(), date: today() },
+                );
+                if lb_rank.is_some() {
+                    save_board(&board);
+                }
+            }
             if drone.race_t < best_t {
                 best_t = drone.race_t;
                 ghost_best = ghost_rec.clone();
@@ -6439,6 +6552,13 @@ async fn main() {
                 MEDAL_N[mi],
                 new_record,
             );
+            draw_top5(
+                screen_width() - 252.0,
+                340.0,
+                if lb_rank.is_some() { "TOP 5  - YOU MADE IT" } else { "TOP 5" },
+                board.top(&course_key),
+                lb_rank,
+            );
             // results ladder mirroring W_MedalsTimesRace: every rank with
             // its threshold, the earned one highlighted
             let px = screen_width() - 262.0;
@@ -6586,6 +6706,13 @@ async fn main() {
                     26.0,
                     col,
                 );
+                }
+            }
+            // course list: TOP 5 for the highlighted course (issue #96)
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5) {
+                if let Some(c) = items.get(menu_sel) {
+                    let key = format!("{}/{}", worlds[menu_world].world, c);
+                    draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&key), None);
                 }
             }
             // info screens (HOME spotlight/masterclass/news + multi spotlight)
@@ -7452,6 +7579,26 @@ mod ghost_tests {
         assert!(worst.0 < 0.05 && worst.1 < 1.0, "worst replay error {worst:?}");
         // outside the recorded span there is no ghost
         assert!(back.at(-1.0).is_none() && back.at(back.time + 1.0).is_none());
+    }
+
+    #[test]
+    fn leaderboard_keeps_the_best_five_in_order() {
+        let e = |t: f32| LbEntry { time: t, ctrl: "KBD".into(), date: "2026-12-19".into() };
+        let mut b = Leaderboard::default();
+        for (t, want) in [(90.0, Some(0)), (80.0, Some(0)), (85.0, Some(1)), (95.0, Some(3)), (99.0, Some(4))] {
+            assert_eq!(b.insert("Q/M", e(t)), want);
+        }
+        assert_eq!(b.insert("Q/M", e(120.0)), None, "slower than all five");
+        assert_eq!(b.insert("Q/M", e(70.0)), Some(0));
+        let times: Vec<f32> = b.top("Q/M").iter().map(|x| x.time).collect();
+        assert_eq!(times, vec![70.0, 80.0, 85.0, 90.0, 95.0]);
+        assert!(b.top("other/course").is_empty());
+        let js = serde_json::to_string(&b).unwrap();
+        let back: Leaderboard = serde_json::from_str(&js).unwrap();
+        assert_eq!(back.top("Q/M"), b.top("Q/M"));
+        assert_eq!(ymd_from_days(0), (1970, 1, 1));
+        assert_eq!(ymd_from_days(20_806), (2026, 12, 19));
+        assert_eq!(ymd_from_days(11_016), (2000, 2, 29));
     }
 }
 
