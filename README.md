@@ -152,6 +152,15 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Map porting (per-world real terrain): the fp16-plane heightmap extractor
+  (`tools/rar-extract/heightmap.mjs`, validated against the quarry plane) now
+  feeds ChinaRace (L_HuiyangSCE ubulk, 512x512 at offset 720896) and Luminy
+  (L_Luminy ubulk, 256x256 at offset 9132032) from `data/chinacourse_height.f32`
+  and `data/luminy_height.f32`; `real_height` generalised to
+  `sample_height(grid, w, x, sz)` and `Palette.height` selects the plane.
+  IronMine / Bardwell / MegaBando ubulks scanned dead (no smooth plane) and
+  stay procedural. Both worlds verified in shotbox with their own hill
+  silhouettes.
 - Per-world ground surfaces: every world now renders a real BaseColor
   surface decoded from the game's own bulks (toRGBA bc3/bc1 → 512² PNGs in
   `assets/ground_<world>.png`, mapped by `GROUND_TEX` in main.rs; WinterMood
