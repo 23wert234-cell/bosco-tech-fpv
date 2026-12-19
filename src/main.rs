@@ -5704,6 +5704,21 @@ async fn main() {
             let msg2 = "ESC resume   ·   R restart   ·   Q quit to menu";
             let w2 = measure_text(msg2, None, 20, 1.0).width;
             draw_text(msg2, (sw - w2) / 2.0, sh / 2.0 + 24.0, 20.0, Color::new(1.0, 1.0, 1.0, 0.8));
+        } else if paused && menu {
+            // pause holds through the menu overlay now: say so, because the
+            // world behind is frozen and that is not obvious from a still
+            let (sw, sh) = (screen_width(), screen_height());
+            let msg = "PAUSED - world frozen behind menu";
+            let w = measure_text(msg, None, 18, 1.0).width;
+            draw_rectangle(
+                (sw - w) / 2.0 - 10.0,
+                8.0,
+                w + 20.0,
+                30.0,
+                Color::new(0.02, 0.02, 0.05, 0.7),
+            );
+            draw_text(msg, (sw - w) / 2.0, 30.0, 18.0, Color::new(1.0, 1.0, 1.0, 0.9));
+            let _ = sh;
         }
 
         // drawn mouse pointer for every screen the mouse is used on: the
