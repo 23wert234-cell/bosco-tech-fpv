@@ -3518,6 +3518,170 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
     out
 }
 
+/// Freestyle structures: the original freestyle maps were filled with
+/// detailed structures the drone had to fly through — walls with tight
+/// fly-through holes, arches, rings, tunnels, crate stacks, slalom pylons.
+/// This recreates that in box form: a flat list of axis-aligned boxes
+/// (Prop), collidable like obstacles and drawn like landmarks.
+#[derive(Clone, Copy)]
+struct Prop {
+    c: Vec3,
+    h: Vec3,
+    col: Color,
+}
+
+struct StructTheme {
+    a: Color, // primary material
+    b: Color, // secondary material
+    acc: Color, // accent (rings, pylons)
+}
+
+fn struct_theme(world: &str) -> StructTheme {
+    let c = |r, g, b| Color::new(r, g, b, 1.0);
+    match world {
+        "AlpineRide" => StructTheme { a: c(0.42, 0.30, 0.20), b: c(0.45, 0.45, 0.47), acc: c(0.15, 0.65, 0.55) },
+        "DesertLostTemple" => StructTheme { a: c(0.72, 0.60, 0.42), b: c(0.60, 0.50, 0.36), acc: c(0.85, 0.70, 0.30) },
+        "WinterMood" => StructTheme { a: c(0.72, 0.80, 0.90), b: c(0.55, 0.62, 0.72), acc: c(0.35, 0.65, 0.90) },
+        "SanCarlo" => StructTheme { a: c(0.85, 0.80, 0.72), b: c(0.60, 0.50, 0.45), acc: c(0.75, 0.35, 0.25) },
+        "Paris" => StructTheme { a: c(0.62, 0.62, 0.64), b: c(0.50, 0.52, 0.56), acc: c(0.35, 0.50, 0.75) },
+        "Disney" => StructTheme { a: c(0.85, 0.78, 0.80), b: c(0.60, 0.55, 0.60), acc: c(0.35, 0.50, 0.80) },
+        "Fjordland" => StructTheme { a: c(0.35, 0.38, 0.42), b: c(0.45, 0.20, 0.16), acc: c(0.70, 0.16, 0.14) },
+        _ => StructTheme { a: c(0.45, 0.42, 0.38), b: c(0.55, 0.50, 0.44), acc: c(0.10, 0.75, 0.70) },
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kit {
+    Wall,
+    Arch,
+    Ring,
+    Tunnel,
+    Crates,
+    Pylons,
+    Ruin,
+}
+
+fn build_freestyle(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Prop> {
+    let th = struct_theme(&pal.world);
+    let mut out: Vec<Prop> = Vec::new();
+    let mut st = ((seed * 7919.0).abs() as u32 | 1) + 13;
+    let mut rnd = move || {
+        st ^= st << 13;
+        st ^= st >> 17;
+        st ^= st << 5;
+        (st >> 8) as f32 * 3.0518e-5
+    };
+    // box placed at world (x, z) with local offset (lx, lz), rotated in
+    // whole 90 deg steps so structures face different directions while
+    // every box stays axis-aligned (collision remains a cheap AABB test)
+    let place = |out: &mut Vec<Prop>,
+                 x: f32,
+                 z: f32,
+                 rot: i32,
+                 lx: f32,
+                 lz: f32,
+                 lift: f32,
+                 w: f32,
+                 h: f32,
+                 d: f32,
+                 col: Color| {
+        let (ox, oz, bw, bd) = match rot.rem_euclid(4) {
+            1 => (lz, -lx, d, w),
+            2 => (-lx, -lz, w, d),
+            3 => (-lz, lx, d, w),
+            _ => (lx, lz, w, d),
+        };
+        let px = x + ox;
+        let pz = z + oz;
+        let gy = terr.height(px, pz) - 1.0 + lift;
+        out.push(Prop {
+            c: Vec3::new(px, gy + (h + 1.0) * 0.5, pz),
+            h: Vec3::new(bw * 0.5, (h + 1.0) * 0.5, bd * 0.5),
+            col,
+        });
+    };
+    // structure kit: each places a cluster of boxes around (x, z) with a
+    // fly-through gap sized for the drone (2.5-5 m)
+    let kit = |k: Kit, out: &mut Vec<Prop>, x: f32, z: f32, rot: i32| match k {
+        // wall with a 3.6 x 4 m door hole: thread it low and fast
+        Kit::Wall => {
+            let hw = 3.6f32;
+            let side = (12.0 - hw) * 0.5;
+            place(out, x, z, rot, -(hw * 0.5 + side * 0.5), 0.0, 0.0, side, 9.0, 1.4, th.a);
+            place(out, x, z, rot, hw * 0.5 + side * 0.5, 0.0, 0.0, side, 9.0, 1.4, th.a);
+            place(out, x, z, rot, 0.0, 0.0, 4.0, hw, 5.0, 1.4, th.a);
+            place(out, x, z, rot, 0.0, 0.0, 9.0, 12.6, 0.8, 1.8, th.b);
+        }
+        Kit::Arch => {
+            place(out, x, z, rot, -3.5, 0.0, 0.0, 1.6, 8.0, 1.6, th.a);
+            place(out, x, z, rot, 3.5, 0.0, 0.0, 1.6, 8.0, 1.6, th.a);
+            place(out, x, z, rot, 0.0, 0.0, 8.0, 8.6, 1.4, 1.6, th.a);
+            place(out, x, z, rot, 0.0, 0.0, 9.4, 5.6, 1.2, 1.6, th.b);
+            place(out, x, z, rot, 0.0, 0.0, 10.6, 2.6, 1.0, 1.6, th.acc);
+        }
+        Kit::Ring => {
+            // homage to the original race rings: square hoops on the ground,
+            // accent-coloured, 4 x 4 m opening floating just above the floor
+            place(out, x, z, rot, 0.0, 0.0, 0.0, 5.6, 1.4, 1.2, th.acc);
+            place(out, x, z, rot, 0.0, 0.0, 5.6, 5.6, 1.4, 1.2, th.acc);
+            place(out, x, z, rot, -2.9, 0.0, 1.4, 1.4, 4.2, 1.2, th.acc);
+            place(out, x, z, rot, 2.9, 0.0, 1.4, 1.4, 4.2, 1.2, th.acc);
+        }
+        Kit::Tunnel => {
+            let len = 18.0f32;
+            place(out, x, z, rot, -2.2, 0.0, 0.0, 0.8, 3.0, len, th.a);
+            place(out, x, z, rot, 2.2, 0.0, 0.0, 0.8, 3.0, len, th.a);
+            place(out, x, z, rot, 0.0, 0.0, 3.0, 5.2, 0.8, len, th.b);
+        }
+        Kit::Crates => {
+            // two stacks with a 2.5 m alley between them
+            for i in 0..3 {
+                place(out, x, z, rot, -3.0, (i as f32 - 1.0) * 1.8, 0.0, 1.6, 1.6, 1.6, th.b);
+                place(out, x, z, rot, 3.0, (i as f32 - 1.0) * 1.8, 0.0, 1.6, 1.6, 1.6, th.b);
+            }
+            place(out, x, z, rot, -3.0, 0.0, 1.6, 1.6, 1.6, 1.6, th.a);
+            place(out, x, z, rot, 3.0, 1.8, 1.6, 1.6, 1.6, 1.6, th.a);
+        }
+        Kit::Pylons => {
+            for i in 0..4 {
+                place(out, x, z, rot, 0.0, (i as f32 - 1.5) * 7.0, 0.0, 0.6, 5.0, 0.6, th.acc);
+            }
+        }
+        Kit::Ruin => {
+            // broken wall with two window holes to thread
+            place(out, x, z, rot, 0.0, 0.0, 0.0, 10.0, 2.0, 1.2, th.a);
+            place(out, x, z, rot, -4.0, 0.0, 2.0, 2.0, 3.0, 1.2, th.a);
+            place(out, x, z, rot, 0.0, 0.0, 2.0, 2.0, 3.0, 1.2, th.a);
+            place(out, x, z, rot, 4.0, 0.0, 2.0, 2.0, 3.0, 1.2, th.a);
+            place(out, x, z, rot, -2.5, 0.0, 5.0, 5.0, 2.0, 1.2, th.a);
+            place(out, x, z, rot, 3.5, 0.0, 5.0, 3.0, 1.4, 1.2, th.b);
+        }
+    };
+    // the winding structure line: 12 fly-through gaps in a row, the freestyle
+    // ladder the original maps asked you to thread
+    let line = [
+        Kit::Wall, Kit::Ring, Kit::Arch, Kit::Tunnel, Kit::Pylons, Kit::Wall,
+        Kit::Ruin, Kit::Ring, Kit::Arch, Kit::Tunnel, Kit::Wall, Kit::Ring,
+    ];
+    for (t, k) in line.iter().enumerate() {
+        let z = -140.0 - t as f32 * 140.0;
+        let x = ((t as f32 * 0.7 + seed * 6.28).sin()) * 130.0;
+        kit(*k, &mut out, x, z, (t as i32 + 1) % 4);
+    }
+    // scattered clusters between the line and the world edges
+    let kits = [
+        Kit::Wall, Kit::Arch, Kit::Ring, Kit::Tunnel, Kit::Crates, Kit::Pylons, Kit::Ruin,
+    ];
+    for _ in 0..10 {
+        let x = -650.0 + rnd() * 1300.0;
+        let z = -100.0 - rnd() * 1700.0;
+        let pick = |r: f32| kits[(r * kits.len() as f32) as usize % kits.len()];
+        kit(pick(rnd()), &mut out, x, z, (rnd() * 4.0) as i32);
+        kit(pick(rnd()), &mut out, x + 25.0 + rnd() * 30.0, z + rnd() * 40.0 - 20.0, (rnd() * 4.0) as i32);
+    }
+    out
+}
+
 /// scattered quarry boulders: one irregular-octahedron template baked into a
 /// single mesh with a deterministic scatter off the racing corridor
 fn build_rocks(terrain: &Terrain) -> Mesh {
@@ -4113,6 +4277,9 @@ async fn main() {
     };
     let (mut relief, mut cliffs, mut terrain, mut rocks, mut landmarks) = make_world(&cur_pal);
     let mut obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain);
+    // freestyle worlds are filled with fly-through structures (the original
+    // maps were); racing maps keep the valley clear. Filled at start_race.
+    let mut structs: Vec<Prop> = Vec::new();
     // ghost / best time / best medal belong to one course
     let mut course_key = String::from("QuarryValley/QuarryMaster");
     let mut kbd_thr = 0.0f32;
@@ -5307,6 +5474,12 @@ async fn main() {
                 use_custom = false;
                 (relief, cliffs, terrain, rocks, landmarks) = make_world(&cur_pal);
                 obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain);
+                structs = if race_mode == 1 {
+                    build_freestyle(cur_pal.seed, &cur_pal, &terrain)
+                } else {
+                    Vec::new()
+                };
+                eprintln!("freestyle: {} structure boxes", structs.len());
                 // (the gate crossing detectors are seeded by Drone::update
                 // during the countdown hold, for every restart path)
                 let key = format!("{}/{}", w.world, course);
@@ -5451,6 +5624,31 @@ async fn main() {
                         o.r,
                         if o.broken() { " BROKEN" } else { "" }
                     );
+                }
+            }
+            // freestyle structures are hard AABBs: push the drone out and
+            // kill the velocity component going into the box
+            for s in &structs {
+                let d = drone.pos - s.c;
+                let m = 0.7f32;
+                if d.x.abs() > s.h.x + m || d.y.abs() > s.h.y + m || d.z.abs() > s.h.z + m {
+                    continue;
+                }
+                let q = s.c
+                    + Vec3::new(
+                        d.x.clamp(-s.h.x, s.h.x),
+                        d.y.clamp(-s.h.y, s.h.y),
+                        d.z.clamp(-s.h.z, s.h.z),
+                    );
+                let mut delta = drone.pos - q;
+                let dist = delta.length();
+                if dist < m {
+                    delta = if dist < 1e-4 { Vec3::Y } else { delta * (1.0 / dist) };
+                    drone.pos = q + delta * m;
+                    let vn = drone.vel.dot(delta);
+                    if vn < 0.0 {
+                        drone.vel = drone.vel - delta * vn * 1.5;
+                    }
                 }
             }
         }
@@ -6003,6 +6201,12 @@ async fn main() {
             // frustum cull (issue #120): skip boxes fully off screen
             if frustum.sees(*c, sz.length() * 0.5) {
                 draw_cube(*c, *sz, None, *col);
+            }
+        }
+        // freestyle structures: same frustum-culled box pass as landmarks
+        for s in &structs {
+            if frustum.sees(s.c, s.h.length()) {
+                draw_cube(s.c, s.h * 2.0, None, s.col);
             }
         }
         // gates
@@ -7940,6 +8144,24 @@ mod collision_tests {
         }
         assert!(obstacle_profile("WinterMood", WorldKind::Alpine).tree_sp == [Species::Pine]);
         assert!(obstacle_profile("Paris", WorldKind::City).rock_sp.contains(&Species::Barrier));
+    }
+
+    #[test]
+    fn freestyle_worlds_get_structures_with_gaps() {
+        for w in ["QuarryValley", "AlpineRide", "Paris", "Fjordland", "WinterMood"] {
+            let mut pal = palette_for(w);
+            pal.seed = course_seed(w, "x");
+            let terr = Terrain { h: vec![0.0; 161 * 161] };
+            let s = build_freestyle(pal.seed, &pal, &terr);
+            // the 12-structure line alone yields well over 40 boxes
+            assert!(s.len() > 60, "{w}: only {} boxes", s.len());
+            for b in &s {
+                assert!(b.h.x > 0.0 && b.h.y > 0.0 && b.h.z > 0.0, "{w}: degenerate box");
+            }
+            // stable across rebuilds
+            let again = build_freestyle(pal.seed, &pal, &terr);
+            assert_eq!(s.len(), again.len());
+        }
     }
 
     #[test]
