@@ -5530,6 +5530,7 @@ mod collision_tests {
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         let mut d = Drone::new();
         d.racing = true;
+        d.on_pad = false;
         d.acro = false;
         (gates, t, d)
     }
@@ -5586,6 +5587,7 @@ mod collision_tests {
         assert!(d.crash_t > 0.0);
         let mut d = Drone::new();
         d.racing = true;
+        d.on_pad = false;
         d.pos = Vec3::new(300.0, 0.1, 300.0);
         d.vel = Vec3::new(0.0, -2.0, 0.0);
         d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
