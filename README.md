@@ -577,3 +577,31 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   before the stick block. Regression test:
   `pad_lock_tests::sticks_with_pad_and_no_calibration_does_not_deadlock`
   (times out at 3 s on the old code).
+- Polish pass (rounds 20-22):
+  * Menu overlay (8618942): pause -> Q opened the main menu with the sim
+    gated off, so the quad froze mid-air with its motor droning. The menu
+    is now an overlay like the original's: physics, wind and motor keep
+    running; race clock, gate scoring, countdown and DQ are suspended
+    (`Drone::update(.., race_live)`); keyboard flight keys are ignored
+    while a menu is up (a gamepad keeps flying); ESC on the menu's top
+    level returns to the live race. The ESC pause is the only real pause
+    and ducks the motor smoothly. Motors are silent until armed (racing or
+    throttle > 5%), so race starts begin quiet. `TRYP_MENU_AT=<tick>` opens
+    the menu over a live race for headless checks.
+  * Maps (925ec6c): `WorldKind` + `CourseProfile` per world - course
+    family (classic sine / long sweep / chicane / climbing S), amplitude,
+    gate spacing, gate height, corridor half-width, roughness, pit depth.
+    Terrain corridor and gates share `CourseProfile::center_x`. Per-family
+    box landmarks from `build_landmarks` (factory cluster is industrial
+    only now). Screenshot check: Paris = building rows + brown tiered
+    tower, tight chicane gates; Alpine = pines + chalet on rough green
+    hills; Desert = two step pyramids + obelisks; Stadium = grey tiered
+    grandstands + floodlight masts; SanCarlo etc. = red barns, trees, a
+    white wind turbine; QuarryValley = factory halls/silos/containers.
+  * Controls: OPTIONS gained SENSITIVITY (50-150%, global multiplier on
+    the rate profile) and PAD DEADZONE (0-15%, default 5%, applied after
+    calibration, so flight still reads `c.ax`). Drift inside the deadzone
+    no longer grabs control from the keyboard. Stick deflections are
+    slew-limited (keyboard tau 90 ms, pad 20 ms); attitude integration is
+    untouched, so flips still spin past 360. Menu rows are 38 px apart so
+    the 11 OPTIONS rows scroll inside the screen.

@@ -290,16 +290,25 @@ fn course_list(w: &WorldEntry) -> Vec<String> {
     v
 }
 
+/// menu row pitch: 9 rows from y 330 end above the hint line at 720 px
+const MENU_ROW_H: f32 = 38.0;
+
 /// keep the selected row on screen in long submenu lists
 fn menu_window(sel: usize, len: usize) -> usize {
     sel.saturating_sub(4).min(len.saturating_sub(9))
 }
 
 const ANGLE_MAX: f32 = 55f32.to_radians();
+/// default stick deadzone (the PAD DEADZONE row starts at 5%)
+#[cfg(test)]
 const DEADZONE: f32 = 0.05;
 const EXPO_LEVELS: [f32; 5] = [0.1, 0.2, 0.3, 0.4, 0.5];
 const AUDIO_LEVELS: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
 const FOV_LEVELS: [f32; 4] = [90.0, 100.0, 110.0, 120.0];
+/// OPTIONS SENSITIVITY: global multiplier on the rate profile (all devices)
+const SENS_LEVELS: [f32; 9] = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5];
+/// OPTIONS PAD DEADZONE: analog stick deadzone on pitch/roll/yaw
+const DEADZONE_LEVELS: [f32; 6] = [0.0, 0.03, 0.05, 0.08, 0.12, 0.15];
 // keyboard sticks are binary; full deflection at rate-profile speeds is
 // uncontrollable, so keyboard axes get scaled (gamepads are untouched)
 const KBD_SENS: f32 = 0.3;
@@ -566,13 +575,20 @@ fn hsv(h: f32, s: f32, v: f32) -> Color {
     }
 }
 
+#[cfg(test)]
 fn shape(v: f32, expo: f32) -> f32 {
+    shape_dz(v, expo, DEADZONE)
+}
+
+/// expo curve with an explicit deadzone (the OPTIONS PAD DEADZONE row)
+fn shape_dz(v: f32, expo: f32, dz: f32) -> f32 {
+    let dz = dz.clamp(0.0, 0.5);
     let a = v.abs();
-    if a <= DEADZONE { return 0.0; }
+    if a <= dz { return 0.0; }
     // rescale so travel just past the deadzone starts at 0 and full
     // deflection still reaches 1 (the old `/ (1-DZ).min(a)` divided by the
     // deflection itself, so half stick read as ~90%)
-    let n = ((a - DEADZONE) / (1.0 - DEADZONE)).min(1.0);
+    let n = ((a - dz) / (1.0 - dz)).min(1.0);
     let e = n * n * n * expo + n * (1.0 - expo);
     if v < 0.0 { -e } else { e }
 }
@@ -1118,12 +1134,22 @@ static PAD_LATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// keyboard throttle rate (full travel in ~1.25 s while W/S is held)
 const KBD_THR_RATE: f32 = 0.8;
 
+/// keyboard sticks slew toward their target with this time constant (s):
+/// binary key steps no longer snap the rates on and off
+const KBD_SMOOTH_TAU: f32 = 0.09;
+/// gamepad sticks get only a light filter (jitter, not feel)
+const PAD_SMOOTH_TAU: f32 = 0.02;
+
+#[allow(clippy::too_many_arguments)]
 fn sticks(
     keys_down: &dyn Fn(KeyCode) -> bool,
     expo: f32,
     invert: bool,
     kbd_thr: &mut f32,
+    thr_dt: f32,
     dt: f32,
+    pad_dz: f32,
+    smooth: &mut [f32; 3],
 ) -> (f32, f32, f32, f32) {
     use std::sync::atomic::Ordering;
     // keyboard Mode 2. Pilot faces -z, so positive yaw turns LEFT (fwd.x =
@@ -1133,7 +1159,7 @@ fn sticks(
     // stick: the old W = 100% / released = 0% was unflyable (no hover
     // possible) and S alone produced -100%, which NaN'd the motor model
     let thr_in = (if keys_down(KeyCode::W) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::S) { 1.0 } else { 0.0 });
-    *kbd_thr = (*kbd_thr + thr_in * KBD_THR_RATE * dt).clamp(0.0, 1.0);
+    *kbd_thr = (*kbd_thr + thr_in * KBD_THR_RATE * thr_dt).clamp(0.0, 1.0);
     let mut thr = *kbd_thr;
     let mut pit = (if keys_down(KeyCode::Up) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::Down) { 1.0 } else { 0.0 });
     let mut rol = (if keys_down(KeyCode::Right) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::Left) { 1.0 } else { 0.0 });
@@ -1171,7 +1197,12 @@ fn sticks(
             };
             norm_ch(slot, raw[ax])
         };
-        if (0..4).any(|s| o(s).abs() > 0.02) && !kbd_used {
+        // a stick resting inside the deadzone (analog drift) must not grab
+        // control from the keyboard
+        let wake = pad_dz.max(0.02);
+        let moved = (0..3).any(|s| o(s).abs() > wake)
+            || o(3).abs() > 0.02;
+        if moved && !kbd_used {
             PAD_LATCH.store(true, Ordering::Relaxed);
         }
         if PAD_LATCH.load(Ordering::Relaxed) {
@@ -1184,10 +1215,19 @@ fn sticks(
             } else {
                 ((o(3) + 1.0) * 0.5).clamp(0.0, 1.0)
             };
-            pit = shape(o(0), expo);
-            rol = shape(o(1), expo);
-            yw = shape(o(2), expo);
+            pit = shape_dz(o(0), expo, pad_dz);
+            rol = shape_dz(o(1), expo, pad_dz);
+            yw = shape_dz(o(2), expo, pad_dz);
         }
+    }
+    // rate limiting: keyboard steps ease in/out, the pad only de-jitters.
+    // Only the stick deflection is filtered - the attitude integration
+    // itself stays unbounded (flips keep spinning past 360 deg)
+    let tau = if PAD_LATCH.load(Ordering::Relaxed) { PAD_SMOOTH_TAU } else { KBD_SMOOTH_TAU };
+    let k = if dt > 0.0 { (dt / tau).min(1.0) } else { 0.0 };
+    for (sm, v) in smooth.iter_mut().zip([&mut pit, &mut rol, &mut yw]) {
+        *sm += (*v - *sm) * k;
+        *v = *sm;
     }
     if invert {
         pit = -pit;
@@ -1873,6 +1913,9 @@ async fn main() {
     let mut set_sticks = true;
     let mut set_invert = false;
     let mut set_music = true;
+    let mut set_sens = 5usize; // SENS_LEVELS index -> 100%
+    let mut set_dz = 2usize; // DEADZONE_LEVELS index -> 5%
+    let mut stick_sm = [0.0f32; 3];
     // AC_GhostRecorder: current-run trace and the best run for replay
     let mut ghost_rec: Vec<(f32, f32, f32, f32)> = Vec::new();
     let mut ghost_best: Vec<(f32, f32, f32, f32)> = Vec::new();
@@ -1896,7 +1939,7 @@ async fn main() {
         // flying the quad behind the overlay.
         let in_ui = menu || cal_phase > 0;
         let flight_keys = move |k: KeyCode| !in_ui && is_key_down(k);
-        let stick_dt = if in_ui { 0.0 } else { dt };
+        let thr_dt = if in_ui { 0.0 } else { dt };
         // menu state at the top of the frame: ESC that closes the menu
         // this frame must not also toggle the pause further down
         let menu_was = menu;
@@ -1905,7 +1948,10 @@ async fn main() {
             EXPO_LEVELS[set_expo],
             set_invert,
             &mut kbd_thr,
-            stick_dt,
+            thr_dt,
+            dt,
+            DEADZONE_LEVELS[set_dz],
+            &mut stick_sm,
         );
         if dbg_axes && frame % 60 == 0 {
             eprintln!(
@@ -1929,6 +1975,8 @@ async fn main() {
                 format!("INVERT PITCH   {}", onoff(set_invert)),
                 format!("FIELD OF VIEW  {}", FOV_LEVELS[set_fov] as i32),
                 format!("MUSIC          {}", onoff(set_music)),
+                format!("SENSITIVITY    {}%", (SENS_LEVELS[set_sens] * 100.0).round() as i32),
+                format!("PAD DEADZONE   {}%", (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32),
                 format!(
                     "RECALIBRATE    {}",
                     if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
@@ -2251,7 +2299,9 @@ async fn main() {
                     5 => set_invert = !set_invert,
                     6 => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
                     7 => set_music = !set_music,
-                    8 => {
+                    8 => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
+                    9 => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
+                    10 => {
                         cal_phase = 1;
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
@@ -2266,9 +2316,9 @@ async fn main() {
             let cw = screen_width();
             let mut hov = -1isize;
             for i in wstart..(wstart + 9).min(items.len()) {
-                let y = 330.0 + (i - wstart) as f32 * 46.0;
+                let y = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
                 let x0 = cw / 2.0 - 210.0;
-                if mx >= x0 && mx <= x0 + 420.0 && my >= y - 30.0 && my <= y + 16.0 {
+                if mx >= x0 && mx <= x0 + 420.0 && my >= y - 26.0 && my <= y + 12.0 {
                     hov = i as isize;
                 }
             }
@@ -2452,7 +2502,7 @@ async fn main() {
                 yw,
                 thr,
                 WIND_PRESET_MULT[wind_preset],
-                RATE_PROFILE_MULT[rate_profile],
+                RATE_PROFILE_MULT[rate_profile].map(|r| r * SENS_LEVELS[set_sens]),
                 &mut gates,
                 &terrain,
                 !menu,
@@ -3179,7 +3229,7 @@ async fn main() {
                 draw_text(
                     &format!("{prefix}{}", items[i]),
                     cw / 2.0 - 120.0,
-                    330.0 + (i - wstart) as f32 * 46.0,
+                    330.0 + (i - wstart) as f32 * MENU_ROW_H,
                     26.0,
                     col,
                 );
@@ -3614,6 +3664,11 @@ mod tests {
     }
 }
 
+/// tests that touch the input globals (PAD_RAW, CAL, PAD_LATCH) run one
+/// at a time
+#[cfg(test)]
+static TEST_GLOBALS: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod pad_lock_tests {
     use super::*;
@@ -3625,12 +3680,14 @@ mod pad_lock_tests {
     /// the very first frame, so no window ever appeared.
     #[test]
     fn sticks_with_pad_and_no_calibration_does_not_deadlock() {
+        let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             *CAL.lock().unwrap() = None;
             *PAD_RAW.lock().unwrap() = Some([0, 0, 12000, 0, 0, 0, 0, 0]);
             let mut kt = 0.0;
-            let r = sticks(&|_| false, 0.3, false, &mut kt, 0.016);
+            let mut sm = [0.0; 3];
+            let r = sticks(&|_| false, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm);
             *PAD_RAW.lock().unwrap() = None;
             tx.send(r).unwrap();
         });
@@ -3638,5 +3695,39 @@ mod pad_lock_tests {
             .recv_timeout(std::time::Duration::from_secs(3))
             .expect("sticks() deadlocked with a live pad and no calibration");
         assert!(r.0.is_finite() && r.1.is_finite() && r.2.is_finite() && r.3.is_finite());
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn pad_deadzone_kills_drift_and_keeps_full_travel() {
+        assert_eq!(shape_dz(0.07, 0.3, 0.08), 0.0);
+        assert!(shape_dz(0.07, 0.3, 0.03) > 0.0);
+        assert!((shape_dz(1.0, 0.3, 0.15) - 1.0).abs() < 1e-6);
+        assert!((shape_dz(-1.0, 0.0, 0.0) + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn keyboard_steps_are_rate_limited() {
+        // one 16 ms frame of a held key reaches only part of the step,
+        // then converges; releasing eases back to zero
+        let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        *PAD_RAW.lock().unwrap() = None;
+        PAD_LATCH.store(false, std::sync::atomic::Ordering::Relaxed);
+        let up = |k: KeyCode| k == KeyCode::Up;
+        let mut kt = 0.0;
+        let mut sm = [0.0; 3];
+        let (_, p1, _, _) = sticks(&up, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+        assert!(p1 > 0.0 && p1 < KBD_SENS * 0.5, "{p1}");
+        let mut p = p1;
+        for _ in 0..60 {
+            p = sticks(&up, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm).1;
+        }
+        assert!((p - KBD_SENS).abs() < 1e-3, "{p}");
+        let (_, p2, _, _) = sticks(&|_| false, 0.3, false, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+        assert!(p2 > 0.0 && p2 < p, "{p2}");
     }
 }
