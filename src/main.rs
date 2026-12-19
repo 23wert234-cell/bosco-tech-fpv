@@ -501,6 +501,21 @@ fn ground_tile_m(world: &str) -> f32 {
 }
 
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
+/// The freestyle side of the map split: the four spot maps plus the
+/// real-location worlds. Everything else is a race circuit.
+const FREE_WORLDS: [&str; 7] = [
+    "QuarryValley",
+    "AlpineRide",
+    "DesertLostTemple",
+    "WinterMood",
+    "SanCarlo",
+    "Paris",
+    "Disney",
+];
+fn is_free(world: &str) -> bool {
+    FREE_WORLDS.contains(&world)
+}
+
 fn pretty_world(s: &str) -> String {
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -2718,6 +2733,112 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, dx - 9.5, z, 45.5, 19.0, 1.0, 0.6, white);
         }
     }
+    // real-location signatures for the freestyle side of the split: each
+    // freestyle world gets one recognisable landmark on top of its family
+    match pal.world.as_str() {
+        "Paris" => {
+            // Eiffel Tower: splayed legs, two decks, a spire
+            let dx = edge + 55.0;
+            let z = -260.0;
+            let iron = Color::new(0.44, 0.35, 0.27, 1.0);
+            for &(ox, oz) in &[(9.0f32, 9.0f32), (-9.0, 9.0), (9.0, -9.0), (-9.0, -9.0)] {
+                put(&mut out, dx + ox, z + oz, 0.0, 3.0, 22.0, 3.0, iron);
+            }
+            let mut lift = 22.0;
+            for (w, h) in [(16.0f32, 26.0f32), (10.0, 26.0), (6.0, 30.0), (2.5, 24.0)] {
+                put(&mut out, dx, z, lift, w, h, w, iron);
+                lift += h;
+            }
+        }
+        "Disney" => {
+            // fairytale castle: pale keep, four turrets, blue cone roofs
+            let dx = -(edge + 45.0);
+            let z = -420.0;
+            let wall = Color::new(0.92, 0.88, 0.86, 1.0);
+            let roof = Color::new(0.25, 0.30, 0.55, 1.0);
+            put(&mut out, dx, z, 0.0, 16.0, 26.0, 16.0, wall);
+            put(&mut out, dx, z, 26.0, 10.0, 10.0, 10.0, wall);
+            for &(ox, oz) in &[(10.0f32, 10.0f32), (-10.0, 10.0), (10.0, -10.0), (-10.0, -10.0)] {
+                put(&mut out, dx + ox, z + oz, 0.0, 5.0, 32.0, 5.0, wall);
+                let mut lift = 32.0;
+                for (w, h) in [(7.0f32, 4.0f32), (5.0, 4.0), (3.0, 4.0)] {
+                    put(&mut out, dx + ox, z + oz, lift, w, h, w, roof);
+                    lift += h * 0.8;
+                }
+            }
+        }
+        "SanCarlo" => {
+            // harbour: water slab, moored yachts, casino with a red roof
+            let dx = edge + 55.0;
+            let z = -300.0;
+            put(&mut out, dx, z, -2.0, 90.0, 0.6, 240.0, Color::new(0.15, 0.35, 0.50, 1.0));
+            let hull = Color::new(0.92, 0.92, 0.92, 1.0);
+            let mast = Color::new(0.6, 0.6, 0.62, 1.0);
+            for i in 0..3 {
+                put(&mut out, dx - 20.0, z - 60.0 + i as f32 * 60.0, 0.0, 5.0, 2.0, 14.0, hull);
+                put(&mut out, dx - 20.0, z - 60.0 + i as f32 * 60.0, 2.0, 0.6, 16.0, 0.6, mast);
+            }
+            put(&mut out, dx + 10.0, z, 0.0, 18.0, 10.0, 14.0, Color::new(0.85, 0.80, 0.75, 1.0));
+            put(&mut out, dx + 10.0, z, 10.0, 19.0, 2.0, 15.0, Color::new(0.65, 0.16, 0.14, 1.0));
+        }
+        "WinterMood" => {
+            // ski jump: tower plus a stepped ramp melting into the course
+            let dx = -(edge + 50.0);
+            let z = -240.0;
+            let ice = Color::new(0.88, 0.92, 0.97, 1.0);
+            put(&mut out, dx, z, 0.0, 8.0, 34.0, 8.0, Color::new(0.55, 0.60, 0.68, 1.0));
+            for k in 0..10 {
+                put(
+                    &mut out,
+                    dx + 14.0 + k as f32 * 5.0,
+                    z - 40.0 - k as f32 * 12.0,
+                    (30.0 - k as f32 * 3.0).max(2.0),
+                    9.0,
+                    3.0,
+                    12.0,
+                    ice,
+                );
+            }
+        }
+        "AlpineRide" => {
+            // castle on a rock stack
+            let dx = edge + 65.0;
+            let z = -340.0;
+            let rock = Color::new(0.50, 0.50, 0.52, 1.0);
+            let stone = Color::new(0.75, 0.72, 0.68, 1.0);
+            let mut lift = 0.0;
+            for (w, h) in [(40.0f32, 12.0f32), (28.0, 12.0), (18.0, 10.0)] {
+                put(&mut out, dx, z, lift, w, h, w, rock);
+                lift += h;
+            }
+            put(&mut out, dx, z, lift, 10.0, 14.0, 10.0, stone);
+            for ox in [-6.0f32, 6.0] {
+                put(&mut out, dx + ox, z, lift, 4.0, 20.0, 4.0, stone);
+                put(&mut out, dx + ox, z, lift + 20.0, 5.0, 6.0, 5.0, Color::new(0.35, 0.30, 0.45, 1.0));
+            }
+        }
+        "DesertLostTemple" => {
+            // ruined temple colonnade flanking the course
+            let sand = Color::new(0.80, 0.72, 0.55, 1.0);
+            for i in 0..6 {
+                let z = -360.0 - i as f32 * 14.0;
+                for ox in [-8.0f32, 8.0] {
+                    put(&mut out, ox, z, 0.0, 2.2, 12.0, 2.2, sand);
+                }
+                put(&mut out, 0.0, z, 12.0, 20.0, 2.0, 2.5, sand);
+            }
+        }
+        "QuarryValley" => {
+            // quarry crane: mast, jib and counterweight
+            let dx = -(edge + 50.0);
+            let z = -260.0;
+            let yel = Color::new(0.80, 0.65, 0.15, 1.0);
+            put(&mut out, dx, z, 0.0, 2.0, 40.0, 2.0, yel);
+            put(&mut out, dx + 12.0, z, 40.0, 26.0, 1.5, 1.5, yel);
+            put(&mut out, dx - 6.0, z, 40.0, 10.0, 3.0, 3.0, Color::new(0.3, 0.3, 0.32, 1.0));
+        }
+        _ => {}
+    }
     out
 }
 
@@ -3487,6 +3608,24 @@ async fn main() {
     let worlds: Vec<WorldEntry> =
         serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
     let world_names: Vec<String> = worlds.iter().map(|w| pretty_world(&w.world)).collect();
+    // map lists are filtered by side of the race/freestyle split
+    let wl_of = |free: bool| -> Vec<usize> {
+        worlds
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| is_free(&w.world) == free)
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let mut list_free = std::env::var("TRYP_FREE").is_ok();
+    // race entry points stay on the racing side of the split
+    let race_world = |s: &mut usize| {
+        if is_free(&worlds[*s].world) {
+            *s = (0..worlds.len())
+                .find(|&i| !is_free(&worlds[i].world))
+                .unwrap_or(0);
+        }
+    };
     sel_world = sel_world.min(worlds.len() - 1);
     // QUICK RACE flies the real QuarryMaster route by default, like the
     // TRYP_NOMENU boot; index 0 of QuarryValley's list is LittleCorridor
@@ -3946,7 +4085,10 @@ async fn main() {
                     MENU_TAB_ITEMS[menu_tab].iter().map(|s| s.to_string()).collect()
                 }
             } else if menu_sub == 1 {
-                world_names.clone()
+                wl_of(list_free)
+                    .iter()
+                    .map(|&i| world_names[i].clone())
+                    .collect()
             } else if menu_sub == 4 {
                 let gh = list_ghosts();
                 if gh.is_empty() {
@@ -4146,6 +4288,7 @@ async fn main() {
                         // options rows are live settings: clicking cycles them
                         cycle_opt(act, 1);
                     } else if row == "SELECT TRYP MAP" {
+                        list_free = false;
                         menu_sub = 1;
                         menu_world = sel_world;
                         menu_sel = 0;
@@ -4162,6 +4305,7 @@ async fn main() {
                                 info_scroll = 0;
                             }
                             _ => {
+                                race_world(&mut sel_world);
                                 race_mode = 0;
                                 start_race = true;
                             }
@@ -4169,8 +4313,15 @@ async fn main() {
                     } else if menu_tab == 1 {
                         match row.as_str() {
                             "FREESTYLE" => {
-                                race_mode = 1;
-                                start_race = true;
+                                // freestyle side of the split: the spot
+                                // maps and real locations only
+                                list_free = true;
+                                menu_world = worlds
+                                    .iter()
+                                    .position(|w| is_free(&w.world))
+                                    .unwrap_or(0);
+                                menu_sel = 0;
+                                menu_sub = 1;
                             }
                             "QUICK TRYP" => {
                                 // random world + random course, straight in
@@ -4178,6 +4329,7 @@ async fn main() {
                                     .wrapping_mul(6364136223846793005)
                                     >> 33;
                                 sel_world = (h as usize) % worlds.len();
+                                race_world(&mut sel_world);
                                 let cl = course_list(&worlds[sel_world]);
                                 sel_course = ((h >> 8) as usize % cl.len()).min(cl.len() - 1);
                                 race_mode = if cl[sel_course] == "FREESTYLE" { 1 } else { 0 };
@@ -4198,10 +4350,12 @@ async fn main() {
                                 }
                             }
                             "RANKED" => {
+                                race_world(&mut sel_world);
                                 race_mode = 2;
                                 start_race = true;
                             }
                             _ => {
+                                race_world(&mut sel_world);
                                 race_mode = 0;
                                 start_race = true;
                             }
@@ -4241,9 +4395,19 @@ async fn main() {
                         }
                     }
                 } else if menu_sub == 1 {
-                    menu_world = act;
-                    menu_sel = 0;
-                    menu_sub = 2;
+                    let wl = wl_of(list_free);
+                    if let Some(&wi) = wl.get(act) {
+                        if list_free {
+                            // freestyle worlds fly straight into freestyle
+                            sel_world = wi;
+                            race_mode = 1;
+                            start_race = true;
+                        } else {
+                            menu_world = wi;
+                            menu_sel = 0;
+                            menu_sub = 2;
+                        }
+                    }
                 } else if menu_sub == 4 {
                     // ghost duel: fly the selected saved best
                     let gh = list_ghosts();
@@ -4474,20 +4638,22 @@ async fn main() {
         // collision sounds (issue #14)
         if std::mem::take(&mut drone.ev_bump) {
             if let Some(sn) = &snd_thud {
-                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv });
+                // issue #76: the BINKA decodes are RMS-0.5 hits - the old
+                // 0.8/0.9/0.7 stack read as a burst of static, not a hit
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.45 * mv });
             }
         }
         if std::mem::take(&mut drone.ev_crash) {
             if let Some(sn) = &snd_crash {
-                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.9 * mv });
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv });
             }
             // the original layers a camera-break transient and the prop
             // spool-down on a hard hit
             if let Some(sn) = &snd_cam {
-                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv });
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.4 * mv });
             }
             if let Some(sn) = &snd_stop {
-                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.7 * mv });
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.35 * mv });
             }
         }
         drone.ev_respawn = false;
@@ -5642,7 +5808,10 @@ async fn main() {
                     MENU_TAB_ITEMS[menu_tab].iter().map(|s| s.to_string()).collect()
                 }
             } else if menu_sub == 1 {
-                world_names.clone()
+                wl_of(list_free)
+                    .iter()
+                    .map(|&i| world_names[i].clone())
+                    .collect()
             } else if menu_sub == 4 {
                 let gh = list_ghosts();
                 if gh.is_empty() {
