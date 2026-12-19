@@ -314,6 +314,16 @@ fn palette_for(world: &str) -> Palette {
 
 /// Sun direction per world: elevation by biome, azimuth from the world
 /// seed so each world is lit from its own side.
+/// Night variant (issue #40): dark sky, cold dim ground and cliff tints and
+/// a moonlit sun colour; applied at race build so baked vertex colours match
+fn apply_night(p: &mut Palette) {
+    p.sky = [0.02, 0.03, 0.08];
+    p.haze = [0.05, 0.06, 0.10];
+    p.ground = [p.ground[0] * 0.35, p.ground[1] * 0.35, p.ground[2] * 0.38];
+    p.cliff = [p.cliff[0] * 0.35, p.cliff[1] * 0.35, p.cliff[2] * 0.38];
+    p.sun_col = [p.sun_col[0] * 0.4, p.sun_col[1] * 0.45, p.sun_col[2] * 0.6];
+}
+
 fn sun_dir(world: &str, kind: WorldKind) -> Vec3 {
     let elev: f32 = match kind {
         WorldKind::Desert => 62.0,
@@ -1105,6 +1115,9 @@ struct Opts {
     /// analog VTX glitch emulation (issue #22); old files load with it off
     #[serde(default)]
     vtx: bool,
+    /// night variant of the world (issue #40); old files load with it off
+    #[serde(default)]
+    night: bool,
 }
 
 fn default_true() -> bool {
@@ -2991,7 +3004,52 @@ async fn main() {
     // NewCheckpointTriangle, 3x NewCheckpointSquare, End (26 gates).
     // Positions are a procedural meander in the basin: the real per-checkpoint
     // transforms are still locked behind the sublevel name map.
+    let mut wind_preset = 2usize; // DA_DefaultWIndPreset unless cycled
+    let mut rate_profile = 1usize; // MEDIUM default
+    // OPTIONS-tab settings: the menu rows below cycle these live
+    let mut set_audio = 3usize; // AUDIO_LEVELS index -> 100%
+    let mut set_expo = 2usize; // EXPO_LEVELS index -> 0.30
+    let mut set_fov = 2usize; // FOV_LEVELS index -> 110
+    let mut set_sticks = true;
+    let mut set_invert = true; // pilot default: pads report up as positive
+    let mut set_music = true;
+    let mut set_sens = 5usize; // SENS_LEVELS index -> 100%
+    let mut set_dz = 2usize; // DEADZONE_LEVELS index -> 5%
+    let mut set_minimap = true;
+    let mut set_vtx = false;
+    let mut set_night = false;
+    let mut stick_sm = [0.0f32; 3];
+    // weather particles (issue #35), seeded on first race frame
+    let mut wx: Vec<[f32; 4]> = Vec::new();
+    if let Some(o) = load_opts() {
+        wind_preset = o.wind.min(WIND_PRESET_NAMES.len() - 1);
+        rate_profile = o.rate.min(RATE_PROFILE_NAMES.len() - 1);
+        set_audio = o.audio.min(AUDIO_LEVELS.len() - 1);
+        set_expo = o.expo.min(EXPO_LEVELS.len() - 1);
+        set_fov = o.fov.min(FOV_LEVELS.len() - 1);
+        set_sens = o.sens.min(SENS_LEVELS.len() - 1);
+        set_dz = o.dz.min(DEADZONE_LEVELS.len() - 1);
+        set_sticks = o.sticks;
+        set_invert = o.invert;
+        set_music = o.music;
+        set_minimap = o.minimap;
+        set_vtx = o.vtx;
+        set_night = o.night;
+        eprintln!(
+            "options: loaded (invert_pitch={} sens={}% dz={}%)",
+            set_invert,
+            (SENS_LEVELS[set_sens] * 100.0).round() as i32,
+            (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32
+        );
+    }
+    // headless shots: force night mode without an options.json
+    if std::env::var("TRYP_NIGHT").is_ok() {
+        set_night = true;
+    }
     let mut cur_pal = palette_for("QuarryValley");
+    if set_night {
+        apply_night(&mut cur_pal);
+    }
     // one seed per (world, course): gates and the terrain corridor share it,
     // and different courses of one world fly different meanders
     cur_pal.seed = course_seed("QuarryValley", "QuarryMaster");
@@ -3299,42 +3357,6 @@ async fn main() {
     let mut prev_next = 0usize;
     // DisqualifySphere: >0 runs the DQ pause before the restart
     let mut disq_t = -1.0f32;
-    let mut wind_preset = 2usize; // DA_DefaultWIndPreset unless cycled
-    let mut rate_profile = 1usize; // MEDIUM default
-    // OPTIONS-tab settings: the menu rows below cycle these live
-    let mut set_audio = 3usize; // AUDIO_LEVELS index -> 100%
-    let mut set_expo = 2usize; // EXPO_LEVELS index -> 0.30
-    let mut set_fov = 2usize; // FOV_LEVELS index -> 110
-    let mut set_sticks = true;
-    let mut set_invert = true; // pilot default: pads report up as positive
-    let mut set_music = true;
-    let mut set_sens = 5usize; // SENS_LEVELS index -> 100%
-    let mut set_dz = 2usize; // DEADZONE_LEVELS index -> 5%
-    let mut set_minimap = true;
-    let mut set_vtx = false;
-    let mut stick_sm = [0.0f32; 3];
-    // weather particles (issue #35), seeded on first race frame
-    let mut wx: Vec<[f32; 4]> = Vec::new();
-    if let Some(o) = load_opts() {
-        wind_preset = o.wind.min(WIND_PRESET_NAMES.len() - 1);
-        rate_profile = o.rate.min(RATE_PROFILE_NAMES.len() - 1);
-        set_audio = o.audio.min(AUDIO_LEVELS.len() - 1);
-        set_expo = o.expo.min(EXPO_LEVELS.len() - 1);
-        set_fov = o.fov.min(FOV_LEVELS.len() - 1);
-        set_sens = o.sens.min(SENS_LEVELS.len() - 1);
-        set_dz = o.dz.min(DEADZONE_LEVELS.len() - 1);
-        set_sticks = o.sticks;
-        set_invert = o.invert;
-        set_music = o.music;
-        set_minimap = o.minimap;
-        set_vtx = o.vtx;
-        eprintln!(
-            "options: loaded (invert_pitch={} sens={}% dz={}%)",
-            set_invert,
-            (SENS_LEVELS[set_sens] * 100.0).round() as i32,
-            (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32
-        );
-    }
     // AC_GhostRecorder: current-run trace and the best run for replay
     let mut ghost_rec = Ghost::default();
     // the best run of the current course, persisted across restarts
@@ -3415,6 +3437,7 @@ async fn main() {
                 format!("PAD DEADZONE   {}%", (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32),
                 format!("MINIMAP        {}", onoff(set_minimap)),
                 format!("ANALOG VTX     {}", onoff(set_vtx)),
+                format!("NIGHT MODE     {}", onoff(set_night)),
                 format!(
                     "RECALIBRATE    {}",
                     if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
@@ -3759,7 +3782,8 @@ async fn main() {
                     9 => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
                     10 => set_minimap = !set_minimap,
                     11 => set_vtx = !set_vtx,
-                    12 => {
+                    12 => set_night = !set_night,
+                    13 => {
                         cal_phase = 1;
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
@@ -3781,6 +3805,7 @@ async fn main() {
                     music: set_music,
                     minimap: set_minimap,
                     vtx: set_vtx,
+                    night: set_night,
                 });
             };
             let wstart = menu_window(menu_sel, items.len());
@@ -4089,6 +4114,9 @@ async fn main() {
                         .unwrap_or_else(|| cl[0].clone());
                 }
                 cur_pal = palette_for(&w.world);
+                if set_night {
+                    apply_night(&mut cur_pal);
+                }
                 cur_pal.seed = course_seed(&w.world, &course);
                 gates = if race_mode == 1 {
                     Vec::new()
@@ -4776,7 +4804,38 @@ async fn main() {
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(model);
             draw_mesh(&quad_mesh);
             draw_mesh(&props);
+            // nav LEDs (issue #40): front pair red, rear pair green
+            if set_night {
+                for k in 0..4 {
+                    let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
+                    let led = if k < 2 {
+                        Color::new(1.0, 0.15, 0.1, 1.0)
+                    } else {
+                        Color::new(0.1, 1.0, 0.3, 1.0)
+                    };
+                    draw_cube(
+                        Vec3::new(a.sin() * QUAD_ARM, 0.031, a.cos() * QUAD_ARM),
+                        Vec3::new(0.02, 0.02, 0.02),
+                        None,
+                        led,
+                    );
+                }
+            }
             unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        }
+        // headlight pool (issue #40): a warm flat glow patch on the ground
+        // ahead of the drone, only in night mode
+        if set_night && !menu {
+            let f = drone.fwd();
+            let hx = drone.pos.x + f.x * 4.0;
+            let hz = drone.pos.z + f.z * 4.0;
+            let gy = terrain.height(hx, hz) + 0.06;
+            draw_cube(
+                Vec3::new(hx, gy, hz),
+                Vec3::new(2.2, 0.02, 3.4),
+                None,
+                Color::new(1.0, 0.85, 0.55, 0.18),
+            );
         }
         // blob shadow (issue #13): a soft dark disc on the terrain under the
         // drone, every rim vertex sitting on the ground it covers; grows
