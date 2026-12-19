@@ -2729,6 +2729,24 @@ fn conf() -> macroquad::conf::Conf {
 /// colour.
 type Landmark = (Vec3, Vec3, Color);
 
+/// View frustum as six inward planes (issue #120), pulled straight out of
+/// the camera's clip matrix (Gribb/Hartmann, GL clip space -w..w).
+struct Frustum {
+    planes: [Vec4; 6],
+}
+
+impl Frustum {
+    fn from_matrix(m: Mat4) -> Self {
+        let (r0, r1, r2, r3) = (m.row(0), m.row(1), m.row(2), m.row(3));
+        let n = |p: Vec4| p / p.truncate().length().max(1e-6);
+        Frustum { planes: [n(r3 + r0), n(r3 - r0), n(r3 + r1), n(r3 - r1), n(r3 + r2), n(r3 - r2)] }
+    }
+    /// false only when the sphere is entirely outside one plane
+    fn sees(&self, c: Vec3, r: f32) -> bool {
+        self.planes.iter().all(|p| p.truncate().dot(c) + p.w >= -r)
+    }
+}
+
 /// Per-family static landmarks, built once per race start off the racing
 /// line (relative to the course centre at that z) and sat on the terrain.
 /// Only boxes: no new mesh formats, drawn with draw_cube.
@@ -5255,6 +5273,7 @@ async fn main() {
             cam.up = Vec3::Y;
             set_camera(&cam);
         }
+        let frustum = Frustum::from_matrix(cam.matrix());
         // ---- sky (issue #15): gradient dome + sun, then the fogged world ----
         draw_mesh(&build_sky(cam.position, &cur_pal));
         draw_mesh(&build_sun(cam.position, &cur_pal));
@@ -5275,6 +5294,12 @@ async fn main() {
         draw_mesh(&rocks);
         // foliage + rock scatter with hit flash (issues #29/#31/#32)
         for o in &obstacles {
+            // frustum cull (issue #120): bounding sphere around the whole
+            // stack (a toppled tree lies within its standing height)
+            let h = o.r * o.sp.height_k();
+            if !frustum.sees(o.p + Vec3::Y * (h * 0.5), h.max(o.r * 3.0)) {
+                continue;
+            }
             if o.broken() {
                 let gl = unsafe { get_internal_gl() };
                 gl.quad_gl.push_model_matrix(o.fallen_model());
@@ -5319,7 +5344,10 @@ async fn main() {
         // per-world landmarks (factory cluster for industrial worlds,
         // buildings, pines, pyramids, grandstands, barns), built per race
         for (c, sz, col) in &landmarks {
-            draw_cube(*c, *sz, None, *col);
+            // frustum cull (issue #120): skip boxes fully off screen
+            if frustum.sees(*c, sz.length() * 0.5) {
+                draw_cube(*c, *sz, None, *col);
+            }
         }
         // gates
         for (i, g) in gates.iter().enumerate() {
@@ -7071,6 +7099,22 @@ mod collision_tests {
         t.fall = 1.0;
         let tip = t.fallen_model().transform_point3(Vec3::new(0.0, 6.0, 0.0));
         assert!(tip.z > 5.0 && tip.y < 1.5, "{tip:?}");
+    }
+
+    #[test]
+    fn frustum_culls_only_what_is_fully_off_screen() {
+        // same projection macroquad's Camera3D::matrix builds
+        let proj = Mat4::perspective_rh_gl(90f32.to_radians(), 16.0 / 9.0, 0.01, 10000.0);
+        let view = Mat4::look_at_rh(Vec3::new(0.0, 2.0, 0.0), Vec3::new(0.0, 2.0, -1.0), Vec3::Y);
+        let f = Frustum::from_matrix(proj * view);
+        assert!(f.sees(Vec3::new(0.0, 2.0, -50.0), 1.0), "straight ahead");
+        assert!(!f.sees(Vec3::new(0.0, 2.0, 50.0), 5.0), "behind");
+        assert!(!f.sees(Vec3::new(200.0, 2.0, -10.0), 5.0), "far right");
+        assert!(!f.sees(Vec3::new(0.0, 300.0, -10.0), 5.0), "far above");
+        // just outside the right edge but its radius reaches in: kept
+        let edge = Vec3::new(10.0 * 16.0 / 9.0 + 3.0, 2.0, -10.0);
+        assert!(!f.sees(edge, 0.5));
+        assert!(f.sees(edge, 5.0));
     }
 }
 
