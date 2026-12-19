@@ -784,3 +784,17 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   airborne for the whole minute instead of sliding on the ground.
 - The demo autopilot still flies all 26 QuarryMaster gates with no crash
   (86.8 s).
+
+## Round 28 - course minimap (issue #16)
+
+- `draw_minimap`: 180 px panel, bottom-right. North-up (screen up = -z).
+  Polyline from the start pad through every gate of the live gate list,
+  flown legs green and the rest grey; passed gates as solid dots, the next
+  gate a yellow dot, the finish a small checker, the start a green square.
+  The drone is an orange heading arrow (nose direction projected on the
+  ground). The fit (uniform scale, 12 px margin) is recomputed from the
+  gates every frame, so a course change rescales it.
+- Hidden while a menu or calibration screen is up.
+- OPTIONS row 10 MINIMAP ON/OFF (RECALIBRATE moves to row 11), persisted in
+  options.json; files written before this load with the minimap on
+  (`#[serde(default)]`, covered by a test).

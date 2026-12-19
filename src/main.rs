@@ -1026,6 +1026,74 @@ struct Opts {
     sticks: bool,
     invert: bool,
     music: bool,
+    /// added with issue #16; older options.json files load with it on
+    #[serde(default = "default_true")]
+    minimap: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Course minimap (issue #16): a square panel with the gate polyline from
+/// the live gate list (start pad first), passed gates dimmed, the next
+/// gate highlighted, the finish marked, and the drone as a heading arrow.
+/// North-up (screen up = -z); the fit is recomputed every frame from the
+/// gates, so a course change rescales it for free.
+fn draw_minimap(x0: f32, y0: f32, size: f32, gates: &[Gate], next: usize, pos: Vec3, fwd: Vec3) {
+    draw_rectangle(x0, y0, size, size, Color::new(0.04, 0.05, 0.07, 0.62));
+    draw_rectangle_lines(x0, y0, size, size, 1.5, Color::new(1.0, 1.0, 1.0, 0.35));
+    if gates.is_empty() {
+        return;
+    }
+    let start = Vec3::ZERO;
+    let (mut lo, mut hi) = (vec2(start.x, start.z), vec2(start.x, start.z));
+    for g in gates {
+        lo = lo.min(vec2(g.c.x, g.c.z));
+        hi = hi.max(vec2(g.c.x, g.c.z));
+    }
+    let pad = 12.0;
+    let span = (hi - lo).max(vec2(1.0, 1.0));
+    let k = ((size - 2.0 * pad) / span.x).min((size - 2.0 * pad) / span.y);
+    let mid = (lo + hi) * 0.5;
+    let to = |x: f32, z: f32| {
+        vec2(x0 + size * 0.5 + (x - mid.x) * k, y0 + size * 0.5 + (z - mid.y) * k)
+    };
+    let mut prev = to(start.x, start.z);
+    for (i, g) in gates.iter().enumerate() {
+        let p = to(g.c.x, g.c.z);
+        let col = if i < next {
+            Color::new(0.45, 1.0, 0.6, 0.9)
+        } else {
+            Color::new(1.0, 1.0, 1.0, 0.45)
+        };
+        draw_line(prev.x, prev.y, p.x, p.y, 2.0, col);
+        prev = p;
+    }
+    for (i, g) in gates.iter().enumerate() {
+        let p = to(g.c.x, g.c.z);
+        if i + 1 == gates.len() {
+            // finish: a small checker
+            for (dx, dy) in [(0.0, 0.0), (4.0, 4.0)] {
+                draw_rectangle(p.x - 4.0 + dx, p.y - 4.0 + dy, 4.0, 4.0, WHITE);
+            }
+            draw_rectangle_lines(p.x - 4.0, p.y - 4.0, 8.0, 8.0, 1.0, WHITE);
+        } else if i == next {
+            draw_circle(p.x, p.y, 4.5, Color::new(0.95, 0.9, 0.2, 1.0));
+        } else {
+            let a = if i < next { 0.9 } else { 0.6 };
+            draw_circle(p.x, p.y, 2.2, Color::new(1.0, 1.0, 1.0, a));
+        }
+    }
+    let s0 = to(start.x, start.z);
+    draw_rectangle(s0.x - 3.0, s0.y - 3.0, 6.0, 6.0, Color::new(0.45, 1.0, 0.6, 1.0));
+    // drone: heading arrow from the nose projected on the ground
+    let p = to(pos.x, pos.z);
+    let h = vec2(fwd.x, fwd.z).try_normalize().unwrap_or(vec2(0.0, -1.0));
+    let r = vec2(-h.y, h.x);
+    let (a, b, c) = (p + h * 8.0, p - h * 5.0 + r * 5.0, p - h * 5.0 - r * 5.0);
+    draw_triangle(a, b, c, Color::new(1.0, 0.45, 0.1, 1.0));
+    draw_triangle_lines(a, b, c, 1.0, BLACK);
 }
 
 fn load_opts() -> Option<Opts> {
@@ -3015,6 +3083,7 @@ async fn main() {
     let mut set_music = true;
     let mut set_sens = 5usize; // SENS_LEVELS index -> 100%
     let mut set_dz = 2usize; // DEADZONE_LEVELS index -> 5%
+    let mut set_minimap = true;
     let mut stick_sm = [0.0f32; 3];
     if let Some(o) = load_opts() {
         wind_preset = o.wind.min(WIND_PRESET_NAMES.len() - 1);
@@ -3027,6 +3096,7 @@ async fn main() {
         set_sticks = o.sticks;
         set_invert = o.invert;
         set_music = o.music;
+        set_minimap = o.minimap;
         eprintln!(
             "options: loaded (invert_pitch={} sens={}% dz={}%)",
             set_invert,
@@ -3108,6 +3178,7 @@ async fn main() {
                 format!("MUSIC          {}", onoff(set_music)),
                 format!("SENSITIVITY    {}%", (SENS_LEVELS[set_sens] * 100.0).round() as i32),
                 format!("PAD DEADZONE   {}%", (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32),
+                format!("MINIMAP        {}", onoff(set_minimap)),
                 format!(
                     "RECALIBRATE    {}",
                     if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
@@ -3450,7 +3521,8 @@ async fn main() {
                     7 => set_music = !set_music,
                     8 => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
                     9 => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
-                    10 => {
+                    10 => set_minimap = !set_minimap,
+                    11 => {
                         cal_phase = 1;
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
@@ -3470,6 +3542,7 @@ async fn main() {
                     sticks: set_sticks,
                     invert: set_invert,
                     music: set_music,
+                    minimap: set_minimap,
                 });
             };
             let wstart = menu_window(menu_sel, items.len());
@@ -4747,6 +4820,10 @@ async fn main() {
         // Sticks element: both radio sticks as live crosshairs, centred at
         // the bottom of the screen (mode 2: left = throttle+yaw, right =
         // pitch+roll), matching the original's radio overlay
+        if set_minimap && !menu && cal_phase == 0 {
+            let sz = 180.0;
+            draw_minimap(screen_width() - sz - 16.0, screen_height() - sz - 16.0, sz, &gates, drone.next, drone.pos, drone.fwd());
+        }
         if set_sticks {
             let sw = 74.0;
             let gap = 22.0;
@@ -5436,6 +5513,13 @@ mod tests {
         d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true);
         assert_eq!(d.gates, 1, "crossing gate 0 counts even while held");
         assert_eq!(d.race_t, 0.0, "the clock stays held until main latches it");
+    }
+
+    #[test]
+    fn old_options_json_loads_with_minimap_on() {
+        let js = r#"{"wind":1,"rate":1,"audio":3,"expo":2,"fov":2,"sens":5,"dz":2,"sticks":true,"invert":true,"music":true}"#;
+        let o: Opts = serde_json::from_str(js).unwrap();
+        assert!(o.minimap);
     }
 
     #[test]
