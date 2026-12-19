@@ -1079,3 +1079,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - `ctrl` is PAD when a joystick is live, otherwise KBD. `date` is the UTC date from `ymd_from_days` (civil-from-days), so no date crate is needed. Warped test runs don't count.
 - `draw_top5`: on the finish screen under the medal ladder (the new entry in green, "YOU MADE IT"), and in the menu's course list for the highlighted course.
 - Test `leaderboard_keeps_the_best_five_in_order` covers ordering, the cap, ranks, a JSON round trip and dates. A headless full lap shows the run inserted at #3 on a seeded board.
+
+## Round 44: far horizon silhouettes (#79)
+
+- `build_horizon(pal)`: two closed ridge rings around the basin centre, at 1500 m (1.5x the 1 km world radius) and 2200 m. Each has 180 segments, both windings and 724 vertices, so it fits u16 indices. Ridge height (`horizon_ridge_h`) is a seeded sum of four sines, so each world has a stable skyline.
+- Colours are the haze pulled toward the cliff tone, with the far ring paler. Rings are drawn right after the sky and sun and before the fog material, so fog doesn't wash them into the sky. Rebuilt only when the world or seed changes.
+- Dead end: the first heights (90–250 m) sat entirely behind the basin's own cliff rim, about 6° from the centre, and never showed. A red-tinted debug pass confirmed it. The near ring now peaks at 260 ± 140 m and the far ring at 420 ± 200 m.
+- Test `horizon_rings_are_closed_seeded_and_u16_safe`.
