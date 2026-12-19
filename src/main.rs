@@ -1973,12 +1973,14 @@ impl Drone {
         // stop (issue #28); after the respawn they spool up from zero
         // an empty pack also cuts the motors (issue #39): the quad drops
         // and lands, or crashes if it comes down fast
+        // a tired pack (issue #89) can't reach full rpm and spools slower
+        let (ceil, spool) = low_battery_limits(self.soc);
         let target = if self.crash_t > 0.0 || self.soc <= 0.0 {
             0.0
         } else {
-            RPM_IDLE + (RPM_FULL - RPM_IDLE) * self.thr_cmd.powf(1.6)
+            RPM_IDLE + (RPM_FULL - RPM_IDLE) * self.thr_cmd.powf(1.6) * ceil
         };
-        self.rpm += (target - self.rpm) * (dt / MOTOR_SPOOL).min(1.0);
+        self.rpm += (target - self.rpm) * (dt / (MOTOR_SPOOL * spool)).min(1.0);
         // pre-start hold: motors spool and telemetry runs, but the drone
         // stays pinned to the pad until StartMatch (isStarting in the exe).
         // The gate crossing detectors are seeded here with the true side of
@@ -2007,7 +2009,10 @@ impl Drone {
         let load = (self.rpm / RPM_FULL).powf(1.5);
         let amps = load * 45.0 + 0.25 * self.vel.length();
         let ocv = 19.2 + (25.2 - 19.2) * self.soc;
-        self.pack_v = (ocv - amps * BATT_R * 6.0).max(15.0);
+        // the loaded voltage follows the current with a short lag, so it
+        // dips on a punch and visibly recovers at idle (issue #89)
+        let v_load = (ocv - amps * BATT_R * 6.0).max(15.0);
+        self.pack_v += (v_load - self.pack_v) * (dt / PACK_V_TAU).min(1.0);
         self.amps = amps;
         let volts = self.pack_v / 22.2;
         self.soc = (self.soc - amps / self.batt_mah * dt / 3.6).max(0.0);
@@ -2778,6 +2783,23 @@ const TORQUE_DECAY: f32 = 5.0;
 /// yaw change's sign and is subtracted from the -roll axis), then decay
 fn torque_kick(prev: f32, d_yaw_rate: f32, dt: f32) -> f32 {
     (prev + d_yaw_rate * TORQUE_K) * (-TORQUE_DECAY * dt).exp()
+}
+
+/// time constant of the pack voltage following the load (issue #89)
+const PACK_V_TAU: f32 = 0.35;
+/// below this state of charge the pack starts to limit the motors
+const LOW_SOC: f32 = 0.20;
+
+/// (rpm ceiling as a fraction of the throttle range, spool time factor)
+/// for a state of charge (issue #89): full power above LOW_SOC, then the
+/// ceiling falls linearly to 55 % and spool-up gets up to 1.8x slower as
+/// the pack empties
+fn low_battery_limits(soc: f32) -> (f32, f32) {
+    if soc >= LOW_SOC {
+        return (1.0, 1.0);
+    }
+    let k = (soc / LOW_SOC).clamp(0.0, 1.0);
+    (0.55 + 0.45 * k, 1.0 + 0.8 * (1.0 - k))
 }
 
 fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
@@ -5851,7 +5873,15 @@ async fn main() {
             let txt = if drone.soc <= 0.0 {
                 "BAT EMPTY".to_string()
             } else {
-                format!("BAT {:.0}%  {}:{:02}", drone.soc * 100.0, left_min as u32, (left_min.fract() * 60.0) as u32)
+                // pack volts from the sag model + time left at the recent
+                // (4 s averaged) draw (issue #102)
+                format!(
+                    "BAT {:.1}V {:.0}%  {}:{:02}",
+                    drone.pack_v,
+                    drone.soc * 100.0,
+                    left_min as u32,
+                    (left_min.fract() * 60.0) as u32
+                )
             };
             hud_text(&txt, 44.0, 100.0, 18.0, col);
             if low && blink {
@@ -7505,6 +7535,39 @@ mod collision_tests {
         assert!(kicked * d.euler().1 > 0.0, "left yaw rolls right ({kicked} vs {})", d.euler().1);
         // the kick scales with the RATE profile through the yaw-rate change
         assert!(torque_kick(0.0, 2.0 * RATE_YAW, 0.0) > torque_kick(0.0, RATE_YAW, 0.0));
+    }
+
+    #[test]
+    fn tired_pack_sags_recovers_and_softens_full_throttle() {
+        assert_eq!(low_battery_limits(0.5), (1.0, 1.0));
+        assert_eq!(low_battery_limits(0.2), (1.0, 1.0));
+        let (c5, s5) = low_battery_limits(0.05);
+        assert!(c5 < 0.7 && s5 > 1.5);
+        let (gates0, t, _) = setup();
+        let fly = |soc: f32, thr: f32, n: usize, d: &mut Drone| {
+            let mut gates = gates0.clone();
+            d.soc = soc;
+            for _ in 0..n {
+                d.update(1.0 / 120.0, 0.0, 0.0, 0.0, thr, 0.0, [1.0; 3], &mut gates, &t, true);
+            }
+        };
+        let new = || {
+            let mut d = Drone::new();
+            d.racing = true;
+            d.on_pad = false;
+            d.pos = Vec3::new(300.0, 60.0, 300.0);
+            d
+        };
+        // full punch on a healthy vs a nearly empty pack
+        let mut a = new();
+        fly(0.8, 1.0, 120, &mut a);
+        let mut b = new();
+        fly(0.05, 1.0, 120, &mut b);
+        assert!(b.rpm < a.rpm * 0.8, "softened: {} vs {}", b.rpm, a.rpm);
+        // voltage dips under the punch and recovers at idle
+        let v_punch = a.pack_v;
+        fly(0.8, 0.0, 240, &mut a);
+        assert!(a.pack_v > v_punch + 0.5, "recovers: {v_punch} -> {}", a.pack_v);
     }
 }
 
