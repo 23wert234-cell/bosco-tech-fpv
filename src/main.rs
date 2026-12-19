@@ -2968,6 +2968,27 @@ async fn main() {
     // low-mid body underneath it; both ride the same throttle envelope
     let prop_body = macroquad::audio::load_sound_from_bytes(&make_prop()).await.ok();
     let wind_snd = macroquad::audio::load_sound_from_bytes(&make_wind()).await.ok();
+    // the original's own wind: five speed-band loops (5-30 ... 110+ km/h)
+    // decoded from the game's audio paks; crossfaded by airspeed below.
+    // The synth layer above stays as the fallback when any band is missing.
+    let mut wind_bands: Vec<(f32, macroquad::audio::Sound)> = Vec::new();
+    for (name, centre) in [
+        ("wind_5to30", 17.5f32),
+        ("wind_30to50", 40.0),
+        ("wind_50to70", 60.0),
+        ("wind_70to110", 90.0),
+        ("wind_110toEnd", 150.0),
+    ] {
+        if let Some(s) = macroquad::audio::load_sound(&format!("assets/orig/{name}.wav"))
+            .await
+            .ok()
+        {
+            wind_bands.push((centre, s));
+        }
+    }
+    if !wind_bands.is_empty() {
+        eprintln!("wind: {} original speed-band loops", wind_bands.len());
+    }
     let mut wind_sm = 0.0f32;
     let mut motors_started = false;
     let mut motor_fade = 0.0f32;
@@ -4470,6 +4491,12 @@ async fn main() {
                     macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
                 );
             }
+            for (_, s) in &wind_bands {
+                macroquad::audio::play_sound(
+                    s,
+                    macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
+                );
+            }
             motors_started = true;
             eprintln!("snd: motors arm");
         }
@@ -4511,8 +4538,31 @@ async fn main() {
             let wvol = (0.5 * wind_gain(air.length()) * mv * motor_fade * if paused { 0.0 } else { 1.0 })
                 .clamp(0.0, 1.0);
             wind_sm += (wvol - wind_sm) * (dt * 6.0).min(1.0);
-            if let Some(w) = &wind_snd {
-                macroquad::audio::set_sound_volume(w, wind_sm);
+            if wind_bands.is_empty() {
+                if let Some(w) = &wind_snd {
+                    macroquad::audio::set_sound_volume(w, wind_sm);
+                }
+            } else {
+                // linear crossfade between adjacent speed bands, full level
+                // inside the outermost band; wind_sm carries the gust shape
+                let kmh = air.length() * 3.6;
+                let n = wind_bands.len();
+                let mut vols = vec![0.0f32; n];
+                if kmh <= wind_bands[0].0 {
+                    vols[0] = 1.0;
+                } else if kmh >= wind_bands[n - 1].0 {
+                    vols[n - 1] = 1.0;
+                } else {
+                    let j = (0..n - 1)
+                        .find(|&j| kmh >= wind_bands[j].0 && kmh < wind_bands[j + 1].0)
+                        .unwrap_or(0);
+                    let t = (kmh - wind_bands[j].0) / (wind_bands[j + 1].0 - wind_bands[j].0);
+                    vols[j] = 1.0 - t;
+                    vols[j + 1] = t;
+                }
+                for ((_, s), v) in wind_bands.iter().zip(vols) {
+                    macroquad::audio::set_sound_volume(s, (wind_sm * v).clamp(0.0, 1.0));
+                }
             }
         }
         if let Some(m) = &music_snd {
