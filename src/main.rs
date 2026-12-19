@@ -1713,6 +1713,9 @@ struct Drone {
     ev_bump: bool,
     ev_crash: bool,
     ev_respawn: bool,
+    /// signed lateral direction of the last impact, -1 (hard left) to
+    /// +1 (hard right) relative to the nose (issue #115)
+    ev_pan: f32,
     /// impact speed of the last crash (m/s) and crashes this run (issue #27)
     crash_v: f32,
     crashes: u32,
@@ -1778,7 +1781,7 @@ impl Drone {
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true,
             prev: [0.0; 32], prop: 0.0,
             crash_t: 0.0, tumble: Vec3::ZERO,
-            ev_bump: false, ev_crash: false, ev_respawn: false,
+            ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, crashes: 0,
             gust: Vec3::ZERO, amps_avg: 0.0,
         }
@@ -1803,19 +1806,39 @@ impl Drone {
         self.rot * Vec3::Y
     }
 
-    fn crash(&mut self, impact: f32) {
+    /// issue #115: signed lateral direction of an incoming hit - the
+    /// obstacle sits along -n relative to the drone, projected on the
+    /// body's right axis flattened to the ground plane
+    fn pan_from_normal(&self, n: Vec3) -> f32 {
+        let nh = Vec3::new(n.x, 0.0, n.z);
+        if nh.length_squared() < 1e-6 {
+            return 0.0;
+        }
+        let r = self.rot * Vec3::X;
+        let rh = Vec3::new(r.x, 0.0, r.z);
+        if rh.length_squared() < 1e-6 {
+            return 0.0;
+        }
+        (-nh / nh.length()).dot(rh / rh.length()).clamp(-1.0, 1.0)
+    }
+
+    fn crash(&mut self, impact: f32, n: Vec3) {
         if self.crash_t > 0.0 {
             return;
         }
         self.crash_t = CRASH_RESPAWN_S;
         self.crash_v = impact;
         self.crashes += 1;
+        self.ev_pan = self.pan_from_normal(n);
         // tumble about the axis the impact would roll it over
         let h = Vec3::new(self.vel.x, 0.0, self.vel.z);
         let axis = self.rot.inverse() * h.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
         self.tumble = axis * -(6.0 + self.vel.length() * 0.8) + Vec3::new(0.0, 3.0, 0.0);
         self.ev_crash = true;
-        eprintln!("*** CRASH *** at {:.1},{:.1},{:.1} v={:.1}", self.pos.x, self.pos.y, self.pos.z, self.vel.length());
+        eprintln!(
+            "*** CRASH *** at {:.1},{:.1},{:.1} v={:.1} pan={:+.2}",
+            self.pos.x, self.pos.y, self.pos.z, self.vel.length(), self.ev_pan
+        );
     }
 
     /// back in the air just past the last passed gate (or on the pad),
@@ -1865,9 +1888,10 @@ impl Drone {
                     self.vel -= n * vn * 1.3;
                     g.flash = 1.0;
                     if impact > CRASH_GATE_V {
-                        self.crash(impact);
+                        self.crash(impact, n);
                     } else if impact > 0.5 {
                         self.ev_bump = true;
+                        self.ev_pan = self.pan_from_normal(n);
                     }
                 }
             }
@@ -1986,7 +2010,7 @@ impl Drone {
             // impact speed into the slope decides land vs crash
             let n = terrain.normal(self.pos.x, self.pos.z);
             if -self.vel.dot(n) > CRASH_GROUND_V {
-                self.crash(-self.vel.dot(n));
+                self.crash(-self.vel.dot(n), n);
             }
             if self.crash_t > 0.0 {
                 self.tumble *= 0.6;
@@ -2246,6 +2270,36 @@ fn synth_blip() -> Vec<u8> {
     wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
     wav.extend_from_slice(&pcm);
     wav
+}
+
+/// issue #115: the five pre-panned stereo variants of every impact
+/// one-shot (macroquad's play_sound has no pan parameter, same situation
+/// as the pitch problem in #118); named L80 .. R80 by azimuth step.
+const PAN_STEPS: [&str; 5] = ["L80", "L40", "C", "R40", "R80"];
+
+/// issue #115: load one impact sound's five pan variants; a missing set
+/// stays all-None and the caller substitutes the synth fallback.
+async fn load_pan_set(base: &str) -> [Option<macroquad::audio::Sound>; 5] {
+    let mut out: [Option<macroquad::audio::Sound>; 5] = std::array::from_fn(|_| None);
+    for (i, p) in PAN_STEPS.iter().enumerate() {
+        out[i] = macroquad::audio::load_sound(&format!("{base}_{p}.wav")).await.ok();
+    }
+    out
+}
+
+/// issue #115: signed lateral hit direction (-1 hard left .. +1 hard
+/// right) to one of the five pan-variant slots
+fn pan_slot(pan: f32) -> usize {
+    ((((pan + 1.0) * 0.5).clamp(0.0, 1.0)) * 4.0).round() as usize
+}
+
+/// issue #115: choose the loaded pan variant; if that slot failed to
+/// load, fall back to any slot that did
+fn pick<'a>(
+    set: &'a [Option<macroquad::audio::Sound>; 5],
+    slot: usize,
+) -> Option<&'a macroquad::audio::Sound> {
+    set[slot].as_ref().or_else(|| set.iter().find_map(|s| s.as_ref()))
 }
 
 /// one-shot collision sounds (issue #14), synthesized: "thud" = a 120 ms
@@ -3651,24 +3705,29 @@ async fn main() {
     let gate_snd = macroquad::audio::load_sound("assets/gate_blip.wav").await.ok();
     let race_fail = macroquad::audio::load_sound("assets/race_Fail_03.wav").await.ok();
     // the original's own impact SFX (decoded from the game's audio paks);
+    // issue #115: each impact loads as a set of five pre-panned stereo
+    // variants, picked at play time by the hit side relative to the nose;
     // the synth thud/crash stay as fallback when the wavs are absent
-    let snd_thud = match macroquad::audio::load_sound("assets/orig/Impact_Dirt_F1_1.wav")
-        .await
-        .ok()
-    {
-        Some(s) => Some(s),
-        None => macroquad::audio::load_sound_from_bytes(&synth_hit(false)).await.ok(),
+    let snd_thud = load_pan_set("assets/orig/Impact_Dirt_F1_1").await;
+    // count the real variant slots before the synth fallback can pad them
+    let mut impact_slots = snd_thud.iter().filter(|s| s.is_some()).count();
+    let snd_thud = if snd_thud.iter().all(|s| s.is_none()) {
+        let s = macroquad::audio::load_sound_from_bytes(&synth_hit(false)).await.ok();
+        std::array::from_fn(|_| s.clone())
+    } else {
+        snd_thud
     };
-    let snd_crash = match macroquad::audio::load_sound("assets/orig/Impact_Metal_F3_1.wav")
-        .await
-        .ok()
-    {
-        Some(s) => Some(s),
-        None => macroquad::audio::load_sound_from_bytes(&synth_hit(true)).await.ok(),
+    let snd_crash = load_pan_set("assets/orig/Impact_Metal_F3_1").await;
+    impact_slots += snd_crash.iter().filter(|s| s.is_some()).count();
+    let snd_crash = if snd_crash.iter().all(|s| s.is_none()) {
+        let s = macroquad::audio::load_sound_from_bytes(&synth_hit(true)).await.ok();
+        std::array::from_fn(|_| s.clone())
+    } else {
+        snd_crash
     };
-    let snd_cam = macroquad::audio::load_sound("assets/orig/TrypFPV_Damaged_CameraBreaking_Transient_01.wav")
-        .await
-        .ok();
+    let snd_cam = load_pan_set("assets/orig/TrypFPV_Damaged_CameraBreaking_Transient_01").await;
+    impact_slots += snd_cam.iter().filter(|s| s.is_some()).count();
+    eprintln!("impact: {impact_slots}/15 pre-panned variants loaded (issue #115)");
     let snd_stop = macroquad::audio::load_sound("assets/orig/props_stopNgo.wav")
         .await
         .ok();
@@ -4642,9 +4701,11 @@ async fn main() {
         }
         shake *= (-5.0 * dt).exp();
         hit_flash = (hit_flash - dt).max(0.0);
-        // collision sounds (issue #14)
+        // collision sounds (issue #14); issue #115: the hit stack pans
+        // by the impact side relative to the nose
+        let hit_slot = pan_slot(drone.ev_pan);
         if std::mem::take(&mut drone.ev_bump) {
-            if let Some(sn) = &snd_thud {
+            if let Some(sn) = pick(&snd_thud, hit_slot) {
                 // issue #76: the BINKA decodes are RMS-0.5 hits - the old
                 // 0.8/0.9/0.7 stack read as a burst of static, not a hit
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.45 * mv });
@@ -4653,12 +4714,12 @@ async fn main() {
         if std::mem::take(&mut drone.ev_crash) {
             // issue #116: duck the bed so the crash stack reads clearly
             music_duck = DUCK_HOLD + DUCK_RELEASE;
-            if let Some(sn) = &snd_crash {
+            if let Some(sn) = pick(&snd_crash, hit_slot) {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv });
             }
             // the original layers a camera-break transient and the prop
             // spool-down on a hard hit
-            if let Some(sn) = &snd_cam {
+            if let Some(sn) = pick(&snd_cam, hit_slot) {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.4 * mv });
             }
             if let Some(sn) = &snd_stop {
@@ -6706,6 +6767,29 @@ mod collision_tests {
         d.vel = Vec3::new(0.0, -2.0, 0.0);
         d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
         assert!(d.crash_t <= 0.0, "a 2 m/s touchdown lands");
+    }
+
+    #[test]
+    fn impact_pans_by_the_hit_side_and_slot_maps_direction() {
+        // issue #115: an obstacle struck on the drone's right (+X at the
+        // identity heading) has its normal pointing back at the drone, so
+        // the hit reads hard right; mirrored on the left; a straight
+        // vertical hit stays centred
+        let mut d = Drone::new();
+        d.crash(9.0, Vec3::new(-1.0, 0.0, 0.0));
+        assert!((d.ev_pan - 1.0).abs() < 1e-3, "right-side hit: {}", d.ev_pan);
+        let mut d = Drone::new();
+        d.crash(9.0, Vec3::new(1.0, 0.0, 0.0));
+        assert!((d.ev_pan + 1.0).abs() < 1e-3, "left-side hit: {}", d.ev_pan);
+        let mut d = Drone::new();
+        d.crash(9.0, Vec3::new(0.0, 1.0, 0.0));
+        assert!(d.ev_pan.abs() < 1e-3, "vertical hit centred: {}", d.ev_pan);
+        // the slot mapping: -1 -> 0 (L80), 0 -> 2 (C), +1 -> 4 (R80)
+        assert_eq!(pan_slot(-1.0), 0);
+        assert_eq!(pan_slot(-0.5), 1);
+        assert_eq!(pan_slot(0.0), 2);
+        assert_eq!(pan_slot(0.55), 3);
+        assert_eq!(pan_slot(1.0), 4);
     }
 
     #[test]
