@@ -2817,8 +2817,10 @@ async fn main() {
         } else if !menu {
             // countdown finished and no menu in the way: the race is live once
             // the start gate has been crossed
-            if !started && drone.gates > 0 {
+            // freestyle has no gates: nothing to cross, so it goes live at GO
+            if !started && (drone.gates > 0 || gates.is_empty()) {
                 started = true;
+                drone.on_pad = false;
                 eprintln!("START GATE");
             }
             drone.racing = started;
