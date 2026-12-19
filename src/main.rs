@@ -86,6 +86,15 @@ struct Palette {
     course: CourseProfile,
     /// world id, used to pick its real ground texture from the ground library
     world: String,
+    /// unit vector toward the sun (issues #13/#15: one field, used by the
+    /// baked Lambert shading and by the sky's sun disc)
+    sun: Vec3,
+    /// sunlight tint, multiplied into lit surfaces (<= 1.0: vertex colours clamp)
+    sun_col: [f32; 3],
+    /// horizon haze: sky gradient at the horizon and the distance-fog colour
+    haze: [f32; 3],
+    /// distance fog start / full distance in metres
+    fog: (f32, f32),
 }
 
 /// World families. The real gate transforms are not in the paks (scanned
@@ -277,7 +286,76 @@ fn palette_for(world: &str) -> Palette {
         kind,
         course: course_profile(world, kind),
         world: world.to_string(),
+        sun: sun_dir(world, kind),
+        sun_col: match kind {
+            WorldKind::Desert => [1.0, 0.93, 0.80],
+            WorldKind::Alpine if world == "WinterMood" => [0.96, 0.97, 1.0],
+            _ => [1.0, 0.97, 0.90],
+        },
+        haze: haze_for(world, sky),
+        fog: match kind {
+            WorldKind::Desert => (180.0, 1300.0),
+            WorldKind::Alpine => (260.0, 1700.0),
+            WorldKind::City => (200.0, 1400.0),
+            _ => (240.0, 1600.0),
+        },
     }
+}
+
+/// Sun direction per world: elevation by biome, azimuth from the world
+/// seed so each world is lit from its own side.
+fn sun_dir(world: &str, kind: WorldKind) -> Vec3 {
+    let elev: f32 = match kind {
+        WorldKind::Desert => 62.0,
+        WorldKind::Alpine if world == "WinterMood" => 22.0,
+        WorldKind::Alpine => 40.0,
+        WorldKind::City => 46.0,
+        WorldKind::Stadium => 52.0,
+        WorldKind::Industrial => 36.0,
+        WorldKind::Rural => 38.0,
+    };
+    let az = course_seed(world, "sun"); // 0..TAU
+    let (se, ce) = elev.to_radians().sin_cos();
+    Vec3::new(az.sin() * ce, se, az.cos() * ce).normalize()
+}
+
+/// Horizon haze: the sky bleached toward white; overcast worlds stay grey,
+/// the desert goes dusty.
+fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
+    let (k, tint) = match world {
+        "DesertLostTemple" => (0.45, [0.95, 0.85, 0.68]),
+        "Forges" | "CementFactory" | "IronMine" => (0.35, [0.72, 0.72, 0.74]),
+        "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
+        _ => (0.55, [0.88, 0.91, 0.95]),
+    };
+    [
+        sky[0] + (tint[0] - sky[0]) * k,
+        sky[1] + (tint[1] - sky[1]) * k,
+        sky[2] + (tint[2] - sky[2]) * k,
+    ]
+}
+
+thread_local! {
+    /// sun of the world being built/drawn, for code without a Palette in
+    /// reach (bar3d gate planks)
+    static SUN: std::cell::Cell<Vec3> = const { std::cell::Cell::new(Vec3::new(0.0, 1.0, 0.0)) };
+}
+
+const AMBIENT: f32 = 0.42;
+
+/// Lambert with an ambient floor, normalised so flat ground facing up keeps
+/// the brightness it had before shading existed (the palette tints were
+/// tuned unlit): slopes toward the sun get brighter, away get darker.
+fn lambert(n: Vec3, sun: Vec3, two_sided: bool) -> f32 {
+    let d = n.dot(sun);
+    let d = if two_sided { d.abs() } else { d.max(0.0) };
+    let flat = AMBIENT + (1.0 - AMBIENT) * sun.y.max(0.0);
+    (AMBIENT + (1.0 - AMBIENT) * d) / flat.max(0.2)
+}
+
+fn shade(c: [u8; 4], k: f32, tint: [f32; 3]) -> [u8; 4] {
+    let f = |v: u8, t: f32| ((v as f32) * k * t).round().clamp(0.0, 255.0) as u8;
+    [f(c[0], tint[0]), f(c[1], tint[1]), f(c[2], tint[2]), c[3]]
 }
 
 /// Real ground surface per world, decoded out of the original paks (see
@@ -567,6 +645,23 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 idx_at(i, j + 1),
                 idx_at(i + 1, j + 1),
             ]);
+        }
+    }
+    // baked sun shading (issue #13): per-vertex normals from central
+    // differences of the height grid, Lambert + ambient into the vertex
+    // colour (the default pipeline has no lighting)
+    for j in 0..=N {
+        for i in 0..=N {
+            let hh = |a: usize, b: usize| h[b.min(N) * (N + 1) + a.min(N)];
+            let (il, ir) = (i.saturating_sub(1), (i + 1).min(N));
+            let (jl, jr) = (j.saturating_sub(1), (j + 1).min(N));
+            let dx = (hh(ir, j) - hh(il, j)) / ((ir - il) as f32 * CELL);
+            let dz = (hh(i, jr) - hh(i, jl)) / ((jr - jl) as f32 * CELL);
+            let n = Vec3::new(-dx, 1.0, -dz).normalize();
+            let k = lambert(n, pal.sun, false);
+            let v = j * (N + 1) + i;
+            gv[v].color = shade(gv[v].color, k, pal.sun_col);
+            cv[v].color = shade(cv[v].color, k, pal.sun_col);
         }
     }
     // Skirt + far apron: the 2 km sheet ends in open air, so flying past
@@ -1911,9 +2006,154 @@ fn build_rocks(terrain: &Terrain) -> Mesh {
 }
 
 /// oriented double-sided quad between two 3D points (gate frames / bars)
+/// World material (issue #15): the default 3D shader plus distance fog
+/// toward the world's haze colour, per fragment from the world position.
+/// Vertex colours clamp to 1.0, but fog only ever darkens/lightens toward
+/// a <= 1.0 colour, so it can live in the shader.
+const FOG_VS: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying lowp vec2 uv;
+varying lowp vec4 color;
+varying highp vec3 wpos;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    vec4 w = Model * vec4(position, 1.0);
+    gl_Position = Projection * w;
+    wpos = w.xyz;
+    color = color0 / 255.0;
+    uv = texcoord;
+}"#;
+
+const FOG_FS: &str = r#"#version 100
+#ifdef GL_ES
+precision highp float;
+#endif
+varying lowp vec4 color;
+varying lowp vec2 uv;
+varying highp vec3 wpos;
+uniform sampler2D Texture;
+uniform vec3 CamPos;
+uniform vec3 FogColor;
+uniform vec2 FogRange;
+void main() {
+    vec4 c = color * texture2D(Texture, uv);
+    float d = length(wpos - CamPos);
+    float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
+    f = f * f * (3.0 - 2.0 * f);
+    gl_FragColor = vec4(mix(c.rgb, FogColor, f * 0.92), c.a);
+}"#;
+
+fn load_fog_material() -> Option<Material> {
+    use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
+    let params = MaterialParams {
+        pipeline_params: PipelineParams {
+            depth_write: true,
+            depth_test: Comparison::LessOrEqual,
+            color_blend: Some(BlendState::new(
+                Equation::Add,
+                BlendFactor::Value(BlendValue::SourceAlpha),
+                BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+            )),
+            ..Default::default()
+        },
+        uniforms: vec![
+            UniformDesc::new("CamPos", UniformType::Float3),
+            UniformDesc::new("FogColor", UniformType::Float3),
+            UniformDesc::new("FogRange", UniformType::Float2),
+        ],
+        ..Default::default()
+    };
+    match load_material(ShaderSource::Glsl { vertex: FOG_VS, fragment: FOG_FS }, params) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            eprintln!("fog: material failed ({e:?}), drawing without fog");
+            None
+        }
+    }
+}
+
+/// Sky dome around the camera (issue #15): fog colour below the horizon,
+/// haze at the horizon, the palette sky toward the zenith. Radius stays
+/// inside the 10 km far plane and outside the 2 km world.
+fn build_sky(cam: Vec3, pal: &Palette) -> Mesh {
+    const R: f32 = 4500.0;
+    const SEG: usize = 24;
+    let c = |a: [f32; 3]| Color::new(a[0], a[1], a[2], 1.0);
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
+        Color::new(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, 1.0)
+    };
+    let zen = [pal.sky[0] * 0.82, pal.sky[1] * 0.86, pal.sky[2] * 0.95];
+    // (elevation deg, colour)
+    let rings: [(f32, Color); 8] = [
+        (-90.0, c(pal.haze)),
+        (-2.0, c(pal.haze)),
+        (1.5, c(pal.haze)),
+        (6.0, mix(pal.haze, pal.sky, 0.35)),
+        (15.0, mix(pal.haze, pal.sky, 0.75)),
+        (30.0, c(pal.sky)),
+        (60.0, mix(pal.sky, zen, 0.6)),
+        (90.0, c(zen)),
+    ];
+    let mut vs = Vec::with_capacity(rings.len() * (SEG + 1));
+    for (el, col) in rings {
+        let (se, ce) = el.to_radians().sin_cos();
+        for k in 0..=SEG {
+            let a = k as f32 / SEG as f32 * std::f32::consts::TAU;
+            vs.push(Vertex::new2(cam + Vec3::new(a.cos() * ce, se, a.sin() * ce) * R, vec2(0.5, 0.5), col));
+        }
+    }
+    let mut is = Vec::new();
+    for r in 0..rings.len() - 1 {
+        for k in 0..SEG {
+            let a = (r * (SEG + 1) + k) as u16;
+            let b = a + 1;
+            let c2 = a + (SEG + 1) as u16;
+            let d = c2 + 1;
+            is.extend_from_slice(&[a, c2, b, b, c2, d, a, b, c2, b, d, c2]);
+        }
+    }
+    Mesh { vertices: vs, indices: is, texture: None }
+}
+
+/// Sun disc + glow billboard at the palette sun direction, just inside the
+/// sky dome. Alpha-blended fans: an opaque warm core, a wide soft halo.
+fn build_sun(cam: Vec3, pal: &Palette) -> Mesh {
+    const D: f32 = 4300.0;
+    let c = cam + pal.sun * D;
+    let fwd = pal.sun;
+    let right = fwd.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+    let up = right.cross(fwd).normalize();
+    let mut vs = Vec::new();
+    let mut is: Vec<u16> = Vec::new();
+    const SEG: u16 = 28;
+    let sc = pal.sun_col;
+    for (radius, core, edge) in [
+        (D * 0.16, Color::new(1.0, sc[1], sc[2] * 0.9, 0.35), Color::new(1.0, 1.0, 1.0, 0.0)),
+        (D * 0.022, Color::new(1.0, 1.0, 0.97, 1.0), Color::new(1.0, 0.98, 0.9, 1.0)),
+    ] {
+        let base = vs.len() as u16;
+        vs.push(Vertex::new2(c, vec2(0.5, 0.5), core));
+        for k in 0..SEG {
+            let a = k as f32 / SEG as f32 * std::f32::consts::TAU;
+            vs.push(Vertex::new2(c + (right * a.cos() + up * a.sin()) * radius, vec2(0.5, 0.5), edge));
+        }
+        for k in 0..SEG {
+            is.extend_from_slice(&[base, base + 1 + k, base + 1 + (k + 1) % SEG]);
+            is.extend_from_slice(&[base, base + 1 + (k + 1) % SEG, base + 1 + k]);
+        }
+    }
+    Mesh { vertices: vs, indices: is, texture: None }
+}
+
 fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<Texture2D>) -> Mesh {
     let dir = (p2 - p1).normalize();
     let perp = n.cross(dir).normalize() * (t * 0.5);
+    // flat plank facing n: two-sided Lambert against the world sun
+    let k = lambert(n.normalize(), SUN.with(|s| s.get()), true).min(1.25);
+    let col = Color::new(col.r * k, col.g * k, col.b * k, col.a);
     let vs = vec![
         Vertex::new2(p1 - perp, vec2(0.0, 0.0), col),
         Vertex::new2(p2 - perp, vec2(1.0, 0.0), col),
@@ -1945,6 +2185,9 @@ async fn main() {
     let snow_road = load_ground_texture("assets/snow_road.png").await;
     // real HUD battery icon: BC4 alpha decoded out of T_BatteryIcon.uasset
     let batt_icon = load_texture("assets/battery_icon.png").await.unwrap();
+    // world material with distance fog (issue #15)
+    let fog_mat = load_fog_material();
+    let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     // per-world ground library: every decoded world surface that exists on
     // disk, keyed by world id; make_world falls back to grass/snow otherwise
     let mut ground_lib: std::collections::HashMap<String, Texture2D> =
@@ -2031,6 +2274,7 @@ async fn main() {
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
     // logged on EVERY frame
     let make_world = |pal: &Palette| -> (Mesh, Mesh, Terrain, Mesh, Vec<Landmark>) {
+        SUN.with(|c| c.set(pal.sun));
         // every world flies on its own real ground surface when the decoded
         // texture is present; otherwise fall back to the shared grass/snow
         let gtex = ground_lib
@@ -3136,6 +3380,22 @@ async fn main() {
         }
         set_camera(&cam);
 
+        // dev hook: TRYP_LOOKSUN aims the camera at the sun (sky checks)
+        if look_sun {
+            cam.target = cam.position + cur_pal.sun * 10.0;
+            cam.up = Vec3::Y;
+            set_camera(&cam);
+        }
+        // ---- sky (issue #15): gradient dome + sun, then the fogged world ----
+        draw_mesh(&build_sky(cam.position, &cur_pal));
+        draw_mesh(&build_sun(cam.position, &cur_pal));
+        if let Some(m) = &fog_mat {
+            m.set_uniform("CamPos", cam.position);
+            m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
+            m.set_uniform("FogRange", vec2(cur_pal.fog.0, cur_pal.fog.1));
+            gl_use_material(m);
+        }
+
         // ---- world ----
         // quarry basin ground: tiled draw_plane (proven path); heightfield
         // draw_mesh mystery: same mesh invisible from above, visible from below
@@ -3326,6 +3586,37 @@ async fn main() {
             put(Vec3::new(0.0, 0.01, 0.0), Vec3::new(0.09, 0.03, 0.12), Color::new(0.1, 0.1, 0.11, 1.0));
         }
 
+        // blob shadow (issue #13): a soft dark disc on the terrain under the
+        // drone, every rim vertex sitting on the ground it covers; grows
+        // and fades with height and is gone by ~25 m
+        {
+            let gy = terrain.height(drone.pos.x, drone.pos.z);
+            let agl = (drone.pos.y - gy).max(0.0);
+            let a = 0.5 * (1.0 - agl / 25.0);
+            if a > 0.01 {
+                let r = 0.22 + agl * 0.03;
+                let dark = Color::new(0.0, 0.0, 0.0, a);
+                let rim = Color::new(0.0, 0.0, 0.0, 0.0);
+                let at = |x: f32, z: f32| Vec3::new(x, terrain.height(x, z) + 0.05, z);
+                let mut vs = vec![Vertex::new2(at(drone.pos.x, drone.pos.z), vec2(0.5, 0.5), dark)];
+                let mut is: Vec<u16> = Vec::new();
+                const SEG: u16 = 14;
+                for k in 0..SEG {
+                    let t = k as f32 / SEG as f32 * std::f32::consts::TAU;
+                    for (rr, col) in [(r * 0.55, dark), (r, rim)] {
+                        vs.push(Vertex::new2(at(drone.pos.x + t.cos() * rr, drone.pos.z + t.sin() * rr), vec2(0.5, 0.5), col));
+                    }
+                }
+                for k in 0..SEG {
+                    let (i0, o0) = (1 + 2 * k, 2 + 2 * k);
+                    let (i1, o1) = (1 + 2 * ((k + 1) % SEG), 2 + 2 * ((k + 1) % SEG));
+                    is.extend_from_slice(&[0, i0, i1, i0, o0, o1, i0, o1, i1]);
+                }
+                draw_mesh(&Mesh { vertices: vs, indices: is, texture: None });
+            }
+        }
+
+        gl_use_default_material();
         set_default_camera();
 
         // ---- compass tape (Compass element + WBP_Base_CompassBar in the

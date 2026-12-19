@@ -698,3 +698,28 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   foliage card atlas, and forges / odertwins / 61ra / cement show
   smeared mirrored bands (2:1 sources squeezed to 512x512), which read as
   streaks at grazing angles.
+
+## Round 25 - sun shading, shadow, sky, haze (issues #13, #15)
+
+- `Palette` gained `sun` (unit vector to the sun), `sun_col`, `haze` and
+  `fog` (start, full). One field set per world, used by both the shading
+  and the sky. Sun elevation by biome (desert 62 deg, WinterMood 22 deg,
+  alpine 40, city 46, stadium 52, industrial 36, rural 38); azimuth from
+  the world seed, so each world is lit from its own side.
+- Terrain: per-vertex normals from central differences of the height
+  grid; Lambert + 0.42 ambient baked into the ground and cliff vertex
+  colours, normalised so flat ground keeps its old (hand-tuned) brightness.
+  Slopes facing away from the sun are darker and the basin reads with form.
+  Gate planks (`bar3d`) get two-sided Lambert against the world sun.
+- Blob shadow: a 14-segment soft disc under the drone, each vertex on the
+  terrain it covers, radius 0.22 m + 3% of height, alpha 0.5 fading to 0
+  at 25 m above ground.
+- Sky: a gradient dome (radius 4.5 km, inside the 10 km far plane) around
+  the camera: haze at the horizon to the palette sky at 30 deg to a deeper
+  zenith, haze below the horizon. Sun disc + wide soft glow billboard at
+  `pal.sun`. `TRYP_LOOKSUN=1` aims the camera at the sun for checks.
+- Distance fog: a world material (default 3D shader + per-fragment fog
+  toward `pal.haze` by distance from the camera, smoothstep between the
+  fog range, max 92%). All world geometry draws with it; the HUD goes
+  back to the default material. Fog lives in the shader because vertex
+  colours clamp at 1.0; the haze colour is <= 1.0 so nothing clips.
