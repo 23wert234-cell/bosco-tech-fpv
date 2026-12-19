@@ -155,6 +155,11 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Per-gate splits vs the course target profile (issue #93): the finish
+  screen now carries a SPLITS VS TARGET table next to the vs-best duel.
+  Each gate's target time is derived from the gate geometry (cumulative
+  straight-line distance at a 20 m/s racing pace), so the profile is pure
+  geometry and even a first run gets per-gate green/red feedback.
 - options.json schema migration (issue #123): an older-schema options
   file no longer silently loses every setting - load_opts fills the
   missing keys from one defaults table (opts_defaults), logs which keys
