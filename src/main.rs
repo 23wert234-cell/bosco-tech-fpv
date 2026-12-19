@@ -2975,7 +2975,15 @@ async fn main() {
     let mut motor_sm = 0.0f32;
     // background music: synthesized pad, looped at volume 0 and raised by
     // the per-frame music volume (MUSIC row in OPTIONS silences it)
-    let music_snd = macroquad::audio::load_sound_from_bytes(&make_music()).await.ok();
+    // the original's own menu music when present (decoded from the game's
+    // SEEK/IMA container), the synth pad only as fallback
+    let music_bytes =
+        std::fs::read("assets/orig/music_menu.wav").unwrap_or_else(|_| make_music());
+    eprintln!(
+        "music: {}",
+        if music_bytes.len() > 3_000_000 { "original menu track" } else { "synth pad" }
+    );
+    let music_snd = macroquad::audio::load_sound_from_bytes(&music_bytes).await.ok();
     if let Some(m) = &music_snd {
         macroquad::audio::play_sound(
             m,
