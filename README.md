@@ -192,6 +192,12 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   projected on the drone's right axis. macroquad has no pan parameter, so
   the variants are the only way; a missing set falls back to the synth
   hit as before. PR #132.
+- Gate chime pitch by combo streak (issue #118): chaining gates without a
+  crash raises the gate blip's pitch - base for streaks 0-1, +2 semitones
+  for 2-3, +4 semitones from 4 up - via three pre-generated pitch variants
+  resampled offline from the base blip (macroquad has no pitch API, same
+  trick as the #115 pan variants). A crash, a restart or the finish resets
+  the streak; a missing raised slot falls back to the base blip. PR #134.
 
 - Start-gate trigger (#23): the match is held until the drone crosses gate 0
   (the only gate checked while held; crossing latches the clock, HUD shows
