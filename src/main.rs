@@ -1177,6 +1177,14 @@ fn default_true() -> bool {
     true
 }
 
+/// issue #104: the OPTIONS row of the pause overlay. One source of truth
+/// for the click hit-test and the drawing so they cannot drift apart:
+/// centred, below the PAUSED caption and its key hint.
+fn pause_options_rect(sw: f32, sh: f32) -> (f32, f32, f32, f32) {
+    let (w, h) = (220.0, 44.0);
+    ((sw - w) / 2.0, sh / 2.0 + 64.0, w, h)
+}
+
 /// Results card (issue #37) + gate-by-gate duel (issue #42): centred card
 /// with time, gates, best, delta vs the previous best, medal, record and
 /// the keys; a split list on the left, each gate's delta vs the best run
@@ -4976,6 +4984,25 @@ async fn main() {
             menu_from_race = true;
             eprintln!("menu: opened from race");
         }
+        // issue #104: the pause overlay's OPTIONS row (click or O) opens
+        // the OPTIONS tab while the pause holds; ESC back out of the menu
+        // lands on the pause overlay again because paused never dropped
+        if paused && !menu && (is_key_pressed(KeyCode::O) || {
+            let (rx, ry, rw, rh) = pause_options_rect(screen_width(), screen_height());
+            let (mx, my) = mouse_position();
+            is_mouse_button_pressed(MouseButton::Left)
+                && mx >= rx
+                && mx <= rx + rw
+                && my >= ry
+                && my <= ry + rh
+        }) {
+            menu = true;
+            menu_tab = 4;
+            menu_sub = 0;
+            menu_sel = 0;
+            menu_from_race = true;
+            eprintln!("menu: OPTIONS from the pause overlay");
+        }
         if is_key_pressed(KeyCode::R) && !menu && cal_phase == 0 {
             drone = Drone::new();
             for o in obstacles.iter_mut() {
@@ -6772,9 +6799,17 @@ async fn main() {
             let msg = "PAUSED";
             let w = measure_text(msg, None, 56, 1.0).width;
             draw_text(msg, (sw - w) / 2.0, sh / 2.0 - 20.0, 56.0, WHITE);
-            let msg2 = "ESC resume   ·   R restart   ·   Q quit to menu";
+            let msg2 = "ESC resume   ·   R restart   ·   Q quit to menu   ·   O options";
             let w2 = measure_text(msg2, None, 20, 1.0).width;
             draw_text(msg2, (sw - w2) / 2.0, sh / 2.0 + 24.0, 20.0, Color::new(1.0, 1.0, 1.0, 0.8));
+            // issue #104: a real row, not just a key hint - clicking it or
+            // pressing O opens the OPTIONS tab with the pause held
+            let (rx, ry, rw, rh) = pause_options_rect(sw, sh);
+            draw_rectangle(rx, ry, rw, rh, Color::new(0.4, 0.9, 1.0, 0.18));
+            draw_rectangle_lines(rx, ry, rw, rh, 2.0, Color::new(0.4, 0.9, 1.0, 0.9));
+            let opt = "OPTIONS";
+            let wo = measure_text(opt, None, 24, 1.0).width;
+            draw_text(opt, rx + (rw - wo) / 2.0, ry + 30.0, 24.0, WHITE);
         } else if paused && menu {
             // pause holds through the menu overlay now: say so, because the
             // world behind is frozen and that is not obvious from a still
@@ -6972,6 +7007,19 @@ mod tests {
         }
         let (p, _, _) = d.euler();
         assert!((p - 0.827).abs() < 0.02, "level pitch {p:?}");
+    }
+
+    #[test]
+    fn pause_options_row_is_centered_and_on_screen() {
+        // issue #104: the click hit-test and the drawn row share this rect,
+        // so keep it centred, on-screen and clear of the PAUSED caption
+        let (rx, ry, rw, rh) = pause_options_rect(1280.0, 720.0);
+        assert_eq!(rx + rw / 2.0, 640.0);
+        assert!(rx > 0.0 && rx + rw < 1280.0);
+        assert!(ry > 720.0 / 2.0 && ry + rh < 720.0);
+        // same law at any resolution
+        let (rx2, _, _, _) = pause_options_rect(640.0, 480.0);
+        assert!(rx2 > 0.0);
     }
 
     #[test]

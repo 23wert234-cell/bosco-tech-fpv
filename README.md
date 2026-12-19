@@ -155,6 +155,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Pause overlay OPTIONS row (issue #104): the pause screen now carries a
+  real OPTIONS row - clicking it or pressing O opens the OPTIONS tab with
+  the pause held; ESC back out of the menu lands on the pause overlay
+  again. Options were main-menu-only before.
 - Pitch-axis stall (issue #91): acro pitch rate now carries a stall term -
   past roughly 70 deg of nose-up the airspeed feel bleeds off (authority
   bled, nose drops with the stick centred) unless the pilot keeps feeding
