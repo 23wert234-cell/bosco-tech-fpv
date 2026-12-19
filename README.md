@@ -749,3 +749,15 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   fog range, max 92%). All world geometry draws with it; the HUD goes
   back to the default material. Fog lives in the shader because vertex
   colours clamp at 1.0; the haze colour is <= 1.0 so nothing clips.
+
+## Round 26 - quad airframe with spinning props (issue #17)
+
+- `build_quad_mesh()`: one body-space mesh built at boot (bottom + top
+  carbon plates, stack, orange battery, camera pod at the nose, four X
+  arms, four motor cans with orange bells), fixed per-face shading.
+  QUAD_ARM 0.11 m (220 mm motor-to-motor), PROP_R 0.0635 m (5").
+- `build_props(spin, rpm/RPM_FULL)`: two crossed blades per motor,
+  alternating spin direction; from 20% to 40% rpm the blades fade and a
+  translucent disc fades in (motion blur). Rebuilt per frame (~200 verts).
+- Both draw under `push_model_matrix(rot, pos)`: one instance, model
+  matrix only. Chase cam shows it; FPV hides it as before.

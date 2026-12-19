@@ -2279,6 +2279,108 @@ fn build_sun(cam: Vec3, pal: &Palette) -> Mesh {
     Mesh { vertices: vs, indices: is, texture: None }
 }
 
+/// Procedural 5" quad airframe in body space (+x right, +y up, -z nose),
+/// built once at boot and drawn under a model matrix (issue #17): carbon
+/// bottom + top plate, stack, battery, camera pod at the nose, four X arms,
+/// four motor cans. Faces get fixed top/side/bottom shading so the boxes
+/// read as solids without lighting.
+fn build_quad_mesh() -> Mesh {
+    let mut vs: Vec<Vertex> = Vec::new();
+    let mut is: Vec<u16> = Vec::new();
+    let mut add_box = |c: Vec3, half: Vec3, yaw: f32, col: Color| {
+        let rot = Quat::from_rotation_y(yaw);
+        // (normal, two in-face axes, brightness)
+        let faces = [
+            (Vec3::Y, Vec3::X, Vec3::Z, 1.0),
+            (-Vec3::Y, Vec3::X, Vec3::Z, 0.45),
+            (Vec3::X, Vec3::Y, Vec3::Z, 0.75),
+            (-Vec3::X, Vec3::Y, Vec3::Z, 0.7),
+            (Vec3::Z, Vec3::X, Vec3::Y, 0.65),
+            (-Vec3::Z, Vec3::X, Vec3::Y, 0.8),
+        ];
+        for (n, a, b, k) in faces {
+            let base = vs.len() as u16;
+            let fc = Color::new(col.r * k, col.g * k, col.b * k, col.a);
+            for (sa, sb) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let l = n * half + a * half * sa + b * half * sb;
+                vs.push(Vertex::new2(c + rot * l, vec2(0.5, 0.5), fc));
+            }
+            is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            is.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+        }
+    };
+    let carbon = Color::new(0.13, 0.13, 0.14, 1.0);
+    let plate = Color::new(0.2, 0.2, 0.22, 1.0);
+    let motor = Color::new(0.75, 0.75, 0.78, 1.0);
+    let accent = Color::new(0.95, 0.45, 0.1, 1.0);
+    add_box(Vec3::ZERO, Vec3::new(0.035, 0.004, 0.06), 0.0, carbon);
+    add_box(Vec3::new(0.0, 0.03, 0.0), Vec3::new(0.03, 0.003, 0.05), 0.0, plate);
+    // stack between the plates
+    add_box(Vec3::new(0.0, 0.016, 0.005), Vec3::new(0.022, 0.011, 0.028), 0.0, Color::new(0.18, 0.18, 0.2, 1.0));
+    // battery on top, accent coloured so the airframe reads at range
+    add_box(Vec3::new(0.0, 0.05, 0.01), Vec3::new(0.017, 0.016, 0.04), 0.0, accent);
+    // camera pod at the nose (-z)
+    add_box(Vec3::new(0.0, 0.017, -0.058), Vec3::new(0.012, 0.012, 0.01), 0.0, Color::new(0.08, 0.08, 0.09, 1.0));
+    for k in 0..4 {
+        let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
+        let dir = Vec3::new(a.sin(), 0.0, a.cos());
+        add_box(dir * 0.06, Vec3::new(0.007, 0.004, 0.06), a, carbon);
+        let m = dir * QUAD_ARM;
+        add_box(m + Vec3::new(0.0, 0.013, 0.0), Vec3::new(0.012, 0.011, 0.012), a, motor);
+        add_box(m + Vec3::new(0.0, 0.026, 0.0), Vec3::new(0.005, 0.003, 0.005), a, accent);
+    }
+    Mesh { vertices: vs, indices: is, texture: None }
+}
+
+/// motor distance from the centre (m): 5" frame, ~220 mm motor-to-motor
+const QUAD_ARM: f32 = 0.11;
+/// prop radius (m): 5" props
+const PROP_R: f32 = 0.0635;
+
+/// Props in body space for this frame: at low rpm two crossed blades per
+/// motor at their spin angle (alternating direction); from 20% to 40% rpm
+/// the blades fade into a translucent disc, the motion blur of a real prop.
+fn build_props(spin: f32, rpm_frac: f32) -> Mesh {
+    let mut vs: Vec<Vertex> = Vec::new();
+    let mut is: Vec<u16> = Vec::new();
+    let blur = ((rpm_frac - 0.2) / 0.2).clamp(0.0, 1.0);
+    let blade = Color::new(0.1, 0.1, 0.12, 1.0 - 0.75 * blur);
+    let disc = Color::new(0.35, 0.36, 0.4, 0.32 * blur);
+    for k in 0..4 {
+        let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
+        let m = Vec3::new(a.sin(), 0.0, a.cos()) * QUAD_ARM + Vec3::new(0.0, 0.031, 0.0);
+        let dir = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let th = spin * dir + k as f32;
+        for b in 0..2 {
+            let t = th + b as f32 * std::f32::consts::FRAC_PI_2;
+            let (s, c) = t.sin_cos();
+            let along = Vec3::new(c, 0.0, s) * PROP_R;
+            let wide = Vec3::new(-s, 0.0, c) * 0.007;
+            let base = vs.len() as u16;
+            for p in [-along - wide, along - wide, along + wide, -along + wide] {
+                vs.push(Vertex::new2(m + p, vec2(0.5, 0.5), blade));
+            }
+            is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            is.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+        }
+        if blur > 0.0 {
+            const SEG: u16 = 16;
+            let base = vs.len() as u16;
+            vs.push(Vertex::new2(m, vec2(0.5, 0.5), disc));
+            let rim = Color::new(disc.r, disc.g, disc.b, disc.a * 0.6);
+            for j in 0..SEG {
+                let t = j as f32 / SEG as f32 * std::f32::consts::TAU;
+                vs.push(Vertex::new2(m + Vec3::new(t.cos(), 0.0, t.sin()) * PROP_R, vec2(0.5, 0.5), rim));
+            }
+            for j in 0..SEG {
+                let (p, q) = (base + 1 + j, base + 1 + (j + 1) % SEG);
+                is.extend_from_slice(&[base, p, q, base, q, p]);
+            }
+        }
+    }
+    Mesh { vertices: vs, indices: is, texture: None }
+}
+
 fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<Texture2D>) -> Mesh {
     let dir = (p2 - p1).normalize();
     let perp = n.cross(dir).normalize() * (t * 0.5);
@@ -2319,6 +2421,7 @@ async fn main() {
     // world material with distance fog (issue #15)
     let fog_mat = load_fog_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
+    let quad_mesh = build_quad_mesh();
     // per-world ground library: every decoded world surface that exists on
     // disk, keyed by world id; make_world falls back to grass/snow otherwise
     let mut ground_lib: std::collections::HashMap<String, Texture2D> =
@@ -4034,22 +4137,16 @@ async fn main() {
                 }
             }
         }
-        // drone model (chase view)
+        // drone model (chase view, issue #17): one airframe mesh built at
+        // boot + per-frame props, both under the drone's model matrix
         if !fpv {
-            let m = Mat4::from_quat(drone.rot);
-            let put = |local: Vec3, size: Vec3, col: Color| {
-                draw_cube(drone.pos + (m * local.extend(1.0)).truncate(), size, None, col);
-            };
-            for k in 0..4 {
-                let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
-                let arm = Vec3::new(a.sin() * 0.11, 0.0, a.cos() * 0.11);
-                put(arm * 0.5, Vec3::new(0.02, 0.02, 0.02), Color::new(0.15, 0.15, 0.16, 1.0));
-                put(arm + Vec3::new(0.0, 0.02, 0.0), Vec3::new(0.03, 0.02, 0.03), Color::new(0.9, 0.45, 0.1, 1.0));
-                put(arm + Vec3::new(0.0, 0.05, 0.0), Vec3::new(0.09 * drone.prop.cos(), 0.004, 0.09 * drone.prop.sin()), Color::new(0.2, 0.2, 0.22, 1.0));
-            }
-            put(Vec3::new(0.0, 0.01, 0.0), Vec3::new(0.09, 0.03, 0.12), Color::new(0.1, 0.1, 0.11, 1.0));
+            let model = Mat4::from_rotation_translation(drone.rot, drone.pos);
+            let props = build_props(drone.prop, drone.rpm / RPM_FULL);
+            unsafe { get_internal_gl() }.quad_gl.push_model_matrix(model);
+            draw_mesh(&quad_mesh);
+            draw_mesh(&props);
+            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
         }
-
         // blob shadow (issue #13): a soft dark disc on the terrain under the
         // drone, every rim vertex sitting on the ground it covers; grows
         // and fades with height and is gone by ~25 m
