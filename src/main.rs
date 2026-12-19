@@ -1135,6 +1135,35 @@ struct Opts {
     /// night variant of the world (issue #40); old files load with it off
     #[serde(default)]
     night: bool,
+    /// colour-blind safe gates (issue #125); old files load with it off
+    #[serde(default)]
+    cb_gates: bool,
+}
+
+/// Gate colours (issue #125). Default: rainbow frames, green next gate,
+/// yellow corner markers. Colour-blind mode swaps to a luminance-coded
+/// orange/black/white set that reads under deuteranopia and protanopia:
+/// the next gate is orange with black corners, upcoming gates white,
+/// gates already flown dim grey. Returns (frame, corners).
+fn gate_colors(i: usize, next: usize, n: usize, cb: bool) -> (Color, Color) {
+    if cb {
+        if i == next {
+            (Color::new(1.0, 0.5, 0.0, 1.0), Color::new(0.03, 0.03, 0.03, 1.0))
+        } else if i < next {
+            (Color::new(0.32, 0.32, 0.32, 1.0), Color::new(0.03, 0.03, 0.03, 1.0))
+        } else {
+            (Color::new(0.95, 0.95, 0.95, 1.0), Color::new(0.03, 0.03, 0.03, 1.0))
+        }
+    } else if i == next {
+        (Color::new(0.45, 1.0, 0.6, 1.0), Color::new(0.95, 0.9, 0.2, 1.0))
+    } else {
+        (hsv(i as f32 / n.max(1) as f32, 0.8, 0.9), Color::new(0.5, 0.5, 0.52, 1.0))
+    }
+}
+
+/// next-gate diamond / edge arrow colour (issue #125)
+fn next_marker_color(cb: bool) -> Color {
+    if cb { Color::new(1.0, 0.5, 0.0, 0.95) } else { Color::new(0.95, 0.9, 0.2, 0.95) }
 }
 
 fn default_true() -> bool {
@@ -3541,6 +3570,7 @@ async fn main() {
     let mut set_minimap = true;
     let mut set_vtx = false;
     let mut set_night = false;
+    let mut set_cb = std::env::var("TRYP_CB").is_ok();
     let mut stick_sm = [0.0f32; 3];
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
@@ -3558,6 +3588,7 @@ async fn main() {
         set_minimap = o.minimap;
         set_vtx = o.vtx;
         set_night = o.night;
+        set_cb = set_cb || o.cb_gates;
         eprintln!(
             "options: loaded (invert_pitch={} sens={}% dz={}%)",
             set_invert,
@@ -4043,6 +4074,7 @@ async fn main() {
                 format!("MINIMAP        {}", onoff(set_minimap)),
                 format!("ANALOG VTX     {}", onoff(set_vtx)),
                 format!("NIGHT MODE     {}", onoff(set_night)),
+                format!("COLOURBLIND    {}", onoff(set_cb)),
                 format!(
                     "RECALIBRATE    {}",
                     if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
@@ -4391,7 +4423,8 @@ async fn main() {
                     10 => set_minimap = !set_minimap,
                     11 => set_vtx = !set_vtx,
                     12 => set_night = !set_night,
-                    13 => {
+                    13 => set_cb = !set_cb,
+                    14 => {
                         cal_phase = 1;
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
@@ -4414,6 +4447,7 @@ async fn main() {
                     minimap: set_minimap,
                     vtx: set_vtx,
                     night: set_night,
+                    cb_gates: set_cb,
                 });
             };
             let wstart = menu_window(menu_sel, items.len());
@@ -5400,13 +5434,8 @@ async fn main() {
             let side = g.side(); // lateral
             let nrm = g.normal(); // gate plane normal = direction of travel
             let up = Vec3::new(0.0, 1.0, 0.0);
-            let col = if g.flash > 0.0 {
-                WHITE
-            } else if i == drone.next {
-                Color::new(0.45, 1.0, 0.6, 1.0)
-            } else {
-                hsv(i as f32 / 26.0, 0.8, 0.9)
-            };
+            let (gcol, gcorner) = gate_colors(i, drone.next, 26, set_cb);
+            let col = if g.flash > 0.0 { WHITE } else { gcol };
             let hw = g.half_width();
             let ht = g.height();
             // support legs: the opening floats 1-7 m up, so stand the frame
@@ -5486,13 +5515,7 @@ async fn main() {
             // corner trigger markers: the original gates carry T_Corner_*
             // corner textures / M_BannerDirection arrows; approximated with
             // bright corner cubes on the pass-through opening
-            let cc = if g.flash > 0.0 {
-                WHITE
-            } else if i == drone.next {
-                Color::new(0.95, 0.9, 0.2, 1.0)
-            } else {
-                Color::new(0.5, 0.5, 0.52, 1.0)
-            };
+            let cc = if g.flash > 0.0 { WHITE } else { gcorner };
             for s in [-1.0f32, 1.0f32] {
                 for yy in [0.15f32, ht - 0.15] {
                     draw_cube(
@@ -6028,7 +6051,7 @@ async fn main() {
                 let dist = (target - drone.pos).length();
                 let (w, h) = (screen_width(), screen_height());
                 let clip = cam.matrix() * target.extend(1.0);
-                let col = Color::new(0.95, 0.9, 0.2, 0.95);
+                let col = next_marker_color(set_cb);
                 let on = clip.w > 0.0 && {
                     let nx = clip.x / clip.w;
                     let ny = clip.y / clip.w;
@@ -7256,6 +7279,25 @@ mod collision_tests {
             let diff = ((b - hdg + 540.0) % 360.0) - 180.0;
             assert!(diff.abs() < 1e-2, "yaw {yaw}: {b} vs {hdg}");
         }
+    }
+
+    #[test]
+    fn colourblind_gates_are_luminance_coded_and_old_options_load() {
+        // relative luminance (sRGB weights): next, upcoming and passed gates
+        // must differ in brightness, not just hue, in colour-blind mode
+        let lum = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        let (next, nc) = gate_colors(5, 5, 26, true);
+        let (up, _) = gate_colors(9, 5, 26, true);
+        let (done, _) = gate_colors(2, 5, 26, true);
+        assert!(lum(up) - lum(next) > 0.25 && lum(next) - lum(done) > 0.25);
+        assert!(lum(next) - lum(nc) > 0.4, "corners contrast with the frame");
+        // default palette unchanged
+        assert_eq!(gate_colors(5, 5, 26, false).0, Color::new(0.45, 1.0, 0.6, 1.0));
+        let o: Opts = serde_json::from_str(
+            r#"{"wind":0,"rate":1,"audio":3,"expo":1,"fov":2,"sens":5,"dz":2,"sticks":true,"invert":true,"music":true}"#,
+        )
+        .unwrap();
+        assert!(!o.cb_gates && o.minimap);
     }
 }
 
