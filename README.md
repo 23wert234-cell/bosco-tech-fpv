@@ -1042,3 +1042,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - Drawn for the next three gates while racing. Each mark is two flat arms under a model matrix (gate heading, then ±0.65 rad per arm), in the next-gate marker colour, so colour-blind mode turns them orange too. Frustum-culled.
 - Original geometry, no texture from the original game.
 - Test `ground_chevrons_point_through_the_gate_and_fade_in`. Headless FPV shot confirms the marks point at the gate ahead.
+
+## Round 42: windsocks and flags (#106)
+
+- `windsock_spots`: a windsock 10 m beside every sixth gate (2, 8, 14, 20, ...). Flags go on top of the four tallest landmarks (over 8 m).
+- `windsock_pose(wind_ms, t, phase)`: droop is 1.35 rad × (1 − ws/8), so a calm sock hangs and one from ~8 m/s stands level. Flutter amplitude (0.04 + 0.035·ws, capped at 0.4 rad) and frequency (1.5 + 0.6·ws Hz) both grow with the WIND preset (0.2 / 1 / 2 / 10 m/s).
+- `draw_wind_marker` chains a model matrix down the segments: the downwind heading matches the sim's wind push, each segment adds its own flutter and a little extra droop. Socks are orange and white, flags red and white. Frustum-culled.
+- Test `windsocks_read_the_wind_preset` checks droop and flutter ordering across presets, that the heading matches the sim's wind vector, and that socks are clear of the gate openings.

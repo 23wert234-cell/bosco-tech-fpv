@@ -2875,6 +2875,60 @@ fn low_battery_limits(soc: f32) -> (f32, f32) {
     (0.55 + 0.45 * k, 1.0 + 0.8 * (1.0 - k))
 }
 
+/// Windsock / flag pose for a wind speed (issue #106): (droop below the
+/// horizontal in rad, flutter angle in rad at time t). A calm sock hangs
+/// almost straight down; from ~8 m/s it stands out level. Flutter grows
+/// in both amplitude and frequency with the wind.
+fn windsock_pose(wind_ms: f32, t: f32, phase: f32) -> (f32, f32) {
+    let droop = 1.35 * (1.0 - (wind_ms / 8.0).clamp(0.0, 1.0));
+    let amp = (0.04 + 0.035 * wind_ms).min(0.4);
+    let freq = 1.5 + 0.6 * wind_ms;
+    (droop, amp * (t * freq + phase).sin())
+}
+
+/// Where the windsocks stand (issue #106): beside every sixth gate,
+/// 10 m off the opening on the left, on the ground.
+fn windsock_spots(gates: &[Gate], terrain: &Terrain) -> Vec<Vec3> {
+    gates
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| i % 6 == 2)
+        .map(|(_, g)| {
+            let p = g.c - g.side() * (g.half_width() + 10.0);
+            Vec3::new(p.x, terrain.height(p.x, p.z).max(0.0), p.z)
+        })
+        .collect()
+}
+
+/// Draw a windsock (pole + three striped segments) or a flag (pole +
+/// four cloth strips) at `base`, streaming downwind (issue #106)
+fn draw_wind_marker(base: Vec3, flag: bool, wind_ms: f32, t: f32, phase: f32) {
+    let pole_h = if flag { 3.0 } else { 4.5 };
+    draw_cube(base + Vec3::Y * (pole_h * 0.5), Vec3::new(0.08, pole_h, 0.08), None, Color::new(0.75, 0.75, 0.78, 1.0));
+    // downwind heading: the sim pushes along (sin a, 0, -cos a)
+    let heading = -WIND_DIR_DEG.to_radians();
+    let top = base + Vec3::Y * (pole_h - 0.2);
+    let n = if flag { 4 } else { 3 };
+    let mut m = Mat4::from_translation(top) * Mat4::from_rotation_y(heading);
+    for k in 0..n {
+        let (droop, flutter) = windsock_pose(wind_ms, t, phase + k as f32 * 0.9);
+        // each segment hangs a bit more and flutters on top of the last
+        let tilt = if k == 0 { droop } else { droop * 0.15 };
+        m *= Mat4::from_rotation_y(flutter) * Mat4::from_rotation_x(-tilt);
+        let (len, w, col) = if flag {
+            (0.45, Vec3::new(0.02, 1.0, 0.45), if k % 2 == 0 { Color::new(0.85, 0.15, 0.12, 1.0) } else { Color::new(0.95, 0.95, 0.95, 1.0) })
+        } else {
+            let s = 0.45 - 0.08 * k as f32;
+            (0.6, Vec3::new(s, s, 0.6), if k % 2 == 0 { Color::new(1.0, 0.45, 0.05, 1.0) } else { Color::new(0.95, 0.95, 0.95, 1.0) })
+        };
+        let centre = if flag { Vec3::new(0.0, -0.5, -len * 0.5) } else { Vec3::new(0.0, 0.0, -len * 0.5) };
+        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+        draw_cube(centre, w, None, col);
+        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        m *= Mat4::from_translation(Vec3::new(0.0, 0.0, -len));
+    }
+}
+
 /// how close a gate has to be before its ground chevrons show (issue #78)
 const CHEVRON_RANGE: f32 = 150.0;
 
@@ -5597,6 +5651,26 @@ async fn main() {
                 draw_obstacle(o, &cur_pal);
             }
         }
+        // windsocks beside the course and flags on the tallest landmarks
+        // (issue #106): they stream downwind, droop in calm air and flutter
+        // harder as the WIND preset rises
+        {
+            let ws = WIND_MS * WIND_PRESET_MULT[wind_preset];
+            let t = get_time() as f32;
+            for (k, p) in windsock_spots(&gates, &terrain).into_iter().enumerate() {
+                if frustum.sees(p + Vec3::Y * 3.0, 5.0) {
+                    draw_wind_marker(p, false, ws, t, k as f32 * 1.7);
+                }
+            }
+            let mut tall: Vec<&Landmark> = landmarks.iter().filter(|l| l.1.y > 8.0).collect();
+            tall.sort_by(|a, b| b.1.y.total_cmp(&a.1.y));
+            for (k, l) in tall.into_iter().take(4).enumerate() {
+                let p = l.0 + Vec3::Y * (l.1.y * 0.5);
+                if frustum.sees(p + Vec3::Y * 2.0, 4.0) {
+                    draw_wind_marker(p, true, ws, t, 0.6 + k as f32 * 2.3);
+                }
+            }
+        }
         // next-gate ground chevrons (issue #78): V marks pointing through
         // the upcoming gates, fading in inside 150 m
         if !menu && drone.racing && !drone.finished {
@@ -7785,6 +7859,31 @@ mod collision_tests {
         }
         let far = gate_chevrons(&g, &t, g.c + Vec3::new(0.0, 0.0, 140.0));
         assert!(far[0].2 > 0.0 && far[0].2 < 0.5, "fading in: {}", far[0].2);
+    }
+
+    #[test]
+    fn windsocks_read_the_wind_preset() {
+        let calm = WIND_MS * WIND_PRESET_MULT[0];
+        let storm = WIND_MS * WIND_PRESET_MULT[3];
+        let (d_calm, _) = windsock_pose(calm, 0.0, 0.0);
+        let (d_def, _) = windsock_pose(WIND_MS, 0.0, 0.0);
+        let (d_storm, _) = windsock_pose(storm, 0.0, 0.0);
+        assert!(d_calm > 1.2 && d_calm > d_def && d_def > d_storm && d_storm.abs() < 1e-6);
+        let amp = |ws: f32| (0..400).map(|k| windsock_pose(ws, k as f32 * 0.01, 0.0).1.abs()).fold(0.0f32, f32::max);
+        assert!(amp(storm) > 2.0 * amp(calm));
+        // the sock's local -Z (downwind) matches the sim's wind push
+        let fwd = Quat::from_rotation_y(-WIND_DIR_DEG.to_radians()) * Vec3::NEG_Z;
+        let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
+        assert!(fwd.dot(Vec3::new(wr, 0.0, -wc)) > 0.999, "{fwd:?}");
+        let pal = palette_for("QuarryValley");
+        let gates = build_gates(pal.seed, true, &pal.course);
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        let spots = windsock_spots(&gates, &t);
+        assert!(spots.len() >= 4);
+        for (k, p) in spots.iter().enumerate() {
+            let g = &gates[2 + 6 * k];
+            assert!((*p - g.c).dot(g.side()).abs() > 11.0, "clear of the opening");
+        }
     }
 }
 
