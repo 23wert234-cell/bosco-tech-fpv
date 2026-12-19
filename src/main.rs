@@ -1545,6 +1545,11 @@ async fn main() {
     let mut best_t = f32::MAX;
     let mut finish_wall: Option<std::time::Instant> = None;
 
+    eprintln!(
+        "boot: entering main loop, screen {}x{}",
+        screen_width(),
+        screen_height()
+    );
     loop {
         let dt = last.elapsed().as_secs_f32().min(0.05);
         last = std::time::Instant::now();
@@ -3147,6 +3152,9 @@ async fn main() {
         }
 
         frame += 1;
+        if frame <= 3 || frame % 60 == 0 {
+            eprintln!("loop: frame {frame}");
+        }
         if let Some(path) = &shot {
             if frame == shot_frame {
                 eprintln!(
