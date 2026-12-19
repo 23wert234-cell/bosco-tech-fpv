@@ -1,4 +1,5 @@
-// TRYP FPV — a Rust recreation of the original game (TRYP_FPV.rar).
+// BOSCO TECH FPV — a spinoff of TRYP FPV, rebuilt from scratch in Rust
+// (original game assets extracted from TRYP_FPV.rar).
 // No engine framework: macroquad renders, everything else is hand-rolled:
 // Mode 2 radio (keyboard + gamepad), Acro/Angle flight with motor spool and
 // battery sag, FPV camera, gates, HUD.
@@ -1897,7 +1898,7 @@ fn gates_from_shapes(seed: f32, shapes: &[u8], prof: &CourseProfile) -> Vec<Gate
 
 fn conf() -> macroquad::conf::Conf {
     let mut c = macroquad::conf::Conf::default();
-    c.miniquad_conf.window_title = "TRYP FPV".into();
+    c.miniquad_conf.window_title = "BOSCO TECH FPV".into();
     c.miniquad_conf.window_width = 1280;
     c.miniquad_conf.window_height = 720;
     c.miniquad_conf.high_dpi = false;
@@ -4141,7 +4142,7 @@ async fn main() {
         }
 
         // ---- HUD ----
-        hud_text(&format!("TRYP FPV"), 16.0, 30.0, 24.0, WHITE);
+        hud_text(&format!("BOSCO TECH FPV"), 16.0, 30.0, 24.0, WHITE);
         hud_text(&format!("ALT {:.1} m", drone.pos.y), 16.0, 56.0, 18.0, WHITE);
         hud_text(&format!("SPD {:.0} km/h", drone.vel.length() * 3.6), 16.0, 78.0, 18.0, WHITE);
         draw_texture_ex(
@@ -4501,7 +4502,7 @@ async fn main() {
             let cw = screen_width();
             let chh = screen_height();
             draw_rectangle(0.0, 0.0, cw, chh, Color::new(0.05, 0.06, 0.08, 0.92));
-            draw_text("TRYP FPV", cw / 2.0 - 150.0, 130.0, 64.0, Color::new(0.95, 0.35, 0.15, 1.0));
+            draw_text("BOSCO TECH FPV", cw / 2.0 - 260.0, 130.0, 64.0, Color::new(0.95, 0.35, 0.15, 1.0));
             let sub = &world_names[if menu_sub == 1 { menu_world } else { sel_world }];
             draw_text(
                 sub,
