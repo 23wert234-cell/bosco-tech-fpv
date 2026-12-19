@@ -155,6 +155,11 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- options.json schema migration (issue #123): an older-schema options
+  file no longer silently loses every setting - load_opts fills the
+  missing keys from one defaults table (opts_defaults), logs which keys
+  were migrated, bumps the file to schema v2 and writes it back. Fresh
+  boot defaults read from the same table, so the two cannot drift.
 - Pause overlay OPTIONS row (issue #104): the pause screen now carries a
   real OPTIONS row - clicking it or pressing O opens the OPTIONS tab with
   the pause held; ESC back out of the menu lands on the pause overlay
