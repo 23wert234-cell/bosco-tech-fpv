@@ -548,6 +548,71 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             ]);
         }
     }
+    // Skirt + far apron: the 2 km sheet ends in open air, so flying past
+    // its edge or looking down from above used to show the void under the
+    // mesh. A wall drops every boundary vertex to -420 m and a dark plain
+    // closes the world beyond it.
+    let mut loop_pts: Vec<(usize, usize)> = Vec::with_capacity(4 * N);
+    for i in 0..=N {
+        loop_pts.push((i, 0));
+    }
+    for j in 1..=N {
+        loop_pts.push((N, j));
+    }
+    for i in (0..N).rev() {
+        loop_pts.push((i, N));
+    }
+    for j in (1..N).rev() {
+        loop_pts.push((0, j));
+    }
+    let skirt_base = cv.len() as u16;
+    let dim = Color::new(
+        pal.cliff[0] * 0.45,
+        pal.cliff[1] * 0.45,
+        pal.cliff[2] * 0.45,
+        1.0,
+    );
+    for &(i, j) in &loop_pts {
+        let p = cv[idx_at(i, j) as usize].position;
+        cv.push(Vertex::new2(
+            Vec3::new(p.x, -420.0, p.z),
+            vec2(p.x / 40.0, 8.0),
+            dim,
+        ));
+    }
+    for k in 0..loop_pts.len() {
+        let (i0, j0) = loop_pts[k];
+        let (i1, j1) = loop_pts[(k + 1) % loop_pts.len()];
+        let a = idx_at(i0, j0) as u16;
+        let b = idx_at(i1, j1) as u16;
+        let a2 = skirt_base + k as u16;
+        let b2 = skirt_base + (k as u16 + 1) % loop_pts.len() as u16;
+        // both windings: the wall must read from inside and outside
+        ci.extend_from_slice(&[a, a2, b, b, a2, b2, a, b, a2, b, b2, a2]);
+    }
+    // far apron: one dark plain under everything, from the skirt out
+    let apron_base = cv.len() as u16;
+    const AP: f32 = 9000.0;
+    for j in 0..5usize {
+        for i in 0..5usize {
+            let x = -AP + (2.0 * AP / 4.0) * i as f32;
+            let z = -AP + (2.0 * AP / 4.0) * j as f32 + ZC;
+            cv.push(Vertex::new2(
+                Vec3::new(x, -419.0, z),
+                vec2(x / 300.0, z / 300.0),
+                dim,
+            ));
+        }
+    }
+    for j in 0..4usize {
+        for i in 0..4usize {
+            let a = apron_base + (j * 5 + i) as u16;
+            let b = apron_base + (j * 5 + i + 1) as u16;
+            let c = apron_base + ((j + 1) * 5 + i) as u16;
+            let d = apron_base + ((j + 1) * 5 + i + 1) as u16;
+            ci.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
     (
         Mesh {
             vertices: gv,
