@@ -1546,9 +1546,19 @@ fn sticks(
             // throttle is a 0..1 channel: LIMIT THROTTLE (copied from the
             // original's checkbox) pins the stick's middle to zero instead
             // of mapping the whole travel
-            let lim = cal.map(|c| c.limit_thr).unwrap_or(false);
-            thr = if lim {
-                o(3).clamp(0.0, 1.0)
+            let lim = cal.map(|c| c.limit_thr).unwrap_or(true);
+            // a centring game-controller stick rests at zero, so the
+            // throttle channel must snap to the bottom of the overlay
+            // (the radio slider keeps its (x+1)/2 mapping); LIMIT
+            // THROTTLE forces the same snap on a radio as the original's
+            // "* THROTTLE 0 AT MIDDLE" checkbox does
+            let centring = pad_kind() == 0;
+            thr = if lim || centring {
+                if o(3) < 0.02 {
+                    0.0
+                } else {
+                    o(3).clamp(0.0, 1.0)
+                }
             } else {
                 ((o(3) + 1.0) * 0.5).clamp(0.0, 1.0)
             };
@@ -1657,6 +1667,12 @@ fn conf() -> macroquad::conf::Conf {
     // geometry() calls: the 2 km heightfield needs far more per draw call
     c.draw_call_vertex_capacity = 65536;
     c.draw_call_index_capacity = 524288;
+    // TRYP_NOVSYNC: shotbox/Xvfb with software GL can stall forever inside
+    // swap_buffers() waiting for a vsync tick that never comes (frame 1
+    // draws, then next_frame() never returns); 0 drops the vsync wait
+    if std::env::var("TRYP_NOVSYNC").is_ok() {
+        c.miniquad_conf.platform.swap_interval = Some(0);
+    }
     c
 }
 
@@ -2054,6 +2070,7 @@ async fn main() {
     let shot = std::env::var("TRYP_SHOT").ok();
     let mut frame: u32 = 0;
     let shot_frame: u32 = std::env::var("TRYP_SHOT_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(90);
+    let hb_path = std::env::var("TRYP_HB").is_ok();
     let demo = std::env::var("TRYP_DEMO").is_ok();
     let flip = std::env::var("TRYP_FLIP").is_ok();
     let pause_env = std::env::var("TRYP_PAUSE").is_ok();
@@ -2115,7 +2132,7 @@ async fn main() {
     // check both measure travel from this rest point
     let mut cal_rest = [0f32; 8];
     // LIMIT THROTTLE checkbox from the original dialog
-    let mut cal_limit_thr = false;
+    let mut cal_limit_thr = true;
     // AXIS CHECK state (the original's Input_ShuffleRound / Input_ToUP):
     // per stick, per prompt (UP then RIGHT), the axis that moved and the
     // sign of its delta. usize::MAX = not yet discovered.
@@ -2313,6 +2330,9 @@ async fn main() {
         let dt = last.elapsed().as_secs_f32().min(0.05);
         last = std::time::Instant::now();
         let _ = start.elapsed().as_secs_f32();
+        if hb_path {
+            let _ = std::fs::write("/out/hb.txt", format!("A frame {frame} t {tick}\n"));
+        }
 
         // W/S/A/D/arrows navigate the menus, so while a menu or the
         // calibration screen is up they do not fly the quad: the held
@@ -2821,6 +2841,7 @@ async fn main() {
             if start_race {
                 start_race = false;
                 menu = false;
+                paused = false;
                 menu_from_race = false;
                 countdown = 3.0;
                 cd_prev = 4;
@@ -2868,9 +2889,11 @@ async fn main() {
             eprintln!("pause: {paused}");
         }
         if paused && is_key_pressed(KeyCode::Q) {
-            // leave the pause for the menu overlay: the sim resumes behind
-            // it (ESC on the menu's top level returns to this race)
-            paused = false;
+            // leave the pause for the menu overlay but STAY paused: the
+            // user expects the pause to hold through the menu (the drone
+            // must not fly around behind it). Starting a race or ESCing
+            // back out clears paused again.
+            paused = true;
             menu = true;
             menu_sub = 0;
             menu_sel = 0;
@@ -4028,6 +4051,11 @@ async fn main() {
         if frame <= 3 || frame % 60 == 0 {
             eprintln!("loop: frame {frame}");
         }
+        // TRYP_HB: heartbeat file so a stalled loop is visible from
+        // outside the container (stderr is block-buffered into game.log)
+        if hb_path {
+            let _ = std::fs::write("/out/hb.txt", format!("frame {frame} t {:.2}\n", tick));
+        }
         if let Some(path) = &shot {
             if frame == shot_frame {
                 eprintln!(
@@ -4050,6 +4078,9 @@ async fn main() {
                 img.export_png(p);
                 eprintln!("shot on finish -> {p}");
             }
+        }
+        if hb_path {
+            let _ = std::fs::write("/out/hb.txt", format!("B frame {frame} t {tick}\n"));
         }
         next_frame().await;
     }
