@@ -25,6 +25,24 @@ DISPLAY=:99 ./target/release/tryp-replica   # or any X display / desktop
 Xvfb for headless verification: `Xvfb :99 -screen 0 1280x720x24 &`.
 Headless has no PCM device — quad-snd panics harmlessly on its own thread.
 
+### Running on Debian (verified in a bare bookworm-slim container)
+
+```
+sudo apt install libx11-6 libgl1 libglx-mesa0 libasound2 \
+     libxkbcommon0 libxi6 libxcursor1 libxinerama1 libxrandr2 libxss1
+sudo ln -sf /usr/lib/x86_64-linux-gnu/libasound.so.2 \
+            /usr/lib/x86_64-linux-gnu/libasound.so   # or: apt install libasound2-dev
+```
+
+miniquad dlopens the X11/GL/Xkb libs at runtime (they are absent from `ldd`);
+`libasound` is the only direct link, and quad-alsa-sys links bare `-lasound`,
+so the `.so` symlink (or `libasound2-dev`) is required on a runtime-only box.
+On Wayland add `xwayland`. Building needs `build-essential`, `libasound2-dev`
+and a recent rustc (rustup); no X11/GL dev headers. A first test with only
+`libx11-6 libgl1 libglx-mesa0 libasound2` panics
+`LibraryNotFound(DlOpenError("libxkbcommon.so.0.0.0.0"))` — hence the full
+list above.
+
 The host container lost its X11/Mesa/ALSA stack (no libX11/libGL/libasound
 anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
