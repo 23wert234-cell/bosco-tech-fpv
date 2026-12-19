@@ -2286,10 +2286,77 @@ struct Obstacle {
     r: f32,
     tree: bool,
     flash: f32,
+    /// what it looks like and how tall it is (issues #31/#32)
+    sp: Species,
 }
 
-/// collidable scatter: rocks and trees off the course corridor, seeded per
-/// world so the layout is stable across runs (issue #29/#31/#32)
+/// Obstacle looks, picked per world (issue #31 species, #32 rocks/props).
+/// All blocky draw_cube stacks: no new meshes or deps.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Species {
+    Broadleaf,
+    Pine,
+    Palm,
+    DeadTree,
+    Boulder,
+    Barrier,
+    Crate,
+}
+
+impl Species {
+    fn is_tree(self) -> bool {
+        matches!(self, Species::Broadleaf | Species::Pine | Species::Palm | Species::DeadTree)
+    }
+    /// collision height above the base, in units of the radius
+    fn height_k(self) -> f32 {
+        match self {
+            Species::Broadleaf => 3.6,
+            Species::Pine => 4.4,
+            Species::Palm => 4.2,
+            Species::DeadTree => 3.4,
+            Species::Boulder => 1.0,
+            Species::Barrier => 0.6,
+            Species::Crate => 1.0,
+        }
+    }
+}
+
+impl Obstacle {
+    fn top(&self) -> f32 {
+        self.p.y + self.r * self.sp.height_k()
+    }
+}
+
+/// Per-world scatter density and look (issues #29/#31/#32: "every map,
+/// everywhere"). count = attempts over the 1.9 x 1.9 km basin, trees =
+/// share of trees, clear = half-width of the race line kept empty.
+struct ObstacleProfile {
+    count: usize,
+    trees: f32,
+    tree_sp: &'static [Species],
+    rock_sp: &'static [Species],
+    clear: f32,
+}
+
+fn obstacle_profile(world: &str, kind: WorldKind) -> ObstacleProfile {
+    use Species::*;
+    let p = |count, trees, tree_sp, rock_sp, clear| ObstacleProfile { count, trees, tree_sp, rock_sp, clear };
+    match kind {
+        // the quarry pit is bare rock: few scraggly trees, many boulders
+        WorldKind::Industrial if world == "QuarryValley" => p(420, 0.25, &[DeadTree, Pine], &[Boulder], 18.0),
+        WorldKind::Industrial => p(340, 0.2, &[DeadTree, Broadleaf], &[Crate, Barrier, Boulder], 18.0),
+        // city worlds: street furniture and site barriers, the odd park tree
+        WorldKind::City => p(320, 0.25, &[Broadleaf], &[Barrier, Crate], 14.0),
+        // forest worlds: dense conifers
+        WorldKind::Alpine => p(620, 0.7, &[Pine], &[Boulder], 18.0),
+        WorldKind::Desert => p(220, 0.2, &[Palm, DeadTree], &[Boulder], 20.0),
+        WorldKind::Stadium => p(160, 0.15, &[Broadleaf], &[Barrier, Crate], 16.0),
+        WorldKind::Rural => p(560, 0.6, &[Broadleaf, Broadleaf, Pine], &[Boulder], 18.0),
+    }
+}
+
+/// collidable scatter: trees, rocks and props off the course corridor,
+/// seeded per world so the layout is stable across runs (issue #29/#31/#32)
 fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Obstacle> {
     let mut s = ((seed * 977.0).abs() as u32 | 1) + 7;
     let mut rnd = move || {
@@ -2298,21 +2365,93 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Obstacle> {
         s ^= s << 5;
         (s >> 8) as f32 * 3.0518e-5
     };
+    let prof = obstacle_profile(&pal.world, pal.kind);
     let mut out = Vec::new();
-    for _ in 0..420 {
+    for _ in 0..prof.count {
         let z = -40.0 - rnd() * 1910.0;
         let cx = pal.course.center_x(z, seed);
         let x = -950.0 + rnd() * 1900.0;
+        let tree = rnd() < prof.trees;
+        let pick = rnd();
+        let rs = rnd();
         // keep the race line itself clear, scatter everywhere else
-        if (x - cx).abs() < 18.0 {
+        if (x - cx).abs() < prof.clear {
             continue;
         }
-        let tree = rnd() < 0.45;
-        let r = if tree { 2.2 + rnd() * 1.4 } else { 1.6 + rnd() * 3.2 };
+        let list = if tree { prof.tree_sp } else { prof.rock_sp };
+        let sp = list[((pick * list.len() as f32) as usize).min(list.len() - 1)];
+        let r = match sp {
+            Species::Broadleaf | Species::DeadTree => 2.2 + rs * 1.4,
+            Species::Pine => 1.6 + rs * 1.2,
+            Species::Palm => 1.4 + rs * 0.8,
+            Species::Boulder => 1.6 + rs * 3.2,
+            Species::Barrier => 1.2 + rs * 0.6,
+            Species::Crate => 1.0 + rs * 0.8,
+        };
         let y = terr.height(x, z);
-        out.push(Obstacle { p: Vec3::new(x, y, z), r, tree, flash: 0.0 });
+        out.push(Obstacle { p: Vec3::new(x, y, z), r, tree: sp.is_tree(), flash: 0.0, sp });
     }
     out
+}
+
+/// Draw one obstacle as a stack of cubes; colours lean on the world palette
+/// so rocks match the cliffs and snow worlds get frosted canopies.
+fn draw_obstacle(o: &Obstacle, pal: &Palette) {
+    let hit = o.flash > 0.0;
+    let red = Color::new(0.9, 0.3, 0.2, 1.0);
+    let c = |r: f32, g: f32, b: f32| if hit { red } else { Color::new(r, g, b, 1.0) };
+    let bark = Color::new(0.30, 0.20, 0.12, 1.0);
+    let (r, p) = (o.r, o.p);
+    let up = |h: f32| p + Vec3::new(0.0, h, 0.0);
+    match o.sp {
+        Species::Broadleaf => {
+            draw_cube(up(r), Vec3::new(r * 0.35, r * 2.0, r * 0.35), None, bark);
+            let leaf = if pal.snow { c(0.70, 0.76, 0.72) } else { c(0.16, 0.34, 0.14) };
+            draw_cube(up(r * 2.6), Vec3::new(r * 1.8, r * 2.2, r * 1.8), None, leaf);
+        }
+        Species::Pine => {
+            draw_cube(up(r * 0.6), Vec3::new(r * 0.3, r * 1.2, r * 0.3), None, bark);
+            let (g, tip) = if pal.snow {
+                (c(0.18, 0.30, 0.22), c(0.92, 0.95, 1.0))
+            } else {
+                (c(0.10, 0.26, 0.14), c(0.12, 0.30, 0.16))
+            };
+            draw_cube(up(r * 1.7), Vec3::new(r * 2.0, r * 1.2, r * 2.0), None, g);
+            draw_cube(up(r * 2.8), Vec3::new(r * 1.4, r * 1.1, r * 1.4), None, g);
+            draw_cube(up(r * 3.8), Vec3::new(r * 0.8, r * 1.2, r * 0.8), None, tip);
+        }
+        Species::Palm => {
+            draw_cube(up(r * 2.0), Vec3::new(r * 0.25, r * 4.0, r * 0.25), None, Color::new(0.42, 0.32, 0.20, 1.0));
+            let f = c(0.24, 0.42, 0.16);
+            draw_cube(up(r * 4.0), Vec3::new(r * 3.0, r * 0.3, r * 0.7), None, f);
+            draw_cube(up(r * 4.0), Vec3::new(r * 0.7, r * 0.3, r * 3.0), None, f);
+        }
+        Species::DeadTree => {
+            let w = c(0.38, 0.32, 0.26);
+            draw_cube(up(r * 1.7), Vec3::new(r * 0.3, r * 3.4, r * 0.3), None, w);
+            draw_cube(up(r * 2.4) + Vec3::new(r * 0.5, 0.0, 0.0), Vec3::new(r * 1.0, r * 0.2, r * 0.2), None, w);
+            draw_cube(up(r * 2.9) + Vec3::new(0.0, 0.0, -r * 0.4), Vec3::new(r * 0.2, r * 0.2, r * 0.9), None, w);
+        }
+        Species::Boulder => {
+            let k = 0.55;
+            let rc = if pal.snow {
+                c(0.62, 0.64, 0.68)
+            } else {
+                c(pal.cliff[0] * k, pal.cliff[1] * k, pal.cliff[2] * k)
+            };
+            draw_cube(up(r * 0.5), Vec3::new(r * 1.8, r, r * 1.6), None, rc);
+            draw_cube(up(r * 0.8) + Vec3::new(r * 0.3, 0.0, -r * 0.2), Vec3::new(r * 1.1, r * 0.6, r * 1.0), None, rc);
+        }
+        Species::Barrier => {
+            // concrete jersey barrier with a red/white stripe
+            draw_cube(up(r * 0.3), Vec3::new(r * 2.6, r * 0.6, r * 0.5), None, c(0.66, 0.66, 0.64));
+            draw_cube(up(r * 0.5), Vec3::new(r * 2.62, r * 0.12, r * 0.52), None, c(0.85, 0.20, 0.16));
+        }
+        Species::Crate => {
+            draw_cube(up(r * 0.5), Vec3::new(r * 1.4, r, r * 1.4), None, c(0.48, 0.34, 0.18));
+            draw_cube(up(r * 0.5), Vec3::new(r * 1.42, r * 0.15, r * 1.42), None, c(0.30, 0.22, 0.12));
+        }
+    }
 }
 
 fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
@@ -4288,7 +4427,7 @@ async fn main() {
             for o in obstacles.iter_mut() {
                 let d = drone.pos - o.p;
                 let rr = o.r + 1.1;
-                let top = o.p.y + if o.tree { o.r * 3.6 } else { o.r };
+                let top = o.top();
                 if d.length() < rr && drone.pos.y < top {
                     let n = d.normalize_or_zero();
                     drone.pos = o.p + n * rr;
@@ -4298,8 +4437,9 @@ async fn main() {
                     }
                     o.flash = 1.0;
                     eprintln!(
-                        "hit obstacle {} r={:.1}",
+                        "hit obstacle {} {:?} r={:.1}",
                         if o.tree { "tree" } else { "rock" },
+                        o.sp,
                         o.r
                     );
                 }
@@ -4685,36 +4825,7 @@ async fn main() {
         draw_mesh(&rocks);
         // foliage + rock scatter with hit flash (issues #29/#31/#32)
         for o in &obstacles {
-            let hit = o.flash > 0.0;
-            if o.tree {
-                draw_cube(
-                    o.p + Vec3::new(0.0, o.r, 0.0),
-                    Vec3::new(o.r * 0.35, o.r * 2.0, o.r * 0.35),
-                    None,
-                    Color::new(0.30, 0.20, 0.12, 1.0),
-                );
-                draw_cube(
-                    o.p + Vec3::new(0.0, o.r * 2.6, 0.0),
-                    Vec3::new(o.r * 1.8, o.r * 2.2, o.r * 1.8),
-                    None,
-                    if hit {
-                        Color::new(0.9, 0.3, 0.2, 1.0)
-                    } else {
-                        Color::new(0.16, 0.34, 0.14, 1.0)
-                    },
-                );
-            } else {
-                draw_cube(
-                    o.p + Vec3::new(0.0, o.r * 0.5, 0.0),
-                    Vec3::new(o.r * 1.8, o.r, o.r * 1.6),
-                    None,
-                    if hit {
-                        Color::new(0.9, 0.3, 0.2, 1.0)
-                    } else {
-                        Color::new(0.45, 0.42, 0.40, 1.0)
-                    },
-                );
-            }
+            draw_obstacle(o, &cur_pal);
         }
         // runway
         draw_cube(Vec3::new(0.0, 0.03, 40.0), Vec3::new(480.0, 0.06, 16.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
@@ -6388,6 +6499,31 @@ mod collision_tests {
         d.vel = Vec3::new(0.0, -2.0, 0.0);
         d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
         assert!(d.crash_t <= 0.0, "a 2 m/s touchdown lands");
+    }
+
+    #[test]
+    fn every_world_scatters_its_own_species_off_the_race_line() {
+        for w in ["QuarryValley", "WinterMood", "DesertLostTemple", "Paris", "Stadium", "SanCarlo"] {
+            let mut pal = palette_for(w);
+            pal.seed = course_seed(w, "x");
+            let terr = Terrain { h: vec![0.0; 161 * 161] };
+            let prof = obstacle_profile(w, pal.kind);
+            let obs = build_obstacles(pal.seed, &pal, &terr);
+            assert!(obs.len() > prof.count / 2, "{w}: only {}", obs.len());
+            for o in &obs {
+                assert!(prof.tree_sp.contains(&o.sp) || prof.rock_sp.contains(&o.sp), "{w}: {:?}", o.sp);
+                assert_eq!(o.tree, o.sp.is_tree());
+                let cx = pal.course.center_x(o.p.z, pal.seed);
+                assert!((o.p.x - cx).abs() >= prof.clear, "{w}: obstacle on the race line");
+                assert!(o.top() > o.p.y);
+            }
+            // stable across rebuilds
+            let again = build_obstacles(pal.seed, &pal, &terr);
+            assert_eq!(obs.len(), again.len());
+            assert!(obs.iter().zip(&again).all(|(a, b)| a.p == b.p && a.sp == b.sp));
+        }
+        assert!(obstacle_profile("WinterMood", WorldKind::Alpine).tree_sp == [Species::Pine]);
+        assert!(obstacle_profile("Paris", WorldKind::City).rock_sp.contains(&Species::Barrier));
     }
 }
 
