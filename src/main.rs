@@ -94,6 +94,9 @@ struct Palette {
     course: CourseProfile,
     /// world id, used to pick its real ground texture from the ground library
     world: String,
+    /// freestyle sessions rebuild the terrain as an open playground:
+    /// no flat race-corridor ribbon anywhere
+    open: bool,
     /// unit vector toward the sun (issues #13/#15: one field, used by the
     /// baked Lambert shading and by the sky's sun disc)
     sun: Vec3,
@@ -202,7 +205,7 @@ fn world_kind(world: &str) -> WorldKind {
             WorldKind::Industrial
         }
         "Paris" | "ChinaRace" | "Disney" | "Festival" | "61RA" | "SpecialBeef" => WorldKind::City,
-        "AlpineRide" | "WinterMood" => WorldKind::Alpine,
+        "AlpineRide" | "WinterMood" | "Fjordland" => WorldKind::Alpine,
         "DesertLostTemple" => WorldKind::Desert,
         "Stadium" => WorldKind::Stadium,
         _ => WorldKind::Rural,
@@ -284,6 +287,8 @@ fn palette_for(world: &str) -> Palette {
         "Festival" => ([0.42, 0.60, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
         "SpecialBeef" => ([0.42, 0.60, 0.80], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
         "OderTwins" => ([0.44, 0.60, 0.78], [0.80, 0.78, 0.74], [0.68, 0.68, 0.66]),
+        // Fjordland: cold sea air, wet dark rock, deep green grass
+        "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
         // QuarryValley: dusty quarry floor, anchored by extracted textures
         _ => ([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0]),
     };
@@ -303,6 +308,7 @@ fn palette_for(world: &str) -> Palette {
         kind,
         course: course_profile(world, kind),
         world: world.to_string(),
+        open: false,
         sun: sun_dir(world, kind),
         sun_col: match kind {
             WorldKind::Desert => [1.0, 0.93, 0.80],
@@ -409,6 +415,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("SpecialBeef", "assets/ground_specialbeef.png"),
     ("Forges", "assets/ground_forges.png"),
     ("OderTwins", "assets/ground_odertwins.png"),
+    ("Fjordland", "assets/ground_alpine.png"),
 ];
 
 
@@ -510,7 +517,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 7] = [
+const FREE_WORLDS: [&str; 8] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -518,6 +525,7 @@ const FREE_WORLDS: [&str; 7] = [
     "SanCarlo",
     "Paris",
     "Disney",
+    "Fjordland",
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -619,7 +627,11 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let cx = pal.course.center_x(z, pal.seed);
             // per-world corridor width and roughness (city worlds are flat
             // and narrow, alpine ones rough)
-            let f = ss(((x - cx).abs() - pal.course.corridor) / 60.0);
+            let f = if pal.open {
+                1.0
+            } else {
+                ss(((x - cx).abs() - pal.course.corridor) / 60.0)
+            };
             let rough = pal.course.rough;
             let und = rough * f
                 * (5.0 * (x * 0.013 + pal.seed).sin() * (z * 0.011 + pal.seed * 0.7).cos()
@@ -630,13 +642,27 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let pit = pal.course.pit * pf * (-90.0 + 40.0 * (x * 0.008 + 2.0 + pal.seed).sin() * (z * 0.006 + pal.seed * 0.9).cos());
             // cliff step; per-angle height variation, as the old quad ring had.
             // faded inside the corridor so the valley opens at both ends
+            // horizon ring profile per world: every map used to share the
+            // same 96 m cliff step; cities get a low haze rim, deserts smooth
+            // dunes, alpine/fjord worlds tall spires, stadium a smooth bowl
+            let (wb, wv, pb, sp) = match pal.world.as_str() {
+                "Fjordland" => (150.0, 60.0, 40.0, 0.9),
+                "WinterMood" => (150.0, 70.0, 90.0, 1.0),
+                "AlpineRide" => (130.0, 60.0, 80.0, 1.0),
+                "Paris" | "Rudersdorf" | "ChinaRace" | "61RA" => (26.0, 10.0, 30.0, 0.25),
+                "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
+                "SanCarlo" => (60.0, 20.0, 40.0, 0.3),
+                "Stadium" => (120.0, 8.0, 24.0, 0.08),
+                "IronMine" | "CementFactory" | "Forges" => (110.0, 30.0, 70.0, 0.9),
+                _ => (96.0, 44.0, 60.0, 0.8),
+            };
             let wall = ss((rr - 430.0) / 210.0)
                 * f
-                * (96.0 + 44.0 * ((ang * 13.0).sin() * 437.5 + pal.seed * 50.0).fract());
+                * (wb + wv * sp * ((ang * 13.0).sin() * 437.5 + pal.seed * 50.0).fract());
             // plateau hills up to the +180 m foliage bound
             let plateau =
                 ss((rr - 640.0) / 360.0)
-                    * (60.0 + 40.0 * (x * 0.004 + 1.3 + pal.seed).sin() * (z * 0.0037 - 0.7 + pal.seed * 0.8).cos());
+                    * (pb + 40.0 * (x * 0.004 + 1.3 + pal.seed).sin() * (z * 0.0037 - 0.7 + pal.seed * 0.8).cos());
             // real QuarryValley relief when available, else the procedural
             // undulation + pit; the cliff step and plateau ring stay either way
             let relief = if let Some((g, w)) = pal.height {
@@ -1189,15 +1215,35 @@ fn pause_options_rect(sw: f32, sh: f32) -> (f32, f32, f32, f32) {
     ((sw - w) / 2.0, sh / 2.0 + 64.0, w, h)
 }
 
-/// Results card (issue #37) + gate-by-gate duel (issue #42): centred card
-/// with time, gates, best, delta vs the previous best, medal, record and
-/// the keys; a split list on the left, each gate's delta vs the best run
-/// (green ahead, red behind) when a best existed.
+/// Course target profile (issue #93): the pace the course was designed
+/// for. Each gate's target time is the previous gate's plus the
+/// straight-line gate-to-gate distance over TARGET_MS, so the table is
+/// pure geometry - identical for every run of the course, no storage
+/// needed. TARGET_MS is a realistic racing pace: the shipped best runs
+/// (31-65 s over ~780 m of gates) average around it, so good lines come
+/// out green and loose ones red.
+const TARGET_MS: f32 = 20.0;
+
+fn gate_targets(gates: &[Gate]) -> Vec<f32> {
+    let mut t = vec![0.0f32; gates.len()];
+    for i in 1..gates.len() {
+        t[i] = t[i - 1] + (gates[i].c - gates[i - 1].c).length() / TARGET_MS;
+    }
+    t
+}
+
+/// Results card (issue #37) + gate-by-gate duel (issue #42) + target
+/// profile splits (issue #93): centred card with time, gates, best,
+/// delta vs the previous best, medal, record and the keys; below it one
+/// split panel per comparison, each gate green ahead / red behind. The
+/// vs-best panel needs a previous run; the vs-target panel is always
+/// drawn so even a first run sees per-gate feedback.
 fn draw_results_card(
     t: f32,
     gates_done: u32,
     gates_n: usize,
     cmp: &(Vec<f32>, Vec<f32>, f32),
+    tgt: &[f32],
     medal: &str,
     record: bool,
 ) {
@@ -1226,26 +1272,41 @@ fn draw_results_card(
     }
     hud_text(&format!("MEDAL  {medal}"), x + 20.0, y + 178.0, 20.0, gold);
     hud_text("R retry  ·  Q menu", x + 20.0, y + 218.0, 18.0, Color::new(1.0, 1.0, 1.0, 0.7));
-    // gate-by-gate splits vs the best run
-    let (mine, best) = (&cmp.0, &cmp.1);
-    if !mine.is_empty() && !best.is_empty() {
-        let rows = mine.len().min(best.len());
-        let per_col = 13usize;
-        let cols = rows.div_ceil(per_col);
-        let (px, py) = (16.0, 300.0);
-        draw_rectangle(px - 8.0, py - 24.0, 16.0 + cols as f32 * 118.0, 30.0 + per_col.min(rows) as f32 * 18.0, Color::new(0.04, 0.05, 0.07, 0.75));
-        hud_text("SPLITS VS BEST", px, py - 6.0, 16.0, grey);
+    // gate-by-gate split tables (issue #42 vs best, issue #93 vs the
+    // course target profile): 8 rows per column, stacked below the card
+    // and below each other. Worst case (26 gates, both panels) ends at
+    // y ~586 on a 720 px screen, clear of the TOP-5 panel.
+    const PER_COL: usize = 8;
+    const ROW_H: f32 = 15.0;
+    let px = 16.0;
+    let mut py = 300.0;
+    let draw_panel = |py: f32, title: &str, rows: usize, delta: &dyn Fn(usize) -> f32| {
+        let cols = rows.div_ceil(PER_COL);
+        let h = 30.0 + PER_COL.min(rows) as f32 * ROW_H;
+        draw_rectangle(px - 8.0, py - 24.0, 16.0 + cols as f32 * 118.0, h, Color::new(0.04, 0.05, 0.07, 0.75));
+        hud_text(title, px, py - 6.0, 16.0, grey);
         for i in 0..rows {
-            let d = mine[i] - best[i];
-            let (c, r) = (i / per_col, i % per_col);
+            let d = delta(i);
+            let (c, r) = (i / PER_COL, i % PER_COL);
             hud_text(
                 &format!("G{:<2} {d:+.2}", i + 1),
                 px + c as f32 * 118.0,
-                py + 16.0 + r as f32 * 18.0,
-                15.0,
+                py + 14.0 + r as f32 * ROW_H,
+                14.0,
                 if d <= 0.0 { green } else { red },
             );
         }
+        h
+    };
+    let (mine, best) = (&cmp.0, &cmp.1);
+    if !mine.is_empty() && !best.is_empty() {
+        let rows = mine.len().min(best.len());
+        let h = draw_panel(py, "SPLITS VS BEST", rows, &(|i| mine[i] - best[i]));
+        py += h + 10.0;
+    }
+    if !mine.is_empty() && !tgt.is_empty() {
+        let rows = mine.len().min(tgt.len());
+        draw_panel(py, "SPLITS VS TARGET", rows, &(|i| mine[i] - tgt[i]));
     }
 }
 
@@ -3439,6 +3500,19 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, dx + 12.0, z, 40.0, 26.0, 1.5, 1.5, yel);
             put(&mut out, dx - 6.0, z, 40.0, 10.0, 3.0, 3.0, Color::new(0.3, 0.3, 0.32, 1.0));
         }
+        "Fjordland" => {
+            // sea all around: one huge water slab under the island; the deep
+            // pits flood into fjord inlets. Boats + red boathouse shore-side.
+            out.push((
+                Vec3::new(0.0, -9.9, -430.0),
+                Vec3::new(19000.0, 0.4, 19000.0),
+                Color::new(0.10, 0.28, 0.38, 1.0),
+            ));
+            put(&mut out, 64.0, -470.0, 0.0, 4.0, 2.5, 10.0, Color::new(0.72, 0.16, 0.14, 1.0));
+            put(&mut out, 58.0, -430.0, 0.0, 2.5, 1.6, 7.0, Color::new(0.92, 0.92, 0.90, 1.0));
+            put(&mut out, 70.0, -400.0, 0.0, 2.5, 1.6, 7.0, Color::new(0.92, 0.92, 0.90, 1.0));
+            put(&mut out, 58.0, -430.0, 1.6, 0.4, 6.0, 0.4, Color::new(0.55, 0.42, 0.30, 1.0));
+        }
         _ => {}
     }
     out
@@ -4352,6 +4426,9 @@ async fn main() {
     // the finished run's (my splits, best's splits, previous best time)
     let mut live_delta: Option<f32> = None;
     let mut finish_cmp: (Vec<f32>, Vec<f32>, f32) = (Vec::new(), Vec::new(), f32::MAX);
+    // issue #93: the finished run's splits against the course target
+    // profile (computed from the gate geometry at finish time)
+    let mut finish_tgt: Vec<f32> = Vec::new();
 
     eprintln!(
         "boot: entering main loop, screen {}x{}",
@@ -5154,6 +5231,7 @@ async fn main() {
                         .unwrap_or_else(|| cl[0].clone());
                 }
                 cur_pal = palette_for(&w.world);
+                cur_pal.open = race_mode == 1;
                 if set_night {
                     apply_night(&mut cur_pal);
                 }
@@ -5461,6 +5539,17 @@ async fn main() {
                 drone.race_t = wt;
                 drone.gates = gates.len() as u32;
                 drone.next = gates.len();
+                // dev hook: a warp never crosses the gates, so seed the
+                // per-gate splits around the course target profile (some
+                // green, some red) to exercise the finish card's split
+                // tables headless (issues #42/#93); real runs record
+                // theirs at crossing time and are unaffected
+                let tgt = gate_targets(&gates);
+                ghost_rec.splits = tgt
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| t * (0.85 + 0.15 * (i % 3) as f32))
+                    .collect();
             }
         }
         if tick == 3 {
@@ -5503,6 +5592,7 @@ async fn main() {
             // keep the run vs the best it raced against before a record
             // overwrites the ghost (issue #42)
             finish_cmp = (ghost_rec.splits.clone(), ghost_best.splits.clone(), best_t);
+            finish_tgt = gate_targets(&gates);
             // local top 5 (issue #96); warped test runs don't count
             lb_rank = None;
             if warp_t.is_none() {
@@ -6552,6 +6642,7 @@ async fn main() {
                 drone.gates,
                 gates.len(),
                 &finish_cmp,
+                &finish_tgt,
                 MEDAL_N[mi],
                 new_record,
             );
@@ -7511,6 +7602,32 @@ mod tests {
         let mut gates: Vec<Gate> = Vec::new();
         d.update(0.016, 0.0, 0.0, 0.0, -1.0, 1.0, [1.0; 3], &mut gates, &t, true);
         assert!(d.rpm.is_finite() && d.pos.is_finite());
+    }
+
+    // issue #93: the target profile is pure geometry
+    #[test]
+    fn gate_targets_are_straight_line_pace() {
+        let mk = |z: f32| Gate { c: Vec3::new(0.0, 0.0, z), yaw: 0.0, flash: 0.0, shape: 0 };
+        let gates = [mk(0.0), mk(-30.0), mk(-60.0)];
+        let t = gate_targets(&gates);
+        assert_eq!(t.len(), 3);
+        assert_eq!(t[0], 0.0);
+        assert!((t[1] - 1.5).abs() < 1e-6, "{}", t[1]);
+        assert!((t[2] - 3.0).abs() < 1e-6, "{}", t[2]);
+    }
+
+    #[test]
+    fn gate_targets_count_lateral_and_vertical_distance() {
+        let mk = |x: f32, y: f32, z: f32| Gate { c: Vec3::new(x, y, z), yaw: 0.0, flash: 0.0, shape: 0 };
+        let gates = [mk(0.0, 0.0, 0.0), mk(30.0, 40.0, 0.0)];
+        let t = gate_targets(&gates);
+        // a 3-4-5 leg of 50 m at 20 m/s is 2.5 s
+        assert!((t[1] - 2.5).abs() < 1e-6, "{}", t[1]);
+    }
+
+    #[test]
+    fn gate_targets_of_an_empty_course_are_empty() {
+        assert!(gate_targets(&[]).is_empty());
     }
 }
 
