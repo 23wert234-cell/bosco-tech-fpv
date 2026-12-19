@@ -242,11 +242,13 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   (`SoundWaves/Propellers/Prop_5p_4k.ubulk`, UE5 "SEEK" magic container:
   u32 BE block count at offset 8, u16 BE size table at 16, audio bytes from
   180) are decoded: the payload is plain IMA-ADPCM, 48 kHz mono, decoded
-  continuously with a 100 ms equal-power loop-seam crossfade and band-shaped
-  (HP 180 Hz, two 5 kHz + one 8 kHz one-poles) because the raw recording is
-  mic'd prop wash - 94% of its energy above 6 kHz, which read as worse white
-  noise. Result `assets/orig/prop_5p4k.wav` (12.75 s); `main.rs` loads it for
-  the motor loop and falls back to `make_prop` when the file is missing.
+  continuously with a 100 ms equal-power loop-seam crossfade because the
+  first (IMA) decode was static; the real BINKA decode is a 4000 RPM prop
+  recording whose blade-pass fundamental sits near 333 Hz (measured zero-
+  crossing 336/s) - the old "94% of energy above 6 kHz" reading was a decode
+  artifact. Result `assets/orig/prop_5p4k.wav` (29.5 s);
+  `main.rs` loads it for the motor loop and falls back to `make_prop` when
+  the file is missing.
 - Motor synth is tone-dominant (PR #62): a real quad is not white noise, so
   `make_prop` now builds a blade-pass fundamental + 6-harmonic stack with
   detune pairs (slow beating), blade-rate chop, 3.1k/5.2k motor whine and a
@@ -255,6 +257,21 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   buzzy near-Nyquist harmonics that read as "choppy". Measured spectrum:
   67% of energy in 150-800 Hz. The decoded recording sits under it at 0.35x
   as an air layer only.
+- **Every original wav is a UE5 BINKA decode, not IMA-ADPCM** (PR #74): the
+  first pass assumed IMA and produced static for everything (the "static not
+  music" report). The real container is Bink Audio: the `.uasset` carries a
+  28-byte `ABEU` header (version/channels/rate/samples at +4/+5/+8/+12,
+  flags=1, seek_entries u16 at +24 = 0 here), and the `.ubulk` is a standalone
+  `SEEK` chunk (`0x4B454553`, s32 entries at +0x0b, 2-byte-per-entry seek
+  table at +0x0f) followed by `0x9999`-synced packets (u16 size in the high
+  half of the sync word; size 0xFFFF = trimmed block with u16 size + u16
+  sample count). Decoder: vgmstream's reverse-engineered `binka_dec.c` +
+  `binka_transform.c` compiled standalone (`/data/agent-home/tools/binkadec`,
+  built in a debian gcc container because the sandbox `cc` is a link-only
+  rust-lld driver) behind a small `driver.c` CLI; `binka_decode` outputs
+  PCM-scale floats (~+-32768), so do NOT renormalise by 32767. Wind bands are
+  96 kHz stereo (decimated to 24 kHz mono, 20 s, RMS 0.35); impacts 48 kHz;
+  music 44.1 kHz stereo 64 s. Levels re-normalised by RMS per family.
 - Real winter ground: `T_Snow_road_1_BaseColor.ubulk` (2048x1024 BC3 chain,
   `Assets/Snow_set_1/Textures/Snow_road_1/`, pakchunk103-Windows.ucas pulled
   out of TRYP_FPV.rar with node-unrar-js) decoded with the fixed toRGBA and
