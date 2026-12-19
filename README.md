@@ -1,4 +1,4 @@
-# tryp-replica — TRYP FPV in Rust (macroquad)
+# bosco-tech-fpv — TRYP FPV spinoff in Rust (macroquad)
 
 A from-scratch recreation of the original TRYP FPV game (extracted from
 `TRYP_FPV.rar` / UE5 pak chunks), in Rust with macroquad. No draum, no web
@@ -19,7 +19,7 @@ no real C compiler.)
 ## Run
 
 ```sh
-DISPLAY=:99 ./target/release/tryp-replica   # or any X display / desktop
+DISPLAY=:99 ./target/release/bosco-tech-fpv   # or any X display / desktop
 ```
 
 Xvfb for headless verification: `Xvfb :99 -screen 0 1280x720x24 &`.
