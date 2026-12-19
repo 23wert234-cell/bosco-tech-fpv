@@ -130,7 +130,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   Remainder is still a bundle of map texture bulks: smooth fp16 pockets at
   ~4.2, 6.2–6.7, 8.3–8.5, 15.9–21.8, 29.1–33.4, 41.4 MB with zero-filled
   pockets between; individual textures not yet identified. Parked beyond the
-  heightmap.
+  heightmap. Pocket byte-survey (issue #3): ~15 MB = clean BC1 blocks,
+  ~23.3 MB = BC4/BC5-like 8 B blocks, ~26 MB = mixed-magnitude floats (not a
+  heightmap), ~39.3 MB = u16 pairs, head/5.8 MB = noise; no zlib signatures.
+  Heterogeneous landscape/VT bundle, not a single texture.
 - Real gate/frame/prop meshes from bulk data (vertex factory is opaque).
   `SM_Tryp_door_square_V2.ubulk` (371 852 B) has two data regions,
   0xa8c+307 200 and 0x4bc8c+61 440; neither decodes as f32, fp16, byte-swapped
