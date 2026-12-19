@@ -146,6 +146,15 @@ impl CourseProfile {
             }
             _ => self.amp * (self.freq * t + seed).sin(),
         };
+        // align the course start with the spawn pad: every line begins at x 0
+        // so gate 0 sits straight ahead of the spawn instead of off to the
+        // side by amp*sin(seed)
+        let x0 = match self.family {
+            1 => self.amp * (seed.sin() + 0.35 * (2.1 * seed).sin()) / 1.35,
+            2 => self.amp * seed.sin() + 0.6 * self.amp * seed.sin(),
+            _ => self.amp * seed.sin(),
+        };
+        let x = x - x0;
         let y = if self.family == 3 {
             // climbing S: the line rises and falls over the course
             self.y_base + self.y_var * 0.5 * (1.0 - (0.32 * t + seed * 0.5).cos())
@@ -1325,6 +1334,8 @@ struct Drone {
     gates: u32,
     next: usize,
     race_t: f32,
+    /// pinned to the spawn pad until the start gate fires (StartMatch)
+    on_pad: bool,
     finished: bool,
     racing: bool,
     acro: bool,
@@ -1343,7 +1354,7 @@ impl Drone {
             amps: 0.0, pack_v: 25.2,
             // the original ships in acro by default; angle is the opt-in
             gates: 0, acro: true,
-            next: 0, race_t: 0.0, finished: false, racing: false,
+            next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true,
             prev: [0.0; 32], prop: 0.0,
         }
     }
@@ -1396,7 +1407,7 @@ impl Drone {
         // The gate crossing detectors are seeded here with the true side of
         // every gate, so no restart path can fire a false crossing on the
         // first live frame.
-        if !self.racing && !self.finished {
+        if self.on_pad && !self.finished {
             self.vel = Vec3::ZERO;
             for (i, g) in gates.iter().enumerate().take(self.prev.len()) {
                 self.prev[i] = g.side_of(self.pos);
@@ -1468,7 +1479,14 @@ impl Drone {
         let n_gates = gates.len();
         for (i, g) in gates.iter_mut().enumerate().take(self.prev.len()) {
             let s = g.side_of(self.pos);
-            if race_live && i == self.next && self.prev[i] <= 0.0 && s > 0.0 {
+            // gate 0 is the start trigger: it is the only gate checked while
+            // the match is held, so crossing it starts the clock
+            if race_live
+                && (self.racing || i == 0)
+                && i == self.next
+                && self.prev[i] <= 0.0
+                && s > 0.0
+            {
                 let d = self.pos - g.c;
                 let lat = d.dot(g.side()).abs();
                 let h = d.y;
@@ -2382,9 +2400,16 @@ async fn main() {
     let mut want_finish_shot = false;
     // pre-race countdown, mirroring ReadyToStartMatch -> StartMatch in the exe
     let mut countdown = 3.0f32;
+    if std::env::var("TRYP_COUNT0").is_ok() {
+        // headless shots: skip the 3 s hold so the post-GO state shows at frame ~5
+        countdown = 0.0;
+    }
     let mut paused = false;
     let mut go_flash = 0.0f32;
     let mut cd_prev = 4i32;
+    // the match stays held until the drone crosses the start gate (gate 0);
+    // freestyle runs have no gates so they go live at GO
+    let mut started = false;
     let mut best_medal: Option<usize> = None;
     let mut prev_next = 0usize;
     // DisqualifySphere: >0 runs the DQ pause before the restart
@@ -2533,6 +2558,8 @@ async fn main() {
             }
             if countdown <= 0.0 {
                 go_flash = 0.7;
+                started = gates.is_empty();
+                drone.on_pad = false;
                 if let Some(s) = &race_go {
                     macroquad::audio::play_sound(
                         s,
@@ -2544,8 +2571,13 @@ async fn main() {
                 eprintln!("*** START MATCH ***");
             }
         } else if !menu {
-            // countdown finished and no menu in the way: the race is live
-            drone.racing = true;
+            // countdown finished and no menu in the way: the race is live once
+            // the start gate has been crossed
+            if !started && drone.gates > 0 {
+                started = true;
+                eprintln!("START GATE");
+            }
+            drone.racing = started;
             if go_flash > 0.0 {
                 go_flash -= dt;
             }
@@ -3127,6 +3159,7 @@ async fn main() {
                 disq_t = -1.0;
                 drone = Drone::new();
                 kbd_thr = 0.0;
+                started = false;
                 trick_acc = 0.0;
                 prev_drone_rot = Quat::IDENTITY;
                 challenge_missed = false;
@@ -3221,6 +3254,7 @@ async fn main() {
             drone = Drone::new();
             kbd_thr = 0.0;
             disq_t = -1.0;
+            started = false;
             countdown = 3.0;
             cd_prev = 4;
             was_finished = false;
@@ -3305,6 +3339,7 @@ async fn main() {
             countdown = 3.0;
             cd_prev = 4;
             was_finished = false;
+            started = false;
             finish_wall = None;
             ghost_rec.clear();
         }
@@ -3316,6 +3351,7 @@ async fn main() {
                 countdown = 3.0;
                 cd_prev = 4;
                 was_finished = false;
+                started = false;
             }
         }
         if let Some(wt) = warp_t {
@@ -3850,6 +3886,15 @@ async fn main() {
             18.0,
             Color::new(0.45, 1.0, 0.6, 1.0),
         );
+        if !drone.racing && !drone.finished && !menu && countdown <= 0.0 && !gates.is_empty() {
+            hud_text(
+                "CROSS THE START GATE",
+                screen_width() - 150.0,
+                114.0,
+                16.0,
+                Color::new(1.0, 0.85, 0.3, 1.0),
+            );
+        }
         if best_t < f32::MAX {
             hud_text(
                 &format!("BEST {:.2}", best_t),
@@ -4627,6 +4672,7 @@ mod tests {
         let mut d = Drone::new();
         d.rot = orient(0.0, 0.0, std::f32::consts::FRAC_PI_2);
         d.racing = true;
+        d.on_pad = false;
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         d.pos.y = 50.0;
         let mut gates: Vec<Gate> = Vec::new();
@@ -4654,6 +4700,7 @@ mod tests {
         d.update(0.01, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
         assert_eq!(d.next, 0);
         d.racing = true;
+        d.on_pad = false;
         // fly backwards through the opening: must not count
         d.vel = Vec3::ZERO;
         d.pos = g0 - n * 0.2 + Vec3::Y * 1.2;
@@ -4666,6 +4713,24 @@ mod tests {
         d.vel = Vec3::ZERO;
         d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true);
         assert_eq!(d.next, 1);
+    }
+
+    #[test]
+    fn start_gate_holds_clock_until_crossed() {
+        let pal = palette_for("QuarryValley");
+        let mut gates = build_gates(1.234, true, &pal.course);
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        let mut d = Drone::new();
+        // GO fired (on_pad false) but the match is still held: racing false
+        d.on_pad = false;
+        d.pos = gates[0].c - gates[0].normal() * 0.2 + Vec3::Y * 1.2;
+        d.update(0.016, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true);
+        assert_eq!(d.gates, 0);
+        d.prev[0] = -0.2;
+        d.pos = gates[0].c + gates[0].normal() * 0.2 + Vec3::Y * 1.2;
+        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true);
+        assert_eq!(d.gates, 1, "crossing gate 0 counts even while held");
+        assert_eq!(d.race_t, 0.0, "the clock stays held until main latches it");
     }
 
     #[test]
