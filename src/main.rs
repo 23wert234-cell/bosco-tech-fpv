@@ -3714,6 +3714,60 @@ fn build_sun(cam: Vec3, pal: &Palette) -> Mesh {
     Mesh { vertices: vs, indices: is, texture: None }
 }
 
+/// Far horizon silhouettes (issue #79): two ridge rings around the basin
+/// centre at 1.5x and 2.2x the 1 km world radius, so every world has a
+/// skyline past its cliffs. Heights are a seeded sum of sines (stable per
+/// world), colours are the haze pulled toward the cliff tone, the far ring
+/// paler for aerial perspective. Drawn with the sky, before the fog
+/// material, so distance fog doesn't wash it into the sky.
+fn horizon_ridge_h(a: f32, seed: f32, far: bool) -> f32 {
+    let s = seed * 0.37;
+    // tall enough to rise over the basin's own cliff rim (~6 deg from the
+    // centre) by a few degrees
+    let base = if far { 420.0 } else { 260.0 };
+    let amp = if far { 200.0 } else { 140.0 };
+    let n = 0.45 * (a * 3.0 + s).sin()
+        + 0.3 * (a * 7.0 + s * 1.7).sin()
+        + 0.15 * (a * 13.0 + s * 2.3).sin()
+        + 0.1 * (a * 29.0 + s * 3.1).sin();
+    (base + amp * n).max(25.0)
+}
+
+fn build_horizon(pal: &Palette) -> Mesh {
+    const SEG: u16 = 180;
+    let centre = Vec3::new(0.0, 0.0, -430.0);
+    let mut vs = Vec::new();
+    let mut is: Vec<u16> = Vec::new();
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32, k: f32| {
+        Color::new(
+            (a[0] + (b[0] - a[0]) * t) * k,
+            (a[1] + (b[1] - a[1]) * t) * k,
+            (a[2] + (b[2] - a[2]) * t) * k,
+            1.0,
+        )
+    };
+    // far ring first so the near one draws over it
+    for (r, far, t, k) in [(2200.0f32, true, 0.25, 0.92), (1500.0, false, 0.5, 0.78)] {
+        let base = vs.len() as u16;
+        for i in 0..=SEG {
+            let a = i as f32 / SEG as f32 * std::f32::consts::TAU;
+            let (sn, cs) = a.sin_cos();
+            let p = centre + Vec3::new(sn * r, 0.0, cs * r);
+            let h = horizon_ridge_h(a, pal.seed, far);
+            let top = mix(pal.haze, pal.cliff, t, k);
+            let foot = mix(pal.haze, pal.cliff, t * 0.6, k * 0.9);
+            vs.push(Vertex::new2(p + Vec3::Y * -60.0, vec2(0.0, 0.0), foot));
+            vs.push(Vertex::new2(p + Vec3::Y * h, vec2(0.0, 0.0), top));
+        }
+        for i in 0..SEG {
+            let (b0, t0, b1, t1) = (base + 2 * i, base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 3);
+            // both windings: seen from inside, never culled
+            is.extend_from_slice(&[b0, b1, t1, b0, t1, t0, b0, t1, b1, b0, t0, t1]);
+        }
+    }
+    Mesh { vertices: vs, indices: is, texture: None }
+}
+
 /// Procedural 5" quad airframe in body space (+x right, +y up, -z nose),
 /// built once at boot and drawn under a model matrix (issue #17): carbon
 /// bottom + top plate, stack, battery, camera pod at the nose, four X arms,
@@ -4416,6 +4470,9 @@ async fn main() {
     // the best run of the current course, persisted across restarts
     let mut ghost_best = load_ghost(&course_key).unwrap_or_default();
     let mut board = load_board();
+    // far silhouette rings (issue #79), rebuilt when the world changes
+    let mut horizon = build_horizon(&cur_pal);
+    let mut horizon_key = (cur_pal.world.clone(), cur_pal.seed);
     let mut lb_rank: Option<usize> = None;
     let mut best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
     if best_t < f32::MAX {
@@ -5827,6 +5884,11 @@ async fn main() {
         // ---- sky (issue #15): gradient dome + sun, then the fogged world ----
         draw_mesh(&build_sky(cam.position, &cur_pal));
         draw_mesh(&build_sun(cam.position, &cur_pal));
+        if horizon_key.0 != cur_pal.world || horizon_key.1 != cur_pal.seed {
+            horizon = build_horizon(&cur_pal);
+            horizon_key = (cur_pal.world.clone(), cur_pal.seed);
+        }
+        draw_mesh(&horizon);
         if let Some(m) = &fog_mat {
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
@@ -8153,6 +8215,25 @@ mod collision_tests {
             let g = &gates[2 + 6 * k];
             assert!((*p - g.c).dot(g.side()).abs() > 11.0, "clear of the opening");
         }
+    }
+
+    #[test]
+    fn horizon_rings_are_closed_seeded_and_u16_safe() {
+        let pal = palette_for("AlpineRide");
+        let m = build_horizon(&pal);
+        assert!(m.vertices.len() < u16::MAX as usize);
+        assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+        // ring closes: the last column sits on the first
+        let a = m.vertices[0].position;
+        let b = m.vertices[2 * 180].position;
+        assert!((a - b).length() < 1e-2);
+        // stable per seed, different across seeds, always above the floor
+        for k in 0..64 {
+            let x = k as f32 * 0.1;
+            assert_eq!(horizon_ridge_h(x, 3.0, false), horizon_ridge_h(x, 3.0, false));
+            assert!(horizon_ridge_h(x, 3.0, true) >= 25.0);
+        }
+        assert!((0..64).any(|k| (horizon_ridge_h(k as f32 * 0.1, 3.0, false) - horizon_ridge_h(k as f32 * 0.1, 9.0, false)).abs() > 5.0));
     }
 }
 
