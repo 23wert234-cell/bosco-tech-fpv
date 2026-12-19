@@ -681,14 +681,56 @@ fn pad_kind() -> u8 {
 /// to the executable: running the binary from elsewhere (desktop shortcut,
 /// another folder) used to silently lose the calibration and fall back to
 /// the fixed axis table, which inverts sticks whose wiring differs.
-fn cal_paths() -> Vec<std::path::PathBuf> {
-    let mut v = vec![std::path::PathBuf::from("controller.json")];
+fn data_paths(name: &str) -> Vec<std::path::PathBuf> {
+    let mut v = vec![std::path::PathBuf::from(name)];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            v.push(dir.join("controller.json"));
+            v.push(dir.join(name));
         }
     }
     v
+}
+
+fn cal_paths() -> Vec<std::path::PathBuf> {
+    data_paths("controller.json")
+}
+
+/// OPTIONS-tab settings, persisted so a one-time fix (e.g. INVERT PITCH for
+/// a pad whose stick polarity differs from the fixed table) survives a
+/// restart instead of resetting every boot.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Opts {
+    wind: usize,
+    rate: usize,
+    audio: usize,
+    expo: usize,
+    fov: usize,
+    sens: usize,
+    dz: usize,
+    sticks: bool,
+    invert: bool,
+    music: bool,
+}
+
+fn load_opts() -> Option<Opts> {
+    for p in data_paths("options.json") {
+        if let Ok(js) = std::fs::read(&p) {
+            if let Ok(o) = serde_json::from_slice::<Opts>(&js) {
+                return Some(o);
+            }
+        }
+    }
+    None
+}
+
+fn save_opts(o: &Opts) {
+    if let Ok(js) = serde_json::to_string(o) {
+        for p in data_paths("options.json") {
+            if std::fs::write(&p, &js).is_ok() {
+                return;
+            }
+        }
+    }
 }
 
 /// fixed per-channel sign: Linux js reports X-right = +, Y-up = -, so
@@ -1929,6 +1971,24 @@ async fn main() {
     let mut set_sens = 5usize; // SENS_LEVELS index -> 100%
     let mut set_dz = 2usize; // DEADZONE_LEVELS index -> 5%
     let mut stick_sm = [0.0f32; 3];
+    if let Some(o) = load_opts() {
+        wind_preset = o.wind.min(WIND_PRESET_NAMES.len() - 1);
+        rate_profile = o.rate.min(RATE_PROFILE_NAMES.len() - 1);
+        set_audio = o.audio.min(AUDIO_LEVELS.len() - 1);
+        set_expo = o.expo.min(EXPO_LEVELS.len() - 1);
+        set_fov = o.fov.min(FOV_LEVELS.len() - 1);
+        set_sens = o.sens.min(SENS_LEVELS.len() - 1);
+        set_dz = o.dz.min(DEADZONE_LEVELS.len() - 1);
+        set_sticks = o.sticks;
+        set_invert = o.invert;
+        set_music = o.music;
+        eprintln!(
+            "options: loaded (invert_pitch={} sens={}% dz={}%)",
+            set_invert,
+            (SENS_LEVELS[set_sens] * 100.0).round() as i32,
+            (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32
+        );
+    }
     // AC_GhostRecorder: current-run trace and the best run for replay
     let mut ghost_rec: Vec<(f32, f32, f32, f32)> = Vec::new();
     let mut ghost_best: Vec<(f32, f32, f32, f32)> = Vec::new();
@@ -2323,6 +2383,18 @@ async fn main() {
                     }
                     _ => {}
                 }
+                save_opts(&Opts {
+                    wind: wind_preset,
+                    rate: rate_profile,
+                    audio: set_audio,
+                    expo: set_expo,
+                    fov: set_fov,
+                    sens: set_sens,
+                    dz: set_dz,
+                    sticks: set_sticks,
+                    invert: set_invert,
+                    music: set_music,
+                });
             };
             let wstart = menu_window(menu_sel, items.len());
             let (mx, my) = mouse_position();
