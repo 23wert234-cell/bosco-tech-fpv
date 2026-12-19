@@ -155,6 +155,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Pitch-axis stall (issue #91): acro pitch rate now carries a stall term -
+  past roughly 70 deg of nose-up the airspeed feel bleeds off (authority
+  bled, nose drops with the stick centred) unless the pilot keeps feeding
+  pitch, so loops have to be flown, not spun. Level flight is unchanged.
 - Race/freestyle map split: the FREESTYLE row and SELECT TRYP MAP now open
   two separate map lists (FREE_WORLDS = the four spot maps plus the
   real-location worlds; everything else races). Picking a freestyle world

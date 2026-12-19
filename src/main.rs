@@ -37,6 +37,13 @@ const WIND_PRESET_MULT: [f32; 4] = [0.1, 0.5, 1.0, 5.0];
 const RATE_PITCH: f32 = 720f32.to_radians();
 const RATE_ROLL: f32 = 720f32.to_radians();
 const RATE_YAW: f32 = 320f32.to_radians();
+// issue #91: pitch-axis stall. Past roughly 70 deg of nose-up the airspeed
+// feel bleeds off: pitch authority is bled (STALL_AUTH) and the nose drops
+// (STALL_BLEED rad/s at vertical) unless the pilot keeps feeding pitch.
+// Both scale with the nose's vertical direction, so level flight is
+// untouched and a loop has to be flown, not spun.
+const STALL_AUTH: f32 = 0.75;
+const STALL_BLEED: f32 = 1.0;
 // rate profiles: names anchored from DT_RatesProfiless; the two numeric
 // rows in that asset read [1.0, 0.3, r, r2, y] x3 (expo 0.3 + rate triple).
 // Row order in the file is not provably the name order; assigning the
@@ -1672,6 +1679,15 @@ fn orient(yaw: f32, pitch: f32, roll: f32) -> Quat {
     Quat::from_euler(EulerRot::YXZ, yaw, pitch, -roll)
 }
 
+/// issue #91: body-frame pitch rate (rad/s) for a shaped stick command
+/// (`cmd`, -1..1) at the current nose-up direction `stall` (= fwd().y,
+/// the sine of the attitude pitch, continuous through loops). High nose-up
+/// bleeds pitch authority and drops the nose; level flight (stall = 0)
+/// is bit-identical to the raw command.
+fn stall_pitch_rate(cmd: f32, stall: f32) -> f32 {
+    cmd * RATE_PITCH * (1.0 - STALL_AUTH * stall.abs()) - STALL_BLEED * stall
+}
+
 /// Sampled ground height of the current world's heightfield, so the drone
 /// lands on (and cannot fly through) the relief it is drawn on. The old
 /// sim only knew a flat y = 0 floor while the quarry walls rise to +180 m.
@@ -2013,8 +2029,9 @@ impl Drone {
             // expo/deadzone already applied upstream by shape(). Body-frame
             // rotation vector: x = pitch (nose up), y = yaw (left),
             // z = -roll (right bank)
+            let stall = self.fwd().y; // issue #91: sin of the attitude pitch
             let w = Vec3::new(
-                pitch * RATE_PITCH * rate[1],
+                stall_pitch_rate(pitch * rate[1], stall),
                 yaw * RATE_YAW * rate[2],
                 -roll * RATE_ROLL * rate[0] - self.torque_roll,
             ) * dt;
@@ -6865,6 +6882,66 @@ mod tests {
         let f = d.fwd();
         assert!(f.x > 0.5, "nose {f:?}");
         assert!(f.y.abs() < 0.2, "nose {f:?}");
+    }
+
+    #[test]
+    fn pitch_stall_bleeds_authority_and_drops_the_nose() {
+        // issue #91: level flight is bit-identical to the raw command
+        assert!((stall_pitch_rate(1.0, 0.0) - RATE_PITCH).abs() < 1e-6);
+        assert!((stall_pitch_rate(-1.0, 0.0) + RATE_PITCH).abs() < 1e-6);
+        assert_eq!(stall_pitch_rate(0.0, 0.0), 0.0);
+        // past the knee, the nose drops with the stick centred
+        let s80 = 80f32.to_radians().sin();
+        assert!(stall_pitch_rate(0.0, s80) < -0.5);
+        // full stick still climbs, but with bled authority
+        let vert = stall_pitch_rate(1.0, 1.0);
+        assert!(vert > 0.0 && vert < RATE_PITCH * 0.5, "{vert}");
+        // the more nose-up, the less authority there is
+        assert!(stall_pitch_rate(1.0, 0.9) > stall_pitch_rate(1.0, 1.0));
+        // symmetric below the horizon: the command term uses |stall|, the
+        // bleed term flips sign with it
+        assert!((stall_pitch_rate(0.0, -1.0) - stall_pitch_rate(0.0, 1.0)).abs() > 1.0);
+        assert!(
+            (stall_pitch_rate(1.0, -1.0) - stall_pitch_rate(1.0, 1.0) - 2.0 * STALL_BLEED).abs()
+                < 1e-6
+        );
+    }
+
+    #[test]
+    fn stalled_nose_drops_without_counter_input() {
+        // issue #91: held at 80 deg nose-up with the stick centred, the
+        // nose must fall rather than hang there
+        let mut d = Drone::new();
+        d.rot = orient(0.0, 80f32.to_radians(), 0.0);
+        d.racing = true;
+        d.on_pad = false;
+        d.pos.y = 50.0;
+        let t = Terrain { h: vec![-50.0; 161 * 161] };
+        let mut gates: Vec<Gate> = Vec::new();
+        for _ in 0..100 {
+            d.update(0.01, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        let (p, _, _) = d.euler();
+        assert!(p < 70f32.to_radians(), "nose held at {p:?}");
+        assert!(p > 0.0, "nose over-rotated past level: {p:?}");
+    }
+
+    #[test]
+    fn level_pitch_rate_is_untouched_by_stall() {
+        // issue #91 regression pin: level full stick must climb at the
+        // raw-curve rate (sim: 0.827 rad over 10 frames) - the stall
+        // term only bites once the nose is up
+        let mut d = Drone::new();
+        d.racing = true;
+        d.on_pad = false;
+        d.pos.y = 50.0;
+        let t = Terrain { h: vec![-50.0; 161 * 161] };
+        let mut gates: Vec<Gate> = Vec::new();
+        for _ in 0..10 {
+            d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        let (p, _, _) = d.euler();
+        assert!((p - 0.827).abs() < 0.02, "level pitch {p:?}");
     }
 
     #[test]
