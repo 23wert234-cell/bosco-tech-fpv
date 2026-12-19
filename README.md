@@ -1008,3 +1008,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - A hard nose-in still crashes: a 12 m/s dive at 0.1 m loses about 4 % in the last frame. The existing crash test passes unchanged.
 - Test `ground_effect_cushions_low_and_vanishes_high`: the curve values, plus an unpowered 2 m drop at 6 m/s that touches down slower than gravity alone would give (5–8 m/s).
 - Demo autopilot run: gates in order with no crash.
+## Round 39: motor-torque roll coupling (#87)
+
+- `torque_kick`: every change of commanded yaw rate adds `TORQUE_K` = 0.18 rad/s of roll per rad/s of change, in the opposite direction (left yaw rolls right), and the kick decays at 5 /s (~0.2 s). It is driven by the commanded yaw rate (`yaw * RATE_YAW * rate[2]` in acro, the 220 deg/s angle-mode rate otherwise), so it follows the RATE profile.
+- Acro adds it to the body roll rate. Angle mode adds it to the roll target step, and self-levelling then takes it back out.
+- It follows the change in yaw, not the yaw rate itself, so a held yaw doesn't slowly drift the quad over. A real flight controller cancels the steady torque, and only the spin-up transient shows through.
+- Test `yaw_input_kicks_a_small_opposite_roll_that_fades`: the peak is between 0.5 and 12 degrees in both modes, it fades under steady yaw, angle mode levels out, left yaw rolls the same way as a right-roll input, and it scales with the rate.
+- Demo autopilot: gates in order with no crash.
