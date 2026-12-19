@@ -185,6 +185,13 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   crash or the finish flag so the one-shot stack and the finish sting read
   clearly, then ramps back up over 0.35 s (0.08 s attack). Triggered at
   the crash-stack and the finish-transition sites; PR #130.
+- Impact panning (issue #115): the crash stack now localises - the thud,
+  crash and camera-break one-shots load as five pre-panned stereo variants
+  each (L80/L40/C/R40/R80, equal-power), generated offline from the
+  original decodes, and the game picks the slot by the hit normal
+  projected on the drone's right axis. macroquad has no pan parameter, so
+  the variants are the only way; a missing set falls back to the synth
+  hit as before. PR #132.
 
 - Start-gate trigger (#23): the match is held until the drone crosses gate 0
   (the only gate checked while held; crossing latches the clock, HUD shows
