@@ -168,6 +168,19 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - Crash stack rebalanced (issue #76): the BINKA-decoded impacts are
   RMS-0.5 hits, so the one-shot volumes dropped (thud 0.8->0.45, crash
   0.9->0.5, camera transient 0.8->0.4, spool-down 0.7->0.35).
+- Noise-floor audit, second half of #76: the PR #75 BINKA re-decode had
+  wiped the earlier offline wav shaping (#60's prop band-shaping,
+  #73's music de-hiss). Both restored, and the five speed-band wind
+  loops (never shaped; 8-12 kHz fizz), the four crash-stack impacts and
+  the UI ratchet click got gentle lowpasses (LP 6.5 kHz x2 music/wind,
+  LP 10 kHz x2 impacts; prop keeps its HP180 + LP5k x2 + LP8k recipe).
+  Every file keeps its pre-shape RMS level; peaks stay under 0 dBFS.
+  Measured on the decodes: the static is mostly the camera-break
+  transient (4-8 kHz + 8-24 kHz dominant) and the wind bands' HF fizz;
+  the prop wash and music decodes are already dark. Synth layers
+  audited clean: make_prop's noise is band-limited 300 Hz-4 kHz under a
+  tone-dominant stack, make_wind is a 60-700 Hz band and only runs as
+  the fallback when the original bands are missing.
 
 - Start-gate trigger (#23): the match is held until the drone crosses gate 0
   (the only gate checked while held; crossing latches the clock, HUD shows
