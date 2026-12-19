@@ -196,6 +196,11 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
   ground-effect code used to clamp terrain height at 0.0, so pits, ravines
   and valley floors had an invisible floor at spawn height. All four
   sites now use the raw heightfield height (PR #146).
+- Freestyle maps are built out like the original: a winding line of 12
+  fly-through structures (walls with door holes, arches, square rings,
+  tunnels, slalom pylons, ruined window walls) plus scattered clusters
+  per world, all collidable AABBs with 2.5-5 m gaps sized for the drone
+  (PR #150).
 - Freestyle is timer- and DQ-free: the 3-2-1 countdown, the race-clock hold
   and the DisqualifySphere valley box only apply to racing sessions.
   Freestyle restarts (R, auto-restart, post-DQ) go live immediately and
