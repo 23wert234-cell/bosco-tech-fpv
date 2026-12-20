@@ -2249,8 +2249,12 @@ impl VtxFx {
                 let fs = qgl::glCreateShader(qgl::GL_FRAGMENT_SHADER);
                 let sp = VTX_VS.as_ptr() as *const i8;
                 let fp = VTX_FS.as_ptr() as *const i8;
-                qgl::glShaderSource(vs, 1, &sp as *const *const i8, std::ptr::null());
-                qgl::glShaderSource(fs, 1, &fp as *const *const i8, std::ptr::null());
+                // &str is not NUL-terminated: pass the byte length or the
+                // driver keeps reading into the next static's bytes
+                let sl = [VTX_VS.len() as i32];
+                let fl = [VTX_FS.len() as i32];
+                qgl::glShaderSource(vs, 1, &sp as *const *const i8, sl.as_ptr());
+                qgl::glShaderSource(fs, 1, &fp as *const *const i8, fl.as_ptr());
                 qgl::glCompileShader(vs);
                 qgl::glCompileShader(fs);
                 if dbg {
