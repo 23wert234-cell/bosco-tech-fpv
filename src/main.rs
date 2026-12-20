@@ -2230,6 +2230,8 @@ const VTX_FS: &str = "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif
 #[derive(Default)]
 struct VtxFx {
     prog: u32,
+    blprog: u32,
+    blloc: i32,
     vao: u32,
     vbo: u32,
     tex: [u32; 2],
@@ -2351,6 +2353,27 @@ impl VtxFx {
                 if dbg {
                     eprintln!("vtx: fbo built");
                 }
+                // raw-GL blit program: macroquad's batcher ignores unmanaged
+                // textures, so the ping-pong output goes to the screen
+                // through a shader of our own
+                let bvs = qgl::glCreateShader(qgl::GL_VERTEX_SHADER);
+                let bfs = qgl::glCreateShader(qgl::GL_FRAGMENT_SHADER);
+                let bvp = VTX_VS.as_ptr() as *const i8;
+                let bfs_src: &str =
+                    "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif\nuniform sampler2D u_t;\nvarying vec2 v_uv;\nvoid main() {\n    gl_FragColor = vec4(texture2D(u_t, v_uv).rgb, 1.0);\n}";
+                let bfpp = bfs_src.as_ptr() as *const i8;
+                let bl1 = [VTX_VS.len() as i32];
+                let bl2 = [bfs_src.len() as i32];
+                qgl::glShaderSource(bvs, 1, &bvp as *const *const i8, bl1.as_ptr());
+                qgl::glShaderSource(bfs, 1, &bfpp as *const *const i8, bl2.as_ptr());
+                qgl::glCompileShader(bvs);
+                qgl::glCompileShader(bfs);
+                let bp = qgl::glCreateProgram();
+                qgl::glAttachShader(bp, bvs);
+                qgl::glAttachShader(bp, bfs);
+                qgl::glLinkProgram(bp);
+                self.blprog = bp;
+                self.blloc = qgl::glGetUniformLocation(bp, b"u_t\0".as_ptr() as *const i8);
             }
         }
         if (self.w, self.h) != (w, h) {
@@ -2376,6 +2399,24 @@ impl VtxFx {
     }
 
     /// Run the pass; returns the GL name of the freshly posted frame.
+    /// Draws a ping-pong texture to the screen with a bare shader
+    fn blit(&self, tex: u32) {
+        use miniquad::gl as qgl;
+        unsafe {
+            qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
+            qgl::glViewport(0, 0, self.w as i32, self.h as i32);
+            qgl::glDisable(qgl::GL_DEPTH_TEST);
+            qgl::glDisable(qgl::GL_BLEND);
+            qgl::glUseProgram(self.blprog);
+            qgl::glActiveTexture(qgl::GL_TEXTURE0);
+            qgl::glBindTexture(qgl::GL_TEXTURE_2D, tex);
+            qgl::glUniform1i(self.blloc, 0);
+            qgl::glBindVertexArray(self.vao);
+            qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
+            qgl::glBindVertexArray(0);
+        }
+    }
+
     fn run(&mut self, scene_gl: u32, p: &VtxParams, u: &[f32; 10]) -> u32 {
         use miniquad::gl as qgl;
         if std::env::var_os("TRYP_VTXDBG").is_some() && self.cur == 0 && self.tex[0] != 0 {
@@ -10900,23 +10941,7 @@ async fn main() {
                 } else if std::env::var("TRYP_VTXBLIT").as_deref() == Ok("0") {
                     frame += 0;
                 } else {
-                let tex = macroquad::texture::Texture2D::unmanaged(miniquad::TextureId::from_raw_id(
-                    miniquad::RawId::OpenGl(out),
-                ));
-                // an unmanaged texture reports size 0 through the registry, so
-                // the source rect has to be given or every uv becomes NaN
-                draw_texture_ex(
-                    &tex,
-                    0.0,
-                    0.0,
-                    WHITE,
-                    DrawTextureParams {
-                        source: Some(Rect::new(0.0, 0.0, w as f32, h as f32)),
-                        dest_size: Some(vec2(screen_width(), screen_height())),
-                        flip_y: true,
-                        ..Default::default()
-                    },
-                );
+                vtx_fx.blit(out);
                 }
             }
         }
