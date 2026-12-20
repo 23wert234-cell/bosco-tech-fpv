@@ -1175,6 +1175,10 @@ struct Opts {
     /// field; load_opts bumps it to OPTIONS_VERSION while migrating
     #[serde(default)]
     version: u32,
+    /// keyboard bindings for the five flight actions (issue #124); old
+    /// files load with the factory keys
+    #[serde(default = "key_binds_default")]
+    keys: KeyBinds,
 }
 
 /// Gate colours (issue #125). Default: rainbow frames, green next gate,
@@ -1418,7 +1422,300 @@ fn opts_defaults() -> Opts {
         night: false,
         cb_gates: false,
         version: OPTIONS_VERSION,
+        keys: key_binds_defaults(),
     }
+}
+
+/// issue #124: keyboard bindings for pitch/roll/yaw/throttle and pause.
+/// Stored as miniquad keycodes (X11 keysym values) so options.json stays
+/// portable; key_from_code decodes them back and key_name renders them
+/// for the OPTIONS capture list.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Debug)]
+struct KeyBinds {
+    #[serde(default = "pitch_up_def")]
+    pitch_up: u32,
+    #[serde(default = "pitch_down_def")]
+    pitch_down: u32,
+    #[serde(default = "roll_left_def")]
+    roll_left: u32,
+    #[serde(default = "roll_right_def")]
+    roll_right: u32,
+    #[serde(default = "yaw_left_def")]
+    yaw_left: u32,
+    #[serde(default = "yaw_right_def")]
+    yaw_right: u32,
+    #[serde(default = "thr_up_def")]
+    thr_up: u32,
+    #[serde(default = "thr_down_def")]
+    thr_down: u32,
+    #[serde(default = "pause_def")]
+    pause: u32,
+}
+
+/// the factory keys the hard-coded flight input has always used
+fn key_binds_defaults() -> KeyBinds {
+    KeyBinds {
+        pitch_up: KeyCode::Up as u32,
+        pitch_down: KeyCode::Down as u32,
+        roll_left: KeyCode::Left as u32,
+        roll_right: KeyCode::Right as u32,
+        yaw_left: KeyCode::A as u32,
+        yaw_right: KeyCode::D as u32,
+        thr_up: KeyCode::W as u32,
+        thr_down: KeyCode::S as u32,
+        pause: KeyCode::Escape as u32,
+    }
+}
+
+/// serde field-level default for Opts::keys
+fn key_binds_default() -> KeyBinds {
+    key_binds_defaults()
+}
+
+// serde field-level defaults for a partially-saved keys object: a file
+// that stores one rebound key must not reset the other eight to zero
+fn pitch_up_def() -> u32 {
+    KeyCode::Up as u32
+}
+fn pitch_down_def() -> u32 {
+    KeyCode::Down as u32
+}
+fn roll_left_def() -> u32 {
+    KeyCode::Left as u32
+}
+fn roll_right_def() -> u32 {
+    KeyCode::Right as u32
+}
+fn yaw_left_def() -> u32 {
+    KeyCode::A as u32
+}
+fn yaw_right_def() -> u32 {
+    KeyCode::D as u32
+}
+fn thr_up_def() -> u32 {
+    KeyCode::W as u32
+}
+fn thr_down_def() -> u32 {
+    KeyCode::S as u32
+}
+fn pause_def() -> u32 {
+    KeyCode::Escape as u32
+}
+
+/// issue #124: the nine capturable rows, in capture-list order
+const BIND_NAMES: [&str; 9] = [
+    "PITCH UP",
+    "PITCH DOWN",
+    "ROLL LEFT",
+    "ROLL RIGHT",
+    "YAW LEFT",
+    "YAW RIGHT",
+    "THR UP",
+    "THR DOWN",
+    "PAUSE",
+];
+
+fn bind_get(b: &KeyBinds, row: usize) -> u32 {
+    match row {
+        0 => b.pitch_up,
+        1 => b.pitch_down,
+        2 => b.roll_left,
+        3 => b.roll_right,
+        4 => b.yaw_left,
+        5 => b.yaw_right,
+        6 => b.thr_up,
+        7 => b.thr_down,
+        8 => b.pause,
+        _ => key_binds_defaults().pitch_up,
+    }
+}
+
+fn bind_set(b: &mut KeyBinds, row: usize, k: KeyCode) {
+    let c = k as u32;
+    match row {
+        0 => b.pitch_up = c,
+        1 => b.pitch_down = c,
+        2 => b.roll_left = c,
+        3 => b.roll_right = c,
+        4 => b.yaw_left = c,
+        5 => b.yaw_right = c,
+        6 => b.thr_up = c,
+        7 => b.thr_down = c,
+        8 => b.pause = c,
+        _ => {}
+    }
+}
+
+/// issue #124: decode a persisted keysym back to a KeyCode. The table is
+/// generated from miniquad's own enum (repr(u16), X11 keysym values).
+fn key_from_code(code: u32) -> KeyCode {
+    match code {
+        32 => KeyCode::Space,
+        39 => KeyCode::Apostrophe,
+        44 => KeyCode::Comma,
+        45 => KeyCode::Minus,
+        46 => KeyCode::Period,
+        47 => KeyCode::Slash,
+        48 => KeyCode::Key0,
+        49 => KeyCode::Key1,
+        50 => KeyCode::Key2,
+        51 => KeyCode::Key3,
+        52 => KeyCode::Key4,
+        53 => KeyCode::Key5,
+        54 => KeyCode::Key6,
+        55 => KeyCode::Key7,
+        56 => KeyCode::Key8,
+        57 => KeyCode::Key9,
+        59 => KeyCode::Semicolon,
+        61 => KeyCode::Equal,
+        65 => KeyCode::A,
+        66 => KeyCode::B,
+        67 => KeyCode::C,
+        68 => KeyCode::D,
+        69 => KeyCode::E,
+        70 => KeyCode::F,
+        71 => KeyCode::G,
+        72 => KeyCode::H,
+        73 => KeyCode::I,
+        74 => KeyCode::J,
+        75 => KeyCode::K,
+        76 => KeyCode::L,
+        77 => KeyCode::M,
+        78 => KeyCode::N,
+        79 => KeyCode::O,
+        80 => KeyCode::P,
+        81 => KeyCode::Q,
+        82 => KeyCode::R,
+        83 => KeyCode::S,
+        84 => KeyCode::T,
+        85 => KeyCode::U,
+        86 => KeyCode::V,
+        87 => KeyCode::W,
+        88 => KeyCode::X,
+        89 => KeyCode::Y,
+        90 => KeyCode::Z,
+        91 => KeyCode::LeftBracket,
+        92 => KeyCode::Backslash,
+        93 => KeyCode::RightBracket,
+        96 => KeyCode::GraveAccent,
+        256 => KeyCode::World1,
+        257 => KeyCode::World2,
+        65307 => KeyCode::Escape,
+        65293 => KeyCode::Enter,
+        65289 => KeyCode::Tab,
+        65288 => KeyCode::Backspace,
+        65379 => KeyCode::Insert,
+        65535 => KeyCode::Delete,
+        65363 => KeyCode::Right,
+        65361 => KeyCode::Left,
+        65364 => KeyCode::Down,
+        65362 => KeyCode::Up,
+        65365 => KeyCode::PageUp,
+        65366 => KeyCode::PageDown,
+        65360 => KeyCode::Home,
+        65367 => KeyCode::End,
+        65509 => KeyCode::CapsLock,
+        65300 => KeyCode::ScrollLock,
+        65407 => KeyCode::NumLock,
+        64797 => KeyCode::PrintScreen,
+        65299 => KeyCode::Pause,
+        65470 => KeyCode::F1,
+        65471 => KeyCode::F2,
+        65472 => KeyCode::F3,
+        65473 => KeyCode::F4,
+        65474 => KeyCode::F5,
+        65475 => KeyCode::F6,
+        65476 => KeyCode::F7,
+        65477 => KeyCode::F8,
+        65478 => KeyCode::F9,
+        65479 => KeyCode::F10,
+        65480 => KeyCode::F11,
+        65481 => KeyCode::F12,
+        65482 => KeyCode::F13,
+        65483 => KeyCode::F14,
+        65484 => KeyCode::F15,
+        65485 => KeyCode::F16,
+        65486 => KeyCode::F17,
+        65487 => KeyCode::F18,
+        65488 => KeyCode::F19,
+        65489 => KeyCode::F20,
+        65490 => KeyCode::F21,
+        65491 => KeyCode::F22,
+        65492 => KeyCode::F23,
+        65493 => KeyCode::F24,
+        65494 => KeyCode::F25,
+        65456 => KeyCode::Kp0,
+        65457 => KeyCode::Kp1,
+        65458 => KeyCode::Kp2,
+        65459 => KeyCode::Kp3,
+        65460 => KeyCode::Kp4,
+        65461 => KeyCode::Kp5,
+        65462 => KeyCode::Kp6,
+        65463 => KeyCode::Kp7,
+        65464 => KeyCode::Kp8,
+        65465 => KeyCode::Kp9,
+        65454 => KeyCode::KpDecimal,
+        65455 => KeyCode::KpDivide,
+        65450 => KeyCode::KpMultiply,
+        65453 => KeyCode::KpSubtract,
+        65451 => KeyCode::KpAdd,
+        65421 => KeyCode::KpEnter,
+        65469 => KeyCode::KpEqual,
+        65505 => KeyCode::LeftShift,
+        65507 => KeyCode::LeftControl,
+        65513 => KeyCode::LeftAlt,
+        65515 => KeyCode::LeftSuper,
+        65506 => KeyCode::RightShift,
+        65508 => KeyCode::RightControl,
+        65514 => KeyCode::RightAlt,
+        65516 => KeyCode::RightSuper,
+        65383 => KeyCode::Menu,
+        65284 => KeyCode::Back,
+        511 => KeyCode::Unknown,
+        _ => KeyCode::Unknown,
+    }
+}
+
+/// issue #124: human-readable key name for the capture list
+fn key_name(k: KeyCode) -> String {
+    match k {
+        KeyCode::Up => "UP".to_string(),
+        KeyCode::Down => "DOWN".to_string(),
+        KeyCode::Left => "LEFT".to_string(),
+        KeyCode::Right => "RIGHT".to_string(),
+        KeyCode::Escape => "ESC".to_string(),
+        KeyCode::Enter => "ENTER".to_string(),
+        KeyCode::Space => "SPACE".to_string(),
+        KeyCode::Backspace => "BACKSPACE".to_string(),
+        KeyCode::Tab => "TAB".to_string(),
+        KeyCode::Unknown => "???".to_string(),
+        _ => {
+            let c = k as u16;
+            if (0x20..=0x7e).contains(&c) {
+                char::from_u32(c as u32)
+                    .map(|ch| ch.to_ascii_uppercase().to_string())
+                    .unwrap_or_else(|| format!("{k:?}"))
+            } else {
+                format!("{k:?}")
+            }
+        }
+    }
+}
+
+/// issue #124: the capture-list rows; the armed row shows the prompt
+fn bind_rows(binds: &KeyBinds, cap: Option<usize>) -> Vec<String> {
+    BIND_NAMES
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let cur = if Some(i) == cap {
+                "press any key".to_string()
+            } else {
+                key_name(key_from_code(bind_get(binds, i)))
+            };
+            format!("{n:<12} [{cur}]")
+        })
+        .collect()
 }
 
 /// issue #123: fill every schema key a parsed options.json is missing
@@ -1473,6 +1770,47 @@ fn save_opts(o: &Opts) {
                 return;
             }
         }
+    }
+}
+
+/// issue #124: one place that assembles the live OPTIONS state into an
+/// Opts for saving - the menu's row-cycle handler, the key-capture save
+/// and the TRYP_BIND headless hook all need the same field list
+#[allow(clippy::too_many_arguments)]
+fn live_opts(
+    wind: usize,
+    rate: usize,
+    audio: usize,
+    expo: usize,
+    fov: usize,
+    sens: usize,
+    dz: usize,
+    sticks: bool,
+    invert: bool,
+    music: bool,
+    minimap: bool,
+    vtx: bool,
+    night: bool,
+    cb: bool,
+    keys: KeyBinds,
+) -> Opts {
+    Opts {
+        wind,
+        rate,
+        audio,
+        expo,
+        fov,
+        sens,
+        dz,
+        sticks,
+        invert,
+        music,
+        minimap,
+        vtx,
+        night,
+        cb_gates: cb,
+        keys,
+        version: OPTIONS_VERSION,
     }
 }
 
@@ -2640,6 +2978,7 @@ const PAD_SMOOTH_TAU: f32 = 0.02;
 
 fn sticks(
     keys_down: &dyn Fn(KeyCode) -> bool,
+    kb: &KeyBinds,
     expo: f32,
     kbd_thr: &mut f32,
     thr_dt: f32,
@@ -2654,20 +2993,29 @@ fn sticks(
     // W/S move a held throttle position like a radio's non-centring
     // stick: the old W = 100% / released = 0% was unflyable (no hover
     // possible) and S alone produced -100%, which NaN'd the motor model
-    let thr_in = (if keys_down(KeyCode::W) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::S) { 1.0 } else { 0.0 });
+    // issue #124: the flight keys come from the saved bindings, so the
+    // OPTIONS capture rows actually rebind the drone
+    let k_thr_up = key_from_code(kb.thr_up);
+    let k_thr_dn = key_from_code(kb.thr_down);
+    let k_pit_up = key_from_code(kb.pitch_up);
+    let k_pit_dn = key_from_code(kb.pitch_down);
+    let k_rol_l = key_from_code(kb.roll_left);
+    let k_rol_r = key_from_code(kb.roll_right);
+    let k_yw_l = key_from_code(kb.yaw_left);
+    let k_yw_r = key_from_code(kb.yaw_right);
+    let thr_in = (if keys_down(k_thr_up) { 1.0 } else { 0.0 }) - (if keys_down(k_thr_dn) { 1.0 } else { 0.0 });
     *kbd_thr = (*kbd_thr + thr_in * KBD_THR_RATE * thr_dt).clamp(0.0, 1.0);
     let mut thr = *kbd_thr;
-    let mut pit = (if keys_down(KeyCode::Up) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::Down) { 1.0 } else { 0.0 });
-    let mut rol = (if keys_down(KeyCode::Right) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::Left) { 1.0 } else { 0.0 });
-    let mut yw = (if keys_down(KeyCode::A) { 1.0 } else { 0.0 }) - (if keys_down(KeyCode::D) { 1.0 } else { 0.0 });
+    let mut pit = (if keys_down(k_pit_up) { 1.0 } else { 0.0 }) - (if keys_down(k_pit_dn) { 1.0 } else { 0.0 });
+    let mut rol = (if keys_down(k_rol_r) { 1.0 } else { 0.0 }) - (if keys_down(k_rol_l) { 1.0 } else { 0.0 });
+    let mut yw = (if keys_down(k_yw_l) { 1.0 } else { 0.0 }) - (if keys_down(k_yw_r) { 1.0 } else { 0.0 });
     // binary keys are full-deflection: a keyboard rate of 700+ deg/s is
     // uncontrollable, so scale the sticks down (the pad keeps full rate)
     pit *= KBD_SENS;
     rol *= KBD_SENS;
     yw *= KBD_SENS;
     let kbd_used = [
-        KeyCode::W, KeyCode::S, KeyCode::A, KeyCode::D,
-        KeyCode::Up, KeyCode::Down, KeyCode::Left, KeyCode::Right,
+        k_thr_up, k_thr_dn, k_pit_up, k_pit_dn, k_rol_l, k_rol_r, k_yw_l, k_yw_r,
     ]
     .iter()
     .any(|&k| keys_down(k));
@@ -4885,6 +5233,8 @@ async fn main() {
     let mut set_vtx = od.vtx;
     let mut set_night = od.night;
     let mut set_cb = std::env::var("TRYP_CB").is_ok();
+    // issue #124: keyboard bindings, loaded below from options.json
+    let mut binds = od.keys;
     let mut stick_sm = [0.0f32; 3];
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
@@ -4903,12 +5253,52 @@ async fn main() {
         set_vtx = o.vtx;
         set_night = o.night;
         set_cb = set_cb || o.cb_gates;
+        binds = o.keys;
+        if binds != key_binds_defaults() {
+            // issue #124: make a reloaded custom binding visible headless
+            eprintln!("keys: loaded custom bindings from options.json");
+        }
         eprintln!(
             "options: loaded (invert_pitch={} sens={}% dz={}%)",
             set_invert,
             (SENS_LEVELS[set_sens] * 100.0).round() as i32,
             (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32
         );
+    }
+    // issue #124 headless hook: TRYP_BIND="row:code" rebinds one capture
+    // row and persists it, so the capture -> options.json path can be
+    // verified without a keyboard in the loop
+    if let Ok(spec) = std::env::var("TRYP_BIND") {
+        if let Some((rs, cs)) = spec.split_once(':') {
+            if let (Ok(row), Ok(code)) = (rs.trim().parse::<usize>(), cs.trim().parse::<u32>()) {
+                if row < BIND_NAMES.len() {
+                    let k = key_from_code(code);
+                    bind_set(&mut binds, row, k);
+                    save_opts(&live_opts(
+                        wind_preset,
+                        rate_profile,
+                        set_audio,
+                        set_expo,
+                        set_fov,
+                        set_sens,
+                        set_dz,
+                        set_sticks,
+                        set_invert,
+                        set_music,
+                        set_minimap,
+                        set_vtx,
+                        set_night,
+                        set_cb,
+                        binds,
+                    ));
+                    eprintln!(
+                        "keys: env rebound {} -> {}",
+                        BIND_NAMES[row],
+                        key_name(k)
+                    );
+                }
+            }
+        }
     }
     // headless shots: force night mode without an options.json
     if std::env::var("TRYP_NIGHT").is_ok() {
@@ -5177,6 +5567,8 @@ async fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0usize); // 0 main menu, 1 world list, 2 course list
+    // issue #124: the bind row armed for key capture, if any
+    let mut bind_sel: Option<usize> = None;
     let mut menu_world = 0usize;
     let mut sel_world: usize = std::env::var("TRYP_WIDX")
         .ok()
@@ -5364,6 +5756,7 @@ async fn main() {
         let menu_was = menu;
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
             &flight_keys,
+            &binds,
             EXPO_LEVELS[set_expo],
             &mut kbd_thr,
             thr_dt,
@@ -5406,6 +5799,10 @@ async fn main() {
                 format!("ANALOG VTX     {}", onoff(set_vtx)),
                 format!("NIGHT MODE     {}", onoff(set_night)),
                 format!("COLOURBLIND    {}", onoff(set_cb)),
+                format!(
+                    "KEY BINDINGS     {}",
+                    if binds == key_binds_defaults() { "DEFAULT" } else { "CUSTOM" }
+                ),
                 format!(
                     "RECALIBRATE    {}",
                     if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
@@ -5762,7 +6159,45 @@ async fn main() {
         // cal_was: the frame calibration ends (save/skip) must not leak its
         // ENTER/click into the menu, or saving calibration launches a race
         if menu && cal_phase == 0 && !cal_was {
-            if is_key_pressed(KeyCode::Escape) {
+            // issue #124: while a bind row is armed the next key press
+            // becomes the new binding (Escape cancels); the key press is
+            // consumed so it does not also navigate the list
+            let mut cap_used = false;
+            if let Some(row) = bind_sel {
+                if let Some(k) = get_last_key_pressed() {
+                    cap_used = true;
+                    if k == KeyCode::Escape {
+                        bind_sel = None;
+                        eprintln!("keys: capture cancelled");
+                    } else {
+                        bind_set(&mut binds, row, k);
+                        bind_sel = None;
+                        save_opts(&live_opts(
+                            wind_preset,
+                            rate_profile,
+                            set_audio,
+                            set_expo,
+                            set_fov,
+                            set_sens,
+                            set_dz,
+                            set_sticks,
+                            set_invert,
+                            set_music,
+                            set_minimap,
+                            set_vtx,
+                            set_night,
+                            set_cb,
+                            binds,
+                        ));
+                        eprintln!(
+                            "keys: {} <- {}",
+                            BIND_NAMES[row],
+                            key_name(k)
+                        );
+                    }
+                }
+            }
+            if is_key_pressed(KeyCode::Escape) && !cap_used {
                 if menu_sub > 0 {
                     menu_sub -= 1;
                     menu_sel = 0;
@@ -5793,6 +6228,9 @@ async fn main() {
                 }
             } else if menu_sub == 3 {
                 Vec::new()
+            } else if menu_sub == 6 {
+                // issue #124: key-capture list
+                bind_rows(&binds, bind_sel)
             } else {
                 course_list(&worlds[menu_world])
             };
@@ -5818,7 +6256,11 @@ async fn main() {
                     11 => set_vtx = !set_vtx,
                     12 => set_night = !set_night,
                     13 => set_cb = !set_cb,
-                    14 => {
+                    // 14 (KEY BINDINGS) is handled by the caller: the
+                    // closure must not capture menu_sub/menu_sel or every
+                    // later use of them conflicts with its borrow
+                    14 => {}
+                    15 => {
                         cal_phase = 1;
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
@@ -5827,23 +6269,23 @@ async fn main() {
                     }
                     _ => {}
                 }
-                save_opts(&Opts {
-                    wind: wind_preset,
-                    rate: rate_profile,
-                    audio: set_audio,
-                    expo: set_expo,
-                    fov: set_fov,
-                    sens: set_sens,
-                    dz: set_dz,
-                    sticks: set_sticks,
-                    invert: set_invert,
-                    music: set_music,
-                    minimap: set_minimap,
-                    vtx: set_vtx,
-                    night: set_night,
-                    cb_gates: set_cb,
-                    version: OPTIONS_VERSION,
-                });
+                save_opts(&live_opts(
+                    wind_preset,
+                    rate_profile,
+                    set_audio,
+                    set_expo,
+                    set_fov,
+                    set_sens,
+                    set_dz,
+                    set_sticks,
+                    set_invert,
+                    set_music,
+                    set_minimap,
+                    set_vtx,
+                    set_night,
+                    set_cb,
+                    binds,
+                ));
             };
             let wstart = menu_window(menu_sel, items.len());
             let (mx, my) = mouse_position();
@@ -5896,7 +6338,7 @@ async fn main() {
                     }
                 }
             }
-            if is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left) {
+            if bind_sel.is_none() && (is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left)) {
                 if opts {
                     cycle_opt(menu_sel, -1);
                 } else {
@@ -5904,7 +6346,7 @@ async fn main() {
                     menu_sel = 0;
                 }
             }
-            if is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right) {
+            if bind_sel.is_none() && (is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right)) {
                 if opts {
                     cycle_opt(menu_sel, 1);
                 } else {
@@ -5912,11 +6354,13 @@ async fn main() {
                     menu_sel = 0;
                 }
             }
-            if is_key_pressed(KeyCode::Tab) {
+            if bind_sel.is_none() && is_key_pressed(KeyCode::Tab) {
                 menu_tab = (menu_tab + 1) % MENU_TABS.len();
                 menu_sel = 0;
             }
-            if is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up) {
+            if bind_sel.is_none()
+                && (is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up))
+            {
                 if !items.is_empty() {
                     menu_sel = (menu_sel + items.len() - 1) % items.len();
                 }
@@ -5924,7 +6368,9 @@ async fn main() {
                     info_scroll = info_scroll.saturating_sub(1);
                 }
             }
-            if is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down) {
+            if bind_sel.is_none()
+                && (is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down))
+            {
                 if !items.is_empty() {
                     menu_sel = (menu_sel + 1) % items.len();
                 }
@@ -5984,7 +6430,7 @@ async fn main() {
             } else {
                 usize::MAX
             };
-            if act != usize::MAX && clicked {
+            if act != usize::MAX && clicked && bind_sel.is_none() {
                 // issue #117: vary the confirm click among the original
                 // and the two synth variants
                 let mut pool: Vec<&macroquad::audio::Sound> = Vec::new();
@@ -6011,6 +6457,11 @@ async fn main() {
                     } else if menu_tab == 4 {
                         // options rows are live settings: clicking cycles them
                         cycle_opt(act, 1);
+                        // issue #124: the KEY BINDINGS row opens the capture list
+                        if act == 14 {
+                            menu_sub = 6;
+                            menu_sel = 0;
+                        }
                     } else if row == "SELECT TRYP MAP" {
                         list_free = false;
                         menu_sub = 1;
@@ -6147,6 +6598,12 @@ async fn main() {
                             }
                         }
                     }
+                } else if menu_sub == 6 {
+                    // issue #124: selecting a bind row arms key capture
+                    if act < BIND_NAMES.len() {
+                        bind_sel = Some(act);
+                        eprintln!("keys: capturing {}", BIND_NAMES[act]);
+                    }
                 } else if menu_sub == 5 {
                     // the editor handles its own keys (see above)
                 } else {
@@ -6264,8 +6721,17 @@ async fn main() {
             rate_profile = (rate_profile + 1) % RATE_PROFILE_NAMES.len();
             eprintln!("rates profile: {}", RATE_PROFILE_NAMES[rate_profile]);
         }
-        // ESC pauses the race in flight; Q on the pause screen bails to menu
-        if !menu && !menu_was && is_key_pressed(KeyCode::Escape) {
+        // ESC pauses the race in flight; Q on the pause screen bails to menu.
+        // issue #124: the pause key can be rebound in OPTIONS; the binding
+        // adds a second key, ESC always keeps working
+        if !menu
+            && !menu_was
+            && (is_key_pressed(KeyCode::Escape)
+                || {
+                    let pb = key_from_code(binds.pause);
+                    pb != KeyCode::Escape && is_key_pressed(pb)
+                })
+        {
             paused = !paused;
             eprintln!("pause: {paused}");
         }
@@ -7968,6 +8434,8 @@ async fn main() {
                 }
             } else if menu_sub == 3 {
                 Vec::new()
+            } else if menu_sub == 6 {
+                bind_rows(&binds, bind_sel)
             } else {
                 course_list(&worlds[menu_world])
             };
@@ -7990,8 +8458,23 @@ async fn main() {
                 );
                 }
             }
+            // issue #124: tell the pilot what the capture list wants
+            if menu_tab == 4 && menu_sub == 6 {
+                let hint = if bind_sel.is_some() {
+                    "PRESS A KEY  ·  ESC CANCELS"
+                } else {
+                    "PICK A ROW  ·  ENTER CAPTURES THAT BINDING"
+                };
+                draw_text(
+                    hint,
+                    cw / 2.0 - 120.0,
+                    330.0 + 9.0 * MENU_ROW_H + 16.0,
+                    15.0,
+                    Color::new(0.45, 1.0, 0.6, 0.9),
+                );
+            }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&key), None);
@@ -9524,7 +10007,7 @@ mod pad_lock_tests {
             *PAD_RAW.lock().unwrap() = Some([0, 0, 12000, 0, 0, 0, 0, 0]);
             let mut kt = 0.0;
             let mut sm = [0.0; 3];
-            let r = sticks(&|_| false, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+            let r = sticks(&|_| false, &key_binds_defaults(), 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
             *PAD_RAW.lock().unwrap() = None;
             tx.send(r).unwrap();
         });
@@ -9557,14 +10040,14 @@ mod input_tests {
         let up = |k: KeyCode| k == KeyCode::Up;
         let mut kt = 0.0;
         let mut sm = [0.0; 3];
-        let (_, p1, _, _) = sticks(&up, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+        let (_, p1, _, _) = sticks(&up, &key_binds_defaults(), 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
         assert!(p1 > 0.0 && p1 < KBD_SENS * 0.5, "{p1}");
         let mut p = p1;
         for _ in 0..60 {
-            p = sticks(&up, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm).1;
+            p = sticks(&up, &key_binds_defaults(), 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm).1;
         }
         assert!((p - KBD_SENS).abs() < 1e-3, "{p}");
-        let (_, p2, _, _) = sticks(&|_| false, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+        let (_, p2, _, _) = sticks(&|_| false, &key_binds_defaults(), 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
         assert!(p2 > 0.0 && p2 < p, "{p2}");
     }
 }
@@ -9687,5 +10170,108 @@ mod glare_tests {
             assert!(v <= prev, "alpha rose at x={x}");
             prev = v;
         }
+    }
+}
+
+/// issue #124: keyboard remapping in OPTIONS
+#[cfg(test)]
+mod keybind_tests {
+    use super::*;
+
+    #[test]
+    fn factory_keys_are_the_hardcoded_flight_keys() {
+        let d = key_binds_defaults();
+        assert_eq!(d.pitch_up, KeyCode::Up as u32);
+        assert_eq!(d.pitch_down, KeyCode::Down as u32);
+        assert_eq!(d.roll_left, KeyCode::Left as u32);
+        assert_eq!(d.roll_right, KeyCode::Right as u32);
+        assert_eq!(d.yaw_left, KeyCode::A as u32);
+        assert_eq!(d.yaw_right, KeyCode::D as u32);
+        assert_eq!(d.thr_up, KeyCode::W as u32);
+        assert_eq!(d.thr_down, KeyCode::S as u32);
+        assert_eq!(d.pause, KeyCode::Escape as u32);
+    }
+
+    #[test]
+    fn key_from_code_roundtrips_miniquad_keycodes() {
+        for k in [
+            KeyCode::A,
+            KeyCode::G,
+            KeyCode::W,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Escape,
+            KeyCode::Space,
+            KeyCode::Enter,
+            KeyCode::Key0,
+        ] {
+            assert_eq!(key_from_code(k as u32), k, "roundtrip failed for {k:?}");
+        }
+        assert_eq!(key_from_code(u32::MAX), KeyCode::Unknown);
+    }
+
+    #[test]
+    fn key_names_are_readable() {
+        assert_eq!(key_name(KeyCode::Up), "UP");
+        assert_eq!(key_name(KeyCode::Escape), "ESC");
+        assert_eq!(key_name(KeyCode::A), "A");
+        assert_eq!(key_name(KeyCode::Key5), "5");
+    }
+
+    #[test]
+    fn old_options_files_get_the_factory_keys() {
+        let mut v = serde_json::json!({
+            "wind": 2, "rate": 1, "audio": 4, "expo": 2, "fov": 2,
+            "sens": 5, "dz": 2, "sticks": true, "invert": true,
+            "music": true, "minimap": true, "vtx": false, "night": false,
+            "cb_gates": false, "version": 2
+        });
+        let (o, migrated) = migrate_opts(&mut v).expect("migrate");
+        assert!(migrated.contains(&"keys".to_string()), "keys must migrate: {migrated:?}");
+        assert_eq!(o.keys, key_binds_defaults());
+        // a partial keys object fills only the missing fields
+        let mut v2 = serde_json::json!({
+            "wind": 2, "rate": 1, "audio": 4, "expo": 2, "fov": 2,
+            "sens": 5, "dz": 2, "sticks": true, "invert": true,
+            "music": true, "minimap": true, "vtx": false, "night": false,
+            "cb_gates": false, "version": 2,
+            "keys": { "pitch_up": 103 }
+        });
+        let (o2, _) = migrate_opts(&mut v2).expect("migrate partial");
+        assert_eq!(o2.keys.pitch_up, 103);
+        assert_eq!(o2.keys.pause, key_binds_defaults().pause);
+    }
+
+    #[test]
+    fn sticks_follows_the_rebound_keys() {
+        let mut kt = 0.0f32;
+        let mut sm = [0.0f32; 3];
+        // rebind pitch up to G: the old Up key must now do nothing
+        let mut kb = key_binds_defaults();
+        bind_set(&mut kb, 0, KeyCode::G);
+        let up = |k: KeyCode| k == KeyCode::G;
+        let (_, p1, _, _) = sticks(&up, &kb, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
+        assert!(p1 > 0.0, "rebound pitch up must deflect");
+        // fresh smoothing buffer: the shared one still holds the previous
+        // deflection and would decay into this sample
+        let mut sm2 = [0.0f32; 3];
+        let old = |k: KeyCode| k == KeyCode::Up;
+        let (_, p2, _, _) = sticks(&old, &kb, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm2);
+        assert_eq!(p2, 0.0, "the old pitch-up key must be inert");
+    }
+
+    #[test]
+    fn capture_rows_show_the_current_keys() {
+        let rows = bind_rows(&key_binds_defaults(), None);
+        assert_eq!(rows.len(), 9);
+        assert!(rows[0].starts_with("PITCH UP"), "{}", rows[0]);
+        assert!(rows[0].contains("UP"), "{}", rows[0]);
+        assert!(rows[8].contains("ESC"), "{}", rows[8]);
+        // the armed row shows the capture prompt instead of a key
+        let cap = bind_rows(&key_binds_defaults(), Some(4));
+        assert!(cap[4].contains("press any key"), "{}", cap[4]);
+        assert!(cap[3].contains("RIGHT"), "{}", cap[3]);
     }
 }
