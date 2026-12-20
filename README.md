@@ -1397,3 +1397,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Each drift is a 21-vertex elliptical mound. Its crest leans against the obstacle and its tail runs out upwind, sized to what it sits against. All drifts share one batched mesh, which is rebuilt in 30 growth steps and then stays static.
 - Hook: TRYP_DRIFT_T=<seconds> pins the growth for headless shots.
 - Test: drifts sit on the windward side, stay flat at t=0, grow with time, and fit u16 indices.
+
+## Round 67: sun shafts through the AlpineRide pines (#85)
+
+- In AlpineRide by day, up to 12 soft beams of light slant down the sun direction through the crowns of the nearest pines in front of the camera, out to 280 m. Each beam is a camera-facing ribbon that fades in at the canopy and out toward the ground, and it slowly breathes as if branches sway.
+- Fake occlusion: the beams fade with view angle. They are strongest when you look toward the sun and gone when the sun is behind you. Distant beams widen and fade.
+- Drawn with the glare's additive blend but depth-tested, so hills and trunks still hide them. Off at night, in every other world, and whenever the sun is higher than about 45 degrees.
+- Test: gating by world, night, sun height and view direction; ribbon geometry fades at both ends; only trees get shafts.
