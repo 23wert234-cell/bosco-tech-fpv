@@ -67,6 +67,10 @@ struct WorldEntry {
     world: String,
     races: Vec<String>,
     challenges: Vec<String>,
+    /// issue #99: per-challenge time targets in seconds (the gold tier);
+    /// worlds without the key load with an empty map
+    #[serde(default)]
+    challenge_targets: std::collections::BTreeMap<String, f32>,
     #[serde(default)]
     #[allow(dead_code)]
     spots: Vec<String>,
@@ -560,6 +564,36 @@ fn course_list(w: &WorldEntry) -> Vec<String> {
     v.extend(w.races.clone());
     v.extend(w.challenges.clone());
     v
+}
+
+/// issue #99: medal tier for a finished challenge run against its
+/// worlds.json target: bronze at target, silver at 90 %, gold at 80 %;
+/// None when the run is slower than the target or the target is missing
+fn chal_medal(t: f32, target: f32) -> Option<&'static str> {
+    if target <= 0.0 || t <= 0.0 {
+        return None;
+    }
+    if t <= 0.8 * target {
+        Some("GOLD")
+    } else if t <= 0.9 * target {
+        Some("SILVER")
+    } else if t <= target {
+        Some("BRONZE")
+    } else {
+        None
+    }
+}
+
+/// issue #99: the target in seconds for a "<World>/<Course>" key, when
+/// that course is a challenge carrying a target in worlds.json
+fn target_for(key: &str, worlds: &[WorldEntry]) -> Option<f32> {
+    let (w, c) = key.split_once('/')?;
+    worlds
+        .iter()
+        .find(|e| e.world == w)?
+        .challenge_targets
+        .get(c)
+        .copied()
 }
 
 /// HUD text with a 1.5 px dark drop shadow, so telemetry stays legible
@@ -6289,6 +6323,22 @@ async fn main() {
     ];
     let blip_slots = gate_blips.iter().filter(|s| s.is_some()).count();
     eprintln!("gate blip: {blip_slots}/3 pitch variants loaded (issue #118)");
+    // original race/challenge/arm SFX, BINKA-decoded from the game's audio
+    // paks and RMS-normalised; the synth blips stay as fallback
+    let orig_gate_chime = macroquad::audio::load_sound("assets/orig/gate_chime.wav").await.ok();
+    let orig_gate_best = macroquad::audio::load_sound("assets/orig/gate_best.wav").await.ok();
+    let orig_arm_up = macroquad::audio::load_sound("assets/orig/arm_up.wav").await.ok();
+    let orig_arm_dn = macroquad::audio::load_sound("assets/orig/arm_dn.wav").await.ok();
+    let orig_chal_start = macroquad::audio::load_sound("assets/orig/challenge_start.wav").await.ok();
+    let orig_chal_win = macroquad::audio::load_sound("assets/orig/challenge_win.wav").await.ok();
+    let orig_chal_lose = macroquad::audio::load_sound("assets/orig/challenge_lose.wav").await.ok();
+    eprintln!(
+        "orig sfx: chime={} best={} arm={} chal={}",
+        orig_gate_chime.is_some(),
+        orig_gate_best.is_some(),
+        orig_arm_up.is_some(),
+        orig_chal_start.is_some()
+    );
     let race_fail = macroquad::audio::load_sound("assets/race_Fail_03.wav").await.ok();
     // the original's own impact SFX (decoded from the game's audio paks);
     // issue #115: each impact loads as a set of five pre-panned stereo
@@ -6510,6 +6560,14 @@ async fn main() {
                     );
                 }
                 ghost_rec.clear();
+                if challenge_t > 0.0 {
+                    if let Some(s) = &orig_chal_start {
+                        macroquad::audio::play_sound(
+                            s,
+                            macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv },
+                        );
+                    }
+                }
                 eprintln!("snd: GO");
                 eprintln!("*** START MATCH ***");
             }
@@ -7606,7 +7664,20 @@ async fn main() {
             } else {
                 format!("GATE {}/{}   +{:.1} s{vs}", drone.next, gates.len(), split)
             };
-            if let Some(s) = pick_blip(&gate_blips, gate_streak) {
+            // the original gate chime takes priority; the "better time"
+            // sting plays over it when the split beats the ghost best
+            let better = live_delta.map_or(false, |d| d < 0.0);
+            let chime = if better {
+                orig_gate_best.as_ref().or(orig_gate_chime.as_ref())
+            } else {
+                orig_gate_chime.as_ref()
+            };
+            if let Some(c) = chime {
+                macroquad::audio::play_sound(
+                    c,
+                    macroquad::audio::PlaySoundParams { looped: false, volume: 0.6 * mv },
+                );
+            } else if let Some(s) = pick_blip(&gate_blips, gate_streak) {
                 macroquad::audio::play_sound(
                     s,
                     macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv },
@@ -7645,6 +7716,13 @@ async fn main() {
                     macroquad::audio::play_sound(
                         s,
                         macroquad::audio::PlaySoundParams { looped: false, volume: 0.9 * mv },
+                    );
+                }
+                // the original disarm sound rides along with the DQ
+                if let Some(s) = &orig_arm_dn {
+                    macroquad::audio::play_sound(
+                        s,
+                        macroquad::audio::PlaySoundParams { looped: false, volume: 0.7 * mv },
                     );
                 }
             }
@@ -7745,7 +7823,15 @@ async fn main() {
             }
         }
         if challenge_t > 0.0 && drone.racing && drone.race_t > challenge_t {
-            challenge_missed = true;
+            if !challenge_missed {
+                challenge_missed = true;
+                if let Some(s) = &orig_chal_lose {
+                    macroquad::audio::play_sound(
+                        s,
+                        macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv },
+                    );
+                }
+            }
         }
         if drone.finished && !was_finished {
             was_finished = true;
@@ -7806,6 +7892,14 @@ async fn main() {
                     );
                 }
             }
+            if challenge_t > 0.0 {
+                if let Some(s) = &orig_chal_win {
+                    macroquad::audio::play_sound(
+                        s,
+                        macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv },
+                    );
+                }
+            }
             want_finish_shot = true;
         }
         if !motors_started && (drone.racing || drone.thr_cmd > 0.05) {
@@ -7836,6 +7930,12 @@ async fn main() {
                 );
             }
             motors_started = true;
+            if let Some(s) = &orig_arm_up {
+                macroquad::audio::play_sound(
+                    s,
+                    macroquad::audio::PlaySoundParams { looped: false, volume: 0.7 * mv },
+                );
+            }
             eprintln!("snd: motors arm");
         }
         // fade the prop loop in over ~0.3 s so arming is a spool, not a click
@@ -9090,13 +9190,19 @@ async fn main() {
                     Color::new(0.95, 0.85, 0.3, 1.0),
                 );
             }
+            // issue #99: challenge courses medal on their worlds.json
+            // target instead of the global ladder
+            let medal_name = match target_for(&course_key, &worlds) {
+                Some(tgt) => chal_medal(drone.race_t, tgt).unwrap_or("NO MEDAL").to_string(),
+                None => MEDAL_N[mi].to_string(),
+            };
             draw_results_card(
                 drone.race_t,
                 drone.gates,
                 gates.len(),
                 &finish_cmp,
                 &finish_tgt,
-                MEDAL_N[mi],
+                &medal_name,
                 new_record,
             );
             draw_top5(
@@ -9248,13 +9354,24 @@ async fn main() {
                     Color::new(0.75, 0.78, 0.82, 1.0)
                 };
                 let prefix = if sel { "> " } else { "  " };
-                draw_text(
-                    &format!("{prefix}{}", items[i]),
-                    cw / 2.0 - 120.0,
-                    330.0 + (i - wstart) as f32 * MENU_ROW_H,
-                    26.0,
-                    col,
-                );
+                let ry = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
+                draw_text(&format!("{prefix}{}", items[i]), cw / 2.0 - 120.0, ry, 26.0, col);
+                // issue #99: medal tag beside challenge names, earned from
+                // the best ghost time against the worlds.json target
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6) {
+                    let key = format!("{}/{}", worlds[menu_world].world, items[i]);
+                    if let Some(m) = target_for(&key, &worlds)
+                        .and_then(|tgt| load_ghost(&key).and_then(|g| chal_medal(g.time, tgt)))
+                    {
+                        let tag = format!("[{m}]");
+                        let tw = measure_text(&tag, None, 26, 1.0).width;
+                        let col = match m {
+                            "GOLD" => Color::new(0.95, 0.85, 0.3, 1.0),
+                            "SILVER" => Color::new(0.82, 0.84, 0.88, 1.0),
+                            _ => Color::new(0.82, 0.52, 0.26, 1.0),
+                        };
+                        draw_text(&tag, cw / 2.0 + 214.0 - tw, ry, 26.0, col);
+                    }
                 }
             }
             // issue #124: tell the pilot what the capture list wants
