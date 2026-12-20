@@ -1174,3 +1174,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - `rth_step(phase, drone, home, ground_y, dt)` is a state machine: Climb to 25 m above the pad (or stay higher if already above), Cruise straight back at up to 14 m/s while yawing toward home, Hold for 1.5 s once within 3 m and below 2 m/s, then Descend at 2 m/s, easing to 0.6 m/s for the last 4 m. Off at touchdown: control goes back to the pilot, keyboard throttle is zeroed and the pilot's acro/angle mode is restored. RTH flies in angle mode and reuses the demo autopilot's body-frame velocity controller.
 - HUD: blinking amber `RTH  CLIMB / HOME n m / HOLD / LANDING` under the compass. The key help line gains "H home".
 - Test `rth_climbs_flies_home_holds_and_lands`: a real `Drone::update` sim from 190 m out, moving away, goes through every phase and lands within 4 m of the pad with no crash.
+
+## Round 48: cracked props + repair (#90)
+
+- A crash at 10 m/s or more (`HARD_CRASH_V`) sets `Drone.damaged`. It survives the respawn, and only a restart (R, a new race) or the repair clears it.
+- While damaged, thrust is at 90 % and `prop_wobble` adds a small deterministic pitch/roll body-rate shake from incommensurate sines (no RNG), scaled by rpm. The hiss layer of the prop sound comes up about 1.8x with a 23 Hz flutter as an off-balance buzz.
+- Repair: `repair_step` needs the quad landed (under 0.4 m AGL and 1 m/s) with throttle above 0.8 and full yaw for 2 s. Letting go resets the hold, and the motors are held off while the gesture runs so it doesn't take off.
+- HUD: red `PROPS DAMAGED - LAND, HOLD THR + YAW TO REPAIR` with a green progress bar while holding.
+- Test `hard_crash_cracks_props_until_the_repair_gesture`.

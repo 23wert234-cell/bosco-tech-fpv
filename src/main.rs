@@ -2137,6 +2137,13 @@ struct Drone {
     /// gust acceleration (m/s^2, world) set by the main loop each frame
     /// from `gust_accel` (issue #36); zero in tests unless set
     gust: Vec3,
+    /// cracked props after a hard crash (issue #90): wobble + weaker
+    /// thrust until repaired
+    damaged: bool,
+    /// clock for the deterministic wobble noise
+    wobble_t: f32,
+    /// seconds the repair gesture has been held
+    repair_t: f32,
     /// smoothed pack current for the OSD's minutes-left estimate (#39)
     amps_avg: f32,
     /// motor-torque roll kick (issue #87), rad/s of roll, decays fast
@@ -2178,6 +2185,34 @@ const BAR_R: f32 = 0.1; // gate planks are 0.2 m thick
 const CRASH_GATE_V: f32 = 7.0; // m/s into a gate bar
 const CRASH_GROUND_V: f32 = 5.0; // m/s into the terrain
 const CRASH_RESPAWN_S: f32 = 1.5;
+/// impact speed that cracks the props (issue #90)
+const HARD_CRASH_V: f32 = 10.0;
+/// thrust left with cracked props
+const DAMAGED_THRUST: f32 = 0.9;
+/// how long the repair gesture (full throttle + full yaw, landed) is held
+const REPAIR_HOLD_S: f32 = 2.0;
+
+/// Cracked-prop wobble (issue #90): a small body-rate kick about pitch and
+/// roll from incommensurate sines (no RNG, so replays and tests repeat),
+/// scaled by how hard the motors spin. Returns (pitch, roll) in rad/s.
+fn prop_wobble(t: f32, rpm_frac: f32) -> (f32, f32) {
+    let k = 0.35 + 0.65 * rpm_frac.clamp(0.0, 1.0);
+    let p = 0.6 * (t * 31.0).sin() + 0.3 * (t * 47.3 + 1.1).sin() + 0.1 * (t * 7.9).sin();
+    let r = 0.6 * (t * 37.1 + 0.4).sin() + 0.3 * (t * 53.7).sin() + 0.1 * (t * 9.3 + 2.0).sin();
+    (p * 0.9 * k, r * 0.9 * k)
+}
+
+/// Repair gesture step (issue #90): landed, throttle up and yaw full for
+/// REPAIR_HOLD_S fixes the props. Returns the new hold time and whether the
+/// props are fixed; letting go resets the hold.
+fn repair_step(held: f32, landed: bool, thr: f32, yaw: f32, dt: f32) -> (f32, bool) {
+    if landed && thr > 0.8 && yaw.abs() > 0.8 {
+        let h = held + dt;
+        (h, h >= REPAIR_HOLD_S)
+    } else {
+        (0.0, false)
+    }
+}
 const CRASH_PENALTY_S: f32 = 2.0;
 
 fn closest_on_segment(p: Vec3, a: Vec3, b: Vec3) -> Vec3 {
@@ -2202,7 +2237,7 @@ impl Drone {
             crash_t: 0.0, tumble: Vec3::ZERO,
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, crashes: 0,
-            gust: Vec3::ZERO, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
+            gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
         }
     }
 
@@ -2247,6 +2282,12 @@ impl Drone {
         }
         self.crash_t = CRASH_RESPAWN_S;
         self.crash_v = impact;
+        // a hard hit cracks the props (issue #90); they stay cracked through
+        // the respawn until the pilot repairs them
+        if impact >= HARD_CRASH_V {
+            self.damaged = true;
+            self.repair_t = 0.0;
+        }
         self.crashes += 1;
         self.ev_pan = self.pan_from_normal(n);
         // tumble about the axis the impact would roll it over
@@ -2430,7 +2471,14 @@ impl Drone {
         // ravines, valleys)
         let agl = self.pos.y - (terrain.height(self.pos.x, self.pos.z) + 0.06);
         let (ge_lift, ge_damp) = ground_effect(agl);
-        let thrust = MAX_THRUST * (self.rpm / RPM_FULL).powi(2) * volts * volts * ge_lift;
+        let dmg = if self.damaged { DAMAGED_THRUST } else { 1.0 };
+        let thrust = MAX_THRUST * (self.rpm / RPM_FULL).powi(2) * volts * volts * ge_lift * dmg;
+        // cracked props shake the frame (issue #90)
+        if self.damaged && self.crash_t <= 0.0 {
+            self.wobble_t += dt;
+            let (wp, wr) = prop_wobble(self.wobble_t, self.rpm / RPM_FULL);
+            self.rot = (self.rot * Quat::from_scaled_axis(Vec3::new(wp, 0.0, wr) * dt)).normalize();
+        }
         let a = thrust / MASS;
         self.vel += self.up() * (a * dt);
         self.vel.y -= G * dt;
@@ -5529,6 +5577,22 @@ async fn main() {
                 rth = next;
             }
         }
+        // prop repair (issue #90): landed, hold throttle up + full yaw
+        if drone.damaged && !menu && drone.crash_t <= 0.0 {
+            let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
+            let landed = agl < 0.4 && drone.vel.length() < 1.0;
+            let (h, fixed) = repair_step(drone.repair_t, landed, thr, yw, dt);
+            drone.repair_t = h;
+            if fixed {
+                drone.damaged = false;
+                drone.repair_t = 0.0;
+                eprintln!("props repaired");
+            } else if landed && h > 0.0 {
+                // hold the quad on the ground while the gesture runs
+                thr = 0.0;
+                yw = 0.0;
+            }
+        }
         // controller calibration overlay: the original game asks gamepad vs
         // FPV radio on first run, then walks every axis through full travel
         let cal_was = cal_phase > 0;
@@ -6640,7 +6704,14 @@ async fn main() {
             // the decoded recording is mic'd wash (hiss-forward) so it sits
             // under the synth as "air"; the synth carries the tone
             if let Some(m) = &prop {
-                macroquad::audio::set_sound_volume(m, motor_sm * 0.35);
+                // cracked props (issue #90): the hiss layer comes up and
+                // flutters, an off-balance buzz under the tone
+                let buzz = if drone.damaged {
+                    1.8 + 0.8 * (get_time() as f32 * 23.0).sin()
+                } else {
+                    1.0
+                };
+                macroquad::audio::set_sound_volume(m, (motor_sm * 0.35 * buzz).clamp(0.0, 1.0));
             }
             if let Some(b) = &prop_body {
                 macroquad::audio::set_sound_volume(b, motor_sm * 0.9);
@@ -7564,6 +7635,19 @@ async fn main() {
             };
             let tw = measure_text(&txt, None, 26, 1.0).width;
             hud_text(&txt, (screen_width() - tw) / 2.0, 64.0, 26.0, Color::new(1.0, 0.75, 0.2, 1.0));
+        }
+        // cracked props (issue #90): warning + repair prompt with progress
+        if drone.damaged && !menu {
+            let red = Color::new(1.0, 0.45, 0.3, 1.0);
+            let msg = "PROPS DAMAGED - LAND, HOLD THR + YAW TO REPAIR";
+            let tw = measure_text(msg, None, 20, 1.0).width;
+            let x = (screen_width() - tw) / 2.0;
+            let y = screen_height() * 0.72;
+            hud_text(msg, x, y, 20.0, red);
+            if drone.repair_t > 0.0 {
+                draw_rectangle(x, y + 8.0, tw, 4.0, Color::new(1.0, 1.0, 1.0, 0.2));
+                draw_rectangle(x, y + 8.0, tw * (drone.repair_t / REPAIR_HOLD_S).min(1.0), 4.0, Color::new(0.45, 1.0, 0.6, 1.0));
+            }
         }
         // combo + score (issue #94): multiplier with a draining window bar
         if !menu && drone.racing && !drone.finished {
@@ -9377,6 +9461,43 @@ mod collision_tests {
         assert!(d.pos.y < 0.5);
         assert!(matches!(seen[0], Rth::Cruise));
         assert!(seen.iter().any(|p| matches!(p, Rth::Hold(_))) && seen.contains(&Rth::Descend));
+    }
+
+    #[test]
+    fn hard_crash_cracks_props_until_the_repair_gesture() {
+        let (mut gates, _, mut d) = setup();
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        // a soft crash doesn't crack them
+        d.pos = Vec3::new(300.0, 0.1, 300.0);
+        d.vel = Vec3::new(0.0, -7.0, 0.0);
+        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
+        assert!(d.crash_t > 0.0 && !d.damaged);
+        // a hard one does, and it survives the respawn
+        let (mut gates, _, mut d) = setup();
+        d.pos = Vec3::new(300.0, 0.1, 300.0);
+        d.vel = Vec3::new(0.0, -14.0, -4.0);
+        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
+        assert!(d.damaged);
+        for _ in 0..200 {
+            d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        assert!(d.crash_t <= 0.0 && d.damaged, "still cracked after respawn");
+        // the wobble is real but small
+        let (p, r) = prop_wobble(1.234, 1.0);
+        assert!(p.abs() < 1.0 && r.abs() < 1.0);
+        assert!((0..200).any(|k| prop_wobble(k as f32 * 0.01, 1.0).0.abs() > 0.3));
+        // repair: needs landed + both inputs for the full hold
+        let mut h = 0.0;
+        let mut fixed = false;
+        for _ in 0..119 {
+            (h, fixed) = repair_step(h, true, 1.0, -1.0, 1.0 / 60.0);
+        }
+        assert!(!fixed);
+        (h, fixed) = repair_step(h, true, 1.0, -1.0, 1.0 / 60.0 + 1e-4);
+        assert!(fixed);
+        assert_eq!(repair_step(1.5, true, 1.0, 0.0, 0.1), (0.0, false), "letting go resets");
+        assert_eq!(repair_step(1.5, false, 1.0, 1.0, 0.1), (0.0, false), "must be landed");
+        let _ = h;
     }
 }
 
