@@ -1236,3 +1236,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Birds are crow-sized silhouettes with flapping wings (folded when perched), frustum-culled and drawn within 300 m. They freeze while paused.
 - Fixed a doubled `#[test]` from the terrain-realism commit that left the wind-loop WAV test unregistered and the test build with two warnings.
 - Tests: `flock_scatters_near_the_drone_and_regroups`, `flocks_only_in_rural_and_alpine_worlds` (72/72 pass).
+
+## Round 51: render scale (#121)
+
+- New OPTIONS row RENDER SCALE (0.75x / 1.00x / 1.25x), saved in options.json as `rscale`. Older files load at 1.00x. KEY BINDINGS moved to row 15 and RECALIBRATE to row 16.
+- At 0.75x or 1.25x the 3D scene renders into an offscreen target (with depth) at that multiple of the window size, then is stretched over the window with linear filtering. The HUD, menus and glare still draw at native resolution, so the text stays sharp. At 1.00x nothing changes: the scene draws straight to the window.
+- The target is rebuilt when the window size or the scale changes. Headless hook: `TRYP_RSCALE=<0|1|2>`.
+- Test: `render_scale_sizes_and_old_options_default_to_native` (76/76 pass).
