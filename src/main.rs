@@ -430,6 +430,285 @@ fn build_city_windows(landmarks: &[Landmark], seed: f32) -> Vec<Mesh> {
     out
 }
 
+/// Detailed city facades (issue #216): buildings within this distance of
+/// the camera get framed, recessed windows with per-window life; beyond it
+/// the flat #107 grid (night) or the plain facade (day) stays
+const FACADE_NEAR: f32 = 150.0;
+/// rebuild the near facades once the camera has moved this far
+const FACADE_REBUILD: f32 = 25.0;
+/// vertex budget for the near facades
+const FACADE_MAX_VERTS: usize = 240_000;
+
+/// u16-safe mesh batcher: starts a new mesh before one passes 16k vertices
+struct MeshBatch {
+    out: Vec<Mesh>,
+}
+
+impl MeshBatch {
+    fn new() -> Self {
+        MeshBatch { out: Vec::new() }
+    }
+    fn verts(&self) -> usize {
+        self.out.iter().map(|m| m.vertices.len()).sum()
+    }
+    fn mesh(&mut self, n: usize) -> &mut Mesh {
+        if self.out.last().is_none_or(|m| m.vertices.len() + n > 16_000) {
+            self.out.push(Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None });
+        }
+        self.out.last_mut().unwrap()
+    }
+    /// quad from four corners in winding order
+    fn quad(&mut self, p: [Vec3; 4], col: Color) {
+        let m = self.mesh(4);
+        let k = m.vertices.len() as u16;
+        for q in p {
+            m.vertices.push(Vertex::new2(q, Vec2::ZERO, col));
+        }
+        m.indices.extend_from_slice(&[k, k + 1, k + 2, k, k + 2, k + 3]);
+    }
+    /// flat rectangle centred at c spanning +-a and +-b
+    fn rect(&mut self, c: Vec3, a: Vec3, b: Vec3, col: Color) {
+        self.quad([c - a - b, c + a - b, c + a + b, c - a + b], col);
+    }
+    /// axis-aligned box without its bottom face, shaded per face so it
+    /// reads as a volume without lighting
+    fn cube(&mut self, c: Vec3, h: Vec3, col: Color) {
+        let sh = |k: f32| Color::new(col.r * k, col.g * k, col.b * k, col.a);
+        let (x, y, z) = (Vec3::X * h.x, Vec3::Y * h.y, Vec3::Z * h.z);
+        self.rect(c + y, x, z, sh(1.0));
+        self.rect(c + x, z, y, sh(0.82));
+        self.rect(c - x, z, y, sh(0.70));
+        self.rect(c + z, x, y, sh(0.76));
+        self.rect(c - z, x, y, sh(0.64));
+    }
+}
+
+/// a building-sized landmark box: what carries windows and roof detail
+fn is_building(l: &Landmark) -> bool {
+    l.1.y >= 6.0 && l.1.x >= 4.0 && l.1.z >= 4.0
+}
+
+/// window rows on a building: the centre heights and the glass
+/// half-height. City blocks with glass window bands (thin glass slabs
+/// wrapped round the body) put a framed row on each band; others get one
+/// row per 3 m floor
+fn window_rows(l: &Landmark, landmarks: &[Landmark]) -> (Vec<f32>, f32) {
+    let (c, sz, _) = l;
+    let mut bands: Vec<f32> = landmarks
+        .iter()
+        .filter(|b| {
+            b.1.y < 1.5
+                && (b.0.x - c.x).abs() < 0.5
+                && (b.0.z - c.z).abs() < 0.5
+                && b.0.y > c.y - sz.y * 0.5 + 3.0
+                && b.0.y < c.y + sz.y * 0.5
+                && b.2.b > b.2.r
+        })
+        .map(|b| b.0.y)
+        .collect();
+    if !bands.is_empty() {
+        bands.sort_by(|a, b| a.total_cmp(b));
+        return (bands, 0.5);
+    }
+    let base = c.y - sz.y * 0.5 + 1.0; // landmarks are sunk 1 m
+    let top = c.y + sz.y * 0.5 - 1.5;
+    let mut rows = Vec::new();
+    let mut y = base + 2.0;
+    while y <= top {
+        rows.push(y);
+        y += 3.0;
+    }
+    (rows, 0.7)
+}
+
+/// framed windows with depth and per-window life on the buildings near
+/// the camera (issue #216). Only faces turned toward the camera are built.
+/// Day: non-emissive dark glass with a sky-coloured fresnel sheen. Night:
+/// warm and cool lit rooms, half-drawn curtains, dark rooms with a figure
+/// against a dim lamp, and plain dark glass.
+fn build_facades(landmarks: &[Landmark], seed: f32, cam: Vec3, night: bool, sky: [f32; 3]) -> Vec<Mesh> {
+    let mut mb = MeshBatch::new();
+    let mut near: Vec<(f32, usize)> = landmarks
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| is_building(l))
+        .map(|(n, l)| (Vec2::new(l.0.x - cam.x, l.0.z - cam.z).length(), n))
+        .filter(|(d, n)| *d < FACADE_NEAR + landmarks[*n].1.xz().length() * 0.5)
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, n) in near {
+        if mb.verts() > FACADE_MAX_VERTS {
+            break;
+        }
+        let l = &landmarks[n];
+        let (c, sz, col) = (l.0, l.1, l.2);
+        let (rows, gh) = window_rows(l, landmarks);
+        let dim = if night { 0.42 } else { 1.0 };
+        let frame = Color::new(
+            (col.r + (1.0 - col.r) * 0.35) * dim,
+            (col.g + (1.0 - col.g) * 0.35) * dim,
+            (col.b + (1.0 - col.b) * 0.35) * dim,
+            1.0,
+        );
+        let sh = |k: f32| Color::new(frame.r * k, frame.g * k, frame.b * k, 1.0);
+        let faces = [
+            (Vec3::X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
+            (Vec3::NEG_X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
+            (Vec3::Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
+            (Vec3::NEG_Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
+        ];
+        for (f, (nrm, along, half_w, depth)) in faces.iter().enumerate() {
+            let face_c = c + *nrm * *depth;
+            if (cam - face_c).dot(*nrm) <= 0.0 {
+                continue; // facing away from the camera
+            }
+            let cols = (((half_w * 2.0 - 2.0) / 2.6).floor() as i32).max(1);
+            let span = (cols - 1) as f32 * 2.6;
+            let gw = 0.55;
+            for (fl, &y) in rows.iter().enumerate() {
+                for k in 0..cols {
+                    let off = -span * 0.5 + k as f32 * 2.6;
+                    let at = Vec3::new(c.x, y, c.z) + *nrm * *depth + *along * off;
+                    let (g0, f0, s0) = (0.12, 0.26, 0.45); // glass, frame face, sill nose
+                    let (a, b) = (*along, Vec3::Y);
+                    // frame: four bars standing proud of the facade
+                    let fw = 0.12;
+                    mb.rect(at + *nrm * f0 + b * (gh + fw), a * (gw + 2.0 * fw), b * fw, sh(1.05));
+                    mb.rect(at + *nrm * f0 - b * (gh + fw), a * (gw + 2.0 * fw), b * fw, sh(1.05));
+                    mb.rect(at + *nrm * f0 + a * (gw + fw), a * fw, b * gh, sh(0.98));
+                    mb.rect(at + *nrm * f0 - a * (gw + fw), a * fw, b * gh, sh(0.98));
+                    // reveals: the inner faces of the frame from glass to front
+                    let rd = (f0 - g0) * 0.5;
+                    let mid = at + *nrm * (g0 + rd);
+                    mb.rect(mid + b * gh, a * gw, *nrm * rd, sh(0.50));
+                    mb.rect(mid - b * gh, a * gw, *nrm * rd, sh(0.80));
+                    mb.rect(mid + a * gw, *nrm * rd, b * gh, sh(0.62));
+                    mb.rect(mid - a * gw, *nrm * rd, b * gh, sh(0.70));
+                    // sill: a slab under the window, top lit, nose shaded
+                    let sy = -(gh + 2.0 * fw);
+                    mb.rect(at + *nrm * (s0 * 0.5) + b * sy, a * (gw + 0.3), *nrm * (s0 * 0.5), sh(1.12));
+                    mb.rect(at + *nrm * s0 + b * (sy - 0.07), a * (gw + 0.3), b * 0.07, sh(0.75));
+                    // glass and what is behind it
+                    let g = at + *nrm * g0;
+                    let h = vn_hash(n as f32 * 3.7 + f as f32, (fl as i32 * 131 + k) as f32 * 0.37, seed + 3.1);
+                    let h2 = vn_hash(n as f32 * 1.3 + k as f32, fl as f32 * 0.71 + f as f32, seed + 9.7);
+                    if !night {
+                        // fresnel: grazing views mirror the sky, head-on
+                        // views see into the dark room
+                        let v = (cam - g).normalize_or_zero();
+                        let fr = (1.0 - v.dot(*nrm).abs()).powi(2) * 0.55 + 0.08 + h2 * 0.06;
+                        let base = [0.07, 0.09, 0.12];
+                        let gc = Color::new(
+                            base[0] + (sky[0] - base[0]) * fr,
+                            base[1] + (sky[1] - base[1]) * fr,
+                            base[2] + (sky[2] - base[2]) * fr,
+                            1.0,
+                        );
+                        mb.rect(g, a * gw, b * gh, gc);
+                        continue;
+                    }
+                    if h <= 0.32 {
+                        // lit room: cool TV blue or a spread of warm lamps
+                        let lit = if h < 0.03 {
+                            Color::new(0.62, 0.78, 1.0, 1.0)
+                        } else {
+                            let w = h2;
+                            Color::new(1.0, 0.62 + 0.22 * w, 0.28 + 0.24 * w, 1.0)
+                        };
+                        if h2 < 0.22 {
+                            // half-drawn curtain over the top of the window
+                            let ch = gh * 0.8;
+                            mb.rect(g - b * (ch * 0.5), a * gw, b * (gh - ch * 0.5), lit);
+                            let cur = Color::new(lit.r * 0.38, lit.g * 0.26, lit.b * 0.18, 1.0);
+                            mb.rect(g + b * (gh - ch * 0.5), a * gw, b * (ch * 0.5), cur);
+                        } else {
+                            mb.rect(g, a * gw, b * gh, lit);
+                        }
+                    } else if h2 < 0.12 {
+                        // dim lamp at the back, a figure standing in front
+                        mb.rect(g, a * gw, b * gh, Color::new(0.30, 0.20, 0.12, 1.0));
+                        let fx = a * ((h2 * 8.0 - 0.5) * gw * 0.8);
+                        let fig = Color::new(0.03, 0.03, 0.04, 1.0);
+                        mb.rect(g + *nrm * 0.01 + fx - b * (gh * 0.35), a * (gw * 0.22), b * (gh * 0.65), fig);
+                        mb.rect(g + *nrm * 0.01 + fx + b * (gh * 0.45), a * (gw * 0.12), b * (gh * 0.14), fig);
+                    } else {
+                        mb.rect(g, a * gw, b * gh, Color::new(0.04, 0.05, 0.08, 1.0));
+                    }
+                }
+            }
+        }
+    }
+    mb.out
+}
+
+/// is the top of this building covered by another box (a mansard, a
+/// stepped tier) so roof clutter would clip into it
+fn roof_covered(l: &Landmark, landmarks: &[Landmark]) -> bool {
+    let top = l.0.y + l.1.y * 0.5;
+    landmarks.iter().any(|o| {
+        !std::ptr::eq(o, l)
+            && (o.0.x - l.0.x).abs() < l.1.x * 0.5
+            && (o.0.z - l.0.z).abs() < l.1.z * 0.5
+            && (o.0.y - o.1.y * 0.5 - top).abs() < 0.6
+            && o.1.x * o.1.z > l.1.x * l.1.z * 0.3
+    })
+}
+
+/// Roof crowns for city skylines (issue #216): a parapet round every open
+/// flat roof, plant boxes and, on some, a timber water tank on legs, so
+/// buildings stop ending in a flat edge. One static batch per world.
+fn build_roofs(landmarks: &[Landmark], seed: f32, night: bool) -> Vec<Mesh> {
+    let mut mb = MeshBatch::new();
+    let dim = if night { 0.4 } else { 1.0 };
+    for (n, l) in landmarks.iter().enumerate() {
+        if !is_building(l) || roof_covered(l, landmarks) {
+            continue;
+        }
+        let (c, sz, col) = (l.0, l.1, l.2);
+        let top = c.y + sz.y * 0.5;
+        let pc = Color::new(col.r * 0.9 * dim, col.g * 0.9 * dim, col.b * 0.9 * dim, 1.0);
+        let (hx, hz, t, ph) = (sz.x * 0.5, sz.z * 0.5, 0.15, 0.45);
+        mb.cube(Vec3::new(c.x, top + ph, c.z + hz - t), Vec3::new(hx, ph, t), pc);
+        mb.cube(Vec3::new(c.x, top + ph, c.z - hz + t), Vec3::new(hx, ph, t), pc);
+        mb.cube(Vec3::new(c.x + hx - t, top + ph, c.z), Vec3::new(t, ph, hz - 2.0 * t), pc);
+        mb.cube(Vec3::new(c.x - hx + t, top + ph, c.z), Vec3::new(t, ph, hz - 2.0 * t), pc);
+        let h = vn_hash(n as f32 * 2.9, 0.37, seed + 21.0);
+        let grey = Color::new(0.58 * dim, 0.59 * dim, 0.60 * dim, 1.0);
+        // plant boxes: one to three, kept inside the parapet
+        let boxes = 1 + (h * 3.0) as usize;
+        for k in 0..boxes.min(3) {
+            let u = vn_hash(k as f32 * 1.7, n as f32, seed + 4.0) - 0.5;
+            let v = vn_hash(n as f32, k as f32 * 2.3, seed + 5.0) - 0.5;
+            let p = Vec3::new(c.x + u * (hx - 2.0).max(0.0), top + 0.55, c.z + v * (hz - 2.0).max(0.0));
+            mb.cube(p, Vec3::new(0.8, 0.55, 0.6), grey);
+            mb.cube(p + Vec3::new(0.0, 0.62, 0.0), Vec3::new(0.35, 0.07, 0.35), Color::new(0.25 * dim, 0.25 * dim, 0.27 * dim, 1.0));
+        }
+        // timber water tank on legs, on roughly a third of the wider roofs
+        if h < 0.35 && sz.x >= 8.0 && sz.z >= 8.0 {
+            let tc = Vec3::new(c.x - hx * 0.35, top, c.z + hz * 0.3);
+            let wood = Color::new(0.45 * dim, 0.32 * dim, 0.22 * dim, 1.0);
+            for (dx, dz) in [(-0.9, -0.9), (0.9, -0.9), (-0.9, 0.9), (0.9, 0.9)] {
+                mb.cube(tc + Vec3::new(dx, 0.9, dz), Vec3::new(0.1, 0.9, 0.1), Color::new(0.2 * dim, 0.2 * dim, 0.22 * dim, 1.0));
+            }
+            // octagonal barrel with a low conical cap
+            let (r, y0, y1) = (1.3, tc.y + 1.8, tc.y + 4.0);
+            let ring = |k: usize, rr: f32, y: f32| {
+                let a = k as f32 / 8.0 * std::f32::consts::TAU;
+                Vec3::new(tc.x + a.cos() * rr, y, tc.z + a.sin() * rr)
+            };
+            for k in 0..8 {
+                let k1 = (k + 1) % 8;
+                let shade = 0.65 + 0.35 * ((k as f32 / 8.0 * std::f32::consts::TAU).cos() * 0.5 + 0.5);
+                let wc = Color::new(wood.r * shade, wood.g * shade, wood.b * shade, 1.0);
+                mb.quad([ring(k, r, y0), ring(k1, r, y0), ring(k1, r, y1), ring(k, r, y1)], wc);
+                let apex = Vec3::new(tc.x, y1 + 0.7, tc.z);
+                mb.quad([ring(k, r + 0.1, y1), ring(k1, r + 0.1, y1), apex, apex], Color::new(wc.r * 0.8, wc.g * 0.8, wc.b * 0.8, 1.0));
+            }
+        }
+    }
+    mb.out
+}
+
 fn apply_night(p: &mut Palette) {
     p.sky = [0.02, 0.03, 0.08];
     p.haze = [0.05, 0.06, 0.10];
@@ -7997,6 +8276,12 @@ async fn main() {
     // lit city windows (issue #107), rebuilt when the world changes
     let mut city_windows: Vec<Mesh> = Vec::new();
     let mut window_key = (String::new(), f32::NAN, usize::MAX);
+    // detailed near facades and roof crowns (issue #216)
+    let mut facades: Vec<Mesh> = Vec::new();
+    let mut facade_at = Vec3::splat(f32::MAX);
+    let mut facade_key = (String::new(), f32::NAN, usize::MAX, false);
+    let mut roofs: Vec<Mesh> = Vec::new();
+    let mut roof_key = (String::new(), f32::NAN, usize::MAX, false);
     let mut set_cb = std::env::var("TRYP_CB").is_ok();
     // issue #121: render scale; TRYP_RSCALE=<index> forces it headless
     let mut set_rscale = default_rscale();
@@ -10946,7 +11231,11 @@ async fn main() {
         for (c, sz, col) in &landmarks {
             // frustum cull (issue #120): skip boxes fully off screen
             if frustum.sees(*c, sz.length() * 0.5) {
-                if city_night && sz.y >= 6.0 && sz.x >= 6.0 && sz.z >= 4.0 {
+                // near buildings carry the framed #216 windows instead of
+                // the printed grid texture
+                let near = Vec2::new(c.x - cam.position.x, c.z - cam.position.z).length()
+                    < FACADE_NEAR + sz.xz().length() * 0.5;
+                if city_night && !near && sz.y >= 6.0 && sz.x >= 6.0 && sz.z >= 4.0 {
                     draw_cube(*c, *sz, Some(&win_tex), Color::new(1.0, 1.0, 1.0, 1.0));
                 } else {
                     draw_cube(*c, *sz, None, *col);
@@ -10962,6 +11251,28 @@ async fn main() {
                 window_key = key;
             }
             for m in &city_windows {
+                draw_mesh(m);
+            }
+        }
+        // city facades and skylines (issue #216): framed windows with
+        // per-window life near the camera, roof crowns everywhere
+        // TRYP_FACADES=0 turns the #216 detail off for A/B frame-time checks
+        if cur_pal.kind == WorldKind::City && std::env::var("TRYP_FACADES").map_or(true, |v| v != "0") {
+            let rk = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), set_night);
+            if rk != roof_key {
+                roofs = build_roofs(&landmarks, cur_pal.seed, set_night);
+                roof_key = rk;
+            }
+            for m in &roofs {
+                draw_mesh(m);
+            }
+            let fk = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), set_night);
+            if fk != facade_key || cam.position.distance(facade_at) > FACADE_REBUILD {
+                facades = build_facades(&landmarks, cur_pal.seed, cam.position, set_night, cur_pal.sky);
+                facade_at = cam.position;
+                facade_key = fk;
+            }
+            for m in &facades {
                 draw_mesh(m);
             }
         }
@@ -15131,5 +15442,73 @@ mod hangar43_tests {
             assert!(lift >= -0.01 && w > 0.0 && h > 0.0 && d > 0.0, "bad box {b:?}");
             assert!(lift + h < 100.0, "box too tall: {b:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod facades216_tests {
+    use super::*;
+
+    fn block() -> Vec<Landmark> {
+        let stucco = Color::new(0.82, 0.78, 0.70, 1.0);
+        vec![
+            (Vec3::new(30.0, 9.0, -100.0), Vec3::new(16.0, 20.0, 12.0), stucco),
+            (Vec3::new(30.0, 9.0, -900.0), Vec3::new(16.0, 20.0, 12.0), stucco),
+        ]
+    }
+
+    #[test]
+    fn near_buildings_get_framed_windows_far_ones_do_not() {
+        let lm = block();
+        let cam = Vec3::new(0.0, 5.0, -100.0);
+        let day = build_facades(&lm, 1.0, cam, false, [0.4, 0.6, 0.8]);
+        let n: usize = day.iter().map(|m| m.vertices.len()).sum();
+        assert!(n > 0);
+        assert!(day.iter().all(|m| m.vertices.len() <= 16_000));
+        // nothing lands on the far block
+        assert!(day.iter().flat_map(|m| &m.vertices).all(|v| v.position.z > -500.0));
+        // frames stand proud of the facade facing the camera (-x face)
+        let face = 30.0 - 8.0;
+        assert!(day.iter().flat_map(|m| &m.vertices).any(|v| v.position.x < face - 0.2));
+        assert!(day.iter().flat_map(|m| &m.vertices).all(|v| v.position.x <= face + 0.01));
+        // day glass is not emissive: nothing brighter than the frame tint
+        assert!(day.iter().flat_map(|m| &m.vertices).all(|v| v.color[0] < 255 || v.color[1] < 255));
+    }
+
+    #[test]
+    fn night_windows_have_mixed_life() {
+        let lm = block();
+        let cam = Vec3::new(0.0, 5.0, -100.0);
+        let night = build_facades(&lm, 2.0, cam, true, [0.02, 0.03, 0.08]);
+        let cols: Vec<[u8; 4]> = night.iter().flat_map(|m| m.vertices.iter().map(|v| v.color)).collect();
+        assert!(cols.iter().any(|c| c[0] == 255 && c[2] < 200), "warm lit rooms");
+        assert!(cols.iter().any(|c| c[0] < 15 && c[1] < 15 && c[2] < 25), "dark glass or figures");
+    }
+
+    #[test]
+    fn roofs_get_parapets_unless_covered() {
+        let lm = block();
+        let r = build_roofs(&lm, 1.0, false);
+        let top = 19.0;
+        assert!(r.iter().flat_map(|m| &m.vertices).any(|v| (v.position.y - (top + 0.9)).abs() < 0.01));
+        let mut covered = lm.clone();
+        covered.push((Vec3::new(30.0, 20.5, -100.0), Vec3::new(14.4, 3.0, 10.8), Color::new(0.3, 0.33, 0.4, 1.0)));
+        covered.push((Vec3::new(30.0, 20.5, -900.0), Vec3::new(14.4, 3.0, 10.8), Color::new(0.3, 0.33, 0.4, 1.0)));
+        assert!(roof_covered(&covered[0], &covered));
+        assert!(build_roofs(&covered, 1.0, false).iter().all(|m| m.vertices.is_empty()));
+    }
+
+    #[test]
+    fn window_rows_follow_glass_bands() {
+        let mut lm = block();
+        let glass = Color::new(0.16, 0.20, 0.26, 1.0);
+        for k in 0..3 {
+            lm.push((Vec3::new(30.0, 4.0 + k as f32 * 3.4, -100.0), Vec3::new(16.2, 1.1, 6.6), glass));
+        }
+        let (rows, gh) = window_rows(&lm[0], &lm);
+        assert_eq!(rows.len(), 3);
+        assert!((rows[1] - 7.4).abs() < 1e-4 && gh < 0.6);
+        let (rows, _) = window_rows(&lm[1], &lm);
+        assert!(rows.len() >= 5);
     }
 }

@@ -1440,3 +1440,19 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Every box goes through the same landmark put() path, so terrain height and course meander apply exactly as they do to every other structure.
 - Hook: TRYP_HANGARDBG=1 prints the pad's world position.
 - Test: the pad and the quad sit inside the open shell, the shell has a back and two sides but an open front, and every box stays under u16 and above ground.
+
+## Round 71: detailed city facades and roof crowns (#216)
+
+- Near detail: city buildings within 150 m of the camera get real windows on the faces turned toward you.
+  - Each window has a frame standing 26 cm proud of the facade, shaded reveals down to the glass, and a sill slab with a lit top and a shaded nose.
+  - On blocks with glass window bands, each band becomes a framed ribbon row. Other buildings get one row per 3 m floor.
+  - The detail is rebuilt every 25 m of camera travel and capped at 240k vertices, in u16-safe batches (`MeshBatch`).
+- Day: the glass is non-emissive and dark, with a sky-coloured fresnel sheen at grazing angles.
+- Night, per window:
+  - warm lamps across a spread of colour temperatures, plus the odd cool TV-blue room
+  - about one lit room in five has its curtain half drawn
+  - some dark rooms show a figure against a dim lamp; the rest are dark glass
+- Near buildings drop the printed grid texture. Beyond 150 m the flat #107 grid (night) or the plain facade (day) stays, which is the LOD fallback.
+- Roof crowns: every open flat roof gets a parapet, one to three plant boxes, and on about a third of the wider roofs a timber water tank on legs. Roofs already capped by a mansard or tier are skipped.
+- Frame time: headless Paris at night, race to frame 600, took 32.4 s with the detail on and 31.7 s with it off (TRYP_FACADES=0), about +2 %.
+- Tests: near-only placement, frames proud of the facade, non-emissive day glass, mixed night states, parapets unless covered, rows following glass bands.
