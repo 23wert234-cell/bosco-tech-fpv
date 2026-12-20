@@ -2385,7 +2385,7 @@ impl VtxFx {
                 // from an fbo attachment but samples black in a shader
                 qgl::glBindTexture(qgl::GL_TEXTURE_2D, scene_gl);
                 #[allow(non_camel_case_types)]
-                extern "C" {
+                unsafe extern "C" {
                     fn glGetTexParameteriv(target: u32, pname: u32, params: *mut i32);
                 }
                 let mut f = 0i32;
