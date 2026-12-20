@@ -2221,7 +2221,7 @@ fn vtx_params(p: usize) -> VtxParams {
 
 const VTX_VS: &str = "#version 100\nattribute vec2 a_pos; varying vec2 v_uv;\nvoid main() {\n    v_uv = vec2(a_pos.x * 0.5 + 0.5, 1.0 - (a_pos.y * 0.5 + 0.5));\n    gl_Position = vec4(a_pos, 0.0, 1.0);\n}";
 
-const VTX_FS: &str = "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif\nuniform sampler2D u_scene;\nuniform sampler2D u_prev;\nuniform float u_time, u_sig, u_sat, u_lens, u_blur, u_speed, u_impact, u_vib, u_expo, u_w;\nuniform vec4 u_on;\nuniform vec4 u_p1;\nuniform vec4 u_p2;\nvarying vec2 v_uv;\nfloat h21(vec2 p) {\n    p = fract(p * vec2(123.34, 456.21));\n    p += dot(p, p + 45.32);\n    return fract(p.x * p.y);\n}\nvoid main() {\n    float bad = clamp(1.0 - u_sig, 0.0, 1.0);\n    vec2 uv = v_uv;\n    // lens: barrel warp + edge softness\n    vec2 c = uv - 0.5;\n    float r2 = dot(c, c);\n    uv = 0.5 + c * (1.0 + u_lens * u_on.w * (0.28 * r2));\n    // motor vibration + speed instability jitter\n    uv += (vec2(h21(vec2(u_time * 61.0, floor(uv.y * 240.0))), h21(vec2(floor(uv.y * 240.0), u_time * 57.0))) - 0.5)\n        * (u_vib * 0.004 + u_speed * 0.002);\n    // horizontal tear bands + hum bars + rolling sync stripe\n    float row = floor(uv.y * 180.0);\n    float tb = step(0.75 - bad * 0.25, h21(vec2(row, floor(u_time * 9.0))));\n    float tear = (h21(vec2(row, floor(u_time * 23.0))) - 0.5) * 0.06 * bad * tb;\n    float hum = (sin(uv.y * 18.85 + u_time * 0.7) * 0.004 + sin(uv.y * 43.98 - u_time * 1.1) * 0.003);\n    float roll = fract(uv.y * 0.5 + u_time * 0.12);\n    float stripe = smoothstep(0.0, 0.02, roll) * smoothstep(0.06, 0.04, roll);\n    uv.x += (tear + hum * bad + u_impact * 0.02 * (h21(vec2(row, 3.7)) - 0.5)) * u_on.y;\n    // breakup: whole row blocks shift when the link is nearly gone\n    float bk = step(0.86 - bad * 0.3, h21(vec2(floor(uv.y * 24.0), floor(u_time * 3.0))));\n    uv.x += bk * bad * u_p1.z * (h21(vec2(floor(uv.y * 24.0), floor(u_time * 7.0))) - 0.5) * 2.0 * u_on.y;\n    uv = clamp(uv, 0.002, 0.998);\n    // chroma bleed: per-channel horizontal offsets, stronger at edges\n    float dx = (0.0016 + bad * 0.004 + u_p2.x) * (1.0 + r2 * 2.0);\n    vec3 col;\n    col.r = texture2D(u_scene, uv + vec2(dx, 0.0)).r;\n    col.g = texture2D(u_scene, uv).g;\n    col.b = texture2D(u_scene, uv - vec2(dx * 0.8, 0.0)).b;\n    // lens softness near the edges\n    float soft = u_lens * u_on.w * smoothstep(0.08, 0.30, r2);\n    vec3 bl = texture2D(u_scene, uv + vec2(0.0035, 0.0)).rgb;\n    bl += texture2D(u_scene, uv + vec2(-0.0035, 0.0)).rgb;\n    bl += texture2D(u_scene, uv + vec2(0.0, 0.005)).rgb;\n    bl += texture2D(u_scene, uv + vec2(0.0, -0.005)).rgb;\n    col = mix(col, bl * 0.25, soft);\n    // temporal mix against the previous posted frame: motion blur + rolling\n    // shutter (the rolling band weight makes rows smear at different phases)\n    float rs = 0.5 + 0.5 * sin(uv.y * 3.1416 + u_time * 0.9);\n    float w = clamp(u_blur * (0.25 + u_speed * 0.5) + u_impact * 0.3 + rs * u_blur * 0.2, 0.0, 0.85);\n    col = mix(col, texture2D(u_prev, uv).rgb, w * u_on.z);\n    // grain, white/black speckle, flicker, hum-bar brightness\n    float g = h21(uv * u_w + fract(u_time) * vec2(17.0, 31.0));\n    col += (g - 0.5) * (u_p1.x + bad * u_p1.y) * u_on.x;\n    float sp = h21(uv * u_w * 1.7 + fract(u_time * 1.3) * vec2(29.0, 11.0));\n    col += step(0.997 - bad * 0.004, sp) * (0.5 + bad * 0.5) * u_on.x;\n    col -= step(sp, 0.002 + bad * 0.003) * 0.5 * u_on.x;\n    col *= 1.0 + (h21(vec2(floor(u_time * 24.0), 7.0)) - 0.5) * (u_p2.z + bad * 0.10) * u_on.x;\n    col *= 1.0 + stripe * 0.06 * u_on.y + sin(uv.y * 300.0 + u_time * 30.0) * 0.012 * u_p1.z * u_on.y;\n    // analog wash: partial desaturation + lifted blacks\n    float lum = dot(col, vec3(0.299, 0.587, 0.114));\n    col = mix(col, vec3(lum), 0.22 + u_p2.y * 0.3);\n    col = col * 1.06 + vec3(0.045, 0.045, 0.05) * (0.6 + bad);\n    // exposure adaptation + saturation + soft highlight roll-off\n    col *= u_expo;\n    col = mix(vec3(lum), col, u_sat);\n    col = col / (1.0 + col * 0.18) * 1.12;\n    // momentary dropout flash at the worst signal\n    float dp = sin(u_time * 1.13) * sin(u_time * 0.371);\n    col = mix(col, vec3(0.9), step(0.985 - bad * 0.06, dp) * 0.25 * u_on.x);\n    gl_FragColor = vec4(col, 1.0);\n}";
+const VTX_FS: &str = "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif\nuniform sampler2D u_scene;\nuniform sampler2D u_prev;\nuniform float u_time, u_sig, u_sat, u_lens, u_blur, u_speed, u_impact, u_vib, u_expo, u_w;\nuniform vec4 u_on;\nuniform vec4 u_p1;\nuniform vec4 u_p2;\nvarying vec2 v_uv;\nfloat h21(vec2 p) {\n    p = fract(p * vec2(123.34, 456.21));\n    p += dot(p, p + 45.32);\n    return fract(p.x * p.y);\n}\nvoid main() {\n    float bad = clamp(1.0 - u_sig, 0.0, 1.0);\n    vec2 uv = v_uv;\n    // lens: barrel warp + edge softness\n    vec2 c = uv - 0.5;\n    float r2 = dot(c, c);\n    uv = 0.5 + c * (1.0 + u_lens * u_on.w * (0.28 * r2));\n    // motor vibration + speed instability jitter\n    uv += (vec2(h21(vec2(u_time * 61.0, floor(uv.y * 240.0))), h21(vec2(floor(uv.y * 240.0), u_time * 57.0))) - 0.5)\n        * (u_vib * 0.004 + u_speed * 0.002);\n    // horizontal tear bands + hum bars + rolling sync stripe\n    float row = floor(uv.y * 180.0);\n    float tb = step(0.75 - bad * 0.25, h21(vec2(row, floor(u_time * 9.0))));\n    float tear = (h21(vec2(row, floor(u_time * 23.0))) - 0.5) * 0.06 * bad * tb;\n    float hum = (sin(uv.y * 18.85 + u_time * 0.7) * 0.004 + sin(uv.y * 43.98 - u_time * 1.1) * 0.003);\n    float roll = fract(uv.y * 0.5 + u_time * 0.12);\n    float stripe = smoothstep(0.0, 0.02, roll) * smoothstep(0.06, 0.04, roll);\n    uv.x += (tear + hum * bad + u_impact * 0.02 * (h21(vec2(row, 3.7)) - 0.5)) * u_on.y;\n    // breakup: whole row blocks shift when the link is nearly gone\n    float bk = step(0.86 - bad * 0.3, h21(vec2(floor(uv.y * 24.0), floor(u_time * 3.0))));\n    uv.x += bk * bad * u_p1.z * (h21(vec2(floor(uv.y * 24.0), floor(u_time * 7.0))) - 0.5) * 2.0 * u_on.y;\n    uv = clamp(uv, 0.002, 0.998);\n    // chroma bleed: per-channel horizontal offsets, stronger at edges\n    float dx = (0.0016 + bad * 0.004 + u_p2.x) * (1.0 + r2 * 2.0);\n    vec3 col;\n    col.r = texture2D(u_scene, uv + vec2(dx, 0.0)).r;\n    col.g = texture2D(u_scene, uv).g;\n    col.b = texture2D(u_scene, uv - vec2(dx * 0.8, 0.0)).b;\n    // lens softness near the edges\n    float soft = u_lens * u_on.w * smoothstep(0.08, 0.30, r2);\n    vec3 bl = texture2D(u_scene, uv + vec2(0.0035, 0.0)).rgb;\n    bl += texture2D(u_scene, uv + vec2(-0.0035, 0.0)).rgb;\n    bl += texture2D(u_scene, uv + vec2(0.0, 0.005)).rgb;\n    bl += texture2D(u_scene, uv + vec2(0.0, -0.005)).rgb;\n    col = mix(col, bl * 0.25, soft);\n    // temporal mix against the previous posted frame: motion blur + rolling\n    // shutter (the rolling band weight makes rows smear at different phases)\n    float rs = 0.5 + 0.5 * sin(uv.y * 3.1416 + u_time * 0.9);\n    float w = clamp(u_blur * (0.25 + u_speed * 0.5) + u_impact * 0.3 + rs * u_blur * 0.2, 0.0, 0.85);\n    col = mix(col, texture2D(u_prev, uv).rgb, w * u_on.z);\n    // grain, white/black speckle, flicker, hum-bar brightness\n    float g = h21(uv * u_w + fract(u_time) * vec2(17.0, 31.0));\n    col += (g - 0.5) * (u_p1.x + bad * u_p1.y) * u_on.x;\n    float sp = h21(uv * u_w * 1.7 + fract(u_time * 1.3) * vec2(29.0, 11.0));\n    col += step(0.997 - bad * 0.004, sp) * (0.5 + bad * 0.5) * u_on.x;\n    col -= step(sp, 0.002 + bad * 0.003) * 0.5 * u_on.x;\n    col *= 1.0 + (h21(vec2(floor(u_time * 24.0), 7.0)) - 0.5) * (u_p2.z + bad * 0.10) * u_on.x;\n    col *= 1.0 + stripe * 0.06 * u_on.y + sin(uv.y * 300.0 + u_time * 30.0) * 0.012 * u_p1.z * u_on.y;\n    // analog wash: partial desaturation + lifted blacks\n    float lum = dot(col, vec3(0.299, 0.587, 0.114));\n    col = mix(col, vec3(lum), 0.22 + u_p2.y * 0.3);\n    col = col * 1.06 + vec3(0.045, 0.045, 0.05) * (0.6 + bad);\n    // exposure adaptation + saturation + soft highlight roll-off\n    col *= u_expo;\n    col = mix(vec3(lum), col, u_sat);\n    col = col / (1.0 + col * 0.18) * 1.12;\n    // momentary dropout flash at the worst signal\n    float dp = sin(u_time * 1.13) * sin(u_time * 0.371);\n    col = mix(col, vec3(0.9), step(0.985 - bad * 0.06, dp) * 0.25 * u_on.x);\n    col = mix(col, texture2D(u_scene, v_uv), u_p2.w);\n    gl_FragColor = vec4(col, 1.0);\n}";
 
 #[derive(Default)]
 struct VtxFx {
@@ -2391,7 +2391,8 @@ impl VtxFx {
             }
             qgl::glUniform4f(self.loc[12], p.on[0], p.on[1], p.on[2], p.on[3]);
             qgl::glUniform4f(self.loc[13], p.grain, p.stat, p.interf, p.breakup);
-            qgl::glUniform4f(self.loc[14], p.chroma, p.wash, p.flick, p.speck);
+            let raw = if std::env::var_os("TRYP_VTXRAW").is_some() { 1.0 } else { 0.0 };
+            qgl::glUniform4f(self.loc[14], p.chroma, p.wash, p.flick, raw);
             qgl::glBindVertexArray(self.vao);
             qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
             qgl::glBindVertexArray(0);
@@ -6655,6 +6656,68 @@ fn make_teardrop_texture() -> Texture2D {
     t
 }
 
+// ---- issue #107: city window lights at night ----
+// A sparse warm window grid on a dark facade: unlit cells stay opaque dark
+// so the building face never reads as a hole, lit cells glow warm. Only
+// City-kind landmarks at night carry it; day palettes draw plain stucco.
+const WIN_CELLS_X: u32 = 6;
+const WIN_CELLS_Y: u32 = 10;
+const WIN_LIT_P: f32 = 0.34;
+const WIN_DIM_P: f32 = 0.12;
+
+fn window_mask(i: u32, j: u32, seed: u32) -> u8 {
+    // 0 dark, 1 warm lit, 2 dim lit
+    let mut h = (seed ^ i.wrapping_mul(0x9e3779b1) ^ j.wrapping_mul(0x85ebca6b)).wrapping_mul(0xc2b2ae35);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2545f491);
+    h ^= h >> 13;
+    let v = (h % 1000) as f32 / 1000.0;
+    if v < WIN_LIT_P {
+        1
+    } else if v < WIN_LIT_P + WIN_DIM_P {
+        2
+    } else {
+        0
+    }
+}
+
+fn city_windows_on(night: bool, kind: WorldKind) -> bool {
+    night && kind == WorldKind::City
+}
+
+fn window_light_image() -> Image {
+    let w = 64u32;
+    let h = 64u32;
+    let mut img = Image::gen_image_color(w as u16, h as u16, Color::new(0.09, 0.10, 0.13, 1.0));
+    let cw = w as f32 / WIN_CELLS_X as f32;
+    let ch = h as f32 / WIN_CELLS_Y as f32;
+    for j in 0..WIN_CELLS_Y {
+        for i in 0..WIN_CELLS_X {
+            let m = window_mask(i, j, 107);
+            if m == 0 {
+                continue;
+            }
+            let (r, g, b) = if m == 1 { (1.0, 0.72, 0.36) } else { (0.85, 0.6, 0.28) };
+            let x0 = (i as f32 * cw + cw * 0.24) as u32;
+            let y0 = (j as f32 * ch + ch * 0.22) as u32;
+            let x1 = (i as f32 * cw + cw * 0.76) as u32;
+            let y1 = (j as f32 * ch + ch * 0.74) as u32;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    img.set_pixel(x, y, Color::new(r, g, b, 1.0));
+                }
+            }
+        }
+    }
+    img
+}
+
+fn make_window_texture() -> Texture2D {
+    let t = Texture2D::from_image(&window_light_image());
+    t.set_trilinear_mipmaps();
+    t
+}
+
 /// issue #77 + #125 together: the ring now carries the original's teal/white
 /// stripe texture, and this tint keeps the flown/next feedback on top of it.
 /// Colour-blind mode keeps its orange-next / grey-flown / white-upcoming set;
@@ -9731,7 +9794,10 @@ async fn main() {
                         );
                         rt.texture.set_filter(FilterMode::Linear);
                         scene_rt = Some((rt, w, h));
-                        eprintln!("vtx: offscreen scene {w}x{h} for the post pass");
+                        eprintln!(
+                            "vtx: offscreen scene {w}x{h} for the post pass gl={}",
+                            macroquad::backend().texture_gl_name(rt.texture.raw_miniquad_id())
+                        );
                     }
                     cam.render_target = scene_rt.as_ref().map(|r| r.0.clone());
                 } else {
@@ -10078,10 +10144,18 @@ async fn main() {
         }
         // per-world landmarks (factory cluster for industrial worlds,
         // buildings, pines, pyramids, grandstands, barns), built per race
+        // issue #107: at night the city skyline reads inhabited - big
+        // landmark bodies carry the warm window grid, mansards / bands /
+        // shopfronts keep their plain colours
+        let city_night = city_windows_on(set_night, world_kind(&cur_pal.world));
         for (c, sz, col) in &landmarks {
             // frustum cull (issue #120): skip boxes fully off screen
             if frustum.sees(*c, sz.length() * 0.5) {
-                draw_cube(*c, *sz, None, *col);
+                if city_night && sz.y >= 6.0 && sz.x >= 6.0 && sz.z >= 4.0 {
+                    draw_cube(*c, *sz, Some(&win_tex), Color::new(1.0, 1.0, 1.0, 1.0));
+                } else {
+                    draw_cube(*c, *sz, None, *col);
+                }
             }
         }
         // lit windows in city worlds at night (issue #107)
