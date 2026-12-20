@@ -5283,7 +5283,8 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain, landmarks: &[Landma
             continue;
         }
         let list = if tree { prof.tree_sp } else { prof.rock_sp };
-        let sp = list[((pick * list.len() as f32) as usize).min(list.len() - 1)];
+        // issue #215: world-specific species mix for the tree line
+        let sp = if tree { tree_mix_pick(&pal.world, pick, list) } else { list[((pick * list.len() as f32) as usize).min(list.len() - 1)] };
         let r = match sp {
             Species::Broadleaf | Species::DeadTree => 2.2 + rs * 1.4,
             Species::Pine => 1.6 + rs * 1.2,
@@ -5299,7 +5300,104 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain, landmarks: &[Landma
         }
         out.push(Obstacle::new(Vec3::new(x, y, z), r, sp));
     }
+    // issue #215 acceptance: the species histogram and the number of
+    // extra canopy blobs (draw-call delta) for headless verification
+    if let Ok(v) = std::env::var("TRYP_TREEDEBUG") {
+        if v == "1" {
+            let mut hist = [0usize; 7];
+            let mut blobs = 0usize;
+            for o in &out {
+                hist[o.sp as usize] += 1;
+                if o.sp == Species::Broadleaf && tree_age(o.p) > 0.72 {
+                    blobs += 1;
+                }
+            }
+            let mut spots: Vec<(f32, String)> = out
+                .iter()
+                .filter(|o| o.sp.is_tree())
+                .map(|o| {
+                    let d = ((o.p.x - 0.0).powi(2) + (o.p.z + 300.0).powi(2)).sqrt();
+                    (d, format!("({:.0},{:.0})", o.p.x, o.p.z))
+                })
+                .collect();
+            spots.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            let spots: Vec<String> = spots.into_iter().take(5).map(|(_, s)| s).collect();
+            eprintln!(
+                "trees: {:?} {:?} {:?} {:?} blobs={} total={} spots={}",
+                hist[0], hist[1], hist[2], hist[3],
+                blobs,
+                out.len(),
+                spots.join(" ")
+            );
+        }
+    }
     out
+}
+
+/// issue #215: a stable per-tree hash from its position, so the same tree
+/// keeps the same age and form on every frame and every run.
+fn tree_age(p: Vec3) -> f32 {
+    let mut h = (p.x * 73.159).to_bits() ^ (p.z * 91.713).to_bits();
+    h = h.wrapping_mul(2654435761);
+    h ^= h >> 13;
+    (h >> 8) as f32 / 16_777_216.0
+}
+
+/// issue #215: the shape law for one tree. Older trees grow taller crowns
+/// and lean; the oldest broadleaves carry a second, sparse canopy blob.
+/// Returns (trunk height factor, canopy size factor, lean x, lean z, blob).
+fn tree_form(sp: Species, age: f32) -> (f32, f32, f32, f32, bool) {
+    let lean_x = (age * 6.31).sin() * 0.18;
+    let lean_z = (age * 4.17).cos() * 0.18;
+    match sp {
+        Species::Broadleaf => (1.0 + age * 0.35, 0.85 + age * 0.45, lean_x, lean_z, age > 0.72),
+        Species::Pine => (1.0, 0.78 + age * 0.4, lean_x * 0.5, lean_z * 0.5, false),
+        Species::Palm => (1.0, 0.85 + age * 0.3, lean_x, lean_z, false),
+        Species::DeadTree => (1.0 + age * 0.2, 1.0, lean_x, lean_z, false),
+        _ => (1.0, 1.0, 0.0, 0.0, false),
+    }
+}
+
+/// issue #215: per-world species mix. Most worlds scatter whatever the
+/// obstacle profile lists uniformly; cold and desert worlds lean to the
+/// species that actually grow there.
+fn tree_mix_pick(world: &str, pick: f32, list: &[Species]) -> Species {
+    let weights: &[(&str, f32)] = match world {
+        "WinterMood" => &[("Pine", 0.75), ("Broadleaf", 0.15), ("DeadTree", 0.1)],
+        "DesertLostTemple" => &[("Palm", 0.7), ("DeadTree", 0.3)],
+        "AlpineRide" | "Fjordland" => &[("Pine", 0.85), ("Broadleaf", 0.15)],
+        _ => &[],
+    };
+    if weights.is_empty() || list.len() < 2 {
+        return list[((pick * list.len() as f32) as usize).min(list.len() - 1)];
+    }
+    // share of the pick left for the species this world does not favour
+    let fav = |w: &str| {
+        weights
+            .iter()
+            .find(|(n, _)| n == &w)
+            .map(|(_, v)| *v)
+            .unwrap_or(0.0)
+    };
+    let pines = fav("Pine") + fav("Palm") * 0.0;
+    let favoured: f32 = list.iter().map(|s| fav(&format!("{s:?}"))).sum::<f32>() / list.len().max(1) as f32;
+    let _ = pines;
+    // weighted pick: favoured species take their weight, the rest split
+    // the remainder uniformly
+    let rest = (1.0 - favoured.min(0.95)) / (list.len() as f32 - list.iter().filter(|s| fav(&format!("{s:?}")) > 0.0).count().max(1) as f32);
+    let mut acc = 0.0;
+    for s in list {
+        let w = if fav(&format!("{s:?}")) > 0.0 {
+            fav(&format!("{s:?}"))
+        } else {
+            rest
+        };
+        acc += w;
+        if pick < acc {
+            return *s;
+        }
+    }
+    *list.last().unwrap()
 }
 
 /// Draw one obstacle as a stack of cubes; colours lean on the world palette
@@ -5308,25 +5406,50 @@ fn draw_obstacle(o: &Obstacle, pal: &Palette) {
     let hit = o.flash > 0.0;
     let red = Color::new(0.9, 0.3, 0.2, 1.0);
     let c = |r: f32, g: f32, b: f32| if hit { red } else { Color::new(r, g, b, 1.0) };
-    let bark = Color::new(0.30, 0.20, 0.12, 1.0);
+    // issue #215: every tree carries its own age; older bark is darker
+    // and crowns grow, lean and (for broadleaves) split a second blob
+    let age = tree_age(o.p);
+    let bark = Color::new(0.30 * (0.75 + 0.35 * age), 0.20 * (0.75 + 0.35 * age), 0.12 * (0.75 + 0.35 * age), 1.0);
     let (r, p) = (o.r, o.p);
     let up = |h: f32| p + Vec3::new(0.0, h, 0.0);
+    let (tk, ck, lx, lz, blob) = tree_form(o.sp, age);
+    let lean = Vec3::new(lx * r, 0.0, lz * r);
     match o.sp {
         Species::Broadleaf => {
-            draw_cube(up(r), Vec3::new(r * 0.35, r * 2.0, r * 0.35), None, bark);
-            let leaf = if pal.snow { c(0.70, 0.76, 0.72) } else { c(0.16, 0.34, 0.14) };
-            draw_cube(up(r * 2.6), Vec3::new(r * 1.8, r * 2.2, r * 1.8), None, leaf);
+            draw_cube(
+                up(r * tk * 0.9) + lean * 0.4,
+                Vec3::new(r * 0.35, r * 2.0 * tk, r * 0.35),
+                None,
+                bark,
+            );
+            let leaf = if pal.snow { c(0.70, 0.76, 0.72) } else { c(0.16 * (0.8 + 0.4 * age), 0.34 * (0.8 + 0.4 * age), 0.14) };
+            draw_cube(
+                up(r * 2.6 * tk) + lean,
+                Vec3::new(r * 1.8 * ck, r * 2.2 * ck, r * 1.8 * ck),
+                None,
+                leaf,
+            );
+            if blob {
+                // an old broadleaf carries a second, sparse canopy
+                let leaf2 = if pal.snow { c(0.62, 0.68, 0.64) } else { c(0.13, 0.28, 0.11) };
+                draw_cube(
+                    up(r * 3.1 * tk) + lean * 2.2 + Vec3::new(r * 0.7, 0.0, -r * 0.5),
+                    Vec3::new(r * 1.0 * ck, r * 1.2 * ck, r * 1.0 * ck),
+                    None,
+                    leaf2,
+                );
+            }
         }
         Species::Pine => {
             draw_cube(up(r * 0.6), Vec3::new(r * 0.3, r * 1.2, r * 0.3), None, bark);
             let (g, tip) = if pal.snow {
                 (c(0.18, 0.30, 0.22), c(0.92, 0.95, 1.0))
             } else {
-                (c(0.10, 0.26, 0.14), c(0.12, 0.30, 0.16))
+                (c(0.10 * (0.8 + 0.4 * age), 0.26 * (0.8 + 0.4 * age), 0.14), c(0.12, 0.30, 0.16))
             };
-            draw_cube(up(r * 1.7), Vec3::new(r * 2.0, r * 1.2, r * 2.0), None, g);
-            draw_cube(up(r * 2.8), Vec3::new(r * 1.4, r * 1.1, r * 1.4), None, g);
-            draw_cube(up(r * 3.8), Vec3::new(r * 0.8, r * 1.2, r * 0.8), None, tip);
+            draw_cube(up(r * 1.7 * ck) + lean * 0.5, Vec3::new(r * 2.0 * ck, r * 1.2, r * 2.0 * ck), None, g);
+            draw_cube(up(r * 2.8 * ck) + lean, Vec3::new(r * 1.4 * ck, r * 1.1, r * 1.4 * ck), None, g);
+            draw_cube(up(r * 3.8) + lean * 1.4, Vec3::new(r * 0.8, r * 1.2, r * 0.8), None, tip);
         }
         Species::Palm => {
             draw_cube(up(r * 2.0), Vec3::new(r * 0.25, r * 4.0, r * 0.25), None, Color::new(0.42, 0.32, 0.20, 1.0));
@@ -6842,16 +6965,21 @@ fn add_tree_cards(o: &Obstacle, pal: &Palette, verts: &mut Vec<Vertex>, idx: &mu
     };
     let (r, p) = (o.r, o.p);
     let up = |h: f32| p + Vec3::new(0.0, h, 0.0);
+    // issue #215: leaf cards follow the same age/form law as the cubes,
+    // so crowns and cards never disagree about where the tree ends up
+    let age = tree_age(o.p);
+    let (tk, ck, lx, lz, _) = tree_form(o.sp, age);
+    let lean = Vec3::new(lx * r, 0.0, lz * r);
     match o.sp {
         Species::Broadleaf => {
-            let base = if pal.snow { [0.70, 0.76, 0.72] } else { [0.16, 0.34, 0.14] };
-            let c0 = up(r * 2.6);
+            let base = if pal.snow { [0.70, 0.76, 0.72] } else { [0.16 * (0.8 + 0.4 * age), 0.34 * (0.8 + 0.4 * age), 0.14] };
+            let c0 = up(r * 2.6 * tk) + lean;
             for _ in 0..18 {
                 let a = rnd() * std::f32::consts::TAU;
                 let (u, v) = card_axes(a, (rnd() - 0.5) * 2.4);
                 let dir = Vec3::new(a.cos(), (rnd() - 0.4) * 0.8, a.sin()).normalize();
-                let rad = r * (0.35 + rnd() * 0.75);
-                let sz = r * (0.55 + rnd() * 0.5);
+                let rad = r * (0.35 + rnd() * 0.75) * ck;
+                let sz = r * (0.55 + rnd() * 0.5) * ck;
                 add_card(verts, idx, c0 + dir * rad, u * sz, v * sz, jit(base, rnd(), rnd(), rnd()));
             }
         }
@@ -6859,7 +6987,7 @@ fn add_tree_cards(o: &Obstacle, pal: &Palette, verts: &mut Vec<Vertex>, idx: &mu
             let (g, tip) = if pal.snow {
                 ([0.18, 0.30, 0.22], [0.92, 0.95, 1.0])
             } else {
-                ([0.10, 0.26, 0.14], [0.12, 0.30, 0.16])
+                ([0.10 * (0.8 + 0.4 * age), 0.26 * (0.8 + 0.4 * age), 0.14], [0.12, 0.30, 0.16])
             };
             for (li, (h, lr, n)) in [(1.7f32, 1.0f32, 6u32), (2.8, 0.7, 5), (3.8, 0.4, 3)].into_iter().enumerate() {
                 let col = if li == 2 { tip } else { g };
@@ -6867,8 +6995,15 @@ fn add_tree_cards(o: &Obstacle, pal: &Palette, verts: &mut Vec<Vertex>, idx: &mu
                     let a = rnd() * std::f32::consts::TAU;
                     let (u, v) = card_axes(a, (rnd() - 0.5) * 1.6);
                     let dir = Vec3::new(a.cos(), 0.0, a.sin());
-                    let sz = r * (0.45 + rnd() * 0.4);
-                    add_card(verts, idx, up(r * h) + dir * r * lr, u * sz, v * sz, jit(col, rnd(), rnd(), rnd()));
+                    let sz = r * (0.45 + rnd() * 0.4) * ck;
+                    add_card(
+                        verts,
+                        idx,
+                        up(r * h * ck) + lean * (li as f32 * 0.5) + dir * r * lr * ck,
+                        u * sz,
+                        v * sz,
+                        jit(col, rnd(), rnd(), rnd()),
+                    );
                 }
             }
         }
@@ -15510,5 +15645,71 @@ mod facades216_tests {
         assert!((rows[1] - 7.4).abs() < 1e-4 && gh < 0.6);
         let (rows, _) = window_rows(&lm[1], &lm);
         assert!(rows.len() >= 5);
+    }
+}
+
+#[cfg(test)]
+mod trees215_tests {
+    use super::*;
+
+    #[test]
+    fn tree_age_is_stable_and_in_range() {
+        for &(x, z) in &[
+            (0.0, 0.0),
+            (123.4, -567.8),
+            (-940.0, -1950.0),
+            (7.0, -320.0),
+        ] {
+            let a = tree_age(Vec3::new(x, 0.0, z));
+            assert!(a >= 0.0 && a < 1.0, "age out of range: {a}");
+            assert_eq!(a, tree_age(Vec3::new(x, 0.0, z)), "age not stable");
+            // a different tree gets a different age
+            assert!(tree_age(Vec3::new(x + 1.0, 0.0, z)) != a);
+        }
+    }
+
+    #[test]
+    fn old_broadleaves_grow_lean_and_split_their_crown() {
+        let young = tree_form(Species::Broadleaf, 0.0);
+        let old = tree_form(Species::Broadleaf, 0.9);
+        assert!(old.1 > young.1, "old crowns must be bigger");
+        assert!(old.0 > young.0, "old trunks must be taller");
+        assert!(!young.4, "a sapling has no second blob");
+        assert!(old.4, "an old broadleaf carries a second blob");
+        assert!(old.2.abs() + old.3.abs() > 0.05, "old trees lean");
+        // pines never split a blob and stay upright-ish
+        let pine = tree_form(Species::Pine, 0.9);
+        assert!(!pine.4);
+    }
+
+    #[test]
+    fn world_mix_favours_the_native_species() {
+        let winter = [Species::Broadleaf, Species::Pine, Species::DeadTree];
+        let mut pines = 0;
+        for i in 0..300 {
+            let pick = (i as f32 + 0.5) / 300.0;
+            if tree_mix_pick("WinterMood", pick, &winter) == Species::Pine {
+                pines += 1;
+            }
+        }
+        assert!(pines >= 180, "WinterMood should be mostly pine: {pines}/300");
+        let desert = [Species::Palm, Species::DeadTree];
+        let mut palms = 0;
+        for i in 0..300 {
+            if tree_mix_pick("DesertLostTemple", (i as f32 + 0.5) / 300.0, &desert) == Species::Palm {
+                palms += 1;
+            }
+        }
+        assert!(palms >= 150, "desert should be mostly palm: {palms}/300");
+        // an unlisted world keeps the uniform law
+        let plain = [Species::Broadleaf, Species::Pine, Species::DeadTree];
+        let mut counts = [0; 3];
+        for i in 0..300 {
+            let got = tree_mix_pick("Nowhere", (i as f32 + 0.5) / 300.0, &plain);
+            counts[plain.iter().position(|s| *s == got).unwrap()] += 1;
+        }
+        for c in counts {
+            assert!((80..=130).contains(&c), "uniform world got skewed: {counts:?}");
+        }
     }
 }
