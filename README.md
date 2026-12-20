@@ -1270,3 +1270,8 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Enter or F12 saves the clean frame (no HUD, no hint) to `data/photos/YYYY-MM-DD_HHMMSS.png` (UTC), followed by a white shutter flash. data/photos/ is gitignored.
 - Headless hooks: `TRYP_PHOTO=1` starts in photo mode, `TRYP_PHOTO_SNAP=<frame>` takes a photo on that frame.
 - Test: `photo_camera_moves_level_and_names_files_by_time` (81/81 pass).
+
+## Round 54: photo ceiling clamp (#97)
+
+- Photo-mode free cameras are clamped by `photo_ceil()`: a hand's width above the ground (the floor margin round 53 already had) up to `PHOTO_CEIL_M = 600.0`, above the cloud layer where there is nothing to photograph.
+- Tests: `photo97_ceiling_tests` covers the `photo_dir` attitude signs, the entry yaw/pitch roundtrip, level-heading flight, and the two-way clamp (85/85 pass).
