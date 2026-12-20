@@ -2298,6 +2298,25 @@ fn ymd_from_days(z: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
+/// Screen readback for photos and headless shots (issue #177): a plain
+/// glReadPixels of the window (RGBA rows are 4-byte aligned already).
+/// macroquad's get_screen_data() binds a fresh
+/// texture behind miniquad's back (its texture cache then hands the next
+/// frame the wrong texture) and leaks one render texture per call.
+fn read_screen() -> Image {
+    use macroquad::miniquad::gl;
+    unsafe {
+        get_internal_gl().flush();
+    }
+    let (w, h) = (screen_width() as i32, screen_height() as i32);
+    let mut bytes = vec![0u8; (w.max(0) * h.max(0) * 4) as usize];
+    unsafe {
+        gl::glReadPixels(0, 0, w, h, gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, bytes.as_mut_ptr() as *mut _);
+    }
+    // bottom-up rows, like get_screen_data(); export_png flips them
+    Image { bytes, width: w as u16, height: h as u16 }
+}
+
 /// Photo mode (issue #97): free-camera look direction for a yaw (rad,
 /// 0 looks down -Z, positive turns left like the drone) and a pitch (rad,
 /// positive looks up, clamped short of straight up/down)
@@ -8684,7 +8703,7 @@ async fn main() {
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            get_screen_data().export_png(&path.to_string_lossy());
+            read_screen().export_png(&path.to_string_lossy());
             photo_flash = 1.0;
             eprintln!("photo -> {}", path.display());
         }
@@ -10009,7 +10028,7 @@ async fn main() {
                 );
                 eprintln!("screen {}x{}", screen_width(), screen_height());
                 eprintln!("shot ghost: {:?} drone {:?} cam {:?} -> {:?} menu {}", ghost_best.at(drone.race_t).map(|g| g.0), drone.pos, cam.position, cam.target, menu);
-                let img = get_screen_data();
+                let img = read_screen();
                 eprintln!("framebuffer {}x{}", img.width as i32, img.height as i32);
                 img.export_png(path);
                 println!("shot -> {}", path);
@@ -10018,7 +10037,7 @@ async fn main() {
         if want_finish_shot {
             want_finish_shot = false;
             if let Some(p) = &finish_shot {
-                let img = get_screen_data();
+                let img = read_screen();
                 img.export_png(p);
                 eprintln!("shot on finish -> {p}");
             }
