@@ -75,6 +75,23 @@ cargo run --release          # builds into target/ and starts it
 ./target/release/bosco-tech-fpv
 ```
 
+### Updating later
+
+```sh
+cd bosco-tech-fpv
+./update.sh        # pulls the newest version, rebuilds, starts the game
+```
+
+Or do it by hand:
+
+```sh
+git pull
+cargo run --release
+```
+
+Your settings (`options.json`) and controller calibration (`controller.json`)
+survive updates — they are saved next to the game, not inside it.
+
 ### First launch
 
 The game asks to calibrate your controller: choose GAME CONTROLLER or FPV
