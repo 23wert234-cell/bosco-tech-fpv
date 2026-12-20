@@ -219,6 +219,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
   7.35, only tiny index-like pockets at 0x0 / 0x640 / 0x4ba80).
 
 ## Done since parking
+- Flight feel pass: static thrust-to-weight 2.8:1 -> 3.8:1 (WOT punch ~2.2 g
+  net instead of ~1.5 g, hover still ~64% throttle), the pitch stall cue
+  rebalanced so inverted flight holds like a real rate-mode quad, and ground
+  friction made frame-rate independent so the landing slide is the same on
+  60 Hz and 144 Hz screens. Probe tests pin all three.
 - Original race/challenge/arm SFX: the game's own gate chime, better-time
   sting, arm/disarm and challenge start/win/lose stings, BINKA-decoded and
   RMS-normalised, now wired to gate crossings (with a better-time variant
