@@ -10390,7 +10390,6 @@ mod collision_tests {
     }
 
     #[test]
-    #[test]
     fn course_ribbon_follows_the_race_line() {
         let mut pal = palette_for("QuarryValley");
         pal.seed = course_seed("QuarryValley", "");
@@ -10411,6 +10410,7 @@ mod collision_tests {
         assert!(ri.iter().all(|&i| (i as usize) < rv.len()));
     }
 
+    #[test]
     fn freestyle_worlds_get_structures_with_gaps() {
         for w in ["QuarryValley", "AlpineRide", "Paris", "Fjordland", "WinterMood"] {
             let mut pal = palette_for(w);
