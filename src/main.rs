@@ -3143,6 +3143,52 @@ fn draw_wind_marker(base: Vec3, flag: bool, wind_ms: f32, t: f32, phase: f32) {
     }
 }
 
+/// Crash marks (issue #45): a scorch scuff (or a disturbed-snow patch in
+/// snow worlds) on the ground under each crash, fading out over
+/// DECAL_LIFE seconds; session only, newest MAX_DECALS kept.
+const DECAL_LIFE: f32 = 30.0;
+const MAX_DECALS: usize = 24;
+
+#[derive(Clone, Debug)]
+struct Decal {
+    p: Vec3,
+    n: Vec3,
+    size: f32,
+    born: f32,
+    snow: bool,
+}
+
+impl Decal {
+    fn at(pos: Vec3, impact: f32, terrain: &Terrain, snow: bool, now: f32) -> Self {
+        let gy = terrain.height(pos.x, pos.z).max(0.0);
+        Decal {
+            p: Vec3::new(pos.x, gy + 0.04, pos.z),
+            n: terrain.normal(pos.x, pos.z),
+            size: (1.2 + impact * 0.08).min(4.0),
+            born: now,
+            snow,
+        }
+    }
+    /// 0..1 opacity: full for the first two thirds, then a linear fade
+    fn alpha(&self, now: f32) -> f32 {
+        let age = now - self.born;
+        if age >= DECAL_LIFE {
+            0.0
+        } else {
+            ((DECAL_LIFE - age) / (DECAL_LIFE / 3.0)).min(1.0)
+        }
+    }
+}
+
+fn push_decal(list: &mut Vec<Decal>, d: Decal, now: f32) {
+    list.retain(|x| x.alpha(now) > 0.0);
+    list.push(d);
+    if list.len() > MAX_DECALS {
+        let extra = list.len() - MAX_DECALS;
+        list.drain(..extra);
+    }
+}
+
 /// how close a gate has to be before its ground chevrons show (issue #78)
 const CHEVRON_RANGE: f32 = 150.0;
 
@@ -5121,6 +5167,7 @@ async fn main() {
     let mut prev_next = 0usize;
     let mut gate_streak = 0u32;
     let mut combo = Combo::default();
+    let mut decals: Vec<Decal> = Vec::new();
     // DisqualifySphere: >0 runs the DQ pause before the restart
     let mut disq_t = -1.0f32;
     // AC_GhostRecorder: current-run trace and the best run for replay
@@ -6151,6 +6198,9 @@ async fn main() {
         // crash feedback (issues #27/#28): shake + red flash scale with the
         // impact; a bump gives a small kick
         if drone.ev_crash {
+            // issue #45: leave a mark on the ground under the crash
+            let now = get_time() as f32;
+            push_decal(&mut decals, Decal::at(drone.pos, drone.crash_v, &terrain, cur_pal.snow, now), now);
             let k = (drone.crash_v / 15.0).clamp(0.35, 1.0);
             shake = shake.max(k);
             hit_flash = hit_flash.max(k);
@@ -6669,6 +6719,33 @@ async fn main() {
                 if frustum.sees(p + Vec3::Y * 2.0, 4.0) {
                     draw_wind_marker(p, true, ws, t, 0.6 + k as f32 * 2.3);
                 }
+            }
+        }
+        // crash marks (issue #45): two stacked flat boxes on the slope, a
+        // wide soft rim and a darker core, fading out over 30 s
+        {
+            let now = get_time() as f32;
+            for d in &decals {
+                let a = d.alpha(now);
+                if a <= 0.0 || !frustum.sees(d.p, d.size) {
+                    continue;
+                }
+                let (rim, core) = if d.snow {
+                    (Color::new(0.78, 0.80, 0.86, 0.55 * a), Color::new(0.62, 0.65, 0.72, 0.7 * a))
+                } else {
+                    (Color::new(0.10, 0.08, 0.06, 0.45 * a), Color::new(0.04, 0.03, 0.03, 0.75 * a))
+                };
+                // a per-spot twist and an offset second rim so marks don't
+                // read as identical squares
+                let twist = d.p.x * 1.3 + d.p.z * 0.7;
+                let m = Mat4::from_translation(d.p)
+                    * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, d.n))
+                    * Mat4::from_rotation_y(twist);
+                unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+                draw_cube(Vec3::ZERO, Vec3::new(d.size, 0.02, d.size * 0.7), None, rim);
+                draw_cube(Vec3::new(d.size * 0.15, 0.005, d.size * 0.1), Vec3::new(d.size * 0.7, 0.02, d.size), None, rim);
+                draw_cube(Vec3::Y * 0.015, Vec3::new(d.size * 0.55, 0.02, d.size * 0.45), None, core);
+                unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
             }
         }
         // next-gate ground chevrons (issue #78): V marks pointing through
@@ -9084,6 +9161,28 @@ mod collision_tests {
             assert!(horizon_ridge_h(x, 3.0, true) >= 25.0);
         }
         assert!((0..64).any(|k| (horizon_ridge_h(k as f32 * 0.1, 3.0, false) - horizon_ridge_h(k as f32 * 0.1, 9.0, false)).abs() > 5.0));
+    }
+
+    #[test]
+    fn crash_marks_sit_on_the_ground_fade_and_cap() {
+        let t = Terrain { h: vec![2.0; 161 * 161] };
+        let d = Decal::at(Vec3::new(5.0, 7.0, -50.0), 20.0, &t, false, 100.0);
+        assert!((d.p.y - 2.04).abs() < 1e-3, "on the ground, not where it hit: {}", d.p.y);
+        assert!((d.n - Vec3::Y).length() < 1e-3);
+        assert!(d.size > 1.2 && d.size <= 4.0);
+        assert_eq!(d.alpha(100.0), 1.0);
+        assert_eq!(d.alpha(115.0), 1.0);
+        assert!(d.alpha(125.0) > 0.0 && d.alpha(125.0) < 1.0);
+        assert_eq!(d.alpha(130.0), 0.0);
+        let mut v = Vec::new();
+        for k in 0..40 {
+            push_decal(&mut v, Decal::at(Vec3::new(k as f32, 0.0, 0.0), 10.0, &t, true, 200.0 + k as f32 * 0.1), 200.0 + k as f32 * 0.1);
+        }
+        assert_eq!(v.len(), MAX_DECALS);
+        assert_eq!(v.last().unwrap().p.x, 39.0, "newest kept");
+        // old marks are dropped once faded
+        push_decal(&mut v, Decal::at(Vec3::ZERO, 10.0, &t, true, 300.0), 300.0);
+        assert_eq!(v.len(), 1);
     }
 }
 
