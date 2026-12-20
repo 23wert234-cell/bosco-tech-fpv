@@ -1404,3 +1404,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Fake occlusion: the beams fade with view angle. They are strongest when you look toward the sun and gone when the sun is behind you. Distant beams widen and fade.
 - Drawn with the glare's additive blend but depth-tested, so hills and trunks still hide them. Off at night, in every other world, and whenever the sun is higher than about 45 degrees.
 - Test: gating by world, night, sun height and view direction; ribbon geometry fades at both ends; only trees get shafts.
+
+## Round 68: terrain LOD beyond 600 m (#119)
+
+- The static terrain mesh now decimates with distance: any 2x2 block of height cells whose four cell centres all sit beyond 600 m from the world origin is sampled at every second vertex and drawn as one quad instead of four, cutting the index count from 307200 to 143472 (-53%).
+- The all-four-cells rule is what keeps the horizon solid: a block only goes coarse when it is entirely outside the ring, so no fine cell is left wedged against a coarse neighbour and no crack opens at the boundary.
+- Cliff material follows the same rule (roughness is evaluated over the doubled cell), so the quarry walls decimate with the ground.
+- Test: the coarse law (parity + all-four-cells) and a tiling law proving every cell is covered exactly once, coarse or fine.
