@@ -220,6 +220,7 @@ PCM device — quad-snd panics harmlessly on its own thread.
 
 ## Done since parking
 
+- Terrain realism (PR #165): every map heightfield now sums three value-noise octaves (167/71/33 m) on top of the old sine base, steep faces blend the ground tint into the cliff rock colour using the baked normals, and a per-vertex speckle breaks up the flat floor tint. Maps stopped reading as one big sine wave under a flat colour.
 - Trick naming (issue #95): full rotations are tracked as world-frame
   quaternion deltas (Drone::euler clamps pitch to +-90 deg, so euler
   samples cannot see a loop past halfway). 360 about pitch names
