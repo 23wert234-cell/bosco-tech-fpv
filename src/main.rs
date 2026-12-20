@@ -822,7 +822,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 let x = -HALF + CELL * i as f32;
                 let z = -HALF + CELL * j as f32 + ZC;
                 let d2 = x * x + (z - ZC) * (z - ZC);
-                h[j * (N + 1) + i] += 46.0 * (-d2 / (2.0 * 240.0 * 240.0)).exp();
+                h[j * (N + 1) + i] += 46.0 * (-d2 / (2.0 * 320.0 * 320.0)).exp();
             }
         }
     }
