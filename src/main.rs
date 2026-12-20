@@ -9400,10 +9400,17 @@ async fn main() {
                 let turrets: Vec<Landmark> = landmarks
                     .iter()
                     .filter(|l| {
-                        (l.1.x - 5.0).abs() < 0.6 && (l.1.y - 32.0).abs() < 0.6 && (l.1.z - 5.0).abs() < 0.6
+                        // put() stores h + 1.0 as the size y (see its doc)
+                        (l.1.x - 5.0).abs() < 0.6 && (l.1.y - 33.0).abs() < 0.6 && (l.1.z - 5.0).abs() < 0.6
                     })
                     .cloned()
                     .collect();
+                if std::env::var("TRYP_BANNERDBG").is_ok() {
+                    static BANNER_DBG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !BANNER_DBG.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        eprintln!("banner: turrets {}", turrets.len());
+                    }
+                }
                 if turrets.len() == 4 {
                     let cx = turrets.iter().map(|l| l.0.x).sum::<f32>() / 4.0;
                     let cz = turrets.iter().map(|l| l.0.z).sum::<f32>() / 4.0;
