@@ -2267,8 +2267,8 @@ impl VtxFx {
                     let mut ln = 0i32;
                     // Mesa writes the log into the buffer even for short
                     // ones; passing null here segfaults on some drivers
-                    let mut log = [0i8; 2048];
-                    qgl::glGetProgramInfoLog(self.prog, 2048, &mut ln, log.as_mut_ptr());
+                    let mut log = [0u8; 2048];
+                    qgl::glGetProgramInfoLog(self.prog, 2048, &mut ln, log.as_mut_ptr() as *mut i8);
                     let n = ln.max(0) as usize;
                     eprintln!(
                         "vtx: shader link status {st} loglen {n} log {}",
