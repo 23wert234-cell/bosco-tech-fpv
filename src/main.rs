@@ -1055,6 +1055,18 @@ fn shape_dz(v: f32, expo: f32, dz: f32) -> f32 {
 // any calibration, against the largest deflection observed per axis.
 static PAD_RAW: Mutex<Option<[i16; 8]>> = Mutex::new(None);
 static PAD_MAX: Mutex<[f32; 8]> = Mutex::new([0.25; 8]);
+/// how many js nodes the poll thread has open (issue #122: hotplug notice)
+static PAD_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Hotplug edge (issue #122): Some(true) when the first pad appears,
+/// Some(false) when the last one goes, None otherwise.
+fn pad_edge(prev: usize, now: usize) -> Option<bool> {
+    match (prev, now) {
+        (0, n) if n > 0 => Some(true),
+        (p, 0) if p > 0 => Some(false),
+        _ => None,
+    }
+}
 // kernel-reported axis range (ioctl EVIOCGABS at open): the true full
 // travel per axis, so quiet axes (triggers that sit at rest and emit
 // nothing) are still known to exist and get walked during calibration.
@@ -2314,6 +2326,7 @@ fn gamepad_thread() {
                     }
                 }
             }
+            publish_pad_count(open.len());
             if open.is_empty() {
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
@@ -2369,8 +2382,23 @@ fn gamepad_thread() {
                 }
             }
             for k in dead.into_iter().rev() { open.remove(k); }
+            publish_pad_count(open.len());
         }
     });
+}
+
+/// Publish the open-node count; when the last pad goes, drop PAD_RAW so
+/// its last stick positions don't stay latched (issue #122: an unplug
+/// mid-flight used to leave the drone flying the frozen sticks). CAL is
+/// never touched here, so the calibration survives the replug.
+fn publish_pad_count(n: usize) {
+    let prev = PAD_OPEN.swap(n, std::sync::atomic::Ordering::Relaxed);
+    if n == 0 && prev > 0 {
+        if let Ok(mut p) = PAD_RAW.lock() {
+            *p = None;
+        }
+        eprintln!("gamepad: disconnected");
+    }
 }
 
 fn libc_read(fd: i32, buf: &mut [u8]) -> isize {
@@ -5351,6 +5379,11 @@ async fn main() {
     // ghost / best time / best medal belong to one course
     let mut course_key = String::from("QuarryValley/QuarryMaster");
     let mut kbd_thr = 0.0f32;
+    // hotplug state (issue #122): open pad count last frame, the notice
+    // timer (+ connected, - disconnected) and the last throttle flown
+    let mut pads_prev = PAD_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+    let mut pad_notice = 0.0f32;
+    let mut last_thr = 0.0f32;
     let mut rth = Rth::Off;
     // the pilot's own mode, restored when RTH hands back control
     let mut rth_acro = false;
@@ -5754,6 +5787,18 @@ async fn main() {
         // menu state at the top of the frame: ESC that closes the menu
         // this frame must not also toggle the pause further down
         let menu_was = menu;
+        // controller hotplug (issue #122): notice on connect/disconnect;
+        // on a disconnect the keyboard throttle takes over at the pad's
+        // last throttle so the quad doesn't drop out of the sky
+        let pads_now = PAD_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+        if let Some(up) = pad_edge(pads_prev, pads_now) {
+            pad_notice = (if up { 1.0 } else { -1.0 }) * 3.0;
+            if !up {
+                kbd_thr = last_thr;
+            }
+            eprintln!("hotplug: {}", if up { "connected" } else { "disconnected" });
+        }
+        pads_prev = pads_now;
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
             &flight_keys,
             &binds,
@@ -5767,6 +5812,7 @@ async fn main() {
         // INVERT PITCH flips the AIRFRAME response only: the stick overlay
         // keeps showing the physical stick direction, so a pilot watching
         // the overlay sees the stick move the way their hands move it
+        last_thr = thr;
         let raw_pit = pit;
         if set_invert {
             pit = -pit;
@@ -8115,6 +8161,22 @@ async fn main() {
                 draw_rectangle(x, y + 8.0, tw * (drone.repair_t / REPAIR_HOLD_S).min(1.0), 4.0, Color::new(0.45, 1.0, 0.6, 1.0));
             }
         }
+        // controller hotplug notice (issue #122)
+        if pad_notice != 0.0 {
+            let up = pad_notice > 0.0;
+            let left = pad_notice.abs();
+            let a = left.min(1.0);
+            let (msg, col) = if up {
+                let cal = if cal_now().is_some() { "CALIBRATION KEPT" } else { "NOT CALIBRATED" };
+                (format!("CONTROLLER CONNECTED - {cal}"), Color::new(0.45, 1.0, 0.6, a))
+            } else {
+                ("CONTROLLER DISCONNECTED - KEYBOARD".to_string(), Color::new(1.0, 0.6, 0.3, a))
+            };
+            let tw = measure_text(&msg, None, 22, 1.0).width;
+            hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * 0.2, 22.0, col);
+            let nl = (left - dt).max(0.0);
+            pad_notice = if up { nl } else { -nl };
+        }
         // combo + score (issue #94): multiplier with a draining window bar
         if !menu && drone.racing && !drone.finished {
             combo.tick(drone.race_t);
@@ -9982,6 +10044,17 @@ mod collision_tests {
         assert_eq!(repair_step(1.5, false, 1.0, 1.0, 0.1), (0.0, false), "must be landed");
         let _ = h;
     }
+
+    #[test]
+    fn pad_hotplug_edges() {
+        assert_eq!(pad_edge(0, 1), Some(true));
+        assert_eq!(pad_edge(0, 2), Some(true));
+        assert_eq!(pad_edge(1, 0), Some(false));
+        assert_eq!(pad_edge(2, 0), Some(false));
+        assert_eq!(pad_edge(1, 2), None, "a second pad isn't a new connect");
+        assert_eq!(pad_edge(2, 1), None);
+        assert_eq!(pad_edge(0, 0), None);
+    }
 }
 
 /// tests that touch the input globals (PAD_RAW, CAL, PAD_LATCH) run one
@@ -10049,6 +10122,18 @@ mod input_tests {
         assert!((p - KBD_SENS).abs() < 1e-3, "{p}");
         let (_, p2, _, _) = sticks(&|_| false, &key_binds_defaults(), 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
         assert!(p2 > 0.0 && p2 < p, "{p2}");
+    }
+
+    #[test]
+    fn unplugging_the_last_pad_drops_its_latched_sticks() {
+        let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        *PAD_RAW.lock().unwrap() = Some([0, 0, 30000, 0, 0, 0, 0, 0]);
+        publish_pad_count(1);
+        assert!(PAD_RAW.lock().unwrap().is_some(), "still plugged in");
+        publish_pad_count(0);
+        assert!(PAD_RAW.lock().unwrap().is_none(), "frozen sticks cleared on unplug");
+        publish_pad_count(0);
+        assert_eq!(PAD_OPEN.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 }
 

@@ -1212,3 +1212,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Repair: `repair_step` needs the quad landed (under 0.4 m AGL and 1 m/s) with throttle above 0.8 and full yaw for 2 s. Letting go resets the hold, and the motors are held off while the gesture runs so it doesn't take off.
 - HUD: red `PROPS DAMAGED - LAND, HOLD THR + YAW TO REPAIR` with a green progress bar while holding.
 - Test `hard_crash_cracks_props_until_the_repair_gesture`.
+
+## Round 49: controller hotplug (#122)
+
+- Bug fixed: unplugging the pad mid-flight left its last stick positions in `PAD_RAW`, so the quad kept flying the frozen sticks (often full throttle). The poll thread now publishes its open-node count (`PAD_OPEN`). `publish_pad_count` clears `PAD_RAW` when the last node goes, and the input falls back to the keyboard.
+- Smooth handover: on a disconnect, the keyboard throttle is seeded with the last throttle flown, so the quad keeps roughly hovering instead of dropping.
+- CAL is never touched by the poll thread, so the calibration survives an unplug/replug. The poll thread already rescanned js0–js3 every 500 ms.
+- HUD: a 3 s fading notice, either `CONTROLLER CONNECTED - CALIBRATION KEPT / NOT CALIBRATED` or `CONTROLLER DISCONNECTED - KEYBOARD`. Edges come from `pad_edge(prev, now)`, so a second pad isn't a new connect.
+- Tests `pad_hotplug_edges` and `unplugging_the_last_pad_drops_its_latched_sticks`. The container has no js device, so the HUD notice itself was not screenshot.
