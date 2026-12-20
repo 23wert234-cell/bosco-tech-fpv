@@ -6278,10 +6278,13 @@ async fn main() {
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     let look_dev = std::env::var("TRYP_LOOKDEV").is_ok();
     let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
-    // issue #77: TRYP_GATECAM=n parks the camera 14 m in front of gate n
-    let gate_cam = std::env::var("TRYP_GATECAM")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok());
+    // TRYP_GATECAM=n or n,dist parks in front of gate n at dist m (14 default)
+    let gate_cam = std::env::var("TRYP_GATECAM").ok().and_then(|s| {
+        let mut it = s.split(',');
+        let n = it.next()?.parse::<usize>().ok()?;
+        let d = it.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(14.0);
+        Some((n, d))
+    });
     let cam_tgt = env_vec3(&std::env::var("TRYP_CAMTGT").unwrap_or_default());
     let tryp_rth = std::env::var("TRYP_RTH").is_ok();
     let quad_mesh = build_quad_mesh();
@@ -8745,9 +8748,9 @@ async fn main() {
             cam.up = Vec3::Y;
         }
         // issue #77: park in front of a course gate to check its palette
-        if let Some(gi) = gate_cam {
+        if let Some((gi, gd)) = gate_cam {
             if let Some(g) = gates.get(gi) as Option<&Gate> {
-                cam.position = g.c - g.normal() * 14.0 + Vec3::new(0.0, 3.0, 0.0);
+                cam.position = g.c - g.normal() * gd + Vec3::new(0.0, 3.0, 0.0);
                 cam.target = g.c + Vec3::new(0.0, g.height() * 0.5, 0.0);
                 cam.up = Vec3::Y;
             }
