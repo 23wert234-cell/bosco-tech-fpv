@@ -4287,6 +4287,17 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             // Eiffel Tower: splayed legs, two decks, a spire
             let dx = edge + 55.0;
             let z = -260.0;
+            // the Seine: a long green-blue band crossing the basin
+            put(
+                &mut out,
+                -(edge + 20.0),
+                -420.0,
+                -1.8,
+                50.0,
+                0.5,
+                320.0,
+                Color::new(0.24, 0.36, 0.42, 1.0),
+            );
             let iron = Color::new(0.44, 0.35, 0.27, 1.0);
             for &(ox, oz) in &[(9.0f32, 9.0f32), (-9.0, 9.0), (9.0, -9.0), (-9.0, -9.0)] {
                 put(&mut out, dx + ox, z + oz, 0.0, 3.0, 22.0, 3.0, iron);
@@ -4327,11 +4338,33 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             }
             put(&mut out, dx + 10.0, z, 0.0, 18.0, 10.0, 14.0, Color::new(0.85, 0.80, 0.75, 1.0));
             put(&mut out, dx + 10.0, z, 10.0, 19.0, 2.0, 15.0, Color::new(0.65, 0.16, 0.14, 1.0));
+            // side inlet: a second water tongue behind the casino
+            put(
+                &mut out,
+                dx - 70.0,
+                z + 140.0,
+                -2.5,
+                40.0,
+                0.5,
+                120.0,
+                Color::new(0.15, 0.35, 0.50, 1.0),
+            );
         }
         "WinterMood" => {
             // ski jump: tower plus a stepped ramp melting into the course
             let dx = -(edge + 50.0);
             let z = -240.0;
+            // frozen pond off to the side: pale ice slab in a hollow
+            put(
+                &mut out,
+                edge + 60.0,
+                -380.0,
+                -1.5,
+                70.0,
+                0.5,
+                90.0,
+                Color::new(0.72, 0.82, 0.90, 1.0),
+            );
             let ice = Color::new(0.88, 0.92, 0.97, 1.0);
             put(&mut out, dx, z, 0.0, 8.0, 34.0, 8.0, Color::new(0.55, 0.60, 0.68, 1.0));
             for k in 0..10 {
@@ -4351,6 +4384,17 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             // castle on a rock stack
             let dx = edge + 65.0;
             let z = -340.0;
+            // mountain lake in the valley below the castle
+            put(
+                &mut out,
+                -(edge + 40.0),
+                -300.0,
+                -2.0,
+                80.0,
+                0.5,
+                160.0,
+                Color::new(0.18, 0.38, 0.50, 1.0),
+            );
             let rock = Color::new(0.50, 0.50, 0.52, 1.0);
             let stone = Color::new(0.75, 0.72, 0.68, 1.0);
             let mut lift = 0.0;
@@ -4367,6 +4411,30 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
         "DesertLostTemple" => {
             // ruined temple colonnade flanking the course
             let sand = Color::new(0.80, 0.72, 0.55, 1.0);
+            // oasis: water tongue + palm trunks beside the colonnade
+            put(
+                &mut out,
+                -(edge + 45.0),
+                -320.0,
+                -1.5,
+                46.0,
+                0.5,
+                70.0,
+                Color::new(0.22, 0.48, 0.52, 1.0),
+            );
+            let trunk = Color::new(0.42, 0.30, 0.18, 1.0);
+            for i in 0..4 {
+                put(
+                    &mut out,
+                    -(edge + 45.0) + (i as f32 - 1.5) * 14.0,
+                    -360.0 - (i % 2) as f32 * 10.0,
+                    0.0,
+                    1.2,
+                    9.0,
+                    1.2,
+                    trunk,
+                );
+            }
             for i in 0..6 {
                 let z = -360.0 - i as f32 * 14.0;
                 for ox in [-8.0f32, 8.0] {
@@ -4510,6 +4578,17 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
         }
         "ChinaRace" => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
+            // river under the bridge arches
+            put(
+                &mut out,
+                -80.0,
+                -300.0,
+                -1.6,
+                34.0,
+                0.5,
+                140.0,
+                Color::new(0.28, 0.40, 0.44, 1.0),
+            );
             let conc = Color::new(0.55, 0.54, 0.52, 1.0);
             let brick = Color::new(0.55, 0.35, 0.28, 1.0);
             let wood = Color::new(0.45, 0.34, 0.24, 1.0);
@@ -5197,6 +5276,153 @@ fn build_clouds(
     Mesh { vertices: vs, indices: is, texture: Some(tex.clone()) }
 }
 
+// ---- dust devils (issue #112): two or three wandering rotating dust
+// columns on the far desert floor, drifting with the WIND preset. Cheap:
+// stacked alpha quads rotated about the column axis, unlit and alpha
+// blended like the cloud layer, drawn where the clouds are so the ridges
+// occlude them.
+const DUST_N: u32 = 3;
+/// Stacked quads per column. Enough to read as a column, few enough to
+/// stay cheap under llvmpipe.
+const DUST_STACK: u32 = 12;
+/// Column height in metres and drift exaggeration on top of the wind law,
+/// same visual trick as CLOUD_DRIFT_K. Tall on purpose: the horizon ridge
+/// ring (260 m at 1500 m) hides anything shorter than ~0.17 * dist on the
+/// flat floor, so real dust-devil proportions are the only ones that read.
+const DUST_H: f32 = 150.0;
+const DUST_DRIFT_K: f32 = 1.2;
+/// Half-width of the wander box drift wraps inside, metres.
+const DUST_WRAP: f32 = 300.0;
+
+/// Deterministic per-devil anchor: bearing + radius on a far ring around
+/// the basin centre, so columns stay distant and never spawn on the course.
+fn dust_anchor(i: u32) -> (f32, f32) {
+    let a = 0.7 + i as f32 * 2.094 + 0.6 * cloud_hash(i, 11);
+    let rad = 250.0 + 450.0 * cloud_hash(i, 12);
+    (a, rad)
+}
+
+/// Pure drift law: offset downwind at time t for a WIND preset multiplier.
+/// No wrap or wobble here, so it stays testable on its own.
+fn dust_wind_drift(t: f32, wind_mult: f32) -> Vec3 {
+    cloud_wind() * (WIND_MS * wind_mult * DUST_DRIFT_K * t)
+}
+
+/// Wander law: slow sinusoidal bearing wobble plus drift downwind wrapped
+/// inside a DUST_WRAP box, so columns roam the far floor but never leave
+/// the basin. Wind multiplier scales only the drift, not the wobble.
+fn dust_center(i: u32, t: f32, wind_mult: f32) -> Vec3 {
+    let (a0, rad) = dust_anchor(i);
+    let a = a0 + 0.10 * ((t * 0.05) + i as f32).sin();
+    let w = dust_wind_drift(t, wind_mult);
+    let wrap = |v: f32| (v + DUST_WRAP).rem_euclid(2.0 * DUST_WRAP) - DUST_WRAP;
+    let dx = a.cos() * rad + wrap(w.x);
+    let dz = a.sin() * rad + wrap(w.z);
+    // clamp the radial distance so wandering columns stay on the far
+    // floor band no matter how the wrap folds them
+    let d = (dx * dx + dz * dz).sqrt().max(1e-4);
+    let dd = d.clamp(250.0, 800.0);
+    Vec3::new(dx * dd / d, 0.0, -430.0 + dz * dd / d)
+}
+
+/// Per-stack-quad column law: height up the column, orbit radius, spin
+/// angle and alpha taper. The angle advances with time so the stack reads
+/// as a rotating column; radius and height grow and alpha falls upward so
+/// the column tapers like real dust.
+fn dust_quad(i: u32, k: u32, t: f32) -> (f32, f32, f32, f32) {
+    let f = k as f32 / (DUST_STACK - 1) as f32;
+    let h = DUST_H * f;
+    let r = 4.0 + 10.0 * f;
+    let ang = t * (0.9 + 0.25 * cloud_hash(i, 13)) + k as f32 * 0.25;
+    // the puff texture multiplies this down hard, so the vertex alpha has
+    // to carry the column on its own against a hazy sky
+    let a = 0.75 * (1.0 - 0.45 * f);
+    (h, r, ang, a)
+}
+
+/// One frame of the dust-devil field: camera-facing stacked quads per
+/// column, sand-tinted, frustum-culled, unlit. Ground height is sampled
+/// per column so the columns stand on the floor.
+fn build_dust(
+    cam_pos: Vec3,
+    cam_fwd: Vec3,
+    t: f32,
+    wind_mult: f32,
+    ground: &dyn Fn(f32, f32) -> f32,
+    tex: &Texture2D,
+    frustum: &Frustum,
+) -> Mesh {
+    let mut vs: Vec<Vertex> = Vec::new();
+    let mut is: Vec<u16> = Vec::new();
+    let right0 = cam_fwd.cross(Vec3::Y).normalize();
+    // TRYP_DUSTPROBE: one opaque red column 80 m ahead - bisects the
+    // billboard pipeline (blend/depth/orientation) from the visibility law
+    let probe = std::env::var_os("TRYP_DUSTPROBE").is_some();
+    for i in 0..DUST_N {
+        if probe && i > 0 {
+            continue;
+        }
+        let c0 = if probe {
+            let f = cam_fwd.normalize();
+            Vec3::new(cam_pos.x + f.x * 80.0, 0.0, cam_pos.z + f.z * 80.0)
+        } else {
+            dust_center(i, t, wind_mult)
+        };
+        let gy = ground(c0.x, c0.z).max(0.0);
+        let c = Vec3::new(c0.x, gy, c0.z);
+        let dist = (c - cam_pos).length();
+        // near fade so columns do not pop as the camera crosses them
+        let vis = if probe { 1.0 } else { ((dist - 120.0) / 240.0).clamp(0.0, 1.0) };
+        if std::env::var_os("TRYP_DUSTDBG").is_some() {
+            eprintln!(
+                "dust{i}: c={c:?} dist={dist:.0} frustum={} vis={vis:.2}",
+                frustum.sees(c + Vec3::Y * (DUST_H * 0.5), DUST_H)
+            );
+        }
+        if !probe && !frustum.sees(c + Vec3::Y * (DUST_H * 0.5), DUST_H) {
+            continue;
+        }
+        if vis <= 0.01 {
+            continue;
+        }
+        for k in 0..DUST_STACK {
+            let (h, r, ang, a) = dust_quad(i, k, t);
+            let alpha = if probe { 1.0 } else { a * vis };
+            if alpha <= 0.003 {
+                continue;
+            }
+            let centre = c + Vec3::new(ang.cos() * r, h + 6.0, ang.sin() * r);
+            let w = 10.0 + 14.0 * (k as f32 / (DUST_STACK - 1) as f32);
+            let r2 = right0 * (w * 0.5);
+            // taller than the stack spacing so the column reads continuous
+            let u2 = Vec3::Y * 11.0;
+            // darker than the hazy desert sky, or the column vanishes into it
+            let col = if probe {
+                Color::new(0.9, 0.05, 0.05, 1.0)
+            } else {
+                Color::new(0.42, 0.33, 0.24, alpha)
+            };
+            let b = vs.len() as u16;
+            for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                vs.push(Vertex::new2(
+                    centre + r2 * du + u2 * dv,
+                    vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
+                    col,
+                ));
+            }
+            is.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+    }
+    if std::env::var_os("TRYP_DUSTDBG").is_some() {
+        eprintln!("dust: {} verts", vs.len());
+    }
+    Mesh {
+        vertices: vs,
+        indices: is,
+        texture: Some(tex.clone()),
+    }
+}
+
 /// Far horizon silhouettes (issue #79): two ridge rings around the basin
 /// centre at 1.5x and 2.2x the 1 km world radius, so every world has a
 /// skyline past its cliffs. Heights are a seeded sum of sines (stable per
@@ -5397,6 +5623,7 @@ async fn main() {
     // world material with distance fog (issue #15)
     let fog_mat = load_fog_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
+    let look_dev = std::env::var("TRYP_LOOKDEV").is_ok();
     let tryp_rth = std::env::var("TRYP_RTH").is_ok();
     let quad_mesh = build_quad_mesh();
     // per-world ground library: every decoded world surface that exists on
@@ -7664,6 +7891,16 @@ async fn main() {
             cam.up = Vec3::Y;
             set_camera(&cam);
         }
+        // dev hook: TRYP_LOOKDEV aims the camera at the first dust devil
+        if look_dev {
+            let c = dust_center(0, get_time() as f32, WIND_PRESET_MULT[wind_preset]);
+            cam.target = Vec3::new(c.x, terrain.height(c.x, c.z) + DUST_H * 0.5, c.z);
+            cam.up = Vec3::Y;
+            set_camera(&cam);
+            if std::env::var_os("TRYP_DUSTDBG").is_some() {
+                eprintln!("lookdev: pos={:?} target={:?}", cam.position, cam.target);
+            }
+        }
         // dev hook: TRYP_ROLL flips the view 180 deg (upside-down checks)
         if std::env::var("TRYP_ROLL").is_ok() {
             cam.up = cam.up * -1.0;
@@ -7704,6 +7941,20 @@ async fn main() {
                 get_time() as f32,
                 WIND_PRESET_MULT[wind_preset],
                 SUN.with(|s| s.get()),
+                &cloud_tex,
+                &frustum,
+            ));
+        }
+        // ---- dust devils (issue #112): far desert floor only; unlit
+        // alpha-blended stacked quads drifting with the WIND preset
+        if world_kind(&cur_pal.world) == WorldKind::Desert {
+            let cfwd = (cam.target - cam.position).normalize();
+            draw_mesh(&build_dust(
+                cam.position,
+                cfwd,
+                get_time() as f32,
+                WIND_PRESET_MULT[wind_preset],
+                &|x: f32, z: f32| terrain.height(x, z),
                 &cloud_tex,
                 &frustum,
             ));
@@ -10832,5 +11083,73 @@ mod trick_tests {
         assert!(fl.iter().any(|f| f.circling) && fl.iter().any(|f| !f.circling));
         let perched = fl.iter().find(|f| !f.circling).unwrap();
         assert!(perched.birds.iter().all(|b| (b.p.y - 2.15).abs() < 1e-4), "perched birds sit on the ground");
+    }
+}
+
+#[cfg(test)]
+mod dust_tests {
+    use super::*;
+
+    /// Devils stay on a far ring around the basin and their wander box
+    /// keeps them inside the basin at every time sampled.
+    #[test]
+    fn dust_devils_stay_on_the_far_floor() {
+        for i in 0..DUST_N {
+            for t in [0.0f32, 37.0, 120.0, 900.0] {
+                for wm in [0.1f32, 1.0, 5.0] {
+                    let c = dust_center(i, t, wm);
+                    let d = (Vec3::new(c.x, 0.0, c.z + 430.0)).length();
+                    assert!(
+                        (249.0..=801.0).contains(&d),
+                        "devil {i} at t={t} wm={wm} drifted to {d:.0} m"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The drift law streams downwind along cloud_wind, scales linearly
+    /// with the preset and is zero at t=0.
+    #[test]
+    fn dust_drift_follows_the_wind_preset() {
+        let w = cloud_wind();
+        let d0 = dust_wind_drift(0.0, 5.0);
+        assert!(d0.length() < 1e-6, "no wind, no drift: {d0:?}");
+        let d1 = dust_wind_drift(60.0, 1.0);
+        assert!(
+            d1.dot(w) > 0.0 && (d1 - w * (WIND_MS * DUST_DRIFT_K * 60.0)).length() < 1e-3,
+            "drift {d1:?} must follow {w:?}"
+        );
+        let d5 = dust_wind_drift(60.0, 5.0);
+        assert!(
+            (d5 - d1 * 5.0).length() < 1e-3,
+            "STRONG {d5:?} must be 5x DEFAULT {d1:?}"
+        );
+        // and the wrapped center law still moves downwind inside the band
+        let still = dust_center(1, 60.0, 0.0);
+        let blown = dust_center(1, 60.0, 1.0);
+        assert!(
+            (blown - still).dot(w) > 0.0,
+            "center offset {:?} must point downwind of {w:?}",
+            blown - still
+        );
+    }
+
+    /// The stack law: height and radius grow up the column, alpha tapers,
+    /// and the spin angle advances with time so the column rotates.
+    #[test]
+    fn dust_columns_taper_and_spin() {
+        let mut prev = (-1.0f32, -1.0f32, f32::MAX);
+        for k in 0..DUST_STACK {
+            let (h, r, _, a) = dust_quad(2, k, 3.0);
+            assert!(h >= prev.0 && h <= DUST_H, "height {h} out of order");
+            assert!(r >= prev.1, "radius {r} out of order");
+            assert!((0.30..=0.80).contains(&a), "alpha {a} out of taper range");
+            prev = (h, r, a);
+        }
+        let (_, _, ang0, _) = dust_quad(2, 4, 0.0);
+        let (_, _, ang1, _) = dust_quad(2, 4, 1.0);
+        let spin = (ang1 - ang0) % (2.0 * std::f32::consts::PI);
+        assert!(spin > 0.5 && spin < 2.0, "spin {spin} rad/s out of range");
     }
 }
