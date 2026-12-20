@@ -5384,6 +5384,201 @@ fn build_rocks(terrain: &Terrain, landmarks: &[Landmark], structs: &[Prop]) -> M
     Mesh { vertices: verts, indices: idx, texture: None }
 }
 
+/// Issue #184: foliage detail. Leaf cards on the trees plus grass tufts and
+/// bushes on the ground, ALL batched into one mesh per world so the detail
+/// costs a single draw call (the spec's budget rule). Every card is emitted
+/// with both windings, like the horizon rings, so it reads from either side.
+fn foliage_tuft_rgb(pal: &Palette) -> [f32; 3] {
+    if pal.snow {
+        return [0.72, 0.80, 0.86];
+    }
+    match pal.kind {
+        // dry yellow in desert and forge worlds, green elsewhere
+        WorldKind::Desert | WorldKind::Industrial => [0.55, 0.45, 0.20],
+        _ => [0.22, 0.36, 0.13],
+    }
+}
+
+fn add_card(verts: &mut Vec<Vertex>, idx: &mut Vec<u16>, c: Vec3, u: Vec3, v: Vec3, col: Color) {
+    let b = verts.len() as u16;
+    for [su, sv] in [[-1.0f32, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
+        verts.push(Vertex::new2(c + u * su + v * sv, Vec2::ZERO, col));
+    }
+    idx.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    idx.extend_from_slice(&[b, b + 2, b + 1, b, b + 3, b + 2]);
+}
+
+/// A random orientation pair: yaw `a` about Y, tilt `t` off horizontal. The
+/// two axes stay orthogonal and unit-length for any inputs.
+fn card_axes(a: f32, t: f32) -> (Vec3, Vec3) {
+    (
+        Vec3::new(a.cos(), 0.0, a.sin()),
+        Vec3::new(-a.sin() * t.sin(), t.cos(), a.cos() * t.sin()),
+    )
+}
+
+/// Leaf-card cluster for one standing tree, batched into the shared buffers.
+fn add_tree_cards(o: &Obstacle, pal: &Palette, verts: &mut Vec<Vertex>, idx: &mut Vec<u16>, seed: u32) {
+    let mut s = seed | 1;
+    let mut rnd = move || {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        (s >> 8) as f32 * 3.0518e-5
+    };
+    let jit = |c: [f32; 3], r1: f32, r2: f32, r3: f32| {
+        Color::new(
+            (c[0] + (r1 - 0.5) * 0.10).max(0.0),
+            (c[1] + (r2 - 0.5) * 0.10).max(0.0),
+            (c[2] + (r3 - 0.5) * 0.10).max(0.0),
+            1.0,
+        )
+    };
+    let (r, p) = (o.r, o.p);
+    let up = |h: f32| p + Vec3::new(0.0, h, 0.0);
+    match o.sp {
+        Species::Broadleaf => {
+            let base = if pal.snow { [0.70, 0.76, 0.72] } else { [0.16, 0.34, 0.14] };
+            let c0 = up(r * 2.6);
+            for _ in 0..18 {
+                let a = rnd() * std::f32::consts::TAU;
+                let (u, v) = card_axes(a, (rnd() - 0.5) * 2.4);
+                let dir = Vec3::new(a.cos(), (rnd() - 0.4) * 0.8, a.sin()).normalize();
+                let rad = r * (0.35 + rnd() * 0.75);
+                let sz = r * (0.55 + rnd() * 0.5);
+                add_card(verts, idx, c0 + dir * rad, u * sz, v * sz, jit(base, rnd(), rnd(), rnd()));
+            }
+        }
+        Species::Pine => {
+            let (g, tip) = if pal.snow {
+                ([0.18, 0.30, 0.22], [0.92, 0.95, 1.0])
+            } else {
+                ([0.10, 0.26, 0.14], [0.12, 0.30, 0.16])
+            };
+            for (li, (h, lr, n)) in [(1.7f32, 1.0f32, 6u32), (2.8, 0.7, 5), (3.8, 0.4, 3)].into_iter().enumerate() {
+                let col = if li == 2 { tip } else { g };
+                for _ in 0..n {
+                    let a = rnd() * std::f32::consts::TAU;
+                    let (u, v) = card_axes(a, (rnd() - 0.5) * 1.6);
+                    let dir = Vec3::new(a.cos(), 0.0, a.sin());
+                    let sz = r * (0.45 + rnd() * 0.4);
+                    add_card(verts, idx, up(r * h) + dir * r * lr, u * sz, v * sz, jit(col, rnd(), rnd(), rnd()));
+                }
+            }
+        }
+        Species::Palm => {
+            let f = [0.24, 0.42, 0.16];
+            let c0 = up(r * 4.0);
+            for k in 0..8u32 {
+                let a = k as f32 / 8.0 * std::f32::consts::TAU + (rnd() - 0.5) * 0.5;
+                let d = Vec3::new(a.cos(), 0.0, a.sin());
+                let w = Vec3::new(-a.sin(), 0.0, a.cos());
+                add_card(
+                    verts,
+                    idx,
+                    c0 + d * r * 0.9 - Vec3::Y * r * 0.35,
+                    w * r * 0.28,
+                    (d - Vec3::Y * 0.7) * r * 0.8,
+                    jit(f, rnd(), rnd(), rnd()),
+                );
+            }
+        }
+        // dead trees stay bare: the silhouette is the point
+        Species::DeadTree | Species::Boulder | Species::Barrier | Species::Crate => {}
+    }
+}
+
+/// Ground tufts and bushes: seeded spots off the race line and out of the
+/// keep-outs (landmarks, structures, water). Returns (pos, colour, is_bush,
+/// height, skew) so the placement law stays testable.
+fn ground_foliage(
+    pal: &Palette,
+    terr: &Terrain,
+    landmarks: &[Landmark],
+    structs: &[Prop],
+) -> Vec<(Vec3, [f32; 3], bool, f32, f32)> {
+    let prof = obstacle_profile(&pal.world, pal.kind);
+    let col = foliage_tuft_rgb(pal);
+    let mut s = ((pal.seed * 613.0).abs() as u32 | 1) + 91;
+    let mut rnd = move || {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        (s >> 8) as f32 * 3.0518e-5
+    };
+    let mut out = Vec::new();
+    for bush in [false, true] {
+        let n = if bush { 36 } else { 420 };
+        for _ in 0..n {
+            let z = -40.0 - rnd() * 1910.0;
+            let cx = pal.course.center_x(z, pal.seed);
+            let x = -950.0 + rnd() * 1900.0;
+            let rt = rnd();
+            let rh = rnd();
+            let rk = rnd();
+            let rs = rnd();
+            if (x - cx).abs() < prof.clear {
+                continue;
+            }
+            let y = terr.height(x, z);
+            if scatter_blocked(Vec3::new(x, y, z), if bush { 1.2 } else { 0.6 }, landmarks, structs) {
+                continue;
+            }
+            let shade = 0.75 + rt * 0.5;
+            out.push((
+                Vec3::new(x, y, z),
+                [col[0] * shade, col[1] * shade, col[2] * shade],
+                bush,
+                0.45 + rh * 0.4,
+                (rk - 0.5) * 0.6,
+            ));
+            let _ = rs;
+        }
+    }
+    out
+}
+
+/// One batched foliage mesh for the whole world: leaf cards on every standing
+/// tree plus the ground tufts and bushes.
+fn build_foliage(
+    obstacles: &[Obstacle],
+    pal: &Palette,
+    terr: &Terrain,
+    landmarks: &[Landmark],
+    structs: &[Prop],
+) -> Mesh {
+    if std::env::var("TRYP_FOLIODEBUG").is_ok() {
+        for o in obstacles.iter().filter(|o| o.sp.is_tree() && !o.broken()).take(3) {
+            eprintln!("foliotee: {:.1} {:.1}", o.p.x, o.p.z);
+        }
+    }
+    let mut verts = Vec::new();
+    let mut idx = Vec::new();
+    for (i, o) in obstacles.iter().enumerate() {
+        if o.broken() {
+            continue;
+        }
+        add_tree_cards(o, pal, &mut verts, &mut idx, 12345 + i as u32 * 7919);
+    }
+    for (p, col, bush, h, sk) in ground_foliage(pal, terr, landmarks, structs) {
+        let c = Color::new(col[0], col[1], col[2], 1.0);
+        if bush {
+            for k in 0..5 {
+                let a = k as f32 / 5.0 * std::f32::consts::TAU + sk;
+                let (u, v) = card_axes(a, 0.9);
+                add_card(&mut verts, &mut idx, p + Vec3::Y * h, u * h * 1.4, v * h * 1.2, c);
+            }
+        } else {
+            for k in 0..2 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_2 + sk;
+                let (u, _) = card_axes(a, 0.0);
+                add_card(&mut verts, &mut idx, p + Vec3::Y * h * 0.5, u * 0.30, Vec3::Y * h * 0.5, c);
+            }
+        }
+    }
+    Mesh { vertices: verts, indices: idx, texture: None }
+}
+
 /// oriented double-sided quad between two 3D points (gate frames / bars)
 /// World material (issue #15): the default 3D shader plus distance fog
 /// toward the world's haze colour, per fragment from the world position.
@@ -6538,6 +6733,10 @@ async fn main() {
     };
     let (mut relief, mut cliffs, mut terrain, mut rocks, mut landmarks) = make_world(&cur_pal);
     let mut obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain, &landmarks, &[]);
+    // issue #184: one batched leaf-card + ground-foliage mesh per world
+    let mut foliage = build_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &[]);
+    let mut foliage_broken = 0usize;
+    let mut foliage_dirty = false;
     // freestyle worlds are filled with fly-through structures (the original
     // maps were); racing maps keep the valley clear. Filled at start_race.
     let mut structs: Vec<Prop> = Vec::new();
@@ -7965,6 +8164,8 @@ async fn main() {
                 if !structs.is_empty() && std::env::var("TRYP_NOROCKS").is_err() {
                     rocks = build_rocks(&terrain, &landmarks, &structs);
                 }
+                foliage = build_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &structs);
+                foliage_broken = 0;
                 // the pad sits on the ground in every world, not at y = 0
                 place_on_pad(&mut drone, &terrain);
                 if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
@@ -8181,6 +8382,12 @@ async fn main() {
                         if o.broken() { " BROKEN" } else { "" }
                     );
                 }
+            }
+            // issue #184: a snapped or toppled tree drops its leaf cards
+            let nb = obstacles.iter().filter(|o| o.broken()).count();
+            if nb != foliage_broken {
+                foliage_broken = nb;
+                foliage_dirty = true;
             }
             // freestyle structures are hard AABBs: push the drone out and
             // kill the velocity component going into the box
@@ -8935,6 +9142,13 @@ async fn main() {
                 draw_obstacle(o, &cur_pal);
             }
         }
+        // issue #184: the batched foliage mesh, one draw call for every
+        // leaf card and tuft in the world
+        if foliage_dirty {
+            foliage = build_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &structs);
+            foliage_dirty = false;
+        }
+        draw_mesh(&foliage);
         // windsocks beside the course and flags on the tallest landmarks
         // (issue #106): they stream downwind, droop in calm air and flutter
         // harder as the WIND preset rises
@@ -12637,5 +12851,73 @@ mod gate77_tests {
         assert!(cb_next.r > cb_next.g && cb_next.g > cb_next.b, "cb next orange: {cb_next:?}");
         assert!(cb_flown.r < 0.5, "cb flown dim: {cb_flown:?}");
         assert!(cb_upcoming.r > 0.99, "cb upcoming white: {cb_upcoming:?}");
+    }
+}
+
+#[cfg(test)]
+mod foliage184_tests {
+    use super::*;
+
+    #[test]
+    fn tuft_colour_follows_the_world_family() {
+        let snow = palette_for("WinterMood");
+        let dry = palette_for("DesertLostTemple");
+        let green = palette_for("Paris");
+        let s = foliage_tuft_rgb(&snow);
+        let d = foliage_tuft_rgb(&dry);
+        let g = foliage_tuft_rgb(&green);
+        assert!(s[2] > s[0], "snow tufts read white-blue: {s:?}");
+        assert!(d[0] > d[2], "desert tufts read dry yellow: {d:?}");
+        assert!(g[1] > g[0] && g[1] > g[2], "park tufts read green: {g:?}");
+    }
+
+    #[test]
+    fn foliage_mesh_is_two_sided_and_deterministic() {
+        let mut pal = palette_for("QuarryValley");
+        pal.seed = course_seed("QuarryValley", "x");
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
+        let a = build_foliage(&obs, &pal, &terr, &[], &[]);
+        let b = build_foliage(&obs, &pal, &terr, &[], &[]);
+        assert!(a.vertices.len() > 4000, "enough foliage: {}", a.vertices.len());
+        // every card is one quad emitted twice: 4 verts, 6 indices each
+        assert_eq!(a.vertices.len() % 4, 0);
+        assert_eq!(a.indices.len(), a.vertices.len() / 4 * 6);
+        assert_eq!(a.vertices.len(), b.vertices.len());
+        assert!(a
+            .vertices
+            .iter()
+            .zip(&b.vertices)
+            .all(|(x, y)| x.position == y.position && x.color == y.color));
+    }
+
+    #[test]
+    fn ground_foliage_stays_off_the_race_line_and_in_the_keep_outs() {
+        let mut pal = palette_for("Paris");
+        pal.seed = course_seed("Paris", "x");
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let prof = obstacle_profile("Paris", pal.kind);
+        eprintln!("DBG clear={} kind={:?} cx500={}", prof.clear, pal.kind, pal.course.center_x(-500.0, pal.seed));
+        let spots = ground_foliage(&pal, &terr, &[], &[]);
+        eprintln!("DBG spots={} xs={:?}", spots.len(), spots.iter().take(6).map(|s| (s.0.x, s.0.z)).collect::<Vec<_>>());
+        assert!(spots.len() > 200, "enough ground foliage: {}", spots.len());
+        for (p, _, _, _, _) in &spots {
+            let cx = pal.course.center_x(p.z, pal.seed);
+            assert!((p.x - cx).abs() >= prof.clear, "tuft on the race line: {p:?}");
+        }
+        // a landmark box right in the scatter basin rejects its spot
+        let box_land: Landmark = (
+            Vec3::new(0.0, 0.0, -500.0),
+            Vec3::new(400.0, 400.0, 400.0),
+            Color::new(1.0, 1.0, 1.0, 1.0),
+        );
+        let blocked = ground_foliage(&pal, &terr, &[box_land], &[]);
+        for (p, _, _, _, _) in &blocked {
+            assert!(
+                (p.x - box_land.0.x).abs() >= box_land.1.x * 0.5 || (p.z - box_land.0.z).abs() >= box_land.1.z * 0.5,
+                "tuft inside the landmark: {p:?}"
+            );
+        }
+        assert!(blocked.len() < spots.len(), "the keep-out actually removes spots: {} vs {}", blocked.len(), spots.len());
     }
 }
