@@ -1,70 +1,113 @@
-# bosco-tech-fpv — TRYP FPV spinoff in Rust (macroquad)
+# BOSCO TECH FPV
 
-A from-scratch recreation of the original TRYP FPV game (extracted from
-`TRYP_FPV.rar` / UE5 pak chunks), in Rust with macroquad. No draum, no web
-runtime: one binary, real extracted assets.
+A free drone-flying game for Linux, written in Rust. It is a fan-made remake
+of TRYP FPV: pick a map, sit on the start pad, and race through the glowing
+gates as fast as you can — or switch to freestyle and do tricks over maps
+modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 
-## Build
+What you get:
+
+- 22 maps: racing circuits and freestyle spots based on real locations
+- Race mode (gates, timer, medals) and freestyle mode (trick scoring)
+- First-person FPV camera plus chase camera; acro and angle flight
+- A calibration screen at first launch for gamepads and FPV radios
+- Sound from the original game: menu music, propeller, wind, impacts
+
+## Install and run
+
+You need a 64-bit Linux with a desktop (X11 or Wayland), a Rust compiler and
+a C compiler. Then copy-paste the block for your distribution.
+
+### Arch Linux (and Manjaro, EndeavourOS, …)
 
 ```sh
-export CARGO_HOME=/data/agent-home/.cargo RUSTUP_HOME=/data/agent-home/.rustup \
-  PATH=/data/agent-home/.cargo/bin:/data/agent-home/toolchain-sysroot/bin:$PATH \
-  CC=/data/agent-home/toolchain-sysroot/bin/cc
-cargo build --release
+sudo pacman -S --needed rust cargo alsa-lib libx11 mesa libxkbcommon \
+     libxi libxcursor libxinerama libxrandr libxss
+git clone https://github.com/23wert234-cell/bosco-tech-fpv.git
+cd bosco-tech-fpv
+cargo run --release
 ```
 
-(`toolchain-sysroot/bin/cc` is a link-only gcc→rust-lld wrapper; the box has
-no real C compiler.)
-
-## Run
+### Debian / Ubuntu / Linux Mint
 
 ```sh
-DISPLAY=:99 ./target/release/bosco-tech-fpv   # or any X display / desktop
-```
-
-Xvfb for headless verification: `Xvfb :99 -screen 0 1280x720x24 &`.
-Headless has no PCM device — quad-snd panics harmlessly on its own thread.
-
-### Running on Debian (verified in a bare bookworm-slim container)
-
-```
-sudo apt install libx11-6 libgl1 libglx-mesa0 libasound2 \
+sudo apt install cargo build-essential libasound2-dev \
      libxkbcommon0 libxi6 libxcursor1 libxinerama1 libxrandr2 libxss1
-sudo ln -sf /usr/lib/x86_64-linux-gnu/libasound.so.2 \
-            /usr/lib/x86_64-linux-gnu/libasound.so   # or: apt install libasound2-dev
+git clone https://github.com/23wert234-cell/bosco-tech-fpv.git
+cd bosco-tech-fpv
+cargo run --release
 ```
 
-miniquad dlopens the X11/GL/Xkb libs at runtime (they are absent from `ldd`);
-`libasound` is the only direct link, and quad-alsa-sys links bare `-lasound`,
-so the `.so` symlink (or `libasound2-dev`) is required on a runtime-only box.
-On Wayland add `xwayland`. Building needs `build-essential`, `libasound2-dev`
-and a recent rustc (rustup); no X11/GL dev headers. A first test with only
-`libx11-6 libgl1 libglx-mesa0 libasound2` panics
-`LibraryNotFound(DlOpenError("libxkbcommon.so.0.0.0.0"))` — hence the full
-list above.
+If your apt says `libasound2-dev` is unknown (Ubuntu 24.04 renamed some
+packages), use `libasound2t64` and `libasound2-dev` from the same release.
 
-The host container lost its X11/Mesa/ALSA stack (no libX11/libGL/libasound
-anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
+### Fedora
 
-- `toolchain-sysroot/lib/libasound.so.2` is a stub (no_std cdylib, 21
-  `snd_*` symbols returning -1) built from `/tmp/alsastub2.rs`; link with
-  `RUSTFLAGS="-C link-arg=-Wl,-rpath,/data/agent-home/toolchain-sysroot/lib"`
-  so the runtime loader finds it.
-- `/data/agent-home/shotbox/ctx/` runs the whole thing in a throwaway
-  debian:bookworm container (docker MCP): `docker_run` on
-  `shotbox/ctx/docker-compose.yml`, game writes `shotbox/out/shot.png` via a
-  shared volume. Use `TRYP_NOMENU=1` in the compose command to shoot the race
-  HUD instead of the menu.
+```sh
+sudo dnf install cargo gcc alsa-lib-devel libX11-devel mesa-libGL-devel \
+     libxkbcommon-devel libXi-devel libXcursor-devel libXinerama-devel \
+     libXrandr-devel libXss-devel
+git clone https://github.com/23wert234-cell/bosco-tech-fpv.git
+cd bosco-tech-fpv
+cargo run --release
+```
+
+### Other distributions
+
+Same recipe with your package manager: a Rust compiler (`cargo`), a C
+compiler (`gcc`), the ALSA development files (`alsa-lib-devel` or
+`libasound2-dev`), and the X11 runtime libraries. The X11 ones are loaded by
+name at startup: `libX11`, `libGL`, `libxkbcommon`, `libXi`, `libXcursor`,
+`libXinerama`, `libXrandr`, `libXss`. If the game starts and prints
+`LibraryNotFound(libxkbcommon…)` or similar, install exactly that library.
+
+### Using Wayland
+
+The game speaks X11 and runs through XWayland, which GNOME and KDE start
+automatically. If yours is missing, install `xorg-xwayland` (Fedora) or
+`xwayland` (Debian, Arch).
+
+### Starting the game
+
+```sh
+cargo run --release          # builds into target/ and starts it
+# or, once built:
+./target/release/bosco-tech-fpv
+```
+
+### First launch
+
+The game asks to calibrate your controller: choose GAME CONTROLLER or FPV
+RADIO CONTROLLER and follow the on-screen prompts (move the sticks to every
+corner, then confirm). You can skip and calibrate later from the OPTIONS tab.
+In OPTIONS you can change volume, expo, rate profile, wind, sticks overlay,
+pitch invert, field of view, sensitivity, deadzone, music and night mode;
+settings are saved to `options.json` next to the game.
+
+## Developer notes
+
+Building in a minimal container needs the X11/GL/Xkb libraries at *runtime*
+only (they are dlopen-ed, absent from `ldd`), plus a real `libasound.so` at
+build time. Verified runtime set on Debian bookworm: `libx11-6 libgl1
+libglx-mesa0 libasound2 libxkbcommon0 libxi6 libxcursor1 libxinerama1
+libxrandr2 libxss1`; with only the first four you get
+`LibraryNotFound(DlOpenError("libxkbcommon.so.0.0.0.0"))`.
+
+Headless verification runs the game in a throwaway debian:bookworm container
+(`/data/agent-home/shotbox/ctx/`, docker compose) with Xvfb on `:99`; the game
+writes a png via `TRYP_SHOT=<path>` + `TRYP_SHOT_FRAME=<n>`. Headless has no
+PCM device — quad-snd panics harmlessly on its own thread.
 
 ## Controls
 
-- Mode-2 sticks from `/dev/input/js0` (LX yaw, LY throttle, RX roll, RY
-  pitch) or keyboard: W/S throttle, A/D yaw, arrows pitch/roll.
-- `C` FPV/chase camera, `V` angle/acro, `R` reset.
-- `B` cycle wind preset (WEAK/MID/DEFAULT/STRONG), `X` cycle rate profile
-  (the six DT_RatesProfiless names).
-- Main menu: W/S or arrows select, A/D or arrows switch tabs, Enter/click
-  launches, QUIT exits. `TRYP_NOMENU=1` skips the menu.
+- Gamepad or radio (standard Mode-2 layout: left stick throttle + yaw,
+  right stick pitch + roll), or keyboard: W/S throttle, A/D yaw, arrow keys
+  pitch and roll.
+- `C` switches first-person / chase camera, `V` angle / acro mode, `R` puts
+  the drone back on its feet.
+- `B` and `X` cycle the wind strength and the control rates in flight.
+- Main menu: W/S or arrows pick a row, A/D or arrows switch tabs, Enter or
+  click launches, QUIT exits. `Esc` pauses mid-race.
 
 ## Dev hooks (env)
 
