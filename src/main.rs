@@ -2255,7 +2255,7 @@ impl VtxFx {
                 // 4x4 blocks = the quad rasterises and the UVs are sane;
                 // flat black = the quad never draws
                 let fs_src: &str = if std::env::var_os("TRYP_VTXUV").is_some() {
-                    "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif\nvarying vec2 v_uv;\nvoid main() {\n    gl_FragColor = vec4(fract(v_uv.x * 4.0), fract(v_uv.y * 4.0), fract(gl_FragCoord.x / 64.0), 1.0);\n}"
+                    "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif\nvarying vec2 v_uv;\nuniform sampler2D u_scene;\nvoid main() {\n    gl_FragColor = vec4(texture2D(u_scene, v_uv).rgb, 1.0);\n}"
                 } else {
                     VTX_FS
                 };
@@ -2313,6 +2313,7 @@ impl VtxFx {
                     self.loc[i] = qgl::glGetUniformLocation(self.prog, n.as_ptr() as *const i8);
                 }
                 self.loc[14] = qgl::glGetUniformLocation(self.prog, b"u_p2\0".as_ptr() as *const i8);
+                eprintln!("vtx: loc scene {} prev {} apos {}", self.loc[0], self.loc[1], apos);
                 // fullscreen quad
                 qgl::glGenVertexArrays(1, &mut self.vao);
                 qgl::glBindVertexArray(self.vao);
