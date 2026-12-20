@@ -6662,6 +6662,9 @@ async fn main() {
         screen_height()
     );
     loop {
+        if frame <= 8 {
+            eprintln!("tick {tick} frame {frame} top");
+        }
         let dt = last.elapsed().as_secs_f32().min(0.05);
         last = std::time::Instant::now();
         let _ = start.elapsed().as_secs_f32();
@@ -7637,9 +7640,12 @@ async fn main() {
                 } else {
                     Vec::new()
                 };
+                if std::env::var("TRYP_NOSTRUCT").is_ok() {
+                    structs.clear();
+                }
                 // issue #182: scatter after the structures so it can avoid them
                 obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain, &landmarks, &structs);
-                if !structs.is_empty() {
+                if !structs.is_empty() && std::env::var("TRYP_NOROCKS").is_err() {
                     rocks = build_rocks(&terrain, &landmarks, &structs);
                 }
                 // the pad sits on the ground in every world, not at y = 0
@@ -7783,6 +7789,12 @@ async fn main() {
         // drone and its motors keep living behind it. Only the ESC pause
         // (PAUSED overlay) stops the sim. The old `!menu` gate froze the
         // quad mid-air with its motor droning at the last throttle.
+        if frame <= 8 || tick % 30 == 0 {
+            eprintln!(
+                "tick {tick} frame {frame} pre-update racing={} pos={:?}",
+                drone.racing, drone.pos
+            );
+        }
         if !paused && !photo {
             if flip && drone.racing {
                 pit = 1.0; // forced full-forward: proves acro keeps looping
