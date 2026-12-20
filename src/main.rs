@@ -2202,6 +2202,10 @@ struct VtxParams {
     chroma: f32,
     wash: f32,
     flick: f32,
+    // written by every preset but not sampled yet: the speck pass is the
+    // next piece of the VTX post-chain (claude); allow keeps the tree
+    // warning-clean until it lands
+    #[allow(dead_code)]
     speck: f32,
     sat: f32,
     lens: f32,
@@ -10836,9 +10840,25 @@ async fn main() {
                 if std::env::var_os("TRYP_VTXDBG").is_some() && frame % 60 == 0 {
                     eprintln!("vtx: scene_gl {scene_gl} out {out} w {w} h {h}");
                 }
-                // TRYP_VTXBLIT=0 keeps the pass running but skips the blit,
-                // to bisect crashes between the GL pass and the draw call
-                if std::env::var("TRYP_VTXBLIT").as_deref() == Ok("0") {
+                // TRYP_VTXDIRECT draws the offscreen scene texture itself
+                // (via macroquad, not the GL pass) to tell "RT is empty"
+                // from "the pass samples the wrong thing"
+                if std::env::var_os("TRYP_VTXDIRECT").is_some() {
+                    if let Some((rt, _, _)) = scene_rt.as_ref() {
+                        draw_texture_ex(
+                            &rt.texture,
+                            0.0,
+                            0.0,
+                            WHITE,
+                            DrawTextureParams {
+                                dest_size: Some(vec2(screen_width(), screen_height())),
+                                flip_y: true,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    frame += 0;
+                } else if std::env::var("TRYP_VTXBLIT").as_deref() == Ok("0") {
                     frame += 0;
                 } else {
                 let tex = macroquad::texture::Texture2D::unmanaged(miniquad::TextureId::from_raw_id(
@@ -14283,7 +14303,7 @@ mod windows107_tests {
         let mut warm = 0usize;
         for px in img.bytes.chunks(4) {
             assert_eq!(px[3], 255, "facade must stay opaque");
-            let (r, g, b) = (px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
+            let (r, _, b) = (px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
             if r > 0.5 && r > b {
                 warm += 1;
             }
@@ -14296,57 +14316,3 @@ mod windows107_tests {
     }
 }
 
-#[cfg(test)]
-mod windows107_tests {
-    use super::*;
-
-    #[test]
-    fn window_mask_is_deterministic_and_sparse() {
-        let a = window_mask(2, 3, 107);
-        let b = window_mask(2, 3, 107);
-        assert_eq!(a, b);
-        let mut lit = 0usize;
-        let mut total = 0usize;
-        for seed in 0..40u32 {
-            for i in 0..WIN_CELLS_X {
-                for j in 0..WIN_CELLS_Y {
-                    total += 1;
-                    if window_mask(i, j, seed * 7919 + 13) > 0 {
-                        lit += 1;
-                    }
-                }
-            }
-        }
-        let frac = lit as f32 / total as f32;
-        assert!(
-            (0.25..0.60).contains(&frac),
-            "lit fraction {frac} outside the sparse band"
-        );
-    }
-
-    #[test]
-    fn window_lights_are_night_city_only() {
-        assert!(city_windows_on(true, WorldKind::City));
-        assert!(!city_windows_on(false, WorldKind::City));
-        assert!(!city_windows_on(true, WorldKind::Desert));
-        assert!(!city_windows_on(true, WorldKind::Alpine));
-        assert!(!city_windows_on(true, WorldKind::Industrial));
-        assert!(city_windows_on(true, WorldKind::City));
-    }
-
-    #[test]
-    fn window_light_image_is_opaque_and_warm() {
-        let img = window_light_image();
-        assert_eq!(img.width, 64);
-        assert_eq!(img.height, 64);
-        let mut warm = 0usize;
-        for px in img.bytes.chunks(4) {
-            assert_eq!(px[3], 255);
-            if px[0] > 200 && px[1] > 120 && px[2] < 140 {
-                warm += 1;
-            }
-        }
-        let frac = warm as f32 / (64.0 * 64.0);
-        assert!(frac > 0.0 && frac < 0.5, "warm fraction {frac}");
-    }
-}
