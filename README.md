@@ -1433,3 +1433,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Purely visual: there's no collision, and the drone can fly through the train.
 - Hook: TRYP_TRAIN_T=<s> pins the train clock for headless shots. The log line `rail: crossing at ...` gives the spot.
 - Test: one train per period, arms fully down when the train arrives, lamps flashing beforehand, the crossing open and dark otherwise, the track at right angles to the leg, and the track mesh fits u16.
+
+## Round 70: the Bardwell hangar opens up (#43)
+
+- The hangar used to be a solid steel box, so nothing you park inside could ever be seen. It is now an open-front shell - back wall, two sides, a lintel over the doorway and a roof slab - and inside it sit a green charging pad with a white landing mark and one parked quad with four rotor discs, astern of the pad.
+- Every box goes through the same landmark put() path, so terrain height and course meander apply exactly as they do to every other structure.
+- Hook: TRYP_HANGARDBG=1 prints the pad's world position.
+- Test: the pad and the quad sit inside the open shell, the shell has a back and two sides but an open front, and every box stays under u16 and above ground.
