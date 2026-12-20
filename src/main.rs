@@ -2415,6 +2415,70 @@ fn orient(yaw: f32, pitch: f32, roll: f32) -> Quat {
     Quat::from_euler(EulerRot::YXZ, yaw, pitch, -roll)
 }
 
+/// issue #95: continuous per-axis rotation tracker. Each frame feeds the
+/// drone's attitude quaternion; the world-frame delta from the previous
+/// frame is split into angle * axis and projected on the world axes, so a
+/// full 360 about one axis reads as +/- 2*pi on that axis however many
+/// times it wraps mid-loop (Drone::euler clamps pitch to +-90 deg, so
+/// euler samples cannot see a loop past the halfway point). Crossing
+/// completes the trick that axis and sign name; the remainder carries over
+/// so a double reads as two completions.
+#[derive(Clone, Copy, Debug)]
+struct TrickTrack {
+    cum: [f32; 3],
+    prev: Quat,
+    primed: bool,
+}
+
+/// style bonus banked on a clean touchdown after a completed trick
+const TRICK_STYLE_BONUS: f32 = 0.5;
+
+impl TrickTrack {
+    fn new() -> Self {
+        TrickTrack {
+            cum: [0.0; 3],
+            prev: Quat::IDENTITY,
+            primed: false,
+        }
+    }
+    /// attitude quaternion this frame -> tricks completed this frame
+    fn step(&mut self, rot: Quat) -> Vec<(&'static str, f32)> {
+        let mut out = Vec::new();
+        if self.primed {
+            let qd = rot * self.prev.conjugate();
+            let v = (qd.x * qd.x + qd.y * qd.y + qd.z * qd.z).max(0.0);
+            if v > 1e-8 {
+                let lim = 2.0 * std::f32::consts::PI;
+                let ang = 2.0 * f32::atan2(v.sqrt(), qd.w);
+                let s = v.sqrt();
+                let ax = [qd.x / s, qd.y / s, qd.z / s];
+                for i in 0..3 {
+                    self.cum[i] += ang * ax[i];
+                    if self.cum[i].abs() >= lim {
+                        let sgn = self.cum[i].signum();
+                        self.cum[i] -= sgn * lim;
+                        let name = match i {
+                            0 => {
+                                if sgn > 0.0 {
+                                    "BACKFLIP"
+                                } else {
+                                    "FRONTFLIP"
+                                }
+                            }
+                            2 => "AILERON ROLL",
+                            _ => "HATY",
+                        };
+                        out.push((name, sgn));
+                    }
+                }
+            }
+        }
+        self.prev = rot;
+        self.primed = true;
+        out
+    }
+}
+
 /// issue #91: body-frame pitch rate (rad/s) for a shaped stick command
 /// (`cmd`, -1..1) at the current nose-up direction `stall` (= fwd().y,
 /// the sine of the attitude pitch, continuous through loops). High nose-up
@@ -5465,8 +5529,14 @@ async fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    let mut trick_acc = 0.0f32;
-    let mut prev_drone_rot = Quat::IDENTITY;
+    // issue #95: named-trick tracking, score and completion flash
+    let mut trick_track = TrickTrack::new();
+    let mut trick_score = 0.0f32;
+    let mut trick_pending = false;
+    let mut trick_dirty = false;
+    let mut trick_pop = 0.0f32;
+    let mut trick_pop_txt = String::new();
+    let trick_dev = std::env::var("TRYP_TRICK").is_ok();
     let mut challenge_t = 0.0f32;
     let mut challenge_missed = false;
     let mut last_course: Option<(String, String)> = None;
@@ -6683,8 +6753,11 @@ async fn main() {
                 }
                 kbd_thr = 0.0;
                 started = false;
-                trick_acc = 0.0;
-                prev_drone_rot = Quat::IDENTITY;
+                trick_track = TrickTrack::new();
+                trick_score = 0.0;
+                trick_pending = false;
+                trick_dirty = false;
+                trick_pop = 0.0;
                 challenge_missed = false;
                 sel_world = sel_world.min(worlds.len() - 1);
                 let w = &worlds[sel_world];
@@ -7008,6 +7081,9 @@ async fn main() {
         if gate_pop > 0.0 {
             gate_pop -= dt;
         }
+        if trick_pop > 0.0 {
+            trick_pop -= dt;
+        }
         // record the current run for the ghost (GHOST_DT of race time)
         if !menu && drone.racing && !drone.finished {
             ghost_rec.record(drone.race_t, drone.pos, drone.rot);
@@ -7094,10 +7170,35 @@ async fn main() {
         }
         // freestyle trick score: total attitude change while flying
         if race_mode == 1 && drone.racing {
-            let d = drone.rot.dot(prev_drone_rot).abs().min(1.0);
-            trick_acc += 2.0 * d.acos();
+            // issue #95: name full-axis rotations as they complete
+            if trick_dev {
+                drone.rot = Quat::from_euler(EulerRot::YXZ, 0.0, (get_time() as f32) * 1.1, 0.0);
+                drone.vel = Vec3::ZERO;
+            }
+            for (name, _) in trick_track.step(drone.rot) {
+                trick_score += 1.0;
+                trick_pending = true;
+                trick_dirty = false;
+                trick_pop_txt = name.to_string();
+                trick_pop = 1.4;
+                eprintln!("trick: {name} completed");
+            }
+            if drone.crash_t > 0.0 {
+                trick_dirty = true;
+                trick_pending = false;
+            }
+            // a clean touchdown after the trick banks the style bonus
+            if trick_pending {
+                let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
+                if agl < 0.35 && drone.vel.length() < 0.9 && drone.crash_t <= 0.0 {
+                    trick_pending = false;
+                    if !trick_dirty {
+                        trick_score += TRICK_STYLE_BONUS;
+                        eprintln!("trick: clean landing style bonus");
+                    }
+                }
+            }
         }
-        prev_drone_rot = drone.rot;
         if challenge_t > 0.0 && drone.racing && drone.race_t > challenge_t {
             challenge_missed = true;
         }
@@ -8042,7 +8143,7 @@ async fn main() {
         hud_text(&race_label, 16.0, 276.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.45));
         if race_mode == 1 {
             hud_text(
-                &format!("TRICKS {}", (trick_acc / (2.0 * std::f32::consts::PI)).floor()),
+                &format!("TRICK SCORE {}", trick_score),
                 16.0,
                 296.0,
                 14.0,
@@ -8267,6 +8368,18 @@ async fn main() {
                 screen_height() * 0.30,
                 30.0,
                 Color::new(0.45, 1.0, 0.6, a),
+            );
+        }
+        // issue #95: trick-name flash on completion
+        if trick_pop > 0.0 && !menu {
+            let a = trick_pop.min(0.4) / 0.4;
+            let w = measure_text(&trick_pop_txt, None, 30, 1.0).width;
+            hud_text(
+                &trick_pop_txt,
+                (screen_width() - w) / 2.0,
+                screen_height() * 0.38,
+                30.0,
+                Color::new(0.5, 1.0, 0.75, a),
             );
         }
         // next-gate marker: a diamond on the opening with its distance, or
@@ -10358,5 +10471,76 @@ mod keybind_tests {
         let cap = bind_rows(&key_binds_defaults(), Some(4));
         assert!(cap[4].contains("press any key"), "{}", cap[4]);
         assert!(cap[3].contains("RIGHT"), "{}", cap[3]);
+    }
+}
+
+#[cfg(test)]
+mod trick_tests {
+    use super::*;
+
+    /// feed `turns` full loops about `axis` (0 pitch, 1 roll, 2 yaw) in
+    /// `steps` attitude-quaternion samples; return the tricks named
+    fn sweep(axis: usize, turns: f32, steps: usize) -> Vec<(&'static str, f32)> {
+        let mut t = TrickTrack::new();
+        let mut out = Vec::new();
+        let lim = 2.0 * std::f32::consts::PI;
+        for i in 0..=steps {
+            let a = lim * turns * (i as f32) / (steps as f32);
+            let rot = match axis {
+                0 => Quat::from_euler(EulerRot::YXZ, 0.0, a, 0.0),
+                1 => Quat::from_euler(EulerRot::YXZ, 0.0, 0.0, a),
+                _ => Quat::from_euler(EulerRot::YXZ, a, 0.0, 0.0),
+            };
+            out.extend(t.step(rot));
+        }
+        out
+    }
+
+    #[test]
+    fn a_full_pitch_loop_is_named_by_direction() {
+        let up = sweep(0, 1.0, 120);
+        assert_eq!(
+            up.iter().filter(|n| n.0 == "BACKFLIP").count(),
+            1,
+            "{up:?}"
+        );
+        let down = sweep(0, -1.0, 120);
+        assert_eq!(
+            down.iter().filter(|n| n.0 == "FRONTFLIP").count(),
+            1,
+            "{down:?}"
+        );
+    }
+
+    #[test]
+    fn roll_and_yaw_loops_name_their_tricks() {
+        assert!(sweep(1, 1.0, 120).iter().any(|n| n.0 == "AILERON ROLL"));
+        assert!(sweep(1, -1.0, 120).iter().any(|n| n.0 == "AILERON ROLL"));
+        assert!(sweep(2, 1.0, 120).iter().any(|n| n.0 == "HATY"));
+        assert!(sweep(2, -1.0, 120).iter().any(|n| n.0 == "HATY"));
+    }
+
+    #[test]
+    fn antipode_crossings_and_partials_never_false_trigger() {
+        // half a loop: past the quaternion antipode but short of a full turn
+        let half = sweep(0, 0.5, 120);
+        assert!(half.is_empty(), "{half:?}");
+        // 1.25 turns: one completion, the 0.25 remainder must not double
+        let d = sweep(0, 1.25, 240);
+        assert_eq!(
+            d.iter().filter(|n| n.0 == "BACKFLIP").count(),
+            1,
+            "{d:?}"
+        );
+    }
+
+    #[test]
+    fn a_double_loop_reads_as_two_completions() {
+        let d = sweep(0, 2.0, 480);
+        assert_eq!(
+            d.iter().filter(|n| n.0 == "BACKFLIP").count(),
+            2,
+            "{d:?}"
+        );
     }
 }
