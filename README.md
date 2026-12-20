@@ -1283,3 +1283,9 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - vendor-mq is untouched.
 - The #177 artifact doesn't reproduce on this machine's Xvfb/Mesa, before or after the change, at render scales 0.75x, 1x and 1.25x. The saved photo and the following frame's shot are both clean here. Please confirm on the setup that showed it.
 - cargo test 85/85.
+
+## Round 56: grab_screen binding restore (#177)
+
+- Vendored macroquad's `grab_screen()` bound its scratch texture with raw `glBindTexture` behind miniquad's texture-cache back and never restored it, so the frame after any `get_screen_data()` call could draw with the wrong texture bound (the three-band frame #177 reported). It now saves `GL_TEXTURE_BINDING_2D` and restores it after the copy.
+- Complements round 55: the game itself no longer uses `get_screen_data()`; this makes the API correct for every caller.
+- Verified on the setup that reproduces the artifact: the frame after a snap is clean with the fix, banded without it.
