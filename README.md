@@ -1306,3 +1306,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - The start arch's top bar used to stop 1.6 m short of each post (and float 2.5 cm above them), so the frame read as three pieces. `start_arch_frame()` now overlaps bar and posts in both axes; two unit tests pin the overlaps and the beacon seating.
 - The runway, arch and beacon draw only on race courses: freestyle (an open playground) keeps no start gate or pad.
 - `TRYP_CAMPOS`/`TRYP_CAMTGT` park the camera for close-up geometry checks; the verification shots are `out/gate181{a,b,c,f}.png`.
+## Round 58: water you can splash through (#183)
+
+- A landmark counts as water when it's a flat slab (at most 2 m tall, at least 10 m wide) and clearly blue. That covers the harbour, inlet, lake, oasis, Seine, river and pool. The frozen pond is pale, so it stays ice. The surface height is the slab's exact top.
+- Crossing the surface in either direction throws a crown of droplets (more and faster for a faster crossing; they fall under gravity and fade) and plays a synthesised splash: a hiss, a falling plunk and a short bubbly tail, since the original game ships no water sound. The splash is louder at speed.
+- While under the surface the quad gets exponential drag, 1.6/s horizontal and 2.4/s vertical, so it slows visibly on the HUD speed. Water is never solid. A restart teleport out of the water doesn't count as a crossing.
+- Headless hook: `TRYP_WATER_DROP=<tick>` drops the quad into the deepest visible water. In the AlpineRide lake the log shows entry at 14 m/s and exit at 11 m/s.
+- Test: `water_slabs_splash_and_drag_but_are_not_solid`. cargo test 92/92.
