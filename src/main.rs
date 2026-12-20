@@ -2381,6 +2381,15 @@ impl VtxFx {
                 let mut px = [0u8; 4];
                 qgl::glReadPixels(640, 360, 1, 1, 0x1908u32, 0x1401u32, px.as_mut_ptr() as *mut std::ffi::c_void);
                 eprintln!("vtx: read scene tex px {:?}", px);
+                // an incomplete texture (mipmap filter, no mips) reads back
+                // from an fbo attachment but samples black in a shader
+                qgl::glBindTexture(qgl::GL_TEXTURE_2D, scene_gl);
+                let mut f = 0i32;
+                qgl::glGetTexParameteriv(qgl::GL_TEXTURE_2D, 0x2801u32, &mut f);
+                eprintln!("vtx: scene min filter now {:#x}", f);
+                qgl::glTexParameteri(qgl::GL_TEXTURE_2D, 0x2801u32, 0x2601);
+                qgl::glGenerateMipmap(qgl::GL_TEXTURE_2D);
+                qgl::glBindTexture(qgl::GL_TEXTURE_2D, 0);
                 qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, out, 0);
             }
             // attach the write target for THIS frame (ping-pong): without
