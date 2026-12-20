@@ -220,6 +220,14 @@ PCM device — quad-snd panics harmlessly on its own thread.
 
 ## Done since parking
 
+- Rebindable flight keys (issue #124): pitch/roll/yaw/throttle (both
+  directions) and pause can be rebound from a KEY BINDINGS row in OPTIONS -
+  the row opens a capture list of all nine bindings, ENTER starts capture of
+  the selected row and the next key pressed is stored, ESC cancels. Bindings
+  persist in options.json as a `keys` block (per-field serde defaults, so a
+  partial object cannot reset the others; migrate_opts fills it from factory
+  defaults on pre-#124 files). Flight decodes the bound keys per frame and
+  pause honours the rebound key alongside Escape. PR #162.
 - Sun glare (issue #81): when the view vector aligns with the palette sun,
   a radial halo is drawn at the sun's projected screen position plus ghost
   dots along the sun-to-centre line; unlit and additive, sized by FOV, faded
