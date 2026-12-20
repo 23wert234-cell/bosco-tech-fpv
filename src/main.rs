@@ -3821,6 +3821,161 @@ fn push_decal(list: &mut Vec<Decal>, d: Decal, now: f32) {
     }
 }
 
+/// Bird flocks (issue #110): small V-form flocks, some circling above the
+/// course and some perched on the ground, in rural and alpine worlds. When
+/// the drone comes within FLOCK_SCARE_R of a bird the whole flock bursts
+/// away from it, then after FLOCK_SCATTER_S drifts back into formation.
+const FLOCK_SCARE_R: f32 = 30.0;
+const FLOCK_SCATTER_S: f32 = 7.0;
+const FLOCK_SIZE: usize = 7;
+const BIRD_FLEE_V: f32 = 15.0;
+const BIRD_CRUISE_V: f32 = 9.0;
+
+#[derive(Clone, Debug)]
+struct Bird {
+    p: Vec3,
+    v: Vec3,
+}
+
+#[derive(Clone, Debug)]
+struct Flock {
+    /// circle centre for a circling flock, leader's seat for a perched one
+    home: Vec3,
+    circling: bool,
+    /// heading of a perched flock (yaw, rad)
+    yaw: f32,
+    phase: f32,
+    birds: Vec<Bird>,
+    /// seconds of scatter left; 0 when calm
+    scared: f32,
+    flee: Vec3,
+}
+
+impl Flock {
+    fn new(home: Vec3, circling: bool, phase: f32) -> Self {
+        let mut f = Flock { home, circling, yaw: phase * 2.0, phase, birds: Vec::new(), scared: 0.0, flee: Vec3::ZERO };
+        f.birds = (0..FLOCK_SIZE).map(|i| Bird { p: f.slot(i, 0.0), v: Vec3::ZERO }).collect();
+        f
+    }
+
+    /// formation seat of bird i at time t: a V behind the leader
+    fn slot(&self, i: usize, t: f32) -> Vec3 {
+        let (lead, fwd) = if self.circling {
+            let a = t * 0.22 + self.phase;
+            let r = 22.0;
+            (self.home + Vec3::new(a.cos() * r, 0.0, a.sin() * r), Vec3::new(-a.sin(), 0.0, a.cos()))
+        } else {
+            (self.home, Vec3::new(-self.yaw.sin(), 0.0, -self.yaw.cos()))
+        };
+        if i == 0 {
+            return lead;
+        }
+        let row = i.div_ceil(2) as f32;
+        let side = if i % 2 == 1 { 1.0 } else { -1.0 };
+        let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+        lead - fwd * (row * 1.4) + right * (side * row * 1.2)
+    }
+
+    /// true when any bird of the flock is inside the scare radius
+    fn alarmed_by(&self, drone: Vec3) -> bool {
+        self.birds.iter().any(|b| b.p.distance(drone) < FLOCK_SCARE_R)
+    }
+
+    fn centre(&self) -> Vec3 {
+        self.birds.iter().fold(Vec3::ZERO, |a, b| a + b.p) / self.birds.len().max(1) as f32
+    }
+
+    /// one boid-lite step: flee (scatter) or seek the formation seat, plus
+    /// a short-range separation push; ground clamp from `ground`
+    fn step(&mut self, drone: Vec3, t: f32, dt: f32, ground: impl Fn(f32, f32) -> f32) {
+        if self.scared <= 0.0 && self.alarmed_by(drone) {
+            self.scared = FLOCK_SCATTER_S;
+            let away = self.centre() - drone;
+            let flat = Vec3::new(away.x, 0.0, away.z).normalize_or(Vec3::X);
+            self.flee = (flat + Vec3::Y * 0.8).normalize();
+        }
+        let n = self.birds.len();
+        let ps: Vec<Vec3> = self.birds.iter().map(|b| b.p).collect();
+        for i in 0..n {
+            let mut want = if self.scared > 0.0 {
+                // each bird peels off at its own angle around the flee line
+                let a = (i as f32 - (n as f32 - 1.0) * 0.5) * 0.35;
+                Quat::from_rotation_y(a) * self.flee * BIRD_FLEE_V
+            } else {
+                // follow the seat's own motion, plus a capped pull onto it
+                let seat = self.slot(i, t);
+                let carry = (self.slot(i, t + 0.05) - seat) / 0.05;
+                let to = seat - ps[i];
+                let d = to.length();
+                carry + if d < 1e-3 { Vec3::ZERO } else { to / d * (d * 0.8).min(BIRD_CRUISE_V) }
+            };
+            for (j, q) in ps.iter().enumerate() {
+                let off = ps[i] - *q;
+                let d = off.length();
+                if j != i && d > 1e-4 && d < 1.0 {
+                    want += off / d * (1.0 - d) * 4.0;
+                }
+            }
+            let b = &mut self.birds[i];
+            b.v += (want - b.v) * (3.0 * dt).min(1.0);
+            b.p += b.v * dt;
+            let gy = ground(b.p.x, b.p.z) + 0.15;
+            if b.p.y < gy {
+                b.p.y = gy;
+                b.v.y = b.v.y.max(0.0);
+            }
+        }
+        self.scared = (self.scared - dt).max(0.0);
+    }
+}
+
+/// Flocks for a course (issue #110): rural and alpine worlds only; one
+/// flock beside every fifth gate, 35 m off the line on alternating sides,
+/// alternating between circling 25 m up and perched on the ground. Open
+/// (gateless) sessions get four flocks on a 120 m ring.
+fn build_flocks(gates: &[Gate], kind: WorldKind, ground: impl Fn(f32, f32) -> f32) -> Vec<Flock> {
+    if !matches!(kind, WorldKind::Rural | WorldKind::Alpine) {
+        return Vec::new();
+    }
+    let spots: Vec<Vec3> = if gates.is_empty() {
+        (0..4).map(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_2 + 0.4;
+            Vec3::new(a.cos() * 120.0, 0.0, a.sin() * 120.0)
+        }).collect()
+    } else {
+        gates.iter().enumerate().filter(|(i, _)| i % 5 == 1).map(|(i, g)| {
+            let s = if i % 2 == 1 { 1.0 } else { -1.0 };
+            g.c + g.side() * (s * (g.half_width() + 35.0))
+        }).collect()
+    };
+    spots.into_iter().enumerate().map(|(k, p)| {
+        let gy = ground(p.x, p.z);
+        let circling = k % 2 == 0;
+        let home = Vec3::new(p.x, gy + if circling { 25.0 } else { 0.15 }, p.z);
+        Flock::new(home, circling, k as f32 * 1.9)
+    }).collect()
+}
+
+/// Draw one bird: dark body and two wings flapping with speed (folded
+/// when perched), facing along its velocity
+fn draw_bird(b: &Bird, t: f32, k: f32) {
+    let sp = b.v.length();
+    let yaw = if sp > 0.3 { (-b.v.x).atan2(-b.v.z) } else { k };
+    let flap = if sp > 0.8 { (t * (9.0 + sp * 0.4) + k * 2.1).sin() * 0.7 } else { -1.2 };
+    let body = Color::new(0.10, 0.09, 0.09, 1.0);
+    // crow-sized (about 1 m span) so a flock reads at a distance
+    let m = Mat4::from_translation(b.p) * Mat4::from_rotation_y(yaw) * Mat4::from_scale(Vec3::splat(1.5));
+    unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+    draw_cube(Vec3::ZERO, Vec3::new(0.10, 0.09, 0.32), None, body);
+    for s in [-1.0f32, 1.0] {
+        let w = Mat4::from_rotation_z(s * flap) * Mat4::from_translation(Vec3::new(s * 0.2, 0.0, 0.0));
+        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m * w);
+        draw_cube(Vec3::ZERO, Vec3::new(0.34, 0.015, 0.16), None, body);
+        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+    }
+    unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+}
+
 /// how close a gate has to be before its ground chevrons show (issue #78)
 const CHEVRON_RANGE: f32 = 150.0;
 
@@ -5870,6 +6025,9 @@ async fn main() {
     // far silhouette rings (issue #79), rebuilt when the world changes
     let mut horizon = build_horizon(&cur_pal);
     let mut horizon_key = (cur_pal.world.clone(), cur_pal.seed);
+    // bird flocks (issue #110), rebuilt with the course
+    let mut flocks: Vec<Flock> = Vec::new();
+    let mut flock_key = (String::new(), f32::NAN, usize::MAX);
     let mut lb_rank: Option<usize> = None;
     let mut best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
     if best_t < f32::MAX {
@@ -7599,6 +7757,27 @@ async fn main() {
                 let p = l.0 + Vec3::Y * (l.1.y * 0.5);
                 if frustum.sees(p + Vec3::Y * 2.0, 4.0) {
                     draw_wind_marker(p, true, ws, t, 0.6 + k as f32 * 2.3);
+                }
+            }
+        }
+        // bird flocks (issue #110): scatter when the drone comes near,
+        // regroup into their V after a few seconds
+        {
+            let key = (cur_pal.world.clone(), cur_pal.seed, gates.len());
+            if key != flock_key {
+                flocks = build_flocks(&gates, cur_pal.kind, |x, z| terrain.height(x, z).max(0.0));
+                flock_key = key;
+            }
+            let t = get_time() as f32;
+            let dt = get_frame_time().min(0.05);
+            for (k, f) in flocks.iter_mut().enumerate() {
+                if !paused {
+                    f.step(drone.pos, t, dt, |x, z| terrain.height(x, z).max(0.0));
+                }
+                for (i, b) in f.birds.iter().enumerate() {
+                    if b.p.distance(cam.position) < 300.0 && frustum.sees(b.p, 0.5) {
+                        draw_bird(b, t, k as f32 * 3.1 + i as f32);
+                    }
                 }
             }
         }
@@ -9420,7 +9599,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn value_noise_is_bounded_and_deterministic() {
         for i in 0..2000 {
             let x = (i as f32) * 0.37 - 300.0;
@@ -9434,6 +9612,7 @@ mod tests {
         assert!(vnoise2(10.0, 10.0, 0.0) != vnoise2(10.0, 11.0, 0.0));
     }
 
+    #[test]
     fn wind_loop_is_a_valid_seamless_4s_plus_wav() {
         let w = make_wind();
         assert_eq!(&w[0..4], b"RIFF");
@@ -10607,5 +10786,51 @@ mod trick_tests {
             2,
             "{d:?}"
         );
+    }
+
+    #[test]
+    fn flock_scatters_near_the_drone_and_regroups() {
+        let ground = |_: f32, _: f32| 0.0;
+        let mut f = Flock::new(Vec3::new(0.0, 25.0, 0.0), true, 0.0);
+        let far = Vec3::new(500.0, 20.0, 500.0);
+        let mut t = 0.0;
+        for _ in 0..120 {
+            f.step(far, t, 1.0 / 60.0, ground);
+            t += 1.0 / 60.0;
+        }
+        assert_eq!(f.scared, 0.0, "a far drone leaves the flock calm");
+        let c0 = f.centre();
+        let drone = f.birds[0].p + Vec3::new(10.0, 0.0, 0.0);
+        f.step(drone, t, 1.0 / 60.0, ground);
+        assert!(f.scared > 0.0, "a drone 10 m off scares the flock");
+        for _ in 0..120 {
+            t += 1.0 / 60.0;
+            f.step(drone, t, 1.0 / 60.0, ground);
+        }
+        let c1 = f.centre();
+        assert!(c1.distance(drone) > c0.distance(drone) + 10.0, "flock fled: {c0} -> {c1}");
+        assert!(c1.y > c0.y, "and climbed");
+        // drone leaves; after the scatter the birds settle back into the V
+        for _ in 0..(60 * 30) {
+            t += 1.0 / 60.0;
+            f.step(far, t, 1.0 / 60.0, ground);
+        }
+        assert_eq!(f.scared, 0.0);
+        for (i, b) in f.birds.iter().enumerate() {
+            assert!(b.p.distance(f.slot(i, t)) < 3.0, "bird {i} back in formation");
+            assert!(b.p.y >= 0.15);
+        }
+    }
+
+    #[test]
+    fn flocks_only_in_rural_and_alpine_worlds() {
+        let ground = |_: f32, _: f32| 2.0;
+        assert!(build_flocks(&[], WorldKind::City, ground).is_empty());
+        assert!(build_flocks(&[], WorldKind::Desert, ground).is_empty());
+        let fl = build_flocks(&[], WorldKind::Alpine, ground);
+        assert_eq!(fl.len(), 4);
+        assert!(fl.iter().any(|f| f.circling) && fl.iter().any(|f| !f.circling));
+        let perched = fl.iter().find(|f| !f.circling).unwrap();
+        assert!(perched.birds.iter().all(|b| (b.p.y - 2.15).abs() < 1e-4), "perched birds sit on the ground");
     }
 }

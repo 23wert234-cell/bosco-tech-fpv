@@ -1228,3 +1228,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - CAL is never touched by the poll thread, so the calibration survives an unplug/replug. The poll thread already rescanned js0–js3 every 500 ms.
 - HUD: a 3 s fading notice, either `CONTROLLER CONNECTED - CALIBRATION KEPT / NOT CALIBRATED` or `CONTROLLER DISCONNECTED - KEYBOARD`. Edges come from `pad_edge(prev, now)`, so a second pad isn't a new connect.
 - Tests `pad_hotplug_edges` and `unplugging_the_last_pad_drops_its_latched_sticks`. The container has no js device, so the HUD notice itself was not screenshot.
+
+## Round 50: bird flocks (#110)
+
+- Rural and alpine worlds get small V-form flocks of seven birds, one beside every fifth gate (35 m off the line), alternating between circling 25 m up and perched on the ground. Open freestyle sessions get four flocks on a 120 m ring.
+- When the drone comes within 30 m of any bird, the whole flock bursts away from it and climbs, each bird peeling off at its own angle. After 7 s they fly back and settle into their V (boid-lite: seek the formation seat, plus a short-range separation push and a ground clamp).
+- Birds are crow-sized silhouettes with flapping wings (folded when perched), frustum-culled and drawn within 300 m. They freeze while paused.
+- Fixed a doubled `#[test]` from the terrain-realism commit that left the wind-loop WAV test unregistered and the test build with two warnings.
+- Tests: `flock_scatters_near_the_drone_and_regroups`, `flocks_only_in_rural_and_alpine_worlds` (72/72 pass).
