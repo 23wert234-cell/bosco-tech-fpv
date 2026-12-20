@@ -3516,6 +3516,116 @@ fn click_slot(seed: &mut u64, n: usize) -> usize {
 /// one-shot collision sounds (issue #14), synthesized: "thud" = a 120 ms
 /// low knock for a gate bump, "crash" = a 600 ms noisy crunch falling in
 /// pitch. 16-bit mono 22050 Hz, byte-rate = sample_rate * block_align.
+/// Water interaction (issue #183). A landmark is a water slab when it is
+/// flat (at most 2 m tall), wide and clearly blue. Frozen ice is pale, so
+/// it doesn't count. The surface is the slab's exact top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WaterRect {
+    x: f32,
+    z: f32,
+    hx: f32,
+    hz: f32,
+    top: f32,
+}
+
+fn water_rects(landmarks: &[Landmark]) -> Vec<WaterRect> {
+    landmarks
+        .iter()
+        .filter(|l| l.1.y <= 2.0 && l.1.x >= 10.0 && l.1.z >= 10.0 && l.2.b > l.2.r + 0.12)
+        .map(|l| WaterRect { x: l.0.x, z: l.0.z, hx: l.1.x * 0.5, hz: l.1.z * 0.5, top: l.0.y + l.1.y * 0.5 })
+        .collect()
+}
+
+/// the water surface height above `p`, if `p` is over a water slab
+fn water_surface(rects: &[WaterRect], p: Vec3) -> Option<f32> {
+    rects
+        .iter()
+        .filter(|w| (p.x - w.x).abs() <= w.hx && (p.z - w.z).abs() <= w.hz)
+        .map(|w| w.top)
+        .reduce(f32::max)
+}
+
+/// horizontal / vertical drag rates (1/s) while submerged
+const WATER_DRAG_H: f32 = 1.6;
+const WATER_DRAG_V: f32 = 2.4;
+
+/// velocity after one submerged step: exponential drag, a bit stronger
+/// vertically, so water slows the quad but never stops it dead
+fn water_drag(v: Vec3, dt: f32) -> Vec3 {
+    let h = (-WATER_DRAG_H * dt).exp();
+    Vec3::new(v.x * h, v.y * (-WATER_DRAG_V * dt).exp(), v.z * h)
+}
+
+/// splash droplet: position, velocity, seconds left
+type Droplet = (Vec3, Vec3, f32);
+
+/// a crown of droplets thrown up where the quad crossed the surface;
+/// more and faster droplets for a faster crossing
+fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
+    let mut st = seed | 1;
+    let mut rnd = move || {
+        st ^= st << 13;
+        st ^= st >> 17;
+        st ^= st << 5;
+        (st >> 8) as f32 / 16_777_216.0
+    };
+    let k = (speed / 12.0).clamp(0.3, 1.5);
+    let n = (18.0 + 30.0 * k) as usize;
+    (0..n)
+        .map(|_| {
+            let a = rnd() * std::f32::consts::TAU;
+            let out = (1.0 + rnd() * 3.0) * k;
+            let up = (3.0 + rnd() * 5.0) * k;
+            (at, Vec3::new(a.cos() * out, up, a.sin() * out), 0.6 + rnd() * 0.6)
+        })
+        .collect()
+}
+
+/// Splash one-shot (issue #183): synthesised, since the original game has
+/// no water sound to use. A bright noise burst for the slap, a low
+/// falling "plunk" body, and a short bubbly tail. 0.7 s, 16-bit mono
+/// 22050 Hz, byte-rate = sample_rate * block_align.
+fn make_splash() -> Vec<u8> {
+    let sr = 22050.0f32;
+    let dur = 0.7f32;
+    let n = (sr * dur) as usize;
+    let mut pcm = Vec::with_capacity(n * 2);
+    let mut rng = 0x5eed_f00du32;
+    let (mut lp, mut prev) = (0.0f32, 0.0f32);
+    let mut ph = 0.0f32;
+    for i in 0..n {
+        let t = i as f32 / sr;
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        let noise = (rng as f32 / u32::MAX as f32) * 2.0 - 1.0;
+        lp += (noise - lp) * 0.45;
+        let hp = lp - prev; // crude highpass: the hiss of the spray
+        prev = lp;
+        let slap = hp * 2.2 * (-t * 14.0).exp();
+        ph += (140.0 * (-t * 5.0).exp() + 60.0) / sr;
+        let plunk = (std::f32::consts::TAU * ph).sin() * 0.55 * (-t * 9.0).exp();
+        let bub = (std::f32::consts::TAU * ph * 7.0).sin() * 0.12 * (-t * 6.0).exp() * (t * 40.0).sin().abs();
+        let v = (slap + plunk + bub) * (t * 400.0).min(1.0);
+        pcm.extend_from_slice(&(((v * 0.8).clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&22050u32.to_le_bytes());
+    wav.extend_from_slice(&44100u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    wav
+}
+
 fn synth_hit(crash: bool) -> Vec<u8> {
     let sr = 22050.0f32;
     let dur = if crash { 0.6 } else { 0.12 };
@@ -6510,6 +6620,12 @@ async fn main() {
     let mut gate_streak = 0u32;
     let mut combo = Combo::default();
     let mut decals: Vec<Decal> = Vec::new();
+    // water interaction (issue #183)
+    let snd_splash = macroquad::audio::load_sound_from_bytes(&make_splash()).await.ok();
+    let mut droplets: Vec<Droplet> = Vec::new();
+    let mut was_wet = false;
+    let mut splash_n = 0u32;
+    let water_drop: Option<u32> = std::env::var("TRYP_WATER_DROP").ok().and_then(|v| v.parse().ok());
     // DisqualifySphere: >0 runs the DQ pause before the restart
     let mut disq_t = -1.0f32;
     // AC_GhostRecorder: current-run trace and the best run for replay
@@ -7684,6 +7800,36 @@ async fn main() {
                 !menu,
             );
             gmeter.update(drone.vel, dt);
+            // water (issue #183): splash on crossing the surface, drag while
+            // under it; never solid
+            {
+                let water = water_rects(&landmarks);
+                let wet = water_surface(&water, drone.pos).is_some_and(|top| drone.pos.y < top);
+                // a restart teleport out of the water is not a crossing
+                let surf = water_surface(&water, drone.pos);
+                if wet != was_wet && surf.is_some() {
+                    let top = surf.unwrap_or(drone.pos.y);
+                    let at = Vec3::new(drone.pos.x, top, drone.pos.z);
+                    let sp = drone.vel.length();
+                    splash_n = splash_n.wrapping_add(1);
+                    droplets.extend(splash_burst(at, sp, splash_n.wrapping_mul(2_654_435_761)));
+                    droplets.truncate(400);
+                    if let Some(snd) = &snd_splash {
+                        macroquad::audio::play_sound(
+                            snd,
+                            macroquad::audio::PlaySoundParams {
+                                looped: false,
+                                volume: ((0.35 + sp / 20.0).min(1.0) * mv).clamp(0.0, 1.0),
+                            },
+                        );
+                    }
+                    eprintln!("water: {} at {:.1} m/s", if wet { "entry" } else { "exit" }, sp);
+                }
+                if wet {
+                    drone.vel = water_drag(drone.vel, dt);
+                }
+                was_wet = wet;
+            }
             // obstacles are hard bodies (issue #29); breakable ones snap or
             // topple when hit hard enough (issue #30)
             for o in obstacles.iter_mut() {
@@ -7721,6 +7867,29 @@ async fn main() {
                         drone.vel = drone.vel - delta * vn * 1.5;
                     }
                 }
+            }
+        }
+        // dev hook: TRYP_WATER_DROP=<tick> drops the quad into the deepest
+        // visible water of the world (issue #183 verification)
+        if water_drop == Some(tick) {
+            let mut best: Option<(f32, Vec3)> = None;
+            for w in water_rects(&landmarks) {
+                for i in 0..9 {
+                    for j in 0..9 {
+                        let x = w.x + (i as f32 / 8.0 - 0.5) * 1.8 * w.hx;
+                        let z = w.z + (j as f32 / 8.0 - 0.5) * 1.8 * w.hz;
+                        let depth = w.top - terrain.height(x, z);
+                        if best.is_none_or(|b| depth > b.0) {
+                            best = Some((depth, Vec3::new(x, w.top, z)));
+                        }
+                    }
+                }
+            }
+            if let Some((depth, p)) = best {
+                drone.pos = p + Vec3::new(0.0, 0.8, 0.0);
+                drone.vel = Vec3::new(0.0, -15.0, -6.0);
+                drone.on_pad = false;
+                eprintln!("water drop: depth {depth:.1} m at {p:?}");
             }
         }
         // dev hook: TRYP_CRASH_AT=<tick> slams the drone into the ground
@@ -8446,6 +8615,22 @@ async fn main() {
                     if b.p.distance(cam.position) < 300.0 && frustum.sees(b.p, 0.5) {
                         draw_bird(b, t, k as f32 * 3.1 + i as f32);
                     }
+                }
+            }
+        }
+        // splash droplets (issue #183): fall under gravity and fade
+        {
+            let ddt = if paused || photo { 0.0 } else { get_frame_time().min(0.05) };
+            for d in droplets.iter_mut() {
+                d.1.y -= 9.81 * ddt;
+                d.0 += d.1 * ddt;
+                d.2 -= ddt;
+            }
+            droplets.retain(|d| d.2 > 0.0);
+            for d in &droplets {
+                if frustum.sees(d.0, 0.2) {
+                    let a = (d.2 / 0.4).min(1.0);
+                    draw_cube(d.0, Vec3::splat(0.14), None, Color::new(0.85, 0.93, 1.0, 0.85 * a));
                 }
             }
         }
@@ -11906,5 +12091,37 @@ mod start_gate181_tests {
         assert_eq!(env_vec3(""), None);
         assert_eq!(env_vec3("1,2"), None);
         assert_eq!(env_vec3("a,b,c"), None);
+    }
+
+    #[test]
+    fn water_slabs_splash_and_drag_but_are_not_solid() {
+        let lake: Landmark = (Vec3::new(0.0, -1.0, 0.0), Vec3::new(40.0, 1.5, 60.0), Color::new(0.18, 0.38, 0.50, 1.0));
+        let ice: Landmark = (Vec3::new(100.0, -1.0, 0.0), Vec3::new(40.0, 1.0, 40.0), Color::new(0.88, 0.92, 0.97, 1.0));
+        let hall: Landmark = (Vec3::new(-100.0, 5.0, 0.0), Vec3::new(20.0, 11.0, 20.0), Color::new(0.2, 0.3, 0.6, 1.0));
+        let w = water_rects(&[lake, ice, hall]);
+        assert_eq!(w.len(), 1, "only the blue flat slab is water");
+        // the surface is the slab top exactly, not its centre
+        assert_eq!(water_surface(&w, Vec3::new(5.0, 3.0, 10.0)), Some(-0.25));
+        assert_eq!(water_surface(&w, Vec3::new(25.0, 0.0, 0.0)), None);
+        // drag slows, more vertically, and never reverses or stops dead
+        let v0 = Vec3::new(10.0, -10.0, 0.0);
+        let mut v = v0;
+        for _ in 0..30 {
+            v = water_drag(v, 1.0 / 60.0);
+        }
+        assert!(v.x < v0.x && v.x > 4.0, "{v}");
+        assert!(v.y.abs() < v.x.abs(), "vertical drag stronger: {v}");
+        // a faster crossing throws more droplets, all upward at first
+        let slow = splash_burst(Vec3::ZERO, 3.0, 7);
+        let fast = splash_burst(Vec3::ZERO, 18.0, 7);
+        assert!(fast.len() > slow.len());
+        assert!(fast.iter().all(|d| d.1.y > 0.0 && d.2 > 0.0));
+        // the splash one-shot is a valid RIFF
+        let wav = make_splash();
+        assert_eq!(&wav[0..4], b"RIFF");
+        let sr = u32::from_le_bytes(wav[24..28].try_into().unwrap());
+        let br = u32::from_le_bytes(wav[28..32].try_into().unwrap());
+        let ba = u16::from_le_bytes(wav[32..34].try_into().unwrap()) as u32;
+        assert_eq!(br, sr * ba);
     }
 }
