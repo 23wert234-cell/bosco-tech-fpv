@@ -10911,7 +10911,7 @@ async fn main() {
                     0.0,
                     WHITE,
                     DrawTextureParams {
-                        source_rect: Some(Rect::new(0.0, 0.0, w as f32, h as f32)),
+                        source: Some(Rect::new(0.0, 0.0, w as f32, h as f32)),
                         dest_size: Some(vec2(screen_width(), screen_height())),
                         flip_y: true,
                         ..Default::default()
