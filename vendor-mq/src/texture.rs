@@ -887,7 +887,15 @@ impl Texture2D {
             #[cfg(not(target_arch = "wasm32"))]
             TextureFormat::Alpha => miniquad::gl::GL_R8,
         };
+        // miniquad caches which texture is bound and skips redundant binds;
+        // binding our scratch texture behind the cache's back leaves the
+        // cache believing something else is bound, so later draws sample the
+        // stale copy instead of their own texture. Save and restore the
+        // binding so GL and the cache stay in agreement after the grab.
+        let mut prev_binding: i32 = 0;
         unsafe {
+            // 0x8069 = GL_TEXTURE_BINDING_2D; miniquad::gl does not re-export it
+            gl::glGetIntegerv(0x8069, &mut prev_binding);
             gl::glBindTexture(gl::GL_TEXTURE_2D, raw_id);
             gl::glCopyTexImage2D(
                 gl::GL_TEXTURE_2D,
@@ -899,6 +907,7 @@ impl Texture2D {
                 params.height as _,
                 0,
             );
+            gl::glBindTexture(gl::GL_TEXTURE_2D, prev_binding as _);
         }
     }
 
