@@ -3878,6 +3878,153 @@ fn build_sun(cam: Vec3, pal: &Palette) -> Mesh {
     Mesh { vertices: vs, indices: is, texture: None }
 }
 
+// ---------------------------------------------------------------------------
+// Clouds (issue #80): a sparse layer of soft, unlit, alpha-blended cloud
+// billboards at altitude. They drift with the WIND preset direction, wrap
+// around the camera so the layer never runs out (that wrap is what makes
+// them parallax with camera motion), and fade out when they sit between the
+// camera and the sun so the sun disc stays clean.
+// ---------------------------------------------------------------------------
+
+/// Cloud billboards per frame. Sparse on purpose: the original sky reads
+/// open, not overcast.
+const CLOUD_N: u32 = 26;
+/// Half-width of the wrap box the billboards live in, metres.
+const CLOUD_R: f32 = 2600.0;
+/// Drift speed multiplier on top of WIND_MS * preset: clouds at 12 m/s
+/// (DEFAULT) would crawl; this is a visual exaggeration, not physics.
+const CLOUD_DRIFT_K: f32 = 6.0;
+
+/// Deterministic hash of (i, k) into [0,1): the cloud field must not
+/// flicker between frames, so no RNG in the draw path.
+fn cloud_hash(i: u32, k: u32) -> f32 {
+    let x = (i as f64 * 12.9898 + k as f64 * 78.233 + 1.0) * 43758.5453;
+    (x - x.floor()) as f32
+}
+
+/// Wind vector the clouds drift along: same direction law as the drone's
+/// wind push, so the layer streams downwind like the windsocks (issue #80).
+fn cloud_wind() -> Vec3 {
+    let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
+    Vec3::new(wr, 0.0, -wc)
+}
+
+/// A cloud slot: base position on a golden-angle ring and its width in
+/// metres. Heights stay above the horizon ridges so the layer reads as sky.
+fn cloud_base(i: u32) -> (Vec3, f32) {
+    let a = i as f32 * 2.3999632;
+    let rad = 500.0 + 1900.0 * cloud_hash(i, 1);
+    let y = 300.0 + 340.0 * cloud_hash(i, 2);
+    let size = 150.0 + 230.0 * cloud_hash(i, 3);
+    (Vec3::new(a.cos() * rad, y, a.sin() * rad), size)
+}
+
+/// Pure drift law: offset of the layer at time t for a WIND preset
+/// multiplier. No wrap here - that lives in cloud_center, so this stays
+/// testable on its own.
+fn cloud_drift(t: f32, wind_mult: f32) -> Vec3 {
+    cloud_wind() * (WIND_MS * wind_mult * t * CLOUD_DRIFT_K)
+}
+
+/// Wraps a cloud slot into a CLOUD_R box around the camera so the layer
+/// never runs out and parallaxes with camera motion.
+fn cloud_center(i: u32, cam: Vec3, t: f32, wind_mult: f32) -> Vec3 {
+    let (base, _size) = cloud_base(i);
+    let p = base + cloud_drift(t, wind_mult);
+    let wrap = |v: f32, c: f32| (v - c + CLOUD_R).rem_euclid(2.0 * CLOUD_R) - CLOUD_R + c;
+    Vec3::new(wrap(p.x, cam.x), base.y, wrap(p.z, cam.z))
+}
+
+/// Clouds directly between the camera and the sun fade out (issue #80):
+/// full opacity below 0.86 alignment, gone by 0.97.
+fn cloud_sun_fade(dir: Vec3, sun: Vec3) -> f32 {
+    ((0.97 - dir.dot(sun)) / 0.11).clamp(0.0, 1.0)
+}
+
+/// Soft unlit cloud puff, generated at boot: smooth radial falloff modulated
+/// by two sine octaves so silhouettes read lumpy, not circular. White RGB,
+/// alpha in the falloff.
+fn cloud_image() -> Image {
+    const N: u32 = 128;
+    let mut img = Image::gen_image_color(N as u16, N as u16, Color::new(1.0, 1.0, 1.0, 1.0));
+    for y in 0..N {
+        for x in 0..N {
+            let nx = x as f32 / (N as f32 * 0.5 - 1.0) - 1.0;
+            let ny = y as f32 / (N as f32 * 0.5 - 1.0) - 1.0;
+            let r = (nx * nx + ny * ny).sqrt();
+            let mut a = (1.0 - r).clamp(0.0, 1.0);
+            a = a * a * (3.0 - 2.0 * a); // smoothstep edge
+            let lump = 0.72
+                + 0.28
+                    * (0.5 + 0.5 * (nx * 11.0 + ny * 6.0 + 1.7).sin()
+                        * (ny * 9.0 - nx * 5.0 + 4.2).sin());
+            a *= lump;
+            if r > 0.985 {
+                a = 0.0;
+            }
+            let o = (y * N + x) as usize * 4;
+            img.bytes[o + 3] = (a * 255.0) as u8;
+        }
+    }
+    img
+}
+
+fn make_cloud_texture() -> Texture2D {
+    let t = Texture2D::from_image(&cloud_image());
+    t.set_trilinear_mipmaps();
+    t
+}
+
+/// One frame of the cloud layer: camera-facing billboards, unlit white with
+/// per-cloud alpha, frustum- and sun-culled. Drawn after the sky and before
+/// the world so terrain and props occlude them.
+fn build_clouds(
+    cam_pos: Vec3,
+    cam_fwd: Vec3,
+    t: f32,
+    wind_mult: f32,
+    sun: Vec3,
+    tex: &Texture2D,
+    frustum: &Frustum,
+) -> Mesh {
+    let mut vs: Vec<Vertex> = Vec::new();
+    let mut is: Vec<u16> = Vec::new();
+    let right0 = cam_fwd.cross(Vec3::Y).normalize();
+    let up0 = right0.cross(cam_fwd).normalize();
+    for i in 0..CLOUD_N {
+        let c = cloud_center(i, cam_pos, t, wind_mult);
+        let (_base, size) = cloud_base(i);
+        let h = size * 0.55;
+        let d = c - cam_pos;
+        let dist = d.length();
+        if !frustum.sees(c, size) {
+            continue;
+        }
+        let fade = cloud_sun_fade(d / dist, sun);
+        if fade <= 0.01 {
+            continue; // culled behind the sun direction
+        }
+        // near fade so billboards do not pop as the camera crosses them
+        let alpha = 0.55 * fade * ((dist - 150.0) / 300.0).clamp(0.0, 1.0);
+        if alpha <= 0.003 {
+            continue;
+        }
+        let r2 = right0 * (size * 0.5);
+        let u2 = up0 * (h * 0.5);
+        let col = Color::new(1.0, 1.0, 1.0, alpha);
+        let b = vs.len() as u16;
+        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            vs.push(Vertex::new2(
+                c + r2 * du + u2 * dv,
+                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
+                col,
+            ));
+        }
+        is.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    Mesh { vertices: vs, indices: is, texture: Some(tex.clone()) }
+}
+
 /// Far horizon silhouettes (issue #79): two ridge rings around the basin
 /// centre at 1.5x and 2.2x the 1 km world radius, so every world has a
 /// skyline past its cliffs. Heights are a seeded sum of sines (stable per
@@ -4071,6 +4218,8 @@ async fn main() {
     let snow_road = load_ground_texture("assets/snow_road.png").await;
     // real HUD battery icon: BC4 alpha decoded out of T_BatteryIcon.uasset
     let batt_icon = load_texture("assets/battery_icon.png").await.unwrap();
+    // soft cloud puffs for the drifting billboard layer (issue #80)
+    let cloud_tex = make_cloud_texture();
     // world material with distance fog (issue #15)
     let fog_mat = load_fog_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
@@ -6078,6 +6227,26 @@ async fn main() {
             cam.up = Vec3::Y;
             set_camera(&cam);
         }
+        // dev hook: TRYP_ROLL flips the view 180 deg (upside-down checks)
+        if std::env::var("TRYP_ROLL").is_ok() {
+            cam.up = cam.up * -1.0;
+            set_camera(&cam);
+        }
+        // dev hook: TRYP_INV rolls the drone (and its FPV camera) 180 deg so
+        // headless shots reproduce flying upside down
+        if std::env::var("TRYP_INV").is_ok() && !menu {
+            let q = Quat::from_axis_angle(Vec3::Z, std::f32::consts::PI);
+            drone.rot = drone.rot * q;
+        }
+        // dev hook: TRYP_UNDER puts the camera below the ground sheet
+        // looking up: proves whether the floor is single-sided
+        if std::env::var("TRYP_UNDER").is_ok() {
+            cam.position = Vec3::new(0.0, -60.0, -430.0);
+            cam.target = Vec3::new(0.0, 40.0, -429.0);
+            cam.up = Vec3::new(0.0, 0.0, -1.0);
+            cam.fovy = 70f32.to_radians();
+            set_camera(&cam);
+        }
         let frustum = Frustum::from_matrix(cam.matrix());
         // ---- sky (issue #15): gradient dome + sun, then the fogged world ----
         draw_mesh(&build_sky(cam.position, &cur_pal));
@@ -6087,6 +6256,21 @@ async fn main() {
             horizon_key = (cur_pal.world.clone(), cur_pal.seed);
         }
         draw_mesh(&horizon);
+        // ---- clouds (issue #80): unlit alpha-blended billboards drifting
+        // with the WIND preset and parallaxing with the camera, culled toward
+        // the sun; before the world so terrain occludes them
+        {
+            let cfwd = (cam.target - cam.position).normalize();
+            draw_mesh(&build_clouds(
+                cam.position,
+                cfwd,
+                get_time() as f32,
+                WIND_PRESET_MULT[wind_preset],
+                SUN.with(|s| s.get()),
+                &cloud_tex,
+                &frustum,
+            ));
+        }
         if let Some(m) = &fog_mat {
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
@@ -8524,5 +8708,59 @@ mod input_tests {
         assert!((p - KBD_SENS).abs() < 1e-3, "{p}");
         let (_, p2, _, _) = sticks(&|_| false, 0.3, &mut kt, 0.016, 0.016, 0.05, &mut sm);
         assert!(p2 > 0.0 && p2 < p, "{p2}");
+    }
+}
+
+#[cfg(test)]
+mod cloud_tests {
+    use super::*;
+
+    #[test]
+    fn cloud_drift_follows_the_wind_and_scales_with_the_preset() {
+        let w = cloud_wind();
+        let d1 = cloud_drift(5.0, 1.0);
+        assert!(d1.dot(w) > 0.0, "{d1:?} vs {w:?}");
+        let d5 = cloud_drift(5.0, 5.0);
+        assert!((d5.length() - 5.0 * d1.length()).abs() < 1e-3, "{d5:?} {d1:?}");
+        assert_eq!(cloud_drift(0.0, 3.0).length(), 0.0);
+    }
+
+    #[test]
+    fn cloud_centers_wrap_around_the_camera_and_keep_altitude() {
+        let cam = Vec3::new(123.0, 8.0, -456.0);
+        for i in 0..CLOUD_N {
+            let (base, _size) = cloud_base(i);
+            for t in [0.0f32, 7.3, 100.0, 3600.0] {
+                let c = cloud_center(i, cam, t, 5.0);
+                assert!((c.x - cam.x).abs() <= CLOUD_R, "i={i} t={t} {c:?}");
+                assert!((c.z - cam.z).abs() <= CLOUD_R, "i={i} t={t} {c:?}");
+                assert!((c.y - base.y).abs() < 1e-4, "i={i} t={t} {c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cloud_sun_fade_culls_toward_the_sun() {
+        let sun = Vec3::new(0.3, 0.5, 0.8).normalize();
+        assert_eq!(cloud_sun_fade(sun, sun), 0.0);
+        let perp = sun.cross(Vec3::Y).normalize();
+        assert_eq!(cloud_sun_fade(perp, sun), 1.0);
+        // a direction 0.92-aligned with the sun sits inside the fade band
+        let d = (sun * 0.92 + perp * (1.0f32 - 0.92f32 * 0.92).sqrt()).normalize();
+        let f = cloud_sun_fade(d, sun);
+        assert!((f - 0.05 / 0.11).abs() < 1e-4, "{f}");
+    }
+
+    #[test]
+    fn cloud_image_is_a_soft_white_puff() {
+        let img = cloud_image();
+        let n = 128usize;
+        let a = |x: usize, y: usize| img.bytes[(y * n + x) * 4 + 3];
+        assert_eq!(a(0, 0), 0);
+        assert_eq!(a(n - 1, n - 1), 0);
+        assert!(a(n / 2, n / 2) > 100, "{}", a(n / 2, n / 2));
+        for px in img.bytes.chunks_exact(4) {
+            assert_eq!((px[0], px[1], px[2]), (255, 255, 255));
+        }
     }
 }
