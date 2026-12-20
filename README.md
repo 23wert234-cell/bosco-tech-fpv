@@ -92,6 +92,20 @@ cargo run --release
 Your settings (`options.json`) and controller calibration (`controller.json`)
 survive updates — they are saved next to the game, not inside it.
 
+### Updating the game
+
+The game updates itself with git — there is no installer and nothing else to
+clean up. In the folder where you cloned it:
+
+```sh
+git pull
+cargo run --release
+```
+
+`git pull` fetches the newest maps and fixes, `cargo run --release` rebuilds
+and starts it. Your settings (`options.json`) and controller calibration
+(`controller.json`) live next to the game and survive updates.
+
 ### First launch
 
 The game asks to calibrate your controller: choose GAME CONTROLLER or FPV
