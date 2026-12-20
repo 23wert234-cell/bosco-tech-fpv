@@ -1275,3 +1275,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 
 - Photo-mode free cameras are clamped by `photo_ceil()`: a hand's width above the ground (the floor margin round 53 already had) up to `PHOTO_CEIL_M = 600.0`, above the cloud layer where there is nothing to photograph.
 - Tests: `photo97_ceiling_tests` covers the `photo_dir` attitude signs, the entry yaw/pitch roundtrip, level-heading flight, and the two-way clamp (85/85 pass).
+
+## Round 55: screen readback without get_screen_data (#177)
+
+- The photo snap and the TRYP_SHOT / TRYP_SHOT_ON_FINISH hooks now read the window with `read_screen()`, a plain `glReadPixels` call. They no longer use macroquad's `get_screen_data()`.
+- `get_screen_data()` creates a new render texture on every call and never frees it. It also binds that texture with a raw `glBindTexture` that miniquad's texture cache doesn't see, so the next frame can draw with the wrong texture bound. That fits the three-band frame that #177 reports right after a snap.
+- vendor-mq is untouched.
+- The #177 artifact doesn't reproduce on this machine's Xvfb/Mesa, before or after the change, at render scales 0.75x, 1x and 1.25x. The saved photo and the following frame's shot are both clean here. Please confirm on the setup that showed it.
+- cargo test 85/85.
