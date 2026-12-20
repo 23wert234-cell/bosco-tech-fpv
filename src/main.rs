@@ -3963,7 +3963,9 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain, landmarks: &[Landma
         s ^= s << 13;
         s ^= s >> 17;
         s ^= s << 5;
-        (s >> 8) as f32 * 3.0518e-5
+        // 0..1: `* 3.0518e-5` is a 15-bit scale, so this 24-bit value gave
+        // 0..512 and threw the scatter hundreds of km off the map
+        (s >> 8) as f32 / 16_777_216.0
     };
     let prof = obstacle_profile(&pal.world, pal.kind);
     let mut out = Vec::new();
@@ -5213,7 +5215,9 @@ fn build_freestyle(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Prop> {
         st ^= st << 13;
         st ^= st >> 17;
         st ^= st << 5;
-        (st >> 8) as f32 * 3.0518e-5
+        // 0..1: `* 3.0518e-5` is a 15-bit scale, so this 24-bit value gave
+        // 0..512 and threw the scatter hundreds of km off the map
+        (st >> 8) as f32 / 16_777_216.0
     };
     // box placed at world (x, z) with local offset (lx, lz), rotated in
     // whole 90 deg steps so structures face different directions while
@@ -5424,7 +5428,9 @@ fn add_tree_cards(o: &Obstacle, pal: &Palette, verts: &mut Vec<Vertex>, idx: &mu
         s ^= s << 13;
         s ^= s >> 17;
         s ^= s << 5;
-        (s >> 8) as f32 * 3.0518e-5
+        // 0..1: `* 3.0518e-5` is a 15-bit scale, so this 24-bit value gave
+        // 0..512 and threw the scatter hundreds of km off the map
+        (s >> 8) as f32 / 16_777_216.0
     };
     let jit = |c: [f32; 3], r1: f32, r2: f32, r3: f32| {
         Color::new(
@@ -5504,7 +5510,9 @@ fn ground_foliage(
         s ^= s << 13;
         s ^= s >> 17;
         s ^= s << 5;
-        (s >> 8) as f32 * 3.0518e-5
+        // 0..1: `* 3.0518e-5` is a 15-bit scale, so this 24-bit value gave
+        // 0..512 and threw the scatter hundreds of km off the map
+        (s >> 8) as f32 / 16_777_216.0
     };
     let mut out = Vec::new();
     for bush in [false, true] {
@@ -12880,9 +12888,10 @@ mod foliage184_tests {
         let a = build_foliage(&obs, &pal, &terr, &[], &[]);
         let b = build_foliage(&obs, &pal, &terr, &[], &[]);
         assert!(a.vertices.len() > 4000, "enough foliage: {}", a.vertices.len());
-        // every card is one quad emitted twice: 4 verts, 6 indices each
+        // every card is one quad indexed twice (both windings): 4 verts,
+        // 12 indices each
         assert_eq!(a.vertices.len() % 4, 0);
-        assert_eq!(a.indices.len(), a.vertices.len() / 4 * 6);
+        assert_eq!(a.indices.len(), a.vertices.len() / 4 * 12);
         assert_eq!(a.vertices.len(), b.vertices.len());
         assert!(a
             .vertices
@@ -12919,5 +12928,20 @@ mod foliage184_tests {
             );
         }
         assert!(blocked.len() < spots.len(), "the keep-out actually removes spots: {} vs {}", blocked.len(), spots.len());
+    }
+
+    #[test]
+    fn foliage_fits_u16_indices_in_every_world() {
+        // with the scatter on the map (0..1 rnd) worlds carry hundreds of
+        // trees; the one foliage mesh must stay inside u16 indices
+        for w in ["AlpineRide", "WinterMood", "Bardwell", "QuarryValley", "DesertLostTemple", "Paris"] {
+            let mut pal = palette_for(w);
+            pal.seed = course_seed(w, "x");
+            let terr = Terrain { h: vec![0.0; 161 * 161] };
+            let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
+            assert!(obs.iter().all(|o| o.p.x.abs() <= 950.0 && o.p.z <= -40.0 && o.p.z >= -1950.0), "{w}: scatter off the map");
+            let m = build_foliage(&obs, &pal, &terr, &[], &[]);
+            assert!(m.vertices.len() <= u16::MAX as usize + 1, "{w}: {} verts", m.vertices.len());
+        }
     }
 }
