@@ -4132,6 +4132,17 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             // Eiffel Tower: splayed legs, two decks, a spire
             let dx = edge + 55.0;
             let z = -260.0;
+            // the Seine: a long green-blue band crossing the basin
+            put(
+                &mut out,
+                -(edge + 20.0),
+                -420.0,
+                -1.8,
+                50.0,
+                0.5,
+                320.0,
+                Color::new(0.24, 0.36, 0.42, 1.0),
+            );
             let iron = Color::new(0.44, 0.35, 0.27, 1.0);
             for &(ox, oz) in &[(9.0f32, 9.0f32), (-9.0, 9.0), (9.0, -9.0), (-9.0, -9.0)] {
                 put(&mut out, dx + ox, z + oz, 0.0, 3.0, 22.0, 3.0, iron);
@@ -4172,11 +4183,33 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             }
             put(&mut out, dx + 10.0, z, 0.0, 18.0, 10.0, 14.0, Color::new(0.85, 0.80, 0.75, 1.0));
             put(&mut out, dx + 10.0, z, 10.0, 19.0, 2.0, 15.0, Color::new(0.65, 0.16, 0.14, 1.0));
+            // side inlet: a second water tongue behind the casino
+            put(
+                &mut out,
+                dx - 70.0,
+                z + 140.0,
+                -2.5,
+                40.0,
+                0.5,
+                120.0,
+                Color::new(0.15, 0.35, 0.50, 1.0),
+            );
         }
         "WinterMood" => {
             // ski jump: tower plus a stepped ramp melting into the course
             let dx = -(edge + 50.0);
             let z = -240.0;
+            // frozen pond off to the side: pale ice slab in a hollow
+            put(
+                &mut out,
+                edge + 60.0,
+                -380.0,
+                -1.5,
+                70.0,
+                0.5,
+                90.0,
+                Color::new(0.72, 0.82, 0.90, 1.0),
+            );
             let ice = Color::new(0.88, 0.92, 0.97, 1.0);
             put(&mut out, dx, z, 0.0, 8.0, 34.0, 8.0, Color::new(0.55, 0.60, 0.68, 1.0));
             for k in 0..10 {
@@ -4196,6 +4229,17 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             // castle on a rock stack
             let dx = edge + 65.0;
             let z = -340.0;
+            // mountain lake in the valley below the castle
+            put(
+                &mut out,
+                -(edge + 40.0),
+                -300.0,
+                -2.0,
+                80.0,
+                0.5,
+                160.0,
+                Color::new(0.18, 0.38, 0.50, 1.0),
+            );
             let rock = Color::new(0.50, 0.50, 0.52, 1.0);
             let stone = Color::new(0.75, 0.72, 0.68, 1.0);
             let mut lift = 0.0;
@@ -4212,6 +4256,30 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
         "DesertLostTemple" => {
             // ruined temple colonnade flanking the course
             let sand = Color::new(0.80, 0.72, 0.55, 1.0);
+            // oasis: water tongue + palm trunks beside the colonnade
+            put(
+                &mut out,
+                -(edge + 45.0),
+                -320.0,
+                -1.5,
+                46.0,
+                0.5,
+                70.0,
+                Color::new(0.22, 0.48, 0.52, 1.0),
+            );
+            let trunk = Color::new(0.42, 0.30, 0.18, 1.0);
+            for i in 0..4 {
+                put(
+                    &mut out,
+                    -(edge + 45.0) + (i as f32 - 1.5) * 14.0,
+                    -360.0 - (i % 2) as f32 * 10.0,
+                    0.0,
+                    1.2,
+                    9.0,
+                    1.2,
+                    trunk,
+                );
+            }
             for i in 0..6 {
                 let z = -360.0 - i as f32 * 14.0;
                 for ox in [-8.0f32, 8.0] {
@@ -4355,6 +4423,17 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
         }
         "ChinaRace" => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
+            // river under the bridge arches
+            put(
+                &mut out,
+                -80.0,
+                -300.0,
+                -1.6,
+                34.0,
+                0.5,
+                140.0,
+                Color::new(0.28, 0.40, 0.44, 1.0),
+            );
             let conc = Color::new(0.55, 0.54, 0.52, 1.0);
             let brick = Color::new(0.55, 0.35, 0.28, 1.0);
             let wood = Color::new(0.45, 0.34, 0.24, 1.0);
@@ -5099,8 +5178,10 @@ fn dust_quad(i: u32, k: u32, t: f32) -> (f32, f32, f32, f32) {
     let f = k as f32 / (DUST_STACK - 1) as f32;
     let h = DUST_H * f;
     let r = 4.0 + 10.0 * f;
-    let ang = t * (0.9 + 0.25 * cloud_hash(i, 13)) + k as f32 * 0.62;
-    let a = 0.24 * (1.0 - 0.5 * f);
+    let ang = t * (0.9 + 0.25 * cloud_hash(i, 13)) + k as f32 * 0.25;
+    // the puff texture multiplies this down hard, so the vertex alpha has
+    // to carry the column on its own against a hazy sky
+    let a = 0.75 * (1.0 - 0.45 * f);
     (h, r, ang, a)
 }
 
@@ -5119,30 +5200,53 @@ fn build_dust(
     let mut vs: Vec<Vertex> = Vec::new();
     let mut is: Vec<u16> = Vec::new();
     let right0 = cam_fwd.cross(Vec3::Y).normalize();
+    // TRYP_DUSTPROBE: one opaque red column 80 m ahead - bisects the
+    // billboard pipeline (blend/depth/orientation) from the visibility law
+    let probe = std::env::var_os("TRYP_DUSTPROBE").is_some();
     for i in 0..DUST_N {
-        let c0 = dust_center(i, t, wind_mult);
-        let gy = ground(c0.x, c0.z).max(0.0);
-        let c = Vec3::new(c0.x, gy, c0.z);
-        if !frustum.sees(c + Vec3::Y * (DUST_H * 0.5), DUST_H) {
+        if probe && i > 0 {
             continue;
         }
+        let c0 = if probe {
+            let f = cam_fwd.normalize();
+            Vec3::new(cam_pos.x + f.x * 80.0, 0.0, cam_pos.z + f.z * 80.0)
+        } else {
+            dust_center(i, t, wind_mult)
+        };
+        let gy = ground(c0.x, c0.z).max(0.0);
+        let c = Vec3::new(c0.x, gy, c0.z);
         let dist = (c - cam_pos).length();
         // near fade so columns do not pop as the camera crosses them
-        let vis = ((dist - 120.0) / 240.0).clamp(0.0, 1.0);
+        let vis = if probe { 1.0 } else { ((dist - 120.0) / 240.0).clamp(0.0, 1.0) };
+        if std::env::var_os("TRYP_DUSTDBG").is_some() {
+            eprintln!(
+                "dust{i}: c={c:?} dist={dist:.0} frustum={} vis={vis:.2}",
+                frustum.sees(c + Vec3::Y * (DUST_H * 0.5), DUST_H)
+            );
+        }
+        if !probe && !frustum.sees(c + Vec3::Y * (DUST_H * 0.5), DUST_H) {
+            continue;
+        }
         if vis <= 0.01 {
             continue;
         }
         for k in 0..DUST_STACK {
             let (h, r, ang, a) = dust_quad(i, k, t);
-            let alpha = a * vis;
+            let alpha = if probe { 1.0 } else { a * vis };
             if alpha <= 0.003 {
                 continue;
             }
             let centre = c + Vec3::new(ang.cos() * r, h + 6.0, ang.sin() * r);
             let w = 10.0 + 14.0 * (k as f32 / (DUST_STACK - 1) as f32);
             let r2 = right0 * (w * 0.5);
-            let u2 = Vec3::Y * 12.0;
-            let col = Color::new(0.78, 0.68, 0.50, alpha);
+            // taller than the stack spacing so the column reads continuous
+            let u2 = Vec3::Y * 11.0;
+            // darker than the hazy desert sky, or the column vanishes into it
+            let col = if probe {
+                Color::new(0.9, 0.05, 0.05, 1.0)
+            } else {
+                Color::new(0.42, 0.33, 0.24, alpha)
+            };
             let b = vs.len() as u16;
             for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                 vs.push(Vertex::new2(
@@ -5153,6 +5257,9 @@ fn build_dust(
             }
             is.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
         }
+    }
+    if std::env::var_os("TRYP_DUSTDBG").is_some() {
+        eprintln!("dust: {} verts", vs.len());
     }
     Mesh {
         vertices: vs,
@@ -7632,6 +7739,9 @@ async fn main() {
             cam.target = Vec3::new(c.x, terrain.height(c.x, c.z) + DUST_H * 0.5, c.z);
             cam.up = Vec3::Y;
             set_camera(&cam);
+            if std::env::var_os("TRYP_DUSTDBG").is_some() {
+                eprintln!("lookdev: pos={:?} target={:?}", cam.position, cam.target);
+            }
         }
         // dev hook: TRYP_ROLL flips the view 180 deg (upside-down checks)
         if std::env::var("TRYP_ROLL").is_ok() {
@@ -10809,7 +10919,7 @@ mod dust_tests {
             let (h, r, _, a) = dust_quad(2, k, 3.0);
             assert!(h >= prev.0 && h <= DUST_H, "height {h} out of order");
             assert!(r >= prev.1, "radius {r} out of order");
-            assert!((0.10..=0.25).contains(&a), "alpha {a} out of taper range");
+            assert!((0.30..=0.80).contains(&a), "alpha {a} out of taper range");
             prev = (h, r, a);
         }
         let (_, _, ang0, _) = dust_quad(2, 4, 0.0);
