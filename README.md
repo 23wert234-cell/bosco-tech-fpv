@@ -1417,3 +1417,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Each vertex's brightness comes from two crossed sine "normal maps" scrolling against each other, a slow third wave, and a sparse glint where the crests line up. Brightness stays within 0.82–1.18 of a slightly darkened base, so vertex colours never clip.
 - The grid is rebuilt every frame, and only for slabs in view. It needs no shader or texture.
 - Test: the grid fits u16, sits on the slab, changes over time, and brightness stays in range.
+
+## Round 69: harbour boats in SanCarlo (#108)
+
+- Three small blocky boats run their own elliptical loops on the biggest SanCarlo water slab at about 3.5 m/s, two in one direction and one the other way. Each has a coloured hull, a deck, a white cabin with a window, and a mast. They bob and rock gently on the swell, and are drawn 1.6x so they read from the course.
+- Each boat trails a wake: a strip of quads along the last 5 s of its path, bright at the stern and widening and fading back into the water colour.
+- Purely decorative: there's no collision, and they're frustum-culled.
+- Test: boats stay inside the slab, move slowly and face their direction of travel. The wake fades from bright to water colour.

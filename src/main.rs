@@ -4194,6 +4194,72 @@ fn water_rects(landmarks: &[Landmark]) -> Vec<WaterRect> {
         .collect()
 }
 
+/// boats on the SanCarlo harbour (issue #108)
+const BOAT_N: usize = 3;
+/// boat cruising speed, m/s: slow harbour traffic
+const BOAT_SPEED: f32 = 3.5;
+/// boats are modelled 5 m long and drawn 1.6x so they read from the course
+const BOAT_SCALE: f32 = 1.6;
+
+/// boat `i`'s position on the water top and its heading (unit xz) at
+/// time t: each boat runs its own elliptical loop inside the slab, well
+/// clear of the edges, some clockwise and some not
+fn boat_pose(w: &WaterRect, i: usize, t: f32) -> (Vec3, Vec3) {
+    let k = 0.55 + 0.15 * i as f32;
+    let (rx, rz) = ((w.hx * k - 6.0).max(2.0), (w.hz * k - 6.0).max(2.0));
+    let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+    // angular speed so the boat moves at about BOAT_SPEED along the loop
+    let circ = std::f32::consts::PI * (rx + rz);
+    let a = dir * (t * BOAT_SPEED / circ * std::f32::consts::TAU) + i as f32 * 2.1;
+    let (sa, ca) = a.sin_cos();
+    let p = Vec3::new(w.x + ca * rx, w.top, w.z + sa * rz);
+    let h = Vec3::new(-sa * rx * dir, 0.0, ca * rz * dir).normalize_or_zero();
+    (p, h)
+}
+
+/// the boat's wake: a strip of bright quads along the path it just ran,
+/// widening and fading back into the water colour behind it
+fn boat_wake(w: &WaterRect, i: usize, t: f32, water: Color) -> Mesh {
+    const SEG: usize = 14;
+    let mut v = Vec::with_capacity((SEG + 1) * 2);
+    for s in 0..=SEG {
+        let f = s as f32 / SEG as f32;
+        let (p, h) = boat_pose(w, i, t - f * 5.0);
+        let side = Vec3::new(-h.z, 0.0, h.x);
+        let half = (0.9 + f * 3.0) * BOAT_SCALE;
+        let k = (1.0 - f).powi(2) * 0.85;
+        let c = Color::new(
+            water.r + (1.0 - water.r) * k,
+            water.g + (1.0 - water.g) * k,
+            water.b + (1.0 - water.b) * k,
+            1.0,
+        );
+        let y = p.y + 0.06;
+        // the wake starts at the stern, 2.5 m behind the boat centre
+        let p = p - h * 2.5 * BOAT_SCALE * (1.0 - f);
+        v.push(Vertex::new2(Vec3::new(p.x, y, p.z) - side * half, Vec2::ZERO, c));
+        v.push(Vertex::new2(Vec3::new(p.x, y, p.z) + side * half, Vec2::ZERO, c));
+    }
+    let mut ix = Vec::with_capacity(SEG * 6);
+    for s in 0..SEG as u16 {
+        let q = s * 2;
+        ix.extend_from_slice(&[q, q + 1, q + 3, q, q + 3, q + 2]);
+    }
+    Mesh { vertices: v, indices: ix, texture: None }
+}
+
+/// a small blocky boat: hull, deck cabin and a mast, drawn around the
+/// origin facing +z (the caller rotates it onto its heading)
+fn draw_boat(i: usize) {
+    let hull = [Color::new(0.85, 0.22, 0.18, 1.0), Color::new(0.95, 0.95, 0.92, 1.0), Color::new(0.20, 0.38, 0.70, 1.0)][i % 3];
+    draw_cube(vec3(0.0, 0.35, 0.0), vec3(2.2, 0.9, 5.2), None, hull);
+    draw_cube(vec3(0.0, 0.35, 2.7), vec3(1.4, 0.7, 0.6), None, hull);
+    draw_cube(vec3(0.0, 0.85, 0.0), vec3(2.0, 0.12, 4.8), None, Color::new(0.62, 0.48, 0.32, 1.0));
+    draw_cube(vec3(0.0, 1.45, -0.6), vec3(1.4, 1.1, 1.8), None, Color::new(0.96, 0.96, 0.94, 1.0));
+    draw_cube(vec3(0.0, 1.5, 0.1), vec3(1.3, 0.5, 0.05), None, Color::new(0.25, 0.35, 0.45, 1.0));
+    draw_cube(vec3(0.0, 3.0, 0.9), vec3(0.12, 3.0, 0.12), None, Color::new(0.9, 0.9, 0.9, 1.0));
+}
+
 /// water shimmer grid spacing, metres, and the most cells per side
 const SHIMMER_CELL: f32 = 4.0;
 const SHIMMER_MAX: usize = 48;
@@ -10390,6 +10456,34 @@ async fn main() {
                     draw_mesh(&water_shimmer_mesh(l, t));
                 }
             }
+            // slow harbour traffic (issue #108): a few boats loop the
+            // biggest SanCarlo slab, each trailing a bright wake. Decorative,
+            // no collision
+            if cur_pal.world == "SanCarlo" {
+                let harbour = landmarks
+                    .iter()
+                    .filter(|l| is_water(l))
+                    .max_by(|a, b| (a.1.x * a.1.z).total_cmp(&(b.1.x * b.1.z)));
+                if let Some(l) = harbour {
+                    let w = &water_rects(std::slice::from_ref(l))[0];
+                    for i in 0..BOAT_N {
+                        let (p, h) = boat_pose(w, i, t);
+                        if !frustum.sees(p, 30.0) {
+                            continue;
+                        }
+                        draw_mesh(&boat_wake(w, i, t, l.2));
+                        // bob gently on the swell
+                        let bob = 0.08 * (t * 1.3 + i as f32).sin();
+                        let m = Mat4::from_translation(p + Vec3::Y * bob)
+                            * Mat4::from_rotation_y(h.x.atan2(h.z))
+                            * Mat4::from_rotation_x(0.03 * (t * 0.9 + i as f32).sin())
+                            * Mat4::from_scale(Vec3::splat(BOAT_SCALE));
+                        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+                        draw_boat(i);
+                        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+                    }
+                }
+            }
         }
         if cur_pal.snow {
             if !menu && !paused {
@@ -14692,5 +14786,34 @@ mod lod119_tests {
         for (k, &c) in count.iter().enumerate() {
             assert_eq!(c, 1, "cell {k} covered {c} times");
         }
+    }
+}
+
+#[cfg(test)]
+mod boats108_tests {
+    use super::*;
+
+    #[test]
+    fn harbour_boats_loop_slowly_inside_the_slab() {
+        let w = WaterRect { x: 100.0, z: -200.0, hx: 120.0, hz: 60.0, top: 0.5 };
+        for i in 0..BOAT_N {
+            let mut prev = boat_pose(&w, i, 0.0).0;
+            for s in 1..400 {
+                let t = s as f32 * 0.25;
+                let (p, h) = boat_pose(&w, i, t);
+                assert!((p.x - w.x).abs() < w.hx - 4.0 && (p.z - w.z).abs() < w.hz - 4.0, "boat {i} left the water");
+                assert_eq!(p.y, w.top);
+                let v = (p - prev).length() / 0.25;
+                assert!(v < BOAT_SPEED * 2.0, "boat {i} too fast: {v}");
+                // the heading points along the motion
+                assert!(h.dot((p - prev).normalize_or_zero()) > 0.9);
+                prev = p;
+            }
+        }
+        let wake = boat_wake(&w, 0, 3.0, Color::new(0.2, 0.4, 0.6, 1.0));
+        assert_eq!(wake.vertices.len(), 30);
+        // bright at the stern, back to the water colour at the tail
+        assert!(wake.vertices[0].color[0] > 200);
+        assert!(wake.vertices[29].color[0] < 60);
     }
 }
