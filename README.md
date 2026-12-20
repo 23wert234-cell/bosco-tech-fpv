@@ -1326,3 +1326,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - While under the surface the quad gets exponential drag, 1.6/s horizontal and 2.4/s vertical, so it slows visibly on the HUD speed. Water is never solid. A restart teleport out of the water doesn't count as a crossing.
 - Headless hook: `TRYP_WATER_DROP=<tick>` drops the quad into the deepest visible water. In the AlpineRide lake the log shows entry at 14 m/s and exit at 11 m/s.
 - Test: `water_slabs_splash_and_drag_but_are_not_solid`. cargo test 92/92.
+
+## Round 59: ground stops reading as one repeating pattern (#180)
+
+- New `ground_uv`: the ground texture is turned off the grid axes (17 deg, or 35 deg in snow worlds), then bent by two octaves of value-noise domain warp (~70 m and ~28 m). Rows of repeats curve and change direction instead of running in straight lines across the basin. Neighbouring vertices stay close in UV, so there's no tearing between cells.
+- Snow worlds: the snow texture was decoded from a road and carries tyre strips at u 0.19–0.34 and 0.69–0.84. Its u is now folded with a continuous triangle wave into the clean band 0.37–0.63, so only plain snow grain is ever sampled. The strips are gone from the snowfield, and the worn course ribbon keeps its tracks.
+- New `ground_shade`: broad ~80 m light/dark patches in every world, plus long wind-drift bands in snow, stretched along the wind direction. Shade only darkens (0.82–1.0), because vertex colours clamp.
+- Per-world textures, tile sizes and the course ribbon are unchanged. Checked with a WinterMood FPV shot (no strips), a WinterMood top-down before/after and a QuarryValley top-down.
+- Test: `ground_uv_breaks_the_grid_and_snow_avoids_the_strips`. cargo test 93/93.
