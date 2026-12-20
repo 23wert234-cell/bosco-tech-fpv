@@ -7200,18 +7200,6 @@ async fn main() {
             }
         }
 
-        // ---- RTH indicator (issue #92): shown while the autopilot flies ----
-        if rth != Rth::Off {
-            let label = match rth {
-                Rth::Climb => "RTH CLIMB",
-                Rth::Cruise => "RTH RETURN",
-                Rth::Hold(_) => "RTH HOLD",
-                Rth::Descend => "RTH LAND",
-                Rth::Off => "",
-            };
-            draw_text(label, screen_width() / 2.0 - 62.0, 60.0, 22.0, Color::new(1.0, 0.8, 0.2, 0.95));
-        }
-
         // ---- compass tape (Compass element + WBP_Base_CompassBar in the
         // original UMG overlay): horizontal heading tape, top centre ----
         {
