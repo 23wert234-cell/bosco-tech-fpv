@@ -1424,3 +1424,12 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Each boat trails a wake: a strip of quads along the last 5 s of its path, bright at the stern and widening and fading back into the water colour.
 - Purely decorative: there's no collision, and they're frustum-culled.
 - Test: boats stay inside the slab, move slowly and face their direction of travel. The wake fades from bright to water colour.
+
+## Round 70: level crossing with a passing train (#109)
+
+- In Rudersdorf and OderTwins, a railway crosses the race line at right angles. It sits halfway along the leg a third of the way through the course. The 720 m track follows the ground and has a ballast bed, sleepers and two rails, all in one mesh.
+- Every 40 s a train passes at 30 m/s. It has a red locomotive with a cab, a window and a yellow nose, plus three green freight wagons.
+- Warning first: about 6 s before the train reaches the crossing, red lamps flash at 1.5 Hz and the striped barrier arms swing down across the course over 3 s. They lift again over 3 s once the train has cleared.
+- Purely visual: there's no collision, and the drone can fly through the train.
+- Hook: TRYP_TRAIN_T=<s> pins the train clock for headless shots. The log line `rail: crossing at ...` gives the spot.
+- Test: one train per period, arms fully down when the train arrives, lamps flashing beforehand, the crossing open and dark otherwise, the track at right angles to the leg, and the track mesh fits u16.
