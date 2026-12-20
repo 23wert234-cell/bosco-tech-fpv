@@ -2251,12 +2251,20 @@ impl VtxFx {
             unsafe {
                 let vs = qgl::glCreateShader(qgl::GL_VERTEX_SHADER);
                 let fs = qgl::glCreateShader(qgl::GL_FRAGMENT_SHADER);
+                // TRYP_VTXUV swaps in a shader that prints v_uv as colour:
+                // 4x4 blocks = the quad rasterises and the UVs are sane;
+                // flat black = the quad never draws
+                let fs_src: &str = if std::env::var_os("TRYP_VTXUV").is_some() {
+                    "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif\nvarying vec2 v_uv;\nvoid main() {\n    gl_FragColor = vec4(fract(v_uv * 4.0), 0.0, 1.0);\n}"
+                } else {
+                    VTX_FS
+                };
                 let sp = VTX_VS.as_ptr() as *const i8;
-                let fp = VTX_FS.as_ptr() as *const i8;
+                let fp = fs_src.as_ptr() as *const i8;
                 // &str is not NUL-terminated: pass the byte length or the
                 // driver keeps reading into the next static's bytes
                 let sl = [VTX_VS.len() as i32];
-                let fl = [VTX_FS.len() as i32];
+                let fl = [fs_src.len() as i32];
                 qgl::glShaderSource(vs, 1, &sp as *const *const i8, sl.as_ptr());
                 qgl::glShaderSource(fs, 1, &fp as *const *const i8, fl.as_ptr());
                 qgl::glCompileShader(vs);
