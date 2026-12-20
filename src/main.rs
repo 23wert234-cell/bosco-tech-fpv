@@ -10903,12 +10903,15 @@ async fn main() {
                 let tex = macroquad::texture::Texture2D::unmanaged(miniquad::TextureId::from_raw_id(
                     miniquad::RawId::OpenGl(out),
                 ));
+                // an unmanaged texture reports size 0 through the registry, so
+                // the source rect has to be given or every uv becomes NaN
                 draw_texture_ex(
                     &tex,
                     0.0,
                     0.0,
                     WHITE,
                     DrawTextureParams {
+                        source_rect: Some(Rect::new(0.0, 0.0, w as f32, h as f32)),
                         dest_size: Some(vec2(screen_width(), screen_height())),
                         flip_y: true,
                         ..Default::default()
