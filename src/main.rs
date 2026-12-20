@@ -3846,6 +3846,71 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
         .collect()
 }
 
+/// Sun shafts (issue #85): how strong the AlpineRide god rays are for this
+/// view, 0..1. Only in AlpineRide, only by day, only with the sun below
+/// ~45 degrees, and only while the camera looks roughly toward the sun:
+/// that view-angle fade is the fake occlusion.
+fn shaft_strength(world: &str, night: bool, sun: Vec3, cam_fwd: Vec3) -> f32 {
+    if world != "AlpineRide" || night || sun.y >= 0.7 {
+        return 0.0;
+    }
+    let d = cam_fwd.normalize_or_zero().dot(sun);
+    let t = ((d + 0.1) / 0.8).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// up to this many shafts, through the nearest pines in front of the camera
+const SHAFT_N: usize = 12;
+/// shafts reach out to this distance (pines are ~1 per 9000 m2)
+const SHAFT_FAR: f32 = 280.0;
+
+/// additive light shafts slanting down the sun direction through the
+/// crowns of nearby trees: camera-facing ribbons that fade in at the
+/// canopy and out at the ground, and breathe as if branches sway
+fn build_shafts(obstacles: &[Obstacle], cam: Vec3, fwd: Vec3, sun: Vec3, col: [f32; 3], k: f32, t: f32) -> Mesh {
+    let mut near: Vec<(f32, &Obstacle)> = obstacles
+        .iter()
+        .filter(|o| o.sp.is_tree() && !o.broken())
+        .filter(|o| (o.p - cam).dot(fwd) > 0.0)
+        .map(|o| (o.p.distance(cam), o))
+        .filter(|(d, _)| *d > 12.0 && *d < SHAFT_FAR)
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut v: Vec<Vertex> = Vec::new();
+    let mut ix: Vec<u16> = Vec::new();
+    let down = -sun;
+    for (n, (d, o)) in near.into_iter().take(SHAFT_N).enumerate() {
+        let h = o.r * o.sp.height_k();
+        let crown = o.p + Vec3::Y * (h * 0.8);
+        let top = crown + sun * (h * 0.6);
+        let reach = (h * 0.8 / sun.y.max(0.2)).min(40.0);
+        let bot = crown + down * reach;
+        let axis = (bot - top).normalize();
+        let side = axis.cross(cam - crown).normalize_or_zero();
+        if side == Vec3::ZERO {
+            continue;
+        }
+        // distant shafts widen so they still read as beams
+        let w = (o.r * 0.9).clamp(0.6, 2.4) * (1.0 + d / 120.0);
+        let sway = 0.65 + 0.35 * (t * 0.9 + n as f32 * 1.7).sin() * (t * 0.37 + n as f32).sin();
+        // far shafts fade so they never pop at the cut-off
+        let a = 0.28 * k * sway * (1.0 - (d / SHAFT_FAR)).clamp(0.0, 1.0);
+        let b = v.len() as u16;
+        let pts = [top, top.lerp(bot, 0.25), bot];
+        let al = [0.0, a, 0.0];
+        for (p, aa) in pts.iter().zip(al) {
+            let c = Color::new(col[0], col[1], col[2] * 0.9, aa);
+            v.push(Vertex::new2(*p - side * w, Vec2::ZERO, c));
+            v.push(Vertex::new2(*p + side * w, Vec2::ZERO, c));
+        }
+        for s in 0..2u16 {
+            let q = b + s * 2;
+            ix.extend_from_slice(&[q, q + 1, q + 3, q, q + 3, q + 2]);
+        }
+    }
+    Mesh { vertices: v, indices: ix, texture: None }
+}
+
 /// seconds for snow drifts to build to full size (issue #111)
 const DRIFT_GROW_S: f32 = 60.0;
 
@@ -6200,11 +6265,21 @@ void main() {
 /// Additive, always-passing depth state so the glare sits on top of the
 /// world like a lens effect (issue #81).
 fn load_glare_material() -> Option<Material> {
-    use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams};
+    load_additive_material(macroquad::miniquad::Comparison::Always)
+}
+
+/// Same additive blend, depth-tested against the world, for the
+/// AlpineRide sun shafts (issue #85) so hills and trunks hide them.
+fn load_shaft_material() -> Option<Material> {
+    load_additive_material(macroquad::miniquad::Comparison::LessOrEqual)
+}
+
+fn load_additive_material(depth_test: macroquad::miniquad::Comparison) -> Option<Material> {
+    use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation, PipelineParams};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
             depth_write: false,
-            depth_test: Comparison::Always,
+            depth_test,
             color_blend: Some(BlendState::new(
                 Equation::Add,
                 BlendFactor::Value(BlendValue::SourceAlpha),
@@ -6837,6 +6912,7 @@ async fn main() {
     let ring_tex = make_gate_ring_texture();
     let tear_tex = make_teardrop_texture();
     let glare_mat = load_glare_material();
+    let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15)
     let fog_mat = load_fog_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
@@ -10062,6 +10138,19 @@ async fn main() {
                     is.extend_from_slice(&[0, i0, i1, i0, o0, o1, i0, o1, i1]);
                 }
                 draw_mesh(&Mesh { vertices: vs, indices: is, texture: None });
+            }
+        }
+        // sun shafts through the AlpineRide pines (issue #85), drawn last
+        // in the world pass so they add light over everything they cross
+        if let Some(m) = &shaft_mat {
+            let fwd = (cam.target - cam.position).normalize_or_zero();
+            let k = shaft_strength(&cur_pal.world, set_night, cur_pal.sun, fwd);
+            if k > 0.01 {
+                let sh = build_shafts(&obstacles, cam.position, fwd, cur_pal.sun, cur_pal.sun_col, k, get_time() as f32);
+                if !sh.indices.is_empty() {
+                    gl_use_material(m);
+                    draw_mesh(&sh);
+                }
             }
         }
 
@@ -13689,5 +13778,27 @@ mod banners114_tests {
         assert_eq!(cols[0], roof);
         assert_eq!(cols[1], wall);
         assert_eq!(cols[2], roof);
+    }
+
+    #[test]
+    fn sun_shafts_only_in_alpine_daylight_toward_the_sun() {
+        let pal = palette_for("AlpineRide");
+        let sun = pal.sun;
+        assert!(sun.y < 0.7, "AlpineRide sun counts as low");
+        assert!(shaft_strength("AlpineRide", false, sun, sun) > 0.99);
+        assert_eq!(shaft_strength("AlpineRide", true, sun, sun), 0.0, "night palette stays clean");
+        assert_eq!(shaft_strength("WinterMood", false, sun, sun), 0.0);
+        assert_eq!(shaft_strength("AlpineRide", false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
+        assert_eq!(shaft_strength("AlpineRide", false, sun, -sun), 0.0, "sun behind the camera");
+        let mut ob = Obstacle { p: Vec3::new(0.0, 0.0, -40.0), r: 1.5, tree: true, flash: 0.0, sp: Species::Pine, hp: f32::INFINITY, fall: 0.0, fall_dir: Vec3::X };
+        let m = build_shafts(std::slice::from_ref(&ob), Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0);
+        assert_eq!(m.vertices.len(), 6);
+        assert_eq!(m.indices.len(), 12);
+        // the shaft slants down away from the sun, and both ends fade out
+        assert!(m.vertices[4].position.y < m.vertices[0].position.y);
+        assert_eq!(m.vertices[0].color[3], 0);
+        assert_eq!(m.vertices[5].color[3], 0);
+        ob.sp = Species::Boulder;
+        assert!(build_shafts(std::slice::from_ref(&ob), Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0).vertices.is_empty());
     }
 }
