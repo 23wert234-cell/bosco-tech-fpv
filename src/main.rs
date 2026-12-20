@@ -3846,6 +3846,88 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
         .collect()
 }
 
+/// seconds for snow drifts to build to full size (issue #111)
+const DRIFT_GROW_S: f32 = 60.0;
+
+/// one snow drift mound: centre on the ground, the unit direction pointing
+/// upwind (away from the obstacle), length along the wind, width across,
+/// full-grown height
+type Drift = (Vec3, Vec3, f32, f32, f32);
+
+/// unit vector pointing into the wind: the windward side of anything
+fn upwind() -> Vec3 {
+    let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
+    Vec3::new(-wr, 0.0, wc)
+}
+
+/// where drifts sit in WinterMood (issue #111): a low mound at the windward
+/// base of every standing obstacle and landmark, sized to what it leans on
+fn drift_spots(obstacles: &[Obstacle], landmarks: &[Landmark]) -> Vec<Drift> {
+    let up = upwind();
+    let mut out = Vec::new();
+    for o in obstacles.iter().filter(|o| !o.broken()) {
+        let len = (o.r * 2.6).clamp(1.2, 9.0);
+        let wid = (o.r * 2.4).clamp(1.2, 8.0);
+        let h = (o.r * 0.55).clamp(0.25, 1.6);
+        out.push((o.p + up * (o.r * 0.7 + len * 0.4), up, len, wid, h));
+    }
+    for l in landmarks {
+        let (hx, hz) = (l.1.x * 0.5, l.1.z * 0.5);
+        // half-depth of the box along the wind, half-width across it
+        let along = (up.x * hx).abs() + (up.z * hz).abs();
+        let across = (up.z * hx).abs() + (up.x * hz).abs();
+        let len = (along * 0.5).clamp(2.0, 10.0);
+        let h = (l.1.y * 0.25).clamp(0.4, 2.2);
+        let base = Vec3::new(l.0.x, 0.0, l.0.z);
+        out.push((base + up * (along + len * 0.35), up, len, (across * 2.0).min(60.0), h));
+    }
+    // 21 vertices each: stay well inside u16 indices
+    out.truncate(3000);
+    out
+}
+
+/// the drift mesh at growth `grow` (0..1): each drift is an elliptical
+/// mound whose crest leans against the obstacle and tapers out upwind
+fn build_drifts(spots: &[Drift], terr: &Terrain, grow: f32) -> Mesh {
+    const R: usize = 10;
+    let g = grow.clamp(0.0, 1.0);
+    let mut v: Vec<Vertex> = Vec::with_capacity(spots.len() * (1 + 2 * R));
+    let mut ix: Vec<u16> = Vec::with_capacity(spots.len() * R * 9);
+    for &(c, up, len, wid, h) in spots {
+        let side = Vec3::new(-up.z, 0.0, up.x);
+        let at = |u: f32, w: f32, y: f32| {
+            let p = c + up * u + side * w;
+            Vec3::new(p.x, terr.height(p.x, p.z) - 0.08 + y, p.z)
+        };
+        let b = v.len() as u16;
+        let top = Color::new(0.97, 0.98, 1.0, 1.0);
+        let mid = Color::new(0.90, 0.92, 0.97, 1.0);
+        let rim = Color::new(0.82, 0.85, 0.92, 1.0);
+        // crest sits toward the obstacle (negative u)
+        v.push(Vertex::new2(at(-len * 0.25, 0.0, h * g), Vec2::ZERO, top));
+        for k in 0..R {
+            let a = k as f32 / R as f32 * std::f32::consts::TAU;
+            let (sa, ca) = a.sin_cos();
+            // steeper on the obstacle side, long tail upwind
+            let hu = if ca < 0.0 { 0.35 } else { 0.5 };
+            v.push(Vertex::new2(at(-len * 0.25 + ca * len * hu * 0.55, sa * wid * 0.3, h * g * 0.7), Vec2::ZERO, mid));
+        }
+        for k in 0..R {
+            let a = k as f32 / R as f32 * std::f32::consts::TAU;
+            let (sa, ca) = a.sin_cos();
+            let hu = if ca < 0.0 { 0.35 } else { 0.75 };
+            v.push(Vertex::new2(at(-len * 0.25 + ca * len * hu, sa * wid * 0.5, 0.0), Vec2::ZERO, rim));
+        }
+        for k in 0..R {
+            let k1 = (k + 1) % R;
+            let (i0, i1) = (b + 1 + k as u16, b + 1 + k1 as u16);
+            let (o0, o1) = (b + 1 + (R + k) as u16, b + 1 + (R + k1) as u16);
+            ix.extend_from_slice(&[b, i0, i1, i0, o0, o1, i0, o1, i1]);
+        }
+    }
+    Mesh { vertices: v, indices: ix, texture: None }
+}
+
 /// rainy worlds (issue #84): the weather hook (#35) picks per world; rain
 /// falls in the Paris streets and over the Fjordland sea cliffs
 fn rain_world(world: &str) -> bool {
@@ -7037,6 +7119,11 @@ async fn main() {
     let mut foliage = build_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &[]);
     let mut foliage_broken = 0usize;
     let mut foliage_dirty = false;
+    // snow drifts (issue #111): grow over the first minute of each race
+    let mut drift_t = 0.0f32;
+    let mut drift_step = -1i32;
+    let mut drift_spots_v: Vec<Drift> = Vec::new();
+    let mut drift_mesh = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
     // freestyle worlds are filled with fly-through structures (the original
     // maps were); racing maps keep the valley clear. Filled at start_race.
     let mut structs: Vec<Prop> = Vec::new();
@@ -8407,6 +8494,7 @@ async fn main() {
                 was_finished = false;
                 disq_t = -1.0;
                 drone = Drone::new();
+                drift_t = 0.0;
                 place_on_pad(&mut drone, &terrain);
                 if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
                     drone.pos = at;
@@ -8591,6 +8679,7 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::R) && !menu && cal_phase == 0 {
             drone = Drone::new();
+            drift_t = 0.0;
             place_on_pad(&mut drone, &terrain);
             for o in obstacles.iter_mut() {
                 o.restore();
@@ -8928,6 +9017,7 @@ async fn main() {
             && finish_wall.map_or(false, |w| w.elapsed().as_secs_f32() > 6.0)
         {
             drone = Drone::new();
+            drift_t = 0.0;
             place_on_pad(&mut drone, &terrain);
             for o in obstacles.iter_mut() {
                 o.restore();
@@ -8944,6 +9034,7 @@ async fn main() {
             drone.racing = false;
             if disq_t <= 0.0 {
                 drone = Drone::new();
+                drift_t = 0.0;
                 place_on_pad(&mut drone, &terrain);
                 for o in obstacles.iter_mut() {
                     o.restore();
@@ -9498,6 +9589,29 @@ async fn main() {
             foliage_dirty = false;
         }
         draw_mesh(&foliage);
+        if cur_pal.snow {
+            if !menu && !paused {
+                drift_t = (drift_t + dt).min(DRIFT_GROW_S);
+            }
+            if let Ok(v) = std::env::var("TRYP_DRIFT_T") {
+                drift_t = v.parse().unwrap_or(drift_t);
+            }
+            // rebuild in 1/30 steps of growth: smooth enough, ~30 rebuilds
+            let step = (drift_t / DRIFT_GROW_S * 30.0) as i32;
+            if step != drift_step || drift_spots_v.is_empty() {
+                if drift_spots_v.is_empty() || foliage_dirty {
+                    drift_spots_v = drift_spots(&obstacles, &landmarks);
+                }
+                drift_mesh = build_drifts(&drift_spots_v, &terrain, step as f32 / 30.0);
+                drift_step = step;
+            }
+            if drift_step > 0 {
+                draw_mesh(&drift_mesh);
+            }
+        } else if !drift_spots_v.is_empty() {
+            drift_spots_v.clear();
+            drift_step = -1;
+        }
         // windsocks beside the course and flags on the tallest landmarks
         // (issue #106): they stream downwind, droop in calm air and flutter
         // harder as the WIND preset rises
@@ -13504,6 +13618,28 @@ mod foliage184_tests {
         assert!(!rain_world("WinterMood") && !rain_world("QuarryValley"));
         assert!((wet_ground("Paris") - 0.8).abs() < 1e-6);
         assert_eq!(wet_ground("DesertLostTemple"), 1.0);
+    }
+
+    #[test]
+    fn snow_drifts_grow_on_the_windward_side_and_fit_u16() {
+        let mut pal = palette_for("WinterMood");
+        pal.seed = course_seed("WinterMood", "x");
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
+        let lm: Landmark = (Vec3::new(0.0, 5.0, -300.0), Vec3::new(20.0, 10.0, 12.0), WHITE);
+        let spots = drift_spots(&obs, &[lm]);
+        assert_eq!(spots.len(), obs.len() + 1);
+        // every drift sits upwind of what it leans on
+        for (o, d) in obs.iter().zip(&spots) {
+            assert!((d.0 - o.p).dot(upwind()) > 0.0);
+        }
+        let flat = build_drifts(&spots, &terr, 0.0);
+        let full = build_drifts(&spots, &terr, 1.0);
+        assert!(full.vertices.len() <= u16::MAX as usize + 1);
+        assert!(flat.vertices.iter().all(|v| v.position.y < 0.0), "no drift before the snow builds");
+        let top = |m: &Mesh| m.vertices.iter().map(|v| v.position.y).fold(f32::MIN, f32::max);
+        assert!(top(&build_drifts(&spots, &terr, 0.5)) > 0.0 && top(&full) > top(&build_drifts(&spots, &terr, 0.5)));
+        assert!((*full.indices.iter().max().unwrap() as usize) < full.vertices.len());
     }
 }
 

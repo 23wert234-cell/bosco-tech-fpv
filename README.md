@@ -1390,3 +1390,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Wet ground: the ground tint is 20 % darker in rainy worlds (`RAIN_WET`).
 - Soft rain bed: a synthesised 6 s loop (hiss, low rumble, droplet ticks) whose tail is cross-faded into its head so the seam is silent. It plays only in rainy worlds, fades in and out, and goes quiet in the menu and on pause.
 - Tests: the loop is ≥ 4 s, the byte-rate is sample_rate × block_align, and the loop seam is smooth. Wet tint applies only to rainy worlds.
+
+## Round 66: snow drifts in WinterMood (#111)
+
+- In WinterMood, a white drift mound builds at the windward base of every standing obstacle and landmark. It grows over the first 60 s of each race and resets whenever the race restarts.
+- Each drift is a 21-vertex elliptical mound. Its crest leans against the obstacle and its tail runs out upwind, sized to what it sits against. All drifts share one batched mesh, which is rebuilt in 30 growth steps and then stays static.
+- Hook: TRYP_DRIFT_T=<seconds> pins the growth for headless shots.
+- Test: drifts sit on the windward side, stay flat at t=0, grow with time, and fit u16 indices.
