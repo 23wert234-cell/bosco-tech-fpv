@@ -6938,6 +6938,165 @@ fn build_dust(
     }
 }
 
+// ---- issue #86: prop-wash snow spray in the snow worlds
+/// Spray particle slots under the props.
+const WASH_N: usize = 64;
+/// Swirl-mark ring buffer on the snow.
+const WASH_DECALS: usize = 8;
+const WASH_LIFE_S: f32 = 0.7;
+const WASH_DECAL_S: f32 = 2.5;
+const WASH_SPAWN_DT: f32 = 0.03;
+/// The props must be this close to the snow for spray.
+const WASH_AGL_M: f32 = 6.0;
+
+/// Ring buffers of spray particles and ground swirl marks; `age < 0` marks a
+/// dead slot so spawning never allocates.
+#[derive(Default)]
+struct WashState {
+    parts: Vec<([f32; 3], [f32; 3], f32)>,
+    decals: Vec<([f32; 3], f32)>,
+    spawn_t: f32,
+    spawned: u32,
+}
+
+impl WashState {
+    fn new() -> Self {
+        WashState {
+            parts: vec![([0.0; 3], [0.0; 3], -1.0); WASH_N],
+            decals: vec![([0.0; 3], -1.0); WASH_DECALS],
+            spawn_t: 0.0,
+            spawned: 0,
+        }
+    }
+}
+
+/// Spray kicks up when the props are low over snow with the throttle up.
+/// `forced` is the TRYP_WASH headless hook.
+fn wash_active(snow: bool, agl: f32, thr: f32, on_pad: bool, forced: bool) -> bool {
+    forced || (snow && !on_pad && agl < WASH_AGL_M && thr > 0.15)
+}
+
+fn wash_spawn(st: &mut WashState, pos: Vec3, ground: f32) {
+    let slot = (st.spawned as usize) % WASH_N;
+    // golden-angle fan so consecutive bursts spread instead of stacking
+    let ang = (st.spawned as f32) * 2.39996;
+    let r = 2.2 + 0.8 * ((st.spawned as f32 * 0.7).fract());
+    st.parts[slot] = (
+        [pos.x, pos.y - 0.4, pos.z],
+        [
+            ang.cos() * r,
+            1.2 + 0.6 * ((st.spawned as f32 * 0.31).fract()),
+            ang.sin() * r,
+        ],
+        0.0,
+    );
+    // swirl marks ring themselves around the spawn point: stacking eight
+    // decals on one spot compounds the alpha into a solid pale patch
+    let dang = (st.spawned as f32) * 2.39996 + 1.7;
+    st.decals[(st.spawned as usize) % WASH_DECALS] = (
+        [pos.x + dang.cos() * 2.4, ground + 0.05, pos.z + dang.sin() * 2.4],
+        0.0,
+    );
+    st.spawned += 1;
+}
+
+/// Age and integrate every live slot; dead slots stay dead.
+fn wash_step(st: &mut WashState, dt: f32) {
+    for p in st.parts.iter_mut() {
+        if p.2 < 0.0 {
+            continue;
+        }
+        p.2 += dt;
+        if p.2 > WASH_LIFE_S {
+            p.2 = -1.0;
+            continue;
+        }
+        p.0[0] += p.1[0] * dt;
+        p.0[1] += p.1[1] * dt;
+        p.0[2] += p.1[2] * dt;
+        p.1[0] *= 0.96;
+        p.1[2] *= 0.96;
+        p.1[1] = p.1[1] - 3.0 * dt;
+    }
+    for d in st.decals.iter_mut() {
+        if d.1 < 0.0 {
+            continue;
+        }
+        d.1 += dt;
+        if d.1 > WASH_DECAL_S {
+            d.1 = -1.0;
+        }
+    }
+}
+
+/// Camera-facing spray billboards plus flat swirl marks on the snow.
+fn build_wash(st: &WashState, cam_fwd: Vec3, tex: &Texture2D, frustum: &Frustum) -> Mesh {
+    let mut vs: Vec<Vertex> = Vec::new();
+    let mut is: Vec<u16> = Vec::new();
+    let right0 = cam_fwd.cross(Vec3::Y).normalize();
+    for p in st.parts.iter() {
+        if p.2 < 0.0 {
+            continue;
+        }
+        let k = p.2 / WASH_LIFE_S;
+        let alpha = 0.55 * (1.0 - k);
+        if alpha <= 0.003 {
+            continue;
+        }
+        let c = Vec3::new(p.0[0], p.0[1], p.0[2]);
+        if !frustum.sees(c, 2.0) {
+            continue;
+        }
+        let w = (0.6 + 1.6 * k) * 0.5;
+        let a = right0 * w;
+        let b = Vec3::Y * w;
+        let col = Color::new(0.92, 0.95, 1.0, alpha);
+        let base = vs.len() as u16;
+        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            vs.push(Vertex::new2(
+                c + a * du + b * dv,
+                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
+                col,
+            ));
+        }
+        is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    for d in st.decals.iter() {
+        if d.1 < 0.0 {
+            continue;
+        }
+        let k = d.1 / WASH_DECAL_S;
+        // faint: a swirl mark, not a spotlight on the snow
+        let alpha = 0.12 * (1.0 - k);
+        if alpha <= 0.003 {
+            continue;
+        }
+        let c = Vec3::new(d.0[0], d.0[1], d.0[2]);
+        if !frustum.sees(c, 4.0) {
+            continue;
+        }
+        let w = (1.6 + 2.0 * k) * 0.5;
+        let a = Vec3::X * w;
+        let b = Vec3::Z * w;
+        let col = Color::new(0.85, 0.9, 0.97, alpha);
+        let base = vs.len() as u16;
+        // both windings: a flat decal seen from above must not cull away
+        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            vs.push(Vertex::new2(
+                c + a * du + b * dv,
+                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
+                col,
+            ));
+        }
+        is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3, base + 2, base + 3, base]);
+    }
+    Mesh {
+        vertices: vs,
+        indices: is,
+        texture: Some(tex.clone()),
+    }
+}
+
 /// Far horizon silhouettes (issue #79): two ridge rings around the basin
 /// centre at 1.5x and 2.2x the 1 km world radius, so every world has a
 /// skyline past its cliffs. Heights are a seeded sum of sines (stable per
@@ -7137,11 +7296,14 @@ async fn main() {
     // issue #77: the original's teal/white ring bands + teardrop flags
     let ring_tex = make_gate_ring_texture();
     let tear_tex = make_teardrop_texture();
+    let win_tex = make_window_texture();
     let glare_mat = load_glare_material();
     // world material with distance fog (issue #15)
     let fog_mat = load_fog_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     let look_dev = std::env::var("TRYP_LOOKDEV").is_ok();
+    let wash_forced = std::env::var("TRYP_WASH").is_ok();
+    let mut wash = WashState::new();
     let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
     // TRYP_GATECAM=n or n,dist parks in front of gate n at dist m (14 default)
     let gate_cam = std::env::var("TRYP_GATECAM").ok().and_then(|s| {
@@ -9052,6 +9214,15 @@ async fn main() {
                 !menu,
             );
             gmeter.update(drone.vel, dt);
+            // prop-wash snow spray (issue #86): bursts under the props when
+            // low over snow, plus brief swirl marks on the snow tint
+            if wash_active(cur_pal.snow, agl, thr, drone.on_pad, wash_forced)
+                && get_time() as f32 - wash.spawn_t >= WASH_SPAWN_DT
+            {
+                wash_spawn(&mut wash, drone.pos, terrain.height(drone.pos.x, drone.pos.z));
+                wash.spawn_t = get_time() as f32;
+            }
+            wash_step(&mut wash, dt);
             // water (issue #183): splash on crossing the surface, drag while
             // under it; never solid
             {
@@ -9793,11 +9964,11 @@ async fn main() {
                             RenderTargetParams { sample_count: 1, depth: true },
                         );
                         rt.texture.set_filter(FilterMode::Linear);
-                        scene_rt = Some((rt, w, h));
                         eprintln!(
                             "vtx: offscreen scene {w}x{h} for the post pass gl={}",
                             macroquad::backend().texture_gl_name(rt.texture.raw_miniquad_id())
                         );
+                        scene_rt = Some((rt, w, h));
                     }
                     cam.render_target = scene_rt.as_ref().map(|r| r.0.clone());
                 } else {
@@ -9884,6 +10055,11 @@ async fn main() {
                 &cloud_tex,
                 &frustum,
             ));
+        }
+        // ---- prop-wash spray (issue #86): unlit alpha-blended billboards
+        if wash.parts.iter().any(|p| p.2 >= 0.0) || wash.decals.iter().any(|d| d.1 >= 0.0) {
+            let cfwd = (cam.target - cam.position).normalize();
+            draw_mesh(&build_wash(&wash, cfwd, &cloud_tex, &frustum));
         }
         if let Some(m) = &fog_mat {
             m.set_uniform("CamPos", cam.position);
@@ -10657,6 +10833,14 @@ async fn main() {
                 ];
                 vtx_fx.ensure(w, h);
                 let out = vtx_fx.run(scene_gl, &par, &u);
+                if std::env::var_os("TRYP_VTXDBG").is_some() && frame % 60 == 0 {
+                    eprintln!("vtx: scene_gl {scene_gl} out {out} w {w} h {h}");
+                }
+                // TRYP_VTXBLIT=0 keeps the pass running but skips the blit,
+                // to bisect crashes between the GL pass and the draw call
+                if std::env::var("TRYP_VTXBLIT").as_deref() == Ok("0") {
+                    frame += 0;
+                } else {
                 let tex = macroquad::texture::Texture2D::unmanaged(miniquad::TextureId::from_raw_id(
                     miniquad::RawId::OpenGl(out),
                 ));
@@ -10671,6 +10855,7 @@ async fn main() {
                         ..Default::default()
                     },
                 );
+                }
             }
         }
         // ---- speed lines (issue #46): radial streaks past the centre once
@@ -14010,5 +14195,158 @@ mod banners114_tests {
         assert_eq!(cols[0], roof);
         assert_eq!(cols[1], wall);
         assert_eq!(cols[2], roof);
+    }
+}
+
+#[cfg(test)]
+mod wash86_tests {
+    use super::*;
+
+    #[test]
+    fn wash_active_needs_snow_low_and_throttle() {
+        assert!(wash_active(true, 3.0, 0.5, false, false));
+        assert!(!wash_active(false, 3.0, 0.5, false, false));
+        assert!(!wash_active(true, 7.0, 0.5, false, false));
+        assert!(!wash_active(true, 3.0, 0.1, false, false));
+        assert!(!wash_active(true, 3.0, 0.5, true, false));
+        assert!(wash_active(false, 50.0, 0.0, true, true));
+    }
+
+    #[test]
+    fn spray_rises_fades_then_dies_and_decals_ring_cap() {
+        let mut st = WashState::new();
+        let p0 = Vec3::new(1.0, 2.0, -3.0);
+        for _ in 0..5 {
+            wash_spawn(&mut st, p0, 0.0);
+        }
+        wash_step(&mut st, 0.1);
+        let live: Vec<_> = st.parts.iter().filter(|p| p.2 >= 0.0).collect();
+        assert_eq!(live.len(), 5);
+        assert!(live.iter().all(|p| p.0[1] > 1.6), "spray rises off the spawn height");
+        wash_step(&mut st, WASH_LIFE_S + 0.1);
+        assert!(st.parts.iter().all(|p| p.2 < 0.0), "spray expires");
+        for i in 0..20 {
+            wash_spawn(&mut st, Vec3::new(i as f32, 2.0, 0.0), 0.0);
+        }
+        assert_eq!(
+            st.decals.iter().filter(|d| d.1 >= 0.0).count(),
+            WASH_DECALS,
+            "swirl marks ring-cap"
+        );
+    }
+}
+
+#[cfg(test)]
+mod windows107_tests {
+    use super::*;
+
+    #[test]
+    fn window_mask_is_deterministic_and_sparse() {
+        // same cell, same seed -> same verdict
+        for &(i, j) in &[(0u32, 0u32), (3, 7), (5, 9)] {
+            assert_eq!(window_mask(i, j, 107), window_mask(i, j, 107));
+        }
+        // lit fraction stays near the 34% + 12% law across cells and seeds
+        let mut lit = 0usize;
+        let mut n = 0usize;
+        for seed in 0..40u32 {
+            for j in 0..WIN_CELLS_Y {
+                for i in 0..WIN_CELLS_X {
+                    let m = window_mask(i, j, seed.wrapping_mul(977) + 13);
+                    assert!(m <= 2);
+                    if m > 0 {
+                        lit += 1;
+                    }
+                    n += 1;
+                }
+            }
+        }
+        let frac = lit as f32 / n as f32;
+        assert!(
+            (0.25..0.60).contains(&frac),
+            "lit fraction {frac} outside the sparse-window law"
+        );
+    }
+
+    #[test]
+    fn window_lights_are_night_city_only() {
+        assert!(city_windows_on(true, WorldKind::City));
+        assert!(!city_windows_on(false, WorldKind::City));
+        assert!(!city_windows_on(true, WorldKind::Alpine));
+        assert!(!city_windows_on(true, WorldKind::Desert));
+    }
+
+    #[test]
+    fn window_light_image_is_opaque_and_warm() {
+        let img = window_light_image();
+        assert_eq!((img.width, img.height), (64u16, 64u16));
+        let mut warm = 0usize;
+        for px in img.bytes.chunks(4) {
+            assert_eq!(px[3], 255, "facade must stay opaque");
+            let (r, g, b) = (px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
+            if r > 0.5 && r > b {
+                warm += 1;
+            }
+        }
+        let total = (img.width * img.height) as usize;
+        assert!(
+            warm > 0 && (warm as f32 / total as f32) < 0.5,
+            "sparse warm cells expected, got {warm}/{total}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod windows107_tests {
+    use super::*;
+
+    #[test]
+    fn window_mask_is_deterministic_and_sparse() {
+        let a = window_mask(2, 3, 107);
+        let b = window_mask(2, 3, 107);
+        assert_eq!(a, b);
+        let mut lit = 0usize;
+        let mut total = 0usize;
+        for seed in 0..40u32 {
+            for i in 0..WIN_CELLS_X {
+                for j in 0..WIN_CELLS_Y {
+                    total += 1;
+                    if window_mask(i, j, seed * 7919 + 13) > 0 {
+                        lit += 1;
+                    }
+                }
+            }
+        }
+        let frac = lit as f32 / total as f32;
+        assert!(
+            (0.25..0.60).contains(&frac),
+            "lit fraction {frac} outside the sparse band"
+        );
+    }
+
+    #[test]
+    fn window_lights_are_night_city_only() {
+        assert!(city_windows_on(true, WorldKind::City));
+        assert!(!city_windows_on(false, WorldKind::City));
+        assert!(!city_windows_on(true, WorldKind::Desert));
+        assert!(!city_windows_on(true, WorldKind::Alpine));
+        assert!(!city_windows_on(true, WorldKind::Industrial));
+        assert!(city_windows_on(true, WorldKind::City));
+    }
+
+    #[test]
+    fn window_light_image_is_opaque_and_warm() {
+        let img = window_light_image();
+        assert_eq!(img.width, 64);
+        assert_eq!(img.height, 64);
+        let mut warm = 0usize;
+        for px in img.bytes.chunks(4) {
+            assert_eq!(px[3], 255);
+            if px[0] > 200 && px[1] > 120 && px[2] < 140 {
+                warm += 1;
+            }
+        }
+        let frac = warm as f32 / (64.0 * 64.0);
+        assert!(frac > 0.0 && frac < 0.5, "warm fraction {frac}");
     }
 }
