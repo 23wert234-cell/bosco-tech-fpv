@@ -3564,6 +3564,162 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, 70.0, -400.0, 0.0, 2.5, 1.6, 7.0, Color::new(0.92, 0.92, 0.90, 1.0));
             put(&mut out, 58.0, -430.0, 1.6, 0.4, 6.0, 0.4, Color::new(0.55, 0.42, 0.30, 1.0));
         }
+        // ---- real-content kits: SM_ names taken from each world's own
+        // persistent umap name table (tools/rar-extract/mapinventory.mjs),
+        // placed off the race line with the same ground-sink helper ----
+        "Alizol" => {
+            let steel = Color::new(0.42, 0.44, 0.46, 1.0);
+            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
+            let rust = Color::new(0.48, 0.30, 0.22, 1.0);
+            put(&mut out, 64.0, -260.0, 0.0, 6.0, 12.0, 6.0, steel); // SM_Big_Tank_01
+            put(&mut out, 74.0, -275.0, 0.0, 6.0, 10.0, 6.0, steel); // SM_Tank_04
+            put(&mut out, -70.0, -300.0, 0.0, 26.0, 9.0, 16.0, conc); // SM_Ground_Warehouse
+            put(&mut out, -70.0, -300.0, 9.0, 27.0, 1.2, 17.0, rust); // SM_RoofFlat_03
+            put(&mut out, 50.0, -320.0, 3.0, 24.0, 1.6, 1.6, steel); // SM_Pipe_02a_8m
+            put(&mut out, 50.0, -326.0, 3.0, 24.0, 1.6, 1.6, steel);
+            for i in 0..3 {
+                put(&mut out, -45.0 + i as f32 * 10.0, -250.0, 0.0, 8.0, 4.0, 0.6, conc); // SM_Wall_*
+            }
+        }
+        "CementFactory" => {
+            let white = Color::new(0.85, 0.85, 0.83, 1.0);
+            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
+            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
+            for i in 0..3 {
+                put(&mut out, 80.0 + i as f32 * 8.0, -300.0, 0.0, 6.0, 26.0, 6.0, white); // silos
+            }
+            put(&mut out, -80.0, -320.0, 0.0, 36.0, 12.0, 16.0, conc); // SM_Annexe_* hall
+            put(&mut out, 95.0, -360.0, 0.0, 5.0, 34.0, 5.0, brick); // kiln stack
+            put(&mut out, 60.0, -260.0, 0.0, 18.0, 8.0, 12.0, conc);
+        }
+        "IronMine" => {
+            let steel = Color::new(0.42, 0.44, 0.46, 1.0);
+            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
+            let rust = Color::new(0.48, 0.30, 0.22, 1.0);
+            put(&mut out, 70.0, -300.0, 0.0, 3.0, 30.0, 3.0, steel); // headframe
+            put(&mut out, 76.0, -300.0, 0.0, 3.0, 26.0, 3.0, steel);
+            put(&mut out, 73.0, -300.0, 26.0, 10.0, 2.0, 2.0, steel);
+            put(&mut out, -60.0, -310.0, 0.0, 30.0, 4.0, 2.0, conc); // pit rim
+            put(&mut out, -60.0, -370.0, 0.0, 30.0, 4.0, 2.0, conc);
+            put(&mut out, -75.0, -340.0, 0.0, 2.0, 4.0, 30.0, conc);
+            put(&mut out, -45.0, -340.0, 0.0, 2.0, 4.0, 30.0, conc);
+            put(&mut out, -60.0, -340.0, 0.0, 8.0, 6.0, 8.0, rust); // SM_Annexe_Funnel
+        }
+        "Rudersdorf" => {
+            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
+            let white = Color::new(0.85, 0.85, 0.83, 1.0);
+            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
+            for i in 0..3 {
+                put(&mut out, 60.0 + (i % 2) as f32 * 12.0, -260.0 - i as f32 * 20.0, 0.0, 10.0, 6.0, 8.0, brick);
+            }
+            put(&mut out, -70.0, -320.0, 0.0, 3.0, 26.0, 3.0, white); // church spire
+            put(&mut out, 80.0, -320.0, 0.0, 3.0, 20.0, 3.0, brick); // SM_Chimney_01
+            put(&mut out, 86.0, -326.0, 0.0, 3.0, 20.0, 3.0, brick);
+            put(&mut out, -60.0, -280.0, 0.0, 8.0, 14.0, 8.0, conc); // SM_Cylinder_Facade
+        }
+        "Stadium" => {
+            let white = Color::new(0.85, 0.85, 0.83, 1.0);
+            let steel = Color::new(0.42, 0.44, 0.46, 1.0);
+            let wood = Color::new(0.45, 0.34, 0.24, 1.0);
+            for sx in [-90.0f32, 90.0] {
+                for sz in [-260.0f32, -420.0] {
+                    put(&mut out, sx, sz, 0.0, 2.0, 32.0, 2.0, steel); // floodlights
+                }
+            }
+            put(&mut out, -6.0, -400.0, 0.0, 1.0, 5.0, 1.0, white); // goal posts
+            put(&mut out, 6.0, -400.0, 0.0, 1.0, 5.0, 1.0, white);
+            put(&mut out, 0.0, -400.0, 5.0, 13.0, 0.6, 0.6, white);
+            for i in 0..4 {
+                put(&mut out, 95.0, -250.0 - i as f32 * 50.0, 0.0, 0.5, 3.0, 40.0, wood); // SM_StadiumWoodFence
+                put(&mut out, -95.0, -250.0 - i as f32 * 50.0, 0.0, 0.5, 3.0, 40.0, wood);
+            }
+        }
+        "61RA" => {
+            let white = Color::new(0.85, 0.85, 0.83, 1.0);
+            let wood = Color::new(0.45, 0.34, 0.24, 1.0);
+            for gx in [-40.0f32, 40.0] {
+                put(&mut out, gx - 5.0, -380.0, 0.0, 0.8, 4.0, 0.8, white); // SM_SportPlot goals
+                put(&mut out, gx + 5.0, -380.0, 0.0, 0.8, 4.0, 0.8, white);
+                put(&mut out, gx, -380.0, 4.0, 11.0, 0.5, 0.5, white);
+            }
+            put(&mut out, 50.0, -300.0, 0.0, 6.0, 1.0, 0.6, wood); // SM_Banc
+            put(&mut out, -50.0, -300.0, 0.0, 6.0, 1.0, 0.6, wood);
+        }
+        "Forges" => {
+            let dark = Color::new(0.25, 0.26, 0.27, 1.0);
+            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
+            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
+            for i in 0..3 {
+                put(&mut out, 70.0 + i as f32 * 12.0, -300.0, 0.0, 8.0, 10.0, 8.0, dark); // furnaces
+            }
+            put(&mut out, 90.0, -340.0, 0.0, 5.0, 32.0, 5.0, brick); // SM_Chimney
+            put(&mut out, -70.0, -320.0, 0.0, 30.0, 8.0, 14.0, conc); // SM_Vault_Roof
+            put(&mut out, -70.0, -320.0, 8.0, 31.0, 1.5, 15.0, dark);
+        }
+        "OderTwins" => {
+            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
+            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
+            put(&mut out, 60.0, -320.0, 0.0, 6.0, 36.0, 6.0, brick); // SM_OderTwins_Chimney
+            put(&mut out, 72.0, -320.0, 0.0, 6.0, 36.0, 6.0, brick);
+            put(&mut out, -40.0, -300.0, 6.0, 40.0, 2.0, 8.0, conc); // bridge deck
+            put(&mut out, -55.0, -300.0, 0.0, 3.0, 8.0, 3.0, conc);
+            put(&mut out, -25.0, -300.0, 0.0, 3.0, 8.0, 3.0, conc);
+        }
+        "MegaBando" => {
+            let steel = Color::new(0.42, 0.44, 0.46, 1.0);
+            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
+            let wood = Color::new(0.45, 0.34, 0.24, 1.0);
+            put(&mut out, 60.0, -280.0, 0.0, 6.0, 8.0, 6.0, steel); // SM_Cage_Stairs
+            put(&mut out, 66.0, -280.0, 0.0, 4.0, 4.0, 3.0, conc);
+            for i in 0..3 {
+                put(&mut out, -60.0, -300.0 + i as f32 * 10.0, 0.0, 8.0, 4.0, 5.0, wood); // stalls
+            }
+        }
+        "ChinaRace" => {
+            let white = Color::new(0.85, 0.85, 0.83, 1.0);
+            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
+            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
+            let wood = Color::new(0.45, 0.34, 0.24, 1.0);
+            put(&mut out, -90.0, -300.0, 0.0, 4.0, 10.0, 10.0, conc); // SM_Bridge_Arches piers
+            put(&mut out, -70.0, -300.0, 0.0, 4.0, 10.0, 10.0, conc);
+            put(&mut out, -80.0, -300.0, 10.0, 26.0, 2.0, 10.0, white); // deck
+            for i in 0..3 {
+                put(&mut out, 50.0 + i as f32 * 8.0, -260.0, 0.0, 6.0, 0.8, 0.6, wood);
+            }
+            for i in 0..4 {
+                put(&mut out, -50.0 - i as f32 * 6.0, -260.0, 0.0, 1.2, 7.0, 1.2, brick);
+            }
+        }
+        "Luminy" => {
+            let water = Color::new(0.20, 0.45, 0.55, 1.0);
+            let white = Color::new(0.85, 0.85, 0.83, 1.0);
+            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
+            put(&mut out, 60.0, -300.0, -0.4, 24.0, 0.3, 16.0, water); // SM_Luminy_Pool_Cylinder
+            put(&mut out, 60.0, -291.0, 0.0, 26.0, 1.0, 1.5, white);
+            put(&mut out, 60.0, -309.0, 0.0, 26.0, 1.0, 1.5, white);
+            put(&mut out, 47.5, -300.0, 0.0, 1.5, 1.0, 18.0, white);
+            put(&mut out, 72.5, -300.0, 0.0, 1.5, 1.0, 18.0, white);
+            put(&mut out, -60.0, -300.0, 0.0, 10.0, 6.0, 10.0, white); // SM_Cylinder_Wall_Pool
+            for i in 0..5 {
+                put(&mut out, -40.0 - i as f32 * 10.0, -360.0, 0.0, 0.4, 2.0, 8.0, conc); // SM_Fence_1
+            }
+        }
+        "Bardwell" => {
+            let steel = Color::new(0.42, 0.44, 0.46, 1.0);
+            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
+            let wood = Color::new(0.45, 0.34, 0.24, 1.0);
+            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
+            let canopy = Color::new(0.22, 0.35, 0.20, 1.0);
+            let trunk = Color::new(0.35, 0.26, 0.18, 1.0);
+            put(&mut out, 70.0, -320.0, 0.0, 28.0, 10.0, 20.0, steel); // hangar
+            put(&mut out, 70.0, -320.0, 10.0, 29.0, 2.0, 21.0, conc);
+            put(&mut out, -70.0, -300.0, 0.0, 14.0, 7.0, 10.0, wood); // SM_Grange_Door
+            put(&mut out, -60.0, -330.0, 0.0, 3.0, 16.0, 3.0, brick);
+            for &(tx, tz) in &[(50.0f32, -260.0f32), (58.0, -275.0), (45.0, -285.0)] {
+                put(&mut out, tx, tz, 0.0, 0.8, 3.0, 0.8, trunk); // SM_Ash_Tree / Beech
+                put(&mut out, tx, tz, 3.0, 3.0, 3.0, 3.0, canopy);
+            }
+        }
         _ => {}
     }
     out
@@ -3930,6 +4086,138 @@ fn build_sun(cam: Vec3, pal: &Palette) -> Mesh {
 }
 
 // ---------------------------------------------------------------------------
+// Sun glare (issue #81): a screen-space halo at the sun's projected screen
+// position plus ghost dots running toward the screen centre. Unlit and
+// additively blended, sized by the camera FOV, faded out as the view vector
+// leaves the sun. The night palette dims it to a moon glare.
+// ---------------------------------------------------------------------------
+
+/// Distance the glare anchor sits along pal.sun (same shell as build_sun).
+const GLARE_D: f32 = 4300.0;
+
+/// 1.0 while the camera looks straight at the sun, smooth fade to 0.0 once
+/// the sun is 65 deg off-axis (beyond the widest FOV's half-angle).
+fn glare_align(cam_fwd: Vec3, sun: Vec3) -> f32 {
+    let d = cam_fwd.dot(sun).clamp(-1.0, 1.0);
+    let (inner, outer) = (30f32.to_radians().cos(), 65f32.to_radians().cos());
+    if d >= inner {
+        1.0
+    } else if d <= outer {
+        0.0
+    } else {
+        let t = (d - outer) / (inner - outer);
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// Project a world point with a camera matrix to screen pixels (GL y-up ->
+/// screen y-down). None when the point is behind the camera.
+fn sun_screen_pos(cam_mat: Mat4, world: Vec3, sw: f32, sh: f32) -> Option<Vec2> {
+    let p = cam_mat * world.extend(1.0);
+    if p.w <= 0.01 {
+        return None;
+    }
+    Some(vec2(
+        (p.x / p.w * 0.5 + 0.5) * sw,
+        (0.5 - p.y / p.w * 0.5) * sh,
+    ))
+}
+
+/// Halo + ghost layout in screen pixels. The halo angular radius matches
+/// build_sun's wide fan (~0.16 rad); every size scales with the vertical
+/// focal length (sh/2 / tan(fovy/2)), so a narrower FOV magnifies the
+/// glare. Ghosts run along the sun->centre line, one past the centre.
+fn glare_layout(sun_px: Vec2, sw: f32, sh: f32, fovy: f32) -> (Vec2, f32, Vec<(Vec2, f32, f32)>) {
+    let centre = vec2(sw * 0.5, sh * 0.5);
+    let focal = (sh * 0.5) / (fovy * 0.5).tan();
+    let halo_r = focal * 0.159;
+    // (fraction of the sun->centre vector, radius in focal units, alpha weight)
+    let ghosts = [
+        (0.55f32, 0.030f32, 0.50f32),
+        (0.85f32, 0.018f32, 0.35f32),
+        (-0.35f32, 0.045f32, 0.25f32),
+    ]
+    .iter()
+    .map(|(f, r, a)| (centre + (sun_px - centre) * f, focal * r, *a))
+    .collect();
+    (sun_px, halo_r, ghosts)
+}
+
+/// Tight radial falloff sprite for the halo and ghost dots (white, alpha
+/// only - the tint comes from the draw colour).
+fn glare_image() -> Image {
+    const N: u32 = 64;
+    let mut img = Image::gen_image_color(N as u16, N as u16, Color::new(1.0, 1.0, 1.0, 1.0));
+    for y in 0..N {
+        for x in 0..N {
+            let nx = x as f32 / (N as f32 * 0.5 - 1.0) - 1.0;
+            let ny = y as f32 / (N as f32 * 0.5 - 1.0) - 1.0;
+            let r = (nx * nx + ny * ny).sqrt();
+            let mut a = (1.0 - r).clamp(0.0, 1.0).powf(2.2);
+            if r > 0.99 {
+                a = 0.0;
+            }
+            img.bytes[(y * N + x) as usize * 4 + 3] = (a * 255.0) as u8;
+        }
+    }
+    img
+}
+
+fn make_glare_texture() -> Texture2D {
+    let t = Texture2D::from_image(&glare_image());
+    t.set_trilinear_mipmaps();
+    t
+}
+
+const GLARE_VS: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    color = color0 / 255.0;
+    uv = texcoord;
+}"#;
+
+const GLARE_FS: &str = r#"#version 100
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+void main() {
+    gl_FragColor = vec4(color.rgb, color.a * texture2D(Texture, uv).a);
+}"#;
+
+/// Additive, always-passing depth state so the glare sits on top of the
+/// world like a lens effect (issue #81).
+fn load_glare_material() -> Option<Material> {
+    use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams};
+    let params = MaterialParams {
+        pipeline_params: PipelineParams {
+            depth_write: false,
+            depth_test: Comparison::Always,
+            color_blend: Some(BlendState::new(
+                Equation::Add,
+                BlendFactor::Value(BlendValue::SourceAlpha),
+                BlendFactor::One,
+            )),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    match load_material(ShaderSource::Glsl { vertex: GLARE_VS, fragment: GLARE_FS }, params) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            eprintln!("glare: material failed ({e:?}), skipping the glare layer");
+            None
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Clouds (issue #80): a sparse layer of soft, unlit, alpha-blended cloud
 // billboards at altitude. They drift with the WIND preset direction, wrap
 // around the camera so the layer never runs out (that wrap is what makes
@@ -4271,6 +4559,8 @@ async fn main() {
     let batt_icon = load_texture("assets/battery_icon.png").await.unwrap();
     // soft cloud puffs for the drifting billboard layer (issue #80)
     let cloud_tex = make_cloud_texture();
+    let glare_tex = make_glare_texture();
+    let glare_mat = load_glare_material();
     // world material with distance fog (issue #15)
     let fog_mat = load_fog_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
@@ -6643,6 +6933,50 @@ async fn main() {
         gl_use_default_material();
         set_default_camera();
 
+        // ---- sun glare (issue #81): screen-space halo + ghost dots ----
+        {
+            let cam_fwd = (cam.target - cam.position).normalize();
+            let align = glare_align(cam_fwd, cur_pal.sun);
+            if align > 0.0 {
+                if let Some(mat) = &glare_mat {
+                    let sw = screen_width();
+                    let sh = screen_height();
+                    if let Some(sun_px) =
+                        sun_screen_pos(cam.matrix(), cam.position + cur_pal.sun * GLARE_D, sw, sh)
+                    {
+                        let (hp, hr, ghosts) = glare_layout(sun_px, sw, sh, cam.fovy);
+                        // night palette: the moon is a dimmer, tighter glare
+                        let k = if set_night { 0.55 } else { 1.0 };
+                        let sc = cur_pal.sun_col;
+                        gl_use_material(mat);
+                        draw_texture_ex(
+                            &glare_tex,
+                            hp.x - hr,
+                            hp.y - hr,
+                            Color::new(sc[0], sc[1], sc[2], (0.42 * align * k).clamp(0.0, 1.0)),
+                            DrawTextureParams {
+                                dest_size: Some(vec2(hr * 2.0, hr * 2.0)),
+                                ..Default::default()
+                            },
+                        );
+                        for (gp, gr, ga) in ghosts {
+                            draw_texture_ex(
+                                &glare_tex,
+                                gp.x - gr,
+                                gp.y - gr,
+                                Color::new(1.0, 0.96, 0.88, (ga * align * k).clamp(0.0, 1.0)),
+                                DrawTextureParams {
+                                    dest_size: Some(vec2(gr * 2.0, gr * 2.0)),
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                        gl_use_default_material();
+                    }
+                }
+            }
+        }
+
         // ---- compass tape (Compass element + WBP_Base_CompassBar in the
         // original UMG overlay): horizontal heading tape, top centre ----
         {
@@ -8871,6 +9205,72 @@ mod cloud_tests {
         assert!(a(n / 2, n / 2) > 100, "{}", a(n / 2, n / 2));
         for px in img.bytes.chunks_exact(4) {
             assert_eq!((px[0], px[1], px[2]), (255, 255, 255));
+        }
+    }
+}
+
+#[cfg(test)]
+mod glare_tests {
+    use super::*;
+
+    #[test]
+    fn glare_align_is_one_at_the_sun_and_fades_monotonically_off_axis() {
+        let sun = Vec3::new(0.3, 0.4, 1.0).normalize();
+        assert!((glare_align(sun, sun) - 1.0).abs() < 1e-6);
+        let perp = sun.cross(Vec3::Y).normalize();
+        let mut prev = f32::MAX;
+        for deg in (0..=90).step_by(2) {
+            let (s, c) = (deg as f32).to_radians().sin_cos();
+            let fwd = (sun * c + perp * s).normalize();
+            let a = glare_align(fwd, sun);
+            assert!(a <= prev + 1e-6, "align rose at {deg} deg: {a} > {prev}");
+            prev = a;
+        }
+        assert_eq!(prev, 0.0, "90 deg off-axis must be fully faded");
+    }
+
+    #[test]
+    fn sun_screen_pos_projects_to_pixels_and_rejects_behind() {
+        // camera at the origin looking down -Z (RH): a point straight ahead
+        // lands at the screen centre
+        let m = Mat4::look_at_rh(Vec3::ZERO, Vec3::new(0.0, 0.0, -1.0), Vec3::Y);
+        let p = sun_screen_pos(m, Vec3::new(0.0, 0.0, -100.0), 1280.0, 720.0).unwrap();
+        assert!((p.x - 640.0).abs() < 1e-3 && (p.y - 360.0).abs() < 1e-3, "{p:?}");
+        // above the centre line -> smaller screen y (GL y-up flip)
+        let p2 = sun_screen_pos(m, Vec3::new(0.0, 50.0, -100.0), 1280.0, 720.0).unwrap();
+        assert!(p2.y < p.y, "{p2:?} vs {p:?}");
+        // behind the camera -> None
+        assert!(sun_screen_pos(m, Vec3::new(0.0, 0.0, 100.0), 1280.0, 720.0).is_none());
+    }
+
+    #[test]
+    fn glare_layout_scales_with_fov_and_keeps_ghosts_on_the_sun_line() {
+        let sun = vec2(900.0, 200.0);
+        let (hp, hr, ghosts) = glare_layout(sun, 1280.0, 720.0, 90f32.to_radians());
+        let (_, hr2, _) = glare_layout(sun, 1280.0, 720.0, 120f32.to_radians());
+        assert!(hr > hr2, "narrower FOV must magnify: {hr} vs {hr2}");
+        assert_eq!(hp, sun);
+        let centre = vec2(640.0, 360.0);
+        for (gp, gr, ga) in &ghosts {
+            let cross =
+                (gp.x - centre.x) * (sun.y - centre.y) - (gp.y - centre.y) * (sun.x - centre.x);
+            assert!(cross.abs() < 1e-2, "ghost off the sun-centre line: {gp:?}");
+            assert!(*gr > 0.0 && *ga > 0.0 && *ga < 1.0);
+        }
+    }
+
+    #[test]
+    fn glare_image_is_a_soft_white_disc() {
+        let img = glare_image();
+        assert_eq!((img.width, img.height), (64, 64));
+        let a = |x: u32, y: u32| img.bytes[(y * 64 + x) as usize * 4 + 3];
+        assert!(a(32, 32) > 200, "core must be opaque: {}", a(32, 32));
+        assert_eq!(a(0, 0), 0, "corners transparent");
+        let mut prev = a(32, 32);
+        for x in 33..64 {
+            let v = a(x, 32);
+            assert!(v <= prev, "alpha rose at x={x}");
+            prev = v;
         }
     }
 }
