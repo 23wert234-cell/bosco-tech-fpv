@@ -2074,6 +2074,190 @@ fn save_opts(o: &Opts) {
 /// Opts for saving - the menu's row-cycle handler, the key-capture save
 /// and the TRYP_BIND headless hook all need the same field list
 #[allow(clippy::too_many_arguments)]
+// ---- analog FPV video simulation (issue #22, v2) ----
+// The scene is rendered offscreen (scene_rt); this pass re-samples it with a
+// custom GLSL program that reproduces a real 5.8 GHz analog link: lens warp,
+// chroma bleed, grain/speckle, hum bars, tear bands, rolling stripe, dropouts,
+// flicker, wash and a temporal mix against the previous posted frame for
+// motion blur / rolling shutter. Output ping-pongs between two GL textures so
+// frame N-1 is always available, then gets blitted to the window.
+
+pub const VTX_PRESET_NAMES: [&str; 5] = [
+    "CLEAN ANALOG",
+    "STANDARD FPV",
+    "NOISY RECEPTION",
+    "HEAVY INTERFERENCE",
+    "ALMOST LOST",
+];
+
+/// All knob values for one preset. `on` toggles the four effect groups:
+/// 0 grain+speckle+dropouts, 1 tear bands+hum+roll, 2 temporal blur, 3 lens.
+#[derive(Clone, Copy)]
+struct VtxParams {
+    grain: f32,
+    stat: f32,
+    interf: f32,
+    breakup: f32,
+    chroma: f32,
+    wash: f32,
+    flick: f32,
+    speck: f32,
+    sat: f32,
+    lens: f32,
+    blur: f32,
+    on: [f32; 4],
+}
+
+fn vtx_params(p: usize) -> VtxParams {
+    match p {
+        0 => VtxParams { grain: 0.05, stat: 0.04, interf: 0.10, breakup: 0.00, chroma: 0.0010, wash: 0.05, flick: 0.02, speck: 0.0008, sat: 1.05, lens: 0.10, blur: 0.10, on: [1.0, 1.0, 1.0, 1.0] },
+        1 => VtxParams { grain: 0.09, stat: 0.08, interf: 0.30, breakup: 0.05, chroma: 0.0022, wash: 0.10, flick: 0.05, speck: 0.0020, sat: 0.96, lens: 0.16, blur: 0.18, on: [1.0, 1.0, 1.0, 1.0] },
+        2 => VtxParams { grain: 0.16, stat: 0.18, interf: 0.55, breakup: 0.15, chroma: 0.0030, wash: 0.16, flick: 0.09, speck: 0.0040, sat: 0.90, lens: 0.20, blur: 0.25, on: [1.0, 1.0, 1.0, 1.0] },
+        3 => VtxParams { grain: 0.24, stat: 0.30, interf: 0.80, breakup: 0.35, chroma: 0.0040, wash: 0.22, flick: 0.14, speck: 0.0070, sat: 0.82, lens: 0.26, blur: 0.35, on: [1.0, 1.0, 1.0, 1.0] },
+        _ => VtxParams { grain: 0.34, stat: 0.45, interf: 1.00, breakup: 0.60, chroma: 0.0060, wash: 0.30, flick: 0.20, speck: 0.0120, sat: 0.70, lens: 0.30, blur: 0.50, on: [1.0, 1.0, 1.0, 1.0] },
+    }
+}
+
+const VTX_VS: &str = "attribute vec2 a_pos; varying vec2 v_uv;\nvoid main() {\n    v_uv = vec2(a_pos.x * 0.5 + 0.5, 1.0 - (a_pos.y * 0.5 + 0.5));\n    gl_Position = vec4(a_pos, 0.0, 1.0);\n}";
+
+const VTX_FS: &str = "precision mediump float;\nuniform sampler2D u_scene;\nuniform sampler2D u_prev;\nuniform float u_time, u_sig, u_sat, u_lens, u_blur, u_speed, u_impact, u_vib, u_expo, u_w;\nuniform vec4 u_on;\nuniform vec4 u_p1;\nuniform vec4 u_p2;\nvarying vec2 v_uv;\nfloat h21(vec2 p) {\n    p = fract(p * vec2(123.34, 456.21));\n    p += dot(p, p + 45.32);\n    return fract(p.x * p.y);\n}\nvoid main() {\n    float bad = clamp(1.0 - u_sig, 0.0, 1.0);\n    vec2 uv = v_uv;\n    // lens: barrel warp + edge softness\n    vec2 c = uv - 0.5;\n    float r2 = dot(c, c);\n    uv = 0.5 + c * (1.0 + u_lens * u_on.w * (0.28 * r2));\n    // motor vibration + speed instability jitter\n    uv += (vec2(h21(vec2(u_time * 61.0, floor(uv.y * 240.0))), h21(vec2(floor(uv.y * 240.0), u_time * 57.0))) - 0.5)\n        * (u_vib * 0.004 + u_speed * 0.002);\n    // horizontal tear bands + hum bars + rolling sync stripe\n    float row = floor(uv.y * 180.0);\n    float tb = step(0.75 - bad * 0.25, h21(vec2(row, floor(u_time * 9.0))));\n    float tear = (h21(vec2(row, floor(u_time * 23.0))) - 0.5) * 0.06 * bad * tb;\n    float hum = (sin(uv.y * 18.85 + u_time * 0.7) * 0.004 + sin(uv.y * 43.98 - u_time * 1.1) * 0.003);\n    float roll = fract(uv.y * 0.5 + u_time * 0.12);\n    float stripe = smoothstep(0.0, 0.02, roll) * smoothstep(0.06, 0.04, roll);\n    uv.x += (tear + hum * bad + u_impact * 0.02 * (h21(vec2(row, 3.7)) - 0.5)) * u_on.y;\n    // breakup: whole row blocks shift when the link is nearly gone\n    float bk = step(0.86 - bad * 0.3, h21(vec2(floor(uv.y * 24.0), floor(u_time * 3.0))));\n    uv.x += bk * bad * u_p1.z * (h21(vec2(floor(uv.y * 24.0), floor(u_time * 7.0))) - 0.5) * 2.0 * u_on.y;\n    uv = clamp(uv, 0.002, 0.998);\n    // chroma bleed: per-channel horizontal offsets, stronger at edges\n    float dx = (0.0016 + bad * 0.004 + u_p2.x) * (1.0 + r2 * 2.0);\n    vec3 col;\n    col.r = texture2D(u_scene, uv + vec2(dx, 0.0)).r;\n    col.g = texture2D(u_scene, uv).g;\n    col.b = texture2D(u_scene, uv - vec2(dx * 0.8, 0.0)).b;\n    // lens softness near the edges\n    float soft = u_lens * u_on.w * smoothstep(0.08, 0.30, r2);\n    vec3 bl = texture2D(u_scene, uv + vec2(0.0035, 0.0)).rgb;\n    bl += texture2D(u_scene, uv + vec2(-0.0035, 0.0)).rgb;\n    bl += texture2D(u_scene, uv + vec2(0.0, 0.005)).rgb;\n    bl += texture2D(u_scene, uv + vec2(0.0, -0.005)).rgb;\n    col = mix(col, bl * 0.25, soft);\n    // temporal mix against the previous posted frame: motion blur + rolling\n    // shutter (the rolling band weight makes rows smear at different phases)\n    float rs = 0.5 + 0.5 * sin(uv.y * 3.1416 + u_time * 0.9);\n    float w = clamp(u_blur * (0.25 + u_speed * 0.5) + u_impact * 0.3 + rs * u_blur * 0.2, 0.0, 0.85);\n    col = mix(col, texture2D(u_prev, uv).rgb, w * u_on.z);\n    // grain, white/black speckle, flicker, hum-bar brightness\n    float g = h21(uv * u_w + fract(u_time) * vec2(17.0, 31.0));\n    col += (g - 0.5) * (u_p1.x + bad * u_p1.y) * u_on.x;\n    float sp = h21(uv * u_w * 1.7 + fract(u_time * 1.3) * vec2(29.0, 11.0));\n    col += step(0.997 - bad * 0.004, sp) * (0.5 + bad * 0.5) * u_on.x;\n    col -= step(sp, 0.002 + bad * 0.003) * 0.5 * u_on.x;\n    col *= 1.0 + (h21(vec2(floor(u_time * 24.0), 7.0)) - 0.5) * (u_p2.z + bad * 0.10) * u_on.x;\n    col *= 1.0 + stripe * 0.06 * u_on.y + sin(uv.y * 300.0 + u_time * 30.0) * 0.012 * u_p1.z * u_on.y;\n    // analog wash: partial desaturation + lifted blacks\n    float lum = dot(col, vec3(0.299, 0.587, 0.114));\n    col = mix(col, vec3(lum), 0.22 + u_p2.y * 0.3);\n    col = col * 1.06 + vec3(0.045, 0.045, 0.05) * (0.6 + bad);\n    // exposure adaptation + saturation + soft highlight roll-off\n    col *= u_expo;\n    col = mix(vec3(lum), col, u_sat);\n    col = col / (1.0 + col * 0.18) * 1.12;\n    // momentary dropout flash at the worst signal\n    float dp = sin(u_time * 1.13) * sin(u_time * 0.371);\n    col = mix(col, vec3(0.9), step(0.985 - bad * 0.06, dp) * 0.25 * u_on.x);\n    gl_FragColor = vec4(col, 1.0);\n}";
+
+#[derive(Default)]
+struct VtxFx {
+    prog: u32,
+    vao: u32,
+    vbo: u32,
+    tex: [u32; 2],
+    fbo: u32,
+    w: u32,
+    h: u32,
+    cur: usize,
+    loc: [i32; 15],
+}
+
+impl VtxFx {
+    fn ensure(&mut self, w: u32, h: u32) {
+        use miniquad::gl as qgl;
+        if self.prog == 0 {
+            unsafe {
+                let vs = qgl::glCreateShader(qgl::GL_VERTEX_SHADER);
+                let fs = qgl::glCreateShader(qgl::GL_FRAGMENT_SHADER);
+                let sp = VTX_VS.as_ptr() as *const i8;
+                let fp = VTX_FS.as_ptr() as *const i8;
+                qgl::glShaderSource(vs, 1, &sp as *const *const i8, std::ptr::null());
+                qgl::glShaderSource(fs, 1, &fp as *const *const i8, std::ptr::null());
+                qgl::glCompileShader(vs);
+                qgl::glCompileShader(fs);
+                self.prog = qgl::glCreateProgram();
+                qgl::glAttachShader(self.prog, vs);
+                qgl::glAttachShader(self.prog, fs);
+                qgl::glLinkProgram(self.prog);
+                if std::env::var_os("TRYP_VTXDBG").is_some() {
+                    let mut st = 0i32;
+                    qgl::glGetProgramiv(self.prog, 0x8B81u32, &mut st);
+                    let mut ln = 0i32;
+                    qgl::glGetProgramInfoLog(self.prog, 1024, &mut ln, std::ptr::null_mut());
+                    eprintln!("vtx: shader link status {st} loglen {ln}");
+                }
+                let apos = qgl::glGetAttribLocation(self.prog, b"a_pos\0".as_ptr() as *const i8);
+                let names: [&[u8]; 14] = [
+                    b"u_scene\0", b"u_prev\0", b"u_time\0", b"u_sig\0", b"u_sat\0",
+                    b"u_lens\0", b"u_blur\0", b"u_speed\0", b"u_impact\0", b"u_vib\0",
+                    b"u_expo\0", b"u_w\0", b"u_on\0", b"u_p1\0",
+                ];
+                for (i, n) in names.iter().enumerate() {
+                    self.loc[i] = qgl::glGetUniformLocation(self.prog, n.as_ptr() as *const i8);
+                }
+                self.loc[14] = qgl::glGetUniformLocation(self.prog, b"u_p2\0".as_ptr() as *const i8);
+                // fullscreen quad
+                qgl::glGenVertexArrays(1, &mut self.vao);
+                qgl::glBindVertexArray(self.vao);
+                qgl::glGenBuffers(1, &mut self.vbo);
+                qgl::glBindBuffer(qgl::GL_ARRAY_BUFFER, self.vbo);
+                let quad: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
+                qgl::glBufferData(qgl::GL_ARRAY_BUFFER, 32, quad.as_ptr() as *const qgl::GLvoid, qgl::GL_STATIC_DRAW);
+                qgl::glEnableVertexAttribArray(apos as u32);
+                qgl::glVertexAttribPointer(apos as u32, 2, qgl::GL_FLOAT, 0, 8, std::ptr::null());
+                // two ping-pong textures + one fbo
+                qgl::glGenTextures(2, self.tex.as_mut_ptr());
+                qgl::glGenFramebuffers(1, &mut self.fbo);
+                for i in 0..2 {
+                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, self.tex[i]);
+                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_MIN_FILTER, qgl::GL_LINEAR as i32);
+                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_MAG_FILTER, qgl::GL_LINEAR as i32);
+                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_WRAP_S, qgl::GL_CLAMP_TO_EDGE as i32);
+                    qgl::glTexParameteri(qgl::GL_TEXTURE_2D, qgl::GL_TEXTURE_WRAP_T, qgl::GL_CLAMP_TO_EDGE as i32);
+                    qgl::glTexImage2D(
+                        qgl::GL_TEXTURE_2D, 0, qgl::GL_RGBA as i32, w as i32, h as i32, 0,
+                        qgl::GL_RGBA, qgl::GL_UNSIGNED_BYTE, std::ptr::null(),
+                    );
+                }
+                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, self.fbo);
+                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[0], 0);
+                qgl::glClearColor(0.0, 0.0, 0.0, 1.0);
+                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
+                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[1], 0);
+                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
+                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
+                qgl::glBindVertexArray(0);
+            }
+        }
+        if (self.w, self.h) != (w, h) {
+            unsafe {
+                for i in 0..2 {
+                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, self.tex[i]);
+                    qgl::glTexImage2D(
+                        qgl::GL_TEXTURE_2D, 0, qgl::GL_RGBA as i32, w as i32, h as i32, 0,
+                        qgl::GL_RGBA, qgl::GL_UNSIGNED_BYTE, std::ptr::null(),
+                    );
+                }
+                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, self.fbo);
+                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[0], 0);
+                qgl::glClearColor(0.0, 0.0, 0.0, 1.0);
+                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
+                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[1], 0);
+                qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
+                qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
+            }
+            self.w = w;
+            self.h = h;
+        }
+    }
+
+    /// Run the pass; returns the GL name of the freshly posted frame.
+    fn run(&mut self, scene_gl: u32, p: &VtxParams, u: &[f32; 10]) -> u32 {
+        use miniquad::gl as qgl;
+        let out = self.tex[self.cur ^ 1];
+        unsafe {
+            qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, self.fbo);
+            qgl::glViewport(0, 0, self.w as i32, self.h as i32);
+            qgl::glDisable(qgl::GL_DEPTH_TEST);
+            qgl::glDisable(qgl::GL_BLEND);
+            qgl::glDisable(qgl::GL_CULL_FACE);
+            qgl::glUseProgram(self.prog);
+            qgl::glActiveTexture(qgl::GL_TEXTURE0);
+            qgl::glBindTexture(qgl::GL_TEXTURE_2D, scene_gl);
+            qgl::glUniform1i(self.loc[0], 0);
+            qgl::glActiveTexture(0x84C1u32);
+            qgl::glBindTexture(qgl::GL_TEXTURE_2D, self.tex[self.cur]);
+            qgl::glUniform1i(self.loc[1], 1);
+            for (i, v) in u.iter().enumerate() {
+                qgl::glUniform1f(self.loc[2 + i], *v);
+            }
+            qgl::glUniform4f(self.loc[12], p.on[0], p.on[1], p.on[2], p.on[3]);
+            qgl::glUniform4f(self.loc[13], p.grain, p.stat, p.interf, p.breakup);
+            qgl::glUniform4f(self.loc[14], p.chroma, p.wash, p.flick, p.speck);
+            qgl::glBindVertexArray(self.vao);
+            qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
+            qgl::glBindVertexArray(0);
+            qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
+            qgl::glViewport(0, 0, screen_width() as i32, screen_height() as i32);
+        }
+        self.cur ^= 1;
+        out
+    }
+}
+
 fn live_opts(
     wind: usize,
     rate: usize,
@@ -6276,6 +6460,158 @@ fn build_dust(
     }
 }
 
+// ---- issue #86: prop-wash snow spray in the snow worlds
+/// Spray particle slots under the props.
+const WASH_N: usize = 64;
+/// Swirl-mark ring buffer on the snow.
+const WASH_DECALS: usize = 8;
+const WASH_LIFE_S: f32 = 0.7;
+const WASH_DECAL_S: f32 = 2.5;
+const WASH_SPAWN_DT: f32 = 0.03;
+/// The props must be this close to the snow for spray.
+const WASH_AGL_M: f32 = 6.0;
+
+/// Ring buffers of spray particles and ground swirl marks; `age < 0` marks a
+/// dead slot so spawning never allocates.
+#[derive(Default)]
+struct WashState {
+    parts: Vec<([f32; 3], [f32; 3], f32)>,
+    decals: Vec<([f32; 3], f32)>,
+    spawn_t: f32,
+    spawned: u32,
+}
+
+impl WashState {
+    fn new() -> Self {
+        WashState {
+            parts: vec![([0.0; 3], [0.0; 3], -1.0); WASH_N],
+            decals: vec![([0.0; 3], -1.0); WASH_DECALS],
+            spawn_t: 0.0,
+            spawned: 0,
+        }
+    }
+}
+
+/// Spray kicks up when the props are low over snow with the throttle up.
+/// `forced` is the TRYP_WASH headless hook.
+fn wash_active(snow: bool, agl: f32, thr: f32, on_pad: bool, forced: bool) -> bool {
+    forced || (snow && !on_pad && agl < WASH_AGL_M && thr > 0.15)
+}
+
+fn wash_spawn(st: &mut WashState, pos: Vec3, ground: f32) {
+    let slot = (st.spawned as usize) % WASH_N;
+    // golden-angle fan so consecutive bursts spread instead of stacking
+    let ang = (st.spawned as f32) * 2.39996;
+    let r = 2.2 + 0.8 * ((st.spawned as f32 * 0.7).fract());
+    st.parts[slot] = (
+        [pos.x, pos.y - 0.4, pos.z],
+        [
+            ang.cos() * r,
+            1.2 + 0.6 * ((st.spawned as f32 * 0.31).fract()),
+            ang.sin() * r,
+        ],
+        0.0,
+    );
+    st.decals[(st.spawned as usize) % WASH_DECALS] = ([pos.x, ground + 0.05, pos.z], 0.0);
+    st.spawned += 1;
+}
+
+/// Age and integrate every live slot; dead slots stay dead.
+fn wash_step(st: &mut WashState, dt: f32) {
+    for p in st.parts.iter_mut() {
+        if p.2 < 0.0 {
+            continue;
+        }
+        p.2 += dt;
+        if p.2 > WASH_LIFE_S {
+            p.2 = -1.0;
+            continue;
+        }
+        p.0[0] += p.1[0] * dt;
+        p.0[1] += p.1[1] * dt;
+        p.0[2] += p.1[2] * dt;
+        p.1[0] *= 0.96;
+        p.1[2] *= 0.96;
+        p.1[1] = p.1[1] - 3.0 * dt;
+    }
+    for d in st.decals.iter_mut() {
+        if d.1 < 0.0 {
+            continue;
+        }
+        d.1 += dt;
+        if d.1 > WASH_DECAL_S {
+            d.1 = -1.0;
+        }
+    }
+}
+
+/// Camera-facing spray billboards plus flat swirl marks on the snow.
+fn build_wash(st: &WashState, cam_fwd: Vec3, tex: &Texture2D, frustum: &Frustum) -> Mesh {
+    let mut vs: Vec<Vertex> = Vec::new();
+    let mut is: Vec<u16> = Vec::new();
+    let right0 = cam_fwd.cross(Vec3::Y).normalize();
+    for p in st.parts.iter() {
+        if p.2 < 0.0 {
+            continue;
+        }
+        let k = p.2 / WASH_LIFE_S;
+        let alpha = 0.55 * (1.0 - k);
+        if alpha <= 0.003 {
+            continue;
+        }
+        let c = Vec3::new(p.0[0], p.0[1], p.0[2]);
+        if !frustum.sees(c, 2.0) {
+            continue;
+        }
+        let w = (0.6 + 1.6 * k) * 0.5;
+        let a = right0 * w;
+        let b = Vec3::Y * w;
+        let col = Color::new(0.92, 0.95, 1.0, alpha);
+        let base = vs.len() as u16;
+        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            vs.push(Vertex::new2(
+                c + a * du + b * dv,
+                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
+                col,
+            ));
+        }
+        is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    for d in st.decals.iter() {
+        if d.1 < 0.0 {
+            continue;
+        }
+        let k = d.1 / WASH_DECAL_S;
+        let alpha = 0.3 * (1.0 - k);
+        if alpha <= 0.003 {
+            continue;
+        }
+        let c = Vec3::new(d.0[0], d.0[1], d.0[2]);
+        if !frustum.sees(c, 4.0) {
+            continue;
+        }
+        let w = (2.5 + 3.0 * k) * 0.5;
+        let a = Vec3::X * w;
+        let b = Vec3::Z * w;
+        let col = Color::new(0.85, 0.9, 0.97, alpha);
+        let base = vs.len() as u16;
+        // both windings: a flat decal seen from above must not cull away
+        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            vs.push(Vertex::new2(
+                c + a * du + b * dv,
+                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
+                col,
+            ));
+        }
+        is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3, base + 2, base + 3, base]);
+    }
+    Mesh {
+        vertices: vs,
+        indices: is,
+        texture: Some(tex.clone()),
+    }
+}
+
 /// Far horizon silhouettes (issue #79): two ridge rings around the basin
 /// centre at 1.5x and 2.2x the 1 km world radius, so every world has a
 /// skyline past its cliffs. Heights are a seeded sum of sines (stable per
@@ -6480,6 +6816,8 @@ async fn main() {
     let fog_mat = load_fog_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     let look_dev = std::env::var("TRYP_LOOKDEV").is_ok();
+    let wash_forced = std::env::var("TRYP_WASH").is_ok();
+    let mut wash = WashState::new();
     let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
     // TRYP_GATECAM=n or n,dist parks in front of gate n at dist m (14 default)
     let gate_cam = std::env::var("TRYP_GATECAM").ok().and_then(|s| {
@@ -8348,6 +8686,15 @@ async fn main() {
                 !menu,
             );
             gmeter.update(drone.vel, dt);
+            // prop-wash snow spray (issue #86): bursts under the props when
+            // low over snow, plus brief swirl marks on the snow tint
+            if wash_active(cur_pal.snow, agl, thr, drone.on_pad, wash_forced)
+                && get_time() as f32 - wash.spawn_t >= WASH_SPAWN_DT
+            {
+                wash_spawn(&mut wash, drone.pos, terrain.height(drone.pos.x, drone.pos.z));
+                wash.spawn_t = get_time() as f32;
+            }
+            wash_step(&mut wash, dt);
             // water (issue #183): splash on crossing the surface, drag while
             // under it; never solid
             {
@@ -9117,6 +9464,11 @@ async fn main() {
                 &cloud_tex,
                 &frustum,
             ));
+        }
+        // ---- prop-wash spray (issue #86): unlit alpha-blended billboards
+        if wash.parts.iter().any(|p| p.2 >= 0.0) || wash.decals.iter().any(|d| d.1 >= 0.0) {
+            let cfwd = (cam.target - cam.position).normalize();
+            draw_mesh(&build_wash(&wash, cfwd, &cloud_tex, &frustum));
         }
         if let Some(m) = &fog_mat {
             m.set_uniform("CamPos", cam.position);
@@ -12943,5 +13295,43 @@ mod foliage184_tests {
             let m = build_foliage(&obs, &pal, &terr, &[], &[]);
             assert!(m.vertices.len() <= u16::MAX as usize + 1, "{w}: {} verts", m.vertices.len());
         }
+    }
+}
+
+#[cfg(test)]
+mod wash86_tests {
+    use super::*;
+
+    #[test]
+    fn wash_active_needs_snow_low_and_throttle() {
+        assert!(wash_active(true, 3.0, 0.5, false, false));
+        assert!(!wash_active(false, 3.0, 0.5, false, false));
+        assert!(!wash_active(true, 7.0, 0.5, false, false));
+        assert!(!wash_active(true, 3.0, 0.1, false, false));
+        assert!(!wash_active(true, 3.0, 0.5, true, false));
+        assert!(wash_active(false, 50.0, 0.0, true, true));
+    }
+
+    #[test]
+    fn spray_rises_fades_then_dies_and_decals_ring_cap() {
+        let mut st = WashState::new();
+        let p0 = Vec3::new(1.0, 2.0, -3.0);
+        for _ in 0..5 {
+            wash_spawn(&mut st, p0, 0.0);
+        }
+        wash_step(&mut st, 0.1);
+        let live: Vec<_> = st.parts.iter().filter(|p| p.2 >= 0.0).collect();
+        assert_eq!(live.len(), 5);
+        assert!(live.iter().all(|p| p.0[1] > 1.6), "spray rises off the spawn height");
+        wash_step(&mut st, WASH_LIFE_S + 0.1);
+        assert!(st.parts.iter().all(|p| p.2 < 0.0), "spray expires");
+        for i in 0..20 {
+            wash_spawn(&mut st, Vec3::new(i as f32, 2.0, 0.0), 0.0);
+        }
+        assert_eq!(
+            st.decals.iter().filter(|d| d.1 >= 0.0).count(),
+            WASH_DECALS,
+            "swirl marks ring-cap"
+        );
     }
 }
