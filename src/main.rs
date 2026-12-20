@@ -5371,8 +5371,10 @@ fn build_dust(
         let gy = ground(c0.x, c0.z).max(0.0);
         let c = Vec3::new(c0.x, gy, c0.z);
         let dist = (c - cam_pos).length();
-        // near fade so columns do not pop as the camera crosses them
-        let vis = if probe { 1.0 } else { ((dist - 120.0) / 240.0).clamp(0.0, 1.0) };
+        // near fade so columns do not pop as the camera crosses them;
+        // steep and close, or the anchor band sits inside the fade and the
+        // columns ship half-transparent (verified in out/dust112e.png)
+        let vis = if probe { 1.0 } else { ((dist - 60.0) / 120.0).clamp(0.0, 1.0) };
         if std::env::var_os("TRYP_DUSTDBG").is_some() {
             eprintln!(
                 "dust{i}: c={c:?} dist={dist:.0} frustum={} vis={vis:.2}",
