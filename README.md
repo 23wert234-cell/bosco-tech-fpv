@@ -1370,3 +1370,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - The windows are generated quads (no texture), batched into a few meshes (16k-vertex chunks for u16 indices). They're built once per world/seed and drawn after the landmarks, under the fog material.
 - Checked headless with Paris at night (`TRYP_WIDX=16 TRYP_NIGHT=1`): 810 lit windows.
 - Test: `city_windows_light_a_share_of_each_facade`. cargo test 103/103.
+
+## Round 64: neon signs in Paris at night (#113)
+
+- With NIGHT MODE on in Paris, the ten building-sized landmarks closest to the race line each carry a vertical blade sign. Each sign sticks 1.3 m out of the facade that faces the course, a little above half way up, so you see it head-on when flying down the street. A sign has a dark frame, a bright neon panel on each side (pink, cyan, green, yellow, violet) and a soft glow halo. One sign buzzes on and off.
+- They're drawn as frustum-culled boxes after the landmarks. Daytime and other worlds are unchanged.
+- No rain pass exists yet (#84), so the wet-ground reflection from the issue has nothing to hook into. It can follow once rain lands.
+- Test: `neon_signs_hang_on_paris_facades_facing_the_course`. cargo test 104/104. Checked with a Paris night chase shot.
