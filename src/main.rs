@@ -3963,7 +3963,10 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain, landmarks: &[Landma
         s ^= s << 13;
         s ^= s >> 17;
         s ^= s << 5;
-        (s >> 8) as f32 * 3.0518e-5
+        // 0..1 (issue #184): the old `* 3.0518e-5` scale was for a 15-bit
+        // value, so a 24-bit one gave 0..512 and threw nearly every
+        // obstacle hundreds of km off the map
+        (s >> 8) as f32 / 16_777_216.0
     };
     let prof = obstacle_profile(&pal.world, pal.kind);
     let mut out = Vec::new();
@@ -4000,7 +4003,200 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain, landmarks: &[Landma
 
 /// Draw one obstacle as a stack of cubes; colours lean on the world palette
 /// so rocks match the cliffs and snow worlds get frosted canopies.
-fn draw_obstacle(o: &Obstacle, pal: &Palette) {
+/// Foliage (issue #184): leaf cards on trees and grass/bush tufts on the
+/// ground, all as unlit tinted quads batched into a few big meshes (u16
+/// indices, so a new mesh starts every FOLIAGE_CHUNK vertices). Quads are
+/// single polygons, and macroquad doesn't cull back faces, so they show from
+/// both sides.
+const FOLIAGE_CHUNK: usize = 16_000;
+
+#[derive(Default)]
+struct QuadBatch {
+    meshes: Vec<Mesh>,
+}
+
+impl QuadBatch {
+    /// one quad centred at `c`, spanning +-a and +-b
+    fn quad(&mut self, c: Vec3, a: Vec3, b: Vec3, col: Color) {
+        if self.meshes.last().is_none_or(|m| m.vertices.len() + 4 > FOLIAGE_CHUNK) {
+            self.meshes.push(Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None });
+        }
+        let m = self.meshes.last_mut().unwrap();
+        let k = m.vertices.len() as u16;
+        for p in [c - a - b, c + a - b, c + a + b, c - a + b] {
+            m.vertices.push(Vertex::new2(p, Vec2::ZERO, col));
+        }
+        m.indices.extend_from_slice(&[k, k + 1, k + 2, k, k + 2, k + 3]);
+    }
+    /// one triangle with per-corner colours (grass blades: dark root,
+    /// light tip)
+    fn tri(&mut self, p: [Vec3; 3], col: [Color; 3]) {
+        if self.meshes.last().is_none_or(|m| m.vertices.len() + 3 > FOLIAGE_CHUNK) {
+            self.meshes.push(Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None });
+        }
+        let m = self.meshes.last_mut().unwrap();
+        let k = m.vertices.len() as u16;
+        for i in 0..3 {
+            m.vertices.push(Vertex::new2(p[i], Vec2::ZERO, col[i]));
+        }
+        m.indices.extend_from_slice(&[k, k + 1, k + 2]);
+    }
+    /// how many primitives (quads + triangles) the batch holds
+    fn quads(&self) -> usize {
+        self.meshes.iter().map(|m| m.indices.len() / 3).sum()
+    }
+}
+
+fn foliage_rng(seed: u32) -> impl FnMut() -> f32 {
+    let mut st = seed | 1;
+    move || {
+        st ^= st << 13;
+        st ^= st >> 17;
+        st ^= st << 5;
+        (st >> 8) as f32 / 16_777_216.0
+    }
+}
+
+fn tint(c: [f32; 3], k: f32) -> Color {
+    Color::new((c[0] * k).min(1.0), (c[1] * k).min(1.0), (c[2] * k).min(1.0), 1.0)
+}
+
+/// Leaf cards for every standing tree: clustered random cards around a
+/// broadleaf canopy, drooping rings on the pine tiers, long fronds on
+/// palms. Dead trees stay bare. Broken trees get none; they fall with
+/// their plain cube canopy.
+fn build_leaf_cards(obstacles: &[Obstacle], pal: &Palette) -> QuadBatch {
+    let mut b = QuadBatch::default();
+    for (n, o) in obstacles.iter().enumerate() {
+        if o.broken() {
+            continue;
+        }
+        let mut rnd = foliage_rng(0x9e37_79b9 ^ (n as u32).wrapping_mul(2_654_435_761));
+        let (r, p) = (o.r, o.p);
+        match o.sp {
+            Species::Broadleaf => {
+                let base = if pal.snow { [0.70, 0.76, 0.72] } else { [0.17, 0.38, 0.15] };
+                let c0 = p + Vec3::Y * (r * 2.6);
+                for _ in 0..30 {
+                    let a = rnd() * std::f32::consts::TAU;
+                    let el = (rnd() - 0.5) * 2.4;
+                    let d = Vec3::new(a.cos() * el.cos(), el.sin(), a.sin() * el.cos());
+                    let c = c0 + d * Vec3::new(r * 0.95, r * 1.15, r * 0.95) * (0.75 + 0.3 * rnd());
+                    let s = r * (0.28 + 0.2 * rnd());
+                    let t = Vec3::new(-d.z, rnd() - 0.5, d.x).normalize_or(Vec3::X);
+                    let u = d.cross(t).normalize_or(Vec3::Y);
+                    b.quad(c, t * s, u * s, tint(base, 0.8 + 0.4 * rnd()));
+                }
+            }
+            Species::Pine => {
+                let base = if pal.snow { [0.20, 0.33, 0.24] } else { [0.11, 0.29, 0.15] };
+                for (h, w) in [(1.7f32, 1.05f32), (2.8, 0.75), (3.7, 0.45)] {
+                    for k in 0..9 {
+                        let a = (k as f32 + rnd() * 0.5) / 9.0 * std::f32::consts::TAU;
+                        let out = Vec3::new(a.cos(), 0.0, a.sin());
+                        let side = Vec3::new(-a.sin(), 0.0, a.cos());
+                        // droop: the card's outer edge hangs lower
+                        let along = (out - Vec3::Y * 0.45).normalize() * (r * w * 0.55);
+                        let c = p + Vec3::Y * (r * h) + out * (r * w * 0.5);
+                        let col = if pal.snow && rnd() < 0.4 { tint([0.92, 0.95, 1.0], 1.0) } else { tint(base, 0.8 + 0.4 * rnd()) };
+                        b.quad(c, along, side * (r * w * 0.35), col);
+                    }
+                }
+            }
+            Species::Palm => {
+                let c0 = p + Vec3::Y * (r * 4.0);
+                for k in 0..9 {
+                    let a = (k as f32 + rnd() * 0.4) / 9.0 * std::f32::consts::TAU;
+                    let out = Vec3::new(a.cos(), 0.0, a.sin());
+                    let side = Vec3::new(-a.sin(), 0.0, a.cos());
+                    let along = (out - Vec3::Y * (0.25 + 0.3 * rnd())).normalize() * (r * 0.9);
+                    b.quad(c0 + along, along, side * (r * 0.28), tint([0.24, 0.44, 0.16], 0.8 + 0.4 * rnd()));
+                }
+            }
+            _ => {}
+        }
+    }
+    b
+}
+
+/// ground foliage colours per world (issue #184): base grass, bush
+fn foliage_colors(pal: &Palette) -> ([f32; 3], [f32; 3]) {
+    if pal.snow {
+        ([0.80, 0.86, 0.92], [0.40, 0.48, 0.44])
+    } else {
+        match pal.kind {
+            WorldKind::Desert | WorldKind::Industrial => ([0.62, 0.55, 0.30], [0.42, 0.40, 0.22]),
+            _ => ([0.26, 0.48, 0.18], [0.16, 0.32, 0.12]),
+        }
+    }
+}
+
+/// Grass tufts (two crossed blades) and bushes (three crossed cards) over
+/// the play area, on gentle ground only, kept off the course ribbon, the
+/// water, landmarks and freestyle structures.
+fn build_ground_foliage(pal: &Palette, terrain: &Terrain, landmarks: &[Landmark], structs: &[Prop]) -> QuadBatch {
+    let mut b = QuadBatch::default();
+    if matches!(pal.kind, WorldKind::Stadium) {
+        return b;
+    }
+    let (grass, bush) = foliage_colors(pal);
+    let mut rnd = foliage_rng((pal.seed * 100_000.0) as u32 ^ 0x5bd1_e995);
+    let tufts = if pal.snow { 2500 } else { 6000 };
+    for k in 0..tufts + 700 {
+        let x = -420.0 + rnd() * 840.0;
+        let z = -10.0 - rnd() * 1300.0;
+        let (sz, a, kk) = (rnd(), rnd() * std::f32::consts::PI, rnd());
+        if !pal.open && (x - pal.course.center_x(z, pal.seed)).abs() < 8.0 {
+            continue;
+        }
+        if terrain.normal(x, z).y < 0.85 {
+            continue;
+        }
+        let y = terrain.height(x, z);
+        let p = Vec3::new(x, y, z);
+        let is_bush = k >= tufts;
+        let r = if is_bush { 0.9 } else { 0.3 };
+        if scatter_blocked(p, r, landmarks, structs) {
+            continue;
+        }
+        if is_bush {
+            // a shrub: rhombus leaf cards fanned around the root, the outer
+            // ones leaning out, darker inside
+            let h = 0.6 + 0.7 * sz;
+            for i in 0..6 {
+                let ang = a + i as f32 * std::f32::consts::TAU / 6.0;
+                let out = Vec3::new(ang.cos(), 0.0, ang.sin());
+                let side = Vec3::new(-ang.sin(), 0.0, ang.cos()) * (h * 0.45);
+                let c = p + Vec3::Y * (h * 0.55) + out * (h * 0.35);
+                let up = (Vec3::Y + out * 0.35).normalize() * (h * 0.55);
+                let k = 0.75 + 0.35 * ((kk + i as f32 * 0.37).fract());
+                b.tri([c - up, c + side, c + up], [tint(bush, 0.6 * k), tint(bush, k), tint(bush, 1.15 * k)]);
+                b.tri([c - up, c + up, c - side], [tint(bush, 0.6 * k), tint(bush, 1.15 * k), tint(bush, k)]);
+            }
+        } else {
+            // a grass tuft: five thin blades, dark root to light tip, each
+            // leaning its own way
+            let h = 0.3 + 0.4 * sz;
+            for i in 0..5 {
+                let ang = a + i as f32 * 1.3;
+                let side = Vec3::new(ang.cos(), 0.0, ang.sin());
+                let lean = Vec3::new((ang * 1.7).sin(), 0.0, (ang * 2.3).cos()) * (h * 0.35);
+                let root = p + side * (0.06 * i as f32 - 0.12);
+                let w = side * 0.05;
+                b.tri(
+                    [root - w, root + w, root + Vec3::Y * (h * (0.7 + 0.3 * ((kk + i as f32 * 0.29).fract()))) + lean],
+                    [tint(grass, 0.55), tint(grass, 0.55), tint(grass, 1.0 + 0.2 * kk)],
+                );
+            }
+        }
+    }
+    b
+}
+
+fn draw_obstacle(o: &Obstacle, pal: &Palette, leafy: bool) {
+    // with leaf cards on (issue #184) the canopy cubes shrink to a dark
+    // inner core, so the cards make the silhouette
+    let core = if leafy { 0.72 } else { 1.0 };
     let hit = o.flash > 0.0;
     let red = Color::new(0.9, 0.3, 0.2, 1.0);
     let c = |r: f32, g: f32, b: f32| if hit { red } else { Color::new(r, g, b, 1.0) };
@@ -4011,7 +4207,7 @@ fn draw_obstacle(o: &Obstacle, pal: &Palette) {
         Species::Broadleaf => {
             draw_cube(up(r), Vec3::new(r * 0.35, r * 2.0, r * 0.35), None, bark);
             let leaf = if pal.snow { c(0.70, 0.76, 0.72) } else { c(0.16, 0.34, 0.14) };
-            draw_cube(up(r * 2.6), Vec3::new(r * 1.8, r * 2.2, r * 1.8), None, leaf);
+            draw_cube(up(r * 2.6), Vec3::new(r * 1.8, r * 2.2, r * 1.8) * core, None, leaf);
         }
         Species::Pine => {
             draw_cube(up(r * 0.6), Vec3::new(r * 0.3, r * 1.2, r * 0.3), None, bark);
@@ -4020,15 +4216,19 @@ fn draw_obstacle(o: &Obstacle, pal: &Palette) {
             } else {
                 (c(0.10, 0.26, 0.14), c(0.12, 0.30, 0.16))
             };
-            draw_cube(up(r * 1.7), Vec3::new(r * 2.0, r * 1.2, r * 2.0), None, g);
-            draw_cube(up(r * 2.8), Vec3::new(r * 1.4, r * 1.1, r * 1.4), None, g);
+            draw_cube(up(r * 1.7), Vec3::new(r * 2.0 * core, r * 1.2, r * 2.0 * core), None, g);
+            draw_cube(up(r * 2.8), Vec3::new(r * 1.4 * core, r * 1.1, r * 1.4 * core), None, g);
             draw_cube(up(r * 3.8), Vec3::new(r * 0.8, r * 1.2, r * 0.8), None, tip);
         }
         Species::Palm => {
             draw_cube(up(r * 2.0), Vec3::new(r * 0.25, r * 4.0, r * 0.25), None, Color::new(0.42, 0.32, 0.20, 1.0));
             let f = c(0.24, 0.42, 0.16);
-            draw_cube(up(r * 4.0), Vec3::new(r * 3.0, r * 0.3, r * 0.7), None, f);
-            draw_cube(up(r * 4.0), Vec3::new(r * 0.7, r * 0.3, r * 3.0), None, f);
+            if leafy {
+                draw_cube(up(r * 4.0), Vec3::new(r * 0.8, r * 0.5, r * 0.8), None, f);
+            } else {
+                draw_cube(up(r * 4.0), Vec3::new(r * 3.0, r * 0.3, r * 0.7), None, f);
+                draw_cube(up(r * 4.0), Vec3::new(r * 0.7, r * 0.3, r * 3.0), None, f);
+            }
         }
         Species::DeadTree => {
             let w = c(0.38, 0.32, 0.26);
@@ -5213,7 +5413,8 @@ fn build_freestyle(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Prop> {
         st ^= st << 13;
         st ^= st >> 17;
         st ^= st << 5;
-        (st >> 8) as f32 * 3.0518e-5
+        // 0..1, same fix as build_obstacles (issue #184)
+        (st >> 8) as f32 / 16_777_216.0
     };
     // box placed at world (x, z) with local offset (lx, lz), rotated in
     // whole 90 deg steps so structures face different directions while
@@ -6953,6 +7154,12 @@ async fn main() {
     // far silhouette rings (issue #79), rebuilt when the world changes
     let mut horizon = build_horizon(&cur_pal);
     let mut horizon_key = (cur_pal.world.clone(), cur_pal.seed);
+    // foliage (issue #184): leaf cards rebuilt when the set of standing
+    // trees changes, ground tufts when the world / structures change
+    let mut leaf_cards = QuadBatch::default();
+    let mut leaf_key = (usize::MAX, usize::MAX, f32::NAN);
+    let mut ground_foliage = QuadBatch::default();
+    let mut foliage_key = (String::new(), f32::NAN, usize::MAX, usize::MAX);
     // bird flocks (issue #110), rebuilt with the course
     let mut flocks: Vec<Flock> = Vec::new();
     let mut flock_key = (String::new(), f32::NAN, usize::MAX);
@@ -8918,6 +9125,25 @@ async fn main() {
         // boulder scatter off the corridor (the promo quarry floor is rock,
         // not just grass)
         draw_mesh(&rocks);
+        // foliage (issue #184): batched leaf cards and ground tufts
+        {
+            let broken = obstacles.iter().filter(|o| o.broken()).count();
+            let lk = (obstacles.len(), broken, cur_pal.seed);
+            if lk.0 != leaf_key.0 || lk.1 != leaf_key.1 || lk.2 != leaf_key.2 {
+                leaf_cards = build_leaf_cards(&obstacles, &cur_pal);
+                leaf_key = lk;
+                eprintln!("foliage: {} leaf cards on {} trees of {} obstacles", leaf_cards.quads() / 2, obstacles.iter().filter(|o| o.tree && !o.broken()).count(), obstacles.len());
+            }
+            let fk = (cur_pal.world.clone(), cur_pal.seed, structs.len(), landmarks.len());
+            if fk.0 != foliage_key.0 || fk.1 != foliage_key.1 || fk.2 != foliage_key.2 || fk.3 != foliage_key.3 {
+                ground_foliage = build_ground_foliage(&cur_pal, &terrain, &landmarks, &structs);
+                eprintln!("foliage: {} leaf cards, {} ground cards", leaf_cards.quads(), ground_foliage.quads());
+                foliage_key = fk;
+            }
+            for m in leaf_cards.meshes.iter().chain(ground_foliage.meshes.iter()) {
+                draw_mesh(m);
+            }
+        }
         // foliage + rock scatter with hit flash (issues #29/#31/#32)
         for o in &obstacles {
             // frustum cull (issue #120): bounding sphere around the whole
@@ -8929,10 +9155,10 @@ async fn main() {
             if o.broken() {
                 let gl = unsafe { get_internal_gl() };
                 gl.quad_gl.push_model_matrix(o.fallen_model());
-                draw_obstacle(o, &cur_pal);
+                draw_obstacle(o, &cur_pal, false);
                 unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
             } else {
-                draw_obstacle(o, &cur_pal);
+                draw_obstacle(o, &cur_pal, true);
             }
         }
         // windsocks beside the course and flags on the tallest landmarks
@@ -12637,5 +12863,39 @@ mod gate77_tests {
         assert!(cb_next.r > cb_next.g && cb_next.g > cb_next.b, "cb next orange: {cb_next:?}");
         assert!(cb_flown.r < 0.5, "cb flown dim: {cb_flown:?}");
         assert!(cb_upcoming.r > 0.99, "cb upcoming white: {cb_upcoming:?}");
+    }
+
+    #[test]
+    fn scatter_lands_on_the_map_and_trees_get_leaf_cards() {
+        for w in ["AlpineRide", "DesertLostTemple", "Bardwell", "Paris", "WinterMood"] {
+            let mut pal = palette_for(w);
+            pal.seed = course_seed(w, "x");
+            let terr = Terrain { h: vec![0.0; 161 * 161] };
+            let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
+            // the scatter is inside the play area, not hundreds of km away
+            assert!(obs.iter().all(|o| o.p.x.abs() <= 950.0 && o.p.z <= -40.0 && o.p.z >= -1950.0), "{w}");
+            let leaves = build_leaf_cards(&obs, &pal);
+            let trees = obs.iter().filter(|o| matches!(o.sp, Species::Broadleaf | Species::Pine | Species::Palm)).count();
+            assert!(trees == 0 || leaves.quads() >= trees * 16, "{w}: {} prims for {trees} trees", leaves.quads());
+            // every chunk stays inside u16 indices
+            assert!(leaves.meshes.iter().all(|m| m.vertices.len() <= FOLIAGE_CHUNK));
+            assert!(leaves.meshes.iter().all(|m| m.indices.iter().all(|&i| (i as usize) < m.vertices.len())));
+            let marks = build_landmarks(&pal, &terr);
+            let g = build_ground_foliage(&pal, &terr, &marks, &[]);
+            assert!(g.quads() > 1000, "{w}: ground foliage {}", g.quads());
+            // nothing on the course ribbon
+            for m in &g.meshes {
+                for v in m.vertices.iter().step_by(3) {
+                    let p = v.position;
+                    assert!((p.x - pal.course.center_x(p.z, pal.seed)).abs() > 7.0, "{w}: tuft on the ribbon at {p}");
+                }
+            }
+        }
+        // broken trees lose their leaf cards
+        let mut o = Obstacle::new(Vec3::new(0.0, 0.0, -100.0), 2.0, Species::Pine);
+        let pal = palette_for("AlpineRide");
+        assert!(build_leaf_cards(std::slice::from_ref(&o), &pal).quads() > 0);
+        o.hp = 0.0;
+        assert_eq!(build_leaf_cards(&[o], &pal).quads(), 0);
     }
 }
