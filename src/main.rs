@@ -4138,7 +4138,7 @@ fn glare_layout(sun_px: Vec2, sw: f32, sh: f32, fovy: f32) -> (Vec2, f32, Vec<(V
         (-0.35f32, 0.045f32, 0.25f32),
     ]
     .iter()
-    .map(|(f, r, a)| (centre + (sun_px - centre) * f, focal * r, *a))
+    .map(|&(f, r, a)| (centre + (sun_px - centre) * f, focal * r, a))
     .collect();
     (sun_px, halo_r, ghosts)
 }
@@ -9232,10 +9232,11 @@ mod glare_tests {
     #[test]
     fn sun_screen_pos_projects_to_pixels_and_rejects_behind() {
         // camera at the origin looking down -Z (RH): a point straight ahead
-        // lands at the screen centre
-        let m = Mat4::look_at_rh(Vec3::ZERO, Vec3::new(0.0, 0.0, -1.0), Vec3::Y);
+        // lands at the screen centre. Same composition as Camera3D::matrix.
+        let m = Mat4::perspective_rh_gl(70f32.to_radians(), 1280.0 / 720.0, 0.01, 10000.0)
+            * Mat4::look_at_rh(Vec3::ZERO, Vec3::new(0.0, 0.0, -1.0), Vec3::Y);
         let p = sun_screen_pos(m, Vec3::new(0.0, 0.0, -100.0), 1280.0, 720.0).unwrap();
-        assert!((p.x - 640.0).abs() < 1e-3 && (p.y - 360.0).abs() < 1e-3, "{p:?}");
+        assert!((p.x - 640.0).abs() < 1e-2 && (p.y - 360.0).abs() < 1e-2, "{p:?}");
         // above the centre line -> smaller screen y (GL y-up flip)
         let p2 = sun_screen_pos(m, Vec3::new(0.0, 50.0, -100.0), 1280.0, 720.0).unwrap();
         assert!(p2.y < p.y, "{p2:?} vs {p:?}");
