@@ -724,6 +724,52 @@ fn course_ribbon(
     (rv, ri)
 }
 
+/// Ground UV with the tiling read broken up (issue #180): the texture is
+/// turned off the grid axes (35 deg in snow worlds, whose road-derived
+/// texture has parallel strips; 17 deg elsewhere), then domain-warped by
+/// low-frequency value noise, up to about 1.2 tiles over ~70 m, so rows
+/// of repeats bend instead of lining up across the basin.
+fn ground_uv(x: f32, z: f32, tile: f32, seed: f32, snow: bool) -> Vec2 {
+    let a: f32 = if snow { 0.61 } else { 0.30 };
+    let (sa, ca) = a.sin_cos();
+    let (rx, rz) = (x * ca - z * sa, x * sa + z * ca);
+    // two octaves: broad bends plus a finer wobble so no row stays straight
+    let wx = vnoise2(x / 70.0, z / 70.0, seed + 11.0) - 0.5 + 0.35 * (vnoise2(x / 28.0, z / 28.0, seed + 13.0) - 0.5);
+    let wz = vnoise2(x / 70.0 + 31.7, z / 70.0 - 12.3, seed + 23.0) - 0.5
+        + 0.35 * (vnoise2(x / 28.0 - 7.1, z / 28.0 + 4.4, seed + 29.0) - 0.5);
+    let warp = if snow { 3.0 } else { 2.4 };
+    let (u, v) = (rx / tile + wx * warp, rz / tile + wz * warp);
+    if snow {
+        // the snow texture (decoded from a road) carries its tyre strips
+        // along v at u = 0.19..0.34 and 0.69..0.84; fold u with a
+        // continuous triangle wave into the clean band 0.37..0.63, so only
+        // plain snow grain is ever sampled
+        let tri = ((u * 0.6).rem_euclid(2.0) - 1.0).abs();
+        return vec2(SNOW_CLEAN_U.0 + (SNOW_CLEAN_U.1 - SNOW_CLEAN_U.0) * tri, v);
+    }
+    vec2(u, v)
+}
+
+/// the strip-free u band of assets/snow_road.png (issue #180)
+const SNOW_CLEAN_U: (f32, f32) = (0.37, 0.63);
+
+/// Ground colour multiplier (issue #180), 0.82..1.0: broad light/dark
+/// patches (~80 m) everywhere, plus long wind-drift bands in snow worlds,
+/// stretched along the wind, that mask the texture's strips. Vertex
+/// colours clamp to 1.0, so this only darkens.
+fn ground_shade(x: f32, z: f32, seed: f32, snow: bool) -> f32 {
+    let patch = vnoise2(x / 80.0, z / 80.0, seed + 41.0);
+    let mut k = 0.90 + 0.10 * patch;
+    if snow {
+        let (sa, ca) = WIND_DIR_DEG.to_radians().sin_cos();
+        let along = x * sa - z * ca;
+        let across = x * ca + z * sa;
+        let drift = vnoise2(along / 60.0, across / 9.0, seed + 57.0);
+        k -= 0.08 * drift;
+    }
+    k.clamp(0.82, 1.0)
+}
+
 fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh, Terrain) {
     const N: usize = 160;
     const HALF: f32 = 1000.0;
@@ -866,10 +912,11 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let ang = (z - ZC).atan2(x);
             // dusty quarry-floor tint: the promo shots show grey/tan gravel;
             // per-vertex speckle breaks up the flat tint at close range
-            let jt = 0.94 + 0.12 * vnoise2(x * 0.05, z * 0.05, pal.seed + 5.0);
+            let jt = (0.94 + 0.12 * vnoise2(x * 0.05, z * 0.05, pal.seed + 5.0))
+                * ground_shade(x, z, pal.seed, pal.snow);
             gv.push(Vertex::new2(
                 Vec3::new(x, y, z),
-                vec2(x / tile, z / tile),
+                ground_uv(x, z, tile, pal.seed, pal.snow),
                 Color::new(
                     pal.ground[0] * jt,
                     pal.ground[1] * jt,
@@ -12446,6 +12493,32 @@ mod start_gate181_tests {
         let br = u32::from_le_bytes(wav[28..32].try_into().unwrap());
         let ba = u16::from_le_bytes(wav[32..34].try_into().unwrap()) as u32;
         assert_eq!(br, sr * ba);
+    }
+
+    #[test]
+    fn ground_uv_breaks_the_grid_and_snow_avoids_the_strips() {
+        // a straight row of tiles along x no longer keeps one v value
+        let vs: Vec<f32> = (0..40).map(|i| ground_uv(i as f32 * 12.5, -300.0, 8.0, 0.7, false).y).collect();
+        let spread = vs.iter().cloned().fold(f32::MIN, f32::max) - vs.iter().cloned().fold(f32::MAX, f32::min);
+        assert!(spread > 5.0, "rows bend and turn: {spread}");
+        // neighbouring vertices stay close (no tearing between cells)
+        for i in 0..200 {
+            let x = i as f32 * 12.5 - 1000.0;
+            let a = ground_uv(x, -400.0, 6.0, 0.3, false);
+            let b = ground_uv(x + 12.5, -400.0, 6.0, 0.3, false);
+            assert!((a - b).length() < 4.5, "{a} {b}");
+        }
+        // snow: u always inside the strip-free band
+        for i in 0..400 {
+            let (x, z) = (i as f32 * 7.3 - 900.0, -i as f32 * 3.1);
+            let u = ground_uv(x, z, 8.0, 1.1, true).x;
+            assert!(u >= SNOW_CLEAN_U.0 - 1e-4 && u <= SNOW_CLEAN_U.1 + 1e-4, "u {u}");
+        }
+        // shade only darkens, within 0.82..1
+        for i in 0..400 {
+            let k = ground_shade(i as f32 * 9.7, -(i as f32) * 4.3, 0.5, i % 2 == 0);
+            assert!((0.82..=1.0).contains(&k));
+        }
     }
 }
 #[cfg(test)]
