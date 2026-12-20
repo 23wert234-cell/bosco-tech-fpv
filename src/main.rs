@@ -1306,6 +1306,10 @@ struct Opts {
     /// colour-blind safe gates (issue #125); old files load with it off
     #[serde(default)]
     cb_gates: bool,
+    /// render scale index into RENDER_SCALES (issue #121); old files load
+    /// at 1.0x
+    #[serde(default = "default_rscale")]
+    rscale: usize,
     /// schema version (issue #123): files without it predate the version
     /// field; load_opts bumps it to OPTIONS_VERSION while migrating
     #[serde(default)]
@@ -1537,6 +1541,24 @@ fn draw_minimap(x0: f32, y0: f32, size: f32, gates: &[Gate], next: usize, pos: V
 /// added; load_opts recognises older files and migrates them in place
 const OPTIONS_VERSION: u32 = 2;
 
+/// render scale presets (issue #121): the 3D scene renders into an
+/// offscreen target this many times the window size, then is stretched to
+/// the window; the HUD always draws at native resolution
+const RENDER_SCALES: [f32; 3] = [0.75, 1.0, 1.25];
+
+fn default_rscale() -> usize {
+    1
+}
+
+/// offscreen scene size for a window and a render scale: None at 1.0x
+/// (draw straight to the window), else the rounded size, at least 1 px
+fn scene_target_size(w: f32, h: f32, scale: f32) -> Option<(u32, u32)> {
+    if (scale - 1.0).abs() < 1e-3 {
+        return None;
+    }
+    Some((((w * scale).round() as u32).max(1), ((h * scale).round() as u32).max(1)))
+}
+
 /// Every default an options.json key takes when an older schema file
 /// lacks it - the same values a fresh boot starts with, so migration and
 /// a fresh install cannot disagree (issue #123)
@@ -1556,6 +1578,7 @@ fn opts_defaults() -> Opts {
         vtx: false,
         night: false,
         cb_gates: false,
+        rscale: default_rscale(),
         version: OPTIONS_VERSION,
         keys: key_binds_defaults(),
     }
@@ -1927,6 +1950,7 @@ fn live_opts(
     vtx: bool,
     night: bool,
     cb: bool,
+    rscale: usize,
     keys: KeyBinds,
 ) -> Opts {
     Opts {
@@ -1944,6 +1968,7 @@ fn live_opts(
         vtx,
         night,
         cb_gates: cb,
+        rscale,
         keys,
         version: OPTIONS_VERSION,
     }
@@ -5832,6 +5857,10 @@ async fn main() {
     let mut set_vtx = od.vtx;
     let mut set_night = od.night;
     let mut set_cb = std::env::var("TRYP_CB").is_ok();
+    // issue #121: render scale; TRYP_RSCALE=<index> forces it headless
+    let mut set_rscale = default_rscale();
+    let rscale_env: Option<usize> = std::env::var("TRYP_RSCALE").ok().and_then(|v| v.parse().ok());
+    let mut scene_rt: Option<(RenderTarget, u32, u32)> = None;
     // issue #124: keyboard bindings, loaded below from options.json
     let mut binds = od.keys;
     let mut stick_sm = [0.0f32; 3];
@@ -5852,6 +5881,7 @@ async fn main() {
         set_vtx = o.vtx;
         set_night = o.night;
         set_cb = set_cb || o.cb_gates;
+        set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
         binds = o.keys;
         if binds != key_binds_defaults() {
             // issue #124: make a reloaded custom binding visible headless
@@ -5888,6 +5918,7 @@ async fn main() {
                         set_vtx,
                         set_night,
                         set_cb,
+                        set_rscale,
                         binds,
                     ));
                     eprintln!(
@@ -6425,6 +6456,7 @@ async fn main() {
                 format!("ANALOG VTX     {}", onoff(set_vtx)),
                 format!("NIGHT MODE     {}", onoff(set_night)),
                 format!("COLOURBLIND    {}", onoff(set_cb)),
+                format!("RENDER SCALE   {:.2}x", RENDER_SCALES[set_rscale]),
                 format!(
                     "KEY BINDINGS     {}",
                     if binds == key_binds_defaults() { "DEFAULT" } else { "CUSTOM" }
@@ -6813,6 +6845,7 @@ async fn main() {
                             set_vtx,
                             set_night,
                             set_cb,
+                            set_rscale,
                             binds,
                         ));
                         eprintln!(
@@ -6882,11 +6915,12 @@ async fn main() {
                     11 => set_vtx = !set_vtx,
                     12 => set_night = !set_night,
                     13 => set_cb = !set_cb,
-                    // 14 (KEY BINDINGS) is handled by the caller: the
+                    14 => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
+                    // 15 (KEY BINDINGS) is handled by the caller: the
                     // closure must not capture menu_sub/menu_sel or every
                     // later use of them conflicts with its borrow
-                    14 => {}
-                    15 => {
+                    15 => {}
+                    16 => {
                         cal_phase = 1;
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
@@ -6910,6 +6944,7 @@ async fn main() {
                     set_vtx,
                     set_night,
                     set_cb,
+                    set_rscale,
                     binds,
                 ));
             };
@@ -7084,7 +7119,7 @@ async fn main() {
                         // options rows are live settings: clicking cycles them
                         cycle_opt(act, 1);
                         // issue #124: the KEY BINDINGS row opens the capture list
-                        if act == 14 {
+                        if act == 15 {
                             menu_sub = 6;
                             menu_sel = 0;
                         }
@@ -7957,7 +7992,27 @@ async fn main() {
             cam.up = Vec3::new(0.0, 0.0, -1.0);
             cam.fovy = 70f32.to_radians();
         }
+        // issue #121: render the 3D scene offscreen at the chosen scale
+        let rs_idx = rscale_env.unwrap_or(set_rscale).min(RENDER_SCALES.len() - 1);
+        match scene_target_size(screen_width(), screen_height(), RENDER_SCALES[rs_idx]) {
+            Some((w, h)) => {
+                if scene_rt.as_ref().map(|r| (r.1, r.2)) != Some((w, h)) {
+                    let rt = render_target_ex(w, h, RenderTargetParams { sample_count: 1, depth: true });
+                    rt.texture.set_filter(FilterMode::Linear);
+                    scene_rt = Some((rt, w, h));
+                    eprintln!("render scale {:.2}x: scene {w}x{h}", RENDER_SCALES[rs_idx]);
+                }
+                cam.render_target = scene_rt.as_ref().map(|r| r.0.clone());
+            }
+            None => {
+                scene_rt = None;
+                cam.render_target = None;
+            }
+        }
         set_camera(&cam);
+        if cam.render_target.is_some() {
+            clear_background(Color::new(cur_pal.sky[0], cur_pal.sky[1], cur_pal.sky[2], 1.0));
+        }
 
         // dev hook: TRYP_LOOKSUN aims the camera at the sun (sky checks)
         if look_sun {
@@ -8394,6 +8449,20 @@ async fn main() {
 
         gl_use_default_material();
         set_default_camera();
+        // issue #121: stretch the offscreen scene over the window
+        if let (Some(rt), Some(_)) = (&cam.render_target, &scene_rt) {
+            draw_texture_ex(
+                &rt.texture,
+                0.0,
+                0.0,
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(vec2(screen_width(), screen_height())),
+                    flip_y: true,
+                    ..Default::default()
+                },
+            );
+        }
 
         // ---- sun glare (issue #81): screen-space halo + ghost dots ----
         {
@@ -11246,5 +11315,19 @@ mod dust_tests {
         let (_, _, ang1, _) = dust_quad(2, 4, 1.0);
         let spin = (ang1 - ang0) % (2.0 * std::f32::consts::PI);
         assert!(spin > 0.5 && spin < 2.0, "spin {spin} rad/s out of range");
+    }
+
+    #[test]
+    fn render_scale_sizes_and_old_options_default_to_native() {
+        assert_eq!(scene_target_size(1280.0, 720.0, 1.0), None, "1.0x draws straight to the window");
+        assert_eq!(scene_target_size(1280.0, 720.0, 0.75), Some((960, 540)));
+        assert_eq!(scene_target_size(1280.0, 720.0, 1.25), Some((1600, 900)));
+        assert_eq!(scene_target_size(1.0, 1.0, 0.75), Some((1, 1)));
+        assert_eq!(RENDER_SCALES[default_rscale()], 1.0);
+        // an options.json from before issue #121 has no rscale key
+        let mut v = serde_json::to_value(opts_defaults()).unwrap();
+        v.as_object_mut().unwrap().remove("rscale");
+        let o: Opts = serde_json::from_value(v).unwrap();
+        assert_eq!(o.rscale, default_rscale());
     }
 }
