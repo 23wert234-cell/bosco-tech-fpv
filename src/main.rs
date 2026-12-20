@@ -2254,6 +2254,18 @@ impl VtxFx {
                 qgl::glCompileShader(vs);
                 qgl::glCompileShader(fs);
                 if dbg {
+                    for (nm, sh) in [("vs", vs), ("fs", fs)] {
+                        let mut cs = 0i32;
+                        qgl::glGetShaderiv(sh, 0x8B81u32, &mut cs);
+                        let mut cl = 0i32;
+                        let mut cbuf = [0u8; 2048];
+                        qgl::glGetShaderInfoLog(sh, 2048, &mut cl, cbuf.as_mut_ptr() as *mut i8);
+                        let n = cl.max(0) as usize;
+                        eprintln!(
+                            "vtx: {nm} compile {cs} log {}",
+                            String::from_utf8_lossy(&cbuf[..n.min(2048)])
+                        );
+                    }
                     eprintln!("vtx: shaders compiled");
                 }
                 self.prog = qgl::glCreateProgram();
