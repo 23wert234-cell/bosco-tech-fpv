@@ -4181,12 +4181,67 @@ struct WaterRect {
     top: f32,
 }
 
+/// a flat, wide, blue landmark slab is water (harbours, lakes)
+fn is_water(l: &Landmark) -> bool {
+    l.1.y <= 2.0 && l.1.x >= 10.0 && l.1.z >= 10.0 && l.2.b > l.2.r + 0.12
+}
+
 fn water_rects(landmarks: &[Landmark]) -> Vec<WaterRect> {
     landmarks
         .iter()
-        .filter(|l| l.1.y <= 2.0 && l.1.x >= 10.0 && l.1.z >= 10.0 && l.2.b > l.2.r + 0.12)
+        .filter(|l| is_water(l))
         .map(|l| WaterRect { x: l.0.x, z: l.0.z, hx: l.1.x * 0.5, hz: l.1.z * 0.5, top: l.0.y + l.1.y * 0.5 })
         .collect()
+}
+
+/// water shimmer grid spacing, metres, and the most cells per side
+const SHIMMER_CELL: f32 = 4.0;
+const SHIMMER_MAX: usize = 48;
+
+/// brightness of the water at (x, z) at time t (issue #82): two crossed
+/// sine "normal maps" scrolling against each other, plus a sparse glint
+/// where both crest at once. Stays within 0.82..1.18 of the base colour.
+fn shimmer(x: f32, z: f32, t: f32) -> f32 {
+    let a = (x * 0.21 + z * 0.07 + t * 1.3).sin();
+    let b = (x * -0.06 + z * 0.17 - t * 0.9).sin();
+    let c = (x * 0.11 - z * 0.13 + t * 0.6).sin();
+    let glint = (a * b).max(0.0).powi(4);
+    (1.0 + 0.07 * a + 0.05 * b + 0.03 * c + 0.12 * glint).clamp(0.82, 1.18)
+}
+
+/// the animated surface laid just over a water slab's top: a vertex-
+/// coloured grid whose brightness ripples with time. Brightens the slab's
+/// own colour (vertex colours clamp at 1.0, so the base stays below it).
+fn water_shimmer_mesh(l: &Landmark, t: f32) -> Mesh {
+    let (hx, hz) = (l.1.x * 0.5, l.1.z * 0.5);
+    let nx = ((l.1.x / SHIMMER_CELL).ceil() as usize).clamp(1, SHIMMER_MAX);
+    let nz = ((l.1.z / SHIMMER_CELL).ceil() as usize).clamp(1, SHIMMER_MAX);
+    let y = l.0.y + l.1.y * 0.5 + 0.03;
+    let base = [l.2.r * 0.92, l.2.g * 0.92, l.2.b * 0.92];
+    let mut v = Vec::with_capacity((nx + 1) * (nz + 1));
+    for j in 0..=nz {
+        for i in 0..=nx {
+            let x = l.0.x - hx + l.1.x * i as f32 / nx as f32;
+            let z = l.0.z - hz + l.1.z * j as f32 / nz as f32;
+            let k = shimmer(x, z, t);
+            v.push(Vertex::new2(
+                Vec3::new(x, y, z),
+                Vec2::ZERO,
+                Color::new(base[0] * k, base[1] * k, (base[2] * k).min(1.0), 1.0),
+            ));
+        }
+    }
+    let mut ix = Vec::with_capacity(nx * nz * 6);
+    for j in 0..nz {
+        for i in 0..nx {
+            let a = (j * (nx + 1) + i) as u16;
+            let b = a + 1;
+            let c = a + (nx + 1) as u16;
+            let d = c + 1;
+            ix.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    Mesh { vertices: v, indices: ix, texture: None }
 }
 
 /// the water surface height above `p`, if `p` is over a water slab
@@ -10325,6 +10380,17 @@ async fn main() {
             foliage_dirty = false;
         }
         draw_mesh(&foliage);
+        // harbour / lake shimmer (issue #82): rebuilt per frame, only for
+        // water slabs in view
+        {
+            let t = get_time() as f32;
+            for l in landmarks.iter().filter(|l| is_water(l)) {
+                let r = (l.1.x * l.1.x + l.1.z * l.1.z).sqrt() * 0.5;
+                if frustum.sees(l.0, r) {
+                    draw_mesh(&water_shimmer_mesh(l, t));
+                }
+            }
+        }
         if cur_pal.snow {
             if !menu && !paused {
                 drift_t = (drift_t + dt).min(DRIFT_GROW_S);
@@ -14556,6 +14622,23 @@ mod windows107_tests {
             warm > 0 && (warm as f32 / total as f32) < 0.5,
             "sparse warm cells expected, got {warm}/{total}"
         );
+    }
+
+    #[test]
+    fn harbour_water_shimmers_over_time_within_u16() {
+        let harbour: Landmark = (Vec3::new(10.0, 0.0, -200.0), Vec3::new(400.0, 1.0, 160.0), Color::new(0.2, 0.4, 0.6, 1.0));
+        assert!(is_water(&harbour));
+        let m0 = water_shimmer_mesh(&harbour, 0.0);
+        let m1 = water_shimmer_mesh(&harbour, 1.7);
+        assert!(m0.vertices.len() <= u16::MAX as usize + 1);
+        assert_eq!(m0.indices.len(), SHIMMER_MAX * 40 * 6);
+        // sits just above the slab top and actually moves
+        assert!(m0.vertices.iter().all(|v| (v.position.y - 0.53).abs() < 1e-4));
+        assert!(m0.vertices.iter().zip(&m1.vertices).any(|(a, b)| a.color != b.color));
+        for i in 0..200 {
+            let k = shimmer(i as f32 * 3.1, i as f32 * -1.7, i as f32 * 0.13);
+            assert!((0.82..=1.18).contains(&k));
+        }
     }
 }
 

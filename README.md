@@ -1411,3 +1411,9 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - The all-four-cells rule is what keeps the horizon solid: a block only goes coarse when it is entirely outside the ring, so no fine cell is left wedged against a coarse neighbour and no crack opens at the boundary.
 - Cliff material follows the same rule (roughness is evaluated over the doubled cell), so the quarry walls decimate with the ground.
 - Test: the coarse law (parity + all-four-cells) and a tiling law proving every cell is covered exactly once, coarse or fine.
+## Round 68: harbour water shimmer (#82)
+
+- Water slabs (the SanCarlo harbour, plus any other flat blue water slab, via `is_water`) get an animated surface. A vertex-coloured grid sits 3 cm above the slab top, with cells every 4 m and at most 48 per side.
+- Each vertex's brightness comes from two crossed sine "normal maps" scrolling against each other, a slow third wave, and a sparse glint where the crests line up. Brightness stays within 0.82–1.18 of a slightly darkened base, so vertex colours never clip.
+- The grid is rebuilt every frame, and only for slabs in view. It needs no shader or texture.
+- Test: the grid fits u16, sits on the slab, changes over time, and brightness stays in range.
