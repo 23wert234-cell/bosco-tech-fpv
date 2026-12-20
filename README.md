@@ -220,6 +220,13 @@ PCM device — quad-snd panics harmlessly on its own thread.
 
 ## Done since parking
 
+- Trick naming (issue #95): full rotations are tracked as world-frame
+  quaternion deltas (Drone::euler clamps pitch to +-90 deg, so euler
+  samples cannot see a loop past halfway). 360 about pitch names
+  BACKFLIP/FRONTFLIP by sign, about roll AILERON ROLL, about yaw HATY;
+  the name flashes at completion, the trick adds to the trick score, and
+  a clean touchdown banks a 0.5 style bonus. TRYP_TRICK=1 ramps pitch
+  for headless verification.
 - Rebindable flight keys (issue #124): pitch/roll/yaw/throttle (both
   directions) and pause can be rebound from a KEY BINDINGS row in OPTIONS -
   the row opens a capture list of all nine bindings, ENTER starts capture of
