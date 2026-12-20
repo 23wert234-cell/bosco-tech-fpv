@@ -1255,3 +1255,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - At 0.75x or 1.25x the 3D scene renders into an offscreen target (with depth) at that multiple of the window size, then is stretched over the window with linear filtering. The HUD, menus and glare still draw at native resolution, so the text stays sharp. At 1.00x nothing changes: the scene draws straight to the window.
 - The target is rebuilt when the window size or the scale changes. Headless hook: `TRYP_RSCALE=<0|1|2>`.
 - Test: `render_scale_sizes_and_old_options_default_to_native` (76/76 pass).
+
+## Round 52: challenge medals (#99)
+
+- Every challenge in `data/worlds.json` now carries a `challenge_targets` entry (name -> gold-tier seconds, generated per challenge: per-world base plus a name-hash jitter, 35-90 s). Older worlds without the key load an empty map and medall on the global ladder as before.
+- `chal_medal()` awards bronze at the target, silver at 90 %, gold at 80 %; a run slower than the target medalls "NO MEDAL" on the finish card. Challenge courses medall on their target; races keep the DA_QuarryValley_SimpleLine ladder.
+- The menu tags challenge rows with the medal the best ghost time earned against the target (gold/silver/bronze coloured), so a set ghost shows as [GOLD]/[SILVER]/[BRONZE] beside the name.
+- Tests: `chal_medal_tiers_are_bronze_silver_gold`, `target_for_resolves_challenge_keys_only`, `every_challenge_carries_a_plausible_target` (80/80 pass).
