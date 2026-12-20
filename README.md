@@ -1262,3 +1262,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - `chal_medal()` awards bronze at the target, silver at 90 %, gold at 80 %; a run slower than the target medalls "NO MEDAL" on the finish card. Challenge courses medall on their target; races keep the DA_QuarryValley_SimpleLine ladder.
 - The menu tags challenge rows with the medal the best ghost time earned against the target (gold/silver/bronze coloured), so a set ghost shows as [GOLD]/[SILVER]/[BRONZE] beside the name.
 - Tests: `chal_medal_tiers_are_bronze_silver_gold`, `target_for_resolves_challenge_keys_only`, `every_challenge_carries_a_plausible_target` (80/80 pass).
+
+## Round 53: photo mode (#97)
+
+- F2 in flight toggles photo mode. The sim freezes (no race clock, no gates, no scoring, motor and wind sound muted), the HUD disappears, and a free camera starts where the view was.
+- Controls: WASD move level, Q/E sink/rise, Shift moves fast, arrows or right-mouse drag look. The camera stays above the ground. ESC or F2 leaves, and the throttle is restored to what it was.
+- Enter or F12 saves the clean frame (no HUD, no hint) to `data/photos/YYYY-MM-DD_HHMMSS.png` (UTC), followed by a white shutter flash. data/photos/ is gitignored.
+- Headless hooks: `TRYP_PHOTO=1` starts in photo mode, `TRYP_PHOTO_SNAP=<frame>` takes a photo on that frame.
+- Test: `photo_camera_moves_level_and_names_files_by_time` (81/81 pass).
