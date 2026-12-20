@@ -335,6 +335,37 @@ fn palette_for(world: &str) -> Palette {
 /// seed so each world is lit from its own side.
 /// Night variant (issue #40): dark sky, cold dim ground and cliff tints and
 /// a moonlit sun colour; applied at race build so baked vertex colours match
+/// Neon signage in Paris at night (issue #113): up to ten emissive signs,
+/// one each on the building-sized landmarks closest to the race line,
+/// mounted on the face that looks at the course, a little above half way up.
+/// Returns (mount point on the facade, outward normal, size, neon colour).
+fn neon_signs(landmarks: &[Landmark], pal: &Palette) -> Vec<(Vec3, Vec3, f32, Color)> {
+    const NEON: [Color; 5] = [
+        Color::new(1.0, 0.25, 0.65, 1.0),
+        Color::new(0.2, 0.95, 1.0, 1.0),
+        Color::new(0.45, 1.0, 0.35, 1.0),
+        Color::new(1.0, 0.85, 0.2, 1.0),
+        Color::new(0.75, 0.4, 1.0, 1.0),
+    ];
+    let mut cand: Vec<(f32, &Landmark)> = landmarks
+        .iter()
+        .filter(|l| l.1.y >= 8.0 && l.1.x >= 5.0 && l.1.z >= 5.0)
+        .map(|l| ((l.0.x - pal.course.center_x(l.0.z, pal.seed)).abs(), l))
+        .collect();
+    cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+    cand.into_iter()
+        .take(10)
+        .enumerate()
+        .map(|(i, (_, (c, sz, _)))| {
+            let toward = if pal.course.center_x(c.z, pal.seed) >= c.x { 1.0 } else { -1.0 };
+            let n = Vec3::X * toward;
+            let y = c.y - sz.y * 0.5 + 1.0 + (sz.y - 1.0) * 0.55;
+            let w = (sz.y * 0.35).min(sz.z * 0.7).min(6.0);
+            (Vec3::new(c.x + toward * (sz.x * 0.5 + 0.12), y, c.z), n, w, NEON[i % NEON.len()])
+        })
+        .collect()
+}
+
 /// Lit windows for city worlds at night (issue #107): every building-sized
 /// landmark box (at least 6 m tall and 4 m wide each way) gets a grid of
 /// windows on its four faces, one row per 3 m floor and one column per
@@ -9510,6 +9541,28 @@ async fn main() {
                 draw_mesh(m);
             }
         }
+        // neon signs in Paris at night (issue #113): blade signs with a dark
+        // frame, bright tube panels each side and a soft glow halo; one
+        // sign buzzes on and off
+        if set_night && cur_pal.world == "Paris" {
+            let t = get_time() as f32;
+            for (i, (c, n, w, col)) in neon_signs(&landmarks, &cur_pal).into_iter().enumerate() {
+                if !frustum.sees(c, w + 3.0) {
+                    continue;
+                }
+                let buzz = if i == 3 && (t * 7.3).sin() + (t * 2.1).sin() > 1.4 { 0.25 } else { 1.0 };
+                // a vertical blade sign sticking out of the facade, so it
+                // faces drones flying along the street; w sets its height
+                let h = w.clamp(3.0, 6.0);
+                let blade = c + n * 1.3;
+                draw_cube(blade, n.abs() * 2.4 + Vec3::Y * (h + 0.4) + Vec3::Z * 0.2, None, Color::new(0.04, 0.03, 0.05, 1.0));
+                for side in [-1.0f32, 1.0] {
+                    let face = blade + Vec3::Z * (0.12 * side);
+                    draw_cube(face, n.abs() * 1.9 + Vec3::Y * h + Vec3::Z * 0.03, None, Color::new(col.r * buzz, col.g * buzz, col.b * buzz, 1.0));
+                    draw_cube(face + Vec3::Z * (0.15 * side), n.abs() * 3.0 + Vec3::Y * (h + 1.4) + Vec3::Z * 0.02, None, Color::new(col.r, col.g, col.b, 0.28 * buzz));
+                }
+            }
+        }
         // freestyle structures: same frustum-culled box pass as landmarks
         for s in &structs {
             if frustum.sees(s.c, s.h.length()) {
@@ -13208,5 +13261,26 @@ mod foliage184_tests {
         }
         // deterministic
         assert_eq!(build_city_windows(&[tower], 0.5)[0].vertices.len(), m[0].vertices.len());
+    }
+
+    #[test]
+    fn neon_signs_hang_on_paris_facades_facing_the_course() {
+        let mut pal = palette_for("Paris");
+        pal.seed = course_seed("Paris", "Freefalling");
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let marks = build_landmarks(&pal, &terr);
+        let signs = neon_signs(&marks, &pal);
+        assert!(!signs.is_empty() && signs.len() <= 10);
+        for (c, n, w, col) in &signs {
+            // the normal points from the facade toward the race line
+            let cx = pal.course.center_x(c.z, pal.seed);
+            assert!((cx - c.x) * n.x >= 0.0, "faces the course");
+            assert!((3.0..=6.0).contains(&w.clamp(3.0, 6.0)) && *w > 0.0);
+            assert!(c.y > 2.0, "above street level");
+            assert!(col.r.max(col.g).max(col.b) >= 0.95, "saturated neon");
+        }
+        // only building-sized boxes get one
+        let shed: Landmark = (Vec3::new(0.0, 2.0, -100.0), Vec3::new(6.0, 4.0, 6.0), WHITE);
+        assert!(neon_signs(&[shed], &pal).is_empty());
     }
 }
