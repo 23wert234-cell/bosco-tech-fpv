@@ -219,6 +219,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
   7.35, only tiny index-like pockets at 0x0 / 0x640 / 0x4ba80).
 
 ## Done since parking
+- Disney castle banners (#114): cloth banners hang off the four castle
+  turrets (rod + three cloth segments in the castle palette) and stream
+  downwind with the same droop/flutter law as the windsocks, so they read
+  the WIND preset: limp in calm air, lifted and fluttering harder as the
+  wind rises. Identified headless via TRYP_BANNERDBG ("banner: turrets 4").
 - Analog VTX rework (user report): the glitch overlay was one thin rolling
   line; it is now a real 5.8 GHz analogue look - per-frame grain that
   thickens as the link degrades, a haze wash that lifts the blacks, rainbow
