@@ -219,6 +219,13 @@ PCM device — quad-snd panics harmlessly on its own thread.
   7.35, only tiny index-like pockets at 0x0 / 0x640 / 0x4ba80).
 
 ## Done since parking
+- Analog VTX rework (user report): the glitch overlay was one thin rolling
+  line; it is now a real 5.8 GHz analogue look - per-frame grain that
+  thickens as the link degrades, a haze wash that lifts the blacks, rainbow
+  fringed horizontal tear bands and a rolling sync stripe, plus momentary
+  dropouts. Signal falls with distance from the pad, so the picture degrades
+  towards the far end of the course and snaps back on the way home.
+
 
 - Map fixes (user playtest): every world now spawns the drone on the ground
   (was y = 0.06, which sat inside hills on some maps and in mid-air over

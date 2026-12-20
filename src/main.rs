@@ -6417,7 +6417,7 @@ async fn main() {
     let mut set_sens = od.sens; // SENS_LEVELS index -> 100%
     let mut set_dz = od.dz; // DEADZONE_LEVELS index -> 5%
     let mut set_minimap = od.minimap;
-    let mut set_vtx = od.vtx;
+    let mut set_vtx = od.vtx || std::env::var("TRYP_VTX").is_ok();
     let mut set_night = od.night;
     let mut set_cb = std::env::var("TRYP_CB").is_ok();
     // issue #121: render scale; TRYP_RSCALE=<index> forces it headless
@@ -6441,7 +6441,7 @@ async fn main() {
         set_invert = o.invert;
         set_music = o.music;
         set_minimap = o.minimap;
-        set_vtx = o.vtx;
+        set_vtx = o.vtx || std::env::var("TRYP_VTX").is_ok();
         set_night = o.night;
         set_cb = set_cb || o.cb_gates;
         set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
@@ -7901,6 +7901,9 @@ async fn main() {
                 disq_t = -1.0;
                 drone = Drone::new();
                 place_on_pad(&mut drone, &terrain);
+                if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
+                    drone.pos = at;
+                }
                 for o in obstacles.iter_mut() {
                     o.restore();
                 }
@@ -7964,6 +7967,9 @@ async fn main() {
                 }
                 // the pad sits on the ground in every world, not at y = 0
                 place_on_pad(&mut drone, &terrain);
+                if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
+                    drone.pos = at;
+                }
                 eprintln!("freestyle: {} structure boxes", structs.len());
                 // (the gate crossing detectors are seeded by Drone::update
                 // during the countdown hold, for every restart path)
@@ -9475,26 +9481,78 @@ async fn main() {
                 }
             }
         }
-        // ---- analog VTX emulation (issue #22): a rolling sync-tear band,
-        // per-frame scanline noise and a slight desaturation wash ----
+        // ---- analog VTX emulation (issue #22): real 5.8 GHz analogue link
+        // look - whole-frame grain that thickens as the link degrades, a haze
+        // wash that lifts the blacks, rainbow-fringed horizontal tear bands
+        // and a rolling sync stripe. "Signal" falls with distance from the
+        // pilot (the race line runs away from it), so glitches worsen at the
+        // far end of the course and snap back on the way home ----
         if set_vtx && !menu {
             let gt = get_time() as f32;
             let (sw, sh) = (screen_width(), screen_height());
-            let ph = gt % 2.3;
-            if ph < 0.30 {
-                draw_rectangle(0.0, (ph / 0.30) * sh, sw, 5.0, Color::new(1.0, 1.0, 1.0, 0.16));
-            }
-            for k in 0..24 {
-                let r = (k as f32 * 12.9898 + gt * 3.1).sin().abs();
+            let dist = drone.pos.length();
+            let flick = 0.5 + 0.5 * (gt * 2.7).sin() * (gt * 7.3).sin();
+            let sig = (1.0 - dist / 1400.0).clamp(0.08, 1.0) * (0.82 + 0.18 * flick);
+            let bad = 1.0 - sig;
+            // 1. grain / snow: per-frame speckle, denser as signal drops
+            let n_grain = (36.0 + bad * 260.0) as i32;
+            for k in 0..n_grain {
+                let h1 = (k as f32 * 12.9898 + gt * 61.7).sin() * 43758.5453;
+                let h2 = (k as f32 * 78.233 + gt * 47.3).sin() * 24634.6345;
+                let f = h1 - h1.floor();
+                let g = h2 - h2.floor();
                 draw_rectangle(
-                    r * sw,
-                    r * sh * 0.9 + 30.0,
-                    20.0 + r * 90.0,
-                    1.0,
-                    Color::new(1.0, 1.0, 1.0, 0.05),
+                    f * sw,
+                    g * sh,
+                    1.0 + f * 3.0,
+                    1.0 + g * 2.0,
+                    Color::new(1.0, 1.0, 1.0, 0.07 + bad * 0.12),
                 );
             }
-            draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.55, 0.55, 0.55, 0.10));
+            // 2. haze: lifts blacks and washes contrast, like a weak carrier
+            draw_rectangle(
+                0.0,
+                0.0,
+                sw,
+                sh,
+                Color::new(0.62, 0.62, 0.66, 0.11 + bad * 0.12),
+            );
+            // 3. rainbow tear bands: horizontal slices with red/green/blue
+            // fringes and a white sync core, appearing at random heights
+            let n_bands = (1.0 + bad * 6.0) as i32;
+            for k in 0..n_bands {
+                let s1 = (k as f32 * 31.7 + gt * (1.7 + k as f32 * 0.37)).sin();
+                let s2 = (k as f32 * 57.1 + gt * (2.3 + k as f32 * 0.53)).sin();
+                if s1 > 0.55 {
+                    let by = (0.5 + 0.5 * s2) * sh * 0.9;
+                    let bh = 2.0 + (s1 - 0.55) * 26.0;
+                    let a = 0.10 + bad * 0.24;
+                    draw_rectangle(0.0, by, sw, bh, Color::new(1.0, 0.15, 0.15, a));
+                    draw_rectangle(3.0, by + 1.0, sw, bh, Color::new(0.15, 1.0, 0.35, a));
+                    draw_rectangle(6.0, by + 2.0, sw, bh, Color::new(0.35, 0.45, 1.0, a));
+                    draw_rectangle(
+                        0.0,
+                        by + bh * 0.5,
+                        sw,
+                        1.0,
+                        Color::new(1.0, 1.0, 1.0, (a * 1.7).min(0.7)),
+                    );
+                }
+            }
+            // 4. rolling sync stripe sweeping down the frame
+            let ph = (gt % 2.3) / 2.3;
+            draw_rectangle(
+                0.0,
+                ph * sh,
+                sw,
+                4.0,
+                Color::new(1.0, 1.0, 1.0, 0.09 + bad * 0.13),
+            );
+            // 5. momentary full-frame dropout when the link is nearly gone
+            let dp = (gt * 1.13).sin() * (gt * 0.371).sin();
+            if dp > 0.985 - bad * 0.05 {
+                draw_rectangle(0.0, 0.0, sw, sh, Color::new(1.0, 1.0, 1.0, 0.22));
+            }
         }
         // ---- speed lines (issue #46): radial streaks past the centre once
         // airspeed is high enough to read as motion ----
