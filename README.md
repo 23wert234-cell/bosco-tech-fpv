@@ -1289,3 +1289,9 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Vendored macroquad's `grab_screen()` bound its scratch texture with raw `glBindTexture` behind miniquad's texture-cache back and never restored it, so the frame after any `get_screen_data()` call could draw with the wrong texture bound (the three-band frame #177 reported). It now saves `GL_TEXTURE_BINDING_2D` and restores it after the copy.
 - Complements round 55: the game itself no longer uses `get_screen_data()`; this makes the API correct for every caller.
 - Verified on the setup that reproduces the artifact: the frame after a snap is clean with the fix, banded without it.
+
+## Round 57: scatter stays out of water and structures (#182)
+
+- New `scatter_blocked(p, r, landmarks, structs)`. A ground item is rejected when its footprint (with its radius as margin) overlaps a landmark box or a freestyle structure and the ground there is below that box's top. One rule covers the water slabs (harbour, inlet, lake, oasis, river, pond, pool), buildings and freestyle walls/tunnels/crates. The Fjordland sea slab, which lies under the island, still lets trees grow on the island.
+- Trees, boulders, barriers and crates (`build_obstacles`) and the faceted valley rocks (`build_rocks`) both use it, in all worlds. Freestyle now builds its structures first and the scatter second, so it can avoid them. Rejected rocks still consume their random draws, so the other rocks keep their old spots.
+- Test: `scatter_stays_out_of_water_buildings_and_structures` (synthetic pond/hall/crate/sea cases plus six real worlds with their landmarks and freestyle structures). cargo test 86/86. A top-down AlpineRide shot shows the lake clear of pines.

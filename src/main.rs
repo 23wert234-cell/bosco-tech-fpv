@@ -3717,7 +3717,20 @@ fn obstacle_profile(world: &str, kind: WorldKind) -> ObstacleProfile {
 
 /// collidable scatter: trees, rocks and props off the course corridor,
 /// seeded per world so the layout is stable across runs (issue #29/#31/#32)
-fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Obstacle> {
+/// Scatter placement guard (issue #182): true when a ground item at `p`
+/// (its ground point) with footprint radius `r` would sit inside a
+/// landmark or a freestyle structure. A box blocks the spot when the
+/// footprints overlap and the ground there is below the box top, so water
+/// slabs, ponds and buildings all reject it, while the Fjordland sea
+/// slab, which lies under the island, doesn't.
+fn scatter_blocked(p: Vec3, r: f32, landmarks: &[Landmark], structs: &[Prop]) -> bool {
+    let hit = |c: Vec3, half: Vec3| {
+        (p.x - c.x).abs() < half.x + r && (p.z - c.z).abs() < half.z + r && p.y < c.y + half.y + 0.5
+    };
+    landmarks.iter().any(|l| hit(l.0, l.1 * 0.5)) || structs.iter().any(|s| hit(s.c, s.h))
+}
+
+fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain, landmarks: &[Landmark], structs: &[Prop]) -> Vec<Obstacle> {
     let mut s = ((seed * 977.0).abs() as u32 | 1) + 7;
     let mut rnd = move || {
         s ^= s << 13;
@@ -3749,6 +3762,10 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Obstacle> {
             Species::Crate => 1.0 + rs * 0.8,
         };
         let y = terr.height(x, z);
+        // issue #182: nothing in the water or inside buildings/structures
+        if scatter_blocked(Vec3::new(x, y, z), r, landmarks, structs) {
+            continue;
+        }
         out.push(Obstacle::new(Vec3::new(x, y, z), r, sp));
     }
     out
@@ -4986,7 +5003,7 @@ fn build_freestyle(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Prop> {
 
 /// scattered quarry boulders: one irregular-octahedron template baked into a
 /// single mesh with a deterministic scatter off the racing corridor
-fn build_rocks(terrain: &Terrain) -> Mesh {
+fn build_rocks(terrain: &Terrain, landmarks: &[Landmark], structs: &[Prop]) -> Mesh {
     // unit octahedron, jittered so no two facets read flat
     let pts = [
         Vec3::new(1.0, 0.0, 0.0),
@@ -5017,6 +5034,11 @@ fn build_rocks(terrain: &Terrain) -> Mesh {
         let sq: [f32; 3] = [0.7 + rnd() * 0.8, 0.5 + rnd() * 0.7, 0.7 + rnd() * 0.8];
         let g = 0.38 + rnd() * 0.16;
         let col = Color::new(g, g * 0.96, g * 0.9, 1.0);
+        // issue #182: skip rocks that would land in water or a structure
+        // (after drawing every rnd() so the other rocks keep their spots)
+        if scatter_blocked(Vec3::new(cx, gy, cz), s * 1.5, landmarks, structs) {
+            continue;
+        }
         for f in faces {
             for &pi in f.iter() {
                 let p = pts[pi];
@@ -6054,13 +6076,13 @@ async fn main() {
             c.vertices.len(),
             c.indices.len()
         );
-        let rocks = build_rocks(&t);
         let marks = build_landmarks(pal, &t);
+        let rocks = build_rocks(&t, &marks, &[]);
         eprintln!("world: {:?} course {:?} landmarks {}", pal.kind, pal.course, marks.len());
         (g, c, t, rocks, marks)
     };
     let (mut relief, mut cliffs, mut terrain, mut rocks, mut landmarks) = make_world(&cur_pal);
-    let mut obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain);
+    let mut obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain, &landmarks, &[]);
     // freestyle worlds are filled with fly-through structures (the original
     // maps were); racing maps keep the valley clear. Filled at start_race.
     let mut structs: Vec<Prop> = Vec::new();
@@ -7462,12 +7484,16 @@ async fn main() {
                 };
                 use_custom = false;
                 (relief, cliffs, terrain, rocks, landmarks) = make_world(&cur_pal);
-                obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain);
                 structs = if race_mode == 1 {
                     build_freestyle(cur_pal.seed, &cur_pal, &terrain)
                 } else {
                     Vec::new()
                 };
+                // issue #182: scatter after the structures so it can avoid them
+                obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain, &landmarks, &structs);
+                if !structs.is_empty() {
+                    rocks = build_rocks(&terrain, &landmarks, &structs);
+                }
                 eprintln!("freestyle: {} structure boxes", structs.len());
                 // (the gate crossing detectors are seeded by Drone::update
                 // during the countdown hold, for every restart path)
@@ -10648,7 +10674,7 @@ mod collision_tests {
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
             let prof = obstacle_profile(w, pal.kind);
-            let obs = build_obstacles(pal.seed, &pal, &terr);
+            let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
             assert!(obs.len() > prof.count / 2, "{w}: only {}", obs.len());
             for o in &obs {
                 assert!(prof.tree_sp.contains(&o.sp) || prof.rock_sp.contains(&o.sp), "{w}: {:?}", o.sp);
@@ -10658,7 +10684,7 @@ mod collision_tests {
                 assert!(o.top() > o.p.y);
             }
             // stable across rebuilds
-            let again = build_obstacles(pal.seed, &pal, &terr);
+            let again = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
             assert_eq!(obs.len(), again.len());
             assert!(obs.iter().zip(&again).all(|(a, b)| a.p == b.p && a.sp == b.sp));
         }
@@ -11723,5 +11749,37 @@ mod photo97_ceiling_tests {
         assert!((p - Vec3::new(1.0, -9.7, 2.0)).length() < 1e-4);
         let p = photo_ceil(Vec3::new(1.0, 900.0, 2.0), -10.0);
         assert!((p - Vec3::new(1.0, PHOTO_CEIL_M, 2.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn scatter_stays_out_of_water_buildings_and_structures() {
+        // a 40x40 pond slab and a 10 m building on flat ground at y=0
+        let pond: Landmark = (Vec3::new(0.0, -1.0, 0.0), Vec3::new(40.0, 1.5, 40.0), WHITE);
+        let hall: Landmark = (Vec3::new(100.0, 5.0, 0.0), Vec3::new(20.0, 11.0, 20.0), WHITE);
+        let crate_ = Prop { c: Vec3::new(-100.0, 3.0, 0.0), h: Vec3::splat(3.0), col: WHITE };
+        let lm = [pond, hall];
+        let st = [crate_];
+        assert!(scatter_blocked(Vec3::new(5.0, 0.0, 5.0), 1.0, &lm, &st), "in the pond");
+        assert!(scatter_blocked(Vec3::new(20.5, 0.0, 0.0), 1.0, &lm, &st), "canopy over the pond edge");
+        assert!(scatter_blocked(Vec3::new(100.0, 0.0, 0.0), 1.0, &lm, &st), "inside the hall");
+        assert!(scatter_blocked(Vec3::new(-101.0, 0.0, 1.0), 1.0, &lm, &st), "inside a structure");
+        assert!(!scatter_blocked(Vec3::new(50.0, 0.0, 0.0), 1.0, &lm, &st), "open ground");
+        // a sea slab far below the ground (Fjordland) doesn't block the island
+        let sea: Landmark = (Vec3::new(0.0, -9.9, 0.0), Vec3::new(19000.0, 0.4, 19000.0), WHITE);
+        assert!(!scatter_blocked(Vec3::new(10.0, 2.0, 10.0), 1.0, &[sea], &[]));
+        assert!(scatter_blocked(Vec3::new(10.0, -12.0, 10.0), 1.0, &[sea], &[]), "flooded pit");
+        // real worlds: no obstacle overlaps a landmark it sits below the top of
+        for w in ["SanCarlo", "AlpineRide", "DesertLostTemple", "Paris", "ChinaRace", "QuarryValley"] {
+            let mut pal = palette_for(w);
+            pal.seed = course_seed(w, "x");
+            let terr = Terrain { h: vec![0.0; 161 * 161] };
+            let marks = build_landmarks(&pal, &terr);
+            let free = build_freestyle(pal.seed, &pal, &terr);
+            let obs = build_obstacles(pal.seed, &pal, &terr, &marks, &free);
+            assert!(!obs.is_empty(), "{w}: scatter still placed");
+            for o in &obs {
+                assert!(!scatter_blocked(o.p, o.r, &marks, &free), "{w}: {:?} at {}", o.sp, o.p);
+            }
+        }
     }
 }
