@@ -1377,3 +1377,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - They're drawn as frustum-culled boxes after the landmarks. Daytime and other worlds are unchanged.
 - No rain pass exists yet (#84), so the wet-ground reflection from the issue has nothing to hook into. It can follow once rain lands.
 - Test: `neon_signs_hang_on_paris_facades_facing_the_course`. cargo test 104/104. Checked with a Paris night chase shot.
+
+## Round 65: rain in Paris and Fjordland (#84)
+
+- Rain falls in Paris and Fjordland, picked through the #35 weather hook (`rain_world`), so per-world selection stays in one place.
+- Screen-space streaks: 320 slanted streaks falling at 900–1600 px/s.
+- Wet ground: the ground tint is 20 % darker in rainy worlds (`RAIN_WET`).
+- Soft rain bed: a synthesised 6 s loop (hiss, low rumble, droplet ticks) whose tail is cross-faded into its head so the seam is silent. It plays only in rainy worlds, fades in and out, and goes quiet in the menu and on pause.
+- Tests: the loop is ≥ 4 s, the byte-rate is sample_rate × block_align, and the loop seam is smooth. Wet tint applies only to rainy worlds.

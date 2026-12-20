@@ -1008,7 +1008,8 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             // dusty quarry-floor tint: the promo shots show grey/tan gravel;
             // per-vertex speckle breaks up the flat tint at close range
             let jt = (0.94 + 0.12 * vnoise2(x * 0.05, z * 0.05, pal.seed + 5.0))
-                * ground_shade(x, z, pal.seed, pal.snow);
+                * ground_shade(x, z, pal.seed, pal.snow)
+                * wet_ground(&pal.world);
             gv.push(Vertex::new2(
                 Vec3::new(x, y, z),
                 ground_uv(x, z, tile, pal.seed, pal.snow),
@@ -3843,6 +3844,83 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
             (at, Vec3::new(a.cos() * out, up, a.sin() * out), 0.6 + rnd() * 0.6)
         })
         .collect()
+}
+
+/// rainy worlds (issue #84): the weather hook (#35) picks per world; rain
+/// falls in the Paris streets and over the Fjordland sea cliffs
+fn rain_world(world: &str) -> bool {
+    matches!(world, "Paris" | "Fjordland")
+}
+
+/// ground tint multiplier while the weather is wet: ~20 % darker
+const RAIN_WET: f32 = 0.8;
+
+fn wet_ground(world: &str) -> f32 {
+    if rain_world(world) { RAIN_WET } else { 1.0 }
+}
+
+/// Rain bed loop (issue #84): synthesised, 6 s so the loop seam never
+/// becomes a rhythm. Band-limited hiss for the curtain of rain, a low
+/// rumble, and scattered droplet ticks. The last 0.5 s is cross-faded into
+/// the head so the loop point is seamless. 16-bit mono 22050 Hz,
+/// byte-rate = sample_rate * block_align.
+fn make_rain() -> Vec<u8> {
+    let sr = 22050usize;
+    let n = sr * 6;
+    let xf = sr / 2;
+    let mut buf = vec![0.0f32; n + xf];
+    let mut rng = 0x7a11_d0e5u32;
+    let mut next = move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        rng as f32 / u32::MAX as f32
+    };
+    let (mut lp, mut lp2, mut prev) = (0.0f32, 0.0f32, 0.0f32);
+    let mut tick = 0.0f32;
+    let mut tick_ph = 0.0f32;
+    let mut tick_f = 3000.0f32;
+    for v in buf.iter_mut() {
+        let noise = next() * 2.0 - 1.0;
+        lp += (noise - lp) * 0.35;
+        let hiss = lp - prev;
+        prev = lp;
+        lp2 += (noise - lp2) * 0.02;
+        if next() < 0.0009 {
+            tick = 0.25 + next() * 0.35;
+            tick_f = 1800.0 + next() * 3200.0;
+        }
+        tick_ph += tick_f / sr as f32;
+        let drop = (std::f32::consts::TAU * tick_ph).sin() * tick;
+        tick *= 0.9965;
+        *v = hiss * 0.9 + lp2 * 1.6 + drop * 0.5;
+    }
+    // equal-power cross-fade of the tail into the head
+    for i in 0..xf {
+        let t = i as f32 / xf as f32;
+        let a = (t * std::f32::consts::FRAC_PI_2).sin();
+        let b = (t * std::f32::consts::FRAC_PI_2).cos();
+        buf[i] = buf[i] * a + buf[n + i] * b;
+    }
+    let mut pcm = Vec::with_capacity(n * 2);
+    for v in &buf[..n] {
+        pcm.extend_from_slice(&(((v * 0.55).clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&(sr as u32).to_le_bytes());
+    wav.extend_from_slice(&(sr as u32 * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    wav
 }
 
 /// Splash one-shot (issue #183): synthesised, since the original game has
@@ -6735,6 +6813,16 @@ async fn main() {
             macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
         );
     }
+    // rain bed (issue #84): looped silently from the start, raised per
+    // frame only in rainy worlds
+    let rain_snd = macroquad::audio::load_sound_from_bytes(&make_rain()).await.ok();
+    if let Some(r) = &rain_snd {
+        macroquad::audio::play_sound(
+            r,
+            macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
+        );
+    }
+    let mut rain_sm = 0.0f32;
     // real new-medal wave from the original pak (TRYP_FPV_RaceSounds_NewMedal)
     let medal_snd = match macroquad::audio::load_sound("assets/medal.wav").await {
         Ok(s) => Some(s),
@@ -9094,6 +9182,11 @@ async fn main() {
             );
         }
 
+        if let Some(r) = &rain_snd {
+            let want = if rain_world(&cur_pal.world) && !menu && !paused { 0.3 * mv } else { 0.0 };
+            rain_sm += (want - rain_sm) * (dt * 2.0).min(1.0);
+            macroquad::audio::set_sound_volume(r, rain_sm.clamp(0.0, 1.0));
+        }
         clear_background(Color::new(cur_pal.sky[0], cur_pal.sky[1], cur_pal.sky[2], 1.0));
 
         // ---- camera ----
@@ -9919,10 +10012,13 @@ async fn main() {
         // desert; other worlds stay clear
         if !menu {
             let (sw, sh) = (screen_width(), screen_height());
+            let rain = rain_world(&cur_pal.world);
             let wxn = if cur_pal.world == "WinterMood" {
                 240
             } else if cur_pal.world == "DesertLostTemple" {
                 160
+            } else if rain {
+                320
             } else {
                 0
             };
@@ -9939,7 +10035,18 @@ async fn main() {
                 wx.truncate(wxn);
                 let gt = get_time() as f32;
                 for p in wx.iter_mut() {
-                    if cur_pal.world == "WinterMood" {
+                    if rain {
+                        // streaks fall fast with a slight wind slant
+                        p[1] += (900.0 + p[2] * 700.0) * dt;
+                        p[0] += 120.0 * dt;
+                        if p[1] > sh {
+                            p[1] -= sh + 30.0;
+                            p[0] = (p[0] + p[2] * 397.0).rem_euclid(sw);
+                        }
+                        if p[0] > sw {
+                            p[0] -= sw;
+                        }
+                    } else if cur_pal.world == "WinterMood" {
                         p[1] += (26.0 + p[2] * 60.0) * dt;
                         p[0] += (gt * 1.7 + p[2] * 9.0).sin() * 14.0 * dt;
                         if p[1] > sh {
@@ -9961,7 +10068,17 @@ async fn main() {
                     }
                 }
                 for p in &wx {
-                    if cur_pal.world == "WinterMood" {
+                    if rain {
+                        let len = 14.0 + p[3] * 8.0;
+                        draw_line(
+                            p[0],
+                            p[1],
+                            p[0] + len * 0.13,
+                            p[1] + len,
+                            1.0,
+                            Color::new(0.78, 0.82, 0.88, 0.18 + p[2] * 0.12),
+                        );
+                    } else if cur_pal.world == "WinterMood" {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
                     } else {
                         draw_rectangle(p[0], p[1], 6.0 + p[3] * 3.0, 1.0, Color::new(0.9, 0.8, 0.6, 0.22));
@@ -13282,5 +13399,31 @@ mod foliage184_tests {
         // only building-sized boxes get one
         let shed: Landmark = (Vec3::new(0.0, 2.0, -100.0), Vec3::new(6.0, 4.0, 6.0), WHITE);
         assert!(neon_signs(&[shed], &pal).is_empty());
+    }
+
+    #[test]
+    fn rain_loop_is_long_seamless_and_well_formed() {
+        let w = make_rain();
+        let sr = u32::from_le_bytes(w[24..28].try_into().unwrap());
+        let br = u32::from_le_bytes(w[28..32].try_into().unwrap());
+        let ba = u16::from_le_bytes(w[32..34].try_into().unwrap()) as u32;
+        assert_eq!(br, sr * ba);
+        let data = u32::from_le_bytes(w[40..44].try_into().unwrap()) as usize;
+        assert_eq!(data + 44, w.len());
+        assert!(data as f32 / br as f32 >= 4.0, "rain loop must be >= 4 s");
+        let s = |i: usize| i16::from_le_bytes([w[44 + i * 2], w[45 + i * 2]]) as f32;
+        let n = data / 2;
+        // the jump across the loop point is no bigger than a typical step
+        let seam = (s(0) - s(n - 1)).abs();
+        let avg = (1..n).map(|i| (s(i) - s(i - 1)).abs()).sum::<f32>() / (n - 1) as f32;
+        assert!(seam < avg * 6.0, "seam {seam} vs avg step {avg}");
+    }
+
+    #[test]
+    fn rain_darkens_only_rainy_worlds() {
+        assert!(rain_world("Paris") && rain_world("Fjordland"));
+        assert!(!rain_world("WinterMood") && !rain_world("QuarryValley"));
+        assert!((wet_ground("Paris") - 0.8).abs() < 1e-6);
+        assert_eq!(wet_ground("DesertLostTemple"), 1.0);
     }
 }
