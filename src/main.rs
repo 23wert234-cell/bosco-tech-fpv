@@ -865,6 +865,23 @@ fn ground_shade(x: f32, z: f32, seed: f32, snow: bool) -> f32 {
     k.clamp(0.82, 1.0)
 }
 
+/// issue #119: terrain cells beyond this radius from the world centre are
+/// covered by 2x2-cell quads (sampled at every second vertex) instead of
+/// one quad per cell.
+const TERR_LOD_R: f32 = 600.0;
+
+/// issue #119: a 2x2-cell block only goes coarse when its origin sits on
+/// even parity AND all four of its cells are outside the radius; the inner
+/// edge then passes through fine vertices, which keeps the seam crack-free.
+fn lod_coarse(i: usize, j: usize, out: impl Fn(usize, usize) -> bool) -> bool {
+    i % 2 == 0
+        && j % 2 == 0
+        && out(i, j)
+        && out(i + 1, j)
+        && out(i, j + 1)
+        && out(i + 1, j + 1)
+}
+
 fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh, Terrain) {
     const N: usize = 160;
     const HALF: f32 = 1000.0;
@@ -1030,32 +1047,81 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
     let idx_at = |i: usize, j: usize| -> u16 {
         (j * (N + 1) + i) as u16
     };
+    // issue #119: radial terrain LOD. Cells whose centre is beyond
+    // TERR_LOD_R are covered by 2x2-cell quads that sample the height grid
+    // at every second vertex, so the far ground costs a quarter of the
+    // triangles while the horizon stays solid. A block only goes coarse
+    // when ALL FOUR of its cells are outside the radius, and its inner
+    // edge then passes through the fine vertices of the ring inside it,
+    // which is what keeps the seam crack-free.
+    let cell_out = |i: usize, j: usize| -> bool {
+        let x = -HALF + CELL * (i as f32 + 0.5);
+        let z = -HALF + CELL * (j as f32 + 0.5) + ZC;
+        (x * x + (z - ZC) * (z - ZC)).sqrt() > TERR_LOD_R
+    };
     for j in 0..N {
         for i in 0..N {
-            let a = h[idx_at(i, j) as usize];
-            let b = h[idx_at(i + 1, j) as usize];
-            let c = h[idx_at(i, j + 1) as usize];
-            let d = h[idx_at(i + 1, j + 1) as usize];
-            let rough = (a.max(b).max(c).max(d) - a.min(b).min(c).min(d)) / CELL;
-            let idx = if rough > 0.55 { &mut ci } else { &mut gi };
-            // two-sided so the basin is visible from any winding
-            idx.extend_from_slice(&[
-                idx_at(i, j),
-                idx_at(i + 1, j),
-                idx_at(i, j + 1),
-                idx_at(i + 1, j),
-                idx_at(i + 1, j + 1),
-                idx_at(i, j + 1),
-                idx_at(i, j),
-                idx_at(i, j + 1),
-                idx_at(i + 1, j),
-                idx_at(i + 1, j),
-                idx_at(i, j + 1),
-                idx_at(i + 1, j + 1),
-            ]);
+            let oi = i - i % 2;
+            let oj = j - j % 2;
+            let coarse = lod_coarse(oi, oj, cell_out);
+            if coarse && (i != oi || j != oj) {
+                // covered by the block origin's big quad
+                continue;
+            }
+            if coarse {
+                // one 2x2-cell quad on every second vertex
+                let a = h[idx_at(i, j) as usize];
+                let b = h[idx_at(i + 2, j) as usize];
+                let c = h[idx_at(i, j + 2) as usize];
+                let d = h[idx_at(i + 2, j + 2) as usize];
+                let rough = (a.max(b).max(c).max(d) - a.min(b).min(c).min(d)) / (CELL * 2.0);
+                let idx = if rough > 0.55 { &mut ci } else { &mut gi };
+                idx.extend_from_slice(&[
+                    idx_at(i, j),
+                    idx_at(i + 2, j),
+                    idx_at(i, j + 2),
+                    idx_at(i + 2, j),
+                    idx_at(i + 2, j + 2),
+                    idx_at(i, j + 2),
+                    idx_at(i, j),
+                    idx_at(i, j + 2),
+                    idx_at(i + 2, j),
+                    idx_at(i + 2, j),
+                    idx_at(i, j + 2),
+                    idx_at(i + 2, j + 2),
+                ]);
+            } else {
+                // fine cell (or a block straddling the radius): one cell
+                let a = h[idx_at(i, j) as usize];
+                let b = h[idx_at(i + 1, j) as usize];
+                let c = h[idx_at(i, j + 1) as usize];
+                let d = h[idx_at(i + 1, j + 1) as usize];
+                let rough = (a.max(b).max(c).max(d) - a.min(b).min(c).min(d)) / CELL;
+                let idx = if rough > 0.55 { &mut ci } else { &mut gi };
+                // two-sided so the basin is visible from any winding
+                idx.extend_from_slice(&[
+                    idx_at(i, j),
+                    idx_at(i + 1, j),
+                    idx_at(i, j + 1),
+                    idx_at(i + 1, j),
+                    idx_at(i + 1, j + 1),
+                    idx_at(i, j + 1),
+                    idx_at(i, j),
+                    idx_at(i, j + 1),
+                    idx_at(i + 1, j),
+                    idx_at(i + 1, j),
+                    idx_at(i, j + 1),
+                    idx_at(i + 1, j + 1),
+                ]);
+            }
         }
     }
     // worn course ribbon along the race line (realism pass)
+    eprintln!(
+        "terrain: lod ground idx {} cliff idx {}",
+        gi.len(),
+        ci.len()
+    );
     let (rv, ri) = course_ribbon(pal, &h, N, HALF, ZC, CELL, tile);
     let rbase = gv.len() as u16;
     gv.extend(rv);
@@ -14493,3 +14559,55 @@ mod windows107_tests {
     }
 }
 
+
+#[cfg(test)]
+mod lod119_tests {
+    use super::lod_coarse;
+
+    #[test]
+    fn coarse_blocks_need_even_parity_and_four_outside_cells() {
+        let out = |i: usize, j: usize| i >= 10 && j >= 10;
+        // even parity with all four cells outside -> coarse
+        assert!(lod_coarse(10, 10, out));
+        assert!(lod_coarse(12, 10, out));
+        // odd parity never goes coarse
+        assert!(!lod_coarse(11, 10, out));
+        assert!(!lod_coarse(10, 11, out));
+        // a single inside cell vetoes the whole block
+        assert!(!lod_coarse(9, 10, out));
+        assert!(!lod_coarse(10, 9, out));
+    }
+
+    #[test]
+    fn every_cell_is_covered_exactly_once() {
+        // the fine/coarse mix must tile the sheet: each cell is covered by
+        // its own fine quad, or by the one coarse quad whose block contains
+        // it - never zero times and never twice
+        let n = 40usize;
+        let out = |i: usize, j: usize| {
+            let x = i as f32 + 0.5;
+            let z = j as f32 + 0.5;
+            (x * x + z * z).sqrt() > 12.0
+        };
+        let in_block = |i: usize, j: usize| -> bool {
+            (0..2).any(|dj| (0..2).any(|di| lod_coarse(i - di, j - dj, out)))
+        };
+        let mut count = vec![0u8; n * n];
+        for j in 0..n {
+            for i in 0..n {
+                if lod_coarse(i, j, out) {
+                    for dj in 0..2 {
+                        for di in 0..2 {
+                            count[(j + dj) * n + i + di] += 1;
+                        }
+                    }
+                } else if !in_block(i, j) {
+                    count[j * n + i] += 1;
+                }
+            }
+        }
+        for (k, &c) in count.iter().enumerate() {
+            assert_eq!(c, 1, "cell {k} covered {c} times");
+        }
+    }
+}
