@@ -155,6 +155,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Sun glare (issue #81): when the view vector aligns with the palette sun,
+  a radial halo is drawn at the sun's projected screen position plus ghost
+  dots along the sun-to-centre line; unlit and additive, sized by FOV, faded
+  off-axis, dimmed to a moon glare at night.
 - Real-content map conversion (PR #154): `tools/rar-extract/mapinventory.mjs`
   lists every `Maps/<World>/` entry in all 51 paks; the persistent umaps hold
   each world's real static-mesh name table (AlpineRide alone names 545 SMs).
