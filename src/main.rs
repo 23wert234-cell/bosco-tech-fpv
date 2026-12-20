@@ -1609,6 +1609,80 @@ impl Combo {
     }
 }
 
+/// Return-to-home (issue #92): climb to a safe altitude, fly straight back
+/// to the spawn pad, hold, then descend and land. Any stick input cancels.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Rth {
+    Off,
+    Climb,
+    Cruise,
+    Hold(f32),
+    Descend,
+}
+
+/// metres above the home pad RTH climbs to before heading back (or the
+/// current altitude if higher)
+const RTH_ALT: f32 = 25.0;
+const RTH_HOLD_S: f32 = 1.5;
+/// stick deflection that hands control back to the pilot
+const RTH_CANCEL: f32 = 0.25;
+
+/// One RTH step: next phase plus angle-mode (pitch, roll, yaw, throttle)
+/// commands. Uses the demo autopilot's body-frame velocity controller.
+fn rth_step(phase: Rth, d: &Drone, home: Vec3, ground_y: f32, dt: f32) -> (Rth, [f32; 4]) {
+    let safe = (home.y + RTH_ALT).max(ground_y + 8.0);
+    let to = home - d.pos;
+    let dist = Vec2::new(to.x, to.z).length();
+    let yaw = d.yaw();
+    let (sy, cy) = yaw.sin_cos();
+    let (fx, fz, rx, rz) = (-sy, -cy, cy, -sy);
+    let vf = d.vel.x * fx + d.vel.z * fz;
+    let vr = d.vel.x * rx + d.vel.z * rz;
+    // horizontal: hover in place while climbing/holding, home while cruising
+    let (vf_des, vr_des, yw) = match phase {
+        Rth::Cruise | Rth::Descend if dist > 0.5 => {
+            let mut err = (-to.x).atan2(-to.z) - yaw;
+            err = (err + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            let k = if phase == Rth::Cruise { 0.5 } else { 0.4 };
+            (
+                (dist * k).clamp(0.0, 14.0) * err.cos().max(0.0),
+                ((to.x * rx + to.z * rz) * k).clamp(-6.0, 6.0),
+                (err * 2.0).clamp(-1.0, 1.0),
+            )
+        }
+        _ => (0.0, 0.0, 0.0),
+    };
+    let pit = ((vf - vf_des) * 0.06).clamp(-0.9, 0.5);
+    let rol = ((vr_des - vr) * 0.06).clamp(-0.8, 0.8);
+    let alt_thr = |target: f32| (0.62 + (target - d.pos.y) * 0.25 - d.vel.y * 0.12 + pit.abs() * 0.25).clamp(0.3, 1.0);
+    let agl = d.pos.y - ground_y;
+    let (next, thr) = match phase {
+        Rth::Off => (Rth::Off, 0.0),
+        Rth::Climb => {
+            let target = safe.max(d.pos.y.min(safe + 60.0));
+            let next = if d.pos.y >= safe - 1.0 { Rth::Cruise } else { Rth::Climb };
+            (next, alt_thr(target))
+        }
+        Rth::Cruise => {
+            let target = safe.max(ground_y + 8.0);
+            let next = if dist < 3.0 && Vec2::new(d.vel.x, d.vel.z).length() < 2.0 { Rth::Hold(0.0) } else { Rth::Cruise };
+            (next, alt_thr(target))
+        }
+        Rth::Hold(t) => {
+            let next = if t + dt >= RTH_HOLD_S { Rth::Descend } else { Rth::Hold(t + dt) };
+            (next, alt_thr(d.pos.y.max(ground_y + 3.0)))
+        }
+        Rth::Descend => {
+            // sink at 2 m/s, easing to 0.6 m/s over the last 4 m
+            let vy_des = if agl > 4.0 { -2.0 } else { -0.6 };
+            let thr = (0.62 + (vy_des - d.vel.y) * 0.3 + pit.abs() * 0.25).clamp(0.2, 0.9);
+            let next = if agl < 0.25 { Rth::Off } else { Rth::Descend };
+            (next, thr)
+        }
+    };
+    (next, [pit, rol, yw, thr])
+}
+
 /// Local leaderboard (issue #96): best five times per world/course with
 /// the controller kind and the date, in leaderboard.json next to the
 /// ghosts (data_paths, like options.json; data/ holds compiled-in game
@@ -4819,6 +4893,9 @@ async fn main() {
     // ghost / best time / best medal belong to one course
     let mut course_key = String::from("QuarryValley/QuarryMaster");
     let mut kbd_thr = 0.0f32;
+    let mut rth = Rth::Off;
+    // the pilot's own mode, restored when RTH hands back control
+    let mut rth_acro = false;
     // gate-pass popup ("GATE 7/26  +3.4 s") and the split it shows
     let mut gate_pop = 0.0f32;
     let mut gate_pop_txt = String::new();
@@ -5382,6 +5459,41 @@ async fn main() {
                         rol
                     );
                 }
+            }
+        }
+        // return-to-home (issue #92): H starts/stops it; any stick input
+        // cancels; it flies angle mode and lands on the spawn pad
+        if !menu && cal_phase == 0 && is_key_pressed(KeyCode::H) {
+            if rth == Rth::Off {
+                if drone.crash_t <= 0.0 && !drone.on_pad {
+                    rth = Rth::Climb;
+                    rth_acro = drone.acro;
+                    eprintln!("rth: start");
+                }
+            } else {
+                rth = Rth::Off;
+                drone.acro = rth_acro;
+                eprintln!("rth: off (key)");
+            }
+        }
+        if rth != Rth::Off {
+            let pilot = pit.abs().max(rol.abs()).max(yw.abs());
+            if pilot > RTH_CANCEL || drone.crash_t > 0.0 || menu {
+                rth = Rth::Off;
+                drone.acro = rth_acro;
+                eprintln!("rth: cancelled");
+            } else {
+                drone.acro = false;
+                let home = Vec3::new(0.0, terrain.height(0.0, 0.0).max(0.0), 0.0);
+                let gy = terrain.height(drone.pos.x, drone.pos.z).max(0.0);
+                let (next, cmd) = rth_step(rth, &drone, home, gy, dt);
+                [pit, rol, yw, thr] = cmd;
+                if next == Rth::Off {
+                    drone.acro = rth_acro;
+                    kbd_thr = 0.0;
+                    eprintln!("rth: landed");
+                }
+                rth = next;
             }
         }
         // controller calibration overlay: the original game asks gamepad vs
@@ -7407,6 +7519,18 @@ async fn main() {
             draw_rectangle(cx - 1.0, cy - 1.0, 2.0, 2.0, WHITE);
         }
         hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        // RTH status (issue #92), blinking amber under the compass
+        if rth != Rth::Off && (get_time() * 2.0) as i64 % 2 == 0 {
+            let home_d = Vec2::new(drone.pos.x, drone.pos.z).length();
+            let txt = match rth {
+                Rth::Climb => "RTH  CLIMB".to_string(),
+                Rth::Cruise => format!("RTH  HOME {home_d:.0} m"),
+                Rth::Hold(_) => "RTH  HOLD".to_string(),
+                _ => "RTH  LANDING".to_string(),
+            };
+            let tw = measure_text(&txt, None, 26, 1.0).width;
+            hud_text(&txt, (screen_width() - tw) / 2.0, 64.0, 26.0, Color::new(1.0, 0.75, 0.2, 1.0));
+        }
         // combo + score (issue #94): multiplier with a draining window bar
         if !menu && drone.racing && !drone.finished {
             combo.tick(drone.race_t);
@@ -7622,7 +7746,7 @@ async fn main() {
             }
         }
         hud_text(&format!("THR {:.0}%", drone.thr_cmd * 100.0), 16.0, screen_height() - 30.0, 18.0, WHITE);
-        hud_text("W/S thr · A/D yaw · arrows pitch/roll · pad works · C cam · V acro · R reset",
+        hud_text("W/S thr · A/D yaw · arrows pitch/roll · pad works · C cam · V acro · R reset · H home",
             16.0, screen_height() - 56.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.7));
 
         // Sticks element: both radio sticks as live crosshairs, centred at
@@ -9183,6 +9307,42 @@ mod collision_tests {
         // old marks are dropped once faded
         push_decal(&mut v, Decal::at(Vec3::ZERO, 10.0, &t, true, 300.0), 300.0);
         assert_eq!(v.len(), 1);
+    }
+
+    #[test]
+    fn rth_climbs_flies_home_holds_and_lands() {
+        let (mut gates, _, _) = setup();
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        let mut d = Drone::new();
+        d.racing = true;
+        d.on_pad = false;
+        d.acro = false;
+        d.pos = Vec3::new(120.0, 6.0, -150.0);
+        d.vel = Vec3::new(5.0, 0.0, -8.0);
+        let home = Vec3::ZERO;
+        let mut phase = Rth::Climb;
+        let dt = 1.0 / 60.0;
+        let mut seen = Vec::new();
+        let mut max_y = 0.0f32;
+        for _ in 0..60 * 90 {
+            let (next, [p, r, y, th]) = rth_step(phase, &d, home, 0.0, dt);
+            if std::mem::discriminant(&next) != std::mem::discriminant(&phase) {
+                seen.push(next);
+            }
+            phase = next;
+            if phase == Rth::Off {
+                break;
+            }
+            d.update(dt, p, r, y, th, 0.0, [1.0; 3], &mut gates, &t, true);
+            max_y = max_y.max(d.pos.y);
+            assert!(d.crash_t <= 0.0, "RTH crashed at {:?} {:?}", d.pos, phase);
+        }
+        assert_eq!(phase, Rth::Off, "landed within 90 s; phases {seen:?}");
+        assert!(max_y >= RTH_ALT - 1.5, "climbed to the safe altitude: {max_y}");
+        assert!(Vec2::new(d.pos.x, d.pos.z).length() < 4.0, "near the pad: {:?}", d.pos);
+        assert!(d.pos.y < 0.5);
+        assert!(matches!(seen[0], Rth::Cruise));
+        assert!(seen.iter().any(|p| matches!(p, Rth::Hold(_))) && seen.contains(&Rth::Descend));
     }
 }
 

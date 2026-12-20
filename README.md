@@ -1124,3 +1124,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - Full opacity for 20 s, then a linear fade to nothing at 30 s. Session only: the newest 24 are kept and faded ones are dropped. Frustum-culled.
 - Checked with a red/blue debug tint that the mark lands where the drone hit (TRYP_CRASH_AT=150, shot at 162).
 - Test `crash_marks_sit_on_the_ground_fade_and_cap`.
+
+## Round 47: return-to-home (#92)
+
+- Press H to start RTH, and press H again or move any stick past 0.25 to cancel. It won't start on the pad or while crashed, and a crash or the menu cancels it.
+- `rth_step(phase, drone, home, ground_y, dt)` is a state machine: Climb to 25 m above the pad (or stay higher if already above), Cruise straight back at up to 14 m/s while yawing toward home, Hold for 1.5 s once within 3 m and below 2 m/s, then Descend at 2 m/s, easing to 0.6 m/s for the last 4 m. Off at touchdown: control goes back to the pilot, keyboard throttle is zeroed and the pilot's acro/angle mode is restored. RTH flies in angle mode and reuses the demo autopilot's body-frame velocity controller.
+- HUD: blinking amber `RTH  CLIMB / HOME n m / HOLD / LANDING` under the compass. The key help line gains "H home".
+- Test `rth_climbs_flies_home_holds_and_lands`: a real `Drone::update` sim from 190 m out, moving away, goes through every phase and lands within 4 m of the pad with no crash.
