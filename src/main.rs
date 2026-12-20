@@ -2384,8 +2384,12 @@ impl VtxFx {
                 // an incomplete texture (mipmap filter, no mips) reads back
                 // from an fbo attachment but samples black in a shader
                 qgl::glBindTexture(qgl::GL_TEXTURE_2D, scene_gl);
+                #[allow(non_camel_case_types)]
+                extern "C" {
+                    fn glGetTexParameteriv(target: u32, pname: u32, params: *mut i32);
+                }
                 let mut f = 0i32;
-                qgl::glGetTexParameteriv(qgl::GL_TEXTURE_2D, 0x2801u32, &mut f);
+                glGetTexParameteriv(qgl::GL_TEXTURE_2D, 0x2801u32, &mut f);
                 eprintln!("vtx: scene min filter now {:#x}", f);
                 qgl::glTexParameteri(qgl::GL_TEXTURE_2D, 0x2801u32, 0x2601);
                 qgl::glGenerateMipmap(qgl::GL_TEXTURE_2D);
