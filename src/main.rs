@@ -622,6 +622,72 @@ fn vnoise2(x: f32, z: f32, s: f32) -> f32 {
     a * (1.0 - u) * (1.0 - v) + b * u * (1.0 - v) + c * (1.0 - u) * v + d * u * v
 }
 
+/// Worn path along the race line: a darker ribbon mesh so the course
+/// reads as a track instead of bare ground. Heights come from bilinear
+/// sampling of the already-built terrain grid, lifted 0.14 m so it never
+/// z-fights the floor.
+fn course_ribbon(
+    pal: &Palette,
+    h: &[f32],
+    n: usize,
+    half: f32,
+    zc: f32,
+    cell: f32,
+    tile: f32,
+) -> (Vec<Vertex>, Vec<u16>) {
+    let hsm = |x: f32, z: f32| -> f32 {
+        let fi = ((x + half) / cell).clamp(0.0, n as f32 - 1.0);
+        let fj = ((z - zc + half) / cell).clamp(0.0, n as f32 - 1.0);
+        let i0 = fi.floor() as usize;
+        let j0 = fj.floor() as usize;
+        let i1 = (i0 + 1).min(n);
+        let j1 = (j0 + 1).min(n);
+        let tx = fi - i0 as f32;
+        let tz = fj - j0 as f32;
+        let a = h[j0 * (n + 1) + i0];
+        let b = h[j0 * (n + 1) + i1];
+        let c = h[j1 * (n + 1) + i0];
+        let d = h[j1 * (n + 1) + i1];
+        a * (1.0 - tx) * (1.0 - tz)
+            + b * tx * (1.0 - tz)
+            + c * (1.0 - tx) * tz
+            + d * tx * tz
+    };
+    let w = (pal.course.corridor * 0.6).clamp(4.0, 10.0);
+    let g = [
+        pal.ground[0] * 0.45 + 0.06,
+        pal.ground[1] * 0.45 + 0.06,
+        pal.ground[2] * 0.45 + 0.06,
+    ];
+    let mut rv = Vec::new();
+    let mut ri = Vec::new();
+    let mut z = -20.0;
+    while z > -840.0 {
+        let cx = pal.course.center_x(z, pal.seed);
+        let y = hsm(cx, z) + 0.14;
+        rv.push(Vertex::new2(
+            Vec3::new(cx - w, y, z),
+            vec2((cx - w) / tile, z / tile),
+            Color::new(g[0], g[1], g[2], 1.0),
+        ));
+        rv.push(Vertex::new2(
+            Vec3::new(cx + w, y, z),
+            vec2((cx + w) / tile, z / tile),
+            Color::new(g[0], g[1], g[2], 1.0),
+        ));
+        z -= 5.0;
+    }
+    let k = rv.len() / 2;
+    for s in 0..k - 1 {
+        let v0 = (s * 2) as u16;
+        let v1 = v0 + 1;
+        let v2 = v0 + 2;
+        let v3 = v0 + 3;
+        ri.extend_from_slice(&[v0, v2, v1, v1, v2, v3, v0, v1, v2, v1, v3, v2]);
+    }
+    (rv, ri)
+}
+
 fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh, Terrain) {
     const N: usize = 160;
     const HALF: f32 = 1000.0;
@@ -754,6 +820,12 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             ]);
         }
     }
+    // worn course ribbon along the race line (realism pass)
+    let (rv, ri) = course_ribbon(pal, &h, N, HALF, ZC, CELL, tile);
+    let rbase = gv.len() as u16;
+    gv.extend(rv);
+    gi.extend(ri.iter().map(|&i| i + rbase));
+
     // baked sun shading (issue #13): per-vertex normals from central
     // differences of the height grid, Lambert + ambient into the vertex
     // colour (the default pipeline has no lighting)
@@ -10249,6 +10321,27 @@ mod collision_tests {
     }
 
     #[test]
+    #[test]
+    fn course_ribbon_follows_the_race_line() {
+        let mut pal = palette_for("QuarryValley");
+        pal.seed = course_seed("QuarryValley", "");
+        let n = 160;
+        let h = vec![0.08f32; (n + 1) * (n + 1)];
+        let (rv, ri) = course_ribbon(&pal, &h, n, 1000.0, -430.0, 12.5, 64.0);
+        assert!(rv.len() > 200 && rv.len() % 2 == 0);
+        for v in &rv {
+            // lifted above the flat corridor floor
+            assert!(v.position.y > 0.2);
+            // hugging the course centreline
+            assert!(
+                (v.position.x - pal.course.center_x(v.position.z, pal.seed)).abs() < 10.5,
+                "ribbon off the line"
+            );
+        }
+        assert!(ri.len() % 3 == 0);
+        assert!(ri.iter().all(|&i| (i as usize) < rv.len()));
+    }
+
     fn freestyle_worlds_get_structures_with_gaps() {
         for w in ["QuarryValley", "AlpineRide", "Paris", "Fjordland", "WinterMood"] {
             let mut pal = palette_for(w);
