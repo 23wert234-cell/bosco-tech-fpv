@@ -2375,6 +2375,14 @@ impl VtxFx {
         let out = self.tex[self.cur ^ 1];
         unsafe {
             qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, self.fbo);
+            // probe: what does the scene texture hold right now?
+            if std::env::var_os("TRYP_VTXREAD").is_some() {
+                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, scene_gl, 0);
+                let mut px = [0u8; 4];
+                qgl::glReadPixels(640, 360, 1, 1, 0x1908u32, 0x1401u32, px.as_mut_ptr() as *mut std::ffi::c_void);
+                eprintln!("vtx: read scene tex px {:?}", px);
+                qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, out, 0);
+            }
             // attach the write target for THIS frame (ping-pong): without
             // this the fbo keeps sampling-and-writing one texture and the
             // returned one stays black from frame 2 on
