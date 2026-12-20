@@ -1116,3 +1116,11 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - HUD (right column): `COMBO x1.75` with a draining window bar while a chain is live (2+ gates), then `SCORE n`. The finish screen adds `SCORE n  best x…` under the card.
 - Uses the same gate-progress hook as the #118 streak chime, so it works wherever gates are scored (races and challenges).
 - Test `combo_chains_inside_the_window_and_breaks_outside`.
+
+## Round 46: crash marks (#45)
+
+- `Decal { p, n, size, born, snow }` is placed on the ground under each crash: terrain height + 4 cm, tilted to the terrain normal, 1.2 m + 0.08 × impact speed (max 4 m).
+- Scorch (dark rim + darker core) normally, or a disturbed-snow patch (pale blue-grey) in snow worlds. Each mark gets a per-spot twist and an offset second rim so they don't read as identical squares.
+- Full opacity for 20 s, then a linear fade to nothing at 30 s. Session only: the newest 24 are kept and faded ones are dropped. Frustum-culled.
+- Checked with a red/blue debug tint that the mark lands where the drone hit (TRYP_CRASH_AT=150, shot at 162).
+- Test `crash_marks_sit_on_the_ground_fade_and_cap`.
