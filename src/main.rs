@@ -1558,6 +1558,57 @@ fn save_ghost(g: &Ghost) {
     eprintln!("ghost: save FAILED - no writable location for {}", ghost_name(&g.course));
 }
 
+/// Gate combo (issue #94): gates passed within COMBO_WINDOW of each other
+/// chain into a multiplier (x1 for the first, +0.25 per chained gate, max
+/// x4); each gate scores 100 x the multiplier. A gap past the window, a
+/// crash or a restart drops the chain; the score is kept for the run.
+const COMBO_WINDOW: f32 = 5.0;
+const COMBO_STEP: f32 = 0.25;
+const COMBO_MAX: f32 = 4.0;
+
+#[derive(Default, Debug, Clone)]
+struct Combo {
+    chain: u32,
+    last_t: f32,
+    score: u32,
+    best_mult: f32,
+}
+
+impl Combo {
+    fn mult(&self) -> f32 {
+        if self.chain == 0 {
+            1.0
+        } else {
+            (1.0 + COMBO_STEP * (self.chain - 1) as f32).min(COMBO_MAX)
+        }
+    }
+    /// a gate passed at race time t; returns the points it scored
+    fn gate(&mut self, t: f32) -> u32 {
+        if self.chain > 0 && t - self.last_t > COMBO_WINDOW {
+            self.chain = 0;
+        }
+        self.chain += 1;
+        self.last_t = t;
+        let m = self.mult();
+        self.best_mult = self.best_mult.max(m);
+        let pts = (100.0 * m).round() as u32;
+        self.score += pts;
+        pts
+    }
+    /// time left in the window (0 once it has lapsed or with no chain)
+    fn left(&self, t: f32) -> f32 {
+        if self.chain == 0 { 0.0 } else { (COMBO_WINDOW - (t - self.last_t)).max(0.0) }
+    }
+    fn tick(&mut self, t: f32) {
+        if self.left(t) <= 0.0 {
+            self.chain = 0;
+        }
+    }
+    fn break_chain(&mut self) {
+        self.chain = 0;
+    }
+}
+
 /// Local leaderboard (issue #96): best five times per world/course with
 /// the controller kind and the date, in leaderboard.json next to the
 /// ghosts (data_paths, like options.json; data/ holds compiled-in game
@@ -4630,6 +4681,7 @@ async fn main() {
     let mut best_medal: Option<usize> = None;
     let mut prev_next = 0usize;
     let mut gate_streak = 0u32;
+    let mut combo = Combo::default();
     // DisqualifySphere: >0 runs the DQ pause before the restart
     let mut disq_t = -1.0f32;
     // AC_GhostRecorder: current-run trace and the best run for replay
@@ -5684,6 +5736,7 @@ async fn main() {
             music_duck = DUCK_HOLD + DUCK_RELEASE;
             // issue #118: a crash breaks the combo streak
             gate_streak = 0;
+            combo.break_chain();
             if let Some(sn) = pick(&snd_crash, hit_slot) {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv });
             }
@@ -5708,6 +5761,10 @@ async fn main() {
             // issue #118: the streak builds while gates chain without a
             // crash; the blip pitch rises with it
             gate_streak += 1;
+            // issue #94: chained gates multiply the score
+            if drone.next > 1 {
+                combo.gate(drone.race_t);
+            }
             // per-gate split for the ghost duel (issue #42)
             ghost_rec.splits.push(drone.race_t);
             live_delta = ghost_best
@@ -5734,6 +5791,7 @@ async fn main() {
             live_delta = None;
             // issue #118: a restart starts the streak over
             gate_streak = 0;
+            combo = Combo::default();
         }
         prev_next = drone.next;
         if gate_pop > 0.0 {
@@ -6754,6 +6812,21 @@ async fn main() {
             draw_rectangle(cx - 1.0, cy - 1.0, 2.0, 2.0, WHITE);
         }
         hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        // combo + score (issue #94): multiplier with a draining window bar
+        if !menu && drone.racing && !drone.finished {
+            combo.tick(drone.race_t);
+            let x = screen_width() - 150.0;
+            let left = combo.left(drone.race_t);
+            if combo.chain > 1 {
+                let gold = Color::new(0.95, 0.85, 0.3, 1.0);
+                hud_text(&format!("COMBO x{:.2}", combo.mult()), x, 222.0, 18.0, gold);
+                draw_rectangle(x, 228.0, 120.0, 3.0, Color::new(1.0, 1.0, 1.0, 0.2));
+                draw_rectangle(x, 228.0, 120.0 * left / COMBO_WINDOW, 3.0, gold);
+            }
+            if combo.score > 0 {
+                hud_text(&format!("SCORE {}", combo.score), x, 248.0, 18.0, WHITE);
+            }
+        }
         if let Some(d) = live_delta.filter(|_| !drone.finished) {
             // live delta vs the best run at the last gate: OSD-style text
             // plus a small bar (green ahead, red behind, +-2 s full scale)
@@ -6905,6 +6978,16 @@ async fn main() {
                 .iter()
                 .position(|t| drone.race_t < *t)
                 .unwrap_or(5);
+            {
+                let (cx, cy) = ((screen_width() - 360.0) / 2.0, 96.0);
+                hud_text(
+                    &format!("SCORE {}  best x{:.2}", combo.score, combo.best_mult.max(1.0)),
+                    cx + 20.0,
+                    cy + 258.0,
+                    18.0,
+                    Color::new(0.95, 0.85, 0.3, 1.0),
+                );
+            }
             draw_results_card(
                 drone.race_t,
                 drone.gates,
@@ -7987,6 +8070,33 @@ mod ghost_tests {
         assert_eq!(ymd_from_days(0), (1970, 1, 1));
         assert_eq!(ymd_from_days(20_806), (2026, 12, 19));
         assert_eq!(ymd_from_days(11_016), (2000, 2, 29));
+    }
+
+    #[test]
+    fn combo_chains_inside_the_window_and_breaks_outside() {
+        let mut c = Combo::default();
+        assert_eq!(c.gate(1.0), 100);
+        assert_eq!(c.gate(3.0), 125);
+        assert_eq!(c.gate(6.0), 150);
+        assert!((c.mult() - 1.5).abs() < 1e-6);
+        // a gap longer than the window starts over
+        assert_eq!(c.gate(6.0 + COMBO_WINDOW + 0.1), 100);
+        // a crash drops the chain, the score stays
+        let before = c.score;
+        c.gate(12.0);
+        c.break_chain();
+        assert_eq!(c.chain, 0);
+        assert!(c.score > before);
+        // the multiplier caps
+        let mut c = Combo::default();
+        for k in 0..40 {
+            c.gate(k as f32);
+        }
+        assert!((c.mult() - COMBO_MAX).abs() < 1e-6 && (c.best_mult - COMBO_MAX).abs() < 1e-6);
+        // the window drains and tick() lapses it
+        assert!((c.left(39.0) - COMBO_WINDOW).abs() < 1e-6);
+        c.tick(39.0 + COMBO_WINDOW + 0.01);
+        assert_eq!(c.chain, 0);
     }
 }
 

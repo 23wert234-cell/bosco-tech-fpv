@@ -1091,3 +1091,10 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 - Colours are the haze pulled toward the cliff tone, with the far ring paler. Rings are drawn right after the sky and sun and before the fog material, so fog doesn't wash them into the sky. Rebuilt only when the world or seed changes.
 - Dead end: the first heights (90–250 m) sat entirely behind the basin's own cliff rim, about 6° from the centre, and never showed. A red-tinted debug pass confirmed it. The near ring now peaks at 260 ± 140 m and the far ring at 420 ± 200 m.
 - Test `horizon_rings_are_closed_seeded_and_u16_safe`.
+
+## Round 45: gate combo multiplier (#94)
+
+- `Combo`: gates passed within `COMBO_WINDOW` (5 s) of each other chain. The multiplier is x1 for the first gate plus 0.25 per chained gate, up to x4, and each gate scores 100 × multiplier. A gap past the window, a crash or a restart breaks the chain. The score is kept for the run, a restart resets it, and the start trigger (gate 0) doesn't count.
+- HUD (right column): `COMBO x1.75` with a draining window bar while a chain is live (2+ gates), then `SCORE n`. The finish screen adds `SCORE n  best x…` under the card.
+- Uses the same gate-progress hook as the #118 streak chime, so it works wherever gates are scored (races and challenges).
+- Test `combo_chains_inside_the_window_and_breaks_outside`.
