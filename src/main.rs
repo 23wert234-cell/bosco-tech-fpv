@@ -4792,7 +4792,7 @@ const SHAFT_FAR: f32 = 280.0;
 /// additive light shafts slanting down the sun direction through the
 /// crowns of nearby trees: camera-facing ribbons that fade in at the
 /// canopy and out at the ground, and breathe as if branches sway
-fn build_shafts(obstacles: &[Obstacle], cam: Vec3, fwd: Vec3, sun: Vec3, col: [f32; 3], k: f32, t: f32) -> Mesh {
+fn build_shafts(obstacles: &[Obstacle], pal: &Palette, cam: Vec3, fwd: Vec3, sun: Vec3, col: [f32; 3], k: f32, t: f32) -> Mesh {
     let mut near: Vec<(f32, &Obstacle)> = obstacles
         .iter()
         .filter(|o| o.sp.is_tree() && !o.broken())
@@ -4806,7 +4806,8 @@ fn build_shafts(obstacles: &[Obstacle], cam: Vec3, fwd: Vec3, sun: Vec3, col: [f
     let down = -sun;
     for (n, (d, o)) in near.into_iter().take(SHAFT_N).enumerate() {
         let h = o.r * o.sp.height_k();
-        let crown = o.p + Vec3::Y * (h * 0.8);
+        // issue #215: the beam starts in the tree's real canopy
+        let crown = o.p + canopy_center(o, pal).unwrap_or(Vec3::Y * (h * 0.8));
         let top = crown + sun * (h * 0.6);
         let reach = (h * 0.8 / sun.y.max(0.2)).min(40.0);
         let bot = crown + down * reach;
@@ -5232,15 +5233,36 @@ fn obstacle_profile(world: &str, kind: WorldKind) -> ObstacleProfile {
     let p = |count, trees, tree_sp, rock_sp, clear| ObstacleProfile { count, trees, tree_sp, rock_sp, clear };
     match kind {
         // the quarry pit is bare rock: few scraggly trees, many boulders
-        WorldKind::Industrial if world == "QuarryValley" => p(420, 0.25, &[DeadTree, Pine], &[Boulder], 18.0),
-        WorldKind::Industrial => p(340, 0.2, &[DeadTree, Broadleaf], &[Crate, Barrier, Boulder], 18.0),
-        // city worlds: street furniture and site barriers, the odd park tree
-        WorldKind::City => p(320, 0.25, &[Broadleaf], &[Barrier, Crate], 14.0),
-        // forest worlds: dense conifers
-        WorldKind::Alpine => p(620, 0.7, &[Pine], &[Boulder], 18.0),
-        WorldKind::Desert => p(220, 0.2, &[Palm, DeadTree], &[Boulder], 20.0),
-        WorldKind::Stadium => p(160, 0.15, &[Broadleaf], &[Barrier, Crate], 16.0),
-        WorldKind::Rural => p(560, 0.6, &[Broadleaf, Broadleaf, Pine], &[Boulder], 18.0),
+        // issue #215: every world a plausible mix, snags (DeadTree) sparse
+        // everywhere - one pick in six to ten at most
+        WorldKind::Industrial if world == "QuarryValley" => {
+            p(420, 0.25, &[Pine, Pine, Pine, Broadleaf, Broadleaf, DeadTree], &[Boulder], 18.0)
+        }
+        WorldKind::Industrial => {
+            p(340, 0.2, &[Broadleaf, Broadleaf, Broadleaf, Pine, Pine, DeadTree], &[Crate, Barrier, Boulder], 18.0)
+        }
+        // city worlds: street furniture and site barriers, park trees with
+        // the odd conifer; the warm city (SanCarlo) plants palms
+        WorldKind::City if world == "SanCarlo" => p(320, 0.25, &[Palm, Palm, Broadleaf, Broadleaf, Pine], &[Barrier, Crate], 14.0),
+        WorldKind::City => p(320, 0.25, &[Broadleaf, Broadleaf, Broadleaf, Pine], &[Barrier, Crate], 14.0),
+        // forest worlds: dense conifers, a few broadleaves low down, snags
+        WorldKind::Alpine => p(
+            620,
+            0.7,
+            &[Pine, Pine, Pine, Pine, Pine, Pine, Pine, Broadleaf, DeadTree],
+            &[Boulder],
+            18.0,
+        ),
+        // desert city: palms, with dry snags in the open
+        WorldKind::Desert => p(220, 0.2, &[Palm, Palm, Palm, Palm, Palm, DeadTree], &[Boulder], 20.0),
+        WorldKind::Stadium => p(160, 0.15, &[Broadleaf, Broadleaf, Pine], &[Barrier, Crate], 16.0),
+        WorldKind::Rural => p(
+            560,
+            0.6,
+            &[Broadleaf, Broadleaf, Broadleaf, Broadleaf, Pine, Pine, DeadTree],
+            &[Boulder],
+            18.0,
+        ),
     }
 }
 
@@ -5284,10 +5306,13 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain, landmarks: &[Landma
         }
         let list = if tree { prof.tree_sp } else { prof.rock_sp };
         let sp = list[((pick * list.len() as f32) as usize).min(list.len() - 1)];
+        // issue #215: trees come in ages, sapling to overgrown, and the
+        // collision radius scales with the age so it stays honest
+        let age = age_scale(tree_age_at(x, z));
         let r = match sp {
-            Species::Broadleaf | Species::DeadTree => 2.2 + rs * 1.4,
-            Species::Pine => 1.6 + rs * 1.2,
-            Species::Palm => 1.4 + rs * 0.8,
+            Species::Broadleaf | Species::DeadTree => (2.2 + rs * 1.4) * age,
+            Species::Pine => (1.6 + rs * 1.2) * age,
+            Species::Palm => (1.4 + rs * 0.8) * age,
             Species::Boulder => 1.6 + rs * 3.2,
             Species::Barrier => 1.2 + rs * 0.6,
             Species::Crate => 1.0 + rs * 0.8,
@@ -5302,43 +5327,191 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain, landmarks: &[Landma
     out
 }
 
+/// Tree age 0..1 at a ground spot (issue #215), stable per position so the
+/// scatter radius and the drawn shape agree without a stored field
+fn tree_age_at(x: f32, z: f32) -> f32 {
+    vn_hash(x * 0.071, z * 0.093, 11.0)
+}
+
+/// size of an age: saplings, young, mature and overgrown trees
+fn age_scale(a: f32) -> f32 {
+    if a < 0.15 {
+        0.5
+    } else if a < 0.45 {
+        0.75
+    } else if a < 0.85 {
+        1.0
+    } else {
+        1.3
+    }
+}
+
+/// what a tree part is: wood, foliage (gets leaf cards and shafts) or
+/// snow/tip trim
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum TreePart {
+    Wood,
+    Leaf,
+    Trim,
+}
+
+/// The tree as a list of blocks (issue #215): (centre relative to the
+/// base, full size, colour, kind). Tapered trunks, several offset canopy
+/// volumes shaded sun-side vs shade-side, stepped pine tiers with the odd
+/// broken leader, leaning ringed palms, and dead trees as weathered snags.
+/// Shape and colour vary with the tree's age and a per-tree hash; the same
+/// list drives the cube draw, the leaf cards and the sun shafts.
+fn tree_parts(o: &Obstacle, pal: &Palette) -> Vec<(Vec3, Vec3, Color, TreePart)> {
+    let (r, p) = (o.r, o.p);
+    let a = tree_age_at(p.x, p.z);
+    let h1 = vn_hash(p.x * 0.13, p.z * 0.17, 5.3);
+    let h2 = vn_hash(p.x * 0.29, p.z * 0.11, 8.1);
+    let h3 = vn_hash(p.x * 0.07, p.z * 0.31, 2.9);
+    let jit = |c: [f32; 3], k: f32| Color::new(c[0] * k, c[1] * k, c[2] * k, 1.0);
+    let tint = 0.92 + 0.16 * h3;
+    let sun = Vec3::new(pal.sun.x, 0.0, pal.sun.z).normalize_or_zero();
+    // sun-side canopy brighter, shade-side darker, tops catch more light
+    let lit = |off: Vec3, top: bool| {
+        let d = Vec3::new(off.x, 0.0, off.z).normalize_or_zero();
+        (0.86 + 0.22 * d.dot(sun) + if top { 0.08 } else { 0.0 }).clamp(0.6, 1.2)
+    };
+    let shade = |c: [f32; 3], k: f32| Color::new((c[0] * k).min(1.0), (c[1] * k).min(1.0), (c[2] * k).min(1.0), 1.0);
+    let mut out = Vec::new();
+    let v = Vec3::new;
+    match o.sp {
+        Species::Broadleaf => {
+            let bark = jit([0.28, 0.22, 0.17], tint);
+            out.push((v(0.0, r * 0.65, 0.0), v(r * 0.42, r * 1.3, r * 0.42), bark, TreePart::Wood));
+            out.push((v(0.0, r * 1.85, 0.0), v(r * 0.30, r * 1.2, r * 0.30), bark, TreePart::Wood));
+            let bd = h1 * std::f32::consts::TAU;
+            out.push((v(bd.cos() * r * 0.45, r * 2.0, bd.sin() * r * 0.45), v(r * 0.9 * bd.cos().abs() + 0.15 * r, r * 0.16, r * 0.9 * bd.sin().abs() + 0.15 * r), bark, TreePart::Wood));
+            // young trees are brighter and yellower, old ones dark and deep
+            let leaf = if pal.snow {
+                [0.70, 0.76, 0.72]
+            } else if a < 0.45 {
+                [0.24, 0.44, 0.16]
+            } else if a < 0.85 {
+                [0.16, 0.34, 0.14]
+            } else {
+                [0.12, 0.28, 0.12]
+            };
+            let leaf = [leaf[0] * tint, leaf[1] * tint, leaf[2] * tint];
+            out.push((v(0.0, r * 2.75, 0.0), v(r * 1.6, r * 1.7, r * 1.5), shade(leaf, 1.0), TreePart::Leaf));
+            let n = 3 + (a * 3.0) as usize;
+            for k in 0..n {
+                let ang = k as f32 * 2.39 + h2 * 6.28;
+                let rad = r * (0.75 + 0.25 * ((k as f32 * 1.7 + h1 * 5.0).sin() * 0.5 + 0.5));
+                let off = v(ang.cos() * rad, r * (2.2 + 0.9 * ((k as f32 * 0.9 + h3 * 4.0).sin() * 0.5 + 0.5)), ang.sin() * rad);
+                let sz = r * (0.85 + 0.4 * ((k as f32 * 2.3 + h2 * 3.0).cos() * 0.5 + 0.5));
+                out.push((off, v(sz * 1.1, sz * 0.8, sz), shade(leaf, lit(off, off.y > r * 2.8)), TreePart::Leaf));
+            }
+        }
+        Species::Pine => {
+            let bark = jit([0.36, 0.20, 0.12], tint);
+            out.push((v(0.0, r * 0.7, 0.0), v(r * 0.34, r * 1.4, r * 0.34), bark, TreePart::Wood));
+            out.push((v(0.0, r * 2.4, 0.0), v(r * 0.20, r * 3.0, r * 0.20), bark, TreePart::Wood));
+            let g = if pal.snow { [0.18, 0.30, 0.22] } else { [0.10, 0.26, 0.14] };
+            let g = [g[0] * tint, g[1] * (0.9 + 0.2 * a), g[2] * tint];
+            let tiers = 3 + (a * 3.5) as usize;
+            let broken = h2 < 0.18 && a > 0.5;
+            for t in 0..tiers {
+                let f = t as f32 / (tiers - 1).max(1) as f32;
+                if broken && t == tiers - 1 {
+                    // broken leader: a bare grey spike where the tip snapped
+                    out.push((v(r * 0.05, r * (1.3 + 2.9 * f), 0.0), v(r * 0.12, r * 1.1, r * 0.12), jit([0.46, 0.43, 0.40], tint), TreePart::Wood));
+                    continue;
+                }
+                let w = r * (2.1 - 1.5 * f);
+                let th = r * (0.95 - 0.25 * f);
+                let jx = (t as f32 * 2.1 + h1 * 9.0).sin() * r * 0.12;
+                let jz = (t as f32 * 1.3 + h3 * 7.0).cos() * r * 0.12;
+                let off = v(jx, r * (1.3 + 2.9 * f), jz);
+                let col = if t == tiers - 1 && !pal.snow { [g[0] * 1.15, g[1] * 1.15, g[2] * 1.1] } else { g };
+                out.push((off, v(w, th, w * (0.92 + 0.12 * h2)), shade(col, lit(off, t == tiers - 1)), TreePart::Leaf));
+                if pal.snow {
+                    out.push((off + v(0.0, th * 0.55, 0.0), v(w * 0.85, th * 0.14, w * 0.8), Color::new(0.92, 0.95, 1.0, 1.0), TreePart::Trim));
+                }
+            }
+        }
+        Species::Palm => {
+            let (t1, t2) = (jit([0.46, 0.38, 0.26], tint), jit([0.36, 0.29, 0.19], tint));
+            // a leaning, slightly curving trunk of ringed segments
+            let lean = h1 * std::f32::consts::TAU;
+            let ld = v(lean.cos(), 0.0, lean.sin()) * r * (0.25 + 0.35 * h2);
+            let segs = 6;
+            for k in 0..segs {
+                let f = (k as f32 + 0.5) / segs as f32;
+                let w = r * (0.34 - 0.1 * f);
+                out.push((ld * f * f + v(0.0, r * 4.0 * f, 0.0), v(w, r * 4.0 / segs as f32 * 1.02, w), if k % 2 == 0 { t1 } else { t2 }, TreePart::Wood));
+            }
+            let crown = ld + v(0.0, r * 4.0, 0.0);
+            let f = [0.24 * tint, 0.42, 0.16];
+            for (dx, dz) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                let d = v(dx, 0.0, dz);
+                let along = v(dx.abs(), 0.0, dz.abs());
+                let across = v(dz.abs(), 0.0, dx.abs());
+                out.push((crown + d * r * 0.9, along * r * 1.8 + across * r * 0.6 + v(0.0, r * 0.22, 0.0), shade(f, lit(d, true)), TreePart::Leaf));
+                // drooping outer half of the frond
+                out.push((crown + d * r * 2.0 - v(0.0, r * 0.45, 0.0), along * r * 0.9 + across * r * 0.45 + v(0.0, r * 0.2, 0.0), shade(f, lit(d, false) * 0.9), TreePart::Leaf));
+            }
+            out.push((crown - v(0.0, r * 0.3, 0.0), v(r * 0.5, r * 0.35, r * 0.5), Color::new(0.40, 0.30, 0.14, 1.0), TreePart::Wood));
+            // older palms carry a skirt of dead brown fronds under the crown
+            if a > 0.45 {
+                let dead = jit([0.52, 0.42, 0.24], tint);
+                out.push((crown - v(0.0, r * 0.75, 0.0), v(r * 0.9, r * 0.5, r * 0.25), dead, TreePart::Wood));
+                out.push((crown - v(0.0, r * 0.8, 0.0), v(r * 0.25, r * 0.55, r * 0.9), dead, TreePart::Wood));
+            }
+        }
+        Species::DeadTree => {
+            // weathered snag: silver wood, scraps of dark bark, splintered top
+            let wood = jit([0.62, 0.60, 0.56], tint);
+            let bark = jit([0.30, 0.24, 0.18], tint);
+            let lean = v((h1 - 0.5) * r * 0.3, 0.0, (h2 - 0.5) * r * 0.3);
+            out.push((v(0.0, r * 0.75, 0.0), v(r * 0.40, r * 1.5, r * 0.40), wood, TreePart::Wood));
+            out.push((lean * 0.5 + v(0.0, r * 2.05, 0.0), v(r * 0.30, r * 1.2, r * 0.30), wood, TreePart::Wood));
+            out.push((lean + v(0.0, r * 2.9, 0.0), v(r * 0.22, r * 0.7, r * 0.22), wood, TreePart::Wood));
+            // splinters of different heights round the break
+            for (k, (dx, dz, hh)) in [(0.06f32, 0.04f32, 0.55f32), (-0.07, 0.02, 0.35), (0.0, -0.07, 0.2)].into_iter().enumerate() {
+                if k == 2 && h3 < 0.5 {
+                    continue;
+                }
+                out.push((lean + v(dx * r, r * (3.25 + hh * 0.5), dz * r), v(r * 0.07, r * hh, r * 0.07), wood, TreePart::Wood));
+            }
+            // bark still clinging to the lower trunk on one side
+            let bs = if h2 < 0.5 { 1.0 } else { -1.0 };
+            out.push((v(r * 0.12 * bs, r * 0.6, 0.0), v(r * 0.22, r * 1.0, r * 0.44), bark, TreePart::Wood));
+            out.push((v(0.0, r * 1.5, r * 0.11 * bs), v(r * 0.34, r * 0.5, r * 0.2), bark, TreePart::Wood));
+            // broken branch stubs
+            out.push((v(r * 0.45, r * 2.3, 0.0), v(r * 0.7, r * 0.14, r * 0.14), wood, TreePart::Wood));
+            if h1 > 0.4 {
+                out.push((v(0.0, r * 1.7, -r * 0.35), v(r * 0.12, r * 0.12, r * 0.55), wood, TreePart::Wood));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// where the canopy sits on a tree, relative to its base (issue #215):
+/// the mean of the foliage volumes, so shafts key off the real crown
+fn canopy_center(o: &Obstacle, pal: &Palette) -> Option<Vec3> {
+    let leaf: Vec<Vec3> = tree_parts(o, pal).into_iter().filter(|p| p.3 == TreePart::Leaf).map(|p| p.0).collect();
+    (!leaf.is_empty()).then(|| leaf.iter().copied().sum::<Vec3>() / leaf.len() as f32)
+}
+
 /// Draw one obstacle as a stack of cubes; colours lean on the world palette
 /// so rocks match the cliffs and snow worlds get frosted canopies.
 fn draw_obstacle(o: &Obstacle, pal: &Palette) {
     let hit = o.flash > 0.0;
     let red = Color::new(0.9, 0.3, 0.2, 1.0);
     let c = |r: f32, g: f32, b: f32| if hit { red } else { Color::new(r, g, b, 1.0) };
-    let bark = Color::new(0.30, 0.20, 0.12, 1.0);
     let (r, p) = (o.r, o.p);
     let up = |h: f32| p + Vec3::new(0.0, h, 0.0);
     match o.sp {
-        Species::Broadleaf => {
-            draw_cube(up(r), Vec3::new(r * 0.35, r * 2.0, r * 0.35), None, bark);
-            let leaf = if pal.snow { c(0.70, 0.76, 0.72) } else { c(0.16, 0.34, 0.14) };
-            draw_cube(up(r * 2.6), Vec3::new(r * 1.8, r * 2.2, r * 1.8), None, leaf);
-        }
-        Species::Pine => {
-            draw_cube(up(r * 0.6), Vec3::new(r * 0.3, r * 1.2, r * 0.3), None, bark);
-            let (g, tip) = if pal.snow {
-                (c(0.18, 0.30, 0.22), c(0.92, 0.95, 1.0))
-            } else {
-                (c(0.10, 0.26, 0.14), c(0.12, 0.30, 0.16))
-            };
-            draw_cube(up(r * 1.7), Vec3::new(r * 2.0, r * 1.2, r * 2.0), None, g);
-            draw_cube(up(r * 2.8), Vec3::new(r * 1.4, r * 1.1, r * 1.4), None, g);
-            draw_cube(up(r * 3.8), Vec3::new(r * 0.8, r * 1.2, r * 0.8), None, tip);
-        }
-        Species::Palm => {
-            draw_cube(up(r * 2.0), Vec3::new(r * 0.25, r * 4.0, r * 0.25), None, Color::new(0.42, 0.32, 0.20, 1.0));
-            let f = c(0.24, 0.42, 0.16);
-            draw_cube(up(r * 4.0), Vec3::new(r * 3.0, r * 0.3, r * 0.7), None, f);
-            draw_cube(up(r * 4.0), Vec3::new(r * 0.7, r * 0.3, r * 3.0), None, f);
-        }
-        Species::DeadTree => {
-            let w = c(0.38, 0.32, 0.26);
-            draw_cube(up(r * 1.7), Vec3::new(r * 0.3, r * 3.4, r * 0.3), None, w);
-            draw_cube(up(r * 2.4) + Vec3::new(r * 0.5, 0.0, 0.0), Vec3::new(r * 1.0, r * 0.2, r * 0.2), None, w);
-            draw_cube(up(r * 2.9) + Vec3::new(0.0, 0.0, -r * 0.4), Vec3::new(r * 0.2, r * 0.2, r * 0.9), None, w);
+        Species::Broadleaf | Species::Pine | Species::Palm | Species::DeadTree => {
+            for part in tree_parts(o, pal) {
+                draw_cube(p + part.0, part.1, None, if hit { red } else { part.2 });
+            }
         }
         Species::Boulder => {
             let k = 0.55;
@@ -6843,38 +7016,28 @@ fn add_tree_cards(o: &Obstacle, pal: &Palette, verts: &mut Vec<Vertex>, idx: &mu
     let (r, p) = (o.r, o.p);
     let up = |h: f32| p + Vec3::new(0.0, h, 0.0);
     match o.sp {
-        Species::Broadleaf => {
-            let base = if pal.snow { [0.70, 0.76, 0.72] } else { [0.16, 0.34, 0.14] };
-            let c0 = up(r * 2.6);
-            for _ in 0..18 {
+        Species::Broadleaf | Species::Pine => {
+            // issue #215: leaf cards ride the tree's own canopy volumes, so
+            // the fringe follows the varied silhouette
+            let leaves: Vec<_> = tree_parts(o, pal).into_iter().filter(|q| q.3 == TreePart::Leaf).collect();
+            let total = if o.sp == Species::Pine { 14 } else { 18 };
+            for k in 0..total {
+                let (off, size, col, _) = leaves[k % leaves.len()];
                 let a = rnd() * std::f32::consts::TAU;
-                let (u, v) = card_axes(a, (rnd() - 0.5) * 2.4);
-                let dir = Vec3::new(a.cos(), (rnd() - 0.4) * 0.8, a.sin()).normalize();
-                let rad = r * (0.35 + rnd() * 0.75);
-                let sz = r * (0.55 + rnd() * 0.5);
-                add_card(verts, idx, c0 + dir * rad, u * sz, v * sz, jit(base, rnd(), rnd(), rnd()));
-            }
-        }
-        Species::Pine => {
-            let (g, tip) = if pal.snow {
-                ([0.18, 0.30, 0.22], [0.92, 0.95, 1.0])
-            } else {
-                ([0.10, 0.26, 0.14], [0.12, 0.30, 0.16])
-            };
-            for (li, (h, lr, n)) in [(1.7f32, 1.0f32, 6u32), (2.8, 0.7, 5), (3.8, 0.4, 3)].into_iter().enumerate() {
-                let col = if li == 2 { tip } else { g };
-                for _ in 0..n {
-                    let a = rnd() * std::f32::consts::TAU;
-                    let (u, v) = card_axes(a, (rnd() - 0.5) * 1.6);
-                    let dir = Vec3::new(a.cos(), 0.0, a.sin());
-                    let sz = r * (0.45 + rnd() * 0.4);
-                    add_card(verts, idx, up(r * h) + dir * r * lr, u * sz, v * sz, jit(col, rnd(), rnd(), rnd()));
-                }
+                let tilt = if o.sp == Species::Pine { 1.6 } else { 2.4 };
+                let (u, v) = card_axes(a, (rnd() - 0.5) * tilt);
+                let dir = Vec3::new(a.cos(), if o.sp == Species::Pine { 0.0 } else { (rnd() - 0.4) * 0.8 }, a.sin());
+                let rad = Vec3::new(size.x * 0.5 * dir.x, size.y * 0.4 * dir.y, size.z * 0.5 * dir.z) * (0.7 + rnd() * 0.4);
+                let sz = size.x.min(size.z) * (0.28 + rnd() * 0.22);
+                let base = [col.r, col.g, col.b];
+                add_card(verts, idx, p + off + rad, u * sz, v * sz, jit(base, rnd(), rnd(), rnd()));
             }
         }
         Species::Palm => {
             let f = [0.24, 0.42, 0.16];
-            let c0 = up(r * 4.0);
+            let lean = vn_hash(p.x * 0.13, p.z * 0.17, 5.3) * std::f32::consts::TAU;
+            let ld = Vec3::new(lean.cos(), 0.0, lean.sin()) * r * (0.25 + 0.35 * vn_hash(p.x * 0.29, p.z * 0.11, 8.1));
+            let c0 = up(r * 4.0) + ld;
             for k in 0..8u32 {
                 let a = k as f32 / 8.0 * std::f32::consts::TAU + (rnd() - 0.5) * 0.5;
                 let d = Vec3::new(a.cos(), 0.0, a.sin());
@@ -6956,8 +7119,8 @@ fn build_foliage(
     structs: &[Prop],
 ) -> Mesh {
     if std::env::var("TRYP_FOLIODEBUG").is_ok() {
-        for o in obstacles.iter().filter(|o| o.sp.is_tree() && !o.broken()).take(3) {
-            eprintln!("foliotee: {:.1} {:.1}", o.p.x, o.p.z);
+        for o in obstacles.iter().filter(|o| o.sp.is_tree() && !o.broken()).take(12) {
+            eprintln!("foliotee: {:.1} {:.1} {:.1} {:?} r={:.1}", o.p.x, o.p.z, o.p.y, o.sp, o.r);
         }
     }
     let mut verts = Vec::new();
@@ -11519,7 +11682,7 @@ async fn main() {
             let fwd = (cam.target - cam.position).normalize_or_zero();
             let k = shaft_strength(&cur_pal.world, set_night, cur_pal.sun, fwd);
             if k > 0.01 {
-                let sh = build_shafts(&obstacles, cam.position, fwd, cur_pal.sun, cur_pal.sun_col, k, get_time() as f32);
+                let sh = build_shafts(&obstacles, &cur_pal, cam.position, fwd, cur_pal.sun, cur_pal.sun_col, k, get_time() as f32);
                 if !sh.indices.is_empty() {
                     gl_use_material(m);
                     draw_mesh(&sh);
@@ -13582,7 +13745,9 @@ mod collision_tests {
             assert_eq!(obs.len(), again.len());
             assert!(obs.iter().zip(&again).all(|(a, b)| a.p == b.p && a.sp == b.sp));
         }
-        assert!(obstacle_profile("WinterMood", WorldKind::Alpine).tree_sp == [Species::Pine]);
+        // issue #215: alpine is pine-dominated with sparse snags
+        let alp = obstacle_profile("WinterMood", WorldKind::Alpine).tree_sp;
+        assert!(alp.iter().filter(|s| **s == Species::Pine).count() * 10 >= alp.len() * 7);
         assert!(obstacle_profile("Paris", WorldKind::City).rock_sp.contains(&Species::Barrier));
     }
 
@@ -15154,7 +15319,7 @@ mod banners114_tests {
         assert_eq!(shaft_strength("AlpineRide", false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
         assert_eq!(shaft_strength("AlpineRide", false, sun, -sun), 0.0, "sun behind the camera");
         let mut ob = Obstacle { p: Vec3::new(0.0, 0.0, -40.0), r: 1.5, tree: true, flash: 0.0, sp: Species::Pine, hp: f32::INFINITY, fall: 0.0, fall_dir: Vec3::X };
-        let m = build_shafts(std::slice::from_ref(&ob), Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0);
+        let m = build_shafts(std::slice::from_ref(&ob), &pal, Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0);
         assert_eq!(m.vertices.len(), 6);
         assert_eq!(m.indices.len(), 12);
         // the shaft slants down away from the sun, and both ends fade out
@@ -15162,7 +15327,7 @@ mod banners114_tests {
         assert_eq!(m.vertices[0].color[3], 0);
         assert_eq!(m.vertices[5].color[3], 0);
         ob.sp = Species::Boulder;
-        assert!(build_shafts(std::slice::from_ref(&ob), Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0).vertices.is_empty());
+        assert!(build_shafts(std::slice::from_ref(&ob), &pal, Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0).vertices.is_empty());
     }
 }
 
@@ -15510,5 +15675,57 @@ mod facades216_tests {
         assert!((rows[1] - 7.4).abs() < 1e-4 && gh < 0.6);
         let (rows, _) = window_rows(&lm[1], &lm);
         assert!(rows.len() >= 5);
+    }
+}
+
+#[cfg(test)]
+mod trees215_tests {
+    use super::*;
+
+    #[test]
+    fn trees_come_in_ages_and_species_mixes() {
+        // the age scale spans sapling to overgrown and radii follow it
+        assert_eq!(age_scale(0.05), 0.5);
+        assert_eq!(age_scale(0.95), 1.3);
+        let mut pal = palette_for("AlpineRide");
+        pal.seed = course_seed("AlpineRide", "x");
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
+        let pines: Vec<&Obstacle> = obs.iter().filter(|o| o.sp == Species::Pine).collect();
+        let small = pines.iter().filter(|o| o.r < 1.4).count();
+        let big = pines.iter().filter(|o| o.r > 2.3).count();
+        assert!(small > 5 && big > 5, "mixed ages: {small} small, {big} big");
+        // no world is a monoculture, and snags stay sparse
+        for (w, k) in [("AlpineRide", WorldKind::Alpine), ("Paris", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("QuarryValley", WorldKind::Industrial), ("Bardwell", WorldKind::Rural)] {
+            let sp = obstacle_profile(w, k).tree_sp;
+            let first = sp[0];
+            assert!(sp.iter().any(|s| *s != first), "{w} monoculture");
+            assert!(sp.iter().filter(|s| **s == Species::DeadTree).count() * 5 <= sp.len(), "{w} too many snags");
+        }
+        assert!(obstacle_profile("DesertLostTemple", WorldKind::Desert).tree_sp.contains(&Species::Palm));
+    }
+
+    #[test]
+    fn tree_shapes_vary_and_stay_inside_the_collision_height() {
+        let pal = palette_for("AlpineRide");
+        for sp in [Species::Broadleaf, Species::Pine, Species::Palm, Species::DeadTree] {
+            let mut shapes = std::collections::HashSet::new();
+            for i in 0..40 {
+                let o = Obstacle::new(Vec3::new(i as f32 * 37.3, 0.0, -(i as f32) * 53.1), 2.0, sp);
+                let parts = tree_parts(&o, &pal);
+                assert!(!parts.is_empty());
+                shapes.insert(parts.len());
+                for (c, sz, _, _) in &parts {
+                    assert!(c.y + sz.y * 0.5 <= o.r * sp.height_k() * 1.15, "{sp:?} pokes far above its collider");
+                }
+                if sp != Species::DeadTree {
+                    assert!(parts.iter().filter(|p| p.3 == TreePart::Leaf).count() >= 3, "{sp:?}: layered canopy");
+                    assert!(canopy_center(&o, &pal).is_some());
+                } else {
+                    assert!(canopy_center(&o, &pal).is_none(), "a snag has no canopy");
+                }
+            }
+            assert!(shapes.len() >= 2, "{sp:?}: one silhouette only");
+        }
     }
 }

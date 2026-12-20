@@ -1456,3 +1456,21 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Roof crowns: every open flat roof gets a parapet, one to three plant boxes, and on about a third of the wider roofs a timber water tank on legs. Roofs already capped by a mansard or tier are skipped.
 - Frame time: headless Paris at night, race to frame 600, took 32.4 s with the detail on and 31.7 s with it off (TRYP_FACADES=0), about +2 %.
 - Tests: near-only placement, frames proud of the facade, non-emissive day glass, mixed night states, parapets unless covered, rows following glass bands.
+
+## Round 72: living forests (#215)
+
+- Ages: trees now scatter in four ages, sapling (0.5x), young (0.75x), mature (1x) and overgrown (1.3x). The age comes from a stable per-position hash (`tree_age_at`), so the collision radius scales with it and stays honest.
+- Silhouettes: one `tree_parts` list drives the cube draw, the leaf cards and the sun shafts.
+  - Broadleaf: a tapered two-piece trunk with a branch, and a main crown plus three to five offset canopy volumes (more with age).
+  - Pine: a tapered trunk and three to six stepped, slightly offset tiers. Snow worlds put snow caps on the tiers, and some older pines have a broken leader (a bare grey spike).
+  - Palm: a leaning, ringed trunk, crossed fronds with drooping tips, coconuts, and a dead-frond skirt on older palms.
+  - DeadTree: now a weathered snag, with silver wood, clinging dark bark, a splintered top and broken stubs.
+- Materials: each species has its own bark tint (grey-brown, red-brown, tan rings, silver), with per-tree variation. Canopies are brighter on the sun side and darker on the shade side, and young foliage is brighter and yellower than old.
+- Species mix: no world is a monoculture any more, and snags are at most one pick in six.
+  - Alpine: mostly pines, the odd broadleaf, rare snags.
+  - Rural: broadleaf-led with pines.
+  - Desert and SanCarlo: palms.
+  - Industrial and Quarry: mixed.
+- Leaf cards (#184) now ride the canopy volumes. Shafts (#85) start from `canopy_center`. The #182 keep-outs are unchanged.
+- Frame time in AlpineRide, race start to frame 600 on the headless box: 32.5 / 34.4 s against main's 29.8 / 32.3 s, about +7 %.
+- Tests: mixed ages in the scatter, no monocultures, sparse snags, several silhouettes per species, layered canopies, parts inside the collider height. The WinterMood pine-only assertion became "pine-dominated".
