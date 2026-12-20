@@ -9373,6 +9373,7 @@ async fn main() {
                         draw_text(&tag, cw / 2.0 + 214.0 - tw, ry, 26.0, col);
                     }
                 }
+                }
             }
             // issue #124: tell the pilot what the capture list wants
             if menu_tab == 4 && menu_sub == 6 {
@@ -11446,5 +11447,52 @@ mod dust_tests {
         v.as_object_mut().unwrap().remove("rscale");
         let o: Opts = serde_json::from_value(v).unwrap();
         assert_eq!(o.rscale, default_rscale());
+    }
+}
+
+#[cfg(test)]
+mod challenge99_tests {
+    use super::*;
+
+    fn worlds() -> Vec<WorldEntry> {
+        serde_json::from_str(WORLDS_JSON).unwrap()
+    }
+
+    #[test]
+    fn chal_medal_tiers_are_bronze_silver_gold() {
+        // 50 s target: gold <= 40, silver <= 45, bronze <= 50
+        assert_eq!(chal_medal(39.99, 50.0), Some("GOLD"));
+        assert_eq!(chal_medal(40.0, 50.0), Some("GOLD"));
+        assert_eq!(chal_medal(40.01, 50.0), Some("SILVER"));
+        assert_eq!(chal_medal(45.0, 50.0), Some("SILVER"));
+        assert_eq!(chal_medal(45.01, 50.0), Some("BRONZE"));
+        assert_eq!(chal_medal(50.0, 50.0), Some("BRONZE"));
+        assert_eq!(chal_medal(50.01, 50.0), None);
+        assert_eq!(chal_medal(0.0, 50.0), None);
+        assert_eq!(chal_medal(40.0, 0.0), None);
+    }
+
+    #[test]
+    fn target_for_resolves_challenge_keys_only() {
+        let w = worlds();
+        assert!(target_for("QuarryValley/AroundAndDown", &w).is_some());
+        // races and freestyle carry no target
+        assert!(target_for("QuarryValley/QuarryMaster", &w).is_none());
+        assert!(target_for("QuarryValley/FREESTYLE", &w).is_none());
+        assert!(target_for("Nowherehere/X", &w).is_none());
+        assert!(target_for("no-slash", &w).is_none());
+    }
+
+    #[test]
+    fn every_challenge_carries_a_plausible_target() {
+        for e in worlds() {
+            for c in &e.challenges {
+                let t = e
+                    .challenge_targets
+                    .get(c)
+                    .unwrap_or_else(|| panic!("{}: {} has no target", e.world, c));
+                assert!((10.0..=200.0).contains(t), "{}: {} target {t}", e.world, c);
+            }
+        }
     }
 }
