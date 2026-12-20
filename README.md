@@ -219,6 +219,19 @@ PCM device — quad-snd panics harmlessly on its own thread.
   7.35, only tiny index-like pockets at 0x0 / 0x640 / 0x4ba80).
 
 ## Done since parking
+
+- Map fixes (user playtest): every world now spawns the drone on the ground
+  (was y = 0.06, which sat inside hills on some maps and in mid-air over
+  dips on others) at race start, on every restart and on crash-respawn;
+  freestyle maps get a flattened spawn pad at the local high point so you
+  spawn on open ground; the camera is clamped above the ground surface so
+  the near plane can no longer clip through the floor and show the far side
+  (the upside-down see-through). SanCarlo harbour rebuilt (dug basin, one
+  water body, terraced houses, quay, casino, yachts), Paris / Disney /
+  Fjordland and the shared city kit rebuilt with detailed buildings
+  (facades, mansard roofs, window bands, shopfronts) instead of plain
+  blocks, Fjordland gets an island dome plus a painted village, and trees
+  no longer spawn underwater.
 - Original race/challenge/arm SFX: the game's own gate chime, better-time
   sting, arm/disarm and challenge start/win/lose stings, BINKA-decoded and
   RMS-normalised, now wired to gate crossings (with a better-time variant
