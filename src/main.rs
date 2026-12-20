@@ -12,9 +12,11 @@ mod tuning;
 // ---- real-game-derived constants (see tryp-fpv/tuning.json) ----
 const G: f32 = 9.81;
 const MASS: f32 = 1.25;
-const MAX_THRUST: f32 = 34.0;
+// static thrust-to-weight ~3.8:1: a 5" freestyle quad punches at 3-5 g,
+// the old 34 N / 1.25 kg (2.8:1) made every climb feel lazy
+const MAX_THRUST: f32 = 46.0;
 #[allow(dead_code)]
-const HOVER_THR: f32 = 0.6005; // sqrt(MASS*G/MAX_THRUST), precomputed for const
+const HOVER_THR: f32 = 0.5163; // sqrt(MASS*G/MAX_THRUST), precomputed for const
 const RPM_IDLE: f32 = 1900.0;
 const RPM_FULL: f32 = 26000.0;
 const MOTOR_SPOOL: f32 = 0.09;
@@ -42,8 +44,8 @@ const RATE_YAW: f32 = 320f32.to_radians();
 // (STALL_BLEED rad/s at vertical) unless the pilot keeps feeding pitch.
 // Both scale with the nose's vertical direction, so level flight is
 // untouched and a loop has to be flown, not spun.
-const STALL_AUTH: f32 = 0.75;
-const STALL_BLEED: f32 = 1.0;
+const STALL_AUTH: f32 = 0.45;
+const STALL_BLEED: f32 = 0.25;
 // rate profiles: names anchored from DT_RatesProfiless; the two numeric
 // rows in that asset read [1.0, 0.3, r, r2, y] x3 (expo 0.3 + rate triple).
 // Row order in the file is not provably the name order; assigning the
@@ -3175,8 +3177,11 @@ impl Drone {
             if self.vel.y < 0.0 {
                 self.vel.y = 0.0;
             }
-            self.vel.x *= 0.9;
-            self.vel.z *= 0.9;
+            // ground friction, frame-rate independent (0.9/frame at 60 fps
+            // made the slide shorter on 144 Hz screens)
+            let fr = (-6.0 * dt).exp();
+            self.vel.x *= fr;
+            self.vel.z *= fr;
         }
         // no hard x/z walls: leaving the valley trips the DisqualifySphere
         // check in the main loop (the old +-240 m clamp made its |x| > 430
@@ -10142,15 +10147,15 @@ mod tests {
         assert_eq!(stall_pitch_rate(0.0, 0.0), 0.0);
         // past the knee, the nose drops with the stick centred
         let s80 = 80f32.to_radians().sin();
-        assert!(stall_pitch_rate(0.0, s80) < -0.5);
+        assert!(stall_pitch_rate(0.0, s80) < -0.15);
         // full stick still climbs, but with bled authority
         let vert = stall_pitch_rate(1.0, 1.0);
-        assert!(vert > 0.0 && vert < RATE_PITCH * 0.5, "{vert}");
+        assert!(vert > 0.0 && vert < RATE_PITCH * 0.6, "{vert}");
         // the more nose-up, the less authority there is
         assert!(stall_pitch_rate(1.0, 0.9) > stall_pitch_rate(1.0, 1.0));
         // symmetric below the horizon: the command term uses |stall|, the
         // bleed term flips sign with it
-        assert!((stall_pitch_rate(0.0, -1.0) - stall_pitch_rate(0.0, 1.0)).abs() > 1.0);
+        assert!((stall_pitch_rate(0.0, -1.0) - stall_pitch_rate(0.0, 1.0)).abs() > 0.4);
         assert!(
             (stall_pitch_rate(1.0, -1.0) - stall_pitch_rate(1.0, 1.0) - 2.0 * STALL_BLEED).abs()
                 < 1e-6
@@ -10179,8 +10184,9 @@ mod tests {
     #[test]
     fn level_pitch_rate_is_untouched_by_stall() {
         // issue #91 regression pin: level full stick must climb at the
-        // raw-curve rate (sim: 0.827 rad over 10 frames) - the stall
-        // term only bites once the nose is up
+        // raw-curve rate (sim: 0.991 rad over 10 frames with the rebalanced
+        // STALL_AUTH/STALL_BLEED) - the stall term only bites once the
+        // nose is up
         let mut d = Drone::new();
         d.racing = true;
         d.on_pad = false;
@@ -10191,7 +10197,7 @@ mod tests {
             d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true);
         }
         let (p, _, _) = d.euler();
-        assert!((p - 0.827).abs() < 0.02, "level pitch {p:?}");
+        assert!((p - 0.991).abs() < 0.02, "level pitch {p:?}");
     }
 
     #[test]
@@ -10873,6 +10879,57 @@ mod collision_tests {
         }
         assert!(-last < 8.0, "touchdown {}", -last);
         assert!(-last > 5.0, "cushion, not a wall: {}", -last);
+    }
+
+    #[test]
+    fn flight_model_punches_and_holds_like_a_real_quad() {
+        let (mut gates, t, mut d) = setup();
+        d.acro = true;
+        d.pos = Vec3::new(300.0, 60.0, 300.0);
+        let dt = 1.0 / 120.0;
+        // punch: net g in the middle of the throttle ramp (drag already in)
+        for _ in 0..60 {
+            d.update(dt, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        let v0 = d.vel.y;
+        for _ in 0..60 {
+            d.update(dt, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        let punch_g = (d.vel.y - v0) / 60.0 / dt / 9.81;
+        assert!(punch_g > 1.8, "WOT punch {punch_g} g is lazy");
+        assert!(punch_g < 3.0, "WOT punch {punch_g} g is silly");
+
+        // inverted hold: a rate-mode quad keeps its attitude with centred
+        // sticks; the stall cue may not drag it out of inverted
+        d.pos = Vec3::new(300.0, 60.0, 300.0);
+        d.vel = Vec3::ZERO;
+        d.rot = Quat::from_axis_angle(Vec3::X, std::f32::consts::PI);
+        let (p0, _, _) = d.euler();
+        for _ in 0..60 {
+            d.update(dt, 0.0, 0.0, 0.0, 0.64, 0.0, [1.0; 3], &mut gates, &t, true);
+        }
+        let (p1, _, _) = d.euler();
+        let drift = (p1 - p0).to_degrees().abs();
+        assert!(drift < 10.0, "inverted hold drifts {drift} deg in 0.5 s");
+    }
+
+    #[test]
+    fn ground_friction_is_frame_rate_independent() {
+        let run = |dt: f32| {
+            let (mut gates, _, mut d) = setup();
+            let t = Terrain { h: vec![0.0; 161 * 161] };
+            d.pos = Vec3::new(300.0, 0.5, 300.0);
+            d.vel = Vec3::new(5.0, -1.0, 0.0);
+            d.rpm = 0.0;
+            let x0 = d.pos.x;
+            for _ in 0..120 {
+                d.update(dt, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true);
+            }
+            d.pos.x - x0
+        };
+        let a = run(1.0 / 60.0);
+        let b = run(1.0 / 120.0);
+        assert!((a - b).abs() < 0.15, "slide {a} vs {b}");
     }
 
     #[test]
