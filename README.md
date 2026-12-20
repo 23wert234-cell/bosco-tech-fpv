@@ -1363,3 +1363,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Snow worlds (#86): while the wash is strong, a pale scoured disc with a brighter swept arm is left on the snow every 0.25 s. Each mark fades over 2.5 s, and at most 16 are kept.
 - Headless hook: `TRYP_WASH_LOW=1` pins the quad 1.2 m above the ground once the race is live. Checked in WinterMood and DesertLostTemple.
 - Test: `prop_wash_kicks_up_near_the_ground_only`. cargo test 102/102.
+
+## Round 63: city windows light up at night (#107)
+
+- In City-kind worlds with NIGHT MODE on, every building-sized landmark box (at least 6 m tall and 4 m wide each way) gets lit windows on all four faces. There is one row per 3 m floor and one column per 2.6 m. About a third of the windows are lit: two tungsten shades plus the odd cool TV-blue one. Unlit windows are left out so the facade shows. Sheds, poles and day palettes get nothing.
+- The windows are generated quads (no texture), batched into a few meshes (16k-vertex chunks for u16 indices). They're built once per world/seed and drawn after the landmarks, under the fog material.
+- Checked headless with Paris at night (`TRYP_WIDX=16 TRYP_NIGHT=1`): 810 lit windows.
+- Test: `city_windows_light_a_share_of_each_facade`. cargo test 103/103.

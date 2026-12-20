@@ -335,6 +335,70 @@ fn palette_for(world: &str) -> Palette {
 /// seed so each world is lit from its own side.
 /// Night variant (issue #40): dark sky, cold dim ground and cliff tints and
 /// a moonlit sun colour; applied at race build so baked vertex colours match
+/// Lit windows for city worlds at night (issue #107): every building-sized
+/// landmark box (at least 6 m tall and 4 m wide each way) gets a grid of
+/// windows on its four faces, one row per 3 m floor and one column per
+/// 2.6 m. About a third are lit, in warm tungsten shades with the odd
+/// cool TV-blue one; unlit windows are left out so the facade shows.
+/// The quads are batched into a few meshes (u16 indices: a new mesh every
+/// 16k vertices).
+fn build_city_windows(landmarks: &[Landmark], seed: f32) -> Vec<Mesh> {
+    let mut out: Vec<Mesh> = Vec::new();
+    let mut quad = |c: Vec3, a: Vec3, b: Vec3, col: Color| {
+        if out.last().is_none_or(|m| m.vertices.len() + 4 > 16_000) {
+            out.push(Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None });
+        }
+        let m = out.last_mut().unwrap();
+        let k = m.vertices.len() as u16;
+        for p in [c - a - b, c + a - b, c + a + b, c - a + b] {
+            m.vertices.push(Vertex::new2(p, Vec2::ZERO, col));
+        }
+        m.indices.extend_from_slice(&[k, k + 1, k + 2, k, k + 2, k + 3]);
+    };
+    for (n, (c, sz, _)) in landmarks.iter().enumerate() {
+        if sz.y < 6.0 || sz.x < 4.0 || sz.z < 4.0 {
+            continue;
+        }
+        let base = c.y - sz.y * 0.5 + 1.0; // landmarks are sunk 1 m
+        let top = c.y + sz.y * 0.5 - 1.5;
+        let floors = ((top - base - 2.0) / 3.0).floor().max(0.0) as i32 + 1;
+        // faces: (outward normal, along-face axis, face half-width)
+        let faces = [
+            (Vec3::X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
+            (Vec3::NEG_X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
+            (Vec3::Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
+            (Vec3::NEG_Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
+        ];
+        for (f, (nrm, along, half_w, depth)) in faces.iter().enumerate() {
+            let cols = (((half_w * 2.0 - 2.0) / 2.6).floor() as i32).max(1);
+            let span = (cols - 1) as f32 * 2.6;
+            for fl in 0..floors {
+                let y = base + 2.0 + fl as f32 * 3.0;
+                if y > top {
+                    break;
+                }
+                for k in 0..cols {
+                    let h = vn_hash(n as f32 * 3.7 + f as f32, (fl * 131 + k) as f32 * 0.37, seed + 3.1);
+                    if h > 0.32 {
+                        continue;
+                    }
+                    let col = if h < 0.03 {
+                        Color::new(0.65, 0.80, 1.0, 1.0)
+                    } else if h < 0.17 {
+                        Color::new(1.0, 0.82, 0.48, 1.0)
+                    } else {
+                        Color::new(1.0, 0.66, 0.30, 1.0)
+                    };
+                    let off = -span * 0.5 + k as f32 * 2.6;
+                    let p = Vec3::new(c.x, y, c.z) + *nrm * (depth + 0.06) + *along * off;
+                    quad(p, *along * 0.55, Vec3::Y * 0.7, col);
+                }
+            }
+        }
+    }
+    out
+}
+
 fn apply_night(p: &mut Palette) {
     p.sky = [0.02, 0.03, 0.08];
     p.haze = [0.05, 0.06, 0.10];
@@ -6679,6 +6743,9 @@ async fn main() {
     let mut set_minimap = od.minimap;
     let mut set_vtx = od.vtx || std::env::var("TRYP_VTX").is_ok();
     let mut set_night = od.night;
+    // lit city windows (issue #107), rebuilt when the world changes
+    let mut city_windows: Vec<Mesh> = Vec::new();
+    let mut window_key = (String::new(), f32::NAN, usize::MAX);
     let mut set_cb = std::env::var("TRYP_CB").is_ok();
     // issue #121: render scale; TRYP_RSCALE=<index> forces it headless
     let mut set_rscale = default_rscale();
@@ -9429,6 +9496,18 @@ async fn main() {
             // frustum cull (issue #120): skip boxes fully off screen
             if frustum.sees(*c, sz.length() * 0.5) {
                 draw_cube(*c, *sz, None, *col);
+            }
+        }
+        // lit windows in city worlds at night (issue #107)
+        if set_night && cur_pal.kind == WorldKind::City {
+            let key = (cur_pal.world.clone(), cur_pal.seed, landmarks.len());
+            if key != window_key {
+                city_windows = build_city_windows(&landmarks, cur_pal.seed);
+                eprintln!("city windows: {} lit", city_windows.iter().map(|m| m.vertices.len() / 4).sum::<usize>());
+                window_key = key;
+            }
+            for m in &city_windows {
+                draw_mesh(m);
             }
         }
         // freestyle structures: same frustum-culled box pass as landmarks
@@ -13107,5 +13186,27 @@ mod foliage184_tests {
         let d = wash_color(&desert, false);
         assert!(d.r >= d.b, "sandy dust");
         assert!(wash_color(&desert, true).b > 0.9, "spray over water");
+    }
+
+    #[test]
+    fn city_windows_light_a_share_of_each_facade() {
+        let tower: Landmark = (Vec3::new(0.0, 15.0, -200.0), Vec3::new(12.0, 31.0, 10.0), WHITE);
+        let shed: Landmark = (Vec3::new(50.0, 2.0, -200.0), Vec3::new(8.0, 5.0, 8.0), WHITE);
+        let pole: Landmark = (Vec3::new(80.0, 10.0, -200.0), Vec3::new(1.0, 21.0, 1.0), WHITE);
+        assert!(build_city_windows(&[shed, pole], 0.5).is_empty(), "no windows on sheds or poles");
+        let m = build_city_windows(&[tower], 0.5);
+        let lit: usize = m.iter().map(|x| x.vertices.len() / 4).sum();
+        // 9 floors x (4 + 3 + 4 + 3) columns = 126 slots, about a third lit
+        assert!((20..=70).contains(&lit), "lit {lit}");
+        for v in m.iter().flat_map(|x| x.vertices.iter()) {
+            let p = v.position;
+            // on the faces (just outside), inside the facade's height
+            let on_x = (p.x.abs() - 6.06).abs() < 0.6;
+            let on_z = ((p.z + 200.0).abs() - 5.06).abs() < 0.6;
+            assert!(on_x || on_z, "window off the facade at {p}");
+            assert!(p.y > 0.0 && p.y < 30.5, "{p}");
+        }
+        // deterministic
+        assert_eq!(build_city_windows(&[tower], 0.5)[0].vertices.len(), m[0].vertices.len());
     }
 }
