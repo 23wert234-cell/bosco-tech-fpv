@@ -2378,8 +2378,8 @@ impl VtxFx {
     /// Run the pass; returns the GL name of the freshly posted frame.
     fn run(&mut self, scene_gl: u32, p: &VtxParams, u: &[f32; 10]) -> u32 {
         use miniquad::gl as qgl;
-        if std::env::var_os("TRYP_VTXDBG").is_some() {
-            eprintln!("vtx: run begin scene_gl {scene_gl}");
+        if std::env::var_os("TRYP_VTXDBG").is_some() && self.cur == 0 && self.tex[0] != 0 {
+            eprintln!("vtx: uniforms {u:?}");
         }
         let out = self.tex[self.cur ^ 1];
         unsafe {
