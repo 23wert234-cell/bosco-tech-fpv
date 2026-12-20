@@ -2421,6 +2421,22 @@ impl VtxFx {
             qgl::glUniform4f(self.loc[14], p.chroma, p.wash, p.flick, raw);
             qgl::glBindVertexArray(self.vao);
             qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
+            if std::env::var_os("TRYP_VTXREAD").is_some() {
+                let mut px = [0u8; 4];
+                for (qx, qy) in [(32i32, 32i32), (640i32, 360i32)] {
+                    qgl::glReadPixels(
+                        qx,
+                        qy,
+                        1,
+                        1,
+                        0x1908u32,
+                        0x1401u32,
+                        px.as_mut_ptr() as *mut std::ffi::c_void,
+                    );
+                    eprintln!("vtx: out px {qx},{qy} {:?}", px);
+                }
+                eprintln!("vtx: glerr {:#x}", qgl::glGetError());
+            }
             qgl::glBindVertexArray(0);
             qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
             qgl::glViewport(0, 0, screen_width() as i32, screen_height() as i32);
