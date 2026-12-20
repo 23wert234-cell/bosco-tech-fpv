@@ -5567,6 +5567,124 @@ fn make_cloud_texture() -> Texture2D {
     t
 }
 
+/// issue #77: the original gate palette, proven from the material graph
+/// (MI_Shapes_Gates_V1 -> M_Master_FPV_Gate -> T_Forme_Gates_V1_BC): teal
+/// and white ring bands separated by mustard lines. One period is 32 px -
+/// teal 14, white 14, mustard 4 - repeated over the 128 px strip so a gate
+/// bar shows four periods end to end at any distance.
+fn gate_band_rgb(x: u32) -> [f32; 3] {
+    const TEAL: [f32; 3] = [0.04, 0.52, 0.58];
+    const WHITE: [f32; 3] = [0.93, 0.93, 0.9];
+    const MUSTARD: [f32; 3] = [0.83, 0.64, 0.11];
+    match x % 32 {
+        0..=13 => TEAL,
+        14..=27 => WHITE,
+        _ => MUSTARD,
+    }
+}
+
+fn gate_ring_image() -> Image {
+    let (w, h) = (128u16, 16u16);
+    let mut bytes = vec![0u8; w as usize * h as usize * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let [r, g, b] = gate_band_rgb(x as u32);
+            // a touch of vertical shading so the ring reads as a tube
+            let k = 0.85 + 0.3 * (1.0 - ((y as f32 - 7.5) / 8.0).abs());
+            let o = ((y * w + x) * 4) as usize;
+            bytes[o] = (r * k * 255.0) as u8;
+            bytes[o + 1] = (g * k * 255.0) as u8;
+            bytes[o + 2] = (b * k * 255.0) as u8;
+            bytes[o + 3] = 255;
+        }
+    }
+    Image {
+        width: w,
+        height: h,
+        bytes,
+    }
+}
+
+fn make_gate_ring_texture() -> Texture2D {
+    let t = Texture2D::from_image(&gate_ring_image());
+    t.set_trilinear_mipmaps();
+    t
+}
+
+/// issue #77: the teardrop flags the original gates carry on their posts.
+/// A mustard drop with a white rim: circle head plus a tapered tail.
+fn teardrop_mask(x: i32, y: i32) -> bool {
+    let dx = x - 16;
+    let dy = y - 21;
+    if dx * dx + dy * dy <= 49 {
+        return true;
+    }
+    if (3..=21).contains(&y) {
+        let t = (21 - y) as f32 / 18.0;
+        let wdt = 7.0 * (1.0 - t);
+        return (x - 16).abs() as f32 <= wdt;
+    }
+    false
+}
+
+fn teardrop_image() -> Image {
+    let (w, h) = (32u16, 32u16);
+    let mut bytes = vec![0u8; w as usize * h as usize * 4];
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            if !teardrop_mask(x, y) {
+                continue;
+            }
+            let rim = !teardrop_mask(x + 1, y)
+                || !teardrop_mask(x - 1, y)
+                || !teardrop_mask(x, y + 1)
+                || !teardrop_mask(x, y - 1);
+            let (r, g, b) = if rim {
+                (0.93, 0.93, 0.9)
+            } else {
+                (0.83, 0.64, 0.11)
+            };
+            let o = ((y as u32 * w as u32 + x as u32) * 4) as usize;
+            bytes[o] = (r * 255.0) as u8;
+            bytes[o + 1] = (g * 255.0) as u8;
+            bytes[o + 2] = (b * 255.0) as u8;
+            bytes[o + 3] = 255;
+        }
+    }
+    Image {
+        width: w,
+        height: h,
+        bytes,
+    }
+}
+
+fn make_teardrop_texture() -> Texture2D {
+    let t = Texture2D::from_image(&teardrop_image());
+    t.set_trilinear_mipmaps();
+    t
+}
+
+/// issue #77 + #125 together: the ring now carries the original's teal/white
+/// stripe texture, and this tint keeps the flown/next feedback on top of it.
+/// Colour-blind mode keeps its orange-next / grey-flown / white-upcoming set;
+/// the default mode dims flown gates and leaves upcoming ones at full
+/// palette (the next-gate diamond marker carries the "next" identity).
+fn frame_tint(i: usize, next: usize, cb: bool) -> Color {
+    if cb {
+        if i == next {
+            Color::new(1.0, 0.55, 0.1, 1.0)
+        } else if i < next {
+            Color::new(0.35, 0.35, 0.35, 1.0)
+        } else {
+            Color::new(1.0, 1.0, 1.0, 1.0)
+        }
+    } else if i < next {
+        Color::new(0.38, 0.38, 0.38, 1.0)
+    } else {
+        Color::new(1.0, 1.0, 1.0, 1.0)
+    }
+}
+
 /// One frame of the cloud layer: camera-facing billboards, unlit white with
 /// per-cloud alpha, frustum- and sun-culled. Drawn after the sky and before
 /// the world so terrain and props occlude them.
@@ -5962,12 +6080,19 @@ async fn main() {
     // soft cloud puffs for the drifting billboard layer (issue #80)
     let cloud_tex = make_cloud_texture();
     let glare_tex = make_glare_texture();
+    // issue #77: the original's teal/white ring bands + teardrop flags
+    let ring_tex = make_gate_ring_texture();
+    let tear_tex = make_teardrop_texture();
     let glare_mat = load_glare_material();
     // world material with distance fog (issue #15)
     let fog_mat = load_fog_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     let look_dev = std::env::var("TRYP_LOOKDEV").is_ok();
     let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
+    // issue #77: TRYP_GATECAM=n parks the camera 14 m in front of gate n
+    let gate_cam = std::env::var("TRYP_GATECAM")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok());
     let cam_tgt = env_vec3(&std::env::var("TRYP_CAMTGT").unwrap_or_default());
     let tryp_rth = std::env::var("TRYP_RTH").is_ok();
     let quad_mesh = build_quad_mesh();
@@ -8403,6 +8528,14 @@ async fn main() {
             cam.target = cam_tgt.unwrap_or(Vec3::new(0.0, 4.0, -40.0));
             cam.up = Vec3::Y;
         }
+        // issue #77: park in front of a course gate to check its palette
+        if let Some(gi) = gate_cam {
+            if let Some(g) = gates.get(gi) as Option<&Gate> {
+                cam.position = g.c - g.normal() * 14.0 + Vec3::new(0.0, 3.0, 0.0);
+                cam.target = g.c + Vec3::new(0.0, g.height() * 0.5, 0.0);
+                cam.up = Vec3::Y;
+            }
+        }
         // photo mode (issue #97): the free camera starts where the view
         // was; WASD moves, Q/E sink/rise, arrows or right-drag look, Shift
         // is fast. The flight keys' throttle state is restored on exit.
@@ -8728,8 +8861,8 @@ async fn main() {
             let side = g.side(); // lateral
             let nrm = g.normal(); // gate plane normal = direction of travel
             let up = Vec3::new(0.0, 1.0, 0.0);
-            let (gcol, gcorner) = gate_colors(i, drone.next, 26, set_cb);
-            let col = if g.flash > 0.0 { WHITE } else { gcol };
+            let (_, gcorner) = gate_colors(i, drone.next, 26, set_cb);
+            let col = if g.flash > 0.0 { WHITE } else { frame_tint(i, drone.next, set_cb) };
             let hw = g.half_width();
             let ht = g.height();
             // support legs: the opening floats 1-7 m up, so stand the frame
@@ -8751,7 +8884,7 @@ async fn main() {
             if g.shape != 6 {
                 for s in [-1.0f32, 1.0f32] {
                     let p = g.c + side * (s * hw);
-                    draw_mesh(&bar3d(p, p + up * ht, nrm, 0.2, col, None));
+                    draw_mesh(&bar3d(p, p + up * ht, nrm, 0.2, col, Some(ring_tex.clone())));
                 }
                 draw_mesh(&bar3d(
                     g.c + side * hw + up * ht,
@@ -8759,16 +8892,37 @@ async fn main() {
                     nrm,
                     0.2,
                     col,
-                    None,
+                    Some(ring_tex.clone()),
                 ));
             } else {
                 // triangle: apex above centre, base across the opening
                 let apex = g.c + up * (ht + 1.0);
                 let bl = g.c - side * hw;
                 let br = g.c + side * hw;
-                draw_mesh(&bar3d(bl, apex, nrm, 0.2, col, None));
-                draw_mesh(&bar3d(apex, br, nrm, 0.2, col, None));
-                draw_mesh(&bar3d(br, bl, nrm, 0.2, col, None));
+                draw_mesh(&bar3d(bl, apex, nrm, 0.2, col, Some(ring_tex.clone())));
+                draw_mesh(&bar3d(apex, br, nrm, 0.2, col, Some(ring_tex.clone())));
+                draw_mesh(&bar3d(br, bl, nrm, 0.2, col, Some(ring_tex.clone())));
+            }
+            // teardrop flags on the post tops (issue #77), facing the
+            // direction of travel like the banners
+            if g.shape != 6 {
+                for s in [-1.0f32, 1.0f32] {
+                    let bc = g.c + side * (s * hw) + up * (ht + 0.62) + nrm * 0.04;
+                    let a = side * 0.42;
+                    let b = up * 0.62;
+                    let tc = WHITE;
+                    let vs = vec![
+                        Vertex::new2(bc - a - b, vec2(0.0, 1.0), tc),
+                        Vertex::new2(bc - a + b, vec2(0.0, 0.0), tc),
+                        Vertex::new2(bc + a + b, vec2(1.0, 0.0), tc),
+                        Vertex::new2(bc + a - b, vec2(1.0, 1.0), tc),
+                    ];
+                    draw_mesh(&Mesh {
+                        vertices: vs,
+                        indices: vec![0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2],
+                        texture: Some(tear_tex.clone()),
+                    });
+                }
             }
             // banner facing the direction of travel, mounted ABOVE the top
             // bar: it used to be centred at 0.8 x height with +-2 m extent,
@@ -12123,5 +12277,62 @@ mod start_gate181_tests {
         let br = u32::from_le_bytes(wav[28..32].try_into().unwrap());
         let ba = u16::from_le_bytes(wav[32..34].try_into().unwrap()) as u32;
         assert_eq!(br, sr * ba);
+    }
+}
+#[cfg(test)]
+mod gate77_tests {
+    use super::*;
+
+    #[test]
+    fn gate_band_pattern_is_teal_white_mustard_with_a_32px_period() {
+        let teal = gate_band_rgb(0);
+        let white = gate_band_rgb(14);
+        let mustard = gate_band_rgb(28);
+        assert!(teal[1] > teal[0] && teal[2] > teal[0], "teal band: {teal:?}");
+        assert!(white[0] > 0.9 && white[1] > 0.9, "white band: {white:?}");
+        assert!(mustard[0] > 0.7 && mustard[2] < 0.2, "mustard band: {mustard:?}");
+        assert_eq!(gate_band_rgb(32), teal, "period must be 32 px");
+        // four full periods fit the 128 px strip
+        for p in 0..4u32 {
+            assert_eq!(gate_band_rgb(p * 32), teal);
+            assert_eq!(gate_band_rgb(p * 32 + 14), white);
+            assert_eq!(gate_band_rgb(p * 32 + 28), mustard);
+        }
+    }
+
+    #[test]
+    fn teardrop_mask_is_a_drop_not_a_square() {
+        assert!(teardrop_mask(16, 21), "head centre must be filled");
+        assert!(teardrop_mask(16, 3), "apex must be filled");
+        assert!(teardrop_mask(10, 21), "head rim must be filled");
+        assert!(!teardrop_mask(0, 31), "corner must stay transparent");
+        assert!(!teardrop_mask(16, 29), "below the head must stay transparent");
+        assert!(!teardrop_mask(2, 10), "outside the tail taper must be transparent");
+    }
+
+    #[test]
+    fn gate_ring_image_is_opaque_and_wide_enough() {
+        let img = gate_ring_image();
+        assert_eq!((img.width, img.height), (128, 16));
+        assert_eq!(img.bytes.len(), 128 * 16 * 4);
+        assert!(img.bytes.chunks(4).all(|px| px[3] == 255), "ring strip is opaque");
+    }
+
+    #[test]
+    fn frame_tint_keeps_flown_next_feedback_on_top_of_the_palette() {
+        // default mode: flown gates dim, upcoming gates full palette
+        let flown = frame_tint(0, 5, false);
+        let upcoming = frame_tint(5, 5, false);
+        let next = frame_tint(5, 5, false);
+        assert!(flown.r < 0.5 && (flown.r - flown.g).abs() < 1e-3, "flown dim: {flown:?}");
+        assert_eq!(upcoming, next);
+        assert!(upcoming.r > 0.99, "upcoming full palette: {upcoming:?}");
+        // colour-blind mode keeps its orange / grey / white set
+        let cb_next = frame_tint(5, 5, true);
+        let cb_flown = frame_tint(0, 5, true);
+        let cb_upcoming = frame_tint(7, 5, true);
+        assert!(cb_next.r > cb_next.g && cb_next.g > cb_next.b, "cb next orange: {cb_next:?}");
+        assert!(cb_flown.r < 0.5, "cb flown dim: {cb_flown:?}");
+        assert!(cb_upcoming.r > 0.99, "cb upcoming white: {cb_upcoming:?}");
     }
 }
