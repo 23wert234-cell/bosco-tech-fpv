@@ -2571,6 +2571,104 @@ const KBD_SMOOTH_TAU: f32 = 0.09;
 const PAD_SMOOTH_TAU: f32 = 0.02;
 
 #[allow(clippy::too_many_arguments)]
+// ---------------------------------------------------------------------------
+// Return-to-home (issue #92): H toggles an autopilot that climbs to a safe
+// altitude, flies the straight line back to the spawn pad, holds over it,
+// then descends onto it. Any stick input cancels. The phase machine is a
+// pure step function so the legs are unit-testable without a flight loop.
+// ---------------------------------------------------------------------------
+
+/// Safe altitude above the spawn pad for the climb and return legs.
+const RTH_CLIMB_M: f32 = 25.0;
+/// Horizontal radius that counts as "home" and ends the return leg.
+const RTH_HOLD_R: f32 = 6.0;
+/// Seconds hovered over home before descending.
+const RTH_HOLD_S: f32 = 1.5;
+/// Yaw and pitch gains of the autopilot (stick units).
+const RTH_YAW_K: f32 = 2.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RthPhase {
+    Climb,
+    Return,
+    Hold,
+    Descend,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Rth {
+    pub phase: RthPhase,
+    pub hold_t: f32,
+    pub done: bool,
+}
+
+impl Rth {
+    pub fn new() -> Self {
+        Rth { phase: RthPhase::Climb, hold_t: 0.0, done: false }
+    }
+}
+
+/// Yaw (same convention as the sticks: positive turns left, fwd =
+/// (-sin yaw, 0, -cos yaw)) that faces the horizontal offset (dx, dz).
+fn rth_yaw_to(dx: f32, dz: f32) -> f32 {
+    (-dx).atan2(-dz)
+}
+
+/// One autopilot step: returns (pitch, roll, yaw, throttle) stick commands
+/// and advances the phase machine. `pos` is the live drone position, `cur_yaw`
+/// the live euler yaw, `home` the spawn pad.
+fn rth_step(r: &mut Rth, pos: Vec3, cur_yaw: f32, home: Vec3, dt: f32) -> (f32, f32, f32, f32) {
+    let to_home = home - pos;
+    let horiz = Vec3::new(to_home.x, 0.0, to_home.z).length();
+    let want = rth_yaw_to(to_home.x, to_home.z);
+    let mut err = (want - cur_yaw).rem_euclid(std::f32::consts::TAU);
+    if err > std::f32::consts::PI {
+        err -= std::f32::consts::TAU;
+    }
+    let yw = (err * RTH_YAW_K).clamp(-1.0, 1.0);
+    // nose direction vs the direction home: pitch forward only when roughly
+    // aligned, scaled by how far is left
+    let (sy, cy) = cur_yaw.sin_cos();
+    let align = if horiz > 1e-3 {
+        let dir = Vec3::new(to_home.x, 0.0, to_home.z) / horiz;
+        (-sy) * dir.x + (-cy) * dir.z
+    } else {
+        1.0
+    };
+    let pit = 0.5 * align.clamp(0.0, 1.0) * (horiz / 15.0).clamp(0.0, 1.0);
+    let alt0 = home.y + RTH_CLIMB_M;
+    let thr;
+    match r.phase {
+        RthPhase::Climb => {
+            thr = (0.55 + 0.04 * (alt0 - pos.y)).clamp(0.15, 1.0);
+            if pos.y >= alt0 - 1.0 {
+                r.phase = RthPhase::Return;
+            }
+        }
+        RthPhase::Return => {
+            thr = (0.55 + 0.02 * (alt0 - pos.y)).clamp(0.15, 1.0);
+            if horiz <= RTH_HOLD_R {
+                r.phase = RthPhase::Hold;
+                r.hold_t = 0.0;
+            }
+        }
+        RthPhase::Hold => {
+            thr = 0.55;
+            r.hold_t += dt;
+            if r.hold_t >= RTH_HOLD_S {
+                r.phase = RthPhase::Descend;
+            }
+        }
+        RthPhase::Descend => {
+            thr = 0.30;
+            if pos.y <= home.y + 0.5 {
+                r.done = true;
+            }
+        }
+    }
+    (pit, 0.0, yw, thr)
+}
+
 fn sticks(
     keys_down: &dyn Fn(KeyCode) -> bool,
     expo: f32,
@@ -4684,6 +4782,7 @@ async fn main() {
     // world material with distance fog (issue #15)
     let fog_mat = load_fog_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
+    let tryp_rth = std::env::var("TRYP_RTH").is_ok();
     let quad_mesh = build_quad_mesh();
     // per-world ground library: every decoded world surface that exists on
     // disk, keyed by world id; make_world falls back to grass/snow otherwise
@@ -5235,6 +5334,8 @@ async fn main() {
         countdown = 0.0;
     }
     let mut paused = false;
+    // issue #92: return-to-home autopilot state (H toggles)
+    let mut rth: Option<Rth> = None;
     let mut go_flash = 0.0f32;
     let mut cd_prev = 4i32;
     // the match stays held until the drone crosses the start gate (gate 0);
@@ -6167,6 +6268,16 @@ async fn main() {
             rate_profile = (rate_profile + 1) % RATE_PROFILE_NAMES.len();
             eprintln!("rates profile: {}", RATE_PROFILE_NAMES[rate_profile]);
         }
+        // issue #92: H toggles return-to-home (any stick cancels it too)
+        if is_key_pressed(KeyCode::H) && !menu && !paused && !drone.finished {
+            if rth.is_none() {
+                rth = Some(Rth::new());
+                eprintln!("rth: engaged");
+            } else {
+                rth = None;
+                eprintln!("rth: cancelled");
+            }
+        }
         // ESC pauses the race in flight; Q on the pause screen bails to menu
         if !menu && !menu_was && is_key_pressed(KeyCode::Escape) {
             paused = !paused;
@@ -6218,6 +6329,7 @@ async fn main() {
                 o.restore();
             }
             kbd_thr = 0.0;
+            rth = None;
             disq_t = -1.0;
             started = false;
             // freestyle has no start gate to hold for: go live immediately
@@ -6242,6 +6354,43 @@ async fn main() {
         if !paused {
             if flip && drone.racing {
                 pit = 1.0; // forced full-forward: proves acro keeps looping
+            }
+            // issue #92: the RTH autopilot overrides the sticks until a
+            // stick input cancels it or the quad is back on the pad
+            if rth.is_some() {
+                let mut landed = false;
+                let mut cancelled = false;
+                let mut before = RthPhase::Climb;
+                if let Some(r) = rth.as_mut() {
+                    before = r.phase;
+                    if r.done {
+                        landed = true;
+                    } else if pit.abs() > 0.05 || rol.abs() > 0.05 || yw.abs() > 0.05 {
+                        cancelled = true;
+                    } else {
+                        let (cp, cr, cy, ct) =
+                            rth_step(r, drone.pos, drone.euler().2, Vec3::new(0.0, 0.06, 0.0), dt);
+                        pit = cp;
+                        rol = cr;
+                        yw = cy;
+                        thr = ct;
+                    }
+                }
+                if landed || cancelled {
+                    rth = None;
+                    eprintln!(
+                        "rth: {}",
+                        if landed { "landed at home" } else { "cancelled by stick input" }
+                    );
+                } else if rth.as_ref().map(|r| r.phase) != Some(before) {
+                    eprintln!("rth: {:?} -> {:?}", before, rth.as_ref().unwrap().phase);
+                }
+            }
+            // engage as soon as the quad is off the pad: racing worlds only
+            // go live at the start gate (#23), but RTH must work from takeoff
+            if tryp_rth && rth.is_none() && !drone.on_pad && !drone.finished {
+                rth = Some(Rth::new());
+                eprintln!("rth: engaged (TRYP_RTH)");
             }
             let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
             drone.gust = gust_accel(
@@ -7164,6 +7313,17 @@ async fn main() {
                     }
                 }
             }
+        }
+
+        // ---- RTH indicator (issue #92): shown while the autopilot flies ----
+        if let Some(r) = &rth {
+            let label = match r.phase {
+                RthPhase::Climb => "RTH CLIMB",
+                RthPhase::Return => "RTH RETURN",
+                RthPhase::Hold => "RTH HOLD",
+                RthPhase::Descend => "RTH LAND",
+            };
+            draw_text(label, screen_width() / 2.0 - 62.0, 60.0, 22.0, Color::new(1.0, 0.8, 0.2, 0.95));
         }
 
         // ---- compass tape (Compass element + WBP_Base_CompassBar in the
@@ -9465,6 +9625,57 @@ mod cloud_tests {
         for px in img.bytes.chunks_exact(4) {
             assert_eq!((px[0], px[1], px[2]), (255, 255, 255));
         }
+    }
+}
+
+#[cfg(test)]
+mod rth_tests {
+    use super::*;
+
+    #[test]
+    fn rth_starts_in_climb_and_walks_home_through_every_leg() {
+        let home = Vec3::new(0.0, 0.06, 0.0);
+        let mut r = Rth::new();
+        assert_eq!(r.phase, RthPhase::Climb);
+        let mut pos = Vec3::new(0.0, 0.06, 100.0);
+        // far from home and low: climb with nose toward home
+        let (pit, _roll, yw, thr) = rth_step(&mut r, pos, 0.0, home, 0.016);
+        assert_eq!(r.phase, RthPhase::Climb);
+        assert!(thr > 0.55, "climb needs more than hover throttle: {thr}");
+        assert!(pit > 0.0, "nose must point home: {pit}");
+        assert!(yw.abs() < 1e-6, "already aligned: {yw}");
+        // reach the safe altitude -> return leg
+        pos.y = home.y + RTH_CLIMB_M - 0.5;
+        rth_step(&mut r, pos, 0.0, home, 0.016);
+        assert_eq!(r.phase, RthPhase::Return);
+        // fly the line home -> hold
+        pos = Vec3::new(0.0, pos.y, 4.0);
+        rth_step(&mut r, pos, 0.0, home, 0.016);
+        assert_eq!(r.phase, RthPhase::Hold);
+        // hold over home, then descend, then done
+        for _ in 0..(RTH_HOLD_S / 0.016) as usize + 2 {
+            rth_step(&mut r, pos, 0.0, home, 0.016);
+        }
+        assert_eq!(r.phase, RthPhase::Descend);
+        pos.y = home.y + 0.3;
+        rth_step(&mut r, pos, 0.0, home, 0.016);
+        assert!(r.done, "touchdown ends the autopilot");
+    }
+
+    #[test]
+    fn rth_yaw_turns_toward_home_and_pitch_only_when_aligned() {
+        let home = Vec3::new(0.0, 0.06, 0.0);
+        let mut r = Rth::new();
+        let pos = Vec3::new(0.0, 5.0, 100.0);
+        // facing +x (yaw +90 deg): home lies at yaw 0, so turn right (neg)
+        let (_, _, yw, _) = rth_step(&mut r, pos, std::f32::consts::FRAC_PI_2, home, 0.016);
+        assert!(yw < 0.0, "must turn toward home: {yw}");
+        // facing away (yaw 180): no forward pitch until the turn finishes
+        let (pit, _, _, _) = rth_step(&mut r, pos, std::f32::consts::PI, home, 0.016);
+        assert_eq!(pit, 0.0, "aligned gate must hold the pitch: {pit}");
+        // facing home: full forward pitch scaled by distance
+        let (pit2, _, _, _) = rth_step(&mut r, pos, 0.0, home, 0.016);
+        assert!(pit2 > 0.4, "100 m home must pitch forward: {pit2}");
     }
 }
 
