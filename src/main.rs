@@ -4205,6 +4205,27 @@ fn gate_chevrons(g: &Gate, terrain: &Terrain, from: Vec3) -> Vec<(Vec3, f32, f32
         .collect()
 }
 
+/// Parse a "x,y,z" env value into a Vec3; empty or malformed -> None.
+fn env_vec3(s: &str) -> Option<Vec3> {
+    let mut it = s.split(',').map(str::trim);
+    let x = it.next()?.parse().ok()?;
+    let y = it.next()?.parse().ok()?;
+    let z = it.next()?.parse().ok()?;
+    Some(Vec3::new(x, y, z))
+}
+
+/// The race start arch (issue #181): two side posts and the top bar, as
+/// (centre, full size) cubes. The bar spans past both posts and overlaps
+/// them vertically, so the frame reads as one continuous piece from any
+/// angle - the old version left a 1.6 m gap at each corner.
+fn start_arch_frame() -> Vec<(Vec3, Vec3)> {
+    vec![
+        (Vec3::new(-4.0, 2.2, -40.0), Vec3::new(0.5, 4.4, 0.5)),
+        (Vec3::new(4.0, 2.2, -40.0), Vec3::new(0.5, 4.4, 0.5)),
+        (Vec3::new(0.0, 4.2, -40.0), Vec3::new(9.0, 0.5, 0.5)),
+    ]
+}
+
 fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
     const SHAPES: [u8; 26] = [
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 5,
@@ -5836,6 +5857,8 @@ async fn main() {
     let fog_mat = load_fog_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     let look_dev = std::env::var("TRYP_LOOKDEV").is_ok();
+    let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
+    let cam_tgt = env_vec3(&std::env::var("TRYP_CAMTGT").unwrap_or_default());
     let tryp_rth = std::env::var("TRYP_RTH").is_ok();
     let quad_mesh = build_quad_mesh();
     // per-world ground library: every decoded world surface that exists on
@@ -8204,6 +8227,13 @@ async fn main() {
             cam.up = Vec3::new(0.0, 0.0, -1.0);
             cam.fovy = 70f32.to_radians();
         }
+        // dev hook (#181): TRYP_CAMPOS / TRYP_CAMTGT park the camera for
+        // close-up geometry checks; defaults to looking at the start arch
+        if let Some(p) = cam_pos {
+            cam.position = p;
+            cam.target = cam_tgt.unwrap_or(Vec3::new(0.0, 4.0, -40.0));
+            cam.up = Vec3::Y;
+        }
         // photo mode (issue #97): the free camera starts where the view
         // was; WASD moves, Q/E sink/rise, arrows or right-drag look, Shift
         // is fast. The flight keys' throttle state is restored on exit.
@@ -8470,38 +8500,30 @@ async fn main() {
                 }
             }
         }
-        // runway
-        draw_cube(Vec3::new(0.0, 0.03, 40.0), Vec3::new(480.0, 0.06, 16.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
-        draw_cube(Vec3::new(0.0, 0.07, 40.0), Vec3::new(480.0, 0.02, 0.5), None, WHITE);
-        // start arch at the race line (BP_RaceStart): posts + lit beacon,
-        // amber while the countdown runs, green at GO
-        for sx in [-4.0f32, 4.0f32] {
+        // runway + start arch at the race line (BP_RaceStart): race courses
+        // only - freestyle is an open playground and has no start gate or pad
+        // (#181). Posts + top bar are one continuous frame; the beacon on
+        // top is amber while the countdown runs, green at GO.
+        if race_mode != 1 {
+            draw_cube(Vec3::new(0.0, 0.03, 40.0), Vec3::new(480.0, 0.06, 16.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
+            draw_cube(Vec3::new(0.0, 0.07, 40.0), Vec3::new(480.0, 0.02, 0.5), None, WHITE);
+            for (c, sz) in start_arch_frame() {
+                draw_cube(c, sz, None, Color::new(0.85, 0.85, 0.88, 1.0));
+            }
+            let lamp = if countdown <= 0.0 {
+                (0.3, 1.0, 0.4)
+            } else if (tick / 30) % 2 == 0 {
+                (1.0, 0.8, 0.2)
+            } else {
+                (0.25, 0.2, 0.1)
+            };
             draw_cube(
-                Vec3::new(sx, 2.0, -40.0),
-                Vec3::new(0.4, 4.0, 0.4),
+                Vec3::new(0.0, 4.6, -40.0),
+                Vec3::new(0.5, 0.6, 0.3),
                 None,
-                Color::new(0.85, 0.85, 0.88, 1.0),
+                Color::new(lamp.0, lamp.1, lamp.2, 1.0),
             );
         }
-        draw_cube(
-            Vec3::new(0.0, 4.2, -40.0),
-            Vec3::new(4.4, 0.35, 0.35),
-            None,
-            Color::new(0.85, 0.85, 0.88, 1.0),
-        );
-        let lamp = if countdown <= 0.0 {
-            (0.3, 1.0, 0.4)
-        } else if (tick / 30) % 2 == 0 {
-            (1.0, 0.8, 0.2)
-        } else {
-            (0.25, 0.2, 0.1)
-        };
-        draw_cube(
-            Vec3::new(0.0, 4.8, -40.0),
-            Vec3::new(0.5, 0.3, 0.3),
-            None,
-            Color::new(lamp.0, lamp.1, lamp.2, 1.0),
-        );
         // per-world landmarks (factory cluster for industrial worlds,
         // buildings, pines, pyramids, grandstands, barns), built per race
         for (c, sz, col) in &landmarks {
@@ -11838,5 +11860,51 @@ mod photo97_ceiling_tests {
                 assert!(!scatter_blocked(o.p, o.r, &marks, &free), "{w}: {:?} at {}", o.sp, o.p);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod start_gate181_tests {
+    use super::*;
+
+    /// The top bar must overlap both posts in x and y, so the frame has no
+    /// corner gap at any angle (the reported bug was three floating pieces).
+    #[test]
+    fn start_arch_frame_has_no_corner_gaps() {
+        let f = start_arch_frame();
+        assert_eq!(f.len(), 3, "two posts and one top bar");
+        let bar = f[2];
+        let bar_x = (bar.0.x - bar.1.x * 0.5, bar.0.x + bar.1.x * 0.5);
+        let bar_y = (bar.0.y - bar.1.y * 0.5, bar.0.y + bar.1.y * 0.5);
+        for i in [0usize, 1] {
+            let post = f[i];
+            let px = (post.0.x - post.1.x * 0.5, post.0.x + post.1.x * 0.5);
+            let py = (post.0.y - post.1.y * 0.5, post.0.y + post.1.y * 0.5);
+            let ox = bar_x.1.min(px.1) - bar_x.0.max(px.0);
+            let oy = bar_y.1.min(py.1) - bar_y.0.max(py.0);
+            assert!(ox > 0.3, "post {i} must bite into the bar laterally: {ox}");
+            assert!(oy > 0.1, "post {i} must bite into the bar vertically: {oy}");
+        }
+    }
+
+    /// The beacon sits on the bar, not floating above it.
+    #[test]
+    fn start_beacon_overlaps_the_bar() {
+        let f = start_arch_frame();
+        let bar = f[2];
+        let beacon = (Vec3::new(0.0, 4.6, -40.0), Vec3::new(0.5, 0.6, 0.3));
+        let by = (beacon.0.y - beacon.1.y * 0.5, beacon.0.y + beacon.1.y * 0.5);
+        let ay = (bar.0.y - bar.1.y * 0.5, bar.0.y + bar.1.y * 0.5);
+        let oy = by.1.min(ay.1) - by.0.max(ay.0);
+        assert!(oy > 0.05, "beacon must overlap the bar: {oy}");
+    }
+
+    #[test]
+    fn env_vec3_parses_or_rejects() {
+        assert_eq!(env_vec3("1,2,3"), Some(Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(env_vec3("-14.5, 3, -58"), Some(Vec3::new(-14.5, 3.0, -58.0)));
+        assert_eq!(env_vec3(""), None);
+        assert_eq!(env_vec3("1,2"), None);
+        assert_eq!(env_vec3("a,b,c"), None);
     }
 }
