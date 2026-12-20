@@ -232,6 +232,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
   (facades, mansard roofs, window bands, shopfronts) instead of plain
   blocks, Fjordland gets an island dome plus a painted village, and trees
   no longer spawn underwater.
+- Flight feel pass: static thrust-to-weight 2.8:1 -> 3.8:1 (WOT punch ~2.2 g
+  net instead of ~1.5 g, hover still ~64% throttle), the pitch stall cue
+  rebalanced so inverted flight holds like a real rate-mode quad, and ground
+  friction made frame-rate independent so the landing slide is the same on
+  60 Hz and 144 Hz screens. Probe tests pin all three.
 - Original race/challenge/arm SFX: the game's own gate chime, better-time
   sting, arm/disarm and challenge start/win/lose stings, BINKA-decoded and
   RMS-normalised, now wired to gate crossings (with a better-time variant
@@ -1308,3 +1313,16 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - New `scatter_blocked(p, r, landmarks, structs)`. A ground item is rejected when its footprint (with its radius as margin) overlaps a landmark box or a freestyle structure and the ground there is below that box's top. One rule covers the water slabs (harbour, inlet, lake, oasis, river, pond, pool), buildings and freestyle walls/tunnels/crates. The Fjordland sea slab, which lies under the island, still lets trees grow on the island.
 - Trees, boulders, barriers and crates (`build_obstacles`) and the faceted valley rocks (`build_rocks`) both use it, in all worlds. Freestyle now builds its structures first and the scatter second, so it can avoid them. Rejected rocks still consume their random draws, so the other rocks keep their old spots.
 - Test: `scatter_stays_out_of_water_buildings_and_structures` (synthetic pond/hall/crate/sea cases plus six real worlds with their landmarks and freestyle structures). cargo test 86/86. A top-down AlpineRide shot shows the lake clear of pines.
+
+## Round 57: start gate frame + freestyle separation (#181)
+
+- The start arch's top bar used to stop 1.6 m short of each post (and float 2.5 cm above them), so the frame read as three pieces. `start_arch_frame()` now overlaps bar and posts in both axes; two unit tests pin the overlaps and the beacon seating.
+- The runway, arch and beacon draw only on race courses: freestyle (an open playground) keeps no start gate or pad.
+- `TRYP_CAMPOS`/`TRYP_CAMTGT` park the camera for close-up geometry checks; the verification shots are `out/gate181{a,b,c,f}.png`.
+## Round 58: water you can splash through (#183)
+
+- A landmark counts as water when it's a flat slab (at most 2 m tall, at least 10 m wide) and clearly blue. That covers the harbour, inlet, lake, oasis, Seine, river and pool. The frozen pond is pale, so it stays ice. The surface height is the slab's exact top.
+- Crossing the surface in either direction throws a crown of droplets (more and faster for a faster crossing; they fall under gravity and fade) and plays a synthesised splash: a hiss, a falling plunk and a short bubbly tail, since the original game ships no water sound. The splash is louder at speed.
+- While under the surface the quad gets exponential drag, 1.6/s horizontal and 2.4/s vertical, so it slows visibly on the HUD speed. Water is never solid. A restart teleport out of the water doesn't count as a crossing.
+- Headless hook: `TRYP_WATER_DROP=<tick>` drops the quad into the deepest visible water. In the AlpineRide lake the log shows entry at 14 m/s and exit at 11 m/s.
+- Test: `water_slabs_splash_and_drag_but_are_not_solid`. cargo test 92/92.

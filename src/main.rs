@@ -3581,6 +3581,116 @@ fn click_slot(seed: &mut u64, n: usize) -> usize {
 /// one-shot collision sounds (issue #14), synthesized: "thud" = a 120 ms
 /// low knock for a gate bump, "crash" = a 600 ms noisy crunch falling in
 /// pitch. 16-bit mono 22050 Hz, byte-rate = sample_rate * block_align.
+/// Water interaction (issue #183). A landmark is a water slab when it is
+/// flat (at most 2 m tall), wide and clearly blue. Frozen ice is pale, so
+/// it doesn't count. The surface is the slab's exact top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WaterRect {
+    x: f32,
+    z: f32,
+    hx: f32,
+    hz: f32,
+    top: f32,
+}
+
+fn water_rects(landmarks: &[Landmark]) -> Vec<WaterRect> {
+    landmarks
+        .iter()
+        .filter(|l| l.1.y <= 2.0 && l.1.x >= 10.0 && l.1.z >= 10.0 && l.2.b > l.2.r + 0.12)
+        .map(|l| WaterRect { x: l.0.x, z: l.0.z, hx: l.1.x * 0.5, hz: l.1.z * 0.5, top: l.0.y + l.1.y * 0.5 })
+        .collect()
+}
+
+/// the water surface height above `p`, if `p` is over a water slab
+fn water_surface(rects: &[WaterRect], p: Vec3) -> Option<f32> {
+    rects
+        .iter()
+        .filter(|w| (p.x - w.x).abs() <= w.hx && (p.z - w.z).abs() <= w.hz)
+        .map(|w| w.top)
+        .reduce(f32::max)
+}
+
+/// horizontal / vertical drag rates (1/s) while submerged
+const WATER_DRAG_H: f32 = 1.6;
+const WATER_DRAG_V: f32 = 2.4;
+
+/// velocity after one submerged step: exponential drag, a bit stronger
+/// vertically, so water slows the quad but never stops it dead
+fn water_drag(v: Vec3, dt: f32) -> Vec3 {
+    let h = (-WATER_DRAG_H * dt).exp();
+    Vec3::new(v.x * h, v.y * (-WATER_DRAG_V * dt).exp(), v.z * h)
+}
+
+/// splash droplet: position, velocity, seconds left
+type Droplet = (Vec3, Vec3, f32);
+
+/// a crown of droplets thrown up where the quad crossed the surface;
+/// more and faster droplets for a faster crossing
+fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
+    let mut st = seed | 1;
+    let mut rnd = move || {
+        st ^= st << 13;
+        st ^= st >> 17;
+        st ^= st << 5;
+        (st >> 8) as f32 / 16_777_216.0
+    };
+    let k = (speed / 12.0).clamp(0.3, 1.5);
+    let n = (18.0 + 30.0 * k) as usize;
+    (0..n)
+        .map(|_| {
+            let a = rnd() * std::f32::consts::TAU;
+            let out = (1.0 + rnd() * 3.0) * k;
+            let up = (3.0 + rnd() * 5.0) * k;
+            (at, Vec3::new(a.cos() * out, up, a.sin() * out), 0.6 + rnd() * 0.6)
+        })
+        .collect()
+}
+
+/// Splash one-shot (issue #183): synthesised, since the original game has
+/// no water sound to use. A bright noise burst for the slap, a low
+/// falling "plunk" body, and a short bubbly tail. 0.7 s, 16-bit mono
+/// 22050 Hz, byte-rate = sample_rate * block_align.
+fn make_splash() -> Vec<u8> {
+    let sr = 22050.0f32;
+    let dur = 0.7f32;
+    let n = (sr * dur) as usize;
+    let mut pcm = Vec::with_capacity(n * 2);
+    let mut rng = 0x5eed_f00du32;
+    let (mut lp, mut prev) = (0.0f32, 0.0f32);
+    let mut ph = 0.0f32;
+    for i in 0..n {
+        let t = i as f32 / sr;
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        let noise = (rng as f32 / u32::MAX as f32) * 2.0 - 1.0;
+        lp += (noise - lp) * 0.45;
+        let hp = lp - prev; // crude highpass: the hiss of the spray
+        prev = lp;
+        let slap = hp * 2.2 * (-t * 14.0).exp();
+        ph += (140.0 * (-t * 5.0).exp() + 60.0) / sr;
+        let plunk = (std::f32::consts::TAU * ph).sin() * 0.55 * (-t * 9.0).exp();
+        let bub = (std::f32::consts::TAU * ph * 7.0).sin() * 0.12 * (-t * 6.0).exp() * (t * 40.0).sin().abs();
+        let v = (slap + plunk + bub) * (t * 400.0).min(1.0);
+        pcm.extend_from_slice(&(((v * 0.8).clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&22050u32.to_le_bytes());
+    wav.extend_from_slice(&44100u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    wav
+}
+
 fn synth_hit(crash: bool) -> Vec<u8> {
     let sr = 22050.0f32;
     let dur = if crash { 0.6 } else { 0.12 };
@@ -4268,6 +4378,27 @@ fn gate_chevrons(g: &Gate, terrain: &Terrain, from: Vec3) -> Vec<(Vec3, f32, f32
             (Vec3::new(p.x, terrain.height(p.x, p.z).max(0.0) + 0.05, p.z), yaw, alpha)
         })
         .collect()
+}
+
+/// Parse a "x,y,z" env value into a Vec3; empty or malformed -> None.
+fn env_vec3(s: &str) -> Option<Vec3> {
+    let mut it = s.split(',').map(str::trim);
+    let x = it.next()?.parse().ok()?;
+    let y = it.next()?.parse().ok()?;
+    let z = it.next()?.parse().ok()?;
+    Some(Vec3::new(x, y, z))
+}
+
+/// The race start arch (issue #181): two side posts and the top bar, as
+/// (centre, full size) cubes. The bar spans past both posts and overlaps
+/// them vertically, so the frame reads as one continuous piece from any
+/// angle - the old version left a 1.6 m gap at each corner.
+fn start_arch_frame() -> Vec<(Vec3, Vec3)> {
+    vec![
+        (Vec3::new(-4.0, 2.2, -40.0), Vec3::new(0.5, 4.4, 0.5)),
+        (Vec3::new(4.0, 2.2, -40.0), Vec3::new(0.5, 4.4, 0.5)),
+        (Vec3::new(0.0, 4.2, -40.0), Vec3::new(9.0, 0.5, 0.5)),
+    ]
 }
 
 fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
@@ -5578,6 +5709,124 @@ fn make_cloud_texture() -> Texture2D {
     t
 }
 
+/// issue #77: the original gate palette, proven from the material graph
+/// (MI_Shapes_Gates_V1 -> M_Master_FPV_Gate -> T_Forme_Gates_V1_BC): teal
+/// and white ring bands separated by mustard lines. One period is 32 px -
+/// teal 14, white 14, mustard 4 - repeated over the 128 px strip so a gate
+/// bar shows four periods end to end at any distance.
+fn gate_band_rgb(x: u32) -> [f32; 3] {
+    const TEAL: [f32; 3] = [0.04, 0.52, 0.58];
+    const WHITE: [f32; 3] = [0.93, 0.93, 0.9];
+    const MUSTARD: [f32; 3] = [0.83, 0.64, 0.11];
+    match x % 32 {
+        0..=13 => TEAL,
+        14..=27 => WHITE,
+        _ => MUSTARD,
+    }
+}
+
+fn gate_ring_image() -> Image {
+    let (w, h) = (128u16, 16u16);
+    let mut bytes = vec![0u8; w as usize * h as usize * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let [r, g, b] = gate_band_rgb(x as u32);
+            // a touch of vertical shading so the ring reads as a tube
+            let k = 0.85 + 0.3 * (1.0 - ((y as f32 - 7.5) / 8.0).abs());
+            let o = ((y * w + x) * 4) as usize;
+            bytes[o] = (r * k * 255.0) as u8;
+            bytes[o + 1] = (g * k * 255.0) as u8;
+            bytes[o + 2] = (b * k * 255.0) as u8;
+            bytes[o + 3] = 255;
+        }
+    }
+    Image {
+        width: w,
+        height: h,
+        bytes,
+    }
+}
+
+fn make_gate_ring_texture() -> Texture2D {
+    let t = Texture2D::from_image(&gate_ring_image());
+    t.set_trilinear_mipmaps();
+    t
+}
+
+/// issue #77: the teardrop flags the original gates carry on their posts.
+/// A mustard drop with a white rim: circle head plus a tapered tail.
+fn teardrop_mask(x: i32, y: i32) -> bool {
+    let dx = x - 16;
+    let dy = y - 21;
+    if dx * dx + dy * dy <= 49 {
+        return true;
+    }
+    if (3..=21).contains(&y) {
+        let t = (21 - y) as f32 / 18.0;
+        let wdt = 7.0 * (1.0 - t);
+        return (x - 16).abs() as f32 <= wdt;
+    }
+    false
+}
+
+fn teardrop_image() -> Image {
+    let (w, h) = (32u16, 32u16);
+    let mut bytes = vec![0u8; w as usize * h as usize * 4];
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            if !teardrop_mask(x, y) {
+                continue;
+            }
+            let rim = !teardrop_mask(x + 1, y)
+                || !teardrop_mask(x - 1, y)
+                || !teardrop_mask(x, y + 1)
+                || !teardrop_mask(x, y - 1);
+            let (r, g, b) = if rim {
+                (0.93, 0.93, 0.9)
+            } else {
+                (0.83, 0.64, 0.11)
+            };
+            let o = ((y as u32 * w as u32 + x as u32) * 4) as usize;
+            bytes[o] = (r * 255.0) as u8;
+            bytes[o + 1] = (g * 255.0) as u8;
+            bytes[o + 2] = (b * 255.0) as u8;
+            bytes[o + 3] = 255;
+        }
+    }
+    Image {
+        width: w,
+        height: h,
+        bytes,
+    }
+}
+
+fn make_teardrop_texture() -> Texture2D {
+    let t = Texture2D::from_image(&teardrop_image());
+    t.set_trilinear_mipmaps();
+    t
+}
+
+/// issue #77 + #125 together: the ring now carries the original's teal/white
+/// stripe texture, and this tint keeps the flown/next feedback on top of it.
+/// Colour-blind mode keeps its orange-next / grey-flown / white-upcoming set;
+/// the default mode dims flown gates and leaves upcoming ones at full
+/// palette (the next-gate diamond marker carries the "next" identity).
+fn frame_tint(i: usize, next: usize, cb: bool) -> Color {
+    if cb {
+        if i == next {
+            Color::new(1.0, 0.55, 0.1, 1.0)
+        } else if i < next {
+            Color::new(0.35, 0.35, 0.35, 1.0)
+        } else {
+            Color::new(1.0, 1.0, 1.0, 1.0)
+        }
+    } else if i < next {
+        Color::new(0.38, 0.38, 0.38, 1.0)
+    } else {
+        Color::new(1.0, 1.0, 1.0, 1.0)
+    }
+}
+
 /// One frame of the cloud layer: camera-facing billboards, unlit white with
 /// per-cloud alpha, frustum- and sun-culled. Drawn after the sky and before
 /// the world so terrain and props occlude them.
@@ -5973,11 +6222,20 @@ async fn main() {
     // soft cloud puffs for the drifting billboard layer (issue #80)
     let cloud_tex = make_cloud_texture();
     let glare_tex = make_glare_texture();
+    // issue #77: the original's teal/white ring bands + teardrop flags
+    let ring_tex = make_gate_ring_texture();
+    let tear_tex = make_teardrop_texture();
     let glare_mat = load_glare_material();
     // world material with distance fog (issue #15)
     let fog_mat = load_fog_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     let look_dev = std::env::var("TRYP_LOOKDEV").is_ok();
+    let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
+    // issue #77: TRYP_GATECAM=n parks the camera 14 m in front of gate n
+    let gate_cam = std::env::var("TRYP_GATECAM")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok());
+    let cam_tgt = env_vec3(&std::env::var("TRYP_CAMTGT").unwrap_or_default());
     let tryp_rth = std::env::var("TRYP_RTH").is_ok();
     let quad_mesh = build_quad_mesh();
     // per-world ground library: every decoded world surface that exists on
@@ -6629,6 +6887,12 @@ async fn main() {
     let mut gate_streak = 0u32;
     let mut combo = Combo::default();
     let mut decals: Vec<Decal> = Vec::new();
+    // water interaction (issue #183)
+    let snd_splash = macroquad::audio::load_sound_from_bytes(&make_splash()).await.ok();
+    let mut droplets: Vec<Droplet> = Vec::new();
+    let mut was_wet = false;
+    let mut splash_n = 0u32;
+    let water_drop: Option<u32> = std::env::var("TRYP_WATER_DROP").ok().and_then(|v| v.parse().ok());
     // DisqualifySphere: >0 runs the DQ pause before the restart
     let mut disq_t = -1.0f32;
     // AC_GhostRecorder: current-run trace and the best run for replay
@@ -7819,6 +8083,36 @@ async fn main() {
                 !menu,
             );
             gmeter.update(drone.vel, dt);
+            // water (issue #183): splash on crossing the surface, drag while
+            // under it; never solid
+            {
+                let water = water_rects(&landmarks);
+                let wet = water_surface(&water, drone.pos).is_some_and(|top| drone.pos.y < top);
+                // a restart teleport out of the water is not a crossing
+                let surf = water_surface(&water, drone.pos);
+                if wet != was_wet && surf.is_some() {
+                    let top = surf.unwrap_or(drone.pos.y);
+                    let at = Vec3::new(drone.pos.x, top, drone.pos.z);
+                    let sp = drone.vel.length();
+                    splash_n = splash_n.wrapping_add(1);
+                    droplets.extend(splash_burst(at, sp, splash_n.wrapping_mul(2_654_435_761)));
+                    droplets.truncate(400);
+                    if let Some(snd) = &snd_splash {
+                        macroquad::audio::play_sound(
+                            snd,
+                            macroquad::audio::PlaySoundParams {
+                                looped: false,
+                                volume: ((0.35 + sp / 20.0).min(1.0) * mv).clamp(0.0, 1.0),
+                            },
+                        );
+                    }
+                    eprintln!("water: {} at {:.1} m/s", if wet { "entry" } else { "exit" }, sp);
+                }
+                if wet {
+                    drone.vel = water_drag(drone.vel, dt);
+                }
+                was_wet = wet;
+            }
             // obstacles are hard bodies (issue #29); breakable ones snap or
             // topple when hit hard enough (issue #30)
             for o in obstacles.iter_mut() {
@@ -7856,6 +8150,29 @@ async fn main() {
                         drone.vel = drone.vel - delta * vn * 1.5;
                     }
                 }
+            }
+        }
+        // dev hook: TRYP_WATER_DROP=<tick> drops the quad into the deepest
+        // visible water of the world (issue #183 verification)
+        if water_drop == Some(tick) {
+            let mut best: Option<(f32, Vec3)> = None;
+            for w in water_rects(&landmarks) {
+                for i in 0..9 {
+                    for j in 0..9 {
+                        let x = w.x + (i as f32 / 8.0 - 0.5) * 1.8 * w.hx;
+                        let z = w.z + (j as f32 / 8.0 - 0.5) * 1.8 * w.hz;
+                        let depth = w.top - terrain.height(x, z);
+                        if best.is_none_or(|b| depth > b.0) {
+                            best = Some((depth, Vec3::new(x, w.top, z)));
+                        }
+                    }
+                }
+            }
+            if let Some((depth, p)) = best {
+                drone.pos = p + Vec3::new(0.0, 0.8, 0.0);
+                drone.vel = Vec3::new(0.0, -15.0, -6.0);
+                drone.on_pad = false;
+                eprintln!("water drop: depth {depth:.1} m at {p:?}");
             }
         }
         // dev hook: TRYP_CRASH_AT=<tick> slams the drone into the ground
@@ -8373,6 +8690,21 @@ async fn main() {
             cam.up = Vec3::new(0.0, 0.0, -1.0);
             cam.fovy = 70f32.to_radians();
         }
+        // dev hook (#181): TRYP_CAMPOS / TRYP_CAMTGT park the camera for
+        // close-up geometry checks; defaults to looking at the start arch
+        if let Some(p) = cam_pos {
+            cam.position = p;
+            cam.target = cam_tgt.unwrap_or(Vec3::new(0.0, 4.0, -40.0));
+            cam.up = Vec3::Y;
+        }
+        // issue #77: park in front of a course gate to check its palette
+        if let Some(gi) = gate_cam {
+            if let Some(g) = gates.get(gi) as Option<&Gate> {
+                cam.position = g.c - g.normal() * 14.0 + Vec3::new(0.0, 3.0, 0.0);
+                cam.target = g.c + Vec3::new(0.0, g.height() * 0.5, 0.0);
+                cam.up = Vec3::Y;
+            }
+        }
         // photo mode (issue #97): the free camera starts where the view
         // was; WASD moves, Q/E sink/rise, arrows or right-drag look, Shift
         // is fast. The flight keys' throttle state is restored on exit.
@@ -8588,6 +8920,22 @@ async fn main() {
                 }
             }
         }
+        // splash droplets (issue #183): fall under gravity and fade
+        {
+            let ddt = if paused || photo { 0.0 } else { get_frame_time().min(0.05) };
+            for d in droplets.iter_mut() {
+                d.1.y -= 9.81 * ddt;
+                d.0 += d.1 * ddt;
+                d.2 -= ddt;
+            }
+            droplets.retain(|d| d.2 > 0.0);
+            for d in &droplets {
+                if frustum.sees(d.0, 0.2) {
+                    let a = (d.2 / 0.4).min(1.0);
+                    draw_cube(d.0, Vec3::splat(0.14), None, Color::new(0.85, 0.93, 1.0, 0.85 * a));
+                }
+            }
+        }
         // crash marks (issue #45): two stacked flat boxes on the slope, a
         // wide soft rim and a darker core, fading out over 30 s
         {
@@ -8639,38 +8987,30 @@ async fn main() {
                 }
             }
         }
-        // runway
-        draw_cube(Vec3::new(0.0, 0.03, 40.0), Vec3::new(480.0, 0.06, 16.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
-        draw_cube(Vec3::new(0.0, 0.07, 40.0), Vec3::new(480.0, 0.02, 0.5), None, WHITE);
-        // start arch at the race line (BP_RaceStart): posts + lit beacon,
-        // amber while the countdown runs, green at GO
-        for sx in [-4.0f32, 4.0f32] {
+        // runway + start arch at the race line (BP_RaceStart): race courses
+        // only - freestyle is an open playground and has no start gate or pad
+        // (#181). Posts + top bar are one continuous frame; the beacon on
+        // top is amber while the countdown runs, green at GO.
+        if race_mode != 1 {
+            draw_cube(Vec3::new(0.0, 0.03, 40.0), Vec3::new(480.0, 0.06, 16.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
+            draw_cube(Vec3::new(0.0, 0.07, 40.0), Vec3::new(480.0, 0.02, 0.5), None, WHITE);
+            for (c, sz) in start_arch_frame() {
+                draw_cube(c, sz, None, Color::new(0.85, 0.85, 0.88, 1.0));
+            }
+            let lamp = if countdown <= 0.0 {
+                (0.3, 1.0, 0.4)
+            } else if (tick / 30) % 2 == 0 {
+                (1.0, 0.8, 0.2)
+            } else {
+                (0.25, 0.2, 0.1)
+            };
             draw_cube(
-                Vec3::new(sx, 2.0, -40.0),
-                Vec3::new(0.4, 4.0, 0.4),
+                Vec3::new(0.0, 4.6, -40.0),
+                Vec3::new(0.5, 0.6, 0.3),
                 None,
-                Color::new(0.85, 0.85, 0.88, 1.0),
+                Color::new(lamp.0, lamp.1, lamp.2, 1.0),
             );
         }
-        draw_cube(
-            Vec3::new(0.0, 4.2, -40.0),
-            Vec3::new(4.4, 0.35, 0.35),
-            None,
-            Color::new(0.85, 0.85, 0.88, 1.0),
-        );
-        let lamp = if countdown <= 0.0 {
-            (0.3, 1.0, 0.4)
-        } else if (tick / 30) % 2 == 0 {
-            (1.0, 0.8, 0.2)
-        } else {
-            (0.25, 0.2, 0.1)
-        };
-        draw_cube(
-            Vec3::new(0.0, 4.8, -40.0),
-            Vec3::new(0.5, 0.3, 0.3),
-            None,
-            Color::new(lamp.0, lamp.1, lamp.2, 1.0),
-        );
         // per-world landmarks (factory cluster for industrial worlds,
         // buildings, pines, pyramids, grandstands, barns), built per race
         for (c, sz, col) in &landmarks {
@@ -8690,8 +9030,8 @@ async fn main() {
             let side = g.side(); // lateral
             let nrm = g.normal(); // gate plane normal = direction of travel
             let up = Vec3::new(0.0, 1.0, 0.0);
-            let (gcol, gcorner) = gate_colors(i, drone.next, 26, set_cb);
-            let col = if g.flash > 0.0 { WHITE } else { gcol };
+            let (_, gcorner) = gate_colors(i, drone.next, 26, set_cb);
+            let col = if g.flash > 0.0 { WHITE } else { frame_tint(i, drone.next, set_cb) };
             let hw = g.half_width();
             let ht = g.height();
             // support legs: the opening floats 1-7 m up, so stand the frame
@@ -8713,7 +9053,7 @@ async fn main() {
             if g.shape != 6 {
                 for s in [-1.0f32, 1.0f32] {
                     let p = g.c + side * (s * hw);
-                    draw_mesh(&bar3d(p, p + up * ht, nrm, 0.2, col, None));
+                    draw_mesh(&bar3d(p, p + up * ht, nrm, 0.2, col, Some(ring_tex.clone())));
                 }
                 draw_mesh(&bar3d(
                     g.c + side * hw + up * ht,
@@ -8721,16 +9061,37 @@ async fn main() {
                     nrm,
                     0.2,
                     col,
-                    None,
+                    Some(ring_tex.clone()),
                 ));
             } else {
                 // triangle: apex above centre, base across the opening
                 let apex = g.c + up * (ht + 1.0);
                 let bl = g.c - side * hw;
                 let br = g.c + side * hw;
-                draw_mesh(&bar3d(bl, apex, nrm, 0.2, col, None));
-                draw_mesh(&bar3d(apex, br, nrm, 0.2, col, None));
-                draw_mesh(&bar3d(br, bl, nrm, 0.2, col, None));
+                draw_mesh(&bar3d(bl, apex, nrm, 0.2, col, Some(ring_tex.clone())));
+                draw_mesh(&bar3d(apex, br, nrm, 0.2, col, Some(ring_tex.clone())));
+                draw_mesh(&bar3d(br, bl, nrm, 0.2, col, Some(ring_tex.clone())));
+            }
+            // teardrop flags on the post tops (issue #77), facing the
+            // direction of travel like the banners
+            if g.shape != 6 {
+                for s in [-1.0f32, 1.0f32] {
+                    let bc = g.c + side * (s * hw) + up * (ht + 0.62) + nrm * 0.04;
+                    let a = side * 0.42;
+                    let b = up * 0.62;
+                    let tc = WHITE;
+                    let vs = vec![
+                        Vertex::new2(bc - a - b, vec2(0.0, 1.0), tc),
+                        Vertex::new2(bc - a + b, vec2(0.0, 0.0), tc),
+                        Vertex::new2(bc + a + b, vec2(1.0, 0.0), tc),
+                        Vertex::new2(bc + a - b, vec2(1.0, 1.0), tc),
+                    ];
+                    draw_mesh(&Mesh {
+                        vertices: vs,
+                        indices: vec![0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2],
+                        texture: Some(tear_tex.clone()),
+                    });
+                }
             }
             // banner facing the direction of travel, mounted ABOVE the top
             // bar: it used to be centred at 0.8 x height with +-2 m extent,
@@ -12007,5 +12368,140 @@ mod photo97_ceiling_tests {
                 assert!(!scatter_blocked(o.p, o.r, &marks, &free), "{w}: {:?} at {}", o.sp, o.p);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod start_gate181_tests {
+    use super::*;
+
+    /// The top bar must overlap both posts in x and y, so the frame has no
+    /// corner gap at any angle (the reported bug was three floating pieces).
+    #[test]
+    fn start_arch_frame_has_no_corner_gaps() {
+        let f = start_arch_frame();
+        assert_eq!(f.len(), 3, "two posts and one top bar");
+        let bar = f[2];
+        let bar_x = (bar.0.x - bar.1.x * 0.5, bar.0.x + bar.1.x * 0.5);
+        let bar_y = (bar.0.y - bar.1.y * 0.5, bar.0.y + bar.1.y * 0.5);
+        for i in [0usize, 1] {
+            let post = f[i];
+            let px = (post.0.x - post.1.x * 0.5, post.0.x + post.1.x * 0.5);
+            let py = (post.0.y - post.1.y * 0.5, post.0.y + post.1.y * 0.5);
+            let ox = bar_x.1.min(px.1) - bar_x.0.max(px.0);
+            let oy = bar_y.1.min(py.1) - bar_y.0.max(py.0);
+            assert!(ox > 0.3, "post {i} must bite into the bar laterally: {ox}");
+            assert!(oy > 0.1, "post {i} must bite into the bar vertically: {oy}");
+        }
+    }
+
+    /// The beacon sits on the bar, not floating above it.
+    #[test]
+    fn start_beacon_overlaps_the_bar() {
+        let f = start_arch_frame();
+        let bar = f[2];
+        let beacon = (Vec3::new(0.0, 4.6, -40.0), Vec3::new(0.5, 0.6, 0.3));
+        let by = (beacon.0.y - beacon.1.y * 0.5, beacon.0.y + beacon.1.y * 0.5);
+        let ay = (bar.0.y - bar.1.y * 0.5, bar.0.y + bar.1.y * 0.5);
+        let oy = by.1.min(ay.1) - by.0.max(ay.0);
+        assert!(oy > 0.05, "beacon must overlap the bar: {oy}");
+    }
+
+    #[test]
+    fn env_vec3_parses_or_rejects() {
+        assert_eq!(env_vec3("1,2,3"), Some(Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(env_vec3("-14.5, 3, -58"), Some(Vec3::new(-14.5, 3.0, -58.0)));
+        assert_eq!(env_vec3(""), None);
+        assert_eq!(env_vec3("1,2"), None);
+        assert_eq!(env_vec3("a,b,c"), None);
+    }
+
+    #[test]
+    fn water_slabs_splash_and_drag_but_are_not_solid() {
+        let lake: Landmark = (Vec3::new(0.0, -1.0, 0.0), Vec3::new(40.0, 1.5, 60.0), Color::new(0.18, 0.38, 0.50, 1.0));
+        let ice: Landmark = (Vec3::new(100.0, -1.0, 0.0), Vec3::new(40.0, 1.0, 40.0), Color::new(0.88, 0.92, 0.97, 1.0));
+        let hall: Landmark = (Vec3::new(-100.0, 5.0, 0.0), Vec3::new(20.0, 11.0, 20.0), Color::new(0.2, 0.3, 0.6, 1.0));
+        let w = water_rects(&[lake, ice, hall]);
+        assert_eq!(w.len(), 1, "only the blue flat slab is water");
+        // the surface is the slab top exactly, not its centre
+        assert_eq!(water_surface(&w, Vec3::new(5.0, 3.0, 10.0)), Some(-0.25));
+        assert_eq!(water_surface(&w, Vec3::new(25.0, 0.0, 0.0)), None);
+        // drag slows, more vertically, and never reverses or stops dead
+        let v0 = Vec3::new(10.0, -10.0, 0.0);
+        let mut v = v0;
+        for _ in 0..30 {
+            v = water_drag(v, 1.0 / 60.0);
+        }
+        assert!(v.x < v0.x && v.x > 4.0, "{v}");
+        assert!(v.y.abs() < v.x.abs(), "vertical drag stronger: {v}");
+        // a faster crossing throws more droplets, all upward at first
+        let slow = splash_burst(Vec3::ZERO, 3.0, 7);
+        let fast = splash_burst(Vec3::ZERO, 18.0, 7);
+        assert!(fast.len() > slow.len());
+        assert!(fast.iter().all(|d| d.1.y > 0.0 && d.2 > 0.0));
+        // the splash one-shot is a valid RIFF
+        let wav = make_splash();
+        assert_eq!(&wav[0..4], b"RIFF");
+        let sr = u32::from_le_bytes(wav[24..28].try_into().unwrap());
+        let br = u32::from_le_bytes(wav[28..32].try_into().unwrap());
+        let ba = u16::from_le_bytes(wav[32..34].try_into().unwrap()) as u32;
+        assert_eq!(br, sr * ba);
+    }
+}
+#[cfg(test)]
+mod gate77_tests {
+    use super::*;
+
+    #[test]
+    fn gate_band_pattern_is_teal_white_mustard_with_a_32px_period() {
+        let teal = gate_band_rgb(0);
+        let white = gate_band_rgb(14);
+        let mustard = gate_band_rgb(28);
+        assert!(teal[1] > teal[0] && teal[2] > teal[0], "teal band: {teal:?}");
+        assert!(white[0] > 0.9 && white[1] > 0.9, "white band: {white:?}");
+        assert!(mustard[0] > 0.7 && mustard[2] < 0.2, "mustard band: {mustard:?}");
+        assert_eq!(gate_band_rgb(32), teal, "period must be 32 px");
+        // four full periods fit the 128 px strip
+        for p in 0..4u32 {
+            assert_eq!(gate_band_rgb(p * 32), teal);
+            assert_eq!(gate_band_rgb(p * 32 + 14), white);
+            assert_eq!(gate_band_rgb(p * 32 + 28), mustard);
+        }
+    }
+
+    #[test]
+    fn teardrop_mask_is_a_drop_not_a_square() {
+        assert!(teardrop_mask(16, 21), "head centre must be filled");
+        assert!(teardrop_mask(16, 3), "apex must be filled");
+        assert!(teardrop_mask(10, 21), "head rim must be filled");
+        assert!(!teardrop_mask(0, 31), "corner must stay transparent");
+        assert!(!teardrop_mask(16, 29), "below the head must stay transparent");
+        assert!(!teardrop_mask(2, 10), "outside the tail taper must be transparent");
+    }
+
+    #[test]
+    fn gate_ring_image_is_opaque_and_wide_enough() {
+        let img = gate_ring_image();
+        assert_eq!((img.width, img.height), (128, 16));
+        assert_eq!(img.bytes.len(), 128 * 16 * 4);
+        assert!(img.bytes.chunks(4).all(|px| px[3] == 255), "ring strip is opaque");
+    }
+
+    #[test]
+    fn frame_tint_keeps_flown_next_feedback_on_top_of_the_palette() {
+        // default mode: flown gates dim, upcoming gates full palette
+        let flown = frame_tint(0, 5, false);
+        let upcoming = frame_tint(5, 5, false);
+        let next = frame_tint(5, 5, false);
+        assert!(flown.r < 0.5 && (flown.r - flown.g).abs() < 1e-3, "flown dim: {flown:?}");
+        assert_eq!(upcoming, next);
+        assert!(upcoming.r > 0.99, "upcoming full palette: {upcoming:?}");
+        // colour-blind mode keeps its orange / grey / white set
+        let cb_next = frame_tint(5, 5, true);
+        let cb_flown = frame_tint(0, 5, true);
+        let cb_upcoming = frame_tint(7, 5, true);
+        assert!(cb_next.r > cb_next.g && cb_next.g > cb_next.b, "cb next orange: {cb_next:?}");
+        assert!(cb_flown.r < 0.5, "cb flown dim: {cb_flown:?}");
+        assert!(cb_upcoming.r > 0.99, "cb upcoming white: {cb_upcoming:?}");
     }
 }
