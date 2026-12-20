@@ -600,6 +600,28 @@ const BATT_R: f32 = 0.013 * 6.0 / 6.0; // per-cell ohms, sag applied per pack
 /// world is a 2 km basin: flat race corridor, undulating pit floor, a
 /// per-angle cliff step out to ~140 m, then plateau hills toward +180 m.
 /// Steep triangles go to the cliff mesh, gentle ones to grass.
+/// deterministic lattice hash in [0,1) for value noise
+fn vn_hash(x: f32, z: f32, s: f32) -> f32 {
+    let t = (x * 127.1 + z * 311.7 + s * 74.7).sin() * 43758.5453;
+    t - t.floor()
+}
+
+/// bilinear value noise in [0,1); the octaves of this drive the terrain
+/// fbm so maps stop looking like one big sine wave
+fn vnoise2(x: f32, z: f32, s: f32) -> f32 {
+    let xi = x.floor();
+    let zi = z.floor();
+    let xf = x - xi;
+    let zf = z - zi;
+    let u = xf * xf * (3.0 - 2.0 * xf);
+    let v = zf * zf * (3.0 - 2.0 * zf);
+    let a = vn_hash(xi, zi, s);
+    let b = vn_hash(xi + 1.0, zi, s);
+    let c = vn_hash(xi, zi + 1.0, s);
+    let d = vn_hash(xi + 1.0, zi + 1.0, s);
+    a * (1.0 - u) * (1.0 - v) + b * u * (1.0 - v) + c * (1.0 - u) * v + d * u * v
+}
+
 fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh, Terrain) {
     const N: usize = 160;
     const HALF: f32 = 1000.0;
@@ -633,9 +655,17 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 ss(((x - cx).abs() - pal.course.corridor) / 60.0)
             };
             let rough = pal.course.rough;
+            // fbm octaves on top of the base sine: 167 m / 71 m / 33 m
+            // wavelengths so hills read as hills, not corrugation. Kept
+            // above two grid cells (12.5 m) so the 160x160 sheet never
+            // aliases the detail away.
+            let fbm = 9.0 * (vnoise2(x * 0.006, z * 0.006, pal.seed) - 0.5)
+                + 4.5 * (vnoise2(x * 0.014, z * 0.014, pal.seed + 3.7) - 0.5)
+                + 2.2 * (vnoise2(x * 0.030, z * 0.030, pal.seed + 9.1) - 0.5);
             let und = rough * f
                 * (5.0 * (x * 0.013 + pal.seed).sin() * (z * 0.011 + pal.seed * 0.7).cos()
-                    + 2.5 * (x * 0.031 + 1.7 + pal.seed).sin() * (z * 0.027 + pal.seed * 1.3).sin());
+                    + 2.5 * (x * 0.031 + 1.7 + pal.seed).sin() * (z * 0.027 + pal.seed * 1.3).sin())
+                + rough * f * fbm;
             // undulating pit floor between the corridor and the cliff foot;
             // faded out inside the race corridor or the course floor sinks
             let pf = ss((rr - 200.0) / 230.0) * f;
@@ -676,11 +706,18 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let p = Vec3::new(x, y, z);
             h[j * (N + 1) + i] = y;
             // shared grid vertices, one copy per mesh type (uv differs)
-            // dusty quarry-floor tint: the promo shots show grey/tan gravel
+            // dusty quarry-floor tint: the promo shots show grey/tan gravel;
+            // per-vertex speckle breaks up the flat tint at close range
+            let jt = 0.94 + 0.12 * vnoise2(x * 0.05, z * 0.05, pal.seed + 5.0);
             gv.push(Vertex::new2(
                 p,
                 vec2(x / tile, z / tile),
-                Color::new(pal.ground[0], pal.ground[1], pal.ground[2], 1.0),
+                Color::new(
+                    pal.ground[0] * jt,
+                    pal.ground[1] * jt,
+                    pal.ground[2] * jt,
+                    1.0,
+                ),
             ));
             cv.push(Vertex::new2(
                 p,
@@ -730,6 +767,20 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let n = Vec3::new(-dx, 1.0, -dz).normalize();
             let k = lambert(n, pal.sun, false);
             let v = j * (N + 1) + i;
+            // steep faces wear the cliff rock colour on the ground mesh too,
+            // so slopes read as rock instead of stretched ground texture
+            let sl = ((1.0 - n.y) * 4.0).clamp(0.0, 1.0);
+            if sl > 0.0 {
+                let g = gv[v].color;
+                let c = pal.cliff;
+                let mixc = |a: f32, b: f32| (a * (1.0 - sl) + b * sl).clamp(0.0, 1.0) * 255.0;
+                gv[v].color = [
+                    mixc(g[0] as f32 / 255.0, c[0]) as u8,
+                    mixc(g[1] as f32 / 255.0, c[1]) as u8,
+                    mixc(g[2] as f32 / 255.0, c[2]) as u8,
+                    g[3],
+                ];
+            }
             gv[v].color = shade(gv[v].color, k, pal.sun_col);
             cv[v].color = shade(cv[v].color, k, pal.sun_col);
         }
@@ -9369,6 +9420,20 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn value_noise_is_bounded_and_deterministic() {
+        for i in 0..2000 {
+            let x = (i as f32) * 0.37 - 300.0;
+            let z = (i as f32) * 0.53 + 120.0;
+            let a = vnoise2(x, z, 1.7);
+            let b = vnoise2(x, z, 1.7);
+            assert_eq!(a, b, "non-deterministic at {x} {z}");
+            assert!((0.0..=1.0).contains(&a), "out of range {a} at {x} {z}");
+        }
+        // neighbours at lattice points are independent, not smooth copies
+        assert!(vnoise2(10.0, 10.0, 0.0) != vnoise2(10.0, 11.0, 0.0));
+    }
+
     fn wind_loop_is_a_valid_seamless_4s_plus_wav() {
         let w = make_wind();
         assert_eq!(&w[0..4], b"RIFF");
