@@ -29,7 +29,23 @@
    "Spots_QV_QuarryMountain",
    "Spots_QV_QuarryStorage",
    "Spots_QV_VillagesValley"
-  ]
+  ],
+  "challenge_targets": {
+   "AroundAndDown": 41.5,
+   "CloseToGround": 47.5,
+   "EasyDiveFactory": 51.5,
+   "LittleSewerVisit": 53,
+   "MetalCorridor": 50,
+   "QuarryCliffs": 52,
+   "QuarryGap": 36.5,
+   "QuarryTour": 38.5,
+   "SharpTurn": 41,
+   "SiloGap": 37,
+   "StarterSlope": 48.5,
+   "TowersOpenings": 54,
+   "TyreCorridor": 37.5,
+   "tightDrop": 54
+  }
  },
  {
   "world": "AlpineRide",
@@ -63,7 +79,23 @@
    "Spots_AR_LakeSideRuins",
    "Spots_AR_RuinsCastle",
    "Spots_AR_RuinsTopLake"
-  ]
+  ],
+  "challenge_targets": {
+   "AlpineRuinsCrissCross": 41.5,
+   "DiveIt": 57,
+   "EagleTower": 42,
+   "EagleWindows": 54,
+   "EasyExplore": 47,
+   "GroundHugging": 50.5,
+   "RuinedCastleDrop": 51.5,
+   "RuinsPowerLoop": 49.5,
+   "RuinsSimple": 43,
+   "SlalomValley": 44,
+   "SpeedTest": 42,
+   "ThroughRockAndTrees": 54.5,
+   "castleTour": 59.5,
+   "ruinsPlank": 42
+  }
  },
  {
   "world": "DesertLostTemple",
@@ -97,7 +129,25 @@
    "Spots_DLT_LostTemple",
    "Spots_DLT_OldRuinsInTheDesert",
    "Spots_DLT_Pyramids"
-  ]
+  ],
+  "challenge_targets": {
+   "ArchPowerLoop": 53,
+   "EasyPowerLoops": 46.5,
+   "EasySpeedTest": 64,
+   "FullinPalm": 46.5,
+   "GetSomePrecision": 47.5,
+   "HotAirBallonPowerLoop": 56.5,
+   "PyramidYawRoll": 51.5,
+   "Slalom": 56.5,
+   "TempleRun": 57.5,
+   "WarmingUp": 59.5,
+   "WaterSkipping": 58.5,
+   "crashedPlaned": 52.5,
+   "soukEntrance_hard": 56.5,
+   "soukEntrance_hard_medium": 56.5,
+   "soukGap": 45.5,
+   "soukTour": 55.5
+  }
  },
  {
   "world": "WinterMood",
@@ -138,7 +188,24 @@
    "Spot_SO_SkiLift",
    "Spot_SO_SnowPark",
    "Spot_SO_WarehouseInside"
-  ]
+  ],
+  "challenge_targets": {
+   "ArcticRun": 55,
+   "BridgeDive": 59,
+   "BusTunnel": 51.5,
+   "CabinLoop": 50,
+   "ConstructionSlalom": 55,
+   "CraneIsHOT": 56.5,
+   "DamMaintenance": 52,
+   "DamSkating": 65,
+   "DeliveryRun": 67,
+   "LetsTakeTheBus": 59.5,
+   "SkiLiftSpiral": 67,
+   "StationEntrance": 66.5,
+   "Telecabins": 59.5,
+   "TowerDive": 54,
+   "deepcliffdive": 62.5
+  }
  },
  {
   "world": "SanCarlo",
@@ -173,13 +240,15 @@
    "TunnelEndurance"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "Forges",
   "races": [],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "Stadium",
@@ -189,7 +258,8 @@
    "Stadium"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "Alizol",
@@ -197,7 +267,8 @@
    "Alizol"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "Bardwell",
@@ -205,7 +276,8 @@
    "Bardwell"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "CementFactory",
@@ -214,7 +286,8 @@
    "CementFactory"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "Luminy",
@@ -223,7 +296,8 @@
    "Luminy"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "MegaBando",
@@ -231,7 +305,8 @@
    "Megabando"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "Rudersdorf",
@@ -240,7 +315,8 @@
    "RudersrofEndurance"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "ChinaRace",
@@ -249,7 +325,8 @@
    "WalkInThePark"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "IronMine",
@@ -257,7 +334,8 @@
    "MineLoop"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "61RA",
@@ -266,7 +344,8 @@
    "SecondRace"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "Paris",
@@ -277,7 +356,8 @@
    "roadToEiffel"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "Disney",
@@ -286,7 +366,8 @@
    "Disnay_BandoLoversGP26x3Laps"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "Festival",
@@ -294,7 +375,8 @@
    "Festival"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "SpecialBeef",
@@ -302,13 +384,15 @@
    "SpecialBeef"
   ],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "OderTwins",
   "races": [],
   "challenges": [],
-  "spots": []
+  "spots": [],
+  "challenge_targets": {}
  },
  {
   "world": "Fjordland",
@@ -318,6 +402,7 @@
    "Spot_FJ_Cliffside",
    "Spot_FJ_Boathouse",
    "Spot_FJ_Village"
-  ]
+  ],
+  "challenge_targets": {}
  }
 ]

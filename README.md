@@ -219,6 +219,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
   7.35, only tiny index-like pockets at 0x0 / 0x640 / 0x4ba80).
 
 ## Done since parking
+- Original race/challenge/arm SFX: the game's own gate chime, better-time
+  sting, arm/disarm and challenge start/win/lose stings, BINKA-decoded and
+  RMS-normalised, now wired to gate crossings (with a better-time variant
+  when you beat the ghost best), arming, DQ, challenge timer expiry and
+  challenge finishes; the synth blips remain as fallback.
 
 - Terrain realism (PR #165): every map heightfield now sums three value-noise octaves (167/71/33 m) on top of the old sine base, steep faces blend the ground tint into the cliff rock colour using the baked normals, and a per-vertex speckle breaks up the flat floor tint. Maps stopped reading as one big sine wave under a flat colour.
 - Trick naming (issue #95): full rotations are tracked as world-frame
