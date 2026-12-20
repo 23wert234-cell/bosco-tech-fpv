@@ -2298,6 +2298,29 @@ fn ymd_from_days(z: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
+/// Photo mode (issue #97): free-camera look direction for a yaw (rad,
+/// 0 looks down -Z, positive turns left like the drone) and a pitch (rad,
+/// positive looks up, clamped short of straight up/down)
+fn photo_dir(yaw: f32, pitch: f32) -> Vec3 {
+    let p = pitch.clamp(-1.5, 1.5);
+    Vec3::new(-yaw.sin() * p.cos(), p.sin(), -yaw.cos() * p.cos())
+}
+
+/// one free-camera move: `fwd` / `strafe` / `rise` in -1..1, along the
+/// level heading so W never digs into the ground when looking down
+fn photo_move(pos: Vec3, yaw: f32, fwd: f32, strafe: f32, rise: f32, speed: f32, dt: f32) -> Vec3 {
+    let f = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+    let r = Vec3::new(-f.z, 0.0, f.x);
+    pos + (f * fwd + r * strafe + Vec3::Y * rise) * speed * dt
+}
+
+/// file name for a photo taken at unix time `secs`
+fn photo_name(secs: i64) -> String {
+    let (y, m, d) = ymd_from_days(secs.div_euclid(86_400));
+    let t = secs.rem_euclid(86_400);
+    format!("data/photos/{y:04}-{m:02}-{d:02}_{:02}{:02}{:02}.png", t / 3600, t / 60 % 60, t % 60)
+}
+
 fn today() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -6386,6 +6409,17 @@ async fn main() {
         countdown = 0.0;
     }
     let mut paused = false;
+    // photo mode (issue #97): F2 freezes the sim, hides the HUD and frees
+    // the camera; Enter / F12 saves a clean frame to data/photos/
+    let mut photo = std::env::var("TRYP_PHOTO").is_ok();
+    let mut photo_pos = Vec3::ZERO;
+    let mut photo_yaw = 0.0f32;
+    let mut photo_pitch = 0.0f32;
+    let mut photo_init = photo;
+    let mut photo_flash = 0.0f32;
+    let mut photo_snap = false;
+    let mut photo_thr = 0.0f32;
+    let mut photo_mouse: Option<(f32, f32)> = None;
     // issue #92: return-to-home autopilot state (H toggles)
     let mut go_flash = 0.0f32;
     let mut cd_prev = 4i32;
@@ -6535,7 +6569,7 @@ async fn main() {
             paused = true; // headless shot of the pause overlay
             eprintln!("pause forced by env");
         }
-        if countdown > 0.0 && !menu && !paused {
+        if countdown > 0.0 && !menu && !paused && !photo {
             countdown -= dt;
             drone.racing = false;
             let c = countdown.ceil() as i32;
@@ -7454,11 +7488,29 @@ async fn main() {
                     pb != KeyCode::Escape && is_key_pressed(pb)
                 })
         {
-            paused = !paused;
-            eprintln!("pause: {paused}");
+            if photo {
+                photo = false; // ESC leaves photo mode first
+                kbd_thr = photo_thr;
+                eprintln!("photo: off");
+            } else {
+                paused = !paused;
+                eprintln!("pause: {paused}");
+            }
+        }
+        if !menu && !paused && is_key_pressed(KeyCode::F2) {
+            photo = !photo;
+            if photo {
+                photo_init = true;
+            } else {
+                kbd_thr = photo_thr;
+            }
+            eprintln!("photo: {}", if photo { "on" } else { "off" });
+        }
+        if menu || paused {
+            photo = false;
         }
         // results card: Q goes to the menu (R retry is the usual reset)
-        if drone.finished && !paused && !menu && is_key_pressed(KeyCode::Q) {
+        if drone.finished && !paused && !menu && !photo && is_key_pressed(KeyCode::Q) {
             menu = true;
             menu_sub = 0;
             menu_sel = 0;
@@ -7525,7 +7577,7 @@ async fn main() {
         // drone and its motors keep living behind it. Only the ESC pause
         // (PAUSED overlay) stops the sim. The old `!menu` gate froze the
         // quad mid-air with its motor droning at the last throttle.
-        if !paused {
+        if !paused && !photo {
             if flip && drone.racing {
                 pit = 1.0; // forced full-forward: proves acro keeps looping
             }
@@ -7744,7 +7796,7 @@ async fn main() {
             finish_wall = None;
             ghost_rec.clear();
         }
-        if disq_t > 0.0 && !paused {
+        if disq_t > 0.0 && !paused && !photo {
             disq_t -= dt;
             drone.racing = false;
             if disq_t <= 0.0 {
@@ -7980,7 +8032,7 @@ async fn main() {
             // gusts (issue #36) are heard as well as felt
             let air = drone.vel - Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_PRESET_MULT[wind_preset])
                 - drone.gust * 2.5;
-            let wvol = (0.5 * wind_gain(air.length()) * mv * motor_fade * if paused { 0.0 } else { 1.0 })
+            let wvol = (0.5 * wind_gain(air.length()) * mv * motor_fade * if paused || photo { 0.0 } else { 1.0 })
                 .clamp(0.0, 1.0);
             wind_sm += (wvol - wind_sm) * (dt * 6.0).min(1.0);
             if wind_bands.is_empty() {
@@ -8091,6 +8143,52 @@ async fn main() {
             cam.target = Vec3::new(0.0, 0.0, -429.0);
             cam.up = Vec3::new(0.0, 0.0, -1.0);
             cam.fovy = 70f32.to_radians();
+        }
+        // photo mode (issue #97): the free camera starts where the view
+        // was; WASD moves, Q/E sink/rise, arrows or right-drag look, Shift
+        // is fast. The flight keys' throttle state is restored on exit.
+        if photo {
+            if photo_init {
+                photo_init = false;
+                photo_thr = kbd_thr;
+                photo_pos = cam.position;
+                let d = (cam.target - cam.position).normalize_or(Vec3::NEG_Z);
+                photo_yaw = (-d.x).atan2(-d.z);
+                photo_pitch = d.y.clamp(-1.0, 1.0).asin();
+            }
+            kbd_thr = photo_thr;
+            let k = |c: KeyCode| if is_key_down(c) { 1.0f32 } else { 0.0 };
+            let speed = if is_key_down(KeyCode::LeftShift) { 30.0 } else { 8.0 };
+            photo_pos = photo_move(
+                photo_pos,
+                photo_yaw,
+                k(KeyCode::W) - k(KeyCode::S),
+                k(KeyCode::D) - k(KeyCode::A),
+                k(KeyCode::E) - k(KeyCode::Q),
+                speed,
+                dt,
+            );
+            photo_pos.y = photo_pos.y.max(terrain.height(photo_pos.x, photo_pos.z) + 0.3);
+            photo_yaw += (k(KeyCode::Left) - k(KeyCode::Right)) * 1.5 * dt;
+            photo_pitch += (k(KeyCode::Up) - k(KeyCode::Down)) * 1.2 * dt;
+            let mp = mouse_position();
+            if is_mouse_button_down(MouseButton::Right) {
+                if let Some((px, py)) = photo_mouse {
+                    photo_yaw -= (mp.0 - px) * 0.004;
+                    photo_pitch -= (mp.1 - py) * 0.004;
+                }
+                photo_mouse = Some(mp);
+            } else {
+                photo_mouse = None;
+            }
+            photo_pitch = photo_pitch.clamp(-1.5, 1.5);
+            cam.position = photo_pos;
+            cam.target = photo_pos + photo_dir(photo_yaw, photo_pitch);
+            cam.up = Vec3::Y;
+            cam.fovy = FOV_LEVELS[set_fov].to_radians();
+            if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::F12) || std::env::var("TRYP_PHOTO_SNAP").map(|v| v.parse::<u64>().ok() == Some(frame as u64)).unwrap_or(false) {
+                photo_snap = true;
+            }
         }
         // issue #121: render the 3D scene offscreen at the chosen scale
         let rs_idx = rscale_env.unwrap_or(set_rscale).min(RENDER_SCALES.len() - 1);
@@ -8251,7 +8349,7 @@ async fn main() {
             let t = get_time() as f32;
             let dt = get_frame_time().min(0.05);
             for (k, f) in flocks.iter_mut().enumerate() {
-                if !paused {
+                if !paused && !photo {
                     f.step(drone.pos, t, dt, |x, z| terrain.height(x, z).max(0.0));
                 }
                 for (i, b) in f.birds.iter().enumerate() {
@@ -8563,6 +8661,37 @@ async fn main() {
                 },
             );
         }
+        // photo mode (issue #97): grab the clean scene before any HUD, then
+        // a white shutter flash and a one-line hint instead of the HUD
+        if photo_snap {
+            photo_snap = false;
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let name = photo_name(secs);
+            let path = data_paths(&name).into_iter().next().unwrap_or_else(|| name.clone().into());
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            get_screen_data().export_png(&path.to_string_lossy());
+            photo_flash = 1.0;
+            eprintln!("photo -> {}", path.display());
+        }
+        if photo {
+            if photo_flash > 0.0 {
+                draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(1.0, 1.0, 1.0, photo_flash * 0.8));
+                photo_flash = (photo_flash - dt * 3.0).max(0.0);
+            }
+            draw_text(
+                "PHOTO  WASD move  Q/E down/up  arrows/right-drag look  ENTER snap  F2 exit",
+                16.0,
+                screen_height() - 14.0,
+                18.0,
+                Color::new(1.0, 1.0, 1.0, 0.55),
+            );
+        }
+        if !photo {
 
         // ---- sun glare (issue #81): screen-space halo + ghost dots ----
         {
@@ -9850,6 +9979,7 @@ async fn main() {
                 Color::new(0.0, 0.0, 0.0, 0.6),
             );
         }
+        } // !photo (issue #97)
 
         frame += 1;
         if frame <= 3 || frame % 60 == 0 {
@@ -11494,5 +11624,24 @@ mod challenge99_tests {
                 assert!((10.0..=200.0).contains(t), "{}: {} target {t}", e.world, c);
             }
         }
+    }
+
+    #[test]
+    fn photo_camera_moves_level_and_names_files_by_time() {
+        let d = photo_dir(0.0, 0.0);
+        assert!((d - Vec3::NEG_Z).length() < 1e-5);
+        // positive yaw turns left (toward -X), like the drone's heading
+        assert!(photo_dir(0.5, 0.0).x < 0.0);
+        assert!(photo_dir(0.0, 0.4).y > 0.0);
+        assert!((photo_dir(1.0, 3.0).length() - 1.0).abs() < 1e-5);
+        // W while looking down still moves level, not into the ground
+        let p = photo_move(Vec3::ZERO, 0.0, 1.0, 0.0, 0.0, 8.0, 0.5);
+        assert!((p - Vec3::new(0.0, 0.0, -4.0)).length() < 1e-5);
+        let r = photo_move(Vec3::ZERO, 0.0, 0.0, 1.0, 0.0, 8.0, 1.0);
+        assert!(r.x > 7.9, "D strafes right: {r}");
+        let u = photo_move(Vec3::ZERO, 0.0, 0.0, 0.0, -1.0, 8.0, 1.0);
+        assert!(u.y < -7.9);
+        // 2026-12-20 07:15:33 UTC
+        assert_eq!(photo_name(1_797_750_933), "data/photos/2026-12-20_071533.png");
     }
 }
