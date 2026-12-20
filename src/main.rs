@@ -2306,6 +2306,16 @@ fn photo_dir(yaw: f32, pitch: f32) -> Vec3 {
     Vec3::new(-yaw.sin() * p.cos(), p.sin(), -yaw.cos() * p.cos())
 }
 
+/// photo-mode flight ceiling: above the cloud layer there is nothing to
+/// look at, and the world geometry stops making sense past it
+const PHOTO_CEIL_M: f32 = 600.0;
+
+/// keep the free camera between the ground (a hand's width above it)
+/// and the cloud ceiling
+fn photo_ceil(pos: Vec3, ground: f32) -> Vec3 {
+    Vec3::new(pos.x, pos.y.clamp(ground + 0.3, PHOTO_CEIL_M), pos.z)
+}
+
 /// one free-camera move: `fwd` / `strafe` / `rise` in -1..1, along the
 /// level heading so W never digs into the ground when looking down
 fn photo_move(pos: Vec3, yaw: f32, fwd: f32, strafe: f32, rise: f32, speed: f32, dt: f32) -> Vec3 {
@@ -8168,7 +8178,7 @@ async fn main() {
                 speed,
                 dt,
             );
-            photo_pos.y = photo_pos.y.max(terrain.height(photo_pos.x, photo_pos.z) + 0.3);
+            photo_pos = photo_ceil(photo_pos, terrain.height(photo_pos.x, photo_pos.z));
             photo_yaw += (k(KeyCode::Left) - k(KeyCode::Right)) * 1.5 * dt;
             photo_pitch += (k(KeyCode::Up) - k(KeyCode::Down)) * 1.2 * dt;
             let mp = mouse_position();
@@ -11643,5 +11653,56 @@ mod challenge99_tests {
         assert!(u.y < -7.9);
         // 2026-12-20 07:15:33 UTC
         assert_eq!(photo_name(1_797_750_933), "data/photos/2026-12-20_071533.png");
+    }
+}
+
+#[cfg(test)]
+mod photo97_ceiling_tests {
+    use super::*;
+
+    #[test]
+    fn photo_dir_is_unit_and_matches_attitude_signs() {
+        let f = photo_dir(0.0, 0.0);
+        assert!((f - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-6);
+        let f = photo_dir(std::f32::consts::FRAC_PI_2, 0.0);
+        assert!((f - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-6); // +yaw turns left
+        let f = photo_dir(0.0, 1.0);
+        assert!(f.y > 0.4 && f.z < 0.0); // +pitch nose up, still forward
+        assert!((photo_dir(0.7, 0.4).length() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn photo_entry_roundtrips_yaw_and_pitch() {
+        for (yaw, pitch) in [
+            (0.3f32, 0.2f32),
+            (-1.2, 0.9),
+            (2.0, -0.7),
+            (3.0, 1.4),
+        ] {
+            let f = photo_dir(yaw, pitch);
+            let ry = (-f.x).atan2(-f.z);
+            let rp = f.y.clamp(-1.0, 1.0).asin();
+            let g = photo_dir(ry, rp);
+            assert!((g - f).length() < 1e-5, "({yaw},{pitch}) -> {g:?}");
+        }
+    }
+
+    #[test]
+    fn photo_move_flies_the_level_heading() {
+        // W at zero yaw flies -Z; strafe right flies +X; rise climbs
+        let p = photo_move(Vec3::ZERO, 0.0, 1.0, 0.0, 0.0, 10.0, 0.1);
+        assert!((p - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-4);
+        let p = photo_move(Vec3::ZERO, 0.0, 0.0, 1.0, 0.0, 10.0, 0.1);
+        assert!((p - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-4);
+        let p = photo_move(Vec3::ZERO, 0.0, 0.0, 0.0, 1.0, 10.0, 0.1);
+        assert!((p - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn photo_ceil_clamps_both_ways() {
+        let p = photo_ceil(Vec3::new(1.0, -50.0, 2.0), -10.0);
+        assert!((p - Vec3::new(1.0, -9.7, 2.0)).length() < 1e-4);
+        let p = photo_ceil(Vec3::new(1.0, 900.0, 2.0), -10.0);
+        assert!((p - Vec3::new(1.0, PHOTO_CEIL_M, 2.0)).length() < 1e-4);
     }
 }
