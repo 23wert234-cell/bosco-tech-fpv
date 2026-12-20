@@ -6216,14 +6216,33 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             }
         }
         "Bardwell" => {
-            let steel = Color::new(0.42, 0.44, 0.46, 1.0);
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
             let wood = Color::new(0.45, 0.34, 0.24, 1.0);
             let brick = Color::new(0.55, 0.35, 0.28, 1.0);
             let canopy = Color::new(0.22, 0.35, 0.20, 1.0);
             let trunk = Color::new(0.35, 0.26, 0.18, 1.0);
-            put(&mut out, 70.0, -320.0, 0.0, 28.0, 10.0, 20.0, steel); // hangar
-            put(&mut out, 70.0, -320.0, 10.0, 29.0, 2.0, 21.0, conc);
+            // issue #43: the hangar is a shell with its door open to the
+            // course, so the parked quad and its charging pad read from
+            // outside instead of hiding inside a solid box
+            for &(dx, z, lift, w, h, d, r, g, b) in bardwell_hangar_boxes() {
+                put(
+                    &mut out,
+                    dx,
+                    z,
+                    lift,
+                    w,
+                    h,
+                    d,
+                    Color::new(r, g, b, 1.0),
+                );
+            }
+            if let Ok(v) = std::env::var("TRYP_HANGARDBG") {
+                if v == "1" {
+                    eprintln!(
+                        "hangar: pad world {:?}",
+                        Vec3::new(prof.center_x(-320.0, pal.seed) + 70.0, 0.0, -320.0)
+                    );
+                }
+            }
             put(&mut out, -70.0, -300.0, 0.0, 14.0, 7.0, 10.0, wood); // SM_Grange_Door
             put(&mut out, -60.0, -330.0, 0.0, 3.0, 16.0, 3.0, brick);
             for &(tx, tz) in &[(50.0f32, -260.0f32), (58.0, -275.0), (45.0, -285.0)] {
@@ -6234,6 +6253,36 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
         _ => {}
     }
     out
+}
+
+/// issue #43: Bardwell hangar as an open-front shell plus its set
+/// dressing - a charging pad on the floor and one parked quad inside.
+/// Returns (dx, z, lift, w, h, d, r, g, b) in course-local coordinates;
+/// the caller runs them through `put` so terrain and meander apply.
+fn bardwell_hangar_boxes() -> &'static [(f32, f32, f32, f32, f32, f32, f32, f32, f32)] {
+    const STEEL: (f32, f32, f32) = (0.42, 0.44, 0.46);
+    const CONC: (f32, f32, f32) = (0.55, 0.54, 0.52);
+    const DARK: (f32, f32, f32) = (0.16, 0.17, 0.19);
+    const ROTOR: (f32, f32, f32) = (0.55, 0.56, 0.58);
+    const PAD: (f32, f32, f32) = (0.25, 0.90, 0.45);
+    const MARK: (f32, f32, f32) = (0.92, 0.92, 0.90);
+    &[
+        // shell: back wall, two sides, lintel over the open front, roof
+        (84.0, -320.0, 0.0, 2.0, 10.0, 20.0, STEEL.0, STEEL.1, STEEL.2),
+        (70.0, -310.0, 0.0, 30.0, 10.0, 2.0, STEEL.0, STEEL.1, STEEL.2),
+        (70.0, -330.0, 0.0, 30.0, 10.0, 2.0, STEEL.0, STEEL.1, STEEL.2),
+        (56.0, -320.0, 8.0, 2.0, 2.0, 20.0, STEEL.0, STEEL.1, STEEL.2),
+        (70.0, -320.0, 10.0, 31.0, 2.0, 21.0, CONC.0, CONC.1, CONC.2),
+        // charging pad with a white landing mark, on the floor inside
+        (70.0, -320.0, 0.02, 5.0, 0.12, 5.0, PAD.0, PAD.1, PAD.2),
+        (70.0, -320.0, 0.16, 1.2, 0.06, 1.2, MARK.0, MARK.1, MARK.2),
+        // parked quad: body plus four rotor discs, astern of the pad
+        (78.0, -326.0, 0.5, 2.2, 0.7, 2.2, DARK.0, DARK.1, DARK.2),
+        (76.7, -327.3, 0.95, 1.1, 0.08, 1.1, ROTOR.0, ROTOR.1, ROTOR.2),
+        (79.3, -327.3, 0.95, 1.1, 0.08, 1.1, ROTOR.0, ROTOR.1, ROTOR.2),
+        (76.7, -324.7, 0.95, 1.1, 0.08, 1.1, ROTOR.0, ROTOR.1, ROTOR.2),
+        (79.3, -324.7, 0.95, 1.1, 0.08, 1.1, ROTOR.0, ROTOR.1, ROTOR.2),
+    ]
 }
 
 /// Freestyle structures: the original freestyle maps were filled with
@@ -15030,5 +15079,57 @@ mod train109_tests {
         assert!((c.z + 105.0).abs() < 1e-3 && dir.z.abs() < 1e-6);
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         assert!(build_track(c, dir, &terr).vertices.len() <= u16::MAX as usize + 1);
+    }
+}
+
+#[cfg(test)]
+mod hangar43_tests {
+    use super::*;
+
+    /// interior of the shell: between the walls, under the roof
+    fn inside(b: &(f32, f32, f32, f32, f32, f32, f32, f32, f32)) -> bool {
+        let (dx, z, lift, w, _h, d, _, _, _) = *b;
+        dx - w * 0.5 >= 55.0 - 1e-3 && dx + w * 0.5 <= 85.0 + 1e-3
+            && z - d * 0.5 >= -331.0 - 1e-3 && z + d * 0.5 <= -309.0 + 1e-3
+            && lift >= -0.01
+    }
+
+    #[test]
+    fn pad_and_quad_sit_inside_the_open_shell() {
+        let boxes = bardwell_hangar_boxes();
+        // the green pad and the dark quad body must both be interior set
+        // dressing, not wall or roof
+        let pad = boxes.iter().find(|b| b.6 < 0.4 && b.7 > 0.8 && b.8 < 0.6).unwrap();
+        let quad = boxes.iter().find(|b| b.0 == 78.0 && b.1 == -326.0).unwrap();
+        assert!(inside(pad), "charging pad outside the shell: {pad:?}");
+        assert!(inside(quad), "parked quad outside the shell: {quad:?}");
+    }
+
+    #[test]
+    fn shell_has_back_and_sides_but_an_open_front() {
+        let boxes = bardwell_hangar_boxes();
+        let steel = |b: &(f32, f32, f32, f32, f32, f32, f32, f32, f32)| {
+            (b.6, b.7, b.8) == (0.42, 0.44, 0.46)
+        };
+        // a wall across the full interior depth on the back (+x) side...
+        assert!(boxes.iter().any(|b| steel(b) && b.0 == 84.0 && b.5 >= 20.0));
+        // ...and on both sides, so the -x face is the only opening
+        assert!(boxes.iter().filter(|b| steel(b) && b.4 >= 10.0).count() >= 3);
+        // the lintel leaves the doorway open below y=8
+        let lintel = boxes.iter().find(|b| steel(b) && b.0 == 56.0).unwrap();
+        assert!(lintel.2 >= 8.0, "lintel blocks the doorway: {lintel:?}");
+        // no steel wall spans the front face at floor level
+        assert!(!boxes
+            .iter()
+            .any(|b| steel(b) && b.0 < 60.0 && b.2 < 4.0 && b.5 >= 10.0));
+    }
+
+    #[test]
+    fn every_box_fits_under_u16_and_above_ground() {
+        for b in bardwell_hangar_boxes() {
+            let (_, _, lift, w, h, d, _, _, _) = *b;
+            assert!(lift >= -0.01 && w > 0.0 && h > 0.0 && d > 0.0, "bad box {b:?}");
+            assert!(lift + h < 100.0, "box too tall: {b:?}");
+        }
     }
 }
