@@ -3628,6 +3628,63 @@ fn click_slot(seed: &mut u64, n: usize) -> usize {
 /// one-shot collision sounds (issue #14), synthesized: "thud" = a 120 ms
 /// low knock for a gate bump, "crash" = a 600 ms noisy crunch falling in
 /// pitch. 16-bit mono 22050 Hz, byte-rate = sample_rate * block_align.
+/// Prop wash on the ground (issues #34/#86): below WASH_H the downwash
+/// kicks up a world-tinted ring of dust (sand, gravel, snow, spray), and
+/// more of it at high throttle and low height.
+const WASH_H: f32 = 3.0;
+const MAX_WASH: usize = 360;
+
+/// particles per second for a height above ground and a throttle (0..1)
+fn wash_rate(agl: f32, thr: f32) -> f32 {
+    if !(0.0..WASH_H).contains(&agl) {
+        return 0.0;
+    }
+    let near = 1.0 - agl / WASH_H;
+    160.0 * thr.clamp(0.0, 1.0) * near * near.sqrt()
+}
+
+/// dust colour: the world's ground tint, white in snow, white-blue spray
+/// over water
+fn wash_color(pal: &Palette, over_water: bool) -> Color {
+    if over_water {
+        Color::new(0.85, 0.92, 1.0, 1.0)
+    } else if pal.snow {
+        Color::new(0.96, 0.97, 1.0, 1.0)
+    } else {
+        let g = pal.ground;
+        Color::new((g[0] * 1.1).min(1.0), (g[1] * 1.05).min(1.0), (g[2] * 0.95).min(1.0), 1.0)
+    }
+}
+
+/// one wash puff: position, velocity, seconds left, its lifetime
+type Puff = (Vec3, Vec3, f32, f32);
+
+/// a puff thrown out radially from under the quad along the ground
+fn wash_puff(ground: Vec3, thr: f32, k: u32) -> Puff {
+    let h = |x: u32| {
+        let mut v = x.wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
+        v ^= v >> 15;
+        v = v.wrapping_mul(0x2c1b_3c6d);
+        v ^= v >> 12;
+        (v >> 8) as f32 / 16_777_216.0
+    };
+    let a = h(k) * std::f32::consts::TAU;
+    let out = Vec3::new(a.cos(), 0.0, a.sin());
+    let sp = (3.0 + 5.0 * h(k ^ 0x51ed)) * (0.5 + 0.7 * thr);
+    let life = 0.45 + 0.45 * h(k ^ 0xa5a5);
+    (ground + out * (0.3 + 0.4 * h(k ^ 7)) + Vec3::Y * 0.1, out * sp + Vec3::Y * (0.6 + 1.2 * h(k ^ 99)), life, life)
+}
+
+/// one puff step: drag slows it, it settles slowly, never sinks below
+/// the ground point it was born over
+fn wash_step(p: &mut Puff, dt: f32, floor: f32) {
+    p.1 *= (-2.5 * dt).exp();
+    p.1.y -= 1.5 * dt;
+    p.0 += p.1 * dt;
+    p.0.y = p.0.y.max(floor);
+    p.2 -= dt;
+}
+
 /// Water interaction (issue #183). A landmark is a water slab when it is
 /// flat (at most 2 m tall), wide and clearly blue. Frozen ice is pale, so
 /// it doesn't count. The surface is the slab's exact top.
@@ -7147,6 +7204,14 @@ async fn main() {
     // water interaction (issue #183)
     let snd_splash = macroquad::audio::load_sound_from_bytes(&make_splash()).await.ok();
     let mut droplets: Vec<Droplet> = Vec::new();
+    // prop wash (issues #34/#86): puffs, their spawn accumulator, and brief
+    // swirl marks on snow
+    let mut puffs: Vec<(Puff, f32)> = Vec::new();
+    let mut wash_acc = 0.0f32;
+    let mut wash_n = 0u32;
+    let mut swirls: Vec<(Vec3, Vec3, f32)> = Vec::new();
+    let mut swirl_t = 0.0f32;
+    let wash_low = std::env::var("TRYP_WASH_LOW").is_ok();
     let mut was_wet = false;
     let mut splash_n = 0u32;
     let water_drop: Option<u32> = std::env::var("TRYP_WATER_DROP").ok().and_then(|v| v.parse().ok());
@@ -8378,6 +8443,35 @@ async fn main() {
                 }
                 was_wet = wet;
             }
+            // prop wash (issues #34/#86): dust ring under the quad near the
+            // ground, a swirl mark on snow
+            {
+                let water = water_rects(&landmarks);
+                let gy = terrain.height(drone.pos.x, drone.pos.z);
+                let surf = water_surface(&water, drone.pos).filter(|t| *t > gy);
+                let floor = surf.unwrap_or(gy);
+                let agl = drone.pos.y - floor;
+                let rate = if drone.on_pad { 0.0 } else { wash_rate(agl, drone.thr_cmd) };
+                wash_acc += rate * dt;
+                let at = Vec3::new(drone.pos.x, floor, drone.pos.z);
+                while wash_acc >= 1.0 {
+                    wash_acc -= 1.0;
+                    wash_n = wash_n.wrapping_add(1);
+                    puffs.push((wash_puff(at, drone.thr_cmd, wash_n), floor + 0.05));
+                }
+                if puffs.len() > MAX_WASH {
+                    let extra = puffs.len() - MAX_WASH;
+                    puffs.drain(..extra);
+                }
+                swirl_t -= dt;
+                if cur_pal.snow && surf.is_none() && rate > 20.0 && swirl_t <= 0.0 {
+                    swirl_t = 0.25;
+                    swirls.push((Vec3::new(drone.pos.x, gy + 0.05, drone.pos.z), terrain.normal(drone.pos.x, drone.pos.z), get_time() as f32));
+                    if swirls.len() > 16 {
+                        swirls.remove(0);
+                    }
+                }
+            }
             // obstacles are hard bodies (issue #29); breakable ones snap or
             // topple when hit hard enough (issue #30)
             for o in obstacles.iter_mut() {
@@ -8422,6 +8516,13 @@ async fn main() {
                     }
                 }
             }
+        }
+        // dev hook: TRYP_WASH_LOW=1 pins the quad 1.2 m above the ground once
+        // the race is live (prop-wash verification, issues #34/#86)
+        if wash_low && drone.racing {
+            let gy = terrain.height(drone.pos.x, drone.pos.z);
+            drone.pos.y = gy + 1.2;
+            drone.vel.y = 0.0;
         }
         // dev hook: TRYP_WATER_DROP=<tick> drops the quad into the deepest
         // visible water of the world (issue #183 verification)
@@ -9196,6 +9297,39 @@ async fn main() {
                         draw_bird(b, t, k as f32 * 3.1 + i as f32);
                     }
                 }
+            }
+        }
+        // prop wash puffs and snow swirl marks (issues #34/#86)
+        {
+            let ddt = if paused || photo { 0.0 } else { get_frame_time().min(0.05) };
+            for (p, floor) in puffs.iter_mut() {
+                wash_step(p, ddt, *floor);
+            }
+            puffs.retain(|(p, _)| p.2 > 0.0);
+            let water = water_rects(&landmarks);
+            for (p, _) in &puffs {
+                if !frustum.sees(p.0, 0.4) {
+                    continue;
+                }
+                let age = 1.0 - p.2 / p.3;
+                let mut c = wash_color(&cur_pal, water_surface(&water, p.0).is_some_and(|t| p.0.y <= t + 0.6));
+                c.a = 0.45 * (1.0 - age) * (age * 6.0).min(1.0);
+                // small grains that spread out flat as they slow
+                let g = 0.07 + 0.12 * age;
+                draw_cube(p.0, Vec3::new(g * 1.6, g * 0.6, g * 1.6), None, c);
+            }
+            let now = get_time() as f32;
+            swirls.retain(|s| now - s.2 < 2.5);
+            for s in &swirls {
+                let a = 1.0 - (now - s.2) / 2.5;
+                let m = Mat4::from_translation(s.0)
+                    * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, s.1))
+                    * Mat4::from_rotation_y(s.0.x * 0.9 + s.0.z * 1.3);
+                unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+                // a pale scoured disc with a brighter swept arm
+                draw_cube(Vec3::ZERO, Vec3::new(1.6, 0.02, 1.6), None, Color::new(0.72, 0.76, 0.84, 0.35 * a));
+                draw_cube(Vec3::new(0.35, 0.01, 0.0), Vec3::new(1.2, 0.02, 0.35), None, Color::new(1.0, 1.0, 1.0, 0.45 * a));
+                unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
             }
         }
         // splash droplets (issue #183): fall under gravity and fade
@@ -12943,5 +13077,35 @@ mod foliage184_tests {
             let m = build_foliage(&obs, &pal, &terr, &[], &[]);
             assert!(m.vertices.len() <= u16::MAX as usize + 1, "{w}: {} verts", m.vertices.len());
         }
+    }
+
+    #[test]
+    fn prop_wash_kicks_up_near_the_ground_only() {
+        assert_eq!(wash_rate(5.0, 1.0), 0.0, "too high");
+        assert_eq!(wash_rate(-0.5, 1.0), 0.0, "below ground");
+        assert_eq!(wash_rate(1.0, 0.0), 0.0, "no throttle, no wash");
+        assert!(wash_rate(0.5, 1.0) > wash_rate(2.0, 1.0), "stronger when lower");
+        assert!(wash_rate(1.0, 1.0) > wash_rate(1.0, 0.4), "stronger at high throttle");
+        // puffs fly out along the ground, slow down, settle and expire
+        let mut p = wash_puff(Vec3::ZERO, 1.0, 42);
+        let v0 = Vec3::new(p.1.x, 0.0, p.1.z).length();
+        assert!(v0 > 1.0 && p.1.y > 0.0);
+        for _ in 0..30 {
+            wash_step(&mut p, 1.0 / 60.0, 0.05);
+        }
+        assert!(Vec3::new(p.1.x, 0.0, p.1.z).length() < v0);
+        assert!(p.0.y >= 0.05);
+        for _ in 0..60 {
+            wash_step(&mut p, 1.0 / 60.0, 0.05);
+        }
+        assert!(p.2 <= 0.0, "gone within ~1 s");
+        // tint: snow is white, other worlds use their ground colour
+        let snow = palette_for("WinterMood");
+        let c = wash_color(&snow, false);
+        assert!(c.r > 0.9 && c.b > 0.9);
+        let desert = palette_for("DesertLostTemple");
+        let d = wash_color(&desert, false);
+        assert!(d.r >= d.b, "sandy dust");
+        assert!(wash_color(&desert, true).b > 0.9, "spray over water");
     }
 }

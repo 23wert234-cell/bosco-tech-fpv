@@ -1355,3 +1355,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - **Bug fix, big visible change.** `build_obstacles`, `build_freestyle` (scattered clusters) and `ground_foliage` scaled a 24-bit xorshift value by `3.0518e-5`, which is a 15-bit scale. Their "0..1" was really 0..512, so almost every tree, boulder, barrier and crate, the scattered freestyle clusters and most ground foliage landed hundreds of km off the map. AlpineRide had 1 pine in reach. Now it's 0..1, and the worlds get the forests, rock fields and clusters their profiles asked for (AlpineRide: ~410 pines carrying the #194 leaf cards). The race-line keep-out and the #182 water/structure keep-outs still apply. The demo lap through AlpineRide hits no obstacles.
 - main had 2 failing tests from #194. `ground_foliage_stays_off_the_race_line_and_in_the_keep_outs` passes now that the foliage lands where the keep-outs are. `foliage_mesh_is_two_sided_and_deterministic` expected 6 indices per card, but `add_card` indexes each quad in both windings (12). The assertion is corrected.
 - New test `foliage_fits_u16_indices_in_every_world`: with the denser worlds, the single foliage mesh still fits in u16 indices in six worlds. cargo test 101/101.
+
+## Round 62: prop wash on the ground (#34, #86)
+
+- Below 3 m above the ground (or above the water surface) the downwash throws a ring of small grains out from under the quad. They spread along the ground, slow down, settle and fade in under a second. The rate goes up toward the ground and with throttle (`wash_rate`), and it's capped at 360 live grains. Nothing comes off while the quad sits on the pad.
+- The tint comes from the world (`wash_color`): its ground colour for dust, sand and gravel, white in snow worlds, and white-blue spray over water.
+- Snow worlds (#86): while the wash is strong, a pale scoured disc with a brighter swept arm is left on the snow every 0.25 s. Each mark fades over 2.5 s, and at most 16 are kept.
+- Headless hook: `TRYP_WASH_LOW=1` pins the quad 1.2 m above the ground once the race is live. Checked in WinterMood and DesertLostTemple.
+- Test: `prop_wash_kicks_up_near_the_ground_only`. cargo test 102/102.
