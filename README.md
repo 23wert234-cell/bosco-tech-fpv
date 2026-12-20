@@ -1300,3 +1300,9 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - New `scatter_blocked(p, r, landmarks, structs)`. A ground item is rejected when its footprint (with its radius as margin) overlaps a landmark box or a freestyle structure and the ground there is below that box's top. One rule covers the water slabs (harbour, inlet, lake, oasis, river, pond, pool), buildings and freestyle walls/tunnels/crates. The Fjordland sea slab, which lies under the island, still lets trees grow on the island.
 - Trees, boulders, barriers and crates (`build_obstacles`) and the faceted valley rocks (`build_rocks`) both use it, in all worlds. Freestyle now builds its structures first and the scatter second, so it can avoid them. Rejected rocks still consume their random draws, so the other rocks keep their old spots.
 - Test: `scatter_stays_out_of_water_buildings_and_structures` (synthetic pond/hall/crate/sea cases plus six real worlds with their landmarks and freestyle structures). cargo test 86/86. A top-down AlpineRide shot shows the lake clear of pines.
+
+## Round 57: start gate frame + freestyle separation (#181)
+
+- The start arch's top bar used to stop 1.6 m short of each post (and float 2.5 cm above them), so the frame read as three pieces. `start_arch_frame()` now overlaps bar and posts in both axes; two unit tests pin the overlaps and the beacon seating.
+- The runway, arch and beacon draw only on race courses: freestyle (an open playground) keeps no start gate or pad.
+- `TRYP_CAMPOS`/`TRYP_CAMTGT` park the camera for close-up geometry checks; the verification shots are `out/gate181{a,b,c,f}.png`.
