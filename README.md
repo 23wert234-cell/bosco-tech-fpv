@@ -155,6 +155,11 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
+  alpha-blended billboards at altitude that drift with the WIND preset
+  direction, wrap around the camera (parallax) and fade out between the
+  camera and the sun. The puff texture is generated procedurally at boot;
+  no new asset files.
 - Per-gate splits vs the course target profile (issue #93): the finish
   screen now carries a SPLITS VS TARGET table next to the vs-best duel.
   Each gate's target time is derived from the gate geometry (cumulative
