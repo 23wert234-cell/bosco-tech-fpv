@@ -7084,7 +7084,7 @@ fn wash_spawn(st: &mut WashState, pos: Vec3, ground: f32) {
 }
 
 /// Age and integrate every live slot; dead slots stay dead.
-fn wash_step(st: &mut WashState, dt: f32) {
+fn spray_step(st: &mut WashState, dt: f32) {
     for p in st.parts.iter_mut() {
         if p.2 < 0.0 {
             continue;
@@ -9305,7 +9305,7 @@ async fn main() {
                 wash_spawn(&mut wash, drone.pos, terrain.height(drone.pos.x, drone.pos.z));
                 wash.spawn_t = get_time() as f32;
             }
-            wash_step(&mut wash, dt);
+            spray_step(&mut wash, dt);
             // water (issue #183): splash on crossing the surface, drag while
             // under it; never solid
             {
@@ -14305,11 +14305,11 @@ mod wash86_tests {
         for _ in 0..5 {
             wash_spawn(&mut st, p0, 0.0);
         }
-        wash_step(&mut st, 0.1);
+        spray_step(&mut st, 0.1);
         let live: Vec<_> = st.parts.iter().filter(|p| p.2 >= 0.0).collect();
         assert_eq!(live.len(), 5);
         assert!(live.iter().all(|p| p.0[1] > 1.6), "spray rises off the spawn height");
-        wash_step(&mut st, WASH_LIFE_S + 0.1);
+        spray_step(&mut st, WASH_LIFE_S + 0.1);
         assert!(st.parts.iter().all(|p| p.2 < 0.0), "spray expires");
         for i in 0..20 {
             wash_spawn(&mut st, Vec3::new(i as f32, 2.0, 0.0), 0.0);
