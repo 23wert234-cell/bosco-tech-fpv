@@ -662,7 +662,8 @@ impl Texture2D {
             },
         }
     }
-    pub(crate) const fn unmanaged(texture: miniquad::TextureId) -> Texture2D {
+    /// Wraps a raw miniquad texture (e.g. one created by a custom GL pass).
+    pub const fn unmanaged(texture: miniquad::TextureId) -> Texture2D {
         Texture2D {
             texture: TextureHandle::Unmanaged(texture),
         }
