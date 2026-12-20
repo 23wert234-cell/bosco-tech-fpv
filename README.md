@@ -865,6 +865,13 @@ PCM device — quad-snd panics harmlessly on its own thread.
     TIME once a run finishes, NEW RECORD on the finish screen, and every
     HUD string drawn with a dark drop shadow (`hud_text`) so it reads over
     snow, sand and bright sky.
+- Dust devils (issue #112): two or three rotating, tapering columns of
+  stacked alpha quads wander the far desert floor, drifting with the WIND
+  preset and wrapping inside the basin. The visibility law took two rounds
+  of headless screenshots to get right: a `TRYP_DUSTPROBE=1` red column at
+  80 m bisects the billboard pipeline from the fade law, the anchor band
+  sits at 200-500 m with 14-34 m quads, and the near fade is
+  `(dist-60)/120` so the band renders at full alpha. PR #169.
 
 ## Round 23 - ghost replay persisted (issue #6)
 
