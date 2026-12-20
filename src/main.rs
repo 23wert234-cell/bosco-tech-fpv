@@ -4244,6 +4244,93 @@ fn water_shimmer_mesh(l: &Landmark, t: f32) -> Mesh {
     Mesh { vertices: v, indices: ix, texture: None }
 }
 
+/// issue #108: slow harbour traffic. Boats ride an ellipse inside the
+/// water slab, a third of the way around apart; each trails three bright
+/// foam quads. Purely decorative - nothing collides with them.
+const BOAT_N: usize = 3;
+const BOAT_OMEGA: f32 = 0.05;
+
+/// ellipse radii kept inside the slab by these margins (m)
+const BOAT_MARGIN_X: f32 = 17.0;
+const BOAT_MARGIN_Z: f32 = 30.0;
+
+/// boat i's position + heading on the harbour ellipse at time t
+fn boat_pose(i: usize, t: f32, l: &Landmark) -> (Vec3, Vec3) {
+    let th = t * BOAT_OMEGA + i as f32 * std::f32::consts::TAU / BOAT_N as f32;
+    let a = (l.1.x * 0.5 - BOAT_MARGIN_X).max(1.0);
+    let b = (l.1.z * 0.5 - BOAT_MARGIN_Z).max(1.0);
+    let top = l.0.y + l.1.y * 0.5;
+    let p = Vec3::new(l.0.x + a * th.cos(), top + 0.35, l.0.z + b * th.sin());
+    let f = Vec3::new(-a * th.sin(), 0.0, b * th.cos()).normalize();
+    (p, f)
+}
+
+/// rotate (x, z) about the Y axis by `yaw`, the way the hull faces
+fn yaw_xy(x: f32, z: f32, yaw: f32) -> (f32, f32) {
+    let (s, c) = (yaw.sin(), yaw.cos());
+    (x * c + z * s, -x * s + z * c)
+}
+
+/// one boat: hull + cabin boxes and three foam quads, all transformed
+/// into world space by the heading. Foam sits a hair above the shimmer.
+fn boat_mesh(p: Vec3, f: Vec3, top: f32) -> Mesh {
+    let yaw = f.x.atan2(f.z);
+    let mut v = Vec::with_capacity(8 * 4 + 3 * 4);
+    let mut ix = Vec::with_capacity((8 + 3) * 6);
+    // hull and cabin as axis-local boxes, then yawed
+    for (cx, cz, cy, sx, sy, sz, col) in [
+        (0.0f32, 0.0f32, 0.0f32, 2.4f32, 1.0f32, 7.0f32, Color::new(0.92, 0.90, 0.86, 1.0)),
+        (0.0, -1.2, 0.85, 1.8, 0.7, 2.6, Color::new(0.35, 0.30, 0.28, 1.0)),
+    ] {
+        let base = v.len() as u16;
+        for [su, sv] in [[-1.0f32, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
+            // su runs across the beam, sv along the hull
+            let (wx, wz) = yaw_xy(su * sx * 0.5 + cx, sv * sz * 0.5 + cz, yaw);
+            v.push(Vertex::new2(
+                Vec3::new(p.x + wx, p.y + cy - sy * 0.5, p.z + wz),
+                Vec2::ZERO,
+                col,
+            ));
+        }
+        for [su, sv] in [[-1.0f32, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
+            let (wx, wz) = yaw_xy(su * sx * 0.5 + cx, sv * sz * 0.5 + cz, yaw);
+            v.push(Vertex::new2(
+                Vec3::new(p.x + wx, p.y + cy + sy * 0.5, p.z + wz),
+                Vec2::ZERO,
+                col,
+            ));
+        }
+        ix.extend_from_slice(&[
+            base, base + 2, base + 1, base + 1, base + 2, base + 3,
+            base + 4, base + 5, base + 6, base + 6, base + 5, base + 7,
+            base, base + 1, base + 4, base + 4, base + 1, base + 5,
+            base + 2, base + 6, base + 3, base + 3, base + 6, base + 7,
+            base + 1, base + 5, base + 2, base + 2, base + 5, base + 6,
+            base, base + 4, base + 3, base + 3, base + 4, base + 7,
+        ]);
+    }
+    // foam: three bright quads trailing astern, shrinking and fading
+    let foam = Color::new(0.94, 0.97, 1.0, 1.0);
+    for (dist, w, len, a) in [
+        (4.5f32, 2.2f32, 1.8f32, 0.85f32),
+        (6.5, 1.7, 1.5, 0.6),
+        (8.5, 1.2, 1.2, 0.35),
+    ] {
+        let base = v.len() as u16;
+        let ccol = Color::new(foam.r * a + 0.05, foam.g * a + 0.05, foam.b * a + 0.05, 1.0);
+        for [su, sv] in [[-1.0f32, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
+            let (wx, wz) = yaw_xy(su * w * 0.5, sv * len * 0.5 - dist, yaw);
+            v.push(Vertex::new2(
+                Vec3::new(p.x + wx, top + 0.06, p.z + wz),
+                Vec2::ZERO,
+                ccol,
+            ));
+        }
+        ix.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    Mesh { vertices: v, indices: ix, texture: None }
+}
+
 /// the water surface height above `p`, if `p` is over a water slab
 fn water_surface(rects: &[WaterRect], p: Vec3) -> Option<f32> {
     rects
@@ -10390,6 +10477,33 @@ async fn main() {
                     draw_mesh(&water_shimmer_mesh(l, t));
                 }
             }
+            // issue #108: slow harbour traffic on the SanCarlo slab
+            if let Ok(v) = std::env::var("TRYP_BOATDBG") {
+                if v == "1" {
+                    eprintln!(
+                        "boatdbg: world={} waters={}",
+                        cur_pal.world,
+                        landmarks.iter().filter(|l| is_water(l)).count()
+                    );
+                }
+            }
+            if cur_pal.world == "SanCarlo" {
+                for l in landmarks.iter().filter(|l| is_water(l)) {
+                    let r = (l.1.x * l.1.x + l.1.z * l.1.z).sqrt() * 0.5;
+                    if frustum.sees(l.0, r) {
+                        let top = l.0.y + l.1.y * 0.5;
+                        for i in 0..BOAT_N {
+                            let (p, f) = boat_pose(i, t, l);
+                            if let Ok(v) = std::env::var("TRYP_BOATDBG") {
+                                if v == "1" {
+                                    eprintln!("boatdbg: slab {:?} boat {i} {p:?}", l.0);
+                                }
+                            }
+                            draw_mesh(&boat_mesh(p, f, top));
+                        }
+                    }
+                }
+            }
         }
         if cur_pal.snow {
             if !menu && !paused {
@@ -14691,6 +14805,73 @@ mod lod119_tests {
         }
         for (k, &c) in count.iter().enumerate() {
             assert_eq!(c, 1, "cell {k} covered {c} times");
+        }
+    }
+}
+
+#[cfg(test)]
+mod boat108_tests {
+    use super::*;
+
+    fn harbour() -> Landmark {
+        (Vec3::new(155.0, -2.0, -300.0), Vec3::new(90.0, 0.6, 240.0), Color::new(0.2, 0.4, 0.8, 1.0))
+    }
+
+    #[test]
+    fn boats_stay_on_their_ellipse_inside_the_slab() {
+        let l = harbour();
+        for i in 0..BOAT_N {
+            for step in 0..800 {
+                let t = step as f32 * 0.37;
+                let (p, f) = boat_pose(i, t, &l);
+                assert!(
+                    (p.x - l.0.x).abs() <= l.1.x * 0.5 - BOAT_MARGIN_X + 1e-3,
+                    "boat {i} left the slab in x at t={t}: {}",
+                    p.x - l.0.x
+                );
+                assert!(
+                    (p.z - l.0.z).abs() <= l.1.z * 0.5 - BOAT_MARGIN_Z + 1e-3,
+                    "boat {i} left the slab in z at t={t}: {}",
+                    p.z - l.0.z
+                );
+                assert!(f.length() > 0.99 && f.length() < 1.01);
+            }
+        }
+    }
+
+    #[test]
+    fn heading_is_the_direction_of_travel() {
+        let l = harbour();
+        for i in 0..BOAT_N {
+            for step in 0..200 {
+                let t = step as f32 * 0.9;
+                let (p, f) = boat_pose(i, t, &l);
+                let dt = 0.01;
+                let (p2, _) = boat_pose(i, t + dt, &l);
+                let vel = (p2 - p).normalize();
+                assert!(vel.dot(f) > 0.99, "boat {i} heads backwards at t={t}");
+            }
+        }
+    }
+
+    #[test]
+    fn boat_mesh_hull_cabin_and_three_foam_quads() {
+        let l = harbour();
+        let top = l.0.y + l.1.y * 0.5;
+        for i in 0..BOAT_N {
+            let (p, f) = boat_pose(i, 12.3, &l);
+            let m = boat_mesh(p, f, top);
+            // 8 hull + 8 cabin + 3 * 4 foam vertices, 36 + 36 + 3 * 6 indices
+            assert_eq!(m.vertices.len(), 28);
+            assert_eq!(m.indices.len(), 90);
+            for vt in &m.vertices {
+                assert!(vt.position.y > top - 0.5 && vt.position.y < top + 1.6, "vertex off the boat: {}", vt.position);
+            }
+            // the foam trail sits astern: its vertices trail the bow along f
+            let stern = Vec3::new(p.x - f.x * 8.5, top + 0.06, p.z - f.z * 8.5);
+            let bow = Vec3::new(p.x + f.x * 3.5, p.y, p.z + f.z * 3.5);
+            assert!(m.vertices.iter().any(|vt| vt.position.distance(stern) < 2.0));
+            assert!(m.vertices.iter().any(|vt| vt.position.distance(bow) < 3.6));
         }
     }
 }
