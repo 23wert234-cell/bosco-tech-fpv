@@ -2255,7 +2255,7 @@ impl VtxFx {
                 // 4x4 blocks = the quad rasterises and the UVs are sane;
                 // flat black = the quad never draws
                 let fs_src: &str = if std::env::var_os("TRYP_VTXUV").is_some() {
-                    "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif\nvarying vec2 v_uv;\nvoid main() {\n    gl_FragColor = vec4(fract(v_uv * 4.0), 0.0, 1.0);\n}"
+                    "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif\nvarying vec2 v_uv;\nvoid main() {\n    gl_FragColor = vec4(fract(gl_FragCoord.x / 64.0), fract(gl_FragCoord.y / 64.0), 0.0, 1.0);\n}"
                 } else {
                     VTX_FS
                 };
