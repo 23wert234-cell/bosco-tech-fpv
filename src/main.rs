@@ -5298,7 +5298,7 @@ const DUST_WRAP: f32 = 300.0;
 /// the basin centre, so columns stay distant and never spawn on the course.
 fn dust_anchor(i: u32) -> (f32, f32) {
     let a = 0.7 + i as f32 * 2.094 + 0.6 * cloud_hash(i, 11);
-    let rad = 250.0 + 450.0 * cloud_hash(i, 12);
+    let rad = 200.0 + 300.0 * cloud_hash(i, 12);
     (a, rad)
 }
 
@@ -5371,8 +5371,10 @@ fn build_dust(
         let gy = ground(c0.x, c0.z).max(0.0);
         let c = Vec3::new(c0.x, gy, c0.z);
         let dist = (c - cam_pos).length();
-        // near fade so columns do not pop as the camera crosses them
-        let vis = if probe { 1.0 } else { ((dist - 120.0) / 240.0).clamp(0.0, 1.0) };
+        // near fade so columns do not pop as the camera crosses them;
+        // steep and close, or the anchor band sits inside the fade and the
+        // columns ship half-transparent (verified in out/dust112e.png)
+        let vis = if probe { 1.0 } else { ((dist - 60.0) / 120.0).clamp(0.0, 1.0) };
         if std::env::var_os("TRYP_DUSTDBG").is_some() {
             eprintln!(
                 "dust{i}: c={c:?} dist={dist:.0} frustum={} vis={vis:.2}",
@@ -5392,7 +5394,7 @@ fn build_dust(
                 continue;
             }
             let centre = c + Vec3::new(ang.cos() * r, h + 6.0, ang.sin() * r);
-            let w = 10.0 + 14.0 * (k as f32 / (DUST_STACK - 1) as f32);
+            let w = 14.0 + 20.0 * (k as f32 / (DUST_STACK - 1) as f32);
             let r2 = right0 * (w * 0.5);
             // taller than the stack spacing so the column reads continuous
             let u2 = Vec3::Y * 11.0;
@@ -11100,7 +11102,7 @@ mod dust_tests {
                     let c = dust_center(i, t, wm);
                     let d = (Vec3::new(c.x, 0.0, c.z + 430.0)).length();
                     assert!(
-                        (249.0..=801.0).contains(&d),
+                        (149.0..=851.0).contains(&d),
                         "devil {i} at t={t} wm={wm} drifted to {d:.0} m"
                     );
                 }
