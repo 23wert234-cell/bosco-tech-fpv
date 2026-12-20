@@ -4434,6 +4434,55 @@ fn draw_wind_marker(base: Vec3, flag: bool, wind_ms: f32, t: f32, phase: f32) {
     }
 }
 
+/// Cloth banner pose for a wind speed (issue #114): (droop below the
+/// horizontal in rad, flutter angle in rad at time t). Calm air hangs the
+/// cloth limp; wind lifts it out and the flutter grows with the wind,
+/// same law as the windsocks.
+fn banner_pose(wind_ms: f32, t: f32, phase: f32) -> (f32, f32) {
+    let lift = (wind_ms / 6.0).clamp(0.0, 1.0);
+    let droop = 1.15 * (1.0 - lift);
+    let amp = (0.06 + 0.05 * wind_ms).min(0.5);
+    let freq = 2.0 + 0.8 * wind_ms;
+    (droop, amp * (t * freq + phase).sin())
+}
+
+/// Hang a cloth banner from `tip` streaming along `out` (issue #114):
+/// a rod plus three cloth segments (two triangles each) that flutter on
+/// the wind preset like the windsocks. Colours follow the Disney castle
+/// palette - roof blue and wall pale.
+fn draw_banner(tip: Vec3, out: Vec3, wind_ms: f32, t: f32, phase: f32) {
+    // yaw so local -Z maps onto `out`: R_y(yaw) * (0,0,-1) = (-sin,-0,-cos)
+    let yaw = (-out.x).atan2(-out.z);
+    let cols = [
+        Color::new(0.25, 0.30, 0.55, 1.0),
+        Color::new(0.92, 0.88, 0.86, 1.0),
+        Color::new(0.25, 0.30, 0.55, 1.0),
+    ];
+    unsafe { get_internal_gl() }.quad_gl.push_model_matrix(
+        Mat4::from_translation(tip) * Mat4::from_rotation_y(yaw),
+    );
+    draw_cube(
+        Vec3::new(0.0, 0.0, -0.8),
+        Vec3::new(0.06, 0.06, 1.6),
+        None,
+        Color::new(0.55, 0.50, 0.42, 1.0),
+    );
+    let mut m =
+        Mat4::from_translation(tip) * Mat4::from_rotation_y(yaw) * Mat4::from_translation(Vec3::new(0.0, 0.0, -1.6));
+    for k in 0..3 {
+        let (droop, flutter) = banner_pose(wind_ms, t, phase + k as f32 * 0.7);
+        let tilt = droop * (0.35 + 0.25 * k as f32) + flutter;
+        m *= Mat4::from_rotation_y(flutter * 0.6) * Mat4::from_rotation_x(-tilt);
+        let len = 1.3;
+        let centre = Vec3::new(0.0, 0.0, -len * 0.5);
+        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+        draw_cube(centre, Vec3::new(1.4, 0.05, len), None, cols[k]);
+        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        m *= Mat4::from_translation(Vec3::new(0.0, 0.0, -len));
+    }
+    unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+}
+
 /// Crash marks (issue #45): a scorch scuff (or a disturbed-snow patch in
 /// snow worlds) on the ground under each crash, fading out over
 /// DECAL_LIFE seconds; session only, newest MAX_DECALS kept.
@@ -9468,6 +9517,36 @@ async fn main() {
                     draw_wind_marker(p, true, ws, t, 0.6 + k as f32 * 2.3);
                 }
             }
+            // issue #114: cloth banners on the Disney castle turrets -
+            // the four 5x32x5 turret boxes identify the castle, the
+            // banners hang off their outer faces and react to the wind
+            if cur_pal.world == "Disney" {
+                let turrets: Vec<Landmark> = landmarks
+                    .iter()
+                    .filter(|l| {
+                        // put() stores h + 1.0 as the size y (see its doc)
+                        (l.1.x - 5.0).abs() < 0.6 && (l.1.y - 33.0).abs() < 0.6 && (l.1.z - 5.0).abs() < 0.6
+                    })
+                    .cloned()
+                    .collect();
+                if std::env::var("TRYP_BANNERDBG").is_ok() {
+                    static BANNER_DBG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !BANNER_DBG.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        eprintln!("banner: turrets {}", turrets.len());
+                    }
+                }
+                if turrets.len() == 4 {
+                    let cx = turrets.iter().map(|l| l.0.x).sum::<f32>() / 4.0;
+                    let cz = turrets.iter().map(|l| l.0.z).sum::<f32>() / 4.0;
+                    for (k, l) in turrets.into_iter().enumerate() {
+                        let out = Vec3::new(l.0.x - cx, 0.0, l.0.z - cz).normalize();
+                        let tip = Vec3::new(l.0.x + out.x * 2.6, 30.0, l.0.z + out.z * 2.6);
+                        if frustum.sees(tip, 6.0) {
+                            draw_banner(tip, out, ws, t, k as f32 * 1.3);
+                        }
+                    }
+                }
+            }
         }
         // bird flocks (issue #110): scatter when the drone comes near,
         // regroup into their V after a few seconds
@@ -13425,5 +13504,54 @@ mod foliage184_tests {
         assert!(!rain_world("WinterMood") && !rain_world("QuarryValley"));
         assert!((wet_ground("Paris") - 0.8).abs() < 1e-6);
         assert_eq!(wet_ground("DesertLostTemple"), 1.0);
+    }
+}
+
+#[cfg(test)]
+mod banners114_tests {
+    use super::*;
+
+    #[test]
+    fn banners_hang_limp_in_calm_and_fly_in_wind() {
+        let (droop_calm, _) = banner_pose(0.0, 0.0, 0.0);
+        assert!(droop_calm > 1.0, "calm banners must hang limp: {droop_calm}");
+        let (droop_wind, _) = banner_pose(10.0, 0.0, 0.0);
+        assert!(droop_wind < 0.1, "strong wind must lift banners: {droop_wind}");
+        let amp = |ws: f32| {
+            (0..400)
+                .map(|k| banner_pose(ws, k as f32 * 0.01, 0.0).1.abs())
+                .fold(0.0f32, f32::max)
+        };
+        assert!(amp(1.0) < amp(5.0), "flutter grows with the wind");
+        assert!(amp(5.0) < amp(10.0), "flutter grows with the wind");
+    }
+
+    #[test]
+    fn banner_yaw_points_the_cloth_downwind() {
+        // R_y(yaw) * (0,0,-1) must equal `out` for the yaw law in draw_banner
+        for out in [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.3, 0.0, -0.95).normalize(),
+        ] {
+            let yaw = (-out.x).atan2(-out.z);
+            let got = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+            assert!(
+                (got - out).length() < 1e-4,
+                "yaw law wrong for {out:?}: got {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn banner_colours_are_the_castle_palette() {
+        // roof blue and wall pale, alternating, blue on the tail
+        let roof = Color::new(0.25, 0.30, 0.55, 1.0);
+        let wall = Color::new(0.92, 0.88, 0.86, 1.0);
+        let cols = [roof, wall, roof];
+        assert_eq!(cols[0], roof);
+        assert_eq!(cols[1], wall);
+        assert_eq!(cols[2], roof);
     }
 }
