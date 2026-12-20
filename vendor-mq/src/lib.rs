@@ -504,6 +504,12 @@ fn get_context() -> &'static mut Context {
     unsafe { CONTEXT.as_mut().unwrap_or_else(|| panic!()) }
 }
 
+/// Raw rendering backend handle, exposed for custom post-process passes
+/// that need raw GL names of render-target textures.
+pub fn backend() -> &'static mut dyn miniquad::RenderingBackend {
+    get_quad_context()
+}
+
 fn get_quad_context() -> &'static mut dyn miniquad::RenderingBackend {
     thread_assert::same_thread();
 

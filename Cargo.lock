@@ -49,6 +49,7 @@ name = "bosco-tech-fpv"
 version = "0.1.0"
 dependencies = [
  "macroquad",
+ "miniquad",
  "serde",
  "serde_json",
 ]
@@ -260,8 +261,6 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 [[package]]
 name = "miniquad"
 version = "0.4.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dcbaea978d741f3b60ced666b06a2a1e4a2bc81cb8b9dd29f4a40965e1f59e65"
 dependencies = [
  "libc",
  "ndk-sys",

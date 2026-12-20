@@ -1535,6 +1535,10 @@ struct Opts {
     /// analog VTX glitch emulation (issue #22); old files load with it off
     #[serde(default)]
     vtx: bool,
+    /// analog VTX look preset index (issue #22 v2); old files load with the
+    /// standard-FPV preset
+    #[serde(default)]
+    vtx_preset: u8,
     /// night variant of the world (issue #40); old files load with it off
     #[serde(default)]
     night: bool,
@@ -1811,6 +1815,7 @@ fn opts_defaults() -> Opts {
         music: true,
         minimap: true,
         vtx: false,
+        vtx_preset: 1,
         night: false,
         cb_gates: false,
         rscale: default_rscale(),
@@ -2183,6 +2188,7 @@ fn live_opts(
     music: bool,
     minimap: bool,
     vtx: bool,
+    vtp: u8,
     night: bool,
     cb: bool,
     rscale: usize,
@@ -2201,6 +2207,7 @@ fn live_opts(
         music,
         minimap,
         vtx,
+        vtx_preset: vtp,
         night,
         cb_gates: cb,
         rscale,
@@ -6992,6 +6999,12 @@ async fn main() {
     let mut set_dz = od.dz; // DEADZONE_LEVELS index -> 5%
     let mut set_minimap = od.minimap;
     let mut set_vtx = od.vtx || std::env::var("TRYP_VTX").is_ok();
+    let mut set_vtx_preset = (od.vtx_preset as usize).min(VTX_PRESET_NAMES.len() - 1);
+    if let Ok(v) = std::env::var("TRYP_VTXP") {
+        if let Ok(p) = v.parse::<usize>() {
+            set_vtx_preset = p.min(VTX_PRESET_NAMES.len() - 1);
+        }
+    }
     let mut set_night = od.night;
     // lit city windows (issue #107), rebuilt when the world changes
     let mut city_windows: Vec<Mesh> = Vec::new();
@@ -7001,6 +7014,9 @@ async fn main() {
     let mut set_rscale = default_rscale();
     let rscale_env: Option<usize> = std::env::var("TRYP_RSCALE").ok().and_then(|v| v.parse().ok());
     let mut scene_rt: Option<(RenderTarget, u32, u32)> = None;
+    // issue #22 v2: analog VTX post-process pass state
+    let mut vtx_fx: VtxFx = VtxFx::default();
+    let mut vtx_expo = 1.0f32;
     // issue #124: keyboard bindings, loaded below from options.json
     let mut binds = od.keys;
     let mut stick_sm = [0.0f32; 3];
@@ -7056,6 +7072,7 @@ async fn main() {
                         set_music,
                         set_minimap,
                         set_vtx,
+                        set_vtx_preset as u8,
                         set_night,
                         set_cb,
                         set_rscale,
@@ -7647,6 +7664,7 @@ async fn main() {
                 format!("PAD DEADZONE   {}%", (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32),
                 format!("MINIMAP        {}", onoff(set_minimap)),
                 format!("ANALOG VTX     {}", onoff(set_vtx)),
+                format!("VTX PRESET     {}", VTX_PRESET_NAMES[set_vtx_preset]),
                 format!("NIGHT MODE     {}", onoff(set_night)),
                 format!("COLOURBLIND    {}", onoff(set_cb)),
                 format!("RENDER SCALE   {:.2}x", RENDER_SCALES[set_rscale]),
@@ -8044,6 +8062,7 @@ async fn main() {
                             set_music,
                             set_minimap,
                             set_vtx,
+                            set_vtx_preset as u8,
                             set_night,
                             set_cb,
                             set_rscale,
@@ -8114,14 +8133,15 @@ async fn main() {
                     9 => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
                     10 => set_minimap = !set_minimap,
                     11 => set_vtx = !set_vtx,
-                    12 => set_night = !set_night,
-                    13 => set_cb = !set_cb,
-                    14 => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
-                    // 15 (KEY BINDINGS) is handled by the caller: the
+                    12 => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
+                    13 => set_night = !set_night,
+                    14 => set_cb = !set_cb,
+                    15 => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
+                    // 16 (KEY BINDINGS) is handled by the caller: the
                     // closure must not capture menu_sub/menu_sel or every
                     // later use of them conflicts with its borrow
-                    15 => {}
-                    16 => {
+                    16 => {}
+                    17 => {
                         cal_phase = 1;
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
@@ -8143,6 +8163,7 @@ async fn main() {
                     set_music,
                     set_minimap,
                     set_vtx,
+                    set_vtx_preset as u8,
                     set_night,
                     set_cb,
                     set_rscale,
@@ -8320,7 +8341,7 @@ async fn main() {
                         // options rows are live settings: clicking cycles them
                         cycle_opt(act, 1);
                         // issue #124: the KEY BINDINGS row opens the capture list
-                        if act == 15 {
+                        if act == 16 {
                             menu_sub = 6;
                             menu_sel = 0;
                         }
@@ -9467,8 +9488,25 @@ async fn main() {
                 cam.render_target = scene_rt.as_ref().map(|r| r.0.clone());
             }
             None => {
-                scene_rt = None;
-                cam.render_target = None;
+                // the VTX post-process needs an offscreen scene even at
+                // native scale, so build one here when it is on
+                if set_vtx && !menu {
+                    let (w, h) = (screen_width() as u32, screen_height() as u32);
+                    if scene_rt.as_ref().map(|r| (r.1, r.2)) != Some((w, h)) {
+                        let rt = render_target_ex(
+                            w,
+                            h,
+                            RenderTargetParams { sample_count: 1, depth: true },
+                        );
+                        rt.texture.set_filter(FilterMode::Linear);
+                        scene_rt = Some((rt, w, h));
+                        eprintln!("vtx: offscreen scene {w}x{h} for the post pass");
+                    }
+                    cam.render_target = scene_rt.as_ref().map(|r| r.0.clone());
+                } else {
+                    scene_rt = None;
+                    cam.render_target = None;
+                }
             }
         }
         set_camera(&cam);
@@ -10279,77 +10317,55 @@ async fn main() {
                 }
             }
         }
-        // ---- analog VTX emulation (issue #22): real 5.8 GHz analogue link
-        // look - whole-frame grain that thickens as the link degrades, a haze
-        // wash that lifts the blacks, rainbow-fringed horizontal tear bands
-        // and a rolling sync stripe. "Signal" falls with distance from the
-        // pilot (the race line runs away from it), so glitches worsen at the
-        // far end of the course and snap back on the way home ----
+        // ---- analog VTX post-process (issue #22 v2): the scene was
+        // rendered offscreen; re-sample it through the VtxFx GLSL pass
+        // (lens warp, chroma bleed, grain/speckle, hum bars, tear bands,
+        // rolling stripe, dropouts, flicker, wash, temporal blur) and blit
+        // the result over the window. "Signal" falls with distance from the
+        // pilot, so the picture breaks up at the far end of the course and
+        // recovers on the way home ----
         if set_vtx && !menu {
-            let gt = get_time() as f32;
-            let (sw, sh) = (screen_width(), screen_height());
-            let dist = drone.pos.length();
-            let flick = 0.5 + 0.5 * (gt * 2.7).sin() * (gt * 7.3).sin();
-            let sig = (1.0 - dist / 1400.0).clamp(0.08, 1.0) * (0.82 + 0.18 * flick);
-            let bad = 1.0 - sig;
-            // 1. grain / snow: per-frame speckle, denser as signal drops
-            let n_grain = (36.0 + bad * 260.0) as i32;
-            for k in 0..n_grain {
-                let h1 = (k as f32 * 12.9898 + gt * 61.7).sin() * 43758.5453;
-                let h2 = (k as f32 * 78.233 + gt * 47.3).sin() * 24634.6345;
-                let f = h1 - h1.floor();
-                let g = h2 - h2.floor();
-                draw_rectangle(
-                    f * sw,
-                    g * sh,
-                    1.0 + f * 3.0,
-                    1.0 + g * 2.0,
-                    Color::new(1.0, 1.0, 1.0, 0.07 + bad * 0.12),
+            if let Some((rt, w, h)) = scene_rt.as_ref() {
+                let (w, h) = (*w, *h);
+                let scene_gl =
+                    macroquad::backend().texture_gl_name(rt.texture.raw_miniquad_id());
+                let gt = get_time() as f32;
+                let dist = drone.pos.length();
+                let flick = 0.5 + 0.5 * (gt * 2.7).sin() * (gt * 7.3).sin();
+                let sig = (1.0 - dist / 1400.0).clamp(0.08, 1.0) * (0.82 + 0.18 * flick);
+                let sky_l = (cur_pal.sky[0] + cur_pal.sky[1] + cur_pal.sky[2]) / 3.0;
+                vtx_expo += ((1.25 - sky_l * 0.35) - vtx_expo) * 0.02;
+                let par = vtx_params(set_vtx_preset);
+                let air = drone.vel.length();
+                let impact = (drone.crash_t / CRASH_RESPAWN_S).clamp(0.0, 1.0);
+                let u = [
+                    gt,
+                    sig,
+                    par.sat,
+                    par.lens,
+                    par.blur,
+                    air / 40.0,
+                    impact,
+                    drone.thr_cmd,
+                    vtx_expo,
+                    w as f32,
+                ];
+                vtx_fx.ensure(w, h);
+                let out = vtx_fx.run(scene_gl, &par, &u);
+                let tex = macroquad::texture::Texture2D::unmanaged(miniquad::TextureId::from_raw_id(
+                    miniquad::RawId::OpenGl(out),
+                ));
+                draw_texture_ex(
+                    &tex,
+                    0.0,
+                    0.0,
+                    WHITE,
+                    DrawTextureParams {
+                        dest_size: Some(vec2(screen_width(), screen_height())),
+                        flip_y: true,
+                        ..Default::default()
+                    },
                 );
-            }
-            // 2. haze: lifts blacks and washes contrast, like a weak carrier
-            draw_rectangle(
-                0.0,
-                0.0,
-                sw,
-                sh,
-                Color::new(0.62, 0.62, 0.66, 0.11 + bad * 0.12),
-            );
-            // 3. rainbow tear bands: horizontal slices with red/green/blue
-            // fringes and a white sync core, appearing at random heights
-            let n_bands = (1.0 + bad * 6.0) as i32;
-            for k in 0..n_bands {
-                let s1 = (k as f32 * 31.7 + gt * (1.7 + k as f32 * 0.37)).sin();
-                let s2 = (k as f32 * 57.1 + gt * (2.3 + k as f32 * 0.53)).sin();
-                if s1 > 0.55 {
-                    let by = (0.5 + 0.5 * s2) * sh * 0.9;
-                    let bh = 2.0 + (s1 - 0.55) * 26.0;
-                    let a = 0.10 + bad * 0.24;
-                    draw_rectangle(0.0, by, sw, bh, Color::new(1.0, 0.15, 0.15, a));
-                    draw_rectangle(3.0, by + 1.0, sw, bh, Color::new(0.15, 1.0, 0.35, a));
-                    draw_rectangle(6.0, by + 2.0, sw, bh, Color::new(0.35, 0.45, 1.0, a));
-                    draw_rectangle(
-                        0.0,
-                        by + bh * 0.5,
-                        sw,
-                        1.0,
-                        Color::new(1.0, 1.0, 1.0, (a * 1.7).min(0.7)),
-                    );
-                }
-            }
-            // 4. rolling sync stripe sweeping down the frame
-            let ph = (gt % 2.3) / 2.3;
-            draw_rectangle(
-                0.0,
-                ph * sh,
-                sw,
-                4.0,
-                Color::new(1.0, 1.0, 1.0, 0.09 + bad * 0.13),
-            );
-            // 5. momentary full-frame dropout when the link is nearly gone
-            let dp = (gt * 1.13).sin() * (gt * 0.371).sin();
-            if dp > 0.985 - bad * 0.05 {
-                draw_rectangle(0.0, 0.0, sw, sh, Color::new(1.0, 1.0, 1.0, 0.22));
             }
         }
         // ---- speed lines (issue #46): radial streaks past the centre once
