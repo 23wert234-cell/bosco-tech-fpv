@@ -155,6 +155,15 @@ anywhere, /usr not writable, no apt). Two workarounds live in the repo area:
 
 ## Done since parking
 
+- Real-content map conversion (PR #154): `tools/rar-extract/mapinventory.mjs`
+  lists every `Maps/<World>/` entry in all 51 paks; the persistent umaps hold
+  each world's real static-mesh name table (AlpineRide alone names 545 SMs).
+  Twelve worlds now place landmark kits built from those names - Alizol tank
+  yard + warehouse, CementFactory silos + kiln stack, IronMine headframe + pit
+  rim, Rudersdorf village + church, Stadium floodlights + goal + wood fence,
+  61RA sport plots, Forges furnaces + vault, OderTwins twin stacks + bridge,
+  MegaBando cages + stalls, ChinaRace arch bridge, Luminy pool, Bardwell
+  hangar + grange + trees.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
   alpha-blended billboards at altitude that drift with the WIND preset
   direction, wrap around the camera (parallax) and fade out between the
