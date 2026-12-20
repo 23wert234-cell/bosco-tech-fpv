@@ -804,15 +804,71 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             } else {
                 und + pit
             };
-            let y = 0.08 + relief + wall + plateau;
-            let p = Vec3::new(x, y, z);
+            let mut y = 0.08 + relief + wall + plateau;
+            // SanCarlo: dig the harbour basin the quay and the water sit in,
+            // so the harbour reads as one inlet instead of floating slabs
+            if pal.world == "SanCarlo" {
+                let hd2 = (x - 70.0) * (x - 70.0) + (z + 350.0) * (z + 350.0);
+                y -= 10.0 * (-hd2 / (2.0 * 80.0 * 80.0)).exp();
+            }
             h[j * (N + 1) + i] = y;
-            // shared grid vertices, one copy per mesh type (uv differs)
+        }
+    }
+    // Fjordland: raise an island dome so the sea slab (-9.9 m) surrounds
+    // the island instead of flooding the spawn; the pad stays above water.
+    if pal.world == "Fjordland" {
+        for j in 0..=N {
+            for i in 0..=N {
+                let x = -HALF + CELL * i as f32;
+                let z = -HALF + CELL * j as f32 + ZC;
+                let d2 = x * x + (z - ZC) * (z - ZC);
+                h[j * (N + 1) + i] += 46.0 * (-d2 / (2.0 * 240.0 * 240.0)).exp();
+            }
+        }
+    }
+    // Freestyle spawn pad: flatten a disc around (0, 0) so the drone never
+    // spawns inside a hill (QuarryValley freestyle) or hanging over a dip
+    // (Alpine / desert / winter / SanCarlo / Fjordland all did).
+    if pal.open {
+        // pad height = the high point within 40 m, so the spawn sits on the
+        // local rise with an open view instead of in a dip or inside a hill
+        let mut h0 = f32::NEG_INFINITY;
+        for j in 0..=N {
+            for i in 0..=N {
+                let x = -HALF + CELL * i as f32;
+                let z = -HALF + CELL * j as f32 + ZC;
+                if x * x + z * z < 1600.0 {
+                    h0 = h0.max(h[j * (N + 1) + i]);
+                }
+            }
+        }
+        for j in 0..=N {
+            for i in 0..=N {
+                let x = -HALF + CELL * i as f32;
+                let z = -HALF + CELL * j as f32 + ZC;
+                let d = (x * x + z * z).sqrt();
+                if d < 24.0 {
+                    let w = ss((d - 10.0) / 14.0);
+                    let k = j * (N + 1) + i;
+                    h[k] = h0 * (1.0 - w) + h[k] * w;
+                }
+            }
+        }
+    }
+    // Build the vertex grid from the FINAL height field: the Fjordland
+    // island dome and the freestyle spawn pad modify `h` above, so the mesh
+    // must be built after them or placement and geometry disagree.
+    for j in 0..=N {
+        for i in 0..=N {
+            let x = -HALF + CELL * i as f32;
+            let z = -HALF + CELL * j as f32 + ZC;
+            let y = h[j * (N + 1) + i];
+            let ang = (z - ZC).atan2(x);
             // dusty quarry-floor tint: the promo shots show grey/tan gravel;
             // per-vertex speckle breaks up the flat tint at close range
             let jt = 0.94 + 0.12 * vnoise2(x * 0.05, z * 0.05, pal.seed + 5.0);
             gv.push(Vertex::new2(
-                p,
+                Vec3::new(x, y, z),
                 vec2(x / tile, z / tile),
                 Color::new(
                     pal.ground[0] * jt,
@@ -822,7 +878,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 ),
             ));
             cv.push(Vertex::new2(
-                p,
+                Vec3::new(x, y, z),
                 vec2(ang * 460.0 / 40.0, y / 40.0),
                 Color::new(pal.cliff[0], pal.cliff[1], pal.cliff[2], 1.0),
             ));
@@ -2887,6 +2943,15 @@ fn closest_on_segment(p: Vec3, a: Vec3, b: Vec3) -> Vec3 {
     a + ab * t
 }
 
+/// Put the drone on the spawn pad at ground level: every world used to drop
+/// it at y = 0.06, which is inside a hill on some maps and in mid-air over
+/// dips on others.
+fn place_on_pad(d: &mut Drone, terr: &Terrain) {
+    d.pos = Vec3::new(0.0, terr.height(0.0, 0.0) + 0.06, 0.0);
+    d.vel = Vec3::ZERO;
+    d.rot = Quat::IDENTITY;
+}
+
 impl Drone {
     fn new() -> Self {
         Drone {
@@ -2969,13 +3034,13 @@ impl Drone {
 
     /// back in the air just past the last passed gate (or on the pad),
     /// level and facing down the course, +2 s on the race clock
-    fn respawn(&mut self, gates: &[Gate]) {
+    fn respawn(&mut self, gates: &[Gate], terr: &Terrain) {
         if self.next > 0 && self.next <= gates.len() {
             let g = &gates[self.next - 1];
             self.pos = g.c + g.normal() * 2.5 + Vec3::new(0.0, 1.2, 0.0);
             self.rot = orient(g.yaw + std::f32::consts::PI, 0.0, 0.0);
         } else {
-            self.pos = Vec3::new(0.0, 0.06, 0.0);
+            self.pos = Vec3::new(0.0, terr.height(0.0, 0.0) + 0.06, 0.0);
             self.rot = Quat::IDENTITY;
         }
         self.vel = Vec3::ZERO;
@@ -3075,7 +3140,7 @@ impl Drone {
             self.thr_cmd = 0.0;
             self.crash_t -= dt;
             if self.crash_t <= 0.0 {
-                self.respawn(gates);
+                self.respawn(gates, terrain);
                 return;
             }
         }
@@ -4374,24 +4439,33 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             }
         }
         WorldKind::City => {
-            // building rows lining both sides of the course
-            for i in 0..36 {
-                let z = -70.0 - i as f32 * 21.0 - rnd() * 8.0;
-                let w = 10.0 + rnd() * 10.0;
-                let dx = side(i) * (edge * 0.6 + 6.0 + w * 0.5 + rnd() * 20.0);
-                let h = 10.0 + rnd() * rnd() * 50.0;
-                let g = 0.55 + rnd() * 0.3;
-                let col = Color::new(g, g * (0.92 + rnd() * 0.08), g * (0.84 + rnd() * 0.1), 1.0);
-                put(&mut out, dx, z, 0.0, w, h, 10.0 + rnd() * 8.0, col);
-            }
-            // landmark tower near mid-course: four tapering tiers + spire
-            let z = -380.0;
-            let dx = edge + 40.0;
-            let tc = Color::new(0.42, 0.36, 0.30, 1.0);
-            let mut lift = 0.0;
-            for (w, h) in [(22.0f32, 20.0f32), (14.0, 26.0), (8.0, 24.0), (4.0, 18.0), (1.2, 14.0)] {
-                put(&mut out, dx, z, lift, w, h, w, tc);
-                lift += h;
+            // Haussmann-style blocks lining both sides of the course:
+            // stucco facade, mansard roof, window bands, shopfront and a
+            // roof chimney, so city maps read as towns and not as boxes
+            let stucco = [
+                Color::new(0.82, 0.78, 0.70, 1.0),
+                Color::new(0.78, 0.72, 0.62, 1.0),
+                Color::new(0.72, 0.68, 0.60, 1.0),
+                Color::new(0.85, 0.82, 0.76, 1.0),
+            ];
+            let slate = Color::new(0.30, 0.33, 0.40, 1.0);
+            let glass = Color::new(0.16, 0.20, 0.26, 1.0);
+            let shop = Color::new(0.25, 0.22, 0.20, 1.0);
+            for i in 0..24 {
+                let z = -80.0 - i as f32 * 32.0 - rnd() * 10.0;
+                let w = 12.0 + rnd() * 8.0;
+                let d = 10.0 + rnd() * 6.0;
+                let dx = side(i) * (edge * 0.55 + 10.0 + w * 0.5 + rnd() * 26.0);
+                let h = 14.0 + rnd() * rnd() * 22.0;
+                let col = stucco[((rnd() * 4.0) as usize) % 4];
+                put(&mut out, dx, z, 0.0, w, h, d, col);
+                put(&mut out, dx, z, h, w * 0.9, 3.0, d * 0.9, slate);
+                put(&mut out, dx + w * 0.3, z, h + 3.0, 0.8, 2.4, 0.8, shop);
+                put(&mut out, dx, z, 2.2, w * 1.02, 1.6, d * 1.02, shop);
+                let floors = ((h - 6.0) / 3.4) as i32;
+                for f in 0..floors.max(0) {
+                    put(&mut out, dx, z, 5.0 + f as f32 * 3.4, w * 1.01, 1.1, d * 0.55, glass);
+                }
             }
         }
         WorldKind::Alpine => {
@@ -4492,10 +4566,11 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             // Eiffel Tower: splayed legs, two decks, a spire
             let dx = edge + 55.0;
             let z = -260.0;
-            // the Seine: a long green-blue band crossing the basin
+            // the Seine: a long green-blue band well clear of the building
+            // rows, so no house stands in the water
             put(
                 &mut out,
-                -(edge + 20.0),
+                -(edge + 90.0),
                 -420.0,
                 -1.8,
                 50.0,
@@ -4529,6 +4604,29 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                     lift += h * 0.8;
                 }
             }
+            // main street: two-storey shops with awnings around the castle
+            let shopc = [
+                Color::new(0.75, 0.62, 0.50, 1.0),
+                Color::new(0.70, 0.55, 0.55, 1.0),
+                Color::new(0.65, 0.62, 0.55, 1.0),
+            ];
+            let roofc = Color::new(0.35, 0.30, 0.35, 1.0);
+            for i in 0..5 {
+                let hz = z + 44.0 + i as f32 * 22.0;
+                let hc = 6.0 + (i as f32 * 3.0) % 4.0;
+                put(&mut out, dx + 34.0, hz, 0.0, 7.0, hc, 8.0, shopc[i % 3]);
+                put(&mut out, dx + 34.0, hz, hc, 7.6, 1.4, 8.6, roofc);
+                put(
+                    &mut out,
+                    dx + 30.0,
+                    hz,
+                    2.5,
+                    0.4,
+                    1.6,
+                    6.0,
+                    Color::new(0.9, 0.9, 0.85, 1.0),
+                );
+            }
         }
         "SanCarlo" => {
             // harbour: water slab, moored yachts, casino with a red roof
@@ -4543,17 +4641,34 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             }
             put(&mut out, dx + 10.0, z, 0.0, 18.0, 10.0, 14.0, Color::new(0.85, 0.80, 0.75, 1.0));
             put(&mut out, dx + 10.0, z, 10.0, 19.0, 2.0, 15.0, Color::new(0.65, 0.16, 0.14, 1.0));
-            // side inlet: a second water tongue behind the casino
-            put(
-                &mut out,
-                dx - 70.0,
-                z + 140.0,
-                -2.5,
-                40.0,
-                0.5,
-                120.0,
-                Color::new(0.15, 0.35, 0.50, 1.0),
-            );
+            // terraced houses with terracotta roofs and window bands line
+            // the quay (the old floating second tongue is gone)
+            let cxh = pal.course.center_x(-350.0, pal.seed);
+            let wallc = [
+                Color::new(0.92, 0.88, 0.80, 1.0),
+                Color::new(0.90, 0.82, 0.70, 1.0),
+                Color::new(0.88, 0.85, 0.82, 1.0),
+            ];
+            let terra = Color::new(0.62, 0.28, 0.18, 1.0);
+            let glass = Color::new(0.18, 0.22, 0.28, 1.0);
+            for i in 0..6 {
+                let hz = -410.0 + i as f32 * 24.0;
+                let hc = 8.0 + (i as f32 * 7.0) % 6.0;
+                put(&mut out, 34.0 - cxh, hz, 0.0, 8.0, hc, 9.0, wallc[i % 3]);
+                put(&mut out, 34.0 - cxh, hz, hc, 8.6, 1.6, 9.6, terra);
+                for f in 0..2 {
+                    put(
+                        &mut out,
+                        38.4 - cxh,
+                        hz,
+                        3.0 + f as f32 * 3.0,
+                        0.4,
+                        1.2,
+                        7.0,
+                        glass,
+                    );
+                }
+            }
         }
         "WinterMood" => {
             // ski jump: tower plus a stepped ramp melting into the course
@@ -4669,6 +4784,33 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, 58.0, -430.0, 0.0, 2.5, 1.6, 7.0, Color::new(0.92, 0.92, 0.90, 1.0));
             put(&mut out, 70.0, -400.0, 0.0, 2.5, 1.6, 7.0, Color::new(0.92, 0.92, 0.90, 1.0));
             put(&mut out, 58.0, -430.0, 1.6, 0.4, 6.0, 0.4, Color::new(0.55, 0.42, 0.30, 1.0));
+            // fjord village: painted houses with turf roofs + a plank jetty
+            let turf = Color::new(0.30, 0.42, 0.24, 1.0);
+            let paint = [
+                Color::new(0.72, 0.16, 0.14, 1.0),
+                Color::new(0.85, 0.82, 0.78, 1.0),
+                Color::new(0.30, 0.35, 0.50, 1.0),
+            ];
+            for i in 0..5 {
+                let hz = -455.0 + i as f32 * 26.0;
+                let hc = 4.0 + (i as f32 * 2.0) % 3.0;
+                put(&mut out, 84.0 + (i as f32 * 5.0) % 12.0, hz, 0.0, 5.0, hc, 6.0, paint[i % 3]);
+                put(
+                    &mut out,
+                    84.0 + (i as f32 * 5.0) % 12.0,
+                    hz,
+                    hc,
+                    5.4,
+                    1.0,
+                    6.4,
+                    turf,
+                );
+            }
+            let plank = Color::new(0.45, 0.34, 0.24, 1.0);
+            put(&mut out, 74.0, -470.0, -0.4, 2.0, 0.3, 16.0, plank);
+            for k in 0..4 {
+                put(&mut out, 74.0, -462.0 - k as f32 * 5.0, -2.0, 0.4, 2.0, 0.4, plank);
+            }
         }
         // ---- real-content kits: SM_ names taken from each world's own
         // persistent umap name table (tools/rar-extract/mapinventory.mjs),
@@ -7441,6 +7583,7 @@ async fn main() {
                 was_finished = false;
                 disq_t = -1.0;
                 drone = Drone::new();
+                place_on_pad(&mut drone, &terrain);
                 for o in obstacles.iter_mut() {
                     o.restore();
                 }
@@ -7499,6 +7642,8 @@ async fn main() {
                 if !structs.is_empty() {
                     rocks = build_rocks(&terrain, &landmarks, &structs);
                 }
+                // the pad sits on the ground in every world, not at y = 0
+                place_on_pad(&mut drone, &terrain);
                 eprintln!("freestyle: {} structure boxes", structs.len());
                 // (the gate crossing detectors are seeded by Drone::update
                 // during the countdown hold, for every restart path)
@@ -7611,6 +7756,7 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::R) && !menu && cal_phase == 0 {
             drone = Drone::new();
+            place_on_pad(&mut drone, &terrain);
             for o in obstacles.iter_mut() {
                 o.restore();
             }
@@ -7846,6 +7992,7 @@ async fn main() {
             && finish_wall.map_or(false, |w| w.elapsed().as_secs_f32() > 6.0)
         {
             drone = Drone::new();
+            place_on_pad(&mut drone, &terrain);
             for o in obstacles.iter_mut() {
                 o.restore();
             }
@@ -7861,6 +8008,7 @@ async fn main() {
             drone.racing = false;
             if disq_t <= 0.0 {
                 drone = Drone::new();
+                place_on_pad(&mut drone, &terrain);
                 for o in obstacles.iter_mut() {
                     o.restore();
                 }
@@ -8197,6 +8345,15 @@ async fn main() {
             ) * (0.09 * shake);
             cam.position += j;
             cam.target += j * 1.6;
+        }
+        // keep the camera above the ground surface: when the view sinks
+        // below the sheet (inverted flight, hills, floors) the near plane
+        // used to clip through it and show the far side of the map
+        {
+            let gh = terrain.height(cam.position.x, cam.position.z) + 0.35;
+            if cam.position.y < gh {
+                cam.position.y = gh;
+            }
         }
         if std::env::var("TRYP_TOP").is_ok() {
             cam.position = Vec3::new(0.0, 500.0, -430.0);
