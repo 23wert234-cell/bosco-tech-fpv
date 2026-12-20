@@ -75,27 +75,18 @@ cargo run --release          # builds into target/ and starts it
 ./target/release/bosco-tech-fpv
 ```
 
-### Updating later
-
-```sh
-cd bosco-tech-fpv
-./update.sh        # pulls the newest version, rebuilds, starts the game
-```
-
-Or do it by hand:
-
-```sh
-git pull
-cargo run --release
-```
-
-Your settings (`options.json`) and controller calibration (`controller.json`)
-survive updates — they are saved next to the game, not inside it.
 
 ### Updating the game
 
 The game updates itself with git — there is no installer and nothing else to
-clean up. In the folder where you cloned it:
+clean up. In the folder where you cloned it, run:
+
+```sh
+./update.sh
+```
+
+That pulls the newest version, rebuilds and starts it in one step. By hand it
+is just:
 
 ```sh
 git pull
