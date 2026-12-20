@@ -1334,3 +1334,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - New `ground_shade`: broad ~80 m light/dark patches in every world, plus long wind-drift bands in snow, stretched along the wind direction. Shade only darkens (0.82–1.0), because vertex colours clamp.
 - Per-world textures, tile sizes and the course ribbon are unchanged. Checked with a WinterMood FPV shot (no strips), a WinterMood top-down before/after and a QuarryValley top-down.
 - Test: `ground_uv_breaks_the_grid_and_snow_avoids_the_strips`. cargo test 93/93.
+
+## Round 60: gates wear the original's palette (#77)
+
+- The replica's start/race gates were flat-colour bars; the original's look is proven from its material graph (`MI_Shapes_Gates_V1` -> `M_Master_FPV_Gate` -> `T_Forme_Gates_V1_BC`): teal+white ring bands on a mustard ground, with teardrop flags on the posts.
+- New procedural textures bake that in: a 128x16 gate-ring strip (teal 14 px / white 14 px / mustard 4 px, four periods per bar) painted onto the frame bars through `bar3d`'s texture slot, and a mustard teardrop with a white rim on the post tops, facing the direction of travel.
+- The fog shader multiplies vertex colour x texture, so the colour-blind flown/next feedback survives as a tint on top of the palette (`frame_tint`).
+- `TRYP_GATECAM=n[,dist]` parks the camera in front of gate n (default 14 m) so the palette can be checked at distance and up close.
+- Tests: band period law, teardrop mask law, ring strip opacity, frame_tint feedback law. cargo test 96/96.
