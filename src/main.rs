@@ -2320,6 +2320,24 @@ struct Opts {
     /// FPS cap index into FPS_CAPS (0=UNLIMITED)
     #[serde(default)]
     fps_cap: usize,
+    /// FPV camera uptilt angle index into CAM_TILTS (default 2 = 25 deg)
+    #[serde(default = "default_cam_tilt")]
+    cam_tilt: usize,
+    /// speed-scaled dynamic FPV FOV widening (issue #46)
+    #[serde(default = "default_true")]
+    dyn_fov: bool,
+    /// cracked-prop damage on hard crashes (issue #90)
+    #[serde(default = "default_true")]
+    prop_dmg: bool,
+    /// live battery voltage sag & pack drain
+    #[serde(default = "default_true")]
+    batt_sim: bool,
+    /// optical rounded FPV goggle bezel & vignette
+    #[serde(default = "default_true")]
+    goggle: bool,
+    /// OSD telemetry density tier (0=FULL, 1=COMPACT, 2=MINIMAL)
+    #[serde(default)]
+    osd_mode: usize,
     /// schema version (issue #123): files without it predate the version
     /// field; load_opts bumps it to OPTIONS_VERSION while migrating
     #[serde(default)]
@@ -2335,6 +2353,12 @@ pub const GFX_PRESET_NAMES: [&str; 5] = ["LOW", "MEDIUM", "HIGH", "ULTRA", "EPIC
 pub const QUALITY_TIER_NAMES: [&str; 4] = ["LOW", "MEDIUM", "HIGH", "ULTRA"];
 pub const VIEW_DIST_NAMES: [&str; 4] = ["NEAR", "MEDIUM", "FAR", "EPIC"];
 pub const FPS_CAPS: [u32; 5] = [0, 60, 120, 144, 240];
+pub const CAM_TILTS: [f32; 6] = [15.0, 20.0, 25.0, 30.0, 35.0, 45.0];
+pub const OSD_MODE_NAMES: [&str; 3] = ["FULL", "COMPACT", "MINIMAL"];
+
+fn default_cam_tilt() -> usize {
+    2
+}
 
 fn default_rt() -> usize {
     2
@@ -2614,6 +2638,12 @@ fn opts_defaults() -> Opts {
         post_fx: default_qual(),
         view_dist: default_qual(),
         fps_cap: 0,
+        cam_tilt: default_cam_tilt(),
+        dyn_fov: true,
+        prop_dmg: true,
+        batt_sim: true,
+        goggle: true,
+        osd_mode: 0,
         version: OPTIONS_VERSION,
         keys: key_binds_defaults(),
     }
@@ -3308,6 +3338,12 @@ fn live_opts(
     post_fx: usize,
     view_dist: usize,
     fps_cap: usize,
+    cam_tilt: usize,
+    dyn_fov: bool,
+    prop_dmg: bool,
+    batt_sim: bool,
+    goggle: bool,
+    osd_mode: usize,
     keys: KeyBinds,
 ) -> Opts {
     Opts {
@@ -3333,6 +3369,12 @@ fn live_opts(
         post_fx,
         view_dist,
         fps_cap,
+        cam_tilt,
+        dyn_fov,
+        prop_dmg,
+        batt_sim,
+        goggle,
+        osd_mode,
         keys,
         version: OPTIONS_VERSION,
     }
@@ -12462,6 +12504,12 @@ async fn main() {
     let mut set_post = od.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
     let mut set_vdist = od.view_dist.min(VIEW_DIST_NAMES.len() - 1);
     let mut set_fps = od.fps_cap.min(FPS_CAPS.len() - 1);
+    let mut set_cam_tilt = od.cam_tilt.min(CAM_TILTS.len() - 1);
+    let mut set_dyn_fov = od.dyn_fov;
+    let mut set_prop_dmg = od.prop_dmg;
+    let mut set_batt_sim = od.batt_sim;
+    let mut set_goggle = od.goggle;
+    let mut set_osd_mode = od.osd_mode.min(OSD_MODE_NAMES.len() - 1);
     let mut rt_map_state: Option<(Texture2D, [f32; 4], [f32; 2])> = None;
     let mut rt_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
     let mut bldg_meshes: Vec<Mesh> = Vec::new();
@@ -12498,6 +12546,12 @@ async fn main() {
         set_post = o.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
         set_vdist = o.view_dist.min(VIEW_DIST_NAMES.len() - 1);
         set_fps = o.fps_cap.min(FPS_CAPS.len() - 1);
+        set_cam_tilt = o.cam_tilt.min(CAM_TILTS.len() - 1);
+        set_dyn_fov = o.dyn_fov;
+        set_prop_dmg = o.prop_dmg;
+        set_batt_sim = o.batt_sim;
+        set_goggle = o.goggle;
+        set_osd_mode = o.osd_mode.min(OSD_MODE_NAMES.len() - 1);
         binds = o.keys;
         if binds != key_binds_defaults() {
             // issue #124: make a reloaded custom binding visible headless
@@ -12542,6 +12596,12 @@ async fn main() {
                         set_post,
                         set_vdist,
                         set_fps,
+                        set_cam_tilt,
+                        set_dyn_fov,
+                        set_prop_dmg,
+                        set_batt_sim,
+                        set_goggle,
+                        set_osd_mode,
                         binds,
                     ));
                     eprintln!(
@@ -12704,7 +12764,7 @@ async fn main() {
             "CONTROLS",
             "DRONES",
             "HUD SETTINGS",
-            "RACES",
+            "WORLD & WEATHER",
             "VIDEO SETTINGS",
         ],
     ];
@@ -13190,39 +13250,44 @@ async fn main() {
         }
         let frame_start = std::time::Instant::now();
         let mv = AUDIO_LEVELS[set_audio];
-        let opts_rows: Vec<String> = {
-            let onoff = |b: bool| if b { "ON" } else { "OFF" };
-            vec![
-                format!("AUDIO VOLUME   {}%", (AUDIO_LEVELS[set_audio] * 100.0) as i32),
-                format!("EXPO           {:.2}", EXPO_LEVELS[set_expo]),
-                format!("RATE PROFILE   {}", RATE_PROFILE_NAMES[rate_profile]),
-                format!("WIND           {}", WIND_PRESET_NAMES[wind_preset]),
-                format!("STICKS OVERLAY {}", onoff(set_sticks)),
-                format!("INVERT PITCH   {}", onoff(set_invert)),
-                format!("FIELD OF VIEW  {}", FOV_LEVELS[set_fov] as i32),
-                format!("MUSIC          {}", onoff(set_music)),
-                format!("SENSITIVITY    {}%", (SENS_LEVELS[set_sens] * 100.0).round() as i32),
-                format!("PAD DEADZONE   {}%", (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32),
-                format!("MINIMAP        {}", onoff(set_minimap)),
-                format!("ANALOG VTX     {}", onoff(set_vtx)),
-                format!("VTX PRESET     {}", VTX_PRESET_NAMES[set_vtx_preset]),
-                format!("NIGHT MODE     {}", onoff(set_night)),
-                format!("COLOURBLIND    {}", onoff(set_cb)),
-                format!("RENDER SCALE   {:.2}x", RENDER_SCALES[set_rscale]),
-                format!("RT LIGHTING    {}", RT_QUALITY_NAMES[set_rt]),
-                format!(
-                    "KEY BINDINGS     {}",
-                    if binds == key_binds_defaults() { "DEFAULT" } else { "CUSTOM" }
-                ),
-                format!(
-                    "RECALIBRATE    {}",
-                    if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
-                ),
-                "VIDEO SETTINGS   >".to_string(),
-            ]
-        };
+        let onoff = |b: bool| if b { "ON" } else { "OFF" };
+        let audio_rows: Vec<String> = vec![
+            format!("AUDIO VOLUME    {}%", (AUDIO_LEVELS[set_audio] * 100.0) as i32),
+            format!("MUSIC           {}", onoff(set_music)),
+        ];
+        let ctrl_rows: Vec<String> = vec![
+            format!("RATE PROFILE    {}", RATE_PROFILE_NAMES[rate_profile]),
+            format!("EXPO            {:.2}", EXPO_LEVELS[set_expo]),
+            format!("SENSITIVITY     {}%", (SENS_LEVELS[set_sens] * 100.0).round() as i32),
+            format!("PAD DEADZONE    {}%", (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32),
+            format!("INVERT PITCH    {}", onoff(set_invert)),
+            format!(
+                "KEY BINDINGS    {}",
+                if binds == key_binds_defaults() { "DEFAULT" } else { "CUSTOM" }
+            ),
+            format!(
+                "RECALIBRATE     {}",
+                if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
+            ),
+        ];
+        let drone_rows: Vec<String> = vec![
+            format!("CAMERA TILT     {} deg", CAM_TILTS[set_cam_tilt] as i32),
+            format!("DYNAMIC FOV     {}", onoff(set_dyn_fov)),
+            format!("PROP DAMAGE     {}", onoff(set_prop_dmg)),
+            format!("BATTERY SAG     {}", onoff(set_batt_sim)),
+        ];
+        let hud_rows: Vec<String> = vec![
+            format!("STICKS OVERLAY  {}", onoff(set_sticks)),
+            format!("MINIMAP         {}", onoff(set_minimap)),
+            format!("GOGGLE OPTICS   {}", onoff(set_goggle)),
+            format!("OSD DETAIL      {}", OSD_MODE_NAMES[set_osd_mode]),
+            format!("COLOURBLIND     {}", onoff(set_cb)),
+        ];
+        let world_rows: Vec<String> = vec![
+            format!("WIND            {}", WIND_PRESET_NAMES[wind_preset]),
+            format!("NIGHT MODE      {}", onoff(set_night)),
+        ];
         let video_rows: Vec<String> = {
-            let onoff = |b: bool| if b { "ON" } else { "OFF" };
             let fps_lbl = if FPS_CAPS[set_fps] == 0 {
                 "UNLIMITED".to_string()
             } else {
@@ -13236,6 +13301,7 @@ async fn main() {
                 format!("POST EFFECTS    {}", QUALITY_TIER_NAMES[set_post]),
                 format!("VIEW DISTANCE   {}", VIEW_DIST_NAMES[set_vdist]),
                 format!("MAX FPS         {fps_lbl}"),
+                format!("FIELD OF VIEW   {}", FOV_LEVELS[set_fov] as i32),
                 format!("ANALOG VTX      {}", onoff(set_vtx)),
                 format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
             ]
@@ -13647,6 +13713,12 @@ async fn main() {
                             set_post,
                             set_vdist,
                             set_fps,
+                            set_cam_tilt,
+                            set_dyn_fov,
+                            set_prop_dmg,
+                            set_batt_sim,
+                            set_goggle,
+                            set_osd_mode,
                             binds,
                         ));
                         eprintln!(
@@ -13658,7 +13730,10 @@ async fn main() {
                 }
             }
             if is_key_pressed(KeyCode::Escape) && !cap_used {
-                if menu_sub >= 6 {
+                if menu_sub == 6 {
+                    menu_sub = 9;
+                    menu_sel = 5;
+                } else if menu_sub >= 7 {
                     menu_sub = 0;
                     menu_sel = 0;
                 } else if menu_sub > 0 {
@@ -13672,11 +13747,7 @@ async fn main() {
                 }
             }
             let items: Vec<String> = if menu_sub == 0 {
-                if menu_tab == 4 {
-                    opts_rows.clone()
-                } else {
-                    MENU_TAB_ITEMS[menu_tab].iter().map(|s| s.to_string()).collect()
-                }
+                MENU_TAB_ITEMS[menu_tab].iter().map(|s| s.to_string()).collect()
             } else if menu_sub == 1 {
                 wl_of(list_free)
                     .iter()
@@ -13696,75 +13767,69 @@ async fn main() {
                 bind_rows(&binds, bind_sel)
             } else if menu_sub == 7 {
                 video_rows.clone()
+            } else if menu_sub == 8 {
+                audio_rows.clone()
+            } else if menu_sub == 9 {
+                ctrl_rows.clone()
+            } else if menu_sub == 10 {
+                drone_rows.clone()
+            } else if menu_sub == 11 {
+                hud_rows.clone()
+            } else if menu_sub == 12 {
+                world_rows.clone()
             } else {
                 course_list(&worlds[menu_world])
             };
-            let opts = menu_tab == 4 && menu_sub == 0;
-            let video_sub = menu_tab == 4 && menu_sub == 7;
-            // cycle the value on the selected OPTIONS or VIDEO SETTINGS row
-            let mut cycle_opt = |row: usize, dir: i32| {
+            let in_opt_cat = menu_tab == 4 && matches!(menu_sub, 7..=12);
+            // cycle the value on the selected OPTIONS category row
+            let mut cycle_opt = |sub: usize, row: usize, dir: i32| {
                 let up = |i: usize, n: usize, d: i32| -> usize {
                     ((i as i32 + d).rem_euclid(n as i32)) as usize
                 };
-                if video_sub {
-                    match row {
-                        0 => {
-                            set_gfx = up(set_gfx, GFX_PRESET_NAMES.len(), dir);
-                            let (rs, rt, fq, px, vd) = match set_gfx {
-                                0 => (0, 1, 0, 0, 0),
-                                1 => (1, 2, 1, 1, 1),
-                                2 => (1, 3, 2, 2, 2),
-                                3 => (2, 3, 3, 3, 3),
-                                _ => (2, 4, 3, 3, 3),
-                            };
-                            set_rscale = rs;
-                            set_rt = rt;
-                            set_foliage = fq;
-                            set_post = px;
-                            set_vdist = vd;
-                        }
-                        1 => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
-                        2 => set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir),
-                        3 => set_foliage = up(set_foliage, QUALITY_TIER_NAMES.len(), dir),
-                        4 => set_post = up(set_post, QUALITY_TIER_NAMES.len(), dir),
-                        5 => set_vdist = up(set_vdist, VIEW_DIST_NAMES.len(), dir),
-                        6 => set_fps = up(set_fps, FPS_CAPS.len(), dir),
-                        7 => set_vtx = !set_vtx,
-                        8 => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
-                        _ => {}
+                match (sub, row) {
+                    (8, 0) => set_audio = up(set_audio, AUDIO_LEVELS.len(), dir),
+                    (8, 1) => set_music = !set_music,
+                    (9, 0) => rate_profile = up(rate_profile, RATE_PROFILE_NAMES.len(), dir),
+                    (9, 1) => set_expo = up(set_expo, EXPO_LEVELS.len(), dir),
+                    (9, 2) => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
+                    (9, 3) => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
+                    (9, 4) => set_invert = !set_invert,
+                    (10, 0) => set_cam_tilt = up(set_cam_tilt, CAM_TILTS.len(), dir),
+                    (10, 1) => set_dyn_fov = !set_dyn_fov,
+                    (10, 2) => set_prop_dmg = !set_prop_dmg,
+                    (10, 3) => set_batt_sim = !set_batt_sim,
+                    (11, 0) => set_sticks = !set_sticks,
+                    (11, 1) => set_minimap = !set_minimap,
+                    (11, 2) => set_goggle = !set_goggle,
+                    (11, 3) => set_osd_mode = up(set_osd_mode, OSD_MODE_NAMES.len(), dir),
+                    (11, 4) => set_cb = !set_cb,
+                    (12, 0) => wind_preset = up(wind_preset, WIND_PRESET_NAMES.len(), dir),
+                    (12, 1) => set_night = !set_night,
+                    (7, 0) => {
+                        set_gfx = up(set_gfx, GFX_PRESET_NAMES.len(), dir);
+                        let (rs, rt, fq, px, vd) = match set_gfx {
+                            0 => (0, 1, 0, 0, 0),
+                            1 => (1, 2, 1, 1, 1),
+                            2 => (1, 3, 2, 2, 2),
+                            3 => (2, 3, 3, 3, 3),
+                            _ => (2, 4, 3, 3, 3),
+                        };
+                        set_rscale = rs;
+                        set_rt = rt;
+                        set_foliage = fq;
+                        set_post = px;
+                        set_vdist = vd;
                     }
-                } else {
-                    match row {
-                    0 => set_audio = up(set_audio, AUDIO_LEVELS.len(), dir),
-                    1 => set_expo = up(set_expo, EXPO_LEVELS.len(), dir),
-                    2 => rate_profile = up(rate_profile, RATE_PROFILE_NAMES.len(), dir),
-                    3 => wind_preset = up(wind_preset, WIND_PRESET_NAMES.len(), dir),
-                    4 => set_sticks = !set_sticks,
-                    5 => set_invert = !set_invert,
-                    6 => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
-                    7 => set_music = !set_music,
-                    8 => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
-                    9 => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
-                    10 => set_minimap = !set_minimap,
-                    11 => set_vtx = !set_vtx,
-                    12 => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
-                    13 => set_night = !set_night,
-                    14 => set_cb = !set_cb,
-                    15 => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
-                    16 => set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir),
-                    // 17 (KEY BINDINGS) is handled by the caller: the
-                    // closure must not capture menu_sub/menu_sel or every
-                    // later use of them conflicts with its borrow
-                    17 => {}
-                    18 => {
-                        cal_phase = 1;
-                        cal_sel = 0;
-                        cal_lo = [f32::MAX; 8];
-                        cal_hi = [f32::MIN; 8];
-                        chk_reset!();
-                    }
+                    (7, 1) => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
+                    (7, 2) => set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir),
+                    (7, 3) => set_foliage = up(set_foliage, QUALITY_TIER_NAMES.len(), dir),
+                    (7, 4) => set_post = up(set_post, QUALITY_TIER_NAMES.len(), dir),
+                    (7, 5) => set_vdist = up(set_vdist, VIEW_DIST_NAMES.len(), dir),
+                    (7, 6) => set_fps = up(set_fps, FPS_CAPS.len(), dir),
+                    (7, 7) => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
+                    (7, 8) => set_vtx = !set_vtx,
+                    (7, 9) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
                     _ => {}
-                }
                 }
                 save_opts(&live_opts(
                     wind_preset,
@@ -13789,6 +13854,12 @@ async fn main() {
                     set_post,
                     set_vdist,
                     set_fps,
+                    set_cam_tilt,
+                    set_dyn_fov,
+                    set_prop_dmg,
+                    set_batt_sim,
+                    set_goggle,
+                    set_osd_mode,
                     binds,
                 ));
             };
@@ -13844,16 +13915,16 @@ async fn main() {
                 }
             }
             if bind_sel.is_none() && (is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left)) {
-                if opts || video_sub {
-                    cycle_opt(menu_sel, -1);
+                if in_opt_cat {
+                    cycle_opt(menu_sub, menu_sel, -1);
                 } else {
                     menu_tab = (menu_tab + MENU_TABS.len() - 1) % MENU_TABS.len();
                     menu_sel = 0;
                 }
             }
             if bind_sel.is_none() && (is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right)) {
-                if opts || video_sub {
-                    cycle_opt(menu_sel, 1);
+                if in_opt_cat {
+                    cycle_opt(menu_sub, menu_sel, 1);
                 } else {
                     menu_tab = (menu_tab + 1) % MENU_TABS.len();
                     menu_sel = 0;
@@ -13960,16 +14031,15 @@ async fn main() {
                     if row == "QUIT" {
                         std::process::exit(0);
                     } else if menu_tab == 4 {
-                        // options rows are live settings: clicking cycles them
-                        cycle_opt(act, 1);
-                        // issue #124: the KEY BINDINGS row opens the capture list
-                        if act == 17 {
-                            menu_sub = 6;
-                            menu_sel = 0;
-                        } else if act == 19 {
-                            menu_sub = 7;
-                            menu_sel = 0;
-                        }
+                        menu_sub = match act {
+                            0 => 8,
+                            1 => 9,
+                            2 => 10,
+                            3 => 11,
+                            4 => 12,
+                            _ => 7,
+                        };
+                        menu_sel = 0;
                     } else if row == "SELECT TRYP MAP" {
                         list_free = false;
                         menu_sub = 1;
@@ -14116,8 +14186,19 @@ async fn main() {
                         bind_sel = Some(act);
                         eprintln!("keys: capturing {}", BIND_NAMES[act]);
                     }
-                } else if menu_sub == 7 {
-                    cycle_opt(act, 1);
+                } else if matches!(menu_sub, 7..=12) {
+                    if menu_sub == 9 && act == 5 {
+                        menu_sub = 6;
+                        menu_sel = 0;
+                    } else if menu_sub == 9 && act == 6 {
+                        cal_phase = 1;
+                        cal_sel = 0;
+                        cal_lo = [f32::MAX; 8];
+                        cal_hi = [f32::MIN; 8];
+                        chk_reset!();
+                    } else {
+                        cycle_opt(menu_sub, act, 1);
+                    }
                 } else if menu_sub == 5 {
                     // the editor handles its own keys (see above)
                 } else {
@@ -14447,6 +14528,13 @@ async fn main() {
                 &terrain,
                 !menu,
             );
+            if !set_prop_dmg {
+                drone.damaged = false;
+            }
+            if !set_batt_sim {
+                drone.soc = 1.0;
+                drone.pack_v = 25.2;
+            }
             gmeter.update(drone.vel, dt);
             // prop-wash snow spray (issue #86): bursts under the props when
             // low over snow, plus brief swirl marks on the snow tint
@@ -15129,12 +15217,11 @@ async fn main() {
         let d_yaw = drone.yaw();
         if fpv {
             cam.position = drone.pos + fwd * 0.066 + up * 0.071;
-            cam.target = cam.position + fwd * 1.0 + up * 0.42; // mount tilt up
+            cam.target = cam.position + fwd * 1.0 + up * CAM_TILTS[set_cam_tilt].to_radians().tan();
             cam.up = up;
-            // speed feel (issue #46): FOV opens with airspeed so dives and
-            // sprints read faster; clamped so it never goes fisheye
+            // speed feel (issue #46): FOV opens with airspeed when Dynamic FOV is on
             cam.fovy = FOV_LEVELS[set_fov].to_radians()
-                + (drone.vel.length() * 0.012).min(0.22);
+                + if set_dyn_fov { (drone.vel.length() * 0.012).min(0.22) } else { 0.0 };
         } else {
             // chase follows the heading, level: trailing the full body
             // axis parked the camera under the quad and aimed it at the
@@ -16546,7 +16633,7 @@ async fn main() {
         }
 
         // ---- FPV goggle optics vignette (in FPV camera, not menu/chase) ----
-        if !menu && fpv {
+        if !menu && fpv && set_goggle {
             let (sw, sh) = (screen_width(), screen_height());
             let edge_col = Color::new(0.0, 0.0, 0.0, 0.28);
             let corner_col = Color::new(0.0, 0.0, 0.0, 0.42);
@@ -16605,60 +16692,56 @@ async fn main() {
                 hud_text(msg, (screen_width() - tw) / 2.0, screen_height() * 0.28, 32.0, Color::new(1.0, 0.3, 0.25, 1.0));
             }
         }
-        hud_text(
-            &format!(
-                "WIND {:.1} m/s @{:.0} deg {}",
-                WIND_MS * WIND_PRESET_MULT[wind_preset],
-                WIND_DIR_DEG,
-                WIND_PRESET_NAMES[wind_preset]
-            ),
-            16.0,
-            122.0,
-            18.0,
-            Color::new(0.75, 0.9, 1.0, 1.0),
-        );
-        // wind compass arrow (the original has a TrypWindIndicator widget):
-        // screen-space bearing of the wind direction relative to drone yaw
-        // relative bearing = wind heading - drone heading, and the compass
-        // heading is -yaw (the old `- yaw` mirrored the arrow in turns)
-        let wa = (WIND_DIR_DEG + d_yaw.to_degrees()).to_radians();
-        let (sa, ca) = wa.sin_cos();
-        let cx = 150.0;
-        let cy = 131.0;
-        let tip = vec2(cx + sa * 9.0, cy - ca * 9.0);
-        let b1 = vec2(cx - sa * 7.0 + ca * 5.0, cy + ca * 7.0 + sa * 5.0);
-        let b2 = vec2(cx - sa * 7.0 - ca * 5.0, cy + ca * 7.0 - sa * 5.0);
-        draw_triangle(tip, b1, b2, Color::new(0.75, 0.9, 1.0, 1.0));
-        // telemetry fields matching WB_DefaultGameOverlay's element set
-        // (Altitude, Speed, Angle, TotalVolt, VoltPerCell, TotalAmp, Armed):
-        // the sim's own loaded pack voltage and draw (sag included)
+        if set_osd_mode == 0 {
+            hud_text(
+                &format!(
+                    "WIND {:.1} m/s @{:.0} deg {}",
+                    WIND_MS * WIND_PRESET_MULT[wind_preset],
+                    WIND_DIR_DEG,
+                    WIND_PRESET_NAMES[wind_preset]
+                ),
+                16.0,
+                122.0,
+                18.0,
+                Color::new(0.75, 0.9, 1.0, 1.0),
+            );
+            let wa = (WIND_DIR_DEG + d_yaw.to_degrees()).to_radians();
+            let (sa, ca) = wa.sin_cos();
+            let cx = 150.0;
+            let cy = 131.0;
+            let tip = vec2(cx + sa * 9.0, cy - ca * 9.0);
+            let b1 = vec2(cx - sa * 7.0 + ca * 5.0, cy + ca * 7.0 + sa * 5.0);
+            let b2 = vec2(cx - sa * 7.0 - ca * 5.0, cy + ca * 7.0 - sa * 5.0);
+            draw_triangle(tip, b1, b2, Color::new(0.75, 0.9, 1.0, 1.0));
+        }
         let volt = drone.pack_v;
         let amps = drone.amps;
-        // pack voltage, current, mAh consumed and RPM in the top-left stack
-        let mah_used = ((1.0 - drone.soc).clamp(0.0, 1.0) * drone.batt_mah) as u32;
-        hud_text(
-            &format!("V {:.1}V  {:.2}V/c  {}mAh", volt, volt / 6.0, mah_used),
-            16.0,
-            52.0,
-            18.0,
-            WHITE,
-        );
-        hud_text(&format!("A {:.1}  RPM {}", amps, drone.rpm as u32), 16.0, 74.0, 18.0, WHITE);
-        let armed = drone.rpm > 2000.0;
-        hud_text(
-            &format!("{}  THR {:.0}%", if armed { "ARMED" } else { "DISARMED" }, drone.thr_cmd * 100.0),
-            16.0,
-            96.0,
-            18.0,
-            if armed {
-                Color::new(0.45, 1.0, 0.6, 1.0)
-            } else {
-                Color::new(0.9, 0.5, 0.4, 1.0)
-            },
-        );
+        if set_osd_mode <= 1 {
+            let mah_used = ((1.0 - drone.soc).clamp(0.0, 1.0) * drone.batt_mah) as u32;
+            hud_text(
+                &format!("V {:.1}V  {:.2}V/c  {}mAh", volt, volt / 6.0, mah_used),
+                16.0,
+                52.0,
+                18.0,
+                WHITE,
+            );
+            hud_text(&format!("A {:.1}  RPM {}", amps, drone.rpm as u32), 16.0, 74.0, 18.0, WHITE);
+            let armed = drone.rpm > 2000.0;
+            hud_text(
+                &format!("{}  THR {:.0}%", if armed { "ARMED" } else { "DISARMED" }, drone.thr_cmd * 100.0),
+                16.0,
+                96.0,
+                18.0,
+                if armed {
+                    Color::new(0.45, 1.0, 0.6, 1.0)
+                } else {
+                    Color::new(0.9, 0.5, 0.4, 1.0)
+                },
+            );
+        }
         // Real FPV goggle link quality (LQ / RSSI dBm) & VTX band/power,
         // placed cleanly left of the top-right race stack
-        {
+        if set_osd_mode == 0 {
             let sw = screen_width();
             let dist = drone.pos.length();
             let lq = (100.0 - (dist / 15.0)).clamp(12.0, 100.0) as u32;
@@ -16685,10 +16768,7 @@ async fn main() {
                 hud_text(msg, (sw - tw) / 2.0, screen_height() * 0.24, 28.0, Color::new(1.0, 0.25, 0.2, 1.0));
             }
         }
-        // FlightMode + ProfileName elements (WB_DefaultGameOverlay element
-        // set): centred under the compass tape like the Betaflight OSD puts
-        // the flight mode under its timer
-        {
+        if set_osd_mode <= 1 {
             let sw = screen_width();
             let mode = format!("MODE {}", if drone.acro { "ACRO" } else { "ANGLE" });
             let prof = format!("PROFILE {}", RATE_PROFILE_NAMES[rate_profile]);
@@ -16696,8 +16776,6 @@ async fn main() {
             let pw = measure_text(&prof, None, 16, 1.0).width;
             hud_text(&mode, (sw - mw) / 2.0, 48.0, 16.0, Color::new(0.8, 0.9, 1.0, 1.0));
             hud_text(&prof, (sw - pw) / 2.0, 66.0, 16.0, Color::new(0.8, 0.9, 1.0, 1.0));
-            // the title moves out of the telemetry column: bottom centre,
-            // quiet, where a goggle OSD carries its build tag
             let tw = measure_text("BOSCO TECH FPV", None, 16, 1.0).width;
             hud_text(
                 "BOSCO TECH FPV",
@@ -17245,11 +17323,7 @@ async fn main() {
                 }
             }
             let items: Vec<String> = if menu_sub == 0 {
-                if menu_tab == 4 {
-                    opts_rows.clone()
-                } else {
-                    MENU_TAB_ITEMS[menu_tab].iter().map(|s| s.to_string()).collect()
-                }
+                MENU_TAB_ITEMS[menu_tab].iter().map(|s| s.to_string()).collect()
             } else if menu_sub == 1 {
                 wl_of(list_free)
                     .iter()
@@ -17268,6 +17342,16 @@ async fn main() {
                 bind_rows(&binds, bind_sel)
             } else if menu_sub == 7 {
                 video_rows.clone()
+            } else if menu_sub == 8 {
+                audio_rows.clone()
+            } else if menu_sub == 9 {
+                ctrl_rows.clone()
+            } else if menu_sub == 10 {
+                drone_rows.clone()
+            } else if menu_sub == 11 {
+                hud_rows.clone()
+            } else if menu_sub == 12 {
+                world_rows.clone()
             } else {
                 course_list(&worlds[menu_world])
             };
@@ -17285,7 +17369,7 @@ async fn main() {
                 draw_text(&format!("{prefix}{}", items[i]), cw / 2.0 - 120.0, ry, 26.0, col);
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&key).and_then(|g| chal_medal(g.time, tgt)))
@@ -17317,9 +17401,17 @@ async fn main() {
                     Color::new(0.45, 1.0, 0.6, 0.9),
                 );
             }
-            if menu_tab == 4 && menu_sub == 7 {
+            if menu_tab == 4 && matches!(menu_sub, 7..=12) {
+                let title = match menu_sub {
+                    7 => "VIDEO SETTINGS",
+                    8 => "AUDIO",
+                    9 => "CONTROLS",
+                    10 => "DRONES",
+                    11 => "HUD SETTINGS",
+                    _ => "WORLD & WEATHER",
+                };
                 draw_text(
-                    "VIDEO SETTINGS  ·  LEFT/RIGHT OR CLICK ADJUSTS  ·  ESC BACK",
+                    &format!("{title}  ·  A/D OR CLICK ADJUSTS  ·  ESC BACK"),
                     cw / 2.0 - 120.0,
                     330.0 + 9.0 * MENU_ROW_H + 16.0,
                     15.0,
@@ -17327,7 +17419,7 @@ async fn main() {
                 );
             }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&key), None);
@@ -17464,7 +17556,10 @@ async fn main() {
                 );
             }
             if menu_tab == 4 && menu_sub == 0 {
-                draw_text("A/D or click cycles the value · W/S picks a row · Tab switches tab",
+                draw_text("Enter or click opens a category · W/S picks row · A/D switches tab",
+                    16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
+            } else if menu_tab == 4 && matches!(menu_sub, 7..=12) {
+                draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
             } else {
                 draw_text(
@@ -21372,5 +21467,13 @@ mod realism_collision_rt_tests {
         assert_eq!(FPS_CAPS, [0, 60, 120, 144, 240]);
         assert!(FOLIAGE_VS.contains("FolCfg"));
         assert!(FOLIAGE_FS.contains("discard") && FOLIAGE_FS.contains("sss"));
+    }
+
+    #[test]
+    fn options_categories_and_pilot_settings_defaults_are_valid() {
+        let d = opts_defaults();
+        assert_eq!(CAM_TILTS[d.cam_tilt], 25.0);
+        assert!(d.dyn_fov && d.prop_dmg && d.batt_sim && d.goggle);
+        assert_eq!(OSD_MODE_NAMES[d.osd_mode], "FULL");
     }
 }
