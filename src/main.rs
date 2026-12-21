@@ -3293,6 +3293,7 @@ void main() {
     float row = floor(uv.y * 220.0);
     float burst = step(0.84 - bad * 0.30, h21(vec2(floor(u_time * 6.0), floor(row * 0.125))));
     float tear = (h21(vec2(row, floor(u_time * 19.0))) - 0.5) * 0.042 * (0.20 * u_p1.z + bad) * burst;
+    float rb_sel = step(0.58 - bad * 0.25, h21(vec2(floor(row * 0.25), floor(u_time * 7.5))));
     float hum = sin(uv.y * 18.85 + u_time * 0.7) * 0.0024 + sin(uv.y * 43.98 - u_time * 1.1) * 0.0016;
     float roll = fract(uv.y * 0.5 + u_time * 0.09);
     float stripe = smoothstep(0.0, 0.025, roll) * (1.0 - smoothstep(0.045, 0.07, roll));
@@ -3306,7 +3307,8 @@ void main() {
     // 3. Slight chromatic aberration (edge-weighted) + composite Y/C split
     //    Crisp analog edge-enhanced luminance (Y) paired with horizontally
     //    bleeding, bandwidth-limited chrominance (C) = authentic NTSC/PAL FPV.
-    float dx = (0.0015 + bad * 0.0036 + u_p2.x) * (0.75 + r2 * 2.4);
+    float rb_shift = burst * rb_sel * 0.006 * u_on.y;
+    float dx = (0.0015 + bad * 0.0036 + u_p2.x + rb_shift) * (0.75 + r2 * 2.4);
     vec3 c_mid = vec3(
         texture2D(u_scene, uv + vec2(dx, 0.0)).r,
         texture2D(u_scene, uv).g,
@@ -3356,10 +3358,16 @@ void main() {
     col -= step(sp, u_speck * 0.15 + bad * 0.002) * 0.38 * u_on.x;
 
     // 6. Subtle horizontal scanlines (480i/576i micro-lines, not chunky TV bars)
+    //    plus occasional PAL/NTSC lost color-burst rainbow interference streaks
     float field_phase = mod(floor(u_time * 59.94), 2.0) * 3.14159;
     float scan = sin(uv.y * 1508.0 + field_phase) * 0.030 * (0.60 + u_p1.z * 0.40);
     col *= 1.0 - scan * u_on.y;
     col *= 1.0 + stripe * 0.045 * u_on.y;
+
+    float rb_phi = h21(vec2(row * 0.5, floor(u_time * 18.0))) * 6.28318 + uv.x * 16.0 + u_time * 13.0;
+    vec3 rb_col = 0.5 + 0.5 * cos(rb_phi + vec3(0.0, 2.094, 4.188));
+    float rb_w = burst * rb_sel * clamp(0.24 + 0.48 * bad, 0.0, 0.72) * min(u_p1.z * 1.35 + 0.20, 1.0) * u_on.y;
+    col = mix(col, mix(col, rb_col * (0.55 + 0.65 * luma_of(col)), 0.72), rb_w);
 
     // 7. Subtle AGC brightness fluctuation + analog WDR contrast / saturation wash
     float agc = 1.0 + (h21(vec2(floor(u_time * 24.0), 7.0)) - 0.5) * (u_p2.z + bad * 0.08) * u_on.x;
@@ -22223,7 +22231,7 @@ mod realism_collision_rt_tests {
         let zero = vtx_params_scaled(1, 0.0);
         assert_eq!(zero.grain, 0.0);
         assert!((zero.sat - 1.0).abs() < 1e-6);
-        assert!(VTX_FS.contains("rf_ghost") && VTX_FS.contains("chroma_bleed"));
+        assert!(VTX_FS.contains("rf_ghost") && VTX_FS.contains("chroma_bleed") && VTX_FS.contains("rb_col"));
         assert!(!VTX_FS.contains(".max(") && !VTX_FS.contains(".min("), "GLSL must use max(a,b)/min(a,b)");
     }
 
