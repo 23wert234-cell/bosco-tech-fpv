@@ -277,7 +277,9 @@ fn palette_for(world: &str) -> Palette {
         "DesertLostTemple" => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
         "WinterMood" => ([0.66, 0.76, 0.88], [1.0, 1.03, 1.1], [1.0, 1.02, 1.08]),
         "SanCarlo" => ([0.35, 0.62, 0.86], [0.80, 0.78, 0.72], [0.72, 0.72, 0.70]),
-        "Forges" => ([0.46, 0.46, 0.50], [0.78, 0.76, 0.72], [0.55, 0.55, 0.55]),
+        // issue #217: Forges reads hot and sooty - smoky amber sky, cinder
+        // and rust ground, dark slag rock
+        "Forges" => ([0.58, 0.52, 0.48], [0.56, 0.47, 0.40], [0.44, 0.38, 0.34]),
         "Stadium" => ([0.35, 0.55, 0.80], [0.80, 0.74, 0.58], [0.70, 0.72, 0.70]),
         "Alizol" => ([0.40, 0.70, 0.85], [0.50, 0.72, 0.40], [0.72, 0.70, 0.66]),
         "Bardwell" => ([0.42, 0.60, 0.78], [0.75, 0.72, 0.60], [0.68, 0.68, 0.66]),
@@ -737,7 +739,8 @@ fn sun_dir(world: &str, kind: WorldKind) -> Vec3 {
 fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
     let (k, tint) = match world {
         "DesertLostTemple" => (0.45, [0.95, 0.85, 0.68]),
-        "Forges" | "CementFactory" | "IronMine" => (0.35, [0.72, 0.72, 0.74]),
+        "Forges" => (0.45, [0.80, 0.64, 0.50]),
+        "CementFactory" | "IronMine" => (0.35, [0.72, 0.72, 0.74]),
         "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
         _ => (0.55, [0.88, 0.91, 0.95]),
     };
@@ -6083,6 +6086,89 @@ impl Frustum {
 /// Per-family static landmarks, built once per race start off the racing
 /// line (relative to the course centre at that z) and sat on the terrain.
 /// Only boxes: no new mesh formats, drawn with draw_cube.
+/// molten metal: the brightest orange a vertex colour can carry
+const MOLTEN: Color = Color::new(1.0, 0.46, 0.10, 1.0);
+
+/// Forges identity (issue #217): a stack yard of three tall chimneys over
+/// glowing furnace pits, a blast furnace with its hot-blast stoves and
+/// skip incline, slag heaps with molten runs, and course-side ladle cars,
+/// ingot stacks and pipe racks every 80 m, all outside the race line's
+/// keep-clear band. `put` is build_landmarks' course-relative box placer.
+fn forges_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let soot = Color::new(0.16, 0.15, 0.15, 1.0);
+    let brick = Color::new(0.50, 0.30, 0.24, 1.0);
+    let rust = Color::new(0.46, 0.26, 0.16, 1.0);
+    let steel = Color::new(0.36, 0.37, 0.39, 1.0);
+    let slag = Color::new(0.22, 0.20, 0.20, 1.0);
+    // stack yard: three chimneys, sooty caps, a furnace and glow pit each
+    for (k, h) in [38.0f32, 46.0, 34.0].into_iter().enumerate() {
+        let z = -500.0 - k as f32 * 26.0;
+        put(out, -115.0, z, 0.0, 4.6, h, 4.6, brick);
+        put(out, -115.0, z, h, 5.4, 2.0, 5.4, soot);
+        put(out, -103.0, z, 0.0, 9.0, 7.0, 8.0, soot);
+        put(out, -98.4, z, 1.0, 0.4, 2.6, 4.0, MOLTEN);
+        put(out, -94.0, z, 0.0, 5.0, 0.3, 5.0, MOLTEN);
+    }
+    // blast furnace: tapering shell, top gas main, three stoves, skip incline
+    let mut lift = 0.0;
+    for (w, h) in [(14.0f32, 10.0f32), (11.0, 10.0), (8.5, 8.0), (6.0, 6.0)] {
+        put(out, 125.0, -720.0, lift, w, h, w, rust);
+        lift += h;
+    }
+    put(out, 125.0, -720.0, lift, 2.0, 6.0, 2.0, soot);
+    put(out, 118.0, -720.0, 8.0, 0.6, 2.0, 5.0, MOLTEN);
+    for k in 0..3 {
+        put(out, 145.0, -735.0 + k as f32 * 15.0, 0.0, 6.0, 26.0, 6.0, steel);
+        put(out, 145.0, -735.0 + k as f32 * 15.0, 26.0, 6.6, 1.2, 6.6, soot);
+    }
+    for k in 0..7 {
+        let t = k as f32;
+        put(out, 100.0 - t * 4.0, -720.0, t * 4.4, 4.2, 1.2, 3.0, steel);
+    }
+    // slag heaps with molten runs down their tops
+    for (k, (dx, z, w)) in [(-105.0f32, -860.0f32, 30.0f32), (-135.0, -900.0, 22.0), (-100.0, -935.0, 18.0)].into_iter().enumerate() {
+        let mut l = 0.0;
+        let mut ww = w;
+        for _ in 0..4 {
+            put(out, dx, z, l, ww, 3.0, ww * 0.8, slag);
+            l += 3.0;
+            ww *= 0.72;
+        }
+        put(out, dx + w * 0.1 * k as f32, z, l, ww * 0.6, 0.25, w * 0.55, MOLTEN);
+    }
+    // course-side dressing every 80 m, alternating sides, outside the
+    // keep-clear band of the race line
+    let off = corridor * 0.5 + 8.0;
+    for i in 0..22 {
+        let z = -130.0 - i as f32 * 80.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                // ladle car on a short rail spur, glowing at the brim
+                put(out, dx, z, 0.0, 1.2, 0.3, 14.0, steel);
+                put(out, dx, z, 0.3, 3.0, 1.2, 4.0, soot);
+                put(out, dx, z, 1.5, 3.4, 2.6, 3.4, rust);
+                put(out, dx, z, 4.1, 2.8, 0.2, 2.8, MOLTEN);
+            }
+            1 => {
+                // ingot stacks on a pallet
+                put(out, dx, z, 0.0, 4.0, 0.3, 3.0, Color::new(0.40, 0.32, 0.22, 1.0));
+                for l in 0..3 {
+                    put(out, dx, z, 0.3 + l as f32 * 0.5, 3.6 - l as f32 * 0.6, 0.5, 2.6, steel);
+                }
+            }
+            _ => {
+                // pipe rack: two posts and a pipe run along the course
+                put(out, dx, z - 5.0, 0.0, 0.6, 5.0, 0.6, steel);
+                put(out, dx, z + 5.0, 0.0, 0.6, 5.0, 0.6, steel);
+                put(out, dx, z, 5.0, 1.0, 1.0, 12.0, rust);
+                put(out, dx + sd * 1.2, z, 4.6, 0.7, 0.7, 12.0, steel);
+            }
+        }
+    }
+}
+
 fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
     let mut out: Vec<Landmark> = Vec::new();
     let prof = pal.course;
@@ -6607,6 +6693,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, 90.0, -340.0, 0.0, 5.0, 32.0, 5.0, brick); // SM_Chimney
             put(&mut out, -70.0, -320.0, 0.0, 30.0, 8.0, 14.0, conc); // SM_Vault_Roof
             put(&mut out, -70.0, -320.0, 8.0, 31.0, 1.5, 15.0, dark);
+            forges_dressing(&mut out, &put, prof.corridor);
         }
         "OderTwins" => {
             let brick = Color::new(0.55, 0.35, 0.28, 1.0);
@@ -11837,6 +11924,8 @@ async fn main() {
                 160
             } else if rain {
                 320
+            } else if cur_pal.world == "Forges" {
+                110
             } else {
                 0
             };
@@ -11853,7 +11942,15 @@ async fn main() {
                 wx.truncate(wxn);
                 let gt = get_time() as f32;
                 for p in wx.iter_mut() {
-                    if rain {
+                    if cur_pal.world == "Forges" {
+                        // embers drift up and sway, then respawn below
+                        p[1] -= (30.0 + p[2] * 50.0) * dt;
+                        p[0] += (gt * 1.3 + p[2] * 7.0).sin() * 18.0 * dt;
+                        if p[1] < 0.0 {
+                            p[1] += sh;
+                            p[0] = (p[0] + p[2] * 211.0).rem_euclid(sw);
+                        }
+                    } else if rain {
                         // streaks fall fast with a slight wind slant
                         p[1] += (900.0 + p[2] * 700.0) * dt;
                         p[0] += 120.0 * dt;
@@ -11886,7 +11983,10 @@ async fn main() {
                     }
                 }
                 for p in &wx {
-                    if rain {
+                    if cur_pal.world == "Forges" {
+                        let fl = 0.5 + 0.5 * (gt * 9.0 + p[2] * 31.0).sin();
+                        draw_rectangle(p[0], p[1], 1.0 + p[3] * 0.6, 1.0 + p[3] * 0.6, Color::new(1.0, 0.55 + 0.25 * fl, 0.15, 0.35 + 0.4 * fl));
+                    } else if rain {
                         let len = 14.0 + p[3] * 8.0;
                         draw_line(
                             p[0],
@@ -15726,6 +15826,38 @@ mod trees215_tests {
                 }
             }
             assert!(shapes.len() >= 2, "{sp:?}: one silhouette only");
+        }
+    }
+}
+
+#[cfg(test)]
+mod forges217_tests {
+    use super::*;
+
+    #[test]
+    fn forges_has_its_own_palette_landmarks_and_clear_race_line() {
+        let f = palette_for("Forges");
+        for w in ["QuarryValley", "CementFactory", "IronMine", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+            let o = palette_for(w);
+            assert!(o.ground != f.ground && o.sky != f.sky, "Forges shares a palette with {w}");
+        }
+        let mut pal = palette_for("Forges");
+        pal.seed = course_seed("Forges", "x");
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let lm = build_landmarks(&pal, &terr);
+        // tall chimneys and molten glow
+        assert!(lm.iter().filter(|l| l.1.y > 35.0 && l.1.x < 6.0).count() >= 2, "chimney stacks");
+        assert!(lm.iter().filter(|l| l.2 == MOLTEN).count() >= 8, "molten glow");
+        // nothing new inside the obstacle keep-clear band of the race line
+        let clear = obstacle_profile("Forges", pal.kind).clear;
+        let mut dressing = Vec::new();
+        forges_dressing(&mut dressing, &|o: &mut Vec<Landmark>, dx, z, lift, w, h, d, col| {
+            let x = pal.course.center_x(z, pal.seed) + dx;
+            o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(w, h, d), col));
+        }, pal.course.corridor);
+        for l in &dressing {
+            let cx = pal.course.center_x(l.0.z, pal.seed);
+            assert!((l.0.x - cx).abs() - l.1.x * 0.5 >= clear, "dressing on the race line at {:?}", l.0);
         }
     }
 }
