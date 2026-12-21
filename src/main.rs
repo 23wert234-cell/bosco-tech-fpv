@@ -15401,21 +15401,6 @@ async fn main() {
                 foliage_broken = 0;
                 // the pad sits on the ground in every world, not at y = 0
                 place_on_pad(&mut drone, &terrain);
-                if race_mode != 1 {
-                    let (pad, pad_yaw) = active_pad();
-                    let base_y = pad.y - 0.06;
-                    let default_pad = pad == Vec3::ZERO && pad_yaw == 0.0;
-                    let arch_shift = if default_pad { 0.0 } else { 33.0 };
-                    let m_arch = Mat4::from_translation(Vec3::new(pad.x, base_y, pad.z))
-                        * Mat4::from_rotation_y(pad_yaw)
-                        * Mat4::from_translation(Vec3::new(0.0, 0.0, arch_shift));
-                    let rot = Quat::from_rotation_y(pad_yaw);
-                    for (c, sz) in start_arch_frame() {
-                        let wc = m_arch.transform_point3(c);
-                        let wh = (rot * (sz * 0.5)).abs();
-                        structs.push(Prop { c: wc, h: wh, col: Color::new(0.85, 0.85, 0.88, 1.0) });
-                    }
-                }
                 if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
                     drone.pos = at;
                 }
