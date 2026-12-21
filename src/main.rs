@@ -716,6 +716,19 @@ fn build_roofs(landmarks: &[Landmark], seed: f32, night: bool) -> Vec<Mesh> {
                 mb.quad([ring(k, r + 0.1, y1), ring(k1, r + 0.1, y1), apex, apex], Color::new(wc.r * 0.8, wc.g * 0.8, wc.b * 0.8, 1.0));
             }
         }
+        // mechanical penthouse / stairwell bulkhead + antenna mast on larger buildings
+        if sz.x >= 10.0 && sz.z >= 10.0 && h > 0.42 {
+            let ph_col = Color::new(col.r * 0.78 * dim, col.g * 0.78 * dim, col.b * 0.80 * dim, 1.0);
+            let pc_pos = Vec3::new(c.x + hx * 0.25, top + 1.1, c.z - hz * 0.22);
+            mb.cube(pc_pos, Vec3::new(1.8, 1.1, 1.5), ph_col);
+            // louvered door / vent strip on the bulkhead
+            mb.cube(pc_pos + Vec3::new(0.0, -0.1, 1.52), Vec3::new(0.55, 0.75, 0.05), Color::new(0.22 * dim, 0.24 * dim, 0.26 * dim, 1.0));
+            if sz.y >= 18.0 {
+                let mast_x = pc_pos.x + 1.1;
+                let mast_z = pc_pos.z - 0.8;
+                mb.cube(Vec3::new(mast_x, top + 4.2, mast_z), Vec3::new(0.07, 2.2, 0.07), Color::new(0.55 * dim, 0.57 * dim, 0.60 * dim, 1.0));
+            }
+        }
     }
     mb.out
 }
@@ -1183,7 +1196,7 @@ fn lod_coarse(i: usize, j: usize, out: impl Fn(usize, usize) -> bool) -> bool {
 }
 
 fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh, Terrain) {
-    const N: usize = 160;
+    const N: usize = 250;
     const HALF: f32 = 1000.0;
     const ZC: f32 = -430.0;
     const CELL: f32 = 2.0 * HALF / N as f32;
@@ -1215,13 +1228,14 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 ss(((x - cx).abs() - pal.course.corridor) / 60.0)
             };
             let rough = pal.course.rough;
-            // fbm octaves on top of the base sine: 167 m / 71 m / 33 m
+            // fbm octaves on top of the base sine: 167 m / 71 m / 33 m / 18 m
             // wavelengths so hills read as hills, not corrugation. Kept
-            // above two grid cells (12.5 m) so the 160x160 sheet never
+            // above two grid cells (16 m at N=250) so the 250x250 sheet never
             // aliases the detail away.
             let fbm = 9.0 * (vnoise2(x * 0.006, z * 0.006, pal.seed) - 0.5)
                 + 4.5 * (vnoise2(x * 0.014, z * 0.014, pal.seed + 3.7) - 0.5)
-                + 2.2 * (vnoise2(x * 0.030, z * 0.030, pal.seed + 9.1) - 0.5);
+                + 2.2 * (vnoise2(x * 0.030, z * 0.030, pal.seed + 9.1) - 0.5)
+                + 1.1 * (vnoise2(x * 0.055, z * 0.055, pal.seed + 15.3) - 0.5);
             let und = rough * f
                 * (5.0 * (x * 0.013 + pal.seed).sin() * (z * 0.011 + pal.seed * 0.7).cos()
                     + 2.5 * (x * 0.031 + 1.7 + pal.seed).sin() * (z * 0.027 + pal.seed * 1.3).sin())
@@ -7730,20 +7744,33 @@ fn build_rocks(terrain: &Terrain, landmarks: &[Landmark], structs: &[Prop]) -> M
             continue;
         }
         for f in faces {
-            for &pi in f.iter() {
-                let p = pts[pi];
-                verts.push(Vertex::new2(
-                    Vec3::new(
-                        cx + p.x * s * sq[0],
-                        gy + p.y * s * sq[1] * 0.8 - s * 0.2,
-                        cz + p.z * s * sq[2],
-                    ),
-                    Vec2::ZERO,
-                    col,
-                ));
+            // Subdivide each octahedron face into 4 triangles with slight organic
+            // outward bulge + face-normal directional shading so rocks read as
+            // natural faceted boulders instead of 8-triangle low-poly gems.
+            let (p0, p1, p2) = (pts[f[0]], pts[f[1]], pts[f[2]]);
+            let m01 = ((p0 + p1) * 0.5).normalize() * 1.06;
+            let m12 = ((p1 + p2) * 0.5).normalize() * 1.04;
+            let m20 = ((p2 + p0) * 0.5).normalize() * 1.05;
+            let sub_tris = [
+                [p0, m01, m20],
+                [m01, p1, m12],
+                [m20, m12, p2],
+                [m01, m12, m20],
+            ];
+            let sun_dir = Vec3::new(0.55, 0.75, 0.35).normalize();
+            for tri in sub_tris {
+                let w0 = Vec3::new(cx + tri[0].x * s * sq[0], gy + tri[0].y * s * sq[1] * 0.8 - s * 0.2, cz + tri[0].z * s * sq[2]);
+                let w1 = Vec3::new(cx + tri[1].x * s * sq[0], gy + tri[1].y * s * sq[1] * 0.8 - s * 0.2, cz + tri[1].z * s * sq[2]);
+                let w2 = Vec3::new(cx + tri[2].x * s * sq[0], gy + tri[2].y * s * sq[1] * 0.8 - s * 0.2, cz + tri[2].z * s * sq[2]);
+                let nrm = (w1 - w0).cross(w2 - w0).normalize_or_zero();
+                let lit = 0.62 + 0.38 * nrm.dot(sun_dir).max(0.0);
+                let fc = Color::new(col.r * lit, col.g * lit, col.b * lit, 1.0);
+                verts.push(Vertex::new2(w0, Vec2::ZERO, fc));
+                verts.push(Vertex::new2(w1, Vec2::ZERO, fc));
+                verts.push(Vertex::new2(w2, Vec2::ZERO, fc));
+                let b = (verts.len() - 3) as u16;
+                idx.extend_from_slice(&[b, b + 1, b + 2]);
             }
-            let b = (verts.len() - 3) as u16;
-            idx.extend_from_slice(&[b, b + 1, b + 2]);
         }
     }
     Mesh { vertices: verts, indices: idx, texture: None }
