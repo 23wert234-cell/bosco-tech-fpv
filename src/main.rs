@@ -6262,6 +6262,38 @@ fn box_supported_by(a_c: Vec3, a_sz: Vec3, b_c: Vec3, b_sz: Vec3) -> bool {
         && b_top < a_top - 0.1
 }
 
+/// True when a floating elevated box is a genuine elongated bridge/overpass deck.
+fn is_bridge_span(sz: Vec3, gap_min: f32) -> bool {
+    let max_h = sz.x.max(sz.z);
+    let min_h = sz.x.min(sz.z).max(0.1);
+    max_h >= 20.0 && max_h >= min_h * 2.2 && sz.y <= 5.5 && gap_min <= 28.0
+}
+
+/// Remove overlapping duplicate spline/cluster AABBs emitted by UE5 rotated
+/// road, track, roof, or rock sub-meshes while keeping stacked floors intact.
+fn dedup_overlapping_boxes(raw: Vec<Landmark>) -> Vec<Landmark> {
+    let mut kept: Vec<Landmark> = Vec::with_capacity(raw.len());
+    for (c, sz, col) in raw {
+        if is_water(&(c, sz, col)) {
+            kept.push((c, sz, col));
+            continue;
+        }
+        let dup = kept.iter().any(|(kc, ksz, _)| {
+            !is_water(&(*kc, *ksz, col))
+                && (ksz.x - sz.x).abs() <= sz.x * 0.28 + 0.5
+                && (ksz.z - sz.z).abs() <= sz.z * 0.28 + 0.5
+                && (ksz.y - sz.y).abs() <= sz.y * 0.35 + 1.0
+                && (kc.x - c.x).abs() < sz.x.min(ksz.x) * 0.55
+                && (kc.z - c.z).abs() < sz.z.min(ksz.z) * 0.55
+                && (kc.y - c.y).abs() < sz.y.min(ksz.y) * 0.65 + 0.8
+        });
+        if !dup {
+            kept.push((c, sz, col));
+        }
+    }
+    kept
+}
+
 /// Ground every landmark foundation cleanly to the minimum terrain height under
 /// its corners, add bridge piers under long elevated spans, and prune stray
 /// isolated floating fragments so zero objects hover unnaturally over slopes.
@@ -6274,6 +6306,7 @@ fn ground_and_prune_landmarks(raw: Vec<Landmark>, terrain: &Terrain) -> Vec<Land
 
     // Two-pass stability check so stacked mid-air debris doesn't mutually support itself
     let mut grounded = vec![false; n];
+    let mut bridge_budget = 0usize;
     for (i, ((c, sz, col), &(min_gy, max_gy))) in raw.iter().zip(ranges.iter()).enumerate() {
         if is_water(&(*c, *sz, *col)) {
             grounded[i] = true;
@@ -6281,7 +6314,10 @@ fn ground_and_prune_landmarks(raw: Vec<Landmark>, terrain: &Terrain) -> Vec<Land
         }
         let bot = c.y - sz.y * 0.5;
         let gap_up = bot - max_gy;
-        let bridge = sz.x.max(sz.z) >= 16.0 && sz.y <= 5.5 && (bot - min_gy) <= 32.0;
+        let bridge = gap_up > 2.2 && is_bridge_span(*sz, bot - min_gy) && bridge_budget < 24;
+        if bridge {
+            bridge_budget += 1;
+        }
         let big_struct = sz.x.min(sz.z) >= 10.0 && sz.y >= 6.5 && (bot - min_gy) <= 12.0;
         if gap_up <= 2.2 || bridge || big_struct {
             grounded[i] = true;
@@ -6314,7 +6350,7 @@ fn ground_and_prune_landmarks(raw: Vec<Landmark>, terrain: &Terrain) -> Vec<Land
         let top = c.y + sz.y * 0.5;
         let has_sup = (0..n).any(|j| j != i && grounded[j] && box_supported_by(*c, *sz, raw[j].0, raw[j].1));
         let gap = bot - min_gy;
-        let bridge = !has_sup && (bot - max_gy) > 2.2 && sz.x.max(sz.z) >= 16.0 && sz.y <= 5.5 && gap <= 32.0;
+        let bridge = !has_sup && (bot - max_gy) > 2.2 && is_bridge_span(*sz, gap);
 
         if bridge {
             // Keep bridge/overpass span AND plant concrete support piers under both ends
@@ -6390,12 +6426,16 @@ fn build_world_landmarks(pal: &Palette, terrain: &Terrain, gates: &[Gate], pad: 
         for b in &rm.boxes {
             let max_h = b.sz.x.max(b.sz.z);
             let min_h = b.sz.x.min(b.sz.z);
-            if max_h > 120.0 || (b.sz.y > 140.0 && min_h > 28.0) || (b.sz.x * b.sz.z > 4500.0 && b.sz.y < 15.0) {
+            if max_h > 85.0
+                || b.sz.x * b.sz.z > 3200.0
+                || (b.sz.y > 110.0 && min_h > 24.0)
+                || (min_h < 0.45 && b.sz.y >= 8.0)
+            {
                 continue;
             }
             v.push((b.c, b.sz, b.col));
         }
-        v
+        dedup_overlapping_boxes(v)
     } else {
         build_landmarks(pal, terrain)
     };
@@ -20382,5 +20422,16 @@ mod realism_collision_rt_tests {
         assert!(SKY_FS.contains("exp(-energy)"));
         assert!(FOG_FS.contains("RtCfg.y > 0.001"));
         assert!(!FOG_FS.contains("k < 16"));
+    }
+
+    #[test]
+    fn spline_overlap_dedup_collapses_clusters_and_keeps_multi_floor_stacks() {
+        let s1 = (Vec3::new(10.0, 2.0, 10.0), Vec3::new(12.0, 4.0, 8.0), WHITE);
+        let s2 = (Vec3::new(12.5, 2.2, 11.0), Vec3::new(12.0, 4.0, 8.0), WHITE);
+        let upper_floor = (Vec3::new(10.0, 12.0, 10.0), Vec3::new(12.0, 4.0, 8.0), WHITE);
+        let deduped = dedup_overlapping_boxes(vec![s1, s2, upper_floor]);
+        assert_eq!(deduped.len(), 2, "overlapping spline dup collapses while upper floor stays");
+        assert!(!is_bridge_span(Vec3::new(20.0, 4.0, 20.0), 10.0), "square floor must not spawn bridge piers");
+        assert!(is_bridge_span(Vec3::new(28.0, 2.0, 6.0), 10.0), "elongated span gets bridge piers");
     }
 }
