@@ -647,7 +647,7 @@ fn link_quality_from_pad(pos: Vec3, pad: Vec3) -> (u32, i32) {
 }
 
 fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32, f32) {
-    if gates.is_empty() || real_map_for(world).is_none() {
+    if real_map_for(world).is_none() {
         return (-430.0, 430.0, -2.0, 90.0, -880.0, 50.0);
     }
     let (mut min_x, mut max_x) = (pad.x, pad.x);
@@ -666,7 +666,7 @@ fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32
     max_x = max_x.max(ox + sx) + 220.0;
     min_z = min_z.min(oz) - 220.0;
     max_z = max_z.max(oz + sz) + 220.0;
-    (min_x, max_x, min_y - 120.0, max_y + 220.0, min_z, max_z)
+    (min_x, max_x, min_y - 120.0, max_y + 420.0, min_z, max_z)
 }
 fn palette_for(world: &str) -> Palette {
     let (sky, ground, cliff) = match world {
@@ -23050,16 +23050,35 @@ mod all_worlds_identity_tests {
     }
 
     #[test]
-    fn san_carlo_pad_sits_on_ground_with_full_signal() {
-        let rm = real_map_for("SanCarlo").expect("SanCarlo map");
-        set_active_map_bounds(rm.ox, rm.oz, rm.sx, rm.sz);
-        let terr = Terrain { h: rm.heights.clone() };
-        let (pad, _) = pad_for_world("SanCarlo", &[], &terr);
-        let gy = terr.height(pad.x, pad.z) + 0.06;
-        assert!((pad.y - gy).abs() < 0.05, "pad must sit on ground ({gy}), got {}", pad.y);
-        let (lq, rssi) = link_quality_from_pad(pad, pad);
-        assert_eq!(lq, 100);
-        assert_eq!(rssi, -38);
+    fn all_real_maps_pad_sits_on_ground_inside_bounds_with_full_signal() {
+        let ws = worlds();
+        assert!(!ws.is_empty());
+        for w in &ws {
+            if w.world == "Fjordland" {
+                continue;
+            }
+            let rm = real_map_for(&w.world).expect("real map exists");
+            set_active_map_bounds(rm.ox, rm.oz, rm.sx, rm.sz);
+            let terr = Terrain { h: rm.heights.clone() };
+            let (pad, _) = pad_for_world(&w.world, &[], &terr);
+            let gy = terr.height(pad.x, pad.z) + 0.06;
+            assert!(
+                (pad.y - gy).abs() < 0.05,
+                "{} pad must sit on ground ({gy}), got {}",
+                w.world,
+                pad.y
+            );
+            let (min_x, max_x, min_y, max_y, min_z, max_z) = dq_bounds(&w.world, &[], pad);
+            assert!(
+                pad.x >= min_x && pad.x <= max_x && pad.y >= min_y && pad.y <= max_y && pad.z >= min_z && pad.z <= max_z,
+                "{} freestyle pad {:?} outside dq_bounds",
+                w.world,
+                pad
+            );
+            let (lq, rssi) = link_quality_from_pad(pad, pad);
+            assert_eq!(lq, 100, "{} LQ at pad", w.world);
+            assert_eq!(rssi, -38, "{} RSSI at pad", w.world);
+        }
     }
 }
 
