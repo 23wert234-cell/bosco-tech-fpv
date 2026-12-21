@@ -37,15 +37,46 @@ else
     err "Unsupported package manager. Install git, curl, a C compiler, ALSA, and X11 dev libraries manually."
 fi
 
-# Ensure Rust >= 1.87
+# Ensure Rust >= 1.87 and handle conflicting distro rustc/cargo
+export PATH="$HOME/.cargo/bin:$PATH"
+
+if command -v rustc >/dev/null 2>&1; then
+    rustc_path="$(command -v rustc)"
+    case "$rustc_path" in
+        "$HOME/.cargo/bin/"*) ;;
+        *)
+            # Distro rustc found outside ~/.cargo/bin
+            if command -v rustup >/dev/null 2>&1 || [ ! -d "$HOME/.rustup" ]; then
+                printf '\nConflicting system Rust detected at %s (%s).\n' "$rustc_path" "$(rustc --version 2>/dev/null || echo unknown)"
+                printf 'Do you want to remove the system rustc/cargo package and use rustup instead? [y/N]: '
+                read -r ans || ans="n"
+                case "$ans" in
+                    [yY]|[yY][eE][sS])
+                        if command -v apt-get >/dev/null 2>&1; then
+                            run_root apt-get remove -y rustc cargo || true
+                        elif command -v pacman >/dev/null 2>&1; then
+                            run_root pacman -Rns --noconfirm rust || true
+                        elif command -v dnf >/dev/null 2>&1; then
+                            run_root dnf remove -y rust cargo || true
+                        fi
+                        ;;
+                    *)
+                        log "Keeping system Rust at $rustc_path."
+                        ;;
+                esac
+            fi
+            ;;
+    esac
+fi
+
 need_rustup=0
 if ! command -v rustc >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1; then
     need_rustup=1
 else
-    ver="$(rustc --version | awk '{print $2}')"
-    major="$(printf '%s' "$ver" | cut -d. -f1)"
-    minor="$(printf '%s' "$ver" | cut -d. -f2)"
-    if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 87 ]; }; then
+    ver="$(rustc --version 2>/dev/null | awk '{print $2}')"
+    major="$(printf '%s' "${ver:-0.0}" | cut -d. -f1)"
+    minor="$(printf '%s' "${ver:-0.0}" | cut -d. -f2)"
+    if [ "${major:-0}" -lt 1 ] || { [ "${major:-0}" -eq 1 ] && [ "${minor:-0}" -lt 87 ]; }; then
         need_rustup=1
     fi
 fi
@@ -53,16 +84,21 @@ fi
 if [ "$need_rustup" -eq 1 ]; then
     log "Installing / updating Rust toolchain (>= 1.87)..."
     if command -v rustup >/dev/null 2>&1; then
-        rustup update stable
-        rustup default stable
+        if ! rustup show active-toolchain >/dev/null 2>&1; then
+            rustup default stable
+        else
+            rustup update stable
+            rustup default stable
+        fi
     else
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
         # shellcheck disable=SC1091
         . "$HOME/.cargo/env"
+        rustup default stable
     fi
+elif command -v rustup >/dev/null 2>&1 && ! rustup show active-toolchain >/dev/null 2>&1; then
+    rustup default stable
 fi
-
-export PATH="$HOME/.cargo/bin:$PATH"
 
 # Clone or update repository
 if [ -f "./Cargo.toml" ] && grep -q 'bosco-tech-fpv' "./Cargo.toml" 2>/dev/null; then
