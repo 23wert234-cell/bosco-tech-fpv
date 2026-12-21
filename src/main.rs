@@ -1712,8 +1712,11 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                     g[3],
                 ];
             }
-            gv[v].color = shade(gv[v].color, k, pal.sun_col);
-            cv[v].color = shade(cv[v].color, k, pal.sun_col);
+            // Keep vertex sun-modulation subtle here so FOG_FS single-pass PBR
+            // lighting doesn't double-darken shaded mountain slopes.
+            let k_soft = 0.76 + 0.24 * k;
+            gv[v].color = shade(gv[v].color, k_soft, pal.sun_col);
+            cv[v].color = shade(cv[v].color, k_soft, pal.sun_col);
             gv[v].normal = Vec4::new(n.x, n.y, n.z, 0.86);
             cv[v].normal = Vec4::new(n.x, n.y, n.z, 0.76);
         }
@@ -6002,26 +6005,29 @@ fn pt_blocks_course(p: Vec3, margin: f32, gates: &[Gate], pad: Vec3) -> bool {
 /// Decompose a large building AABB into a hollow fly-through multi-story
 /// structure: corner piers, perforated portal walls with bay openings on
 /// X and Z, intermediate floors with central dive shafts, interior steel/
-/// concrete columns, skylight roof trusses, and exterior trim/apron.
+/// Decompose a wide building/hangar into a realistic, fly-through structure
+/// with grounded foundation slab, exterior corner buttresses, L-piers,
+/// mid-bay support columns on long facades, steel-trimmed spandrels, connected
+/// interior mezzanine decks, and roof skylight trusses + HVAC units.
 fn expand_hollow_building(c: Vec3, sz: Vec3, col: Color, out: &mut Vec<Landmark>) {
-    let wt = (sz.x.min(sz.z) * 0.08).clamp(0.75, 1.35);
-    let trim = Color::new((col.r * 0.78).max(0.08), (col.g * 0.78).max(0.08), (col.b * 0.80).max(0.08), 1.0);
-    let steel = Color::new(0.28, 0.30, 0.34, 1.0);
-    let slab = Color::new((col.r * 0.88).max(0.12), (col.g * 0.88).max(0.12), (col.b * 0.88).max(0.12), 1.0);
+    let wt = (sz.x.min(sz.z) * 0.08).clamp(0.80, 1.40);
+    let trim = Color::new((col.r * 0.74).max(0.08), (col.g * 0.74).max(0.08), (col.b * 0.76).max(0.08), 1.0);
+    let plinth = Color::new((col.r * 0.60).max(0.10), (col.g * 0.60).max(0.10), (col.b * 0.62).max(0.12), 1.0);
+    let steel = Color::new(0.24, 0.26, 0.30, 1.0);
+    let slab = Color::new((col.r * 0.86).max(0.12), (col.g * 0.86).max(0.12), (col.b * 0.86).max(0.12), 1.0);
     let bot = c.y - sz.y * 0.5;
     let top = c.y + sz.y * 0.5;
     let hx = sz.x * 0.5;
     let hz = sz.z * 0.5;
 
-    // Concrete floor slab / foundation pad
-    out.push((Vec3::new(c.x, bot + 0.25, c.z), Vec3::new(sz.x, 0.5, sz.z), trim));
+    // Grounded concrete floor slab & perimeter plinth apron
+    out.push((Vec3::new(c.x, bot + 0.25, c.z), Vec3::new(sz.x + 0.4, 0.5, sz.z + 0.4), plinth));
 
-    // Corner piers / wing walls framing wide fly-through bays on both axes
-    let wing_x = ((sz.x * 0.24).clamp(1.6, 8.0)).min(hx - 2.0);
-    let wing_z = ((sz.z * 0.24).clamp(1.6, 8.0)).min(hz - 2.0);
+    // Corner piers / wing walls + heavy grounded corner buttresses
+    let wing_x = ((sz.x * 0.22).clamp(1.8, 6.8)).min(hx - 2.2);
+    let wing_z = ((sz.z * 0.22).clamp(1.8, 6.8)).min(hz - 2.2);
     for sx in [-1.0f32, 1.0] {
         for szn in [-1.0f32, 1.0] {
-            // Corner X-wing & Z-wing forming crisp architectural L-piers
             out.push((
                 Vec3::new(c.x + sx * (hx - wing_x * 0.5), c.y, c.z + szn * (hz - wt * 0.5)),
                 Vec3::new(wing_x, sz.y, wt),
@@ -6032,23 +6038,44 @@ fn expand_hollow_building(c: Vec3, sz: Vec3, col: Color, out: &mut Vec<Landmark>
                 Vec3::new(wt, sz.y, wing_z),
                 col,
             ));
+            // Grounded stone/concrete base buttress at each corner
+            let bh = (sz.y * 0.16).clamp(1.2, 2.6);
+            out.push((
+                Vec3::new(c.x + sx * (hx - 0.55), bot + bh * 0.5, c.z + szn * (hz - 0.55)),
+                Vec3::new(wt + 0.75, bh, wt + 0.75),
+                plinth,
+            ));
         }
     }
 
-    // Horizontal bay lintels / spandrels across open bays (every 6.5 m floor height)
+    // Mid-bay perimeter structural mullions for very wide bays (> 28 m)
+    if sz.x > 28.0 {
+        for szn in [-1.0f32, 1.0] {
+            out.push((Vec3::new(c.x, c.y, c.z + szn * (hz - wt * 0.5)), Vec3::new(1.3, sz.y, wt * 1.15), col));
+        }
+    }
+    if sz.z > 28.0 {
+        for sx in [-1.0f32, 1.0] {
+            out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), c.y, c.z), Vec3::new(wt * 1.15, sz.y, 1.3), col));
+        }
+    }
+
+    // Horizontal bay lintels & interior mezzanine decks (every ~6.2 m vertical floor)
     let bay_x = (sz.x - 2.0 * wing_x).max(2.0);
     let bay_z = (sz.z - 2.0 * wing_z).max(2.0);
     let mut fy = bot + 5.8;
-    while fy + 1.4 < top {
+    while fy + 1.6 < top {
         for sx in [-1.0f32, 1.0] {
-            out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), fy, c.z), Vec3::new(wt * 1.15, 1.3, bay_z), trim));
+            out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), fy, c.z), Vec3::new(wt * 1.12, 1.15, bay_z), trim));
+            out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), fy - 0.65, c.z), Vec3::new(wt * 1.24, 0.22, bay_z), steel));
         }
         for szn in [-1.0f32, 1.0] {
-            out.push((Vec3::new(c.x, fy, c.z + szn * (hz - wt * 0.5)), Vec3::new(bay_x, 1.3, wt * 1.15), trim));
+            out.push((Vec3::new(c.x, fy, c.z + szn * (hz - wt * 0.5)), Vec3::new(bay_x, 1.15, wt * 1.12), trim));
+            out.push((Vec3::new(c.x, fy - 0.65, c.z + szn * (hz - wt * 0.5)), Vec3::new(bay_x, 0.22, wt * 1.24), steel));
         }
-        // Interior split floor deck with central vertical dive shaft opening
-        if fy + 4.0 < top {
-            let side_w = ((sz.x - 2.0 * wt) * 0.30).max(1.2);
+        // Connected interior floor galleries leaving central dive shaft open
+        if fy + 3.8 < top {
+            let side_w = ((sz.x - 2.0 * wt) * 0.30).max(1.4);
             let inner_d = (sz.z - 2.0 * wt).max(2.0);
             for sx in [-1.0f32, 1.0] {
                 out.push((
@@ -6061,30 +6088,188 @@ fn expand_hollow_building(c: Vec3, sz: Vec3, col: Color, out: &mut Vec<Landmark>
         fy += 6.2;
     }
 
-    // Interior support columns for wide halls + roof skylight framing
+    // Interior concrete/steel columns for wide halls
     if sz.x >= 16.0 && sz.z >= 16.0 {
         for sx in [-1.0f32, 1.0] {
             for szn in [-1.0f32, 1.0] {
                 out.push((
                     Vec3::new(c.x + sx * (hx * 0.36), c.y, c.z + szn * (hz * 0.36)),
-                    Vec3::new(0.85, sz.y - 0.6, 0.85),
+                    Vec3::new(0.95, sz.y - 0.4, 0.95),
                     steel,
                 ));
             }
         }
     }
 
-    // Roof perimeter parapet + open skylight ceiling beams (fly-in roof dive!)
-    let rim_h = (sz.y * 0.14).clamp(0.9, 1.8);
+    // Roof perimeter parapet + coping + skylight steel trusses
+    let rim_h = (sz.y * 0.12).clamp(0.85, 1.6);
     for sx in [-1.0f32, 1.0] {
-        out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), top - rim_h * 0.5, c.z), Vec3::new(wt * 1.2, rim_h, sz.z), trim));
+        out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), top - rim_h * 0.5, c.z), Vec3::new(wt * 1.22, rim_h, sz.z), trim));
     }
     for szn in [-1.0f32, 1.0] {
-        out.push((Vec3::new(c.x, top - rim_h * 0.5, c.z + szn * (hz - wt * 0.5)), Vec3::new(sz.x, rim_h, wt * 1.2), trim));
+        out.push((Vec3::new(c.x, top - rim_h * 0.5, c.z + szn * (hz - wt * 0.5)), Vec3::new(sz.x, rim_h, wt * 1.22), trim));
     }
-    // Roof truss cross-beams leaving skylight bays open
-    out.push((Vec3::new(c.x, top - 0.4, c.z - hz * 0.38), Vec3::new(sz.x - 2.0 * wt, 0.7, 1.2), steel));
-    out.push((Vec3::new(c.x, top - 0.4, c.z + hz * 0.38), Vec3::new(sz.x - 2.0 * wt, 0.7, 1.2), steel));
+    // Roof steel trusses resting directly atop interior columns when present
+    if sz.x >= 16.0 && sz.z >= 16.0 {
+        for oz in [-hz * 0.36, hz * 0.36] {
+            out.push((Vec3::new(c.x, top - 0.42, c.z + oz), Vec3::new(sz.x - 1.2 * wt, 0.72, 1.15), steel));
+        }
+    }
+    // Grounded rooftop HVAC cabinet resting flush on a front perimeter beam
+    let hvac_w = (wing_x * 0.75).clamp(1.6, 2.8);
+    out.push((
+        Vec3::new(c.x - hx + hvac_w * 0.5 + 0.6, top + 0.55, c.z - hz + hvac_w * 0.5 + 0.6),
+        Vec3::new(hvac_w, 1.1, hvac_w * 0.8),
+        steel,
+    ));
+}
+
+/// Terrain height spread under a landmark footprint (center + 4 inset corners).
+fn footprint_terrain_range(c: Vec3, sz: Vec3, terrain: &Terrain) -> (f32, f32) {
+    let hx = sz.x * 0.45;
+    let hz = sz.z * 0.45;
+    let mut mn = terrain.height(c.x, c.z);
+    let mut mx = mn;
+    for &(dx, dz) in &[(-hx, -hz), (hx, -hz), (-hx, hz), (hx, hz)] {
+        let h = terrain.height(c.x + dx, c.z + dz);
+        mn = mn.min(h);
+        mx = mx.max(h);
+    }
+    (mn, mx)
+}
+
+/// True when box `a` rests vertically atop or overlaps a supporting solid box `b`.
+fn box_supported_by(a_c: Vec3, a_sz: Vec3, b_c: Vec3, b_sz: Vec3) -> bool {
+    let a_bot = a_c.y - a_sz.y * 0.5;
+    let a_top = a_c.y + a_sz.y * 0.5;
+    let b_top = b_c.y + b_sz.y * 0.5;
+    (b_c.x - a_c.x).abs() < (b_sz.x + a_sz.x) * 0.52
+        && (b_c.z - a_c.z).abs() < (b_sz.z + a_sz.z) * 0.52
+        && b_top >= a_bot - 1.5
+        && b_top <= a_bot + 2.6
+        && b_top < a_top - 0.1
+}
+
+/// Ground every landmark foundation cleanly to the minimum terrain height under
+/// its corners, add bridge piers under long elevated spans, and prune stray
+/// isolated floating fragments so zero objects hover unnaturally over slopes.
+fn ground_and_prune_landmarks(raw: Vec<Landmark>, terrain: &Terrain) -> Vec<Landmark> {
+    let n = raw.len();
+    let ranges: Vec<(f32, f32)> = raw
+        .iter()
+        .map(|(c, sz, _)| footprint_terrain_range(*c, *sz, terrain))
+        .collect();
+
+    // Two-pass stability check so stacked mid-air debris doesn't mutually support itself
+    let mut grounded = vec![false; n];
+    for (i, ((c, sz, col), &(min_gy, max_gy))) in raw.iter().zip(ranges.iter()).enumerate() {
+        if is_water(&(*c, *sz, *col)) {
+            grounded[i] = true;
+            continue;
+        }
+        let bot = c.y - sz.y * 0.5;
+        let gap_up = bot - max_gy;
+        let bridge = sz.x.max(sz.z) >= 16.0 && sz.y <= 5.5 && (bot - min_gy) <= 32.0;
+        let big_struct = sz.x.min(sz.z) >= 7.0 && sz.y >= 4.0 && (bot - min_gy) <= 18.0;
+        if gap_up <= 2.2 || bridge || big_struct {
+            grounded[i] = true;
+        }
+    }
+    for _ in 0..2 {
+        for i in 0..n {
+            if grounded[i] {
+                continue;
+            }
+            let (ci, szi, _) = raw[i];
+            if ranges[i].1 + 20.0 >= ci.y - szi.y * 0.5
+                && (0..n).any(|j| j != i && grounded[j] && box_supported_by(ci, szi, raw[j].0, raw[j].1))
+            {
+                grounded[i] = true;
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(n + 32);
+    for (i, ((c, sz, col), &(min_gy, max_gy))) in raw.iter().zip(ranges.iter()).enumerate() {
+        if !grounded[i] {
+            continue;
+        }
+        if is_water(&(*c, *sz, *col)) {
+            out.push((*c, *sz, *col));
+            continue;
+        }
+        let bot = c.y - sz.y * 0.5;
+        let top = c.y + sz.y * 0.5;
+        let has_sup = (0..n).any(|j| j != i && grounded[j] && box_supported_by(*c, *sz, raw[j].0, raw[j].1));
+        let gap = bot - min_gy;
+        let bridge = !has_sup && (bot - max_gy) > 2.2 && sz.x.max(sz.z) >= 16.0 && sz.y <= 5.5 && gap <= 32.0;
+
+        if bridge {
+            // Keep bridge/overpass span AND plant concrete support piers under both ends
+            out.push((*c, *sz, *col));
+            let pier_col = Color::new((col.r * 0.72).max(0.20), (col.g * 0.72).max(0.20), (col.b * 0.74).max(0.22), 1.0);
+            let major_x = sz.x >= sz.z;
+            let span = if major_x { sz.x * 0.36 } else { sz.z * 0.36 };
+            let pw = (sz.x.min(sz.z) * 0.42).clamp(1.2, 3.2);
+            for s in [-1.0f32, 1.0] {
+                let (px, pz) = if major_x { (c.x + s * span, c.z) } else { (c.x, c.z + s * span) };
+                let p_gy = terrain.height(px, pz) - 1.0;
+                let ph = (bot - p_gy).max(0.5);
+                out.push((Vec3::new(px, p_gy + ph * 0.5, pz), Vec3::new(pw, ph, pw), pier_col));
+            }
+        } else if !has_sup && gap > -0.4 && (sz.y >= 1.2 || gap > 0.15) {
+            // Extend wall/building bottom cleanly down into the lowest terrain corner
+            let target_bot = min_gy - 0.9;
+            let new_bot = bot.min(target_bot);
+            let new_h = (top - new_bot).max(sz.y);
+            out.push((Vec3::new(c.x, (new_bot + top) * 0.5, c.z), Vec3::new(sz.x, new_h, sz.z), *col));
+        } else {
+            out.push((*c, *sz, *col));
+        }
+    }
+    out
+}
+
+/// Remove elevated lintel/deck fragments that lost their underlying vertical
+/// columns/piers after course-clearance filtering so zero beams float mid-air.
+fn retain_supported_hollow_parts(parts: Vec<Landmark>, bot: f32) -> Vec<Landmark> {
+    let supports: Vec<(Vec3, Vec3)> = parts
+        .iter()
+        .filter(|(c, sz, _)| {
+            let pbot = c.y - sz.y * 0.5;
+            pbot <= bot + 0.9 && (sz.y >= 3.2 || sz.x.min(sz.z) >= 8.0)
+        })
+        .map(|(c, sz, _)| (*c, *sz))
+        .collect();
+    parts
+        .into_iter()
+        .filter(|(c, sz, _)| {
+            let pbot = c.y - sz.y * 0.5;
+            if pbot <= bot + 1.0 {
+                return true;
+            }
+            let touching: Vec<(Vec3, Vec3)> = supports
+                .iter()
+                .copied()
+                .filter(|(sc, ssz)| {
+                    (sc.x - c.x).abs() <= (ssz.x + sz.x) * 0.5 + 1.0
+                        && (sc.z - c.z).abs() <= (ssz.z + sz.z) * 0.5 + 1.0
+                        && (sc.y + ssz.y * 0.5) >= pbot - 1.2
+                })
+                .collect();
+            if sz.x > 6.0 && sz.x >= sz.z {
+                let left = touching.iter().any(|(sc, _)| sc.x < c.x - sz.x * 0.12);
+                let right = touching.iter().any(|(sc, _)| sc.x > c.x + sz.x * 0.12);
+                left && right
+            } else if sz.z > 6.0 && sz.z > sz.x {
+                let back = touching.iter().any(|(sc, _)| sc.z < c.z - sz.z * 0.12);
+                let front = touching.iter().any(|(sc, _)| sc.z > c.z + sz.z * 0.12);
+                back && front
+            } else {
+                !touching.is_empty()
+            }
+        })
+        .collect()
 }
 
 fn build_world_landmarks(pal: &Palette, terrain: &Terrain, gates: &[Gate], pad: Vec3) -> Vec<Landmark> {
@@ -6102,30 +6287,63 @@ fn build_world_landmarks(pal: &Palette, terrain: &Terrain, gates: &[Gate], pad: 
     } else {
         build_landmarks(pal, terrain)
     };
+    let clean = ground_and_prune_landmarks(raw, terrain);
 
-    let mut out: Vec<Landmark> = Vec::with_capacity(raw.len() + 256);
+    let mut out: Vec<Landmark> = Vec::with_capacity(clean.len() + 320);
     let mut hollowed = 0usize;
-    for (c, sz, col) in raw {
+    for (i, &(c, sz, col)) in clean.iter().enumerate() {
         let water_like = is_water(&(c, sz, col));
-        let large_hall = !water_like && sz.x >= 9.5 && sz.z >= 9.5 && sz.y >= 6.5 && sz.y <= 90.0;
+        let min_xz = sz.x.min(sz.z);
+        let max_xz = sz.x.max(sz.z);
+        let large_hall = !water_like
+            && min_xz >= 13.0
+            && max_xz <= 68.0
+            && sz.y >= 7.5
+            && sz.y <= 34.0
+            && max_xz <= min_xz * 2.5;
         let blocks = !water_like && box_blocks_course(c, sz, gates, pad);
         let wants_hollow = large_hall && (blocks || ((c.x * 0.37 + c.z * 0.73).sin().abs() > 0.32 && hollowed < 96));
         if wants_hollow {
             hollowed += 1;
             let mut parts = Vec::new();
             expand_hollow_building(c, sz, col, &mut parts);
-            for (pc, psz, pcol) in parts {
-                if !box_blocks_course(pc, psz, gates, pad) {
-                    out.push((pc, psz, pcol));
-                }
-            }
+            parts.retain(|(pc, psz, _)| !box_blocks_course(*pc, *psz, gates, pad));
+            out.extend(retain_supported_hollow_parts(parts, c.y - sz.y * 0.5));
         } else if !blocks {
             out.push((c, sz, col));
+            // Solid building enrichment: grounded base plinth, cornice trim, and HVAC silhouette
+            if !water_like && min_xz >= 6.0 && sz.y >= 7.0 && sz.y <= 85.0 && max_xz <= 68.0 {
+                let bot = c.y - sz.y * 0.5;
+                let top = c.y + sz.y * 0.5;
+                let plinth_col = Color::new((col.r * 0.62).max(0.10), (col.g * 0.62).max(0.10), (col.b * 0.64).max(0.12), 1.0);
+                let trim_col = Color::new((col.r * 0.78).max(0.14), (col.g * 0.78).max(0.14), (col.b * 0.80).max(0.16), 1.0);
+                let near_ground = bot <= terrain.height(c.x, c.z) + 1.2;
+                if near_ground {
+                    let ph = (sz.y * 0.14).clamp(1.2, 2.2);
+                    out.push((Vec3::new(c.x, bot + ph * 0.5, c.z), Vec3::new(sz.x + 0.45, ph, sz.z + 0.45), plinth_col));
+                }
+                let has_cap_above = clean.iter().enumerate().any(|(j, (oc, osz, _))| {
+                    j != i
+                        && (oc.x - c.x).abs() < sz.x * 0.5
+                        && (oc.z - c.z).abs() < sz.z * 0.5
+                        && ((oc.y - osz.y * 0.5) - top).abs() < 0.8
+                });
+                if !has_cap_above {
+                    out.push((Vec3::new(c.x, top - 0.35, c.z), Vec3::new(sz.x + 0.35, 0.50, sz.z + 0.35), trim_col));
+                    if min_xz >= 10.0 && (i % 2 == 0) {
+                        out.push((
+                            Vec3::new(c.x + sz.x * 0.24, top + 0.65, c.z - sz.z * 0.24),
+                            Vec3::new(2.4, 1.3, 1.8),
+                            Color::new(0.28, 0.30, 0.34, 1.0),
+                        ));
+                    }
+                }
+            }
         }
     }
 
     if out.len() < 10 {
-        out = build_landmarks(pal, terrain);
+        out = ground_and_prune_landmarks(build_landmarks(pal, terrain), terrain);
         out.retain(|(c, sz, col)| is_water(&(*c, *sz, *col)) || !box_blocks_course(*c, *sz, gates, pad));
     }
     if pad.y > terrain.height(pad.x, pad.z) + 0.8 {
@@ -9375,41 +9593,69 @@ void main() {
     vec3 N = (dot(v_nrm.xyz, v_nrm.xyz) > 0.1) ? normalize(v_nrm.xyz) : vec3(0.0, 1.0, 0.0);
     float rough = (v_nrm.w > 0.05) ? clamp(v_nrm.w, 0.22, 0.92) : 0.82;
 
-    // Anti-tiling terrain sampling (breaks up repetitive floor grid) +
-    // close-range mineral/foliage grain & bump relief
-    vec4 tex_c = texture2D(Texture, uv);
-    float bump_l = dot(tex_c.rgb, vec3(0.299, 0.587, 0.114));
-    float bump_x = dot(texture2D(Texture, uv + vec2(0.004, 0.0)).rgb, vec3(0.299, 0.587, 0.114));
-    float bump_y = dot(texture2D(Texture, uv + vec2(0.0, 0.004)).rgb, vec3(0.299, 0.587, 0.114));
-
-    if (RtCfg.y > 0.5) {
-        vec2 uv_macro = vec2(wpos.x * 0.78 - wpos.z * 0.62, wpos.x * 0.62 + wpos.z * 0.78) * 0.029;
-        vec2 uv_det = vec2(wpos.x * 0.42 + wpos.z * 0.91, -wpos.x * 0.91 + wpos.z * 0.42) * 0.14;
-        float n_macro = rt_noise(wpos.xz * 0.035);
-        float n_med = rt_noise(wpos.xz * 0.16);
-        vec4 t2 = texture2D(Texture, uv_macro);
-        vec4 t3 = texture2D(Texture, uv_det);
-        tex_c = mix(mix(tex_c, t2, smoothstep(0.25, 0.75, n_macro) * 0.65), t3, clamp(1.0 - d / 65.0, 0.0, 0.35));
-        float fine = (rt_noise(wpos.xz * 2.6) - 0.5) * 0.16 + (rt_noise(wpos.xz * 9.5) - 0.5) * 0.10;
-        float patch_tint = 0.90 + 0.20 * n_med;
-        tex_c.rgb *= patch_tint * (1.0 + fine * clamp(1.0 - d / 90.0, 0.0, 1.0));
-        // Close-range terrain micro-bump
-        float bfade = clamp(1.0 - d / 75.0, 0.0, 1.0) * 1.4;
-        N = normalize(N + vec3((bump_l - bump_x) * bfade, 0.0, (bump_l - bump_y) * bfade));
+    // 1. Sample albedo: seamless dual-scale anti-tiling on terrain, single
+    // crisp fetch on buildings/cliffs/foliage.
+    vec4 tex_c;
+    vec2 bump_uv = uv;
+    float bump_step = 0.004;
+    float macro_n = 0.5;
+    if (RtCfg.y > 0.001) {
+        // Normal terrain: two rotated world-space projections blended by
+        // organic noise + surface luminance so straight fracture/grid repeats
+        // disappear while saving texture taps on distant surfaces.
+        float ts = RtCfg.y;
+        macro_n = rt_noise(wpos.xz * 0.022);
+        float mid_n = rt_noise(wpos.xz * 0.075);
+        vec2 pA = vec2(wpos.x * 0.920 - wpos.z * 0.391, wpos.x * 0.391 + wpos.z * 0.920) * (ts * 0.94)
+            + vec2(macro_n, mid_n) * 0.42;
+        vec2 pB = vec2(wpos.x * 0.391 + wpos.z * 0.920, -wpos.x * 0.920 + wpos.z * 0.391) * (ts * 0.41)
+            + vec2(mid_n, -macro_n) * 0.38;
+        vec4 tA = texture2D(Texture, pA);
+        vec4 tB = texture2D(Texture, pB);
+        float lA = dot(tA.rgb, vec3(0.299, 0.587, 0.114));
+        float lB = dot(tB.rgb, vec3(0.299, 0.587, 0.114));
+        float w = clamp(macro_n * 0.65 + mid_n * 0.35 + (lA - lB) * 0.28, 0.0, 1.0);
+        tex_c = mix(tA, tB, smoothstep(0.18, 0.82, w));
+        tex_c.rgb *= (0.89 + 0.22 * macro_n) * (0.94 + 0.12 * mid_n);
+        bump_uv = pA;
+        bump_step = 0.028;
+    } else if (RtCfg.y < -0.5) {
+        // Snow terrain: stay inside tyre-track-free snow band (0.37..0.63)
+        // while breaking up large-scale snow drift repetition.
+        macro_n = rt_noise(wpos.xz * 0.025);
+        float fold_u = abs(fract((wpos.x * 0.032 + wpos.z * 0.058) * 0.5) * 2.0 - 1.0);
+        vec2 suv2 = vec2(0.38 + 0.24 * fold_u, wpos.z * 0.075 - wpos.x * 0.045);
+        vec4 tA = texture2D(Texture, uv);
+        vec4 tB = texture2D(Texture, suv2);
+        tex_c = mix(tA, tB, smoothstep(0.20, 0.80, macro_n) * 0.55);
+        tex_c.rgb *= 0.93 + 0.14 * macro_n;
     } else {
-        float grit = (rt_noise(wpos.xz * 3.1 + wpos.y * 2.7) - 0.5) * 0.05;
-        tex_c.rgb *= 1.0 + grit * clamp(1.0 - d / 80.0, 0.0, 1.0);
-        // Architectural brick/concrete/metal bump relief
-        float bfade = clamp(1.0 - d / 90.0, 0.0, 1.0) * 1.1;
-        vec3 tang = (abs(N.y) > 0.5) ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N));
-        vec3 bitang = normalize(cross(N, tang));
-        N = normalize(N + tang * ((bump_l - bump_x) * bfade) + bitang * ((bump_l - bump_y) * bfade));
+        tex_c = texture2D(Texture, uv);
+    }
+
+    // Distance-gated micro-bump normal relief (saves 2 texture taps beyond 68 m)
+    if (d < 68.0) {
+        float bump_l = dot(texture2D(Texture, bump_uv).rgb, vec3(0.299, 0.587, 0.114));
+        float bump_x = dot(texture2D(Texture, bump_uv + vec2(bump_step, 0.0)).rgb, vec3(0.299, 0.587, 0.114));
+        float bump_y = dot(texture2D(Texture, bump_uv + vec2(0.0, bump_step)).rgb, vec3(0.299, 0.587, 0.114));
+        float bfade = (1.0 - d / 68.0);
+        if (abs(RtCfg.y) > 0.001) {
+            N = normalize(N + vec3((bump_l - bump_x) * (bfade * 1.25), 0.0, (bump_l - bump_y) * (bfade * 1.25)));
+        } else {
+            vec3 tang = (abs(N.y) > 0.5) ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N));
+            vec3 bitang = normalize(cross(N, tang));
+            float k_b = bfade * 1.05;
+            N = normalize(N + tang * ((bump_l - bump_x) * k_b) + bitang * ((bump_l - bump_y) * k_b));
+        }
     }
 
     vec4 c = color * tex_c;
-    vec3 lit = c.rgb;
+    float night_k = (RtCfg.z > 0.5) ? 0.28 : 1.0;
+    float sky_hemi = 0.5 + 0.5 * N.y;
+    float ndotl = max(dot(N, sdir) * 0.78 + 0.22, 0.0);
+    vec3 lit;
 
-    // Efficient hybrid BVH/heightfield Raytraced Lighting pass (RtCfg.x = 1..4)
+    // 2. Hybrid RT lighting pass (RtCfg.x = 1..4) or fast directional fallback
     if (RtCfg.x >= 0.5) {
         vec2 ruv = clamp((wpos.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
         vec4 rt = texture2D(RtMap, ruv);
@@ -9418,67 +9664,73 @@ void main() {
         float inv_span = max(RtYRange.y, 1e-5);
         float cell_top = RtYRange.x + rt.a / inv_span;
         float above = smoothstep(cell_top - 2.0, cell_top - 0.3, wpos.y);
-        float rtao = mix(mix(0.58, 1.0, rt.g), 1.0, above * 0.78);
+        float rtao = mix(mix(0.62, 1.0, rt.g), 1.0, above * 0.80);
 
-        // Per-fragment shadow raymarch through the height/blocker acceleration map
-        float march_steps = RtCfg.x * 4.0;
+        // Near-field RT shadow raymarch (beyond 130 m baked RtMap already gives soft RT shadows,
+        // cutting 8x texture loop overhead on distant geometry!)
         float march_vis = 1.0;
-        float step_dist = (RtCfg.y > 0.5) ? 2.4 : 2.0;
-        float start_d = (RtCfg.y > 0.5) ? 2.5 : 4.2;
-        for (int k = 0; k < 16; k++) {
-            if (float(k) >= march_steps) break;
-            float t = start_d + float(k) * step_dist * (1.0 + float(k) * 0.14);
-            vec3 rp = wpos + sdir * t;
-            vec2 suv = clamp((rp.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
-            float blk = RtYRange.x + texture2D(RtMap, suv).a / inv_span;
-            float diff = blk - rp.y;
-            if (diff > 0.35) {
-                float penumbra = clamp(diff / (0.8 + t * 0.10), 0.0, 1.0);
-                march_vis = min(march_vis, 1.0 - penumbra * 0.78);
+        if (d < 130.0 && RtCfg.x >= 1.5 && above < 0.92) {
+            float march_steps = min(RtCfg.x * 2.0, 8.0);
+            float step_dist = (abs(RtCfg.y) > 0.001) ? 3.2 : 2.8;
+            float start_d = (abs(RtCfg.y) > 0.001) ? 2.6 : 4.2;
+            for (int k = 0; k < 8; k++) {
+                if (float(k) >= march_steps) break;
+                float t = start_d + float(k) * step_dist * (1.0 + float(k) * 0.22);
+                vec3 rp = wpos + sdir * t;
+                vec2 suv = clamp((rp.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
+                float blk = RtYRange.x + texture2D(RtMap, suv).a / inv_span;
+                float diff = blk - rp.y;
+                if (diff > 0.4) {
+                    float penumbra = clamp(diff / (0.85 + t * 0.11), 0.0, 1.0);
+                    march_vis = min(march_vis, 1.0 - penumbra * 0.72);
+                }
             }
+            float dist_fade = smoothstep(90.0, 130.0, d);
+            march_vis = mix(march_vis, 1.0, max(above * 0.90, dist_fade));
         }
-        march_vis = mix(march_vis, 1.0, above * 0.90);
-        float local_sun = mix(sun_vis, sun_vis * march_vis, 0.55);
+        float local_sun = mix(sun_vis, sun_vis * march_vis, 0.50);
 
         // Dynamic drone contact ray-shadow on nearby terrain, paths & roofs
-        vec3 to_d = DronePos - wpos;
-        float proj = dot(to_d, sdir);
-        if (proj > 0.05 && proj < 18.0) {
-            float perp = length(to_d - sdir * proj);
-            float dshad = smoothstep(0.14, 0.42 + proj * 0.03, perp);
-            local_sun *= mix(0.35, 1.0, dshad);
+        if (d < 45.0) {
+            vec3 to_d = DronePos - wpos;
+            float proj = dot(to_d, sdir);
+            if (proj > 0.05 && proj < 18.0) {
+                float perp = length(to_d - sdir * proj);
+                float dshad = smoothstep(0.14, 0.42 + proj * 0.03, perp);
+                local_sun *= mix(0.38, 1.0, dshad);
+            }
         }
 
-        float night_k = (RtCfg.z > 0.5) ? 0.25 : 1.0;
-        float ndotl = max(dot(N, sdir) * 0.70 + 0.30, 0.0);
-        float sky_hemi = 0.5 + 0.5 * N.y;
-        vec3 sky_amb = mix(FogColor, vec3(0.55, 0.72, 0.96), 0.48) * (0.52 * rtao * night_k);
-        vec3 ground_bounce = mix(SunColor, vec3(0.95, 0.76, 0.56), 0.5) * ((0.22 + 0.32 * rtgi) * night_k);
+        vec3 sky_amb = mix(FogColor * 0.92, vec3(0.52, 0.72, 0.98), 0.46) * (0.56 * rtao * night_k);
+        vec3 ground_bounce = mix(SunColor, vec3(0.96, 0.78, 0.56), 0.46) * ((0.26 + 0.34 * rtgi) * night_k);
         vec3 ambient = mix(ground_bounce, sky_amb, sky_hemi);
-        vec3 direct = SunColor * (0.76 * ndotl * local_sun * night_k);
+        vec3 direct = SunColor * (0.78 * ndotl * local_sun * night_k);
         lit = c.rgb * (ambient + direct);
 
-        // Specular & Fresnel reflection (MEDIUM+ subtle sheen, HIGH/ULTRA crisp gleam)
-        vec3 hvec = normalize(sdir - vdir);
-        float ndh = max(dot(N, hvec), 0.0);
-        float spec_pow = mix(52.0, 8.0, rough);
-        float spec_k = (RtCfg.x >= 2.5) ? (1.0 - rough) * 0.40 : (1.0 - rough) * 0.16;
-        float spec = pow(ndh, spec_pow) * local_sun * spec_k * night_k;
-        float fres = pow(1.0 - clamp(abs(dot(N, -vdir)), 0.0, 1.0), 4.0) * (1.0 - rough * 0.6) * 0.12 * rtao * night_k;
-        lit += SunColor * spec + FogColor * fres;
-
-        // ACES Filmic Tone Mapping for photographic highlights & contrast
-        lit = mix(lit, aces_tonemap(lit * 1.15), 0.65);
+        // Specular & grazing Fresnel reflection
+        if (d < 350.0) {
+            vec3 hvec = normalize(sdir - vdir);
+            float ndh = max(dot(N, hvec), 0.0);
+            float spec_pow = mix(56.0, 10.0, rough);
+            float spec_k = (RtCfg.x >= 2.5) ? (1.0 - rough) * 0.36 : (1.0 - rough) * 0.16;
+            float spec = pow(ndh, spec_pow) * local_sun * spec_k * night_k;
+            float fres = pow(1.0 - clamp(abs(dot(N, -vdir)), 0.0, 1.0), 4.0) * (1.0 - rough * 0.65) * 0.11 * rtao * night_k;
+            lit += SunColor * spec + FogColor * fres;
+        }
+        lit = mix(lit, aces_tonemap(lit * 1.12), 0.58);
     } else {
-        lit = mix(lit, aces_tonemap(lit * 1.10), 0.35);
+        vec3 amb = mix(FogColor * 0.52, vec3(0.54, 0.68, 0.88) * 0.54, sky_hemi) * night_k;
+        vec3 dir_l = SunColor * (0.72 * ndotl * night_k);
+        lit = c.rgb * (amb + dir_l + vec3(0.14 * night_k));
+        lit = mix(lit, aces_tonemap(lit * 1.08), 0.38);
     }
 
     float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     f = f * f * (3.0 - 2.0 * f);
-    float valley = exp(-max(wpos.y + 8.0, 0.0) * 0.022) * 0.12 * clamp(d / 280.0, 0.0, 1.0);
-    float haze_amt = clamp(f * 0.92 + valley, 0.0, 0.95);
+    float valley = exp(-max(wpos.y + 8.0, 0.0) * 0.022) * 0.10 * clamp(d / 280.0, 0.0, 1.0);
+    float haze_amt = clamp(f * 0.94 + valley, 0.0, 0.96);
     float sun_glow = pow(max(dot(vdir, sdir), 0.0), 6.0);
-    vec3 fog_lit = mix(FogColor, SunColor, sun_glow * 0.35);
+    vec3 fog_lit = mix(FogColor, mix(FogColor, SunColor, 0.42), sun_glow * 0.55 * night_k);
     gl_FragColor = vec4(mix(lit, fog_lit, haze_amt), c.a);
 }"#;
 
@@ -9512,6 +9764,119 @@ fn load_fog_material() -> Option<Material> {
         Ok(m) => Some(m),
         Err(e) => {
             eprintln!("fog: material failed ({e:?}), drawing without fog");
+            None
+        }
+    }
+}
+
+/// Atmospheric Sky & Photoreal Sun shader: continuous Rayleigh zenith-horizon
+/// gradient, Mie solar forward scattering, limb-darkened HDR solar disc with
+/// exponential optical corona (zero polygon edges), and crisp moon + stars at night.
+const SKY_VS: &str = r#"#version 100
+attribute vec3 position;
+attribute vec4 color0;
+varying highp vec3 v_dir;
+uniform mat4 Model;
+uniform mat4 Projection;
+uniform vec3 CamPos;
+void main() {
+    vec4 w = Model * vec4(position, 1.0);
+    gl_Position = Projection * w;
+    v_dir = w.xyz - CamPos;
+}"#;
+
+const SKY_FS: &str = r#"#version 100
+#ifdef GL_ES
+precision highp float;
+#endif
+varying highp vec3 v_dir;
+uniform vec3 SkyTop;
+uniform vec3 Horizon;
+uniform vec3 SunDir;
+uniform vec3 SunColor;
+uniform vec2 SkyCfg;
+
+float sky_hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+void main() {
+    vec3 rd = normalize(v_dir);
+    vec3 sdir = normalize(SunDir);
+    float y = clamp(rd.y, -0.35, 1.0);
+    float horiz = pow(1.0 - clamp(abs(y), 0.0, 1.0), 4.0);
+    float zen = pow(clamp(y, 0.0, 1.0), 0.58);
+    vec3 zenith_col = SkyTop * vec3(0.84, 0.88, 0.96);
+    vec3 base_sky = mix(Horizon, zenith_col, zen);
+    if (y < 0.0) {
+        base_sky = mix(Horizon, Horizon * 0.72, smoothstep(0.0, -0.22, y));
+    }
+
+    float night = step(0.5, SkyCfg.x);
+    float cos_raw = dot(rd, sdir);
+    float cos_p = max(cos_raw, 0.0);
+
+    // Horizon Mie warm forward-scatter matched to FOG_FS aerial haze
+    float mie_wide = pow(cos_p, 6.0);
+    vec3 sky = mix(base_sky, mix(base_sky, SunColor, 0.42), mie_wide * (0.42 + 0.52 * horiz) * (1.0 - 0.75 * night));
+
+    // Exact small-angle distance via cross product (zero acos banding near solar limb)
+    float sin_a = (cos_raw > 0.0) ? length(cross(rd, sdir)) : 2.0;
+    float vis = smoothstep(-0.025, 0.035, rd.y);
+    vec3 energy = vec3(0.0);
+
+    if (night < 0.5) {
+        // Real-world optical sun: limb-darkened photosphere + inner corona + warm aureole
+        float disc = 1.0 - smoothstep(0.0048, 0.0092, sin_a);
+        float limb = clamp(1.0 - (sin_a / 0.0092) * (sin_a / 0.0092), 0.0, 1.0);
+        float inner_corona = exp(-sin_a * 48.0) * 1.15;
+        float mid_aureole = exp(-sin_a * 13.5) * 0.36;
+        float wide_bloom = pow(cos_p, 24.0) * 0.24 * (0.55 + 0.45 * horiz);
+        energy = vec3(1.0, 0.99, 0.96) * (disc * (3.4 + 2.2 * limb))
+            + mix(SunColor, vec3(1.0, 0.88, 0.65), 0.35) * (inner_corona + mid_aureole + wide_bloom);
+        energy *= vis;
+    } else {
+        // Cool silver moon + subtle lunar halo + faint zenith stars
+        float moon = 1.0 - smoothstep(0.0075, 0.0110, sin_a);
+        float halo = exp(-sin_a * 32.0) * 0.16;
+        energy = vec3(0.84, 0.90, 1.0) * (moon * 1.6 + halo) * vis;
+        if (rd.y > 0.04) {
+            vec2 sp = floor((rd.xz / (rd.y + 0.35)) * 165.0);
+            float h = sky_hash(sp);
+            float star = step(0.9955, h) * smoothstep(0.04, 0.32, rd.y) * (1.0 - mie_wide * 0.7);
+            float tw = 0.65 + 0.35 * sin(SkyCfg.y * 2.3 + h * 40.0);
+            energy += vec3(0.82, 0.88, 1.0) * (star * tw * 0.42);
+        }
+    }
+
+    // Physical atmospheric transmission curve: leaves Horizon == FogColor bit-for-bit
+    // while rolling the intense solar core smoothly to pure incandescent white.
+    vec3 col = 1.0 - (1.0 - clamp(sky, 0.0, 1.0)) * exp(-energy);
+    gl_FragColor = vec4(col, 1.0);
+}"#;
+
+fn load_sky_material() -> Option<Material> {
+    use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
+    let params = MaterialParams {
+        pipeline_params: PipelineParams {
+            depth_write: false,
+            depth_test: Comparison::LessOrEqual,
+            ..Default::default()
+        },
+        uniforms: vec![
+            UniformDesc::new("CamPos", UniformType::Float3),
+            UniformDesc::new("SkyTop", UniformType::Float3),
+            UniformDesc::new("Horizon", UniformType::Float3),
+            UniformDesc::new("SunDir", UniformType::Float3),
+            UniformDesc::new("SunColor", UniformType::Float3),
+            UniformDesc::new("SkyCfg", UniformType::Float2),
+        ],
+        ..Default::default()
+    };
+    match load_material(ShaderSource::Glsl { vertex: SKY_VS, fragment: SKY_FS }, params) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            eprintln!("sky: material failed ({e:?}), using mesh sky");
             None
         }
     }
@@ -9560,8 +9925,7 @@ fn build_sky(cam: Vec3, pal: &Palette) -> Mesh {
     Mesh { vertices: vs, indices: is, texture: None }
 }
 
-/// Sun disc + glow billboard at the palette sun direction, just inside the
-/// sky dome. Alpha-blended fans: an opaque warm core, a wide soft halo.
+/// Soft solar corona fallback when sky shader is unavailable (no opaque hard edge).
 fn build_sun(cam: Vec3, pal: &Palette) -> Mesh {
     const D: f32 = 4300.0;
     let c = cam + pal.sun * D;
@@ -9570,11 +9934,12 @@ fn build_sun(cam: Vec3, pal: &Palette) -> Mesh {
     let up = right.cross(fwd).normalize();
     let mut vs = Vec::new();
     let mut is: Vec<u16> = Vec::new();
-    const SEG: u16 = 28;
+    const SEG: u16 = 32;
     let sc = pal.sun_col;
     for (radius, core, edge) in [
-        (D * 0.16, Color::new(1.0, sc[1], sc[2] * 0.9, 0.35), Color::new(1.0, 1.0, 1.0, 0.0)),
-        (D * 0.022, Color::new(1.0, 1.0, 0.97, 1.0), Color::new(1.0, 0.98, 0.9, 1.0)),
+        (D * 0.16, Color::new(1.0, sc[1], sc[2] * 0.9, 0.30), Color::new(1.0, sc[1], sc[2] * 0.85, 0.0)),
+        (D * 0.045, Color::new(1.0, 0.98, 0.90, 0.72), Color::new(1.0, sc[1], sc[2], 0.0)),
+        (D * 0.014, Color::new(1.0, 1.0, 0.98, 0.95), Color::new(1.0, 0.99, 0.92, 0.0)),
     ] {
         let base = vs.len() as u16;
         vs.push(Vertex::new2(c, vec2(0.5, 0.5), core));
@@ -11005,8 +11370,9 @@ async fn main() {
     let arch_texs = make_arch_textures();
     let glare_mat = load_glare_material();
     let shaft_mat = load_shaft_material();
-    // world material with distance fog (issue #15)
+    // world material with distance fog (issue #15) and atmospheric sky shader
     let fog_mat = load_fog_material();
+    let sky_mat = load_sky_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     let look_dev = std::env::var("TRYP_LOOKDEV").is_ok();
     let wash_forced = std::env::var("TRYP_WASH").is_ok();
@@ -14027,9 +14393,21 @@ async fn main() {
             set_camera(&cam);
         }
         let frustum = Frustum::from_matrix(cam.matrix());
-        // ---- sky (issue #15): gradient dome + sun, then the fogged world ----
-        draw_mesh(&build_sky(cam.position, &cur_pal));
-        draw_mesh(&build_sun(cam.position, &cur_pal));
+        // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
+        if let Some(sm) = &sky_mat {
+            sm.set_uniform("CamPos", cam.position);
+            sm.set_uniform("SkyTop", Vec3::from(cur_pal.sky));
+            sm.set_uniform("Horizon", Vec3::from(cur_pal.haze));
+            sm.set_uniform("SunDir", cur_pal.sun);
+            sm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
+            sm.set_uniform("SkyCfg", vec2(if set_night { 1.0 } else { 0.0 }, get_time() as f32));
+            gl_use_material(sm);
+            draw_mesh(&build_sky(cam.position, &cur_pal));
+            gl_use_default_material();
+        } else {
+            draw_mesh(&build_sky(cam.position, &cur_pal));
+            draw_mesh(&build_sun(cam.position, &cur_pal));
+        }
         if horizon_key.0 != cur_pal.world || horizon_key.1 != cur_pal.seed {
             horizon = build_horizon(&cur_pal);
             horizon_key = (cur_pal.world.clone(), cur_pal.seed);
@@ -14079,6 +14457,11 @@ async fn main() {
             bldg_meshes = build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex);
             bldg_key = rkey;
         }
+        let terrain_tag = if cur_pal.snow {
+            -1.0f32
+        } else {
+            1.0 / ground_tile_m(&cur_pal.world).max(1.0)
+        };
         if let Some(m) = &fog_mat {
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
@@ -14092,7 +14475,7 @@ async fn main() {
             }
             m.set_uniform(
                 "RtCfg",
-                Vec4::new(set_rt as f32, 1.0, if set_night { 1.0 } else { 0.0 }, get_time() as f32),
+                Vec4::new(set_rt as f32, terrain_tag, if set_night { 1.0 } else { 0.0 }, get_time() as f32),
             );
             m.set_uniform("DronePos", drone.pos);
             gl_use_material(m);
@@ -14101,13 +14484,13 @@ async fn main() {
         // ---- world ----
         // quarry basin ground: anti-tiling shader + RT shadow/GI
         draw_mesh(&relief);
-        draw_mesh(&cliffs);
         if let Some(m) = &fog_mat {
             m.set_uniform(
                 "RtCfg",
                 Vec4::new(set_rt as f32, 0.0, if set_night { 1.0 } else { 0.0 }, get_time() as f32),
             );
         }
+        draw_mesh(&cliffs);
         // boulder scatter off the corridor (the promo quarry floor is rock,
         // not just grass)
         draw_mesh(&rocks);
@@ -19835,5 +20218,56 @@ mod realism_collision_rt_tests {
         assert_eq!(RT_QUALITY_NAMES[o.rt], "MEDIUM");
         assert!(migrated.contains(&"rt".to_string()));
         assert_eq!(o.version, OPTIONS_VERSION);
+    }
+
+    #[test]
+    fn sloped_building_grounds_to_lowest_corner_and_prunes_floating_debris() {
+        set_active_map_bounds(-100.0, -100.0, 200.0, 200.0);
+        let side = 21usize;
+        let mut h = vec![0.0f32; side * side];
+        for j in 0..side {
+            for i in 0..side {
+                // Slope rising +0.4 m per metre in X (-40 m at x=-100 to +40 m at x=+100)
+                let x = -100.0 + (i as f32 / (side - 1) as f32) * 200.0;
+                h[j * side + i] = x * 0.4;
+            }
+        }
+        let t = Terrain { h };
+        let bldg = (Vec3::new(0.0, 10.0, 0.0), Vec3::new(40.0, 12.0, 20.0), Color::new(0.6, 0.6, 0.6, 1.0));
+        let junk = (Vec3::new(0.0, 40.0, 0.0), Vec3::new(3.0, 2.0, 3.0), Color::new(0.5, 0.5, 0.5, 1.0));
+        let bridge = (Vec3::new(0.0, 20.0, 40.0), Vec3::new(24.0, 1.5, 6.0), Color::new(0.5, 0.5, 0.5, 1.0));
+
+        let res = ground_and_prune_landmarks(vec![bldg, junk, bridge], &t);
+        // Small isolated sky fragment pruned
+        assert!(!res.iter().any(|(c, sz, _)| (sz.x - 3.0).abs() < 0.1 && c.y > 30.0));
+        // Sloped building base extended down to at least lowest downhill corner (-7.2 m)
+        let grounded_bldg = res.iter().find(|(c, sz, _)| (c.z - 0.0).abs() < 1.0 && sz.x > 30.0).unwrap();
+        let b_bot = grounded_bldg.0.y - grounded_bldg.1.y * 0.5;
+        let (min_gy, _) = footprint_terrain_range(bldg.0, bldg.1, &t);
+        assert!(b_bot <= min_gy - 0.8, "sloped base still floating: bot={b_bot} min_gy={min_gy}");
+        // Bridge kept AND given 2 grounded support piers
+        let bridge_piers = res.iter().filter(|(c, sz, _)| (c.z - 40.0).abs() < 1.0 && sz.y > 5.0).count();
+        assert_eq!(bridge_piers, 2, "expected 2 bridge support piers, got {bridge_piers}");
+    }
+
+    #[test]
+    fn retain_supported_hollow_parts_drops_orphan_beams_when_columns_removed() {
+        let mut parts = Vec::new();
+        expand_hollow_building(Vec3::new(0.0, 10.0, 0.0), Vec3::new(24.0, 20.0, 24.0), WHITE, &mut parts);
+        // Remove every X < 0 vertical pier/column as if gate clearance cut one whole half away
+        parts.retain(|(c, sz, _)| c.x > 0.0 || sz.y < 3.0);
+        let safe = retain_supported_hollow_parts(parts, 0.0);
+        // Center-spanning full-width roof beams without left piers must not remain floating
+        assert!(
+            !safe.iter().any(|(c, sz, _)| c.y > 5.0 && sz.x > 18.0),
+            "floating beam survived without piers on both ends"
+        );
+    }
+
+    #[test]
+    fn shader_sources_use_atmospheric_sun_and_bounded_rt_march() {
+        assert!(SKY_FS.contains("exp(-energy)"));
+        assert!(FOG_FS.contains("RtCfg.y > 0.001"));
+        assert!(!FOG_FS.contains("k < 16"));
     }
 }
