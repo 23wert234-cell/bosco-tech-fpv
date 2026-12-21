@@ -9240,10 +9240,20 @@ fn original_world_dressing(
             }
         }
         "Disney" => {
-            // carousel pavilion + topiary planters
-            put(out, 74.0, -480.0, 0.0, 14.0, 2.0, 14.0, c(0.88, 0.84, 0.80));
-            put(out, 74.0, -480.0, 2.0, 1.4, 7.0, 1.4, c(0.90, 0.74, 0.22));
-            put(out, 74.0, -480.0, 9.0, 15.0, 3.0, 15.0, c(0.82, 0.26, 0.34));
+            // Theme park castle + twin turrets + carousel pavilion near spawn
+            let (px, pz) = (42.81f32, -37.1f32);
+            let (cx, cz) = (px + 28.0, pz - 58.0);
+            put(out, cx, cz, 0.0, 24.0, 14.0, 18.0, c(0.86, 0.82, 0.84));
+            put(out, cx, cz, 14.0, 10.0, 18.0, 10.0, c(0.90, 0.86, 0.88));
+            put(out, cx, cz, 32.0, 7.0, 10.0, 7.0, c(0.28, 0.44, 0.82)); // central spire
+            for &(tx, tz, h) in &[(-11.0f32, -8.0f32, 22.0f32), (11.0, -8.0, 22.0), (-11.0, 8.0, 18.0), (11.0, 8.0, 18.0)] {
+                put(out, cx + tx, cz + tz, 0.0, 4.5, h, 4.5, c(0.84, 0.80, 0.82));
+                put(out, cx + tx, cz + tz, h, 5.2, 4.5, 5.2, c(0.28, 0.44, 0.82));
+            }
+            // Carousel pavilion + park kiosks along the promenade
+            put(out, px - 24.0, pz - 34.0, 0.0, 12.0, 2.0, 12.0, c(0.88, 0.84, 0.80));
+            put(out, px - 24.0, pz - 34.0, 2.0, 1.4, 7.0, 1.4, c(0.90, 0.74, 0.22));
+            put(out, px - 24.0, pz - 34.0, 9.0, 13.0, 3.0, 13.0, c(0.82, 0.26, 0.34));
             for i in 0..18 {
                 let z = -120.0 - i as f32 * 85.0;
                 let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
@@ -13728,12 +13738,12 @@ fn restart_fresh_exe() -> ! {
 
 fn pilot_station(pad: Vec3, pad_yaw: f32, terr: &Terrain) -> (Vec3, f32) {
     let rot = Quat::from_rotation_y(pad_yaw);
-    // Stand 2.6 m to the pilot's right and 2.0 m behind the pad, facing toward the course
-    let off = rot * Vec3::new(2.6, 0.0, 2.0);
+    // Stand 2.8 m to the right and 4.2 m ahead of the pad, facing back toward the drone
+    let off = rot * Vec3::new(2.8, 0.0, -4.2);
     let px = pad.x + off.x;
     let pz = pad.z + off.z;
     let py = terr.height(px, pz);
-    (Vec3::new(px, py, pz), pad_yaw + 0.35)
+    (Vec3::new(px, py, pz), pad_yaw + std::f32::consts::PI + 0.35)
 }
 
 /// Detailed 3D FPV pilot standing at the signal origin: sneakers, pants, hoodie,
