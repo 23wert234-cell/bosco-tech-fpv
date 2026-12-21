@@ -67,6 +67,24 @@ The game speaks X11 and runs through XWayland, which GNOME and KDE start
 automatically. If yours is missing, install `xorg-xwayland` (Fedora) or
 `xwayland` (Debian, Arch).
 
+### If it panics with `XOpenDisplay() failed`
+
+The panic means the game could not open an X connection — nothing is wrong
+with the build. Triage with `echo $DISPLAY` (empty confirms the diagnosis)
+and `echo $XDG_SESSION_TYPE`:
+
+- **Wayland without XWayland:** install `xwayland` (Debian, Arch) or
+  `xorg-xwayland` (Fedora), or log in to an X11 session from the login
+  screen.
+- **A root shell on a user's desktop:** root does not have the desktop
+  user's X cookie. Run the game as the desktop user, or as that user run
+  `xhost +local:` and then `sudo -E ./target/release/bosco-tech-fpv`, or
+  `export XAUTHORITY=/home/<user>/.Xauthority DISPLAY=:0`.
+- **Headless or plain SSH:** there is no X at all. Install Xvfb
+  (`sudo apt install xvfb`) and run
+  `xvfb-run -a ./target/release/bosco-tech-fpv`. Audio will not work there;
+  rendering and the HUD are fine.
+
 ### Starting the game
 
 ```sh
