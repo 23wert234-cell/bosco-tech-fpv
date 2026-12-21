@@ -17716,7 +17716,7 @@ async fn main() {
         let volt = drone.pack_v;
         let amps = drone.amps;
         let cell_v = volt / 6.0;
-        let low_batt = drone.soc < 0.15 || cell_v < 3.45;
+        let low_batt = drone.soc < 0.12 || cell_v < 3.10 || (amps < 10.0 && cell_v < 3.45);
         let blink = (get_time() * 3.0) as i64 % 2 == 0;
         let armed = drone.rpm > 2000.0 && !drone.on_pad;
         let mah_used = ((1.0 - drone.soc).clamp(0.0, 1.0) * drone.batt_mah) as u32;
