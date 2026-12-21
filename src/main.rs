@@ -7556,10 +7556,11 @@ fn conf() -> macroquad::conf::Conf {
     c.miniquad_conf.window_width = 1280;
     c.miniquad_conf.window_height = 720;
     c.miniquad_conf.high_dpi = false;
-    // default drawcall caps (10000 verts / 5000 indices) silently clamp
-    // geometry() calls: the 2 km heightfield needs far more per draw call
-    c.draw_call_vertex_capacity = 65536;
-    c.draw_call_index_capacity = 524288;
+    // default drawcall caps (10000 verts / 5000 indices) and even 524k
+    // indices clamp a 250x250 double-sided terrain mesh (up to 750k+ indices):
+    // size above 65k u16 verts and 750k+ indices so distant terrain never clips
+    c.draw_call_vertex_capacity = 70000;
+    c.draw_call_index_capacity = 1_048_576;
     // TRYP_NOVSYNC: shotbox/Xvfb with software GL can stall forever inside
     // swap_buffers() waiting for a vsync tick that never comes (frame 1
     // draws, then next_frame() never returns); 0 drops the vsync wait
@@ -11319,7 +11320,11 @@ fn horizon_ridge_h(a: f32, seed: f32, far: bool) -> f32 {
 
 fn build_horizon(pal: &Palette) -> Mesh {
     const SEG: u16 = 180;
-    let centre = Vec3::new(0.0, 0.0, -430.0);
+    let (ox, oz, sx, sz) = active_map_bounds();
+    let centre = Vec3::new(ox + sx * 0.5, 0.0, oz + sz * 0.5);
+    let span = sx.max(sz);
+    let r_near = (span * 0.56).clamp(1500.0, 3800.0);
+    let r_far = (span * 0.78).clamp(2200.0, 4200.0);
     let mut vs = Vec::new();
     let mut is: Vec<u16> = Vec::new();
     let mix = |a: [f32; 3], b: [f32; 3], t: f32, k: f32| {
@@ -11331,7 +11336,7 @@ fn build_horizon(pal: &Palette) -> Mesh {
         )
     };
     // far ring first so the near one draws over it
-    for (r, far, t, k) in [(2200.0f32, true, 0.25, 0.92), (1500.0, false, 0.5, 0.78)] {
+    for (r, far, t, k) in [(r_far, true, 0.25, 0.92), (r_near, false, 0.5, 0.78)] {
         let base = vs.len() as u16;
         for i in 0..=SEG {
             let a = i as f32 / SEG as f32 * std::f32::consts::TAU;
@@ -11340,8 +11345,8 @@ fn build_horizon(pal: &Palette) -> Mesh {
             let h = horizon_ridge_h(a, pal.seed, far);
             let top = mix(pal.haze, pal.cliff, t, k);
             let foot = mix(pal.haze, pal.cliff, t * 0.6, k * 0.9);
-            vs.push(Vertex::new2(p + Vec3::Y * -60.0, vec2(0.0, 0.0), foot));
-            vs.push(Vertex::new2(p + Vec3::Y * h, vec2(0.0, 0.0), top));
+            vs.push(Vertex::new2(p + Vec3::Y * -950.0, vec2(0.0, 0.0), foot));
+            vs.push(Vertex::new2(p + Vec3::Y * (h + 140.0), vec2(0.0, 0.0), top));
         }
         for i in 0..SEG {
             let (b0, t0, b1, t1) = (base + 2 * i, base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 3);
@@ -20433,5 +20438,12 @@ mod realism_collision_rt_tests {
         assert_eq!(deduped.len(), 2, "overlapping spline dup collapses while upper floor stays");
         assert!(!is_bridge_span(Vec3::new(20.0, 4.0, 20.0), 10.0), "square floor must not spawn bridge piers");
         assert!(is_bridge_span(Vec3::new(28.0, 2.0, 6.0), 10.0), "elongated span gets bridge piers");
+    }
+
+    #[test]
+    fn drawcall_capacity_covers_full_250x250_terrain_without_clamping() {
+        let c = conf();
+        assert!(c.draw_call_vertex_capacity > 65535);
+        assert!(c.draw_call_index_capacity >= 250 * 250 * 12 + 16384);
     }
 }
