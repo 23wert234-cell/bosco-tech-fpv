@@ -5032,6 +5032,181 @@ fn make_rain() -> Vec<u8> {
     wav
 }
 
+/// Ambience beds (issue #105): one quiet looping bed per world family.
+/// The original game's paks carry no separable ambience, so each bed is
+/// synthesised in the same style as the rain bed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum AmbFamily {
+    Rural,
+    City,
+    Alpine,
+    Desert,
+    Harbour,
+    Stadium,
+    Plant,
+}
+
+/// Which bed a world gets. SanCarlo is a Rural world in kind but its
+/// harbour owns the bed; industrial worlds get a distant plant hum.
+fn amb_family(world: &str) -> AmbFamily {
+    if world == "SanCarlo" {
+        return AmbFamily::Harbour;
+    }
+    match world_kind(world) {
+        WorldKind::City => AmbFamily::City,
+        WorldKind::Alpine => AmbFamily::Alpine,
+        WorldKind::Desert => AmbFamily::Desert,
+        WorldKind::Stadium => AmbFamily::Stadium,
+        WorldKind::Industrial => AmbFamily::Plant,
+        WorldKind::Rural => AmbFamily::Rural,
+    }
+}
+
+/// One seamless 6 s bed per family (issue #105): the same tail-to-head
+/// equal-power cross-fade as the rain bed, so the loop point never clicks.
+fn make_amb(f: AmbFamily) -> Vec<u8> {
+    let sr = 22050usize;
+    let n = sr * 6;
+    let xf = sr / 2;
+    let mut buf = vec![0.0f32; n + xf];
+    let mut rng = match f {
+        AmbFamily::Rural => 0x51_13_b0e5u32,
+        AmbFamily::City => 0x2c_9a_77u32,
+        AmbFamily::Alpine => 0x7d_10_c4a9u32,
+        AmbFamily::Desert => 0x39_66_e11fu32,
+        AmbFamily::Harbour => 0x64_2b_90cdu32,
+        AmbFamily::Stadium => 0x18_5e_d337u32,
+        AmbFamily::Plant => 0x4a_71_08b5u32,
+    };
+    let mut next = move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        rng as f32 / u32::MAX as f32
+    };
+    let t = std::f32::consts::TAU;
+    // one-pole low-pass state, reused by every family
+    let (mut lp, mut lp2, mut prev) = (0.0f32, 0.0f32, 0.0f32);
+    // bird / horn / gull / applause event envelopes
+    let (mut ev, mut ev_f, mut ev_rate) = (0.0f32, 0.0f32, 0.0f32);
+    let mut ph = 0.0f32;
+    for i in 0..buf.len() {
+        let tt = i as f32 / sr as f32;
+        let noise = next() * 2.0 - 1.0;
+        lp += (noise - lp) * 0.3;
+        let hiss = lp - prev;
+        prev = lp;
+        lp2 += (noise - lp2) * 0.02;
+        let v = match f {
+            AmbFamily::Rural => {
+                // insect shimmer: bright noise amplitude-modulated at ~7 Hz
+                let am = 0.55 + 0.45 * (t * 7.0 * tt).sin();
+                let insect = -hiss * am * 0.35;
+                // bird chirps: short FM sweeps scheduled every ~0.5 s
+                if ev <= 0.0 && next() < 0.004 {
+                    ev = 0.10 + next() * 0.08;
+                    ev_f = 2200.0 + next() * 1800.0;
+                    ev_rate = if next() < 0.5 { 14.0 } else { 22.0 };
+                }
+                ev -= 1.0 / sr as f32;
+                ph += ev_rate / sr as f32;
+                let chirp = (t * ph).sin() * ev.max(0.0) * 0.5;
+                insect + chirp
+            }
+            AmbFamily::City => {
+                // traffic hum: low rumble plus a slower-AM mid band
+                let rumble = lp * 0.9;
+                let am = 0.6 + 0.4 * (t * 0.13 * tt).sin();
+                let mid = (lp - lp2) * am * 1.4;
+                rumble * 0.55 + mid * 0.25
+            }
+            AmbFamily::Alpine => {
+                // wind whistle: a resonant band swept slowly, gusty amplitude
+                let gust = 0.5 + 0.5 * (t * 0.21 * tt + 1.3 * (t * 0.077 * tt).sin()).sin();
+                let sweep = 900.0 + 500.0 * (t * 0.05 * tt).sin();
+                let whistle = ((sweep / sr as f32) * t * 0.0 + ph).sin();
+                ph += sweep / sr as f32;
+                let band = lp - lp2;
+                (band * whistle * 2.2 + lp2 * 0.5) * gust * 0.5
+            }
+            AmbFamily::Desert => {
+                // cicadas: a high trill - bright noise gated by a fast pulse
+                let trill = (t * 4.6 * tt).sin().max(0.0).powf(0.4);
+                let gate = 0.5 + 0.5 * (t * 0.9 * tt).sin();
+                -hiss * trill * gate * 0.8
+            }
+            AmbFamily::Harbour => {
+                // water: quiet low noise; horns: slow swell every few seconds;
+                // gulls: fast falling FM cries
+                let water = lp * 0.5;
+                if ev <= 0.0 && next() < 0.0016 {
+                    if next() < 0.5 {
+                        ev = 1.2 + next() * 0.8;
+                        ev_f = 170.0 + next() * 60.0;
+                        ev_rate = 0.0;
+                    } else {
+                        ev = 0.35 + next() * 0.25;
+                        ev_f = 1600.0 + next() * 700.0;
+                        ev_rate = 1.0;
+                    }
+                }
+                ev -= 1.0 / sr as f32;
+                ph += ev_f / sr as f32;
+                let env = (ev.max(0.0) / 1.2).min(1.0).sin().max(0.0).powf(0.7);
+                let horn = (t * ph).sin() * env * 0.6 * (1.0 - ev_rate);
+                let gull = (t * ph * 1.3).sin() * env * 0.4 * ev_rate;
+                water + horn + gull
+            }
+            AmbFamily::Stadium => {
+                // crowd murmur: mid noise with slow random-ish swell plus
+                // occasional short applause bursts
+                let swell = 0.6 + 0.4 * (t * 0.31 * tt).sin() * (t * 0.13 * tt).cos();
+                let murmur = (lp - lp2 * 0.4) * swell * 1.2;
+                if ev <= 0.0 && next() < 0.0008 {
+                    ev = 0.5 + next() * 0.5;
+                    ev_f = 3000.0;
+                }
+                ev -= 1.0 / sr as f32;
+                let clap = -hiss * ev.max(0.0) * 0.5;
+                murmur * 0.4 + clap
+            }
+            AmbFamily::Plant => {
+                // distant plant: a two-partial hum under a low rumble
+                let hum = (t * 96.0 * tt).sin() + 0.4 * (t * 192.0 * tt).sin();
+                let am = 0.7 + 0.3 * (t * 0.07 * tt).sin();
+                hum * am * 0.22 + lp * 0.5
+            }
+        };
+        buf[i] = v;
+    }
+    // equal-power cross-fade of the tail into the head
+    for i in 0..xf {
+        let tt = i as f32 / xf as f32;
+        let a = (tt * std::f32::consts::FRAC_PI_2).sin();
+        let b = (tt * std::f32::consts::FRAC_PI_2).cos();
+        buf[i] = buf[i] * a + buf[n + i] * b;
+    }
+    let mut pcm = Vec::with_capacity(n * 2);
+    for v in &buf[..n] {
+        pcm.extend_from_slice(&(((v * 0.5).clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&(sr as u32).to_le_bytes());
+    wav.extend_from_slice(&(sr as u32 * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    wav
+}
+
 /// Splash one-shot (issue #183): synthesised, since the original game has
 /// no water sound to use. A bright noise burst for the slap, a low
 /// falling "plunk" body, and a short bubbly tail. 0.7 s, 16-bit mono
@@ -8616,6 +8791,27 @@ async fn main() {
         );
     }
     let mut rain_sm = 0.0f32;
+    // ambience beds (issue #105): every family starts looped-silent; the
+    // active world's bed is raised per frame by the AUDIO level
+    let mut amb_snds: Vec<macroquad::audio::Sound> = Vec::new();
+    for fam in [
+        AmbFamily::Rural,
+        AmbFamily::City,
+        AmbFamily::Alpine,
+        AmbFamily::Desert,
+        AmbFamily::Harbour,
+        AmbFamily::Stadium,
+        AmbFamily::Plant,
+    ] {
+        if let Some(s) = macroquad::audio::load_sound_from_bytes(&make_amb(fam)).await.ok() {
+            macroquad::audio::play_sound(
+                &s,
+                macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
+            );
+            amb_snds.push(s);
+        }
+    }
+    let mut amb_sm = 0.0f32;
     // real new-medal wave from the original pak (TRYP_FPV_RaceSounds_NewMedal)
     let medal_snd = match macroquad::audio::load_sound("assets/medal.wav").await {
         Ok(s) => Some(s),
@@ -11065,6 +11261,18 @@ async fn main() {
             let want = if rain_world(&cur_pal.world) && !menu && !paused { 0.3 * mv } else { 0.0 };
             rain_sm += (want - rain_sm) * (dt * 2.0).min(1.0);
             macroquad::audio::set_sound_volume(r, rain_sm.clamp(0.0, 1.0));
+        }
+        // ambience (issue #105): the active world's bed rides the AUDIO level
+        {
+            let fam = amb_family(&cur_pal.world) as usize;
+            let want = 0.22 * mv;
+            amb_sm += (want - amb_sm) * (dt * 2.0).min(1.0);
+            for (i, s) in amb_snds.iter().enumerate() {
+                macroquad::audio::set_sound_volume(s, if i == fam { amb_sm } else { 0.0 });
+            }
+            if std::env::var("TRYP_AMBDEBUG").is_ok() && frame % 20 == 0 {
+                eprintln!("amb: {} bed volume {:.2}", cur_pal.world, amb_sm);
+            }
         }
         clear_background(Color::new(cur_pal.sky[0], cur_pal.sky[1], cur_pal.sky[2], 1.0));
 
@@ -16192,5 +16400,56 @@ mod ironmine217_tests {
             let cx = pal.course.center_x(l.0.z, pal.seed);
             assert!((l.0.x - cx).abs() - l.1.x * 0.5 >= clear, "dressing on the race line at {:?}", l.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod amb105_tests {
+    use super::*;
+
+    fn pcm_of(wav: &[u8]) -> Vec<i16> {
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        wav[44..]
+            .chunks(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect()
+    }
+
+    #[test]
+    fn amb_family_maps_every_world_to_its_own_bed() {
+        assert_eq!(amb_family("SanCarlo"), AmbFamily::Harbour);
+        assert_eq!(amb_family("Paris"), AmbFamily::City);
+        assert_eq!(amb_family("WinterMood"), AmbFamily::Alpine);
+        assert_eq!(amb_family("DesertLostTemple"), AmbFamily::Desert);
+        assert_eq!(amb_family("Stadium"), AmbFamily::Stadium);
+        assert_eq!(amb_family("Bardwell"), AmbFamily::Rural);
+        assert_eq!(amb_family("QuarryValley"), AmbFamily::Plant);
+    }
+
+    #[test]
+    fn every_bed_is_six_seconds_and_loops_without_a_click() {
+        for f in [
+            AmbFamily::Rural,
+            AmbFamily::City,
+            AmbFamily::Alpine,
+            AmbFamily::Desert,
+            AmbFamily::Harbour,
+            AmbFamily::Stadium,
+            AmbFamily::Plant,
+        ] {
+            let pcm = pcm_of(&make_amb(f));
+            assert_eq!(pcm.len(), 22050 * 6, "{f:?}: bed length");
+            let peak = pcm.iter().map(|v| v.unsigned_abs() as u32).max().unwrap_or(0);
+            assert!(peak > 1000, "{f:?}: bed is silent");
+            let seam = (pcm[0] as i32 - pcm[pcm.len() - 1] as i32).unsigned_abs();
+            assert!(seam < peak / 4, "{f:?}: loop-point click {seam} vs peak {peak}");
+        }
+    }
+
+    #[test]
+    fn beds_are_deterministic() {
+        assert_eq!(make_amb(AmbFamily::Rural), make_amb(AmbFamily::Rural));
+        assert_ne!(make_amb(AmbFamily::Rural), make_amb(AmbFamily::City));
     }
 }
