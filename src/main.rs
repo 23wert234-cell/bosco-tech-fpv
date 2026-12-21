@@ -17765,8 +17765,9 @@ async fn main() {
             let (wx, wy, _, _) = osd_widget_box(2, sw, sh, &osd_layout);
             let c = tint_a(Color::new(0.92, 0.96, 1.0, 1.0), w_alpha(2));
             let mode_str = if drone.acro { "ACRO" } else { "ANGL" };
-            let link_str = if set_vtx { "5.8G R8" } else { "HD 5.8G" };
-            hud_text(&format!("{mode_str}  {link_str}"), wx, wy, 24.0, c);
+            let link_str = if set_vtx { "5.8G R8" } else { "HD" };
+            let mbps = ((lq as f32 / 100.0) * 60.0).round().clamp(4.0, 60.0) as u32;
+            hud_text(&format!("{mode_str}  {link_str} {mbps} Mbps"), wx, wy, 24.0, c);
         }
         // 3: SPD / WIND (top-right lower default)
         if show_w(3, 0) {
