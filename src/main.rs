@@ -3221,6 +3221,36 @@ fn photo_name(secs: i64) -> String {
     format!("data/photos/{y:04}-{m:02}-{d:02}_{:02}{:02}{:02}.png", t / 3600, t / 60 % 60, t % 60)
 }
 
+/// spectate (issue #44): wrap a playback time into the ghost's recorded
+/// range so the best run loops instead of ending on a frozen frame
+fn spec_wrap(t: f32, gh: &Ghost) -> f32 {
+    let (Some(first), Some(last)) = (gh.s.first().map(|s| s[0]), gh.s.last().map(|s| s[0]))
+    else {
+        return t;
+    };
+    if t < first || t > last {
+        first
+    } else {
+        t
+    }
+}
+
+/// spectate camera (issue #44): chase trails behind the ghost along its
+/// heading; orbit circles it at a free yaw/elev. None outside the ghost.
+fn spec_camera(gh: &Ghost, t: f32, chase: bool, yaw: f32, elev: f32) -> Option<(Vec3, Vec3)> {
+    let (gp, gq) = gh.at(t)?;
+    let gf = gq * Vec3::NEG_Z;
+    if chase {
+        let pos = gp - gf * 3.2 + Vec3::Y * 1.1;
+        let tgt = gp + gf * 1.5;
+        Some((pos, tgt))
+    } else {
+        let r = 6.5;
+        let pos = gp + Vec3::new(yaw.sin() * r, 1.0 + elev * 4.0, yaw.cos() * r);
+        Some((pos, gp))
+    }
+}
+
 fn today() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -8366,6 +8396,15 @@ async fn main() {
     let wash_forced = std::env::var("TRYP_WASH").is_ok();
     let mut wash = WashState::new();
     let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
+    // TRYP_SPECTATE=frame[:chase] enters spectate at that frame so the
+    // replay camera can be checked headless
+    let spectate_hook = std::env::var("TRYP_SPECTATE").ok().and_then(|v| {
+        let (num, chase) = match v.split_once(':') {
+            Some((n, c)) => (n, c == "chase"),
+            None => (v.as_str(), false),
+        };
+        num.parse::<u64>().ok().map(|f| (f, chase))
+    });
     // TRYP_GATECAM=n or n,dist parks in front of gate n at dist m (14 default)
     let gate_cam = std::env::var("TRYP_GATECAM").ok().and_then(|s| {
         let mut it = s.split(',');
@@ -9054,6 +9093,13 @@ async fn main() {
     let mut photo_snap = false;
     let mut photo_thr = 0.0f32;
     let mut photo_mouse: Option<(f32, f32)> = None;
+    // spectate (issue #44): S on the results card replays the best-run
+    // ghost under a free orbit/chase camera; ESC or click returns to menu
+    let mut spectate = false;
+    let mut spec_t = 0.0f32;
+    let mut spec_chase = false;
+    let mut spec_yaw = 0.6f32;
+    let mut spec_elev = 0.45f32;
     // issue #92: return-to-home autopilot state (H toggles)
     let mut go_flash = 0.0f32;
     let mut cd_prev = 4i32;
@@ -10155,6 +10201,7 @@ async fn main() {
         // issue #124: the pause key can be rebound in OPTIONS; the binding
         // adds a second key, ESC always keeps working
         if !menu
+            && !spectate
             && !menu_was
             && (is_key_pressed(KeyCode::Escape)
                 || {
@@ -10191,6 +10238,42 @@ async fn main() {
             menu_from_race = true;
             finish_wall = None;
             eprintln!("menu: opened from the results card");
+        }
+        // issue #44: S on the results card spectates the best-run ghost;
+        // C swaps chase/orbit; ESC or a click leaves back to the menu
+        if drone.finished
+            && !spectate
+            && !menu
+            && !photo
+            && (is_key_pressed(KeyCode::S)
+                || spectate_hook.map(|(f, _)| f == frame as u64).unwrap_or(false))
+        {
+            let gh = if !ghost_best.s.is_empty() { &ghost_best } else { &ghost_rec };
+            if !gh.s.is_empty() {
+                spectate = true;
+                spec_t = gh.s[0][0];
+                spec_chase = false;
+                if spectate_hook.map(|(_, c)| c).unwrap_or(false) {
+                    spec_chase = true;
+                }
+                spec_yaw = 0.6;
+                spec_elev = 0.45;
+                eprintln!("spectate: on ({} samples of {})", gh.s.len(), course_key);
+            }
+        }
+        if spectate && (is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Left)) {
+            spectate = false;
+            paused = false;
+            menu = true;
+            menu_sub = 0;
+            menu_sel = 0;
+            menu_from_race = true;
+            finish_wall = None;
+            eprintln!("spectate: off, menu opened");
+        }
+        if spectate && is_key_pressed(KeyCode::C) {
+            spec_chase = !spec_chase;
+            eprintln!("spectate: {}", if spec_chase { "chase" } else { "orbit" });
         }
         if paused && is_key_pressed(KeyCode::Q) {
             // leave the pause for the menu overlay but STAY paused: the
@@ -10239,6 +10322,7 @@ async fn main() {
             cd_prev = 4;
             was_finished = false;
             paused = false;
+            spectate = false;
         }
         for g in gates.iter_mut() { if g.flash > 0.0 { g.flash -= dt * 2.0; } }
         for o in obstacles.iter_mut() {
@@ -10259,7 +10343,7 @@ async fn main() {
                 drone.racing, drone.pos
             );
         }
-        if !paused && !photo {
+        if !paused && !photo && !spectate {
             if flip && drone.racing {
                 pit = 1.0; // forced full-forward: proves acro keeps looping
             }
@@ -10569,6 +10653,7 @@ async fn main() {
         // previous run can be flown against (mirrors nbRestart in GM_Race)
         // (6 s: long enough to read the results card, issue #37)
         if drone.finished
+            && !spectate
             && finish_wall.map_or(false, |w| w.elapsed().as_secs_f32() > 6.0)
         {
             drone = Drone::new();
@@ -11007,6 +11092,40 @@ async fn main() {
             cam.fovy = FOV_LEVELS[set_fov].to_radians();
             if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::F12) || std::env::var("TRYP_PHOTO_SNAP").map(|v| v.parse::<u64>().ok() == Some(frame as u64)).unwrap_or(false) {
                 photo_snap = true;
+            }
+        }
+        // issue #44: spectate replays the best-run ghost under a free
+        // camera; arrows steer the orbit, C (above) swaps chase/orbit
+        if spectate {
+            let sg = if !ghost_best.s.is_empty() { &ghost_best } else { &ghost_rec };
+            if is_key_down(KeyCode::Left) {
+                spec_yaw -= 1.2 * dt;
+            }
+            if is_key_down(KeyCode::Right) {
+                spec_yaw += 1.2 * dt;
+            }
+            if is_key_down(KeyCode::Up) {
+                spec_elev = (spec_elev + 0.8 * dt).min(1.4);
+            }
+            if is_key_down(KeyCode::Down) {
+                spec_elev = (spec_elev - 0.8 * dt).max(0.05);
+            }
+            spec_t = spec_wrap(spec_t + dt, sg);
+            if frame % 5 == 0 {
+                eprintln!("spectate: t={spec_t:.2} cam={:?}", cam.position);
+            }
+            if let Some((pos, tgt)) = spec_camera(sg, spec_t, spec_chase, spec_yaw, spec_elev) {
+                let gh = terrain.height(pos.x, pos.z) + 0.35;
+                cam.position = Vec3::new(pos.x, pos.y.max(gh), pos.z);
+                cam.target = tgt;
+                cam.up = Vec3::Y;
+                let fov = if spec_chase { 70.0f32 } else { 60.0f32 };
+                cam.fovy = fov.to_radians();
+                if frame % 5 == 0 {
+                    eprintln!("spectate: set cam={:?} from t={:.2} n={}", cam.position, spec_t, sg.s.len());
+                }
+            } else if frame % 5 == 0 {
+                eprintln!("spectate: spec_camera None at t={:.2} n={}", spec_t, sg.s.len());
             }
         }
         // issue #121: render the 3D scene offscreen at the chosen scale
@@ -12552,6 +12671,15 @@ async fn main() {
                 board.top(&course_key),
                 lb_rank,
             );
+            if spectate {
+                hud_text(
+                    "SPECTATE  -  C chase/orbit  arrows orbit  ESC menu",
+                    16.0,
+                    screen_height() - 24.0,
+                    16.0,
+                    Color::new(0.5, 0.9, 1.0, 1.0),
+                );
+            }
             // results ladder mirroring W_MedalsTimesRace: every rank with
             // its threshold, the earned one highlighted
             let px = screen_width() - 262.0;
@@ -15859,5 +15987,69 @@ mod forges217_tests {
             let cx = pal.course.center_x(l.0.z, pal.seed);
             assert!((l.0.x - cx).abs() - l.1.x * 0.5 >= clear, "dressing on the race line at {:?}", l.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod spec44_tests {
+    use super::*;
+
+    fn ghost_straight() -> Ghost {
+        let mut g = Ghost {
+            course: "Test/Course".into(),
+            time: 2.0,
+            s: Vec::new(),
+            splits: Vec::new(),
+        };
+        // fly straight down -Z at identity attitude, one sample per 0.5 s
+        for i in 0..=4 {
+            g.record(i as f32 * 0.5, Vec3::new(0.0, 5.0, -i as f32 * 5.5), Quat::IDENTITY);
+        }
+        g
+    }
+
+    #[test]
+    fn spec_wrap_loops_outside_the_recorded_range() {
+        let g = ghost_straight();
+        assert_eq!(spec_wrap(5.0, &g), 0.0);
+        assert_eq!(spec_wrap(-1.0, &g), 0.0);
+        assert_eq!(spec_wrap(1.5, &g), 1.5);
+        let empty = Ghost::default();
+        assert_eq!(spec_wrap(7.0, &empty), 7.0);
+    }
+
+    #[test]
+    fn spec_camera_chase_trails_behind_and_aims_ahead() {
+        let g = ghost_straight();
+        let (pos, tgt) = spec_camera(&g, 1.0, true, 0.6, 0.45).unwrap();
+        let (_, gq) = g.at(1.0).unwrap();
+        let gf = gq * Vec3::NEG_Z;
+        let gp = Vec3::new(0.0, 5.0, -11.0);
+        assert!(
+            (pos - (gp - gf * 3.2 + Vec3::Y * 1.1)).length() < 1e-4,
+            "chase offset: {pos:?}"
+        );
+        assert!((pos - gp).dot(gf) < 0.0, "chase must trail behind the ghost");
+        assert!((tgt - gp).dot(gf) > 0.0, "chase target must be ahead of the ghost");
+    }
+
+    #[test]
+    fn spec_camera_orbit_circles_above_the_ghost() {
+        let g = ghost_straight();
+        let (pos, tgt) = spec_camera(&g, 1.0, false, 0.6, 0.45).unwrap();
+        let gp = Vec3::new(0.0, 5.0, -11.0);
+        let d = pos - gp;
+        let horiz = Vec3::new(d.x, 0.0, d.z).length();
+        assert!((horiz - 6.5).abs() < 1e-3, "orbit radius: {horiz}");
+        let dy = d.y;
+        assert!((dy - (1.0 + 0.45 * 4.0)).abs() < 1e-3, "orbit height: {dy}");
+        assert_eq!(tgt, gp, "orbit aims at the ghost");
+    }
+
+    #[test]
+    fn spec_camera_is_none_outside_the_recording() {
+        let g = ghost_straight();
+        assert!(spec_camera(&g, 99.0, true, 0.0, 0.5).is_none());
+        assert!(spec_camera(&Ghost::default(), 0.0, false, 0.0, 0.5).is_none());
     }
 }
