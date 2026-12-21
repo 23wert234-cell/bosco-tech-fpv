@@ -84,7 +84,15 @@ cargo build --release
 mkdir -p "$BIN_DIR" "$APP_DIR"
 cat > "$BIN_DIR/bosco-tech-fpv" <<EOF
 #!/usr/bin/env sh
+set -eu
 cd "$INSTALL_DIR"
+if [ "\${1:-}" = "--update" ] || [ "\${1:-}" = "update" ]; then
+    echo "Updating Bosco Tech FPV..."
+    git pull --ff-only
+    cargo build --release
+    echo "Update complete!"
+    exit 0
+fi
 exec "$INSTALL_DIR/target/release/bosco-tech-fpv" "\$@"
 EOF
 chmod +x "$BIN_DIR/bosco-tech-fpv"
@@ -100,4 +108,15 @@ Terminal=false
 Categories=Game;Simulation;
 EOF
 
-log "Done! Launch from your app menu ('Bosco Tech FPV') or run: $BIN_DIR/bosco-tech-fpv"
+cat > "$APP_DIR/bosco-tech-fpv-update.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Update Bosco Tech FPV
+Comment=Pull the latest version and rebuild Bosco Tech FPV
+Exec=$BIN_DIR/bosco-tech-fpv --update
+Path=$INSTALL_DIR
+Terminal=true
+Categories=Game;Simulation;
+EOF
+
+log "Done! Launch 'Bosco Tech FPV' or 'Update Bosco Tech FPV' from your app menu, or run: $BIN_DIR/bosco-tech-fpv"
