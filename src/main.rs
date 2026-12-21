@@ -6603,16 +6603,17 @@ fn build_world_obstacles(
             s ^= s << 5;
             (s >> 8) as f32 / 16_777_216.0
         };
-        let need_trees = rm.trees.len() < 40 && prof.trees > 0.1;
-        let extra = (prof.count / 2).min(220);
-        let sx0 = (rm.start.x - 900.0).max(ax + 30.0);
-        let sx1 = (rm.start.x + 900.0).min(ax + asx - 30.0);
-        let sz0 = (rm.start.z - 900.0).max(az + 30.0);
-        let sz1 = (rm.start.z + 900.0).min(az + asz - 30.0);
+        let extra = prof.count.min(380);
+        let sx0 = (rm.start.x - 1150.0).max(ax + 30.0);
+        let sx1 = (rm.start.x + 1150.0).min(ax + asx - 30.0);
+        let sz0 = (rm.start.z - 1150.0).max(az + 30.0);
+        let sz1 = (rm.start.z + 1150.0).min(az + asz - 30.0);
         for _ in 0..extra {
             let x = sx0 + rnd() * (sx1 - sx0).max(1.0);
             let z = sz0 + rnd() * (sz1 - sz0).max(1.0);
-            let use_tree = need_trees && rnd() < prof.trees;
+            let inside_rm = x >= rm.ox && x <= rm.ox + rm.sx && z >= rm.oz && z <= rm.oz + rm.sz;
+            let want_trees = (prof.trees > 0.1 || !rm.trees.is_empty()) && (rm.trees.len() < 180 || !inside_rm);
+            let use_tree = want_trees && rnd() < prof.trees.max(0.35);
             let pick = rnd();
             let rs = rnd();
             let list = if use_tree { prof.tree_sp } else { prof.rock_sp };
@@ -6866,10 +6867,30 @@ fn draw_obstacle_lod(o: &Obstacle, pal: &Palette, dist_sq: f32) {
             let h = r * o.sp.height_k();
             if mid_lod {
                 let bark = Color::new(0.30 * tint, 0.20 * tint, 0.13 * tint, 1.0);
-                draw_cube(p + Vec3::Y * (h * 0.28), Vec3::new(r * 0.35, h * 0.56, r * 0.35), None, bark);
-                draw_cube(p + Vec3::Y * (h * 0.68), Vec3::new(r * 1.9, h * 0.56, r * 1.8), None, leaf);
+                draw_cube(p + Vec3::Y * (h * 0.24), Vec3::new(r * 0.34, h * 0.48, r * 0.34), None, bark);
+                match o.sp {
+                    Species::Pine => {
+                        draw_cube(p + Vec3::Y * (h * 0.54), Vec3::new(r * 2.0, h * 0.30, r * 1.9), None, leaf);
+                        draw_cube(p + Vec3::Y * (h * 0.80), Vec3::new(r * 1.25, h * 0.32, r * 1.2), None, leaf);
+                        if pal.snow {
+                            draw_cube(p + Vec3::Y * (h * 0.96), Vec3::new(r * 0.95, h * 0.12, r * 0.95), None, Color::new(0.92, 0.95, 1.0, 1.0));
+                        }
+                    }
+                    Species::Palm => {
+                        draw_cube(p + Vec3::Y * (h * 0.82), Vec3::new(r * 2.6, r * 0.45, r * 0.75), None, leaf);
+                        draw_cube(p + Vec3::Y * (h * 0.82), Vec3::new(r * 0.75, r * 0.45, r * 2.6), None, leaf);
+                    }
+                    Species::DeadTree => {
+                        draw_cube(p + Vec3::Y * (h * 0.66), Vec3::new(r * 0.9, r * 0.16, r * 0.2), None, leaf);
+                    }
+                    _ => {
+                        draw_cube(p + Vec3::Y * (h * 0.66), Vec3::new(r * 1.95, h * 0.46, r * 1.85), None, leaf);
+                        draw_cube(p + Vec3::new(r * 0.3, h * 0.86, -r * 0.2), Vec3::new(r * 1.3, h * 0.34, r * 1.25), None, leaf);
+                    }
+                }
             } else {
-                draw_cube(p + Vec3::Y * (h * 0.52), Vec3::new(r * 1.85, h * 0.85, r * 1.85), None, leaf);
+                let crown_w = if o.sp == Species::Pine { r * 1.75 } else { r * 1.95 };
+                draw_cube(p + Vec3::Y * (h * 0.52), Vec3::new(crown_w, h * 0.84, crown_w), None, leaf);
             }
         }
         Species::Boulder => {
@@ -9638,6 +9659,37 @@ fn push_lod_box(mb: &mut MeshBatch, c: Vec3, half: Vec3, col: Color, rough: f32)
     }
 }
 
+/// Emit a multi-part species-matched tree LOD into `MeshBatch` (trunk +
+/// multi-tier conifer or multi-lobe broadleaf/palm crown).
+fn push_tree_lod(
+    mb: &mut MeshBatch,
+    x: f32,
+    y: f32,
+    z: f32,
+    r: f32,
+    h: f32,
+    pine: bool,
+    palm: bool,
+    snow: bool,
+    col: Color,
+) {
+    let bark = Color::new(0.30, 0.21, 0.14, 1.0);
+    push_lod_box(mb, Vec3::new(x, y + h * 0.22 - 1.0, z), Vec3::new(r * 0.16, h * 0.28 + 1.0, r * 0.16), bark, 0.90);
+    if palm {
+        push_lod_box(mb, Vec3::new(x, y + h * 0.82, z), Vec3::new(r * 1.25, 0.45, r * 0.35), col, 0.84);
+        push_lod_box(mb, Vec3::new(x, y + h * 0.82, z), Vec3::new(r * 0.35, 0.45, r * 1.25), col, 0.84);
+    } else if pine {
+        push_lod_box(mb, Vec3::new(x, y + h * 0.50, z), Vec3::new(r * 1.05, h * 0.20, r * 1.05), col, 0.86);
+        push_lod_box(mb, Vec3::new(x, y + h * 0.78, z), Vec3::new(r * 0.68, h * 0.20, r * 0.68), col, 0.86);
+        if snow {
+            push_lod_box(mb, Vec3::new(x, y + h * 0.96, z), Vec3::new(r * 0.48, h * 0.08, r * 0.48), Color::new(0.92, 0.95, 1.0, 1.0), 0.75);
+        }
+    } else {
+        push_lod_box(mb, Vec3::new(x, y + h * 0.64, z), Vec3::new(r * 1.0, h * 0.26, r * 0.95), col, 0.86);
+        push_lod_box(mb, Vec3::new(x + r * 0.22, y + h * 0.82, z - r * 0.18), Vec3::new(r * 0.68, h * 0.20, r * 0.66), col, 0.86);
+    }
+}
+
 fn build_outer_world_lods(
     terr: &Terrain,
     pal: &Palette,
@@ -9649,6 +9701,9 @@ fn build_outer_world_lods(
     let (ox, oz, sx, sz) = active_map_bounds();
     let cx = ox + sx * 0.5;
     let cz = oz + sz * 0.5;
+    let prof = obstacle_profile(&pal.world, pal.kind);
+    let pine_dom = prof.tree_sp.first().copied() == Some(Species::Pine);
+    let palm_dom = prof.tree_sp.first().copied() == Some(Species::Palm);
 
     // Exclude the playable inner core (RealMap rectangle, gate lines, start pad)
     let (mut core_x0, mut core_x1, mut core_z0, mut core_z1) = if let Some(rm) = real_map_for(&pal.world) {
@@ -9679,11 +9734,11 @@ fn build_outer_world_lods(
         (s >> 8) as f32 / 16_777_216.0
     };
 
-    let base_r = sx.max(sz) * 0.28;
-    let mid_r0 = base_r.clamp(580.0, 1800.0);
-    let mid_r1 = (mid_r0 + 1650.0).min(3000.0);
+    let base_r = sx.max(sz) * 0.25;
+    let mid_r0 = base_r.clamp(480.0, 1700.0);
+    let mid_r1 = (mid_r0 + 1750.0).min(3000.0);
     let far_r0 = (mid_r1 - 150.0).max(1500.0);
-    let far_r1 = (far_r0 + 2100.0).min(4300.0);
+    let far_r1 = (far_r0 + 2150.0).min(4300.0);
 
     let quad_idx = |x: f32, z: f32| -> usize {
         (if x >= cx { 1 } else { 0 }) + (if z >= cz { 2 } else { 0 })
@@ -9722,9 +9777,9 @@ fn build_outer_world_lods(
         }
     };
 
-    // Tier 1 (Mid LOD): detailed multi-part trees, suburban buildings, factory sheds,
-    // desert mesas, and valley rock outcrops seated cleanly into outer terrain
-    for k in 0..640 {
+    // Tier 1 (Mid LOD): species-matched multi-tier tree LODs, suburban buildings,
+    // factory sheds, desert mesas, and valley rock outcrops out across outer hills
+    for k in 0..920 {
         let ang = rnd() * std::f32::consts::TAU;
         let rad = mid_r0 + rnd().sqrt() * (mid_r1 - mid_r0);
         let x = cx + ang.cos() * rad;
@@ -9740,13 +9795,11 @@ fn build_outer_world_lods(
         let mb = &mut mid_b[q];
         match pal.kind {
             WorldKind::City => {
-                if k % 5 == 0 {
-                    // Outer park tree grove (2-box tree LOD)
-                    let th = 7.0 + r2 * 6.0;
-                    push_lod_box(mb, Vec3::new(x, y + th * 0.25, z), Vec3::new(0.6, th * 0.35 + 1.5, 0.6), Color::new(0.28, 0.20, 0.14, 1.0), 0.90);
-                    push_lod_box(mb, Vec3::new(x, y + th * 0.72, z), Vec3::new(2.8 + r1 * 2.0, th * 0.42, 2.8 + r1 * 2.0), tree_col(r1), 0.85);
+                if k % 3 == 0 {
+                    // Park / perimeter tree grove with species-accurate multi-tier LOD
+                    let th = 7.5 + r2 * 6.5;
+                    push_tree_lod(mb, x, y, z, 2.5 + r1 * 1.4, th, pine_dom && r3 > 0.6, palm_dom, pal.snow, tree_col(r1));
                 } else {
-                    // Suburban / outer city building + darker roof cap + warm night accent
                     let w = 8.0 + r1 * 14.0;
                     let d = 8.0 + r2 * 14.0;
                     let h = (8.0 + r3 * 26.0) * (1.15 - 0.35 * ((rad - mid_r0) / (mid_r1 - mid_r0).max(1.0)));
@@ -9759,8 +9812,7 @@ fn build_outer_world_lods(
                 }
             }
             WorldKind::Industrial => {
-                if k % 4 == 0 {
-                    // Outer industrial warehouse / silo / stack
+                if k % 6 == 0 {
                     let w = 10.0 + r1 * 16.0;
                     let d = 10.0 + r2 * 18.0;
                     let h = 7.0 + r3 * 12.0;
@@ -9770,24 +9822,20 @@ fn build_outer_world_lods(
                         let sh = 18.0 + r2 * 14.0;
                         push_lod_box(mb, Vec3::new(x + w * 0.45, y + sh * 0.5 - 2.0, z), Vec3::new(1.3, sh * 0.5 + 2.0, 1.3), Color::new(0.45, 0.30, 0.24, 1.0), 0.80);
                     }
-                } else if k % 4 == 1 {
+                } else if k % 6 == 1 {
                     let rw = 4.0 + r1 * 9.0;
                     let rh = 2.5 + r2 * 5.0;
                     push_lod_box(mb, Vec3::new(x, y + rh * 0.4 - 1.5, z), Vec3::new(rw, rh + 1.5, rw * (0.7 + 0.5 * r3)), rock_col, 0.90);
                 } else {
-                    let th = 7.0 + r2 * 7.0;
-                    push_lod_box(mb, Vec3::new(x, y + th * 0.25, z), Vec3::new(0.55, th * 0.35 + 1.5, 0.55), Color::new(0.30, 0.21, 0.14, 1.0), 0.90);
-                    push_lod_box(mb, Vec3::new(x, y + th * 0.72, z), Vec3::new(2.6 + r1 * 2.2, th * 0.44, 2.6 + r1 * 2.2), tree_col(r1), 0.85);
+                    let th = 7.5 + r2 * 7.5;
+                    push_tree_lod(mb, x, y, z, 2.4 + r1 * 1.5, th, pine_dom && r3 > 0.35, false, pal.snow, tree_col(r1));
                 }
             }
             WorldKind::Desert => {
-                if k % 5 == 0 {
-                    // Oasis palm / shrub cluster
-                    let th = 7.0 + r2 * 5.0;
-                    push_lod_box(mb, Vec3::new(x, y + th * 0.4 - 1.0, z), Vec3::new(0.45, th * 0.45 + 1.0, 0.45), Color::new(0.42, 0.32, 0.22, 1.0), 0.88);
-                    push_lod_box(mb, Vec3::new(x, y + th * 0.85, z), Vec3::new(2.8, 1.4, 2.8), tree_col(r1), 0.85);
+                if k % 4 == 0 {
+                    let th = 7.5 + r2 * 5.5;
+                    push_tree_lod(mb, x, y, z, 2.4 + r1 * 1.0, th, false, true, false, tree_col(r1));
                 } else {
-                    // Stepped sandstone mesa / desert butte
                     let mw = 9.0 + r1 * 22.0;
                     let md = 9.0 + r2 * 22.0;
                     let mh = 5.0 + r3 * 16.0;
@@ -9796,29 +9844,26 @@ fn build_outer_world_lods(
                 }
             }
             WorldKind::Alpine | WorldKind::Rural | WorldKind::Stadium => {
-                if k % 7 == 0 {
-                    // Scattered countryside chalet / farmhouse / coastal villa
+                if k % 9 == 0 {
                     let w = 6.0 + r1 * 7.0;
                     let d = 6.0 + r2 * 7.0;
                     let h = 4.5 + r3 * 4.5;
                     push_lod_box(mb, Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), bldg_col(r1), 0.82);
                     push_lod_box(mb, Vec3::new(x, y + h + 0.6, z), Vec3::new(w * 0.55, 0.8, d * 0.55), Color::new(0.42, 0.24, 0.20, 1.0), 0.84);
-                } else if k % 7 == 1 {
+                } else if k % 9 == 1 {
                     let rw = 3.5 + r1 * 8.0;
                     let rh = 2.5 + r2 * 5.5;
                     push_lod_box(mb, Vec3::new(x, y + rh * 0.4 - 1.5, z), Vec3::new(rw, rh + 1.5, rw * 0.85), rock_col, 0.90);
                 } else {
-                    // Layered alpine conifer / grove tree
-                    let th = 8.0 + r2 * 8.0;
-                    push_lod_box(mb, Vec3::new(x, y + th * 0.24, z), Vec3::new(0.5, th * 0.32 + 1.5, 0.5), Color::new(0.32, 0.20, 0.12, 1.0), 0.90);
-                    push_lod_box(mb, Vec3::new(x, y + th * 0.68, z), Vec3::new(2.6 + r1 * 2.0, th * 0.46, 2.6 + r1 * 2.0), tree_col(r1), 0.86);
+                    let th = 8.5 + r2 * 9.0;
+                    push_tree_lod(mb, x, y, z, 2.5 + r1 * 1.6, th, pine_dom || r3 > 0.45, palm_dom, pal.snow, tree_col(r1));
                 }
             }
         }
     }
 
-    // Tier 2 (Far Horizon Impostor LOD): single-box forest belts, distant skyline clusters & mesas (1.5..4.3 km)
-    for k in 0..460 {
+    // Tier 2 (Far Horizon Impostor LOD): forest grove clusters, distant skyline clusters & mesas (1.5..4.3 km)
+    for k in 0..600 {
         let ang = rnd() * std::f32::consts::TAU;
         let rad = far_r0 + rnd().sqrt() * (far_r1 - far_r0);
         let x = cx + ang.cos() * rad;
