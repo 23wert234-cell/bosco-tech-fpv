@@ -1,0 +1,103 @@
+#!/usr/bin/env sh
+set -eu
+
+REPO_URL="https://github.com/23wert234-cell/bosco-tech-fpv.git"
+INSTALL_DIR="${BOSCO_INSTALL_DIR:-$HOME/.local/share/bosco-tech-fpv}"
+BIN_DIR="$HOME/.local/bin"
+APP_DIR="$HOME/.local/share/applications"
+
+log() { printf '\n==> %s\n' "$1"; }
+err() { printf 'ERROR: %s\n' "$1" >&2; exit 1; }
+
+run_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    else
+        su -c "$*"
+    fi
+}
+
+log "Installing system dependencies..."
+if command -v pacman >/dev/null 2>&1; then
+    run_root pacman -S --needed --noconfirm \
+        git curl base-devel rustup alsa-lib libx11 mesa libxkbcommon \
+        libxi libxcursor libxinerama libxrandr libxss
+elif command -v apt-get >/dev/null 2>&1; then
+    run_root apt-get update
+    run_root apt-get install -y \
+        git curl build-essential pkg-config libasound2-dev \
+        libxkbcommon0 libxi6 libxcursor1 libxinerama1 libxrandr2 libxss1
+elif command -v dnf >/dev/null 2>&1; then
+    run_root dnf install -y \
+        git curl gcc gcc-c++ make alsa-lib-devel \
+        libxkbcommon libXi libXcursor libXinerama libXrandr libXScrnSaver
+else
+    err "Unsupported package manager. Install git, curl, a C compiler, ALSA, and X11 dev libraries manually."
+fi
+
+# Ensure Rust >= 1.87
+need_rustup=0
+if ! command -v rustc >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1; then
+    need_rustup=1
+else
+    ver="$(rustc --version | awk '{print $2}')"
+    major="$(printf '%s' "$ver" | cut -d. -f1)"
+    minor="$(printf '%s' "$ver" | cut -d. -f2)"
+    if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 87 ]; }; then
+        need_rustup=1
+    fi
+fi
+
+if [ "$need_rustup" -eq 1 ]; then
+    log "Installing / updating Rust toolchain (>= 1.87)..."
+    if command -v rustup >/dev/null 2>&1; then
+        rustup update stable
+        rustup default stable
+    else
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+        # shellcheck disable=SC1091
+        . "$HOME/.cargo/env"
+    fi
+fi
+
+export PATH="$HOME/.cargo/bin:$PATH"
+
+# Clone or update repository
+if [ -f "./Cargo.toml" ] && grep -q 'bosco-tech-fpv' "./Cargo.toml" 2>/dev/null; then
+    INSTALL_DIR="$(pwd)"
+    log "Using current repository at $INSTALL_DIR"
+elif [ -d "$INSTALL_DIR/.git" ]; then
+    log "Updating Bosco Tech FPV in $INSTALL_DIR..."
+    git -C "$INSTALL_DIR" pull --ff-only
+else
+    log "Cloning Bosco Tech FPV into $INSTALL_DIR..."
+    mkdir -p "$(dirname "$INSTALL_DIR")"
+    git clone "$REPO_URL" "$INSTALL_DIR"
+fi
+
+log "Building Bosco Tech FPV (release)..."
+cd "$INSTALL_DIR"
+cargo build --release
+
+mkdir -p "$BIN_DIR" "$APP_DIR"
+cat > "$BIN_DIR/bosco-tech-fpv" <<EOF
+#!/usr/bin/env sh
+cd "$INSTALL_DIR"
+exec "$INSTALL_DIR/target/release/bosco-tech-fpv" "\$@"
+EOF
+chmod +x "$BIN_DIR/bosco-tech-fpv"
+
+cat > "$APP_DIR/bosco-tech-fpv.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Bosco Tech FPV
+Comment=Free FPV drone racing & freestyle simulator
+Exec=$BIN_DIR/bosco-tech-fpv
+Path=$INSTALL_DIR
+Terminal=false
+Categories=Game;Simulation;
+EOF
+
+log "Done! Launch from your app menu ('Bosco Tech FPV') or run: $BIN_DIR/bosco-tech-fpv"
