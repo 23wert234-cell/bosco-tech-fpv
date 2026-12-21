@@ -1486,3 +1486,15 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Mood: about 110 embers drift up the screen and flicker, through the existing weather hook.
 - Before/after shots (same hooks: chase cam at frame 400, top-down at frame 60) are in `docs/worlds/forges_*`. Race start to frame 400 took 21.9 s, against 22.3 s on main.
 - Test: Forges' palette is unique among the nine worlds, chimneys and molten glow are present, and no dressing sits inside the keep-clear band.
+
+## Round 74: IronMine gets its own identity (#217, 2 of 9)
+
+- Palette: iron-oxide country, with a pale overcast sky, red ochre spoil ground, dark hematite rock and a dusty red haze of its own.
+- Landmarks:
+  - A 36 m braced lattice headframe in oxide red, with cross braces every 6 m, a raking back-leg, a sheave deck with two wheels, and a brick winder house beside it.
+  - An ore bin on stilts, fed by a stepped conveyor gantry climbing from the pit.
+  - Three stepped red spoil tips.
+- Course-side dressing every 90 m on alternating sides, outside the keep-clear band: ore tubs on rail spurs, ore piles beside lamp-topped pit props, and timber drift sets.
+- Mood: slow red ore dust drifts downwind through the weather hook.
+- Before/after shots are in `docs/worlds/ironmine_*`. Race start to frame 400 took 21.0 s, against 21.1 s on main.
+- Test: the palette is unique among the nine worlds, the headframe legs and spoil tips are present, and the race line stays clear.

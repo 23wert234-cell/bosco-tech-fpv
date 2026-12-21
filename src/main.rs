@@ -288,7 +288,9 @@ fn palette_for(world: &str) -> Palette {
         "MegaBando" => ([0.40, 0.60, 0.80], [0.55, 0.60, 0.42], [0.68, 0.68, 0.66]),
         "Rudersdorf" => ([0.44, 0.60, 0.76], [0.80, 0.79, 0.76], [0.68, 0.68, 0.66]),
         "ChinaRace" => ([0.40, 0.58, 0.78], [0.80, 0.78, 0.74], [0.68, 0.68, 0.66]),
-        "IronMine" => ([0.45, 0.47, 0.52], [0.75, 0.72, 0.66], [0.52, 0.52, 0.52]),
+        // issue #217: IronMine is iron-oxide country - pale overcast sky,
+        // red ochre spoil, dark hematite rock
+        "IronMine" => ([0.50, 0.54, 0.60], [0.64, 0.43, 0.31], [0.46, 0.34, 0.30]),
         "61RA" => ([0.42, 0.58, 0.76], [0.80, 0.79, 0.76], [0.68, 0.68, 0.66]),
         "Paris" => ([0.45, 0.60, 0.78], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
         "Disney" => ([0.42, 0.60, 0.80], [0.50, 0.66, 0.40], [0.70, 0.70, 0.68]),
@@ -740,7 +742,8 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
     let (k, tint) = match world {
         "DesertLostTemple" => (0.45, [0.95, 0.85, 0.68]),
         "Forges" => (0.45, [0.80, 0.64, 0.50]),
-        "CementFactory" | "IronMine" => (0.35, [0.72, 0.72, 0.74]),
+        "IronMine" => (0.4, [0.78, 0.66, 0.60]),
+        "CementFactory" => (0.35, [0.72, 0.72, 0.74]),
         "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
         _ => (0.55, [0.88, 0.91, 0.95]),
     };
@@ -6116,6 +6119,101 @@ impl Frustum {
 /// Per-family static landmarks, built once per race start off the racing
 /// line (relative to the course centre at that z) and sat on the terrain.
 /// Only boxes: no new mesh formats, drawn with draw_cube.
+/// IronMine identity (issue #217): a braced lattice headframe with sheave
+/// wheels and its winder house, an ore bin on stilts fed by a conveyor
+/// gantry, red spoil tips, and course-side ore tubs on rail spurs, ore
+/// piles and pit-prop lamp posts every 90 m outside the keep-clear band.
+fn ironmine_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let steel = Color::new(0.30, 0.31, 0.33, 1.0);
+    let red = Color::new(0.62, 0.20, 0.14, 1.0);
+    let brick = Color::new(0.52, 0.32, 0.26, 1.0);
+    let spoil = Color::new(0.52, 0.30, 0.20, 1.0);
+    let ore = Color::new(0.30, 0.20, 0.18, 1.0);
+    let timber = Color::new(0.42, 0.30, 0.20, 1.0);
+    // lattice headframe: four corner legs, cross braces every 6 m, a
+    // raking back-leg, sheave wheels at the top
+    let (hx, hz, h) = (-120.0f32, -560.0f32, 36.0f32);
+    for (dx, dz) in [(-3.0f32, -3.0f32), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
+        put(out, hx + dx, hz + dz, 0.0, 0.7, h, 0.7, red);
+    }
+    let mut y = 6.0;
+    while y < h {
+        put(out, hx, hz - 3.0, y, 6.6, 0.4, 0.4, red);
+        put(out, hx, hz + 3.0, y, 6.6, 0.4, 0.4, red);
+        put(out, hx - 3.0, hz, y, 0.4, 0.4, 6.6, red);
+        put(out, hx + 3.0, hz, y, 0.4, 0.4, 6.6, red);
+        y += 6.0;
+    }
+    for k in 0..6 {
+        let t = k as f32;
+        put(out, hx + 5.0 + t * 2.6, hz, h - 4.0 - t * 5.4, 1.0, 1.2, 1.0, red);
+    }
+    put(out, hx, hz, h, 7.0, 1.0, 7.0, steel);
+    for dz in [-1.6f32, 1.6] {
+        put(out, hx, hz + dz, h + 1.0, 5.0, 5.0, 0.4, steel);
+        put(out, hx, hz + dz, h + 3.2, 1.0, 1.0, 0.6, Color::new(0.75, 0.66, 0.20, 1.0));
+    }
+    put(out, hx + 28.0, hz, 0.0, 14.0, 9.0, 10.0, brick); // winder house
+    put(out, hx + 28.0, hz, 9.0, 15.0, 1.2, 11.0, steel);
+    // ore bin on stilts fed by a conveyor gantry climbing from the pit
+    let (bx, bz) = (110.0f32, -820.0f32);
+    for (dx, dz) in [(-4.0f32, -4.0f32), (4.0, -4.0), (-4.0, 4.0), (4.0, 4.0)] {
+        put(out, bx + dx, bz + dz, 0.0, 0.8, 10.0, 0.8, steel);
+    }
+    put(out, bx, bz, 10.0, 10.0, 8.0, 10.0, red);
+    put(out, bx, bz, 7.0, 4.0, 3.0, 4.0, steel);
+    for k in 0..9 {
+        let t = k as f32;
+        put(out, bx - 8.0 - t * 4.5, bz, 17.0 - t * 1.9, 4.8, 1.0, 2.2, steel);
+        if k % 3 == 0 {
+            put(out, bx - 8.0 - t * 4.5, bz, 0.0, 0.6, (17.0 - t * 1.9).max(1.0), 0.6, steel);
+        }
+    }
+    // spoil tips: stepped red cones
+    for (dx, z, w) in [(-110.0f32, -980.0f32, 40.0f32), (-150.0, -1040.0, 30.0), (130.0, -1120.0, 34.0)] {
+        let mut l = 0.0;
+        let mut ww = w;
+        for k in 0..5 {
+            let c = Color::new(spoil.r * (1.0 - 0.04 * k as f32), spoil.g * (1.0 - 0.05 * k as f32), spoil.b, 1.0);
+            put(out, dx, z, l, ww, 3.2, ww, c);
+            l += 3.2;
+            ww *= 0.72;
+        }
+    }
+    // course-side dressing every 90 m, alternating sides
+    let off = corridor * 0.5 + 8.0;
+    for i in 0..20 {
+        let z = -140.0 - i as f32 * 90.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                // ore tubs on a rail spur
+                put(out, dx - 0.7, z, 0.0, 0.25, 0.25, 16.0, steel);
+                put(out, dx + 0.7, z, 0.0, 0.25, 0.25, 16.0, steel);
+                for k in 0..3 {
+                    let tz = z - 4.5 + k as f32 * 4.5;
+                    put(out, dx, tz, 0.25, 1.9, 1.3, 2.6, red);
+                    put(out, dx, tz, 1.55, 1.6, 0.45, 2.2, ore);
+                }
+            }
+            1 => {
+                // ore pile beside a timber pit prop with a lamp
+                put(out, dx, z, 0.0, 6.0, 1.4, 5.0, ore);
+                put(out, dx, z, 1.4, 3.6, 1.2, 3.0, ore);
+                put(out, dx + sd * 4.5, z, 0.0, 0.5, 5.5, 0.5, timber);
+                put(out, dx + sd * 4.5, z, 5.5, 0.6, 0.5, 0.6, Color::new(1.0, 0.86, 0.48, 1.0));
+            }
+            _ => {
+                // timber set: two props and a cap, like a drift entrance
+                put(out, dx, z - 2.2, 0.0, 0.6, 3.6, 0.6, timber);
+                put(out, dx, z + 2.2, 0.0, 0.6, 3.6, 0.6, timber);
+                put(out, dx, z, 3.6, 0.8, 0.6, 5.4, timber);
+            }
+        }
+    }
+}
+
 /// molten metal: the brightest orange a vertex colour can carry
 const MOLTEN: Color = Color::new(1.0, 0.46, 0.10, 1.0);
 
@@ -6672,6 +6770,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, -75.0, -340.0, 0.0, 2.0, 4.0, 30.0, conc);
             put(&mut out, -45.0, -340.0, 0.0, 2.0, 4.0, 30.0, conc);
             put(&mut out, -60.0, -340.0, 0.0, 8.0, 6.0, 8.0, rust); // SM_Annexe_Funnel
+            ironmine_dressing(&mut out, &put, prof.corridor);
         }
         "Rudersdorf" => {
             let brick = Color::new(0.55, 0.35, 0.28, 1.0);
@@ -12045,6 +12144,8 @@ async fn main() {
                 320
             } else if cur_pal.world == "Forges" {
                 110
+            } else if cur_pal.world == "IronMine" {
+                90
             } else {
                 0
             };
@@ -12080,6 +12181,13 @@ async fn main() {
                         if p[0] > sw {
                             p[0] -= sw;
                         }
+                    } else if cur_pal.world == "IronMine" {
+                        // slow red ore dust, drifting downwind
+                        p[0] += (40.0 + p[2] * 50.0) * dt;
+                        p[1] += (gt * 0.6 + p[2] * 4.0).sin() * 8.0 * dt;
+                        if p[0] > sw {
+                            p[0] -= sw;
+                        }
                     } else if cur_pal.world == "WinterMood" {
                         p[1] += (26.0 + p[2] * 60.0) * dt;
                         p[0] += (gt * 1.7 + p[2] * 9.0).sin() * 14.0 * dt;
@@ -12105,6 +12213,8 @@ async fn main() {
                     if cur_pal.world == "Forges" {
                         let fl = 0.5 + 0.5 * (gt * 9.0 + p[2] * 31.0).sin();
                         draw_rectangle(p[0], p[1], 1.0 + p[3] * 0.6, 1.0 + p[3] * 0.6, Color::new(1.0, 0.55 + 0.25 * fl, 0.15, 0.35 + 0.4 * fl));
+                    } else if cur_pal.world == "IronMine" {
+                        draw_rectangle(p[0], p[1], 2.0 + p[3], 2.0 + p[3], Color::new(0.62, 0.36, 0.26, 0.28));
                     } else if rain {
                         let len = 14.0 + p[3] * 8.0;
                         draw_line(
@@ -16051,5 +16161,36 @@ mod spec44_tests {
         let g = ghost_straight();
         assert!(spec_camera(&g, 99.0, true, 0.0, 0.5).is_none());
         assert!(spec_camera(&Ghost::default(), 0.0, false, 0.0, 0.5).is_none());
+    }
+}
+
+#[cfg(test)]
+mod ironmine217_tests {
+    use super::*;
+
+    #[test]
+    fn ironmine_has_its_own_palette_landmarks_and_clear_race_line() {
+        let f = palette_for("IronMine");
+        for w in ["QuarryValley", "Forges", "CementFactory", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+            let o = palette_for(w);
+            assert!(o.ground != f.ground && o.sky != f.sky, "IronMine shares a palette with {w}");
+        }
+        let mut pal = palette_for("IronMine");
+        pal.seed = course_seed("IronMine", "x");
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let lm = build_landmarks(&pal, &terr);
+        // headframe legs tower over the pit, spoil tips are wide
+        assert!(lm.iter().filter(|l| l.1.y > 34.0 && l.1.x < 1.0).count() >= 4, "headframe legs");
+        assert!(lm.iter().filter(|l| l.1.x >= 30.0 && l.1.z >= 30.0).count() >= 2, "spoil tips");
+        let clear = obstacle_profile("IronMine", pal.kind).clear;
+        let mut dressing = Vec::new();
+        ironmine_dressing(&mut dressing, &|o: &mut Vec<Landmark>, dx, z, lift, w, h, d, col| {
+            let x = pal.course.center_x(z, pal.seed) + dx;
+            o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(w, h, d), col));
+        }, pal.course.corridor);
+        for l in &dressing {
+            let cx = pal.course.center_x(l.0.z, pal.seed);
+            assert!((l.0.x - cx).abs() - l.1.x * 0.5 >= clear, "dressing on the race line at {:?}", l.0);
+        }
     }
 }
