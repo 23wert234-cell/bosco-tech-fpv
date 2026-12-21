@@ -1638,3 +1638,21 @@ of the gate, and if the quad ends up past the plane without the gate
 counting, at a point 10 m back in front of it so it comes round again.
 A full QuarryValley demo lap still clears every gate. Tests:
 `demoaim229_tests`.
+
+## Round 82: Fjordland gates sit on the island again (#229, seed item 4)
+
+Second finding from the seed-4 shot matrix: every Fjordland race shot was
+stuck before the start gate. The island dome that lifts Fjordland above its
+sea slab (up to 46 m over the course centre) was added to the height field
+only, so the gates, built at flat-world height, sat up to 40 m inside the
+island and the course could not be flown. `island_dome(world, x, z)` is now
+shared by the terrain and the race setup, which raises each gate by the
+dome height under it. The demo now clears all 19 Fjordland gates.
+Shot: docs/fjordland_gates_229.jpg. Tests: `fjordgates229_tests`.
+
+Seed-4 matrix summary (22 worlds x VTX presets 0-4 x day/night, frame 300):
+no black or white frames, no NaN geometry, no panics besides the expected
+no-ALSA audio thread, and the minimap was present in every shot. The other
+odd frames (a bright vertical streak, black bars near the lens) were the
+camera brushing a gate post or course-side pole while the demo was slowed
+by the VTX pass on llvmpipe, not render faults.
