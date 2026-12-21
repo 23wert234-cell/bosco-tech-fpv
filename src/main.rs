@@ -11230,11 +11230,15 @@ void main() {
         sun_vis = rt.r;
         rtao = mix(0.64, 1.0, rt.g);
     }
-    float ndotl = abs(dot(N, sdir)) * 0.65 + 0.35;
-    float sss = pow(max(dot(vdir, sdir), 0.0), 4.0) * FolCfg.w * night_k;
-    vec3 sky_amb = mix(FogColor * 0.88, vec3(0.52, 0.72, 0.96), 0.45) * (0.58 * rtao * night_k);
-    vec3 direct = SunColor * (0.78 * ndotl * sun_vis * night_k + sss * 0.65);
-    vec3 lit = albedo * (sky_amb + direct + vec3(0.12 * night_k));
+    float ndotl = max(dot(N, sdir), 0.0) * 0.78 + 0.22;
+    float back_lit = pow(max(dot(vdir, sdir), 0.0), 3.0) * (0.35 + 0.65 * FolCfg.w) * night_k;
+    vec3 sky_amb = mix(FogColor * 0.85, vec3(0.46, 0.68, 0.96), 0.48) * (0.52 * rtao * night_k);
+    vec3 warm_bounce = mix(SunColor, vec3(0.42, 0.46, 0.34), 0.60) * (0.18 * night_k);
+    vec3 ambient = mix(warm_bounce, sky_amb, 0.5 + 0.5 * N.y);
+    vec3 direct = SunColor * (0.86 * ndotl * sun_vis * night_k);
+    vec3 sss_col = mix(SunColor, vec3(0.75, 0.95, 0.35), 0.45) * (back_lit * 0.78 * sun_vis);
+    vec3 lit = albedo * (ambient + direct + sss_col);
+    lit = (lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14);
 
     float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     f = f * f * (3.0 - 2.0 * f);
@@ -11376,7 +11380,13 @@ void main() {
         float lB = dot(tB.rgb, vec3(0.299, 0.587, 0.114));
         float w = clamp(macro_n * 0.65 + mid_n * 0.35 + (lA - lB) * 0.28, 0.0, 1.0);
         tex_c = mix(tA, tB, smoothstep(0.18, 0.82, w));
-        tex_c.rgb *= (0.89 + 0.22 * macro_n) * (0.94 + 0.12 * mid_n);
+        // Close-range organic micro-detail + slope rock strata weathering
+        float micro_n = (d < 90.0) ? rt_noise(wpos.xz * 0.85) : 0.5;
+        float slope = clamp((0.86 - N.y) * 4.2, 0.0, 1.0);
+        float strata = sin(wpos.y * 1.45 + macro_n * 4.2) * 0.08 + 0.92;
+        vec3 rock_tint = tex_c.rgb * vec3(0.92, 0.89, 0.84) * strata;
+        tex_c.rgb = mix(tex_c.rgb, rock_tint, slope * 0.65);
+        tex_c.rgb *= (0.86 + 0.24 * macro_n) * (0.93 + 0.14 * mid_n) * (0.92 + 0.16 * micro_n);
         bump_uv = pA;
         bump_step = 0.028;
     } else if (RtCfg.y < -0.5) {
@@ -11412,7 +11422,7 @@ void main() {
     vec4 c = color * tex_c;
     float night_k = (RtCfg.z > 0.5) ? 0.28 : 1.0;
     float sky_hemi = 0.5 + 0.5 * N.y;
-    float ndotl = max(dot(N, sdir) * 0.78 + 0.22, 0.0);
+    float ndotl = max(dot(N, sdir) * 0.86 + 0.14, 0.0);
     vec3 lit;
 
     // 2. Hybrid RT lighting pass (RtCfg.x = 1..4) or fast directional fallback
@@ -11630,6 +11640,28 @@ float sky_hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
+float sky_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = sky_hash(i);
+    float b = sky_hash(i + vec2(1.0, 0.0));
+    float c = sky_hash(i + vec2(0.0, 1.0));
+    float d = sky_hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float sky_fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+        v += a * sky_noise(p);
+        p = p * 2.03 + vec2(17.1, 31.7);
+        a *= 0.5;
+    }
+    return v;
+}
+
 void main() {
     vec3 rd = normalize(v_dir);
     vec3 sdir = normalize(SunDir);
@@ -11649,6 +11681,20 @@ void main() {
     // Horizon Mie warm forward-scatter matched to FOG_FS aerial haze
     float mie_wide = pow(cos_p, 6.0);
     vec3 sky = mix(base_sky, mix(base_sky, SunColor, 0.42), mie_wide * (0.42 + 0.52 * horiz) * (1.0 - 0.75 * night));
+
+    // Soft daylight volumetric-look cloud deck with silver sun-lining
+    if (night < 0.5 && rd.y > 0.015) {
+        vec2 cuv = (rd.xz / (rd.y + 0.14)) * 0.65 + vec2(SkyCfg.y * 0.0045, SkyCfg.y * 0.0018);
+        float c1 = sky_fbm(cuv);
+        float c2 = sky_fbm(cuv * 2.4 - vec2(SkyCfg.y * 0.003, 0.0));
+        float cov = smoothstep(0.49, 0.78, c1 * 0.75 + c2 * 0.25);
+        float edge_h = smoothstep(0.015, 0.18, rd.y);
+        float shade = smoothstep(0.42, 0.80, c2);
+        vec3 cloud_dark = mix(Horizon * 0.86, base_sky * 0.92, 0.45);
+        vec3 cloud_bright = mix(vec3(0.98, 0.98, 0.97), SunColor, 0.35 + 0.35 * pow(cos_p, 4.0));
+        vec3 cloud_col = mix(cloud_dark, cloud_bright, 0.45 + 0.55 * (1.0 - shade) + 0.25 * pow(cos_p, 6.0));
+        sky = mix(sky, cloud_col, cov * edge_h * 0.78);
+    }
 
     // Exact small-angle distance via cross product (zero acos banding near solar limb)
     float sin_a = (cos_raw > 0.0) ? length(cross(rd, sdir)) : 2.0;
