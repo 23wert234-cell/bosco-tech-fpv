@@ -1356,7 +1356,7 @@ fn course_ribbon(
     let mut z = -20.0;
     while z > -840.0 {
         let cx = pal.course.center_x(z, pal.seed);
-        let y = hsm(cx, z) + 0.14;
+        let y = hsm(cx, z) + 0.32;
         rv.push(Vertex::new2(
             Vec3::new(cx - w, y, z),
             vec2((cx - w) / tile, z / tile),
@@ -1375,7 +1375,7 @@ fn course_ribbon(
         let v1 = v0 + 1;
         let v2 = v0 + 2;
         let v3 = v0 + 3;
-        ri.extend_from_slice(&[v0, v2, v1, v1, v2, v3, v0, v1, v2, v1, v3, v2]);
+        ri.extend_from_slice(&[v0, v2, v1, v1, v2, v3]);
     }
     (rv, ri)
 }
@@ -1726,12 +1726,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                     idx_at(i + 2, j),
                     idx_at(i + 2, j + 2),
                     idx_at(i, j + 2),
-                    idx_at(i, j),
-                    idx_at(i, j + 2),
-                    idx_at(i + 2, j),
-                    idx_at(i + 2, j),
-                    idx_at(i, j + 2),
-                    idx_at(i + 2, j + 2),
                 ]);
             } else {
                 let a = h[idx_at(i, j) as usize];
@@ -1747,12 +1741,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                     idx_at(i + 1, j),
                     idx_at(i + 1, j + 1),
                     idx_at(i, j + 1),
-                    idx_at(i, j),
-                    idx_at(i, j + 1),
-                    idx_at(i + 1, j),
-                    idx_at(i + 1, j),
-                    idx_at(i, j + 1),
-                    idx_at(i + 1, j + 1),
                 ]);
             }
         }
@@ -1847,7 +1835,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
         let b = idx_at(i1, j1);
         let a2 = apron_base + k as u16;
         let b2 = apron_base + ((k + 1) % loop_pts.len()) as u16;
-        gi.extend_from_slice(&[a, a2, b, b, a2, b2, a, b, a2, b, b2, a2]);
+        gi.extend_from_slice(&[a, a2, b, b, a2, b2]);
     }
     (
         Mesh {
@@ -6781,9 +6769,10 @@ fn expand_hollow_building(c: Vec3, sz: Vec3, col: Color, out: &mut Vec<Landmark>
     // Grounded concrete floor slab & perimeter plinth apron
     out.push((Vec3::new(c.x, bot + 0.25, c.z), Vec3::new(sz.x + 0.4, 0.5, sz.z + 0.4), plinth));
 
-    // Corner piers / wing walls + heavy grounded corner buttresses
+    // Corner piers / wing walls (butted cleanly without corner coplanar overlap) + buttresses
     let wing_x = ((sz.x * 0.22).clamp(1.8, 6.8)).min(hx - 2.2);
     let wing_z = ((sz.z * 0.22).clamp(1.8, 6.8)).min(hz - 2.2);
+    let wing_z_trimmed = (wing_z - wt).max(0.4);
     for sx in [-1.0f32, 1.0] {
         for szn in [-1.0f32, 1.0] {
             out.push((
@@ -6792,15 +6781,15 @@ fn expand_hollow_building(c: Vec3, sz: Vec3, col: Color, out: &mut Vec<Landmark>
                 col,
             ));
             out.push((
-                Vec3::new(c.x + sx * (hx - wt * 0.5), c.y, c.z + szn * (hz - wing_z * 0.5)),
-                Vec3::new(wt, sz.y, wing_z),
+                Vec3::new(c.x + sx * (hx - wt * 0.5), c.y, c.z + szn * (hz - wt - wing_z_trimmed * 0.5)),
+                Vec3::new(wt, sz.y, wing_z_trimmed),
                 col,
             ));
-            // Grounded stone/concrete base buttress at each corner
+            // Grounded stone/concrete base buttress proud of corner faces (no coplanar bottom)
             let bh = (sz.y * 0.16).clamp(1.2, 2.6);
             out.push((
-                Vec3::new(c.x + sx * (hx - 0.55), bot + bh * 0.5, c.z + szn * (hz - 0.55)),
-                Vec3::new(wt + 0.75, bh, wt + 0.75),
+                Vec3::new(c.x + sx * (hx - 0.55), bot + bh * 0.5 - 0.03, c.z + szn * (hz - 0.55)),
+                Vec3::new(wt + 0.78, bh + 0.06, wt + 0.78),
                 plinth,
             ));
         }
@@ -6809,32 +6798,32 @@ fn expand_hollow_building(c: Vec3, sz: Vec3, col: Color, out: &mut Vec<Landmark>
     // Mid-bay perimeter structural mullions for very wide bays (> 28 m)
     if sz.x > 28.0 {
         for szn in [-1.0f32, 1.0] {
-            out.push((Vec3::new(c.x, c.y, c.z + szn * (hz - wt * 0.5)), Vec3::new(1.3, sz.y, wt * 1.15), col));
+            out.push((Vec3::new(c.x, c.y, c.z + szn * (hz - wt * 0.5)), Vec3::new(1.3, sz.y - 0.06, wt * 1.15), col));
         }
     }
     if sz.z > 28.0 {
         for sx in [-1.0f32, 1.0] {
-            out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), c.y, c.z), Vec3::new(wt * 1.15, sz.y, 1.3), col));
+            out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), c.y, c.z), Vec3::new(wt * 1.15, sz.y - 0.06, 1.3), col));
         }
     }
 
-    // Horizontal bay lintels & interior mezzanine decks (every ~6.2 m vertical floor)
-    let bay_x = (sz.x - 2.0 * wing_x).max(2.0);
-    let bay_z = (sz.z - 2.0 * wing_z).max(2.0);
+    // Horizontal bay lintels & interior mezzanine decks (trimmed clear of corner overlaps)
+    let bay_x = (sz.x - 2.0 * wing_x - 0.06).max(1.8);
+    let bay_z = (sz.z - 2.0 * wing_z - 0.06).max(1.8);
     let mut fy = bot + 5.8;
     while fy + 1.6 < top {
         for sx in [-1.0f32, 1.0] {
             out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), fy, c.z), Vec3::new(wt * 1.12, 1.15, bay_z), trim));
-            out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), fy - 0.65, c.z), Vec3::new(wt * 1.24, 0.22, bay_z), steel));
+            out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), fy - 0.65, c.z), Vec3::new(wt * 1.24, 0.22, bay_z - 0.04), steel));
         }
         for szn in [-1.0f32, 1.0] {
             out.push((Vec3::new(c.x, fy, c.z + szn * (hz - wt * 0.5)), Vec3::new(bay_x, 1.15, wt * 1.12), trim));
-            out.push((Vec3::new(c.x, fy - 0.65, c.z + szn * (hz - wt * 0.5)), Vec3::new(bay_x, 0.22, wt * 1.24), steel));
+            out.push((Vec3::new(c.x, fy - 0.65, c.z + szn * (hz - wt * 0.5)), Vec3::new(bay_x - 0.04, 0.22, wt * 1.24), steel));
         }
         // Connected interior floor galleries leaving central dive shaft open
         if fy + 3.8 < top {
             let side_w = ((sz.x - 2.0 * wt) * 0.30).max(1.4);
-            let inner_d = (sz.z - 2.0 * wt).max(2.0);
+            let inner_d = (sz.z - 2.0 * wt - 0.08).max(1.8);
             for sx in [-1.0f32, 1.0] {
                 out.push((
                     Vec3::new(c.x + sx * (hx - wt - side_w * 0.5), fy - 0.35, c.z),
@@ -6859,13 +6848,15 @@ fn expand_hollow_building(c: Vec3, sz: Vec3, col: Color, out: &mut Vec<Landmark>
         }
     }
 
-    // Roof perimeter parapet + coping + skylight steel trusses
+    // Roof perimeter parapet + coping + skylight steel trusses (corners trimmed)
     let rim_h = (sz.y * 0.12).clamp(0.85, 1.6);
+    let rim_w = wt * 1.22;
+    let rim_x_span = (sz.x - 2.0 * rim_w - 0.04).max(1.0);
     for sx in [-1.0f32, 1.0] {
-        out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), top - rim_h * 0.5, c.z), Vec3::new(wt * 1.22, rim_h, sz.z), trim));
+        out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), top - rim_h * 0.5 + 0.04, c.z), Vec3::new(rim_w, rim_h, sz.z), trim));
     }
     for szn in [-1.0f32, 1.0] {
-        out.push((Vec3::new(c.x, top - rim_h * 0.5, c.z + szn * (hz - wt * 0.5)), Vec3::new(sz.x, rim_h, wt * 1.22), trim));
+        out.push((Vec3::new(c.x, top - rim_h * 0.5 + 0.04, c.z + szn * (hz - wt * 0.5)), Vec3::new(rim_x_span, rim_h, rim_w), trim));
     }
     // Roof steel trusses resting directly atop interior columns when present
     if sz.x >= 16.0 && sz.z >= 16.0 {
@@ -7961,7 +7952,7 @@ fn start_arch_frame() -> Vec<(Vec3, Vec3)> {
     vec![
         (Vec3::new(-4.0, 2.2, -40.0), Vec3::new(0.5, 4.4, 0.5)),
         (Vec3::new(4.0, 2.2, -40.0), Vec3::new(0.5, 4.4, 0.5)),
-        (Vec3::new(0.0, 4.2, -40.0), Vec3::new(9.0, 0.5, 0.5)),
+        (Vec3::new(0.0, 4.2, -40.0), Vec3::new(9.0, 0.5, 0.56)),
     ]
 }
 
@@ -10269,7 +10260,6 @@ fn push_lod_box(mb: &mut MeshBatch, c: Vec3, half: Vec3, col: Color, rough: f32)
         }
         m.indices.extend_from_slice(&[
             base, base + 1, base + 2, base, base + 2, base + 3,
-            base, base + 2, base + 1, base, base + 3, base + 2,
         ]);
     }
 }
@@ -11950,7 +11940,6 @@ fn push_textured_box(
         }
         m.indices.extend_from_slice(&[
             base, base + 1, base + 2, base, base + 2, base + 3,
-            base, base + 2, base + 1, base, base + 3, base + 2,
         ]);
     }
 }
@@ -13253,7 +13242,11 @@ async fn main() {
     let mut drone = Drone::new();
     place_on_pad(&mut drone, &terrain);
     let mut fpv = std::env::var("TRYP_CHASE").is_err();
-    let mut cam = Camera3D::default();
+    let mut cam = Camera3D {
+        z_near: 0.15,
+        z_far: 6500.0,
+        ..Camera3D::default()
+    };
     let shot = std::env::var("TRYP_SHOT").ok();
     let mut frame: u32 = 0;
     let shot_frame: u32 = std::env::var("TRYP_SHOT_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(90);
@@ -16556,9 +16549,9 @@ async fn main() {
                 * Mat4::from_rotation_y(pad_yaw);
             let m_arch = m_pad * Mat4::from_translation(Vec3::new(0.0, 0.0, arch_shift));
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_pad);
-            draw_cube(Vec3::new(0.0, 0.03, if default_pad { 40.0 } else { 0.0 }), Vec3::new(if default_pad { 480.0 } else { 14.0 }, 0.06, 12.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
+            draw_cube(Vec3::new(0.0, 0.045, if default_pad { 40.0 } else { 0.0 }), Vec3::new(if default_pad { 480.0 } else { 14.0 }, 0.06, 12.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
             if default_pad {
-                draw_cube(Vec3::new(0.0, 0.07, 40.0), Vec3::new(480.0, 0.02, 0.5), None, WHITE);
+                draw_cube(Vec3::new(0.0, 0.088, 40.0), Vec3::new(480.0, 0.02, 0.5), None, WHITE);
             }
             unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_arch);
