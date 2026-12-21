@@ -5,7 +5,7 @@
 // battery sag, FPV camera, gates, HUD.
 use macroquad::prelude::*;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod tuning;
 
@@ -3868,13 +3868,11 @@ fn gamepad_thread() {
                 if let Ok(mut p) = PAD_RAW.lock() {
                     *p = Some(active);
                 }
-                PAD_OPEN.store(found, std::sync::atomic::Ordering::Relaxed);
-            } else {
-                if let Ok(mut p) = PAD_RAW.lock() {
-                    *p = None;
-                }
-                PAD_OPEN.store(0, std::sync::atomic::Ordering::Relaxed);
             }
+            // same unplug bookkeeping as the unix path: dropping the open
+            // count clears any latched sticks so a dead pad cannot freeze
+            // the axes (issue #122 parity on the winmm backend)
+            publish_pad_count(found);
             std::thread::sleep(Duration::from_millis(8));
         }
     });
@@ -3884,6 +3882,7 @@ fn gamepad_thread() {
 fn gamepad_thread() {
     std::thread::spawn(|| {
         use std::os::unix::io::AsRawFd;
+        use std::time::Instant;
         #[repr(C)]
         #[derive(Clone, Copy)]
         struct pollfd { fd: i32, events: i16, revents: i16 }
@@ -4026,6 +4025,7 @@ fn publish_pad_count(n: usize) {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn libc_read(fd: i32, buf: &mut [u8]) -> isize {
     unsafe extern "C" {
         fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
@@ -8195,9 +8195,18 @@ fn original_world_dressing(
             }
         }
         "Fjordland" => {
-            // coastal lighthouse + timber pier bollards
+            // Nordic lighthouse + timber dock & boathouse + weathered sea stacks + moored boat hull
             put(out, -86.0, -520.0, 0.0, 4.5, 22.0, 4.5, c(0.90, 0.90, 0.88));
             put(out, -86.0, -520.0, 22.0, 5.0, 2.6, 5.0, c(0.76, 0.18, 0.16));
+            // Timber fjord dock + red Norwegian boathouse (rorbu)
+            put(out, 78.0, -470.0, -0.4, 18.0, 1.2, 6.0, c(0.42, 0.31, 0.20));
+            put(out, 86.0, -470.0, 0.8, 8.0, 4.6, 8.0, c(0.68, 0.18, 0.15));
+            put(out, 86.0, -470.0, 5.4, 8.6, 1.4, 8.6, c(0.24, 0.26, 0.30));
+            // Coastal boat hull & basalt sea stacks
+            put(out, 66.0, -476.0, -0.6, 9.0, 1.6, 3.2, c(0.86, 0.86, 0.84));
+            put(out, 66.0, -476.0, 1.0, 2.6, 1.4, 2.2, c(0.22, 0.36, 0.56));
+            put(out, -96.0, -340.0, -4.0, 12.0, 28.0, 11.0, c(0.32, 0.34, 0.38));
+            put(out, 104.0, -640.0, -4.0, 15.0, 34.0, 14.0, c(0.30, 0.32, 0.36));
             for i in 0..18 {
                 let z = -120.0 - i as f32 * 85.0;
                 let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
@@ -13183,11 +13192,6 @@ async fn main() {
         let mv = AUDIO_LEVELS[set_audio];
         let opts_rows: Vec<String> = {
             let onoff = |b: bool| if b { "ON" } else { "OFF" };
-            let fps_lbl = if FPS_CAPS[set_fps] == 0 {
-                "UNLIMITED".to_string()
-            } else {
-                format!("{} FPS", FPS_CAPS[set_fps])
-            };
             vec![
                 format!("AUDIO VOLUME   {}%", (AUDIO_LEVELS[set_audio] * 100.0) as i32),
                 format!("EXPO           {:.2}", EXPO_LEVELS[set_expo]),
@@ -13214,11 +13218,26 @@ async fn main() {
                     "RECALIBRATE    {}",
                     if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
                 ),
+                "VIDEO SETTINGS   >".to_string(),
+            ]
+        };
+        let video_rows: Vec<String> = {
+            let onoff = |b: bool| if b { "ON" } else { "OFF" };
+            let fps_lbl = if FPS_CAPS[set_fps] == 0 {
+                "UNLIMITED".to_string()
+            } else {
+                format!("{} FPS", FPS_CAPS[set_fps])
+            };
+            vec![
                 format!("GRAPHICS PRESET {}", GFX_PRESET_NAMES[set_gfx]),
+                format!("RENDER SCALE    {:.2}x", RENDER_SCALES[set_rscale]),
+                format!("RT LIGHTING     {}", RT_QUALITY_NAMES[set_rt]),
                 format!("FOLIAGE QUALITY {}", QUALITY_TIER_NAMES[set_foliage]),
                 format!("POST EFFECTS    {}", QUALITY_TIER_NAMES[set_post]),
                 format!("VIEW DISTANCE   {}", VIEW_DIST_NAMES[set_vdist]),
                 format!("MAX FPS         {fps_lbl}"),
+                format!("ANALOG VTX      {}", onoff(set_vtx)),
+                format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
             ]
         };
         tick += 1;
@@ -13639,7 +13658,10 @@ async fn main() {
                 }
             }
             if is_key_pressed(KeyCode::Escape) && !cap_used {
-                if menu_sub > 0 {
+                if menu_sub >= 6 {
+                    menu_sub = 0;
+                    menu_sel = 0;
+                } else if menu_sub > 0 {
                     menu_sub -= 1;
                     menu_sel = 0;
                 } else if menu_from_race {
@@ -13672,17 +13694,47 @@ async fn main() {
             } else if menu_sub == 6 {
                 // issue #124: key-capture list
                 bind_rows(&binds, bind_sel)
+            } else if menu_sub == 7 {
+                video_rows.clone()
             } else {
                 course_list(&worlds[menu_world])
             };
             let opts = menu_tab == 4 && menu_sub == 0;
-            // cycle the value on the selected OPTIONS row; rows 2 and 3 share
-            // state with the in-flight X / B keys on purpose
+            let video_sub = menu_tab == 4 && menu_sub == 7;
+            // cycle the value on the selected OPTIONS or VIDEO SETTINGS row
             let mut cycle_opt = |row: usize, dir: i32| {
                 let up = |i: usize, n: usize, d: i32| -> usize {
                     ((i as i32 + d).rem_euclid(n as i32)) as usize
                 };
-                match row {
+                if video_sub {
+                    match row {
+                        0 => {
+                            set_gfx = up(set_gfx, GFX_PRESET_NAMES.len(), dir);
+                            let (rs, rt, fq, px, vd) = match set_gfx {
+                                0 => (0, 1, 0, 0, 0),
+                                1 => (1, 2, 1, 1, 1),
+                                2 => (1, 3, 2, 2, 2),
+                                3 => (2, 3, 3, 3, 3),
+                                _ => (2, 4, 3, 3, 3),
+                            };
+                            set_rscale = rs;
+                            set_rt = rt;
+                            set_foliage = fq;
+                            set_post = px;
+                            set_vdist = vd;
+                        }
+                        1 => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
+                        2 => set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir),
+                        3 => set_foliage = up(set_foliage, QUALITY_TIER_NAMES.len(), dir),
+                        4 => set_post = up(set_post, QUALITY_TIER_NAMES.len(), dir),
+                        5 => set_vdist = up(set_vdist, VIEW_DIST_NAMES.len(), dir),
+                        6 => set_fps = up(set_fps, FPS_CAPS.len(), dir),
+                        7 => set_vtx = !set_vtx,
+                        8 => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
+                        _ => {}
+                    }
+                } else {
+                    match row {
                     0 => set_audio = up(set_audio, AUDIO_LEVELS.len(), dir),
                     1 => set_expo = up(set_expo, EXPO_LEVELS.len(), dir),
                     2 => rate_profile = up(rate_profile, RATE_PROFILE_NAMES.len(), dir),
@@ -13711,26 +13763,8 @@ async fn main() {
                         cal_hi = [f32::MIN; 8];
                         chk_reset!();
                     }
-                    19 => {
-                        set_gfx = up(set_gfx, GFX_PRESET_NAMES.len(), dir);
-                        let (rs, rt, fq, px, vd) = match set_gfx {
-                            0 => (0, 1, 0, 0, 0),
-                            1 => (1, 2, 1, 1, 1),
-                            2 => (1, 3, 2, 2, 2),
-                            3 => (2, 3, 3, 3, 3),
-                            _ => (2, 4, 3, 3, 3),
-                        };
-                        set_rscale = rs;
-                        set_rt = rt;
-                        set_foliage = fq;
-                        set_post = px;
-                        set_vdist = vd;
-                    }
-                    20 => set_foliage = up(set_foliage, QUALITY_TIER_NAMES.len(), dir),
-                    21 => set_post = up(set_post, QUALITY_TIER_NAMES.len(), dir),
-                    22 => set_vdist = up(set_vdist, VIEW_DIST_NAMES.len(), dir),
-                    23 => set_fps = up(set_fps, FPS_CAPS.len(), dir),
                     _ => {}
+                }
                 }
                 save_opts(&live_opts(
                     wind_preset,
@@ -13810,7 +13844,7 @@ async fn main() {
                 }
             }
             if bind_sel.is_none() && (is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left)) {
-                if opts {
+                if opts || video_sub {
                     cycle_opt(menu_sel, -1);
                 } else {
                     menu_tab = (menu_tab + MENU_TABS.len() - 1) % MENU_TABS.len();
@@ -13818,7 +13852,7 @@ async fn main() {
                 }
             }
             if bind_sel.is_none() && (is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right)) {
-                if opts {
+                if opts || video_sub {
                     cycle_opt(menu_sel, 1);
                 } else {
                     menu_tab = (menu_tab + 1) % MENU_TABS.len();
@@ -13931,6 +13965,9 @@ async fn main() {
                         // issue #124: the KEY BINDINGS row opens the capture list
                         if act == 17 {
                             menu_sub = 6;
+                            menu_sel = 0;
+                        } else if act == 19 {
+                            menu_sub = 7;
                             menu_sel = 0;
                         }
                     } else if row == "SELECT TRYP MAP" {
@@ -14079,6 +14116,8 @@ async fn main() {
                         bind_sel = Some(act);
                         eprintln!("keys: capturing {}", BIND_NAMES[act]);
                     }
+                } else if menu_sub == 7 {
+                    cycle_opt(act, 1);
                 } else if menu_sub == 5 {
                     // the editor handles its own keys (see above)
                 } else {
@@ -17227,6 +17266,8 @@ async fn main() {
                 Vec::new()
             } else if menu_sub == 6 {
                 bind_rows(&binds, bind_sel)
+            } else if menu_sub == 7 {
+                video_rows.clone()
             } else {
                 course_list(&worlds[menu_world])
             };
@@ -17244,7 +17285,7 @@ async fn main() {
                 draw_text(&format!("{prefix}{}", items[i]), cw / 2.0 - 120.0, ry, 26.0, col);
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&key).and_then(|g| chal_medal(g.time, tgt)))
@@ -17276,8 +17317,17 @@ async fn main() {
                     Color::new(0.45, 1.0, 0.6, 0.9),
                 );
             }
+            if menu_tab == 4 && menu_sub == 7 {
+                draw_text(
+                    "VIDEO SETTINGS  ·  LEFT/RIGHT OR CLICK ADJUSTS  ·  ESC BACK",
+                    cw / 2.0 - 120.0,
+                    330.0 + 9.0 * MENU_ROW_H + 16.0,
+                    15.0,
+                    Color::new(0.45, 1.0, 0.6, 0.9),
+                );
+            }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&key), None);
