@@ -988,6 +988,13 @@ fn target_for(key: &str, worlds: &[WorldEntry]) -> Option<f32> {
 
 /// HUD text with a 1.5 px dark drop shadow, so telemetry stays legible
 /// over bright sky, snow and sand
+/// Issue #21: row heights of the bottom-left OSD telemetry stack, counted
+/// up from the screen bottom so the rows sit above the help line at any
+/// resolution. Row 0 is the top of the stack.
+fn osd_corner_row(sh: f32, i: usize) -> f32 {
+    sh - 168.0 + i as f32 * 22.0
+}
+
 fn hud_text(text: &str, x: f32, y: f32, size: f32, col: Color) {
     draw_text(text, x + 1.5, y + 1.5, size, Color::new(0.0, 0.0, 0.0, 0.65 * col.a));
     draw_text(text, x, y, size, col);
@@ -13083,13 +13090,14 @@ async fn main() {
         }
 
         // ---- HUD ----
-        hud_text(&format!("BOSCO TECH FPV"), 16.0, 30.0, 24.0, WHITE);
-        hud_text(&format!("ALT {:.1} m", drone.pos.y), 16.0, 56.0, 18.0, WHITE);
-        hud_text(&format!("SPD {:.0} km/h", drone.vel.length() * 3.6), 16.0, 78.0, 18.0, WHITE);
+        // Issue #21: real FPV OSD layout (Betaflight OSD conventions: battery
+        // pack top left, flight mode + profile under the compass tape, title
+        // and flight telemetry in the bottom corners, warnings centred).
+        // Every element below keeps its own job - only the positions move.
         draw_texture_ex(
             &batt_icon,
             16.0,
-            97.0,
+            24.0,
             WHITE,
             DrawTextureParams {
                 dest_size: Some(Vec2::new(24.0, 24.0)),
@@ -13116,7 +13124,7 @@ async fn main() {
                     (left_min.fract() * 60.0) as u32
                 )
             };
-            hud_text(&txt, 44.0, 100.0, 18.0, col);
+            hud_text(&txt, 44.0, 26.0, 18.0, col);
             if low && blink {
                 let msg = if drone.soc <= 0.0 { "BATTERY EMPTY" } else { "LOW BATTERY" };
                 let tw = measure_text(msg, None, 32, 1.0).width;
@@ -13152,30 +13160,21 @@ async fn main() {
         // the sim's own loaded pack voltage and draw (sag included)
         let volt = drone.pack_v;
         let amps = drone.amps;
-        hud_text(
-            &format!(
-                "ANG {:.0}/{:.0}",
-                d_pitch.to_degrees(),
-                d_roll.to_degrees()
-            ),
-            16.0,
-            144.0,
-            18.0,
-            WHITE,
-        );
+        // pack voltage and draw stay in the top-left stack (OSD convention:
+        // power telemetry next to the battery icon)
         hud_text(
             &format!("V {:.1} V  {:.2}/c", volt, volt / 6.0),
             16.0,
-            166.0,
+            52.0,
             18.0,
             WHITE,
         );
-        hud_text(&format!("A {:.1}  RPM {}", amps, drone.rpm as u32), 16.0, 188.0, 18.0, WHITE);
+        hud_text(&format!("A {:.1}  RPM {}", amps, drone.rpm as u32), 16.0, 74.0, 18.0, WHITE);
         let armed = drone.rpm > 2000.0;
         hud_text(
             if armed { "ARMED" } else { "DISARMED" },
             16.0,
-            210.0,
+            96.0,
             18.0,
             if armed {
                 Color::new(0.45, 1.0, 0.6, 1.0)
@@ -13183,30 +13182,66 @@ async fn main() {
                 Color::new(0.9, 0.5, 0.4, 1.0)
             },
         );
-        // FlightMode + ProfileName elements (WB_DefaultGameOverlay element set)
-        hud_text(
-            &format!("MODE {}", if drone.acro { "ACRO" } else { "ANGLE" }),
-            16.0,
-            232.0,
-            16.0,
-            Color::new(0.8, 0.9, 1.0, 1.0),
-        );
-        hud_text(
-            &format!("PROFILE {}", RATE_PROFILE_NAMES[rate_profile]),
-            16.0,
-            254.0,
-            16.0,
-            Color::new(0.8, 0.9, 1.0, 1.0),
-        );
-        hud_text(&race_label, 16.0, 276.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.45));
-        if race_mode == 1 {
+        // FlightMode + ProfileName elements (WB_DefaultGameOverlay element
+        // set): centred under the compass tape like the Betaflight OSD puts
+        // the flight mode under its timer
+        {
+            let sw = screen_width();
+            let mode = format!("MODE {}", if drone.acro { "ACRO" } else { "ANGLE" });
+            let prof = format!("PROFILE {}", RATE_PROFILE_NAMES[rate_profile]);
+            let mw = measure_text(&mode, None, 16, 1.0).width;
+            let pw = measure_text(&prof, None, 16, 1.0).width;
+            hud_text(&mode, (sw - mw) / 2.0, 48.0, 16.0, Color::new(0.8, 0.9, 1.0, 1.0));
+            hud_text(&prof, (sw - pw) / 2.0, 66.0, 16.0, Color::new(0.8, 0.9, 1.0, 1.0));
+            // the title moves out of the telemetry column: bottom centre,
+            // quiet, where a goggle OSD carries its build tag
+            let tw = measure_text("BOSCO TECH FPV", None, 16, 1.0).width;
             hud_text(
-                &format!("TRICK SCORE {}", trick_score),
+                "BOSCO TECH FPV",
+                (sw - tw) / 2.0,
+                screen_height() - 22.0,
                 16.0,
-                296.0,
-                14.0,
-                Color::new(0.55, 1.0, 0.65, 0.8),
+                Color::new(1.0, 1.0, 1.0, 0.4),
             );
+        }
+        // flight telemetry in the bottom-left corner (OSD convention:
+        // altitude and speed live in the corners, never in a top column)
+        {
+            let sh = screen_height();
+            hud_text(
+                &format!("ALT {:.1} m", drone.pos.y),
+                16.0,
+                osd_corner_row(sh, 0),
+                18.0,
+                WHITE,
+            );
+            hud_text(
+                &format!("SPD {:.0} km/h", drone.vel.length() * 3.6),
+                16.0,
+                osd_corner_row(sh, 1),
+                18.0,
+                WHITE,
+            );
+            hud_text(
+                &format!(
+                    "ANG {:.0}/{:.0}",
+                    d_pitch.to_degrees(),
+                    d_roll.to_degrees()
+                ),
+                16.0,
+                osd_corner_row(sh, 2),
+                18.0,
+                WHITE,
+            );
+            hud_text(&race_label, 16.0, osd_corner_row(sh, 3), 14.0, Color::new(1.0, 1.0, 1.0, 0.45));
+            if race_mode == 1 {
+                hud_text(
+                    &format!("TRICK SCORE {}", trick_score),
+                    16.0,
+                    osd_corner_row(sh, 4),
+                    14.0,
+                    Color::new(0.55, 1.0, 0.65, 0.8),
+                );
         }
         if challenge_t > 0.0 {
             let col = if challenge_missed {
@@ -13221,10 +13256,11 @@ async fn main() {
                     if challenge_missed { " MISSED" } else { "" }
                 ),
                 16.0,
-                316.0,
+                osd_corner_row(sh, 5),
                 14.0,
                 col,
             );
+        }
         }
         // HorizonLine element: roll-rotated horizon with a pitch ladder,
         // behind the crosshair like the original overlay
@@ -13305,7 +13341,7 @@ async fn main() {
                 _ => "RTH  LANDING".to_string(),
             };
             let tw = measure_text(&txt, None, 26, 1.0).width;
-            hud_text(&txt, (screen_width() - tw) / 2.0, 64.0, 26.0, Color::new(1.0, 0.75, 0.2, 1.0));
+            hud_text(&txt, (screen_width() - tw) / 2.0, 108.0, 26.0, Color::new(1.0, 0.75, 0.2, 1.0));
         }
         // cracked props (issue #90): warning + repair prompt with progress
         if drone.damaged && !menu {
@@ -13390,7 +13426,7 @@ async fn main() {
             let tw = measure_text(&msg, None, 48, 1.0).width;
             hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * 0.36, 48.0, Color::new(1.0, 0.25, 0.2, 1.0));
         }
-        hud_text(&format!("RPM {}", drone.rpm as u32), screen_width() - 150.0, 58.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        // (the RPM readout lives in the top-left power stack now - issue #21)
         hud_text(
             &format!("TIME {:.1}", drone.race_t),
             screen_width() - 150.0,
@@ -17276,6 +17312,27 @@ mod washsel229_tests {
             assert_eq!(k == WashKind::Spray, palette_for(&w.world).snow, "{}", w.world);
             // the spray only fires where it was chosen (unless forced)
             assert_eq!(wash_active(k == WashKind::Spray, 2.0, 0.8, false, false), k == WashKind::Spray, "{}", w.world);
+        }
+    }
+}
+
+#[cfg(test)]
+mod osd21_tests {
+    use super::*;
+
+    /// Issue #21: the bottom-left telemetry stack counts up from the screen
+    /// bottom with a fixed 22 px pitch, stays on screen, and never reaches
+    /// the help line or the centre of the display.
+    #[test]
+    fn osd_corner_rows_stay_in_the_bottom_corner() {
+        for sh in [360.0f32, 720.0, 1080.0] {
+            let rows: Vec<f32> = (0..6).map(|i| osd_corner_row(sh, i)).collect();
+            for w in rows.windows(2) {
+                assert!((w[1] - w[0] - 22.0).abs() < 1e-6, "fixed row pitch");
+            }
+            assert!(rows[0] > sh * 0.5, "the stack lives in the bottom half");
+            assert!(rows[5] < sh - 40.0, "the last row clears the help line");
+            assert!(rows[0] > 0.0 && rows[5] < sh, "every row is on screen");
         }
     }
 }
