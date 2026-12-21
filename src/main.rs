@@ -2175,6 +2175,10 @@ struct Opts {
     /// at 1.0x
     #[serde(default = "default_rscale")]
     rscale: usize,
+    /// raytraced lighting quality tier (0=OFF .. 4=ULTRA); older options.json
+    /// files migrate to MEDIUM (2)
+    #[serde(default = "default_rt")]
+    rt: usize,
     /// schema version (issue #123): files without it predate the version
     /// field; load_opts bumps it to OPTIONS_VERSION while migrating
     #[serde(default)]
@@ -2183,6 +2187,12 @@ struct Opts {
     /// files load with the factory keys
     #[serde(default = "key_binds_default")]
     keys: KeyBinds,
+}
+
+pub const RT_QUALITY_NAMES: [&str; 5] = ["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"];
+
+fn default_rt() -> usize {
+    2
 }
 
 /// Gate colours (issue #125). Default: rainbow frames, green next gate,
@@ -2404,7 +2414,7 @@ fn draw_minimap(x0: f32, y0: f32, size: f32, gates: &[Gate], next: usize, pos: V
 
 /// options.json schema version (issue #123): bump whenever a field is
 /// added; load_opts recognises older files and migrates them in place
-const OPTIONS_VERSION: u32 = 2;
+const OPTIONS_VERSION: u32 = 3;
 
 /// render scale presets (issue #121): the 3D scene renders into an
 /// offscreen target this many times the window size, then is stretched to
@@ -2445,6 +2455,7 @@ fn opts_defaults() -> Opts {
         night: false,
         cb_gates: false,
         rscale: default_rscale(),
+        rt: default_rt(),
         version: OPTIONS_VERSION,
         keys: key_binds_defaults(),
     }
@@ -3133,6 +3144,7 @@ fn live_opts(
     night: bool,
     cb: bool,
     rscale: usize,
+    rt: usize,
     keys: KeyBinds,
 ) -> Opts {
     Opts {
@@ -3152,6 +3164,7 @@ fn live_opts(
         night,
         cb_gates: cb,
         rscale,
+        rt,
         keys,
         version: OPTIONS_VERSION,
     }
@@ -5762,20 +5775,25 @@ impl Obstacle {
         self.fall = 0.0;
         self.flash = 0.0;
     }
-    /// Drone vs obstacle. Returns true when the drone touched it. Standing
-    /// obstacles push the drone out and kill the incoming velocity (#29);
-    /// a hit faster than the remaining hp breaks it, and the drone smashes
-    /// through keeping most of its speed (#30). Broken ones don't collide.
+    /// Drone vs obstacle. Checks horizontal cylinder distance across the
+    /// full vertical span `[p.y - 0.5 .. top()]` so trees, trunks and tall
+    /// props remain solid up their full height instead of only at ground level.
     fn collide(&mut self, pos: &mut Vec3, vel: &mut Vec3) -> bool {
         if self.broken() {
             return false;
         }
-        let d = *pos - self.p;
-        let rr = self.r + 1.1;
-        if d.length() >= rr || pos.y >= self.top() {
+        if pos.y < self.p.y - 0.5 || pos.y >= self.top() {
             return false;
         }
-        let n = d.normalize_or_zero();
+        let dx = pos.x - self.p.x;
+        let dz = pos.z - self.p.z;
+        let rr = self.r + 1.1;
+        let dist2 = dx * dx + dz * dz;
+        if dist2 >= rr * rr {
+            return false;
+        }
+        let dist = dist2.sqrt();
+        let n = if dist > 1e-4 { Vec3::new(dx / dist, 0.0, dz / dist) } else { Vec3::X };
         let vn = vel.dot(n);
         self.flash = 1.0;
         let impact = (-vn).max(0.0);
@@ -5788,7 +5806,8 @@ impl Obstacle {
             *vel *= OBSTACLE_BREAK_KEEP;
             return true;
         }
-        *pos = self.p + n * rr;
+        pos.x = self.p.x + n.x * rr;
+        pos.z = self.p.z + n.z * rr;
         if vn < 0.0 {
             *vel -= n * vn * 1.4;
         }
@@ -5923,11 +5942,23 @@ fn box_blocks_course(c: Vec3, sz: Vec3, gates: &[Gate], pad: Vec3) -> bool {
     let hw = sz.x * 0.5;
     let hh = sz.y * 0.5;
     let hd = sz.z * 0.5;
-    if (pad.x - c.x).abs() < hw + 5.5 && (pad.z - c.z).abs() < hd + 5.5 && (pad.y + 1.5 - c.y).abs() < hh + 3.5 {
+    let top = c.y + hh;
+    let bot = c.y - hh;
+    // Floors, bridges and path slabs sitting at or beneath the pad/gates are
+    // fly-over surfaces rather than blockers.
+    if (pad.x - c.x).abs() < hw + 4.5
+        && (pad.z - c.z).abs() < hd + 4.5
+        && top > pad.y + 0.3
+        && bot < pad.y + 3.2
+    {
         return true;
     }
     for g in gates {
-        if (g.c.x - c.x).abs() < hw + 4.5 && (g.c.z - c.z).abs() < hd + 4.5 && (g.c.y + 1.5 - c.y).abs() < hh + 3.5 {
+        if (g.c.x - c.x).abs() < hw + 3.6
+            && (g.c.z - c.z).abs() < hd + 3.6
+            && top > g.c.y + 0.35
+            && bot < g.c.y + 3.5
+        {
             return true;
         }
     }
@@ -5937,7 +5968,11 @@ fn box_blocks_course(c: Vec3, sz: Vec3, gates: &[Gate], pad: Vec3) -> bool {
         let ab_xz2 = ab.x * ab.x + ab.z * ab.z;
         let t = if ab_xz2 > 1e-4 { ((q.x - w[0].c.x) * ab.x + (q.z - w[0].c.z) * ab.z) / ab_xz2 } else { 0.5 };
         let qy = w[0].c.y + ab.y * t.clamp(0.0, 1.0);
-        if (q.x - c.x).abs() < hw + 3.0 && (q.z - c.z).abs() < hd + 3.0 && (qy - c.y).abs() < hh + 3.0 {
+        if (q.x - c.x).abs() < hw + 2.4
+            && (q.z - c.z).abs() < hd + 2.4
+            && top > qy + 0.35
+            && bot < qy + 3.2
+        {
             return true;
         }
     }
@@ -5962,34 +5997,159 @@ fn pt_blocks_course(p: Vec3, margin: f32, gates: &[Gate], pad: Vec3) -> bool {
     false
 }
 
+/// Decompose a large building AABB into a hollow fly-through multi-story
+/// structure: corner piers, perforated portal walls with bay openings on
+/// X and Z, intermediate floors with central dive shafts, interior steel/
+/// concrete columns, skylight roof trusses, and exterior trim/apron.
+fn expand_hollow_building(c: Vec3, sz: Vec3, col: Color, out: &mut Vec<Landmark>) {
+    let wt = (sz.x.min(sz.z) * 0.08).clamp(0.75, 1.35);
+    let trim = Color::new((col.r * 0.78).max(0.08), (col.g * 0.78).max(0.08), (col.b * 0.80).max(0.08), 1.0);
+    let steel = Color::new(0.28, 0.30, 0.34, 1.0);
+    let slab = Color::new((col.r * 0.88).max(0.12), (col.g * 0.88).max(0.12), (col.b * 0.88).max(0.12), 1.0);
+    let bot = c.y - sz.y * 0.5;
+    let top = c.y + sz.y * 0.5;
+    let hx = sz.x * 0.5;
+    let hz = sz.z * 0.5;
+
+    // Concrete floor slab / foundation pad
+    out.push((Vec3::new(c.x, bot + 0.25, c.z), Vec3::new(sz.x, 0.5, sz.z), trim));
+
+    // Corner piers / wing walls framing wide fly-through bays on both axes
+    let wing_x = ((sz.x * 0.24).clamp(1.6, 8.0)).min(hx - 2.0);
+    let wing_z = ((sz.z * 0.24).clamp(1.6, 8.0)).min(hz - 2.0);
+    for sx in [-1.0f32, 1.0] {
+        for szn in [-1.0f32, 1.0] {
+            // Corner X-wing & Z-wing forming crisp architectural L-piers
+            out.push((
+                Vec3::new(c.x + sx * (hx - wing_x * 0.5), c.y, c.z + szn * (hz - wt * 0.5)),
+                Vec3::new(wing_x, sz.y, wt),
+                col,
+            ));
+            out.push((
+                Vec3::new(c.x + sx * (hx - wt * 0.5), c.y, c.z + szn * (hz - wing_z * 0.5)),
+                Vec3::new(wt, sz.y, wing_z),
+                col,
+            ));
+        }
+    }
+
+    // Horizontal bay lintels / spandrels across open bays (every 6.5 m floor height)
+    let bay_x = (sz.x - 2.0 * wing_x).max(2.0);
+    let bay_z = (sz.z - 2.0 * wing_z).max(2.0);
+    let mut fy = bot + 5.8;
+    while fy + 1.4 < top {
+        for sx in [-1.0f32, 1.0] {
+            out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), fy, c.z), Vec3::new(wt * 1.15, 1.3, bay_z), trim));
+        }
+        for szn in [-1.0f32, 1.0] {
+            out.push((Vec3::new(c.x, fy, c.z + szn * (hz - wt * 0.5)), Vec3::new(bay_x, 1.3, wt * 1.15), trim));
+        }
+        // Interior split floor deck with central vertical dive shaft opening
+        if fy + 4.0 < top {
+            let side_w = ((sz.x - 2.0 * wt) * 0.30).max(1.2);
+            let inner_d = (sz.z - 2.0 * wt).max(2.0);
+            for sx in [-1.0f32, 1.0] {
+                out.push((
+                    Vec3::new(c.x + sx * (hx - wt - side_w * 0.5), fy - 0.35, c.z),
+                    Vec3::new(side_w, 0.45, inner_d),
+                    slab,
+                ));
+            }
+        }
+        fy += 6.2;
+    }
+
+    // Interior support columns for wide halls + roof skylight framing
+    if sz.x >= 16.0 && sz.z >= 16.0 {
+        for sx in [-1.0f32, 1.0] {
+            for szn in [-1.0f32, 1.0] {
+                out.push((
+                    Vec3::new(c.x + sx * (hx * 0.36), c.y, c.z + szn * (hz * 0.36)),
+                    Vec3::new(0.85, sz.y - 0.6, 0.85),
+                    steel,
+                ));
+            }
+        }
+    }
+
+    // Roof perimeter parapet + open skylight ceiling beams (fly-in roof dive!)
+    let rim_h = (sz.y * 0.14).clamp(0.9, 1.8);
+    for sx in [-1.0f32, 1.0] {
+        out.push((Vec3::new(c.x + sx * (hx - wt * 0.5), top - rim_h * 0.5, c.z), Vec3::new(wt * 1.2, rim_h, sz.z), trim));
+    }
+    for szn in [-1.0f32, 1.0] {
+        out.push((Vec3::new(c.x, top - rim_h * 0.5, c.z + szn * (hz - wt * 0.5)), Vec3::new(sz.x, rim_h, wt * 1.2), trim));
+    }
+    // Roof truss cross-beams leaving skylight bays open
+    out.push((Vec3::new(c.x, top - 0.4, c.z - hz * 0.38), Vec3::new(sz.x - 2.0 * wt, 0.7, 1.2), steel));
+    out.push((Vec3::new(c.x, top - 0.4, c.z + hz * 0.38), Vec3::new(sz.x - 2.0 * wt, 0.7, 1.2), steel));
+}
+
 fn build_world_landmarks(pal: &Palette, terrain: &Terrain, gates: &[Gate], pad: Vec3) -> Vec<Landmark> {
-    if let Some(rm) = real_map_for(&pal.world) {
-        let mut out: Vec<Landmark> = Vec::with_capacity(rm.boxes.len() + 1);
+    let raw: Vec<Landmark> = if let Some(rm) = real_map_for(&pal.world) {
+        let mut v = Vec::with_capacity(rm.boxes.len());
         for b in &rm.boxes {
             let max_h = b.sz.x.max(b.sz.z);
             let min_h = b.sz.x.min(b.sz.z);
             if max_h > 120.0 || (b.sz.y > 140.0 && min_h > 28.0) || (b.sz.x * b.sz.z > 4500.0 && b.sz.y < 15.0) {
                 continue;
             }
-            if box_blocks_course(b.c, b.sz, gates, pad) {
-                continue;
+            v.push((b.c, b.sz, b.col));
+        }
+        v
+    } else {
+        build_landmarks(pal, terrain)
+    };
+
+    let mut out: Vec<Landmark> = Vec::with_capacity(raw.len() + 256);
+    let mut hollowed = 0usize;
+    for (c, sz, col) in raw {
+        let water_like = is_water(&(c, sz, col));
+        let large_hall = !water_like && sz.x >= 9.5 && sz.z >= 9.5 && sz.y >= 6.5 && sz.y <= 90.0;
+        let blocks = !water_like && box_blocks_course(c, sz, gates, pad);
+        let wants_hollow = large_hall && (blocks || ((c.x * 0.37 + c.z * 0.73).sin().abs() > 0.32 && hollowed < 96));
+        if wants_hollow {
+            hollowed += 1;
+            let mut parts = Vec::new();
+            expand_hollow_building(c, sz, col, &mut parts);
+            for (pc, psz, pcol) in parts {
+                if !box_blocks_course(pc, psz, gates, pad) {
+                    out.push((pc, psz, pcol));
+                }
             }
-            out.push((b.c, b.sz, b.col));
+        } else if !blocks {
+            out.push((c, sz, col));
         }
-        if out.len() < 10 {
-            out = build_landmarks(pal, terrain);
-            out.retain(|(c, sz, _)| !box_blocks_course(*c, *sz, gates, pad));
-        }
-        if pad.y > terrain.height(pad.x, pad.z) + 0.8 {
+    }
+
+    if out.len() < 10 {
+        out = build_landmarks(pal, terrain);
+        out.retain(|(c, sz, col)| is_water(&(*c, *sz, *col)) || !box_blocks_course(*c, *sz, gates, pad));
+    }
+    if pad.y > terrain.height(pad.x, pad.z) + 0.8 {
+        out.push((
+            Vec3::new(pad.x, pad.y - 0.35, pad.z),
+            Vec3::new(10.0, 0.7, 10.0),
+            Color::new(0.28, 0.30, 0.34, 1.0),
+        ));
+    }
+    // Solid course-start pad tarmac/path strip along ground races so the start
+    // path reads as physical textured ground with solid slab collision
+    if !gates.is_empty() && pad.y <= terrain.height(pad.x, pad.z) + 0.8 {
+        let g0 = &gates[0];
+        let to_g0 = g0.c - pad;
+        let dist = Vec2::new(to_g0.x, to_g0.z).length().clamp(6.0, 32.0);
+        let mid = pad + Vec3::new(to_g0.x, 0.0, to_g0.z).normalize_or_zero() * (dist * 0.5);
+        let gy = terrain.height(mid.x, mid.z);
+        if (gy - (pad.y - 0.06)).abs() < 1.2 {
             out.push((
-                Vec3::new(pad.x, pad.y - 0.35, pad.z),
-                Vec3::new(8.0, 0.6, 8.0),
-                Color::new(0.28, 0.30, 0.34, 1.0),
+                Vec3::new(mid.x, gy - 0.08, mid.z),
+                Vec3::new(9.0, 0.22, dist.min(24.0)),
+                Color::new(0.26, 0.26, 0.28, 1.0),
             ));
         }
-        return out;
     }
-    build_landmarks(pal, terrain)
+    out
 }
 
 fn build_world_obstacles(
@@ -9169,25 +9329,122 @@ varying lowp vec4 color;
 varying lowp vec2 uv;
 varying highp vec3 wpos;
 uniform sampler2D Texture;
+uniform sampler2D RtMap;
 uniform vec3 CamPos;
 uniform vec3 FogColor;
 uniform vec2 FogRange;
 uniform vec3 SunDir;
 uniform vec3 SunColor;
+uniform vec4 RtBounds;
+uniform vec2 RtYRange;
+uniform vec4 RtCfg;
+uniform vec3 DronePos;
+
+float rt_hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float rt_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = rt_hash(i);
+    float b = rt_hash(i + vec2(1.0, 0.0));
+    float c = rt_hash(i + vec2(0.0, 1.0));
+    float d = rt_hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
 void main() {
-    vec4 c = color * texture2D(Texture, uv);
     vec3 view = wpos - CamPos;
     float d = length(view);
     vec3 vdir = view / max(d, 0.001);
+    vec3 sdir = normalize(SunDir);
+
+    // Anti-tiling terrain sampling (breaks up repetitive floor grid) +
+    // close-range mineral/foliage grain for natural photoreal surfaces
+    vec4 tex_c = texture2D(Texture, uv);
+    if (RtCfg.y > 0.5) {
+        vec2 uv_macro = vec2(wpos.x * 0.78 - wpos.z * 0.62, wpos.x * 0.62 + wpos.z * 0.78) * 0.029;
+        vec2 uv_det = vec2(wpos.x * 0.42 + wpos.z * 0.91, -wpos.x * 0.91 + wpos.z * 0.42) * 0.14;
+        float n_macro = rt_noise(wpos.xz * 0.035);
+        float n_med = rt_noise(wpos.xz * 0.16);
+        vec4 t2 = texture2D(Texture, uv_macro);
+        vec4 t3 = texture2D(Texture, uv_det);
+        tex_c = mix(mix(tex_c, t2, smoothstep(0.25, 0.75, n_macro) * 0.65), t3, clamp(1.0 - d / 65.0, 0.0, 0.35));
+        float fine = (rt_noise(wpos.xz * 2.6) - 0.5) * 0.16 + (rt_noise(wpos.xz * 9.5) - 0.5) * 0.10;
+        float patch_tint = 0.88 + 0.24 * n_med;
+        tex_c.rgb *= patch_tint * (1.0 + fine * clamp(1.0 - d / 90.0, 0.0, 1.0));
+    } else {
+        float grit = (rt_noise(wpos.xz * 3.1 + wpos.y * 2.7) - 0.5) * 0.06;
+        tex_c.rgb *= 1.0 + grit * clamp(1.0 - d / 80.0, 0.0, 1.0);
+    }
+
+    vec4 c = color * tex_c;
+    vec3 lit = c.rgb;
+
+    // Efficient hybrid BVH/heightfield Raytraced Lighting pass (RtCfg.x = 1..4)
+    if (RtCfg.x >= 0.5) {
+        vec2 ruv = clamp((wpos.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
+        vec4 rt = texture2D(RtMap, ruv);
+        float sun_vis = rt.r;
+        float rtao = mix(0.25, 1.0, rt.g);
+        float rtgi = rt.b;
+        float inv_span = max(RtYRange.y, 1e-5);
+        float cell_top = RtYRange.x + rt.a / inv_span;
+
+        // Per-fragment shadow raymarch through the height/blocker acceleration map
+        // for crisp real-time shadows on doorways, skylights, ridges & paths
+        float march_steps = RtCfg.x * 4.0;
+        float march_vis = 1.0;
+        float step_dist = (RtCfg.y > 0.5) ? 2.4 : 1.6;
+        float start_d = (wpos.y < cell_top - 1.2) ? 1.8 : 0.9;
+        for (int k = 0; k < 16; k++) {
+            if (float(k) >= march_steps) break;
+            float t = start_d + float(k) * step_dist * (1.0 + float(k) * 0.12);
+            vec3 rp = wpos + sdir * t;
+            vec2 suv = clamp((rp.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
+            float blk = RtYRange.x + texture2D(RtMap, suv).a / inv_span;
+            float diff = blk - rp.y;
+            if (diff > 0.25) {
+                float penumbra = clamp(diff / (0.6 + t * 0.08), 0.0, 1.0);
+                march_vis = min(march_vis, 1.0 - penumbra * 0.88);
+            }
+        }
+        float local_sun = mix(sun_vis, sun_vis * march_vis, (wpos.y < cell_top - 1.2) ? 0.65 : 0.55);
+
+        // Dynamic drone contact ray-shadow on nearby terrain, paths & roofs
+        vec3 to_d = DronePos - wpos;
+        float proj = dot(to_d, sdir);
+        if (proj > 0.05 && proj < 18.0) {
+            float perp = length(to_d - sdir * proj);
+            float dshad = smoothstep(0.14, 0.42 + proj * 0.03, perp);
+            local_sun *= mix(0.32, 1.0, dshad);
+        }
+
+        float night_k = (RtCfg.z > 0.5) ? 0.22 : 1.0;
+        vec3 direct = SunColor * (0.55 * local_sun * night_k);
+        vec3 sky_fill = mix(FogColor, vec3(0.45, 0.58, 0.78), 0.4) * (0.48 * rtao * night_k);
+        vec3 bounce = mix(SunColor, vec3(0.95, 0.78, 0.58), 0.5) * (0.34 * rtgi * night_k);
+        lit = c.rgb * (0.32 * rtao + direct + sky_fill + bounce);
+
+        // HIGH / ULTRA (RtCfg.x >= 2.5): Fresnel sun/sky micro-specular gleam
+        if (RtCfg.x >= 2.5) {
+            vec3 hvec = normalize(sdir - vdir);
+            float ndh = max(hvec.y * 0.75 + 0.25, 0.0);
+            float spec = pow(ndh, (RtCfg.x >= 3.5) ? 36.0 : 20.0) * local_sun * 0.16 * night_k;
+            float fres = pow(1.0 - clamp(abs(vdir.y), 0.0, 1.0), 4.0) * 0.08 * rtao * night_k;
+            lit += SunColor * spec + FogColor * fres;
+        }
+    }
+
     float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     f = f * f * (3.0 - 2.0 * f);
-    // subtle valley mist + warm sun in-scattering in distant aerial haze
     float valley = exp(-max(wpos.y + 8.0, 0.0) * 0.022) * 0.12 * clamp(d / 280.0, 0.0, 1.0);
     float haze_amt = clamp(f * 0.92 + valley, 0.0, 0.95);
-    float sun_glow = pow(max(dot(vdir, normalize(SunDir)), 0.0), 6.0);
+    float sun_glow = pow(max(dot(vdir, sdir), 0.0), 6.0);
     vec3 fog_lit = mix(FogColor, SunColor, sun_glow * 0.35);
-    // gentle filmic S-curve contrast on lit world geometry
-    vec3 lit = mix(c.rgb, c.rgb * c.rgb * (3.0 - 2.0 * c.rgb), 0.16);
+    lit = mix(lit, lit * lit * (3.0 - 2.0 * lit), 0.16);
     gl_FragColor = vec4(mix(lit, fog_lit, haze_amt), c.a);
 }"#;
 
@@ -9210,8 +9467,12 @@ fn load_fog_material() -> Option<Material> {
             UniformDesc::new("FogRange", UniformType::Float2),
             UniformDesc::new("SunDir", UniformType::Float3),
             UniformDesc::new("SunColor", UniformType::Float3),
+            UniformDesc::new("RtBounds", UniformType::Float4),
+            UniformDesc::new("RtYRange", UniformType::Float2),
+            UniformDesc::new("RtCfg", UniformType::Float4),
+            UniformDesc::new("DronePos", UniformType::Float3),
         ],
-        ..Default::default()
+        textures: vec!["RtMap".to_string()],
     };
     match load_material(ShaderSource::Glsl { vertex: FOG_VS, fragment: FOG_FS }, params) {
         Ok(m) => Some(m),
@@ -9691,6 +9952,412 @@ fn make_window_texture() -> Texture2D {
     let t = Texture2D::from_image(&window_light_image());
     t.set_trilinear_mipmaps();
     t
+}
+
+/// Generate four procedural 256x256 tileable architectural textures:
+/// 0 = poured formwork concrete, 1 = running-bond brickwork,
+/// 2 = corrugated/ribbed steel cladding, 3 = architectural stone/glass facade.
+fn make_arch_textures() -> [Texture2D; 4] {
+    const N: u32 = 256;
+    let hash = |x: u32, y: u32, s: u32| -> f32 {
+        let mut h = x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263) ^ s.wrapping_mul(1442695041);
+        h = (h ^ (h >> 13)).wrapping_mul(1274126177);
+        ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
+    };
+    let mk = |fill: &dyn Fn(u32, u32) -> Color| -> Texture2D {
+        let mut img = Image::gen_image_color(N as u16, N as u16, WHITE);
+        for y in 0..N {
+            for x in 0..N {
+                img.set_pixel(x, y, fill(x, y));
+            }
+        }
+        let t = Texture2D::from_image(&img);
+        t.set_trilinear_mipmaps();
+        set_anisotropy(&t, 8);
+        set_repeat(&t);
+        t
+    };
+
+    // 0: Poured architectural concrete (formwork panels, tie bolts, water streaks, speckle)
+    let concrete = mk(&|x, y| {
+        let panel_x = x % 64;
+        let panel_y = y % 128;
+        let seam = if panel_x < 2 || panel_y < 2 { 0.80 } else { 1.0 };
+        let bolt = if (panel_x == 12 || panel_x == 52) && (panel_y == 20 || panel_y == 108) {
+            0.68
+        } else {
+            1.0
+        };
+        let coarse = hash(x / 4, y / 4, 11) * 0.08;
+        let fine = hash(x, y, 17) * 0.08;
+        let streak = ((x as f32 * 0.19).sin() * 0.5 + 0.5) * 0.04;
+        let v = (0.86 + coarse + fine - streak) * seam * bolt;
+        Color::new(v.clamp(0.0, 1.0), (v * 0.99).clamp(0.0, 1.0), (v * 0.96).clamp(0.0, 1.0), 1.0)
+    });
+
+    // 1: Running-bond brick masonry (mortar joints + per-brick kiln tint)
+    let brick = mk(&|x, y| {
+        let row = y / 16;
+        let ry = y % 16;
+        let x_off = if row % 2 == 1 { 16 } else { 0 };
+        let bx = (x + x_off) / 32;
+        let rx = (x + x_off) % 32;
+        if ry < 2 || rx < 2 {
+            let m = 0.72 + hash(x, y, 23) * 0.08;
+            return Color::new(m, m * 0.97, m * 0.92, 1.0);
+        }
+        let bt = hash(bx, row, 29);
+        let grain = hash(x, y, 31) * 0.10;
+        let edge = if ry == 2 || ry == 15 { 0.90 } else { 1.0 };
+        let r = ((0.84 + bt * 0.16 + grain) * edge).clamp(0.0, 1.0);
+        let g = ((0.76 + bt * 0.12 + grain) * edge).clamp(0.0, 1.0);
+        let b = ((0.70 + bt * 0.10 + grain) * edge).clamp(0.0, 1.0);
+        Color::new(r, g, b, 1.0)
+    });
+
+    // 2: Corrugated / ribbed industrial steel cladding with horizontal panel lap seams
+    let metal = mk(&|x, y| {
+        let rib = ((x as f32 / 16.0) * std::f32::consts::TAU).sin() * 0.12;
+        let seam = if y % 64 < 2 { 0.76 } else { 1.0 };
+        let rivet = if y % 64 == 5 && x % 16 == 8 { 1.08 } else { 1.0 };
+        let wear = hash(x / 2, y / 8, 41) * 0.06;
+        let v = ((0.88 + rib + wear) * seam * rivet).clamp(0.0, 1.0);
+        Color::new(v * 0.97, v * 0.99, v, 1.0)
+    });
+
+    // 3: Architectural daylight stone & recessed glass bay facade
+    let facade = mk(&|x, y| {
+        let cx = x % 32;
+        let cy = y % 48;
+        let in_win = cx >= 6 && cx < 26 && cy >= 10 && cy < 38;
+        if in_win {
+            // Glass pane with mullion + sky reflection gradient
+            if cx == 16 {
+                return Color::new(0.45, 0.47, 0.50, 1.0);
+            }
+            let sky_ref = (1.0 - (cy - 10) as f32 / 28.0) * 0.16;
+            let room = hash(x / 32, y / 48, 53) * 0.10;
+            return Color::new(0.24 + room + sky_ref * 0.7, 0.30 + room + sky_ref * 0.9, 0.38 + room + sky_ref, 1.0);
+        }
+        // Sill / lintel accent
+        if cy == 8 || cy == 9 || cy == 38 {
+            return Color::new(0.75, 0.75, 0.73, 1.0);
+        }
+        let g = 0.88 + hash(x, y, 59) * 0.08 - if cy == 0 { 0.08 } else { 0.0 };
+        Color::new(g, g * 0.98, g * 0.95, 1.0)
+    });
+
+    [concrete, brick, metal, facade]
+}
+
+fn classify_building_mat(sz: Vec3, col: Color, world: &str) -> usize {
+    if sz.y < 1.8 || (sz.x > 14.0 && sz.z > 14.0 && sz.y < 3.5) {
+        return 0; // concrete path, floor slab, foundation, bridge
+    }
+    let sat = (col.r.max(col.g).max(col.b) - col.r.min(col.g).min(col.b)).max(0.0);
+    let dark_steel = col.r < 0.36 && col.g < 0.38 && col.b < 0.42;
+    let painted_panel = sat > 0.42 || (sat > 0.16 && col.b > col.r * 0.85);
+    if painted_panel || dark_steel || (sz.x < 1.5 && sz.z < 1.5 && sz.y >= 4.0) {
+        return 2; // painted shipping container, steel truss, column, silo
+    }
+    let warm_brick = col.r > col.b * 1.25 && col.r > 0.38 && col.g < col.r * 0.85;
+    if warm_brick || (world == "Rudersdorf" && sz.y >= 4.0 && col.r > 0.35) {
+        return 1; // brick masonry
+    }
+    if sz.y >= 7.0 && sz.x >= 5.0 && sz.z >= 5.0 {
+        return 3; // urban multi-story facade
+    }
+    0 // concrete
+}
+
+fn push_textured_box(
+    batches: &mut [MeshBatch; 5],
+    bucket: usize,
+    c: Vec3,
+    h: Vec3,
+    col: Color,
+    tile_m: f32,
+) {
+    let sh = |k: f32| Color::new((col.r * k).min(1.0), (col.g * k).min(1.0), (col.b * k).min(1.0), col.a);
+    let faces = [
+        (Vec3::Y, Vec3::X, Vec3::Z, 1.00f32, 0.98f32),
+        (Vec3::NEG_Y, Vec3::X, Vec3::Z, 0.46, 0.46),
+        (Vec3::X, Vec3::Z, Vec3::Y, 0.86, 0.72),
+        (Vec3::NEG_X, Vec3::Z, Vec3::Y, 0.74, 0.62),
+        (Vec3::Z, Vec3::X, Vec3::Y, 0.80, 0.67),
+        (Vec3::NEG_Z, Vec3::X, Vec3::Y, 0.68, 0.56),
+    ];
+    let mb = &mut batches[bucket];
+    for (n, au, av, k_top, k_bot) in faces {
+        let p0 = c + n * h - au * h - av * h;
+        let p1 = c + n * h + au * h - av * h;
+        let p2 = c + n * h + au * h + av * h;
+        let p3 = c + n * h - au * h + av * h;
+        let uv_for = |p: Vec3| -> Vec2 {
+            if n.y.abs() > 0.5 {
+                vec2(p.x / tile_m, p.z / tile_m)
+            } else if n.x.abs() > 0.5 {
+                vec2(p.z / tile_m, -p.y / tile_m)
+            } else {
+                vec2(p.x / tile_m, -p.y / tile_m)
+            }
+        };
+        let (ct, cb) = (sh(k_top), sh(k_bot));
+        let cols = if n.y.abs() > 0.5 { [ct, ct, ct, ct] } else { [cb, cb, ct, ct] };
+        let m = mb.mesh(4);
+        let base = m.vertices.len() as u16;
+        for (idx, q) in [p0, p1, p2, p3].into_iter().enumerate() {
+            m.vertices.push(Vertex::new2(q, uv_for(q), cols[idx]));
+        }
+        m.indices.extend_from_slice(&[
+            base, base + 1, base + 2, base, base + 2, base + 3,
+            base, base + 2, base + 1, base, base + 3, base + 2,
+        ]);
+    }
+}
+
+/// Batched world-space UV building & freestyle structure meshes so every
+/// wall, pillar, container, bridge, path and tower carries crisp surface
+/// textures with ground/face AO instead of untextured flat cubes.
+fn build_building_batches(
+    landmarks: &[Landmark],
+    structs: &[Prop],
+    pal: &Palette,
+    city_night: bool,
+    arch_texs: &[Texture2D; 4],
+    win_tex: &Texture2D,
+) -> Vec<Mesh> {
+    let mut batches = [
+        MeshBatch::new(),
+        MeshBatch::new(),
+        MeshBatch::new(),
+        MeshBatch::new(),
+        MeshBatch::new(),
+    ];
+    let tile_of = [5.0f32, 3.6, 4.0, 9.0, 14.0];
+    for l in landmarks {
+        if is_water(l) {
+            continue;
+        }
+        let (c, sz, col) = *l;
+        let bucket = if city_night && sz.y >= 6.0 && sz.x >= 6.0 && sz.z >= 4.0 {
+            4
+        } else {
+            classify_building_mat(sz, col, &pal.world)
+        };
+        let draw_col = if bucket == 4 { WHITE } else { col };
+        push_textured_box(&mut batches, bucket, c, sz * 0.5, draw_col, tile_of[bucket]);
+    }
+    for s in structs {
+        let bucket = classify_building_mat(s.h * 2.0, s.col, &pal.world);
+        push_textured_box(&mut batches, bucket, s.c, s.h, s.col, tile_of[bucket]);
+    }
+    let mut out = Vec::new();
+    for (idx, b) in batches.into_iter().enumerate() {
+        let tex = if idx < 4 { arch_texs[idx].clone() } else { win_tex.clone() };
+        for mut m in b.out {
+            m.texture = Some(tex.clone());
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// Ray vs AABB slab hit test returning nearest hit distance t in (t_min, t_max].
+fn ray_aabb_hit(ro: Vec3, inv_rd: Vec3, c: Vec3, h: Vec3, t_max: f32) -> Option<f32> {
+    let bmin = c - h;
+    let bmax = c + h;
+    let tx1 = (bmin.x - ro.x) * inv_rd.x;
+    let tx2 = (bmax.x - ro.x) * inv_rd.x;
+    let ty1 = (bmin.y - ro.y) * inv_rd.y;
+    let ty2 = (bmax.y - ro.y) * inv_rd.y;
+    let tz1 = (bmin.z - ro.z) * inv_rd.z;
+    let tz2 = (bmax.z - ro.z) * inv_rd.z;
+    let tmin = tx1.min(tx2).max(ty1.min(ty2)).max(tz1.min(tz2)).max(0.05);
+    let tmax = tx1.max(tx2).min(ty1.max(ty2)).min(tz1.max(tz2)).min(t_max);
+    if tmax > tmin { Some(tmin) } else { None }
+}
+
+/// Build an efficient 128x128 world-space hybrid BVH/heightfield Raytraced
+/// Lighting map (R = soft sun visibility, G = sky RTAO, B = 1-bounce GI,
+/// A = normalized top blocker elevation for live shader interior raymarching).
+fn build_rt_lightmap(
+    terr: &Terrain,
+    landmarks: &[Landmark],
+    structs: &[Prop],
+    pal: &Palette,
+) -> (Texture2D, [f32; 4], [f32; 2]) {
+    const N: usize = 128;
+    const BUCKETS: usize = 32;
+    let (ox, oz, sx, sz) = active_map_bounds();
+    let inv_sx = 1.0 / sx.max(1.0);
+    let inv_sz = 1.0 / sz.max(1.0);
+
+    // Collect solid boxes into spatial hash grid for fast ray traversal
+    let mut boxes: Vec<(Vec3, Vec3)> = Vec::with_capacity(landmarks.len() + structs.len());
+    for l in landmarks {
+        if !is_water(l) {
+            boxes.push((l.0, l.1 * 0.5));
+        }
+    }
+    for s in structs {
+        boxes.push((s.c, s.h));
+    }
+
+    let mut grid_boxes: Vec<Vec<u16>> = vec![Vec::new(); BUCKETS * BUCKETS];
+    let mut top_h = vec![0.0f32; N * N];
+    let mut surf_h = vec![0.0f32; N * N];
+    let mut min_h = f32::INFINITY;
+    let mut max_h = f32::NEG_INFINITY;
+
+    for j in 0..N {
+        let z = oz + (j as f32 + 0.5) / N as f32 * sz;
+        for i in 0..N {
+            let x = ox + (i as f32 + 0.5) / N as f32 * sx;
+            let h = terr.height(x, z);
+            top_h[j * N + i] = h;
+            surf_h[j * N + i] = h;
+            min_h = min_h.min(h);
+            max_h = max_h.max(h);
+        }
+    }
+
+    for (bi, &(c, h)) in boxes.iter().enumerate() {
+        let bi_u = bi as u16;
+        let gx0 = (((c.x - h.x - ox) * inv_sx * BUCKETS as f32).floor() as i32).clamp(0, BUCKETS as i32 - 1);
+        let gx1 = (((c.x + h.x - ox) * inv_sx * BUCKETS as f32).floor() as i32).clamp(0, BUCKETS as i32 - 1);
+        let gz0 = (((c.z - h.z - oz) * inv_sz * BUCKETS as f32).floor() as i32).clamp(0, BUCKETS as i32 - 1);
+        let gz1 = (((c.z + h.z - oz) * inv_sz * BUCKETS as f32).floor() as i32).clamp(0, BUCKETS as i32 - 1);
+        for bz in gz0..=gz1 {
+            for bx in gx0..=gx1 {
+                grid_boxes[bz as usize * BUCKETS + bx as usize].push(bi_u);
+            }
+        }
+        let ix0 = (((c.x - h.x - ox) * inv_sx * N as f32).floor() as i32).clamp(0, N as i32 - 1);
+        let ix1 = (((c.x + h.x - ox) * inv_sx * N as f32).ceil() as i32).clamp(0, N as i32 - 1);
+        let iz0 = (((c.z - h.z - oz) * inv_sz * N as f32).floor() as i32).clamp(0, N as i32 - 1);
+        let iz1 = (((c.z + h.z - oz) * inv_sz * N as f32).ceil() as i32).clamp(0, N as i32 - 1);
+        let btop = c.y + h.y;
+        max_h = max_h.max(btop);
+        for j in iz0..=iz1 {
+            for i in ix0..=ix1 {
+                let idx = j as usize * N + i as usize;
+                if btop > top_h[idx] {
+                    top_h[idx] = btop;
+                }
+            }
+        }
+    }
+
+    if !min_h.is_finite() || !max_h.is_finite() || max_h <= min_h + 1.0 {
+        min_h = -10.0;
+        max_h = 100.0;
+    }
+    let span = (max_h - min_h).max(4.0);
+    let inv_span = 1.0 / span;
+
+    let sample_top = |x: f32, z: f32| -> f32 {
+        let u = ((x - ox) * inv_sx * (N - 1) as f32).clamp(0.0, (N - 1) as f32);
+        let v = ((z - oz) * inv_sz * (N - 1) as f32).clamp(0.0, (N - 1) as f32);
+        top_h[v as usize * N + u as usize]
+    };
+
+    let sun = pal.sun.normalize();
+    let tan1 = sun.cross(Vec3::Y).normalize_or_zero();
+    let tan2 = sun.cross(tan1).normalize_or_zero();
+    let cell_step = (sx.min(sz) / N as f32).clamp(1.5, 16.0);
+    let sun_jit = [
+        Vec3::ZERO,
+        tan1 * 0.035 + tan2 * 0.025,
+        -tan1 * 0.035 + tan2 * 0.020,
+        tan2 * -0.04,
+    ];
+    let ao_dirs = [
+        Vec3::new(0.80, 0.52, 0.0).normalize(),
+        Vec3::new(-0.80, 0.52, 0.0).normalize(),
+        Vec3::new(0.0, 0.52, 0.80).normalize(),
+        Vec3::new(0.0, 0.52, -0.80).normalize(),
+        Vec3::new(0.56, 0.58, 0.56).normalize(),
+        Vec3::new(-0.56, 0.58, 0.56).normalize(),
+        Vec3::new(0.56, 0.58, -0.56).normalize(),
+        Vec3::new(-0.56, 0.58, -0.56).normalize(),
+    ];
+
+    let mut img = Image::gen_image_color(N as u16, N as u16, WHITE);
+    for j in 0..N {
+        let z = oz + (j as f32 + 0.5) / N as f32 * sz;
+        for i in 0..N {
+            let x = ox + (i as f32 + 0.5) / N as f32 * sx;
+            let base_y = surf_h[j * N + i] + 0.35;
+            let ro = Vec3::new(x, base_y, z);
+
+            let bx = (((x - ox) * inv_sx * BUCKETS as f32) as i32).clamp(0, BUCKETS as i32 - 1) as usize;
+            let bz = (((z - oz) * inv_sz * BUCKETS as f32) as i32).clamp(0, BUCKETS as i32 - 1) as usize;
+            let local_boxes = &grid_boxes[bz * BUCKETS + bx];
+
+            // 1. 4 jittered direct sun shadow rays (heightfield + local AABB exact trace)
+            let mut sun_hits = 0.0f32;
+            for jdir in &sun_jit {
+                let rd = (sun + *jdir).normalize();
+                let inv_rd = Vec3::new(
+                    if rd.x.abs() > 1e-5 { 1.0 / rd.x } else { 1e5 },
+                    if rd.y.abs() > 1e-5 { 1.0 / rd.y } else { 1e5 },
+                    if rd.z.abs() > 1e-5 { 1.0 / rd.z } else { 1e5 },
+                );
+                let mut occ = 0.0f32;
+                for &bi in local_boxes {
+                    let (bc, bh) = boxes[bi as usize];
+                    if ray_aabb_hit(ro, inv_rd, bc, bh, 48.0).is_some() {
+                        occ = 1.0;
+                        break;
+                    }
+                }
+                if occ < 1.0 {
+                    for s in 1..=14 {
+                        let t = (s as f32) * cell_step * (1.0 + s as f32 * 0.14);
+                        let p = ro + rd * t;
+                        if sample_top(p.x, p.z) > p.y {
+                            occ = 1.0;
+                            break;
+                        }
+                    }
+                }
+                sun_hits += 1.0 - occ;
+            }
+            let sun_vis = sun_hits * 0.25;
+
+            // 2. 8 cosine hemisphere sky AO + 1-bounce indirect sun GI
+            let mut sky_open = 0.0f32;
+            let mut bounce = 0.0f32;
+            for &rd in &ao_dirs {
+                let mut occluded = false;
+                for s in 1..=7 {
+                    let t = s as f32 * 3.8;
+                    let p = ro + rd * t;
+                    let th = sample_top(p.x, p.z);
+                    if th > p.y {
+                        occluded = true;
+                        // 1-bounce check: if the blocker surface faces sunlight, bounce warm GI
+                        let sun_p = p + sun * 8.0;
+                        if sample_top(sun_p.x, sun_p.z) <= sun_p.y + 1.0 {
+                            bounce += 1.0 / (1.0 + t * 0.15);
+                        }
+                        break;
+                    }
+                }
+                if !occluded {
+                    sky_open += 1.0;
+                }
+            }
+            let rtao = (sky_open / ao_dirs.len() as f32).clamp(0.15, 1.0);
+            let rtgi = ((bounce / ao_dirs.len() as f32) * 1.8 + sun_vis * 0.22).clamp(0.0, 1.0);
+            let h_norm = ((top_h[j * N + i] - min_h) * inv_span).clamp(0.0, 1.0);
+            img.set_pixel(i as u32, j as u32, Color::new(sun_vis, rtao, rtgi, h_norm));
+        }
+    }
+    let tex = Texture2D::from_image(&img);
+    tex.set_filter(FilterMode::Linear);
+    (tex, [ox, oz, inv_sx, inv_sz], [min_h, inv_span])
 }
 
 /// issue #77 + #125 together: the ring now carries the original's teal/white
@@ -10294,6 +10961,7 @@ async fn main() {
     let ring_tex = make_gate_ring_texture();
     let tear_tex = make_teardrop_texture();
     let win_tex = make_window_texture();
+    let arch_texs = make_arch_textures();
     let glare_mat = load_glare_material();
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15)
@@ -10503,6 +11171,11 @@ async fn main() {
     // issue #121: render scale; TRYP_RSCALE=<index> forces it headless
     let mut set_rscale = default_rscale();
     let rscale_env: Option<usize> = std::env::var("TRYP_RSCALE").ok().and_then(|v| v.parse().ok());
+    let mut set_rt = od.rt;
+    let mut rt_map_state: Option<(Texture2D, [f32; 4], [f32; 2])> = None;
+    let mut rt_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
+    let mut bldg_meshes: Vec<Mesh> = Vec::new();
+    let mut bldg_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
     let mut scene_rt: Option<(RenderTarget, u32, u32)> = None;
     // issue #22 v2: analog VTX post-process pass state
     let mut vtx_fx: VtxFx = VtxFx::default();
@@ -10528,6 +11201,7 @@ async fn main() {
         set_night = o.night;
         set_cb = set_cb || o.cb_gates;
         set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
+        set_rt = o.rt.min(RT_QUALITY_NAMES.len() - 1);
         binds = o.keys;
         if binds != key_binds_defaults() {
             // issue #124: make a reloaded custom binding visible headless
@@ -10566,6 +11240,7 @@ async fn main() {
                         set_night,
                         set_cb,
                         set_rscale,
+                        set_rt,
                         binds,
                     ));
                     eprintln!(
@@ -11232,6 +11907,7 @@ async fn main() {
                 format!("NIGHT MODE     {}", onoff(set_night)),
                 format!("COLOURBLIND    {}", onoff(set_cb)),
                 format!("RENDER SCALE   {:.2}x", RENDER_SCALES[set_rscale]),
+                format!("RT LIGHTING    {}", RT_QUALITY_NAMES[set_rt]),
                 format!(
                     "KEY BINDINGS     {}",
                     if binds == key_binds_defaults() { "DEFAULT" } else { "CUSTOM" }
@@ -11643,6 +12319,7 @@ async fn main() {
                             set_night,
                             set_cb,
                             set_rscale,
+                            set_rt,
                             binds,
                         ));
                         eprintln!(
@@ -11714,11 +12391,12 @@ async fn main() {
                     13 => set_night = !set_night,
                     14 => set_cb = !set_cb,
                     15 => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
-                    // 16 (KEY BINDINGS) is handled by the caller: the
+                    16 => set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir),
+                    // 17 (KEY BINDINGS) is handled by the caller: the
                     // closure must not capture menu_sub/menu_sel or every
                     // later use of them conflicts with its borrow
-                    16 => {}
-                    17 => {
+                    17 => {}
+                    18 => {
                         cal_phase = 1;
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
@@ -11744,6 +12422,7 @@ async fn main() {
                     set_night,
                     set_cb,
                     set_rscale,
+                    set_rt,
                     binds,
                 ));
             };
@@ -11918,7 +12597,7 @@ async fn main() {
                         // options rows are live settings: clicking cycles them
                         cycle_opt(act, 1);
                         // issue #124: the KEY BINDINGS row opens the capture list
-                        if act == 16 {
+                        if act == 17 {
                             menu_sub = 6;
                             menu_sel = 0;
                         }
@@ -12477,7 +13156,15 @@ async fn main() {
             // obstacles are hard bodies (issue #29); breakable ones snap or
             // topple when hit hard enough (issue #30)
             for o in obstacles.iter_mut() {
+                let pre_v = drone.vel;
                 if o.collide(&mut drone.pos, &mut drone.vel) {
+                    let dv = (drone.vel - pre_v).length();
+                    if dv > CRASH_GROUND_V && drone.crash_t <= 0.0 {
+                        drone.crash(dv, (drone.vel - pre_v).normalize_or_zero());
+                    } else if dv > 0.5 {
+                        drone.ev_bump = true;
+                        drone.ev_pan = drone.pan_from_normal((drone.vel - pre_v).normalize_or_zero());
+                    }
                     eprintln!(
                         "hit obstacle {} {:?} r={:.1}{}",
                         if o.tree { "tree" } else { "rock" },
@@ -12500,7 +13187,7 @@ async fn main() {
                 drone.collide_aabb(s.c, s.h, DRONE_R);
             }
             for l in &landmarks {
-                if is_building(l) {
+                if !is_water(l) {
                     drone.collide_aabb(l.0, l.1 * 0.5, DRONE_R);
                 }
             }
@@ -13341,20 +14028,45 @@ async fn main() {
             let cfwd = (cam.target - cam.position).normalize();
             draw_mesh(&build_wash(&wash, cfwd, &cloud_tex, &frustum));
         }
+        let rkey = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), structs.len(), set_night);
+        if rkey != rt_key || rt_map_state.is_none() {
+            rt_map_state = Some(build_rt_lightmap(&terrain, &landmarks, &structs, &cur_pal));
+            rt_key = rkey.clone();
+        }
+        let city_night = city_windows_on(set_night, world_kind(&cur_pal.world));
+        if rkey != bldg_key {
+            bldg_meshes = build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex);
+            bldg_key = rkey;
+        }
         if let Some(m) = &fog_mat {
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
             m.set_uniform("FogRange", vec2(cur_pal.fog.0, cur_pal.fog.1));
             m.set_uniform("SunDir", cur_pal.sun);
             m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
+            if let Some((ref rtex, rb, ry)) = rt_map_state {
+                m.set_texture("RtMap", rtex.clone());
+                m.set_uniform("RtBounds", Vec4::new(rb[0], rb[1], rb[2], rb[3]));
+                m.set_uniform("RtYRange", Vec2::new(ry[0], ry[1]));
+            }
+            m.set_uniform(
+                "RtCfg",
+                Vec4::new(set_rt as f32, 1.0, if set_night { 1.0 } else { 0.0 }, get_time() as f32),
+            );
+            m.set_uniform("DronePos", drone.pos);
             gl_use_material(m);
         }
 
         // ---- world ----
-        // quarry basin ground: tiled draw_plane (proven path); heightfield
-        // draw_mesh mystery: same mesh invisible from above, visible from below
+        // quarry basin ground: anti-tiling shader + RT shadow/GI
         draw_mesh(&relief);
         draw_mesh(&cliffs);
+        if let Some(m) = &fog_mat {
+            m.set_uniform(
+                "RtCfg",
+                Vec4::new(set_rt as f32, 0.0, if set_night { 1.0 } else { 0.0 }, get_time() as f32),
+            );
+        }
         // boulder scatter off the corridor (the promo quarry floor is rock,
         // not just grass)
         draw_mesh(&rocks);
@@ -13697,19 +14409,14 @@ async fn main() {
         // issue #107: at night the city skyline reads inhabited - big
         // landmark bodies carry the warm window grid, mansards / bands /
         // shopfronts keep their plain colours
-        let city_night = city_windows_on(set_night, world_kind(&cur_pal.world));
-        for (c, sz, col) in &landmarks {
-            // frustum cull (issue #120): skip boxes fully off screen
-            if frustum.sees(*c, sz.length() * 0.5) {
-                // near buildings carry the framed #216 windows instead of
-                // the printed grid texture
-                let near = Vec2::new(c.x - cam.position.x, c.z - cam.position.z).length()
-                    < FACADE_NEAR + sz.xz().length() * 0.5;
-                if city_night && !near && sz.y >= 6.0 && sz.x >= 6.0 && sz.z >= 4.0 {
-                    draw_cube(*c, *sz, Some(&win_tex), Color::new(1.0, 1.0, 1.0, 1.0));
-                } else {
-                    draw_cube(*c, *sz, None, *col);
-                }
+        // Textured architectural building & freestyle structure batches
+        // (concrete, brick, metal, daylight facades, or night window grid)
+        for m in &bldg_meshes {
+            draw_mesh(m);
+        }
+        for l in &landmarks {
+            if is_water(l) && frustum.sees(l.0, l.1.length() * 0.5) {
+                draw_cube(l.0, l.1, None, l.2);
             }
         }
         // lit windows in city worlds at night (issue #107)
@@ -13768,12 +14475,7 @@ async fn main() {
                 }
             }
         }
-        // freestyle structures: same frustum-culled box pass as landmarks
-        for s in &structs {
-            if frustum.sees(s.c, s.h.length()) {
-                draw_cube(s.c, s.h * 2.0, None, s.col);
-            }
-        }
+        // freestyle structures now render as textured BuildingBatches above
         // gates
         for (i, g) in gates.iter().enumerate() {
             let side = g.side(); // lateral
@@ -19015,5 +19717,82 @@ mod fjordgates229_tests {
         // the dome peaks over the course centre and fades to the sea
         assert!(island_dome("Fjordland", 0.0, -430.0) > 45.0);
         assert!(island_dome("Fjordland", 0.0, -2000.0) < 0.1);
+    }
+}
+
+#[cfg(test)]
+mod realism_collision_rt_tests {
+    use super::*;
+
+    #[test]
+    fn non_building_paths_and_low_slabs_collide_while_floor_under_gates_stays() {
+        // Path/bridge slab under a gate is kept by box_blocks_course
+        let pad = Vec3::new(0.0, 0.5, 0.0);
+        let g0 = Gate { c: Vec3::new(0.0, 1.0, -30.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 };
+        let path_slab = (Vec3::new(0.0, 0.25, -30.0), Vec3::new(10.0, 0.5, 20.0), Color::new(0.3, 0.3, 0.3, 1.0));
+        assert!(!box_blocks_course(path_slab.0, path_slab.1, &[g0], pad));
+        assert!(!is_building(&path_slab) && !is_water(&path_slab));
+
+        // Low concrete wall / barrier (< 6 m tall) still pushes the drone out via collide_aabb
+        let mut d = Drone::new();
+        d.pos = Vec3::new(0.0, 1.1, 0.0);
+        d.vel = Vec3::new(0.0, -10.0, 0.0);
+        d.collide_aabb(Vec3::new(0.0, 0.5, 0.0), Vec3::new(5.0, 0.5, 5.0), DRONE_R);
+        assert!(d.pos.y >= 1.0 + DRONE_R - 1e-4, "solid collision on low slab: {:?}", d.pos);
+    }
+
+    #[test]
+    fn tree_cylinder_collides_at_mid_trunk_height() {
+        let mut pine = Obstacle::new(Vec3::ZERO, 2.0, Species::Pine);
+        // 5.0 m above ground is within pine canopy/trunk height, previously missed by 3D ground sphere
+        let mut p = Vec3::new(2.2, 5.0, 0.0);
+        let mut v = Vec3::new(-4.0, 0.0, 0.0);
+        assert!(pine.collide(&mut p, &mut v), "tree must collide at 5 m height");
+        assert!(p.x >= 3.09 && v.x > 0.0);
+    }
+
+    #[test]
+    fn hollow_building_allows_fly_through_and_collides_with_walls() {
+        let mut parts = Vec::new();
+        let center = Vec3::new(100.0, 10.0, -200.0);
+        expand_hollow_building(center, Vec3::new(24.0, 20.0, 24.0), Color::new(0.6, 0.6, 0.6, 1.0), &mut parts);
+        assert!(parts.len() >= 16, "hollow building decomposed into parts");
+        // Flying straight through the center bay at y=3.0 (above 0.5m slab, below 5.8m lintel) hits nothing
+        let mut d = Drone::new();
+        d.pos = Vec3::new(100.0, 3.0, -200.0);
+        let orig = d.pos;
+        for (pc, psz, _) in &parts {
+            d.collide_aabb(*pc, *psz * 0.5, DRONE_R);
+        }
+        assert!((d.pos - orig).length() < 1e-5, "interior bay blocked at {:?}", d.pos);
+    }
+
+    #[test]
+    fn ray_aabb_and_material_classification_and_rt_option_migration() {
+        let hit = ray_aabb_hit(
+            Vec3::new(0.0, 2.0, -10.0),
+            Vec3::new(1e5, 1e5, 1.0),
+            Vec3::new(0.0, 2.0, 0.0),
+            Vec3::new(2.0, 2.0, 2.0),
+            50.0,
+        );
+        assert!(hit.is_some_and(|t| (t - 8.0).abs() < 1e-3), "hit={hit:?}");
+
+        assert_eq!(classify_building_mat(Vec3::new(10.0, 0.5, 10.0), Color::new(0.4, 0.4, 0.4, 1.0), "Paris"), 0);
+        assert_eq!(classify_building_mat(Vec3::new(8.0, 12.0, 8.0), Color::new(0.62, 0.32, 0.22, 1.0), "Rudersdorf"), 1);
+        assert_eq!(classify_building_mat(Vec3::new(3.0, 3.0, 12.0), Color::new(0.8, 0.2, 0.2, 1.0), "Forges"), 2);
+        assert_eq!(classify_building_mat(Vec3::new(12.0, 20.0, 12.0), Color::new(0.75, 0.74, 0.72, 1.0), "Paris"), 3);
+
+        // Migrate v2 options.json missing `rt` field -> defaults to MEDIUM (2)
+        let mut v = serde_json::json!({
+            "wind": 2, "rate": 1, "audio": 4, "expo": 2, "fov": 2,
+            "sens": 5, "dz": 2, "sticks": true, "invert": true, "music": true,
+            "minimap": true, "version": 2
+        });
+        let (o, migrated) = migrate_opts(&mut v).unwrap();
+        assert_eq!(o.rt, default_rt());
+        assert_eq!(RT_QUALITY_NAMES[o.rt], "MEDIUM");
+        assert!(migrated.contains(&"rt".to_string()));
+        assert_eq!(o.version, OPTIONS_VERSION);
     }
 }
