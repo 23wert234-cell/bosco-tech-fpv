@@ -6369,6 +6369,45 @@ fn draw_furniture(f: &Furn, t: f32) {
     }
 }
 
+/// Issue #38: one guided training step.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TrainKind {
+    /// hover within r metres of (x, z)
+    Hover(f32, f32),
+    /// fly through the ring at (x, z)
+    Gate(f32, f32),
+    /// complete any named flip
+    Trick,
+}
+
+/// The quarry guided course: hover, gate, flip.
+fn train_steps() -> Vec<(TrainKind, &'static str)> {
+    vec![
+        (TrainKind::Hover(0.0, -30.0), "HOVER OVER THE PAD AHEAD"),
+        (TrainKind::Gate(0.0, -90.0), "FLY THROUGH THE RING AHEAD"),
+        (TrainKind::Trick, "COMPLETE ONE FLIP"),
+    ]
+}
+
+/// Hover law: inside the radius, slow enough, held long enough.
+fn train_hover_ok(dist_xz: f32, speed: f32, hold: f32, r: f32) -> bool {
+    dist_xz < r && speed < 1.2 && hold > 0.6
+}
+
+/// Gate law: the drone crossed the ring plane between prev and cur.
+fn train_gate_cross(prev: Vec3, cur: Vec3, c: Vec3, yaw: f32, lat: f32, dy: f32) -> bool {
+    let n = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+    let p = Vec3::new(-n.z, 0.0, n.x);
+    let a = (prev - c).dot(n);
+    let b = (cur - c).dot(n);
+    a * b <= 0.0 && (cur - c).dot(p).abs() < lat && (cur.y - c.y).abs() < dy
+}
+
+/// Step advance: never past the last step.
+fn train_advance(step: usize, total: usize) -> usize {
+    (step + 1).min(total)
+}
+
 fn conf() -> macroquad::conf::Conf {
     let mut c = macroquad::conf::Conf::default();
     c.miniquad_conf.window_title = "BOSCO TECH FPV".into();
@@ -9293,7 +9332,22 @@ async fn main() {
             eprintln!("furn: {:?} sign={}", f.p, f.sign);
         }
     }
+    // issue #38: guided training run state
+    let mut training = std::env::var("TRYP_TRAIN").is_ok();
+    let mut train_step = 0usize;
+    let mut train_hold = 0.0f32;
+    let mut train_prev = Vec3::ZERO;
+    let mut train_pop = 0.0f32;
+    let mut train_pop_txt = String::new();
+    let mut train_done = false;
+    let mut train_trick_hit = false;
     let mut obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain, &landmarks, &[]);
+    // issue #38: training runs are forgiving - obstacles never break
+    if training {
+        for o in obstacles.iter_mut() {
+            o.hp = f32::INFINITY;
+        }
+    }
     // issue #184: one batched leaf-card + ground-foliage mesh per world
     let mut foliage = build_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &[]);
     let mut foliage_broken = 0usize;
@@ -10525,6 +10579,10 @@ async fn main() {
                         info_from = row.clone();
                         match row.as_str() {
                             "TRAINING" => {
+                                // issue #38: the guided quarry course, not a
+                                // plain freestyle run
+                                sel_world = 0;
+                                training = true;
                                 race_mode = 1;
                                 start_race = true;
                             }
@@ -10754,6 +10812,17 @@ async fn main() {
                 }
                 // issue #182: scatter after the structures so it can avoid them
                 obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain, &landmarks, &structs);
+                // issue #38: forgiving training + a fresh step sequence
+                if training {
+                    for o in obstacles.iter_mut() {
+                        o.hp = f32::INFINITY;
+                    }
+                    train_step = 0;
+                    train_hold = 0.0;
+                    train_done = false;
+                    train_pop = 0.0;
+                    train_trick_hit = false;
+                }
                 if !structs.is_empty() && std::env::var("TRYP_NOROCKS").is_err() {
                     rocks = build_rocks(&terrain, &landmarks, &structs);
                 }
@@ -11340,6 +11409,9 @@ async fn main() {
                 drone.vel = Vec3::ZERO;
             }
             for (name, _) in trick_track.step(drone.rot) {
+                if training {
+                    train_trick_hit = true;
+                }
                 trick_score += 1.0;
                 trick_pending = true;
                 trick_dirty = false;
@@ -11362,6 +11434,57 @@ async fn main() {
                     }
                 }
             }
+        }
+        // issue #38: guided training steps - hint, complete on action, skip
+        if training && !menu && drone.racing {
+            let steps = train_steps();
+            if is_key_pressed(KeyCode::K) {
+                train_step = train_advance(train_step, steps.len());
+                train_hold = 0.0;
+                train_pop = 1.0;
+                train_pop_txt = "STEP SKIPPED".to_string();
+                train_done = train_step >= steps.len();
+            }
+            if !train_done {
+                let (kind, _hint) = steps[train_step];
+                let done = match kind {
+                    TrainKind::Hover(x, z) => {
+                        let d = Vec3::new(drone.pos.x - x, 0.0, drone.pos.z - z).length();
+                        let in_zone = d < 6.0 && drone.vel.length() < 1.2;
+                        if in_zone {
+                            train_hold += dt;
+                        } else {
+                            train_hold = 0.0;
+                        }
+                        train_hover_ok(d, drone.vel.length(), train_hold, 6.0)
+                    }
+                    TrainKind::Gate(x, z) => {
+                        let c = Vec3::new(x, terrain.height(x, z) + 4.0, z);
+                        train_gate_cross(train_prev, drone.pos, c, 0.0, 4.0, 6.0)
+                    }
+                    TrainKind::Trick => {
+                        let hit = train_trick_hit;
+                        train_trick_hit = false;
+                        hit
+                    }
+                };
+                if done {
+                    train_step = train_advance(train_step, steps.len());
+                    train_hold = 0.0;
+                    train_pop = 1.2;
+                    train_done = train_step >= steps.len();
+                    train_pop_txt = if train_done {
+                        "TRAINING COMPLETE".to_string()
+                    } else {
+                        "STEP DONE".to_string()
+                    };
+                    eprintln!("train: step {} done", train_step);
+                }
+            }
+            if train_pop > 0.0 {
+                train_pop -= dt;
+            }
+            train_prev = drone.pos;
         }
         if challenge_t > 0.0 && drone.racing && drone.race_t > challenge_t {
             if !challenge_missed {
@@ -13236,6 +13359,49 @@ async fn main() {
                 30.0,
                 Color::new(0.5, 1.0, 0.75, a),
             );
+        }
+        // issue #38: training hint line, step flash and the target ring
+        if training && !menu {
+            let steps = train_steps();
+            let cur = train_step.min(steps.len() - 1);
+            let msg = if train_done {
+                "TRAINING COMPLETE - free fly, K or ESC back".to_string()
+            } else {
+                format!(
+                    "TRAINING {}/{} · {} - K SKIP",
+                    cur + 1,
+                    steps.len(),
+                    steps[cur].1
+                )
+            };
+            let w = measure_text(&msg, None, 22, 1.0).width;
+            hud_text(
+                &msg,
+                (screen_width() - w) / 2.0,
+                screen_height() * 0.62,
+                22.0,
+                Color::new(0.55, 0.9, 1.0, 0.9),
+            );
+            if !train_done {
+                if let TrainKind::Gate(x, z) = steps[cur].0 {
+                    let gy = terrain.height(x, z);
+                    let col = Color::new(0.9, 0.8, 0.2, 1.0);
+                    draw_cube(Vec3::new(x - 3.0, gy + 2.0, z), vec3(0.3, 4.0, 0.3), None, col);
+                    draw_cube(Vec3::new(x + 3.0, gy + 2.0, z), vec3(0.3, 4.0, 0.3), None, col);
+                    draw_cube(Vec3::new(x, gy + 4.2, z), vec3(6.6, 0.3, 0.3), None, col);
+                }
+            }
+            if train_pop > 0.0 {
+                let fa = train_pop.min(0.4) / 0.4;
+                let w2 = measure_text(&train_pop_txt, None, 26, 1.0).width;
+                hud_text(
+                    &train_pop_txt,
+                    (screen_width() - w2) / 2.0,
+                    screen_height() * 0.3,
+                    26.0,
+                    Color::new(0.5, 1.0, 0.75, fa),
+                );
+            }
         }
         // next-gate marker: a diamond on the opening with its distance, or
         // an edge arrow when the gate is off-screen / behind the camera
@@ -16927,5 +17093,39 @@ mod megabando217_tests {
             let cx = pal.course.center_x(l.0.z, pal.seed);
             assert!((l.0.x - cx).abs() - l.1.x * 0.5 >= clear, "dressing on the race line at {:?}", l.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod train38_tests {
+    use super::*;
+
+    #[test]
+    fn hover_law_needs_zone_speed_and_hold() {
+        assert!(train_hover_ok(5.0, 1.0, 0.7, 6.0));
+        assert!(!train_hover_ok(5.0, 1.0, 0.5, 6.0), "hold too short");
+        assert!(!train_hover_ok(7.0, 1.0, 5.0, 6.0), "outside the radius");
+        assert!(!train_hover_ok(5.0, 2.0, 5.0, 6.0), "too fast");
+    }
+
+    #[test]
+    fn gate_law_needs_a_plane_crossing_inside_the_ring() {
+        let c = Vec3::new(0.0, 4.0, 0.0);
+        assert!(train_gate_cross(Vec3::ZERO + Vec3::Z * 10.0 + c, Vec3::ZERO - Vec3::Z * 10.0 + c, c, 0.0, 4.0, 6.0));
+        assert!(
+            !train_gate_cross(Vec3::new(8.0, 4.0, 10.0), Vec3::new(8.0, 4.0, -10.0), c, 0.0, 4.0, 6.0),
+            "outside the ring laterally"
+        );
+        assert!(
+            !train_gate_cross(Vec3::new(0.0, 4.0, -10.0), Vec3::new(0.0, 4.0, -20.0), c, 0.0, 4.0, 6.0),
+            "never crossed the plane"
+        );
+    }
+
+    #[test]
+    fn step_advance_stops_at_the_last_step() {
+        assert_eq!(train_advance(0, 3), 1);
+        assert_eq!(train_advance(2, 3), 3);
+        assert_eq!(train_advance(3, 3), 3);
     }
 }
