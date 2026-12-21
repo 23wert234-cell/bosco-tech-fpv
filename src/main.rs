@@ -1714,6 +1714,8 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             }
             gv[v].color = shade(gv[v].color, k, pal.sun_col);
             cv[v].color = shade(cv[v].color, k, pal.sun_col);
+            gv[v].normal = Vec4::new(n.x, n.y, n.z, 0.86);
+            cv[v].normal = Vec4::new(n.x, n.y, n.z, 0.76);
         }
     }
     // Skirt + far apron: the 2 km sheet ends in open air, so flying past
@@ -9308,9 +9310,11 @@ const FOG_VS: &str = r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
 attribute vec4 color0;
+attribute vec4 normal;
 varying lowp vec2 uv;
 varying lowp vec4 color;
 varying highp vec3 wpos;
+varying highp vec4 v_nrm;
 uniform mat4 Model;
 uniform mat4 Projection;
 void main() {
@@ -9319,6 +9323,7 @@ void main() {
     wpos = w.xyz;
     color = color0 / 255.0;
     uv = texcoord;
+    v_nrm = normal;
 }"#;
 
 const FOG_FS: &str = r#"#version 100
@@ -9328,6 +9333,7 @@ precision highp float;
 varying lowp vec4 color;
 varying lowp vec2 uv;
 varying highp vec3 wpos;
+varying highp vec4 v_nrm;
 uniform sampler2D Texture;
 uniform sampler2D RtMap;
 uniform vec3 CamPos;
@@ -9355,15 +9361,27 @@ float rt_noise(vec2 p) {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+vec3 aces_tonemap(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
 void main() {
     vec3 view = wpos - CamPos;
     float d = length(view);
     vec3 vdir = view / max(d, 0.001);
     vec3 sdir = normalize(SunDir);
 
+    // Base surface normal (vertex normal when provided, else world up)
+    vec3 N = (dot(v_nrm.xyz, v_nrm.xyz) > 0.1) ? normalize(v_nrm.xyz) : vec3(0.0, 1.0, 0.0);
+    float rough = (v_nrm.w > 0.05) ? clamp(v_nrm.w, 0.22, 0.92) : 0.82;
+
     // Anti-tiling terrain sampling (breaks up repetitive floor grid) +
-    // close-range mineral/foliage grain for natural photoreal surfaces
+    // close-range mineral/foliage grain & bump relief
     vec4 tex_c = texture2D(Texture, uv);
+    float bump_l = dot(tex_c.rgb, vec3(0.299, 0.587, 0.114));
+    float bump_x = dot(texture2D(Texture, uv + vec2(0.004, 0.0)).rgb, vec3(0.299, 0.587, 0.114));
+    float bump_y = dot(texture2D(Texture, uv + vec2(0.0, 0.004)).rgb, vec3(0.299, 0.587, 0.114));
+
     if (RtCfg.y > 0.5) {
         vec2 uv_macro = vec2(wpos.x * 0.78 - wpos.z * 0.62, wpos.x * 0.62 + wpos.z * 0.78) * 0.029;
         vec2 uv_det = vec2(wpos.x * 0.42 + wpos.z * 0.91, -wpos.x * 0.91 + wpos.z * 0.42) * 0.14;
@@ -9373,11 +9391,19 @@ void main() {
         vec4 t3 = texture2D(Texture, uv_det);
         tex_c = mix(mix(tex_c, t2, smoothstep(0.25, 0.75, n_macro) * 0.65), t3, clamp(1.0 - d / 65.0, 0.0, 0.35));
         float fine = (rt_noise(wpos.xz * 2.6) - 0.5) * 0.16 + (rt_noise(wpos.xz * 9.5) - 0.5) * 0.10;
-        float patch_tint = 0.88 + 0.24 * n_med;
+        float patch_tint = 0.90 + 0.20 * n_med;
         tex_c.rgb *= patch_tint * (1.0 + fine * clamp(1.0 - d / 90.0, 0.0, 1.0));
+        // Close-range terrain micro-bump
+        float bfade = clamp(1.0 - d / 75.0, 0.0, 1.0) * 1.4;
+        N = normalize(N + vec3((bump_l - bump_x) * bfade, 0.0, (bump_l - bump_y) * bfade));
     } else {
-        float grit = (rt_noise(wpos.xz * 3.1 + wpos.y * 2.7) - 0.5) * 0.06;
+        float grit = (rt_noise(wpos.xz * 3.1 + wpos.y * 2.7) - 0.5) * 0.05;
         tex_c.rgb *= 1.0 + grit * clamp(1.0 - d / 80.0, 0.0, 1.0);
+        // Architectural brick/concrete/metal bump relief
+        float bfade = clamp(1.0 - d / 90.0, 0.0, 1.0) * 1.1;
+        vec3 tang = (abs(N.y) > 0.5) ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N));
+        vec3 bitang = normalize(cross(N, tang));
+        N = normalize(N + tang * ((bump_l - bump_x) * bfade) + bitang * ((bump_l - bump_y) * bfade));
     }
 
     vec4 c = color * tex_c;
@@ -9388,30 +9414,31 @@ void main() {
         vec2 ruv = clamp((wpos.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
         vec4 rt = texture2D(RtMap, ruv);
         float sun_vis = rt.r;
-        float rtao = mix(0.25, 1.0, rt.g);
         float rtgi = rt.b;
         float inv_span = max(RtYRange.y, 1e-5);
         float cell_top = RtYRange.x + rt.a / inv_span;
+        float above = smoothstep(cell_top - 2.0, cell_top - 0.3, wpos.y);
+        float rtao = mix(mix(0.58, 1.0, rt.g), 1.0, above * 0.78);
 
         // Per-fragment shadow raymarch through the height/blocker acceleration map
-        // for crisp real-time shadows on doorways, skylights, ridges & paths
         float march_steps = RtCfg.x * 4.0;
         float march_vis = 1.0;
-        float step_dist = (RtCfg.y > 0.5) ? 2.4 : 1.6;
-        float start_d = (wpos.y < cell_top - 1.2) ? 1.8 : 0.9;
+        float step_dist = (RtCfg.y > 0.5) ? 2.4 : 2.0;
+        float start_d = (RtCfg.y > 0.5) ? 2.5 : 4.2;
         for (int k = 0; k < 16; k++) {
             if (float(k) >= march_steps) break;
-            float t = start_d + float(k) * step_dist * (1.0 + float(k) * 0.12);
+            float t = start_d + float(k) * step_dist * (1.0 + float(k) * 0.14);
             vec3 rp = wpos + sdir * t;
             vec2 suv = clamp((rp.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
             float blk = RtYRange.x + texture2D(RtMap, suv).a / inv_span;
             float diff = blk - rp.y;
-            if (diff > 0.25) {
-                float penumbra = clamp(diff / (0.6 + t * 0.08), 0.0, 1.0);
-                march_vis = min(march_vis, 1.0 - penumbra * 0.88);
+            if (diff > 0.35) {
+                float penumbra = clamp(diff / (0.8 + t * 0.10), 0.0, 1.0);
+                march_vis = min(march_vis, 1.0 - penumbra * 0.78);
             }
         }
-        float local_sun = mix(sun_vis, sun_vis * march_vis, (wpos.y < cell_top - 1.2) ? 0.65 : 0.55);
+        march_vis = mix(march_vis, 1.0, above * 0.90);
+        float local_sun = mix(sun_vis, sun_vis * march_vis, 0.55);
 
         // Dynamic drone contact ray-shadow on nearby terrain, paths & roofs
         vec3 to_d = DronePos - wpos;
@@ -9419,23 +9446,31 @@ void main() {
         if (proj > 0.05 && proj < 18.0) {
             float perp = length(to_d - sdir * proj);
             float dshad = smoothstep(0.14, 0.42 + proj * 0.03, perp);
-            local_sun *= mix(0.32, 1.0, dshad);
+            local_sun *= mix(0.35, 1.0, dshad);
         }
 
-        float night_k = (RtCfg.z > 0.5) ? 0.22 : 1.0;
-        vec3 direct = SunColor * (0.55 * local_sun * night_k);
-        vec3 sky_fill = mix(FogColor, vec3(0.45, 0.58, 0.78), 0.4) * (0.48 * rtao * night_k);
-        vec3 bounce = mix(SunColor, vec3(0.95, 0.78, 0.58), 0.5) * (0.34 * rtgi * night_k);
-        lit = c.rgb * (0.32 * rtao + direct + sky_fill + bounce);
+        float night_k = (RtCfg.z > 0.5) ? 0.25 : 1.0;
+        float ndotl = max(dot(N, sdir) * 0.70 + 0.30, 0.0);
+        float sky_hemi = 0.5 + 0.5 * N.y;
+        vec3 sky_amb = mix(FogColor, vec3(0.55, 0.72, 0.96), 0.48) * (0.52 * rtao * night_k);
+        vec3 ground_bounce = mix(SunColor, vec3(0.95, 0.76, 0.56), 0.5) * ((0.22 + 0.32 * rtgi) * night_k);
+        vec3 ambient = mix(ground_bounce, sky_amb, sky_hemi);
+        vec3 direct = SunColor * (0.76 * ndotl * local_sun * night_k);
+        lit = c.rgb * (ambient + direct);
 
-        // HIGH / ULTRA (RtCfg.x >= 2.5): Fresnel sun/sky micro-specular gleam
-        if (RtCfg.x >= 2.5) {
-            vec3 hvec = normalize(sdir - vdir);
-            float ndh = max(hvec.y * 0.75 + 0.25, 0.0);
-            float spec = pow(ndh, (RtCfg.x >= 3.5) ? 36.0 : 20.0) * local_sun * 0.16 * night_k;
-            float fres = pow(1.0 - clamp(abs(vdir.y), 0.0, 1.0), 4.0) * 0.08 * rtao * night_k;
-            lit += SunColor * spec + FogColor * fres;
-        }
+        // Specular & Fresnel reflection (MEDIUM+ subtle sheen, HIGH/ULTRA crisp gleam)
+        vec3 hvec = normalize(sdir - vdir);
+        float ndh = max(dot(N, hvec), 0.0);
+        float spec_pow = mix(52.0, 8.0, rough);
+        float spec_k = (RtCfg.x >= 2.5) ? (1.0 - rough) * 0.40 : (1.0 - rough) * 0.16;
+        float spec = pow(ndh, spec_pow) * local_sun * spec_k * night_k;
+        float fres = pow(1.0 - clamp(abs(dot(N, -vdir)), 0.0, 1.0), 4.0) * (1.0 - rough * 0.6) * 0.12 * rtao * night_k;
+        lit += SunColor * spec + FogColor * fres;
+
+        // ACES Filmic Tone Mapping for photographic highlights & contrast
+        lit = mix(lit, aces_tonemap(lit * 1.15), 0.65);
+    } else {
+        lit = mix(lit, aces_tonemap(lit * 1.10), 0.35);
     }
 
     float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
@@ -9444,7 +9479,6 @@ void main() {
     float haze_amt = clamp(f * 0.92 + valley, 0.0, 0.95);
     float sun_glow = pow(max(dot(vdir, sdir), 0.0), 6.0);
     vec3 fog_lit = mix(FogColor, SunColor, sun_glow * 0.35);
-    lit = mix(lit, lit * lit * (3.0 - 2.0 * lit), 0.16);
     gl_FragColor = vec4(mix(lit, fog_lit, haze_amt), c.a);
 }"#;
 
@@ -10104,10 +10138,14 @@ fn push_textured_box(
         };
         let (ct, cb) = (sh(k_top), sh(k_bot));
         let cols = if n.y.abs() > 0.5 { [ct, ct, ct, ct] } else { [cb, cb, ct, ct] };
+        let rough = if bucket >= 2 { 0.32f32 } else { 0.80f32 };
+        let nrm4 = Vec4::new(n.x, n.y, n.z, rough);
         let m = mb.mesh(4);
         let base = m.vertices.len() as u16;
         for (idx, q) in [p0, p1, p2, p3].into_iter().enumerate() {
-            m.vertices.push(Vertex::new2(q, uv_for(q), cols[idx]));
+            let mut v = Vertex::new2(q, uv_for(q), cols[idx]);
+            v.normal = nrm4;
+            m.vertices.push(v);
         }
         m.indices.extend_from_slice(&[
             base, base + 1, base + 2, base, base + 2, base + 3,
@@ -10295,7 +10333,9 @@ fn build_rt_lightmap(
             let bz = (((z - oz) * inv_sz * BUCKETS as f32) as i32).clamp(0, BUCKETS as i32 - 1) as usize;
             let local_boxes = &grid_boxes[bz * BUCKETS + bx];
 
-            // 1. 4 jittered direct sun shadow rays (heightfield + local AABB exact trace)
+            // 1. 4 jittered direct sun shadow rays: cast from terrain + distant
+            // neighboring structures (t >= 3.5 m) so buildings never self-shadow
+            // their own footprint/rooftops pitch black
             let mut sun_hits = 0.0f32;
             for jdir in &sun_jit {
                 let rd = (sun + *jdir).normalize();
@@ -10307,13 +10347,15 @@ fn build_rt_lightmap(
                 let mut occ = 0.0f32;
                 for &bi in local_boxes {
                     let (bc, bh) = boxes[bi as usize];
-                    if ray_aabb_hit(ro, inv_rd, bc, bh, 48.0).is_some() {
-                        occ = 1.0;
-                        break;
+                    if let Some(hit_t) = ray_aabb_hit(ro, inv_rd, bc, bh, 48.0) {
+                        if hit_t >= 3.5 {
+                            occ = 1.0;
+                            break;
+                        }
                     }
                 }
                 if occ < 1.0 {
-                    for s in 1..=14 {
+                    for s in 2..=14 {
                         let t = (s as f32) * cell_step * (1.0 + s as f32 * 0.14);
                         let p = ro + rd * t;
                         if sample_top(p.x, p.z) > p.y {
@@ -10331,13 +10373,12 @@ fn build_rt_lightmap(
             let mut bounce = 0.0f32;
             for &rd in &ao_dirs {
                 let mut occluded = false;
-                for s in 1..=7 {
+                for s in 2..=7 {
                     let t = s as f32 * 3.8;
                     let p = ro + rd * t;
                     let th = sample_top(p.x, p.z);
                     if th > p.y {
                         occluded = true;
-                        // 1-bounce check: if the blocker surface faces sunlight, bounce warm GI
                         let sun_p = p + sun * 8.0;
                         if sample_top(sun_p.x, sun_p.z) <= sun_p.y + 1.0 {
                             bounce += 1.0 / (1.0 + t * 0.15);
@@ -10349,8 +10390,8 @@ fn build_rt_lightmap(
                     sky_open += 1.0;
                 }
             }
-            let rtao = (sky_open / ao_dirs.len() as f32).clamp(0.15, 1.0);
-            let rtgi = ((bounce / ao_dirs.len() as f32) * 1.8 + sun_vis * 0.22).clamp(0.0, 1.0);
+            let rtao = (sky_open / ao_dirs.len() as f32).clamp(0.55, 1.0);
+            let rtgi = ((bounce / ao_dirs.len() as f32) * 1.8 + 0.22 + sun_vis * 0.25).clamp(0.15, 1.0);
             let h_norm = ((top_h[j * N + i] - min_h) * inv_span).clamp(0.0, 1.0);
             img.set_pixel(i as u32, j as u32, Color::new(sun_vis, rtao, rtgi, h_norm));
         }
