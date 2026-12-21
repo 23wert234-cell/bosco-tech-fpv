@@ -13781,12 +13781,12 @@ fn restart_fresh_exe() -> ! {
 
 fn pilot_station(pad: Vec3, pad_yaw: f32, terr: &Terrain) -> (Vec3, f32) {
     let rot = Quat::from_rotation_y(pad_yaw);
-    // Stand 2.8 m to the right and 4.2 m ahead of the pad, facing back toward the drone
-    let off = rot * Vec3::new(2.8, 0.0, -4.2);
+    // Stand 6.5 m to the right and 5.5 m ahead of the pad, clear of the start arch/platform
+    let off = rot * Vec3::new(6.5, 0.0, -5.5);
     let px = pad.x + off.x;
     let pz = pad.z + off.z;
     let py = terr.height(px, pz);
-    (Vec3::new(px, py, pz), pad_yaw + std::f32::consts::PI + 0.35)
+    (Vec3::new(px, py, pz), pad_yaw + std::f32::consts::PI + 0.45)
 }
 
 /// Detailed 3D FPV pilot standing at the signal origin: sneakers, pants, hoodie,
