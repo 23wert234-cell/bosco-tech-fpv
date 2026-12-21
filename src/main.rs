@@ -13728,11 +13728,30 @@ fn start_self_update(state: std::sync::Arc<Mutex<UpdateState>>) {
 }
 
 fn restart_fresh_exe() -> ! {
-    let exe = std::env::current_exe()
+    let mut exe = std::env::current_exe()
         .unwrap_or_else(|_| std::path::PathBuf::from("./target/release/bosco-tech-fpv"));
-    let _ = std::process::Command::new(&exe)
-        .args(std::env::args_os().skip(1))
-        .spawn();
+    // On Linux, `cargo build --release` unlinks the running binary so
+    // `current_exe()` ends with " (deleted)" and `Command::new` would fail.
+    if let Some(s) = exe.to_str() {
+        if let Some(stripped) = s.strip_suffix(" (deleted)") {
+            exe = std::path::PathBuf::from(stripped);
+        }
+    }
+    if !exe.exists() {
+        let fallback = std::path::PathBuf::from("./target/release/bosco-tech-fpv");
+        if fallback.exists() {
+            exe = fallback;
+        }
+    }
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.args(std::env::args_os().skip(1));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = cmd.exec();
+        eprintln!("update: exec({:?}) failed: {err}", exe);
+    }
+    let _ = cmd.spawn();
     std::process::exit(0);
 }
 
