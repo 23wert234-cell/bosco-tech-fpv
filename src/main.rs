@@ -11537,7 +11537,6 @@ precision highp float;
 varying lowp vec4 color;
 varying lowp vec2 uv;
 varying highp vec3 wpos;
-varying highp vec3 wnorm;
 uniform vec3 CamPos;
 uniform vec3 FogColor;
 uniform vec2 FogRange;
@@ -15187,7 +15186,7 @@ async fn main() {
                         std::process::exit(0);
                     } else if row == "UPDATE" {
                         let _ = std::process::Command::new("sh")
-                            .args(["-c", "git pull --ff-only && cargo build --release"])
+                            .args(["-c", "PATH=\"$HOME/.cargo/bin:$PATH\" git pull --ff-only && PATH=\"$HOME/.cargo/bin:$PATH\" cargo build --release"])
                             .spawn();
                         eprintln!("update: started git pull --ff-only && cargo build --release");
                     } else if menu_tab == 4 {
@@ -15240,7 +15239,7 @@ async fn main() {
                                 menu_sel = 0;
                                 menu_sub = 1;
                             }
-                            "QUICK TRYP" => {
+                            "CHALLENGE" | "QUICK TRYP" => {
                                 // random world + random course, straight in
                                 let h = (tick as u64)
                                     .wrapping_mul(6364136223846793005)
