@@ -3477,14 +3477,21 @@ void main() {
     float t_w = clamp(u_blur * (0.20 + u_speed * 0.36) + u_impact * 0.24, 0.0, 0.58);
     col = mix(col, texture2D(u_prev, uv).rgb, t_w * u_on.z);
 
-    // 5. Fine analog noise / triangular RF grain + rare RF sparklies
+    // 5. Fine analog noise / triangular RF grain + FM-demodulator "beehive" snow streaks
     vec2 g_seed = uv * u_w + fract(u_time) * vec2(17.0, 31.0);
     float g = (h21(g_seed) + h21(g_seed + vec2(37.0, 19.0)) - 1.0);
     col += g * (u_p1.x * 1.15 + bad * u_p1.y) * u_on.x;
 
-    float sp = h21(uv * u_w * 1.7 + fract(u_time * 1.3) * vec2(29.0, 11.0));
-    col += step(1.0 - u_speck * 2.5 - bad * 0.003, sp) * (0.45 + bad * 0.45) * u_on.x;
-    col -= step(sp, u_speck * 0.15 + bad * 0.002) * 0.38 * u_on.x;
+    // Horizontal FM impulse snow streaks (real 5.8GHz weak-signal "beehive" static)
+    vec2 streak_cell = vec2(floor(uv.x * 160.0), floor(uv.y * 240.0));
+    float streak_n = h21(streak_cell + floor(u_time * 30.0) * vec2(13.7, 7.3));
+    float streak_thresh = 1.0 - (u_speck * 3.0 + bad * bad * 0.045);
+    col += step(streak_thresh, streak_n) * (0.35 + bad * 0.55) * u_on.x;
+    col -= step(streak_n, u_speck * 0.25 + bad * bad * 0.025) * 0.35 * u_on.x;
+
+    // Chroma subcarrier dropout on weak RF signal (real NTSC/PAL loses color before luma)
+    float y_drop = luma_of(col);
+    col = mix(col, vec3(y_drop), clamp(bad * 0.65, 0.0, 0.72) * u_on.x);
 
     // 6. Subtle horizontal scanlines (480i/576i micro-lines, not chunky TV bars)
     //    plus occasional PAL/NTSC lost color-burst rainbow interference streaks
