@@ -1555,3 +1555,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Mood: thistle seeds float across the view.
 - Before/after shots are in `docs/worlds/megabando_*`. Race start to frame 400 took 21.2 s, against 22.2 s on main.
 - Test: the palette is unique among the nine worlds, the skeleton columns and slabs are present, and the race line stays clear.
+
+## Round 77: guided training course (#38)
+
+- The HOME tab TRAINING row starts a guided quarry course: hover over the pad ahead, fly through the ring, complete one flip.
+- Each step shows a cyan hint line with a step counter and completes on action; K skips; no timer; collisions are forgiving (obstacle hp set to infinity so nothing breaks); a mustard target ring marks the gate step; STEP DONE / TRAINING COMPLETE flash on completion.
+- The hover zone+speed+hold law, the gate plane-crossing law and the clamped step advance are pure functions and unit-tested.
+- TRYP_TRAIN reproduces the run headless. 147/147 release tests.
