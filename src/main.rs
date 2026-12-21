@@ -651,6 +651,30 @@ fn link_quality_from_pad(pos: Vec3, pad: Vec3) -> (u32, i32) {
     (lq, rssi_dbm)
 }
 
+/// Real-world RC link degradation (ELRS / Crossfire):
+/// - `lq >= 75`: full 1:1 packet delivery.
+/// - `18..75`: packet drops cause sample-and-hold stick stepping / latency.
+/// - `<= 17`: `RXLOSS` failsafe cuts throttle and centers attitude sticks.
+fn rc_link_filter(lq: u32, stick_in: [f32; 4], held: &mut [f32; 4], tick: u32) -> ([f32; 4], bool) {
+    if lq <= 17 {
+        *held = [0.0, 0.0, 0.0, 0.0];
+        return (*held, true);
+    }
+    if lq >= 75 {
+        *held = stick_in;
+        return (stick_in, false);
+    }
+    let deliver_prob = ((lq - 17) as f32 / (75 - 17) as f32).clamp(0.10, 1.0);
+    let h = ((tick.wrapping_mul(2654435761) >> 24) as f32) / 255.0;
+    if h < deliver_prob {
+        let alpha = (0.35 + 0.65 * deliver_prob).clamp(0.35, 1.0);
+        for i in 0..4 {
+            held[i] += (stick_in[i] - held[i]) * alpha;
+        }
+    }
+    (*held, false)
+}
+
 fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32, f32) {
     if real_map_for(world).is_none() {
         return (-430.0, 430.0, -2.0, 90.0, -880.0, 50.0);
@@ -14173,6 +14197,8 @@ async fn main() {
     let mut pad_binds = od.pad_binds;
     let mut osd_layout = od.osd_layout;
     let mut stick_sm = [0.0f32; 3];
+    let mut rc_held = [0.0f32; 4];
+    let mut rc_rxloss = false;
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
     if let Some(o) = load_opts() {
@@ -16473,12 +16499,18 @@ async fn main() {
             );
             let active_spec = effective_drone_spec(DRONE_SPECS[set_drone_class], set_drone_build);
             drone.batt_mah = active_spec.batt_mah;
+            let (cur_pad, cur_pad_yaw) = active_pad();
+            let pilot_home = pilot_station(cur_pad, cur_pad_yaw, &terrain).0;
+            let (cur_lq, _) = link_quality_from_pad(drone.pos, pilot_home);
+            let ([f_pit, f_rol, f_yw, f_thr], rxloss_now) =
+                rc_link_filter(cur_lq, [pit, rol, yw, thr], &mut rc_held, tick);
+            rc_rxloss = rxloss_now;
             drone.update(
                 dt,
-                pit,
-                rol,
-                yw,
-                thr,
+                f_pit,
+                f_rol,
+                f_yw,
+                f_thr,
                 WIND_PRESET_MULT[wind_preset],
                 RATE_PROFILE_MULT[rate_profile].map(|r| r * SENS_LEVELS[set_sens]),
                 &mut gates,
@@ -18775,6 +18807,15 @@ async fn main() {
             let c = tint_a(WHITE, w_alpha(7));
             let mode_lbl = if drone.acro { "A C R O" } else { "A N G L" };
             hud_text(&format!("{mode_lbl}  RPM {}", drone.rpm as u32), wx, wy, 24.0, c);
+        }
+        if rc_rxloss && !menu && blink {
+            let warn = "RXLOSS - FAILSAFE";
+            let ww = measure_text(warn, None, 32, 1.0).width;
+            hud_text(warn, (sw - ww) * 0.5, sh * 0.24, 32.0, Color::new(1.0, 0.22, 0.18, 1.0));
+        } else if lq < 50 && !menu && blink {
+            let warn = "LOW LQ";
+            let ww = measure_text(warn, None, 24, 1.0).width;
+            hud_text(warn, (sw - ww) * 0.5, sh * 0.24, 24.0, Color::new(1.0, 0.80, 0.22, 1.0));
         }
         // 8: FLY TIMER (bottom-center default)
         if show_w(8, 2) {
@@ -23428,6 +23469,33 @@ mod all_worlds_identity_tests {
             assert!(twr >= 3.0 && twr <= 7.0, "class {} TWR out of range: {twr}", s.name);
             assert!(DRONE_SPECS[i].vis_scale < DRONE_SPECS[i + 1].vis_scale);
         }
+    }
+
+    #[test]
+    fn rc_link_degrades_responsiveness_at_low_lq_and_failsafes_at_rxloss() {
+        let mut held = [0.0f32; 4];
+        let cmd = [0.8, -0.5, 0.2, 0.65];
+        let (out_hi, loss_hi) = rc_link_filter(100, cmd, &mut held, 1);
+        assert!(!loss_hi);
+        assert_eq!(out_hi, cmd);
+
+        // At low LQ (30%), some frames hold the previous stick value (packet drop)
+        let mut held_lo = [0.0f32; 4];
+        let mut dropped = 0;
+        for t in 0..40 {
+            let prev = held_lo;
+            let (out, loss) = rc_link_filter(30, cmd, &mut held_lo, t);
+            assert!(!loss);
+            if out == prev {
+                dropped += 1;
+            }
+        }
+        assert!(dropped > 0 && dropped < 40, "expected partial packet drops at LQ=30, got {dropped}");
+
+        // Below 18% LQ -> RXLOSS failsafe zeroes throttle & sticks
+        let (out_fs, loss_fs) = rc_link_filter(12, cmd, &mut held_lo, 5);
+        assert!(loss_fs);
+        assert_eq!(out_fs, [0.0, 0.0, 0.0, 0.0]);
     }
 
     #[test]
