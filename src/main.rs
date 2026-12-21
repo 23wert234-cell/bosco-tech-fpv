@@ -17851,12 +17851,6 @@ async fn main() {
             let m_pad = Mat4::from_translation(Vec3::new(pad.x, base_y, pad.z))
                 * Mat4::from_rotation_y(pad_yaw);
             let m_arch = m_pad * Mat4::from_translation(Vec3::new(0.0, 0.0, arch_shift));
-            unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_pad);
-            draw_cube(Vec3::new(0.0, 0.045, if default_pad { 40.0 } else { 0.0 }), Vec3::new(if default_pad { 480.0 } else { 14.0 }, 0.06, 12.0), None, Color::new(0.23, 0.23, 0.25, 1.0));
-            if default_pad {
-                draw_cube(Vec3::new(0.0, 0.088, 40.0), Vec3::new(480.0, 0.02, 0.5), None, WHITE);
-            }
-            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_arch);
             for (c, sz) in start_arch_frame() {
                 draw_cube(c, sz, None, Color::new(0.85, 0.85, 0.88, 1.0));
