@@ -3488,13 +3488,13 @@ void main() {
     float g = (h21(g_seed) + h21(g_seed + vec2(37.0, 19.0)) - 1.0);
     col += g * (u_p1.x * 1.15 + bad * u_p1.y) * u_on.x;
 
-    // Horizontal FM impulse snow streaks: only appear when signal degrades (not at clean start)
-    float beehive = smoothstep(0.18, 0.85, bad);
+    // Horizontal FM impulse snow streaks: subtle, only on genuinely weak signal
+    float beehive = smoothstep(0.35, 0.95, bad);
     if (beehive > 0.001) {
         vec2 streak_cell = vec2(floor(uv.x * 160.0), floor(uv.y * 240.0));
         float streak_n = h21(streak_cell + floor(u_time * 30.0) * vec2(13.7, 7.3));
-        col += step(1.0 - beehive * beehive * 0.018, streak_n) * (0.28 + bad * 0.42) * u_on.x;
-        col -= step(streak_n, beehive * beehive * 0.010) * 0.28 * u_on.x;
+        col += step(1.0 - beehive * beehive * 0.004, streak_n) * (0.16 + bad * 0.24) * u_on.x;
+        col -= step(streak_n, beehive * beehive * 0.002) * 0.16 * u_on.x;
     }
 
     // Chroma subcarrier dropout on weak RF signal (real NTSC/PAL loses color before luma)
