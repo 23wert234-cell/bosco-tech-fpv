@@ -6838,6 +6838,58 @@ fn draw_obstacle(o: &Obstacle, pal: &Palette) {
     }
 }
 
+/// Distance-LOD obstacle draw: full branching tree_parts within 180 m,
+/// 2-box silhouette for 180..620 m, single compact impostor beyond 620 m.
+fn draw_obstacle_lod(o: &Obstacle, pal: &Palette, dist_sq: f32) {
+    if dist_sq < 180.0 * 180.0 || o.flash > 0.0 {
+        draw_obstacle(o, pal);
+        return;
+    }
+    let (r, p) = (o.r, o.p);
+    let mid_lod = dist_sq < 620.0 * 620.0;
+    match o.sp {
+        Species::Broadleaf | Species::Pine | Species::Palm | Species::DeadTree => {
+            let tint = 0.90 + 0.16 * vn_hash(p.x * 0.07, p.z * 0.31, 2.9);
+            let leaf = match o.sp {
+                Species::Pine => {
+                    if pal.snow { Color::new(0.24 * tint, 0.38 * tint, 0.30 * tint, 1.0) }
+                    else { Color::new(0.11 * tint, 0.27 * tint, 0.14 * tint, 1.0) }
+                }
+                Species::Palm => Color::new(0.20 * tint, 0.42 * tint, 0.15 * tint, 1.0),
+                Species::DeadTree => Color::new(0.44 * tint, 0.40 * tint, 0.36 * tint, 1.0),
+                Species::Broadleaf => {
+                    if pal.snow { Color::new(0.70 * tint, 0.76 * tint, 0.72 * tint, 1.0) }
+                    else { Color::new(0.18 * tint, 0.36 * tint, 0.14 * tint, 1.0) }
+                }
+                _ => WHITE,
+            };
+            let h = r * o.sp.height_k();
+            if mid_lod {
+                let bark = Color::new(0.30 * tint, 0.20 * tint, 0.13 * tint, 1.0);
+                draw_cube(p + Vec3::Y * (h * 0.28), Vec3::new(r * 0.35, h * 0.56, r * 0.35), None, bark);
+                draw_cube(p + Vec3::Y * (h * 0.68), Vec3::new(r * 1.9, h * 0.56, r * 1.8), None, leaf);
+            } else {
+                draw_cube(p + Vec3::Y * (h * 0.52), Vec3::new(r * 1.85, h * 0.85, r * 1.85), None, leaf);
+            }
+        }
+        Species::Boulder => {
+            let k = 0.55;
+            let rc = if pal.snow {
+                Color::new(0.62, 0.64, 0.68, 1.0)
+            } else {
+                Color::new(pal.cliff[0] * k, pal.cliff[1] * k, pal.cliff[2] * k, 1.0)
+            };
+            draw_cube(p + Vec3::Y * (r * 0.5), Vec3::new(r * 1.8, r, r * 1.6), None, rc);
+        }
+        Species::Barrier => {
+            draw_cube(p + Vec3::Y * (r * 0.3), Vec3::new(r * 2.6, r * 0.6, r * 0.5), None, Color::new(0.66, 0.66, 0.64, 1.0));
+        }
+        Species::Crate => {
+            draw_cube(p + Vec3::Y * (r * 0.5), Vec3::new(r * 1.4, r, r * 1.4), None, Color::new(0.48, 0.34, 0.18, 1.0));
+        }
+    }
+}
+
 /// Compass heading in degrees (0 = N, clockwise) of a world direction, in
 /// the same convention as the compass tape (heading = -Drone::yaw).
 fn compass_deg(v: Vec3) -> f32 {
@@ -9529,6 +9581,296 @@ fn build_rocks(terrain: &Terrain, landmarks: &[Landmark], structs: &[Prop]) -> M
     Mesh { vertices: verts, indices: idx, texture: None }
 }
 
+/// Sample ground height anywhere across the active 250x250 sheet AND out across
+/// the 9 km outer apron so outer LOD scenery always sits planted on terrain.
+fn outer_ground_height(x: f32, z: f32, terr: &Terrain) -> f32 {
+    let (ox, oz, sx, sz) = active_map_bounds();
+    let cx = ox + sx * 0.5;
+    let cz = oz + sz * 0.5;
+    let hx = (sx * 0.5).max(1.0);
+    let hz = (sz * 0.5).max(1.0);
+    let dx = (x - cx).abs();
+    let dz = (z - cz).abs();
+    let t = (dx / hx).max(dz / hz);
+    if t <= 1.0 {
+        return terr.height(x, z);
+    }
+    let bx = cx + (x - cx) / t;
+    let bz = cz + (z - cz) / t;
+    let edge_h = terr.height(bx, bz);
+    let edge_d = dx.max(dz) / t;
+    let ap_t = ((dx.max(dz) - edge_d) / (9000.0 - edge_d).max(1.0)).clamp(0.0, 1.0);
+    edge_h - 6.0 * ap_t
+}
+
+/// Quadrant-culled, two-tier outer world scenery batches extending up to 4.3 km
+/// outside the play area so every map looks seamlessly surrounded.
+struct OuterLods {
+    quad_centers: [Vec3; 4],
+    mid: [Vec<Mesh>; 4],
+    far: [Vec<Mesh>; 4],
+}
+
+fn push_lod_box(mb: &mut MeshBatch, c: Vec3, half: Vec3, col: Color, rough: f32) {
+    let sh = |k: f32| Color::new((col.r * k).min(1.0), (col.g * k).min(1.0), (col.b * k).min(1.0), col.a);
+    let faces = [
+        (Vec3::Y, Vec3::X, Vec3::Z, 1.00f32),
+        (Vec3::X, Vec3::Z, Vec3::Y, 0.84),
+        (Vec3::NEG_X, Vec3::Z, Vec3::Y, 0.72),
+        (Vec3::Z, Vec3::X, Vec3::Y, 0.78),
+        (Vec3::NEG_Z, Vec3::X, Vec3::Y, 0.66),
+    ];
+    for (n, au, av, k) in faces {
+        let m = mb.mesh(4);
+        let base = m.vertices.len() as u16;
+        let fc = sh(k);
+        let n4 = Vec4::new(n.x, n.y, n.z, rough);
+        for (sa, sb) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let q = c + n * half + au * (half * sa) + av * (half * sb);
+            let mut v = Vertex::new2(q, vec2(0.5, 0.5), fc);
+            v.normal = n4;
+            m.vertices.push(v);
+        }
+        m.indices.extend_from_slice(&[
+            base, base + 1, base + 2, base, base + 2, base + 3,
+            base, base + 2, base + 1, base, base + 3, base + 2,
+        ]);
+    }
+}
+
+fn build_outer_world_lods(
+    terr: &Terrain,
+    pal: &Palette,
+    gates: &[Gate],
+    landmarks: &[Landmark],
+    pad: Vec3,
+    night: bool,
+) -> OuterLods {
+    let (ox, oz, sx, sz) = active_map_bounds();
+    let cx = ox + sx * 0.5;
+    let cz = oz + sz * 0.5;
+
+    // Exclude the playable inner core (RealMap rectangle, gate lines, start pad)
+    let (mut core_x0, mut core_x1, mut core_z0, mut core_z1) = if let Some(rm) = real_map_for(&pal.world) {
+        (rm.ox - 70.0, rm.ox + rm.sx + 70.0, rm.oz - 70.0, rm.oz + rm.sz + 70.0)
+    } else {
+        (-420.0, 420.0, -1040.0, 160.0)
+    };
+    core_x0 = core_x0.min(-260.0).min(pad.x - 160.0);
+    core_x1 = core_x1.max(260.0).max(pad.x + 160.0);
+    core_z0 = core_z0.min(-860.0).min(pad.z - 160.0);
+    core_z1 = core_z1.max(140.0).max(pad.z + 160.0);
+    for g in gates {
+        core_x0 = core_x0.min(g.c.x - 140.0);
+        core_x1 = core_x1.max(g.c.x + 140.0);
+        core_z0 = core_z0.min(g.c.z - 140.0);
+        core_z1 = core_z1.max(g.c.z + 140.0);
+    }
+
+    let water = water_rects(landmarks);
+    let mut mid_b = [MeshBatch::new(), MeshBatch::new(), MeshBatch::new(), MeshBatch::new()];
+    let mut far_b = [MeshBatch::new(), MeshBatch::new(), MeshBatch::new(), MeshBatch::new()];
+
+    let mut s = ((pal.seed * 1337.0).abs() as u32 | 1) ^ 0x9e37_79b9;
+    let mut rnd = move || {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        (s >> 8) as f32 / 16_777_216.0
+    };
+
+    let base_r = sx.max(sz) * 0.28;
+    let mid_r0 = base_r.clamp(580.0, 1800.0);
+    let mid_r1 = (mid_r0 + 1650.0).min(3000.0);
+    let far_r0 = (mid_r1 - 150.0).max(1500.0);
+    let far_r1 = (far_r0 + 2100.0).min(4300.0);
+
+    let quad_idx = |x: f32, z: f32| -> usize {
+        (if x >= cx { 1 } else { 0 }) + (if z >= cz { 2 } else { 0 })
+    };
+    let in_core_or_water = |x: f32, z: f32, y: f32| -> bool {
+        if x >= core_x0 && x <= core_x1 && z >= core_z0 && z <= core_z1 {
+            return true;
+        }
+        if pal.world == "Fjordland" && y < -8.0 {
+            return true;
+        }
+        water.iter().any(|w| (x - w.x).abs() <= w.hx + 8.0 && (z - w.z).abs() <= w.hz + 8.0)
+    };
+
+    let tree_col = |r1: f32| -> Color {
+        if pal.snow {
+            Color::new(0.20 + 0.08 * r1, 0.32 + 0.08 * r1, 0.25 + 0.06 * r1, 1.0)
+        } else if pal.kind == WorldKind::Desert {
+            Color::new(0.22 + 0.08 * r1, 0.42 + 0.08 * r1, 0.16, 1.0)
+        } else {
+            Color::new(0.12 + 0.07 * r1, 0.28 + 0.10 * r1, 0.12 + 0.05 * r1, 1.0)
+        }
+    };
+    let rock_col = Color::new(
+        (pal.cliff[0] * 0.62).max(0.16),
+        (pal.cliff[1] * 0.62).max(0.16),
+        (pal.cliff[2] * 0.62).max(0.16),
+        1.0,
+    );
+    let bldg_col = |r1: f32| -> Color {
+        match pal.kind {
+            WorldKind::City => Color::new(0.48 + 0.24 * r1, 0.48 + 0.22 * r1, 0.50 + 0.22 * r1, 1.0),
+            WorldKind::Industrial => Color::new(0.40 + 0.18 * r1, 0.39 + 0.16 * r1, 0.38 + 0.14 * r1, 1.0),
+            WorldKind::Desert => Color::new(0.68 + 0.12 * r1, 0.54 + 0.10 * r1, 0.38, 1.0),
+            _ => Color::new(0.58 + 0.16 * r1, 0.52 + 0.14 * r1, 0.46 + 0.12 * r1, 1.0),
+        }
+    };
+
+    // Tier 1 (Mid LOD): detailed multi-part trees, suburban buildings, factory sheds,
+    // desert mesas, and valley rock outcrops seated cleanly into outer terrain
+    for k in 0..640 {
+        let ang = rnd() * std::f32::consts::TAU;
+        let rad = mid_r0 + rnd().sqrt() * (mid_r1 - mid_r0);
+        let x = cx + ang.cos() * rad;
+        let z = cz + ang.sin() * rad;
+        let r1 = rnd();
+        let r2 = rnd();
+        let r3 = rnd();
+        let y = outer_ground_height(x, z, terr);
+        if in_core_or_water(x, z, y) {
+            continue;
+        }
+        let q = quad_idx(x, z);
+        let mb = &mut mid_b[q];
+        match pal.kind {
+            WorldKind::City => {
+                if k % 5 == 0 {
+                    // Outer park tree grove (2-box tree LOD)
+                    let th = 7.0 + r2 * 6.0;
+                    push_lod_box(mb, Vec3::new(x, y + th * 0.25, z), Vec3::new(0.6, th * 0.35 + 1.5, 0.6), Color::new(0.28, 0.20, 0.14, 1.0), 0.90);
+                    push_lod_box(mb, Vec3::new(x, y + th * 0.72, z), Vec3::new(2.8 + r1 * 2.0, th * 0.42, 2.8 + r1 * 2.0), tree_col(r1), 0.85);
+                } else {
+                    // Suburban / outer city building + darker roof cap + warm night accent
+                    let w = 8.0 + r1 * 14.0;
+                    let d = 8.0 + r2 * 14.0;
+                    let h = (8.0 + r3 * 26.0) * (1.15 - 0.35 * ((rad - mid_r0) / (mid_r1 - mid_r0).max(1.0)));
+                    let bc = bldg_col(r1);
+                    push_lod_box(mb, Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), bc, 0.78);
+                    push_lod_box(mb, Vec3::new(x, y + h + 0.45, z), Vec3::new(w * 0.48, 0.55, d * 0.48), Color::new(0.26, 0.28, 0.32, 1.0), 0.72);
+                    if night && k % 3 == 0 {
+                        push_lod_box(mb, Vec3::new(x, y + h * 0.65, z), Vec3::new(w * 0.51, 1.1, d * 0.51), Color::new(1.0, 0.78, 0.38, 1.0), 0.4);
+                    }
+                }
+            }
+            WorldKind::Industrial => {
+                if k % 4 == 0 {
+                    // Outer industrial warehouse / silo / stack
+                    let w = 10.0 + r1 * 16.0;
+                    let d = 10.0 + r2 * 18.0;
+                    let h = 7.0 + r3 * 12.0;
+                    push_lod_box(mb, Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), bldg_col(r1), 0.76);
+                    push_lod_box(mb, Vec3::new(x, y + h + 0.6, z), Vec3::new(w * 0.52, 0.6, d * 0.52), Color::new(0.25, 0.27, 0.30, 1.0), 0.55);
+                    if k % 12 == 0 {
+                        let sh = 18.0 + r2 * 14.0;
+                        push_lod_box(mb, Vec3::new(x + w * 0.45, y + sh * 0.5 - 2.0, z), Vec3::new(1.3, sh * 0.5 + 2.0, 1.3), Color::new(0.45, 0.30, 0.24, 1.0), 0.80);
+                    }
+                } else if k % 4 == 1 {
+                    let rw = 4.0 + r1 * 9.0;
+                    let rh = 2.5 + r2 * 5.0;
+                    push_lod_box(mb, Vec3::new(x, y + rh * 0.4 - 1.5, z), Vec3::new(rw, rh + 1.5, rw * (0.7 + 0.5 * r3)), rock_col, 0.90);
+                } else {
+                    let th = 7.0 + r2 * 7.0;
+                    push_lod_box(mb, Vec3::new(x, y + th * 0.25, z), Vec3::new(0.55, th * 0.35 + 1.5, 0.55), Color::new(0.30, 0.21, 0.14, 1.0), 0.90);
+                    push_lod_box(mb, Vec3::new(x, y + th * 0.72, z), Vec3::new(2.6 + r1 * 2.2, th * 0.44, 2.6 + r1 * 2.2), tree_col(r1), 0.85);
+                }
+            }
+            WorldKind::Desert => {
+                if k % 5 == 0 {
+                    // Oasis palm / shrub cluster
+                    let th = 7.0 + r2 * 5.0;
+                    push_lod_box(mb, Vec3::new(x, y + th * 0.4 - 1.0, z), Vec3::new(0.45, th * 0.45 + 1.0, 0.45), Color::new(0.42, 0.32, 0.22, 1.0), 0.88);
+                    push_lod_box(mb, Vec3::new(x, y + th * 0.85, z), Vec3::new(2.8, 1.4, 2.8), tree_col(r1), 0.85);
+                } else {
+                    // Stepped sandstone mesa / desert butte
+                    let mw = 9.0 + r1 * 22.0;
+                    let md = 9.0 + r2 * 22.0;
+                    let mh = 5.0 + r3 * 16.0;
+                    push_lod_box(mb, Vec3::new(x, y + mh * 0.5 - 2.5, z), Vec3::new(mw * 0.5, mh * 0.5 + 2.5, md * 0.5), bldg_col(r1), 0.90);
+                    push_lod_box(mb, Vec3::new(x, y + mh + 1.5, z), Vec3::new(mw * 0.32, 2.0, md * 0.32), rock_col, 0.92);
+                }
+            }
+            WorldKind::Alpine | WorldKind::Rural | WorldKind::Stadium => {
+                if k % 7 == 0 {
+                    // Scattered countryside chalet / farmhouse / coastal villa
+                    let w = 6.0 + r1 * 7.0;
+                    let d = 6.0 + r2 * 7.0;
+                    let h = 4.5 + r3 * 4.5;
+                    push_lod_box(mb, Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), bldg_col(r1), 0.82);
+                    push_lod_box(mb, Vec3::new(x, y + h + 0.6, z), Vec3::new(w * 0.55, 0.8, d * 0.55), Color::new(0.42, 0.24, 0.20, 1.0), 0.84);
+                } else if k % 7 == 1 {
+                    let rw = 3.5 + r1 * 8.0;
+                    let rh = 2.5 + r2 * 5.5;
+                    push_lod_box(mb, Vec3::new(x, y + rh * 0.4 - 1.5, z), Vec3::new(rw, rh + 1.5, rw * 0.85), rock_col, 0.90);
+                } else {
+                    // Layered alpine conifer / grove tree
+                    let th = 8.0 + r2 * 8.0;
+                    push_lod_box(mb, Vec3::new(x, y + th * 0.24, z), Vec3::new(0.5, th * 0.32 + 1.5, 0.5), Color::new(0.32, 0.20, 0.12, 1.0), 0.90);
+                    push_lod_box(mb, Vec3::new(x, y + th * 0.68, z), Vec3::new(2.6 + r1 * 2.0, th * 0.46, 2.6 + r1 * 2.0), tree_col(r1), 0.86);
+                }
+            }
+        }
+    }
+
+    // Tier 2 (Far Horizon Impostor LOD): single-box forest belts, distant skyline clusters & mesas (1.5..4.3 km)
+    for k in 0..460 {
+        let ang = rnd() * std::f32::consts::TAU;
+        let rad = far_r0 + rnd().sqrt() * (far_r1 - far_r0);
+        let x = cx + ang.cos() * rad;
+        let z = cz + ang.sin() * rad;
+        let r1 = rnd();
+        let r2 = rnd();
+        let y = outer_ground_height(x, z, terr);
+        if in_core_or_water(x, z, y) {
+            continue;
+        }
+        let q = quad_idx(x, z);
+        let fb = &mut far_b[q];
+        match pal.kind {
+            WorldKind::City => {
+                let w = 14.0 + r1 * 24.0;
+                let h = 12.0 + r2 * 36.0;
+                push_lod_box(fb, Vec3::new(x, y + h * 0.5 - 3.0, z), Vec3::new(w * 0.5, h * 0.5 + 3.0, w * 0.5), bldg_col(r1), 0.82);
+            }
+            WorldKind::Desert => {
+                let w = 18.0 + r1 * 36.0;
+                let h = 10.0 + r2 * 28.0;
+                push_lod_box(fb, Vec3::new(x, y + h * 0.5 - 3.0, z), Vec3::new(w * 0.5, h * 0.5 + 3.0, w * 0.45), bldg_col(r1), 0.92);
+            }
+            _ => {
+                if k % 3 == 0 {
+                    // Distant hillside rock outcrop
+                    let w = 12.0 + r1 * 24.0;
+                    let h = 7.0 + r2 * 16.0;
+                    push_lod_box(fb, Vec3::new(x, y + h * 0.5 - 3.0, z), Vec3::new(w * 0.5, h * 0.5 + 3.0, w * 0.5), rock_col, 0.92);
+                } else {
+                    // Distant tree grove impostor cluster
+                    let w = 7.0 + r1 * 9.0;
+                    let h = 10.0 + r2 * 9.0;
+                    push_lod_box(fb, Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, w * 0.5), tree_col(r1), 0.88);
+                }
+            }
+        }
+    }
+
+    let qc = [
+        Vec3::new(cx - 1200.0, 0.0, cz - 1200.0),
+        Vec3::new(cx + 1200.0, 0.0, cz - 1200.0),
+        Vec3::new(cx - 1200.0, 0.0, cz + 1200.0),
+        Vec3::new(cx + 1200.0, 0.0, cz + 1200.0),
+    ];
+    OuterLods {
+        quad_centers: qc,
+        mid: mid_b.map(|b| b.out),
+        far: far_b.map(|b| b.out),
+    }
+}
+
 /// Issue #184: foliage detail. Leaf cards on the trees plus grass tufts and
 /// bushes on the ground, ALL batched into one mesh per world so the detail
 /// costs a single draw call (the spec's budget rule). Every card is emitted
@@ -11797,6 +12139,7 @@ async fn main() {
     let mut rt_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
     let mut bldg_meshes: Vec<Mesh> = Vec::new();
     let mut bldg_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
+    let mut outer_lods: Option<OuterLods> = None;
     let mut scene_rt: Option<(RenderTarget, u32, u32)> = None;
     // issue #22 v2: analog VTX post-process pass state
     let mut vtx_fx: VtxFx = VtxFx::default();
@@ -14669,6 +15012,7 @@ async fn main() {
         let city_night = city_windows_on(set_night, world_kind(&cur_pal.world));
         if rkey != bldg_key {
             bldg_meshes = build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex);
+            outer_lods = Some(build_outer_world_lods(&terrain, &cur_pal, &gates, &landmarks, active_pad().0, set_night));
             bldg_key = rkey;
         }
         let terrain_tag = if cur_pal.snow {
@@ -14708,21 +15052,22 @@ async fn main() {
         // boulder scatter off the corridor (the promo quarry floor is rock,
         // not just grass)
         draw_mesh(&rocks);
-        // foliage + rock scatter with hit flash (issues #29/#31/#32)
+        // foliage + rock scatter with hit flash and distance LODs (issues #29/#31/#32)
         for o in &obstacles {
             // frustum cull (issue #120): bounding sphere around the whole
             // stack (a toppled tree lies within its standing height)
             let h = o.r * o.sp.height_k();
-            if !frustum.sees(o.p + Vec3::Y * (h * 0.5), h.max(o.r * 3.0)) {
+            let dist_sq = (o.p - cam.position).length_squared();
+            if dist_sq > 1650.0 * 1650.0 || !frustum.sees(o.p + Vec3::Y * (h * 0.5), h.max(o.r * 3.0)) {
                 continue;
             }
             if o.broken() {
                 let gl = unsafe { get_internal_gl() };
                 gl.quad_gl.push_model_matrix(o.fallen_model());
-                draw_obstacle(o, &cur_pal);
+                draw_obstacle_lod(o, &cur_pal, dist_sq);
                 unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
             } else {
-                draw_obstacle(o, &cur_pal);
+                draw_obstacle_lod(o, &cur_pal, dist_sq);
             }
         }
         // issue #41: course-side furniture (banner poles, tyre stacks)
@@ -15051,6 +15396,22 @@ async fn main() {
         // (concrete, brick, metal, daylight facades, or night window grid)
         for m in &bldg_meshes {
             draw_mesh(m);
+        }
+        if let Some(ol) = &outer_lods {
+            for q in 0..4 {
+                let qc = ol.quad_centers[q];
+                if !frustum.sees(qc, 3200.0) {
+                    continue;
+                }
+                if qc.distance(cam.position) < 3400.0 {
+                    for m in &ol.mid[q] {
+                        draw_mesh(m);
+                    }
+                }
+                for m in &ol.far[q] {
+                    draw_mesh(m);
+                }
+            }
         }
         for l in &landmarks {
             if is_water(l) && frustum.sees(l.0, l.1.length() * 0.5) {
@@ -20511,6 +20872,26 @@ mod realism_collision_rt_tests {
             assert!(sx >= 2400.0 && sz >= 2400.0, "{world}: {sx}x{sz} too small");
             assert!(rm.start.x >= ox && rm.start.x <= ox + sx, "{world}: start outside X");
             assert!(rm.start.z >= oz && rm.start.z <= oz + sz, "{world}: start outside Z");
+        }
+    }
+
+    #[test]
+    fn outer_world_lods_populate_outside_core_and_stay_clear_of_gates() {
+        set_active_map_bounds(-1200.0, -1630.0, 2400.0, 2400.0);
+        let t = Terrain { h: vec![0.0; 251 * 251] };
+        for world in ["QuarryValley", "Disney", "AlpineRide", "DesertLostTemple", "Paris"] {
+            let pal = palette_for(world);
+            let gates = vec![Gate { c: Vec3::new(0.0, 2.0, -60.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
+            let ol = build_outer_world_lods(&t, &pal, &gates, &[], Vec3::ZERO, false);
+            let mid_v: usize = ol.mid.iter().flatten().map(|m| m.vertices.len()).sum();
+            let far_v: usize = ol.far.iter().flatten().map(|m| m.vertices.len()).sum();
+            assert!(mid_v > 100 && far_v > 100, "{world}: expected populated outer LODs, got mid={mid_v} far={far_v}");
+            for m in ol.mid.iter().chain(ol.far.iter()).flatten() {
+                for v in &m.vertices {
+                    let near_gate = (v.position.x - 0.0).abs() < 60.0 && (v.position.z + 60.0).abs() < 60.0;
+                    assert!(!near_gate, "{world}: outer LOD leaked near gate at {:?}", v.position);
+                }
+            }
         }
     }
 }
