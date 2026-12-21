@@ -13611,7 +13611,7 @@ async fn main() {
     // original ships one map, so every non-OPTIONS entry launches the race.
     const MENU_TABS: [&str; 5] = ["HOME", "SOLO", "MULTIPLAYER", "CREATION", "OPTIONS"];
     const MENU_TAB_ITEMS: [&[&str]; 5] = [
-        &["SPOTLIGHT", "MASTERCLASS", "WHATS NEW", "NEWS", "TRAINING", "QUIT"],
+        &["SPOTLIGHT", "MASTERCLASS", "WHATS NEW", "NEWS", "TRAINING", "UPDATE", "QUIT"],
         &[
             "QUICK RACE",
             "FREESTYLE",
@@ -15115,6 +15115,11 @@ async fn main() {
                     let row = items[act].as_str().to_string();
                     if row == "QUIT" {
                         std::process::exit(0);
+                    } else if row == "UPDATE" {
+                        let _ = std::process::Command::new("sh")
+                            .args(["-c", "git pull --ff-only && cargo build --release"])
+                            .spawn();
+                        eprintln!("update: started git pull --ff-only && cargo build --release");
                     } else if menu_tab == 4 {
                         menu_sub = match act {
                             0 => 8,
@@ -22673,5 +22678,69 @@ mod realism_collision_rt_tests {
         assert_eq!(CAM_TILTS[d.cam_tilt], 25.0);
         assert!(d.dyn_fov && d.prop_dmg && d.batt_sim && d.goggle);
         assert_eq!(OSD_MODE_NAMES[d.osd_mode], "FULL");
+    }
+}
+
+#[cfg(test)]
+mod landmark_sets217_tests {
+    use super::*;
+
+    /// The nine worlds #217 revamps must not share a landmark set:
+    /// same recipe would show up as identical geometry lists.
+    #[test]
+    fn the_nine_217_worlds_do_not_share_a_landmark_set() {
+        let names = [
+            "QuarryValley",
+            "Forges",
+            "CementFactory",
+            "IronMine",
+            "MegaBando",
+            "Rudersdorf",
+            "AlpineRide",
+            "WinterMood",
+            "Fjordland",
+        ];
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let sig_of = |lm: &[Landmark]| -> Vec<[i32; 11]> {
+            let mut v: Vec<[i32; 11]> = lm
+                .iter()
+                .map(|l| {
+                    let c = l.2;
+                    [
+                        (l.0.x * 4.0).round() as i32,
+                        (l.0.y * 4.0).round() as i32,
+                        (l.0.z * 4.0).round() as i32,
+                        (l.1.x * 4.0).round() as i32,
+                        (l.1.y * 4.0).round() as i32,
+                        (l.1.z * 4.0).round() as i32,
+                        (c.r * 255.0).round() as i32,
+                        (c.g * 255.0).round() as i32,
+                        (c.b * 255.0).round() as i32,
+                        (c.a * 255.0).round() as i32,
+                        0,
+                    ]
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let sigs: Vec<(&str, Vec<[i32; 11]>)> = names
+            .iter()
+            .map(|n| (*n, sig_of(&build_landmarks(&palette_for(n), &terr))))
+            .collect();
+        for (n, s) in &sigs {
+            assert!(!s.is_empty(), "{n} produced no landmarks");
+        }
+        for i in 0..sigs.len() {
+            for j in i + 1..sigs.len() {
+                assert_ne!(
+                    sigs[i].1,
+                    sigs[j].1,
+                    "{} and {} share the same landmark set",
+                    sigs[i].0,
+                    sigs[j].0
+                );
+            }
+        }
     }
 }
