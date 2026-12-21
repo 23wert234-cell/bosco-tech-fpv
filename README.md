@@ -1672,3 +1672,20 @@ no-ALSA audio thread, and the minimap was present in every shot. The other
 odd frames (a bright vertical streak, black bars near the lens) were the
 camera brushing a gate post or course-side pole while the demo was slowed
 by the VTX pass on llvmpipe, not render faults.
+
+## Round 83: #217 shot pairs completed for the last five worlds
+
+The #217 revamp had before/after pairs in `docs/worlds/` for Forges,
+IronMine, CementFactory and MegaBando only. QuarryValley, AlpineRide,
+WinterMood, Rudersdorf and Fjordland now have the same treatment: the
+"before" build is `658f1f4~1` (before the all-worlds dressing upgrade),
+the "after" build is current main, and both states of a pair share one
+camera pose so the diff is honest.
+
+WinterMood and Rudersdorf ship top-pose pairs only: the low chase pose
+renders at ~5 min/frame under llvmpipe on those two worlds (foliage SSS
+and rail geometry), while the top pose completes in seconds.
+
+The landmark-set half of the acceptance criterion is machine-checked by
+`landmark_sets217_tests`: the nine #217 worlds must not produce identical
+`build_landmarks` geometry lists, pairwise.
