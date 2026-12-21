@@ -3670,16 +3670,17 @@ impl Terrain {
         let dz = self.height(x, z + e) - self.height(x, z - e);
         Vec3::new(-dx, 2.0 * e, -dz).normalize()
     }
-    const N: usize = 160;
     const HALF: f32 = 1000.0;
     const ZC: f32 = -430.0;
     fn height(&self, x: f32, z: f32) -> f32 {
-        let cell = 2.0 * Self::HALF / Self::N as f32;
-        let u = ((x + Self::HALF) / cell).clamp(0.0, Self::N as f32 - 1e-3);
-        let v = ((z - Self::ZC + Self::HALF) / cell).clamp(0.0, Self::N as f32 - 1e-3);
+        let side = (self.h.len() as f32).sqrt().round() as usize;
+        let n = side.saturating_sub(1).max(1);
+        let cell = 2.0 * Self::HALF / n as f32;
+        let u = ((x + Self::HALF) / cell).clamp(0.0, n as f32 - 1e-3);
+        let v = ((z - Self::ZC + Self::HALF) / cell).clamp(0.0, n as f32 - 1e-3);
         let (i, j) = (u as usize, v as usize);
         let (fu, fv) = (u - i as f32, v - j as f32);
-        let at = |i: usize, j: usize| self.h[j * (Self::N + 1) + i];
+        let at = |i: usize, j: usize| self.h[j * side + i];
         // same diagonal split as the drawn triangles (i+1,j)-(i,j+1)
         if fu + fv <= 1.0 {
             at(i, j) + (at(i + 1, j) - at(i, j)) * fu + (at(i, j + 1) - at(i, j)) * fv
@@ -3932,6 +3933,34 @@ impl Drone {
     }
 
     /// gate frames as capsules: push the drone out of any bar it touches,
+    /// Push the drone out of an axis-aligned box `(c, h)` with contact margin `m`,
+    /// reflecting velocity and triggering bump/crash feedback on hard impacts.
+    fn collide_aabb(&mut self, c: Vec3, h: Vec3, m: f32) {
+        let d = self.pos - c;
+        if d.x.abs() > h.x + m || d.y.abs() > h.y + m || d.z.abs() > h.z + m {
+            return;
+        }
+        let q = c + Vec3::new(d.x.clamp(-h.x, h.x), d.y.clamp(-h.y, h.y), d.z.clamp(-h.z, h.z));
+        let mut delta = self.pos - q;
+        let dist = delta.length();
+        if dist >= m {
+            return;
+        }
+        delta = if dist < 1e-4 { Vec3::Y } else { delta * (1.0 / dist) };
+        self.pos = q + delta * m;
+        let vn = self.vel.dot(delta);
+        if vn < 0.0 {
+            let impact = -vn;
+            self.vel -= delta * vn * 1.35;
+            if impact > CRASH_GROUND_V {
+                self.crash(impact, delta);
+            } else if impact > 0.5 {
+                self.ev_bump = true;
+                self.ev_pan = self.pan_from_normal(delta);
+            }
+        }
+    }
+
     /// kill the velocity into it (small bounce); hard hits crash
     fn collide_gates(&mut self, gates: &mut [Gate], terrain: &Terrain) {
         let r = DRONE_R + BAR_R;
@@ -4079,14 +4108,25 @@ impl Drone {
         let (ge_lift, ge_damp) = ground_effect(agl);
         let dmg = if self.damaged { DAMAGED_THRUST } else { 1.0 };
         let thrust = MAX_THRUST * (self.rpm / RPM_FULL).powi(2) * volts * volts * ge_lift * dmg;
-        // cracked props shake the frame (issue #90)
-        if self.damaged && self.crash_t <= 0.0 {
-            self.wobble_t += dt;
-            let (wp, wr) = prop_wobble(self.wobble_t, self.rpm / RPM_FULL);
-            self.rot = (self.rot * Quat::from_scaled_axis(Vec3::new(wp, 0.0, wr) * dt)).normalize();
+        // cracked props shake the frame (issue #90); rapid descent into own
+        // wake adds subtle propwash oscillation (#242)
+        let up_dir = self.up();
+        let v_up = self.vel.dot(up_dir);
+        if self.crash_t <= 0.0 {
+            if self.damaged {
+                self.wobble_t += dt;
+                let (wp, wr) = prop_wobble(self.wobble_t, self.rpm / RPM_FULL);
+                self.rot = (self.rot * Quat::from_scaled_axis(Vec3::new(wp, 0.0, wr) * dt)).normalize();
+            } else if v_up < -3.5 && self.rpm > 0.15 * RPM_FULL {
+                self.wobble_t += dt;
+                let pw = ((-v_up - 3.5) / 14.0).clamp(0.0, 1.0) * 0.18;
+                let wp = (self.wobble_t * 34.0).sin() * pw;
+                let wr = (self.wobble_t * 29.0 + 1.1).cos() * pw;
+                self.rot = (self.rot * Quat::from_scaled_axis(Vec3::new(wp, 0.0, wr) * dt)).normalize();
+            }
         }
         let a = thrust / MASS;
-        self.vel += self.up() * (a * dt);
+        self.vel += up_dir * (a * dt);
         self.vel.y -= G * dt;
         if self.vel.y < 0.0 {
             self.vel.y *= 1.0 / (1.0 + ge_damp * dt);
@@ -4095,10 +4135,19 @@ impl Drone {
         self.vel += Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_K * wind_mult * dt);
         self.vel += self.gust * dt;
 
-        let spv = self.vel.length();
-        if spv > 0.01 {
-            let d = DRAG * spv * spv;
-            self.vel -= self.vel.normalize() * (d * dt);
+        // Anisotropic airframe drag (#242): flat-plate drag normal to the rotor
+        // disc is higher than edge-on drag along the arms/frame.
+        let v_up_vec = up_dir * v_up;
+        let v_plane = self.vel - v_up_vec;
+        let sp_up = v_up.abs();
+        let sp_pl = v_plane.length();
+        if sp_up > 0.01 {
+            let d_up = DRAG * 1.45 * sp_up * sp_up;
+            self.vel -= v_up_vec.normalize() * (d_up * dt).min(sp_up);
+        }
+        if sp_pl > 0.01 {
+            let d_pl = DRAG * 0.78 * sp_pl * sp_pl;
+            self.vel -= v_plane.normalize() * (d_pl * dt).min(sp_pl);
         }
         self.pos += self.vel * dt;
 
@@ -4114,8 +4163,15 @@ impl Drone {
                 self.tumble *= 0.6;
             }
             self.pos.y = gy;
-            if self.vel.y < 0.0 {
-                self.vel.y = 0.0;
+            // Remove only the velocity into the terrain normal so hills slide (#244)
+            let vn = self.vel.dot(n);
+            if vn < 0.0 {
+                self.vel -= n * vn;
+            }
+            // Gently level the quad toward the terrain normal when resting at low throttle
+            if self.crash_t <= 0.0 && self.thr_cmd < 0.15 {
+                let align = Quat::from_rotation_arc(self.up(), n);
+                self.rot = self.rot.slerp((align * self.rot).normalize(), (6.0 * dt).min(1.0));
             }
             // ground friction, frame-rate independent (0.9/frame at 60 fps
             // made the slide shorter on 144 Hz screens)
@@ -9701,6 +9757,41 @@ async fn main() {
     }
     let worlds: Vec<WorldEntry> =
         serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
+    // Issue #2 (PI half): the packaged subLevels store no per-checkpoint
+    // transforms, so the gate polyline is derived from the shipped course
+    // family itself. TRYP_GATEEXPORT=<path> dumps every (world, course) line
+    // as JSON once at boot for the dig; the file is data, not behaviour.
+    if let Some(path) = std::env::var("TRYP_GATEEXPORT").ok() {
+        let mut all: serde_json::Map<String, serde_json::Value> =
+            serde_json::Map::new();
+        for w in &worlds {
+            for course in w.races.iter().chain(w.challenges.iter()) {
+                let pal = palette_for(&w.world);
+                let seed = course_seed(&w.world, course);
+                let qv = w.world == "QuarryValley" && course == "QuarryMaster";
+                let gs = build_gates(seed, qv, &pal.course);
+                let rows: Vec<serde_json::Value> = gs
+                    .iter()
+                    .map(|g| {
+                        serde_json::json!({
+                            "x": (g.c.x * 100.0).round() / 100.0,
+                            "y": (g.c.y * 100.0).round() / 100.0,
+                            "z": (g.c.z * 100.0).round() / 100.0,
+                            "yaw": (g.yaw * 1000.0).round() / 1000.0,
+                        })
+                    })
+                    .collect();
+                all.insert(
+                    format!("{}/{}", w.world, course),
+                    serde_json::Value::Array(rows),
+                );
+            }
+        }
+        let body = serde_json::to_string_pretty(&serde_json::Value::Object(all))
+            .expect("gate export serialises");
+        std::fs::write(&path, body).expect("gate export writes");
+        eprintln!("gateexport: wrote {}", path);
+    }
     let world_names: Vec<String> = worlds.iter().map(|w| pretty_world(&w.world)).collect();
     // map lists are filtered by side of the race/freestyle split
     let wl_of = |free: bool| -> Vec<usize> {
@@ -11237,29 +11328,15 @@ async fn main() {
                 foliage_broken = nb;
                 foliage_dirty = true;
             }
-            // freestyle structures are hard AABBs: push the drone out and
-            // kill the velocity component going into the box
+            // freestyle structures and solid buildings are hard AABBs (#243):
+            // push the drone out with accurate frame margin DRONE_R and
+            // trigger bump/crash feedback on hard impacts.
             for s in &structs {
-                let d = drone.pos - s.c;
-                let m = 0.7f32;
-                if d.x.abs() > s.h.x + m || d.y.abs() > s.h.y + m || d.z.abs() > s.h.z + m {
-                    continue;
-                }
-                let q = s.c
-                    + Vec3::new(
-                        d.x.clamp(-s.h.x, s.h.x),
-                        d.y.clamp(-s.h.y, s.h.y),
-                        d.z.clamp(-s.h.z, s.h.z),
-                    );
-                let mut delta = drone.pos - q;
-                let dist = delta.length();
-                if dist < m {
-                    delta = if dist < 1e-4 { Vec3::Y } else { delta * (1.0 / dist) };
-                    drone.pos = q + delta * m;
-                    let vn = drone.vel.dot(delta);
-                    if vn < 0.0 {
-                        drone.vel = drone.vel - delta * vn * 1.5;
-                    }
+                drone.collide_aabb(s.c, s.h, DRONE_R);
+            }
+            for l in &landmarks {
+                if is_building(l) {
+                    drone.collide_aabb(l.0, l.1 * 0.5, DRONE_R);
                 }
             }
         }
@@ -15100,6 +15177,41 @@ mod collision_tests {
         // a respawn teleport doesn't spike the peak
         m.update(Vec3::ZERO, dt);
         assert!(m.peak < 3.0);
+    }
+
+    #[test]
+    fn aabb_collision_uses_tight_margin_and_crashes_on_hard_hit() {
+        let mut d = Drone::new();
+        d.on_pad = false;
+        let c = Vec3::new(0.0, 5.0, 0.0);
+        let h = Vec3::new(2.0, 2.0, 2.0);
+        // 0.4 m outside the box is beyond DRONE_R (0.17 m), so no ghost hit
+        d.pos = Vec3::new(2.4, 5.0, 0.0);
+        d.vel = Vec3::new(-10.0, 0.0, 0.0);
+        d.collide_aabb(c, h, DRONE_R);
+        assert!(!d.ev_crash && !d.ev_bump, "0.4m outside should not hit");
+        // inside DRONE_R at high speed: pushes out and triggers crash
+        d.pos = Vec3::new(2.05, 5.0, 0.0);
+        d.collide_aabb(c, h, DRONE_R);
+        assert!(d.pos.x >= 2.0 + DRONE_R - 1e-4, "pushed out to DRONE_R");
+        assert!(d.ev_crash, "hard impact into building/struct must crash");
+    }
+
+    #[test]
+    fn anisotropic_drag_slows_vertical_disc_faster_than_edge_on() {
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let mut d_up = Drone::new();
+        d_up.on_pad = false;
+        d_up.pos = Vec3::new(0.0, 50.0, 0.0);
+        d_up.vel = Vec3::new(0.0, 30.0, 0.0);
+        let mut d_fwd = Drone::new();
+        d_fwd.on_pad = false;
+        d_fwd.pos = Vec3::new(0.0, 50.0, 0.0);
+        d_fwd.vel = Vec3::new(0.0, 0.0, -30.0);
+        d_up.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut [], &terr, true);
+        d_fwd.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut [], &terr, true);
+        // edge-on forward flight loses less speed to drag than flat-plate vertical
+        assert!(d_fwd.vel.length() > d_up.vel.y.abs(), "edge-on drag should be lower than disc-normal drag");
     }
 
     #[test]
