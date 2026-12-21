@@ -1580,3 +1580,9 @@ PCM device — quad-snd panics harmlessly on its own thread.
   - The screen says "or press ENTER on SKIP / ESC to fly with the keyboard".
 - With a controller plugged in, the calibration walk is unchanged.
 - Proof: the headless shot `docs/cal_no_device.jpg`, and the `cal229_tests` choice table (`cal_phase1_pick`).
+
+## Round 78: VTX pass leaves the GL state in peace (#229 seed 1)
+
+- With the analog VTX post pass on, the raw-GL pass used to leave unit 0 bound to a VTX texture with blend disabled, so the first 2D draw after the blit sampled the wrong texture unblended: the HUD rendered as solid white blocks under llvmpipe.
+- The pass call site now saves the real unit-0 texture binding and the blend state before the pass and restores both after the blit. Depth test and cull stay as the pass left them on purpose: re-enabling them made the whole 2D HUD vanish, and the residual mismatch is harmless because the next 3D draw re-syncs those caches.
+- Proof: TRYP_VTX=1 TRYP_VTXP=2 renders the HUD crisp with the pass active; the same shot before the fix showed white-block glyphs.
