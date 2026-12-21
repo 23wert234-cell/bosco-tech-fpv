@@ -6971,10 +6971,11 @@ fn obstacle_profile(world: &str, kind: WorldKind) -> ObstacleProfile {
 /// slabs, ponds and buildings all reject it, while the Fjordland sea
 /// slab, which lies under the island, doesn't.
 fn scatter_blocked(p: Vec3, r: f32, landmarks: &[Landmark], structs: &[Prop]) -> bool {
-    let hit = |c: Vec3, half: Vec3| {
-        (p.x - c.x).abs() < half.x + r && (p.z - c.z).abs() < half.z + r && p.y < c.y + half.y + 0.5
+    let hit = |c: Vec3, half: Vec3, margin: f32| {
+        (p.x - c.x).abs() < half.x + r && (p.z - c.z).abs() < half.z + r && p.y < c.y + half.y + margin
     };
-    landmarks.iter().any(|l| hit(l.0, l.1 * 0.5)) || structs.iter().any(|s| hit(s.c, s.h))
+    landmarks.iter().any(|l| hit(l.0, l.1 * 0.5, if is_water(l) { 1.4 } else { 0.5 }))
+        || structs.iter().any(|s| hit(s.c, s.h, 0.5))
 }
 
 fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain, landmarks: &[Landmark], structs: &[Prop]) -> Vec<Obstacle> {
@@ -11529,6 +11530,76 @@ fn load_fog_material() -> Option<Material> {
     }
 }
 
+const WATER_FS: &str = r#"#version 100
+#ifdef GL_ES
+precision highp float;
+#endif
+varying lowp vec4 color;
+varying lowp vec2 uv;
+varying highp vec3 wpos;
+varying highp vec3 wnorm;
+uniform vec3 CamPos;
+uniform vec3 FogColor;
+uniform vec2 FogRange;
+uniform vec3 SunDir;
+uniform vec3 SunColor;
+uniform vec3 SkyColor;
+uniform float Time;
+
+void main() {
+    vec3 V = normalize(CamPos - wpos);
+    vec3 L = normalize(SunDir);
+    // Two scrolling wave octaves for animated surface ripples
+    float w1 = sin(wpos.x * 0.55 + Time * 1.4) * cos(wpos.z * 0.48 - Time * 1.1);
+    float w2 = sin((wpos.x + wpos.z) * 1.15 - Time * 2.1) * 0.5;
+    float w3 = cos((wpos.x - wpos.z) * 1.85 + Time * 2.7) * 0.25;
+    vec3 N = normalize(vec3((w1 + w2) * 0.085, 1.0, (w2 - w3) * 0.085));
+
+    float ndv = max(dot(N, V), 0.02);
+    float fresnel = pow(1.0 - ndv, 3.2) * 0.78 + 0.08;
+    vec3 deep = color.rgb * (0.72 + 0.18 * w1);
+    vec3 refl = mix(SkyColor, FogColor, 0.35);
+    vec3 col = mix(deep, refl, fresnel);
+
+    // Sun specular sparkle on ripples
+    vec3 H = normalize(L + V);
+    float spec = pow(max(dot(N, H), 0.0), 72.0);
+    col += SunColor * spec * 1.15;
+
+    float d = length(wpos - CamPos);
+    float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
+    f = f * f * (3.0 - 2.0 * f);
+    gl_FragColor = vec4(mix(col, FogColor, f * 0.92), clamp(color.a * 0.88 + fresnel * 0.12, 0.65, 0.96));
+}
+"#;
+
+fn load_water_material() -> Option<Material> {
+    use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
+    let params = MaterialParams {
+        pipeline_params: PipelineParams {
+            depth_write: true,
+            depth_test: Comparison::LessOrEqual,
+            color_blend: Some(BlendState::new(
+                Equation::Add,
+                BlendFactor::Value(BlendValue::SourceAlpha),
+                BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+            )),
+            ..Default::default()
+        },
+        uniforms: vec![
+            UniformDesc::new("CamPos", UniformType::Float3),
+            UniformDesc::new("FogColor", UniformType::Float3),
+            UniformDesc::new("FogRange", UniformType::Float2),
+            UniformDesc::new("SunDir", UniformType::Float3),
+            UniformDesc::new("SunColor", UniformType::Float3),
+            UniformDesc::new("SkyColor", UniformType::Float3),
+            UniformDesc::new("Time", UniformType::Float1),
+        ],
+        ..Default::default()
+    };
+    load_material(ShaderSource::Glsl { vertex: FOG_VS, fragment: WATER_FS }, params).ok()
+}
+
 /// Atmospheric Sky & Photoreal Sun shader: continuous Rayleigh zenith-horizon
 /// gradient, Mie solar forward scattering, limb-darkened HDR solar disc with
 /// exponential optical corona (zero polygon edges), and crisp moon + stars at night.
@@ -13136,6 +13207,7 @@ async fn main() {
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
     let fog_mat = load_fog_material();
+    let water_mat = load_water_material();
     let sky_mat = load_sky_material();
     let foliage_mat = load_foliage_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
@@ -17052,10 +17124,25 @@ async fn main() {
                 }
             }
         }
+        if let Some(m) = &water_mat {
+            m.set_uniform("CamPos", cam.position);
+            m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
+            m.set_uniform("FogRange", fog_range);
+            m.set_uniform("SunDir", cur_pal.sun);
+            m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
+            m.set_uniform("SkyColor", Vec3::from(cur_pal.sky));
+            m.set_uniform("Time", get_time() as f32);
+            gl_use_material(m);
+        }
         for l in &landmarks {
             if is_water(l) && frustum.sees(l.0, l.1.length() * 0.5) {
                 draw_cube(l.0, l.1, None, l.2);
             }
+        }
+        if let Some(m) = &fog_mat {
+            gl_use_material(m);
+        } else {
+            gl_use_default_material();
         }
         // lit windows in city worlds at night (issue #107)
         if set_night && cur_pal.kind == WorldKind::City {
