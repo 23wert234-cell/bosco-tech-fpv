@@ -2305,6 +2305,21 @@ struct Opts {
     /// files migrate to MEDIUM (2)
     #[serde(default = "default_rt")]
     rt: usize,
+    /// graphics scalability preset (0=LOW .. 4=EPIC)
+    #[serde(default = "default_gfx_preset")]
+    gfx_preset: usize,
+    /// foliage density, wind animation & draw distance (0=LOW .. 3=ULTRA)
+    #[serde(default = "default_qual")]
+    foliage_q: usize,
+    /// post-processing effects: optical bloom, foliage SSS, wind leaves (0=LOW .. 3=ULTRA)
+    #[serde(default = "default_qual")]
+    post_fx: usize,
+    /// draw distance tier for outer LODs & terrain mist (0=NEAR .. 3=EPIC)
+    #[serde(default = "default_qual")]
+    view_dist: usize,
+    /// FPS cap index into FPS_CAPS (0=UNLIMITED)
+    #[serde(default)]
+    fps_cap: usize,
     /// schema version (issue #123): files without it predate the version
     /// field; load_opts bumps it to OPTIONS_VERSION while migrating
     #[serde(default)]
@@ -2316,8 +2331,20 @@ struct Opts {
 }
 
 pub const RT_QUALITY_NAMES: [&str; 5] = ["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"];
+pub const GFX_PRESET_NAMES: [&str; 5] = ["LOW", "MEDIUM", "HIGH", "ULTRA", "EPIC"];
+pub const QUALITY_TIER_NAMES: [&str; 4] = ["LOW", "MEDIUM", "HIGH", "ULTRA"];
+pub const VIEW_DIST_NAMES: [&str; 4] = ["NEAR", "MEDIUM", "FAR", "EPIC"];
+pub const FPS_CAPS: [u32; 5] = [0, 60, 120, 144, 240];
 
 fn default_rt() -> usize {
+    2
+}
+
+fn default_gfx_preset() -> usize {
+    2
+}
+
+fn default_qual() -> usize {
     2
 }
 
@@ -2582,6 +2609,11 @@ fn opts_defaults() -> Opts {
         cb_gates: false,
         rscale: default_rscale(),
         rt: default_rt(),
+        gfx_preset: default_gfx_preset(),
+        foliage_q: default_qual(),
+        post_fx: default_qual(),
+        view_dist: default_qual(),
+        fps_cap: 0,
         version: OPTIONS_VERSION,
         keys: key_binds_defaults(),
     }
@@ -3271,6 +3303,11 @@ fn live_opts(
     cb: bool,
     rscale: usize,
     rt: usize,
+    gfx_preset: usize,
+    foliage_q: usize,
+    post_fx: usize,
+    view_dist: usize,
+    fps_cap: usize,
     keys: KeyBinds,
 ) -> Opts {
     Opts {
@@ -3291,6 +3328,11 @@ fn live_opts(
         cb_gates: cb,
         rscale,
         rt,
+        gfx_preset,
+        foliage_q,
+        post_fx,
+        view_dist,
+        fps_cap,
         keys,
         version: OPTIONS_VERSION,
     }
@@ -9931,13 +9973,35 @@ fn foliage_tuft_rgb(pal: &Palette) -> [f32; 3] {
     }
 }
 
-fn add_card(verts: &mut Vec<Vertex>, idx: &mut Vec<u16>, c: Vec3, u: Vec3, v: Vec3, col: Color) {
+fn add_card_uv(
+    verts: &mut Vec<Vertex>,
+    idx: &mut Vec<u16>,
+    c: Vec3,
+    u: Vec3,
+    v: Vec3,
+    nrm: Vec3,
+    v0: f32,
+    v1: f32,
+    col: Color,
+) {
+    if verts.len() + 4 > u16::MAX as usize {
+        return;
+    }
     let b = verts.len() as u16;
-    for [su, sv] in [[-1.0f32, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
-        verts.push(Vertex::new2(c + u * su + v * sv, Vec2::ZERO, col));
+    let n = nrm.normalize_or(Vec3::Y);
+    let n4 = Vec4::new(n.x, n.y, n.z, 0.72);
+    let uvs = [vec2(0.02, v1), vec2(0.98, v1), vec2(0.98, v0), vec2(0.02, v0)];
+    for (k, [su, sv]) in [[-1.0f32, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].into_iter().enumerate() {
+        let mut vt = Vertex::new2(c + u * su + v * sv, uvs[k], col);
+        vt.normal = n4;
+        verts.push(vt);
     }
     idx.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
     idx.extend_from_slice(&[b, b + 2, b + 1, b, b + 3, b + 2]);
+}
+
+fn add_card(verts: &mut Vec<Vertex>, idx: &mut Vec<u16>, c: Vec3, u: Vec3, v: Vec3, col: Color) {
+    add_card_uv(verts, idx, c, u, v, Vec3::Y, 0.02, 0.46, col);
 }
 
 /// A random orientation pair: yaw `a` about Y, tilt `t` off horizontal. The
@@ -9983,9 +10047,19 @@ fn add_tree_cards(o: &Obstacle, pal: &Palette, verts: &mut Vec<Vertex>, idx: &mu
                 let (u, v) = card_axes(a, (rnd() - 0.5) * tilt);
                 let dir = Vec3::new(a.cos(), if o.sp == Species::Pine { 0.0 } else { (rnd() - 0.4) * 0.8 }, a.sin());
                 let rad = Vec3::new(size.x * 0.5 * dir.x, size.y * 0.4 * dir.y, size.z * 0.5 * dir.z) * (0.7 + rnd() * 0.4);
-                let sz = size.x.min(size.z) * (0.28 + rnd() * 0.22);
+                let sz = size.x.min(size.z) * (0.36 + rnd() * 0.24);
                 let base = [col.r, col.g, col.b];
-                add_card(verts, idx, p + off + rad, u * sz, v * sz, jit(base, rnd(), rnd(), rnd()));
+                add_card_uv(
+                    verts,
+                    idx,
+                    p + off + rad,
+                    u * sz,
+                    v * sz,
+                    dir + Vec3::Y * 0.35,
+                    0.02,
+                    0.46,
+                    jit(base, rnd(), rnd(), rnd()),
+                );
             }
         }
         Species::Palm => {
@@ -10102,17 +10176,209 @@ fn build_foliage(
             for k in 0..5 {
                 let a = k as f32 / 5.0 * std::f32::consts::TAU + sk;
                 let (u, v) = card_axes(a, 0.9);
-                add_card(&mut verts, &mut idx, p + Vec3::Y * h, u * h * 1.4, v * h * 1.2, c);
+                add_card_uv(&mut verts, &mut idx, p + Vec3::Y * h, u * (h * 1.5), v * (h * 1.3), u + Vec3::Y * 0.5, 0.02, 0.46, c);
             }
         } else {
-            for k in 0..2 {
-                let a = k as f32 * std::f32::consts::FRAC_PI_2 + sk;
+            for k in 0..3 {
+                let a = k as f32 * (std::f32::consts::PI / 3.0) + sk;
                 let (u, _) = card_axes(a, 0.0);
-                add_card(&mut verts, &mut idx, p + Vec3::Y * h * 0.5, u * 0.30, Vec3::Y * h * 0.5, c);
+                add_card_uv(&mut verts, &mut idx, p + Vec3::Y * (h * 0.55), u * 0.48, Vec3::Y * (h * 0.62), Vec3::Y, 0.52, 0.98, c);
             }
         }
     }
     Mesh { vertices: verts, indices: idx, texture: None }
+}
+
+/// Procedural 256x256 botanical alpha-cutout foliage atlas:
+/// top half (v 0..0.48) = branching twig + serrated oval leaf cluster,
+/// bottom half (v 0.50..1.0) = layered tapering meadow grass blades.
+fn make_foliage_texture() -> Texture2D {
+    const N: usize = 256;
+    let mut img = Image::gen_image_color(N as u16, N as u16, Color::new(0.0, 0.0, 0.0, 0.0));
+    let mut set_px = |x: i32, y: i32, c: Color| {
+        if x >= 0 && x < N as i32 && y >= 0 && y < N as i32 {
+            let i = (y as usize * N + x as usize) * 4;
+            img.bytes[i] = (c.r.clamp(0.0, 1.0) * 255.0) as u8;
+            img.bytes[i + 1] = (c.g.clamp(0.0, 1.0) * 255.0) as u8;
+            img.bytes[i + 2] = (c.b.clamp(0.0, 1.0) * 255.0) as u8;
+            img.bytes[i + 3] = (c.a.clamp(0.0, 1.0) * 255.0) as u8;
+        }
+    };
+    for leaf_i in 0..11 {
+        let fi = leaf_i as f32;
+        let ang = (fi / 11.0) * std::f32::consts::TAU + 0.3;
+        let r_off = 18.0 + (fi * 1.7).sin().abs() * 24.0;
+        let lx = 128.0 + ang.cos() * r_off;
+        let ly = 62.0 + ang.sin() * r_off * 0.82;
+        let rot = ang + (fi * 0.9).sin() * 0.4;
+        let (cr, sr) = (rot.cos(), rot.sin());
+        let len = 26.0 + (fi * 2.1).cos().abs() * 12.0;
+        let wid = 13.0 + (fi * 1.3).sin().abs() * 5.0;
+        let shade = 0.78 + 0.22 * ((fi * 1.9).sin() * 0.5 + 0.5);
+        for dy in -42i32..=42 {
+            for dx in -42i32..=42 {
+                let px = dx as f32;
+                let py = dy as f32;
+                let u = px * cr + py * sr;
+                let v = -px * sr + py * cr;
+                let nu = u / len;
+                if nu.abs() <= 1.0 {
+                    let taper = (1.0 - nu * nu).max(0.0).sqrt() * (1.0 - 0.12 * nu);
+                    let serrate = 1.0 + 0.06 * (nu * 14.0).sin();
+                    let nv = (v / (wid * taper * serrate).max(0.5)).abs();
+                    if nv <= 1.0 {
+                        let vein = if nv < 0.14 { 1.12 } else { 1.0 - 0.15 * nv * nv };
+                        let col = Color::new(0.86 * shade * vein, 0.96 * shade * vein, 0.78 * shade, 1.0);
+                        set_px((lx + px) as i32, (ly + py) as i32, col);
+                    }
+                }
+            }
+        }
+    }
+    for b in 0..13 {
+        let fb = b as f32;
+        let bx = 22.0 + fb * 17.5 + (fb * 2.3).sin() * 5.0;
+        let lean = (fb - 6.0) * 3.8 + (fb * 1.7).cos() * 8.0;
+        let bh = 86.0 + (fb * 3.1).sin().abs() * 30.0;
+        let shade = 0.80 + 0.20 * ((fb * 1.5).cos() * 0.5 + 0.5);
+        for row in 0..122 {
+            let t = row as f32 / bh;
+            if t > 1.0 {
+                continue;
+            }
+            let y = 253 - row;
+            let cx = bx + lean * t * t;
+            let hw = (5.8 * (1.0 - t * 0.88)).max(0.8);
+            let root_ao = 0.48 + 0.62 * t;
+            for dx in -(hw.ceil() as i32)..=(hw.ceil() as i32) {
+                if (dx as f32).abs() <= hw {
+                    let c = Color::new(0.82 * shade * root_ao, 0.96 * shade * root_ao, 0.68 * shade * root_ao, 1.0);
+                    set_px(cx.round() as i32 + dx, y, c);
+                }
+            }
+        }
+    }
+    let tex = Texture2D::from_image(&img);
+    tex.set_trilinear_mipmaps();
+    tex
+}
+
+/// Wind-animated, alpha-cutout foliage & leaf shader with sunlit subsurface
+/// scattering (SSS), RtMap shadows, and matched atmospheric distance fog.
+const FOLIAGE_VS: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+varying lowp vec2 uv;
+varying lowp vec4 color;
+varying highp vec3 wpos;
+varying highp vec4 v_nrm;
+uniform mat4 Model;
+uniform mat4 Projection;
+uniform vec4 FolCfg;
+void main() {
+    vec4 w = Model * vec4(position, 1.0);
+    float wind_k = FolCfg.y;
+    float sway_mask = (texcoord.y > 0.5)
+        ? clamp((0.98 - texcoord.y) / 0.46, 0.0, 1.0)
+        : 0.35;
+    float phase = FolCfg.x * 2.2 + w.x * 0.37 + w.z * 0.29 + w.y * 0.21;
+    vec2 gust = vec2(sin(phase), cos(phase * 0.77 + 1.3)) * (0.14 * wind_k * sway_mask);
+    w.x += gust.x;
+    w.z += gust.y;
+    gl_Position = Projection * w;
+    wpos = w.xyz;
+    color = color0 / 255.0;
+    uv = texcoord;
+    v_nrm = normal;
+}"#;
+
+const FOLIAGE_FS: &str = r#"#version 100
+#ifdef GL_ES
+precision highp float;
+#endif
+varying lowp vec2 uv;
+varying lowp vec4 color;
+varying highp vec3 wpos;
+varying highp vec4 v_nrm;
+uniform sampler2D Texture;
+uniform sampler2D RtMap;
+uniform vec3 CamPos;
+uniform vec3 FogColor;
+uniform vec2 FogRange;
+uniform vec3 SunDir;
+uniform vec3 SunColor;
+uniform vec4 RtBounds;
+uniform vec2 RtYRange;
+uniform vec4 RtCfg;
+uniform vec4 FolCfg;
+void main() {
+    vec4 tex = texture2D(Texture, uv);
+    if (tex.a < 0.36) discard;
+    float d = length(wpos - CamPos);
+    if (d > FolCfg.z) discard;
+    vec3 vdir = (wpos - CamPos) / max(d, 0.001);
+    vec3 sdir = normalize(SunDir);
+    vec3 N = (dot(v_nrm.xyz, v_nrm.xyz) > 0.1) ? normalize(v_nrm.xyz) : vec3(0.0, 1.0, 0.0);
+    vec3 albedo = color.rgb * tex.rgb;
+    float night_k = (RtCfg.z > 0.5) ? 0.28 : 1.0;
+
+    float sun_vis = 1.0;
+    float rtao = 0.85;
+    if (RtCfg.x >= 0.5) {
+        vec2 ruv = clamp((wpos.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
+        vec4 rt = texture2D(RtMap, ruv);
+        sun_vis = rt.r;
+        rtao = mix(0.64, 1.0, rt.g);
+    }
+    float ndotl = abs(dot(N, sdir)) * 0.65 + 0.35;
+    float sss = pow(max(dot(vdir, sdir), 0.0), 4.0) * FolCfg.w * night_k;
+    vec3 sky_amb = mix(FogColor * 0.88, vec3(0.52, 0.72, 0.96), 0.45) * (0.58 * rtao * night_k);
+    vec3 direct = SunColor * (0.78 * ndotl * sun_vis * night_k + sss * 0.65);
+    vec3 lit = albedo * (sky_amb + direct + vec3(0.12 * night_k));
+
+    float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
+    f = f * f * (3.0 - 2.0 * f);
+    float fade_edge = 1.0 - smoothstep(FolCfg.z * 0.80, FolCfg.z, d);
+    float sun_glow = pow(max(dot(vdir, sdir), 0.0), 6.0);
+    vec3 fog_lit = mix(FogColor, mix(FogColor, SunColor, 0.42), sun_glow * 0.55 * night_k);
+    gl_FragColor = vec4(mix(lit, fog_lit, clamp(f * 0.94, 0.0, 0.96)), fade_edge);
+}"#;
+
+fn load_foliage_material() -> Option<Material> {
+    use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
+    let params = MaterialParams {
+        pipeline_params: PipelineParams {
+            depth_write: true,
+            depth_test: Comparison::LessOrEqual,
+            color_blend: Some(BlendState::new(
+                Equation::Add,
+                BlendFactor::Value(BlendValue::SourceAlpha),
+                BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+            )),
+            ..Default::default()
+        },
+        uniforms: vec![
+            UniformDesc::new("CamPos", UniformType::Float3),
+            UniformDesc::new("FogColor", UniformType::Float3),
+            UniformDesc::new("FogRange", UniformType::Float2),
+            UniformDesc::new("SunDir", UniformType::Float3),
+            UniformDesc::new("SunColor", UniformType::Float3),
+            UniformDesc::new("RtBounds", UniformType::Float4),
+            UniformDesc::new("RtYRange", UniformType::Float2),
+            UniformDesc::new("RtCfg", UniformType::Float4),
+            UniformDesc::new("FolCfg", UniformType::Float4),
+        ],
+        textures: vec!["RtMap".to_string()],
+    };
+    match load_material(ShaderSource::Glsl { vertex: FOLIAGE_VS, fragment: FOLIAGE_FS }, params) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            eprintln!("foliage: material failed ({e:?}), falling back to fog shader");
+            None
+        }
+    }
 }
 
 /// oriented double-sided quad between two 3D points (gate frames / bars)
@@ -11963,6 +12229,7 @@ async fn main() {
     let batt_icon = load_texture("assets/battery_icon.png").await.unwrap();
     // soft cloud puffs for the drifting billboard layer (issue #80)
     let cloud_tex = make_cloud_texture();
+    let foliage_tex = make_foliage_texture();
     let glare_tex = make_glare_texture();
     // issue #77: the original's teal/white ring bands + teardrop flags
     let ring_tex = make_gate_ring_texture();
@@ -11971,9 +12238,10 @@ async fn main() {
     let arch_texs = make_arch_textures();
     let glare_mat = load_glare_material();
     let shaft_mat = load_shaft_material();
-    // world material with distance fog (issue #15) and atmospheric sky shader
+    // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
     let fog_mat = load_fog_material();
     let sky_mat = load_sky_material();
+    let foliage_mat = load_foliage_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     let look_dev = std::env::var("TRYP_LOOKDEV").is_ok();
     let wash_forced = std::env::var("TRYP_WASH").is_ok();
@@ -12180,6 +12448,11 @@ async fn main() {
     let mut set_rscale = default_rscale();
     let rscale_env: Option<usize> = std::env::var("TRYP_RSCALE").ok().and_then(|v| v.parse().ok());
     let mut set_rt = od.rt;
+    let mut set_gfx = od.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
+    let mut set_foliage = od.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
+    let mut set_post = od.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
+    let mut set_vdist = od.view_dist.min(VIEW_DIST_NAMES.len() - 1);
+    let mut set_fps = od.fps_cap.min(FPS_CAPS.len() - 1);
     let mut rt_map_state: Option<(Texture2D, [f32; 4], [f32; 2])> = None;
     let mut rt_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
     let mut bldg_meshes: Vec<Mesh> = Vec::new();
@@ -12211,6 +12484,11 @@ async fn main() {
         set_cb = set_cb || o.cb_gates;
         set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
         set_rt = o.rt.min(RT_QUALITY_NAMES.len() - 1);
+        set_gfx = o.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
+        set_foliage = o.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
+        set_post = o.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
+        set_vdist = o.view_dist.min(VIEW_DIST_NAMES.len() - 1);
+        set_fps = o.fps_cap.min(FPS_CAPS.len() - 1);
         binds = o.keys;
         if binds != key_binds_defaults() {
             // issue #124: make a reloaded custom binding visible headless
@@ -12250,6 +12528,11 @@ async fn main() {
                         set_cb,
                         set_rscale,
                         set_rt,
+                        set_gfx,
+                        set_foliage,
+                        set_post,
+                        set_vdist,
+                        set_fps,
                         binds,
                     ));
                     eprintln!(
@@ -12896,9 +13179,15 @@ async fn main() {
                 yw
             );
         }
+        let frame_start = std::time::Instant::now();
         let mv = AUDIO_LEVELS[set_audio];
         let opts_rows: Vec<String> = {
             let onoff = |b: bool| if b { "ON" } else { "OFF" };
+            let fps_lbl = if FPS_CAPS[set_fps] == 0 {
+                "UNLIMITED".to_string()
+            } else {
+                format!("{} FPS", FPS_CAPS[set_fps])
+            };
             vec![
                 format!("AUDIO VOLUME   {}%", (AUDIO_LEVELS[set_audio] * 100.0) as i32),
                 format!("EXPO           {:.2}", EXPO_LEVELS[set_expo]),
@@ -12925,6 +13214,11 @@ async fn main() {
                     "RECALIBRATE    {}",
                     if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
                 ),
+                format!("GRAPHICS PRESET {}", GFX_PRESET_NAMES[set_gfx]),
+                format!("FOLIAGE QUALITY {}", QUALITY_TIER_NAMES[set_foliage]),
+                format!("POST EFFECTS    {}", QUALITY_TIER_NAMES[set_post]),
+                format!("VIEW DISTANCE   {}", VIEW_DIST_NAMES[set_vdist]),
+                format!("MAX FPS         {fps_lbl}"),
             ]
         };
         tick += 1;
@@ -13329,6 +13623,11 @@ async fn main() {
                             set_cb,
                             set_rscale,
                             set_rt,
+                            set_gfx,
+                            set_foliage,
+                            set_post,
+                            set_vdist,
+                            set_fps,
                             binds,
                         ));
                         eprintln!(
@@ -13412,6 +13711,25 @@ async fn main() {
                         cal_hi = [f32::MIN; 8];
                         chk_reset!();
                     }
+                    19 => {
+                        set_gfx = up(set_gfx, GFX_PRESET_NAMES.len(), dir);
+                        let (rs, rt, fq, px, vd) = match set_gfx {
+                            0 => (0, 1, 0, 0, 0),
+                            1 => (1, 2, 1, 1, 1),
+                            2 => (1, 3, 2, 2, 2),
+                            3 => (2, 3, 3, 3, 3),
+                            _ => (2, 4, 3, 3, 3),
+                        };
+                        set_rscale = rs;
+                        set_rt = rt;
+                        set_foliage = fq;
+                        set_post = px;
+                        set_vdist = vd;
+                    }
+                    20 => set_foliage = up(set_foliage, QUALITY_TIER_NAMES.len(), dir),
+                    21 => set_post = up(set_post, QUALITY_TIER_NAMES.len(), dir),
+                    22 => set_vdist = up(set_vdist, VIEW_DIST_NAMES.len(), dir),
+                    23 => set_fps = up(set_fps, FPS_CAPS.len(), dir),
                     _ => {}
                 }
                 save_opts(&live_opts(
@@ -13432,6 +13750,11 @@ async fn main() {
                     set_cb,
                     set_rscale,
                     set_rt,
+                    set_gfx,
+                    set_foliage,
+                    set_post,
+                    set_vdist,
+                    set_fps,
                     binds,
                 ));
             };
@@ -15065,10 +15388,12 @@ async fn main() {
         } else {
             1.0 / ground_tile_m(&cur_pal.world).max(1.0)
         };
+        let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist];
+        let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
         if let Some(m) = &fog_mat {
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
-            m.set_uniform("FogRange", vec2(cur_pal.fog.0, cur_pal.fog.1));
+            m.set_uniform("FogRange", fog_range);
             m.set_uniform("SunDir", cur_pal.sun);
             m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
             if let Some((ref rtex, rb, ry)) = rt_map_state {
@@ -15097,22 +15422,24 @@ async fn main() {
         // boulder scatter off the corridor (the promo quarry floor is rock,
         // not just grass)
         draw_mesh(&rocks);
-        // foliage + rock scatter with hit flash and distance LODs (issues #29/#31/#32)
+        // foliage + rock scatter with hit flash and view-distance LODs (issues #29/#31/#32)
+        let obs_max_d = 1550.0 * vdist_mult;
+        let obs_max_sq = obs_max_d * obs_max_d;
         for o in &obstacles {
             // frustum cull (issue #120): bounding sphere around the whole
             // stack (a toppled tree lies within its standing height)
             let h = o.r * o.sp.height_k();
             let dist_sq = (o.p - cam.position).length_squared();
-            if dist_sq > 1650.0 * 1650.0 || !frustum.sees(o.p + Vec3::Y * (h * 0.5), h.max(o.r * 3.0)) {
+            if dist_sq > obs_max_sq || !frustum.sees(o.p + Vec3::Y * (h * 0.5), h.max(o.r * 3.0)) {
                 continue;
             }
             if o.broken() {
                 let gl = unsafe { get_internal_gl() };
                 gl.quad_gl.push_model_matrix(o.fallen_model());
-                draw_obstacle_lod(o, &cur_pal, dist_sq);
+                draw_obstacle_lod(o, &cur_pal, dist_sq / (vdist_mult * vdist_mult));
                 unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
             } else {
-                draw_obstacle_lod(o, &cur_pal, dist_sq);
+                draw_obstacle_lod(o, &cur_pal, dist_sq / (vdist_mult * vdist_mult));
             }
         }
         // issue #41: course-side furniture (banner poles, tyre stacks)
@@ -15122,13 +15449,46 @@ async fn main() {
             }
             draw_furniture(f, get_time() as f32);
         }
-        // issue #184: the batched foliage mesh, one draw call for every
-        // leaf card and tuft in the world
+        // issue #184: botanical alpha-cutout, wind-swaying foliage & leaf cards
         if foliage_dirty {
             foliage = build_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &structs);
+            foliage.texture = Some(foliage_tex.clone());
             foliage_dirty = false;
         }
-        draw_mesh(&foliage);
+        if foliage.texture.is_none() {
+            foliage.texture = Some(foliage_tex.clone());
+        }
+        if let Some(fm) = &foliage_mat {
+            let fol_range = [420.0f32, 850.0, 1300.0, 1850.0][set_foliage] * vdist_mult;
+            let sss = [0.25f32, 0.65, 1.0, 1.35][set_post];
+            fm.set_uniform("CamPos", cam.position);
+            fm.set_uniform("FogColor", Vec3::from(cur_pal.haze));
+            fm.set_uniform("FogRange", fog_range);
+            fm.set_uniform("SunDir", cur_pal.sun);
+            fm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
+            if let Some((ref rtex, rb, ry)) = rt_map_state {
+                fm.set_texture("RtMap", rtex.clone());
+                fm.set_uniform("RtBounds", Vec4::new(rb[0], rb[1], rb[2], rb[3]));
+                fm.set_uniform("RtYRange", Vec2::new(ry[0], ry[1]));
+            }
+            fm.set_uniform(
+                "RtCfg",
+                Vec4::new(set_rt as f32, 0.0, if set_night { 1.0 } else { 0.0 }, get_time() as f32),
+            );
+            fm.set_uniform(
+                "FolCfg",
+                Vec4::new(get_time() as f32, WIND_PRESET_MULT[wind_preset].clamp(0.4, 2.4), fol_range, sss),
+            );
+            gl_use_material(fm);
+            draw_mesh(&foliage);
+            if let Some(m) = &fog_mat {
+                gl_use_material(m);
+            } else {
+                gl_use_default_material();
+            }
+        } else {
+            draw_mesh(&foliage);
+        }
         // harbour / lake shimmer (issue #82): rebuilt per frame, only for
         // water slabs in view
         {
@@ -15448,7 +15808,7 @@ async fn main() {
                 if !frustum.sees(qc, 3200.0) {
                     continue;
                 }
-                if qc.distance(cam.position) < 3400.0 {
+                if qc.distance(cam.position) < 3400.0 * vdist_mult {
                     for m in &ol.mid[q] {
                         draw_mesh(m);
                     }
@@ -15732,8 +16092,9 @@ async fn main() {
         // sun shafts through the AlpineRide pines (issue #85), drawn last
         // in the world pass so they add light over everything they cross
         if let Some(m) = &shaft_mat {
+            let post_k = [0.25f32, 0.70, 1.0, 1.35][set_post];
             let fwd = (cam.target - cam.position).normalize_or_zero();
-            let k = shaft_strength(&cur_pal.world, set_night, cur_pal.sun, fwd);
+            let k = shaft_strength(&cur_pal.world, set_night, cur_pal.sun, fwd) * post_k;
             if k > 0.01 {
                 let sh = build_shafts(&obstacles, &cur_pal, cam.position, fwd, cur_pal.sun, cur_pal.sun_col, k, get_time() as f32);
                 if !sh.indices.is_empty() {
@@ -15804,7 +16165,8 @@ async fn main() {
                     {
                         let (hp, hr, ghosts) = glare_layout(sun_px, sw, sh, cam.fovy);
                         // night palette: the moon is a dimmer, tighter glare
-                        let k = if set_night { 0.55 } else { 1.0 };
+                        let post_k = [0.25f32, 0.70, 1.0, 1.35][set_post];
+                        let k = (if set_night { 0.55 } else { 1.0 }) * post_k;
                         let sc = cur_pal.sun_col;
                         gl_use_material(mat);
                         draw_texture_ex(
@@ -15900,6 +16262,8 @@ async fn main() {
                 70
             } else if cur_pal.world == "Festival" {
                 65
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Bardwell" | "Rudersdorf" | "Disney" | "QuarryValley") {
+                25 * set_post
             } else {
                 0
             };
@@ -16022,6 +16386,9 @@ async fn main() {
                         );
                     } else if cur_pal.world == "WinterMood" {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Bardwell" | "Rudersdorf" | "Disney" | "QuarryValley") {
+                        let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
+                        draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
                         draw_rectangle(p[0], p[1], 6.0 + p[3] * 3.0, 1.0, Color::new(0.9, 0.8, 0.6, 0.22));
                     }
@@ -17408,6 +17775,13 @@ async fn main() {
         }
         if hb_path {
             let _ = std::fs::write("/out/hb.txt", format!("B frame {frame} t {tick}\n"));
+        }
+        if FPS_CAPS[set_fps] > 0 {
+            let target = Duration::from_secs_f64(1.0 / FPS_CAPS[set_fps] as f64);
+            let elapsed = frame_start.elapsed();
+            if elapsed < target {
+                std::thread::sleep(target - elapsed);
+            }
         }
         next_frame().await;
     }
@@ -20938,5 +21312,15 @@ mod realism_collision_rt_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn video_scalability_options_and_foliage_shaders_are_wired() {
+        assert_eq!(GFX_PRESET_NAMES[default_gfx_preset()], "HIGH");
+        assert_eq!(QUALITY_TIER_NAMES[default_qual()], "HIGH");
+        assert_eq!(VIEW_DIST_NAMES[default_qual()], "FAR");
+        assert_eq!(FPS_CAPS, [0, 60, 120, 144, 240]);
+        assert!(FOLIAGE_VS.contains("FolCfg"));
+        assert!(FOLIAGE_FS.contains("discard") && FOLIAGE_FS.contains("sss"));
     }
 }
