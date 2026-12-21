@@ -17232,17 +17232,14 @@ async fn main() {
             cam.up = Vec3::new(0.0, 1.0, 0.0);
             cam.fovy = 70f32.to_radians();
         }
-        // finish (issue #37): the camera breaks to a slow orbit around the
-        // drone for the first 3 s of the results card
+        // finish: break to a 3D side-view camera looking at the drone
         if let Some(w) = finish_wall.filter(|_| drone.finished) {
             let e = w.elapsed().as_secs_f32();
-            if e < 3.0 {
-                let a = d_yaw + e * 1.1;
-                cam.position = drone.pos + Vec3::new(a.sin() * 4.0, 1.4 + e * 0.3, a.cos() * 4.0);
-                cam.target = drone.pos;
-                cam.up = Vec3::Y;
-                cam.fovy = 60f32.to_radians();
-            }
+            let a = d_yaw + std::f32::consts::FRAC_PI_2 + (e * 0.30).sin() * 0.22;
+            cam.position = drone.pos + Vec3::new(a.sin() * 2.2, 0.65, a.cos() * 2.2);
+            cam.target = drone.pos;
+            cam.up = Vec3::Y;
+            cam.fovy = 55f32.to_radians();
         }
         if shake > 0.01 {
             // camera shake: a few incommensurate sines, amplitude from the hit
@@ -18168,9 +18165,9 @@ async fn main() {
             quad_mesh_key = (set_drone_build, set_cam_tilt);
             quad_mesh = build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]);
         }
-        // drone model (chase view, issue #17): one airframe mesh built on
-        // config change + per-frame props, both under the drone's model matrix
-        if !fpv {
+        // drone model (chase view / finish 3D side-view): one airframe mesh
+        // built on config change + per-frame props, both under the drone's model matrix
+        if !fpv || drone.finished {
             let model = Mat4::from_rotation_translation(drone.rot, drone.pos)
                 * Mat4::from_scale(Vec3::splat(DRONE_SPECS[set_drone_class].vis_scale));
             let props = build_props_custom(drone.prop, drone.rpm / RPM_FULL, set_drone_build);
