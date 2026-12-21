@@ -2174,6 +2174,17 @@ static PAD_RAW: Mutex<Option<[i16; 8]>> = Mutex::new(None);
 static PAD_MAX: Mutex<[f32; 8]> = Mutex::new([0.25; 8]);
 /// how many js nodes the poll thread has open (issue #122: hotplug notice)
 static PAD_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// 32-bit live controller button bitmask (populated from Linux jsdev button
+/// events and Windows winmm `dwButtons` so any pad button can bind actions).
+static PAD_BTNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn first_pressed_btn(edge_mask: u32) -> Option<u8> {
+    (edge_mask != 0).then(|| edge_mask.trailing_zeros() as u8)
+}
+
+fn pad_btn_pressed(edge_mask: u32, btn: i8) -> bool {
+    btn >= 0 && (btn as u32) < 32 && (edge_mask & (1u32 << btn as u32)) != 0
+}
 
 /// Hotplug edge (issue #122): Some(true) when the first pad appears,
 /// Some(false) when the last one goes, None otherwise.
@@ -2216,7 +2227,7 @@ fn pad_dev_name(i: usize) -> String {
 }
 
 #[cfg(target_os = "windows")]
-fn winmm_joy_state(id: u32) -> Option<[i16; 8]> {
+fn winmm_joy_state(id: u32) -> Option<([i16; 8], u32)> {
     #[repr(C)]
     struct JoyInfoEx {
         dw_size: u32,
@@ -2272,7 +2283,7 @@ fn winmm_joy_state(id: u32) -> Option<[i16; 8]> {
         return None;
     }
     let map_u16 = |v: u32| -> i16 { ((v.min(65535) as i32) - 32768).clamp(-32767, 32767) as i16 };
-    Some([
+    Some(([
         map_u16(info.dw_xpos),
         map_u16(info.dw_ypos),
         map_u16(info.dw_zpos),
@@ -2281,7 +2292,7 @@ fn winmm_joy_state(id: u32) -> Option<[i16; 8]> {
         map_u16(info.dw_vpos),
         0,
         0,
-    ])
+    ], info.dw_buttons))
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
@@ -2437,6 +2448,10 @@ struct Opts {
     /// files load with the factory keys
     #[serde(default = "key_binds_default")]
     keys: KeyBinds,
+    /// controller button bindings for pilot actions (restart, repair, pause,
+    /// RTH, mode, camera); -1 = unbound
+    #[serde(default = "pad_binds_default")]
+    pad_binds: PadBinds,
 }
 
 pub const RT_QUALITY_NAMES: [&str; 5] = ["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"];
@@ -2738,7 +2753,91 @@ fn opts_defaults() -> Opts {
         osd_mode: 0,
         version: OPTIONS_VERSION,
         keys: key_binds_defaults(),
+        pad_binds: pad_binds_defaults(),
     }
+}
+
+fn pad_none() -> i8 { -1 }
+
+/// Controller button bindings (`-1` = unbound, `0..31` = gamepad/radio button).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Debug)]
+struct PadBinds {
+    #[serde(default = "pad_none")]
+    restart: i8,
+    #[serde(default = "pad_none")]
+    repair: i8,
+    #[serde(default = "pad_none")]
+    pause: i8,
+    #[serde(default = "pad_none")]
+    rth: i8,
+    #[serde(default = "pad_none")]
+    acro_mode: i8,
+    #[serde(default = "pad_none")]
+    camera: i8,
+}
+
+fn pad_binds_defaults() -> PadBinds {
+    PadBinds {
+        restart: -1,
+        repair: -1,
+        pause: -1,
+        rth: -1,
+        acro_mode: -1,
+        camera: -1,
+    }
+}
+
+fn pad_binds_default() -> PadBinds {
+    pad_binds_defaults()
+}
+
+const PAD_BIND_NAMES: [&str; 6] = [
+    "RESTART",
+    "REPAIR PROPS",
+    "PAUSE MENU",
+    "RETURN HOME",
+    "ACRO / ANGLE",
+    "FPV / CHASE",
+];
+
+fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
+    match row {
+        0 => b.restart,
+        1 => b.repair,
+        2 => b.pause,
+        3 => b.rth,
+        4 => b.acro_mode,
+        5 => b.camera,
+        _ => -1,
+    }
+}
+
+fn pad_bind_set(b: &mut PadBinds, row: usize, btn: i8) {
+    match row {
+        0 => b.restart = btn,
+        1 => b.repair = btn,
+        2 => b.pause = btn,
+        3 => b.rth = btn,
+        4 => b.acro_mode = btn,
+        5 => b.camera = btn,
+        _ => {}
+    }
+}
+
+fn pad_bind_rows(b: &PadBinds, cap: Option<usize>) -> Vec<String> {
+    PAD_BIND_NAMES
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let cur = if Some(i) == cap {
+                "press pad button".to_string()
+            } else {
+                let v = pad_bind_get(b, i);
+                if v < 0 { "NONE".to_string() } else { format!("BTN {v}") }
+            };
+            format!("{n:<14} [{cur}]")
+        })
+        .collect()
 }
 
 /// issue #124: keyboard bindings for pitch/roll/yaw/throttle and pause.
@@ -3438,6 +3537,7 @@ fn live_opts(
     drone_class: usize,
     osd_mode: usize,
     keys: KeyBinds,
+    pad_binds: PadBinds,
 ) -> Opts {
     Opts {
         wind,
@@ -3470,6 +3570,7 @@ fn live_opts(
         drone_class,
         osd_mode,
         keys,
+        pad_binds,
         version: OPTIONS_VERSION,
     }
 }
@@ -3990,12 +4091,14 @@ fn cal_axes_sgn(
 fn gamepad_thread() {
     std::thread::spawn(|| {
         let mut active = [0i16; 8];
+        let mut btns = 0u32;
         loop {
             let mut found = 0usize;
             for i in 0..4u32 {
-                if let Some(st) = winmm_joy_state(i) {
+                if let Some((st, b)) = winmm_joy_state(i) {
                     if found == 0 {
                         active = st;
+                        btns = b;
                     }
                     found += 1;
                 }
@@ -4004,6 +4107,7 @@ fn gamepad_thread() {
                 if let Ok(mut p) = PAD_RAW.lock() {
                     *p = Some(active);
                 }
+                PAD_BTNS.store(btns, std::sync::atomic::Ordering::Relaxed);
             }
             // same unplug bookkeeping as the unix path: dropping the open
             // count clears any latched sticks so a dead pad cannot freeze
@@ -4136,6 +4240,13 @@ fn gamepad_thread() {
                             let av = (value as f32).abs();
                             let mut pm = PAD_MAX.lock().unwrap();
                             if av > pm[num] { pm[num] = av; }
+                        } else if typ & 0x7f == 1 && num < 32 {
+                            let bit = 1u32 << num;
+                            if value != 0 {
+                                PAD_BTNS.fetch_or(bit, std::sync::atomic::Ordering::Relaxed);
+                            } else {
+                                PAD_BTNS.fetch_and(!bit, std::sync::atomic::Ordering::Relaxed);
+                            }
                         }
                     }
                     if (n as usize) % 8 != 0 { break; }
@@ -4157,6 +4268,7 @@ fn publish_pad_count(n: usize) {
         if let Ok(mut p) = PAD_RAW.lock() {
             *p = None;
         }
+        PAD_BTNS.store(0, std::sync::atomic::Ordering::Relaxed);
         eprintln!("gamepad: disconnected");
     }
 }
@@ -12933,6 +13045,7 @@ async fn main() {
     let mut vtx_expo = 1.0f32;
     // issue #124: keyboard bindings, loaded below from options.json
     let mut binds = od.keys;
+    let mut pad_binds = od.pad_binds;
     let mut stick_sm = [0.0f32; 3];
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
@@ -12966,6 +13079,7 @@ async fn main() {
         set_drone_class = o.drone_class.min(DRONE_SPECS.len() - 1);
         set_osd_mode = o.osd_mode.min(OSD_MODE_NAMES.len() - 1);
         binds = o.keys;
+        pad_binds = o.pad_binds;
         if binds != key_binds_defaults() {
             // issue #124: make a reloaded custom binding visible headless
             eprintln!("keys: loaded custom bindings from options.json");
@@ -13017,6 +13131,7 @@ async fn main() {
                         set_drone_class,
                         set_osd_mode,
                         binds,
+                        pad_binds,
                     ));
                     eprintln!(
                         "keys: env rebound {} -> {}",
@@ -13117,6 +13232,7 @@ async fn main() {
     // hotplug state (issue #122): open pad count last frame, the notice
     // timer (+ connected, - disconnected) and the last throttle flown
     let mut pads_prev = PAD_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+    let mut pad_btns_prev = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
     let mut pad_notice = 0.0f32;
     let mut last_thr = 0.0f32;
     let mut rth = Rth::Off;
@@ -13348,8 +13464,9 @@ async fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0usize); // 0 main menu, 1 world list, 2 course list
-    // issue #124: the bind row armed for key capture, if any
+    // issue #124: the bind row armed for key/pad capture, if any
     let mut bind_sel: Option<usize> = None;
+    let mut pad_bind_sel: Option<usize> = None;
     let mut menu_world = 0usize;
     let mut sel_world: usize = std::env::var("TRYP_WIDX")
         .ok()
@@ -13634,6 +13751,9 @@ async fn main() {
             eprintln!("hotplug: {}", if up { "connected" } else { "disconnected" });
         }
         pads_prev = pads_now;
+        let pad_btns_now = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
+        let pad_pressed_mask = pad_btns_now & !pad_btns_prev;
+        pad_btns_prev = pad_btns_now;
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
             &flight_keys,
             &binds,
@@ -13678,6 +13798,10 @@ async fn main() {
             format!(
                 "KEY BINDINGS    {}",
                 if binds == key_binds_defaults() { "DEFAULT" } else { "CUSTOM" }
+            ),
+            format!(
+                "PAD BINDINGS    {}",
+                if pad_binds == pad_binds_defaults() { "NONE" } else { "CUSTOM" }
             ),
             format!(
                 "RECALIBRATE     {}",
@@ -13849,9 +13973,11 @@ async fn main() {
                 }
             }
         }
-        // return-to-home (issue #92): H starts/stops it; any stick input
-        // cancels; it flies angle mode and lands on the spawn pad
-        if !menu && cal_phase == 0 && is_key_pressed(KeyCode::H) {
+        // return-to-home (issue #92): H or bound controller button starts/stops it
+        if !menu
+            && cal_phase == 0
+            && (is_key_pressed(KeyCode::H) || pad_btn_pressed(pad_pressed_mask, pad_binds.rth))
+        {
             if rth == Rth::Off {
                 if drone.crash_t <= 0.0 && !drone.on_pad {
                     rth = Rth::Climb;
@@ -13905,7 +14031,11 @@ async fn main() {
             let landed = drone.on_pad
                 || ((agl < 0.5 * vis_scale || (drone.vel.length() < 0.6 && drone.vel.y.abs() < 0.3))
                     && drone.vel.length() < 1.2);
-            if landed && is_key_pressed(KeyCode::F) && cal_phase == 0 {
+            if landed
+                && cal_phase == 0
+                && (is_key_pressed(KeyCode::F)
+                    || pad_btn_pressed(pad_pressed_mask, pad_binds.repair))
+            {
                 drone.damaged = false;
                 drone.repair_t = 0.0;
                 eprintln!("props repaired (F)");
@@ -14147,6 +14277,7 @@ async fn main() {
                             set_drone_class,
                             set_osd_mode,
                             binds,
+                            pad_binds,
                         ));
                         eprintln!(
                             "keys: {} <- {}",
@@ -14155,11 +14286,96 @@ async fn main() {
                         );
                     }
                 }
+            } else if let Some(row) = pad_bind_sel {
+                if is_key_pressed(KeyCode::Escape) {
+                    cap_used = true;
+                    pad_bind_sel = None;
+                    eprintln!("pad_binds: capture cancelled");
+                } else if is_key_pressed(KeyCode::Backspace) || is_key_pressed(KeyCode::Delete) {
+                    cap_used = true;
+                    pad_bind_set(&mut pad_binds, row, -1);
+                    pad_bind_sel = None;
+                    save_opts(&live_opts(
+                        wind_preset,
+                        rate_profile,
+                        set_audio,
+                        set_expo,
+                        set_fov,
+                        set_sens,
+                        set_dz,
+                        set_sticks,
+                        set_invert,
+                        set_music,
+                        set_minimap,
+                        set_vtx,
+                        set_vtx_preset as u8,
+                        set_night,
+                        set_cb,
+                        set_rscale,
+                        set_rt,
+                        set_gfx,
+                        set_foliage,
+                        set_post,
+                        set_vdist,
+                        set_fps,
+                        set_cam_tilt,
+                        set_dyn_fov,
+                        set_prop_dmg,
+                        set_batt_sim,
+                        set_goggle,
+                        set_drone_class,
+                        set_osd_mode,
+                        binds,
+                        pad_binds,
+                    ));
+                    eprintln!("pad_binds: {} cleared", PAD_BIND_NAMES[row]);
+                } else if let Some(btn) = first_pressed_btn(pad_pressed_mask) {
+                    cap_used = true;
+                    pad_bind_set(&mut pad_binds, row, btn as i8);
+                    pad_bind_sel = None;
+                    save_opts(&live_opts(
+                        wind_preset,
+                        rate_profile,
+                        set_audio,
+                        set_expo,
+                        set_fov,
+                        set_sens,
+                        set_dz,
+                        set_sticks,
+                        set_invert,
+                        set_music,
+                        set_minimap,
+                        set_vtx,
+                        set_vtx_preset as u8,
+                        set_night,
+                        set_cb,
+                        set_rscale,
+                        set_rt,
+                        set_gfx,
+                        set_foliage,
+                        set_post,
+                        set_vdist,
+                        set_fps,
+                        set_cam_tilt,
+                        set_dyn_fov,
+                        set_prop_dmg,
+                        set_batt_sim,
+                        set_goggle,
+                        set_drone_class,
+                        set_osd_mode,
+                        binds,
+                        pad_binds,
+                    ));
+                    eprintln!("pad_binds: {} <- BTN {btn}", PAD_BIND_NAMES[row]);
+                }
             }
             if is_key_pressed(KeyCode::Escape) && !cap_used {
                 if menu_sub == 6 {
                     menu_sub = 9;
                     menu_sel = 5;
+                } else if menu_sub == 13 {
+                    menu_sub = 9;
+                    menu_sel = 6;
                 } else if menu_sub >= 7 {
                     menu_sub = 0;
                     menu_sel = 0;
@@ -14204,6 +14420,8 @@ async fn main() {
                 hud_rows.clone()
             } else if menu_sub == 12 {
                 world_rows.clone()
+            } else if menu_sub == 13 {
+                pad_bind_rows(&pad_binds, pad_bind_sel)
             } else {
                 course_list(&worlds[menu_world])
             };
@@ -14290,6 +14508,7 @@ async fn main() {
                     set_drone_class,
                     set_osd_mode,
                     binds,
+                    pad_binds,
                 ));
             };
             let wstart = menu_window(menu_sel, items.len());
@@ -14615,11 +14834,19 @@ async fn main() {
                         bind_sel = Some(act);
                         eprintln!("keys: capturing {}", BIND_NAMES[act]);
                     }
+                } else if menu_sub == 13 {
+                    if act < PAD_BIND_NAMES.len() {
+                        pad_bind_sel = Some(act);
+                        eprintln!("pad_binds: capturing {}", PAD_BIND_NAMES[act]);
+                    }
                 } else if matches!(menu_sub, 7..=12) {
                     if menu_sub == 9 && act == 5 {
                         menu_sub = 6;
                         menu_sel = 0;
                     } else if menu_sub == 9 && act == 6 {
+                        menu_sub = 13;
+                        menu_sel = 0;
+                    } else if menu_sub == 9 && act == 7 {
                         cal_phase = 1;
                         cal_sel = 0;
                         cal_lo = [f32::MAX; 8];
@@ -14778,8 +15005,8 @@ async fn main() {
                 );
             }
         }
-        if is_key_pressed(KeyCode::C) { fpv = !fpv; }
-        if is_key_pressed(KeyCode::V) { drone.acro = !drone.acro; }
+        if is_key_pressed(KeyCode::C) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.camera)) { fpv = !fpv; }
+        if is_key_pressed(KeyCode::V) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.acro_mode)) { drone.acro = !drone.acro; }
         if is_key_pressed(KeyCode::B) {
             wind_preset = (wind_preset + 1) % WIND_PRESET_NAMES.len();
             eprintln!("wind preset: {}", WIND_PRESET_NAMES[wind_preset]);
@@ -14798,7 +15025,8 @@ async fn main() {
                 || {
                     let pb = key_from_code(binds.pause);
                     pb != KeyCode::Escape && is_key_pressed(pb)
-                })
+                }
+                || pad_btn_pressed(pad_pressed_mask, pad_binds.pause))
         {
             if photo {
                 photo = false; // ESC leaves photo mode first
@@ -14897,7 +15125,10 @@ async fn main() {
             menu_from_race = true;
             eprintln!("menu: OPTIONS from the pause overlay");
         }
-        if is_key_pressed(KeyCode::R) && !menu && cal_phase == 0 {
+        if (is_key_pressed(KeyCode::R) || pad_btn_pressed(pad_pressed_mask, pad_binds.restart))
+            && !menu
+            && cal_phase == 0
+        {
             drone = Drone::new();
             drift_t = 0.0;
             place_on_pad(&mut drone, &terrain);
@@ -17784,6 +18015,8 @@ async fn main() {
                 hud_rows.clone()
             } else if menu_sub == 12 {
                 world_rows.clone()
+            } else if menu_sub == 13 {
+                pad_bind_rows(&pad_binds, pad_bind_sel)
             } else {
                 course_list(&worlds[menu_world])
             };
@@ -17801,7 +18034,7 @@ async fn main() {
                 draw_text(&format!("{prefix}{}", items[i]), cw / 2.0 - 120.0, ry, 26.0, col);
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&key).and_then(|g| chal_medal(g.time, tgt)))
@@ -17824,6 +18057,20 @@ async fn main() {
                     "PRESS A KEY  ·  ESC CANCELS"
                 } else {
                     "PICK A ROW  ·  ENTER CAPTURES THAT BINDING"
+                };
+                draw_text(
+                    hint,
+                    cw / 2.0 - 120.0,
+                    330.0 + 9.0 * MENU_ROW_H + 16.0,
+                    15.0,
+                    Color::new(0.45, 1.0, 0.6, 0.9),
+                );
+            }
+            if menu_tab == 4 && menu_sub == 13 {
+                let hint = if pad_bind_sel.is_some() {
+                    "PRESS CONTROLLER BUTTON  ·  DEL CLEARS  ·  ESC CANCELS"
+                } else {
+                    "PICK ACTION  ·  ENTER BINDS CONTROLLER BUTTON"
                 };
                 draw_text(
                     hint,
@@ -21813,6 +22060,32 @@ mod realism_collision_rt_tests {
         let (p_micro, _, _, _) = prop_rpm_pitch_and_gains(0.5, 0.62, false, 0.0);
         let (p_xclass, _, _, _) = prop_rpm_pitch_and_gains(0.5, 1.85, false, 0.0);
         assert!(p_micro > p_xclass, "smaller props spin/pitch higher than X-Class");
+    }
+
+    #[test]
+    fn pad_button_bindings_capture_and_migrate() {
+        let mut pb = pad_binds_defaults();
+        assert_eq!(pb.restart, -1);
+        assert_eq!(pb.repair, -1);
+        let rows0 = pad_bind_rows(&pb, None);
+        assert_eq!(rows0.len(), 6);
+        assert!(rows0[0].contains("NONE"));
+
+        let edge = 1u32 << 3; // BTN 3 (Y / Triangle)
+        let btn = first_pressed_btn(edge).expect("button 3 detected");
+        assert_eq!(btn, 3);
+        pad_bind_set(&mut pb, 0, btn as i8);
+        pad_bind_set(&mut pb, 1, 2);
+        assert!(pad_btn_pressed(edge, pb.restart));
+        assert!(!pad_btn_pressed(edge, pb.repair));
+        assert!(pad_bind_rows(&pb, None)[0].contains("BTN 3"));
+        assert!(pad_bind_rows(&pb, Some(1))[1].contains("press pad button"));
+
+        // Old options.json without pad_binds migrates cleanly with defaults
+        let mut old_json = serde_json::json!({ "wind": 2, "rate": 1, "audio": 4, "expo": 2, "fov": 2, "sens": 5, "dz": 2, "sticks": true, "invert": true, "music": true });
+        let (migrated, added) = migrate_opts(&mut old_json).expect("migrate_opts succeeds");
+        assert_eq!(migrated.pad_binds, pad_binds_defaults());
+        assert!(added.iter().any(|k| k == "pad_binds"));
     }
 
     #[test]
