@@ -12,6 +12,8 @@ enum AudioMessage {
     StopAll(u32),
     SetVolume(u32, f32),
     SetVolumeAll(u32, f32),
+    SetPitch(u32, f32),
+    SetPitchAll(u32, f32),
     Delete(u32),
 }
 
@@ -19,26 +21,46 @@ enum AudioMessage {
 pub struct SoundState {
     sound_id: u32,
     play_id: u32,
-    sample: usize,
+    frame: f64,
     data: Arc<[f32]>,
     looped: bool,
     volume: f32,
+    pitch: f32,
 }
 
 impl SoundState {
-    fn get_samples(&mut self, n: usize) -> &[f32] {
-        let data = &self.data[self.sample..];
-
-        self.sample += n;
-
-        match data.get(..n) {
-            Some(data) => data,
-            None => data,
+    fn mix_into(&mut self, buffer: &mut [f32]) -> bool {
+        let total_frames = self.data.len() / 2;
+        if total_frames == 0 {
+            return true;
         }
-    }
-
-    fn rewind(&mut self) {
-        self.sample = 0;
+        let step = (self.pitch as f64).clamp(0.05, 8.0);
+        let vol = self.volume;
+        for out in buffer.chunks_exact_mut(2) {
+            let mut i0 = self.frame as usize;
+            if i0 >= total_frames {
+                if self.looped {
+                    self.frame %= total_frames as f64;
+                    i0 = self.frame as usize;
+                } else {
+                    return true;
+                }
+            }
+            let f = (self.frame - i0 as f64) as f32;
+            let i1 = if i0 + 1 < total_frames {
+                i0 + 1
+            } else if self.looped {
+                0
+            } else {
+                i0
+            };
+            let s0 = i0 * 2;
+            let s1 = i1 * 2;
+            out[0] += (self.data[s0] * (1.0 - f) + self.data[s1] * f) * vol;
+            out[1] += (self.data[s0 + 1] * (1.0 - f) + self.data[s1 + 1] * f) * vol;
+            self.frame += step;
+        }
+        false
     }
 }
 
@@ -70,6 +92,11 @@ impl Playback {
     pub fn set_volume(&self, ctx: &AudioContext, volume: f32) {
         ctx.mixer_ctrl
             .send(AudioMessage::SetVolume(self.play_id, volume));
+    }
+
+    pub fn set_pitch(&self, ctx: &AudioContext, pitch: f32) {
+        ctx.mixer_ctrl
+            .send(AudioMessage::SetPitch(self.play_id, pitch));
     }
 }
 
@@ -112,6 +139,10 @@ impl MixerControl {
 
     pub fn set_volume_all(&self, sound_id: u32, volume: f32) {
         self.send(AudioMessage::SetVolumeAll(sound_id, volume));
+    }
+
+    pub fn set_pitch_all(&self, sound_id: u32, pitch: f32) {
+        self.send(AudioMessage::SetPitchAll(sound_id, pitch));
     }
 
     pub fn delete(&self, sound_id: u32) {
@@ -160,10 +191,11 @@ impl Mixer {
                         self.mixer_state.push(SoundState {
                             sound_id,
                             play_id,
-                            sample: 0,
+                            frame: 0.0,
                             data: data.clone(),
                             looped,
                             volume,
+                            pitch: 1.0,
                         });
                     }
                 }
@@ -194,6 +226,21 @@ impl Mixer {
                         sound.volume = volume;
                     }
                 }
+                AudioMessage::SetPitch(play_id, pitch) => {
+                    if let Some(sound) = self.mixer_state.iter_mut().find(|s| s.play_id == play_id)
+                    {
+                        sound.pitch = pitch;
+                    }
+                }
+                AudioMessage::SetPitchAll(sound_id, pitch) => {
+                    for sound in self
+                        .mixer_state
+                        .iter_mut()
+                        .filter(|s| s.sound_id == sound_id)
+                    {
+                        sound.pitch = pitch;
+                    }
+                }
                 AudioMessage::Delete(sound_id) => {
                     for i in (0..self.mixer_state.len()).rev() {
                         if self.mixer_state[i].sound_id == sound_id {
@@ -212,27 +259,8 @@ impl Mixer {
         let mut i = 0;
 
         while let Some(sound) = self.mixer_state.get_mut(i) {
-            let volume = sound.volume;
-            let mut remainder = buffer.len();
-
-            loop {
-                let samples = sound.get_samples(remainder);
-
-                for (b, s) in buffer.iter_mut().zip(samples) {
-                    *b += s * volume;
-                }
-
-                remainder -= samples.len();
-
-                if remainder > 0 && sound.looped {
-                    sound.rewind();
-                    continue;
-                }
-
-                break;
-            }
-
-            if remainder > 0 {
+            let finished = sound.mix_into(buffer);
+            if finished {
                 self.mixer_state.swap_remove(i);
             } else {
                 i += 1;
@@ -267,19 +295,22 @@ pub fn load_samples_from_file(bytes: &[u8]) -> Result<Vec<f32>, ()> {
 
     let sample_rate = description.sample_rate();
 
-    // stupid nearest-neighbor resampler
+    // linear resampler
     if sample_rate != 44100 {
-        let mut new_length = ((44100 as f32 / sample_rate as f32) * frames.len() as f32) as usize;
-
-        // `new_length` must be an even number
-        new_length -= new_length % 2;
-
-        let mut resampled = vec![0.0; new_length];
-
+        let in_frames = frames.len() / 2;
+        if in_frames == 0 {
+            return Ok(frames);
+        }
+        let out_frames = ((44100f64 / sample_rate as f64) * in_frames as f64).round() as usize;
+        let mut resampled = vec![0.0; out_frames * 2];
+        let step = sample_rate as f64 / 44100.0;
         for (n, sample) in resampled.chunks_exact_mut(2).enumerate() {
-            let ix = 2 * ((n as f32 / new_length as f32) * frames.len() as f32) as usize;
-            sample[0] = frames[ix];
-            sample[1] = frames[ix + 1];
+            let pos = n as f64 * step;
+            let i0 = (pos as usize).min(in_frames - 1);
+            let i1 = (i0 + 1).min(in_frames - 1);
+            let f = (pos - i0 as f64) as f32;
+            sample[0] = frames[i0 * 2] * (1.0 - f) + frames[i1 * 2] * f;
+            sample[1] = frames[i0 * 2 + 1] * (1.0 - f) + frames[i1 * 2 + 1] * f;
         }
         return Ok(resampled);
     }

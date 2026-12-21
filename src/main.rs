@@ -2012,6 +2012,7 @@ fn make_prop() -> Vec<u8> {
 }
 
 /// Decode a standard 16-bit PCM RIFF WAV buffer into `(sample_rate, mono_samples)`.
+#[cfg(test)]
 fn decode_wav_mono(bytes: &[u8]) -> Option<(u32, Vec<f32>)> {
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return None;
@@ -2058,111 +2059,23 @@ fn decode_wav_mono(bytes: &[u8]) -> Option<(u32, Vec<f32>)> {
     Some((sr, out))
 }
 
-/// Trim to at most `max_secs` and equal-power crossfade `xfade_secs` so the
-/// loop wraps cleanly without a seam click.
-fn crossfade_loop(samples: &[f32], sr: u32, max_secs: f32, xfade_secs: f32) -> Vec<f32> {
-    let max_n = ((sr as f32 * max_secs) as usize).min(samples.len());
-    let x = ((sr as f32 * xfade_secs) as usize).min(max_n / 4);
-    if max_n <= x * 2 || x == 0 {
-        return samples[..max_n].to_vec();
-    }
-    let m = max_n - x;
-    let mut out = Vec::with_capacity(m);
-    for i in 0..m {
-        if i < x {
-            let th = std::f32::consts::FRAC_PI_2 * (i as f32 / x as f32);
-            out.push(samples[max_n - x + i] * th.cos() + samples[i] * th.sin());
-        } else {
-            out.push(samples[i]);
-        }
-    }
-    out
-}
-
-/// Build one 16-bit mono 44.1 kHz RIFF WAV loop by resampling the original
-/// TRYP FPV prop + iFlight 2207 motor recordings at pitch multiplier `pitch`,
-/// blending `iflight_mix` (0..1) from low prop rumble into high-RPM whine.
-fn resample_prop_band(
-    base_sr: u32,
-    base: &[f32],
-    iflight_sr: u32,
-    iflight: &[f32],
-    pitch: f32,
-    iflight_mix: f32,
-) -> Vec<u8> {
-    let out_sr = 44100u32;
-    let out_n = ((base.len() as f32 * (out_sr as f32 / base_sr as f32)) / pitch)
-        .round()
-        .max(2048.0) as usize;
-    let sample_loop = |buf: &[f32], pos: f32| -> f32 {
-        let n = buf.len();
-        let p = pos.rem_euclid(n as f32);
-        let i0 = (p as usize) % n;
-        let i1 = (i0 + 1) % n;
-        let f = p - i0 as f32;
-        buf[i0] * (1.0 - f) + buf[i1] * f
-    };
-    let step_base = (base_sr as f32 / out_sr as f32) * pitch;
-    let step_if = if iflight.is_empty() {
-        0.0
+/// Continuous MetaSound-style pitch and fader gains for the original game's
+/// `Prop_5p_4k` (`prop_5p4k.wav`) and `Prop_iFlight_Engine_2207_1800kv_6s_1800RPM`
+/// (`prop_iflight_1800rpm.wav`) loops. Returns `(prop_pitch, prop_gain, eng_pitch, eng_gain)`.
+fn prop_rpm_pitch_and_gains(rpm_frac: f32, vis_scale: f32, damaged: bool, t: f32) -> (f32, f32, f32, f32) {
+    let rf = rpm_frac.clamp(0.0, 1.15);
+    let size_pitch = (1.0 / vis_scale.powf(0.45)).clamp(0.70, 1.30);
+    // Smooth curve from idle spool (~0.07) through hover (~0.48) to 100% punch (1.0)
+    let prop_pitch = (0.62 + 1.48 * rf + 0.30 * rf * rf) * size_pitch;
+    let eng_pitch = (0.52 + 0.88 * rf + 0.16 * rf * rf) * size_pitch;
+    let flutter = if damaged {
+        1.18 + 0.36 * (t * 26.0).sin()
     } else {
-        (iflight_sr as f32 / out_sr as f32) * pitch
+        1.0
     };
-    let mut pcm = Vec::with_capacity(out_n * 2);
-    for i in 0..out_n {
-        let sb = sample_loop(base, i as f32 * step_base);
-        let si = if iflight.is_empty() { 0.0 } else { sample_loop(iflight, i as f32 * step_if) * 1.45 };
-        let v = (sb * (1.0 - iflight_mix) + si * iflight_mix).clamp(-0.98, 0.98);
-        pcm.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes());
-    }
-    let mut wav = Vec::with_capacity(44 + pcm.len());
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&out_sr.to_le_bytes());
-    wav.extend_from_slice(&(out_sr * 2).to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
-    wav.extend_from_slice(&pcm);
-    wav
-}
-
-/// Build 5 RPM-crossfade loops directly from the original game's decoded
-/// prop (`prop_5p4k.wav`) and iFlight motor (`prop_iflight_1800rpm.wav`) WAVs.
-fn build_orig_prop_bands() -> Vec<(f32, Vec<u8>)> {
-    let Ok(base_bytes) = std::fs::read("assets/orig/prop_5p4k.wav") else {
-        return Vec::new();
-    };
-    let Some((base_sr, base_raw)) = decode_wav_mono(&base_bytes) else {
-        return Vec::new();
-    };
-    let base_loop = crossfade_loop(&base_raw, base_sr, 3.0, 0.08);
-    let (if_sr, if_loop) = std::fs::read("assets/orig/prop_iflight_1800rpm.wav")
-        .ok()
-        .and_then(|b| decode_wav_mono(&b))
-        .map(|(sr, raw)| (sr, crossfade_loop(&raw, sr, 3.2, 0.08)))
-        .unwrap_or((48000, Vec::new()));
-
-    // (rpm_frac_center, pitch_multiplier, iflight_motor_mix)
-    let bands = [
-        (0.08f32, 0.62f32, 0.10f32),
-        (0.28f32, 0.85f32, 0.28f32),
-        (0.52f32, 1.12f32, 0.50f32),
-        (0.76f32, 1.42f32, 0.68f32),
-        (1.00f32, 1.78f32, 0.82f32),
-    ];
-    bands
-        .into_iter()
-        .map(|(rpm_c, pitch, mix)| {
-            let mix = if if_loop.is_empty() { 0.0 } else { mix };
-            (rpm_c, resample_prop_band(base_sr, &base_loop, if_sr, &if_loop, pitch, mix))
-        })
-        .collect()
+    let prop_gain = (0.55 + 0.55 * rf) * flutter;
+    let eng_gain = (0.12 + 0.28 * rf.powf(1.3)) * if damaged { flutter * 1.3 } else { 1.0 };
+    (prop_pitch, prop_gain, eng_pitch, eng_gain)
 }
 
 /// Background music stand-in: the original's soundtrack lives in music banks
@@ -12843,23 +12756,26 @@ async fn main() {
     for t in [&grass, &cliff_tex, &grass_snow, &cliff_snow] {
         set_repeat(t);
     }
-    // motor audio: build 5 RPM-crossfade loops directly from the original game's
-    // decoded prop_5p4k.wav + prop_iflight_1800rpm.wav recordings; keep make_prop()
-    // strictly as a fallback when original assets are missing.
-    let mut prop_bands: Vec<(f32, macroquad::audio::Sound)> = Vec::new();
-    for (rpm_c, bytes) in build_orig_prop_bands() {
-        if let Ok(s) = macroquad::audio::load_sound_from_bytes(&bytes).await {
-            prop_bands.push((rpm_c, s));
+    // motor audio: directly load the original game's decoded 5" prop loop
+    // (prop_5p4k.wav) and iFlight 2207 1800kV motor loop (prop_iflight_1800rpm.wav)
+    // and drive them with real-time continuous pitch shifting in quad-snd,
+    // matching UE5's MSS_Propeller_5p1 MetaSound without comb-filtering or synth buzz.
+    let prop = match macroquad::audio::load_sound("assets/orig/prop_5p4k.wav").await {
+        Ok(s) => Some(s),
+        Err(_) => {
+            eprintln!("audio: orig prop_5p4k.wav missing, falling back to synth");
+            macroquad::audio::load_sound_from_bytes(&make_prop()).await.ok()
         }
-    }
-    let (prop, prop_body) = if prop_bands.is_empty() {
-        eprintln!("audio: orig prop WAVs missing, falling back to synth");
-        let prop = macroquad::audio::load_sound_from_bytes(&make_prop()).await.ok();
-        (prop, None)
-    } else {
-        eprintln!("prop: {} original TRYP FPV RPM-band loops loaded", prop_bands.len());
-        (None, None)
     };
+    let prop_engine = macroquad::audio::load_sound("assets/orig/prop_iflight_1800rpm.wav")
+        .await
+        .ok();
+    if prop.is_some() {
+        eprintln!(
+            "prop: original TRYP FPV continuous-pitch audio loaded (engine={})",
+            prop_engine.is_some()
+        );
+    }
     let wind_snd = macroquad::audio::load_sound_from_bytes(&make_wind()).await.ok();
     // the original's own wind: five speed-band loops (5-30 ... 110+ km/h)
     // decoded from the game's audio paks; crossfaded by airspeed below.
@@ -15562,21 +15478,15 @@ async fn main() {
         if !motors_started && (drone.racing || drone.thr_cmd > 0.05) {
             // first arm/spool: start the seamless loop once, at volume 0,
             // and let the per-frame fade bring it up
-            for (_, s) in &prop_bands {
-                macroquad::audio::play_sound(
-                    s,
-                    macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
-                );
-            }
             if let Some(m) = &prop {
                 macroquad::audio::play_sound(
                     m,
                     macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
                 );
             }
-            if let Some(b) = &prop_body {
+            if let Some(e) = &prop_engine {
                 macroquad::audio::play_sound(
-                    b,
+                    e,
                     macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
                 );
             }
@@ -15622,46 +15532,20 @@ async fn main() {
             };
             let vol = (0.45 * level * mv * motor_fade * run).clamp(0.0, 1.0);
             motor_sm += (vol - motor_sm) * (dt * 25.0).min(1.0);
-            // Crossfade across the original game's prop RPM bands (scaled slightly
-            // by drone size: micros pitch higher, 7"/X-Class growl deeper).
-            if !prop_bands.is_empty() {
-                let size_pitch = (1.0 / DRONE_SPECS[set_drone_class].vis_scale.powf(0.45)).clamp(0.7, 1.3);
-                let rf = ((drone.rpm / RPM_FULL) * size_pitch).clamp(0.0, 1.15);
-                let n = prop_bands.len();
-                let mut pvols = vec![0.0f32; n];
-                if rf <= prop_bands[0].0 {
-                    pvols[0] = 1.0;
-                } else if rf >= prop_bands[n - 1].0 {
-                    pvols[n - 1] = 1.0;
-                } else {
-                    let j = (0..n - 1)
-                        .find(|&j| rf >= prop_bands[j].0 && rf < prop_bands[j + 1].0)
-                        .unwrap_or(0);
-                    let t = (rf - prop_bands[j].0) / (prop_bands[j + 1].0 - prop_bands[j].0);
-                    pvols[j] = 1.0 - t;
-                    pvols[j + 1] = t;
-                }
-                let buzz = if drone.damaged {
-                    1.15 + 0.35 * (get_time() as f32 * 26.0).sin()
-                } else {
-                    1.0
-                };
-                for (idx, ((_, s), v)) in prop_bands.iter().zip(pvols).enumerate() {
-                    let dmg_boost = if drone.damaged && idx >= 2 { buzz } else { 1.0 };
-                    macroquad::audio::set_sound_volume(s, (motor_sm * 1.15 * v * dmg_boost).clamp(0.0, 1.0));
-                }
-            } else {
-                if let Some(m) = &prop {
-                    let buzz = if drone.damaged {
-                        1.8 + 0.8 * (get_time() as f32 * 23.0).sin()
-                    } else {
-                        1.0
-                    };
-                    macroquad::audio::set_sound_volume(m, (motor_sm * 0.8 * buzz).clamp(0.0, 1.0));
-                }
-                if let Some(b) = &prop_body {
-                    macroquad::audio::set_sound_volume(b, motor_sm * 0.5);
-                }
+            let vis_scale = DRONE_SPECS[set_drone_class].vis_scale;
+            let (pp, pg, ep, eg) = prop_rpm_pitch_and_gains(
+                drone.rpm / RPM_FULL,
+                vis_scale,
+                drone.damaged,
+                get_time() as f32,
+            );
+            if let Some(m) = &prop {
+                macroquad::audio::set_sound_pitch(m, pp);
+                macroquad::audio::set_sound_volume(m, (motor_sm * pg).clamp(0.0, 1.0));
+            }
+            if let Some(e) = &prop_engine {
+                macroquad::audio::set_sound_pitch(e, ep);
+                macroquad::audio::set_sound_volume(e, (motor_sm * eg).clamp(0.0, 1.0));
             }
             // wind layer: airspeed = ground velocity minus the wind preset's
             // air movement; ducks with the ESC pause like the motors
@@ -21905,17 +21789,19 @@ mod realism_collision_rt_tests {
     }
 
     #[test]
-    fn orig_prop_wav_decode_and_band_resampling() {
-        let bands = build_orig_prop_bands();
-        assert_eq!(bands.len(), 5, "5 RPM bands built from original prop recordings");
-        for (rpm_c, wav) in &bands {
-            assert!(*rpm_c >= 0.0 && *rpm_c <= 1.0);
-            assert_eq!(&wav[0..4], b"RIFF");
-            let (sr, mono) = decode_wav_mono(wav).expect("valid decoded mono WAV");
-            assert_eq!(sr, 44100);
-            assert!(mono.len() > 20000);
-            assert!(mono.iter().all(|s| s.is_finite()));
-        }
+    fn orig_prop_wav_decode_and_continuous_rpm_pitch() {
+        let prop_bytes = std::fs::read("assets/orig/prop_5p4k.wav").expect("orig prop_5p4k.wav");
+        let (sr, mono) = decode_wav_mono(&prop_bytes).expect("valid orig prop_5p4k.wav");
+        assert_eq!(sr, 44100);
+        assert!(mono.len() > 100_000 && mono.iter().all(|s| s.is_finite()));
+
+        let (p_idle, g_idle, e_idle, eg_idle) = prop_rpm_pitch_and_gains(0.07, 1.0, false, 0.0);
+        let (p_full, g_full, e_full, eg_full) = prop_rpm_pitch_and_gains(1.0, 1.0, false, 0.0);
+        assert!(p_full > p_idle * 2.5 && g_full > g_idle);
+        assert!(e_full > e_idle * 2.0 && eg_full > eg_idle);
+        let (p_micro, _, _, _) = prop_rpm_pitch_and_gains(0.5, 0.62, false, 0.0);
+        let (p_xclass, _, _, _) = prop_rpm_pitch_and_gains(0.5, 1.85, false, 0.0);
+        assert!(p_micro > p_xclass, "smaller props spin/pitch higher than X-Class");
     }
 
     #[test]

@@ -194,6 +194,10 @@ impl Sound {
         ctx.mixer_ctrl.set_volume_all(self.sound_id, volume);
     }
 
+    pub fn set_pitch(&self, ctx: &AudioContext, pitch: f32) {
+        ctx.mixer_ctrl.set_pitch_all(self.sound_id, pitch);
+    }
+
     pub fn delete(&self, ctx: &AudioContext) {
         ctx.mixer_ctrl.delete(self.sound_id);
     }

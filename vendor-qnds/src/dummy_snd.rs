@@ -31,5 +31,7 @@ impl Sound {
 
     pub fn set_volume(&self, _ctx: &AudioContext, _volume: f32) {}
 
+    pub fn set_pitch(&self, _ctx: &AudioContext, _pitch: f32) {}
+
     pub fn delete(&self, _ctx: &AudioContext) {}
 }

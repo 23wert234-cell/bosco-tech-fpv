@@ -76,6 +76,8 @@ impl Sound {
         unsafe { audio_source_set_volume(self.0, volume) }
     }
 
+    pub fn set_pitch(&self, _ctx: &AudioContext, _pitch: f32) {}
+
     pub fn delete(&self, _ctx: &AudioContext) {
         unsafe { audio_source_delete(self.0) }
     }

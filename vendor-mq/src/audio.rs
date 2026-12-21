@@ -44,6 +44,8 @@ mod dummy_audio {
 
         pub fn set_volume(&self, _ctx: &mut AudioContext, _volume: f32) {}
 
+        pub fn set_pitch(&self, _ctx: &mut AudioContext, _pitch: f32) {}
+
         #[allow(dead_code)]
         pub fn is_loaded(&self) -> bool {
             true
@@ -155,4 +157,9 @@ pub fn stop_sound(sound: &Sound) {
 pub fn set_sound_volume(sound: &Sound, volume: f32) {
     let ctx = &mut get_context().audio_context;
     sound.0 .0.set_volume(&mut ctx.native_ctx, volume);
+}
+
+pub fn set_sound_pitch(sound: &Sound, pitch: f32) {
+    let ctx = &mut get_context().audio_context;
+    sound.0 .0.set_pitch(&mut ctx.native_ctx, pitch);
 }
