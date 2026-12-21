@@ -3435,6 +3435,10 @@ void main() {
     uv.x += bk * bad * u_p1.z * (h21(vec2(floor(uv.y * 24.0), floor(u_time * 7.0))) - 0.5) * 1.5 * u_on.y;
     uv = clamp(uv, 0.002, 0.998);
 
+    // Quantize sampling UV to authentic ~720x520 NTSC/PAL analog FPV resolution
+    vec2 analog_res = vec2(720.0, 520.0);
+    uv = mix(uv, (floor(uv * analog_res) + 0.5) / analog_res, u_on.x);
+
     // 3. Slight chromatic aberration (edge-weighted) + composite Y/C split
     //    Crisp analog edge-enhanced luminance (Y) paired with horizontally
     //    bleeding, bandwidth-limited chrominance (C) = authentic NTSC/PAL FPV.
