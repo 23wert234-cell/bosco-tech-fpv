@@ -18,6 +18,13 @@ What you get:
 You need a 64-bit Linux with a desktop (X11 or Wayland), a Rust compiler and
 a C compiler. Then copy-paste the block for your distribution.
 
+Things you should already have on any normal desktop machine: `git` (to clone
+and update this repo), `sudo` or `su` (to install packages — the commands
+below use `sudo`; if your account can only `su`, run the install line as
+`su -c '...'` or switch to root first), and network access. If one of those
+is missing, that is the first thing to fix; everything in the distribution
+blocks below is what this project actually adds.
+
 ### Arch Linux (and Manjaro, EndeavourOS, …)
 
 ```sh
