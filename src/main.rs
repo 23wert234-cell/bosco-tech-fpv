@@ -3419,8 +3419,10 @@ void main() {
         * (u_vib * 0.0028 + u_speed * 0.0014) * max(lens_k, 0.4);
 
     // 2. Occasional 5.8 GHz horizontal interference, subtle sync ripple & hum bar
+    //    Bands/tears only appear with distance or impact interference (almost none at clean start)
+    float band_gate = smoothstep(0.12, 0.65, bad + u_impact * 0.5);
     float row = floor(uv.y * 220.0);
-    float burst = step(0.84 - bad * 0.30, h21(vec2(floor(u_time * 6.0), floor(row * 0.125))));
+    float burst = step(0.84 - bad * 0.30, h21(vec2(floor(u_time * 6.0), floor(row * 0.125)))) * band_gate;
     float tear = (h21(vec2(row, floor(u_time * 19.0))) - 0.5) * 0.042 * (0.20 * u_p1.z + bad) * burst;
     float rb_sel = step(0.58 - bad * 0.25, h21(vec2(floor(row * 0.25), floor(u_time * 7.5))));
     float hum = sin(uv.y * 18.85 + u_time * 0.7) * 0.0024 + sin(uv.y * 43.98 - u_time * 1.1) * 0.0016;
