@@ -1701,3 +1701,20 @@ its sample was menu render, not flight render. The comparable live-state
 samples (new 80-81 frames/180 s vs old 81/180 s) agree within 1%, which is
 consistent with the 10% claim but too noisy to prove it here. #217 stays open
 for the human eyeball pass and a quiet-machine rerun with this probe.
+
+## Round 85: TRYP_STATS structural frame-cost hook (#217 acceptance harness, round 2)
+
+Wall-clock frame time on this box varies 1.7x-26x between runs of the same
+binary (llvmpipe), which swamps the geometry effect of the map fixes, so
+#217's acceptance check got a deterministic proxy instead: `TRYP_STATS=1`
+prints draw calls / vertices / indices per frame after boot, counted in the
+single post-frustum-cull funnel (`draw_mesh` in vendor-mq).
+
+Old baseline 715a480 (pre-map-fix) vs current main, headless, same frames:
+QuarryValley frame 12 = 214/144322/407328 old vs 226/213327/336474 new;
+SanCarlo frame 3 = 423/472812/1350810 old vs 459/706099/1202352 new.
+Net: +6-9% draw calls and +48% vertices but -11..-17% indices - the revamp
+trades vertex setup for fewer triangles rasterized, which is the side that
+matters on a fill-rate-bound real GPU. Same commit fixes two tests that the
+pilot-station merge shipped failing (whoop mass floor, pad link-quality
+rounding). #217 stays open only for the human eyeball pass.
