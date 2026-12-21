@@ -25,6 +25,10 @@ below use `sudo`; if your account can only `su`, run the install line as
 is missing, that is the first thing to fix; everything in the distribution
 blocks below is what this project actually adds.
 
+The Rust toolchain itself must be **1.87 or newer**. Older toolchains fail
+while compiling `fontdue` with `use of unstable library feature
+integer_sign_cast`; `rustup update` (or a fresh `rustup` install) fixes it.
+
 ### Arch Linux (and Manjaro, EndeavourOS, …)
 
 ```sh

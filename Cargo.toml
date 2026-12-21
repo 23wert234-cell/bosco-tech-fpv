@@ -2,6 +2,7 @@
 name = "bosco-tech-fpv"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.87"
 
 [dependencies]
 # vendored 0.4.16 + one-line patch: Texture2D::set_trilinear_mipmaps()
