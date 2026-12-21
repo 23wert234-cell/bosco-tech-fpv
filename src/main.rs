@@ -14168,12 +14168,21 @@ async fn main() {
         screen_width(),
         screen_height()
     );
+    let mut ft_prev = std::time::Instant::now();
     loop {
         if frame <= 8 {
             eprintln!("tick {tick} frame {frame} top");
         }
         let dt = last.elapsed().as_secs_f32().min(0.05);
         last = std::time::Instant::now();
+        if std::env::var_os("TRYP_FT").is_some() && frame > 60 && frame % 60 == 0 {
+            let now = std::time::Instant::now();
+            eprintln!(
+                "ft frame {frame} ms {:.1}",
+                now.duration_since(ft_prev).as_secs_f32() * 1000.0 / 60.0
+            );
+            ft_prev = now;
+        }
         let _ = start.elapsed().as_secs_f32();
         if hb_path {
             let _ = std::fs::write("/out/hb.txt", format!("A frame {frame} t {tick}\n"));
