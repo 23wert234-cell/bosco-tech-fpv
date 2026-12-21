@@ -2378,6 +2378,9 @@ struct Opts {
     /// standard-FPV preset
     #[serde(default)]
     vtx_preset: u8,
+    /// analog VTX effect intensity index into VTX_INTENSITY_LEVELS (default 3 = 100%)
+    #[serde(default = "default_vtx_intensity")]
+    vtx_intensity: usize,
     /// night variant of the world (issue #40); old files load with it off
     #[serde(default)]
     night: bool,
@@ -2723,6 +2726,7 @@ fn opts_defaults() -> Opts {
         minimap: true,
         vtx: false,
         vtx_preset: 1,
+        vtx_intensity: default_vtx_intensity(),
         night: false,
         cb_gates: false,
         rscale: default_rscale(),
@@ -3195,6 +3199,10 @@ pub const VTX_PRESET_NAMES: [&str; 5] = [
     "ALMOST LOST",
 ];
 
+pub const VTX_INTENSITY_LEVELS: [f32; 5] = [0.25, 0.50, 0.75, 1.00, 1.25];
+
+fn default_vtx_intensity() -> usize { 3 }
+
 /// All knob values for one preset. `on` toggles the four effect groups:
 /// 0 grain+speckle+dropouts, 1 tear bands+hum+roll, 2 temporal blur, 3 lens.
 #[derive(Clone, Copy)]
@@ -3216,17 +3224,165 @@ struct VtxParams {
 
 fn vtx_params(p: usize) -> VtxParams {
     match p {
-        0 => VtxParams { grain: 0.05, stat: 0.04, interf: 0.10, breakup: 0.00, chroma: 0.0010, wash: 0.05, flick: 0.02, speck: 0.0008, sat: 1.05, lens: 0.10, blur: 0.10, on: [1.0, 1.0, 1.0, 1.0] },
-        1 => VtxParams { grain: 0.09, stat: 0.08, interf: 0.30, breakup: 0.05, chroma: 0.0022, wash: 0.10, flick: 0.05, speck: 0.0020, sat: 0.96, lens: 0.16, blur: 0.18, on: [1.0, 1.0, 1.0, 1.0] },
-        2 => VtxParams { grain: 0.16, stat: 0.18, interf: 0.55, breakup: 0.15, chroma: 0.0030, wash: 0.16, flick: 0.09, speck: 0.0040, sat: 0.90, lens: 0.20, blur: 0.25, on: [1.0, 1.0, 1.0, 1.0] },
-        3 => VtxParams { grain: 0.24, stat: 0.30, interf: 0.80, breakup: 0.35, chroma: 0.0040, wash: 0.22, flick: 0.14, speck: 0.0070, sat: 0.82, lens: 0.26, blur: 0.35, on: [1.0, 1.0, 1.0, 1.0] },
-        _ => VtxParams { grain: 0.34, stat: 0.45, interf: 1.00, breakup: 0.60, chroma: 0.0060, wash: 0.30, flick: 0.20, speck: 0.0120, sat: 0.70, lens: 0.30, blur: 0.50, on: [1.0, 1.0, 1.0, 1.0] },
+        0 => VtxParams { grain: 0.04, stat: 0.03, interf: 0.08, breakup: 0.00, chroma: 0.0009, wash: 0.05, flick: 0.015, speck: 0.0005, sat: 1.02, lens: 0.10, blur: 0.08, on: [1.0, 1.0, 1.0, 1.0] },
+        1 => VtxParams { grain: 0.075, stat: 0.07, interf: 0.24, breakup: 0.04, chroma: 0.0018, wash: 0.09, flick: 0.035, speck: 0.0014, sat: 0.94, lens: 0.15, blur: 0.15, on: [1.0, 1.0, 1.0, 1.0] },
+        2 => VtxParams { grain: 0.13, stat: 0.15, interf: 0.45, breakup: 0.12, chroma: 0.0026, wash: 0.14, flick: 0.065, speck: 0.0032, sat: 0.88, lens: 0.19, blur: 0.22, on: [1.0, 1.0, 1.0, 1.0] },
+        3 => VtxParams { grain: 0.20, stat: 0.26, interf: 0.72, breakup: 0.28, chroma: 0.0036, wash: 0.20, flick: 0.11, speck: 0.0060, sat: 0.80, lens: 0.24, blur: 0.30, on: [1.0, 1.0, 1.0, 1.0] },
+        _ => VtxParams { grain: 0.28, stat: 0.40, interf: 0.95, breakup: 0.52, chroma: 0.0052, wash: 0.28, flick: 0.16, speck: 0.0100, sat: 0.68, lens: 0.28, blur: 0.44, on: [1.0, 1.0, 1.0, 1.0] },
     }
+}
+
+/// Scale all analog VTX artifacts smoothly by user-selected intensity (`0.25..1.25`).
+fn vtx_params_scaled(preset: usize, intensity: f32) -> VtxParams {
+    let mut p = vtx_params(preset);
+    let k = intensity.clamp(0.0, 1.5);
+    p.grain *= k;
+    p.stat *= k;
+    p.interf *= k;
+    p.breakup *= k;
+    p.chroma *= k;
+    p.wash *= k;
+    p.flick *= k;
+    p.speck *= k;
+    p.sat = 1.0 + (p.sat - 1.0) * k.min(1.1);
+    p.lens *= k;
+    p.blur *= k;
+    p
 }
 
 const VTX_VS: &str = "#version 100\nattribute vec2 a_pos; varying vec2 v_uv;\nvoid main() {\n    v_uv = vec2(a_pos.x * 0.5 + 0.5, 1.0 - (a_pos.y * 0.5 + 0.5));\n    gl_Position = vec4(a_pos, 0.0, 1.0);\n}";
 
-const VTX_FS: &str = "#version 100\n#ifdef GL_ES\nprecision highp float;\n#endif\nuniform sampler2D u_scene;\nuniform sampler2D u_prev;\nuniform float u_time, u_sig, u_sat, u_lens, u_blur, u_speed, u_impact, u_vib, u_expo, u_w, u_speck;\nuniform vec4 u_on;\nuniform vec4 u_p1;\nuniform vec4 u_p2;\nvarying vec2 v_uv;\nfloat h21(vec2 p) {\n    p = fract(p * vec2(123.34, 456.21));\n    p += dot(p, p + 45.32);\n    return fract(p.x * p.y);\n}\nvoid main() {\n    float bad = clamp(1.0 - u_sig, 0.0, 1.0);\n    vec2 uv = v_uv;\n    // lens: barrel warp + edge softness\n    vec2 c = uv - 0.5;\n    float r2 = dot(c, c);\n    uv = 0.5 + c * (1.0 + u_lens * u_on.w * (0.28 * r2));\n    // motor vibration + speed instability jitter\n    uv += (vec2(h21(vec2(u_time * 61.0, floor(uv.y * 240.0))), h21(vec2(floor(uv.y * 240.0), u_time * 57.0))) - 0.5)\n        * (u_vib * 0.004 + u_speed * 0.002);\n    // horizontal tear bands + hum bars + rolling sync stripe\n    float row = floor(uv.y * 180.0);\n    float tb = step(0.75 - bad * 0.25, h21(vec2(row, floor(u_time * 9.0))));\n    float tear = (h21(vec2(row, floor(u_time * 23.0))) - 0.5) * 0.06 * bad * tb;\n    float hum = (sin(uv.y * 18.85 + u_time * 0.7) * 0.004 + sin(uv.y * 43.98 - u_time * 1.1) * 0.003);\n    float roll = fract(uv.y * 0.5 + u_time * 0.12);\n    float stripe = smoothstep(0.0, 0.02, roll) * (1.0 - smoothstep(0.04, 0.06, roll));\n    uv.x += (tear + hum * bad + u_impact * 0.02 * (h21(vec2(row, 3.7)) - 0.5)) * u_on.y;\n    // breakup: whole row blocks shift when the link is nearly gone\n    float bk = step(0.86 - bad * 0.3, h21(vec2(floor(uv.y * 24.0), floor(u_time * 3.0))));\n    uv.x += bk * bad * u_p1.z * (h21(vec2(floor(uv.y * 24.0), floor(u_time * 7.0))) - 0.5) * 2.0 * u_on.y;\n    uv = clamp(uv, 0.002, 0.998);\n    // chroma bleed: per-channel horizontal offsets, stronger at edges\n    float dx = (0.0016 + bad * 0.004 + u_p2.x) * (1.0 + r2 * 2.0);\n    vec3 col;\n    col.r = texture2D(u_scene, uv + vec2(dx, 0.0)).r;\n    col.g = texture2D(u_scene, uv).g;\n    col.b = texture2D(u_scene, uv - vec2(dx * 0.8, 0.0)).b;\n    // lens softness near the edges\n    float soft = u_lens * u_on.w * smoothstep(0.08, 0.30, r2);\n    vec3 bl = texture2D(u_scene, uv + vec2(0.0035, 0.0)).rgb;\n    bl += texture2D(u_scene, uv + vec2(-0.0035, 0.0)).rgb;\n    bl += texture2D(u_scene, uv + vec2(0.0, 0.005)).rgb;\n    bl += texture2D(u_scene, uv + vec2(0.0, -0.005)).rgb;\n    col = mix(col, bl * 0.25, soft);\n    // temporal mix against the previous posted frame: motion blur + rolling\n    // shutter (the rolling band weight makes rows smear at different phases)\n    float rs = 0.5 + 0.5 * sin(uv.y * 3.1416 + u_time * 0.9);\n    float w = clamp(u_blur * (0.25 + u_speed * 0.5) + u_impact * 0.3 + rs * u_blur * 0.2, 0.0, 0.85);\n    col = mix(col, texture2D(u_prev, uv).rgb, w * u_on.z);\n    // grain, white/black speckle, flicker, hum-bar brightness\n    float g = h21(uv * u_w + fract(u_time) * vec2(17.0, 31.0));\n    col += (g - 0.5) * (u_p1.x + bad * u_p1.y) * u_on.x;\n    float sp = h21(uv * u_w * 1.7 + fract(u_time * 1.3) * vec2(29.0, 11.0));\n    col += step(1.0 - u_speck * 4.0 - bad * 0.004, sp) * (0.5 + bad * 0.5) * u_on.x;\n    col -= step(sp, u_speck * 0.2 + bad * 0.003) * 0.5 * u_on.x;\n    col *= 1.0 + (h21(vec2(floor(u_time * 24.0), 7.0)) - 0.5) * (u_p2.z + bad * 0.10) * u_on.x;\n    col *= 1.0 + stripe * 0.06 * u_on.y + sin(uv.y * 300.0 + u_time * 30.0) * 0.012 * u_p1.z * u_on.y;\n    // analog wash: partial desaturation + lifted blacks\n    float lum = dot(col, vec3(0.299, 0.587, 0.114));\n    col = mix(col, vec3(lum), 0.22 + u_p2.y * 0.3);\n    col = col * 1.06 + vec3(0.045, 0.045, 0.05) * (0.6 + bad);\n    // exposure adaptation + saturation + soft highlight roll-off\n    col *= u_expo;\n    col = mix(vec3(lum), col, u_sat);\n    col = col / (1.0 + col * 0.18) * 1.12;\n    // momentary dropout flash at the worst signal\n    float dp = sin(u_time * 1.13) * sin(u_time * 0.371);\n    col = mix(col, vec3(0.9), step(0.985 - bad * 0.06, dp) * 0.25 * u_on.x);\n    col = mix(col, texture2D(u_scene, v_uv).rgb, u_p2.w);\n    gl_FragColor = vec4(col, 1.0);\n}";
+const VTX_FS: &str = r#"#version 100
+#ifdef GL_ES
+precision highp float;
+#endif
+uniform sampler2D u_scene;
+uniform sampler2D u_prev;
+uniform float u_time, u_sig, u_sat, u_lens, u_blur, u_speed, u_impact, u_vib, u_expo, u_w, u_speck;
+uniform vec4 u_on;
+uniform vec4 u_p1;
+uniform vec4 u_p2;
+varying vec2 v_uv;
+
+float h21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float luma_of(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+void main() {
+    float bad = clamp(1.0 - u_sig, 0.0, 1.0);
+    vec2 uv = v_uv;
+
+    // 1. Subtle 2.1mm FPV barrel lens distortion & corner vignette
+    vec2 c = uv - 0.5;
+    float r2 = dot(c, c);
+    float lens_k = u_lens * u_on.w;
+    uv = 0.5 + c * (1.0 + lens_k * (0.24 * r2 + 0.07 * r2 * r2));
+
+    // Subtle motor vibration micro-jitter
+    float row_j = floor(uv.y * 240.0);
+    uv += (vec2(h21(vec2(u_time * 61.0, row_j)), h21(vec2(row_j, u_time * 57.0))) - 0.5)
+        * (u_vib * 0.0028 + u_speed * 0.0014) * lens_k.max(0.4);
+
+    // 2. Occasional 5.8 GHz horizontal interference, subtle sync ripple & hum bar
+    float row = floor(uv.y * 220.0);
+    float burst = step(0.86 - bad * 0.28, h21(vec2(floor(u_time * 5.0), floor(row * 0.125))));
+    float tear = (h21(vec2(row, floor(u_time * 19.0))) - 0.5) * 0.038 * (0.15 * u_p1.z + bad) * burst;
+    float hum = sin(uv.y * 18.85 + u_time * 0.7) * 0.0022 + sin(uv.y * 43.98 - u_time * 1.1) * 0.0015;
+    float roll = fract(uv.y * 0.5 + u_time * 0.09);
+    float stripe = smoothstep(0.0, 0.025, roll) * (1.0 - smoothstep(0.045, 0.07, roll));
+    uv.x += (tear + hum * (0.25 + bad * 0.75) + u_impact * 0.016 * (h21(vec2(row, 3.7)) - 0.5)) * u_on.y;
+
+    // Sparse macro block shift only when signal is heavily degraded
+    float bk = step(0.90 - bad * 0.25, h21(vec2(floor(uv.y * 24.0), floor(u_time * 3.0))));
+    uv.x += bk * bad * u_p1.z * (h21(vec2(floor(uv.y * 24.0), floor(u_time * 7.0))) - 0.5) * 1.5 * u_on.y;
+    uv = clamp(uv, 0.002, 0.998);
+
+    // 3. Slight chromatic aberration (edge-weighted) + composite Y/C split
+    //    Crisp analog edge-enhanced luminance (Y) paired with horizontally
+    //    bleeding, bandwidth-limited chrominance (C) = authentic NTSC/PAL FPV.
+    float dx = (0.0012 + bad * 0.0032 + u_p2.x) * (0.65 + r2 * 2.2);
+    vec3 c_mid = vec3(
+        texture2D(u_scene, uv + vec2(dx, 0.0)).r,
+        texture2D(u_scene, uv).g,
+        texture2D(u_scene, uv - vec2(dx * 0.85, 0.0)).b
+    );
+    vec3 c_l  = texture2D(u_scene, uv - vec2(0.0016, 0.0)).rgb;
+    vec3 c_r  = texture2D(u_scene, uv + vec2(0.0016, 0.0)).rgb;
+    vec3 c_u  = texture2D(u_scene, uv + vec2(0.0, 0.0022)).rgb;
+    vec3 c_d  = texture2D(u_scene, uv - vec2(0.0, 0.0022)).rgb;
+    vec3 c_b1 = texture2D(u_scene, uv - vec2(0.0042, 0.0)).rgb;
+    vec3 c_b2 = texture2D(u_scene, uv + vec2(0.0036, 0.0)).rgb;
+
+    // Luma sharpening (analog CMOS edge enhancement) + outer lens softness
+    float y_mid = luma_of(c_mid);
+    float y_nb  = 0.25 * (luma_of(c_l) + luma_of(c_r) + luma_of(c_u) + luma_of(c_d));
+    float sharp_amt = clamp(0.32 * (1.0 - smoothstep(0.06, 0.28, r2)), 0.0, 0.36);
+    float y_sharp = y_mid + (y_mid - y_nb) * sharp_amt;
+
+    // Horizontal chroma bleeding (demodulator bandwidth rolloff & slight lag)
+    vec3 chroma_mid = c_mid - vec3(y_mid);
+    vec3 chroma_bleed = (c_b1 - vec3(luma_of(c_b1))) * 0.38
+                      + (c_l  - vec3(luma_of(c_l)))  * 0.26
+                      + chroma_mid                   * 0.24
+                      + (c_b2 - vec3(luma_of(c_b2))) * 0.12;
+    vec3 col = clamp(vec3(y_sharp) + mix(chroma_mid, chroma_bleed, clamp(0.45 + u_p2.x * 80.0, 0.25, 0.85)), 0.0, 1.4);
+
+    // Subtle edge softness near corners of the wide FPV lens
+    float edge_soft = lens_k * smoothstep(0.10, 0.34, r2);
+    vec3 soft_col = (c_l + c_r + c_u + c_d) * 0.25;
+    col = mix(col, soft_col, edge_soft * 0.65);
+
+    // 4. Slight image ghosting: faint 5.8GHz RF multipath echo + subtle temporal persistence
+    vec3 rf_ghost = texture2D(u_scene, clamp(uv - vec2(0.013 + bad * 0.009, 0.001), 0.002, 0.998)).rgb;
+    float ghost_w = clamp((0.045 + bad * 0.065) * (0.4 + 0.6 * luma_of(rf_ghost)), 0.0, 0.14);
+    col = mix(col, rf_ghost, ghost_w * u_on.z);
+
+    float t_w = clamp(u_blur * (0.18 + u_speed * 0.35) + u_impact * 0.22, 0.0, 0.55);
+    col = mix(col, texture2D(u_prev, uv).rgb, t_w * u_on.z);
+
+    // 5. Fine analog noise / triangular RF grain + rare RF sparklies
+    vec2 g_seed = uv * u_w + fract(u_time) * vec2(17.0, 31.0);
+    float g = (h21(g_seed) + h21(g_seed + vec2(37.0, 19.0)) - 1.0);
+    col += g * (u_p1.x + bad * u_p1.y) * u_on.x;
+
+    float sp = h21(uv * u_w * 1.7 + fract(u_time * 1.3) * vec2(29.0, 11.0));
+    col += step(1.0 - u_speck * 2.5 - bad * 0.003, sp) * (0.45 + bad * 0.45) * u_on.x;
+    col -= step(sp, u_speck * 0.15 + bad * 0.002) * 0.38 * u_on.x;
+
+    // 6. Subtle horizontal scanlines (480i/576i micro-lines, not chunky TV bars)
+    float field_phase = mod(floor(u_time * 59.94), 2.0) * 3.14159;
+    float scan = sin(uv.y * 680.0 + field_phase) * 0.014 * (0.55 + u_p1.z * 0.45);
+    col *= 1.0 - scan * u_on.y;
+    col *= 1.0 + stripe * 0.045 * u_on.y;
+
+    // 7. Subtle AGC brightness fluctuation + analog WDR contrast / saturation wash
+    float agc = 1.0 + (h21(vec2(floor(u_time * 24.0), 7.0)) - 0.5) * (u_p2.z + bad * 0.08) * u_on.x;
+    col *= agc;
+
+    float lum = luma_of(col);
+    col = mix(col, vec3(lum), 0.14 + u_p2.y * 0.35);
+    // Lifted shadow floor + slightly washed analog blacks
+    col = col * 0.98 + vec3(0.026, 0.027, 0.030) * (0.55 + bad * 0.45 + u_p2.y * 2.0);
+    // Exposure & saturation
+    col *= u_expo;
+    lum = luma_of(col);
+    col = mix(vec3(lum), col, u_sat);
+    // Analog CMOS highlight roll-off + gentle corner vignette
+    col = col / (1.0 + col * 0.19) * 1.11;
+    col *= 1.0 - smoothstep(0.32, 0.72, r2) * 0.22 * lens_k;
+
+    // Rare brief RF whiteout only at severe link degradation
+    float dp = sin(u_time * 1.13) * sin(u_time * 0.371);
+    col = mix(col, vec3(0.88), step(0.988 - bad * 0.05, dp) * 0.22 * u_on.x);
+    col = mix(col, texture2D(u_scene, v_uv).rgb, u_p2.w);
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}"#;
 
 #[derive(Default)]
 struct VtxFx {
@@ -3508,6 +3664,7 @@ fn live_opts(
     minimap: bool,
     vtx: bool,
     vtp: u8,
+    vtx_intensity: usize,
     night: bool,
     cb: bool,
     rscale: usize,
@@ -3541,6 +3698,7 @@ fn live_opts(
         minimap,
         vtx,
         vtx_preset: vtp,
+        vtx_intensity,
         night,
         cb_gates: cb,
         rscale,
@@ -12991,6 +13149,7 @@ async fn main() {
     let mut set_minimap = od.minimap;
     let mut set_vtx = od.vtx || std::env::var("TRYP_VTX").is_ok();
     let mut set_vtx_preset = (od.vtx_preset as usize).min(VTX_PRESET_NAMES.len() - 1);
+    let mut set_vtx_intensity = od.vtx_intensity.min(VTX_INTENSITY_LEVELS.len() - 1);
     if let Ok(v) = std::env::var("TRYP_VTXP") {
         if let Ok(p) = v.parse::<usize>() {
             set_vtx_preset = p.min(VTX_PRESET_NAMES.len() - 1);
@@ -13051,6 +13210,8 @@ async fn main() {
         set_music = o.music;
         set_minimap = o.minimap;
         set_vtx = o.vtx || std::env::var("TRYP_VTX").is_ok();
+        set_vtx_preset = (o.vtx_preset as usize).min(VTX_PRESET_NAMES.len() - 1);
+        set_vtx_intensity = o.vtx_intensity.min(VTX_INTENSITY_LEVELS.len() - 1);
         set_night = o.night;
         set_cb = set_cb || o.cb_gates;
         set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
@@ -13103,6 +13264,7 @@ async fn main() {
                         set_minimap,
                         set_vtx,
                         set_vtx_preset as u8,
+                        set_vtx_intensity,
                         set_night,
                         set_cb,
                         set_rscale,
@@ -13836,6 +13998,7 @@ async fn main() {
                 format!("FIELD OF VIEW   {}", FOV_LEVELS[set_fov] as i32),
                 format!("ANALOG VTX      {}", onoff(set_vtx)),
                 format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
+                format!("VTX INTENSITY   {}%", (VTX_INTENSITY_LEVELS[set_vtx_intensity] * 100.0).round() as i32),
             ]
         };
         tick += 1;
@@ -14253,6 +14416,7 @@ async fn main() {
                             set_minimap,
                             set_vtx,
                             set_vtx_preset as u8,
+                            set_vtx_intensity,
                             set_night,
                             set_cb,
                             set_rscale,
@@ -14302,6 +14466,7 @@ async fn main() {
                         set_minimap,
                         set_vtx,
                         set_vtx_preset as u8,
+                        set_vtx_intensity,
                         set_night,
                         set_cb,
                         set_rscale,
@@ -14340,6 +14505,7 @@ async fn main() {
                         set_minimap,
                         set_vtx,
                         set_vtx_preset as u8,
+                        set_vtx_intensity,
                         set_night,
                         set_cb,
                         set_rscale,
@@ -14468,6 +14634,7 @@ async fn main() {
                     (7, 7) => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
                     (7, 8) => set_vtx = !set_vtx,
                     (7, 9) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
+                    (7, 10) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
                     _ => {}
                 }
                 save_opts(&live_opts(
@@ -14484,6 +14651,7 @@ async fn main() {
                     set_minimap,
                     set_vtx,
                     set_vtx_preset as u8,
+                    set_vtx_intensity,
                     set_night,
                     set_cb,
                     set_rscale,
@@ -17195,7 +17363,7 @@ async fn main() {
                 let sig = (1.0 - dist / 1400.0).clamp(0.08, 1.0) * (0.82 + 0.18 * flick);
                 let sky_l = (cur_pal.sky[0] + cur_pal.sky[1] + cur_pal.sky[2]) / 3.0;
                 vtx_expo += ((1.25 - sky_l * 0.35) - vtx_expo) * 0.02;
-                let par = vtx_params(set_vtx_preset);
+                let par = vtx_params_scaled(set_vtx_preset, VTX_INTENSITY_LEVELS[set_vtx_intensity]);
                 let air = drone.vel.length();
                 let impact = (drone.crash_t / CRASH_RESPAWN_S).clamp(0.0, 1.0);
                 let u = [
@@ -22079,6 +22247,16 @@ mod realism_collision_rt_tests {
         let (migrated, added) = migrate_opts(&mut old_json).expect("migrate_opts succeeds");
         assert_eq!(migrated.pad_binds, pad_binds_defaults());
         assert!(added.iter().any(|k| k == "pad_binds"));
+
+        // Analog VTX intensity scaling preserves clean/zero edge cases
+        let base = vtx_params(1);
+        let half = vtx_params_scaled(1, 0.5);
+        assert!((half.grain - base.grain * 0.5).abs() < 1e-6);
+        assert!((half.lens - base.lens * 0.5).abs() < 1e-6);
+        let zero = vtx_params_scaled(1, 0.0);
+        assert_eq!(zero.grain, 0.0);
+        assert!((zero.sat - 1.0).abs() < 1e-6);
+        assert!(VTX_FS.contains("rf_ghost") && VTX_FS.contains("chroma_bleed"));
     }
 
     #[test]
