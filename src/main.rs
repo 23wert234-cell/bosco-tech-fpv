@@ -12951,6 +12951,21 @@ async fn main() {
                     vtx_expo,
                     w as f32,
                 ];
+                // issue #229 seed 1: the raw-GL pass below binds its own
+                // textures and leaves unit 0 pointing at a VTX texture,
+                // while macroquad's binding cache still believes it holds
+                // the last texture macroquad bound - the next draw_text
+                // then samples the wrong texture and the glyphs come out
+                // as solid white blocks. Remember the real binding (which
+                // IS the cache's belief, since macroquad touched the unit
+                // last) and put it back after the blit.
+                let saved_bind = {
+                    use miniquad::gl as qgl;
+                    let mut b = 0i32;
+                    unsafe { qgl::glGetIntegerv(0x8069u32, &mut b) };
+                    b as u32
+                };
+
                 vtx_fx.ensure(w, h);
                 let out = vtx_fx.run(scene_gl, &par, &u);
                 if std::env::var_os("TRYP_VTXDBG").is_some() && frame % 60 == 0 {
@@ -12978,6 +12993,18 @@ async fn main() {
                     frame += 0;
                 } else {
                 vtx_fx.blit(out);
+                }
+                // same story for the fixed-function state the pass clears:
+                // macroquad's state cache still believes blend is on, so a
+                // draw_text after the blit renders opaque white blocks
+                // until the next macroquad draw re-syncs it. Depth test and
+                // cull are left as the pass left them: re-enabling them here
+                // made the whole 2D HUD vanish (its quads culled), and the
+                // mismatch is harmless - the next 3D draw re-syncs anyway.
+                use miniquad::gl as qgl;
+                unsafe {
+                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, saved_bind);
+                    qgl::glEnable(qgl::GL_BLEND);
                 }
             }
         }
