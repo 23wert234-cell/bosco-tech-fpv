@@ -2372,7 +2372,7 @@ struct Opts {
     #[serde(default = "default_true")]
     minimap: bool,
     /// analog VTX glitch emulation (issue #22); old files load with it off
-    #[serde(default)]
+    #[serde(default = "default_true")]
     vtx: bool,
     /// analog VTX look preset index (issue #22 v2); old files load with the
     /// standard-FPV preset
@@ -2724,7 +2724,7 @@ fn opts_defaults() -> Opts {
         invert: true, // pilot default: pads report up as positive
         music: true,
         minimap: true,
-        vtx: false,
+        vtx: true,
         vtx_preset: 1,
         vtx_intensity: default_vtx_intensity(),
         night: false,
@@ -3278,25 +3278,25 @@ void main() {
     float bad = clamp(1.0 - u_sig, 0.0, 1.0);
     vec2 uv = v_uv;
 
-    // 1. Subtle 2.1mm FPV barrel lens distortion & corner vignette
+    // 1. Subtle 2.1mm FPV barrel fisheye distortion & corner optics
     vec2 c = uv - 0.5;
     float r2 = dot(c, c);
     float lens_k = u_lens * u_on.w;
-    uv = 0.5 + c * (1.0 + lens_k * (0.24 * r2 + 0.07 * r2 * r2));
+    uv = 0.5 + c * (mix(1.0, 0.94, min(lens_k * 5.0, 1.0)) + lens_k * (0.52 * r2 + 0.24 * r2 * r2));
 
     // Subtle motor vibration micro-jitter
     float row_j = floor(uv.y * 240.0);
     uv += (vec2(h21(vec2(u_time * 61.0, row_j)), h21(vec2(row_j, u_time * 57.0))) - 0.5)
-        * (u_vib * 0.0028 + u_speed * 0.0014) * lens_k.max(0.4);
+        * (u_vib * 0.0028 + u_speed * 0.0014) * max(lens_k, 0.4);
 
     // 2. Occasional 5.8 GHz horizontal interference, subtle sync ripple & hum bar
     float row = floor(uv.y * 220.0);
-    float burst = step(0.86 - bad * 0.28, h21(vec2(floor(u_time * 5.0), floor(row * 0.125))));
-    float tear = (h21(vec2(row, floor(u_time * 19.0))) - 0.5) * 0.038 * (0.15 * u_p1.z + bad) * burst;
-    float hum = sin(uv.y * 18.85 + u_time * 0.7) * 0.0022 + sin(uv.y * 43.98 - u_time * 1.1) * 0.0015;
+    float burst = step(0.84 - bad * 0.30, h21(vec2(floor(u_time * 6.0), floor(row * 0.125))));
+    float tear = (h21(vec2(row, floor(u_time * 19.0))) - 0.5) * 0.042 * (0.20 * u_p1.z + bad) * burst;
+    float hum = sin(uv.y * 18.85 + u_time * 0.7) * 0.0024 + sin(uv.y * 43.98 - u_time * 1.1) * 0.0016;
     float roll = fract(uv.y * 0.5 + u_time * 0.09);
     float stripe = smoothstep(0.0, 0.025, roll) * (1.0 - smoothstep(0.045, 0.07, roll));
-    uv.x += (tear + hum * (0.25 + bad * 0.75) + u_impact * 0.016 * (h21(vec2(row, 3.7)) - 0.5)) * u_on.y;
+    uv.x += (tear + hum * (0.30 + bad * 0.70) + u_impact * 0.018 * (h21(vec2(row, 3.7)) - 0.5)) * u_on.y;
 
     // Sparse macro block shift only when signal is heavily degraded
     float bk = step(0.90 - bad * 0.25, h21(vec2(floor(uv.y * 24.0), floor(u_time * 3.0))));
@@ -3306,50 +3306,50 @@ void main() {
     // 3. Slight chromatic aberration (edge-weighted) + composite Y/C split
     //    Crisp analog edge-enhanced luminance (Y) paired with horizontally
     //    bleeding, bandwidth-limited chrominance (C) = authentic NTSC/PAL FPV.
-    float dx = (0.0012 + bad * 0.0032 + u_p2.x) * (0.65 + r2 * 2.2);
+    float dx = (0.0015 + bad * 0.0036 + u_p2.x) * (0.75 + r2 * 2.4);
     vec3 c_mid = vec3(
         texture2D(u_scene, uv + vec2(dx, 0.0)).r,
         texture2D(u_scene, uv).g,
         texture2D(u_scene, uv - vec2(dx * 0.85, 0.0)).b
     );
-    vec3 c_l  = texture2D(u_scene, uv - vec2(0.0016, 0.0)).rgb;
-    vec3 c_r  = texture2D(u_scene, uv + vec2(0.0016, 0.0)).rgb;
-    vec3 c_u  = texture2D(u_scene, uv + vec2(0.0, 0.0022)).rgb;
-    vec3 c_d  = texture2D(u_scene, uv - vec2(0.0, 0.0022)).rgb;
-    vec3 c_b1 = texture2D(u_scene, uv - vec2(0.0042, 0.0)).rgb;
-    vec3 c_b2 = texture2D(u_scene, uv + vec2(0.0036, 0.0)).rgb;
+    vec3 c_l  = texture2D(u_scene, uv - vec2(0.0024, 0.0)).rgb;
+    vec3 c_r  = texture2D(u_scene, uv + vec2(0.0024, 0.0)).rgb;
+    vec3 c_u  = texture2D(u_scene, uv + vec2(0.0, 0.0030)).rgb;
+    vec3 c_d  = texture2D(u_scene, uv - vec2(0.0, 0.0030)).rgb;
+    vec3 c_b1 = texture2D(u_scene, uv - vec2(0.0058, 0.0)).rgb;
+    vec3 c_b2 = texture2D(u_scene, uv + vec2(0.0044, 0.0)).rgb;
 
     // Luma sharpening (analog CMOS edge enhancement) + outer lens softness
     float y_mid = luma_of(c_mid);
     float y_nb  = 0.25 * (luma_of(c_l) + luma_of(c_r) + luma_of(c_u) + luma_of(c_d));
-    float sharp_amt = clamp(0.32 * (1.0 - smoothstep(0.06, 0.28, r2)), 0.0, 0.36);
+    float sharp_amt = clamp(0.38 * (1.0 - smoothstep(0.06, 0.28, r2)), 0.0, 0.42);
     float y_sharp = y_mid + (y_mid - y_nb) * sharp_amt;
 
     // Horizontal chroma bleeding (demodulator bandwidth rolloff & slight lag)
     vec3 chroma_mid = c_mid - vec3(y_mid);
-    vec3 chroma_bleed = (c_b1 - vec3(luma_of(c_b1))) * 0.38
+    vec3 chroma_bleed = (c_b1 - vec3(luma_of(c_b1))) * 0.42
                       + (c_l  - vec3(luma_of(c_l)))  * 0.26
-                      + chroma_mid                   * 0.24
+                      + chroma_mid                   * 0.20
                       + (c_b2 - vec3(luma_of(c_b2))) * 0.12;
-    vec3 col = clamp(vec3(y_sharp) + mix(chroma_mid, chroma_bleed, clamp(0.45 + u_p2.x * 80.0, 0.25, 0.85)), 0.0, 1.4);
+    vec3 col = clamp(vec3(y_sharp) + mix(chroma_mid, chroma_bleed, clamp(0.62 + u_p2.x * 80.0, 0.35, 0.90)), 0.0, 1.4);
 
     // Subtle edge softness near corners of the wide FPV lens
-    float edge_soft = lens_k * smoothstep(0.10, 0.34, r2);
+    float edge_soft = lens_k * smoothstep(0.08, 0.32, r2);
     vec3 soft_col = (c_l + c_r + c_u + c_d) * 0.25;
-    col = mix(col, soft_col, edge_soft * 0.65);
+    col = mix(col, soft_col, min(edge_soft * 0.95, 0.65));
 
     // 4. Slight image ghosting: faint 5.8GHz RF multipath echo + subtle temporal persistence
-    vec3 rf_ghost = texture2D(u_scene, clamp(uv - vec2(0.013 + bad * 0.009, 0.001), 0.002, 0.998)).rgb;
-    float ghost_w = clamp((0.045 + bad * 0.065) * (0.4 + 0.6 * luma_of(rf_ghost)), 0.0, 0.14);
+    vec3 rf_ghost = texture2D(u_scene, clamp(uv - vec2(0.015 + bad * 0.010, 0.001), 0.002, 0.998)).rgb;
+    float ghost_w = clamp((0.075 + bad * 0.085) * (0.45 + 0.55 * luma_of(rf_ghost)), 0.0, 0.18);
     col = mix(col, rf_ghost, ghost_w * u_on.z);
 
-    float t_w = clamp(u_blur * (0.18 + u_speed * 0.35) + u_impact * 0.22, 0.0, 0.55);
+    float t_w = clamp(u_blur * (0.20 + u_speed * 0.36) + u_impact * 0.24, 0.0, 0.58);
     col = mix(col, texture2D(u_prev, uv).rgb, t_w * u_on.z);
 
     // 5. Fine analog noise / triangular RF grain + rare RF sparklies
     vec2 g_seed = uv * u_w + fract(u_time) * vec2(17.0, 31.0);
     float g = (h21(g_seed) + h21(g_seed + vec2(37.0, 19.0)) - 1.0);
-    col += g * (u_p1.x + bad * u_p1.y) * u_on.x;
+    col += g * (u_p1.x * 1.15 + bad * u_p1.y) * u_on.x;
 
     float sp = h21(uv * u_w * 1.7 + fract(u_time * 1.3) * vec2(29.0, 11.0));
     col += step(1.0 - u_speck * 2.5 - bad * 0.003, sp) * (0.45 + bad * 0.45) * u_on.x;
@@ -3357,7 +3357,7 @@ void main() {
 
     // 6. Subtle horizontal scanlines (480i/576i micro-lines, not chunky TV bars)
     float field_phase = mod(floor(u_time * 59.94), 2.0) * 3.14159;
-    float scan = sin(uv.y * 680.0 + field_phase) * 0.014 * (0.55 + u_p1.z * 0.45);
+    float scan = sin(uv.y * 1508.0 + field_phase) * 0.030 * (0.60 + u_p1.z * 0.40);
     col *= 1.0 - scan * u_on.y;
     col *= 1.0 + stripe * 0.045 * u_on.y;
 
@@ -3366,16 +3366,16 @@ void main() {
     col *= agc;
 
     float lum = luma_of(col);
-    col = mix(col, vec3(lum), 0.14 + u_p2.y * 0.35);
+    col = mix(col, vec3(lum), 0.18 + u_p2.y * 0.35);
     // Lifted shadow floor + slightly washed analog blacks
-    col = col * 0.98 + vec3(0.026, 0.027, 0.030) * (0.55 + bad * 0.45 + u_p2.y * 2.0);
+    col = col * 0.96 + vec3(0.032, 0.033, 0.036) * (0.60 + bad * 0.40 + u_p2.y * 2.0);
     // Exposure & saturation
     col *= u_expo;
     lum = luma_of(col);
     col = mix(vec3(lum), col, u_sat);
     // Analog CMOS highlight roll-off + gentle corner vignette
-    col = col / (1.0 + col * 0.19) * 1.11;
-    col *= 1.0 - smoothstep(0.32, 0.72, r2) * 0.22 * lens_k;
+    col = col / (1.0 + col * 0.21) * 1.12;
+    col *= 1.0 - smoothstep(0.28, 0.68, r2) * 0.28 * min(lens_k * 2.2, 1.0);
 
     // Rare brief RF whiteout only at severe link degradation
     float dp = sin(u_time * 1.13) * sin(u_time * 0.371);
@@ -3428,10 +3428,10 @@ impl VtxFx {
                 qgl::glShaderSource(fs, 1, &fp as *const *const i8, fl.as_ptr());
                 qgl::glCompileShader(vs);
                 qgl::glCompileShader(fs);
-                if dbg {
-                    for (nm, sh) in [("vs", vs), ("fs", fs)] {
-                        let mut cs = 0i32;
-                        qgl::glGetShaderiv(sh, 0x8B81u32, &mut cs);
+                for (nm, sh) in [("vs", vs), ("fs", fs)] {
+                    let mut cs = 0i32;
+                    qgl::glGetShaderiv(sh, 0x8B81u32, &mut cs);
+                    if cs == 0 || dbg {
                         let mut cl = 0i32;
                         let mut cbuf = [0u8; 2048];
                         qgl::glGetShaderInfoLog(sh, 2048, &mut cl, cbuf.as_mut_ptr() as *mut i8);
@@ -3441,6 +3441,8 @@ impl VtxFx {
                             String::from_utf8_lossy(&cbuf[..n.min(2048)])
                         );
                     }
+                }
+                if dbg {
                     eprintln!("vtx: shaders compiled");
                 }
                 self.prog = qgl::glCreateProgram();
@@ -18968,7 +18970,7 @@ mod tests {
         let (o, migrated) = migrate_opts(&mut v).unwrap();
         assert_eq!(o.wind, 1); // the key that was there survives
         assert!(o.minimap); // and the missing ones take the defaults
-        assert!(!o.vtx);
+        assert!(o.vtx);
         assert_eq!(o.version, OPTIONS_VERSION);
         assert!(migrated.contains(&"minimap".to_string()));
         assert!(migrated.contains(&"version".to_string()));
@@ -22257,6 +22259,7 @@ mod realism_collision_rt_tests {
         assert_eq!(zero.grain, 0.0);
         assert!((zero.sat - 1.0).abs() < 1e-6);
         assert!(VTX_FS.contains("rf_ghost") && VTX_FS.contains("chroma_bleed"));
+        assert!(!VTX_FS.contains(".max(") && !VTX_FS.contains(".min("), "GLSL must use max(a,b)/min(a,b)");
     }
 
     #[test]
