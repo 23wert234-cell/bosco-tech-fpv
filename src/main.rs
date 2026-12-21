@@ -6282,7 +6282,7 @@ fn ground_and_prune_landmarks(raw: Vec<Landmark>, terrain: &Terrain) -> Vec<Land
         let bot = c.y - sz.y * 0.5;
         let gap_up = bot - max_gy;
         let bridge = sz.x.max(sz.z) >= 16.0 && sz.y <= 5.5 && (bot - min_gy) <= 32.0;
-        let big_struct = sz.x.min(sz.z) >= 7.0 && sz.y >= 4.0 && (bot - min_gy) <= 18.0;
+        let big_struct = sz.x.min(sz.z) >= 10.0 && sz.y >= 6.5 && (bot - min_gy) <= 12.0;
         if gap_up <= 2.2 || bridge || big_struct {
             grounded[i] = true;
         }
