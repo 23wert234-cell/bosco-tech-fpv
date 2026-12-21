@@ -1569,3 +1569,14 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Each step shows a cyan hint line with a step counter and completes on action; K skips; no timer; collisions are forgiving (obstacle hp set to infinity so nothing breaks); a mustard target ring marks the gate step; STEP DONE / TRAINING COMPLETE flash on completion.
 - The hover zone+speed+hold law, the gate plane-crossing law and the clamped step advance are pure functions and unit-tested.
 - TRYP_TRAIN reproduces the run headless. 147/147 release tests.
+
+## Round 78: the CONNECT CONTROLLER screen is never a dead end (#229, seed item 3)
+
+- Repro: start with no calibration file and no `TRYP_NOCAL`, on a machine with no `/dev/input/js*` node. The first-run screen selected GAME CONTROLLER, and ENTER walked into an axis check on a device that doesn't exist.
+- Fix:
+  - With no device present, SKIP is pre-selected, so ENTER goes straight into the game.
+  - ESC on that screen also skips.
+  - GAME or RADIO with no device now stays put, moves the cursor to SKIP and shows a hint instead of starting an empty axis check.
+  - The screen says "or press ENTER on SKIP / ESC to fly with the keyboard".
+- With a controller plugged in, the calibration walk is unchanged.
+- Proof: the headless shot `docs/cal_no_device.jpg`, and the `cal229_tests` choice table (`cal_phase1_pick`).

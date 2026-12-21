@@ -6724,6 +6724,27 @@ fn ironmine_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f
     }
 }
 
+/// What ENTER does on the CONNECT CONTROLLER screen (issue #229): with no
+/// js device present, GAME/RADIO can't calibrate anything, so they stay on
+/// the screen with a hint instead of walking an empty axis check; SKIP
+/// (and ESC) always leave with the keyboard / auto-calibration.
+#[derive(Debug, PartialEq)]
+enum CalPick {
+    Skip,
+    Calibrate,
+    NeedDevice,
+}
+
+fn cal_phase1_pick(sel: usize, devices: usize) -> CalPick {
+    if sel >= 2 {
+        CalPick::Skip
+    } else if devices == 0 {
+        CalPick::NeedDevice
+    } else {
+        CalPick::Calibrate
+    }
+}
+
 /// molten metal: the brightest orange a vertex colour can carry
 const MOLTEN: Color = Color::new(1.0, 0.46, 0.10, 1.0);
 
@@ -9573,8 +9594,14 @@ async fn main() {
             "controller: no ver-3 calibration file found (cwd or exe dir) - using the fixed axis table; if stick directions feel wrong run OPTIONS > RECALIBRATE"
         );
     }
+    // issue #229: with no controller plugged in, SKIP is pre-selected so
+    // ENTER (or ESC) gets straight into the game
+    let mut cal_nodev_t = 0.0f32;
     if !pad_cal_loaded && std::env::var("TRYP_NOCAL").is_err() {
         cal_phase = 1; // first run: ask gamepad vs radio, like the original
+        if (0..4).filter(|&i| pad_dev_exists(i)).count() == 0 {
+            cal_sel = 2;
+        }
     }
     // dev hook: jump straight into a calibration phase for headless shots
     if let Ok(v) = std::env::var("TRYP_CALPH") {
@@ -10214,12 +10241,22 @@ async fn main() {
                     chk_reset!();
                 }
             }
+            // ESC on the first screen is SKIP: never a dead end (#229)
+            if cal_phase == 1 && is_key_pressed(KeyCode::Escape) {
+                cal_phase = 0;
+            }
+            cal_nodev_t = (cal_nodev_t - get_frame_time()).max(0.0);
             if confirm {
                 match cal_phase {
                     1 => {
                         cal_sel = cal_sel.min(2);
-                        if cal_sel == 2 {
+                        let devices = (0..4).filter(|&i| pad_dev_exists(i)).count();
+                        let pick = cal_phase1_pick(cal_sel, devices);
+                        if pick == CalPick::Skip {
                             cal_phase = 0; // skip: keep auto-calibration
+                        } else if pick == CalPick::NeedDevice {
+                            cal_nodev_t = 2.5;
+                            cal_sel = 2;
                         } else {
                             cal_kind = cal_sel;
                             *PAD_DEV.lock().unwrap() = Some(cal_dev);
@@ -13882,6 +13919,9 @@ async fn main() {
                 if k == 0 {
                     draw_text("none detected - plug in a controller",
                         100.0, 210.0, 20.0, Color::new(1.0, 0.6, 0.4, 1.0));
+                    let a = if cal_nodev_t > 0.0 { 1.0 } else { 0.75 };
+                    draw_text("or press ENTER on SKIP / ESC to fly with the keyboard",
+                        100.0, 244.0, 18.0, Color::new(1.0, 0.85, 0.5, a));
                 }
                 const OPTS: [&str; 3] =
                     ["GAME CONTROLLER", "FPV RADIO CONTROLLER", "SKIP"];
@@ -17127,5 +17167,22 @@ mod train38_tests {
         assert_eq!(train_advance(0, 3), 1);
         assert_eq!(train_advance(2, 3), 3);
         assert_eq!(train_advance(3, 3), 3);
+    }
+}
+
+#[cfg(test)]
+mod cal229_tests {
+    use super::*;
+
+    #[test]
+    fn connect_screen_is_never_a_dead_end_without_a_pad() {
+        // no device: GAME / RADIO stay put with a hint, SKIP leaves
+        assert_eq!(cal_phase1_pick(0, 0), CalPick::NeedDevice);
+        assert_eq!(cal_phase1_pick(1, 0), CalPick::NeedDevice);
+        assert_eq!(cal_phase1_pick(2, 0), CalPick::Skip);
+        // with a device the calibration walk is unchanged
+        assert_eq!(cal_phase1_pick(0, 1), CalPick::Calibrate);
+        assert_eq!(cal_phase1_pick(1, 2), CalPick::Calibrate);
+        assert_eq!(cal_phase1_pick(2, 1), CalPick::Skip);
     }
 }
