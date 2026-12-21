@@ -1615,3 +1615,13 @@ live) in a bottom-left corner stack on a fixed 22 px pitch via
 `osd_corner_row()`; the title demoted to a quiet bottom-centre tag; the
 duplicate top-right RPM row deleted. Centre crosshair, horizon ladder, race
 stack and minimap untouched. Tests: `osd21_tests`. 152/152 tests pass.
+
+## Round 81: gate polylines as data (#2, PI half)
+
+The packaged subLevels keep no per-checkpoint transforms, so the gate
+line is derived from the shipped course family and posted as data:
+`TRYP_GATEEXPORT=<path>` dumps every (world, course) at boot and
+`data/gates/<World>.json` is committed (row = [x, y, z, yaw], gate 0 =
+start gate, plus the ordered checkpoint-actor count parsed from each
+packaged `DA_<World>_<Course>.uasset`). The consumer half swaps the
+procedural line for the file when one exists.
