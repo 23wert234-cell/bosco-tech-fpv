@@ -1434,13 +1434,57 @@ fn island_dome(world: &str, x: f32, z: f32) -> f32 {
     46.0 * (-d2 / (2.0 * 320.0 * 320.0)).exp()
 }
 
+/// Compute world terrain bounds enclosing the UE5 `RealMap` heightmap,
+/// player spawn, nearby boxes/trees, and standard course corridor, enforcing a
+/// minimum 2400x2400 m continuous floor so small 300-750 m chunks never drop
+/// off into empty air.
+fn real_map_world_bounds(rm: &RealMap) -> (f32, f32, f32, f32) {
+    let mut min_x = rm.ox;
+    let mut max_x = rm.ox + rm.sx;
+    let mut min_z = rm.oz;
+    let mut max_z = rm.oz + rm.sz;
+    let include = |x: f32, z: f32, mn_x: &mut f32, mx_x: &mut f32, mn_z: &mut f32, mx_z: &mut f32| {
+        if (x - rm.start.x).abs() <= 2200.0 && (z - rm.start.z).abs() <= 2200.0 {
+            *mn_x = (*mn_x).min(x);
+            *mx_x = (*mx_x).max(x);
+            *mn_z = (*mn_z).min(z);
+            *mx_z = (*mx_z).max(z);
+        }
+    };
+    include(rm.start.x, rm.start.z, &mut min_x, &mut max_x, &mut min_z, &mut max_z);
+    for b in &rm.boxes {
+        include(b.c.x, b.c.z, &mut min_x, &mut max_x, &mut min_z, &mut max_z);
+    }
+    for t in &rm.trees {
+        include(t.p.x, t.p.z, &mut min_x, &mut max_x, &mut min_z, &mut max_z);
+    }
+    // Small UE5 chunks whose replica gate circuits sit on the [-200..200] x [-800..80] strip
+    if rm.sx < 1400.0 || rm.sz < 1400.0 {
+        min_x = min_x.min(-240.0);
+        max_x = max_x.max(240.0);
+        min_z = min_z.min(-820.0);
+        max_z = max_z.max(120.0);
+    }
+    let pad = 320.0;
+    min_x -= pad;
+    max_x += pad;
+    min_z -= pad;
+    max_z += pad;
+    let min_span = 2400.0;
+    let cx = 0.5 * (min_x + max_x);
+    let cz = 0.5 * (min_z + max_z);
+    let sx = (max_x - min_x).max(min_span);
+    let sz = (max_z - min_z).max(min_span);
+    (cx - sx * 0.5, cz - sz * 0.5, sx, sz)
+}
+
 fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh, Terrain) {
     const N: usize = 250;
     const HALF: f32 = 1000.0;
     const ZC: f32 = -430.0;
     let rm = real_map_for(&pal.world);
     let (ox, oz, sx, sz) = if let Some(ref rm) = rm {
-        (rm.ox, rm.oz, rm.sx, rm.sz)
+        real_map_world_bounds(rm)
     } else {
         (-HALF, ZC - HALF, 2.0 * HALF, 2.0 * HALF)
     };
@@ -1454,7 +1498,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
         t * t * (3.0 - 2.0 * t)
     };
     let mut h = vec![0.0f32; (N + 1) * (N + 1)];
-    let mut gv = Vec::with_capacity((N + 1) * (N + 1));
+    let mut gv = Vec::with_capacity((N + 1) * (N + 1) + 1400);
     let mut gi = Vec::new();
     let mut cv = Vec::with_capacity((N + 1) * (N + 1));
     let mut ci = Vec::new();
@@ -1463,7 +1507,26 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let x = ox + cell_x * i as f32;
             let z = oz + cell_z * j as f32;
             if let Some(ref rm) = rm {
-                h[j * (N + 1) + i] = rm.sample(x, z);
+                let base_h = rm.sample(x, z);
+                let dx_out = (rm.ox - x).max(x - (rm.ox + rm.sx)).max(0.0);
+                let dz_out = (rm.oz - z).max(z - (rm.oz + rm.sz)).max(0.0);
+                let d_out = (dx_out * dx_out + dz_out * dz_out).sqrt();
+                if d_out <= 0.0 {
+                    h[j * (N + 1) + i] = base_h;
+                } else {
+                    let roll = ss(d_out / 140.0)
+                        * (5.5 * (vnoise2(x * 0.008, z * 0.008, pal.seed) - 0.5)
+                            + 2.2 * (vnoise2(x * 0.022, z * 0.022, pal.seed + 5.1) - 0.5));
+                    let rim_h = match pal.world.as_str() {
+                        "SanCarlo" | "Fjordland" | "DesertLostTemple" => 12.0,
+                        "Paris" | "Disney" | "Festival" | "Stadium" | "61RA" => 18.0,
+                        _ => 42.0,
+                    };
+                    let rim = ss((d_out - 460.0) / 540.0)
+                        * rim_h
+                        * (0.45 + 0.55 * vnoise2(x * 0.003, z * 0.003, pal.seed + 19.0));
+                    h[j * (N + 1) + i] = base_h + roll + rim;
+                }
                 continue;
             }
             let dz = z - ZC;
@@ -1721,10 +1784,9 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             cv[v].normal = Vec4::new(n.x, n.y, n.z, 0.76);
         }
     }
-    // Skirt + far apron: the 2 km sheet ends in open air, so flying past
-    // its edge or looking down from above used to show the void under the
-    // mesh. A wall drops every boundary vertex to -420 m and a dark plain
-    // closes the world beyond it.
+    // Seamless ground-level outer apron: extends every perimeter vertex
+    // outward to a 9 km x 9 km floor at the exact border elevation so small
+    // maps never drop off a cliff into empty sky/void beyond the boundary.
     let mut loop_pts: Vec<(usize, usize)> = Vec::with_capacity(4 * N);
     for i in 0..=N {
         loop_pts.push((i, 0));
@@ -1738,55 +1800,33 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
     for j in (1..N).rev() {
         loop_pts.push((0, j));
     }
-    let skirt_base = cv.len() as u16;
-    let dim = Color::new(
-        pal.cliff[0] * 0.45,
-        pal.cliff[1] * 0.45,
-        pal.cliff[2] * 0.45,
-        1.0,
-    );
-    let min_h = h.iter().copied().fold(0.0f32, f32::min);
-    let skirt_y = min_h - 420.0;
+    const AP: f32 = 9000.0;
+    let apron_base = gv.len() as u16;
     for &(i, j) in &loop_pts {
-        let p = cv[idx_at(i, j) as usize].position;
-        cv.push(Vertex::new2(
-            Vec3::new(p.x, skirt_y, p.z),
-            vec2(p.x / 40.0, 8.0),
-            dim,
-        ));
+        let pv = &gv[idx_at(i, j) as usize];
+        let p = pv.position;
+        let dx = p.x - map_cx;
+        let dz = p.z - map_cz;
+        let scale = AP / dx.abs().max(dz.abs()).max(1.0);
+        let fx = map_cx + dx * scale;
+        let fz = map_cz + dz * scale;
+        let fy = p.y - 6.0;
+        let mut out_v = Vertex::new2(
+            Vec3::new(fx, fy, fz),
+            ground_uv(fx, fz, tile, pal.seed, pal.snow),
+            Color::from_rgba(pv.color[0], pv.color[1], pv.color[2], 255),
+        );
+        out_v.normal = Vec4::new(0.0, 1.0, 0.0, 0.88);
+        gv.push(out_v);
     }
     for k in 0..loop_pts.len() {
         let (i0, j0) = loop_pts[k];
         let (i1, j1) = loop_pts[(k + 1) % loop_pts.len()];
-        let a = idx_at(i0, j0) as u16;
-        let b = idx_at(i1, j1) as u16;
-        let a2 = skirt_base + k as u16;
-        let b2 = skirt_base + (k as u16 + 1) % loop_pts.len() as u16;
-        // both windings: the wall must read from inside and outside
-        ci.extend_from_slice(&[a, a2, b, b, a2, b2, a, b, a2, b, b2, a2]);
-    }
-    // far apron: one dark plain under everything, from the skirt out
-    let apron_base = cv.len() as u16;
-    const AP: f32 = 9000.0;
-    for j in 0..5usize {
-        for i in 0..5usize {
-            let x = map_cx - AP + (2.0 * AP / 4.0) * i as f32;
-            let z = map_cz - AP + (2.0 * AP / 4.0) * j as f32;
-            cv.push(Vertex::new2(
-                Vec3::new(x, skirt_y + 1.0, z),
-                vec2(x / 300.0, z / 300.0),
-                dim,
-            ));
-        }
-    }
-    for j in 0..4usize {
-        for i in 0..4usize {
-            let a = apron_base + (j * 5 + i) as u16;
-            let b = apron_base + (j * 5 + i + 1) as u16;
-            let c = apron_base + ((j + 1) * 5 + i) as u16;
-            let d = apron_base + ((j + 1) * 5 + i + 1) as u16;
-            ci.extend_from_slice(&[a, c, b, b, c, d]);
-        }
+        let a = idx_at(i0, j0);
+        let b = idx_at(i1, j1);
+        let a2 = apron_base + k as u16;
+        let b2 = apron_base + ((k + 1) % loop_pts.len()) as u16;
+        gi.extend_from_slice(&[a, a2, b, b, a2, b2, a, b, a2, b, b2, a2]);
     }
     (
         Mesh {
@@ -6421,9 +6461,17 @@ fn retain_supported_hollow_parts(parts: Vec<Landmark>, bot: f32) -> Vec<Landmark
 }
 
 fn build_world_landmarks(pal: &Palette, terrain: &Terrain, gates: &[Gate], pad: Vec3) -> Vec<Landmark> {
+    let (box_ox, box_oz, box_sx, box_sz) = active_map_bounds();
     let raw: Vec<Landmark> = if let Some(rm) = real_map_for(&pal.world) {
         let mut v = Vec::with_capacity(rm.boxes.len());
         for b in &rm.boxes {
+            if b.c.x < box_ox
+                || b.c.x > box_ox + box_sx
+                || b.c.z < box_oz
+                || b.c.z > box_oz + box_sz
+            {
+                continue;
+            }
             let max_h = b.sz.x.max(b.sz.z);
             let min_h = b.sz.x.min(b.sz.z);
             if max_h > 85.0
@@ -6534,9 +6582,13 @@ fn build_world_obstacles(
     pad: Vec3,
 ) -> Vec<Obstacle> {
     if let Some(rm) = real_map_for(&pal.world) {
+        let (ax, az, asx, asz) = active_map_bounds();
         let prof = obstacle_profile(&pal.world, pal.kind);
         let mut out: Vec<Obstacle> = Vec::new();
         for t in &rm.trees {
+            if t.p.x < ax || t.p.x > ax + asx || t.p.z < az || t.p.z > az + asz {
+                continue;
+            }
             let y = terr.height(t.p.x, t.p.z);
             let p = Vec3::new(t.p.x, y, t.p.z);
             if pt_blocks_course(p, t.r + 3.5, gates, pad) || scatter_blocked(p, t.r, landmarks, structs) {
@@ -6553,9 +6605,13 @@ fn build_world_obstacles(
         };
         let need_trees = rm.trees.len() < 40 && prof.trees > 0.1;
         let extra = (prof.count / 2).min(220);
+        let sx0 = (rm.start.x - 900.0).max(ax + 30.0);
+        let sx1 = (rm.start.x + 900.0).min(ax + asx - 30.0);
+        let sz0 = (rm.start.z - 900.0).max(az + 30.0);
+        let sz1 = (rm.start.z + 900.0).min(az + asz - 30.0);
         for _ in 0..extra {
-            let x = rm.ox + (0.05 + 0.90 * rnd()) * rm.sx;
-            let z = rm.oz + (0.05 + 0.90 * rnd()) * rm.sz;
+            let x = sx0 + rnd() * (sx1 - sx0).max(1.0);
+            let z = sz0 + rnd() * (sz1 - sz0).max(1.0);
             let use_tree = need_trees && rnd() < prof.trees;
             let pick = rnd();
             let rs = rnd();
@@ -20445,5 +20501,16 @@ mod realism_collision_rt_tests {
         let c = conf();
         assert!(c.draw_call_vertex_capacity > 65535);
         assert!(c.draw_call_index_capacity >= 250 * 250 * 12 + 16384);
+    }
+
+    #[test]
+    fn expanded_real_map_bounds_cover_small_chunks_and_nearby_props() {
+        for world in ["Disney", "Forges", "Paris", "OderTwins", "Bardwell", "QuarryValley", "WinterMood"] {
+            let rm = real_map_for(world).unwrap();
+            let (ox, oz, sx, sz) = real_map_world_bounds(&rm);
+            assert!(sx >= 2400.0 && sz >= 2400.0, "{world}: {sx}x{sz} too small");
+            assert!(rm.start.x >= ox && rm.start.x <= ox + sx, "{world}: start outside X");
+            assert!(rm.start.z >= oz && rm.start.z <= oz + sz, "{world}: start outside Z");
+        }
     }
 }
