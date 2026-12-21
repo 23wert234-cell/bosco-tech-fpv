@@ -40,11 +40,11 @@ const DRONE_SPECS: [DroneSpec; 5] = [
     DroneSpec { name: "3\" MICRO (250g)", mass: 0.25, max_thrust: 14.0, motor_spool: 0.025, drag: 0.016, vis_scale: 0.62, batt_mah: 650.0 },
     DroneSpec { name: "5\" REALISTIC (720g)", mass: 0.72, max_thrust: 42.0, motor_spool: 0.038, drag: 0.013, vis_scale: 0.92, batt_mah: 1300.0 },
     DroneSpec { name: "5\" TRYP OG (1.25kg)", mass: MASS, max_thrust: MAX_THRUST, motor_spool: MOTOR_SPOOL, drag: DRAG, vis_scale: 1.00, batt_mah: 1500.0 },
-    DroneSpec { name: "7\" LONG RANGE (1.65kg)", mass: 1.65, max_thrust: 62.0, motor_spool: 0.075, drag: 0.010, vis_scale: 1.35, batt_mah: 3300.0 },
-    DroneSpec { name: "X-CLASS (3.20kg)", mass: 3.20, max_thrust: 118.0, motor_spool: 0.130, drag: 0.008, vis_scale: 1.85, batt_mah: 4500.0 },
+    DroneSpec { name: "7\" LONG RANGE (1.65kg)", mass: 1.65, max_thrust: 62.0, motor_spool: 0.070, drag: 0.010, vis_scale: 1.35, batt_mah: 3300.0 },
+    DroneSpec { name: "X-CLASS (3.20kg)", mass: 3.20, max_thrust: 125.0, motor_spool: 0.120, drag: 0.008, vis_scale: 1.85, batt_mah: 4500.0 },
 ];
 
-fn default_drone_class() -> usize { 2 }
+fn default_drone_class() -> usize { 1 }
 // medal rank thresholds + names from DA_QuarryValley_SimpleLine offsets
 // 1124-1144 (six EQuestRaceLevel ranks, MASTER..BRONZE ascending)
 const MEDAL_T: [f32; 6] = [6.9, 7.5, 8.7, 10.0, 16.7, 21.2];
@@ -7072,7 +7072,7 @@ impl GMeter {
 /// and a descent is damped by up to GE_DAMP per second. Both fade with the
 /// square of the remaining height and vanish at GE_H. Returns
 /// (thrust multiplier, sink damping 1/s).
-const GE_H: f32 = 2.0;
+const GE_H: f32 = 0.85;
 const GE_LIFT: f32 = 0.12;
 const GE_DAMP: f32 = 2.5;
 
@@ -18803,7 +18803,7 @@ mod collision_tests {
         assert_eq!(ground_effect(40.0), (1.0, 0.0));
         let (l0, d0) = ground_effect(0.0);
         assert!((l0 - 1.12).abs() < 1e-6 && (d0 - 2.5).abs() < 1e-6);
-        let (l1, d1) = ground_effect(1.0);
+        let (l1, d1) = ground_effect(0.4);
         assert!(l1 > 1.0 && l1 < l0 && d1 > 0.0 && d1 < d0);
         // an unpowered drop from 2 m with a 6 m/s sink: without the cushion
         // gravity alone would bring it in at ~8.6 m/s; the cushion takes a
