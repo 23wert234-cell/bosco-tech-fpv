@@ -3562,9 +3562,11 @@ impl VtxFx {
     /// Draws a ping-pong texture to the screen with a bare shader
     fn blit(&self, tex: u32) {
         use miniquad::gl as qgl;
+        let fb_w = (screen_width() * screen_dpi_scale()).round().max(1.0) as i32;
+        let fb_h = (screen_height() * screen_dpi_scale()).round().max(1.0) as i32;
         unsafe {
             qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-            qgl::glViewport(0, 0, self.w as i32, self.h as i32);
+            qgl::glViewport(0, 0, fb_w, fb_h);
             qgl::glDisable(qgl::GL_DEPTH_TEST);
             qgl::glDisable(qgl::GL_BLEND);
             qgl::glUseProgram(self.blprog);
@@ -3642,7 +3644,9 @@ impl VtxFx {
             }
             qgl::glBindVertexArray(0);
             qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-            qgl::glViewport(0, 0, screen_width() as i32, screen_height() as i32);
+            let fb_w = (screen_width() * screen_dpi_scale()).round().max(1.0) as i32;
+            let fb_h = (screen_height() * screen_dpi_scale()).round().max(1.0) as i32;
+            qgl::glViewport(0, 0, fb_w, fb_h);
         }
         self.cur ^= 1;
         if std::env::var_os("TRYP_VTXDBG").is_some() {
@@ -17058,8 +17062,58 @@ async fn main() {
 
         gl_use_default_material();
         set_default_camera();
-        // issue #121: stretch the offscreen scene over the window
-        if let (Some(rt), Some(_)) = (&cam.render_target, &scene_rt) {
+        // ---- analog VTX post-process (issue #22 v2): must draw BEFORE any
+        // deferred 2D HUD/overlay quads so macroquad's 2D batcher never
+        // overwrites the VTX blit with an unfiltered rt.texture draw ----
+        if set_vtx && !menu && std::env::var_os("TRYP_VTXDIRECT").is_none() {
+            if let Some((rt, w, h)) = scene_rt.as_ref() {
+                let (w, h) = (*w, *h);
+                let scene_gl =
+                    macroquad::backend().texture_gl_name(rt.texture.raw_miniquad_id());
+                let gt = get_time() as f32;
+                let dist = drone.pos.length();
+                let flick = 0.5 + 0.5 * (gt * 2.7).sin() * (gt * 7.3).sin();
+                let sig = (1.0 - dist / 1400.0).clamp(0.08, 1.0) * (0.82 + 0.18 * flick);
+                let sky_l = (cur_pal.sky[0] + cur_pal.sky[1] + cur_pal.sky[2]) / 3.0;
+                vtx_expo += ((1.25 - sky_l * 0.35) - vtx_expo) * 0.02;
+                let par = vtx_params_scaled(set_vtx_preset, VTX_INTENSITY_LEVELS[set_vtx_intensity]);
+                let air = drone.vel.length();
+                let impact = (drone.crash_t / CRASH_RESPAWN_S).clamp(0.0, 1.0);
+                let u = [
+                    gt,
+                    sig,
+                    par.sat,
+                    par.lens,
+                    par.blur,
+                    air / 40.0,
+                    impact,
+                    drone.thr_cmd,
+                    vtx_expo,
+                    w as f32,
+                ];
+                let saved_bind = {
+                    use miniquad::gl as qgl;
+                    let mut b = 0i32;
+                    unsafe { qgl::glGetIntegerv(0x8069u32, &mut b) };
+                    b as u32
+                };
+                vtx_fx.ensure(w, h);
+                let out = vtx_fx.run(scene_gl, &par, &u);
+                if std::env::var_os("TRYP_VTXDBG").is_some() && frame % 60 == 0 {
+                    eprintln!("vtx: scene_gl {scene_gl} out {out} w {w} h {h}");
+                }
+                if std::env::var("TRYP_VTXBLIT").as_deref() != Ok("0") {
+                    vtx_fx.blit(out);
+                }
+                use miniquad::gl as qgl;
+                unsafe {
+                    qgl::glActiveTexture(qgl::GL_TEXTURE0);
+                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, saved_bind);
+                    qgl::glEnable(qgl::GL_BLEND);
+                }
+            }
+        } else if let (Some(rt), Some(_)) = (&cam.render_target, &scene_rt) {
+            // issue #121: stretch the clean offscreen scene over the window
             draw_texture_ex(
                 &rt.texture,
                 0.0,
@@ -17347,96 +17401,7 @@ async fn main() {
                 }
             }
         }
-        // ---- analog VTX post-process (issue #22 v2): the scene was
-        // rendered offscreen; re-sample it through the VtxFx GLSL pass
-        // (lens warp, chroma bleed, grain/speckle, hum bars, tear bands,
-        // rolling stripe, dropouts, flicker, wash, temporal blur) and blit
-        // the result over the window. "Signal" falls with distance from the
-        // pilot, so the picture breaks up at the far end of the course and
-        // recovers on the way home ----
-        if set_vtx && !menu {
-            if let Some((rt, w, h)) = scene_rt.as_ref() {
-                let (w, h) = (*w, *h);
-                let scene_gl =
-                    macroquad::backend().texture_gl_name(rt.texture.raw_miniquad_id());
-                let gt = get_time() as f32;
-                let dist = drone.pos.length();
-                let flick = 0.5 + 0.5 * (gt * 2.7).sin() * (gt * 7.3).sin();
-                let sig = (1.0 - dist / 1400.0).clamp(0.08, 1.0) * (0.82 + 0.18 * flick);
-                let sky_l = (cur_pal.sky[0] + cur_pal.sky[1] + cur_pal.sky[2]) / 3.0;
-                vtx_expo += ((1.25 - sky_l * 0.35) - vtx_expo) * 0.02;
-                let par = vtx_params_scaled(set_vtx_preset, VTX_INTENSITY_LEVELS[set_vtx_intensity]);
-                let air = drone.vel.length();
-                let impact = (drone.crash_t / CRASH_RESPAWN_S).clamp(0.0, 1.0);
-                let u = [
-                    gt,
-                    sig,
-                    par.sat,
-                    par.lens,
-                    par.blur,
-                    air / 40.0,
-                    impact,
-                    drone.thr_cmd,
-                    vtx_expo,
-                    w as f32,
-                ];
-                // issue #229 seed 1: the raw-GL pass below binds its own
-                // textures and leaves unit 0 pointing at a VTX texture,
-                // while macroquad's binding cache still believes it holds
-                // the last texture macroquad bound - the next draw_text
-                // then samples the wrong texture and the glyphs come out
-                // as solid white blocks. Remember the real binding (which
-                // IS the cache's belief, since macroquad touched the unit
-                // last) and put it back after the blit.
-                let saved_bind = {
-                    use miniquad::gl as qgl;
-                    let mut b = 0i32;
-                    unsafe { qgl::glGetIntegerv(0x8069u32, &mut b) };
-                    b as u32
-                };
-
-                vtx_fx.ensure(w, h);
-                let out = vtx_fx.run(scene_gl, &par, &u);
-                if std::env::var_os("TRYP_VTXDBG").is_some() && frame % 60 == 0 {
-                    eprintln!("vtx: scene_gl {scene_gl} out {out} w {w} h {h}");
-                }
-                // TRYP_VTXDIRECT draws the offscreen scene texture itself
-                // (via macroquad, not the GL pass) to tell "RT is empty"
-                // from "the pass samples the wrong thing"
-                if std::env::var_os("TRYP_VTXDIRECT").is_some() {
-                    if let Some((rt, _, _)) = scene_rt.as_ref() {
-                        draw_texture_ex(
-                            &rt.texture,
-                            0.0,
-                            0.0,
-                            WHITE,
-                            DrawTextureParams {
-                                dest_size: Some(vec2(screen_width(), screen_height())),
-                                flip_y: true,
-                                ..Default::default()
-                            },
-                        );
-                    }
-                    frame += 0;
-                } else if std::env::var("TRYP_VTXBLIT").as_deref() == Ok("0") {
-                    frame += 0;
-                } else {
-                vtx_fx.blit(out);
-                }
-                // same story for the fixed-function state the pass clears:
-                // macroquad's state cache still believes blend is on, so a
-                // draw_text after the blit renders opaque white blocks
-                // until the next macroquad draw re-syncs it. Depth test and
-                // cull are left as the pass left them: re-enabling them here
-                // made the whole 2D HUD vanish (its quads culled), and the
-                // mismatch is harmless - the next 3D draw re-syncs anyway.
-                use miniquad::gl as qgl;
-                unsafe {
-                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, saved_bind);
-                    qgl::glEnable(qgl::GL_BLEND);
-                }
-            }
-        }
+        // (VTX post-process runs immediately after set_default_camera() above)
         // ---- speed lines (issue #46): radial streaks past the centre once
         // airspeed is high enough to read as motion ----
         if !menu && drone.vel.length() > 14.0 {
