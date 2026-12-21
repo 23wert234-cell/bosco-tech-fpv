@@ -287,7 +287,9 @@ fn palette_for(world: &str) -> Palette {
         // limestone ground, bright quarry faces
         "CementFactory" => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
         "Luminy" => ([0.42, 0.62, 0.80], [0.80, 0.78, 0.74], [0.70, 0.70, 0.68]),
-        "MegaBando" => ([0.40, 0.60, 0.80], [0.55, 0.60, 0.42], [0.68, 0.68, 0.66]),
+        // issue #217: MegaBando is a derelict mega-site gone back to
+        // nature - grey-green overcast, moss and weeds, stained concrete
+        "MegaBando" => ([0.52, 0.58, 0.60], [0.44, 0.50, 0.32], [0.52, 0.54, 0.48]),
         "Rudersdorf" => ([0.44, 0.60, 0.76], [0.80, 0.79, 0.76], [0.68, 0.68, 0.66]),
         "ChinaRace" => ([0.40, 0.58, 0.78], [0.80, 0.78, 0.74], [0.68, 0.68, 0.66]),
         // issue #217: IronMine is iron-oxide country - pale overcast sky,
@@ -746,6 +748,7 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "Forges" => (0.45, [0.80, 0.64, 0.50]),
         "IronMine" => (0.4, [0.78, 0.66, 0.60]),
         "CementFactory" => (0.55, [0.88, 0.88, 0.86]),
+        "MegaBando" => (0.5, [0.74, 0.78, 0.74]),
         "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
         _ => (0.55, [0.88, 0.91, 0.95]),
     };
@@ -6410,6 +6413,101 @@ impl Frustum {
 /// Per-family static landmarks, built once per race start off the racing
 /// line (relative to the course centre at that z) and sat on the terrain.
 /// Only boxes: no new mesh formats, drawn with draw_cube.
+/// MegaBando identity (issue #217): the "bando" itself - a gutted
+/// five-storey concrete skeleton with missing slabs and rebar stubs, a
+/// toppling water tower, graffiti walls, and course-side rubble, burnt-out
+/// car shells, oil drums and broken fences every 75 m outside the
+/// keep-clear band.
+fn megabando_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let conc = Color::new(0.56, 0.56, 0.52, 1.0);
+    let stain = Color::new(0.40, 0.41, 0.37, 1.0);
+    let moss = Color::new(0.30, 0.40, 0.20, 1.0);
+    let rust = Color::new(0.45, 0.27, 0.18, 1.0);
+    let rebar = Color::new(0.35, 0.22, 0.16, 1.0);
+    // the skeleton: 4 x 3 column grid, five floors, slabs missing here
+    // and there, rebar sticking out of the top
+    let (bx, bz) = (-120.0f32, -560.0f32);
+    for i in 0..4 {
+        for j in 0..3 {
+            let (x, z) = (bx - 21.0 + i as f32 * 14.0, bz - 14.0 + j as f32 * 14.0);
+            let floors = if (i + j) % 4 == 3 { 4 } else { 5 };
+            put(out, x, z, 0.0, 1.2, floors as f32 * 4.0, 1.2, conc);
+            put(out, x, z, floors as f32 * 4.0, 0.15, 1.6, 0.15, rebar);
+        }
+    }
+    for f in 1..=5 {
+        for i in 0..3 {
+            if (f * 7 + i * 3) % 5 == 0 {
+                continue; // a missing slab
+            }
+            let x = bx - 14.0 + i as f32 * 14.0;
+            let col = if f == 5 { moss } else if (f + i) % 2 == 0 { conc } else { stain };
+            put(out, x, bz, f as f32 * 4.0 - 0.4, 14.2, 0.4, 29.0, col);
+        }
+    }
+    // water tower toppling toward the site: legs step sideways as they rise
+    for k in 0..5 {
+        let t = k as f32;
+        put(out, 115.0 + t * 1.2, -760.0, t * 4.0, 1.0, 4.0, 1.0, rust);
+        put(out, 121.0 + t * 1.2, -760.0, t * 4.0, 1.0, 4.0, 1.0, rust);
+    }
+    put(out, 124.0, -760.0, 20.0, 9.0, 6.0, 9.0, rust);
+    put(out, 124.0, -760.0, 26.0, 7.0, 1.4, 7.0, stain);
+    // graffiti walls: bright panels on stained concrete
+    let tags = [
+        Color::new(0.90, 0.20, 0.55, 1.0),
+        Color::new(0.20, 0.75, 0.90, 1.0),
+        Color::new(0.95, 0.80, 0.15, 1.0),
+        Color::new(0.35, 0.85, 0.30, 1.0),
+    ];
+    for (k, z) in [-880.0f32, -1010.0, -1150.0].into_iter().enumerate() {
+        let sd = if k % 2 == 0 { -1.0 } else { 1.0 };
+        let x = sd * (corridor * 0.5 + 30.0);
+        put(out, x, z, 0.0, 1.0, 4.5, 30.0, stain);
+        for t in 0..3 {
+            put(out, x - sd * 0.55, z - 9.0 + t as f32 * 9.0, 0.6 + (t % 2) as f32 * 0.8, 0.1, 2.2, 5.5, tags[(k + t) % 4]);
+        }
+    }
+    // course-side dressing every 75 m, alternating sides
+    let off = corridor * 0.5 + 8.0;
+    for i in 0..24 {
+        let z = -120.0 - i as f32 * 75.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 4 {
+            0 => {
+                // rubble pile with a slab chunk on top
+                put(out, dx, z, 0.0, 6.0, 1.2, 5.0, stain);
+                put(out, dx + sd * 0.6, z, 1.2, 3.4, 0.9, 3.0, conc);
+                put(out, dx - sd * 1.0, z + 1.0, 2.1, 2.0, 0.4, 1.6, conc);
+            }
+            1 => {
+                // burnt-out car shell
+                put(out, dx, z, 0.3, 2.0, 1.0, 4.4, Color::new(0.22, 0.17, 0.14, 1.0));
+                put(out, dx, z - 0.3, 1.3, 1.8, 0.8, 2.2, Color::new(0.30, 0.20, 0.15, 1.0));
+                put(out, dx, z, 0.0, 1.8, 0.3, 3.4, Color::new(0.10, 0.10, 0.10, 1.0));
+            }
+            2 => {
+                // oil drums, one on its side
+                for (k, (ox, oz)) in [(0.0f32, 0.0f32), (1.0, 0.6), (-0.2, 1.2)].into_iter().enumerate() {
+                    let c = if k == 1 { Color::new(0.20, 0.36, 0.55, 1.0) } else { rust };
+                    put(out, dx + sd * ox, z + oz, 0.0, 0.9, 1.2, 0.9, c);
+                }
+                put(out, dx + sd * 1.6, z - 1.0, 0.0, 1.2, 0.9, 0.9, rust);
+            }
+            _ => {
+                // broken chain-link fence: posts and leaning panels
+                for k in 0..3 {
+                    let pz = z - 6.0 + k as f32 * 6.0;
+                    put(out, dx, pz, 0.0, 0.2, 2.6 - (k % 2) as f32 * 0.8, 0.2, Color::new(0.50, 0.52, 0.54, 1.0));
+                }
+                put(out, dx, z - 3.0, 0.4, 0.08, 1.9, 5.6, Color::new(0.58, 0.60, 0.62, 1.0));
+                put(out, dx + sd * 0.8, z + 3.0, 0.0, 0.4, 0.6, 5.6, Color::new(0.58, 0.60, 0.62, 1.0));
+            }
+        }
+    }
+}
+
 /// CementFactory identity (issue #217): a rotary kiln on piers running
 /// down from a preheater tower of stacked cyclones, a clinker dome, a
 /// covered conveyor bridge, terraced limestone benches, and course-side
@@ -7216,6 +7314,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             for i in 0..3 {
                 put(&mut out, -60.0, -300.0 + i as f32 * 10.0, 0.0, 8.0, 4.0, 5.0, wood); // stalls
             }
+            megabando_dressing(&mut out, &put, prof.corridor);
         }
         "ChinaRace" => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
@@ -12583,6 +12682,8 @@ async fn main() {
                 90
             } else if cur_pal.world == "CementFactory" {
                 60
+            } else if cur_pal.world == "MegaBando" {
+                70
             } else {
                 0
             };
@@ -12617,6 +12718,16 @@ async fn main() {
                         }
                         if p[0] > sw {
                             p[0] -= sw;
+                        }
+                    } else if cur_pal.world == "MegaBando" {
+                        // thistle seeds floating on the breeze
+                        p[0] += (18.0 + p[2] * 22.0) * dt;
+                        p[1] += (gt * 0.8 + p[2] * 9.0).sin() * 10.0 * dt + 3.0 * dt;
+                        if p[0] > sw {
+                            p[0] -= sw;
+                        }
+                        if p[1] > sh {
+                            p[1] -= sh;
                         }
                     } else if cur_pal.world == "CementFactory" {
                         // big soft puffs of cement dust, barely moving
@@ -12660,6 +12771,8 @@ async fn main() {
                     if cur_pal.world == "Forges" {
                         let fl = 0.5 + 0.5 * (gt * 9.0 + p[2] * 31.0).sin();
                         draw_rectangle(p[0], p[1], 1.0 + p[3] * 0.6, 1.0 + p[3] * 0.6, Color::new(1.0, 0.55 + 0.25 * fl, 0.15, 0.35 + 0.4 * fl));
+                    } else if cur_pal.world == "MegaBando" {
+                        draw_circle(p[0], p[1], 1.2 + p[3] * 0.5, Color::new(0.96, 0.96, 0.92, 0.45));
                     } else if cur_pal.world == "CementFactory" {
                         draw_circle(p[0], p[1], 6.0 + p[3] * 7.0, Color::new(0.95, 0.94, 0.90, 0.025 + p[2] * 0.02));
                     } else if cur_pal.world == "IronMine" {
@@ -16782,6 +16895,37 @@ mod furn41_tests {
                 .fold(f32::INFINITY, f32::min);
             assert!(d > clear, "piece {i} inside the keep-clear band at {d}");
             assert_eq!(f.sign, i % 2 == 0, "signs and tyre stacks alternate");
+        }
+    }
+}
+
+#[cfg(test)]
+mod megabando217_tests {
+    use super::*;
+
+    #[test]
+    fn megabando_has_its_own_palette_landmarks_and_clear_race_line() {
+        let f = palette_for("MegaBando");
+        for w in ["QuarryValley", "Forges", "CementFactory", "IronMine", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+            let o = palette_for(w);
+            assert!(o.ground != f.ground && o.sky != f.sky, "MegaBando shares a palette with {w}");
+        }
+        let mut pal = palette_for("MegaBando");
+        pal.seed = course_seed("MegaBando", "x");
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let lm = build_landmarks(&pal, &terr);
+        // the skeleton's columns and its floor slabs
+        assert!(lm.iter().filter(|l| l.1.x < 1.5 && l.1.y > 16.0).count() >= 12, "skeleton columns");
+        assert!(lm.iter().filter(|l| l.1.y < 1.5 && l.1.z > 28.0).count() >= 10, "floor slabs");
+        let clear = obstacle_profile("MegaBando", pal.kind).clear;
+        let mut dressing = Vec::new();
+        megabando_dressing(&mut dressing, &|o: &mut Vec<Landmark>, dx, z, lift, w, h, d, col| {
+            let x = pal.course.center_x(z, pal.seed) + dx;
+            o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(w, h, d), col));
+        }, pal.course.corridor);
+        for l in &dressing {
+            let cx = pal.course.center_x(l.0.z, pal.seed);
+            assert!((l.0.x - cx).abs() - l.1.x * 0.5 >= clear, "dressing on the race line at {:?}", l.0);
         }
     }
 }

@@ -1525,3 +1525,15 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Purely cosmetic: brushing a banner whips its cloth (the whip impulse feeds the banner wind law); brushing a tyre stack topples it one tyre at a time, each tyre starting 0.12 s after the one below and taking 0.5 s, rotating about the stack base toward the impact. No push-out, no damage; nothing spawns in freestyle.
 - TRYP_FURNDBUG logs the placed pieces.
 - Test: whip decay + topple stagger law, tyre offsets fall over toward the impact, placement law. 143/143 release tests.
+
+## Round 77: MegaBando gets its own identity (#217, 4 of 9)
+
+- Palette: a derelict mega-site gone back to nature, with a grey-green overcast sky, moss-and-weed ground, stained concrete rock and a damp green-grey haze.
+- Landmarks:
+  - The bando itself: a 4 x 3 column grid, four to five storeys tall, with slabs missing, a mossy top deck and rusty rebar stubs.
+  - A water tower toppling toward the site, its legs stepping sideways as they rise.
+  - Three stained concrete walls with bright graffiti panels.
+- Course-side dressing every 75 m on alternating sides, outside the keep-clear band: rubble piles, burnt-out car shells, oil drums and broken chain-link fences.
+- Mood: thistle seeds float across the view.
+- Before/after shots are in `docs/worlds/megabando_*`. Race start to frame 400 took 21.2 s, against 22.2 s on main.
+- Test: the palette is unique among the nine worlds, the skeleton columns and slabs are present, and the race line stays clear.
