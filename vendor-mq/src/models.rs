@@ -44,7 +44,19 @@ pub struct Mesh {
     pub texture: Option<Texture2D>,
 }
 
+// Per-frame draw-workload counters for the TRYP_STATS dev hook (issue #217):
+// draw_mesh is the single funnel every 3D mesh passes through after frustum
+// culling, so counting here gives a deterministic structural proxy for frame
+// cost that does not depend on wall-clock noise under llvmpipe.
+pub static DRAW_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static DRAW_VERTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static DRAW_IDX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn draw_mesh(mesh: &Mesh) {
+    DRAW_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    DRAW_VERTS.fetch_add(mesh.vertices.len() as u64, std::sync::atomic::Ordering::Relaxed);
+    DRAW_IDX.fetch_add(mesh.indices.len() as u64, std::sync::atomic::Ordering::Relaxed);
+
     let context = get_context();
 
     context.gl.texture(mesh.texture.as_ref());
