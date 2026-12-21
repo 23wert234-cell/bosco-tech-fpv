@@ -1590,3 +1590,15 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - With the analog VTX post pass on, the raw-GL pass used to leave unit 0 bound to a VTX texture with blend disabled, so the first 2D draw after the blit sampled the wrong texture unblended: the HUD rendered as solid white blocks under llvmpipe.
 - The pass call site now saves the real unit-0 texture binding and the blend state before the pass and restores both after the blit. Depth test and cull stay as the pass left them on purpose: re-enabling them made the whole 2D HUD vanish, and the residual mismatch is harmless because the next 3D draw re-syncs those caches.
 - Proof: TRYP_VTX=1 TRYP_VTXP=2 renders the HUD crisp with the pass active; the same shot before the fix showed white-block glyphs.
+
+## Round 79: one prop-wash system per surface (#229, seed item 2)
+
+Two prop-wash effects used to fire together over snow by accident: the
+radial dust puffs from #34/#86 (which run on every surface) and the snow
+spray bursts with their own swirl marks. `wash_kind(snow, over_water)` now
+makes the choice explicit: dry snow runs the spray (and its swirl marks),
+every other surface, including open water in a snow world, runs the puffs.
+The older duplicate swirl marks were removed because the spray system draws
+its own. `TRYP_WASH` still forces the spray anywhere for headless checks.
+Tests: `washsel229_tests` (every world in worlds.json gets exactly one
+system, chosen by its palette). 150/150 tests pass.
