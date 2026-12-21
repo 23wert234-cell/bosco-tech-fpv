@@ -4460,6 +4460,26 @@ fn wash_color(pal: &Palette, over_water: bool) -> Color {
     }
 }
 
+/// Which prop-wash effect a surface gets (#229 seed 2). Two systems
+/// used to fire together on snow by accident: the radial dust puffs
+/// (#34/#86, every surface) and the snow spray bursts with their own swirl
+/// marks (`WashState`). Now each surface runs exactly one: dry snow gets
+/// the spray, everything else (dirt, sand, gravel, and water even in a
+/// snow world) gets the puffs. `TRYP_WASH` still forces the spray anywhere.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum WashKind {
+    Puffs,
+    Spray,
+}
+
+fn wash_kind(snow: bool, over_water: bool) -> WashKind {
+    if snow && !over_water {
+        WashKind::Spray
+    } else {
+        WashKind::Puffs
+    }
+}
+
 /// one wash puff: position, velocity, seconds left, its lifetime
 type Puff = (Vec3, Vec3, f32, f32);
 
@@ -9795,13 +9815,11 @@ async fn main() {
     // water interaction (issue #183)
     let snd_splash = macroquad::audio::load_sound_from_bytes(&make_splash()).await.ok();
     let mut droplets: Vec<Droplet> = Vec::new();
-    // prop wash (issues #34/#86): puffs, their spawn accumulator, and brief
-    // swirl marks on snow
+    // prop wash (issues #34/#86): puffs and their spawn accumulator; snow
+    // swirl marks come from the spray system (#229 seed 2)
     let mut puffs: Vec<(Puff, f32)> = Vec::new();
     let mut wash_acc = 0.0f32;
     let mut wash_n = 0u32;
-    let mut swirls: Vec<(Vec3, Vec3, f32)> = Vec::new();
-    let mut swirl_t = 0.0f32;
     let wash_low = std::env::var("TRYP_WASH_LOW").is_ok();
     let mut was_wet = false;
     let mut splash_n = 0u32;
@@ -11080,7 +11098,12 @@ async fn main() {
             gmeter.update(drone.vel, dt);
             // prop-wash snow spray (issue #86): bursts under the props when
             // low over snow, plus brief swirl marks on the snow tint
-            if wash_active(cur_pal.snow, agl, thr, drone.on_pad, wash_forced)
+            let over_water = {
+                let gy = terrain.height(drone.pos.x, drone.pos.z);
+                water_surface(&water_rects(&landmarks), drone.pos).is_some_and(|t| t > gy)
+            };
+            let spray_here = wash_kind(cur_pal.snow, over_water) == WashKind::Spray;
+            if wash_active(spray_here, agl, thr, drone.on_pad, wash_forced)
                 && get_time() as f32 - wash.spawn_t >= WASH_SPAWN_DT
             {
                 wash_spawn(&mut wash, drone.pos, terrain.height(drone.pos.x, drone.pos.z));
@@ -11125,7 +11148,9 @@ async fn main() {
                 let surf = water_surface(&water, drone.pos).filter(|t| *t > gy);
                 let floor = surf.unwrap_or(gy);
                 let agl = drone.pos.y - floor;
-                let rate = if drone.on_pad { 0.0 } else { wash_rate(agl, drone.thr_cmd) };
+                // #229 seed 2: dry snow runs the spray above instead
+                let puffs_here = wash_kind(cur_pal.snow, surf.is_some()) == WashKind::Puffs;
+                let rate = if drone.on_pad || !puffs_here { 0.0 } else { wash_rate(agl, drone.thr_cmd) };
                 wash_acc += rate * dt;
                 let at = Vec3::new(drone.pos.x, floor, drone.pos.z);
                 while wash_acc >= 1.0 {
@@ -11136,14 +11161,6 @@ async fn main() {
                 if puffs.len() > MAX_WASH {
                     let extra = puffs.len() - MAX_WASH;
                     puffs.drain(..extra);
-                }
-                swirl_t -= dt;
-                if cur_pal.snow && surf.is_none() && rate > 20.0 && swirl_t <= 0.0 {
-                    swirl_t = 0.25;
-                    swirls.push((Vec3::new(drone.pos.x, gy + 0.05, drone.pos.z), terrain.normal(drone.pos.x, drone.pos.z), get_time() as f32));
-                    if swirls.len() > 16 {
-                        swirls.remove(0);
-                    }
                 }
             }
             // issue #41: course-side furniture is cosmetic - brushing it
@@ -12260,7 +12277,7 @@ async fn main() {
                 }
             }
         }
-        // prop wash puffs and snow swirl marks (issues #34/#86)
+        // prop wash puffs (issues #34/#86)
         {
             let ddt = if paused || photo { 0.0 } else { get_frame_time().min(0.05) };
             for (p, floor) in puffs.iter_mut() {
@@ -12278,19 +12295,6 @@ async fn main() {
                 // small grains that spread out flat as they slow
                 let g = 0.07 + 0.12 * age;
                 draw_cube(p.0, Vec3::new(g * 1.6, g * 0.6, g * 1.6), None, c);
-            }
-            let now = get_time() as f32;
-            swirls.retain(|s| now - s.2 < 2.5);
-            for s in &swirls {
-                let a = 1.0 - (now - s.2) / 2.5;
-                let m = Mat4::from_translation(s.0)
-                    * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, s.1))
-                    * Mat4::from_rotation_y(s.0.x * 0.9 + s.0.z * 1.3);
-                unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
-                // a pale scoured disc with a brighter swept arm
-                draw_cube(Vec3::ZERO, Vec3::new(1.6, 0.02, 1.6), None, Color::new(0.72, 0.76, 0.84, 0.35 * a));
-                draw_cube(Vec3::new(0.35, 0.01, 0.0), Vec3::new(1.2, 0.02, 0.35), None, Color::new(1.0, 1.0, 1.0, 0.45 * a));
-                unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
             }
         }
         // splash droplets (issue #183): fall under gravity and fade
@@ -17211,5 +17215,38 @@ mod cal229_tests {
         assert_eq!(cal_phase1_pick(0, 1), CalPick::Calibrate);
         assert_eq!(cal_phase1_pick(1, 2), CalPick::Calibrate);
         assert_eq!(cal_phase1_pick(2, 1), CalPick::Skip);
+    }
+}
+
+#[cfg(test)]
+mod washsel229_tests {
+    use super::*;
+
+    fn worlds() -> Vec<WorldEntry> {
+        serde_json::from_str(WORLDS_JSON).unwrap()
+    }
+
+    #[test]
+    fn each_surface_runs_exactly_one_wash_system() {
+        // dry snow: spray only, so no puffs on top of it
+        assert_eq!(wash_kind(true, false), WashKind::Spray);
+        // water in a snow world, and every dry non-snow surface: puffs only
+        assert_eq!(wash_kind(true, true), WashKind::Puffs);
+        assert_eq!(wash_kind(false, false), WashKind::Puffs);
+        assert_eq!(wash_kind(false, true), WashKind::Puffs);
+    }
+
+    #[test]
+    fn every_world_has_an_explicit_wash_system() {
+        // the selection follows the palette, so each world's choice is
+        // fixed: snow worlds spray, the rest puff
+        let snowy = worlds().iter().filter(|w| palette_for(&w.world).snow).count();
+        assert!(snowy >= 1, "WinterMood at least is a snow world");
+        for w in worlds() {
+            let k = wash_kind(palette_for(&w.world).snow, false);
+            assert_eq!(k == WashKind::Spray, palette_for(&w.world).snow, "{}", w.world);
+            // the spray only fires where it was chosen (unless forced)
+            assert_eq!(wash_active(k == WashKind::Spray, 2.0, 0.8, false, false), k == WashKind::Spray, "{}", w.world);
+        }
     }
 }
