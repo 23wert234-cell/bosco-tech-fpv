@@ -45,6 +45,151 @@ const DRONE_SPECS: [DroneSpec; 5] = [
 ];
 
 fn default_drone_class() -> usize { 1 }
+
+const FRAME_STYLE_NAMES: [&str; 4] = ["FREESTYLE X", "DEADCAT", "CINEWHOOP", "RACE POD"];
+const FRAME_COL_NAMES: [&str; 6] = ["CARBON BLACK", "RAW TITANIUM", "CERAMIC WHITE", "STEALTH OLIVE", "CRIMSON CARBON", "COBALT WEAVE"];
+const FRAME_COLORS: [[f32; 3]; 6] = [
+    [0.11, 0.11, 0.13],
+    [0.44, 0.46, 0.50],
+    [0.86, 0.87, 0.89],
+    [0.20, 0.25, 0.18],
+    [0.34, 0.10, 0.11],
+    [0.12, 0.20, 0.38],
+];
+const ACCENT_COL_NAMES: [&str; 6] = ["BOSCO ORANGE", "ELECTRIC CYAN", "NEON LIME", "CRIMSON RED", "GOLD ANODIZED", "ULTRAVIOLET"];
+const ACCENT_COLORS: [[f32; 3]; 6] = [
+    [0.95, 0.42, 0.10],
+    [0.12, 0.82, 0.96],
+    [0.45, 0.96, 0.22],
+    [0.88, 0.14, 0.16],
+    [0.92, 0.72, 0.18],
+    [0.64, 0.24, 0.95],
+];
+const PROP_STYLE_NAMES: [&str; 3] = ["3-BLADE TRI", "2-BLADE RACE", "4-BLADE CINE"];
+const PROP_COL_NAMES: [&str; 6] = ["SMOKED BLACK", "NEON ORANGE", "ACID GREEN", "ELECTRIC BLUE", "HOT PINK", "CRYSTAL CLEAR"];
+const PROP_COLORS: [[f32; 4]; 6] = [
+    [0.12, 0.12, 0.14, 0.92],
+    [0.98, 0.40, 0.08, 0.88],
+    [0.35, 0.98, 0.22, 0.88],
+    [0.14, 0.65, 0.98, 0.88],
+    [0.98, 0.20, 0.62, 0.88],
+    [0.72, 0.82, 0.92, 0.52],
+];
+const LED_COL_NAMES: [&str; 6] = ["MINT TEAL", "ICE BLUE", "SOLAR AMBER", "CRIMSON", "UV PURPLE", "OFF"];
+const LED_COLORS: [[f32; 3]; 6] = [
+    [0.20, 0.95, 0.65],
+    [0.22, 0.68, 1.00],
+    [1.00, 0.68, 0.12],
+    [1.00, 0.16, 0.16],
+    [0.74, 0.28, 1.00],
+    [0.08, 0.08, 0.09],
+];
+const CAM_MOUNT_NAMES: [&str; 3] = ["GOPRO ACTION", "NAKED CAM", "CLEAN FPV"];
+const MOTOR_KV_NAMES: [&str; 3] = ["1750KV SMOOTH", "1950KV FREESTYLE", "2250KV RACE"];
+const BATT_SPEC_NAMES: [&str; 4] = ["6S 1100mAh", "6S 1300mAh", "6S 1800mAh", "6S 2600mAh"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+struct DroneBuild {
+    #[serde(default)]
+    frame_style: usize,
+    #[serde(default)]
+    frame_col: usize,
+    #[serde(default)]
+    accent_col: usize,
+    #[serde(default)]
+    prop_style: usize,
+    #[serde(default)]
+    prop_col: usize,
+    #[serde(default)]
+    led_col: usize,
+    #[serde(default)]
+    cam_mount: usize,
+    #[serde(default = "default_one")]
+    motor_kv: usize,
+    #[serde(default = "default_one")]
+    batt_spec: usize,
+}
+
+fn default_one() -> usize { 1 }
+
+impl Default for DroneBuild {
+    fn default() -> Self {
+        Self {
+            frame_style: 0,
+            frame_col: 0,
+            accent_col: 0,
+            prop_style: 0,
+            prop_col: 0,
+            led_col: 0,
+            cam_mount: 0,
+            motor_kv: 1,
+            batt_spec: 1,
+        }
+    }
+}
+
+impl DroneBuild {
+    fn clamped(self) -> Self {
+        Self {
+            frame_style: self.frame_style.min(FRAME_STYLE_NAMES.len() - 1),
+            frame_col: self.frame_col.min(FRAME_COL_NAMES.len() - 1),
+            accent_col: self.accent_col.min(ACCENT_COL_NAMES.len() - 1),
+            prop_style: self.prop_style.min(PROP_STYLE_NAMES.len() - 1),
+            prop_col: self.prop_col.min(PROP_COL_NAMES.len() - 1),
+            led_col: self.led_col.min(LED_COL_NAMES.len() - 1),
+            cam_mount: self.cam_mount.min(CAM_MOUNT_NAMES.len() - 1),
+            motor_kv: self.motor_kv.min(MOTOR_KV_NAMES.len() - 1),
+            batt_spec: self.batt_spec.min(BATT_SPEC_NAMES.len() - 1),
+        }
+    }
+}
+
+fn effective_drone_spec(base: DroneSpec, b: DroneBuild) -> DroneSpec {
+    let b = b.clamped();
+    let frame_mass = match b.frame_style {
+        2 => 0.065,  // cinewhoop ducts
+        3 => -0.035, // light race pod
+        1 => 0.015,  // deadcat deck
+        _ => 0.0,
+    };
+    let cam_mass = match b.cam_mount {
+        0 => 0.075, // full action cam
+        1 => 0.025, // naked cam
+        _ => 0.0,   // clean fpv
+    };
+    let batt_mass = match b.batt_spec {
+        0 => -0.045,
+        1 => 0.0,
+        2 => 0.085,
+        _ => 0.175,
+    };
+    let (kv_thrust, kv_spool) = match b.motor_kv {
+        0 => (0.93, 1.08),
+        1 => (1.00, 1.00),
+        _ => (1.09, 0.86),
+    };
+    let (prop_thrust, prop_spool, prop_drag) = match b.prop_style {
+        1 => (1.03, 0.90, 0.92), // 2-blade: faster spool, less drag
+        2 => (0.97, 1.10, 1.14), // 4-blade: higher disc drag, softer spool
+        _ => (1.00, 1.00, 1.00), // 3-blade balanced
+    };
+    let batt_scale = match b.batt_spec {
+        0 => 1100.0 / 1300.0,
+        1 => 1.0,
+        2 => 1800.0 / 1300.0,
+        _ => 2600.0 / 1300.0,
+    };
+    let scale_m = (base.mass / 0.72).clamp(0.45, 2.2);
+    DroneSpec {
+        name: base.name,
+        mass: (base.mass + (frame_mass + cam_mass + batt_mass) * scale_m).max(0.15),
+        max_thrust: base.max_thrust * kv_thrust * prop_thrust,
+        motor_spool: base.motor_spool * kv_spool * prop_spool,
+        drag: base.drag * prop_drag,
+        vis_scale: base.vis_scale,
+        batt_mah: (base.batt_mah * batt_scale).round(),
+    }
+}
 // medal rank thresholds + names from DA_QuarryValley_SimpleLine offsets
 // 1124-1144 (six EQuestRaceLevel ranks, MASTER..BRONZE ascending)
 const MEDAL_T: [f32; 6] = [6.9, 7.5, 8.7, 10.0, 16.7, 21.2];
@@ -2480,6 +2625,9 @@ struct Opts {
     /// drone size & weight class index into DRONE_SPECS (default 2 = 5" TRYP OG)
     #[serde(default = "default_drone_class")]
     drone_class: usize,
+    /// custom drone airframe, motor, prop, battery, cam, and LED configuration
+    #[serde(default)]
+    drone_build: DroneBuild,
     /// OSD telemetry density tier (0=FULL, 1=COMPACT, 2=MINIMAL)
     #[serde(default)]
     osd_mode: usize,
@@ -2797,6 +2945,7 @@ fn opts_defaults() -> Opts {
         batt_sim: true,
         goggle: true,
         drone_class: default_drone_class(),
+        drone_build: DroneBuild::default(),
         osd_mode: 0,
         version: OPTIONS_VERSION,
         keys: key_binds_defaults(),
@@ -3838,6 +3987,7 @@ fn live_opts(
     batt_sim: bool,
     goggle: bool,
     drone_class: usize,
+    drone_build: DroneBuild,
     osd_mode: usize,
     keys: KeyBinds,
     pad_binds: PadBinds,
@@ -3873,6 +4023,7 @@ fn live_opts(
         batt_sim,
         goggle,
         drone_class,
+        drone_build,
         osd_mode,
         keys,
         pad_binds,
@@ -13083,74 +13234,247 @@ fn build_horizon(pal: &Palette) -> Mesh {
 /// bottom + top plate, stack, battery, camera pod at the nose, four X arms,
 /// four motor cans. Faces get fixed top/side/bottom shading so the boxes
 /// read as solids without lighting.
-fn build_quad_mesh() -> Mesh {
-    let mut vs: Vec<Vertex> = Vec::new();
-    let mut is: Vec<u16> = Vec::new();
-    let mut add_box = |c: Vec3, half: Vec3, yaw: f32, col: Color| {
-        let rot = Quat::from_rotation_y(yaw);
-        // (normal, two in-face axes, brightness)
-        let faces = [
-            (Vec3::Y, Vec3::X, Vec3::Z, 1.0),
-            (-Vec3::Y, Vec3::X, Vec3::Z, 0.45),
-            (Vec3::X, Vec3::Y, Vec3::Z, 0.75),
-            (-Vec3::X, Vec3::Y, Vec3::Z, 0.7),
-            (Vec3::Z, Vec3::X, Vec3::Y, 0.65),
-            (-Vec3::Z, Vec3::X, Vec3::Y, 0.8),
-        ];
-        for (n, a, b, k) in faces {
-            let base = vs.len() as u16;
-            let fc = Color::new(col.r * k, col.g * k, col.b * k, col.a);
-            for (sa, sb) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                let l = n * half + a * half * sa + b * half * sb;
-                vs.push(Vertex::new2(c + rot * l, vec2(0.5, 0.5), fc));
-            }
-            is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-            is.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+fn motor_angles(frame_style: usize) -> [f32; 4] {
+    match frame_style {
+        // Deadcat: front arms swept wider (+-62 deg), rear arms tucked (+-32 deg)
+        1 => {
+            let f = 62f32.to_radians();
+            let r = 32f32.to_radians();
+            [std::f32::consts::PI - f, std::f32::consts::PI + f, r, -r]
         }
+        // Standard X / Cinewhoop / Race Pod: symmetric 45 deg
+        _ => [
+            std::f32::consts::FRAC_PI_4,
+            std::f32::consts::FRAC_PI_4 + std::f32::consts::FRAC_PI_2,
+            std::f32::consts::FRAC_PI_4 + std::f32::consts::PI,
+            std::f32::consts::FRAC_PI_4 + 3.0 * std::f32::consts::FRAC_PI_2,
+        ],
+    }
+}
+
+#[allow(dead_code)]
+fn build_quad_mesh() -> Mesh {
+    build_quad_mesh_custom(DroneBuild::default(), 25.0)
+}
+
+/// High-detail procedural airframe mesh driven by `DroneBuild` and camera tilt:
+/// frame geometry (Freestyle X, Deadcat, Cinewhoop ducts, Race Pod canopy),
+/// cylindrical CNC motor bells & copper stators, tilted FPV lens + optional GoPro,
+/// scaled LiPo pack + XT60 lead, VTX lollipop, and custom arm/tail LEDs.
+fn build_quad_mesh_custom(build: DroneBuild, cam_tilt_deg: f32) -> Mesh {
+    let b = build.clamped();
+    struct QuadBuf {
+        vs: Vec<Vertex>,
+        is: Vec<u16>,
+    }
+    impl QuadBuf {
+        fn add_box_rot(&mut self, c: Vec3, half: Vec3, rot: Quat, col: Color) {
+            let faces = [
+                (Vec3::Y, Vec3::X, Vec3::Z, 1.0),
+                (-Vec3::Y, Vec3::X, Vec3::Z, 0.42),
+                (Vec3::X, Vec3::Y, Vec3::Z, 0.78),
+                (-Vec3::X, Vec3::Y, Vec3::Z, 0.68),
+                (Vec3::Z, Vec3::X, Vec3::Y, 0.62),
+                (-Vec3::Z, Vec3::X, Vec3::Y, 0.84),
+            ];
+            for (n, a, bb, k) in faces {
+                let base = self.vs.len() as u16;
+                let fc = Color::new(col.r * k, col.g * k, col.b * k, col.a);
+                for (sa, sb) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    let l = n * half + a * half * sa + bb * half * sb;
+                    self.vs.push(Vertex::new2(c + rot * l, vec2(0.5, 0.5), fc));
+                }
+                self.is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                self.is.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+            }
+        }
+        fn add_box(&mut self, c: Vec3, half: Vec3, yaw: f32, col: Color) {
+            self.add_box_rot(c, half, Quat::from_rotation_y(yaw), col);
+        }
+        fn add_cyl(&mut self, c: Vec3, r: f32, half_h: f32, segs: u16, col: Color) {
+            let top_c = Color::new(col.r, col.g, col.b, col.a);
+            let bot_c = Color::new(col.r * 0.45, col.g * 0.45, col.b * 0.45, col.a);
+            let tc_idx = self.vs.len() as u16;
+            self.vs.push(Vertex::new2(c + Vec3::new(0.0, half_h, 0.0), vec2(0.5, 0.5), top_c));
+            let bc_idx = self.vs.len() as u16;
+            self.vs.push(Vertex::new2(c - Vec3::new(0.0, half_h, 0.0), vec2(0.5, 0.5), bot_c));
+            for j in 0..segs {
+                let t0 = j as f32 / segs as f32 * std::f32::consts::TAU;
+                let t1 = (j + 1) as f32 / segs as f32 * std::f32::consts::TAU;
+                let (s0, c0) = t0.sin_cos();
+                let (s1, c1) = t1.sin_cos();
+                let k = 0.62 + 0.35 * ((c0 + s0 * 0.6) * 0.5 + 0.5);
+                let sc = Color::new(col.r * k, col.g * k, col.b * k, col.a);
+                let p0 = Vec3::new(c0 * r, 0.0, s0 * r);
+                let p1 = Vec3::new(c1 * r, 0.0, s1 * r);
+                let base = self.vs.len() as u16;
+                self.vs.push(Vertex::new2(c + p0 + Vec3::Y * half_h, vec2(0.5, 0.5), sc));
+                self.vs.push(Vertex::new2(c + p1 + Vec3::Y * half_h, vec2(0.5, 0.5), sc));
+                self.vs.push(Vertex::new2(c + p1 - Vec3::Y * half_h, vec2(0.5, 0.5), sc));
+                self.vs.push(Vertex::new2(c + p0 - Vec3::Y * half_h, vec2(0.5, 0.5), sc));
+                self.is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                self.is.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+                self.is.extend_from_slice(&[tc_idx, base, base + 1, tc_idx, base + 1, base]);
+                self.is.extend_from_slice(&[bc_idx, base + 3, base + 2, bc_idx, base + 2, base + 3]);
+            }
+        }
+        fn add_duct(&mut self, c: Vec3, r_in: f32, r_out: f32, half_h: f32, segs: u16, col: Color) {
+            for j in 0..segs {
+                let t0 = j as f32 / segs as f32 * std::f32::consts::TAU;
+                let t1 = (j + 1) as f32 / segs as f32 * std::f32::consts::TAU;
+                let (s0, c0) = t0.sin_cos();
+                let (s1, c1) = t1.sin_cos();
+                let k = 0.65 + 0.35 * ((c0 + s0 * 0.5) * 0.5 + 0.5);
+                let sc = Color::new(col.r * k, col.g * k, col.b * k, col.a);
+                let top_c = Color::new(col.r * 0.95, col.g * 0.95, col.b * 0.95, col.a);
+                let io0 = Vec3::new(c0 * r_in, 0.0, s0 * r_in);
+                let io1 = Vec3::new(c1 * r_in, 0.0, s1 * r_in);
+                let oo0 = Vec3::new(c0 * r_out, 0.0, s0 * r_out);
+                let oo1 = Vec3::new(c1 * r_out, 0.0, s1 * r_out);
+                for &(a0, a1, ha, hb, fc) in &[
+                    (oo0, oo1, half_h, -half_h, sc),
+                    (io1, io0, half_h, -half_h, Color::new(sc.r * 0.72, sc.g * 0.72, sc.b * 0.72, sc.a)),
+                    (io0, io1, half_h, half_h, top_c),
+                ] {
+                    let base = self.vs.len() as u16;
+                    if (ha - hb).abs() < 1e-4 {
+                        self.vs.push(Vertex::new2(c + oo0 + Vec3::Y * ha, vec2(0.5, 0.5), fc));
+                        self.vs.push(Vertex::new2(c + oo1 + Vec3::Y * ha, vec2(0.5, 0.5), fc));
+                        self.vs.push(Vertex::new2(c + io1 + Vec3::Y * ha, vec2(0.5, 0.5), fc));
+                        self.vs.push(Vertex::new2(c + io0 + Vec3::Y * ha, vec2(0.5, 0.5), fc));
+                    } else {
+                        self.vs.push(Vertex::new2(c + a0 + Vec3::Y * ha, vec2(0.5, 0.5), fc));
+                        self.vs.push(Vertex::new2(c + a1 + Vec3::Y * ha, vec2(0.5, 0.5), fc));
+                        self.vs.push(Vertex::new2(c + a1 + Vec3::Y * hb, vec2(0.5, 0.5), fc));
+                        self.vs.push(Vertex::new2(c + a0 + Vec3::Y * hb, vec2(0.5, 0.5), fc));
+                    }
+                    self.is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                    self.is.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+                }
+            }
+        }
+    }
+    let mut g = QuadBuf { vs: Vec::new(), is: Vec::new() };
+
+    let fc_rgb = FRAME_COLORS[b.frame_col];
+    let ac_rgb = ACCENT_COLORS[b.accent_col];
+    let ld_rgb = LED_COLORS[b.led_col];
+    let carbon = Color::new(fc_rgb[0], fc_rgb[1], fc_rgb[2], 1.0);
+    let plate = Color::new((fc_rgb[0] + 0.08).min(1.0), (fc_rgb[1] + 0.09).min(1.0), (fc_rgb[2] + 0.10).min(1.0), 1.0);
+    let accent = Color::new(ac_rgb[0], ac_rgb[1], ac_rgb[2], 1.0);
+    let motor_bell = match b.motor_kv {
+        0 => Color::new(0.52, 0.55, 0.60, 1.0), // gunmetal smooth
+        1 => Color::new(0.72, 0.74, 0.78, 1.0), // machined silver
+        _ => Color::new(0.22, 0.23, 0.26, 1.0), // dark race stealth
     };
-    let carbon = Color::new(0.11, 0.11, 0.12, 1.0);
-    let plate = Color::new(0.18, 0.19, 0.21, 1.0);
-    let motor = Color::new(0.68, 0.70, 0.74, 1.0);
-    let copper = Color::new(0.76, 0.44, 0.18, 1.0);
-    let accent = Color::new(0.95, 0.42, 0.10, 1.0);
-    let standoff = Color::new(0.78, 0.18, 0.16, 1.0);
-    let lens = Color::new(0.05, 0.14, 0.24, 1.0);
-    let strap = Color::new(0.08, 0.08, 0.09, 1.0);
-    let led = Color::new(0.20, 0.95, 0.65, 1.0);
-    // bottom + top carbon plates
-    add_box(Vec3::ZERO, Vec3::new(0.036, 0.004, 0.062), 0.0, carbon);
-    add_box(Vec3::new(0.0, 0.030, 0.0), Vec3::new(0.030, 0.003, 0.052), 0.0, plate);
-    // 4 anodized standoffs between plates
-    for &(sx, sz) in &[(-0.024f32, -0.042f32), (0.024, -0.042), (-0.024, 0.042), (0.024, 0.042)] {
-        add_box(Vec3::new(sx, 0.015, sz), Vec3::new(0.0028, 0.013, 0.0028), 0.0, standoff);
+    let copper = Color::new(0.78, 0.44, 0.16, 1.0);
+    let pcb = Color::new(0.08, 0.24, 0.16, 1.0);
+    let strap = Color::new(0.07, 0.07, 0.08, 1.0);
+    let lens_ring = Color::new(0.05, 0.14, 0.24, 1.0);
+    let led = Color::new(ld_rgb[0], ld_rgb[1], ld_rgb[2], 1.0);
+
+    // Main plates & frame silhouette
+    let plate_len = if b.frame_style == 1 { 0.072 } else if b.frame_style == 3 { 0.054 } else { 0.064 };
+    g.add_box(Vec3::ZERO, Vec3::new(0.036, 0.0038, plate_len), 0.0, carbon);
+    // Chamfered waist cutouts / middle brace
+    g.add_box(Vec3::new(0.0, 0.0045, 0.0), Vec3::new(0.024, 0.002, plate_len * 0.65), 0.0, plate);
+
+    if b.frame_style == 3 {
+        // Race Pod: streamlined multi-tier canopy over the FC stack
+        g.add_box(Vec3::new(0.0, 0.022, -0.004), Vec3::new(0.026, 0.015, 0.042), 0.0, accent);
+        g.add_box_rot(
+            Vec3::new(0.0, 0.034, -0.012),
+            Vec3::new(0.020, 0.010, 0.032),
+            Quat::from_rotation_x(-0.22),
+            plate,
+        );
+        g.add_box(Vec3::new(0.0, 0.030, 0.036), Vec3::new(0.018, 0.006, 0.016), 0.0, carbon);
+    } else {
+        // Top plate + 4 knurled cylindrical anodized standoffs
+        let top_y = if b.frame_style == 2 { 0.026 } else { 0.031 };
+        g.add_box(Vec3::new(0.0, top_y, 0.0), Vec3::new(0.029, 0.003, plate_len * 0.86), 0.0, plate);
+        let sz_off = plate_len * 0.72;
+        for &(sx, sz) in &[(-0.024f32, -sz_off), (0.024, -sz_off), (-0.024, sz_off), (0.024, sz_off)] {
+            g.add_cyl(Vec3::new(sx, top_y * 0.5, sz), 0.0032, top_y * 0.45, 8, accent);
+        }
     }
-    // FC/ESC stack + gold/copper pad strip
-    add_box(Vec3::new(0.0, 0.016, 0.004), Vec3::new(0.022, 0.011, 0.028), 0.0, Color::new(0.16, 0.18, 0.22, 1.0));
-    add_box(Vec3::new(0.0, 0.016, 0.004), Vec3::new(0.024, 0.003, 0.022), 0.0, copper);
-    // 6S LiPo battery on top + rubberized battery strap
-    add_box(Vec3::new(0.0, 0.050, 0.014), Vec3::new(0.017, 0.016, 0.038), 0.0, accent);
-    add_box(Vec3::new(0.0, 0.050, 0.014), Vec3::new(0.019, 0.017, 0.007), 0.0, strap);
-    // GoPro-style action cam mount on the nose top plate
-    add_box(Vec3::new(0.0, 0.045, -0.036), Vec3::new(0.016, 0.013, 0.011), 0.0, Color::new(0.14, 0.14, 0.16, 1.0));
-    add_box(Vec3::new(-0.005, 0.046, -0.047), Vec3::new(0.007, 0.007, 0.002), 0.0, lens);
-    // FPV micro-camera pod + lens at the nose (-z)
-    add_box(Vec3::new(0.0, 0.017, -0.058), Vec3::new(0.012, 0.012, 0.010), 0.0, Color::new(0.08, 0.08, 0.09, 1.0));
-    add_box(Vec3::new(0.0, 0.017, -0.068), Vec3::new(0.006, 0.006, 0.002), 0.0, lens);
-    // Rear VTX lollipop antenna + RX T-antenna + status LED bar
-    add_box(Vec3::new(0.012, 0.046, 0.054), Vec3::new(0.0025, 0.018, 0.0025), 0.0, strap);
-    add_box(Vec3::new(0.012, 0.066, 0.054), Vec3::new(0.0065, 0.007, 0.0065), 0.0, standoff);
-    add_box(Vec3::new(0.0, 0.018, 0.062), Vec3::new(0.028, 0.0025, 0.0025), 0.0, strap);
-    add_box(Vec3::new(0.0, 0.012, 0.058), Vec3::new(0.020, 0.003, 0.003), 0.0, led);
-    for k in 0..4 {
-        let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
+
+    // FC + 4-in-1 ESC stack with capacitor & XT60 power pigtail
+    g.add_box(Vec3::new(0.0, 0.013, 0.003), Vec3::new(0.021, 0.003, 0.021), 0.0, pcb);
+    g.add_box(Vec3::new(0.0, 0.020, 0.003), Vec3::new(0.021, 0.003, 0.021), 0.0, Color::new(0.14, 0.16, 0.20, 1.0));
+    g.add_box(Vec3::new(0.0, 0.016, 0.003), Vec3::new(0.023, 0.002, 0.018), 0.0, copper);
+    g.add_cyl(Vec3::new(-0.014, 0.013, 0.028), 0.0045, 0.006, 8, Color::new(0.12, 0.12, 0.14, 1.0)); // low-ESR cap
+    g.add_box(Vec3::new(0.010, 0.014, 0.044), Vec3::new(0.007, 0.0045, 0.008), 0.0, Color::new(0.95, 0.78, 0.12, 1.0)); // XT60
+
+    // LiPo Battery pack scaled by batt_spec (top-mounted except Race Pod bottom-slung)
+    let (batt_h, batt_l) = match b.batt_spec {
+        0 => (0.013, 0.032),
+        1 => (0.016, 0.038),
+        2 => (0.019, 0.043),
+        _ => (0.022, 0.048),
+    };
+    let batt_y = if b.frame_style == 3 { -batt_h - 0.005 } else if b.frame_style == 2 { 0.029 + batt_h } else { 0.034 + batt_h };
+    let batt_z = if b.frame_style == 3 { 0.004 } else { 0.015 };
+    g.add_box(Vec3::new(0.0, batt_y, batt_z), Vec3::new(0.017, batt_h, batt_l), 0.0, accent);
+    g.add_box(Vec3::new(0.0, batt_y, batt_z), Vec3::new(0.0185, batt_h + 0.001, 0.007), 0.0, strap);
+    g.add_box(Vec3::new(0.0, batt_y, batt_z), Vec3::new(0.0185, batt_h + 0.001, 0.004), 0.0, Color::new(0.92, 0.92, 0.94, 1.0));
+
+    // Tilted FPV micro-camera pod + multi-ring lens barrel at nose (-Z)
+    let cam_rot = Quat::from_rotation_x(cam_tilt_deg.to_radians());
+    let cam_c = Vec3::new(0.0, 0.018, -plate_len + 0.004);
+    g.add_box_rot(cam_c, Vec3::new(0.011, 0.011, 0.009), cam_rot, Color::new(0.08, 0.08, 0.10, 1.0));
+    g.add_box_rot(cam_c + cam_rot * Vec3::new(0.0, 0.0, -0.010), Vec3::new(0.0065, 0.0065, 0.003), cam_rot, accent);
+    g.add_box_rot(cam_c + cam_rot * Vec3::new(0.0, 0.0, -0.013), Vec3::new(0.005, 0.005, 0.0018), cam_rot, lens_ring);
+
+    // Optional top Action Camera mount (`cam_mount`)
+    if b.frame_style != 3 {
+        let nose_y = if b.frame_style == 2 { 0.032 } else { 0.037 };
+        match b.cam_mount {
+            0 => {
+                // Full GoPro Action Cam on angled TPU mount
+                let gp_rot = Quat::from_rotation_x((cam_tilt_deg * 0.85).to_radians());
+                let gp_c = Vec3::new(0.0, nose_y + 0.011, -plate_len * 0.62);
+                g.add_box_rot(gp_c - Vec3::Y * 0.006, Vec3::new(0.014, 0.006, 0.011), Quat::from_rotation_x((cam_tilt_deg * 0.42).to_radians()), accent);
+                g.add_box_rot(gp_c, Vec3::new(0.017, 0.013, 0.010), gp_rot, Color::new(0.14, 0.14, 0.16, 1.0));
+                g.add_box_rot(gp_c + gp_rot * Vec3::new(-0.006, 0.002, -0.011), Vec3::new(0.007, 0.007, 0.0025), gp_rot, lens_ring);
+                g.add_box_rot(gp_c + gp_rot * Vec3::new(0.007, 0.001, -0.0105), Vec3::new(0.004, 0.004, 0.001), gp_rot, Color::new(0.18, 0.25, 0.30, 1.0));
+            }
+            1 => {
+                // Naked Cam (ultra-low profile board + lens)
+                let nk_rot = Quat::from_rotation_x((cam_tilt_deg * 0.85).to_radians());
+                let nk_c = Vec3::new(0.0, nose_y + 0.006, -plate_len * 0.60);
+                g.add_box_rot(nk_c, Vec3::new(0.013, 0.008, 0.005), nk_rot, accent);
+                g.add_box_rot(nk_c + nk_rot * Vec3::new(0.0, 0.0, -0.006), Vec3::new(0.0055, 0.0055, 0.002), nk_rot, lens_ring);
+            }
+            _ => {}
+        }
+    }
+
+    // Rear VTX lollipop antenna + dual-band T-RX antenna + tail LED bar
+    g.add_cyl(Vec3::new(0.013, 0.044, plate_len * 0.85), 0.0022, 0.018, 6, strap);
+    g.add_cyl(Vec3::new(0.013, 0.065, plate_len * 0.85), 0.0072, 0.007, 10, accent);
+    g.add_box(Vec3::new(0.0, 0.018, plate_len + 0.003), Vec3::new(0.032, 0.0022, 0.0022), 0.0, strap);
+    g.add_box(Vec3::new(0.0, 0.011, plate_len - 0.002), Vec3::new(0.022, 0.003, 0.003), 0.0, led);
+
+    // 4 Arms, CNC Cylindrical Motors, Bell Accents, Prop Nuts, Arm LEDs & optional Cinewhoop Ducts
+    let arm_len = if b.frame_style == 2 { QUAD_ARM * 0.90 } else { QUAD_ARM };
+    for a in motor_angles(b.frame_style) {
         let dir = Vec3::new(a.sin(), 0.0, a.cos());
-        add_box(dir * 0.06, Vec3::new(0.007, 0.004, 0.06), a, carbon);
-        let m = dir * QUAD_ARM;
-        add_box(m + Vec3::new(0.0, 0.009, 0.0), Vec3::new(0.012, 0.005, 0.012), a, copper);
-        add_box(m + Vec3::new(0.0, 0.017, 0.0), Vec3::new(0.0125, 0.007, 0.0125), a, motor);
-        add_box(m + Vec3::new(0.0, 0.026, 0.0), Vec3::new(0.005, 0.003, 0.005), a, accent);
+        g.add_box(dir * (arm_len * 0.54), Vec3::new(0.0075, 0.0038, arm_len * 0.54), a, carbon);
+        // Under-arm LED strip + landing skid bumper
+        g.add_box(dir * (arm_len * 0.62) - Vec3::Y * 0.0042, Vec3::new(0.0045, 0.0014, arm_len * 0.24), a, led);
+        g.add_box(dir * (arm_len * 0.96) - Vec3::Y * 0.005, Vec3::new(0.010, 0.003, 0.010), a, accent);
+        let m = dir * arm_len;
+        g.add_cyl(m + Vec3::Y * 0.009, 0.0115, 0.0045, 12, copper);      // stator windings
+        g.add_cyl(m + Vec3::Y * 0.017, 0.0128, 0.0065, 12, motor_bell);  // CNC bell
+        g.add_cyl(m + Vec3::Y * 0.024, 0.0118, 0.0018, 12, accent);      // anodized bell ring
+        g.add_cyl(m + Vec3::Y * 0.028, 0.0045, 0.0035, 8, accent);       // M5 prop nut
+        if b.frame_style == 2 {
+            // Cinewhoop protective prop duct around each motor
+            g.add_duct(m + Vec3::Y * 0.026, PROP_R + 0.004, PROP_R + 0.011, 0.014, 14, accent);
+        }
     }
-    Mesh { vertices: vs, indices: is, texture: None }
+    Mesh { vertices: g.vs, indices: g.is, texture: None }
 }
 
 /// motor distance from the centre (m): 5" frame, ~220 mm motor-to-motor
@@ -13158,27 +13482,40 @@ const QUAD_ARM: f32 = 0.11;
 /// prop radius (m): 5" props
 const PROP_R: f32 = 0.0635;
 
-/// Props in body space for this frame: at low rpm two crossed blades per
-/// motor at their spin angle (alternating direction); from 20% to 40% rpm
-/// the blades fade into a translucent disc, the motion blur of a real prop.
+/// Props in body space for this frame: at low rpm crossed blades per motor
+/// (2, 3, or 4 blades per `prop_style`) at their spin angle; from 20% to 40%
+/// rpm the blades fade into a translucent disc, the motion blur of a real prop.
+#[allow(dead_code)]
 fn build_props(spin: f32, rpm_frac: f32) -> Mesh {
+    build_props_custom(spin, rpm_frac, DroneBuild::default())
+}
+
+fn build_props_custom(spin: f32, rpm_frac: f32, build: DroneBuild) -> Mesh {
+    let b = build.clamped();
     let mut vs: Vec<Vertex> = Vec::new();
     let mut is: Vec<u16> = Vec::new();
     let blur = ((rpm_frac - 0.2) / 0.2).clamp(0.0, 1.0);
-    let blade = Color::new(0.1, 0.1, 0.12, 1.0 - 0.75 * blur);
-    let disc = Color::new(0.35, 0.36, 0.4, 0.32 * blur);
-    for k in 0..4 {
-        let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
-        let m = Vec3::new(a.sin(), 0.0, a.cos()) * QUAD_ARM + Vec3::new(0.0, 0.031, 0.0);
+    let pr_rgba = PROP_COLORS[b.prop_col];
+    let blade = Color::new(pr_rgba[0], pr_rgba[1], pr_rgba[2], (pr_rgba[3] * (1.0 - 0.72 * blur)).max(0.18));
+    let disc = Color::new(pr_rgba[0] * 0.65 + 0.25, pr_rgba[1] * 0.65 + 0.25, pr_rgba[2] * 0.65 + 0.25, 0.34 * blur);
+    let n_blades = match b.prop_style {
+        1 => 2,
+        2 => 4,
+        _ => 3,
+    };
+    let arm_len = if b.frame_style == 2 { QUAD_ARM * 0.90 } else { QUAD_ARM };
+    let prop_r = if b.frame_style == 2 { PROP_R * 0.92 } else { PROP_R };
+    for (k, a) in motor_angles(b.frame_style).into_iter().enumerate() {
+        let m = Vec3::new(a.sin(), 0.0, a.cos()) * arm_len + Vec3::new(0.0, 0.031, 0.0);
         let dir = if k % 2 == 0 { 1.0 } else { -1.0 };
         let th = spin * dir + k as f32;
-        for b in 0..2 {
-            let t = th + b as f32 * std::f32::consts::FRAC_PI_2;
+        for bi in 0..n_blades {
+            let t = th + bi as f32 / n_blades as f32 * std::f32::consts::TAU;
             let (s, c) = t.sin_cos();
-            let along = Vec3::new(c, 0.0, s) * PROP_R;
-            let wide = Vec3::new(-s, 0.0, c) * 0.007;
+            let along = Vec3::new(c, 0.0, s) * prop_r;
+            let wide = Vec3::new(-s, 0.0, c) * 0.0075;
             let base = vs.len() as u16;
-            for p in [-along - wide, along - wide, along + wide, -along + wide] {
+            for p in [Vec3::ZERO - wide * 0.7, along - wide, along + wide * 0.5, Vec3::ZERO + wide * 0.7] {
                 vs.push(Vertex::new2(m + p, vec2(0.5, 0.5), blade));
             }
             is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
@@ -13191,7 +13528,7 @@ fn build_props(spin: f32, rpm_frac: f32) -> Mesh {
             let rim = Color::new(disc.r, disc.g, disc.b, disc.a * 0.6);
             for j in 0..SEG {
                 let t = j as f32 / SEG as f32 * std::f32::consts::TAU;
-                vs.push(Vertex::new2(m + Vec3::new(t.cos(), 0.0, t.sin()) * PROP_R, vec2(0.5, 0.5), rim));
+                vs.push(Vertex::new2(m + Vec3::new(t.cos(), 0.0, t.sin()) * prop_r, vec2(0.5, 0.5), rim));
             }
             for j in 0..SEG {
                 let (p, q) = (base + 1 + j, base + 1 + (j + 1) % SEG);
@@ -13278,7 +13615,13 @@ async fn main() {
     });
     let cam_tgt = env_vec3(&std::env::var("TRYP_CAMTGT").unwrap_or_default());
     let tryp_rth = std::env::var("TRYP_RTH").is_ok();
-    let quad_mesh = build_quad_mesh();
+    let mut preview_rt: Option<RenderTarget> = None;
+    let mut preview_yaw = 0.65f32;
+    let mut preview_pitch = 0.42f32;
+    let mut preview_zoom = 0.46f32;
+    let mut preview_spin = false;
+    let mut preview_prop_ang = 0.0f32;
+    let mut preview_drag: Option<(f32, f32)> = None;
     // per-world ground library: every decoded world surface that exists on
     // disk, keyed by world id; make_world falls back to grass/snow otherwise
     let mut ground_lib: std::collections::HashMap<String, Texture2D> =
@@ -13474,6 +13817,7 @@ async fn main() {
     let mut set_batt_sim = od.batt_sim;
     let mut set_goggle = od.goggle;
     let mut set_drone_class = od.drone_class.min(DRONE_SPECS.len() - 1);
+    let mut set_drone_build = od.drone_build.clamped();
     let mut set_osd_mode = od.osd_mode.min(OSD_MODE_NAMES.len() - 1);
     let mut rt_map_state: Option<(Texture2D, [f32; 4], [f32; 2])> = None;
     let mut rt_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
@@ -13521,6 +13865,7 @@ async fn main() {
         set_batt_sim = o.batt_sim;
         set_goggle = o.goggle;
         set_drone_class = o.drone_class.min(DRONE_SPECS.len() - 1);
+        set_drone_build = o.drone_build.clamped();
         set_osd_mode = o.osd_mode.min(OSD_MODE_NAMES.len() - 1);
         binds = o.keys;
         pad_binds = o.pad_binds;
@@ -13575,6 +13920,7 @@ async fn main() {
                         set_batt_sim,
                         set_goggle,
                         set_drone_class,
+                        set_drone_build,
                         set_osd_mode,
                         binds,
                         pad_binds,
@@ -13593,6 +13939,8 @@ async fn main() {
     if std::env::var("TRYP_NIGHT").is_ok() {
         set_night = true;
     }
+    let mut quad_mesh_key = (set_drone_build, set_cam_tilt);
+    let mut quad_mesh = build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]);
     let mut cur_pal = palette_for("QuarryValley");
     if set_night {
         apply_night(&mut cur_pal);
@@ -14270,6 +14618,15 @@ async fn main() {
         ];
         let drone_rows: Vec<String> = vec![
             format!("DRONE SIZE/WT   {}", DRONE_SPECS[set_drone_class].name),
+            format!("FRAME STYLE     {}", FRAME_STYLE_NAMES[set_drone_build.frame_style]),
+            format!("FRAME COLOR     {}", FRAME_COL_NAMES[set_drone_build.frame_col]),
+            format!("ACCENT COLOR    {}", ACCENT_COL_NAMES[set_drone_build.accent_col]),
+            format!("PROP BLADES     {}", PROP_STYLE_NAMES[set_drone_build.prop_style]),
+            format!("PROP COLOR      {}", PROP_COL_NAMES[set_drone_build.prop_col]),
+            format!("MOTOR KV        {}", MOTOR_KV_NAMES[set_drone_build.motor_kv]),
+            format!("BATTERY PACK    {}", BATT_SPEC_NAMES[set_drone_build.batt_spec]),
+            format!("ACTION CAM      {}", CAM_MOUNT_NAMES[set_drone_build.cam_mount]),
+            format!("LED COLOR       {}", LED_COL_NAMES[set_drone_build.led_col]),
             format!("CAMERA TILT     {} deg", CAM_TILTS[set_cam_tilt] as i32),
             format!("DYNAMIC FOV     {}", onoff(set_dyn_fov)),
             format!("PROP DAMAGE     {}", onoff(set_prop_dmg)),
@@ -14741,6 +15098,7 @@ async fn main() {
                             set_batt_sim,
                             set_goggle,
                             set_drone_class,
+                            set_drone_build,
                             set_osd_mode,
                             binds,
                             pad_binds,
@@ -14792,6 +15150,7 @@ async fn main() {
                         set_batt_sim,
                         set_goggle,
                         set_drone_class,
+                        set_drone_build,
                         set_osd_mode,
                         binds,
                         pad_binds,
@@ -14832,6 +15191,7 @@ async fn main() {
                         set_batt_sim,
                         set_goggle,
                         set_drone_class,
+                        set_drone_build,
                         set_osd_mode,
                         binds,
                         pad_binds,
@@ -14909,7 +15269,7 @@ async fn main() {
                         set_vtx_preset as u8, set_vtx_intensity, set_night, set_cb, set_rscale,
                         set_rt, set_gfx, set_foliage, set_post, set_vdist, set_fps, set_cam_tilt,
                         set_dyn_fov, set_prop_dmg, set_batt_sim, set_goggle, set_drone_class,
-                        set_osd_mode, binds, pad_binds, osd_layout,
+                        set_drone_build, set_osd_mode, binds, pad_binds, osd_layout,
                     ));
                 }
                 if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Enter) {
@@ -14920,7 +15280,7 @@ async fn main() {
                         set_vtx_preset as u8, set_vtx_intensity, set_night, set_cb, set_rscale,
                         set_rt, set_gfx, set_foliage, set_post, set_vdist, set_fps, set_cam_tilt,
                         set_dyn_fov, set_prop_dmg, set_batt_sim, set_goggle, set_drone_class,
-                        set_osd_mode, binds, pad_binds, osd_layout,
+                        set_drone_build, set_osd_mode, binds, pad_binds, osd_layout,
                     ));
                     menu_sub = 11;
                     menu_sel = 5;
@@ -14998,10 +15358,19 @@ async fn main() {
                     (9, 3) => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
                     (9, 4) => set_invert = !set_invert,
                     (10, 0) => set_drone_class = up(set_drone_class, DRONE_SPECS.len(), dir),
-                    (10, 1) => set_cam_tilt = up(set_cam_tilt, CAM_TILTS.len(), dir),
-                    (10, 2) => set_dyn_fov = !set_dyn_fov,
-                    (10, 3) => set_prop_dmg = !set_prop_dmg,
-                    (10, 4) => set_batt_sim = !set_batt_sim,
+                    (10, 1) => set_drone_build.frame_style = up(set_drone_build.frame_style, FRAME_STYLE_NAMES.len(), dir),
+                    (10, 2) => set_drone_build.frame_col = up(set_drone_build.frame_col, FRAME_COL_NAMES.len(), dir),
+                    (10, 3) => set_drone_build.accent_col = up(set_drone_build.accent_col, ACCENT_COL_NAMES.len(), dir),
+                    (10, 4) => set_drone_build.prop_style = up(set_drone_build.prop_style, PROP_STYLE_NAMES.len(), dir),
+                    (10, 5) => set_drone_build.prop_col = up(set_drone_build.prop_col, PROP_COL_NAMES.len(), dir),
+                    (10, 6) => set_drone_build.motor_kv = up(set_drone_build.motor_kv, MOTOR_KV_NAMES.len(), dir),
+                    (10, 7) => set_drone_build.batt_spec = up(set_drone_build.batt_spec, BATT_SPEC_NAMES.len(), dir),
+                    (10, 8) => set_drone_build.cam_mount = up(set_drone_build.cam_mount, CAM_MOUNT_NAMES.len(), dir),
+                    (10, 9) => set_drone_build.led_col = up(set_drone_build.led_col, LED_COL_NAMES.len(), dir),
+                    (10, 10) => set_cam_tilt = up(set_cam_tilt, CAM_TILTS.len(), dir),
+                    (10, 11) => set_dyn_fov = !set_dyn_fov,
+                    (10, 12) => set_prop_dmg = !set_prop_dmg,
+                    (10, 13) => set_batt_sim = !set_batt_sim,
                     (11, 0) => set_sticks = !set_sticks,
                     (11, 1) => set_minimap = !set_minimap,
                     (11, 2) => set_goggle = !set_goggle,
@@ -15066,6 +15435,7 @@ async fn main() {
                     set_batt_sim,
                     set_goggle,
                     set_drone_class,
+                    set_drone_build,
                     set_osd_mode,
                     binds,
                     pad_binds,
@@ -15076,10 +15446,11 @@ async fn main() {
             let (mx, my) = mouse_position();
             let cw = screen_width();
             let mut hov = -1isize;
+            let row_x0 = if menu_tab == 4 && menu_sub == 10 { cw / 2.0 - 460.0 } else { cw / 2.0 - 210.0 };
+            let row_w = if menu_tab == 4 && menu_sub == 10 { 440.0 } else { 420.0 };
             for i in wstart..(wstart + 9).min(items.len()) {
                 let y = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
-                let x0 = cw / 2.0 - 210.0;
-                if mx >= x0 && mx <= x0 + 420.0 && my >= y - 26.0 && my <= y + 12.0 {
+                if mx >= row_x0 && mx <= row_x0 + row_w && my >= y - 26.0 && my <= y + 12.0 {
                     hov = i as isize;
                 }
             }
@@ -15748,7 +16119,8 @@ async fn main() {
                 gust_exposure(cur_pal.kind),
                 agl,
             );
-            drone.batt_mah = DRONE_SPECS[set_drone_class].batt_mah;
+            let active_spec = effective_drone_spec(DRONE_SPECS[set_drone_class], set_drone_build);
+            drone.batt_mah = active_spec.batt_mah;
             drone.update(
                 dt,
                 pit,
@@ -15760,7 +16132,7 @@ async fn main() {
                 &mut gates,
                 &terrain,
                 !menu,
-                DRONE_SPECS[set_drone_class],
+                active_spec,
             );
             if !set_prop_dmg {
                 drone.damaged = false;
@@ -17394,23 +17766,28 @@ async fn main() {
                 }
             }
         }
-        // drone model (chase view, issue #17): one airframe mesh built at
-        // boot + per-frame props, both under the drone's model matrix
+        // rebuild customized 3D airframe whenever build options or camera tilt change
+        if quad_mesh_key != (set_drone_build, set_cam_tilt) {
+            quad_mesh_key = (set_drone_build, set_cam_tilt);
+            quad_mesh = build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]);
+        }
+        // drone model (chase view, issue #17): one airframe mesh built on
+        // config change + per-frame props, both under the drone's model matrix
         if !fpv {
             let model = Mat4::from_rotation_translation(drone.rot, drone.pos)
                 * Mat4::from_scale(Vec3::splat(DRONE_SPECS[set_drone_class].vis_scale));
-            let props = build_props(drone.prop, drone.rpm / RPM_FULL);
+            let props = build_props_custom(drone.prop, drone.rpm / RPM_FULL, set_drone_build);
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(model);
             draw_mesh(&quad_mesh);
             draw_mesh(&props);
-            // nav LEDs (issue #40): front pair red, rear pair green
-            if set_night {
-                for k in 0..4 {
-                    let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
+            // nav LEDs (issue #40): custom LED color or classic front-red / rear-green at night
+            if set_night && set_drone_build.led_col != 5 {
+                let lc = LED_COLORS[set_drone_build.led_col];
+                for (k, a) in motor_angles(set_drone_build.frame_style).into_iter().enumerate() {
                     let led = if k < 2 {
-                        Color::new(1.0, 0.15, 0.1, 1.0)
+                        Color::new(lc[0], lc[1], lc[2], 1.0)
                     } else {
-                        Color::new(0.1, 1.0, 0.3, 1.0)
+                        Color::new((lc[0] * 0.6 + 0.4).min(1.0), (lc[1] * 0.8 + 0.2).min(1.0), lc[2], 1.0)
                     };
                     draw_cube(
                         Vec3::new(a.sin() * QUAD_ARM, 0.031, a.cos() * QUAD_ARM),
@@ -17481,6 +17858,76 @@ async fn main() {
         }
 
         gl_use_default_material();
+        // Live 3D rotating Drone Preview turntable when DRONES customizer is open
+        if menu && menu_tab == 4 && menu_sub == 10 {
+            let rt = preview_rt.get_or_insert_with(|| {
+                let r = render_target_ex(560, 420, RenderTargetParams { sample_count: 1, depth: true });
+                r.texture.set_filter(FilterMode::Linear);
+                r
+            });
+            let cw = screen_width();
+            let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
+            let (mx, my) = mouse_position();
+            let in_box = mx >= px && mx <= px + pw && my >= py + 34.0 && my <= py + ph;
+            if is_mouse_button_pressed(MouseButton::Left) && in_box {
+                preview_drag = Some((mx, my));
+            }
+            if !is_mouse_button_down(MouseButton::Left) {
+                preview_drag = None;
+            }
+            if let Some((lx, ly)) = preview_drag {
+                preview_yaw -= (mx - lx) * 0.012;
+                preview_pitch = (preview_pitch + (my - ly) * 0.009).clamp(0.12, 1.25);
+                preview_drag = Some((mx, my));
+            } else {
+                preview_yaw += dt * 0.50;
+            }
+            let (_, wy) = mouse_wheel();
+            if in_box && wy.abs() > 0.01 {
+                preview_zoom = (preview_zoom - wy * 0.03).clamp(0.28, 0.85);
+            }
+            if is_key_pressed(KeyCode::P) {
+                preview_spin = !preview_spin;
+            }
+            if is_key_pressed(KeyCode::R) {
+                preview_yaw = 0.65;
+                preview_pitch = 0.42;
+                preview_zoom = 0.46;
+            }
+            if preview_spin {
+                preview_prop_ang += dt * 42.0;
+            }
+            let p_cam_pos = Vec3::new(
+                preview_yaw.sin() * preview_pitch.cos() * preview_zoom,
+                preview_pitch.sin() * preview_zoom + 0.03,
+                preview_yaw.cos() * preview_pitch.cos() * preview_zoom,
+            );
+            let p_cam = Camera3D {
+                position: p_cam_pos,
+                target: Vec3::new(0.0, 0.025, 0.0),
+                up: Vec3::Y,
+                fovy: 38f32.to_radians(),
+                aspect: Some(560.0 / 420.0),
+                render_target: Some(rt.clone()),
+                ..Default::default()
+            };
+            set_camera(&p_cam);
+            clear_background(Color::new(0.06, 0.08, 0.11, 1.0));
+            draw_cylinder(Vec3::new(0.0, -0.025, 0.0), 0.22, 0.23, 0.014, None, Color::new(0.12, 0.14, 0.18, 1.0));
+            draw_cylinder_wires(Vec3::new(0.0, -0.017, 0.0), 0.21, 0.21, 0.002, None, Color::new(0.26, 0.55, 0.45, 0.6));
+            draw_cylinder_wires(Vec3::new(0.0, -0.017, 0.0), 0.14, 0.14, 0.002, None, Color::new(0.20, 0.28, 0.34, 0.5));
+            let vis = DRONE_SPECS[set_drone_class].vis_scale.clamp(0.75, 1.35);
+            let p_model = Mat4::from_scale(Vec3::splat(vis));
+            let p_props = build_props_custom(
+                preview_prop_ang,
+                if preview_spin { 0.45 } else { 0.0 },
+                set_drone_build,
+            );
+            unsafe { get_internal_gl() }.quad_gl.push_model_matrix(p_model);
+            draw_mesh(&quad_mesh);
+            draw_mesh(&p_props);
+            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        }
         set_default_camera();
         // ---- analog VTX post-process (issue #22 v2): must draw BEFORE any
         // deferred 2D HUD/overlay quads so macroquad's 2D batcher never
@@ -18583,6 +19030,9 @@ async fn main() {
                 course_list(&worlds[menu_world])
             };
             let wstart = menu_window(menu_sel, items.len());
+            let in_drone_gar = menu_tab == 4 && menu_sub == 10;
+            let list_x = if in_drone_gar { cw / 2.0 - 440.0 } else { cw / 2.0 - 120.0 };
+            let list_fs = if in_drone_gar { 22.0 } else { 26.0 };
             if menu_sub != 3 && menu_sub != 5 {
                 for i in wstart..(wstart + 9).min(items.len()) {
                 let sel = i == menu_sel;
@@ -18593,7 +19043,7 @@ async fn main() {
                 };
                 let prefix = if sel { "> " } else { "  " };
                 let ry = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
-                draw_text(&format!("{prefix}{}", items[i]), cw / 2.0 - 120.0, ry, 26.0, col);
+                draw_text(&format!("{prefix}{}", items[i]), list_x, ry, list_fs, col);
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
                 if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13) {
@@ -18647,16 +19097,75 @@ async fn main() {
                     7 => "VIDEO SETTINGS",
                     8 => "AUDIO",
                     9 => "CONTROLS",
-                    10 => "DRONES",
+                    10 => "DRONE GARAGE",
                     11 => "HUD SETTINGS",
                     _ => "WORLD & WEATHER",
                 };
                 draw_text(
                     &format!("{title}  ·  A/D OR CLICK ADJUSTS  ·  ESC BACK"),
-                    cw / 2.0 - 120.0,
+                    if menu_sub == 10 { cw / 2.0 - 440.0 } else { cw / 2.0 - 120.0 },
                     330.0 + 9.0 * MENU_ROW_H + 16.0,
                     15.0,
                     Color::new(0.45, 1.0, 0.6, 0.9),
+                );
+            }
+            if menu_tab == 4 && menu_sub == 10 {
+                let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
+                draw_rectangle(px, py, pw, ph + 86.0, Color::new(0.06, 0.08, 0.11, 0.95));
+                draw_rectangle_lines(px, py, pw, ph + 86.0, 1.5, Color::new(0.45, 1.0, 0.6, 0.55));
+                if let Some(rt) = &preview_rt {
+                    draw_texture_ex(
+                        &rt.texture,
+                        px + 4.0,
+                        py + 32.0,
+                        WHITE,
+                        DrawTextureParams {
+                            dest_size: Some(vec2(pw - 8.0, ph - 36.0)),
+                            flip_y: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+                draw_text("3D DRONE PREVIEW", px + 14.0, py + 22.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
+                let spin_lbl = if preview_spin { "[P] PROPS: ON" } else { "[P] PROPS: OFF" };
+                let (sx, sy, sw, sh) = (px + pw - 154.0, py + 6.0, 142.0, 22.0);
+                draw_rectangle(sx, sy, sw, sh, Color::new(0.12, 0.16, 0.21, 0.95));
+                draw_rectangle_lines(sx, sy, sw, sh, 1.0, Color::new(0.45, 1.0, 0.6, 0.75));
+                draw_text(spin_lbl, sx + 10.0, sy + 16.0, 15.0, Color::new(0.85, 0.95, 0.90, 1.0));
+                let (mx, my) = mouse_position();
+                if is_mouse_button_pressed(MouseButton::Left)
+                    && mx >= sx && mx <= sx + sw && my >= sy && my <= sy + sh
+                {
+                    preview_spin = !preview_spin;
+                }
+                let eff = effective_drone_spec(DRONE_SPECS[set_drone_class], set_drone_build);
+                let twr = eff.max_thrust / (eff.mass * G);
+                let spec_y = py + ph + 16.0;
+                draw_line(px + 10.0, spec_y - 12.0, px + pw - 10.0, spec_y - 12.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
+                draw_text(
+                    &format!(
+                        "MASS {:.0}g   THRUST {:.1}N   TWR {:.1}:1   BATT {:.0}mAh",
+                        eff.mass * 1000.0,
+                        eff.max_thrust,
+                        twr,
+                        eff.batt_mah,
+                    ),
+                    px + 14.0,
+                    spec_y + 10.0,
+                    16.0,
+                    Color::new(0.86, 0.90, 0.94, 1.0),
+                );
+                draw_text(
+                    &format!(
+                        "{} · {} · {} · DRAG ORBIT / SCROLL ZOOM / R RESET",
+                        FRAME_STYLE_NAMES[set_drone_build.frame_style],
+                        MOTOR_KV_NAMES[set_drone_build.motor_kv],
+                        PROP_STYLE_NAMES[set_drone_build.prop_style],
+                    ),
+                    px + 14.0,
+                    spec_y + 34.0,
+                    13.0,
+                    Color::new(0.55, 0.65, 0.72, 1.0),
                 );
             }
             // course list: TOP 5 for the highlighted course (issue #96)
@@ -22495,6 +23004,31 @@ mod all_worlds_identity_tests {
     fn quad_mesh_has_detailed_airframe_geometry() {
         let m = build_quad_mesh();
         assert!(m.vertices.len() > 200 && !m.indices.is_empty());
+    }
+
+    #[test]
+    fn drone_build_variants_change_mesh_props_and_physics() {
+        let base = DRONE_SPECS[1];
+        let mut cine = DroneBuild::default();
+        cine.frame_style = 2; // Cinewhoop ducts
+        cine.prop_style = 2;  // 4-blade
+        cine.cam_mount = 2;   // Clean FPV
+        cine.motor_kv = 2;    // 2250KV Race
+        cine.batt_spec = 3;   // 6S 2600mAh
+
+        let m_x = build_quad_mesh_custom(DroneBuild::default(), 25.0);
+        let m_cine = build_quad_mesh_custom(cine, 35.0);
+        assert!(m_cine.vertices.len() > m_x.vertices.len(), "cinewhoop ducts should emit extra duct geometry");
+
+        let p2 = build_props_custom(0.0, 0.0, DroneBuild { prop_style: 1, ..Default::default() });
+        let p4 = build_props_custom(0.0, 0.0, cine);
+        assert!(p4.vertices.len() > p2.vertices.len(), "4-blade props must have more vertices than 2-blade");
+
+        let spec_def = effective_drone_spec(base, DroneBuild::default());
+        let spec_cine = effective_drone_spec(base, cine);
+        assert!(spec_cine.mass > spec_def.mass, "2600mAh + ducts heavier than default");
+        assert!(spec_cine.batt_mah > spec_def.batt_mah, "2600mAh pack has higher capacity");
+        assert!(spec_cine.max_thrust > spec_def.max_thrust, "2250KV produces higher max thrust");
     }
 }
 
