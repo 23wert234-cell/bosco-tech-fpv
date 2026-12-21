@@ -2065,14 +2065,95 @@ static PAD_RANGE: Mutex<[f32; 8]> = Mutex::new([0.0; 8]);
 // the input thread reads and merges every live js node
 static PAD_DEV: Mutex<Option<usize>> = Mutex::new(None);
 
+#[cfg(not(target_os = "windows"))]
 fn pad_dev_exists(i: usize) -> bool {
     std::fs::metadata(format!("/dev/input/js{i}")).is_ok()
 }
 
+#[cfg(target_os = "windows")]
+fn pad_dev_exists(i: usize) -> bool {
+    winmm_joy_state(i as u32).is_some()
+}
+
+#[cfg(not(target_os = "windows"))]
 fn pad_dev_name(i: usize) -> String {
     std::fs::read_to_string(format!("/sys/class/input/js{i}/name"))
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| format!("CONTROLLER {i}"))
+}
+
+#[cfg(target_os = "windows")]
+fn pad_dev_name(i: usize) -> String {
+    format!("WINMM JOYSTICK {i}")
+}
+
+#[cfg(target_os = "windows")]
+fn winmm_joy_state(id: u32) -> Option<[i16; 8]> {
+    #[repr(C)]
+    struct JoyInfoEx {
+        dw_size: u32,
+        dw_flags: u32,
+        dw_xpos: u32,
+        dw_ypos: u32,
+        dw_zpos: u32,
+        dw_rpos: u32,
+        dw_upos: u32,
+        dw_vpos: u32,
+        dw_buttons: u32,
+        dw_button_number: u32,
+        dw_pov: u32,
+        dw_reserved1: u32,
+        dw_reserved2: u32,
+    }
+    type JoyGetPosExFn = unsafe extern "system" fn(u32, *mut JoyInfoEx) -> u32;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryA(lp_lib_file_name: *const u8) -> *mut core::ffi::c_void;
+        fn GetProcAddress(h_module: *mut core::ffi::c_void, lp_proc_name: *const u8) -> *mut core::ffi::c_void;
+    }
+    static JOY_FN: std::sync::OnceLock<Option<JoyGetPosExFn>> = std::sync::OnceLock::new();
+    let f = (*JOY_FN.get_or_init(|| unsafe {
+        let m = LoadLibraryA(b"winmm.dll\0".as_ptr());
+        if m.is_null() {
+            return None;
+        }
+        let p = GetProcAddress(m, b"joyGetPosEx\0".as_ptr());
+        if p.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute::<*mut core::ffi::c_void, JoyGetPosExFn>(p))
+        }
+    }))?;
+    let mut info = JoyInfoEx {
+        dw_size: std::mem::size_of::<JoyInfoEx>() as u32,
+        dw_flags: 0x000000ff, // JOY_RETURNALL
+        dw_xpos: 32768,
+        dw_ypos: 32768,
+        dw_zpos: 32768,
+        dw_rpos: 32768,
+        dw_upos: 32768,
+        dw_vpos: 32768,
+        dw_buttons: 0,
+        dw_button_number: 0,
+        dw_pov: 0,
+        dw_reserved1: 0,
+        dw_reserved2: 0,
+    };
+    let rc = unsafe { f(id, &mut info as *mut JoyInfoEx) };
+    if rc != 0 {
+        return None;
+    }
+    let map_u16 = |v: u32| -> i16 { ((v.min(65535) as i32) - 32768).clamp(-32767, 32767) as i16 };
+    Some([
+        map_u16(info.dw_xpos),
+        map_u16(info.dw_ypos),
+        map_u16(info.dw_zpos),
+        map_u16(info.dw_rpos),
+        map_u16(info.dw_upos),
+        map_u16(info.dw_vpos),
+        0,
+        0,
+    ])
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
@@ -3687,6 +3768,37 @@ fn cal_axes_sgn(
     (axes, sgs)
 }
 
+#[cfg(target_os = "windows")]
+fn gamepad_thread() {
+    std::thread::spawn(|| {
+        let mut active = [0i16; 8];
+        loop {
+            let mut found = 0usize;
+            for i in 0..4u32 {
+                if let Some(st) = winmm_joy_state(i) {
+                    if found == 0 {
+                        active = st;
+                    }
+                    found += 1;
+                }
+            }
+            if found > 0 {
+                if let Ok(mut p) = PAD_RAW.lock() {
+                    *p = Some(active);
+                }
+                PAD_OPEN.store(found, std::sync::atomic::Ordering::Relaxed);
+            } else {
+                if let Ok(mut p) = PAD_RAW.lock() {
+                    *p = None;
+                }
+                PAD_OPEN.store(0, std::sync::atomic::Ordering::Relaxed);
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
 fn gamepad_thread() {
     std::thread::spawn(|| {
         use std::os::unix::io::AsRawFd;
@@ -9731,7 +9843,8 @@ void main() {
     float haze_amt = clamp(f * 0.94 + valley, 0.0, 0.96);
     float sun_glow = pow(max(dot(vdir, sdir), 0.0), 6.0);
     vec3 fog_lit = mix(FogColor, mix(FogColor, SunColor, 0.42), sun_glow * 0.55 * night_k);
-    gl_FragColor = vec4(mix(lit, fog_lit, haze_amt), c.a);
+    float out_a = (abs(RtCfg.y) > 0.001) ? 1.0 : c.a;
+    gl_FragColor = vec4(mix(lit, fog_lit, haze_amt), out_a);
 }"#;
 
 fn load_fog_material() -> Option<Material> {

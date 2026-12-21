@@ -105,6 +105,22 @@ cargo run --release          # builds into target/ and starts it
 ```
 
 
+### Windows
+
+Requirements for building and running on Windows 10/11 (issue #233):
+
+- **Toolchain**: Rust **1.87 or newer** via `rustup` with the MSVC toolchain (`x86_64-pc-windows-msvc`) and Git for Windows.
+- **Build & run**:
+
+```sh
+git clone https://github.com/23wert234-cell/bosco-tech-fpv.git
+cd bosco-tech-fpv
+cargo run --release
+```
+
+- **Controllers & FPV radios**: `src/main.rs` includes a zero-dependency `winmm.dll` (`joyGetPosEx`) backend under `#[cfg(target_os = "windows")]` that polls USB HID gamepads and FPV radios (`JOYSTICKID1..15`), alongside the Linux `/dev/input/js*` backend.
+- **Verification status**: Cross-platform `winmm.dll` support is compiled in, though full end-to-end verification on a physical Windows PC (DPI scaling, WASAPI audio, and live controller run) is still pending (#233).
+
 ### Updating the game
 
 The game updates itself with git — there is no installer and nothing else to
