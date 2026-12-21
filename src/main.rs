@@ -1205,6 +1205,18 @@ fn lod_coarse(i: usize, j: usize, out: impl Fn(usize, usize) -> bool) -> bool {
         && out(i + 1, j + 1)
 }
 
+/// Fjordland's island dome (metres added to the height field): it lifts
+/// the course above the sea slab. Gates are lifted by the same amount
+/// (#229 seed 4: they were built at the flat-world height and sat up to
+/// 40 m under the island, so the course was unflyable).
+fn island_dome(world: &str, x: f32, z: f32) -> f32 {
+    if world != "Fjordland" {
+        return 0.0;
+    }
+    let d2 = x * x + (z - Terrain::ZC) * (z - Terrain::ZC);
+    46.0 * (-d2 / (2.0 * 320.0 * 320.0)).exp()
+}
+
 fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh, Terrain) {
     const N: usize = 250;
     const HALF: f32 = 1000.0;
@@ -1303,8 +1315,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             for i in 0..=N {
                 let x = -HALF + CELL * i as f32;
                 let z = -HALF + CELL * j as f32 + ZC;
-                let d2 = x * x + (z - ZC) * (z - ZC);
-                h[j * (N + 1) + i] += 46.0 * (-d2 / (2.0 * 320.0 * 320.0)).exp();
+                h[j * (N + 1) + i] += island_dome(&pal.world, x, z);
             }
         }
     }
@@ -11694,6 +11705,9 @@ async fn main() {
                     )
                 };
                 use_custom = false;
+                for g in gates.iter_mut() {
+                    g.c.y += island_dome(&cur_pal.world, g.c.x, g.c.z);
+                }
                 (relief, cliffs, terrain, rocks, landmarks) = make_world(&cur_pal);
                 furns = if race_mode == 1 {
                     Vec::new()
@@ -18438,5 +18452,31 @@ mod all_worlds_identity_tests {
     fn quad_mesh_has_detailed_airframe_geometry() {
         let m = build_quad_mesh();
         assert!(m.vertices.len() > 200 && !m.indices.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod fjordgates229_tests {
+    use super::*;
+
+    #[test]
+    fn fjordland_gates_ride_the_island_dome() {
+        let mut pal = palette_for("Fjordland");
+        pal.seed = course_seed("Fjordland", "FREESTYLE");
+        let flat = build_gates(pal.seed, false, &pal.course);
+        for g in &flat {
+            let lift = island_dome("Fjordland", g.c.x, g.c.z);
+            // the dome is what buried them: tens of metres along the course,
+            // more than the gates' own height, so unlifted they sat inside it
+            assert!(lift > 10.0, "dome at a gate: {lift}");
+        }
+        assert!(flat.iter().filter(|g| g.c.y < island_dome("Fjordland", g.c.x, g.c.z)).count() > flat.len() / 2);
+        // every other world is untouched
+        for w in ["QuarryValley", "AlpineRide", "SanCarlo", "WinterMood"] {
+            assert_eq!(island_dome(w, 0.0, -430.0), 0.0, "{w}");
+        }
+        // the dome peaks over the course centre and fades to the sea
+        assert!(island_dome("Fjordland", 0.0, -430.0) > 45.0);
+        assert!(island_dome("Fjordland", 0.0, -2000.0) < 0.1);
     }
 }
