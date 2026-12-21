@@ -19705,8 +19705,12 @@ async fn main() {
                 let mut k = 0usize;
                 for d in (0..4).filter(|&i| pad_dev_exists(i)) {
                     let y = 210.0 + k as f32 * 34.0;
+                    #[cfg(target_os = "windows")]
+                    let dev_lbl = format!("{}   XInput #{d}", pad_dev_name(d));
+                    #[cfg(not(target_os = "windows"))]
+                    let dev_lbl = format!("{}   /dev/input/js{d}", pad_dev_name(d));
                     draw_text(
-                        format!("{}   /dev/input/js{d}", pad_dev_name(d)),
+                        &dev_lbl,
                         100.0,
                         y,
                         20.0,
