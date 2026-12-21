@@ -1498,3 +1498,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Mood: slow red ore dust drifts downwind through the weather hook.
 - Before/after shots are in `docs/worlds/ironmine_*`. Race start to frame 400 took 21.0 s, against 21.1 s on main.
 - Test: the palette is unique among the nine worlds, the headframe legs and spoil tips are present, and the race line stays clear.
+
+## Round 75: spectate your best run (#44)
+
+- S on the results card replays the saved best ghost under a free camera: orbit by default (arrows steer yaw and elevation, C swaps to a chase cam trailing the ghost), ESC or a click bails back to the menu.
+- The replay loops: playback time wraps into the ghost's recorded range instead of freezing on the last frame, and the 6 s auto-restart holds while spectating.
+- Headless hooks: TRYP_SPECTATE=frame enters spectate at that frame, TRYP_SPECTATE=frame:chase starts on the chase cam.
+- Test: wrap law, chase trails behind and aims ahead, orbit radius/height/aim, None outside the recording. 135/135 release tests.
