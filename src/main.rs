@@ -13551,6 +13551,176 @@ fn build_props_custom(spin: f32, rpm_frac: f32, build: DroneBuild) -> Mesh {
     Mesh { vertices: vs, indices: is, texture: None }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum UpdatePhase {
+    Idle,
+    Checking,
+    Pulling,
+    Building,
+    UpToDate,
+    Restarting,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+struct UpdateState {
+    phase: UpdatePhase,
+    progress: f32,
+    msg: String,
+    started: Option<std::time::Instant>,
+}
+
+impl Default for UpdateState {
+    fn default() -> Self {
+        Self {
+            phase: UpdatePhase::Idle,
+            progress: 0.0,
+            msg: String::new(),
+            started: None,
+        }
+    }
+}
+
+impl UpdateState {
+    fn is_busy(&self) -> bool {
+        matches!(
+            self.phase,
+            UpdatePhase::Checking | UpdatePhase::Pulling | UpdatePhase::Building | UpdatePhase::Restarting
+        )
+    }
+    fn elapsed_s(&self) -> f32 {
+        self.started.map_or(0.0, |t| t.elapsed().as_secs_f32())
+    }
+}
+
+fn update_cargo_path() -> String {
+    let base = std::env::var("PATH").unwrap_or_default();
+    if let Ok(home) = std::env::var("HOME") {
+        format!("{home}/.cargo/bin:{base}")
+    } else {
+        base
+    }
+}
+
+fn build_progress_from_crates(compiled: usize) -> f32 {
+    let c = compiled as f32;
+    (0.38 + (c / (c + 10.0)) * 0.56).clamp(0.38, 0.94)
+}
+
+fn start_self_update(state: std::sync::Arc<Mutex<UpdateState>>) {
+    {
+        let mut s = state.lock().unwrap();
+        if s.is_busy() {
+            return;
+        }
+        s.phase = UpdatePhase::Checking;
+        s.progress = 0.12;
+        s.msg = "CHECKING FOR UPDATES...".to_string();
+        s.started = Some(std::time::Instant::now());
+    }
+    std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+
+        let set_err = |msg: &str| {
+            let mut s = state.lock().unwrap();
+            s.phase = UpdatePhase::Failed;
+            s.msg = msg.to_string();
+        };
+
+        let fetch = Command::new("git").args(["fetch", "--quiet", "origin"]).status();
+        if !fetch.map_or(false, |st| st.success()) {
+            set_err("UPDATE FAILED: GIT FETCH ERROR");
+            return;
+        }
+        let local = Command::new("git").args(["rev-parse", "HEAD"]).output();
+        let remote = Command::new("git")
+            .args(["rev-parse", "@{u}"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .or_else(|| Command::new("git").args(["rev-parse", "origin/main"]).output().ok());
+
+        if let (Ok(l), Some(r)) = (local, remote) {
+            if l.status.success() && r.status.success() && l.stdout == r.stdout {
+                let mut s = state.lock().unwrap();
+                s.phase = UpdatePhase::UpToDate;
+                s.progress = 1.0;
+                s.msg = "ALREADY UP TO DATE".to_string();
+                eprintln!("update: already up to date");
+                return;
+            }
+        }
+
+        {
+            let mut s = state.lock().unwrap();
+            s.phase = UpdatePhase::Pulling;
+            s.progress = 0.28;
+            s.msg = "DOWNLOADING UPDATE...".to_string();
+        }
+        let pull = Command::new("git").args(["pull", "--ff-only"]).status();
+        if !pull.map_or(false, |st| st.success()) {
+            set_err("UPDATE FAILED: GIT PULL ERROR");
+            return;
+        }
+
+        {
+            let mut s = state.lock().unwrap();
+            s.phase = UpdatePhase::Building;
+            s.progress = 0.38;
+            s.msg = "BUILDING RELEASE...".to_string();
+        }
+        let path_env = update_cargo_path();
+        let mut child = match Command::new("cargo")
+            .args(["build", "--release"])
+            .env("PATH", path_env)
+            .stderr(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(_) => {
+                set_err("UPDATE FAILED: CARGO NOT FOUND");
+                return;
+            }
+        };
+
+        if let Some(stderr) = child.stderr.take() {
+            let mut compiled = 0usize;
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let trimmed = line.trim();
+                if let Some(rest) = trimmed.strip_prefix("Compiling ") {
+                    compiled += 1;
+                    let krate = rest.split_whitespace().next().unwrap_or("crate");
+                    let mut s = state.lock().unwrap();
+                    s.progress = build_progress_from_crates(compiled);
+                    s.msg = format!("BUILDING: {krate}");
+                }
+            }
+        }
+
+        match child.wait() {
+            Ok(st) if st.success() => {
+                let mut s = state.lock().unwrap();
+                s.phase = UpdatePhase::Restarting;
+                s.progress = 1.0;
+                s.msg = "UPDATE COMPLETE - RESTARTING...".to_string();
+                eprintln!("update: build complete, restarting");
+            }
+            _ => set_err("UPDATE FAILED: BUILD ERROR"),
+        }
+    });
+}
+
+fn restart_fresh_exe() -> ! {
+    let exe = std::env::current_exe()
+        .unwrap_or_else(|_| std::path::PathBuf::from("./target/release/bosco-tech-fpv"));
+    let _ = std::process::Command::new(&exe)
+        .args(std::env::args_os().skip(1))
+        .spawn();
+    std::process::exit(0);
+}
+
 fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<Texture2D>) -> Mesh {
     let dir = (p2 - p1).normalize();
     let perp = n.cross(dir).normalize() * (t * 0.5);
@@ -14139,6 +14309,8 @@ async fn main() {
     let mut last_course: Option<(String, String)> = None;
     let mut info_from = String::new();
     let mut info_scroll = 0usize;
+    let upd_state = std::sync::Arc::new(Mutex::new(UpdateState::default()));
+    let mut upd_restart_t = 0.0f32;
     // CREATION tab track editor
     let mut ed_shapes: Vec<u8> = load_custom_shapes();
     let mut ed_cur = 0usize;
@@ -15623,10 +15795,8 @@ async fn main() {
                     if row == "QUIT" {
                         std::process::exit(0);
                     } else if row == "UPDATE" {
-                        let _ = std::process::Command::new("sh")
-                            .args(["-c", "PATH=\"$HOME/.cargo/bin:$PATH\" git pull --ff-only && PATH=\"$HOME/.cargo/bin:$PATH\" cargo build --release"])
-                            .spawn();
-                        eprintln!("update: started git pull --ff-only && cargo build --release");
+                        start_self_update(upd_state.clone());
+                        eprintln!("update: started background check/update");
                     } else if menu_tab == 4 {
                         menu_sub = match act {
                             0 => 8,
@@ -18933,6 +19103,15 @@ async fn main() {
                 );
             }
         }
+        let upd_snap = upd_state.lock().unwrap().clone();
+        if upd_snap.phase == UpdatePhase::Restarting {
+            upd_restart_t += dt;
+            if upd_restart_t >= 0.45 {
+                restart_fresh_exe();
+            }
+        } else {
+            upd_restart_t = 0.0;
+        }
         if menu && menu_sub == 14 {
             // Betaflight-style live full-screen OSD Layout Editor
             let (cw, chh) = (screen_width(), screen_height());
@@ -19177,6 +19356,28 @@ async fn main() {
                     13.0,
                     Color::new(0.55, 0.65, 0.72, 1.0),
                 );
+            }
+            if upd_snap.phase != UpdatePhase::Idle && menu_sub == 0 {
+                let (ux, uy, uw, uh) = (cw / 2.0 - 210.0, 330.0 + 5.6 * MENU_ROW_H, 420.0, 56.0);
+                let accent = match upd_snap.phase {
+                    UpdatePhase::UpToDate | UpdatePhase::Restarting => Color::new(0.45, 1.0, 0.6, 1.0),
+                    UpdatePhase::Failed => Color::new(1.0, 0.32, 0.28, 1.0),
+                    _ => Color::new(0.35, 0.85, 1.0, 1.0),
+                };
+                draw_rectangle(ux, uy, uw, uh, Color::new(0.06, 0.08, 0.11, 0.94));
+                draw_rectangle_lines(ux, uy, uw, uh, 1.5, accent);
+                let pct = (upd_snap.progress * 100.0).round() as i32;
+                let lbl = if upd_snap.is_busy() {
+                    format!("{}  ({pct}% · {:.0}s)", upd_snap.msg, upd_snap.elapsed_s())
+                } else {
+                    upd_snap.msg.clone()
+                };
+                draw_text(&lbl, ux + 12.0, uy + 23.0, 17.0, accent);
+                // Loading bar track + animated fill
+                let (bx, by, bw, bh) = (ux + 12.0, uy + 34.0, uw - 24.0, 12.0);
+                draw_rectangle(bx, by, bw, bh, Color::new(0.12, 0.15, 0.20, 1.0));
+                let fill = if upd_snap.phase == UpdatePhase::Failed { 1.0 } else { upd_snap.progress.clamp(0.0, 1.0) };
+                draw_rectangle(bx, by, bw * fill, bh, accent);
             }
             // course list: TOP 5 for the highlighted course (issue #96)
             if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12) {
@@ -23047,6 +23248,18 @@ mod all_worlds_identity_tests {
             assert!(twr >= 3.0 && twr <= 7.0, "class {} TWR out of range: {twr}", s.name);
             assert!(DRONE_SPECS[i].vis_scale < DRONE_SPECS[i + 1].vis_scale);
         }
+    }
+
+    #[test]
+    fn update_progress_scales_monotonically_and_bounds_cleanly() {
+        let p0 = build_progress_from_crates(0);
+        let p5 = build_progress_from_crates(5);
+        let p50 = build_progress_from_crates(50);
+        assert!(p0 < p5 && p5 < p50 && p50 <= 0.94);
+        let st = UpdateState::default();
+        assert!(!st.is_busy());
+        let busy = UpdateState { phase: UpdatePhase::Building, ..Default::default() };
+        assert!(busy.is_busy());
     }
 
     #[test]
