@@ -1689,3 +1689,15 @@ and rail geometry), while the top pose completes in seconds.
 The landmark-set half of the acceptance criterion is machine-checked by
 `landmark_sets217_tests`: the nine #217 worlds must not produce identical
 `build_landmarks` geometry lists, pairwise.
+
+## Round 84: TRYP_FT frame-time probe (#217 acceptance harness)
+
+`TRYP_FT=1` makes the main loop print the mean per-frame milliseconds over
+the last 60 frames (`ft frame N ms X.X`). Added because the #217
+pre/post-revamp frame-time acceptance check could not be resolved with
+heartbeat frame counts on this box: same-binary variance spanned 1.7x (new)
+to 26x (old) under llvmpipe, and one old-binary run never left pre-update so
+its sample was menu render, not flight render. The comparable live-state
+samples (new 80-81 frames/180 s vs old 81/180 s) agree within 1%, which is
+consistent with the 10% claim but too noisy to prove it here. #217 stays open
+for the human eyeball pass and a quiet-machine rerun with this probe.
