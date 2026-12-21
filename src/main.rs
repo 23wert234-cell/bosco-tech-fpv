@@ -4306,6 +4306,7 @@ fn gust_accel(t: f32, wind_mult: f32, exposure: f32, agl: f32) -> Vec3 {
 }
 
 /// collision tuning (issue #14)
+#[cfg_attr(not(test), allow(dead_code))]
 const DRONE_R: f32 = 0.17; // prop tips
 const BAR_R: f32 = 0.1; // gate planks are 0.2 m thick
 const CRASH_GATE_V: f32 = 7.0; // m/s into a gate bar
@@ -4467,8 +4468,59 @@ impl Drone {
     }
 
     /// gate frames as capsules: push the drone out of any bar it touches,
+    /// World-space airframe core sphere `(center, radius)` scaled by `vis_scale`
+    /// (tight around the carbon plates, stack, battery and camera pod).
+    fn core_sphere(&self, vis_scale: f32) -> (Vec3, f32) {
+        let c = self.pos + self.rot * Vec3::new(0.0, 0.022 * vis_scale, 0.0);
+        (c, 0.068 * vis_scale)
+    }
+
+    /// World-space centers of the 4 rotor hubs `(FL, FR, RR, RL)` scaled by `vis_scale`.
+    fn prop_centers(&self, vis_scale: f32) -> [Vec3; 4] {
+        let mut out = [Vec3::ZERO; 4];
+        for (k, slot) in out.iter_mut().enumerate() {
+            let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
+            let m_local = Vec3::new(a.sin(), 0.0, a.cos()) * (QUAD_ARM * vis_scale)
+                + Vec3::new(0.0, 0.031 * vis_scale, 0.0);
+            *slot = self.pos + self.rot * m_local;
+        }
+        out
+    }
+
+    /// Closest point on an oriented 3D rotor disc `(rotor_c, self.up(), prop_r)` to `q`.
+    fn closest_on_prop_disc(&self, rotor_c: Vec3, q: Vec3, prop_r: f32) -> Vec3 {
+        let up = self.up();
+        let d = q - rotor_c;
+        let d_plane = d - up * d.dot(up);
+        let len = d_plane.length();
+        if len > prop_r {
+            rotor_c + d_plane * (prop_r / len)
+        } else {
+            rotor_c + d_plane
+        }
+    }
+
+    /// Apply realistic prop-strike torque kick and blade damage when a spinning
+    /// rotor disc clips geometry along outward normal `n` at speed `impact`.
+    fn prop_strike_impulse(&mut self, rotor_c: Vec3, n: Vec3, impact: f32, vis_scale: f32) {
+        if self.rpm <= 0.25 * RPM_FULL || impact <= 0.4 {
+            return;
+        }
+        let lever = rotor_c - self.pos;
+        let world_axis = lever.cross(n).normalize_or_zero();
+        if world_axis.length_squared() > 1e-6 {
+            let local_axis = self.rot.conjugate() * world_axis;
+            let kick = (impact.clamp(0.4, 8.0) * 0.022 / vis_scale.max(0.5)).min(0.28);
+            self.rot = (self.rot * Quat::from_scaled_axis(local_axis * kick)).normalize();
+        }
+        if impact > 2.4 {
+            self.damaged = true;
+        }
+    }
+
     /// Push the drone out of an axis-aligned box `(c, h)` with contact margin `m`,
     /// reflecting velocity and triggering bump/crash feedback on hard impacts.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn collide_aabb(&mut self, c: Vec3, h: Vec3, m: f32) {
         let d = self.pos - c;
         if d.x.abs() > h.x + m || d.y.abs() > h.y + m || d.z.abs() > h.z + m {
@@ -4495,32 +4547,137 @@ impl Drone {
         }
     }
 
+    /// Accurate airframe core + 4 oriented 3D prop-disc collision against AABB `(c, h)`.
+    fn collide_aabb_drone(&mut self, c: Vec3, h: Vec3, vis_scale: f32) {
+        let broad = (QUAD_ARM + PROP_R + 0.08) * vis_scale;
+        let bd = self.pos - c;
+        if bd.x.abs() > h.x + broad || bd.y.abs() > h.y + broad || bd.z.abs() > h.z + broad {
+            return;
+        }
+        let clamp_box = |p: Vec3| {
+            let d = p - c;
+            c + Vec3::new(d.x.clamp(-h.x, h.x), d.y.clamp(-h.y, h.y), d.z.clamp(-h.z, h.z))
+        };
+        // 1. Airframe core sphere (bottom/top carbon plates + LiPo + camera pod)
+        let (core_c, core_r) = self.core_sphere(vis_scale);
+        let q = clamp_box(core_c);
+        let mut delta = core_c - q;
+        let dist = delta.length();
+        if dist < core_r {
+            delta = if dist < 1e-4 { Vec3::Y } else { delta * (1.0 / dist) };
+            self.pos += delta * (core_r - dist);
+            let vn = self.vel.dot(delta);
+            if vn < 0.0 {
+                let impact = -vn;
+                self.vel -= delta * vn * 1.35;
+                if impact > CRASH_GROUND_V {
+                    self.crash(impact, delta);
+                } else if impact > 0.5 {
+                    self.ev_bump = true;
+                    self.ev_pan = self.pan_from_normal(delta);
+                }
+            }
+        }
+        // 2. Four oriented propeller discs
+        let prop_r = PROP_R * vis_scale;
+        let blade_r = 0.014 * vis_scale;
+        for rotor_c in self.prop_centers(vis_scale) {
+            let q0 = clamp_box(rotor_c);
+            let p_disc = self.closest_on_prop_disc(rotor_c, q0, prop_r);
+            let q1 = clamp_box(p_disc);
+            let d = p_disc - q1;
+            let dist = d.length();
+            let hit = if dist > 1e-5 {
+                (dist < blade_r).then(|| (d / dist, blade_r - dist))
+            } else {
+                // p_disc penetrated inside the AABB: push out along the shallowest box face
+                let local = p_disc - c;
+                let px = h.x - local.x.abs();
+                let py = h.y - local.y.abs();
+                let pz = h.z - local.z.abs();
+                let (n, pen) = if px <= py && px <= pz {
+                    (Vec3::new(if local.x >= 0.0 { 1.0 } else { -1.0 }, 0.0, 0.0), px + blade_r)
+                } else if py <= pz {
+                    (Vec3::new(0.0, if local.y >= 0.0 { 1.0 } else { -1.0 }, 0.0), py + blade_r)
+                } else {
+                    (Vec3::new(0.0, 0.0, if local.z >= 0.0 { 1.0 } else { -1.0 }), pz + blade_r)
+                };
+                Some((n, pen))
+            };
+            if let Some((n, pen)) = hit {
+                self.pos += n * pen;
+                let vn = self.vel.dot(n);
+                if vn < 0.0 {
+                    let impact = -vn;
+                    self.vel -= n * vn * 1.25;
+                    self.prop_strike_impulse(rotor_c, n, impact, vis_scale);
+                    if impact > CRASH_GROUND_V {
+                        self.crash(impact, n);
+                    } else if impact > 0.5 {
+                        self.ev_bump = true;
+                        self.ev_pan = self.pan_from_normal(n);
+                    }
+                }
+            }
+        }
+    }
+
     /// kill the velocity into it (small bounce); hard hits crash
-    fn collide_gates(&mut self, gates: &mut [Gate], terrain: &Terrain) {
-        let r = DRONE_R + BAR_R;
+    fn collide_gates(&mut self, gates: &mut [Gate], terrain: &Terrain, vis_scale: f32) {
+        let (_, core_r) = self.core_sphere(vis_scale);
+        let prop_r = PROP_R * vis_scale;
+        let blade_r = 0.014 * vis_scale;
+        let core_hit_r = core_r + BAR_R;
+        let blade_hit_r = blade_r + BAR_R;
         for g in gates.iter_mut() {
             if (g.c - self.pos).length_squared() > 15.0 * 15.0 {
                 continue;
             }
             for (a, b) in g.bars(terrain) {
-                let q = closest_on_segment(self.pos, a, b);
-                let d = self.pos - q;
+                // 1. Airframe core vs gate bar
+                let (core_c, _) = self.core_sphere(vis_scale);
+                let q = closest_on_segment(core_c, a, b);
+                let d = core_c - q;
                 let dist = d.length();
-                if dist >= r || dist < 1e-5 {
-                    continue;
+                if dist < core_hit_r && dist >= 1e-5 {
+                    let n = d / dist;
+                    self.pos += n * (core_hit_r - dist);
+                    let vn = self.vel.dot(n);
+                    if vn < 0.0 {
+                        let impact = -vn;
+                        self.vel -= n * vn * 1.3;
+                        g.flash = 1.0;
+                        if impact > CRASH_GATE_V {
+                            self.crash(impact, n);
+                        } else if impact > 0.5 {
+                            self.ev_bump = true;
+                            self.ev_pan = self.pan_from_normal(n);
+                        }
+                    }
                 }
-                let n = d / dist;
-                self.pos += n * (r - dist);
-                let vn = self.vel.dot(n);
-                if vn < 0.0 {
-                    let impact = -vn;
-                    self.vel -= n * vn * 1.3;
-                    g.flash = 1.0;
-                    if impact > CRASH_GATE_V {
-                        self.crash(impact, n);
-                    } else if impact > 0.5 {
-                        self.ev_bump = true;
-                        self.ev_pan = self.pan_from_normal(n);
+                // 2. Four oriented prop discs vs gate bar
+                for rotor_c in self.prop_centers(vis_scale) {
+                    let q0 = closest_on_segment(rotor_c, a, b);
+                    let p_disc = self.closest_on_prop_disc(rotor_c, q0, prop_r);
+                    let q1 = closest_on_segment(p_disc, a, b);
+                    let d = p_disc - q1;
+                    let dist = d.length();
+                    if dist < blade_hit_r && dist >= 1e-5 {
+                        let n = d / dist;
+                        self.pos += n * (blade_hit_r - dist);
+                        let vn = self.vel.dot(n);
+                        if vn < 0.0 {
+                            let impact = -vn;
+                            self.vel -= n * vn * 1.25;
+                            g.flash = 1.0;
+                            self.prop_strike_impulse(rotor_c, n, impact, vis_scale);
+                            if impact > CRASH_GATE_V {
+                                self.crash(impact, n);
+                            } else if impact > 0.5 {
+                                self.ev_bump = true;
+                                self.ev_pan = self.pan_from_normal(n);
+                            }
+                        }
                     }
                 }
             }
@@ -4686,8 +4843,10 @@ impl Drone {
         }
         self.pos += self.vel * dt;
 
-        // ground = the drawn heightfield (cliffs and hills are solid now)
-        let gy = terrain.height(self.pos.x, self.pos.z) + 0.06;
+        // ground = the drawn heightfield (cliffs and hills are solid now),
+        // checked against the airframe bottom, inverted top battery/camera,
+        // and all 4 oriented prop rims so steep banks/prop strikes register.
+        let gy = terrain.height(self.pos.x, self.pos.z) + 0.06 * spec.vis_scale;
         if self.pos.y < gy {
             // impact speed into the slope decides land vs crash
             let n = terrain.normal(self.pos.x, self.pos.z);
@@ -4714,13 +4873,49 @@ impl Drone {
             self.vel.x *= fr;
             self.vel.z *= fr;
         }
+        // Check inverted top camera/battery and 4 prop rims against terrain
+        let top_pt = self.pos + self.rot * Vec3::new(0.0, 0.062 * spec.vis_scale, 0.0);
+        let top_gy = terrain.height(top_pt.x, top_pt.z) + 0.024 * spec.vis_scale;
+        if top_pt.y < top_gy {
+            let n = terrain.normal(top_pt.x, top_pt.z);
+            let impact = (-self.vel.dot(n)).max(0.0);
+            if impact > CRASH_GROUND_V {
+                self.crash(impact, n);
+            }
+            self.pos.y += top_gy - top_pt.y;
+            let vn = self.vel.dot(n);
+            if vn < 0.0 {
+                self.vel -= n * vn;
+            }
+        }
+        let prop_r = PROP_R * spec.vis_scale;
+        let up_dir_now = self.up();
+        for rotor_c in self.prop_centers(spec.vis_scale) {
+            let n = terrain.normal(rotor_c.x, rotor_c.z);
+            let into_ground = (-n - up_dir_now * (-n).dot(up_dir_now)).normalize_or_zero();
+            let rim = rotor_c + into_ground * prop_r;
+            let rim_gy = terrain.height(rim.x, rim.z) + 0.014 * spec.vis_scale;
+            if rim.y < rim_gy {
+                let rn = terrain.normal(rim.x, rim.z);
+                let impact = (-self.vel.dot(rn)).max(0.0);
+                self.pos.y += rim_gy - rim.y;
+                let vn = self.vel.dot(rn);
+                if vn < 0.0 {
+                    self.vel -= rn * vn * 1.15;
+                    self.prop_strike_impulse(rotor_c, rn, impact, spec.vis_scale);
+                    if impact > CRASH_GROUND_V {
+                        self.crash(impact, rn);
+                    }
+                }
+            }
+        }
         // no hard x/z walls: leaving the valley trips the DisqualifySphere
         // check in the main loop (the old +-240 m clamp made its |x| > 430
         // test unreachable and left invisible walls instead)
         let ceil = (gy + 220.0).max(150.0);
         if self.pos.y > ceil { self.pos.y = ceil; if self.vel.y > 0.0 { self.vel.y = 0.0; } }
 
-        self.collide_gates(gates, terrain);
+        self.collide_gates(gates, terrain, spec.vis_scale);
 
         // gate crossings: forward through the opening only, in order
         // (not while crashed: a tumbling wreck does not score)
@@ -6047,6 +6242,7 @@ impl Obstacle {
     /// Drone vs obstacle. Checks horizontal cylinder distance across the
     /// full vertical span `[p.y - 0.5 .. top()]` so trees, trunks and tall
     /// props remain solid up their full height instead of only at ground level.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn collide(&mut self, pos: &mut Vec3, vel: &mut Vec3) -> bool {
         if self.broken() {
             return false;
@@ -6081,6 +6277,125 @@ impl Obstacle {
             *vel -= n * vn * 1.4;
         }
         true
+    }
+
+    /// Shape-accurate horizontal radius at world elevation `y`: narrow tree
+    /// trunks below the canopy, tapered pine cones, wide broadleaf crowns,
+    /// and true rock/crate/barrier bounds without the legacy 1.1 m ghost bubble.
+    fn effective_radius(&self, y: f32) -> f32 {
+        let r = self.r;
+        let h = y - self.p.y;
+        match self.sp {
+            Species::Broadleaf => {
+                if h < r * 1.4 { r * 0.24 } else { r * 1.05 }
+            }
+            Species::Pine => {
+                if h < r * 1.1 {
+                    r * 0.19
+                } else {
+                    let frac = ((h - r * 1.1) / (r * 3.3).max(0.1)).clamp(0.0, 1.0);
+                    r * (1.15 - 0.75 * frac)
+                }
+            }
+            Species::Palm => {
+                if h < r * 3.4 { r * 0.18 } else { r * 1.05 }
+            }
+            Species::DeadTree => r * 0.22,
+            Species::Boulder => r * 0.90,
+            Species::Crate => r * 0.78,
+            Species::Barrier => r * 0.65,
+        }
+    }
+
+    /// Tight multi-part drone + 4 oriented prop-disc collision against this obstacle.
+    fn collide_drone(&mut self, drone: &mut Drone, vis_scale: f32) -> bool {
+        if self.broken() {
+            return false;
+        }
+        let broad = (QUAD_ARM + PROP_R + 0.08) * vis_scale;
+        if drone.pos.y < self.p.y - 0.2 - broad || drone.pos.y >= self.top() + broad {
+            return false;
+        }
+        let dx0 = drone.pos.x - self.p.x;
+        let dz0 = drone.pos.z - self.p.z;
+        let max_r = self.r * 1.2 + broad;
+        if dx0 * dx0 + dz0 * dz0 > max_r * max_r {
+            return false;
+        }
+
+        let mut hit_any = false;
+        let (core_c, core_r) = drone.core_sphere(vis_scale);
+        let prop_r = PROP_R * vis_scale;
+        let blade_r = 0.014 * vis_scale;
+
+        // 1. Airframe core
+        if core_c.y >= self.p.y - core_r && core_c.y < self.top() + core_r {
+            let rr = self.effective_radius(core_c.y) + core_r;
+            let dx = core_c.x - self.p.x;
+            let dz = core_c.z - self.p.z;
+            let dist2 = dx * dx + dz * dz;
+            if dist2 < rr * rr {
+                let dist = dist2.sqrt();
+                let n = if dist > 1e-4 { Vec3::new(dx / dist, 0.0, dz / dist) } else { Vec3::X };
+                let vn = drone.vel.dot(n);
+                self.flash = 1.0;
+                let impact = (-vn).max(0.0);
+                if impact > OBSTACLE_DMG_MIN_V {
+                    self.hp -= impact;
+                }
+                if self.broken() {
+                    let h = Vec3::new(-n.x, 0.0, -n.z);
+                    self.fall_dir = if h.length() > 1e-3 { h.normalize() } else { Vec3::X };
+                    drone.vel *= OBSTACLE_BREAK_KEEP;
+                    return true;
+                }
+                let push = rr - dist;
+                drone.pos.x += n.x * push;
+                drone.pos.z += n.z * push;
+                if vn < 0.0 {
+                    drone.vel -= n * vn * 1.4;
+                }
+                hit_any = true;
+            }
+        }
+
+        // 2. Four oriented prop discs
+        for rotor_c in drone.prop_centers(vis_scale) {
+            if rotor_c.y < self.p.y - blade_r - prop_r || rotor_c.y >= self.top() + blade_r + prop_r {
+                continue;
+            }
+            let axis_pt = Vec3::new(self.p.x, rotor_c.y.clamp(self.p.y, self.top()), self.p.z);
+            let p_disc = drone.closest_on_prop_disc(rotor_c, axis_pt, prop_r);
+            let rr = self.effective_radius(p_disc.y.clamp(self.p.y, self.top())) + blade_r;
+            let dx = p_disc.x - self.p.x;
+            let dz = p_disc.z - self.p.z;
+            let dist2 = dx * dx + dz * dz;
+            if dist2 < rr * rr && p_disc.y >= self.p.y - blade_r && p_disc.y < self.top() + blade_r {
+                let dist = dist2.sqrt();
+                let n = if dist > 1e-4 { Vec3::new(dx / dist, 0.0, dz / dist) } else { Vec3::X };
+                let vn = drone.vel.dot(n);
+                self.flash = 1.0;
+                let impact = (-vn).max(0.0);
+                if impact > OBSTACLE_DMG_MIN_V {
+                    self.hp -= impact;
+                }
+                if self.broken() {
+                    let h = Vec3::new(-n.x, 0.0, -n.z);
+                    self.fall_dir = if h.length() > 1e-3 { h.normalize() } else { Vec3::X };
+                    drone.vel *= OBSTACLE_BREAK_KEEP;
+                    return true;
+                }
+                let push = rr - dist.max(1e-4);
+                drone.pos.x += n.x * push;
+                drone.pos.z += n.z * push;
+                if vn < 0.0 {
+                    drone.vel -= n * vn * 1.3;
+                    drone.prop_strike_impulse(rotor_c, n, impact, vis_scale);
+                }
+                hit_any = true;
+            }
+        }
+        hit_any
     }
     /// model matrix for a broken obstacle: topple about its base toward
     /// fall_dir; crates are crushed flat instead
@@ -14651,9 +14966,10 @@ async fn main() {
             }
             // obstacles are hard bodies (issue #29); breakable ones snap or
             // topple when hit hard enough (issue #30)
+            let vis_scale = DRONE_SPECS[set_drone_class].vis_scale;
             for o in obstacles.iter_mut() {
                 let pre_v = drone.vel;
-                if o.collide(&mut drone.pos, &mut drone.vel) {
+                if o.collide_drone(&mut drone, vis_scale) {
                     let dv = (drone.vel - pre_v).length();
                     if dv > CRASH_GROUND_V && drone.crash_t <= 0.0 {
                         drone.crash(dv, (drone.vel - pre_v).normalize_or_zero());
@@ -14676,15 +14992,14 @@ async fn main() {
                 foliage_broken = nb;
                 foliage_dirty = true;
             }
-            // freestyle structures and solid buildings are hard AABBs (#243):
-            // push the drone out with accurate frame margin DRONE_R and
-            // trigger bump/crash feedback on hard impacts.
+            // freestyle structures and solid buildings use accurate multi-part
+            // airframe core + 4 oriented prop-disc hitboxes scaled by drone size.
             for s in &structs {
-                drone.collide_aabb(s.c, s.h, DRONE_R);
+                drone.collide_aabb_drone(s.c, s.h, vis_scale);
             }
             for l in &landmarks {
                 if !is_water(l) {
-                    drone.collide_aabb(l.0, l.1 * 0.5, DRONE_R);
+                    drone.collide_aabb_drone(l.0, l.1 * 0.5, vis_scale);
                 }
             }
         }
@@ -21366,6 +21681,43 @@ mod realism_collision_rt_tests {
             d.collide_aabb(*pc, *psz * 0.5, DRONE_R);
         }
         assert!((d.pos - orig).length() < 1e-5, "interior bay blocked at {:?}", d.pos);
+    }
+
+    #[test]
+    fn accurate_drone_and_prop_disc_hitboxes() {
+        let mut d = Drone::new();
+        d.on_pad = false;
+        d.rpm = RPM_FULL;
+        let wall_c = Vec3::new(0.0, 5.0, 0.0);
+        let wall_h = Vec3::new(1.0, 2.0, 1.0); // wall right face at x = 1.0
+        d.pos = Vec3::new(1.13, 5.0, 0.0);
+        d.vel = Vec3::new(-3.5, 0.0, 0.0);
+        d.collide_aabb_drone(wall_c, wall_h, 1.0);
+        assert!(d.damaged, "high-speed prop tip strike cracks prop");
+        assert!(d.pos.x > 1.13, "prop disc pushes drone out from wall");
+
+        // Non-zero world coordinates (ensure clamp_box translates relative to box center)
+        let mut d_far = Drone::new();
+        d_far.on_pad = false;
+        d_far.rpm = RPM_FULL;
+        d_far.pos = Vec3::new(51.13, 25.0, -100.0);
+        d_far.vel = Vec3::new(-3.5, 0.0, 0.0);
+        d_far.collide_aabb_drone(Vec3::new(50.0, 25.0, -100.0), wall_h, 1.0);
+        assert!(d_far.damaged && d_far.pos.x > 51.13, "non-origin AABB prop strike works");
+
+        let mut d2 = Drone::new();
+        d2.on_pad = false;
+        d2.pos = Vec3::new(0.0, 1.08, 0.0);
+        d2.vel = Vec3::new(0.0, -0.2, 0.0);
+        d2.collide_aabb_drone(Vec3::new(0.0, 0.5, 0.0), Vec3::new(2.0, 0.5, 2.0), 1.0);
+        assert!((d2.pos.y - 1.08).abs() < 1e-4, "flat prop discs shouldn't ghost-hit vertically");
+
+        let mut pine = Obstacle::new(Vec3::ZERO, 2.0, Species::Pine);
+        let mut d3 = Drone::new();
+        d3.on_pad = false;
+        d3.pos = Vec3::new(0.85, 1.0, 0.0);
+        d3.vel = Vec3::new(-5.0, 0.0, 0.0);
+        assert!(!pine.collide_drone(&mut d3, 1.0), "should fly past pine trunk without ghost hit");
     }
 
     #[test]
