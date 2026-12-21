@@ -4225,6 +4225,9 @@ impl Drone {
 #[derive(Clone)]
 struct Gate { c: Vec3, yaw: f32, flash: f32, shape: u8 }
 
+const DEMO_LEAD: f32 = 4.0;
+const DEMO_BACK: f32 = 10.0;
+
 impl Gate {
     /// the solid frame as segments (issue #14): posts + top bar, or the
     /// triangle's three sides, plus the support legs down to the ground,
@@ -4253,6 +4256,22 @@ impl Gate {
             }
         }
         v
+    }
+
+    /// Demo autopilot target (#229 seed 4). Before the gate plane it is a
+    /// point DEMO_LEAD metres past the opening along the direction of
+    /// travel; steering at the centre itself made the heading undefined
+    /// once the quad drifted onto the gate plane at low frame rates (VTX
+    /// pass on llvmpipe), and it spun in place inside the start gate. If
+    /// the quad ends up past the plane without the gate counting (it slid
+    /// round a post), the target swings back in front of the gate so it
+    /// comes round for another approach instead of hovering beyond it.
+    fn demo_aim(&self, p: Vec3) -> Vec3 {
+        if self.side_of(p) < 0.0 {
+            self.c + self.normal() * DEMO_LEAD
+        } else {
+            self.c - self.normal() * DEMO_BACK
+        }
     }
 
     /// gate plane normal = direction of travel, (sin yaw, 0, cos yaw)
@@ -10166,8 +10185,10 @@ async fn main() {
             thr = (HOVER_TRM + (gy - drone.pos.y) * 0.25 - drone.vel.y * 0.12 + pit.abs() * 0.25)
                 .clamp(0.3, 1.0);
             if let Some(g) = gates.get(drone.next) {
-                let dx = g.c.x - drone.pos.x;
-                let dz = g.c.z - drone.pos.z;
+                // #229 seed 4: aim past the opening, not at its centre
+                let aim = g.demo_aim(drone.pos);
+                let dx = aim.x - drone.pos.x;
+                let dz = aim.z - drone.pos.z;
                 let dist = (dx * dx + dz * dz).sqrt().max(0.5);
                 let dyaw = drone.yaw();
                 let mut err = (-dx).atan2(-dz) - dyaw;
@@ -17473,5 +17494,60 @@ mod osd21_tests {
             assert!(rows[5] < sh - 40.0, "the last row clears the help line");
             assert!(rows[0] > 0.0 && rows[5] < sh, "every row is on screen");
         }
+    }
+}
+
+#[cfg(test)]
+mod demoaim229_tests {
+    use super::*;
+
+    fn heading_err(from: Vec3, yaw: f32, to: Vec3) -> f32 {
+        let (dx, dz) = (to.x - from.x, to.z - from.z);
+        let mut e = (-dx).atan2(-dz) - yaw;
+        while e > std::f32::consts::PI {
+            e -= std::f32::consts::TAU;
+        }
+        while e < -std::f32::consts::PI {
+            e += std::f32::consts::TAU;
+        }
+        e.abs()
+    }
+
+    #[test]
+    fn demo_aim_lies_past_the_opening() {
+        for yaw in [0.0f32, 0.7, 2.0, -2.5] {
+            let g = Gate { c: Vec3::new(3.0, 4.0, -60.0), yaw, flash: 0.0, shape: 0 };
+            let before = g.c - g.normal() * 6.0;
+            let a = g.demo_aim(before);
+            assert!(((a - g.c).dot(g.normal()) - DEMO_LEAD).abs() < 1e-4);
+            assert!((a - g.c).dot(g.side()).abs() < 1e-4, "no lateral offset");
+        }
+    }
+
+    #[test]
+    fn heading_stays_defined_on_the_gate_plane() {
+        // the seed-4 failure: the quad sat half a metre off the start gate's
+        // centre, on its plane, and the centre-aim heading error swung to
+        // ~90 deg, so it spun in place. The lead point keeps it small.
+        let g = Gate { c: Vec3::new(0.0, 4.0, -60.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 };
+        let n = g.normal();
+        // the drone's own heading is along the direction of travel
+        let yaw = (-n.x).atan2(-n.z);
+        let p = g.c + g.side() * 0.5;
+        assert!(heading_err(p, yaw, g.c) > 1.2, "centre aim is sideways");
+        let p = p - n * 0.05;
+        assert!(heading_err(p, yaw, g.demo_aim(p)) < 0.2, "lead aim is straight ahead");
+    }
+
+    #[test]
+    fn missed_gate_comes_round_again() {
+        // past the plane but the gate did not count: aim back in front of it
+        let g = Gate { c: Vec3::new(0.0, 4.0, -60.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 };
+        let past = g.c + g.normal() * 5.0 + g.side() * 4.0;
+        assert!(g.side_of(past) > 0.0);
+        let a = g.demo_aim(past);
+        assert!(g.side_of(a) < -5.0, "target is back in front of the gate");
+        // and from there the next target goes through the opening again
+        assert!(g.side_of(g.demo_aim(a)) > 0.0);
     }
 }
