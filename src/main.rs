@@ -620,7 +620,8 @@ fn pad_for_world(world: &str, gates: &[Gate], terr: &Terrain) -> (Vec3, f32) {
         if rm.is_some() || off_origin {
             let p = g0.c - g0.normal() * 14.0;
             let gy = terr.height(p.x, p.z) + 0.06;
-            let y = (g0.c.y - 0.35).max(gy);
+            // Keep pad seated on the terrain; only track minor gate lip height (<= 2.5 m)
+            let y = if (g0.c.y - gy) <= 2.5 { (g0.c.y - 0.35).max(gy) } else { gy };
             return (Vec3::new(p.x, y, p.z), g0.yaw + std::f32::consts::PI);
         }
         return (Vec3::new(0.0, terr.height(0.0, 0.0) + 0.06, 0.0), 0.0);
@@ -631,11 +632,18 @@ fn pad_for_world(world: &str, gates: &[Gate], terr: &Terrain) -> (Vec3, f32) {
         let dx = cx - rm.start.x;
         let dz = cz - rm.start.z;
         let yaw = if dx * dx + dz * dz > 4.0 { (-dx).atan2(-dz) } else { 0.0 };
-        let y = rm.start.y.max(terr.height(rm.start.x, rm.start.z) + 0.06);
+        let y = terr.height(rm.start.x, rm.start.z) + 0.06;
         (Vec3::new(rm.start.x, y, rm.start.z), yaw)
     } else {
         (Vec3::new(0.0, terr.height(0.0, 0.0) + 0.06, 0.0), 0.0)
     }
+}
+
+fn link_quality_from_pad(pos: Vec3, pad: Vec3) -> (u32, i32) {
+    let dist = (pos - pad).length();
+    let lq = (100.0 - (dist / 15.0)).clamp(12.0, 100.0) as u32;
+    let rssi_dbm = -38 - ((dist / 22.0).min(68.0) as i32);
+    (lq, rssi_dbm)
 }
 
 fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32, f32) {
@@ -17942,7 +17950,7 @@ async fn main() {
                 let scene_gl =
                     macroquad::backend().texture_gl_name(rt.texture.raw_miniquad_id());
                 let gt = get_time() as f32;
-                let dist = drone.pos.length();
+                let dist = (drone.pos - active_pad().0).length();
                 let flick = 0.5 + 0.5 * (gt * 2.7).sin() * (gt * 7.3).sin();
                 let sig = (1.0 - dist / 1400.0).clamp(0.08, 1.0) * (0.82 + 0.18 * flick);
                 let sky_l = (cur_pal.sky[0] + cur_pal.sky[1] + cur_pal.sky[2]) / 3.0;
@@ -18329,9 +18337,7 @@ async fn main() {
         while home_rel < -std::f32::consts::PI {
             home_rel += std::f32::consts::TAU;
         }
-        let dist_origin = drone.pos.length();
-        let lq = (100.0 - (dist_origin / 15.0)).clamp(12.0, 100.0) as u32;
-        let rssi_dbm = -38 - ((dist_origin / 22.0).min(68.0) as i32);
+        let (lq, rssi_dbm) = link_quality_from_pad(drone.pos, pad_home);
         let lq_col = if lq < 35 {
             Color::new(1.0, 0.30, 0.25, 1.0)
         } else if lq < 65 {
@@ -23041,6 +23047,19 @@ mod all_worlds_identity_tests {
             assert!(twr >= 3.0 && twr <= 7.0, "class {} TWR out of range: {twr}", s.name);
             assert!(DRONE_SPECS[i].vis_scale < DRONE_SPECS[i + 1].vis_scale);
         }
+    }
+
+    #[test]
+    fn san_carlo_pad_sits_on_ground_with_full_signal() {
+        let rm = real_map_for("SanCarlo").expect("SanCarlo map");
+        set_active_map_bounds(rm.ox, rm.oz, rm.sx, rm.sz);
+        let terr = Terrain { h: rm.heights.clone() };
+        let (pad, _) = pad_for_world("SanCarlo", &[], &terr);
+        let gy = terr.height(pad.x, pad.z) + 0.06;
+        assert!((pad.y - gy).abs() < 0.05, "pad must sit on ground ({gy}), got {}", pad.y);
+        let (lq, rssi) = link_quality_from_pad(pad, pad);
+        assert_eq!(lq, 100);
+        assert_eq!(rssi, -38);
     }
 }
 
