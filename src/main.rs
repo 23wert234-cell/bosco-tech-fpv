@@ -6252,6 +6252,120 @@ fn gates_from_shapes(seed: f32, shapes: &[u8], prof: &CourseProfile) -> Vec<Gate
     gates
 }
 
+/// Issue #41: course-side furniture - sponsor banner poles and tyre stacks
+/// placed alternately between gates, outside the keep-clear band. Purely
+/// cosmetic: banners whip when brushed, tyre stacks topple one by one.
+pub struct Furn {
+    pub p: Vec3,
+    /// true = sponsor banner pole, false = tyre stack
+    pub sign: bool,
+    pub phase: f32,
+    /// cloth whip impulse, decays to 0
+    pub whip: f32,
+    /// topple clock; 0 = upright
+    pub fall: f32,
+    pub fall_dir: Vec3,
+}
+
+impl Furn {
+    /// A brush against the furniture: banners take a whip impulse, tyre
+    /// stacks pick a topple direction from the impact velocity.
+    pub fn hit(&mut self, vel: Vec3) {
+        if self.sign {
+            self.whip = 1.0;
+        } else if self.fall <= 0.0 {
+            let h = Vec3::new(vel.x, 0.0, vel.z);
+            self.fall_dir = if h.length() > 1e-3 { h.normalize() } else { Vec3::X };
+            self.fall = 1e-4;
+        }
+    }
+
+    pub fn step(&mut self, dt: f32) {
+        self.whip = (self.whip - dt * 0.8).max(0.0);
+        if self.fall > 0.0 {
+            self.fall += dt;
+        }
+    }
+
+    /// Tilt fraction (0..1) of tyre k. Toppling is staggered: each tyre
+    /// starts 0.12 s after the one below it and takes 0.5 s to fall.
+    pub fn tyre_tilt(&self, k: usize) -> f32 {
+        if self.fall <= 0.0 {
+            return 0.0;
+        }
+        let t = ((self.fall - 0.12 * k as f32) / 0.5).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    /// Offset of tyre k's centre from the stack base, after its staggered
+    /// topple: the upright stack offset rotated about the base by the tilt.
+    pub fn tyre_offset(&self, k: usize) -> Vec3 {
+        let h = 0.22 + k as f32 * 0.40;
+        let tilt = self.tyre_tilt(k) * (std::f32::consts::PI * 0.5);
+        if tilt <= 0.0 {
+            return Vec3::Y * h;
+        }
+        // axis that tips the stack over toward fall_dir
+        let a = Vec3::new(self.fall_dir.z, 0.0, -self.fall_dir.x);
+        let v = Vec3::Y * h;
+        v * tilt.cos() + a.cross(v) * tilt.sin() + a * (a.dot(v) * (1.0 - tilt.cos()))
+    }
+}
+
+/// Place one furniture piece between every second gate, alternating sides,
+/// just outside the obstacle keep-clear band. Cosmetic only.
+fn build_furniture(gates: &[Gate], pal: &Palette, terr: &Terrain) -> Vec<Furn> {
+    let mut out = Vec::new();
+    if gates.len() < 2 {
+        return out;
+    }
+    let clear = obstacle_profile(&pal.world, pal.kind).clear;
+    for i in 0..gates.len() - 1 {
+        if i % 2 != 1 {
+            continue;
+        }
+        let a = gates[i].c;
+        let b = gates[i + 1].c;
+        let d = Vec3::new(b.x - a.x, 0.0, b.z - a.z);
+        if d.length() < 1.0 {
+            continue;
+        }
+        let perp = Vec3::new(-d.z, 0.0, d.x) / d.length();
+        let side = if (i / 2) % 2 == 0 { 1.0 } else { -1.0 };
+        let off = clear + 4.0 + 3.0 * ((i as f32 * 0.73) % 1.0);
+        let p = a + perp * side * off;
+        out.push(Furn {
+            p: Vec3::new(p.x, terr.height(p.x, p.z), p.z),
+            sign: (i / 2) % 2 == 0,
+            phase: i as f32 * 1.7,
+            whip: 0.0,
+            fall: 0.0,
+            fall_dir: Vec3::X,
+        });
+    }
+    out
+}
+
+/// Draw one furniture piece: a banner pole with streaming cloth, or a
+/// three-tyre stack toppling tyre by tyre.
+fn draw_furniture(f: &Furn, t: f32) {
+    if f.sign {
+        draw_cube(
+            f.p + Vec3::Y * 1.6,
+            vec3(0.12, 3.2, 0.12),
+            None,
+            Color::new(0.82, 0.82, 0.82, 1.0),
+        );
+        let out = Vec3::new(f.phase.cos(), 0.0, f.phase.sin());
+        draw_banner(f.p + Vec3::Y * 3.0, out, 3.0 + f.whip * 12.0, t, f.phase);
+    } else {
+        for k in 0..3 {
+            let c = f.p + f.tyre_offset(k);
+            draw_cylinder(c, 0.42, 0.42, 0.34, None, Color::new(0.13, 0.13, 0.13, 1.0));
+        }
+    }
+}
+
 fn conf() -> macroquad::conf::Conf {
     let mut c = macroquad::conf::Conf::default();
     c.miniquad_conf.window_title = "BOSCO TECH FPV".into();
@@ -9073,6 +9187,13 @@ async fn main() {
         (g, c, t, rocks, marks)
     };
     let (mut relief, mut cliffs, mut terrain, mut rocks, mut landmarks) = make_world(&cur_pal);
+    // issue #41: cosmetic course-side furniture along the gate line
+    let mut furns: Vec<Furn> = build_furniture(&gates, &cur_pal, &terrain);
+    if std::env::var("TRYP_FURNDBUG").is_ok() {
+        for f in &furns {
+            eprintln!("furn: {:?} sign={}", f.p, f.sign);
+        }
+    }
     let mut obstacles = build_obstacles(cur_pal.seed, &cur_pal, &terrain, &landmarks, &[]);
     // issue #184: one batched leaf-card + ground-foliage mesh per world
     let mut foliage = build_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &[]);
@@ -10519,6 +10640,11 @@ async fn main() {
                 };
                 use_custom = false;
                 (relief, cliffs, terrain, rocks, landmarks) = make_world(&cur_pal);
+                furns = if race_mode == 1 {
+                    Vec::new()
+                } else {
+                    build_furniture(&gates, &cur_pal, &terrain)
+                };
                 structs = if race_mode == 1 {
                     build_freestyle(cur_pal.seed, &cur_pal, &terrain)
                 } else {
@@ -10813,6 +10939,15 @@ async fn main() {
                     if swirls.len() > 16 {
                         swirls.remove(0);
                     }
+                }
+            }
+            // issue #41: course-side furniture is cosmetic - brushing it
+            // whips the banners and topples the tyre stacks, no push-out
+            for f in furns.iter_mut() {
+                f.step(dt);
+                let d = Vec3::new(drone.pos.x - f.p.x, 0.0, drone.pos.z - f.p.z);
+                if d.length() < 2.2 && (drone.pos.y - f.p.y).abs() < 4.5 {
+                    f.hit(drone.vel);
                 }
             }
             // obstacles are hard bodies (issue #29); breakable ones snap or
@@ -11672,6 +11807,13 @@ async fn main() {
             } else {
                 draw_obstacle(o, &cur_pal);
             }
+        }
+        // issue #41: course-side furniture (banner poles, tyre stacks)
+        for f in &furns {
+            if !frustum.sees(f.p + Vec3::Y * 2.0, 5.0) {
+                continue;
+            }
+            draw_furniture(f, get_time() as f32);
         }
         // issue #184: the batched foliage mesh, one draw call for every
         // leaf card and tuft in the world
@@ -16579,6 +16721,67 @@ mod cement217_tests {
         for l in &dressing {
             let cx = pal.course.center_x(l.0.z, pal.seed);
             assert!((l.0.x - cx).abs() - l.1.x * 0.5 >= clear, "dressing on the race line at {:?}", l.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod furn41_tests {
+    use super::*;
+
+    fn furn() -> Furn {
+        Furn { p: Vec3::ZERO, sign: false, phase: 0.0, whip: 0.0, fall: 0.0, fall_dir: Vec3::X }
+    }
+
+    #[test]
+    fn whip_decays_and_topple_is_staggered() {
+        let mut f = furn();
+        f.whip = 1.0;
+        f.step(0.5);
+        assert!((f.whip - 0.6).abs() < 1e-6, "whip decays at 0.8/s");
+        f.step(2.0);
+        assert_eq!(f.whip, 0.0, "whip floors at zero");
+
+        let mut g = furn();
+        g.hit(Vec3::new(4.0, 0.0, 0.0));
+        assert!(g.fall > 0.0, "a brush starts the topple");
+        assert_eq!(g.fall_dir, Vec3::X, "topple tips along the impact");
+        g.step(0.05);
+        assert!(g.tyre_tilt(0) > 0.0, "the first tyre leads");
+        assert_eq!(g.tyre_tilt(1), 0.0, "the second still waits");
+        g.step(0.3);
+        assert!(g.tyre_tilt(1) > 0.0, "the second follows the first");
+    }
+
+    #[test]
+    fn tyre_offsets_fall_over_toward_the_impact() {
+        let mut g = furn();
+        g.fall_dir = Vec3::X;
+        let up = g.tyre_offset(2);
+        assert!((up - Vec3::Y * 1.02).length() < 1e-6, "upright stack heights");
+        g.fall = 10.0;
+        let down = g.tyre_offset(2);
+        assert!(down.y < up.y, "a toppled tyre drops");
+        let horiz = Vec3::new(down.x, 0.0, down.z).length();
+        assert!(horiz > 0.9, "and swings out toward the impact: {horiz}");
+        assert!(down.x > 0.0, "tips along fall_dir");
+    }
+
+    #[test]
+    fn furniture_sits_outside_the_keep_clear_band() {
+        let pal = palette_for("QuarryValley");
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let gates = build_gates(pal.seed, true, &pal.course);
+        let furns = build_furniture(&gates, &pal, &terr);
+        assert!(furns.len() >= 3, "every other gate carries a piece");
+        let clear = obstacle_profile(&pal.world, pal.kind).clear;
+        for (i, f) in furns.iter().enumerate() {
+            let d = gates
+                .iter()
+                .map(|g| Vec3::new(g.c.x - f.p.x, 0.0, g.c.z - f.p.z).length())
+                .fold(f32::INFINITY, f32::min);
+            assert!(d > clear, "piece {i} inside the keep-clear band at {d}");
+            assert_eq!(f.sign, i % 2 == 0, "signs and tyre stacks alternate");
         }
     }
 }
