@@ -15571,7 +15571,7 @@ async fn main() {
         // drone and its motors keep living behind it. Only the ESC pause
         // (PAUSED overlay) stops the sim. The old `!menu` gate froze the
         // quad mid-air with its motor droning at the last throttle.
-        if frame <= 8 || tick % 30 == 0 {
+        if std::env::var_os("TRYP_TRACE").is_some() && (frame <= 8 || tick % 30 == 0) {
             eprintln!(
                 "tick {tick} frame {frame} pre-update racing={} pos={:?}",
                 drone.racing, drone.pos
@@ -18952,7 +18952,7 @@ async fn main() {
         } // !photo (issue #97)
 
         frame += 1;
-        if frame <= 3 || frame % 60 == 0 {
+        if std::env::var_os("TRYP_TRACE").is_some() && (frame <= 3 || frame % 60 == 0) {
             eprintln!("loop: frame {frame}");
         }
         // TRYP_HB: heartbeat file so a stalled loop is visible from
