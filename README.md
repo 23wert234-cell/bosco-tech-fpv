@@ -1602,3 +1602,16 @@ The older duplicate swirl marks were removed because the spray system draws
 its own. `TRYP_WASH` still forces the spray anywhere for headless checks.
 Tests: `washsel229_tests` (every world in worlds.json gets exactly one
 system, chosen by its palette). 150/150 tests pass.
+
+## Round 80: the HUD is a real FPV OSD (#21)
+
+The telemetry stack now follows real FPV OSD conventions (Betaflight OSD
+docs and guides: battery pack top left with the power readouts under it,
+flight mode centred under the top element, altitude and speed in the
+bottom corners, warnings centred). Battery + icon top left, V/c and A+RPM
+under it, ARMED and the wind row below those; MODE/PROFILE centred under
+the compass tape; ALT/SPD/ANG (plus race label, trick score and target when
+live) in a bottom-left corner stack on a fixed 22 px pitch via
+`osd_corner_row()`; the title demoted to a quiet bottom-centre tag; the
+duplicate top-right RPM row deleted. Centre crosshair, horizon ladder, race
+stack and minimap untouched. Tests: `osd21_tests`. 152/152 tests pass.
