@@ -104,6 +104,7 @@ Name=Bosco Tech FPV
 Comment=Free FPV drone racing & freestyle simulator
 Exec=$BIN_DIR/bosco-tech-fpv
 Path=$INSTALL_DIR
+Icon=$INSTALL_DIR/assets/logo.svg
 Terminal=false
 Categories=Game;Simulation;
 EOF
@@ -115,6 +116,7 @@ Name=Update Bosco Tech FPV
 Comment=Pull the latest version and rebuild Bosco Tech FPV
 Exec=$BIN_DIR/bosco-tech-fpv --update
 Path=$INSTALL_DIR
+Icon=$INSTALL_DIR/assets/logo.svg
 Terminal=true
 Categories=Game;Simulation;
 EOF
