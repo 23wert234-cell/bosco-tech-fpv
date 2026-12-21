@@ -1266,51 +1266,51 @@ fn hud_text(text: &str, x: f32, y: f32, size: f32, col: Color) {
     draw_text(text, x, y, size, col);
 }
 
-/// Betaflight/DJI-style 4-bar stepped RSSI / LQ signal glyph.
+/// Betaflight/DJI-style 4-bar stepped RSSI / LQ signal glyph (scaled ~150%).
 fn osd_signal_bars(x: f32, y_bot: f32, frac: f32, col: Color) {
     let active = (frac.clamp(0.0, 1.0) * 4.0).ceil() as usize;
     let ol = Color::new(0.0, 0.0, 0.0, 0.85 * col.a);
     for i in 0..4 {
-        let h = 4.0 + i as f32 * 3.0;
-        let bx = x + i as f32 * 4.5;
+        let h = 6.0 + i as f32 * 4.5;
+        let bx = x + i as f32 * 6.5;
         let by = y_bot - h;
-        draw_rectangle(bx - 1.0, by - 1.0, 5.0, h + 2.0, ol);
+        draw_rectangle(bx - 1.5, by - 1.5, 7.5, h + 3.0, ol);
         let c = if i < active { col } else { Color::new(1.0, 1.0, 1.0, 0.22 * col.a) };
-        draw_rectangle(bx, by, 3.0, h, c);
+        draw_rectangle(bx, by, 4.5, h, c);
     }
 }
 
-/// Betaflight-style vertical battery cell/pack outline with internal level fill.
+/// Betaflight-style vertical battery cell/pack outline (~150% scale).
 fn osd_batt_glyph(x: f32, y_top: f32, soc: f32, col: Color) {
     let ol = Color::new(0.0, 0.0, 0.0, 0.85 * col.a);
-    draw_rectangle(x + 2.0, y_top - 2.0, 6.0, 3.0, ol);
-    draw_rectangle(x + 3.0, y_top - 1.0, 4.0, 2.0, col);
-    draw_rectangle(x - 1.0, y_top, 12.0, 18.0, ol);
-    draw_rectangle_lines(x, y_top + 1.0, 10.0, 16.0, 1.5, col);
-    let fh = (12.0 * soc.clamp(0.0, 1.0)).round();
+    draw_rectangle(x + 3.5, y_top - 3.0, 8.0, 4.0, ol);
+    draw_rectangle(x + 4.5, y_top - 2.0, 6.0, 3.0, col);
+    draw_rectangle(x - 1.5, y_top, 18.0, 26.0, ol);
+    draw_rectangle_lines(x, y_top + 1.5, 15.0, 23.0, 2.0, col);
+    let fh = (17.0 * soc.clamp(0.0, 1.0)).round();
     if fh > 0.5 {
-        draw_rectangle(x + 2.0, y_top + 15.0 - fh, 6.0, fh, col);
+        draw_rectangle(x + 3.0, y_top + 21.5 - fh, 9.0, fh, col);
     }
 }
 
 /// Home-bearing chevron arrow pointing toward `(home - pos)` relative to yaw.
 fn osd_home_arrow(cx: f32, cy: f32, rel_rad: f32, col: Color) {
     let (sa, ca) = rel_rad.sin_cos();
-    let tip = vec2(cx + sa * 7.5, cy - ca * 7.5);
-    let b1 = vec2(cx - sa * 5.5 + ca * 4.5, cy + ca * 5.5 + sa * 4.5);
-    let b2 = vec2(cx - sa * 5.5 - ca * 4.5, cy + ca * 5.5 - sa * 4.5);
+    let tip = vec2(cx + sa * 11.0, cy - ca * 11.0);
+    let b1 = vec2(cx - sa * 8.0 + ca * 6.5, cy + ca * 8.0 + sa * 6.5);
+    let b2 = vec2(cx - sa * 8.0 - ca * 6.5, cy + ca * 8.0 - sa * 6.5);
     let ol = Color::new(0.0, 0.0, 0.0, 0.85 * col.a);
-    draw_triangle(tip + vec2(1.0, 1.0), b1 + vec2(1.0, 1.0), b2 + vec2(1.0, 1.0), ol);
+    draw_triangle(tip + vec2(1.5, 1.5), b1 + vec2(1.5, 1.5), b2 + vec2(1.5, 1.5), ol);
     draw_triangle(tip, b1, b2, col);
 }
 
-/// Compact FPV goggles visor glyph for the bottom-right telemetry strip.
+/// Compact FPV goggles visor glyph (~150% scale).
 fn osd_goggle_glyph(x: f32, y_top: f32, col: Color) {
     let ol = Color::new(0.0, 0.0, 0.0, 0.85 * col.a);
-    draw_rectangle(x - 1.0, y_top - 1.0, 22.0, 13.0, ol);
-    draw_rectangle_lines(x, y_top, 20.0, 11.0, 1.5, col);
-    draw_rectangle(x + 3.0, y_top + 3.0, 5.5, 4.5, col);
-    draw_rectangle(x + 11.5, y_top + 3.0, 5.5, 4.5, col);
+    draw_rectangle(x - 1.5, y_top - 1.5, 31.0, 18.0, ol);
+    draw_rectangle_lines(x, y_top, 28.0, 15.0, 2.0, col);
+    draw_rectangle(x + 4.0, y_top + 4.5, 8.0, 6.0, col);
+    draw_rectangle(x + 16.0, y_top + 4.5, 8.0, 6.0, col);
 }
 
 /// menu row pitch: 9 rows from y 330 end above the hint line at 720 px
@@ -2495,6 +2495,9 @@ struct Opts {
     /// RTH, mode, camera); -1 = unbound
     #[serde(default = "pad_binds_default")]
     pad_binds: PadBinds,
+    /// customizable per-widget positions and visibility for the OSD layout editor
+    #[serde(default = "osd_layout_default")]
+    osd_layout: OsdLayout,
 }
 
 pub const RT_QUALITY_NAMES: [&str; 5] = ["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"];
@@ -2798,7 +2801,81 @@ fn opts_defaults() -> Opts {
         version: OPTIONS_VERSION,
         keys: key_binds_defaults(),
         pad_binds: pad_binds_defaults(),
+        osd_layout: osd_layout_defaults(),
     }
+}
+
+const OSD_WIDGET_NAMES: [&str; 10] = [
+    "RSSI / LQ",
+    "HOME DIST",
+    "MODE / VTX",
+    "SPD / WIND",
+    "PIT / THR",
+    "ROL / AMPS",
+    "CELL / PACK V",
+    "ACRO / RPM",
+    "FLY TIMER",
+    "ALT / GOGGLES",
+];
+
+/// Customizable Betaflight-style OSD layout: normalized `(x, y)` coordinates
+/// (`0.0..1.0`) and visibility toggle per widget, balanced across left & right.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Debug)]
+struct OsdLayout {
+    #[serde(default = "osd_pos_def")]
+    pos: [[f32; 2]; 10],
+    #[serde(default = "osd_on_def")]
+    on: [bool; 10],
+}
+
+fn osd_pos_def() -> [[f32; 2]; 10] {
+    [
+        [0.015, 0.048], // 0: RSSI / LQ (top-left)
+        [0.015, 0.145], // 1: HOME DIST (top-left lower)
+        [0.625, 0.048], // 2: MODE / VTX (top-right balanced)
+        [0.625, 0.115], // 3: SPD / WIND (top-right balanced)
+        [0.080, 0.485], // 4: PIT / THR (mid-left)
+        [0.775, 0.485], // 5: ROL / AMPS (mid-right)
+        [0.015, 0.860], // 6: CELL / PACK V (bottom-left)
+        [0.015, 0.950], // 7: ACRO / RPM (bottom-left)
+        [0.425, 0.955], // 8: FLY TIMER (bottom-center)
+        [0.695, 0.950], // 9: ALT / GOGGLES (bottom-right)
+    ]
+}
+
+fn osd_on_def() -> [bool; 10] {
+    [true; 10]
+}
+
+fn osd_layout_defaults() -> OsdLayout {
+    OsdLayout {
+        pos: osd_pos_def(),
+        on: osd_on_def(),
+    }
+}
+
+fn osd_layout_default() -> OsdLayout {
+    osd_layout_defaults()
+}
+
+/// Screen bounding rectangle `(x, y_baseline, w, h)` for HUD widget `idx`.
+fn osd_widget_box(idx: usize, sw: f32, sh: f32, l: &OsdLayout) -> (f32, f32, f32, f32) {
+    let [nx, ny] = l.pos[idx.min(9)];
+    let (w, h) = match idx {
+        0 => (230.0, 58.0),
+        1 => (235.0, 30.0),
+        2 => (240.0, 36.0),
+        3 => (235.0, 32.0),
+        4 => (145.0, 66.0),
+        5 => (145.0, 66.0),
+        6 => (275.0, 36.0),
+        7 => (250.0, 30.0),
+        8 => (190.0, 32.0),
+        _ => (340.0, 34.0),
+    };
+    let x = (nx * sw).clamp(8.0, (sw - w - 8.0).max(8.0));
+    let y = (ny * sh).clamp(28.0, (sh - 12.0).max(28.0));
+    (x, y, w, h)
 }
 
 fn pad_none() -> i8 { -1 }
@@ -3749,6 +3826,7 @@ fn live_opts(
     osd_mode: usize,
     keys: KeyBinds,
     pad_binds: PadBinds,
+    osd_layout: OsdLayout,
 ) -> Opts {
     Opts {
         wind,
@@ -3783,6 +3861,7 @@ fn live_opts(
         osd_mode,
         keys,
         pad_binds,
+        osd_layout,
         version: OPTIONS_VERSION,
     }
 }
@@ -13260,6 +13339,7 @@ async fn main() {
     // issue #124: keyboard bindings, loaded below from options.json
     let mut binds = od.keys;
     let mut pad_binds = od.pad_binds;
+    let mut osd_layout = od.osd_layout;
     let mut stick_sm = [0.0f32; 3];
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
@@ -13296,6 +13376,7 @@ async fn main() {
         set_osd_mode = o.osd_mode.min(OSD_MODE_NAMES.len() - 1);
         binds = o.keys;
         pad_binds = o.pad_binds;
+        osd_layout = o.osd_layout;
         if binds != key_binds_defaults() {
             // issue #124: make a reloaded custom binding visible headless
             eprintln!("keys: loaded custom bindings from options.json");
@@ -13349,6 +13430,7 @@ async fn main() {
                         set_osd_mode,
                         binds,
                         pad_binds,
+                        osd_layout,
                     ));
                     eprintln!(
                         "keys: env rebound {} -> {}",
@@ -13688,6 +13770,8 @@ async fn main() {
     // issue #124: the bind row armed for key/pad capture, if any
     let mut bind_sel: Option<usize> = None;
     let mut pad_bind_sel: Option<usize> = None;
+    let mut osd_ed_sel: usize = 0;
+    let mut osd_drag: Option<(usize, f32, f32)> = None;
     let mut menu_world = 0usize;
     let mut sel_world: usize = std::env::var("TRYP_WIDX")
         .ok()
@@ -14042,6 +14126,10 @@ async fn main() {
             format!("GOGGLE OPTICS   {}", onoff(set_goggle)),
             format!("OSD DETAIL      {}", OSD_MODE_NAMES[set_osd_mode]),
             format!("COLOURBLIND     {}", onoff(set_cb)),
+            format!(
+                "EDIT OSD LAYOUT {}",
+                if osd_layout == osd_layout_defaults() { "DEFAULT" } else { "CUSTOM" }
+            ),
         ];
         let world_rows: Vec<String> = vec![
             format!("WIND            {}", WIND_PRESET_NAMES[wind_preset]),
@@ -14501,6 +14589,7 @@ async fn main() {
                             set_osd_mode,
                             binds,
                             pad_binds,
+                            osd_layout,
                         ));
                         eprintln!(
                             "keys: {} <- {}",
@@ -14551,6 +14640,7 @@ async fn main() {
                         set_osd_mode,
                         binds,
                         pad_binds,
+                        osd_layout,
                     ));
                     eprintln!("pad_binds: {} cleared", PAD_BIND_NAMES[row]);
                 } else if let Some(btn) = first_pressed_btn(pad_pressed_mask) {
@@ -14590,11 +14680,99 @@ async fn main() {
                         set_osd_mode,
                         binds,
                         pad_binds,
+                        osd_layout,
                     ));
                     eprintln!("pad_binds: {} <- BTN {btn}", PAD_BIND_NAMES[row]);
                 }
             }
-            if is_key_pressed(KeyCode::Escape) && !cap_used {
+            if menu_sub == 14 {
+                let (sw, sh) = (screen_width(), screen_height());
+                let (mx, my) = mouse_position();
+                let mut changed = false;
+                if is_mouse_button_pressed(MouseButton::Left) {
+                    for idx in 0..10 {
+                        let (wx, wy, ww, wh) = osd_widget_box(idx, sw, sh, &osd_layout);
+                        if mx >= wx - 8.0 && mx <= wx + ww + 8.0 && my >= wy - 30.0 && my <= wy + wh - 12.0 {
+                            osd_ed_sel = idx;
+                            osd_drag = Some((idx, mx - wx, my - wy));
+                            break;
+                        }
+                    }
+                }
+                if let Some((idx, dx, dy)) = osd_drag {
+                    if is_mouse_button_down(MouseButton::Left) {
+                        osd_layout.pos[idx][0] = ((mx - dx) / sw).clamp(0.01, 0.94);
+                        osd_layout.pos[idx][1] = ((my - dy) / sh).clamp(0.04, 0.97);
+                    } else {
+                        osd_drag = None;
+                        changed = true;
+                    }
+                }
+                if is_mouse_button_pressed(MouseButton::Right) {
+                    for idx in 0..10 {
+                        let (wx, wy, ww, wh) = osd_widget_box(idx, sw, sh, &osd_layout);
+                        if mx >= wx - 8.0 && mx <= wx + ww + 8.0 && my >= wy - 30.0 && my <= wy + wh - 12.0 {
+                            osd_ed_sel = idx;
+                            osd_layout.on[idx] = !osd_layout.on[idx];
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+                if is_key_pressed(KeyCode::Tab) {
+                    osd_ed_sel = (osd_ed_sel + 1) % 10;
+                }
+                if is_key_pressed(KeyCode::Space) {
+                    osd_layout.on[osd_ed_sel] = !osd_layout.on[osd_ed_sel];
+                    changed = true;
+                }
+                let step = 0.01f32;
+                if is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A) {
+                    osd_layout.pos[osd_ed_sel][0] = (osd_layout.pos[osd_ed_sel][0] - step).clamp(0.01, 0.94);
+                    changed = true;
+                }
+                if is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D) {
+                    osd_layout.pos[osd_ed_sel][0] = (osd_layout.pos[osd_ed_sel][0] + step).clamp(0.01, 0.94);
+                    changed = true;
+                }
+                if is_key_pressed(KeyCode::Up) || is_key_pressed(KeyCode::W) {
+                    osd_layout.pos[osd_ed_sel][1] = (osd_layout.pos[osd_ed_sel][1] - step).clamp(0.04, 0.97);
+                    changed = true;
+                }
+                if is_key_pressed(KeyCode::Down) || is_key_pressed(KeyCode::S) {
+                    osd_layout.pos[osd_ed_sel][1] = (osd_layout.pos[osd_ed_sel][1] + step).clamp(0.04, 0.97);
+                    changed = true;
+                }
+                if is_key_pressed(KeyCode::R) {
+                    osd_layout = osd_layout_defaults();
+                    changed = true;
+                }
+                if changed {
+                    save_opts(&live_opts(
+                        wind_preset, rate_profile, set_audio, set_expo, set_fov, set_sens, set_dz,
+                        set_sticks, set_invert, set_music, set_minimap, set_vtx,
+                        set_vtx_preset as u8, set_vtx_intensity, set_night, set_cb, set_rscale,
+                        set_rt, set_gfx, set_foliage, set_post, set_vdist, set_fps, set_cam_tilt,
+                        set_dyn_fov, set_prop_dmg, set_batt_sim, set_goggle, set_drone_class,
+                        set_osd_mode, binds, pad_binds, osd_layout,
+                    ));
+                }
+                if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Enter) {
+                    osd_drag = None;
+                    save_opts(&live_opts(
+                        wind_preset, rate_profile, set_audio, set_expo, set_fov, set_sens, set_dz,
+                        set_sticks, set_invert, set_music, set_minimap, set_vtx,
+                        set_vtx_preset as u8, set_vtx_intensity, set_night, set_cb, set_rscale,
+                        set_rt, set_gfx, set_foliage, set_post, set_vdist, set_fps, set_cam_tilt,
+                        set_dyn_fov, set_prop_dmg, set_batt_sim, set_goggle, set_drone_class,
+                        set_osd_mode, binds, pad_binds, osd_layout,
+                    ));
+                    menu_sub = 11;
+                    menu_sel = 5;
+                    cap_used = true;
+                }
+            }
+            if is_key_pressed(KeyCode::Escape) && !cap_used && menu_sub != 14 {
                 if menu_sub == 6 {
                     menu_sub = 9;
                     menu_sel = 5;
@@ -14736,6 +14914,7 @@ async fn main() {
                     set_osd_mode,
                     binds,
                     pad_binds,
+                    osd_layout,
                 ));
             };
             let wstart = menu_window(menu_sel, items.len());
@@ -14789,7 +14968,7 @@ async fn main() {
                     }
                 }
             }
-            if bind_sel.is_none() && (is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left)) {
+            if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && (is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left)) {
                 if in_opt_cat {
                     cycle_opt(menu_sub, menu_sel, -1);
                 } else {
@@ -14797,7 +14976,7 @@ async fn main() {
                     menu_sel = 0;
                 }
             }
-            if bind_sel.is_none() && (is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right)) {
+            if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && (is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right)) {
                 if in_opt_cat {
                     cycle_opt(menu_sub, menu_sel, 1);
                 } else {
@@ -14805,11 +14984,11 @@ async fn main() {
                     menu_sel = 0;
                 }
             }
-            if bind_sel.is_none() && is_key_pressed(KeyCode::Tab) {
+            if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && is_key_pressed(KeyCode::Tab) {
                 menu_tab = (menu_tab + 1) % MENU_TABS.len();
                 menu_sel = 0;
             }
-            if bind_sel.is_none()
+            if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14
                 && (is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up))
             {
                 if !items.is_empty() {
@@ -14819,7 +14998,7 @@ async fn main() {
                     info_scroll = info_scroll.saturating_sub(1);
                 }
             }
-            if bind_sel.is_none()
+            if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14
                 && (is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down))
             {
                 if !items.is_empty() {
@@ -15066,6 +15245,8 @@ async fn main() {
                         pad_bind_sel = Some(act);
                         eprintln!("pad_binds: capturing {}", PAD_BIND_NAMES[act]);
                     }
+                } else if menu_sub == 14 {
+                    // OSD layout editor handles its own input
                 } else if matches!(menu_sub, 7..=12) {
                     if menu_sub == 9 && act == 5 {
                         menu_sub = 6;
@@ -15079,6 +15260,10 @@ async fn main() {
                         cal_lo = [f32::MAX; 8];
                         cal_hi = [f32::MIN; 8];
                         chk_reset!();
+                    } else if menu_sub == 11 && act == 5 {
+                        menu_sub = 14;
+                        osd_drag = None;
+                        eprintln!("osd: layout editor opened");
                     } else {
                         cycle_opt(menu_sub, act, 1);
                     }
@@ -17501,8 +17686,9 @@ async fn main() {
             draw_triangle(vec2(sw, sh), vec2(sw - c, sh), vec2(sw, sh - c), corner_col);
         }
 
-        // ---- HUD (Betaflight / DJI Goggles real-OSD layout) ----
+        // ---- HUD (Betaflight / DJI Goggles real-OSD layout, ~150% scale, balanced L/R) ----
         let (sw, sh) = (screen_width(), screen_height());
+        let in_osd_edit = menu && menu_sub == 14;
         let pad_home = active_pad().0;
         let home_delta = pad_home - drone.pos;
         let home_dist = Vec2::new(home_delta.x, home_delta.z).length();
@@ -17534,125 +17720,155 @@ async fn main() {
         let blink = (get_time() * 3.0) as i64 % 2 == 0;
         let armed = drone.rpm > 2000.0 && !drone.on_pad;
         let mah_used = ((1.0 - drone.soc).clamp(0.0, 1.0) * drone.batt_mah) as u32;
+        let batt_col = if low_batt && blink { Color::new(1.0, 0.30, 0.25, 1.0) } else { WHITE };
+        let show_w = |idx: usize, min_tier: usize| -> bool {
+            in_osd_edit || (osd_layout.on[idx] && set_osd_mode <= min_tier)
+        };
+        let w_alpha = |idx: usize| -> f32 {
+            if in_osd_edit && !osd_layout.on[idx] { 0.30 } else { 1.0 }
+        };
+        let tint_a = |c: Color, a: f32| Color::new(c.r, c.g, c.b, c.a * a);
 
-        // Top-Left OSD block: RSSI dBm, CRSF LQ 2:100, Home arrow+distance, Wind
-        osd_signal_bars(16.0, 32.0, (100.0 + rssi_dbm as f32) / 65.0, lq_col);
-        hud_text(&format!("RSSI {rssi_dbm}dBm"), 38.0, 32.0, 17.0, lq_col);
-
-        osd_signal_bars(16.0, 54.0, lq as f32 / 100.0, lq_col);
-        hud_text(&format!("LQ 2:{lq}"), 38.0, 54.0, 17.0, lq_col);
-
-        if set_osd_mode <= 1 {
-            osd_home_arrow(24.0, 72.0, home_rel, WHITE);
-            hud_text(&format!("HOME {:.0}M  {}", home_dist, if set_vtx { "5.8G R8" } else { "HD LINK" }), 38.0, 76.0, 16.0, Color::new(0.92, 0.96, 1.0, 0.95));
+        // 0: RSSI / LQ (top-left default)
+        if show_w(0, 2) {
+            let (wx, wy, _, _) = osd_widget_box(0, sw, sh, &osd_layout);
+            let c = tint_a(lq_col, w_alpha(0));
+            osd_signal_bars(wx, wy, (100.0 + rssi_dbm as f32) / 65.0, c);
+            hud_text(&format!("RSSI {rssi_dbm}dBm"), wx + 32.0, wy, 25.0, c);
+            osd_signal_bars(wx, wy + 28.0, lq as f32 / 100.0, c);
+            hud_text(&format!("LQ 2:{lq}"), wx + 32.0, wy + 28.0, 25.0, c);
         }
-        if set_osd_mode == 0 {
+        // 1: HOME DIST (top-left lower default)
+        if show_w(1, 1) {
+            let (wx, wy, _, _) = osd_widget_box(1, sw, sh, &osd_layout);
+            let c = tint_a(WHITE, w_alpha(1));
+            osd_home_arrow(wx + 12.0, wy - 7.0, home_rel, c);
+            hud_text(&format!("HOME {:.0}M", home_dist), wx + 30.0, wy, 23.0, c);
+        }
+        // 2: MODE / VTX (top-right balanced default)
+        if show_w(2, 1) {
+            let (wx, wy, _, _) = osd_widget_box(2, sw, sh, &osd_layout);
+            let c = tint_a(Color::new(0.92, 0.96, 1.0, 1.0), w_alpha(2));
+            let mode_str = if drone.acro { "ACRO" } else { "ANGL" };
+            let link_str = if set_vtx { "5.8G R8" } else { "HD 5.8G" };
+            hud_text(&format!("{mode_str}  {link_str}"), wx, wy, 24.0, c);
+        }
+        // 3: SPD / WIND (top-right lower default)
+        if show_w(3, 0) {
+            let (wx, wy, _, _) = osd_widget_box(3, sw, sh, &osd_layout);
+            let c = tint_a(Color::new(0.78, 0.92, 1.0, 1.0), w_alpha(3));
             hud_text(
-                &format!("WIND {:.1}m/s {}", WIND_MS * WIND_PRESET_MULT[wind_preset], WIND_PRESET_NAMES[wind_preset]),
-                16.0,
-                98.0,
-                15.0,
-                Color::new(0.78, 0.90, 1.0, 0.95),
+                &format!("{:.0}KM/H  W{:.1}", drone.vel.length() * 3.6, WIND_MS * WIND_PRESET_MULT[wind_preset]),
+                wx,
+                wy,
+                22.0,
+                c,
             );
             let wa = (WIND_DIR_DEG + d_yaw.to_degrees()).to_radians();
-            osd_home_arrow(168.0, 93.0, wa, Color::new(0.78, 0.90, 1.0, 0.95));
+            osd_home_arrow(wx + 195.0, wy - 7.0, wa, c);
+        }
+        // 4: PIT / THR (mid-left default)
+        if show_w(4, 0) {
+            let (wx, wy, _, _) = osd_widget_box(4, sw, sh, &osd_layout);
+            let c = tint_a(WHITE, w_alpha(4));
+            hud_text(&format!("PIT {:+5.1}", d_pitch.to_degrees()), wx, wy, 22.0, c);
+            hud_text(&format!("THR {:3.0}%", drone.thr_cmd * 100.0), wx, wy + 34.0, 22.0, c);
+        }
+        // 5: ROL / AMPS (mid-right default)
+        if show_w(5, 0) {
+            let (wx, wy, _, _) = osd_widget_box(5, sw, sh, &osd_layout);
+            let c = tint_a(WHITE, w_alpha(5));
+            hud_text(&format!("ROL {:+5.1}", d_roll.to_degrees()), wx, wy, 22.0, c);
+            hud_text(&format!("{:5.2} A", amps), wx, wy + 34.0, 22.0, c);
+        }
+        // 6: CELL / PACK V (bottom-left default)
+        if show_w(6, 2) {
+            let (wx, wy, _, _) = osd_widget_box(6, sw, sh, &osd_layout);
+            let c = tint_a(batt_col, w_alpha(6));
+            osd_batt_glyph(wx, wy - 22.0, (cell_v - 3.2) / 1.0, c);
+            hud_text(&format!("{:.2}V", cell_v), wx + 22.0, wy, 26.0, c);
+            osd_batt_glyph(wx + 108.0, wy - 22.0, drone.soc, c);
+            hud_text(&format!("{:.1}V {}mAh", volt, mah_used), wx + 130.0, wy, 25.0, c);
+        }
+        // 7: ACRO / RPM (bottom-left lower default)
+        if show_w(7, 1) {
+            let (wx, wy, _, _) = osd_widget_box(7, sw, sh, &osd_layout);
+            let c = tint_a(WHITE, w_alpha(7));
+            let mode_lbl = if drone.acro { "A C R O" } else { "A N G L" };
+            hud_text(&format!("{mode_lbl}  RPM {}", drone.rpm as u32), wx, wy, 24.0, c);
+        }
+        // 8: FLY TIMER (bottom-center default)
+        if show_w(8, 2) {
+            let (mut wx, mut wy, _, _) = osd_widget_box(8, sw, sh, &osd_layout);
+            if !in_osd_edit && set_sticks && (osd_layout.pos[8][1] - 0.955).abs() < 0.04 {
+                wy = sh - 134.0;
+            }
+            if !in_osd_edit && osd_layout == osd_layout_defaults() {
+                let ttxt = {
+                    let fly_s = if drone.racing { drone.race_t.max(0.0) } else { get_time() as f32 };
+                    format!("FLY {:02}:{:02}", (fly_s as u32) / 60, (fly_s as u32) % 60)
+                };
+                let tw = measure_text(&ttxt, None, 25, 1.0).width;
+                wx = (sw - tw) * 0.5;
+            }
+            let fly_s = if drone.racing { drone.race_t.max(0.0) } else { get_time() as f32 };
+            let c = tint_a(WHITE, w_alpha(8));
+            hud_text(&format!("FLY {:02}:{:02}", (fly_s as u32) / 60, (fly_s as u32) % 60), wx, wy, 25.0, c);
+        }
+        // 9: ALT / GOGGLES (bottom-right default, balanced with bottom-left)
+        if show_w(9, 2) {
+            let (mut wx, wy, _, _) = osd_widget_box(9, sw, sh, &osd_layout);
+            if !in_osd_edit && set_minimap && !menu && cal_phase == 0 && osd_layout == osd_layout_defaults() {
+                wx = (sw - 565.0).max(sw * 0.55);
+            }
+            let a = w_alpha(9);
+            let cw = tint_a(WHITE, a);
+            let clq = tint_a(lq_col, a);
+            hud_text(&format!("ALT {:4.1}M", drone.pos.y), wx, wy, 24.0, cw);
+            osd_signal_bars(wx + 140.0, wy, lq as f32 / 100.0, clq);
+            hud_text(&format!("{}FPS", get_fps()), wx + 174.0, wy, 23.0, cw);
+            osd_goggle_glyph(wx + 258.0, wy - 16.0, cw);
+            let g_pct = (88 + ((drone.soc * 12.0) as u32)).min(99);
+            hud_text(&format!("{g_pct}%"), wx + 294.0, wy, 23.0, cw);
         }
 
-        // Top-Center mode + rate badge under heading tape
-        if set_osd_mode <= 1 {
-            let mode_str = if drone.acro { "ACRO" } else { "ANGL" };
-            let badge = format!("{mode_str}  {}", RATE_PROFILE_NAMES[rate_profile]);
-            let bw = measure_text(&badge, None, 16, 1.0).width;
-            hud_text(&badge, (sw - bw) / 2.0, 48.0, 16.0, Color::new(0.92, 0.96, 1.0, 0.95));
-        }
-
-        // Center-screen Betaflight status & warning alerts (Image 0 & 2 style)
+        // Center-screen Betaflight status & warning alerts (~150% larger, 34px)
         if !menu {
             if !armed && drone.crash_t <= 0.0 {
                 let msg = "D I S A R M E D";
-                let tw = measure_text(msg, None, 24, 1.0).width;
-                hud_text(msg, (sw - tw) / 2.0, sh * 0.43, 24.0, WHITE);
+                let tw = measure_text(msg, None, 34, 1.0).width;
+                hud_text(msg, (sw - tw) / 2.0, sh * 0.42, 34.0, WHITE);
             }
             if low_batt && blink {
                 let msg = if drone.soc <= 0.0 { "B A T T E R Y  E M P T Y" } else { "L O W  V O L T A G E" };
-                let tw = measure_text(msg, None, 24, 1.0).width;
-                hud_text(msg, (sw - tw) / 2.0, sh * 0.62, 24.0, Color::new(1.0, 0.30, 0.25, 1.0));
+                let tw = measure_text(msg, None, 34, 1.0).width;
+                hud_text(msg, (sw - tw) / 2.0, sh * 0.63, 34.0, Color::new(1.0, 0.30, 0.25, 1.0));
             } else if lq < 35 && blink {
                 let msg = "R S S I  L O W";
-                let tw = measure_text(msg, None, 24, 1.0).width;
-                hud_text(msg, (sw - tw) / 2.0, sh * 0.80, 24.0, Color::new(1.0, 0.30, 0.25, 1.0));
+                let tw = measure_text(msg, None, 34, 1.0).width;
+                hud_text(msg, (sw - tw) / 2.0, sh * 0.80, 34.0, Color::new(1.0, 0.30, 0.25, 1.0));
             }
         }
 
-        // Mid-screen flanking attitude & current readouts (Image 2: Pit / Rol / Amps)
-        if set_osd_mode == 0 && !menu {
-            let cy = sh * 0.5;
-            hud_text(&format!("PIT {:+5.1}", d_pitch.to_degrees()), (sw * 0.22).max(26.0), cy - 36.0, 16.0, WHITE);
-            hud_text(&format!("THR {:3.0}%", drone.thr_cmd * 100.0), (sw * 0.22).max(26.0), cy + 16.0, 16.0, WHITE);
-            let rx = (sw * 0.78 - 95.0).min(sw - 125.0);
-            hud_text(&format!("ROL {:+5.1}", d_roll.to_degrees()), rx, cy - 36.0, 16.0, WHITE);
-            hud_text(&format!("{:5.2} A", amps), rx, cy + 16.0, 16.0, WHITE);
-        }
-
-        // Bottom-Left Betaflight pack & flight block (Images 0, 1, 2, 3)
-        {
-            let batt_col = if low_batt && blink { Color::new(1.0, 0.30, 0.25, 1.0) } else { WHITE };
-            let mode_lbl = if drone.acro { "A C R O" } else { "A N G L" };
-            hud_text(mode_lbl, 16.0, sh - 18.0, 18.0, WHITE);
-            hud_text(&format!("SPD {:3.0} KM/H", drone.vel.length() * 3.6), 112.0, sh - 18.0, 17.0, WHITE);
-
-            osd_batt_glyph(18.0, sh - 60.0, (cell_v - 3.2) / 1.0, batt_col);
-            hud_text(&format!("{:.2}V", cell_v), 34.0, sh - 44.0, 18.0, batt_col);
-            osd_batt_glyph(102.0, sh - 60.0, drone.soc, batt_col);
-            hud_text(&format!("{:.1}V  {}mAh", volt, mah_used), 118.0, sh - 44.0, 18.0, batt_col);
-
-            hud_text(&format!("ALT {:5.1}M", drone.pos.y), 16.0, sh - 72.0, 17.0, WHITE);
-            hud_text(&format!("RPM {}", drone.rpm as u32), 130.0, sh - 72.0, 17.0, WHITE);
-            hud_text(&race_label, 16.0, sh - 96.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.55));
+        // Course / race status strip cleanly above bottom-left power block
+        if !in_osd_edit && set_osd_mode <= 1 {
+            hud_text(&race_label, 16.0, sh - 134.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.65));
             if race_mode == 1 {
-                hud_text(&format!("TRICK SCORE {}", trick_score), 16.0, sh - 114.0, 14.0, Color::new(0.55, 1.0, 0.65, 0.85));
+                hud_text(&format!("TRICK SCORE {}", trick_score), 16.0, sh - 156.0, 16.0, Color::new(0.55, 1.0, 0.65, 0.9));
             }
             if challenge_t > 0.0 {
                 let col = if challenge_missed {
-                    Color::new(1.0, 0.4, 0.35, 0.9)
+                    Color::new(1.0, 0.4, 0.35, 0.95)
                 } else {
-                    Color::new(1.0, 0.9, 0.4, 0.85)
+                    Color::new(1.0, 0.9, 0.4, 0.9)
                 };
                 hud_text(
                     &format!("TARGET {:.0}s{}", challenge_t, if challenge_missed { " MISSED" } else { "" }),
                     16.0,
-                    sh - 132.0,
-                    14.0,
+                    sh - 178.0,
+                    16.0,
                     col,
                 );
-            }
-        }
-
-        // Bottom-Center flight timer (FLY MN 00:00 + altitude)
-        {
-            let fly_s = if drone.racing { drone.race_t.max(0.0) } else { get_time() as f32 };
-            let mins = (fly_s as u32) / 60;
-            let secs = (fly_s as u32) % 60;
-            let timer_y = if set_sticks { sh - 130.0 } else { sh - 22.0 };
-            let ttxt = format!("FLY {:02}:{:02}   ALT {:4.1}M", mins, secs, drone.pos.y);
-            let tw = measure_text(&ttxt, None, 17, 1.0).width;
-            hud_text(&ttxt, (sw - tw) / 2.0, timer_y, 17.0, WHITE);
-        }
-
-        // Bottom-Right Goggles OSD bar (Image 1 & 2 style, placed clear of minimap)
-        if set_osd_mode <= 1 {
-            let right_edge = if set_minimap && !menu && cal_phase == 0 { sw - 210.0 } else { sw - 18.0 };
-            if right_edge > sw * 0.58 {
-                let bx = right_edge - 255.0;
-                osd_home_arrow(bx, sh - 25.0, home_rel, WHITE);
-                hud_text(&format!("{:.1}V", volt), bx + 12.0, sh - 19.0, 17.0, WHITE);
-                let link_lbl = if set_vtx { "5.8G" } else { "HD" };
-                hud_text(link_lbl, bx + 78.0, sh - 19.0, 14.0, Color::new(0.85, 0.92, 1.0, 0.9));
-                osd_signal_bars(bx + 114.0, sh - 19.0, lq as f32 / 100.0, lq_col);
-                hud_text(&format!("{}FPS", get_fps()), bx + 138.0, sh - 19.0, 15.0, WHITE);
-                osd_goggle_glyph(bx + 195.0, sh - 30.0, WHITE);
-                let g_pct = (88 + ((drone.soc * 12.0) as u32)).min(99);
-                hud_text(&format!("{g_pct}%"), bx + 220.0, sh - 19.0, 16.0, WHITE);
             }
         }
         // Dotted Artificial Horizon + Side Vertical Ladders (Image 1 & 2 style)
@@ -17670,45 +17886,45 @@ async fn main() {
                 if s == 0 {
                     continue;
                 }
-                let u = s as f32 * 22.0;
+                let u = s as f32 * 28.0;
                 let p = vec2(cx + cr * u, oy + sr * u);
-                if (p.y - cy).abs() < 140.0 {
-                    draw_rectangle(p.x - 2.5, p.y - 1.5, 5.0, 3.0, ol_col);
-                    draw_rectangle(p.x - 1.5, p.y - 1.0, 3.0, 2.0, dot_col);
+                if (p.y - cy).abs() < 165.0 {
+                    draw_rectangle(p.x - 3.5, p.y - 2.0, 7.0, 4.0, ol_col);
+                    draw_rectangle(p.x - 2.0, p.y - 1.2, 4.0, 2.4, dot_col);
                 }
             }
-            // Side vertical dotted scales + < > carets (Image 1 goggles HUD)
+            // Side vertical dotted scales + < > carets (~150% scale, Image 1 goggles HUD)
             if set_osd_mode <= 1 {
                 for sx in [-1.0f32, 1.0f32] {
-                    let lx = cx + sx * 175.0;
+                    let lx = cx + sx * 215.0;
                     for j in -6i32..=6 {
-                        let ly = cy + j as f32 * 18.0;
+                        let ly = cy + j as f32 * 24.0;
                         let wide = j % 3 == 0;
-                        draw_rectangle(lx - if wide { 4.0 } else { 1.5 }, ly - 1.0, if wide { 8.0 } else { 3.0 }, 2.0, dot_col);
+                        draw_rectangle(lx - if wide { 5.5 } else { 2.0 }, ly - 1.5, if wide { 11.0 } else { 4.0 }, 3.0, dot_col);
                     }
                     // center chevron caret < or >
-                    let tip = vec2(lx + sx * 6.0, cy);
-                    let t1 = vec2(lx + sx * 14.0, cy - 6.0);
-                    let t2 = vec2(lx + sx * 14.0, cy + 6.0);
-                    draw_line(tip.x, tip.y, t1.x, t1.y, 1.8, WHITE);
-                    draw_line(tip.x, tip.y, t2.x, t2.y, 1.8, WHITE);
+                    let tip = vec2(lx + sx * 8.0, cy);
+                    let t1 = vec2(lx + sx * 19.0, cy - 8.5);
+                    let t2 = vec2(lx + sx * 19.0, cy + 8.5);
+                    draw_line(tip.x, tip.y, t1.x, t1.y, 2.4, WHITE);
+                    draw_line(tip.x, tip.y, t2.x, t2.y, 2.4, WHITE);
                 }
             }
         }
-        // Betaflight/iNav center aircraft crosshair -o- (Image 3 style)
+        // Betaflight/iNav center aircraft crosshair -o- (~150% scale, Image 3 style)
         if fpv {
             let (w, h) = (screen_width(), screen_height());
             let cx = w / 2.0;
             let cy = h / 2.0;
             let ol = Color::new(0.0, 0.0, 0.0, 0.85);
-            draw_circle_lines(cx, cy, 4.5, 2.5, ol);
-            draw_circle_lines(cx, cy, 4.5, 1.4, WHITE);
+            draw_circle_lines(cx, cy, 6.5, 3.5, ol);
+            draw_circle_lines(cx, cy, 6.5, 2.0, WHITE);
             for d in [-1.0f32, 1.0f32] {
-                draw_line(cx + d * 13.0, cy, cx + d * 5.0, cy, 2.5, ol);
-                draw_line(cx + d * 13.0, cy, cx + d * 5.0, cy, 1.4, WHITE);
+                draw_line(cx + d * 19.0, cy, cx + d * 7.0, cy, 3.5, ol);
+                draw_line(cx + d * 19.0, cy, cx + d * 7.0, cy, 2.0, WHITE);
             }
-            draw_line(cx, cy - 9.0, cx, cy - 4.5, 2.5, ol);
-            draw_line(cx, cy - 9.0, cx, cy - 4.5, 1.4, WHITE);
+            draw_line(cx, cy - 13.0, cx, cy - 6.5, 3.5, ol);
+            draw_line(cx, cy - 13.0, cx, cy - 6.5, 2.0, WHITE);
         }
         hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
         // RTH status (issue #92), blinking amber under the compass
@@ -18039,8 +18255,8 @@ async fn main() {
         hud_text(
             "W/S thr · A/D yaw · arrows pitch/roll · pad · C cam · V acro · R reset · F repair · H home",
             16.0,
-            screen_height() - 148.0,
-            13.0,
+            screen_height() - 196.0,
+            14.0,
             Color::new(1.0, 1.0, 1.0, 0.45),
         );
 
@@ -18084,7 +18300,37 @@ async fn main() {
                 );
             }
         }
-        if menu {
+        if menu && menu_sub == 14 {
+            // Betaflight-style live full-screen OSD Layout Editor
+            let (cw, chh) = (screen_width(), screen_height());
+            for g in 1..10 {
+                let gx = cw * (g as f32 / 10.0);
+                let gy = chh * (g as f32 / 10.0);
+                draw_line(gx, 0.0, gx, chh, 1.0, Color::new(1.0, 1.0, 1.0, 0.07));
+                draw_line(0.0, gy, cw, gy, 1.0, Color::new(1.0, 1.0, 1.0, 0.07));
+            }
+            for idx in 0..10 {
+                let (wx, wy, ww, wh) = osd_widget_box(idx, cw, chh, &osd_layout);
+                let sel = idx == osd_ed_sel;
+                let on = osd_layout.on[idx];
+                let box_col = if sel {
+                    Color::new(0.35, 1.0, 0.55, 0.95)
+                } else if on {
+                    Color::new(1.0, 1.0, 1.0, 0.45)
+                } else {
+                    Color::new(1.0, 0.35, 0.30, 0.45)
+                };
+                draw_rectangle(wx - 4.0, wy - 24.0, ww + 8.0, wh, Color::new(0.04, 0.06, 0.09, if sel { 0.35 } else { 0.18 }));
+                draw_rectangle_lines(wx - 4.0, wy - 24.0, ww + 8.0, wh, if sel { 2.0 } else { 1.0 }, box_col);
+                let tag = format!("{} [{}]", OSD_WIDGET_NAMES[idx], if on { "ON" } else { "OFF" });
+                hud_text(&tag, wx, wy - 28.0, 13.0, box_col);
+            }
+            draw_rectangle(cw * 0.12, 6.0, cw * 0.76, 36.0, Color::new(0.05, 0.07, 0.10, 0.88));
+            draw_rectangle_lines(cw * 0.12, 6.0, cw * 0.76, 36.0, 1.5, Color::new(0.45, 1.0, 0.6, 0.75));
+            let bar = "OSD LAYOUT EDITOR · DRAG WIDGETS · R-CLICK/SPACE TOGGLE · ARROWS NUDGE · R RESET · ESC SAVE";
+            let bw = measure_text(bar, None, 16, 1.0).width;
+            hud_text(bar, (cw - bw) * 0.5, 29.0, 16.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        } else if menu {
             // WB_MainMenu_NEW_FRESH: dark full-screen menu over the live scene
             let cw = screen_width();
             let chh = screen_height();
@@ -22237,6 +22483,17 @@ mod realism_collision_rt_tests {
         assert!((zero.sat - 1.0).abs() < 1e-6);
         assert!(VTX_FS.contains("rf_ghost") && VTX_FS.contains("chroma_bleed") && VTX_FS.contains("rb_col"));
         assert!(!VTX_FS.contains(".max(") && !VTX_FS.contains(".min("), "GLSL must use max(a,b)/min(a,b)");
+
+        // OSD layout defaults balance both left and right screen edges & migrate cleanly
+        let def_l = osd_layout_defaults();
+        let left_cnt = def_l.pos.iter().filter(|p| p[0] < 0.35).count();
+        let right_cnt = def_l.pos.iter().filter(|p| p[0] > 0.55).count();
+        assert!(left_cnt >= 3 && right_cnt >= 3, "balanced L/R OSD default: L={left_cnt} R={right_cnt}");
+        let bx = osd_widget_box(9, 1280.0, 720.0, &def_l);
+        assert!(bx.0 > 700.0 && bx.1 > 600.0);
+        let (mig_osd, added_osd) = migrate_opts(&mut serde_json::json!({"wind": 1})).unwrap();
+        assert_eq!(mig_osd.osd_layout, def_l);
+        assert!(added_osd.iter().any(|k| k == "osd_layout"));
     }
 
     #[test]
