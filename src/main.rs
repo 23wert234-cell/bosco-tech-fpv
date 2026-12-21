@@ -1252,13 +1252,65 @@ fn target_for(key: &str, worlds: &[WorldEntry]) -> Option<f32> {
 /// Issue #21: row heights of the bottom-left OSD telemetry stack, counted
 /// up from the screen bottom so the rows sit above the help line at any
 /// resolution. Row 0 is the top of the stack.
+#[cfg_attr(not(test), allow(dead_code))]
 fn osd_corner_row(sh: f32, i: usize) -> f32 {
     sh - 168.0 + i as f32 * 22.0
 }
 
 fn hud_text(text: &str, x: f32, y: f32, size: f32, col: Color) {
-    draw_text(text, x + 1.5, y + 1.5, size, Color::new(0.0, 0.0, 0.0, 0.65 * col.a));
+    let ol = Color::new(0.0, 0.0, 0.0, 0.85 * col.a);
+    let d = (size * 0.065).clamp(1.0, 1.8);
+    for (ox, oy) in [(-d, 0.0), (d, 0.0), (0.0, -d), (0.0, d), (d, d)] {
+        draw_text(text, x + ox, y + oy, size, ol);
+    }
     draw_text(text, x, y, size, col);
+}
+
+/// Betaflight/DJI-style 4-bar stepped RSSI / LQ signal glyph.
+fn osd_signal_bars(x: f32, y_bot: f32, frac: f32, col: Color) {
+    let active = (frac.clamp(0.0, 1.0) * 4.0).ceil() as usize;
+    let ol = Color::new(0.0, 0.0, 0.0, 0.85 * col.a);
+    for i in 0..4 {
+        let h = 4.0 + i as f32 * 3.0;
+        let bx = x + i as f32 * 4.5;
+        let by = y_bot - h;
+        draw_rectangle(bx - 1.0, by - 1.0, 5.0, h + 2.0, ol);
+        let c = if i < active { col } else { Color::new(1.0, 1.0, 1.0, 0.22 * col.a) };
+        draw_rectangle(bx, by, 3.0, h, c);
+    }
+}
+
+/// Betaflight-style vertical battery cell/pack outline with internal level fill.
+fn osd_batt_glyph(x: f32, y_top: f32, soc: f32, col: Color) {
+    let ol = Color::new(0.0, 0.0, 0.0, 0.85 * col.a);
+    draw_rectangle(x + 2.0, y_top - 2.0, 6.0, 3.0, ol);
+    draw_rectangle(x + 3.0, y_top - 1.0, 4.0, 2.0, col);
+    draw_rectangle(x - 1.0, y_top, 12.0, 18.0, ol);
+    draw_rectangle_lines(x, y_top + 1.0, 10.0, 16.0, 1.5, col);
+    let fh = (12.0 * soc.clamp(0.0, 1.0)).round();
+    if fh > 0.5 {
+        draw_rectangle(x + 2.0, y_top + 15.0 - fh, 6.0, fh, col);
+    }
+}
+
+/// Home-bearing chevron arrow pointing toward `(home - pos)` relative to yaw.
+fn osd_home_arrow(cx: f32, cy: f32, rel_rad: f32, col: Color) {
+    let (sa, ca) = rel_rad.sin_cos();
+    let tip = vec2(cx + sa * 7.5, cy - ca * 7.5);
+    let b1 = vec2(cx - sa * 5.5 + ca * 4.5, cy + ca * 5.5 + sa * 4.5);
+    let b2 = vec2(cx - sa * 5.5 - ca * 4.5, cy + ca * 5.5 - sa * 4.5);
+    let ol = Color::new(0.0, 0.0, 0.0, 0.85 * col.a);
+    draw_triangle(tip + vec2(1.0, 1.0), b1 + vec2(1.0, 1.0), b2 + vec2(1.0, 1.0), ol);
+    draw_triangle(tip, b1, b2, col);
+}
+
+/// Compact FPV goggles visor glyph for the bottom-right telemetry strip.
+fn osd_goggle_glyph(x: f32, y_top: f32, col: Color) {
+    let ol = Color::new(0.0, 0.0, 0.0, 0.85 * col.a);
+    draw_rectangle(x - 1.0, y_top - 1.0, 22.0, 13.0, ol);
+    draw_rectangle_lines(x, y_top, 20.0, 11.0, 1.5, col);
+    draw_rectangle(x + 3.0, y_top + 3.0, 5.5, 4.5, col);
+    draw_rectangle(x + 11.5, y_top + 3.0, 5.5, 4.5, col);
 }
 
 /// menu row pitch: 9 rows from y 330 end above the hint line at 720 px
@@ -12960,7 +13012,7 @@ async fn main() {
     // pakchunk103-Windows.ucas — snow with tire tracks, same as the UE world
     let snow_road = load_ground_texture("assets/snow_road.png").await;
     // real HUD battery icon: BC4 alpha decoded out of T_BatteryIcon.uasset
-    let batt_icon = load_texture("assets/battery_icon.png").await.unwrap();
+    let _batt_icon = load_texture("assets/battery_icon.png").await.unwrap();
     // soft cloud puffs for the drifting billboard layer (issue #80)
     let cloud_tex = make_cloud_texture();
     let foliage_tex = make_foliage_texture();
@@ -17449,201 +17501,161 @@ async fn main() {
             draw_triangle(vec2(sw, sh), vec2(sw - c, sh), vec2(sw, sh - c), corner_col);
         }
 
-        // ---- HUD ----
-        // Issue #21: real FPV OSD layout (Betaflight OSD conventions: battery
-        // pack top left, flight mode + profile under the compass tape, title
-        // and flight telemetry in the bottom corners, warnings centred).
-        // Every element below keeps its own job - only the positions move.
-        draw_texture_ex(
-            &batt_icon,
-            16.0,
-            24.0,
-            WHITE,
-            DrawTextureParams {
-                dest_size: Some(Vec2::new(24.0, 24.0)),
-                ..Default::default()
-            },
-        );
-        // battery (issue #39): percent + minutes left at the current draw,
-        // like a real OSD's mAh/time estimate; flashes under 10%
-        {
-            let left_min = drone.soc * drone.batt_mah / 1000.0 / drone.amps_avg.max(1.0) * 60.0;
-            let low = drone.soc < 0.10;
-            let blink = (get_time() * 3.0) as i64 % 2 == 0;
-            let col = if low && blink { Color::new(1.0, 0.3, 0.25, 1.0) } else { WHITE };
-            let txt = if drone.soc <= 0.0 {
-                "BAT EMPTY".to_string()
-            } else {
-                // pack volts from the sag model + time left at the recent
-                // (4 s averaged) draw (issue #102)
-                format!(
-                    "BAT {:.1}V {:.0}%  {}:{:02}",
-                    drone.pack_v,
-                    drone.soc * 100.0,
-                    left_min as u32,
-                    (left_min.fract() * 60.0) as u32
-                )
-            };
-            hud_text(&txt, 44.0, 26.0, 18.0, col);
-            if low && blink {
-                let msg = if drone.soc <= 0.0 { "BATTERY EMPTY" } else { "LOW BATTERY" };
-                let tw = measure_text(msg, None, 32, 1.0).width;
-                hud_text(msg, (screen_width() - tw) / 2.0, screen_height() * 0.28, 32.0, Color::new(1.0, 0.3, 0.25, 1.0));
-            }
+        // ---- HUD (Betaflight / DJI Goggles real-OSD layout) ----
+        let (sw, sh) = (screen_width(), screen_height());
+        let pad_home = active_pad().0;
+        let home_delta = pad_home - drone.pos;
+        let home_dist = Vec2::new(home_delta.x, home_delta.z).length();
+        let mut home_rel = if home_dist > 1.0 {
+            (-home_delta.x).atan2(-home_delta.z) - d_yaw
+        } else {
+            0.0
+        };
+        while home_rel > std::f32::consts::PI {
+            home_rel -= std::f32::consts::TAU;
         }
-        if set_osd_mode == 0 {
-            hud_text(
-                &format!(
-                    "WIND {:.1} m/s @{:.0} deg {}",
-                    WIND_MS * WIND_PRESET_MULT[wind_preset],
-                    WIND_DIR_DEG,
-                    WIND_PRESET_NAMES[wind_preset]
-                ),
-                16.0,
-                122.0,
-                18.0,
-                Color::new(0.75, 0.9, 1.0, 1.0),
-            );
-            let wa = (WIND_DIR_DEG + d_yaw.to_degrees()).to_radians();
-            let (sa, ca) = wa.sin_cos();
-            let cx = 150.0;
-            let cy = 131.0;
-            let tip = vec2(cx + sa * 9.0, cy - ca * 9.0);
-            let b1 = vec2(cx - sa * 7.0 + ca * 5.0, cy + ca * 7.0 + sa * 5.0);
-            let b2 = vec2(cx - sa * 7.0 - ca * 5.0, cy + ca * 7.0 - sa * 5.0);
-            draw_triangle(tip, b1, b2, Color::new(0.75, 0.9, 1.0, 1.0));
+        while home_rel < -std::f32::consts::PI {
+            home_rel += std::f32::consts::TAU;
         }
+        let dist_origin = drone.pos.length();
+        let lq = (100.0 - (dist_origin / 15.0)).clamp(12.0, 100.0) as u32;
+        let rssi_dbm = -38 - ((dist_origin / 22.0).min(68.0) as i32);
+        let lq_col = if lq < 35 {
+            Color::new(1.0, 0.30, 0.25, 1.0)
+        } else if lq < 65 {
+            Color::new(1.0, 0.85, 0.30, 1.0)
+        } else {
+            WHITE
+        };
         let volt = drone.pack_v;
         let amps = drone.amps;
+        let cell_v = volt / 6.0;
+        let low_batt = drone.soc < 0.15 || cell_v < 3.45;
+        let blink = (get_time() * 3.0) as i64 % 2 == 0;
+        let armed = drone.rpm > 2000.0 && !drone.on_pad;
+        let mah_used = ((1.0 - drone.soc).clamp(0.0, 1.0) * drone.batt_mah) as u32;
+
+        // Top-Left OSD block: RSSI dBm, CRSF LQ 2:100, Home arrow+distance, Wind
+        osd_signal_bars(16.0, 32.0, (100.0 + rssi_dbm as f32) / 65.0, lq_col);
+        hud_text(&format!("RSSI {rssi_dbm}dBm"), 38.0, 32.0, 17.0, lq_col);
+
+        osd_signal_bars(16.0, 54.0, lq as f32 / 100.0, lq_col);
+        hud_text(&format!("LQ 2:{lq}"), 38.0, 54.0, 17.0, lq_col);
+
         if set_osd_mode <= 1 {
-            let mah_used = ((1.0 - drone.soc).clamp(0.0, 1.0) * drone.batt_mah) as u32;
-            hud_text(
-                &format!("V {:.1}V  {:.2}V/c  {}mAh", volt, volt / 6.0, mah_used),
-                16.0,
-                52.0,
-                18.0,
-                WHITE,
-            );
-            hud_text(&format!("A {:.1}  RPM {}", amps, drone.rpm as u32), 16.0, 74.0, 18.0, WHITE);
-            let armed = drone.rpm > 2000.0;
-            hud_text(
-                &format!("{}  THR {:.0}%", if armed { "ARMED" } else { "DISARMED" }, drone.thr_cmd * 100.0),
-                16.0,
-                96.0,
-                18.0,
-                if armed {
-                    Color::new(0.45, 1.0, 0.6, 1.0)
-                } else {
-                    Color::new(0.9, 0.5, 0.4, 1.0)
-                },
-            );
+            osd_home_arrow(24.0, 72.0, home_rel, WHITE);
+            hud_text(&format!("HOME {:.0}M  {}", home_dist, if set_vtx { "5.8G R8" } else { "HD LINK" }), 38.0, 76.0, 16.0, Color::new(0.92, 0.96, 1.0, 0.95));
         }
-        // Real FPV goggle link quality (LQ / RSSI dBm) & VTX band/power,
-        // placed cleanly left of the top-right race stack
         if set_osd_mode == 0 {
-            let sw = screen_width();
-            let dist = drone.pos.length();
-            let lq = (100.0 - (dist / 15.0)).clamp(12.0, 100.0) as u32;
-            let rssi_dbm = -38 - ((dist / 22.0).min(68.0) as i32);
-            let lq_col = if lq < 35 {
-                Color::new(1.0, 0.35, 0.25, 1.0)
-            } else if lq < 65 {
-                Color::new(1.0, 0.85, 0.30, 1.0)
-            } else {
-                Color::new(0.65, 1.0, 0.72, 1.0)
-            };
-            let rx_txt = format!("LQ {}% {}dBm", lq, rssi_dbm);
-            let vtx_txt = if set_vtx {
-                format!("VTX R8 800mW ({})", VTX_PRESET_NAMES[set_vtx_preset])
-            } else {
-                "VTX HD 5.8GHz".to_string()
-            };
-            let rx_x = (sw - 340.0).max(sw * 0.56);
-            hud_text(&rx_txt, rx_x, 26.0, 16.0, lq_col);
-            hud_text(&vtx_txt, rx_x, 46.0, 14.0, Color::new(0.82, 0.90, 1.0, 0.85));
-            if lq < 35 && (get_time() * 4.0) as i64 % 2 == 0 {
-                let msg = "RX LOSS";
-                let tw = measure_text(msg, None, 28, 1.0).width;
-                hud_text(msg, (sw - tw) / 2.0, screen_height() * 0.24, 28.0, Color::new(1.0, 0.25, 0.2, 1.0));
+            hud_text(
+                &format!("WIND {:.1}m/s {}", WIND_MS * WIND_PRESET_MULT[wind_preset], WIND_PRESET_NAMES[wind_preset]),
+                16.0,
+                98.0,
+                15.0,
+                Color::new(0.78, 0.90, 1.0, 0.95),
+            );
+            let wa = (WIND_DIR_DEG + d_yaw.to_degrees()).to_radians();
+            osd_home_arrow(168.0, 93.0, wa, Color::new(0.78, 0.90, 1.0, 0.95));
+        }
+
+        // Top-Center mode + rate badge under heading tape
+        if set_osd_mode <= 1 {
+            let mode_str = if drone.acro { "ACRO" } else { "ANGL" };
+            let badge = format!("{mode_str}  {}", RATE_PROFILE_NAMES[rate_profile]);
+            let bw = measure_text(&badge, None, 16, 1.0).width;
+            hud_text(&badge, (sw - bw) / 2.0, 48.0, 16.0, Color::new(0.92, 0.96, 1.0, 0.95));
+        }
+
+        // Center-screen Betaflight status & warning alerts (Image 0 & 2 style)
+        if !menu {
+            if !armed && drone.crash_t <= 0.0 {
+                let msg = "D I S A R M E D";
+                let tw = measure_text(msg, None, 24, 1.0).width;
+                hud_text(msg, (sw - tw) / 2.0, sh * 0.43, 24.0, WHITE);
+            }
+            if low_batt && blink {
+                let msg = if drone.soc <= 0.0 { "B A T T E R Y  E M P T Y" } else { "L O W  V O L T A G E" };
+                let tw = measure_text(msg, None, 24, 1.0).width;
+                hud_text(msg, (sw - tw) / 2.0, sh * 0.62, 24.0, Color::new(1.0, 0.30, 0.25, 1.0));
+            } else if lq < 35 && blink {
+                let msg = "R S S I  L O W";
+                let tw = measure_text(msg, None, 24, 1.0).width;
+                hud_text(msg, (sw - tw) / 2.0, sh * 0.80, 24.0, Color::new(1.0, 0.30, 0.25, 1.0));
             }
         }
-        if set_osd_mode <= 1 {
-            let sw = screen_width();
-            let mode = format!("MODE {}", if drone.acro { "ACRO" } else { "ANGLE" });
-            let prof = format!("PROFILE {}", RATE_PROFILE_NAMES[rate_profile]);
-            let mw = measure_text(&mode, None, 16, 1.0).width;
-            let pw = measure_text(&prof, None, 16, 1.0).width;
-            hud_text(&mode, (sw - mw) / 2.0, 48.0, 16.0, Color::new(0.8, 0.9, 1.0, 1.0));
-            hud_text(&prof, (sw - pw) / 2.0, 66.0, 16.0, Color::new(0.8, 0.9, 1.0, 1.0));
-            let tw = measure_text("BOSCO TECH FPV", None, 16, 1.0).width;
-            hud_text(
-                "BOSCO TECH FPV",
-                (sw - tw) / 2.0,
-                screen_height() - 22.0,
-                16.0,
-                Color::new(1.0, 1.0, 1.0, 0.4),
-            );
+
+        // Mid-screen flanking attitude & current readouts (Image 2: Pit / Rol / Amps)
+        if set_osd_mode == 0 && !menu {
+            let cy = sh * 0.5;
+            hud_text(&format!("PIT {:+5.1}", d_pitch.to_degrees()), (sw * 0.22).max(26.0), cy - 36.0, 16.0, WHITE);
+            hud_text(&format!("THR {:3.0}%", drone.thr_cmd * 100.0), (sw * 0.22).max(26.0), cy + 16.0, 16.0, WHITE);
+            let rx = (sw * 0.78 - 95.0).min(sw - 125.0);
+            hud_text(&format!("ROL {:+5.1}", d_roll.to_degrees()), rx, cy - 36.0, 16.0, WHITE);
+            hud_text(&format!("{:5.2} A", amps), rx, cy + 16.0, 16.0, WHITE);
         }
-        // flight telemetry in the bottom-left corner (OSD convention:
-        // altitude and speed live in the corners, never in a top column)
+
+        // Bottom-Left Betaflight pack & flight block (Images 0, 1, 2, 3)
         {
-            let sh = screen_height();
-            hud_text(
-                &format!("ALT {:.1} m", drone.pos.y),
-                16.0,
-                osd_corner_row(sh, 0),
-                18.0,
-                WHITE,
-            );
-            hud_text(
-                &format!("SPD {:.0} km/h", drone.vel.length() * 3.6),
-                16.0,
-                osd_corner_row(sh, 1),
-                18.0,
-                WHITE,
-            );
-            hud_text(
-                &format!(
-                    "ANG {:.0}/{:.0}",
-                    d_pitch.to_degrees(),
-                    d_roll.to_degrees()
-                ),
-                16.0,
-                osd_corner_row(sh, 2),
-                18.0,
-                WHITE,
-            );
-            hud_text(&race_label, 16.0, osd_corner_row(sh, 3), 14.0, Color::new(1.0, 1.0, 1.0, 0.45));
+            let batt_col = if low_batt && blink { Color::new(1.0, 0.30, 0.25, 1.0) } else { WHITE };
+            let mode_lbl = if drone.acro { "A C R O" } else { "A N G L" };
+            hud_text(mode_lbl, 16.0, sh - 18.0, 18.0, WHITE);
+            hud_text(&format!("SPD {:3.0} KM/H", drone.vel.length() * 3.6), 112.0, sh - 18.0, 17.0, WHITE);
+
+            osd_batt_glyph(18.0, sh - 60.0, (cell_v - 3.2) / 1.0, batt_col);
+            hud_text(&format!("{:.2}V", cell_v), 34.0, sh - 44.0, 18.0, batt_col);
+            osd_batt_glyph(102.0, sh - 60.0, drone.soc, batt_col);
+            hud_text(&format!("{:.1}V  {}mAh", volt, mah_used), 118.0, sh - 44.0, 18.0, batt_col);
+
+            hud_text(&format!("ALT {:5.1}M", drone.pos.y), 16.0, sh - 72.0, 17.0, WHITE);
+            hud_text(&format!("RPM {}", drone.rpm as u32), 130.0, sh - 72.0, 17.0, WHITE);
+            hud_text(&race_label, 16.0, sh - 96.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.55));
             if race_mode == 1 {
+                hud_text(&format!("TRICK SCORE {}", trick_score), 16.0, sh - 114.0, 14.0, Color::new(0.55, 1.0, 0.65, 0.85));
+            }
+            if challenge_t > 0.0 {
+                let col = if challenge_missed {
+                    Color::new(1.0, 0.4, 0.35, 0.9)
+                } else {
+                    Color::new(1.0, 0.9, 0.4, 0.85)
+                };
                 hud_text(
-                    &format!("TRICK SCORE {}", trick_score),
+                    &format!("TARGET {:.0}s{}", challenge_t, if challenge_missed { " MISSED" } else { "" }),
                     16.0,
-                    osd_corner_row(sh, 4),
+                    sh - 132.0,
                     14.0,
-                    Color::new(0.55, 1.0, 0.65, 0.8),
+                    col,
                 );
+            }
         }
-        if challenge_t > 0.0 {
-            let col = if challenge_missed {
-                Color::new(1.0, 0.4, 0.35, 0.9)
-            } else {
-                Color::new(1.0, 0.9, 0.4, 0.85)
-            };
-            hud_text(
-                &format!(
-                    "TARGET {:.0}s{}",
-                    challenge_t,
-                    if challenge_missed { " MISSED" } else { "" }
-                ),
-                16.0,
-                osd_corner_row(sh, 5),
-                14.0,
-                col,
-            );
+
+        // Bottom-Center flight timer (FLY MN 00:00 + altitude)
+        {
+            let fly_s = if drone.racing { drone.race_t.max(0.0) } else { get_time() as f32 };
+            let mins = (fly_s as u32) / 60;
+            let secs = (fly_s as u32) % 60;
+            let timer_y = if set_sticks { sh - 130.0 } else { sh - 22.0 };
+            let ttxt = format!("FLY {:02}:{:02}   ALT {:4.1}M", mins, secs, drone.pos.y);
+            let tw = measure_text(&ttxt, None, 17, 1.0).width;
+            hud_text(&ttxt, (sw - tw) / 2.0, timer_y, 17.0, WHITE);
         }
+
+        // Bottom-Right Goggles OSD bar (Image 1 & 2 style, placed clear of minimap)
+        if set_osd_mode <= 1 {
+            let right_edge = if set_minimap && !menu && cal_phase == 0 { sw - 210.0 } else { sw - 18.0 };
+            if right_edge > sw * 0.58 {
+                let bx = right_edge - 255.0;
+                osd_home_arrow(bx, sh - 25.0, home_rel, WHITE);
+                hud_text(&format!("{:.1}V", volt), bx + 12.0, sh - 19.0, 17.0, WHITE);
+                let link_lbl = if set_vtx { "5.8G" } else { "HD" };
+                hud_text(link_lbl, bx + 78.0, sh - 19.0, 14.0, Color::new(0.85, 0.92, 1.0, 0.9));
+                osd_signal_bars(bx + 114.0, sh - 19.0, lq as f32 / 100.0, lq_col);
+                hud_text(&format!("{}FPS", get_fps()), bx + 138.0, sh - 19.0, 15.0, WHITE);
+                osd_goggle_glyph(bx + 195.0, sh - 30.0, WHITE);
+                let g_pct = (88 + ((drone.soc * 12.0) as u32)).min(99);
+                hud_text(&format!("{g_pct}%"), bx + 220.0, sh - 19.0, 16.0, WHITE);
+            }
         }
-        // HorizonLine element: roll-rotated horizon with a pitch ladder,
-        // behind the crosshair like the original overlay
+        // Dotted Artificial Horizon + Side Vertical Ladders (Image 1 & 2 style)
         {
             let (w, h) = (screen_width(), screen_height());
             let cx = w / 2.0;
@@ -17651,64 +17663,52 @@ async fn main() {
             let roll = -d_roll;
             let pitch_px = d_pitch.to_degrees() * 4.0;
             let (sr, cr) = roll.sin_cos();
-            let len = 170.0;
             let oy = cy + pitch_px;
-            draw_line(
-                cx - cr * len, oy - sr * len,
-                cx + cr * len, oy + sr * len,
-                1.5, Color::new(1.0, 1.0, 1.0, 0.5),
-            );
-            // pitch ladder (issue #103): bars every 10 deg over the full
-            // +-90 range, numbered at both ends, solid above the horizon and
-            // dashed below, only drawn within +-130 px of the centre
-            let tx = -sr;
-            let ty = cr;
-            let col = Color::new(1.0, 1.0, 1.0, 0.55);
-            let at = |u: f32, v: f32| vec2(cx + cr * u + tx * v, oy + sr * u + ty * v);
-            for k in -9i32..=9 {
-                if k == 0 {
+            let dot_col = Color::new(1.0, 1.0, 1.0, 0.72);
+            let ol_col = Color::new(0.0, 0.0, 0.0, 0.72);
+            for s in -6i32..=6 {
+                if s == 0 {
                     continue;
                 }
-                let p = k as f32 * 10.0;
-                let dy = -p * 4.0;
-                if (pitch_px + dy).abs() > 130.0 {
-                    continue;
+                let u = s as f32 * 22.0;
+                let p = vec2(cx + cr * u, oy + sr * u);
+                if (p.y - cy).abs() < 140.0 {
+                    draw_rectangle(p.x - 2.5, p.y - 1.5, 5.0, 3.0, ol_col);
+                    draw_rectangle(p.x - 1.5, p.y - 1.0, 3.0, 2.0, dot_col);
                 }
-                let (gap, bar) = (34.0, if k % 3 == 0 { 40.0 } else { 26.0 });
-                for side in [-1.0f32, 1.0] {
-                    let (u0, u1) = (side * gap, side * (gap + bar));
-                    if k > 0 {
-                        let (a0, a1) = (at(u0, dy), at(u1, dy));
-                        draw_line(a0.x, a0.y, a1.x, a1.y, 1.5, col);
-                    } else {
-                        for seg in 0..3 {
-                            let f0 = seg as f32 / 3.0;
-                            let f1 = f0 + 0.2;
-                            let (a0, a1) = (at(u0 + (u1 - u0) * f0, dy), at(u0 + (u1 - u0) * f1, dy));
-                            draw_line(a0.x, a0.y, a1.x, a1.y, 1.5, col);
-                        }
+            }
+            // Side vertical dotted scales + < > carets (Image 1 goggles HUD)
+            if set_osd_mode <= 1 {
+                for sx in [-1.0f32, 1.0f32] {
+                    let lx = cx + sx * 175.0;
+                    for j in -6i32..=6 {
+                        let ly = cy + j as f32 * 18.0;
+                        let wide = j % 3 == 0;
+                        draw_rectangle(lx - if wide { 4.0 } else { 1.5 }, ly - 1.0, if wide { 8.0 } else { 3.0 }, 2.0, dot_col);
                     }
-                    // end tick toward the horizon
-                    let (e0, e1) = (at(u1, dy), at(u1, dy + if k > 0 { 5.0 } else { -5.0 }));
-                    draw_line(e0.x, e0.y, e1.x, e1.y, 1.5, col);
+                    // center chevron caret < or >
+                    let tip = vec2(lx + sx * 6.0, cy);
+                    let t1 = vec2(lx + sx * 14.0, cy - 6.0);
+                    let t2 = vec2(lx + sx * 14.0, cy + 6.0);
+                    draw_line(tip.x, tip.y, t1.x, t1.y, 1.8, WHITE);
+                    draw_line(tip.x, tip.y, t2.x, t2.y, 1.8, WHITE);
                 }
-                let lbl = format!("{}", k.abs() * 10);
-                let lp = at(gap + bar + 6.0, dy + 4.0);
-                draw_text(&lbl, lp.x, lp.y, 14.0, col);
-                let lp = at(-(gap + bar + 20.0), dy + 4.0);
-                draw_text(&lbl, lp.x, lp.y, 14.0, col);
             }
         }
-        // FPV crosshair (WB_DefaultGameOverlay cross_target styles)
+        // Betaflight/iNav center aircraft crosshair -o- (Image 3 style)
         if fpv {
             let (w, h) = (screen_width(), screen_height());
             let cx = w / 2.0;
             let cy = h / 2.0;
+            let ol = Color::new(0.0, 0.0, 0.0, 0.85);
+            draw_circle_lines(cx, cy, 4.5, 2.5, ol);
+            draw_circle_lines(cx, cy, 4.5, 1.4, WHITE);
             for d in [-1.0f32, 1.0f32] {
-                draw_line(cx + d * 12.0, cy, cx + d * 4.0, cy, 1.5, WHITE);
-                draw_line(cx, cy + d * 12.0, cx, cy + d * 4.0, 1.5, WHITE);
+                draw_line(cx + d * 13.0, cy, cx + d * 5.0, cy, 2.5, ol);
+                draw_line(cx + d * 13.0, cy, cx + d * 5.0, cy, 1.4, WHITE);
             }
-            draw_rectangle(cx - 1.0, cy - 1.0, 2.0, 2.0, WHITE);
+            draw_line(cx, cy - 9.0, cx, cy - 4.5, 2.5, ol);
+            draw_line(cx, cy - 9.0, cx, cy - 4.5, 1.4, WHITE);
         }
         hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
         // RTH status (issue #92), blinking amber under the compass
@@ -18036,9 +18036,13 @@ async fn main() {
                 );
             }
         }
-        hud_text(&format!("THR {:.0}%", drone.thr_cmd * 100.0), 16.0, screen_height() - 30.0, 18.0, WHITE);
-        hud_text("W/S thr · A/D yaw · arrows pitch/roll · pad works · C cam · V acro · R reset · H home",
-            16.0, screen_height() - 56.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.7));
+        hud_text(
+            "W/S thr · A/D yaw · arrows pitch/roll · pad · C cam · V acro · R reset · F repair · H home",
+            16.0,
+            screen_height() - 148.0,
+            13.0,
+            Color::new(1.0, 1.0, 1.0, 0.45),
+        );
 
         // Sticks element: both radio sticks as live crosshairs, centred at
         // the bottom of the screen (mode 2: left = throttle+yaw, right =
