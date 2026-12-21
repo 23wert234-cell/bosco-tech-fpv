@@ -5357,6 +5357,11 @@ impl Drone {
             let fr = (-6.0 * dt).exp();
             self.vel.x *= fr;
             self.vel.z *= fr;
+            // Static friction: when disarmed or at zero throttle on the ground,
+            // don't let slope gravity or wind roll the quad like a car in neutral.
+            if self.crash_t <= 0.0 && (self.rpm <= 2000.0 || self.thr_cmd < 0.05) && self.vel.length() < 1.5 {
+                self.vel = Vec3::ZERO;
+            }
         }
         // Check inverted top camera/battery and 4 prop rims against terrain
         let top_pt = self.pos + self.rot * Vec3::new(0.0, 0.062 * spec.vis_scale, 0.0);
