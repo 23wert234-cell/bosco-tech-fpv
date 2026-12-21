@@ -1505,3 +1505,16 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - The replay loops: playback time wraps into the ghost's recorded range instead of freezing on the last frame, and the 6 s auto-restart holds while spectating.
 - Headless hooks: TRYP_SPECTATE=frame enters spectate at that frame, TRYP_SPECTATE=frame:chase starts on the chase cam.
 - Test: wrap law, chase trails behind and aims ahead, orbit radius/height/aim, None outside the recording. 135/135 release tests.
+
+## Round 75: CementFactory gets its own identity (#217, 3 of 9)
+
+- Palette: chalk and dust, with a milky sky, pale limestone ground, bright quarry faces and a milky haze of its own.
+- Landmarks:
+  - A 52 m preheater tower, an open frame with five decks of stacked cyclones.
+  - A rotary kiln falling away from the tower on piers to a burner hood with a glowing port.
+  - A stepped clinker dome and a covered conveyor bridge.
+  - Two sets of terraced limestone benches.
+- Course-side dressing every 85 m on alternating sides, outside the keep-clear band: cement bags on pallets, concrete pipe sections and orange mixer drums.
+- Mood: big, faint puffs of cement dust hang and drift.
+- Before/after shots are in `docs/worlds/cement_*`. Race start to frame 400 took 23.4 s, against 22.7 s on main.
+- Test: the palette is unique among the nine worlds, the tower and benches are present, and the race line stays clear.

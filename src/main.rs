@@ -283,7 +283,9 @@ fn palette_for(world: &str) -> Palette {
         "Stadium" => ([0.35, 0.55, 0.80], [0.80, 0.74, 0.58], [0.70, 0.72, 0.70]),
         "Alizol" => ([0.40, 0.70, 0.85], [0.50, 0.72, 0.40], [0.72, 0.70, 0.66]),
         "Bardwell" => ([0.42, 0.60, 0.78], [0.75, 0.72, 0.60], [0.68, 0.68, 0.66]),
-        "CementFactory" => ([0.50, 0.52, 0.55], [0.82, 0.80, 0.76], [0.62, 0.62, 0.62]),
+        // issue #217: CementFactory is chalk and dust - milky sky, pale
+        // limestone ground, bright quarry faces
+        "CementFactory" => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
         "Luminy" => ([0.42, 0.62, 0.80], [0.80, 0.78, 0.74], [0.70, 0.70, 0.68]),
         "MegaBando" => ([0.40, 0.60, 0.80], [0.55, 0.60, 0.42], [0.68, 0.68, 0.66]),
         "Rudersdorf" => ([0.44, 0.60, 0.76], [0.80, 0.79, 0.76], [0.68, 0.68, 0.66]),
@@ -743,7 +745,7 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "DesertLostTemple" => (0.45, [0.95, 0.85, 0.68]),
         "Forges" => (0.45, [0.80, 0.64, 0.50]),
         "IronMine" => (0.4, [0.78, 0.66, 0.60]),
-        "CementFactory" => (0.35, [0.72, 0.72, 0.74]),
+        "CementFactory" => (0.55, [0.88, 0.88, 0.86]),
         "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
         _ => (0.55, [0.88, 0.91, 0.95]),
     };
@@ -6294,6 +6296,88 @@ impl Frustum {
 /// Per-family static landmarks, built once per race start off the racing
 /// line (relative to the course centre at that z) and sat on the terrain.
 /// Only boxes: no new mesh formats, drawn with draw_cube.
+/// CementFactory identity (issue #217): a rotary kiln on piers running
+/// down from a preheater tower of stacked cyclones, a clinker dome, a
+/// covered conveyor bridge, terraced limestone benches, and course-side
+/// cement-bag pallets, concrete pipe sections and mixer drums every 85 m
+/// outside the keep-clear band.
+fn cement_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let chalk = Color::new(0.90, 0.89, 0.85, 1.0);
+    let conc = Color::new(0.66, 0.65, 0.62, 1.0);
+    let steel = Color::new(0.48, 0.50, 0.52, 1.0);
+    let kiln = Color::new(0.58, 0.44, 0.30, 1.0);
+    let lime = Color::new(0.82, 0.80, 0.72, 1.0);
+    let bag = Color::new(0.76, 0.68, 0.50, 1.0);
+    // preheater tower: open frame with stacked cyclones
+    let (tx, tz) = (125.0f32, -560.0f32);
+    for (dx, dz) in [(-6.0f32, -6.0f32), (6.0, -6.0), (-6.0, 6.0), (6.0, 6.0)] {
+        put(out, tx + dx, tz + dz, 0.0, 1.0, 52.0, 1.0, steel);
+    }
+    for k in 0..5 {
+        let y = 6.0 + k as f32 * 9.5;
+        put(out, tx, tz, y, 13.0, 0.6, 13.0, conc);
+        put(out, tx - 2.5, tz, y + 0.6, 4.5, 6.0, 4.5, chalk);
+        put(out, tx + 3.0, tz + 1.5, y + 0.6, 3.6, 4.5, 3.6, chalk);
+    }
+    // rotary kiln: a long slightly falling tube on piers, burner hood at the low end
+    for k in 0..10 {
+        let t = k as f32;
+        put(out, tx - 14.0 - t * 6.0, tz, 12.0 - t * 0.8, 6.2, 4.6, 4.6, kiln);
+        if k % 3 == 0 {
+            put(out, tx - 14.0 - t * 6.0, tz, 0.0, 2.0, (12.0 - t * 0.8).max(1.0), 6.0, conc);
+        }
+    }
+    put(out, tx - 76.0, tz, 0.0, 7.0, 10.0, 9.0, conc);
+    put(out, tx - 73.0, tz, 3.5, 0.5, 2.2, 2.2, Color::new(1.0, 0.62, 0.22, 1.0));
+    // clinker dome: stepped round store
+    let mut l = 0.0;
+    for w in [30.0f32, 26.0, 20.0, 12.0] {
+        put(out, -125.0, -720.0, l, w, 4.5, w, chalk);
+        l += 4.5;
+    }
+    // covered conveyor bridge from the dome to the mill hall
+    for k in 0..8 {
+        let t = k as f32;
+        put(out, -110.0 + t * 1.5, -700.0 + t * 7.0, 8.0 + t * 1.6, 3.0, 2.6, 7.4, conc);
+    }
+    // limestone benches: terraced quarry faces stepping up away from the line
+    for (k, z) in [-920.0f32, -1040.0].into_iter().enumerate() {
+        let sd = if k == 0 { 1.0 } else { -1.0 };
+        for b in 0..4 {
+            put(out, sd * (95.0 + b as f32 * 14.0), z, 0.0, 14.0, 5.0 + b as f32 * 5.0, 90.0, lime);
+        }
+    }
+    // course-side dressing every 85 m, alternating sides
+    let off = corridor * 0.5 + 8.0;
+    for i in 0..21 {
+        let z = -135.0 - i as f32 * 85.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                // cement bags on two pallets
+                for dz in [-1.8f32, 1.8] {
+                    put(out, dx, z + dz, 0.0, 2.4, 0.25, 2.4, Color::new(0.42, 0.32, 0.22, 1.0));
+                    put(out, dx, z + dz, 0.25, 2.2, 1.2, 2.2, bag);
+                }
+            }
+            1 => {
+                // concrete pipe sections lying along the course
+                for k in 0..3 {
+                    put(out, dx + sd * k as f32 * 2.4, z, 0.0, 2.1, 2.1, 3.4, conc);
+                    put(out, dx + sd * k as f32 * 2.4, z, 0.45, 1.2, 1.2, 3.42, Color::new(0.26, 0.26, 0.26, 1.0));
+                }
+            }
+            _ => {
+                // mixer drum on a skid, tilted by stepping
+                put(out, dx, z, 0.0, 2.6, 0.6, 6.0, steel);
+                put(out, dx, z - 0.8, 0.6, 2.4, 2.2, 2.6, Color::new(0.86, 0.48, 0.16, 1.0));
+                put(out, dx, z + 1.4, 1.0, 1.8, 1.6, 2.0, Color::new(0.86, 0.48, 0.16, 1.0));
+            }
+        }
+    }
+}
+
 /// IronMine identity (issue #217): a braced lattice headframe with sheave
 /// wheels and its winder house, an ore bin on stilts fed by a conveyor
 /// gantry, red spoil tips, and course-side ore tubs on rail spurs, ore
@@ -6932,6 +7016,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, -80.0, -320.0, 0.0, 36.0, 12.0, 16.0, conc); // SM_Annexe_* hall
             put(&mut out, 95.0, -360.0, 0.0, 5.0, 34.0, 5.0, brick); // kiln stack
             put(&mut out, 60.0, -260.0, 0.0, 18.0, 8.0, 12.0, conc);
+            cement_dressing(&mut out, &put, prof.corridor);
         }
         "IronMine" => {
             let steel = Color::new(0.42, 0.44, 0.46, 1.0);
@@ -12354,6 +12439,8 @@ async fn main() {
                 110
             } else if cur_pal.world == "IronMine" {
                 90
+            } else if cur_pal.world == "CementFactory" {
+                60
             } else {
                 0
             };
@@ -12389,6 +12476,16 @@ async fn main() {
                         if p[0] > sw {
                             p[0] -= sw;
                         }
+                    } else if cur_pal.world == "CementFactory" {
+                        // big soft puffs of cement dust, barely moving
+                        p[0] += (12.0 + p[2] * 16.0) * dt;
+                        p[1] -= (3.0 + p[2] * 4.0) * dt;
+                        if p[0] > sw {
+                            p[0] -= sw;
+                        }
+                        if p[1] < 0.0 {
+                            p[1] += sh;
+                        }
                     } else if cur_pal.world == "IronMine" {
                         // slow red ore dust, drifting downwind
                         p[0] += (40.0 + p[2] * 50.0) * dt;
@@ -12421,6 +12518,8 @@ async fn main() {
                     if cur_pal.world == "Forges" {
                         let fl = 0.5 + 0.5 * (gt * 9.0 + p[2] * 31.0).sin();
                         draw_rectangle(p[0], p[1], 1.0 + p[3] * 0.6, 1.0 + p[3] * 0.6, Color::new(1.0, 0.55 + 0.25 * fl, 0.15, 0.35 + 0.4 * fl));
+                    } else if cur_pal.world == "CementFactory" {
+                        draw_circle(p[0], p[1], 6.0 + p[3] * 7.0, Color::new(0.95, 0.94, 0.90, 0.025 + p[2] * 0.02));
                     } else if cur_pal.world == "IronMine" {
                         draw_rectangle(p[0], p[1], 2.0 + p[3], 2.0 + p[3], Color::new(0.62, 0.36, 0.26, 0.28));
                     } else if rain {
@@ -16451,5 +16550,35 @@ mod amb105_tests {
     fn beds_are_deterministic() {
         assert_eq!(make_amb(AmbFamily::Rural), make_amb(AmbFamily::Rural));
         assert_ne!(make_amb(AmbFamily::Rural), make_amb(AmbFamily::City));
+    }
+}
+
+#[cfg(test)]
+mod cement217_tests {
+    use super::*;
+
+    #[test]
+    fn cement_has_its_own_palette_landmarks_and_clear_race_line() {
+        let f = palette_for("CementFactory");
+        for w in ["QuarryValley", "Forges", "IronMine", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+            let o = palette_for(w);
+            assert!(o.ground != f.ground && o.sky != f.sky, "CementFactory shares a palette with {w}");
+        }
+        let mut pal = palette_for("CementFactory");
+        pal.seed = course_seed("CementFactory", "x");
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let lm = build_landmarks(&pal, &terr);
+        assert!(lm.iter().filter(|l| l.1.y > 50.0 && l.1.x < 2.0).count() >= 4, "preheater tower legs");
+        assert!(lm.iter().filter(|l| l.1.z >= 89.0).count() >= 8, "limestone benches");
+        let clear = obstacle_profile("CementFactory", pal.kind).clear;
+        let mut dressing = Vec::new();
+        cement_dressing(&mut dressing, &|o: &mut Vec<Landmark>, dx, z, lift, w, h, d, col| {
+            let x = pal.course.center_x(z, pal.seed) + dx;
+            o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(w, h, d), col));
+        }, pal.course.corridor);
+        for l in &dressing {
+            let cx = pal.course.center_x(l.0.z, pal.seed);
+            assert!((l.0.x - cx).abs() - l.1.x * 0.5 >= clear, "dressing on the race line at {:?}", l.0);
+        }
     }
 }
