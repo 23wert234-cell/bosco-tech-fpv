@@ -1474,3 +1474,15 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Leaf cards (#184) now ride the canopy volumes. Shafts (#85) start from `canopy_center`. The #182 keep-outs are unchanged.
 - Frame time in AlpineRide, race start to frame 600 on the headless box: 32.5 / 34.4 s against main's 29.8 / 32.3 s, about +7 %.
 - Tests: mixed ages in the scatter, no monocultures, sparse snags, several silhouettes per species, layered canopies, parts inside the collider height. The WinterMood pine-only assertion became "pine-dominated".
+
+## Round 73: Forges gets its own identity (#217, 1 of 9)
+
+- Palette: a smoky amber sky, cinder-and-rust ground, dark slag rock, and a warm smoke haze of its own. Forges no longer shares its tint with CementFactory or IronMine.
+- Landmarks:
+  - A stack yard of three tall brick chimneys (34–46 m) with sooty caps, each over a furnace with a glowing mouth and a molten pit.
+  - A blast furnace: a tapering rust shell, a gas main and a glowing tap hole, three hot-blast stoves and a stepped skip incline.
+  - Three stepped slag heaps with molten runs down their tops.
+- Course-side dressing every 80 m on alternating sides, 40 m off the line and well outside the 18 m keep-clear band: ladle cars on rail spurs glowing at the brim, ingot stacks on pallets, and pipe racks.
+- Mood: about 110 embers drift up the screen and flicker, through the existing weather hook.
+- Before/after shots (same hooks: chase cam at frame 400, top-down at frame 60) are in `docs/worlds/forges_*`. Race start to frame 400 took 21.9 s, against 22.3 s on main.
+- Test: Forges' palette is unique among the nine worlds, chimneys and molten glow are present, and no dressing sits inside the keep-clear band.
