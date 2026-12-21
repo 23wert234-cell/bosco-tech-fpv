@@ -18,6 +18,9 @@ const MAX_THRUST: f32 = 46.0;
 #[allow(dead_code)]
 const HOVER_THR: f32 = 0.5163; // sqrt(MASS*G/MAX_THRUST), precomputed for const
 const RPM_IDLE: f32 = 1900.0;
+/// stick fraction that hovers at nominal pack voltage on the ESC-linear
+/// motor curve below; autopilots trim around it (issue: throttle feel)
+const HOVER_TRM: f32 = 0.48;
 const RPM_FULL: f32 = 26000.0;
 const MOTOR_SPOOL: f32 = 0.09;
 const DRAG: f32 = 0.012;
@@ -3077,7 +3080,7 @@ fn rth_step(phase: Rth, d: &Drone, home: Vec3, ground_y: f32, dt: f32) -> (Rth, 
     };
     let pit = ((vf - vf_des) * 0.06).clamp(-0.9, 0.5);
     let rol = ((vr_des - vr) * 0.06).clamp(-0.8, 0.8);
-    let alt_thr = |target: f32| (0.62 + (target - d.pos.y) * 0.25 - d.vel.y * 0.12 + pit.abs() * 0.25).clamp(0.3, 1.0);
+    let alt_thr = |target: f32| (HOVER_TRM + (target - d.pos.y) * 0.25 - d.vel.y * 0.12 + pit.abs() * 0.25).clamp(0.3, 1.0);
     let agl = d.pos.y - ground_y;
     let (next, thr) = match phase {
         Rth::Off => (Rth::Off, 0.0),
@@ -3098,7 +3101,7 @@ fn rth_step(phase: Rth, d: &Drone, home: Vec3, ground_y: f32, dt: f32) -> (Rth, 
         Rth::Descend => {
             // sink at 2 m/s, easing to 0.6 m/s over the last 4 m
             let vy_des = if agl > 4.0 { -2.0 } else { -0.6 };
-            let thr = (0.62 + (vy_des - d.vel.y) * 0.3 + pit.abs() * 0.25).clamp(0.2, 0.9);
+            let thr = (HOVER_TRM + (vy_des - d.vel.y) * 0.3 + pit.abs() * 0.25).clamp(0.2, 0.9);
             let next = if agl < 0.25 { Rth::Off } else { Rth::Descend };
             (next, thr)
         }
@@ -3971,7 +3974,7 @@ impl Drone {
         let target = if self.crash_t > 0.0 || self.soc <= 0.0 {
             0.0
         } else {
-            RPM_IDLE + (RPM_FULL - RPM_IDLE) * self.thr_cmd.powf(1.6) * ceil
+            motor_rpm_target(self.thr_cmd, ceil)
         };
         self.rpm += (target - self.rpm) * (dt / (MOTOR_SPOOL * spool)).min(1.0);
         // pre-start hold: motors spool and telemetry runs, but the drone
@@ -5842,6 +5845,15 @@ const TORQUE_DECAY: f32 = 5.0;
 /// yaw change's sign and is subtracted from the -roll axis), then decay
 fn torque_kick(prev: f32, d_yaw_rate: f32, dt: f32) -> f32 {
     (prev + d_yaw_rate * TORQUE_K) * (-TORQUE_DECAY * dt).exp()
+}
+
+/// ESC-linear motor command: the stick commands motor rpm proportionally
+/// between idle and full (scaled by the battery ceiling, issue #89); prop
+/// thrust then follows rpm^2 in the physics. The old powf(1.6) stacked a
+/// second curve on top, which parked hover at ~63% of stick travel and
+/// wasted the bottom half of the stick.
+fn motor_rpm_target(thr: f32, ceil: f32) -> f32 {
+    RPM_IDLE + (RPM_FULL - RPM_IDLE) * thr.clamp(0.0, 1.0) * ceil
 }
 
 /// time constant of the pack voltage following the load (issue #89)
@@ -10026,7 +10038,7 @@ async fn main() {
                 .get(drone.next)
                 .map(|g| g.c.y + g.height() * 0.5)
                 .unwrap_or(3.0);
-            thr = (0.62 + (gy - drone.pos.y) * 0.25 - drone.vel.y * 0.12 + pit.abs() * 0.25)
+            thr = (HOVER_TRM + (gy - drone.pos.y) * 0.25 - drone.vel.y * 0.12 + pit.abs() * 0.25)
                 .clamp(0.3, 1.0);
             if let Some(g) = gates.get(drone.next) {
                 let dx = g.c.x - drone.pos.x;
@@ -14573,6 +14585,23 @@ mod tests {
         g2.splits = vec![3.1, 6.2];
         let back: Ghost = serde_json::from_str(&serde_json::to_string(&g2).unwrap()).unwrap();
         assert_eq!(back.splits, vec![3.1, 6.2]);
+    }
+
+    #[test]
+    fn motor_rpm_target_is_esc_linear_and_hover_sits_near_half_stick() {
+        // ESC-linear: rpm tracks the stick proportionally between idle and full
+        assert_eq!(motor_rpm_target(0.0, 1.0), RPM_IDLE);
+        assert_eq!(motor_rpm_target(1.0, 1.0), RPM_FULL);
+        let mid = motor_rpm_target(0.5, 1.0);
+        assert!(mid > RPM_IDLE && mid < RPM_FULL, "mid {mid}");
+        // the stick fraction that hovers (thrust = weight) must sit near half
+        // stick travel like a real radio, not high in the travel
+        let hover_rpm = HOVER_THR * RPM_FULL;
+        let t_hover = (hover_rpm - RPM_IDLE) / (RPM_FULL - RPM_IDLE);
+        assert!(
+            (0.42..0.55).contains(&t_hover),
+            "hover stick fraction {t_hover}"
+        );
     }
 
     #[test]
