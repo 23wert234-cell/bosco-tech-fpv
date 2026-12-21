@@ -5326,12 +5326,18 @@ impl Drone {
             let d_pl = spec.drag * 0.78 * sp_pl * sp_pl;
             self.vel -= v_plane.normalize() * (d_pl * dt).min(sp_pl);
         }
-        self.pos += self.vel * dt;
+        // When disarmed on the ground, hold position completely (no wind/slope drift)
+        let gy = terrain.height(self.pos.x, self.pos.z) + 0.06 * spec.vis_scale;
+        if self.crash_t <= 0.0 && self.rpm <= 2000.0 && self.pos.y <= gy + 0.02 {
+            self.vel = Vec3::ZERO;
+            self.pos.y = gy;
+        } else {
+            self.pos += self.vel * dt;
+        }
 
         // ground = the drawn heightfield (cliffs and hills are solid now),
         // checked against the airframe bottom, inverted top battery/camera,
         // and all 4 oriented prop rims so steep banks/prop strikes register.
-        let gy = terrain.height(self.pos.x, self.pos.z) + 0.06 * spec.vis_scale;
         if self.pos.y <= gy + 0.01 {
             // impact speed into the slope decides land vs crash
             let n = terrain.normal(self.pos.x, self.pos.z);
