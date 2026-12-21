@@ -186,7 +186,10 @@ fn effective_drone_spec(base: DroneSpec, b: DroneBuild) -> DroneSpec {
     let scale_m = (base.mass / 0.72).clamp(0.03, 2.2);
     DroneSpec {
         name: base.name,
-        mass: (base.mass + (frame_mass + cam_mass + batt_mass) * scale_m).max(0.15),
+        // Floor scales with the class: a fixed 150 g floor swallowed the
+        // 24/38/85 g whoops (TWR collapsed to ~0.65), so floor at whichever
+        // is smaller, the class mass or 150 g.
+        mass: (base.mass + (frame_mass + cam_mass + batt_mass) * scale_m).max(base.mass.min(0.15)),
         max_thrust: base.max_thrust * kv_thrust * prop_thrust,
         motor_spool: base.motor_spool * kv_spool * prop_spool,
         drag: base.drag * prop_drag,
@@ -641,7 +644,9 @@ fn pad_for_world(world: &str, gates: &[Gate], terr: &Terrain) -> (Vec3, f32) {
 
 fn link_quality_from_pad(pos: Vec3, pad: Vec3) -> (u32, i32) {
     let dist = (pos - pad).length();
-    let lq = (100.0 - (dist / 15.0)).clamp(12.0, 100.0) as u32;
+    // Round, not truncate: standing at the pad (dist ~0.06 m) must read a
+    // full 100% link, and 99.996 truncated to 99 made "full signal" untestable.
+    let lq = (100.0 - (dist / 15.0)).clamp(12.0, 100.0).round() as u32;
     let rssi_dbm = -38 - ((dist / 22.0).min(68.0) as i32);
     (lq, rssi_dbm)
 }
@@ -14839,6 +14844,17 @@ async fn main() {
                 now.duration_since(ft_prev).as_secs_f32() * 1000.0 / 60.0
             );
             ft_prev = now;
+        }
+        // Structural frame-cost proxy (#217): deterministic draw-workload
+        // counters that do not depend on wall-clock noise. Wall-clock frame
+        // time under llvmpipe varies 1.7x-26x on this box, which swamps the
+        // effect the map fixes actually have on per-frame geometry cost.
+        if std::env::var_os("TRYP_STATS").is_some() && frame > 2 {
+            use macroquad::models::{DRAW_CALLS, DRAW_IDX, DRAW_VERTS};
+            let c = DRAW_CALLS.swap(0, std::sync::atomic::Ordering::Relaxed);
+            let v = DRAW_VERTS.swap(0, std::sync::atomic::Ordering::Relaxed);
+            let i = DRAW_IDX.swap(0, std::sync::atomic::Ordering::Relaxed);
+            eprintln!("stats frame {frame} calls {c} verts {v} idx {i}");
         }
         let _ = start.elapsed().as_secs_f32();
         if hb_path {
