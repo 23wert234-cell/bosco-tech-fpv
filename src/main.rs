@@ -5332,7 +5332,7 @@ impl Drone {
         // checked against the airframe bottom, inverted top battery/camera,
         // and all 4 oriented prop rims so steep banks/prop strikes register.
         let gy = terrain.height(self.pos.x, self.pos.z) + 0.06 * spec.vis_scale;
-        if self.pos.y < gy {
+        if self.pos.y <= gy + 0.01 {
             // impact speed into the slope decides land vs crash
             let n = terrain.normal(self.pos.x, self.pos.z);
             if -self.vel.dot(n) > CRASH_GROUND_V {
@@ -5358,9 +5358,14 @@ impl Drone {
             self.vel.x *= fr;
             self.vel.z *= fr;
             // Static friction: when disarmed or at zero throttle on the ground,
-            // don't let slope gravity or wind roll the quad like a car in neutral.
-            if self.crash_t <= 0.0 && (self.rpm <= 2000.0 || self.thr_cmd < 0.05) && self.vel.length() < 1.5 {
-                self.vel = Vec3::ZERO;
+            // brake hard and hold still so slope gravity/wind never roll the quad.
+            if self.crash_t <= 0.0 && (self.rpm <= 2000.0 || self.thr_cmd < 0.05) {
+                let brake = (-18.0 * dt).exp();
+                self.vel.x *= brake;
+                self.vel.z *= brake;
+                if self.vel.length() < 2.0 {
+                    self.vel = Vec3::ZERO;
+                }
             }
         }
         // Check inverted top camera/battery and 4 prop rims against terrain
