@@ -13611,14 +13611,12 @@ async fn main() {
     // original ships one map, so every non-OPTIONS entry launches the race.
     const MENU_TABS: [&str; 5] = ["HOME", "SOLO", "MULTIPLAYER", "CREATION", "OPTIONS"];
     const MENU_TAB_ITEMS: [&[&str]; 5] = [
-        &["SPOTLIGHT", "MASTERCLASS", "WHATS NEW", "NEWS", "TRAINING", "UPDATE", "QUIT"],
+        &["QUICK FLY", "WHATS NEW", "TRAINING", "UPDATE", "QUIT"],
         &[
             "QUICK RACE",
             "FREESTYLE",
-            "QUICK TRYP",
-            "SELECT TRYP MAP",
-            "LAST TRYP",
-            "RANKED",
+            "CHALLENGE",
+            "SELECT MAP",
             "QUIT",
         ],
         &["RANKED", "SPOTLIGHT MULTI", "JOIN SESSION", "QUIT"],
@@ -15130,7 +15128,7 @@ async fn main() {
                             _ => 7,
                         };
                         menu_sel = 0;
-                    } else if row == "SELECT TRYP MAP" {
+                    } else if row == "SELECT MAP" || row == "SELECT TRYP MAP" {
                         list_free = false;
                         menu_sub = 1;
                         menu_world = sel_world;
