@@ -16992,7 +16992,7 @@ async fn main() {
         // top is amber while the countdown runs, green at GO.
         if race_mode != 1 {
             let (pad, pad_yaw) = active_pad();
-            let base_y = pad.y - 0.06;
+            let base_y = pad.y - 0.075;
             let default_pad = pad == Vec3::ZERO && pad_yaw == 0.0;
             let arch_shift = if default_pad { 0.0 } else { 33.0 };
             let m_pad = Mat4::from_translation(Vec3::new(pad.x, base_y, pad.z))
