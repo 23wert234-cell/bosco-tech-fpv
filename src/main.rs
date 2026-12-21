@@ -283,27 +283,27 @@ fn palette_for(world: &str) -> Palette {
         // issue #217: Forges reads hot and sooty - smoky amber sky, cinder
         // and rust ground, dark slag rock
         "Forges" => ([0.58, 0.52, 0.48], [0.56, 0.47, 0.40], [0.44, 0.38, 0.34]),
-        "Stadium" => ([0.35, 0.55, 0.80], [0.80, 0.74, 0.58], [0.70, 0.72, 0.70]),
-        "Alizol" => ([0.40, 0.70, 0.85], [0.50, 0.72, 0.40], [0.72, 0.70, 0.66]),
-        "Bardwell" => ([0.42, 0.60, 0.78], [0.75, 0.72, 0.60], [0.68, 0.68, 0.66]),
+        "Stadium" => ([0.34, 0.56, 0.82], [0.54, 0.68, 0.42], [0.66, 0.68, 0.70]),
+        "Alizol" => ([0.38, 0.68, 0.88], [0.58, 0.70, 0.44], [0.74, 0.70, 0.62]),
+        "Bardwell" => ([0.42, 0.64, 0.86], [0.56, 0.68, 0.44], [0.62, 0.60, 0.56]),
         // issue #217: CementFactory is chalk and dust - milky sky, pale
         // limestone ground, bright quarry faces
         "CementFactory" => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
-        "Luminy" => ([0.42, 0.62, 0.80], [0.80, 0.78, 0.74], [0.70, 0.70, 0.68]),
+        "Luminy" => ([0.36, 0.64, 0.90], [0.76, 0.74, 0.64], [0.82, 0.80, 0.74]),
         // issue #217: MegaBando is a derelict mega-site gone back to
         // nature - grey-green overcast, moss and weeds, stained concrete
         "MegaBando" => ([0.52, 0.58, 0.60], [0.44, 0.50, 0.32], [0.52, 0.54, 0.48]),
-        "Rudersdorf" => ([0.44, 0.60, 0.76], [0.80, 0.79, 0.76], [0.68, 0.68, 0.66]),
-        "ChinaRace" => ([0.40, 0.58, 0.78], [0.80, 0.78, 0.74], [0.68, 0.68, 0.66]),
+        "Rudersdorf" => ([0.48, 0.58, 0.70], [0.68, 0.62, 0.54], [0.56, 0.52, 0.48]),
+        "ChinaRace" => ([0.44, 0.64, 0.84], [0.54, 0.68, 0.46], [0.60, 0.62, 0.64]),
         // issue #217: IronMine is iron-oxide country - pale overcast sky,
         // red ochre spoil, dark hematite rock
         "IronMine" => ([0.50, 0.54, 0.60], [0.64, 0.43, 0.31], [0.46, 0.34, 0.30]),
-        "61RA" => ([0.42, 0.58, 0.76], [0.80, 0.79, 0.76], [0.68, 0.68, 0.66]),
+        "61RA" => ([0.40, 0.62, 0.84], [0.52, 0.68, 0.46], [0.76, 0.74, 0.70]),
         "Paris" => ([0.45, 0.60, 0.78], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
         "Disney" => ([0.42, 0.60, 0.80], [0.50, 0.66, 0.40], [0.70, 0.70, 0.68]),
-        "Festival" => ([0.42, 0.60, 0.80], [0.52, 0.66, 0.40], [0.70, 0.70, 0.68]),
-        "SpecialBeef" => ([0.42, 0.60, 0.80], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
-        "OderTwins" => ([0.44, 0.60, 0.78], [0.80, 0.78, 0.74], [0.68, 0.68, 0.66]),
+        "Festival" => ([0.48, 0.66, 0.88], [0.56, 0.68, 0.36], [0.62, 0.58, 0.52]),
+        "SpecialBeef" => ([0.46, 0.58, 0.74], [0.66, 0.64, 0.60], [0.50, 0.50, 0.52]),
+        "OderTwins" => ([0.46, 0.60, 0.74], [0.62, 0.66, 0.56], [0.54, 0.56, 0.58]),
         // Fjordland: cold sea air, wet dark rock, deep green grass
         "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
         // QuarryValley: dusty quarry floor, anchored by extracted textures
@@ -765,6 +765,16 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "IronMine" => (0.4, [0.78, 0.66, 0.60]),
         "CementFactory" => (0.55, [0.88, 0.88, 0.86]),
         "MegaBando" => (0.5, [0.74, 0.78, 0.74]),
+        "Festival" => (0.5, [0.94, 0.86, 0.72]),
+        "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
+        "Alizol" => (0.5, [0.86, 0.90, 0.92]),
+        "Rudersdorf" => (0.55, [0.82, 0.84, 0.86]),
+        "OderTwins" => (0.55, [0.80, 0.85, 0.88]),
+        "61RA" => (0.5, [0.86, 0.90, 0.94]),
+        "Stadium" => (0.5, [0.84, 0.88, 0.94]),
+        "Bardwell" => (0.5, [0.88, 0.90, 0.86]),
+        "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
+        "Luminy" => (0.45, [0.88, 0.92, 0.96]),
         "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
         _ => (0.55, [0.88, 0.91, 0.95]),
     };
@@ -4931,12 +4941,15 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
         .collect()
 }
 
-/// Sun shafts (issue #85): how strong the AlpineRide god rays are for this
-/// view, 0..1. Only in AlpineRide, only by day, only with the sun below
-/// ~45 degrees, and only while the camera looks roughly toward the sun:
-/// that view-angle fade is the fake occlusion.
+/// Sun shafts (issue #85): how strong the god rays are for this view, 0..1.
+/// Active in forested and golden-hour worlds by day with the sun below
+/// ~45 degrees, and only while looking roughly toward the sun.
 fn shaft_strength(world: &str, night: bool, sun: Vec3, cam_fwd: Vec3) -> f32 {
-    if world != "AlpineRide" || night || sun.y >= 0.7 {
+    let ok = matches!(
+        world,
+        "AlpineRide" | "Fjordland" | "Festival" | "Bardwell" | "ChinaRace" | "Luminy"
+    );
+    if !ok || night || sun.y >= 0.7 {
         return 0.0;
     }
     let d = cam_fwd.normalize_or_zero().dot(sun);
@@ -6360,6 +6373,56 @@ fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
     gates
 }
 
+/// Consumer half of gate-polyline data files (`data/gates/<World>.json`):
+/// when a world/course entry exists, load its exported `[x, y, z, yaw]`
+/// polyline directly so courses track the committed data files; otherwise
+/// fall back to procedural `build_gates`.
+fn load_gates_from_file(world: &str, course: &str, qv_master: bool) -> Option<Vec<Gate>> {
+    const SHAPES: [u8; 26] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 5,
+    ];
+    let path = format!("data/gates/{world}.json");
+    let txt = std::fs::read_to_string(&path).ok()?;
+    let root: serde_json::Value = serde_json::from_str(&txt).ok()?;
+    let arr = root.get("courses")?.get(course)?.get("gates")?.as_array()?;
+    if arr.is_empty() {
+        return None;
+    }
+    let n = arr.len().min(32);
+    let mut gates = Vec::with_capacity(n);
+    for (i, row) in arr.iter().take(n).enumerate() {
+        let vals = row.as_array()?;
+        if vals.len() < 4 {
+            return None;
+        }
+        let x = vals[0].as_f64()? as f32;
+        let y = (vals[1].as_f64()? as f32).max(1.0);
+        let z = vals[2].as_f64()? as f32;
+        let yaw = vals[3].as_f64()? as f32;
+        let shape = if qv_master && i < SHAPES.len() {
+            SHAPES[i]
+        } else if i + 1 == n {
+            5
+        } else if i == 12 && n > 20 {
+            4
+        } else {
+            0
+        };
+        gates.push(Gate { c: Vec3::new(x, y, z), yaw, flash: 0.0, shape });
+    }
+    Some(gates)
+}
+
+fn build_gates_for_course(
+    world: &str,
+    course: &str,
+    seed: f32,
+    qv_master: bool,
+    prof: &CourseProfile,
+) -> Vec<Gate> {
+    load_gates_from_file(world, course, qv_master).unwrap_or_else(|| build_gates(seed, qv_master, prof))
+}
+
 /// lay gates out along the course profile from an explicit shape list
 /// (the CREATION tab's track editor test-flies these)
 fn gates_from_shapes(seed: f32, shapes: &[u8], prof: &CourseProfile) -> Vec<Gate> {
@@ -6580,6 +6643,576 @@ impl Frustum {
 /// Per-family static landmarks, built once per race start off the racing
 /// line (relative to the course centre at that z) and sat on the terrain.
 /// Only boxes: no new mesh formats, drawn with draw_cube.
+/// Stadium identity: race-control timing tower, pit-lane canopy tents,
+/// winners' podium, and course-side red/white trackside barriers and
+/// sponsor hoardings outside the keep-clear band.
+fn stadium_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let steel = Color::new(0.42, 0.44, 0.48, 1.0);
+    let red = Color::new(0.84, 0.20, 0.18, 1.0);
+    let white = Color::new(0.92, 0.92, 0.90, 1.0);
+    let blue = Color::new(0.18, 0.42, 0.78, 1.0);
+    // timing tower + pit-lane tents
+    put(out, 72.0, -340.0, 0.0, 8.0, 18.0, 8.0, steel);
+    put(out, 72.0, -340.0, 18.0, 10.0, 4.0, 10.0, Color::new(0.18, 0.22, 0.28, 1.0));
+    for i in 0..3 {
+        let pz = -460.0 - i as f32 * 24.0;
+        put(out, -76.0, pz, 0.0, 6.0, 3.0, 8.0, white);
+        put(out, -76.0, pz, 3.0, 6.6, 1.0, 8.6, if i % 2 == 0 { red } else { blue });
+    }
+    // course-side dressing every 75 m
+    let off = corridor * 0.5 + 10.0;
+    for i in 0..20 {
+        let z = -120.0 - i as f32 * 75.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                put(out, dx, z, 0.0, 1.0, 1.1, 6.0, red);
+                put(out, dx, z + 6.0, 0.0, 1.0, 1.1, 6.0, white);
+            }
+            1 => {
+                put(out, dx, z, 0.0, 0.4, 2.2, 8.0, blue);
+            }
+            _ => {
+                put(out, dx, z, 0.0, 2.6, 1.4, 1.6, white);
+                put(out, dx, z + 1.2, 0.0, 0.2, 5.0, 0.2, steel);
+            }
+        }
+    }
+}
+
+/// Bardwell identity: wooden pilot launch deck, gate-storage shed,
+/// windsock mast, and course-side practice hoop gates, safety cones and
+/// charging tables outside the keep-clear band.
+fn bardwell_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let wood = Color::new(0.46, 0.34, 0.22, 1.0);
+    let orange = Color::new(0.95, 0.42, 0.10, 1.0);
+    let blue = Color::new(0.20, 0.50, 0.82, 1.0);
+    let white = Color::new(0.92, 0.92, 0.90, 1.0);
+    // wooden pilot launch deck + gate-storage shed + windsock mast
+    put(out, 52.0, -355.0, 0.0, 10.0, 0.6, 14.0, wood);
+    put(out, -68.0, -440.0, 0.0, 12.0, 5.0, 16.0, Color::new(0.50, 0.38, 0.26, 1.0));
+    put(out, -68.0, -440.0, 5.0, 13.0, 1.2, 17.0, Color::new(0.32, 0.34, 0.36, 1.0));
+    put(out, 62.0, -390.0, 0.0, 0.4, 12.0, 0.4, white);
+    put(out, 64.0, -390.0, 11.0, 3.6, 0.8, 0.8, orange);
+    // course-side dressing every 85 m
+    let off = corridor * 0.5 + 10.0;
+    for i in 0..20 {
+        let z = -120.0 - i as f32 * 85.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                // practice hoop gate
+                put(out, dx - 1.5, z, 0.0, 0.4, 3.2, 0.4, blue);
+                put(out, dx + 1.5, z, 0.0, 0.4, 3.2, 0.4, blue);
+                put(out, dx, z, 3.2, 3.4, 0.4, 0.4, orange);
+            }
+            1 => {
+                // safety cones
+                for k in 0..3 {
+                    put(out, dx, z + (k as f32 - 1.0) * 2.2, 0.0, 0.7, 1.0, 0.7, orange);
+                }
+            }
+            _ => {
+                // wooden charging table
+                put(out, dx, z, 0.0, 2.2, 1.0, 3.6, wood);
+            }
+        }
+    }
+}
+
+/// ChinaRace identity: tiered Chinese pavilion with upturned eaves,
+/// red-and-gold park gateway, and course-side red lanterns, stone
+/// balustrades and planters outside the keep-clear band.
+fn chinarace_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let red = Color::new(0.76, 0.16, 0.14, 1.0);
+    let gold = Color::new(0.88, 0.70, 0.22, 1.0);
+    let stone = Color::new(0.72, 0.71, 0.68, 1.0);
+    let slate = Color::new(0.24, 0.26, 0.30, 1.0);
+    // tiered pavilion overlooking the river
+    let (px, pz) = (78.0f32, -440.0f32);
+    put(out, px, pz, 0.0, 16.0, 1.4, 16.0, stone);
+    for &(ox, oz) in &[(-5.0f32, -5.0f32), (5.0, -5.0), (-5.0, 5.0), (5.0, 5.0)] {
+        put(out, px + ox, pz + oz, 1.4, 0.9, 6.0, 0.9, red);
+    }
+    put(out, px, pz, 7.4, 18.0, 1.4, 18.0, slate);
+    put(out, px, pz, 8.8, 12.0, 4.0, 12.0, red);
+    put(out, px, pz, 12.8, 14.0, 1.4, 14.0, slate);
+    put(out, px, pz, 14.2, 1.2, 3.0, 1.2, gold);
+    // course-side dressing every 80 m
+    let off = corridor * 0.5 + 10.0;
+    for i in 0..20 {
+        let z = -120.0 - i as f32 * 80.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                put(out, dx, z, 0.0, 0.4, 4.4, 0.4, slate);
+                put(out, dx - sd * 0.7, z, 3.6, 0.9, 1.2, 0.9, red);
+            }
+            1 => {
+                put(out, dx, z, 0.0, 0.6, 1.2, 8.0, stone);
+            }
+            _ => {
+                put(out, dx, z, 0.0, 2.6, 1.0, 2.6, stone);
+                put(out, dx, z, 1.0, 2.0, 1.4, 2.0, Color::new(0.20, 0.46, 0.22, 1.0));
+            }
+        }
+    }
+}
+
+/// Luminy identity: modernist Mediterranean campus blocks with sun-louvers,
+/// outdoor sports court, and course-side limestone walls, lamp standards
+/// and pine planters outside the keep-clear band.
+fn luminy_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let lime = Color::new(0.86, 0.84, 0.78, 1.0);
+    let louver = Color::new(0.46, 0.48, 0.52, 1.0);
+    let court = Color::new(0.68, 0.36, 0.26, 1.0);
+    let pine = Color::new(0.16, 0.36, 0.18, 1.0);
+    // modernist campus blocks + outdoor sports court
+    put(out, -84.0, -480.0, 0.0, 24.0, 12.0, 38.0, lime);
+    put(out, -84.0, -480.0, 12.0, 25.0, 1.2, 39.0, louver);
+    put(out, 74.0, -460.0, -0.3, 24.0, 0.4, 38.0, court);
+    // course-side dressing every 85 m
+    let off = corridor * 0.5 + 10.0;
+    for i in 0..20 {
+        let z = -120.0 - i as f32 * 85.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                put(out, dx, z, 0.0, 0.8, 1.4, 8.0, lime);
+            }
+            1 => {
+                put(out, dx, z, 0.0, 0.4, 6.5, 0.4, louver);
+                put(out, dx - sd * 0.5, z, 6.5, 1.2, 0.4, 0.6, lime);
+            }
+            _ => {
+                put(out, dx, z, 0.0, 2.4, 0.8, 2.4, lime);
+                put(out, dx, z, 0.8, 1.8, 2.6, 1.8, pine);
+            }
+        }
+    }
+}
+
+/// Alizol identity: tank farm with catwalk bridges, flare stack with
+/// glowing tip, pipe manifolds, and course-side valve stations and
+/// drum pallets outside the keep-clear band.
+fn alizol_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let steel = Color::new(0.46, 0.48, 0.50, 1.0);
+    let conc = Color::new(0.58, 0.56, 0.52, 1.0);
+    let rust = Color::new(0.52, 0.30, 0.20, 1.0);
+    let yellow = Color::new(0.88, 0.72, 0.14, 1.0);
+    // expanded tank farm + catwalk + flare stack
+    for &(tx, tz, h, r) in &[(68.0f32, -460.0f32, 13.0f32, 7.0f32), (82.0, -460.0, 11.0, 6.0), (75.0, -482.0, 14.0, 7.5)] {
+        put(out, tx, tz, 0.0, r, h, r, steel);
+        put(out, tx, tz, h, r * 1.04, 0.6, r * 1.04, conc);
+    }
+    put(out, 75.0, -460.0, 11.5, 16.0, 0.5, 2.0, rust);
+    put(out, -85.0, -520.0, 0.0, 1.8, 36.0, 1.8, steel);
+    put(out, -85.0, -520.0, 36.0, 2.2, 1.8, 2.2, Color::new(1.0, 0.52, 0.12, 1.0));
+    // course-side dressing every 85 m
+    let off = corridor * 0.5 + 10.0;
+    for i in 0..20 {
+        let z = -120.0 - i as f32 * 85.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                put(out, dx, z, 0.0, 2.0, 1.2, 12.0, conc);
+                put(out, dx, z, 1.2, 1.2, 1.2, 12.0, steel);
+            }
+            1 => {
+                put(out, dx, z, 0.0, 2.2, 1.6, 2.2, yellow);
+                put(out, dx + sd * 2.0, z, 0.0, 0.4, 1.4, 0.4, yellow);
+            }
+            _ => {
+                put(out, dx, z, 0.0, 2.4, 0.4, 2.4, conc);
+                put(out, dx, z, 0.4, 1.0, 1.2, 1.0, rust);
+                put(out, dx + sd * 1.2, z + 0.6, 0.4, 1.0, 1.2, 1.0, steel);
+            }
+        }
+    }
+}
+
+/// Rudersdorf identity: Hoffmann brickworks kiln hall, water tower,
+/// brick cottages, and course-side brick pallets, sleepers and clay
+/// mounds outside the keep-clear band.
+fn rudersdorf_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let brick = Color::new(0.60, 0.34, 0.24, 1.0);
+    let dark = Color::new(0.28, 0.28, 0.30, 1.0);
+    let conc = Color::new(0.56, 0.55, 0.52, 1.0);
+    let wood = Color::new(0.42, 0.30, 0.18, 1.0);
+    // Hoffmann kiln hall + water tower
+    put(out, -84.0, -480.0, 0.0, 26.0, 9.0, 40.0, brick);
+    put(out, -84.0, -480.0, 9.0, 27.0, 2.4, 41.0, dark);
+    put(out, 90.0, -540.0, 0.0, 5.0, 22.0, 5.0, conc);
+    put(out, 90.0, -540.0, 22.0, 8.5, 5.0, 8.5, brick);
+    // course-side dressing every 85 m
+    let off = corridor * 0.5 + 10.0;
+    for i in 0..20 {
+        let z = -120.0 - i as f32 * 85.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                put(out, dx, z, 0.0, 2.6, 1.8, 2.6, brick);
+                put(out, dx + sd * 2.8, z, 0.0, 2.6, 1.4, 2.6, brick);
+            }
+            1 => {
+                for k in 0..3 {
+                    put(out, dx, z + (k as f32 - 1.0) * 1.4, 0.0, 3.0, 0.6, 0.8, wood);
+                }
+            }
+            _ => {
+                put(out, dx, z, 0.0, 5.0, 1.6, 5.0, Color::new(0.56, 0.44, 0.34, 1.0));
+                put(out, dx, z, 1.6, 3.0, 1.0, 3.0, Color::new(0.50, 0.40, 0.30, 1.0));
+            }
+        }
+    }
+}
+
+/// OderTwins identity: river slab under the bridge, turbine hall, coal
+/// bunker, and course-side transformers, cable reels and pipe trestles
+/// outside the keep-clear band.
+fn odertwins_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let steel = Color::new(0.38, 0.42, 0.46, 1.0);
+    let conc = Color::new(0.56, 0.56, 0.54, 1.0);
+    let coal = Color::new(0.16, 0.17, 0.18, 1.0);
+    let band = Color::new(0.84, 0.22, 0.18, 1.0);
+    // river under the bridge + red aviation bands on twin stacks
+    put(out, -80.0, -300.0, -1.6, 38.0, 0.5, 160.0, Color::new(0.18, 0.36, 0.46, 1.0));
+    put(out, 60.0, -320.0, 28.0, 6.4, 3.0, 6.4, band);
+    put(out, 72.0, -320.0, 28.0, 6.4, 3.0, 6.4, band);
+    // turbine hall + coal bunker
+    put(out, 92.0, -440.0, 0.0, 24.0, 14.0, 38.0, conc);
+    put(out, 92.0, -440.0, 14.0, 25.0, 1.8, 39.0, steel);
+    put(out, -82.0, -520.0, 0.0, 18.0, 4.0, 18.0, coal);
+    // course-side dressing every 85 m
+    let off = corridor * 0.5 + 10.0;
+    for i in 0..20 {
+        let z = -120.0 - i as f32 * 85.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                put(out, dx, z, 0.0, 3.2, 2.8, 3.2, steel);
+                put(out, dx, z, 2.8, 0.6, 1.2, 0.6, conc);
+            }
+            1 => {
+                put(out, dx, z, 0.0, 2.2, 2.2, 1.4, Color::new(0.55, 0.42, 0.26, 1.0));
+            }
+            _ => {
+                put(out, dx, z, 0.0, 4.8, 1.8, 4.8, coal);
+            }
+        }
+    }
+}
+
+/// 61RA identity: French urban sports complex with gymnasium hall,
+/// bleachers, apartment blocks, and course-side benches, streetlamps
+/// and bollards outside the keep-clear band.
+fn s61ra_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let conc = Color::new(0.76, 0.74, 0.70, 1.0);
+    let roof = Color::new(0.32, 0.36, 0.42, 1.0);
+    let turf = Color::new(0.22, 0.52, 0.26, 1.0);
+    let wood = Color::new(0.45, 0.34, 0.24, 1.0);
+    let lamp = Color::new(0.28, 0.30, 0.34, 1.0);
+    // gymnasium hall + sports pitch
+    put(out, -76.0, -480.0, 0.0, 26.0, 10.0, 36.0, conc);
+    put(out, -76.0, -480.0, 10.0, 27.0, 1.6, 37.0, roof);
+    put(out, 74.0, -420.0, -0.3, 30.0, 0.4, 52.0, turf);
+    // course-side dressing every 80 m
+    let off = corridor * 0.5 + 10.0;
+    for i in 0..20 {
+        let z = -120.0 - i as f32 * 80.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                put(out, dx, z, 0.0, 3.6, 0.8, 1.0, wood);
+            }
+            1 => {
+                put(out, dx, z, 0.0, 0.4, 7.0, 0.4, lamp);
+                put(out, dx - sd * 0.6, z, 7.0, 1.4, 0.4, 0.6, Color::new(0.95, 0.92, 0.75, 1.0));
+            }
+            _ => {
+                for k in 0..3 {
+                    put(out, dx, z + (k as f32 - 1.0) * 2.4, 0.0, 0.5, 1.1, 0.5, conc);
+                }
+            }
+        }
+    }
+}
+
+/// Course-side dressing and signature landmarks for the 8 original /
+/// freestyle worlds so all 22 maps have rich, recognisable trackside
+/// detail outside the obstacle keep-clear band.
+fn original_world_dressing(
+    world: &str,
+    out: &mut Vec<Landmark>,
+    put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color),
+    corridor: f32,
+) {
+    let off = corridor * 0.5 + 10.0;
+    let c = |r, g, b| Color::new(r, g, b, 1.0);
+    match world {
+        "QuarryValley" => {
+            // haul trucks, crusher hopper & conveyor spine
+            put(out, -78.0, -420.0, 0.0, 18.0, 11.0, 22.0, c(0.46, 0.44, 0.40));
+            put(out, -78.0, -455.0, 6.0, 4.0, 2.0, 48.0, c(0.55, 0.54, 0.50));
+            for i in 0..18 {
+                let z = -120.0 - i as f32 * 85.0;
+                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let dx = sd * off;
+                match i % 3 {
+                    0 => {
+                        put(out, dx, z, 0.0, 4.2, 2.2, 6.4, c(0.84, 0.66, 0.14));
+                        put(out, dx, z + 1.0, 2.2, 3.6, 1.4, 2.6, c(0.28, 0.28, 0.30));
+                    }
+                    1 => put(out, dx, z, 0.0, 4.8, 2.0, 4.8, c(0.60, 0.56, 0.48)),
+                    _ => put(out, dx, z, 0.0, 1.4, 1.2, 5.0, c(0.76, 0.72, 0.64)),
+                }
+            }
+        }
+        "AlpineRide" => {
+            // cable-car pylons + alpine refuge hut
+            for z in [-240.0f32, -460.0, -680.0] {
+                put(out, -76.0, z, 0.0, 2.0, 24.0, 2.0, c(0.34, 0.36, 0.38));
+                put(out, -76.0, z, 24.0, 8.0, 1.0, 1.4, c(0.34, 0.36, 0.38));
+            }
+            for i in 0..18 {
+                let z = -120.0 - i as f32 * 85.0;
+                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let dx = sd * off;
+                if i % 2 == 0 {
+                    put(out, dx, z, 0.0, 2.8, 1.8, 2.8, c(0.50, 0.50, 0.52));
+                } else {
+                    put(out, dx, z, 0.0, 0.6, 1.2, 6.0, c(0.45, 0.32, 0.20));
+                }
+            }
+        }
+        "DesertLostTemple" => {
+            // desert camp tents + obelisk markers
+            put(out, 78.0, -420.0, 0.0, 10.0, 4.0, 14.0, c(0.84, 0.76, 0.60));
+            for i in 0..18 {
+                let z = -120.0 - i as f32 * 85.0;
+                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let dx = sd * off;
+                if i % 2 == 0 {
+                    put(out, dx, z, 0.0, 1.6, 5.5, 1.6, c(0.76, 0.64, 0.44));
+                } else {
+                    put(out, dx, z, 0.0, 2.6, 1.6, 2.6, c(0.68, 0.56, 0.38));
+                }
+            }
+        }
+        "WinterMood" => {
+            // ski-lift towers + snow-cannon posts
+            for z in [-220.0f32, -420.0, -620.0] {
+                put(out, 74.0, z, 0.0, 1.6, 18.0, 1.6, c(0.35, 0.38, 0.44));
+                put(out, 74.0, z, 18.0, 6.0, 0.8, 1.2, c(0.86, 0.24, 0.20));
+            }
+            for i in 0..18 {
+                let z = -120.0 - i as f32 * 85.0;
+                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let dx = sd * off;
+                if i % 2 == 0 {
+                    put(out, dx, z, 0.0, 0.4, 3.2, 0.4, c(0.90, 0.30, 0.16));
+                } else {
+                    put(out, dx, z, 0.0, 2.2, 1.2, 4.0, c(0.88, 0.92, 0.96));
+                }
+            }
+        }
+        "SanCarlo" => {
+            // coastal lighthouse + promenade palms/planters
+            put(out, 96.0, -480.0, 0.0, 5.0, 26.0, 5.0, c(0.94, 0.94, 0.92));
+            put(out, 96.0, -480.0, 26.0, 5.6, 3.0, 5.6, c(0.82, 0.18, 0.16));
+            put(out, 96.0, -480.0, 29.0, 3.6, 2.4, 3.6, c(1.0, 0.94, 0.60));
+            for i in 0..18 {
+                let z = -120.0 - i as f32 * 85.0;
+                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let dx = sd * off;
+                put(out, dx, z, 0.0, 2.0, 1.0, 4.0, c(0.82, 0.78, 0.72));
+                if i % 3 == 0 {
+                    put(out, dx, z, 1.0, 0.5, 4.5, 0.5, c(0.42, 0.30, 0.20));
+                    put(out, dx, z, 5.5, 3.2, 1.2, 3.2, c(0.22, 0.48, 0.22));
+                }
+            }
+        }
+        "Paris" => {
+            // Arc de Triomphe silhouette + boulevard streetlamps & kiosks
+            let (ax, az) = (-74.0f32, -520.0f32);
+            put(out, ax - 7.0, az, 0.0, 6.0, 18.0, 10.0, c(0.82, 0.78, 0.70));
+            put(out, ax + 7.0, az, 0.0, 6.0, 18.0, 10.0, c(0.82, 0.78, 0.70));
+            put(out, ax, az, 12.0, 20.0, 8.0, 10.0, c(0.82, 0.78, 0.70));
+            for i in 0..18 {
+                let z = -120.0 - i as f32 * 85.0;
+                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let dx = sd * off;
+                if i % 2 == 0 {
+                    put(out, dx, z, 0.0, 0.35, 6.0, 0.35, c(0.18, 0.22, 0.20));
+                    put(out, dx - sd * 0.5, z, 6.0, 1.0, 0.5, 0.6, c(1.0, 0.90, 0.60));
+                } else {
+                    put(out, dx, z, 0.0, 2.4, 2.8, 3.2, c(0.22, 0.30, 0.24));
+                }
+            }
+        }
+        "Disney" => {
+            // carousel pavilion + topiary planters
+            put(out, 74.0, -480.0, 0.0, 14.0, 2.0, 14.0, c(0.88, 0.84, 0.80));
+            put(out, 74.0, -480.0, 2.0, 1.4, 7.0, 1.4, c(0.90, 0.74, 0.22));
+            put(out, 74.0, -480.0, 9.0, 15.0, 3.0, 15.0, c(0.82, 0.26, 0.34));
+            for i in 0..18 {
+                let z = -120.0 - i as f32 * 85.0;
+                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let dx = sd * off;
+                put(out, dx, z, 0.0, 2.2, 0.8, 2.2, c(0.84, 0.80, 0.76));
+                put(out, dx, z, 0.8, 1.8, 2.2, 1.8, c(0.20, 0.50, 0.24));
+            }
+        }
+        "Fjordland" => {
+            // coastal lighthouse + timber pier bollards
+            put(out, -86.0, -520.0, 0.0, 4.5, 22.0, 4.5, c(0.90, 0.90, 0.88));
+            put(out, -86.0, -520.0, 22.0, 5.0, 2.6, 5.0, c(0.76, 0.18, 0.16));
+            for i in 0..18 {
+                let z = -120.0 - i as f32 * 85.0;
+                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let dx = sd * off;
+                if i % 2 == 0 {
+                    put(out, dx, z, 0.0, 2.4, 1.6, 2.4, c(0.38, 0.40, 0.42));
+                } else {
+                    put(out, dx, z, 0.0, 0.5, 1.4, 0.5, c(0.45, 0.34, 0.24));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Festival identity: main festival stage with truss towers and glowing
+/// rig, DJ tent, observation wheel tower, and course-side vendor tents,
+/// speaker stacks, generators and flagpoles outside the keep-clear band.
+fn festival_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let truss = Color::new(0.24, 0.25, 0.28, 1.0);
+    let stage = Color::new(0.16, 0.16, 0.18, 1.0);
+    let spk = Color::new(0.12, 0.12, 0.14, 1.0);
+    let tents = [
+        Color::new(0.88, 0.24, 0.32, 1.0),
+        Color::new(0.20, 0.65, 0.85, 1.0),
+        Color::new(0.92, 0.72, 0.16, 1.0),
+        Color::new(0.30, 0.75, 0.42, 1.0),
+    ];
+    let lights = [
+        Color::new(0.20, 0.90, 1.00, 1.0),
+        Color::new(0.98, 0.25, 0.70, 1.0),
+        Color::new(1.00, 0.82, 0.20, 1.0),
+    ];
+    // main stage on the right of the course
+    let (sx, sz) = (88.0f32, -340.0f32);
+    put(out, sx, sz, 0.0, 22.0, 2.4, 34.0, stage);
+    put(out, sx + 9.0, sz, 2.4, 2.0, 14.0, 30.0, truss);
+    for oz in [-16.0f32, 16.0] {
+        put(out, sx - 8.0, sz + oz, 2.4, 1.4, 14.0, 1.4, truss);
+        put(out, sx - 9.0, sz + oz * 1.15, 0.0, 4.0, 10.0, 4.0, spk);
+    }
+    put(out, sx, sz, 16.4, 18.0, 1.4, 34.0, truss);
+    for k in 0..5 {
+        put(out, sx - 8.2, sz - 12.0 + k as f32 * 6.0, 15.2, 0.8, 1.0, 2.2, lights[k % 3]);
+    }
+    // DJ tent on the opposite side
+    put(out, -85.0, -520.0, 0.0, 16.0, 6.0, 18.0, tents[1]);
+    put(out, -85.0, -520.0, 6.0, 17.0, 2.0, 19.0, tents[2]);
+    // observation wheel tower further downrange
+    put(out, 110.0, -680.0, 0.0, 3.0, 38.0, 3.0, truss);
+    put(out, 118.0, -680.0, 0.0, 3.0, 38.0, 3.0, truss);
+    for k in 0..6 {
+        let ang = k as f32 * std::f32::consts::TAU / 6.0;
+        put(out, 114.0 + ang.cos() * 11.0, -680.0 + ang.sin() * 11.0, 24.0 + ang.sin() * 11.0, 2.4, 2.4, 2.4, tents[k % 4]);
+    }
+    // course-side dressing every 80 m, alternating sides
+    let off = corridor * 0.5 + 10.0;
+    for i in 0..22 {
+        let z = -120.0 - i as f32 * 80.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 4 {
+            0 => {
+                // vendor / pit pop-up tent
+                put(out, dx, z, 0.0, 4.4, 2.6, 4.4, Color::new(0.88, 0.86, 0.82, 1.0));
+                put(out, dx, z, 2.6, 5.0, 1.0, 5.0, tents[i % 4]);
+            }
+            1 => {
+                // speaker stack
+                put(out, dx, z, 0.0, 2.2, 4.2, 2.2, spk);
+                put(out, dx, z, 4.2, 2.0, 1.2, 2.0, truss);
+            }
+            2 => {
+                // festival flagpole with bright pennant
+                put(out, dx, z, 0.0, 0.3, 9.0, 0.3, truss);
+                put(out, dx + sd * 0.9, z, 7.2, 1.6, 1.2, 0.2, tents[(i + 1) % 4]);
+            }
+            _ => {
+                // generator + cable box
+                put(out, dx, z, 0.0, 2.6, 1.6, 3.6, Color::new(0.28, 0.42, 0.52, 1.0));
+                put(out, dx + sd * 1.8, z, 0.0, 1.0, 0.8, 1.4, lights[2]);
+            }
+        }
+    }
+}
+
+/// SpecialBeef identity: open-bay steel warehouses, stacked shipping
+/// container towers, sponsor gantry, and course-side jersey barriers,
+/// pallets, cable reels and containers outside the keep-clear band.
+fn specialbeef_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+    let steel = Color::new(0.36, 0.39, 0.44, 1.0);
+    let roof = Color::new(0.26, 0.28, 0.32, 1.0);
+    let conc = Color::new(0.62, 0.61, 0.58, 1.0);
+    let cont = [
+        Color::new(0.72, 0.18, 0.16, 1.0),
+        Color::new(0.16, 0.38, 0.64, 1.0),
+        Color::new(0.80, 0.60, 0.14, 1.0),
+        Color::new(0.18, 0.52, 0.46, 1.0),
+    ];
+    // twin steel warehouses
+    for &(wx, wz) in &[(85.0f32, -300.0f32), (-90.0, -540.0)] {
+        put(out, wx, wz, 0.0, 24.0, 11.0, 34.0, steel);
+        put(out, wx, wz, 11.0, 25.0, 1.6, 35.0, roof);
+        put(out, wx, wz, 12.6, 12.0, 1.8, 28.0, Color::new(0.74, 0.80, 0.86, 1.0));
+    }
+    // stacked shipping container towers
+    for &(cx, cz) in &[(-80.0f32, -420.0f32), (90.0, -660.0)] {
+        for level in 0..3 {
+            put(out, cx, cz, level as f32 * 2.8, 3.0, 2.8, 12.0, cont[level % 4]);
+            put(out, cx + 4.0, cz + 2.0, level as f32 * 2.8, 3.0, 2.8, 12.0, cont[(level + 2) % 4]);
+        }
+    }
+    // sponsor gantry frame
+    put(out, -70.0, -240.0, 0.0, 1.2, 11.0, 1.2, steel);
+    put(out, -70.0, -254.0, 0.0, 1.2, 11.0, 1.2, steel);
+    put(out, -70.0, -247.0, 8.0, 1.0, 4.0, 15.0, cont[0]);
+    // course-side dressing every 75 m
+    let off = corridor * 0.5 + 10.0;
+    for i in 0..22 {
+        let z = -110.0 - i as f32 * 75.0;
+        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let dx = sd * off;
+        match i % 3 {
+            0 => {
+                put(out, dx, z, 0.0, 2.8, 2.6, 6.4, cont[i % 4]);
+            }
+            1 => {
+                put(out, dx, z, 0.0, 1.2, 1.1, 4.6, conc);
+                put(out, dx + sd * 1.6, z, 0.0, 1.2, 1.1, 4.6, conc);
+            }
+            _ => {
+                put(out, dx, z, 0.0, 2.4, 1.8, 2.4, Color::new(0.55, 0.40, 0.24, 1.0));
+                put(out, dx + sd * 2.0, z + 1.0, 0.0, 1.6, 1.2, 1.6, cont[2]);
+            }
+        }
+    }
+}
+
 /// MegaBando identity (issue #217): the "bando" itself - a gutted
 /// five-storey concrete skeleton with missing slabs and rebar stubs, a
 /// toppling water tower, graffiti walls, and course-side rubble, burnt-out
@@ -7405,6 +8038,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             for i in 0..3 {
                 put(&mut out, -45.0 + i as f32 * 10.0, -250.0, 0.0, 8.0, 4.0, 0.6, conc); // SM_Wall_*
             }
+            alizol_dressing(&mut out, &put, prof.corridor);
         }
         "CementFactory" => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
@@ -7443,6 +8077,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, 80.0, -320.0, 0.0, 3.0, 20.0, 3.0, brick); // SM_Chimney_01
             put(&mut out, 86.0, -326.0, 0.0, 3.0, 20.0, 3.0, brick);
             put(&mut out, -60.0, -280.0, 0.0, 8.0, 14.0, 8.0, conc); // SM_Cylinder_Facade
+            rudersdorf_dressing(&mut out, &put, prof.corridor);
         }
         "Stadium" => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
@@ -7460,6 +8095,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                 put(&mut out, 95.0, -250.0 - i as f32 * 50.0, 0.0, 0.5, 3.0, 40.0, wood); // SM_StadiumWoodFence
                 put(&mut out, -95.0, -250.0 - i as f32 * 50.0, 0.0, 0.5, 3.0, 40.0, wood);
             }
+            stadium_dressing(&mut out, &put, prof.corridor);
         }
         "61RA" => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
@@ -7471,6 +8107,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             }
             put(&mut out, 50.0, -300.0, 0.0, 6.0, 1.0, 0.6, wood); // SM_Banc
             put(&mut out, -50.0, -300.0, 0.0, 6.0, 1.0, 0.6, wood);
+            s61ra_dressing(&mut out, &put, prof.corridor);
         }
         "Forges" => {
             let dark = Color::new(0.25, 0.26, 0.27, 1.0);
@@ -7492,6 +8129,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, -40.0, -300.0, 6.0, 40.0, 2.0, 8.0, conc); // bridge deck
             put(&mut out, -55.0, -300.0, 0.0, 3.0, 8.0, 3.0, conc);
             put(&mut out, -25.0, -300.0, 0.0, 3.0, 8.0, 3.0, conc);
+            odertwins_dressing(&mut out, &put, prof.corridor);
         }
         "MegaBando" => {
             let steel = Color::new(0.42, 0.44, 0.46, 1.0);
@@ -7529,6 +8167,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             for i in 0..4 {
                 put(&mut out, -50.0 - i as f32 * 6.0, -260.0, 0.0, 1.2, 7.0, 1.2, brick);
             }
+            chinarace_dressing(&mut out, &put, prof.corridor);
         }
         "Luminy" => {
             let water = Color::new(0.20, 0.45, 0.55, 1.0);
@@ -7543,6 +8182,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             for i in 0..5 {
                 put(&mut out, -40.0 - i as f32 * 10.0, -360.0, 0.0, 0.4, 2.0, 8.0, conc); // SM_Fence_1
             }
+            luminy_dressing(&mut out, &put, prof.corridor);
         }
         "Bardwell" => {
             let wood = Color::new(0.45, 0.34, 0.24, 1.0);
@@ -7578,9 +8218,17 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                 put(&mut out, tx, tz, 0.0, 0.8, 3.0, 0.8, trunk); // SM_Ash_Tree / Beech
                 put(&mut out, tx, tz, 3.0, 3.0, 3.0, 3.0, canopy);
             }
+            bardwell_dressing(&mut out, &put, prof.corridor);
+        }
+        "Festival" => {
+            festival_dressing(&mut out, &put, prof.corridor);
+        }
+        "SpecialBeef" => {
+            specialbeef_dressing(&mut out, &put, prof.corridor);
         }
         _ => {}
     }
+    original_world_dressing(&pal.world, &mut out, &put, prof.corridor);
     out
 }
 
@@ -7910,7 +8558,7 @@ fn add_tree_cards(o: &Obstacle, pal: &Palette, verts: &mut Vec<Vertex>, idx: &mu
             // issue #215: leaf cards ride the tree's own canopy volumes, so
             // the fringe follows the varied silhouette
             let leaves: Vec<_> = tree_parts(o, pal).into_iter().filter(|q| q.3 == TreePart::Leaf).collect();
-            let total = if o.sp == Species::Pine { 14 } else { 18 };
+            let total = if o.sp == Species::Pine { 20 } else { 26 };
             for k in 0..total {
                 let (off, size, col, _) = leaves[k % leaves.len()];
                 let a = rnd() * std::f32::consts::TAU;
@@ -7928,8 +8576,8 @@ fn add_tree_cards(o: &Obstacle, pal: &Palette, verts: &mut Vec<Vertex>, idx: &mu
             let lean = vn_hash(p.x * 0.13, p.z * 0.17, 5.3) * std::f32::consts::TAU;
             let ld = Vec3::new(lean.cos(), 0.0, lean.sin()) * r * (0.25 + 0.35 * vn_hash(p.x * 0.29, p.z * 0.11, 8.1));
             let c0 = up(r * 4.0) + ld;
-            for k in 0..8u32 {
-                let a = k as f32 / 8.0 * std::f32::consts::TAU + (rnd() - 0.5) * 0.5;
+            for k in 0..10u32 {
+                let a = k as f32 / 10.0 * std::f32::consts::TAU + (rnd() - 0.5) * 0.5;
                 let d = Vec3::new(a.cos(), 0.0, a.sin());
                 let w = Vec3::new(-a.sin(), 0.0, a.cos());
                 add_card(
@@ -8073,12 +8721,23 @@ uniform sampler2D Texture;
 uniform vec3 CamPos;
 uniform vec3 FogColor;
 uniform vec2 FogRange;
+uniform vec3 SunDir;
+uniform vec3 SunColor;
 void main() {
     vec4 c = color * texture2D(Texture, uv);
-    float d = length(wpos - CamPos);
+    vec3 view = wpos - CamPos;
+    float d = length(view);
+    vec3 vdir = view / max(d, 0.001);
     float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     f = f * f * (3.0 - 2.0 * f);
-    gl_FragColor = vec4(mix(c.rgb, FogColor, f * 0.92), c.a);
+    // subtle valley mist + warm sun in-scattering in distant aerial haze
+    float valley = exp(-max(wpos.y + 8.0, 0.0) * 0.022) * 0.12 * clamp(d / 280.0, 0.0, 1.0);
+    float haze_amt = clamp(f * 0.92 + valley, 0.0, 0.95);
+    float sun_glow = pow(max(dot(vdir, normalize(SunDir)), 0.0), 6.0);
+    vec3 fog_lit = mix(FogColor, SunColor, sun_glow * 0.35);
+    // gentle filmic S-curve contrast on lit world geometry
+    vec3 lit = mix(c.rgb, c.rgb * c.rgb * (3.0 - 2.0 * c.rgb), 0.16);
+    gl_FragColor = vec4(mix(lit, fog_lit, haze_amt), c.a);
 }"#;
 
 fn load_fog_material() -> Option<Material> {
@@ -8098,6 +8757,8 @@ fn load_fog_material() -> Option<Material> {
             UniformDesc::new("CamPos", UniformType::Float3),
             UniformDesc::new("FogColor", UniformType::Float3),
             UniformDesc::new("FogRange", UniformType::Float2),
+            UniformDesc::new("SunDir", UniformType::Float3),
+            UniformDesc::new("SunColor", UniformType::Float3),
         ],
         ..Default::default()
     };
@@ -9044,24 +9705,46 @@ fn build_quad_mesh() -> Mesh {
             is.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
         }
     };
-    let carbon = Color::new(0.13, 0.13, 0.14, 1.0);
-    let plate = Color::new(0.2, 0.2, 0.22, 1.0);
-    let motor = Color::new(0.75, 0.75, 0.78, 1.0);
-    let accent = Color::new(0.95, 0.45, 0.1, 1.0);
-    add_box(Vec3::ZERO, Vec3::new(0.035, 0.004, 0.06), 0.0, carbon);
-    add_box(Vec3::new(0.0, 0.03, 0.0), Vec3::new(0.03, 0.003, 0.05), 0.0, plate);
-    // stack between the plates
-    add_box(Vec3::new(0.0, 0.016, 0.005), Vec3::new(0.022, 0.011, 0.028), 0.0, Color::new(0.18, 0.18, 0.2, 1.0));
-    // battery on top, accent coloured so the airframe reads at range
-    add_box(Vec3::new(0.0, 0.05, 0.01), Vec3::new(0.017, 0.016, 0.04), 0.0, accent);
-    // camera pod at the nose (-z)
-    add_box(Vec3::new(0.0, 0.017, -0.058), Vec3::new(0.012, 0.012, 0.01), 0.0, Color::new(0.08, 0.08, 0.09, 1.0));
+    let carbon = Color::new(0.11, 0.11, 0.12, 1.0);
+    let plate = Color::new(0.18, 0.19, 0.21, 1.0);
+    let motor = Color::new(0.68, 0.70, 0.74, 1.0);
+    let copper = Color::new(0.76, 0.44, 0.18, 1.0);
+    let accent = Color::new(0.95, 0.42, 0.10, 1.0);
+    let standoff = Color::new(0.78, 0.18, 0.16, 1.0);
+    let lens = Color::new(0.05, 0.14, 0.24, 1.0);
+    let strap = Color::new(0.08, 0.08, 0.09, 1.0);
+    let led = Color::new(0.20, 0.95, 0.65, 1.0);
+    // bottom + top carbon plates
+    add_box(Vec3::ZERO, Vec3::new(0.036, 0.004, 0.062), 0.0, carbon);
+    add_box(Vec3::new(0.0, 0.030, 0.0), Vec3::new(0.030, 0.003, 0.052), 0.0, plate);
+    // 4 anodized standoffs between plates
+    for &(sx, sz) in &[(-0.024f32, -0.042f32), (0.024, -0.042), (-0.024, 0.042), (0.024, 0.042)] {
+        add_box(Vec3::new(sx, 0.015, sz), Vec3::new(0.0028, 0.013, 0.0028), 0.0, standoff);
+    }
+    // FC/ESC stack + gold/copper pad strip
+    add_box(Vec3::new(0.0, 0.016, 0.004), Vec3::new(0.022, 0.011, 0.028), 0.0, Color::new(0.16, 0.18, 0.22, 1.0));
+    add_box(Vec3::new(0.0, 0.016, 0.004), Vec3::new(0.024, 0.003, 0.022), 0.0, copper);
+    // 6S LiPo battery on top + rubberized battery strap
+    add_box(Vec3::new(0.0, 0.050, 0.014), Vec3::new(0.017, 0.016, 0.038), 0.0, accent);
+    add_box(Vec3::new(0.0, 0.050, 0.014), Vec3::new(0.019, 0.017, 0.007), 0.0, strap);
+    // GoPro-style action cam mount on the nose top plate
+    add_box(Vec3::new(0.0, 0.045, -0.036), Vec3::new(0.016, 0.013, 0.011), 0.0, Color::new(0.14, 0.14, 0.16, 1.0));
+    add_box(Vec3::new(-0.005, 0.046, -0.047), Vec3::new(0.007, 0.007, 0.002), 0.0, lens);
+    // FPV micro-camera pod + lens at the nose (-z)
+    add_box(Vec3::new(0.0, 0.017, -0.058), Vec3::new(0.012, 0.012, 0.010), 0.0, Color::new(0.08, 0.08, 0.09, 1.0));
+    add_box(Vec3::new(0.0, 0.017, -0.068), Vec3::new(0.006, 0.006, 0.002), 0.0, lens);
+    // Rear VTX lollipop antenna + RX T-antenna + status LED bar
+    add_box(Vec3::new(0.012, 0.046, 0.054), Vec3::new(0.0025, 0.018, 0.0025), 0.0, strap);
+    add_box(Vec3::new(0.012, 0.066, 0.054), Vec3::new(0.0065, 0.007, 0.0065), 0.0, standoff);
+    add_box(Vec3::new(0.0, 0.018, 0.062), Vec3::new(0.028, 0.0025, 0.0025), 0.0, strap);
+    add_box(Vec3::new(0.0, 0.012, 0.058), Vec3::new(0.020, 0.003, 0.003), 0.0, led);
     for k in 0..4 {
         let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
         let dir = Vec3::new(a.sin(), 0.0, a.cos());
         add_box(dir * 0.06, Vec3::new(0.007, 0.004, 0.06), a, carbon);
         let m = dir * QUAD_ARM;
-        add_box(m + Vec3::new(0.0, 0.013, 0.0), Vec3::new(0.012, 0.011, 0.012), a, motor);
+        add_box(m + Vec3::new(0.0, 0.009, 0.0), Vec3::new(0.012, 0.005, 0.012), a, copper);
+        add_box(m + Vec3::new(0.0, 0.017, 0.0), Vec3::new(0.0125, 0.007, 0.0125), a, motor);
         add_box(m + Vec3::new(0.0, 0.026, 0.0), Vec3::new(0.005, 0.003, 0.005), a, accent);
     }
     Mesh { vertices: vs, indices: is, texture: None }
@@ -9456,7 +10139,7 @@ async fn main() {
     cur_pal.seed = course_seed("QuarryValley", "QuarryMaster");
     // gates and the terrain corridor must share ONE seed or the flat ribbon
     // misses the gate line and the map looks unlevel
-    let mut gates = build_gates(cur_pal.seed, true, &cur_pal.course);
+    let mut gates = build_gates_for_course("QuarryValley", "QuarryMaster", cur_pal.seed, true, &cur_pal.course);
     let mut race_label = String::from("QUARRY VALLEY / QUARRYMASTER");
     // the terrain meshes, height sampler and boulder scatter only change with
     // the world/course, so they are built once per race start - they used to
@@ -11002,7 +11685,9 @@ async fn main() {
                 } else if use_custom {
                     gates_from_shapes(cur_pal.seed, &ed_shapes, &cur_pal.course)
                 } else {
-                    build_gates(
+                    build_gates_for_course(
+                        &w.world,
+                        &course,
                         cur_pal.seed,
                         w.world == "QuarryValley" && course == "QuarryMaster",
                         &cur_pal.course,
@@ -12200,6 +12885,8 @@ async fn main() {
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
             m.set_uniform("FogRange", vec2(cur_pal.fog.0, cur_pal.fog.1));
+            m.set_uniform("SunDir", cur_pal.sun);
+            m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
             gl_use_material(m);
         }
 
@@ -12992,6 +13679,8 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
+            } else if cur_pal.world == "Festival" {
+                65
             } else {
                 0
             };
@@ -13031,6 +13720,16 @@ async fn main() {
                         // thistle seeds floating on the breeze
                         p[0] += (18.0 + p[2] * 22.0) * dt;
                         p[1] += (gt * 0.8 + p[2] * 9.0).sin() * 10.0 * dt + 3.0 * dt;
+                        if p[0] > sw {
+                            p[0] -= sw;
+                        }
+                        if p[1] > sh {
+                            p[1] -= sh;
+                        }
+                    } else if cur_pal.world == "Festival" {
+                        // warm summer confetti / dust motes drifting across the festival
+                        p[0] += (14.0 + p[2] * 18.0) * dt;
+                        p[1] += (gt * 1.1 + p[2] * 8.0).sin() * 12.0 * dt + 8.0 * dt;
                         if p[0] > sw {
                             p[0] -= sw;
                         }
@@ -13081,6 +13780,13 @@ async fn main() {
                         draw_rectangle(p[0], p[1], 1.0 + p[3] * 0.6, 1.0 + p[3] * 0.6, Color::new(1.0, 0.55 + 0.25 * fl, 0.15, 0.35 + 0.4 * fl));
                     } else if cur_pal.world == "MegaBando" {
                         draw_circle(p[0], p[1], 1.2 + p[3] * 0.5, Color::new(0.96, 0.96, 0.92, 0.45));
+                    } else if cur_pal.world == "Festival" {
+                        let c = match (p[2] * 10.0) as usize % 3 {
+                            0 => Color::new(1.0, 0.84, 0.25, 0.45),
+                            1 => Color::new(0.98, 0.32, 0.62, 0.40),
+                            _ => Color::new(0.30, 0.88, 0.96, 0.40),
+                        };
+                        draw_rectangle(p[0], p[1], 2.2, 2.2, c);
                     } else if cur_pal.world == "CementFactory" {
                         draw_circle(p[0], p[1], 6.0 + p[3] * 7.0, Color::new(0.95, 0.94, 0.90, 0.025 + p[2] * 0.02));
                     } else if cur_pal.world == "IronMine" {
@@ -13214,6 +13920,24 @@ async fn main() {
             }
         }
 
+        // ---- FPV goggle optics vignette (in FPV camera, not menu/chase) ----
+        if !menu && fpv {
+            let (sw, sh) = (screen_width(), screen_height());
+            let edge_col = Color::new(0.0, 0.0, 0.0, 0.28);
+            let corner_col = Color::new(0.0, 0.0, 0.0, 0.42);
+            // soft top/bottom/side optical framing
+            draw_rectangle(0.0, 0.0, sw, 10.0, edge_col);
+            draw_rectangle(0.0, sh - 10.0, sw, 10.0, edge_col);
+            draw_rectangle(0.0, 0.0, 12.0, sh, edge_col);
+            draw_rectangle(sw - 12.0, 0.0, 12.0, sh, edge_col);
+            // corner bezel triangles for rounded goggle lens feel
+            let c = 38.0f32;
+            draw_triangle(vec2(0.0, 0.0), vec2(c, 0.0), vec2(0.0, c), corner_col);
+            draw_triangle(vec2(sw, 0.0), vec2(sw - c, 0.0), vec2(sw, c), corner_col);
+            draw_triangle(vec2(0.0, sh), vec2(c, sh), vec2(0.0, sh - c), corner_col);
+            draw_triangle(vec2(sw, sh), vec2(sw - c, sh), vec2(sw, sh - c), corner_col);
+        }
+
         // ---- HUD ----
         // Issue #21: real FPV OSD layout (Betaflight OSD conventions: battery
         // pack top left, flight mode + profile under the compass tape, title
@@ -13285,10 +14009,10 @@ async fn main() {
         // the sim's own loaded pack voltage and draw (sag included)
         let volt = drone.pack_v;
         let amps = drone.amps;
-        // pack voltage and draw stay in the top-left stack (OSD convention:
-        // power telemetry next to the battery icon)
+        // pack voltage, current, mAh consumed and RPM in the top-left stack
+        let mah_used = ((1.0 - drone.soc).clamp(0.0, 1.0) * drone.batt_mah) as u32;
         hud_text(
-            &format!("V {:.1} V  {:.2}/c", volt, volt / 6.0),
+            &format!("V {:.1}V  {:.2}V/c  {}mAh", volt, volt / 6.0, mah_used),
             16.0,
             52.0,
             18.0,
@@ -13297,7 +14021,7 @@ async fn main() {
         hud_text(&format!("A {:.1}  RPM {}", amps, drone.rpm as u32), 16.0, 74.0, 18.0, WHITE);
         let armed = drone.rpm > 2000.0;
         hud_text(
-            if armed { "ARMED" } else { "DISARMED" },
+            &format!("{}  THR {:.0}%", if armed { "ARMED" } else { "DISARMED" }, drone.thr_cmd * 100.0),
             16.0,
             96.0,
             18.0,
@@ -13307,6 +14031,35 @@ async fn main() {
                 Color::new(0.9, 0.5, 0.4, 1.0)
             },
         );
+        // Real FPV goggle link quality (LQ / RSSI dBm) & VTX band/power,
+        // placed cleanly left of the top-right race stack
+        {
+            let sw = screen_width();
+            let dist = drone.pos.length();
+            let lq = (100.0 - (dist / 15.0)).clamp(12.0, 100.0) as u32;
+            let rssi_dbm = -38 - ((dist / 22.0).min(68.0) as i32);
+            let lq_col = if lq < 35 {
+                Color::new(1.0, 0.35, 0.25, 1.0)
+            } else if lq < 65 {
+                Color::new(1.0, 0.85, 0.30, 1.0)
+            } else {
+                Color::new(0.65, 1.0, 0.72, 1.0)
+            };
+            let rx_txt = format!("LQ {}% {}dBm", lq, rssi_dbm);
+            let vtx_txt = if set_vtx {
+                format!("VTX R8 800mW ({})", VTX_PRESET_NAMES[set_vtx_preset])
+            } else {
+                "VTX HD 5.8GHz".to_string()
+            };
+            let rx_x = (sw - 340.0).max(sw * 0.56);
+            hud_text(&rx_txt, rx_x, 26.0, 16.0, lq_col);
+            hud_text(&vtx_txt, rx_x, 46.0, 14.0, Color::new(0.82, 0.90, 1.0, 0.85));
+            if lq < 35 && (get_time() * 4.0) as i64 % 2 == 0 {
+                let msg = "RX LOSS";
+                let tw = measure_text(msg, None, 28, 1.0).width;
+                hud_text(msg, (sw - tw) / 2.0, screen_height() * 0.24, 28.0, Color::new(1.0, 0.25, 0.2, 1.0));
+            }
+        }
         // FlightMode + ProfileName elements (WB_DefaultGameOverlay element
         // set): centred under the compass tape like the Betaflight OSD puts
         // the flight mode under its timer
@@ -17549,5 +18302,141 @@ mod demoaim229_tests {
         assert!(g.side_of(a) < -5.0, "target is back in front of the gate");
         // and from there the next target goes through the opening again
         assert!(g.side_of(g.demo_aim(a)) > 0.0);
+    }
+}
+
+#[cfg(test)]
+mod all_worlds_identity_tests {
+    use super::*;
+
+    fn worlds() -> Vec<WorldEntry> {
+        serde_json::from_str(include_str!("../data/worlds.json")).unwrap()
+    }
+
+    #[test]
+    fn all_22_worlds_have_unique_palettes_and_landmarks() {
+        let ws = worlds();
+        assert_eq!(ws.len(), 22);
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        for (i, w) in ws.iter().enumerate() {
+            let p = palette_for(&w.world);
+            for (j, o) in ws.iter().enumerate() {
+                if i == j {
+                    continue;
+                }
+                let op = palette_for(&o.world);
+                assert!(
+                    p.ground != op.ground || p.sky != op.sky,
+                    "{} shares sky+ground palette with {}",
+                    w.world,
+                    o.world
+                );
+            }
+            let lm = build_landmarks(&p, &terr);
+            assert!(!lm.is_empty(), "{} has no landmarks", w.world);
+        }
+    }
+
+    #[test]
+    fn upgraded_world_dressings_keep_race_line_clear() {
+        let terr = Terrain { h: vec![0.0; 161 * 161] };
+        let upgraded = [
+            "Festival",
+            "SpecialBeef",
+            "Alizol",
+            "Rudersdorf",
+            "OderTwins",
+            "61RA",
+            "Stadium",
+            "Bardwell",
+            "ChinaRace",
+            "Luminy",
+        ];
+        for w in upgraded {
+            let mut pal = palette_for(w);
+            pal.seed = course_seed(w, "x");
+            let lm = build_landmarks(&pal, &terr);
+            assert!(lm.len() >= 25, "{w} has too few landmarks: {}", lm.len());
+            let clear = obstacle_profile(w, pal.kind).clear;
+            let mut dressing = Vec::new();
+            let put = |o: &mut Vec<Landmark>, dx: f32, z: f32, lift: f32, bw: f32, h: f32, d: f32, col: Color| {
+                let x = pal.course.center_x(z, pal.seed) + dx;
+                o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(bw, h, d), col));
+            };
+            match w {
+                "Festival" => festival_dressing(&mut dressing, &put, pal.course.corridor),
+                "SpecialBeef" => specialbeef_dressing(&mut dressing, &put, pal.course.corridor),
+                "Alizol" => alizol_dressing(&mut dressing, &put, pal.course.corridor),
+                "Rudersdorf" => rudersdorf_dressing(&mut dressing, &put, pal.course.corridor),
+                "OderTwins" => odertwins_dressing(&mut dressing, &put, pal.course.corridor),
+                "61RA" => s61ra_dressing(&mut dressing, &put, pal.course.corridor),
+                "Stadium" => stadium_dressing(&mut dressing, &put, pal.course.corridor),
+                "Bardwell" => bardwell_dressing(&mut dressing, &put, pal.course.corridor),
+                "ChinaRace" => chinarace_dressing(&mut dressing, &put, pal.course.corridor),
+                "Luminy" => luminy_dressing(&mut dressing, &put, pal.course.corridor),
+                _ => unreachable!(),
+            }
+            for l in &dressing {
+                let cx = pal.course.center_x(l.0.z, pal.seed);
+                // course-side dressing runs at z <= -110 and |dx| >= corridor*0.5 + 10
+                if l.0.z <= -110.0 && (l.0.x - cx).abs() < pal.course.corridor * 0.5 + 20.0 {
+                    assert!(
+                        (l.0.x - cx).abs() - l.1.x * 0.5 >= clear,
+                        "{w} dressing on the race line at {:?}",
+                        l.0
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn original_8_worlds_dressing_keeps_race_line_clear() {
+        for w in [
+            "QuarryValley",
+            "AlpineRide",
+            "DesertLostTemple",
+            "WinterMood",
+            "SanCarlo",
+            "Paris",
+            "Disney",
+            "Fjordland",
+        ] {
+            let mut pal = palette_for(w);
+            pal.seed = course_seed(w, "x");
+            let clear = obstacle_profile(w, pal.kind).clear;
+            let mut dressing = Vec::new();
+            let put = |o: &mut Vec<Landmark>, dx: f32, z: f32, lift: f32, bw: f32, h: f32, d: f32, col: Color| {
+                let x = pal.course.center_x(z, pal.seed) + dx;
+                o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(bw, h, d), col));
+            };
+            original_world_dressing(w, &mut dressing, &put, pal.course.corridor);
+            assert!(dressing.len() >= 18, "{w} original dressing too sparse: {}", dressing.len());
+            for l in &dressing {
+                let cx = pal.course.center_x(l.0.z, pal.seed);
+                if l.0.z <= -110.0 && (l.0.x - cx).abs() < pal.course.corridor * 0.5 + 20.0 {
+                    assert!(
+                        (l.0.x - cx).abs() - l.1.x * 0.5 >= clear,
+                        "{w} original dressing on the race line at {:?}",
+                        l.0
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gate_polylines_load_from_data_files() {
+        let qv = load_gates_from_file("QuarryValley", "QuarryMaster", true);
+        assert!(qv.as_ref().is_some_and(|g| g.len() == 26), "QuarryMaster 26 gates");
+        let paris = load_gates_from_file("Paris", "eiffelDive", false);
+        assert!(paris.as_ref().is_some_and(|g| !g.is_empty()), "Paris eiffelDive gates");
+        assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse", false).is_none());
+    }
+
+    #[test]
+    fn quad_mesh_has_detailed_airframe_geometry() {
+        let m = build_quad_mesh();
+        assert!(m.vertices.len() > 200 && !m.indices.is_empty());
     }
 }
