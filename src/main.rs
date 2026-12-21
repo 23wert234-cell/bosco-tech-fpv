@@ -4400,7 +4400,7 @@ fn prop_wobble(t: f32, rpm_frac: f32) -> (f32, f32) {
 /// REPAIR_HOLD_S fixes the props. Returns the new hold time and whether the
 /// props are fixed; letting go resets the hold.
 fn repair_step(held: f32, landed: bool, thr: f32, yaw: f32, dt: f32) -> (f32, bool) {
-    if landed && thr > 0.8 && yaw.abs() > 0.8 {
+    if landed && thr > 0.55 && yaw.abs() > 0.65 {
         let h = held + dt;
         (h, h >= REPAIR_HOLD_S)
     } else {
@@ -13897,20 +13897,31 @@ async fn main() {
                 rth = next;
             }
         }
-        // prop repair (issue #90): landed, hold throttle up + full yaw
+        // prop repair (issue #90): quick-repair with F when landed/resting,
+        // or hold throttle up + full yaw for REPAIR_HOLD_S on any surface.
         if drone.damaged && !menu && drone.crash_t <= 0.0 {
+            let vis_scale = DRONE_SPECS[set_drone_class].vis_scale;
             let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
-            let landed = agl < 0.4 && drone.vel.length() < 1.0;
-            let (h, fixed) = repair_step(drone.repair_t, landed, thr, yw, dt);
-            drone.repair_t = h;
-            if fixed {
+            let landed = drone.on_pad
+                || ((agl < 0.5 * vis_scale || (drone.vel.length() < 0.6 && drone.vel.y.abs() < 0.3))
+                    && drone.vel.length() < 1.2);
+            if landed && is_key_pressed(KeyCode::F) && cal_phase == 0 {
                 drone.damaged = false;
                 drone.repair_t = 0.0;
-                eprintln!("props repaired");
-            } else if landed && h > 0.0 {
-                // hold the quad on the ground while the gesture runs
-                thr = 0.0;
-                yw = 0.0;
+                eprintln!("props repaired (F)");
+            } else {
+                let (h, fixed) = repair_step(drone.repair_t, landed, thr, yw, dt);
+                drone.repair_t = h;
+                if fixed {
+                    drone.damaged = false;
+                    drone.repair_t = 0.0;
+                    kbd_thr = 0.0;
+                    eprintln!("props repaired");
+                } else if landed && (h > 0.0 || (yw.abs() > 0.65 && thr > 0.15)) {
+                    // lock the quad on the surface while ramping throttle / holding repair
+                    thr = 0.0;
+                    yw = 0.0;
+                }
             }
         }
         // controller calibration overlay: the original game asks gamepad vs
@@ -17348,7 +17359,7 @@ async fn main() {
         // cracked props (issue #90): warning + repair prompt with progress
         if drone.damaged && !menu {
             let red = Color::new(1.0, 0.45, 0.3, 1.0);
-            let msg = "PROPS DAMAGED - LAND, HOLD THR + YAW TO REPAIR";
+            let msg = "PROPS DAMAGED - LAND & HOLD THR+YAW (OR F) TO REPAIR";
             let tw = measure_text(msg, None, 20, 1.0).width;
             let x = (screen_width() - tw) / 2.0;
             let y = screen_height() * 0.72;
