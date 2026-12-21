@@ -1518,3 +1518,10 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Mood: big, faint puffs of cement dust hang and drift.
 - Before/after shots are in `docs/worlds/cement_*`. Race start to frame 400 took 23.4 s, against 22.7 s on main.
 - Test: the palette is unique among the nine worlds, the tower and benches are present, and the race line stays clear.
+
+## Round 76: course-side furniture (#41)
+
+- Sponsor banner poles and three-tyre stacks stand between every second gate, alternating sides and kinds, just outside the obstacle keep-clear band and seated on the terrain.
+- Purely cosmetic: brushing a banner whips its cloth (the whip impulse feeds the banner wind law); brushing a tyre stack topples it one tyre at a time, each tyre starting 0.12 s after the one below and taking 0.5 s, rotating about the stack base toward the impact. No push-out, no damage; nothing spawns in freestyle.
+- TRYP_FURNDBUG logs the placed pieces.
+- Test: whip decay + topple stagger law, tyre offsets fall over toward the impact, placement law. 143/143 release tests.
