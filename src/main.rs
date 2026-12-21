@@ -2266,17 +2266,17 @@ fn decode_wav_mono(bytes: &[u8]) -> Option<(u32, Vec<f32>)> {
 /// (`prop_iflight_1800rpm.wav`) loops. Returns `(prop_pitch, prop_gain, eng_pitch, eng_gain)`.
 fn prop_rpm_pitch_and_gains(rpm_frac: f32, vis_scale: f32, damaged: bool, t: f32) -> (f32, f32, f32, f32) {
     let rf = rpm_frac.clamp(0.0, 1.15);
-    let size_pitch = (1.0 / vis_scale.powf(0.45)).clamp(0.70, 1.30);
-    // Smooth curve from idle spool (~0.07) through hover (~0.48) to 100% punch (1.0)
-    let prop_pitch = (0.62 + 1.48 * rf + 0.30 * rf * rf) * size_pitch;
-    let eng_pitch = (0.52 + 0.88 * rf + 0.16 * rf * rf) * size_pitch;
+    let size_pitch = (1.0 / vis_scale.powf(0.28)).clamp(0.80, 1.22);
+    // Smooth, harmonically matched curve from idle (~0.07) through hover (~0.48) to full punch (1.0)
+    let prop_pitch = (0.55 + 0.95 * rf + 0.15 * rf * rf) * size_pitch;
+    let eng_pitch = (0.48 + 0.85 * rf + 0.12 * rf * rf) * size_pitch;
     let flutter = if damaged {
         1.18 + 0.36 * (t * 26.0).sin()
     } else {
         1.0
     };
-    let prop_gain = (0.55 + 0.55 * rf) * flutter;
-    let eng_gain = (0.12 + 0.28 * rf.powf(1.3)) * if damaged { flutter * 1.3 } else { 1.0 };
+    let prop_gain = (0.52 + 0.58 * rf) * flutter;
+    let eng_gain = (0.14 + 0.30 * rf.powf(1.2)) * if damaged { flutter * 1.3 } else { 1.0 };
     (prop_pitch, prop_gain, eng_pitch, eng_gain)
 }
 
@@ -17037,7 +17037,7 @@ async fn main() {
             let level = if drone.crash_t > 0.0 {
                 0.12 * (drone.rpm / RPM_IDLE).min(1.0)
             } else {
-                0.12 + 0.88 * drone.thr_cmd
+                0.14 + 0.86 * (drone.rpm / RPM_FULL).clamp(0.0, 1.0).sqrt()
             };
             let vol = (0.45 * level * mv * motor_fade * run).clamp(0.0, 1.0);
             motor_sm += (vol - motor_sm) * (dt * 25.0).min(1.0);
