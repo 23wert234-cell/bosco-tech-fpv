@@ -13721,6 +13721,130 @@ fn restart_fresh_exe() -> ! {
     std::process::exit(0);
 }
 
+fn pilot_station(pad: Vec3, pad_yaw: f32, terr: &Terrain) -> (Vec3, f32) {
+    let rot = Quat::from_rotation_y(pad_yaw);
+    // Stand 2.6 m to the pilot's right and 2.0 m behind the pad, facing toward the course
+    let off = rot * Vec3::new(2.6, 0.0, 2.0);
+    let px = pad.x + off.x;
+    let pz = pad.z + off.z;
+    let py = terr.height(px, pz);
+    (Vec3::new(px, py, pz), pad_yaw + 0.35)
+}
+
+/// Detailed 3D FPV pilot standing at the signal origin: sneakers, pants, hoodie,
+/// gear backpack, bent arms holding a 2-stick radio controller with T-antenna,
+/// and head wearing FPV goggles with patch + lollipop antennas.
+fn build_pilot_mesh() -> Mesh {
+    struct PilotBuf {
+        vs: Vec<Vertex>,
+        is: Vec<u16>,
+    }
+    impl PilotBuf {
+        fn add_box_rot(&mut self, c: Vec3, half: Vec3, rot: Quat, col: Color) {
+            let faces = [
+                (Vec3::Y, Vec3::X, Vec3::Z, 1.0),
+                (-Vec3::Y, Vec3::X, Vec3::Z, 0.45),
+                (Vec3::X, Vec3::Y, Vec3::Z, 0.78),
+                (-Vec3::X, Vec3::Y, Vec3::Z, 0.68),
+                (Vec3::Z, Vec3::X, Vec3::Y, 0.62),
+                (-Vec3::Z, Vec3::X, Vec3::Y, 0.86),
+            ];
+            for (n, a, bb, k) in faces {
+                let base = self.vs.len() as u16;
+                let fc = Color::new(col.r * k, col.g * k, col.b * k, col.a);
+                for (sa, sb) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    let l = n * half + a * half * sa + bb * half * sb;
+                    self.vs.push(Vertex::new2(c + rot * l, vec2(0.5, 0.5), fc));
+                }
+                self.is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                self.is.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+            }
+        }
+        fn add_box(&mut self, c: Vec3, half: Vec3, col: Color) {
+            self.add_box_rot(c, half, Quat::IDENTITY, col);
+        }
+    }
+    let mut p = PilotBuf { vs: Vec::new(), is: Vec::new() };
+    let shoe = Color::new(0.14, 0.14, 0.16, 1.0);
+    let sole = Color::new(0.86, 0.86, 0.88, 1.0);
+    let pants = Color::new(0.15, 0.17, 0.22, 1.0);
+    let hoodie = Color::new(0.18, 0.24, 0.34, 1.0);
+    let orange = Color::new(0.95, 0.42, 0.10, 1.0);
+    let pack = Color::new(0.11, 0.12, 0.14, 1.0);
+    let skin = Color::new(0.84, 0.66, 0.54, 1.0);
+    let cap = Color::new(0.12, 0.13, 0.16, 1.0);
+    let goggle = Color::new(0.90, 0.92, 0.95, 1.0);
+    let visor = Color::new(0.06, 0.08, 0.12, 1.0);
+    let radio = Color::new(0.10, 0.11, 0.13, 1.0);
+    let metal = Color::new(0.75, 0.78, 0.82, 1.0);
+    let led = Color::new(0.25, 0.98, 0.62, 1.0);
+
+    // Shoes + Legs (standing slightly apart, facing -Z)
+    for sx in [-0.11f32, 0.11] {
+        p.add_box(Vec3::new(sx, 0.02, -0.02), Vec3::new(0.055, 0.02, 0.12), sole);
+        p.add_box(Vec3::new(sx, 0.065, -0.01), Vec3::new(0.052, 0.035, 0.10), shoe);
+        p.add_box(Vec3::new(sx, 0.46, 0.0), Vec3::new(0.068, 0.38, 0.072), pants);
+    }
+    // Torso (hoodie + Bosco orange chest stripe + field backpack)
+    p.add_box(Vec3::new(0.0, 1.12, 0.0), Vec3::new(0.19, 0.28, 0.11), hoodie);
+    p.add_box(Vec3::new(0.0, 1.16, -0.112), Vec3::new(0.16, 0.035, 0.008), orange);
+    p.add_box(Vec3::new(0.0, 1.12, 0.14), Vec3::new(0.15, 0.22, 0.06), pack);
+    p.add_box(Vec3::new(0.0, 1.38, 0.06), Vec3::new(0.11, 0.06, 0.07), hoodie); // hood
+
+    // Arms reaching forward to hold controller
+    for sx in [-0.21f32, 0.21] {
+        // Upper arm slightly angled forward
+        p.add_box_rot(
+            Vec3::new(sx, 1.24, -0.06),
+            Vec3::new(0.048, 0.15, 0.048),
+            Quat::from_rotation_x(0.45),
+            hoodie,
+        );
+        // Forearm reaching toward the transmitter
+        let inward = if sx < 0.0 { -0.35 } else { 0.35 };
+        p.add_box_rot(
+            Vec3::new(sx * 0.72, 1.10, -0.22),
+            Vec3::new(0.042, 0.042, 0.14),
+            Quat::from_rotation_y(inward) * Quat::from_rotation_x(0.15),
+            hoodie,
+        );
+        // Hand gripping radio side
+        p.add_box(Vec3::new(sx * 0.50, 1.07, -0.33), Vec3::new(0.034, 0.036, 0.042), skin);
+    }
+
+    // FPV Radio Controller (TX) held at chest height in front (-Z)
+    let tx_c = Vec3::new(0.0, 1.07, -0.34);
+    let tx_rot = Quat::from_rotation_x(0.42);
+    p.add_box_rot(tx_c, Vec3::new(0.105, 0.028, 0.062), tx_rot, radio);
+    p.add_box_rot(tx_c + tx_rot * Vec3::new(0.0, 0.030, 0.0), Vec3::new(0.040, 0.004, 0.022), tx_rot, Color::new(0.16, 0.42, 0.56, 1.0)); // screen
+    for gx in [-0.055f32, 0.055] {
+        p.add_box_rot(tx_c + tx_rot * Vec3::new(gx, 0.032, 0.0), Vec3::new(0.024, 0.006, 0.024), tx_rot, metal); // gimbal ring
+        p.add_box_rot(tx_c + tx_rot * Vec3::new(gx, 0.050, 0.0), Vec3::new(0.005, 0.016, 0.005), tx_rot, metal); // stick
+    }
+    // Radio T-antenna at top of TX + orange neck strap
+    p.add_box_rot(tx_c + tx_rot * Vec3::new(0.0, 0.01, -0.075), Vec3::new(0.006, 0.006, 0.020), tx_rot, pack);
+    p.add_box_rot(tx_c + tx_rot * Vec3::new(0.0, 0.01, -0.095), Vec3::new(0.075, 0.005, 0.005), tx_rot, pack);
+    p.add_box_rot(Vec3::new(0.0, 1.24, -0.22), Vec3::new(0.014, 0.16, 0.004), Quat::from_rotation_x(-0.55), orange);
+
+    // Head + backwards cap + FPV Goggles + Patch & Lollipop antennas
+    p.add_box(Vec3::new(0.0, 1.44, 0.0), Vec3::new(0.055, 0.05, 0.055), skin); // neck
+    p.add_box(Vec3::new(0.0, 1.58, -0.01), Vec3::new(0.095, 0.105, 0.105), skin); // head
+    p.add_box(Vec3::new(0.0, 1.67, 0.0), Vec3::new(0.100, 0.042, 0.112), cap); // cap crown
+    p.add_box(Vec3::new(0.0, 1.64, 0.13), Vec3::new(0.088, 0.010, 0.055), cap); // backwards brim
+    // Goggle strap around head
+    p.add_box(Vec3::new(0.0, 1.59, 0.01), Vec3::new(0.102, 0.022, 0.105), pack);
+    // White FPV goggles shell + dark faceplate
+    p.add_box(Vec3::new(0.0, 1.59, -0.125), Vec3::new(0.104, 0.046, 0.036), goggle);
+    p.add_box(Vec3::new(0.0, 1.59, -0.162), Vec3::new(0.095, 0.038, 0.006), visor);
+    // Goggle patch antenna (left) + omni lollipop antenna (right) + RX LED
+    p.add_box(Vec3::new(-0.055, 1.645, -0.155), Vec3::new(0.028, 0.022, 0.008), orange);
+    p.add_box(Vec3::new(0.060, 1.665, -0.145), Vec3::new(0.004, 0.035, 0.004), pack);
+    p.add_box(Vec3::new(0.060, 1.705, -0.145), Vec3::new(0.011, 0.012, 0.011), orange);
+    p.add_box(Vec3::new(0.088, 1.605, -0.148), Vec3::new(0.006, 0.006, 0.006), led);
+
+    Mesh { vertices: p.vs, indices: p.is, texture: None }
+}
+
 fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<Texture2D>) -> Mesh {
     let dir = (p2 - p1).normalize();
     let perp = n.cross(dir).normalize() * (t * 0.5);
@@ -14123,6 +14247,7 @@ async fn main() {
     }
     let mut quad_mesh_key = (set_drone_build, set_cam_tilt);
     let mut quad_mesh = build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]);
+    let pilot_mesh = build_pilot_mesh();
     let mut cur_pal = palette_for("QuarryValley");
     if set_night {
         apply_night(&mut cur_pal);
@@ -17706,6 +17831,15 @@ async fn main() {
             );
             unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
         }
+        // FPV pilot standing with radio controller + goggles at the signal origin
+        {
+            let (pad, pad_yaw) = active_pad();
+            let (ppos, pyaw) = pilot_station(pad, pad_yaw, &terrain);
+            let m_pilot = Mat4::from_translation(ppos) * Mat4::from_rotation_y(pyaw);
+            unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_pilot);
+            draw_mesh(&pilot_mesh);
+            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        }
         // per-world landmarks (factory cluster for industrial worlds,
         // buildings, pines, pyramids, grandstands, barns), built per race
         // issue #107: at night the city skyline reads inhabited - big
@@ -18120,7 +18254,9 @@ async fn main() {
                 let scene_gl =
                     macroquad::backend().texture_gl_name(rt.texture.raw_miniquad_id());
                 let gt = get_time() as f32;
-                let dist = (drone.pos - active_pad().0).length();
+                let (pad, pad_yaw) = active_pad();
+                let sig_origin = pilot_station(pad, pad_yaw, &terrain).0;
+                let dist = (drone.pos - sig_origin).length();
                 let flick = 0.5 + 0.5 * (gt * 2.7).sin() * (gt * 7.3).sin();
                 let sig = (1.0 - dist / 1400.0).clamp(0.08, 1.0) * (0.82 + 0.18 * flick);
                 let sky_l = (cur_pal.sky[0] + cur_pal.sky[1] + cur_pal.sky[2]) / 3.0;
@@ -18493,8 +18629,9 @@ async fn main() {
         // ---- HUD (Betaflight / DJI Goggles real-OSD layout, ~150% scale, balanced L/R) ----
         let (sw, sh) = (screen_width(), screen_height());
         let in_osd_edit = menu && menu_sub == 14;
-        let pad_home = active_pad().0;
-        let home_delta = pad_home - drone.pos;
+        let (pad_home, pad_home_yaw) = active_pad();
+        let pilot_home = pilot_station(pad_home, pad_home_yaw, &terrain).0;
+        let home_delta = pilot_home - drone.pos;
         let home_dist = Vec2::new(home_delta.x, home_delta.z).length();
         let mut home_rel = if home_dist > 1.0 {
             (-home_delta.x).atan2(-home_delta.z) - d_yaw
@@ -18507,7 +18644,7 @@ async fn main() {
         while home_rel < -std::f32::consts::PI {
             home_rel += std::f32::consts::TAU;
         }
-        let (lq, rssi_dbm) = link_quality_from_pad(drone.pos, pad_home);
+        let (lq, rssi_dbm) = link_quality_from_pad(drone.pos, pilot_home);
         let lq_col = if lq < 35 {
             Color::new(1.0, 0.30, 0.25, 1.0)
         } else if lq < 65 {
@@ -23248,6 +23385,19 @@ mod all_worlds_identity_tests {
             assert!(twr >= 3.0 && twr <= 7.0, "class {} TWR out of range: {twr}", s.name);
             assert!(DRONE_SPECS[i].vis_scale < DRONE_SPECS[i + 1].vis_scale);
         }
+    }
+
+    #[test]
+    fn pilot_mesh_and_station_sit_on_terrain_with_full_signal() {
+        let pm = build_pilot_mesh();
+        assert!(pm.vertices.len() > 200 && !pm.indices.is_empty());
+        let terr = Terrain { h: vec![12.0; 161 * 161] };
+        let pad = Vec3::new(-100.0, 12.06, -300.0);
+        let (ppos, _) = pilot_station(pad, 0.4, &terr);
+        assert!((ppos.y - 12.0).abs() < 1e-3);
+        let (lq, rssi) = link_quality_from_pad(pad, ppos);
+        assert_eq!(lq, 100);
+        assert_eq!(rssi, -38);
     }
 
     #[test]
