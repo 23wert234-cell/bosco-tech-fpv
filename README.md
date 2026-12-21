@@ -1625,3 +1625,16 @@ line is derived from the shipped course family and posted as data:
 start gate, plus the ordered checkpoint-actor count parsed from each
 packaged `DA_<World>_<Course>.uasset`). The consumer half swaps the
 procedural line for the file when one exists.
+## Round 80: demo autopilot no longer stalls at a gate (#229, seed item 4)
+
+The seed-4 shot matrix (22 worlds x VTX presets 0-4 x day/night, 220
+headless shots at frame 300) found no black frames, NaN geometry, missing
+minimaps or panics. The one fault was the dev demo autopilot: at the low
+frame rates of the VTX pass under llvmpipe it sometimes drifted onto the
+start gate's plane, its heading to the gate centre became undefined, and it
+spun in place inside the gate (race never started; 5 of the first 150 shots).
+`Gate::demo_aim` now steers at a point 4 m past the opening while in front
+of the gate, and if the quad ends up past the plane without the gate
+counting, at a point 10 m back in front of it so it comes round again.
+A full QuarryValley demo lap still clears every gate. Tests:
+`demoaim229_tests`.
