@@ -16487,37 +16487,43 @@ async fn main() {
             );
         }
         if !paused && !photo && !spectate {
-            if flip && drone.racing {
-                pit = 1.0; // forced full-forward: proves acro keeps looping
-            }
             let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
-            drone.gust = gust_accel(
-                get_time() as f32,
-                WIND_PRESET_MULT[wind_preset],
-                gust_exposure(cur_pal.kind),
-                agl,
-            );
-            let active_spec = effective_drone_spec(DRONE_SPECS[set_drone_class], set_drone_build);
-            drone.batt_mah = active_spec.batt_mah;
-            let (cur_pad, cur_pad_yaw) = active_pad();
-            let pilot_home = pilot_station(cur_pad, cur_pad_yaw, &terrain).0;
-            let (cur_lq, _) = link_quality_from_pad(drone.pos, pilot_home);
-            let ([f_pit, f_rol, f_yw, f_thr], rxloss_now) =
-                rc_link_filter(cur_lq, [pit, rol, yw, thr], &mut rc_held, tick);
-            rc_rxloss = rxloss_now;
-            drone.update(
-                dt,
-                f_pit,
-                f_rol,
-                f_yw,
-                f_thr,
-                WIND_PRESET_MULT[wind_preset],
-                RATE_PROFILE_MULT[rate_profile].map(|r| r * SENS_LEVELS[set_sens]),
-                &mut gates,
-                &terrain,
-                !menu,
-                active_spec,
-            );
+            if drone.finished {
+                // Freeze movement on finish so the drone never coasts into a wall or crashes
+                drone.vel = Vec3::ZERO;
+                drone.rpm = RPM_IDLE;
+            } else {
+                if flip && drone.racing {
+                    pit = 1.0; // forced full-forward: proves acro keeps looping
+                }
+                drone.gust = gust_accel(
+                    get_time() as f32,
+                    WIND_PRESET_MULT[wind_preset],
+                    gust_exposure(cur_pal.kind),
+                    agl,
+                );
+                let active_spec = effective_drone_spec(DRONE_SPECS[set_drone_class], set_drone_build);
+                drone.batt_mah = active_spec.batt_mah;
+                let (cur_pad, cur_pad_yaw) = active_pad();
+                let pilot_home = pilot_station(cur_pad, cur_pad_yaw, &terrain).0;
+                let (cur_lq, _) = link_quality_from_pad(drone.pos, pilot_home);
+                let ([f_pit, f_rol, f_yw, f_thr], rxloss_now) =
+                    rc_link_filter(cur_lq, [pit, rol, yw, thr], &mut rc_held, tick);
+                rc_rxloss = rxloss_now;
+                drone.update(
+                    dt,
+                    f_pit,
+                    f_rol,
+                    f_yw,
+                    f_thr,
+                    WIND_PRESET_MULT[wind_preset],
+                    RATE_PROFILE_MULT[rate_profile].map(|r| r * SENS_LEVELS[set_sens]),
+                    &mut gates,
+                    &terrain,
+                    !menu,
+                    active_spec,
+                );
+            }
             if !set_prop_dmg {
                 drone.damaged = false;
             }
@@ -16812,11 +16818,15 @@ async fn main() {
             }
         }
         // auto-restart a few seconds after the finish so the ghost of the
-        // previous run can be flown against (mirrors nbRestart in GM_Race)
-        // (6 s: long enough to read the results card, issue #37)
+        // Wait for player click / Enter / Space to continue after finishing a race
         if drone.finished
             && !spectate
-            && finish_wall.map_or(false, |w| w.elapsed().as_secs_f32() > 6.0)
+            && !menu
+            && !paused
+            && finish_wall.map_or(false, |w| w.elapsed().as_secs_f32() > 0.35)
+            && (is_mouse_button_pressed(MouseButton::Left)
+                || is_key_pressed(KeyCode::Enter)
+                || is_key_pressed(KeyCode::Space))
         {
             drone = Drone::new();
             drift_t = 0.0;
@@ -19248,6 +19258,16 @@ async fn main() {
                     screen_height() - 24.0,
                     16.0,
                     Color::new(0.5, 0.9, 1.0, 1.0),
+                );
+            } else {
+                let prompt = "CLICK OR PRESS ENTER / SPACE TO CONTINUE";
+                let pw = measure_text(prompt, None, 20, 1.0).width;
+                hud_text(
+                    prompt,
+                    (screen_width() - pw) * 0.5,
+                    screen_height() - 36.0,
+                    20.0,
+                    Color::new(0.45, 1.0, 0.6, 0.95),
                 );
             }
             // results ladder mirroring W_MedalsTimesRace: every rank with
