@@ -36,7 +36,11 @@ struct DroneSpec {
     batt_mah: f32,
 }
 
-const DRONE_SPECS: [DroneSpec; 5] = [
+const DRONE_SPECS: [DroneSpec; 9] = [
+    DroneSpec { name: "65mm TINYWHOOP (24g)", mass: 0.024, max_thrust: 0.95, motor_spool: 0.012, drag: 0.028, vis_scale: 0.30, batt_mah: 300.0 },
+    DroneSpec { name: "75mm WHOOP (38g)", mass: 0.038, max_thrust: 1.55, motor_spool: 0.015, drag: 0.025, vis_scale: 0.36, batt_mah: 450.0 },
+    DroneSpec { name: "2\" TOOTHPICK (85g)", mass: 0.085, max_thrust: 4.2, motor_spool: 0.018, drag: 0.020, vis_scale: 0.44, batt_mah: 450.0 },
+    DroneSpec { name: "2.5\" CINEWHOOP (155g)", mass: 0.155, max_thrust: 7.4, motor_spool: 0.022, drag: 0.018, vis_scale: 0.52, batt_mah: 550.0 },
     DroneSpec { name: "3\" MICRO (250g)", mass: 0.25, max_thrust: 14.0, motor_spool: 0.025, drag: 0.016, vis_scale: 0.62, batt_mah: 650.0 },
     DroneSpec { name: "5\" REALISTIC (720g)", mass: 0.72, max_thrust: 42.0, motor_spool: 0.038, drag: 0.013, vis_scale: 0.92, batt_mah: 1300.0 },
     DroneSpec { name: "5\" TRYP OG (1.25kg)", mass: MASS, max_thrust: MAX_THRUST, motor_spool: MOTOR_SPOOL, drag: DRAG, vis_scale: 1.00, batt_mah: 1500.0 },
@@ -44,7 +48,7 @@ const DRONE_SPECS: [DroneSpec; 5] = [
     DroneSpec { name: "X-CLASS (3.20kg)", mass: 3.20, max_thrust: 125.0, motor_spool: 0.120, drag: 0.008, vis_scale: 1.85, batt_mah: 4500.0 },
 ];
 
-fn default_drone_class() -> usize { 1 }
+fn default_drone_class() -> usize { 5 }
 
 const FRAME_STYLE_NAMES: [&str; 4] = ["FREESTYLE X", "DEADCAT", "CINEWHOOP", "RACE POD"];
 const FRAME_COL_NAMES: [&str; 6] = ["CARBON BLACK", "RAW TITANIUM", "CERAMIC WHITE", "STEALTH OLIVE", "CRIMSON CARBON", "COBALT WEAVE"];
@@ -179,7 +183,7 @@ fn effective_drone_spec(base: DroneSpec, b: DroneBuild) -> DroneSpec {
         2 => 1800.0 / 1300.0,
         _ => 2600.0 / 1300.0,
     };
-    let scale_m = (base.mass / 0.72).clamp(0.45, 2.2);
+    let scale_m = (base.mass / 0.72).clamp(0.03, 2.2);
     DroneSpec {
         name: base.name,
         mass: (base.mass + (frame_mass + cam_mass + batt_mass) * scale_m).max(0.15),
@@ -5381,7 +5385,7 @@ impl Drone {
         // pack current (issue #39): motors draw ~ throttle^1.5 (as rpm
         // fraction), plus drag work rising with airspeed
         let load = (self.rpm / RPM_FULL).powf(1.5);
-        let amps = load * 45.0 + 0.25 * self.vel.length();
+        let amps = (load * 45.0 + 0.25 * self.vel.length()) * (spec.max_thrust / MAX_THRUST).clamp(0.18, 2.5);
         let ocv = 19.2 + (25.2 - 19.2) * self.soc;
         // the loaded voltage follows the current with a short lag, so it
         // dips on a punch and visibly recovers at idle (issue #89)
@@ -19734,7 +19738,7 @@ mod tests {
         d.pos.y = 50.0;
         let mut gates: Vec<Gate> = Vec::new();
         for _ in 0..10 {
-            d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let f = d.fwd();
         assert!(f.x > 0.5, "nose {f:?}");
@@ -19776,7 +19780,7 @@ mod tests {
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         let mut gates: Vec<Gate> = Vec::new();
         for _ in 0..100 {
-            d.update(0.01, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(0.01, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let (p, _, _) = d.euler();
         assert!(p < 70f32.to_radians(), "nose held at {p:?}");
@@ -19796,7 +19800,7 @@ mod tests {
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         let mut gates: Vec<Gate> = Vec::new();
         for _ in 0..10 {
-            d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let (p, _, _) = d.euler();
         assert!((p - 0.991).abs() < 0.02, "level pitch {p:?}");
@@ -19828,7 +19832,7 @@ mod tests {
         let g0 = gates[0].c;
         let n = gates[0].normal();
         // hold on the pad seeds the detectors (no false crossing)
-        d.update(0.01, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        d.update(0.01, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         assert_eq!(d.next, 0);
         d.racing = true;
         d.on_pad = false;
@@ -19836,13 +19840,13 @@ mod tests {
         d.vel = Vec3::ZERO;
         d.pos = g0 - n * 0.2 + Vec3::Y * 1.2;
         d.prev[0] = 0.5;
-        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         assert_eq!(d.next, 0);
         // forward through the middle: counts
         d.prev[0] = -0.2;
         d.pos = g0 + n * 0.2 + Vec3::Y * 1.2;
         d.vel = Vec3::ZERO;
-        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         assert_eq!(d.next, 1);
     }
 
@@ -19855,11 +19859,11 @@ mod tests {
         // GO fired (on_pad false) but the match is still held: racing false
         d.on_pad = false;
         d.pos = gates[0].c - gates[0].normal() * 0.2 + Vec3::Y * 1.2;
-        d.update(0.016, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        d.update(0.016, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         assert_eq!(d.gates, 0);
         d.prev[0] = -0.2;
         d.pos = gates[0].c + gates[0].normal() * 0.2 + Vec3::Y * 1.2;
-        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        d.update(0.0001, 0.0, 0.0, 0.0, 0.6, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         assert_eq!(d.gates, 1, "crossing gate 0 counts even while held");
         assert_eq!(d.race_t, 0.0, "the clock stays held until main latches it");
     }
@@ -19962,7 +19966,7 @@ mod tests {
         let mut gates: Vec<Gate> = Vec::new();
         d.soc = 0.0;
         for _ in 0..120 {
-            d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         assert!(d.rpm < 500.0, "full stick on an empty pack: rpm {}", d.rpm);
         assert!(d.pos.y < 25.0, "it comes down: y {}", d.pos.y);
@@ -19970,11 +19974,11 @@ mod tests {
         let mut a = Drone::new();
         a.racing = true;
         a.on_pad = false;
-        a.update(0.5, 0.0, 0.0, 0.0, 0.3, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        a.update(0.5, 0.0, 0.0, 0.0, 0.3, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         let mut b = Drone::new();
         b.racing = true;
         b.on_pad = false;
-        b.update(0.5, 0.0, 0.0, 0.0, 0.9, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        b.update(0.5, 0.0, 0.0, 0.0, 0.9, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         assert!(b.amps > a.amps * 2.0, "{} vs {}", a.amps, b.amps);
     }
 
@@ -20012,7 +20016,7 @@ mod tests {
         d.racing = true;
         let t = Terrain { h: vec![0.0; 161 * 161] };
         let mut gates: Vec<Gate> = Vec::new();
-        d.update(0.016, 0.0, 0.0, 0.0, -1.0, 1.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        d.update(0.016, 0.0, 0.0, 0.0, -1.0, 1.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         assert!(d.rpm.is_finite() && d.pos.is_finite());
     }
 
@@ -20072,7 +20076,7 @@ mod ghost_tests {
             let want = 20.0 + (t * 0.3).sin() * 3.0;
             let thr = (0.6 + (want - d.pos.y) * 0.04 - d.vel.y * 0.08).clamp(0.0, 1.0);
             assert!(d.crash_t <= 0.0, "scripted flight crashed at t={t} pos={:?}", d.pos);
-            d.update(dt, pitch, roll, yaw, thr, 1.0, [1.0; 3], &mut gates, &terrain, true, DRONE_SPECS[2]);
+            d.update(dt, pitch, roll, yaw, thr, 1.0, [1.0; 3], &mut gates, &terrain, true, DRONE_SPECS[6]);
             g.record(d.race_t, d.pos, d.rot);
             truth.push((d.race_t, d.pos, d.rot));
         }
@@ -20189,7 +20193,7 @@ mod collision_tests {
         let g = gates[3].clone();
         at_post(&mut d, &g, 3.0);
         for _ in 0..60 {
-            d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let post = g.c - g.side() * g.half_width();
         let lat = (d.pos - post).dot(g.side());
@@ -20207,7 +20211,7 @@ mod collision_tests {
         let t0 = d.race_t;
         let mut crashed = false;
         for _ in 0..(2.0 * 120.0) as usize {
-            d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
             crashed |= d.crash_t > 0.0;
         }
         assert!(crashed, "15 m/s into a post must crash");
@@ -20250,14 +20254,14 @@ mod collision_tests {
         let t = Terrain { h: vec![0.0; 161 * 161] };
         d.pos = Vec3::new(300.0, 0.1, 300.0);
         d.vel = Vec3::new(0.0, -12.0, -4.0);
-        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         assert!(d.crash_t > 0.0);
         assert_eq!(d.crashes, 1);
         assert!(d.crash_v > 10.0, "impact speed recorded: {}", d.crash_v);
         // motors cut: the props spin down to (almost) a stop before respawn
         let rpm0 = d.rpm;
         for _ in 0..80 {
-            d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         assert!(d.crash_t > 0.0 && d.rpm < rpm0 * 0.1, "rpm {rpm0} -> {}", d.rpm);
         let mut d = Drone::new();
@@ -20265,7 +20269,7 @@ mod collision_tests {
         d.on_pad = false;
         d.pos = Vec3::new(300.0, 0.1, 300.0);
         d.vel = Vec3::new(0.0, -2.0, 0.0);
-        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         assert!(d.crash_t <= 0.0, "a 2 m/s touchdown lands");
     }
 
@@ -20470,8 +20474,8 @@ mod collision_tests {
         d_fwd.on_pad = false;
         d_fwd.pos = Vec3::new(0.0, 50.0, 0.0);
         d_fwd.vel = Vec3::new(0.0, 0.0, -30.0);
-        d_up.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut [], &terr, true, DRONE_SPECS[2]);
-        d_fwd.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut [], &terr, true, DRONE_SPECS[2]);
+        d_up.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut [], &terr, true, DRONE_SPECS[6]);
+        d_fwd.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut [], &terr, true, DRONE_SPECS[6]);
         // edge-on forward flight loses less speed to drag than flat-plate vertical
         assert!(d_fwd.vel.length() > d_up.vel.y.abs(), "edge-on drag should be lower than disc-normal drag");
     }
@@ -20531,7 +20535,7 @@ mod collision_tests {
                 break;
             }
             last = d.vel.y;
-            d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(1.0 / 120.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         assert!(-last < 8.0, "touchdown {}", -last);
         assert!(-last > 5.0, "cushion, not a wall: {}", -last);
@@ -20545,11 +20549,11 @@ mod collision_tests {
         let dt = 1.0 / 120.0;
         // punch: net g in the middle of the throttle ramp (drag already in)
         for _ in 0..60 {
-            d.update(dt, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(dt, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let v0 = d.vel.y;
         for _ in 0..60 {
-            d.update(dt, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(dt, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let punch_g = (d.vel.y - v0) / 60.0 / dt / 9.81;
         assert!(punch_g > 1.8, "WOT punch {punch_g} g is lazy");
@@ -20562,7 +20566,7 @@ mod collision_tests {
         d.rot = Quat::from_axis_angle(Vec3::X, std::f32::consts::PI);
         let (p0, _, _) = d.euler();
         for _ in 0..60 {
-            d.update(dt, 0.0, 0.0, 0.0, 0.64, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(dt, 0.0, 0.0, 0.0, 0.64, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let (p1, _, _) = d.euler();
         let drift = (p1 - p0).to_degrees().abs();
@@ -20579,7 +20583,7 @@ mod collision_tests {
             d.rpm = 0.0;
             let x0 = d.pos.x;
             for _ in 0..120 {
-                d.update(dt, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+                d.update(dt, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
             }
             d.pos.x - x0
         };
@@ -20601,7 +20605,7 @@ mod collision_tests {
             let mut peak = 0.0f32;
             for k in 0..240 {
                 // full left yaw from t = 0, hover-ish throttle
-                d.update(dt, 0.0, 0.0, 1.0, 0.5, 0.0, [1.0; 3], gates, &t, true, DRONE_SPECS[2]);
+                d.update(dt, 0.0, 0.0, 1.0, 0.5, 0.0, [1.0; 3], gates, &t, true, DRONE_SPECS[6]);
                 let r = d.euler().1;
                 if k < 60 {
                     peak = peak.max(-r).max(r);
@@ -20625,7 +20629,7 @@ mod collision_tests {
         d.acro = true;
         d.pos = Vec3::new(300.0, 20.0, 300.0);
         for _ in 0..10 {
-            d.update(1.0 / 120.0, 0.0, 0.0, 1.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(1.0 / 120.0, 0.0, 0.0, 1.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let kicked = d.euler().1;
         let mut d = Drone::new();
@@ -20634,7 +20638,7 @@ mod collision_tests {
         d.acro = true;
         d.pos = Vec3::new(300.0, 20.0, 300.0);
         for _ in 0..10 {
-            d.update(1.0 / 120.0, 0.0, 0.2, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(1.0 / 120.0, 0.0, 0.2, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         assert!(kicked * d.euler().1 > 0.0, "left yaw rolls right ({kicked} vs {})", d.euler().1);
         // the kick scales with the RATE profile through the yaw-rate change
@@ -20652,7 +20656,7 @@ mod collision_tests {
             let mut gates = gates0.clone();
             d.soc = soc;
             for _ in 0..n {
-                d.update(1.0 / 120.0, 0.0, 0.0, 0.0, thr, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+                d.update(1.0 / 120.0, 0.0, 0.0, 0.0, thr, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
             }
         };
         let new = || {
@@ -20784,7 +20788,7 @@ mod collision_tests {
             if phase == Rth::Off {
                 break;
             }
-            d.update(dt, p, r, y, th, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(dt, p, r, y, th, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
             max_y = max_y.max(d.pos.y);
             assert!(d.crash_t <= 0.0, "RTH crashed at {:?} {:?}", d.pos, phase);
         }
@@ -20803,16 +20807,16 @@ mod collision_tests {
         // a soft crash doesn't crack them
         d.pos = Vec3::new(300.0, 0.1, 300.0);
         d.vel = Vec3::new(0.0, -7.0, 0.0);
-        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         assert!(d.crash_t > 0.0 && !d.damaged);
         // a hard one does, and it survives the respawn
         let (mut gates, _, mut d) = setup();
         d.pos = Vec3::new(300.0, 0.1, 300.0);
         d.vel = Vec3::new(0.0, -14.0, -4.0);
-        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+        d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         assert!(d.damaged);
         for _ in 0..200 {
-            d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[2]);
+            d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         assert!(d.crash_t <= 0.0 && d.damaged, "still cracked after respawn");
         // the wobble is real but small
@@ -23008,7 +23012,7 @@ mod all_worlds_identity_tests {
 
     #[test]
     fn drone_build_variants_change_mesh_props_and_physics() {
-        let base = DRONE_SPECS[1];
+        let base = DRONE_SPECS[5];
         let mut cine = DroneBuild::default();
         cine.frame_style = 2; // Cinewhoop ducts
         cine.prop_style = 2;  // 4-blade
@@ -23029,6 +23033,14 @@ mod all_worlds_identity_tests {
         assert!(spec_cine.mass > spec_def.mass, "2600mAh + ducts heavier than default");
         assert!(spec_cine.batt_mah > spec_def.batt_mah, "2600mAh pack has higher capacity");
         assert!(spec_cine.max_thrust > spec_def.max_thrust, "2250KV produces higher max thrust");
+
+        // Smaller drone classes scale cleanly from 65mm tinywhoop up to 5"
+        for i in 0..5 {
+            let s = effective_drone_spec(DRONE_SPECS[i], DroneBuild::default());
+            let twr = s.max_thrust / (s.mass * G);
+            assert!(twr >= 3.0 && twr <= 7.0, "class {} TWR out of range: {twr}", s.name);
+            assert!(DRONE_SPECS[i].vis_scale < DRONE_SPECS[i + 1].vis_scale);
+        }
     }
 }
 
