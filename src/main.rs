@@ -14685,6 +14685,10 @@ impl MpClient {
     }
 }
 
+fn mp_should_switch_map(last_map: Option<&str>, server_map: &str, cur_world: &str) -> bool {
+    last_map != Some(server_map) && server_map != cur_world
+}
+
 fn mp_restart_allowed(in_mp: bool) -> bool {
     !in_mp
 }
@@ -18145,19 +18149,23 @@ async fn main() {
                         false
                     };
                     if !waiting_for_pick {
-                        let changed = mp_last_map.as_deref() != Some(v.current.as_str());
-                        if changed {
-                            let first_sync = mp_last_map.is_none();
+                        let first_sync = mp_last_map.is_none();
+                        if mp_last_map.as_deref() != Some(v.current.as_str()) {
+                            let switch = mp_should_switch_map(mp_last_map.as_deref(), &v.current, &cur_pal.world);
                             mp_last_map = Some(v.current.clone());
-                            if !first_sync && v.current != cur_pal.world {
+                            if switch {
                                 if let Some(wi) = worlds.iter().position(|w| w.world == v.current) {
                                     sel_world = wi;
                                     sel_course = 0;
                                     race_mode = if mp_mode == 0 { 0 } else { 1 };
                                     start_race = true;
-                                    mp_notice_txt = format!("MAP CHANGED TO {}", v.current.to_uppercase());
+                                    mp_notice_txt = if first_sync {
+                                        format!("SYNCED TO {}", v.current.to_uppercase())
+                                    } else {
+                                        format!("MAP CHANGED TO {}", v.current.to_uppercase())
+                                    };
                                     mp_notice_t = 2.6;
-                                    eprintln!("mp: map vote changed world to {}", v.current);
+                                    eprintln!("mp: synced world to {} (first_sync={first_sync})", v.current);
                                 }
                             }
                         }
@@ -25878,6 +25886,10 @@ mod all_worlds_identity_tests {
         assert!(!mp_restart_allowed(true));
         assert!(mp_pause_allowed(false));
         assert!(!mp_pause_allowed(true));
+        assert!(mp_should_switch_map(None, "Fjordland", "QuarryValley"), "first sync joins active server map");
+        assert!(!mp_should_switch_map(None, "QuarryValley", "QuarryValley"), "no reload if already on server map");
+        assert!(mp_should_switch_map(Some("QuarryValley"), "Paris", "QuarryValley"), "vote change loads new map");
+        assert!(!mp_should_switch_map(Some("Paris"), "Paris", "Paris"));
         assert!(tab_list_open(true, false, 0, true));
         assert!(!tab_list_open(false, false, 0, true));
         assert!(!tab_list_open(true, true, 0, true));
