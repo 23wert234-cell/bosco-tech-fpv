@@ -630,6 +630,8 @@ fn a_propeller_is_pushed_off_an_edge_the_same_way_all_over_the_map() {
             // the right front propeller reaches 2.5 cm (at size 1) over the edge
             let edge = (QUAD_ARM * std::f32::consts::FRAC_1_SQRT_2 + PROP_R - 0.025) * vis;
             let hub_z = -QUAD_ARM * std::f32::consts::FRAC_1_SQRT_2 * vis;
+            // how fast the hub that touches is still going in
+            let tip = |d: &Drone| (d.vel + (d.rot * d.spin).cross(d.prop_centers(vis)[1] - d.pos)).x;
             for turn in 0..8 {
                 let mut d = quad(c, 0.0, 0.5);
                 d.pos = at + Vec3::new(0.0, turn as f32 * 0.013, turn as f32 * 0.017);
@@ -639,13 +641,56 @@ fn a_propeller_is_pushed_off_an_edge_the_same_way_all_over_the_map() {
                 let (wall, h) = (Vec3::new(at.x + edge + 1.0, at.y, d.pos.z + hub_z), Vec3::new(1.0, 4.0, 0.02 * vis));
                 d.collide_aabb_drone(wall, h, vis);
                 let moved = d.pos.x - at.x;
-                assert!(moved < -0.015 * vis && moved > -0.05 * vis && d.vel.x < 0.1, "class {c} at {at}: wall moves it {moved}, {} m/s", d.vel.x);
+                assert!(moved < -0.015 * vis && moved > -0.05 * vis && tip(&d) < 0.1, "class {c} at {at}: wall moves it {moved}, {} m/s", tip(&d));
                 // the same with the post of a gate
                 let mut g = [Gate { c: Vec3::new(at.x + edge + BAR_R - 2.2, at.y - 1.0, d.pos.z + hub_z), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
                 post.collide_gates(&mut g, &t, vis);
                 let moved = post.pos.x - at.x;
-                assert!(moved < -0.015 * vis && moved > -0.05 * vis && post.vel.x < 0.1, "class {c} at {at}: post moves it {moved}, {} m/s", post.vel.x);
+                assert!(moved < -0.015 * vis && moved > -0.05 * vis && tip(&post) < 0.1, "class {c} at {at}: post moves it {moved}, {} m/s", tip(&post));
             }
         }
+    }
+}
+
+/// Fly past the end of a wall with one arm in its way and say how far that
+/// turns the quad at most.
+fn clip(class: usize, hz: f32, v: f32, left: bool, shift: f32) -> (f32, Drone) {
+    let t = flat();
+    let vis = DRONE_SPECS[class].vis_scale;
+    let side = if left { -1.0 } else { 1.0 };
+    let mut d = quad(class, 50.0, HOVER_TRM * 0.7);
+    d.vel.z = -v;
+    d.pos.z = 300.7 + shift * v / hz;
+    let mut most = 0.0f32;
+    fly(&mut d, &t, hz, 0.7 / v + 0.25, 0.0, |_, d| {
+        d.collide_aabb_drone(Vec3::new(300.0 + side * (1.0 + 0.08 * vis), 50.0, 300.0), Vec3::new(1.0, 9.0, 0.15), vis);
+        most = most.max(d.fwd().angle_between(Vec3::NEG_Z));
+        [0.0, 0.0, 0.0, 0.4]
+    });
+    (most.to_degrees(), d)
+}
+
+#[test]
+fn an_arm_that_hits_turns_the_quad_about_it() {
+    for c in [0, 5, 6, 8] {
+        let mean = |hz: f32, v: f32| (0..8).map(|k| clip(c, hz, v, false, k as f32 / 8.0).0).sum::<f32>() / 8.0;
+        let fine = mean(960.0, 2.0);
+        println!("class {c}: turned {:.0} deg at 1 m/s, {fine:.0} at 2, {}", mean(960.0, 1.0), RATES.map(|h| format!("{:.0} at {h}", mean(h, 2.0))).join(", "));
+        assert!((15.0..90.0).contains(&fine), "class {c}: turned {fine} deg");
+        for hz in RATES {
+            assert!((mean(hz, 2.0) - fine).abs() < 0.25 * fine, "class {c} at {hz} fps: {} deg, {fine} in fine steps", mean(hz, 2.0));
+        }
+        // the arm that hit stays behind: right arm, nose to the right
+        let (_, r) = clip(c, 240.0, 2.0, false, 0.0);
+        let (_, l) = clip(c, 240.0, 2.0, true, 0.0);
+        assert!(r.fwd().x > 0.1 && l.fwd().x < -0.1, "class {c}: noses at {} and {}", r.fwd(), l.fwd());
+        // and it is over soon
+        assert!(r.spin.length() < 1.5, "class {c}: still spins at {}", r.spin);
+        // both arms at once: straight back
+        let vis = DRONE_SPECS[c].vis_scale;
+        let mut d = quad(c, 50.0, 0.4);
+        (d.pos.z, d.vel.z) = (300.7, -2.0);
+        fly(&mut d, &flat(), 240.0, 0.5, 0.0, |_, d| { d.collide_aabb_drone(Vec3::new(300.0, 50.0, 300.0), Vec3::new(4.0, 9.0, 0.15), vis); [0.0, 0.0, 0.0, 0.4] });
+        assert!(d.vel.z > 0.0 && d.fwd().x.abs() < 0.1, "class {c}: {} facing {}", d.vel, d.fwd());
     }
 }
