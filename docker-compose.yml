@@ -1,4 +1,4 @@
-# One server handles all three modes; MP_MODE is only the default for clients
+# One server handles all four modes; MP_MODE is only the default for clients
 # that don't ask for one. MP_WEB_DIR=/web plus a volume also serves the browser version.
 services:
   bosco-mp-racing:
@@ -37,6 +37,20 @@ services:
     environment:
       - MP_BIND=0.0.0.0:7777
       - MP_MODE=KAMIKAZE
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  bosco-mp-dogfight:
+    build: ./server
+    container_name: bosco-tech-fpv-dogfight
+    ports:
+      - "7780:7777"
+    environment:
+      - MP_BIND=0.0.0.0:7777
+      - MP_MODE=DOGFIGHT
     init: true
     read_only: true
     cap_drop: [ALL]

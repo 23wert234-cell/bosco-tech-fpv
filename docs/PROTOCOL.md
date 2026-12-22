@@ -57,8 +57,11 @@ A receiver ignores message types it does not know and bytes after the known fiel
 | 0x06 | BLAST | `vec3`, `u16` vehicles destroyed (bit mask) | Kamikaze |
 | 0x07 | CHAT | `text`, up to 80 characters | |
 | 0x08 | PING | `u32` any number, `u16` last round trip in ms (0 = not known) | about once a second |
+| 0x09 | FIRE | `u32` time, `vec3` from, `vec3` to, `u16` victim (0 = nobody), `u32` time of the victim's pose on the screen | Dogfight, one per shot |
 
-Mode: 0 racing, 1 freestyle, 2 kamikaze, 255 the server's default. The key is
+Mode: 0 racing, 1 freestyle, 2 kamikaze, 3 dogfight, 255 the server's default
+(never 3, whose rules a client must know). A server that doesn't know a mode uses
+its default: check the mode in WELCOME. The key is
 a random number made at program start: a client that comes back with the key of
 a player still in the room takes that player over (same id and standing). It is
 never shown to others.
@@ -80,6 +83,11 @@ never shown to others.
 | 0x8b | CHAT | `u16` id, `text` | |
 | 0x8c | PONG | `u32` the number, `u32` now | |
 | 0x8d | PINGS | `u8` n, n × (`u16` id, `u16` ms) | every 2 s, also when alone |
+| 0x8e | SHOTS | `u8` n, n × (`u16` id, `vec3` from, `vec3` to) | shots since the last tick, your own too |
+| 0x8f | HURT | `u16` victim, `u16` by, `u8` health left, `vec3` shot from | |
+| 0x90 | KILL | `u16` victim, `u16` by (0 = nobody), `u8` shot | shot = 0: crashed; `by` is then who hit it last |
+| 0x91 | VITALS | `u8` n, n × (`u16` id, `u8` health, `u8` flags) | after every change. Flags: 1 protected, 2 down |
+| 0x92 | RULES | `u16` kills, `u32` ms | what ends a round; once after joining |
 
 Reject codes: 1 other version (update the game), 2 full, 3 bad message, 4 too many
 messages, 5 this key connected again. After 1 a client must not reconnect by itself.
@@ -116,6 +124,39 @@ the time since `since`. After a reconnect the old BLASTs come again: skip those
 already shown (same position). The last 512 of a map are kept until the map
 changes. Pilots start on a ring of 14 m around the pad, at `id % 12` × 30°.
 
+**Dogfight.** Added without a new version number: 0x09 and 0x8e to 0x92 are used
+in mode 3 only, and games that don't know mode 3 never get into it. RACE has the
+same phases: 0 waiting for a second pilot and for all to load the map (20 s at
+most) → 1 countdown, 5 s → 2 running → 3 results, 15 s; then the map with the
+most votes, or the same one if there are none (a majority still changes it at
+once, at any time). A round ends at 15 kills or after 5 minutes, and is given up
+when a pilot has been alone for 20 s. Go to a new starting place when `round`
+changes. In STANDINGS `n` is kills and the last field deaths; fewer deaths come
+first among equals.
+
+Shots hit at once. The shooter's game finds out what is hit on its own screen
+and tells the server, which decides:
+
+- 10 damage up to 100 m, falling to 5 at 250 m; everybody has 100.
+- A shot is ignored, and not passed on, if it comes faster than 10.5 per second
+  (5 at once) or 5 per second in the long run (28 at once, the heat of the
+  guns), if the sender is down, if `from` is more than 6 m + 0.1 s × speed from
+  where it was at that time, if it goes backwards or further than 260 m.
+- A hit counts only in phase 2, for a victim that is alive and not protected, if
+  `to` is within 4 m + 1 % of the distance + 0.05 s × speed of the victim's
+  place at the given time. That time may be at most 1 s ago and not in an
+  earlier life.
+- The server doesn't know the terrain: that nothing was in the way is up to the
+  shooter's game. A modified game can shoot through walls, but not faster,
+  further or at somebody who isn't there.
+
+A STATE with the crashed flag is a death; if the pilot was hit within the last
+6 s (also when leaving) the shooter gets the kill. After KILL a game shows its
+crash and the crashed flag; the first state without it, 0.8 s later at the
+earliest, is the next life with full health. It is protected until 3 s after
+taking off (flag 8 gone), 10 s at most, or until its first shot. A pilot who has
+been in the menu for 5 s without shooting or being hit can't be hurt.
+
 ## Older games (HTTP)
 
 `POST /sync /leave /vote /vote/set /blast`, `GET /vote /vote/roll /blasts`,
@@ -129,7 +170,7 @@ for them. They are gone after 5 s without `/sync`.
 ## Limits
 
 32 players per room, 512 connections, 32 per address (an IPv6 /64 counts as
-one). Messages beyond 60 states, 10 others per second and roughly one chat line
+one). Messages beyond 60 states, the shots above, 10 others per second and roughly one chat line
 per second are dropped; far more than that, or 20 malformed messages, end the
 connection. So does 30 s of silence. States for a slow client are replaced by
 newer ones, not queued; one with 512 other messages waiting is disconnected.

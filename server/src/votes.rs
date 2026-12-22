@@ -76,11 +76,25 @@ impl VoteState {
         }
         self.votes.insert(voter, choice);
         if self.counts()[choice] as usize >= needed_votes(online) {
-            self.current = self.candidates[choice].clone();
-            self.pick_three();
+            self.change(choice);
             return true;
         }
         false
+    }
+
+    fn change(&mut self, choice: usize) {
+        self.current = self.candidates[choice].clone();
+        self.pick_three();
+    }
+
+    /// End of the vote without a majority: most votes win. False if there are none.
+    pub fn close(&mut self) -> bool {
+        let c = self.counts();
+        let best = (0..3).rev().max_by_key(|&i| c[i]).filter(|&i| c[i] > 0);
+        if let Some(i) = best {
+            self.change(i);
+        }
+        best.is_some()
     }
 }
 
@@ -105,5 +119,11 @@ mod tests {
         assert!(v.cast(11, 1, 3), "2/3 = 66% >= 51% changes map");
         assert_eq!(v.current, target);
         assert!(v.votes.is_empty() && !v.candidates.contains(&target));
+        assert!(!v.close(), "nobody voted");
+        let target = v.candidates[2].clone();
+        v.cast(10, 2, 9);
+        v.cast(11, 2, 9);
+        v.cast(12, 0, 9);
+        assert!(v.close() && v.current == target);
     }
 }

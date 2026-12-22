@@ -249,7 +249,7 @@ fn session(srv: &Server, input: &mut Input, ws: bool, out: &Arc<Out>) -> io::Res
         let who = if version < VERSION { "GAME" } else { "SERVER" };
         return reject(R_VERSION, &format!("PLEASE UPDATE THE {who} (PROTOCOL {version}, SERVER {VERSION})"));
     }
-    let mode = if mode < 3 { mode } else { srv.cfg.mode };
+    let mode = if mode < 4 { mode } else { srv.cfg.mode };
     let joined = srv.world.lock().unwrap().join(mode, key, &name, craft, out.clone(), srv.now());
     let id = match joined {
         Ok(id) => id,
@@ -427,6 +427,8 @@ fn main() {
     let mode = match var("MP_MODE").unwrap_or_default().trim().to_ascii_uppercase().as_str() {
         "RACING" => 0,
         "KAMIKAZE" => 2,
+        // also on a DOGFIGHT server: its clients ask for that mode, those
+        // that don't couldn't play it
         _ => 1,
     };
     let cfg = Config {

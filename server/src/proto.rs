@@ -26,6 +26,17 @@ pub const F_DAMAGED: u8 = 16;
 pub const F_SAFE: u8 = 32;
 pub const F_MENU: u8 = 64;
 
+/// DOGFIGHT: metres a shot reaches
+pub const GUN_RANGE: f32 = 250.0;
+/// flags in `Vitals`
+pub const V_SAFE: u8 = 1;
+pub const V_DOWN: u8 = 2;
+
+/// Health a hit takes: 10 up to 100 m, 5 at the end of the range.
+pub fn gun_damage(dist: f32) -> u8 {
+    (10.0 - 5.0 * ((dist - 100.0) / (GUN_RANGE - 100.0)).clamp(0.0, 1.0)).round() as u8
+}
+
 /// reject codes
 pub const R_VERSION: u8 = 1;
 pub const R_FULL: u8 = 2;
@@ -67,12 +78,24 @@ pub const STATE_LEN: usize = 38;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Standing {
     pub id: u16,
-    /// gates passed; Kamikaze: points
+    /// gates passed; Kamikaze: points; Dogfight: kills
     pub n: u16,
     /// 1 finished
     pub flags: u8,
-    /// ms since the start at the last gate
+    /// ms since the start at the last gate; Dogfight: times shot down or crashed
     pub time: u32,
+}
+
+/// One shot of the guns, and whom it hit on the shooter's screen (0 nobody).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub t: u32,
+    pub from: [f32; 3],
+    /// where it ended; on a hit the point next to the victim
+    pub to: [f32; 3],
+    pub victim: u16,
+    /// server clock of the victim's pose that was on the screen
+    pub seen: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +110,7 @@ pub enum C2S {
     Blast { pos: [f32; 3], mask: u16 },
     Chat(String),
     Ping { t: u32, rtt: u16 },
+    Fire(Shot),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +129,15 @@ pub enum S2C {
     Chat { id: u16, text: String },
     Pong { t: u32, now: u32 },
     Pings(Vec<(u16, u16)>),
+    /// who, from, to
+    Shots(Vec<(u16, [f32; 3], [f32; 3])>),
+    /// `hp` is what is left, `from` where the shot came from
+    Hurt { victim: u16, by: u16, hp: u8, from: [f32; 3] },
+    /// `by` 0: nobody's kill; `shot`: not a crash
+    Kill { victim: u16, by: u16, shot: bool },
+    /// id, health, flags of everybody
+    Vitals(Vec<(u16, u8, u8)>),
+    Rules { kills: u16, time: u32 },
 }
 
 /// Visible text only: no control or invisible formatting characters, single
@@ -252,6 +285,7 @@ impl C2S {
             C2S::Blast { pos, mask } => w.u8(6).vec3(pos).u16(*mask),
             C2S::Chat(t) => w.u8(7).text(t),
             C2S::Ping { t, rtt } => w.u8(8).u32(*t).u16(*rtt),
+            C2S::Fire(s) => w.u8(9).u32(s.t).vec3(&s.from).vec3(&s.to).u16(s.victim).u32(s.seen),
         };
         w.0
     }
@@ -276,6 +310,7 @@ impl C2S {
             6 => C2S::Blast { pos: r.vec3()?, mask: r.u16()? },
             7 => C2S::Chat(r.text()?),
             8 => C2S::Ping { t: r.u32()?, rtt: r.u16()? },
+            9 => C2S::Fire(Shot { t: r.u32()?, from: r.vec3()?, to: r.vec3()?, victim: r.u16()?, seen: r.u32()? }),
             _ => return None,
         })
     }
@@ -337,6 +372,27 @@ impl S2C {
                     w.u16(*id).u16(*ms);
                 }
             }
+            S2C::Shots(list) => {
+                w.u8(0x8e).u8(list.len() as u8);
+                for (id, a, b) in list.iter().take(255) {
+                    w.u16(*id).vec3(a).vec3(b);
+                }
+            }
+            S2C::Hurt { victim, by, hp, from } => {
+                w.u8(0x8f).u16(*victim).u16(*by).u8(*hp).vec3(from);
+            }
+            S2C::Kill { victim, by, shot } => {
+                w.u8(0x90).u16(*victim).u16(*by).u8(*shot as u8);
+            }
+            S2C::Vitals(list) => {
+                w.u8(0x91).u8(list.len() as u8);
+                for (id, hp, flags) in list.iter().take(255) {
+                    w.u16(*id).u8(*hp).u8(*flags);
+                }
+            }
+            S2C::Rules { kills, time } => {
+                w.u8(0x92).u16(*kills).u32(*time);
+            }
         }
         w.0
     }
@@ -377,6 +433,17 @@ impl S2C {
                 let n = r.u8()?;
                 S2C::Pings((0..n).map(|_| Some((r.u16()?, r.u16()?))).collect::<Option<_>>()?)
             }
+            0x8e => {
+                let n = r.u8()?;
+                S2C::Shots((0..n).map(|_| Some((r.u16()?, r.vec3()?, r.vec3()?))).collect::<Option<_>>()?)
+            }
+            0x8f => S2C::Hurt { victim: r.u16()?, by: r.u16()?, hp: r.u8()?, from: r.vec3()? },
+            0x90 => S2C::Kill { victim: r.u16()?, by: r.u16()?, shot: r.u8()? != 0 },
+            0x91 => {
+                let n = r.u8()?;
+                S2C::Vitals((0..n).map(|_| Some((r.u16()?, r.u8()?, r.u8()?))).collect::<Option<_>>()?)
+            }
+            0x92 => S2C::Rules { kills: r.u16()?, time: r.u32()? },
             _ => return None,
         })
     }
@@ -412,6 +479,7 @@ mod tests {
             C2S::Blast { pos: [1.0, 2.0, 3.0], mask: 0x0fff },
             C2S::Chat("GG".into()),
             C2S::Ping { t: u32::MAX, rtt: 40 },
+            C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4 }),
         ]
     }
 
@@ -437,6 +505,11 @@ mod tests {
             S2C::Chat { id: 7, text: "hi".into() },
             S2C::Pong { t: 1, now: 2 },
             S2C::Pings(vec![(1, 20), (2, 65_535)]),
+            S2C::Shots(vec![(1, [1.0; 3], [2.0; 3]), (2, [3.0; 3], [4.0; 3])]),
+            S2C::Hurt { victim: 1, by: 2, hp: 90, from: [1.0; 3] },
+            S2C::Kill { victim: 1, by: 0, shot: false },
+            S2C::Vitals(vec![(1, 100, V_SAFE), (2, 0, V_DOWN)]),
+            S2C::Rules { kills: 15, time: 300_000 },
         ]
     }
 
@@ -483,6 +556,7 @@ mod tests {
         }
         for bad in [f32::NAN, f32::INFINITY, 1e9] {
             assert!(C2S::decode(&C2S::State(State { pos: [0.0, bad, 0.0], ..state() }).encode()).is_none());
+            assert!(C2S::decode(&C2S::Fire(Shot { t: 0, from: [0.0; 3], to: [0.0, 0.0, bad], victim: 1, seen: 0 }).encode()).is_none());
             assert!(C2S::decode(&C2S::Blast { pos: [bad, 0.0, 0.0], mask: 0 }.encode()).is_none());
         }
         assert!(C2S::decode(&C2S::State(State { rot: [0.0; 4], ..state() }).encode()).is_none());

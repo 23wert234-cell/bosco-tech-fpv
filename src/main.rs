@@ -24,6 +24,7 @@ mod gallery;
 mod nature;
 mod net;
 mod placement;
+mod pvp;
 mod voxel;
 mod tuning;
 mod wing;
@@ -3265,6 +3266,13 @@ struct PadBinds {
     record: i8,
     #[serde(default = "pad_none")]
     replay: i8,
+    #[serde(default = "pad_fire_def")]
+    fire: i8,
+}
+
+/// right shoulder button; the others have no factory button
+fn pad_fire_def() -> i8 {
+    5
 }
 
 fn pad_binds_defaults() -> PadBinds {
@@ -3280,6 +3288,7 @@ fn pad_binds_defaults() -> PadBinds {
         screenshot: -1,
         record: -1,
         replay: -1,
+        fire: pad_fire_def(),
     }
 }
 
@@ -3287,7 +3296,7 @@ fn pad_binds_default() -> PadBinds {
     pad_binds_defaults()
 }
 
-const PAD_BIND_NAMES: [&str; 11] = [
+const PAD_BIND_NAMES: [&str; 12] = [
     "RESTART",
     "REPAIR PROPS",
     "PAUSE MENU",
@@ -3299,6 +3308,7 @@ const PAD_BIND_NAMES: [&str; 11] = [
     "SCREENSHOT",
     "RECORD VIDEO",
     "SAVE REPLAY",
+    "FIRE GUNS",
 ];
 
 fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
@@ -3314,6 +3324,7 @@ fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
         8 => b.screenshot,
         9 => b.record,
         10 => b.replay,
+        11 => b.fire,
         _ => -1,
     }
 }
@@ -3331,6 +3342,7 @@ fn pad_bind_set(b: &mut PadBinds, row: usize, btn: i8) {
         8 => b.screenshot = btn,
         9 => b.record = btn,
         10 => b.replay = btn,
+        11 => b.fire = btn,
         _ => {}
     }
 }
@@ -3385,6 +3397,8 @@ struct KeyBinds {
     record: u32,
     #[serde(default = "replay_def")]
     replay: u32,
+    #[serde(default = "fire_def")]
+    fire: u32,
 }
 
 /// the factory keys the hard-coded flight input has always used
@@ -3404,6 +3418,7 @@ fn key_binds_defaults() -> KeyBinds {
         screenshot: KeyCode::F12 as u32,
         record: KeyCode::F9 as u32,
         replay: KeyCode::F10 as u32,
+        fire: fire_def(),
     }
 }
 
@@ -3456,9 +3471,26 @@ fn record_def() -> u32 {
 fn replay_def() -> u32 {
     KeyCode::F10 as u32
 }
+fn fire_def() -> u32 {
+    KeyCode::Space as u32
+}
+
+/// Options saved before there were guns may use the factory key or button of
+/// the trigger for something else: that keeps it, the trigger moves or is unset.
+fn settle_fire(k: &mut KeyBinds, p: &mut PadBinds) {
+    let old = *k;
+    let used = |c: u32| (0..BIND_NAMES.len() - 1).any(|i| bind_get(&old, i) == c);
+    if k.fire == fire_def() && used(k.fire) {
+        let free = [KeyCode::F, KeyCode::LeftControl, KeyCode::RightControl, KeyCode::Enter];
+        k.fire = free.map(|c| c as u32).into_iter().find(|&c| !used(c)).unwrap_or(k.fire);
+    }
+    if p.fire == pad_fire_def() && (0..PAD_BIND_NAMES.len() - 1).any(|i| pad_bind_get(p, i) == p.fire) {
+        p.fire = -1;
+    }
+}
 
 /// issue #124: the capturable rows, in capture-list order
-const BIND_NAMES: [&str; 14] = [
+const BIND_NAMES: [&str; 15] = [
     "PITCH UP",
     "PITCH DOWN",
     "ROLL LEFT",
@@ -3473,6 +3505,7 @@ const BIND_NAMES: [&str; 14] = [
     "SCREENSHOT",
     "RECORD VIDEO",
     "SAVE REPLAY",
+    "FIRE GUNS",
 ];
 
 fn bind_get(b: &KeyBinds, row: usize) -> u32 {
@@ -3491,6 +3524,7 @@ fn bind_get(b: &KeyBinds, row: usize) -> u32 {
         11 => b.screenshot,
         12 => b.record,
         13 => b.replay,
+        14 => b.fire,
         _ => key_binds_defaults().pitch_up,
     }
 }
@@ -3512,6 +3546,7 @@ fn bind_set(b: &mut KeyBinds, row: usize, k: KeyCode) {
         11 => b.screenshot = c,
         12 => b.record = c,
         13 => b.replay = c,
+        14 => b.fire = c,
         _ => {}
     }
 }
@@ -15032,6 +15067,7 @@ async fn main() {
     // issue #124: keyboard bindings, loaded below from options.json
     let mut binds = od.keys;
     let mut pad_binds = od.pad_binds;
+    settle_fire(&mut binds, &mut pad_binds);
     let mut osd_layout = od.osd_layout;
     let mut stick_sm = [0.0f32; 3];
     let mut rc_held = [0.0f32; 4];
@@ -15040,12 +15076,13 @@ async fn main() {
     // the row being typed into: false the name, true the address
     let mut mp_edit: Option<(bool, String)> = None;
     let mut mp_client: Option<net::NetClient> = None;
-    let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE
+    let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE, 3 = DOGFIGHT
+    let mut pvp = pvp::Pvp::new().await;
     let mut mp_notice_t = 0.0f32;
     let mut mp_notice_txt = String::new();
     // dev hook: TRYP_MP=<mode> joins a server at once (TRYP_MP_HOST)
     if let Some(m) = std::env::var("TRYP_MP").ok().and_then(|v| v.parse::<u8>().ok()) {
-        mp_mode = m.min(2);
+        mp_mode = m.min(3);
         mp_client = Some(net::NetClient::connect(&mp_profile.host_for(mp_mode), mp_mode, &mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt)));
     }
     let mut explosions: Vec<(Vec3, f32)> = Vec::new();
@@ -15366,6 +15403,7 @@ async fn main() {
             "RACING SERVER",
             "FREESTYLE SERVER",
             "KAMIKAZE SERVER",
+            "DOGFIGHT SERVER",
             "PILOT NAME",
             "SERVER ADDRESS",
             "LEAVE SERVER",
@@ -15825,7 +15863,7 @@ async fn main() {
     }
     loop {
         #[cfg(target_arch = "wasm32")]
-        if platform::frame(!menu && !paused && cal_phase == 0) && !menu && cal_phase == 0 {
+        if platform::frame(!menu && !paused && cal_phase == 0, mp_client.is_some() && mp_mode == 3) && !menu && cal_phase == 0 {
             paused = true; // the page was in the background
         }
         if frame <= 8 {
@@ -15947,7 +15985,7 @@ async fn main() {
             ),
             format!(
                 "PAD BINDINGS    {}",
-                if pad_binds == pad_binds_defaults() { "NONE" } else { "CUSTOM" }
+                if pad_binds == pad_binds_defaults() { "DEFAULT" } else { "CUSTOM" }
             ),
             format!(
                 "RECALIBRATE     {}",
@@ -17192,7 +17230,7 @@ async fn main() {
                                 menu_sel = 0;
                                 info_scroll = 0;
                             }
-                            "RACING SERVER" | "FREESTYLE SERVER" | "KAMIKAZE SERVER" => {
+                            "RACING SERVER" | "FREESTYLE SERVER" | "KAMIKAZE SERVER" | "DOGFIGHT SERVER" => {
                                 // the race starts when the server has told its map
                                 mp_mode = act as u8;
                                 mp_client = Some(net::NetClient::connect(
@@ -17329,6 +17367,9 @@ async fn main() {
                 for o in obstacles.iter_mut() {
                     o.restore();
                 }
+                if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
+                    pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, true);
+                }
                 kbd_thr = 0.0;
                 started = false;
                 trick_track = TrickTrack::new();
@@ -17462,6 +17503,9 @@ async fn main() {
                     mp_mode,
                     mp_client.is_some(),
                 );
+                if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
+                    pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, true);
+                }
                 if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
                     drone.pos = at;
                 }
@@ -17504,6 +17548,9 @@ async fn main() {
             drone = Drone::new();
             drone.acro = acro;
             place_on_pad_mp(&mut drone, &terrain, mp_client.as_ref().map_or(0, |m| m.seat()), mp_mode, mp_client.is_some());
+            if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
+                pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, false);
+            }
             kbd_thr = 0.0;
             rth = Rth::Off;
             started = false;
@@ -17899,10 +17946,13 @@ async fn main() {
                     place_on_pad_mp(&mut drone, &terrain, pid, mp_mode, true);
                     kami_safe_t = 0.6;
                 }
+                if let Some(mp) = mp_client.as_ref().filter(|_| drone.ev_respawn && mp_mode == 3) {
+                    pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, false);
+                }
             }
             if let Some(mp) = mp_client.as_mut() {
                 // Votes and quick messages while holding TAB.
-                if !menu && cal_phase == 0 && is_key_down(KeyCode::Tab) {
+                if !menu && cal_phase == 0 && (is_key_down(KeyCode::Tab) || mp.voting()) {
                     for (i, k) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3].into_iter().enumerate() {
                         if is_key_pressed(k) {
                             mp.cast_vote(i);
@@ -18102,10 +18152,21 @@ async fn main() {
                 }
             }
         }
+        if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 3 && !paused) {
+            let ready = !menu && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
+            let held = is_key_down(key_from_code(binds.fire)) || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
+            let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
+            if let Some(by) = pvp.step(mp, &drone, set_cam_tilt, ready.then_some(held), &sc, dt, mv * v_crash) {
+                drone.crash(28.0, Vec3::Y);
+                mp_notice_txt = format!("SHOT DOWN BY {by}");
+                mp_notice_t = 2.6;
+            }
+        }
         if let Some(mp) = mp_client.as_mut() {
             let near_pad = drone.pos.distance(active_pad().0) < KAMIKAZE_RING_R + 4.0;
             let safe = mp_mode == 2 && (kami_safe_t > 0.0 || near_pad);
-            let flags = if safe { net::proto::F_SAFE } else { 0 } | if menu { net::proto::F_MENU } else { 0 };
+            let flags = if safe { net::proto::F_SAFE } else { 0 } | if menu { net::proto::F_MENU } else { 0 }
+                | if mp_mode == 3 { pvp.flags(&drone) } else { 0 };
             mp.send_state(&drone, gates.len(), flags, [rol, pit, yw]);
         }
         // dev hook: TRYP_WASH_LOW=1 pins the quad 1.2 m above the ground once
@@ -19993,6 +20054,9 @@ async fn main() {
         // Remote multiplayer drones, each with its own airframe
         if let Some(mp) = mp_client.as_mut() {
             mp.draw_peers(cam.position, drone.pos, set_night);
+            if mp_mode == 3 {
+                pvp.draw(mp, cam.position, |p, r| frustum.sees(p, r));
+            }
         }
         // drone model (chase view / finish 3D side-view): one airframe mesh
         // built on config change + per-frame props, both under the drone's model matrix
@@ -20669,6 +20733,9 @@ async fn main() {
             if !menu {
                 mp.draw_tags(cam.matrix(), cam.position, drone.pos);
                 mp.draw_hud(gates.len());
+                if mp_mode == 3 {
+                    pvp.draw_hud(mp, &cam, &drone, &key_name(key_from_code(binds.fire)));
+                }
                 mp.draw_results();
                 let extra_txt = if mp_mode == 2 && !kami_targets.is_empty() {
                     let alive = kami_targets.iter().filter(|t| t.alive).count();
@@ -23584,6 +23651,19 @@ mod keybind_tests {
     }
 
     #[test]
+    fn the_trigger_never_shares_a_key_with_an_older_binding() {
+        let (mut k, mut p) = (key_binds_defaults(), pad_binds_defaults());
+        settle_fire(&mut k, &mut p);
+        assert_eq!((k, p), (key_binds_defaults(), pad_binds_defaults()), "the factory keys are free");
+        let mut v = serde_json::json!({ "arm": KeyCode::Space as u32 });
+        let mut k: KeyBinds = serde_json::from_value(v.take()).unwrap();
+        let mut p: PadBinds = serde_json::from_value(serde_json::json!({ "arm": 5 })).unwrap();
+        settle_fire(&mut k, &mut p);
+        assert_eq!((k.arm, k.fire), (KeyCode::Space as u32, KeyCode::F as u32));
+        assert_eq!((p.arm, p.fire), (5, -1));
+    }
+
+    #[test]
     fn key_names_are_readable() {
         assert_eq!(key_name(KeyCode::Up), "UP");
         assert_eq!(key_name(KeyCode::Escape), "ESC");
@@ -23636,7 +23716,8 @@ mod keybind_tests {
     #[test]
     fn capture_rows_show_the_current_keys() {
         let rows = bind_rows(&key_binds_defaults(), None);
-        assert_eq!(rows.len(), 14);
+        assert_eq!(rows.len(), 15);
+        assert!(rows[14].starts_with("FIRE GUNS") && rows[14].contains("SPACE"), "{}", rows[14]);
         assert!(rows[9].starts_with("ARM / DISARM"), "{}", rows[9]);
         assert!(rows[0].starts_with("PITCH UP"), "{}", rows[0]);
         assert!(rows[0].contains("UP"), "{}", rows[0]);
@@ -25967,7 +26048,8 @@ mod realism_collision_rt_tests {
         assert_eq!(pb.restart, -1);
         assert_eq!(pb.repair, -1);
         let rows0 = pad_bind_rows(&pb, None);
-        assert_eq!(rows0.len(), 11);
+        assert_eq!(rows0.len(), 12);
+        assert!(rows0[11].contains("BTN 5"), "{}", rows0[11]);
         assert!(rows0[6].starts_with("ARM / DISARM"), "{}", rows0[6]);
         assert!(rows0[0].contains("NONE"));
 

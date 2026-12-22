@@ -15,7 +15,7 @@ FLAC/MP3) and wasm-opt make the download smaller.
 - `web/nginx.conf`: files in `/a/` carry a hash in their name and are cached
   for good, everything else is checked each time. Compressed copies are made
   at build time.
-- `/ws` goes to `bosco-mp-racing`, `-freestyle` or `-kamikaze` by
+- `/ws` goes to `bosco-mp-racing`, `-freestyle`, `-kamikaze` or `-dogfight` by
   `?mode=`. The page also works while they are down. Behind this proxy all
   players share one address: set `MP_TRUST_PROXY=1` on game servers that are
   only reachable through it.

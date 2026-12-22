@@ -193,29 +193,43 @@ last gate or the pad.
 ## Multiplayer
 
 MULTIPLAYER in the menu: set a pilot name and the server address
-(`host:port`), then pick racing, freestyle or kamikaze. Everybody on a server
+(`host:port`), then pick racing, freestyle, kamikaze or dogfight. Everybody on a server
 flies the same map; hold TAB for the pilots, to vote for the next map (1-3) or
 to say something (4-8). Name and address are kept in `multiplayer.json`.
 
-A server for all three modes:
+**Dogfight.** Shoot the others down; 15 kills or the most after 5 minutes win
+the round, then everybody votes for the next map (1-3). `Space` or controller
+button 5 fires, both can be changed in the key binding settings; the browser's
+touch controls have a FIRE button.
+
+- The guns look where the camera looks, so its tilt decides how you attack. The
+  mark shows where the shots end, also in the chase view.
+- 10 shots a second reach 250 m. A hit takes 10 of 100 health, less beyond
+  100 m. Hot guns spread, and lock for 3 seconds after 2 seconds of steady fire:
+  shoot in bursts.
+- After a respawn you are protected for 3 seconds in the air, until your first
+  shot. A crash within 6 seconds of a hit is the shooter's kill.
+- Hold TAB for the scores. Alone the guns work too.
+
+A server for all modes:
 
 ```sh
 MP_BIND=127.0.0.1:7777 cargo run --release --manifest-path server/Cargo.toml
-docker compose up -d --build     # or one per mode, ports 7777 to 7779
+docker compose up -d --build     # or one per mode, ports 7777 to 7780
 ```
 
 | Server variable | |
 |---|---|
 | `MP_BIND` | address and port, `0.0.0.0:7777` |
-| `MP_MODE` | mode of clients that don't ask for one |
+| `MP_MODE` | mode of clients that don't ask for one (never `DOGFIGHT`) |
 | `MP_WEB_DIR` | also serve these files, e.g. the browser version |
 | `MP_MAX_CONNS`, `MP_MAX_PER_IP` | 512 and 32 connections |
 | `MP_TRUST_PROXY=1` | take addresses from `X-Forwarded-For`; only behind a proxy |
 
 The same port speaks plain TCP, WebSocket (`/ws`) and the HTTP calls of older
 games, see [docs/PROTOCOL.md](docs/PROTOCOL.md). In the game
-`TRYP_MP_HOST` (or `TRYP_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`) overrides
-the address and `TRYP_MP=0..2` joins at start.
+`TRYP_MP_HOST` (or `TRYP_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`,
+`_DOGFIGHT`) overrides the address and `TRYP_MP=0..3` joins at start.
 
 ## Developer notes
 
@@ -267,8 +281,8 @@ only stay up while air flows over the wing:
 | Start or stop recording | `F9` | `data/videos` |
 | Save the last moments | `F10` | `data/replays` |
 
-Set your own keys or pad buttons in the key binding settings; no pad button is
-set at first. `F10` needs INSTANT REPLAY switched on in VIDEO SETTINGS. It is
+Set your own keys or pad buttons in the key binding settings; only the
+guns have a pad button at first. `F10` needs INSTANT REPLAY switched on in VIDEO SETTINGS. It is
 off by default because it keeps recording while you fly. Videos are AVI files,
 or MP4 if `ffmpeg` is installed, and have no sound.
 

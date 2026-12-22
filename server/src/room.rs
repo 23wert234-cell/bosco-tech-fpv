@@ -1,5 +1,6 @@
 //! Game state: rooms, pilots, races and blasts. No sockets here; every call
 //! gets the server clock, so tests can run it in no time.
+mod dogfight;
 mod legacy;
 
 use crate::proto::*;
@@ -138,7 +139,9 @@ struct Score {
     /// gates of the course as this client counts them
     total: u8,
     finished: bool,
+    /// Dogfight: kills
     points: u16,
+    deaths: u16,
 }
 
 struct Player {
@@ -158,6 +161,7 @@ struct Player {
     b_blast: Bucket,
     b_all: Bucket,
     old: Option<legacy::Old>,
+    fight: dogfight::Fight,
 }
 
 struct Blast {
@@ -192,6 +196,10 @@ pub struct Room {
     target_dead: [Option<u32>; TARGETS as usize],
     dirty: bool,
     standings_at: u32,
+    // Dogfight
+    shots: Vec<(u16, [f32; 3], [f32; 3])>,
+    told_vitals: Vec<(u16, u8, u8)>,
+    alone: Option<u32>,
 }
 
 impl Room {
@@ -212,6 +220,9 @@ impl Room {
             target_dead: [None; TARGETS as usize],
             dirty: false,
             standings_at: 0,
+            shots: Vec::new(),
+            told_vitals: Vec::new(),
+            alone: None,
         }
     }
 
@@ -245,12 +256,14 @@ impl Room {
             .players
             .iter()
             .filter(|(_, p)| self.mode != 0 || p.old.is_none())
-            .filter(|(_, p)| p.state.is_some() || p.score.gate > 0 || p.score.points > 0)
+            .filter(|(_, p)| p.state.is_some() || p.score.gate > 0 || p.score.points > 0 || p.score.deaths > 0)
             .map(|(&id, p)| Standing {
                 id,
-                n: if self.mode == 2 { p.score.points } else { p.score.gate as u16 },
+                n: if self.mode >= 2 { p.score.points } else { p.score.gate as u16 },
                 flags: p.score.finished as u8,
-                time: if p.score.gate > 0 { since(p.score.gate_at, self.at).max(0) as u32 + p.score.penalty } else { 0 },
+                time: if self.mode == 3 {
+                    p.score.deaths as u32
+                } else if p.score.gate > 0 { since(p.score.gate_at, self.at).max(0) as u32 + p.score.penalty } else { 0 },
             })
             .collect();
         v.sort_by_key(|s| if s.flags & 1 != 0 { (0, 0, s.time, s.id) } else { (1, u16::MAX - s.n, s.time, s.id) });
@@ -280,10 +293,12 @@ impl Room {
         self.seats.clear();
         for p in self.players.values_mut() {
             (p.state, p.fresh, p.down, p.score) = (None, false, None, Score::default());
+            p.fight = dogfight::Fight::new(now);
         }
         self.all(&self.map_msg());
         self.dirty = true;
-        if self.mode == 0 {
+        self.shots.clear();
+        if matches!(self.mode, 0 | 3) {
             self.set_phase(P_WAIT, now);
         }
     }
@@ -327,6 +342,8 @@ impl Room {
         }
         if self.mode == 0 {
             self.race(now);
+        } else if self.mode == 3 {
+            self.fight(now);
         }
         if self.dirty && since(now, self.standings_at) >= 200 {
             self.dirty = false;
@@ -417,6 +434,10 @@ impl Room {
             p.down = None;
         }
         (p.state, p.fresh) = (Some(s), true);
+        if self.mode == 3 {
+            self.fight_state(id, s, now);
+        }
+        let Some(p) = self.players.get(&id) else { return };
         if first {
             self.dirty = true;
             // don't leave the second pilot waiting for a lone one to finish
@@ -502,13 +523,13 @@ impl Room {
 }
 
 pub struct World {
-    pub rooms: [Room; 3],
+    pub rooms: [Room; 4],
     next_id: u16,
 }
 
 impl World {
     pub fn new(seed: u64) -> World {
-        World { rooms: [0, 1, 2].map(|m| Room::new(m, seed)), next_id: 0 }
+        World { rooms: [0, 1, 2, 3].map(|m| Room::new(m, seed)), next_id: 0 }
     }
 
     pub fn players(&self) -> usize {
@@ -516,7 +537,7 @@ impl World {
     }
 
     pub fn join(&mut self, mode: u8, key: u64, name: &str, craft: Craft, out: Arc<Out>, now: u32) -> Result<u16, (u8, &'static str)> {
-        let r = &mut self.rooms[mode.min(2) as usize];
+        let r = &mut self.rooms[mode.min(3) as usize];
         // the same program again: it lost its connection before we noticed
         if let Some((&id, _)) = r.players.iter().find(|(_, p)| key != 0 && p.key == key) {
             let old = r.players[&id].out.clone();
@@ -571,14 +592,19 @@ impl World {
                 b_blast: b(2.0),
                 b_all: b(400.0),
                 old: None,
+                fight: dogfight::Fight::new(now),
             },
         );
         for (&id, p) in &r.players {
             out.send(&S2C::Player { id, name: p.name.clone(), craft: p.craft });
         }
         r.all(&r.map_msg());
-        if mode == 0 {
+        if matches!(r.mode, 0 | 3) {
             out.send(&r.race_msg());
+        }
+        if r.mode == 3 {
+            out.send(&S2C::Rules { kills: dogfight::KILL_LIMIT, time: dogfight::ROUND_MS });
+            out.send(&S2C::Vitals(r.vitals()));
         }
         if mode != 1 {
             out.send(&S2C::Standings { round: r.round, list: r.standings() });
@@ -591,7 +617,7 @@ impl World {
 
     /// Only if `out` is still that player's connection.
     pub fn leave(&mut self, mode: u8, id: u16, out: &Arc<Out>, now: u32) {
-        let r = &mut self.rooms[mode.min(2) as usize];
+        let r = &mut self.rooms[mode.min(3) as usize];
         if r.players.get(&id).is_some_and(|p| Arc::ptr_eq(&p.out, out)) {
             r.leave(id, now);
         }
@@ -599,12 +625,13 @@ impl World {
 
     /// false: this client floods the server
     pub fn message(&mut self, mode: u8, id: u16, m: C2S, now: u32) -> bool {
-        let r = &mut self.rooms[mode.min(2) as usize];
+        let r = &mut self.rooms[mode.min(3) as usize];
         let Some(p) = r.players.get_mut(&id) else { return true };
         if !p.b_all.take(now, 200.0, 400.0) {
             return false;
         }
-        if !matches!(m, C2S::State(_) | C2S::Nop) && !p.b_msg.take(now, 10.0, 20.0) {
+        // shots have a limit of their own
+        if !matches!(m, C2S::State(_) | C2S::Nop | C2S::Fire(_)) && !p.b_msg.take(now, 10.0, 20.0) {
             return true;
         }
         match m {
@@ -627,6 +654,7 @@ impl World {
             }
             C2S::Gate { round, n, total, t, penalty } => r.on_gate(id, round, n, total, t, penalty, now),
             C2S::Blast { pos, mask } => r.on_blast(id, pos, mask, now),
+            C2S::Fire(s) => r.on_fire(id, s, now),
             C2S::Chat(t) => {
                 let text = clean_text(&t, MAX_CHAT);
                 if !text.is_empty() && p.b_chat.take(now, 1.0, 3.0) {
@@ -646,6 +674,7 @@ impl World {
 
 impl Room {
     fn leave(&mut self, id: u16, now: u32) {
+        self.fight_left(id, now);
         let Some(p) = self.players.remove(&id) else { return };
         self.vote.votes.remove(&id);
         if p.key != 0 {
@@ -664,17 +693,17 @@ impl Room {
 mod tests {
     use super::*;
 
-    struct Sim {
-        w: World,
-        now: u32,
+    pub(super) struct Sim {
+        pub(super) w: World,
+        pub(super) now: u32,
         mode: u8,
     }
-    struct Client {
-        id: u16,
-        out: Arc<Out>,
+    pub(super) struct Client {
+        pub(super) id: u16,
+        pub(super) out: Arc<Out>,
     }
     impl Client {
-        fn got(&self) -> Vec<S2C> {
+        pub(super) fn got(&self) -> Vec<S2C> {
             let mut q = self.out.q.lock().unwrap();
             let mut v: Vec<Msg> = q.msgs.drain(..).map(|m| m.1).collect();
             v.extend(q.states.take());
@@ -682,25 +711,25 @@ mod tests {
         }
     }
     impl Sim {
-        fn new(mode: u8) -> Sim {
+        pub(super) fn new(mode: u8) -> Sim {
             // the clock wraps during the test
             Sim { w: World::new(1), now: u32::MAX - 3000, mode }
         }
-        fn join(&mut self, key: u64) -> Client {
+        pub(super) fn join(&mut self, key: u64) -> Client {
             let out = Arc::new(Out::default());
             let id = self.w.join(self.mode, key, "ACE", [0; 11], out.clone(), self.now).unwrap();
             Client { id, out }
         }
-        fn run(&mut self, ms: u32) {
+        pub(super) fn run(&mut self, ms: u32) {
             for _ in 0..ms / 50 {
                 self.now = self.now.wrapping_add(50);
                 self.w.tick(self.now, self.now / 33);
             }
         }
-        fn send(&mut self, c: &Client, m: C2S) {
+        pub(super) fn send(&mut self, c: &Client, m: C2S) {
             assert!(self.w.message(self.mode, c.id, m, self.now));
         }
-        fn pose(&mut self, c: &Client, pos: [f32; 3], flags: u8) {
+        pub(super) fn pose(&mut self, c: &Client, pos: [f32; 3], flags: u8) {
             let epoch = self.room().epoch;
             self.send(c, C2S::State(State { t: self.now, epoch, pos, flags, rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() }));
         }
@@ -708,10 +737,10 @@ mod tests {
             let round = self.room().round;
             self.send(c, C2S::Gate { round, n, total, t: self.now, penalty: 0 });
         }
-        fn room(&self) -> &Room {
+        pub(super) fn room(&self) -> &Room {
             &self.w.rooms[self.mode as usize]
         }
-        fn order(&self) -> Vec<(u16, u16, u8)> {
+        pub(super) fn order(&self) -> Vec<(u16, u16, u8)> {
             self.room().standings().iter().map(|s| (s.id, s.n, s.flags)).collect()
         }
     }

@@ -28,8 +28,9 @@ button:focus-visible { outline: 2px solid #f26b1a; outline-offset: 2px; }
 .stick i { width: 33.34%; aspect-ratio: 1; border-radius: 50%; background: #f26b1acc; }
 #touch.menu .stick { visibility: hidden; }
 #touch.menu .keys button:not(.m), #touch:not(.menu) .keys .m { display: none; }
-.keys { display: flex; gap: .4rem; }
+.keys { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; }
 .keys button { background: #171a21a0; font-size: .8rem; }
+#fire:not([hidden]) { flex-basis: 100%; padding-block: 1.3rem; background: #a32a1ad0; font-size: 1rem; }
 
 #tools { position: fixed; top: .6rem; right: .6rem; display: flex; gap: .5rem; opacity: 0; pointer-events: none; transition: opacity .2s; }
 #tools.on, #tools:focus-within { opacity: 1; pointer-events: auto; }

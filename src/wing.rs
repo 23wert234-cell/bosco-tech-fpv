@@ -258,7 +258,7 @@ pub struct State {
     /// just respawned in the air
     fresh: bool,
     /// where the last frame's sweep of the hitbox started
-    prev: Vec3,
+    pub prev: Vec3,
     /// demo pilot: flying round for another approach
     around: bool,
 }
