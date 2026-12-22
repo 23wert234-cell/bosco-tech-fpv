@@ -14,6 +14,7 @@ mod platform;
 use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 
 mod airframe;
+mod boom;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 #[cfg(target_arch = "wasm32")]
@@ -2834,6 +2835,9 @@ struct Opts {
     /// customizable per-widget positions and visibility for the OSD layout editor
     #[serde(default = "osd_layout_default")]
     osd_layout: OsdLayout,
+    /// EXPLOSION, EXPLOSION EFFECTS and REDUCED FLASHES
+    #[serde(default)]
+    boom: boom::Prefs,
 }
 
 pub const RT_QUALITY_NAMES: [&str; 5] = ["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"];
@@ -3162,6 +3166,7 @@ fn opts_defaults() -> Opts {
         keys: key_binds_defaults(),
         pad_binds: pad_binds_defaults(),
         osd_layout: osd_layout_defaults(),
+        boom: boom::Prefs::default(),
     }
 }
 
@@ -4336,6 +4341,7 @@ fn live_opts(
         keys,
         pad_binds,
         osd_layout,
+        boom: boom::prefs(),
         version: OPTIONS_VERSION,
     }
 }
@@ -11682,6 +11688,8 @@ uniform vec4 RtBounds;
 uniform vec2 RtYRange;
 uniform vec4 RtCfg;
 uniform vec4 FolCfg;
+uniform vec4 BoomAt;
+uniform vec3 BoomCol;
 void main() {
     vec4 tex = texture2D(Texture, uv);
     float d = length(wpos - CamPos);
@@ -11711,6 +11719,12 @@ void main() {
     vec3 sss_col = mix(SunColor, vec3(0.75, 0.95, 0.35), 0.45) * (back_lit * 0.78 * sun_vis);
     vec3 lit = albedo * (ambient + direct + sss_col);
     lit = (lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14);
+    // an explosion close by
+    if (BoomCol.r > 0.0) {
+        vec3 bl = BoomAt.xyz - wpos;
+        float bk = max(1.0 - length(bl) / BoomAt.w, 0.0);
+        lit += albedo * BoomCol * (bk * bk * (0.35 + 0.65 * max(dot(N, normalize(bl)), 0.0)));
+    }
 
     float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     f = f * f * (3.0 - 2.0 * f);
@@ -11743,6 +11757,8 @@ fn load_foliage_material() -> Option<Material> {
             UniformDesc::new("RtYRange", UniformType::Float2),
             UniformDesc::new("RtCfg", UniformType::Float4),
             UniformDesc::new("FolCfg", UniformType::Float4),
+            UniformDesc::new("BoomAt", UniformType::Float4),
+            UniformDesc::new("BoomCol", UniformType::Float3),
         ],
         textures: vec!["RtMap".to_string()],
     };
@@ -11800,6 +11816,8 @@ uniform vec4 RtBounds;
 uniform vec2 RtYRange;
 uniform vec4 RtCfg;
 uniform vec3 DronePos;
+uniform vec4 BoomAt;
+uniform vec3 BoomCol;
 
 float rt_hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -11945,6 +11963,12 @@ void main() {
         lit = c.rgb * (amb + dir_l + vec3(0.14 * night_k));
         lit = mix(lit, aces_tonemap(lit * 1.08), 0.38);
     }
+    // an explosion close by
+    if (BoomCol.r > 0.0) {
+        vec3 bl = BoomAt.xyz - wpos;
+        float bk = max(1.0 - length(bl) / BoomAt.w, 0.0);
+        lit += c.rgb * BoomCol * (bk * bk * (0.35 + 0.65 * max(dot(N, normalize(bl)), 0.0)));
+    }
 
     float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     f = f * f * (3.0 - 2.0 * f);
@@ -12024,6 +12048,8 @@ fn load_fog_material() -> Option<Material> {
             UniformDesc::new("RtYRange", UniformType::Float2),
             UniformDesc::new("RtCfg", UniformType::Float4),
             UniformDesc::new("DronePos", UniformType::Float3),
+            UniformDesc::new("BoomAt", UniformType::Float4),
+            UniformDesc::new("BoomCol", UniformType::Float3),
         ],
         textures: vec!["RtMap".to_string()],
     };
@@ -14184,6 +14210,7 @@ const KAMIKAZE_DECAL_R: f32 = 13.0;
 const KAMIKAZE_FX_DUR: f32 = 2.0;
 const KAMIKAZE_CAM_DUR: f32 = 3.6;
 const KAMIKAZE_MAX_DEBRIS: usize = 200;
+const KAMIKAZE_DEBRIS_LIFE: f32 = 4.5;
 const KAMIKAZE_TARGET_RESPAWN_S: f32 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14588,13 +14615,15 @@ fn spawn_blast_debris(
         let off = Vec3::new((rnd() - 0.5) * 1.2, rnd() * 1.2, (rnd() - 0.5) * 1.2);
         let tint = 0.72 + rnd() * 0.35;
         let c = Color::new((col.r * tint).min(1.0), (col.g * tint).min(1.0), (col.b * tint).min(1.0), 1.0);
-        debris.push((origin + off, vel, sz, c, 4.5));
+        debris.push((origin + off, vel, sz, c, KAMIKAZE_DEBRIS_LIFE));
     }
 }
 
 fn kamikaze_detonate_world(
     bpos: Vec3,
-    explosions: &mut Vec<(Vec3, f32)>,
+    // only the looks: nothing below may depend on it
+    look: boom::Style,
+    explosions: &mut boom::Fx,
     debris: &mut Vec<(Vec3, Vec3, Vec3, Color, f32)>,
     seed: &mut u32,
     obstacles: &mut [Obstacle],
@@ -14614,7 +14643,9 @@ fn kamikaze_detonate_world(
     foliage_dirty: &mut bool,
     bldg_dirty: &mut bool,
 ) -> usize {
-    explosions.push((bpos, 0.0));
+    let water = water_rects(landmarks);
+    let wet = water_surface(&water, bpos).is_some_and(|w| w > terrain.height(bpos.x, bpos.z));
+    explosions.start(look, bpos, wet, &|x, z| ground_or_water(terrain, &water, x, z), boom::prefs());
     let mut destroyed = 0usize;
 
     // 1. Obstacles (trees, rocks, barrels, crates, poles)
@@ -14708,9 +14739,19 @@ fn kamikaze_detonate_world(
         base_terrain_h,
         KAMIKAZE_MAX_CRATER_DEPTH,
     );
-    push_decal(decals, Decal::at(bpos, KAMIKAZE_DECAL_R, terrain, snow, now), now);
+    if look.kind == boom::CLASSIC {
+        let d = Decal::at(bpos, KAMIKAZE_DECAL_R, terrain, snow, now);
+        push_decal(decals, Decal { size: d.size * explosions.drawn_size(look), ..d }, now);
+    }
+    explosions.mark(look, bpos, wet, &|x, z| ground_or_water(terrain, &water, x, z));
     spawn_blast_debris(debris, bpos + Vec3::Y * 0.5, bpos, Color::new(1.0, 0.42, 0.08, 1.0), 10, 0.28, seed);
+    explosions.dress(look, debris, KAMIKAZE_DEBRIS_LIFE);
     destroyed
+}
+
+fn ground_or_water(terrain: &Terrain, water: &[WaterRect], x: f32, z: f32) -> f32 {
+    let g = terrain.height(x, z);
+    water_surface(water, Vec3::new(x, 0.0, z)).map_or(g, |w| w.max(g))
 }
 
 fn world_hash_u32(name: &str) -> u32 {
@@ -15048,7 +15089,7 @@ async fn main() {
         mp_mode = m.min(2);
         mp_client = Some(net::NetClient::connect(&mp_profile.host_for(mp_mode), mp_mode, &mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt)));
     }
-    let mut explosions: Vec<(Vec3, f32)> = Vec::new();
+    let mut explosions = boom::Fx::load().await;
     let mut blast_cam: Option<BlastCam> = None;
     let mut chase_yaw = 0.0f32;
     let mut chase_init = false;
@@ -15102,6 +15143,7 @@ async fn main() {
         binds = o.keys;
         pad_binds = o.pad_binds;
         osd_layout = o.osd_layout;
+        boom::set_prefs(o.boom);
         if binds != key_binds_defaults() {
             // issue #124: make a reloaded custom binding visible headless
             eprintln!("keys: loaded custom bindings from options.json");
@@ -15380,6 +15422,7 @@ async fn main() {
             "HUD SETTINGS",
             "WORLD & WEATHER",
             "VIDEO SETTINGS",
+            "EXPLOSIONS",
         ],
     ];
     let mut menu = std::env::var("TRYP_NOMENU").is_err();
@@ -15783,6 +15826,11 @@ async fn main() {
     let mut block_from = Vec3::ZERO;
     let mut splash_n = 0u32;
     let blast_at: Option<u32> = std::env::var("TRYP_BLAST_AT").ok().and_then(|v| v.parse().ok());
+    let boom_hook: Option<(usize, f32, f32)> = std::env::var("TRYP_BOOM").ok().map(|v| {
+        let mut it = v.split(',').skip(1).map(|x| x.trim().parse::<f32>().ok());
+        let mut num = |or: f32| it.next().flatten().unwrap_or(or);
+        (num(1.0).clamp(1.0, 64.0) as usize, num(0.0), num(-40.0))
+    });
     let water_drop: Option<u32> = std::env::var("TRYP_WATER_DROP").ok().and_then(|v| v.parse().ok());
     // DisqualifySphere: >0 runs the DQ pause before the restart
     let mut disq_t = -1.0f32;
@@ -16775,12 +16823,14 @@ async fn main() {
                 hud_rows.clone()
             } else if menu_sub == 12 {
                 world_rows.clone()
+            } else if menu_sub == 15 {
+                boom::prefs().rows()
             } else if menu_sub == 13 {
                 pad_bind_rows(&pad_binds, pad_bind_sel)
             } else {
                 course_list(&worlds[menu_world])
             };
-            let in_opt_cat = menu_tab == 4 && matches!(menu_sub, 7..=12);
+            let in_opt_cat = menu_tab == 4 && matches!(menu_sub, 7..=12 | 15);
             // cycle the value on the selected OPTIONS category row
             let mut cycle_opt = |sub: usize, row: usize, dir: i32| {
                 let row = if sub == 10 { wing::menu_row(set_drone_class, row) } else { row };
@@ -16838,6 +16888,7 @@ async fn main() {
                         apply_time_of_day(&mut cur_pal, set_tod);
                         SUN.with(|c| c.set(cur_pal.sun));
                     }
+                    (15, _) => boom::edit_prefs(|p| p.cycle(row, dir)),
                     (7, 0) => {
                         set_gfx = up(set_gfx, GFX_PRESET_NAMES.len(), dir);
                         let (rs, rt, fq, gq, wq, px, vd) = match set_gfx {
@@ -16854,6 +16905,7 @@ async fn main() {
                         set_foliage = fq;
                         set_post = px;
                         set_vdist = vd;
+                        boom::edit_prefs(|p| p.parts = set_gfx.min(3) as u8);
                     }
                     (7, 1) => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
                     (7, 2) => set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir),
@@ -17093,6 +17145,7 @@ async fn main() {
                             2 => 10,
                             3 => 11,
                             4 => 12,
+                            6 => 15,
                             _ => 7,
                         };
                         menu_sel = 0;
@@ -17267,7 +17320,7 @@ async fn main() {
                     }
                 } else if menu_sub == 14 {
                     // OSD layout editor handles its own input
-                } else if matches!(menu_sub, 7..=12) {
+                } else if matches!(menu_sub, 7..=12 | 15) {
                     if menu_sub == 9 && act == 5 {
                         menu_sub = 6;
                         menu_sel = 0;
@@ -17716,6 +17769,7 @@ async fn main() {
             let now = get_time() as f32;
             let hit_n = kamikaze_detonate_world(
                 bpos,
+                explosions.choice(),
                 &mut explosions,
                 &mut debris,
                 &mut debris_seed,
@@ -17756,9 +17810,11 @@ async fn main() {
         if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 2 && !paused) {
             let begin = net::clock();
             while let Some(b) = mp.next_blast() {
-                let (n_fx, n_debris) = (explosions.len(), debris.len());
+                let n_debris = debris.len();
                 kamikaze_detonate_world(
                     b.pos,
+                    // the message has no type and size yet
+                    boom::Style::PLAIN,
                     &mut explosions,
                     &mut debris,
                     &mut debris_seed,
@@ -17782,7 +17838,7 @@ async fn main() {
                 kami_world_dirty = true;
                 if b.old {
                     // only its traces are left
-                    explosions.truncate(n_fx);
+                    explosions.undo();
                     debris.truncate(n_debris);
                     if net::clock() - begin < 0.008 {
                         continue;
@@ -17834,10 +17890,12 @@ async fn main() {
                 blast_cam = None;
                 drone.crash_t = drone.crash_t.min(0.0001);
             }
-            for e in explosions.iter_mut() {
-                e.1 += dt;
-            }
-            explosions.retain(|e| e.1 < KAMIKAZE_FX_DUR);
+            explosions.env = boom::Env {
+                dust: boom::dust(soil_color(&cur_pal.world), cur_pal.snow),
+                wind: cloud_wind() * (WIND_MS * WIND_PRESET_MULT[wind_preset]),
+                mp: mp_client.is_some(),
+            };
+            explosions.step(dt, &|x, z| ground_or_water(&terrain, &water, x, z));
         }
         if !paused {
             for d in debris.iter_mut() {
@@ -17941,6 +17999,7 @@ async fn main() {
                         let now = get_time() as f32;
                         let hit_n = kamikaze_detonate_world(
                             bpos,
+                            explosions.choice(),
                             &mut explosions,
                             &mut debris,
                             &mut debris_seed,
@@ -18147,7 +18206,40 @@ async fn main() {
         }
         // dev hook: TRYP_BLAST_AT=<tick> blows a hole into Block World 12 m
         // ahead of the drone
-        if blast_at == Some(tick) {
+        // TRYP_BOOM=<type>[,<how many>[,<x>,<z>]] makes it the whole Kamikaze
+        // explosion of that type, x and z metres from the pad
+        if let Some((n, x, z)) = boom_hook.filter(|_| blast_at == Some(tick)) {
+            for i in 0..n {
+                // a few at once: in a row, 14 m apart
+                let p = active_pad().0 + Vec3::new(x + (i as f32 - (n - 1) as f32 * 0.5) * 14.0, 0.0, z);
+                let p = p.with_y(ground_or_water(&terrain, &water, p.x, p.z) + 0.6);
+                let hit = kamikaze_detonate_world(
+                    p,
+                    explosions.choice(),
+                    &mut explosions,
+                    &mut debris,
+                    &mut debris_seed,
+                    &mut obstacles,
+                    &mut furns,
+                    &mut landmarks,
+                    &mut structs,
+                    &mut gates,
+                    &mut kami_targets,
+                    &mut rocks_src,
+                    &mut terrain,
+                    &mut relief_src,
+                    Some(&base_terrain_h),
+                    Some((active_pad().0, KAMIKAZE_PAD_SAFE_R)),
+                    &mut decals,
+                    cur_pal.snow,
+                    get_time() as f32,
+                    &mut foliage_dirty,
+                    &mut kami_bldg_dirty,
+                );
+                kami_world_dirty = true;
+                eprintln!("boom: test blast at {p:?} (destroyed {hit} objects)");
+            }
+        } else if blast_at == Some(tick) {
             let p = drone.pos + drone.fwd() * 12.0;
             voxel::blast(Vec3::new(p.x, terrain.height(p.x, p.z), p.z), KAMIKAZE_CRATER_R * 0.6, None);
         }
@@ -18171,6 +18263,7 @@ async fn main() {
                 // Kamikaze server: slamming into any building, tree, rock, car, or ground explodes & destroys it!
                 let hit_n = kamikaze_detonate_world(
                     drone.pos,
+                    explosions.choice(),
                     &mut explosions,
                     &mut debris,
                     &mut debris_seed,
@@ -18240,7 +18333,7 @@ async fn main() {
             gate_streak = 0;
             combo.break_chain();
             if let Some(sn) = pick(&snd_crash, hit_slot) {
-                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv * v_crash });
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv * v_crash * explosions.loud() });
             }
             // the original layers a camera-break transient and the prop
             // spool-down on a hard hit
@@ -18842,6 +18935,7 @@ async fn main() {
                 blast_cam = None;
             } else {
                 let (p, tgt, fovy) = kamikaze_after_cam(bc.pos, bc.yaw, bc.t, KAMIKAZE_CAM_DUR);
+                let (p, tgt) = explosions.frame(bc.pos, p, tgt);
                 cam.position = p;
                 cam.target = tgt;
                 cam.up = Vec3::Y;
@@ -18851,6 +18945,10 @@ async fn main() {
         if is_wing(drone.class) && !paused && drone.crash_t <= 0.0 {
             shake = shake.max(0.10 * drone.wing.stall); // buffet
         }
+        if !paused && !photo {
+            explosions.play(cam.position, 0.9 * mv * v_crash);
+        }
+        let shake = if paused || photo { shake } else { (shake * explosions.loud()).max(explosions.shake(cam.position)) };
         if shake > 0.01 && replay.is_none() {
             // camera shake: a few incommensurate sines, amplitude from the hit
             let t = get_time() as f32;
@@ -19212,6 +19310,7 @@ async fn main() {
         let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
         // under water you see a few metres of murk
         let (haze, fog_range) = if nature::in_water(&water, cam.position) { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
+        let (boom_at, boom_col) = explosions.light(cam.position, set_night, boom::prefs().soft);
         if let Some(m) = &fog_mat {
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
@@ -19228,6 +19327,8 @@ async fn main() {
                 Vec4::new(set_rt as f32, terrain_tag, if set_night { 1.0 } else { 0.0 }, get_time() as f32),
             );
             m.set_uniform("DronePos", drone.pos);
+            m.set_uniform("BoomAt", boom_at);
+            m.set_uniform("BoomCol", boom_col);
             gl_use_material(m);
         }
 
@@ -19242,6 +19343,8 @@ async fn main() {
             m.set_uniform("SunDir", cur_pal.sun);
             m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
             m.set_uniform("Night", set_night as u8 as f32);
+            m.set_uniform("BoomAt", boom_at);
+            m.set_uniform("BoomCol", boom_col);
             gl_use_material(m);
             block_field.draw(cam.position, vdist_mult, set_grass > 0, sees);
             if let Some(m) = &fog_mat {
@@ -19361,6 +19464,8 @@ async fn main() {
             fm.set_uniform("FogRange", fog_range);
             fm.set_uniform("SunDir", cur_pal.sun);
             fm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
+            fm.set_uniform("BoomAt", boom_at);
+            fm.set_uniform("BoomCol", boom_col);
             if let Some((ref rtex, rb, ry)) = rt_map_state {
                 fm.set_texture("RtMap", rtex.clone());
                 fm.set_uniform("RtBounds", Vec4::new(rb[0], rb[1], rb[2], rb[3]));
@@ -19975,16 +20080,7 @@ async fn main() {
             }
         }
         // Kamikaze red & orange 3D fireball explosions, smoke plumes & shockwave rings
-        for &(epos, et) in &explosions {
-            let k = (et / KAMIKAZE_FX_DUR).clamp(0.0, 1.0);
-            let fade = 1.0 - k;
-            let (smoke_r, red_r, orange_r, core_r, ring_r) = kamikaze_fx_radii(et);
-            draw_sphere(epos, smoke_r, None, Color::new(0.14, 0.08, 0.06, fade * 0.58));
-            draw_sphere(epos, red_r, None, Color::new(0.95, 0.12, 0.04, fade * 0.80));
-            draw_sphere(epos, orange_r, None, Color::new(1.0, 0.45, 0.05, fade * 0.90));
-            draw_sphere(epos, core_r, None, Color::new(1.0, 0.92, 0.45, (1.0 - k * 1.65).max(0.0)));
-            draw_cylinder_wires(epos, ring_r, ring_r, 0.14, None, Color::new(1.0, 0.35, 0.06, fade * 0.85));
-        }
+        explosions.draw_classic();
         // Flying rubble debris from destroyed buildings, structures, trees & boulders
         for &(dpos, _, dsz, dcol, dlife) in &debris {
             let a = (dlife / 1.2).clamp(0.0, 1.0);
@@ -20073,6 +20169,17 @@ async fn main() {
                 draw_mesh(&Mesh { vertices: vs, indices: is, texture: None });
             }
         }
+        // every other explosion look: smoke has to cover what is behind it
+        explosions.draw(&boom::View {
+            pos: cam.position,
+            fwd: (cam.target - cam.position).normalize_or_zero(),
+            up: cam.up,
+            haze,
+            fog: fog_range,
+            sun: cur_pal.sun,
+            sun_col: Vec3::from(cur_pal.sun_col),
+            night: set_night,
+        });
         // sun shafts through the AlpineRide pines (issue #85), drawn last
         // in the world pass so they add light over everything they cross
         if let Some(m) = &shaft_mat {
@@ -20089,6 +20196,9 @@ async fn main() {
         }
 
         gl_use_default_material();
+        if menu && menu_tab == 4 && menu_sub == 15 {
+            explosions.preview(dt, boom::prefs());
+        }
         // Live 3D rotating Drone Preview turntable when DRONES customizer is open
         if menu && menu_tab == 4 && menu_sub == 10 {
             let rt = preview_rt.get_or_insert_with(|| {
@@ -20947,7 +21057,7 @@ async fn main() {
         // crash flash (issues #27/#28): a red vignette fading over ~1 s
         // plus a brief full-frame tint, and CRASHED with the impact speed
         // much weaker over the outside replay, which it would hide
-        let hit_flash = if replay.is_some() { hit_flash * 0.3 } else { hit_flash };
+        let hit_flash = if replay.is_some() || boom::prefs().soft { hit_flash * 0.3 } else { hit_flash };
         if hit_flash > 0.0 {
             draw_vignette(Color::new(0.9, 0.05, 0.02, (0.75 * hit_flash).min(0.75)));
             let tint = ((hit_flash - 0.7) / 0.3).clamp(0.0, 1.0) * 0.35;
@@ -21395,6 +21505,8 @@ async fn main() {
                 hud_rows.clone()
             } else if menu_sub == 12 {
                 world_rows.clone()
+            } else if menu_sub == 15 {
+                boom::prefs().rows()
             } else if menu_sub == 13 {
                 pad_bind_rows(&pad_binds, pad_bind_sel)
             } else {
@@ -21417,7 +21529,7 @@ async fn main() {
                 draw_text(&format!("{prefix}{}", items[i]), list_x, ry, list_fs, col);
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
@@ -21476,13 +21588,14 @@ async fn main() {
                     Color::new(0.45, 1.0, 0.6, 0.9),
                 );
             }
-            if menu_tab == 4 && matches!(menu_sub, 7..=12) {
+            if menu_tab == 4 && matches!(menu_sub, 7..=12 | 15) {
                 let title = match menu_sub {
                     7 => "VIDEO SETTINGS",
                     8 => "AUDIO",
                     9 => "CONTROLS",
                     10 => "DRONE GARAGE",
                     11 => "HUD SETTINGS",
+                    15 => "EXPLOSIONS",
                     _ => "WORLD & WEATHER",
                 };
                 draw_text(
@@ -21492,6 +21605,9 @@ async fn main() {
                     15.0,
                     Color::new(0.45, 1.0, 0.6, 0.9),
                 );
+            }
+            if menu_tab == 4 && menu_sub == 15 {
+                explosions.draw_preview(cw / 2.0 + 250.0, 306.0);
             }
             if menu_tab == 4 && menu_sub == 10 {
                 let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
@@ -21594,7 +21710,7 @@ async fn main() {
                 draw_rectangle(bx, by, bw * fill, bh, accent);
             }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&wing::record_key(&key, set_drone_class)), None);
@@ -21733,7 +21849,7 @@ async fn main() {
             if menu_tab == 4 && menu_sub == 0 {
                 draw_text("Enter or click opens a category · W/S picks row · A/D switches tab",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            } else if menu_tab == 4 && matches!(menu_sub, 7..=12) {
+            } else if menu_tab == 4 && matches!(menu_sub, 7..=12 | 15) {
                 draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
             } else {
@@ -25548,7 +25664,7 @@ mod all_worlds_identity_tests {
         assert!((relief.vertices[center_idx].position.y - terr.h[center_idx]).abs() < 1e-4);
         assert_eq!(terr.h[0], 10.0, "far corner untouched");
 
-        let mut explosions = Vec::new();
+        let mut explosions = boom::Fx::new();
         let mut debris = Vec::new();
         let mut seed = 1u32;
         let mut structs = vec![Prop { c: Vec3::new(5.0, 2.0, 0.0), h: Vec3::new(2.0, 2.0, 2.0), col: WHITE }];
@@ -25561,6 +25677,7 @@ mod all_worlds_identity_tests {
         targets[0].alive = true;
         let count = kamikaze_detonate_world(
             Vec3::ZERO,
+            boom::Style::PLAIN,
             &mut explosions,
             &mut debris,
             &mut seed,

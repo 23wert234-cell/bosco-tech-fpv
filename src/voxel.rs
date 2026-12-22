@@ -1562,6 +1562,8 @@ uniform vec2 FogRange;
 uniform vec3 SunDir;
 uniform vec3 SunColor;
 uniform float Night;
+uniform vec4 BoomAt;
+uniform vec3 BoomCol;
 void main() {
     float t = floor(v_nrm.w + 0.5);
     vec2 cell = vec2(mod(t, 8.0), floor(t / 8.0));
@@ -1594,6 +1596,12 @@ void main() {
     if (t > 13.5 && t < 14.5) lit = max(lit, albedo * 1.05);
     vec3 x = lit * 1.15;
     lit = mix(lit, clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0), 0.5);
+    // an explosion close by
+    if (BoomCol.r > 0.0) {
+        vec3 bl = BoomAt.xyz - wpos;
+        float bk = max(1.0 - length(bl) / BoomAt.w, 0.0);
+        lit += albedo * BoomCol * (bk * bk * (0.35 + 0.65 * max(dot(N, normalize(bl)), 0.0)));
+    }
     float k = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     k = k * k * (3.0 - 2.0 * k);
     float glow = pow(max(dot(vdir, L), 0.0), 6.0);
@@ -1620,6 +1628,8 @@ pub fn look() -> Look {
             UniformDesc::new("SunDir", UniformType::Float3),
             UniformDesc::new("SunColor", UniformType::Float3),
             UniformDesc::new("Night", UniformType::Float1),
+            UniformDesc::new("BoomAt", UniformType::Float4),
+            UniformDesc::new("BoomCol", UniformType::Float3),
         ],
         ..Default::default()
     };
