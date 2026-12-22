@@ -11703,7 +11703,8 @@ void main() {
         rtao = mix(0.64, 1.0, rt.g);
     }
     float ndotl = max(dot(N, sdir), 0.0) * 0.78 + 0.22;
-    float back_lit = pow(max(dot(vdir, sdir), 0.0), 3.0) * (0.35 + 0.65 * FolCfg.w) * night_k;
+    float back_lit = max(dot(vdir, sdir), 0.0);
+    back_lit *= back_lit * back_lit * (0.35 + 0.65 * FolCfg.w) * night_k;
     vec3 sky_amb = mix(FogColor * 0.85, vec3(0.46, 0.68, 0.96), 0.48) * (0.52 * rtao * night_k);
     vec3 warm_bounce = mix(SunColor, vec3(0.42, 0.46, 0.34), 0.60) * (0.18 * night_k);
     vec3 ambient = mix(warm_bounce, sky_amb, 0.5 + 0.5 * N.y);
@@ -11715,7 +11716,9 @@ void main() {
     float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     f = f * f * (3.0 - 2.0 * f);
     float fade_edge = 1.0 - smoothstep(FolCfg.z * 0.80, FolCfg.z, d);
-    float sun_glow = pow(max(dot(vdir, sdir), 0.0), 6.0);
+    float sun_glow = max(dot(vdir, sdir), 0.0);
+    sun_glow *= sun_glow * sun_glow;
+    sun_glow *= sun_glow;
     vec3 fog_lit = mix(FogColor, mix(FogColor, SunColor, 0.42), sun_glow * 0.55 * night_k);
     gl_FragColor = vec4(mix(lit, fog_lit, clamp(f * 0.94, 0.0, 0.96)), fade_edge);
 }"#;
@@ -11781,6 +11784,40 @@ void main() {
     v_nrm = normal;
 }"#;
 
+/// Smooth value noise. The hashes of the four corners around a lattice point
+/// share one texel, so a lookup costs one fetch instead of four `sin`s.
+pub const NOISE_GLSL: &str = r#"uniform sampler2D Noise;
+float noise(vec2 p) {
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    vec4 h = texture2D(Noise, (floor(p) + 0.5) / 512.0);
+    vec2 v = mix(h.xz, h.yw, f.x);
+    return mix(v.x, v.y, f.y);
+}
+"#;
+
+fn noise_texture() -> Texture2D {
+    const N: usize = 512;
+    // the middle of the map gets the values of the hash itself
+    let at = |i: usize| (i as f32) - if i >= N / 2 { N as f32 } else { 0.0 };
+    let mut hash = vec![0u8; N * N];
+    for (k, h) in hash.iter_mut().enumerate() {
+        let v = (at(k % N) * 127.1 + at(k / N) * 311.7).sin() * 43758.5453;
+        *h = ((v - v.floor()) * 255.0).round() as u8;
+    }
+    let mut bytes = Vec::with_capacity(N * N * 4);
+    for y in 0..N {
+        for x in 0..N {
+            let (x1, y1) = ((x + 1) % N, (y + 1) % N);
+            bytes.extend([(x, y), (x1, y), (x, y1), (x1, y1)].map(|(x, y)| hash[y * N + x]));
+        }
+    }
+    let t = Texture2D::from_rgba8(N as u16, N as u16, &bytes);
+    t.set_filter(FilterMode::Nearest);
+    set_repeat(&t);
+    t
+}
+
 const FOG_FS: &str = r#"#version 100
 #ifdef GL_ES
 precision highp float;
@@ -11801,21 +11838,7 @@ uniform vec2 RtYRange;
 uniform vec4 RtCfg;
 uniform vec3 DronePos;
 
-float rt_hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-
-float rt_noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    float a = rt_hash(i);
-    float b = rt_hash(i + vec2(1.0, 0.0));
-    float c = rt_hash(i + vec2(0.0, 1.0));
-    float d = rt_hash(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
+//NOISE
 vec3 aces_tonemap(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
@@ -11835,14 +11858,15 @@ void main() {
     vec4 tex_c;
     vec2 bump_uv = uv;
     float bump_step = 0.004;
+    float bump_l;
     float macro_n = 0.5;
     if (RtCfg.y > 0.001) {
         // Normal terrain: two rotated world-space projections blended by
         // organic noise + surface luminance so straight fracture/grid repeats
         // disappear while saving texture taps on distant surfaces.
         float ts = RtCfg.y;
-        macro_n = rt_noise(wpos.xz * 0.022);
-        float mid_n = rt_noise(wpos.xz * 0.075);
+        macro_n = noise(wpos.xz * 0.022);
+        float mid_n = noise(wpos.xz * 0.075);
         vec2 pA = vec2(wpos.x * 0.920 - wpos.z * 0.391, wpos.x * 0.391 + wpos.z * 0.920) * (ts * 0.94)
             + vec2(macro_n, mid_n) * 0.42;
         vec2 pB = vec2(wpos.x * 0.391 + wpos.z * 0.920, -wpos.x * 0.920 + wpos.z * 0.391) * (ts * 0.41)
@@ -11853,8 +11877,9 @@ void main() {
         float lB = dot(tB.rgb, vec3(0.299, 0.587, 0.114));
         float w = clamp(macro_n * 0.65 + mid_n * 0.35 + (lA - lB) * 0.28, 0.0, 1.0);
         tex_c = mix(tA, tB, smoothstep(0.18, 0.82, w));
+        bump_l = lA;
         // Close-range organic micro-detail + slope rock strata weathering
-        float micro_n = (d < 90.0) ? rt_noise(wpos.xz * 0.85) : 0.5;
+        float micro_n = (d < 90.0) ? noise(wpos.xz * 0.85) : 0.5;
         float slope = clamp((0.86 - N.y) * 4.2, 0.0, 1.0);
         float strata = sin(wpos.y * 1.45 + macro_n * 4.2) * 0.08 + 0.92;
         vec3 rock_tint = tex_c.rgb * vec3(0.92, 0.89, 0.84) * strata;
@@ -11865,20 +11890,21 @@ void main() {
     } else if (RtCfg.y < -0.5) {
         // Snow terrain: stay inside tyre-track-free snow band (0.37..0.63)
         // while breaking up large-scale snow drift repetition.
-        macro_n = rt_noise(wpos.xz * 0.025);
+        macro_n = noise(wpos.xz * 0.025);
         float fold_u = abs(fract((wpos.x * 0.032 + wpos.z * 0.058) * 0.5) * 2.0 - 1.0);
         vec2 suv2 = vec2(0.38 + 0.24 * fold_u, wpos.z * 0.075 - wpos.x * 0.045);
         vec4 tA = texture2D(Texture, uv);
         vec4 tB = texture2D(Texture, suv2);
         tex_c = mix(tA, tB, smoothstep(0.20, 0.80, macro_n) * 0.55);
         tex_c.rgb *= 0.93 + 0.14 * macro_n;
+        bump_l = dot(tA.rgb, vec3(0.299, 0.587, 0.114));
     } else {
         tex_c = texture2D(Texture, uv);
+        bump_l = dot(tex_c.rgb, vec3(0.299, 0.587, 0.114));
     }
 
     // Distance-gated micro-bump normal relief (saves 2 texture taps beyond 68 m)
     if (d < 68.0) {
-        float bump_l = dot(texture2D(Texture, bump_uv).rgb, vec3(0.299, 0.587, 0.114));
         float bump_x = dot(texture2D(Texture, bump_uv + vec2(bump_step, 0.0)).rgb, vec3(0.299, 0.587, 0.114));
         float bump_y = dot(texture2D(Texture, bump_uv + vec2(0.0, bump_step)).rgb, vec3(0.299, 0.587, 0.114));
         float bfade = (1.0 - d / 68.0);
@@ -11935,7 +11961,9 @@ void main() {
             float spec_pow = mix(56.0, 10.0, rough);
             float spec_k = (RtCfg.x >= 2.5) ? (1.0 - rough) * 0.36 : (1.0 - rough) * 0.16;
             float spec = pow(ndh, spec_pow) * local_sun * spec_k * night_k;
-            float fres = pow(1.0 - clamp(abs(dot(N, -vdir)), 0.0, 1.0), 4.0) * (1.0 - rough * 0.65) * 0.11 * rtao * night_k;
+            float graze = 1.0 - clamp(abs(dot(N, vdir)), 0.0, 1.0);
+            graze *= graze;
+            float fres = graze * graze * (1.0 - rough * 0.65) * 0.11 * rtao * night_k;
             lit += SunColor * spec + FogColor * fres;
         }
         lit = mix(lit, aces_tonemap(lit * 1.12), 0.58);
@@ -11950,7 +11978,9 @@ void main() {
     f = f * f * (3.0 - 2.0 * f);
     float valley = exp(-max(wpos.y + 8.0, 0.0) * 0.022) * 0.10 * clamp(d / 280.0, 0.0, 1.0);
     float haze_amt = clamp(f * 0.94 + valley, 0.0, 0.96);
-    float sun_glow = pow(max(dot(vdir, sdir), 0.0), 6.0);
+    float sun_glow = max(dot(vdir, sdir), 0.0);
+    sun_glow *= sun_glow * sun_glow;
+    sun_glow *= sun_glow;
     vec3 fog_lit = mix(FogColor, mix(FogColor, SunColor, 0.42), sun_glow * 0.55 * night_k);
     float out_a = (abs(RtCfg.y) > 0.001) ? 1.0 : c.a;
     gl_FragColor = vec4(mix(lit, fog_lit, haze_amt), out_a);
@@ -12001,7 +12031,7 @@ fn quad_rects(m: &Mesh, clip: Mat4, w: f32, h: f32) -> Vec<(i32, i32, i32, i32)>
         .collect()
 }
 
-fn load_fog_material() -> Option<Material> {
+fn load_fog_material(noise: &Texture2D) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -12025,10 +12055,13 @@ fn load_fog_material() -> Option<Material> {
             UniformDesc::new("RtCfg", UniformType::Float4),
             UniformDesc::new("DronePos", UniformType::Float3),
         ],
-        textures: vec!["RtMap".to_string()],
+        textures: vec!["RtMap".to_string(), "Noise".to_string()],
     };
-    match load_material(ShaderSource::Glsl { vertex: FOG_VS, fragment: FOG_FS }, params) {
-        Ok(m) => Some(m),
+    match load_material(ShaderSource::Glsl { vertex: FOG_VS, fragment: &FOG_FS.replace("//NOISE", NOISE_GLSL) }, params) {
+        Ok(m) => {
+            m.set_texture("Noise", noise.clone());
+            Some(m)
+        }
         Err(e) => {
             eprintln!("fog: material failed ({e:?}), drawing without fog");
             None
@@ -12067,22 +12100,12 @@ float sky_hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
-float sky_noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    float a = sky_hash(i);
-    float b = sky_hash(i + vec2(1.0, 0.0));
-    float c = sky_hash(i + vec2(0.0, 1.0));
-    float d = sky_hash(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
+//NOISE
 float sky_fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
     for (int i = 0; i < 4; i++) {
-        v += a * sky_noise(p);
+        v += a * noise(p);
         p = p * 2.03 + vec2(17.1, 31.7);
         a *= 0.5;
     }
@@ -12093,7 +12116,9 @@ void main() {
     vec3 rd = normalize(v_dir);
     vec3 sdir = normalize(SunDir);
     float y = clamp(rd.y, -0.35, 1.0);
-    float horiz = pow(1.0 - clamp(abs(y), 0.0, 1.0), 4.0);
+    float horiz = 1.0 - clamp(abs(y), 0.0, 1.0);
+    horiz *= horiz;
+    horiz *= horiz;
     float zen = pow(clamp(y, 0.0, 1.0), 0.58);
     vec3 zenith_col = SkyTop * vec3(0.84, 0.88, 0.96);
     vec3 base_sky = mix(Horizon, zenith_col, zen);
@@ -12106,21 +12131,25 @@ void main() {
     float cos_p = max(cos_raw, 0.0);
 
     // Horizon Mie warm forward-scatter matched to FOG_FS aerial haze
-    float mie_wide = pow(cos_p, 6.0);
+    float cos_2 = cos_p * cos_p;
+    float mie_wide = cos_2 * cos_2 * cos_2;
     vec3 sky = mix(base_sky, mix(base_sky, SunColor, 0.42), mie_wide * (0.42 + 0.52 * horiz) * (1.0 - 0.75 * night));
 
     // Soft daylight volumetric-look cloud deck with silver sun-lining
     if (night < 0.5 && rd.y > 0.015) {
         vec2 cuv = (rd.xz / (rd.y + 0.14)) * 0.65 + vec2(SkyCfg.y * 0.0045, SkyCfg.y * 0.0018);
         float c1 = sky_fbm(cuv);
-        float c2 = sky_fbm(cuv * 2.4 - vec2(SkyCfg.y * 0.003, 0.0));
-        float cov = smoothstep(0.49, 0.78, c1 * 0.75 + c2 * 0.25);
-        float edge_h = smoothstep(0.015, 0.18, rd.y);
-        float shade = smoothstep(0.42, 0.80, c2);
-        vec3 cloud_dark = mix(Horizon * 0.86, base_sky * 0.92, 0.45);
-        vec3 cloud_bright = mix(vec3(0.98, 0.98, 0.97), SunColor, 0.35 + 0.35 * pow(cos_p, 4.0));
-        vec3 cloud_col = mix(cloud_dark, cloud_bright, 0.45 + 0.55 * (1.0 - shade) + 0.25 * pow(cos_p, 6.0));
-        sky = mix(sky, cloud_col, cov * edge_h * 0.78);
+        // sky_fbm stays below 0.94: under this no c2 makes a cloud
+        if (c1 > 0.34) {
+            float c2 = sky_fbm(cuv * 2.4 - vec2(SkyCfg.y * 0.003, 0.0));
+            float cov = smoothstep(0.49, 0.78, c1 * 0.75 + c2 * 0.25);
+            float edge_h = smoothstep(0.015, 0.18, rd.y);
+            float shade = smoothstep(0.42, 0.80, c2);
+            vec3 cloud_dark = mix(Horizon * 0.86, base_sky * 0.92, 0.45);
+            vec3 cloud_bright = mix(vec3(0.98, 0.98, 0.97), SunColor, 0.35 + 0.35 * cos_2 * cos_2);
+            vec3 cloud_col = mix(cloud_dark, cloud_bright, 0.45 + 0.55 * (1.0 - shade) + 0.25 * mie_wide);
+            sky = mix(sky, cloud_col, cov * edge_h * 0.78);
+        }
     }
 
     // Exact small-angle distance via cross product (zero acos banding near solar limb)
@@ -12158,7 +12187,7 @@ void main() {
     gl_FragColor = vec4(col, 1.0);
 }"#;
 
-fn load_sky_material() -> Option<Material> {
+fn load_sky_material(noise: &Texture2D) -> Option<Material> {
     use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -12176,10 +12205,13 @@ fn load_sky_material() -> Option<Material> {
             UniformDesc::new("SunColor", UniformType::Float3),
             UniformDesc::new("SkyCfg", UniformType::Float2),
         ],
-        ..Default::default()
+        textures: vec!["Noise".to_string()],
     };
-    match load_material(ShaderSource::Glsl { vertex: SKY_VS, fragment: SKY_FS }, params) {
-        Ok(m) => Some(m),
+    match load_material(ShaderSource::Glsl { vertex: SKY_VS, fragment: &SKY_FS.replace("//NOISE", NOISE_GLSL) }, params) {
+        Ok(m) => {
+            m.set_texture("Noise", noise.clone());
+            Some(m)
+        }
         Err(e) => {
             eprintln!("sky: material failed ({e:?}), using mesh sky");
             None
@@ -14771,14 +14803,15 @@ async fn main() {
     let glare_mat = load_glare_material();
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
-    let fog_mat = load_fog_material();
+    let noise_tex = noise_texture();
+    let fog_mat = load_fog_material(&noise_tex);
     let depth_mat = load_depth_material();
-    let water_mat = nature::load_water_material();
+    let water_mat = nature::load_water_material(&noise_tex);
     let blocks = voxel::look();
     let mut block_field = voxel::Field::default();
     let block_clouds = [false, true].map(|night| StaticMesh::new(&voxel::clouds(night)));
     let shadow_mat = nature::load_shadow_material();
-    let sky_mat = load_sky_material();
+    let sky_mat = load_sky_material(&noise_tex);
     let foliage_mat = load_foliage_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     let look_dev = std::env::var("TRYP_LOOKDEV").is_ok();

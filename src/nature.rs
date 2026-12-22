@@ -1625,16 +1625,7 @@ uniform vec3 SkyColor;
 // time, quality 0..2, night 0/1, wind
 uniform vec4 WatCfg;
 
-float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-// slope of one travelling wave
+//NOISE
 vec2 wave(vec2 p, vec2 dir, float len, float speed, float amp) {
     return dir * (cos(dot(p, dir) * (6.2832 / len) + WatCfg.x * speed) * amp);
 }
@@ -1705,7 +1696,7 @@ void main() {
 }
 "#;
 
-pub fn load_water_material() -> Option<Material> {
+pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -1727,10 +1718,11 @@ pub fn load_water_material() -> Option<Material> {
             UniformDesc::new("SkyColor", UniformType::Float3),
             UniformDesc::new("WatCfg", UniformType::Float4),
         ],
-        ..Default::default()
+        textures: vec!["Noise".to_string()],
     };
     let vs = FOG_VS.replace("varying lowp vec2 uv", "varying highp vec2 uv");
-    load_material(ShaderSource::Glsl { vertex: &vs, fragment: WATER_FS }, params)
+    load_material(ShaderSource::Glsl { vertex: &vs, fragment: &WATER_FS.replace("//NOISE", NOISE_GLSL) }, params)
+        .inspect(|m| m.set_texture("Noise", noise.clone()))
         .map_err(|e| eprintln!("water: material failed ({e:?})"))
         .ok()
 }
