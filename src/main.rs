@@ -7,6 +7,7 @@ use macroquad::prelude::*;
 use std::sync::Mutex;
 use std::time::Duration;
 
+mod airframe;
 mod capture;
 mod nature;
 mod placement;
@@ -39,7 +40,13 @@ struct DroneSpec {
     batt_mah: f32,
 }
 
-const DRONE_SPECS: [DroneSpec; 9] = [
+/// Classes from here on are fixed-wing aircraft.
+const FIRST_WING: usize = 9;
+fn is_wing(class: usize) -> bool {
+    class >= FIRST_WING
+}
+
+const DRONE_SPECS: [DroneSpec; 13] = [
     DroneSpec { name: "65mm TINYWHOOP (24g)", mass: 0.024, max_thrust: 0.95, motor_spool: 0.012, drag: 0.028, vis_scale: 0.30, batt_mah: 300.0 },
     DroneSpec { name: "75mm WHOOP (38g)", mass: 0.038, max_thrust: 1.55, motor_spool: 0.015, drag: 0.025, vis_scale: 0.36, batt_mah: 450.0 },
     DroneSpec { name: "2\" TOOTHPICK (85g)", mass: 0.085, max_thrust: 4.2, motor_spool: 0.018, drag: 0.020, vis_scale: 0.44, batt_mah: 450.0 },
@@ -49,6 +56,10 @@ const DRONE_SPECS: [DroneSpec; 9] = [
     DroneSpec { name: "5\" TRYP OG (1.25kg)", mass: MASS, max_thrust: MAX_THRUST, motor_spool: MOTOR_SPOOL, drag: DRAG, vis_scale: 1.00, batt_mah: 1500.0 },
     DroneSpec { name: "7\" LONG RANGE (1.65kg)", mass: 1.65, max_thrust: 62.0, motor_spool: 0.070, drag: 0.010, vis_scale: 1.35, batt_mah: 3300.0 },
     DroneSpec { name: "X-CLASS (3.20kg)", mass: 3.20, max_thrust: 125.0, motor_spool: 0.120, drag: 0.008, vis_scale: 1.85, batt_mah: 4500.0 },
+    DroneSpec { name: "FLYING WING 900mm (650g)", mass: 0.65, max_thrust: 11.0, motor_spool: 0.05, drag: 0.004, vis_scale: 1.0, batt_mah: 2200.0 },
+    DroneSpec { name: "PYLON RACER 700mm (480g)", mass: 0.48, max_thrust: 14.0, motor_spool: 0.04, drag: 0.003, vis_scale: 1.0, batt_mah: 1300.0 },
+    DroneSpec { name: "EXPLORER GLIDER 1600mm (1.4kg)", mass: 1.40, max_thrust: 13.0, motor_spool: 0.08, drag: 0.004, vis_scale: 1.0, batt_mah: 5200.0 },
+    DroneSpec { name: "TWIN BUSH PLANE 1200mm (1.8kg)", mass: 1.80, max_thrust: 24.0, motor_spool: 0.08, drag: 0.008, vis_scale: 1.0, batt_mah: 4000.0 },
 ];
 
 fn default_drone_class() -> usize { 5 }
@@ -25935,7 +25946,7 @@ mod realism_collision_rt_tests {
         assert_eq!(pb.restart, -1);
         assert_eq!(pb.repair, -1);
         let rows0 = pad_bind_rows(&pb, None);
-        assert_eq!(rows0.len(), 8);
+        assert_eq!(rows0.len(), 10);
         assert!(rows0[6].starts_with("ARM / DISARM"), "{}", rows0[6]);
         assert!(rows0[0].contains("NONE"));
 
