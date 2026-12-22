@@ -899,6 +899,10 @@ pub fn collide_aabb(d: &mut Drone, c: Vec3, h: Vec3) {
 
 /// The blocks of Block World.
 pub fn collide_blocks(d: &mut Drone) {
+    let m = Vec3::splat(reach(d.class));
+    if voxel::is_free(d.pos.min(d.wing.prev) - m, d.pos.max(d.wing.prev) + m) {
+        return;
+    }
     let hit = sweep(d, |a, b, r| samples(a, b).find_map(|p| voxel::push_out(p, r).map(|(n, pen)| (n, pen, p))));
     if let Some((n, tip, lever)) = hit {
         strike(d, n, tip, lever);

@@ -5760,6 +5760,10 @@ impl Drone {
             return wing::collide_blocks(self);
         }
         let lift = Vec3::Y * 0.05;
+        let reach = Vec3::splat((QUAD_ARM + PROP_R + 0.08) * vis_scale + 0.05);
+        if voxel::is_free(self.pos.min(from) - reach, self.pos.max(from) + reach) {
+            return;
+        }
         if let Some(p) = voxel::stop_at(from + lift, self.pos + lift) {
             self.pos = p - lift;
         }
