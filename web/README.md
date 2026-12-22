@@ -17,7 +17,7 @@ FLAC/MP3) and wasm-opt make the download smaller.
   at build time.
 - `/ws` goes to `bosco-mp-racing`, `-freestyle` or `-kamikaze` by
   `?mode=`. The page also works while they are down. Behind this proxy all
-  players share one address: set `MP_TRUST_PROXY` on game servers that are
+  players share one address: set `MP_TRUST_PROXY=1` on game servers that are
   only reachable through it.
 - To offer it on the internet put a reverse proxy with HTTPS in front;
   fullscreen, controllers and recording need it.
@@ -46,6 +46,9 @@ tests the socket against an echo server.
 `src/net.rs`:
 
 ```rust
+#[cfg(target_arch = "wasm32")]
+use crate::platform::std;
+
 #[cfg(target_arch = "wasm32")]
 mod link {
     use super::*;

@@ -131,7 +131,8 @@ pub mod std {
             static SEEN: RefCell<HashMap<String, Option<String>>> = RefCell::default();
         }
 
-        pub fn var(key: &str) -> Result<String, VarError> {
+        pub fn var(key: impl AsRef<str>) -> Result<String, VarError> {
+            let key = key.as_ref();
             SEEN.with_borrow_mut(|m| {
                 if let Some(v) = m.get(key) {
                     return v.clone();
