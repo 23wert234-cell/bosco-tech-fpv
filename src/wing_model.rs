@@ -70,18 +70,12 @@ impl Surfaces {
 
 /// Lowest and highest corner of the airframe, propeller discs left out.
 pub fn bounds(class: usize) -> Option<(Vec3, Vec3)> {
-    static SIZES: std::sync::OnceLock<Vec<Option<(Vec3, Vec3)>>> = std::sync::OnceLock::new();
-    *SIZES
-        .get_or_init(|| {
-            (0..DRONE_SPECS.len())
-                .map(|c| {
-                    let m = is_wing(c).then(|| model(c))??;
-                    let solid = m.parts.iter().filter(|p| !p.name.starts_with("prop") && !p.name.starts_with("cam"));
-                    Some(solid.flat_map(|p| &p.pos).fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v))))
-                })
-                .collect()
-        })
-        .get(class)?
+    static SIZES: [std::sync::OnceLock<(Vec3, Vec3)>; DRONE_SPECS.len()] = [const { std::sync::OnceLock::new() }; DRONE_SPECS.len()];
+    let m = is_wing(class).then(|| model(class))??;
+    Some(*SIZES[class].get_or_init(|| {
+        let solid = m.parts.iter().filter(|p| !p.name.starts_with("prop") && !p.name.starts_with("cam"));
+        solid.flat_map(|p| &p.pos).fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v)))
+    }))
 }
 
 /// Half extents about the centre of gravity, for hitboxes: half the span,

@@ -6,6 +6,7 @@ into metres. Part names and what they mean: see src/airframe.rs.
 """
 import math
 import struct
+import zlib
 
 MATERIALS = ["frame", "plate", "accent", "led", "bell", "copper", "pcb", "rubber",
              "lens", "steel", "prop", "battery", "white", "foam", "yellow", "glass"]
@@ -33,17 +34,52 @@ class Baf:
         return sum(len(p[7]) for p in self.parts)
 
     def save(self, path):
+        head = struct.pack("<I", len(self.parts))
+        verts, tris = [], []
+        for name, mat, pivot, axis, radius, v, n, t in self.parts:
+            head += name.encode().ljust(24, b"\0") + struct.pack("<I", mat)
+            head += struct.pack("<7f", *[c / 1000 for c in pivot], *axis, radius / 1000)
+            head += struct.pack("<2I", len(v), len(t))
+            verts += [struct.pack("<3f3b", *[c / 1000 for c in p], *[round(c * 127) for c in q]) for p, q in zip(v, n)]
+            tris += [struct.pack("<3H", *tri) for tri in t]
         with open(path, "wb") as f:
-            f.write(b"BAF1" + struct.pack("<I", len(self.parts)))
-            for name, mat, pivot, axis, radius, v, n, t in self.parts:
-                f.write(name.encode().ljust(24, b"\0") + struct.pack("<I", mat))
-                f.write(struct.pack("<7f", *[c / 1000 for c in pivot], *axis, radius / 1000))
-                f.write(struct.pack("<2I", len(v), len(t)))
-                for p, q in zip(v, n):
-                    f.write(struct.pack("<3f4b", *[c / 1000 for c in p], *[round(c * 127) for c in q], 0))
-                for tri in t:
-                    f.write(struct.pack("<3H", *tri))
+            f.write(pack(head, b"".join(verts), b"".join(tris)))
         print(f"{path}: {len(self.parts)} parts, {self.tris()} triangles")
+
+
+def pack(head, verts, tris):
+    """A lossless PNG of the model's bytes (the game has a PNG decoder): the
+    part headers, then the vertices (15 bytes each) and the triangle indices
+    (differences) byte column by byte column, which deflates four times better."""
+    idx = struct.unpack(f"<{len(tris) // 2}H", tris)
+    step = [(b - a + 0x8000 & 0xFFFF) - 0x8000 for a, b in zip((0, *idx), idx)]
+    tris = struct.pack(f"<{len(idx)}H", *[(d << 1 ^ d >> 15) & 0xFFFF for d in step])
+    raw = head + b"".join(verts[k::15] for k in range(15)) + b"".join(tris[k::2] for k in range(2))
+    w = 1024 * 4
+    rows = -(-len(raw) // w)
+    raw = raw.ljust(rows * w, b"\0")
+    chunk = lambda kind, d: struct.pack(">I", len(d)) + kind + d + struct.pack(">I", zlib.crc32(kind + d))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", w // 4, rows, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(b"\0" + raw[i:i + w] for i in range(0, len(raw), w)), 9)) + chunk(b"IEND", b""))
+
+
+def load(path):
+    """(name, material, pivot xyz + axis xyz + radius, vertices nv*15, indices nt*3) of every part."""
+    import numpy as np
+    from PIL import Image
+    b = np.asarray(Image.open(path, formats=["PNG"])).tobytes()
+    at, heads = 4, []
+    for _ in range(struct.unpack_from("<I", b)[0]):
+        heads.append(struct.unpack_from("<24sI7f2I", b, at))
+        at += 64
+    nv, nt = sum(h[-2] for h in heads), sum(h[-1] for h in heads)
+    verts = np.frombuffer(b, np.uint8, nv * 15, at).reshape(15, nv).T
+    z = np.frombuffer(b, np.uint8, nt * 6, at + nv * 15).reshape(2, nt * 3).T.copy().view("<u2").ravel().astype(int)
+    tris = (np.cumsum(z >> 1 ^ -(z & 1)) & 0xFFFF).reshape(nt, 3)
+    v = t = 0
+    for name, mat, *h, nv, nt in heads:
+        yield name.rstrip(b"\0").decode(), mat, h, verts[v:v + nv], tris[t:t + nt]
+        v, t = v + nv, t + nt
 
 
 def smooth(vs, ts, crease):
