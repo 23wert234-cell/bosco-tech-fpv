@@ -823,10 +823,10 @@ impl EventHandler for Stage {
             #[cfg(any(target_arch = "wasm32", target_os = "linux"))]
             if telemetry::is_enabled() {
                 let _z = telemetry::ZoneGuard::new("glFinish/glFLush");
-                unsafe {
+                get_quad_context().run_gl(Box::new(|_| unsafe {
                     miniquad::gl::glFlush();
                     miniquad::gl::glFinish();
-                }
+                }));
             }
         }
 

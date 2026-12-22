@@ -1341,30 +1341,28 @@ async fn load_ground_texture(path: &str) -> Texture2D {
 /// as is; the previous texture binding is restored so miniquad's binding
 /// cache stays valid. No-op where the extension is missing.
 fn set_anisotropy(t: &Texture2D, amount: i32) {
-    use macroquad::miniquad::{gl, RawId};
+    use macroquad::miniquad::{gl, RenderingBackend};
     const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
     const MAX_TEXTURE_MAX_ANISOTROPY: u32 = 0x84FF;
     const TEXTURE_BINDING_2D: u32 = 0x8069;
     let id = t.raw_miniquad_id();
     let gl_ctx = unsafe { get_internal_gl() };
-    #[allow(unreachable_patterns)] // Metal exists only on Apple targets
-    let raw = match unsafe { gl_ctx.quad_context.texture_raw_id(id) } {
-        RawId::OpenGl(r) => r,
-        _ => return,
-    };
-    unsafe {
-        let mut max = 0i32;
-        gl::glGetIntegerv(MAX_TEXTURE_MAX_ANISOTROPY, &mut max);
-        while gl::glGetError() != 0 {}
-        if max <= 1 {
-            return;
+    gl_ctx.quad_context.run_gl(Box::new(move |ctx| {
+        let raw = ctx.texture_gl_name(id);
+        unsafe {
+            let mut max = 0i32;
+            gl::glGetIntegerv(MAX_TEXTURE_MAX_ANISOTROPY, &mut max);
+            while gl::glGetError() != 0 {}
+            if max <= 1 {
+                return;
+            }
+            let mut prev = 0i32;
+            gl::glGetIntegerv(TEXTURE_BINDING_2D, &mut prev);
+            gl::glBindTexture(gl::GL_TEXTURE_2D, raw);
+            gl::glTexParameterf(gl::GL_TEXTURE_2D, TEXTURE_MAX_ANISOTROPY, amount.min(max) as f32);
+            gl::glBindTexture(gl::GL_TEXTURE_2D, prev as u32);
         }
-        let mut prev = 0i32;
-        gl::glGetIntegerv(TEXTURE_BINDING_2D, &mut prev);
-        gl::glBindTexture(gl::GL_TEXTURE_2D, raw);
-        gl::glTexParameterf(gl::GL_TEXTURE_2D, TEXTURE_MAX_ANISOTROPY, amount.min(max) as f32);
-        gl::glBindTexture(gl::GL_TEXTURE_2D, prev as u32);
-    }
+    }));
 }
 
 /// Ground UV tiling per world: metres of terrain covered by one repeat of
@@ -1490,10 +1488,15 @@ fn osd_corner_row(sh: f32, i: usize) -> f32 {
 fn hud_text(text: &str, x: f32, y: f32, size: f32, col: Color) {
     let ol = Color::new(0.0, 0.0, 0.0, 0.85 * col.a);
     let d = (size * 0.065).clamp(1.0, 1.8);
-    for (ox, oy) in [(-d, 0.0), (d, 0.0), (0.0, -d), (0.0, d), (d, d)] {
-        draw_text(text, x + ox, y + oy, size, ol);
-    }
-    draw_text(text, x, y, size, col);
+    let copies = [
+        (-d, 0.0, ol),
+        (d, 0.0, ol),
+        (0.0, -d, ol),
+        (0.0, d, ol),
+        (d, d, ol),
+        (0.0, 0.0, col),
+    ];
+    draw_text_copies(text, x, y, size, &copies);
 }
 
 /// Betaflight/DJI-style 4-bar stepped RSSI / LQ signal glyph (scaled ~150%).
@@ -3797,6 +3800,8 @@ void main() {
 
 #[derive(Default)]
 struct VtxFx {
+    /// miniquad's own vertex array object, rebound after every raw GL pass
+    mq_vao: u32,
     prog: u32,
     blprog: u32,
     blloc: i32,
@@ -3806,6 +3811,8 @@ struct VtxFx {
     fbo: u32,
     w: u32,
     h: u32,
+    /// window framebuffer size, set by the game before each pass
+    screen: (i32, i32),
     cur: usize,
     loc: [i32; 16],
 }
@@ -3815,6 +3822,10 @@ impl VtxFx {
         use miniquad::gl as qgl;
         let dbg = std::env::var_os("TRYP_VTXDBG").is_some();
         if self.prog == 0 {
+            const GL_VERTEX_ARRAY_BINDING: u32 = 0x85B5;
+            let mut vao = 0i32;
+            unsafe { qgl::glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &mut vao) };
+            self.mq_vao = vao as u32;
             if dbg {
                 eprintln!("vtx: ensure start");
             }
@@ -3920,7 +3931,7 @@ impl VtxFx {
                 qgl::glFramebufferTexture2D(qgl::GL_FRAMEBUFFER, 0x8CE0, qgl::GL_TEXTURE_2D, self.tex[1], 0);
                 qgl::glClear(qgl::GL_COLOR_BUFFER_BIT);
                 qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-                qgl::glBindVertexArray(0);
+                qgl::glBindVertexArray(self.mq_vao);
                 if dbg {
                     eprintln!("vtx: fbo built");
                 }
@@ -3973,8 +3984,7 @@ impl VtxFx {
     /// Draws a ping-pong texture to the screen with a bare shader
     fn blit(&self, tex: u32) {
         use miniquad::gl as qgl;
-        let fb_w = (screen_width() * screen_dpi_scale()).round().max(1.0) as i32;
-        let fb_h = (screen_height() * screen_dpi_scale()).round().max(1.0) as i32;
+        let (fb_w, fb_h) = self.screen;
         unsafe {
             qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
             qgl::glViewport(0, 0, fb_w, fb_h);
@@ -3986,7 +3996,7 @@ impl VtxFx {
             qgl::glUniform1i(self.blloc, 0);
             qgl::glBindVertexArray(self.vao);
             qgl::glDrawArrays(qgl::GL_TRIANGLE_STRIP, 0, 4);
-            qgl::glBindVertexArray(0);
+            qgl::glBindVertexArray(self.mq_vao);
         }
     }
 
@@ -4053,10 +4063,9 @@ impl VtxFx {
                 }
                 eprintln!("vtx: glerr {:#x}", qgl::glGetError());
             }
-            qgl::glBindVertexArray(0);
+            qgl::glBindVertexArray(self.mq_vao);
             qgl::glBindFramebuffer(qgl::GL_FRAMEBUFFER, 0);
-            let fb_w = (screen_width() * screen_dpi_scale()).round().max(1.0) as i32;
-            let fb_h = (screen_height() * screen_dpi_scale()).round().max(1.0) as i32;
+            let (fb_w, fb_h) = self.screen;
             qgl::glViewport(0, 0, fb_w, fb_h);
         }
         self.cur ^= 1;
@@ -4142,6 +4151,114 @@ fn live_opts(
         osd_layout,
         version: OPTIONS_VERSION,
     }
+}
+
+/// Crash replay: how far back the outside view starts. The replay runs at
+/// normal speed inside the usual CRASH_RESPAWN_S window, so it shows this much
+/// of the approach, the impact and the start of the tumble, and the respawn
+/// comes exactly when it always did.
+const REPLAY_LEAD: f32 = 0.9;
+
+#[derive(Clone, Copy)]
+struct ReplayPose {
+    t: f32,
+    pos: Vec3,
+    rot: Quat,
+    prop: f32,
+    rpm: f32,
+}
+
+/// The last few seconds of flight, and the outside camera while crashed.
+#[derive(Default)]
+struct CrashCam {
+    log: std::collections::VecDeque<ReplayPose>,
+    clock: f32,
+    /// while a crash is being shown: camera offset from the drone, delay
+    shot: Option<(Vec3, f32)>,
+}
+
+impl CrashCam {
+    fn record(&mut self, dt: f32, d: &Drone) {
+        // a respawn or restart is a cut, not a flight across the map
+        if self.log.back().is_some_and(|l| l.pos.distance(d.pos) > 3.0 + d.vel.length() * dt * 2.0) {
+            self.log.clear();
+        }
+        self.clock += dt;
+        self.log.push_back(ReplayPose { t: self.clock, pos: d.pos, rot: d.rot, prop: d.prop, rpm: d.rpm });
+        while self.log.front().is_some_and(|l| l.t < self.clock - REPLAY_LEAD - CRASH_RESPAWN_S) {
+            self.log.pop_front();
+        }
+    }
+
+    /// Start showing the crash that just happened.
+    fn start(&mut self, vel: Vec3, clear: &dyn Fn(Vec3, Vec3) -> bool) {
+        let (Some(first), Some(&last)) = (self.log.front().copied(), self.log.back()) else {
+            return;
+        };
+        let lead = REPLAY_LEAD.min(last.t - first.t);
+        // the approach, not `vel`: the impact has already bent that
+        let travel = last.pos - self.pose(lead).unwrap_or(last).pos;
+        let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).try_normalize();
+        let dir = flat(travel).or(flat(vel)).unwrap_or(Vec3::NEG_Z);
+        self.shot = Some((replay_offset(last.pos, dir, clear), lead));
+    }
+
+    /// The recorded pose `delay` seconds ago.
+    fn pose(&self, delay: f32) -> Option<ReplayPose> {
+        let t = self.clock - delay;
+        let i = self.log.partition_point(|p| p.t < t);
+        let Some(&b) = self.log.get(i) else {
+            return self.log.back().copied();
+        };
+        let Some(&a) = i.checked_sub(1).and_then(|k| self.log.get(k)) else {
+            return Some(b);
+        };
+        let k = (t - a.t) / (b.t - a.t).max(1e-6);
+        Some(ReplayPose { t, pos: a.pos.lerp(b.pos, k), rot: a.rot.slerp(b.rot, k), ..b })
+    }
+}
+
+/// Where the outside camera rides relative to a drone that flew along `dir`
+/// and crashed at `p`: close behind, on the first side with a clear view of
+/// the impact. `clear(from, to)` tells whether the line between them is free.
+fn replay_offset(p: Vec3, dir: Vec3, clear: &dyn Fn(Vec3, Vec3) -> bool) -> Vec3 {
+    let side = Vec3::new(-dir.z, 0.0, dir.x);
+    for (back, out, up) in [(1.1, 0.9, 0.55), (1.3, 0.3, 0.7), (0.7, 0.5, 1.2), (0.3, 1.2, 0.7)] {
+        for s in [1.0f32, -1.0] {
+            let off = side * (s * out) - dir * back + Vec3::Y * up;
+            if clear(p, p + off) {
+                return off;
+            }
+        }
+    }
+    Vec3::Y * 0.5 - dir * 0.5
+}
+
+/// Camera position for a drone at `p`: the full offset, or as much of it as
+/// fits in front of whatever is in the way.
+fn replay_eye(p: Vec3, off: Vec3, clear: &dyn Fn(Vec3, Vec3) -> bool) -> Vec3 {
+    let k = (4..=10).rev().map(|i| i as f32 * 0.1).find(|&k| clear(p, p + off * k));
+    p + off * k.unwrap_or(0.3)
+}
+
+/// Nothing solid between a drone at `a` and a camera at `b`. The first few
+/// decimetres are skipped: a crashed drone touches what it hit.
+fn view_clear(a: Vec3, b: Vec3, terrain: &Terrain, landmarks: &[Landmark], structs: &[Prop], obstacles: &[Obstacle]) -> bool {
+    const PAD: f32 = 0.2;
+    let len = a.distance(b);
+    let steps = (len / 0.15).ceil().max(1.0) as usize;
+    (1..=steps).map(|i| a.lerp(b, i as f32 / steps as f32)).filter(|q| q.distance(a) > 0.3).all(|q| {
+        let inside = |c: Vec3, h: Vec3| {
+            let d = (q - c).abs();
+            d.x < h.x + PAD && d.y < h.y + PAD && d.z < h.z + PAD
+        };
+        q.y > terrain.height(q.x, q.z) + 0.15
+            && !landmarks.iter().any(|l| !is_water(l) && inside(l.0, l.1 * 0.5))
+            && !structs.iter().any(|s| inside(s.c, s.h))
+            && !obstacles.iter().any(|o| {
+                !o.broken() && q.y < o.top() + PAD && vec2(q.x - o.p.x, q.z - o.p.z).length() < o.r + PAD
+            })
+    })
 }
 
 /// AC_GhostRecorder: the replica records its own best run per course (the
@@ -6941,6 +7058,7 @@ fn synth_hit(crash: bool) -> Vec<u8> {
 /// gate chain along the course meander; qv_master reproduces the real
 /// QuarryMaster shape order (square checkpoints, door, 5x5, tower, end),
 /// other courses get a seeded shape pattern
+#[derive(Clone)]
 struct Obstacle {
     p: Vec3,
     r: f32,
@@ -8020,7 +8138,7 @@ fn canopy_center(o: &Obstacle, pal: &Palette) -> Option<Vec3> {
 
 /// Draw one obstacle as a stack of cubes; colours lean on the world palette
 /// so rocks match the cliffs and snow worlds get frosted canopies.
-fn draw_obstacle(o: &Obstacle, pal: &Palette) {
+fn draw_obstacle(o: &Obstacle, pal: &Palette, cube: &mut dyn FnMut(Vec3, Vec3, Color)) {
     let hit = o.flash > 0.0;
     let red = Color::new(0.9, 0.3, 0.2, 1.0);
     let c = |r: f32, g: f32, b: f32| if hit { red } else { Color::new(r, g, b, 1.0) };
@@ -8029,7 +8147,7 @@ fn draw_obstacle(o: &Obstacle, pal: &Palette) {
     match o.sp {
         Species::Broadleaf | Species::Pine | Species::Palm | Species::DeadTree => {
             for part in tree_parts(o, pal) {
-                draw_cube(p + part.0, part.1, None, if hit { red } else { part.2 });
+                cube(p + part.0, part.1, if hit { red } else { part.2 });
             }
         }
         Species::Boulder => {
@@ -8039,26 +8157,26 @@ fn draw_obstacle(o: &Obstacle, pal: &Palette) {
             } else {
                 c(pal.cliff[0] * k, pal.cliff[1] * k, pal.cliff[2] * k)
             };
-            draw_cube(up(r * 0.5), Vec3::new(r * 1.8, r, r * 1.6), None, rc);
-            draw_cube(up(r * 0.8) + Vec3::new(r * 0.3, 0.0, -r * 0.2), Vec3::new(r * 1.1, r * 0.6, r * 1.0), None, rc);
+            cube(up(r * 0.5), Vec3::new(r * 1.8, r, r * 1.6), rc);
+            cube(up(r * 0.8) + Vec3::new(r * 0.3, 0.0, -r * 0.2), Vec3::new(r * 1.1, r * 0.6, r * 1.0), rc);
         }
         Species::Barrier => {
             // concrete jersey barrier with a red/white stripe
-            draw_cube(up(r * 0.3), Vec3::new(r * 2.6, r * 0.6, r * 0.5), None, c(0.66, 0.66, 0.64));
-            draw_cube(up(r * 0.5), Vec3::new(r * 2.62, r * 0.12, r * 0.52), None, c(0.85, 0.20, 0.16));
+            cube(up(r * 0.3), Vec3::new(r * 2.6, r * 0.6, r * 0.5), c(0.66, 0.66, 0.64));
+            cube(up(r * 0.5), Vec3::new(r * 2.62, r * 0.12, r * 0.52), c(0.85, 0.20, 0.16));
         }
         Species::Crate => {
-            draw_cube(up(r * 0.5), Vec3::new(r * 1.4, r, r * 1.4), None, c(0.48, 0.34, 0.18));
-            draw_cube(up(r * 0.5), Vec3::new(r * 1.42, r * 0.15, r * 1.42), None, c(0.30, 0.22, 0.12));
+            cube(up(r * 0.5), Vec3::new(r * 1.4, r, r * 1.4), c(0.48, 0.34, 0.18));
+            cube(up(r * 0.5), Vec3::new(r * 1.42, r * 0.15, r * 1.42), c(0.30, 0.22, 0.12));
         }
     }
 }
 
 /// Distance-LOD obstacle draw: full branching tree_parts within 180 m,
 /// 2-box silhouette for 180..620 m, single compact impostor beyond 620 m.
-fn draw_obstacle_lod(o: &Obstacle, pal: &Palette, dist_sq: f32) {
+fn draw_obstacle_lod(o: &Obstacle, pal: &Palette, dist_sq: f32, cube: &mut dyn FnMut(Vec3, Vec3, Color)) {
     if dist_sq < 180.0 * 180.0 || o.flash > 0.0 {
-        draw_obstacle(o, pal);
+        draw_obstacle(o, pal, cube);
         return;
     }
     let (r, p) = (o.r, o.p);
@@ -8082,30 +8200,30 @@ fn draw_obstacle_lod(o: &Obstacle, pal: &Palette, dist_sq: f32) {
             let h = r * o.sp.height_k();
             if mid_lod {
                 let bark = Color::new(0.30 * tint, 0.20 * tint, 0.13 * tint, 1.0);
-                draw_cube(p + Vec3::Y * (h * 0.24), Vec3::new(r * 0.34, h * 0.48, r * 0.34), None, bark);
+                cube(p + Vec3::Y * (h * 0.24), Vec3::new(r * 0.34, h * 0.48, r * 0.34), bark);
                 match o.sp {
                     Species::Pine => {
-                        draw_cube(p + Vec3::Y * (h * 0.54), Vec3::new(r * 2.0, h * 0.30, r * 1.9), None, leaf);
-                        draw_cube(p + Vec3::Y * (h * 0.80), Vec3::new(r * 1.25, h * 0.32, r * 1.2), None, leaf);
+                        cube(p + Vec3::Y * (h * 0.54), Vec3::new(r * 2.0, h * 0.30, r * 1.9), leaf);
+                        cube(p + Vec3::Y * (h * 0.80), Vec3::new(r * 1.25, h * 0.32, r * 1.2), leaf);
                         if pal.snow {
-                            draw_cube(p + Vec3::Y * (h * 0.96), Vec3::new(r * 0.95, h * 0.12, r * 0.95), None, Color::new(0.92, 0.95, 1.0, 1.0));
+                            cube(p + Vec3::Y * (h * 0.96), Vec3::new(r * 0.95, h * 0.12, r * 0.95), Color::new(0.92, 0.95, 1.0, 1.0));
                         }
                     }
                     Species::Palm => {
-                        draw_cube(p + Vec3::Y * (h * 0.82), Vec3::new(r * 2.6, r * 0.45, r * 0.75), None, leaf);
-                        draw_cube(p + Vec3::Y * (h * 0.82), Vec3::new(r * 0.75, r * 0.45, r * 2.6), None, leaf);
+                        cube(p + Vec3::Y * (h * 0.82), Vec3::new(r * 2.6, r * 0.45, r * 0.75), leaf);
+                        cube(p + Vec3::Y * (h * 0.82), Vec3::new(r * 0.75, r * 0.45, r * 2.6), leaf);
                     }
                     Species::DeadTree => {
-                        draw_cube(p + Vec3::Y * (h * 0.66), Vec3::new(r * 0.9, r * 0.16, r * 0.2), None, leaf);
+                        cube(p + Vec3::Y * (h * 0.66), Vec3::new(r * 0.9, r * 0.16, r * 0.2), leaf);
                     }
                     _ => {
-                        draw_cube(p + Vec3::Y * (h * 0.66), Vec3::new(r * 1.95, h * 0.46, r * 1.85), None, leaf);
-                        draw_cube(p + Vec3::new(r * 0.3, h * 0.86, -r * 0.2), Vec3::new(r * 1.3, h * 0.34, r * 1.25), None, leaf);
+                        cube(p + Vec3::Y * (h * 0.66), Vec3::new(r * 1.95, h * 0.46, r * 1.85), leaf);
+                        cube(p + Vec3::new(r * 0.3, h * 0.86, -r * 0.2), Vec3::new(r * 1.3, h * 0.34, r * 1.25), leaf);
                     }
                 }
             } else {
                 let crown_w = if o.sp == Species::Pine { r * 1.75 } else { r * 1.95 };
-                draw_cube(p + Vec3::Y * (h * 0.52), Vec3::new(crown_w, h * 0.84, crown_w), None, leaf);
+                cube(p + Vec3::Y * (h * 0.52), Vec3::new(crown_w, h * 0.84, crown_w), leaf);
             }
         }
         Species::Boulder => {
@@ -8115,13 +8233,72 @@ fn draw_obstacle_lod(o: &Obstacle, pal: &Palette, dist_sq: f32) {
             } else {
                 Color::new(pal.cliff[0] * k, pal.cliff[1] * k, pal.cliff[2] * k, 1.0)
             };
-            draw_cube(p + Vec3::Y * (r * 0.5), Vec3::new(r * 1.8, r, r * 1.6), None, rc);
+            cube(p + Vec3::Y * (r * 0.5), Vec3::new(r * 1.8, r, r * 1.6), rc);
         }
         Species::Barrier => {
-            draw_cube(p + Vec3::Y * (r * 0.3), Vec3::new(r * 2.6, r * 0.6, r * 0.5), None, Color::new(0.66, 0.66, 0.64, 1.0));
+            cube(p + Vec3::Y * (r * 0.3), Vec3::new(r * 2.6, r * 0.6, r * 0.5), Color::new(0.66, 0.66, 0.64, 1.0));
         }
         Species::Crate => {
-            draw_cube(p + Vec3::Y * (r * 0.5), Vec3::new(r * 1.4, r, r * 1.4), None, Color::new(0.48, 0.34, 0.18, 1.0));
+            cube(p + Vec3::Y * (r * 0.5), Vec3::new(r * 1.4, r, r * 1.4), Color::new(0.48, 0.34, 0.18, 1.0));
+        }
+    }
+}
+
+/// Every obstacle's cubes at every distance LOD, uploaded once. Drawing the
+/// scatter is then one index list per frame instead of rebuilding thousands
+/// of cubes; the cubes, their colours and their order are the ones
+/// `draw_obstacle_lod` emits.
+struct ObstacleMesh {
+    verts: StaticVertices,
+    /// per obstacle and LOD: first cube, cube count
+    spans: Vec<[(u32, u32); 3]>,
+    key: ObstacleKey,
+}
+
+/// What the baked cubes depend on: the scatter and the palette's tree inputs.
+type ObstacleKey = (u32, Vec3, [f32; 3], bool);
+
+/// one distance (squared) inside each `draw_obstacle_lod` tier
+const OBSTACLE_LOD_D2: [f32; 3] = [0.0, 400.0 * 400.0, 1000.0 * 1000.0];
+
+fn obstacle_lod(dist_sq: f32) -> usize {
+    if dist_sq < 180.0 * 180.0 {
+        0
+    } else if dist_sq < 620.0 * 620.0 {
+        1
+    } else {
+        2
+    }
+}
+
+fn bake_obstacles(obstacles: &[Obstacle], pal: &Palette) -> (Vec<(Vec3, Vec3, Color)>, Vec<[(u32, u32); 3]>) {
+    let mut cubes: Vec<(Vec3, Vec3, Color)> = Vec::new();
+    let spans = obstacles
+        .iter()
+        .map(|o| {
+            // the live hit flash is drawn cube by cube, never from here
+            let calm = Obstacle { flash: 0.0, ..(*o).clone() };
+            OBSTACLE_LOD_D2.map(|d2| {
+                let first = cubes.len() as u32;
+                draw_obstacle_lod(&calm, pal, d2, &mut |c, sz, col| cubes.push((c, sz, col)));
+                (first, cubes.len() as u32 - first)
+            })
+        })
+        .collect();
+    (cubes, spans)
+}
+
+impl ObstacleMesh {
+    fn new(obstacles: &[Obstacle], pal: &Palette, key: ObstacleKey) -> Self {
+        let (cubes, spans) = bake_obstacles(obstacles, pal);
+        let verts: Vec<Vertex> = cubes.iter().flat_map(|&(c, sz, col)| cube_vertices(c, sz, col)).collect();
+        ObstacleMesh { verts: StaticVertices::new(&verts), spans, key }
+    }
+    /// append the indices of one obstacle at one LOD
+    fn push(&self, i: usize, lod: usize, out: &mut Vec<u32>) {
+        let (first, n) = self.spans[i][lod];
+        for c in first..first + n {
+            out.extend(CUBE_INDICES.iter().map(|&k| c * 24 + k as u32));
         }
     }
 }
@@ -8248,6 +8425,13 @@ fn windsock_spots(gates: &[Gate], terrain: &Terrain) -> Vec<Vec3> {
             Vec3::new(p.x, terrain.height(p.x, p.z).max(0.0), p.z)
         })
         .collect()
+}
+
+/// Tops of the four tallest landmarks, which fly the flags (issue #106)
+fn flag_landmarks(landmarks: &[Landmark]) -> Vec<Vec3> {
+    let mut tall: Vec<&Landmark> = landmarks.iter().filter(|l| l.1.y > 8.0).collect();
+    tall.sort_by(|a, b| b.1.y.total_cmp(&a.1.y));
+    tall.into_iter().take(4).map(|l| l.0 + Vec3::Y * (l.1.y * 0.5)).collect()
 }
 
 /// Draw a windsock (pole + three striped segments) or a flag (pole +
@@ -8911,6 +9095,9 @@ fn conf() -> macroquad::conf::Conf {
     if std::env::var("TRYP_NOVSYNC").is_ok() {
         c.miniquad_conf.platform.swap_interval = Some(0);
     }
+    // game logic on this thread, OpenGL and buffer swaps on a render thread;
+    // TRYP_SINGLE_THREAD puts both back on one
+    c.miniquad_conf.platform.render_thread = std::env::var_os("TRYP_SINGLE_THREAD").is_none();
     c
 }
 
@@ -8933,6 +9120,15 @@ impl Frustum {
     /// false only when the sphere is entirely outside one plane
     fn sees(&self, c: Vec3, r: f32) -> bool {
         self.planes.iter().all(|p| p.truncate().dot(c) + p.w >= -r)
+    }
+    /// false only when the box is entirely outside one plane
+    fn sees_box(&self, min: Vec3, max: Vec3) -> bool {
+        let (c, h) = ((min + max) * 0.5, (max - min) * 0.5);
+        // slack for rounding at kilometre-scale coordinates
+        self.planes.iter().all(|p| {
+            let n = p.truncate();
+            n.dot(c) + p.w >= -(n.abs().dot(h) + 0.05)
+        })
     }
 }
 
@@ -10866,6 +11062,18 @@ struct OuterLods {
     far: [Vec<Mesh>; 4],
 }
 
+/// `OuterLods` once its batches live on the GPU.
+struct OuterLodsGpu {
+    quad_centers: [Vec3; 4],
+    mid: [Vec<StaticMesh>; 4],
+    far: [Vec<StaticMesh>; 4],
+}
+
+/// Upload mesh batches once for drawing every frame.
+fn retain(meshes: &[Mesh]) -> Vec<StaticMesh> {
+    meshes.iter().map(StaticMesh::new).collect()
+}
+
 fn push_lod_box(mb: &mut MeshBatch, c: Vec3, half: Vec3, col: Color, rough: f32) {
     let sh = |k: f32| Color::new((col.r * k).min(1.0), (col.g * k).min(1.0), (col.b * k).min(1.0), col.a);
     let faces = [
@@ -11582,6 +11790,7 @@ fn load_foliage_material() -> Option<Material> {
 /// Vertex colours clamp to 1.0, but fog only ever darkens/lightens toward
 /// a <= 1.0 colour, so it can live in the shader.
 const FOG_VS: &str = r#"#version 100
+invariant gl_Position;
 attribute vec3 position;
 attribute vec2 texcoord;
 attribute vec4 color0;
@@ -11775,6 +11984,51 @@ void main() {
     float out_a = (abs(RtCfg.y) > 0.001) ? 1.0 : c.a;
     gl_FragColor = vec4(mix(lit, fog_lit, haze_amt), out_a);
 }"#;
+
+/// Depth-only pass over the opaque world, run before the sky. Afterwards the
+/// expensive sky and ground shaders only run for pixels that end up visible.
+fn load_depth_material() -> Option<Material> {
+    use macroquad::miniquad::{Comparison, PipelineParams};
+    let params = MaterialParams {
+        pipeline_params: PipelineParams {
+            depth_write: true,
+            depth_test: Comparison::LessOrEqual,
+            color_write: (false, false, false, false),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // FOG_VS itself, so both passes compute bit-identical depths
+    load_material(ShaderSource::Glsl { vertex: FOG_VS, fragment: DEPTH_FS }, params)
+        .map_err(|e| eprintln!("depth: material failed ({e:?}), no depth prepass"))
+        .ok()
+}
+
+const DEPTH_FS: &str = "#version 100\nvoid main() { gl_FragColor = vec4(1.0); }";
+
+/// Framebuffer rects (x, y, w, h; origin bottom left) covering each quad of a
+/// billboard mesh. A quad that reaches behind the camera takes the whole view.
+fn quad_rects(m: &Mesh, clip: Mat4, w: f32, h: f32) -> Vec<(i32, i32, i32, i32)> {
+    const PAD: f32 = 2.0;
+    m.vertices
+        .chunks(4)
+        .filter_map(|q| {
+            let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+            for v in q {
+                let p = clip * v.position.extend(1.0);
+                if p.w < 1e-3 {
+                    (lo, hi) = (Vec2::ZERO, vec2(w, h));
+                    break;
+                }
+                let s = vec2((p.x / p.w * 0.5 + 0.5) * w, (p.y / p.w * 0.5 + 0.5) * h);
+                (lo, hi) = (lo.min(s), hi.max(s));
+            }
+            let lo = (lo - Vec2::splat(PAD)).floor().max(Vec2::ZERO);
+            let hi = (hi + Vec2::splat(PAD)).ceil().min(vec2(w, h));
+            (hi.x > lo.x && hi.y > lo.y).then(|| (lo.x as i32, lo.y as i32, (hi.x - lo.x) as i32, (hi.y - lo.y) as i32))
+        })
+        .collect()
+}
 
 fn load_fog_material() -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
@@ -12007,6 +12261,8 @@ fn load_sky_material() -> Option<Material> {
     let params = MaterialParams {
         pipeline_params: PipelineParams {
             depth_write: false,
+            // skip the sky wherever the depth prepass already put the world
+            depth_read_only: true,
             depth_test: Comparison::LessOrEqual,
             ..Default::default()
         },
@@ -13721,6 +13977,13 @@ fn start_self_update(state: std::sync::Arc<Mutex<UpdateState>>) {
         if s.is_busy() {
             return;
         }
+        // an AppImage has no checkout to pull; `git` would act on whatever
+        // repository its save folder happens to be in
+        if std::env::var_os("APPIMAGE").is_some() {
+            s.phase = UpdatePhase::Failed;
+            s.msg = "APPIMAGE: GET THE NEW VERSION FROM GITHUB RELEASES".to_string();
+            return;
+        }
         s.phase = UpdatePhase::Checking;
         s.progress = 0.12;
         s.msg = "CHECKING FOR UPDATES...".to_string();
@@ -14980,23 +15243,22 @@ fn world_hash_u32(name: &str) -> u32 {
     name.bytes().fold(2166136261u32, |h, b| h.wrapping_mul(16777619) ^ b as u32)
 }
 
-fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<Texture2D>) -> Mesh {
+/// both sides of a quad
+const TWO_SIDED: [u16; 12] = [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2];
+
+fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<&Texture2D>) {
     let dir = (p2 - p1).normalize();
     let perp = n.cross(dir).normalize() * (t * 0.5);
     // flat plank facing n: two-sided Lambert against the world sun
     let k = lambert(n.normalize(), SUN.with(|s| s.get()), true).min(1.25);
     let col = Color::new(col.r * k, col.g * k, col.b * k, col.a);
-    let vs = vec![
+    let vs = [
         Vertex::new2(p1 - perp, vec2(0.0, 0.0), col),
         Vertex::new2(p2 - perp, vec2(1.0, 0.0), col),
         Vertex::new2(p2 + perp, vec2(1.0, 1.0), col),
         Vertex::new2(p1 + perp, vec2(0.0, 1.0), col),
     ];
-    Mesh {
-        vertices: vs,
-        indices: vec![0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2],
-        texture: tex,
-    }
+    draw_triangles(&vs, &TWO_SIDED, tex);
 }
 
 #[macroquad::main(conf)]
@@ -15030,6 +15292,7 @@ async fn main() {
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
     let fog_mat = load_fog_material();
+    let depth_mat = load_depth_material();
     let water_mat = load_water_material();
     let sky_mat = load_sky_material();
     let foliage_mat = load_foliage_material();
@@ -15235,13 +15498,13 @@ async fn main() {
     let mut set_night = od.night || od.time_of_day == 5;
     let mut set_tod = if od.night { 5 } else { od.time_of_day.min(TIME_OF_DAY_NAMES.len() - 1) };
     // lit city windows (issue #107), rebuilt when the world changes
-    let mut city_windows: Vec<Mesh> = Vec::new();
+    let mut city_windows: Vec<StaticMesh> = Vec::new();
     let mut window_key = (String::new(), f32::NAN, usize::MAX);
     // detailed near facades and roof crowns (issue #216)
-    let mut facades: Vec<Mesh> = Vec::new();
+    let mut facades: Vec<StaticMesh> = Vec::new();
     let mut facade_at = Vec3::splat(f32::MAX);
     let mut facade_key = (String::new(), f32::NAN, usize::MAX, false);
-    let mut roofs: Vec<Mesh> = Vec::new();
+    let mut roofs: Vec<StaticMesh> = Vec::new();
     let mut roof_key = (String::new(), f32::NAN, usize::MAX, false);
     let mut set_cb = std::env::var("TRYP_CB").is_ok();
     // issue #121: render scale; TRYP_RSCALE=<index> forces it headless
@@ -15263,12 +15526,13 @@ async fn main() {
     let mut set_osd_mode = od.osd_mode.min(OSD_MODE_NAMES.len() - 1);
     let mut rt_map_state: Option<(Texture2D, [f32; 4], [f32; 2])> = None;
     let mut rt_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
-    let mut bldg_meshes: Vec<Mesh> = Vec::new();
+    let mut bldg_meshes: Vec<StaticMesh> = Vec::new();
     let mut bldg_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
-    let mut outer_lods: Option<OuterLods> = None;
+    let mut outer_lods: Option<OuterLodsGpu> = None;
     let mut scene_rt: Option<(RenderTarget, u32, u32)> = None;
     // issue #22 v2: analog VTX post-process pass state
-    let mut vtx_fx: VtxFx = VtxFx::default();
+    // lives with the GL context: only run_gl closures lock it
+    let vtx_fx = std::sync::Arc::new(std::sync::Mutex::new(VtxFx::default()));
     let mut vtx_expo = 1.0f32;
     // issue #124: keyboard bindings, loaded below from options.json
     let mut binds = od.keys;
@@ -15400,8 +15664,8 @@ async fn main() {
         set_tod = 5;
     }
     let mut quad_mesh_key = (set_drone_build, set_cam_tilt);
-    let mut quad_mesh = build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]);
-    let pilot_mesh = build_pilot_mesh();
+    let mut quad_mesh = StaticMesh::new(&build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]));
+    let pilot_mesh = StaticMesh::new(&build_pilot_mesh());
     let mut cur_pal = palette_for("QuarryValley");
     apply_time_of_day(&mut cur_pal, set_tod);
     // one seed per (world, course): gates and the terrain corridor share it,
@@ -15415,7 +15679,7 @@ async fn main() {
     // the world/course, so they are built once per race start - they used to
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
     // logged on EVERY frame
-    let make_world = |pal: &Palette, gs: &[Gate]| -> (Mesh, Mesh, Terrain, Mesh, Vec<Landmark>) {
+    let make_world = |pal: &Palette, gs: &[Gate]| -> (Mesh, StaticMesh, Terrain, Mesh, Vec<Landmark>) {
         SUN.with(|c| c.set(pal.sun));
         // every world flies on its own real ground surface when the decoded
         // texture is present; otherwise fall back to the shared grass/snow
@@ -15440,10 +15704,17 @@ async fn main() {
         let marks = build_world_landmarks(pal, &t, gs, pad);
         let rocks = build_rocks(&t, &marks, &[]);
         eprintln!("world: {:?} course {:?} landmarks {}", pal.kind, pal.course, marks.len());
-        (g, c, t, rocks, marks)
+        (g, StaticMesh::new(&c), t, rocks, marks)
     };
-    let (mut relief, mut cliffs, mut terrain, mut rocks, mut landmarks) = make_world(&cur_pal, &gates);
+    // relief and boulders keep a CPU copy: Kamikaze blasts carve into them
+    let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = make_world(&cur_pal, &gates);
     let mut base_terrain_h: Vec<f32> = terrain.h.clone();
+    let mut relief = StaticMesh::new(&relief_src);
+    let mut rocks = StaticMesh::new(&rocks_src);
+    let mut kami_world_dirty = false;
+    // per-world lookups that only change with the landmarks
+    let mut water = water_rects(&landmarks);
+    let mut flag_spots = flag_landmarks(&landmarks);
     // issue #41: cosmetic course-side furniture along the gate line
     let mut furns: Vec<Furn> = build_furniture(&gates, &cur_pal, &terrain);
     if std::env::var("TRYP_FURNDBUG").is_ok() {
@@ -15468,16 +15739,25 @@ async fn main() {
         }
     }
     // issue #184: one batched leaf-card + ground-foliage mesh per world
-    let mut foliage = build_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &[]);
+    let make_foliage = |obstacles: &[Obstacle], pal: &Palette, terr: &Terrain, landmarks: &[Landmark], structs: &[Prop]| {
+        let mut m = build_foliage(obstacles, pal, terr, landmarks, structs);
+        m.texture = Some(foliage_tex.clone());
+        StaticMesh::new(&m)
+    };
+    let mut foliage = make_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &[]);
+    // baked obstacle cubes; the generation goes up whenever the scatter is rebuilt
+    let mut obstacle_gen = 0u32;
+    let mut obstacle_mesh: Option<ObstacleMesh> = None;
+    let mut obstacle_idx: Vec<u32> = Vec::new();
     let mut foliage_broken = 0usize;
     let mut foliage_dirty = false;
     // level crossing (issue #109): track mesh keyed by world and course
-    let mut rail: Option<(String, Vec3, Vec3, Mesh)> = None;
+    let mut rail: Option<(String, Vec3, Vec3, StaticMesh)> = None;
     // snow drifts (issue #111): grow over the first minute of each race
     let mut drift_t = 0.0f32;
     let mut drift_step = -1i32;
     let mut drift_spots_v: Vec<Drift> = Vec::new();
-    let mut drift_mesh = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
+    let mut drift_mesh: Option<StaticMesh> = None;
     // freestyle worlds are filled with fly-through structures (the original
     // maps were); racing maps keep the valley clear. Filled at start_race.
     let mut structs: Vec<Prop> = Vec::new();
@@ -15916,6 +16196,8 @@ async fn main() {
     let mut photo_snap = false;
     let mut photo_thr = 0.0f32;
     let mut photo_mouse: Option<(f32, f32)> = None;
+    // outside replay of the last moments whenever the drone crashes
+    let mut crash_cam = CrashCam::default();
     // spectate (issue #44): S on the results card replays the best-run
     // ghost under a free orbit/chase camera; ESC or click returns to menu
     let mut spectate = false;
@@ -15954,7 +16236,7 @@ async fn main() {
     let mut ghost_best = load_ghost(&course_key).unwrap_or_default();
     let mut board = load_board();
     // far silhouette rings (issue #79), rebuilt when the world changes
-    let mut horizon = build_horizon(&cur_pal);
+    let mut horizon = StaticMesh::new(&build_horizon(&cur_pal));
     let mut horizon_key = (cur_pal.world.clone(), cur_pal.seed);
     // bird flocks (issue #110), rebuilt with the course
     let mut flocks: Vec<Flock> = Vec::new();
@@ -17419,8 +17701,12 @@ async fn main() {
                 for g in gates.iter_mut() {
                     g.c.y += island_dome(&cur_pal.world, g.c.x, g.c.z);
                 }
-                (relief, cliffs, terrain, rocks, landmarks) = make_world(&cur_pal, &gates);
+                (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &gates);
                 base_terrain_h = terrain.h.clone();
+                relief = StaticMesh::new(&relief_src);
+                rocks = StaticMesh::new(&rocks_src);
+                water = water_rects(&landmarks);
+                flag_spots = flag_landmarks(&landmarks);
                 kami_safe_t = 0.6;
                 kami_targets = if mp_client.is_some() && mp_mode == 2 {
                     spawn_kamikaze_targets(
@@ -17446,6 +17732,7 @@ async fn main() {
                 }
                 // issue #182: scatter after the structures so it can avoid them
                 obstacles = build_world_obstacles(cur_pal.seed, &cur_pal, &terrain, &landmarks, &structs, &gates, active_pad().0);
+                obstacle_gen += 1;
                 // issue #38: forgiving training + a fresh step sequence
                 if training {
                     for o in obstacles.iter_mut() {
@@ -17458,9 +17745,10 @@ async fn main() {
                     train_trick_hit = false;
                 }
                 if !structs.is_empty() && std::env::var("TRYP_NOROCKS").is_err() {
-                    rocks = build_rocks(&terrain, &landmarks, &structs);
+                    rocks_src = build_rocks(&terrain, &landmarks, &structs);
+                    rocks = StaticMesh::new(&rocks_src);
                 }
-                foliage = build_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &structs);
+                foliage = make_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &structs);
                 foliage_broken = 0;
                 // the pad sits on the ground in every world, not at y = 0
                 place_on_pad(&mut drone, &terrain);
@@ -17705,9 +17993,9 @@ async fn main() {
                 &mut structs,
                 &mut gates,
                 &mut kami_targets,
-                &mut rocks,
+                &mut rocks_src,
                 &mut terrain,
-                &mut relief,
+                &mut relief_src,
                 Some(&base_terrain_h),
                 Some((active_pad().0, KAMIKAZE_PAD_SAFE_R)),
                 &mut decals,
@@ -17716,6 +18004,7 @@ async fn main() {
                 &mut foliage_dirty,
                 &mut kami_bldg_dirty,
             );
+            kami_world_dirty = true;
             kami_blasted_this_frame = true;
             drone.crash(28.0, Vec3::Y);
             drone.crash_t = KAMIKAZE_CAM_DUR;
@@ -17908,9 +18197,9 @@ async fn main() {
                             &mut structs,
                             &mut gates,
                             &mut kami_targets,
-                            &mut rocks,
+                            &mut rocks_src,
                             &mut terrain,
-                            &mut relief,
+                            &mut relief_src,
                             Some(&base_terrain_h),
                             Some((active_pad().0, KAMIKAZE_PAD_SAFE_R)),
                             &mut decals,
@@ -17919,6 +18208,7 @@ async fn main() {
                             &mut foliage_dirty,
                             &mut kami_bldg_dirty,
                         );
+                        kami_world_dirty = true;
                         kami_blasted_this_frame = true;
                         drone.crash(28.0, n);
                         drone.crash_t = KAMIKAZE_CAM_DUR;
@@ -17944,7 +18234,7 @@ async fn main() {
             // low over snow, plus brief swirl marks on the snow tint
             let over_water = {
                 let gy = terrain.height(drone.pos.x, drone.pos.z);
-                water_surface(&water_rects(&landmarks), drone.pos).is_some_and(|t| t > gy)
+                water_surface(&water, drone.pos).is_some_and(|t| t > gy)
             };
             let spray_here = wash_kind(cur_pal.snow, over_water) == WashKind::Spray;
             if wash_active(spray_here, agl, thr, drone.on_pad, wash_forced)
@@ -17957,7 +18247,6 @@ async fn main() {
             // water (issue #183): splash on crossing the surface, drag while
             // under it; never solid
             {
-                let water = water_rects(&landmarks);
                 let wet = water_surface(&water, drone.pos).is_some_and(|top| drone.pos.y < top);
                 // a restart teleport out of the water is not a crossing
                 let surf = water_surface(&water, drone.pos);
@@ -17987,7 +18276,6 @@ async fn main() {
             // prop wash (issues #34/#86): dust ring under the quad near the
             // ground, a swirl mark on snow
             {
-                let water = water_rects(&landmarks);
                 let gy = terrain.height(drone.pos.x, drone.pos.z);
                 let surf = water_surface(&water, drone.pos).filter(|t| *t > gy);
                 let floor = surf.unwrap_or(gy);
@@ -18066,7 +18354,7 @@ async fn main() {
         // visible water of the world (issue #183 verification)
         if water_drop == Some(tick) {
             let mut best: Option<(f32, Vec3)> = None;
-            for w in water_rects(&landmarks) {
+            for &w in &water {
                 for i in 0..9 {
                     for j in 0..9 {
                         let x = w.x + (i as f32 / 8.0 - 0.5) * 1.8 * w.hx;
@@ -18090,6 +18378,12 @@ async fn main() {
             drone.pos.y = terrain.height(drone.pos.x, drone.pos.z) + 0.4;
             drone.vel = Vec3::new(4.0, -14.0, -6.0);
         }
+        if !paused && !photo && !spectate {
+            crash_cam.record(dt, &drone);
+        }
+        if drone.crash_t <= 0.0 {
+            crash_cam.shot = None;
+        }
         // crash feedback (issues #27/#28): shake + red flash scale with the
         // impact; a bump gives a small kick
         if drone.ev_crash {
@@ -18108,9 +18402,9 @@ async fn main() {
                     &mut structs,
                     &mut gates,
                     &mut kami_targets,
-                    &mut rocks,
+                    &mut rocks_src,
                     &mut terrain,
-                    &mut relief,
+                    &mut relief_src,
                     Some(&base_terrain_h),
                     Some((active_pad().0, KAMIKAZE_PAD_SAFE_R)),
                     &mut decals,
@@ -18119,6 +18413,7 @@ async fn main() {
                     &mut foliage_dirty,
                     &mut kami_bldg_dirty,
                 );
+                kami_world_dirty = true;
                 drone.crash_t = KAMIKAZE_CAM_DUR;
                 blast_cam = Some(BlastCam {
                     pos: drone.pos,
@@ -18130,6 +18425,9 @@ async fn main() {
                 shake = 0.45;
                 hit_flash = 0.35;
             } else if !kami_blasted_this_frame {
+                // a Kamikaze blast has its own camera; every other crash is replayed
+                let clear = |a: Vec3, b: Vec3| view_clear(a, b, &terrain, &landmarks, &structs, &obstacles);
+                crash_cam.start(drone.vel, &clear);
                 push_decal(&mut decals, Decal::at(drone.pos, drone.crash_v, &terrain, cur_pal.snow, now), now);
                 let k = (drone.crash_v / 15.0).clamp(0.35, 1.0);
                 shake = shake.max(k);
@@ -18672,7 +18970,27 @@ async fn main() {
         let up = drone.up();
         let (d_pitch, d_roll, _) = drone.euler();
         let d_yaw = drone.yaw();
-        if fpv {
+        // while crashed, everything drawn of the drone comes from the replay
+        let replay = crash_cam
+            .shot
+            .filter(|_| !menu && !spectate && !drone.finished)
+            .and_then(|(off, lead)| Some((off, crash_cam.pose(lead)?)));
+        let fpv_view = fpv && replay.is_none();
+        let shown = replay.map(|(_, p)| p).unwrap_or(ReplayPose {
+            t: 0.0,
+            pos: drone.pos,
+            rot: drone.rot,
+            prop: drone.prop,
+            rpm: drone.rpm,
+        });
+        if let Some((off, p)) = replay {
+            // ride along beside the drone, into the impact and the tumble
+            let clear = |a: Vec3, b: Vec3| view_clear(a, b, &terrain, &landmarks, &structs, &obstacles);
+            cam.position = replay_eye(p.pos, off, &clear);
+            cam.target = p.pos;
+            cam.up = Vec3::Y;
+            cam.fovy = 55f32.to_radians();
+        } else if fpv {
             cam.position = drone.pos + fwd * 0.066 + up * 0.071;
             cam.target = cam.position + fwd * 1.0 + up * CAM_TILTS[set_cam_tilt].to_radians().tan();
             cam.up = up;
@@ -18715,7 +19033,7 @@ async fn main() {
                 cam.fovy = fovy;
             }
         }
-        if shake > 0.01 {
+        if shake > 0.01 && replay.is_none() {
             // camera shake: a few incommensurate sines, amplitude from the hit
             let t = get_time() as f32;
             let j = Vec3::new(
@@ -18915,6 +19233,100 @@ async fn main() {
             set_camera(&cam);
         }
         let frustum = Frustum::from_matrix(cam.matrix());
+        let sees = |min: Vec3, max: Vec3| frustum.sees_box(min, max);
+        let mut billboards: Vec<Mesh> = Vec::new();
+        // ---- clouds (issue #80): unlit alpha-blended billboards drifting
+        // with the WIND preset and parallaxing with the camera, culled toward
+        // the sun; before the world so terrain occludes them
+        {
+            let cfwd = (cam.target - cam.position).normalize();
+            billboards.push(build_clouds(
+                cam.position,
+                cfwd,
+                get_time() as f32,
+                WIND_PRESET_MULT[wind_preset],
+                SUN.with(|s| s.get()),
+                &cloud_tex,
+                &frustum,
+            ));
+        }
+        // ---- dust devils (issue #112): far desert floor only; unlit
+        // alpha-blended stacked quads drifting with the WIND preset
+        if world_kind(&cur_pal.world) == WorldKind::Desert {
+            let cfwd = (cam.target - cam.position).normalize();
+            billboards.push(build_dust(
+                cam.position,
+                cfwd,
+                get_time() as f32,
+                WIND_PRESET_MULT[wind_preset],
+                &|x: f32, z: f32| terrain.height(x, z),
+                &cloud_tex,
+                &frustum,
+            ));
+        }
+        // ---- prop-wash spray (issue #86): unlit alpha-blended billboards
+        if wash.parts.iter().any(|p| p.2 >= 0.0) || wash.decals.iter().any(|d| d.1 >= 0.0) {
+            let cfwd = (cam.target - cam.position).normalize();
+            billboards.push(build_wash(&wash, cfwd, &cloud_tex, &frustum));
+        }
+        if kami_world_dirty {
+            // a blast cratered the ground, shattered boulders or felled a
+            // building with a flag on it
+            relief = StaticMesh::new(&relief_src);
+            rocks = StaticMesh::new(&rocks_src);
+            flag_spots = flag_landmarks(&landmarks);
+            kami_world_dirty = false;
+        }
+        let rkey = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), structs.len(), set_night);
+        let city_night = city_windows_on(set_night, world_kind(&cur_pal.world));
+        if kami_bldg_dirty {
+            // Fast mid-game Kamikaze destruction: rebuild building batches immediately
+            // without stalling on full-map RT lightmap / outer LOD rebaking.
+            bldg_meshes = retain(&build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex));
+            rt_key = rkey.clone();
+            bldg_key = rkey.clone();
+            kami_bldg_dirty = false;
+        }
+        if rkey != rt_key || rt_map_state.is_none() {
+            rt_map_state = Some(build_rt_lightmap(&terrain, &landmarks, &structs, &cur_pal));
+            rt_key = rkey.clone();
+        }
+        if rkey != bldg_key {
+            bldg_meshes = retain(&build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex));
+            let ol = build_outer_world_lods(&terrain, &cur_pal, &gates, &landmarks, active_pad().0, set_night);
+            outer_lods = Some(OuterLodsGpu {
+                quad_centers: ol.quad_centers,
+                mid: ol.mid.map(|b| retain(&b)),
+                far: ol.far.map(|b| retain(&b)),
+            });
+            bldg_key = rkey;
+        }
+        // ---- depth prepass of the opaque world ----
+        // Sky, horizon and hidden ground are then rejected before shading.
+        // The billboards above are the exception: they blend over the sky and
+        // write depth, so a cloud in front of a hill shows sky, not hill.
+        // Their rects go back to an empty depth buffer and draw as if there
+        // had been no prepass.
+        if let (Some(dm), Some(_)) = (&depth_mat, &fog_mat) {
+            gl_use_material(dm);
+            // buildings stay out: some are see-through, and the ground behind
+            // them has to be drawn
+            for m in [&relief, &cliffs, &rocks] {
+                if m.is_opaque() {
+                    m.draw_visible(sees);
+                }
+            }
+            let (vw, vh) = match &cam.render_target {
+                Some(rt) => (rt.texture.width(), rt.texture.height()),
+                None => (screen_width() * screen_dpi_scale(), screen_height() * screen_dpi_scale()),
+            };
+            for m in &billboards {
+                for (x, y, w, h) in quad_rects(m, cam.matrix(), vw, vh) {
+                    unsafe { get_internal_gl() }.quad_gl.clear_depth_rect(x, y, w, h);
+                }
+            }
+            gl_use_default_material();
+        }
         // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
         if let Some(sm) = &sky_mat {
             sm.set_uniform("CamPos", cam.position);
@@ -18931,62 +19343,12 @@ async fn main() {
             draw_mesh(&build_sun(cam.position, &cur_pal));
         }
         if horizon_key.0 != cur_pal.world || horizon_key.1 != cur_pal.seed {
-            horizon = build_horizon(&cur_pal);
+            horizon = StaticMesh::new(&build_horizon(&cur_pal));
             horizon_key = (cur_pal.world.clone(), cur_pal.seed);
         }
-        draw_mesh(&horizon);
-        // ---- clouds (issue #80): unlit alpha-blended billboards drifting
-        // with the WIND preset and parallaxing with the camera, culled toward
-        // the sun; before the world so terrain occludes them
-        {
-            let cfwd = (cam.target - cam.position).normalize();
-            draw_mesh(&build_clouds(
-                cam.position,
-                cfwd,
-                get_time() as f32,
-                WIND_PRESET_MULT[wind_preset],
-                SUN.with(|s| s.get()),
-                &cloud_tex,
-                &frustum,
-            ));
-        }
-        // ---- dust devils (issue #112): far desert floor only; unlit
-        // alpha-blended stacked quads drifting with the WIND preset
-        if world_kind(&cur_pal.world) == WorldKind::Desert {
-            let cfwd = (cam.target - cam.position).normalize();
-            draw_mesh(&build_dust(
-                cam.position,
-                cfwd,
-                get_time() as f32,
-                WIND_PRESET_MULT[wind_preset],
-                &|x: f32, z: f32| terrain.height(x, z),
-                &cloud_tex,
-                &frustum,
-            ));
-        }
-        // ---- prop-wash spray (issue #86): unlit alpha-blended billboards
-        if wash.parts.iter().any(|p| p.2 >= 0.0) || wash.decals.iter().any(|d| d.1 >= 0.0) {
-            let cfwd = (cam.target - cam.position).normalize();
-            draw_mesh(&build_wash(&wash, cfwd, &cloud_tex, &frustum));
-        }
-        let rkey = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), structs.len(), set_night);
-        let city_night = city_windows_on(set_night, world_kind(&cur_pal.world));
-        if kami_bldg_dirty {
-            // Fast mid-game Kamikaze destruction: rebuild building batches immediately
-            // without stalling on full-map RT lightmap / outer LOD rebaking.
-            bldg_meshes = build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex);
-            rt_key = rkey.clone();
-            bldg_key = rkey.clone();
-            kami_bldg_dirty = false;
-        }
-        if rkey != rt_key || rt_map_state.is_none() {
-            rt_map_state = Some(build_rt_lightmap(&terrain, &landmarks, &structs, &cur_pal));
-            rt_key = rkey.clone();
-        }
-        if rkey != bldg_key {
-            bldg_meshes = build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex);
-            outer_lods = Some(build_outer_world_lods(&terrain, &cur_pal, &gates, &landmarks, active_pad().0, set_night));
-            bldg_key = rkey;
+        horizon.draw_visible(sees);
+        for m in &billboards {
+            draw_mesh(m);
         }
         let terrain_tag = if cur_pal.snow {
             -1.0f32
@@ -19016,21 +19378,27 @@ async fn main() {
 
         // ---- world ----
         // quarry basin ground: anti-tiling shader + RT shadow/GI
-        draw_mesh(&relief);
+        relief.draw_visible(sees);
         if let Some(m) = &fog_mat {
             m.set_uniform(
                 "RtCfg",
                 Vec4::new(set_rt as f32, 0.0, if set_night { 1.0 } else { 0.0 }, get_time() as f32),
             );
         }
-        draw_mesh(&cliffs);
+        cliffs.draw_visible(sees);
         // boulder scatter off the corridor (the promo quarry floor is rock,
         // not just grass)
-        draw_mesh(&rocks);
+        rocks.draw_visible(sees);
         // foliage + rock scatter with hit flash and view-distance LODs (issues #29/#31/#32)
         let obs_max_d = 1550.0 * vdist_mult;
         let obs_max_sq = obs_max_d * obs_max_d;
-        for o in &obstacles {
+        let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
+        if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
+            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey));
+        }
+        let omesh = obstacle_mesh.as_ref().unwrap();
+        obstacle_idx.clear();
+        for (oi, o) in obstacles.iter().enumerate() {
             // frustum cull (issue #120): bounding sphere around the whole
             // stack (a toppled tree lies within its standing height)
             let h = o.r * o.sp.height_k();
@@ -19038,15 +19406,25 @@ async fn main() {
             if dist_sq > obs_max_sq || !frustum.sees(o.p + Vec3::Y * (h * 0.5), h.max(o.r * 3.0)) {
                 continue;
             }
+            let lod_d2 = dist_sq / (vdist_mult * vdist_mult);
+            if !o.broken() && o.flash <= 0.0 {
+                omesh.push(oi, obstacle_lod(lod_d2), &mut obstacle_idx);
+                continue;
+            }
+            // toppled or flashing: drawn live, in its place in the order
+            omesh.verts.draw(&obstacle_idx);
+            obstacle_idx.clear();
+            let mut cube = |c: Vec3, sz: Vec3, col: Color| draw_cube(c, sz, None, col);
             if o.broken() {
                 let gl = unsafe { get_internal_gl() };
                 gl.quad_gl.push_model_matrix(o.fallen_model());
-                draw_obstacle_lod(o, &cur_pal, dist_sq / (vdist_mult * vdist_mult));
+                draw_obstacle_lod(o, &cur_pal, lod_d2, &mut cube);
                 unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
             } else {
-                draw_obstacle_lod(o, &cur_pal, dist_sq / (vdist_mult * vdist_mult));
+                draw_obstacle_lod(o, &cur_pal, lod_d2, &mut cube);
             }
         }
+        omesh.verts.draw(&obstacle_idx);
         // issue #41: course-side furniture (banner poles, tyre stacks)
         for f in &furns {
             if !frustum.sees(f.p + Vec3::Y * 2.0, 5.0) {
@@ -19056,13 +19434,11 @@ async fn main() {
         }
         // issue #184: botanical alpha-cutout, wind-swaying foliage & leaf cards
         if foliage_dirty {
-            foliage = build_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &structs);
-            foliage.texture = Some(foliage_tex.clone());
+            foliage = make_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &structs);
             foliage_dirty = false;
         }
-        if foliage.texture.is_none() {
-            foliage.texture = Some(foliage_tex.clone());
-        }
+        // the vertex shader sways cards by up to 0.14 * 2.4 m
+        let sees_swaying = |min: Vec3, max: Vec3| frustum.sees_box(min - Vec3::splat(0.4), max + Vec3::splat(0.4));
         if let Some(fm) = &foliage_mat {
             let fol_range = [420.0f32, 850.0, 1300.0, 1850.0][set_foliage] * vdist_mult;
             let sss = [0.25f32, 0.65, 1.0, 1.35][set_post];
@@ -19085,14 +19461,14 @@ async fn main() {
                 Vec4::new(get_time() as f32, WIND_PRESET_MULT[wind_preset].clamp(0.4, 2.4), fol_range, sss),
             );
             gl_use_material(fm);
-            draw_mesh(&foliage);
+            foliage.draw_visible(sees_swaying);
             if let Some(m) = &fog_mat {
                 gl_use_material(m);
             } else {
                 gl_use_default_material();
             }
         } else {
-            draw_mesh(&foliage);
+            foliage.draw_visible(sees_swaying);
         }
         // harbour / lake shimmer (issue #82): rebuilt per frame, only for
         // water slabs in view
@@ -19110,14 +19486,14 @@ async fn main() {
                     let key = format!("{}{:?}", cur_pal.world, c);
                     if rail.as_ref().is_none_or(|r| r.0 != key) {
                         eprintln!("rail: crossing at {c:?} track dir {dir:?}");
-                        rail = Some((key, c, dir, build_track(c, dir, &terrain)));
+                        rail = Some((key, c, dir, StaticMesh::new(&build_track(c, dir, &terrain))));
                     }
                 }
             } else {
                 rail = None;
             }
             if let Some((_, c, dir, mesh)) = &rail {
-                draw_mesh(mesh);
+                mesh.draw_visible(sees);
                 let (c, dir) = (*c, *dir);
                 let side = Vec3::new(-dir.z, 0.0, dir.x);
                 // dev hook: TRYP_TRAIN_T=<s> pins the train clock for headless shots
@@ -19192,11 +19568,11 @@ async fn main() {
                 if drift_spots_v.is_empty() || foliage_dirty {
                     drift_spots_v = drift_spots(&obstacles, &landmarks);
                 }
-                drift_mesh = build_drifts(&drift_spots_v, &terrain, step as f32 / 30.0);
+                drift_mesh = Some(StaticMesh::new(&build_drifts(&drift_spots_v, &terrain, step as f32 / 30.0)));
                 drift_step = step;
             }
-            if drift_step > 0 {
-                draw_mesh(&drift_mesh);
+            if let (true, Some(m)) = (drift_step > 0, &drift_mesh) {
+                m.draw_visible(sees);
             }
         } else if !drift_spots_v.is_empty() {
             drift_spots_v.clear();
@@ -19213,10 +19589,7 @@ async fn main() {
                     draw_wind_marker(p, false, ws, t, k as f32 * 1.7);
                 }
             }
-            let mut tall: Vec<&Landmark> = landmarks.iter().filter(|l| l.1.y > 8.0).collect();
-            tall.sort_by(|a, b| b.1.y.total_cmp(&a.1.y));
-            for (k, l) in tall.into_iter().take(4).enumerate() {
-                let p = l.0 + Vec3::Y * (l.1.y * 0.5);
+            for (k, &p) in flag_spots.iter().enumerate() {
                 if frustum.sees(p + Vec3::Y * 2.0, 4.0) {
                     draw_wind_marker(p, true, ws, t, 0.6 + k as f32 * 2.3);
                 }
@@ -19280,7 +19653,6 @@ async fn main() {
                 wash_step(p, ddt, *floor);
             }
             puffs.retain(|(p, _)| p.2 > 0.0);
-            let water = water_rects(&landmarks);
             for (p, _) in &puffs {
                 if !frustum.sees(p.0, 0.4) {
                     continue;
@@ -19397,7 +19769,7 @@ async fn main() {
             let (ppos, pyaw) = pilot_station(pad, pad_yaw, &terrain);
             let m_pilot = Mat4::from_translation(ppos) * Mat4::from_rotation_y(pyaw);
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_pilot);
-            draw_mesh(&pilot_mesh);
+            pilot_mesh.draw();
             unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
         }
         // per-world landmarks (factory cluster for industrial worlds,
@@ -19408,7 +19780,7 @@ async fn main() {
         // Textured architectural building & freestyle structure batches
         // (concrete, brick, metal, daylight facades, or night window grid)
         for m in &bldg_meshes {
-            draw_mesh(m);
+            m.draw_visible(sees);
         }
         if let Some(ol) = &outer_lods {
             for q in 0..4 {
@@ -19418,11 +19790,11 @@ async fn main() {
                 }
                 if qc.distance(cam.position) < 3400.0 * vdist_mult {
                     for m in &ol.mid[q] {
-                        draw_mesh(m);
+                        m.draw_visible(sees);
                     }
                 }
                 for m in &ol.far[q] {
-                    draw_mesh(m);
+                    m.draw_visible(sees);
                 }
             }
         }
@@ -19450,12 +19822,12 @@ async fn main() {
         if set_night && cur_pal.kind == WorldKind::City {
             let key = (cur_pal.world.clone(), cur_pal.seed, landmarks.len());
             if key != window_key {
-                city_windows = build_city_windows(&landmarks, cur_pal.seed);
-                eprintln!("city windows: {} lit", city_windows.iter().map(|m| m.vertices.len() / 4).sum::<usize>());
+                city_windows = retain(&build_city_windows(&landmarks, cur_pal.seed));
+                eprintln!("city windows: {} lit", city_windows.iter().map(|m| m.vertex_count() / 4).sum::<usize>());
                 window_key = key;
             }
             for m in &city_windows {
-                draw_mesh(m);
+                m.draw_visible(sees);
             }
         }
         // city facades and skylines (issue #216): framed windows with
@@ -19464,20 +19836,20 @@ async fn main() {
         if cur_pal.kind == WorldKind::City && std::env::var("TRYP_FACADES").map_or(true, |v| v != "0") {
             let rk = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), set_night);
             if rk != roof_key {
-                roofs = build_roofs(&landmarks, cur_pal.seed, set_night);
+                roofs = retain(&build_roofs(&landmarks, cur_pal.seed, set_night));
                 roof_key = rk;
             }
             for m in &roofs {
-                draw_mesh(m);
+                m.draw_visible(sees);
             }
             let fk = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), set_night);
             if fk != facade_key || cam.position.distance(facade_at) > FACADE_REBUILD {
-                facades = build_facades(&landmarks, cur_pal.seed, cam.position, set_night, cur_pal.sky);
+                facades = retain(&build_facades(&landmarks, cur_pal.seed, cam.position, set_night, cur_pal.sky));
                 facade_at = cam.position;
                 facade_key = fk;
             }
             for m in &facades {
-                draw_mesh(m);
+                m.draw_visible(sees);
             }
         }
         // neon signs in Paris at night (issue #113): blade signs with a dark
@@ -19517,99 +19889,100 @@ async fn main() {
             for s in [-1.0f32, 1.0f32] {
                 let p = g.c + side * (s * hw);
                 let gy = terrain.height(p.x, p.z);
-                if p.y - gy > 0.1 {
-                    draw_mesh(&bar3d(
+                let leg = p.y - gy;
+                if leg > 0.1 && frustum.sees(Vec3::new(p.x, gy + leg * 0.5, p.z), leg * 0.5 + 0.2) {
+                    bar3d(
                         Vec3::new(p.x, gy, p.z),
                         p,
                         nrm,
                         0.12,
                         Color::new(0.2, 0.2, 0.22, 1.0),
                         None,
-                    ));
+                    );
                 }
             }
-            if g.shape != 6 {
+            // everything but the legs and the pylon fits in this sphere
+            let seen = frustum.sees(g.c, hw + ht + 4.0);
+            if !seen {
+                // off-screen
+            } else if g.shape != 6 {
                 for s in [-1.0f32, 1.0f32] {
                     let p = g.c + side * (s * hw);
-                    draw_mesh(&bar3d(p, p + up * ht, nrm, 0.2, col, Some(ring_tex.clone())));
+                    bar3d(p, p + up * ht, nrm, 0.2, col, Some(&ring_tex));
                 }
-                draw_mesh(&bar3d(
+                bar3d(
                     g.c + side * hw + up * ht,
                     g.c - side * hw + up * ht,
                     nrm,
                     0.2,
                     col,
-                    Some(ring_tex.clone()),
-                ));
+                    Some(&ring_tex),
+                );
             } else {
                 // triangle: apex above centre, base across the opening
                 let apex = g.c + up * (ht + 1.0);
                 let bl = g.c - side * hw;
                 let br = g.c + side * hw;
-                draw_mesh(&bar3d(bl, apex, nrm, 0.2, col, Some(ring_tex.clone())));
-                draw_mesh(&bar3d(apex, br, nrm, 0.2, col, Some(ring_tex.clone())));
-                draw_mesh(&bar3d(br, bl, nrm, 0.2, col, Some(ring_tex.clone())));
+                bar3d(bl, apex, nrm, 0.2, col, Some(&ring_tex));
+                bar3d(apex, br, nrm, 0.2, col, Some(&ring_tex));
+                bar3d(br, bl, nrm, 0.2, col, Some(&ring_tex));
             }
             // teardrop flags on the post tops (issue #77), facing the
             // direction of travel like the banners
-            if g.shape != 6 {
+            if seen && g.shape != 6 {
                 for s in [-1.0f32, 1.0f32] {
                     let bc = g.c + side * (s * hw) + up * (ht + 0.62) + nrm * 0.04;
                     let a = side * 0.42;
                     let b = up * 0.62;
                     let tc = WHITE;
-                    let vs = vec![
+                    let vs = [
                         Vertex::new2(bc - a - b, vec2(0.0, 1.0), tc),
                         Vertex::new2(bc - a + b, vec2(0.0, 0.0), tc),
                         Vertex::new2(bc + a + b, vec2(1.0, 0.0), tc),
                         Vertex::new2(bc + a - b, vec2(1.0, 1.0), tc),
                     ];
-                    draw_mesh(&Mesh {
-                        vertices: vs,
-                        indices: vec![0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2],
-                        texture: Some(tear_tex.clone()),
-                    });
+                    draw_triangles(&vs, &TWO_SIDED, Some(&tear_tex));
                 }
             }
             // banner facing the direction of travel, mounted ABOVE the top
             // bar: it used to be centred at 0.8 x height with +-2 m extent,
             // which covered the whole opening (the opaque END banner was a
             // wall across the finish gate)
-            if g.shape != 6 {
+            if seen && g.shape != 6 {
                 let tex = if g.shape == 5 { &end_tex } else { &big_tex };
                 let bh = if g.shape == 3 { 2.2 } else { 2.0 };
                 let bc = g.c + nrm * 0.06 + up * (ht + 0.1 + bh * 0.5);
                 let a = side * hw;
                 let b = up * (bh * 0.5);
                 let bcol = WHITE;
-                let vs = vec![
+                let vs = [
                     Vertex::new2(bc - a - b, vec2(0.0, 0.0), bcol),
                     Vertex::new2(bc - a + b, vec2(0.0, 1.0), bcol),
                     Vertex::new2(bc + a + b, vec2(1.0, 1.0), bcol),
                     Vertex::new2(bc + a - b, vec2(1.0, 0.0), bcol),
                 ];
-                let mesh = Mesh {
-                    vertices: vs,
-                    indices: vec![0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2],
-                    texture: Some(tex.clone()),
-                };
-                draw_mesh(&mesh);
+                draw_triangles(&vs, &TWO_SIDED, Some(tex));
             }
             // pylon
             if i % 2 == 0 {
                 // beside the gate (lateral), not on the racing line
                 let pp = g.c + side * (hw + 3.8);
                 let gy = terrain.height(pp.x, pp.z);
-                draw_cube(
-                    Vec3::new(pp.x, gy + 4.0, pp.z),
-                    Vec3::new(0.5, 8.0, 0.5),
-                    None,
-                    Color::new(0.1, 0.1, 0.11, 1.0),
-                );
+                if frustum.sees(Vec3::new(pp.x, gy + 4.0, pp.z), 4.1) {
+                    draw_cube(
+                        Vec3::new(pp.x, gy + 4.0, pp.z),
+                        Vec3::new(0.5, 8.0, 0.5),
+                        None,
+                        Color::new(0.1, 0.1, 0.11, 1.0),
+                    );
+                }
             }
             // corner trigger markers: the original gates carry T_Corner_*
             // corner textures / M_BannerDirection arrows; approximated with
             // bright corner cubes on the pass-through opening
+            if !seen {
+                continue;
+            }
             let cc = if g.flash > 0.0 { WHITE } else { gcorner };
             for s in [-1.0f32, 1.0f32] {
                 for yy in [0.15f32, ht - 0.15] {
@@ -19645,7 +20018,7 @@ async fn main() {
         // rebuild customized 3D airframe whenever build options or camera tilt change
         if quad_mesh_key != (set_drone_build, set_cam_tilt) {
             quad_mesh_key = (set_drone_build, set_cam_tilt);
-            quad_mesh = build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]);
+            quad_mesh = StaticMesh::new(&build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]));
         }
         // Kamikaze moving ground targets (cars, SUVs, vans, trucks, buses)
         if mp_client.is_some() && mp_mode == 2 {
@@ -19679,7 +20052,7 @@ async fn main() {
                     let pm = Mat4::from_rotation_translation(peer.rot, peer.pos)
                         * Mat4::from_scale(Vec3::splat(vs));
                     unsafe { get_internal_gl() }.quad_gl.push_model_matrix(pm);
-                    draw_mesh(&quad_mesh);
+                    quad_mesh.draw();
                     draw_mesh(&p_props);
                     unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
                 }
@@ -19687,12 +20060,12 @@ async fn main() {
         }
         // drone model (chase view / finish 3D side-view): one airframe mesh
         // built on config change + per-frame props, both under the drone's model matrix
-        if !fpv || drone.finished {
-            let model = Mat4::from_rotation_translation(drone.rot, drone.pos)
+        if !fpv_view || drone.finished {
+            let model = Mat4::from_rotation_translation(shown.rot, shown.pos)
                 * Mat4::from_scale(Vec3::splat(DRONE_SPECS[set_drone_class].vis_scale));
-            let props = build_props_custom(drone.prop, drone.rpm / RPM_FULL, set_drone_build);
+            let props = build_props_custom(shown.prop, shown.rpm / RPM_FULL, set_drone_build);
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(model);
-            draw_mesh(&quad_mesh);
+            quad_mesh.draw();
             draw_mesh(&props);
             // nav LEDs (issue #40): custom LED color or classic front-red / rear-green at night
             if set_night && set_drone_build.led_col != 5 {
@@ -19731,21 +20104,21 @@ async fn main() {
         // drone, every rim vertex sitting on the ground it covers; grows
         // and fades with height and is gone by ~25 m
         {
-            let gy = terrain.height(drone.pos.x, drone.pos.z);
-            let agl = (drone.pos.y - gy).max(0.0);
+            let gy = terrain.height(shown.pos.x, shown.pos.z);
+            let agl = (shown.pos.y - gy).max(0.0);
             let a = 0.5 * (1.0 - agl / 25.0);
             if a > 0.01 {
                 let r = 0.22 + agl * 0.03;
                 let dark = Color::new(0.0, 0.0, 0.0, a);
                 let rim = Color::new(0.0, 0.0, 0.0, 0.0);
                 let at = |x: f32, z: f32| Vec3::new(x, terrain.height(x, z) + 0.05, z);
-                let mut vs = vec![Vertex::new2(at(drone.pos.x, drone.pos.z), vec2(0.5, 0.5), dark)];
+                let mut vs = vec![Vertex::new2(at(shown.pos.x, shown.pos.z), vec2(0.5, 0.5), dark)];
                 let mut is: Vec<u16> = Vec::new();
                 const SEG: u16 = 14;
                 for k in 0..SEG {
                     let t = k as f32 / SEG as f32 * std::f32::consts::TAU;
                     for (rr, col) in [(r * 0.55, dark), (r, rim)] {
-                        vs.push(Vertex::new2(at(drone.pos.x + t.cos() * rr, drone.pos.z + t.sin() * rr), vec2(0.5, 0.5), col));
+                        vs.push(Vertex::new2(at(shown.pos.x + t.cos() * rr, shown.pos.z + t.sin() * rr), vec2(0.5, 0.5), col));
                     }
                 }
                 for k in 0..SEG {
@@ -19838,7 +20211,7 @@ async fn main() {
                 set_drone_build,
             );
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(p_model);
-            draw_mesh(&quad_mesh);
+            quad_mesh.draw();
             draw_mesh(&p_props);
             unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
         }
@@ -19849,8 +20222,7 @@ async fn main() {
         if set_vtx && !menu && std::env::var_os("TRYP_VTXDIRECT").is_none() {
             if let Some((rt, w, h)) = scene_rt.as_ref() {
                 let (w, h) = (*w, *h);
-                let scene_gl =
-                    macroquad::backend().texture_gl_name(rt.texture.raw_miniquad_id());
+                let scene_id = rt.texture.raw_miniquad_id();
                 let gt = get_time() as f32;
                 let (pad, pad_yaw) = active_pad();
                 let sig_origin = pilot_station(pad, pad_yaw, &terrain).0;
@@ -19861,7 +20233,8 @@ async fn main() {
                 vtx_expo += ((1.25 - sky_l * 0.35) - vtx_expo) * 0.02;
                 let par = vtx_params_scaled(set_vtx_preset, VTX_INTENSITY_LEVELS[set_vtx_intensity]);
                 let air = drone.vel.length();
-                let impact = (drone.crash_t / CRASH_RESPAWN_S).clamp(0.0, 1.0);
+                // the outside replay is not the drone's own breaking-up feed
+                let impact = if replay.is_some() { 0.0 } else { (drone.crash_t / CRASH_RESPAWN_S).clamp(0.0, 1.0) };
                 let u = [
                     gt,
                     sig,
@@ -19874,26 +20247,33 @@ async fn main() {
                     vtx_expo,
                     w as f32,
                 ];
-                let saved_bind = {
-                    use miniquad::gl as qgl;
-                    let mut b = 0i32;
-                    unsafe { qgl::glGetIntegerv(0x8069u32, &mut b) };
-                    b as u32
+                let vtx_fx = vtx_fx.clone();
+                let screen = (
+                    (screen_width() * screen_dpi_scale()).round().max(1.0) as i32,
+                    (screen_height() * screen_dpi_scale()).round().max(1.0) as i32,
+                );
+                let pass = move |ctx: &mut miniquad::GlContext| {
+                    use miniquad::{gl as qgl, RenderingBackend};
+                    let mut fx = vtx_fx.lock().unwrap();
+                    fx.screen = screen;
+                    let scene_gl = ctx.texture_gl_name(scene_id);
+                    let mut saved_bind = 0i32;
+                    unsafe { qgl::glGetIntegerv(0x8069u32, &mut saved_bind) };
+                    fx.ensure(w, h);
+                    let out = fx.run(scene_gl, &par, &u);
+                    if std::env::var_os("TRYP_VTXDBG").is_some() && frame % 60 == 0 {
+                        eprintln!("vtx: scene_gl {scene_gl} out {out} w {w} h {h}");
+                    }
+                    if std::env::var("TRYP_VTXBLIT").as_deref() != Ok("0") {
+                        fx.blit(out);
+                    }
+                    unsafe {
+                        qgl::glActiveTexture(qgl::GL_TEXTURE0);
+                        qgl::glBindTexture(qgl::GL_TEXTURE_2D, saved_bind as u32);
+                        qgl::glEnable(qgl::GL_BLEND);
+                    }
                 };
-                vtx_fx.ensure(w, h);
-                let out = vtx_fx.run(scene_gl, &par, &u);
-                if std::env::var_os("TRYP_VTXDBG").is_some() && frame % 60 == 0 {
-                    eprintln!("vtx: scene_gl {scene_gl} out {out} w {w} h {h}");
-                }
-                if std::env::var("TRYP_VTXBLIT").as_deref() != Ok("0") {
-                    vtx_fx.blit(out);
-                }
-                use miniquad::gl as qgl;
-                unsafe {
-                    qgl::glActiveTexture(qgl::GL_TEXTURE0);
-                    qgl::glBindTexture(qgl::GL_TEXTURE_2D, saved_bind);
-                    qgl::glEnable(qgl::GL_BLEND);
-                }
+                unsafe { get_internal_gl() }.quad_context.run_gl(Box::new(pass));
             }
         } else if let (Some(rt), Some(_)) = (&cam.render_target, &scene_rt) {
             // issue #121: stretch the clean offscreen scene over the window
@@ -20187,7 +20567,7 @@ async fn main() {
         // (VTX post-process runs immediately after set_default_camera() above)
         // ---- speed lines (issue #46): radial streaks past the centre once
         // airspeed is high enough to read as motion ----
-        if !menu && drone.vel.length() > 14.0 {
+        if !menu && replay.is_none() && drone.vel.length() > 14.0 {
             let sp = ((drone.vel.length() - 14.0) / 10.0).clamp(0.0, 1.0);
             let gt = get_time() as f32;
             let (cx, cy) = (screen_width() / 2.0, screen_height() / 2.0);
@@ -20207,7 +20587,7 @@ async fn main() {
         }
 
         // ---- FPV goggle optics vignette (in FPV camera, not menu/chase) ----
-        if !menu && fpv && set_goggle {
+        if !menu && fpv_view && set_goggle {
             let (sw, sh) = (screen_width(), screen_height());
             let edge_col = Color::new(0.0, 0.0, 0.0, 0.28);
             let corner_col = Color::new(0.0, 0.0, 0.0, 0.42);
@@ -20586,7 +20966,7 @@ async fn main() {
             }
         }
         // Dotted Artificial Horizon + Side Vertical Ladders (Image 1 & 2 style)
-        {
+        if replay.is_none() {
             let (w, h) = (screen_width(), screen_height());
             let cx = w / 2.0;
             let cy = h / 2.0;
@@ -20626,7 +21006,7 @@ async fn main() {
             }
         }
         // Betaflight/iNav center aircraft crosshair -o- (~150% scale, Image 3 style)
-        if fpv {
+        if fpv_view {
             let (w, h) = (screen_width(), screen_height());
             let cx = w / 2.0;
             let cy = h / 2.0;
@@ -20724,6 +21104,8 @@ async fn main() {
         }
         // crash flash (issues #27/#28): a red vignette fading over ~1 s
         // plus a brief full-frame tint, and CRASHED with the impact speed
+        // much weaker over the outside replay, which it would hide
+        let hit_flash = if replay.is_some() { hit_flash * 0.3 } else { hit_flash };
         if hit_flash > 0.0 {
             draw_vignette(Color::new(0.9, 0.05, 0.02, (0.75 * hit_flash).min(0.75)));
             let tint = ((hit_flash - 0.7) / 0.3).clamp(0.0, 1.0) * 0.35;
@@ -20743,9 +21125,15 @@ async fn main() {
             let sw = measure_text(sub, None, 16, 1.0).width;
             hud_text(sub, (screen_width() - sw) / 2.0, screen_height() - 48.0, 16.0, Color::new(0.9, 0.9, 0.9, 0.85));
         } else if drone.crash_t > 0.0 {
+            // clear of the drone in the middle of the replay
+            let msg_y = if replay.is_some() { 0.24 } else { 0.36 };
             let msg = format!("CRASHED  {:.0} km/h", drone.crash_v * 3.6);
             let tw = measure_text(&msg, None, 48, 1.0).width;
-            hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * 0.36, 48.0, Color::new(1.0, 0.25, 0.2, 1.0));
+            hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * msg_y, 48.0, Color::new(1.0, 0.25, 0.2, 1.0));
+            if replay.is_some() && crash_cam.shot.is_some_and(|s| s.1 > 0.0) {
+                let tw = measure_text("REPLAY", None, 24, 1.0).width;
+                hud_text("REPLAY", (screen_width() - tw) / 2.0, screen_height() * msg_y + 30.0, 24.0, WHITE);
+            }
         }
         // (the RPM readout lives in the top-left power stack now - issue #21)
         hud_text(
@@ -23299,7 +23687,8 @@ mod keybind_tests {
     #[test]
     fn capture_rows_show_the_current_keys() {
         let rows = bind_rows(&key_binds_defaults(), None);
-        assert_eq!(rows.len(), 9);
+        assert_eq!(rows.len(), 11);
+        assert!(rows[9].starts_with("ARM / DISARM"), "{}", rows[9]);
         assert!(rows[0].starts_with("PITCH UP"), "{}", rows[0]);
         assert!(rows[0].contains("UP"), "{}", rows[0]);
         assert!(rows[8].contains("ESC"), "{}", rows[8]);
@@ -23307,6 +23696,71 @@ mod keybind_tests {
         let cap = bind_rows(&key_binds_defaults(), Some(4));
         assert!(cap[4].contains("press any key"), "{}", cap[4]);
         assert!(cap[3].contains("RIGHT"), "{}", cap[3]);
+    }
+}
+
+#[cfg(test)]
+mod crash_cam_tests {
+    use super::*;
+
+    /// 20 m/s along -Z at 60 fps for `n` frames
+    fn flown(n: usize) -> (CrashCam, Drone) {
+        let (mut c, mut d) = (CrashCam::default(), Drone::new());
+        d.vel = Vec3::new(0.0, 0.0, -20.0);
+        d.pos = Vec3::new(0.0, 10.0, 0.0);
+        for _ in 0..n {
+            d.pos += d.vel / 60.0;
+            c.record(1.0 / 60.0, &d);
+        }
+        (c, d)
+    }
+
+    #[test]
+    fn replay_starts_before_the_impact_and_stays_in_the_respawn_window() {
+        let (mut c, d) = flown(300);
+        c.start(d.vel, &|_, _| true);
+        let (_, lead) = c.shot.unwrap();
+        assert!((lead - REPLAY_LEAD).abs() < 1e-4);
+        assert!((c.pose(lead).unwrap().pos.z - d.pos.z - 20.0 * REPLAY_LEAD).abs() < 0.05);
+        assert!(REPLAY_LEAD < CRASH_RESPAWN_S, "the impact itself must be shown");
+        assert!(c.log.len() < 160, "the log must stay short: {}", c.log.len());
+        // the log still reaches back far enough at the end of the window
+        assert!(c.log.front().unwrap().t <= c.clock - REPLAY_LEAD - CRASH_RESPAWN_S + 0.05);
+    }
+
+    #[test]
+    fn replay_never_reaches_across_a_respawn() {
+        let (mut c, mut d) = flown(120);
+        d.pos += Vec3::new(200.0, 0.0, 0.0);
+        c.record(1.0 / 60.0, &d);
+        c.start(d.vel, &|_, _| true);
+        assert_eq!(c.shot.unwrap().1, 0.0);
+    }
+
+    #[test]
+    fn replay_camera_moves_to_the_clear_side() {
+        let p = Vec3::new(0.0, 5.0, 0.0);
+        let right = replay_offset(p, Vec3::NEG_Z, &|_, _| true);
+        let left = replay_offset(p, Vec3::NEG_Z, &|_, e| e.x * right.x < 0.0);
+        assert!(right.x * left.x < 0.0 && right.z > 0.0 && left.z > 0.0);
+        // something halfway along pulls the camera in front of it
+        let near = replay_eye(p, right, &|a, b| a.distance(b) < right.length() * 0.55);
+        assert!((near.distance(p) - right.length() * 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn replay_view_stops_at_walls_ground_and_trees() {
+        set_active_map_bounds(-100.0, -100.0, 200.0, 200.0);
+        let t = Terrain { h: vec![0.0; 11 * 11] };
+        let p = Vec3::new(0.0, 5.0, 0.0);
+        let wall: Vec<Landmark> = vec![(Vec3::new(1.5, 5.0, 0.0), Vec3::new(1.0, 10.0, 10.0), GRAY)];
+        let tree = [Obstacle::new(Vec3::new(0.0, 0.0, 2.0), 1.0, Species::Pine)];
+        assert!(view_clear(p, p + Vec3::X * 2.0, &t, &[], &[], &[]));
+        assert!(!view_clear(p, p + Vec3::X * 2.0, &t, &wall, &[], &[]));
+        assert!(view_clear(p, p - Vec3::X * 2.0, &t, &wall, &[], &[]));
+        assert!(!view_clear(p, p - Vec3::Y * 6.0, &t, &[], &[], &[]));
+        let low = Vec3::new(0.0, 1.0, 0.0);
+        assert!(!view_clear(low, low + Vec3::Z * 2.5, &t, &[], &[], &tree));
     }
 }
 
@@ -25664,7 +26118,8 @@ mod realism_collision_rt_tests {
         assert_eq!(pb.restart, -1);
         assert_eq!(pb.repair, -1);
         let rows0 = pad_bind_rows(&pb, None);
-        assert_eq!(rows0.len(), 6);
+        assert_eq!(rows0.len(), 8);
+        assert!(rows0[6].starts_with("ARM / DISARM"), "{}", rows0[6]);
         assert!(rows0[0].contains("NONE"));
 
         let edge = 1u32 << 3; // BTN 3 (Y / Triangle)

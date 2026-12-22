@@ -13,6 +13,22 @@ What you get:
 - A calibration screen at first launch for gamepads and FPV radios
 - Sound from the original game: menu music, propeller, wind, impacts
 
+## Download (Linux x86_64)
+
+Get
+[Bosco-Tech-FPV-x86_64.AppImage](https://github.com/23wert234-cell/bosco-tech-fpv/releases/download/appimage-latest/Bosco-Tech-FPV-x86_64.AppImage),
+then:
+
+```sh
+chmod +x Bosco-Tech-FPV-x86_64.AppImage
+./Bosco-Tech-FPV-x86_64.AppImage
+```
+
+GitHub Actions rebuilds it on every push to `main`; a `v*` tag gets a release
+of its own. Settings, ghosts and leaderboards are kept in
+`~/.local/share/bosco-tech-fpv-appimage` (`BOSCO_SAVE_DIR` changes that). To
+update, download the file again.
+
 ## Install and run
 
 You need a 64-bit Linux with a desktop (X11 or Wayland), a Rust compiler and
@@ -183,6 +199,8 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - `TRYP_SHOT_ON_FINISH=<path>` — capture the finish frame.
 - `TRYP_WARP=<s>` — force finished with race_t = s (medal ladder checks).
 - `TRYP_GATESHOT=<i>` — park in front of gate i for shape verification.
+- `TRYP_NOVSYNC=1` — uncapped frame rate.
+- `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
 
 ## Fidelity sources

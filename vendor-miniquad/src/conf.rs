@@ -140,6 +140,11 @@ pub struct Platform {
     /// not a reliable way to limit the game's FPS.
     pub swap_interval: Option<i32>,
 
+    /// Draw and swap buffers on a second thread, so the game can work on the
+    /// next frame meanwhile. Raw OpenGL calls then have to go through
+    /// `RenderingBackend::run_gl`. Currently supported on X11.
+    pub render_thread: bool,
+
     /// If `true`, the event loop will block until [`schedule_update`] is called.
     ///
     /// This can reduce CPU usage to nearly zero while waiting for events.
@@ -193,6 +198,7 @@ impl Default for Platform {
             blocking_event_loop: false,
             sleep_interval_ms: None,
             swap_interval: None,
+            render_thread: false,
             framebuffer_alpha: false,
             wayland_decorations: WaylandDecorations::default(),
             linux_wm_class: "miniquad-application",

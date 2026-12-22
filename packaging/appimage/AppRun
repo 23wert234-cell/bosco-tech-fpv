@@ -1,0 +1,18 @@
+#!/bin/sh
+# The game reads assets/ and data/ from its working directory and saves
+# options, ghosts, leaderboards and photos there too. An AppImage is
+# read-only, so run from a folder in the user's home that links to the
+# packed files.
+set -eu
+APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+SHARE="$APPDIR/usr/share/bosco-tech-fpv"
+SAVES="${BOSCO_SAVE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bosco-tech-fpv-appimage}"
+
+mkdir -p "$SAVES/data"
+cd "$SAVES"
+# the mount point changes on every start
+ln -sfn "$SHARE/assets" assets
+for f in "$SHARE"/data/*; do
+    ln -sfn "$f" "data/$(basename "$f")"
+done
+exec "$APPDIR/usr/bin/bosco-tech-fpv" "$@"
