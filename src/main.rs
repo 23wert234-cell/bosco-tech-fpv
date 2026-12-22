@@ -5883,7 +5883,34 @@ impl Drone {
         }
     }
 
+    /// One frame of flight, in steps short enough that the frame rate makes
+    /// no difference and no gate bar can be jumped over. The planes divide the
+    /// frame themselves.
     fn update(
+        &mut self,
+        dt: f32,
+        pitch: f32,
+        roll: f32,
+        yaw: f32,
+        thr: f32,
+        wind_mult: f32,
+        rate: [f32; 3],
+        gates: &mut [Gate],
+        terrain: &Terrain,
+        race_live: bool,
+        spec: DroneSpec,
+    ) {
+        let n = if is_wing(self.class) || self.on_pad { 1.0 } else { (dt / wing::STEP).ceil().max(1.0) };
+        for _ in 0..n as usize {
+            let wreck = self.crash_t > 0.0;
+            self.step(dt / n, pitch, roll, yaw, thr, wind_mult, rate, gates, terrain, race_live, spec);
+            if wreck && self.crash_t <= 0.0 {
+                break; // respawned: it starts with the next frame
+            }
+        }
+    }
+
+    fn step(
         &mut self,
         dt: f32,
         pitch: f32,
@@ -6043,6 +6070,7 @@ impl Drone {
 
         // Anisotropic airframe drag (#242): flat-plate drag normal to the rotor
         // disc is higher than edge-on drag along the arms/frame.
+        let v_up = self.vel.dot(up_dir);
         let v_up_vec = up_dir * v_up;
         let v_plane = self.vel - v_up_vec;
         let sp_up = v_up.abs();
@@ -6057,7 +6085,8 @@ impl Drone {
         }
         // When disarmed on the ground, hold position completely (no wind/slope drift)
         let gy = if high && self.pos.y + path < 150.0 { f32::MIN } else { terrain.floor(self.pos) + 0.06 * spec.vis_scale };
-        if self.crash_t <= 0.0 && self.rpm <= 2000.0 && self.pos.y <= gy + 0.02 {
+        // (only once it is down: a falling quad with idle motors has to hit)
+        if self.crash_t <= 0.0 && self.rpm <= 2000.0 && self.pos.y <= gy + 0.02 && self.vel.length() < 2.0 {
             self.vel = Vec3::ZERO;
             self.pos.y = gy;
         } else {
@@ -6067,15 +6096,15 @@ impl Drone {
         // ground = the drawn heightfield (cliffs and hills are solid now),
         // checked against the airframe bottom, inverted top battery/camera,
         // and all 4 oriented prop rims so steep banks/prop strikes register.
-        if self.pos.y <= gy + 0.01 {
+        let mut wreck_down = false;
+        // (within a centimetre counts as down, but not on the way up)
+        if self.pos.y <= gy || self.pos.y <= gy + 0.01 && self.vel.y <= 0.0 {
             // impact speed into the slope decides land vs crash
             let n = terrain.normal(self.pos.x, self.pos.z);
             if -self.vel.dot(n) > CRASH_GROUND_V {
                 self.crash(-self.vel.dot(n), n);
             }
-            if self.crash_t > 0.0 {
-                self.tumble *= 0.6;
-            }
+            wreck_down = self.crash_t > 0.0;
             self.pos.y = gy;
             // Remove only the velocity into the terrain normal so hills slide (#244)
             let vn = self.vel.dot(n);
@@ -6089,9 +6118,11 @@ impl Drone {
             }
             // ground friction, frame-rate independent (0.9/frame at 60 fps
             // made the slide shorter on 144 Hz screens)
-            let fr = (-6.0 * dt).exp();
-            self.vel.x *= fr;
-            self.vel.z *= fr;
+            if !wreck_down {
+                let fr = (-6.0 * dt).exp();
+                self.vel.x *= fr;
+                self.vel.z *= fr;
+            }
             // Static friction: when disarmed or at zero throttle on the ground,
             // brake hard and hold still so slope gravity/wind never roll the quad.
             if self.crash_t <= 0.0 && (self.rpm <= 2000.0 || self.thr_cmd < 0.05) {
@@ -6113,6 +6144,7 @@ impl Drone {
                 self.crash(impact, n);
             }
             self.pos.y += top_gy - top_pt.y;
+            wreck_down |= self.crash_t > 0.0;
             let vn = self.vel.dot(n);
             if vn < 0.0 {
                 self.vel -= n * vn;
@@ -6132,6 +6164,7 @@ impl Drone {
                 let rn = terrain.normal(rim.x, rim.z);
                 let impact = (-self.vel.dot(rn)).max(0.0);
                 self.pos.y += rim_gy - rim.y;
+                wreck_down |= self.crash_t > 0.0;
                 let vn = self.vel.dot(rn);
                 if vn < 0.0 {
                     self.vel -= rn * vn * 1.15;
@@ -6141,6 +6174,13 @@ impl Drone {
                     }
                 }
             }
+        }
+        // a wreck scrapes along on whichever part of it is down
+        if wreck_down {
+            let fr = (-6.0 * dt).exp();
+            self.vel.x *= fr;
+            self.vel.z *= fr;
+            self.tumble *= (-30.0 * dt).exp();
         }
         // no hard x/z walls: leaving the valley trips the DisqualifySphere
         // check in the main loop (the old +-240 m clamp made its |x| > 430
