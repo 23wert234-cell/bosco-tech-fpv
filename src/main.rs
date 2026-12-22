@@ -1402,6 +1402,24 @@ async fn load_ground_texture(path: &str) -> Texture2D {
     t
 }
 
+/// Work another thread does while this one goes on; the browser has none
+/// and does it when it is asked for.
+#[cfg(not(target_arch = "wasm32"))]
+fn later<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> impl FnOnce() -> T {
+    let job = std::thread::spawn(f);
+    move || job.join().unwrap()
+}
+#[cfg(target_arch = "wasm32")]
+fn later<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    f
+}
+
+/// `load_texture`, decoded in the background.
+fn texture_later(path: &'static str) -> impl FnOnce() -> Texture2D {
+    let img = later(move || Image::from_file_with_format(&std::fs::read(path).unwrap(), None).unwrap());
+    || Texture2D::from_image(&img())
+}
+
 /// The ground texture of a world and its path; keeps `now` if it is the same.
 async fn load_ground(world: &str, now: Option<(&'static str, Texture2D)>) -> (&'static str, Texture2D) {
     let path = GROUND_TEX.iter().find(|g| g.0 == world).map(|g| g.1);
@@ -1678,26 +1696,49 @@ const BATT_R: f32 = 0.013 * 6.0 / 6.0; // per-cell ohms, sag applied per pack
 /// world is a 2 km basin: flat race corridor, undulating pit floor, a
 /// per-angle cliff step out to ~140 m, then plateau hills toward +180 m.
 /// Steep triangles go to the cliff mesh, gentle ones to grass.
+/// `floor` for numbers an i32 can hold: without SSE4.1 the real one is a call
+#[inline(always)]
+fn quick_floor(v: f32) -> f32 {
+    let t = v as i32 as f32;
+    if t > v { t - 1.0 } else { t }
+}
+
 /// deterministic lattice hash in [0,1) for value noise
 fn vn_hash(x: f32, z: f32, s: f32) -> f32 {
     let t = (x * 127.1 + z * 311.7 + s * 74.7).sin() * 43758.5453;
-    t - t.floor()
+    t - quick_floor(t)
 }
 
 /// bilinear value noise in [0,1); the octaves of this drive the terrain
 /// fbm so maps stop looking like one big sine wave
 fn vnoise2(x: f32, z: f32, s: f32) -> f32 {
-    let xi = x.floor();
-    let zi = z.floor();
-    let xf = x - xi;
-    let zf = z - zi;
-    let u = xf * xf * (3.0 - 2.0 * xf);
-    let v = zf * zf * (3.0 - 2.0 * zf);
-    let a = vn_hash(xi, zi, s);
-    let b = vn_hash(xi + 1.0, zi, s);
-    let c = vn_hash(xi, zi + 1.0, s);
-    let d = vn_hash(xi + 1.0, zi + 1.0, s);
-    a * (1.0 - u) * (1.0 - v) + b * u * (1.0 - v) + c * (1.0 - u) * v + d * u * v
+    Noise::default().at(x, z, s)
+}
+
+/// `vnoise2` that remembers the corners of the last lattice cell, for many
+/// neighbouring points with the same `s`.
+#[derive(Default, Clone, Copy)]
+struct Noise(Option<([f32; 2], [f32; 4])>);
+
+impl Noise {
+    #[inline(always)]
+    fn at(&mut self, x: f32, z: f32, s: f32) -> f32 {
+        let xi = quick_floor(x);
+        let zi = quick_floor(z);
+        let xf = x - xi;
+        let zf = z - zi;
+        let u = xf * xf * (3.0 - 2.0 * xf);
+        let v = zf * zf * (3.0 - 2.0 * zf);
+        let [a, b, c, d] = match self.0 {
+            Some((cell, corners)) if cell == [xi, zi] => corners,
+            _ => {
+                let corners = [vn_hash(xi, zi, s), vn_hash(xi + 1.0, zi, s), vn_hash(xi, zi + 1.0, s), vn_hash(xi + 1.0, zi + 1.0, s)];
+                self.0 = Some(([xi, zi], corners));
+                corners
+            }
+        };
+        a * (1.0 - u) * (1.0 - v) + b * u * (1.0 - v) + c * (1.0 - u) * v + d * u * v
+    }
 }
 
 /// Worn path along the race line: a darker ribbon mesh so the course
@@ -14591,13 +14632,25 @@ async fn main() {
     // the UI draws its own pointer (the hardware cursor was reported
     // invisible on some setups), so the system one stays off
     show_mouse(false);
-    let end_tex = load_texture("assets/end_gate.png").await.unwrap();
-    let big_tex = load_texture("assets/big_gate.png").await.unwrap();
-    let cliff_tex = load_texture("assets/cliff_wall.png").await.unwrap();
-    let cliff_snow = load_texture("assets/cliff_snow.png").await.unwrap();
+    let foliage_img = later(nature::atlas_image);
+    let [end_tex, big_tex, cliff_tex, cliff_snow] =
+        ["assets/end_gate.png", "assets/big_gate.png", "assets/cliff_wall.png", "assets/cliff_snow.png"].map(texture_later);
+    let music = later(|| std::fs::read("assets/orig/music_menu.wav").unwrap_or_else(|_| make_music()));
+    let rain = later(make_rain);
+    let ambience = [
+        AmbFamily::Rural,
+        AmbFamily::City,
+        AmbFamily::Alpine,
+        AmbFamily::Desert,
+        AmbFamily::Harbour,
+        AmbFamily::Stadium,
+        AmbFamily::Plant,
+    ]
+    .map(|fam| later(move || make_amb(fam)));
+    let (end_tex, big_tex, cliff_tex, cliff_snow) = (end_tex(), big_tex(), cliff_tex(), cliff_snow());
     // soft cloud puffs for the drifting billboard layer (issue #80)
     let cloud_tex = make_cloud_texture();
-    let foliage_tex = Texture2D::from_image(&nature::atlas_image());
+    let foliage_tex = Texture2D::from_image(&foliage_img());
     foliage_tex.set_trilinear_mipmaps();
     let glare_tex = make_glare_texture();
     // issue #77: the original's teal/white ring bands + teardrop flags
@@ -14613,7 +14666,7 @@ async fn main() {
     let water_mat = nature::load_water_material();
     let blocks = voxel::look();
     let mut block_field = voxel::Field::default();
-    let block_clouds = [false, true].map(|night| StaticMesh::new(&voxel::clouds(night)));
+    let block_clouds = [const { std::cell::OnceCell::new() }; 2];
     let shadow_mat = nature::load_shadow_material();
     let sky_mat = load_sky_material();
     let foliage_mat = load_foliage_material();
@@ -14710,8 +14763,7 @@ async fn main() {
     // the per-frame music volume (MUSIC row in OPTIONS silences it)
     // the original's own menu music when present (decoded from the game's
     // SEEK/IMA container), the synth pad only as fallback
-    let music_bytes =
-        std::fs::read("assets/orig/music_menu.wav").unwrap_or_else(|_| make_music());
+    let music_bytes = music();
     eprintln!(
         "music: {}",
         if music_bytes.len() > 3_000_000 { "original menu track" } else { "synth pad" }
@@ -14725,7 +14777,7 @@ async fn main() {
     }
     // rain bed (issue #84): looped silently from the start, raised per
     // frame only in rainy worlds
-    let rain_snd = macroquad::audio::load_sound_from_bytes(&make_rain()).await.ok();
+    let rain_snd = macroquad::audio::load_sound_from_bytes(&rain()).await.ok();
     if let Some(r) = &rain_snd {
         macroquad::audio::play_sound(
             r,
@@ -14736,16 +14788,8 @@ async fn main() {
     // ambience beds (issue #105): every family starts looped-silent; the
     // active world's bed is raised per frame by the AUDIO level
     let mut amb_snds: Vec<macroquad::audio::Sound> = Vec::new();
-    for fam in [
-        AmbFamily::Rural,
-        AmbFamily::City,
-        AmbFamily::Alpine,
-        AmbFamily::Desert,
-        AmbFamily::Harbour,
-        AmbFamily::Stadium,
-        AmbFamily::Plant,
-    ] {
-        if let Some(s) = macroquad::audio::load_sound_from_bytes(&make_amb(fam)).await.ok() {
+    for bed in ambience {
+        if let Some(s) = macroquad::audio::load_sound_from_bytes(&bed()).await.ok() {
             macroquad::audio::play_sound(
                 &s,
                 macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
@@ -18752,7 +18796,7 @@ async fn main() {
             let drift = cloud_drift(get_time() as f32, WIND_PRESET_MULT[wind_preset]);
             let gl = unsafe { get_internal_gl() }.quad_gl;
             gl.push_model_matrix(Mat4::from_translation(voxel::cloud_offset(cam.position, drift)));
-            block_clouds[set_night as usize].draw();
+            block_clouds[set_night as usize].get_or_init(|| StaticMesh::new(&voxel::clouds(set_night))).draw();
             gl.pop_model_matrix();
         } else {
             horizon.draw_visible(sees);

@@ -216,6 +216,39 @@ pub fn blast(at: Vec3, r: f32, pad: Option<Vec3>) {
 
 // ---- world generator ----
 
+/// Run `f(z, blocks, tops)` for `n` rows of columns from `z0` on, on several
+/// threads where there are some.
+fn rows(b: &mut [u8], top: &mut [u8], z0: i32, n: i32, f: impl Fn(i32, &mut [u8], &mut [u8]) + Sync) {
+    let rows = b.chunks_mut((W * H) as usize).zip(top.chunks_mut(W as usize)).enumerate().skip(z0 as usize).take(n as usize);
+    #[cfg(target_arch = "wasm32")]
+    rows.for_each(|(z, (b, top))| f(z as i32, b, top));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let rows = std::sync::Mutex::new(rows);
+        std::thread::scope(|s| {
+            for _ in 0..threads() {
+                s.spawn(|| {
+                    loop {
+                        let next = rows.lock().unwrap().next();
+                        let Some((z, (b, top))) = next else { break };
+                        f(z as i32, b, top);
+                    }
+                });
+            }
+        });
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get()).min(8)
+}
+
+/// first free height above the solid blocks of a column
+fn top_of(column: &[u8]) -> u8 {
+    column.iter().rposition(|&b| solid(b & 31)).map_or(0, |y| y as u8 + 1)
+}
+
 impl Grid {
     fn at(&self, x: i32, y: i32, z: i32) -> u8 {
         if (0..W).contains(&x) && (0..D).contains(&z) && (0..H).contains(&y) {
@@ -295,10 +328,12 @@ impl Grid {
             let t = t.clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
-        let row = |z: i32, b: &mut [u8], top: &mut [u8]| {
+        rows(&mut self.b, &mut self.top, z0, n, |z, b, top| {
+            // one memory per noise below, told apart by its seed
+            let mut noise = [Noise::default(); 29];
             for x in 0..W {
                 let (wx, wz) = ((x + OX) as f32, (z + OZ) as f32);
-                let n = |f: f32, s: f32| vnoise2(wx * f, wz * f, SEED + s);
+                let mut n = |f: f32, s: f32| noise[s as usize].at(wx * f, wz * f, SEED + s);
                 let hills = 13.0 * (n(0.011, 0.0) - 0.32) + 6.0 * (n(0.031, 3.0) - 0.5) + 2.4 * (n(0.08, 7.0) - 0.5);
                 let mask = ss((n(0.0062, 9.0) - 0.50) / 0.22) * ss(((wx * wx + wz * wz).sqrt() - 70.0) / 90.0);
                 let ridge = 1.0 - (2.0 * n(0.017, 12.0) - 1.0).abs();
@@ -334,25 +369,7 @@ impl Grid {
                 }
                 top[x as usize] = h as u8;
             }
-        };
-        let rows = self.b.chunks_mut((W * H) as usize).zip(self.top.chunks_mut(W as usize)).enumerate().skip(z0 as usize).take(n as usize);
-        #[cfg(target_arch = "wasm32")]
-        rows.for_each(|(z, (b, top))| row(z as i32, b, top));
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let rows = std::sync::Mutex::new(rows);
-            std::thread::scope(|s| {
-                for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()).min(8) {
-                    s.spawn(|| {
-                        loop {
-                            let next = rows.lock().unwrap().next();
-                            let Some((z, (b, top))) = next else { break };
-                            row(z as i32, b, top);
-                        }
-                    });
-                }
-            });
-        }
+        });
     }
 
     /// Winding caves wide enough to fly, lit by lamps.
@@ -727,29 +744,29 @@ impl Grid {
         self.lamps = lamps;
         self.tops();
         // meadow plants
-        for z in 0..D {
-            for x in 0..W {
-                let y = self.top_at(x, z);
-                if y < H && self.at(x, y - 1, z) & 31 == GRASS && self.at(x, y, z) & 31 == AIR {
+        rows(&mut self.b, &mut self.top, 0, D, |z, b, top| {
+            let mut noise = Noise::default();
+            for (x, (column, &y)) in b.chunks_exact_mut(H as usize).zip(&*top).enumerate() {
+                let y = y as usize;
+                if (1..H as usize).contains(&y) && column[y - 1] & 31 == GRASS && column[y] & 31 == AIR {
                     let (fx, fz) = (x as f32, z as f32);
                     let r = vn_hash(fx * 0.7, fz * 1.1, SEED + 40.0);
-                    let lush = vnoise2(fx * 0.05, fz * 0.05, SEED + 41.0);
+                    let lush = noise.at(fx * 0.05, fz * 0.05, SEED + 41.0);
                     if r < lush * 0.34 {
-                        let k = if r > lush * 0.04 { TALL_GRASS } else if vnoise2(fx * 0.03, fz * 0.03, 5.0) > 0.5 { POPPY } else { DAISY };
-                        self.set(x, y, z, k);
+                        column[y] = if r > lush * 0.04 { TALL_GRASS } else if vnoise2(fx * 0.03, fz * 0.03, 5.0) > 0.5 { POPPY } else { DAISY };
                     }
                 }
             }
-        }
+        });
         self.light();
     }
 
     fn tops(&mut self) {
-        for z in 0..D {
-            for x in 0..W {
-                self.find_top(x, z);
+        rows(&mut self.b, &mut self.top, 0, D, |_, b, top| {
+            for (column, top) in b.chunks_exact(H as usize).zip(top) {
+                *top = top_of(column);
             }
-        }
+        });
     }
 
     /// Daylight: full under the open sky, fading by one step per block
@@ -759,14 +776,9 @@ impl Grid {
         for z in 0..D {
             for x in 0..W {
                 let (col, top) = (((z * W + x) * H) as usize, self.top_at(x, z));
-                for y in 0..H {
-                    let b = &mut self.b[col + y as usize];
-                    if y >= top {
-                        *b |= 7 << 5;
-                    } else if !solid(*b & 31) {
-                        dark.push((x, y, z));
-                    }
-                }
+                let (below, above) = self.b[col..col + H as usize].split_at_mut(top as usize);
+                above.iter_mut().for_each(|b| *b |= 7 << 5);
+                dark.extend((0..top).zip(below).filter(|(_, b)| !solid(**b & 31)).map(|(y, _)| (x, y, z)));
             }
         }
         for want in (1..7u8).rev() {
@@ -1166,27 +1178,40 @@ impl Field {
     fn reset(&mut self, id: u32, grid: Arc<RwLock<Grid>>, sun: Vec3) {
         *self = Field { id, sun, grid: Some(grid.clone()), atlas: self.atlas.take(), ..Default::default() };
         let (jobs, todo) = channel::<Key>();
+        let theirs = grid.clone();
         let (tx, done) = channel();
         (self.jobs, self.done) = (Some(jobs), Some(done));
         // ends when this field forgets its side of the channels
         std::thread::spawn(move || {
             for k in todo {
-                let built = build(&grid.read().unwrap(), k.0, k.1, LODS[k.2], sun);
+                let built = build(&theirs.read().unwrap(), k.0, k.1, LODS[k.2], sun);
                 if tx.send((k, built)).is_err() {
                     break;
                 }
             }
         });
         // the whole map in its coarsest form right away
-        for z in 0..D / CHUNK {
-            for x in 0..W / CHUNK {
-                self.ask((x, z, 2));
+        let next = std::sync::atomic::AtomicI32::new(0);
+        let (next, grid, (tx, built)) = (&next, &grid, channel());
+        std::thread::scope(|s| {
+            for _ in 0..threads() {
+                let tx = tx.clone();
+                s.spawn(move || {
+                    let g = grid.read().unwrap();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let k = (i % (W / CHUNK), i / (W / CHUNK), 2);
+                        if k.1 >= D / CHUNK || tx.send((k, build(&g, k.0, k.1, LODS[2], sun))).is_err() {
+                            break;
+                        }
+                    }
+                });
             }
-        }
-        while self.asked.iter().any(|k| k.2 == 2) {
-            let Some((k, b)) = self.done.as_ref().and_then(|d| d.recv().ok()) else { break };
-            self.keep(k, b);
-        }
+            drop(tx);
+            for (k, b) in built {
+                self.keep(k, b);
+            }
+        });
     }
 
     #[cfg(not(target_arch = "wasm32"))]
