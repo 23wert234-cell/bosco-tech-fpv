@@ -60,16 +60,13 @@ pub struct WingSpec {
     disc: f32,
     /// share of the prop wash that blows over the tail
     wash: f32,
-    /// hitbox: nose and tail ahead of / behind the centre of gravity,
-    /// fuselage radius, wing height, tip height and sweep
-    pub nose: f32,
-    pub tail: f32,
+    /// hitbox: fuselage radius, wing height, tip height and sweep; the other
+    /// sizes are the model's (`Size`)
     pub fus_r: f32,
     pub wing_y: f32,
     pub tip_y: f32,
     pub tip_z: f32,
-    /// ground contact below the centre, wheels, hardest survivable touchdown
-    pub belly: f32,
+    /// wheels, hardest survivable touchdown
     pub wheels: bool,
     land_v: f32,
     /// flight camera (up, forward)
@@ -87,8 +84,8 @@ const WINGS: [WingSpec; 4] = [
         helix: 0.20, clp: 0.45, clb: 0.04, drop: 0.004,
         cnb: 0.08, cnr: 0.20, rud_beta: 0.10, adverse: 0.003, cyb: 0.35,
         kx: 0.12, kp: 0.10, v_prop: 38.0, disc: 0.032, wash: 0.0,
-        nose: 0.24, tail: 0.20, fus_r: 0.045, wing_y: 0.0, tip_y: 0.0, tip_z: 0.16,
-        belly: 0.045, wheels: false, land_v: 3.4, cam: [0.05, 0.20], rpm_k: 0.75, pitch_k: 0.80,
+        fus_r: 0.035, wing_y: 0.0, tip_y: 0.0, tip_z: 0.15,
+        wheels: false, land_v: 3.4, cam: [0.05, 0.20], rpm_k: 0.75, pitch_k: 0.80,
     },
     // 700 mm pylon racer: small wing, big motor, tractor
     WingSpec {
@@ -97,8 +94,8 @@ const WINGS: [WingSpec; 4] = [
         helix: 0.15, clp: 0.45, clb: 0.03, drop: 0.010,
         cnb: 0.10, cnr: 0.22, rud_beta: 0.28, adverse: 0.006, cyb: 0.6,
         kx: 0.09, kp: 0.13, v_prop: 60.0, disc: 0.024, wash: 0.7,
-        nose: 0.28, tail: 0.36, fus_r: 0.035, wing_y: 0.0, tip_y: 0.02, tip_z: 0.02,
-        belly: 0.04, wheels: false, land_v: 3.0, cam: [0.05, 0.05], rpm_k: 0.90, pitch_k: 1.05,
+        fus_r: 0.028, wing_y: 0.0, tip_y: 0.005, tip_z: 0.02,
+        wheels: false, land_v: 3.0, cam: [0.05, 0.05], rpm_k: 0.90, pitch_k: 1.05,
     },
     // 1600 mm explorer glider: pod and boom, high aspect ratio, pusher
     WingSpec {
@@ -107,8 +104,8 @@ const WINGS: [WingSpec; 4] = [
         helix: 0.17, clp: 0.50, clb: 0.08, drop: 0.004,
         cnb: 0.07, cnr: 0.16, rud_beta: 0.30, adverse: 0.012, cyb: 0.30,
         kx: 0.20, kp: 0.20, v_prop: 27.0, disc: 0.050, wash: 0.0,
-        nose: 0.42, tail: 0.68, fus_r: 0.06, wing_y: 0.05, tip_y: 0.12, tip_z: 0.03,
-        belly: 0.07, wheels: false, land_v: 3.0, cam: [0.06, 0.36], rpm_k: 0.55, pitch_k: 0.62,
+        fus_r: 0.055, wing_y: 0.055, tip_y: 0.12, tip_z: 0.05,
+        wheels: false, land_v: 3.0, cam: [0.06, 0.36], rpm_k: 0.55, pitch_k: 0.62,
     },
     // 1200 mm twin bush plane: thick slatted wing, big wheels, two tractors
     WingSpec {
@@ -117,13 +114,28 @@ const WINGS: [WingSpec; 4] = [
         helix: 0.17, clp: 0.45, clb: 0.06, drop: 0.003,
         cnb: 0.09, cnr: 0.20, rud_beta: 0.32, adverse: 0.012, cyb: 0.45,
         kx: 0.17, kp: 0.17, v_prop: 30.0, disc: 0.065, wash: 0.35,
-        nose: 0.36, tail: 0.58, fus_r: 0.07, wing_y: 0.08, tip_y: 0.10, tip_z: 0.0,
-        belly: 0.16, wheels: true, land_v: 4.5, cam: [0.09, 0.28], rpm_k: 0.50, pitch_k: 0.68,
+        fus_r: 0.05, wing_y: 0.06, tip_y: 0.064, tip_z: 0.045,
+        wheels: true, land_v: 4.5, cam: [0.09, 0.28], rpm_k: 0.50, pitch_k: 0.68,
     },
 ];
 
 pub fn wing(class: usize) -> &'static WingSpec {
     &WINGS[class.saturating_sub(FIRST_WING).min(WINGS.len() - 1)]
+}
+
+/// Reach of the airframe from the centre of gravity, measured on the model.
+#[derive(Clone, Copy)]
+pub struct Size {
+    pub half: f32,
+    pub belly: f32,
+    pub nose: f32,
+    pub tail: f32,
+}
+
+pub fn size(class: usize) -> Size {
+    let half = wing_model::half_size(class).unwrap_or(Vec3::new(wing(class).span * 0.5, 0.05, 0.3));
+    let (lo, hi) = wing_model::bounds(class).unwrap_or((-half, half));
+    Size { half: half.x, belly: half.y, nose: -lo.z, tail: hi.z }
 }
 
 impl WingSpec {
@@ -171,8 +183,6 @@ pub struct Figures {
     pub cruise: f32,
     pub top: f32,
     pub glide: f32,
-    /// speed of the best glide
-    pub v_glide: f32,
     /// radius of a level turn at cruise and full bank
     pub turn: f32,
 }
@@ -206,7 +216,6 @@ pub fn figures(class: usize, spec: &DroneSpec) -> Figures {
         cruise,
         top,
         glide: cl_best / (w.cd0 + k * cl_best * cl_best),
-        v_glide: (2.0 * weight / (RHO * w.area * cl_best)).sqrt(),
         turn: cruise * cruise / (G * BANK_MAX.tan()),
     }
 }
@@ -244,6 +253,8 @@ pub struct State {
     ramp: f32,
     /// the pilot has chosen the direction
     turned: bool,
+    /// resting on a building
+    roof: bool,
     /// just respawned in the air
     fresh: bool,
     /// where the last frame's sweep of the hitbox started
@@ -463,7 +474,7 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
         d.vel.y = d.vel.y.min(0.0);
     }
     // sitting still: back into the hand, ready for the next throw
-    let slow = d.wing.ground && d.wing.phase == Phase::Air && d.vel.length() < 0.7;
+    let slow = (d.wing.ground | std::mem::take(&mut d.wing.roof)) && d.wing.phase == Phase::Air && d.vel.length() < 0.7;
     d.wing.still = if slow { d.wing.still + dt } else { 0.0 };
     if d.wing.still > 0.6 && (!s.wheels || d.thr_cmd > 0.5) {
         d.wing = State { wait: true, vs: d.wing.vs, prev: d.pos, ..State::default() };
@@ -511,8 +522,9 @@ impl Scene<'_> {
             let mut s = 0.3;
             while s < LOOK {
                 let p = from + dir * s;
-                let gy = [Vec3::ZERO, tip, -tip].map(|t| self.terr.height(p.x + t.x, p.z + t.z)).into_iter().fold(f32::MIN, f32::max);
-                if p.y < gy + (s * 0.05).clamp(0.1, 1.0)
+                let gap = Vec3::Y * (s * 0.05).clamp(0.1, 1.0);
+                let under = |q: Vec3| if voxel::active() { voxel::is_solid(q) || voxel::is_solid(q - gap) } else { q.y < self.terr.height(q.x, q.z) + gap.y };
+                if [p, p + tip, p - tip].into_iter().any(under)
                     || boxes.iter().any(|b| (p - b.0).abs().cmple(b.1).all())
                     || round.iter().any(|o| p.y < o.top() + 0.4 && (p.x - o.p.x).hypot(p.z - o.p.z) < o.r * 1.1 + w)
                     || bars.iter().any(|b| closest_on_segment(p, b.0, b.1).distance_squared(p) < w * w)
@@ -569,19 +581,20 @@ pub fn prepare(d: &mut Drone, sc: &Scene) {
 fn ready(d: &mut Drone, sc: &Scene) {
     let s = wing(d.class);
     let yaw = d.yaw();
-    let gy = sc.terr.height(d.pos.x, d.pos.z);
+    let gy = sc.terr.floor(d.pos);
+    let belly = size(d.class).belly;
     let f = heading(yaw, 0.0);
-    let base = Vec3::new(d.pos.x, d.pos.y.max(gy + s.belly + 0.35), d.pos.z);
+    let base = Vec3::new(d.pos.x, d.pos.y.max(gy + belly + 0.35), d.pos.z);
     let first = sc.gates.get(d.next).filter(|g| (g.c - base).length() < 40.0 && (g.c - base).normalize_or_zero().dot(f) > 0.8);
     // a level strip in front of a plane with wheels is a runway
     let rough = (1..=9).map(|k| {
         let p = base + f * (k as f32 * 2.0);
-        (sc.terr.height(p.x, p.z) - gy).abs()
+        (sc.terr.floor(p) - gy).abs()
     });
     if s.wheels && first.is_none() && rough.fold(0.0, f32::max) < 0.5 {
         let strip = [(base, yaw, 0.055, 0.0), (base + f * 10.0 + Vec3::Y * 0.6, yaw, 0.25, 0.0)];
         if strip.into_iter().all(|t| sc.clearest(s.span, [t].into_iter()).is_some_and(|b| b.0 > 35.0)) {
-            d.pos.y = gy + s.belly;
+            d.pos.y = gy + belly;
             d.wing.phase = Phase::Air;
             d.wing.ground = true;
             return;
@@ -622,32 +635,35 @@ pub fn hold(d: &mut Drone, gates: &[Gate], terr: &Terrain) {
 /// slides (or rolls) to a stop; nose first or a wing tip at speed is a crash.
 fn touch_ground(d: &mut Drone, s: &WingSpec, terr: &Terrain, h: f32) {
     d.wing.ground = false;
-    let nose = d.pos + d.fwd() * s.nose;
-    let reach = s.span * 0.5 + 0.3;
-    if d.pos.y - terr.height(d.pos.x, d.pos.z) > reach && nose.y - terr.height(nose.x, nose.z) > reach {
+    let size = size(d.class);
+    let nose = d.pos + d.fwd() * size.nose;
+    let reach = size.half + 0.3;
+    let far = |p: Vec3| p.y - terr.height(p.x, p.z) > reach;
+    if far(d.pos) && far(nose) {
         return;
     }
     let n = terr.normal(d.pos.x, d.pos.z);
     let v = d.vel.length();
     let into = -d.vel.dot(n);
     let bank = (d.rot * Vec3::X).dot(n).abs();
-    let tail_y = -s.belly * 0.4;
-    let half = s.span * 0.5;
+    let tail_y = -size.belly * 0.4;
+    // a block's side is a wall, not ground to be lifted onto
+    let step = if voxel::active() { 0.05 + d.vel.y.abs() * h } else { f32::MAX };
     let mut up = 0.0f32;
     let mut hit = [false; 5];
     for (k, p) in [
-        Vec3::new(0.0, -s.fus_r * 0.6, -s.nose),
-        Vec3::new(0.0, -s.belly, 0.0),
-        Vec3::new(0.0, tail_y, s.tail),
-        Vec3::new(-half, s.tip_y, s.tip_z),
-        Vec3::new(half, s.tip_y, s.tip_z),
+        Vec3::new(0.0, -s.fus_r * 0.6, -size.nose),
+        Vec3::new(0.0, -size.belly, 0.0),
+        Vec3::new(0.0, tail_y, size.tail),
+        Vec3::new(-size.half, s.tip_y, s.tip_z),
+        Vec3::new(size.half, s.tip_y, s.tip_z),
     ]
     .into_iter()
     .enumerate()
     {
         let q = d.pos + d.rot * p;
-        let pen = terr.height(q.x, q.z) - q.y;
-        if pen > 0.0 {
+        let pen = terr.floor(q) - q.y;
+        if pen > 0.0 && pen < step {
             hit[k] = true;
             up = up.max(pen);
         }
@@ -673,7 +689,8 @@ fn touch_ground(d: &mut Drone, s: &WingSpec, terr: &Terrain, h: f32) {
     // the ground levels the wings, and lowers the nose as the lift fades
     let nb = d.rot.conjugate() * n;
     let heavy = (1.0 - (v / (d.wing.vs * 1.05).max(1.0)).powi(2)).clamp(0.0, 1.0);
-    let rest = if s.wheels { 0.12 } else { 0.03 };
+    // a tail dragger sits on its tail wheel
+    let rest = if s.wheels { (size.belly + tail_y).atan2(size.tail) } else { 0.03 };
     let k = 14.0 * h;
     d.wing.w.z += (-6.0 * nb.x.atan2(nb.y) - d.wing.w.z) * k * heavy.max(0.4);
     d.wing.w.x += (6.0 * (rest - (-nb.z).clamp(-1.0, 1.0).asin()) - d.wing.w.x) * k * heavy;
@@ -708,7 +725,7 @@ fn wreck(d: &mut Drone, dt: f32, terr: &Terrain) {
     d.vel.y -= G * dt;
     d.vel /= 1.0 + 0.04 * d.vel.length() * dt;
     d.pos += d.vel * dt;
-    let gy = terr.height(d.pos.x, d.pos.z) + 0.08;
+    let gy = terr.floor(d.pos) + 0.08;
     if d.pos.y < gy {
         d.pos.y = gy;
         let n = terr.normal(d.pos.x, d.pos.z);
@@ -758,20 +775,24 @@ fn wrap(a: f32) -> f32 {
 // ---- hitbox: a fuselage capsule and a line along each wing ----
 
 /// (from, to, radius, is a wing) for an aircraft at `pos`
-fn parts(d: &Drone, pos: Vec3) -> [(Vec3, Vec3, f32, bool); 3] {
+fn parts(d: &Drone, pos: Vec3) -> [(Vec3, Vec3, f32, bool); 4] {
     let s = wing(d.class);
     let at = |x: f32, y: f32, z: f32| pos + d.rot * Vec3::new(x, y, z);
     let root = at(0.0, s.wing_y, 0.0);
-    let h = s.span * 0.5;
+    let size = size(d.class);
+    let h = size.half;
     [
-        (at(0.0, 0.0, s.fus_r - s.nose), at(0.0, 0.0, s.tail - s.fus_r), s.fus_r, false),
+        (at(0.0, 0.0, s.fus_r - size.nose), at(0.0, 0.0, size.tail - s.fus_r), s.fus_r, false),
+        // down to the belly or the wheels
+        (at(0.0, 0.0, 0.0), at(0.0, -size.belly, 0.0), 0.0, false),
         (root, at(-h, s.tip_y, s.tip_z), 0.0, true),
         (root, at(h, s.tip_y, s.tip_z), 0.0, true),
     ]
 }
 
-fn reach(s: &WingSpec) -> f32 {
-    (s.span * 0.5).max(s.tail).max(s.nose) + 0.1
+fn reach(class: usize) -> f32 {
+    let s = size(class);
+    s.half.max(s.tail).max(s.nose) + 0.1
 }
 
 /// Try the hitbox along this frame's path, in steps no wall can slip through.
@@ -787,7 +808,12 @@ fn sweep(d: &mut Drone, test: impl Fn(Vec3, Vec3, f32) -> Option<(Vec3, f32, Vec
         for (a, b, r, tip) in parts(d, p) {
             if let Some((n, pen, at)) = test(a, b, r) {
                 d.pos = p + n * pen;
-                return Some((n, tip, at - d.pos));
+                if d.vel.dot(n) > -1.0 {
+                    // a graze: the rest of the way goes along the surface
+                    let rest = to - p;
+                    d.pos += rest - n * rest.dot(n).min(0.0);
+                }
+                return Some((n, tip, at - p));
             }
         }
     }
@@ -800,19 +826,22 @@ fn strike(d: &mut Drone, n: Vec3, tip: bool, lever: Vec3) -> f32 {
     if impact <= 0.0 {
         return 0.0;
     }
-    d.vel += n * impact * 1.2;
+    let level = n.y > 0.7;
+    d.vel += n * impact * if level { 1.0 } else { 1.2 };
     // a clipped wing swings the nose round
     d.wing.w += (d.rot.conjugate() * lever.cross(n)) * (impact * if tip { 1.5 } else { 0.5 });
     let s = wing(d.class);
-    if impact > if tip { 3.0 } else { 4.0 } {
+    if impact > if level { s.land_v } else if tip { 3.0 } else { 4.0 } {
         d.crash(d.vel.length().max(impact), n);
     } else if impact > 0.5 {
         d.ev_bump = true;
         d.ev_pan = d.pan_from_normal(n);
     }
-    if n.y > 0.7 && impact < s.land_v {
-        // down on a roof
-        d.vel *= 0.98;
+    if level && impact < s.land_v {
+        // down on a roof: it slides or rolls to a stop as on the ground
+        let mu = if s.wheels && d.thr_cmd > 0.05 { 0.04 } else { 0.4 };
+        Drone::apply_surface_friction(&mut d.vel, n, impact, mu);
+        d.wing.roof = true;
     }
     impact
 }
@@ -823,7 +852,7 @@ fn samples(a: Vec3, b: Vec3) -> impl Iterator<Item = Vec3> {
 }
 
 pub fn collide_aabb(d: &mut Drone, c: Vec3, h: Vec3) {
-    let m = reach(wing(d.class));
+    let m = reach(d.class);
     let (lo, hi) = (d.pos.min(d.wing.prev) - m, d.pos.max(d.wing.prev) + m);
     if lo.cmpgt(c + h).any() || hi.cmplt(c - h).any() {
         return;
@@ -855,6 +884,14 @@ pub fn collide_aabb(d: &mut Drone, c: Vec3, h: Vec3) {
             Some((n, pen + r, p))
         })
     });
+    if let Some((n, tip, lever)) = hit {
+        strike(d, n, tip, lever);
+    }
+}
+
+/// The blocks of Block World.
+pub fn collide_blocks(d: &mut Drone) {
+    let hit = sweep(d, |a, b, r| samples(a, b).find_map(|p| voxel::push_out(p, r).map(|(n, pen)| (n, pen, p))));
     if let Some((n, tip, lever)) = hit {
         strike(d, n, tip, lever);
     }
@@ -894,7 +931,7 @@ pub fn collide_gates(d: &mut Drone, gates: &mut [Gate], terr: &Terrain) {
 
 /// Trees, rocks and crates: same breaking rules as for the quads.
 pub fn collide_obstacle(o: &mut Obstacle, d: &mut Drone) -> bool {
-    let m = reach(wing(d.class));
+    let m = reach(d.class);
     let (lo, hi) = (d.pos.min(d.wing.prev) - m, d.pos.max(d.wing.prev) + m);
     let r = o.r * 1.2;
     if lo.y > o.top() || hi.y < o.p.y - 0.2 || lo.x > o.p.x + r || hi.x < o.p.x - r || lo.z > o.p.z + r || hi.z < o.p.z - r {
@@ -1124,69 +1161,24 @@ pub fn stall_warning(d: &Drone) -> bool {
 }
 
 pub fn draw_ghost(class: usize, pos: Vec3, rot: Quat) {
-    let s = wing(class);
+    let (s, z) = (wing(class), size(class));
     let col = Color::new(0.45, 0.9, 1.0, 0.55);
     let m = Mat4::from_rotation_translation(rot, pos);
     unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
-    draw_cube(Vec3::new(0.0, 0.0, (s.tail - s.nose) * 0.5), Vec3::new(s.fus_r * 1.6, s.fus_r * 1.6, s.nose + s.tail), None, col);
+    draw_cube(Vec3::new(0.0, 0.0, (z.tail - z.nose) * 0.5), Vec3::new(s.fus_r * 1.6, s.fus_r * 1.6, z.nose + z.tail), None, col);
     draw_cube(Vec3::new(0.0, s.wing_y, 0.0), Vec3::new(s.span, 0.02, s.chord()), None, col);
     unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
 }
 
-/// Stand-in airframe for a class without a CAD model, surfaces and all.
-pub fn draw_plain(class: usize, model: Mat4, b: DroneBuild, prop: f32, [ail, elev, rud]: [f32; 3]) {
-    let s = wing(class);
-    let c3 = |c: [f32; 3], k: f32| Color::new(c[0] * k, c[1] * k, c[2] * k, 1.0);
-    let (foam, trim) = (Color::new(0.86, 0.87, 0.88, 1.0), c3(ACCENT_COLORS[b.accent_col], 1.0));
-    let dark = c3(FRAME_COLORS[b.frame_col], 1.2);
-    let slab = |at: Vec3, size: Vec3, turn: Quat, col: Color| {
-        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(model * Mat4::from_rotation_translation(turn, at));
-        draw_cube(Vec3::ZERO, size, None, col);
-        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
-    };
-    let (c, half) = (s.chord(), s.span * 0.5);
-    slab(Vec3::new(0.0, 0.0, (s.tail - s.nose) * 0.5), Vec3::new(s.fus_r * 1.7, s.fus_r * 1.7, s.nose + s.tail), Quat::IDENTITY, dark);
-    let elevon = class == FIRST_WING;
-    for x in [-1.0f32, 1.0] {
-        let tip = Vec3::new(x * half, s.tip_y - s.wing_y, s.tip_z);
-        let turn = Quat::from_rotation_arc(Vec3::X * x, tip.normalize());
-        let mid = Vec3::new(0.0, s.wing_y, 0.0) + tip * 0.5;
-        slab(mid, Vec3::new(half, 0.022, c * 0.75), turn, foam);
-        // right roll: right trailing edge up, left one down
-        let up = x * ail + if elevon { elev } else { 0.0 };
-        let hinge = mid + turn * Vec3::new(x * half * 0.2, 0.0, c * 0.375);
-        let flap = turn * Quat::from_rotation_x(-up * 0.4);
-        slab(hinge + flap * Vec3::Z * c * 0.11, Vec3::new(half * 0.55, 0.012, c * 0.22), flap, trim);
-        if elevon {
-            slab(tip + Vec3::Y * 0.05, Vec3::new(0.01, 0.12, 0.14), Quat::IDENTITY, trim);
-        }
-    }
-    if !elevon {
-        let (tw, tc) = (s.span * 0.34, c * 0.5);
-        let z = s.tail - tc * 0.5;
-        slab(Vec3::new(0.0, 0.02, z - tc * 0.3), Vec3::new(tw, 0.012, tc * 0.6), Quat::IDENTITY, foam);
-        let e = Quat::from_rotation_x(-elev * 0.45);
-        slab(Vec3::new(0.0, 0.02, z) + e * Vec3::Z * tc * 0.2, Vec3::new(tw, 0.01, tc * 0.4), e, trim);
-        slab(Vec3::new(0.0, tw * 0.25, z - tc * 0.3), Vec3::new(0.012, tw * 0.5, tc * 0.6), Quat::IDENTITY, foam);
-        let r = Quat::from_rotation_y(rud * 0.45);
-        slab(Vec3::new(0.0, tw * 0.25, z) + r * Vec3::Z * tc * 0.2, Vec3::new(0.01, tw * 0.5, tc * 0.4), r, trim);
-    }
-    if s.wheels {
-        for x in [-0.16f32, 0.16] {
-            slab(Vec3::new(x, -s.belly + 0.045, -0.04), Vec3::new(0.03, 0.09, 0.09), Quat::IDENTITY, Color::new(0.07, 0.07, 0.08, 1.0));
-        }
-    }
-    let (xs, z): (&[f32], f32) = match class - FIRST_WING {
-        0 => (&[0.0], s.tail + 0.02),
-        1 => (&[0.0], -s.nose - 0.01),
-        2 => (&[0.0], c * 0.5 + 0.03),
-        _ => (&[-0.27, 0.27], -c * 0.5 - 0.05),
-    };
-    let y = if xs.len() == 2 { s.wing_y } else if class == FIRST_WING + 2 { s.wing_y + 0.06 } else { 0.0 };
-    let d = (s.disc / xs.len() as f32 / std::f32::consts::PI).sqrt() * 2.0;
-    for &x in xs {
-        slab(Vec3::new(x, y, z), Vec3::new(d, 0.02, 0.006), Quat::from_rotation_z(prop * std::f32::consts::TAU), dark);
-    }
+/// Navigation lights at night, in metres under the airframe's matrix: red
+/// left, green right, white on the tail, and the strip's colour on the belly.
+pub fn draw_lights(class: usize, led: [f32; 3]) {
+    let (s, z) = (wing(class), size(class));
+    let lamp = |p: Vec3, c: [f32; 3]| draw_cube(p, Vec3::splat(0.016), None, Color::new(c[0], c[1], c[2], 1.0));
+    lamp(Vec3::new(-z.half, s.tip_y, s.tip_z), [1.0, 0.12, 0.10]);
+    lamp(Vec3::new(z.half, s.tip_y, s.tip_z), [0.10, 1.0, 0.25]);
+    lamp(Vec3::new(0.0, 0.0, z.tail), [1.0, 1.0, 1.0]);
+    lamp(Vec3::new(0.0, -s.fus_r, 0.0), led);
 }
 
 /// The bungee ramp under an aircraft that waits for its launch.
@@ -1194,12 +1186,11 @@ pub fn draw_launcher(d: &Drone, terr: &Terrain) {
     if d.wing.phase != Phase::Held || d.wing.ramp == 0.0 {
         return;
     }
-    let s = wing(d.class);
     let yaw = d.yaw();
     let turn = orient(yaw, d.wing.ramp, 0.0);
     let steel = Color::new(0.62, 0.64, 0.67, 1.0);
     let gl = || unsafe { get_internal_gl() }.quad_gl;
-    let base = d.pos - turn * Vec3::Y * (s.belly + 0.03);
+    let base = d.pos - turn * Vec3::Y * (size(d.class).belly + 0.03);
     gl().push_model_matrix(Mat4::from_rotation_translation(turn, base));
     for x in [-0.07f32, 0.07] {
         draw_cube(Vec3::new(x, 0.0, -0.45), Vec3::new(0.025, 0.025, 1.9), None, steel);
@@ -1211,7 +1202,7 @@ pub fn draw_launcher(d: &Drone, terr: &Terrain) {
     for z in [0.45f32, -1.3] {
         for x in [-0.07f32, 0.07] {
             let p = base + turn * Vec3::new(x, 0.0, z);
-            let h = p.y - terr.height(p.x, p.z) + 0.05;
+            let h = p.y - terr.floor(p) + 0.05;
             if h > 0.05 {
                 draw_cube(p - Vec3::Y * (h * 0.5), Vec3::new(0.025, h, 0.025), None, steel);
             }
@@ -1526,7 +1517,6 @@ mod tests {
     fn wing_tips_hit_what_the_body_clears() {
         let t = flat();
         for c in CLASSES {
-            let s = wing(c);
             let fly = |gap: f32| {
                 let mut d = flying(c, 20.0);
                 d.acro = false;
@@ -1536,10 +1526,75 @@ mod tests {
                 }
                 d.crashes
             };
-            assert_eq!(fly(s.span * 0.5 + 0.1), 0, "{c}: clear of the wall");
-            assert_eq!(fly(s.span * 0.5 - 0.1), 1, "{c}: wing tip into the wall");
+            assert_eq!(fly(size(c).half + 0.1), 0, "{c}: clear of the wall");
+            assert_eq!(fly(size(c).half - 0.1), 1, "{c}: wing tip into the wall");
             assert_eq!(fly(-1.0), 1, "{c}: nose into the wall");
         }
+    }
+
+    #[test]
+    fn slides_to_a_stop_on_a_roof_and_can_leave_again() {
+        let t = flat();
+        for c in CLASSES {
+            for dt in [1.0 / 144.0, 1.0 / 60.0, 1.0 / 30.0] {
+                let mut d = flying(c, figures(c, &eff(c)).stall * 1.35);
+                d.acro = false;
+                let (roof, h) = (Vec3::new(0.0, 100.0, -60.0), Vec3::new(8.0, 5.0, 70.0));
+                d.pos = Vec3::new(0.0, 106.0, 5.0);
+                d.wing.prev = d.pos;
+                d.rpm = 0.0;
+                let mut near = 0.0f32;
+                for i in 0..(12.0 / dt) as usize {
+                    step(&mut d, dt, [0.0; 4], &mut [], &t, 0.0);
+                    d.collide_aabb_drone(roof, h, 1.0);
+                    if i as f32 * dt < 1.5 {
+                        near = d.pos.z;
+                    }
+                }
+                assert!(d.crashes == 0 && d.vel.length() < 0.5 && d.pos.y > 104.9, "{c} at {dt}: {} crashes, {} m/s at {}", d.crashes, d.vel.length(), d.pos);
+                assert!(near < 0.0 && (d.wing.phase == Phase::Held || wing(c).wheels), "{c}: stuck at {near} or not ready: {:?}", d.wing.phase);
+            }
+        }
+    }
+
+    #[test]
+    fn blocks_are_ground_and_walls() {
+        let mut gates = [];
+        let (t, ..) = voxel::enter(&mut gates);
+        // a flat stretch and a wall somewhere on the map
+        let top = |x: f32, z: f32| voxel::height(x, z).unwrap();
+        let (_, _, sx, sz) = active_map_bounds();
+        let (ox, oz, ..) = active_map_bounds();
+        let spots = || (20..sx as i32 - 20).step_by(3).flat_map(move |x| (60..sz as i32 - 60).step_by(5).map(move |z| (ox + x as f32 + 0.5, oz + z as f32 + 0.5)));
+        let flat_way = |x: f32, z: f32, n: i32| (0..n).all(|k| (-2..=2).all(|i| top(x + i as f32, z - k as f32) == top(x, z))) && top(x, z) > voxel::WATER_TOP;
+        let (fx, fz) = spots().find(|&(x, z)| flat_way(x, z, 48)).expect("48 m of level ground");
+        let (wx, wz) = spots().find(|&(x, z)| flat_way(x, z, 12) && (-2..=2).all(|i| top(x + i as f32, z - 12.0) >= top(x, z) + 4.0)).expect("a wall");
+        for c in CLASSES {
+            let mut d = flying(c, figures(c, &eff(c)).stall * 1.35);
+            d.acro = false;
+            d.pos = Vec3::new(fx, top(fx, fz) + size(c).belly + 0.1, fz);
+            d.wing.prev = d.pos;
+            d.rpm = 0.0;
+            for _ in 0..60 * 10 {
+                step(&mut d, 1.0 / 60.0, [0.0; 4], &mut [], &t, 0.0);
+                d.collide_blocks(Vec3::ZERO, 1.0);
+            }
+            assert!(d.crashes == 0 && d.vel.length() < 0.5, "{c}: landing: {} crashes, {} m/s", d.crashes, d.vel.length());
+            assert!((d.pos.y - t.floor(d.pos)).abs() < 0.8 && d.pos.z < fz - 3.0, "{c}: {} from {fz}", d.pos);
+            // into the wall
+            for hz in [60.0, 20.0] {
+                let mut d = flying(c, 20.0);
+                d.pos = Vec3::new(wx, top(wx, wz) + 1.8, wz);
+                d.wing.prev = d.pos;
+                for _ in 0..hz as usize {
+                    step(&mut d, 1.0 / hz, [0.0, 0.0, 0.0, 0.6], &mut [], &t, 0.0);
+                    d.collide_blocks(Vec3::ZERO, 1.0);
+                    assert!(d.pos.z > wz - 12.5, "{c}: through the wall at {}", d.pos);
+                }
+                assert_eq!(d.crashes, 1, "{c} at {hz} Hz: wall");
+            }
+        }
+        voxel::leave();
     }
 
     #[test]
@@ -1587,6 +1642,12 @@ mod tests {
         for g in gates.iter_mut() {
             g.c.y += island_dome(name, g.c.x, g.c.z);
         }
+        if name == voxel::WORLD {
+            let (t, pad, yaw) = voxel::enter(&mut gates);
+            set_active_pad(pad, yaw);
+            return (pal, gates, t, vec![voxel::sea()], Vec::new(), Vec::new());
+        }
+        voxel::leave();
         let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
         let (mut g, _, mut t) = build_terrain(&tex, &tex, &pal);
         placement::settle_gates(&mut gates, &t);
@@ -1639,6 +1700,9 @@ mod tests {
                     if nature::in_water(&wt, d.pos) {
                         d.drown();
                     }
+                    if voxel::active() {
+                        d.collide_blocks(Vec3::ZERO, 1.0);
+                    }
                     bump_world(&mut d, &lm, &structs, &mut obs);
                     time += dt;
                 }
@@ -1653,7 +1717,7 @@ mod tests {
         for w in &ws {
             // the first race course too, up to where its first gate comes
             let courses = course_list(w);
-            let race = courses.iter().find(|c| *c != "FREESTYLE").map(|c| (c.as_str(), 0.9));
+            let race = courses.iter().find(|c| *c != "FREESTYLE").map(|c| (c.as_str(), 0.75));
             for (course, secs) in [("FREESTYLE", 1.6)].into_iter().chain(race) {
                 for r in fly_course(&w.world, course, secs, |d, _, _| [(d.wing.ramp / CLIMB_MAX).max(0.1), 0.0, 0.0, 0.8]) {
                     let vs = r.d.wing.vs;
