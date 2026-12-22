@@ -1,5 +1,5 @@
 /target
-/server/target/release
+/server/target
 /controller.json
 ghost_*.json
 leaderboard.json
