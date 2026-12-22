@@ -1,0 +1,9 @@
+services:
+  bosco-mp-server:
+    build: ./server
+    container_name: bosco-tech-fpv-mp
+    ports:
+      - "7777:7777/udp"
+    environment:
+      - MP_BIND=0.0.0.0:7777
+    restart: unless-stopped

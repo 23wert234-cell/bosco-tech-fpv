@@ -3223,6 +3223,8 @@ struct KeyBinds {
     thr_down: u32,
     #[serde(default = "pause_def")]
     pause: u32,
+    #[serde(default = "arm_def")]
+    arm: u32,
 }
 
 /// the factory keys the hard-coded flight input has always used
@@ -3237,6 +3239,7 @@ fn key_binds_defaults() -> KeyBinds {
         thr_up: KeyCode::W as u32,
         thr_down: KeyCode::S as u32,
         pause: KeyCode::Escape as u32,
+        arm: KeyCode::X as u32,
     }
 }
 
@@ -3274,9 +3277,12 @@ fn thr_down_def() -> u32 {
 fn pause_def() -> u32 {
     KeyCode::Escape as u32
 }
+fn arm_def() -> u32 {
+    KeyCode::X as u32
+}
 
-/// issue #124: the nine capturable rows, in capture-list order
-const BIND_NAMES: [&str; 9] = [
+/// issue #124: the ten capturable rows, in capture-list order
+const BIND_NAMES: [&str; 10] = [
     "PITCH UP",
     "PITCH DOWN",
     "ROLL LEFT",
@@ -3286,6 +3292,7 @@ const BIND_NAMES: [&str; 9] = [
     "THR UP",
     "THR DOWN",
     "PAUSE",
+    "ARM / DISARM",
 ];
 
 fn bind_get(b: &KeyBinds, row: usize) -> u32 {
@@ -3299,6 +3306,7 @@ fn bind_get(b: &KeyBinds, row: usize) -> u32 {
         6 => b.thr_up,
         7 => b.thr_down,
         8 => b.pause,
+        9 => b.arm,
         _ => key_binds_defaults().pitch_up,
     }
 }
@@ -3315,6 +3323,7 @@ fn bind_set(b: &mut KeyBinds, row: usize, k: KeyCode) {
         6 => b.thr_up = c,
         7 => b.thr_down = c,
         8 => b.pause = c,
+        9 => b.arm = c,
         _ => {}
     }
 }
@@ -4970,6 +4979,7 @@ struct Drone {
     on_pad: bool,
     finished: bool,
     racing: bool,
+    armed: bool,
     acro: bool,
     prev: [f32; 32],
     prop: f32,
@@ -5102,7 +5112,7 @@ impl Drone {
             amps: 0.0, pack_v: 25.2,
             // the original ships in acro by default; angle is the opt-in
             gates: 0, acro: true,
-            next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true,
+            next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
             prev: [0.0; 32], prop: 0.0,
             crash_t: 0.0, tumble: Vec3::ZERO,
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
@@ -5440,7 +5450,7 @@ impl Drone {
         // and lands, or crashes if it comes down fast
         // a tired pack (issue #89) can't reach full rpm and spools slower
         let (ceil, spool) = low_battery_limits(self.soc);
-        let target = if self.crash_t > 0.0 || self.soc <= 0.0 {
+        let target = if !self.armed || self.crash_t > 0.0 || self.soc <= 0.0 {
             0.0
         } else {
             motor_rpm_target(self.thr_cmd, ceil)
@@ -13931,6 +13941,78 @@ fn build_pilot_mesh() -> Mesh {
     Mesh { vertices: p.vs, indices: p.is, texture: None }
 }
 
+const MP_MAGIC: [u8; 4] = *b"BTMP";
+const MP_PKT_LEN: usize = 44;
+
+struct MpPeer {
+    pos: Vec3,
+    rot: Quat,
+    rpm_frac: f32,
+    last_seen: std::time::Instant,
+}
+
+struct MpClient {
+    sock: std::net::UdpSocket,
+    id: u32,
+    peers: std::collections::HashMap<u32, MpPeer>,
+    send_acc: f32,
+    host: String,
+}
+
+impl MpClient {
+    fn connect(host: &str) -> Option<Self> {
+        let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        sock.set_nonblocking(true).ok()?;
+        sock.connect(host).ok()?;
+        let id = ((get_time() * 1_000_000.0) as u32) ^ 0x5A17_9C31;
+        eprintln!("mp: connected UDP to {host} (id={id:#x})");
+        Some(Self {
+            sock,
+            id,
+            peers: std::collections::HashMap::new(),
+            send_acc: 0.0,
+            host: host.to_string(),
+        })
+    }
+
+    fn step(&mut self, dt: f32, world_hash: u32, pos: Vec3, rot: Quat, rpm_frac: f32) {
+        self.send_acc += dt;
+        if self.send_acc >= 1.0 / 30.0 {
+            self.send_acc = 0.0;
+            let mut pkt = [0u8; MP_PKT_LEN];
+            pkt[0..4].copy_from_slice(&MP_MAGIC);
+            pkt[4..8].copy_from_slice(&self.id.to_le_bytes());
+            pkt[8..12].copy_from_slice(&world_hash.to_le_bytes());
+            let vals = [pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w, rpm_frac];
+            for (i, v) in vals.iter().enumerate() {
+                pkt[12 + i * 4..16 + i * 4].copy_from_slice(&v.to_le_bytes());
+            }
+            let _ = self.sock.send(&pkt);
+        }
+        let mut buf = [0u8; 256];
+        while let Ok(n) = self.sock.recv(&mut buf) {
+            if n == MP_PKT_LEN && buf[..4] == MP_MAGIC {
+                let pid = u32::from_le_bytes(buf[4..8].try_into().unwrap());
+                let wh = u32::from_le_bytes(buf[8..12].try_into().unwrap());
+                if pid != self.id && wh == world_hash {
+                    let f = |i: usize| f32::from_le_bytes(buf[12 + i * 4..16 + i * 4].try_into().unwrap());
+                    let p = Vec3::new(f(0), f(1), f(2));
+                    let r = Quat::from_xyzw(f(3), f(4), f(5), f(6)).normalize();
+                    let rpm = f(7).clamp(0.0, 1.0);
+                    if p.is_finite() && r.is_finite() {
+                        self.peers.insert(pid, MpPeer { pos: p, rot: r, rpm_frac: rpm, last_seen: std::time::Instant::now() });
+                    }
+                }
+            }
+        }
+        self.peers.retain(|_, p| p.last_seen.elapsed().as_secs_f32() < 5.0);
+    }
+}
+
+fn world_hash_u32(name: &str) -> u32 {
+    name.bytes().fold(2166136261u32, |h, b| h.wrapping_mul(16777619) ^ b as u32)
+}
+
 fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<Texture2D>) -> Mesh {
     let dir = (p2 - p1).normalize();
     let perp = n.cross(dir).normalize() * (t * 0.5);
@@ -14228,6 +14310,7 @@ async fn main() {
     let mut stick_sm = [0.0f32; 3];
     let mut rc_held = [0.0f32; 4];
     let mut rc_rxloss = false;
+    let mut mp_client: Option<MpClient> = None;
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
     if let Some(o) = load_opts() {
@@ -16132,8 +16215,11 @@ async fn main() {
                                 info_scroll = 0;
                             }
                             "JOIN SESSION" => {
-                                menu_sub = 4;
-                                menu_sel = 0;
+                                let host = std::env::var("TRYP_MP_HOST")
+                                    .unwrap_or_else(|_| "drones.timslinuxlab.com:7777".to_string());
+                                mp_client = MpClient::connect(&host);
+                                race_mode = 1;
+                                start_race = true;
                             }
                             _ => {
                                 race_mode = 0;
@@ -16523,6 +16609,13 @@ async fn main() {
                 drone.racing, drone.pos
             );
         }
+        if !menu && !paused && is_key_pressed(key_from_code(binds.arm)) {
+            if drone.armed {
+                drone.armed = false;
+            } else if thr < 0.08 {
+                drone.armed = true;
+            }
+        }
         if !paused && !photo && !spectate {
             let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
             if drone.finished {
@@ -16560,6 +16653,9 @@ async fn main() {
                     !menu,
                     active_spec,
                 );
+            }
+            if let Some(mp) = mp_client.as_mut() {
+                mp.step(dt, world_hash_u32(&cur_pal.world), drone.pos, drone.rot, drone.rpm / RPM_FULL);
             }
             if !set_prop_dmg {
                 drone.damaged = false;
@@ -18206,6 +18302,18 @@ async fn main() {
             quad_mesh_key = (set_drone_build, set_cam_tilt);
             quad_mesh = build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]);
         }
+        // Remote multiplayer drones
+        if let Some(mp) = &mp_client {
+            for peer in mp.peers.values() {
+                let pm = Mat4::from_rotation_translation(peer.rot, peer.pos)
+                    * Mat4::from_scale(Vec3::splat(DRONE_SPECS[set_drone_class].vis_scale));
+                let p_props = build_props_custom(get_time() as f32 * 40.0, peer.rpm_frac, set_drone_build);
+                unsafe { get_internal_gl() }.quad_gl.push_model_matrix(pm);
+                draw_mesh(&quad_mesh);
+                draw_mesh(&p_props);
+                unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+            }
+        }
         // drone model (chase view / finish 3D side-view): one airframe mesh
         // built on config change + per-frame props, both under the drone's model matrix
         if !fpv || drone.finished {
@@ -18855,6 +18963,22 @@ async fn main() {
             let c = tint_a(WHITE, w_alpha(7));
             let mode_lbl = if drone.acro { "A C R O" } else { "A N G L" };
             hud_text(&format!("{mode_lbl}  RPM {}", drone.rpm as u32), wx, wy, 24.0, c);
+        }
+        if !drone.armed && !menu && !drone.finished {
+            let warn = format!("DISARMED · PRESS [{}] TO ARM", key_name(key_from_code(binds.arm)));
+            let ww = measure_text(&warn, None, 26, 1.0).width;
+            hud_text(&warn, (sw - ww) * 0.5, sh * 0.29, 26.0, Color::new(1.0, 0.72, 0.20, 1.0));
+        }
+        if let Some(mp) = &mp_client {
+            if !menu {
+                hud_text(
+                    &format!("MP: {} PILOTS ({})", mp.peers.len() + 1, mp.host),
+                    16.0,
+                    sh - 48.0,
+                    16.0,
+                    Color::new(0.45, 1.0, 0.6, 0.9),
+                );
+            }
         }
         if rc_rxloss && !menu && blink {
             let warn = "RXLOSS - FAILSAFE";
