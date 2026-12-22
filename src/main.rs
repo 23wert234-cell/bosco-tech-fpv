@@ -1804,7 +1804,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
     let mut gv = Vec::with_capacity((N + 1) * (N + 1) + 1400);
     let mut gi = Vec::new();
     let mut cv = Vec::with_capacity((N + 1) * (N + 1));
-    let mut ci = Vec::new();
+    let ci = Vec::new();
     for j in 0..=N {
         for i in 0..=N {
             let x = ox + cell_x * i as f32;
@@ -14086,7 +14086,10 @@ impl MpClient {
         }
         *self.tx_state.lock().unwrap() = pkt;
         let map = self.peers_shared.lock().unwrap();
-        self.peers = map.iter().map(|(&k, p)| (k, MpPeer { pos: p.pos, rot: p.rot, rpm_frac: p.rpm_frac, last_seen: p.last_seen })).collect();
+        self.peers.clear();
+        for (&k, p) in map.iter() {
+            self.peers.insert(k, MpPeer { pos: p.pos, rot: p.rot, rpm_frac: p.rpm_frac, last_seen: p.last_seen });
+        }
     }
 }
 
@@ -18484,16 +18487,19 @@ async fn main() {
             let ring_r = 1.5 + k * 34.0;
             draw_cylinder_wires(epos, ring_r, ring_r, 0.28, None, Color::new(1.0, 0.35, 0.06, fade * 0.88));
         }
-        // Remote multiplayer drones
+        // Remote multiplayer drones (share one props mesh per frame instead of rebuilding per peer)
         if let Some(mp) = &mp_client {
-            for peer in mp.peers.values() {
-                let pm = Mat4::from_rotation_translation(peer.rot, peer.pos)
-                    * Mat4::from_scale(Vec3::splat(DRONE_SPECS[set_drone_class].vis_scale));
-                let p_props = build_props_custom(get_time() as f32 * 40.0, peer.rpm_frac, set_drone_build);
-                unsafe { get_internal_gl() }.quad_gl.push_model_matrix(pm);
-                draw_mesh(&quad_mesh);
-                draw_mesh(&p_props);
-                unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+            if !mp.peers.is_empty() {
+                let p_props = build_props_custom(get_time() as f32 * 40.0, 0.45, set_drone_build);
+                let vs = DRONE_SPECS[set_drone_class].vis_scale;
+                for peer in mp.peers.values() {
+                    let pm = Mat4::from_rotation_translation(peer.rot, peer.pos)
+                        * Mat4::from_scale(Vec3::splat(vs));
+                    unsafe { get_internal_gl() }.quad_gl.push_model_matrix(pm);
+                    draw_mesh(&quad_mesh);
+                    draw_mesh(&p_props);
+                    unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+                }
             }
         }
         // drone model (chase view / finish 3D side-view): one airframe mesh
