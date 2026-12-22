@@ -5231,9 +5231,9 @@ impl Terrain {
         if voxel::active() {
             return Vec3::Y;
         }
-        let e = 0.5;
-        let dx = self.height(x + e, z) - self.height(x - e, z);
-        let dz = self.height(x, z + e) - self.height(x, z - e);
+        let (e, grid) = (0.5, self.grid());
+        let dx = self.on(grid, x + e, z) - self.on(grid, x - e, z);
+        let dz = self.on(grid, x, z + e) - self.on(grid, x, z - e);
         Vec3::new(-dx, 2.0 * e, -dz).normalize()
     }
     const ZC: f32 = -430.0;
@@ -5242,7 +5242,8 @@ impl Terrain {
         voxel::floor(p).unwrap_or_else(|| self.height(p.x, p.z))
     }
     /// No ground within `r` of a spot is higher than this: the highest corner
-    /// of the grid cells around it. Far above it there is nothing to look for.
+    /// of the grid cells around it, or what their steepest slope makes of the
+    /// height at the spot. Far above it there is nothing to look for.
     fn peak(&self, x: f32, z: f32, r: f32) -> f32 {
         if let Some(y) = voxel::peak(x, z, r) {
             return y;
@@ -5252,17 +5253,33 @@ impl Terrain {
         let (ox, oz, sx, sz) = active_map_bounds();
         let at = |v: f32, o: f32, s: f32| ((v - o) / (s / n as f32)).clamp(0.0, n as f32 - 1e-3) as usize;
         let (i0, i1, j0, j1) = (at(x - r, ox, sx), at(x + r, ox, sx) + 1, at(z - r, oz, sz), at(z + r, oz, sz) + 1);
-        (j0..=j1).flat_map(|j| &self.h[j * side + i0..=j * side + i1]).fold(f32::MIN, |a, &b| a.max(b))
+        let top = (j0..=j1).flat_map(|j| &self.h[j * side + i0..=j * side + i1]).fold(f32::MIN, |a, &b| a.max(b));
+        let (cx, cz, mut steep) = (n as f32 / sx, n as f32 / sz, 0.0f32);
+        for j in j0..j1 {
+            for i in i0..i1 {
+                let k = j * side + i;
+                let [a, b, c, d] = [k, k + 1, k + side, k + side + 1].map(|k| self.h[k]);
+                let slope = |dx: f32, dz: f32| (dx * cx).powi(2) + (dz * cz).powi(2);
+                steep = steep.max(slope(b - a, c - a)).max(slope(d - c, d - b));
+            }
+        }
+        top.min(self.height(x, z) + steep.sqrt() * r + 0.01)
     }
     fn height(&self, x: f32, z: f32) -> f32 {
         if let Some(y) = voxel::height(x, z) {
             return y;
         }
+        self.on(self.grid(), x, z)
+    }
+    /// points along a side, corner of the map, size of a cell
+    fn grid(&self) -> (usize, f32, f32, f32, f32) {
         let side = (self.h.len() as f32).sqrt().round() as usize;
         let n = side.saturating_sub(1).max(1);
         let (ox, oz, sx, sz) = active_map_bounds();
-        let cell_x = sx / n as f32;
-        let cell_z = sz / n as f32;
+        (side, ox, oz, sx / n as f32, sz / n as f32)
+    }
+    fn on(&self, (side, ox, oz, cell_x, cell_z): (usize, f32, f32, f32, f32), x: f32, z: f32) -> f32 {
+        let n = side.saturating_sub(1).max(1);
         let u = ((x - ox) / cell_x).clamp(0.0, n as f32 - 1e-3);
         let v = ((z - oz) / cell_z).clamp(0.0, n as f32 - 1e-3);
         let (i, j) = (u as usize, v as usize);
@@ -5633,14 +5650,16 @@ impl Drone {
 
     /// World-space centers of the 4 rotor hubs `(FL, FR, RR, RL)` scaled by `vis_scale`.
     fn prop_centers(&self, vis_scale: f32) -> [Vec3; 4] {
-        let mut out = [Vec3::ZERO; 4];
-        for (k, slot) in out.iter_mut().enumerate() {
-            let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
-            let m_local = Vec3::new(a.sin(), 0.0, a.cos()) * (QUAD_ARM * vis_scale)
-                + Vec3::new(0.0, 0.031 * vis_scale, 0.0);
-            *slot = self.pos + self.rot * m_local;
-        }
-        out
+        static ARMS: std::sync::LazyLock<[Vec3; 4]> = std::sync::LazyLock::new(|| {
+            std::array::from_fn(|k| {
+                let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
+                Vec3::new(a.sin(), 0.0, a.cos())
+            })
+        });
+        ARMS.map(|arm| {
+            let m_local = arm * (QUAD_ARM * vis_scale) + Vec3::new(0.0, 0.031 * vis_scale, 0.0);
+            self.pos + self.rot * m_local
+        })
     }
 
     /// Closest point on an oriented 3D rotor disc `(rotor_c, self.up(), prop_r)` to `q`.
@@ -5932,6 +5951,9 @@ impl Drone {
                 continue;
             }
             for (a, b) in g.bars(terrain) {
+                if self.pos.distance_squared(closest_on_segment(self.pos, a, b)) > reach * reach {
+                    continue;
+                }
                 // 1. Airframe core vs gate bar
                 let (core_c, _) = self.core_sphere(vis_scale);
                 let q = closest_on_segment(core_c, a, b);
@@ -5999,9 +6021,16 @@ impl Drone {
     ) {
         self.from = Some((self.pos, dt));
         let n = if is_wing(self.class) || self.on_pad { 1.0 } else { (dt / wing::STEP).ceil().max(1.0) };
+        // high above all ground around there is no need to know it exactly
+        let path = (self.vel.length() + 100.0 * dt) * dt + 0.05;
+        let reach = (QUAD_ARM + PROP_R + 0.08) * spec.vis_scale + path;
+        let over = if is_wing(self.class) { 0.0 } else { self.pos.y - reach - terrain.peak(self.pos.x, self.pos.z, reach) };
+        let by_gate = gates.iter().any(|g| {
+            (g.c - self.pos).length_squared() < (15.0 + path).powi(2) && g.side_of(self.pos).abs() < reach + BAR_R
+        });
         for _ in 0..n as usize {
             let wreck = self.crash_t > 0.0;
-            self.step(dt / n, pitch, roll, yaw, thr, wind_mult, rate, gates, terrain, race_live, spec);
+            self.step(dt / n, pitch, roll, yaw, thr, wind_mult, rate, gates, terrain, over, by_gate, race_live, spec);
             if wreck && self.crash_t <= 0.0 {
                 self.from = None;
                 break; // respawned: it starts with the next frame
@@ -6020,6 +6049,10 @@ impl Drone {
         rate: [f32; 3],
         gates: &mut [Gate],
         terrain: &Terrain,
+        // the lowest the quad can get above the highest ground this frame
+        over: f32,
+        // it may touch a gate this frame
+        by_gate: bool,
         race_live: bool,
         spec: DroneSpec,
     ) {
@@ -6134,10 +6167,7 @@ impl Drone {
         // raw heightfield height: clamping to 0.0 used to put an invisible
         // floor at spawn height wherever the map dips below zero (pits,
         // ravines, valleys)
-        // high above all ground around there is no need to know it exactly
-        let path = (self.vel.length() + 100.0 * dt) * dt + 0.05;
-        let reach = (QUAD_ARM + PROP_R + 0.08) * spec.vis_scale + path;
-        let high = self.pos.y - terrain.peak(self.pos.x, self.pos.z, reach) > GE_H + 0.06 + reach;
+        let (clear, high) = (over > 0.0, over > GE_H + 0.06);
         let agl = if high { GE_H } else { self.pos.y - (terrain.floor(self.pos) + 0.06) };
         let (ge_lift, ge_damp) = ground_effect(agl);
         let dmg = if self.damaged { DAMAGED_THRUST } else { 1.0 };
@@ -6185,7 +6215,7 @@ impl Drone {
             self.vel -= v_plane.normalize() * (d_pl * dt).min(sp_pl);
         }
         // When disarmed on the ground, hold position completely (no wind/slope drift)
-        let gy = if high && self.pos.y + path < 150.0 { f32::MIN } else { terrain.floor(self.pos) + 0.06 * spec.vis_scale };
+        let gy = if high && self.pos.y < 149.0 { f32::MIN } else { terrain.floor(self.pos) + 0.06 * spec.vis_scale };
         // (only once it is down: a falling quad with idle motors has to hit)
         if self.crash_t <= 0.0 && self.rpm <= 2000.0 && self.pos.y <= gy + 0.02 && self.vel.length() < 2.0 {
             self.vel = Vec3::ZERO;
@@ -6237,7 +6267,7 @@ impl Drone {
         }
         // Check inverted top camera/battery and 4 prop rims against terrain
         let top_pt = self.pos + self.rot * Vec3::new(0.0, 0.062 * spec.vis_scale, 0.0);
-        let top_gy = if high { f32::MIN } else { terrain.floor(top_pt) + 0.024 * spec.vis_scale };
+        let top_gy = if clear { f32::MIN } else { terrain.floor(top_pt) + 0.024 * spec.vis_scale };
         if top_pt.y < top_gy {
             let n = terrain.normal(top_pt.x, top_pt.z);
             let impact = (-self.vel.dot(n)).max(0.0);
@@ -6254,7 +6284,7 @@ impl Drone {
         let prop_r = PROP_R * spec.vis_scale;
         let up_dir_now = self.up();
         let hits = self.prop_centers(spec.vis_scale).map(|rotor_c| {
-            if high {
+            if clear {
                 return None;
             }
             let n = terrain.normal(rotor_c.x, rotor_c.z);
@@ -6285,7 +6315,9 @@ impl Drone {
         let ceil = (gy + 220.0).max(150.0);
         if self.pos.y > ceil { self.pos.y = ceil; if self.vel.y > 0.0 { self.vel.y = 0.0; } }
 
-        self.collide_gates(gates, terrain, spec.vis_scale);
+        if by_gate {
+            self.collide_gates(gates, terrain, spec.vis_scale);
+        }
         self.score_gates(gates, race_live);
         self.prop += self.rpm / 60.0 * 4.0 * dt;
     }
