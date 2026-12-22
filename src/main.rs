@@ -1320,7 +1320,8 @@ fn shade(c: [u8; 4], k: f32, tint: [f32; 3]) -> [u8; 4] {
 }
 
 /// Real ground surface per world, decoded out of the original paks (see
-/// README). Worlds without their own pack share the nearest biome surface.
+/// README). Worlds without their own pack share the nearest biome surface;
+/// Block World has none.
 const GROUND_TEX: &[(&str, &str)] = &[
     ("QuarryValley", "assets/ground_quarry.png"),
     ("AlpineRide", "assets/ground_alpine.png"),
@@ -1399,6 +1400,18 @@ async fn load_ground_texture(path: &str) -> Texture2D {
     t.set_trilinear_mipmaps();
     set_anisotropy(&t, 8);
     t
+}
+
+/// The ground texture of a world and its path; keeps `now` if it is the same.
+async fn load_ground(world: &str, now: Option<(&'static str, Texture2D)>) -> (&'static str, Texture2D) {
+    let path = GROUND_TEX.iter().find(|g| g.0 == world).map(|g| g.1);
+    match (now, path) {
+        (Some(g), p) if p.is_none_or(|p| p == g.0) => g,
+        (_, p) => {
+            let p = p.unwrap_or(GROUND_TEX[0].1);
+            (p, load_ground_texture(p).await)
+        }
+    }
 }
 
 /// Anisotropic filtering (GL_EXT_texture_filter_anisotropic, core in GL
@@ -14746,18 +14759,10 @@ async fn main() {
     // the UI draws its own pointer (the hardware cursor was reported
     // invisible on some setups), so the system one stays off
     show_mouse(false);
-    let grass = load_texture("assets/grass.png").await.unwrap();
     let end_tex = load_texture("assets/end_gate.png").await.unwrap();
-    let door_tex = load_texture("assets/door.png").await.unwrap();
     let big_tex = load_texture("assets/big_gate.png").await.unwrap();
     let cliff_tex = load_texture("assets/cliff_wall.png").await.unwrap();
-    let grass_snow = load_texture("assets/grass_snow.png").await.unwrap();
     let cliff_snow = load_texture("assets/cliff_snow.png").await.unwrap();
-    // real winter ground: T_Snow_road_1_BaseColor (2048x1024 BC3) decoded out of
-    // pakchunk103-Windows.ucas — snow with tire tracks, same as the UE world
-    let snow_road = load_ground_texture("assets/snow_road.png").await;
-    // real HUD battery icon: BC4 alpha decoded out of T_BatteryIcon.uasset
-    let _batt_icon = load_texture("assets/battery_icon.png").await.unwrap();
     // soft cloud puffs for the drifting billboard layer (issue #80)
     let cloud_tex = make_cloud_texture();
     let foliage_tex = Texture2D::from_image(&nature::atlas_image());
@@ -14811,34 +14816,16 @@ async fn main() {
     let mut preview_spin = false;
     let mut preview_prop_ang = 0.0f32;
     let mut preview_drag: Option<(f32, f32)> = None;
-    // per-world ground library: every decoded world surface that exists on
-    // disk, keyed by world id; make_world falls back to grass/snow otherwise
-    // (the browser gets each one with its world, see `start_race`)
-    let ground_lib = std::cell::RefCell::new(std::collections::HashMap::<String, Texture2D>::new());
-    for (w, p) in GROUND_TEX {
-        if std::path::Path::new(p).exists() || cfg!(target_arch = "wasm32") && *w == "QuarryValley" {
-            let t = load_ground_texture(p).await;
-            ground_lib.borrow_mut().insert(w.to_string(), t);
-        }
-    }
-    eprintln!("ground: {} world surfaces loaded", ground_lib.borrow().len());
+    // the ground of the current world (path, texture)
+    let mut ground = load_ground("QuarryValley", None).await;
     // mip chains for the world textures: kills distance aliasing like UE's
     // default LODBias/forced-lod texture streaming
-    for t in [
-        &grass,
-        &end_tex,
-        &door_tex,
-        &big_tex,
-        &cliff_tex,
-        &grass_snow,
-        &cliff_snow,
-        &snow_road,
-    ] {
+    for t in [&end_tex, &big_tex, &cliff_tex, &cliff_snow] {
         t.set_trilinear_mipmaps();
         set_anisotropy(t, 8);
     }
-    // the tiled terrain/cliff textures repeat (the gate atlases stay clamped)
-    for t in [&grass, &cliff_tex, &grass_snow, &cliff_snow] {
+    // the tiled cliff textures repeat (the gate atlases stay clamped)
+    for t in [&cliff_tex, &cliff_snow] {
         set_repeat(t);
     }
     // motor audio: directly load the original game's decoded 5" prop loop
@@ -14944,9 +14931,7 @@ async fn main() {
             None
         }
     };
-    grass.set_filter(FilterMode::Linear);
     end_tex.set_filter(FilterMode::Linear);
-    door_tex.set_filter(FilterMode::Linear);
     big_tex.set_filter(FilterMode::Linear);
 
     // course following the real QuarryValley gameplay sublevel sequence:
@@ -15200,7 +15185,7 @@ async fn main() {
     // the world/course, so they are built once per race start - they used to
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
     // logged on EVERY frame
-    let make_world = |pal: &Palette, gs: &mut [Gate]| -> (Mesh, StaticMesh, Terrain, Mesh, Vec<Landmark>) {
+    let make_world = |pal: &Palette, gs: &mut [Gate], ground: &Texture2D| -> (Mesh, StaticMesh, Terrain, Mesh, Vec<Landmark>) {
         SUN.with(|c| c.set(pal.sun));
         if pal.world == voxel::WORLD {
             let (t, pad, yaw) = voxel::enter(gs);
@@ -15209,17 +15194,7 @@ async fn main() {
             return (bare(), StaticMesh::new(&bare()), t, bare(), vec![voxel::sea()]);
         }
         voxel::leave();
-        // every world flies on its own real ground surface when the decoded
-        // texture is present; otherwise fall back to the shared grass/snow
-        let ground_lib = ground_lib.borrow();
-        let gtex = ground_lib
-            .get(&pal.world)
-            .unwrap_or(if pal.snow { &snow_road } else { &grass });
-        let (mut g, c, mut t) = if pal.snow {
-            build_terrain(gtex, &cliff_snow, pal)
-        } else {
-            build_terrain(gtex, &cliff_tex, pal)
-        };
+        let (mut g, c, mut t) = build_terrain(ground, if pal.snow { &cliff_snow } else { &cliff_tex }, pal);
         placement::settle_gates(gs, &t);
         let (pad, pad_yaw) = pad_for_world(&pal.world, gs, &t);
         set_active_pad(pad, pad_yaw);
@@ -15241,7 +15216,7 @@ async fn main() {
         (g, StaticMesh::new(&c), t, rocks, marks)
     };
     // relief and boulders keep a CPU copy: Kamikaze blasts carve into them
-    let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = make_world(&cur_pal, &mut gates);
+    let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
     let mut base_terrain_h: Vec<f32> = terrain.h.clone();
     let mut relief = StaticMesh::new(&relief_src);
     let mut rocks = StaticMesh::new(&rocks_src);
@@ -17358,14 +17333,11 @@ async fn main() {
                 #[cfg(target_arch = "wasm32")]
                 {
                     platform::fetch_world(&w.world).await;
-                    if let Some((_, p)) = GROUND_TEX.iter().find(|(n, _)| *n == w.world && !ground_lib.borrow().contains_key(*n)) {
-                        let t = load_ground_texture(p).await;
-                        ground_lib.borrow_mut().insert(w.world.clone(), t);
-                    }
                     if w.world == voxel::WORLD {
                         voxel::prepare(&mut block_field).await;
                     }
                 }
+                ground = load_ground(&w.world, Some(ground)).await;
                 cur_pal = palette_for(&w.world);
                 cur_pal.open = race_mode == 1;
                 apply_time_of_day(&mut cur_pal, set_tod);
@@ -17387,7 +17359,7 @@ async fn main() {
                 for g in gates.iter_mut() {
                     g.c.y += island_dome(&cur_pal.world, g.c.x, g.c.z);
                 }
-                (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &mut gates);
+                (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
                 #[cfg(target_arch = "wasm32")]
                 {
                     block_field.load(&blocks.atlas, active_pad().0, cur_pal.sun, [0.68f32, 1.0, 1.35, 1.75][set_vdist]).await;
