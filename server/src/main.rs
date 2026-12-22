@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 const MAGIC: [u8; 4] = *b"BTMP";
 const PKT_LEN: usize = 44; // 4 magic + 4 id + 4 room_hash + 32 (8 f32s: px,py,pz,qx,qy,qz,qw,rpm)
 
-const MAPS: [&str; 22] = [
+const MAPS: [&str; 23] = [
     "QuarryValley", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
     "Forges", "Stadium", "Alizol", "Bardwell", "CementFactory",
     "Luminy", "MegaBando", "Paris", "Disney", "Festival",
     "Rudersdorf", "ChinaRace", "61RA", "IronMine", "OderTwins",
-    "SpecialBeef", "Fjordland",
+    "SpecialBeef", "Fjordland", "BlockWorld",
 ];
 
 struct Peer {
