@@ -11,7 +11,6 @@ use crate::{
 };
 
 use std::{
-    collections::HashMap,
     sync::{Arc, Mutex},
 };
 
@@ -63,7 +62,7 @@ impl StyleBuilder {
     pub fn with_font(self, font: &Font) -> Result<StyleBuilder, Error> {
         let mut font = font.clone();
         font.set_atlas(self.atlas.clone());
-        font.set_characters(Arc::new(Mutex::new(HashMap::new())));
+        font.set_characters(Arc::new(Mutex::new(Default::default())));
         Ok(StyleBuilder {
             font: Arc::new(Mutex::new(font)),
             ..self

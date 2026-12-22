@@ -494,13 +494,31 @@ where
         display.set_fullscreen(display.window, true);
     }
 
+    let threaded = conf.platform.render_thread;
+    if threaded {
+        let (dpy, bind, swap) = (display.display, glx.libgl.glxMakeCurrent.unwrap(), glx.libgl.glxSwapBuffers.unwrap());
+        bind(dpy, 0, std::ptr::null_mut());
+        crate::graphics::threaded::offer_surface(crate::graphics::threaded::Surface {
+            make_current: Box::new(move |on| {
+                if on {
+                    bind(dpy, glx_window, glx_context);
+                } else {
+                    bind(dpy, 0, std::ptr::null_mut());
+                }
+            }),
+            swap: Box::new(move || swap(dpy, glx_window)),
+        });
+    }
+
     let mut event_handler = (f.take().unwrap())();
 
     while !crate::native_display().try_lock().unwrap().quit_ordered {
         while let Ok(request) = rx.try_recv() {
             display.process_request(request);
         }
-        glx.make_current(display.display, glx_window, glx_context);
+        if !threaded {
+            glx.make_current(display.display, glx_window, glx_context);
+        }
 
         let mut count = (display.libx11.XPending)(display.display);
         let block_on_wait = conf.platform.blocking_event_loop && !display.update_requested;
@@ -523,11 +541,16 @@ where
             event_handler.update();
             event_handler.draw();
 
-            glx.swap_buffers(display.display, glx_window);
+            if threaded {
+                crate::graphics::threaded::swap();
+            } else {
+                glx.swap_buffers(display.display, glx_window);
+            }
             (display.libx11.XFlush)(display.display);
         }
     }
 
+    crate::graphics::threaded::shutdown();
     glx.destroy_context(display.display, glx_window, glx_context);
     (display.libx11.XUnmapWindow)(display.display, display.window);
     (display.libx11.XDestroyWindow)(display.display, display.window);
@@ -606,6 +629,25 @@ where
 
     (display.libx11.XFlush)(display.display);
 
+    let threaded = conf.platform.render_thread;
+    let (bind, swap) = (egl_lib.eglMakeCurrent, egl_lib.eglSwapBuffers);
+    if threaded {
+        let none = std::ptr::null_mut();
+        bind(egl_display, none, none, none);
+        crate::graphics::threaded::offer_surface(crate::graphics::threaded::Surface {
+            make_current: Box::new(move |on| {
+                if on {
+                    bind(egl_display, egl_surface, egl_surface, context);
+                } else {
+                    bind(egl_display, none, none, none);
+                }
+            }),
+            swap: Box::new(move || {
+                swap(egl_display, egl_surface);
+            }),
+        });
+    }
+
     let mut event_handler = (f.take().unwrap())();
 
     while !crate::native_display().try_lock().unwrap().quit_ordered {
@@ -630,11 +672,16 @@ where
             event_handler.update();
             event_handler.draw();
 
-            (egl_lib.eglSwapBuffers)(egl_display, egl_surface);
+            if threaded {
+                crate::graphics::threaded::swap();
+            } else {
+                swap(egl_display, egl_surface);
+            }
             (display.libx11.XFlush)(display.display);
         }
     }
 
+    crate::graphics::threaded::shutdown();
     (display.libx11.XUnmapWindow)(display.display, display.window);
     (display.libx11.XDestroyWindow)(display.display, display.window);
     (display.libx11.XCloseDisplay)(display.display);

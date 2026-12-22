@@ -53,15 +53,181 @@ pub static DRAW_VERTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 pub static DRAW_IDX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn draw_mesh(mesh: &Mesh) {
+    draw_triangles(&mesh.vertices, &mesh.indices, mesh.texture.as_ref());
+}
+
+/// `draw_mesh` for borrowed vertices, so small shapes need no allocation.
+pub fn draw_triangles(vertices: &[Vertex], indices: &[u16], texture: Option<&Texture2D>) {
     DRAW_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    DRAW_VERTS.fetch_add(mesh.vertices.len() as u64, std::sync::atomic::Ordering::Relaxed);
-    DRAW_IDX.fetch_add(mesh.indices.len() as u64, std::sync::atomic::Ordering::Relaxed);
+    DRAW_VERTS.fetch_add(vertices.len() as u64, std::sync::atomic::Ordering::Relaxed);
+    DRAW_IDX.fetch_add(indices.len() as u64, std::sync::atomic::Ordering::Relaxed);
 
     let context = get_context();
 
-    context.gl.texture(mesh.texture.as_ref());
+    context.gl.texture(texture);
     context.gl.draw_mode(DrawMode::Triangles);
-    context.gl.geometry(&mesh.vertices[..], &mesh.indices[..]);
+    context.gl.geometry(vertices, indices);
+}
+
+/// Buffers of dropped meshes. They are deleted after the next flush, when no
+/// queued draw call can still point at them.
+static DROPPED_BUFFERS: std::sync::Mutex<Vec<miniquad::BufferId>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn take_dropped_buffers() -> Vec<miniquad::BufferId> {
+    std::mem::take(&mut *DROPPED_BUFFERS.lock().unwrap())
+}
+
+/// Consecutive triangles of a `StaticMesh` and the box around them.
+struct MeshPart {
+    min: Vec3,
+    max: Vec3,
+    start: i32,
+    count: i32,
+}
+
+/// A mesh uploaded to the GPU once and drawn from there every frame, for
+/// geometry that does not change. Draws the same triangles in the same order
+/// as `draw_mesh` would, minus the parts the caller reports as out of view.
+pub struct StaticMesh {
+    vertex_buffer: miniquad::BufferId,
+    index_buffer: miniquad::BufferId,
+    texture: Option<Texture2D>,
+    vertices: usize,
+    opaque: bool,
+    parts: Vec<MeshPart>,
+}
+
+impl StaticMesh {
+    /// Indices per cullable part: 64 triangles.
+    const PART: usize = 192;
+
+    pub fn new(mesh: &Mesh) -> StaticMesh {
+        let ctx = crate::get_quad_context();
+        let vertex_buffer = ctx.new_buffer(
+            miniquad::BufferType::VertexBuffer,
+            miniquad::BufferUsage::Immutable,
+            miniquad::BufferSource::slice(&mesh.vertices[..]),
+        );
+        let index_buffer = ctx.new_buffer(
+            miniquad::BufferType::IndexBuffer,
+            miniquad::BufferUsage::Immutable,
+            miniquad::BufferSource::slice(&mesh.indices[..]),
+        );
+        let mut start = 0;
+        let parts = mesh
+            .indices
+            .chunks(Self::PART)
+            .map(|ix| {
+                let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+                for &i in ix {
+                    let p = mesh.vertices[i as usize].position;
+                    min = min.min(p);
+                    max = max.max(p);
+                }
+                let part = MeshPart { min, max, start, count: ix.len() as i32 };
+                start += ix.len() as i32;
+                part
+            })
+            .collect();
+        StaticMesh {
+            vertex_buffer,
+            index_buffer,
+            texture: mesh.texture.clone(),
+            vertices: mesh.vertices.len(),
+            opaque: mesh.vertices.iter().all(|v| v.color[3] == 255),
+            parts,
+        }
+    }
+
+    pub fn vertex_count(&self) -> usize {
+        self.vertices
+    }
+
+    /// Every vertex colour has full alpha.
+    pub fn is_opaque(&self) -> bool {
+        self.opaque
+    }
+
+    /// Draw the whole mesh.
+    pub fn draw(&self) {
+        self.draw_visible(|_, _| true);
+    }
+
+    /// Draw the parts whose bounding box (min, max) passes `sees`.
+    pub fn draw_visible(&self, sees: impl Fn(Vec3, Vec3) -> bool) {
+        // hidden gaps up to this many indices are drawn anyway: cheaper
+        // than one more draw call
+        const GAP: i32 = 1536;
+        let mut ranges: Vec<(i32, i32)> = Vec::new();
+        let mut drawn = 0;
+        for p in self.parts.iter().filter(|p| sees(p.min, p.max)) {
+            match ranges.last_mut() {
+                Some((start, count)) if p.start - (*start + *count) <= GAP => {
+                    *count = p.start + p.count - *start;
+                }
+                _ => ranges.push((p.start, p.count)),
+            }
+        }
+        for r in &ranges {
+            drawn += r.1 as u64;
+        }
+        if ranges.is_empty() {
+            return;
+        }
+        DRAW_CALLS.fetch_add(ranges.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        DRAW_IDX.fetch_add(drawn, std::sync::atomic::Ordering::Relaxed);
+
+        let context = get_context();
+        context.gl.texture(self.texture.as_ref());
+        context.gl.draw_mode(DrawMode::Triangles);
+        context
+            .gl
+            .retained_geometry(self.vertex_buffer, self.index_buffer, ranges.into_iter());
+    }
+}
+
+impl Drop for StaticMesh {
+    fn drop(&mut self) {
+        if let Ok(mut dropped) = DROPPED_BUFFERS.lock() {
+            dropped.push(self.vertex_buffer);
+            dropped.push(self.index_buffer);
+        }
+    }
+}
+
+/// Vertices uploaded once, drawn with an index list chosen every frame (one
+/// draw call for any subset, in any order).
+pub struct StaticVertices {
+    vertex_buffer: miniquad::BufferId,
+}
+
+impl StaticVertices {
+    pub fn new(vertices: &[Vertex]) -> StaticVertices {
+        StaticVertices {
+            vertex_buffer: crate::get_quad_context().new_buffer(
+                miniquad::BufferType::VertexBuffer,
+                miniquad::BufferUsage::Immutable,
+                miniquad::BufferSource::slice(vertices),
+            ),
+        }
+    }
+
+    pub fn draw(&self, indices: &[u32]) {
+        DRAW_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        DRAW_IDX.fetch_add(indices.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        let context = get_context();
+        context.gl.texture(None);
+        context.gl.draw_mode(DrawMode::Triangles);
+        context.gl.retained_vertices(self.vertex_buffer, indices);
+    }
+}
+
+impl Drop for StaticVertices {
+    fn drop(&mut self) {
+        if let Ok(mut dropped) = DROPPED_BUFFERS.lock() {
+            dropped.push(self.vertex_buffer);
+        }
+    }
 }
 
 fn draw_quad(vertices: [Vertex; 4]) {
@@ -222,9 +388,23 @@ pub fn draw_affine_parallelepiped(
     draw_affine_parallelogram(offset + e3, e1, e2, texture, color);
 }
 
+/// Indices of the six faces `cube_vertices` returns.
+pub const CUBE_INDICES: [u16; 36] = [
+    0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15, 16, 17, 18, 16, 18,
+    19, 20, 21, 22, 20, 22, 23,
+];
+
 pub fn draw_cube(position: Vec3, size: Vec3, texture: Option<&Texture2D>, color: Color) {
     let context = get_context();
     context.gl.texture(texture);
+    context.gl.draw_mode(DrawMode::Triangles);
+    context
+        .gl
+        .geometry(&cube_vertices(position, size, color), &CUBE_INDICES);
+}
+
+/// The 24 vertices `draw_cube` draws, four per face.
+pub fn cube_vertices(position: Vec3, size: Vec3, color: Color) -> [Vertex; 24] {
 
     let (x, y, z) = (position.x, position.y, position.z);
     let (width, height, length) = (size.x, size.y, size.z);
@@ -241,12 +421,12 @@ pub fn draw_cube(position: Vec3, size: Vec3, texture: Option<&Texture2D>, color:
     let tl_pos = vec3(x - width / 2., y + height / 2., z + length / 2.);
     let tl_uv = vec2(0., 1.);
 
-    draw_quad([
+    let front = [
         Vertex::new2(bl_pos, bl_uv, color),
         Vertex::new2(br_pos, br_uv, color),
         Vertex::new2(tr_pos, tr_uv, color),
         Vertex::new2(tl_pos, tl_uv, color),
-    ]);
+    ];
 
     // Back face
     let bl_pos = vec3(x - width / 2., y - height / 2., z - length / 2.);
@@ -260,12 +440,12 @@ pub fn draw_cube(position: Vec3, size: Vec3, texture: Option<&Texture2D>, color:
     let tl_pos = vec3(x - width / 2., y + height / 2., z - length / 2.);
     let tl_uv = vec2(0., 1.);
 
-    draw_quad([
+    let back = [
         Vertex::new2(bl_pos, bl_uv, color),
         Vertex::new2(br_pos, br_uv, color),
         Vertex::new2(tr_pos, tr_uv, color),
         Vertex::new2(tl_pos, tl_uv, color),
-    ]);
+    ];
 
     // Top face
     let bl_pos = vec3(x - width / 2., y + height / 2., z - length / 2.);
@@ -279,12 +459,12 @@ pub fn draw_cube(position: Vec3, size: Vec3, texture: Option<&Texture2D>, color:
     let tl_pos = vec3(x + width / 2., y + height / 2., z - length / 2.);
     let tl_uv = vec2(1., 1.);
 
-    draw_quad([
+    let top = [
         Vertex::new2(bl_pos, bl_uv, color),
         Vertex::new2(br_pos, br_uv, color),
         Vertex::new2(tr_pos, tr_uv, color),
         Vertex::new2(tl_pos, tl_uv, color),
-    ]);
+    ];
 
     // Bottom face
     let bl_pos = vec3(x - width / 2., y - height / 2., z - length / 2.);
@@ -298,12 +478,12 @@ pub fn draw_cube(position: Vec3, size: Vec3, texture: Option<&Texture2D>, color:
     let tl_pos = vec3(x + width / 2., y - height / 2., z - length / 2.);
     let tl_uv = vec2(1., 1.);
 
-    draw_quad([
+    let bottom = [
         Vertex::new2(bl_pos, bl_uv, color),
         Vertex::new2(br_pos, br_uv, color),
         Vertex::new2(tr_pos, tr_uv, color),
         Vertex::new2(tl_pos, tl_uv, color),
-    ]);
+    ];
 
     // Right face
     let bl_pos = vec3(x + width / 2., y - height / 2., z - length / 2.);
@@ -317,12 +497,12 @@ pub fn draw_cube(position: Vec3, size: Vec3, texture: Option<&Texture2D>, color:
     let tl_pos = vec3(x + width / 2., y - height / 2., z + length / 2.);
     let tl_uv = vec2(1., 1.);
 
-    draw_quad([
+    let right = [
         Vertex::new2(bl_pos, bl_uv, color),
         Vertex::new2(br_pos, br_uv, color),
         Vertex::new2(tr_pos, tr_uv, color),
         Vertex::new2(tl_pos, tl_uv, color),
-    ]);
+    ];
 
     // Left face
     let bl_pos = vec3(x - width / 2., y - height / 2., z - length / 2.);
@@ -336,13 +516,20 @@ pub fn draw_cube(position: Vec3, size: Vec3, texture: Option<&Texture2D>, color:
     let tl_pos = vec3(x - width / 2., y - height / 2., z + length / 2.);
     let tl_uv = vec2(1., 1.);
 
-    draw_quad([
+    let left = [
         Vertex::new2(bl_pos, bl_uv, color),
         Vertex::new2(br_pos, br_uv, color),
         Vertex::new2(tr_pos, tr_uv, color),
         Vertex::new2(tl_pos, tl_uv, color),
-    ]);
+    ];
+
+    let mut out = [front[0]; 24];
+    for (dst, face) in out.chunks_exact_mut(4).zip([front, back, top, bottom, right, left]) {
+        dst.copy_from_slice(&face);
+    }
+    out
 }
+
 
 pub fn draw_cube_wires(position: Vec3, size: Vec3, color: Color) {
     let (x, y, z) = (position.x, position.y, position.z);
@@ -630,113 +817,44 @@ pub fn draw_cylinder_ex(
 
     use std::f32::consts::PI;
     let angle_step = PI * 2.0 / sides as f32;
+    // one direction per edge, shared by the body and both caps
+    let rim: Vec<(f32, f32)> = (0..sides + 2)
+        .map(|i| (i as f32 * angle_step).sin_cos())
+        .collect();
+    let at = |i: usize, radius: f32, y: f32| vec3(rim[i].0 * radius, y, rim[i].1 * radius);
+
+    let mut vertices: Vec<Vertex> = Vec::with_capacity((sides + 1) * 12);
+    let mut triangle = |v1: Vec3, v2: Vec3, v3: Vec3| {
+        vertices.extend([
+            Vertex::new2(v1 + position, vec2(0.0, 0.0), color),
+            Vertex::new2(v2 + position, vec2(1.0, 0.0), color),
+            Vertex::new2(v3 + position, vec2(1.0, 1.0), color),
+        ]);
+    };
     //draw body
     for i in 0..sides + 1 {
-        let i = i as f32;
-        //bottom left
-        let v1 = vec3(
-            (i * angle_step).sin() * radius_bottom,
-            0.0,
-            (i * angle_step).cos() * radius_bottom,
+        triangle(
+            at(i, radius_bottom, 0.0),
+            at(i + 1, radius_bottom, 0.0),
+            at(i + 1, radius_top, height),
         );
-        //bottom right
-        let v2 = vec3(
-            ((i + 1.0) * angle_step).sin() * radius_bottom,
-            0.0,
-            ((i + 1.0) * angle_step).cos() * radius_bottom,
-        );
-        //top right
-        let v3 = vec3(
-            ((i + 1.0) * angle_step).sin() * radius_top,
-            height,
-            ((i + 1.0) * angle_step).cos() * radius_top,
-        );
-
-        context.gl.geometry(
-            &[
-                Vertex::new2(v1 + position, vec2(0.0, 0.0), color),
-                Vertex::new2(v2 + position, vec2(1.0, 0.0), color),
-                Vertex::new2(v3 + position, vec2(1.0, 1.0), color),
-            ],
-            &[0, 1, 2],
-        );
-
-        //top left
-        let v1 = vec3(
-            (i * angle_step).sin() * radius_top,
-            height,
-            (i * angle_step).cos() * radius_top,
-        );
-        //bottom left
-        let v2 = vec3(
-            (i * angle_step).sin() * radius_bottom,
-            0.0,
-            (i * angle_step).cos() * radius_bottom,
-        );
-        //top right
-        let v3 = vec3(
-            ((i + 1.0) * angle_step).sin() * radius_top,
-            height,
-            ((i + 1.0) * angle_step).cos() * radius_top,
-        );
-
-        context.gl.geometry(
-            &[
-                Vertex::new2(v1 + position, vec2(0.0, 0.0), color),
-                Vertex::new2(v2 + position, vec2(1.0, 0.0), color),
-                Vertex::new2(v3 + position, vec2(1.0, 1.0), color),
-            ],
-            &[0, 1, 2],
+        triangle(
+            at(i, radius_top, height),
+            at(i, radius_bottom, 0.0),
+            at(i + 1, radius_top, height),
         );
     }
-
     //draw cap
     for i in 0..sides + 1 {
-        let i = i as f32;
-        let v1 = vec3(0.0, height, 0.0);
-        let v2 = vec3(
-            (i * angle_step).sin() * radius_top,
-            height,
-            (i * angle_step).cos() * radius_top,
-        );
-        let v3 = vec3(
-            ((i + 1.0) * angle_step).sin() * radius_top,
-            height,
-            ((i + 1.0) * angle_step).cos() * radius_top,
-        );
-
-        context.gl.geometry(
-            &[
-                Vertex::new2(v1 + position, vec2(0.0, 0.0), color),
-                Vertex::new2(v2 + position, vec2(1.0, 0.0), color),
-                Vertex::new2(v3 + position, vec2(1.0, 1.0), color),
-            ],
-            &[0, 1, 2],
-        );
+        triangle(vec3(0.0, height, 0.0), at(i, radius_top, height), at(i + 1, radius_top, height));
     }
-
     //draw base
     for i in 0..sides + 1 {
-        let i = i as f32;
-        let v1 = vec3(0.0, 0.0, 0.0);
-        let v2 = vec3(
-            (i * angle_step).sin() * radius_bottom,
-            0.0,
-            (i * angle_step).cos() * radius_bottom,
-        );
-        let v3 = vec3(
-            ((i + 1.0) * angle_step).sin() * radius_bottom,
-            0.0,
-            ((i + 1.0) * angle_step).cos() * radius_bottom,
-        );
-
-        context.gl.geometry(
-            &[
-                Vertex::new2(v1 + position, vec2(0.0, 0.0), color),
-                Vertex::new2(v2 + position, vec2(1.0, 0.0), color),
-                Vertex::new2(v3 + position, vec2(1.0, 1.0), color),
-            ],
-            &[0, 1, 2],
-        );
+        triangle(vec3(0.0, 0.0, 0.0), at(i, radius_bottom, 0.0), at(i + 1, radius_bottom, 0.0));
+    }
+    // whole triangles that u16 indices can reach
+    for chunk in vertices.chunks(65532) {
+        let indices: Vec<u16> = (0..chunk.len() as u16).collect();
+        context.gl.geometry(chunk, &indices);
     }
 }

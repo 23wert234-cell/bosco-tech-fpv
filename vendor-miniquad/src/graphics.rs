@@ -15,6 +15,12 @@ mod metal;
 
 pub use gl::GlContext;
 
+#[cfg(target_os = "linux")]
+pub(crate) mod threaded;
+
+/// Raw OpenGL work for `RenderingBackend::run_gl`.
+pub type GlCall = Box<dyn FnOnce(&mut GlContext) + Send>;
+
 #[cfg(target_vendor = "apple")]
 pub use metal::MetalContext;
 
@@ -694,6 +700,9 @@ pub struct PipelineParams {
     pub front_face_order: FrontFaceOrder,
     pub depth_test: Comparison,
     pub depth_write: bool,
+    /// Test against the depth buffer without writing to it. (`depth_write: false`
+    /// on its own turns the depth test off as well.)
+    pub depth_read_only: bool,
     pub depth_write_offset: Option<(f32, f32)>,
     /// Color (RGB) blend function. If None - blending will be disabled for this pipeline.
     /// Usual use case to get alpha-blending:
@@ -747,6 +756,7 @@ impl Default for PipelineParams {
             front_face_order: FrontFaceOrder::CounterClockwise,
             depth_test: Comparison::Always, // no depth test,
             depth_write: false,             // no depth write,
+            depth_read_only: false,
             depth_write_offset: None,
             color_blend: None,
             alpha_blend: None,
@@ -1097,6 +1107,17 @@ impl ContextInfo {
     }
 }
 
+/// Vertex or index data that can be handed to the render thread uncopied.
+pub trait StreamData: Send + Sync {
+    fn source(&self) -> BufferSource<'_>;
+}
+
+impl<T: Copy + Send + Sync> StreamData for Vec<T> {
+    fn source(&self) -> BufferSource<'_> {
+        BufferSource::slice(self)
+    }
+}
+
 pub trait RenderingBackend {
     fn info(&self) -> ContextInfo;
     /// For metal context's ShaderSource should contain MSL source string, for GL - glsl.
@@ -1201,6 +1222,10 @@ pub trait RenderingBackend {
     /// Also note that if MipmapFilter is set to None, mipmaps will not be visible, even if
     /// generated.
     fn texture_generate_mipmaps(&mut self, texture: TextureId);
+    /// Run raw OpenGL calls in order with the draws around them, on whichever
+    /// thread owns the context (it may run after this returns). Nothing happens
+    /// on backends without OpenGL.
+    fn run_gl(&mut self, _f: GlCall) {}
     /// GL texture name for a handle; only the OpenGL backend fills this in.
     /// Used by the game's post-process pass to sample render targets.
     fn texture_gl_name(&self, _texture: TextureId) -> u32 {
@@ -1286,6 +1311,17 @@ pub trait RenderingBackend {
     fn new_buffer(&mut self, type_: BufferType, usage: BufferUsage, data: BufferSource)
         -> BufferId;
     fn buffer_update(&mut self, buffer: BufferId, data: BufferSource);
+    /// Like `buffer_update`, but the previous contents are thrown away, so the
+    /// driver can hand out fresh memory instead of waiting for the GPU to finish
+    /// reading the old data.
+    fn buffer_stream(&mut self, buffer: BufferId, data: BufferSource) {
+        self.buffer_update(buffer, data)
+    }
+    /// `buffer_stream` without a copy; the backend drops its reference once
+    /// the data is uploaded.
+    fn buffer_stream_shared(&mut self, buffer: BufferId, data: std::sync::Arc<dyn StreamData>) {
+        self.buffer_stream(buffer, data.source())
+    }
 
     /// Size of buffer in bytes.
     /// For 1 element, u16 buffer this will return 2.

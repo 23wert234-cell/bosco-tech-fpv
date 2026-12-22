@@ -34,17 +34,36 @@ mod default_icon;
 
 pub use native::gl;
 
+/// Resource ids are our own small counters and are looked up several times per
+/// draw call: spreading the bits is all the hashing they need.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct IdHasher(u64);
+
+impl std::hash::Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_usize(*b as usize);
+        }
+    }
+    fn write_usize(&mut self, id: usize) {
+        self.0 = (self.0.rotate_left(5) ^ id as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ResourceManager<T> {
     id: usize,
-    resources: HashMap<usize, T>,
+    resources: HashMap<usize, T, std::hash::BuildHasherDefault<IdHasher>>,
 }
 
 impl<T> Default for ResourceManager<T> {
     fn default() -> Self {
         Self {
             id: 0,
-            resources: HashMap::new(),
+            resources: HashMap::default(),
         }
     }
 }
@@ -144,6 +163,10 @@ pub mod window {
             } else {
                 Box::new(GlContext::new())
             }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(ctx) = graphics::threaded::ThreadedContext::new() {
+            return Box::new(ctx);
         }
         #[cfg(not(target_vendor = "apple"))]
         Box::new(GlContext::new())

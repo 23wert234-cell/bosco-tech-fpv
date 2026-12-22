@@ -19,7 +19,21 @@ pub enum DrawMode {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlPipeline(usize);
 
+/// Where a draw call takes its geometry from.
+#[derive(Clone, Copy, PartialEq)]
+enum DrawSource {
+    /// vertices and indices streamed this frame
+    Stream,
+    /// retained buffers; `indices_start`/`indices_count` address `retained_ranges`
+    Retained(BufferId, BufferId),
+    /// retained vertices, indices streamed this frame
+    RetainedVertices(BufferId),
+    /// no geometry: reset depth to the far plane inside a framebuffer rect
+    ClearDepth(i32, i32, i32, i32),
+}
+
 struct DrawCall {
+    source: DrawSource,
     vertices_count: usize,
     indices_count: usize,
     vertices_start: usize,
@@ -48,6 +62,7 @@ impl DrawCall {
         render_pass: Option<RenderPass>,
     ) -> DrawCall {
         DrawCall {
+            source: DrawSource::Stream,
             vertices_start: 0,
             indices_start: 0,
             vertices_count: 0,
@@ -552,11 +567,34 @@ impl PipelinesStorage {
     }
 }
 
+/// Batches on loan to the render thread. Their memory is reused as soon as
+/// the upload is done.
+struct StreamPool<T>(Vec<std::sync::Arc<Vec<T>>>);
+
+impl<T> StreamPool<T> {
+    /// Hand out the contents of `batch` and leave an empty vector behind.
+    fn share(&mut self, batch: &mut Vec<T>) -> std::sync::Arc<Vec<T>> {
+        let free = self.0.iter_mut().position(|a| std::sync::Arc::get_mut(a).is_some());
+        let mut shared = match free {
+            Some(i) => self.0.swap_remove(i),
+            None => Default::default(),
+        };
+        let data = std::sync::Arc::get_mut(&mut shared).unwrap();
+        data.clear();
+        std::mem::swap(data, batch);
+        self.0.push(shared.clone());
+        shared
+    }
+}
+
 pub struct QuadGl {
     pipelines: PipelinesStorage,
 
     draw_calls: Vec<DrawCall>,
-    draw_calls_bindings: Vec<Bindings>,
+    bindings: Option<Bindings>,
+    stream_vertices: usize,
+    stream_indices: usize,
+    retained_ranges: Vec<(i32, i32)>,
     draw_calls_count: usize,
     state: GlState,
     start_time: f64,
@@ -566,7 +604,9 @@ pub struct QuadGl {
     max_indices: usize,
 
     batch_vertex_buffer: Vec<Vertex>,
-    batch_index_buffer: Vec<u16>,
+    batch_index_buffer: Vec<u32>,
+    vertex_pool: StreamPool<Vertex>,
+    index_pool: StreamPool<u32>,
 }
 
 impl QuadGl {
@@ -593,13 +633,18 @@ impl QuadGl {
                 capture: false,
             },
             draw_calls: Vec::with_capacity(200),
-            draw_calls_bindings: Vec::with_capacity(200),
+            bindings: None,
+            stream_vertices: 0,
+            stream_indices: 0,
+            retained_ranges: Vec::new(),
             draw_calls_count: 0,
             start_time: miniquad::date::now(),
 
             white_texture,
-            batch_vertex_buffer: Vec::with_capacity(max_vertices),
-            batch_index_buffer: Vec::with_capacity(max_indices),
+            batch_vertex_buffer: Vec::new(),
+            batch_index_buffer: Vec::new(),
+            vertex_pool: StreamPool(Vec::new()),
+            index_pool: StreamPool(Vec::new()),
             max_vertices,
             max_indices,
         }
@@ -676,38 +721,62 @@ impl QuadGl {
         self.draw_calls_count = 0;
     }
 
+    /// Upload everything batched since the last flush into one vertex and one
+    /// index buffer (32-bit indices, so batches do not need a base vertex).
+    fn upload_stream(&mut self, ctx: &mut dyn miniquad::RenderingBackend) {
+        let (nv, ni) = (self.batch_vertex_buffer.len(), self.batch_index_buffer.len());
+        let grow = self.bindings.is_none() || nv > self.stream_vertices || ni > self.stream_indices;
+        if grow {
+            if let Some(old) = self.bindings.take() {
+                ctx.delete_buffer(old.vertex_buffers[0]);
+                ctx.delete_buffer(old.index_buffer);
+            }
+            self.stream_vertices = self.stream_vertices.max(nv.next_power_of_two()).max(1024);
+            self.stream_indices = self.stream_indices.max(ni.next_power_of_two()).max(4096);
+            self.bindings = Some(Bindings {
+                vertex_buffers: vec![ctx.new_buffer(
+                    BufferType::VertexBuffer,
+                    BufferUsage::Stream,
+                    BufferSource::empty::<Vertex>(self.stream_vertices),
+                )],
+                index_buffer: ctx.new_buffer(
+                    BufferType::IndexBuffer,
+                    BufferUsage::Stream,
+                    BufferSource::empty::<u32>(self.stream_indices),
+                ),
+                images: vec![self.white_texture, self.white_texture],
+            });
+        }
+        let bindings = self.bindings.as_ref().unwrap();
+        if nv > 0 {
+            let data = self.vertex_pool.share(&mut self.batch_vertex_buffer);
+            ctx.buffer_stream_shared(bindings.vertex_buffers[0], data);
+        }
+        if ni > 0 {
+            let data = self.index_pool.share(&mut self.batch_index_buffer);
+            ctx.buffer_stream_shared(bindings.index_buffer, data);
+        }
+    }
+
     pub fn draw(&mut self, ctx: &mut dyn miniquad::RenderingBackend, projection: glam::Mat4) {
         let white_texture = self.white_texture;
 
-        for _ in 0..self.draw_calls.len() - self.draw_calls_bindings.len() {
-            let vertex_buffer = ctx.new_buffer(
-                BufferType::VertexBuffer,
-                BufferUsage::Stream,
-                BufferSource::empty::<Vertex>(self.max_vertices),
-            );
-            let index_buffer = ctx.new_buffer(
-                BufferType::IndexBuffer,
-                BufferUsage::Stream,
-                BufferSource::empty::<u16>(self.max_indices),
-            );
-            let bindings = Bindings {
-                vertex_buffers: vec![vertex_buffer],
-                index_buffer,
-                images: vec![white_texture, white_texture],
-            };
-
-            self.draw_calls_bindings.push(bindings);
+        if self.draw_calls_count > 0 {
+            self.upload_stream(ctx);
         }
-        assert_eq!(self.draw_calls_bindings.len(), self.draw_calls.len());
 
         let (screen_width, screen_height) = miniquad::window::screen_size();
         let time = (miniquad::date::now() - self.start_time) as f32;
         let time = glam::vec4(time, time.sin(), time.cos(), 0.);
 
-        for (dc, bindings) in self.draw_calls[0..self.draw_calls_count]
-            .iter_mut()
-            .zip(self.draw_calls_bindings.iter_mut())
-        {
+        // consecutive draw calls share one render pass: rebinding the
+        // framebuffer per draw call is one of the slowest things a driver does
+        let mut open_pass: Option<Option<RenderPass>> = None;
+        // pipeline and uniform bytes the GL state currently holds
+        let mut applied: Option<GlPipeline> = None;
+        let mut applied_uniforms: Vec<u8> = Vec::new();
+
+        for dc in self.draw_calls[0..self.draw_calls_count].iter_mut() {
             let pipeline = self.pipelines.get_quad_pipeline_mut(dc.pipeline);
 
             let (width, height) = if let Some(render_pass) = dc.render_pass {
@@ -718,31 +787,40 @@ impl QuadGl {
                 (screen_width as u32, screen_height as u32)
             };
 
-            if pipeline.wants_screen_texture {
+            let is_clear = matches!(dc.source, DrawSource::ClearDepth(..));
+            if pipeline.wants_screen_texture && !is_clear {
+                if open_pass.take().is_some() {
+                    ctx.end_render_pass();
+                }
                 self.state.snapshotter.snapshot(ctx, dc.render_pass);
+                applied = None;
             }
 
-            if let Some(render_pass) = dc.render_pass {
-                ctx.begin_pass(Some(render_pass), PassAction::Nothing);
-            } else {
-                ctx.begin_default_pass(PassAction::Nothing);
+            if open_pass != Some(dc.render_pass) {
+                if open_pass.is_some() {
+                    ctx.end_render_pass();
+                }
+                if let Some(render_pass) = dc.render_pass {
+                    ctx.begin_pass(Some(render_pass), PassAction::Nothing);
+                } else {
+                    ctx.begin_default_pass(PassAction::Nothing);
+                }
+                open_pass = Some(dc.render_pass);
+                // the scissor test is switched on by apply_pipeline
+                applied = None;
             }
 
-            ctx.buffer_update(
-                bindings.vertex_buffers[0],
-                BufferSource::slice(
-                    &self.batch_vertex_buffer
-                        [dc.vertices_start..(dc.vertices_start + dc.vertices_count)],
-                ),
-            );
-            ctx.buffer_update(
-                bindings.index_buffer,
-                BufferSource::slice(
-                    &self.batch_index_buffer
-                        [dc.indices_start..(dc.indices_start + dc.indices_count)],
-                ),
-            );
+            if let DrawSource::ClearDepth(x, y, w, h) = dc.source {
+                // scissoring (needed for the rect) is enabled by apply_pipeline
+                ctx.apply_pipeline(&pipeline.pipeline);
+                ctx.apply_scissor_rect(x, y, w, h);
+                ctx.clear(None, Some(1.0), None);
+                applied = None;
+                dc.source = DrawSource::Stream;
+                continue;
+            }
 
+            let bindings = self.bindings.as_mut().unwrap();
             bindings.images[0] = dc.texture.unwrap_or(white_texture);
             bindings.images[1] = self
                 .state
@@ -754,12 +832,18 @@ impl QuadGl {
                 .resize(2 + pipeline.textures.len(), white_texture);
 
             for (pos, name) in pipeline.textures.iter().enumerate() {
-                if let Some(texture) = pipeline.textures_data.get(name).copied() {
-                    bindings.images[2 + pos] = texture;
-                }
+                bindings.images[2 + pos] = pipeline
+                    .textures_data
+                    .get(name)
+                    .copied()
+                    .unwrap_or(white_texture);
             }
 
-            ctx.apply_pipeline(&pipeline.pipeline);
+            let same_pipeline = applied == Some(dc.pipeline);
+            if !same_pipeline {
+                ctx.apply_pipeline(&pipeline.pipeline);
+                applied = Some(dc.pipeline);
+            }
             if let Some((x, y, w, h)) = dc.viewport {
                 ctx.apply_viewport(x, y, w, h);
             } else {
@@ -770,36 +854,66 @@ impl QuadGl {
             } else {
                 ctx.apply_scissor_rect(0, 0, width as i32, height as i32);
             }
-            ctx.apply_bindings(bindings);
+            let (vertex_buffer, index_buffer) = match dc.source {
+                DrawSource::Retained(vb, ib) => (vb, ib),
+                DrawSource::RetainedVertices(vb) => (vb, bindings.index_buffer),
+                _ => (bindings.vertex_buffers[0], bindings.index_buffer),
+            };
+            ctx.apply_bindings_from_slice(&[vertex_buffer], index_buffer, &bindings.images);
 
             if let Some(ref uniforms) = dc.uniforms {
-                for i in 0..uniforms.len() {
-                    pipeline.uniforms_data[i] = uniforms[i];
-                }
+                pipeline.uniforms_data.copy_from_slice(uniforms);
             }
             pipeline.set_uniform("Projection", projection);
             pipeline.set_uniform("Model", dc.model);
             pipeline.set_uniform("_Time", time);
-            ctx.apply_uniforms_from_bytes(
-                pipeline.uniforms_data.as_ptr(),
-                pipeline.uniforms_data.len(),
-            );
-            ctx.draw(0, dc.indices_count as i32, 1);
-            ctx.end_render_pass();
-
-            if dc.capture {
-                telemetry::track_drawcall(&pipeline.pipeline, bindings, dc.indices_count);
+            if !same_pipeline || applied_uniforms != pipeline.uniforms_data {
+                ctx.apply_uniforms_from_bytes(
+                    pipeline.uniforms_data.as_ptr(),
+                    pipeline.uniforms_data.len(),
+                );
+                applied_uniforms.clone_from(&pipeline.uniforms_data);
+            }
+            if let DrawSource::Retained(..) = dc.source {
+                for &(start, count) in
+                    &self.retained_ranges[dc.indices_start..dc.indices_start + dc.indices_count]
+                {
+                    ctx.draw(start, count, 1);
+                }
+            } else {
+                ctx.draw(dc.indices_start as i32, dc.indices_count as i32, 1);
             }
 
+            if dc.capture && dc.source == DrawSource::Stream {
+                ctx.end_render_pass();
+                open_pass = None;
+                applied = None;
+                telemetry::track_drawcall(
+                    &pipeline.pipeline,
+                    bindings,
+                    dc.indices_start,
+                    dc.indices_count,
+                );
+            }
+
+            dc.source = DrawSource::Stream;
             dc.vertices_count = 0;
             dc.indices_count = 0;
             dc.vertices_start = 0;
             dc.indices_start = 0;
         }
+        if open_pass.is_some() {
+            ctx.end_render_pass();
+        }
 
         self.draw_calls_count = 0;
         self.batch_index_buffer.clear();
         self.batch_vertex_buffer.clear();
+        self.retained_ranges.clear();
+        // nothing queued can reference a dropped mesh any more
+        for buffer in crate::models::take_dropped_buffers() {
+            ctx.delete_buffer(buffer);
+        }
     }
 
     pub(crate) fn capture(&mut self, capture: bool) {
@@ -883,10 +997,7 @@ impl QuadGl {
         let vertices = &vertices[0..self.max_vertices.min(vertices.len())];
         let indices = &indices[0..self.max_indices.min(indices.len())];
 
-        let pip = self.state.pipeline.unwrap_or(
-            self.pipelines
-                .get(self.state.draw_mode, self.state.depth_test_enable),
-        );
+        let pip = self.current_pipeline();
 
         let previous_dc_ix = if self.draw_calls_count == 0 {
             None
@@ -896,7 +1007,8 @@ impl QuadGl {
         let previous_dc = previous_dc_ix.and_then(|ix| self.draw_calls.get(ix));
 
         if previous_dc.map_or(true, |draw_call| {
-            draw_call.texture != self.state.texture
+            draw_call.source != DrawSource::Stream
+                || draw_call.texture != self.state.texture
                 || draw_call.clip != self.state.clip
                 || draw_call.viewport != self.state.viewport
                 || draw_call.model != self.state.model()
@@ -908,51 +1020,92 @@ impl QuadGl {
                 || draw_call.capture != self.state.capture
                 || self.state.break_batching
         }) {
-            let uniforms = self.state.pipeline.map_or(None, |pipeline| {
-                Some(
-                    self.pipelines
-                        .get_quad_pipeline_mut(pipeline)
-                        .uniforms_data
-                        .clone(),
-                )
-            });
-
-            if self.draw_calls_count >= self.draw_calls.len() {
-                self.draw_calls.push(DrawCall::new(
-                    self.state.texture,
-                    self.state.model(),
-                    self.state.draw_mode,
-                    pip,
-                    uniforms.clone(),
-                    self.state.render_pass,
-                ));
-            }
-            self.draw_calls[self.draw_calls_count].texture = self.state.texture;
-            self.draw_calls[self.draw_calls_count].uniforms = uniforms;
-            self.draw_calls[self.draw_calls_count].vertices_count = 0;
-            self.draw_calls[self.draw_calls_count].indices_count = 0;
-            self.draw_calls[self.draw_calls_count].clip = self.state.clip;
-            self.draw_calls[self.draw_calls_count].viewport = self.state.viewport;
-            self.draw_calls[self.draw_calls_count].model = self.state.model();
-            self.draw_calls[self.draw_calls_count].pipeline = pip;
-            self.draw_calls[self.draw_calls_count].render_pass = self.state.render_pass;
-            self.draw_calls[self.draw_calls_count].capture = self.state.capture;
-            self.draw_calls[self.draw_calls_count].indices_start = self.batch_index_buffer.len();
-            self.draw_calls[self.draw_calls_count].vertices_start = self.batch_vertex_buffer.len();
-
-            self.draw_calls_count += 1;
-            self.state.break_batching = false;
+            self.push_draw_call(DrawSource::Stream);
         };
         let dc = &mut self.draw_calls[self.draw_calls_count - 1];
 
-        self.batch_vertex_buffer.extend(vertices);
+        self.batch_vertex_buffer.extend_from_slice(vertices);
+        let base = (dc.vertices_start + dc.vertices_count) as u32;
         self.batch_index_buffer
-            .extend(indices.iter().map(|x| *x + dc.vertices_count as u16));
+            .extend(indices.iter().map(|x| *x as u32 + base));
 
         dc.vertices_count += vertices.len();
         dc.indices_count += indices.len();
 
         dc.texture = self.state.texture;
+    }
+
+    fn current_pipeline(&self) -> GlPipeline {
+        self.state.pipeline.unwrap_or(
+            self.pipelines
+                .get(self.state.draw_mode, self.state.depth_test_enable),
+        )
+    }
+
+    /// Start a new draw call that captures the current state.
+    fn push_draw_call(&mut self, source: DrawSource) -> &mut DrawCall {
+        let pip = self.current_pipeline();
+        let uniforms = self.state.pipeline.map(|pipeline| {
+            self.pipelines
+                .get_quad_pipeline_mut(pipeline)
+                .uniforms_data
+                .clone()
+        });
+        let mut dc = DrawCall::new(
+            self.state.texture,
+            self.state.model(),
+            self.state.draw_mode,
+            pip,
+            uniforms,
+            self.state.render_pass,
+        );
+        dc.source = source;
+        dc.clip = self.state.clip;
+        dc.viewport = self.state.viewport;
+        dc.capture = self.state.capture;
+        dc.indices_start = self.batch_index_buffer.len();
+        dc.vertices_start = self.batch_vertex_buffer.len();
+
+        self.draw_calls.truncate(self.draw_calls_count);
+        self.draw_calls.push(dc);
+        self.draw_calls_count += 1;
+        self.state.break_batching = false;
+        self.draw_calls.last_mut().unwrap()
+    }
+
+    /// Queue index ranges `(first index, count)` of buffers that already live
+    /// on the GPU, in order with everything drawn through `geometry()`.
+    pub(crate) fn retained_geometry(
+        &mut self,
+        vertex_buffer: BufferId,
+        index_buffer: BufferId,
+        ranges: impl Iterator<Item = (i32, i32)>,
+    ) {
+        let start = self.retained_ranges.len();
+        self.retained_ranges.extend(ranges);
+        let count = self.retained_ranges.len() - start;
+        if count == 0 {
+            return;
+        }
+        let dc = self.push_draw_call(DrawSource::Retained(vertex_buffer, index_buffer));
+        dc.indices_start = start;
+        dc.indices_count = count;
+    }
+
+    /// Queue a draw of retained vertices with indices picked this frame.
+    pub(crate) fn retained_vertices(&mut self, vertex_buffer: BufferId, indices: &[u32]) {
+        if indices.is_empty() {
+            return;
+        }
+        self.push_draw_call(DrawSource::RetainedVertices(vertex_buffer))
+            .indices_count = indices.len();
+        self.batch_index_buffer.extend_from_slice(indices);
+    }
+
+    /// Queue a depth reset (to the far plane) of a framebuffer rect, origin
+    /// bottom left, in order with the surrounding draws.
+    pub fn clear_depth_rect(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        self.push_draw_call(DrawSource::ClearDepth(x, y, w, h));
     }
 
     pub fn delete_pipeline(&mut self, pipeline: GlPipeline) {
@@ -1000,39 +1153,16 @@ impl QuadGl {
 
     pub(crate) fn update_drawcall_capacity(
         &mut self,
-        ctx: &mut dyn miniquad::RenderingBackend,
+        _ctx: &mut dyn miniquad::RenderingBackend,
         max_vertices: usize,
         max_indices: usize,
     ) {
         self.max_vertices = max_vertices;
         self.max_indices = max_indices;
         self.draw_calls_count = 0;
-
-        for draw_call in &mut self.draw_calls {
-            draw_call.indices_start = 0;
-            draw_call.vertices_start = 0;
-        }
-        for binding in &mut self.draw_calls_bindings {
-            ctx.delete_buffer(binding.index_buffer);
-            for vertex_buffer in &binding.vertex_buffers {
-                ctx.delete_buffer(*vertex_buffer);
-            }
-            let vertex_buffer = ctx.new_buffer(
-                BufferType::VertexBuffer,
-                BufferUsage::Stream,
-                BufferSource::empty::<Vertex>(self.max_vertices),
-            );
-            let index_buffer = ctx.new_buffer(
-                BufferType::IndexBuffer,
-                BufferUsage::Stream,
-                BufferSource::empty::<u16>(self.max_indices),
-            );
-            *binding = Bindings {
-                vertex_buffers: vec![vertex_buffer],
-                index_buffer,
-                images: vec![self.white_texture, self.white_texture],
-            };
-        }
+        self.batch_index_buffer.clear();
+        self.batch_vertex_buffer.clear();
+        self.retained_ranges.clear();
     }
 }
 
