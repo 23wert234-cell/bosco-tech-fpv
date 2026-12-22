@@ -3133,6 +3133,8 @@ struct PadBinds {
     acro_mode: i8,
     #[serde(default = "pad_none")]
     camera: i8,
+    #[serde(default = "pad_none")]
+    arm: i8,
 }
 
 fn pad_binds_defaults() -> PadBinds {
@@ -3143,6 +3145,7 @@ fn pad_binds_defaults() -> PadBinds {
         rth: -1,
         acro_mode: -1,
         camera: -1,
+        arm: -1,
     }
 }
 
@@ -3150,13 +3153,14 @@ fn pad_binds_default() -> PadBinds {
     pad_binds_defaults()
 }
 
-const PAD_BIND_NAMES: [&str; 6] = [
+const PAD_BIND_NAMES: [&str; 7] = [
     "RESTART",
     "REPAIR PROPS",
     "PAUSE MENU",
     "RETURN HOME",
     "ACRO / ANGLE",
     "FPV / CHASE",
+    "ARM / DISARM",
 ];
 
 fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
@@ -3167,6 +3171,7 @@ fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
         3 => b.rth,
         4 => b.acro_mode,
         5 => b.camera,
+        6 => b.arm,
         _ => -1,
     }
 }
@@ -3179,6 +3184,7 @@ fn pad_bind_set(b: &mut PadBinds, row: usize, btn: i8) {
         3 => b.rth = btn,
         4 => b.acro_mode = btn,
         5 => b.camera = btn,
+        6 => b.arm = btn,
         _ => {}
     }
 }
@@ -16609,7 +16615,10 @@ async fn main() {
                 drone.racing, drone.pos
             );
         }
-        if !menu && !paused && is_key_pressed(key_from_code(binds.arm)) {
+        if !menu && !paused
+            && (is_key_pressed(key_from_code(binds.arm))
+                || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.arm)))
+        {
             if drone.armed {
                 drone.armed = false;
             } else if thr < 0.08 {
