@@ -14393,6 +14393,7 @@ async fn main() {
     let mut rc_rxloss = false;
     let mut mp_client: Option<MpClient> = None;
     let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE
+    let mut explosions: Vec<(Vec3, f32)> = Vec::new();
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
     if let Some(o) = load_opts() {
@@ -16726,9 +16727,16 @@ async fn main() {
             && (is_key_pressed(key_from_code(binds.detonate))
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.detonate)))
         {
+            explosions.push((drone.pos, 0.0));
+            shake = 1.0;
+            hit_flash = 1.0;
             drone.crash(28.0, Vec3::Y);
             eprintln!("kamikaze: manual detonation!");
         }
+        for e in explosions.iter_mut() {
+            e.1 += dt;
+        }
+        explosions.retain(|e| e.1 < 1.4);
         if !paused && !photo && !spectate {
             let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
             if drone.finished {
@@ -16776,6 +16784,9 @@ async fn main() {
                         let d = drone.pos - peer.pos;
                         if d.length() < 1.2 {
                             let n = d.try_normalize().unwrap_or(Vec3::Y);
+                            explosions.push((drone.pos, 0.0));
+                            shake = 1.0;
+                            hit_flash = 1.0;
                             drone.crash(22.0, n);
                             break;
                         }
@@ -18426,6 +18437,18 @@ async fn main() {
         if quad_mesh_key != (set_drone_build, set_cam_tilt) {
             quad_mesh_key = (set_drone_build, set_cam_tilt);
             quad_mesh = build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]);
+        }
+        // Kamikaze 3D fireball explosions, smoke plumes & shockwave rings
+        for &(epos, et) in &explosions {
+            let k = (et / 1.4).clamp(0.0, 1.0);
+            let fade = 1.0 - k;
+            let core_r = 0.5 + k * 6.5;
+            let smoke_r = 1.0 + k * 10.5;
+            draw_sphere(epos, smoke_r, None, Color::new(0.16, 0.12, 0.10, fade * 0.55));
+            draw_sphere(epos, core_r, None, Color::new(1.0, (0.85 - k * 0.65).max(0.15), 0.08, fade * 0.90));
+            draw_sphere(epos, core_r * 0.45, None, Color::new(1.0, 0.98, 0.72, (1.0 - k * 1.8).max(0.0)));
+            let ring_r = 0.8 + k * 16.0;
+            draw_cylinder_wires(epos, ring_r, ring_r, 0.15, None, Color::new(1.0, 0.75, 0.35, fade * 0.8));
         }
         // Remote multiplayer drones
         if let Some(mp) = &mp_client {
