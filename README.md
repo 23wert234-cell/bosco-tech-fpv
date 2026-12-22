@@ -220,8 +220,8 @@ PCM device — quad-snd panics harmlessly on its own thread.
 
 Set your own keys or pad buttons in the key binding settings; no pad button is
 set at first. `F10` needs INSTANT REPLAY switched on in VIDEO SETTINGS. It is
-off by default because it keeps recording while you fly. Videos are AVI files
-with sound, or MP4 if `ffmpeg` is installed.
+off by default because it keeps recording while you fly. Videos are AVI files,
+or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Dev hooks (env)
 
