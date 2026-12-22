@@ -7926,13 +7926,6 @@ fn build_world_landmarks(pal: &Palette, terrain: &Terrain, gates: &[Gate], pad: 
         out = ground_and_prune_landmarks(build_landmarks(pal, terrain), terrain);
         out.retain(|(c, sz, col)| is_water(&(*c, *sz, *col)) || !box_blocks_course(*c, *sz, gates, pad));
     }
-    if pad.y > terrain.height(pad.x, pad.z) + 0.8 {
-        out.push((
-            Vec3::new(pad.x, pad.y - 0.35, pad.z),
-            Vec3::new(10.0, 0.7, 10.0),
-            Color::new(0.28, 0.30, 0.34, 1.0),
-        ));
-    }
     // Solid course-start pad tarmac/path strip along ground races so the start
     // path reads as physical textured ground with solid slab collision
     if !gates.is_empty() && pad.y <= terrain.height(pad.x, pad.z) + 0.8 {
