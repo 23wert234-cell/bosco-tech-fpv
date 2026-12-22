@@ -19,6 +19,7 @@ mod capture;
 #[cfg(target_arch = "wasm32")]
 #[path = "capture_web.rs"]
 mod capture;
+#[cfg(not(target_arch = "wasm32"))]
 mod gallery;
 mod nature;
 mod net;
@@ -14722,6 +14723,7 @@ fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<&Texture2D
 
 #[macroquad::main(conf)]
 async fn main() {
+    #[cfg(not(target_arch = "wasm32"))]
     if let Ok(dir) = std::env::var("TRYP_RENDER_DRONES") {
         gallery::run(&dir).await;
         std::process::exit(0);

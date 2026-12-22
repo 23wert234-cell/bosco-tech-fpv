@@ -56,7 +56,8 @@ src = "\n".join(p.read_text() for p in (repo / "src").glob("*.rs"))
 late, boot, files, sounds = world_files(), [], {}, []
 for p in sorted([*(repo / "assets").rglob("*"), *(repo / "data").rglob("*")]):
     name = str(p.relative_to(repo))
-    if not p.is_file() or p.suffix in {".ubulk", ".uasset", ".svg"} or re.match(r"data/(photos|screenshots|videos)/", name):
+    # (the aircraft models are inside the wasm)
+    if not p.is_file() or p.suffix in {".ubulk", ".uasset", ".svg"} or re.match(r"data/(photos|screenshots|videos|replays)/|assets/models/", name):
         continue
     if p.suffix == ".wav":
         sounds.append(p)
