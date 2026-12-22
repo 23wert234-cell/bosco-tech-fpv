@@ -1,11 +1,13 @@
 use crate::PlaySoundParams;
 
+#[link(wasm_import_module = "env")]
 extern "C" {
     fn audio_init();
     fn audio_add_buffer(content: *const u8, content_len: u32) -> u32;
     fn audio_play_buffer(buffer: u32, volume: f32, repeat: bool) -> u32;
     fn audio_source_is_loaded(buffer: u32) -> bool;
     fn audio_source_set_volume(buffer: u32, volume: f32);
+    fn audio_source_set_pitch(buffer: u32, pitch: f32);
     fn audio_source_stop(buffer: u32);
     fn audio_source_delete(buffer: u32);
     fn audio_playback_stop(playback: u32);
@@ -76,7 +78,9 @@ impl Sound {
         unsafe { audio_source_set_volume(self.0, volume) }
     }
 
-    pub fn set_pitch(&self, _ctx: &AudioContext, _pitch: f32) {}
+    pub fn set_pitch(&self, _ctx: &AudioContext, pitch: f32) {
+        unsafe { audio_source_set_pitch(self.0, pitch) }
+    }
 
     pub fn delete(&self, _ctx: &AudioContext) {
         unsafe { audio_source_delete(self.0) }

@@ -1,0 +1,1719 @@
+//! Multiplayer client; the protocol is described in docs/PROTOCOL.md.
+//!
+//! `link` moves messages on threads of its own, the rest runs in the game
+//! loop on what has already arrived. A browser build replaces only `link`.
+use super::*;
+#[cfg(target_arch = "wasm32")]
+use crate::platform::std;
+use std::collections::{BTreeMap, VecDeque};
+
+#[path = "../server/src/proto.rs"]
+pub mod proto;
+use proto::*;
+
+pub const DEFAULT_HOST: &str = "drones.timslinuxlab.com:80";
+const SEND_DT: f64 = 1.0 / 30.0;
+/// a parked aircraft only reports this often
+const IDLE_DT: f64 = 0.5;
+/// how long an aircraft is flown on by its last speed when poses are missing
+const EXTRAPOLATE: f64 = 0.25;
+/// other aircraft are drawn this much larger
+pub const PEER_SCALE: f32 = 2.4;
+/// TAB + 4..8
+pub const QUICK_CHAT: [&str; 5] = ["READY!", "NICE!", "GOOD RACE!", "ONE MOMENT", "SORRY!"];
+
+const GREEN: Color = Color::new(0.45, 1.0, 0.6, 1.0);
+const AMBER: Color = Color::new(1.0, 0.78, 0.25, 1.0);
+const GREY: Color = Color::new(0.65, 0.72, 0.80, 1.0);
+
+pub fn mode_name(mode: u8) -> &'static str {
+    ["RACING", "FREESTYLE", "KAMIKAZE", "DOGFIGHT"][mode.min(3) as usize]
+}
+
+/// Address to connect to and `Host` header: a scheme and path are dropped,
+/// the port is 80 unless given.
+pub fn parse_host(raw: &str) -> (String, String) {
+    let s = raw.trim();
+    let s = s.split_once("://").map_or(s, |(_, r)| r);
+    let s = s.split('/').next().unwrap_or(s).trim();
+    match s.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && !h.is_empty() => {
+            (s.to_string(), if p == "80" { h.to_string() } else { s.to_string() })
+        }
+        _ => (format!("{s}:80"), s.to_string()),
+    }
+}
+
+/// Seconds on a clock that never jumps.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn clock() -> f64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+#[cfg(target_arch = "wasm32")]
+pub fn clock() -> f64 {
+    macroquad::miniquad::date::now()
+}
+
+#[cfg(target_arch = "wasm32")]
+use crate::platform::random;
+#[cfg(not(target_arch = "wasm32"))]
+fn random() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(macroquad::miniquad::date::now().to_bits());
+    h.finish()
+}
+
+/// Name and server address, kept in multiplayer.json.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct Profile {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub host: String,
+}
+
+impl Profile {
+    pub fn load() -> Profile {
+        let mut p = data_paths("multiplayer.json")
+            .iter()
+            .find_map(|p| serde_json::from_slice::<Profile>(&std::fs::read(p).ok()?).ok())
+            .unwrap_or(Profile { name: String::new(), host: String::new() });
+        p.name = clean_text(&p.name, MAX_NAME);
+        p.host = clean_text(&p.host, 100);
+        if p.host.is_empty() {
+            p.host = DEFAULT_HOST.into();
+        }
+        if p.name.is_empty() {
+            p.name = format!("PILOT-{:04}", random() % 10_000);
+            p.save();
+        }
+        p
+    }
+
+    pub fn save(&self) {
+        if let Ok(js) = serde_json::to_string(self) {
+            let _ = data_paths("multiplayer.json").iter().any(|p| std::fs::write(p, &js).is_ok());
+        }
+    }
+
+    /// environment first (per mode, then for all), then the saved address
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn host_for(&self, mode: u8) -> String {
+        std::env::var(format!("TRYP_MP_HOST_{}", mode_name(mode))).or_else(|_| std::env::var("TRYP_MP_HOST")).unwrap_or_else(|_| self.host.clone())
+    }
+
+    /// the server the page came from
+    #[cfg(target_arch = "wasm32")]
+    pub fn host_for(&self, _mode: u8) -> String {
+        crate::platform::page_host()
+    }
+}
+
+pub enum Ev {
+    /// connected; the first message must be HELLO
+    Open,
+    /// received at (`clock`), one protocol message
+    Msg(f64, Vec<u8>),
+    /// why; the link tries again by itself
+    Down(String),
+}
+
+/// `Link::open(host, mode)`, `send(message)`, `recv() -> Option<Ev>`; closed
+/// when dropped. None of them ever waits.
+#[cfg(not(target_arch = "wasm32"))]
+mod link {
+    use super::*;
+    use std::io::{self, Read, Write};
+    use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+    use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    pub struct Link {
+        tx: Sender<Vec<u8>>,
+        rx: Receiver<Ev>,
+    }
+
+    impl Link {
+        pub fn open(host: &str, mode: u8) -> Link {
+            let (tx, out) = channel();
+            let (ev, rx) = channel();
+            let host = host.to_string();
+            std::thread::spawn(move || run(&host, mode, &out, &ev));
+            Link { tx, rx }
+        }
+
+        pub fn send(&self, m: Vec<u8>) {
+            let _ = self.tx.send(m);
+        }
+
+        pub fn recv(&self) -> Option<Ev> {
+            self.rx.try_recv().ok()
+        }
+    }
+
+    /// Shared by the two threads of a connection.
+    #[derive(Default)]
+    struct Shared {
+        why: Option<String>,
+        pong: Option<Vec<u8>>,
+        /// the other side speaks our protocol
+        good: bool,
+    }
+
+    fn run(host: &str, mode: u8, out: &Receiver<Vec<u8>>, ev: &Sender<Ev>) {
+        let (addr, host_hdr) = parse_host(host);
+        let secure = host.trim().starts_with("wss:") || host.trim().starts_with("https:");
+        // port 80 or a URL: probably a web server passing WebSockets on.
+        // Otherwise the plain protocol first, then the two in turn.
+        let only_ws = addr.ends_with(":80") || host.contains("://");
+        let mut ws = only_ws;
+        let mut wait = 0.5;
+        loop {
+            let sh = Arc::new(Mutex::new(Shared::default()));
+            let begin = clock();
+            let r = if secure { Err(io::Error::other("ONLY THE BROWSER VERSION CAN USE WSS / HTTPS")) } else { connect(&addr, &host_hdr, mode, ws) };
+            let why = match r {
+                Err(e) if e.kind() == io::ErrorKind::Other => e.to_string(),
+                Err(_) => "CAN'T REACH THE SERVER".to_string(),
+                Ok((s, rest)) => {
+                    let Ok(s2) = s.try_clone() else { continue };
+                    if ev.send(Ev::Open).is_err() {
+                        return;
+                    }
+                    let (sh2, ev2) = (sh.clone(), ev.clone());
+                    let reader = std::thread::spawn(move || {
+                        let why = read(s2, rest, ws, &sh2, &ev2).err().map_or("CONNECTION LOST".to_string(), |e| e.to_string());
+                        sh2.lock().unwrap().why = Some(why);
+                    });
+                    let gone = write(&s, out, ws, &sh);
+                    let _ = s.shutdown(Shutdown::Both);
+                    let _ = reader.join();
+                    if gone {
+                        return;
+                    }
+                    "CONNECTION LOST".to_string()
+                }
+            };
+            if ev.send(Ev::Down(why)).is_err() {
+                return;
+            }
+            if sh.lock().unwrap().good {
+                wait = if clock() - begin > 10.0 { 0.5 } else { (wait * 2.0f64).min(10.0) };
+            } else {
+                ws = only_ws || !ws;
+                wait = (wait * 1.5f64).min(5.0);
+            }
+            // messages for the lost connection are thrown away meanwhile
+            let until = clock() + wait;
+            while clock() < until {
+                if let Err(RecvTimeoutError::Disconnected) = out.recv_timeout(Duration::from_millis(100)) {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn connect(addr: &str, host_hdr: &str, mode: u8, ws: bool) -> io::Result<(TcpStream, Vec<u8>)> {
+        let mut last = io::Error::from(io::ErrorKind::NotFound);
+        let mut found = None;
+        for a in addr.to_socket_addrs()? {
+            match TcpStream::connect_timeout(&a, Duration::from_secs(4)) {
+                Ok(s) => {
+                    found = Some(s);
+                    break;
+                }
+                Err(e) => last = e,
+            }
+        }
+        let Some(mut s) = found else { return Err(last) };
+        s.set_nodelay(true)?;
+        s.set_write_timeout(Some(Duration::from_secs(5)))?;
+        s.set_read_timeout(Some(Duration::from_secs(5)))?;
+        if !ws {
+            s.write_all(&TCP_MAGIC)?;
+            return Ok((s, Vec::new()));
+        }
+        s.write_all(
+            format!(
+                "GET /ws?mode={} HTTP/1.1\r\nHost: {host_hdr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {}A==\r\n\r\n",
+                mode_name(mode),
+                // with the A 22 base64 characters: 16 bytes
+                format!("{:016x}{:05x}", random(), random() & 0xf_ffff)
+            )
+            .as_bytes(),
+        )?;
+        let mut buf = Vec::new();
+        let end = loop {
+            if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break i + 4;
+            }
+            let mut b = [0; 1024];
+            let n = s.read(&mut b)?;
+            if n == 0 || buf.len() > 8192 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            buf.extend(&b[..n]);
+        };
+        let rest = buf.split_off(end);
+        if !buf.starts_with(b"HTTP/1.1 101") {
+            return Err(io::Error::other("NO GAME SERVER THERE, OR AN OLD VERSION OF IT"));
+        }
+        Ok((s, rest))
+    }
+
+    fn take(s: &mut TcpStream, buf: &mut Vec<u8>, n: usize) -> io::Result<Vec<u8>> {
+        while buf.len() < n {
+            let mut b = [0; 4096];
+            match s.read(&mut b) {
+                Ok(0) => return Err(io::Error::other("CONNECTION LOST")),
+                Ok(k) => buf.extend(&b[..k]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return Err(io::Error::other("CONNECTION LOST")),
+            }
+        }
+        let rest = buf.split_off(n);
+        Ok(std::mem::replace(buf, rest))
+    }
+
+    fn read(mut s: TcpStream, mut buf: Vec<u8>, ws: bool, sh: &Mutex<Shared>, ev: &Sender<Ev>) -> io::Result<()> {
+        let strange = || io::Error::other("NO GAME SERVER THERE, OR AN OLD VERSION OF IT");
+        let mut first = true;
+        let mut part = Vec::new();
+        loop {
+            let h = take(&mut s, &mut buf, 2)?;
+            let m = if ws {
+                let n = match h[1] & 127 {
+                    127 => return Err(strange()),
+                    126 => {
+                        let l = take(&mut s, &mut buf, 2)?;
+                        u16::from_be_bytes([l[0], l[1]]) as usize
+                    }
+                    n => n as usize,
+                };
+                if h[1] & 0x80 != 0 || n + part.len() > MAX_S2C {
+                    return Err(strange());
+                }
+                let data = take(&mut s, &mut buf, n)?;
+                match h[0] & 15 {
+                    0 | 2 => part.extend(data),
+                    8 => return Ok(()),
+                    9 => {
+                        sh.lock().unwrap().pong = Some(data);
+                        continue;
+                    }
+                    _ => continue,
+                }
+                if h[0] & 0x80 == 0 {
+                    continue;
+                }
+                std::mem::take(&mut part)
+            } else {
+                let n = u16::from_le_bytes([h[0], h[1]]) as usize;
+                if n > MAX_S2C {
+                    return Err(strange());
+                }
+                take(&mut s, &mut buf, n)?
+            };
+            if std::mem::take(&mut first) {
+                if !matches!(m.first(), Some(0x81 | 0x82)) {
+                    return Err(strange());
+                }
+                sh.lock().unwrap().good = true;
+                // the server says something every 2 s
+                let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+            }
+            if ev.send(Ev::Msg(clock(), m)).is_err() {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Until the connection ends; true when the game dropped the `Link`.
+    fn write(mut s: &TcpStream, out: &Receiver<Vec<u8>>, ws: bool, sh: &Mutex<Shared>) -> bool {
+        let mut hello = false;
+        let mut last = clock();
+        let mut mask = random() | 1;
+        let mut buf = Vec::new();
+        let mut put = |buf: &mut Vec<u8>, op: u8, m: &[u8]| {
+            if !ws {
+                buf.extend((m.len() as u16).to_le_bytes());
+                buf.extend(m);
+                return;
+            }
+            buf.push(0x80 | op);
+            if m.len() < 126 {
+                buf.push(0x80 | m.len() as u8);
+            } else {
+                buf.push(0x80 | 126);
+                buf.extend((m.len() as u16).to_be_bytes());
+            }
+            mask ^= mask << 13;
+            mask ^= mask >> 7;
+            mask ^= mask << 17;
+            let k = (mask as u32).to_le_bytes();
+            buf.extend(k);
+            buf.extend(m.iter().enumerate().map(|(i, b)| b ^ k[i % 4]));
+        };
+        loop {
+            buf.clear();
+            let mut msgs = Vec::new();
+            match out.recv_timeout(Duration::from_millis(100)) {
+                Ok(m) => msgs.push(m),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return true,
+            }
+            msgs.extend(out.try_iter());
+            // of poses that piled up only the newest matters
+            let newest = msgs.iter().rposition(|m| m[0] == 2);
+            for (i, m) in msgs.iter().enumerate() {
+                // leftovers of an earlier connection
+                hello |= m[0] == 1;
+                if hello && (m[0] != 2 || Some(i) == newest) {
+                    put(&mut buf, 2, m);
+                }
+            }
+            {
+                let mut sh = sh.lock().unwrap();
+                if sh.why.is_some() {
+                    return false;
+                }
+                if let Some(p) = sh.pong.take().filter(|p| p.len() < 126) {
+                    put(&mut buf, 10, &p);
+                }
+            }
+            // the game may be busy loading a map
+            if hello && buf.is_empty() && clock() - last > 5.0 {
+                put(&mut buf, 2, &[0]);
+            }
+            if !buf.is_empty() {
+                last = clock();
+                if s.write_all(&buf).is_err() {
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+/// A WebSocket to `/ws` of the page's own server.
+#[cfg(target_arch = "wasm32")]
+mod link {
+    use super::*;
+    use crate::platform::{Link as Ws, LinkEvent};
+    use ::std::cell::Cell;
+
+    pub struct Link {
+        ws: Ws,
+        /// this connection has had its HELLO; the server wants nothing before
+        greeted: Cell<bool>,
+    }
+
+    impl Link {
+        pub fn open(_host: &str, mode: u8) -> Link {
+            Link { ws: Ws::open(&format!("/ws?mode={}", mode_name(mode))), greeted: Cell::new(false) }
+        }
+
+        pub fn send(&self, m: Vec<u8>) {
+            if self.greeted.get() || m.first() == Some(&1) {
+                self.greeted.set(true);
+                self.ws.send(&m);
+            }
+        }
+
+        pub fn recv(&self) -> Option<Ev> {
+            Some(match self.ws.recv()? {
+                LinkEvent::Open => {
+                    self.greeted.set(false);
+                    Ev::Open
+                }
+                LinkEvent::Msg(at, m) => Ev::Msg(at, m),
+                LinkEvent::Down(why) => {
+                    self.greeted.set(false);
+                    Ev::Down(why.into())
+                }
+            })
+        }
+    }
+}
+use link::Link;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pose {
+    pub pos: Vec3,
+    pub rot: Quat,
+    pub vel: Vec3,
+    pub rpm: f32,
+    /// roll, pitch, yaw stick
+    pub ctl: Vec3,
+    pub flags: u8,
+    jump: u8,
+}
+
+/// Poses with the local time they belong to.
+#[derive(Default)]
+pub struct Track(VecDeque<(f64, Pose)>);
+
+impl Track {
+    pub fn push(&mut self, t: f64, p: Pose) {
+        if self.0.back().is_some_and(|b| b.0 >= t) {
+            return;
+        }
+        self.0.push_back((t, p));
+        if self.0.len() > 64 {
+            self.0.pop_front();
+        }
+    }
+
+    /// Where it was at `t`: a curve through the poses around it, after the
+    /// last one a short way straight on.
+    pub fn at(&mut self, t: f64) -> Option<Pose> {
+        while self.0.len() > 2 && self.0[1].0 < t - 0.5 {
+            self.0.pop_front();
+        }
+        let i = self.0.iter().rposition(|s| s.0 <= t);
+        let (ta, a) = self.0[i.unwrap_or(0).min(self.0.len().checked_sub(1)?)];
+        let Some(i) = i else { return Some(a) };
+        let Some(&(tb, b)) = self.0.get(i + 1) else {
+            let still = a.flags & (F_ON_PAD | F_FINISHED) != 0;
+            let dt = if still { 0.0 } else { (t - ta).min(EXTRAPOLATE) as f32 };
+            return Some(Pose { pos: a.pos + a.vel * dt, ..a });
+        };
+        if a.jump != b.jump {
+            return Some(a);
+        }
+        // parked aircraft send rarely: it started moving just before `b`
+        let ta = if a.vel.length_squared() < 0.25 { ta.max(tb - 2.0 * SEND_DT) } else { ta };
+        let (dt, u) = ((tb - ta) as f32, ((t - ta) / (tb - ta)).clamp(0.0, 1.0) as f32);
+        let (u2, u3) = (u * u, u * u * u);
+        let pos = a.pos * (2.0 * u3 - 3.0 * u2 + 1.0)
+            + a.vel * (dt * (u3 - 2.0 * u2 + u))
+            + b.pos * (3.0 * u2 - 2.0 * u3)
+            + b.vel * (dt * (u3 - u2));
+        // where speed and distance disagree (a bounce), the curve would overshoot
+        let line = a.pos.lerp(b.pos, u);
+        let off = pos - line;
+        let pos = line + off.clamp_length_max(0.25 * (b.pos - a.pos).length() + 0.02);
+        Some(Pose {
+            pos,
+            rot: a.rot.slerp(b.rot, u).normalize(),
+            vel: a.vel.lerp(b.vel, u),
+            rpm: a.rpm + (b.rpm - a.rpm) * u,
+            ctl: a.ctl.lerp(b.ctl, u),
+            ..a
+        })
+    }
+}
+
+pub struct Peer {
+    pub name: String,
+    pub class: usize,
+    pub build: DroneBuild,
+    tilt: usize,
+    pub ping: u16,
+    track: Track,
+    /// how far behind it is shown, s
+    delay: f64,
+    /// highest age of recent poses on arrival, s
+    age: f64,
+    heard: f64,
+    /// what is drawn this frame; None until its first pose on this map
+    pub now: Option<Pose>,
+    /// propeller angle
+    spin: f32,
+}
+
+impl Peer {
+    fn new(name: String, craft: Craft) -> Peer {
+        let mut p = Peer {
+            name: String::new(),
+            class: 0,
+            build: DroneBuild::default(),
+            tilt: 0,
+            ping: 0,
+            track: Track::default(),
+            delay: 0.12,
+            age: 0.05,
+            heard: 0.0,
+            now: None,
+            spin: 0.0,
+        };
+        p.set(name, craft);
+        p
+    }
+
+    fn set(&mut self, name: String, craft: Craft) {
+        let c = craft.map(usize::from);
+        self.name = clean_text(&name, MAX_NAME);
+        self.class = c[0].min(DRONE_SPECS.len() - 1);
+        self.build = DroneBuild {
+            frame_style: c[1],
+            frame_col: c[2],
+            accent_col: c[3],
+            prop_style: c[4],
+            prop_col: c[5],
+            led_col: c[6],
+            cam_mount: c[7],
+            motor_kv: c[8],
+            batt_spec: c[9],
+        }
+        .clamped();
+        self.tilt = c[10].min(CAM_TILTS.len() - 1);
+    }
+
+    fn step(&mut self, now: f64, dt: f32) {
+        // enough to have a later pose at hand most of the time
+        let want = (self.age + SEND_DT + 0.01).clamp(0.05, 0.4);
+        self.age = (self.age - 0.01 * dt as f64).max(0.0);
+        self.delay += (want - self.delay).clamp(-0.02 * dt as f64, 0.2 * dt as f64);
+        self.now = self.track.at(now - self.delay);
+        if let Some(p) = &self.now {
+            // like Drone::update
+            self.spin = (self.spin + p.rpm * RPM_FULL / 60.0 * 4.0 * dt) % (1000.0 * std::f32::consts::TAU);
+        }
+    }
+
+    /// What to draw of it: nothing while it waits on the pad in the very
+    /// place we do.
+    fn beside(&self, me: Vec3) -> Option<Pose> {
+        self.now.filter(|p| p.flags & F_ON_PAD == 0 || p.pos.distance(me) > 0.5)
+    }
+
+    fn lost(&self) -> bool {
+        clock() - self.heard > 2.5
+    }
+}
+
+pub fn craft_of(class: usize, b: &DroneBuild, tilt: usize) -> Craft {
+    [class, b.frame_style, b.frame_col, b.accent_col, b.prop_style, b.prop_col, b.led_col, b.cam_mount, b.motor_kv, b.batt_spec, tilt].map(|v| v as u8)
+}
+
+/// The two meshes of another pilot's aircraft, in body space. The only place
+/// to change when aircraft get other models.
+fn peer_body_mesh(class: usize, build: DroneBuild, tilt_deg: f32) -> Mesh {
+    airframe::far_body_mesh(class, build, tilt_deg).unwrap_or_else(|| build_quad_mesh_custom(build, tilt_deg))
+}
+fn peer_props_mesh(class: usize, spin: f32, rpm: f32, build: DroneBuild) -> Mesh {
+    airframe::far_props_mesh(class, spin, rpm, build).unwrap_or_else(|| build_props_custom(spin, rpm, build))
+}
+
+/// server clock minus `clock()`, in ms
+#[derive(Default)]
+struct Sync {
+    offset: f64,
+    /// round trip, offset
+    samples: VecDeque<(f64, f64)>,
+    rtt: f64,
+}
+
+impl Sync {
+    /// sent and received on our clock (s), answered at `server` (ms)
+    fn add(&mut self, sent: f64, got: f64, server: u32) {
+        let rtt = (got - sent) * 1000.0;
+        // unwrap the server's 32 bits around what we expect
+        let guess = got * 1000.0 + self.offset;
+        let server = guess + (server as i64 - guess as i64) as u32 as i32 as f64 + rtt / 2.0;
+        self.samples.push_back((rtt, server - got * 1000.0));
+        if self.samples.len() > 10 {
+            self.samples.pop_front();
+        }
+        self.rtt = if self.rtt == 0.0 { rtt } else { self.rtt * 0.7 + rtt * 0.3 };
+        // the quickest answer had the least jitter in it
+        let best = self.samples.iter().fold((f64::MAX, 0.0), |a, b| if b.0 < a.0 { *b } else { a });
+        let d = best.1 - self.offset;
+        self.offset += if d.abs() > 50.0 || self.samples.len() < 4 { d } else { d * 0.2 };
+    }
+
+    fn server(&self, t: f64) -> u32 {
+        (t * 1000.0 + self.offset) as i64 as u32
+    }
+
+    /// our time of a moment on the server's clock
+    fn local(&self, server: u32, now: f64) -> f64 {
+        now + server.wrapping_sub(self.server(now)) as i32 as f64 / 1000.0
+    }
+}
+
+pub struct Vote {
+    pub current: String,
+    pub candidates: [String; 3],
+    pub votes: [u8; 3],
+    pub online: u8,
+    pub needed: u8,
+}
+
+pub struct RemoteBlast {
+    /// from before we came: no fireworks
+    pub old: bool,
+    pub pos: Vec3,
+    mask: u16,
+}
+
+pub struct NetClient {
+    link: Option<Link>,
+    pub mode: u8,
+    pub host: String,
+    key: u64,
+    name: String,
+    craft: Craft,
+    told: (String, Craft),
+    told_at: f64,
+    /// 0 until the server let us in
+    pub id: u16,
+    pub status: String,
+    refused: Option<String>,
+    sync: Sync,
+    ping_at: f64,
+    pings: u32,
+    pub peers: BTreeMap<u16, Peer>,
+    pub vote: Option<Vote>,
+    pub my_vote: Option<usize>,
+    epoch: u8,
+    since: u32,
+    /// epoch and map this game has loaded
+    loaded: Option<(u8, String)>,
+    /// blasts the loaded map already shows
+    shown: std::collections::HashSet<[u32; 3]>,
+    /// `id` that outlasts a lost connection
+    seat: u16,
+    /// round, phase, at
+    race: (u8, u8, u32),
+    my_round: Option<u8>,
+    sent_gate: usize,
+    pub standings: Vec<Standing>,
+    blasts: VecDeque<RemoteBlast>,
+    hit_by: Option<u16>,
+    log: VecDeque<(String, Color, f64)>,
+    next_send: f64,
+    last: Option<(f64, State)>,
+    jump: u8,
+    targets: Vec<f32>,
+    meshes: Vec<((usize, DroneBuild, usize), StaticMesh)>,
+    // Dogfight: health and flags of everybody, the round's limits, and what
+    // happened since the last frame
+    vitals: Vec<(u16, u8, u8)>,
+    rules: (u16, u32),
+    pub fight: Vec<S2C>,
+    /// when the poses on the screen were chosen
+    shown_at: f64,
+}
+
+impl NetClient {
+    pub fn connect(host: &str, mode: u8, name: &str, craft: Craft) -> NetClient {
+        eprintln!("mp: connecting to {host} [{}]", mode_name(mode));
+        NetClient {
+            link: Some(Link::open(host, mode)),
+            mode,
+            host: parse_host(host).0,
+            key: random(),
+            name: name.into(),
+            craft,
+            told: (name.into(), craft),
+            told_at: 0.0,
+            id: 0,
+            status: "CONNECTING...".into(),
+            refused: None,
+            sync: Sync::default(),
+            ping_at: 0.0,
+            pings: 0,
+            peers: BTreeMap::new(),
+            vote: None,
+            my_vote: None,
+            epoch: 0,
+            since: 0,
+            loaded: None,
+            shown: Default::default(),
+            seat: 0,
+            race: (0, P_WAIT, 0),
+            my_round: None,
+            sent_gate: 0,
+            standings: Vec::new(),
+            blasts: VecDeque::new(),
+            hit_by: None,
+            log: VecDeque::new(),
+            next_send: 0.0,
+            last: None,
+            jump: 0,
+            targets: Vec::new(),
+            meshes: Vec::new(),
+            vitals: Vec::new(),
+            rules: (0, 0),
+            fight: Vec::new(),
+            shown_at: 0.0,
+        }
+    }
+
+    pub fn online(&self) -> bool {
+        self.id != 0
+    }
+
+    pub fn ping_ms(&self) -> u32 {
+        self.sync.rtt.round() as u32
+    }
+
+    fn send(&self, m: C2S) {
+        if let Some(l) = self.link.as_ref().filter(|_| self.online()) {
+            l.send(m.encode());
+        }
+    }
+
+    pub fn name_of(&self, id: u16) -> &str {
+        if id == self.id { &self.name } else { self.peers.get(&id).map_or("?", |p| &p.name) }
+    }
+
+    fn note(&mut self, s: String, col: Color) {
+        eprintln!("mp: {s}");
+        self.log.push_back((s, col, clock()));
+        if self.log.len() > 6 {
+            self.log.pop_front();
+        }
+    }
+
+    /// Once per frame, first thing: takes in what has arrived.
+    pub fn poll(&mut self, dt: f32) {
+        while let Some(e) = self.link.as_ref().and_then(Link::recv) {
+            match e {
+                Ev::Open => {
+                    self.told = (self.name.clone(), self.craft);
+                    let m = C2S::Hello { version: VERSION, mode: self.mode, key: self.key, name: self.name.clone(), craft: self.craft };
+                    self.link.as_ref().unwrap().send(m.encode());
+                }
+                Ev::Msg(t, m) => {
+                    if let Some(m) = S2C::decode(&m) {
+                        self.message(t, m);
+                    }
+                }
+                Ev::Down(why) => {
+                    if self.online() {
+                        self.note("CONNECTION LOST, TRYING AGAIN".into(), AMBER);
+                    }
+                    self.id = 0;
+                    self.status = format!("{}, TRYING AGAIN", self.refused.take().unwrap_or(why));
+                    self.peers.clear();
+                }
+            }
+        }
+        let now = clock();
+        if self.online() && now >= self.ping_at {
+            // a few quick ones to set the clock
+            self.pings += 1;
+            self.ping_at = now + if self.pings < 6 { 0.15 } else { 1.0 };
+            self.send(C2S::Ping { t: (now * 1000.0) as i64 as u32, rtt: self.ping_ms().min(9999) as u16 });
+        }
+        if self.told != (self.name.clone(), self.craft) && now - self.told_at > 0.5 {
+            (self.told, self.told_at) = ((self.name.clone(), self.craft), now);
+            self.send(C2S::Profile { name: self.name.clone(), craft: self.craft });
+        }
+        self.shown_at = now;
+        for p in self.peers.values_mut() {
+            p.step(now, dt);
+        }
+    }
+
+    fn message(&mut self, t: f64, m: S2C) {
+        match m {
+            S2C::Welcome { mode, .. } if mode != self.mode => {
+                eprintln!("mp: put into mode {mode}");
+                self.status = format!("THIS SERVER HAS NO {} YET", mode_name(self.mode));
+                self.link = None;
+            }
+            S2C::Welcome { id, now, .. } => {
+                (self.id, self.seat) = (id, id);
+                self.status = "ONLINE".into();
+                self.sync = Sync { offset: now as f64 - t * 1000.0, ..Sync::default() };
+                (self.pings, self.ping_at) = (0, 0.0);
+                (self.last, self.sent_gate) = (None, 0);
+                self.peers.clear();
+                self.standings.clear();
+                self.blasts.clear();
+                eprintln!("mp: joined as {id}");
+            }
+            S2C::Reject { code, why } => {
+                eprintln!("mp: refused: {why}");
+                self.id = 0;
+                self.peers.clear();
+                self.status = clean_text(&why, 80);
+                self.refused = Some(self.status.clone());
+                if matches!(code, R_VERSION | R_REPLACED) {
+                    self.link = None;
+                }
+            }
+            S2C::Player { id, name, craft } => {
+                if id == self.id {
+                    // the server may have added a number
+                    return;
+                }
+                if let Some(p) = self.peers.get_mut(&id) {
+                    p.set(name, craft);
+                } else {
+                    let p = Peer::new(name, craft);
+                    // the first ones were here before us
+                    if self.pings > 3 {
+                        self.note(format!("{} JOINED", p.name), GREY);
+                    }
+                    self.peers.insert(id, p);
+                }
+            }
+            S2C::Left(id) => {
+                if let Some(p) = self.peers.remove(&id) {
+                    self.note(format!("{} LEFT", p.name), GREY);
+                }
+            }
+            S2C::States { list, .. } => {
+                for (id, s) in list {
+                    let ours = self.sync.local(s.t, t);
+                    let Some(p) = self.peers.get_mut(&id).filter(|_| s.epoch == self.epoch) else { continue };
+                    p.heard = t;
+                    p.age = p.age.max((t - ours).min(0.4));
+                    p.track.push(
+                        ours,
+                        Pose {
+                            pos: s.pos.into(),
+                            rot: Quat::from_array(s.rot),
+                            vel: s.vel.into(),
+                            rpm: s.rpm,
+                            ctl: s.ctl.into(),
+                            flags: s.flags,
+                            jump: s.jump,
+                        },
+                    );
+                }
+            }
+            S2C::Map { epoch, since, current, candidates, votes, online, needed } => {
+                if self.vote.as_ref().is_none_or(|v| v.candidates != candidates) {
+                    self.my_vote = None;
+                }
+                if epoch != self.epoch {
+                    for p in self.peers.values_mut() {
+                        (p.track, p.now) = (Track::default(), None);
+                    }
+                    self.blasts.clear();
+                }
+                (self.epoch, self.since) = (epoch, since);
+                self.vote = Some(Vote { current, candidates, votes, online, needed });
+            }
+            S2C::Race { round, phase, at } => self.race = (round, phase, at),
+            S2C::Standings { list, .. } => self.standings = list,
+            S2C::Blast { id, old, pos, mask } => {
+                if id != self.id || old {
+                    self.blasts.push_back(RemoteBlast { old, pos: pos.into(), mask });
+                }
+            }
+            S2C::Hit { victim, by } => {
+                if victim == self.id {
+                    self.hit_by = Some(by);
+                }
+                let s = format!("{} TOOK OUT {}", self.name_of(by), self.name_of(victim));
+                self.note(s, if victim == self.id { Color::new(1.0, 0.45, 0.35, 1.0) } else { AMBER });
+            }
+            S2C::Chat { id, text } => {
+                let s = format!("{}: {}", self.name_of(id), clean_text(&text, MAX_CHAT));
+                self.note(s, WHITE);
+            }
+            S2C::Pong { t: sent, now } => {
+                let ago = ((t * 1000.0) as i64 as u32).wrapping_sub(sent) as f64 / 1000.0;
+                if ago < 30.0 {
+                    self.sync.add(t - ago, t, now);
+                }
+            }
+            S2C::Vitals(l) => self.vitals = l,
+            S2C::Rules { kills, time } => self.rules = (kills, time),
+            // nobody takes them out while the game is paused
+            S2C::Shots(_) if self.fight.len() > 200 => {}
+            S2C::Shots(_) => self.fight.push(m),
+            S2C::Hurt { victim, hp, .. } => {
+                if let Some(v) = self.vitals.iter_mut().find(|v| v.0 == victim) {
+                    v.1 = hp;
+                }
+                self.fight.push(m);
+            }
+            S2C::Kill { victim, by, shot } => {
+                let (v, b) = (self.name_of(victim), self.name_of(by));
+                let s = match (by, shot) {
+                    (0, _) => format!("{v} CRASHED"),
+                    (_, true) => format!("{b} SHOT DOWN {v}"),
+                    _ => format!("{b} MADE {v} CRASH"),
+                };
+                let col = if victim == self.id { Color::new(1.0, 0.45, 0.35, 1.0) } else if by == self.id { GREEN } else { AMBER };
+                self.note(s, col);
+                self.fight.push(m);
+            }
+            S2C::Pings(l) => {
+                for (id, ms) in l {
+                    if let Some(p) = self.peers.get_mut(&id) {
+                        p.ping = ms;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The server's map, while this game has another one loaded.
+    pub fn map_to_load(&self) -> Option<&str> {
+        let v = self.vote.as_ref().filter(|_| self.online())?;
+        (!self.on_map()).then_some(&v.current)
+    }
+
+    fn on_map(&self) -> bool {
+        self.vote.as_ref().is_some_and(|v| self.loaded.as_ref().is_some_and(|l| (l.0, &l.1) == (self.epoch, &v.current)))
+    }
+
+    /// A world was set up, with these vehicles.
+    pub fn loaded(&mut self, world: &str, targets: &[KamiTarget]) {
+        self.loaded = Some((self.epoch, world.to_string()));
+        self.targets = targets.iter().map(|t| t.phase).collect();
+        self.last = None;
+        self.shown.clear();
+        // back on the pad anyway
+        self.my_round = Some(self.race.0);
+        self.sent_gate = 0;
+    }
+
+    /// true once when a new race begins: back to the pad
+    pub fn new_round(&mut self) -> bool {
+        let new = matches!(self.mode, 0 | 3) && self.online() && self.on_map() && self.my_round != Some(self.race.0);
+        if new {
+            self.my_round = Some(self.race.0);
+            self.sent_gate = 0;
+            self.standings.clear();
+        }
+        new
+    }
+
+    /// Racing: seconds until the start (negative after it); None while
+    /// there is no start to wait for yet.
+    pub fn start_in(&self) -> Option<f32> {
+        matches!(self.race.1, P_COUNTDOWN | P_RUNNING).then(|| self.until(self.race.2))
+    }
+
+    /// Which place around the pad is ours in Kamikaze.
+    pub fn seat(&self) -> u32 {
+        self.seat as u32
+    }
+
+    pub fn racing(&self) -> bool {
+        self.mode == 0 && self.online()
+    }
+
+    /// Health (0..100) and flags in Dogfight.
+    pub fn vital(&self, id: u16) -> (u8, u8) {
+        self.vitals.iter().find(|v| v.0 == id).map_or((100, 0), |v| (v.1, v.2))
+    }
+
+    /// Dogfight: a round is on and hits count.
+    pub fn fighting(&self) -> bool {
+        self.mode == 3 && self.online() && self.race.1 == P_RUNNING
+    }
+
+    /// Dogfight between two rounds: the vote is open without TAB.
+    pub fn voting(&self) -> bool {
+        self.mode == 3 && self.online() && self.race.1 == P_RESULTS
+    }
+
+    /// One shot, and whom it hit on this screen.
+    pub fn fire(&self, from: Vec3, to: Vec3, victim: Option<u16>) {
+        let seen = victim.and_then(|v| self.peers.get(&v)).map_or(0, |p| self.sync.server(self.shown_at - p.delay));
+        if self.on_map() {
+            self.send(C2S::Fire(Shot { t: self.sync.server(clock()), from: from.into(), to: to.into(), victim: victim.unwrap_or(0), seen }));
+        }
+    }
+
+    fn until(&self, at: u32) -> f32 {
+        at.wrapping_sub(self.sync.server(clock())) as i32 as f32 / 1000.0
+    }
+
+    pub fn cast_vote(&mut self, choice: usize) {
+        self.my_vote = Some(choice);
+        self.send(C2S::Vote(choice as u8));
+    }
+
+    pub fn chat(&self, text: &str) {
+        self.send(C2S::Chat(clean_text(text, MAX_CHAT)));
+    }
+
+    pub fn set_profile(&mut self, name: &str, craft: Craft) {
+        if self.name != name {
+            self.name = name.into();
+        }
+        self.craft = craft;
+    }
+
+    /// After the physics: reports the own aircraft at a fixed rate.
+    pub fn send_state(&mut self, d: &Drone, gates: usize, flags: u8, ctl: [f32; 3]) {
+        let now = clock();
+        if !self.online() || !self.on_map() || now < self.next_send {
+            return;
+        }
+        self.next_send = (self.next_send + SEND_DT).max(now);
+        let on = |b: bool, f: u8| if b { f } else { 0 };
+        let mut s = State {
+            t: self.sync.server(now),
+            epoch: self.epoch,
+            flags: flags
+                | on(d.armed, F_ARMED)
+                | on(d.crash_t > 0.0, F_CRASHED)
+                | on(d.finished, F_FINISHED)
+                | on(d.on_pad, F_ON_PAD)
+                | on(d.damaged, F_DAMAGED),
+            jump: self.jump,
+            gate: d.next.min(255) as u8,
+            pos: d.pos.into(),
+            rot: d.rot.into(),
+            vel: d.vel.into(),
+            rpm: d.rpm / RPM_FULL,
+            ctl,
+        };
+        if let Some((at, l)) = &self.last {
+            let dt = (now - at) as f32;
+            let moved = d.pos.distance(l.pos.into());
+            if moved > 2.0 + 2.0 * dt * d.vel.length().max(Vec3::from(l.vel).length()) {
+                self.jump = self.jump.wrapping_add(1);
+                s.jump = self.jump;
+            }
+            let same = moved < 1e-3 && d.rot.dot(Quat::from_array(l.rot)).abs() > 0.99999 && (s.flags, s.gate) == (l.flags, l.gate) && (s.rpm - l.rpm).abs() < 0.01;
+            if same && now - at < IDLE_DT {
+                return;
+            }
+        }
+        self.last = Some((now, s));
+        self.send(C2S::State(s));
+        let (round, phase, _) = self.race;
+        if self.mode == 0 && phase == P_RUNNING && self.my_round == Some(round) && d.next > self.sent_gate {
+            self.sent_gate = d.next;
+            let penalty = (d.crashes as f32 * CRASH_PENALTY_S * 1000.0) as u32;
+            self.send(C2S::Gate { round, n: d.next.min(255) as u8, total: gates.min(255) as u8, t: s.t, penalty });
+        }
+    }
+
+    /// Kamikaze: our own explosion. Vehicles it destroyed have just started
+    /// their respawn time.
+    pub fn send_blast(&mut self, pos: Vec3, targets: &[KamiTarget]) {
+        self.shown.insert(pos.to_array().map(f32::to_bits));
+        if self.on_map() {
+            let gone = |t: &KamiTarget| !t.alive && t.respawn_t == KAMIKAZE_TARGET_RESPAWN_S;
+            let mask = targets.iter().take(16).enumerate().fold(0, |m, (i, t)| m | (gone(t) as u16) << i);
+            self.send(C2S::Blast { pos: pos.into(), mask });
+        }
+    }
+
+    /// The next explosion of somebody else to show, each only once: after a
+    /// reconnect the server tells all of them again.
+    pub fn next_blast(&mut self) -> Option<RemoteBlast> {
+        if !self.on_map() {
+            return None;
+        }
+        std::iter::from_fn(|| self.blasts.pop_front()).find(|b| self.shown.insert(b.pos.to_array().map(f32::to_bits)))
+    }
+
+    /// Name of the pilot whose blast caught us.
+    pub fn take_hit(&mut self) -> Option<String> {
+        self.hit_by.take().map(|id| self.name_of(id).to_string())
+    }
+
+    /// Everybody sees the vehicles in the same place: their position only
+    /// depends on the server's clock.
+    pub fn sync_targets(&self, targets: &mut [KamiTarget], terr: &Terrain) {
+        if !self.online() || self.targets.len() != targets.len() {
+            return;
+        }
+        let t = -self.until(self.since) as f64;
+        for (v, p0) in targets.iter_mut().zip(&self.targets) {
+            let r = ((v.rx + v.rz) * 0.5).max(8.0);
+            v.phase = (*p0 as f64 + (v.speed * v.dir / r) as f64 * t).rem_euclid(std::f64::consts::TAU) as f32;
+            update_target_pose(v, terr);
+        }
+    }
+
+    // ---- drawing ----
+
+    /// The other aircraft, larger than life and with a light above them, so
+    /// that they can be seen from afar; inside the 3D pass.
+    pub fn draw_peers(&mut self, eye: Vec3, me: Vec3, night: bool) {
+        let mut fresh = 1;
+        let pulse = 0.5 + 0.5 * (get_time() as f32 * 5.0).sin();
+        let light = if self.mode == 2 { Color::new(1.0, 0.35, 0.15, 0.90) } else { Color::new(0.25, 0.92, 1.0, 0.90) };
+        for n in self.peers.values().filter_map(|p| p.now) {
+            draw_sphere(n.pos + Vec3::Y * (1.05 + pulse * 0.18), 0.24 + pulse * 0.08, None, light);
+        }
+        for p in self.peers.values() {
+            let Some(pose) = p.beside(me) else { continue };
+            let key = (p.class, p.build, p.tilt);
+            if !self.meshes.iter().any(|m| m.0 == key) {
+                // one new model per frame, so a full room doesn't stutter
+                if fresh == 0 {
+                    continue;
+                }
+                fresh -= 1;
+                if self.meshes.len() >= 2 * 32 {
+                    let peers = &self.peers;
+                    self.meshes.retain(|m| peers.values().any(|p| m.0 == (p.class, p.build, p.tilt)));
+                }
+                self.meshes.push((key, StaticMesh::new(&peer_body_mesh(p.class, p.build, CAM_TILTS[p.tilt]))));
+            }
+            let body = &self.meshes.iter().find(|m| m.0 == key).unwrap().1;
+            let scale = DRONE_SPECS[p.class].vis_scale.max(1.0) * PEER_SCALE;
+            // drawn bigger than it flies, a parked plane would sink to its wings
+            let belly = wing_model::half_size(p.class).map_or(0.0, |h| h.y);
+            let up = Vec3::Y * belly * (scale / DRONE_SPECS[p.class].vis_scale - 1.0);
+            let m = Mat4::from_scale_rotation_translation(Vec3::splat(scale), pose.rot, pose.pos + up);
+            unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+            body.draw();
+            // propellers smaller than a pixel aren't worth building
+            if pose.pos.distance(eye) < 120.0 * scale {
+                draw_mesh(&peer_props_mesh(p.class, p.spin, pose.rpm, p.build));
+                if night && p.build.led_col != 5 && !is_wing(p.class) {
+                    let [r, g, b] = LED_COLORS[p.build.led_col];
+                    for a in motor_angles(p.build.frame_style) {
+                        draw_cube(vec3(a.sin() * QUAD_ARM * 1.13, 0.006, a.cos() * QUAD_ARM * 1.13), Vec3::splat(0.013), None, Color::new(r, g, b, 1.0));
+                    }
+                }
+            }
+            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        }
+    }
+
+    /// Name and distance above every aircraft, an arrow at the screen's edge
+    /// for near ones out of view.
+    pub fn draw_tags(&self, view: Mat4, from: Vec3, me: Vec3) {
+        let (w, h) = (screen_width(), screen_height());
+        for p in self.peers.values() {
+            let Some(pose) = p.beside(me) else { continue };
+            let dist = pose.pos.distance(from);
+            let a = (1.15 - dist / 700.0).clamp(0.0, 0.9);
+            if a <= 0.0 {
+                continue;
+            }
+            let col = if pose.flags & F_CRASHED != 0 { Color::new(1.0, 0.45, 0.35, a) } else { Color::new(0.55, 0.9, 1.0, a) };
+            let c = view * (pose.pos + Vec3::Y * 1.6).extend(1.0);
+            let (x, y) = (c.x / c.w.abs().max(1e-4), -c.y / c.w.abs().max(1e-4));
+            if c.w > 0.0 && x.abs() < 1.0 && y.abs() < 1.0 {
+                let (sx, sy) = ((x + 1.0) * 0.5 * w, (y + 1.0) * 0.5 * h - 8.0);
+                let size = (20.0 - dist / 40.0).clamp(13.0, 20.0);
+                let text = if dist < 15.0 { p.name.clone() } else { format!("{} {dist:.0}m", p.name) };
+                let tw = measure_text(&text, None, size as u16, 1.0).width;
+                hud_text(&text, sx - tw * 0.5, sy - 6.0, size, col);
+                draw_triangle(vec2(sx - 4.0, sy - 3.0), vec2(sx + 4.0, sy - 3.0), vec2(sx, sy + 2.0), col);
+            } else if dist < 120.0 {
+                let d = vec2(x * w, y * h).normalize_or(vec2(0.0, 1.0));
+                let k = ((w * 0.5 - 24.0) / d.x.abs().max(1e-4)).min((h * 0.5 - 24.0) / d.y.abs().max(1e-4));
+                let at = vec2(w, h) * 0.5 + d * k;
+                let n = vec2(-d.y, d.x) * 6.0;
+                draw_triangle(at + d * 9.0, at + n, at - n, Color::new(col.r, col.g, col.b, a * (1.0 - dist / 130.0)));
+            }
+        }
+    }
+
+    pub fn positions(&self) -> Vec<Vec3> {
+        self.peers.values().filter_map(|p| p.now.map(|n| n.pos)).collect()
+    }
+
+    /// Order of the race (or points), and what was said and happened.
+    pub fn draw_hud(&self, gates: usize) {
+        let now = clock();
+        let sh = screen_height();
+        let left = |a: f32| Color::new(1.0, 1.0, 1.0, a);
+        for (i, (text, col, at)) in self.log.iter().rev().enumerate() {
+            let a = (9.0 - (now - at) as f32).clamp(0.0, 1.0);
+            if a > 0.0 {
+                hud_text(text, 16.0, sh - 218.0 - i as f32 * 20.0, 16.0, Color::new(col.r, col.g, col.b, a));
+            }
+        }
+        if !self.online() || self.mode == 1 || self.standings.is_empty() {
+            return;
+        }
+        let me = self.standings.iter().position(|s| s.id == self.id);
+        let title = match (self.mode, me) {
+            (0, Some(i)) => format!("POSITION {}/{}", i + 1, self.standings.len()),
+            (0, None) => "RACE".into(),
+            (3, _) => "KILLS / DEATHS".into(),
+            _ => "POINTS".into(),
+        };
+        let mut y = 152.0;
+        hud_text(&title, 16.0, y, 20.0, GREEN);
+        let first = self.standings[0];
+        for (i, s) in self.standings.iter().enumerate() {
+            // the first six and always oneself
+            if i >= 6 && s.id != self.id {
+                continue;
+            }
+            y += 19.0;
+            let value = if self.mode == 2 {
+                s.n.to_string()
+            } else if self.mode == 3 {
+                format!("{} / {}", s.n, s.time)
+            } else if s.flags & 1 != 0 {
+                format!("{:.2}", s.time as f32 / 1000.0)
+            } else if s.n == first.n && i > 0 && s.n > 0 {
+                format!("+{:.2}", s.time.saturating_sub(first.time) as f32 / 1000.0)
+            } else {
+                format!("{}/{gates}", s.n)
+            };
+            let col = if s.id == self.id { GREEN } else { left(0.88) };
+            hud_text(&format!("{:>2} {:<16} {value}", i + 1, self.name_of(s.id)), 16.0, y, 16.0, col);
+        }
+    }
+
+    /// Below the countdown and on the results: what is being waited for.
+    pub fn race_note(&self, finished: bool) -> Option<String> {
+        if self.mode == 3 {
+            let left = self.until(self.race.2).max(0.0).ceil();
+            return Some(match self.race.1 {
+                _ if !self.online() => "NO CONNECTION  -  THE GUNS WORK, WAITING FOR THE SERVER".into(),
+                P_WAIT if self.peers.is_empty() => "WAITING FOR OTHER PILOTS  -  THE GUNS WORK".into(),
+                P_WAIT => "WAITING FOR THE OTHERS TO LOAD THE MAP".into(),
+                P_COUNTDOWN => format!("THE FIGHT STARTS IN {left:.0}"),
+                P_RESULTS => format!("ROUND OVER  -  NEXT ONE IN {left:.0} s"),
+                _ => {
+                    let s = (self.rules.1 as f32 / 1000.0 + self.until(self.race.2)).max(0.0) as u32;
+                    let best = self.standings.first().map_or(0, |s| s.n);
+                    format!("{}:{:02}  -  {best} OF {} KILLS", s / 60, s % 60, self.rules.0)
+                }
+            });
+        }
+        if !self.racing() {
+            return None;
+        }
+        match self.race.1 {
+            P_WAIT => Some("WAITING FOR ALL PILOTS".into()),
+            P_COUNTDOWN if finished => Some("NEXT RACE".into()),
+            P_RUNNING if finished => Some("WAITING FOR THE OTHERS TO FINISH".into()),
+            P_RESULTS => Some(format!("RACE OVER  -  NEXT ONE IN {:.0} s", self.until(self.race.2).max(0.0).ceil())),
+            _ => None,
+        }
+    }
+
+    /// Final order in the middle of the screen between two races.
+    pub fn draw_results(&self) {
+        if !(self.racing() || self.mode == 3 && self.online()) || self.race.1 != P_RESULTS || self.standings.is_empty() {
+            return;
+        }
+        let rows = self.standings.len().min(10);
+        let vote = self.vote.as_ref().filter(|_| self.mode == 3);
+        let (w, h) = (420.0, 58.0 + rows as f32 * 22.0 + if vote.is_some() { 100.0 } else { 0.0 });
+        let mid = if vote.is_some() { screen_height() * 0.5 } else { screen_height() - 210.0 };
+        let (x, y) = ((screen_width() - w) * 0.5, mid - h * 0.5);
+        panel(x, y, w, h, GREEN);
+        draw_text("RESULTS", x + 16.0, y + 28.0, 22.0, WHITE);
+        for (i, s) in self.standings.iter().take(rows).enumerate() {
+            let ry = y + 54.0 + i as f32 * 22.0;
+            let col = if s.id == self.id { GREEN } else { WHITE };
+            let time = if self.mode == 3 { format!("{} / {}", s.n, s.time) } else if s.flags & 1 != 0 { format!("{:.2} s", s.time as f32 / 1000.0) } else { format!("DNF ({} GATES)", s.n) };
+            draw_text(&format!("{}.  {}", i + 1, self.name_of(s.id)), x + 16.0, ry, 18.0, col);
+            draw_text(&time, x + 270.0, ry, 18.0, col);
+        }
+        if let Some(v) = vote {
+            draw_text("KILLS / DEATHS", x + 270.0, y + 28.0, 14.0, GREY);
+            let vy = y + h - 82.0;
+            draw_text("NEXT MAP  -  PRESS [1] [2] [3], MOST VOTES WIN", x + 16.0, vy, 15.0, GREEN);
+            for i in 0..3 {
+                let ry = vy + 22.0 + i as f32 * 21.0;
+                let col = if self.my_vote == Some(i) { GREEN } else { WHITE };
+                draw_text(&format!("[{}]  {}", i + 1, v.candidates[i].to_uppercase()), x + 16.0, ry, 17.0, col);
+                draw_text(&v.votes[i].to_string(), x + 270.0, ry, 17.0, col);
+            }
+        }
+    }
+
+    fn state_text(&self) -> (String, Color) {
+        if self.online() {
+            (format!("ONLINE  ·  {} ms", self.ping_ms()), GREEN)
+        } else {
+            (self.status.clone(), AMBER)
+        }
+    }
+
+    /// The list shown while TAB is held.
+    pub fn draw_tab_list(&self, world: &str, d: &Drone, terr: &Terrain) {
+        let (sw, sh) = (screen_width(), screen_height());
+        let max = 12;
+        let shown = self.peers.len().min(max);
+        let extra = self.peers.len() - shown;
+        let vote_h = if self.vote.is_some() { 112.0 } else { 0.0 };
+        let (pw, row_h) = (620.0f32.min(sw - 32.0), if shown > 8 { 22.0 } else { 27.0 });
+        let ph = 130.0 + (1 + shown + usize::from(extra > 0)) as f32 * row_h + vote_h;
+        let (px, py) = ((sw - pw) * 0.5, ((sh - ph) * 0.5).max(4.0));
+        let (state, accent) = self.state_text();
+        panel(px, py, pw, ph, accent);
+        draw_text(&format!("MULTIPLAYER  ·  {}  ·  {}", mode_name(self.mode), world.to_uppercase()), px + 18.0, py + 30.0, 22.0, WHITE);
+        draw_text(&format!("{}  ·  {} PILOTS  ·  {state}", self.host, self.peers.len() + 1), px + 18.0, py + 52.0, 15.0, accent);
+        let cols = [px + 18.0, px + 190.0, px + 256.0, px + 318.0, px + 416.0, px + pw - 76.0];
+        let hy = py + 76.0;
+        let row = |y: f32, size: f32, col: Color, v: [&str; 6]| {
+            for (x, t) in cols.iter().zip(v) {
+                draw_text(t, *x, y, size, col);
+            }
+        };
+        // in a dogfight the scores matter, not where the others are
+        let fight = self.mode == 3;
+        let place = |id: u16| self.standings.iter().position(|s| s.id == id);
+        let score = |id: u16| place(id).map_or(("0".into(), "0".into()), |i| (self.standings[i].n.to_string(), self.standings[i].time.to_string()));
+        row(hy, 14.0, GREY, ["PILOT", if fight { "KILLS" } else { "DIST" }, if fight { "DEATHS" } else { "ALT" }, "STATUS", "AIRCRAFT", "PING"]);
+        let line = Color::new(1.0, 1.0, 1.0, 0.16);
+        draw_line(px + 14.0, hy + 6.0, px + pw - 14.0, hy + 6.0, 1.0, line);
+        let alt = |p: Vec3| format!("{:.0} m", (p.y - terr.floor(p)).max(0.0));
+        let y0 = hy + 26.0;
+        // oneself first; by score in a dogfight
+        let mut order: Vec<Option<u16>> = std::iter::once(None).chain(self.peers.keys().map(|&i| Some(i))).collect();
+        if fight {
+            order.sort_by_key(|i| place(i.unwrap_or(self.id)).unwrap_or(usize::MAX));
+            // the last row is ours if we are further down
+            if let Some(i) = order.iter().position(|i| i.is_none()).filter(|&i| i > shown) {
+                order.swap(i, shown);
+            }
+        }
+        for (i, id) in order.into_iter().take(1 + shown).enumerate() {
+            let y = y0 + i as f32 * row_h;
+            let Some((id, p)) = id.and_then(|i| Some((i, self.peers.get(&i)?))) else {
+                draw_rectangle(px + 10.0, y - 17.0, pw - 20.0, 23.0, Color::new(0.45, 1.0, 0.6, 0.10));
+                let flags = if d.crash_t > 0.0 { F_CRASHED } else { 0 }
+                    | if d.finished { F_FINISHED } else { 0 }
+                    | if d.armed { F_ARMED } else { 0 }
+                    | if d.on_pad { F_ON_PAD } else { 0 };
+                let ping = if self.online() { format!("{} ms", self.ping_ms()) } else { "-".into() };
+                let (a, b) = if fight { score(self.id) } else { ("-".into(), alt(d.pos)) };
+                row(y, 16.0, GREEN, [&format!("{} (YOU)", self.name), &a, &b, status(flags), short_class(self.craft[0] as usize), &ping]);
+                continue;
+            };
+            let (dist, alt, state) = match p.now {
+                Some(n) => (format!("{:.0} m", n.pos.distance(d.pos)), alt(n.pos), if p.lost() { "NO SIGNAL" } else { status(n.flags) }),
+                None => ("-".into(), "-".into(), "LOADING"),
+            };
+            let (a, b) = if fight { score(id) } else { (dist, alt) };
+            let ping = if p.ping > 0 { format!("{} ms", p.ping) } else { "-".into() };
+            row(y, 16.0, Color::new(0.86, 0.90, 0.95, 1.0), [&p.name, &a, &b, state, short_class(p.class), &ping]);
+        }
+        if extra > 0 {
+            draw_text(&format!("+ {extra} more pilots"), cols[0], y0 + (1 + shown) as f32 * row_h, 15.0, GREY);
+        }
+        if let Some(v) = &self.vote {
+            let vy = py + ph - 134.0;
+            draw_line(px + 14.0, vy, px + pw - 14.0, vy, 1.0, line);
+            draw_text(&format!("MAP VOTE (51% = {}/{} VOTES)  ·  PRESS [1] / [2] / [3]", v.needed, v.online), px + 18.0, vy + 20.0, 14.0, accent);
+            for i in 0..3 {
+                let y = vy + 42.0 + i as f32 * 22.0;
+                let mine = self.my_vote == Some(i);
+                let (bx, bw) = (px + 260.0, pw - 350.0);
+                let frac = (v.votes[i] as f32 / v.needed.max(1) as f32).min(1.0);
+                draw_rectangle(bx, y - 12.0, bw, 13.0, Color::new(0.12, 0.16, 0.22, 1.0));
+                draw_rectangle(bx, y - 12.0, bw * frac, 13.0, if mine { Color::new(0.45, 1.0, 0.6, 0.9) } else { Color::new(0.35, 0.72, 0.95, 0.85) });
+                let col = if mine { GREEN } else { WHITE };
+                draw_text(&format!("[{}] {}", i + 1, v.candidates[i].to_uppercase()), px + 18.0, y, 16.0, col);
+                draw_text(&format!("{}/{}", v.votes[i], v.needed), bx + bw + 12.0, y, 15.0, col);
+            }
+        }
+        let chat: Vec<String> = QUICK_CHAT.iter().enumerate().map(|(i, t)| format!("[{}] {t}", i + 4)).collect();
+        draw_text(&format!("SAY  {}", chat.join("  ")), px + 18.0, py + ph - 28.0, 14.0, GREY);
+        draw_text("HOLD [TAB] TO VIEW  ·  RESTART DISABLED IN MULTIPLAYER", px + 18.0, py + ph - 10.0, 13.0, Color::new(0.60, 0.68, 0.75, 0.85));
+    }
+
+    /// Status and pilots beside the menu's list.
+    pub fn draw_menu_panel(&self, x: f32, y: f32) {
+        let w = 330.0f32.min(screen_width() - x - 12.0);
+        let rows = (self.peers.len() + 1).min(11);
+        let (state, accent) = self.state_text();
+        panel(x, y, w, 84.0 + rows as f32 * 22.0, accent);
+        draw_text(&format!("{} SERVER", mode_name(self.mode)), x + 14.0, y + 26.0, 20.0, WHITE);
+        draw_text(&self.host, x + 14.0, y + 44.0, 14.0, GREY);
+        // long reasons in two lines
+        let cut = state.char_indices().filter(|(i, c)| *c == ' ' && *i < 40).last().map_or(state.len(), |c| c.0);
+        let (a, b) = if state.chars().count() > 40 { state.split_at(cut) } else { (state.as_str(), "") };
+        draw_text(a, x + 14.0, y + 62.0, 15.0, accent);
+        draw_text(b.trim(), x + 14.0, y + 78.0, 15.0, accent);
+        if !self.online() {
+            return;
+        }
+        draw_text(&format!("{} (YOU)", self.name), x + 14.0, y + 90.0, 17.0, GREEN);
+        draw_text(&format!("{} ms", self.ping_ms()), x + w - 74.0, y + 90.0, 17.0, GREEN);
+        for (i, p) in self.peers.values().enumerate().take(rows - 1) {
+            let ry = y + 112.0 + i as f32 * 22.0;
+            draw_text(&p.name, x + 14.0, ry, 17.0, WHITE);
+            draw_text(&format!("{} ms", p.ping), x + w - 74.0, ry, 17.0, GREY);
+        }
+    }
+}
+
+fn panel(x: f32, y: f32, w: f32, h: f32, edge: Color) {
+    draw_rectangle(x, y, w, h, Color::new(0.04, 0.06, 0.09, 0.90));
+    draw_rectangle_lines(x, y, w, h, 1.5, Color::new(edge.r, edge.g, edge.b, 0.85));
+}
+
+fn status(flags: u8) -> &'static str {
+    match flags {
+        f if f & F_CRASHED != 0 => "CRASHED",
+        f if f & F_FINISHED != 0 => "FINISHED",
+        f if f & F_MENU != 0 => "IN MENU",
+        f if f & F_ARMED == 0 => "DISARMED",
+        f if f & F_ON_PAD != 0 => "ARMED",
+        _ => "FLYING",
+    }
+}
+
+/// class name without the weight
+fn short_class(class: usize) -> &'static str {
+    DRONE_SPECS[class.min(DRONE_SPECS.len() - 1)].name.split(" (").next().unwrap_or("")
+}
+
+/// Somebody else's blast takes the vehicles it took there.
+pub fn destroy_targets(b: &RemoteBlast, targets: &mut [KamiTarget], debris: &mut Vec<(Vec3, Vec3, Vec3, Color, f32)>, seed: &mut u32) {
+    for (i, t) in targets.iter_mut().enumerate().take(16) {
+        // an old client can't tell which ones: those in reach, like it does itself
+        let near = b.mask == MASK_UNKNOWN && aabb_within_blast(t.pos, t.half, b.pos, KAMIKAZE_BLAST_R);
+        if (near || b.mask & 1 << i != 0) && t.alive {
+            t.alive = false;
+            t.respawn_t = KAMIKAZE_TARGET_RESPAWN_S;
+            spawn_blast_debris(debris, t.pos, b.pos, t.col, 8, 0.45, seed);
+        }
+    }
+}
+
+/// Typing into a menu row: characters, backspace, Ctrl+V. Some(true) when
+/// Enter ended it, Some(false) for Escape.
+pub fn edit_text(text: &mut String, max: usize) -> Option<bool> {
+    let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+    while let Some(c) = get_char_pressed() {
+        if !ctrl && !c.is_control() && !clean_text(&c.to_string(), 1).is_empty() | (c == ' ') && text.chars().count() < max {
+            text.push(c);
+        }
+    }
+    if ctrl && is_key_pressed(KeyCode::V) {
+        let clip = macroquad::miniquad::window::clipboard_get().unwrap_or_default();
+        *text = clean_text(&format!("{text}{clip}"), max);
+    }
+    if is_key_pressed(KeyCode::Backspace) {
+        text.pop();
+    }
+    if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
+        return Some(true);
+    }
+    is_key_pressed(KeyCode::Escape).then_some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pose(pos: Vec3, vel: Vec3) -> Pose {
+        Pose { pos, rot: Quat::IDENTITY, vel, rpm: 0.5, ctl: Vec3::ZERO, flags: F_ARMED, jump: 0 }
+    }
+
+    #[test]
+    fn peers_move_smoothly_between_and_shortly_after_poses() {
+        // a circle flown at 20 m/s, 15 poses per second
+        let at = |t: f64| {
+            let (s, c) = (t as f32 * 2.0).sin_cos();
+            pose(vec3(c, 0.0, s) * 10.0, vec3(-s, 0.0, c) * 20.0)
+        };
+        let mut tr = Track::default();
+        for i in 0..30 {
+            tr.push(i as f64 / 15.0, at(i as f64 / 15.0));
+        }
+        for i in 0..190 {
+            let t = 1.0 + i as f64 / 210.0;
+            let p = tr.at(t).unwrap();
+            assert!(p.pos.distance(at(t).pos) < 0.02, "{t} {}", p.pos.distance(at(t).pos));
+        }
+        // late poses: flown on for a moment, then it waits
+        let end = 29.0 / 15.0;
+        assert!(tr.at(end + 0.05).unwrap().pos.distance(at(end + 0.05).pos) < 0.1);
+        let far = tr.at(end + 5.0).unwrap().pos;
+        assert!((far.distance(at(end).pos) - 20.0 * EXTRAPOLATE as f32).abs() < 1e-3);
+        // out of order: ignored
+        tr.push(0.5, pose(Vec3::splat(1e3), Vec3::ZERO));
+        assert_eq!(tr.at(end + 5.0).unwrap().pos, far);
+        assert!(Track::default().at(1.0).is_none());
+    }
+
+    #[test]
+    fn teleports_and_starts_from_rest_are_not_smeared() {
+        let mut tr = Track::default();
+        tr.push(0.0, pose(Vec3::ZERO, Vec3::ZERO));
+        tr.push(0.033, Pose { jump: 1, ..pose(Vec3::X * 100.0, Vec3::ZERO) });
+        assert_eq!(tr.at(0.03).unwrap().pos, Vec3::ZERO);
+        assert_eq!(tr.at(0.034).unwrap().pos, Vec3::X * 100.0);
+        // parked for half a second, then off
+        let mut tr = Track::default();
+        tr.push(0.0, pose(Vec3::ZERO, Vec3::ZERO));
+        tr.push(0.5, pose(Vec3::X, Vec3::X * 10.0));
+        assert_eq!(tr.at(0.4).unwrap().pos, Vec3::ZERO);
+        // a hit against a wall doesn't throw it through
+        let mut tr = Track::default();
+        tr.push(0.0, pose(Vec3::ZERO, Vec3::X * 60.0));
+        tr.push(0.1, pose(Vec3::X * 0.5, Vec3::X * -5.0));
+        assert!((0..10).all(|i| tr.at(i as f64 / 100.0).unwrap().pos.x < 0.7));
+    }
+
+    #[test]
+    fn server_clock_from_jittery_pings_and_over_the_wrap() {
+        let mut s = Sync::default();
+        let offset = 4_294_967_000.0 - 100_000.0;
+        for i in 0..40 {
+            let sent = 100.0 + i as f64;
+            // 20 ms each way, sometimes much more on one side
+            let extra = if i % 3 == 1 { 0.3 } else { 0.0 };
+            let server = ((sent + 0.02 + extra) * 1000.0 + offset) as u64 as u32;
+            s.add(sent, sent + 0.04 + extra, server);
+            if i > 2 {
+                let err = s.server(sent).wrapping_sub((sent * 1000.0 + offset) as u64 as u32) as i32;
+                assert!(err.abs() < 3, "{i}: {err}");
+            }
+        }
+        assert!((s.local(s.server(139.0), 139.5) - 139.0).abs() < 0.003);
+    }
+
+    #[test]
+    fn host_names() {
+        for (raw, addr, hdr) in [
+            ("drones.timslinuxlab.com", "drones.timslinuxlab.com:80", "drones.timslinuxlab.com"),
+            ("http://drones.timslinuxlab.com:7779/sync", "drones.timslinuxlab.com:7779", "drones.timslinuxlab.com:7779"),
+            (" 192.168.1.10:80 ", "192.168.1.10:80", "192.168.1.10"),
+            ("ws://[::1]:7777/ws", "[::1]:7777", "[::1]:7777"),
+        ] {
+            assert_eq!(parse_host(raw), (addr.to_string(), hdr.to_string()));
+        }
+    }
+
+    #[test]
+    fn a_strangers_aircraft_is_always_drawable() {
+        let p = Peer::new("\u{7}BAD\u{202e}".into(), [255; 11]);
+        assert_eq!(p.name, "BAD");
+        assert_eq!((p.class, p.build, p.tilt), (DRONE_SPECS.len() - 1, p.build.clamped(), CAM_TILTS.len() - 1));
+        let b = DroneBuild { frame_style: 3, prop_col: 5, ..Default::default() };
+        let p = Peer::new("A".into(), craft_of(10, &b, 4));
+        assert_eq!((p.class, p.build, p.tilt), (10, b, 4));
+    }
+
+    /// a client without a connection that was just let in
+    fn joined(mode: u8) -> NetClient {
+        let mut c = NetClient::connect("127.0.0.1:1", mode, "ME", [5; 11]);
+        c.link = None;
+        c.message(1.0, S2C::Welcome { version: VERSION, id: 7, mode, now: 1000 });
+        let m = |epoch, current: &str| S2C::Map {
+            epoch,
+            since: 0,
+            current: current.into(),
+            candidates: ["A".into(), "B".into(), "C".into()],
+            votes: [0; 3],
+            online: 1,
+            needed: 1,
+        };
+        c.message(1.0, m(1, "Paris"));
+        c
+    }
+
+    #[test]
+    fn everybody_flies_the_servers_map() {
+        let mut c = joined(0);
+        assert_eq!(c.map_to_load(), Some("Paris"));
+        c.loaded("Paris", &[]);
+        assert_eq!(c.map_to_load(), None);
+        let vote = |epoch, current: &str| S2C::Map {
+            epoch,
+            since: 0,
+            current: current.into(),
+            candidates: ["D".into(), "B".into(), "C".into()],
+            votes: [0; 3],
+            online: 1,
+            needed: 1,
+        };
+        c.my_vote = Some(1);
+        c.message(2.0, vote(2, "Disney"));
+        assert_eq!((c.map_to_load(), c.my_vote), (Some("Disney"), None));
+        c.loaded("Disney", &[]);
+        // the same map again after a server restart is loaded afresh
+        c.message(3.0, vote(1, "Disney"));
+        assert_eq!(c.map_to_load(), Some("Disney"));
+        c.id = 0;
+        assert_eq!(c.map_to_load(), None, "offline the pilot flies on");
+    }
+
+    #[test]
+    fn rounds_blasts_and_names() {
+        let mut c = joined(0);
+        c.message(1.0, S2C::Race { round: 4, phase: P_WAIT, at: 0 });
+        assert!(!c.new_round(), "not before the map is there");
+        c.loaded("Paris", &[]);
+        assert!(!c.new_round() && c.start_in().is_none());
+        c.message(1.0, S2C::Race { round: 5, phase: P_COUNTDOWN, at: c.sync.server(clock()) + 5000 });
+        assert!(c.new_round() && !c.new_round());
+        assert!((c.start_in().unwrap() - 5.0).abs() < 0.2);
+
+        let mut c = joined(2);
+        let blast = |id, old| S2C::Blast { id, old, pos: [1.0; 3], mask: 2 };
+        c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11] });
+        c.message(1.0, blast(9, true));
+        assert!(c.next_blast().is_none(), "the map isn't loaded yet");
+        c.loaded("Paris", &[]);
+        assert!(c.next_blast().is_some_and(|b| b.old));
+        c.message(1.0, blast(7, false));
+        assert!(c.next_blast().is_none(), "our own");
+        // back after a lost connection: only what was missed
+        c.send_blast(Vec3::splat(2.0), &[]);
+        c.message(1.0, S2C::Welcome { version: VERSION, id: 7, mode: 2, now: 1000 });
+        c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11] });
+        for x in [1.0, 2.0, 3.0] {
+            c.message(1.0, S2C::Blast { id: 9, old: true, pos: [x; 3], mask: 0 });
+        }
+        assert_eq!(c.next_blast().map(|b| b.pos.x), Some(3.0));
+        assert!(c.next_blast().is_none());
+        c.message(1.0, S2C::Hit { victim: 7, by: 9 });
+        assert_eq!(c.take_hit().as_deref(), Some("ACE"));
+        assert_eq!(c.take_hit(), None);
+    }
+
+    #[test]
+    fn a_wrong_version_is_told_and_not_tried_again() {
+        let mut c = joined(1);
+        c.message(1.0, S2C::Reject { code: R_VERSION, why: "PLEASE UPDATE THE GAME".into() });
+        assert!(c.link.is_none() && !c.online());
+        assert_eq!(c.status, "PLEASE UPDATE THE GAME");
+    }
+
+    /// The real client against the smallest possible server, in both
+    /// transports, including the change from one to the other.
+    #[test]
+    fn link_speaks_both_transports_and_reconnects() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let server = std::thread::spawn(move || {
+            let welcome = S2C::Welcome { version: VERSION, id: 3, mode: 1, now: 0 }.encode();
+            // like a web server: no idea what this is
+            let (mut s, _) = l.accept().unwrap();
+            let mut b = [0; 512];
+            assert!(s.read(&mut b).unwrap() >= 4 && b[..4] == TCP_MAGIC);
+            s.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").unwrap();
+            drop(s);
+            // so it comes back as a WebSocket
+            let (mut s, _) = l.accept().unwrap();
+            let n = s.read(&mut b).unwrap();
+            assert!(b[..n].starts_with(b"GET /ws?mode=FREESTYLE HTTP/1.1\r\n"));
+            let mut f = b"HTTP/1.1 101 Switching Protocols\r\n\r\n".to_vec();
+            f.extend([0x82, welcome.len() as u8]);
+            f.extend(&welcome);
+            s.write_all(&f).unwrap();
+            let mut h = [0; 6];
+            s.read_exact(&mut h).unwrap();
+            let mut m = vec![0; (h[1] & 127) as usize];
+            s.read_exact(&mut m).unwrap();
+            m.iter_mut().enumerate().for_each(|(i, b)| *b ^= h[2 + i % 4]);
+            assert!(h[0] == 0x82 && matches!(C2S::decode(&m), Some(C2S::Hello { name, .. }) if name == "ME"));
+            drop(s);
+            // and again after the connection broke
+            l.accept().unwrap();
+        });
+        let mut c = NetClient::connect(&addr, 1, "ME", [5; 11]);
+        let t0 = clock();
+        let mut seen = Vec::new();
+        while clock() - t0 < 20.0 && !(server.is_finished()) {
+            c.poll(0.01);
+            if seen.last() != Some(&c.id) {
+                seen.push(c.id);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        server.join().unwrap();
+        assert_eq!(seen[..3], [0, 3, 0], "{}", c.status);
+    }
+}

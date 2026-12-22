@@ -1,6 +1,12 @@
 /target
+/server/target
 /controller.json
 ghost_*.json
 leaderboard.json
 /data/photos/
+/data/screenshots/
+/data/videos/
+/data/replays/
 /dist
+/server/target/
+__pycache__/

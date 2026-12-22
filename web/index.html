@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'">
+<title>BOSCO TECH FPV</title>
+<meta name="description" content="FPV drone racing and freestyle in the browser.">
+<meta name="theme-color" content="#08090d">
+<link rel="icon" href="@icon@">
+<link rel="stylesheet" href="@css@">
+</head>
+<body>
+<canvas id="glcanvas" tabindex="1" aria-label="Game"></canvas>
+
+<main id="load">
+  <h1>BOSCO <span>TECH</span> FPV</h1>
+  <p id="status" role="status">Loading</p>
+  <div id="bar"><div id="fill"></div></div>
+  <p id="detail"></p>
+  <button id="retry" hidden>Reload</button>
+  <table>
+    <tr><th>Throttle / yaw</th><td><kbd>W</kbd> <kbd>S</kbd> / <kbd>A</kbd> <kbd>D</kbd></td></tr>
+    <tr><th>Pitch / roll</th><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd> / <kbd>&larr;</kbd> <kbd>&rarr;</kbd></td></tr>
+    <tr><th>Controller or radio</th><td>plug it in and press any button</td></tr>
+  </table>
+  <noscript>The game needs JavaScript.</noscript>
+</main>
+
+<div id="touch" class="menu" hidden>
+  <div class="stick"><i></i></div>
+  <div class="keys">
+    <button id="fire" hidden>Fire</button>
+    <button data-key="Escape">Pause</button>
+    <button data-key="KeyR">Restart</button>
+    <button data-key="KeyC">Camera</button>
+    <button data-key="Escape" class="m">Back</button>
+    <button data-key="KeyQ" class="m">Quit race</button>
+    <button data-key="Enter" class="m">OK</button>
+  </div>
+  <div class="stick"><i></i></div>
+</div>
+
+<div id="tools" hidden>
+  <button id="help">Controls</button>
+  <button id="full">Fullscreen</button>
+</div>
+
+<dialog id="keys">
+  <h2>Controls</h2>
+  <table>
+@keys@
+  </table>
+  <p>Every key can be changed in OPTIONS. A game controller or an FPV radio in
+  USB joystick mode works too: plug it in, press any button on it, then choose
+  RECALIBRATE in OPTIONS &gt; CONTROLS. Settings, records and ghosts stay in
+  this browser. Screenshots and videos go to your downloads.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<script src="@js@" defer></script>
+</body>
+</html>

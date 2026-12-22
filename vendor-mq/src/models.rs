@@ -83,6 +83,8 @@ struct MeshPart {
     max: Vec3,
     start: i32,
     count: i32,
+    /// every vertex colour has full alpha
+    opaque: bool,
 }
 
 /// A mesh uploaded to the GPU once and drawn from there every frame, for
@@ -93,7 +95,6 @@ pub struct StaticMesh {
     index_buffer: miniquad::BufferId,
     texture: Option<Texture2D>,
     vertices: usize,
-    opaque: bool,
     parts: Vec<MeshPart>,
 }
 
@@ -124,7 +125,8 @@ impl StaticMesh {
                     min = min.min(p);
                     max = max.max(p);
                 }
-                let part = MeshPart { min, max, start, count: ix.len() as i32 };
+                let opaque = ix.iter().all(|&i| mesh.vertices[i as usize].color[3] == 255);
+                let part = MeshPart { min, max, start, count: ix.len() as i32, opaque };
                 start += ix.len() as i32;
                 part
             })
@@ -134,18 +136,12 @@ impl StaticMesh {
             index_buffer,
             texture: mesh.texture.clone(),
             vertices: mesh.vertices.len(),
-            opaque: mesh.vertices.iter().all(|v| v.color[3] == 255),
             parts,
         }
     }
 
     pub fn vertex_count(&self) -> usize {
         self.vertices
-    }
-
-    /// Every vertex colour has full alpha.
-    pub fn is_opaque(&self) -> bool {
-        self.opaque
     }
 
     /// Draw the whole mesh.
@@ -155,12 +151,34 @@ impl StaticMesh {
 
     /// Draw the parts whose bounding box (min, max) passes `sees`.
     pub fn draw_visible(&self, sees: impl Fn(Vec3, Vec3) -> bool) {
+        self.draw_parts(self.parts.iter().filter(|p| sees(p.min, p.max)));
+    }
+
+    /// `draw_visible` for only the opaque or only the see-through parts.
+    pub fn draw_part(&self, opaque: bool, sees: impl Fn(Vec3, Vec3) -> bool) {
+        self.draw_parts(self.parts.iter().filter(|p| p.opaque == opaque && sees(p.min, p.max)));
+    }
+
+    /// `draw_visible` in blocks of 8 parts, the nearest block first.
+    pub fn draw_near_first(&self, eye: Vec3, sees: impl Fn(Vec3, Vec3) -> bool) {
+        let mut blocks: Vec<(f32, &[MeshPart])> = self
+            .parts
+            .chunks(8)
+            .map(|b| (b.iter().map(|p| eye.distance_squared(eye.clamp(p.min, p.max))).fold(f32::MAX, f32::min), b))
+            .collect();
+        blocks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, b) in blocks {
+            self.draw_parts(b.iter().filter(|p| sees(p.min, p.max)));
+        }
+    }
+
+    fn draw_parts<'a>(&self, parts: impl Iterator<Item = &'a MeshPart>) {
         // hidden gaps up to this many indices are drawn anyway: cheaper
         // than one more draw call
         const GAP: i32 = 1536;
         let mut ranges: Vec<(i32, i32)> = Vec::new();
         let mut drawn = 0;
-        for p in self.parts.iter().filter(|p| sees(p.min, p.max)) {
+        for p in parts {
             match ranges.last_mut() {
                 Some((start, count)) if p.start - (*start + *count) <= GAP => {
                     *count = p.start + p.count - *start;
@@ -199,11 +217,13 @@ impl Drop for StaticMesh {
 /// draw call for any subset, in any order).
 pub struct StaticVertices {
     vertex_buffer: miniquad::BufferId,
+    texture: Option<Texture2D>,
 }
 
 impl StaticVertices {
-    pub fn new(vertices: &[Vertex]) -> StaticVertices {
+    pub fn new(vertices: &[Vertex], texture: Option<Texture2D>) -> StaticVertices {
         StaticVertices {
+            texture,
             vertex_buffer: crate::get_quad_context().new_buffer(
                 miniquad::BufferType::VertexBuffer,
                 miniquad::BufferUsage::Immutable,
@@ -213,10 +233,13 @@ impl StaticVertices {
     }
 
     pub fn draw(&self, indices: &[u32]) {
+        if indices.is_empty() {
+            return;
+        }
         DRAW_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         DRAW_IDX.fetch_add(indices.len() as u64, std::sync::atomic::Ordering::Relaxed);
         let context = get_context();
-        context.gl.texture(None);
+        context.gl.texture(self.texture.as_ref());
         context.gl.draw_mode(DrawMode::Triangles);
         context.gl.retained_vertices(self.vertex_buffer, indices);
     }
@@ -226,6 +249,60 @@ impl Drop for StaticVertices {
     fn drop(&mut self) {
         if let Ok(mut dropped) = DROPPED_BUFFERS.lock() {
             dropped.push(self.vertex_buffer);
+        }
+    }
+}
+
+/// Vertices and 32-bit indices uploaded once; every draw picks index ranges.
+pub struct StaticRanges {
+    vertex_buffer: miniquad::BufferId,
+    index_buffer: miniquad::BufferId,
+    texture: Option<Texture2D>,
+    count: i32,
+}
+
+impl StaticRanges {
+    pub fn new(vertices: &[Vertex], indices: &[u32], texture: Option<Texture2D>) -> StaticRanges {
+        let ctx = crate::get_quad_context();
+        StaticRanges {
+            vertex_buffer: ctx.new_buffer(
+                miniquad::BufferType::VertexBuffer,
+                miniquad::BufferUsage::Immutable,
+                miniquad::BufferSource::slice(vertices),
+            ),
+            index_buffer: ctx.new_buffer(
+                miniquad::BufferType::IndexBuffer,
+                miniquad::BufferUsage::Immutable,
+                miniquad::BufferSource::slice(indices),
+            ),
+            texture,
+            count: indices.len() as i32,
+        }
+    }
+
+    pub fn draw_all(&self) {
+        self.draw(&[(0, self.count)]);
+    }
+
+    /// Draw `(first index, index count)` ranges in the given order.
+    pub fn draw(&self, ranges: &[(i32, i32)]) {
+        let used = || ranges.iter().copied().filter(|r| r.1 > 0);
+        DRAW_CALLS.fetch_add(used().count() as u64, std::sync::atomic::Ordering::Relaxed);
+        DRAW_IDX.fetch_add(used().map(|r| r.1 as u64).sum(), std::sync::atomic::Ordering::Relaxed);
+        let context = get_context();
+        context.gl.texture(self.texture.as_ref());
+        context.gl.draw_mode(DrawMode::Triangles);
+        context
+            .gl
+            .retained_geometry(self.vertex_buffer, self.index_buffer, used());
+    }
+}
+
+impl Drop for StaticRanges {
+    fn drop(&mut self) {
+        if let Ok(mut dropped) = DROPPED_BUFFERS.lock() {
+            dropped.push(self.vertex_buffer);
+            dropped.push(self.index_buffer);
         }
     }
 }

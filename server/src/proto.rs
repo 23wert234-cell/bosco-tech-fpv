@@ -1,0 +1,575 @@
+//! Wire format shared by the server and the game (src/net.rs includes this
+//! file), described in docs/PROTOCOL.md. Little endian, first byte = type.
+//! Decoding never panics: anything malformed is None.
+#![allow(dead_code)]
+
+pub const VERSION: u16 = 2;
+/// first bytes of a native TCP connection
+pub const TCP_MAGIC: [u8; 4] = *b"BTN2";
+/// longest message to the server / to a client
+pub const MAX_C2S: usize = 256;
+pub const MAX_S2C: usize = 8192;
+pub const MAX_NAME: usize = 16;
+pub const MAX_CHAT: usize = 80;
+/// BLAST of an old client that doesn't tell: each game decides by distance
+pub const MASK_UNKNOWN: u16 = 1 << 15;
+/// vehicles in Kamikaze, one bit each in a blast's mask
+pub const TARGETS: u16 = 12;
+
+/// `State::flags`
+pub const F_ARMED: u8 = 1;
+pub const F_CRASHED: u8 = 2;
+pub const F_FINISHED: u8 = 4;
+pub const F_ON_PAD: u8 = 8;
+pub const F_DAMAGED: u8 = 16;
+/// can't be caught by a blast (just respawned, or next to the start pad)
+pub const F_SAFE: u8 = 32;
+pub const F_MENU: u8 = 64;
+
+/// DOGFIGHT: metres a shot reaches
+pub const GUN_RANGE: f32 = 250.0;
+/// flags in `Vitals`
+pub const V_SAFE: u8 = 1;
+pub const V_DOWN: u8 = 2;
+
+/// Health a hit takes: 10 up to 100 m, 5 at the end of the range.
+pub fn gun_damage(dist: f32) -> u8 {
+    (10.0 - 5.0 * ((dist - 100.0) / (GUN_RANGE - 100.0)).clamp(0.0, 1.0)).round() as u8
+}
+
+/// reject codes
+pub const R_VERSION: u8 = 1;
+pub const R_FULL: u8 = 2;
+pub const R_BAD: u8 = 3;
+pub const R_FLOOD: u8 = 4;
+pub const R_REPLACED: u8 = 5;
+
+/// race phases
+pub const P_WAIT: u8 = 0;
+pub const P_COUNTDOWN: u8 = 1;
+pub const P_RUNNING: u8 = 2;
+pub const P_RESULTS: u8 = 3;
+
+/// class, the nine DroneBuild indices in struct order, camera tilt index
+pub type Craft = [u8; 11];
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct State {
+    /// server clock, ms
+    pub t: u32,
+    /// the map this pose is on
+    pub epoch: u8,
+    pub flags: u8,
+    /// goes up on every teleport (respawn, restart): don't blend across it
+    pub jump: u8,
+    /// gates passed
+    pub gate: u8,
+    pub pos: [f32; 3],
+    /// unit quaternion x y z w
+    pub rot: [f32; 4],
+    pub vel: [f32; 3],
+    /// 0..1 of full speed
+    pub rpm: f32,
+    /// roll, pitch, yaw stick, -1..1 (control surfaces)
+    pub ctl: [f32; 3],
+}
+pub const STATE_LEN: usize = 38;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Standing {
+    pub id: u16,
+    /// gates passed; Kamikaze: points; Dogfight: kills
+    pub n: u16,
+    /// 1 finished
+    pub flags: u8,
+    /// ms since the start at the last gate; Dogfight: times shot down or crashed
+    pub time: u32,
+}
+
+/// One shot of the guns, and whom it hit on the shooter's screen (0 nobody).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub t: u32,
+    pub from: [f32; 3],
+    /// where it ended; on a hit the point next to the victim
+    pub to: [f32; 3],
+    pub victim: u16,
+    /// server clock of the victim's pose that was on the screen
+    pub seen: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum C2S {
+    Nop,
+    Hello { version: u16, mode: u8, key: u64, name: String, craft: Craft },
+    State(State),
+    Profile { name: String, craft: Craft },
+    Vote(u8),
+    /// gates passed, gates of the course, server clock at the crossing, penalty ms
+    Gate { round: u8, n: u8, total: u8, t: u32, penalty: u32 },
+    Blast { pos: [f32; 3], mask: u16 },
+    Chat(String),
+    Ping { t: u32, rtt: u16 },
+    Fire(Shot),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum S2C {
+    Welcome { version: u16, id: u16, mode: u8, now: u32 },
+    Reject { code: u8, why: String },
+    Player { id: u16, name: String, craft: Craft },
+    Left(u16),
+    States { now: u32, list: Vec<(u16, State)> },
+    Map { epoch: u8, since: u32, current: String, candidates: [String; 3], votes: [u8; 3], online: u8, needed: u8 },
+    Race { round: u8, phase: u8, at: u32 },
+    Standings { round: u8, list: Vec<Standing> },
+    /// `old`: from before this client joined
+    Blast { id: u16, old: bool, pos: [f32; 3], mask: u16 },
+    Hit { victim: u16, by: u16 },
+    Chat { id: u16, text: String },
+    Pong { t: u32, now: u32 },
+    Pings(Vec<(u16, u16)>),
+    /// who, from, to
+    Shots(Vec<(u16, [f32; 3], [f32; 3])>),
+    /// `hp` is what is left, `from` where the shot came from
+    Hurt { victim: u16, by: u16, hp: u8, from: [f32; 3] },
+    /// `by` 0: nobody's kill; `shot`: not a crash
+    Kill { victim: u16, by: u16, shot: bool },
+    /// id, health, flags of everybody
+    Vitals(Vec<(u16, u8, u8)>),
+    Rules { kills: u16, time: u32 },
+}
+
+/// Visible text only: no control or invisible formatting characters, single
+/// spaces, at most `max` characters.
+pub fn clean_text(s: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut n = 0;
+    for c in s.chars() {
+        let c = if c.is_whitespace() { ' ' } else { c };
+        // Latin letters and punctuation: what the game's font can show
+        let ok = matches!(c, ' '..='~' | '\u{a1}'..='\u{ac}' | '\u{ae}'..='\u{17f}');
+        if !ok || (c == ' ' && (out.is_empty() || out.ends_with(' '))) {
+            continue;
+        }
+        if n == max {
+            break;
+        }
+        out.push(c);
+        n += 1;
+    }
+    out.truncate(out.trim_end().len());
+    out
+}
+
+struct W(Vec<u8>);
+impl W {
+    fn u8(&mut self, v: u8) -> &mut Self {
+        self.0.push(v);
+        self
+    }
+    fn u16(&mut self, v: u16) -> &mut Self {
+        self.0.extend(v.to_le_bytes());
+        self
+    }
+    fn u32(&mut self, v: u32) -> &mut Self {
+        self.0.extend(v.to_le_bytes());
+        self
+    }
+    fn raw(&mut self, v: &[u8]) -> &mut Self {
+        self.0.extend(v);
+        self
+    }
+    fn vec3(&mut self, v: &[f32; 3]) -> &mut Self {
+        for x in v {
+            self.0.extend(x.to_le_bytes());
+        }
+        self
+    }
+    /// byte length + UTF-8
+    fn text(&mut self, s: &str) -> &mut Self {
+        let mut n = s.len().min(255);
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        self.u8(n as u8).raw(&s.as_bytes()[..n])
+    }
+    fn state(&mut self, s: &State) -> &mut Self {
+        self.u32(s.t).u8(s.epoch).u8(s.flags).u8(s.jump).u8(s.gate).vec3(&s.pos);
+        for q in s.rot {
+            self.u16((q.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16);
+        }
+        for v in s.vel {
+            self.u16((v * 100.0).round().clamp(-32767.0, 32767.0) as i16 as u16);
+        }
+        self.u8((s.rpm.clamp(0.0, 1.0) * 255.0).round() as u8);
+        for c in s.ctl {
+            self.u8((c.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8);
+        }
+        self
+    }
+}
+
+struct R<'a>(&'a [u8]);
+impl<'a> R<'a> {
+    fn raw(&mut self, n: usize) -> Option<&'a [u8]> {
+        if n > self.0.len() {
+            return None;
+        }
+        let (a, b) = self.0.split_at(n);
+        self.0 = b;
+        Some(a)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.raw(1)?[0])
+    }
+    fn u16(&mut self) -> Option<u16> {
+        Some(u16::from_le_bytes(self.raw(2)?.try_into().ok()?))
+    }
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.raw(4)?.try_into().ok()?))
+    }
+    fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.raw(8)?.try_into().ok()?))
+    }
+    fn craft(&mut self) -> Option<Craft> {
+        self.raw(11)?.try_into().ok()
+    }
+    /// finite and within 50 km
+    fn vec3(&mut self) -> Option<[f32; 3]> {
+        let mut v = [0.0; 3];
+        for x in &mut v {
+            *x = f32::from_bits(self.u32()?);
+            if !(x.abs() < 50_000.0) {
+                return None;
+            }
+        }
+        Some(v)
+    }
+    fn text(&mut self) -> Option<String> {
+        let n = self.u8()? as usize;
+        Some(std::str::from_utf8(self.raw(n)?).ok()?.to_string())
+    }
+    fn state(&mut self) -> Option<State> {
+        let mut s = State { t: self.u32()?, epoch: self.u8()?, flags: self.u8()?, jump: self.u8()?, gate: self.u8()?, ..Default::default() };
+        s.pos = self.vec3()?;
+        for q in &mut s.rot {
+            *q = self.u16()? as i16 as f32 / 32767.0;
+        }
+        let n = s.rot.iter().map(|q| q * q).sum::<f32>().sqrt();
+        if n < 0.5 {
+            return None;
+        }
+        s.rot = s.rot.map(|q| q / n);
+        for v in &mut s.vel {
+            *v = self.u16()? as i16 as f32 / 100.0;
+        }
+        s.rpm = self.u8()? as f32 / 255.0;
+        for c in &mut s.ctl {
+            *c = (self.u8()? as i8 as f32 / 127.0).max(-1.0);
+        }
+        Some(s)
+    }
+}
+
+impl C2S {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = W(Vec::with_capacity(48));
+        match self {
+            C2S::Nop => w.u8(0),
+            C2S::Hello { version, mode, key, name, craft } => w.u8(1).u16(*version).u8(*mode).raw(&key.to_le_bytes()).text(name).raw(craft),
+            C2S::State(s) => w.u8(2).state(s),
+            C2S::Profile { name, craft } => w.u8(3).text(name).raw(craft),
+            C2S::Vote(c) => w.u8(4).u8(*c),
+            C2S::Gate { round, n, total, t, penalty } => w.u8(5).u8(*round).u8(*n).u8(*total).u32(*t).u32(*penalty),
+            C2S::Blast { pos, mask } => w.u8(6).vec3(pos).u16(*mask),
+            C2S::Chat(t) => w.u8(7).text(t),
+            C2S::Ping { t, rtt } => w.u8(8).u32(*t).u16(*rtt),
+            C2S::Fire(s) => w.u8(9).u32(s.t).vec3(&s.from).vec3(&s.to).u16(s.victim).u32(s.seen),
+        };
+        w.0
+    }
+
+    /// Bytes after the known fields are ignored, so a later version can add some.
+    pub fn decode(b: &[u8]) -> Option<C2S> {
+        let mut r = R(b);
+        Some(match r.u8()? {
+            0 => C2S::Nop,
+            1 => {
+                let version = r.u16()?;
+                if version != VERSION {
+                    // the rest may look different: enough to answer properly
+                    return Some(C2S::Hello { version, mode: 0, key: 0, name: String::new(), craft: [0; 11] });
+                }
+                C2S::Hello { version, mode: r.u8()?, key: r.u64()?, name: r.text()?, craft: r.craft()? }
+            }
+            2 => C2S::State(r.state()?),
+            3 => C2S::Profile { name: r.text()?, craft: r.craft()? },
+            4 => C2S::Vote(r.u8()?),
+            5 => C2S::Gate { round: r.u8()?, n: r.u8()?, total: r.u8()?, t: r.u32()?, penalty: r.u32()? },
+            6 => C2S::Blast { pos: r.vec3()?, mask: r.u16()? },
+            7 => C2S::Chat(r.text()?),
+            8 => C2S::Ping { t: r.u32()?, rtt: r.u16()? },
+            9 => C2S::Fire(Shot { t: r.u32()?, from: r.vec3()?, to: r.vec3()?, victim: r.u16()?, seen: r.u32()? }),
+            _ => return None,
+        })
+    }
+}
+
+impl S2C {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = W(Vec::with_capacity(48));
+        match self {
+            S2C::Welcome { version, id, mode, now } => {
+                w.u8(0x81).u16(*version).u16(*id).u8(*mode).u32(*now);
+            }
+            S2C::Reject { code, why } => {
+                w.u8(0x82).u8(*code).text(why);
+            }
+            S2C::Player { id, name, craft } => {
+                w.u8(0x83).u16(*id).text(name).raw(craft);
+            }
+            S2C::Left(id) => {
+                w.u8(0x84).u16(*id);
+            }
+            S2C::States { now, list } => {
+                w.u8(0x85).u32(*now).u8(list.len() as u8);
+                for (id, s) in list.iter().take(255) {
+                    w.u16(*id).state(s);
+                }
+            }
+            S2C::Map { epoch, since, current, candidates, votes, online, needed } => {
+                w.u8(0x86).u8(*epoch).u32(*since).text(current);
+                for c in candidates {
+                    w.text(c);
+                }
+                w.raw(votes).u8(*online).u8(*needed);
+            }
+            S2C::Race { round, phase, at } => {
+                w.u8(0x87).u8(*round).u8(*phase).u32(*at);
+            }
+            S2C::Standings { round, list } => {
+                w.u8(0x88).u8(*round).u8(list.len() as u8);
+                for s in list.iter().take(255) {
+                    w.u16(s.id).u16(s.n).u8(s.flags).u32(s.time);
+                }
+            }
+            S2C::Blast { id, old, pos, mask } => {
+                w.u8(0x89).u16(*id).u8(*old as u8).vec3(pos).u16(*mask);
+            }
+            S2C::Hit { victim, by } => {
+                w.u8(0x8a).u16(*victim).u16(*by);
+            }
+            S2C::Chat { id, text } => {
+                w.u8(0x8b).u16(*id).text(text);
+            }
+            S2C::Pong { t, now } => {
+                w.u8(0x8c).u32(*t).u32(*now);
+            }
+            S2C::Pings(list) => {
+                w.u8(0x8d).u8(list.len() as u8);
+                for (id, ms) in list.iter().take(255) {
+                    w.u16(*id).u16(*ms);
+                }
+            }
+            S2C::Shots(list) => {
+                w.u8(0x8e).u8(list.len() as u8);
+                for (id, a, b) in list.iter().take(255) {
+                    w.u16(*id).vec3(a).vec3(b);
+                }
+            }
+            S2C::Hurt { victim, by, hp, from } => {
+                w.u8(0x8f).u16(*victim).u16(*by).u8(*hp).vec3(from);
+            }
+            S2C::Kill { victim, by, shot } => {
+                w.u8(0x90).u16(*victim).u16(*by).u8(*shot as u8);
+            }
+            S2C::Vitals(list) => {
+                w.u8(0x91).u8(list.len() as u8);
+                for (id, hp, flags) in list.iter().take(255) {
+                    w.u16(*id).u8(*hp).u8(*flags);
+                }
+            }
+            S2C::Rules { kills, time } => {
+                w.u8(0x92).u16(*kills).u32(*time);
+            }
+        }
+        w.0
+    }
+
+    pub fn decode(b: &[u8]) -> Option<S2C> {
+        let mut r = R(b);
+        Some(match r.u8()? {
+            0x81 => S2C::Welcome { version: r.u16()?, id: r.u16()?, mode: r.u8()?, now: r.u32()? },
+            0x82 => S2C::Reject { code: r.u8()?, why: r.text()? },
+            0x83 => S2C::Player { id: r.u16()?, name: r.text()?, craft: r.craft()? },
+            0x84 => S2C::Left(r.u16()?),
+            0x85 => {
+                let now = r.u32()?;
+                let n = r.u8()?;
+                S2C::States { now, list: (0..n).map(|_| Some((r.u16()?, r.state()?))).collect::<Option<_>>()? }
+            }
+            0x86 => S2C::Map {
+                epoch: r.u8()?,
+                since: r.u32()?,
+                current: r.text()?,
+                candidates: [r.text()?, r.text()?, r.text()?],
+                votes: [r.u8()?, r.u8()?, r.u8()?],
+                online: r.u8()?,
+                needed: r.u8()?,
+            },
+            0x87 => S2C::Race { round: r.u8()?, phase: r.u8()?, at: r.u32()? },
+            0x88 => {
+                let round = r.u8()?;
+                let n = r.u8()?;
+                let one = |r: &mut R| Some(Standing { id: r.u16()?, n: r.u16()?, flags: r.u8()?, time: r.u32()? });
+                S2C::Standings { round, list: (0..n).map(|_| one(&mut r)).collect::<Option<_>>()? }
+            }
+            0x89 => S2C::Blast { id: r.u16()?, old: r.u8()? != 0, pos: r.vec3()?, mask: r.u16()? },
+            0x8a => S2C::Hit { victim: r.u16()?, by: r.u16()? },
+            0x8b => S2C::Chat { id: r.u16()?, text: r.text()? },
+            0x8c => S2C::Pong { t: r.u32()?, now: r.u32()? },
+            0x8d => {
+                let n = r.u8()?;
+                S2C::Pings((0..n).map(|_| Some((r.u16()?, r.u16()?))).collect::<Option<_>>()?)
+            }
+            0x8e => {
+                let n = r.u8()?;
+                S2C::Shots((0..n).map(|_| Some((r.u16()?, r.vec3()?, r.vec3()?))).collect::<Option<_>>()?)
+            }
+            0x8f => S2C::Hurt { victim: r.u16()?, by: r.u16()?, hp: r.u8()?, from: r.vec3()? },
+            0x90 => S2C::Kill { victim: r.u16()?, by: r.u16()?, shot: r.u8()? != 0 },
+            0x91 => {
+                let n = r.u8()?;
+                S2C::Vitals((0..n).map(|_| Some((r.u16()?, r.u8()?, r.u8()?))).collect::<Option<_>>()?)
+            }
+            0x92 => S2C::Rules { kills: r.u16()?, time: r.u32()? },
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> State {
+        State {
+            t: 123_456,
+            epoch: 3,
+            flags: F_ARMED | F_SAFE,
+            jump: 200,
+            gate: 7,
+            pos: [1.5, -20.25, 4000.0],
+            rot: [0.5, -0.5, 0.5, 0.5],
+            vel: [12.34, -300.0, 0.01],
+            rpm: 0.6,
+            ctl: [-1.0, 0.0, 1.0],
+        }
+    }
+
+    fn c2s() -> Vec<C2S> {
+        let craft = [9, 1, 2, 3, 0, 5, 4, 2, 1, 3, 2];
+        vec![
+            C2S::Nop,
+            C2S::Hello { version: VERSION, mode: 2, key: u64::MAX - 5, name: "Jörg".into(), craft },
+            C2S::Profile { name: "PILOT-1234".into(), craft },
+            C2S::Vote(2),
+            C2S::Gate { round: 9, n: 3, total: 26, t: 77_000, penalty: 2000 },
+            C2S::Blast { pos: [1.0, 2.0, 3.0], mask: 0x0fff },
+            C2S::Chat("GG".into()),
+            C2S::Ping { t: u32::MAX, rtt: 40 },
+            C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4 }),
+        ]
+    }
+
+    fn s2c() -> Vec<S2C> {
+        vec![
+            S2C::Welcome { version: VERSION, id: 40_000, mode: 1, now: 5 },
+            S2C::Reject { code: R_FULL, why: "SERVER FULL".into() },
+            S2C::Player { id: 7, name: "A".into(), craft: [1; 11] },
+            S2C::Left(7),
+            S2C::Map {
+                epoch: 4,
+                since: 99,
+                current: "Paris".into(),
+                candidates: ["A".into(), "B".into(), "C".into()],
+                votes: [1, 0, 2],
+                online: 3,
+                needed: 2,
+            },
+            S2C::Race { round: 1, phase: P_COUNTDOWN, at: 5000 },
+            S2C::Standings { round: 1, list: vec![Standing { id: 7, n: 12, flags: 1, time: 61_234 }] },
+            S2C::Blast { id: 7, old: true, pos: [1.0, 2.0, 3.0], mask: 5 },
+            S2C::Hit { victim: 1, by: 2 },
+            S2C::Chat { id: 7, text: "hi".into() },
+            S2C::Pong { t: 1, now: 2 },
+            S2C::Pings(vec![(1, 20), (2, 65_535)]),
+            S2C::Shots(vec![(1, [1.0; 3], [2.0; 3]), (2, [3.0; 3], [4.0; 3])]),
+            S2C::Hurt { victim: 1, by: 2, hp: 90, from: [1.0; 3] },
+            S2C::Kill { victim: 1, by: 0, shot: false },
+            S2C::Vitals(vec![(1, 100, V_SAFE), (2, 0, V_DOWN)]),
+            S2C::Rules { kills: 15, time: 300_000 },
+        ]
+    }
+
+    #[test]
+    fn messages_survive_a_round_trip() {
+        for m in c2s() {
+            assert_eq!(C2S::decode(&m.encode()), Some(m));
+        }
+        for m in s2c() {
+            assert_eq!(S2C::decode(&m.encode()), Some(m));
+        }
+        let b = C2S::State(state()).encode();
+        assert_eq!(b.len(), 1 + STATE_LEN);
+        let Some(C2S::State(s)) = C2S::decode(&b) else { panic!() };
+        let a = state();
+        assert_eq!((s.t, s.epoch, s.flags, s.jump, s.gate, s.pos), (a.t, a.epoch, a.flags, a.jump, a.gate, a.pos));
+        for (x, y) in s.rot.iter().chain(&s.vel).chain(&s.ctl).chain([&s.rpm]).zip(a.rot.iter().chain(&a.vel).chain(&a.ctl).chain([&a.rpm])) {
+            assert!((x - y).abs() < 0.006, "{x} {y}");
+        }
+        let many = S2C::States { now: 1, list: vec![(1, s); 64] }.encode();
+        assert!(many.len() < MAX_S2C);
+        let Some(S2C::States { list, .. }) = S2C::decode(&many) else { panic!() };
+        assert_eq!(list.len(), 64);
+    }
+
+    #[test]
+    fn malformed_messages_are_refused_without_panic() {
+        // every truncation, and every byte replaced
+        let mut all: Vec<Vec<u8>> = c2s().iter().map(C2S::encode).chain(s2c().iter().map(S2C::encode)).collect();
+        all.push(C2S::State(state()).encode());
+        all.push(S2C::States { now: 1, list: vec![(1, state()); 3] }.encode());
+        for m in &all {
+            for n in 0..m.len() {
+                assert!(C2S::decode(&m[..n]).is_none() || m[0] == 1, "{:x} {n}", m[0]);
+                assert!(S2C::decode(&m[..n]).is_none());
+            }
+            for i in 0..m.len() {
+                for v in [0, 1, 0x7f, 0x80, 0xff] {
+                    let mut c = m.clone();
+                    c[i] = v;
+                    let _ = (C2S::decode(&c), S2C::decode(&c));
+                }
+            }
+        }
+        for bad in [f32::NAN, f32::INFINITY, 1e9] {
+            assert!(C2S::decode(&C2S::State(State { pos: [0.0, bad, 0.0], ..state() }).encode()).is_none());
+            assert!(C2S::decode(&C2S::Fire(Shot { t: 0, from: [0.0; 3], to: [0.0, 0.0, bad], victim: 1, seen: 0 }).encode()).is_none());
+            assert!(C2S::decode(&C2S::Blast { pos: [bad, 0.0, 0.0], mask: 0 }.encode()).is_none());
+        }
+        assert!(C2S::decode(&C2S::State(State { rot: [0.0; 4], ..state() }).encode()).is_none());
+        // another version is recognised whatever follows
+        assert!(matches!(C2S::decode(&[1, 99, 0]), Some(C2S::Hello { version: 99, .. })));
+    }
+
+    #[test]
+    fn text_is_cleaned_and_limited() {
+        assert_eq!(clean_text("  a\u{7}\u{1b}[31m  b\r\n\tc ", 80), "a[31m b c");
+        assert_eq!(clean_text("\u{202e}abc\u{200b}", 80), "abc");
+        assert_eq!(clean_text("Jörg-ßé", 5), "Jörg-");
+        assert_eq!(clean_text("\u{0}\n ", 16), "");
+        assert_eq!(clean_text(&"x".repeat(500), MAX_CHAT).len(), MAX_CHAT);
+    }
+}

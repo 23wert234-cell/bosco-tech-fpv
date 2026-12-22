@@ -7,11 +7,17 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 
 What you get:
 
-- 22 maps: racing circuits and freestyle spots based on real locations
+- 23 maps: racing circuits and freestyle spots based on real locations, plus
+  Block World, a map made of one-metre blocks
+- 13 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and four
+  fixed-wing planes
+- Screenshots, video recording and instant replay, on any key or pad button
 - Race mode (gates, timer, medals) and freestyle mode (trick scoring)
 - First-person FPV camera plus chase camera; acro and angle flight
 - A calibration screen at first launch for gamepads and FPV radios
 - Sound from the original game: menu music, propeller, wind, impacts
+
+![All aircraft](docs/drones/all.jpg)
 
 ## Download (Linux x86_64)
 
@@ -137,6 +143,11 @@ cargo run --release
 - **Controllers & FPV radios**: `src/main.rs` includes a zero-dependency `winmm.dll` (`joyGetPosEx`) backend under `#[cfg(target_os = "windows")]` that polls USB HID gamepads and FPV radios (`JOYSTICKID1..15`), alongside the Linux `/dev/input/js*` backend.
 - **Verification status**: Cross-platform `winmm.dll` support is compiled in. The whole crate (including the `cfg(target_os = "windows")` paths) also passes `cargo check --release --target x86_64-pc-windows-gnu` with zero warnings of our own, and the winmm backend now shares the unix pad-unplug bookkeeping. A GitHub Actions workflow that builds and tests on `windows-latest` is prepared but not yet landed: the repo token lacks the `workflow` scope, so every write path under `.github/workflows/` 404s. Full end-to-end verification on a physical Windows PC (DPI scaling, WASAPI audio, and live controller run) is still pending (#233).
 
+### In the browser
+
+`docker compose up -d --build bosco-web`, then open http://127.0.0.1:8090.
+More in [web/README.md](web/README.md).
+
 ### Updating the game
 
 The game updates itself with git — there is no installer and nothing else to
@@ -167,6 +178,59 @@ In OPTIONS you can change volume, expo, rate profile, wind, sticks overlay,
 pitch invert, field of view, sensitivity, deadzone, music and night mode;
 settings are saved to `options.json` next to the game.
 
+### Graphics settings
+
+VIDEO SETTINGS has presets and separate rows, so you can trade looks for frame
+rate one thing at a time. The nature rows are:
+
+- **FOLIAGE QUALITY** (LOW to ULTRA): detail and distance of trees and bushes.
+- **GRASS** (OFF to ULTRA): how much grass is drawn, and how far out.
+- **WATER QUALITY** (LOW to HIGH): waves, reflections and shoreline foam.
+
+Water is not solid: a drone that goes in is lost, and you start again from the
+last gate or the pad.
+
+## Multiplayer
+
+MULTIPLAYER in the menu: set a pilot name and the server address
+(`host:port`), then pick racing, freestyle, kamikaze or dogfight. Everybody on a server
+flies the same map; hold TAB for the pilots, to vote for the next map (1-3) or
+to say something (4-8). Name and address are kept in `multiplayer.json`.
+
+**Dogfight.** Shoot the others down; 15 kills or the most after 5 minutes win
+the round, then everybody votes for the next map (1-3). `Space` or controller
+button 5 fires, both can be changed in the key binding settings; the browser's
+touch controls have a FIRE button.
+
+- The guns look where the camera looks, so its tilt decides how you attack. The
+  mark shows where the shots end, also in the chase view.
+- 10 shots a second reach 250 m. A hit takes 10 of 100 health, less beyond
+  100 m. Hot guns spread, and lock for 3 seconds after 2 seconds of steady fire:
+  shoot in bursts.
+- After a respawn you are protected for 3 seconds in the air, until your first
+  shot. A crash within 6 seconds of a hit is the shooter's kill.
+- Hold TAB for the scores. Alone the guns work too.
+
+A server for all modes:
+
+```sh
+MP_BIND=127.0.0.1:7777 cargo run --release --manifest-path server/Cargo.toml
+docker compose up -d --build     # or one per mode, ports 7777 to 7780
+```
+
+| Server variable | |
+|---|---|
+| `MP_BIND` | address and port, `0.0.0.0:7777` |
+| `MP_MODE` | mode of clients that don't ask for one (never `DOGFIGHT`) |
+| `MP_WEB_DIR` | also serve these files, e.g. the browser version |
+| `MP_MAX_CONNS`, `MP_MAX_PER_IP` | 512 and 32 connections |
+| `MP_TRUST_PROXY=1` | take addresses from `X-Forwarded-For`; only behind a proxy |
+
+The same port speaks plain TCP, WebSocket (`/ws`) and the HTTP calls of older
+games, see [docs/PROTOCOL.md](docs/PROTOCOL.md). In the game
+`TRYP_MP_HOST` (or `TRYP_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`,
+`_DOGFIGHT`) overrides the address and `TRYP_MP=0..3` joins at start.
+
 ## Developer notes
 
 Building in a minimal container needs the X11/GL/Xkb libraries at *runtime*
@@ -192,6 +256,36 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Main menu: W/S or arrows pick a row, A/D or arrows switch tabs, Enter or
   click launches, QUIT exits. `Esc` pauses mid-race.
 
+### Flying the wings
+
+The four fixed-wing planes (OPTIONS > DRONES) use the same sticks, but they
+only stay up while air flows over the wing:
+
+- Raise the throttle past a third and the launcher throws the plane into the
+  air. After a landing, close the throttle first; the yaw stick then turns the
+  launcher.
+- Angle mode is the easy way in: roll sets the bank, pitch the climb. In acro
+  the sticks set turn rates, as far as the control surfaces can deliver them.
+- Too slow, or pulling too hard, and the wing stalls: STALL flashes and the
+  picture shakes. Let go of the stick and add throttle.
+- The speed on the display is airspeed, with the climb rate below it.
+- A slow, level belly landing is fine. Wing tips and noses break.
+- `H` (return to home) flies the plane back and circles over the pad.
+- Best times and ghosts are kept apart from the multirotors'.
+
+### Screenshots, video and replay
+
+| Action | Key | Saved to |
+|---|---|---|
+| Screenshot | `F12` | `data/screenshots` |
+| Start or stop recording | `F9` | `data/videos` |
+| Save the last moments | `F10` | `data/replays` |
+
+Set your own keys or pad buttons in the key binding settings; only the
+guns have a pad button at first. `F10` needs INSTANT REPLAY switched on in VIDEO SETTINGS. It is
+off by default because it keeps recording while you fly. Videos are AVI files,
+or MP4 if `ffmpeg` is installed, and have no sound.
+
 ## Dev hooks (env)
 
 - `TRYP_DEMO=1` — gate-steering autopilot flies the whole course.
@@ -202,6 +296,12 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - `TRYP_NOVSYNC=1` — uncapped frame rate.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
+- `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
+- `TRYP_CLASS=<n>` — fly aircraft n (9 to 12 are the wings).
+- `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
+- `tools/render_drones.sh` — render every aircraft to `docs/drones` (needs Xvfb
+  and an up-to-date release build). The models come from the build123d scripts
+  in `tools/cad`.
 
 ## Fidelity sources
 
@@ -469,8 +569,7 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Per-world ground surfaces: every world now renders a real BaseColor
   surface decoded from the game's own bulks (toRGBA bc3/bc1 → 512² PNGs in
   `assets/ground_<world>.png`, mapped by `GROUND_TEX` in main.rs; WinterMood
-  keeps `snow_road`). `ground_lib` is built at boot and `make_world` picks
-  the per-world surface, falling back to grass/cliff when a file is missing.
+  keeps `snow_road`). `load_ground` loads the one of the current world.
 - INVERT PITCH is on by default and flips the AIRFRAME response only: the
   stick overlay keeps drawing the physical stick direction, so the overlay
   never shows a stick moving opposite to the hands.

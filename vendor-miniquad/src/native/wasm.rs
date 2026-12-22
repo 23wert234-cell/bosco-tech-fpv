@@ -58,7 +58,7 @@ where
         use std::panic;
 
         panic::set_hook(Box::new(|info| {
-            let msg = CString::new(format!("{:?}", info)).unwrap_or_else(|_| {
+            let msg = CString::new(info.to_string()).unwrap_or_else(|_| {
                 CString::new(format!("MALFORMED ERROR MESSAGE {:?}", info.location())).unwrap()
             });
             unsafe { console_log(msg.as_ptr()) };
@@ -316,6 +316,7 @@ pub extern "C" fn resize(width: i32, height: i32) {
         let mut d = crate::native_display().lock().unwrap();
         d.screen_width = width as _;
         d.screen_height = height as _;
+        d.dpi_scale = unsafe { dpi_scale() };
     }
     tl_event_handler(|event_handler| {
         event_handler.resize_event(width as _, height as _);
