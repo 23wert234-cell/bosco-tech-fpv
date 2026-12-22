@@ -3126,6 +3126,8 @@ struct PadBinds {
     camera: i8,
     #[serde(default = "pad_none")]
     arm: i8,
+    #[serde(default = "pad_none")]
+    detonate: i8,
 }
 
 fn pad_binds_defaults() -> PadBinds {
@@ -3137,6 +3139,7 @@ fn pad_binds_defaults() -> PadBinds {
         acro_mode: -1,
         camera: -1,
         arm: -1,
+        detonate: -1,
     }
 }
 
@@ -3144,7 +3147,7 @@ fn pad_binds_default() -> PadBinds {
     pad_binds_defaults()
 }
 
-const PAD_BIND_NAMES: [&str; 7] = [
+const PAD_BIND_NAMES: [&str; 8] = [
     "RESTART",
     "REPAIR PROPS",
     "PAUSE MENU",
@@ -3152,6 +3155,7 @@ const PAD_BIND_NAMES: [&str; 7] = [
     "ACRO / ANGLE",
     "FPV / CHASE",
     "ARM / DISARM",
+    "DETONATE",
 ];
 
 fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
@@ -3163,6 +3167,7 @@ fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
         4 => b.acro_mode,
         5 => b.camera,
         6 => b.arm,
+        7 => b.detonate,
         _ => -1,
     }
 }
@@ -3176,6 +3181,7 @@ fn pad_bind_set(b: &mut PadBinds, row: usize, btn: i8) {
         4 => b.acro_mode = btn,
         5 => b.camera = btn,
         6 => b.arm = btn,
+        7 => b.detonate = btn,
         _ => {}
     }
 }
@@ -3222,6 +3228,8 @@ struct KeyBinds {
     pause: u32,
     #[serde(default = "arm_def")]
     arm: u32,
+    #[serde(default = "detonate_def")]
+    detonate: u32,
 }
 
 /// the factory keys the hard-coded flight input has always used
@@ -3237,6 +3245,7 @@ fn key_binds_defaults() -> KeyBinds {
         thr_down: KeyCode::S as u32,
         pause: KeyCode::Escape as u32,
         arm: KeyCode::X as u32,
+        detonate: KeyCode::B as u32,
     }
 }
 
@@ -3277,9 +3286,12 @@ fn pause_def() -> u32 {
 fn arm_def() -> u32 {
     KeyCode::X as u32
 }
+fn detonate_def() -> u32 {
+    KeyCode::B as u32
+}
 
-/// issue #124: the ten capturable rows, in capture-list order
-const BIND_NAMES: [&str; 10] = [
+/// issue #124: the eleven capturable rows, in capture-list order
+const BIND_NAMES: [&str; 11] = [
     "PITCH UP",
     "PITCH DOWN",
     "ROLL LEFT",
@@ -3290,6 +3302,7 @@ const BIND_NAMES: [&str; 10] = [
     "THR DOWN",
     "PAUSE",
     "ARM / DISARM",
+    "DETONATE",
 ];
 
 fn bind_get(b: &KeyBinds, row: usize) -> u32 {
@@ -3304,6 +3317,7 @@ fn bind_get(b: &KeyBinds, row: usize) -> u32 {
         7 => b.thr_down,
         8 => b.pause,
         9 => b.arm,
+        10 => b.detonate,
         _ => key_binds_defaults().pitch_up,
     }
 }
@@ -3321,6 +3335,7 @@ fn bind_set(b: &mut KeyBinds, row: usize, k: KeyCode) {
         7 => b.thr_down = c,
         8 => b.pause = c,
         9 => b.arm = c,
+        10 => b.detonate = c,
         _ => {}
     }
 }
@@ -16705,6 +16720,14 @@ async fn main() {
             } else if thr < 0.08 {
                 drone.armed = true;
             }
+        }
+        // Kamikaze server: manual self-destruct / detonate trigger
+        if !menu && !paused && mp_client.is_some() && mp_mode == 2 && drone.crash_t <= 0.0
+            && (is_key_pressed(key_from_code(binds.detonate))
+                || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.detonate)))
+        {
+            drone.crash(28.0, Vec3::Y);
+            eprintln!("kamikaze: manual detonation!");
         }
         if !paused && !photo && !spectate {
             let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
