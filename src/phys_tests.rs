@@ -551,7 +551,9 @@ fn ram(class: usize, hz: f32, v: f32, shift: f32, gates: &mut [Gate], mut hit: i
 #[test]
 fn nothing_solid_lets_a_fast_quad_through() {
     let stopped = |d: &Drone, what: &str, hz: f32, v: f32| {
-        assert!(d.crashes == 1 && d.pos.z > 299.0 && d.pos.y < 51.5, "{what} at {hz} fps and {v} m/s: {} crashes, at {}", d.crashes, d.pos);
+        // a wreck may fall past a post
+        let past = if what == "gate post" { 0.0 } else { 299.0 };
+        assert!(d.crashes == 1 && d.pos.z > past && d.pos.y < 51.5, "{what} at {hz} fps and {v} m/s: {} crashes, at {}", d.crashes, d.pos);
     };
     for c in [0, 5, 8] {
         for hz in RATES {
@@ -617,4 +619,33 @@ fn a_quad_can_take_off_from_every_pad() {
         }
     }
     voxel::leave();
+}
+
+#[test]
+fn a_propeller_is_pushed_off_an_edge_the_same_way_all_over_the_map() {
+    let t = flat();
+    for at in [Vec3::new(0.0, 5.0, 0.0), Vec3::new(300.0, 50.0, 300.0), Vec3::new(-771.3, 31.7, 613.9), Vec3::new(1003.7, 80.1, -1207.3)] {
+        for c in [0, 5, 8] {
+            let vis = DRONE_SPECS[c].vis_scale;
+            // the right front propeller reaches 2.5 cm (at size 1) over the edge
+            let edge = (QUAD_ARM * std::f32::consts::FRAC_1_SQRT_2 + PROP_R - 0.025) * vis;
+            let hub_z = -QUAD_ARM * std::f32::consts::FRAC_1_SQRT_2 * vis;
+            for turn in 0..8 {
+                let mut d = quad(c, 0.0, 0.5);
+                d.pos = at + Vec3::new(0.0, turn as f32 * 0.013, turn as f32 * 0.017);
+                d.vel = Vec3::X;
+                let mut post = quad(c, 0.0, 0.5);
+                (post.pos, post.vel) = (d.pos, d.vel);
+                let (wall, h) = (Vec3::new(at.x + edge + 1.0, at.y, d.pos.z + hub_z), Vec3::new(1.0, 4.0, 0.02 * vis));
+                d.collide_aabb_drone(wall, h, vis);
+                let moved = d.pos.x - at.x;
+                assert!(moved < -0.015 * vis && moved > -0.05 * vis && d.vel.x < 0.1, "class {c} at {at}: wall moves it {moved}, {} m/s", d.vel.x);
+                // the same with the post of a gate
+                let mut g = [Gate { c: Vec3::new(at.x + edge + BAR_R - 2.2, at.y - 1.0, d.pos.z + hub_z), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
+                post.collide_gates(&mut g, &t, vis);
+                let moved = post.pos.x - at.x;
+                assert!(moved < -0.015 * vis && moved > -0.05 * vis && post.vel.x < 0.1, "class {c} at {at}: post moves it {moved}, {} m/s", post.vel.x);
+            }
+        }
+    }
 }

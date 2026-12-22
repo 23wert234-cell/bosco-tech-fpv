@@ -5656,6 +5656,22 @@ impl Drone {
         }
     }
 
+    /// How far a rotor disc reaches from its hub in direction `n`.
+    fn disc_reach(&self, n: Vec3, prop_r: f32) -> f32 {
+        prop_r * (1.0 - n.dot(self.up()).powi(2)).max(0.0).sqrt()
+    }
+
+    /// Direction and distance that take a rotor disc off a point `q` it
+    /// touches, the nearest one to its hub. Judged from the hub: where disc and
+    /// obstacle overlap their nearest points coincide, and the direction
+    /// between those is rounding noise.
+    fn disc_push(&self, hub: Vec3, q: Vec3, prop_r: f32, gap: f32) -> (Vec3, f32) {
+        let away = hub - q;
+        let l = away.length().max(1e-4);
+        let n = away / l;
+        (n, (self.disc_reach(n, prop_r) + gap - l).max(0.0))
+    }
+
     /// Push the drone out of an axis-aligned box `(c, h)` with contact margin `m`,
     /// reflecting velocity with surface friction and triggering bump/crash feedback.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -5770,14 +5786,12 @@ impl Drone {
         for rotor_c in self.prop_centers(vis_scale) {
             let q0 = clamp_box(rotor_c);
             let p_disc = self.closest_on_prop_disc(rotor_c, q0, prop_r);
-            let q1 = clamp_box(p_disc);
-            let d = p_disc - q1;
-            let dist = d.length();
-            let hit = if dist > 1e-5 {
-                (dist < blade_r).then(|| (d / dist, blade_r - dist))
+            let hit = if q0.distance_squared(rotor_c) < 1e-6 {
+                // the hub is inside: out through the nearest face
+                let (n, deep) = way_out(rotor_c);
+                Some((n, deep + self.disc_reach(n, prop_r) + blade_r))
             } else {
-                let (n, deep) = way_out(p_disc);
-                Some((n, deep + blade_r))
+                (p_disc.distance(clamp_box(p_disc)) < blade_r).then(|| self.disc_push(rotor_c, q0, prop_r, blade_r))
             };
             if let Some((n, pen)) = hit {
                 self.pos += n * pen;
@@ -5892,9 +5906,9 @@ impl Drone {
                     let q1 = closest_on_segment(p_disc, a, b);
                     let d = p_disc - q1;
                     let dist = d.length();
-                    if dist < blade_hit_r && dist >= 1e-5 {
-                        let n = d / dist;
-                        self.pos += n * (blade_hit_r - dist);
+                    if dist < blade_hit_r {
+                        let (n, pen) = self.disc_push(rotor_c, q0, prop_r, blade_hit_r);
+                        self.pos += n * pen;
                         let vn = self.vel.dot(n);
                         if vn < 0.0 {
                             let impact = -vn;
