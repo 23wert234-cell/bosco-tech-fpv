@@ -13,7 +13,7 @@ fn soon() -> Instant {
 }
 
 fn hello(mode: u8, name: &str) -> Vec<u8> {
-    C2S::Hello { version: VERSION, mode, key: name.bytes().map(u64::from).sum(), name: name.into(), craft: [5, 1, 2, 0, 0, 0, 0, 1, 1, 0, 2] }.encode()
+    C2S::Hello { version: VERSION, mode, key: name.bytes().map(u64::from).sum(), name: name.into(), craft: [5, 1, 2, 0, 0, 0, 0, 1, 1, 0, 2], caps: 0 }.encode()
 }
 
 impl Client {

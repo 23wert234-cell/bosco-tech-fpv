@@ -30,6 +30,9 @@ struct Config {
     proxy: bool,
     hello_timeout: Duration,
     idle_timeout: Duration,
+    /// Dogfight: bots join until there are this many pilots, and their level
+    bots: usize,
+    bot_level: u8,
 }
 
 impl Default for Config {
@@ -42,6 +45,8 @@ impl Default for Config {
             proxy: false,
             hello_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(30),
+            bots: 0,
+            bot_level: MIXED,
         }
     }
 }
@@ -242,7 +247,7 @@ fn session(srv: &Server, input: &mut Input, ws: bool, out: &Arc<Out>) -> io::Res
         Ok(())
     };
     let Some(m) = input.message(ws, out, Instant::now() + srv.cfg.hello_timeout)? else { return Ok(()) };
-    let Some(C2S::Hello { version, mode, key, name, craft }) = C2S::decode(&m) else {
+    let Some(C2S::Hello { version, mode, key, name, craft, caps }) = C2S::decode(&m) else {
         return reject(R_BAD, "NOT A GAME CLIENT");
     };
     if version != VERSION {
@@ -250,7 +255,7 @@ fn session(srv: &Server, input: &mut Input, ws: bool, out: &Arc<Out>) -> io::Res
         return reject(R_VERSION, &format!("PLEASE UPDATE THE {who} (PROTOCOL {version}, SERVER {VERSION})"));
     }
     let mode = if mode < 4 { mode } else { srv.cfg.mode };
-    let joined = srv.world.lock().unwrap().join(mode, key, &name, craft, out.clone(), srv.now());
+    let joined = srv.world.lock().unwrap().join(mode, key, &name, craft, caps, out.clone(), srv.now());
     let id = match joined {
         Ok(id) => id,
         Err((code, why)) => return reject(code, why),
@@ -392,7 +397,8 @@ fn start(bind: &str, cfg: Config) -> io::Result<SocketAddr> {
     let listener = TcpListener::bind(bind)?;
     let addr = listener.local_addr()?;
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-    let srv = Arc::new(Server { cfg, start: Instant::now(), world: Mutex::new(World::new(seed)), conns: Mutex::default() });
+    let world = World::new(seed).with_bots(cfg.bots, cfg.bot_level);
+    let srv = Arc::new(Server { cfg, start: Instant::now(), world: Mutex::new(world), conns: Mutex::default() });
     let ticker = srv.clone();
     std::thread::spawn(move || {
         let mut next = Instant::now();
@@ -431,12 +437,19 @@ fn main() {
         // that don't couldn't play it
         _ => 1,
     };
+    let wanted = var("MP_BOT_LEVEL").unwrap_or_default().trim().to_ascii_uppercase();
+    let level = LEVELS.iter().position(|l| *l == wanted).map_or(d.bot_level, |l| l as u8);
+    if !wanted.is_empty() && LEVELS[level as usize] != wanted {
+        eprintln!("MP_BOT_LEVEL {wanted}: not one of {}", LEVELS.join(", "));
+    }
     let cfg = Config {
         mode,
         web: var("MP_WEB_DIR").map(PathBuf::from),
         max_conns: num("MP_MAX_CONNS", d.max_conns),
         max_per_ip: num("MP_MAX_PER_IP", d.max_per_ip),
         proxy: var("MP_TRUST_PROXY").is_some_and(|v| v == "1"),
+        bots: num("MP_BOTS", d.bots),
+        bot_level: level,
         ..d
     };
     if let Some(w) = cfg.web.as_ref().filter(|w| !w.is_dir()) {

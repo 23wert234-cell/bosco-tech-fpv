@@ -37,6 +37,12 @@ pub fn gun_damage(dist: f32) -> u8 {
     (10.0 - 5.0 * ((dist - 100.0) / (GUN_RANGE - 100.0)).clamp(0.0, 1.0)).round() as u8
 }
 
+/// what a client can do, told in HELLO: fly the server's bots in Dogfight
+pub const CAN_HOST: u8 = 1;
+/// levels of a bot, and for the settings a mixture of them
+pub const LEVELS: [&str; 5] = ["EASY", "MEDIUM", "HARD", "ACE", "MIXED"];
+pub const MIXED: u8 = 4;
+
 /// reject codes
 pub const R_VERSION: u8 = 1;
 pub const R_FULL: u8 = 2;
@@ -101,7 +107,8 @@ pub struct Shot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum C2S {
     Nop,
-    Hello { version: u16, mode: u8, key: u64, name: String, craft: Craft },
+    /// `caps`: CAN_HOST, 0 from games that don't know it
+    Hello { version: u16, mode: u8, key: u64, name: String, craft: Craft, caps: u8 },
     State(State),
     Profile { name: String, craft: Craft },
     Vote(u8),
@@ -111,6 +118,8 @@ pub enum C2S {
     Chat(String),
     Ping { t: u32, rtt: u16 },
     Fire(Shot),
+    /// STATE or FIRE of a bot this client flies for the server
+    Bot(u16, Box<C2S>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,6 +147,8 @@ pub enum S2C {
     /// id, health, flags of everybody
     Vitals(Vec<(u16, u8, u8)>),
     Rules { kills: u16, time: u32 },
+    /// which players are bots, with their levels, and who flies them (0 nobody)
+    Bots { host: u16, list: Vec<(u16, u8)> },
 }
 
 /// Visible text only: no control or invisible formatting characters, single
@@ -277,7 +288,9 @@ impl C2S {
         let mut w = W(Vec::with_capacity(48));
         match self {
             C2S::Nop => w.u8(0),
-            C2S::Hello { version, mode, key, name, craft } => w.u8(1).u16(*version).u8(*mode).raw(&key.to_le_bytes()).text(name).raw(craft),
+            C2S::Hello { version, mode, key, name, craft, caps } => {
+                w.u8(1).u16(*version).u8(*mode).raw(&key.to_le_bytes()).text(name).raw(craft).u8(*caps)
+            }
             C2S::State(s) => w.u8(2).state(s),
             C2S::Profile { name, craft } => w.u8(3).text(name).raw(craft),
             C2S::Vote(c) => w.u8(4).u8(*c),
@@ -286,6 +299,7 @@ impl C2S {
             C2S::Chat(t) => w.u8(7).text(t),
             C2S::Ping { t, rtt } => w.u8(8).u32(*t).u16(*rtt),
             C2S::Fire(s) => w.u8(9).u32(s.t).vec3(&s.from).vec3(&s.to).u16(s.victim).u32(s.seen),
+            C2S::Bot(id, m) => w.u8(10).u16(*id).raw(&m.encode()),
         };
         w.0
     }
@@ -299,9 +313,9 @@ impl C2S {
                 let version = r.u16()?;
                 if version != VERSION {
                     // the rest may look different: enough to answer properly
-                    return Some(C2S::Hello { version, mode: 0, key: 0, name: String::new(), craft: [0; 11] });
+                    return Some(C2S::Hello { version, mode: 0, key: 0, name: String::new(), craft: [0; 11], caps: 0 });
                 }
-                C2S::Hello { version, mode: r.u8()?, key: r.u64()?, name: r.text()?, craft: r.craft()? }
+                C2S::Hello { version, mode: r.u8()?, key: r.u64()?, name: r.text()?, craft: r.craft()?, caps: r.u8().unwrap_or(0) }
             }
             2 => C2S::State(r.state()?),
             3 => C2S::Profile { name: r.text()?, craft: r.craft()? },
@@ -311,6 +325,14 @@ impl C2S {
             7 => C2S::Chat(r.text()?),
             8 => C2S::Ping { t: r.u32()?, rtt: r.u16()? },
             9 => C2S::Fire(Shot { t: r.u32()?, from: r.vec3()?, to: r.vec3()?, victim: r.u16()?, seen: r.u32()? }),
+            10 => {
+                let id = r.u16()?;
+                // nothing else, and no bot of a bot
+                if !matches!(r.0.first(), Some(2 | 9)) {
+                    return None;
+                }
+                C2S::Bot(id, Box::new(C2S::decode(r.0)?))
+            }
             _ => return None,
         })
     }
@@ -393,6 +415,12 @@ impl S2C {
             S2C::Rules { kills, time } => {
                 w.u8(0x92).u16(*kills).u32(*time);
             }
+            S2C::Bots { host, list } => {
+                w.u8(0x93).u16(*host).u8(list.len() as u8);
+                for (id, level) in list.iter().take(255) {
+                    w.u16(*id).u8(*level);
+                }
+            }
         }
         w.0
     }
@@ -444,6 +472,11 @@ impl S2C {
                 S2C::Vitals((0..n).map(|_| Some((r.u16()?, r.u8()?, r.u8()?))).collect::<Option<_>>()?)
             }
             0x92 => S2C::Rules { kills: r.u16()?, time: r.u32()? },
+            0x93 => {
+                let host = r.u16()?;
+                let n = r.u8()?;
+                S2C::Bots { host, list: (0..n).map(|_| Some((r.u16()?, r.u8()?))).collect::<Option<_>>()? }
+            }
             _ => return None,
         })
     }
@@ -472,7 +505,7 @@ mod tests {
         let craft = [9, 1, 2, 3, 0, 5, 4, 2, 1, 3, 2];
         vec![
             C2S::Nop,
-            C2S::Hello { version: VERSION, mode: 2, key: u64::MAX - 5, name: "Jörg".into(), craft },
+            C2S::Hello { version: VERSION, mode: 2, key: u64::MAX - 5, name: "Jörg".into(), craft, caps: CAN_HOST },
             C2S::Profile { name: "PILOT-1234".into(), craft },
             C2S::Vote(2),
             C2S::Gate { round: 9, n: 3, total: 26, t: 77_000, penalty: 2000 },
@@ -480,6 +513,7 @@ mod tests {
             C2S::Chat("GG".into()),
             C2S::Ping { t: u32::MAX, rtt: 40 },
             C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4 }),
+            C2S::Bot(61_441, Box::new(C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4 }))),
         ]
     }
 
@@ -510,6 +544,7 @@ mod tests {
             S2C::Kill { victim: 1, by: 0, shot: false },
             S2C::Vitals(vec![(1, 100, V_SAFE), (2, 0, V_DOWN)]),
             S2C::Rules { kills: 15, time: 300_000 },
+            S2C::Bots { host: 7, list: vec![(61_441, 0), (61_442, 3)] },
         ]
     }
 
@@ -560,6 +595,14 @@ mod tests {
             assert!(C2S::decode(&C2S::Blast { pos: [bad, 0.0, 0.0], mask: 0 }.encode()).is_none());
         }
         assert!(C2S::decode(&C2S::State(State { rot: [0.0; 4], ..state() }).encode()).is_none());
+        // a bot only flies and shoots
+        for m in [C2S::Vote(1), C2S::Nop, C2S::Bot(2, Box::new(C2S::State(state())))] {
+            assert!(C2S::decode(&C2S::Bot(1, Box::new(m)).encode()).is_none());
+        }
+        // a game from before the bots doesn't say that it can fly them
+        let mut old = c2s()[1].encode();
+        old.pop();
+        assert!(matches!(C2S::decode(&old), Some(C2S::Hello { caps: 0, craft: [9, ..], .. })));
         // another version is recognised whatever follows
         assert!(matches!(C2S::decode(&[1, 99, 0]), Some(C2S::Hello { version: 99, .. })));
     }

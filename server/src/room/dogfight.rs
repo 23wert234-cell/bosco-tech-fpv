@@ -34,7 +34,7 @@ fn nose([x, y, z, w]: [f32; 4]) -> [f32; 3] {
 }
 
 pub struct Fight {
-    hp: u8,
+    pub(super) hp: u8,
     /// went down at, and its game has shown that
     down: Option<(u32, bool)>,
     spawned: u32,
@@ -194,6 +194,7 @@ impl Room {
     }
 
     pub(super) fn fight(&mut self, now: u32) {
+        self.fill_up(now);
         for p in self.players.values_mut() {
             let f = &mut p.fight;
             let flown = f.took_off.map_or(0, |t| since(now, t));
