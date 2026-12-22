@@ -22,6 +22,64 @@ struct Peer {
     last_seen: Instant,
 }
 
+const MAX_BLAST_EVENTS: usize = 512;
+
+struct BlastEvent {
+    seq: u64,
+    room: u32,
+    sender: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+struct BlastState {
+    next_seq: u64,
+    events: Vec<BlastEvent>,
+}
+
+impl BlastState {
+    fn new() -> Self {
+        Self { next_seq: 1, events: Vec::new() }
+    }
+
+    fn record(&mut self, room: u32, sender: u32, x: f32, y: f32, z: f32) -> u64 {
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return self.next_seq.saturating_sub(1);
+        }
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.events.push(BlastEvent { seq, room, sender, x, y, z });
+        if self.events.len() > MAX_BLAST_EVENTS {
+            let extra = self.events.len() - MAX_BLAST_EVENTS;
+            self.events.drain(..extra);
+        }
+        seq
+    }
+
+    fn clear(&mut self) {
+        self.events.clear();
+    }
+
+    fn since_json(&self, room: u32, since: u64) -> String {
+        let mut latest = since;
+        let mut items = Vec::new();
+        for e in &self.events {
+            if e.room == room && e.seq > since {
+                if e.seq > latest {
+                    latest = e.seq;
+                }
+                items.push(format!(
+                    "{{\"seq\":{},\"id\":{},\"x\":{:.3},\"y\":{:.3},\"z\":{:.3}}}",
+                    e.seq, e.sender, e.x, e.y, e.z
+                ));
+            }
+        }
+        let seq_out = self.next_seq.saturating_sub(1).max(latest);
+        format!("{{\"seq\":{seq_out},\"blasts\":[{}]}}\n", items.join(","))
+    }
+}
+
 fn norm_mode(raw: Option<&str>, fallback: &str) -> String {
     match raw.unwrap_or("").trim().to_ascii_uppercase().as_str() {
         "RACING" | "FREESTYLE" | "KAMIKAZE" => raw.unwrap().trim().to_ascii_uppercase(),
@@ -176,6 +234,7 @@ fn handle_client(
     mut stream: TcpStream,
     peers: Arc<Mutex<HashMap<u32, Peer>>>,
     votes: Arc<Mutex<HashMap<String, VoteState>>>,
+    blasts: Arc<Mutex<HashMap<String, BlastState>>>,
     default_mode: Arc<String>,
 ) {
     let _ = stream.set_nodelay(true);
@@ -332,6 +391,11 @@ fn handle_client(
                 } else {
                     false
                 };
+                if changed {
+                    if let Some(bs) = blasts.lock().unwrap().get_mut(&req_mode) {
+                        bs.clear();
+                    }
+                }
                 v.to_json(&req_mode, online, changed)
             };
             let hdr = format!(
@@ -350,6 +414,11 @@ fn handle_client(
                 let v = vmap.entry(req_mode.clone()).or_insert_with(VoteState::new);
                 v.prune_voters(&map, &req_mode);
                 let changed = v.roll_winner(online);
+                if changed {
+                    if let Some(bs) = blasts.lock().unwrap().get_mut(&req_mode) {
+                        bs.clear();
+                    }
+                }
                 v.to_json(&req_mode, online, changed)
             };
             let hdr = format!(
@@ -368,6 +437,40 @@ fn handle_client(
                 let v = vmap.entry(req_mode.clone()).or_insert_with(VoteState::new);
                 v.prune_voters(&map, &req_mode);
                 v.to_json(&req_mode, online, false)
+            };
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
+                json.len()
+            );
+            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
+                break;
+            }
+        } else if method == "POST" && route == "/blast" {
+            let sender = query_param(path, "id").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+            let room = query_param(path, "room").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+            let x = query_param(path, "x").and_then(|v| v.parse::<f32>().ok()).unwrap_or(f32::NAN);
+            let y = query_param(path, "y").and_then(|v| v.parse::<f32>().ok()).unwrap_or(f32::NAN);
+            let z = query_param(path, "z").and_then(|v| v.parse::<f32>().ok()).unwrap_or(f32::NAN);
+            let seq = {
+                let mut bmap = blasts.lock().unwrap();
+                let bs = bmap.entry(req_mode.clone()).or_insert_with(BlastState::new);
+                bs.record(room, sender, x, y, z)
+            };
+            let json = format!("{{\"seq\":{seq}}}\n");
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
+                json.len()
+            );
+            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
+                break;
+            }
+        } else if method == "GET" && route == "/blasts" {
+            let room = query_param(path, "room").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+            let since = query_param(path, "since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            let json = {
+                let mut bmap = blasts.lock().unwrap();
+                let bs = bmap.entry(req_mode.clone()).or_insert_with(BlastState::new);
+                bs.since_json(room, since)
             };
             let hdr = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
@@ -415,13 +518,15 @@ fn main() {
 
     let peers: Arc<Mutex<HashMap<u32, Peer>>> = Arc::new(Mutex::new(HashMap::new()));
     let votes: Arc<Mutex<HashMap<String, VoteState>>> = Arc::new(Mutex::new(HashMap::new()));
+    let blasts: Arc<Mutex<HashMap<String, BlastState>>> = Arc::new(Mutex::new(HashMap::new()));
 
     for incoming in listener.incoming() {
         if let Ok(stream) = incoming {
             let peers = Arc::clone(&peers);
             let votes = Arc::clone(&votes);
+            let blasts = Arc::clone(&blasts);
             let mode = Arc::clone(&mode);
-            std::thread::spawn(move || handle_client(stream, peers, votes, mode));
+            std::thread::spawn(move || handle_client(stream, peers, votes, blasts, mode));
         }
     }
 }
@@ -475,5 +580,21 @@ mod tests {
         assert_eq!(v.counts(), [0, 0, 0], "votes from other modes pruned");
         assert_eq!(norm_mode(Some("kamikaze"), "RACING"), "KAMIKAZE");
         assert_eq!(norm_mode(Some("bogus"), "RACING"), "RACING");
+    }
+
+    #[test]
+    fn blast_state_records_filters_and_clears() {
+        let mut b = BlastState::new();
+        let s1 = b.record(100, 7, 1.5, 2.5, -3.5);
+        let _s2 = b.record(200, 8, 9.0, 9.0, 9.0);
+        let s3 = b.record(100, 9, 4.0, 5.0, 6.0);
+        let j = b.since_json(100, s1);
+        assert!(j.contains(&format!("\"seq\":{s3}")));
+        assert!(j.contains("\"id\":9"));
+        assert!(!j.contains("\"id\":7"), "already seen seq filtered out");
+        assert!(!j.contains("\"id\":8"), "other room filtered out");
+        b.clear();
+        let j2 = b.since_json(100, 0);
+        assert!(j2.contains("\"blasts\":[]"));
     }
 }

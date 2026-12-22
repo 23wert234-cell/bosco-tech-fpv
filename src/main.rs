@@ -14343,12 +14343,37 @@ fn parse_vote_json(body: &[u8]) -> Option<MpVoteInfo> {
     Some(MpVoteInfo { current, candidates, votes, online, needed, solo_control })
 }
 
+struct MpBlast {
+    sender: u32,
+    pos: Vec3,
+}
+
+fn parse_blasts_json(body: &[u8]) -> Option<(u64, Vec<MpBlast>)> {
+    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let seq = v.get("seq").and_then(|x| x.as_u64()).unwrap_or(0);
+    let arr = v.get("blasts")?.as_array()?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let sender = item.get("id").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let x = item.get("x").and_then(|x| x.as_f64())? as f32;
+        let y = item.get("y").and_then(|x| x.as_f64())? as f32;
+        let z = item.get("z").and_then(|x| x.as_f64())? as f32;
+        let pos = Vec3::new(x, y, z);
+        if pos.is_finite() {
+            out.push(MpBlast { sender, pos });
+        }
+    }
+    Some((seq, out))
+}
+
 struct MpClient {
     tx_state: std::sync::Arc<Mutex<[u8; MP_PKT_LEN]>>,
     peers_shared: std::sync::Arc<Mutex<std::collections::HashMap<u32, MpPeer>>>,
     status_shared: std::sync::Arc<Mutex<(bool, u32)>>,
     vote_shared: std::sync::Arc<Mutex<Option<MpVoteInfo>>>,
     pending_vote: std::sync::Arc<Mutex<Option<MpVoteCmd>>>,
+    pending_blasts: std::sync::Arc<Mutex<Vec<(u32, Vec3)>>>,
+    remote_blasts: std::sync::Arc<Mutex<Vec<Vec3>>>,
     vote_rejected: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     id: u32,
@@ -14522,6 +14547,8 @@ impl MpClient {
         let status_shared = std::sync::Arc::new(Mutex::new((false, 0u32)));
         let vote_shared = std::sync::Arc::new(Mutex::new(None));
         let pending_vote = std::sync::Arc::new(Mutex::new(None));
+        let pending_blasts = std::sync::Arc::new(Mutex::new(Vec::<(u32, Vec3)>::new()));
+        let remote_blasts = std::sync::Arc::new(Mutex::new(Vec::<Vec3>::new()));
         let vote_rejected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (addr_bg, host_hdr) = mp_parse_host(host);
@@ -14531,6 +14558,8 @@ impl MpClient {
         let status_bg = std::sync::Arc::clone(&status_shared);
         let vote_bg = std::sync::Arc::clone(&vote_shared);
         let pvote_bg = std::sync::Arc::clone(&pending_vote);
+        let pblast_bg = std::sync::Arc::clone(&pending_blasts);
+        let rblast_bg = std::sync::Arc::clone(&remote_blasts);
         let rej_bg = std::sync::Arc::clone(&vote_rejected);
         let stop_bg = std::sync::Arc::clone(&stop);
         let addr_display = addr_bg.clone();
@@ -14542,6 +14571,9 @@ impl MpClient {
 
             let mut stream: Option<TcpStream> = None;
             let mut last_vote_poll = Instant::now() - Duration::from_secs(5);
+            let mut last_blast_poll = Instant::now() - Duration::from_secs(5);
+            let mut last_blast_seq = 0u64;
+            let mut last_blast_room = 0u32;
             let sync_path = format!("/sync?mode={mode_str}");
             let vote_poll_path = format!("/vote?mode={mode_str}");
             let leave_path = format!("/leave?id={id}&mode={mode_str}");
@@ -14595,7 +14627,68 @@ impl MpClient {
                             ok = false;
                         }
                     }
-                    // 2. Send any pending vote / solo map change command (re-queue on transient failure)
+                    // 2. Sync Kamikaze blasts (send local blasts, poll remote blasts every 250 ms)
+                    if ok && keep && mode_str == "KAMIKAZE" {
+                        if world_hash != last_blast_room {
+                            last_blast_room = world_hash;
+                            last_blast_seq = 0;
+                        }
+                        let next_blast = {
+                            let mut q = pblast_bg.lock().unwrap();
+                            if q.is_empty() { None } else { Some(q.remove(0)) }
+                        };
+                        if let Some((broom, bpos)) = next_blast {
+                            let bpath = format!(
+                                "/blast?id={id}&room={broom}&mode={mode_str}&x={:.2}&y={:.2}&z={:.2}",
+                                bpos.x, bpos.y, bpos.z
+                            );
+                            match mp_http_exchange(s, &host_hdr, "POST", &bpath, None, &[]) {
+                                Some((200, _, ka)) => {
+                                    keep = ka;
+                                }
+                                Some((code, _, ka)) => {
+                                    keep = ka;
+                                    if code >= 500 {
+                                        pblast_bg.lock().unwrap().insert(0, (broom, bpos));
+                                        ok = false;
+                                    }
+                                }
+                                None => {
+                                    pblast_bg.lock().unwrap().insert(0, (broom, bpos));
+                                    ok = false;
+                                }
+                            }
+                        } else if last_blast_poll.elapsed() >= Duration::from_millis(250) {
+                            let bpath = format!("/blasts?room={world_hash}&mode={mode_str}&since={last_blast_seq}");
+                            match mp_http_exchange(s, &host_hdr, "GET", &bpath, None, &[]) {
+                                Some((200, bbody, ka)) => {
+                                    keep = ka;
+                                    if let Some((seq, list)) = parse_blasts_json(&bbody) {
+                                        if seq > last_blast_seq {
+                                            last_blast_seq = seq;
+                                        }
+                                        let mut rq = rblast_bg.lock().unwrap();
+                                        for b in list {
+                                            if b.sender != id {
+                                                rq.push(b.pos);
+                                            }
+                                        }
+                                    }
+                                    last_blast_poll = Instant::now();
+                                }
+                                Some((code, _, ka)) => {
+                                    keep = ka;
+                                    if code >= 500 {
+                                        ok = false;
+                                    }
+                                }
+                                None => {
+                                    ok = false;
+                                }
+                            }
+                        }
+                    }
+                    // 3. Send any pending vote / solo map change command (re-queue on transient failure)
                     if ok && keep {
                         let cmd = pvote_bg.lock().unwrap().take();
                         if let Some(c) = cmd {
@@ -14677,6 +14770,8 @@ impl MpClient {
             status_shared,
             vote_shared,
             pending_vote,
+            pending_blasts,
+            remote_blasts,
             vote_rejected,
             stop,
             id,
@@ -14691,6 +14786,18 @@ impl MpClient {
 
     fn take_vote_rejected(&mut self) -> bool {
         self.vote_rejected.swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn queue_blast(&mut self, world_hash: u32, pos: Vec3) {
+        let mut q = self.pending_blasts.lock().unwrap();
+        if q.len() < 32 {
+            q.push((world_hash, pos));
+        }
+    }
+
+    fn drain_remote_blasts(&mut self) -> Vec<Vec3> {
+        let mut q = self.remote_blasts.lock().unwrap();
+        std::mem::take(&mut *q)
     }
 
     fn cast_vote(&mut self, choice: usize) {
@@ -18115,6 +18222,10 @@ async fn main() {
             );
             kami_world_dirty = true;
             kami_blasted_this_frame = true;
+            if let Some(mp) = mp_client.as_mut() {
+                let room_key = format!("{}:{mp_mode}", cur_pal.world);
+                mp.queue_blast(world_hash_u32(&room_key), bpos);
+            }
             drone.crash(28.0, Vec3::Y);
             drone.crash_t = KAMIKAZE_CAM_DUR;
             blast_cam = Some(BlastCam {
@@ -18213,6 +18324,36 @@ async fn main() {
             if let Some(mp) = mp_client.as_mut() {
                 let room_key = format!("{}:{mp_mode}", cur_pal.world);
                 mp.step(dt, world_hash_u32(&room_key), drone.pos, drone.rot, drone.rpm / RPM_FULL);
+                // Replay remote Kamikaze blasts so craters, rubble, and destroyed targets/buildings are shared.
+                if mp_mode == 2 {
+                    let remote = mp.drain_remote_blasts();
+                    let now_r = get_time() as f32;
+                    for bpos in remote {
+                        kamikaze_detonate_world(
+                            bpos,
+                            &mut explosions,
+                            &mut debris,
+                            &mut debris_seed,
+                            &mut obstacles,
+                            &mut furns,
+                            &mut landmarks,
+                            &mut structs,
+                            &mut gates,
+                            &mut kami_targets,
+                            &mut rocks_src,
+                            &mut terrain,
+                            &mut relief_src,
+                            Some(&base_terrain_h),
+                            Some((active_pad().0, KAMIKAZE_PAD_SAFE_R)),
+                            &mut decals,
+                            cur_pal.snow,
+                            now_r,
+                            &mut foliage_dirty,
+                            &mut kami_bldg_dirty,
+                        );
+                        kami_world_dirty = true;
+                    }
+                }
                 // Vote hotkeys while holding TAB in multiplayer (all map changes go through the 3-choice vote).
                 if !menu && cal_phase == 0 && is_key_down(KeyCode::Tab) {
                     if is_key_pressed(KeyCode::Key1) {
@@ -18316,6 +18457,7 @@ async fn main() {
                         );
                         kami_world_dirty = true;
                         kami_blasted_this_frame = true;
+                        mp.queue_blast(world_hash_u32(&format!("{}:{mp_mode}", cur_pal.world)), bpos);
                         drone.crash(28.0, n);
                         drone.crash_t = KAMIKAZE_CAM_DUR;
                         blast_cam = Some(BlastCam {
@@ -18520,6 +18662,10 @@ async fn main() {
                     &mut kami_bldg_dirty,
                 );
                 kami_world_dirty = true;
+                if let Some(mp) = mp_client.as_mut() {
+                    let room_key = format!("{}:{mp_mode}", cur_pal.world);
+                    mp.queue_blast(world_hash_u32(&room_key), drone.pos);
+                }
                 drone.crash_t = KAMIKAZE_CAM_DUR;
                 blast_cam = Some(BlastCam {
                     pos: drone.pos,
