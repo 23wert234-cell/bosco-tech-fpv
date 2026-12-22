@@ -524,3 +524,62 @@ fn takes_off_as_soon_at_every_frame_rate() {
         }
     }
 }
+/// Fly at something at z = 300 from 4 m away and say where it ends.
+fn ram(class: usize, hz: f32, v: f32, shift: f32, gates: &mut [Gate], mut hit: impl FnMut(&mut Drone, f32)) -> Drone {
+    let t = flat();
+    let mut d = quad(class, 50.0, 0.5);
+    d.pos.z = 304.0 + shift * v / hz;
+    d.vel.z = -v;
+    for _ in 0..(9.0 / v * hz) as usize {
+        d.update(1.0 / hz, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], gates, &t, true, DRONE_SPECS[class]);
+        hit(&mut d, DRONE_SPECS[class].vis_scale);
+    }
+    d
+}
+
+#[test]
+fn nothing_solid_lets_a_fast_quad_through() {
+    let stopped = |d: &Drone, what: &str, hz: f32, v: f32| {
+        assert!(d.crashes == 1 && d.pos.z > 299.0 && d.pos.y < 51.5, "{what} at {hz} fps and {v} m/s: {} crashes, at {}", d.crashes, d.pos);
+    };
+    for c in [0, 5, 8] {
+        for hz in RATES {
+            for v in [15.0f32, 30.0, 50.0] {
+                for k in 0..7 {
+                    let shift = k as f32 / 7.0;
+                    let d = ram(c, hz, v, shift, &mut [], |d, vis| d.collide_aabb_drone(Vec3::new(300.0, 50.0, 300.0), Vec3::new(5.0, 9.0, 0.15), vis));
+                    stopped(&d, "wall", hz, v);
+                    let mut o = Obstacle::new(Vec3::new(300.0, 49.0, 300.0), 2.6, Species::Pine);
+                    o.hp = f32::INFINITY;
+                    let d = ram(c, hz, v, shift, &mut [], |d, vis| {
+                        let was = d.vel;
+                        // as the main loop does it
+                        if o.collide_drone(d, vis) && (d.vel - was).length() > CRASH_GROUND_V {
+                            d.crash((d.vel - was).length(), Vec3::Z);
+                        }
+                    });
+                    stopped(&d, "tree", hz, v);
+                    let mut g = [Gate { c: Vec3::new(302.2, 49.0, 300.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
+                    stopped(&ram(c, hz, v, shift, &mut g, |_, _| ()), "gate post", hz, v);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn flying_past_a_wall_touches_nothing_and_grazing_it_slides_along() {
+    for hz in RATES {
+        let wall = |d: &mut Drone, vis: f32| d.collide_aabb_drone(Vec3::new(302.0, 50.0, 300.0), Vec3::new(1.5, 9.0, 3.0), vis);
+        let mut free = ram(5, hz, 30.0, 0.0, &mut [], |_, _| ());
+        let by = ram(5, hz, 30.0, 0.0, &mut [], wall);
+        assert_eq!((by.pos, by.crashes), (free.pos, 0));
+        // 1.5 m/s sideways into it is a bump, not a stop
+        let t = flat();
+        let mut d = quad(5, 50.0, 0.5);
+        (d.pos, d.vel) = (Vec3::new(300.2, 50.0, 302.5), Vec3::new(1.5, 0.0, -30.0));
+        free.vel = d.vel;
+        fly(&mut d, &t, hz, 0.15, 0.0, |_, d| { wall(d, 0.92); [0.0, 0.0, 0.0, 0.5] });
+        assert!(d.crashes == 0 && d.vel.x < 0.0 && d.vel.z < -24.0 && d.pos.z < 299.0, "{hz} fps: {} at {}", d.vel, d.pos);
+    }
+}

@@ -5312,6 +5312,8 @@ struct Drone {
     drowned: bool,
     /// body-frame tumble rates while crashed (rad/s)
     tumble: Vec3,
+    /// where this frame's flight began, for collisions on the way
+    from: Option<Vec3>,
     /// one-frame events for the main loop's sounds
     ev_bump: bool,
     ev_crash: bool,
@@ -5474,7 +5476,7 @@ impl Drone {
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
             prev: [0.0; 32], prop: 0.0,
-            crash_t: 0.0, drowned: false, tumble: Vec3::ZERO,
+            crash_t: 0.0, drowned: false, tumble: Vec3::ZERO, from: None,
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
@@ -5684,19 +5686,58 @@ impl Drone {
         }
     }
 
+    /// Go through this frame's flight again in steps that nothing solid fits
+    /// between, and `touch` something at each. What is hit takes away the part
+    /// of the way that leads into it.
+    fn retrace(&mut self, vis_scale: f32, mut touch: impl FnMut(&mut Drone)) {
+        let to = self.pos;
+        let way = to - self.from.unwrap_or(to);
+        // a restart is not a flight path
+        let n = if way.length() < 6.0 { (way.length() / (0.1 * vis_scale)).ceil().max(1.0) } else { 1.0 };
+        let mut step = way / n;
+        self.pos = to - step * (n - 1.0);
+        for k in 1..=n as usize {
+            let at = self.pos;
+            touch(self);
+            let out = (self.pos - at).normalize_or_zero();
+            step -= out * step.dot(out).min(0.0);
+            if k < n as usize {
+                self.pos += step;
+            }
+        }
+    }
+
     /// Accurate airframe core + 4 oriented 3D prop-disc collision against AABB `(c, h)`.
     fn collide_aabb_drone(&mut self, c: Vec3, h: Vec3, vis_scale: f32) {
         if is_wing(self.class) {
             return wing::collide_aabb(self, c, h);
         }
-        let broad = (QUAD_ARM + PROP_R + 0.08) * vis_scale;
-        let bd = self.pos - c;
-        if bd.x.abs() > h.x + broad || bd.y.abs() > h.y + broad || bd.z.abs() > h.z + broad {
+        let broad = Vec3::splat((QUAD_ARM + PROP_R + 0.08) * vis_scale);
+        let from = self.from.filter(|f| f.distance_squared(self.pos) < 36.0).unwrap_or(self.pos);
+        if (self.pos.min(from) - broad).cmpgt(c + h).any() || (self.pos.max(from) + broad).cmplt(c - h).any() {
             return;
         }
+        self.retrace(vis_scale, |d| d.touch_aabb(c, h, vis_scale));
+    }
+
+    fn touch_aabb(&mut self, c: Vec3, h: Vec3, vis_scale: f32) {
         let clamp_box = |p: Vec3| {
             let d = p - c;
             c + Vec3::new(d.x.clamp(-h.x, h.x), d.y.clamp(-h.y, h.y), d.z.clamp(-h.z, h.z))
+        };
+        // from inside the box: out through the nearest face
+        let way_out = |p: Vec3| {
+            let local = p - c;
+            let px = h.x - local.x.abs();
+            let py = h.y - local.y.abs();
+            let pz = h.z - local.z.abs();
+            if px <= py && px <= pz {
+                (Vec3::new(if local.x >= 0.0 { 1.0 } else { -1.0 }, 0.0, 0.0), px)
+            } else if py <= pz {
+                (Vec3::new(0.0, if local.y >= 0.0 { 1.0 } else { -1.0 }, 0.0), py)
+            } else {
+                (Vec3::new(0.0, 0.0, if local.z >= 0.0 { 1.0 } else { -1.0 }), pz)
+            }
         };
         // 1. Airframe core sphere (bottom/top carbon plates + LiPo + camera pod)
         let (core_c, core_r) = self.core_sphere(vis_scale);
@@ -5704,8 +5745,9 @@ impl Drone {
         let mut delta = core_c - q;
         let dist = delta.length();
         if dist < core_r {
-            delta = if dist < 1e-4 { Vec3::Y } else { delta * (1.0 / dist) };
-            self.pos += delta * (core_r - dist);
+            let (n, deep) = if dist < 1e-4 { way_out(core_c) } else { (delta * (1.0 / dist), -dist) };
+            delta = n;
+            self.pos += delta * (core_r + deep);
             let vn = self.vel.dot(delta);
             if vn < 0.0 {
                 let impact = -vn;
@@ -5734,19 +5776,8 @@ impl Drone {
             let hit = if dist > 1e-5 {
                 (dist < blade_r).then(|| (d / dist, blade_r - dist))
             } else {
-                // p_disc penetrated inside the AABB: push out along the shallowest box face
-                let local = p_disc - c;
-                let px = h.x - local.x.abs();
-                let py = h.y - local.y.abs();
-                let pz = h.z - local.z.abs();
-                let (n, pen) = if px <= py && px <= pz {
-                    (Vec3::new(if local.x >= 0.0 { 1.0 } else { -1.0 }, 0.0, 0.0), px + blade_r)
-                } else if py <= pz {
-                    (Vec3::new(0.0, if local.y >= 0.0 { 1.0 } else { -1.0 }, 0.0), py + blade_r)
-                } else {
-                    (Vec3::new(0.0, 0.0, if local.z >= 0.0 { 1.0 } else { -1.0 }), pz + blade_r)
-                };
-                Some((n, pen))
+                let (n, deep) = way_out(p_disc);
+                Some((n, deep + blade_r))
             };
             if let Some((n, pen)) = hit {
                 self.pos += n * pen;
@@ -5900,11 +5931,13 @@ impl Drone {
         race_live: bool,
         spec: DroneSpec,
     ) {
+        self.from = Some(self.pos);
         let n = if is_wing(self.class) || self.on_pad { 1.0 } else { (dt / wing::STEP).ceil().max(1.0) };
         for _ in 0..n as usize {
             let wreck = self.crash_t > 0.0;
             self.step(dt / n, pitch, roll, yaw, thr, wind_mult, rate, gates, terrain, race_live, spec);
             if wreck && self.crash_t <= 0.0 {
+                self.from = None;
                 break; // respawned: it starts with the next frame
             }
         }
@@ -7547,16 +7580,22 @@ impl Obstacle {
             return wing::collide_obstacle(self, drone);
         }
         let broad = (QUAD_ARM + PROP_R + 0.08) * vis_scale;
-        if drone.pos.y < self.p.y - 0.2 - broad || drone.pos.y >= self.top() + broad {
+        let from = drone.from.filter(|f| f.distance_squared(drone.pos) < 36.0).unwrap_or(drone.pos);
+        let (lo, hi) = (drone.pos.min(from), drone.pos.max(from));
+        if hi.y < self.p.y - 0.2 - broad || lo.y >= self.top() + broad {
             return false;
         }
-        let dx0 = drone.pos.x - self.p.x;
-        let dz0 = drone.pos.z - self.p.z;
         let max_r = self.r * 1.2 + broad;
-        if dx0 * dx0 + dz0 * dz0 > max_r * max_r {
+        let near = Vec3::new(self.p.x.clamp(lo.x, hi.x) - self.p.x, 0.0, self.p.z.clamp(lo.z, hi.z) - self.p.z);
+        if near.length_squared() > max_r * max_r {
             return false;
         }
+        let mut hit = false;
+        drone.retrace(vis_scale, |d| hit |= !self.broken() && self.touch_quad(d, vis_scale));
+        hit
+    }
 
+    fn touch_quad(&mut self, drone: &mut Drone, vis_scale: f32) -> bool {
         let mut hit_any = false;
         let (core_c, core_r) = drone.core_sphere(vis_scale);
         let prop_r = PROP_R * vis_scale;
