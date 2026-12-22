@@ -7,7 +7,17 @@ use macroquad::prelude::*;
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[cfg(target_arch = "wasm32")]
+#[macro_use]
+mod platform;
+#[cfg(target_arch = "wasm32")]
+use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
+
 mod airframe;
+#[cfg(not(target_arch = "wasm32"))]
+mod capture;
+#[cfg(target_arch = "wasm32")]
+#[path = "capture_web.rs"]
 mod capture;
 mod nature;
 mod placement;
@@ -429,13 +439,22 @@ fn course_profile(world: &str, kind: WorldKind) -> CourseProfile {
 /// QuarryValley.ubulk (fp16 plane at offset 0, 3x3 median filter to drop
 /// garbage specks, p8..p80 clamped to -30..+80 m). Sampling is bilinear;
 /// (x, sz) are world coords with the map centred on the basin (sz = z - ZC).
+#[cfg(not(target_arch = "wasm32"))]
 static QUARRY_HEIGHT: &[u8] = include_bytes!("../data/quarry_height.f32");
+#[cfg(target_arch = "wasm32")]
+static QUARRY_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("data/quarry_height.f32"));
 /// ChinaRace (L_HuiyangSCE) landscape: 512x512 f32 metres, fp16 plane at
 /// ubulk offset 720896, 3x3 median, clamped like the quarry plane.
+#[cfg(not(target_arch = "wasm32"))]
 static CHINACOURSE_HEIGHT: &[u8] = include_bytes!("../data/chinacourse_height.f32");
+#[cfg(target_arch = "wasm32")]
+static CHINACOURSE_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("data/chinacourse_height.f32"));
 /// Luminy (L_Luminy) landscape: 256x256 f32 metres, fp16 plane at ubulk
 /// offset 9132032.
+#[cfg(not(target_arch = "wasm32"))]
 static LUMINY_HEIGHT: &[u8] = include_bytes!("../data/luminy_height.f32");
+#[cfg(target_arch = "wasm32")]
+static LUMINY_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("data/luminy_height.f32"));
 /// Bilinear sample of an f32 height grid over the same 2 km sheet; (x, sz)
 /// are world coords centred on the basin (sz = z - ZC).
 fn sample_height(grid: &[u8], w: usize, x: f32, sz: f32) -> f32 {
@@ -458,7 +477,7 @@ fn sample_height(grid: &[u8], w: usize, x: f32, sz: f32) -> f32 {
     (a * (1.0 - fu) + b * fu) * (1.0 - fv) + (c * (1.0 - fu) + d * fu) * fv
 }
 fn real_height(x: f32, sz: f32) -> f32 {
-    sample_height(QUARRY_HEIGHT, 1024, x, sz)
+    sample_height(&*QUARRY_HEIGHT, 1024, x, sz)
 }
 
 #[derive(Clone)]
@@ -756,8 +775,8 @@ fn palette_for(world: &str) -> Palette {
         snow: world == "WinterMood",
         real: world == "QuarryValley",
         height: match world {
-            "ChinaRace" => Some((CHINACOURSE_HEIGHT, 512)),
-            "Luminy" => Some((LUMINY_HEIGHT, 256)),
+            "ChinaRace" => Some((&*CHINACOURSE_HEIGHT, 512)),
+            "Luminy" => Some((&*LUMINY_HEIGHT, 256)),
             _ => None,
         },
         kind,
@@ -2486,7 +2505,7 @@ static PAD_RANGE: Mutex<[f32; 8]> = Mutex::new([0.0; 8]);
 // the input thread reads and merges every live js node
 static PAD_DEV: Mutex<Option<usize>> = Mutex::new(None);
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
 fn pad_dev_exists(i: usize) -> bool {
     std::fs::metadata(format!("/dev/input/js{i}")).is_ok()
 }
@@ -2496,7 +2515,7 @@ fn pad_dev_exists(i: usize) -> bool {
     winmm_joy_state(i as u32).is_some()
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
 fn pad_dev_name(i: usize) -> String {
     std::fs::read_to_string(format!("/sys/class/input/js{i}/name"))
         .map(|s| s.trim().to_string())
@@ -4870,7 +4889,7 @@ fn gamepad_thread() {
     });
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
 fn gamepad_thread() {
     std::thread::spawn(|| {
         use std::os::unix::io::AsRawFd;
@@ -5025,7 +5044,7 @@ fn publish_pad_count(n: usize) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
 fn libc_read(fd: i32, buf: &mut [u8]) -> isize {
     unsafe extern "C" {
         fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
@@ -9144,7 +9163,8 @@ fn conf() -> macroquad::conf::Conf {
     c.miniquad_conf.window_title = "BOSCO TECH FPV".into();
     c.miniquad_conf.window_width = 1280;
     c.miniquad_conf.window_height = 720;
-    c.miniquad_conf.high_dpi = false;
+    c.miniquad_conf.high_dpi = cfg!(target_arch = "wasm32");
+    c.miniquad_conf.platform.webgl_version = macroquad::miniquad::conf::WebGLVersion::WebGL2;
     // default drawcall caps (10000 verts / 5000 indices) and even 524k
     // indices clamp a 250x250 double-sided terrain mesh (up to 750k+ indices):
     // size above 65k u16 verts and 750k+ indices so distant terrain never clips
@@ -15014,14 +15034,15 @@ async fn main() {
     let mut preview_drag: Option<(f32, f32)> = None;
     // per-world ground library: every decoded world surface that exists on
     // disk, keyed by world id; make_world falls back to grass/snow otherwise
-    let mut ground_lib: std::collections::HashMap<String, Texture2D> =
-        std::collections::HashMap::new();
+    // (the browser gets each one with its world, see `start_race`)
+    let ground_lib = std::cell::RefCell::new(std::collections::HashMap::<String, Texture2D>::new());
     for (w, p) in GROUND_TEX {
-        if std::path::Path::new(p).exists() {
-            ground_lib.insert(w.to_string(), load_ground_texture(p).await);
+        if std::path::Path::new(p).exists() || cfg!(target_arch = "wasm32") && *w == "QuarryValley" {
+            let t = load_ground_texture(p).await;
+            ground_lib.borrow_mut().insert(w.to_string(), t);
         }
     }
-    eprintln!("ground: {} world surfaces loaded", ground_lib.len());
+    eprintln!("ground: {} world surfaces loaded", ground_lib.borrow().len());
     // mip chains for the world textures: kills distance aliasing like UE's
     // default LODBias/forced-lod texture streaming
     for t in [
@@ -15161,6 +15182,8 @@ async fn main() {
     // issue #123: one defaults table shared by a fresh boot and the
     // migration of an older options.json
     let od = opts_defaults();
+    #[cfg(target_arch = "wasm32")]
+    let od = platform::first_run(od);
     let mut wind_preset = od.wind; // DA_DefaultWIndPreset unless cycled
     let mut rate_profile = od.rate; // MEDIUM default
     // OPTIONS-tab settings: the menu rows below cycle these live
@@ -15387,6 +15410,7 @@ async fn main() {
         SUN.with(|c| c.set(pal.sun));
         // every world flies on its own real ground surface when the decoded
         // texture is present; otherwise fall back to the shared grass/snow
+        let ground_lib = ground_lib.borrow();
         let gtex = ground_lib
             .get(&pal.world)
             .unwrap_or(if pal.snow { &snow_road } else { &grass });
@@ -15580,6 +15604,8 @@ async fn main() {
     let mut last_course: Option<(String, String)> = None;
     let mut info_from = String::new();
     let mut info_scroll = 0usize;
+    // a page is always the newest version, and closing it is up to the player
+    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "QUIT");
     let upd_state = std::sync::Arc::new(Mutex::new(UpdateState::default()));
     let mut upd_restart_t = 0.0f32;
     // CREATION tab track editor
@@ -15977,7 +16003,16 @@ async fn main() {
         screen_height()
     );
     let mut ft_prev = std::time::Instant::now();
+    #[cfg(target_arch = "wasm32")]
+    {
+        platform::socket_test().await;
+        platform::ready();
+    }
     loop {
+        #[cfg(target_arch = "wasm32")]
+        if platform::frame() && !menu && cal_phase == 0 {
+            paused = true; // the page was in the background
+        }
         if frame <= 8 {
             eprintln!("tick {tick} frame {frame} top");
         }
@@ -16810,7 +16845,7 @@ async fn main() {
                 }
             }
             let items: Vec<String> = if menu_sub == 0 {
-                MENU_TAB_ITEMS[menu_tab].iter().map(|s| s.to_string()).collect()
+                MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).map(|s| s.to_string()).collect()
             } else if menu_sub == 1 {
                 wl_of(list_free)
                     .iter()
@@ -17451,6 +17486,15 @@ async fn main() {
                         .find(|c| c.as_str() != "FREESTYLE")
                         .cloned()
                         .unwrap_or_else(|| cl[0].clone());
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    platform::fetch_world(&w.world).await;
+                    if let Some((_, p)) = GROUND_TEX.iter().find(|(n, _)| *n == w.world && !ground_lib.borrow().contains_key(*n)) {
+                        let t = load_ground_texture(p).await;
+                        ground_lib.borrow_mut().insert(w.world.clone(), t);
+                    }
+                    last = std::time::Instant::now();
                 }
                 cur_pal = palette_for(&w.world);
                 cur_pal.open = race_mode == 1;
@@ -21367,7 +21411,7 @@ async fn main() {
                 }
             }
             let items: Vec<String> = if menu_sub == 0 {
-                MENU_TAB_ITEMS[menu_tab].iter().map(|s| s.to_string()).collect()
+                MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).map(|s| s.to_string()).collect()
             } else if menu_sub == 1 {
                 wl_of(list_free)
                     .iter()
@@ -21706,12 +21750,13 @@ async fn main() {
                 draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
             } else {
+                let hint = if menu_from_race {
+                    "W/S or arrows · Enter flies · ESC back to race · QUIT exits"
+                } else {
+                    "W/S or arrows · Enter flies · QUIT exits"
+                };
                 draw_text(
-                    if menu_from_race {
-                        "W/S or arrows · Enter flies · ESC back to race · QUIT exits"
-                    } else {
-                        "W/S or arrows · Enter flies · QUIT exits"
-                    },
+                    if cfg!(target_arch = "wasm32") { hint.trim_end_matches(" · QUIT exits") } else { hint },
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
             }
         }
@@ -21737,7 +21782,9 @@ async fn main() {
                     let y = 210.0 + k as f32 * 34.0;
                     #[cfg(target_os = "windows")]
                     let dev_lbl = format!("{}   XInput #{d}", pad_dev_name(d));
-                    #[cfg(not(target_os = "windows"))]
+                    #[cfg(target_arch = "wasm32")]
+                    let dev_lbl = format!("{}   #{d}", pad_dev_name(d));
+                    #[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
                     let dev_lbl = format!("{}   /dev/input/js{d}", pad_dev_name(d));
                     draw_text(
                         &dev_lbl,

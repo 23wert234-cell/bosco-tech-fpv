@@ -119,6 +119,10 @@ mod wasm {
             let mut files = files.borrow_mut();
             files.insert(file_id, Box::new(on_loaded));
         });
+        // files the page already has are delivered at once, not a frame later
+        if unsafe { fs::fs_get_buffer_size(file_id) } >= 0 {
+            file_loaded(file_id);
+        }
     }
 }
 

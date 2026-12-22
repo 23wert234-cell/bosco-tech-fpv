@@ -1,6 +1,8 @@
 // Loads the original game's tuning data (extracted uasset floats keyed by
 // byte offset) so replica constants can be anchored to the real game files
 // instead of invented numbers. See /data/agent-home/tryp-fpv/tuning.json.
+#[cfg(target_arch = "wasm32")]
+use crate::platform::std;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
