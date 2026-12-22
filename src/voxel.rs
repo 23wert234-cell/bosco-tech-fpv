@@ -110,6 +110,20 @@ pub fn floor(p: Vec3) -> Option<f32> {
     })
 }
 
+/// No column within `r` of a spot is higher than this.
+pub fn peak(x: f32, z: f32, r: f32) -> Option<f32> {
+    with(|g| {
+        let (lo, hi) = (cell(Vec3::new(x - r, 0.0, z - r)), cell(Vec3::new(x + r, 0.0, z + r)));
+        (lo.0..=hi.0).flat_map(|x| (lo.2..=hi.2).map(move |z| (x, z))).map(|(x, z)| g.top_at(x, z)).max().unwrap_or(0) as f32
+    })
+}
+
+/// No block reaches into the box between two corners.
+pub fn is_free(lo: Vec3, hi: Vec3) -> bool {
+    let (a, b) = (cell(lo), cell(hi));
+    with(|g| !(a.0..=b.0).any(|x| (a.2..=b.2).any(|z| (a.1..=b.1).any(|y| g.solid(x, y, z))))).unwrap_or(true)
+}
+
 pub fn is_solid(p: Vec3) -> bool {
     let (x, y, z) = cell(p);
     with(|g| g.solid(x, y, z)).unwrap_or(false)
