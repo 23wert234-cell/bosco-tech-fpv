@@ -1,0 +1,52 @@
+name: Web version
+
+# Publishes the browser version to GitHub Pages, only when started by hand
+# (Actions > Web version > Run workflow). Pages has no multiplayer server: the
+# game there is single player. Settings > Pages > Source must be "GitHub Actions".
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binaryen ffmpeg
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target/wasm32-unknown-unknown
+          key: web-${{ hashFiles('Cargo.lock') }}
+      - run: web/build.sh
+      # Pages compresses by itself and would never serve these
+      - run: find dist -name '*.gz' -delete
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v5

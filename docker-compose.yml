@@ -42,3 +42,18 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
+
+  # the game in the browser: http://127.0.0.1:8090
+  bosco-web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    image: bosco-web
+    container_name: bosco-tech-fpv-web
+    ports:
+      - "127.0.0.1:8090:8080"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped

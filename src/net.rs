@@ -3,6 +3,8 @@
 //! `link` moves messages on threads of its own, the rest runs in the game
 //! loop on what has already arrived. A browser build replaces only `link`.
 use super::*;
+#[cfg(target_arch = "wasm32")]
+use crate::platform::std;
 use std::collections::{BTreeMap, VecDeque};
 
 #[path = "../server/src/proto.rs"]
@@ -53,6 +55,9 @@ pub fn clock() -> f64 {
     macroquad::miniquad::date::now()
 }
 
+#[cfg(target_arch = "wasm32")]
+use crate::platform::random;
+#[cfg(not(target_arch = "wasm32"))]
 fn random() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -94,8 +99,15 @@ impl Profile {
     }
 
     /// environment first (per mode, then for all), then the saved address
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn host_for(&self, mode: u8) -> String {
         std::env::var(format!("TRYP_MP_HOST_{}", mode_name(mode))).or_else(|_| std::env::var("TRYP_MP_HOST")).unwrap_or_else(|_| self.host.clone())
+    }
+
+    /// the server the page came from
+    #[cfg(target_arch = "wasm32")]
+    pub fn host_for(&self, _mode: u8) -> String {
+        crate::platform::page_host()
     }
 }
 
@@ -386,18 +398,43 @@ mod link {
     }
 }
 
-/// Placeholder until the browser build has its own.
+/// A WebSocket to `/ws` of the page's own server.
 #[cfg(target_arch = "wasm32")]
 mod link {
     use super::*;
-    pub struct Link(std::cell::Cell<bool>);
+    use crate::platform::{Link as Ws, LinkEvent};
+    use ::std::cell::Cell;
+
+    pub struct Link {
+        ws: Ws,
+        /// this connection has had its HELLO; the server wants nothing before
+        greeted: Cell<bool>,
+    }
+
     impl Link {
-        pub fn open(_host: &str, _mode: u8) -> Link {
-            Link(std::cell::Cell::new(true))
+        pub fn open(_host: &str, mode: u8) -> Link {
+            Link { ws: Ws::open(&format!("/ws?mode={}", mode_name(mode))), greeted: Cell::new(false) }
         }
-        pub fn send(&self, _m: Vec<u8>) {}
+
+        pub fn send(&self, m: Vec<u8>) {
+            if self.greeted.get() || m.first() == Some(&1) {
+                self.greeted.set(true);
+                self.ws.send(&m);
+            }
+        }
+
         pub fn recv(&self) -> Option<Ev> {
-            self.0.take().then(|| Ev::Down("NOT IN THIS BUILD".into()))
+            Some(match self.ws.recv()? {
+                LinkEvent::Open => {
+                    self.greeted.set(false);
+                    Ev::Open
+                }
+                LinkEvent::Msg(at, m) => Ev::Msg(at, m),
+                LinkEvent::Down(why) => {
+                    self.greeted.set(false);
+                    Ev::Down(why.into())
+                }
+            })
         }
     }
 }

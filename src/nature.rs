@@ -4,6 +4,8 @@
 //! Every plant is drawn with one alpha-cutout material from one atlas. The
 //! alpha of a vertex colour is not transparency there: it is how far the wind
 //! moves that vertex (0 = rooted, 1 = free tip).
+#[cfg(target_arch = "wasm32")]
+use crate::platform::std;
 use super::*;
 
 pub const GRASS_NAMES: [&str; 5] = ["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"];
