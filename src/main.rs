@@ -20175,6 +20175,7 @@ async fn main() {
             pos: cam.position,
             fwd: (cam.target - cam.position).normalize_or_zero(),
             up: cam.up,
+            half: vec2(cam.aspect.unwrap_or(screen_width() / screen_height()), 1.0) * (cam.fovy * 0.5).tan(),
             haze,
             fog: fog_range,
             sun: cur_pal.sun,

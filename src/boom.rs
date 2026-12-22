@@ -142,6 +142,9 @@ pub fn edit_prefs(f: impl FnOnce(&mut Prefs)) {
 const CAPS: [usize; 4] = [1000, 2000, 3500, 6000];
 /// room for one more explosion before the others are thinned out
 const SPARE: usize = 1600;
+/// Smoke may cover the whole picture this many times over, per level. Beyond
+/// that some puffs are left out: behind so many others nobody misses them.
+const FILL: [f32; 4] = [4.0, 7.0, 11.0, 17.0];
 const MAX_BOOMS: usize = 12;
 const MAX_RINGS: usize = 32;
 const MAX_MARKS: usize = 8;
@@ -374,6 +377,8 @@ pub struct View {
     pub pos: Vec3,
     pub fwd: Vec3,
     pub up: Vec3,
+    /// half the picture's width and height, one metre from the eye
+    pub half: Vec2,
     pub haze: Vec3,
     pub fog: Vec2,
     pub sun: Vec3,
@@ -391,6 +396,12 @@ pub struct Fx {
     order: Vec<(f32, u32)>,
     vs: Vec<Vertex>,
     clock: f32,
+    /// particle level of the last explosion
+    level: u8,
+    /// share of the smoke that is drawn, see FILL
+    keep: f32,
+    /// what all smoke would cover, in pictures
+    fill: f32,
     /// when the last flashes were, or will be
     flashes: Vec<f32>,
     rng: u32,
@@ -1003,6 +1014,9 @@ impl Fx {
             order: Vec::with_capacity(CAPS[3] + SPARE),
             vs: Vec::new(),
             clock: 0.0,
+            level: HIGH,
+            keep: 1.0,
+            fill: 0.0,
             flashes: Vec::with_capacity(16),
             rng: 0x9E37_79B9,
             ids: 0,
@@ -1083,6 +1097,7 @@ impl Fx {
         let size = self.drawn_size(style);
         let level = self.forced[2].unwrap_or(prefs.parts).min(3);
         let mp = self.env.mp;
+        self.level = level;
         self.ids += 1;
         self.recent = (self.clock, size);
         self.last_classic = kind == CLASSIC;
@@ -1929,13 +1944,29 @@ impl Fx {
             }
         }
 
+        self.fill = 0.0;
+        // the last puffs before the eye thin out: inside a cloud one still
+        // sees where one flies
+        let near = |s: f32, dist: f32| smooth(s * 0.25, s * 1.15 + 1.0, dist);
         self.order.clear();
         for (i, p) in self.parts.iter().enumerate() {
-            let d = (p.p - view.pos).dot(fwd);
-            if p.age >= 0.0 && d > -p.s1.max(p.s0) {
+            let to = p.p - view.pos;
+            let d = to.dot(fwd);
+            let r = p.s1.max(p.s0) * 1.5 + if matches!(p.look, Look::Puff(_) | Look::Glow | Look::Shell) { 0.0 } else { 4.0 };
+            let seen = |x: f32, half: f32| x.abs() < d.max(0.0) * half + r * (1.0 + half);
+            if p.age >= 0.0 && d > -r && seen(to.dot(right), view.half.x) && seen(to.dot(up), view.half.y) {
                 self.order.push((d, i as u32));
+                let s = p.size();
+                if matches!(p.look, Look::Puff(_)) && near(s, to.length()) > 0.02 {
+                    let across = |half: f32| (s / (d.max(0.3) * half)).min(1.0);
+                    self.fill += across(view.half.x) * across(view.half.y);
+                }
             }
         }
+        let want = (FILL[self.level.min(3) as usize] / self.fill.max(0.01)).min(1.0);
+        // less at once, more again slowly
+        self.keep = if want < self.keep { want } else { self.keep + (want - self.keep) * 0.05 };
+        let keep = self.keep * 1.1;
         self.order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         for &(_, i) in &self.order {
             let p = &self.parts[i as usize];
@@ -1957,14 +1988,17 @@ impl Fx {
             let tint = |c: [f32; 3], l: Vec3| [c[0] * l.x, c[1] * l.y, c[2] * l.z];
             match p.look {
                 Look::Puff(t) => {
-                    // the last puffs before the eye thin out: inside a cloud
-                    // one still sees where one flies
-                    a *= smooth(s * 0.25, s * 1.15 + 1.0, dist);
+                    a *= near(s, dist);
                     if p.how == How::Stem {
                         a *= p.k[3];
                     }
                     let gone = late.powf(1.3);
                     a *= 1.0 - gone * 0.6;
+                    if a < 0.01 {
+                        continue;
+                    }
+                    // each puff has its place in the queue to leave
+                    a *= ((keep - (p.spin * 977.0).rem_euclid(1.0)) * 10.0).clamp(0.0, 1.0);
                     if a < 0.01 {
                         continue;
                     }
@@ -2319,6 +2353,7 @@ impl Fx {
             pos,
             fwd: (tgt - pos).normalize(),
             up: Vec3::Y,
+            half: vec2(480.0 / 360.0, 1.0) * (45f32.to_radians() * 0.5).tan(),
             haze: Vec3::new(sky.r, sky.g, sky.b),
             fog: vec2(400.0, 900.0),
             sun: Vec3::new(0.5, 0.6, 0.4).normalize(),
@@ -2468,6 +2503,85 @@ mod tests {
                     assert!(fx.rings.len() <= MAX_RINGS);
                 }
                 assert_eq!(fx.parts.capacity(), room);
+            }
+        }
+    }
+
+    fn eye(pos: Vec3, to: Vec3) -> View {
+        View {
+            pos,
+            fwd: (to - pos).normalize(),
+            up: Vec3::Y,
+            half: vec2(16.0 / 9.0, 1.0) * 45f32.to_radians().tan(),
+            haze: Vec3::ONE,
+            fog: vec2(200.0, 1600.0),
+            sun: Vec3::Y,
+            sun_col: Vec3::ONE,
+            night: false,
+        }
+    }
+
+    #[test]
+    fn smoke_never_covers_the_picture_too_often() {
+        // eight of the largest, seen from between them
+        let view = eye(Vec3::new(0.0, 10.0, 24.0), Vec3::new(0.0, 6.0, 0.0));
+        for parts in 0..4u8 {
+            let mut fx = Fx::new();
+            for i in 0..8 {
+                fx.start(style(MUSHROOM, 3), Vec3::new(i as f32 * 14.0 - 49.0, 1.0, 0.0), false, &flat, Prefs { parts, ..FULL });
+            }
+            let mut thinned = false;
+            for _ in 0..240 {
+                fx.step(1.0 / 60.0, &flat);
+                fx.build(&view);
+                thinned |= fx.keep < 0.9;
+                // what is drawn: the share kept of what there would be
+                assert!(fx.keep * fx.fill < FILL[parts as usize] * 1.05, "{parts}: {} of {}", fx.keep, fx.fill);
+            }
+            assert!(thinned);
+        }
+        // one alone at normal size, from where one watches it, loses nothing
+        let view = eye(Vec3::new(0.0, 10.0, 54.0), Vec3::new(0.0, 5.0, 0.0));
+        let mut fx = Fx::new();
+        fx.start(style(MUSHROOM, NORMAL), Vec3::Y, false, &flat, FULL);
+        for _ in 0..240 {
+            fx.step(1.0 / 60.0, &flat);
+            fx.build(&view);
+        }
+        assert_eq!(fx.keep, 1.0);
+    }
+
+    /// `cargo test --release cost_table -- --ignored --nocapture`: the most
+    /// quads, times the picture is covered by smoke, and time to move and lay
+    /// out everything, for every type and level.
+    #[test]
+    #[ignore]
+    fn cost_table() {
+        let view = eye(Vec3::new(0.0, 10.0, 14.0), Vec3::new(0.0, 5.0, -40.0));
+        for kind in 0..KINDS as u8 {
+            for (parts, count, size) in [(0, 1, 1), (1, 1, 1), (2, 1, 1), (3, 1, 1), (2, 8, 1), (3, 8, 3)] {
+                let (mut quads, mut fill, mut keep) = (0, 0.0f32, 1.0f32);
+                let mut best = vec![f64::MAX; 300];
+                for _ in 0..15 {
+                    let mut fx = Fx::new();
+                    for i in 0..count {
+                        let at = Vec3::new((i as f32 - (count - 1) as f32 * 0.5) * 14.0, 1.0, -40.0);
+                        fx.start(style(kind, size), at, false, &flat, Prefs { parts, ..FULL });
+                    }
+                    for b in best.iter_mut() {
+                        let t = std::time::Instant::now();
+                        fx.step(1.0 / 60.0, &flat);
+                        if !fx.idle() {
+                            fx.build(&view);
+                        }
+                        *b = b.min(t.elapsed().as_secs_f64() * 1e6);
+                        quads = quads.max(fx.vs.len() / 4);
+                        fill = fill.max(fx.fill * fx.keep);
+                        keep = keep.min(fx.keep);
+                    }
+                }
+                let most = best.iter().fold(0.0, |a: f64, &b| a.max(b));
+                println!("{:15} x{count} size {size} level {parts}: {quads:5} quads, covered {fill:5.2}x, kept {keep:.2}, {most:4.0} us", name(kind));
             }
         }
     }
