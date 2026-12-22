@@ -217,11 +217,13 @@ impl Drop for StaticMesh {
 /// draw call for any subset, in any order).
 pub struct StaticVertices {
     vertex_buffer: miniquad::BufferId,
+    texture: Option<Texture2D>,
 }
 
 impl StaticVertices {
-    pub fn new(vertices: &[Vertex]) -> StaticVertices {
+    pub fn new(vertices: &[Vertex], texture: Option<Texture2D>) -> StaticVertices {
         StaticVertices {
+            texture,
             vertex_buffer: crate::get_quad_context().new_buffer(
                 miniquad::BufferType::VertexBuffer,
                 miniquad::BufferUsage::Immutable,
@@ -231,10 +233,13 @@ impl StaticVertices {
     }
 
     pub fn draw(&self, indices: &[u32]) {
+        if indices.is_empty() {
+            return;
+        }
         DRAW_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         DRAW_IDX.fetch_add(indices.len() as u64, std::sync::atomic::Ordering::Relaxed);
         let context = get_context();
-        context.gl.texture(None);
+        context.gl.texture(self.texture.as_ref());
         context.gl.draw_mode(DrawMode::Triangles);
         context.gl.retained_vertices(self.vertex_buffer, indices);
     }

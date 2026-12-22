@@ -935,12 +935,29 @@ fn grow_boulder(g: &mut Geo, o: &Obstacle, pal: &Palette) {
 
 type Span = (i32, i32);
 
-/// Every tree and boulder of a world at every LOD, uploaded once. A frame
-/// only picks index ranges.
+/// Many plants in one vertex buffer. Any of them go into a single draw call:
+/// their indices are gathered every frame.
+struct Plants {
+    verts: StaticVertices,
+    index: Vec<u32>,
+}
+
+impl Plants {
+    fn new(g: Geo, tex: &Texture2D) -> Self {
+        Plants { verts: StaticVertices::new(&g.v, Some(tex.clone())), index: g.i }
+    }
+
+    fn draw(&self, spans: impl Iterator<Item = Span>) {
+        let picked: Vec<u32> = spans.flat_map(|(a, n)| &self.index[a as usize..(a + n) as usize]).copied().collect();
+        self.verts.draw(&picked);
+    }
+}
+
+/// Every tree and boulder of a world at every LOD, uploaded once.
 pub struct ScatterMesh {
-    trees: Option<StaticRanges>,
-    boulders: Option<StaticRanges>,
-    shadows: Option<StaticRanges>,
+    trees: Plants,
+    boulders: Plants,
+    shadows: Plants,
     /// per obstacle: near, mid and far model (boulders use one)
     spans: Vec<[Span; 3]>,
     shade: Vec<Span>,
@@ -1043,7 +1060,7 @@ pub struct ScatterPick {
 impl ScatterMesh {
     pub fn new(obstacles: &[Obstacle], pal: &Palette, terr: &Terrain, world_id: u32, tier: usize, tex: &Texture2D, rock: &Texture2D) -> Self {
         let (t, b, s, spans, shade) = build_scatter(obstacles, pal, terr, tier);
-        ScatterMesh { trees: t.upload(tex), boulders: b.upload(rock), shadows: s.upload(tex), spans, shade, key: (world_id, tier, pal.sun) }
+        ScatterMesh { trees: Plants::new(t, tex), boulders: Plants::new(b, rock), shadows: Plants::new(s, tex), spans, shade, key: (world_id, tier, pal.sun) }
     }
 
     pub fn is_for(&self, world_id: u32, tier: usize, pal: &Palette) -> bool {
@@ -1071,30 +1088,23 @@ impl ScatterMesh {
     }
 
     pub fn draw_boulders(&self, pick: &ScatterPick) {
-        if let Some(m) = &self.boulders {
-            m.draw(&pick.boulders);
-        }
+        self.boulders.draw(pick.boulders.iter().copied());
     }
 
     pub fn draw_shadows(&self, pick: &ScatterPick) {
-        if let Some(m) = &self.shadows {
-            m.draw(&pick.shadows);
-        }
+        self.shadows.draw(pick.shadows.iter().copied());
     }
 
     /// nearest first, so hidden leaves behind them are rejected early
     pub fn draw_trees(&self, pick: &mut ScatterPick) {
         pick.trees.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some(m) = &self.trees {
-            m.draw(&pick.trees.iter().map(|t| t.1).collect::<Vec<_>>());
-        }
+        self.trees.draw(pick.trees.iter().map(|t| t.1));
     }
 
     /// one tree or boulder on its own: toppled, or shaking from a hit
     pub fn draw_one(&self, i: usize, o: &Obstacle) {
-        if let Some(m) = if o.tree { &self.trees } else { &self.boulders } {
-            m.draw(&self.spans[i][0..1]);
-        }
+        let m = if o.tree { &self.trees } else { &self.boulders };
+        m.draw(std::iter::once(self.spans[i][0]));
     }
 }
 

@@ -8583,7 +8583,7 @@ impl ObstacleMesh {
     fn new(obstacles: &[Obstacle], pal: &Palette, key: ObstacleKey) -> Self {
         let (cubes, spans) = bake_obstacles(obstacles, pal);
         let verts: Vec<Vertex> = cubes.iter().flat_map(|&(c, sz, col)| cube_vertices(c, sz, col)).collect();
-        ObstacleMesh { verts: StaticVertices::new(&verts), spans, key }
+        ObstacleMesh { verts: StaticVertices::new(&verts, None), spans, key }
     }
     /// append the indices of one obstacle at one LOD
     fn push(&self, i: usize, lod: usize, out: &mut Vec<u32>) {
@@ -12207,7 +12207,7 @@ fn load_sky_material(noise: &Texture2D) -> Option<Material> {
     let params = MaterialParams {
         pipeline_params: PipelineParams {
             depth_write: false,
-            // skip the sky wherever the depth prepass already put the world
+            // skip the sky wherever the world already is
             depth_read_only: true,
             depth_test: Comparison::LessOrEqual,
             ..Default::default()
