@@ -17367,9 +17367,6 @@ async fn main() {
                 for o in obstacles.iter_mut() {
                     o.restore();
                 }
-                if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
-                    pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, true);
-                }
                 kbd_thr = 0.0;
                 started = false;
                 trick_track = TrickTrack::new();
@@ -17704,6 +17701,9 @@ async fn main() {
                 place_on_pad(&mut drone, &terrain);
                 for o in obstacles.iter_mut() {
                     o.restore();
+                }
+                if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
+                    pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, true);
                 }
                 kbd_thr = 0.0;
                 rth = Rth::Off;
@@ -18158,6 +18158,7 @@ async fn main() {
             let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
             if let Some(by) = pvp.step(mp, &drone, set_cam_tilt, ready.then_some(held), &sc, dt, mv * v_crash) {
                 drone.crash(28.0, Vec3::Y);
+                drone.damaged = false;
                 mp_notice_txt = format!("SHOT DOWN BY {by}");
                 mp_notice_t = 2.6;
             }

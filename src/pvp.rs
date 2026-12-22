@@ -59,8 +59,9 @@ impl Guns {
 struct Tracer {
     a: Vec3,
     b: Vec3,
-    /// metres flown
+    /// metres flown, and at the last frame
     at: f32,
+    was: f32,
     col: Color,
     /// what it strikes at the end: the ground or an aircraft
     metal: bool,
@@ -166,7 +167,7 @@ fn first_hit(from: Vec3, dir: Vec3, max: f32, targets: impl Iterator<Item = (u16
 }
 
 /// A free place on the ground for the next life. At the start of a round
-/// everybody takes the one of his `seat`, later the one farthest from the others.
+/// everybody takes the one of their `seat`, later one far from the others.
 fn spawn_point(sc: &Scene, pad: Vec3, seat: u32, others: Option<&[Vec3]>) -> Vec3 {
     let (ox, oz, sx, sz) = active_map_bounds();
     let free = |k: u32, r: f32| {
@@ -182,6 +183,8 @@ fn spawn_point(sc: &Scene, pad: Vec3, seat: u32, others: Option<&[Vec3]>) -> Vec
         (inside
             && (p.y - pad.y).abs() < 30.0
             && sc.terr.normal(x, z).y > 0.85
+            // not on a treetop or the edge of a block
+            && (!voxel::active() || [(1.5, 0.0), (-1.5, 0.0), (0.0, 1.5), (0.0, -1.5)].iter().all(|d| (sc.terr.height(x + d.0, z + d.1) - p.y).abs() < 1.1))
             && !(voxel::active() && p.y <= voxel::WATER_TOP)
             && sc.landmarks.iter().all(|l| clear(l.0, l.1 * 0.5))
             && sc.structs.iter().all(|s| clear(s.c, s.h))
@@ -190,7 +193,8 @@ fn spawn_point(sc: &Scene, pad: Vec3, seat: u32, others: Option<&[Vec3]>) -> Vec
     };
     const RINGS: [f32; 5] = [70.0, 95.0, 50.0, 120.0, 30.0];
     let found = match others {
-        None => RINGS.iter().find_map(|&r| free(seat, r)),
+        // the next tries are other seats of a full room (32)
+        None => (0..12).flat_map(|k| RINGS.map(|r| (seat + 32 * k, r))).find_map(|(k, r)| free(k, r)),
         Some(others) => {
             let room = |p: Vec3| others.iter().map(|o| o.distance(p)).fold(130.0, f32::min);
             let all = (0..15).flat_map(|k| RINGS.map(|r| (k + seat, r))).filter_map(|(k, r)| free(k, r));
@@ -297,7 +301,7 @@ impl Pvp {
 
     fn tracer(&mut self, a: Vec3, b: Vec3, col: Color, metal: bool) {
         if self.tracers.len() < MAX_TRACERS {
-            self.tracers.push(Tracer { a, b, at: 0.0, col, metal });
+            self.tracers.push(Tracer { a, b, at: 0.0, was: 0.0, col, metal });
         }
     }
 
@@ -305,7 +309,11 @@ impl Pvp {
     pub fn place(&mut self, d: &mut Drone, mp: &NetClient, sc: &Scene, start: bool) {
         let (pad, _) = active_pad();
         let others = mp.positions();
-        let p = spawn_point(sc, pad, mp.seat(), (!start).then_some(&others[..]));
+        // of several equally good places not always the same one
+        self.rnd();
+        let first = if start { mp.seat() } else { (self.seed >> 8) % 1000 + (get_time() * 10.0) as u32 };
+        let p = spawn_point(sc, pad, first, (!start).then_some(&others[..]));
+        eprintln!("mp: starting place {p:.0} (pad {pad:.0})");
         // an aeroplane stands on its launcher
         let up = (d.pos.y - sc.terr.height(d.pos.x, d.pos.z)).clamp(0.06, 5.0);
         // dev hook: always the same place
@@ -426,8 +434,11 @@ impl Pvp {
         self.hurt.retain(|h| h.1 < 1.2);
         for i in (0..self.tracers.len()).rev() {
             let t = &mut self.tracers[i];
-            t.at += TRACER_V * dt;
-            if t.at > t.a.distance(t.b) {
+            // drawn to its end before it goes
+            let end = t.a.distance(t.b);
+            t.was = t.at;
+            t.at = (t.at + TRACER_V * dt).min(end);
+            if t.was >= end {
                 let t = self.tracers.swap_remove(i);
                 if t.metal {
                     self.sparks(t.b, 3, 4.0);
@@ -489,7 +500,7 @@ impl Pvp {
         }
         for t in &self.tracers {
             let dir = (t.b - t.a).normalize_or_zero();
-            let (a, b) = (t.a + dir * (t.at - 14.0).max(0.0), t.a + dir * t.at);
+            let (a, b) = (t.a + dir * (t.at - 14.0).min(t.was).max(0.0), t.a + dir * t.at);
             // at least about two pixels wide
             let w = |p: Vec3| dir.cross(eye - p).normalize_or_zero() * (0.012 + 0.0016 * eye.distance(p));
             let (wa, wb) = (w(a), w(b));
@@ -519,8 +530,14 @@ impl Pvp {
             return;
         }
         // the mark sits where the shots end, whatever the camera's tilt or place
-        if let Some(c) = project(view, self.aim) {
+        if let Some(p) = project(view, self.aim) {
             let col = if self.guns.jammed { RED } else { Color::new(0.75, 1.0, 0.8, 0.95) };
+            // hovering in the chase view they point above the screen
+            let c = p.clamp(vec2(30.0, 44.0), vec2(w - 30.0, h - 30.0));
+            if p.distance(c) > 1.0 {
+                let v = (p - c).normalize();
+                draw_triangle(c + v * 36.0, c + v * 24.0 + v.perp() * 9.0, c + v * 24.0 - v.perp() * 9.0, col);
+            }
             let gap = 7.0 + 900.0 * self.guns.spread();
             let lines = [vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0)];
             for (wide, col) in [(4.0, Color::new(0.0, 0.0, 0.0, 0.6)), (2.0, col)] {
@@ -686,5 +703,13 @@ mod tests {
         let others = [vec3(80.0, 5.0, -430.0), vec3(0.0, 5.0, -500.0)];
         let q = spawn_point(&s, pad, 1, Some(&others));
         assert!(others.iter().all(|o| o.distance(q) > 100.0), "{q}");
+        // and on blocks: dry, everybody somewhere else
+        let (blocks, pad, _) = voxel::enter(&mut []);
+        let s = scene(&blocks, &[], &[]);
+        let p: Vec<Vec3> = (1..33).map(|k| spawn_point(&s, pad, k, None)).collect();
+        let again = spawn_point(&s, pad, 1, Some(&p[..2]));
+        voxel::leave();
+        assert!(p.iter().chain([&again]).all(|a| a.y > voxel::WATER_TOP && a.distance(pad) > 20.0), "{p:?}");
+        assert!((0..32).all(|i| (0..i).all(|k| p[i].distance(p[k]) > 4.0)), "{p:?}");
     }
 }
