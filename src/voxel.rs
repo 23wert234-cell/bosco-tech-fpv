@@ -1331,23 +1331,26 @@ impl Field {
     }
 
     pub fn draw(&self, cam: Vec3, reach: f32, plants: bool, sees: impl Fn(Vec3, Vec3) -> bool) {
-        for z in 0..D / CHUNK {
-            for x in 0..W / CHUNK {
+        let mut near: Vec<(f32, i32, i32)> = (0..D / CHUNK)
+            .flat_map(|z| (0..W / CHUNK).map(move |x| (x, z)))
+            .filter(|&(x, z)| {
                 let lo = Vec3::new((x * CHUNK + OX) as f32, 0.0, (z * CHUNK + OZ) as f32);
-                if !sees(lo, lo + Vec3::new(CHUNK as f32, H as f32, CHUNK as f32)) {
-                    continue;
+                sees(lo, lo + Vec3::new(CHUNK as f32, H as f32, CHUNK as f32))
+            })
+            .map(|(x, z)| (distance(x, z, cam), x, z))
+            .collect();
+        // nearest first: what it hides is not shaded
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (d, x, z) in near {
+            let want = wanted(d, reach);
+            // whatever is there until the right one is built
+            let found = [want, 1, 2, 0].iter().find_map(|&l| self.have.get(&(x, z, l)));
+            if let Some([m, p]) = found {
+                if let Some(m) = m {
+                    m.draw_visible(&sees);
                 }
-                let d = distance(x, z, cam);
-                let want = wanted(d, reach);
-                // whatever is there until the right one is built
-                let found = [want, 1, 2, 0].iter().find_map(|&l| self.have.get(&(x, z, l)));
-                if let Some([m, p]) = found {
-                    if let Some(m) = m {
-                        m.draw_visible(&sees);
-                    }
-                    if let Some(p) = p.as_ref().filter(|_| plants && d < 90.0 * reach) {
-                        p.draw_visible(&sees);
-                    }
+                if let Some(p) = p.as_ref().filter(|_| plants && d < 90.0 * reach) {
+                    p.draw_visible(&sees);
                 }
             }
         }
@@ -1406,11 +1409,13 @@ pub fn clouds(night: bool) -> Mesh {
     m
 }
 
+pub const CLOUD_Y: f32 = 122.0;
+
 /// where the cloud mesh is drawn
 pub fn cloud_offset(cam: Vec3, drift: Vec3) -> Vec3 {
     const P: f32 = 640.0;
     let near = |c: f32, d: f32| ((c - d) / P).round() * P + d;
-    Vec3::new(near(cam.x, drift.x), 122.0, near(cam.z, drift.z))
+    Vec3::new(near(cam.x, drift.x), CLOUD_Y, near(cam.z, drift.z))
 }
 
 // ---- textures ----

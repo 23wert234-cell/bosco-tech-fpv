@@ -2113,6 +2113,13 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
         gi.len(),
         ci.len()
     );
+    // square patches instead of map-wide rows: easier to cull, and nearer ones
+    // can be drawn first
+    let (quads, _) = gi.as_chunks_mut::<6>();
+    quads.sort_by_key(|q| {
+        let (i, j) = (q[0] as usize % (N + 1), q[0] as usize / (N + 1));
+        (j / 16, i / 16, j / 4, i / 8, j, i)
+    });
     if rm.is_none() {
         let (rv, ri) = course_ribbon(pal, &h, N, HALF, ZC, cell_avg, tile);
         let rbase = gv.len() as u16;
@@ -11859,7 +11866,8 @@ void main() {
     vec2 bump_uv = uv;
     float bump_step = 0.004;
     float bump_l;
-    float macro_n = 0.5;
+#ifdef GROUND
+    float macro_n;
     if (RtCfg.y > 0.001) {
         // Normal terrain: two rotated world-space projections blended by
         // organic noise + surface luminance so straight fracture/grid repeats
@@ -11887,7 +11895,7 @@ void main() {
         tex_c.rgb *= (0.86 + 0.24 * macro_n) * (0.93 + 0.14 * mid_n) * (0.92 + 0.16 * micro_n);
         bump_uv = pA;
         bump_step = 0.028;
-    } else if (RtCfg.y < -0.5) {
+    } else {
         // Snow terrain: stay inside tyre-track-free snow band (0.37..0.63)
         // while breaking up large-scale snow drift repetition.
         macro_n = noise(wpos.xz * 0.025);
@@ -11898,24 +11906,25 @@ void main() {
         tex_c = mix(tA, tB, smoothstep(0.20, 0.80, macro_n) * 0.55);
         tex_c.rgb *= 0.93 + 0.14 * macro_n;
         bump_l = dot(tA.rgb, vec3(0.299, 0.587, 0.114));
-    } else {
-        tex_c = texture2D(Texture, uv);
-        bump_l = dot(tex_c.rgb, vec3(0.299, 0.587, 0.114));
     }
+#else
+    tex_c = texture2D(Texture, uv);
+    bump_l = dot(tex_c.rgb, vec3(0.299, 0.587, 0.114));
+#endif
 
     // Distance-gated micro-bump normal relief (saves 2 texture taps beyond 68 m)
     if (d < 68.0) {
         float bump_x = dot(texture2D(Texture, bump_uv + vec2(bump_step, 0.0)).rgb, vec3(0.299, 0.587, 0.114));
         float bump_y = dot(texture2D(Texture, bump_uv + vec2(0.0, bump_step)).rgb, vec3(0.299, 0.587, 0.114));
         float bfade = (1.0 - d / 68.0);
-        if (abs(RtCfg.y) > 0.001) {
-            N = normalize(N + vec3((bump_l - bump_x) * (bfade * 1.25), 0.0, (bump_l - bump_y) * (bfade * 1.25)));
-        } else {
-            vec3 tang = (abs(N.y) > 0.5) ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N));
-            vec3 bitang = normalize(cross(N, tang));
-            float k_b = bfade * 1.05;
-            N = normalize(N + tang * ((bump_l - bump_x) * k_b) + bitang * ((bump_l - bump_y) * k_b));
-        }
+#ifdef GROUND
+        N = normalize(N + vec3((bump_l - bump_x) * (bfade * 1.25), 0.0, (bump_l - bump_y) * (bfade * 1.25)));
+#else
+        vec3 tang = (abs(N.y) > 0.5) ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N));
+        vec3 bitang = normalize(cross(N, tang));
+        float k_b = bfade * 1.05;
+        N = normalize(N + tang * ((bump_l - bump_x) * k_b) + bitang * ((bump_l - bump_y) * k_b));
+#endif
     }
 
     vec4 c = color * tex_c;
@@ -11982,12 +11991,14 @@ void main() {
     sun_glow *= sun_glow * sun_glow;
     sun_glow *= sun_glow;
     vec3 fog_lit = mix(FogColor, mix(FogColor, SunColor, 0.42), sun_glow * 0.55 * night_k);
-    float out_a = (abs(RtCfg.y) > 0.001) ? 1.0 : c.a;
-    gl_FragColor = vec4(mix(lit, fog_lit, haze_amt), out_a);
+#ifdef GROUND
+    c.a = 1.0;
+#endif
+    gl_FragColor = vec4(mix(lit, fog_lit, haze_amt), c.a);
 }"#;
 
-/// Depth-only pass over the opaque world, run before the sky. Afterwards the
-/// expensive sky and ground shaders only run for pixels that end up visible.
+/// Depth-only pass over solid buildings, run before the ground, which is then
+/// not shaded behind them.
 fn load_depth_material() -> Option<Material> {
     use macroquad::miniquad::{Comparison, PipelineParams};
     let params = MaterialParams {
@@ -12001,7 +12012,7 @@ fn load_depth_material() -> Option<Material> {
     };
     // FOG_VS itself, so both passes compute bit-identical depths
     load_material(ShaderSource::Glsl { vertex: FOG_VS, fragment: DEPTH_FS }, params)
-        .map_err(|e| eprintln!("depth: material failed ({e:?}), no depth prepass"))
+        .map_err(|e| eprintln!("depth: material failed ({e:?})"))
         .ok()
 }
 
@@ -12031,12 +12042,14 @@ fn quad_rects(m: &Mesh, clip: Mat4, w: f32, h: f32) -> Vec<(i32, i32, i32, i32)>
         .collect()
 }
 
-fn load_fog_material(noise: &Texture2D) -> Option<Material> {
+/// `ground`: the variant for terrain. It is drawn after what stands on it, so
+/// it has to be nearer to win a pixel.
+fn load_fog_material(noise: &Texture2D, ground: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
             depth_write: true,
-            depth_test: Comparison::LessOrEqual,
+            depth_test: if ground { Comparison::Less } else { Comparison::LessOrEqual },
             color_blend: Some(BlendState::new(
                 Equation::Add,
                 BlendFactor::Value(BlendValue::SourceAlpha),
@@ -12057,7 +12070,9 @@ fn load_fog_material(noise: &Texture2D) -> Option<Material> {
         ],
         textures: vec!["RtMap".to_string(), "Noise".to_string()],
     };
-    match load_material(ShaderSource::Glsl { vertex: FOG_VS, fragment: &FOG_FS.replace("//NOISE", NOISE_GLSL) }, params) {
+    let head = if ground { "#version 100\n#define GROUND" } else { "#version 100" };
+    let fs = FOG_FS.replace("#version 100", head).replace("//NOISE", NOISE_GLSL);
+    match load_material(ShaderSource::Glsl { vertex: FOG_VS, fragment: &fs }, params) {
         Ok(m) => {
             m.set_texture("Noise", noise.clone());
             Some(m)
@@ -14804,8 +14819,9 @@ async fn main() {
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
     let noise_tex = noise_texture();
-    let fog_mat = load_fog_material(&noise_tex);
+    let fog_mat = load_fog_material(&noise_tex, false);
     let depth_mat = load_depth_material();
+    let ground_mat = load_fog_material(&noise_tex, true);
     let water_mat = nature::load_water_material(&noise_tex);
     let blocks = voxel::look();
     let mut block_field = voxel::Field::default();
@@ -19109,6 +19125,7 @@ async fn main() {
         let frustum = Frustum::from_matrix(cam.matrix());
         let sees = |min: Vec3, max: Vec3| frustum.sees_box(min, max);
         let mut billboards: Vec<Mesh> = Vec::new();
+        let sky_clock = get_time() as f32;
         // ---- clouds (issue #80): unlit alpha-blended billboards drifting
         // with the WIND preset and parallaxing with the camera, culled toward
         // the sun; before the world so terrain occludes them
@@ -19179,60 +19196,57 @@ async fn main() {
             });
             bldg_key = rkey;
         }
-        // ---- depth prepass of the opaque world ----
-        // Sky, horizon and hidden ground are then rejected before shading.
-        // The billboards above are the exception: they blend over the sky and
-        // write depth, so a cloud in front of a hill shows sky, not hill.
-        // Their rects go back to an empty depth buffer and draw as if there
-        // had been no prepass.
-        if let (Some(dm), Some(_)) = (&depth_mat, &fog_mat) {
-            gl_use_material(dm);
-            // buildings stay out: some are see-through, and the ground behind
-            // them has to be drawn
-            for m in [&relief, &cliffs, &rocks] {
-                if m.is_opaque() {
-                    m.draw_visible(sees);
-                }
-            }
-            let (vw, vh) = match &cam.render_target {
-                Some(rt) => (rt.texture.width(), rt.texture.height()),
-                None => (screen_width() * screen_dpi_scale(), screen_height() * screen_dpi_scale()),
-            };
-            for m in &billboards {
-                for (x, y, w, h) in quad_rects(m, cam.matrix(), vw, vh) {
-                    unsafe { get_internal_gl() }.quad_gl.clear_depth_rect(x, y, w, h);
-                }
-            }
-            gl_use_default_material();
-        }
-        // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
-        if let Some(sm) = &sky_mat {
-            sm.set_uniform("CamPos", cam.position);
-            sm.set_uniform("SkyTop", Vec3::from(cur_pal.sky));
-            sm.set_uniform("Horizon", Vec3::from(cur_pal.haze));
-            sm.set_uniform("SunDir", cur_pal.sun);
-            sm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
-            sm.set_uniform("SkyCfg", vec2(if set_night { 1.0 } else { 0.0 }, get_time() as f32));
-            gl_use_material(sm);
-            draw_mesh(&build_sky(cam.position, &cur_pal));
-            gl_use_default_material();
-        } else {
-            draw_mesh(&build_sky(cam.position, &cur_pal));
-            draw_mesh(&build_sun(cam.position, &cur_pal));
-        }
         if horizon_key.0 != cur_pal.world || horizon_key.1 != cur_pal.seed {
             horizon = StaticMesh::new(&build_horizon(&cur_pal));
             horizon_key = (cur_pal.world.clone(), cur_pal.seed);
         }
-        if voxel::active() {
-            let drift = cloud_drift(get_time() as f32, WIND_PRESET_MULT[wind_preset]);
-            let gl = unsafe { get_internal_gl() }.quad_gl;
-            gl.push_model_matrix(Mat4::from_translation(voxel::cloud_offset(cam.position, drift)));
-            block_clouds[set_night as usize].draw();
-            gl.pop_model_matrix();
-        } else {
-            horizon.draw_visible(sees);
+        // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
+        let sky_dome = build_sky(cam.position, &cur_pal);
+        let draw_sky = || {
+            if let Some(sm) = &sky_mat {
+                sm.set_uniform("CamPos", cam.position);
+                sm.set_uniform("SkyTop", Vec3::from(cur_pal.sky));
+                sm.set_uniform("Horizon", Vec3::from(cur_pal.haze));
+                sm.set_uniform("SunDir", cur_pal.sun);
+                sm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
+                sm.set_uniform("SkyCfg", vec2(if set_night { 1.0 } else { 0.0 }, sky_clock));
+                gl_use_material(sm);
+                draw_mesh(&sky_dome);
+                gl_use_default_material();
+            } else {
+                draw_mesh(&sky_dome);
+                draw_mesh(&build_sun(cam.position, &cur_pal));
+            }
+            if voxel::active() {
+                let drift = cloud_drift(sky_clock, WIND_PRESET_MULT[wind_preset]);
+                let gl = unsafe { get_internal_gl() }.quad_gl;
+                gl.push_model_matrix(Mat4::from_translation(voxel::cloud_offset(cam.position, drift)));
+                block_clouds[set_night as usize].draw();
+                gl.pop_model_matrix();
+            } else {
+                horizon.draw_visible(sees);
+            }
+        };
+        // The sky comes after the opaque world, which hides most of it. The
+        // billboards are the exception: they blend over the sky and write
+        // depth, so a cloud in front of a hill shows sky, not hill. The sky
+        // under their rects is drawn up front.
+        let (vw, vh) = match &cam.render_target {
+            Some(rt) => (rt.texture.width(), rt.texture.height()),
+            None => (screen_width() * screen_dpi_scale(), screen_height() * screen_dpi_scale()),
+        };
+        // from above, the block clouds lie over the ground and hide it
+        let sky_first = voxel::active() && cam.position.y > voxel::CLOUD_Y;
+        if sky_first {
+            draw_sky();
         }
+        for m in &billboards {
+            for (x, y, w, h) in quad_rects(m, cam.matrix(), vw, vh) {
+                unsafe { get_internal_gl() }.quad_gl.scissor(Some((x, vh as i32 - y - h, w, h)));
+                draw_sky();
+            }
+        }
+        unsafe { get_internal_gl() }.quad_gl.scissor(None);
         for m in &billboards {
             draw_mesh(m);
         }
@@ -19245,7 +19259,8 @@ async fn main() {
         let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
         // under water you see a few metres of murk
         let (haze, fog_range) = if nature::in_water(&water, cam.position) { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
-        if let Some(m) = &fog_mat {
+        for (m, tag) in [(&fog_mat, 0.0), (&ground_mat, terrain_tag)] {
+            let Some(m) = m else { continue };
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
             m.set_uniform("FogRange", fog_range);
@@ -19256,17 +19271,41 @@ async fn main() {
                 m.set_uniform("RtBounds", Vec4::new(rb[0], rb[1], rb[2], rb[3]));
                 m.set_uniform("RtYRange", Vec2::new(ry[0], ry[1]));
             }
-            m.set_uniform(
-                "RtCfg",
-                Vec4::new(set_rt as f32, terrain_tag, if set_night { 1.0 } else { 0.0 }, get_time() as f32),
-            );
+            m.set_uniform("RtCfg", Vec4::new(set_rt as f32, tag, if set_night { 1.0 } else { 0.0 }, sky_clock));
             m.set_uniform("DronePos", drone.pos);
-            gl_use_material(m);
         }
 
         // ---- world ----
+        if let Some(m) = &fog_mat {
+            gl_use_material(m);
+        }
+        // boulder scatter off the corridor (the promo quarry floor is rock,
+        // not just grass)
+        rocks.draw_visible(sees);
+        cliffs.draw_visible(sees);
+        let mut scenery: Vec<&StaticMesh> = bldg_meshes.iter().collect();
+        if let Some(ol) = &outer_lods {
+            for q in (0..4).filter(|&q| frustum.sees(ol.quad_centers[q], 3200.0)) {
+                if ol.quad_centers[q].distance(cam.position) < 3400.0 * vdist_mult {
+                    scenery.extend(&ol.mid[q]);
+                }
+                scenery.extend(&ol.far[q]);
+            }
+        }
+        // only the depth of solid buildings yet: their colour goes over the
+        // tree shadows, but the ground behind them needs no shading
+        if let (Some(m), Some(_)) = (&depth_mat, &fog_mat) {
+            gl_use_material(m);
+            for m in &scenery {
+                m.draw_part(true, sees);
+            }
+            gl_use_default_material();
+        }
         // quarry basin ground: anti-tiling shader + RT shadow/GI
-        relief.draw_visible(sees);
+        if let Some(m) = &ground_mat {
+            gl_use_material(m);
+        }
+        relief.draw_near_first(cam.position, sees);
         block_field.update(&blocks.atlas, cam.position, cur_pal.sun, vdist_mult);
         if let Some(m) = blocks.mat.as_ref().filter(|_| voxel::active()) {
             m.set_uniform("CamPos", cam.position);
@@ -19277,20 +19316,14 @@ async fn main() {
             m.set_uniform("Night", set_night as u8 as f32);
             gl_use_material(m);
             block_field.draw(cam.position, vdist_mult, set_grass > 0, sees);
-            if let Some(m) = &fog_mat {
-                gl_use_material(m);
-            }
+        }
+        gl_use_default_material();
+        if !sky_first {
+            draw_sky();
         }
         if let Some(m) = &fog_mat {
-            m.set_uniform(
-                "RtCfg",
-                Vec4::new(set_rt as f32, 0.0, if set_night { 1.0 } else { 0.0 }, get_time() as f32),
-            );
+            gl_use_material(m);
         }
-        cliffs.draw_visible(sees);
-        // boulder scatter off the corridor (the promo quarry floor is rock,
-        // not just grass)
-        rocks.draw_visible(sees);
         // scatter: modelled trees and boulders, crates and barriers with hit
         // flash, all with view-distance LODs (issues #29/#31/#32)
         let obs_max_d = 1550.0 * vdist_mult;
@@ -19365,6 +19398,14 @@ async fn main() {
             m.set_uniform("Shade", vec2(if set_night { 0.25 } else { 0.55 }, nature::shadow_reach(set_foliage) * vdist_mult));
             gl_use_material(m);
             plants.draw_shadows(&pick);
+        }
+        if let Some(m) = &fog_mat {
+            gl_use_material(m);
+        } else {
+            gl_use_default_material();
+        }
+        for m in &scenery {
+            m.draw_part(true, sees);
         }
         let ground_ctx = nature::GroundCtx {
             pal: &cur_pal,
@@ -19743,31 +19784,15 @@ async fn main() {
             pilot_mesh.draw();
             unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
         }
-        // per-world landmarks (factory cluster for industrial worlds,
+        // see-through parts of the scenery: per-world landmarks (factory cluster for industrial worlds,
         // buildings, pines, pyramids, grandstands, barns), built per race
         // issue #107: at night the city skyline reads inhabited - big
         // landmark bodies carry the warm window grid, mansards / bands /
         // shopfronts keep their plain colours
         // Textured architectural building & freestyle structure batches
         // (concrete, brick, metal, daylight facades, or night window grid)
-        for m in &bldg_meshes {
-            m.draw_visible(sees);
-        }
-        if let Some(ol) = &outer_lods {
-            for q in 0..4 {
-                let qc = ol.quad_centers[q];
-                if !frustum.sees(qc, 3200.0) {
-                    continue;
-                }
-                if qc.distance(cam.position) < 3400.0 * vdist_mult {
-                    for m in &ol.mid[q] {
-                        m.draw_visible(sees);
-                    }
-                }
-                for m in &ol.far[q] {
-                    m.draw_visible(sees);
-                }
-            }
+        for m in &scenery {
+            m.draw_part(false, sees);
         }
         if let Some(m) = &water_mat {
             m.set_uniform("CamPos", cam.position);
@@ -26119,7 +26144,7 @@ mod realism_collision_rt_tests {
     #[test]
     fn shader_sources_use_atmospheric_sun_and_bounded_rt_march() {
         assert!(SKY_FS.contains("exp(-energy)"));
-        assert!(FOG_FS.contains("RtCfg.y > 0.001"));
+        assert!(FOG_FS.contains("RtCfg.y > 0.001") && FOG_FS.contains("#ifdef GROUND"));
         assert!(!FOG_FS.contains("k < 16"));
     }
 
