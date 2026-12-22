@@ -20309,25 +20309,11 @@ async fn main() {
                 };
                 for peer in mp.peers.values() {
                     let p_scale = vs.max(1.0) * 2.4;
-                    let body_col = if mp_mode == 2 {
-                        Color::new(0.95, 0.25, 0.12, 1.0)
-                    } else {
-                        Color::new(0.18, 0.85, 1.0, 1.0)
-                    };
-                    let prop_col = Color::new(1.0, 0.96, 0.80, 0.65);
                     let pm = Mat4::from_rotation_translation(peer.rot, peer.pos)
                         * Mat4::from_scale(Vec3::splat(p_scale));
                     unsafe { get_internal_gl() }.quad_gl.push_model_matrix(pm);
-                    // Direct quad silhouette so remote drones are clearly visible at distance
-                    // and independent of StaticMesh model-matrix caching.
-                    draw_cube(Vec3::ZERO, Vec3::new(0.18, 0.08, 0.28), None, body_col);
-                    for k in 0..4 {
-                        let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
-                        let tip = Vec3::new(a.sin() * 0.22, 0.01, a.cos() * 0.22);
-                        draw_cube(tip * 0.5, Vec3::new(0.05, 0.04, 0.20), None, body_col);
-                        draw_cube(tip, Vec3::new(0.06, 0.06, 0.06), None, Color::new(0.12, 0.12, 0.14, 1.0));
-                        draw_cube(tip + Vec3::new(0.0, 0.05, 0.0), Vec3::new(0.20, 0.015, 0.20), None, prop_col);
-                    }
+                    quad_mesh.draw();
+                    draw_mesh(&p_props);
                     unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
                     // Glowing aerial beacon above the remote drone
                     let bpos = peer.pos + Vec3::Y * (1.05 + pulse * 0.18);
