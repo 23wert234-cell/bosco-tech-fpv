@@ -1157,12 +1157,56 @@ fn build_roofs(landmarks: &[Landmark], seed: f32, night: bool) -> Vec<Mesh> {
     mb.out
 }
 
+const TIME_OF_DAY_NAMES: [&str; 6] = ["DAWN", "MORNING", "NOON", "GOLDEN HOUR", "SUNSET", "NIGHT"];
+fn default_tod() -> usize { 2 } // NOON
+
 fn apply_night(p: &mut Palette) {
     p.sky = [0.02, 0.03, 0.08];
     p.haze = [0.05, 0.06, 0.10];
     p.ground = [p.ground[0] * 0.35, p.ground[1] * 0.35, p.ground[2] * 0.38];
     p.cliff = [p.cliff[0] * 0.35, p.cliff[1] * 0.35, p.cliff[2] * 0.38];
     p.sun_col = [p.sun_col[0] * 0.4, p.sun_col[1] * 0.45, p.sun_col[2] * 0.6];
+}
+
+fn sun_at_elev_azim(elev_deg: f32, azim_deg: f32) -> Vec3 {
+    let e = elev_deg.to_radians();
+    let a = azim_deg.to_radians();
+    Vec3::new(e.cos() * a.sin(), e.sin(), e.cos() * a.cos()).normalize()
+}
+
+fn apply_time_of_day(p: &mut Palette, tod: usize) {
+    match tod {
+        0 => {
+            p.sun = sun_at_elev_azim(9.0, 72.0);
+            p.sky = [0.36, 0.42, 0.62];
+            p.haze = [0.88, 0.62, 0.54];
+            p.sun_col = [1.05, 0.72, 0.52];
+            p.ground = [p.ground[0] * 0.85, p.ground[1] * 0.78, p.ground[2] * 0.80];
+        }
+        1 => {
+            p.sun = sun_at_elev_azim(28.0, 110.0);
+            p.sky = [p.sky[0] * 0.95, p.sky[1] * 0.98, (p.sky[2] * 1.05).min(1.0)];
+            p.haze = [p.haze[0] * 1.02, p.haze[1] * 0.98, p.haze[2] * 0.94];
+            p.sun_col = [1.02, 0.96, 0.88];
+        }
+        3 => {
+            p.sun = sun_at_elev_azim(16.0, -118.0);
+            p.sky = [p.sky[0] * 0.85, p.sky[1] * 0.78, p.sky[2] * 0.76];
+            p.haze = [0.95, 0.68, 0.42];
+            p.sun_col = [1.12, 0.78, 0.44];
+            p.ground = [p.ground[0] * 0.96, p.ground[1] * 0.88, p.ground[2] * 0.78];
+        }
+        4 => {
+            p.sun = sun_at_elev_azim(6.0, -104.0);
+            p.sky = [0.24, 0.22, 0.44];
+            p.haze = [0.94, 0.44, 0.26];
+            p.sun_col = [1.15, 0.52, 0.24];
+            p.ground = [p.ground[0] * 0.78, p.ground[1] * 0.62, p.ground[2] * 0.58];
+            p.cliff = [p.cliff[0] * 0.82, p.cliff[1] * 0.66, p.cliff[2] * 0.62];
+        }
+        5 => apply_night(p),
+        _ => {}
+    }
 }
 
 fn sun_dir(world: &str, kind: WorldKind) -> Vec3 {
@@ -2622,6 +2666,9 @@ struct Opts {
     /// night variant of the world (issue #40); old files load with it off
     #[serde(default)]
     night: bool,
+    /// time of day index into TIME_OF_DAY_NAMES (default 2 = NOON)
+    #[serde(default = "default_tod")]
+    time_of_day: usize,
     /// colour-blind safe gates (issue #125); old files load with it off
     #[serde(default)]
     cb_gates: bool,
@@ -2972,6 +3019,7 @@ fn opts_defaults() -> Opts {
         vtx_preset: 1,
         vtx_intensity: default_vtx_intensity(),
         night: false,
+        time_of_day: default_tod(),
         cb_gates: false,
         rscale: default_rscale(),
         rt: default_rt(),
@@ -4014,6 +4062,7 @@ fn live_opts(
     vtp: u8,
     vtx_intensity: usize,
     night: bool,
+    time_of_day: usize,
     cb: bool,
     rscale: usize,
     rt: usize,
@@ -4050,6 +4099,7 @@ fn live_opts(
         vtx_preset: vtp,
         vtx_intensity,
         night,
+        time_of_day,
         cb_gates: cb,
         rscale,
         rt,
@@ -14155,7 +14205,8 @@ async fn main() {
             set_vtx_preset = p.min(VTX_PRESET_NAMES.len() - 1);
         }
     }
-    let mut set_night = od.night;
+    let mut set_night = od.night || od.time_of_day == 5;
+    let mut set_tod = if od.night { 5 } else { od.time_of_day.min(TIME_OF_DAY_NAMES.len() - 1) };
     // lit city windows (issue #107), rebuilt when the world changes
     let mut city_windows: Vec<Mesh> = Vec::new();
     let mut window_key = (String::new(), f32::NAN, usize::MAX);
@@ -14216,7 +14267,8 @@ async fn main() {
         set_vtx = o.vtx || std::env::var("TRYP_VTX").is_ok();
         set_vtx_preset = (o.vtx_preset as usize).min(VTX_PRESET_NAMES.len() - 1);
         set_vtx_intensity = o.vtx_intensity.min(VTX_INTENSITY_LEVELS.len() - 1);
-        set_night = o.night;
+        set_tod = if o.night && o.time_of_day == default_tod() { 5 } else { o.time_of_day.min(TIME_OF_DAY_NAMES.len() - 1) };
+        set_night = set_tod == 5;
         set_cb = set_cb || o.cb_gates;
         set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
         set_rt = o.rt.min(RT_QUALITY_NAMES.len() - 1);
@@ -14271,7 +14323,7 @@ async fn main() {
                         set_vtx,
                         set_vtx_preset as u8,
                         set_vtx_intensity,
-                        set_night,
+                        set_night, set_tod,
                         set_cb,
                         set_rscale,
                         set_rt,
@@ -14304,14 +14356,13 @@ async fn main() {
     // headless shots: force night mode without an options.json
     if std::env::var("TRYP_NIGHT").is_ok() {
         set_night = true;
+        set_tod = 5;
     }
     let mut quad_mesh_key = (set_drone_build, set_cam_tilt);
     let mut quad_mesh = build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]);
     let pilot_mesh = build_pilot_mesh();
     let mut cur_pal = palette_for("QuarryValley");
-    if set_night {
-        apply_night(&mut cur_pal);
-    }
+    apply_time_of_day(&mut cur_pal, set_tod);
     // one seed per (world, course): gates and the terrain corridor share it,
     // and different courses of one world fly different meanders
     cur_pal.seed = course_seed("QuarryValley", "QuarryMaster");
@@ -15025,7 +15076,7 @@ async fn main() {
         ];
         let world_rows: Vec<String> = vec![
             format!("WIND            {}", WIND_PRESET_NAMES[wind_preset]),
-            format!("NIGHT MODE      {}", onoff(set_night)),
+            format!("TIME OF DAY     {}", TIME_OF_DAY_NAMES[set_tod]),
         ];
         let video_rows: Vec<String> = {
             let fps_lbl = if FPS_CAPS[set_fps] == 0 {
@@ -15463,7 +15514,7 @@ async fn main() {
                             set_vtx,
                             set_vtx_preset as u8,
                             set_vtx_intensity,
-                            set_night,
+                            set_night, set_tod,
                             set_cb,
                             set_rscale,
                             set_rt,
@@ -15515,7 +15566,7 @@ async fn main() {
                         set_vtx,
                         set_vtx_preset as u8,
                         set_vtx_intensity,
-                        set_night,
+                        set_night, set_tod,
                         set_cb,
                         set_rscale,
                         set_rt,
@@ -15556,7 +15607,7 @@ async fn main() {
                         set_vtx,
                         set_vtx_preset as u8,
                         set_vtx_intensity,
-                        set_night,
+                        set_night, set_tod,
                         set_cb,
                         set_rscale,
                         set_rt,
@@ -15646,7 +15697,7 @@ async fn main() {
                     save_opts(&live_opts(
                         wind_preset, rate_profile, set_audio, set_expo, set_fov, set_sens, set_dz,
                         set_sticks, set_invert, set_music, set_minimap, set_vtx,
-                        set_vtx_preset as u8, set_vtx_intensity, set_night, set_cb, set_rscale,
+                        set_vtx_preset as u8, set_vtx_intensity, set_night, set_tod, set_cb, set_rscale,
                         set_rt, set_gfx, set_foliage, set_post, set_vdist, set_fps, set_cam_tilt,
                         set_dyn_fov, set_prop_dmg, set_batt_sim, set_goggle, set_drone_class,
                         set_drone_build, set_osd_mode, binds, pad_binds, osd_layout,
@@ -15657,7 +15708,7 @@ async fn main() {
                     save_opts(&live_opts(
                         wind_preset, rate_profile, set_audio, set_expo, set_fov, set_sens, set_dz,
                         set_sticks, set_invert, set_music, set_minimap, set_vtx,
-                        set_vtx_preset as u8, set_vtx_intensity, set_night, set_cb, set_rscale,
+                        set_vtx_preset as u8, set_vtx_intensity, set_night, set_tod, set_cb, set_rscale,
                         set_rt, set_gfx, set_foliage, set_post, set_vdist, set_fps, set_cam_tilt,
                         set_dyn_fov, set_prop_dmg, set_batt_sim, set_goggle, set_drone_class,
                         set_drone_build, set_osd_mode, binds, pad_binds, osd_layout,
@@ -15757,7 +15808,10 @@ async fn main() {
                     (11, 3) => set_osd_mode = up(set_osd_mode, OSD_MODE_NAMES.len(), dir),
                     (11, 4) => set_cb = !set_cb,
                     (12, 0) => wind_preset = up(wind_preset, WIND_PRESET_NAMES.len(), dir),
-                    (12, 1) => set_night = !set_night,
+                    (12, 1) => {
+                        set_tod = up(set_tod, TIME_OF_DAY_NAMES.len(), dir);
+                        set_night = set_tod == 5;
+                    }
                     (7, 0) => {
                         set_gfx = up(set_gfx, GFX_PRESET_NAMES.len(), dir);
                         let (rs, rt, fq, px, vd) = match set_gfx {
@@ -15800,7 +15854,7 @@ async fn main() {
                     set_vtx,
                     set_vtx_preset as u8,
                     set_vtx_intensity,
-                    set_night,
+                    set_night, set_tod,
                     set_cb,
                     set_rscale,
                     set_rt,
@@ -16240,9 +16294,7 @@ async fn main() {
                 }
                 cur_pal = palette_for(&w.world);
                 cur_pal.open = race_mode == 1;
-                if set_night {
-                    apply_night(&mut cur_pal);
-                }
+                apply_time_of_day(&mut cur_pal, set_tod);
                 cur_pal.seed = course_seed(&w.world, &course);
                 gates = if race_mode == 1 {
                     Vec::new()
@@ -23486,6 +23538,18 @@ mod all_worlds_identity_tests {
             assert!(twr >= 3.0 && twr <= 7.0, "class {} TWR out of range: {twr}", s.name);
             assert!(DRONE_SPECS[i].vis_scale < DRONE_SPECS[i + 1].vis_scale);
         }
+    }
+
+    #[test]
+    fn time_of_day_presets_adjust_sun_and_atmosphere() {
+        let noon = palette_for("QuarryValley");
+        let mut sunset = palette_for("QuarryValley");
+        apply_time_of_day(&mut sunset, 4);
+        assert!(sunset.sun.y < noon.sun.y, "sunset sun should be lower than noon");
+        assert!(sunset.sun_col[0] > sunset.sun_col[2], "sunset sun should be warm orange-red");
+        let mut night = palette_for("QuarryValley");
+        apply_time_of_day(&mut night, 5);
+        assert!(night.sky[2] < 0.15, "night sky should be dark");
     }
 
     #[test]
