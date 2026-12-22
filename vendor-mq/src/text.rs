@@ -1,7 +1,5 @@
 //! Functions to load fonts and draw text.
 
-use std::collections::HashMap;
-
 use crate::{
     color::Color,
     get_context, get_quad_context,
@@ -16,7 +14,7 @@ use glam::vec2;
 use std::sync::{Arc, Mutex};
 pub(crate) mod atlas;
 
-use atlas::{Atlas, SpriteKey};
+use atlas::{Atlas, GlyphMap, SpriteKey};
 
 #[derive(Debug, Clone)]
 pub(crate) struct CharacterInfo {
@@ -31,7 +29,7 @@ pub(crate) struct CharacterInfo {
 pub struct Font {
     font: Arc<fontdue::Font>,
     atlas: Arc<Mutex<Atlas>>,
-    characters: Arc<Mutex<HashMap<(char, u16), CharacterInfo>>>,
+    characters: Arc<Mutex<GlyphMap<(char, u16), CharacterInfo>>>,
 }
 
 /// World space dimensions of the text, measured by "measure_text" function
@@ -68,7 +66,7 @@ impl Font {
                 bytes,
                 fontdue::FontSettings::default(),
             )?),
-            characters: Arc::new(Mutex::new(HashMap::new())),
+            characters: Arc::new(Mutex::new(GlyphMap::default())),
             atlas,
         })
     }
@@ -79,7 +77,7 @@ impl Font {
 
     pub(crate) fn set_characters(
         &mut self,
-        characters: Arc<Mutex<HashMap<(char, u16), CharacterInfo>>>,
+        characters: Arc<Mutex<GlyphMap<(char, u16), CharacterInfo>>>,
     ) {
         self.characters = characters;
     }
@@ -323,6 +321,94 @@ pub fn draw_text(
     )
 }
 
+/// Draw the same text once per `(offset x, offset y, color)`, in that order.
+/// The result is that of as many `draw_text` calls, but the string is only
+/// laid out once.
+pub fn draw_text_copies(text: &str, x: f32, y: f32, font_size: f32, copies: &[(f32, f32, Color)]) {
+    use crate::quad_gl::{DrawMode, Vertex};
+
+    let context = get_context();
+    let font = &context.fonts_storage.default_font;
+    let dpi_scaling = miniquad::window::dpi_scale();
+    let size = (font_size as u16 as f32 * dpi_scaling).ceil() as u16;
+
+    // new glyphs can move the atlas halfway through a string, long strings
+    // overflow the indices: leave both to the plain path
+    if text.len() * copies.len() > 8000 || !text.chars().all(|c| font.contains(c, size)) {
+        for &(dx, dy, color) in copies {
+            draw_text(text, x + dx, y + dy, font_size, color);
+        }
+        return;
+    }
+
+    struct Glyph {
+        x: f32,
+        y: f32,
+        kerning: f32,
+        w: f32,
+        h: f32,
+        uv: [f32; 4],
+    }
+
+    let mut atlas = font.atlas.lock().unwrap();
+    let texture = atlas.texture();
+    let (tw, th) = get_quad_context().texture_size(texture);
+    let (tw, th) = (tw as f32, th as f32);
+
+    let mut total_width = 0.0;
+    let mut last_character = None;
+    let glyphs: Vec<Glyph> = text
+        .chars()
+        .map(|character| {
+            let char_data = font.get(character, size).unwrap();
+            let kerning_offset = last_character
+                .and_then(|left| font.font.horizontal_kern(left, character, size as f32))
+                .unwrap_or(0.0);
+            last_character = Some(character);
+            let rect = atlas.get(char_data.sprite).unwrap().rect;
+            let glyph = Glyph {
+                x: (char_data.offset_x as f32 + total_width) / dpi_scaling,
+                y: (-rect.h - char_data.offset_y as f32) / dpi_scaling,
+                kerning: kerning_offset / dpi_scaling,
+                w: rect.w / dpi_scaling,
+                h: rect.h / dpi_scaling,
+                uv: [rect.x / tw, rect.y / th, (rect.x + rect.w) / tw, (rect.y + rect.h) / th],
+            };
+            total_width += char_data.advance + kerning_offset;
+            glyph
+        })
+        .collect();
+    drop(atlas);
+
+    let quads = glyphs.len() * copies.len();
+    let mut vertices: Vec<Vertex> = Vec::with_capacity(quads * 4);
+    let mut indices: Vec<u16> = Vec::with_capacity(quads * 6);
+    for &(dx, dy, color) in copies {
+        let (x, y) = (x + dx, y + dy);
+        for g in &glyphs {
+            let (x0, y0) = (g.x + x + g.kerning, g.y + y);
+            // rounded the way draw_texture_ex rotates about its pivot
+            let (x1, y1) = ((x0 + g.w - x0) + x0, (y0 + g.h - y0) + y0);
+            let [u0, v0, u1, v1] = g.uv;
+            let base = vertices.len() as u16;
+            vertices.extend([
+                Vertex::new(x0, y0, 0., u0, v0, color),
+                Vertex::new(x1, y0, 0., u1, v0, color),
+                Vertex::new(x1, y1, 0., u1, v1, color),
+                Vertex::new(x0, y1, 0., u0, v1, color),
+            ]);
+            indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+        }
+    }
+    if !vertices.is_empty() {
+        context.gl.texture(Some(&crate::texture::Texture2D {
+            texture: TextureHandle::Unmanaged(texture),
+        }));
+        context.gl.draw_mode(DrawMode::Triangles);
+        context.gl.geometry(&vertices, &indices);
+    }
+}
+
 /// Draw text with custom params such as font, font size and font scale
 /// Returns text size
 pub fn draw_text_ex(text: impl AsRef<str>, x: f32, y: f32, params: TextParams) -> TextDimensions {
@@ -350,17 +436,21 @@ pub fn draw_text_ex(text: impl AsRef<str>, x: f32, y: f32, params: TextParams) -
 
     let mut last_character = None;
 
+    let rot_cos = rot.cos();
+    let rot_sin = rot.sin();
+
     for character in text.chars() {
-        if !font.contains(character, font_size) {
+        let cached = font.get(character, font_size);
+        let char_data = &cached.unwrap_or_else(|| {
             font.cache_glyph(character, font_size);
-        }
+            font.get(character, font_size).unwrap()
+        });
 
         let kerning_offset = last_character
             .and_then(|left| font.font.horizontal_kern(left, character, font_size_f32))
             .unwrap_or(0.0);
         last_character = Some(character);
 
-        let char_data = &font.characters.lock().unwrap()[&(character, font_size)];
         let offset_x = char_data.offset_x as f32 * font_scale_x;
         let offset_y = char_data.offset_y as f32 * font_scale_y;
 
@@ -371,8 +461,6 @@ pub fn draw_text_ex(text: impl AsRef<str>, x: f32, y: f32, params: TextParams) -
         min_offset_y = min_offset_y.min(offset_y);
         max_offset_y = max_offset_y.max(glyph_scaled_h + offset_y);
 
-        let rot_cos = rot.cos();
-        let rot_sin = rot.sin();
         let dest_x = (offset_x + total_width) * rot_cos + (glyph_scaled_h + offset_y) * rot_sin;
         let dest_y = (offset_x + total_width) * rot_sin + (-glyph_scaled_h - offset_y) * rot_cos;
 

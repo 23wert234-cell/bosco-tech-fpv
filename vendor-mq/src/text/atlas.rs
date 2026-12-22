@@ -2,6 +2,39 @@ use crate::{get_context, get_quad_context, math::Rect, texture::Image, Color};
 
 use std::collections::HashMap;
 
+/// Glyph and sprite tables are read several times per drawn character with
+/// small trusted keys; a multiplicative hash is enough.
+#[derive(Default, Clone, Copy)]
+pub struct GlyphHasher(u64);
+
+impl std::hash::Hasher for GlyphHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_u64(*b as u64);
+        }
+    }
+    fn write_u16(&mut self, v: u16) {
+        self.write_u64(v as u64);
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(v as u64);
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
+    fn write_isize(&mut self, v: isize) {
+        self.write_u64(v as u64);
+    }
+}
+
+pub type GlyphMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<GlyphHasher>>;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Sprite {
     pub rect: Rect,
@@ -15,7 +48,7 @@ pub enum SpriteKey {
 pub struct Atlas {
     texture: miniquad::TextureId,
     image: Image,
-    pub sprites: HashMap<SpriteKey, Sprite>,
+    pub sprites: GlyphMap<SpriteKey, Sprite>,
     cursor_x: u16,
     cursor_y: u16,
     max_line_height: u16,
@@ -56,7 +89,7 @@ impl Atlas {
             cursor_y: 0,
             dirty: false,
             max_line_height: 0,
-            sprites: HashMap::new(),
+            sprites: GlyphMap::default(),
             filter,
             unique_id: Self::UNIQUENESS_OFFSET,
         }

@@ -529,6 +529,8 @@ pub struct GlContext {
     buffers: ResourceManager<Buffer>,
     textures: Textures,
     default_framebuffer: GLuint,
+    /// window size for the default pass; None = ask the window
+    pub(crate) screen_size: Option<(f32, f32)>,
     pub(crate) cache: GlCache,
     pub(crate) info: ContextInfo,
 }
@@ -554,6 +556,7 @@ impl GlContext {
             let info = gl_info();
             GlContext {
                 default_framebuffer,
+                screen_size: None,
                 shaders: ResourceManager::default(),
                 pipelines: ResourceManager::default(),
                 passes: ResourceManager::default(),
@@ -1030,6 +1033,9 @@ impl RenderingBackend for GlContext {
         let t = self.textures.get(texture);
         t.read_pixels(source);
     }
+    fn run_gl(&mut self, f: GlCall) {
+        f(self)
+    }
     fn texture_gl_name(&self, texture: TextureId) -> u32 {
         self.textures.gl_name(texture)
     }
@@ -1322,9 +1328,10 @@ impl RenderingBackend for GlContext {
                 glEnable(GL_SCISSOR_TEST);
             }
 
-            if pipeline.params.depth_write {
+            if pipeline.params.depth_write || pipeline.params.depth_read_only {
                 unsafe {
                     glEnable(GL_DEPTH_TEST);
+                    glDepthMask(pipeline.params.depth_write as _);
                     glDepthFunc(pipeline.params.depth_test.into())
                 }
             } else {
@@ -1421,6 +1428,26 @@ impl RenderingBackend for GlContext {
         self.cache
             .bind_buffer(gl_target, buffer.gl_buf, buffer.index_type);
         unsafe { glBufferSubData(gl_target, 0, size as _, data.ptr as _) };
+        self.cache.restore_buffer_binding(gl_target);
+    }
+
+    fn buffer_stream(&mut self, buffer: BufferId, data: BufferSource) {
+        let data = match data {
+            BufferSource::Slice(data) => data,
+            _ => panic!("buffer_stream expects BufferSource::slice"),
+        };
+        debug_assert!(data.is_slice);
+        let buffer = &self.buffers[buffer.0];
+        if matches!(buffer.buffer_type, BufferType::IndexBuffer) {
+            assert!(data.element_size as u32 == buffer.index_type.unwrap());
+        };
+        assert!(data.size <= buffer.size);
+
+        let gl_target = gl_buffer_target(&buffer.buffer_type);
+        self.cache.store_buffer_binding(gl_target);
+        self.cache
+            .bind_buffer(gl_target, buffer.gl_buf, buffer.index_type);
+        unsafe { glBufferData(gl_target, data.size as _, data.ptr as _, GL_STREAM_DRAW) };
         self.cache.restore_buffer_binding(gl_target);
     }
 
@@ -1627,6 +1654,7 @@ impl RenderingBackend for GlContext {
         if let Some(v) = depth {
             bits |= GL_DEPTH_BUFFER_BIT;
             unsafe {
+                glDepthMask(1);
                 glClearDepthf(v);
             }
         }
@@ -1653,7 +1681,8 @@ impl RenderingBackend for GlContext {
         self.cache.cur_pass = pass;
         let (framebuffer, w, h) = match pass {
             None => {
-                let (screen_width, screen_height) = window::screen_size();
+                let (screen_width, screen_height) =
+                    self.screen_size.unwrap_or_else(window::screen_size);
 
                 (
                     self.default_framebuffer,

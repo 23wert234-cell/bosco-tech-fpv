@@ -581,23 +581,23 @@ pub fn draw_texture_ex(
         vec2(x + w, y + h) - pivot,
         vec2(x, y + h) - pivot,
     ];
-    let r = params.rotation;
+    let (sin, cos) = (params.rotation.sin(), params.rotation.cos());
     let p = [
         vec2(
-            p[0].x * r.cos() - p[0].y * r.sin(),
-            p[0].x * r.sin() + p[0].y * r.cos(),
+            p[0].x * cos - p[0].y * sin,
+            p[0].x * sin + p[0].y * cos,
         ) + m,
         vec2(
-            p[1].x * r.cos() - p[1].y * r.sin(),
-            p[1].x * r.sin() + p[1].y * r.cos(),
+            p[1].x * cos - p[1].y * sin,
+            p[1].x * sin + p[1].y * cos,
         ) + m,
         vec2(
-            p[2].x * r.cos() - p[2].y * r.sin(),
-            p[2].x * r.sin() + p[2].y * r.cos(),
+            p[2].x * cos - p[2].y * sin,
+            p[2].x * sin + p[2].y * cos,
         ) + m,
         vec2(
-            p[3].x * r.cos() - p[3].y * r.sin(),
-            p[3].x * r.sin() + p[3].y * r.cos(),
+            p[3].x * cos - p[3].y * sin,
+            p[3].x * sin + p[3].y * cos,
         ) + m,
     ];
     #[rustfmt::skip]
@@ -873,10 +873,6 @@ impl Texture2D {
         let texture = self.raw_miniquad_id();
         let ctx = get_quad_context();
         let params = ctx.texture_params(texture);
-        let raw_id = match unsafe { ctx.texture_raw_id(texture) } {
-            miniquad::RawId::OpenGl(id) => id,
-            _ => unimplemented!(),
-        };
         let internal_format = match params.format {
             TextureFormat::RGB8 => miniquad::gl::GL_RGB,
             TextureFormat::RGBA8 => miniquad::gl::GL_RGBA,
@@ -893,23 +889,26 @@ impl Texture2D {
         // cache believing something else is bound, so later draws sample the
         // stale copy instead of their own texture. Save and restore the
         // binding so GL and the cache stay in agreement after the grab.
-        let mut prev_binding: i32 = 0;
-        unsafe {
-            // 0x8069 = GL_TEXTURE_BINDING_2D; miniquad::gl does not re-export it
-            gl::glGetIntegerv(0x8069, &mut prev_binding);
-            gl::glBindTexture(gl::GL_TEXTURE_2D, raw_id);
-            gl::glCopyTexImage2D(
-                gl::GL_TEXTURE_2D,
-                0,
-                internal_format,
-                0,
-                0,
-                params.width as _,
-                params.height as _,
-                0,
-            );
-            gl::glBindTexture(gl::GL_TEXTURE_2D, prev_binding as _);
-        }
+        ctx.run_gl(Box::new(move |ctx| {
+            let raw_id = ctx.texture_gl_name(texture);
+            let mut prev_binding: i32 = 0;
+            unsafe {
+                // 0x8069 = GL_TEXTURE_BINDING_2D; miniquad::gl does not re-export it
+                gl::glGetIntegerv(0x8069, &mut prev_binding);
+                gl::glBindTexture(gl::GL_TEXTURE_2D, raw_id);
+                gl::glCopyTexImage2D(
+                    gl::GL_TEXTURE_2D,
+                    0,
+                    internal_format,
+                    0,
+                    0,
+                    params.width as _,
+                    params.height as _,
+                    0,
+                );
+                gl::glBindTexture(gl::GL_TEXTURE_2D, prev_binding as _);
+            }
+        }));
     }
 
     /// Returns an [Image] from the pixel data in this texture.
