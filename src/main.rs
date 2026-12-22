@@ -19999,37 +19999,6 @@ async fn main() {
                 }
             }
         }
-        // runway + start arch at the race line (BP_RaceStart): race courses
-        // only - freestyle is an open playground and has no start gate or pad
-        // (#181). Posts + top bar are one continuous frame; the beacon on
-        // top is amber while the countdown runs, green at GO.
-        if race_mode != 1 {
-            let (pad, pad_yaw) = active_pad();
-            let base_y = pad.y - 0.075;
-            let default_pad = pad == Vec3::ZERO && pad_yaw == 0.0;
-            let arch_shift = if default_pad { 0.0 } else { 33.0 };
-            let m_pad = Mat4::from_translation(Vec3::new(pad.x, base_y, pad.z))
-                * Mat4::from_rotation_y(pad_yaw);
-            let m_arch = m_pad * Mat4::from_translation(Vec3::new(0.0, 0.0, arch_shift));
-            unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_arch);
-            for (c, sz) in start_arch_frame() {
-                draw_cube(c, sz, None, Color::new(0.85, 0.85, 0.88, 1.0));
-            }
-            let lamp = if countdown <= 0.0 {
-                (0.3, 1.0, 0.4)
-            } else if (tick / 30) % 2 == 0 {
-                (1.0, 0.8, 0.2)
-            } else {
-                (0.25, 0.2, 0.1)
-            };
-            draw_cube(
-                Vec3::new(0.0, 4.6, -40.0),
-                Vec3::new(0.5, 0.6, 0.3),
-                None,
-                Color::new(lamp.0, lamp.1, lamp.2, 1.0),
-            );
-            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
-        }
         // FPV pilot standing with radio controller + goggles at the signal origin
         {
             let (pad, pad_yaw) = active_pad();
