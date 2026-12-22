@@ -64,8 +64,15 @@ impl Sim {
         let mut d = Drone::new();
         d.class = class;
         place_on_pad(&mut d, &w.terr);
-        d.on_pad = false;
         Sim { block_from: d.pos, d, time: 0.0, was_wet: false, near: Default::default(), spent: Default::default() }
+    }
+
+    /// The countdown.
+    fn wait(&mut self, w: &mut World) {
+        for _ in 0..10 {
+            self.frame(w, 1.0 / 60.0, [0.0; 4], 1.0, [1.0; 3]);
+        }
+        self.d.on_pad = false;
     }
 
     /// The physics part of the main loop.
@@ -93,6 +100,7 @@ impl Sim {
         self.was_wet = wet;
         let vis = DRONE_SPECS[d.class].vis_scale;
         self.near.update(d.pos, 0, &w.obs, &w.structs, &w.lm);
+        self.near.seat(d);
         for &i in &self.near.obstacles {
             let o = &mut w.obs[i];
             let pre = d.vel;
@@ -111,6 +119,7 @@ impl Sim {
         for &(c, h) in &self.near.boxes {
             d.collide_aabb_drone(c, h, vis);
         }
+        d.ev_respawn = false;
         self.spent += begin.elapsed();
         self.time += dt;
     }
@@ -181,6 +190,8 @@ fn phys_bench() {
                     hits = 0;
                     w.obs.iter_mut().for_each(|o| o.restore());
                     let mut s = Sim::new(class, &w);
+                    s.wait(&mut w);
+                    s.spent = Default::default();
                     let mut rnd = Rnd(77 + class as u32);
                     let (mut st, secs) = ([0.0f32; 4], 60);
                     let mut frame = 0;
@@ -582,4 +593,28 @@ fn flying_past_a_wall_touches_nothing_and_grazing_it_slides_along() {
         fly(&mut d, &t, hz, 0.15, 0.0, |_, d| { wall(d, 0.92); [0.0, 0.0, 0.0, 0.5] });
         assert!(d.crashes == 0 && d.vel.x < 0.0 && d.vel.z < -24.0 && d.pos.z < 299.0, "{hz} fps: {} at {}", d.vel, d.pos);
     }
+}
+
+#[test]
+fn a_quad_can_take_off_from_every_pad() {
+    let ws: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    for e in &ws {
+        for course in course_list(e) {
+            let mut w = load(&e.world, (course != "FREESTYLE").then_some(course.as_str()));
+            for c in [0, 5, 8] {
+                let mut s = Sim::new(c, &w);
+                s.wait(&mut w);
+                let y = s.d.pos.y;
+                s.d.acro = false;
+                // the first metre: some start in a tunnel with a low roof
+                for _ in 0..60 {
+                    if s.d.pos.y <= y + 1.0 {
+                        s.frame(&mut w, 1.0 / 60.0, [0.0, 0.0, 0.0, 0.6], 0.0, [1.0; 3]);
+                    }
+                }
+                assert!(s.d.pos.y > y + 1.0 && s.d.crashes == 0, "{} {course} class {c}: from {y} to {}, {} crashes", e.world, s.d.pos.y, s.d.crashes);
+            }
+        }
+    }
+    voxel::leave();
 }

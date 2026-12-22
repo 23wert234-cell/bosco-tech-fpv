@@ -18177,6 +18177,7 @@ async fn main() {
             // topple when hit hard enough (issue #30)
             let vis_scale = DRONE_SPECS[set_drone_class].vis_scale;
             near.update(drone.pos, obstacle_gen, &obstacles, &structs, &landmarks);
+            near.seat(&mut drone);
             for &i in &near.obstacles {
                 let o = &mut obstacles[i];
                 let pre_v = drone.vel;

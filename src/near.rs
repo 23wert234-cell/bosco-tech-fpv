@@ -37,6 +37,22 @@ impl Near {
         let all = structs.iter().map(|s| (s.c, s.h)).chain(landmarks.iter().filter(|l| !is_water(l)).map(|l| (l.0, l.1 * 0.5)));
         self.boxes.extend(all.filter(|&(c, h)| close(c, h)));
     }
+
+    /// The start platform of a course is a slab on ground that isn't level:
+    /// the spot for the pad on the ground can be inside it or underneath, with
+    /// no way out. A quad waiting there is put on top.
+    pub fn seat(&self, d: &mut Drone) {
+        let pad = active_pad().0;
+        if is_wing(d.class) || !(d.on_pad || d.ev_respawn) || (d.pos.x - pad.x).hypot(d.pos.z - pad.z) > 2.0 {
+            return;
+        }
+        let over = |&&(c, h): &&(Vec3, Vec3)| (d.pos.x - c.x).abs() < h.x + 0.2 && (d.pos.z - c.z).abs() < h.z + 0.2 && c.y - h.y < d.pos.y + 1.0;
+        let top = self.boxes.iter().filter(over).map(|(c, h)| c.y + h.y).filter(|t| *t < d.pos.y + 1.2).fold(f32::MIN, f32::max);
+        if top + 0.06 > d.pos.y {
+            d.pos.y = top + 0.06;
+            d.from = None; // not a way it flew
+        }
+    }
 }
 
 #[cfg(test)]
