@@ -1,0 +1,126 @@
+# Multiplayer protocol, version 2
+
+The code is `server/src/proto.rs`; the game includes the same file, so the two
+cannot drift apart.
+
+## Transport
+
+One port speaks both, told apart by the first bytes of a connection:
+
+| | how | one message is |
+|---|---|---|
+| Native TCP | the client first sends the 4 bytes `BTN2` | `u16` length + that many bytes, both directions |
+| WebSocket | `GET /ws` with `Upgrade: websocket` (RFC 6455, version 13) | exactly one **binary** WebSocket message |
+
+`ws(s)://host/ws`. The server speaks plain `ws`; `wss` needs a reverse proxy.
+A query string is ignored (the game adds `?mode=RACING` so that a proxy can
+route by mode). No subprotocol, no extensions. Text messages are an error.
+Messages to the server are at most 256 bytes, to a client at most 8192.
+
+Other requests on the port: `GET /health` (text), files from `MP_WEB_DIR` if
+that is set, and `426 Upgrade Required` with an explanation for the `/sync`,
+`/vote` and `/leave` calls of the version 1 game.
+
+## Encoding
+
+Little endian. The first byte is the message type.
+
+- `text`: `u8` length in bytes + UTF-8
+- `vec3`: 3 × `f32`, metres, each below 50 000 (X right, Y up, -Z ahead)
+- `craft`: 11 × `u8`: class (index in `DRONE_SPECS`), then `frame_style
+  frame_col accent_col prop_style prop_col led_col cam_mount motor_kv
+  batt_spec`, then the camera tilt index. Clamp to the known range when drawing.
+- `state` (38 bytes): `u32` time, `u8` map epoch, `u8` flags, `u8` jump,
+  `u8` gates passed, `vec3` position, 4 × `i16` quaternion x y z w (÷ 32767),
+  3 × `i16` velocity (cm/s), `u8` propeller speed (÷ 255), 3 × `i8` roll, pitch
+  and yaw stick (÷ 127)
+
+Flags: 1 armed, 2 crashed, 4 finished, 8 on the pad, 16 props damaged, 32 safe
+from blasts, 64 in the menu. `jump` changes with every teleport (respawn,
+restart); never blend between two states with a different `jump`.
+
+All times are the **server clock**: `u32` milliseconds that wrap, so compare
+with a wrapping subtraction. Clients estimate it with `PING`: `now + rtt / 2`
+of the answer with the smallest round trip among the last few.
+
+A receiver ignores message types it does not know and bytes after the known fields.
+
+## Client to server
+
+| type | name | fields | |
+|---|---|---|---|
+| 0x00 | NOP | | keeps the connection open |
+| 0x01 | HELLO | `u16` version, `u8` mode, `u64` key, `text` name, `craft` | must be first, within 10 s |
+| 0x02 | STATE | `state` | up to 30 per second, 2 per second is enough while nothing moves |
+| 0x03 | PROFILE | `text` name, `craft` | after a change |
+| 0x04 | VOTE | `u8` choice 0..2 | |
+| 0x05 | GATE | `u8` round, `u8` passed, `u8` gates of the course, `u32` time of the crossing, `u32` penalty ms | passed = gates of the course: finished |
+| 0x06 | BLAST | `vec3`, `u16` vehicles destroyed (bit mask) | Kamikaze |
+| 0x07 | CHAT | `text`, up to 80 characters | |
+| 0x08 | PING | `u32` any number, `u16` last round trip in ms (0 = not known) | about once a second |
+
+Mode: 0 racing, 1 freestyle, 2 kamikaze, 255 the server's default. The key is
+a random number made at program start: a client that comes back with the key of
+a player still in the room takes that player over (same id and standing). It is
+never shown to others.
+
+## Server to client
+
+| type | name | fields | |
+|---|---|---|---|
+| 0x81 | WELCOME | `u16` version, `u16` your id, `u8` mode, `u32` now | |
+| 0x82 | REJECT | `u8` code, `text` reason | then the connection is closed |
+| 0x83 | PLAYER | `u16` id, `text` name, `craft` | joined or changed; also sent for yourself, with the name you got |
+| 0x84 | LEFT | `u16` id | |
+| 0x85 | STATES | `u32` now, `u8` n, n × (`u16` id, `state`) | 30 per second, only states that are new; includes your own |
+| 0x86 | MAP | `u8` epoch, `u32` since, `text` current, 3 × `text` candidates, 3 × `u8` votes, `u8` players, `u8` votes needed | |
+| 0x87 | RACE | `u8` round, `u8` phase, `u32` at | |
+| 0x88 | STANDINGS | `u8` round, `u8` n, n × (`u16` id, `u16` n, `u8` flags, `u32` ms) | sorted, best first |
+| 0x89 | BLAST | `u16` id, `u8` old, `vec3`, `u16` vehicles | old = 1: happened before you joined |
+| 0x8a | HIT | `u16` victim, `u16` by | victim was caught by another pilot's blast |
+| 0x8b | CHAT | `u16` id, `text` | |
+| 0x8c | PONG | `u32` the number, `u32` now | |
+| 0x8d | PINGS | `u8` n, n × (`u16` id, `u16` ms) | every 2 s, also when alone |
+
+Reject codes: 1 other version (update the game), 2 full, 3 bad message, 4 too
+slow, 5 this key connected again. After 1 a client must not reconnect by itself.
+The layout of HELLO up to the version and of REJECT never changes, so every
+version understands the answer.
+
+## Session
+
+1. Connect, send HELLO; WELCOME, MAP, PLAYER for everyone, RACE, STANDINGS and
+   the old BLASTs of this map follow.
+2. Load the map. Only send STATE for a map that is loaded, with its epoch; the
+   server and other clients drop states of another epoch. The first one tells
+   the server that this pilot is ready.
+3. A MAP with a new epoch: load that map. Maps only change by vote.
+
+There is one room per mode, and all its pilots are on the same map.
+
+**Racing.** Phase 0 waiting (until everybody has loaded the map, at most 20 s) →
+1 countdown, `at` is the start → 2 running, `at` was the start → 3 results, `at`
+is when the next round begins → 0. Go back to the pad when `round` changes. A
+race ends when everybody has finished, 60 s after the first one did, or after
+10 minutes. If a second pilot joins while only one is racing, the race starts over.
+Standings are ordered by finish time, then gates, then time at the last gate; times
+count from the start signal plus penalties. The server refuses gates that go
+backwards or come impossibly fast.
+
+**Freestyle.** Nothing but the poses.
+
+**Kamikaze.** The server passes a BLAST on if it is near the sender's last
+position, decides with the last known poses which other pilots are caught
+(8 m) and sends HIT. 3 points for a pilot, 1 for a vehicle; standings use `n`
+for points. The vehicles follow from the map: their position is a function of
+the time since `since`.
+
+## Limits
+
+32 players per room, 512 connections, 32 per address (an IPv6 /64 counts as
+one). Messages beyond 60 states, 10 others per second and roughly one chat line
+per second are dropped; far more than that, or 20 malformed messages, end the
+connection. So does 30 s of silence. States for a slow client are replaced by
+newer ones, not queued; one with 512 other messages waiting is disconnected.
+Names are at most 16 characters, chat 80; control and invisible characters are
+removed, and a name already taken gets a number.
