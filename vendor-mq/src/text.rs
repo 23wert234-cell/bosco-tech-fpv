@@ -334,12 +334,18 @@ pub fn draw_text_copies(text: &str, x: f32, y: f32, font_size: f32, copies: &[(f
 
     // new glyphs can move the atlas halfway through a string, long strings
     // overflow the indices: leave both to the plain path
-    if text.len() * copies.len() > 8000 || !text.chars().all(|c| font.contains(c, size)) {
+    let characters = font.characters.lock().unwrap();
+    let infos: Option<Vec<_>> = text
+        .chars()
+        .map(|c| characters.get(&(c, size)).map(|info| (c, info)))
+        .collect();
+    let Some(infos) = infos.filter(|_| text.len() * copies.len() <= 8000) else {
+        drop(characters);
         for &(dx, dy, color) in copies {
             draw_text(text, x + dx, y + dy, font_size, color);
         }
         return;
-    }
+    };
 
     struct Glyph {
         x: f32,
@@ -357,10 +363,9 @@ pub fn draw_text_copies(text: &str, x: f32, y: f32, font_size: f32, copies: &[(f
 
     let mut total_width = 0.0;
     let mut last_character = None;
-    let glyphs: Vec<Glyph> = text
-        .chars()
-        .map(|character| {
-            let char_data = font.get(character, size).unwrap();
+    let glyphs: Vec<Glyph> = infos
+        .into_iter()
+        .map(|(character, char_data)| {
             let kerning_offset = last_character
                 .and_then(|left| font.font.horizontal_kern(left, character, size as f32))
                 .unwrap_or(0.0);
@@ -378,7 +383,7 @@ pub fn draw_text_copies(text: &str, x: f32, y: f32, font_size: f32, copies: &[(f
             glyph
         })
         .collect();
-    drop(atlas);
+    drop((atlas, characters));
 
     let quads = glyphs.len() * copies.len();
     let mut vertices: Vec<Vertex> = Vec::with_capacity(quads * 4);
