@@ -22170,6 +22170,8 @@ async fn main() {
     }
 }
 #[cfg(test)]
+mod phys_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 
