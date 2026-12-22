@@ -1995,13 +1995,9 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 continue;
             }
             if coarse {
-                let a = h[idx_at(i, j) as usize];
-                let b = h[idx_at(i + 2, j) as usize];
-                let c = h[idx_at(i, j + 2) as usize];
-                let d = h[idx_at(i + 2, j + 2) as usize];
-                let rough = (a.max(b).max(c).max(d) - a.min(b).min(c).min(d)) / (cell_avg * 2.0);
-                let idx = if rough > 0.55 { &mut ci } else { &mut gi };
-                idx.extend_from_slice(&[
+                // Keep all terrain quads in one continuous mesh so mountain/floor
+                // transitions blend smoothly by slope instead of hard square cuts.
+                gi.extend_from_slice(&[
                     idx_at(i, j),
                     idx_at(i + 2, j),
                     idx_at(i, j + 2),
@@ -2010,13 +2006,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                     idx_at(i, j + 2),
                 ]);
             } else {
-                let a = h[idx_at(i, j) as usize];
-                let b = h[idx_at(i + 1, j) as usize];
-                let c = h[idx_at(i, j + 1) as usize];
-                let d = h[idx_at(i + 1, j + 1) as usize];
-                let rough = (a.max(b).max(c).max(d) - a.min(b).min(c).min(d)) / cell_avg;
-                let idx = if rough > 0.55 { &mut ci } else { &mut gi };
-                idx.extend_from_slice(&[
+                gi.extend_from_slice(&[
                     idx_at(i, j),
                     idx_at(i + 1, j),
                     idx_at(i, j + 1),
@@ -2052,9 +2042,10 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let n = Vec3::new(-dx, 1.0, -dz).normalize();
             let k = lambert(n, pal.sun, false);
             let v = j * (N + 1) + i;
-            // steep faces wear the cliff rock colour on the ground mesh too,
-            // so slopes read as rock instead of stretched ground texture
-            let sl = ((1.0 - n.y) * 4.0).clamp(0.0, 1.0);
+            // Smoothly blend steep faces into the cliff rock colour on the
+            // continuous ground mesh so mountains and floors merge seamlessly
+            let sl_lin = ((1.0 - n.y) * 3.5).clamp(0.0, 1.0);
+            let sl = sl_lin * sl_lin * (3.0 - 2.0 * sl_lin);
             if sl > 0.0 {
                 let g = gv[v].color;
                 let c = pal.cliff;
