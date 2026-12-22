@@ -54,7 +54,7 @@ A receiver ignores message types it does not know and bytes after the known fiel
 | 0x03 | PROFILE | `text` name, `craft` | after a change |
 | 0x04 | VOTE | `u8` choice 0..2 | |
 | 0x05 | GATE | `u8` round, `u8` passed, `u8` gates of the course, `u32` time of the crossing, `u32` penalty ms | passed = gates of the course: finished |
-| 0x06 | BLAST | `vec3`, `u16` vehicles destroyed (bit mask) | Kamikaze |
+| 0x06 | BLAST | `vec3`, `u16` targets destroyed (bit mask, 0 to 14), `u32` all targets destroyed | Kamikaze. Older games leave the `u32` out |
 | 0x07 | CHAT | `text`, up to 80 characters | |
 | 0x08 | PING | `u32` any number, `u16` last round trip in ms (0 = not known) | about once a second |
 | 0x09 | FIRE | `u32` time, `vec3` from, `vec3` to, `u16` victim (0 = nobody), `u32` time of the victim's pose on the screen | Dogfight, one per shot |
@@ -78,7 +78,7 @@ never shown to others.
 | 0x86 | MAP | `u8` epoch, `u32` since, `text` current, 3 × `text` candidates, 3 × `u8` votes, `u8` players, `u8` votes needed | |
 | 0x87 | RACE | `u8` round, `u8` phase, `u32` at | |
 | 0x88 | STANDINGS | `u8` round, `u8` n, n × (`u16` id, `u16` n, `u8` flags, `u32` ms) | sorted, best first |
-| 0x89 | BLAST | `u16` id, `u8` old, `vec3`, `u16` vehicles | old = 1: happened before you joined. Bit 15 of the vehicles: sent by an old client, take those within 13 m |
+| 0x89 | BLAST | `u16` id, `u8` old, `vec3`, `u16` targets, `u32` all targets | old = 1: happened before you joined. Only bit 15 of the `u16` and bit 31 of the `u32`: sent by a client that can't tell, take those within 13 m |
 | 0x8a | HIT | `u16` victim, `u16` by | victim was caught by another pilot's blast |
 | 0x8b | CHAT | `u16` id, `text` | |
 | 0x8c | PONG | `u32` the number, `u32` now | |
@@ -118,8 +118,8 @@ backwards or come impossibly fast.
 
 **Kamikaze.** The server passes a BLAST on if it is near the sender's last
 position, decides with the last known poses which other pilots are caught
-(8 m) and sends HIT. 3 points for a pilot, 1 for a vehicle; standings use `n`
-for points. The vehicles follow from the map: their position is a function of
+(8 m) and sends HIT. 3 points for a pilot, 1 for a target; standings use `n`
+for points. There are 24 targets: 12 vehicles, 6 target bots, 6 motorcycles. They follow from the map: their position is a function of
 the time since `since`. After a reconnect the old BLASTs come again: skip those
 already shown (same position). The last 512 of a map are kept until the map
 changes. Pilots start on a ring of 14 m around the pad, at `id % 12` × 30°.

@@ -12,9 +12,11 @@ pub const MAX_S2C: usize = 8192;
 pub const MAX_NAME: usize = 16;
 pub const MAX_CHAT: usize = 80;
 /// BLAST of an old client that doesn't tell: each game decides by distance
-pub const MASK_UNKNOWN: u16 = 1 << 15;
-/// vehicles in Kamikaze, one bit each in a blast's mask
-pub const TARGETS: u16 = 12;
+pub const MASK_UNKNOWN: u32 = 1 << 31;
+/// ... in the 16 bits that older games read and write
+const MASK_UNKNOWN_16: u16 = 1 << 15;
+/// vehicles and target bots in Kamikaze, one bit each in a blast's mask
+pub const TARGETS: u16 = 24;
 
 /// `State::flags`
 pub const F_ARMED: u8 = 1;
@@ -107,7 +109,7 @@ pub enum C2S {
     Vote(u8),
     /// gates passed, gates of the course, server clock at the crossing, penalty ms
     Gate { round: u8, n: u8, total: u8, t: u32, penalty: u32 },
-    Blast { pos: [f32; 3], mask: u16 },
+    Blast { pos: [f32; 3], mask: u32 },
     Chat(String),
     Ping { t: u32, rtt: u16 },
     Fire(Shot),
@@ -124,7 +126,7 @@ pub enum S2C {
     Race { round: u8, phase: u8, at: u32 },
     Standings { round: u8, list: Vec<Standing> },
     /// `old`: from before this client joined
-    Blast { id: u16, old: bool, pos: [f32; 3], mask: u16 },
+    Blast { id: u16, old: bool, pos: [f32; 3], mask: u32 },
     Hit { victim: u16, by: u16 },
     Chat { id: u16, text: String },
     Pong { t: u32, now: u32 },
@@ -179,6 +181,10 @@ impl W {
     fn raw(&mut self, v: &[u8]) -> &mut Self {
         self.0.extend(v);
         self
+    }
+    /// Bits 0 to 14 (or "unknown") as older games know them, then all of them.
+    fn mask(&mut self, m: u32) -> &mut Self {
+        self.u16(if m == MASK_UNKNOWN { MASK_UNKNOWN_16 } else { m as u16 & !MASK_UNKNOWN_16 }).u32(m)
     }
     fn vec3(&mut self, v: &[f32; 3]) -> &mut Self {
         for x in v {
@@ -236,6 +242,11 @@ impl<'a> R<'a> {
         self.raw(11)?.try_into().ok()
     }
     /// finite and within 50 km
+    fn mask(&mut self) -> Option<u32> {
+        let old = self.u16()?;
+        // older games end here
+        Some(self.u32().unwrap_or(if old == MASK_UNKNOWN_16 { MASK_UNKNOWN } else { old as u32 }))
+    }
     fn vec3(&mut self) -> Option<[f32; 3]> {
         let mut v = [0.0; 3];
         for x in &mut v {
@@ -282,7 +293,7 @@ impl C2S {
             C2S::Profile { name, craft } => w.u8(3).text(name).raw(craft),
             C2S::Vote(c) => w.u8(4).u8(*c),
             C2S::Gate { round, n, total, t, penalty } => w.u8(5).u8(*round).u8(*n).u8(*total).u32(*t).u32(*penalty),
-            C2S::Blast { pos, mask } => w.u8(6).vec3(pos).u16(*mask),
+            C2S::Blast { pos, mask } => w.u8(6).vec3(pos).mask(*mask),
             C2S::Chat(t) => w.u8(7).text(t),
             C2S::Ping { t, rtt } => w.u8(8).u32(*t).u16(*rtt),
             C2S::Fire(s) => w.u8(9).u32(s.t).vec3(&s.from).vec3(&s.to).u16(s.victim).u32(s.seen),
@@ -307,7 +318,7 @@ impl C2S {
             3 => C2S::Profile { name: r.text()?, craft: r.craft()? },
             4 => C2S::Vote(r.u8()?),
             5 => C2S::Gate { round: r.u8()?, n: r.u8()?, total: r.u8()?, t: r.u32()?, penalty: r.u32()? },
-            6 => C2S::Blast { pos: r.vec3()?, mask: r.u16()? },
+            6 => C2S::Blast { pos: r.vec3()?, mask: r.mask()? },
             7 => C2S::Chat(r.text()?),
             8 => C2S::Ping { t: r.u32()?, rtt: r.u16()? },
             9 => C2S::Fire(Shot { t: r.u32()?, from: r.vec3()?, to: r.vec3()?, victim: r.u16()?, seen: r.u32()? }),
@@ -355,7 +366,7 @@ impl S2C {
                 }
             }
             S2C::Blast { id, old, pos, mask } => {
-                w.u8(0x89).u16(*id).u8(*old as u8).vec3(pos).u16(*mask);
+                w.u8(0x89).u16(*id).u8(*old as u8).vec3(pos).mask(*mask);
             }
             S2C::Hit { victim, by } => {
                 w.u8(0x8a).u16(*victim).u16(*by);
@@ -425,7 +436,7 @@ impl S2C {
                 let one = |r: &mut R| Some(Standing { id: r.u16()?, n: r.u16()?, flags: r.u8()?, time: r.u32()? });
                 S2C::Standings { round, list: (0..n).map(|_| one(&mut r)).collect::<Option<_>>()? }
             }
-            0x89 => S2C::Blast { id: r.u16()?, old: r.u8()? != 0, pos: r.vec3()?, mask: r.u16()? },
+            0x89 => S2C::Blast { id: r.u16()?, old: r.u8()? != 0, pos: r.vec3()?, mask: r.mask()? },
             0x8a => S2C::Hit { victim: r.u16()?, by: r.u16()? },
             0x8b => S2C::Chat { id: r.u16()?, text: r.text()? },
             0x8c => S2C::Pong { t: r.u32()?, now: r.u32()? },
@@ -476,7 +487,7 @@ mod tests {
             C2S::Profile { name: "PILOT-1234".into(), craft },
             C2S::Vote(2),
             C2S::Gate { round: 9, n: 3, total: 26, t: 77_000, penalty: 2000 },
-            C2S::Blast { pos: [1.0, 2.0, 3.0], mask: 0x0fff },
+            C2S::Blast { pos: [1.0, 2.0, 3.0], mask: 0xff_8fff },
             C2S::Chat("GG".into()),
             C2S::Ping { t: u32::MAX, rtt: 40 },
             C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4 }),
@@ -543,8 +554,10 @@ mod tests {
         all.push(S2C::States { now: 1, list: vec![(1, state()); 3] }.encode());
         for m in &all {
             for n in 0..m.len() {
-                assert!(C2S::decode(&m[..n]).is_none() || m[0] == 1, "{:x} {n}", m[0]);
-                assert!(S2C::decode(&m[..n]).is_none());
+                // a BLAST of an older game ends before the last number
+                let old_blast = matches!(m[0], 6 | 0x89) && n + 4 >= m.len();
+                assert!(C2S::decode(&m[..n]).is_none() || m[0] == 1 || old_blast, "{:x} {n}", m[0]);
+                assert!(S2C::decode(&m[..n]).is_none() || old_blast);
             }
             for i in 0..m.len() {
                 for v in [0, 1, 0x7f, 0x80, 0xff] {
