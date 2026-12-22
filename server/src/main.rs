@@ -21,6 +21,15 @@ struct Peer {
     last_seen: Instant,
 }
 
+fn needed_votes(online: usize) -> usize {
+    if online <= 1 {
+        1
+    } else {
+        // Exact ceil(online * 0.51): e.g. 2->2, 3->2, 4->3, 5->3, 6->4, 10->6
+        (online * 51 + 99) / 100
+    }
+}
+
 struct VoteState {
     current: String,
     candidates: [String; 3],
@@ -52,7 +61,7 @@ impl VoteState {
     fn pick_three(&mut self) {
         let mut picked: Vec<&str> = Vec::with_capacity(3);
         let mut guard = 0;
-        while picked.len() < 3 && guard < 100 {
+        while picked.len() < 3 && guard < 200 {
             guard += 1;
             let m = MAPS[self.next_rand() % MAPS.len()];
             if m != self.current && !picked.contains(&m) {
@@ -65,6 +74,12 @@ impl VoteState {
         self.votes.clear();
     }
 
+    fn prune_voters(&mut self, active: &HashMap<u32, Peer>) {
+        if !active.is_empty() {
+            self.votes.retain(|id, _| active.contains_key(id));
+        }
+    }
+
     fn counts(&self) -> [usize; 3] {
         let mut c = [0usize; 3];
         for &v in self.votes.values() {
@@ -75,13 +90,38 @@ impl VoteState {
         c
     }
 
-    fn cast(&mut self, voter: u32, choice: usize) {
-        if choice < 3 {
-            self.votes.insert(voter, choice);
+    /// Cast a vote for one of the 3 random candidates. Returns `true` if this
+    /// vote triggered an immediate map change (solo control or >= 51% majority).
+    fn cast(&mut self, voter: u32, choice: usize, online: usize) -> bool {
+        if choice >= 3 {
+            return false;
         }
+        self.votes.insert(voter, choice);
+        let needed = needed_votes(online);
+        let c = self.counts();
+        if c[choice] >= needed {
+            self.current = self.candidates[choice].clone();
+            self.pick_three();
+            return true;
+        }
+        false
     }
 
-    fn roll_winner(&mut self) {
+    /// Direct map change — only permitted when 1 person (or fewer) is online.
+    fn set_solo(&mut self, map_name: &str, online: usize) -> bool {
+        if online > 1 {
+            return false;
+        }
+        if !MAPS.contains(&map_name) {
+            return false;
+        }
+        self.current = map_name.to_string();
+        self.pick_three();
+        true
+    }
+
+    fn roll_winner(&mut self, online: usize) -> bool {
+        let needed = needed_votes(online);
         let c = self.counts();
         let best = if c[1] > c[0] && c[1] >= c[2] {
             1
@@ -90,16 +130,21 @@ impl VoteState {
         } else {
             0
         };
-        if c[best] > 0 {
+        if c[best] >= needed {
             self.current = self.candidates[best].clone();
+            self.pick_three();
+            return true;
         }
-        self.pick_three();
+        false
     }
 
-    fn to_json(&self, mode: &str) -> String {
+    fn to_json(&self, mode: &str, online: usize, changed: bool) -> String {
         let c = self.counts();
+        let eff_online = online.max(1);
+        let needed = needed_votes(eff_online);
+        let solo = eff_online <= 1;
         format!(
-            "{{\"mode\":\"{mode}\",\"current\":\"{}\",\"candidates\":[\"{}\",\"{}\",\"{}\"],\"votes\":[{},{},{}]}}\n",
+            "{{\"mode\":\"{mode}\",\"current\":\"{}\",\"candidates\":[\"{}\",\"{}\",\"{}\"],\"votes\":[{},{},{}],\"online\":{eff_online},\"needed\":{needed},\"solo_control\":{solo},\"changed\":{changed}}}\n",
             self.current, self.candidates[0], self.candidates[1], self.candidates[2], c[0], c[1], c[2]
         )
     }
@@ -210,15 +255,46 @@ fn handle_client(
             if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(&out).is_err() {
                 break;
             }
+        } else if method == "POST" && path.starts_with("/vote/set") {
+            let map_name = query_param(path, "map").unwrap_or("");
+            let (online, ok, json) = {
+                let mut map = peers.lock().unwrap();
+                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
+                let online = map.len();
+                let mut v = vote.lock().unwrap();
+                v.prune_voters(&map);
+                let ok = v.set_solo(map_name, online);
+                (online, ok, v.to_json(&mode, online, ok))
+            };
+            let status = if ok {
+                "200 OK"
+            } else if online > 1 {
+                "403 Forbidden"
+            } else {
+                "400 Bad Request"
+            };
+            let hdr = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
+                json.len()
+            );
+            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
+                break;
+            }
         } else if method == "POST" && path.starts_with("/vote") {
             let voter = query_param(path, "id").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
             let choice = query_param(path, "choice").and_then(|v| v.parse::<usize>().ok());
             let json = {
+                let mut map = peers.lock().unwrap();
+                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
+                let online = map.len();
                 let mut v = vote.lock().unwrap();
-                if let Some(ch) = choice {
-                    v.cast(voter, ch);
-                }
-                v.to_json(&mode)
+                v.prune_voters(&map);
+                let changed = if let Some(ch) = choice {
+                    v.cast(voter, ch, online)
+                } else {
+                    false
+                };
+                v.to_json(&mode, online, changed)
             };
             let hdr = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
@@ -229,9 +305,13 @@ fn handle_client(
             }
         } else if method == "GET" && path == "/vote/roll" {
             let json = {
+                let mut map = peers.lock().unwrap();
+                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
+                let online = map.len();
                 let mut v = vote.lock().unwrap();
-                v.roll_winner();
-                v.to_json(&mode)
+                v.prune_voters(&map);
+                let changed = v.roll_winner(online);
+                v.to_json(&mode, online, changed)
             };
             let hdr = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
@@ -241,7 +321,14 @@ fn handle_client(
                 break;
             }
         } else if method == "GET" && path.starts_with("/vote") {
-            let json = vote.lock().unwrap().to_json(&mode);
+            let json = {
+                let mut map = peers.lock().unwrap();
+                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
+                let online = map.len();
+                let mut v = vote.lock().unwrap();
+                v.prune_voters(&map);
+                v.to_json(&mode, online, false)
+            };
             let hdr = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
                 json.len()
@@ -296,5 +383,36 @@ fn main() {
             let mode = Arc::clone(&mode);
             std::thread::spawn(move || handle_client(stream, peers, vote, mode));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn needed_votes_enforces_51_percent_and_solo_control() {
+        assert_eq!(needed_votes(0), 1);
+        assert_eq!(needed_votes(1), 1);
+        assert_eq!(needed_votes(2), 2);
+        assert_eq!(needed_votes(3), 2);
+        assert_eq!(needed_votes(4), 3);
+        assert_eq!(needed_votes(5), 3);
+        assert_eq!(needed_votes(10), 6);
+    }
+
+    #[test]
+    fn vote_state_solo_full_control_and_majority_roll() {
+        let mut v = VoteState::new();
+        assert_eq!(v.candidates.len(), 3);
+        assert!(v.set_solo("Paris", 1));
+        assert_eq!(v.current, "Paris");
+        assert!(!v.set_solo("Disney", 2));
+        assert_eq!(v.current, "Paris");
+
+        let target = v.candidates[1].clone();
+        assert!(!v.cast(10, 1, 3), "1/3 = 33% must not change");
+        assert!(v.cast(11, 1, 3), "2/3 = 66% >= 51% changes map");
+        assert_eq!(v.current, target);
     }
 }

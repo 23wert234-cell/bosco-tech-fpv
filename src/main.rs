@@ -13963,13 +13963,68 @@ struct MpPeer {
     last_seen: std::time::Instant,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct MpVoteInfo {
+    current: String,
+    candidates: [String; 3],
+    votes: [usize; 3],
+    online: usize,
+    needed: usize,
+    solo_control: bool,
+}
+
+#[derive(Clone, Debug)]
+enum MpVoteCmd {
+    Choice(usize),
+    SetMap(String),
+}
+
+fn mp_needed_votes(online: usize) -> usize {
+    if online <= 1 {
+        1
+    } else {
+        (online * 51 + 99) / 100
+    }
+}
+
+fn parse_vote_json(body: &[u8]) -> Option<MpVoteInfo> {
+    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let current = v.get("current")?.as_str()?.to_string();
+    let arr = v.get("candidates")?.as_array()?;
+    if arr.len() < 3 {
+        return None;
+    }
+    let candidates = [
+        arr[0].as_str()?.to_string(),
+        arr[1].as_str()?.to_string(),
+        arr[2].as_str()?.to_string(),
+    ];
+    let varr = v.get("votes")?.as_array()?;
+    if varr.len() < 3 {
+        return None;
+    }
+    let votes = [
+        varr[0].as_u64().unwrap_or(0) as usize,
+        varr[1].as_u64().unwrap_or(0) as usize,
+        varr[2].as_u64().unwrap_or(0) as usize,
+    ];
+    let online = v.get("online").and_then(|x| x.as_u64()).unwrap_or(1) as usize;
+    let needed = v.get("needed").and_then(|x| x.as_u64()).map(|x| x as usize).unwrap_or_else(|| mp_needed_votes(online));
+    let solo_control = v.get("solo_control").and_then(|x| x.as_bool()).unwrap_or(online <= 1);
+    Some(MpVoteInfo { current, candidates, votes, online, needed, solo_control })
+}
+
 struct MpClient {
     tx_state: std::sync::Arc<Mutex<[u8; MP_PKT_LEN]>>,
     peers_shared: std::sync::Arc<Mutex<std::collections::HashMap<u32, MpPeer>>>,
     status_shared: std::sync::Arc<Mutex<(bool, u32)>>,
+    vote_shared: std::sync::Arc<Mutex<Option<MpVoteInfo>>>,
+    pending_vote: std::sync::Arc<Mutex<Option<MpVoteCmd>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     id: u32,
     peers: std::collections::HashMap<u32, MpPeer>,
+    vote: Option<MpVoteInfo>,
+    my_vote: Option<usize>,
     connected: bool,
     ping_ms: u32,
     host: String,
@@ -13981,28 +14036,83 @@ impl Drop for MpClient {
     }
 }
 
+fn mp_http_exchange(
+    s: &mut std::net::TcpStream,
+    host_hdr: &str,
+    method: &str,
+    path: &str,
+    content_type: Option<&str>,
+    body: &[u8],
+) -> Option<(u16, Vec<u8>)> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let req = if let Some(ct) = content_type {
+        format!(
+            "{method} {path} HTTP/1.1\r\nHost: {host_hdr}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+            body.len()
+        )
+    } else {
+        format!("{method} {path} HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: keep-alive\r\n\r\n")
+    };
+    s.write_all(req.as_bytes()).ok()?;
+    if !body.is_empty() {
+        s.write_all(body).ok()?;
+    }
+    let sc = s.try_clone().ok()?;
+    let mut reader = BufReader::new(sc);
+    let mut status_line = String::new();
+    if reader.read_line(&mut status_line).ok()? == 0 {
+        return None;
+    }
+    let code: u16 = status_line.split_whitespace().nth(1)?.parse().ok()?;
+    let mut content_len = 0usize;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let t = line.trim();
+        if t.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = t.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+    let mut resp = vec![0u8; content_len.min(65536)];
+    if content_len > 0 {
+        reader.read_exact(&mut resp).ok()?;
+    }
+    Some((code, resp))
+}
+
 impl MpClient {
     fn connect(host: &str) -> Option<Self> {
         let id = ((get_time() * 1_000_000.0) as u32) ^ 0x5A17_9C31;
         let tx_state = std::sync::Arc::new(Mutex::new([0u8; MP_PKT_LEN]));
         let peers_shared = std::sync::Arc::new(Mutex::new(std::collections::HashMap::<u32, MpPeer>::new()));
         let status_shared = std::sync::Arc::new(Mutex::new((false, 0u32)));
+        let vote_shared = std::sync::Arc::new(Mutex::new(None));
+        let pending_vote = std::sync::Arc::new(Mutex::new(None));
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let host_s = host.to_string();
         let host_hdr = host_s.split(':').next().unwrap_or(&host_s).to_string();
         let tx_bg = std::sync::Arc::clone(&tx_state);
         let peers_bg = std::sync::Arc::clone(&peers_shared);
         let status_bg = std::sync::Arc::clone(&status_shared);
+        let vote_bg = std::sync::Arc::clone(&vote_shared);
+        let pvote_bg = std::sync::Arc::clone(&pending_vote);
         let stop_bg = std::sync::Arc::clone(&stop);
         let addr_bg = host_s.clone();
 
         std::thread::spawn(move || {
-            use std::io::{BufRead, BufReader, Read, Write};
             use std::net::TcpStream;
             use std::sync::atomic::Ordering;
             use std::time::{Duration, Instant};
 
             let mut stream: Option<TcpStream> = None;
+            let mut last_vote_poll = Instant::now() - Duration::from_secs(5);
             while !stop_bg.load(Ordering::Relaxed) {
                 let pkt = *tx_bg.lock().unwrap();
                 if pkt[..4] != MP_MAGIC {
@@ -14023,56 +14133,59 @@ impl MpClient {
                     }
                 }
                 let rtt_start = Instant::now();
-                let ok = if let Some(s) = stream.as_mut() {
-                    let req = format!(
-                        "POST /sync HTTP/1.1\r\nHost: {host_hdr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {MP_PKT_LEN}\r\nConnection: keep-alive\r\n\r\n"
-                    );
-                    if s.write_all(req.as_bytes()).is_ok() && s.write_all(&pkt).is_ok() {
-                        if let Ok(sc) = s.try_clone() {
-                            let mut reader = BufReader::new(sc);
-                            let mut status = String::new();
-                            if reader.read_line(&mut status).is_ok() && status.contains("200") {
-                                let mut content_len = 0usize;
-                                loop {
-                                    let mut line = String::new();
-                                    if reader.read_line(&mut line).map_or(true, |n| n == 0) {
-                                        break;
-                                    }
-                                    let t = line.trim();
-                                    if t.is_empty() {
-                                        break;
-                                    }
-                                    if let Some((k, v)) = t.split_once(':') {
-                                        if k.trim().eq_ignore_ascii_case("content-length") {
-                                            content_len = v.trim().parse().unwrap_or(0);
-                                        }
+                let mut ok = false;
+                if let Some(s) = stream.as_mut() {
+                    // 1. Sync position/rotation state
+                    if let Some((200, body)) = mp_http_exchange(s, &host_hdr, "POST", "/sync", Some("application/octet-stream"), &pkt) {
+                        let mut map = peers_bg.lock().unwrap();
+                        for chunk in body.chunks_exact(MP_PKT_LEN) {
+                            if chunk[..4] == MP_MAGIC {
+                                let pid = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
+                                let wh = u32::from_le_bytes(chunk[8..12].try_into().unwrap());
+                                if pid != id && wh == world_hash {
+                                    let f = |i: usize| f32::from_le_bytes(chunk[12 + i * 4..16 + i * 4].try_into().unwrap());
+                                    let p = Vec3::new(f(0), f(1), f(2));
+                                    let r = Quat::from_xyzw(f(3), f(4), f(5), f(6)).normalize();
+                                    let rpm = f(7).clamp(0.0, 1.0);
+                                    if p.is_finite() && r.is_finite() {
+                                        map.insert(pid, MpPeer { pos: p, rot: r, rpm_frac: rpm, last_seen: Instant::now() });
                                     }
                                 }
-                                let mut body = vec![0u8; content_len.min(65536)];
-                                if content_len == 0 || reader.read_exact(&mut body).is_ok() {
-                                    let mut map = peers_bg.lock().unwrap();
-                                    for chunk in body.chunks_exact(MP_PKT_LEN) {
-                                        if chunk[..4] == MP_MAGIC {
-                                            let pid = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
-                                            let wh = u32::from_le_bytes(chunk[8..12].try_into().unwrap());
-                                            if pid != id && wh == world_hash {
-                                                let f = |i: usize| f32::from_le_bytes(chunk[12 + i * 4..16 + i * 4].try_into().unwrap());
-                                                let p = Vec3::new(f(0), f(1), f(2));
-                                                let r = Quat::from_xyzw(f(3), f(4), f(5), f(6)).normalize();
-                                                let rpm = f(7).clamp(0.0, 1.0);
-                                                if p.is_finite() && r.is_finite() {
-                                                    map.insert(pid, MpPeer { pos: p, rot: r, rpm_frac: rpm, last_seen: Instant::now() });
-                                                }
-                                            }
-                                        }
+                            }
+                        }
+                        map.retain(|_, p| p.last_seen.elapsed().as_secs_f32() < 5.0);
+                        ok = true;
+                    }
+                    // 2. Send any pending vote / solo map change command
+                    if ok {
+                        let cmd = pvote_bg.lock().unwrap().take();
+                        if let Some(c) = cmd {
+                            let path = match c {
+                                MpVoteCmd::Choice(ch) => format!("/vote?id={id}&choice={ch}"),
+                                MpVoteCmd::SetMap(ref m) => format!("/vote/set?id={id}&map={m}"),
+                            };
+                            if let Some((code, vbody)) = mp_http_exchange(s, &host_hdr, "POST", &path, None, &[]) {
+                                if code == 200 || code == 403 {
+                                    if let Some(info) = parse_vote_json(&vbody) {
+                                        *vote_bg.lock().unwrap() = Some(info);
                                     }
-                                    map.retain(|_, p| p.last_seen.elapsed().as_secs_f32() < 5.0);
-                                    true
-                                } else { false }
-                            } else { false }
-                        } else { false }
-                    } else { false }
-                } else { false };
+                                    last_vote_poll = Instant::now();
+                                }
+                            } else {
+                                ok = false;
+                            }
+                        } else if last_vote_poll.elapsed() >= Duration::from_secs(1) {
+                            if let Some((200, vbody)) = mp_http_exchange(s, &host_hdr, "GET", "/vote", None, &[]) {
+                                if let Some(info) = parse_vote_json(&vbody) {
+                                    *vote_bg.lock().unwrap() = Some(info);
+                                }
+                                last_vote_poll = Instant::now();
+                            } else {
+                                ok = false;
+                            }
+                        }
+                    }
+                }
                 if !ok {
                     stream = None;
                     *status_bg.lock().unwrap() = (false, 0);
@@ -14090,13 +14203,28 @@ impl MpClient {
             tx_state,
             peers_shared,
             status_shared,
+            vote_shared,
+            pending_vote,
             stop,
             id,
             peers: std::collections::HashMap::new(),
+            vote: None,
+            my_vote: None,
             connected: false,
             ping_ms: 0,
             host: host_s,
         })
+    }
+
+    fn cast_vote(&mut self, choice: usize) {
+        if choice < 3 {
+            self.my_vote = Some(choice);
+            *self.pending_vote.lock().unwrap() = Some(MpVoteCmd::Choice(choice));
+        }
+    }
+
+    fn request_set_map(&mut self, map_name: &str) {
+        *self.pending_vote.lock().unwrap() = Some(MpVoteCmd::SetMap(map_name.to_string()));
     }
 
     fn step(&mut self, _dt: f32, world_hash: u32, pos: Vec3, rot: Quat, rpm_frac: f32) {
@@ -14117,6 +14245,13 @@ impl MpClient {
         for (&k, p) in map.iter() {
             self.peers.insert(k, MpPeer { pos: p.pos, rot: p.rot, rpm_frac: p.rpm_frac, last_seen: p.last_seen });
         }
+        let next_vote = self.vote_shared.lock().unwrap().clone();
+        if let (Some(prev), Some(next)) = (&self.vote, &next_vote) {
+            if prev.current != next.current || prev.candidates != next.candidates {
+                self.my_vote = None;
+            }
+        }
+        self.vote = next_vote;
     }
 }
 
@@ -14659,6 +14794,9 @@ async fn main() {
     let mut mp_client: Option<MpClient> = None;
     let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE
     let mut mp_notice_t = 0.0f32;
+    let mut mp_notice_txt = String::new();
+    let mut mp_last_map: Option<String> = None;
+    let mut mp_pick_solo_map = false;
     let mut explosions: Vec<(Vec3, f32)> = Vec::new();
     let mut debris: Vec<(Vec3, Vec3, Vec3, Color, f32)> = Vec::new();
     let mut debris_seed = 0xC0FFEE12u32;
@@ -16578,6 +16716,7 @@ async fn main() {
                                     .or_else(|_| std::env::var("TRYP_MP_HOST"))
                                     .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
                                 mp_mode = 0;
+                                mp_last_map = None;
                                 mp_client = MpClient::connect(&host);
                                 race_mode = 0;
                                 start_race = true;
@@ -16587,6 +16726,7 @@ async fn main() {
                                     .or_else(|_| std::env::var("TRYP_MP_HOST"))
                                     .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
                                 mp_mode = 1;
+                                mp_last_map = None;
                                 mp_client = MpClient::connect(&host);
                                 race_mode = 1;
                                 start_race = true;
@@ -16596,6 +16736,7 @@ async fn main() {
                                     .or_else(|_| std::env::var("TRYP_MP_HOST"))
                                     .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
                                 mp_mode = 2;
+                                mp_last_map = None;
                                 mp_client = MpClient::connect(&host);
                                 race_mode = 1;
                                 start_race = true;
@@ -16684,7 +16825,15 @@ async fn main() {
                     // the editor handles its own keys (see above)
                 } else {
                     sel_world = menu_world;
-                    mp_client = None;
+                    if mp_pick_solo_map {
+                        mp_pick_solo_map = false;
+                        if let Some(mp) = mp_client.as_mut() {
+                            mp.request_set_map(&worlds[menu_world].world);
+                        }
+                        race_mode = if mp_mode == 0 { 0 } else { 1 };
+                    } else {
+                        mp_client = None;
+                    }
                     let cl = course_list(&worlds[menu_world]);
                     if act < cl.len() && cl[act] == "FREESTYLE" {
                         race_mode = 1;
@@ -16974,6 +17123,7 @@ async fn main() {
                 paused = false;
                 spectate = false;
             } else {
+                mp_notice_txt = "RESTART DISABLED IN MULTIPLAYER".to_string();
                 mp_notice_t = 2.0;
                 eprintln!("mp: restart disabled in multiplayer");
             }
@@ -17100,6 +17250,48 @@ async fn main() {
             if let Some(mp) = mp_client.as_mut() {
                 let room_key = format!("{}:{mp_mode}", cur_pal.world);
                 mp.step(dt, world_hash_u32(&room_key), drone.pos, drone.rot, drone.rpm / RPM_FULL);
+                // Vote hotkeys while holding TAB in multiplayer (1/2/3 vote; M opens full map picker when solo online)
+                if !menu && cal_phase == 0 && is_key_down(KeyCode::Tab) {
+                    if is_key_pressed(KeyCode::Key1) {
+                        mp.cast_vote(0);
+                        mp_notice_txt = "VOTED FOR MAP #1".to_string();
+                        mp_notice_t = 1.6;
+                    } else if is_key_pressed(KeyCode::Key2) {
+                        mp.cast_vote(1);
+                        mp_notice_txt = "VOTED FOR MAP #2".to_string();
+                        mp_notice_t = 1.6;
+                    } else if is_key_pressed(KeyCode::Key3) {
+                        mp.cast_vote(2);
+                        mp_notice_txt = "VOTED FOR MAP #3".to_string();
+                        mp_notice_t = 1.6;
+                    } else if is_key_pressed(KeyCode::M) && mp.vote.as_ref().map_or(true, |v| v.solo_control) {
+                        mp_pick_solo_map = true;
+                        list_free = false;
+                        menu = true;
+                        menu_sub = 1;
+                        menu_world = sel_world;
+                        menu_sel = 0;
+                    }
+                }
+                // Apply server map changes from solo control or >= 51% vote automatically
+                if let Some(ref v) = mp.vote {
+                    let changed = mp_last_map.as_deref() != Some(v.current.as_str());
+                    if changed {
+                        let first_sync = mp_last_map.is_none();
+                        mp_last_map = Some(v.current.clone());
+                        if !first_sync && v.current != cur_pal.world {
+                            if let Some(wi) = worlds.iter().position(|w| w.world == v.current) {
+                                sel_world = wi;
+                                sel_course = 0;
+                                race_mode = if mp_mode == 0 { 0 } else { 1 };
+                                start_race = true;
+                                mp_notice_txt = format!("MAP CHANGED TO {}", v.current.to_uppercase());
+                                mp_notice_t = 2.6;
+                                eprintln!("mp: map vote changed world to {}", v.current);
+                            }
+                        }
+                    }
+                }
                 // Kamikaze mode: ramming another pilot's drone triggers a huge blast + full env destruction!
                 if mp_mode == 2 && drone.crash_t <= 0.0 && !kami_blasted_this_frame {
                     for peer in mp.peers.values() {
@@ -19541,7 +19733,11 @@ async fn main() {
                 );
             }
             if mp_notice_t > 0.0 && !menu {
-                let note = "RESTART DISABLED IN MULTIPLAYER";
+                let note = if mp_notice_txt.is_empty() {
+                    "RESTART DISABLED IN MULTIPLAYER"
+                } else {
+                    mp_notice_txt.as_str()
+                };
                 let nw = measure_text(note, None, 22, 1.0).width;
                 hud_text(
                     note,
@@ -19563,9 +19759,10 @@ async fn main() {
                 let shown_peers = peer_ids.len().min(max_peers);
                 let extra = peer_ids.len().saturating_sub(max_peers);
                 let rows = 1 + shown_peers + usize::from(extra > 0);
+                let vote_h = if mp.vote.is_some() { 112.0 } else { 0.0 };
                 let pw = 620.0f32.min(sw - 32.0);
                 let row_h = 28.0f32;
-                let ph = 114.0 + rows as f32 * row_h;
+                let ph = 114.0 + rows as f32 * row_h + vote_h;
                 let px = (sw - pw) * 0.5;
                 let py = (sh - ph) * 0.5;
                 let accent = if mp.connected {
@@ -19640,6 +19837,29 @@ async fn main() {
                         15.0,
                         Color::new(0.65, 0.72, 0.80, 0.85),
                     );
+                }
+                if let Some(ref v) = mp.vote {
+                    let vy = py + ph - 118.0;
+                    draw_line(px + 14.0, vy, px + pw - 14.0, vy, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
+                    let vhdr = if v.solo_control {
+                        "MAP CHANGE (SOLO CONTROL)  ·  [1]/[2]/[3] OR [M] PICK ANY MAP".to_string()
+                    } else {
+                        format!("MAP VOTE (51% = {}/{} VOTES)  ·  PRESS [1] / [2] / [3]", v.needed, v.online)
+                    };
+                    draw_text(&vhdr, px + 18.0, vy + 20.0, 14.0, accent);
+                    for i in 0..3 {
+                        let row_y = vy + 42.0 + i as f32 * 22.0;
+                        let picked = mp.my_vote == Some(i);
+                        let lbl = format!("[{}] {}", i + 1, v.candidates[i].to_uppercase());
+                        let frac = (v.votes[i] as f32 / v.needed.max(1) as f32).clamp(0.0, 1.0);
+                        let bx = px + 260.0;
+                        let bw = pw - 350.0;
+                        draw_rectangle(bx, row_y - 12.0, bw, 13.0, Color::new(0.12, 0.16, 0.22, 1.0));
+                        draw_rectangle(bx, row_y - 12.0, bw * frac, 13.0, if picked { Color::new(0.45, 1.0, 0.6, 0.9) } else { Color::new(0.35, 0.72, 0.95, 0.85) });
+                        let col = if picked { Color::new(0.45, 1.0, 0.6, 1.0) } else { WHITE };
+                        draw_text(&lbl, px + 18.0, row_y, 16.0, col);
+                        draw_text(&format!("{}/{}", v.votes[i], v.needed), bx + bw + 12.0, row_y, 15.0, col);
+                    }
                 }
                 let foot = "HOLD [TAB] TO VIEW  ·  RESTART DISABLED IN MULTIPLAYER";
                 draw_text(foot, px + 18.0, py + ph - 12.0, 13.0, Color::new(0.60, 0.68, 0.75, 0.85));
@@ -24320,6 +24540,22 @@ mod all_worlds_identity_tests {
             assert!(twr >= 3.0 && twr <= 7.0, "class {} TWR out of range: {twr}", s.name);
             assert!(DRONE_SPECS[i].vis_scale < DRONE_SPECS[i + 1].vis_scale);
         }
+    }
+
+    #[test]
+    fn mp_vote_parsing_and_51_percent_threshold() {
+        assert_eq!(mp_needed_votes(1), 1);
+        assert_eq!(mp_needed_votes(2), 2);
+        assert_eq!(mp_needed_votes(3), 2);
+        assert_eq!(mp_needed_votes(4), 3);
+        let raw = br#"{"mode":"RACING","current":"QuarryValley","candidates":["Paris","AlpineRide","SanCarlo"],"votes":[1,2,0],"online":4,"needed":3,"solo_control":false}"#;
+        let info = parse_vote_json(raw).expect("valid vote json");
+        assert_eq!(info.current, "QuarryValley");
+        assert_eq!(info.candidates, ["Paris", "AlpineRide", "SanCarlo"]);
+        assert_eq!(info.votes, [1, 2, 0]);
+        assert_eq!(info.online, 4);
+        assert_eq!(info.needed, 3);
+        assert!(!info.solo_control);
     }
 
     #[test]
