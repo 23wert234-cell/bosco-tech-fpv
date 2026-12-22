@@ -16356,6 +16356,9 @@ async fn main() {
                 mp_edit = None;
             }
             bind_captured = true;
+        } else {
+            // keys pressed until now are no part of the text
+            while get_char_pressed().is_some() {}
         }
         // main-menu input: arrows/W-S to pick, Enter/Space/click to launch.
         // cal_was: the frame calibration ends (save/skip) must not leak its
