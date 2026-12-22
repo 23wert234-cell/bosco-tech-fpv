@@ -5260,6 +5260,29 @@ fn place_on_pad(d: &mut Drone, terr: &Terrain) {
     d.thr_cmd = 0.0;
 }
 
+/// Deterministic ring offset around the pad so Kamikaze pilots don't spawn
+/// on top of each other and immediately collide.
+fn mp_spawn_offset(id: u32, mp_mode: u8, in_mp: bool) -> (f32, f32) {
+    if !in_mp || mp_mode != 2 {
+        return (0.0, 0.0);
+    }
+    const SLOTS: u32 = 12;
+    const RADIUS: f32 = 14.0;
+    let angle = (id % SLOTS) as f32 * (std::f32::consts::TAU / SLOTS as f32);
+    (angle.cos() * RADIUS, angle.sin() * RADIUS)
+}
+
+fn place_on_pad_mp(d: &mut Drone, terr: &Terrain, id: u32, mp_mode: u8, in_mp: bool) {
+    place_on_pad(d, terr);
+    let (dx, dz) = mp_spawn_offset(id, mp_mode, in_mp);
+    if dx != 0.0 || dz != 0.0 {
+        let (ox, oz, sx, sz) = active_map_bounds();
+        let x = (d.pos.x + dx).clamp(ox + 12.0, ox + sx - 12.0);
+        let z = (d.pos.z + dz).clamp(oz + 12.0, oz + sz - 12.0);
+        d.pos = Vec3::new(x, terr.height(x, z) + 0.06, z);
+    }
+}
+
 impl Drone {
     fn new() -> Self {
         Drone {
@@ -17831,7 +17854,13 @@ async fn main() {
                 foliage = make_foliage(&obstacles, &cur_pal, &terrain, &landmarks, &structs);
                 foliage_broken = 0;
                 // the pad sits on the ground in every world, not at y = 0
-                place_on_pad(&mut drone, &terrain);
+                place_on_pad_mp(
+                    &mut drone,
+                    &terrain,
+                    mp_client.as_ref().map_or(0, |m| m.id),
+                    mp_mode,
+                    mp_client.is_some(),
+                );
                 if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
                     drone.pos = at;
                 }
@@ -18176,6 +18205,8 @@ async fn main() {
                     active_spec,
                 );
                 if drone.ev_respawn && mp_client.is_some() && mp_mode == 2 {
+                    let pid = mp_client.as_ref().map_or(0, |m| m.id);
+                    place_on_pad_mp(&mut drone, &terrain, pid, mp_mode, true);
                     kami_safe_t = 0.6;
                 }
             }
@@ -25925,6 +25956,15 @@ mod all_worlds_identity_tests {
             d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut [], &terr, true, DRONE_SPECS[6]);
         }
         assert!(d.pos.y > y0 + 0.5, "drone should lift off after respawn: {y0} -> {}", d.pos.y);
+
+        // Kamikaze pilots spawn on distinct ring positions well clear of each other
+        set_active_pad(Vec3::ZERO, 0.0);
+        let (mut d1, mut d2) = (Drone::new(), Drone::new());
+        place_on_pad_mp(&mut d1, &terr, 0, 2, true);
+        place_on_pad_mp(&mut d2, &terr, 1, 2, true);
+        assert!((d1.pos - d2.pos).length() > 4.0, "distinct kamikaze IDs should spawn apart");
+        assert_eq!(mp_spawn_offset(3, 0, true), (0.0, 0.0), "racing pad unchanged");
+        assert_eq!(mp_spawn_offset(3, 2, false), (0.0, 0.0), "solo pad unchanged");
     }
 
     #[test]
