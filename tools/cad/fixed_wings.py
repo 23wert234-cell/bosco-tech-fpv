@@ -153,10 +153,6 @@ def cut(shapes, *tools):
     return out
 
 
-def move(loc, s):
-    return [loc * q for q in solids(s)]
-
-
 # ---- aerofoils and flying surfaces ----
 
 class Foil:
