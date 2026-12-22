@@ -20005,11 +20005,19 @@ async fn main() {
         // top is amber while the countdown runs, green at GO.
         if race_mode != 1 {
             let (pad, pad_yaw) = active_pad();
-            let base_y = pad.y - 0.075;
             let default_pad = pad == Vec3::ZERO && pad_yaw == 0.0;
             let arch_shift = if default_pad { 0.0 } else { 33.0 };
-            let m_pad = Mat4::from_translation(Vec3::new(pad.x, base_y, pad.z))
-                * Mat4::from_rotation_y(pad_yaw);
+            let arch_local_z = arch_shift - 40.0;
+            let rot_y = Mat4::from_rotation_y(pad_yaw);
+            let arch_world = Vec3::new(pad.x, pad.y, pad.z) + (rot_y * Vec3::new(0.0, 0.0, arch_local_z).extend(1.0)).truncate();
+            // Sample the ground under both posts and sink base_y slightly into the slope
+            // so the arch never floats over dips or uneven terrain.
+            let left_w = arch_world + (rot_y * Vec3::new(-4.0, 0.0, 0.0).extend(1.0)).truncate();
+            let right_w = arch_world + (rot_y * Vec3::new(4.0, 0.0, 0.0).extend(1.0)).truncate();
+            let g_left = terrain.height(left_w.x, left_w.z);
+            let g_right = terrain.height(right_w.x, right_w.z);
+            let base_y = g_left.min(g_right) - 0.15;
+            let m_pad = Mat4::from_translation(Vec3::new(pad.x, base_y, pad.z)) * rot_y;
             let m_arch = m_pad * Mat4::from_translation(Vec3::new(0.0, 0.0, arch_shift));
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_arch);
             for (c, sz) in start_arch_frame() {
