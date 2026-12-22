@@ -1,600 +1,453 @@
+//! Multiplayer server of Bosco Tech FPV: native TCP and WebSocket on one
+//! port, see docs/PROTOCOL.md. A thread reads and a thread writes for every
+//! client, so a slow one only ever waits for itself.
+mod proto;
+mod room;
+#[cfg(test)]
+mod tests;
+mod votes;
+mod web;
+mod ws;
+
+use proto::*;
+use room::{Msg, Out, World, DATA};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const MAGIC: [u8; 4] = *b"BTMP";
-const PKT_LEN: usize = 44; // 4 magic + 4 id + 4 room_hash + 32 (8 f32s: px,py,pz,qx,qy,qz,qw,rpm)
+const TICK: Duration = Duration::from_millis(33);
 
-const MAPS: [&str; 23] = [
-    "QuarryValley", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
-    "Forges", "Stadium", "Alizol", "Bardwell", "CementFactory",
-    "Luminy", "MegaBando", "Paris", "Disney", "Festival",
-    "Rudersdorf", "ChinaRace", "61RA", "IronMine", "OderTwins",
-    "SpecialBeef", "Fjordland", "BlockWorld",
-];
-
-struct Peer {
-    room: u32,
-    mode: String,
-    pkt: [u8; PKT_LEN],
-    last_seen: Instant,
+struct Config {
+    /// room of clients that ask for the server's default
+    mode: u8,
+    web: Option<PathBuf>,
+    max_conns: usize,
+    max_per_ip: usize,
+    /// believe X-Forwarded-For
+    proxy: bool,
+    hello_timeout: Duration,
+    idle_timeout: Duration,
 }
 
-const MAX_BLAST_EVENTS: usize = 512;
-
-struct BlastEvent {
-    seq: u64,
-    room: u32,
-    sender: u32,
-    x: f32,
-    y: f32,
-    z: f32,
-}
-
-struct BlastState {
-    next_seq: u64,
-    events: Vec<BlastEvent>,
-}
-
-impl BlastState {
-    fn new() -> Self {
-        Self { next_seq: 1, events: Vec::new() }
-    }
-
-    fn record(&mut self, room: u32, sender: u32, x: f32, y: f32, z: f32) -> u64 {
-        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
-            return self.next_seq.saturating_sub(1);
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            mode: 1,
+            web: None,
+            max_conns: 512,
+            max_per_ip: 32,
+            proxy: false,
+            hello_timeout: Duration::from_secs(10),
+            idle_timeout: Duration::from_secs(30),
         }
-        let seq = self.next_seq;
-        self.next_seq += 1;
-        self.events.push(BlastEvent { seq, room, sender, x, y, z });
-        if self.events.len() > MAX_BLAST_EVENTS {
-            let extra = self.events.len() - MAX_BLAST_EVENTS;
-            self.events.drain(..extra);
+    }
+}
+
+struct Server {
+    cfg: Config,
+    start: Instant,
+    world: Mutex<World>,
+    conns: Mutex<HashMap<IpAddr, usize>>,
+}
+
+/// One connection of an address, counted as long as this lives.
+struct Slot<'a>(&'a Server, IpAddr);
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut c = self.0.conns.lock().unwrap();
+        if let Some(n) = c.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                c.remove(&self.1);
+            }
         }
-        seq
+    }
+}
+
+impl Server {
+    fn now(&self) -> u32 {
+        self.start.elapsed().as_millis() as u32
     }
 
-    fn clear(&mut self) {
-        self.events.clear();
+    fn slot(&self, ip: IpAddr, limit: usize) -> Option<Slot<'_>> {
+        // an IPv6 user has a whole /64
+        let ip = match ip.to_canonical() {
+            IpAddr::V6(a) => IpAddr::V6((u128::from(a) >> 64 << 64).into()),
+            v4 => v4,
+        };
+        let mut c = self.conns.lock().unwrap();
+        let n = c.entry(ip).or_default();
+        if *n >= limit {
+            return None;
+        }
+        *n += 1;
+        Some(Slot(self, ip))
+    }
+}
+
+/// Buffered reading with a deadline for the whole piece, so that sending a
+/// byte now and then doesn't hold a connection open.
+struct Input {
+    s: TcpStream,
+    buf: Vec<u8>,
+}
+
+impl Input {
+    fn fill(&mut self, until: Instant) -> io::Result<()> {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.s.set_read_timeout(Some(left))?;
+        let mut b = [0; 2048];
+        match self.s.read(&mut b) {
+            Ok(0) => Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => {
+                self.buf.extend(&b[..n]);
+                Ok(())
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 
-    fn since_json(&self, room: u32, since: u64) -> String {
-        let mut latest = since;
-        let mut items = Vec::new();
-        for e in &self.events {
-            if e.room == room && e.seq > since {
-                if e.seq > latest {
-                    latest = e.seq;
+    fn take(&mut self, n: usize, until: Instant) -> io::Result<Vec<u8>> {
+        while self.buf.len() < n {
+            self.fill(until)?;
+        }
+        let rest = self.buf.split_off(n);
+        Ok(std::mem::replace(&mut self.buf, rest))
+    }
+
+    /// up to and without the empty line
+    fn head(&mut self, until: Instant) -> io::Result<Vec<u8>> {
+        loop {
+            if let Some(i) = self.buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let mut h = self.take(i + 4, until)?;
+                h.truncate(i);
+                return Ok(h);
+            }
+            if self.buf.len() > 8192 {
+                return Err(bad());
+            }
+            self.fill(until)?;
+        }
+    }
+
+    /// The next protocol message; None when the client says goodbye.
+    fn message(&mut self, ws: bool, out: &Out, until: Instant) -> io::Result<Option<Vec<u8>>> {
+        if !ws {
+            let n = self.take(2, until)?;
+            let n = u16::from_le_bytes([n[0], n[1]]) as usize;
+            return if n == 0 || n > MAX_C2S { Err(bad()) } else { self.take(n, until).map(Some) };
+        }
+        let mut whole: Option<Vec<u8>> = None;
+        loop {
+            let h = self.take(2, until)?;
+            let (fin, op, len) = (h[0] & 0x80 != 0, h[0] & 15, (h[1] & 127) as usize);
+            // clients must mask, and no extension was agreed on
+            if h[1] & 0x80 == 0 || h[0] & 0x70 != 0 || len == 127 {
+                return Err(bad());
+            }
+            let len = if len == 126 {
+                let l = self.take(2, until)?;
+                u16::from_be_bytes([l[0], l[1]]) as usize
+            } else {
+                len
+            };
+            if len + whole.as_ref().map_or(0, Vec::len) > MAX_C2S {
+                return Err(bad());
+            }
+            let mask = self.take(4, until)?;
+            let mut data = self.take(len, until)?;
+            for (i, b) in data.iter_mut().enumerate() {
+                *b ^= mask[i % 4];
+            }
+            match op {
+                8.. if !fin || len > 125 => return Err(bad()),
+                8 => {
+                    data.truncate(2);
+                    out.push(8, data.into());
+                    return Ok(None);
                 }
-                items.push(format!(
-                    "{{\"seq\":{},\"id\":{},\"x\":{:.3},\"y\":{:.3},\"z\":{:.3}}}",
-                    e.seq, e.sender, e.x, e.y, e.z
-                ));
+                9 => out.push(10, data.into()),
+                10 => {}
+                2 if whole.is_none() => whole = Some(data),
+                0 if whole.is_some() => whole.as_mut().unwrap().extend(data),
+                _ => return Err(bad()),
+            }
+            if op < 8 && fin {
+                return Ok(whole);
             }
         }
-        let seq_out = self.next_seq.saturating_sub(1).max(latest);
-        format!("{{\"seq\":{seq_out},\"blasts\":[{}]}}\n", items.join(","))
     }
 }
 
-fn norm_mode(raw: Option<&str>, fallback: &str) -> String {
-    match raw.unwrap_or("").trim().to_ascii_uppercase().as_str() {
-        "RACING" | "FREESTYLE" | "KAMIKAZE" => raw.unwrap().trim().to_ascii_uppercase(),
-        _ => fallback.trim().to_ascii_uppercase(),
+fn bad() -> io::Error {
+    io::ErrorKind::InvalidData.into()
+}
+
+/// Writes what is queued until the queue is closed.
+fn write_out(mut s: TcpStream, out: &Out, ws: bool) {
+    let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
+    let mut buf = Vec::new();
+    while let Some(msgs) = out.take() {
+        buf.clear();
+        for (op, m) in msgs {
+            put(&mut buf, ws, op, &m);
+        }
+        if s.write_all(&buf).is_err() {
+            out.close();
+            let _ = s.shutdown(Shutdown::Both);
+        }
     }
+    let _ = s.shutdown(Shutdown::Write);
 }
 
-fn count_mode_peers(map: &HashMap<u32, Peer>, mode: &str) -> usize {
-    map.values().filter(|p| p.mode == mode).count()
-}
-
-fn needed_votes(online: usize) -> usize {
-    if online <= 1 {
-        1
+fn put(buf: &mut Vec<u8>, ws: bool, op: u8, m: &Msg) {
+    if ws {
+        buf.extend(ws::header(op, m.len()));
+    } else if op == DATA {
+        buf.extend((m.len() as u16).to_le_bytes());
     } else {
-        // Exact ceil(online * 0.51): e.g. 2->2, 3->2, 4->3, 5->3, 6->4, 10->6
-        (online * 51 + 99) / 100
-    }
-}
-
-struct VoteState {
-    current: String,
-    candidates: [String; 3],
-    votes: HashMap<u32, usize>,
-    rng: u64,
-}
-
-impl VoteState {
-    fn new() -> Self {
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x9E37_79B9_7F4A_7C15);
-        let mut s = Self {
-            current: "QuarryValley".to_string(),
-            candidates: ["AlpineRide".to_string(), "SanCarlo".to_string(), "Paris".to_string()],
-            votes: HashMap::new(),
-            rng: seed | 1,
-        };
-        s.pick_three();
-        s
-    }
-
-    fn next_rand(&mut self) -> usize {
-        self.rng = self.rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (self.rng >> 33) as usize
-    }
-
-    fn pick_three(&mut self) {
-        let mut picked: Vec<&str> = Vec::with_capacity(3);
-        let mut guard = 0;
-        while picked.len() < 3 && guard < 200 {
-            guard += 1;
-            let m = MAPS[self.next_rand() % MAPS.len()];
-            if m != self.current && !picked.contains(&m) {
-                picked.push(m);
-            }
-        }
-        if picked.len() == 3 {
-            self.candidates = [picked[0].to_string(), picked[1].to_string(), picked[2].to_string()];
-        }
-        self.votes.clear();
-    }
-
-    fn prune_voters(&mut self, active: &HashMap<u32, Peer>, mode: &str) {
-        self.votes
-            .retain(|id, _| active.get(id).is_some_and(|p| p.mode == mode));
-    }
-
-    fn counts(&self) -> [usize; 3] {
-        let mut c = [0usize; 3];
-        for &v in self.votes.values() {
-            if v < 3 {
-                c[v] += 1;
-            }
-        }
-        c
-    }
-
-    /// Cast a vote for one of the 3 random candidates. Returns `true` if this
-    /// vote triggered an immediate map change (solo control or >= 51% majority).
-    fn cast(&mut self, voter: u32, choice: usize, online: usize) -> bool {
-        if choice >= 3 {
-            return false;
-        }
-        self.votes.insert(voter, choice);
-        let needed = needed_votes(online);
-        let c = self.counts();
-        if c[choice] >= needed {
-            self.current = self.candidates[choice].clone();
-            self.pick_three();
-            return true;
-        }
-        false
-    }
-
-    /// Direct map change — only permitted when 1 person (or fewer) is online.
-    fn set_solo(&mut self, map_name: &str, online: usize) -> bool {
-        if online > 1 {
-            return false;
-        }
-        if !MAPS.contains(&map_name) {
-            return false;
-        }
-        self.current = map_name.to_string();
-        self.pick_three();
-        true
-    }
-
-    fn roll_winner(&mut self, online: usize) -> bool {
-        let needed = needed_votes(online);
-        let c = self.counts();
-        let best = if c[1] > c[0] && c[1] >= c[2] {
-            1
-        } else if c[2] > c[0] && c[2] > c[1] {
-            2
-        } else {
-            0
-        };
-        if c[best] >= needed {
-            self.current = self.candidates[best].clone();
-            self.pick_three();
-            return true;
-        }
-        false
-    }
-
-    fn to_json(&self, mode: &str, online: usize, changed: bool) -> String {
-        let c = self.counts();
-        let eff_online = online.max(1);
-        let needed = needed_votes(eff_online);
-        format!(
-            "{{\"mode\":\"{mode}\",\"current\":\"{}\",\"candidates\":[\"{}\",\"{}\",\"{}\"],\"votes\":[{},{},{}],\"online\":{eff_online},\"needed\":{needed},\"solo_control\":false,\"changed\":{changed}}}\n",
-            self.current, self.candidates[0], self.candidates[1], self.candidates[2], c[0], c[1], c[2]
-        )
-    }
-}
-
-fn query_param<'a>(path: &'a str, key: &str) -> Option<&'a str> {
-    let (_, q) = path.split_once('?')?;
-    for pair in q.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            if k == key {
-                return Some(v);
-            }
-        }
-    }
-    None
-}
-
-fn handle_client(
-    mut stream: TcpStream,
-    peers: Arc<Mutex<HashMap<u32, Peer>>>,
-    votes: Arc<Mutex<HashMap<String, VoteState>>>,
-    blasts: Arc<Mutex<HashMap<String, BlastState>>>,
-    default_mode: Arc<String>,
-) {
-    let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-
-    let Ok(cloned) = stream.try_clone() else {
         return;
-    };
-    let mut reader = BufReader::new(cloned);
+    }
+    buf.extend(&m[..]);
+}
 
-    loop {
-        let mut req_line = String::new();
-        match reader.read_line(&mut req_line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
+fn play(srv: &Server, mut input: Input, ws: bool) -> io::Result<()> {
+    let out = Arc::new(Out::new(input.s.try_clone()?));
+    let s = input.s.try_clone()?;
+    std::thread::scope(|scope| {
+        let o = &*out;
+        std::thread::Builder::new().stack_size(128 << 10).spawn_scoped(scope, move || write_out(s, o, ws))?;
+        let r = session(srv, &mut input, ws, &out);
+        out.close();
+        // closing with unread input would reset the connection and lose the
+        // last message
+        let until = Instant::now() + Duration::from_secs(1);
+        while r.is_ok() && input.fill(until).is_ok() {
+            input.buf.clear();
         }
-        let req_line = req_line.trim_end();
-        if req_line.is_empty() {
+        r
+    })
+}
+
+fn session(srv: &Server, input: &mut Input, ws: bool, out: &Arc<Out>) -> io::Result<()> {
+    let reject = |code: u8, why: &str| {
+        out.send(&S2C::Reject { code, why: why.into() });
+        Ok(())
+    };
+    let Some(m) = input.message(ws, out, Instant::now() + srv.cfg.hello_timeout)? else { return Ok(()) };
+    let Some(C2S::Hello { version, mode, key, name, craft }) = C2S::decode(&m) else {
+        return reject(R_BAD, "NOT A GAME CLIENT");
+    };
+    if version != VERSION {
+        let who = if version < VERSION { "GAME" } else { "SERVER" };
+        return reject(R_VERSION, &format!("PLEASE UPDATE THE {who} (PROTOCOL {version}, SERVER {VERSION})"));
+    }
+    let mode = if mode < 3 { mode } else { srv.cfg.mode };
+    let joined = srv.world.lock().unwrap().join(mode, key, &name, craft, out.clone(), srv.now());
+    let id = match joined {
+        Ok(id) => id,
+        Err((code, why)) => return reject(code, why),
+    };
+    let mut errors = 0;
+    let r = loop {
+        match input.message(ws, out, Instant::now() + srv.cfg.idle_timeout) {
+            Ok(None) => break Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => break reject(R_BAD, "BAD MESSAGE"),
+            Err(e) => break Err(e),
+            Ok(Some(m)) => match C2S::decode(&m) {
+                Some(m) => {
+                    if !srv.world.lock().unwrap().message(mode, id, m, srv.now()) {
+                        break reject(R_FLOOD, "TOO MANY MESSAGES");
+                    }
+                }
+                None => {
+                    errors += 1;
+                    if errors >= 20 {
+                        break reject(R_BAD, "BAD MESSAGES");
+                    }
+                }
+            },
+        }
+    };
+    srv.world.lock().unwrap().leave(mode, id, out, srv.now());
+    r
+}
+
+fn serve(srv: &Server, s: TcpStream, ip: IpAddr) -> io::Result<()> {
+    // a proxy's own address says nothing about its users
+    let Some(_slot) = srv.slot(ip, if srv.cfg.proxy { usize::MAX } else { srv.cfg.max_per_ip }) else { return Ok(()) };
+    s.set_nodelay(true)?;
+    s.set_write_timeout(Some(Duration::from_secs(20)))?;
+    let mut input = Input { s, buf: Vec::new() };
+    let first = Instant::now() + srv.cfg.hello_timeout;
+    while input.buf.len() < 4 {
+        input.fill(first)?;
+    }
+    if input.buf[..4] == TCP_MAGIC {
+        input.take(4, first)?;
+        return play(srv, input, false);
+    }
+    loop {
+        let head = input.head(Instant::now() + srv.cfg.hello_timeout)?;
+        let mut s = input.s.try_clone()?;
+        let Some(req) = web::Request::parse(&head) else {
+            let close = web::Request::parse(b"GET / HTTP/1.1\r\nConnection: close").unwrap();
+            return web::reply(&mut s, &close, "400 Bad Request", "", "Bad request\n");
+        };
+        let body = req.header("content-length");
+        let body = if body.is_empty() { 0 } else { body.parse().map_err(|_| bad())? };
+        if body > 4096 || !req.header("transfer-encoding").is_empty() {
+            return web::reply(&mut s, &req, "413 Payload Too Large", "", "Too large\n");
+        }
+        let body = input.take(body, Instant::now() + srv.cfg.hello_timeout)?;
+        match req.path.as_str() {
+            "/ws" => {
+                let key = req.header("sec-websocket-key");
+                if req.method != "GET" || !req.has("upgrade", "websocket") || key.is_empty() || req.header("sec-websocket-version") != "13" {
+                    web::reply(&mut s, &req, "426 Upgrade Required", "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n", "WebSocket only\n")?;
+                    continue;
+                }
+                let user = req.header("x-forwarded-for").rsplit(',').next().and_then(|a| a.trim().parse().ok()).filter(|_| srv.cfg.proxy);
+                let _slot = match user.map(|ip| srv.slot(ip, srv.cfg.max_per_ip)) {
+                    Some(None) => return web::reply(&mut s, &req, "429 Too Many Requests", "", "Too many connections\n"),
+                    x => x,
+                };
+                s.write_all(
+                    format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", ws::accept(key))
+                        .as_bytes(),
+                )?;
+                return play(srv, input, true);
+            }
+            "/sync" | "/vote" | "/vote/set" | "/vote/roll" | "/leave" | "/blast" | "/blasts" => old_game(srv, &mut s, &req, &body)?,
+            _ if !matches!(req.method.as_str(), "GET" | "HEAD") => web::reply(&mut s, &req, "405 Method Not Allowed", "Allow: GET, HEAD\r\n", "Not allowed\n")?,
+            "/health" => health(srv, &mut s, &req)?,
+            _ => {
+                let found = match &srv.cfg.web {
+                    Some(root) => web::send_file(&mut s, root, &req)?,
+                    None => false,
+                };
+                if !found && req.path == "/" {
+                    health(srv, &mut s, &req)?;
+                } else if !found {
+                    web::reply(&mut s, &req, "404 Not Found", "", "Not found\n")?;
+                }
+            }
+        }
+        if !req.keep_alive() {
+            return Ok(());
+        }
+    }
+}
+
+/// The game before protocol 2.
+fn old_game(srv: &Server, s: &mut TcpStream, req: &web::Request, body: &[u8]) -> io::Result<()> {
+    let mode = match req.param::<String>("mode").unwrap_or_default().to_ascii_uppercase().as_str() {
+        "RACING" => 0,
+        "FREESTYLE" => 1,
+        "KAMIKAZE" => 2,
+        _ => srv.cfg.mode,
+    };
+    let id = req.param("id").unwrap_or(0);
+    let room = req.param("room").unwrap_or(0);
+    let mut w = srv.world.lock().unwrap();
+    let now = srv.now();
+    let (status, answer) = match (req.method.as_str(), req.path.as_str()) {
+        ("POST", "/sync") => match w.old_sync(mode, body, now) {
+            Some(b) => ("200 OK", b),
+            None => ("503 Service Unavailable", Vec::new()),
+        },
+        ("POST", "/leave") => {
+            w.old_leave(id, now);
+            ("200 OK", b"OK\n".to_vec())
+        }
+        ("POST", "/vote") => ("200 OK", w.old_vote(mode, req.param("choice").map(|c| (id, c)), now).into()),
+        // maps change by vote only
+        ("POST", "/vote/set") => ("403 Forbidden", w.old_vote(mode, None, now).into()),
+        ("GET", "/vote" | "/vote/roll") => ("200 OK", w.old_vote(mode, None, now).into()),
+        ("POST", "/blast") => {
+            let pos = ["x", "y", "z"].map(|k| req.param(k).unwrap_or(f32::NAN));
+            ("200 OK", w.old_blast(mode, id, room, pos, now).into())
+        }
+        ("GET", "/blasts") => ("200 OK", w.old_blasts(mode, room, req.param("since").unwrap_or(0)).into()),
+        _ => ("404 Not Found", b"Not Found\n".to_vec()),
+    };
+    drop(w);
+    web::reply(s, req, status, "", answer)
+}
+
+fn health(srv: &Server, s: &mut TcpStream, req: &web::Request) -> io::Result<()> {
+    let n = srv.world.lock().unwrap().players();
+    web::reply(s, req, "200 OK", "", &format!("Bosco Tech FPV multiplayer server OK, protocol {VERSION}, {n} pilots online\n"))
+}
+
+/// Runs in the background for as long as the program does.
+fn start(bind: &str, cfg: Config) -> io::Result<SocketAddr> {
+    let listener = TcpListener::bind(bind)?;
+    let addr = listener.local_addr()?;
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+    let srv = Arc::new(Server { cfg, start: Instant::now(), world: Mutex::new(World::new(seed)), conns: Mutex::default() });
+    let ticker = srv.clone();
+    std::thread::spawn(move || {
+        let mut next = Instant::now();
+        for tick in 0u32.. {
+            next = (next + TICK).max(Instant::now());
+            std::thread::sleep(next - Instant::now());
+            ticker.world.lock().unwrap().tick(ticker.now(), tick);
+        }
+    });
+    std::thread::spawn(move || loop {
+        let Ok((s, peer)) = listener.accept() else {
+            // out of file descriptors: some will be back soon
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        if srv.conns.lock().unwrap().values().sum::<usize>() >= srv.cfg.max_conns {
             continue;
         }
-        let mut parts = req_line.split_whitespace();
-        let method = parts.next().unwrap_or("");
-        let path = parts.next().unwrap_or("/");
-        let version = parts.next().unwrap_or("HTTP/1.1");
-        let route = path.split_once('?').map_or(path, |(r, _)| r);
-
-        let mut content_len = 0usize;
-        let mut keep_alive = version.eq_ignore_ascii_case("HTTP/1.1");
-        loop {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => return,
-                Ok(_) => {}
-            }
-            let t = line.trim();
-            if t.is_empty() {
-                break;
-            }
-            if let Some((k, v)) = t.split_once(':') {
-                let k = k.trim().to_ascii_lowercase();
-                let v = v.trim();
-                if k == "content-length" {
-                    content_len = v.parse().unwrap_or(0);
-                } else if k == "connection" {
-                    if v.eq_ignore_ascii_case("close") {
-                        keep_alive = false;
-                    } else if v.eq_ignore_ascii_case("keep-alive") {
-                        keep_alive = true;
-                    }
-                }
-            }
-        }
-
-        if content_len > 1024 {
-            let msg = b"Payload Too Large\n";
-            let hdr = format!(
-                "HTTP/1.1 413 Payload Too Large\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                msg.len()
-            );
-            let _ = stream.write_all(hdr.as_bytes());
-            let _ = stream.write_all(msg);
-            break;
-        }
-
-        let mut body = vec![0u8; content_len];
-        if content_len > 0 && reader.read_exact(&mut body).is_err() {
-            break;
-        }
-
-        let conn_hdr = if keep_alive { "keep-alive" } else { "close" };
-        let req_mode = norm_mode(query_param(path, "mode"), &default_mode);
-
-        if method == "POST" && route == "/sync" && body.len() == PKT_LEN && body[..4] == MAGIC {
-            let id = u32::from_le_bytes(body[4..8].try_into().unwrap());
-            let room = u32::from_le_bytes(body[8..12].try_into().unwrap());
-            let mut pkt = [0u8; PKT_LEN];
-            pkt.copy_from_slice(&body[..PKT_LEN]);
-
-            let mut out = Vec::new();
-            {
-                let mut map = peers.lock().unwrap();
-                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
-                map.insert(
-                    id,
-                    Peer {
-                        room,
-                        mode: req_mode.clone(),
-                        pkt,
-                        last_seen: Instant::now(),
-                    },
-                );
-                for (&other_id, other) in map.iter() {
-                    if other_id != id && other.mode == req_mode && other.room == room {
-                        out.extend_from_slice(&other.pkt);
-                    }
-                }
-            }
-
-            let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
-                out.len()
-            );
-            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(&out).is_err() {
-                break;
-            }
-        } else if method == "POST" && route == "/leave" {
-            let id = query_param(path, "id").and_then(|v| v.parse::<u32>().ok());
-            if let Some(pid) = id {
-                let mut map = peers.lock().unwrap();
-                map.remove(&pid);
-                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
-                let mut vmap = votes.lock().unwrap();
-                for (m, v) in vmap.iter_mut() {
-                    v.prune_voters(&map, m);
-                }
-            }
-            let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\nOK\n"
-            );
-            if stream.write_all(hdr.as_bytes()).is_err() {
-                break;
-            }
-        } else if method == "POST" && route == "/vote/set" {
-            // Direct map overrides are disabled: all map changes go through the 3-choice vote.
-            let json = {
-                let mut map = peers.lock().unwrap();
-                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
-                let online = count_mode_peers(&map, &req_mode);
-                let mut vmap = votes.lock().unwrap();
-                let v = vmap.entry(req_mode.clone()).or_insert_with(VoteState::new);
-                v.prune_voters(&map, &req_mode);
-                v.to_json(&req_mode, online, false)
-            };
-            let hdr = format!(
-                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
-                json.len()
-            );
-            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
-                break;
-            }
-        } else if method == "POST" && route == "/vote" {
-            let voter = query_param(path, "id").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-            let choice = query_param(path, "choice").and_then(|v| v.parse::<usize>().ok());
-            let json = {
-                let mut map = peers.lock().unwrap();
-                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
-                let online = count_mode_peers(&map, &req_mode);
-                let mut vmap = votes.lock().unwrap();
-                let v = vmap.entry(req_mode.clone()).or_insert_with(VoteState::new);
-                v.prune_voters(&map, &req_mode);
-                let changed = if let Some(ch) = choice {
-                    v.cast(voter, ch, online)
-                } else {
-                    false
-                };
-                if changed {
-                    if let Some(bs) = blasts.lock().unwrap().get_mut(&req_mode) {
-                        bs.clear();
-                    }
-                }
-                v.to_json(&req_mode, online, changed)
-            };
-            let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
-                json.len()
-            );
-            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
-                break;
-            }
-        } else if method == "GET" && route == "/vote/roll" {
-            let json = {
-                let mut map = peers.lock().unwrap();
-                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
-                let online = count_mode_peers(&map, &req_mode);
-                let mut vmap = votes.lock().unwrap();
-                let v = vmap.entry(req_mode.clone()).or_insert_with(VoteState::new);
-                v.prune_voters(&map, &req_mode);
-                let changed = v.roll_winner(online);
-                if changed {
-                    if let Some(bs) = blasts.lock().unwrap().get_mut(&req_mode) {
-                        bs.clear();
-                    }
-                }
-                v.to_json(&req_mode, online, changed)
-            };
-            let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
-                json.len()
-            );
-            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
-                break;
-            }
-        } else if method == "GET" && route == "/vote" {
-            let json = {
-                let mut map = peers.lock().unwrap();
-                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
-                let online = count_mode_peers(&map, &req_mode);
-                let mut vmap = votes.lock().unwrap();
-                let v = vmap.entry(req_mode.clone()).or_insert_with(VoteState::new);
-                v.prune_voters(&map, &req_mode);
-                v.to_json(&req_mode, online, false)
-            };
-            let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
-                json.len()
-            );
-            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
-                break;
-            }
-        } else if method == "POST" && route == "/blast" {
-            let sender = query_param(path, "id").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-            let room = query_param(path, "room").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-            let x = query_param(path, "x").and_then(|v| v.parse::<f32>().ok()).unwrap_or(f32::NAN);
-            let y = query_param(path, "y").and_then(|v| v.parse::<f32>().ok()).unwrap_or(f32::NAN);
-            let z = query_param(path, "z").and_then(|v| v.parse::<f32>().ok()).unwrap_or(f32::NAN);
-            let seq = {
-                let mut bmap = blasts.lock().unwrap();
-                let bs = bmap.entry(req_mode.clone()).or_insert_with(BlastState::new);
-                bs.record(room, sender, x, y, z)
-            };
-            let json = format!("{{\"seq\":{seq}}}\n");
-            let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
-                json.len()
-            );
-            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
-                break;
-            }
-        } else if method == "GET" && route == "/blasts" {
-            let room = query_param(path, "room").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-            let since = query_param(path, "since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-            let json = {
-                let mut bmap = blasts.lock().unwrap();
-                let bs = bmap.entry(req_mode.clone()).or_insert_with(BlastState::new);
-                bs.since_json(room, since)
-            };
-            let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
-                json.len()
-            );
-            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
-                break;
-            }
-        } else if method == "GET" && (route == "/" || route == "/health") {
-            let count = {
-                let mut map = peers.lock().unwrap();
-                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
-                map.len()
-            };
-            let msg = format!("Bosco Tech FPV [{}] Multiplayer Relay OK — {count} pilots online\n", *default_mode);
-            let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
-                msg.len()
-            );
-            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(msg.as_bytes()).is_err() {
-                break;
-            }
-        } else {
-            let msg = b"Not Found\n";
-            let hdr = format!(
-                "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\n\r\n",
-                msg.len()
-            );
-            if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(msg).is_err() {
-                break;
-            }
-        }
-
-        if !keep_alive {
-            break;
-        }
-    }
+        let srv = srv.clone();
+        let _ = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
+            let _ = serve(&srv, s, peer.ip());
+        });
+    });
+    Ok(addr)
 }
 
 fn main() {
-    let bind_addr = std::env::var("MP_BIND").unwrap_or_else(|_| "0.0.0.0:7777".to_string());
-    let mode = Arc::new(std::env::var("MP_MODE").unwrap_or_else(|_| "ALL".to_string()));
-    let listener = TcpListener::bind(&bind_addr).expect("bind TCP socket");
-    println!("Bosco Tech FPV [{}] HTTP/TCP multiplayer relay listening on {bind_addr}", *mode);
-
-    let peers: Arc<Mutex<HashMap<u32, Peer>>> = Arc::new(Mutex::new(HashMap::new()));
-    let votes: Arc<Mutex<HashMap<String, VoteState>>> = Arc::new(Mutex::new(HashMap::new()));
-    let blasts: Arc<Mutex<HashMap<String, BlastState>>> = Arc::new(Mutex::new(HashMap::new()));
-
-    for incoming in listener.incoming() {
-        if let Ok(stream) = incoming {
-            let peers = Arc::clone(&peers);
-            let votes = Arc::clone(&votes);
-            let blasts = Arc::clone(&blasts);
-            let mode = Arc::clone(&mode);
-            std::thread::spawn(move || handle_client(stream, peers, votes, blasts, mode));
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let num = |k: &str, d: usize| var(k).and_then(|v| v.parse().ok()).unwrap_or(d);
+    let bind = var("MP_BIND").unwrap_or_else(|| "0.0.0.0:7777".into());
+    let d = Config::default();
+    let mode = match var("MP_MODE").unwrap_or_default().trim().to_ascii_uppercase().as_str() {
+        "RACING" => 0,
+        "KAMIKAZE" => 2,
+        _ => 1,
+    };
+    let cfg = Config {
+        mode,
+        web: var("MP_WEB_DIR").map(PathBuf::from),
+        max_conns: num("MP_MAX_CONNS", d.max_conns),
+        max_per_ip: num("MP_MAX_PER_IP", d.max_per_ip),
+        proxy: var("MP_TRUST_PROXY").is_some_and(|v| v == "1"),
+        ..d
+    };
+    if let Some(w) = cfg.web.as_ref().filter(|w| !w.is_dir()) {
+        eprintln!("MP_WEB_DIR {} is not a directory", w.display());
+    }
+    match start(&bind, cfg) {
+        Ok(a) => println!("Bosco Tech FPV multiplayer server, protocol {VERSION}, listening on {a} (TCP and WebSocket)"),
+        Err(e) => {
+            eprintln!("cannot listen on {bind}: {e}");
+            std::process::exit(1);
         }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn needed_votes_enforces_51_percent_and_solo_control() {
-        assert_eq!(needed_votes(0), 1);
-        assert_eq!(needed_votes(1), 1);
-        assert_eq!(needed_votes(2), 2);
-        assert_eq!(needed_votes(3), 2);
-        assert_eq!(needed_votes(4), 3);
-        assert_eq!(needed_votes(5), 3);
-        assert_eq!(needed_votes(10), 6);
-    }
-
-    #[test]
-    fn vote_state_solo_full_control_and_majority_roll() {
-        let mut v = VoteState::new();
-        assert_eq!(v.candidates.len(), 3);
-        assert!(v.set_solo("Paris", 1));
-        assert_eq!(v.current, "Paris");
-        assert!(!v.set_solo("Disney", 2));
-        assert_eq!(v.current, "Paris");
-
-        let target = v.candidates[1].clone();
-        assert!(!v.cast(10, 1, 3), "1/3 = 33% must not change");
-        assert!(v.cast(11, 1, 3), "2/3 = 66% >= 51% changes map");
-        assert_eq!(v.current, target);
-    }
-
-    #[test]
-    fn prune_voters_clears_stale_votes_and_isolates_modes() {
-        let mut v = VoteState::new();
-        assert!(!v.cast(1, 0, 2));
-        assert_eq!(v.counts(), [1, 0, 0]);
-        let empty: HashMap<u32, Peer> = HashMap::new();
-        v.prune_voters(&empty, "RACING");
-        assert_eq!(v.counts(), [0, 0, 0], "stale votes cleared when room empties");
-
-        let mut peers = HashMap::new();
-        peers.insert(1, Peer { room: 1, mode: "RACING".to_string(), pkt: [0u8; PKT_LEN], last_seen: Instant::now() });
-        peers.insert(2, Peer { room: 2, mode: "KAMIKAZE".to_string(), pkt: [0u8; PKT_LEN], last_seen: Instant::now() });
-        assert_eq!(count_mode_peers(&peers, "RACING"), 1);
-        assert_eq!(count_mode_peers(&peers, "KAMIKAZE"), 1);
-        assert!(!v.cast(2, 0, 2));
-        v.prune_voters(&peers, "RACING");
-        assert_eq!(v.counts(), [0, 0, 0], "votes from other modes pruned");
-        assert_eq!(norm_mode(Some("kamikaze"), "RACING"), "KAMIKAZE");
-        assert_eq!(norm_mode(Some("bogus"), "RACING"), "RACING");
-    }
-
-    #[test]
-    fn blast_state_records_filters_and_clears() {
-        let mut b = BlastState::new();
-        let s1 = b.record(100, 7, 1.5, 2.5, -3.5);
-        let _s2 = b.record(200, 8, 9.0, 9.0, 9.0);
-        let s3 = b.record(100, 9, 4.0, 5.0, 6.0);
-        let j = b.since_json(100, s1);
-        assert!(j.contains(&format!("\"seq\":{s3}")));
-        assert!(j.contains("\"id\":9"));
-        assert!(!j.contains("\"id\":7"), "already seen seq filtered out");
-        assert!(!j.contains("\"id\":8"), "other room filtered out");
-        b.clear();
-        let j2 = b.since_json(100, 0);
-        assert!(j2.contains("\"blasts\":[]"));
+    loop {
+        std::thread::park();
     }
 }

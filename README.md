@@ -185,6 +185,33 @@ rate one thing at a time. The nature rows are:
 Water is not solid: a drone that goes in is lost, and you start again from the
 last gate or the pad.
 
+## Multiplayer
+
+MULTIPLAYER in the menu: set a pilot name and the server address
+(`host:port`), then pick racing, freestyle or kamikaze. Everybody on a server
+flies the same map; hold TAB for the pilots, to vote for the next map (1-3) or
+to say something (4-8). Name and address are kept in `multiplayer.json`.
+
+A server for all three modes:
+
+```sh
+MP_BIND=127.0.0.1:7777 cargo run --release --manifest-path server/Cargo.toml
+docker compose up -d --build     # or one per mode, ports 7777 to 7779
+```
+
+| Server variable | |
+|---|---|
+| `MP_BIND` | address and port, `0.0.0.0:7777` |
+| `MP_MODE` | mode of clients that don't ask for one |
+| `MP_WEB_DIR` | also serve these files, e.g. the browser version |
+| `MP_MAX_CONNS`, `MP_MAX_PER_IP` | 512 and 32 connections |
+| `MP_TRUST_PROXY=1` | take addresses from `X-Forwarded-For`; only behind a proxy |
+
+The same port speaks plain TCP, WebSocket (`/ws`) and the HTTP calls of older
+games, see [docs/PROTOCOL.md](docs/PROTOCOL.md). In the game
+`TRYP_MP_HOST` (or `TRYP_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`) overrides
+the address and `TRYP_MP=0..2` joins at start.
+
 ## Developer notes
 
 Building in a minimal container needs the X11/GL/Xkb libraries at *runtime*

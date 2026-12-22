@@ -1,0 +1,109 @@
+//! The shared map of a room and the vote for the next one.
+use std::collections::HashMap;
+
+pub const MAPS: [&str; 23] = [
+    "QuarryValley", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
+    "Forges", "Stadium", "Alizol", "Bardwell", "CementFactory",
+    "Luminy", "MegaBando", "Paris", "Disney", "Festival",
+    "Rudersdorf", "ChinaRace", "61RA", "IronMine", "OderTwins",
+    "SpecialBeef", "Fjordland", "BlockWorld",
+];
+
+pub fn needed_votes(online: usize) -> usize {
+    if online <= 1 {
+        1
+    } else {
+        // Exact ceil(online * 0.51): e.g. 2->2, 3->2, 4->3, 5->3, 6->4, 10->6
+        (online * 51 + 99) / 100
+    }
+}
+
+pub struct VoteState {
+    pub current: String,
+    pub candidates: [String; 3],
+    pub votes: HashMap<u16, usize>,
+    rng: u64,
+}
+
+impl VoteState {
+    pub fn new(seed: u64) -> Self {
+        let mut s = Self {
+            current: "QuarryValley".to_string(),
+            candidates: ["AlpineRide".to_string(), "SanCarlo".to_string(), "Paris".to_string()],
+            votes: HashMap::new(),
+            rng: seed | 1,
+        };
+        s.pick_three();
+        s
+    }
+
+    fn next_rand(&mut self) -> usize {
+        self.rng = self.rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.rng >> 33) as usize
+    }
+
+    fn pick_three(&mut self) {
+        let mut picked: Vec<&str> = Vec::with_capacity(3);
+        let mut guard = 0;
+        while picked.len() < 3 && guard < 200 {
+            guard += 1;
+            let m = MAPS[self.next_rand() % MAPS.len()];
+            if m != self.current && !picked.contains(&m) {
+                picked.push(m);
+            }
+        }
+        if picked.len() == 3 {
+            self.candidates = [picked[0].to_string(), picked[1].to_string(), picked[2].to_string()];
+        }
+        self.votes.clear();
+    }
+
+    pub fn counts(&self) -> [u8; 3] {
+        let mut c = [0u8; 3];
+        for &v in self.votes.values() {
+            if v < 3 {
+                c[v] = c[v].saturating_add(1);
+            }
+        }
+        c
+    }
+
+    /// Cast a vote for one of the 3 random candidates. Returns `true` if this
+    /// vote triggered an immediate map change (solo control or >= 51% majority).
+    pub fn cast(&mut self, voter: u16, choice: usize, online: usize) -> bool {
+        if choice >= 3 {
+            return false;
+        }
+        self.votes.insert(voter, choice);
+        if self.counts()[choice] as usize >= needed_votes(online) {
+            self.current = self.candidates[choice].clone();
+            self.pick_three();
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn needed_votes_enforces_51_percent_and_solo_control() {
+        for (online, needed) in [(0, 1), (1, 1), (2, 2), (3, 2), (4, 3), (5, 3), (10, 6)] {
+            assert_eq!(needed_votes(online), needed);
+        }
+    }
+
+    #[test]
+    fn majority_changes_the_map_to_a_candidate() {
+        let mut v = VoteState::new(7);
+        let target = v.candidates[1].clone();
+        assert!(!v.cast(10, 1, 3), "1/3 = 33% must not change");
+        assert!(!v.cast(10, 1, 3), "voting twice counts once");
+        assert!(!v.cast(11, 3, 3), "no such candidate");
+        assert!(v.cast(11, 1, 3), "2/3 = 66% >= 51% changes map");
+        assert_eq!(v.current, target);
+        assert!(v.votes.is_empty() && !v.candidates.contains(&target));
+    }
+}
