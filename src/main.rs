@@ -11681,7 +11681,7 @@ void main() {
     if (RtCfg.x >= 0.5) {
         vec2 ruv = clamp((wpos.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
         vec4 rt = texture2D(RtMap, ruv);
-        float sun_vis = rt.r;
+        float sun_vis = mix(0.88, 1.0, rt.r);
         float rtgi = rt.b;
         float inv_span = max(RtYRange.y, 1e-5);
         float cell_top = RtYRange.x + rt.a / inv_span;
