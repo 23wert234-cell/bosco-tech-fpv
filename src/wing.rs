@@ -345,7 +345,8 @@ fn want_rates(d: &Drone, s: &WingSpec, mass: f32, vb: Vec3, [pitch, roll, yaw]: 
     let n_max = (0.8 * slow * slow).max(1.06);
     let bank_max = (1.0 / n_max).acos().min(BANK_MAX);
     let bank = ((roll - yaw * 0.6).clamp(-1.0, 1.0) * BANK_MAX).clamp(-bank_max, bank_max);
-    let floor = -0.35 + (slow - 1.15).max(0.0) * 3.0;
+    // slow in the air the nose has to go down; on wheels it may come up
+    let floor = if s.wheels && d.wing.ground { 0.2 } else { -0.35 + (slow - 1.15).max(0.0) * 3.0 };
     let climb = (pitch * CLIMB_MAX).min(floor);
     let ph_t = ph.clamp(-1.3, 1.3);
     let want = climb + alpha_for(s, mass, climb.cos() / ph_t.cos(), v) * ph_t.cos();
@@ -408,6 +409,7 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
             eprintln!("wing: launch");
         }
     }
+    let mut sticks = sticks;
     let volts = d.pack_v / 22.2;
     let dmg = if d.damaged { DAMAGED_THRUST } else { 1.0 };
     let rpm = d.rpm / RPM_FULL;
@@ -431,6 +433,10 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
         let vb = d.rot.conjugate() * (d.vel - air);
         let t = thrust(d.class, spec, rpm, -vb.z) * volts * volts * dmg;
         let jet = s.wash * t.max(0.0) / s.disc;
+        if s.wheels && d.wing.ground && !d.acro {
+            // both sideways sticks steer, the wings stay level
+            sticks = [sticks[0], 0.0, (sticks[2] - sticks[1]).clamp(-1.0, 1.0)];
+        }
         let want = want_rates(d, s, spec.mass, vb, sticks, rate);
         let rud_stick = if d.acro { (-sticks[2]).clamp(-1.0, 1.0) } else { 0.0 };
         let mut cmd = surfaces(s, spec.mass, vb, d.wing.w, jet, want, rud_stick);
@@ -474,9 +480,11 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
         d.vel.y = d.vel.y.min(0.0);
     }
     // sitting still: back into the hand, ready for the next throw
-    let slow = (d.wing.ground | std::mem::take(&mut d.wing.roof)) && d.wing.phase == Phase::Air && d.vel.length() < 0.7;
+    let slow = (d.wing.ground | std::mem::take(&mut d.wing.roof)) && d.wing.phase == Phase::Air && d.vel.length() < 0.7
+        // wheels roll off again by themselves, unless something is in the way
+        && (!s.wheels || d.thr_cmd > 0.5);
     d.wing.still = if slow { d.wing.still + dt } else { 0.0 };
-    if d.wing.still > 0.6 && (!s.wheels || d.thr_cmd > 0.5) {
+    if d.wing.still > if s.wheels { 1.5 } else { 0.6 } {
         d.wing = State { wait: true, vs: d.wing.vs, prev: d.pos, ..State::default() };
         (d.ail, d.elev, d.rud) = (0.0, 0.0, 0.0);
         eprintln!("wing: landed");
@@ -1174,11 +1182,16 @@ pub fn draw_ghost(class: usize, pos: Vec3, rot: Quat) {
 /// left, green right, white on the tail, and the strip's colour on the belly.
 pub fn draw_lights(class: usize, led: [f32; 3]) {
     let (s, z) = (wing(class), size(class));
-    let lamp = |p: Vec3, c: [f32; 3]| draw_cube(p, Vec3::splat(0.016), None, Color::new(c[0], c[1], c[2], 1.0));
-    lamp(Vec3::new(-z.half, s.tip_y, s.tip_z), [1.0, 0.12, 0.10]);
-    lamp(Vec3::new(z.half, s.tip_y, s.tip_z), [0.10, 1.0, 0.25]);
-    lamp(Vec3::new(0.0, 0.0, z.tail), [1.0, 1.0, 1.0]);
-    lamp(Vec3::new(0.0, -s.fus_r, 0.0), led);
+    let lamp = |p: Vec3, c: [f32; 3]| {
+        draw_cube(p, Vec3::splat(0.024), None, Color::new(c[0], c[1], c[2], 1.0));
+        for (r, a) in [(0.035, 0.35), (0.07, 0.15)] {
+            draw_sphere_ex(p, r, None, Color::new(c[0], c[1], c[2], a), DrawSphereParams { rings: 6, slices: 8, ..Default::default() });
+        }
+    };
+    lamp(Vec3::new(-z.half - 0.008, s.tip_y, s.tip_z), [1.0, 0.12, 0.10]);
+    lamp(Vec3::new(z.half + 0.008, s.tip_y, s.tip_z), [0.10, 1.0, 0.25]);
+    lamp(Vec3::new(0.0, 0.0, z.tail + 0.01), [1.0, 1.0, 1.0]);
+    lamp(Vec3::new(0.0, -s.fus_r - 0.008, 0.0), led);
 }
 
 /// The bungee ramp under an aircraft that waits for its launch.
@@ -1530,6 +1543,30 @@ mod tests {
             assert_eq!(fly(size(c).half - 0.1), 1, "{c}: wing tip into the wall");
             assert_eq!(fly(-1.0), 1, "{c}: nose into the wall");
         }
+    }
+
+    #[test]
+    fn wheels_roll_off_after_waiting() {
+        let t = flat();
+        let c = FIRST_WING + 3;
+        let mut d = Drone::new();
+        d.class = c;
+        d.acro = false;
+        d.on_pad = false;
+        d.pos = Vec3::new(0.0, 0.06, 0.0);
+        let mut run = 0.0;
+        for i in 0..60 * 8 {
+            prepare(&mut d, &Scene { gates: &[], terr: &t, landmarks: &[], structs: &[], obstacles: &[] });
+            // the throttle opens as slowly as on the keyboard
+            let thr = ((i as f32 / 60.0 - 3.0) * 0.8).clamp(0.0, 0.8);
+            step(&mut d, 1.0 / 60.0, [0.5, 0.0, 0.0, thr], &mut [], &t, 1.0);
+            if d.pos.y < 0.6 {
+                run = d.pos.z.abs();
+            }
+            assert!(d.wing.phase == Phase::Air, "back on the launcher after {i} frames");
+        }
+        assert!(d.crashes == 0 && d.pos.y > 8.0 && run < 25.0, "{} crashes, {} m up, {run} m on the ground", d.crashes, d.pos.y);
+        println!("off the ground after {run:.0} m");
     }
 
     #[test]

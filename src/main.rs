@@ -21450,7 +21450,8 @@ async fn main() {
         hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
         // RTH status (issue #92), blinking amber under the compass
         if rth != Rth::Off && (get_time() * 2.0) as i64 % 2 == 0 {
-            let home_d = Vec2::new(drone.pos.x, drone.pos.z).length();
+            let to = drone.pos - active_pad().0;
+            let home_d = to.x.hypot(to.z);
             let txt = match rth {
                 Rth::Climb => "RTH  CLIMB".to_string(),
                 Rth::Cruise => format!("RTH  HOME {home_d:.0} m"),
