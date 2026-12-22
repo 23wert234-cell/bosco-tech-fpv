@@ -20152,8 +20152,15 @@ async fn main() {
         // Remote multiplayer drones (share one props mesh per frame instead of rebuilding per peer)
         if let Some(mp) = &mp_client {
             if !mp.peers.is_empty() {
-                let p_props = build_props_custom(get_time() as f32 * 40.0, 0.45, set_drone_build);
+                let now_t = get_time() as f32;
+                let pulse = 0.5 + 0.5 * (now_t * 5.0).sin();
+                let p_props = build_props_custom(now_t * 40.0, 0.45, set_drone_build);
                 let vs = DRONE_SPECS[set_drone_class].vis_scale;
+                let beacon_col = if mp_mode == 2 {
+                    Color::new(1.0, 0.35, 0.15, 0.90)
+                } else {
+                    Color::new(0.25, 0.92, 1.0, 0.90)
+                };
                 for peer in mp.peers.values() {
                     let pm = Mat4::from_rotation_translation(peer.rot, peer.pos)
                         * Mat4::from_scale(Vec3::splat(vs));
@@ -20161,6 +20168,9 @@ async fn main() {
                     quad_mesh.draw();
                     draw_mesh(&p_props);
                     unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+                    // Glowing aerial beacon so tiny 5" drones are visible across the map
+                    let bpos = peer.pos + Vec3::Y * (0.85 + pulse * 0.18);
+                    draw_sphere(bpos, 0.28 + pulse * 0.10, None, beacon_col);
                 }
             }
         }
