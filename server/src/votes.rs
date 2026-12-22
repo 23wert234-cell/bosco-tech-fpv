@@ -1,12 +1,12 @@
 //! The shared map of a room and the vote for the next one.
 use std::collections::HashMap;
 
-pub const MAPS: [&str; 22] = [
+pub const MAPS: [&str; 23] = [
     "QuarryValley", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
     "Forges", "Stadium", "Alizol", "Bardwell", "CementFactory",
     "Luminy", "MegaBando", "Paris", "Disney", "Festival",
     "Rudersdorf", "ChinaRace", "61RA", "IronMine", "OderTwins",
-    "SpecialBeef", "Fjordland",
+    "SpecialBeef", "Fjordland", "BlockWorld",
 ];
 
 pub fn needed_votes(online: usize) -> usize {

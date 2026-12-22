@@ -11,6 +11,8 @@ pub const MAX_C2S: usize = 256;
 pub const MAX_S2C: usize = 8192;
 pub const MAX_NAME: usize = 16;
 pub const MAX_CHAT: usize = 80;
+/// BLAST of an old client that doesn't tell: each game decides by distance
+pub const MASK_UNKNOWN: u16 = 1 << 15;
 /// vehicles in Kamikaze, one bit each in a blast's mask
 pub const TARGETS: u16 = 12;
 

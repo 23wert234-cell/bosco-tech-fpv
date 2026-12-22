@@ -9,6 +9,7 @@ use std::time::UNIX_EPOCH;
 pub struct Request {
     pub method: String,
     pub path: String,
+    query: String,
     headers: Vec<(String, String)>,
 }
 
@@ -22,11 +23,16 @@ impl Request {
             return None;
         }
         let headers = lines.map(|l| l.split_once(':').map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string()))).collect::<Option<_>>()?;
-        Some(Request { method: method.into(), path: path.split('?').next()?.into(), headers })
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        Some(Request { method: method.into(), path: path.into(), query: query.into(), headers })
     }
 
     pub fn header(&self, name: &str) -> &str {
         self.headers.iter().find(|(k, _)| k == name).map_or("", |(_, v)| v)
+    }
+
+    pub fn param<T: std::str::FromStr>(&self, name: &str) -> Option<T> {
+        self.query.split('&').filter_map(|p| p.split_once('=')).find(|p| p.0 == name)?.1.parse().ok()
     }
 
     /// `word` is one of the comma separated values, whatever follows a `;`
@@ -106,13 +112,18 @@ fn inside(root: &Path, p: &Path) -> Option<PathBuf> {
     (p.is_file() && p.starts_with(root.canonicalize().ok()?)).then_some(p)
 }
 
-pub fn reply(s: &mut impl Write, req: &Request, status: &str, extra: &str, body: &str) -> io::Result<()> {
+pub fn reply(s: &mut impl Write, req: &Request, status: &str, extra: &str, body: impl AsRef<[u8]>) -> io::Result<()> {
+    let body = body.as_ref();
     let conn = if req.keep_alive() { "keep-alive" } else { "close" };
-    let head = format!(
+    let mut head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: {conn}\r\n{extra}\r\n",
         body.len()
-    );
-    s.write_all((head + if req.method == "HEAD" { "" } else { body }).as_bytes())
+    )
+    .into_bytes();
+    if req.method != "HEAD" {
+        head.extend(body);
+    }
+    s.write_all(&head)
 }
 
 /// false: no such file

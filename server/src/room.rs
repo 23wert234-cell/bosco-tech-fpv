@@ -1,5 +1,7 @@
 //! Game state: rooms, pilots, races and blasts. No sockets here; every call
 //! gets the server clock, so tests can run it in no time.
+mod legacy;
+
 use crate::proto::*;
 use crate::votes::{needed_votes, VoteState};
 use std::collections::{BTreeMap, VecDeque};
@@ -8,8 +10,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 pub const MAX_PLAYERS: usize = 32;
-const MAX_QUEUE: usize = 512;
-const MAX_BLASTS: usize = 64;
+const MAX_QUEUE: usize = 1024;
+const MAX_BLASTS: usize = 512;
 /// a race waits this long for pilots who are still loading the map
 const WAIT_MS: i32 = 20_000;
 const COUNTDOWN_MS: u32 = 5_000;
@@ -51,6 +53,11 @@ pub struct Out {
 impl Out {
     pub fn new(sock: TcpStream) -> Out {
         Out { sock: Some(sock), ..Out::default() }
+    }
+
+    /// for pilots who poll
+    fn nobody() -> Out {
+        Out { q: Mutex::new(Queue { closed: true, ..Queue::default() }), ..Out::default() }
     }
 
     pub fn push(&self, op: u8, m: Msg) {
@@ -150,6 +157,14 @@ struct Player {
     b_chat: Bucket,
     b_blast: Bucket,
     b_all: Bucket,
+    old: Option<legacy::Old>,
+}
+
+struct Blast {
+    seq: u64,
+    id: u16,
+    old_id: u32,
+    pos: [f32; 3],
 }
 
 struct Seat {
@@ -172,7 +187,8 @@ pub struct Room {
     pub phase: u8,
     pub at: u32,
     first_finish: Option<u32>,
-    blasts: VecDeque<S2C>,
+    blasts: VecDeque<Blast>,
+    blast_seq: u64,
     target_dead: [Option<u32>; TARGETS as usize],
     dirty: bool,
     standings_at: u32,
@@ -192,6 +208,7 @@ impl Room {
             at: 0,
             first_finish: None,
             blasts: VecDeque::new(),
+            blast_seq: 0,
             target_dead: [None; TARGETS as usize],
             dirty: false,
             standings_at: 0,
@@ -227,6 +244,7 @@ impl Room {
         let mut v: Vec<Standing> = self
             .players
             .iter()
+            .filter(|(_, p)| self.mode != 0 || p.old.is_none())
             .filter(|(_, p)| p.state.is_some() || p.score.gate > 0 || p.score.points > 0)
             .map(|(&id, p)| Standing {
                 id,
@@ -279,7 +297,13 @@ impl Room {
         n.into_iter().max_by_key(|&(_, c)| c).map_or(0, |(t, _)| t)
     }
 
+    /// those who take part in the race
+    fn racers(&self) -> impl Iterator<Item = &Player> {
+        self.players.values().filter(|p| p.old.is_none())
+    }
+
     fn tick(&mut self, now: u32, tick: u32) {
+        self.drop_old(now);
         if self.players.is_empty() {
             return;
         }
@@ -314,10 +338,10 @@ impl Room {
     }
 
     fn race(&mut self, now: u32) {
-        let ready = self.players.values().filter(|p| p.state.is_some()).count();
+        let ready = self.racers().filter(|p| p.state.is_some()).count();
         match self.phase {
             P_WAIT => {
-                if ready == self.players.len() || (ready > 0 && since(now, self.at) > WAIT_MS) {
+                if (ready > 0 && ready == self.racers().count()) || (ready > 0 && since(now, self.at) > WAIT_MS) {
                     self.new_round(now);
                 }
             }
@@ -327,7 +351,7 @@ impl Room {
                 }
             }
             P_RUNNING => {
-                let all_in = ready > 0 && self.players.values().all(|p| p.state.is_none() || p.score.finished);
+                let all_in = ready > 0 && self.racers().all(|p| p.state.is_none() || p.score.finished);
                 if all_in
                     || self.first_finish.is_some_and(|t| since(now, t) > AFTER_WINNER_MS)
                     || since(now, self.at) > MAX_RACE_MS
@@ -347,6 +371,17 @@ impl Room {
         }
     }
 
+    /// true: that decided it
+    fn on_vote(&mut self, id: u16, choice: usize, now: u32) -> bool {
+        let changed = self.vote.cast(id, choice, self.players.len());
+        if changed {
+            self.change_map(now);
+        } else {
+            self.all(&self.map_msg());
+        }
+        changed
+    }
+
     fn unique_name(&self, id: u16, raw: &str) -> String {
         let mut base = clean_text(raw, MAX_NAME);
         if base.is_empty() {
@@ -364,7 +399,7 @@ impl Room {
     }
 
     fn on_state(&mut self, id: u16, mut s: State, now: u32) {
-        let alone = self.players.values().filter(|p| p.state.is_some()).count() == 1;
+        let alone = self.racers().filter(|p| p.state.is_some()).count() == 1;
         let Some(p) = self.players.get_mut(&id) else { return };
         if !p.b_state.take(now, 60.0, 30.0) || s.epoch != self.epoch {
             return;
@@ -385,7 +420,7 @@ impl Room {
         if first {
             self.dirty = true;
             // don't leave the second pilot waiting for a lone one to finish
-            if self.mode == 0 && self.phase == P_RUNNING && alone && self.first_finish.is_none() {
+            if self.mode == 0 && self.phase == P_RUNNING && alone && p.old.is_none() && self.first_finish.is_none() {
                 self.new_round(now);
             }
         }
@@ -422,16 +457,18 @@ impl Room {
             return;
         }
         p.down = Some(now);
+        let old_id = legacy::old_id(id, p);
         let mut points = 0;
         let mut hit_mask = 0;
+        let known = mask != MASK_UNKNOWN;
         for (i, dead) in self.target_dead.iter_mut().enumerate() {
-            if mask & 1 << i != 0 && dead.is_none_or(|d| since(now, d) > TARGET_RESPAWN_MS - 500) {
+            if known && mask & 1 << i != 0 && dead.is_none_or(|d| since(now, d) > TARGET_RESPAWN_MS - 500) {
                 *dead = Some(now);
                 hit_mask |= 1 << i;
                 points += 1;
             }
         }
-        let m = S2C::Blast { id, old: false, pos, mask: hit_mask }.encode();
+        let m = S2C::Blast { id, old: false, pos, mask: if known { hit_mask } else { MASK_UNKNOWN } }.encode();
         let m: Msg = m.into();
         for (_, o) in self.players.iter().filter(|(&i, _)| i != id) {
             o.out.push(DATA, m.clone());
@@ -442,7 +479,8 @@ impl Room {
             // where it is by now
             let dt = since(now, s.t).clamp(0, 250) as f32 / 1000.0;
             let at = [0, 1, 2].map(|i| s.pos[i] + s.vel[i] * dt);
-            if s.flags & (F_CRASHED | F_SAFE) == 0 && v.down.is_none() && dist(at, pos) < HIT_R {
+            // an old client wouldn't know that it was hit
+            if v.old.is_none() && s.flags & (F_CRASHED | F_SAFE) == 0 && v.down.is_none() && dist(at, pos) < HIT_R {
                 v.down = Some(now);
                 victims.push(vid);
             }
@@ -458,7 +496,8 @@ impl Room {
         if self.blasts.len() == MAX_BLASTS {
             self.blasts.pop_front();
         }
-        self.blasts.push_back(S2C::Blast { id, old: true, pos, mask: 0 });
+        self.blast_seq += 1;
+        self.blasts.push_back(Blast { seq: self.blast_seq, id, old_id, pos });
     }
 }
 
@@ -506,7 +545,6 @@ impl World {
         if r.players.is_empty() && seat.is_none() {
             // an empty room starts over
             (r.phase, r.at, r.since) = (P_WAIT, now, now);
-            r.blasts.clear();
             r.target_dead = [None; TARGETS as usize];
         }
         let score = seat.filter(|s| s.round == r.round && s.epoch == r.epoch).map_or(Score::default(), |s| s.score);
@@ -532,6 +570,7 @@ impl World {
                 b_chat: b(3.0),
                 b_blast: b(2.0),
                 b_all: b(400.0),
+                old: None,
             },
         );
         for (&id, p) in &r.players {
@@ -544,8 +583,8 @@ impl World {
         if mode != 1 {
             out.send(&S2C::Standings { round: r.round, list: r.standings() });
         }
-        for m in &r.blasts {
-            out.send(m);
+        for b in &r.blasts {
+            out.send(&S2C::Blast { id: b.id, old: true, pos: b.pos, mask: 0 });
         }
         Ok(id)
     }
@@ -584,11 +623,7 @@ impl World {
                 }
             }
             C2S::Vote(c) => {
-                if r.vote.cast(id, c as usize, r.players.len()) {
-                    r.change_map(now);
-                } else {
-                    r.all(&r.map_msg());
-                }
+                r.on_vote(id, c as usize, now);
             }
             C2S::Gate { round, n, total, t, penalty } => r.on_gate(id, round, n, total, t, penalty, now),
             C2S::Blast { pos, mask } => r.on_blast(id, pos, mask, now),

@@ -19,7 +19,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_millis(33);
-const OLD_CLIENT: &str = "This server speaks multiplayer protocol 2. Please update the game: https://github.com/23wert234-cell/bosco-tech-fpv\n";
 
 struct Config {
     /// room of clients that ask for the server's default
@@ -302,13 +301,12 @@ fn serve(srv: &Server, s: TcpStream, ip: IpAddr) -> io::Result<()> {
             let close = web::Request::parse(b"GET / HTTP/1.1\r\nConnection: close").unwrap();
             return web::reply(&mut s, &close, "400 Bad Request", "", "Bad request\n");
         };
-        // bodies are never used, but must be out of the way
         let body = req.header("content-length");
         let body = if body.is_empty() { 0 } else { body.parse().map_err(|_| bad())? };
         if body > 4096 || !req.header("transfer-encoding").is_empty() {
             return web::reply(&mut s, &req, "413 Payload Too Large", "", "Too large\n");
         }
-        input.take(body, Instant::now() + srv.cfg.hello_timeout)?;
+        let body = input.take(body, Instant::now() + srv.cfg.hello_timeout)?;
         match req.path.as_str() {
             "/ws" => {
                 let key = req.header("sec-websocket-key");
@@ -327,8 +325,7 @@ fn serve(srv: &Server, s: TcpStream, ip: IpAddr) -> io::Result<()> {
                 )?;
                 return play(srv, input, true);
             }
-            // the game before protocol 2
-            "/sync" | "/vote" | "/vote/set" | "/vote/roll" | "/leave" => web::reply(&mut s, &req, "426 Upgrade Required", "", OLD_CLIENT)?,
+            "/sync" | "/vote" | "/vote/set" | "/vote/roll" | "/leave" | "/blast" | "/blasts" => old_game(srv, &mut s, &req, &body)?,
             _ if !matches!(req.method.as_str(), "GET" | "HEAD") => web::reply(&mut s, &req, "405 Method Not Allowed", "Allow: GET, HEAD\r\n", "Not allowed\n")?,
             "/health" => health(srv, &mut s, &req)?,
             _ => {
@@ -347,6 +344,42 @@ fn serve(srv: &Server, s: TcpStream, ip: IpAddr) -> io::Result<()> {
             return Ok(());
         }
     }
+}
+
+/// The game before protocol 2.
+fn old_game(srv: &Server, s: &mut TcpStream, req: &web::Request, body: &[u8]) -> io::Result<()> {
+    let mode = match req.param::<String>("mode").unwrap_or_default().to_ascii_uppercase().as_str() {
+        "RACING" => 0,
+        "FREESTYLE" => 1,
+        "KAMIKAZE" => 2,
+        _ => srv.cfg.mode,
+    };
+    let id = req.param("id").unwrap_or(0);
+    let room = req.param("room").unwrap_or(0);
+    let mut w = srv.world.lock().unwrap();
+    let now = srv.now();
+    let (status, answer) = match (req.method.as_str(), req.path.as_str()) {
+        ("POST", "/sync") => match w.old_sync(mode, body, now) {
+            Some(b) => ("200 OK", b),
+            None => ("503 Service Unavailable", Vec::new()),
+        },
+        ("POST", "/leave") => {
+            w.old_leave(id, now);
+            ("200 OK", b"OK\n".to_vec())
+        }
+        ("POST", "/vote") => ("200 OK", w.old_vote(mode, req.param("choice").map(|c| (id, c)), now).into()),
+        // maps change by vote only
+        ("POST", "/vote/set") => ("403 Forbidden", w.old_vote(mode, None, now).into()),
+        ("GET", "/vote" | "/vote/roll") => ("200 OK", w.old_vote(mode, None, now).into()),
+        ("POST", "/blast") => {
+            let pos = ["x", "y", "z"].map(|k| req.param(k).unwrap_or(f32::NAN));
+            ("200 OK", w.old_blast(mode, id, room, pos, now).into())
+        }
+        ("GET", "/blasts") => ("200 OK", w.old_blasts(mode, room, req.param("since").unwrap_or(0)).into()),
+        _ => ("404 Not Found", b"Not Found\n".to_vec()),
+    };
+    drop(w);
+    web::reply(s, req, status, "", answer)
 }
 
 fn health(srv: &Server, s: &mut TcpStream, req: &web::Request) -> io::Result<()> {

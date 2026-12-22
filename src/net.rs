@@ -15,6 +15,8 @@ const SEND_DT: f64 = 1.0 / 30.0;
 const IDLE_DT: f64 = 0.5;
 /// how long an aircraft is flown on by its last speed when poses are missing
 const EXTRAPOLATE: f64 = 0.25;
+/// other aircraft are drawn this much larger
+const PEER_SCALE: f32 = 2.4;
 /// TAB + 4..8
 pub const QUICK_CHAT: [&str; 5] = ["READY!", "NICE!", "GOOD RACE!", "ONE MOMENT", "SORRY!"];
 
@@ -635,8 +637,10 @@ pub struct NetClient {
     since: u32,
     /// epoch and map this game has loaded
     loaded: Option<(u8, String)>,
-    /// blasts of the past were already applied to the loaded map
-    no_old: bool,
+    /// blasts the loaded map already shows
+    shown: std::collections::HashSet<[u32; 3]>,
+    /// `id` that outlasts a lost connection
+    seat: u16,
     /// round, phase, at
     race: (u8, u8, u32),
     my_round: Option<u8>,
@@ -676,7 +680,8 @@ impl NetClient {
             epoch: 0,
             since: 0,
             loaded: None,
-            no_old: false,
+            shown: Default::default(),
+            seat: 0,
             race: (0, P_WAIT, 0),
             my_round: None,
             sent_gate: 0,
@@ -761,7 +766,7 @@ impl NetClient {
     fn message(&mut self, t: f64, m: S2C) {
         match m {
             S2C::Welcome { id, now, .. } => {
-                self.id = id;
+                (self.id, self.seat) = (id, id);
                 self.status = "ONLINE".into();
                 self.sync = Sync { offset: now as f64 - t * 1000.0, ..Sync::default() };
                 (self.pings, self.ping_at) = (0, 0.0);
@@ -833,13 +838,12 @@ impl NetClient {
                     self.blasts.clear();
                 }
                 (self.epoch, self.since) = (epoch, since);
-                self.no_old = self.loaded.as_ref().is_some_and(|l| *l == (epoch, current.clone()));
                 self.vote = Some(Vote { current, candidates, votes, online, needed });
             }
             S2C::Race { round, phase, at } => self.race = (round, phase, at),
             S2C::Standings { list, .. } => self.standings = list,
             S2C::Blast { id, old, pos, mask } => {
-                if id != self.id && !(old && self.no_old) {
+                if id != self.id || old {
                     self.blasts.push_back(RemoteBlast { old, pos: pos.into(), mask });
                 }
             }
@@ -885,6 +889,7 @@ impl NetClient {
         self.loaded = Some((self.epoch, world.to_string()));
         self.targets = targets.iter().map(|t| t.phase).collect();
         self.last = None;
+        self.shown.clear();
         // back on the pad anyway
         self.my_round = Some(self.race.0);
         self.sent_gate = 0;
@@ -905,6 +910,11 @@ impl NetClient {
     /// there is no start to wait for yet.
     pub fn start_in(&self) -> Option<f32> {
         matches!(self.race.1, P_COUNTDOWN | P_RUNNING).then(|| self.until(self.race.2))
+    }
+
+    /// Which place around the pad is ours in Kamikaze.
+    pub fn seat(&self) -> u32 {
+        self.seat as u32
     }
 
     pub fn racing(&self) -> bool {
@@ -980,7 +990,8 @@ impl NetClient {
 
     /// Kamikaze: our own explosion. Vehicles it destroyed have just started
     /// their respawn time.
-    pub fn send_blast(&self, pos: Vec3, targets: &[KamiTarget]) {
+    pub fn send_blast(&mut self, pos: Vec3, targets: &[KamiTarget]) {
+        self.shown.insert(pos.to_array().map(f32::to_bits));
         if self.on_map() {
             let gone = |t: &KamiTarget| !t.alive && t.respawn_t == KAMIKAZE_TARGET_RESPAWN_S;
             let mask = targets.iter().take(16).enumerate().fold(0, |m, (i, t)| m | (gone(t) as u16) << i);
@@ -988,9 +999,13 @@ impl NetClient {
         }
     }
 
-    /// The next explosion of somebody else to show.
+    /// The next explosion of somebody else to show, each only once: after a
+    /// reconnect the server tells all of them again.
     pub fn next_blast(&mut self) -> Option<RemoteBlast> {
-        if self.on_map() { self.blasts.pop_front() } else { None }
+        if !self.on_map() {
+            return None;
+        }
+        std::iter::from_fn(|| self.blasts.pop_front()).find(|b| self.shown.insert(b.pos.to_array().map(f32::to_bits)))
     }
 
     /// Name of the pilot whose blast caught us.
@@ -1014,9 +1029,15 @@ impl NetClient {
 
     // ---- drawing ----
 
-    /// The other aircraft; inside the 3D pass.
+    /// The other aircraft, larger than life and with a light above them, so
+    /// that they can be seen from afar; inside the 3D pass.
     pub fn draw_peers(&mut self, eye: Vec3, me: Vec3, night: bool) {
         let mut fresh = 1;
+        let pulse = 0.5 + 0.5 * (get_time() as f32 * 5.0).sin();
+        let light = if self.mode == 2 { Color::new(1.0, 0.35, 0.15, 0.90) } else { Color::new(0.25, 0.92, 1.0, 0.90) };
+        for n in self.peers.values().filter_map(|p| p.now) {
+            draw_sphere(n.pos + Vec3::Y * (1.05 + pulse * 0.18), 0.24 + pulse * 0.08, None, light);
+        }
         for p in self.peers.values() {
             let Some(pose) = p.beside(me) else { continue };
             let key = (p.class, p.build, p.tilt);
@@ -1033,12 +1054,12 @@ impl NetClient {
                 self.meshes.push((key, StaticMesh::new(&peer_body_mesh(p.class, p.build, CAM_TILTS[p.tilt]))));
             }
             let body = &self.meshes.iter().find(|m| m.0 == key).unwrap().1;
-            let scale = DRONE_SPECS[p.class].vis_scale;
+            let scale = DRONE_SPECS[p.class].vis_scale.max(1.0) * PEER_SCALE;
             let m = Mat4::from_scale_rotation_translation(Vec3::splat(scale), pose.rot, pose.pos);
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
             body.draw();
             // propellers smaller than a pixel aren't worth building
-            if pose.pos.distance(eye) < 120.0 * scale.max(0.5) {
+            if pose.pos.distance(eye) < 120.0 * scale {
                 draw_mesh(&peer_props_mesh(p.class, p.spin, pose.rpm, p.build));
                 if night && p.build.led_col != 5 && !is_wing(p.class) {
                     let [r, g, b] = LED_COLORS[p.build.led_col];
@@ -1063,7 +1084,7 @@ impl NetClient {
                 continue;
             }
             let col = if pose.flags & F_CRASHED != 0 { Color::new(1.0, 0.45, 0.35, a) } else { Color::new(0.55, 0.9, 1.0, a) };
-            let c = view * (pose.pos + Vec3::Y * 0.3 * DRONE_SPECS[p.class].vis_scale).extend(1.0);
+            let c = view * (pose.pos + Vec3::Y * 1.6).extend(1.0);
             let (x, y) = (c.x / c.w.abs().max(1e-4), -c.y / c.w.abs().max(1e-4));
             if c.w > 0.0 && x.abs() < 1.0 && y.abs() < 1.0 {
                 let (sx, sy) = ((x + 1.0) * 0.5 * w, (y + 1.0) * 0.5 * h - 8.0);
@@ -1194,7 +1215,7 @@ impl NetClient {
         row(hy, 14.0, GREY, ["PILOT", "DIST", "ALT", "STATUS", "AIRCRAFT", "PING"]);
         let line = Color::new(1.0, 1.0, 1.0, 0.16);
         draw_line(px + 14.0, hy + 6.0, px + pw - 14.0, hy + 6.0, 1.0, line);
-        let alt = |p: Vec3| format!("{:.0} m", (p.y - terr.height(p.x, p.z)).max(0.0));
+        let alt = |p: Vec3| format!("{:.0} m", (p.y - terr.floor(p)).max(0.0));
         let y0 = hy + 26.0;
         draw_rectangle(px + 10.0, y0 - 17.0, pw - 20.0, 23.0, Color::new(0.45, 1.0, 0.6, 0.10));
         let flags = if d.crash_t > 0.0 { F_CRASHED } else { 0 }
@@ -1285,7 +1306,9 @@ fn short_class(class: usize) -> &'static str {
 /// Somebody else's blast takes the vehicles it took there.
 pub fn destroy_targets(b: &RemoteBlast, targets: &mut [KamiTarget], debris: &mut Vec<(Vec3, Vec3, Vec3, Color, f32)>, seed: &mut u32) {
     for (i, t) in targets.iter_mut().enumerate().take(16) {
-        if b.mask & 1 << i != 0 && t.alive {
+        // an old client can't tell which ones: those in reach, like it does itself
+        let near = b.mask == MASK_UNKNOWN && aabb_within_blast(t.pos, t.half, b.pos, KAMIKAZE_BLAST_R);
+        if (near || b.mask & 1 << i != 0) && t.alive {
             t.alive = false;
             t.respawn_t = KAMIKAZE_TARGET_RESPAWN_S;
             spawn_blast_debris(debris, t.pos, b.pos, t.col, 8, 0.45, seed);
@@ -1473,6 +1496,15 @@ mod tests {
         assert!(c.next_blast().is_some_and(|b| b.old));
         c.message(1.0, blast(7, false));
         assert!(c.next_blast().is_none(), "our own");
+        // back after a lost connection: only what was missed
+        c.send_blast(Vec3::splat(2.0), &[]);
+        c.message(1.0, S2C::Welcome { version: VERSION, id: 7, mode: 2, now: 1000 });
+        c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11] });
+        for x in [1.0, 2.0, 3.0] {
+            c.message(1.0, S2C::Blast { id: 9, old: true, pos: [x; 3], mask: 0 });
+        }
+        assert_eq!(c.next_blast().map(|b| b.pos.x), Some(3.0));
+        assert!(c.next_blast().is_none());
         c.message(1.0, S2C::Hit { victim: 7, by: 9 });
         assert_eq!(c.take_hit().as_deref(), Some("ACE"));
         assert_eq!(c.take_hit(), None);

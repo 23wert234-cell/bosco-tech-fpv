@@ -5,13 +5,17 @@
 //! frame to JPEG and one of them writes the frames in order into an AVI file
 //! that stays playable even if the game dies. With ffmpeg installed the
 //! finished recording is turned into an MP4.
+//!
+//! With INSTANT REPLAY on, the same frames also go through a buffer in
+//! memory that holds the last seconds, to be saved after something happened.
 #![allow(unsafe_op_in_unsafe_fn)]
 use macroquad::miniquad::gl;
 use macroquad::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -21,6 +25,17 @@ const MAX_H: u32 = 1080;
 const JPEG_QUALITY: u8 = 88;
 /// a new file starts before players choke on the size
 const MAX_FILE: u64 = 1_900_000_000;
+/// choices for INSTANT REPLAY, seconds; 0 is off
+pub const REPLAY_SECS: [u32; 5] = [0, 15, 30, 60, 120];
+/// memory the replay buffer may take; a busy 1080p picture shortens it
+const REPLAY_BYTES: usize = 768 << 20;
+
+pub fn replay_label(i: usize) -> String {
+    match REPLAY_SECS[i] {
+        0 => "OFF".to_string(),
+        s => format!("LAST {s} S"),
+    }
+}
 
 /// `data/<dir>/<UTC time>.<ext>`, numbered when that name is taken.
 pub fn new_path(dir: &str, ext: &str) -> std::io::Result<PathBuf> {
@@ -195,34 +210,57 @@ impl Avi {
 
 // ---- recorder ----
 
+/// A frame in a mapped pixel buffer. The buffer stays mapped until this is
+/// dropped, so workers read it in place and the render thread copies nothing.
 struct Raw {
     /// place in the video, counted from its start
     slot: u64,
     seq: u64,
-    rgba: Vec<u8>,
+    data: *const u8,
+    len: usize,
+    done: Arc<AtomicBool>,
 }
 
-/// What the workers share: frames waiting for their turn, and the file.
-struct Sink {
-    next: u64,
-    waiting: BTreeMap<u64, (u64, Vec<u8>)>,
-    written: u64,
+unsafe impl Send for Raw {}
+
+impl Raw {
+    fn rgba(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.data, self.len) }
+    }
+}
+
+impl Drop for Raw {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Release);
+    }
+}
+
+type Jpeg = Arc<Vec<u8>>;
+
+/// A video file being written, split when it gets too big.
+struct Clip {
+    /// first slot in the video, and the last one once it was stopped
+    from: u64,
+    until: Option<u64>,
+    /// next slot to be written
+    at: u64,
+    size: (u32, u32),
+    dir: &'static str,
     avi: Option<Avi>,
     files: Vec<PathBuf>,
-    size: (u32, u32),
     failed: Option<String>,
 }
 
-impl Sink {
-    fn put(&mut self, seq: u64, slot: u64, jpeg: Vec<u8>) {
-        self.waiting.insert(seq, (slot, jpeg));
-        while let Some((slot, jpeg)) = self.waiting.remove(&self.next) {
-            self.next += 1;
-            if self.failed.is_none() {
-                if let Err(e) = self.write(slot, &jpeg) {
-                    self.failed = Some(e.to_string());
-                    self.avi = None;
-                }
+impl Clip {
+    fn new(dir: &'static str, from: u64, size: (u32, u32)) -> Clip {
+        Clip { from, until: None, at: from, size, dir, avi: None, files: Vec::new(), failed: None }
+    }
+
+    fn put(&mut self, slot: u64, jpeg: &[u8]) {
+        if self.failed.is_none() && slot >= self.from && self.until.is_none_or(|u| slot <= u) {
+            if let Err(e) = self.write(slot, jpeg) {
+                self.failed = Some(e.to_string());
+                self.avi = None;
             }
         }
     }
@@ -230,23 +268,79 @@ impl Sink {
     fn write(&mut self, slot: u64, jpeg: &[u8]) -> std::io::Result<()> {
         if self.avi.as_ref().is_some_and(|a| a.movi as u64 > MAX_FILE) {
             self.avi.take().unwrap().finish()?;
-            self.written = slot;
         }
         if self.avi.is_none() {
-            let path = new_path("videos", "avi")?;
+            let path = new_path(self.dir, "avi")?;
             self.avi = Some(Avi::create(&path, self.size)?);
             self.files.push(path);
+            // a file has to begin with a picture
+            self.at = slot;
         }
         let avi = self.avi.as_mut().unwrap();
         // time the game or the encoder skipped: the last picture stays up
-        while self.written < slot {
+        while self.at < slot {
             avi.frame(&[])?;
-            self.written += 1;
+            self.at += 1;
         }
-        self.written += 1;
+        self.at += 1;
         avi.frame(jpeg)
     }
+
+    /// Close the file, make an MP4 of it if wanted, and tell the player.
+    fn finish(mut self, convert: bool, notes: &Notes) {
+        if let Some(e) = self.avi.take().and_then(|v| v.finish().err()).map(|e| e.to_string()).or(self.failed) {
+            note(notes, format!("RECORDING FAILED: {e}"));
+            return;
+        }
+        for f in self.files {
+            let f = if convert { to_mp4(&f).unwrap_or(f) } else { f };
+            note(notes, format!("SAVED {}", f.display()));
+        }
+    }
 }
+
+/// What the workers share: frames waiting for their turn, and where they go.
+#[derive(Default)]
+struct Sink {
+    next: u64,
+    waiting: BTreeMap<u64, (u64, Vec<u8>)>,
+    clip: Option<Clip>,
+    /// the last seconds, for INSTANT REPLAY
+    ring: VecDeque<(u64, Jpeg)>,
+    ring_bytes: usize,
+    ring_slots: u64,
+}
+
+impl Sink {
+    fn put(&mut self, seq: u64, slot: u64, jpeg: Vec<u8>) {
+        self.waiting.insert(seq, (slot, jpeg));
+        while let Some((slot, jpeg)) = self.waiting.remove(&self.next) {
+            self.next += 1;
+            if let Some(c) = &mut self.clip {
+                c.put(slot, &jpeg);
+            }
+            if self.ring_slots > 0 && !jpeg.is_empty() {
+                self.ring_bytes += jpeg.len();
+                self.ring.push_back((slot, Arc::new(jpeg)));
+            }
+            while self.ring.front().is_some_and(|f| f.0 + self.ring_slots <= slot || self.ring_bytes > REPLAY_BYTES) {
+                self.ring_bytes -= self.ring.pop_front().map_or(0, |f| f.1.len());
+            }
+        }
+    }
+}
+
+/// What a pixel buffer is doing.
+enum Buf {
+    Free,
+    /// the GPU copies slot .0 into it since capture number .1
+    Filling(u64, u64),
+    /// a worker reads it
+    Mapped(Arc<AtomicBool>),
+}
+
+/// frames under way at most; when all are busy the next frame is skipped
+const BUFS: usize = 10;
 
 /// Render-thread half: scales the window into its own framebuffer and reads
 /// that back two captures later, when the GPU is long done with it.
@@ -254,13 +348,11 @@ struct Grab {
     size: (u32, u32),
     fbo: u32,
     tex: u32,
-    pbo: [u32; 3],
-    /// what each buffer holds: its place in the video
-    held: [Option<u64>; 3],
-    n: usize,
+    pbo: [u32; BUFS],
+    state: [Buf; BUFS],
+    n: u64,
     seq: u64,
-    tx: SyncSender<Raw>,
-    spare: Arc<Mutex<Vec<Vec<u8>>>>,
+    tx: Sender<Raw>,
 }
 
 const PIXEL_PACK_BUFFER: u32 = 0x88EB;
@@ -284,7 +376,7 @@ impl Grab {
         gl::glGenFramebuffers(1, &mut self.fbo);
         gl::glBindFramebuffer(gl::GL_FRAMEBUFFER, self.fbo);
         gl::glFramebufferTexture2D(gl::GL_FRAMEBUFFER, gl::GL_COLOR_ATTACHMENT0, gl::GL_TEXTURE_2D, self.tex, 0);
-        gl::glGenBuffers(3, self.pbo.as_mut_ptr());
+        gl::glGenBuffers(BUFS as i32, self.pbo.as_mut_ptr());
         for b in self.pbo {
             gl::glBindBuffer(PIXEL_PACK_BUFFER, b);
             gl::glBufferData(PIXEL_PACK_BUFFER, self.bytes() as _, std::ptr::null(), STREAM_READ);
@@ -296,6 +388,9 @@ impl Grab {
         if self.fbo == 0 {
             self.setup();
         }
+        self.n += 1;
+        self.hand_over(2);
+        let Some(i) = self.state.iter().position(|b| matches!(b, Buf::Free)) else { return };
         let (w, h) = (self.size.0 as i32, self.size.1 as i32);
         // keep the picture's proportions if the window changed shape
         let k = (w as f32 / window.0 as f32).min(h as f32 / window.1 as f32);
@@ -311,57 +406,63 @@ impl Grab {
         // upside down on purpose: video rows run top to bottom
         gl::glBlitFramebuffer(0, 0, window.0, window.1, x, h - y, x + fw, h - y - fh, gl::GL_COLOR_BUFFER_BIT, gl::GL_LINEAR);
         gl::glBindFramebuffer(gl::GL_READ_FRAMEBUFFER, self.fbo);
-        let i = self.n % 3;
-        self.n += 1;
-        self.collect(i);
         gl::glBindBuffer(PIXEL_PACK_BUFFER, self.pbo[i]);
         gl::glReadPixels(0, 0, w, h, gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, std::ptr::null_mut());
-        self.held[i] = Some(slot);
+        self.state[i] = Buf::Filling(slot, self.n);
         gl::glBindBuffer(PIXEL_PACK_BUFFER, 0);
         gl::glBindFramebuffer(gl::GL_FRAMEBUFFER, 0);
         gl::glEnable(gl::GL_SCISSOR_TEST);
     }
 
-    /// send off what buffer `i` holds; dropped when the workers are behind
-    unsafe fn collect(&mut self, i: usize) {
-        let Some(slot) = self.held[i].take() else { return };
-        let n = self.bytes();
-        gl::glBindBuffer(PIXEL_PACK_BUFFER, self.pbo[i]);
-        let p = gl::glMapBufferRange(PIXEL_PACK_BUFFER, 0, n as _, MAP_READ_BIT);
-        if p.is_null() {
-            return;
-        }
-        let mut rgba = self.spare.lock().ok().and_then(|mut s| s.pop()).unwrap_or_default();
-        rgba.clear();
-        rgba.extend_from_slice(std::slice::from_raw_parts(p as *const u8, n));
-        gl::glUnmapBuffer(PIXEL_PACK_BUFFER);
-        match self.tx.try_send(Raw { slot, seq: self.seq, rgba }) {
-            Ok(()) => self.seq += 1,
-            Err(TrySendError::Full(r) | TrySendError::Disconnected(r)) => {
-                if let Ok(mut s) = self.spare.lock() {
-                    s.push(r.rgba);
-                }
+    /// Free the buffers the workers are done with, and give them the ones
+    /// filled at least `age` captures ago, oldest first.
+    unsafe fn hand_over(&mut self, age: u64) {
+        let len = self.bytes();
+        for i in 0..BUFS {
+            if matches!(&self.state[i], Buf::Mapped(done) if done.load(Ordering::Acquire)) {
+                gl::glBindBuffer(PIXEL_PACK_BUFFER, self.pbo[i]);
+                gl::glUnmapBuffer(PIXEL_PACK_BUFFER);
+                self.state[i] = Buf::Free;
             }
         }
+        let filled = |b: &Buf| if let Buf::Filling(slot, at) = b { Some((*at, *slot)) } else { None };
+        while let Some((i, (at, slot))) = (0..BUFS).filter_map(|i| Some((i, filled(&self.state[i])?))).min_by_key(|b| b.1) {
+            if at + age > self.n {
+                break;
+            }
+            self.state[i] = Buf::Free;
+            gl::glBindBuffer(PIXEL_PACK_BUFFER, self.pbo[i]);
+            let data = gl::glMapBufferRange(PIXEL_PACK_BUFFER, 0, len as _, MAP_READ_BIT) as *const u8;
+            if data.is_null() {
+                continue;
+            }
+            let done = Arc::new(AtomicBool::new(false));
+            self.state[i] = Buf::Mapped(done.clone());
+            let _ = self.tx.send(Raw { slot, seq: self.seq, data, len, done });
+            self.seq += 1;
+        }
+        gl::glBindBuffer(PIXEL_PACK_BUFFER, 0);
     }
 
     /// the last frames still in flight, then free everything
     unsafe fn finish(mut self) {
-        for k in 0..3 {
-            let i = (self.n + k) % 3;
-            self.collect(i);
+        self.hand_over(0);
+        while self.state.iter().any(|b| matches!(b, Buf::Mapped(_))) {
+            std::thread::sleep(std::time::Duration::from_micros(200));
+            self.hand_over(0);
         }
-        gl::glBindBuffer(PIXEL_PACK_BUFFER, 0);
         if self.fbo != 0 {
-            gl::glDeleteBuffers(3, self.pbo.as_ptr());
+            gl::glDeleteBuffers(BUFS as i32, self.pbo.as_ptr());
             gl::glDeleteFramebuffers(1, &self.fbo);
             gl::glDeleteTextures(1, &self.tex);
         }
     }
 }
 
+/// Frames being captured, for a recording, the replay buffer or both.
 struct Active {
     start: std::time::Instant,
+    size: (u32, u32),
     last: Option<u64>,
     /// None once finished; only locked on the render thread
     grab: Arc<Mutex<Option<Grab>>>,
@@ -372,7 +473,11 @@ struct Active {
 #[derive(Default)]
 pub struct Recorder {
     active: Option<Active>,
-    /// finished recordings still being written or converted
+    /// when the running recording began
+    rec: Option<std::time::Instant>,
+    /// length of the replay buffer, seconds; 0 = off
+    replay: u32,
+    /// files still being written or converted
     closing: Vec<JoinHandle<()>>,
     pub notes: Notes,
 }
@@ -387,65 +492,98 @@ fn video_size(w: u32, h: u32) -> (u32, u32) {
 impl Recorder {
     /// seconds recorded so far
     pub fn time(&self) -> Option<f32> {
-        self.active.as_ref().map(|a| a.start.elapsed().as_secs_f32())
+        self.rec.map(|t| t.elapsed().as_secs_f32())
     }
 
     pub fn toggle(&mut self) {
-        if self.active.is_some() {
+        if self.rec.is_some() {
             self.stop(true);
-        } else {
-            self.start();
+            return;
+        }
+        let a = self.active.get_or_insert_with(Active::start);
+        let mut s = a.sink.lock().unwrap();
+        // the clip before this one may still wait for its last frames
+        if let Some(c) = s.clip.take() {
+            let notes = self.notes.clone();
+            self.closing.push(std::thread::spawn(move || c.finish(true, &notes)));
+        }
+        s.clip = Some(Clip::new("videos", a.slot(), a.size));
+        self.rec = Some(std::time::Instant::now());
+    }
+
+    /// Turn the replay buffer on, off or to another length.
+    pub fn set_replay(&mut self, secs: u32) {
+        if self.replay == secs {
+            return;
+        }
+        self.replay = secs;
+        if secs > 0 {
+            let a = self.active.get_or_insert_with(Active::start);
+            a.sink.lock().unwrap().ring_slots = secs as u64 * FPS as u64;
+        } else if let Some(a) = &self.active {
+            let mut s = a.sink.lock().unwrap();
+            (s.ring_slots, s.ring_bytes) = (0, 0);
+            s.ring.clear();
+            drop(s);
+            if self.rec.is_none() {
+                self.end_capture(true);
+            }
         }
     }
 
-    fn start(&mut self) {
-        let win = window_px();
-        let size = video_size(win.0 as u32, win.1 as u32);
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let workers = (cores / 2).clamp(1, 6);
-        let (tx, rx) = sync_channel::<Raw>(workers + 4);
-        let rx = Arc::new(Mutex::new(rx));
-        let spare: Arc<Mutex<Vec<Vec<u8>>>> = Default::default();
-        let sink = Arc::new(Mutex::new(Sink { next: 0, waiting: BTreeMap::new(), written: 0, avi: None, files: Vec::new(), size, failed: None }));
-        let workers = (0..workers)
-            .map(|_| {
-                let (rx, sink, spare) = (rx.clone(), sink.clone(), spare.clone());
-                std::thread::spawn(move || {
-                    loop {
-                        let got = rx.lock().unwrap().recv();
-                        let Ok(raw) = got else { break };
-                        let mut jpeg = Vec::with_capacity(raw.rgba.len() / 12);
-                        let mut enc = jpeg_encoder::Encoder::new(&mut jpeg, JPEG_QUALITY);
-                        enc.set_sampling_factor(jpeg_encoder::SamplingFactor::F_2_2);
-                        if enc.encode(&raw.rgba, size.0 as u16, size.1 as u16, jpeg_encoder::ColorType::Rgba).is_err() {
-                            // an empty picture repeats the one before
-                            jpeg = Vec::new();
-                        }
-                        spare.lock().unwrap().push(raw.rgba);
-                        sink.lock().unwrap().put(raw.seq, raw.slot, jpeg);
-                    }
-                })
-            })
-            .collect();
-        let grab = Grab { size, fbo: 0, tex: 0, pbo: [0; 3], held: [None; 3], n: 0, seq: 0, tx, spare };
-        self.active = Some(Active { start: std::time::Instant::now(), last: None, grab: Arc::new(Mutex::new(Some(grab))), sink, workers });
-        eprintln!("capture: recording {}x{} at {FPS} fps", size.0, size.1);
+    /// Save what the replay buffer holds; it keeps running.
+    pub fn save_replay(&mut self) {
+        let Some(a) = self.active.as_ref().filter(|_| self.replay > 0) else { return };
+        let frames: Vec<(u64, Jpeg)> = a.sink.lock().unwrap().ring.iter().cloned().collect();
+        let (size, notes) = (a.size, self.notes.clone());
+        let Some((from, to)) = frames.first().zip(frames.last()).map(|(a, b)| (a.0, b.0)) else { return };
+        note(&notes, format!("SAVING THE LAST {} S", (to - from).div_ceil(FPS as u64)));
+        self.closing.retain(|j| !j.is_finished());
+        self.closing.push(std::thread::spawn(move || {
+            let mut c = Clip::new("replays", from, size);
+            frames.iter().for_each(|(slot, jpeg)| c.put(*slot, jpeg));
+            c.finish(true, &notes);
+        }));
     }
 
     /// Call once per frame when everything that belongs in the video is drawn.
     pub fn frame(&mut self) {
         let Some(a) = &mut self.active else { return };
-        if let Some(e) = a.sink.lock().ok().and_then(|s| s.failed.clone()) {
+        let win = window_px();
+        let failed = {
+            let mut s = a.sink.lock().unwrap();
+            // a stopped clip closes once its last frame has come through
+            let done = s.clip.as_ref().is_some_and(|c| c.until.is_some_and(|u| c.at > u || a.slot() > u + 2 * FPS as u64));
+            if let Some(c) = s.clip.take_if(|_| done) {
+                let notes = self.notes.clone();
+                self.closing.retain(|j| !j.is_finished());
+                self.closing.push(std::thread::spawn(move || c.finish(true, &notes)));
+            }
+            s.clip.as_ref().and_then(|c| c.failed.clone())
+        };
+        if let Some(e) = failed.filter(|_| self.rec.is_some()) {
             note(&self.notes, format!("RECORDING FAILED: {e}"));
-            self.stop(false);
+            a.sink.lock().unwrap().clip = None;
+            self.rec = None;
+            if self.replay == 0 {
+                self.end_capture(false);
+            }
             return;
         }
-        let slot = (a.start.elapsed().as_secs_f64() * FPS as f64) as u64;
+        // a resized window starts the replay buffer over at the new size; a
+        // recording keeps its size
+        if self.rec.is_none() && a.size != video_size(win.0 as u32, win.1 as u32) {
+            self.end_capture(true);
+            let secs = std::mem::take(&mut self.replay);
+            self.set_replay(secs);
+            return;
+        }
+        let slot = a.slot();
         if a.last == Some(slot) {
             return;
         }
         a.last = Some(slot);
-        let (grab, win) = (a.grab.clone(), window_px());
+        let grab = a.grab.clone();
         after_draws(move || {
             if let Some(g) = grab.lock().unwrap().as_mut() {
                 unsafe { g.capture(win, slot) };
@@ -454,6 +592,20 @@ impl Recorder {
     }
 
     fn stop(&mut self, convert: bool) {
+        if self.rec.take().is_none() {
+            return;
+        }
+        if self.replay == 0 {
+            self.end_capture(convert);
+        } else if let Some(a) = &self.active {
+            if let Some(c) = &mut a.sink.lock().unwrap().clip {
+                c.until = Some(a.last.unwrap_or(0).max(c.from));
+            }
+        }
+    }
+
+    /// Stop capturing, let the frames on their way arrive and close the file.
+    fn end_capture(&mut self, convert: bool) {
         let Some(a) = self.active.take() else { return };
         let grab = a.grab.clone();
         // dropping the sender inside lets the workers run dry and end
@@ -468,27 +620,61 @@ impl Recorder {
             for w in a.workers {
                 let _ = w.join();
             }
-            let (avi, files, failed) = {
-                let mut s = a.sink.lock().unwrap();
-                (s.avi.take(), std::mem::take(&mut s.files), s.failed.take())
-            };
-            if let Some(e) = avi.and_then(|v| v.finish().err()).map(|e| e.to_string()).or(failed) {
-                note(&notes, format!("RECORDING FAILED: {e}"));
-                return;
-            }
-            for f in files {
-                let f = if convert { to_mp4(&f).unwrap_or(f) } else { f };
-                note(&notes, format!("SAVED {}", f.display()));
+            let clip = a.sink.lock().unwrap().clip.take();
+            if let Some(c) = clip {
+                c.finish(convert, &notes);
             }
         }));
     }
 
-    /// Before the game exits: finish the file, skip the conversion.
+    /// Before the game exits: finish the files, skip the conversion.
     pub fn close(&mut self) {
-        self.stop(false);
+        self.rec = None;
+        self.end_capture(false);
         for j in self.closing.drain(..) {
             let _ = j.join();
         }
+    }
+}
+
+impl Active {
+    fn start() -> Active {
+        let win = window_px();
+        let size = video_size(win.0 as u32, win.1 as u32);
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let workers = (cores / 2).clamp(1, 6);
+        let (tx, rx) = channel::<Raw>();
+        let rx = Arc::new(Mutex::new(rx));
+        let sink = Arc::new(Mutex::new(Sink::default()));
+        let workers = (0..workers)
+            .map(|_| {
+                let (rx, sink) = (rx.clone(), sink.clone());
+                std::thread::spawn(move || {
+                    loop {
+                        let got = rx.lock().unwrap().recv();
+                        let Ok(raw) = got else { break };
+                        let mut jpeg = Vec::with_capacity(raw.len / 12);
+                        let mut enc = jpeg_encoder::Encoder::new(&mut jpeg, JPEG_QUALITY);
+                        enc.set_sampling_factor(jpeg_encoder::SamplingFactor::F_2_2);
+                        if enc.encode(raw.rgba(), size.0 as u16, size.1 as u16, jpeg_encoder::ColorType::Rgba).is_err() {
+                            // an empty picture repeats the one before
+                            jpeg = Vec::new();
+                        }
+                        let (seq, slot) = (raw.seq, raw.slot);
+                        drop(raw);
+                        sink.lock().unwrap().put(seq, slot, jpeg);
+                    }
+                })
+            })
+            .collect();
+        let grab = Grab { size, fbo: 0, tex: 0, pbo: [0; BUFS], state: [const { Buf::Free }; BUFS], n: 0, seq: 0, tx };
+        eprintln!("capture: {}x{} at {FPS} fps", size.0, size.1);
+        Active { start: std::time::Instant::now(), size, last: None, grab: Arc::new(Mutex::new(Some(grab))), sink, workers }
+    }
+
+    /// now, counted in video frames
+    fn slot(&self) -> u64 {
+        (self.start.elapsed().as_secs_f64() * FPS as f64) as u64
     }
 }
 
@@ -532,13 +718,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bosco-avi-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.avi");
-        let mut s = Sink { next: 0, waiting: BTreeMap::new(), written: 0, avi: Some(Avi::create(&path, (64, 48)).unwrap()), files: vec![], size: (64, 48), failed: None };
+        let mut c = Clip::new("videos", 0, (64, 48));
+        c.avi = Some(Avi::create(&path, c.size).unwrap());
+        let mut s = Sink { clip: Some(c), ..Default::default() };
         // frames finish out of order, and slots 2 and 3 were skipped
         s.put(1, 1, vec![2; 5]);
         s.put(2, 4, vec![3; 6]);
         s.put(0, 0, vec![1; 4]);
-        assert!(s.waiting.is_empty() && s.failed.is_none());
-        s.avi.take().unwrap().finish().unwrap();
+        let mut c = s.clip.take().unwrap();
+        assert!(s.waiting.is_empty() && c.failed.is_none());
+        c.avi.take().unwrap().finish().unwrap();
         let b = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         let u = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
@@ -562,5 +751,19 @@ mod tests {
         // the index points at the chunks
         let first = u(end + 8 + 8);
         assert_eq!(&b[movi + 8 + first..movi + 12 + first], b"00dc");
+    }
+
+    #[test]
+    fn replay_buffer_keeps_the_last_seconds_only() {
+        let mut s = Sink { ring_slots: 10, ..Default::default() };
+        (0..50u64).for_each(|i| s.put(i, i * 2, vec![0; 100]));
+        // slots 90..=98, every second one
+        assert_eq!(s.ring.iter().map(|f| f.0).collect::<Vec<_>>(), [90, 92, 94, 96, 98]);
+        assert_eq!(s.ring_bytes, 500);
+        // the memory limit wins over the length
+        s.ring_slots = u64::MAX / 2;
+        (50..60).for_each(|i| s.put(i, i * 2, vec![0; REPLAY_BYTES / 4]));
+        assert!(s.ring_bytes <= REPLAY_BYTES && s.ring.len() <= 4);
+        assert_eq!(s.ring.back().unwrap().0, 118);
     }
 }

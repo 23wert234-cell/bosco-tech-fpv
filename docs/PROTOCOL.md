@@ -18,8 +18,7 @@ route by mode). No subprotocol, no extensions. Text messages are an error.
 Messages to the server are at most 256 bytes, to a client at most 8192.
 
 Other requests on the port: `GET /health` (text), files from `MP_WEB_DIR` if
-that is set, and `426 Upgrade Required` with an explanation for the `/sync`,
-`/vote` and `/leave` calls of the version 1 game.
+that is set, and the calls of the older game (below).
 
 ## Encoding
 
@@ -76,7 +75,7 @@ never shown to others.
 | 0x86 | MAP | `u8` epoch, `u32` since, `text` current, 3 × `text` candidates, 3 × `u8` votes, `u8` players, `u8` votes needed | |
 | 0x87 | RACE | `u8` round, `u8` phase, `u32` at | |
 | 0x88 | STANDINGS | `u8` round, `u8` n, n × (`u16` id, `u16` n, `u8` flags, `u32` ms) | sorted, best first |
-| 0x89 | BLAST | `u16` id, `u8` old, `vec3`, `u16` vehicles | old = 1: happened before you joined |
+| 0x89 | BLAST | `u16` id, `u8` old, `vec3`, `u16` vehicles | old = 1: happened before you joined. Bit 15 of the vehicles: sent by an old client, take those within 13 m |
 | 0x8a | HIT | `u16` victim, `u16` by | victim was caught by another pilot's blast |
 | 0x8b | CHAT | `u16` id, `text` | |
 | 0x8c | PONG | `u32` the number, `u32` now | |
@@ -113,7 +112,19 @@ backwards or come impossibly fast.
 position, decides with the last known poses which other pilots are caught
 (8 m) and sends HIT. 3 points for a pilot, 1 for a vehicle; standings use `n`
 for points. The vehicles follow from the map: their position is a function of
-the time since `since`.
+the time since `since`. After a reconnect the old BLASTs come again: skip those
+already shown (same position). The last 512 of a map are kept until the map
+changes. Pilots start on a ring of 14 m around the pad, at `id % 12` × 30°.
+
+## Older games (HTTP)
+
+`POST /sync /leave /vote /vote/set /blast`, `GET /vote /vote/roll /blasts`,
+each with `?mode=`, answer as they did before version 2. These pilots are
+players of the same rooms, so both kinds see each other, vote together and
+share one list of blasts. What HTTP cannot carry is filled in: they are called
+`PILOT 1A2B`, fly a grey 5", and their speed is computed from the positions.
+Races don't wait for them and the results leave them out, and no HIT is sent
+for them. They are gone after 5 s without `/sync`.
 
 ## Limits
 
