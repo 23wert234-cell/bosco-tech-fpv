@@ -16727,16 +16727,32 @@ async fn main() {
             && (is_key_pressed(key_from_code(binds.detonate))
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.detonate)))
         {
-            explosions.push((drone.pos, 0.0));
+            let bpos = drone.pos;
+            explosions.push((bpos, 0.0));
             shake = 1.0;
             hit_flash = 1.0;
+            // Damage nearby environment obstacles, trees & course furniture
+            for o in obstacles.iter_mut() {
+                if (o.p - bpos).length() < 22.0 {
+                    o.hp = 0.0;
+                }
+            }
+            for f in furns.iter_mut() {
+                let d = f.p - bpos;
+                if d.length() < 22.0 {
+                    f.hit(d.try_normalize().unwrap_or(Vec3::X) * 35.0);
+                }
+            }
+            let now = get_time() as f32;
+            push_decal(&mut decals, Decal::at(bpos, 28.0, &terrain, cur_pal.snow, now), now);
+            foliage_dirty = true;
             drone.crash(28.0, Vec3::Y);
-            eprintln!("kamikaze: manual detonation!");
+            eprintln!("kamikaze: BIG detonation at {bpos:?}!");
         }
         for e in explosions.iter_mut() {
             e.1 += dt;
         }
-        explosions.retain(|e| e.1 < 1.4);
+        explosions.retain(|e| e.1 < 2.2);
         if !paused && !photo && !spectate {
             let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
             if drone.finished {
@@ -16778,16 +16794,31 @@ async fn main() {
             if let Some(mp) = mp_client.as_mut() {
                 let room_key = format!("{}:{mp_mode}", cur_pal.world);
                 mp.step(dt, world_hash_u32(&room_key), drone.pos, drone.rot, drone.rpm / RPM_FULL);
-                // Kamikaze mode: ramming another pilot's drone triggers a mid-air collision crash!
+                // Kamikaze mode: ramming another pilot's drone triggers a huge blast + env damage!
                 if mp_mode == 2 && drone.crash_t <= 0.0 {
                     for peer in mp.peers.values() {
                         let d = drone.pos - peer.pos;
-                        if d.length() < 1.2 {
+                        if d.length() < 2.0 {
+                            let bpos = drone.pos;
                             let n = d.try_normalize().unwrap_or(Vec3::Y);
-                            explosions.push((drone.pos, 0.0));
+                            explosions.push((bpos, 0.0));
                             shake = 1.0;
                             hit_flash = 1.0;
-                            drone.crash(22.0, n);
+                            for o in obstacles.iter_mut() {
+                                if (o.p - bpos).length() < 22.0 {
+                                    o.hp = 0.0;
+                                }
+                            }
+                            for f in furns.iter_mut() {
+                                let fd = f.p - bpos;
+                                if fd.length() < 22.0 {
+                                    f.hit(fd.try_normalize().unwrap_or(Vec3::X) * 35.0);
+                                }
+                            }
+                            let now = get_time() as f32;
+                            push_decal(&mut decals, Decal::at(bpos, 28.0, &terrain, cur_pal.snow, now), now);
+                            foliage_dirty = true;
+                            drone.crash(28.0, n);
                             break;
                         }
                     }
@@ -18438,17 +18469,20 @@ async fn main() {
             quad_mesh_key = (set_drone_build, set_cam_tilt);
             quad_mesh = build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]);
         }
-        // Kamikaze 3D fireball explosions, smoke plumes & shockwave rings
+        // Kamikaze BIG red & orange 3D fireball explosions, smoke plumes & shockwave rings
         for &(epos, et) in &explosions {
-            let k = (et / 1.4).clamp(0.0, 1.0);
+            let k = (et / 2.2).clamp(0.0, 1.0);
             let fade = 1.0 - k;
-            let core_r = 0.5 + k * 6.5;
-            let smoke_r = 1.0 + k * 10.5;
-            draw_sphere(epos, smoke_r, None, Color::new(0.16, 0.12, 0.10, fade * 0.55));
-            draw_sphere(epos, core_r, None, Color::new(1.0, (0.85 - k * 0.65).max(0.15), 0.08, fade * 0.90));
-            draw_sphere(epos, core_r * 0.45, None, Color::new(1.0, 0.98, 0.72, (1.0 - k * 1.8).max(0.0)));
-            let ring_r = 0.8 + k * 16.0;
-            draw_cylinder_wires(epos, ring_r, ring_r, 0.15, None, Color::new(1.0, 0.75, 0.35, fade * 0.8));
+            let smoke_r = 2.0 + k * 24.0;
+            let red_r = 1.6 + k * 19.0;
+            let orange_r = 1.2 + k * 14.0;
+            let core_r = 0.8 + k * 7.5;
+            draw_sphere(epos, smoke_r, None, Color::new(0.14, 0.08, 0.06, fade * 0.60));
+            draw_sphere(epos, red_r, None, Color::new(0.95, 0.12, 0.04, fade * 0.82));
+            draw_sphere(epos, orange_r, None, Color::new(1.0, 0.45, 0.05, fade * 0.92));
+            draw_sphere(epos, core_r, None, Color::new(1.0, 0.92, 0.45, (1.0 - k * 1.6).max(0.0)));
+            let ring_r = 1.5 + k * 34.0;
+            draw_cylinder_wires(epos, ring_r, ring_r, 0.28, None, Color::new(1.0, 0.35, 0.06, fade * 0.88));
         }
         // Remote multiplayer drones
         if let Some(mp) = &mp_client {
