@@ -1,0 +1,86 @@
+name: AppImage
+
+# Every push to main refreshes the "latest" download; a v* tag gets its own
+# release. Pull requests only build and test.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appimage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # an older glibc, so the AppImage also starts on older distributions
+    container: ubuntu:22.04
+    timeout-minutes: 40
+    steps:
+      - name: System packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl file git pkg-config \
+            libasound2-dev desktop-file-utils xvfb \
+            libgl1 libgl1-mesa-dri libglx-mesa0 libx11-6 libxcursor1 libxi6 \
+            libxinerama1 libxkbcommon0 libxrandr2 libxss1
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: appimage-${{ hashFiles('Cargo.lock') }}
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - run: packaging/appimage/build.sh
+      - name: Start the AppImage
+        run: packaging/appimage/smoke-test.sh dist/Bosco-Tech-FPV-x86_64.AppImage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Bosco-Tech-FPV-x86_64.AppImage
+          path: dist/Bosco-Tech-FPV-x86_64.AppImage
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      FILE: Bosco-Tech-FPV-x86_64.AppImage
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Bosco-Tech-FPV-x86_64.AppImage
+      - name: Tagged release
+        if: github.ref_type == 'tag'
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          gh release upload "$GITHUB_REF_NAME" "$FILE" --clobber
+      - name: Rolling download of main
+        if: github.ref_type == 'branch'
+        run: |
+          notes="Linux x86_64 build of main at $GITHUB_SHA. Make the file executable and run it."
+          if gh release view appimage-latest >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/appimage-latest" -f sha="$GITHUB_SHA" -F force=true
+            gh release edit appimage-latest --notes "$notes"
+          else
+            gh release create appimage-latest --target "$GITHUB_SHA" --title "Latest AppImage" --notes "$notes"
+          fi
+          gh release upload appimage-latest "$FILE" --clobber
