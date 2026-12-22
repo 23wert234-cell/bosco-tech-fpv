@@ -6,5 +6,5 @@ RUN cargo build --release
 
 FROM debian:bookworm-slim
 COPY --from=builder /app/target/release/bosco-mp-server /usr/local/bin/bosco-mp-server
-EXPOSE 7777/udp
+EXPOSE 7777
 CMD ["bosco-mp-server"]

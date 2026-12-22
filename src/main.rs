@@ -13958,60 +13958,129 @@ struct MpPeer {
 }
 
 struct MpClient {
-    sock: std::net::UdpSocket,
+    tx_state: std::sync::Arc<Mutex<[u8; MP_PKT_LEN]>>,
+    peers_shared: std::sync::Arc<Mutex<std::collections::HashMap<u32, MpPeer>>>,
     id: u32,
     peers: std::collections::HashMap<u32, MpPeer>,
-    send_acc: f32,
     host: String,
 }
 
 impl MpClient {
     fn connect(host: &str) -> Option<Self> {
-        let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-        sock.set_nonblocking(true).ok()?;
-        sock.connect(host).ok()?;
         let id = ((get_time() * 1_000_000.0) as u32) ^ 0x5A17_9C31;
-        eprintln!("mp: connected UDP to {host} (id={id:#x})");
+        let tx_state = std::sync::Arc::new(Mutex::new([0u8; MP_PKT_LEN]));
+        let peers_shared = std::sync::Arc::new(Mutex::new(std::collections::HashMap::<u32, MpPeer>::new()));
+        let host_s = host.to_string();
+        let host_hdr = host_s.split(':').next().unwrap_or(&host_s).to_string();
+        let tx_bg = std::sync::Arc::clone(&tx_state);
+        let peers_bg = std::sync::Arc::clone(&peers_shared);
+        let addr_bg = host_s.clone();
+
+        std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader, Read, Write};
+            use std::net::TcpStream;
+            use std::time::Duration;
+
+            let mut stream: Option<TcpStream> = None;
+            loop {
+                let pkt = *tx_bg.lock().unwrap();
+                if pkt[..4] != MP_MAGIC {
+                    std::thread::sleep(Duration::from_millis(30));
+                    continue;
+                }
+                let world_hash = u32::from_le_bytes(pkt[8..12].try_into().unwrap());
+                if stream.is_none() {
+                    if let Ok(s) = TcpStream::connect(&addr_bg) {
+                        let _ = s.set_nodelay(true);
+                        let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+                        let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+                        stream = Some(s);
+                    } else {
+                        std::thread::sleep(Duration::from_millis(500));
+                        continue;
+                    }
+                }
+                let ok = if let Some(s) = stream.as_mut() {
+                    let req = format!(
+                        "POST /sync HTTP/1.1\r\nHost: {host_hdr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {MP_PKT_LEN}\r\nConnection: keep-alive\r\n\r\n"
+                    );
+                    if s.write_all(req.as_bytes()).is_ok() && s.write_all(&pkt).is_ok() {
+                        if let Ok(sc) = s.try_clone() {
+                            let mut reader = BufReader::new(sc);
+                            let mut status = String::new();
+                            if reader.read_line(&mut status).is_ok() && status.contains("200") {
+                                let mut content_len = 0usize;
+                                loop {
+                                    let mut line = String::new();
+                                    if reader.read_line(&mut line).map_or(true, |n| n == 0) {
+                                        break;
+                                    }
+                                    let t = line.trim();
+                                    if t.is_empty() {
+                                        break;
+                                    }
+                                    if let Some((k, v)) = t.split_once(':') {
+                                        if k.trim().eq_ignore_ascii_case("content-length") {
+                                            content_len = v.trim().parse().unwrap_or(0);
+                                        }
+                                    }
+                                }
+                                let mut body = vec![0u8; content_len.min(65536)];
+                                if content_len == 0 || reader.read_exact(&mut body).is_ok() {
+                                    let mut map = peers_bg.lock().unwrap();
+                                    for chunk in body.chunks_exact(MP_PKT_LEN) {
+                                        if chunk[..4] == MP_MAGIC {
+                                            let pid = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
+                                            let wh = u32::from_le_bytes(chunk[8..12].try_into().unwrap());
+                                            if pid != id && wh == world_hash {
+                                                let f = |i: usize| f32::from_le_bytes(chunk[12 + i * 4..16 + i * 4].try_into().unwrap());
+                                                let p = Vec3::new(f(0), f(1), f(2));
+                                                let r = Quat::from_xyzw(f(3), f(4), f(5), f(6)).normalize();
+                                                let rpm = f(7).clamp(0.0, 1.0);
+                                                if p.is_finite() && r.is_finite() {
+                                                    map.insert(pid, MpPeer { pos: p, rot: r, rpm_frac: rpm, last_seen: std::time::Instant::now() });
+                                                }
+                                            }
+                                        }
+                                    }
+                                    map.retain(|_, p| p.last_seen.elapsed().as_secs_f32() < 5.0);
+                                    true
+                                } else { false }
+                            } else { false }
+                        } else { false }
+                    } else { false }
+                } else { false };
+                if !ok {
+                    stream = None;
+                    std::thread::sleep(Duration::from_millis(200));
+                } else {
+                    std::thread::sleep(Duration::from_millis(33)); // ~30 Hz
+                }
+            }
+        });
+
+        eprintln!("mp: started HTTP/TCP sync to {host_s} (id={id:#x})");
         Some(Self {
-            sock,
+            tx_state,
+            peers_shared,
             id,
             peers: std::collections::HashMap::new(),
-            send_acc: 0.0,
-            host: host.to_string(),
+            host: host_s,
         })
     }
 
-    fn step(&mut self, dt: f32, world_hash: u32, pos: Vec3, rot: Quat, rpm_frac: f32) {
-        self.send_acc += dt;
-        if self.send_acc >= 1.0 / 30.0 {
-            self.send_acc = 0.0;
-            let mut pkt = [0u8; MP_PKT_LEN];
-            pkt[0..4].copy_from_slice(&MP_MAGIC);
-            pkt[4..8].copy_from_slice(&self.id.to_le_bytes());
-            pkt[8..12].copy_from_slice(&world_hash.to_le_bytes());
-            let vals = [pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w, rpm_frac];
-            for (i, v) in vals.iter().enumerate() {
-                pkt[12 + i * 4..16 + i * 4].copy_from_slice(&v.to_le_bytes());
-            }
-            let _ = self.sock.send(&pkt);
+    fn step(&mut self, _dt: f32, world_hash: u32, pos: Vec3, rot: Quat, rpm_frac: f32) {
+        let mut pkt = [0u8; MP_PKT_LEN];
+        pkt[0..4].copy_from_slice(&MP_MAGIC);
+        pkt[4..8].copy_from_slice(&self.id.to_le_bytes());
+        pkt[8..12].copy_from_slice(&world_hash.to_le_bytes());
+        let vals = [pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w, rpm_frac];
+        for (i, v) in vals.iter().enumerate() {
+            pkt[12 + i * 4..16 + i * 4].copy_from_slice(&v.to_le_bytes());
         }
-        let mut buf = [0u8; 256];
-        while let Ok(n) = self.sock.recv(&mut buf) {
-            if n == MP_PKT_LEN && buf[..4] == MP_MAGIC {
-                let pid = u32::from_le_bytes(buf[4..8].try_into().unwrap());
-                let wh = u32::from_le_bytes(buf[8..12].try_into().unwrap());
-                if pid != self.id && wh == world_hash {
-                    let f = |i: usize| f32::from_le_bytes(buf[12 + i * 4..16 + i * 4].try_into().unwrap());
-                    let p = Vec3::new(f(0), f(1), f(2));
-                    let r = Quat::from_xyzw(f(3), f(4), f(5), f(6)).normalize();
-                    let rpm = f(7).clamp(0.0, 1.0);
-                    if p.is_finite() && r.is_finite() {
-                        self.peers.insert(pid, MpPeer { pos: p, rot: r, rpm_frac: rpm, last_seen: std::time::Instant::now() });
-                    }
-                }
-            }
-        }
-        self.peers.retain(|_, p| p.last_seen.elapsed().as_secs_f32() < 5.0);
+        *self.tx_state.lock().unwrap() = pkt;
+        let map = self.peers_shared.lock().unwrap();
+        self.peers = map.iter().map(|(&k, p)| (k, MpPeer { pos: p.pos, rot: p.rot, rpm_frac: p.rpm_frac, last_seen: p.last_seen })).collect();
     }
 }
 
@@ -16222,7 +16291,7 @@ async fn main() {
                             }
                             "JOIN SESSION" => {
                                 let host = std::env::var("TRYP_MP_HOST")
-                                    .unwrap_or_else(|_| "drones.timslinuxlab.com:7777".to_string());
+                                    .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
                                 mp_client = MpClient::connect(&host);
                                 race_mode = 1;
                                 start_race = true;
