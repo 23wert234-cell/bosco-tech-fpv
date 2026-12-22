@@ -20,6 +20,8 @@ const CLIMB_MAX: f32 = 35f32.to_radians();
 pub const CAM_TILTS: [f32; 6] = [0.0, 3.0, 6.0, 9.0, 12.0, 18.0];
 /// the MOTOR KV option by effect: the quad figures would be wrong here
 pub const KV_NAMES: [&str; 3] = ["CRUISE", "STOCK", "RACE"];
+/// no aircraft gets faster than this, whatever happens to it
+const V_MAX: f32 = 90.0;
 /// throttle that releases the launcher
 const LAUNCH_THR: f32 = 0.35;
 const LAUNCH_ACC: f32 = 45.0;
@@ -418,6 +420,10 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
     let i = inertia(s, spec.mass);
     let n = (dt / STEP).ceil().max(1.0);
     let h = dt / n;
+    // no ground anywhere the airframe can get to in this frame
+    let size = size(d.class);
+    let reach = 2.0 * size.half.max(size.nose) + 0.4 + V_MAX * dt;
+    let high = d.wing.phase != Phase::Bungee && d.pos.y - terr.peak(d.pos.x, d.pos.z, reach) > reach;
     for _ in 0..n as usize {
         if d.wing.phase == Phase::Bungee {
             let dir = Quat::from_axis_angle(d.rot * Vec3::X, -alpha_for(s, spec.mass, 1.0, LAUNCH_K * d.wing.vs)) * d.fwd();
@@ -460,12 +466,16 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
         d.wing.w = d.wing.w.clamp_length_max(25.0);
         d.rot = (d.rot * Quat::from_scaled_axis(d.wing.w * h)).normalize();
         d.vel += (d.rot * (f / spec.mass) - Vec3::Y * G) * h;
-        d.vel = d.vel.clamp_length_max(90.0);
+        d.vel = d.vel.clamp_length_max(V_MAX);
         d.pos += d.vel * h;
         d.wing.alpha = a;
         d.wing.stall = st;
         d.wing.air = vb.length();
-        touch_ground(d, s, terr, h);
+        if high {
+            d.wing.ground = false;
+        } else {
+            touch_ground(d, s, terr, h);
+        }
         if d.crash_t > 0.0 {
             break;
         }
