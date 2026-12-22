@@ -42,35 +42,13 @@ tests the socket against an echo server.
 
 ## Multiplayer
 
-`platform::Link` reconnects by itself and speaks binary messages. For
-`src/net.rs`:
+The browser version plays on the server its page came from, over a WebSocket to
+`/ws` (`docs/PROTOCOL.md`), together with the native game. Either run
+`bosco-web` next to the game servers of `docker-compose.yml`, or let one server
+do both: `MP_WEB_DIR=<dist>`. `net::link` in `src/net.rs` sits on
+`platform::Link`, which reconnects by itself.
 
-```rust
-#[cfg(target_arch = "wasm32")]
-use crate::platform::std;
+## Block World
 
-#[cfg(target_arch = "wasm32")]
-mod link {
-    use super::*;
-    use crate::platform::{Link as Ws, LinkEvent};
-    pub struct Link(Ws);
-    impl Link {
-        /// the page's own server passes `/ws` on, whatever `host` says
-        pub fn open(_host: &str, mode: u8) -> Link {
-            Link(Ws::open(&format!("/ws?mode={}", mode_name(mode))))
-        }
-        pub fn send(&self, m: Vec<u8>) {
-            self.0.send(&m);
-        }
-        pub fn recv(&self) -> Option<Ev> {
-            self.0.recv().map(|e| match e {
-                LinkEvent::Open => Ev::Open,
-                LinkEvent::Msg(at, m) => Ev::Msg(at, m),
-                LinkEvent::Down(why) => Ev::Down(why.into()),
-            })
-        }
-    }
-}
-```
-
-and `random()` there should return `crate::platform::random()`.
+There is no meshing thread here: the world is made behind the loading bar, and
+in flight chunks are meshed for about 3 ms a frame, nearest first.

@@ -18,6 +18,7 @@ unsafe extern "C" {
     fn plat_log(p: *const u8, n: usize);
     fn plat_now() -> f64;
     fn plat_unix_time() -> f64;
+    fn plat_host() -> i32;
     fn plat_random(bytes: *mut u8, n: usize);
     fn plat_sleep(secs: f64);
     fn plat_take(dst: *mut u8);
@@ -48,6 +49,11 @@ pub(crate) fn taken(len: i32) -> Option<Vec<u8>> {
 
 pub(crate) fn taken_text(len: i32) -> Option<String> {
     taken(len).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// `host:port` of the page.
+pub fn page_host() -> String {
+    taken_text(unsafe { plat_host() }).unwrap_or_default()
 }
 
 /// Unpredictable, for keys (std's own source is a constant on wasm).

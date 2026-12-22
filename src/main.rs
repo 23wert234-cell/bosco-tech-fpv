@@ -20,6 +20,7 @@ mod capture;
 #[path = "capture_web.rs"]
 mod capture;
 mod nature;
+mod net;
 mod placement;
 mod voxel;
 mod tuning;
@@ -3006,10 +3007,11 @@ fn draw_vignette(col: Color) {
 /// gate highlighted, the finish marked, and the drone as a heading arrow.
 /// North-up (screen up = -z); the fit is recomputed every frame from the
 /// gates, so a course change rescales it for free.
-fn draw_minimap(x0: f32, y0: f32, size: f32, gates: &[Gate], next: usize, pos: Vec3, fwd: Vec3) {
+/// Without a course it is centred on the drone; `others` are other pilots.
+fn draw_minimap(x0: f32, y0: f32, size: f32, gates: &[Gate], next: usize, pos: Vec3, fwd: Vec3, others: &[Vec3]) {
     draw_rectangle(x0, y0, size, size, Color::new(0.04, 0.05, 0.07, 0.62));
     draw_rectangle_lines(x0, y0, size, size, 1.5, Color::new(1.0, 1.0, 1.0, 0.35));
-    if gates.is_empty() {
+    if gates.is_empty() && others.is_empty() {
         return;
     }
     let start = Vec3::ZERO;
@@ -3017,6 +3019,10 @@ fn draw_minimap(x0: f32, y0: f32, size: f32, gates: &[Gate], next: usize, pos: V
     for g in gates {
         lo = lo.min(vec2(g.c.x, g.c.z));
         hi = hi.max(vec2(g.c.x, g.c.z));
+    }
+    if gates.is_empty() {
+        let r = others.iter().map(|o| o.distance(pos)).fold(60.0, f32::max).min(400.0);
+        (lo, hi) = (vec2(pos.x - r, pos.z - r), vec2(pos.x + r, pos.z + r));
     }
     let pad = 12.0;
     let span = (hi - lo).max(vec2(1.0, 1.0));
@@ -3051,8 +3057,14 @@ fn draw_minimap(x0: f32, y0: f32, size: f32, gates: &[Gate], next: usize, pos: V
             draw_circle(p.x, p.y, 2.2, Color::new(1.0, 1.0, 1.0, a));
         }
     }
-    let s0 = to(start.x, start.z);
-    draw_rectangle(s0.x - 3.0, s0.y - 3.0, 6.0, 6.0, Color::new(0.45, 1.0, 0.6, 1.0));
+    if !gates.is_empty() {
+        let s0 = to(start.x, start.z);
+        draw_rectangle(s0.x - 3.0, s0.y - 3.0, 6.0, 6.0, Color::new(0.45, 1.0, 0.6, 1.0));
+    }
+    for o in others {
+        let p = to(o.x, o.z).clamp(vec2(x0, y0) + 4.0, vec2(x0, y0) + size - 4.0);
+        draw_circle(p.x, p.y, 3.5, Color::new(0.35, 0.8, 1.0, 1.0));
+    }
     // drone: heading arrow from the nose projected on the ground
     let p = to(pos.x, pos.z);
     let h = vec2(fwd.x, fwd.z).try_normalize().unwrap_or(vec2(0.0, -1.0));
@@ -5386,6 +5398,28 @@ fn place_on_pad(d: &mut Drone, terr: &Terrain) {
     d.thr_cmd = 0.0;
 }
 
+/// Deterministic ring offset around the pad so Kamikaze pilots don't spawn
+/// on top of each other and immediately collide.
+fn mp_spawn_offset(id: u32, mp_mode: u8, in_mp: bool) -> (f32, f32) {
+    if !in_mp || mp_mode != 2 {
+        return (0.0, 0.0);
+    }
+    const SLOTS: u32 = 12;
+    let angle = (id % SLOTS) as f32 * (std::f32::consts::TAU / SLOTS as f32);
+    (angle.cos() * KAMIKAZE_RING_R, angle.sin() * KAMIKAZE_RING_R)
+}
+
+fn place_on_pad_mp(d: &mut Drone, terr: &Terrain, id: u32, mp_mode: u8, in_mp: bool) {
+    place_on_pad(d, terr);
+    let (dx, dz) = mp_spawn_offset(id, mp_mode, in_mp);
+    if dx != 0.0 || dz != 0.0 {
+        let (ox, oz, sx, sz) = active_map_bounds();
+        let x = (d.pos.x + dx).clamp(ox + 12.0, ox + sx - 12.0);
+        let z = (d.pos.z + dz).clamp(oz + 12.0, oz + sz - 12.0);
+        d.pos = Vec3::new(x, terr.height(x, z) + 0.06, z);
+    }
+}
+
 impl Drone {
     fn new() -> Self {
         Drone {
@@ -5564,8 +5598,19 @@ impl Drone {
         }
     }
 
+    /// Apply Coulomb-like tangential friction along surface normal `n`.
+    fn apply_surface_friction(vel: &mut Vec3, n: Vec3, impact: f32, mu: f32) {
+        let vn = vel.dot(n);
+        let vt = *vel - n * vn;
+        let vt_len = vt.length();
+        if vt_len > 1e-4 {
+            let drop = (impact * mu).min(vt_len);
+            *vel -= vt * (drop / vt_len);
+        }
+    }
+
     /// Push the drone out of an axis-aligned box `(c, h)` with contact margin `m`,
-    /// reflecting velocity and triggering bump/crash feedback on hard impacts.
+    /// reflecting velocity with surface friction and triggering bump/crash feedback.
     #[cfg_attr(not(test), allow(dead_code))]
     fn collide_aabb(&mut self, c: Vec3, h: Vec3, m: f32) {
         let d = self.pos - c;
@@ -5584,6 +5629,7 @@ impl Drone {
         if vn < 0.0 {
             let impact = -vn;
             self.vel -= delta * vn * 1.35;
+            Self::apply_surface_friction(&mut self.vel, delta, impact, 0.62);
             if impact > CRASH_GROUND_V {
                 self.crash(impact, delta);
             } else if impact > 0.5 {
@@ -5616,6 +5662,10 @@ impl Drone {
             if vn < 0.0 {
                 let impact = -vn;
                 self.vel -= delta * vn * 1.35;
+                Self::apply_surface_friction(&mut self.vel, delta, impact, 0.62);
+                if delta.y > 0.65 && self.thr_cmd < 0.08 && self.vel.length() < 0.6 {
+                    self.vel = Vec3::ZERO;
+                }
                 if impact > CRASH_GROUND_V {
                     self.crash(impact, delta);
                 } else if impact > 0.5 {
@@ -8051,13 +8101,6 @@ fn build_world_landmarks(pal: &Palette, terrain: &mut Terrain, gates: &[Gate], p
     if out.len() < 10 {
         out = ground_and_prune_landmarks(build_landmarks(pal, terrain), terrain);
         out.retain(|(c, sz, col)| is_water(&(*c, *sz, *col)) || !box_blocks_course(*c, *sz, gates, pad));
-    }
-    if pad.y > terrain.height(pad.x, pad.z) + 0.8 {
-        out.push((
-            Vec3::new(pad.x, pad.y - 0.35, pad.z),
-            Vec3::new(10.0, 0.7, 10.0),
-            Color::new(0.28, 0.30, 0.34, 1.0),
-        ));
     }
     // Solid course-start pad tarmac/path strip along ground races so the start
     // path reads as physical textured ground with solid slab collision
@@ -14050,460 +14093,6 @@ fn build_pilot_mesh() -> Mesh {
     Mesh { vertices: p.vs, indices: p.is, texture: None }
 }
 
-const MP_MAGIC: [u8; 4] = *b"BTMP";
-const MP_PKT_LEN: usize = 44;
-
-struct MpPeer {
-    pos: Vec3,
-    rot: Quat,
-    rpm_frac: f32,
-    last_seen: std::time::Instant,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct MpVoteInfo {
-    current: String,
-    candidates: [String; 3],
-    votes: [usize; 3],
-    online: usize,
-    needed: usize,
-    solo_control: bool,
-}
-
-#[derive(Clone, Debug)]
-enum MpVoteCmd {
-    Choice(usize),
-    SetMap(String),
-}
-
-fn mp_needed_votes(online: usize) -> usize {
-    if online <= 1 {
-        1
-    } else {
-        (online * 51 + 99) / 100
-    }
-}
-
-fn parse_vote_json(body: &[u8]) -> Option<MpVoteInfo> {
-    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let current = v.get("current")?.as_str()?.to_string();
-    let arr = v.get("candidates")?.as_array()?;
-    if arr.len() < 3 {
-        return None;
-    }
-    let candidates = [
-        arr[0].as_str()?.to_string(),
-        arr[1].as_str()?.to_string(),
-        arr[2].as_str()?.to_string(),
-    ];
-    let varr = v.get("votes")?.as_array()?;
-    if varr.len() < 3 {
-        return None;
-    }
-    let votes = [
-        varr[0].as_u64().unwrap_or(0) as usize,
-        varr[1].as_u64().unwrap_or(0) as usize,
-        varr[2].as_u64().unwrap_or(0) as usize,
-    ];
-    let online = v.get("online").and_then(|x| x.as_u64()).unwrap_or(1) as usize;
-    let needed = v.get("needed").and_then(|x| x.as_u64()).map(|x| x as usize).unwrap_or_else(|| mp_needed_votes(online));
-    let solo_control = v.get("solo_control").and_then(|x| x.as_bool()).unwrap_or(online <= 1);
-    Some(MpVoteInfo { current, candidates, votes, online, needed, solo_control })
-}
-
-struct MpClient {
-    tx_state: std::sync::Arc<Mutex<[u8; MP_PKT_LEN]>>,
-    peers_shared: std::sync::Arc<Mutex<std::collections::HashMap<u32, MpPeer>>>,
-    status_shared: std::sync::Arc<Mutex<(bool, u32)>>,
-    vote_shared: std::sync::Arc<Mutex<Option<MpVoteInfo>>>,
-    pending_vote: std::sync::Arc<Mutex<Option<MpVoteCmd>>>,
-    vote_rejected: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    id: u32,
-    peers: std::collections::HashMap<u32, MpPeer>,
-    vote: Option<MpVoteInfo>,
-    my_vote: Option<usize>,
-    connected: bool,
-    ping_ms: u32,
-    host: String,
-}
-
-impl Drop for MpClient {
-    fn drop(&mut self) {
-        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-fn mp_mode_name(mp_mode: u8) -> &'static str {
-    match mp_mode {
-        0 => "RACING",
-        1 => "FREESTYLE",
-        _ => "KAMIKAZE",
-    }
-}
-
-fn mp_parse_host(raw: &str) -> (String, String) {
-    let trimmed = raw.trim();
-    let stripped = trimmed
-        .strip_prefix("http://")
-        .or_else(|| trimmed.strip_prefix("https://"))
-        .unwrap_or(trimmed);
-    let authority = stripped.split('/').next().unwrap_or(stripped).trim();
-    let (host, port) = if let Some((h, p)) = authority.rsplit_once(':') {
-        if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) {
-            (h, p)
-        } else {
-            (authority, "80")
-        }
-    } else {
-        (authority, "80")
-    };
-    let addr = format!("{host}:{port}");
-    let host_hdr = if port == "80" {
-        host.to_string()
-    } else {
-        addr.clone()
-    };
-    (addr, host_hdr)
-}
-
-fn mp_read_chunked_body<R: std::io::BufRead>(reader: &mut R, limit: usize) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let mut size_line = String::new();
-        if reader.read_line(&mut size_line).ok()? == 0 {
-            return None;
-        }
-        let hex = size_line.trim().split(';').next().unwrap_or("").trim();
-        let sz = usize::from_str_radix(hex, 16).ok()?;
-        if sz == 0 {
-            // Drain optional trailers up to the empty line.
-            loop {
-                let mut tr = String::new();
-                if reader.read_line(&mut tr).ok()? == 0 {
-                    break;
-                }
-                if tr.trim().is_empty() {
-                    break;
-                }
-            }
-            return Some(out);
-        }
-        if out.len().saturating_add(sz) > limit {
-            return None;
-        }
-        let start = out.len();
-        out.resize(start + sz, 0);
-        reader.read_exact(&mut out[start..]).ok()?;
-        let mut crlf = String::new();
-        let _ = reader.read_line(&mut crlf);
-    }
-}
-
-fn mp_http_exchange(
-    s: &mut std::net::TcpStream,
-    host_hdr: &str,
-    method: &str,
-    path: &str,
-    content_type: Option<&str>,
-    body: &[u8],
-) -> Option<(u16, Vec<u8>, bool)> {
-    use std::io::{BufRead, BufReader, Read, Write};
-    let req = if let Some(ct) = content_type {
-        format!(
-            "{method} {path} HTTP/1.1\r\nHost: {host_hdr}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
-            body.len()
-        )
-    } else {
-        format!("{method} {path} HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: keep-alive\r\n\r\n")
-    };
-    s.write_all(req.as_bytes()).ok()?;
-    if !body.is_empty() {
-        s.write_all(body).ok()?;
-    }
-    let sc = s.try_clone().ok()?;
-    let mut reader = BufReader::new(sc);
-    let mut status_line = String::new();
-    if reader.read_line(&mut status_line).ok()? == 0 {
-        return None;
-    }
-    let mut sp = status_line.split_whitespace();
-    let version = sp.next().unwrap_or("HTTP/1.1");
-    let code: u16 = sp.next()?.parse().ok()?;
-    let mut content_len: Option<usize> = None;
-    let mut chunked = false;
-    let mut keep_alive = version.eq_ignore_ascii_case("HTTP/1.1");
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).ok()? == 0 {
-            return None;
-        }
-        let t = line.trim();
-        if t.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = t.split_once(':') {
-            let kl = k.trim().to_ascii_lowercase();
-            let vl = v.trim();
-            if kl == "content-length" {
-                content_len = vl.parse().ok();
-            } else if kl == "transfer-encoding" && vl.to_ascii_lowercase().contains("chunked") {
-                chunked = true;
-            } else if kl == "connection" {
-                if vl.eq_ignore_ascii_case("close") {
-                    keep_alive = false;
-                } else if vl.eq_ignore_ascii_case("keep-alive") {
-                    keep_alive = true;
-                }
-            }
-        }
-    }
-    let resp = if chunked {
-        mp_read_chunked_body(&mut reader, 65536)?
-    } else if let Some(len) = content_len {
-        if len > 65536 {
-            return None;
-        }
-        let mut buf = vec![0u8; len];
-        if len > 0 {
-            reader.read_exact(&mut buf).ok()?;
-        }
-        buf
-    } else {
-        Vec::new()
-    };
-    Some((code, resp, keep_alive))
-}
-
-impl MpClient {
-    fn connect(host: &str, mode: u8) -> Option<Self> {
-        let now_ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0);
-        let id = (((now_ns ^ (now_ns >> 32)) as u32)
-            ^ std::process::id().wrapping_mul(0x9E37_79B9)
-            ^ ((get_time() * 1_000_000.0) as u32))
-            .max(1);
-        let tx_state = std::sync::Arc::new(Mutex::new([0u8; MP_PKT_LEN]));
-        let peers_shared = std::sync::Arc::new(Mutex::new(std::collections::HashMap::<u32, MpPeer>::new()));
-        let status_shared = std::sync::Arc::new(Mutex::new((false, 0u32)));
-        let vote_shared = std::sync::Arc::new(Mutex::new(None));
-        let pending_vote = std::sync::Arc::new(Mutex::new(None));
-        let vote_rejected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (addr_bg, host_hdr) = mp_parse_host(host);
-        let mode_str = mp_mode_name(mode);
-        let tx_bg = std::sync::Arc::clone(&tx_state);
-        let peers_bg = std::sync::Arc::clone(&peers_shared);
-        let status_bg = std::sync::Arc::clone(&status_shared);
-        let vote_bg = std::sync::Arc::clone(&vote_shared);
-        let pvote_bg = std::sync::Arc::clone(&pending_vote);
-        let rej_bg = std::sync::Arc::clone(&vote_rejected);
-        let stop_bg = std::sync::Arc::clone(&stop);
-        let addr_display = addr_bg.clone();
-
-        std::thread::spawn(move || {
-            use std::net::TcpStream;
-            use std::sync::atomic::Ordering;
-            use std::time::{Duration, Instant};
-
-            let mut stream: Option<TcpStream> = None;
-            let mut last_vote_poll = Instant::now() - Duration::from_secs(5);
-            let sync_path = format!("/sync?mode={mode_str}");
-            let vote_poll_path = format!("/vote?mode={mode_str}");
-            let leave_path = format!("/leave?id={id}&mode={mode_str}");
-            while !stop_bg.load(Ordering::Relaxed) {
-                let pkt = *tx_bg.lock().unwrap();
-                if pkt[..4] != MP_MAGIC {
-                    std::thread::sleep(Duration::from_millis(30));
-                    continue;
-                }
-                let world_hash = u32::from_le_bytes(pkt[8..12].try_into().unwrap());
-                if stream.is_none() {
-                    if let Ok(s) = TcpStream::connect(&addr_bg) {
-                        let _ = s.set_nodelay(true);
-                        let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
-                        let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
-                        stream = Some(s);
-                    } else {
-                        *status_bg.lock().unwrap() = (false, 0);
-                        std::thread::sleep(Duration::from_millis(500));
-                        continue;
-                    }
-                }
-                let rtt_start = Instant::now();
-                let mut ok = false;
-                let mut keep = true;
-                if let Some(s) = stream.as_mut() {
-                    // 1. Sync position/rotation state
-                    match mp_http_exchange(s, &host_hdr, "POST", &sync_path, Some("application/octet-stream"), &pkt) {
-                        Some((200, body, ka)) => {
-                            keep = ka;
-                            let mut map = peers_bg.lock().unwrap();
-                            for chunk in body.chunks_exact(MP_PKT_LEN) {
-                                if chunk[..4] == MP_MAGIC {
-                                    let pid = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
-                                    let wh = u32::from_le_bytes(chunk[8..12].try_into().unwrap());
-                                    if pid != id && wh == world_hash {
-                                        let f = |i: usize| f32::from_le_bytes(chunk[12 + i * 4..16 + i * 4].try_into().unwrap());
-                                        let p = Vec3::new(f(0), f(1), f(2));
-                                        let r = Quat::from_xyzw(f(3), f(4), f(5), f(6)).normalize();
-                                        let rpm = f(7).clamp(0.0, 1.0);
-                                        if p.is_finite() && r.is_finite() {
-                                            map.insert(pid, MpPeer { pos: p, rot: r, rpm_frac: rpm, last_seen: Instant::now() });
-                                        }
-                                    }
-                                }
-                            }
-                            map.retain(|_, p| p.last_seen.elapsed().as_secs_f32() < 5.0);
-                            ok = true;
-                        }
-                        Some((_, _, _)) | None => {
-                            ok = false;
-                        }
-                    }
-                    // 2. Send any pending vote / solo map change command (re-queue on transient failure)
-                    if ok && keep {
-                        let cmd = pvote_bg.lock().unwrap().take();
-                        if let Some(c) = cmd {
-                            let path = match c {
-                                MpVoteCmd::Choice(ch) => format!("/vote?id={id}&choice={ch}&mode={mode_str}"),
-                                MpVoteCmd::SetMap(ref m) => format!("/vote/set?id={id}&map={m}&mode={mode_str}"),
-                            };
-                            match mp_http_exchange(s, &host_hdr, "POST", &path, None, &[]) {
-                                Some((code, vbody, ka)) => {
-                                    keep = ka;
-                                    if code == 200 || code == 403 {
-                                        if let Some(info) = parse_vote_json(&vbody) {
-                                            *vote_bg.lock().unwrap() = Some(info);
-                                        }
-                                        if code == 403 {
-                                            rej_bg.store(true, Ordering::Relaxed);
-                                        }
-                                        last_vote_poll = Instant::now();
-                                    } else if code >= 500 {
-                                        let mut slot = pvote_bg.lock().unwrap();
-                                        if slot.is_none() {
-                                            *slot = Some(c);
-                                        }
-                                        ok = false;
-                                    }
-                                }
-                                None => {
-                                    let mut slot = pvote_bg.lock().unwrap();
-                                    if slot.is_none() {
-                                        *slot = Some(c);
-                                    }
-                                    ok = false;
-                                }
-                            }
-                        } else if last_vote_poll.elapsed() >= Duration::from_secs(1) {
-                            match mp_http_exchange(s, &host_hdr, "GET", &vote_poll_path, None, &[]) {
-                                Some((200, vbody, ka)) => {
-                                    keep = ka;
-                                    if let Some(info) = parse_vote_json(&vbody) {
-                                        *vote_bg.lock().unwrap() = Some(info);
-                                    }
-                                    last_vote_poll = Instant::now();
-                                }
-                                Some((code, _, ka)) => {
-                                    keep = ka;
-                                    if code >= 500 {
-                                        ok = false;
-                                    }
-                                }
-                                None => {
-                                    ok = false;
-                                }
-                            }
-                        }
-                    }
-                }
-                if !ok {
-                    stream = None;
-                    *status_bg.lock().unwrap() = (false, 0);
-                    std::thread::sleep(Duration::from_millis(200));
-                } else {
-                    if !keep {
-                        stream = None;
-                    }
-                    let ms = rtt_start.elapsed().as_millis().min(9999) as u32;
-                    *status_bg.lock().unwrap() = (true, ms);
-                    std::thread::sleep(Duration::from_millis(33)); // ~30 Hz
-                }
-            }
-            if let Some(s) = stream.as_mut() {
-                let _ = mp_http_exchange(s, &host_hdr, "POST", &leave_path, None, &[]);
-            }
-        });
-
-        eprintln!("mp: started HTTP/TCP sync [{mode_str}] to {addr_display} (id={id:#x})");
-        Some(Self {
-            tx_state,
-            peers_shared,
-            status_shared,
-            vote_shared,
-            pending_vote,
-            vote_rejected,
-            stop,
-            id,
-            peers: std::collections::HashMap::new(),
-            vote: None,
-            my_vote: None,
-            connected: false,
-            ping_ms: 0,
-            host: addr_display,
-        })
-    }
-
-    fn take_vote_rejected(&mut self) -> bool {
-        self.vote_rejected.swap(false, std::sync::atomic::Ordering::Relaxed)
-    }
-
-    fn cast_vote(&mut self, choice: usize) {
-        if choice < 3 {
-            self.my_vote = Some(choice);
-            *self.pending_vote.lock().unwrap() = Some(MpVoteCmd::Choice(choice));
-        }
-    }
-
-    fn request_set_map(&mut self, map_name: &str) {
-        *self.pending_vote.lock().unwrap() = Some(MpVoteCmd::SetMap(map_name.to_string()));
-    }
-
-    fn step(&mut self, _dt: f32, world_hash: u32, pos: Vec3, rot: Quat, rpm_frac: f32) {
-        let mut pkt = [0u8; MP_PKT_LEN];
-        pkt[0..4].copy_from_slice(&MP_MAGIC);
-        pkt[4..8].copy_from_slice(&self.id.to_le_bytes());
-        pkt[8..12].copy_from_slice(&world_hash.to_le_bytes());
-        let vals = [pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w, rpm_frac];
-        for (i, v) in vals.iter().enumerate() {
-            pkt[12 + i * 4..16 + i * 4].copy_from_slice(&v.to_le_bytes());
-        }
-        *self.tx_state.lock().unwrap() = pkt;
-        let (conn, ping) = *self.status_shared.lock().unwrap();
-        self.connected = conn;
-        self.ping_ms = ping;
-        let map = self.peers_shared.lock().unwrap();
-        self.peers.clear();
-        for (&k, p) in map.iter() {
-            self.peers.insert(k, MpPeer { pos: p.pos, rot: p.rot, rpm_frac: p.rpm_frac, last_seen: p.last_seen });
-        }
-        let next_vote = self.vote_shared.lock().unwrap().clone();
-        if let (Some(prev), Some(next)) = (&self.vote, &next_vote) {
-            if prev.current != next.current || prev.candidates != next.candidates {
-                self.my_vote = None;
-            }
-        }
-        self.vote = next_vote;
-    }
-}
-
-fn mp_should_switch_map(_last_map: Option<&str>, server_map: &str, cur_world: &str) -> bool {
-    server_map != cur_world
-}
-
 fn mp_restart_allowed(in_mp: bool) -> bool {
     !in_mp
 }
@@ -14516,19 +14105,13 @@ fn tab_list_open(in_mp: bool, in_menu: bool, cal_phase: usize, tab_down: bool) -
     in_mp && !in_menu && cal_phase == 0 && tab_down
 }
 
-fn format_pilot_tag(id: u32, is_self: bool) -> String {
-    if is_self {
-        format!("YOU ({:04X})", id & 0xFFFF)
-    } else {
-        format!("PILOT {:04X}", id & 0xFFFF)
-    }
-}
-
 const KAMIKAZE_BLAST_R: f32 = 13.0;
 const KAMIKAZE_CRATER_R: f32 = 8.2;
 const KAMIKAZE_CRATER_DEPTH: f32 = 1.35;
 const KAMIKAZE_MAX_CRATER_DEPTH: f32 = 4.5;
 const KAMIKAZE_PAD_SAFE_R: f32 = 12.0;
+/// pilots start on a ring of this radius around the pad
+const KAMIKAZE_RING_R: f32 = 14.0;
 const KAMIKAZE_DECAL_R: f32 = 13.0;
 const KAMIKAZE_FX_DUR: f32 = 2.0;
 const KAMIKAZE_CAM_DUR: f32 = 3.6;
@@ -14904,6 +14487,9 @@ fn crater_terrain_safe(
     }
 }
 
+// Convenience wrapper kept for the tests only; the production call site passes
+// pad protection, base heights and a depth cap through crater_terrain_safe.
+#[cfg(test)]
 fn crater_terrain(terr: &mut Terrain, relief: &mut Mesh, bpos: Vec3, radius: f32, depth: f32) {
     crater_terrain_safe(terr, relief, bpos, radius, depth, None, None, f32::INFINITY);
 }
@@ -15377,15 +14963,22 @@ async fn main() {
     let mut stick_sm = [0.0f32; 3];
     let mut rc_held = [0.0f32; 4];
     let mut rc_rxloss = false;
-    let mut mp_client: Option<MpClient> = None;
+    let mut mp_profile = net::Profile::load();
+    // the row being typed into: false the name, true the address
+    let mut mp_edit: Option<(bool, String)> = None;
+    let mut mp_client: Option<net::NetClient> = None;
     let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE
     let mut mp_notice_t = 0.0f32;
     let mut mp_notice_txt = String::new();
-    let mut mp_last_map: Option<String> = None;
-    let mut mp_expect_map: Option<(String, f32)> = None;
-    let mut mp_pick_solo_map = false;
+    // dev hook: TRYP_MP=<mode> joins a server at once (TRYP_MP_HOST)
+    if let Some(m) = std::env::var("TRYP_MP").ok().and_then(|v| v.parse::<u8>().ok()) {
+        mp_mode = m.min(2);
+        mp_client = Some(net::NetClient::connect(&mp_profile.host_for(mp_mode), mp_mode, &mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt)));
+    }
     let mut explosions: Vec<(Vec3, f32)> = Vec::new();
     let mut blast_cam: Option<BlastCam> = None;
+    let mut chase_yaw = 0.0f32;
+    let mut chase_init = false;
     let mut kami_targets: Vec<KamiTarget> = Vec::new();
     let mut kami_safe_t = 0.0f32;
     let mut debris: Vec<(Vec3, Vec3, Vec3, Color, f32)> = Vec::new();
@@ -15691,7 +15284,16 @@ async fn main() {
             "SELECT MAP",
             "QUIT",
         ],
-        &["RACING SERVER", "FREESTYLE SERVER", "KAMIKAZE SERVER", "RANKED", "QUIT"],
+        &[
+            "RACING SERVER",
+            "FREESTYLE SERVER",
+            "KAMIKAZE SERVER",
+            "PILOT NAME",
+            "SERVER ADDRESS",
+            "LEAVE SERVER",
+            "RANKED",
+            "QUIT",
+        ],
         &["TRACK EDITOR", "CHALLENGE EDITOR", "QUIT"],
         &[
             "AUDIO",
@@ -15734,8 +15336,9 @@ async fn main() {
     let mut last_course: Option<(String, String)> = None;
     let mut info_from = String::new();
     let mut info_scroll = 0usize;
-    // a page is always the newest version, and closing it is up to the player
-    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "QUIT");
+    // a page is always the newest version, closing it is up to the player, and
+    // it plays on the server it came from
+    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "QUIT" | "SERVER ADDRESS");
     let upd_state = std::sync::Arc::new(Mutex::new(UpdateState::default()));
     let mut upd_restart_t = 0.0f32;
     // CREATION tab track editor
@@ -16337,7 +15940,40 @@ async fn main() {
             paused = true; // headless shot of the pause overlay
             eprintln!("pause forced by env");
         }
-        if countdown > 0.0 && !menu && !paused && !photo {
+        // messages from the server; everybody flies its map
+        let mut mp_reset = false;
+        let mut mp_hold = false;
+        if let Some(mp) = mp_client.as_mut() {
+            mp.poll(dt);
+            mp.set_profile(&mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt));
+            let wanted = mp.map_to_load().map(|m| worlds.iter().position(|w| w.world == m).ok_or(m));
+            if let Some(Err(m)) = wanted {
+                mp_notice_txt = format!("UPDATE THE GAME TO FLY ON {}", m.to_uppercase());
+                mp_notice_t = 1.0;
+            }
+            if let Some(Ok(wi)) = wanted {
+                sel_world = wi;
+                sel_course = 0;
+                race_mode = if mp_mode == 0 { 0 } else { 1 };
+                training = false;
+                use_custom = false;
+                spectate = false;
+                photo = false;
+                start_race = true;
+                mp_notice_txt = format!("MAP  {}", worlds[wi].world.to_uppercase());
+                mp_notice_t = 2.6;
+                eprintln!("mp: synced world to {}", worlds[wi].world);
+            }
+            mp_reset = mp.new_round();
+            if mp.racing() && countdown > 0.0 {
+                // the start is the same moment for everybody
+                match mp.start_in() {
+                    Some(t) => countdown = t.max(0.0) + dt,
+                    None => mp_hold = true,
+                }
+            }
+        }
+        if countdown > 0.0 && !menu && !paused && !photo && !mp_hold {
             countdown -= dt;
             drone.racing = false;
             let c = countdown.ceil() as i32;
@@ -16702,10 +16338,29 @@ async fn main() {
                 }
             }
         }
+        // typing a name or an address keeps every key to itself
+        let typing = mp_edit.is_some();
+        if let Some((addr, text)) = mp_edit.as_mut() {
+            let done = net::edit_text(text, if *addr { 80 } else { net::proto::MAX_NAME });
+            if done == Some(true) {
+                let t = net::proto::clean_text(text, 80);
+                match (*addr, t.is_empty()) {
+                    (true, true) => mp_profile.host = net::DEFAULT_HOST.to_string(),
+                    (true, false) => mp_profile.host = t,
+                    (false, false) => mp_profile.name = t,
+                    _ => {}
+                }
+                mp_profile.save();
+            }
+            if done.is_some() || !menu {
+                mp_edit = None;
+            }
+            bind_captured = true;
+        }
         // main-menu input: arrows/W-S to pick, Enter/Space/click to launch.
         // cal_was: the frame calibration ends (save/skip) must not leak its
         // ENTER/click into the menu, or saving calibration launches a race
-        if menu && cal_phase == 0 && !cal_was {
+        if menu && cal_phase == 0 && !cal_was && !typing {
             // issue #124: while a bind row is armed the next key press
             // becomes the new binding (Escape cancels); the key press is
             // consumed so it does not also navigate the list
@@ -16873,7 +16528,7 @@ async fn main() {
                     eprintln!("pad_binds: {} <- BTN {btn}", PAD_BIND_NAMES[row]);
                 }
             }
-            bind_captured = was_binding;
+            bind_captured |= was_binding;
             if menu_sub == 14 {
                 let (sw, sh) = (screen_width(), screen_height());
                 let (mx, my) = mouse_position();
@@ -16982,7 +16637,16 @@ async fn main() {
                 }
             }
             let items: Vec<String> = if menu_sub == 0 {
-                MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).map(|s| s.to_string()).collect()
+                MENU_TAB_ITEMS[menu_tab]
+                    .iter()
+                    .filter(|s| shown_row(s))
+                    .map(|s| match (*s, &mp_edit) {
+                        ("PILOT NAME", Some((false, t))) | ("SERVER ADDRESS", Some((true, t))) => format!("{s:<16}{t}_"),
+                        ("PILOT NAME", _) => format!("{s:<16}{}", mp_profile.name),
+                        ("SERVER ADDRESS", _) => format!("{s:<16}{}", mp_profile.host),
+                        _ => s.to_string(),
+                    })
+                    .collect()
             } else if menu_sub == 1 {
                 wl_of(list_free)
                     .iter()
@@ -17315,7 +16979,7 @@ async fn main() {
                     );
                 }
                 if menu_sub == 0 {
-                    let row = items[act].as_str().to_string();
+                    let row = MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).nth(act).unwrap().to_string();
                     if row == "QUIT" {
                         recorder.close();
                         std::process::exit(0);
@@ -17428,42 +17092,19 @@ async fn main() {
                                 menu_sel = 0;
                                 info_scroll = 0;
                             }
-                            "RACING SERVER" => {
-                                let host = std::env::var("TRYP_MP_HOST_RACING")
-                                    .or_else(|_| std::env::var("TRYP_MP_HOST"))
-                                    .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
-                                mp_mode = 0;
-                                mp_last_map = None;
-                                mp_expect_map = None;
-                                mp_pick_solo_map = false;
-                                mp_client = MpClient::connect(&host, mp_mode);
-                                race_mode = 0;
-                                start_race = true;
+                            "RACING SERVER" | "FREESTYLE SERVER" | "KAMIKAZE SERVER" => {
+                                // the race starts when the server has told its map
+                                mp_mode = act as u8;
+                                mp_client = Some(net::NetClient::connect(
+                                    &mp_profile.host_for(mp_mode),
+                                    mp_mode,
+                                    &mp_profile.name,
+                                    net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt),
+                                ));
                             }
-                            "FREESTYLE SERVER" => {
-                                let host = std::env::var("TRYP_MP_HOST_FREESTYLE")
-                                    .or_else(|_| std::env::var("TRYP_MP_HOST"))
-                                    .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
-                                mp_mode = 1;
-                                mp_last_map = None;
-                                mp_expect_map = None;
-                                mp_pick_solo_map = false;
-                                mp_client = MpClient::connect(&host, mp_mode);
-                                race_mode = 1;
-                                start_race = true;
-                            }
-                            "KAMIKAZE SERVER" => {
-                                let host = std::env::var("TRYP_MP_HOST_KAMIKAZE")
-                                    .or_else(|_| std::env::var("TRYP_MP_HOST"))
-                                    .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
-                                mp_mode = 2;
-                                mp_last_map = None;
-                                mp_expect_map = None;
-                                mp_pick_solo_map = false;
-                                mp_client = MpClient::connect(&host, mp_mode);
-                                race_mode = 1;
-                                start_race = true;
-                            }
+                            "PILOT NAME" => mp_edit = Some((false, mp_profile.name.clone())),
+                            "SERVER ADDRESS" => mp_edit = Some((true, mp_profile.host.clone())),
+                            "LEAVE SERVER" => mp_client = None,
                             _ => {
                                 race_mode = 0;
                                 start_race = true;
@@ -17485,19 +17126,7 @@ async fn main() {
                 } else if menu_sub == 1 {
                     let wl = wl_of(list_free);
                     if let Some(&wi) = wl.get(act) {
-                        if mp_pick_solo_map {
-                            mp_pick_solo_map = false;
-                            sel_world = wi;
-                            sel_course = 0;
-                            let target = worlds[wi].world.clone();
-                            if let Some(mp) = mp_client.as_mut() {
-                                mp.request_set_map(&target);
-                            }
-                            mp_expect_map = Some((target.clone(), get_time() as f32 + 3.0));
-                            mp_last_map = Some(target);
-                            race_mode = if mp_mode == 0 { 0 } else { 1 };
-                            start_race = true;
-                        } else if list_free {
+                        if list_free {
                             // freestyle worlds fly straight into freestyle
                             mp_client = None;
                             sel_world = wi;
@@ -17680,6 +17309,9 @@ async fn main() {
                 } else {
                     Vec::new()
                 };
+                if let Some(mp) = mp_client.as_mut() {
+                    mp.loaded(&w.world, &kami_targets);
+                }
                 furns = if race_mode == 1 {
                     Vec::new()
                 } else {
@@ -17723,7 +17355,13 @@ async fn main() {
                     );
                 }
                 // the pad sits on the ground in every world, not at y = 0
-                place_on_pad(&mut drone, &terrain);
+                place_on_pad_mp(
+                    &mut drone,
+                    &terrain,
+                    mp_client.as_ref().map_or(0, |m| m.seat()),
+                    mp_mode,
+                    mp_client.is_some(),
+                );
                 if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
                     drone.pos = at;
                 }
@@ -17754,13 +17392,13 @@ async fn main() {
                     gates.len()
                 );
             }
-        if is_key_pressed(KeyCode::C) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.camera)) { fpv = !fpv; }
-        if is_key_pressed(KeyCode::V) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.acro_mode)) { drone.acro = !drone.acro; }
-        if is_key_pressed(KeyCode::B) {
+        if (!typing && is_key_pressed(KeyCode::C)) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.camera)) { fpv = !fpv; }
+        if (!typing && is_key_pressed(KeyCode::V)) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.acro_mode)) { drone.acro = !drone.acro; }
+        if !typing && is_key_pressed(KeyCode::B) {
             wind_preset = (wind_preset + 1) % WIND_PRESET_NAMES.len();
             eprintln!("wind preset: {}", WIND_PRESET_NAMES[wind_preset]);
         }
-        if is_key_pressed(KeyCode::X) {
+        if !typing && is_key_pressed(KeyCode::X) {
             rate_profile = (rate_profile + 1) % RATE_PROFILE_NAMES.len();
             eprintln!("rates profile: {}", RATE_PROFILE_NAMES[rate_profile]);
         }
@@ -17887,11 +17525,12 @@ async fn main() {
         if mp_notice_t > 0.0 {
             mp_notice_t = (mp_notice_t - dt).max(0.0);
         }
-        if (is_key_pressed(KeyCode::R) || pad_btn_pressed(pad_pressed_mask, pad_binds.restart))
-            && !menu
-            && cal_phase == 0
+        if mp_reset
+            || (is_key_pressed(KeyCode::R) || pad_btn_pressed(pad_pressed_mask, pad_binds.restart))
+                && !menu
+                && cal_phase == 0
         {
-            if mp_restart_allowed(mp_client.is_some()) {
+            if mp_reset || mp_restart_allowed(mp_client.is_some()) {
                 drone = Drone::new();
                 drift_t = 0.0;
                 place_on_pad(&mut drone, &terrain);
@@ -17976,6 +17615,9 @@ async fn main() {
                 &mut foliage_dirty,
                 &mut kami_bldg_dirty,
             );
+            if let Some(mp) = mp_client.as_mut() {
+                mp.send_blast(bpos, &kami_targets);
+            }
             kami_world_dirty = true;
             kami_blasted_this_frame = true;
             drone.crash(28.0, Vec3::Y);
@@ -17989,12 +17631,73 @@ async fn main() {
             });
             eprintln!("kamikaze: detonation at {bpos:?} (destroyed {hit_n} objects)!");
         }
+        // the other pilots' blasts, and being caught in one
+        if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 2 && !paused) {
+            let begin = net::clock();
+            while let Some(b) = mp.next_blast() {
+                let (n_fx, n_debris) = (explosions.len(), debris.len());
+                kamikaze_detonate_world(
+                    b.pos,
+                    &mut explosions,
+                    &mut debris,
+                    &mut debris_seed,
+                    &mut obstacles,
+                    &mut furns,
+                    &mut landmarks,
+                    &mut structs,
+                    &mut gates,
+                    &mut [],
+                    &mut rocks_src,
+                    &mut terrain,
+                    &mut relief_src,
+                    Some(&base_terrain_h),
+                    Some((active_pad().0, KAMIKAZE_PAD_SAFE_R)),
+                    &mut decals,
+                    cur_pal.snow,
+                    get_time() as f32,
+                    &mut foliage_dirty,
+                    &mut kami_bldg_dirty,
+                );
+                kami_world_dirty = true;
+                if b.old {
+                    // only its traces are left
+                    explosions.truncate(n_fx);
+                    debris.truncate(n_debris);
+                    if net::clock() - begin < 0.008 {
+                        continue;
+                    }
+                    break;
+                }
+                net::destroy_targets(&b, &mut kami_targets, &mut debris, &mut debris_seed);
+                let near = (1.0 - b.pos.distance(drone.pos) / 160.0).max(0.0);
+                shake = shake.max(0.4 * near * near);
+                if let Some(sn) = pick(&snd_crash, pan_slot(0.0)).filter(|_| near > 0.0) {
+                    macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.6 * near * mv * v_crash });
+                }
+                // the rest of them in the next frames
+                break;
+            }
+            if let Some(who) = mp.take_hit().filter(|_| drone.crash_t <= 0.0) {
+                // no blast of one's own on top
+                kami_blasted_this_frame = true;
+                shake = 0.45;
+                hit_flash = 0.35;
+                drone.crash(28.0, Vec3::Y);
+                drone.crash_t = KAMIKAZE_CAM_DUR;
+                blast_cam = Some(BlastCam { pos: drone.pos, t: 0.0, yaw: drone.yaw() + 0.45, thr0: thr, destroyed: 0 });
+                mp_notice_txt = format!("TAKEN OUT BY {who}");
+                mp_notice_t = 2.6;
+            }
+        }
         if !paused {
             if kami_safe_t > 0.0 {
                 kami_safe_t = (kami_safe_t - dt).max(0.0);
             }
             if mp_client.is_some() && mp_mode == 2 {
                 step_kamikaze_targets(&mut kami_targets, &terrain, dt);
+                if let Some(mp) = &mp_client {
+                    mp.sync_targets(&mut kami_targets, &terrain);
+                }
             }
             if let Some(bc) = blast_cam.as_mut() {
                 bc.t += dt;
@@ -18068,74 +17771,33 @@ async fn main() {
                     active_spec,
                 );
                 if drone.ev_respawn && mp_client.is_some() && mp_mode == 2 {
+                    let pid = mp_client.as_ref().map_or(0, |m| m.seat());
+                    place_on_pad_mp(&mut drone, &terrain, pid, mp_mode, true);
                     kami_safe_t = 0.6;
                 }
             }
             if let Some(mp) = mp_client.as_mut() {
-                let room_key = format!("{}:{mp_mode}", cur_pal.world);
-                mp.step(dt, world_hash_u32(&room_key), drone.pos, drone.rot, drone.rpm / RPM_FULL);
-                // Vote hotkeys while holding TAB in multiplayer (all map changes go through the 3-choice vote).
+                // Votes and quick messages while holding TAB.
                 if !menu && cal_phase == 0 && is_key_down(KeyCode::Tab) {
-                    if is_key_pressed(KeyCode::Key1) {
-                        mp.cast_vote(0);
-                        mp_notice_txt = "VOTED FOR MAP #1".to_string();
-                        mp_notice_t = 1.6;
-                    } else if is_key_pressed(KeyCode::Key2) {
-                        mp.cast_vote(1);
-                        mp_notice_txt = "VOTED FOR MAP #2".to_string();
-                        mp_notice_t = 1.6;
-                    } else if is_key_pressed(KeyCode::Key3) {
-                        mp.cast_vote(2);
-                        mp_notice_txt = "VOTED FOR MAP #3".to_string();
-                        mp_notice_t = 1.6;
-                    }
-                }
-                // Apply server map changes so every pilot stays on the single active server map.
-                if mp.take_vote_rejected() {
-                    mp_expect_map = None;
-                    mp_last_map = mp.vote.as_ref().map(|v| v.current.clone());
-                    mp_notice_txt = "MAP CHANGES REQUIRE A VOTE ([TAB] + 1/2/3)".to_string();
-                    mp_notice_t = 2.6;
-                }
-                if let Some(ref v) = mp.vote {
-                    let now_t = get_time() as f32;
-                    let waiting_for_pick = if let Some((ref tgt, deadline)) = mp_expect_map {
-                        if &v.current == tgt || now_t >= deadline {
-                            mp_expect_map = None;
-                            false
-                        } else {
-                            true
+                    for (i, k) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3].into_iter().enumerate() {
+                        if is_key_pressed(k) {
+                            mp.cast_vote(i);
+                            mp_notice_txt = format!("VOTED FOR MAP #{}", i + 1);
+                            mp_notice_t = 1.6;
                         }
-                    } else {
-                        false
-                    };
-                    if !waiting_for_pick {
-                        let first_sync = mp_last_map.is_none();
-                        let switch = mp_should_switch_map(mp_last_map.as_deref(), &v.current, &cur_pal.world);
-                        mp_last_map = Some(v.current.clone());
-                        if switch {
-                            if let Some(wi) = worlds.iter().position(|w| w.world == v.current) {
-                                sel_world = wi;
-                                sel_course = 0;
-                                race_mode = if mp_mode == 0 { 0 } else { 1 };
-                                start_race = true;
-                                mp_notice_txt = if first_sync {
-                                    format!("SYNCED TO {}", v.current.to_uppercase())
-                                } else {
-                                    format!("MAP CHANGED TO {}", v.current.to_uppercase())
-                                };
-                                mp_notice_t = 2.6;
-                                eprintln!("mp: synced world to {} (first_sync={first_sync})", v.current);
-                            }
+                    }
+                    for (k, t) in [KeyCode::Key4, KeyCode::Key5, KeyCode::Key6, KeyCode::Key7, KeyCode::Key8].into_iter().zip(net::QUICK_CHAT) {
+                        if is_key_pressed(k) {
+                            mp.chat(t);
                         }
                     }
                 }
                 // Kamikaze mode: ramming another pilot's drone or a moving target triggers a blast + env destruction!
                 if mp_mode == 2 && drone.crash_t <= 0.0 && kami_safe_t <= 0.0 && !kami_blasted_this_frame {
                     let mut hit_pos: Option<(Vec3, Vec3)> = None;
-                    for peer in mp.peers.values() {
-                        let d = drone.pos - peer.pos;
-                        if d.length() < 2.0 {
+                    for pose in mp.peers.values().filter_map(|p| p.now).filter(|p| p.flags & net::proto::F_CRASHED == 0) {
+                        let d = drone.pos - pose.pos;
+                        if d.length() < 4.5 {
                             hit_pos = Some((drone.pos, d.try_normalize().unwrap_or(Vec3::Y)));
                             break;
                         }
@@ -18175,6 +17837,7 @@ async fn main() {
                             &mut foliage_dirty,
                             &mut kami_bldg_dirty,
                         );
+                        mp.send_blast(bpos, &kami_targets);
                         kami_world_dirty = true;
                         kami_blasted_this_frame = true;
                         drone.crash(28.0, n);
@@ -18315,6 +17978,12 @@ async fn main() {
                 }
             }
         }
+        if let Some(mp) = mp_client.as_mut() {
+            let near_pad = drone.pos.distance(active_pad().0) < KAMIKAZE_RING_R + 4.0;
+            let safe = mp_mode == 2 && (kami_safe_t > 0.0 || near_pad);
+            let flags = if safe { net::proto::F_SAFE } else { 0 } | if menu { net::proto::F_MENU } else { 0 };
+            mp.send_state(&drone, gates.len(), flags, [rol, pit, yw]);
+        }
         // dev hook: TRYP_WASH_LOW=1 pins the quad 1.2 m above the ground once
         // the race is live (prop-wash verification, issues #34/#86)
         if wash_low && drone.racing {
@@ -18391,6 +18060,9 @@ async fn main() {
                     &mut foliage_dirty,
                     &mut kami_bldg_dirty,
                 );
+                if let Some(mp) = mp_client.as_mut() {
+                    mp.send_blast(drone.pos, &kami_targets);
+                }
                 kami_world_dirty = true;
                 drone.crash_t = KAMIKAZE_CAM_DUR;
                 blast_cam = Some(BlastCam {
@@ -18542,10 +18214,12 @@ async fn main() {
         }
         // auto-restart a few seconds after the finish so the ghost of the
         // Wait for player click / Enter / Space to continue after finishing a race
+        // (on a racing server the next race comes by itself)
         if drone.finished
             && !spectate
             && !menu
             && !paused
+            && !mp_client.as_ref().is_some_and(|mp| mp.racing())
             && finish_wall.map_or(false, |w| w.elapsed().as_secs_f32() > 0.35)
             && (is_mouse_button_pressed(MouseButton::Left)
                 || is_key_pressed(KeyCode::Enter)
@@ -18979,13 +18653,26 @@ async fn main() {
             cam.fovy = FOV_LEVELS[set_fov].to_radians()
                 + if set_dyn_fov { (drone.vel.length() * 0.012).min(0.22) } else { 0.0 };
         } else {
-            // chase follows the heading, level: trailing the full body
-            // axis parked the camera under the quad and aimed it at the
-            // ground whenever the nose was down (i.e. whenever flying fast)
-            let hf = Vec3::new(-d_yaw.sin(), 0.0, -d_yaw.cos());
-            cam.position = drone.pos - hf * 1.6 + Vec3::Y * 0.55;
-            cam.target = drone.pos + hf * 0.4;
-            cam.up = Vec3::new(0.0, 1.0, 0.0);
+            // Fixed-distance 3rd-person chase camera: always strictly behind the
+            // drone's horizontal heading at a constant radius (never stretches,
+            // never flips in front on pitch/roll).
+            let fwd_h = Vec3::new(fwd.x, 0.0, fwd.z);
+            let target_yaw = if fwd_h.length_squared() > 0.06 {
+                fwd_h.x.atan2(fwd_h.z)
+            } else {
+                chase_yaw
+            };
+            if !chase_init {
+                chase_yaw = target_yaw;
+                chase_init = true;
+            } else {
+                let diff = (target_yaw - chase_yaw).sin().atan2((target_yaw - chase_yaw).cos());
+                chase_yaw += diff * (1.0 - (-10.0 * dt).exp());
+            }
+            let hf = Vec3::new(chase_yaw.sin(), 0.0, chase_yaw.cos());
+            cam.position = drone.pos - hf * 2.0 + Vec3::Y * 0.62;
+            cam.target = drone.pos + hf * 0.5 + Vec3::Y * 0.05;
+            cam.up = Vec3::Y;
             cam.fovy = 70f32.to_radians();
         }
         // finish: break to a 3D side-view camera and smoothly zoom in on the drone
@@ -19831,11 +19518,19 @@ async fn main() {
         // top is amber while the countdown runs, green at GO.
         if race_mode != 1 {
             let (pad, pad_yaw) = active_pad();
-            let base_y = pad.y - 0.075;
             let default_pad = pad == Vec3::ZERO && pad_yaw == 0.0;
             let arch_shift = if default_pad { 0.0 } else { 33.0 };
-            let m_pad = Mat4::from_translation(Vec3::new(pad.x, base_y, pad.z))
-                * Mat4::from_rotation_y(pad_yaw);
+            let arch_local_z = arch_shift - 40.0;
+            let rot_y = Mat4::from_rotation_y(pad_yaw);
+            let arch_world = Vec3::new(pad.x, pad.y, pad.z) + (rot_y * Vec3::new(0.0, 0.0, arch_local_z).extend(1.0)).truncate();
+            // Sample the ground under both posts and sink base_y slightly into the slope
+            // so the arch never floats over dips or uneven terrain.
+            let left_w = arch_world + (rot_y * Vec3::new(-4.0, 0.0, 0.0).extend(1.0)).truncate();
+            let right_w = arch_world + (rot_y * Vec3::new(4.0, 0.0, 0.0).extend(1.0)).truncate();
+            let g_left = terrain.height(left_w.x, left_w.z);
+            let g_right = terrain.height(right_w.x, right_w.z);
+            let base_y = g_left.min(g_right) - 0.15;
+            let m_pad = Mat4::from_translation(Vec3::new(pad.x, base_y, pad.z)) * rot_y;
             let m_arch = m_pad * Mat4::from_translation(Vec3::new(0.0, 0.0, arch_shift));
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_arch);
             for (c, sz) in start_arch_frame() {
@@ -20142,20 +19837,9 @@ async fn main() {
             let a = (dlife / 1.2).clamp(0.0, 1.0);
             draw_cube(dpos, dsz, None, Color::new(dcol.r, dcol.g, dcol.b, a));
         }
-        // Remote multiplayer drones (share one props mesh per frame instead of rebuilding per peer)
-        if let Some(mp) = &mp_client {
-            if !mp.peers.is_empty() {
-                let p_props = build_props_custom(get_time() as f32 * 40.0, 0.45, set_drone_build);
-                let vs = DRONE_SPECS[set_drone_class].vis_scale;
-                for peer in mp.peers.values() {
-                    let pm = Mat4::from_rotation_translation(peer.rot, peer.pos)
-                        * Mat4::from_scale(Vec3::splat(vs));
-                    unsafe { get_internal_gl() }.quad_gl.push_model_matrix(pm);
-                    quad_mesh.draw();
-                    draw_mesh(&p_props);
-                    unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
-                }
-            }
+        // Remote multiplayer drones, each with its own airframe
+        if let Some(mp) = mp_client.as_mut() {
+            mp.draw_peers(cam.position, drone.pos, set_night);
         }
         // drone model (chase view / finish 3D side-view): one airframe mesh
         // built on config change + per-frame props, both under the drone's model matrix
@@ -20811,32 +20495,29 @@ async fn main() {
         }
         if let Some(mp) = &mp_client {
             if !menu {
-                let m_lbl = match mp_mode {
-                    0 => "RACING",
-                    1 => "FREESTYLE",
-                    _ => "KAMIKAZE",
-                };
-                let conn_lbl = if mp.connected { "ONLINE" } else { "CONNECTING" };
+                mp.draw_tags(cam.matrix(), cam.position, drone.pos);
+                mp.draw_hud(gates.len());
+                mp.draw_results();
                 let extra_txt = if mp_mode == 2 && !kami_targets.is_empty() {
                     let alive = kami_targets.iter().filter(|t| t.alive).count();
                     format!(" · TARGETS {alive}/{}", kami_targets.len())
                 } else {
                     String::new()
                 };
-                hud_text(
-                    &format!(
-                        "MP [{m_lbl} · {conn_lbl}]: {} PILOTS{extra_txt} · HOLD [TAB] LIST",
-                        mp.peers.len() + 1
-                    ),
-                    16.0,
-                    sh - 48.0,
-                    16.0,
-                    if mp.connected {
-                        Color::new(0.45, 1.0, 0.6, 0.92)
-                    } else {
-                        Color::new(1.0, 0.78, 0.25, 0.92)
-                    },
-                );
+                let m_lbl = net::mode_name(mp_mode);
+                let (txt, col) = if mp.online() {
+                    (
+                        format!("MP [{m_lbl} · {} ms]: {} PILOTS{extra_txt} · HOLD [TAB] LIST", mp.ping_ms(), mp.peers.len() + 1),
+                        Color::new(0.45, 1.0, 0.6, 0.92),
+                    )
+                } else {
+                    (format!("MP [{m_lbl}]: {}", mp.status), Color::new(1.0, 0.78, 0.25, 0.92))
+                };
+                hud_text(&txt, 16.0, 126.0, 16.0, col);
+                if let Some(note) = mp.race_note(false).filter(|_| !drone.finished) {
+                    let nw = measure_text(&note, None, 24, 1.0).width;
+                    hud_text(&note, (sw - nw) * 0.5, sh * 0.17, 24.0, Color::new(0.55, 0.9, 1.0, 1.0));
+                }
             }
             if mp_notice_t > 0.0 && !menu {
                 let note = if mp_notice_txt.is_empty() {
@@ -20852,123 +20533,6 @@ async fn main() {
                     22.0,
                     Color::new(1.0, 0.45, 0.25, (mp_notice_t / 0.5).clamp(0.0, 1.0)),
                 );
-            }
-            if tab_list_open(true, menu, cal_phase, is_key_down(KeyCode::Tab)) {
-                let m_lbl = match mp_mode {
-                    0 => "RACING",
-                    1 => "FREESTYLE",
-                    _ => "KAMIKAZE",
-                };
-                let mut peer_ids: Vec<u32> = mp.peers.keys().copied().collect();
-                peer_ids.sort_unstable();
-                let max_peers = 10usize;
-                let shown_peers = peer_ids.len().min(max_peers);
-                let extra = peer_ids.len().saturating_sub(max_peers);
-                let rows = 1 + shown_peers + usize::from(extra > 0);
-                let vote_h = if mp.vote.is_some() { 112.0 } else { 0.0 };
-                let pw = 620.0f32.min(sw - 32.0);
-                let row_h = 28.0f32;
-                let ph = 114.0 + rows as f32 * row_h + vote_h;
-                let px = (sw - pw) * 0.5;
-                let py = (sh - ph) * 0.5;
-                let accent = if mp.connected {
-                    Color::new(0.45, 1.0, 0.6, 0.85)
-                } else {
-                    Color::new(1.0, 0.78, 0.25, 0.85)
-                };
-                draw_rectangle(px, py, pw, ph, Color::new(0.04, 0.06, 0.09, 0.90));
-                draw_rectangle_lines(px, py, pw, ph, 1.5, accent);
-                let header = format!("MULTIPLAYER  ·  {m_lbl}  ·  {}", cur_pal.world.to_uppercase());
-                draw_text(&header, px + 18.0, py + 30.0, 22.0, WHITE);
-                let state_txt = if mp.connected { "ONLINE" } else { "CONNECTING..." };
-                let sub = format!("{}  ·  {} PILOTS  ·  {state_txt}", mp.host, mp.peers.len() + 1);
-                draw_text(&sub, px + 18.0, py + 52.0, 15.0, accent);
-
-                let (c_pilot, c_dist, c_alt, c_stat, c_ping) =
-                    (px + 18.0, px + 210.0, px + 300.0, px + 390.0, px + pw - 96.0);
-                let hy = py + 76.0;
-                let hdr_col = Color::new(0.60, 0.68, 0.75, 0.95);
-                draw_text("PILOT", c_pilot, hy, 14.0, hdr_col);
-                draw_text("DIST", c_dist, hy, 14.0, hdr_col);
-                draw_text("ALT", c_alt, hy, 14.0, hdr_col);
-                draw_text("STATUS", c_stat, hy, 14.0, hdr_col);
-                draw_text("PING", c_ping, hy, 14.0, hdr_col);
-                draw_line(px + 14.0, hy + 6.0, px + pw - 14.0, hy + 6.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
-
-                // Row 0: local pilot (self)
-                let ry0 = hy + 28.0;
-                let self_agl = (drone.pos.y - terrain.floor(drone.pos)).max(0.0);
-                let self_status = if drone.crash_t > 0.0 {
-                    "CRASHED"
-                } else if drone.finished {
-                    "FINISHED"
-                } else if !drone.armed {
-                    "DISARMED"
-                } else if drone.on_pad {
-                    "ARMED"
-                } else {
-                    "FLYING"
-                };
-                let self_ping = if mp.connected { format!("{} ms", mp.ping_ms) } else { "—".to_string() };
-                draw_rectangle(px + 10.0, ry0 - 18.0, pw - 20.0, 24.0, Color::new(0.45, 1.0, 0.6, 0.10));
-                let self_col = Color::new(0.45, 1.0, 0.6, 1.0);
-                draw_text(&format_pilot_tag(mp.id, true), c_pilot, ry0, 17.0, self_col);
-                draw_text("—", c_dist, ry0, 17.0, self_col);
-                draw_text(&format!("{self_agl:.0} m"), c_alt, ry0, 17.0, self_col);
-                draw_text(self_status, c_stat, ry0, 17.0, self_col);
-                draw_text(&self_ping, c_ping, ry0, 17.0, self_col);
-
-                // Remote peers
-                for (idx, pid) in peer_ids.iter().take(shown_peers).enumerate() {
-                    let p = &mp.peers[pid];
-                    let ry = ry0 + (idx + 1) as f32 * row_h;
-                    let dist = (p.pos - drone.pos).length();
-                    let agl = (p.pos.y - terrain.height(p.pos.x, p.pos.z)).max(0.0);
-                    let status = if p.rpm_frac > 0.15 { "FLYING" } else { "IDLE" };
-                    let age_ms = p.last_seen.elapsed().as_millis();
-                    let age_lbl = if age_ms < 1000 { format!("{age_ms} ms") } else { format!("{:.1} s", age_ms as f32 / 1000.0) };
-                    let col = Color::new(0.86, 0.90, 0.95, 1.0);
-                    draw_text(&format_pilot_tag(*pid, false), c_pilot, ry, 17.0, col);
-                    draw_text(&format!("{dist:.0} m"), c_dist, ry, 17.0, col);
-                    draw_text(&format!("{agl:.0} m"), c_alt, ry, 17.0, col);
-                    draw_text(status, c_stat, ry, 17.0, col);
-                    draw_text(&age_lbl, c_ping, ry, 17.0, Color::new(0.65, 0.75, 0.82, 0.95));
-                }
-                if extra > 0 {
-                    let ry = ry0 + (1 + shown_peers) as f32 * row_h;
-                    draw_text(
-                        &format!("+ {extra} more pilots"),
-                        c_pilot,
-                        ry,
-                        15.0,
-                        Color::new(0.65, 0.72, 0.80, 0.85),
-                    );
-                }
-                if let Some(ref v) = mp.vote {
-                    let vy = py + ph - 118.0;
-                    draw_line(px + 14.0, vy, px + pw - 14.0, vy, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
-                    let vhdr = if v.online <= 1 {
-                        format!("MAP VOTE ({}/{} NEEDED)  ·  PRESS [1] / [2] / [3]", v.needed, v.online)
-                    } else {
-                        format!("MAP VOTE (51% = {}/{} VOTES)  ·  PRESS [1] / [2] / [3]", v.needed, v.online)
-                    };
-                    draw_text(&vhdr, px + 18.0, vy + 20.0, 14.0, accent);
-                    for i in 0..3 {
-                        let row_y = vy + 42.0 + i as f32 * 22.0;
-                        let picked = mp.my_vote == Some(i);
-                        let lbl = format!("[{}] {}", i + 1, v.candidates[i].to_uppercase());
-                        let frac = (v.votes[i] as f32 / v.needed.max(1) as f32).clamp(0.0, 1.0);
-                        let bx = px + 260.0;
-                        let bw = pw - 350.0;
-                        draw_rectangle(bx, row_y - 12.0, bw, 13.0, Color::new(0.12, 0.16, 0.22, 1.0));
-                        draw_rectangle(bx, row_y - 12.0, bw * frac, 13.0, if picked { Color::new(0.45, 1.0, 0.6, 0.9) } else { Color::new(0.35, 0.72, 0.95, 0.85) });
-                        let col = if picked { Color::new(0.45, 1.0, 0.6, 1.0) } else { WHITE };
-                        draw_text(&lbl, px + 18.0, row_y, 16.0, col);
-                        draw_text(&format!("{}/{}", v.votes[i], v.needed), bx + bw + 12.0, row_y, 15.0, col);
-                    }
-                }
-                let foot = "HOLD [TAB] TO VIEW  ·  RESTART DISABLED IN MULTIPLAYER";
-                draw_text(foot, px + 18.0, py + ph - 12.0, 13.0, Color::new(0.60, 0.68, 0.75, 0.85));
             }
         }
         if rc_rxloss && !menu && blink {
@@ -21371,7 +20935,7 @@ async fn main() {
                 Color::new(0.95, 0.3, 0.25, 1.0),
             );
         }
-        if countdown > 0.0 {
+        if countdown > 0.0 && !mp_hold {
             let n = countdown.ceil() as i32;
             hud_text(
                 &format!("{}", n),
@@ -21436,10 +21000,10 @@ async fn main() {
                     Color::new(0.5, 0.9, 1.0, 1.0),
                 );
             } else {
-                let prompt = "CLICK OR PRESS ENTER / SPACE TO CONTINUE";
-                let pw = measure_text(prompt, None, 20, 1.0).width;
+                let prompt = mp_client.as_ref().and_then(|mp| mp.race_note(true)).unwrap_or("CLICK OR PRESS ENTER / SPACE TO CONTINUE".to_string());
+                let pw = measure_text(&prompt, None, 20, 1.0).width;
                 hud_text(
-                    prompt,
+                    &prompt,
                     (screen_width() - pw) * 0.5,
                     screen_height() - 36.0,
                     20.0,
@@ -21481,7 +21045,8 @@ async fn main() {
         // pitch+roll), matching the original's radio overlay
         if set_minimap && !menu && cal_phase == 0 {
             let sz = 180.0;
-            draw_minimap(screen_width() - sz - 16.0, screen_height() - sz - 16.0, sz, &gates, drone.next, drone.pos, drone.fwd());
+            let others = mp_client.as_ref().map_or(Vec::new(), |mp| mp.positions());
+            draw_minimap(screen_width() - sz - 16.0, screen_height() - sz - 16.0, sz, &gates, drone.next, drone.pos, drone.fwd(), &others);
         }
         if set_sticks {
             let sw = 74.0;
@@ -21514,6 +21079,12 @@ async fn main() {
                     sx + hx - 3.0, hy - 3.0, 6.0, 6.0,
                     Color::new(0.45, 1.0, 0.6, 0.9),
                 );
+            }
+        }
+        // over the rest of the HUD
+        if let Some(mp) = &mp_client {
+            if tab_list_open(true, menu, cal_phase, is_key_down(KeyCode::Tab)) {
+                mp.draw_tab_list(&cur_pal.world, &drone, &terrain);
             }
         }
         let upd_snap = upd_state.lock().unwrap().clone();
@@ -21597,7 +21168,16 @@ async fn main() {
                 }
             }
             let items: Vec<String> = if menu_sub == 0 {
-                MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).map(|s| s.to_string()).collect()
+                MENU_TAB_ITEMS[menu_tab]
+                    .iter()
+                    .filter(|s| shown_row(s))
+                    .map(|s| match (*s, &mp_edit) {
+                        ("PILOT NAME", Some((false, t))) | ("SERVER ADDRESS", Some((true, t))) => format!("{s:<16}{t}_"),
+                        ("PILOT NAME", _) => format!("{s:<16}{}", mp_profile.name),
+                        ("SERVER ADDRESS", _) => format!("{s:<16}{}", mp_profile.host),
+                        _ => s.to_string(),
+                    })
+                    .collect()
             } else if menu_sub == 1 {
                 wl_of(list_free)
                     .iter()
@@ -21664,6 +21244,19 @@ async fn main() {
                     }
                 }
                 }
+            }
+            if menu_tab == 2 && menu_sub == 0 {
+                if let Some(mp) = &mp_client {
+                    mp.draw_menu_panel(cw / 2.0 + 250.0, 306.0);
+                }
+                let hint = if mp_edit.is_some() {
+                    "TYPE  ·  CTRL+V PASTES  ·  ENTER SAVES  ·  ESC CANCELS"
+                } else if mp_client.is_some() {
+                    "PICK A SERVER TO SWITCH  ·  ESC BACK TO THE FLIGHT"
+                } else {
+                    "PICK A SERVER TO JOIN  ·  ADDRESS IS HOST:PORT"
+                };
+                draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
             }
             // issue #124: tell the pilot what the capture list wants
             if menu_tab == 4 && menu_sub == 6 {
@@ -25708,44 +25301,6 @@ mod all_worlds_identity_tests {
     }
 
     #[test]
-    fn mp_vote_parsing_and_51_percent_threshold() {
-        assert_eq!(mp_needed_votes(1), 1);
-        assert_eq!(mp_needed_votes(2), 2);
-        assert_eq!(mp_needed_votes(3), 2);
-        assert_eq!(mp_needed_votes(4), 3);
-        let raw = br#"{"mode":"RACING","current":"QuarryValley","candidates":["Paris","AlpineRide","SanCarlo"],"votes":[1,2,0],"online":4,"needed":3,"solo_control":false}"#;
-        let info = parse_vote_json(raw).expect("valid vote json");
-        assert_eq!(info.current, "QuarryValley");
-        assert_eq!(info.candidates, ["Paris", "AlpineRide", "SanCarlo"]);
-        assert_eq!(info.votes, [1, 2, 0]);
-        assert_eq!(info.online, 4);
-        assert_eq!(info.needed, 3);
-        assert!(!info.solo_control);
-    }
-
-    #[test]
-    fn mp_parse_host_and_chunked_decode() {
-        assert_eq!(
-            mp_parse_host("drones.timslinuxlab.com"),
-            ("drones.timslinuxlab.com:80".to_string(), "drones.timslinuxlab.com".to_string())
-        );
-        assert_eq!(
-            mp_parse_host("http://drones.timslinuxlab.com:7779/sync"),
-            ("drones.timslinuxlab.com:7779".to_string(), "drones.timslinuxlab.com:7779".to_string())
-        );
-        assert_eq!(
-            mp_parse_host("192.168.1.10:80"),
-            ("192.168.1.10:80".to_string(), "192.168.1.10".to_string())
-        );
-        let raw = b"5\r\nhello\r\n6;ext=1\r\n world\r\n0\r\n\r\n";
-        let mut cur = std::io::Cursor::new(&raw[..]);
-        assert_eq!(mp_read_chunked_body(&mut cur, 1024).as_deref(), Some(&b"hello world"[..]));
-        let truncated = b"5\r\nhe";
-        let mut cur2 = std::io::Cursor::new(&truncated[..]);
-        assert_eq!(mp_read_chunked_body(&mut cur2, 1024), None);
-    }
-
-    #[test]
     fn kamikaze_destroys_buildings_structs_rocks_and_craters_terrain() {
         let mut lm: Vec<Landmark> = vec![
             (Vec3::new(10.0, 5.0, 0.0), Vec3::new(8.0, 10.0, 8.0), Color::new(0.7, 0.7, 0.7, 1.0)),
@@ -25903,6 +25458,30 @@ mod all_worlds_identity_tests {
             d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut [], &terr, true, DRONE_SPECS[6]);
         }
         assert!(d.pos.y > y0 + 0.5, "drone should lift off after respawn: {y0} -> {}", d.pos.y);
+
+        // Kamikaze pilots spawn on distinct ring positions well clear of each other
+        set_active_pad(Vec3::ZERO, 0.0);
+        let (mut d1, mut d2) = (Drone::new(), Drone::new());
+        place_on_pad_mp(&mut d1, &terr, 0, 2, true);
+        place_on_pad_mp(&mut d2, &terr, 1, 2, true);
+        assert!((d1.pos - d2.pos).length() > 4.0, "distinct kamikaze IDs should spawn apart");
+        // on blocks, also after blasts around the starting places: dry, on top
+        // of a block, with room to lift off
+        let (blocks, pad, yaw) = voxel::enter(&mut []);
+        set_active_pad(pad, yaw);
+        for round in 0..3 {
+            for id in 0..12 {
+                place_on_pad_mp(&mut d1, &blocks, id, 2, true);
+                let p = d1.pos;
+                eprintln!("slot {id} {p} pad {pad}");
+                assert!(p.y > voxel::WATER_TOP, "{id}: under water at {p}");
+                assert!((p.y - blocks.floor(p) - 0.06).abs() < 0.01 && !voxel::is_solid(p + Vec3::Y), "{id}: {p}");
+                voxel::blast(p + Vec3::X * 3.0 * round as f32, KAMIKAZE_CRATER_R * 0.6, Some(pad));
+            }
+        }
+        voxel::leave();
+        assert_eq!(mp_spawn_offset(3, 0, true), (0.0, 0.0), "racing pad unchanged");
+        assert_eq!(mp_spawn_offset(3, 2, false), (0.0, 0.0), "solo pad unchanged");
     }
 
     #[test]
@@ -25942,18 +25521,11 @@ mod all_worlds_identity_tests {
         assert!(!mp_restart_allowed(true));
         assert!(mp_pause_allowed(false));
         assert!(!mp_pause_allowed(true));
-        assert!(mp_should_switch_map(None, "Fjordland", "QuarryValley"), "first sync joins active server map");
-        assert!(!mp_should_switch_map(None, "QuarryValley", "QuarryValley"), "no reload if already on server map");
-        assert!(mp_should_switch_map(Some("QuarryValley"), "Paris", "QuarryValley"), "vote change loads new map");
-        assert!(mp_should_switch_map(Some("Fjordland"), "Fjordland", "QuarryValley"), "drift back to server map");
-        assert!(!mp_should_switch_map(Some("Paris"), "Paris", "Paris"));
         assert!(tab_list_open(true, false, 0, true));
         assert!(!tab_list_open(false, false, 0, true));
         assert!(!tab_list_open(true, true, 0, true));
         assert!(!tab_list_open(true, false, 1, true));
         assert!(!tab_list_open(true, false, 0, false));
-        assert_eq!(format_pilot_tag(0x1234_ABCD, true), "YOU (ABCD)");
-        assert_eq!(format_pilot_tag(0x0000_00F2, false), "PILOT 00F2");
     }
 
     #[test]

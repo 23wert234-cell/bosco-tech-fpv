@@ -288,6 +288,7 @@ Object.assign(importObject.env, {
     plat_log(p, n) { if (DEBUG) console.log(text(p, n)); },
     plat_now: seconds,
     plat_unix_time: () => Date.now() / 1000,
+    plat_host: () => give(location.host),
     plat_random(p, n) { crypto.getRandomValues(heap(p, n)); },
     plat_sleep(s) { next_frame_at = performance.now() + s * 1000; },
     plat_take(dst) { heap(dst, result.length).set(result); result = new Uint8Array(0); },
