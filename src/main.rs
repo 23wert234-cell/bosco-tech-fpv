@@ -11686,31 +11686,9 @@ void main() {
         float inv_span = max(RtYRange.y, 1e-5);
         float cell_top = RtYRange.x + rt.a / inv_span;
         float above = smoothstep(cell_top - 2.0, cell_top - 0.3, wpos.y);
-        float rtao = mix(mix(0.76, 1.0, rt.g), 1.0, above * 0.85);
-
-        // Near-field RT shadow raymarch (beyond 130 m baked RtMap already gives soft RT shadows,
-        // cutting 8x texture loop overhead on distant geometry!)
-        float march_vis = 1.0;
-        if (d < 130.0 && RtCfg.x >= 1.5 && above < 0.92) {
-            float march_steps = min(RtCfg.x * 2.0, 8.0);
-            float step_dist = (abs(RtCfg.y) > 0.001) ? 3.2 : 2.8;
-            float start_d = (abs(RtCfg.y) > 0.001) ? 2.6 : 4.2;
-            for (int k = 0; k < 8; k++) {
-                if (float(k) >= march_steps) break;
-                float t = start_d + float(k) * step_dist * (1.0 + float(k) * 0.22);
-                vec3 rp = wpos + sdir * t;
-                vec2 suv = clamp((rp.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
-                float blk = RtYRange.x + texture2D(RtMap, suv).a / inv_span;
-                float diff = blk - rp.y;
-                if (diff > 1.2) {
-                    float penumbra = clamp((diff - 1.2) / (1.4 + t * 0.14), 0.0, 1.0);
-                    march_vis = min(march_vis, 1.0 - penumbra * 0.38);
-                }
-            }
-            float dist_fade = smoothstep(90.0, 130.0, d);
-            march_vis = mix(march_vis, 1.0, max(above * 0.90, dist_fade));
-        }
-        float local_sun = mix(sun_vis, sun_vis * march_vis, 0.30);
+        // Soften RtMap ambient & use smooth baked sun_vis (no phantom near-field raymarch blotches)
+        float rtao = mix(mix(0.82, 1.0, rt.g), 1.0, above * 0.85);
+        float local_sun = sun_vis;
 
         // Dynamic drone contact ray-shadow on nearby terrain, paths & roofs
         if (d < 45.0) {
@@ -15811,6 +15789,13 @@ async fn main() {
                     (12, 1) => {
                         set_tod = up(set_tod, TIME_OF_DAY_NAMES.len(), dir);
                         set_night = set_tod == 5;
+                        let was_open = cur_pal.open;
+                        let old_seed = cur_pal.seed;
+                        cur_pal = palette_for(&cur_pal.world);
+                        cur_pal.open = was_open;
+                        cur_pal.seed = old_seed;
+                        apply_time_of_day(&mut cur_pal, set_tod);
+                        SUN.with(|c| c.set(cur_pal.sun));
                     }
                     (7, 0) => {
                         set_gfx = up(set_gfx, GFX_PRESET_NAMES.len(), dir);
