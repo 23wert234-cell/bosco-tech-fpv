@@ -5450,8 +5450,19 @@ impl Drone {
         }
     }
 
+    /// Apply Coulomb-like tangential friction along surface normal `n`.
+    fn apply_surface_friction(vel: &mut Vec3, n: Vec3, impact: f32, mu: f32) {
+        let vn = vel.dot(n);
+        let vt = *vel - n * vn;
+        let vt_len = vt.length();
+        if vt_len > 1e-4 {
+            let drop = (impact * mu).min(vt_len);
+            *vel -= vt * (drop / vt_len);
+        }
+    }
+
     /// Push the drone out of an axis-aligned box `(c, h)` with contact margin `m`,
-    /// reflecting velocity and triggering bump/crash feedback on hard impacts.
+    /// reflecting velocity with surface friction and triggering bump/crash feedback.
     #[cfg_attr(not(test), allow(dead_code))]
     fn collide_aabb(&mut self, c: Vec3, h: Vec3, m: f32) {
         let d = self.pos - c;
@@ -5470,6 +5481,7 @@ impl Drone {
         if vn < 0.0 {
             let impact = -vn;
             self.vel -= delta * vn * 1.35;
+            Self::apply_surface_friction(&mut self.vel, delta, impact, 0.62);
             if impact > CRASH_GROUND_V {
                 self.crash(impact, delta);
             } else if impact > 0.5 {
@@ -5502,6 +5514,10 @@ impl Drone {
             if vn < 0.0 {
                 let impact = -vn;
                 self.vel -= delta * vn * 1.35;
+                Self::apply_surface_friction(&mut self.vel, delta, impact, 0.62);
+                if delta.y > 0.65 && self.thr_cmd < 0.08 && self.vel.length() < 0.6 {
+                    self.vel = Vec3::ZERO;
+                }
                 if impact > CRASH_GROUND_V {
                     self.crash(impact, delta);
                 } else if impact > 0.5 {
