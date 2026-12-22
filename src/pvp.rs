@@ -322,6 +322,7 @@ impl Pvp {
         let turn = Quat::from_rotation_y((d.pos.x - pad.x).atan2(d.pos.z - pad.z) - d.yaw());
         (d.rot, d.vel) = (turn * d.rot, turn * d.vel);
         d.wing.prev = d.pos;
+        d.from = None;
         d.repair();
         self.spawn = Some(d.pos);
         self.guns = Guns::default();
