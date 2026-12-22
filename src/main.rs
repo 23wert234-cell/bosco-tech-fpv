@@ -14030,6 +14030,7 @@ struct MpClient {
     status_shared: std::sync::Arc<Mutex<(bool, u32)>>,
     vote_shared: std::sync::Arc<Mutex<Option<MpVoteInfo>>>,
     pending_vote: std::sync::Arc<Mutex<Option<MpVoteCmd>>>,
+    vote_rejected: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     id: u32,
     peers: std::collections::HashMap<u32, MpPeer>,
@@ -14046,6 +14047,72 @@ impl Drop for MpClient {
     }
 }
 
+fn mp_mode_name(mp_mode: u8) -> &'static str {
+    match mp_mode {
+        0 => "RACING",
+        1 => "FREESTYLE",
+        _ => "KAMIKAZE",
+    }
+}
+
+fn mp_parse_host(raw: &str) -> (String, String) {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .unwrap_or(trimmed);
+    let authority = stripped.split('/').next().unwrap_or(stripped).trim();
+    let (host, port) = if let Some((h, p)) = authority.rsplit_once(':') {
+        if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) {
+            (h, p)
+        } else {
+            (authority, "80")
+        }
+    } else {
+        (authority, "80")
+    };
+    let addr = format!("{host}:{port}");
+    let host_hdr = if port == "80" {
+        host.to_string()
+    } else {
+        addr.clone()
+    };
+    (addr, host_hdr)
+}
+
+fn mp_read_chunked_body<R: std::io::BufRead>(reader: &mut R, limit: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    loop {
+        let mut size_line = String::new();
+        if reader.read_line(&mut size_line).ok()? == 0 {
+            return None;
+        }
+        let hex = size_line.trim().split(';').next().unwrap_or("").trim();
+        let sz = usize::from_str_radix(hex, 16).ok()?;
+        if sz == 0 {
+            // Drain optional trailers up to the empty line.
+            loop {
+                let mut tr = String::new();
+                if reader.read_line(&mut tr).ok()? == 0 {
+                    break;
+                }
+                if tr.trim().is_empty() {
+                    break;
+                }
+            }
+            return Some(out);
+        }
+        if out.len().saturating_add(sz) > limit {
+            return None;
+        }
+        let start = out.len();
+        out.resize(start + sz, 0);
+        reader.read_exact(&mut out[start..]).ok()?;
+        let mut crlf = String::new();
+        let _ = reader.read_line(&mut crlf);
+    }
+}
+
 fn mp_http_exchange(
     s: &mut std::net::TcpStream,
     host_hdr: &str,
@@ -14053,7 +14120,7 @@ fn mp_http_exchange(
     path: &str,
     content_type: Option<&str>,
     body: &[u8],
-) -> Option<(u16, Vec<u8>)> {
+) -> Option<(u16, Vec<u8>, bool)> {
     use std::io::{BufRead, BufReader, Read, Write};
     let req = if let Some(ct) = content_type {
         format!(
@@ -14073,8 +14140,12 @@ fn mp_http_exchange(
     if reader.read_line(&mut status_line).ok()? == 0 {
         return None;
     }
-    let code: u16 = status_line.split_whitespace().nth(1)?.parse().ok()?;
-    let mut content_len = 0usize;
+    let mut sp = status_line.split_whitespace();
+    let version = sp.next().unwrap_or("HTTP/1.1");
+    let code: u16 = sp.next()?.parse().ok()?;
+    let mut content_len: Option<usize> = None;
+    let mut chunked = false;
+    let mut keep_alive = version.eq_ignore_ascii_case("HTTP/1.1");
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).ok()? == 0 {
@@ -14085,36 +14156,65 @@ fn mp_http_exchange(
             break;
         }
         if let Some((k, v)) = t.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse().unwrap_or(0);
+            let kl = k.trim().to_ascii_lowercase();
+            let vl = v.trim();
+            if kl == "content-length" {
+                content_len = vl.parse().ok();
+            } else if kl == "transfer-encoding" && vl.to_ascii_lowercase().contains("chunked") {
+                chunked = true;
+            } else if kl == "connection" {
+                if vl.eq_ignore_ascii_case("close") {
+                    keep_alive = false;
+                } else if vl.eq_ignore_ascii_case("keep-alive") {
+                    keep_alive = true;
+                }
             }
         }
     }
-    let mut resp = vec![0u8; content_len.min(65536)];
-    if content_len > 0 {
-        reader.read_exact(&mut resp).ok()?;
-    }
-    Some((code, resp))
+    let resp = if chunked {
+        mp_read_chunked_body(&mut reader, 65536)?
+    } else if let Some(len) = content_len {
+        if len > 65536 {
+            return None;
+        }
+        let mut buf = vec![0u8; len];
+        if len > 0 {
+            reader.read_exact(&mut buf).ok()?;
+        }
+        buf
+    } else {
+        Vec::new()
+    };
+    Some((code, resp, keep_alive))
 }
 
 impl MpClient {
-    fn connect(host: &str) -> Option<Self> {
-        let id = ((get_time() * 1_000_000.0) as u32) ^ 0x5A17_9C31;
+    fn connect(host: &str, mode: u8) -> Option<Self> {
+        let now_ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let id = (((now_ns ^ (now_ns >> 32)) as u32)
+            ^ std::process::id().wrapping_mul(0x9E37_79B9)
+            ^ ((get_time() * 1_000_000.0) as u32))
+            .max(1);
         let tx_state = std::sync::Arc::new(Mutex::new([0u8; MP_PKT_LEN]));
         let peers_shared = std::sync::Arc::new(Mutex::new(std::collections::HashMap::<u32, MpPeer>::new()));
         let status_shared = std::sync::Arc::new(Mutex::new((false, 0u32)));
         let vote_shared = std::sync::Arc::new(Mutex::new(None));
         let pending_vote = std::sync::Arc::new(Mutex::new(None));
+        let vote_rejected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let host_s = host.to_string();
-        let host_hdr = host_s.split(':').next().unwrap_or(&host_s).to_string();
+        let (addr_bg, host_hdr) = mp_parse_host(host);
+        let mode_str = mp_mode_name(mode);
         let tx_bg = std::sync::Arc::clone(&tx_state);
         let peers_bg = std::sync::Arc::clone(&peers_shared);
         let status_bg = std::sync::Arc::clone(&status_shared);
         let vote_bg = std::sync::Arc::clone(&vote_shared);
         let pvote_bg = std::sync::Arc::clone(&pending_vote);
+        let rej_bg = std::sync::Arc::clone(&vote_rejected);
         let stop_bg = std::sync::Arc::clone(&stop);
-        let addr_bg = host_s.clone();
+        let addr_display = addr_bg.clone();
 
         std::thread::spawn(move || {
             use std::net::TcpStream;
@@ -14123,6 +14223,9 @@ impl MpClient {
 
             let mut stream: Option<TcpStream> = None;
             let mut last_vote_poll = Instant::now() - Duration::from_secs(5);
+            let sync_path = format!("/sync?mode={mode_str}");
+            let vote_poll_path = format!("/vote?mode={mode_str}");
+            let leave_path = format!("/leave?id={id}&mode={mode_str}");
             while !stop_bg.load(Ordering::Relaxed) {
                 let pkt = *tx_bg.lock().unwrap();
                 if pkt[..4] != MP_MAGIC {
@@ -14144,54 +14247,88 @@ impl MpClient {
                 }
                 let rtt_start = Instant::now();
                 let mut ok = false;
+                let mut keep = true;
                 if let Some(s) = stream.as_mut() {
                     // 1. Sync position/rotation state
-                    if let Some((200, body)) = mp_http_exchange(s, &host_hdr, "POST", "/sync", Some("application/octet-stream"), &pkt) {
-                        let mut map = peers_bg.lock().unwrap();
-                        for chunk in body.chunks_exact(MP_PKT_LEN) {
-                            if chunk[..4] == MP_MAGIC {
-                                let pid = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
-                                let wh = u32::from_le_bytes(chunk[8..12].try_into().unwrap());
-                                if pid != id && wh == world_hash {
-                                    let f = |i: usize| f32::from_le_bytes(chunk[12 + i * 4..16 + i * 4].try_into().unwrap());
-                                    let p = Vec3::new(f(0), f(1), f(2));
-                                    let r = Quat::from_xyzw(f(3), f(4), f(5), f(6)).normalize();
-                                    let rpm = f(7).clamp(0.0, 1.0);
-                                    if p.is_finite() && r.is_finite() {
-                                        map.insert(pid, MpPeer { pos: p, rot: r, rpm_frac: rpm, last_seen: Instant::now() });
+                    match mp_http_exchange(s, &host_hdr, "POST", &sync_path, Some("application/octet-stream"), &pkt) {
+                        Some((200, body, ka)) => {
+                            keep = ka;
+                            let mut map = peers_bg.lock().unwrap();
+                            for chunk in body.chunks_exact(MP_PKT_LEN) {
+                                if chunk[..4] == MP_MAGIC {
+                                    let pid = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
+                                    let wh = u32::from_le_bytes(chunk[8..12].try_into().unwrap());
+                                    if pid != id && wh == world_hash {
+                                        let f = |i: usize| f32::from_le_bytes(chunk[12 + i * 4..16 + i * 4].try_into().unwrap());
+                                        let p = Vec3::new(f(0), f(1), f(2));
+                                        let r = Quat::from_xyzw(f(3), f(4), f(5), f(6)).normalize();
+                                        let rpm = f(7).clamp(0.0, 1.0);
+                                        if p.is_finite() && r.is_finite() {
+                                            map.insert(pid, MpPeer { pos: p, rot: r, rpm_frac: rpm, last_seen: Instant::now() });
+                                        }
                                     }
                                 }
                             }
+                            map.retain(|_, p| p.last_seen.elapsed().as_secs_f32() < 5.0);
+                            ok = true;
                         }
-                        map.retain(|_, p| p.last_seen.elapsed().as_secs_f32() < 5.0);
-                        ok = true;
+                        Some((_, _, _)) | None => {
+                            ok = false;
+                        }
                     }
-                    // 2. Send any pending vote / solo map change command
-                    if ok {
+                    // 2. Send any pending vote / solo map change command (re-queue on transient failure)
+                    if ok && keep {
                         let cmd = pvote_bg.lock().unwrap().take();
                         if let Some(c) = cmd {
                             let path = match c {
-                                MpVoteCmd::Choice(ch) => format!("/vote?id={id}&choice={ch}"),
-                                MpVoteCmd::SetMap(ref m) => format!("/vote/set?id={id}&map={m}"),
+                                MpVoteCmd::Choice(ch) => format!("/vote?id={id}&choice={ch}&mode={mode_str}"),
+                                MpVoteCmd::SetMap(ref m) => format!("/vote/set?id={id}&map={m}&mode={mode_str}"),
                             };
-                            if let Some((code, vbody)) = mp_http_exchange(s, &host_hdr, "POST", &path, None, &[]) {
-                                if code == 200 || code == 403 {
+                            match mp_http_exchange(s, &host_hdr, "POST", &path, None, &[]) {
+                                Some((code, vbody, ka)) => {
+                                    keep = ka;
+                                    if code == 200 || code == 403 {
+                                        if let Some(info) = parse_vote_json(&vbody) {
+                                            *vote_bg.lock().unwrap() = Some(info);
+                                        }
+                                        if code == 403 {
+                                            rej_bg.store(true, Ordering::Relaxed);
+                                        }
+                                        last_vote_poll = Instant::now();
+                                    } else if code >= 500 {
+                                        let mut slot = pvote_bg.lock().unwrap();
+                                        if slot.is_none() {
+                                            *slot = Some(c);
+                                        }
+                                        ok = false;
+                                    }
+                                }
+                                None => {
+                                    let mut slot = pvote_bg.lock().unwrap();
+                                    if slot.is_none() {
+                                        *slot = Some(c);
+                                    }
+                                    ok = false;
+                                }
+                            }
+                        } else if last_vote_poll.elapsed() >= Duration::from_secs(1) {
+                            match mp_http_exchange(s, &host_hdr, "GET", &vote_poll_path, None, &[]) {
+                                Some((200, vbody, ka)) => {
+                                    keep = ka;
                                     if let Some(info) = parse_vote_json(&vbody) {
                                         *vote_bg.lock().unwrap() = Some(info);
                                     }
                                     last_vote_poll = Instant::now();
                                 }
-                            } else {
-                                ok = false;
-                            }
-                        } else if last_vote_poll.elapsed() >= Duration::from_secs(1) {
-                            if let Some((200, vbody)) = mp_http_exchange(s, &host_hdr, "GET", "/vote", None, &[]) {
-                                if let Some(info) = parse_vote_json(&vbody) {
-                                    *vote_bg.lock().unwrap() = Some(info);
+                                Some((code, _, ka)) => {
+                                    keep = ka;
+                                    if code >= 500 {
+                                        ok = false;
+                                    }
                                 }
-                                last_vote_poll = Instant::now();
-                            } else {
-                                ok = false;
+                                None => {
+                                    ok = false;
+                                }
                             }
                         }
                     }
@@ -14201,20 +14338,27 @@ impl MpClient {
                     *status_bg.lock().unwrap() = (false, 0);
                     std::thread::sleep(Duration::from_millis(200));
                 } else {
+                    if !keep {
+                        stream = None;
+                    }
                     let ms = rtt_start.elapsed().as_millis().min(9999) as u32;
                     *status_bg.lock().unwrap() = (true, ms);
                     std::thread::sleep(Duration::from_millis(33)); // ~30 Hz
                 }
             }
+            if let Some(s) = stream.as_mut() {
+                let _ = mp_http_exchange(s, &host_hdr, "POST", &leave_path, None, &[]);
+            }
         });
 
-        eprintln!("mp: started HTTP/TCP sync to {host_s} (id={id:#x})");
+        eprintln!("mp: started HTTP/TCP sync [{mode_str}] to {addr_display} (id={id:#x})");
         Some(Self {
             tx_state,
             peers_shared,
             status_shared,
             vote_shared,
             pending_vote,
+            vote_rejected,
             stop,
             id,
             peers: std::collections::HashMap::new(),
@@ -14222,8 +14366,12 @@ impl MpClient {
             my_vote: None,
             connected: false,
             ping_ms: 0,
-            host: host_s,
+            host: addr_display,
         })
+    }
+
+    fn take_vote_rejected(&mut self) -> bool {
+        self.vote_rejected.swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 
     fn cast_vote(&mut self, choice: usize) {
@@ -14269,6 +14417,10 @@ fn mp_restart_allowed(in_mp: bool) -> bool {
     !in_mp
 }
 
+fn mp_pause_allowed(in_mp: bool) -> bool {
+    !in_mp
+}
+
 fn tab_list_open(in_mp: bool, in_menu: bool, cal_phase: usize, tab_down: bool) -> bool {
     in_mp && !in_menu && cal_phase == 0 && tab_down
 }
@@ -14293,7 +14445,21 @@ struct BlastCam {
     pos: Vec3,
     t: f32,
     yaw: f32,
+    thr0: f32,
     destroyed: usize,
+}
+
+fn blast_cam_cancel_input(
+    elapsed: f32,
+    btn_cancel: bool,
+    pit: f32,
+    rol: f32,
+    yw: f32,
+    thr: f32,
+    thr0: f32,
+) -> bool {
+    let moved = pit.abs() > 0.25 || rol.abs() > 0.25 || yw.abs() > 0.25 || (thr - thr0).abs() > 0.20;
+    (elapsed > 0.15 && btn_cancel) || (elapsed > 0.25 && moved)
 }
 
 /// Visual radii `(smoke_r, red_r, orange_r, core_r, ring_r)` for a Kamikaze
@@ -14845,6 +15011,7 @@ async fn main() {
     let mut mp_notice_t = 0.0f32;
     let mut mp_notice_txt = String::new();
     let mut mp_last_map: Option<String> = None;
+    let mut mp_expect_map: Option<(String, f32)> = None;
     let mut mp_pick_solo_map = false;
     let mut explosions: Vec<(Vec3, f32)> = Vec::new();
     let mut blast_cam: Option<BlastCam> = None;
@@ -16766,7 +16933,9 @@ async fn main() {
                                     .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
                                 mp_mode = 0;
                                 mp_last_map = None;
-                                mp_client = MpClient::connect(&host);
+                                mp_expect_map = None;
+                                mp_pick_solo_map = false;
+                                mp_client = MpClient::connect(&host, mp_mode);
                                 race_mode = 0;
                                 start_race = true;
                             }
@@ -16776,7 +16945,9 @@ async fn main() {
                                     .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
                                 mp_mode = 1;
                                 mp_last_map = None;
-                                mp_client = MpClient::connect(&host);
+                                mp_expect_map = None;
+                                mp_pick_solo_map = false;
+                                mp_client = MpClient::connect(&host, mp_mode);
                                 race_mode = 1;
                                 start_race = true;
                             }
@@ -16786,7 +16957,9 @@ async fn main() {
                                     .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
                                 mp_mode = 2;
                                 mp_last_map = None;
-                                mp_client = MpClient::connect(&host);
+                                mp_expect_map = None;
+                                mp_pick_solo_map = false;
+                                mp_client = MpClient::connect(&host, mp_mode);
                                 race_mode = 1;
                                 start_race = true;
                             }
@@ -16815,10 +16988,12 @@ async fn main() {
                             mp_pick_solo_map = false;
                             sel_world = wi;
                             sel_course = 0;
+                            let target = worlds[wi].world.clone();
                             if let Some(mp) = mp_client.as_mut() {
-                                mp.request_set_map(&worlds[wi].world);
+                                mp.request_set_map(&target);
                             }
-                            mp_last_map = Some(worlds[wi].world.clone());
+                            mp_expect_map = Some((target.clone(), get_time() as f32 + 3.0));
+                            mp_last_map = Some(target);
                             race_mode = if mp_mode == 0 { 0 } else { 1 };
                             start_race = true;
                         } else if list_free {
@@ -16896,7 +17071,9 @@ async fn main() {
                     start_race = true;
                 }
             }
-            if start_race {
+        }
+        // Run start_race outside `if menu` so in-game multiplayer map vote changes take effect immediately.
+        if start_race {
                 start_race = false;
                 menu = false;
                 paused = false;
@@ -17032,7 +17209,6 @@ async fn main() {
                     gates.len()
                 );
             }
-        }
         if is_key_pressed(KeyCode::C) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.camera)) { fpv = !fpv; }
         if is_key_pressed(KeyCode::V) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.acro_mode)) { drone.acro = !drone.acro; }
         if is_key_pressed(KeyCode::B) {
@@ -17060,10 +17236,20 @@ async fn main() {
                 photo = false; // ESC leaves photo mode first
                 kbd_thr = photo_thr;
                 eprintln!("photo: off");
-            } else {
+            } else if mp_pause_allowed(mp_client.is_some()) {
                 paused = !paused;
                 eprintln!("pause: {paused}");
+            } else {
+                paused = false;
+                menu = true;
+                menu_sub = 0;
+                menu_sel = 0;
+                menu_from_race = true;
+                eprintln!("mp: menu opened (pause disabled in multiplayer)");
             }
+        }
+        if mp_client.is_some() && paused {
+            paused = false;
         }
         if !menu && !paused && is_key_pressed(KeyCode::F2) {
             photo = !photo;
@@ -17249,6 +17435,7 @@ async fn main() {
                 pos: bpos,
                 t: 0.0,
                 yaw: drone.yaw() + 0.45,
+                thr0: thr,
                 destroyed: hit_n,
             });
             eprintln!("kamikaze: detonation at {bpos:?} (destroyed {hit_n} objects)!");
@@ -17257,11 +17444,13 @@ async fn main() {
             if let Some(bc) = blast_cam.as_mut() {
                 bc.t += dt;
             }
+            let btn_cancel = is_key_pressed(KeyCode::Space)
+                || is_key_pressed(KeyCode::Enter)
+                || is_mouse_button_pressed(MouseButton::Left);
             if !menu
-                && blast_cam.as_ref().is_some_and(|bc| bc.t > 0.15)
-                && (is_key_pressed(KeyCode::Space)
-                    || is_key_pressed(KeyCode::Enter)
-                    || is_mouse_button_pressed(MouseButton::Left))
+                && blast_cam.as_ref().is_some_and(|bc| {
+                    blast_cam_cancel_input(bc.t, btn_cancel, pit, rol, yw, thr, bc.thr0)
+                })
             {
                 blast_cam = None;
                 drone.crash_t = drone.crash_t.min(0.0001);
@@ -17351,20 +17540,39 @@ async fn main() {
                     }
                 }
                 // Apply server map changes from solo control or >= 51% vote automatically
+                if mp.take_vote_rejected() {
+                    mp_expect_map = None;
+                    mp_last_map = mp.vote.as_ref().map(|v| v.current.clone());
+                    mp_notice_txt = "MAP CHANGE REJECTED — VOTE NEEDED (2+ ONLINE)".to_string();
+                    mp_notice_t = 2.6;
+                }
                 if let Some(ref v) = mp.vote {
-                    let changed = mp_last_map.as_deref() != Some(v.current.as_str());
-                    if changed {
-                        let first_sync = mp_last_map.is_none();
-                        mp_last_map = Some(v.current.clone());
-                        if !first_sync && v.current != cur_pal.world {
-                            if let Some(wi) = worlds.iter().position(|w| w.world == v.current) {
-                                sel_world = wi;
-                                sel_course = 0;
-                                race_mode = if mp_mode == 0 { 0 } else { 1 };
-                                start_race = true;
-                                mp_notice_txt = format!("MAP CHANGED TO {}", v.current.to_uppercase());
-                                mp_notice_t = 2.6;
-                                eprintln!("mp: map vote changed world to {}", v.current);
+                    let now_t = get_time() as f32;
+                    let waiting_for_pick = if let Some((ref tgt, deadline)) = mp_expect_map {
+                        if &v.current == tgt || now_t >= deadline {
+                            mp_expect_map = None;
+                            false
+                        } else {
+                            true
+                        }
+                    } else {
+                        false
+                    };
+                    if !waiting_for_pick {
+                        let changed = mp_last_map.as_deref() != Some(v.current.as_str());
+                        if changed {
+                            let first_sync = mp_last_map.is_none();
+                            mp_last_map = Some(v.current.clone());
+                            if !first_sync && v.current != cur_pal.world {
+                                if let Some(wi) = worlds.iter().position(|w| w.world == v.current) {
+                                    sel_world = wi;
+                                    sel_course = 0;
+                                    race_mode = if mp_mode == 0 { 0 } else { 1 };
+                                    start_race = true;
+                                    mp_notice_txt = format!("MAP CHANGED TO {}", v.current.to_uppercase());
+                                    mp_notice_t = 2.6;
+                                    eprintln!("mp: map vote changed world to {}", v.current);
+                                }
                             }
                         }
                     }
@@ -17405,6 +17613,7 @@ async fn main() {
                                 pos: bpos,
                                 t: 0.0,
                                 yaw: drone.yaw() + 0.45,
+                                thr0: thr,
                                 destroyed: hit_n,
                             });
                             break;
@@ -17601,6 +17810,7 @@ async fn main() {
                     pos: drone.pos,
                     t: 0.0,
                     yaw: drone.yaw() + 0.45,
+                    thr0: thr,
                     destroyed: hit_n,
                 });
                 shake = 0.45;
@@ -20202,7 +20412,7 @@ async fn main() {
             };
             let tw = measure_text(&msg, None, 28, 1.0).width;
             hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() - 78.0, 28.0, Color::new(1.0, 0.62, 0.22, 1.0));
-            let sub = "[SPACE / CLICK] RESPAWN";
+            let sub = "[MOVE / SPACE / CLICK] RESPAWN";
             let sw = measure_text(sub, None, 16, 1.0).width;
             hud_text(sub, (screen_width() - sw) / 2.0, screen_height() - 48.0, 16.0, Color::new(0.9, 0.9, 0.9, 0.85));
         } else if drone.crash_t > 0.0 {
@@ -24680,6 +24890,28 @@ mod all_worlds_identity_tests {
     }
 
     #[test]
+    fn mp_parse_host_and_chunked_decode() {
+        assert_eq!(
+            mp_parse_host("drones.timslinuxlab.com"),
+            ("drones.timslinuxlab.com:80".to_string(), "drones.timslinuxlab.com".to_string())
+        );
+        assert_eq!(
+            mp_parse_host("http://drones.timslinuxlab.com:7779/sync"),
+            ("drones.timslinuxlab.com:7779".to_string(), "drones.timslinuxlab.com:7779".to_string())
+        );
+        assert_eq!(
+            mp_parse_host("192.168.1.10:80"),
+            ("192.168.1.10:80".to_string(), "192.168.1.10".to_string())
+        );
+        let raw = b"5\r\nhello\r\n6;ext=1\r\n world\r\n0\r\n\r\n";
+        let mut cur = std::io::Cursor::new(&raw[..]);
+        assert_eq!(mp_read_chunked_body(&mut cur, 1024).as_deref(), Some(&b"hello world"[..]));
+        let truncated = b"5\r\nhe";
+        let mut cur2 = std::io::Cursor::new(&truncated[..]);
+        assert_eq!(mp_read_chunked_body(&mut cur2, 1024), None);
+    }
+
+    #[test]
     fn kamikaze_destroys_buildings_structs_rocks_and_craters_terrain() {
         let mut lm: Vec<Landmark> = vec![
             (Vec3::new(10.0, 5.0, 0.0), Vec3::new(8.0, 10.0, 8.0), Color::new(0.7, 0.7, 0.7, 1.0)),
@@ -24776,12 +25008,20 @@ mod all_worlds_identity_tests {
         let a0 = (p0.x - bpos.x).atan2(p0.z - bpos.z);
         let a1 = (p1.x - bpos.x).atan2(p1.z - bpos.z);
         assert!((a1 - a0).abs() > 0.5, "camera should orbit around blast site");
+
+        assert!(!blast_cam_cancel_input(0.10, true, 1.0, 0.0, 0.0, 1.0, 0.0));
+        assert!(!blast_cam_cancel_input(0.50, false, 0.0, 0.0, 0.0, 0.7, 0.7), "sticky throttle does not cancel");
+        assert!(blast_cam_cancel_input(0.30, false, 0.6, 0.0, 0.0, 0.7, 0.7), "pitch cancels");
+        assert!(blast_cam_cancel_input(0.30, false, 0.0, 0.0, 0.0, 0.3, 0.7), "throttle change cancels");
+        assert!(blast_cam_cancel_input(0.20, true, 0.0, 0.0, 0.0, 0.0, 0.0), "button cancels");
     }
 
     #[test]
     fn mp_blocks_restart_and_formats_tab_list_entries() {
         assert!(mp_restart_allowed(false));
         assert!(!mp_restart_allowed(true));
+        assert!(mp_pause_allowed(false));
+        assert!(!mp_pause_allowed(true));
         assert!(tab_list_open(true, false, 0, true));
         assert!(!tab_list_open(false, false, 0, true));
         assert!(!tab_list_open(true, true, 0, true));

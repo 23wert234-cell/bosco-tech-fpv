@@ -17,8 +17,20 @@ const MAPS: [&str; 22] = [
 
 struct Peer {
     room: u32,
+    mode: String,
     pkt: [u8; PKT_LEN],
     last_seen: Instant,
+}
+
+fn norm_mode(raw: Option<&str>, fallback: &str) -> String {
+    match raw.unwrap_or("").trim().to_ascii_uppercase().as_str() {
+        "RACING" | "FREESTYLE" | "KAMIKAZE" => raw.unwrap().trim().to_ascii_uppercase(),
+        _ => fallback.trim().to_ascii_uppercase(),
+    }
+}
+
+fn count_mode_peers(map: &HashMap<u32, Peer>, mode: &str) -> usize {
+    map.values().filter(|p| p.mode == mode).count()
 }
 
 fn needed_votes(online: usize) -> usize {
@@ -74,10 +86,9 @@ impl VoteState {
         self.votes.clear();
     }
 
-    fn prune_voters(&mut self, active: &HashMap<u32, Peer>) {
-        if !active.is_empty() {
-            self.votes.retain(|id, _| active.contains_key(id));
-        }
+    fn prune_voters(&mut self, active: &HashMap<u32, Peer>, mode: &str) {
+        self.votes
+            .retain(|id, _| active.get(id).is_some_and(|p| p.mode == mode));
     }
 
     fn counts(&self) -> [usize; 3] {
@@ -165,8 +176,8 @@ fn query_param<'a>(path: &'a str, key: &str) -> Option<&'a str> {
 fn handle_client(
     mut stream: TcpStream,
     peers: Arc<Mutex<HashMap<u32, Peer>>>,
-    vote: Arc<Mutex<VoteState>>,
-    mode: Arc<String>,
+    votes: Arc<Mutex<HashMap<String, VoteState>>>,
+    default_mode: Arc<String>,
 ) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
@@ -190,9 +201,11 @@ fn handle_client(
         let mut parts = req_line.split_whitespace();
         let method = parts.next().unwrap_or("");
         let path = parts.next().unwrap_or("/");
+        let version = parts.next().unwrap_or("HTTP/1.1");
+        let route = path.split_once('?').map_or(path, |(r, _)| r);
 
         let mut content_len = 0usize;
-        let mut keep_alive = true;
+        let mut keep_alive = version.eq_ignore_ascii_case("HTTP/1.1");
         loop {
             let mut line = String::new();
             match reader.read_line(&mut line) {
@@ -208,22 +221,36 @@ fn handle_client(
                 let v = v.trim();
                 if k == "content-length" {
                     content_len = v.parse().unwrap_or(0);
-                } else if k == "connection" && v.eq_ignore_ascii_case("close") {
-                    keep_alive = false;
+                } else if k == "connection" {
+                    if v.eq_ignore_ascii_case("close") {
+                        keep_alive = false;
+                    } else if v.eq_ignore_ascii_case("keep-alive") {
+                        keep_alive = true;
+                    }
                 }
             }
         }
 
-        let mut body = vec![0u8; content_len.min(1024)];
-        if content_len > 0 && content_len <= 1024 {
-            if reader.read_exact(&mut body).is_err() {
-                break;
-            }
+        if content_len > 1024 {
+            let msg = b"Payload Too Large\n";
+            let hdr = format!(
+                "HTTP/1.1 413 Payload Too Large\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                msg.len()
+            );
+            let _ = stream.write_all(hdr.as_bytes());
+            let _ = stream.write_all(msg);
+            break;
+        }
+
+        let mut body = vec![0u8; content_len];
+        if content_len > 0 && reader.read_exact(&mut body).is_err() {
+            break;
         }
 
         let conn_hdr = if keep_alive { "keep-alive" } else { "close" };
+        let req_mode = norm_mode(query_param(path, "mode"), &default_mode);
 
-        if method == "POST" && path == "/sync" && body.len() == PKT_LEN && body[..4] == MAGIC {
+        if method == "POST" && route == "/sync" && body.len() == PKT_LEN && body[..4] == MAGIC {
             let id = u32::from_le_bytes(body[4..8].try_into().unwrap());
             let room = u32::from_le_bytes(body[8..12].try_into().unwrap());
             let mut pkt = [0u8; PKT_LEN];
@@ -237,6 +264,7 @@ fn handle_client(
                     id,
                     Peer {
                         room,
+                        mode: req_mode.clone(),
                         pkt,
                         last_seen: Instant::now(),
                     },
@@ -255,16 +283,34 @@ fn handle_client(
             if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(&out).is_err() {
                 break;
             }
-        } else if method == "POST" && path.starts_with("/vote/set") {
+        } else if method == "POST" && route == "/leave" {
+            let id = query_param(path, "id").and_then(|v| v.parse::<u32>().ok());
+            if let Some(pid) = id {
+                let mut map = peers.lock().unwrap();
+                map.remove(&pid);
+                map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
+                let mut vmap = votes.lock().unwrap();
+                for (m, v) in vmap.iter_mut() {
+                    v.prune_voters(&map, m);
+                }
+            }
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\nOK\n"
+            );
+            if stream.write_all(hdr.as_bytes()).is_err() {
+                break;
+            }
+        } else if method == "POST" && route == "/vote/set" {
             let map_name = query_param(path, "map").unwrap_or("");
             let (online, ok, json) = {
                 let mut map = peers.lock().unwrap();
                 map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
-                let online = map.len();
-                let mut v = vote.lock().unwrap();
-                v.prune_voters(&map);
+                let online = count_mode_peers(&map, &req_mode);
+                let mut vmap = votes.lock().unwrap();
+                let v = vmap.entry(req_mode.clone()).or_insert_with(VoteState::new);
+                v.prune_voters(&map, &req_mode);
                 let ok = v.set_solo(map_name, online);
-                (online, ok, v.to_json(&mode, online, ok))
+                (online, ok, v.to_json(&req_mode, online, ok))
             };
             let status = if ok {
                 "200 OK"
@@ -280,21 +326,22 @@ fn handle_client(
             if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
                 break;
             }
-        } else if method == "POST" && path.starts_with("/vote") {
+        } else if method == "POST" && route == "/vote" {
             let voter = query_param(path, "id").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
             let choice = query_param(path, "choice").and_then(|v| v.parse::<usize>().ok());
             let json = {
                 let mut map = peers.lock().unwrap();
                 map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
-                let online = map.len();
-                let mut v = vote.lock().unwrap();
-                v.prune_voters(&map);
+                let online = count_mode_peers(&map, &req_mode);
+                let mut vmap = votes.lock().unwrap();
+                let v = vmap.entry(req_mode.clone()).or_insert_with(VoteState::new);
+                v.prune_voters(&map, &req_mode);
                 let changed = if let Some(ch) = choice {
                     v.cast(voter, ch, online)
                 } else {
                     false
                 };
-                v.to_json(&mode, online, changed)
+                v.to_json(&req_mode, online, changed)
             };
             let hdr = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
@@ -303,15 +350,16 @@ fn handle_client(
             if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
                 break;
             }
-        } else if method == "GET" && path == "/vote/roll" {
+        } else if method == "GET" && route == "/vote/roll" {
             let json = {
                 let mut map = peers.lock().unwrap();
                 map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
-                let online = map.len();
-                let mut v = vote.lock().unwrap();
-                v.prune_voters(&map);
+                let online = count_mode_peers(&map, &req_mode);
+                let mut vmap = votes.lock().unwrap();
+                let v = vmap.entry(req_mode.clone()).or_insert_with(VoteState::new);
+                v.prune_voters(&map, &req_mode);
                 let changed = v.roll_winner(online);
-                v.to_json(&mode, online, changed)
+                v.to_json(&req_mode, online, changed)
             };
             let hdr = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
@@ -320,14 +368,15 @@ fn handle_client(
             if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
                 break;
             }
-        } else if method == "GET" && path.starts_with("/vote") {
+        } else if method == "GET" && route == "/vote" {
             let json = {
                 let mut map = peers.lock().unwrap();
                 map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
-                let online = map.len();
-                let mut v = vote.lock().unwrap();
-                v.prune_voters(&map);
-                v.to_json(&mode, online, false)
+                let online = count_mode_peers(&map, &req_mode);
+                let mut vmap = votes.lock().unwrap();
+                let v = vmap.entry(req_mode.clone()).or_insert_with(VoteState::new);
+                v.prune_voters(&map, &req_mode);
+                v.to_json(&req_mode, online, false)
             };
             let hdr = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
@@ -336,13 +385,13 @@ fn handle_client(
             if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {
                 break;
             }
-        } else if method == "GET" && (path == "/" || path == "/health") {
+        } else if method == "GET" && (route == "/" || route == "/health") {
             let count = {
                 let mut map = peers.lock().unwrap();
                 map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
                 map.len()
             };
-            let msg = format!("Bosco Tech FPV [{mode}] Multiplayer Relay OK — {count} pilots online\n");
+            let msg = format!("Bosco Tech FPV [{}] Multiplayer Relay OK — {count} pilots online\n", *default_mode);
             let hdr = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
                 msg.len()
@@ -374,14 +423,14 @@ fn main() {
     println!("Bosco Tech FPV [{}] HTTP/TCP multiplayer relay listening on {bind_addr}", *mode);
 
     let peers: Arc<Mutex<HashMap<u32, Peer>>> = Arc::new(Mutex::new(HashMap::new()));
-    let vote: Arc<Mutex<VoteState>> = Arc::new(Mutex::new(VoteState::new()));
+    let votes: Arc<Mutex<HashMap<String, VoteState>>> = Arc::new(Mutex::new(HashMap::new()));
 
     for incoming in listener.incoming() {
         if let Ok(stream) = incoming {
             let peers = Arc::clone(&peers);
-            let vote = Arc::clone(&vote);
+            let votes = Arc::clone(&votes);
             let mode = Arc::clone(&mode);
-            std::thread::spawn(move || handle_client(stream, peers, vote, mode));
+            std::thread::spawn(move || handle_client(stream, peers, votes, mode));
         }
     }
 }
@@ -414,5 +463,26 @@ mod tests {
         assert!(!v.cast(10, 1, 3), "1/3 = 33% must not change");
         assert!(v.cast(11, 1, 3), "2/3 = 66% >= 51% changes map");
         assert_eq!(v.current, target);
+    }
+
+    #[test]
+    fn prune_voters_clears_stale_votes_and_isolates_modes() {
+        let mut v = VoteState::new();
+        assert!(!v.cast(1, 0, 2));
+        assert_eq!(v.counts(), [1, 0, 0]);
+        let empty: HashMap<u32, Peer> = HashMap::new();
+        v.prune_voters(&empty, "RACING");
+        assert_eq!(v.counts(), [0, 0, 0], "stale votes cleared when room empties");
+
+        let mut peers = HashMap::new();
+        peers.insert(1, Peer { room: 1, mode: "RACING".to_string(), pkt: [0u8; PKT_LEN], last_seen: Instant::now() });
+        peers.insert(2, Peer { room: 2, mode: "KAMIKAZE".to_string(), pkt: [0u8; PKT_LEN], last_seen: Instant::now() });
+        assert_eq!(count_mode_peers(&peers, "RACING"), 1);
+        assert_eq!(count_mode_peers(&peers, "KAMIKAZE"), 1);
+        assert!(!v.cast(2, 0, 2));
+        v.prune_voters(&peers, "RACING");
+        assert_eq!(v.counts(), [0, 0, 0], "votes from other modes pruned");
+        assert_eq!(norm_mode(Some("kamikaze"), "RACING"), "KAMIKAZE");
+        assert_eq!(norm_mode(Some("bogus"), "RACING"), "RACING");
     }
 }
