@@ -1532,6 +1532,11 @@ pub mod solid {
     }
 }
 
+/// Ground under a free point of a place, the top of the rock for a point in it.
+pub fn below(p: Vec3) -> Option<f32> {
+    with(|q| if q.is_solid(p) { q.height(p.x, p.z) } else { q.floor(p) })
+}
+
 /// Which way is up on the ground at (x, z); None outside rock. A drone on
 /// the floor of a canyon stands level however steep the walls are.
 pub fn normal(x: f32, z: f32) -> Option<Vec3> {

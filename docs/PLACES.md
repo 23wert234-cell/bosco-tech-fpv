@@ -69,6 +69,7 @@ noise, and every building, arch and tomb is made in code.
   versions with estimated sizes, moved some metres to stand in the cliff of
   the coarse heights. The city centre beyond the theatre is left out.
 - Course: through the whole Siq, past the Treasury and out towards the theatre.
+  It is a course for drones: planes fit, but the bends are very tight for them.
 
 ## Sources and licences
 

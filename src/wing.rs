@@ -757,7 +757,7 @@ pub fn respawn(d: &mut Drone, gates: &[Gate], terr: &Terrain) {
     let Some(g) = d.next.checked_sub(1).and_then(|i| gates.get(i)) else { return };
     let n = g.normal();
     d.pos = g.c + n * 3.0 + Vec3::Y * (g.height() * 0.5);
-    d.pos.y = d.pos.y.max(terr.height(d.pos.x, d.pos.z) + 2.5);
+    d.pos.y = d.pos.y.max(ground_ahead(terr, d.pos) + 2.5);
     let (mut yaw, mut climb) = (g.yaw + std::f32::consts::PI, 0.0f32);
     if let Some(t) = gates.get(d.next) {
         let to = t.c + Vec3::Y * (t.height() * 0.5) - d.pos;
@@ -766,7 +766,7 @@ pub fn respawn(d: &mut Drone, gates: &[Gate], terr: &Terrain) {
     }
     for k in 1..=8 {
         let p = d.pos + heading(yaw, 0.0) * (k as f32 * 5.0);
-        climb = climb.max((terr.height(p.x, p.z) + 2.5 - d.pos.y).atan2(k as f32 * 5.0).min(0.5));
+        climb = climb.max((ground_ahead(terr, p) + 2.5 - d.pos.y).atan2(k as f32 * 5.0).min(0.5));
     }
     d.rot = orient(yaw, climb + 0.05, 0.0);
     d.vel = heading(yaw, climb) * (vs * 1.9);
@@ -774,6 +774,11 @@ pub fn respawn(d: &mut Drone, gates: &[Gate], terr: &Terrain) {
     d.wing.phase = Phase::Air;
     d.wing.prev = d.pos;
     d.wing.fresh = true;
+}
+
+/// What has to be cleared at `p`: under an arch that is the ground below it.
+fn ground_ahead(terr: &Terrain, p: Vec3) -> f32 {
+    places::below(p).unwrap_or_else(|| terr.height(p.x, p.z))
 }
 
 fn wrap(a: f32) -> f32 {
@@ -995,7 +1000,7 @@ fn steer(d: &Drone, aim: Vec3, speed: f32, terr: &Terrain, clear: f32) -> [f32; 
         for k in [4.0f32, 8.0, 14.0, 22.0, 34.0] {
             if k < dist {
                 let p = d.pos + f * k;
-                climb = climb.max((terr.height(p.x, p.z) + clear - d.pos.y).atan2(k));
+                climb = climb.max((ground_ahead(terr, p) + clear - d.pos.y).atan2(k));
             }
         }
     }

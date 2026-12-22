@@ -13,7 +13,7 @@ const SPAN: f32 = 20.0;
 const PIER: f32 = 3.3;
 
 pub const COURSE: &[(f32, f32, f32, u8)] = &[
-    (-172.0, 38.5, 168.0, 0),
+    (-161.0, 38.5, 162.0, 0),
     (-118.0, 40.0, 106.0, 0),
     (-68.0, 41.5, 96.0, 0),
     (-28.0, 44.0, 62.0, 0),
@@ -261,7 +261,7 @@ pub fn plan() -> Plan {
     // ---- trees ----
     let mut trees = Vec::new();
     let mut far = Vec::new();
-    let pad = (vec2(-181.0, 224.0), vec2(0.16, -1.0));
+    let pad = (vec2(-181.0, 224.0), vec2(0.32, -1.0));
     let houses: Vec<Vec<f32>> = list(&j["houses"]).iter().map(floats).filter(|h| h.len() == 6).collect();
     let keep = |p: Vec2, r: f32| {
         let on = |l: &[Vec2], w: f32| along(l, p).0 < w + r;
