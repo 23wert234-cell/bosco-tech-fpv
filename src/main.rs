@@ -13966,9 +13966,19 @@ struct MpPeer {
 struct MpClient {
     tx_state: std::sync::Arc<Mutex<[u8; MP_PKT_LEN]>>,
     peers_shared: std::sync::Arc<Mutex<std::collections::HashMap<u32, MpPeer>>>,
+    status_shared: std::sync::Arc<Mutex<(bool, u32)>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     id: u32,
     peers: std::collections::HashMap<u32, MpPeer>,
+    connected: bool,
+    ping_ms: u32,
     host: String,
+}
+
+impl Drop for MpClient {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl MpClient {
@@ -13976,19 +13986,24 @@ impl MpClient {
         let id = ((get_time() * 1_000_000.0) as u32) ^ 0x5A17_9C31;
         let tx_state = std::sync::Arc::new(Mutex::new([0u8; MP_PKT_LEN]));
         let peers_shared = std::sync::Arc::new(Mutex::new(std::collections::HashMap::<u32, MpPeer>::new()));
+        let status_shared = std::sync::Arc::new(Mutex::new((false, 0u32)));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let host_s = host.to_string();
         let host_hdr = host_s.split(':').next().unwrap_or(&host_s).to_string();
         let tx_bg = std::sync::Arc::clone(&tx_state);
         let peers_bg = std::sync::Arc::clone(&peers_shared);
+        let status_bg = std::sync::Arc::clone(&status_shared);
+        let stop_bg = std::sync::Arc::clone(&stop);
         let addr_bg = host_s.clone();
 
         std::thread::spawn(move || {
             use std::io::{BufRead, BufReader, Read, Write};
             use std::net::TcpStream;
-            use std::time::Duration;
+            use std::sync::atomic::Ordering;
+            use std::time::{Duration, Instant};
 
             let mut stream: Option<TcpStream> = None;
-            loop {
+            while !stop_bg.load(Ordering::Relaxed) {
                 let pkt = *tx_bg.lock().unwrap();
                 if pkt[..4] != MP_MAGIC {
                     std::thread::sleep(Duration::from_millis(30));
@@ -14002,10 +14017,12 @@ impl MpClient {
                         let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
                         stream = Some(s);
                     } else {
+                        *status_bg.lock().unwrap() = (false, 0);
                         std::thread::sleep(Duration::from_millis(500));
                         continue;
                     }
                 }
+                let rtt_start = Instant::now();
                 let ok = if let Some(s) = stream.as_mut() {
                     let req = format!(
                         "POST /sync HTTP/1.1\r\nHost: {host_hdr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {MP_PKT_LEN}\r\nConnection: keep-alive\r\n\r\n"
@@ -14044,7 +14061,7 @@ impl MpClient {
                                                 let r = Quat::from_xyzw(f(3), f(4), f(5), f(6)).normalize();
                                                 let rpm = f(7).clamp(0.0, 1.0);
                                                 if p.is_finite() && r.is_finite() {
-                                                    map.insert(pid, MpPeer { pos: p, rot: r, rpm_frac: rpm, last_seen: std::time::Instant::now() });
+                                                    map.insert(pid, MpPeer { pos: p, rot: r, rpm_frac: rpm, last_seen: Instant::now() });
                                                 }
                                             }
                                         }
@@ -14058,8 +14075,11 @@ impl MpClient {
                 } else { false };
                 if !ok {
                     stream = None;
+                    *status_bg.lock().unwrap() = (false, 0);
                     std::thread::sleep(Duration::from_millis(200));
                 } else {
+                    let ms = rtt_start.elapsed().as_millis().min(9999) as u32;
+                    *status_bg.lock().unwrap() = (true, ms);
                     std::thread::sleep(Duration::from_millis(33)); // ~30 Hz
                 }
             }
@@ -14069,8 +14089,12 @@ impl MpClient {
         Some(Self {
             tx_state,
             peers_shared,
+            status_shared,
+            stop,
             id,
             peers: std::collections::HashMap::new(),
+            connected: false,
+            ping_ms: 0,
             host: host_s,
         })
     }
@@ -14085,11 +14109,30 @@ impl MpClient {
             pkt[12 + i * 4..16 + i * 4].copy_from_slice(&v.to_le_bytes());
         }
         *self.tx_state.lock().unwrap() = pkt;
+        let (conn, ping) = *self.status_shared.lock().unwrap();
+        self.connected = conn;
+        self.ping_ms = ping;
         let map = self.peers_shared.lock().unwrap();
         self.peers.clear();
         for (&k, p) in map.iter() {
             self.peers.insert(k, MpPeer { pos: p.pos, rot: p.rot, rpm_frac: p.rpm_frac, last_seen: p.last_seen });
         }
+    }
+}
+
+fn mp_restart_allowed(in_mp: bool) -> bool {
+    !in_mp
+}
+
+fn tab_list_open(in_mp: bool, in_menu: bool, cal_phase: usize, tab_down: bool) -> bool {
+    in_mp && !in_menu && cal_phase == 0 && tab_down
+}
+
+fn format_pilot_tag(id: u32, is_self: bool) -> String {
+    if is_self {
+        format!("YOU ({:04X})", id & 0xFFFF)
+    } else {
+        format!("PILOT {:04X}", id & 0xFFFF)
     }
 }
 
@@ -14396,6 +14439,7 @@ async fn main() {
     let mut rc_rxloss = false;
     let mut mp_client: Option<MpClient> = None;
     let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE
+    let mut mp_notice_t = 0.0f32;
     let mut explosions: Vec<(Vec3, f32)> = Vec::new();
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
@@ -16222,6 +16266,7 @@ async fn main() {
                             "TRAINING" => {
                                 // issue #38: the guided quarry course, not a
                                 // plain freestyle run
+                                mp_client = None;
                                 sel_world = 0;
                                 training = true;
                                 race_mode = 1;
@@ -16233,6 +16278,7 @@ async fn main() {
                                 info_scroll = 0;
                             }
                             _ => {
+                                mp_client = None;
                                 race_world(&mut sel_world);
                                 race_mode = 0;
                                 start_race = true;
@@ -16253,6 +16299,7 @@ async fn main() {
                             }
                             "CHALLENGE" | "QUICK TRYP" => {
                                 // random world + random course, straight in
+                                mp_client = None;
                                 let h = (tick as u64)
                                     .wrapping_mul(6364136223846793005)
                                     >> 33;
@@ -16268,6 +16315,7 @@ async fn main() {
                                     if let Some(wi) =
                                         worlds.iter().position(|w| &w.world == wname)
                                     {
+                                        mp_client = None;
                                         sel_world = wi;
                                         let cl = course_list(&worlds[wi]);
                                         sel_course =
@@ -16278,11 +16326,13 @@ async fn main() {
                                 }
                             }
                             "RANKED" => {
+                                mp_client = None;
                                 race_world(&mut sel_world);
                                 race_mode = 2;
                                 start_race = true;
                             }
                             _ => {
+                                mp_client = None;
                                 race_world(&mut sel_world);
                                 race_mode = 0;
                                 start_race = true;
@@ -16291,6 +16341,7 @@ async fn main() {
                     } else if menu_tab == 2 {
                         match row.as_str() {
                             "RANKED" => {
+                                mp_client = None;
                                 race_mode = 2;
                                 start_race = true;
                             }
@@ -16411,6 +16462,7 @@ async fn main() {
                     // the editor handles its own keys (see above)
                 } else {
                     sel_world = menu_world;
+                    mp_client = None;
                     let cl = course_list(&worlds[menu_world]);
                     if act < cl.len() && cl[act] == "FREESTYLE" {
                         race_mode = 1;
@@ -16675,26 +16727,34 @@ async fn main() {
             menu_from_race = true;
             eprintln!("menu: OPTIONS from the pause overlay");
         }
+        if mp_notice_t > 0.0 {
+            mp_notice_t = (mp_notice_t - dt).max(0.0);
+        }
         if (is_key_pressed(KeyCode::R) || pad_btn_pressed(pad_pressed_mask, pad_binds.restart))
             && !menu
             && cal_phase == 0
         {
-            drone = Drone::new();
-            drift_t = 0.0;
-            place_on_pad(&mut drone, &terrain);
-            for o in obstacles.iter_mut() {
-                o.restore();
+            if mp_restart_allowed(mp_client.is_some()) {
+                drone = Drone::new();
+                drift_t = 0.0;
+                place_on_pad(&mut drone, &terrain);
+                for o in obstacles.iter_mut() {
+                    o.restore();
+                }
+                kbd_thr = 0.0;
+                rth = Rth::Off;
+                disq_t = -1.0;
+                started = false;
+                // freestyle has no start gate to hold for: go live immediately
+                countdown = if race_mode == 1 { 0.0 } else { 3.0 };
+                cd_prev = 4;
+                was_finished = false;
+                paused = false;
+                spectate = false;
+            } else {
+                mp_notice_t = 2.0;
+                eprintln!("mp: restart disabled in multiplayer");
             }
-            kbd_thr = 0.0;
-            rth = Rth::Off;
-            disq_t = -1.0;
-            started = false;
-            // freestyle has no start gate to hold for: go live immediately
-            countdown = if race_mode == 1 { 0.0 } else { 3.0 };
-            cd_prev = 4;
-            was_finished = false;
-            paused = false;
-            spectate = false;
         }
         for g in gates.iter_mut() { if g.flash > 0.0 { g.flash -= dt * 2.0; } }
         for o in obstacles.iter_mut() {
@@ -17131,18 +17191,29 @@ async fn main() {
                 || is_key_pressed(KeyCode::Enter)
                 || is_key_pressed(KeyCode::Space))
         {
-            drone = Drone::new();
-            drift_t = 0.0;
-            place_on_pad(&mut drone, &terrain);
-            for o in obstacles.iter_mut() {
-                o.restore();
+            if mp_client.is_some() {
+                // Multiplayer does not restart in place: return to the multiplayer menu
+                menu = true;
+                menu_tab = 2;
+                menu_sub = 0;
+                menu_sel = 0;
+                menu_from_race = false;
+                was_finished = false;
+                finish_wall = None;
+            } else {
+                drone = Drone::new();
+                drift_t = 0.0;
+                place_on_pad(&mut drone, &terrain);
+                for o in obstacles.iter_mut() {
+                    o.restore();
+                }
+                countdown = if race_mode == 1 { 0.0 } else { 3.0 };
+                cd_prev = 4;
+                was_finished = false;
+                started = false;
+                finish_wall = None;
+                ghost_rec.clear();
             }
-            countdown = if race_mode == 1 { 0.0 } else { 3.0 };
-            cd_prev = 4;
-            was_finished = false;
-            started = false;
-            finish_wall = None;
-            ghost_rec.clear();
         }
         if disq_t > 0.0 && !paused && !photo {
             disq_t -= dt;
@@ -17151,8 +17222,10 @@ async fn main() {
                 drone = Drone::new();
                 drift_t = 0.0;
                 place_on_pad(&mut drone, &terrain);
-                for o in obstacles.iter_mut() {
-                    o.restore();
+                if mp_client.is_none() {
+                    for o in obstacles.iter_mut() {
+                        o.restore();
+                    }
                 }
                 countdown = if race_mode == 1 { 0.0 } else { 3.0 };
                 cd_prev = 4;
@@ -19164,13 +19237,125 @@ async fn main() {
                     1 => "FREESTYLE",
                     _ => "KAMIKAZE",
                 };
+                let conn_lbl = if mp.connected { "ONLINE" } else { "CONNECTING" };
                 hud_text(
-                    &format!("MP [{m_lbl}]: {} PILOTS ({})", mp.peers.len() + 1, mp.host),
+                    &format!(
+                        "MP [{m_lbl} · {conn_lbl}]: {} PILOTS · HOLD [TAB] LIST",
+                        mp.peers.len() + 1
+                    ),
                     16.0,
                     sh - 48.0,
                     16.0,
-                    Color::new(0.45, 1.0, 0.6, 0.9),
+                    if mp.connected {
+                        Color::new(0.45, 1.0, 0.6, 0.92)
+                    } else {
+                        Color::new(1.0, 0.78, 0.25, 0.92)
+                    },
                 );
+            }
+            if mp_notice_t > 0.0 && !menu {
+                let note = "RESTART DISABLED IN MULTIPLAYER";
+                let nw = measure_text(note, None, 22, 1.0).width;
+                hud_text(
+                    note,
+                    (sw - nw) * 0.5,
+                    sh * 0.34,
+                    22.0,
+                    Color::new(1.0, 0.45, 0.25, (mp_notice_t / 0.5).clamp(0.0, 1.0)),
+                );
+            }
+            if tab_list_open(true, menu, cal_phase, is_key_down(KeyCode::Tab)) {
+                let m_lbl = match mp_mode {
+                    0 => "RACING",
+                    1 => "FREESTYLE",
+                    _ => "KAMIKAZE",
+                };
+                let mut peer_ids: Vec<u32> = mp.peers.keys().copied().collect();
+                peer_ids.sort_unstable();
+                let max_peers = 10usize;
+                let shown_peers = peer_ids.len().min(max_peers);
+                let extra = peer_ids.len().saturating_sub(max_peers);
+                let rows = 1 + shown_peers + usize::from(extra > 0);
+                let pw = 620.0f32.min(sw - 32.0);
+                let row_h = 28.0f32;
+                let ph = 114.0 + rows as f32 * row_h;
+                let px = (sw - pw) * 0.5;
+                let py = (sh - ph) * 0.5;
+                let accent = if mp.connected {
+                    Color::new(0.45, 1.0, 0.6, 0.85)
+                } else {
+                    Color::new(1.0, 0.78, 0.25, 0.85)
+                };
+                draw_rectangle(px, py, pw, ph, Color::new(0.04, 0.06, 0.09, 0.90));
+                draw_rectangle_lines(px, py, pw, ph, 1.5, accent);
+                let header = format!("MULTIPLAYER  ·  {m_lbl}  ·  {}", cur_pal.world.to_uppercase());
+                draw_text(&header, px + 18.0, py + 30.0, 22.0, WHITE);
+                let state_txt = if mp.connected { "ONLINE" } else { "CONNECTING..." };
+                let sub = format!("{}  ·  {} PILOTS  ·  {state_txt}", mp.host, mp.peers.len() + 1);
+                draw_text(&sub, px + 18.0, py + 52.0, 15.0, accent);
+
+                let (c_pilot, c_dist, c_alt, c_stat, c_ping) =
+                    (px + 18.0, px + 210.0, px + 300.0, px + 390.0, px + pw - 96.0);
+                let hy = py + 76.0;
+                let hdr_col = Color::new(0.60, 0.68, 0.75, 0.95);
+                draw_text("PILOT", c_pilot, hy, 14.0, hdr_col);
+                draw_text("DIST", c_dist, hy, 14.0, hdr_col);
+                draw_text("ALT", c_alt, hy, 14.0, hdr_col);
+                draw_text("STATUS", c_stat, hy, 14.0, hdr_col);
+                draw_text("PING", c_ping, hy, 14.0, hdr_col);
+                draw_line(px + 14.0, hy + 6.0, px + pw - 14.0, hy + 6.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
+
+                // Row 0: local pilot (self)
+                let ry0 = hy + 28.0;
+                let self_agl = (drone.pos.y - terrain.height(drone.pos.x, drone.pos.z)).max(0.0);
+                let self_status = if drone.crash_t > 0.0 {
+                    "CRASHED"
+                } else if drone.finished {
+                    "FINISHED"
+                } else if !drone.armed {
+                    "DISARMED"
+                } else if drone.on_pad {
+                    "ARMED"
+                } else {
+                    "FLYING"
+                };
+                let self_ping = if mp.connected { format!("{} ms", mp.ping_ms) } else { "—".to_string() };
+                draw_rectangle(px + 10.0, ry0 - 18.0, pw - 20.0, 24.0, Color::new(0.45, 1.0, 0.6, 0.10));
+                let self_col = Color::new(0.45, 1.0, 0.6, 1.0);
+                draw_text(&format_pilot_tag(mp.id, true), c_pilot, ry0, 17.0, self_col);
+                draw_text("—", c_dist, ry0, 17.0, self_col);
+                draw_text(&format!("{self_agl:.0} m"), c_alt, ry0, 17.0, self_col);
+                draw_text(self_status, c_stat, ry0, 17.0, self_col);
+                draw_text(&self_ping, c_ping, ry0, 17.0, self_col);
+
+                // Remote peers
+                for (idx, pid) in peer_ids.iter().take(shown_peers).enumerate() {
+                    let p = &mp.peers[pid];
+                    let ry = ry0 + (idx + 1) as f32 * row_h;
+                    let dist = (p.pos - drone.pos).length();
+                    let agl = (p.pos.y - terrain.height(p.pos.x, p.pos.z)).max(0.0);
+                    let status = if p.rpm_frac > 0.15 { "FLYING" } else { "IDLE" };
+                    let age_ms = p.last_seen.elapsed().as_millis();
+                    let age_lbl = if age_ms < 1000 { format!("{age_ms} ms") } else { format!("{:.1} s", age_ms as f32 / 1000.0) };
+                    let col = Color::new(0.86, 0.90, 0.95, 1.0);
+                    draw_text(&format_pilot_tag(*pid, false), c_pilot, ry, 17.0, col);
+                    draw_text(&format!("{dist:.0} m"), c_dist, ry, 17.0, col);
+                    draw_text(&format!("{agl:.0} m"), c_alt, ry, 17.0, col);
+                    draw_text(status, c_stat, ry, 17.0, col);
+                    draw_text(&age_lbl, c_ping, ry, 17.0, Color::new(0.65, 0.75, 0.82, 0.95));
+                }
+                if extra > 0 {
+                    let ry = ry0 + (1 + shown_peers) as f32 * row_h;
+                    draw_text(
+                        &format!("+ {extra} more pilots"),
+                        c_pilot,
+                        ry,
+                        15.0,
+                        Color::new(0.65, 0.72, 0.80, 0.85),
+                    );
+                }
+                let foot = "HOLD [TAB] TO VIEW  ·  RESTART DISABLED IN MULTIPLAYER";
+                draw_text(foot, px + 18.0, py + ph - 12.0, 13.0, Color::new(0.60, 0.68, 0.75, 0.85));
             }
         }
         if rc_rxloss && !menu && blink {
@@ -20390,7 +20575,11 @@ async fn main() {
             let msg = "PAUSED";
             let w = measure_text(msg, None, 56, 1.0).width;
             draw_text(msg, (sw - w) / 2.0, sh / 2.0 - 20.0, 56.0, WHITE);
-            let msg2 = "ESC resume   ·   R restart   ·   Q quit to menu   ·   O options";
+            let msg2 = if mp_client.is_some() {
+                "ESC resume   ·   Q quit to menu   ·   O options"
+            } else {
+                "ESC resume   ·   R restart   ·   Q quit to menu   ·   O options"
+            };
             let w2 = measure_text(msg2, None, 20, 1.0).width;
             draw_text(msg2, (sw - w2) / 2.0, sh / 2.0 + 24.0, 20.0, Color::new(1.0, 1.0, 1.0, 0.8));
             // issue #104: a real row, not just a key hint - clicking it or
@@ -23844,6 +24033,19 @@ mod all_worlds_identity_tests {
             assert!(twr >= 3.0 && twr <= 7.0, "class {} TWR out of range: {twr}", s.name);
             assert!(DRONE_SPECS[i].vis_scale < DRONE_SPECS[i + 1].vis_scale);
         }
+    }
+
+    #[test]
+    fn mp_blocks_restart_and_formats_tab_list_entries() {
+        assert!(mp_restart_allowed(false));
+        assert!(!mp_restart_allowed(true));
+        assert!(tab_list_open(true, false, 0, true));
+        assert!(!tab_list_open(false, false, 0, true));
+        assert!(!tab_list_open(true, true, 0, true));
+        assert!(!tab_list_open(true, false, 1, true));
+        assert!(!tab_list_open(true, false, 0, false));
+        assert_eq!(format_pilot_tag(0x1234_ABCD, true), "YOU (ABCD)");
+        assert_eq!(format_pilot_tag(0x0000_00F2, false), "PILOT 00F2");
     }
 
     #[test]
