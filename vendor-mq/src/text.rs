@@ -131,6 +131,18 @@ impl Font {
             .insert((character, size), character_info);
     }
 
+    /// Caches what `text` needs in one go: drawing between two new glyphs
+    /// would upload the atlas for each of them.
+    fn cache_text(&self, text: &str, size: u16) {
+        let missing: Vec<char> = {
+            let characters = self.characters.lock().unwrap();
+            text.chars().filter(|c| !characters.contains_key(&(*c, size))).collect()
+        };
+        for character in missing {
+            self.cache_glyph(character, size);
+        }
+    }
+
     pub(crate) fn get(&self, character: char, size: u16) -> Option<CharacterInfo> {
         self.characters
             .lock()
@@ -163,15 +175,13 @@ impl Font {
         let mut min_y = f32::MAX;
         let mut max_y = f32::MIN;
 
+        self.cache_text(text, font_size);
+        let characters = self.characters.lock().unwrap();
+        let atlas = self.atlas.lock().unwrap();
         for character in text.chars() {
-            if !self.contains(character, font_size) {
-                self.cache_glyph(character, font_size);
-            }
-
-            let font_data = &self.characters.lock().unwrap()[&(character, font_size)];
+            let font_data = &characters[&(character, font_size)];
             let offset_y = font_data.offset_y as f32 * font_scale_y;
 
-            let atlas = self.atlas.lock().unwrap();
             let glyph = atlas.get(font_data.sprite).unwrap().rect;
             let advance = font_data.advance * font_scale_x;
             glyph_callback(advance);
@@ -332,20 +342,14 @@ pub fn draw_text_copies(text: &str, x: f32, y: f32, font_size: f32, copies: &[(f
     let dpi_scaling = miniquad::window::dpi_scale();
     let size = (font_size as u16 as f32 * dpi_scaling).ceil() as u16;
 
-    // new glyphs can move the atlas halfway through a string, long strings
-    // overflow the indices: leave both to the plain path
-    let characters = font.characters.lock().unwrap();
-    let infos: Option<Vec<_>> = text
-        .chars()
-        .map(|c| characters.get(&(c, size)).map(|info| (c, info)))
-        .collect();
-    let Some(infos) = infos.filter(|_| text.len() * copies.len() <= 8000) else {
-        drop(characters);
+    // long strings overflow the indices: leave them to the plain path
+    if text.len() * copies.len() > 8000 {
         for &(dx, dy, color) in copies {
             draw_text(text, x + dx, y + dy, font_size, color);
         }
         return;
-    };
+    }
+    font.cache_text(text, size);
 
     struct Glyph {
         x: f32,
@@ -356,6 +360,7 @@ pub fn draw_text_copies(text: &str, x: f32, y: f32, font_size: f32, copies: &[(f
         uv: [f32; 4],
     }
 
+    let characters = font.characters.lock().unwrap();
     let mut atlas = font.atlas.lock().unwrap();
     let texture = atlas.texture();
     let (tw, th) = get_quad_context().texture_size(texture);
@@ -363,9 +368,10 @@ pub fn draw_text_copies(text: &str, x: f32, y: f32, font_size: f32, copies: &[(f
 
     let mut total_width = 0.0;
     let mut last_character = None;
-    let glyphs: Vec<Glyph> = infos
-        .into_iter()
-        .map(|(character, char_data)| {
+    let glyphs: Vec<Glyph> = text
+        .chars()
+        .map(|character| {
+            let char_data = &characters[&(character, size)];
             let kerning_offset = last_character
                 .and_then(|left| font.font.horizontal_kern(left, character, size as f32))
                 .unwrap_or(0.0);
@@ -444,12 +450,9 @@ pub fn draw_text_ex(text: impl AsRef<str>, x: f32, y: f32, params: TextParams) -
     let rot_cos = rot.cos();
     let rot_sin = rot.sin();
 
+    font.cache_text(text, font_size);
     for character in text.chars() {
-        let cached = font.get(character, font_size);
-        let char_data = &cached.unwrap_or_else(|| {
-            font.cache_glyph(character, font_size);
-            font.get(character, font_size).unwrap()
-        });
+        let char_data = &font.get(character, font_size).unwrap();
 
         let kerning_offset = last_character
             .and_then(|left| font.font.horizontal_kern(left, character, font_size_f32))
