@@ -15715,8 +15715,7 @@ async fn main() {
     let mut mp_pick_solo_map = false;
     let mut explosions: Vec<(Vec3, f32)> = Vec::new();
     let mut blast_cam: Option<BlastCam> = None;
-    let mut chase_pos = Vec3::ZERO;
-    let mut chase_tgt = Vec3::ZERO;
+    let mut chase_yaw = 0.0f32;
     let mut chase_init = false;
     let mut kami_targets: Vec<KamiTarget> = Vec::new();
     let mut kami_safe_t = 0.0f32;
@@ -19253,25 +19252,27 @@ async fn main() {
             cam.fovy = FOV_LEVELS[set_fov].to_radians()
                 + if set_dyn_fov { (drone.vel.length() * 0.012).min(0.22) } else { 0.0 };
         } else {
-            // Smooth trailing 3rd-person chase camera (spring-damped so yaw and
-            // pitch twitch don't feel rigidly bolted to the quad like a stick).
-            let hf = Vec3::new(-d_yaw.sin(), 0.0, -d_yaw.cos());
-            let want_pos = drone.pos - hf * 2.2 + Vec3::Y * 0.72;
-            let want_tgt = drone.pos + hf * 0.65 + Vec3::Y * 0.08;
-            if !chase_init || chase_pos.distance(want_pos) > 12.0 {
-                chase_pos = want_pos;
-                chase_tgt = want_tgt;
+            // Fixed-distance 3rd-person chase camera: always strictly behind the
+            // drone's horizontal heading at a constant radius (never stretches,
+            // never flips in front on pitch/roll).
+            let fwd_h = Vec3::new(fwd.x, 0.0, fwd.z);
+            let target_yaw = if fwd_h.length_squared() > 0.06 {
+                fwd_h.x.atan2(fwd_h.z)
+            } else {
+                chase_yaw
+            };
+            if !chase_init {
+                chase_yaw = target_yaw;
                 chase_init = true;
             } else {
-                let kp = 1.0 - (-7.5 * dt).exp();
-                let kt = 1.0 - (-12.0 * dt).exp();
-                chase_pos += (want_pos - chase_pos) * kp;
-                chase_tgt += (want_tgt - chase_tgt) * kt;
+                let diff = (target_yaw - chase_yaw).sin().atan2((target_yaw - chase_yaw).cos());
+                chase_yaw += diff * (1.0 - (-10.0 * dt).exp());
             }
-            cam.position = chase_pos;
-            cam.target = chase_tgt;
-            cam.up = Vec3::new(0.0, 1.0, 0.0);
-            cam.fovy = (70.0 + (drone.vel.length() * 0.35).min(10.0)).to_radians();
+            let hf = Vec3::new(chase_yaw.sin(), 0.0, chase_yaw.cos());
+            cam.position = drone.pos - hf * 2.0 + Vec3::Y * 0.62;
+            cam.target = drone.pos + hf * 0.5 + Vec3::Y * 0.05;
+            cam.up = Vec3::Y;
+            cam.fovy = 70f32.to_radians();
         }
         // finish: break to a 3D side-view camera and smoothly zoom in on the drone
         if let Some(w) = finish_wall.filter(|_| drone.finished) {
