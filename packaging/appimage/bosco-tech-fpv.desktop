@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bosco Tech FPV
+Comment=Free FPV drone racing & freestyle simulator
+Exec=bosco-tech-fpv
+Icon=bosco-tech-fpv
+Terminal=false
+Categories=Game;Simulation;
