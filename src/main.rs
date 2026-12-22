@@ -1349,6 +1349,16 @@ fn set_repeat(t: &Texture2D) {
     gl_ctx.quad_context.texture_set_wrap(id, TextureWrap::Repeat, TextureWrap::Repeat);
 }
 
+thread_local! {
+    /// average colour of each loaded ground texture
+    static SOIL: std::cell::RefCell<std::collections::HashMap<String, [f32; 3]>> = Default::default();
+}
+
+fn soil_color(world: &str) -> [f32; 3] {
+    let path = GROUND_TEX.iter().find(|g| g.0 == world).map_or("", |g| g.1);
+    SOIL.with(|s| s.borrow().get(path).copied().unwrap_or([0.5; 3]))
+}
+
 /// A decoded ground BaseColor as an opaque, repeating, mip-mapped,
 /// anisotropically filtered texture. The PNGs carry the BC3 alpha block
 /// (a height/opacity mask, mean ~50%), and drawn as-is the ground was
@@ -1358,6 +1368,22 @@ async fn load_ground_texture(path: &str) -> Texture2D {
     for px in img.bytes.chunks_exact_mut(4) {
         px[3] = 255;
     }
+    // some scans are so dark that slopes in the shade went black
+    let mean = |img: &Image| {
+        let mut sum = [0u64; 3];
+        img.bytes.chunks_exact(4).for_each(|p| (0..3).for_each(|k| sum[k] += p[k] as u64));
+        sum.map(|s| s as f32 / (img.bytes.len() / 4).max(1) as f32 / 255.0)
+    };
+    let soil = mean(&img);
+    let lift = (0.40 / (soil[0] * 0.3 + soil[1] * 0.59 + soil[2] * 0.11).max(0.01)).clamp(1.0, 1.7);
+    if lift > 1.0 {
+        for px in img.bytes.chunks_exact_mut(4) {
+            for c in &mut px[..3] {
+                *c = (*c as f32 * lift).min(255.0) as u8;
+            }
+        }
+    }
+    SOIL.with(|s| s.borrow_mut().insert(path.to_string(), soil.map(|c| (c * lift).min(1.0))));
     let t = Texture2D::from_image(&img);
     set_repeat(&t);
     t.set_trilinear_mipmaps();
@@ -2732,6 +2758,9 @@ struct Opts {
     /// water waves, ripples and shore foam (0=LOW .. 2=HIGH)
     #[serde(default = "default_qual")]
     water_q: usize,
+    #[serde(default)]
+    /// INSTANT REPLAY, index into capture::REPLAY_SECS
+    replay_buf: usize,
     /// post-processing effects: optical bloom, foliage SSS, wind leaves (0=LOW .. 3=ULTRA)
     #[serde(default = "default_qual")]
     post_fx: usize,
@@ -3081,6 +3110,7 @@ fn opts_defaults() -> Opts {
         foliage_q: default_qual(),
         grass_q: default_grass(),
         water_q: default_qual(),
+        replay_buf: 0,
         post_fx: default_qual(),
         view_dist: default_qual(),
         fps_cap: 0,
@@ -3197,6 +3227,8 @@ struct PadBinds {
     screenshot: i8,
     #[serde(default = "pad_none")]
     record: i8,
+    #[serde(default = "pad_none")]
+    replay: i8,
 }
 
 fn pad_binds_defaults() -> PadBinds {
@@ -3211,6 +3243,7 @@ fn pad_binds_defaults() -> PadBinds {
         detonate: -1,
         screenshot: -1,
         record: -1,
+        replay: -1,
     }
 }
 
@@ -3218,7 +3251,7 @@ fn pad_binds_default() -> PadBinds {
     pad_binds_defaults()
 }
 
-const PAD_BIND_NAMES: [&str; 10] = [
+const PAD_BIND_NAMES: [&str; 11] = [
     "RESTART",
     "REPAIR PROPS",
     "PAUSE MENU",
@@ -3229,6 +3262,7 @@ const PAD_BIND_NAMES: [&str; 10] = [
     "DETONATE",
     "SCREENSHOT",
     "RECORD VIDEO",
+    "SAVE REPLAY",
 ];
 
 fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
@@ -3243,6 +3277,7 @@ fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
         7 => b.detonate,
         8 => b.screenshot,
         9 => b.record,
+        10 => b.replay,
         _ => -1,
     }
 }
@@ -3259,6 +3294,7 @@ fn pad_bind_set(b: &mut PadBinds, row: usize, btn: i8) {
         7 => b.detonate = btn,
         8 => b.screenshot = btn,
         9 => b.record = btn,
+        10 => b.replay = btn,
         _ => {}
     }
 }
@@ -3311,6 +3347,8 @@ struct KeyBinds {
     screenshot: u32,
     #[serde(default = "record_def")]
     record: u32,
+    #[serde(default = "replay_def")]
+    replay: u32,
 }
 
 /// the factory keys the hard-coded flight input has always used
@@ -3329,6 +3367,7 @@ fn key_binds_defaults() -> KeyBinds {
         detonate: KeyCode::B as u32,
         screenshot: KeyCode::F12 as u32,
         record: KeyCode::F9 as u32,
+        replay: KeyCode::F10 as u32,
     }
 }
 
@@ -3378,9 +3417,12 @@ fn screenshot_def() -> u32 {
 fn record_def() -> u32 {
     KeyCode::F9 as u32
 }
+fn replay_def() -> u32 {
+    KeyCode::F10 as u32
+}
 
 /// issue #124: the capturable rows, in capture-list order
-const BIND_NAMES: [&str; 13] = [
+const BIND_NAMES: [&str; 14] = [
     "PITCH UP",
     "PITCH DOWN",
     "ROLL LEFT",
@@ -3394,6 +3436,7 @@ const BIND_NAMES: [&str; 13] = [
     "DETONATE",
     "SCREENSHOT",
     "RECORD VIDEO",
+    "SAVE REPLAY",
 ];
 
 fn bind_get(b: &KeyBinds, row: usize) -> u32 {
@@ -3411,6 +3454,7 @@ fn bind_get(b: &KeyBinds, row: usize) -> u32 {
         10 => b.detonate,
         11 => b.screenshot,
         12 => b.record,
+        13 => b.replay,
         _ => key_binds_defaults().pitch_up,
     }
 }
@@ -3431,6 +3475,7 @@ fn bind_set(b: &mut KeyBinds, row: usize, k: KeyCode) {
         10 => b.detonate = c,
         11 => b.screenshot = c,
         12 => b.record = c,
+        13 => b.replay = c,
         _ => {}
     }
 }
@@ -4196,6 +4241,7 @@ fn live_opts(
     foliage_q: usize,
     grass_q: usize,
     water_q: usize,
+    replay_buf: usize,
     post_fx: usize,
     view_dist: usize,
     fps_cap: usize,
@@ -4239,6 +4285,7 @@ fn live_opts(
         foliage_q,
         grass_q,
         water_q,
+        replay_buf,
         post_fx,
         view_dist,
         fps_cap,
@@ -15228,6 +15275,7 @@ async fn main() {
     let mut set_foliage = od.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
     let mut set_grass = od.grass_q.min(nature::GRASS_NAMES.len() - 1);
     let mut set_water = od.water_q.min(nature::WATER_NAMES.len() - 1);
+    let mut set_replay = od.replay_buf.min(capture::REPLAY_SECS.len() - 1);
     let mut set_post = od.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
     let mut set_vdist = od.view_dist.min(VIEW_DIST_NAMES.len() - 1);
     let mut set_fps = od.fps_cap.min(FPS_CAPS.len() - 1);
@@ -15300,6 +15348,7 @@ async fn main() {
         set_foliage = o.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
         set_grass = o.grass_q.min(nature::GRASS_NAMES.len() - 1);
         set_water = o.water_q.min(nature::WATER_NAMES.len() - 1);
+        set_replay = o.replay_buf.min(capture::REPLAY_SECS.len() - 1);
         set_post = o.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
         set_vdist = o.view_dist.min(VIEW_DIST_NAMES.len() - 1);
         set_fps = o.fps_cap.min(FPS_CAPS.len() - 1);
@@ -15361,6 +15410,7 @@ async fn main() {
                         set_foliage,
                         set_grass,
                         set_water,
+                        set_replay,
                         set_post,
                         set_vdist,
                         set_fps,
@@ -15478,7 +15528,7 @@ async fn main() {
         StaticMesh::new(&m)
     };
     let mut bushes = make_bushes(
-        &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &[], water: &water, pad: active_pad().0 },
+        &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &[], water: &water, pad: active_pad().0, relief: &relief_src.vertices, soil: soil_color(&cur_pal.world) },
         &gates,
     );
     let mut grass_field = nature::Grass::default();
@@ -16181,6 +16231,7 @@ async fn main() {
                 format!("ANALOG VTX      {}", onoff(set_vtx)),
                 format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
                 format!("VTX INTENSITY   {}%", (VTX_INTENSITY_LEVELS[set_vtx_intensity] * 100.0).round() as i32),
+                format!("INSTANT REPLAY  {}", capture::replay_label(set_replay)),
             ]
         };
         // set while OPTIONS is capturing a key or button this frame
@@ -16613,6 +16664,7 @@ async fn main() {
                             set_foliage,
                             set_grass,
                             set_water,
+                            set_replay,
                             set_post,
                             set_vdist,
                             set_fps,
@@ -16671,6 +16723,7 @@ async fn main() {
                         set_foliage,
                         set_grass,
                         set_water,
+                        set_replay,
                         set_post,
                         set_vdist,
                         set_fps,
@@ -16718,6 +16771,7 @@ async fn main() {
                         set_foliage,
                         set_grass,
                         set_water,
+                        set_replay,
                         set_post,
                         set_vdist,
                         set_fps,
@@ -16804,7 +16858,7 @@ async fn main() {
                         wind_preset, rate_profile, set_audio, set_expo, set_fov, set_sens, set_dz,
                         set_sticks, set_invert, set_music, set_vol_props, set_vol_wind, set_vol_crash, set_vol_music, set_minimap, set_vtx,
                         set_vtx_preset as u8, set_vtx_intensity, set_night, set_tod, set_cb, set_rscale,
-                        set_rt, set_gfx, set_foliage, set_grass, set_water, set_post, set_vdist, set_fps, set_cam_tilt,
+                        set_rt, set_gfx, set_foliage, set_grass, set_water, set_replay, set_post, set_vdist, set_fps, set_cam_tilt,
                         set_dyn_fov, set_prop_dmg, set_batt_sim, set_goggle, set_drone_class,
                         set_drone_build, set_osd_mode, binds, pad_binds, osd_layout,
                     ));
@@ -16815,7 +16869,7 @@ async fn main() {
                         wind_preset, rate_profile, set_audio, set_expo, set_fov, set_sens, set_dz,
                         set_sticks, set_invert, set_music, set_vol_props, set_vol_wind, set_vol_crash, set_vol_music, set_minimap, set_vtx,
                         set_vtx_preset as u8, set_vtx_intensity, set_night, set_tod, set_cb, set_rscale,
-                        set_rt, set_gfx, set_foliage, set_grass, set_water, set_post, set_vdist, set_fps, set_cam_tilt,
+                        set_rt, set_gfx, set_foliage, set_grass, set_water, set_replay, set_post, set_vdist, set_fps, set_cam_tilt,
                         set_dyn_fov, set_prop_dmg, set_batt_sim, set_goggle, set_drone_class,
                         set_drone_build, set_osd_mode, binds, pad_binds, osd_layout,
                     ));
@@ -16966,6 +17020,7 @@ async fn main() {
                     (7, 10) => set_vtx = !set_vtx,
                     (7, 11) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
                     (7, 12) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
+                    (7, 13) => set_replay = up(set_replay, capture::REPLAY_SECS.len(), dir),
                     _ => {}
                 }
                 save_opts(&live_opts(
@@ -16995,6 +17050,7 @@ async fn main() {
                     set_foliage,
                     set_grass,
                     set_water,
+                    set_replay,
                     set_post,
                     set_vdist,
                     set_fps,
@@ -17566,12 +17622,12 @@ async fn main() {
                     rocks = StaticMesh::new(&rocks_src);
                 }
                 bushes = make_bushes(
-                    &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &structs, water: &water, pad: active_pad().0 },
+                    &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &structs, water: &water, pad: active_pad().0, relief: &relief_src.vertices, soil: soil_color(&cur_pal.world) },
                     &gates,
                 );
                 if std::env::var_os("TRYP_AUDIT").is_some() {
                     nature::audit(
-                        &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &structs, water: &water, pad: active_pad().0 },
+                        &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &structs, water: &water, pad: active_pad().0, relief: &relief_src.vertices, soil: soil_color(&cur_pal.world) },
                         &obstacles,
                         &gates,
                     );
@@ -19205,9 +19261,11 @@ async fn main() {
         };
         let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist];
         let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
+        // under water you see a few metres of murk
+        let (haze, fog_range) = if nature::in_water(&water, cam.position) { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
         if let Some(m) = &fog_mat {
             m.set_uniform("CamPos", cam.position);
-            m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
+            m.set_uniform("FogColor", haze);
             m.set_uniform("FogRange", fog_range);
             m.set_uniform("SunDir", cur_pal.sun);
             m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
@@ -19319,6 +19377,8 @@ async fn main() {
             structs: &structs,
             water: &water,
             pad: active_pad().0,
+            relief: &relief_src.vertices,
+            soil: soil_color(&cur_pal.world),
         };
         if foliage_dirty {
             // a blast tore up the ground
@@ -19334,7 +19394,7 @@ async fn main() {
             let bush_range = [180.0f32, 320.0, 480.0, 700.0][set_foliage] * vdist_mult;
             let sss = [0.25f32, 0.65, 1.0, 1.35][set_post];
             fm.set_uniform("CamPos", cam.position);
-            fm.set_uniform("FogColor", Vec3::from(cur_pal.haze));
+            fm.set_uniform("FogColor", haze);
             fm.set_uniform("FogRange", fog_range);
             fm.set_uniform("SunDir", cur_pal.sun);
             fm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
@@ -19707,7 +19767,7 @@ async fn main() {
         }
         if let Some(m) = &water_mat {
             m.set_uniform("CamPos", cam.position);
-            m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
+            m.set_uniform("FogColor", haze);
             m.set_uniform("FogRange", fog_range);
             m.set_uniform("SunDir", cur_pal.sun);
             m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
@@ -22101,6 +22161,14 @@ async fn main() {
             if hit(binds.record, pad_binds.record) {
                 recorder.toggle();
             }
+            recorder.set_replay(capture::REPLAY_SECS[set_replay]);
+            if hit(binds.replay, pad_binds.replay) {
+                if set_replay == 0 {
+                    capture_notes.push(("INSTANT REPLAY IS OFF - TURN IT ON IN OPTIONS > VIDEO".to_string(), 4.0));
+                } else {
+                    recorder.save_replay();
+                }
+            }
             recorder.frame();
             if let Ok(mut n) = recorder.notes.lock() {
                 capture_notes.extend(n.drain(..).map(|t| (t, 4.0)));
@@ -23641,7 +23709,7 @@ mod keybind_tests {
     #[test]
     fn capture_rows_show_the_current_keys() {
         let rows = bind_rows(&key_binds_defaults(), None);
-        assert_eq!(rows.len(), 13);
+        assert_eq!(rows.len(), 14);
         assert!(rows[9].starts_with("ARM / DISARM"), "{}", rows[9]);
         assert!(rows[0].starts_with("PITCH UP"), "{}", rows[0]);
         assert!(rows[0].contains("UP"), "{}", rows[0]);
@@ -25993,7 +26061,7 @@ mod realism_collision_rt_tests {
         assert_eq!(pb.restart, -1);
         assert_eq!(pb.repair, -1);
         let rows0 = pad_bind_rows(&pb, None);
-        assert_eq!(rows0.len(), 10);
+        assert_eq!(rows0.len(), 11);
         assert!(rows0[6].starts_with("ARM / DISARM"), "{}", rows0[6]);
         assert!(rows0[0].contains("NONE"));
 
