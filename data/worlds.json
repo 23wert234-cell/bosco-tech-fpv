@@ -414,5 +414,14 @@
   "challenges": [],
   "spots": [],
   "challenge_targets": {}
+ },
+ {
+  "world": "Landwasser",
+  "races": [
+   "Landwasser_Viaduct"
+  ],
+  "challenges": [],
+  "spots": [],
+  "challenge_targets": {}
  }
 ]

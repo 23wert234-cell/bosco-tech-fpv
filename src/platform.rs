@@ -272,6 +272,9 @@ pub async fn fetch_world(world: &str) {
         "Luminy" => Some("data/luminy_height.f32".to_string()),
         _ => None,
     });
+    if super::places::is(world) {
+        files.extend([".hgt", "_far.hgt", ".json"].map(|e| format!("data/places/{world}{e}")));
+    }
     fetch(&files, "LOADING WORLD").await;
 }
 

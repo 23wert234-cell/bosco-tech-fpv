@@ -70,7 +70,10 @@ pub fn biome(world: &str) -> Biome {
         "Festival" => b(0.92, 0.36, meadow, straw, 0.30, 0.20, 220, 140, 50.0, pond),
         "SpecialBeef" => b(0.96, 0.44, meadow, straw, 0.25, 0.18, 240, 120, 60.0, pond),
         "OderTwins" => b(0.45, 0.40, meadow, straw, 0.45, 0.10, 260, 150, 75.0, pond),
-        // the sea is already there
+        // the sea and the rivers are already there
+        places::LANDWASSER => b(0.96, 0.44, lush, straw, 0.16, 0.30, 380, 0, 0.0, pond),
+        places::ETRETAT => b(0.97, 0.42, meadow, straw, 0.34, 0.16, 260, 0, 0.0, [0.07, 0.27, 0.31]),
+        places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
         "Fjordland" => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),
         _ => b(0.6, 0.34, meadow, straw, 0.3, 0.1, 200, 60, 50.0, pond),
     }
@@ -1138,7 +1141,7 @@ fn cover_at(b: &Biome, pal: &Palette, terr: &Terrain, x: f32, z: f32) -> f32 {
     let edge = 1.0 - b.grass;
     let c = ((patch - edge * 0.80 + 0.10) / 0.22).clamp(0.0, 1.0);
     let steep = ((terr.normal(x, z).y - 0.72) / 0.14).clamp(0.0, 1.0);
-    c * steep
+    c * steep * places::green(x, z)
 }
 
 /// Greener soil under the grass, browner between it.
@@ -1214,7 +1217,7 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
         }
         if below > -0.55 {
             // reed belt along the shore, in clumps
-            if chance < 0.55 && vnoise2(x * 0.16, z * 0.16, 2.0) > 0.42 {
+            if !places::active() && chance < 0.55 && vnoise2(x * 0.16, z * 0.16, 2.0) > 0.42 {
                 let h = 1.0 + 0.9 * size;
                 let c = [0.46, 0.50, 0.24].map(|c| c * (0.8 + 0.35 * tone));
                 for k in 0..2 {
@@ -1372,7 +1375,7 @@ pub fn build_bushes(ctx: &GroundCtx, gates: &[Gate]) -> Mesh {
         }
         let p = Vec3::new(x, ctx.terr.height(x, z), z);
         // see-through but in the way of nobody: clear of the race line
-        if pt_blocks_course(p, 7.0, gates, ctx.pad) || ctx.terr.normal(x, z).y < 0.74 {
+        if pt_blocks_course(p, 7.0, gates, ctx.pad) || ctx.terr.normal(x, z).y < 0.74 || places::green(x, z) < 0.5 {
             continue;
         }
         if water_surface(ctx.water, p).is_some_and(|t| p.y < t + 0.4) || built_over(&boxes, p) {
@@ -1606,7 +1609,7 @@ pub fn murk(night: bool) -> (Vec3, Vec2) {
 /// an elevated pool stays dry.
 pub fn in_water(rects: &[WaterRect], p: Vec3) -> bool {
     const DEEP: f32 = 4.5;
-    rects.iter().any(|w| (p.x - w.x).abs() <= w.hx && (p.z - w.z).abs() <= w.hz && p.y < w.top && p.y > w.top - DEEP)
+    places::in_stream(p) || rects.iter().any(|w| (p.x - w.x).abs() <= w.hx && (p.z - w.z).abs() <= w.hz && p.y < w.top && p.y > w.top - DEEP)
 }
 
 pub const WATER_FS: &str = r#"#version 100

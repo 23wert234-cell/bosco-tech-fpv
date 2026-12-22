@@ -24,6 +24,8 @@ mod gallery;
 mod nature;
 mod net;
 mod placement;
+mod places;
+use places::solid;
 mod voxel;
 mod tuning;
 mod wing;
@@ -417,8 +419,8 @@ fn world_kind(world: &str) -> WorldKind {
             WorldKind::Industrial
         }
         "Paris" | "ChinaRace" | "Disney" | "Festival" | "61RA" | "SpecialBeef" => WorldKind::City,
-        "AlpineRide" | "WinterMood" | "Fjordland" => WorldKind::Alpine,
-        "DesertLostTemple" => WorldKind::Desert,
+        "AlpineRide" | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
+        "DesertLostTemple" | places::PETRA => WorldKind::Desert,
         "Stadium" => WorldKind::Stadium,
         _ => WorldKind::Rural,
     }
@@ -715,6 +717,9 @@ fn rc_link_filter(lq: u32, stick_in: [f32; 4], held: &mut [f32; 4], tick: u32) -
 }
 
 fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32, f32) {
+    if let Some(b) = places::bounds(world) {
+        return b;
+    }
     if world == voxel::WORLD {
         return (-450.0, 450.0, -5.0, 260.0, -1020.0, 250.0);
     }
@@ -774,7 +779,7 @@ fn palette_for(world: &str) -> Palette {
         "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
         voxel::WORLD => ([0.30, 0.56, 0.95], [0.40, 0.62, 0.28], [0.52, 0.52, 0.54]),
         // QuarryValley: dusty quarry floor, anchored by extracted textures
-        _ => ([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0]),
+        _ => places::colors(world).unwrap_or(([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0])),
     };
     let kind = world_kind(world);
     Palette {
@@ -801,6 +806,7 @@ fn palette_for(world: &str) -> Palette {
         },
         haze: haze_for(world, sky),
         fog: match kind {
+            _ if places::is(world) => places::fog(world).unwrap_or((240.0, 1600.0)),
             WorldKind::Desert => (180.0, 1300.0),
             WorldKind::Alpine => (260.0, 1700.0),
             WorldKind::City => (200.0, 1400.0),
@@ -1253,6 +1259,9 @@ fn apply_time_of_day(p: &mut Palette, tod: usize) {
 }
 
 fn sun_dir(world: &str, kind: WorldKind) -> Vec3 {
+    if let Some(d) = places::sun(world) {
+        return d;
+    }
     let elev: f32 = match kind {
         WorldKind::Desert => 62.0,
         WorldKind::Alpine if world == "WinterMood" => 22.0,
@@ -1344,6 +1353,9 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("Forges", "assets/ground_forges.png"),
     ("OderTwins", "assets/ground_odertwins.png"),
     ("Fjordland", "assets/ground_alpine.png"),
+    ("Landwasser", "assets/ground_alpine.png"),
+    ("Etretat", "assets/ground_alpine.png"),
+    ("Petra", "assets/ground_desert.png"),
 ];
 
 
@@ -1483,7 +1495,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 9] = [
+const FREE_WORLDS: [&str; 10] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1493,9 +1505,15 @@ const FREE_WORLDS: [&str; 9] = [
     "Disney",
     "Fjordland",
     voxel::WORLD,
+    places::LANDWASSER,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
+}
+
+/// Free worlds that have a race course as well.
+fn races_too(world: &str) -> bool {
+    world == voxel::WORLD || places::is(world)
 }
 
 fn pretty_world(s: &str) -> String {
@@ -4439,7 +4457,7 @@ fn view_clear(a: Vec3, b: Vec3, terrain: &Terrain, landmarks: &[Landmark], struc
             let d = (q - c).abs();
             d.x < h.x + PAD && d.y < h.y + PAD && d.z < h.z + PAD
         };
-        (if voxel::active() { !voxel::is_solid(q) && !voxel::is_solid(q - Vec3::Y * 0.15) } else { q.y > terrain.height(q.x, q.z) + 0.15 })
+        (if solid::active() { !solid::is_solid(q) && !solid::is_solid(q - Vec3::Y * 0.15) } else { q.y > terrain.height(q.x, q.z) + 0.15 })
             && !landmarks.iter().any(|l| !is_water(l) && inside(l.0, l.1 * 0.5))
             && !structs.iter().any(|s| inside(s.c, s.h))
             && !obstacles.iter().any(|o| {
@@ -5230,6 +5248,9 @@ impl Terrain {
         if voxel::active() {
             return Vec3::Y;
         }
+        if let Some(n) = places::normal(x, z) {
+            return n;
+        }
         let e = 0.5;
         let dx = self.height(x + e, z) - self.height(x - e, z);
         let dz = self.height(x, z + e) - self.height(x, z - e);
@@ -5238,10 +5259,10 @@ impl Terrain {
     const ZC: f32 = -430.0;
     /// ground below a point: under a roof of blocks that isn't `height`
     fn floor(&self, p: Vec3) -> f32 {
-        voxel::floor(p).unwrap_or_else(|| self.height(p.x, p.z))
+        solid::floor(p).unwrap_or_else(|| self.height(p.x, p.z))
     }
     fn height(&self, x: f32, z: f32) -> f32 {
-        if let Some(y) = voxel::height(x, z) {
+        if let Some(y) = solid::height(x, z) {
             return y;
         }
         let side = (self.h.len() as f32).sqrt().round() as usize;
@@ -5759,12 +5780,12 @@ impl Drone {
             return wing::collide_blocks(self);
         }
         let lift = Vec3::Y * 0.05;
-        if let Some(p) = voxel::stop_at(from + lift, self.pos + lift) {
+        if let Some(p) = solid::stop_at(from + lift, self.pos + lift) {
             self.pos = p - lift;
         }
         for _ in 0..3 {
             let (c, r) = self.core_sphere(vis_scale);
-            let Some((n, pen)) = voxel::push_out(c, r) else { break };
+            let Some((n, pen)) = solid::push_out(c, r) else { break };
             self.pos += n * pen;
             self.hit_block(n, 1.35, None, vis_scale);
         }
@@ -5774,7 +5795,7 @@ impl Drone {
                 let hub = self.prop_centers(vis_scale)[k];
                 let (s, c) = (a as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
                 let rim = hub + self.rot * Vec3::new(s * r, 0.0, c * r);
-                if let Some((n, pen)) = voxel::push_out(rim, 0.014 * vis_scale) {
+                if let Some((n, pen)) = solid::push_out(rim, 0.014 * vis_scale) {
                     self.pos += n * pen;
                     self.hit_block(n, 1.25, Some(hub), vis_scale);
                 }
@@ -6191,7 +6212,8 @@ impl Gate {
         }
         for s in [-1.0f32, 1.0] {
             let p = self.c + side * (s * hw);
-            let gy = terrain.height(p.x, p.z);
+            // on a bridge, down to its deck
+            let gy = if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) };
             if p.y - gy > 0.1 {
                 v.push((Vec3::new(p.x, gy, p.z), p));
             }
@@ -8190,6 +8212,9 @@ fn build_world_obstacles(
     if voxel::active() {
         return Vec::new();
     }
+    if let Some(o) = places::obstacles() {
+        return o;
+    }
     if let Some(rm) = real_map_for(&pal.world) {
         let (ax, az, asx, asz) = active_map_bounds();
         let prof = obstacle_profile(&pal.world, pal.kind);
@@ -9176,7 +9201,7 @@ fn build_gates_for_course(
     qv_master: bool,
     prof: &CourseProfile,
 ) -> Vec<Gate> {
-    if let Some(g) = load_gates_from_file(world, course, qv_master) {
+    if let Some(g) = places::course(world).or_else(|| load_gates_from_file(world, course, qv_master)) {
         return g;
     }
     let mut g = build_gates(seed, qv_master, prof);
@@ -9273,7 +9298,7 @@ impl Furn {
 /// just outside the obstacle keep-clear band. Cosmetic only.
 fn build_furniture(gates: &[Gate], pal: &Palette, terr: &Terrain, landmarks: &[Landmark]) -> Vec<Furn> {
     let mut out = Vec::new();
-    if gates.len() < 2 {
+    if gates.len() < 2 || places::active() {
         return out;
     }
     let clear = obstacle_profile(&pal.world, pal.kind).clear;
@@ -11092,7 +11117,7 @@ enum Kit {
 }
 
 fn build_freestyle(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Prop> {
-    if voxel::active() {
+    if solid::active() {
         return Vec::new();
     }
     let th = struct_theme(&pal.world);
@@ -11390,6 +11415,9 @@ fn build_outer_world_lods(
 ) -> OuterLods {
     if voxel::active() {
         return OuterLods { quad_centers: [Vec3::ZERO; 4], mid: Default::default(), far: Default::default(), trees: Default::default() };
+    }
+    if let Some(trees) = places::outer_trees(pal) {
+        return OuterLods { quad_centers: [Vec3::ZERO; 4], mid: Default::default(), far: Default::default(), trees };
     }
     let (ox, oz, sx, sz) = active_map_bounds();
     let cx = ox + sx * 0.5;
@@ -14776,6 +14804,7 @@ async fn main() {
     let water_mat = nature::load_water_material();
     let blocks = voxel::look();
     let mut block_field = voxel::Field::default();
+    let mut place_field = places::Field::default();
     let block_clouds = [false, true].map(|night| StaticMesh::new(&voxel::clouds(night)));
     let shadow_mat = nature::load_shadow_material();
     let sky_mat = load_sky_material();
@@ -14785,6 +14814,7 @@ async fn main() {
     let wash_forced = std::env::var("TRYP_WASH").is_ok();
     let mut wash = WashState::new();
     let cam_hook = std::env::var("TRYP_CAM").ok();
+    let mut cam_hook_frame = 0usize;
     let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
     // TRYP_SPECTATE=frame[:chase] enters spectate at that frame so the
     // replay camera can be checked headless
@@ -15209,6 +15239,13 @@ async fn main() {
             return (bare(), StaticMesh::new(&bare()), t, bare(), vec![voxel::sea()]);
         }
         voxel::leave();
+        if places::is(&pal.world) {
+            let (g, t, marks, pad, yaw) = places::enter(&pal.world);
+            set_active_pad(pad, yaw);
+            let bare = || Mesh { vertices: vec![Vertex::new2(Vec3::ZERO, Vec2::ZERO, WHITE)], indices: vec![0, 0, 0], texture: None };
+            return (g, StaticMesh::new(&bare()), t, bare(), marks);
+        }
+        places::leave();
         // every world flies on its own real ground surface when the decoded
         // texture is present; otherwise fall back to the shared grass/snow
         let ground_lib = ground_lib.borrow();
@@ -15249,6 +15286,7 @@ async fn main() {
     // per-world lookups that only change with the landmarks
     let mut water = water_rects(&landmarks);
     let mut water_meshes = retain(&if voxel::active() { voxel::water_mesh() } else { nature::build_water(&landmarks, &terrain) });
+    water_meshes.extend(retain(&places::outer_water()));
     let mut flag_spots = flag_landmarks(&landmarks);
     // issue #41: cosmetic course-side furniture along the gate line
     let mut furns: Vec<Furn> = build_furniture(&gates, &cur_pal, &terrain, &landmarks);
@@ -15613,14 +15651,14 @@ async fn main() {
         worlds
             .iter()
             .enumerate()
-            .filter(|(_, w)| is_free(&w.world) == free || w.world == voxel::WORLD)
+            .filter(|(_, w)| is_free(&w.world) == free || !w.races.is_empty() && races_too(&w.world))
             .map(|(i, _)| i)
             .collect()
     };
     let mut list_free = std::env::var("TRYP_FREE").is_ok();
     // race entry points stay on the racing side of the split
     let race_world = |s: &mut usize| {
-        if is_free(&worlds[*s].world) && worlds[*s].world != voxel::WORLD {
+        if is_free(&worlds[*s].world) && !races_too(&worlds[*s].world) {
             *s = (0..worlds.len())
                 .find(|&i| !is_free(&worlds[i].world))
                 .unwrap_or(0);
@@ -17398,6 +17436,7 @@ async fn main() {
                 rocks = StaticMesh::new(&rocks_src);
                 water = water_rects(&landmarks);
                 water_meshes = retain(&if voxel::active() { voxel::water_mesh() } else { nature::build_water(&landmarks, &terrain) });
+                water_meshes.extend(retain(&places::outer_water()));
                 flag_spots = flag_landmarks(&landmarks);
                 kami_safe_t = 0.6;
                 kami_targets = if mp_client.is_some() && mp_mode == 2 {
@@ -18087,7 +18126,7 @@ async fn main() {
             }
             // freestyle structures and solid buildings use accurate multi-part
             // airframe core + 4 oriented prop-disc hitboxes scaled by drone size.
-            if voxel::active() {
+            if solid::active() {
                 // a respawn or a dev hook moves it further than any flight
                 let from = if block_from.distance(drone.pos) < 6.0 { block_from } else { drone.pos };
                 drone.collide_blocks(from, vis_scale);
@@ -19063,9 +19102,18 @@ async fn main() {
                     None => (cam.position, cam.target),
                 }
             } else {
-                let f: Vec<f32> = v.split(',').filter_map(|q| q.parse().ok()).collect();
+                // several views parted by ';' take turns, 25 frames each;
+                // one that starts with '=' is in map coordinates
+                let views: Vec<&str> = v.split(';').collect();
+                let v = views[(cam_hook_frame.saturating_sub(8) / 25) % views.len()];
+                cam_hook_frame += 1;
+                let f: Vec<f32> = v.trim_start_matches('=').split(',').filter_map(|q| q.parse().ok()).collect();
                 let o = active_pad().0;
+                if v.starts_with('=') {
+                    (Vec3::new(f[0], f[1], f[2]), Vec3::new(f[3], f[4], f[5]))
+                } else {
                 (Vec3::new(o.x + f[0], g(o.x + f[0], o.z + f[2]) + f[1], o.z + f[2]), Vec3::new(o.x + f[3], g(o.x + f[3], o.z + f[5]) + f[4], o.z + f[5]))
+                }
             };
             cam.position = p;
             cam.target = t;
@@ -19095,7 +19143,7 @@ async fn main() {
         }
         // ---- dust devils (issue #112): far desert floor only; unlit
         // alpha-blended stacked quads drifting with the WIND preset
-        if world_kind(&cur_pal.world) == WorldKind::Desert {
+        if world_kind(&cur_pal.world) == WorldKind::Desert && !places::active() {
             let cfwd = (cam.target - cam.position).normalize();
             billboards.push(build_dust(
                 cam.position,
@@ -19191,7 +19239,9 @@ async fn main() {
             horizon = StaticMesh::new(&build_horizon(&cur_pal));
             horizon_key = (cur_pal.world.clone(), cur_pal.seed);
         }
-        if voxel::active() {
+        if places::active() {
+            // its own country goes on to the horizon
+        } else if voxel::active() {
             let drift = cloud_drift(get_time() as f32, WIND_PRESET_MULT[wind_preset]);
             let gl = unsafe { get_internal_gl() }.quad_gl;
             gl.push_model_matrix(Mat4::from_translation(voxel::cloud_offset(cam.position, drift)));
@@ -19200,8 +19250,13 @@ async fn main() {
         } else {
             horizon.draw_visible(sees);
         }
-        for m in &billboards {
+        for (i, m) in billboards.iter().enumerate() {
             draw_mesh(m);
+            if i == 0 && places::active() {
+                // the clouds are behind the mountains
+                let (w, h) = cam.render_target.as_ref().map_or((screen_width() * screen_dpi_scale(), screen_height() * screen_dpi_scale()), |rt| (rt.texture.width(), rt.texture.height()));
+                unsafe { get_internal_gl() }.quad_gl.clear_depth_rect(0, 0, w as i32, h as i32);
+            }
         }
         let terrain_tag = if cur_pal.snow {
             -1.0f32
@@ -19234,6 +19289,12 @@ async fn main() {
         // ---- world ----
         // quarry basin ground: anti-tiling shader + RT shadow/GI
         relief.draw_visible(sees);
+        let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: get_time() as f32 };
+        if place_field.draw(cam.position, vdist_mult, &light, sees)
+            && let Some(m) = &fog_mat
+        {
+            gl_use_material(m);
+        }
         block_field.update(&blocks.atlas, cam.position, cur_pal.sun, vdist_mult);
         if let Some(m) = blocks.mat.as_ref().filter(|_| voxel::active()) {
             m.set_uniform("CamPos", cam.position);
@@ -19832,9 +19893,11 @@ async fn main() {
             // on the ground instead of leaving it hanging in the air
             for s in [-1.0f32, 1.0f32] {
                 let p = g.c + side * (s * hw);
-                let gy = terrain.height(p.x, p.z);
+                let gy = if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) };
                 let leg = p.y - gy;
-                if leg > 0.1 && frustum.sees(Vec3::new(p.x, gy + leg * 0.5, p.z), leg * 0.5 + 0.2) {
+                // high above a gorge or the sea a gate hangs free
+                let hung = places::active() && leg > 14.0;
+                if leg > 0.1 && !hung && frustum.sees(Vec3::new(p.x, gy + leg * 0.5, p.z), leg * 0.5 + 0.2) {
                     bar3d(
                         Vec3::new(p.x, gy, p.z),
                         p,
@@ -19908,7 +19971,7 @@ async fn main() {
                 draw_triangles(&vs, &TWO_SIDED, Some(tex));
             }
             // pylon
-            if i % 2 == 0 {
+            if i % 2 == 0 && !places::active() {
                 // beside the gate (lateral), not on the racing line
                 let pp = g.c + side * (hw + 3.8);
                 let gy = terrain.height(pp.x, pp.z);
@@ -20055,7 +20118,7 @@ async fn main() {
                 let r = size + agl * 0.03;
                 let dark = Color::new(0.0, 0.0, 0.0, a);
                 let rim = Color::new(0.0, 0.0, 0.0, 0.0);
-                let at = |x: f32, z: f32| Vec3::new(x, (if voxel::active() { gy } else { terrain.height(x, z) }) + 0.05, z);
+                let at = |x: f32, z: f32| Vec3::new(x, (if solid::active() { gy } else { terrain.height(x, z) }) + 0.05, z);
                 let mut vs = vec![Vertex::new2(at(shown.pos.x, shown.pos.z), vec2(0.5, 0.5), dark)];
                 let mut is: Vec<u16> = Vec::new();
                 const SEG: u16 = 14;
@@ -25273,7 +25336,7 @@ mod all_worlds_identity_tests {
     #[test]
     fn all_22_worlds_have_unique_palettes_and_landmarks() {
         let ws = worlds();
-        assert_eq!(ws.len(), 23);
+        assert_eq!(ws.len(), 24);
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         for (i, w) in ws.iter().enumerate() {
             let p = palette_for(&w.world);
@@ -25394,12 +25457,12 @@ mod all_worlds_identity_tests {
     #[test]
     fn real_maps_all_21_tryp_worlds_load_terrain_landmarks_and_courses() {
         let ws = worlds();
-        assert_eq!(ws.len(), 23);
+        assert_eq!(ws.len(), 24);
         let mut real_count = 0usize;
         let mut real_ue5_gate_courses = 0usize;
         for w in &ws {
             let rm = real_map_for(&w.world);
-            if w.world == "Fjordland" || w.world == voxel::WORLD {
+            if w.world == "Fjordland" || w.world == voxel::WORLD || places::is(&w.world) {
                 assert!(rm.is_none(), "{} stays procedural", w.world);
                 continue;
             }
@@ -25807,7 +25870,7 @@ mod all_worlds_identity_tests {
         let ws = worlds();
         assert!(!ws.is_empty());
         for w in &ws {
-            if w.world == "Fjordland" || w.world == voxel::WORLD {
+            if w.world == "Fjordland" || w.world == voxel::WORLD || places::is(&w.world) {
                 continue;
             }
             let rm = real_map_for(&w.world).expect("real map exists");

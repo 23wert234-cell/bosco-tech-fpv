@@ -531,7 +531,7 @@ impl Scene<'_> {
             while s < LOOK {
                 let p = from + dir * s;
                 let gap = Vec3::Y * (s * 0.05).clamp(0.1, 1.0);
-                let under = |q: Vec3| if voxel::active() { voxel::is_solid(q) || voxel::is_solid(q - gap) } else { q.y < self.terr.height(q.x, q.z) + gap.y };
+                let under = |q: Vec3| if solid::active() { solid::is_solid(q) || solid::is_solid(q - gap) } else { q.y < self.terr.height(q.x, q.z) + gap.y };
                 if [p, p + tip, p - tip].into_iter().any(under)
                     || boxes.iter().any(|b| (p - b.0).abs().cmple(b.1).all())
                     || round.iter().any(|o| p.y < o.top() + 0.4 && (p.x - o.p.x).hypot(p.z - o.p.z) < o.r * 1.1 + w)
@@ -656,7 +656,7 @@ fn touch_ground(d: &mut Drone, s: &WingSpec, terr: &Terrain, h: f32) {
     let bank = (d.rot * Vec3::X).dot(n).abs();
     let tail_y = -size.belly * 0.4;
     // a block's side is a wall, not ground to be lifted onto
-    let step = if voxel::active() { 0.05 + d.vel.y.abs() * h } else { f32::MAX };
+    let step = if solid::active() { 0.05 + d.vel.y.abs() * h } else { f32::MAX };
     let mut up = 0.0f32;
     let mut hit = [false; 5];
     for (k, p) in [
@@ -899,7 +899,7 @@ pub fn collide_aabb(d: &mut Drone, c: Vec3, h: Vec3) {
 
 /// The blocks of Block World.
 pub fn collide_blocks(d: &mut Drone) {
-    let hit = sweep(d, |a, b, r| samples(a, b).find_map(|p| voxel::push_out(p, r).map(|(n, pen)| (n, pen, p))));
+    let hit = sweep(d, |a, b, r| samples(a, b).find_map(|p| solid::push_out(p, r).map(|(n, pen)| (n, pen, p))));
     if let Some((n, tip, lever)) = hit {
         strike(d, n, tip, lever);
     }
@@ -1685,6 +1685,13 @@ mod tests {
             return (pal, gates, t, vec![voxel::sea()], Vec::new(), Vec::new());
         }
         voxel::leave();
+        if places::is(name) {
+            let (_, t, marks, pad, yaw) = places::enter(name);
+            set_active_pad(pad, yaw);
+            let obs = places::obstacles().unwrap_or_default();
+            return (pal, gates, t, marks, Vec::new(), obs);
+        }
+        places::leave();
         let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
         let (mut g, _, mut t) = build_terrain(&tex, &tex, &pal);
         placement::settle_gates(&mut gates, &t);
@@ -1737,7 +1744,7 @@ mod tests {
                     if nature::in_water(&wt, d.pos) {
                         d.drown();
                     }
-                    if voxel::active() {
+                    if solid::active() {
                         d.collide_blocks(Vec3::ZERO, 1.0);
                     }
                     bump_world(&mut d, &lm, &structs, &mut obs);
@@ -1759,7 +1766,9 @@ mod tests {
                 for r in fly_course(&w.world, course, secs, |d, _, _| [(d.wing.ramp / CLIMB_MAX).max(0.1), 0.0, 0.0, 0.8]) {
                     let vs = r.d.wing.vs;
                     assert!(r.d.crashes == 0, "{} {course} {}: crashed after {:.1} s", w.world, r.d.class, r.time);
-                    let rolling = r.d.wing.ground && wing(r.d.class).wheels && r.d.wing.air > 4.0;
+                    // (its wheels leave a level runway for single frames)
+                    let low = r.d.wing.ground || (r.d.pos.y - active_pad().0.y).abs() < 0.3;
+                    let rolling = low && wing(r.d.class).wheels && r.d.wing.air > 4.0;
                     assert!(r.d.wing.phase == Phase::Air && (r.d.wing.air > vs || rolling), "{} {course} {}: {} m/s", w.world, r.d.class, r.d.wing.air);
                 }
             }

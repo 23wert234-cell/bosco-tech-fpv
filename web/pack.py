@@ -22,6 +22,7 @@ def world_files():
     ground = dict(re.findall(r'\("(\w+)", "(assets/[\w/]+\.png)"\)', main.split("GROUND_TEX", 1)[1].split("];", 1)[0]))
     late = set(ground.values()) - {ground["QuarryValley"], "assets/snow_road.png"}
     late |= {str(p.relative_to(repo)) for p in (repo / "data").rglob("*_height.f32")}
+    late |= {str(p.relative_to(repo)) for p in (repo / "data/places").iterdir()}
     # the first world is behind the menu
     return late - {"data/quarry_height.f32", "data/maps/QuarryValley_height.f32"}
 

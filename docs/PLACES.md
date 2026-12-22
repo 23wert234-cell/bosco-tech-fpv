@@ -1,0 +1,61 @@
+# Real places
+
+One map is a real place, rebuilt from open survey data at true scale: one
+unit is one metre. They are ordinary worlds with a race course and freestyle,
+at the end of the map list. Code: `src/places.rs` and `src/places/`; data:
+`data/places/`; converter: `tools/places_data.py`.
+
+No photographs, commercial models or map imagery are included. Photos were
+only looked at to compare. All surfaces are drawn by a shader from generated
+noise, and every building, arch and tomb is made in code.
+
+## How it works
+
+- The ground is a height grid. Where it is steep, or where there is an arch, a
+  tunnel or a canyon, squares of 32 m become solid rock, meshed at load time.
+- Drones and planes collide with the same triangles that are drawn, so what
+  looks open is open. `cargo test places::` flies every gate, opening and pad.
+- The country beyond the map comes from Copernicus heights, to look at only.
+
+## Landwasser Viaduct, Switzerland
+
+![Landwasser](worlds/landwasser.jpg)
+
+1.7 x 1.7 km around the viaduct near Filisur.
+
+- From data: relief (swissALTI3D, sampled at 2 m), track, tunnel, river, roads, houses
+  and woods (OpenStreetMap).
+- From published figures: six arches of 20 m, five tapering piers, 65 m above
+  the river, 136 m long, curve of 100 m radius, 2 % climb, tunnel of 216 m.
+- Simplified: the tunnel is slightly wider than the real one (5.5 m) and has
+  lamps, there are no overhead wires, houses are plain blocks with roofs, single
+  trees are placed at random inside the mapped woods and on steep slopes. The
+  train stands still and carries no lettering.
+- Course: up the gorge, under the fourth arch and back through the fifth, along
+  the deck into the tunnel, out of the cliff and down to the meadow.
+
+## Sources and licences
+
+| Data | Used for | Licence | Credit |
+| --- | --- | --- | --- |
+| swissALTI3D, swisstopo | relief of Landwasser | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | Source: Federal Office of Topography swisstopo |
+| LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
+| Copernicus GLO-30 | country around the maps, relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
+
+The `.json` files in `data/places/` are databases derived from OpenStreetMap
+and are available under the ODbL 1.0 as well. The tree list inside
+`Etretat.json` comes from LiDAR HD.
+
+Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence
+and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and
+ESA; all rights reserved. The organisations in charge of the Copernicus
+programme by law or by delegation do not incur any liability for any use of the
+Copernicus WorldDEM-30.
+
+The heights were cropped, resampled and rounded; the files here are not the
+original products.
+
+Dimensions: rhb.ch and Wikipedia (Landwasser Viaduct); lehavre-etretat-tourisme.com,
+lieux-insolites.fr and odysseedelaterre.fr (Étretat); archnet.org, visitpetra.jo
+and edgepedia (Petra).
