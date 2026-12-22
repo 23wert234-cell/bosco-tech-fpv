@@ -5367,6 +5367,29 @@ fn place_on_pad(d: &mut Drone, terr: &Terrain) {
     d.thr_cmd = 0.0;
 }
 
+/// Deterministic ring offset around the pad so Kamikaze pilots don't spawn
+/// on top of each other and immediately collide.
+fn mp_spawn_offset(id: u32, mp_mode: u8, in_mp: bool) -> (f32, f32) {
+    if !in_mp || mp_mode != 2 {
+        return (0.0, 0.0);
+    }
+    const SLOTS: u32 = 12;
+    const RADIUS: f32 = 14.0;
+    let angle = (id % SLOTS) as f32 * (std::f32::consts::TAU / SLOTS as f32);
+    (angle.cos() * RADIUS, angle.sin() * RADIUS)
+}
+
+fn place_on_pad_mp(d: &mut Drone, terr: &Terrain, id: u32, mp_mode: u8, in_mp: bool) {
+    place_on_pad(d, terr);
+    let (dx, dz) = mp_spawn_offset(id, mp_mode, in_mp);
+    if dx != 0.0 || dz != 0.0 {
+        let (ox, oz, sx, sz) = active_map_bounds();
+        let x = (d.pos.x + dx).clamp(ox + 12.0, ox + sx - 12.0);
+        let z = (d.pos.z + dz).clamp(oz + 12.0, oz + sz - 12.0);
+        d.pos = Vec3::new(x, terr.height(x, z) + 0.06, z);
+    }
+}
+
 impl Drone {
     fn new() -> Self {
         Drone {
@@ -5545,8 +5568,19 @@ impl Drone {
         }
     }
 
+    /// Apply Coulomb-like tangential friction along surface normal `n`.
+    fn apply_surface_friction(vel: &mut Vec3, n: Vec3, impact: f32, mu: f32) {
+        let vn = vel.dot(n);
+        let vt = *vel - n * vn;
+        let vt_len = vt.length();
+        if vt_len > 1e-4 {
+            let drop = (impact * mu).min(vt_len);
+            *vel -= vt * (drop / vt_len);
+        }
+    }
+
     /// Push the drone out of an axis-aligned box `(c, h)` with contact margin `m`,
-    /// reflecting velocity and triggering bump/crash feedback on hard impacts.
+    /// reflecting velocity with surface friction and triggering bump/crash feedback.
     #[cfg_attr(not(test), allow(dead_code))]
     fn collide_aabb(&mut self, c: Vec3, h: Vec3, m: f32) {
         let d = self.pos - c;
@@ -5565,6 +5599,7 @@ impl Drone {
         if vn < 0.0 {
             let impact = -vn;
             self.vel -= delta * vn * 1.35;
+            Self::apply_surface_friction(&mut self.vel, delta, impact, 0.62);
             if impact > CRASH_GROUND_V {
                 self.crash(impact, delta);
             } else if impact > 0.5 {
@@ -5597,6 +5632,10 @@ impl Drone {
             if vn < 0.0 {
                 let impact = -vn;
                 self.vel -= delta * vn * 1.35;
+                Self::apply_surface_friction(&mut self.vel, delta, impact, 0.62);
+                if delta.y > 0.65 && self.thr_cmd < 0.08 && self.vel.length() < 0.6 {
+                    self.vel = Vec3::ZERO;
+                }
                 if impact > CRASH_GROUND_V {
                     self.crash(impact, delta);
                 } else if impact > 0.5 {
@@ -8032,13 +8071,6 @@ fn build_world_landmarks(pal: &Palette, terrain: &mut Terrain, gates: &[Gate], p
     if out.len() < 10 {
         out = ground_and_prune_landmarks(build_landmarks(pal, terrain), terrain);
         out.retain(|(c, sz, col)| is_water(&(*c, *sz, *col)) || !box_blocks_course(*c, *sz, gates, pad));
-    }
-    if pad.y > terrain.height(pad.x, pad.z) + 0.8 {
-        out.push((
-            Vec3::new(pad.x, pad.y - 0.35, pad.z),
-            Vec3::new(10.0, 0.7, 10.0),
-            Color::new(0.28, 0.30, 0.34, 1.0),
-        ));
     }
     // Solid course-start pad tarmac/path strip along ground races so the start
     // path reads as physical textured ground with solid slab collision
@@ -14091,12 +14123,37 @@ fn parse_vote_json(body: &[u8]) -> Option<MpVoteInfo> {
     Some(MpVoteInfo { current, candidates, votes, online, needed, solo_control })
 }
 
+struct MpBlast {
+    sender: u32,
+    pos: Vec3,
+}
+
+fn parse_blasts_json(body: &[u8]) -> Option<(u64, Vec<MpBlast>)> {
+    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let seq = v.get("seq").and_then(|x| x.as_u64()).unwrap_or(0);
+    let arr = v.get("blasts")?.as_array()?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let sender = item.get("id").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let x = item.get("x").and_then(|x| x.as_f64())? as f32;
+        let y = item.get("y").and_then(|x| x.as_f64())? as f32;
+        let z = item.get("z").and_then(|x| x.as_f64())? as f32;
+        let pos = Vec3::new(x, y, z);
+        if pos.is_finite() {
+            out.push(MpBlast { sender, pos });
+        }
+    }
+    Some((seq, out))
+}
+
 struct MpClient {
     tx_state: std::sync::Arc<Mutex<[u8; MP_PKT_LEN]>>,
     peers_shared: std::sync::Arc<Mutex<std::collections::HashMap<u32, MpPeer>>>,
     status_shared: std::sync::Arc<Mutex<(bool, u32)>>,
     vote_shared: std::sync::Arc<Mutex<Option<MpVoteInfo>>>,
     pending_vote: std::sync::Arc<Mutex<Option<MpVoteCmd>>>,
+    pending_blasts: std::sync::Arc<Mutex<Vec<(u32, Vec3)>>>,
+    remote_blasts: std::sync::Arc<Mutex<Vec<Vec3>>>,
     vote_rejected: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     id: u32,
@@ -14270,6 +14327,8 @@ impl MpClient {
         let status_shared = std::sync::Arc::new(Mutex::new((false, 0u32)));
         let vote_shared = std::sync::Arc::new(Mutex::new(None));
         let pending_vote = std::sync::Arc::new(Mutex::new(None));
+        let pending_blasts = std::sync::Arc::new(Mutex::new(Vec::<(u32, Vec3)>::new()));
+        let remote_blasts = std::sync::Arc::new(Mutex::new(Vec::<Vec3>::new()));
         let vote_rejected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (addr_bg, host_hdr) = mp_parse_host(host);
@@ -14279,6 +14338,8 @@ impl MpClient {
         let status_bg = std::sync::Arc::clone(&status_shared);
         let vote_bg = std::sync::Arc::clone(&vote_shared);
         let pvote_bg = std::sync::Arc::clone(&pending_vote);
+        let pblast_bg = std::sync::Arc::clone(&pending_blasts);
+        let rblast_bg = std::sync::Arc::clone(&remote_blasts);
         let rej_bg = std::sync::Arc::clone(&vote_rejected);
         let stop_bg = std::sync::Arc::clone(&stop);
         let addr_display = addr_bg.clone();
@@ -14290,6 +14351,9 @@ impl MpClient {
 
             let mut stream: Option<TcpStream> = None;
             let mut last_vote_poll = Instant::now() - Duration::from_secs(5);
+            let mut last_blast_poll = Instant::now() - Duration::from_secs(5);
+            let mut last_blast_seq = 0u64;
+            let mut last_blast_room = 0u32;
             let sync_path = format!("/sync?mode={mode_str}");
             let vote_poll_path = format!("/vote?mode={mode_str}");
             let leave_path = format!("/leave?id={id}&mode={mode_str}");
@@ -14343,7 +14407,68 @@ impl MpClient {
                             ok = false;
                         }
                     }
-                    // 2. Send any pending vote / solo map change command (re-queue on transient failure)
+                    // 2. Sync Kamikaze blasts (send local blasts, poll remote blasts every 250 ms)
+                    if ok && keep && mode_str == "KAMIKAZE" {
+                        if world_hash != last_blast_room {
+                            last_blast_room = world_hash;
+                            last_blast_seq = 0;
+                        }
+                        let next_blast = {
+                            let mut q = pblast_bg.lock().unwrap();
+                            if q.is_empty() { None } else { Some(q.remove(0)) }
+                        };
+                        if let Some((broom, bpos)) = next_blast {
+                            let bpath = format!(
+                                "/blast?id={id}&room={broom}&mode={mode_str}&x={:.2}&y={:.2}&z={:.2}",
+                                bpos.x, bpos.y, bpos.z
+                            );
+                            match mp_http_exchange(s, &host_hdr, "POST", &bpath, None, &[]) {
+                                Some((200, _, ka)) => {
+                                    keep = ka;
+                                }
+                                Some((code, _, ka)) => {
+                                    keep = ka;
+                                    if code >= 500 {
+                                        pblast_bg.lock().unwrap().insert(0, (broom, bpos));
+                                        ok = false;
+                                    }
+                                }
+                                None => {
+                                    pblast_bg.lock().unwrap().insert(0, (broom, bpos));
+                                    ok = false;
+                                }
+                            }
+                        } else if last_blast_poll.elapsed() >= Duration::from_millis(250) {
+                            let bpath = format!("/blasts?room={world_hash}&mode={mode_str}&since={last_blast_seq}");
+                            match mp_http_exchange(s, &host_hdr, "GET", &bpath, None, &[]) {
+                                Some((200, bbody, ka)) => {
+                                    keep = ka;
+                                    if let Some((seq, list)) = parse_blasts_json(&bbody) {
+                                        if seq > last_blast_seq {
+                                            last_blast_seq = seq;
+                                        }
+                                        let mut rq = rblast_bg.lock().unwrap();
+                                        for b in list {
+                                            if b.sender != id {
+                                                rq.push(b.pos);
+                                            }
+                                        }
+                                    }
+                                    last_blast_poll = Instant::now();
+                                }
+                                Some((code, _, ka)) => {
+                                    keep = ka;
+                                    if code >= 500 {
+                                        ok = false;
+                                    }
+                                }
+                                None => {
+                                    ok = false;
+                                }
+                            }
+                        }
+                    }
+                    // 3. Send any pending vote / solo map change command (re-queue on transient failure)
                     if ok && keep {
                         let cmd = pvote_bg.lock().unwrap().take();
                         if let Some(c) = cmd {
@@ -14425,6 +14550,8 @@ impl MpClient {
             status_shared,
             vote_shared,
             pending_vote,
+            pending_blasts,
+            remote_blasts,
             vote_rejected,
             stop,
             id,
@@ -14439,6 +14566,18 @@ impl MpClient {
 
     fn take_vote_rejected(&mut self) -> bool {
         self.vote_rejected.swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn queue_blast(&mut self, world_hash: u32, pos: Vec3) {
+        let mut q = self.pending_blasts.lock().unwrap();
+        if q.len() < 32 {
+            q.push((world_hash, pos));
+        }
+    }
+
+    fn drain_remote_blasts(&mut self) -> Vec<Vec3> {
+        let mut q = self.remote_blasts.lock().unwrap();
+        std::mem::take(&mut *q)
     }
 
     fn cast_vote(&mut self, choice: usize) {
@@ -14884,6 +15023,9 @@ fn crater_terrain_safe(
     }
 }
 
+// Convenience wrapper kept for the tests only; the production call site passes
+// pad protection, base heights and a depth cap through crater_terrain_safe.
+#[cfg(test)]
 fn crater_terrain(terr: &mut Terrain, relief: &mut Mesh, bpos: Vec3, radius: f32, depth: f32) {
     crater_terrain_safe(terr, relief, bpos, radius, depth, None, None, f32::INFINITY);
 }
@@ -15363,6 +15505,8 @@ async fn main() {
     let mut mp_pick_solo_map = false;
     let mut explosions: Vec<(Vec3, f32)> = Vec::new();
     let mut blast_cam: Option<BlastCam> = None;
+    let mut chase_yaw = 0.0f32;
+    let mut chase_init = false;
     let mut kami_targets: Vec<KamiTarget> = Vec::new();
     let mut kami_safe_t = 0.0f32;
     let mut debris: Vec<(Vec3, Vec3, Vec3, Color, f32)> = Vec::new();
@@ -17672,7 +17816,13 @@ async fn main() {
                     );
                 }
                 // the pad sits on the ground in every world, not at y = 0
-                place_on_pad(&mut drone, &terrain);
+                place_on_pad_mp(
+                    &mut drone,
+                    &terrain,
+                    mp_client.as_ref().map_or(0, |m| m.id),
+                    mp_mode,
+                    mp_client.is_some(),
+                );
                 if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
                     drone.pos = at;
                 }
@@ -17927,6 +18077,10 @@ async fn main() {
             );
             kami_world_dirty = true;
             kami_blasted_this_frame = true;
+            if let Some(mp) = mp_client.as_mut() {
+                let room_key = format!("{}:{mp_mode}", cur_pal.world);
+                mp.queue_blast(world_hash_u32(&room_key), bpos);
+            }
             drone.crash(28.0, Vec3::Y);
             drone.crash_t = KAMIKAZE_CAM_DUR;
             blast_cam = Some(BlastCam {
@@ -18017,12 +18171,44 @@ async fn main() {
                     active_spec,
                 );
                 if drone.ev_respawn && mp_client.is_some() && mp_mode == 2 {
+                    let pid = mp_client.as_ref().map_or(0, |m| m.id);
+                    place_on_pad_mp(&mut drone, &terrain, pid, mp_mode, true);
                     kami_safe_t = 0.6;
                 }
             }
             if let Some(mp) = mp_client.as_mut() {
                 let room_key = format!("{}:{mp_mode}", cur_pal.world);
                 mp.step(dt, world_hash_u32(&room_key), drone.pos, drone.rot, drone.rpm / RPM_FULL);
+                // Replay remote Kamikaze blasts so craters, rubble, and destroyed targets/buildings are shared.
+                if mp_mode == 2 {
+                    let remote = mp.drain_remote_blasts();
+                    let now_r = get_time() as f32;
+                    for bpos in remote {
+                        kamikaze_detonate_world(
+                            bpos,
+                            &mut explosions,
+                            &mut debris,
+                            &mut debris_seed,
+                            &mut obstacles,
+                            &mut furns,
+                            &mut landmarks,
+                            &mut structs,
+                            &mut gates,
+                            &mut kami_targets,
+                            &mut rocks_src,
+                            &mut terrain,
+                            &mut relief_src,
+                            Some(&base_terrain_h),
+                            Some((active_pad().0, KAMIKAZE_PAD_SAFE_R)),
+                            &mut decals,
+                            cur_pal.snow,
+                            now_r,
+                            &mut foliage_dirty,
+                            &mut kami_bldg_dirty,
+                        );
+                        kami_world_dirty = true;
+                    }
+                }
                 // Vote hotkeys while holding TAB in multiplayer (all map changes go through the 3-choice vote).
                 if !menu && cal_phase == 0 && is_key_down(KeyCode::Tab) {
                     if is_key_pressed(KeyCode::Key1) {
@@ -18084,7 +18270,7 @@ async fn main() {
                     let mut hit_pos: Option<(Vec3, Vec3)> = None;
                     for peer in mp.peers.values() {
                         let d = drone.pos - peer.pos;
-                        if d.length() < 2.0 {
+                        if d.length() < 4.5 {
                             hit_pos = Some((drone.pos, d.try_normalize().unwrap_or(Vec3::Y)));
                             break;
                         }
@@ -18126,6 +18312,7 @@ async fn main() {
                         );
                         kami_world_dirty = true;
                         kami_blasted_this_frame = true;
+                        mp.queue_blast(world_hash_u32(&format!("{}:{mp_mode}", cur_pal.world)), bpos);
                         drone.crash(28.0, n);
                         drone.crash_t = KAMIKAZE_CAM_DUR;
                         blast_cam = Some(BlastCam {
@@ -18341,6 +18528,10 @@ async fn main() {
                     &mut kami_bldg_dirty,
                 );
                 kami_world_dirty = true;
+                if let Some(mp) = mp_client.as_mut() {
+                    let room_key = format!("{}:{mp_mode}", cur_pal.world);
+                    mp.queue_blast(world_hash_u32(&room_key), drone.pos);
+                }
                 drone.crash_t = KAMIKAZE_CAM_DUR;
                 blast_cam = Some(BlastCam {
                     pos: drone.pos,
@@ -18928,13 +19119,26 @@ async fn main() {
             cam.fovy = FOV_LEVELS[set_fov].to_radians()
                 + if set_dyn_fov { (drone.vel.length() * 0.012).min(0.22) } else { 0.0 };
         } else {
-            // chase follows the heading, level: trailing the full body
-            // axis parked the camera under the quad and aimed it at the
-            // ground whenever the nose was down (i.e. whenever flying fast)
-            let hf = Vec3::new(-d_yaw.sin(), 0.0, -d_yaw.cos());
-            cam.position = drone.pos - hf * 1.6 + Vec3::Y * 0.55;
-            cam.target = drone.pos + hf * 0.4;
-            cam.up = Vec3::new(0.0, 1.0, 0.0);
+            // Fixed-distance 3rd-person chase camera: always strictly behind the
+            // drone's horizontal heading at a constant radius (never stretches,
+            // never flips in front on pitch/roll).
+            let fwd_h = Vec3::new(fwd.x, 0.0, fwd.z);
+            let target_yaw = if fwd_h.length_squared() > 0.06 {
+                fwd_h.x.atan2(fwd_h.z)
+            } else {
+                chase_yaw
+            };
+            if !chase_init {
+                chase_yaw = target_yaw;
+                chase_init = true;
+            } else {
+                let diff = (target_yaw - chase_yaw).sin().atan2((target_yaw - chase_yaw).cos());
+                chase_yaw += diff * (1.0 - (-10.0 * dt).exp());
+            }
+            let hf = Vec3::new(chase_yaw.sin(), 0.0, chase_yaw.cos());
+            cam.position = drone.pos - hf * 2.0 + Vec3::Y * 0.62;
+            cam.target = drone.pos + hf * 0.5 + Vec3::Y * 0.05;
+            cam.up = Vec3::Y;
             cam.fovy = 70f32.to_radians();
         }
         // finish: break to a 3D side-view camera and smoothly zoom in on the drone
@@ -19780,11 +19984,19 @@ async fn main() {
         // top is amber while the countdown runs, green at GO.
         if race_mode != 1 {
             let (pad, pad_yaw) = active_pad();
-            let base_y = pad.y - 0.075;
             let default_pad = pad == Vec3::ZERO && pad_yaw == 0.0;
             let arch_shift = if default_pad { 0.0 } else { 33.0 };
-            let m_pad = Mat4::from_translation(Vec3::new(pad.x, base_y, pad.z))
-                * Mat4::from_rotation_y(pad_yaw);
+            let arch_local_z = arch_shift - 40.0;
+            let rot_y = Mat4::from_rotation_y(pad_yaw);
+            let arch_world = Vec3::new(pad.x, pad.y, pad.z) + (rot_y * Vec3::new(0.0, 0.0, arch_local_z).extend(1.0)).truncate();
+            // Sample the ground under both posts and sink base_y slightly into the slope
+            // so the arch never floats over dips or uneven terrain.
+            let left_w = arch_world + (rot_y * Vec3::new(-4.0, 0.0, 0.0).extend(1.0)).truncate();
+            let right_w = arch_world + (rot_y * Vec3::new(4.0, 0.0, 0.0).extend(1.0)).truncate();
+            let g_left = terrain.height(left_w.x, left_w.z);
+            let g_right = terrain.height(right_w.x, right_w.z);
+            let base_y = g_left.min(g_right) - 0.15;
+            let m_pad = Mat4::from_translation(Vec3::new(pad.x, base_y, pad.z)) * rot_y;
             let m_arch = m_pad * Mat4::from_translation(Vec3::new(0.0, 0.0, arch_shift));
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_arch);
             for (c, sz) in start_arch_frame() {
@@ -20094,15 +20306,26 @@ async fn main() {
         // Remote multiplayer drones (share one props mesh per frame instead of rebuilding per peer)
         if let Some(mp) = &mp_client {
             if !mp.peers.is_empty() {
-                let p_props = build_props_custom(get_time() as f32 * 40.0, 0.45, set_drone_build);
+                let now_t = get_time() as f32;
+                let pulse = 0.5 + 0.5 * (now_t * 5.0).sin();
+                let p_props = build_props_custom(now_t * 40.0, 0.45, set_drone_build);
                 let vs = DRONE_SPECS[set_drone_class].vis_scale;
+                let beacon_col = if mp_mode == 2 {
+                    Color::new(1.0, 0.35, 0.15, 0.90)
+                } else {
+                    Color::new(0.25, 0.92, 1.0, 0.90)
+                };
                 for peer in mp.peers.values() {
+                    let p_scale = vs.max(1.0) * 2.4;
                     let pm = Mat4::from_rotation_translation(peer.rot, peer.pos)
-                        * Mat4::from_scale(Vec3::splat(vs));
+                        * Mat4::from_scale(Vec3::splat(p_scale));
                     unsafe { get_internal_gl() }.quad_gl.push_model_matrix(pm);
                     quad_mesh.draw();
                     draw_mesh(&p_props);
                     unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+                    // Glowing aerial beacon above the remote drone
+                    let bpos = peer.pos + Vec3::Y * (1.05 + pulse * 0.18);
+                    draw_sphere(bpos, 0.24 + pulse * 0.08, None, beacon_col);
                 }
             }
         }
@@ -25849,6 +26072,15 @@ mod all_worlds_identity_tests {
             d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut [], &terr, true, DRONE_SPECS[6]);
         }
         assert!(d.pos.y > y0 + 0.5, "drone should lift off after respawn: {y0} -> {}", d.pos.y);
+
+        // Kamikaze pilots spawn on distinct ring positions well clear of each other
+        set_active_pad(Vec3::ZERO, 0.0);
+        let (mut d1, mut d2) = (Drone::new(), Drone::new());
+        place_on_pad_mp(&mut d1, &terr, 0, 2, true);
+        place_on_pad_mp(&mut d2, &terr, 1, 2, true);
+        assert!((d1.pos - d2.pos).length() > 4.0, "distinct kamikaze IDs should spawn apart");
+        assert_eq!(mp_spawn_offset(3, 0, true), (0.0, 0.0), "racing pad unchanged");
+        assert_eq!(mp_spawn_offset(3, 2, false), (0.0, 0.0), "solo pad unchanged");
     }
 
     #[test]
