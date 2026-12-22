@@ -18462,11 +18462,18 @@ async fn main() {
         // visible water of the world (issue #183 verification)
         if water_drop == Some(tick) {
             let mut best: Option<(f32, Vec3)> = None;
+            let (ox, oz, sx, sz) = active_map_bounds();
             for &w in &water {
-                for i in 0..9 {
-                    for j in 0..9 {
-                        let x = w.x + (i as f32 / 8.0 - 0.5) * 1.8 * w.hx;
-                        let z = w.z + (j as f32 / 8.0 - 0.5) * 1.8 * w.hz;
+                // only the part well inside the map: outside it the run is disqualified
+                let (x0, x1) = ((w.x - 0.9 * w.hx).max(ox + 20.0), (w.x + 0.9 * w.hx).min(ox + sx - 20.0));
+                let (z0, z1) = ((w.z - 0.9 * w.hz).max(oz + 20.0), (w.z + 0.9 * w.hz).min(oz + sz - 20.0));
+                if x1 < x0 || z1 < z0 {
+                    continue;
+                }
+                for i in 0..33 {
+                    for j in 0..33 {
+                        let x = x0 + (x1 - x0) * i as f32 / 32.0;
+                        let z = z0 + (z1 - z0) * j as f32 / 32.0;
                         let depth = w.top - terrain.height(x, z);
                         if best.is_none_or(|b| depth > b.0) {
                             best = Some((depth, Vec3::new(x, w.top, z)));
