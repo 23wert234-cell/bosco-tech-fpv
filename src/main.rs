@@ -15113,6 +15113,9 @@ fn crater_terrain_safe(
     }
 }
 
+// Convenience wrapper kept for the tests only; the production call site passes
+// pad protection, base heights and a depth cap through crater_terrain_safe.
+#[cfg(test)]
 fn crater_terrain(terr: &mut Terrain, relief: &mut Mesh, bpos: Vec3, radius: f32, depth: f32) {
     crater_terrain_safe(terr, relief, bpos, radius, depth, None, None, f32::INFINITY);
 }
