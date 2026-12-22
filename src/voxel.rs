@@ -110,6 +110,30 @@ pub fn floor(p: Vec3) -> Option<f32> {
     })
 }
 
+/// Colour of the dust around a spot: of the ground beside it, since the spot
+/// itself may be a fresh crater. None in every other world.
+pub fn soil(p: Vec3) -> Option<[f32; 3]> {
+    with(|g| {
+        let (x, _, z) = cell(p);
+        let mut sum = Vec3::ZERO;
+        for (dx, dz) in [(11, 3), (-3, 11), (-11, -3), (3, -11)] {
+            // through trees down to what they stand on
+            let top = g.top_at(x + dx, z + dz);
+            let b = (0..top).rev().map(|y| g.at(x + dx, y, z + dz)).find(|&b| {
+                solid(b) && !matches!(b, LOG | BIRCH | LEAVES | BIRCH_LEAVES | SPRUCE_LEAVES | CACTUS)
+            });
+            sum += Vec3::from(match b {
+                Some(SNOW) => [0.90, 0.92, 0.96],
+                Some(SAND | SANDSTONE) => [0.80, 0.72, 0.52],
+                Some(GRASS | DIRT) => [0.54, 0.42, 0.30],
+                Some(ROOF | BRICK | RED) => [0.55, 0.36, 0.30],
+                _ => [0.55, 0.54, 0.53],
+            });
+        }
+        (sum * 0.25).to_array()
+    })
+}
+
 pub fn is_solid(p: Vec3) -> bool {
     let (x, y, z) = cell(p);
     with(|g| g.solid(x, y, z)).unwrap_or(false)

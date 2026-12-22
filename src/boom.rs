@@ -94,9 +94,9 @@ impl Prefs {
     /// The rows of the EXPLOSIONS menu.
     pub fn rows(&self) -> Vec<String> {
         vec![
-            format!("EXPLOSION TYPE  {}", name(self.kind)),
-            format!("EXPLOSION SIZE  {}", SIZE_NAMES[self.size as usize]),
-            format!("EXPLOSION PARTICLES  {}", QUALITY_TIER_NAMES[self.parts as usize]),
+            format!("EXPLOSION TYPE {}", name(self.kind)),
+            format!("EXPLOSION SIZE {}", SIZE_NAMES[self.size as usize]),
+            format!("EXPLOSION PARTICLES {}", QUALITY_TIER_NAMES[self.parts as usize]),
             format!("REDUCED FLASHES {}", if self.soft { "ON" } else { "OFF" }),
         ]
     }
@@ -690,11 +690,12 @@ impl Emit<'_> {
                 let (th, r) = (self.r() * std::f32::consts::TAU, self.rr(3.0, 9.5));
                 let (x, z) = (self.o.x + th.cos() * r, self.o.z + th.sin() * r);
                 let y = ground(x, z);
-                for i in 0..5 {
-                    let at = Vec3::new(x, y + 0.25, z);
-                    let mut q = self.puff(at, 1.0, 1.7, 0.7).col(soot, soot);
-                    q.v = Vec3::new(self.rr(-0.3, 0.3), 2.3, self.rr(-0.3, 0.3));
-                    q.age = -(0.25 + i as f32 * 0.72 + self.r() * 0.4);
+                for i in 0..9 {
+                    let at = Vec3::new(x + self.rr(-0.8, 0.8), y + 0.1, z + self.rr(-0.8, 0.8));
+                    let l = self.rr(0.6, 1.0);
+                    let mut q = self.puff(at, l, 1.15, 0.35).col(soot, soot);
+                    q.v = Vec3::new(self.rr(-0.3, 0.3), self.rr(2.0, 3.4), self.rr(-0.3, 0.3));
+                    q.age = -(0.25 + i as f32 * 0.40 + self.r() * 0.4);
                     (q.heat, q.cool, q.add, q.fade_in, q.ground, q.wind) = (1.0, 0.7, 0.4, 0.15, y, 0.4);
                     self.add(q);
                 }
@@ -727,7 +728,7 @@ impl Emit<'_> {
             let th = i as f32 / n as f32 * std::f32::consts::TAU;
             let out = Vec3::new(th.cos(), 0.0, th.sin());
             let mut q = self.puff(c + out * 1.2, 1.1, 0.8, 2.2).col([0.86, 0.88, 0.90], [0.93; 3]);
-            (q.v, q.drag, q.a, q.hold, q.ground) = (out * 13.0, 2.6, 0.5, 0.1, NO_GROUND);
+            (q.v, q.drag, q.a, q.hold, q.ground) = (out * 13.0, 2.6, 0.34, 0.05, NO_GROUND);
             self.add(q);
         }
         if self.low {
@@ -762,11 +763,11 @@ impl Emit<'_> {
             let mut q = Part::new(Look::Spark, self.o, t, 0.42, 0.34).col([1.0, 0.9, 0.6], [1.0, 0.55, 0.2]);
             (q.v, q.grav, q.add, q.hold, q.k[0]) = (v, 18.0, 0.6, 1.0, 0.04);
             self.add(q);
-            let steps = self.n(9.0);
+            let steps = self.n(15.0);
             for j in 0..steps {
                 let tt = t * (j as f32 + 0.5) / steps as f32;
-                let mut q = self.puff(self.o + v * tt - Vec3::Y * 9.0 * tt * tt, 1.6, 0.28, 1.0).col([0.78; 3], [0.85; 3]);
-                (q.age, q.a, q.wind) = (-tt, 0.5, 0.5);
+                let mut q = self.puff(self.o + v * tt - Vec3::Y * 9.0 * tt * tt, 1.5, 0.22, 0.85).col([0.78; 3], [0.85; 3]);
+                (q.age, q.a, q.wind, q.hold) = (-tt, 0.36, 0.5, 0.05);
                 self.add(q);
             }
             let g = self.g;
@@ -1131,7 +1132,7 @@ impl Fx {
             low,
             wet,
             flash: flashes[0],
-            env: self.env,
+            env: Env { dust: voxel::soil(at).unwrap_or(self.env.dust), ..self.env },
             ground: &near,
         };
         match kind {
@@ -1438,7 +1439,7 @@ impl Fx {
             let at = b.o + Vec3::Y * y;
             let weight = k * reach / (reach + cam.distance(at));
             if weight > best.0 && k > 0.01 {
-                best = (weight, at.extend(reach), Vec3::from(col) * k * if night { 1.0 } else { 0.40 });
+                best = (weight, at.extend(reach), Vec3::from(col) * k * if night { 2.4 } else { 0.40 });
             }
         }
         (best.1, best.2)
@@ -1481,7 +1482,7 @@ impl Fx {
             }
             SHOCKWAVE => {
                 // swept clean, pale
-                let c = mix3(self.env.dust, [0.92, 0.90, 0.86], 0.6);
+                let c = mix3(voxel::soil(at).unwrap_or(self.env.dust), [0.92, 0.90, 0.86], 0.6);
                 put(&mut m.mesh, 0.0, 0.0, 17.0, SCORCH, c, 0.55, 0.0, r(0.0, 6.0));
             }
             CLUSTER => {
@@ -1888,8 +1889,8 @@ impl Fx {
         let fwd = view.fwd;
         let right = fwd.cross(view.up).try_normalize().unwrap_or(Vec3::X);
         let up = right.cross(fwd);
-        let nk = if view.night { 0.26 } else { 1.0 };
-        let amb = (view.haze * 0.5 + Vec3::new(0.50, 0.66, 0.92) * 0.5) * 0.92 * nk + 0.015;
+        let nk = if view.night { 0.52 } else { 1.0 };
+        let amb = (view.haze * 0.5 + Vec3::new(0.58, 0.67, 0.82) * 0.5) * 0.92 * nk + 0.015;
         let sun = view.sun_col * 0.58 * nk;
         let sd = view.sun.normalize_or_zero();
         let quad = |vs: &mut Vec<Vertex>, p: [Vec3; 4], t: usize, c: [f32; 3], a: f32, k: Vec4| {
@@ -1901,13 +1902,19 @@ impl Fx {
         for r in self.rings.iter().filter(|r| r.age > 0.0) {
             let (r1, fade) = (r.radius(), 1.0 - r.age / r.life);
             let r0 = (r1 - r.width).max(0.0);
-            let a = r.a * fade.min(1.0);
+            let a = r.a * fade.min(1.0) * if view.night { 0.6 } else { 1.0 };
             for i in 0..RING_SEG {
                 let j = (i + 1) % RING_SEG;
+                // it passes behind trees and walls, not over them
+                if (r.h[i] - r.h[j]).abs() > 1.2 + r1 * 0.06 || r.h[i].max(r.h[j]) > r.o.y + 1.5 + r1 * 0.12 {
+                    continue;
+                }
                 let at = |i: usize, r1: f32| {
                     let (s, c) = (i as f32 / RING_SEG as f32 * std::f32::consts::TAU).sin_cos();
                     Vec3::new(r.o.x + c * r1, r.h[i] + 0.25, r.o.z + s * r1)
                 };
+                // and it does not blind when it sweeps past the eye
+                let a = a * smooth(1.0, 16.0, at(i, (r0 + r1) * 0.5).distance(view.pos)).max(0.12);
                 quad(vs, [at(i, r0), at(i, r1), at(j, r1), at(j, r0)], BAND, r.col, a, Vec4::new(NO_GROUND, 0.0, FLAT, r.add));
             }
         }
@@ -1940,6 +1947,8 @@ impl Fx {
             let late = ((u - p.hold) / (1.0 - p.hold).max(0.01)).clamp(0.0, 1.0);
             let base = mix3(p.c0, p.c1, u);
             let fire = fires[p.slot as usize];
+            // fire is less bright for an eye in the middle of it
+            let dim = 0.55 + 0.45 * smooth(0.7, 2.2, fire.0.distance(view.pos) / fire.2);
             let shade = |n: Vec3| {
                 let d = fire.0 - p.p;
                 let near = fire.1 * (0.55 + 0.45 * n.dot(d.normalize_or_zero())) / (1.0 + d.length_squared() / (fire.2 * fire.2));
@@ -1960,7 +1969,7 @@ impl Fx {
                         continue;
                     }
                     let (sn, cs) = p.rot.sin_cos();
-                    let heat = p.heat * (-p.age / p.cool).exp();
+                    let heat = p.heat * (-p.age / p.cool).exp() * dim;
                     let k = Vec4::new(p.ground, heat, gone * 0.98, p.add);
                     let mid = match self.booms[p.slot as usize] {
                         Some(b) if p.how == How::Cap => b.o + Vec3::Y * cap(b.age()).0 * b.scale,
@@ -2019,10 +2028,10 @@ impl Fx {
                     let y = Vec3::new(-s2 * c1, s1, c2 * c1);
                     let n = x.cross(y);
                     let n = if n.dot(to) > 0.0 { -n } else { n };
-                    let s = s.max(dist * 0.0014);
+                    let s = s.max(dist * 0.0026);
                     a *= 1.0 - late;
                     // thin paper lets the light through
-                    let l = shade(n) * 0.6 + if view.night { 0.16 } else { 0.48 };
+                    let l = shade(n) * 0.6 + if view.night { 0.40 } else { 0.48 };
                     // glossy paper glints when it faces the sun
                     let glint = n.dot(sd).max(0.0).powi(12) * 0.5 * nk;
                     let c = tint(base, l).map(|v| v + glint);
@@ -2038,7 +2047,7 @@ impl Fx {
                     // in the air its tail follows where it came from
                     let along = if lying { flat } else { (flat * 0.5 - p.v * 0.25 + Vec3::Y * 0.6).normalize_or_zero() };
                     let w = s.max(dist * 0.0012);
-                    let c = tint(base, shade(-fwd) * 0.6 + if view.night { 0.16 } else { 0.48 });
+                    let c = tint(base, shade(-fwd) * 0.6 + if view.night { 0.40 } else { 0.48 });
                     let at = |j: usize| {
                         let u = j as f32 / 9.0;
                         let t = u * 11.0 + if lying { 0.0 } else { p.age * 7.0 };
@@ -2058,13 +2067,15 @@ impl Fx {
                         // blocks move and shrink in steps
                         c = (c * 4.0).round() * 0.25;
                         s = (s * (1.0 - late * 0.9) * 4.0).ceil() * 0.25;
-                        if let Some(e) = ember(p.heat * (-p.age / p.cool).exp()) {
+                        if let Some(e) = ember(p.heat * (-p.age / p.cool).exp() * dim) {
                             (at, lit) = (e, false);
                         }
                     } else {
                         s *= 1.0 - late;
                     }
-                    if dist < s * 1.2 || s < 0.02 {
+                    // the nearest ones let one look out
+                    a *= smooth(s * 1.2, s * 3.5, dist);
+                    if a < 0.01 || s < 0.02 {
                         continue;
                     }
                     let h = s * 0.5;

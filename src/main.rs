@@ -14643,6 +14643,7 @@ fn kamikaze_detonate_world(
     foliage_dirty: &mut bool,
     bldg_dirty: &mut bool,
 ) -> usize {
+    let look = look.known();
     let water = water_rects(landmarks);
     let wet = water_surface(&water, bpos).is_some_and(|w| w > terrain.height(bpos.x, bpos.z));
     explosions.start(look, bpos, wet, &|x, z| ground_or_water(terrain, &water, x, z), boom::prefs());
@@ -22490,6 +22491,30 @@ mod tests {
     }
 
     #[test]
+    fn explosion_settings_are_saved_and_older_files_load() {
+        let mut o = opts_defaults();
+        o.boom = boom::Prefs { kind: boom::CONFETTI, size: 3, parts: 0, soft: true };
+        let js = serde_json::to_string(&o).unwrap();
+        assert_eq!(serde_json::from_str::<Opts>(&js).unwrap(), o);
+        o.boom.kind = boom::RANDOM;
+        let js = serde_json::to_string(&o).unwrap();
+        assert_eq!(serde_json::from_str::<Opts>(&js).unwrap().boom.kind, boom::RANDOM);
+
+        // a file from before: everything else stays, explosions as they were
+        let mut v = serde_json::to_value(&o).unwrap();
+        v.as_object_mut().unwrap().remove("boom");
+        let (old, migrated) = migrate_opts(&mut v).unwrap();
+        assert_eq!(migrated, ["boom"]);
+        assert_eq!(old, Opts { boom: boom::Prefs::default(), ..o });
+
+        // half a setting, and one from a later version
+        let js = r#"{"wind":1,"boom":{"kind":77,"size":9}}"#;
+        let (o, _) = migrate_opts(&mut serde_json::from_str(js).unwrap()).unwrap();
+        boom::set_prefs(o.boom);
+        assert_eq!(boom::prefs(), boom::Prefs::default());
+    }
+
+    #[test]
     fn migrate_opts_keeps_a_complete_file_untouched() {
         let full = serde_json::to_value(opts_defaults()).unwrap();
         let mut v = full.clone();
@@ -25704,6 +25729,75 @@ mod all_worlds_identity_tests {
         assert!(gates.is_empty(), "near gate destroyed");
         assert!(!targets[0].alive && targets[0].respawn_t > 0.0, "near target destroyed");
         assert!(!debris.is_empty());
+    }
+
+    /// The look of an explosion decides nothing: not what is destroyed, not
+    /// the crater, not even the random numbers that follow.
+    #[test]
+    fn every_explosion_type_and_size_does_the_same_to_the_world() {
+        set_active_map_bounds(-100.0, -100.0, 200.0, 200.0);
+        let outcome = |look: boom::Style, prefs: boom::Prefs| {
+            boom::set_prefs(prefs);
+            let mut terr = Terrain { h: vec![10.0; 11 * 11] };
+            let mut relief = Mesh {
+                vertices: vec![Vertex::new2(Vec3::new(0.0, 10.0, 0.0), Vec2::ZERO, WHITE); 11 * 11],
+                indices: Vec::new(),
+                texture: None,
+            };
+            let mut rocks = Mesh {
+                vertices: (0..60).map(|i| Vertex::new2(Vec3::new(i as f32, 10.0, (i % 3) as f32), Vec2::ZERO, WHITE)).collect(),
+                indices: (0..60).collect(),
+                texture: None,
+            };
+            let (mut debris, mut decals, mut seed) = (Vec::new(), Vec::new(), 7u32);
+            // a row outwards, so a changed radius would change the count
+            let row = |i: usize| Vec3::new(2.0 + i as f32 * 1.5, 11.0, 0.0);
+            let mut structs: Vec<Prop> = (0..30).map(|i| Prop { c: row(i), h: Vec3::splat(0.2), col: WHITE }).collect();
+            let mut gates: Vec<Gate> = (0..30).map(|i| Gate { c: row(i), yaw: 0.0, flash: 0.0, shape: 0 }).collect();
+            let mut lm: Vec<Landmark> = (0..30).map(|i| (row(i), Vec3::splat(0.4), WHITE)).collect();
+            let mut targets = spawn_kamikaze_targets(Vec3::new(0.0, 10.0, 0.0), &terr, 42);
+            for (i, t) in targets.iter_mut().enumerate() {
+                t.pos = row(i * 2);
+            }
+            let (mut fol, mut bldg) = (false, false);
+            let n = kamikaze_detonate_world(
+                Vec3::new(0.0, 10.0, 0.0),
+                look,
+                &mut boom::Fx::new(),
+                &mut debris,
+                &mut seed,
+                &mut [],
+                &mut [],
+                &mut lm,
+                &mut structs,
+                &mut gates,
+                &mut targets,
+                &mut rocks,
+                &mut terr,
+                &mut relief,
+                None,
+                None,
+                &mut decals,
+                false,
+                1.0,
+                &mut fol,
+                &mut bldg,
+            );
+            let hit: Vec<(bool, f32)> = targets.iter().map(|t| (t.alive, t.respawn_t)).collect();
+            let thrown: Vec<(Vec3, Vec3, f32)> = debris.iter().map(|d| (d.0, d.1, d.4)).collect();
+            ((n, lm.len(), structs.len(), gates.len(), hit), (terr.h, rocks.indices, seed, thrown), (fol, bldg))
+        };
+        let plain = outcome(boom::Style::PLAIN, boom::Prefs::default());
+        assert!(plain.0.0 > 10 && plain.0.2 > 0 && plain.0.3 > 0, "some went, some stayed");
+        assert!(plain.1.0.iter().any(|&h| h < 9.0));
+        for kind in (0..boom::KINDS as u8).chain([99, boom::RANDOM]) {
+            for size in 0..5 {
+                for parts in [0, 3] {
+                    let prefs = boom::Prefs { kind, size, parts, soft: parts == 0 };
+                    assert_eq!(outcome(boom::Style { kind, size }, prefs), plain, "type {kind} size {size}");
+                }
+            }
+        }
     }
 
     #[test]
