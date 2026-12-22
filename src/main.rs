@@ -14861,10 +14861,9 @@ async fn main() {
             prop_engine.is_some()
         );
     }
-    let wind_snd = macroquad::audio::load_sound_from_bytes(&make_wind()).await.ok();
     // the original's own wind: five speed-band loops (5-30 ... 110+ km/h)
     // decoded from the game's audio paks; crossfaded by airspeed below.
-    // The synth layer above stays as the fallback when any band is missing.
+    // A synth layer is the fallback when they are missing.
     let mut wind_bands: Vec<(f32, macroquad::audio::Sound)> = Vec::new();
     for (name, centre) in [
         ("wind_5to30", 17.5f32),
@@ -14883,6 +14882,7 @@ async fn main() {
     if !wind_bands.is_empty() {
         eprintln!("wind: {} original speed-band loops", wind_bands.len());
     }
+    let wind_snd = if wind_bands.is_empty() { macroquad::audio::load_sound_from_bytes(&make_wind()).await.ok() } else { None };
     let mut wind_sm = 0.0f32;
     let mut motors_started = false;
     let mut motor_fade = 0.0f32;
