@@ -20191,10 +20191,15 @@ async fn main() {
                 if preview_spin { 0.45 } else { 0.0 },
                 set_drone_build,
             );
-            unsafe { get_internal_gl() }.quad_gl.push_model_matrix(p_model);
-            quad_mesh.draw();
-            draw_mesh(&p_props);
-            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+            if is_wing(set_drone_class) && airframe::model(set_drone_class).is_none() {
+                let fit = Mat4::from_scale(Vec3::splat(0.30 / wing::wing(set_drone_class).span));
+                wing::draw_plain(set_drone_class, fit, set_drone_build, preview_prop_ang, [0.0; 3]);
+            } else {
+                unsafe { get_internal_gl() }.quad_gl.push_model_matrix(p_model);
+                quad_mesh.draw();
+                draw_mesh(&p_props);
+                unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+            }
         }
         set_default_camera();
         // ---- analog VTX post-process (issue #22 v2): must draw BEFORE any
