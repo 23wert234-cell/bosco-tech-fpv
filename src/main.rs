@@ -16762,8 +16762,19 @@ async fn main() {
                 } else if menu_sub == 1 {
                     let wl = wl_of(list_free);
                     if let Some(&wi) = wl.get(act) {
-                        if list_free {
+                        if mp_pick_solo_map {
+                            mp_pick_solo_map = false;
+                            sel_world = wi;
+                            sel_course = 0;
+                            if let Some(mp) = mp_client.as_mut() {
+                                mp.request_set_map(&worlds[wi].world);
+                            }
+                            mp_last_map = Some(worlds[wi].world.clone());
+                            race_mode = if mp_mode == 0 { 0 } else { 1 };
+                            start_race = true;
+                        } else if list_free {
                             // freestyle worlds fly straight into freestyle
+                            mp_client = None;
                             sel_world = wi;
                             race_mode = 1;
                             start_race = true;
@@ -16825,15 +16836,7 @@ async fn main() {
                     // the editor handles its own keys (see above)
                 } else {
                     sel_world = menu_world;
-                    if mp_pick_solo_map {
-                        mp_pick_solo_map = false;
-                        if let Some(mp) = mp_client.as_mut() {
-                            mp.request_set_map(&worlds[menu_world].world);
-                        }
-                        race_mode = if mp_mode == 0 { 0 } else { 1 };
-                    } else {
-                        mp_client = None;
-                    }
+                    mp_client = None;
                     let cl = course_list(&worlds[menu_world]);
                     if act < cl.len() && cl[act] == "FREESTYLE" {
                         race_mode = 1;
