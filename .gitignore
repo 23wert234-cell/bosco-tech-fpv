@@ -8,3 +8,4 @@ leaderboard.json
 /data/replays/
 /dist
 /server/target/
+__pycache__/

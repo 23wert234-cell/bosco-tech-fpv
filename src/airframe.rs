@@ -11,7 +11,10 @@
 //!                         count; `hub` parts say where propellers go
 //!   `hub`                 pivot, axis and radius of one propeller, no
 //!                         triangles; `hub0`..`hub3` for one `frame_style`
-//!   `ail_l` `ail_r` `elev` `rud`  control surfaces, turned about pivot/axis
+//!   `ail_l` `ail_r` `elev` `rud`  control surfaces, turned about pivot/axis;
+//!                         a positive angle moves the trailing edge down, for
+//!                         `rud` to the right
+//!   `elev_l` `elev_r`     the two halves of a V-tail, doing both jobs
 //!   `motor` `motor0`..`motor3`  drawn at every hub (of that `frame_style`):
 //!                         the pivot goes to the hub, +Z points away from the
 //!                         body (motors, arms, propeller guards)
@@ -143,6 +146,10 @@ pub fn model_bytes(class: usize) -> Option<&'static [u8]> {
         7 => Some(include_bytes!("../assets/models/longrange7.baf")),
         8 => Some(include_bytes!("../assets/models/xclass.baf")),
         // fixed wings
+        9 => Some(include_bytes!("../assets/models/flying_wing.baf")),
+        10 => Some(include_bytes!("../assets/models/pylon_racer.baf")),
+        11 => Some(include_bytes!("../assets/models/explorer_glider.baf")),
+        12 => Some(include_bytes!("../assets/models/twin_bush.baf")),
         _ => None,
     }
 }
@@ -165,6 +172,10 @@ fn coarse_bytes(class: usize) -> Option<&'static [u8]> {
         6 => Some(include_bytes!("../assets/models/tryp5_lo.baf")),
         7 => Some(include_bytes!("../assets/models/longrange7_lo.baf")),
         8 => Some(include_bytes!("../assets/models/xclass_lo.baf")),
+        9 => Some(include_bytes!("../assets/models/flying_wing_far.baf")),
+        10 => Some(include_bytes!("../assets/models/pylon_racer_far.baf")),
+        11 => Some(include_bytes!("../assets/models/explorer_glider_far.baf")),
+        12 => Some(include_bytes!("../assets/models/twin_bush_far.baf")),
         _ => None,
     }
 }
@@ -233,7 +244,7 @@ impl Model {
                 _ if is_variant(n, "cam", b.cam_mount) => ("cam_at", cam_tilt_deg * 0.85),
                 _ if is_variant(n, "mount", b.cam_mount) => ("cam_at", 0.0),
                 _ if is_variant(n, "batt", b.batt_spec) => ("batt_at", 0.0),
-                "body" | "ail_l" | "ail_r" | "elev" | "rud" => ("", 0.0),
+                "body" | "ail_l" | "ail_r" | "elev" | "elev_l" | "elev_r" | "rud" => ("", 0.0),
                 _ if is_variant(n, "frame", b.frame_style) => ("", 0.0),
                 _ => continue,
             };
@@ -301,7 +312,7 @@ fn ambient_occlusion(vs: &[(Vec3, Vec3, Mat)], is: &[u16]) -> Vec<f32> {
 
 /// Light on a surface in body space: sky and ground, a key light from the
 /// upper left, and its highlight.
-fn shade(col: [f32; 3], mat: Mat, n: Vec3, ao: f32, alpha: f32) -> Color {
+pub fn shade(col: [f32; 3], mat: Mat, n: Vec3, ao: f32, alpha: f32) -> Color {
     if mat == Mat::Led {
         return Color::new(col[0], col[1], col[2], alpha);
     }
