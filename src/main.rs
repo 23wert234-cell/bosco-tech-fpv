@@ -5233,7 +5233,6 @@ fn place_on_pad(d: &mut Drone, terr: &Terrain) {
     d.tumble = Vec3::ZERO;
     d.rpm = RPM_IDLE;
     d.thr_cmd = 0.0;
-    d.on_pad = true;
 }
 
 impl Drone {
@@ -5331,7 +5330,7 @@ impl Drone {
         self.rpm = RPM_IDLE;
         self.thr_cmd = 0.0;
         self.crash_t = 0.0;
-        self.on_pad = self.next == 0 || self.next > gates.len();
+        self.on_pad = false;
         if self.racing && !self.finished {
             self.race_t += CRASH_PENALTY_S;
         }
@@ -25846,7 +25845,18 @@ mod all_worlds_identity_tests {
         let mut d = Drone::new();
         place_on_pad(&mut d, &terr);
         assert!((d.pos.y - (terr.height(0.0, 0.0) + 0.06)).abs() < 1e-4);
-        assert!(d.on_pad && d.vel == Vec3::ZERO);
+        assert_eq!(d.vel, Vec3::ZERO);
+
+        // Respawning after death must NOT leave on_pad = true (otherwise the pre-start hold freezes flight)
+        d.on_pad = false;
+        d.crash(20.0, Vec3::Y);
+        d.respawn(&[], &terr);
+        assert!(!d.on_pad, "respawn must clear on_pad so the drone can move");
+        let y0 = d.pos.y;
+        for _ in 0..40 {
+            d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 1.0, 0.0, [1.0; 3], &mut [], &terr, true, DRONE_SPECS[6]);
+        }
+        assert!(d.pos.y > y0 + 0.5, "drone should lift off after respawn: {y0} -> {}", d.pos.y);
     }
 
     #[test]
