@@ -17269,14 +17269,18 @@ async fn main() {
             cam.up = Vec3::new(0.0, 1.0, 0.0);
             cam.fovy = 70f32.to_radians();
         }
-        // finish: break to a 3D side-view camera looking at the drone
+        // finish: break to a 3D side-view camera and smoothly zoom in on the drone
         if let Some(w) = finish_wall.filter(|_| drone.finished) {
             let e = w.elapsed().as_secs_f32();
-            let a = d_yaw + std::f32::consts::FRAC_PI_2 + (e * 0.30).sin() * 0.22;
-            cam.position = drone.pos + Vec3::new(a.sin() * 2.2, 0.65, a.cos() * 2.2);
+            let z = (e / 1.2).clamp(0.0, 1.0);
+            let s = z * z * (3.0 - 2.0 * z);
+            let dist = 2.4 - 1.45 * s; // 2.4 m -> 0.95 m close-up
+            let height = 0.65 - 0.37 * s;
+            let a = d_yaw + std::f32::consts::FRAC_PI_2 + (e * 0.28).sin() * 0.20;
+            cam.position = drone.pos + Vec3::new(a.sin() * dist, height, a.cos() * dist);
             cam.target = drone.pos;
             cam.up = Vec3::Y;
-            cam.fovy = 55f32.to_radians();
+            cam.fovy = (55.0 - 17.0 * s).to_radians();
         }
         if shake > 0.01 {
             // camera shake: a few incommensurate sines, amplitude from the hit
