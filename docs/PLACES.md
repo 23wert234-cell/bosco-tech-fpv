@@ -1,6 +1,6 @@
 # Real places
 
-One map is a real place, rebuilt from open survey data at true scale: one
+Two maps are real places, rebuilt from open survey data at true scale: one
 unit is one metre. They are ordinary worlds with a race course and freestyle,
 at the end of the map list. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
@@ -33,6 +33,23 @@ noise, and every building, arch and tomb is made in code.
   train stands still and carries no lettering.
 - Course: up the gorge, under the fourth arch and back through the fifth, along
   the deck into the tunnel, out of the cliff and down to the meadow.
+
+## Étretat, France
+
+![Étretat](worlds/etretat.jpg)
+
+2.3 x 2.3 km of the chalk coast in Normandy.
+
+- From data: cliffs, needle, beach and valley (LiDAR HD, sampled at 2 m), 7,000
+  trees at their measured place and height, 1,300 houses and the streets
+  (OpenStreetMap footprints).
+- From published figures and photos: the openings, which a survey from the air
+  cannot see. Manneporte about 40 x 50 m, the arch of Aval, the arch of Amont.
+- Simplified: calm sea at mean level, no tide; the seabed is flat below 4 m;
+  houses have generic fronts; the chapel is a simple model; a strip of meadow at
+  the start is levelled for planes.
+- Course: off the cliff, through the arch of Aval, around the needle, along the
+  beach and through the Manneporte.
 
 ## Sources and licences
 

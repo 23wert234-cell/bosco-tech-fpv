@@ -1495,7 +1495,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 10] = [
+const FREE_WORLDS: [&str; 11] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1506,6 +1506,7 @@ const FREE_WORLDS: [&str; 10] = [
     "Fjordland",
     voxel::WORLD,
     places::LANDWASSER,
+    places::ETRETAT,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -25336,7 +25337,7 @@ mod all_worlds_identity_tests {
     #[test]
     fn all_22_worlds_have_unique_palettes_and_landmarks() {
         let ws = worlds();
-        assert_eq!(ws.len(), 24);
+        assert_eq!(ws.len(), 25);
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         for (i, w) in ws.iter().enumerate() {
             let p = palette_for(&w.world);
@@ -25457,7 +25458,7 @@ mod all_worlds_identity_tests {
     #[test]
     fn real_maps_all_21_tryp_worlds_load_terrain_landmarks_and_courses() {
         let ws = worlds();
-        assert_eq!(ws.len(), 24);
+        assert_eq!(ws.len(), 25);
         let mut real_count = 0usize;
         let mut real_ue5_gate_courses = 0usize;
         for w in &ws {

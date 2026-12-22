@@ -10,12 +10,13 @@ use super::*;
 use crate::platform::std;
 use std::sync::Arc;
 
+mod etretat;
 mod landwasser;
 
 pub const LANDWASSER: &str = "Landwasser";
 pub const ETRETAT: &str = "Etretat";
 pub const PETRA: &str = "Petra";
-pub const WORLDS: [&str; 1] = [LANDWASSER];
+pub const WORLDS: [&str; 2] = [LANDWASSER, ETRETAT];
 
 /// This world is one of the real places.
 pub fn is(world: &str) -> bool {
@@ -934,7 +935,8 @@ impl Place {
     fn load(world: &str) -> Place {
         let kind = WORLDS.iter().position(|w| *w == world).unwrap_or(0);
         let plan = match kind {
-            _ => landwasser::plan(),
+            0 => landwasser::plan(),
+            _ => etretat::plan(),
         };
         Place::build(kind, plan)
     }
@@ -1614,6 +1616,7 @@ pub fn enter(world: &str) -> (Mesh, Terrain, Vec<Landmark>, Vec3, f32) {
 pub fn course(world: &str) -> Option<Vec<Gate>> {
     let list: &[(f32, f32, f32, u8)] = match world {
         LANDWASSER => landwasser::COURSE,
+        ETRETAT => etretat::COURSE,
         _ => return None,
     };
     let c: Vec<Vec3> = list.iter().map(|g| Vec3::new(g.0, g.1, g.2)).collect();
@@ -2091,8 +2094,13 @@ mod tests {
     #[test]
     fn openings_are_open_and_walls_are_not() {
         each(|w, _, _| {
+            let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
             let (open, shut): (Vec<(Vec3, Vec3)>, Vec<Vec3>) = match w {
-                _ => landwasser::probes(),
+                LANDWASSER => landwasser::probes(),
+                _ => (
+                    vec![(v(-42.0, 14.0, -735.0), v(-42.0, 14.0, -850.0)), (v(-42.0, 38.0, -735.0), v(-42.0, 38.0, -850.0)), (v(1.0, 12.0, -360.0), v(1.0, 12.0, -300.0)), (v(20.0, 12.0, 835.0), v(20.0, 12.0, 895.0))],
+                    vec![v(-42.0, 64.0, -788.0), v(-12.0, 20.0, -790.0), v(43.0, 15.0, -400.0), v(16.0, 12.0, -330.0), v(-3.0, 47.0, -331.0), v(40.0, 8.0, 865.0), v(4.0, 31.0, 867.0), v(-200.0, 40.0, -600.0)],
+                ),
             };
             for (a, b) in open {
                 let n = (a.distance(b) * 2.0) as usize;
