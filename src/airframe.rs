@@ -1,7 +1,7 @@
 //! Aircraft models made with the CAD scripts in `tools/cad`.
 //!
-//! A `.baf` file is a list of parts in body space (metres, real size,
-//! X right, Y up, -Z nose). A part's name says when it is drawn:
+//! A `.baf` file (a PNG holding bytes, see `pack` in `tools/cad/baf.py`) is a
+//! list of parts in body space (metres, real size, X right, Y up, -Z nose). A part's name says when it is drawn:
 //!   `body`                always
 //!   `frame0`..`frame3`    for that `frame_style` (multirotors)
 //!   `batt0`..`batt3`      for that `batt_spec`
@@ -96,95 +96,78 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn parse(b: &[u8]) -> Option<Model> {
-        let mut at = 0usize;
-        let mut take = |n: usize| {
-            let s = b.get(at..at + n)?;
-            at += n;
-            Some(s)
-        };
-        let u = |s: &[u8]| u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
-        let f = |s: &[u8], i: usize| f32::from_le_bytes([s[i * 4], s[i * 4 + 1], s[i * 4 + 2], s[i * 4 + 3]]);
-        if take(4)? != b"BAF1" {
-            return None;
-        }
-        let n = u(take(4)?);
-        let mut parts = Vec::new();
-        for _ in 0..n {
-            let name = std::str::from_utf8(take(24)?).ok()?.trim_end_matches('\0');
-            let name = name.split('.').next()?.to_string();
-            let mat = *MATS.get(u(take(4)?) as usize)?;
-            let h = take(28)?;
-            let (pivot, axis, radius) = (vec3(f(h, 0), f(h, 1), f(h, 2)), vec3(f(h, 3), f(h, 4), f(h, 5)), f(h, 6));
-            let (nv, nt) = (u(take(4)?) as usize, u(take(4)?) as usize);
-            let (mut pos, mut normal) = (Vec::with_capacity(nv), Vec::with_capacity(nv));
-            for v in take(nv.checked_mul(16)?)?.chunks_exact(16) {
-                pos.push(vec3(f(v, 0), f(v, 1), f(v, 2)));
-                normal.push(vec3(v[12] as i8 as f32, v[13] as i8 as f32, v[14] as i8 as f32).normalize_or_zero());
-            }
-            let tris: Vec<u16> = take(nt.checked_mul(6)?)?.chunks_exact(2).map(|t| u16::from_le_bytes([t[0], t[1]])).collect();
-            if tris.iter().any(|&t| t as usize >= nv) {
+    fn parse(file: &[u8]) -> Option<Model> {
+        let b = Image::from_file_with_format(file, Some(ImageFormat::Png)).ok()?.bytes;
+        let u = |at: usize| b.get(at..at + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
+        let f = |at: usize| u(at).map(f32::from_bits);
+        let v3 = |at: usize| Some(vec3(f(at)?, f(at + 4)?, f(at + 8)?));
+        let heads: Vec<usize> = (0..u(0)? as usize).map(|i| 4 + i * 64).collect();
+        // (vertices, triangle indices) of each part
+        let sizes = heads.iter().map(|h| Some((u(h + 56)? as usize, u(h + 60)? as usize * 3))).collect::<Option<Vec<_>>>()?;
+        let (nv, nt) = sizes.iter().fold((0, 0), |(v, t), s| (v + s.0, t + s.1));
+        // then every byte of a vertex and of an index difference has its own column
+        let verts = b.get(4 + heads.len() * 64..)?;
+        let (verts, tris) = (verts.get(..nv * 15)?, verts.get(nv * 15..nv * 15 + nt * 2)?);
+        let (mut v, mut t, mut last) = (0, 0, 0u16);
+        let mut parts = Vec::with_capacity(heads.len());
+        for (h, (pv, pt)) in heads.into_iter().zip(sizes) {
+            let name = std::str::from_utf8(&b[h..h + 24]).ok()?.trim_end_matches('\0').split('.').next()?.to_string();
+            let at = |i: usize, k: usize| verts[k * nv + i];
+            let pos = (v..v + pv).map(|i| Vec3::from([0, 4, 8].map(|k| f32::from_le_bytes([at(i, k), at(i, k + 1), at(i, k + 2), at(i, k + 3)])))).collect();
+            let normal = (v..v + pv).map(|i| Vec3::from([12, 13, 14].map(|k| at(i, k) as i8 as f32)).normalize_or_zero()).collect();
+            let idx: Vec<u16> = (t..t + pt)
+                .map(|i| {
+                    let z = u16::from_le_bytes([tris[i], tris[nt + i]]);
+                    last = last.wrapping_add(z >> 1 ^ (z & 1).wrapping_neg());
+                    last
+                })
+                .collect();
+            if idx.iter().any(|&i| i as usize >= pv) {
                 return None;
             }
-            parts.push(Part { name, mat, pivot, axis, radius, pos, normal, tris });
+            parts.push(Part { name, mat: *MATS.get(u(h + 24)? as usize)?, pivot: v3(h + 28)?, axis: v3(h + 40)?, radius: f(h + 52)?, pos, normal, tris: idx });
+            (v, t) = (v + pv, t + pt);
         }
         Some(Model { parts })
     }
 }
 
-/// The CAD model of an aircraft class (index into `DRONE_SPECS`); None draws
-/// the built-in procedural airframe.
-pub fn model_bytes(class: usize) -> Option<&'static [u8]> {
-    match class {
-        // multirotors
-        0 => Some(include_bytes!("../assets/models/whoop65.baf")),
-        1 => Some(include_bytes!("../assets/models/whoop75.baf")),
-        2 => Some(include_bytes!("../assets/models/toothpick2.baf")),
-        3 => Some(include_bytes!("../assets/models/cinewhoop25.baf")),
-        4 => Some(include_bytes!("../assets/models/micro3.baf")),
-        5 => Some(include_bytes!("../assets/models/freestyle5.baf")),
-        6 => Some(include_bytes!("../assets/models/tryp5.baf")),
-        7 => Some(include_bytes!("../assets/models/longrange7.baf")),
-        8 => Some(include_bytes!("../assets/models/xclass.baf")),
-        // fixed wings
-        9 => Some(include_bytes!("../assets/models/flying_wing.baf")),
-        10 => Some(include_bytes!("../assets/models/pylon_racer.baf")),
-        11 => Some(include_bytes!("../assets/models/explorer_glider.baf")),
-        12 => Some(include_bytes!("../assets/models/twin_bush.baf")),
-        _ => None,
-    }
+macro_rules! baf {
+    ($($full:literal $coarse:literal,)*) => {
+        [$([include_bytes!(concat!("../assets/models/", $full, ".baf")) as &[u8], include_bytes!(concat!("../assets/models/", $coarse, ".baf"))],)*]
+    };
+}
+/// The CAD model of each class of `DRONE_SPECS`, and a coarse one for other
+/// players' aircraft.
+static FILES: [[&[u8]; 2]; DRONE_SPECS.len()] = baf![
+    "whoop65" "whoop65_lo",
+    "whoop75" "whoop75_lo",
+    "toothpick2" "toothpick2_lo",
+    "cinewhoop25" "cinewhoop25_lo",
+    "micro3" "micro3_lo",
+    "freestyle5" "freestyle5_lo",
+    "tryp5" "tryp5_lo",
+    "longrange7" "longrange7_lo",
+    "xclass" "xclass_lo",
+    "flying_wing" "flying_wing_far",
+    "pylon_racer" "pylon_racer_far",
+    "explorer_glider" "explorer_glider_far",
+    "twin_bush" "twin_bush_far",
+];
+
+/// Parsed the first time an aircraft is seen.
+fn parsed(class: usize, coarse: bool) -> Option<&'static Model> {
+    static MODELS: [[std::sync::OnceLock<Option<Model>>; 2]; DRONE_SPECS.len()] = [const { [const { std::sync::OnceLock::new() }; 2] }; DRONE_SPECS.len()];
+    MODELS.get(class)?[coarse as usize].get_or_init(|| Model::parse(FILES[class][coarse as usize])).as_ref()
 }
 
-/// Models are parsed once.
+/// None draws the built-in procedural airframe.
 pub fn model(class: usize) -> Option<&'static Model> {
-    static MODELS: std::sync::OnceLock<Vec<Option<Model>>> = std::sync::OnceLock::new();
-    MODELS.get_or_init(|| (0..DRONE_SPECS.len()).map(|c| model_bytes(c).and_then(Model::parse)).collect()).get(class)?.as_ref()
-}
-
-/// Coarse versions for other players' aircraft; the full model where there is none.
-fn coarse_bytes(class: usize) -> Option<&'static [u8]> {
-    match class {
-        0 => Some(include_bytes!("../assets/models/whoop65_lo.baf")),
-        1 => Some(include_bytes!("../assets/models/whoop75_lo.baf")),
-        2 => Some(include_bytes!("../assets/models/toothpick2_lo.baf")),
-        3 => Some(include_bytes!("../assets/models/cinewhoop25_lo.baf")),
-        4 => Some(include_bytes!("../assets/models/micro3_lo.baf")),
-        5 => Some(include_bytes!("../assets/models/freestyle5_lo.baf")),
-        6 => Some(include_bytes!("../assets/models/tryp5_lo.baf")),
-        7 => Some(include_bytes!("../assets/models/longrange7_lo.baf")),
-        8 => Some(include_bytes!("../assets/models/xclass_lo.baf")),
-        9 => Some(include_bytes!("../assets/models/flying_wing_far.baf")),
-        10 => Some(include_bytes!("../assets/models/pylon_racer_far.baf")),
-        11 => Some(include_bytes!("../assets/models/explorer_glider_far.baf")),
-        12 => Some(include_bytes!("../assets/models/twin_bush_far.baf")),
-        _ => None,
-    }
+    parsed(class, false)
 }
 
 pub fn coarse_model(class: usize) -> Option<&'static Model> {
-    static MODELS: std::sync::OnceLock<Vec<Option<Model>>> = std::sync::OnceLock::new();
-    let coarse = MODELS.get_or_init(|| (0..DRONE_SPECS.len()).map(|c| coarse_bytes(c).and_then(Model::parse)).collect());
-    coarse.get(class)?.as_ref().or_else(|| model(class))
+    parsed(class, true)
 }
 
 impl Mat {

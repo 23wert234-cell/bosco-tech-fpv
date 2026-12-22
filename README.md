@@ -569,8 +569,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Per-world ground surfaces: every world now renders a real BaseColor
   surface decoded from the game's own bulks (toRGBA bc3/bc1 → 512² PNGs in
   `assets/ground_<world>.png`, mapped by `GROUND_TEX` in main.rs; WinterMood
-  keeps `snow_road`). `ground_lib` is built at boot and `make_world` picks
-  the per-world surface, falling back to grass/cliff when a file is missing.
+  keeps `snow_road`). `load_ground` loads the one of the current world.
 - INVERT PITCH is on by default and flips the AIRFRAME response only: the
   stick overlay keeps drawing the physical stick direction, so the overlay
   never shows a stick moving opposite to the hands.
