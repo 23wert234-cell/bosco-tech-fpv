@@ -9,7 +9,7 @@ use super::*;
 use crate::net::{proto::*, state_of, NetClient, Pose};
 use crate::pvp::{first_hit, hit_radius, ray, settle, Guns};
 use crate::wing::{Phase, Scene};
-use std::collections::VecDeque;
+use ::std::collections::VecDeque;
 
 const SEND_DT: f32 = 1.0 / 30.0;
 /// decisions are made this often; flying and aiming happen every frame
