@@ -930,8 +930,11 @@ fn closest(a: Vec3, b: Vec3, c: Vec3, e: Vec3) -> (Vec3, Vec3) {
 }
 
 pub fn collide_gates(d: &mut Drone, gates: &mut [Gate], terr: &Terrain) {
+    let reach = reach(d.class) + BAR_R;
     for g in gates.iter_mut() {
-        if (g.c - d.pos).length_squared() > 15.0 * 15.0 {
+        // the frame is flat: on this frame's way it has to come within reach
+        let (now, was) = (g.side_of(d.pos), g.side_of(d.wing.prev));
+        if (g.c - d.pos).length_squared() > 15.0 * 15.0 || now.min(was) > reach || now.max(was) < -reach {
             continue;
         }
         let bars = g.bars(terr);

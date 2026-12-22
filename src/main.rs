@@ -5827,8 +5827,9 @@ impl Drone {
         let blade_r = 0.014 * vis_scale;
         let core_hit_r = core_r + BAR_R;
         let blade_hit_r = blade_r + BAR_R;
+        let reach = (QUAD_ARM + PROP_R + 0.08) * vis_scale + BAR_R;
         for g in gates.iter_mut() {
-            if (g.c - self.pos).length_squared() > 15.0 * 15.0 {
+            if (g.c - self.pos).length_squared() > 15.0 * 15.0 || g.side_of(self.pos).abs() > reach {
                 continue;
             }
             for (a, b) in g.bars(terrain) {
@@ -6157,7 +6158,11 @@ impl Drone {
     fn score_gates(&mut self, gates: &mut [Gate], race_live: bool) {
         let race_live = race_live && self.crash_t <= 0.0;
         let n_gates = gates.len();
-        for (i, g) in gates.iter_mut().enumerate().take(self.prev.len()) {
+        for (i, g) in gates.iter_mut().enumerate().take(self.prev.len()).skip(self.next) {
+            // the later ones get their side when it is almost their turn
+            if i > self.next + 2 {
+                break;
+            }
             let s = g.side_of(self.pos);
             // gate 0 is the start trigger: it is the only gate checked while
             // the match is held, so crossing it starts the clock
