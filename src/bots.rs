@@ -61,7 +61,7 @@ struct Level {
 const LEVEL: [Level; 4] = [
     Level {
         react: 1.4, lag: 0.45, lead: 0.2, aim: 5.5, settle: 2.0, loose: 2.0, burst: 1.3, pause: 2.2, cool: 0.95, range: 75.0,
-        view: 40.0, sight: 120.0, near: 12.0, hear: 40.0, speed: 7.0, lean: 24.0, push: 0.2, rate: 2.0,
+        view: 40.0, sight: 120.0, near: 12.0, hear: 40.0, speed: 8.0, lean: 24.0, push: 0.2, rate: 2.0,
         dodge: 0.15, weave: 0.0, cover: 0, wise: false, blunder: 6.0,
     },
     Level {
@@ -239,6 +239,8 @@ struct Contact {
     wait: f32,
     /// in plain view the last time it looked
     vis: bool,
+    /// it has realised who is there
+    known: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -295,6 +297,8 @@ pub struct Bot {
     side: f32,
     goal: Vec3,
     goal_t: f32,
+    /// places it looked for others in vain
+    lonely: u32,
     /// the way it chose around obstacles
     way: Vec3,
     way_free: f32,
@@ -362,6 +366,7 @@ impl Bot {
             side: 1.0,
             goal: Vec3::ZERO,
             goal_t: 0.0,
+            lonely: 0,
             way: Vec3::ZERO,
             way_free: 1.0,
             calm: 0.8,
@@ -469,7 +474,7 @@ impl Bot {
 
     fn contact(&mut self, id: u16) -> &mut Contact {
         let i = self.contacts.iter().position(|c| c.id == id).unwrap_or_else(|| {
-            self.contacts.push(Contact { id, pos: Vec3::ZERO, vel: Vec3::ZERO, ago: 1e3, since: 0.0, wait: 0.0, vis: false });
+            self.contacts.push(Contact { id, pos: Vec3::ZERO, vel: Vec3::ZERO, ago: 1e3, since: 0.0, wait: 0.0, vis: false, known: false });
             self.contacts.len() - 1
         });
         &mut self.contacts[i]
@@ -491,8 +496,12 @@ impl Bot {
         let c = self.contact(o.id);
         if vis && c.ago > 0.8 {
             // a new sighting; faster if it knew that somebody is there
-            c.since = 0.0;
-            c.wait = if c.ago < 6.0 { wait * 0.5 } else { wait };
+            // a glimpse a moment ago counts
+            c.known &= c.ago < 6.0;
+            if c.known || c.ago >= 6.0 {
+                c.since = 0.0;
+                c.wait = if c.known { wait * 0.5 } else { wait };
+            }
         }
         c.vis = vis;
         if vis {
@@ -507,15 +516,19 @@ impl Bot {
         if c.ago > 0.5 {
             (c.pos, c.vel) = (at + off, Vec3::ZERO);
             c.ago = c.ago.min(1.0);
+            c.known = true;
         }
     }
 
     fn sense(&mut self, v: &View, all: &[Other], dt: f32) {
         for c in &mut self.contacts {
             c.ago += dt;
-            c.since += dt;
+            if c.vis || c.known {
+                c.since += dt;
+            }
             if let Some(o) = all.iter().find(|o| o.id == c.id).filter(|_| c.vis) {
                 (c.pos, c.vel, c.ago) = (o.pos, o.vel, 0.0);
+                c.known |= c.since > c.wait;
             }
         }
         self.contacts.retain(|c| c.ago < 9.0 && (c.ago > 1.0 || all.iter().any(|o| o.id == c.id)));
@@ -569,7 +582,7 @@ impl Bot {
         let lv = self.lv();
         let (me, aim) = (self.d.pos, self.gun_dir());
         let mut best: Option<(f32, u16)> = None;
-        for c in self.contacts.iter().filter(|c| c.since > c.wait || !c.vis) {
+        for c in self.contacts.iter().filter(|c| c.known) {
             let Some(o) = all.iter().find(|o| o.id == c.id) else { continue };
             let to = c.pos - me;
             let dist = to.length().max(1.0);
@@ -684,6 +697,24 @@ impl Bot {
         self.goal_t -= THINK_DT;
         if self.goal_t <= 0.0 || flat(self.goal - me).length() < if self.wing() { 35.0 } else { 9.0 } {
             self.wander(v);
+            self.lonely += 1;
+        }
+        if self.mode != Mode::Search || seen.is_some() {
+            self.lonely = 0;
+        }
+        // Found nobody for a while: a pilot now looks at the map in the corner,
+        // which shows everybody, and flies about there. Whom it wants to
+        // shoot at it still has to see.
+        if self.lonely > 1 {
+            self.lonely = 0;
+            let near = all.iter().filter(|o| o.id != self.id && !o.safe).min_by(|a, b| a.pos.distance(me).total_cmp(&b.pos.distance(me)));
+            if let Some(o) = near {
+                let off = vec3(self.rnd(), 0.0, self.rnd()) * (45.0 - 10.0 * self.level as f32);
+                let (pad, _) = active_pad();
+                let p = pad + flat(o.pos + off - pad).clamp_length_max(AREA_R - 40.0);
+                self.goal = vec3(p.x, v.sc.terr.height(p.x, p.z) + if self.wing() { 28.0 } else { 11.0 }, p.z);
+                self.goal_t = 14.0;
+            }
         }
         // the last place it saw or heard somebody at beats a random one
         if let Some(c) = seen.filter(|c| self.mode == Mode::Search && flat(c.pos - me).length() > 12.0) {
@@ -929,7 +960,7 @@ impl Bot {
         };
         if self.wing() {
             let (gun, dir) = match (self.mode, line) {
-                (Mode::Attack, Some((d, _))) if self.way_free > 1.5 => (true, d),
+                (Mode::Attack, Some((d, _))) if self.way_free > 1.5 && (d.y > 0.1 || self.d.pos.y - v.sc.terr.height(self.d.pos.x, self.d.pos.z) > 7.0) => (true, d),
                 _ => (false, self.way.normalize_or(Vec3::NEG_Z)),
             };
             let up = self.pull_up(v);
@@ -1380,6 +1411,12 @@ mod tests {
                 self.alt = 9.0 + 6.0 * self.rnd();
             }
             let gun = pvp::gun_dir(d, 1);
+            // back from the edge
+            let home = flat(active_pad().0 - d.pos);
+            if home.length() > 90.0 {
+                let side = gun.cross(home.normalize()).y;
+                (self.yaw, self.rol) = (if gun.dot(home) < 0.0 { 0.3 } else { side.clamp(-0.3, 0.3) }, 0.0);
+            }
             let near = all.iter().filter(|o| o.pos.distance(d.pos) < 110.0 && gun.dot((o.pos - d.pos).normalize_or_zero()) > 0.75).min_by(|a, b| a.pos.distance(d.pos).total_cmp(&b.pos.distance(d.pos)));
             let mut yaw = self.yaw;
             self.fire = false;
@@ -1420,6 +1457,7 @@ mod tests {
         pub race: (u8, u8),
         pub kills: Vec<(u32, u16, u16, bool)>,
         pub hurts: Vec<(u32, u16, u16)>,
+        shots: Vec<(u16, u8, Shot)>,
         spy: (u16, Arc<Out>),
         pub people: Vec<Person>,
         pub land: Land,
@@ -1466,6 +1504,7 @@ mod tests {
                 race: (0, 0),
                 kills: Vec::new(),
                 hurts: Vec::new(),
+                shots: Vec::new(),
                 spy: (id, out),
                 people: Vec::new(),
                 land,
@@ -1572,6 +1611,9 @@ mod tests {
             self.host_s += s;
             self.worst = if self.frames > 5 { self.worst.max(s) } else { 0.0 };
             for (id, m) in self.host.out.drain(..) {
+                if let C2S::Fire(s) = &m {
+                    self.shots.push((id, self.race.1, *s));
+                }
                 self.w.message(3, spy, C2S::Bot(id, Box::new(m)), now);
             }
             // the people, after the bots have moved
@@ -1586,11 +1628,6 @@ mod tests {
                 if p.d.crash_t <= 0.0 && !p.d.ev_respawn {
                     for (c, h) in sc.landmarks.iter().filter(|l| !is_water(l)).map(|l| (l.0, l.1 * 0.5)).chain(sc.structs.iter().map(|s| (s.c, s.h))) {
                         p.d.collide_aabb_drone(c, h, 1.0);
-                    }
-                    // it comes back by itself from the edge
-                    let home = active_pad().0 - p.d.pos;
-                    if flat(home).length() > 120.0 {
-                        p.d.rot = orient((-home.x).atan2(-home.z), 0.0, 0.0);
                     }
                 }
                 if std::mem::take(&mut p.d.ev_respawn) {
@@ -1632,6 +1669,134 @@ mod tests {
 
     fn lock() -> std::sync::MutexGuard<'static, ()> {
         TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Fights at once, one pair of levels: kills, crashes and s stuck.
+    fn duel(world: &str, class: usize, lo: u8, hi: u8, runs: u64) -> ([u32; 2], u32, f32) {
+        let (mut kills, mut own, mut stuck) = ([0; 2], 0, 0.0f32);
+        for run in 0..runs {
+            let mut a = Arena::new(Land::new(world), &[(lo, class), (hi, class), (lo, class), (hi, class)], run + 1);
+            a.run(120.0);
+            let level = |id: u16| a.jobs.iter().find(|j| j.id == id).map(|j| (j.level == hi) as usize);
+            for k in &a.kills {
+                match (level(k.1), level(k.2)) {
+                    (Some(v), Some(by)) if v != by => kills[by] += 1,
+                    (Some(_), None) => own += 1,
+                    _ => {}
+                }
+            }
+            stuck = a.host.bots.iter().map(|b| b.tally.stuck).fold(stuck, f32::max);
+        }
+        (kills, own, stuck)
+    }
+
+    #[test]
+    fn a_higher_level_wins_and_nobody_crashes_all_the_time() {
+        let _g = lock();
+        let (mut own, mut n) = (0, 0.0);
+        for (world, class, runs) in [(TOWN, 5, 2), (OPEN, 5, 1), (voxel::WORLD, 5, 1), (TOWN, 9, 2)] {
+            let mut all = [0; 2];
+            for lo in 0..3 {
+                let (k, o, stuck) = duel(world, class, lo, lo + 1, runs);
+                assert!(stuck < 10.0, "{world}: {stuck:.0} s in one place");
+                if class == 5 {
+                    assert!(k[1] > k[0], "{world}: {} {} : {} {}", LEVELS[lo as usize], k[0], k[1], LEVELS[lo as usize + 1]);
+                }
+                all = [all[0] + k[0], all[1] + k[1]];
+                (own, n) = (own + o, n + runs as f32 * 4.0 * 1.9);
+            }
+            assert!(all[1] > all[0], "{world}, class {class}: {all:?}");
+        }
+        voxel::leave();
+        assert!((own as f32) < 1.0 * n, "{own} crashes in {n:.0} minutes");
+    }
+
+    /// Shots come from the bot's place and along its guns, no faster than the
+    /// guns allow, only in a round, and end at the first wall.
+    #[test]
+    fn shots_are_as_fair_as_a_pilots() {
+        let _g = lock();
+        for world in [TOWN, voxel::WORLD] {
+            let mut a = Arena::new(Land::new(world), &[(3, 5), (2, 9), (3, 6), (1, 5)], 3);
+            let (mut done, mut hits, mut per) = (0, 0, std::collections::HashMap::<u16, Vec<u32>>::new());
+            for _ in 0..(90.0 * 62.5) as usize {
+                a.step(0.016);
+                for (id, phase, s) in &a.shots[done..] {
+                    let (from, to) = (Vec3::from(s.from), Vec3::from(s.to));
+                    let b = a.bot(*id);
+                    let (dir, len) = ((to - from).normalize(), from.distance(to));
+                    assert!(*phase == P_RUNNING && b.d.crash_t <= 0.0);
+                    assert!(from.distance(b.d.pos) < 0.01 && len < GUN_RANGE + 0.1);
+                    assert!(dir.angle_between(b.gun_dir()) < 0.03, "{}", dir.angle_between(b.gun_dir()));
+                    // rounding decides at the very edge of a block: a hair beside it is as good
+                    let side = dir.any_orthonormal_vector() * 0.02;
+                    let up = side.cross(dir);
+                    let free = [Vec3::ZERO, side, -side, up, -up].map(|o| ray(&a.land.scene(), from + o, dir, len + 0.1)).into_iter().fold(0.0, f32::max);
+                    assert!(free > len - 0.3, "{world}: {free} m free, shot {len} m");
+                    hits += (s.victim != 0) as u32;
+                    per.entry(*id).or_default().push(s.t);
+                }
+                done = a.shots.len();
+            }
+            assert!(done > 200 && hits > 20, "{world}: {done} shots, {hits} hits");
+            for t in per.values() {
+                // a second of fire at most, and then they are hot
+                let n = t.iter().map(|&a| t.iter().filter(|&&b| b >= a && b - a < 1000).count()).max().unwrap();
+                assert!(n <= 11, "{n} shots in a second");
+            }
+        }
+        voxel::leave();
+    }
+
+    /// A bot of this level hovers high above the pad and looks at `yaw`; s
+    /// until it knows of somebody at `at` (relative), and until it shoots.
+    fn meets(land: &Land, level: u8, at: Vec3, wall: bool, secs: f32, seed: u32) -> (Option<f32>, Option<f32>) {
+        let home = active_pad().0 + Vec3::Y * 60.0;
+        let mut sc = land.scene();
+        let boxes = [Prop { c: home + at * 0.5, h: vec3(30.0, 30.0, 0.5), ..land.structs[0] }];
+        sc.structs = if wall { &boxes } else { &[] };
+        let pose = Pose { pos: home, rot: Quat::IDENTITY, vel: Vec3::ZERO, rpm: 0.35, ctl: Vec3::ZERO, flags: F_ARMED, jump: 7 };
+        let jobs = [Job { id: 0xf001, level, class: 5, build: DroneBuild::default(), tilt: 1, pose: Some(pose) }];
+        let o = Other { id: 9, pos: home + at, vel: Vec3::ZERO, aim: Vec3::Y, class: 5, hp: 100, safe: false, seen: 1 };
+        let mut host = Host::default();
+        let (mut knows, mut fires) = (None, None);
+        let view = |now: u32| View { sc: Scene { gates: &[], ..sc }, water: &[], others: std::slice::from_ref(&o), jobs: &jobs, vitals: &[], events: &[], now, epoch: 1, round: 1, phase: P_RUNNING, time: 0.0, wind: 0.0, exposure: 0.0 };
+        for i in 0..(secs / 0.016) as u32 {
+            let t = i as f32 * 0.016;
+            host.step(&view(1000 + i * 16 + seed), 0.016);
+            let b = &mut host.bots[0];
+            assert_eq!((b.jump, b.d.crash_t > 0.0), (7, false), "it goes on where it was");
+            if knows.is_none() && b.target.is_some() {
+                knows = Some(t);
+            }
+            if fires.is_none() && b.trigger {
+                fires = Some(t);
+            }
+        }
+        (knows, fires)
+    }
+
+    #[test]
+    fn a_bot_needs_time_and_a_free_view() {
+        let _g = lock();
+        let land = Land::new("Disney");
+        let mut last = 100.0;
+        for level in 0..4 {
+            let lv = &LEVEL[level as usize];
+            let (mut sum, n) = (0.0, 12);
+            for i in 0..n {
+                let (knows, fires) = meets(&land, level, vec3(0.0, 6.0, -45.0), false, 14.0, i * 977);
+                let (knows, fires) = (knows.unwrap_or(14.0), fires.unwrap_or(14.0));
+                assert!(knows >= lv.react * 0.65 && fires >= knows, "{level}: {knows:.2} {fires:.2}");
+                sum += fires / n as f32;
+            }
+            assert!(sum < last, "level {level} is slower: {sum:.2} s, {last:.2} s");
+            println!("T {}: {sum:.2} s from the sight to the first shot", LEVELS[level as usize]);
+            last = sum;
+            // behind a wall, and far away behind its back
+            assert_eq!(meets(&land, level, vec3(0.0, 0.0, -45.0), true, 1.0, 5).0, None);
+            assert_eq!(meets(&land, level, vec3(0.0, 0.0, 130.0), false, 0.35, 5).0, None);
+        }
     }
 
     /// BT_WORLDS, BT_SECS, BT_CLASS, BT_RUNS: who beats whom.
@@ -1747,6 +1912,10 @@ mod tests {
                                 }
                             }
                             nk = a.kills.len();
+                            if std::env::var("BT_LOG").is_ok() && (t * 10.0) as u32 % 150 == 0 {
+                                let b = &a.host.bots[0];
+                                println!("T   {:.0} s: {:?} at {:.0} goal {:.0} lonely {} level {}, person {:.0} v {:.1}", t, b.mode, b.d.pos, b.goal, b.lonely, b.level, a.people[0].d.pos, a.people[0].d.vel);
+                            }
                         }
                         let p = &a.people[0].ai;
                         println!("T   err {:.3?}", p.err / p.aimed.max(0.1));

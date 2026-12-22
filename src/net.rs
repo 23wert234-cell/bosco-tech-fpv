@@ -1704,6 +1704,32 @@ mod tests {
     }
 
     #[test]
+    fn a_solo_dogfight_starts_and_can_be_paused() {
+        let mut c = NetClient::solo("Paris", 3, 1, "ACE", [5; 11]);
+        assert!(c.is_solo());
+        c.poll(0.016);
+        assert_eq!((c.online(), c.map_to_load()), (true, Some("Paris")));
+        c.loaded("Paris", &[]);
+        let mut d = Drone::new();
+        d.pos = vec3(1.0, 2.0, 3.0);
+        for _ in 0..300 {
+            c.send_state(&d, 0, F_ON_PAD, [0.0; 3]);
+            for (id, _) in c.bots.clone() {
+                c.send_bot(id, C2S::State(state_of(&d, c.moment().0, c.epoch, 0, 1, [0.0; 3])));
+            }
+            c.poll(0.033);
+        }
+        assert!(c.hosting() && c.bots.len() == 3 && c.pilots() == "1 PILOT + 3 BOTS");
+        assert!(c.bots.iter().all(|b| b.1 == 1 && c.level_of(b.0) == Some("MEDIUM") && c.name_of(b.0).starts_with("BOT ")));
+        assert_eq!((c.race.1, c.level_of(c.id)), (P_RUNNING, None));
+        let was = c.moment();
+        for _ in 0..200 {
+            c.poll(0.0);
+        }
+        assert_eq!(c.moment(), was, "a pause stops everything");
+    }
+
+    #[test]
     fn server_clock_from_jittery_pings_and_over_the_wrap() {
         let mut s = Sync::default();
         let offset = 4_294_967_000.0 - 100_000.0;
