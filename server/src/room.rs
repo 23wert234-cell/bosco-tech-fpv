@@ -1,0 +1,852 @@
+//! Game state: rooms, pilots, races and blasts. No sockets here; every call
+//! gets the server clock, so tests can run it in no time.
+use crate::proto::*;
+use crate::votes::{needed_votes, VoteState};
+use std::collections::{BTreeMap, VecDeque};
+use std::net::{Shutdown, TcpStream};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+pub const MAX_PLAYERS: usize = 32;
+const MAX_QUEUE: usize = 512;
+const MAX_BLASTS: usize = 64;
+/// a race waits this long for pilots who are still loading the map
+const WAIT_MS: i32 = 20_000;
+const COUNTDOWN_MS: u32 = 5_000;
+const RESULTS_MS: u32 = 10_000;
+/// others may still finish this long after the winner
+const AFTER_WINNER_MS: i32 = 60_000;
+const MAX_RACE_MS: i32 = 600_000;
+/// a pilot who lost the connection keeps the standing this long
+const SEAT_MS: i32 = 60_000;
+const MIN_GATE_MS: i32 = 150;
+const HIT_R: f32 = 8.0;
+const TARGET_RESPAWN_MS: i32 = 10_000;
+
+/// a - b on the wrapping clock
+pub fn since(a: u32, b: u32) -> i32 {
+    a.wrapping_sub(b) as i32
+}
+
+pub type Msg = Arc<[u8]>;
+/// WebSocket opcode of a protocol message; others are control frames
+pub const DATA: u8 = 2;
+
+#[derive(Default)]
+struct Queue {
+    msgs: VecDeque<(u8, Msg)>,
+    /// poses are replaced, not queued
+    states: Option<Msg>,
+    closed: bool,
+}
+
+/// What waits to be written to one client.
+#[derive(Default)]
+pub struct Out {
+    q: Mutex<Queue>,
+    cv: Condvar,
+    sock: Option<TcpStream>,
+}
+
+impl Out {
+    pub fn new(sock: TcpStream) -> Out {
+        Out { sock: Some(sock), ..Out::default() }
+    }
+
+    pub fn push(&self, op: u8, m: Msg) {
+        let mut q = self.q.lock().unwrap();
+        if q.closed {
+            return;
+        }
+        if q.msgs.len() >= MAX_QUEUE {
+            // hopelessly behind; the shutdown also ends a blocked write
+            q.closed = true;
+            q.msgs.clear();
+            if let Some(s) = &self.sock {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+        } else {
+            q.msgs.push_back((op, m));
+        }
+        self.cv.notify_one();
+    }
+
+    pub fn send(&self, m: &S2C) {
+        self.push(DATA, m.encode().into());
+    }
+
+    fn states(&self, m: &Msg) {
+        self.q.lock().unwrap().states = Some(m.clone());
+        self.cv.notify_one();
+    }
+
+    /// what is queued is still written
+    pub fn close(&self) {
+        self.q.lock().unwrap().closed = true;
+        self.cv.notify_one();
+    }
+
+    /// Everything to write next, waiting for it; None when closed.
+    pub fn take(&self) -> Option<Vec<(u8, Msg)>> {
+        let mut q = self.q.lock().unwrap();
+        loop {
+            let mut v: Vec<(u8, Msg)> = q.msgs.drain(..).collect();
+            v.extend(q.states.take().map(|m| (DATA, m)));
+            if !v.is_empty() {
+                return Some(v);
+            }
+            if q.closed {
+                return None;
+            }
+            q = self.cv.wait_timeout(q, Duration::from_secs(5)).unwrap().0;
+        }
+    }
+}
+
+/// Token bucket.
+#[derive(Clone, Copy)]
+struct Bucket {
+    left: f32,
+    at: u32,
+}
+impl Bucket {
+    fn take(&mut self, now: u32, per_s: f32, burst: f32) -> bool {
+        self.left = (self.left + since(now, self.at).max(0) as f32 * per_s / 1000.0).min(burst);
+        self.at = now;
+        let ok = self.left >= 1.0;
+        if ok {
+            self.left -= 1.0;
+        }
+        ok
+    }
+}
+
+/// What a pilot keeps over a short disconnect.
+#[derive(Clone, Copy, Default)]
+struct Score {
+    gate: u8,
+    /// server clock at the last gate
+    gate_at: u32,
+    penalty: u32,
+    /// gates of the course as this client counts them
+    total: u8,
+    finished: bool,
+    points: u16,
+}
+
+struct Player {
+    key: u64,
+    name: String,
+    craft: Craft,
+    out: Arc<Out>,
+    state: Option<State>,
+    fresh: bool,
+    score: Score,
+    ping: u16,
+    /// caught by a blast or blown up at
+    down: Option<u32>,
+    b_state: Bucket,
+    b_msg: Bucket,
+    b_chat: Bucket,
+    b_blast: Bucket,
+    b_all: Bucket,
+}
+
+struct Seat {
+    key: u64,
+    id: u16,
+    score: Score,
+    left: u32,
+    round: u8,
+    epoch: u8,
+}
+
+pub struct Room {
+    mode: u8,
+    pub epoch: u8,
+    since: u32,
+    pub vote: VoteState,
+    players: BTreeMap<u16, Player>,
+    seats: Vec<Seat>,
+    pub round: u8,
+    pub phase: u8,
+    pub at: u32,
+    first_finish: Option<u32>,
+    blasts: VecDeque<S2C>,
+    target_dead: [Option<u32>; TARGETS as usize],
+    dirty: bool,
+    standings_at: u32,
+}
+
+impl Room {
+    fn new(mode: u8, seed: u64) -> Room {
+        Room {
+            mode,
+            epoch: 1,
+            since: 0,
+            vote: VoteState::new(seed.wrapping_add(mode as u64 * 7919)),
+            players: BTreeMap::new(),
+            seats: Vec::new(),
+            round: 0,
+            phase: P_WAIT,
+            at: 0,
+            first_finish: None,
+            blasts: VecDeque::new(),
+            target_dead: [None; TARGETS as usize],
+            dirty: false,
+            standings_at: 0,
+        }
+    }
+
+    fn all(&self, m: &S2C) {
+        let m: Msg = m.encode().into();
+        for p in self.players.values() {
+            p.out.push(DATA, m.clone());
+        }
+    }
+
+    fn map_msg(&self) -> S2C {
+        let n = self.players.len();
+        S2C::Map {
+            epoch: self.epoch,
+            since: self.since,
+            current: self.vote.current.clone(),
+            candidates: self.vote.candidates.clone(),
+            votes: self.vote.counts(),
+            online: n as u8,
+            needed: needed_votes(n) as u8,
+        }
+    }
+
+    fn race_msg(&self) -> S2C {
+        S2C::Race { round: self.round, phase: self.phase, at: self.at }
+    }
+
+    /// Finished first by time, then by gates and the time at the last one.
+    pub fn standings(&self) -> Vec<Standing> {
+        let mut v: Vec<Standing> = self
+            .players
+            .iter()
+            .filter(|(_, p)| p.state.is_some() || p.score.gate > 0 || p.score.points > 0)
+            .map(|(&id, p)| Standing {
+                id,
+                n: if self.mode == 2 { p.score.points } else { p.score.gate as u16 },
+                flags: p.score.finished as u8,
+                time: if p.score.gate > 0 { since(p.score.gate_at, self.at).max(0) as u32 + p.score.penalty } else { 0 },
+            })
+            .collect();
+        v.sort_by_key(|s| if s.flags & 1 != 0 { (0, 0, s.time, s.id) } else { (1, u16::MAX - s.n, s.time, s.id) });
+        v
+    }
+
+    fn set_phase(&mut self, phase: u8, at: u32) {
+        (self.phase, self.at) = (phase, at);
+        self.all(&self.race_msg());
+    }
+
+    fn new_round(&mut self, now: u32) {
+        self.round = self.round.wrapping_add(1);
+        self.first_finish = None;
+        for p in self.players.values_mut() {
+            p.score = Score { total: p.score.total, ..Score::default() };
+        }
+        self.dirty = true;
+        self.set_phase(P_COUNTDOWN, now.wrapping_add(COUNTDOWN_MS));
+    }
+
+    fn change_map(&mut self, now: u32) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.since = now;
+        self.blasts.clear();
+        self.target_dead = [None; TARGETS as usize];
+        self.seats.clear();
+        for p in self.players.values_mut() {
+            (p.state, p.fresh, p.down, p.score) = (None, false, None, Score::default());
+        }
+        self.all(&self.map_msg());
+        self.dirty = true;
+        if self.mode == 0 {
+            self.set_phase(P_WAIT, now);
+        }
+    }
+
+    /// the gate count most pilots agree on
+    fn course_len(&self) -> u8 {
+        let mut n: BTreeMap<u8, usize> = BTreeMap::new();
+        for p in self.players.values().filter(|p| p.score.total > 0) {
+            *n.entry(p.score.total).or_default() += 1;
+        }
+        n.into_iter().max_by_key(|&(_, c)| c).map_or(0, |(t, _)| t)
+    }
+
+    fn tick(&mut self, now: u32, tick: u32) {
+        if self.players.is_empty() {
+            return;
+        }
+        let list: Vec<(u16, State)> = self
+            .players
+            .iter_mut()
+            .filter_map(|(&id, p)| if std::mem::take(&mut p.fresh) { p.state.map(|s| (id, s)) } else { None })
+            .collect();
+        if !list.is_empty() {
+            let m: Msg = S2C::States { now, list }.encode().into();
+            for p in self.players.values() {
+                // a long round trip means a full line: send less often
+                if p.ping < 800 || tick % 4 == 0 {
+                    p.out.states(&m);
+                }
+            }
+        }
+        if tick % 60 == 0 {
+            self.all(&S2C::Pings(self.players.iter().map(|(&id, p)| (id, p.ping)).collect()));
+            self.seats.retain(|s| since(now, s.left) < SEAT_MS);
+        }
+        if self.mode == 0 {
+            self.race(now);
+        }
+        if self.dirty && since(now, self.standings_at) >= 200 {
+            self.dirty = false;
+            self.standings_at = now;
+            if self.mode != 1 {
+                self.all(&S2C::Standings { round: self.round, list: self.standings() });
+            }
+        }
+    }
+
+    fn race(&mut self, now: u32) {
+        let ready = self.players.values().filter(|p| p.state.is_some()).count();
+        match self.phase {
+            P_WAIT => {
+                if ready == self.players.len() || (ready > 0 && since(now, self.at) > WAIT_MS) {
+                    self.new_round(now);
+                }
+            }
+            P_COUNTDOWN => {
+                if since(now, self.at) >= 0 {
+                    self.set_phase(P_RUNNING, self.at);
+                }
+            }
+            P_RUNNING => {
+                let all_in = ready > 0 && self.players.values().all(|p| p.state.is_none() || p.score.finished);
+                if all_in
+                    || self.first_finish.is_some_and(|t| since(now, t) > AFTER_WINNER_MS)
+                    || since(now, self.at) > MAX_RACE_MS
+                {
+                    // the standings' times count from the start: send them before `at` changes
+                    self.all(&S2C::Standings { round: self.round, list: self.standings() });
+                    self.dirty = false;
+                    self.set_phase(P_RESULTS, now.wrapping_add(RESULTS_MS));
+                }
+            }
+            _ => {
+                self.dirty = false;
+                if since(now, self.at) >= 0 {
+                    self.set_phase(P_WAIT, now);
+                }
+            }
+        }
+    }
+
+    fn unique_name(&self, id: u16, raw: &str) -> String {
+        let mut base = clean_text(raw, MAX_NAME);
+        if base.is_empty() {
+            base = format!("PILOT-{id}");
+        }
+        let taken = |n: &str| self.players.iter().any(|(&i, p)| i != id && p.name.eq_ignore_ascii_case(n));
+        let mut name = base.clone();
+        let mut k = 2;
+        while taken(&name) {
+            let tail = format!("-{k}");
+            name = base.chars().take(MAX_NAME - tail.len()).collect::<String>() + &tail;
+            k += 1;
+        }
+        name
+    }
+
+    fn on_state(&mut self, id: u16, mut s: State, now: u32) {
+        let alone = self.players.values().filter(|p| p.state.is_some()).count() == 1;
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if !p.b_state.take(now, 60.0, 30.0) || s.epoch != self.epoch {
+            return;
+        }
+        let late = since(now, s.t);
+        if !(-100..=1000).contains(&late) {
+            s.t = now;
+        }
+        let first = p.state.is_none();
+        if p.state.is_some_and(|l| since(s.t, l.t) <= 0) {
+            return;
+        }
+        s.gate = p.score.gate;
+        if s.flags & F_CRASHED == 0 && p.down.is_some_and(|d| since(now, d) > 1500) {
+            p.down = None;
+        }
+        (p.state, p.fresh) = (Some(s), true);
+        if first {
+            self.dirty = true;
+            // don't leave the second pilot waiting for a lone one to finish
+            if self.mode == 0 && self.phase == P_RUNNING && alone && self.first_finish.is_none() {
+                self.new_round(now);
+            }
+        }
+    }
+
+    fn on_gate(&mut self, id: u16, round: u8, n: u8, total: u8, t: u32, penalty: u32, now: u32) {
+        if self.mode != 0 || self.phase != P_RUNNING || round != self.round || n > total {
+            return;
+        }
+        let at = self.at;
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.score.total = total;
+        let s = p.score;
+        // the client knows best when it crossed, within reason
+        let t = if (0..=1500).contains(&since(now, t)) { t } else { now };
+        let from = if s.gate > 0 { s.gate_at } else { at };
+        if s.finished || n <= s.gate || since(t, from) < MIN_GATE_MS * (n - s.gate) as i32 {
+            return;
+        }
+        let len = self.course_len();
+        let p = self.players.get_mut(&id).unwrap();
+        p.score = Score { gate: n, gate_at: t, penalty: penalty.clamp(s.penalty, 600_000), finished: n == total && n == len, ..p.score };
+        if p.score.finished {
+            self.first_finish.get_or_insert(now);
+        }
+        self.dirty = true;
+    }
+
+    fn on_blast(&mut self, id: u16, pos: [f32; 3], mask: u16, now: u32) {
+        let dist = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let near = p.state.is_some_and(|s| dist(s.pos, pos) < 80.0);
+        if self.mode != 2 || !near || !p.b_blast.take(now, 1.0, 2.0) {
+            return;
+        }
+        p.down = Some(now);
+        let mut points = 0;
+        let mut hit_mask = 0;
+        for (i, dead) in self.target_dead.iter_mut().enumerate() {
+            if mask & 1 << i != 0 && dead.is_none_or(|d| since(now, d) > TARGET_RESPAWN_MS - 500) {
+                *dead = Some(now);
+                hit_mask |= 1 << i;
+                points += 1;
+            }
+        }
+        let m = S2C::Blast { id, old: false, pos, mask: hit_mask }.encode();
+        let m: Msg = m.into();
+        for (_, o) in self.players.iter().filter(|(&i, _)| i != id) {
+            o.out.push(DATA, m.clone());
+        }
+        let mut victims = Vec::new();
+        for (&vid, v) in self.players.iter_mut().filter(|(&i, _)| i != id) {
+            let Some(s) = v.state else { continue };
+            // where it is by now
+            let dt = since(now, s.t).clamp(0, 250) as f32 / 1000.0;
+            let at = [0, 1, 2].map(|i| s.pos[i] + s.vel[i] * dt);
+            if s.flags & (F_CRASHED | F_SAFE) == 0 && v.down.is_none() && dist(at, pos) < HIT_R {
+                v.down = Some(now);
+                victims.push(vid);
+            }
+        }
+        for victim in victims {
+            points += 3;
+            self.all(&S2C::Hit { victim, by: id });
+        }
+        if let Some(p) = self.players.get_mut(&id) {
+            p.score.points = p.score.points.saturating_add(points);
+        }
+        self.dirty |= points > 0;
+        if self.blasts.len() == MAX_BLASTS {
+            self.blasts.pop_front();
+        }
+        self.blasts.push_back(S2C::Blast { id, old: true, pos, mask: 0 });
+    }
+}
+
+pub struct World {
+    pub rooms: [Room; 3],
+    next_id: u16,
+}
+
+impl World {
+    pub fn new(seed: u64) -> World {
+        World { rooms: [0, 1, 2].map(|m| Room::new(m, seed)), next_id: 0 }
+    }
+
+    pub fn players(&self) -> usize {
+        self.rooms.iter().map(|r| r.players.len()).sum()
+    }
+
+    pub fn join(&mut self, mode: u8, key: u64, name: &str, craft: Craft, out: Arc<Out>, now: u32) -> Result<u16, (u8, &'static str)> {
+        let r = &mut self.rooms[mode.min(2) as usize];
+        // the same program again: it lost its connection before we noticed
+        if let Some((&id, _)) = r.players.iter().find(|(_, p)| key != 0 && p.key == key) {
+            let old = r.players[&id].out.clone();
+            old.send(&S2C::Reject { code: R_REPLACED, why: "CONNECTED AGAIN ELSEWHERE".into() });
+            old.close();
+            if let Some(s) = &old.sock {
+                let _ = s.shutdown(Shutdown::Read);
+            }
+            r.leave(id, now);
+        }
+        if r.players.len() >= MAX_PLAYERS {
+            return Err((R_FULL, "SERVER FULL"));
+        }
+        r.seats.retain(|s| since(now, s.left) < SEAT_MS);
+        let seat = r.seats.iter().position(|s| key != 0 && s.key == key).map(|i| r.seats.swap_remove(i));
+        let id = seat.as_ref().map_or_else(
+            || loop {
+                self.next_id = self.next_id.wrapping_add(1);
+                let id = self.next_id;
+                if id != 0 && !r.players.contains_key(&id) && r.seats.iter().all(|s| s.id != id) {
+                    break id;
+                }
+            },
+            |s| s.id,
+        );
+        if r.players.is_empty() && seat.is_none() {
+            // an empty room starts over
+            (r.phase, r.at, r.since) = (P_WAIT, now, now);
+            r.blasts.clear();
+            r.target_dead = [None; TARGETS as usize];
+        }
+        let score = seat.filter(|s| s.round == r.round && s.epoch == r.epoch).map_or(Score::default(), |s| s.score);
+        let name = r.unique_name(id, name);
+        let b = |n: f32| Bucket { left: n, at: now };
+        out.send(&S2C::Welcome { version: VERSION, id, mode: r.mode, now });
+        let me = S2C::Player { id, name: name.clone(), craft };
+        r.all(&me);
+        r.players.insert(
+            id,
+            Player {
+                key,
+                name,
+                craft,
+                out: out.clone(),
+                state: None,
+                fresh: false,
+                score,
+                ping: 0,
+                down: None,
+                b_state: b(30.0),
+                b_msg: b(20.0),
+                b_chat: b(3.0),
+                b_blast: b(2.0),
+                b_all: b(400.0),
+            },
+        );
+        for (&id, p) in &r.players {
+            out.send(&S2C::Player { id, name: p.name.clone(), craft: p.craft });
+        }
+        r.all(&r.map_msg());
+        if mode == 0 {
+            out.send(&r.race_msg());
+        }
+        if mode != 1 {
+            out.send(&S2C::Standings { round: r.round, list: r.standings() });
+        }
+        for m in &r.blasts {
+            out.send(m);
+        }
+        Ok(id)
+    }
+
+    /// Only if `out` is still that player's connection.
+    pub fn leave(&mut self, mode: u8, id: u16, out: &Arc<Out>, now: u32) {
+        let r = &mut self.rooms[mode.min(2) as usize];
+        if r.players.get(&id).is_some_and(|p| Arc::ptr_eq(&p.out, out)) {
+            r.leave(id, now);
+        }
+    }
+
+    /// false: this client floods the server
+    pub fn message(&mut self, mode: u8, id: u16, m: C2S, now: u32) -> bool {
+        let r = &mut self.rooms[mode.min(2) as usize];
+        let Some(p) = r.players.get_mut(&id) else { return true };
+        if !p.b_all.take(now, 200.0, 400.0) {
+            return false;
+        }
+        if !matches!(m, C2S::State(_) | C2S::Nop) && !p.b_msg.take(now, 10.0, 20.0) {
+            return true;
+        }
+        match m {
+            C2S::Nop | C2S::Hello { .. } => {}
+            C2S::State(s) => r.on_state(id, s, now),
+            C2S::Ping { t, rtt } => {
+                p.ping = rtt.min(9999);
+                p.out.send(&S2C::Pong { t, now });
+            }
+            C2S::Profile { name, craft } => {
+                let name = r.unique_name(id, &name);
+                let p = r.players.get_mut(&id).unwrap();
+                if (&p.name, p.craft) != (&name, craft) {
+                    (p.name, p.craft) = (name.clone(), craft);
+                    r.all(&S2C::Player { id, name, craft });
+                }
+            }
+            C2S::Vote(c) => {
+                if r.vote.cast(id, c as usize, r.players.len()) {
+                    r.change_map(now);
+                } else {
+                    r.all(&r.map_msg());
+                }
+            }
+            C2S::Gate { round, n, total, t, penalty } => r.on_gate(id, round, n, total, t, penalty, now),
+            C2S::Blast { pos, mask } => r.on_blast(id, pos, mask, now),
+            C2S::Chat(t) => {
+                let text = clean_text(&t, MAX_CHAT);
+                if !text.is_empty() && p.b_chat.take(now, 1.0, 3.0) {
+                    r.all(&S2C::Chat { id, text });
+                }
+            }
+        }
+        true
+    }
+
+    pub fn tick(&mut self, now: u32, tick: u32) {
+        for r in &mut self.rooms {
+            r.tick(now, tick);
+        }
+    }
+}
+
+impl Room {
+    fn leave(&mut self, id: u16, now: u32) {
+        let Some(p) = self.players.remove(&id) else { return };
+        self.vote.votes.remove(&id);
+        if p.key != 0 {
+            self.seats.push(Seat { key: p.key, id, score: p.score, left: now, round: self.round, epoch: self.epoch });
+            if self.seats.len() > 2 * MAX_PLAYERS {
+                self.seats.remove(0);
+            }
+        }
+        self.all(&S2C::Left(id));
+        self.all(&self.map_msg());
+        self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Sim {
+        w: World,
+        now: u32,
+        mode: u8,
+    }
+    struct Client {
+        id: u16,
+        out: Arc<Out>,
+    }
+    impl Client {
+        fn got(&self) -> Vec<S2C> {
+            let mut q = self.out.q.lock().unwrap();
+            let mut v: Vec<Msg> = q.msgs.drain(..).map(|m| m.1).collect();
+            v.extend(q.states.take());
+            v.iter().map(|m| S2C::decode(m).unwrap()).collect()
+        }
+    }
+    impl Sim {
+        fn new(mode: u8) -> Sim {
+            // the clock wraps during the test
+            Sim { w: World::new(1), now: u32::MAX - 3000, mode }
+        }
+        fn join(&mut self, key: u64) -> Client {
+            let out = Arc::new(Out::default());
+            let id = self.w.join(self.mode, key, "ACE", [0; 11], out.clone(), self.now).unwrap();
+            Client { id, out }
+        }
+        fn run(&mut self, ms: u32) {
+            for _ in 0..ms / 50 {
+                self.now = self.now.wrapping_add(50);
+                self.w.tick(self.now, self.now / 33);
+            }
+        }
+        fn send(&mut self, c: &Client, m: C2S) {
+            assert!(self.w.message(self.mode, c.id, m, self.now));
+        }
+        fn pose(&mut self, c: &Client, pos: [f32; 3], flags: u8) {
+            let epoch = self.room().epoch;
+            self.send(c, C2S::State(State { t: self.now, epoch, pos, flags, rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() }));
+        }
+        fn gate(&mut self, c: &Client, n: u8, total: u8) {
+            let round = self.room().round;
+            self.send(c, C2S::Gate { round, n, total, t: self.now, penalty: 0 });
+        }
+        fn room(&self) -> &Room {
+            &self.w.rooms[self.mode as usize]
+        }
+        fn order(&self) -> Vec<(u16, u16, u8)> {
+            self.room().standings().iter().map(|s| (s.id, s.n, s.flags)).collect()
+        }
+    }
+
+    #[test]
+    fn race_from_countdown_to_results_and_next_round() {
+        let mut s = Sim::new(0);
+        let (a, b) = (s.join(1), s.join(2));
+        s.run(1000);
+        assert_eq!(s.room().phase, P_WAIT, "nobody has loaded the map yet");
+        s.pose(&a, [0.0; 3], 0);
+        s.run(1000);
+        assert_eq!(s.room().phase, P_WAIT, "b is still loading");
+        s.pose(&b, [1.0; 3], 0);
+        s.run(100);
+        assert_eq!((s.room().phase, s.room().round), (P_COUNTDOWN, 1));
+        s.gate(&a, 1, 3);
+        assert_eq!(s.room().standings()[0].n, 0, "no gates before the start");
+        s.run(5000);
+        assert_eq!(s.room().phase, P_RUNNING);
+        s.run(1000);
+        s.gate(&a, 1, 3);
+        s.run(200);
+        s.gate(&b, 1, 3);
+        assert_eq!(s.order(), [(a.id, 1, 0), (b.id, 1, 0)]);
+        s.run(1000);
+        s.gate(&b, 2, 3);
+        assert_eq!(s.order(), [(b.id, 2, 0), (a.id, 1, 0)]);
+        s.gate(&b, 3, 3);
+        assert_eq!(s.order()[0], (b.id, 2, 0), "two gates at once are impossible");
+        s.gate(&b, 1, 3);
+        assert_eq!(s.order()[0], (b.id, 2, 0), "never backwards");
+        s.run(1000);
+        s.gate(&a, 2, 3);
+        s.run(1000);
+        s.gate(&a, 3, 3);
+        assert_eq!(s.order(), [(a.id, 3, 1), (b.id, 2, 0)], "finished comes first");
+        s.run(2000);
+        s.gate(&b, 3, 3);
+        s.run(200);
+        assert_eq!(s.room().phase, P_RESULTS);
+        let last = b.got().into_iter().filter_map(|m| if let S2C::Standings { list, .. } = m { Some(list) } else { None }).last().unwrap();
+        assert_eq!((last[0].id, last[1].id), (a.id, b.id));
+        assert!((4000..4500).contains(&last[0].time) && last[1].time > last[0].time, "{last:?}");
+        s.run(10_200);
+        assert_eq!((s.room().phase, s.room().round), (P_COUNTDOWN, 2));
+        assert_eq!(s.room().standings()[0].n, 0);
+    }
+
+    #[test]
+    fn slow_racers_are_not_waited_for_forever() {
+        let mut s = Sim::new(0);
+        let (a, b) = (s.join(1), s.join(2));
+        s.pose(&a, [0.0; 3], 0);
+        s.run(21_000);
+        assert_eq!(s.room().phase, P_COUNTDOWN, "b never loaded");
+        s.pose(&b, [0.0; 3], 0);
+        s.run(6000);
+        s.gate(&a, 1, 1);
+        assert!(s.room().standings()[0].flags == 1);
+        s.run(59_000);
+        assert_eq!(s.room().phase, P_RUNNING);
+        s.run(2000);
+        assert_eq!(s.room().phase, P_RESULTS);
+    }
+
+    #[test]
+    fn second_pilot_restarts_a_lone_race_and_a_lost_one_gets_the_standing_back() {
+        let mut s = Sim::new(0);
+        let a = s.join(1);
+        s.pose(&a, [0.0; 3], 0);
+        s.run(8000);
+        assert_eq!((s.room().phase, s.room().round), (P_RUNNING, 1));
+        let b = s.join(2);
+        s.pose(&b, [0.0; 3], 0);
+        assert_eq!((s.room().phase, s.room().round), (P_COUNTDOWN, 2));
+        s.run(7000);
+        s.gate(&a, 1, 5);
+        s.gate(&b, 1, 5);
+        let (w, now) = (&mut s.w, s.now);
+        w.leave(0, a.id, &a.out, now);
+        assert!(b.got().contains(&S2C::Left(a.id)));
+        s.run(3000);
+        let a2 = s.join(1);
+        assert_eq!(a2.id, a.id);
+        assert_eq!(s.order()[0], (a.id, 1, 0));
+        // the old connection ending late must not remove the new one
+        s.w.leave(0, a.id, &a.out, s.now);
+        assert_eq!(s.w.players(), 2);
+        // connected twice: the first one is told
+        let a3 = s.join(1);
+        assert_eq!((a3.id, s.w.players()), (a.id, 2));
+        assert!(a2.got().iter().any(|m| matches!(m, S2C::Reject { code: R_REPLACED, .. })));
+    }
+
+    #[test]
+    fn a_liar_about_the_course_neither_wins_nor_blocks() {
+        let mut s = Sim::new(0);
+        let (a, b, c) = (s.join(1), s.join(2), s.join(3));
+        for p in [&a, &b, &c] {
+            s.pose(p, [0.0; 3], 0);
+        }
+        s.run(8000);
+        s.gate(&a, 1, 2);
+        s.gate(&b, 1, 2);
+        s.gate(&c, 1, 1);
+        assert!(s.room().standings().iter().all(|x| x.flags == 0));
+        s.run(1000);
+        s.gate(&a, 2, 2);
+        assert_eq!(s.order()[0], (a.id, 2, 1));
+    }
+
+    #[test]
+    fn blasts_hit_and_score() {
+        let mut s = Sim::new(2);
+        let (a, b, c) = (s.join(1), s.join(2), s.join(3));
+        s.pose(&a, [0.0; 3], 0);
+        s.pose(&b, [5.0, 0.0, 0.0], 0);
+        s.pose(&c, [0.0, 5.0, 0.0], F_SAFE);
+        for x in [&a, &b, &c] {
+            x.got();
+        }
+        s.send(&a, C2S::Blast { pos: [500.0, 0.0, 0.0], mask: 0 });
+        assert!(b.got().is_empty(), "too far from the pilot");
+        s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 0xf001 });
+        let got = b.got();
+        assert_eq!(got, [S2C::Blast { id: a.id, old: false, pos: [0.0; 3], mask: 1 }, S2C::Hit { victim: b.id, by: a.id }]);
+        assert_eq!(s.order()[0], (a.id, 4, 0));
+        s.run(1000);
+        s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 1 });
+        assert_eq!(s.order()[0].1, 4, "vehicle and pilot are already gone");
+        let d = s.join(4);
+        assert_eq!(d.got().iter().filter(|m| matches!(m, S2C::Blast { old: true, .. })).count(), 2);
+    }
+
+    #[test]
+    fn votes_names_and_limits() {
+        let mut s = Sim::new(1);
+        let (a, b) = (s.join(1), s.join(2));
+        let names: Vec<String> = b.got().into_iter().filter_map(|m| if let S2C::Player { name, .. } = m { Some(name) } else { None }).collect();
+        assert_eq!(names, ["ACE", "ACE-2"]);
+        s.pose(&a, [0.0; 3], 0);
+        s.run(50);
+        a.got();
+        s.send(&a, C2S::Vote(0));
+        assert_eq!(s.room().epoch, 1);
+        let want = s.room().vote.candidates[0].clone();
+        s.send(&b, C2S::Vote(0));
+        assert_eq!((s.room().epoch, &s.room().vote.current), (2, &want));
+        // a pose from the old map is not passed on
+        s.now = s.now.wrapping_add(50);
+        s.send(&a, C2S::State(State { t: s.now, epoch: 1, rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() }));
+        b.got();
+        s.run(100);
+        assert!(!b.got().iter().any(|m| matches!(m, S2C::States { .. })));
+        for _ in 0..10 {
+            s.send(&a, C2S::Chat("\u{7}spam".into()));
+        }
+        let chat = b.got();
+        assert_eq!(chat.len(), 3);
+        assert_eq!(chat[0], S2C::Chat { id: a.id, text: "spam".into() });
+        assert!((0..500).any(|_| !s.w.message(1, a.id, C2S::Nop, s.now)), "a flood is noticed");
+        for k in 3..=MAX_PLAYERS as u64 {
+            s.join(k);
+        }
+        assert!(s.w.join(1, 99, "X", [0; 11], Arc::new(Out::default()), s.now).is_err());
+        // nobody reads: the queue has an end
+        for _ in 0..2 * MAX_QUEUE {
+            b.out.send(&S2C::Left(1));
+        }
+        assert!(b.out.q.lock().unwrap().closed && b.out.take().is_none());
+    }
+}

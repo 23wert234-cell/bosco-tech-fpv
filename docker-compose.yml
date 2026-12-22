@@ -1,3 +1,5 @@
+# One server handles all three modes; MP_MODE is only the default for clients
+# that don't ask for one. MP_WEB_DIR=/web plus a volume also serves the browser version.
 services:
   bosco-mp-racing:
     build: ./server
@@ -7,6 +9,10 @@ services:
     environment:
       - MP_BIND=0.0.0.0:7777
       - MP_MODE=RACING
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
   bosco-mp-freestyle:
@@ -17,6 +23,10 @@ services:
     environment:
       - MP_BIND=0.0.0.0:7777
       - MP_MODE=FREESTYLE
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
   bosco-mp-kamikaze:
@@ -27,4 +37,8 @@ services:
     environment:
       - MP_BIND=0.0.0.0:7777
       - MP_MODE=KAMIKAZE
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped

@@ -28,7 +28,7 @@ pub const F_MENU: u8 = 64;
 pub const R_VERSION: u8 = 1;
 pub const R_FULL: u8 = 2;
 pub const R_BAD: u8 = 3;
-pub const R_SLOW: u8 = 4;
+pub const R_FLOOD: u8 = 4;
 pub const R_REPLACED: u8 = 5;
 
 /// race phases

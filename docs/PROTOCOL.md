@@ -82,8 +82,8 @@ never shown to others.
 | 0x8c | PONG | `u32` the number, `u32` now | |
 | 0x8d | PINGS | `u8` n, n × (`u16` id, `u16` ms) | every 2 s, also when alone |
 
-Reject codes: 1 other version (update the game), 2 full, 3 bad message, 4 too
-slow, 5 this key connected again. After 1 a client must not reconnect by itself.
+Reject codes: 1 other version (update the game), 2 full, 3 bad message, 4 too many
+messages, 5 this key connected again. After 1 a client must not reconnect by itself.
 The layout of HELLO up to the version and of REJECT never changes, so every
 version understands the answer.
 
