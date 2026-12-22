@@ -14203,6 +14203,7 @@ fn mp_restart_allowed(in_mp: bool) -> bool {
     !in_mp
 }
 
+/// A dogfight against bots stops with the game, a server doesn't.
 fn mp_pause_allowed(in_mp: bool) -> bool {
     !in_mp
 }
@@ -15081,12 +15082,22 @@ async fn main() {
     let mut mp_client: Option<net::NetClient> = None;
     let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE, 3 = DOGFIGHT
     let mut pvp = pvp::Pvp::new().await;
+    // the bots of a dogfight, where this game flies them
+    let mut crew = bots::Host::default();
     let mut mp_notice_t = 0.0f32;
     let mut mp_notice_txt = String::new();
     // dev hook: TRYP_MP=<mode> joins a server at once (TRYP_MP_HOST)
     if let Some(m) = std::env::var("TRYP_MP").ok().and_then(|v| v.parse::<u8>().ok()) {
         mp_mode = m.min(3);
         mp_client = Some(net::NetClient::connect(&mp_profile.host_for(mp_mode), mp_mode, &mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt)));
+    }
+    // dev hook: TRYP_SOLO=<bots>:<level>:<map> starts a dogfight against bots
+    if let Ok(v) = std::env::var("TRYP_SOLO") {
+        let v: Vec<&str> = v.split(':').collect();
+        let level = v.get(1).and_then(|l| net::proto::LEVELS.iter().position(|x| x == l)).unwrap_or(4);
+        let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
+        mp_mode = 3;
+        mp_client = Some(net::NetClient::solo(v.get(2).unwrap_or(&""), v[0].parse().unwrap_or(3), level as u8, &mp_profile.name, craft));
     }
     let mut explosions: Vec<(Vec3, f32)> = Vec::new();
     let mut blast_cam: Option<BlastCam> = None;
@@ -15398,6 +15409,7 @@ async fn main() {
         &[
             "QUICK RACE",
             "FREESTYLE",
+            "DOGFIGHT",
             "CHALLENGE",
             "SELECT MAP",
             "QUIT",
@@ -16074,7 +16086,7 @@ async fn main() {
         let mut mp_reset = false;
         let mut mp_hold = false;
         if let Some(mp) = mp_client.as_mut() {
-            mp.poll(dt);
+            mp.poll(if paused && mp.is_solo() { 0.0 } else { dt });
             mp.set_profile(&mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt));
             let wanted = mp.map_to_load().map(|m| worlds.iter().position(|w| w.world == m).ok_or(m));
             if let Some(Err(m)) = wanted {
@@ -16818,6 +16830,8 @@ async fn main() {
                 world_rows.clone()
             } else if menu_sub == 13 {
                 pad_bind_rows(&pad_binds, pad_bind_sel)
+            } else if menu_sub == 15 {
+                mp_profile.solo_rows()
             } else {
                 course_list(&worlds[menu_world])
             };
@@ -17010,6 +17024,8 @@ async fn main() {
             if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && (is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left)) {
                 if in_opt_cat {
                     cycle_opt(menu_sub, menu_sel, -1);
+                } else if menu_sub == 15 {
+                    mp_profile.solo_turn(menu_sel, -1);
                 } else {
                     menu_tab = (menu_tab + MENU_TABS.len() - 1) % MENU_TABS.len();
                     menu_sel = 0;
@@ -17018,6 +17034,8 @@ async fn main() {
             if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && (is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right)) {
                 if in_opt_cat {
                     cycle_opt(menu_sub, menu_sel, 1);
+                } else if menu_sub == 15 {
+                    mp_profile.solo_turn(menu_sel, 1);
                 } else {
                     menu_tab = (menu_tab + 1) % MENU_TABS.len();
                     menu_sel = 0;
@@ -17179,6 +17197,10 @@ async fn main() {
                                 menu_sel = 0;
                                 menu_sub = 1;
                             }
+                            "DOGFIGHT" => {
+                                menu_sub = 15;
+                                menu_sel = 0;
+                            }
                             "CHALLENGE" | "QUICK TRYP" => {
                                 // random world + random course, straight in
                                 mp_client = None;
@@ -17305,6 +17327,14 @@ async fn main() {
                     if act < PAD_BIND_NAMES.len() {
                         pad_bind_sel = Some(act);
                         eprintln!("pad_binds: capturing {}", PAD_BIND_NAMES[act]);
+                    }
+                } else if menu_sub == 15 {
+                    if act == 0 {
+                        let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
+                        mp_mode = 3;
+                        mp_client = Some(net::NetClient::solo(mp_profile.arena(), mp_profile.bots, mp_profile.level, &mp_profile.name, craft));
+                    } else {
+                        mp_profile.solo_turn(act, 1);
                     }
                 } else if menu_sub == 14 {
                     // OSD layout editor handles its own input
@@ -17453,6 +17483,7 @@ async fn main() {
                 if let Some(mp) = mp_client.as_mut() {
                     mp.loaded(&w.world, &kami_targets);
                 }
+                crew = bots::Host::default();
                 furns = if race_mode == 1 {
                     Vec::new()
                 } else {
@@ -17587,7 +17618,7 @@ async fn main() {
                 photo = false; // ESC leaves photo mode first
                 kbd_thr = photo_thr;
                 eprintln!("photo: off");
-            } else if mp_pause_allowed(mp_client.is_some()) {
+            } else if mp_pause_allowed(mp_client.as_ref().is_some_and(|m| !m.is_solo())) {
                 paused = !paused;
                 eprintln!("pause: {paused}");
             } else {
@@ -17599,7 +17630,7 @@ async fn main() {
                 eprintln!("mp: menu opened (pause disabled in multiplayer)");
             }
         }
-        if mp_client.is_some() && paused {
+        if mp_client.as_ref().is_some_and(|m| !m.is_solo()) && paused {
             paused = false;
         }
         if !menu && !paused && is_key_pressed(KeyCode::F2) {
@@ -17720,7 +17751,8 @@ async fn main() {
                 paused = false;
                 spectate = false;
             } else {
-                mp_notice_txt = "RESTART DISABLED IN MULTIPLAYER".to_string();
+                let solo = mp_client.as_ref().is_some_and(|m| m.is_solo());
+                mp_notice_txt = if solo { "NO RESTART IN A DOGFIGHT" } else { "RESTART DISABLED IN MULTIPLAYER" }.to_string();
                 mp_notice_t = 2.0;
                 eprintln!("mp: restart disabled in multiplayer");
             }
@@ -18159,6 +18191,8 @@ async fn main() {
             let ready = !menu && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
             let held = is_key_down(key_from_code(binds.fire)) || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
             let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
+            let air = (WIND_PRESET_MULT[wind_preset], gust_exposure(cur_pal.kind));
+            crew.run(mp, &drone, set_cam_tilt, menu, wing::Scene { gates: &gates, ..sc }, &water, air, dt);
             if let Some(by) = pvp.step(mp, &drone, set_cam_tilt, ready.then_some(held), &sc, dt, mv * v_crash) {
                 drone.crash(28.0, Vec3::Y);
                 drone.damaged = false;
@@ -20749,8 +20783,9 @@ async fn main() {
                 };
                 let m_lbl = net::mode_name(mp_mode);
                 let (txt, col) = if mp.online() {
+                    let what = if mp.is_solo() { format!("SOLO [{m_lbl}]") } else { format!("MP [{m_lbl} · {} ms]", mp.ping_ms()) };
                     (
-                        format!("MP [{m_lbl} · {} ms]: {} PILOTS{extra_txt} · HOLD [TAB] LIST", mp.ping_ms(), mp.peers.len() + 1),
+                        format!("{what}: {}{extra_txt} · HOLD [TAB] LIST", mp.pilots()),
                         Color::new(0.45, 1.0, 0.6, 0.92),
                     )
                 } else {
@@ -21468,6 +21503,8 @@ async fn main() {
                 world_rows.clone()
             } else if menu_sub == 13 {
                 pad_bind_rows(&pad_binds, pad_bind_sel)
+            } else if menu_sub == 15 {
+                mp_profile.solo_rows()
             } else {
                 course_list(&worlds[menu_world])
             };
@@ -21488,7 +21525,7 @@ async fn main() {
                 draw_text(&format!("{prefix}{}", items[i]), list_x, ry, list_fs, col);
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
@@ -21516,6 +21553,10 @@ async fn main() {
                 } else {
                     "PICK A SERVER TO JOIN  ·  ADDRESS IS HOST:PORT"
                 };
+                draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
+            if menu_sub == 15 {
+                let hint = "DOGFIGHT AGAINST BOTS, OFFLINE  ·  A/D OR CLICK ADJUSTS  ·  ESC BACK";
                 draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
             }
             // issue #124: tell the pilot what the capture list wants
@@ -21665,7 +21706,7 @@ async fn main() {
                 draw_rectangle(bx, by, bw * fill, bh, accent);
             }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&wing::record_key(&key, set_drone_class)), None);

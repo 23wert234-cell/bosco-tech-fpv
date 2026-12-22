@@ -73,6 +73,17 @@ pub struct Profile {
     pub name: String,
     #[serde(default)]
     pub host: String,
+    /// SOLO > DOGFIGHT; an empty map is the first one
+    #[serde(default = "three")]
+    pub bots: usize,
+    #[serde(default)]
+    pub level: u8,
+    #[serde(default)]
+    pub map: String,
+}
+
+fn three() -> usize {
+    3
 }
 
 impl Profile {
@@ -80,7 +91,9 @@ impl Profile {
         let mut p = data_paths("multiplayer.json")
             .iter()
             .find_map(|p| serde_json::from_slice::<Profile>(&std::fs::read(p).ok()?).ok())
-            .unwrap_or(Profile { name: String::new(), host: String::new() });
+            .unwrap_or(Profile { name: String::new(), host: String::new(), bots: 3, level: 0, map: String::new() });
+        (p.bots, p.level) = (p.bots.clamp(1, 7), p.level.min(MIXED));
+        p.map = p.arena().into();
         p.name = clean_text(&p.name, MAX_NAME);
         p.host = clean_text(&p.host, 100);
         if p.host.is_empty() {
@@ -91,6 +104,34 @@ impl Profile {
             p.save();
         }
         p
+    }
+
+    pub fn arena(&self) -> &'static str {
+        let maps = crate::local::MAPS;
+        maps.iter().find(|m| **m == self.map).unwrap_or(&maps[0])
+    }
+
+    /// The menu SOLO > DOGFIGHT.
+    pub fn solo_rows(&self) -> Vec<String> {
+        vec![
+            "START THE DOGFIGHT".into(),
+            format!("BOTS            {}", self.bots),
+            format!("LEVEL           {}", LEVELS[self.level as usize]),
+            format!("MAP             {}", crate::pretty_world(self.arena())),
+        ]
+    }
+
+    /// Another value for one of its rows.
+    pub fn solo_turn(&mut self, row: usize, dir: i32) {
+        let step = |i: usize, n: usize| (i as i32 + dir).rem_euclid(n as i32) as usize;
+        let maps = crate::local::MAPS;
+        match row {
+            1 => self.bots = 1 + step(self.bots - 1, 7),
+            2 => self.level = step(self.level as usize, LEVELS.len()) as u8,
+            3 => self.map = maps[step(maps.iter().position(|m| *m == self.arena()).unwrap_or(0), maps.len())].into(),
+            _ => return,
+        }
+        self.save();
     }
 
     pub fn save(&self) {
@@ -603,8 +644,8 @@ impl Peer {
         self.now.filter(|p| p.flags & F_ON_PAD == 0 || p.pos.distance(me) > 0.5)
     }
 
-    fn lost(&self) -> bool {
-        clock() - self.heard > 2.5
+    fn lost(&self, now: f64) -> bool {
+        now - self.heard > 2.5
     }
 }
 
@@ -764,6 +805,14 @@ impl NetClient {
         matches!(self.link, Some(Line::Solo(_)))
     }
 
+    /// Local time; in solo that of its server, which stands still in a pause.
+    fn time(&self) -> f64 {
+        match &self.link {
+            Some(Line::Solo(l)) => l.ms() / 1000.0,
+            _ => clock(),
+        }
+    }
+
     fn new(link: Line, host: String, mode: u8, name: &str, craft: Craft) -> NetClient {
         NetClient {
             link: Some(link),
@@ -829,7 +878,8 @@ impl NetClient {
 
     fn note(&mut self, s: String, col: Color) {
         eprintln!("mp: {s}");
-        self.log.push_back((s, col, clock()));
+        let now = self.time();
+        self.log.push_back((s, col, now));
         if self.log.len() > 6 {
             self.log.pop_front();
         }
@@ -839,7 +889,6 @@ impl NetClient {
     pub fn poll(&mut self, dt: f32) {
         let solo = if let Some(Line::Solo(l)) = &self.link {
             l.advance(dt);
-            self.sync.offset = l.ms() - clock() * 1000.0;
             true
         } else {
             false
@@ -867,7 +916,7 @@ impl NetClient {
                 }
             }
         }
-        let now = clock();
+        let now = self.time();
         if self.online() && !solo && now >= self.ping_at {
             // a few quick ones to set the clock
             self.pings += 1;
@@ -1103,7 +1152,7 @@ impl NetClient {
 
     /// (server clock, map epoch, round, phase)
     pub fn moment(&self) -> (u32, u8, u8, u8) {
-        (self.sync.server(clock()), self.epoch, self.race.0, self.race.1)
+        (self.sync.server(self.time()), self.epoch, self.race.0, self.race.1)
     }
 
     pub fn all_vitals(&self) -> &[(u16, u8, u8)] {
@@ -1124,12 +1173,12 @@ impl NetClient {
     pub fn fire(&self, from: Vec3, to: Vec3, victim: Option<u16>) {
         let seen = victim.map_or(0, |v| self.seen(v));
         if self.on_map() {
-            self.send(C2S::Fire(Shot { t: self.sync.server(clock()), from: from.into(), to: to.into(), victim: victim.unwrap_or(0), seen }));
+            self.send(C2S::Fire(Shot { t: self.sync.server(self.time()), from: from.into(), to: to.into(), victim: victim.unwrap_or(0), seen }));
         }
     }
 
     fn until(&self, at: u32) -> f32 {
-        at.wrapping_sub(self.sync.server(clock())) as i32 as f32 / 1000.0
+        at.wrapping_sub(self.sync.server(self.time())) as i32 as f32 / 1000.0
     }
 
     pub fn cast_vote(&mut self, choice: usize) {
@@ -1150,7 +1199,7 @@ impl NetClient {
 
     /// After the physics: reports the own aircraft at a fixed rate.
     pub fn send_state(&mut self, d: &Drone, gates: usize, flags: u8, ctl: [f32; 3]) {
-        let now = clock();
+        let now = self.time();
         if !self.online() || !self.on_map() || now < self.next_send {
             return;
         }
@@ -1312,7 +1361,7 @@ impl NetClient {
 
     /// Order of the race (or points), and what was said and happened.
     pub fn draw_hud(&self, gates: usize) {
-        let now = clock();
+        let now = self.time();
         let sh = screen_height();
         let left = |a: f32| Color::new(1.0, 1.0, 1.0, a);
         for (i, (text, col, at)) in self.log.iter().rev().enumerate() {
@@ -1485,7 +1534,7 @@ impl NetClient {
                 continue;
             };
             let (dist, alt, state) = match p.now {
-                Some(n) => (format!("{:.0} m", n.pos.distance(d.pos)), alt(n.pos), if p.lost() { "NO SIGNAL" } else { status(n.flags) }),
+                Some(n) => (format!("{:.0} m", n.pos.distance(d.pos)), alt(n.pos), if p.lost(self.time()) { "NO SIGNAL" } else { status(n.flags) }),
                 None => ("-".into(), "-".into(), "LOADING"),
             };
             let (a, b) = if fight { score(id) } else { (dist, alt) };

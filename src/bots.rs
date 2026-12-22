@@ -6,7 +6,7 @@
 //! `Host` flies them for a server (or for the one in this program) and only
 //! speaks the protocol, so the same code runs online, solo and in the tests.
 use super::*;
-use crate::net::{proto::*, state_of, Pose};
+use crate::net::{proto::*, state_of, NetClient, Pose};
 use crate::pvp::{first_hit, hit_radius, ray, settle, Guns};
 use crate::wing::{Phase, Scene};
 use std::collections::VecDeque;
@@ -579,8 +579,9 @@ impl Bot {
                 cost += 45.0 * (1.0 - aim.dot(to / dist)) + 0.35 * o.hp as f32;
                 // somebody busy with others rather than one who waits for it
                 cost += if facing > 0.95 { 15.0 } else { 0.0 };
-                cost += if o.safe { 70.0 } else { 0.0 };
             }
+            // nobody waits for long in front of a pilot who can't be hurt
+            cost += if o.safe { 70.0 } else { 0.0 };
             if self.target == Some(c.id) {
                 cost -= if lv.wise { 25.0 } else { 50.0 };
             }
@@ -1179,9 +1180,51 @@ pub struct Host {
     field: Option<Field>,
     /// for the server: states and shots of the bots
     pub out: Vec<(u16, C2S)>,
+    cost: (f64, u32),
 }
 
 impl Host {
+    /// One frame in the game: flies the bots if that is this game's job.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run(&mut self, mp: &NetClient, me: &Drone, tilt: usize, in_menu: bool, sc: Scene, water: &[WaterRect], air: (f32, f32), dt: f32) {
+        if !mp.hosting() {
+            self.bots.clear();
+            return;
+        }
+        let begin = crate::net::clock();
+        let (now, epoch, round, phase) = mp.moment();
+        let safe = |id: u16| mp.vital(id).1 & V_SAFE != 0;
+        let mut others = Vec::new();
+        if me.crash_t <= 0.0 {
+            let aim = pvp::gun_dir(me, tilt);
+            others.push(Other { id: mp.id, pos: me.pos, vel: me.vel, aim, class: me.class, hp: mp.vital(mp.id).0, safe: in_menu || safe(mp.id), seen: now });
+        }
+        let mut jobs = Vec::new();
+        for (&id, p) in &mp.peers {
+            if let Some(&(_, level)) = mp.bots.iter().find(|b| b.0 == id) {
+                jobs.push(Job { id, level, class: p.class, build: p.build, tilt: p.tilt, pose: p.now });
+            } else if let Some(n) = p.now.filter(|n| n.flags & F_CRASHED == 0) {
+                let deg = if is_wing(p.class) { wing::CAM_TILTS[p.tilt] } else { CAM_TILTS[p.tilt] };
+                let aim = n.rot * Quat::from_rotation_x(deg * DEG) * Vec3::NEG_Z;
+                others.push(Other { id, pos: n.pos, vel: n.vel, aim, class: p.class, hp: mp.vital(id).0, safe: n.flags & F_MENU != 0 || safe(id), seen: mp.seen(id) });
+            }
+        }
+        let (wind, exposure) = air;
+        let time = now as f32 / 1000.0;
+        self.step(&View { sc, water, others: &others, jobs: &jobs, vitals: mp.all_vitals(), events: &mp.fight, now, epoch, round, phase, time, wind, exposure }, dt);
+        for (id, m) in self.out.drain(..) {
+            mp.send_bot(id, m);
+        }
+        // dev hook: what they cost
+        self.cost = (self.cost.0 + crate::net::clock() - begin, self.cost.1 + 1);
+        if self.cost.1 == 600 {
+            if std::env::var("TRYP_BOTLOG").is_ok() {
+                eprintln!("bots: {} flown, {:.0} us a frame", self.bots.len(), self.cost.0 / 600.0 * 1e6);
+            }
+            self.cost = (0.0, 0);
+        }
+    }
+
     pub fn step(&mut self, v: &View, dt: f32) {
         self.out.clear();
         let field = self.field.get_or_insert_with(|| Field::new(&v.sc));

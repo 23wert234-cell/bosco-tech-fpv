@@ -1,6 +1,6 @@
 //! The server's rules inside this program: Dogfight against bots without a
 //! server. `NetClient` talks to it like to any other.
-use crate::net::{clock, proto, proto::*, Ev};
+use crate::net::{proto, proto::*, Ev};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -11,6 +11,7 @@ pub mod room;
 #[allow(dead_code)]
 #[path = "../server/src/votes.rs"]
 mod votes;
+pub use votes::MAPS;
 use room::{Out, World};
 
 const MODE: u8 = 3;
@@ -68,7 +69,7 @@ impl Local {
     pub fn recv(&self) -> Option<Ev> {
         let mut q = self.inbox.borrow_mut();
         if q.is_empty() {
-            q.extend(self.out.now().into_iter().map(|m| Ev::Msg(clock(), m.to_vec())));
+            q.extend(self.out.now().into_iter().map(|m| Ev::Msg(self.ms.get() / 1000.0, m.to_vec())));
         }
         q.pop_front()
     }
