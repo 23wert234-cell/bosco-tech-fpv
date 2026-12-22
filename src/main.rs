@@ -14136,6 +14136,225 @@ fn format_pilot_tag(id: u32, is_self: bool) -> String {
     }
 }
 
+const KAMIKAZE_BLAST_R: f32 = 28.0;
+const KAMIKAZE_MAX_DEBRIS: usize = 240;
+
+fn aabb_within_blast(c: Vec3, h: Vec3, bpos: Vec3, radius: f32) -> bool {
+    let q = Vec3::new(
+        bpos.x.clamp(c.x - h.x, c.x + h.x),
+        bpos.y.clamp(c.y - h.y, c.y + h.y),
+        bpos.z.clamp(c.z - h.z, c.z + h.z),
+    );
+    (q - bpos).length_squared() <= radius * radius
+}
+
+/// Removes triangles from a static scatter mesh (e.g. boulders) whose centroid
+/// lies inside the blast sphere, returning the number of removed triangles.
+fn shatter_mesh_triangles(mesh: &mut Mesh, bpos: Vec3, radius: f32) -> usize {
+    let r2 = radius * radius;
+    let mut kept = Vec::with_capacity(mesh.indices.len());
+    let mut removed = 0usize;
+    for tri in mesh.indices.chunks_exact(3) {
+        let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        let p0 = mesh.vertices[a].position;
+        let p1 = mesh.vertices[b].position;
+        let p2 = mesh.vertices[c].position;
+        let center = (p0 + p1 + p2) * (1.0 / 3.0);
+        if (center - bpos).length_squared() <= r2 {
+            removed += 1;
+        } else {
+            kept.extend_from_slice(tri);
+        }
+    }
+    mesh.indices = kept;
+    removed
+}
+
+/// Carves a scorched Gaussian crater into both the physics heightfield and
+/// the drawn terrain mesh vertices, recomputing normals across the crater rim.
+fn crater_terrain(terr: &mut Terrain, relief: &mut Mesh, bpos: Vec3, radius: f32, depth: f32) {
+    let side = (terr.h.len() as f32).sqrt().round() as usize;
+    if side < 3 || side * side != terr.h.len() || relief.vertices.len() < terr.h.len() {
+        return;
+    }
+    let n = side - 1;
+    let (ox, oz, sx, sz) = active_map_bounds();
+    let cell_x = sx / n as f32;
+    let cell_z = sz / n as f32;
+    let i0 = (((bpos.x - radius - ox) / cell_x).floor() as isize).clamp(0, n as isize) as usize;
+    let i1 = (((bpos.x + radius - ox) / cell_x).ceil() as isize).clamp(0, n as isize) as usize;
+    let j0 = (((bpos.z - radius - oz) / cell_z).floor() as isize).clamp(0, n as isize) as usize;
+    let j1 = (((bpos.z + radius - oz) / cell_z).ceil() as isize).clamp(0, n as isize) as usize;
+    let sigma2 = 2.0 * (radius * 0.48) * (radius * 0.48);
+    let mut touched = false;
+    for j in j0..=j1 {
+        let z = oz + cell_z * j as f32;
+        for i in i0..=i1 {
+            let x = ox + cell_x * i as f32;
+            let d2 = (x - bpos.x) * (x - bpos.x) + (z - bpos.z) * (z - bpos.z);
+            if d2 <= radius * radius {
+                let w = (-d2 / sigma2).exp();
+                let dy = depth * w;
+                let idx = j * side + i;
+                terr.h[idx] -= dy;
+                relief.vertices[idx].position.y = terr.h[idx];
+                let scorch = 1.0 - 0.58 * w;
+                let c = relief.vertices[idx].color;
+                relief.vertices[idx].color = [
+                    (c[0] as f32 * scorch) as u8,
+                    (c[1] as f32 * scorch * 0.88) as u8,
+                    (c[2] as f32 * scorch * 0.78) as u8,
+                    c[3],
+                ];
+                touched = true;
+            }
+        }
+    }
+    if touched {
+        let nj0 = j0.saturating_sub(1);
+        let nj1 = (j1 + 1).min(n);
+        let ni0 = i0.saturating_sub(1);
+        let ni1 = (i1 + 1).min(n);
+        for j in nj0..=nj1 {
+            let (jl, jr) = (j.saturating_sub(1), (j + 1).min(n));
+            for i in ni0..=ni1 {
+                let (il, ir) = (i.saturating_sub(1), (i + 1).min(n));
+                let dx = (terr.h[j * side + ir] - terr.h[j * side + il]) / ((ir - il).max(1) as f32 * cell_x);
+                let dz = (terr.h[jr * side + i] - terr.h[jl * side + i]) / ((jr - jl).max(1) as f32 * cell_z);
+                let nrm = Vec3::new(-dx, 1.0, -dz).normalize();
+                relief.vertices[j * side + i].normal = Vec4::new(nrm.x, nrm.y, nrm.z, 0.86);
+            }
+        }
+    }
+}
+
+fn spawn_blast_debris(
+    debris: &mut Vec<(Vec3, Vec3, Vec3, Color, f32)>,
+    origin: Vec3,
+    bpos: Vec3,
+    col: Color,
+    count: usize,
+    size_m: f32,
+    seed: &mut u32,
+) {
+    let mut rnd = || {
+        *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (*seed >> 8) as f32 / 8388608.0
+    };
+    let out_dir = (origin - bpos).try_normalize().unwrap_or(Vec3::Y);
+    for _ in 0..count {
+        if debris.len() >= KAMIKAZE_MAX_DEBRIS {
+            debris.remove(0);
+        }
+        let jx = (rnd() - 0.5) * 18.0;
+        let jy = 6.0 + rnd() * 18.0;
+        let jz = (rnd() - 0.5) * 18.0;
+        let vel = out_dir * (10.0 + rnd() * 14.0) + Vec3::new(jx, jy, jz);
+        let sz = Vec3::splat(size_m * (0.55 + rnd() * 0.9));
+        let off = Vec3::new((rnd() - 0.5) * 2.5, rnd() * 2.5, (rnd() - 0.5) * 2.5);
+        let tint = 0.72 + rnd() * 0.35;
+        let c = Color::new((col.r * tint).min(1.0), (col.g * tint).min(1.0), (col.b * tint).min(1.0), 1.0);
+        debris.push((origin + off, vel, sz, c, 4.5));
+    }
+}
+
+fn kamikaze_detonate_world(
+    bpos: Vec3,
+    explosions: &mut Vec<(Vec3, f32)>,
+    debris: &mut Vec<(Vec3, Vec3, Vec3, Color, f32)>,
+    seed: &mut u32,
+    obstacles: &mut [Obstacle],
+    furns: &mut [Furn],
+    landmarks: &mut Vec<Landmark>,
+    structs: &mut Vec<Prop>,
+    gates: &mut Vec<Gate>,
+    rocks: &mut Mesh,
+    terrain: &mut Terrain,
+    relief: &mut Mesh,
+    decals: &mut Vec<Decal>,
+    snow: bool,
+    now: f32,
+    foliage_dirty: &mut bool,
+    bldg_dirty: &mut bool,
+) -> usize {
+    explosions.push((bpos, 0.0));
+    let mut destroyed = 0usize;
+
+    // 1. Obstacles (trees, rocks, barrels, crates, poles)
+    for o in obstacles.iter_mut() {
+        let mid = Vec3::new(o.p.x, (o.p.y + o.top()) * 0.5, o.p.z);
+        let d = mid - bpos;
+        if !o.broken() && (d.length() < KAMIKAZE_BLAST_R || (o.p - bpos).length() < KAMIKAZE_BLAST_R) {
+            o.hp = 0.0;
+            let h = Vec3::new(o.p.x - bpos.x, 0.0, o.p.z - bpos.z);
+            o.fall_dir = h.try_normalize().unwrap_or(Vec3::X);
+            let col = if o.tree { Color::new(0.28, 0.20, 0.12, 1.0) } else { Color::new(0.45, 0.44, 0.42, 1.0) };
+            spawn_blast_debris(debris, mid, bpos, col, 4, 0.65, seed);
+            *foliage_dirty = true;
+            destroyed += 1;
+        }
+    }
+
+    // 2. Course furniture (banners, tyre stacks, signage)
+    for f in furns.iter_mut() {
+        let d = f.p - bpos;
+        if d.length() < KAMIKAZE_BLAST_R {
+            f.hit(d.try_normalize().unwrap_or(Vec3::X) * 50.0);
+        }
+    }
+
+    // 3. Buildings & landmarks (everything except water slabs)
+    let mut kept_lm = Vec::with_capacity(landmarks.len());
+    for l in landmarks.drain(..) {
+        if !is_water(&l) && aabb_within_blast(l.0, l.1 * 0.5, bpos, KAMIKAZE_BLAST_R) {
+            spawn_blast_debris(debris, l.0, bpos, l.2, 8, 1.15, seed);
+            *bldg_dirty = true;
+            destroyed += 1;
+        } else {
+            kept_lm.push(l);
+        }
+    }
+    *landmarks = kept_lm;
+
+    // 4. Freestyle structures (ramps, containers, platforms, arches, blocks)
+    let mut kept_st = Vec::with_capacity(structs.len());
+    for s in structs.drain(..) {
+        if aabb_within_blast(s.c, s.h, bpos, KAMIKAZE_BLAST_R) {
+            spawn_blast_debris(debris, s.c, bpos, s.col, 6, 0.9, seed);
+            *bldg_dirty = true;
+            destroyed += 1;
+        } else {
+            kept_st.push(s);
+        }
+    }
+    *structs = kept_st;
+
+    // 5. Any gates in range
+    let mut kept_g = Vec::with_capacity(gates.len());
+    for g in gates.drain(..) {
+        if (g.c - bpos).length() < KAMIKAZE_BLAST_R {
+            spawn_blast_debris(debris, g.c, bpos, Color::new(0.20, 0.85, 0.72, 1.0), 5, 0.55, seed);
+            destroyed += 1;
+        } else {
+            kept_g.push(g);
+        }
+    }
+    *gates = kept_g;
+
+    // 6. Scattered boulder mesh triangles
+    let rock_tris = shatter_mesh_triangles(rocks, bpos, KAMIKAZE_BLAST_R);
+    if rock_tris > 0 {
+        spawn_blast_debris(debris, bpos, bpos, Color::new(0.46, 0.44, 0.40, 1.0), (rock_tris / 4).clamp(4, 14), 0.75, seed);
+        destroyed += 1;
+    }
+
+    // 7. Ground crater + scorch decal
+    crater_terrain(terrain, relief, bpos, 18.0, 2.6);
+    push_decal(decals, Decal::at(bpos, 28.0, terrain, snow, now), now);
+    spawn_blast_debris(debris, bpos + Vec3::Y * 0.5, bpos, Color::new(1.0, 0.42, 0.08, 1.0), 10, 0.42, seed);
+    destroyed
+}
+
 fn world_hash_u32(name: &str) -> u32 {
     name.bytes().fold(2166136261u32, |h, b| h.wrapping_mul(16777619) ^ b as u32)
 }
@@ -14441,6 +14660,9 @@ async fn main() {
     let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE
     let mut mp_notice_t = 0.0f32;
     let mut explosions: Vec<(Vec3, f32)> = Vec::new();
+    let mut debris: Vec<(Vec3, Vec3, Vec3, Color, f32)> = Vec::new();
+    let mut debris_seed = 0xC0FFEE12u32;
+    let mut kami_bldg_dirty = false;
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
     if let Some(o) = load_opts() {
@@ -16785,37 +17007,58 @@ async fn main() {
                 drone.armed = true;
             }
         }
-        // Kamikaze server: manual self-destruct / detonate trigger
+        // Kamikaze server: manual self-destruct / detonate trigger (destroys everything in blast radius!)
+        let mut kami_blasted_this_frame = false;
         if !menu && !paused && mp_client.is_some() && mp_mode == 2 && drone.crash_t <= 0.0
             && (is_key_pressed(key_from_code(binds.detonate))
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.detonate)))
         {
             let bpos = drone.pos;
-            explosions.push((bpos, 0.0));
             shake = 1.0;
             hit_flash = 1.0;
-            // Damage nearby environment obstacles, trees & course furniture
-            for o in obstacles.iter_mut() {
-                if (o.p - bpos).length() < 22.0 {
-                    o.hp = 0.0;
-                }
-            }
-            for f in furns.iter_mut() {
-                let d = f.p - bpos;
-                if d.length() < 22.0 {
-                    f.hit(d.try_normalize().unwrap_or(Vec3::X) * 35.0);
-                }
-            }
             let now = get_time() as f32;
-            push_decal(&mut decals, Decal::at(bpos, 28.0, &terrain, cur_pal.snow, now), now);
-            foliage_dirty = true;
+            let hit_n = kamikaze_detonate_world(
+                bpos,
+                &mut explosions,
+                &mut debris,
+                &mut debris_seed,
+                &mut obstacles,
+                &mut furns,
+                &mut landmarks,
+                &mut structs,
+                &mut gates,
+                &mut rocks,
+                &mut terrain,
+                &mut relief,
+                &mut decals,
+                cur_pal.snow,
+                now,
+                &mut foliage_dirty,
+                &mut kami_bldg_dirty,
+            );
+            kami_blasted_this_frame = true;
             drone.crash(28.0, Vec3::Y);
-            eprintln!("kamikaze: BIG detonation at {bpos:?}!");
+            eprintln!("kamikaze: BIG detonation at {bpos:?} (destroyed {hit_n} objects)!");
         }
         for e in explosions.iter_mut() {
             e.1 += dt;
         }
         explosions.retain(|e| e.1 < 2.2);
+        if !paused {
+            for d in debris.iter_mut() {
+                d.1.y -= 18.0 * dt;
+                d.0 += d.1 * dt;
+                let gy = terrain.height(d.0.x, d.0.z) + d.2.y * 0.5;
+                if d.0.y < gy {
+                    d.0.y = gy;
+                    d.1.y = d.1.y.abs() * 0.35;
+                    d.1.x *= 0.72;
+                    d.1.z *= 0.72;
+                }
+                d.4 -= dt;
+            }
+            debris.retain(|d| d.4 > 0.0);
+        }
         if !paused && !photo && !spectate {
             let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
             if drone.finished {
@@ -16857,30 +17100,36 @@ async fn main() {
             if let Some(mp) = mp_client.as_mut() {
                 let room_key = format!("{}:{mp_mode}", cur_pal.world);
                 mp.step(dt, world_hash_u32(&room_key), drone.pos, drone.rot, drone.rpm / RPM_FULL);
-                // Kamikaze mode: ramming another pilot's drone triggers a huge blast + env damage!
-                if mp_mode == 2 && drone.crash_t <= 0.0 {
+                // Kamikaze mode: ramming another pilot's drone triggers a huge blast + full env destruction!
+                if mp_mode == 2 && drone.crash_t <= 0.0 && !kami_blasted_this_frame {
                     for peer in mp.peers.values() {
                         let d = drone.pos - peer.pos;
                         if d.length() < 2.0 {
                             let bpos = drone.pos;
                             let n = d.try_normalize().unwrap_or(Vec3::Y);
-                            explosions.push((bpos, 0.0));
                             shake = 1.0;
                             hit_flash = 1.0;
-                            for o in obstacles.iter_mut() {
-                                if (o.p - bpos).length() < 22.0 {
-                                    o.hp = 0.0;
-                                }
-                            }
-                            for f in furns.iter_mut() {
-                                let fd = f.p - bpos;
-                                if fd.length() < 22.0 {
-                                    f.hit(fd.try_normalize().unwrap_or(Vec3::X) * 35.0);
-                                }
-                            }
                             let now = get_time() as f32;
-                            push_decal(&mut decals, Decal::at(bpos, 28.0, &terrain, cur_pal.snow, now), now);
-                            foliage_dirty = true;
+                            kamikaze_detonate_world(
+                                bpos,
+                                &mut explosions,
+                                &mut debris,
+                                &mut debris_seed,
+                                &mut obstacles,
+                                &mut furns,
+                                &mut landmarks,
+                                &mut structs,
+                                &mut gates,
+                                &mut rocks,
+                                &mut terrain,
+                                &mut relief,
+                                &mut decals,
+                                cur_pal.snow,
+                                now,
+                                &mut foliage_dirty,
+                                &mut kami_bldg_dirty,
+                            );
+                            kami_blasted_this_frame = true;
                             drone.crash(28.0, n);
                             break;
                         }
@@ -17050,10 +17299,35 @@ async fn main() {
         if drone.ev_crash {
             // issue #45: leave a mark on the ground under the crash
             let now = get_time() as f32;
-            push_decal(&mut decals, Decal::at(drone.pos, drone.crash_v, &terrain, cur_pal.snow, now), now);
-            let k = (drone.crash_v / 15.0).clamp(0.35, 1.0);
-            shake = shake.max(k);
-            hit_flash = hit_flash.max(k);
+            if mp_client.is_some() && mp_mode == 2 && !kami_blasted_this_frame {
+                // Kamikaze server: slamming into any building, tree, rock, or ground explodes & destroys it!
+                kamikaze_detonate_world(
+                    drone.pos,
+                    &mut explosions,
+                    &mut debris,
+                    &mut debris_seed,
+                    &mut obstacles,
+                    &mut furns,
+                    &mut landmarks,
+                    &mut structs,
+                    &mut gates,
+                    &mut rocks,
+                    &mut terrain,
+                    &mut relief,
+                    &mut decals,
+                    cur_pal.snow,
+                    now,
+                    &mut foliage_dirty,
+                    &mut kami_bldg_dirty,
+                );
+                shake = 1.0;
+                hit_flash = 1.0;
+            } else {
+                push_decal(&mut decals, Decal::at(drone.pos, drone.crash_v, &terrain, cur_pal.snow, now), now);
+                let k = (drone.crash_v / 15.0).clamp(0.35, 1.0);
+                shake = shake.max(k);
+                hit_flash = hit_flash.max(k);
+            }
         } else if drone.ev_bump {
             shake = shake.max(0.12);
             hit_flash = hit_flash.max(0.15);
@@ -17876,11 +18150,19 @@ async fn main() {
             draw_mesh(&build_wash(&wash, cfwd, &cloud_tex, &frustum));
         }
         let rkey = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), structs.len(), set_night);
+        let city_night = city_windows_on(set_night, world_kind(&cur_pal.world));
+        if kami_bldg_dirty {
+            // Fast mid-game Kamikaze destruction: rebuild building batches immediately
+            // without stalling on full-map RT lightmap / outer LOD rebaking.
+            bldg_meshes = build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex);
+            rt_key = rkey.clone();
+            bldg_key = rkey.clone();
+            kami_bldg_dirty = false;
+        }
         if rkey != rt_key || rt_map_state.is_none() {
             rt_map_state = Some(build_rt_lightmap(&terrain, &landmarks, &structs, &cur_pal));
             rt_key = rkey.clone();
         }
-        let city_night = city_windows_on(set_night, world_kind(&cur_pal.world));
         if rkey != bldg_key {
             bldg_meshes = build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex);
             outer_lods = Some(build_outer_world_lods(&terrain, &cur_pal, &gates, &landmarks, active_pad().0, set_night));
@@ -18559,6 +18841,11 @@ async fn main() {
             draw_sphere(epos, core_r, None, Color::new(1.0, 0.92, 0.45, (1.0 - k * 1.6).max(0.0)));
             let ring_r = 1.5 + k * 34.0;
             draw_cylinder_wires(epos, ring_r, ring_r, 0.28, None, Color::new(1.0, 0.35, 0.06, fade * 0.88));
+        }
+        // Flying rubble debris from destroyed buildings, structures, trees & boulders
+        for &(dpos, _, dsz, dcol, dlife) in &debris {
+            let a = (dlife / 1.2).clamp(0.0, 1.0);
+            draw_cube(dpos, dsz, None, Color::new(dcol.r, dcol.g, dcol.b, a));
         }
         // Remote multiplayer drones (share one props mesh per frame instead of rebuilding per peer)
         if let Some(mp) = &mp_client {
@@ -24033,6 +24320,80 @@ mod all_worlds_identity_tests {
             assert!(twr >= 3.0 && twr <= 7.0, "class {} TWR out of range: {twr}", s.name);
             assert!(DRONE_SPECS[i].vis_scale < DRONE_SPECS[i + 1].vis_scale);
         }
+    }
+
+    #[test]
+    fn kamikaze_destroys_buildings_structs_rocks_and_craters_terrain() {
+        let mut lm: Vec<Landmark> = vec![
+            (Vec3::new(10.0, 5.0, 0.0), Vec3::new(8.0, 10.0, 8.0), Color::new(0.7, 0.7, 0.7, 1.0)),
+            (Vec3::new(200.0, 5.0, 0.0), Vec3::new(8.0, 10.0, 8.0), Color::new(0.7, 0.7, 0.7, 1.0)),
+        ];
+        assert!(aabb_within_blast(lm[0].0, lm[0].1 * 0.5, Vec3::ZERO, KAMIKAZE_BLAST_R));
+        assert!(!aabb_within_blast(lm[1].0, lm[1].1 * 0.5, Vec3::ZERO, KAMIKAZE_BLAST_R));
+
+        let mut rock_mesh = Mesh {
+            vertices: vec![
+                Vertex::new2(Vec3::new(2.0, 0.0, 0.0), Vec2::ZERO, WHITE),
+                Vertex::new2(Vec3::new(3.0, 0.0, 0.0), Vec2::ZERO, WHITE),
+                Vertex::new2(Vec3::new(2.0, 1.0, 0.0), Vec2::ZERO, WHITE),
+                Vertex::new2(Vec3::new(100.0, 0.0, 0.0), Vec2::ZERO, WHITE),
+                Vertex::new2(Vec3::new(101.0, 0.0, 0.0), Vec2::ZERO, WHITE),
+                Vertex::new2(Vec3::new(100.0, 1.0, 0.0), Vec2::ZERO, WHITE),
+            ],
+            indices: vec![0, 1, 2, 3, 4, 5],
+            texture: None,
+        };
+        let removed = shatter_mesh_triangles(&mut rock_mesh, Vec3::ZERO, KAMIKAZE_BLAST_R);
+        assert_eq!(removed, 1);
+        assert_eq!(rock_mesh.indices.len(), 3);
+
+        set_active_map_bounds(-100.0, -100.0, 200.0, 200.0);
+        let mut terr = Terrain { h: vec![10.0; 11 * 11] };
+        let mut relief = Mesh {
+            vertices: (0..11 * 11)
+                .map(|_| Vertex::new2(Vec3::new(0.0, 10.0, 0.0), Vec2::ZERO, WHITE))
+                .collect(),
+            indices: Vec::new(),
+            texture: None,
+        };
+        crater_terrain(&mut terr, &mut relief, Vec3::ZERO, 20.0, 2.5);
+        let center_idx = 5 * 11 + 5;
+        assert!(terr.h[center_idx] < 8.0, "center should be cratered: {}", terr.h[center_idx]);
+        assert!((relief.vertices[center_idx].position.y - terr.h[center_idx]).abs() < 1e-4);
+        assert_eq!(terr.h[0], 10.0, "far corner untouched");
+
+        let mut explosions = Vec::new();
+        let mut debris = Vec::new();
+        let mut seed = 1u32;
+        let mut structs = vec![Prop { c: Vec3::new(5.0, 2.0, 0.0), h: Vec3::new(2.0, 2.0, 2.0), col: WHITE }];
+        let mut gates = vec![Gate { c: Vec3::new(0.0, 2.0, 6.0), yaw: 0.0, flash: 0.0, shape: 0 }];
+        let mut decals = Vec::new();
+        let mut fol_dirty = false;
+        let mut bldg_dirty = false;
+        let count = kamikaze_detonate_world(
+            Vec3::ZERO,
+            &mut explosions,
+            &mut debris,
+            &mut seed,
+            &mut [],
+            &mut [],
+            &mut lm,
+            &mut structs,
+            &mut gates,
+            &mut rock_mesh,
+            &mut terr,
+            &mut relief,
+            &mut decals,
+            false,
+            1.0,
+            &mut fol_dirty,
+            &mut bldg_dirty,
+        );
+        assert!(count >= 3 && bldg_dirty);
+        assert_eq!(lm.len(), 1, "near building destroyed, far kept");
+        assert!(structs.is_empty(), "near freestyle struct destroyed");
+        assert!(gates.is_empty(), "near gate destroyed");
+        assert!(!debris.is_empty());
     }
 
     #[test]
