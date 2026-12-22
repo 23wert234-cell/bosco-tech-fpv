@@ -21,6 +21,7 @@ mod capture;
 mod capture;
 mod nature;
 mod placement;
+mod voxel;
 mod tuning;
 
 // ---- real-game-derived constants (see tryp-fpv/tuning.json) ----
@@ -709,6 +710,9 @@ fn rc_link_filter(lq: u32, stick_in: [f32; 4], held: &mut [f32; 4], tick: u32) -
 }
 
 fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32, f32) {
+    if world == voxel::WORLD {
+        return (-450.0, 450.0, -5.0, 260.0, -1020.0, 250.0);
+    }
     if real_map_for(world).is_none() {
         return (-430.0, 430.0, -2.0, 90.0, -880.0, 50.0);
     }
@@ -763,6 +767,7 @@ fn palette_for(world: &str) -> Palette {
         "OderTwins" => ([0.46, 0.60, 0.74], [0.62, 0.66, 0.56], [0.54, 0.56, 0.58]),
         // Fjordland: cold sea air, wet dark rock, deep green grass
         "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
+        voxel::WORLD => ([0.30, 0.56, 0.95], [0.40, 0.62, 0.28], [0.52, 0.52, 0.54]),
         // QuarryValley: dusty quarry floor, anchored by extracted textures
         _ => ([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0]),
     };
@@ -1459,7 +1464,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 8] = [
+const FREE_WORLDS: [&str; 9] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1468,6 +1473,7 @@ const FREE_WORLDS: [&str; 8] = [
     "Paris",
     "Disney",
     "Fjordland",
+    voxel::WORLD,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -4403,7 +4409,7 @@ fn view_clear(a: Vec3, b: Vec3, terrain: &Terrain, landmarks: &[Landmark], struc
             let d = (q - c).abs();
             d.x < h.x + PAD && d.y < h.y + PAD && d.z < h.z + PAD
         };
-        q.y > terrain.height(q.x, q.z) + 0.15
+        (if voxel::active() { !voxel::is_solid(q) && !voxel::is_solid(q - Vec3::Y * 0.15) } else { q.y > terrain.height(q.x, q.z) + 0.15 })
             && !landmarks.iter().any(|l| !is_water(l) && inside(l.0, l.1 * 0.5))
             && !structs.iter().any(|s| inside(s.c, s.h))
             && !obstacles.iter().any(|o| {
@@ -5190,13 +5196,23 @@ struct Terrain {
 impl Terrain {
     /// surface normal from the height sampler (central differences)
     fn normal(&self, x: f32, z: f32) -> Vec3 {
+        if voxel::active() {
+            return Vec3::Y;
+        }
         let e = 0.5;
         let dx = self.height(x + e, z) - self.height(x - e, z);
         let dz = self.height(x, z + e) - self.height(x, z - e);
         Vec3::new(-dx, 2.0 * e, -dz).normalize()
     }
     const ZC: f32 = -430.0;
+    /// ground below a point: under a roof of blocks that isn't `height`
+    fn floor(&self, p: Vec3) -> f32 {
+        voxel::floor(p).unwrap_or_else(|| self.height(p.x, p.z))
+    }
     fn height(&self, x: f32, z: f32) -> f32 {
+        if let Some(y) = voxel::height(x, z) {
+            return y;
+        }
         let side = (self.h.len() as f32).sqrt().round() as usize;
         let n = side.saturating_sub(1).max(1);
         let (ox, oz, sx, sz) = active_map_bounds();
@@ -5652,6 +5668,50 @@ impl Drone {
         }
     }
 
+    /// Blocks of Block World: the body as a ball, the props by their rims.
+    /// `from` is where the drone was a frame ago, so it can't skip a wall.
+    fn collide_blocks(&mut self, from: Vec3, vis_scale: f32) {
+        let lift = Vec3::Y * 0.05;
+        if let Some(p) = voxel::stop_at(from + lift, self.pos + lift) {
+            self.pos = p - lift;
+        }
+        for _ in 0..3 {
+            let (c, r) = self.core_sphere(vis_scale);
+            let Some((n, pen)) = voxel::push_out(c, r) else { break };
+            self.pos += n * pen;
+            self.hit_block(n, 1.35, None, vis_scale);
+        }
+        let r = PROP_R * vis_scale;
+        for k in 0..4 {
+            for a in 0..8 {
+                let hub = self.prop_centers(vis_scale)[k];
+                let (s, c) = (a as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                let rim = hub + self.rot * Vec3::new(s * r, 0.0, c * r);
+                if let Some((n, pen)) = voxel::push_out(rim, 0.014 * vis_scale) {
+                    self.pos += n * pen;
+                    self.hit_block(n, 1.25, Some(hub), vis_scale);
+                }
+            }
+        }
+    }
+
+    fn hit_block(&mut self, n: Vec3, bounce: f32, prop: Option<Vec3>, vis_scale: f32) {
+        let impact = -self.vel.dot(n);
+        if impact <= 0.0 {
+            return;
+        }
+        self.vel += n * impact * bounce;
+        if let Some(hub) = prop {
+            self.prop_strike_impulse(hub, n, impact, vis_scale);
+        }
+        if impact > CRASH_GROUND_V {
+            self.crash(impact, n);
+        } else if impact > 0.5 {
+            self.ev_bump = true;
+            self.ev_pan = self.pan_from_normal(n);
+        }
+    }
+
     /// kill the velocity into it (small bounce); hard hits crash
     fn collide_gates(&mut self, gates: &mut [Gate], terrain: &Terrain, vis_scale: f32) {
         let (_, core_r) = self.core_sphere(vis_scale);
@@ -5826,7 +5886,7 @@ impl Drone {
         // raw heightfield height: clamping to 0.0 used to put an invisible
         // floor at spawn height wherever the map dips below zero (pits,
         // ravines, valleys)
-        let agl = self.pos.y - (terrain.height(self.pos.x, self.pos.z) + 0.06);
+        let agl = self.pos.y - (terrain.floor(self.pos) + 0.06);
         let (ge_lift, ge_damp) = ground_effect(agl);
         let dmg = if self.damaged { DAMAGED_THRUST } else { 1.0 };
         let thrust = spec.max_thrust * (self.rpm / RPM_FULL).powi(2) * volts * volts * ge_lift * dmg;
@@ -5872,7 +5932,7 @@ impl Drone {
             self.vel -= v_plane.normalize() * (d_pl * dt).min(sp_pl);
         }
         // When disarmed on the ground, hold position completely (no wind/slope drift)
-        let gy = terrain.height(self.pos.x, self.pos.z) + 0.06 * spec.vis_scale;
+        let gy = terrain.floor(self.pos) + 0.06 * spec.vis_scale;
         if self.crash_t <= 0.0 && self.rpm <= 2000.0 && self.pos.y <= gy + 0.02 {
             self.vel = Vec3::ZERO;
             self.pos.y = gy;
@@ -5921,7 +5981,7 @@ impl Drone {
         }
         // Check inverted top camera/battery and 4 prop rims against terrain
         let top_pt = self.pos + self.rot * Vec3::new(0.0, 0.062 * spec.vis_scale, 0.0);
-        let top_gy = terrain.height(top_pt.x, top_pt.z) + 0.024 * spec.vis_scale;
+        let top_gy = terrain.floor(top_pt) + 0.024 * spec.vis_scale;
         if top_pt.y < top_gy {
             let n = terrain.normal(top_pt.x, top_pt.z);
             let impact = (-self.vel.dot(n)).max(0.0);
@@ -5940,7 +6000,7 @@ impl Drone {
             let n = terrain.normal(rotor_c.x, rotor_c.z);
             let into_ground = (-n - up_dir_now * (-n).dot(up_dir_now)).normalize_or_zero();
             let rim = rotor_c + into_ground * prop_r;
-            let rim_gy = terrain.height(rim.x, rim.z) + 0.014 * spec.vis_scale;
+            let rim_gy = terrain.floor(rim) + 0.014 * spec.vis_scale;
             if rim.y < rim_gy {
                 let rn = terrain.normal(rim.x, rim.z);
                 let impact = (-self.vel.dot(rn)).max(0.0);
@@ -8027,6 +8087,9 @@ fn build_world_obstacles(
     gates: &[Gate],
     pad: Vec3,
 ) -> Vec<Obstacle> {
+    if voxel::active() {
+        return Vec::new();
+    }
     if let Some(rm) = real_map_for(&pal.world) {
         let (ax, az, asx, asz) = active_map_bounds();
         let prof = obstacle_profile(&pal.world, pal.kind);
@@ -10929,6 +10992,9 @@ enum Kit {
 }
 
 fn build_freestyle(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Prop> {
+    if voxel::active() {
+        return Vec::new();
+    }
     let th = struct_theme(&pal.world);
     let mut out: Vec<Prop> = Vec::new();
     let mut st = ((seed * 7919.0).abs() as u32 | 1) + 13;
@@ -11222,6 +11288,9 @@ fn build_outer_world_lods(
     pad: Vec3,
     night: bool,
 ) -> OuterLods {
+    if voxel::active() {
+        return OuterLods { quad_centers: [Vec3::ZERO; 4], mid: Default::default(), far: Default::default(), trees: Default::default() };
+    }
     let (ox, oz, sx, sz) = active_map_bounds();
     let cx = ox + sx * 0.5;
     let cz = oz + sz * 0.5;
@@ -14974,6 +15043,7 @@ fn kamikaze_detonate_world(
     }
 
     // 8. Ground crater (protected spawn pad + capped depth) + scorch decal
+    voxel::blast(bpos, KAMIKAZE_CRATER_R * 0.6, pad_safe.map(|p| p.0));
     crater_terrain_safe(
         terrain,
         relief,
@@ -15045,6 +15115,9 @@ async fn main() {
     let fog_mat = load_fog_material();
     let depth_mat = load_depth_material();
     let water_mat = nature::load_water_material();
+    let blocks = voxel::look();
+    let mut block_field = voxel::Field::default();
+    let block_clouds = [false, true].map(|night| StaticMesh::new(&voxel::clouds(night)));
     let shadow_mat = nature::load_shadow_material();
     let sky_mat = load_sky_material();
     let foliage_mat = load_foliage_material();
@@ -15458,6 +15531,13 @@ async fn main() {
     // logged on EVERY frame
     let make_world = |pal: &Palette, gs: &mut [Gate]| -> (Mesh, StaticMesh, Terrain, Mesh, Vec<Landmark>) {
         SUN.with(|c| c.set(pal.sun));
+        if pal.world == voxel::WORLD {
+            let (t, pad, yaw) = voxel::enter(gs);
+            set_active_pad(pad, yaw);
+            let bare = || Mesh { vertices: vec![Vertex::new2(Vec3::ZERO, Vec2::ZERO, WHITE)], indices: vec![0, 0, 0], texture: None };
+            return (bare(), StaticMesh::new(&bare()), t, bare(), vec![voxel::sea()]);
+        }
+        voxel::leave();
         // every world flies on its own real ground surface when the decoded
         // texture is present; otherwise fall back to the shared grass/snow
         let ground_lib = ground_lib.borrow();
@@ -15497,7 +15577,7 @@ async fn main() {
     let mut kami_world_dirty = false;
     // per-world lookups that only change with the landmarks
     let mut water = water_rects(&landmarks);
-    let mut water_meshes = retain(&nature::build_water(&landmarks, &terrain));
+    let mut water_meshes = retain(&if voxel::active() { voxel::water_mesh() } else { nature::build_water(&landmarks, &terrain) });
     let mut flag_spots = flag_landmarks(&landmarks);
     // issue #41: cosmetic course-side furniture along the gate line
     let mut furns: Vec<Furn> = build_furniture(&gates, &cur_pal, &terrain, &landmarks);
@@ -15852,14 +15932,14 @@ async fn main() {
         worlds
             .iter()
             .enumerate()
-            .filter(|(_, w)| is_free(&w.world) == free)
+            .filter(|(_, w)| is_free(&w.world) == free || w.world == voxel::WORLD)
             .map(|(i, _)| i)
             .collect()
     };
     let mut list_free = std::env::var("TRYP_FREE").is_ok();
     // race entry points stay on the racing side of the split
     let race_world = |s: &mut usize| {
-        if is_free(&worlds[*s].world) {
+        if is_free(&worlds[*s].world) && worlds[*s].world != voxel::WORLD {
             *s = (0..worlds.len())
                 .find(|&i| !is_free(&worlds[i].world))
                 .unwrap_or(0);
@@ -16018,7 +16098,10 @@ async fn main() {
     let mut wash_n = 0u32;
     let wash_low = std::env::var("TRYP_WASH_LOW").is_ok();
     let mut was_wet = false;
+    // where the drone was last frame, for the block collision
+    let mut block_from = Vec3::ZERO;
     let mut splash_n = 0u32;
+    let blast_at: Option<u32> = std::env::var("TRYP_BLAST_AT").ok().and_then(|v| v.parse().ok());
     let water_drop: Option<u32> = std::env::var("TRYP_WATER_DROP").ok().and_then(|v| v.parse().ok());
     // DisqualifySphere: >0 runs the DQ pause before the restart
     let mut disq_t = -1.0f32;
@@ -16399,7 +16482,7 @@ async fn main() {
                 drone.acro = false;
                 let (pad_home, _) = active_pad();
                 let home = Vec3::new(pad_home.x, terrain.height(pad_home.x, pad_home.z).max(pad_home.y), pad_home.z);
-                let gy = terrain.height(drone.pos.x, drone.pos.z).max(0.0);
+                let gy = terrain.floor(drone.pos).max(0.0);
                 let (next, cmd) = rth_step(rth, &drone, home, gy, dt);
                 [pit, rol, yw, thr] = cmd;
                 // log phase-variant changes only: Hold(f32) ticks every frame
@@ -16419,7 +16502,7 @@ async fn main() {
         // REPAIR_HOLD_S on any surface when props are cracked.
         if (drone.damaged || drone.soc < 0.99) && !menu && drone.crash_t <= 0.0 {
             let vis_scale = DRONE_SPECS[set_drone_class].vis_scale;
-            let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
+            let agl = drone.pos.y - terrain.floor(drone.pos);
             let landed = drone.on_pad
                 || ((agl < 0.5 * vis_scale || (drone.vel.length() < 0.6 && drone.vel.y.abs() < 0.3))
                     && drone.vel.length() < 1.2);
@@ -17578,7 +17661,7 @@ async fn main() {
                 relief = StaticMesh::new(&relief_src);
                 rocks = StaticMesh::new(&rocks_src);
                 water = water_rects(&landmarks);
-                water_meshes = retain(&nature::build_water(&landmarks, &terrain));
+                water_meshes = retain(&if voxel::active() { voxel::water_mesh() } else { nature::build_water(&landmarks, &terrain) });
                 flag_spots = flag_landmarks(&landmarks);
                 kami_safe_t = 0.6;
                 kami_targets = if mp_client.is_some() && mp_mode == 2 {
@@ -17941,7 +18024,7 @@ async fn main() {
             debris.retain(|d| d.4 > 0.0);
         }
         if !paused && !photo && !spectate {
-            let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
+            let agl = drone.pos.y - terrain.floor(drone.pos);
             if drone.finished {
                 // Freeze movement on finish so the drone never coasts into a wall or crashes
                 drone.vel = Vec3::ZERO;
@@ -18110,14 +18193,14 @@ async fn main() {
             // prop-wash snow spray (issue #86): bursts under the props when
             // low over snow, plus brief swirl marks on the snow tint
             let over_water = {
-                let gy = terrain.height(drone.pos.x, drone.pos.z);
+                let gy = terrain.floor(drone.pos);
                 water_surface(&water, drone.pos).is_some_and(|t| t > gy)
             };
             let spray_here = wash_kind(cur_pal.snow, over_water) == WashKind::Spray;
             if wash_active(spray_here, agl, thr, drone.on_pad, wash_forced)
                 && get_time() as f32 - wash.spawn_t >= WASH_SPAWN_DT
             {
-                wash_spawn(&mut wash, drone.pos, terrain.height(drone.pos.x, drone.pos.z));
+                wash_spawn(&mut wash, drone.pos, terrain.floor(drone.pos));
                 wash.spawn_t = get_time() as f32;
             }
             spray_step(&mut wash, dt);
@@ -18158,7 +18241,7 @@ async fn main() {
             // prop wash (issues #34/#86): dust ring under the quad near the
             // ground, a swirl mark on snow
             {
-                let gy = terrain.height(drone.pos.x, drone.pos.z);
+                let gy = terrain.floor(drone.pos);
                 let surf = water_surface(&water, drone.pos).filter(|t| *t > gy);
                 let floor = surf.unwrap_or(gy);
                 let agl = drone.pos.y - floor;
@@ -18210,6 +18293,12 @@ async fn main() {
             }
             // freestyle structures and solid buildings use accurate multi-part
             // airframe core + 4 oriented prop-disc hitboxes scaled by drone size.
+            if voxel::active() {
+                // a respawn or a dev hook moves it further than any flight
+                let from = if block_from.distance(drone.pos) < 6.0 { block_from } else { drone.pos };
+                drone.collide_blocks(from, vis_scale);
+                block_from = drone.pos;
+            }
             for s in &structs {
                 drone.collide_aabb_drone(s.c, s.h, vis_scale);
             }
@@ -18222,7 +18311,7 @@ async fn main() {
         // dev hook: TRYP_WASH_LOW=1 pins the quad 1.2 m above the ground once
         // the race is live (prop-wash verification, issues #34/#86)
         if wash_low && drone.racing {
-            let gy = terrain.height(drone.pos.x, drone.pos.z);
+            let gy = terrain.floor(drone.pos);
             drone.pos.y = gy + 1.2;
             drone.vel.y = 0.0;
         }
@@ -18249,9 +18338,15 @@ async fn main() {
                 eprintln!("water drop: depth {depth:.1} m at {p:?}");
             }
         }
+        // dev hook: TRYP_BLAST_AT=<tick> blows a hole into Block World 12 m
+        // ahead of the drone
+        if blast_at == Some(tick) {
+            let p = drone.pos + drone.fwd() * 12.0;
+            voxel::blast(Vec3::new(p.x, terrain.height(p.x, p.z), p.z), KAMIKAZE_CRATER_R * 0.6, None);
+        }
         // dev hook: TRYP_CRASH_AT=<tick> slams the drone into the ground
         if crash_at == Some(tick) {
-            drone.pos.y = terrain.height(drone.pos.x, drone.pos.z) + 0.4;
+            drone.pos.y = terrain.floor(drone.pos) + 0.4;
             drone.vel = Vec3::new(4.0, -14.0, -6.0);
         }
         if !paused && !photo && !spectate {
@@ -18548,7 +18643,7 @@ async fn main() {
             }
             // a clean touchdown after the trick banks the style bonus
             if trick_pending {
-                let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
+                let agl = drone.pos.y - terrain.floor(drone.pos);
                 if agl < 0.35 && drone.vel.length() < 0.9 && drone.crash_t <= 0.0 {
                     trick_pending = false;
                     if !trick_dirty {
@@ -18927,7 +19022,7 @@ async fn main() {
         // below the sheet (inverted flight, hills, floors) the near plane
         // used to clip through it and show the far side of the map
         {
-            let gh = terrain.height(cam.position.x, cam.position.z) + 0.35;
+            let gh = terrain.floor(cam.position + Vec3::Y * 0.3) + 0.35;
             if cam.position.y < gh {
                 cam.position.y = gh;
             }
@@ -19142,15 +19237,17 @@ async fn main() {
         // the sun; before the world so terrain occludes them
         {
             let cfwd = (cam.target - cam.position).normalize();
-            billboards.push(build_clouds(
-                cam.position,
-                cfwd,
-                get_time() as f32,
-                WIND_PRESET_MULT[wind_preset],
-                SUN.with(|s| s.get()),
-                &cloud_tex,
-                &frustum,
-            ));
+            if !voxel::active() {
+                billboards.push(build_clouds(
+                    cam.position,
+                    cfwd,
+                    get_time() as f32,
+                    WIND_PRESET_MULT[wind_preset],
+                    SUN.with(|s| s.get()),
+                    &cloud_tex,
+                    &frustum,
+                ));
+            }
         }
         // ---- dust devils (issue #112): far desert floor only; unlit
         // alpha-blended stacked quads drifting with the WIND preset
@@ -19250,7 +19347,15 @@ async fn main() {
             horizon = StaticMesh::new(&build_horizon(&cur_pal));
             horizon_key = (cur_pal.world.clone(), cur_pal.seed);
         }
-        horizon.draw_visible(sees);
+        if voxel::active() {
+            let drift = cloud_drift(get_time() as f32, WIND_PRESET_MULT[wind_preset]);
+            let gl = unsafe { get_internal_gl() }.quad_gl;
+            gl.push_model_matrix(Mat4::from_translation(voxel::cloud_offset(cam.position, drift)));
+            block_clouds[set_night as usize].draw();
+            gl.pop_model_matrix();
+        } else {
+            horizon.draw_visible(sees);
+        }
         for m in &billboards {
             draw_mesh(m);
         }
@@ -19285,6 +19390,20 @@ async fn main() {
         // ---- world ----
         // quarry basin ground: anti-tiling shader + RT shadow/GI
         relief.draw_visible(sees);
+        block_field.update(&blocks.atlas, cam.position, cur_pal.sun, vdist_mult);
+        if let Some(m) = blocks.mat.as_ref().filter(|_| voxel::active()) {
+            m.set_uniform("CamPos", cam.position);
+            m.set_uniform("FogColor", haze);
+            m.set_uniform("FogRange", fog_range);
+            m.set_uniform("SunDir", cur_pal.sun);
+            m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
+            m.set_uniform("Night", set_night as u8 as f32);
+            gl_use_material(m);
+            block_field.draw(cam.position, vdist_mult, set_grass > 0, sees);
+            if let Some(m) = &fog_mat {
+                gl_use_material(m);
+            }
+        }
         if let Some(m) = &fog_mat {
             m.set_uniform(
                 "RtCfg",
@@ -19387,7 +19506,7 @@ async fn main() {
             foliage_dirty = false;
         }
         // topping up while flying may cost at most a millisecond or so
-        grass_field.update(&ground_ctx, cam.position, obstacle_gen, set_grass, &foliage_tex, 0.0008);
+        grass_field.update(&ground_ctx, cam.position, obstacle_gen, if voxel::active() { 0 } else { set_grass }, &foliage_tex, 0.0008);
         // the vertex shader sways plants by up to 0.14 * 2.4 m
         let sees_swaying = |min: Vec3, max: Vec3| frustum.sees_box(min - Vec3::splat(0.4), max + Vec3::splat(0.4));
         if let Some(fm) = &foliage_mat {
@@ -20077,14 +20196,14 @@ async fn main() {
         // drone, every rim vertex sitting on the ground it covers; grows
         // and fades with height and is gone by ~25 m
         {
-            let gy = terrain.height(shown.pos.x, shown.pos.z);
+            let gy = terrain.floor(shown.pos);
             let agl = (shown.pos.y - gy).max(0.0);
             let a = 0.5 * (1.0 - agl / 25.0);
             if a > 0.01 {
                 let r = 0.22 + agl * 0.03;
                 let dark = Color::new(0.0, 0.0, 0.0, a);
                 let rim = Color::new(0.0, 0.0, 0.0, 0.0);
-                let at = |x: f32, z: f32| Vec3::new(x, terrain.height(x, z) + 0.05, z);
+                let at = |x: f32, z: f32| Vec3::new(x, (if voxel::active() { gy } else { terrain.height(x, z) }) + 0.05, z);
                 let mut vs = vec![Vertex::new2(at(shown.pos.x, shown.pos.z), vec2(0.5, 0.5), dark)];
                 let mut is: Vec<u16> = Vec::new();
                 const SEG: u16 = 14;
@@ -20771,7 +20890,7 @@ async fn main() {
 
                 // Row 0: local pilot (self)
                 let ry0 = hy + 28.0;
-                let self_agl = (drone.pos.y - terrain.height(drone.pos.x, drone.pos.z)).max(0.0);
+                let self_agl = (drone.pos.y - terrain.floor(drone.pos)).max(0.0);
                 let self_status = if drone.crash_t > 0.0 {
                     "CRASHED"
                 } else if drone.finished {
@@ -25346,7 +25465,7 @@ mod all_worlds_identity_tests {
     #[test]
     fn all_22_worlds_have_unique_palettes_and_landmarks() {
         let ws = worlds();
-        assert_eq!(ws.len(), 22);
+        assert_eq!(ws.len(), 23);
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         for (i, w) in ws.iter().enumerate() {
             let p = palette_for(&w.world);
@@ -25467,13 +25586,13 @@ mod all_worlds_identity_tests {
     #[test]
     fn real_maps_all_21_tryp_worlds_load_terrain_landmarks_and_courses() {
         let ws = worlds();
-        assert_eq!(ws.len(), 22);
+        assert_eq!(ws.len(), 23);
         let mut real_count = 0usize;
         let mut real_ue5_gate_courses = 0usize;
         for w in &ws {
             let rm = real_map_for(&w.world);
-            if w.world == "Fjordland" {
-                assert!(rm.is_none(), "Fjordland stays procedural");
+            if w.world == "Fjordland" || w.world == voxel::WORLD {
+                assert!(rm.is_none(), "{} stays procedural", w.world);
                 continue;
             }
             let rm = rm.unwrap_or_else(|| panic!("{} missing real map in data/maps/", w.world));
@@ -25901,7 +26020,7 @@ mod all_worlds_identity_tests {
         let ws = worlds();
         assert!(!ws.is_empty());
         for w in &ws {
-            if w.world == "Fjordland" {
+            if w.world == "Fjordland" || w.world == voxel::WORLD {
                 continue;
             }
             let rm = real_map_for(&w.world).expect("real map exists");

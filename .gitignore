@@ -7,3 +7,4 @@ leaderboard.json
 /data/videos/
 /data/replays/
 /dist
+/server/target/

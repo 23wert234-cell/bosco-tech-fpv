@@ -404,5 +404,15 @@
    "Spot_FJ_Village"
   ],
   "challenge_targets": {}
+ },
+ {
+  "world": "BlockWorld",
+  "races": [
+   "Block_Run",
+   "Block_Peaks"
+  ],
+  "challenges": [],
+  "spots": [],
+  "challenge_targets": {}
  }
 ]
