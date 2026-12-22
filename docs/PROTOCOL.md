@@ -49,7 +49,7 @@ A receiver ignores message types it does not know and bytes after the known fiel
 | type | name | fields | |
 |---|---|---|---|
 | 0x00 | NOP | | keeps the connection open |
-| 0x01 | HELLO | `u16` version, `u8` mode, `u64` key, `text` name, `craft` | must be first, within 10 s |
+| 0x01 | HELLO | `u16` version, `u8` mode, `u64` key, `text` name, `craft`, `u8` abilities (may be missing = 0) | must be first, within 10 s. Abilities: 1 can fly bots |
 | 0x02 | STATE | `state` | up to 30 per second, 2 per second is enough while nothing moves |
 | 0x03 | PROFILE | `text` name, `craft` | after a change |
 | 0x04 | VOTE | `u8` choice 0..2 | |
@@ -58,6 +58,7 @@ A receiver ignores message types it does not know and bytes after the known fiel
 | 0x07 | CHAT | `text`, up to 80 characters | |
 | 0x08 | PING | `u32` any number, `u16` last round trip in ms (0 = not known) | about once a second |
 | 0x09 | FIRE | `u32` time, `vec3` from, `vec3` to, `u16` victim (0 = nobody), `u32` time of the victim's pose on the screen | Dogfight, one per shot |
+| 0x0a | BOT | `u16` id of the bot, then a whole STATE or FIRE message | only from the player who flies the bots |
 
 Mode: 0 racing, 1 freestyle, 2 kamikaze, 3 dogfight, 255 the server's default
 (never 3, whose rules a client must know). A server that doesn't know a mode uses
@@ -88,6 +89,7 @@ never shown to others.
 | 0x90 | KILL | `u16` victim, `u16` by (0 = nobody), `u8` shot | shot = 0: crashed; `by` is then who hit it last |
 | 0x91 | VITALS | `u8` n, n × (`u16` id, `u8` health, `u8` flags) | after every change. Flags: 1 protected, 2 down |
 | 0x92 | RULES | `u16` kills, `u32` ms | what ends a round; once after joining |
+| 0x93 | BOTS | `u16` who flies them (0 = nobody), `u8` n, n × (`u16` id, `u8` level) | Dogfight on a server with bots: after joining and after every change. Levels: 0 easy, 1 medium, 2 hard, 3 ace |
 
 Reject codes: 1 other version (update the game), 2 full, 3 bad message, 4 too many
 messages, 5 this key connected again. After 1 a client must not reconnect by itself.
@@ -156,6 +158,41 @@ crash and the crashed flag; the first state without it, 0.8 s later at the
 earliest, is the next life with full health. It is protected until 3 s after
 taking off (flag 8 gone), 10 s at most, or until its first shot. A pilot who has
 been in the menu for 5 s without shooting or being hit can't be hurt.
+
+### Bots
+
+With `MP_BOTS` set, players that are bots join a Dogfight until it has that many
+pilots. For every game they are players like others (PLAYER, STATES, SHOTS,
+KILL ...) with a name that begins with `BOT `; BOTS only adds who they are, and
+a game that doesn't know it plays on all the same.
+
+The server has neither the terrain nor the flight model, both are in the game. So
+one game in the room, the *host*, flies them: it sends their STATE and FIRE
+inside of BOT, up to 30 states a second each. The server picks a player who said
+it can (HELLO), has loaded the map and has the best ping, and keeps it. If the
+host leaves, or says nothing about the bots for 1.5 s, another one is picked and
+goes on from the last pose with the same `jump`; health, kills and the round are
+the server's and are not touched. If nobody can fly them, they leave.
+
+What a bot does is judged by the rules above, with limits of its own: rate and
+heat of the guns, range, place of the shooter, place of the victim,
+protection. In addition a bot's STATE is dropped if it is further from the last one
+than 90 m/s allow, except from the pad or after a crash. The host gets no
+earlier or better picture of the bots than others: it draws them from STATES
+like everybody. BOT from anybody else, for an id that isn't a bot, or with
+another message in it does nothing.
+
+What a modified host can do: fly the bots badly or well. It can hold them still to
+collect kills, let them hunt somebody with a perfect aim (within the rate, range
+and damage of the guns), shoot through walls with them, or crash them. Each of
+these it could do before with its own aircraft or a second connection, but here
+one game does it with up to 7 aircraft, and kills of willing bots come easier
+than any before. It can't change health, kills, the round or another
+pilot, nor fake a hit where nobody is. Where scores have to mean something, leave
+`MP_BOTS` off.
+
+Bots don't count for votes, for `players` in MAP, for the 32 places, in
+`/health`, or as a reason to keep a room open: when the last person leaves, they go.
 
 ## Older games (HTTP)
 

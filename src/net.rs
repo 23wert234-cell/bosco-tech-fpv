@@ -1498,7 +1498,13 @@ impl NetClient {
         let cols = [px + 18.0, px + 190.0, px + 256.0, px + 318.0, px + 416.0, px + pw - 76.0];
         let hy = py + 76.0;
         let row = |y: f32, size: f32, col: Color, v: [&str; 6]| {
-            for (x, t) in cols.iter().zip(v) {
+            for (i, (x, t)) in cols.iter().zip(v).enumerate() {
+                // long names end where the next column begins
+                let room = cols.get(i + 1).map_or(f32::MAX, |n| n - x - 6.0);
+                let mut t = t;
+                while measure_text(t, None, size as u16, 1.0).width > room {
+                    t = &t[..t.char_indices().next_back().map_or(0, |c| c.0)];
+                }
                 draw_text(t, *x, y, size, col);
             }
         };
@@ -1506,7 +1512,7 @@ impl NetClient {
         let fight = self.mode == 3;
         let place = |id: u16| self.standings.iter().position(|s| s.id == id);
         let score = |id: u16| place(id).map_or(("0".into(), "0".into()), |i| (self.standings[i].n.to_string(), self.standings[i].time.to_string()));
-        row(hy, 14.0, GREY, ["PILOT", if fight { "KILLS" } else { "DIST" }, if fight { "DEATHS" } else { "ALT" }, "STATUS", "AIRCRAFT", if self.bots.is_empty() { "PING" } else { "PING/LEVEL" }]);
+        row(hy, 14.0, GREY, ["PILOT", if fight { "KILLS" } else { "DIST" }, if fight { "DEATHS" } else { "ALT" }, "STATUS", "AIRCRAFT", if self.is_solo() { "LEVEL" } else if self.bots.is_empty() { "PING" } else { "PING/LEVEL" }]);
         let line = Color::new(1.0, 1.0, 1.0, 0.16);
         draw_line(px + 14.0, hy + 6.0, px + pw - 14.0, hy + 6.0, 1.0, line);
         let alt = |p: Vec3| format!("{:.0} m", (p.y - terr.floor(p)).max(0.0));
@@ -1528,7 +1534,7 @@ impl NetClient {
                     | if d.finished { F_FINISHED } else { 0 }
                     | if d.armed { F_ARMED } else { 0 }
                     | if d.on_pad { F_ON_PAD } else { 0 };
-                let ping = if self.online() { format!("{} ms", self.ping_ms()) } else { "-".into() };
+                let ping = if self.online() && !self.is_solo() { format!("{} ms", self.ping_ms()) } else { "-".into() };
                 let (a, b) = if fight { score(self.id) } else { ("-".into(), alt(d.pos)) };
                 row(y, 16.0, GREEN, [&format!("{} (YOU)", self.name), &a, &b, status(flags), short_class(self.craft[0] as usize), &ping]);
                 continue;

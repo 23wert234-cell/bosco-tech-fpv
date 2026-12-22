@@ -867,6 +867,9 @@ impl Bot {
         let speed = want.length().max(3.0);
         let mut best = (f32::MIN, want, 0.0f32);
         let mut try_it = |b: &Bot, w: Vec3, cost: f32| {
+            if best.0 >= long - cost {
+                return false; // couldn't be better
+            }
             let t = b.free(v, f, w, long);
             let score = t - cost;
             if score > best.0 {
@@ -939,11 +942,14 @@ impl Bot {
         Some(((dir + side * self.aim_err.x + up * self.aim_err.y).normalize(), dist))
     }
 
-    fn act(&mut self, v: &View, f: &Field, all: &[Other], hp: u8, dt: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn act(&mut self, v: &View, f: &Field, all: &[Other], hp: u8, dt: f32, turns: &mut u32) {
         self.clock += dt;
         self.sense(v, all, dt);
         self.think -= dt;
-        if self.think <= 0.0 {
+        // not all of them in the same frame
+        if self.think <= 0.0 && *turns > 0 {
+            *turns -= 1;
             self.think = (self.think + THINK_DT).max(0.0);
             self.decide(v, f, all, hp);
         }
@@ -1279,6 +1285,8 @@ impl Host {
             seen: v.now,
         }));
         let spots: Vec<Vec3> = all.iter().map(|o| o.pos).collect();
+        // enough for all of them to think as often as they want
+        let mut turns = (self.bots.len() as f32 * dt / THINK_DT).ceil() as u32;
         for b in &mut self.bots {
             if b.round != v.round || !b.placed {
                 // taken over with a wreck, or a new round
@@ -1305,7 +1313,7 @@ impl Host {
                 b.sticks = [0.0; 4];
             } else if up {
                 let (hp, _) = vital(b.id);
-                b.act(v, field, &all, hp, dt);
+                b.act(v, field, &all, hp, dt, &mut turns);
                 if b.unstick(dt) {
                     // as if it had pressed reset: it costs a life
                     b.d.crash(1.0, Vec3::Y);
