@@ -11,7 +11,10 @@
 //!                         count; `hub` parts say where propellers go
 //!   `hub`                 pivot, axis and radius of one propeller, no
 //!                         triangles; `hub0`..`hub3` for one `frame_style`
-//!   `ail_l` `ail_r` `elev` `rud`  control surfaces, turned about pivot/axis
+//!   `ail_l` `ail_r` `elev` `rud`  control surfaces, turned about pivot/axis;
+//!                         a positive angle moves the trailing edge down, for
+//!                         `rud` to the right
+//!   `elev_l` `elev_r`     the two halves of a V-tail, doing both jobs
 //! Anything after a `.` is ignored, so `body.canopy` is a body part; one
 //! part has one material, so most names appear more than once.
 use super::*;
@@ -126,6 +129,10 @@ pub fn model_bytes(class: usize) -> Option<&'static [u8]> {
     match class {
         // multirotors
         // fixed wings
+        9 => Some(include_bytes!("../assets/models/flying_wing.baf")),
+        10 => Some(include_bytes!("../assets/models/pylon_racer.baf")),
+        11 => Some(include_bytes!("../assets/models/explorer_glider.baf")),
+        12 => Some(include_bytes!("../assets/models/twin_bush.baf")),
         _ => None,
     }
 }

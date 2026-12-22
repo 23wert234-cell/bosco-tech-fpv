@@ -6,3 +6,4 @@ leaderboard.json
 /data/screenshots/
 /data/videos/
 /dist
+__pycache__/

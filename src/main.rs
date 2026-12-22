@@ -9,9 +9,11 @@ use std::time::Duration;
 
 mod airframe;
 mod capture;
+mod gallery;
 mod nature;
 mod placement;
 mod tuning;
+mod wing_model;
 
 // ---- real-game-derived constants (see tryp-fpv/tuning.json) ----
 const G: f32 = 9.81;
@@ -14946,6 +14948,10 @@ fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<&Texture2D
 
 #[macroquad::main(conf)]
 async fn main() {
+    if let Ok(dir) = std::env::var("TRYP_RENDER_DRONES") {
+        gallery::run(&dir).await;
+        std::process::exit(0);
+    }
     gamepad_thread();
     // the UI draws its own pointer (the hardware cursor was reported
     // invisible on some setups), so the system one stays off
