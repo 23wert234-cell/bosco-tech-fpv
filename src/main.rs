@@ -1408,7 +1408,8 @@ async fn load_ground_texture(path: &str) -> Texture2D {
 /// FPV camera; anisotropic sampling keeps it sharp along the view. Done
 /// with raw GL from here (macroquad has no API for it) so vendor-mq stays
 /// as is; the previous texture binding is restored so miniquad's binding
-/// cache stays valid. No-op where the extension is missing.
+/// cache stays valid. No-op where the extension is missing or the renderer is
+/// software.
 fn set_anisotropy(t: &Texture2D, amount: i32) {
     use macroquad::miniquad::{gl, RenderingBackend};
     const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
@@ -1419,6 +1420,19 @@ fn set_anisotropy(t: &Texture2D, amount: i32) {
     gl_ctx.quad_context.run_gl(Box::new(move |ctx| {
         let raw = ctx.texture_gl_name(id);
         unsafe {
+            // without a GPU it costs most of the frame, and Mesa 23 can spend
+            // minutes on a single wall seen edge-on
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                const RENDERER: u32 = 0x1F01;
+                let name = gl::glGetString(RENDERER);
+                if !name.is_null() {
+                    let name = std::ffi::CStr::from_ptr(name as *const _).to_string_lossy();
+                    if ["llvmpipe", "softpipe", "SwiftShader"].iter().any(|s| name.contains(s)) {
+                        return;
+                    }
+                }
+            }
             let mut max = 0i32;
             gl::glGetIntegerv(MAX_TEXTURE_MAX_ANISOTROPY, &mut max);
             while gl::glGetError() != 0 {}
