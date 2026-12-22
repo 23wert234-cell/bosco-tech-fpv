@@ -135,6 +135,11 @@ pub struct Size {
 }
 
 pub fn size(class: usize) -> Size {
+    static SIZES: std::sync::OnceLock<[Size; WINGS.len()]> = std::sync::OnceLock::new();
+    SIZES.get_or_init(|| std::array::from_fn(|i| measure(FIRST_WING + i)))[class.saturating_sub(FIRST_WING).min(WINGS.len() - 1)]
+}
+
+fn measure(class: usize) -> Size {
     let half = wing_model::half_size(class).unwrap_or(Vec3::new(wing(class).span * 0.5, 0.05, 0.3));
     let (lo, hi) = wing_model::bounds(class).unwrap_or((-half, half));
     Size { half: half.x, belly: half.y, nose: -lo.z, tail: hi.z }
@@ -283,34 +288,57 @@ pub fn wind_at(pos: Vec3, gust: Vec3, wind_mult: f32, terr: &Terrain) -> Vec3 {
     v + Vec3::Y * ((v.x * gx + v.z * gz) * (-agl / 30.0).exp()).clamp(-1.5, 4.0)
 }
 
-/// Forces (N) and moments (Nm, as a rotation vector) in body axes for a
-/// velocity `v` through the air. `jet`: extra dynamic pressure at the tail.
-fn aero(s: &WingSpec, cd_k: f32, v: Vec3, w: Vec3, [ail, elev, rud]: [f32; 3], jet: f32) -> (Vec3, Vec3, f32, f32) {
-    let sp = v.length().max(0.01);
-    let q = 0.5 * RHO * sp * sp;
-    let a = (-v.y).atan2(-v.z);
-    let sb = v.x / sp;
-    let cb2 = 1.0 - sb * sb;
-    let (cl, cd, st) = s.polar(a);
-    let dir = v / sp;
-    let lift = Vec3::X.cross(dir).normalize_or(Vec3::Y);
-    let force = lift * (q * s.area * cl * cb2)
-        - dir * (q * s.area * (cd + s.cd0 * (cd_k - 1.0)))
-        - Vec3::X * (q * s.area * s.cyb * sb);
-    // damping terms: q * rate * length / 2V without the division
-    let qd = 0.25 * RHO * sp;
-    let (b, c) = (s.span, s.chord());
-    let qt = q * cb2 + jet;
-    let (p, r) = (-w.z, -w.y);
-    let pitch = q * s.area * c * (-s.cma * (a - 0.05).sin() - s.brk * st * a.signum())
-        + qt * s.area * c * s.cmde * elev
-        - (qd + 0.5 * jet / sp.max(8.0)) * s.area * c * c * s.cmq * w.x;
-    let side = (sb * 8.0 + p * 0.5).tanh();
-    let roll = s.area * b * (q * s.helix * s.clp * (1.0 - 0.55 * st) * ail - q * s.clb * sb + q * s.drop * st * side)
-        + qd * s.area * b * b * (-s.clp * (1.0 - 1.05 * st) * p + 0.25 * cl * r);
-    let yaw = s.area * b * (q * s.cnb * sb + qt * s.cnb * s.rud_beta * rud - q * s.adverse * cl * ail)
-        - (qd + 0.5 * jet / sp.max(8.0)) * s.area * b * b * s.cnr * r;
-    (force, Vec3::new(pitch, -yaw, -roll), a, st)
+/// The air at the aircraft in body axes, with everything about it that takes
+/// trigonometry: a step needs it for the rates, the surfaces and the forces.
+struct Flow {
+    v: Vec3,
+    sp: f32,
+    q: f32,
+    /// sine of the sideslip angle, cosine squared
+    sb: f32,
+    cb2: f32,
+    alpha: f32,
+    cl: f32,
+    cd: f32,
+    stall: f32,
+    /// which wing drops in a stall
+    side: f32,
+}
+
+impl Flow {
+    fn new(s: &WingSpec, v: Vec3, w: Vec3) -> Flow {
+        let sp = v.length().max(0.01);
+        let sb = v.x / sp;
+        let alpha = (-v.y).atan2(-v.z);
+        let (cl, cd, stall) = s.polar(alpha);
+        Flow { v, sp, q: 0.5 * RHO * sp * sp, sb, cb2: 1.0 - sb * sb, alpha, cl, cd, stall, side: (sb * 8.0 + -w.z * 0.5).tanh() }
+    }
+    /// Force (N) in body axes.
+    fn force(&self, s: &WingSpec, cd_k: f32) -> Vec3 {
+        let dir = self.v / self.sp;
+        let lift = Vec3::X.cross(dir).normalize_or(Vec3::Y);
+        lift * (self.q * s.area * self.cl * self.cb2)
+            - dir * (self.q * s.area * (self.cd + s.cd0 * (cd_k - 1.0)))
+            - Vec3::X * (self.q * s.area * s.cyb * self.sb)
+    }
+    /// Moments (Nm, as a rotation vector) in body axes. `jet`: extra dynamic
+    /// pressure at the tail.
+    fn moment(&self, s: &WingSpec, w: Vec3, [ail, elev, rud]: [f32; 3], jet: f32) -> Vec3 {
+        let Flow { sp, q, sb, cb2, alpha: a, cl, stall: st, side, .. } = *self;
+        // damping terms: q * rate * length / 2V without the division
+        let qd = 0.25 * RHO * sp;
+        let (b, c) = (s.span, s.chord());
+        let qt = q * cb2 + jet;
+        let (p, r) = (-w.z, -w.y);
+        let pitch = q * s.area * c * (-s.cma * (a - 0.05).sin() - s.brk * st * a.signum())
+            + qt * s.area * c * s.cmde * elev
+            - (qd + 0.5 * jet / sp.max(8.0)) * s.area * c * c * s.cmq * w.x;
+        let roll = s.area * b * (q * s.helix * s.clp * (1.0 - 0.55 * st) * ail - q * s.clb * sb + q * s.drop * st * side)
+            + qd * s.area * b * b * (-s.clp * (1.0 - 1.05 * st) * p + 0.25 * cl * r);
+        let yaw = s.area * b * (q * s.cnb * sb + qt * s.cnb * s.rud_beta * rud - q * s.adverse * cl * ail)
+            - (qd + 0.5 * jet / sp.max(8.0)) * s.area * b * b * s.cnr * r;
+        Vec3::new(pitch, -yaw, -roll)
+    }
 }
 
 fn inertia(s: &WingSpec, mass: f32) -> Vec3 {
@@ -327,7 +355,8 @@ fn alpha_for(s: &WingSpec, mass: f32, n: f32, v: f32) -> f32 {
 /// Stick commands to body rates (nose up, nose right, roll right).
 /// Acro: the sticks are rates. Angle: roll (and yaw) command a bank, pitch a
 /// climb angle, turns are coordinated and slow flight is protected.
-fn want_rates(d: &Drone, s: &WingSpec, mass: f32, vb: Vec3, [pitch, roll, yaw]: [f32; 3], rate: [f32; 3]) -> [f32; 3] {
+fn want_rates(d: &Drone, s: &WingSpec, mass: f32, air: &Flow, [pitch, roll, yaw]: [f32; 3], rate: [f32; 3]) -> [f32; 3] {
+    let vb = air.v;
     let v = vb.length().max(3.0);
     let inv = d.rot.conjugate();
     let down = inv * Vec3::NEG_Y;
@@ -335,9 +364,9 @@ fn want_rates(d: &Drone, s: &WingSpec, mass: f32, vb: Vec3, [pitch, roll, yaw]: 
     let ball = (G * down.x - d.wing.w.z * -vb.y) / v;
     // past the stall more elevator only digs the hole deeper: acro stops in
     // the mush, where letting go is enough to recover, angle short of it
-    let (a, lim) = ((-vb.y).atan2(-vb.z), s.a_stall() * if d.acro { 1.25 } else { 0.95 });
+    let (a, lim) = (air.alpha, s.a_stall() * if d.acro { 1.25 } else { 0.95 });
     // the angle of attack grows with what the nose turns faster than the path
-    let path = (0.5 * RHO * v * v * s.area * s.polar(a).0 / mass + G * down.y) / v;
+    let path = (0.5 * RHO * v * v * s.area * air.cl / mass + G * down.y) / v;
     let safe = |q: f32| if vb.length() > 5.0 { q.min(path + (lim - a) * 9.0).max(path - (lim + a) * 9.0) } else { q };
     if d.acro {
         return [safe(pitch * RATE_PITCH * rate[1]), ball.clamp(-3.0, 3.0), roll * RATE_ROLL * rate[0]];
@@ -366,12 +395,10 @@ fn want_rates(d: &Drone, s: &WingSpec, mass: f32, vb: Vec3, [pitch, roll, yaw]: 
 /// Deflections that would give the wanted rates, as far as the surfaces go:
 /// the model is inverted for a first-order response, so the aircraft holds
 /// its attitude at any speed and simply runs out of authority when slow.
-fn surfaces(s: &WingSpec, mass: f32, vb: Vec3, w: Vec3, jet: f32, want: [f32; 3], rud_stick: f32) -> [f32; 3] {
+fn surfaces(s: &WingSpec, mass: f32, air: &Flow, w: Vec3, jet: f32, want: [f32; 3], rud_stick: f32) -> [f32; 3] {
     let i = inertia(s, mass);
-    let sp = vb.length().max(0.01);
-    let q = 0.5 * RHO * sp * sp;
-    let sb = vb.x / sp;
-    let (_, m0, _, st) = aero(s, 1.0, vb, w, [0.0; 3], jet);
+    let Flow { q, sb, stall: st, .. } = *air;
+    let m0 = air.moment(s, w, [0.0; 3], jet);
     let ap = (want[0] - w.x) * 14.0;
     let ay = (want[1] + w.y) * 6.0 + sb * 20.0;
     let ar = (want[2] + w.z) * 16.0;
@@ -443,9 +470,10 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
             // both sideways sticks steer, the wings stay level
             sticks = [sticks[0], 0.0, (sticks[2] - sticks[1]).clamp(-1.0, 1.0)];
         }
-        let want = want_rates(d, s, spec.mass, vb, sticks, rate);
+        let flow = Flow::new(s, vb, d.wing.w);
+        let want = want_rates(d, s, spec.mass, &flow, sticks, rate);
         let rud_stick = if d.acro { (-sticks[2]).clamp(-1.0, 1.0) } else { 0.0 };
-        let mut cmd = surfaces(s, spec.mass, vb, d.wing.w, jet, want, rud_stick);
+        let mut cmd = surfaces(s, spec.mass, &flow, d.wing.w, jet, want, rud_stick);
         if s.wheels && d.wing.ground {
             // rolling, the pedals steer; no turning into the wind
             cmd[2] = (-sticks[2]).clamp(-1.0, 1.0);
@@ -454,7 +482,8 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
         d.ail += (cmd[0] - d.ail) * k;
         d.elev += (cmd[1] - d.elev) * k;
         d.rud += (cmd[2] - d.rud) * k;
-        let (mut f, m, a, st) = aero(s, cd_k, vb, d.wing.w, [d.ail, d.elev, d.rud], jet);
+        let m = flow.moment(s, d.wing.w, [d.ail, d.elev, d.rud], jet);
+        let mut f = flow.force(s, cd_k);
         f.z -= t;
         d.wing.w += m / i * h;
         if d.damaged {
@@ -468,8 +497,8 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
         d.vel += (d.rot * (f / spec.mass) - Vec3::Y * G) * h;
         d.vel = d.vel.clamp_length_max(V_MAX);
         d.pos += d.vel * h;
-        d.wing.alpha = a;
-        d.wing.stall = st;
+        d.wing.alpha = flow.alpha;
+        d.wing.stall = flow.stall;
         d.wing.air = vb.length();
         if high {
             d.wing.ground = false;
