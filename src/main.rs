@@ -5216,6 +5216,16 @@ impl Drone {
         eprintln!("respawn at gate {} (+{CRASH_PENALTY_S} s)", self.next);
     }
 
+    /// repair cracked props and refill the battery pack to full charge
+    fn repair(&mut self) {
+        self.damaged = false;
+        self.repair_t = 0.0;
+        self.soc = 1.0;
+        self.pack_v = 25.2;
+        self.amps = 0.0;
+        self.amps_avg = 0.0;
+    }
+
     /// gate frames as capsules: push the drone out of any bar it touches,
     /// World-space airframe core sphere `(center, radius)` scaled by `vis_scale`
     /// (tight around the carbon plates, stack, battery and camera pod).
@@ -15867,9 +15877,10 @@ async fn main() {
                 rth = next;
             }
         }
-        // prop repair (issue #90): quick-repair with F when landed/resting,
-        // or hold throttle up + full yaw for REPAIR_HOLD_S on any surface.
-        if drone.damaged && !menu && drone.crash_t <= 0.0 {
+        // prop repair (issue #90): quick-repair with F / pad button when landed
+        // (also tops up a drained battery), or hold throttle up + full yaw for
+        // REPAIR_HOLD_S on any surface when props are cracked.
+        if (drone.damaged || drone.soc < 0.99) && !menu && drone.crash_t <= 0.0 {
             let vis_scale = DRONE_SPECS[set_drone_class].vis_scale;
             let agl = drone.pos.y - terrain.height(drone.pos.x, drone.pos.z);
             let landed = drone.on_pad
@@ -15880,17 +15891,15 @@ async fn main() {
                 && (is_key_pressed(KeyCode::F)
                     || pad_btn_pressed(pad_pressed_mask, pad_binds.repair))
             {
-                drone.damaged = false;
-                drone.repair_t = 0.0;
-                eprintln!("props repaired (F)");
-            } else {
+                drone.repair();
+                eprintln!("props repaired & battery filled (F)");
+            } else if drone.damaged {
                 let (h, fixed) = repair_step(drone.repair_t, landed, thr, yw, dt);
                 drone.repair_t = h;
                 if fixed {
-                    drone.damaged = false;
-                    drone.repair_t = 0.0;
+                    drone.repair();
                     kbd_thr = 0.0;
-                    eprintln!("props repaired");
+                    eprintln!("props repaired & battery filled");
                 } else if landed && (h > 0.0 || (yw.abs() > 0.65 && thr > 0.15)) {
                     // lock the quad on the surface while ramping throttle / holding repair
                     thr = 0.0;
@@ -22435,6 +22444,16 @@ mod collision_tests {
         assert!(fixed);
         assert_eq!(repair_step(1.5, true, 1.0, 0.0, 0.1), (0.0, false), "letting go resets");
         assert_eq!(repair_step(1.5, false, 1.0, 1.0, 0.1), (0.0, false), "must be landed");
+        d.soc = 0.25;
+        d.pack_v = 20.1;
+        d.amps = 18.0;
+        d.amps_avg = 12.0;
+        d.repair();
+        assert!(!d.damaged && d.repair_t == 0.0);
+        assert_eq!(d.soc, 1.0);
+        assert_eq!(d.pack_v, 25.2);
+        assert_eq!(d.amps, 0.0);
+        assert_eq!(d.amps_avg, 0.0);
         let _ = h;
     }
 
