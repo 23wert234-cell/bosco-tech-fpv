@@ -14271,8 +14271,47 @@ fn format_pilot_tag(id: u32, is_self: bool) -> String {
     }
 }
 
-const KAMIKAZE_BLAST_R: f32 = 28.0;
-const KAMIKAZE_MAX_DEBRIS: usize = 240;
+const KAMIKAZE_BLAST_R: f32 = 10.0;
+const KAMIKAZE_CRATER_R: f32 = 6.5;
+const KAMIKAZE_CRATER_DEPTH: f32 = 1.1;
+const KAMIKAZE_DECAL_R: f32 = 10.0;
+const KAMIKAZE_FX_DUR: f32 = 2.0;
+const KAMIKAZE_CAM_DUR: f32 = 3.6;
+const KAMIKAZE_MAX_DEBRIS: usize = 200;
+
+struct BlastCam {
+    pos: Vec3,
+    t: f32,
+    yaw: f32,
+    destroyed: usize,
+}
+
+/// Visual radii `(smoke_r, red_r, orange_r, core_r, ring_r)` for a Kamikaze
+/// fireball at elapsed time `et`.
+fn kamikaze_fx_radii(et: f32) -> (f32, f32, f32, f32, f32) {
+    let k = (et / KAMIKAZE_FX_DUR).clamp(0.0, 1.0);
+    (
+        0.8 + k * 6.5,
+        0.6 + k * 5.0,
+        0.45 + k * 3.6,
+        0.3 + k * 1.9,
+        0.6 + k * 9.5,
+    )
+}
+
+/// Smooth pullback + gentle orbit camera centered on a Kamikaze blast site so
+/// the player can watch the explosion, flying rubble, crater, and destruction.
+fn kamikaze_after_cam(bpos: Vec3, base_yaw: f32, elapsed: f32, dur: f32) -> (Vec3, Vec3, f32) {
+    let k = (elapsed / dur.max(0.1)).clamp(0.0, 1.0);
+    let pull = 1.0 - (1.0 - (elapsed / 0.85).clamp(0.0, 1.0)).powi(3);
+    let dist = 6.5 + 11.0 * pull + 3.0 * k;
+    let elev = 3.2 + 5.5 * pull + 2.0 * k;
+    let yaw = base_yaw + k * 0.95;
+    let pos = bpos + Vec3::new(yaw.sin() * dist, elev, yaw.cos() * dist);
+    let tgt = bpos + Vec3::Y * (1.0 - 0.5 * k);
+    let fovy = (58.0 - 8.0 * pull).to_radians();
+    (pos, tgt, fovy)
+}
 
 fn aabb_within_blast(c: Vec3, h: Vec3, bpos: Vec3, radius: f32) -> bool {
     let q = Vec3::new(
@@ -14381,12 +14420,12 @@ fn spawn_blast_debris(
         if debris.len() >= KAMIKAZE_MAX_DEBRIS {
             debris.remove(0);
         }
-        let jx = (rnd() - 0.5) * 18.0;
-        let jy = 6.0 + rnd() * 18.0;
-        let jz = (rnd() - 0.5) * 18.0;
-        let vel = out_dir * (10.0 + rnd() * 14.0) + Vec3::new(jx, jy, jz);
-        let sz = Vec3::splat(size_m * (0.55 + rnd() * 0.9));
-        let off = Vec3::new((rnd() - 0.5) * 2.5, rnd() * 2.5, (rnd() - 0.5) * 2.5);
+        let jx = (rnd() - 0.5) * 10.0;
+        let jy = 4.0 + rnd() * 10.0;
+        let jz = (rnd() - 0.5) * 10.0;
+        let vel = out_dir * (5.0 + rnd() * 8.0) + Vec3::new(jx, jy, jz);
+        let sz = Vec3::splat(size_m * (0.55 + rnd() * 0.85));
+        let off = Vec3::new((rnd() - 0.5) * 1.2, rnd() * 1.2, (rnd() - 0.5) * 1.2);
         let tint = 0.72 + rnd() * 0.35;
         let c = Color::new((col.r * tint).min(1.0), (col.g * tint).min(1.0), (col.b * tint).min(1.0), 1.0);
         debris.push((origin + off, vel, sz, c, 4.5));
@@ -14424,7 +14463,7 @@ fn kamikaze_detonate_world(
             let h = Vec3::new(o.p.x - bpos.x, 0.0, o.p.z - bpos.z);
             o.fall_dir = h.try_normalize().unwrap_or(Vec3::X);
             let col = if o.tree { Color::new(0.28, 0.20, 0.12, 1.0) } else { Color::new(0.45, 0.44, 0.42, 1.0) };
-            spawn_blast_debris(debris, mid, bpos, col, 4, 0.65, seed);
+            spawn_blast_debris(debris, mid, bpos, col, 4, 0.42, seed);
             *foliage_dirty = true;
             destroyed += 1;
         }
@@ -14442,7 +14481,7 @@ fn kamikaze_detonate_world(
     let mut kept_lm = Vec::with_capacity(landmarks.len());
     for l in landmarks.drain(..) {
         if !is_water(&l) && aabb_within_blast(l.0, l.1 * 0.5, bpos, KAMIKAZE_BLAST_R) {
-            spawn_blast_debris(debris, l.0, bpos, l.2, 8, 1.15, seed);
+            spawn_blast_debris(debris, l.0, bpos, l.2, 8, 0.68, seed);
             *bldg_dirty = true;
             destroyed += 1;
         } else {
@@ -14455,7 +14494,7 @@ fn kamikaze_detonate_world(
     let mut kept_st = Vec::with_capacity(structs.len());
     for s in structs.drain(..) {
         if aabb_within_blast(s.c, s.h, bpos, KAMIKAZE_BLAST_R) {
-            spawn_blast_debris(debris, s.c, bpos, s.col, 6, 0.9, seed);
+            spawn_blast_debris(debris, s.c, bpos, s.col, 6, 0.56, seed);
             *bldg_dirty = true;
             destroyed += 1;
         } else {
@@ -14468,7 +14507,7 @@ fn kamikaze_detonate_world(
     let mut kept_g = Vec::with_capacity(gates.len());
     for g in gates.drain(..) {
         if (g.c - bpos).length() < KAMIKAZE_BLAST_R {
-            spawn_blast_debris(debris, g.c, bpos, Color::new(0.20, 0.85, 0.72, 1.0), 5, 0.55, seed);
+            spawn_blast_debris(debris, g.c, bpos, Color::new(0.20, 0.85, 0.72, 1.0), 5, 0.38, seed);
             destroyed += 1;
         } else {
             kept_g.push(g);
@@ -14479,14 +14518,14 @@ fn kamikaze_detonate_world(
     // 6. Scattered boulder mesh triangles
     let rock_tris = shatter_mesh_triangles(rocks, bpos, KAMIKAZE_BLAST_R);
     if rock_tris > 0 {
-        spawn_blast_debris(debris, bpos, bpos, Color::new(0.46, 0.44, 0.40, 1.0), (rock_tris / 4).clamp(4, 14), 0.75, seed);
+        spawn_blast_debris(debris, bpos, bpos, Color::new(0.46, 0.44, 0.40, 1.0), (rock_tris / 4).clamp(4, 14), 0.48, seed);
         destroyed += 1;
     }
 
     // 7. Ground crater + scorch decal
-    crater_terrain(terrain, relief, bpos, 18.0, 2.6);
-    push_decal(decals, Decal::at(bpos, 28.0, terrain, snow, now), now);
-    spawn_blast_debris(debris, bpos + Vec3::Y * 0.5, bpos, Color::new(1.0, 0.42, 0.08, 1.0), 10, 0.42, seed);
+    crater_terrain(terrain, relief, bpos, KAMIKAZE_CRATER_R, KAMIKAZE_CRATER_DEPTH);
+    push_decal(decals, Decal::at(bpos, KAMIKAZE_DECAL_R, terrain, snow, now), now);
+    spawn_blast_debris(debris, bpos + Vec3::Y * 0.5, bpos, Color::new(1.0, 0.42, 0.08, 1.0), 10, 0.28, seed);
     destroyed
 }
 
@@ -14798,6 +14837,7 @@ async fn main() {
     let mut mp_last_map: Option<String> = None;
     let mut mp_pick_solo_map = false;
     let mut explosions: Vec<(Vec3, f32)> = Vec::new();
+    let mut blast_cam: Option<BlastCam> = None;
     let mut debris: Vec<(Vec3, Vec3, Vec3, Color, f32)> = Vec::new();
     let mut debris_seed = 0xC0FFEE12u32;
     let mut kami_bldg_dirty = false;
@@ -16859,6 +16899,9 @@ async fn main() {
                 };
                 cd_prev = 4;
                 was_finished = false;
+                blast_cam = None;
+                explosions.clear();
+                debris.clear();
                 disq_t = -1.0;
                 drone = Drone::new();
                 drift_t = 0.0;
@@ -17123,6 +17166,7 @@ async fn main() {
                 countdown = if race_mode == 1 { 0.0 } else { 3.0 };
                 cd_prev = 4;
                 was_finished = false;
+                blast_cam = None;
                 paused = false;
                 spectate = false;
             } else {
@@ -17167,8 +17211,8 @@ async fn main() {
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.detonate)))
         {
             let bpos = drone.pos;
-            shake = 1.0;
-            hit_flash = 1.0;
+            shake = 0.45;
+            hit_flash = 0.35;
             let now = get_time() as f32;
             let hit_n = kamikaze_detonate_world(
                 bpos,
@@ -17191,12 +17235,33 @@ async fn main() {
             );
             kami_blasted_this_frame = true;
             drone.crash(28.0, Vec3::Y);
-            eprintln!("kamikaze: BIG detonation at {bpos:?} (destroyed {hit_n} objects)!");
+            drone.crash_t = KAMIKAZE_CAM_DUR;
+            blast_cam = Some(BlastCam {
+                pos: bpos,
+                t: 0.0,
+                yaw: drone.yaw() + 0.45,
+                destroyed: hit_n,
+            });
+            eprintln!("kamikaze: detonation at {bpos:?} (destroyed {hit_n} objects)!");
         }
-        for e in explosions.iter_mut() {
-            e.1 += dt;
+        if !paused {
+            if let Some(bc) = blast_cam.as_mut() {
+                bc.t += dt;
+            }
+            if !menu
+                && blast_cam.as_ref().is_some_and(|bc| bc.t > 0.15)
+                && (is_key_pressed(KeyCode::Space)
+                    || is_key_pressed(KeyCode::Enter)
+                    || is_mouse_button_pressed(MouseButton::Left))
+            {
+                blast_cam = None;
+                drone.crash_t = drone.crash_t.min(0.0001);
+            }
+            for e in explosions.iter_mut() {
+                e.1 += dt;
+            }
+            explosions.retain(|e| e.1 < KAMIKAZE_FX_DUR);
         }
-        explosions.retain(|e| e.1 < 2.2);
         if !paused {
             for d in debris.iter_mut() {
                 d.1.y -= 18.0 * dt;
@@ -17295,17 +17360,17 @@ async fn main() {
                         }
                     }
                 }
-                // Kamikaze mode: ramming another pilot's drone triggers a huge blast + full env destruction!
+                // Kamikaze mode: ramming another pilot's drone triggers a blast + env destruction!
                 if mp_mode == 2 && drone.crash_t <= 0.0 && !kami_blasted_this_frame {
                     for peer in mp.peers.values() {
                         let d = drone.pos - peer.pos;
                         if d.length() < 2.0 {
                             let bpos = drone.pos;
                             let n = d.try_normalize().unwrap_or(Vec3::Y);
-                            shake = 1.0;
-                            hit_flash = 1.0;
+                            shake = 0.45;
+                            hit_flash = 0.35;
                             let now = get_time() as f32;
-                            kamikaze_detonate_world(
+                            let hit_n = kamikaze_detonate_world(
                                 bpos,
                                 &mut explosions,
                                 &mut debris,
@@ -17326,6 +17391,13 @@ async fn main() {
                             );
                             kami_blasted_this_frame = true;
                             drone.crash(28.0, n);
+                            drone.crash_t = KAMIKAZE_CAM_DUR;
+                            blast_cam = Some(BlastCam {
+                                pos: bpos,
+                                t: 0.0,
+                                yaw: drone.yaw() + 0.45,
+                                destroyed: hit_n,
+                            });
                             break;
                         }
                     }
@@ -17496,7 +17568,7 @@ async fn main() {
             let now = get_time() as f32;
             if mp_client.is_some() && mp_mode == 2 && !kami_blasted_this_frame {
                 // Kamikaze server: slamming into any building, tree, rock, or ground explodes & destroys it!
-                kamikaze_detonate_world(
+                let hit_n = kamikaze_detonate_world(
                     drone.pos,
                     &mut explosions,
                     &mut debris,
@@ -17515,9 +17587,16 @@ async fn main() {
                     &mut foliage_dirty,
                     &mut kami_bldg_dirty,
                 );
-                shake = 1.0;
-                hit_flash = 1.0;
-            } else {
+                drone.crash_t = KAMIKAZE_CAM_DUR;
+                blast_cam = Some(BlastCam {
+                    pos: drone.pos,
+                    t: 0.0,
+                    yaw: drone.yaw() + 0.45,
+                    destroyed: hit_n,
+                });
+                shake = 0.45;
+                hit_flash = 0.35;
+            } else if !kami_blasted_this_frame {
                 push_decal(&mut decals, Decal::at(drone.pos, drone.crash_v, &terrain, cur_pal.snow, now), now);
                 let k = (drone.crash_v / 15.0).clamp(0.35, 1.0);
                 shake = shake.max(k);
@@ -18089,6 +18168,19 @@ async fn main() {
             cam.target = drone.pos;
             cam.up = Vec3::Y;
             cam.fovy = (55.0 - 17.0 * s).to_radians();
+        }
+        // Kamikaze after-effect camera: pull back and orbit the blast site so
+        // the player can watch the fireball clear and see the destruction.
+        if let Some(ref bc) = blast_cam {
+            if bc.t >= KAMIKAZE_CAM_DUR || drone.crash_t <= 0.0 {
+                blast_cam = None;
+            } else {
+                let (p, tgt, fovy) = kamikaze_after_cam(bc.pos, bc.yaw, bc.t, KAMIKAZE_CAM_DUR);
+                cam.position = p;
+                cam.target = tgt;
+                cam.up = Vec3::Y;
+                cam.fovy = fovy;
+            }
         }
         if shake > 0.01 {
             // camera shake: a few incommensurate sines, amplitude from the hit
@@ -19022,20 +19114,16 @@ async fn main() {
             quad_mesh_key = (set_drone_build, set_cam_tilt);
             quad_mesh = build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]);
         }
-        // Kamikaze BIG red & orange 3D fireball explosions, smoke plumes & shockwave rings
+        // Kamikaze red & orange 3D fireball explosions, smoke plumes & shockwave rings
         for &(epos, et) in &explosions {
-            let k = (et / 2.2).clamp(0.0, 1.0);
+            let k = (et / KAMIKAZE_FX_DUR).clamp(0.0, 1.0);
             let fade = 1.0 - k;
-            let smoke_r = 2.0 + k * 24.0;
-            let red_r = 1.6 + k * 19.0;
-            let orange_r = 1.2 + k * 14.0;
-            let core_r = 0.8 + k * 7.5;
-            draw_sphere(epos, smoke_r, None, Color::new(0.14, 0.08, 0.06, fade * 0.60));
-            draw_sphere(epos, red_r, None, Color::new(0.95, 0.12, 0.04, fade * 0.82));
-            draw_sphere(epos, orange_r, None, Color::new(1.0, 0.45, 0.05, fade * 0.92));
-            draw_sphere(epos, core_r, None, Color::new(1.0, 0.92, 0.45, (1.0 - k * 1.6).max(0.0)));
-            let ring_r = 1.5 + k * 34.0;
-            draw_cylinder_wires(epos, ring_r, ring_r, 0.28, None, Color::new(1.0, 0.35, 0.06, fade * 0.88));
+            let (smoke_r, red_r, orange_r, core_r, ring_r) = kamikaze_fx_radii(et);
+            draw_sphere(epos, smoke_r, None, Color::new(0.14, 0.08, 0.06, fade * 0.58));
+            draw_sphere(epos, red_r, None, Color::new(0.95, 0.12, 0.04, fade * 0.80));
+            draw_sphere(epos, orange_r, None, Color::new(1.0, 0.45, 0.05, fade * 0.90));
+            draw_sphere(epos, core_r, None, Color::new(1.0, 0.92, 0.45, (1.0 - k * 1.65).max(0.0)));
+            draw_cylinder_wires(epos, ring_r, ring_r, 0.14, None, Color::new(1.0, 0.35, 0.06, fade * 0.85));
         }
         // Flying rubble debris from destroyed buildings, structures, trees & boulders
         for &(dpos, _, dsz, dcol, dlife) in &debris {
@@ -20097,7 +20185,18 @@ async fn main() {
                 draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.9, 0.05, 0.02, tint));
             }
         }
-        if drone.crash_t > 0.0 {
+        if let Some(ref bc) = blast_cam {
+            let msg = if bc.destroyed > 0 {
+                format!("IMPACT  ·  {} DESTROYED", bc.destroyed)
+            } else {
+                "IMPACT  ·  CRATERED".to_string()
+            };
+            let tw = measure_text(&msg, None, 28, 1.0).width;
+            hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() - 78.0, 28.0, Color::new(1.0, 0.62, 0.22, 1.0));
+            let sub = "[SPACE / CLICK] RESPAWN";
+            let sw = measure_text(sub, None, 16, 1.0).width;
+            hud_text(sub, (screen_width() - sw) / 2.0, screen_height() - 48.0, 16.0, Color::new(0.9, 0.9, 0.9, 0.85));
+        } else if drone.crash_t > 0.0 {
             let msg = format!("CRASHED  {:.0} km/h", drone.crash_v * 3.6);
             let tw = measure_text(&msg, None, 48, 1.0).width;
             hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * 0.36, 48.0, Color::new(1.0, 0.25, 0.2, 1.0));
@@ -24633,6 +24732,31 @@ mod all_worlds_identity_tests {
         assert!(structs.is_empty(), "near freestyle struct destroyed");
         assert!(gates.is_empty(), "near gate destroyed");
         assert!(!debris.is_empty());
+    }
+
+    #[test]
+    fn kamikaze_fx_is_compact_and_after_cam_pulls_back_and_orbits() {
+        assert!(KAMIKAZE_BLAST_R <= 12.0);
+        let (smoke0, red0, orange0, core0, ring0) = kamikaze_fx_radii(0.0);
+        let (smoke1, red1, orange1, core1, ring1) = kamikaze_fx_radii(KAMIKAZE_FX_DUR);
+        assert!(smoke0 < smoke1 && smoke1 < 10.0);
+        assert!(red0 < red1 && red1 < smoke1);
+        assert!(orange0 < orange1 && orange1 < red1);
+        assert!(core0 < core1 && core1 < orange1);
+        assert!(ring0 < ring1 && ring1 < 12.0);
+
+        let bpos = Vec3::new(10.0, 4.0, -20.0);
+        let (p0, t0, fov0) = kamikaze_after_cam(bpos, 0.45, 0.0, KAMIKAZE_CAM_DUR);
+        let (p1, t1, fov1) = kamikaze_after_cam(bpos, 0.45, KAMIKAZE_CAM_DUR, KAMIKAZE_CAM_DUR);
+        let d0 = (p0 - bpos).length();
+        let d1 = (p1 - bpos).length();
+        assert!(d0 > 5.0 && d1 > d0 + 10.0, "camera should pull back: {d0} -> {d1}");
+        assert!(p0.y > bpos.y && p1.y > p0.y, "camera should rise above blast site");
+        assert!(fov1 < fov0, "FOV should tighten slightly after pullback");
+        assert!((t0 - bpos).length() < 2.0 && (t1 - bpos).length() < 2.0);
+        let a0 = (p0.x - bpos.x).atan2(p0.z - bpos.z);
+        let a1 = (p1.x - bpos.x).atan2(p1.z - bpos.z);
+        assert!((a1 - a0).abs() > 0.5, "camera should orbit around blast site");
     }
 
     #[test]
