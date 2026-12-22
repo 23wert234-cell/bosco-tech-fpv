@@ -1,0 +1,15 @@
+*
+!Cargo.toml
+!Cargo.lock
+!vendor-mq
+!vendor-miniquad
+!vendor-qnds
+!assets
+!data
+!src
+!web
+!server
+**/target
+data/photos
+data/screenshots
+data/videos

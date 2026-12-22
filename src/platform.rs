@@ -18,7 +18,7 @@ unsafe extern "C" {
     fn plat_log(p: *const u8, n: usize);
     fn plat_now() -> f64;
     fn plat_unix_time() -> f64;
-    fn plat_random() -> f64;
+    fn plat_random(bytes: *mut u8, n: usize);
     fn plat_sleep(secs: f64);
     fn plat_take(dst: *mut u8);
     fn plat_env(p: *const u8, n: usize) -> i32;
@@ -34,7 +34,7 @@ unsafe extern "C" {
     fn plat_ws_open(url: *const u8, n: usize) -> u32;
     fn plat_ws_state(id: u32) -> u32;
     fn plat_ws_send(id: u32, p: *const u8, n: usize) -> bool;
-    fn plat_ws_poll(id: u32) -> i32;
+    fn plat_ws_poll(id: u32, at: *mut f64) -> i32;
     fn plat_ws_close(id: u32);
 }
 
@@ -47,6 +47,13 @@ pub(crate) fn taken(len: i32) -> Option<Vec<u8>> {
 
 pub(crate) fn taken_text(len: i32) -> Option<String> {
     taken(len).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// Unpredictable, for keys (std's own source is a constant on wasm).
+pub fn random() -> u64 {
+    let mut b = [0u8; 8];
+    unsafe { plat_random(b.as_mut_ptr(), b.len()) };
+    u64::from_le_bytes(b)
 }
 
 pub fn log(a: ::std::fmt::Arguments) {
@@ -142,7 +149,7 @@ pub mod std {
     pub mod process {
         pub use ::std::process::*;
         pub fn id() -> u32 {
-            unsafe { (super::super::plat_random() * u32::MAX as f64) as u32 }
+            super::super::random() as u32
         }
     }
 
@@ -350,9 +357,12 @@ impl Socket {
     pub fn send(&self, msg: &[u8]) -> bool {
         unsafe { plat_ws_send(self.0, msg.as_ptr(), msg.len()) }
     }
-    /// The next message, oldest first; the rest stay readable after a close.
-    pub fn poll(&self) -> Option<Vec<u8>> {
-        taken(unsafe { plat_ws_poll(self.0) })
+    /// The next message, oldest first, and when it arrived (on the clock of
+    /// `miniquad::date::now`). The rest stay readable after a close.
+    pub fn poll(&self) -> Option<(f64, Vec<u8>)> {
+        let mut at = 0.0;
+        let m = taken(unsafe { plat_ws_poll(self.0, &mut at) })?;
+        Some((at, m))
     }
 }
 
@@ -362,21 +372,92 @@ impl Drop for Socket {
     }
 }
 
+#[allow(dead_code)]
+#[derive(Debug, PartialEq)]
+pub enum LinkEvent {
+    Open,
+    /// arrival time, one message
+    Msg(f64, Vec<u8>),
+    /// why; the link tries again by itself
+    Down(&'static str),
+}
+
+/// A `Socket` that reconnects: the browser's side of `net::link`.
+#[allow(dead_code)]
+pub struct Link {
+    url: String,
+    s: RefCell<LinkState>,
+}
+
+#[derive(Default)]
+struct LinkState {
+    sock: Option<Socket>,
+    open: bool,
+    /// came in before `Open` was reported
+    held: Option<(f64, Vec<u8>)>,
+    wait: f64,
+    retry_at: f64,
+}
+
+#[allow(dead_code)]
+impl Link {
+    pub fn open(url: &str) -> Self {
+        Self { url: url.into(), s: RefCell::new(LinkState { sock: Some(Socket::connect(url)), wait: 0.5, ..Default::default() }) }
+    }
+
+    /// Thrown away while there is no connection.
+    pub fn send(&self, msg: &[u8]) {
+        if let Some(k) = &self.s.borrow().sock {
+            k.send(msg);
+        }
+    }
+
+    pub fn recv(&self) -> Option<LinkEvent> {
+        let s = &mut *self.s.borrow_mut();
+        let now = macroquad::miniquad::date::now();
+        let Some(k) = &s.sock else {
+            if now >= s.retry_at {
+                s.sock = Some(Socket::connect(&self.url));
+            }
+            return None;
+        };
+        let state = k.state();
+        if let Some((at, m)) = s.held.take().or_else(|| k.poll()) {
+            s.wait = 0.5; // the server is there
+            if s.open {
+                return Some(LinkEvent::Msg(at, m));
+            }
+            s.held = Some((at, m));
+        }
+        if !s.open && (state == SocketState::Open || s.held.is_some()) {
+            s.open = true;
+            return Some(LinkEvent::Open);
+        }
+        if state != SocketState::Closed {
+            return None;
+        }
+        let why = if s.open { "CONNECTION LOST" } else { "CAN'T REACH THE SERVER" };
+        (s.sock, s.open, s.retry_at) = (None, false, now + s.wait);
+        s.wait = (s.wait * 2.0).min(10.0);
+        Some(LinkEvent::Down(why))
+    }
+}
+
 /// `?ws_echo=<url>`: sends a few messages to an echo server and logs whether
 /// they come back whole and in order. Used by web/test.
 pub async fn socket_test() {
     let Ok(url) = std::env::var("ws_echo") else { return };
-    let s = Socket::connect(&url);
+    let link = Link::open(&url);
     let msgs: Vec<Vec<u8>> = [0usize, 1, 44, 1200, 70_000].iter().map(|&n| (0..n).map(|i| (i * 7 + n) as u8).collect()).collect();
-    let (mut sent, mut got) = (false, Vec::new());
+    let mut got = Vec::new();
     for _ in 0..600 {
-        if s.state() == SocketState::Closed {
-            break;
+        while let Some(e) = link.recv() {
+            match e {
+                LinkEvent::Open => msgs.iter().for_each(|m| link.send(m)),
+                LinkEvent::Msg(_, m) => got.push(m),
+                LinkEvent::Down(why) => eprintln!("ws echo: {why}"),
+            }
         }
-        if s.state() == SocketState::Open && !sent {
-            sent = msgs.iter().all(|m| s.send(m));
-        }
-        got.extend(::std::iter::from_fn(|| s.poll()));
         if got.len() >= msgs.len() {
             break;
         }

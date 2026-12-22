@@ -178,7 +178,7 @@ Object.assign(importObject.env, {
     plat_log(p, n) { if (DEBUG) console.log(text(p, n)); },
     plat_now: seconds,
     plat_unix_time: () => Date.now() / 1000,
-    plat_random: Math.random,
+    plat_random(p, n) { crypto.getRandomValues(heap(p, n)); },
     plat_sleep(s) { next_frame_at = performance.now() + s * 1000; },
     plat_take(dst) { heap(dst, result.length).set(result); result = new Uint8Array(0); },
     plat_env: (p, n) => give(page.get(text(p, n))),
@@ -247,7 +247,7 @@ Object.assign(importObject.env, {
             u.protocol = u.protocol.replace("http", "ws");
             s.ws = new WebSocket(u);
             s.ws.binaryType = "arraybuffer";
-            s.ws.onmessage = e => { if (typeof e.data !== "string") s.inbox.push(new Uint8Array(e.data)); };
+            s.ws.onmessage = e => { if (typeof e.data !== "string") s.inbox.push([importObject.env.now(), new Uint8Array(e.data)]); };
         } catch (e) {
             console.warn("WebSocket:", e.message);
         }
@@ -263,9 +263,11 @@ Object.assign(importObject.env, {
         s.ws.send(heap(p, n)); // copies
         return true;
     },
-    plat_ws_poll(id) {
-        const s = sockets.get(id);
-        return give(s && s.inbox.shift());
+    plat_ws_poll(id, at) {
+        const s = sockets.get(id), m = s && s.inbox.shift();
+        if (!m) return -1;
+        getArray(at, Float64Array, 1)[0] = m[0];
+        return give(m[1]);
     },
     plat_ws_close(id) {
         const s = sockets.get(id);
@@ -388,13 +390,28 @@ Object.assign(importObject.env, {
 
 // ---- window ----
 
-/** Sharp on high-DPI screens, but no more than 2x: phones claim up to 4. */
-function dpi_scale() {
+// The menus are laid out in pixels and need about this much room; a smaller
+// window or phone shows them shrunk instead of cut off.
+const MIN_W = 1120, MIN_H = 630;
+
+/** Canvas pixels per CSS pixel: sharp on high-DPI screens, but no more than
+ * 2x, phones claim up to 4. */
+function pixel_ratio() {
     return Math.min(window.devicePixelRatio || 1, 2);
 }
 
+/** Canvas pixels per unit of the game's screen_width(). */
+function dpi_scale() {
+    return Math.min(pixel_ratio(), canvas.width / MIN_W, canvas.height / MIN_H);
+}
+
+function mouse_relative_position(x, y) {
+    const r = canvas.getBoundingClientRect(), k = pixel_ratio();
+    return { x: (x - r.left) * k, y: (y - r.top) * k };
+}
+
 function resize(c, on_resize) {
-    const k = dpi_scale(), w = Math.max(1, Math.round(c.clientWidth * k)), h = Math.max(1, Math.round(c.clientHeight * k));
+    const k = pixel_ratio(), w = Math.max(1, Math.round(c.clientWidth * k)), h = Math.max(1, Math.round(c.clientHeight * k));
     if (c.width === w && c.height === h) return;
     c.width = w;
     c.height = h;
