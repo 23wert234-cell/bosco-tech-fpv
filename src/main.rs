@@ -14364,6 +14364,7 @@ enum TargetKind {
     Van,
     Truck,
     Bus,
+    Sentry,
 }
 
 #[derive(Clone, Debug)]
@@ -14390,10 +14391,16 @@ fn target_half(kind: TargetKind) -> Vec3 {
         TargetKind::Van => Vec3::new(1.12, 1.08, 2.7),
         TargetKind::Truck => Vec3::new(1.25, 1.32, 3.6),
         TargetKind::Bus => Vec3::new(1.32, 1.48, 5.1),
+        TargetKind::Sentry => Vec3::new(0.55, 0.95, 0.55),
     }
 }
 
 fn update_target_pose(t: &mut KamiTarget, terr: &Terrain) {
+    if t.kind == TargetKind::Sentry {
+        let gy = terr.height(t.center.x, t.center.z);
+        t.pos = Vec3::new(t.center.x, gy + t.half.y, t.center.z);
+        return;
+    }
     let (ox, oz, sx, sz) = active_map_bounds();
     let margin = 14.0;
     let raw_x = t.center.x + t.rx * t.phase.cos();
@@ -14450,6 +14457,7 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
             TargetKind::Van => 8.5 + rnd() * 2.5,
             TargetKind::Truck => 7.2 + rnd() * 2.0,
             TargetKind::Bus => 6.4 + rnd() * 1.8,
+            TargetKind::Sentry => 0.0,
         };
         let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
         let phase = (i as f32 / kinds.len() as f32) * std::f32::consts::TAU + rnd() * 0.4;
@@ -14472,6 +14480,33 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
         };
         update_target_pose(&mut t, terr);
         out.push(t);
+    }
+    // Stylized armored target bots tucked around corners/cover around the play area
+    let sentry_half = target_half(TargetKind::Sentry);
+    let (ox, oz, sx, sz) = active_map_bounds();
+    for j in 0..6usize {
+        let a = (j as f32 / 6.0) * std::f32::consts::TAU + rnd() * 0.5;
+        let dist = 28.0 + rnd() * 78.0;
+        let x = (pad.x + a.cos() * dist).clamp(ox + 16.0, ox + sx - 16.0);
+        let z = (pad.z + a.sin() * dist).clamp(oz + 16.0, oz + sz - 16.0);
+        let center = Vec3::new(x, terr.height(x, z), z);
+        let mut s_tgt = KamiTarget {
+            kind: TargetKind::Sentry,
+            center,
+            rx: 0.0,
+            rz: 0.0,
+            speed: 0.0,
+            phase: 0.0,
+            dir: 1.0,
+            pos: center,
+            yaw: a + std::f32::consts::PI,
+            half: sentry_half,
+            col: Color::new(0.18, 0.20, 0.24, 1.0),
+            alive: true,
+            respawn_t: 0.0,
+        };
+        update_target_pose(&mut s_tgt, terr);
+        out.push(s_tgt);
     }
     out
 }
@@ -14498,6 +14533,27 @@ fn draw_kamikaze_target(t: &KamiTarget, now: f32) {
     if !t.alive {
         return;
     }
+    if t.kind == TargetKind::Sentry {
+        let m = Mat4::from_rotation_translation(Quat::from_rotation_y(t.yaw), t.pos);
+        let gear = Color::new(0.14, 0.16, 0.19, 1.0);
+        let visor = Color::new(1.0, 0.20, 0.10, 1.0);
+        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+        // Legs
+        draw_cube(Vec3::new(-0.18, -0.52, 0.0), Vec3::new(0.22, 0.72, 0.24), None, gear);
+        draw_cube(Vec3::new(0.18, -0.52, 0.0), Vec3::new(0.22, 0.72, 0.24), None, gear);
+        // Armored torso + shoulder pads
+        draw_cube(Vec3::new(0.0, 0.10, 0.0), Vec3::new(0.62, 0.68, 0.34), None, t.col);
+        draw_cube(Vec3::new(-0.42, 0.28, 0.0), Vec3::new(0.22, 0.24, 0.30), None, gear);
+        draw_cube(Vec3::new(0.42, 0.28, 0.0), Vec3::new(0.22, 0.24, 0.30), None, gear);
+        // Helmet + glowing red visor
+        draw_cube(Vec3::new(0.0, 0.68, 0.0), Vec3::new(0.38, 0.38, 0.38), None, gear);
+        draw_cube(Vec3::new(0.0, 0.70, 0.19), Vec3::new(0.28, 0.10, 0.06), None, visor);
+        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        let pulse = 0.5 + 0.5 * (now * 4.5).sin();
+        let bob = t.pos + Vec3::Y * (t.half.y + 0.95 + pulse * 0.22);
+        draw_sphere(bob, 0.20 + pulse * 0.08, None, Color::new(1.0, 0.28, 0.08, 0.85));
+        return;
+    }
     let m = Mat4::from_rotation_translation(Quat::from_rotation_y(t.yaw), t.pos);
     let glass = Color::new(0.14, 0.22, 0.30, 0.92);
     let tire = Color::new(0.08, 0.08, 0.09, 1.0);
@@ -14510,7 +14566,7 @@ fn draw_kamikaze_target(t: &KamiTarget, now: f32) {
         TargetKind::Car => hy * 0.95,
         TargetKind::Suv => hy * 1.05,
         TargetKind::Van | TargetKind::Bus => hy * 1.65,
-        TargetKind::Truck => hy * 0.95,
+        TargetKind::Truck | TargetKind::Sentry => hy * 0.95,
     };
     draw_cube(Vec3::new(0.0, body_h * 0.22, 0.0), Vec3::new(hx * 2.0, body_h, hz * 2.0), None, t.col);
     // Cabin / cargo upper silhouette
@@ -14535,6 +14591,7 @@ fn draw_kamikaze_target(t: &KamiTarget, now: f32) {
         TargetKind::Bus => {
             draw_cube(Vec3::new(0.0, body_h * 0.42, 0.0), Vec3::new(hx * 2.04, hy * 0.55, hz * 1.88), None, glass);
         }
+        TargetKind::Sentry => {}
     }
     // 4 wheels
     let wx = hx * 0.94;
@@ -25464,7 +25521,7 @@ mod all_worlds_identity_tests {
         let base_h = terr.h.clone();
         let pad = Vec3::new(0.0, 10.0, 0.0);
         let mut targets = spawn_kamikaze_targets(pad, &terr, 99);
-        assert_eq!(targets.len(), 12);
+        assert_eq!(targets.len(), 18);
         let p0 = targets[0].pos;
         step_kamikaze_targets(&mut targets, &terr, 0.5);
         assert!((targets[0].pos - p0).length() > 0.5, "targets should drive along loop");
