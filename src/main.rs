@@ -1330,6 +1330,16 @@ fn set_repeat(t: &Texture2D) {
     gl_ctx.quad_context.texture_set_wrap(id, TextureWrap::Repeat, TextureWrap::Repeat);
 }
 
+thread_local! {
+    /// average colour of each loaded ground texture
+    static SOIL: std::cell::RefCell<std::collections::HashMap<String, [f32; 3]>> = Default::default();
+}
+
+fn soil_color(world: &str) -> [f32; 3] {
+    let path = GROUND_TEX.iter().find(|g| g.0 == world).map_or("", |g| g.1);
+    SOIL.with(|s| s.borrow().get(path).copied().unwrap_or([0.5; 3]))
+}
+
 /// A decoded ground BaseColor as an opaque, repeating, mip-mapped,
 /// anisotropically filtered texture. The PNGs carry the BC3 alpha block
 /// (a height/opacity mask, mean ~50%), and drawn as-is the ground was
@@ -1339,6 +1349,22 @@ async fn load_ground_texture(path: &str) -> Texture2D {
     for px in img.bytes.chunks_exact_mut(4) {
         px[3] = 255;
     }
+    // some scans are so dark that slopes in the shade went black
+    let mean = |img: &Image| {
+        let mut sum = [0u64; 3];
+        img.bytes.chunks_exact(4).for_each(|p| (0..3).for_each(|k| sum[k] += p[k] as u64));
+        sum.map(|s| s as f32 / (img.bytes.len() / 4).max(1) as f32 / 255.0)
+    };
+    let soil = mean(&img);
+    let lift = (0.40 / (soil[0] * 0.3 + soil[1] * 0.59 + soil[2] * 0.11).max(0.01)).clamp(1.0, 1.7);
+    if lift > 1.0 {
+        for px in img.bytes.chunks_exact_mut(4) {
+            for c in &mut px[..3] {
+                *c = (*c as f32 * lift).min(255.0) as u8;
+            }
+        }
+    }
+    SOIL.with(|s| s.borrow_mut().insert(path.to_string(), soil.map(|c| (c * lift).min(1.0))));
     let t = Texture2D::from_image(&img);
     set_repeat(&t);
     t.set_trilinear_mipmaps();
@@ -15478,7 +15504,7 @@ async fn main() {
         StaticMesh::new(&m)
     };
     let mut bushes = make_bushes(
-        &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &[], water: &water, pad: active_pad().0 },
+        &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &[], water: &water, pad: active_pad().0, relief: &relief_src.vertices, soil: soil_color(&cur_pal.world) },
         &gates,
     );
     let mut grass_field = nature::Grass::default();
@@ -17552,12 +17578,12 @@ async fn main() {
                     rocks = StaticMesh::new(&rocks_src);
                 }
                 bushes = make_bushes(
-                    &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &structs, water: &water, pad: active_pad().0 },
+                    &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &structs, water: &water, pad: active_pad().0, relief: &relief_src.vertices, soil: soil_color(&cur_pal.world) },
                     &gates,
                 );
                 if std::env::var_os("TRYP_AUDIT").is_some() {
                     nature::audit(
-                        &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &structs, water: &water, pad: active_pad().0 },
+                        &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &structs, water: &water, pad: active_pad().0, relief: &relief_src.vertices, soil: soil_color(&cur_pal.world) },
                         &obstacles,
                         &gates,
                     );
@@ -19191,9 +19217,11 @@ async fn main() {
         };
         let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist];
         let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
+        // under water you see a few metres of murk
+        let (haze, fog_range) = if nature::in_water(&water, cam.position) { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
         if let Some(m) = &fog_mat {
             m.set_uniform("CamPos", cam.position);
-            m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
+            m.set_uniform("FogColor", haze);
             m.set_uniform("FogRange", fog_range);
             m.set_uniform("SunDir", cur_pal.sun);
             m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
@@ -19305,6 +19333,8 @@ async fn main() {
             structs: &structs,
             water: &water,
             pad: active_pad().0,
+            relief: &relief_src.vertices,
+            soil: soil_color(&cur_pal.world),
         };
         if foliage_dirty {
             // a blast tore up the ground
@@ -19320,7 +19350,7 @@ async fn main() {
             let bush_range = [180.0f32, 320.0, 480.0, 700.0][set_foliage] * vdist_mult;
             let sss = [0.25f32, 0.65, 1.0, 1.35][set_post];
             fm.set_uniform("CamPos", cam.position);
-            fm.set_uniform("FogColor", Vec3::from(cur_pal.haze));
+            fm.set_uniform("FogColor", haze);
             fm.set_uniform("FogRange", fog_range);
             fm.set_uniform("SunDir", cur_pal.sun);
             fm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
@@ -19693,7 +19723,7 @@ async fn main() {
         }
         if let Some(m) = &water_mat {
             m.set_uniform("CamPos", cam.position);
-            m.set_uniform("FogColor", Vec3::from(cur_pal.haze));
+            m.set_uniform("FogColor", haze);
             m.set_uniform("FogRange", fog_range);
             m.set_uniform("SunDir", cur_pal.sun);
             m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));

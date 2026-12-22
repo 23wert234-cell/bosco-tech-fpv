@@ -1112,6 +1112,21 @@ pub struct GroundCtx<'a> {
     pub structs: &'a [Prop],
     pub water: &'a [WaterRect],
     pub pad: Vec3,
+    /// the ground mesh, whose first vertices are the height grid
+    pub relief: &'a [Vertex],
+    /// average colour of the ground texture
+    pub soil: [f32; 3],
+}
+
+impl GroundCtx<'_> {
+    /// colour the ground shows at a spot, before lighting
+    fn ground_color(&self, x: f32, z: f32) -> [f32; 3] {
+        let n = self.terr.h.len().isqrt();
+        let (ox, oz, sx, sz) = active_map_bounds();
+        let cell = |v: f32, s: f32| ((v / s * (n - 1) as f32).round().max(0.0) as usize).min(n - 1);
+        let c = self.relief.get(cell(z - oz, sz) * n + cell(x - ox, sx)).map_or([255; 4], |v| v.color);
+        [0, 1, 2].map(|k| c[k] as f32 / 255.0 * self.soil[k])
+    }
 }
 
 /// How grassy the ground is at a spot, 0..1: patches, thinning on slopes.
@@ -1178,7 +1193,6 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
         .collect();
     let mut r = Rng::new((cx as u32).wrapping_mul(0x1f1f_1f1f) ^ (cz as u32).wrapping_mul(0x5f35_6495) ^ (ctx.pal.seed * 97.0) as i32 as u32);
     let n = (GRASS_DENSITY[tier] * CHUNK * CHUNK) as usize;
-    let ground = ctx.pal.ground;
     let tau = std::f32::consts::TAU;
     for _ in 0..n {
         let (x, z) = (x0 + r.f() * CHUNK, z0 + r.f() * CHUNK);
@@ -1216,8 +1230,14 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
         let dry = (vnoise2(x * 0.06, z * 0.06, ctx.pal.seed + 21.0) * 0.9 + (tone - 0.5) * 0.35 + b.dryness - 0.45).clamp(0.0, 1.0);
         let c = [0, 1, 2].map(|i| b.fresh[i] + (b.dry[i] - b.fresh[i]) * dry);
         let c = c.map(|c| c * (0.86 + 0.28 * size));
-        // roots take the colour of the soil they stand in
-        let lo = [0, 1, 2].map(|i| c[i] * 0.66 + ground[i] * 0.12);
+        // plants on dark soil and shaded slopes are darker too, and their
+        // roots take the colour of the ground they stand in
+        let ground = ctx.ground_color(x, z);
+        let lum = |c: [f32; 3]| c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+        let k = (0.35 + 0.65 * lum(ground) / (lum(c) * 0.70)).clamp(0.55, 1.08);
+        let c = c.map(|c| c * k);
+        let lo = [0, 1, 2].map(|i| c[i] * 0.40 + ground[i] * 0.55);
+        let up = ctx.terr.normal(x, z);
         let undergrowth = 0.012 + 0.00006 * b.bushes as f32;
         if kind < undergrowth && b.blade > 0.2 {
             let s = 0.45 + 0.55 * size;
@@ -1225,7 +1245,7 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
             for k in 0..3 {
                 let a = turn + k as f32 * 1.05;
                 let u = Vec3::new(a.cos(), 0.0, a.sin()) * s;
-                g.standing(p - Vec3::Y * 0.05, u, Vec3::Y * s * 1.15, CELL_FERN, lo, c, Vec3::Y, 0.5);
+                g.standing(p - Vec3::Y * 0.05, u, Vec3::Y * s * 1.15, CELL_FERN, lo, c, up, 0.5);
             }
             continue;
         }
@@ -1238,7 +1258,7 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
             let u = Vec3::new(a.cos(), 0.0, a.sin()) * w;
             // the two fans lean apart, so a tuft has body from above too
             let lean = Vec3::new(-a.sin(), 0.0, a.cos()) * h * (if k == 0 { 0.30 } else { -0.45 } - 0.25 * (tone - 0.5));
-            g.standing(p - Vec3::Y * 0.03, u, Vec3::Y * h + lean, cell, lo, hi, Vec3::Y, 0.55);
+            g.standing(p - Vec3::Y * 0.03, u, Vec3::Y * h + lean, cell, lo, hi, up, 0.55);
         }
     }
     g
@@ -1575,6 +1595,11 @@ pub fn build_water(landmarks: &[Landmark], terr: &Terrain) -> Vec<Mesh> {
     out
 }
 
+/// Colour and range of the murk around a camera under water.
+pub fn murk(night: bool) -> (Vec3, Vec2) {
+    (Vec3::new(0.07, 0.24, 0.26) * if night { 0.25 } else { 1.0 }, vec2(-1.5, 9.0))
+}
+
 /// Under the surface of a slab. Slabs are a few metres deep, so flying below
 /// an elevated pool stays dry.
 pub fn in_water(rects: &[WaterRect], p: Vec3) -> bool {
@@ -1663,6 +1688,14 @@ void main() {
     }
     // the sheet melts into the bank instead of cutting it
     alpha *= smoothstep(-0.04, 0.10, depth);
+
+    if (CamPos.y < wpos.y) {
+        // from below: daylight only comes through the window overhead
+        vec3 B = normalize(vec3(g.x * 3.0, 1.0, g.y * 3.0));
+        float window = smoothstep(0.58, 0.80, -dot(B, V));
+        col = mix(FogColor * 0.8, (SkyColor * 0.6 + SunColor * 0.4) * night, window);
+        alpha = 1.0;
+    }
 
     float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     f = f * f * (3.0 - 2.0 * f);
@@ -1858,7 +1891,7 @@ mod tests {
         let hall: Landmark = (Vec3::new(8.0, 3.0, 8.0), Vec3::new(8.0, 8.0, 16.0), GRAY);
         let deck: Landmark = (Vec3::new(24.0, 9.0, 8.0), Vec3::new(16.0, 1.0, 16.0), GRAY);
         let lake = WaterRect { x: 40.0, z: 8.0, hx: 8.0, hz: 8.0, top: 2.0 };
-        let ctx = GroundCtx { pal: &pal, terr: &t, landmarks: &[hall, deck], structs: &[], water: &[lake], pad: Vec3::new(56.0, 0.0, 8.0) };
+        let ctx = GroundCtx { pal: &pal, terr: &t, landmarks: &[hall, deck], structs: &[], water: &[lake], pad: Vec3::new(56.0, 0.0, 8.0), relief: &[], soil: [0.5; 3] };
         let total: usize = (0..4).map(|c| build_chunk(&ctx, c, 0, 3).v.len()).sum();
         assert!(total > 2000, "a meadow has grass: {total}");
         for v in build_chunk(&ctx, 0, 0, 3).v {
