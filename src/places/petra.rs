@@ -646,7 +646,7 @@ fn seats(b: &mut Build, pit: f32) {
     let turn = (-look).to_angle();
     let seg = 26;
     let p = |r: f32, i: usize, y: f32| {
-        let d = Vec2::from_angle(turn + (i as f32 / seg as f32 - 0.5) * 3.0) * r + mid;
+        let d = Vec2::from_angle(turn + (0.5 - i as f32 / seg as f32) * 3.0) * r + mid;
         Vec3::new(d.x, y, d.y)
     };
     for k in 0..ROWS {
@@ -660,9 +660,16 @@ fn seats(b: &mut Build, pit: f32) {
             b.quad([p(r0, i + 1, y0 - 0.4), p(r0, i, y0 - 0.4), p(r0, i, y1), p(r0, i + 1, y1)], [Vec2::ZERO; 4], Mat::Carved);
             b.quad([p(r0, i + 1, y1), p(r0, i, y1), p(r1, i, y1), p(r1, i + 1, y1)], [Vec2::ZERO; 4], Mat::Carved);
         }
-        for (i, e) in [(0, 0), (seg, 1)] {
-            let q = [p(r0, i, y0 - 3.0), p(r1, i, y0 - 3.0), p(r1, i, y0 + 0.62), p(r0, i, y0 + 0.62)];
-            b.quad(if e == 0 { q } else { [q[1], q[0], q[3], q[2]] }, [Vec2::ZERO; 4], Mat::Carved);
+        // both ends, and the blocks' sides along the stairs
+        let mut side = |i: usize, low: f32, first: bool| {
+            let q = [p(r0, i, low), p(r1, i, low), p(r1, i, y0 + 0.62), p(r0, i, y0 + 0.62)];
+            b.quad(if first { q } else { [q[1], q[0], q[3], q[2]] }, [Vec2::ZERO; 4], Mat::Carved);
+        };
+        side(0, y0 - 3.0, true);
+        side(seg, y0 - 3.0, false);
+        for i in (3..seg).step_by(5) {
+            side(i, y0 + 0.2, false);
+            side(i + 1, y0 + 0.2, true);
         }
     }
 }
@@ -679,5 +686,8 @@ pub fn probes() -> (Vec<(Vec3, Vec3)>, Vec<Vec3>) {
     open.push((f.at(0.0, 4.0, 14.0), f.at(0.0, 4.0, -16.0)));
     open.push((f.at(-5.0, 4.0, -2.6), f.at(5.0, 4.0, -2.6)));
     let shut = vec![f.at(0.0, 15.0, -1.0), f.at(7.0, 8.0, -0.05), f.at(10.0, 6.0, -3.0), f.at(0.0, 24.0, -1.9), f.at(0.0, 60.0, -12.0), at(600.0, -3.0)];
+    // under a seat of the theatre
+    let q = STAGE.0 - STAGE.1.normalize() * 25.4;
+    let shut = [shut, vec![Vec3::new(q.x, 41.0, q.y)]].concat();
     (open, shut)
 }
