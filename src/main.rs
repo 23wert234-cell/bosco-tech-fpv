@@ -22,6 +22,7 @@ mod capture;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
 mod nature;
+mod near;
 mod net;
 mod placement;
 mod voxel;
@@ -15781,6 +15782,7 @@ async fn main() {
     let mut was_wet = false;
     // where the drone was last frame, for the block collision
     let mut block_from = Vec3::ZERO;
+    let mut near = near::Near::default();
     let mut splash_n = 0u32;
     let blast_at: Option<u32> = std::env::var("TRYP_BLAST_AT").ok().and_then(|v| v.parse().ok());
     let water_drop: Option<u32> = std::env::var("TRYP_WATER_DROP").ok().and_then(|v| v.parse().ok());
@@ -18066,7 +18068,9 @@ async fn main() {
             // obstacles are hard bodies (issue #29); breakable ones snap or
             // topple when hit hard enough (issue #30)
             let vis_scale = DRONE_SPECS[set_drone_class].vis_scale;
-            for o in obstacles.iter_mut() {
+            near.update(drone.pos, obstacle_gen, &obstacles, &structs, &landmarks);
+            for &i in &near.obstacles {
+                let o = &mut obstacles[i];
                 let pre_v = drone.vel;
                 if o.collide_drone(&mut drone, vis_scale) {
                     let dv = (drone.vel - pre_v).length();
@@ -18093,13 +18097,8 @@ async fn main() {
                 drone.collide_blocks(from, vis_scale);
                 block_from = drone.pos;
             }
-            for s in &structs {
-                drone.collide_aabb_drone(s.c, s.h, vis_scale);
-            }
-            for l in &landmarks {
-                if !is_water(l) {
-                    drone.collide_aabb_drone(l.0, l.1 * 0.5, vis_scale);
-                }
+            for &(c, h) in &near.boxes {
+                drone.collide_aabb_drone(c, h, vis_scale);
             }
         }
         if let Some(mp) = mp_client.as_mut() {

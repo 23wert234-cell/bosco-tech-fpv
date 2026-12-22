@@ -55,6 +55,7 @@ struct Sim {
     time: f32,
     was_wet: bool,
     block_from: Vec3,
+    near: near::Near,
     spent: std::time::Duration,
 }
 
@@ -64,7 +65,7 @@ impl Sim {
         d.class = class;
         place_on_pad(&mut d, &w.terr);
         d.on_pad = false;
-        Sim { block_from: d.pos, d, time: 0.0, was_wet: false, spent: Default::default() }
+        Sim { block_from: d.pos, d, time: 0.0, was_wet: false, near: Default::default(), spent: Default::default() }
     }
 
     /// The physics part of the main loop.
@@ -91,8 +92,9 @@ impl Sim {
         }
         self.was_wet = wet;
         let vis = DRONE_SPECS[d.class].vis_scale;
-        // NEAR-BEGIN
-        for o in w.obs.iter_mut() {
+        self.near.update(d.pos, 0, &w.obs, &w.structs, &w.lm);
+        for &i in &self.near.obstacles {
+            let o = &mut w.obs[i];
             let pre = d.vel;
             if o.collide_drone(d, vis) {
                 let dv = d.vel - pre;
@@ -101,22 +103,14 @@ impl Sim {
                 }
             }
         }
-        // NEAR-END
         if voxel::active() {
             let from = if self.block_from.distance(d.pos) < 6.0 { self.block_from } else { d.pos };
             d.collide_blocks(from, vis);
             self.block_from = d.pos;
         }
-        // BOX-BEGIN
-        for s in &w.structs {
-            d.collide_aabb_drone(s.c, s.h, vis);
+        for &(c, h) in &self.near.boxes {
+            d.collide_aabb_drone(c, h, vis);
         }
-        for l in &w.lm {
-            if !is_water(l) {
-                d.collide_aabb_drone(l.0, l.1 * 0.5, vis);
-            }
-        }
-        // BOX-END
         self.spent += begin.elapsed();
         self.time += dt;
     }
