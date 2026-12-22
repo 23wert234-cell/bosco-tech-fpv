@@ -153,9 +153,8 @@ impl VoteState {
         let c = self.counts();
         let eff_online = online.max(1);
         let needed = needed_votes(eff_online);
-        let solo = eff_online <= 1;
         format!(
-            "{{\"mode\":\"{mode}\",\"current\":\"{}\",\"candidates\":[\"{}\",\"{}\",\"{}\"],\"votes\":[{},{},{}],\"online\":{eff_online},\"needed\":{needed},\"solo_control\":{solo},\"changed\":{changed}}}\n",
+            "{{\"mode\":\"{mode}\",\"current\":\"{}\",\"candidates\":[\"{}\",\"{}\",\"{}\"],\"votes\":[{},{},{}],\"online\":{eff_online},\"needed\":{needed},\"solo_control\":false,\"changed\":{changed}}}\n",
             self.current, self.candidates[0], self.candidates[1], self.candidates[2], c[0], c[1], c[2]
         )
     }
@@ -270,7 +269,7 @@ fn handle_client(
                     },
                 );
                 for (&other_id, other) in map.iter() {
-                    if other_id != id && other.room == room {
+                    if other_id != id && other.mode == req_mode && other.room == room {
                         out.extend_from_slice(&other.pkt);
                     }
                 }
@@ -301,26 +300,18 @@ fn handle_client(
                 break;
             }
         } else if method == "POST" && route == "/vote/set" {
-            let map_name = query_param(path, "map").unwrap_or("");
-            let (online, ok, json) = {
+            // Direct map overrides are disabled: all map changes go through the 3-choice vote.
+            let json = {
                 let mut map = peers.lock().unwrap();
                 map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
                 let online = count_mode_peers(&map, &req_mode);
                 let mut vmap = votes.lock().unwrap();
                 let v = vmap.entry(req_mode.clone()).or_insert_with(VoteState::new);
                 v.prune_voters(&map, &req_mode);
-                let ok = v.set_solo(map_name, online);
-                (online, ok, v.to_json(&req_mode, online, ok))
-            };
-            let status = if ok {
-                "200 OK"
-            } else if online > 1 {
-                "403 Forbidden"
-            } else {
-                "400 Bad Request"
+                v.to_json(&req_mode, online, false)
             };
             let hdr = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
+                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
                 json.len()
             );
             if stream.write_all(hdr.as_bytes()).is_err() || stream.write_all(json.as_bytes()).is_err() {

@@ -14684,8 +14684,8 @@ impl MpClient {
     }
 }
 
-fn mp_should_switch_map(last_map: Option<&str>, server_map: &str, cur_world: &str) -> bool {
-    last_map != Some(server_map) && server_map != cur_world
+fn mp_should_switch_map(_last_map: Option<&str>, server_map: &str, cur_world: &str) -> bool {
+    server_map != cur_world
 }
 
 fn mp_restart_allowed(in_mp: bool) -> bool {
@@ -17574,6 +17574,7 @@ async fn main() {
                         let mut it = ck.splitn(2, '/');
                         if let (Some(w), Some(c)) = (it.next(), it.next()) {
                             if let Some(wi) = worlds.iter().position(|x| x.world == w) {
+                                mp_client = None;
                                 sel_world = wi;
                                 let cl = course_list(&worlds[wi]);
                                 sel_course = cl.iter().position(|x| x == c).unwrap_or(0);
@@ -18105,7 +18106,7 @@ async fn main() {
             if let Some(mp) = mp_client.as_mut() {
                 let room_key = format!("{}:{mp_mode}", cur_pal.world);
                 mp.step(dt, world_hash_u32(&room_key), drone.pos, drone.rot, drone.rpm / RPM_FULL);
-                // Vote hotkeys while holding TAB in multiplayer (1/2/3 vote; M opens full map picker when solo online)
+                // Vote hotkeys while holding TAB in multiplayer (all map changes go through the 3-choice vote).
                 if !menu && cal_phase == 0 && is_key_down(KeyCode::Tab) {
                     if is_key_pressed(KeyCode::Key1) {
                         mp.cast_vote(0);
@@ -18119,20 +18120,13 @@ async fn main() {
                         mp.cast_vote(2);
                         mp_notice_txt = "VOTED FOR MAP #3".to_string();
                         mp_notice_t = 1.6;
-                    } else if is_key_pressed(KeyCode::M) && mp.vote.as_ref().map_or(true, |v| v.solo_control) {
-                        mp_pick_solo_map = true;
-                        list_free = false;
-                        menu = true;
-                        menu_sub = 1;
-                        menu_world = sel_world;
-                        menu_sel = 0;
                     }
                 }
-                // Apply server map changes from solo control or >= 51% vote automatically
+                // Apply server map changes so every pilot stays on the single active server map.
                 if mp.take_vote_rejected() {
                     mp_expect_map = None;
                     mp_last_map = mp.vote.as_ref().map(|v| v.current.clone());
-                    mp_notice_txt = "MAP CHANGE REJECTED — VOTE NEEDED (2+ ONLINE)".to_string();
+                    mp_notice_txt = "MAP CHANGES REQUIRE A VOTE ([TAB] + 1/2/3)".to_string();
                     mp_notice_t = 2.6;
                 }
                 if let Some(ref v) = mp.vote {
@@ -18149,23 +18143,21 @@ async fn main() {
                     };
                     if !waiting_for_pick {
                         let first_sync = mp_last_map.is_none();
-                        if mp_last_map.as_deref() != Some(v.current.as_str()) {
-                            let switch = mp_should_switch_map(mp_last_map.as_deref(), &v.current, &cur_pal.world);
-                            mp_last_map = Some(v.current.clone());
-                            if switch {
-                                if let Some(wi) = worlds.iter().position(|w| w.world == v.current) {
-                                    sel_world = wi;
-                                    sel_course = 0;
-                                    race_mode = if mp_mode == 0 { 0 } else { 1 };
-                                    start_race = true;
-                                    mp_notice_txt = if first_sync {
-                                        format!("SYNCED TO {}", v.current.to_uppercase())
-                                    } else {
-                                        format!("MAP CHANGED TO {}", v.current.to_uppercase())
-                                    };
-                                    mp_notice_t = 2.6;
-                                    eprintln!("mp: synced world to {} (first_sync={first_sync})", v.current);
-                                }
+                        let switch = mp_should_switch_map(mp_last_map.as_deref(), &v.current, &cur_pal.world);
+                        mp_last_map = Some(v.current.clone());
+                        if switch {
+                            if let Some(wi) = worlds.iter().position(|w| w.world == v.current) {
+                                sel_world = wi;
+                                sel_course = 0;
+                                race_mode = if mp_mode == 0 { 0 } else { 1 };
+                                start_race = true;
+                                mp_notice_txt = if first_sync {
+                                    format!("SYNCED TO {}", v.current.to_uppercase())
+                                } else {
+                                    format!("MAP CHANGED TO {}", v.current.to_uppercase())
+                                };
+                                mp_notice_t = 2.6;
+                                eprintln!("mp: synced world to {} (first_sync={first_sync})", v.current);
                             }
                         }
                     }
@@ -20865,8 +20857,8 @@ async fn main() {
                 if let Some(ref v) = mp.vote {
                     let vy = py + ph - 118.0;
                     draw_line(px + 14.0, vy, px + pw - 14.0, vy, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
-                    let vhdr = if v.solo_control {
-                        "MAP CHANGE (SOLO CONTROL)  ·  [1]/[2]/[3] OR [M] PICK ANY MAP".to_string()
+                    let vhdr = if v.online <= 1 {
+                        format!("MAP VOTE ({}/{} NEEDED)  ·  PRESS [1] / [2] / [3]", v.needed, v.online)
                     } else {
                         format!("MAP VOTE (51% = {}/{} VOTES)  ·  PRESS [1] / [2] / [3]", v.needed, v.online)
                     };
@@ -25899,6 +25891,7 @@ mod all_worlds_identity_tests {
         assert!(mp_should_switch_map(None, "Fjordland", "QuarryValley"), "first sync joins active server map");
         assert!(!mp_should_switch_map(None, "QuarryValley", "QuarryValley"), "no reload if already on server map");
         assert!(mp_should_switch_map(Some("QuarryValley"), "Paris", "QuarryValley"), "vote change loads new map");
+        assert!(mp_should_switch_map(Some("Fjordland"), "Fjordland", "QuarryValley"), "drift back to server map");
         assert!(!mp_should_switch_map(Some("Paris"), "Paris", "Paris"));
         assert!(tab_list_open(true, false, 0, true));
         assert!(!tab_list_open(false, false, 0, true));
