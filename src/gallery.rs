@@ -13,34 +13,39 @@ const SS: usize = 3;
 
 /// One aircraft as separate meshes in body space (metres, real size).
 fn aircraft(class: usize, b: DroneBuild) -> Vec<Mesh> {
-    // CAD models where there are any, the procedural quad otherwise
-    let mut all: Vec<Mesh> = [
-        wing_model::body(class, b, 3.0),
-        wing_model::surfaces(class, b, 0.0, 0.0, 0.0),
-        wing_model::props(class, b, 0.0),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    if all.is_empty() {
-        all = vec![build_quad_mesh_custom(b, 25.0), build_props_custom(0.4, 0.0, b)];
-        let k = DRONE_SPECS[class].vis_scale;
-        all.iter_mut().flat_map(|m| &mut m.vertices).for_each(|v| v.position *= k);
-    }
+    // cameras look ahead on planes and up a little on multirotors
+    let tilt = if is_wing(class) { 3.0 } else { 25.0 };
+    let mut all = vec![
+        airframe::body_mesh(class, b, tilt).unwrap_or_else(|| build_quad_mesh_custom(b, tilt)),
+        airframe::props_mesh(class, 0.0, 0.0, b).unwrap_or_else(|| build_props_custom(0.4, 0.0, b)),
+    ];
+    let k = DRONE_SPECS[class].vis_scale;
+    all.iter_mut().flat_map(|m| &mut m.vertices).for_each(|v| v.position *= k);
     // a tail-dragger sits on its tail wheel
     if class == 12 {
         let r = Quat::from_rotation_x(13.9f32.to_radians());
         for v in all.iter_mut().flat_map(|m| &mut m.vertices) {
             v.position = r * v.position;
-            v.normal = (r * v.normal.truncate()).extend(0.0);
         }
     }
     all.into_iter().map(with_normals).collect()
 }
 
-/// Meshes without normals get flat ones.
-fn with_normals(m: Mesh) -> Mesh {
-    if m.vertices.iter().all(|v| v.normal.truncate().length_squared() > 0.1) {
+/// The game's meshes come without normals. Models share vertices exactly
+/// where they are smooth, so the faces around a vertex give its normal;
+/// the procedural meshes list every face once per side and get flat ones.
+fn with_normals(mut m: Mesh) -> Mesh {
+    let mut sum = vec![Vec3::ZERO; m.vertices.len()];
+    for t in m.indices.chunks_exact(3) {
+        let p = [0, 1, 2].map(|i| m.vertices[t[i] as usize].position);
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        t.iter().for_each(|&i| sum[i as usize] += n);
+    }
+    let known = sum.iter().filter(|n| n.length_squared() > 1e-24).count();
+    if known * 10 > sum.len() * 9 {
+        for (v, n) in m.vertices.iter_mut().zip(sum) {
+            v.normal = n.try_normalize().unwrap_or(Vec3::Y).extend(1.0);
+        }
         return m;
     }
     let mut out = Mesh { vertices: Vec::with_capacity(m.indices.len()), indices: Vec::new(), texture: None };

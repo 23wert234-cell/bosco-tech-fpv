@@ -1,24 +1,9 @@
 //! Moving surfaces and sizes of the fixed-wing models (`tools/cad/fixed_wings.py`).
-use super::airframe::{model, Mat, Model};
+use super::airframe::model;
 use super::*;
 
 /// Most a control surface turns, in radians.
 const THROW: f32 = 25.0 * std::f32::consts::PI / 180.0;
-
-/// The coarse version of an aircraft for other players' machines.
-pub fn far_model(class: usize) -> Option<&'static Model> {
-    static MODELS: std::sync::OnceLock<Vec<Option<Model>>> = std::sync::OnceLock::new();
-    let bytes = |c| -> Option<&'static [u8]> {
-        match c {
-            9 => Some(include_bytes!("../assets/models/flying_wing_far.baf")),
-            10 => Some(include_bytes!("../assets/models/pylon_racer_far.baf")),
-            11 => Some(include_bytes!("../assets/models/explorer_glider_far.baf")),
-            12 => Some(include_bytes!("../assets/models/twin_bush_far.baf")),
-            _ => None,
-        }
-    };
-    MODELS.get_or_init(|| (0..DRONE_SPECS.len()).map(|c| bytes(c).and_then(Model::parse)).collect()).get(class)?.as_ref()
-}
 
 /// Angle of a control surface (positive: trailing edge down, rudder to the
 /// right) for deflections -1..1. ail > 0 rolls right, elev > 0 puts the
@@ -38,97 +23,21 @@ pub fn deflection(class: usize, part: &str, ail: f32, elev: f32, rud: f32) -> Op
     Some(d.clamp(-1.0, 1.0) * THROW)
 }
 
-/// Collects model parts into one mesh, lit from above and slightly ahead.
-/// Vertices carry their normal for shaders that light them again.
-struct Shaded {
-    build: DroneBuild,
-    mesh: Mesh,
-}
-
-impl Shaded {
-    fn new(build: DroneBuild) -> Self {
-        Shaded { build: build.clamped(), mesh: Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None } }
-    }
-
-    fn add(&mut self, p: &airframe::Part, at: Mat4) {
-        let c = p.mat.color(self.build);
-        let base = self.mesh.vertices.len();
-        if base + p.pos.len() > u16::MAX as usize {
-            return;
-        }
-        let light = vec3(0.35, 0.85, -0.39);
-        for (v, n) in p.pos.iter().zip(&p.normal) {
-            let n = at.transform_vector3(*n);
-            let k = if p.mat == Mat::Led { 1.0 } else { 0.50 + 0.12 * n.y + 0.40 * n.dot(light).max(0.0) };
-            let mut vert = Vertex::new2(at.transform_point3(*v), vec2(0.5, 0.5), Color::new((c[0] * k).min(1.0), (c[1] * k).min(1.0), (c[2] * k).min(1.0), 1.0));
-            vert.normal = n.extend(0.0);
-            self.mesh.vertices.push(vert);
-        }
-        self.mesh.indices.extend(p.tris.iter().map(|t| t + base as u16));
-    }
-}
-
-fn surfaces_of(m: &Model, class: usize, build: DroneBuild, ail: f32, elev: f32, rud: f32) -> Mesh {
-    let mut s = Shaded::new(build);
-    for p in &m.parts {
-        if let Some(a) = deflection(class, &p.name, ail, elev, rud) {
-            let turn = Mat4::from_translation(p.pivot) * Mat4::from_axis_angle(p.axis.normalize_or(Vec3::X), a) * Mat4::from_translation(-p.pivot);
-            s.add(p, turn);
-        }
-    }
-    s.mesh
-}
-
 /// The control surfaces alone, turned by the given deflections (-1..1, see
-/// `deflection`). None for multirotors.
+/// `deflection`), for drawing scaled by `vis_scale`. None for multirotors.
+/// `airframe::body_mesh` has them too, in neutral.
 pub fn surfaces(class: usize, build: DroneBuild, ail: f32, elev: f32, rud: f32) -> Option<Mesh> {
-    is_wing(class).then(|| model(class))?.map(|m| surfaces_of(m, class, build, ail, elev, rud))
-}
-
-/// Everything that stands still: body, the chosen camera, the flight camera.
-pub fn body(class: usize, build: DroneBuild, cam_tilt_deg: f32) -> Option<Mesh> {
-    is_wing(class).then(|| model(class))?.map(|m| body_of(m, build, cam_tilt_deg))
-}
-
-/// Body, surfaces in neutral and all, of the coarse model.
-pub fn far(class: usize, build: DroneBuild) -> Option<Mesh> {
-    let m = far_model(class)?;
-    let mut mesh = body_of(m, build, 0.0);
-    let s = surfaces_of(m, class, build, 0.0, 0.0, 0.0);
-    let base = mesh.vertices.len() as u16;
-    mesh.vertices.extend(s.vertices);
-    mesh.indices.extend(s.indices.iter().map(|i| i + base));
-    Some(mesh)
-}
-
-fn body_of(m: &Model, build: DroneBuild, cam_tilt_deg: f32) -> Mesh {
-    let mut s = Shaded::new(build);
-    let cam = ["cam0", "cam1", "cam2"][s.build.cam_mount];
-    for p in &m.parts {
-        let tilt = match p.name.as_str() {
-            "body" => 0.0,
-            "fpv" => cam_tilt_deg,
-            n if n == cam => cam_tilt_deg * 0.85,
-            _ => continue,
-        };
-        let turn = Mat4::from_translation(p.pivot) * Mat4::from_rotation_x(tilt.to_radians()) * Mat4::from_translation(-p.pivot);
-        s.add(p, turn);
-    }
-    s.mesh
-}
-
-/// All propellers standing still at an angle.
-pub fn props(class: usize, build: DroneBuild, spin: f32) -> Option<Mesh> {
     let m = is_wing(class).then(|| model(class))??;
-    let mut s = Shaded::new(build);
-    let name = ["prop3", "prop2", "prop4"][s.build.prop_style];
-    for (k, hub) in m.parts.iter().filter(|p| p.name == "hub").enumerate() {
-        let turn = Quat::from_rotation_arc(Vec3::Y, hub.axis.normalize_or(Vec3::Y)) * Quat::from_rotation_y(spin + k as f32);
-        for p in m.parts.iter().filter(|p| p.name == name) {
-            s.add(p, Mat4::from_rotation_translation(turn, hub.pivot));
-        }
+    let (b, k) = (build.clamped(), 1.0 / DRONE_SPECS[class].vis_scale);
+    let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
+    for p in &m.parts {
+        let Some(a) = deflection(class, &p.name, ail, elev, rud) else { continue };
+        let turn = Quat::from_axis_angle(p.axis.normalize_or(Vec3::X), a);
+        let base = mesh.vertices.len() as u16;
+        mesh.vertices.extend(p.pos.iter().zip(&p.normal).map(|(&v, &n)| Vertex::new2((p.pivot + turn * (v - p.pivot)) * k, vec2(0.5, 0.5), airframe::shade(p.mat.color(b), p.mat, turn * n, 1.0, 1.0))));
+        mesh.indices.extend(p.tris.iter().map(|t| t + base));
     }
-    Some(s.mesh)
+    Some(mesh)
 }
 
 /// Lowest and highest corner of the airframe, propeller discs left out.
@@ -156,6 +65,7 @@ pub fn half_size(class: usize) -> Option<Vec3> {
 
 #[cfg(test)]
 mod tests {
+    use super::airframe::{body_mesh, coarse_model as far_model, far_body_mesh, props_mesh, Model};
     use super::*;
 
     const WINGS: [(usize, f32); 4] = [(9, 0.9), (10, 0.7), (11, 1.6), (12, 1.2)];
@@ -263,7 +173,7 @@ mod tests {
     fn meshes_are_complete() {
         let b = DroneBuild::default();
         for (c, _) in WINGS {
-            for m in [body(c, b, 25.0), surfaces(c, b, 0.3, -0.5, 1.0), props(c, b, 0.4), far(c, b)] {
+            for m in [body_mesh(c, b, 25.0), surfaces(c, b, 0.3, -0.5, 1.0), props_mesh(c, 0.4, 0.0, b), far_body_mesh(c, b, 0.0)] {
                 let m = m.unwrap();
                 assert!(m.indices.len() > 300 && m.vertices.len() < u16::MAX as usize);
                 assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));

@@ -13534,6 +13534,18 @@ fn build_quad_mesh_custom(build: DroneBuild, cam_tilt_deg: f32) -> Mesh {
     Mesh { vertices: g.vs, indices: g.is, texture: None }
 }
 
+/// The airframe as drawn, its coarse version for other players, and its fit
+/// on the preview turntable; procedural where there is no CAD model.
+fn drone_meshes(class: usize, build: DroneBuild, cam_tilt_deg: f32) -> (StaticMesh, StaticMesh, (f32, f32)) {
+    let near = airframe::body_mesh(class, build, cam_tilt_deg).unwrap_or_else(|| build_quad_mesh_custom(build, cam_tilt_deg));
+    let far = airframe::far_body_mesh(class, build, cam_tilt_deg).unwrap_or_else(|| build_quad_mesh_custom(build, cam_tilt_deg));
+    (StaticMesh::new(&near), StaticMesh::new(&far), airframe::preview_fit(class, &near))
+}
+
+fn drone_props(class: usize, spin: f32, rpm_frac: f32, build: DroneBuild) -> Mesh {
+    airframe::props_mesh(class, spin, rpm_frac, build).unwrap_or_else(|| build_props_custom(spin, rpm_frac, build))
+}
+
 /// motor distance from the centre (m): 5" frame, ~220 mm motor-to-motor
 const QUAD_ARM: f32 = 0.11;
 /// prop radius (m): 5" props
@@ -15373,8 +15385,8 @@ async fn main() {
         set_night = true;
         set_tod = 5;
     }
-    let mut quad_mesh_key = (set_drone_build, set_cam_tilt);
-    let mut quad_mesh = StaticMesh::new(&build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]));
+    let mut quad_mesh_key = (set_drone_class, set_drone_build, set_cam_tilt);
+    let (mut quad_mesh, mut far_quad_mesh, mut quad_fit) = drone_meshes(set_drone_class, set_drone_build, CAM_TILTS[set_cam_tilt]);
     let pilot_mesh = StaticMesh::new(&build_pilot_mesh());
     let mut cur_pal = palette_for("QuarryValley");
     apply_time_of_day(&mut cur_pal, set_tod);
@@ -19890,10 +19902,10 @@ async fn main() {
                 }
             }
         }
-        // rebuild customized 3D airframe whenever build options or camera tilt change
-        if quad_mesh_key != (set_drone_build, set_cam_tilt) {
-            quad_mesh_key = (set_drone_build, set_cam_tilt);
-            quad_mesh = StaticMesh::new(&build_quad_mesh_custom(set_drone_build, CAM_TILTS[set_cam_tilt]));
+        // rebuild customized 3D airframe whenever the class, build options or camera tilt change
+        if quad_mesh_key != (set_drone_class, set_drone_build, set_cam_tilt) {
+            quad_mesh_key = (set_drone_class, set_drone_build, set_cam_tilt);
+            (quad_mesh, far_quad_mesh, quad_fit) = drone_meshes(set_drone_class, set_drone_build, CAM_TILTS[set_cam_tilt]);
         }
         // Kamikaze moving ground targets (cars, SUVs, vans, trucks, buses)
         if mp_client.is_some() && mp_mode == 2 {
@@ -19921,13 +19933,14 @@ async fn main() {
         // Remote multiplayer drones (share one props mesh per frame instead of rebuilding per peer)
         if let Some(mp) = &mp_client {
             if !mp.peers.is_empty() {
-                let p_props = build_props_custom(get_time() as f32 * 40.0, 0.45, set_drone_build);
+                let p_props = airframe::far_props_mesh(set_drone_class, get_time() as f32 * 40.0, 0.45, set_drone_build)
+                    .unwrap_or_else(|| build_props_custom(get_time() as f32 * 40.0, 0.45, set_drone_build));
                 let vs = DRONE_SPECS[set_drone_class].vis_scale;
                 for peer in mp.peers.values() {
                     let pm = Mat4::from_rotation_translation(peer.rot, peer.pos)
                         * Mat4::from_scale(Vec3::splat(vs));
                     unsafe { get_internal_gl() }.quad_gl.push_model_matrix(pm);
-                    quad_mesh.draw();
+                    far_quad_mesh.draw();
                     draw_mesh(&p_props);
                     unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
                 }
@@ -19938,12 +19951,12 @@ async fn main() {
         if !fpv_view || drone.finished {
             let model = Mat4::from_rotation_translation(shown.rot, shown.pos)
                 * Mat4::from_scale(Vec3::splat(DRONE_SPECS[set_drone_class].vis_scale));
-            let props = build_props_custom(shown.prop, shown.rpm / RPM_FULL, set_drone_build);
+            let props = drone_props(set_drone_class, shown.prop, shown.rpm / RPM_FULL, set_drone_build);
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(model);
             quad_mesh.draw();
             draw_mesh(&props);
             // nav LEDs (issue #40): custom LED color or classic front-red / rear-green at night
-            if set_night && set_drone_build.led_col != 5 {
+            if set_night && set_drone_build.led_col != 5 && !is_wing(set_drone_class) {
                 let lc = LED_COLORS[set_drone_build.led_col];
                 for (k, a) in motor_angles(set_drone_build.frame_style).into_iter().enumerate() {
                     let led = if k < 2 {
@@ -19951,12 +19964,9 @@ async fn main() {
                     } else {
                         Color::new((lc[0] * 0.6 + 0.4).min(1.0), (lc[1] * 0.8 + 0.2).min(1.0), lc[2], 1.0)
                     };
-                    draw_cube(
-                        Vec3::new(a.sin() * QUAD_ARM, 0.031, a.cos() * QUAD_ARM),
-                        Vec3::new(0.02, 0.02, 0.02),
-                        None,
-                        led,
-                    );
+                    // on the arm's end where there is a model: its motor stands at the hub
+                    let (r, y, size) = if airframe::model(set_drone_class).is_some() { (QUAD_ARM * 1.13, 0.006, 0.013) } else { (QUAD_ARM, 0.031, 0.02) };
+                    draw_cube(Vec3::new(a.sin() * r, y, a.cos() * r), Vec3::splat(size), None, led);
                 }
             }
             unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
@@ -20075,12 +20085,14 @@ async fn main() {
             };
             set_camera(&p_cam);
             clear_background(Color::new(0.06, 0.08, 0.11, 1.0));
-            draw_cylinder(Vec3::new(0.0, -0.025, 0.0), 0.22, 0.23, 0.014, None, Color::new(0.12, 0.14, 0.18, 1.0));
-            draw_cylinder_wires(Vec3::new(0.0, -0.017, 0.0), 0.21, 0.21, 0.002, None, Color::new(0.26, 0.55, 0.45, 0.6));
-            draw_cylinder_wires(Vec3::new(0.0, -0.017, 0.0), 0.14, 0.14, 0.002, None, Color::new(0.20, 0.28, 0.34, 0.5));
-            let vis = DRONE_SPECS[set_drone_class].vis_scale.clamp(0.75, 1.35);
+            // the stand is just under the lowest part (battery, legs)
+            let (vis, low) = quad_fit;
+            draw_cylinder(Vec3::new(0.0, low - 0.018, 0.0), 0.22, 0.23, 0.014, None, Color::new(0.12, 0.14, 0.18, 1.0));
+            draw_cylinder_wires(Vec3::new(0.0, low - 0.0035, 0.0), 0.21, 0.21, 0.002, None, Color::new(0.26, 0.55, 0.45, 0.6));
+            draw_cylinder_wires(Vec3::new(0.0, low - 0.0035, 0.0), 0.14, 0.14, 0.002, None, Color::new(0.20, 0.28, 0.34, 0.5));
             let p_model = Mat4::from_scale(Vec3::splat(vis));
-            let p_props = build_props_custom(
+            let p_props = drone_props(
+                set_drone_class,
                 preview_prop_ang,
                 if preview_spin { 0.45 } else { 0.0 },
                 set_drone_build,
