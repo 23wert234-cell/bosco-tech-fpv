@@ -29,6 +29,7 @@ unsafe extern "C" {
     fn plat_ready();
     fn plat_was_hidden() -> bool;
     fn plat_slow_gpu() -> bool;
+    fn plat_flying(on: bool);
     fn plat_pad(i: usize, axes: *mut f32, buttons: *mut u32) -> i32;
     fn plat_pad_name(i: usize) -> i32;
     fn plat_ws_open(url: *const u8, n: usize) -> u32;
@@ -277,13 +278,14 @@ pub fn first_run(mut o: super::Opts) -> super::Opts {
 }
 
 /// Once per frame: controllers into the statics the Linux thread fills on the
-/// desktop. True when the page was hidden since the last frame.
-pub fn frame() -> bool {
+/// desktop. `flying` shows the touch sticks. True when the page was hidden since the last frame.
+pub fn frame(flying: bool) -> bool {
     use super::{PAD_BTNS, PAD_MAX, PAD_RANGE, PAD_RAW};
     use ::std::sync::atomic::Ordering::Relaxed;
     thread_local! {
         static LAST: RefCell<[Option<([i16; 8], u32)>; 4]> = const { RefCell::new([None; 4]) };
     }
+    unsafe { plat_flying(flying) };
     let mut open = 0;
     LAST.with_borrow_mut(|last| {
         for (i, last) in last.iter_mut().enumerate() {
@@ -299,6 +301,10 @@ pub fn frame() -> bool {
             let (was, was_btns) = last.replace((now, btns)).unwrap_or(([0; 8], 0));
             if fresh {
                 PAD_RANGE.lock().unwrap()[..(n as usize).min(8)].fill(32767.0);
+                if n == 4 {
+                    // the browser's standard layout always uses the full range
+                    PAD_MAX.lock().unwrap()[..4].fill(32767.0);
+                }
             }
             // like joydev events: only what changed, so an idle second pad
             // does not hold the sticks of the first

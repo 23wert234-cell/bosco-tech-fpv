@@ -137,6 +137,11 @@ cargo run --release
 - **Controllers & FPV radios**: `src/main.rs` includes a zero-dependency `winmm.dll` (`joyGetPosEx`) backend under `#[cfg(target_os = "windows")]` that polls USB HID gamepads and FPV radios (`JOYSTICKID1..15`), alongside the Linux `/dev/input/js*` backend.
 - **Verification status**: Cross-platform `winmm.dll` support is compiled in. The whole crate (including the `cfg(target_os = "windows")` paths) also passes `cargo check --release --target x86_64-pc-windows-gnu` with zero warnings of our own, and the winmm backend now shares the unix pad-unplug bookkeeping. A GitHub Actions workflow that builds and tests on `windows-latest` is prepared but not yet landed: the repo token lacks the `workflow` scope, so every write path under `.github/workflows/` 404s. Full end-to-end verification on a physical Windows PC (DPI scaling, WASAPI audio, and live controller run) is still pending (#233).
 
+### In the browser
+
+`docker compose up -d --build bosco-web`, then open http://127.0.0.1:8090.
+More in [web/README.md](web/README.md).
+
 ### Updating the game
 
 The game updates itself with git — there is no installer and nothing else to

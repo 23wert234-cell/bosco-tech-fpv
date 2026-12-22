@@ -16060,7 +16060,7 @@ async fn main() {
     }
     loop {
         #[cfg(target_arch = "wasm32")]
-        if platform::frame() && !menu && cal_phase == 0 {
+        if platform::frame(!menu && !paused && cal_phase == 0) && !menu && cal_phase == 0 {
             paused = true; // the page was in the background
         }
         if frame <= 8 {

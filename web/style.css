@@ -22,6 +22,15 @@ button { padding: .45rem 1rem; border: 1px solid #3a3f4c; border-radius: 6px; ba
 button:hover { border-color: #f26b1a; }
 button:focus-visible { outline: 2px solid #f26b1a; outline-offset: 2px; }
 
+#touch { position: fixed; inset: auto 0 0; display: flex; justify-content: space-between; align-items: flex-end; padding: 1rem max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); pointer-events: none; user-select: none; -webkit-user-select: none; }
+#touch > * { pointer-events: auto; touch-action: none; }
+.stick { width: min(42vh, 30vw); aspect-ratio: 1; display: grid; place-items: center; border: 1px solid #fff5; border-radius: 12%; background: #0003; }
+.stick i { width: 33.34%; aspect-ratio: 1; border-radius: 50%; background: #f26b1acc; }
+#touch.menu .stick { visibility: hidden; }
+#touch.menu .keys button:not(.m), #touch:not(.menu) .keys .m { display: none; }
+.keys { display: flex; gap: .4rem; }
+.keys button { background: #171a21a0; font-size: .8rem; }
+
 #tools { position: fixed; top: .6rem; right: .6rem; display: flex; gap: .5rem; opacity: 0; pointer-events: none; transition: opacity .2s; }
 #tools.on, #tools:focus-within { opacity: 1; pointer-events: auto; }
 #tools button { background: #171a21d9; font-size: .85rem; }

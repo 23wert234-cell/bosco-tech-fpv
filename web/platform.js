@@ -101,6 +101,61 @@ try {
 let pads = [];
 const PAD_AXES = 8;
 
+function all_pads() {
+    const p = navigator.getGamepads ? [...navigator.getGamepads()] : [];
+    if (touch_ui && touch_ui.pad.connected) {
+        const free = p.findIndex(g => !g);
+        p[free < 0 ? p.length : free] = touch_ui.pad;
+    }
+    return p;
+}
+
+/** Two sticks and a few keys for touch screens, passed on as a controller.
+ * Like on a radio the throttle stays where the thumb left it. */
+function make_touch_ui() {
+    const box = $("touch"), pad = { id: "Touch sticks", connected: false, axes: [0, 0, 0, 0], buttons: [] };
+    [...box.querySelectorAll(".stick")].forEach((el, side) => {
+        const knob = el.firstElementChild, throttle = side === 0;
+        let id = null, x = 0, y = throttle ? 1 : 0;
+        const put = () => {
+            pad.axes[side * 2] = x;
+            pad.axes[side * 2 + 1] = throttle ? (y - 1) / 2 : y;
+            knob.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
+        };
+        const move = e => {
+            if (e.pointerId !== id) return;
+            const r = el.getBoundingClientRect(), k = v => Math.max(-1, Math.min(1, v * 3)); // the knob is a third of the field
+            x = k((e.clientX - r.left) / r.width - .5);
+            y = k((e.clientY - r.top) / r.height - .5);
+            put();
+        };
+        const release = e => {
+            if (e && e.pointerId !== id) return;
+            id = null; x = 0;
+            if (!throttle || !e) y = throttle ? 1 : 0;
+            put();
+        };
+        el.onpointerdown = e => { id = e.pointerId; el.setPointerCapture(id); move(e); };
+        el.onpointermove = move;
+        el.onpointerup = el.onpointercancel = release;
+        el.reset = release;
+        put();
+    });
+    box.querySelectorAll("button").forEach(b => {
+        const key = type => e => { e.preventDefault(); canvas.dispatchEvent(new KeyboardEvent(type, { code: b.dataset.key, key: b.dataset.key })); };
+        b.onpointerdown = key("keydown");
+        b.onpointerup = b.onpointercancel = key("keyup");
+    });
+    box.hidden = false;
+    return { on: false, pad, show(on) {
+        this.on = on;
+        box.classList.toggle("menu", !on);
+        if (on) pad.connected = true;
+        else box.querySelectorAll(".stick").forEach(s => s.reset());
+    } };
+}
+let touch_ui = null;
+
 // ---- WebSocket ----
 
 const sockets = new Map();
@@ -110,7 +165,12 @@ const WS_BACKLOG = 1 << 20;
 // ---- screenshots and video ----
 
 const shot = { canvas: document.createElement("canvas") };
+// One small canvas and its stream feed every running recorder.
+let feed = null;
 let rec = null;
+// INSTANT REPLAY: a MediaRecorder cannot forget its beginning, so two run half
+// a period apart and the older one always holds at least the last `secs`.
+const replay = { secs: 0, runs: [] };
 const rec_notes = [];
 const MAX_VIDEO_H = 1080;
 
@@ -130,11 +190,12 @@ function save_blob(blob, name) {
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
-function start_recording(name) {
+function open_feed() {
+    if (feed) return feed;
     const mime = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"]
         .find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
     const c = document.createElement("canvas");
-    if (!mime || !c.captureStream) return false;
+    if (!mime || !c.captureStream) return null;
     copy_frame(c, MAX_VIDEO_H);
     const stream = c.captureStream(60);
     let ear = null;
@@ -143,25 +204,74 @@ function start_recording(name) {
         audio_out.connect(ear);
         ear.stream.getAudioTracks().forEach(t => stream.addTrack(t));
     }
+    return feed = { c, stream, ear, mime, from: [canvas.width, canvas.height] };
+}
+
+function close_feed() {
+    if (!feed || rec || replay.runs.length) return;
+    if (feed.ear) audio_out.disconnect(feed.ear);
+    feed.stream.getTracks().forEach(t => t.stop());
+    feed = null;
+}
+
+function feed_frame() {
+    const { c, from } = feed, same = from[0] === canvas.width && from[1] === canvas.height;
+    if (same) return copy_frame(c, MAX_VIDEO_H);
+    // the window changed: the video keeps its size
+    const k = Math.min(c.width / canvas.width, c.height / canvas.height), w = canvas.width * k, h = canvas.height * k;
+    const g = c.getContext("2d");
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(canvas, (c.width - w) / 2, (c.height - h) / 2, w, h);
+}
+
+function start_run(bits) {
+    const f = open_feed();
+    if (!f) return null;
     let r;
     try {
-        r = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 16e6 });
+        r = new MediaRecorder(f.stream, { mimeType: f.mime, videoBitsPerSecond: bits });
+        const run = { r, parts: [], t0: performance.now(), mime: f.mime };
+        r.ondataavailable = e => e.data.size && run.parts.push(e.data);
+        r.onerror = e => rec_notes.push("RECORDING FAILED: " + (e.error ? e.error.name : ""));
+        r.start(1000);
+        return run;
     } catch (e) {
-        return false;
+        close_feed();
+        return null;
     }
-    const parts = [], file = name + (mime.startsWith("video/mp4") ? ".mp4" : ".webm");
-    r.ondataavailable = e => e.data.size && parts.push(e.data);
-    r.onerror = e => rec_notes.push("RECORDING FAILED: " + (e.error ? e.error.name : ""));
-    r.onstop = () => {
-        if (ear) audio_out.disconnect(ear);
-        stream.getTracks().forEach(t => t.stop());
-        if (!parts.length) return;
-        save_blob(new Blob(parts, { type: mime }), file);
+}
+
+/** Stop it; with a name, save what it holds. */
+function end_run(run, name) {
+    run.r.onstop = () => {
+        close_feed();
+        if (!name || !run.parts.length) return;
+        const file = name + (run.mime.startsWith("video/mp4") ? ".mp4" : ".webm");
+        save_blob(new Blob(run.parts, { type: run.mime }), file);
         rec_notes.push("SAVED TO DOWNLOADS: " + file);
     };
-    r.start(1000);
-    rec = { r, canvas: c };
-    return true;
+    if (run.r.state !== "inactive") run.r.stop();
+    else run.r.onstop();
+}
+
+function end_replay() {
+    replay.runs.splice(0).forEach(r => end_run(r));
+}
+
+function replay_frame() {
+    const now = performance.now(), age = r => (now - r.t0) / 1000, { runs, secs } = replay;
+    if (!secs) return;
+    if (feed && !rec && (feed.from[0] !== canvas.width || feed.from[1] !== canvas.height)) {
+        // start over at the new size
+        end_replay();
+        close_feed();
+    }
+    if (runs.length === 2 && age(runs[1]) >= secs) end_run(runs.shift());
+    if (!runs.length || runs.length === 1 && age(runs[0]) >= secs) {
+        const r = start_run(8e6);
+        if (r) runs.push(r);
+        else { replay.secs = 0; rec_notes.push("THIS BROWSER CANNOT RECORD VIDEO"); }
+    }
 }
 
 // ---- functions the game imports ----
@@ -213,6 +323,7 @@ Object.assign(importObject.env, {
     plat_ready() {
         $("load").hidden = true;
         $("tools").hidden = false;
+        if (matchMedia("(pointer: coarse)").matches) touch_ui = make_touch_ui();
         game_up();
         canvas.focus();
         document.documentElement.dataset.game = "ready";
@@ -223,8 +334,9 @@ Object.assign(importObject.env, {
         const name = String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
         return /swiftshader|llvmpipe|software|basic render|mali|adreno|powervr/i.test(name) || matchMedia("(pointer: coarse)").matches;
     },
+    plat_flying(on) { if (touch_ui && !!on !== touch_ui.on) touch_ui.show(!!on); },
     plat_pad(i, axes, buttons) {
-        if (i === 0) pads = navigator.getGamepads ? [...navigator.getGamepads()] : [];
+        if (i === 0) pads = all_pads();
         const g = pads[i];
         if (!g || !g.connected) return -1;
         const n = Math.min(g.axes.length, PAD_AXES);
@@ -235,7 +347,7 @@ Object.assign(importObject.env, {
         return n;
     },
     plat_pad_name(i) {
-        const g = navigator.getGamepads && navigator.getGamepads()[i];
+        const g = all_pads()[i];
         return give(g ? g.id.replace(/\s*\(.*$/, "").toUpperCase() || "CONTROLLER" : null);
     },
 
@@ -280,9 +392,17 @@ Object.assign(importObject.env, {
         copy_frame(shot.canvas, Infinity);
         shot.canvas.toBlob(b => b && save_blob(b, name), "image/png");
     },
-    plat_rec_start: (p, n) => start_recording(text(p, n)),
-    plat_rec_frame() { if (rec) copy_frame(rec.canvas, MAX_VIDEO_H); },
-    plat_rec_stop() { if (rec) { rec.r.stop(); rec = null; } },
+    plat_rec_start: () => !!(rec = start_run(16e6)),
+    plat_rec_frame() { replay_frame(); if (feed) feed_frame(); },
+    plat_rec_stop(p, n) { const r = rec; rec = null; if (r) end_run(r, text(p, n)); },
+    plat_replay_set(secs) { end_replay(); close_feed(); replay.secs = secs; },
+    /** Seconds in the saved clip, 0 when there is none yet. */
+    plat_replay_save(p, n) {
+        const r = replay.runs.shift();
+        if (!r) return 0;
+        end_run(r, text(p, n));
+        return Math.ceil((performance.now() - r.t0) / 1000);
+    },
     plat_rec_note: () => give(rec_notes.shift()),
 
     // assets come from the boot pack instead of one request each

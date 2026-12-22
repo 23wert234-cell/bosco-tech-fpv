@@ -10,10 +10,22 @@ use std::sync::{Arc, Mutex};
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
     fn plat_shot(name: *const u8, n: usize);
-    fn plat_rec_start(name: *const u8, n: usize) -> bool;
+    fn plat_rec_start() -> bool;
     fn plat_rec_frame();
-    fn plat_rec_stop();
+    fn plat_rec_stop(name: *const u8, n: usize);
+    fn plat_replay_set(secs: u32);
+    fn plat_replay_save(name: *const u8, n: usize) -> u32;
     fn plat_rec_note() -> i32;
+}
+
+/// choices for INSTANT REPLAY, seconds; 0 is off
+pub const REPLAY_SECS: [u32; 5] = [0, 15, 30, 60, 120];
+
+pub fn replay_label(i: usize) -> String {
+    match REPLAY_SECS[i] {
+        0 => "OFF".to_string(),
+        s => format!("LAST {s} S"),
+    }
 }
 
 fn flush() {
@@ -53,6 +65,7 @@ pub fn screenshot(_dir: &'static str, notes: &Notes) {
 #[derive(Default)]
 pub struct Recorder {
     start: Option<std::time::Instant>,
+    replay: u32,
     pub notes: Notes,
 }
 
@@ -66,8 +79,7 @@ impl Recorder {
         if self.start.is_some() {
             self.close();
         } else {
-            let name = stem();
-            if unsafe { plat_rec_start(name.as_ptr(), name.len()) } {
+            if unsafe { plat_rec_start() } {
                 self.start = Some(std::time::Instant::now());
             } else {
                 self.notes.lock().unwrap().push("THIS BROWSER CANNOT RECORD VIDEO".into());
@@ -75,9 +87,26 @@ impl Recorder {
         }
     }
 
+    /// Turn the replay buffer on, off or to another length.
+    pub fn set_replay(&mut self, secs: u32) {
+        if std::mem::replace(&mut self.replay, secs) != secs {
+            unsafe { plat_replay_set(secs) };
+        }
+    }
+
+    /// Save what the replay buffer holds (at least its length, once it has
+    /// run that long); it keeps running.
+    pub fn save_replay(&mut self) {
+        let name = format!("{}_replay", stem());
+        let secs = unsafe { plat_replay_save(name.as_ptr(), name.len()) };
+        if secs > 0 {
+            self.notes.lock().unwrap().push(format!("SAVING THE LAST {secs} S"));
+        }
+    }
+
     /// Call once per frame when everything that belongs in the video is drawn.
     pub fn frame(&mut self) {
-        if self.start.is_some() {
+        if self.start.is_some() || self.replay > 0 {
             flush();
             unsafe { plat_rec_frame() };
         }
@@ -88,7 +117,8 @@ impl Recorder {
 
     pub fn close(&mut self) {
         if self.start.take().is_some() {
-            unsafe { plat_rec_stop() };
+            let name = stem();
+            unsafe { plat_rec_stop(name.as_ptr(), name.len()) };
         }
     }
 }
