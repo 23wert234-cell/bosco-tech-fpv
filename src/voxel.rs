@@ -2,9 +2,13 @@
 //!
 //! The blocks live in one grid that drawing, collision and Kamikaze blasts
 //! share. It is drawn in chunks of 32 x 32 columns at three levels of detail,
-//! meshed on a background thread as the camera moves.
+//! meshed on a background thread as the camera moves; the browser has none and
+//! meshes a little every frame instead.
 use super::*;
+#[cfg(target_arch = "wasm32")]
+use crate::platform::std;
 use std::collections::{HashMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, RwLock};
 
@@ -276,7 +280,17 @@ impl Grid {
 
     /// Bare land: heights, soil, sand, snow and water.
     fn land() -> Grid {
-        let mut g = Grid { b: vec![AIR; (W * D * H) as usize], top: vec![0; (W * D) as usize], lamps: Vec::new(), dirty: Vec::new() };
+        let mut g = Grid::empty();
+        g.shape(0, D);
+        g
+    }
+
+    fn empty() -> Grid {
+        Grid { b: vec![AIR; (W * D * H) as usize], top: vec![0; (W * D) as usize], lamps: Vec::new(), dirty: Vec::new() }
+    }
+
+    /// `n` rows of land from row `z0` on.
+    fn shape(&mut self, z0: i32, n: i32) {
         let ss = |t: f32| {
             let t = t.clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
@@ -321,7 +335,7 @@ impl Grid {
                 top[x as usize] = h as u8;
             }
         };
-        let rows = g.b.chunks_mut((W * H) as usize).zip(g.top.chunks_mut(W as usize)).enumerate();
+        let rows = self.b.chunks_mut((W * H) as usize).zip(self.top.chunks_mut(W as usize)).enumerate().skip(z0 as usize).take(n as usize);
         #[cfg(target_arch = "wasm32")]
         rows.for_each(|(z, (b, top))| row(z as i32, b, top));
         #[cfg(not(target_arch = "wasm32"))]
@@ -339,7 +353,6 @@ impl Grid {
                 }
             });
         }
-        g
     }
 
     /// Winding caves wide enough to fly, lit by lamps.
@@ -773,11 +786,37 @@ impl Grid {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    /// land made by `prepare` for the next `enter`
+    static LAND: std::cell::RefCell<Option<Grid>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Make the land ahead of `enter`, a slice per frame, behind a loading bar.
+/// The old world goes first: two of them would take 120 MB.
+#[cfg(target_arch = "wasm32")]
+pub async fn prepare(field: &mut Field) {
+    leave();
+    *field = Field::default();
+    let mut g = Grid::empty();
+    for z in (0..D).step_by(CHUNK as usize) {
+        crate::platform::loading("LOADING WORLD", z as f32 / D as f32 * 0.5);
+        next_frame().await;
+        g.shape(z, CHUNK);
+    }
+    crate::platform::loading("LOADING WORLD", 0.5);
+    next_frame().await;
+    LAND.set(Some(g));
+}
+
 /// Build the world for a course and make it the active one. The gates are
 /// set down on the land; returns the start pad and its yaw.
 pub fn enter(gates: &mut [Gate]) -> (Terrain, Vec3, f32) {
     let t0 = std::time::Instant::now();
     set_active_map_bounds(OX as f32, OZ as f32, W as f32, D as f32);
+    #[cfg(target_arch = "wasm32")]
+    let mut g = LAND.take().unwrap_or_else(Grid::land);
+    #[cfg(not(target_arch = "wasm32"))]
     let mut g = Grid::land();
     // gates ride over the land's average height, so the line between them
     // stays gentle and cuts through hills
@@ -1100,66 +1139,68 @@ fn build(g: &Grid, cx: i32, cz: i32, s: i32, sun: Vec3) -> Built {
 const LODS: [i32; 3] = [1, 2, 4];
 type Key = (i32, i32, usize);
 
-/// The chunks on the graphics card, and the thread that builds them.
+/// The chunks on the graphics card, and natively the thread that builds them.
 #[derive(Default)]
 pub struct Field {
     id: u32,
     sun: Vec3,
     have: HashMap<Key, [Option<StaticMesh>; 2]>,
     atlas: Option<Texture2D>,
+    #[cfg(not(target_arch = "wasm32"))]
     asked: HashSet<Key>,
-    /// changed since they were asked for
+    /// changed since they were asked for (built, in the browser)
     stale: HashSet<Key>,
     grid: Option<Arc<RwLock<Grid>>>,
+    #[cfg(not(target_arch = "wasm32"))]
     jobs: Option<Sender<Key>>,
+    #[cfg(not(target_arch = "wasm32"))]
     done: Option<Receiver<(Key, Built)>>,
+    /// seconds of meshing still to be made up for
+    #[cfg(target_arch = "wasm32")]
+    debt: f32,
 }
 
 impl Field {
     /// Start over for a new world or another sun.
+    #[cfg(not(target_arch = "wasm32"))]
     fn reset(&mut self, id: u32, grid: Arc<RwLock<Grid>>, sun: Vec3) {
         *self = Field { id, sun, grid: Some(grid.clone()), atlas: self.atlas.take(), ..Default::default() };
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (jobs, todo) = channel::<Key>();
-            let (tx, done) = channel();
-            (self.jobs, self.done) = (Some(jobs), Some(done));
-            // ends when this field forgets its side of the channels
-            std::thread::spawn(move || {
-                for k in todo {
-                    let built = build(&grid.read().unwrap(), k.0, k.1, LODS[k.2], sun);
-                    if tx.send((k, built)).is_err() {
-                        break;
-                    }
+        let (jobs, todo) = channel::<Key>();
+        let (tx, done) = channel();
+        (self.jobs, self.done) = (Some(jobs), Some(done));
+        // ends when this field forgets its side of the channels
+        std::thread::spawn(move || {
+            for k in todo {
+                let built = build(&grid.read().unwrap(), k.0, k.1, LODS[k.2], sun);
+                if tx.send((k, built)).is_err() {
+                    break;
                 }
-            });
-        }
+            }
+        });
         // the whole map in its coarsest form right away
         for z in 0..D / CHUNK {
             for x in 0..W / CHUNK {
                 self.ask((x, z, 2));
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
         while self.asked.iter().any(|k| k.2 == 2) {
             let Some((k, b)) = self.done.as_ref().and_then(|d| d.recv().ok()) else { break };
             self.keep(k, b);
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn ask(&mut self, k: Key) {
         if !self.asked.insert(k) {
             return;
         }
         if let Some(j) = &self.jobs {
             let _ = j.send(k);
-        } else if let Some(g) = self.grid.clone() {
-            let b = build(&g.read().unwrap(), k.0, k.1, LODS[k.2], self.sun);
-            self.keep(k, b);
         }
     }
 
     fn keep(&mut self, k: Key, (solid, plants): Built) {
+        #[cfg(not(target_arch = "wasm32"))]
         self.asked.remove(&k);
         let ready = [solid, plants].map(|mut m| {
             m.texture = self.atlas.clone();
@@ -1168,7 +1209,84 @@ impl Field {
         self.have.insert(k, ready);
     }
 
+    /// Mesh what the camera needs most, until `secs` are used up; at least
+    /// one chunk. False when there was nothing left to do.
+    #[cfg(target_arch = "wasm32")]
+    fn mesh(&mut self, grid: &RwLock<Grid>, cam: Vec3, reach: f32, secs: f32) -> bool {
+        let t = std::time::Instant::now();
+        // holes first, then blasted chunks in view, finer detail, the rest;
+        // each time from the camera outwards
+        let mut todo: Vec<(u8, f32, Key)> = Vec::new();
+        for z in 0..D / CHUNK {
+            for x in 0..W / CHUNK {
+                let d = distance(x, z, cam);
+                let want = (x, z, wanted(d, reach));
+                if !(0..3).any(|l| self.have.contains_key(&(x, z, l))) {
+                    todo.push((0, d, (x, z, 2)));
+                } else if !self.have.contains_key(&want) {
+                    todo.push((2, d, want));
+                }
+                todo.extend((0..3).map(|l| (x, z, l)).filter(|k| self.stale.contains(k)).map(|k| (if k == want { 1 } else { 3 }, d, k)));
+            }
+        }
+        todo.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        for &(_, _, k) in &todo {
+            let b = build(&grid.read().unwrap(), k.0, k.1, LODS[k.2], self.sun);
+            self.stale.remove(&k);
+            self.keep(k, b);
+            if t.elapsed().as_secs_f32() >= secs {
+                break;
+            }
+        }
+        self.debt += t.elapsed().as_secs_f32();
+        !todo.is_empty()
+    }
+
+    /// Mesh a new world behind the loading bar.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn load(&mut self, atlas: &Texture2D, cam: Vec3, sun: Vec3, reach: f32) {
+        let Some((id, grid)) = ACTIVE.with(|a| a.borrow().clone()) else { return };
+        *self = Field { id, sun, grid: Some(grid.clone()), atlas: Some(atlas.clone()), ..Default::default() };
+        while self.mesh(&grid, cam, reach, 0.03) {
+            crate::platform::loading("LOADING WORLD", 0.6 + 0.4 * self.have.len() as f32 / 800.0);
+            next_frame().await;
+        }
+        self.debt = 0.0;
+    }
+
     /// Bring the chunks around the camera up to date.
+    #[cfg(target_arch = "wasm32")]
+    pub fn update(&mut self, atlas: &Texture2D, cam: Vec3, sun: Vec3, reach: f32) {
+        let Some((id, grid)) = ACTIVE.with(|a| a.borrow().clone()) else {
+            if self.grid.is_some() {
+                *self = Field::default();
+            }
+            return;
+        };
+        if self.id != id {
+            *self = Field { id, sun, grid: Some(grid.clone()), atlas: Some(atlas.clone()), ..Default::default() };
+        }
+        if self.sun != sun {
+            // the old light stays until the new meshes are there
+            self.sun = sun;
+            self.stale.extend(self.have.keys());
+        }
+        for (x, z) in std::mem::take(&mut grid.write().unwrap().dirty) {
+            self.stale.extend((0..3).map(|l| (x, z, l)).filter(|k| self.have.contains_key(k)));
+        }
+        // 3 ms a frame on average; a chunk that took longer is made up for
+        // by frames without any
+        const BUDGET: f32 = 0.003;
+        self.debt = (self.debt - BUDGET).max(0.0);
+        if self.debt == 0.0 {
+            self.mesh(&grid, cam, reach, BUDGET);
+        }
+        self.have.retain(|k, _| k.2 == 2 || distance(k.0, k.1, cam) < RANGE[k.2] * reach * 1.4 + 40.0);
+        self.stale.retain(|k| self.have.contains_key(k));
+    }
+
+    /// Bring the chunks around the camera up to date.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn update(&mut self, atlas: &Texture2D, cam: Vec3, sun: Vec3, reach: f32) {
         let Some((id, grid)) = ACTIVE.with(|a| a.borrow().clone()) else {
             if self.grid.is_some() {

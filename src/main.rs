@@ -17633,7 +17633,9 @@ async fn main() {
                         let t = load_ground_texture(p).await;
                         ground_lib.borrow_mut().insert(w.world.clone(), t);
                     }
-                    last = std::time::Instant::now();
+                    if w.world == voxel::WORLD {
+                        voxel::prepare(&mut block_field).await;
+                    }
                 }
                 cur_pal = palette_for(&w.world);
                 cur_pal.open = race_mode == 1;
@@ -17657,6 +17659,11 @@ async fn main() {
                     g.c.y += island_dome(&cur_pal.world, g.c.x, g.c.z);
                 }
                 (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &mut gates);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    block_field.load(&blocks.atlas, active_pad().0, cur_pal.sun, [0.68f32, 1.0, 1.35, 1.75][set_vdist]).await;
+                    last = std::time::Instant::now();
+                }
                 base_terrain_h = terrain.h.clone();
                 relief = StaticMesh::new(&relief_src);
                 rocks = StaticMesh::new(&rocks_src);

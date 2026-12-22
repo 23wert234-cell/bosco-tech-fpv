@@ -239,16 +239,21 @@ pub async fn fetch(files: &[String], title: &str) {
         if done >= 1.0 {
             return;
         }
-        set_default_camera();
-        clear_background(Color::new(0.03, 0.035, 0.05, 1.0));
-        let (w, h) = (screen_width(), screen_height());
-        let tw = measure_text(title, None, 32, 1.0).width;
-        draw_text(title, (w - tw) * 0.5, h * 0.5 - 24.0, 32.0, WHITE);
-        let bw = (w * 0.5).min(420.0);
-        draw_rectangle((w - bw) * 0.5, h * 0.5, bw, 6.0, Color::new(1.0, 1.0, 1.0, 0.15));
-        draw_rectangle((w - bw) * 0.5, h * 0.5, bw * done as f32, 6.0, Color::new(0.95, 0.42, 0.10, 1.0));
+        loading(title, done as f32);
         next_frame().await;
     }
+}
+
+/// A frame with nothing but a progress bar, `done` 0..1.
+pub fn loading(title: &str, done: f32) {
+    set_default_camera();
+    clear_background(Color::new(0.03, 0.035, 0.05, 1.0));
+    let (w, h) = (screen_width(), screen_height());
+    let tw = measure_text(title, None, 32, 1.0).width;
+    draw_text(title, (w - tw) * 0.5, h * 0.5 - 24.0, 32.0, WHITE);
+    let bw = (w * 0.5).min(420.0);
+    draw_rectangle((w - bw) * 0.5, h * 0.5, bw, 6.0, Color::new(1.0, 1.0, 1.0, 0.15));
+    draw_rectangle((w - bw) * 0.5, h * 0.5, bw * done.min(1.0), 6.0, Color::new(0.95, 0.42, 0.10, 1.0));
 }
 
 /// Everything only `world` needs.
