@@ -14733,12 +14733,12 @@ fn format_pilot_tag(id: u32, is_self: bool) -> String {
     }
 }
 
-const KAMIKAZE_BLAST_R: f32 = 10.0;
-const KAMIKAZE_CRATER_R: f32 = 6.5;
-const KAMIKAZE_CRATER_DEPTH: f32 = 1.1;
+const KAMIKAZE_BLAST_R: f32 = 13.0;
+const KAMIKAZE_CRATER_R: f32 = 8.2;
+const KAMIKAZE_CRATER_DEPTH: f32 = 1.35;
 const KAMIKAZE_MAX_CRATER_DEPTH: f32 = 4.5;
 const KAMIKAZE_PAD_SAFE_R: f32 = 12.0;
-const KAMIKAZE_DECAL_R: f32 = 10.0;
+const KAMIKAZE_DECAL_R: f32 = 13.0;
 const KAMIKAZE_FX_DUR: f32 = 2.0;
 const KAMIKAZE_CAM_DUR: f32 = 3.6;
 const KAMIKAZE_MAX_DEBRIS: usize = 200;
@@ -14970,11 +14970,11 @@ fn blast_cam_cancel_input(
 fn kamikaze_fx_radii(et: f32) -> (f32, f32, f32, f32, f32) {
     let k = (et / KAMIKAZE_FX_DUR).clamp(0.0, 1.0);
     (
-        0.8 + k * 6.5,
-        0.6 + k * 5.0,
-        0.45 + k * 3.6,
-        0.3 + k * 1.9,
-        0.6 + k * 9.5,
+        1.0 + k * 8.6,
+        0.75 + k * 6.6,
+        0.55 + k * 4.8,
+        0.38 + k * 2.6,
+        0.8 + k * 12.2,
     )
 }
 
@@ -25926,14 +25926,14 @@ mod all_worlds_identity_tests {
 
     #[test]
     fn kamikaze_fx_is_compact_and_after_cam_pulls_back_and_orbits() {
-        assert!(KAMIKAZE_BLAST_R <= 12.0);
+        assert!(KAMIKAZE_BLAST_R <= 14.0);
         let (smoke0, red0, orange0, core0, ring0) = kamikaze_fx_radii(0.0);
         let (smoke1, red1, orange1, core1, ring1) = kamikaze_fx_radii(KAMIKAZE_FX_DUR);
-        assert!(smoke0 < smoke1 && smoke1 < 10.0);
+        assert!(smoke0 < smoke1 && smoke1 < 11.0);
         assert!(red0 < red1 && red1 < smoke1);
         assert!(orange0 < orange1 && orange1 < red1);
         assert!(core0 < core1 && core1 < orange1);
-        assert!(ring0 < ring1 && ring1 < 12.0);
+        assert!(ring0 < ring1 && ring1 < 14.0);
 
         let bpos = Vec3::new(10.0, 4.0, -20.0);
         let (p0, t0, fov0) = kamikaze_after_cam(bpos, 0.45, 0.0, KAMIKAZE_CAM_DUR);
