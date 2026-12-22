@@ -1092,7 +1092,10 @@ impl NetClient {
             }
             let body = &self.meshes.iter().find(|m| m.0 == key).unwrap().1;
             let scale = DRONE_SPECS[p.class].vis_scale.max(1.0) * PEER_SCALE;
-            let m = Mat4::from_scale_rotation_translation(Vec3::splat(scale), pose.rot, pose.pos);
+            // drawn bigger than it flies, a parked plane would sink to its wings
+            let belly = wing_model::half_size(p.class).map_or(0.0, |h| h.y);
+            let up = Vec3::Y * belly * (scale / DRONE_SPECS[p.class].vis_scale - 1.0);
+            let m = Mat4::from_scale_rotation_translation(Vec3::splat(scale), pose.rot, pose.pos + up);
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
             body.draw();
             // propellers smaller than a pixel aren't worth building

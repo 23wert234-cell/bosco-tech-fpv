@@ -78,6 +78,7 @@ impl Mat {
     }
 }
 
+#[derive(Clone)]
 pub struct Part {
     /// name without the `.` suffix
     pub name: String,
@@ -338,6 +339,17 @@ fn build_body(m: &Model, class: usize, build: DroneBuild, cam_tilt_deg: f32) -> 
 /// The aircraft without propellers, for drawing scaled by `vis_scale`.
 pub fn body_mesh(class: usize, build: DroneBuild, cam_tilt_deg: f32) -> Option<Mesh> {
     Some(build_body(model(class)?, class, build, cam_tilt_deg))
+}
+
+/// `body_mesh` without a wing's control surfaces, which `wing_model::Surfaces`
+/// draws.
+pub fn fixed_mesh(class: usize, build: DroneBuild, cam_tilt_deg: f32) -> Option<Mesh> {
+    let m = model(class)?;
+    if !is_wing(class) {
+        return body_mesh(class, build, cam_tilt_deg);
+    }
+    let still = |p: &&Part| super::wing_model::deflection(class, &p.name, 0.0, 0.0, 0.0).is_none();
+    Some(build_body(&Model { parts: m.parts.iter().filter(still).cloned().collect() }, class, build, cam_tilt_deg))
 }
 
 /// `body_mesh` with few triangles, for other players' aircraft.

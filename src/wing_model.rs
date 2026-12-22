@@ -23,21 +23,49 @@ pub fn deflection(class: usize, part: &str, ail: f32, elev: f32, rud: f32) -> Op
     Some(d.clamp(-1.0, 1.0) * THROW)
 }
 
-/// The control surfaces alone, turned by the given deflections (-1..1, see
-/// `deflection`), for drawing scaled by `vis_scale`. None for multirotors.
-/// `airframe::body_mesh` has them too, in neutral.
-pub fn surfaces(class: usize, build: DroneBuild, ail: f32, elev: f32, rud: f32) -> Option<Mesh> {
-    let m = is_wing(class).then(|| model(class))??;
+/// Every control surface in neutral, once per name.
+fn neutral(class: usize, build: DroneBuild) -> Vec<(&'static airframe::Part, Mesh)> {
+    let Some(m) = is_wing(class).then(|| model(class)).flatten() else { return Vec::new() };
     let (b, k) = (build.clamped(), 1.0 / DRONE_SPECS[class].vis_scale);
-    let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
-    for p in &m.parts {
-        let Some(a) = deflection(class, &p.name, ail, elev, rud) else { continue };
-        let turn = Quat::from_axis_angle(p.axis.normalize_or(Vec3::X), a);
+    let mut out: Vec<(&airframe::Part, Mesh)> = Vec::new();
+    for p in m.parts.iter().filter(|p| deflection(class, &p.name, 0.0, 0.0, 0.0).is_some()) {
+        let i = out.iter().position(|(q, _)| q.name == p.name).unwrap_or_else(|| {
+            out.push((p, Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None }));
+            out.len() - 1
+        });
+        let mesh = &mut out[i].1;
         let base = mesh.vertices.len() as u16;
-        mesh.vertices.extend(p.pos.iter().zip(&p.normal).map(|(&v, &n)| Vertex::new2((p.pivot + turn * (v - p.pivot)) * k, vec2(0.5, 0.5), airframe::shade(p.mat.color(b), p.mat, turn * n, 1.0, 1.0))));
+        mesh.vertices.extend(p.pos.iter().zip(&p.normal).map(|(&v, &n)| Vertex::new2(v * k, vec2(0.5, 0.5), airframe::shade(p.mat.color(b), p.mat, n, 1.0, 1.0))));
         mesh.indices.extend(p.tris.iter().map(|t| t + base));
     }
-    Some(mesh)
+    out
+}
+
+/// The control surfaces on the graphics card: turning them costs a matrix
+/// each. Goes with `airframe::fixed_mesh`; nothing for multirotors.
+pub struct Surfaces {
+    class: usize,
+    parts: Vec<(&'static airframe::Part, StaticMesh)>,
+}
+
+impl Surfaces {
+    pub fn new(class: usize, build: DroneBuild) -> Surfaces {
+        Surfaces { class, parts: neutral(class, build).into_iter().map(|(p, m)| (p, StaticMesh::new(&m))).collect() }
+    }
+
+    /// Draw them deflected (-1..1, see `deflection`) under the model matrix
+    /// of the airframe.
+    pub fn draw(&self, ail: f32, elev: f32, rud: f32) {
+        let k = 1.0 / DRONE_SPECS[self.class].vis_scale;
+        for (p, mesh) in &self.parts {
+            let a = deflection(self.class, &p.name, ail, elev, rud).unwrap_or(0.0);
+            let turn = Quat::from_axis_angle(p.axis.normalize_or(Vec3::X), a);
+            let m = Mat4::from_rotation_translation(turn, p.pivot * k - turn * p.pivot * k);
+            unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
+            mesh.draw();
+            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        }
+    }
 }
 
 /// Lowest and highest corner of the airframe, propeller discs left out.
@@ -65,7 +93,7 @@ pub fn half_size(class: usize) -> Option<Vec3> {
 
 #[cfg(test)]
 mod tests {
-    use super::airframe::{body_mesh, coarse_model as far_model, far_body_mesh, props_mesh, Model};
+    use super::airframe::{body_mesh, coarse_model as far_model, far_body_mesh, fixed_mesh, props_mesh, Model};
     use super::*;
 
     const WINGS: [(usize, f32); 4] = [(9, 0.9), (10, 0.7), (11, 1.6), (12, 1.2)];
@@ -113,7 +141,7 @@ mod tests {
             let h = half_size(c).unwrap();
             assert!(h.y > 0.02 && h.z > 0.1 && h.x > h.y, "class {c}: {h}");
         }
-        assert!(half_size(5).is_none() && surfaces(5, DroneBuild::default(), 0.0, 0.0, 0.0).is_none());
+        assert!(half_size(5).is_none() && neutral(5, DroneBuild::default()).is_empty());
     }
 
     #[test]
@@ -173,8 +201,13 @@ mod tests {
     fn meshes_are_complete() {
         let b = DroneBuild::default();
         for (c, _) in WINGS {
-            for m in [body_mesh(c, b, 25.0), surfaces(c, b, 0.3, -0.5, 1.0), props_mesh(c, 0.4, 0.0, b), far_body_mesh(c, b, 0.0)] {
-                let m = m.unwrap();
+            let moving = neutral(c, b);
+            assert_eq!(moving.len(), if c == 9 { 2 } else { 4 });
+            // every surface is drawn exactly once: with the body or on its own
+            let (whole, fixed) = (body_mesh(c, b, 25.0).unwrap(), fixed_mesh(c, b, 25.0).unwrap());
+            assert_eq!(whole.indices.len(), fixed.indices.len() + moving.iter().map(|m| m.1.indices.len()).sum::<usize>());
+            let rest = [whole, fixed, props_mesh(c, 0.4, 0.0, b).unwrap(), far_body_mesh(c, b, 0.0).unwrap()];
+            for m in rest.into_iter().chain(moving.into_iter().map(|m| m.1)) {
                 assert!(m.indices.len() > 300 && m.vertices.len() < u16::MAX as usize);
                 assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
                 assert!(m.vertices.iter().all(|v| v.position.is_finite()));

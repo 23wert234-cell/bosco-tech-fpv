@@ -242,6 +242,23 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Main menu: W/S or arrows pick a row, A/D or arrows switch tabs, Enter or
   click launches, QUIT exits. `Esc` pauses mid-race.
 
+### Flying the wings
+
+The four fixed-wing planes (OPTIONS > DRONES) use the same sticks, but they
+only stay up while air flows over the wing:
+
+- Raise the throttle past a third and the launcher throws the plane into the
+  air. After a landing, close the throttle first; the yaw stick then turns the
+  launcher.
+- Angle mode is the easy way in: roll sets the bank, pitch the climb. In acro
+  the sticks set turn rates, as far as the control surfaces can deliver them.
+- Too slow, or pulling too hard, and the wing stalls: STALL flashes and the
+  picture shakes. Let go of the stick and add throttle.
+- The speed on the display is airspeed, with the climb rate below it.
+- A slow, level belly landing is fine. Wing tips and noses break.
+- `H` (return to home) flies the plane back and circles over the pad.
+- Best times and ghosts are kept apart from the multirotors'.
+
 ### Screenshots, video and replay
 
 | Action | Key | Saved to |
@@ -266,6 +283,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
+- `TRYP_CLASS=<n>` — fly aircraft n (9 to 12 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
 - `tools/render_drones.sh` — render every aircraft to `docs/drones` (needs Xvfb
   and an up-to-date release build). The models come from the build123d scripts

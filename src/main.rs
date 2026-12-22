@@ -25,6 +25,7 @@ mod net;
 mod placement;
 mod voxel;
 mod tuning;
+mod wing;
 mod wing_model;
 
 // ---- real-game-derived constants (see tryp-fpv/tuning.json) ----
@@ -4813,8 +4814,9 @@ fn draw_top5(x: f32, y: f32, title: &str, rows: &[LbEntry], hi: Option<usize>) {
     }
 }
 
-/// every saved ghost duel, for the MULTIPLAYER tab's JOIN SESSION list
-fn list_ghosts() -> Vec<(String, f32)> {
+/// every ghost duel saved with this kind of aircraft, for the MULTIPLAYER
+/// tab's JOIN SESSION list
+fn list_ghosts(wings: bool) -> Vec<(String, f32)> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for p in data_paths("options.json") {
@@ -4833,7 +4835,7 @@ fn list_ghosts() -> Vec<(String, f32)> {
             }
             if let Ok(txt) = std::fs::read_to_string(e.path()) {
                 if let Ok(g) = serde_json::from_str::<Ghost>(&txt) {
-                    if seen.insert(g.course.clone()) {
+                    if wing::record_course(&g.course).1 == wings && seen.insert(g.course.clone()) {
                         out.push((g.course.clone(), g.time));
                     }
                 }
@@ -5307,6 +5309,13 @@ struct Drone {
     torque_roll: f32,
     /// last frame's commanded yaw rate, rad/s (for the torque kick)
     yaw_rate_prev: f32,
+    /// index into DRONE_SPECS; the wings fly, collide and launch differently
+    class: usize,
+    wing: wing::State,
+    /// control surfaces, -1..1: roll right, nose up, nose right
+    ail: f32,
+    elev: f32,
+    rud: f32,
 }
 
 /// how exposed a world is to gusts (issue #36): ridges and open pits
@@ -5398,6 +5407,7 @@ fn place_on_pad(d: &mut Drone, terr: &Terrain) {
     d.tumble = Vec3::ZERO;
     d.rpm = RPM_IDLE;
     d.thr_cmd = 0.0;
+    d.wing = wing::State::default();
 }
 
 /// Deterministic ring offset around the pad so Kamikaze pilots don't spawn
@@ -5439,6 +5449,7 @@ impl Drone {
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
+            class: 0, wing: wing::State::default(), ail: 0.0, elev: 0.0, rud: 0.0,
         }
     }
 
@@ -5531,6 +5542,9 @@ impl Drone {
         self.on_pad = false;
         if self.racing && !self.finished {
             self.race_t += CRASH_PENALTY_S;
+        }
+        if is_wing(self.class) {
+            wing::respawn(self, gates, terr);
         }
         for (i, g) in gates.iter().enumerate().take(self.prev.len()) {
             self.prev[i] = g.side_of(self.pos);
@@ -5643,6 +5657,9 @@ impl Drone {
 
     /// Accurate airframe core + 4 oriented 3D prop-disc collision against AABB `(c, h)`.
     fn collide_aabb_drone(&mut self, c: Vec3, h: Vec3, vis_scale: f32) {
+        if is_wing(self.class) {
+            return wing::collide_aabb(self, c, h);
+        }
         let broad = (QUAD_ARM + PROP_R + 0.08) * vis_scale;
         let bd = self.pos - c;
         if bd.x.abs() > h.x + broad || bd.y.abs() > h.y + broad || bd.z.abs() > h.z + broad {
@@ -5723,6 +5740,9 @@ impl Drone {
     /// Blocks of Block World: the body as a ball, the props by their rims.
     /// `from` is where the drone was a frame ago, so it can't skip a wall.
     fn collide_blocks(&mut self, from: Vec3, vis_scale: f32) {
+        if is_wing(self.class) {
+            return wing::collide_blocks(self);
+        }
         let lift = Vec3::Y * 0.05;
         if let Some(p) = voxel::stop_at(from + lift, self.pos + lift) {
             self.pos = p - lift;
@@ -5766,6 +5786,9 @@ impl Drone {
 
     /// kill the velocity into it (small bounce); hard hits crash
     fn collide_gates(&mut self, gates: &mut [Gate], terrain: &Terrain, vis_scale: f32) {
+        if is_wing(self.class) {
+            return wing::collide_gates(self, gates, terrain);
+        }
         let (_, core_r) = self.core_sphere(vis_scale);
         let prop_r = PROP_R * vis_scale;
         let blade_r = 0.014 * vis_scale;
@@ -5868,6 +5891,9 @@ impl Drone {
         // first live frame.
         if self.on_pad && !self.finished {
             self.vel = Vec3::ZERO;
+            if is_wing(self.class) && self.wing.phase == wing::Phase::Held {
+                wing::hold(self, gates, terrain);
+            }
             for (i, g) in gates.iter().enumerate().take(self.prev.len()) {
                 self.prev[i] = g.side_of(self.pos);
             }
@@ -5897,6 +5923,14 @@ impl Drone {
         let volts = self.pack_v / 22.2;
         self.soc = (self.soc - amps / self.batt_mah * dt / 3.6).max(0.0);
         self.amps_avg += (amps - self.amps_avg) * (dt / 4.0).min(1.0);
+
+        if is_wing(self.class) {
+            wing::fly(self, dt, [pitch, roll, yaw], wind_mult, rate, gates, terrain, &spec);
+            self.collide_gates(gates, terrain, spec.vis_scale);
+            self.score_gates(gates, race_live);
+            self.prop += self.rpm / 60.0 * 4.0 * dt;
+            return;
+        }
 
         // motor torque (issue #87): speeding up one diagonal pair to yaw
         // left kicks the frame into a short right roll (and vice versa)
@@ -6074,9 +6108,13 @@ impl Drone {
         if self.pos.y > ceil { self.pos.y = ceil; if self.vel.y > 0.0 { self.vel.y = 0.0; } }
 
         self.collide_gates(gates, terrain, spec.vis_scale);
+        self.score_gates(gates, race_live);
+        self.prop += self.rpm / 60.0 * 4.0 * dt;
+    }
 
-        // gate crossings: forward through the opening only, in order
-        // (not while crashed: a tumbling wreck does not score)
+    /// gate crossings: forward through the opening only, in order
+    /// (not while crashed: a tumbling wreck does not score)
+    fn score_gates(&mut self, gates: &mut [Gate], race_live: bool) {
         let race_live = race_live && self.crash_t <= 0.0;
         let n_gates = gates.len();
         for (i, g) in gates.iter_mut().enumerate().take(self.prev.len()) {
@@ -6107,7 +6145,6 @@ impl Drone {
             }
             self.prev[i] = s;
         }
-        self.prop += self.rpm / 60.0 * 4.0 * dt;
     }
 }
 
@@ -7420,6 +7457,9 @@ impl Obstacle {
     fn collide_drone(&mut self, drone: &mut Drone, vis_scale: f32) -> bool {
         if self.broken() {
             return false;
+        }
+        if is_wing(drone.class) {
+            return wing::collide_obstacle(self, drone);
         }
         let broad = (QUAD_ARM + PROP_R + 0.08) * vis_scale;
         if drone.pos.y < self.p.y - 0.2 - broad || drone.pos.y >= self.top() + broad {
@@ -13713,10 +13753,10 @@ fn build_quad_mesh_custom(build: DroneBuild, cam_tilt_deg: f32) -> Mesh {
     Mesh { vertices: g.vs, indices: g.is, texture: None }
 }
 
-/// The airframe as drawn and its fit on the preview turntable; procedural
-/// where there is no CAD model.
+/// The airframe as drawn (a wing without its control surfaces) and its fit on
+/// the preview turntable; procedural where there is no CAD model.
 fn drone_meshes(class: usize, build: DroneBuild, cam_tilt_deg: f32) -> (StaticMesh, (f32, f32)) {
-    let near = airframe::body_mesh(class, build, cam_tilt_deg).unwrap_or_else(|| build_quad_mesh_custom(build, cam_tilt_deg));
+    let near = airframe::fixed_mesh(class, build, cam_tilt_deg).unwrap_or_else(|| build_quad_mesh_custom(build, cam_tilt_deg));
     (StaticMesh::new(&near), airframe::preview_fit(class, &near))
 }
 
@@ -15057,6 +15097,10 @@ async fn main() {
             (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32
         );
     }
+    // dev hook: TRYP_CLASS=<index> picks the aircraft
+    if let Some(c) = std::env::var("TRYP_CLASS").ok().and_then(|v| v.parse::<usize>().ok()) {
+        set_drone_class = c.min(DRONE_SPECS.len() - 1);
+    }
     // issue #124 headless hook: TRYP_BIND="row:code" rebinds one capture
     // row and persists it, so the capture -> options.json path can be
     // verified without a keyboard in the loop
@@ -15125,6 +15169,7 @@ async fn main() {
     }
     let mut quad_mesh_key = (set_drone_class, set_drone_build, set_cam_tilt);
     let (mut quad_mesh, mut quad_fit) = drone_meshes(set_drone_class, set_drone_build, CAM_TILTS[set_cam_tilt]);
+    let mut surfaces = wing_model::Surfaces::new(set_drone_class, set_drone_build);
     let pilot_mesh = StaticMesh::new(&build_pilot_mesh());
     let mut cur_pal = palette_for("QuarryValley");
     apply_time_of_day(&mut cur_pal, set_tod);
@@ -15728,7 +15773,8 @@ async fn main() {
     // AC_GhostRecorder: current-run trace and the best run for replay
     let mut ghost_rec = Ghost::default();
     // the best run of the current course, persisted across restarts
-    let mut ghost_best = load_ghost(&course_key).unwrap_or_default();
+    let mut rec_key = wing::record_key(&course_key, set_drone_class);
+    let mut ghost_best = load_ghost(&rec_key).unwrap_or_default();
     let mut board = load_board();
     // far silhouette rings (issue #79), rebuilt when the world changes
     let mut horizon = StaticMesh::new(&build_horizon(&cur_pal));
@@ -15836,6 +15882,15 @@ async fn main() {
         // the overlay sees the stick move the way their hands move it
         last_thr = thr;
         let raw_pit = pit;
+        // the keyboard's reduced deflection suits a quad's rates; surfaces
+        // and bank angles need the whole travel
+        if is_wing(set_drone_class) && !PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) {
+            yw /= KBD_SENS;
+            if !drone.acro {
+                pit /= KBD_SENS;
+                rol /= KBD_SENS;
+            }
+        }
         if set_invert {
             pit = -pit;
         }
@@ -15899,6 +15954,7 @@ async fn main() {
             format!("PROP DAMAGE     {}", onoff(set_prop_dmg)),
             format!("BATTERY SAG     {}", onoff(set_batt_sim)),
         ];
+        let drone_rows = wing::menu_rows(set_drone_class, drone_rows, set_drone_build, set_cam_tilt);
         let hud_rows: Vec<String> = vec![
             format!("STICKS OVERLAY  {}", onoff(set_sticks)),
             format!("MINIMAP         {}", onoff(set_minimap)),
@@ -16040,7 +16096,10 @@ async fn main() {
                 go_flash -= dt;
             }
         }
-        if demo {
+        if demo && is_wing(set_drone_class) {
+            drone.acro = false;
+            [pit, rol, yw, thr] = wing::demo(&mut drone, &gates, &terrain);
+        } else if demo {
             // the autopilot commands attitudes, not rates: it needs angle
             // mode (acro became the default and sent it tumbling)
             drone.acro = false;
@@ -16136,7 +16195,11 @@ async fn main() {
                 let (pad_home, _) = active_pad();
                 let home = Vec3::new(pad_home.x, terrain.height(pad_home.x, pad_home.z).max(pad_home.y), pad_home.z);
                 let gy = terrain.floor(drone.pos).max(0.0);
-                let (next, cmd) = rth_step(rth, &drone, home, gy, dt);
+                let (next, cmd) = if is_wing(set_drone_class) {
+                    wing::rth_step(rth, &drone, home, &terrain)
+                } else {
+                    rth_step(rth, &drone, home, gy, dt)
+                };
                 [pit, rol, yw, thr] = cmd;
                 // log phase-variant changes only: Hold(f32) ticks every frame
                 if rth_leg(next) != rth_leg(rth) {
@@ -16673,7 +16736,7 @@ async fn main() {
                     .map(|&i| world_names[i].clone())
                     .collect()
             } else if menu_sub == 4 {
-                let gh = list_ghosts();
+                let gh = list_ghosts(is_wing(set_drone_class));
                 if gh.is_empty() {
                     vec!["NO GHOSTS YET - SET ONE IN RANKED".to_string()]
                 } else {
@@ -16704,6 +16767,7 @@ async fn main() {
             let in_opt_cat = menu_tab == 4 && matches!(menu_sub, 7..=12);
             // cycle the value on the selected OPTIONS category row
             let mut cycle_opt = |sub: usize, row: usize, dir: i32| {
+                let row = if sub == 10 { wing::menu_row(set_drone_class, row) } else { row };
                 let up = |i: usize, n: usize, d: i32| -> usize {
                     ((i as i32 + d).rem_euclid(n as i32)) as usize
                 };
@@ -17160,7 +17224,7 @@ async fn main() {
                     }
                 } else if menu_sub == 4 {
                     // ghost duel: fly the selected saved best
-                    let gh = list_ghosts();
+                    let gh = list_ghosts(is_wing(set_drone_class));
                     if let Some((ck, _)) = gh.get(act) {
                         let mut it = ck.splitn(2, '/');
                         if let (Some(w), Some(c)) = (it.next(), it.next()) {
@@ -17168,7 +17232,7 @@ async fn main() {
                                 mp_client = None;
                                 sel_world = wi;
                                 let cl = course_list(&worlds[wi]);
-                                sel_course = cl.iter().position(|x| x == c).unwrap_or(0);
+                                sel_course = cl.iter().position(|x| x == wing::record_course(c).0).unwrap_or(0);
                                 race_mode = 2;
                                 start_race = true;
                             }
@@ -17391,7 +17455,8 @@ async fn main() {
                 let key = format!("{}/{}", w.world, course);
                 if key != course_key {
                     course_key = key;
-                    ghost_best = load_ghost(&course_key).unwrap_or_default();
+                    rec_key = wing::record_key(&course_key, set_drone_class);
+                    ghost_best = load_ghost(&rec_key).unwrap_or_default();
                     best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
                     best_medal = None;
                 }
@@ -17412,6 +17477,26 @@ async fn main() {
                     gates.len()
                 );
             }
+        // between quad and wing the run starts over, against its own records
+        if rec_key != wing::record_key(&course_key, set_drone_class) {
+            rec_key = wing::record_key(&course_key, set_drone_class);
+            ghost_best = load_ghost(&rec_key).unwrap_or_default();
+            best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
+            best_medal = None;
+            ghost_rec.clear();
+            let acro = drone.acro;
+            drone = Drone::new();
+            drone.acro = acro;
+            place_on_pad_mp(&mut drone, &terrain, mp_client.as_ref().map_or(0, |m| m.seat()), mp_mode, mp_client.is_some());
+            kbd_thr = 0.0;
+            rth = Rth::Off;
+            started = false;
+            countdown = if race_mode == 1 { 0.0 } else { 3.0 };
+            cd_prev = 4;
+            was_finished = false;
+            finish_wall = None;
+        }
+        drone.class = set_drone_class;
         if (!typing && is_key_pressed(KeyCode::C)) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.camera)) { fpv = !fpv; }
         if (!typing && is_key_pressed(KeyCode::V)) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.acro_mode)) { drone.acro = !drone.acro; }
         if !typing && is_key_pressed(KeyCode::B) {
@@ -17769,7 +17854,7 @@ async fn main() {
                     gust_exposure(cur_pal.kind),
                     agl,
                 );
-                let active_spec = effective_drone_spec(DRONE_SPECS[set_drone_class], set_drone_build);
+                let active_spec = effective_drone_spec(DRONE_SPECS[set_drone_class], wing::build_for(set_drone_class, set_drone_build));
                 drone.batt_mah = active_spec.batt_mah;
                 let (cur_pad, cur_pad_yaw) = active_pad();
                 let pilot_home = pilot_station(cur_pad, cur_pad_yaw, &terrain).0;
@@ -17777,6 +17862,9 @@ async fn main() {
                 let ([f_pit, f_rol, f_yw, f_thr], rxloss_now) =
                     rc_link_filter(cur_lq, [pit, rol, yw, thr], &mut rc_held, tick);
                 rc_rxloss = rxloss_now;
+                if is_wing(set_drone_class) {
+                    wing::prepare(&mut drone, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
+                }
                 drone.update(
                     dt,
                     f_pit,
@@ -17887,7 +17975,7 @@ async fn main() {
                 water_surface(&water, drone.pos).is_some_and(|t| t > gy)
             };
             let spray_here = wash_kind(cur_pal.snow, over_water) == WashKind::Spray;
-            if wash_active(spray_here, agl, thr, drone.on_pad, wash_forced)
+            if !is_wing(drone.class) && wash_active(spray_here, agl, thr, drone.on_pad, wash_forced)
                 && get_time() as f32 - wash.spawn_t >= WASH_SPAWN_DT
             {
                 wash_spawn(&mut wash, drone.pos, terrain.floor(drone.pos));
@@ -17937,7 +18025,7 @@ async fn main() {
                 let agl = drone.pos.y - floor;
                 // #229 seed 2: dry snow runs the spray above instead
                 let puffs_here = wash_kind(cur_pal.snow, surf.is_some()) == WashKind::Puffs;
-                let rate = if drone.on_pad || !puffs_here { 0.0 } else { wash_rate(agl, drone.thr_cmd) };
+                let rate = if drone.on_pad || !puffs_here || is_wing(drone.class) { 0.0 } else { wash_rate(agl, drone.thr_cmd) };
                 wash_acc += rate * dt;
                 let at = Vec3::new(drone.pos.x, floor, drone.pos.z);
                 while wash_acc >= 1.0 {
@@ -18382,7 +18470,9 @@ async fn main() {
                         } else {
                             train_hold = 0.0;
                         }
+                        // an aeroplane can't stop: flying over it counts
                         train_hover_ok(d, drone.vel.length(), train_hold, 6.0)
+                            || is_wing(drone.class) && d < 6.0 && drone.pos.z < z
                     }
                     TrainKind::Gate(x, z) => {
                         let c = Vec3::new(x, terrain.height(x, z) + 4.0, z);
@@ -18446,7 +18536,7 @@ async fn main() {
             if warp_t.is_none() {
                 let ctrl = if PAD_RAW.lock().unwrap().is_some() { "PAD" } else { "KBD" };
                 lb_rank = board.insert(
-                    &course_key,
+                    &rec_key,
                     LbEntry { time: drone.race_t, ctrl: ctrl.to_string(), date: today() },
                 );
                 if lb_rank.is_some() {
@@ -18456,7 +18546,7 @@ async fn main() {
             if drone.race_t < best_t {
                 best_t = drone.race_t;
                 ghost_best = ghost_rec.clone();
-                ghost_best.course = course_key.clone();
+                ghost_best.course = rec_key.clone();
                 ghost_best.time = drone.race_t;
                 if warp_t.is_some() && ghost_best.s.len() < 10 {
                     // a warped run records nothing useful: seed a synthetic
@@ -18550,12 +18640,16 @@ async fn main() {
             let vol = (0.45 * level * mv * v_props * motor_fade * run).clamp(0.0, 1.0);
             motor_sm += (vol - motor_sm) * (dt * 25.0).min(1.0);
             let vis_scale = DRONE_SPECS[set_drone_class].vis_scale;
-            let (pp, pg, ep, eg) = prop_rpm_pitch_and_gains(
-                drone.rpm / RPM_FULL,
-                vis_scale,
-                drone.damaged,
-                get_time() as f32,
-            );
+            let (pp, pg, ep, eg) = if is_wing(set_drone_class) {
+                wing::sound(set_drone_class, drone.rpm / RPM_FULL, drone.damaged, get_time() as f32)
+            } else {
+                prop_rpm_pitch_and_gains(
+                    drone.rpm / RPM_FULL,
+                    vis_scale,
+                    drone.damaged,
+                    get_time() as f32,
+                )
+            };
             if let Some(m) = &prop {
                 macroquad::audio::set_sound_pitch(m, pp);
                 macroquad::audio::set_sound_volume(m, (motor_sm * pg).clamp(0.0, 1.0));
@@ -18570,7 +18664,9 @@ async fn main() {
             // gusts (issue #36) are heard as well as felt
             let air = drone.vel - Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_PRESET_MULT[wind_preset])
                 - drone.gust * 2.5;
-            let wvol = (0.5 * wind_gain(air.length()) * mv * v_wind * motor_fade * if paused || photo { 0.0 } else { 1.0 })
+            // without four props over it the slipstream is most of the sound
+            let wind_k = if is_wing(set_drone_class) { 0.9 } else { 0.5 };
+            let wvol = (wind_k * wind_gain(air.length()) * mv * v_wind * motor_fade * if paused || photo { 0.0 } else { 1.0 })
                 .clamp(0.0, 1.0);
             wind_sm += (wvol - wind_sm) * (dt * 6.0).min(1.0);
             if wind_bands.is_empty() {
@@ -18668,13 +18764,19 @@ async fn main() {
         if let Some((off, p)) = replay {
             // ride along beside the drone, into the impact and the tumble
             let clear = |a: Vec3, b: Vec3| view_clear(a, b, &terrain, &landmarks, &structs, &obstacles);
+            let off = if is_wing(set_drone_class) { off * (1.0 + wing::wing(set_drone_class).span) } else { off };
             cam.position = replay_eye(p.pos, off, &clear);
             cam.target = p.pos;
             cam.up = Vec3::Y;
             cam.fovy = 55f32.to_radians();
         } else if fpv {
-            cam.position = drone.pos + fwd * 0.066 + up * 0.071;
-            cam.target = cam.position + fwd * 1.0 + up * CAM_TILTS[set_cam_tilt].to_radians().tan();
+            let ([cu, cf], tilt) = if is_wing(set_drone_class) {
+                (wing::wing(set_drone_class).cam, wing::CAM_TILTS[set_cam_tilt])
+            } else {
+                ([0.071, 0.066], CAM_TILTS[set_cam_tilt])
+            };
+            cam.position = drone.pos + fwd * cf + up * cu;
+            cam.target = cam.position + fwd * 1.0 + up * tilt.to_radians().tan();
             cam.up = up;
             // speed feel (issue #46): FOV opens with airspeed when Dynamic FOV is on
             cam.fovy = FOV_LEVELS[set_fov].to_radians()
@@ -18697,7 +18799,8 @@ async fn main() {
                 chase_yaw += diff * (1.0 - (-10.0 * dt).exp());
             }
             let hf = Vec3::new(chase_yaw.sin(), 0.0, chase_yaw.cos());
-            cam.position = drone.pos - hf * 2.0 + Vec3::Y * 0.62;
+            let back = if is_wing(set_drone_class) { 1.2 + 1.2 * wing::wing(set_drone_class).span } else { 2.0 };
+            cam.position = drone.pos - hf * back + Vec3::Y * (back * 0.31);
             cam.target = drone.pos + hf * 0.5 + Vec3::Y * 0.05;
             cam.up = Vec3::Y;
             cam.fovy = 70f32.to_radians();
@@ -18707,7 +18810,8 @@ async fn main() {
             let e = w.elapsed().as_secs_f32();
             let z = (e / 1.2).clamp(0.0, 1.0);
             let s = z * z * (3.0 - 2.0 * z);
-            let dist = 2.4 - 1.45 * s; // 2.4 m -> 0.95 m close-up
+            let wide = if is_wing(set_drone_class) { 1.0 + wing::wing(set_drone_class).span } else { 1.0 };
+            let dist = (2.4 - 1.45 * s) * wide; // 2.4 m -> 0.95 m close-up
             let height = 0.65 - 0.37 * s;
             let a = d_yaw + std::f32::consts::FRAC_PI_2 + (e * 0.28).sin() * 0.20;
             cam.position = drone.pos + Vec3::new(a.sin() * dist, height, a.cos() * dist);
@@ -18727,6 +18831,9 @@ async fn main() {
                 cam.up = Vec3::Y;
                 cam.fovy = fovy;
             }
+        }
+        if is_wing(drone.class) && !paused && drone.crash_t <= 0.0 {
+            shake = shake.max(0.10 * drone.wing.stall); // buffet
         }
         if shake > 0.01 && replay.is_none() {
             // camera shake: a few incommensurate sines, amplitude from the hit
@@ -19819,7 +19926,9 @@ async fn main() {
         // ghost replay (AC_GhostRecorder): the best run flies the course
         // again as a translucent quad while the current run is live
         if !menu && drone.racing && !drone.finished {
-            if let Some((gp, gq)) = ghost_best.at(drone.race_t) {
+            if let Some((gp, gq)) = ghost_best.at(drone.race_t).filter(|_| is_wing(set_drone_class)) {
+                wing::draw_ghost(set_drone_class, gp, gq);
+            } else if let Some((gp, gq)) = ghost_best.at(drone.race_t) {
                 let m = Mat4::from_quat(gq);
                 let body = Color::new(0.45, 0.9, 1.0, 0.55);
                 let prop = Color::new(0.7, 0.95, 1.0, 0.35);
@@ -19840,6 +19949,7 @@ async fn main() {
         if quad_mesh_key != (set_drone_class, set_drone_build, set_cam_tilt) {
             quad_mesh_key = (set_drone_class, set_drone_build, set_cam_tilt);
             (quad_mesh, quad_fit) = drone_meshes(set_drone_class, set_drone_build, CAM_TILTS[set_cam_tilt]);
+            surfaces = wing_model::Surfaces::new(set_drone_class, set_drone_build);
         }
         // Kamikaze moving ground targets (cars, SUVs, vans, trucks, buses)
         if mp_client.is_some() && mp_mode == 2 {
@@ -19870,13 +19980,21 @@ async fn main() {
         }
         // drone model (chase view / finish 3D side-view): one airframe mesh
         // built on config change + per-frame props, both under the drone's model matrix
+        if is_wing(set_drone_class) {
+            wing::draw_launcher(&drone, &terrain);
+        }
         if !fpv_view || drone.finished {
             let model = Mat4::from_rotation_translation(shown.rot, shown.pos)
                 * Mat4::from_scale(Vec3::splat(DRONE_SPECS[set_drone_class].vis_scale));
             let props = drone_props(set_drone_class, shown.prop, shown.rpm / RPM_FULL, set_drone_build);
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(model);
             quad_mesh.draw();
+            // the model's elevator is positive down, the pilot's nose up
+            surfaces.draw(drone.ail, -drone.elev, drone.rud);
             draw_mesh(&props);
+            if set_night && set_drone_build.led_col != 5 && is_wing(set_drone_class) {
+                wing::draw_lights(set_drone_class, LED_COLORS[set_drone_build.led_col]);
+            }
             // nav LEDs (issue #40): custom LED color or classic front-red / rear-green at night
             if set_night && set_drone_build.led_col != 5 && !is_wing(set_drone_class) {
                 let lc = LED_COLORS[set_drone_build.led_col];
@@ -19900,11 +20018,13 @@ async fn main() {
             let hx = drone.pos.x + f.x * 4.0;
             let hz = drone.pos.z + f.z * 4.0;
             let gy = terrain.height(hx, hz) + 0.06;
+            // an aeroplane soon flies out of its reach
+            let near = if is_wing(set_drone_class) { (1.0 - (drone.pos.y - gy) / 15.0).clamp(0.0, 1.0) } else { 1.0 };
             draw_cube(
                 Vec3::new(hx, gy, hz),
                 Vec3::new(2.2, 0.02, 3.4),
                 None,
-                Color::new(1.0, 0.85, 0.55, 0.18),
+                Color::new(1.0, 0.85, 0.55, 0.18 * near),
             );
         }
         // blob shadow (issue #13): a soft dark disc on the terrain under the
@@ -19915,7 +20035,8 @@ async fn main() {
             let agl = (shown.pos.y - gy).max(0.0);
             let a = 0.5 * (1.0 - agl / 25.0);
             if a > 0.01 {
-                let r = 0.22 + agl * 0.03;
+                let size = if is_wing(set_drone_class) { wing::wing(set_drone_class).span * 0.35 } else { 0.22 };
+                let r = size + agl * 0.03;
                 let dark = Color::new(0.0, 0.0, 0.0, a);
                 let rim = Color::new(0.0, 0.0, 0.0, 0.0);
                 let at = |x: f32, z: f32| Vec3::new(x, (if voxel::active() { gy } else { terrain.height(x, z) }) + 0.05, z);
@@ -20021,6 +20142,7 @@ async fn main() {
             );
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(p_model);
             quad_mesh.draw();
+            surfaces.draw(0.0, 0.0, 0.0);
             draw_mesh(&p_props);
             unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
         }
@@ -20434,7 +20556,8 @@ async fn main() {
         let cell_v = volt / 6.0;
         let low_batt = drone.soc < 0.12 || cell_v < 3.10 || (amps < 10.0 && cell_v < 3.45);
         let blink = (get_time() * 3.0) as i64 % 2 == 0;
-        let armed = drone.rpm > 2000.0 && !drone.on_pad;
+        // a wing glides with its motor off, so only the switch counts there
+        let armed = if is_wing(set_drone_class) { drone.armed } else { drone.rpm > 2000.0 && !drone.on_pad };
         let mah_used = ((1.0 - drone.soc).clamp(0.0, 1.0) * drone.batt_mah) as u32;
         let batt_col = if low_batt && blink { Color::new(1.0, 0.30, 0.25, 1.0) } else { WHITE };
         let show_w = |idx: usize, min_tier: usize| -> bool {
@@ -20474,8 +20597,14 @@ async fn main() {
         if show_w(3, 0) {
             let (wx, wy, _, _) = osd_widget_box(3, sw, sh, &osd_layout);
             let c = tint_a(Color::new(0.78, 0.92, 1.0, 1.0), w_alpha(3));
+            // a wing lives by its airspeed, shown with the climb rate
+            let spd = if is_wing(set_drone_class) { drone.wing.air } else { drone.vel.length() };
+            if is_wing(set_drone_class) {
+                hud_text("AIR", wx - 36.0, wy, 16.0, c);
+                hud_text(&wing::vario_text(&drone), wx, wy + 28.0, 22.0, c);
+            }
             hud_text(
-                &format!("{:.0}KM/H  W{:.1}", drone.vel.length() * 3.6, WIND_MS * WIND_PRESET_MULT[wind_preset]),
+                &format!("{:.0}KM/H  W{:.1}", spd * 3.6, WIND_MS * WIND_PRESET_MULT[wind_preset]),
                 wx,
                 wy,
                 22.0,
@@ -20512,7 +20641,8 @@ async fn main() {
             let (wx, wy, _, _) = osd_widget_box(7, sw, sh, &osd_layout);
             let c = tint_a(WHITE, w_alpha(7));
             let mode_lbl = if drone.acro { "A C R O" } else { "A N G L" };
-            hud_text(&format!("{mode_lbl}  RPM {}", drone.rpm as u32), wx, wy, 24.0, c);
+            let rpm_k = if is_wing(set_drone_class) { wing::wing(set_drone_class).rpm_k } else { 1.0 };
+            hud_text(&format!("{mode_lbl}  RPM {}", (drone.rpm * rpm_k) as u32), wx, wy, 24.0, c);
         }
         if !drone.armed && !menu && !drone.finished {
             let warn = format!("DISARMED · PRESS [{}] TO ARM", key_name(key_from_code(binds.arm)));
@@ -20612,6 +20742,17 @@ async fn main() {
                 let tw = measure_text(msg, None, 34, 1.0).width;
                 hud_text(msg, (sw - tw) / 2.0, sh * 0.42, 34.0, WHITE);
             }
+            if is_wing(set_drone_class) && !drone.finished {
+                let msg = if drone.wing.phase == wing::Phase::Held && drone.armed && drone.crash_t <= 0.0 && countdown <= 0.0 {
+                    "T H R O T T L E  T O  L A U N C H"
+                } else if wing::stall_warning(&drone) && (get_time() * 8.0) as i64 % 2 == 0 {
+                    "S T A L L"
+                } else {
+                    ""
+                };
+                let tw = measure_text(msg, None, 34, 1.0).width;
+                hud_text(msg, (sw - tw) / 2.0, sh * 0.42, 34.0, if msg.starts_with('S') { Color::new(1.0, 0.30, 0.25, 1.0) } else { WHITE });
+            }
             if low_batt && blink {
                 let msg = if drone.soc <= 0.0 { "B A T T E R Y  E M P T Y" } else { "L O W  V O L T A G E" };
                 let tw = measure_text(msg, None, 34, 1.0).width;
@@ -20702,10 +20843,12 @@ async fn main() {
         hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
         // RTH status (issue #92), blinking amber under the compass
         if rth != Rth::Off && (get_time() * 2.0) as i64 % 2 == 0 {
-            let home_d = Vec2::new(drone.pos.x, drone.pos.z).length();
+            let to = drone.pos - active_pad().0;
+            let home_d = to.x.hypot(to.z);
             let txt = match rth {
                 Rth::Climb => "RTH  CLIMB".to_string(),
                 Rth::Cruise => format!("RTH  HOME {home_d:.0} m"),
+                Rth::Hold(_) if is_wing(set_drone_class) => "RTH  CIRCLING HOME".to_string(),
                 Rth::Hold(_) => "RTH  HOLD".to_string(),
                 _ => "RTH  LANDING".to_string(),
             };
@@ -20715,7 +20858,11 @@ async fn main() {
         // cracked props (issue #90): warning + repair prompt with progress
         if drone.damaged && !menu {
             let red = Color::new(1.0, 0.45, 0.3, 1.0);
-            let msg = "PROPS DAMAGED - LAND & HOLD THR+YAW (OR F) TO REPAIR";
+            let msg = if is_wing(set_drone_class) {
+                "PROP DAMAGED - LAND & PRESS F TO REPAIR"
+            } else {
+                "PROPS DAMAGED - LAND & HOLD THR+YAW (OR F) TO REPAIR"
+            };
             let tw = measure_text(msg, None, 20, 1.0).width;
             let x = (screen_width() - tw) / 2.0;
             let y = screen_height() * 0.72;
@@ -20879,7 +21026,7 @@ async fn main() {
                     "TRAINING {}/{} · {} - K SKIP",
                     cur + 1,
                     steps.len(),
-                    steps[cur].1
+                    if is_wing(set_drone_class) { steps[cur].1.replace("HOVER OVER", "FLY OVER") } else { steps[cur].1.to_string() }
                 )
             };
             let w = measure_text(&msg, None, 22, 1.0).width;
@@ -21014,7 +21161,7 @@ async fn main() {
                 screen_width() - 252.0,
                 340.0,
                 if lb_rank.is_some() { "TOP 5  - YOU MADE IT" } else { "TOP 5" },
-                board.top(&course_key),
+                board.top(&rec_key),
                 lb_rank,
             );
             if spectate {
@@ -21210,7 +21357,7 @@ async fn main() {
                     .map(|&i| world_names[i].clone())
                     .collect()
             } else if menu_sub == 4 {
-                let gh = list_ghosts();
+                let gh = list_ghosts(is_wing(set_drone_class));
                 if gh.is_empty() {
                     vec!["NO GHOSTS YET - SET ONE IN RANKED".to_string()]
                 } else {
@@ -21257,7 +21404,7 @@ async fn main() {
                 if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
-                        .and_then(|tgt| load_ghost(&key).and_then(|g| chal_medal(g.time, tgt)))
+                        .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
                     {
                         let tag = format!("[{m}]");
                         let tw = measure_text(&tag, None, 26, 1.0).width;
@@ -21359,30 +21506,49 @@ async fn main() {
                 {
                     preview_spin = !preview_spin;
                 }
-                let eff = effective_drone_spec(DRONE_SPECS[set_drone_class], set_drone_build);
+                let eff = effective_drone_spec(DRONE_SPECS[set_drone_class], wing::build_for(set_drone_class, set_drone_build));
                 let twr = eff.max_thrust / (eff.mass * G);
+                let fig = is_wing(set_drone_class).then(|| wing::figures(set_drone_class, &eff));
                 let spec_y = py + ph + 16.0;
                 draw_line(px + 10.0, spec_y - 12.0, px + pw - 10.0, spec_y - 12.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
                 draw_text(
-                    &format!(
-                        "MASS {:.0}g   THRUST {:.1}N   TWR {:.1}:1   BATT {:.0}mAh",
-                        eff.mass * 1000.0,
-                        eff.max_thrust,
-                        twr,
-                        eff.batt_mah,
-                    ),
+                    &match fig {
+                        Some(f) => format!(
+                            "STALL {:.0}   CRUISE {:.0}   TOP {:.0} km/h   GLIDE {:.0}:1   {:.0}g",
+                            f.stall * 3.6,
+                            f.cruise * 3.6,
+                            f.top * 3.6,
+                            f.glide,
+                            eff.mass * 1000.0,
+                        ),
+                        None => format!(
+                            "MASS {:.0}g   THRUST {:.1}N   TWR {:.1}:1   BATT {:.0}mAh",
+                            eff.mass * 1000.0,
+                            eff.max_thrust,
+                            twr,
+                            eff.batt_mah,
+                        ),
+                    },
                     px + 14.0,
                     spec_y + 10.0,
                     16.0,
                     Color::new(0.86, 0.90, 0.94, 1.0),
                 );
                 draw_text(
-                    &format!(
-                        "{} · {} · {} · DRAG ORBIT / SCROLL ZOOM / R RESET",
-                        FRAME_STYLE_NAMES[set_drone_build.frame_style],
-                        MOTOR_KV_NAMES[set_drone_build.motor_kv],
-                        PROP_STYLE_NAMES[set_drone_build.prop_style],
-                    ),
+                    &match fig {
+                        Some(f) => format!(
+                            "TURN {:.0} m · {} MOTOR · {} · DRAG ORBIT / SCROLL ZOOM / R RESET",
+                            f.turn,
+                            wing::KV_NAMES[set_drone_build.motor_kv],
+                            PROP_STYLE_NAMES[set_drone_build.prop_style],
+                        ),
+                        None => format!(
+                            "{} · {} · {} · DRAG ORBIT / SCROLL ZOOM / R RESET",
+                            FRAME_STYLE_NAMES[set_drone_build.frame_style],
+                            MOTOR_KV_NAMES[set_drone_build.motor_kv],
+                            PROP_STYLE_NAMES[set_drone_build.prop_style],
+                        ),
+                    },
                     px + 14.0,
                     spec_y + 34.0,
                     13.0,
@@ -21415,7 +21581,7 @@ async fn main() {
             if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
-                    draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&key), None);
+                    draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&wing::record_key(&key, set_drone_class)), None);
                 }
             }
             // info screens (HOME spotlight/masterclass/news + multi spotlight)
@@ -21431,7 +21597,7 @@ async fn main() {
                         let best = cl
                             .iter()
                             .find_map(|c| {
-                                let g = load_ghost(&format!("{}/{}", w.world, c));
+                                let g = load_ghost(&wing::record_key(&format!("{}/{}", w.world, c), set_drone_class));
                                 g.map(|g| format!("best ghost {c}: {:.2}s", g.time))
                             });
                         let mut v = vec![
@@ -21469,7 +21635,7 @@ async fn main() {
                         vec![
                             wn.clone(),
                             format!("controllers detected: {pads}"),
-                            format!("ghost duels saved: {}", list_ghosts().len()),
+                            format!("ghost duels saved: {}", list_ghosts(is_wing(set_drone_class)).len()),
                             "JOIN SESSION flies your saved bests".to_string(),
                         ]
                     }
