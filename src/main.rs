@@ -14,6 +14,7 @@ mod platform;
 use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 
 mod airframe;
+mod bots;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 #[cfg(target_arch = "wasm32")]
@@ -21,6 +22,7 @@ mod capture;
 mod capture;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
+mod local;
 mod nature;
 mod net;
 mod placement;

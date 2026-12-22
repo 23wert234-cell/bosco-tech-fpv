@@ -23,16 +23,16 @@ const RED: Color = Color::new(1.0, 0.38, 0.28, 1.0);
 
 /// Heat of the guns, 0..1. Long bursts lose accuracy and lock them.
 #[derive(Default)]
-struct Guns {
-    heat: f32,
-    jammed: bool,
+pub struct Guns {
+    pub heat: f32,
+    pub jammed: bool,
     wait: f32,
     cool: f32,
 }
 
 impl Guns {
     /// true: a shot leaves the guns
-    fn step(&mut self, trigger: bool, dt: f32) -> bool {
+    pub fn step(&mut self, trigger: bool, dt: f32) -> bool {
         self.wait -= dt;
         self.cool -= dt;
         if self.cool <= 0.0 {
@@ -51,8 +51,14 @@ impl Guns {
     }
 
     /// radians off the aim
-    fn spread(&self) -> f32 {
+    pub fn spread(&self) -> f32 {
         0.002 + 0.012 * self.heat
+    }
+
+    /// Direction of a shot: off the aim by the spread times `x` and `y` (-1..1).
+    pub fn scatter(&self, dir: Vec3, up: Vec3, x: f32, y: f32) -> Vec3 {
+        let side = dir.cross(up).normalize_or(Vec3::X);
+        (dir + (side * x + side.cross(dir) * y) * self.spread()).normalize()
     }
 }
 
@@ -98,7 +104,7 @@ pub struct Pvp {
 }
 
 /// Free way of a shot, up to `max`.
-fn ray(sc: &Scene, from: Vec3, dir: Vec3, max: f32) -> f32 {
+pub fn ray(sc: &Scene, from: Vec3, dir: Vec3, max: f32) -> f32 {
     let mut t = max;
     if voxel::active() {
         if voxel::is_solid(from) {
@@ -147,14 +153,14 @@ fn ray(sc: &Scene, from: Vec3, dir: Vec3, max: f32) -> f32 {
 
 /// How far off the aim a shot still hits: the aircraft as large as it is
 /// drawn, and a little more far away.
-fn hit_radius(class: usize, dist: f32) -> f32 {
+pub fn hit_radius(class: usize, dist: f32) -> f32 {
     let half = wing_model::half_size(class).map_or(0.0, |h| h.x * PEER_SCALE * 0.6);
     half.clamp(0.9, 2.0) + 0.008 * dist
 }
 
 /// The nearest of `targets` (id, position, class) on the first `max` metres:
 /// its id and the point of the shot's line next to it.
-fn first_hit(from: Vec3, dir: Vec3, max: f32, targets: impl Iterator<Item = (u16, Vec3, usize)>) -> Option<(u16, Vec3)> {
+pub fn first_hit(from: Vec3, dir: Vec3, max: f32, targets: impl Iterator<Item = (u16, Vec3, usize)>) -> Option<(u16, Vec3)> {
     let mut best: Option<(f32, u16)> = None;
     for (id, p, class) in targets {
         let t = (p - from).dot(dir);
@@ -202,6 +208,20 @@ fn spawn_point(sc: &Scene, pad: Vec3, seat: u32, others: Option<&[Vec3]>) -> Vec
         }
     };
     found.unwrap_or_else(|| vec3(pad.x, sc.terr.height(pad.x, pad.z), pad.z))
+}
+
+/// Puts an aircraft on a starting place, turned away from the pad and as good
+/// as new.
+pub fn settle(d: &mut Drone, sc: &Scene, seat: u32, others: Option<&[Vec3]>) {
+    let (pad, _) = active_pad();
+    let p = spawn_point(sc, pad, seat, others);
+    // an aeroplane stands on its launcher
+    let up = (d.pos.y - sc.terr.height(d.pos.x, d.pos.z)).clamp(0.06, 5.0);
+    d.pos = p + Vec3::Y * up;
+    let turn = Quat::from_rotation_y((d.pos.x - pad.x).atan2(d.pos.z - pad.z) - d.yaw());
+    (d.rot, d.vel) = (turn * d.rot, turn * d.vel);
+    d.wing.prev = d.pos;
+    d.repair();
 }
 
 /// Short noises made of filtered noise and a falling tone.
@@ -307,22 +327,16 @@ impl Pvp {
 
     /// To a new place: at the start of a round or after a crash.
     pub fn place(&mut self, d: &mut Drone, mp: &NetClient, sc: &Scene, start: bool) {
-        let (pad, _) = active_pad();
         let others = mp.positions();
         // of several equally good places not always the same one
         self.rnd();
         let first = if start { mp.seat() } else { (self.seed >> 8) % 1000 + (get_time() * 10.0) as u32 };
-        let p = spawn_point(sc, pad, first, (!start).then_some(&others[..]));
-        eprintln!("mp: starting place {p:.0} (pad {pad:.0})");
-        // an aeroplane stands on its launcher
-        let up = (d.pos.y - sc.terr.height(d.pos.x, d.pos.z)).clamp(0.06, 5.0);
+        settle(d, sc, first, (!start).then_some(&others[..]));
         // dev hook: always the same place
-        let at = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default());
-        d.pos = at.unwrap_or(p + Vec3::Y * up);
-        let turn = Quat::from_rotation_y((d.pos.x - pad.x).atan2(d.pos.z - pad.z) - d.yaw());
-        (d.rot, d.vel) = (turn * d.rot, turn * d.vel);
-        d.wing.prev = d.pos;
-        d.repair();
+        if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
+            (d.pos, d.wing.prev) = (at, at);
+        }
+        eprintln!("mp: starting place {:.0} (pad {:.0})", d.pos, active_pad().0);
         self.spawn = Some(d.pos);
         self.guns = Guns::default();
         self.hurt.clear();
@@ -360,8 +374,8 @@ impl Pvp {
         };
         if self.guns.step(trigger == Some(true), dt) {
             let side = dir.cross(d.up()).normalize_or(Vec3::X);
-            let off = (side * self.rnd() + side.cross(dir) * self.rnd()) * self.guns.spread();
-            let dir = (dir + off).normalize();
+            let (x, y) = (self.rnd(), self.rnd());
+            let dir = self.guns.scatter(dir, d.up(), x, y);
             let free = ray(sc, d.pos, dir, GUN_RANGE);
             let there = |p: &net::Peer| p.now.filter(|n| n.flags & F_CRASHED == 0).map(|n| n.pos);
             let peers = mp.peers.iter().filter_map(|(&id, p)| Some((id, there(p)?, p.class)));

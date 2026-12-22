@@ -1224,7 +1224,7 @@ pub fn draw_launcher(d: &Drone, terr: &Terrain) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A quad flight through gates, wind, ground and a wall, as numbers.
@@ -1667,7 +1667,7 @@ mod tests {
     }
 
     /// A world as the game builds it: ground, pad, buildings and trees.
-    fn world(name: &str, course: &str) -> (Palette, Vec<Gate>, Terrain, Vec<Landmark>, Vec<Prop>, Vec<Obstacle>) {
+    pub(crate) fn world(name: &str, course: &str) -> (Palette, Vec<Gate>, Terrain, Vec<Landmark>, Vec<Prop>, Vec<Obstacle>) {
         let mut pal = palette_for(name);
         pal.open = course == "FREESTYLE";
         pal.seed = course_seed(name, course);
