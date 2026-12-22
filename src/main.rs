@@ -3481,7 +3481,8 @@ fn settle_fire(k: &mut KeyBinds, p: &mut PadBinds) {
     let old = *k;
     let used = |c: u32| (0..BIND_NAMES.len() - 1).any(|i| bind_get(&old, i) == c);
     if k.fire == fire_def() && used(k.fire) {
-        let free = [KeyCode::F, KeyCode::LeftControl, KeyCode::RightControl, KeyCode::Enter];
+        // none the game uses, and not Ctrl: with W it closes a browser tab
+        let free = [KeyCode::G, KeyCode::J, KeyCode::U, KeyCode::Y];
         k.fire = free.map(|c| c as u32).into_iter().find(|&c| !used(c)).unwrap_or(k.fire);
     }
     if p.fire == pad_fire_def() && (0..PAD_BIND_NAMES.len() - 1).any(|i| pad_bind_get(p, i) == p.fire) {
@@ -23660,7 +23661,7 @@ mod keybind_tests {
         let mut k: KeyBinds = serde_json::from_value(v.take()).unwrap();
         let mut p: PadBinds = serde_json::from_value(serde_json::json!({ "arm": 5 })).unwrap();
         settle_fire(&mut k, &mut p);
-        assert_eq!((k.arm, k.fire), (KeyCode::Space as u32, KeyCode::F as u32));
+        assert_eq!((k.arm, k.fire), (KeyCode::Space as u32, KeyCode::G as u32));
         assert_eq!((p.arm, p.fire), (5, -1));
     }
 
