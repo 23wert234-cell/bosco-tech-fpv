@@ -12,11 +12,12 @@ use std::sync::Arc;
 
 mod etretat;
 mod landwasser;
+mod petra;
 
 pub const LANDWASSER: &str = "Landwasser";
 pub const ETRETAT: &str = "Etretat";
 pub const PETRA: &str = "Petra";
-pub const WORLDS: [&str; 2] = [LANDWASSER, ETRETAT];
+pub const WORLDS: [&str; 3] = [LANDWASSER, ETRETAT, PETRA];
 
 /// This world is one of the real places.
 pub fn is(world: &str) -> bool {
@@ -41,10 +42,11 @@ fn hash3(x: i32, y: i32, z: i32) -> f32 {
 
 /// value noise, -1..1
 fn noise3(p: Vec3) -> f32 {
-    let f = p.floor();
-    let t = p - f;
+    // (a call of floor() costs more than all the rest here)
+    let down = |v: f32| v as i32 - (v < 0.0) as i32;
+    let (x, y, z) = (down(p.x), down(p.y), down(p.z));
+    let t = p - Vec3::new(x as f32, y as f32, z as f32);
     let t = t * t * (3.0 - 2.0 * t);
-    let (x, y, z) = (f.x as i32, f.y as i32, f.z as i32);
     let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let row = |y: i32, z: i32| l(hash3(x, y, z), hash3(x + 1, y, z), t.x);
     2.0 * l(l(row(y, z), row(y + 1, z), t.y), l(row(y, z + 1), row(y + 1, z + 1), t.y), t.z) - 1.0
@@ -936,7 +938,8 @@ impl Place {
         let kind = WORLDS.iter().position(|w| *w == world).unwrap_or(0);
         let plan = match kind {
             0 => landwasser::plan(),
-            _ => etretat::plan(),
+            1 => etretat::plan(),
+            _ => petra::plan(),
         };
         Place::build(kind, plan)
     }
@@ -1078,7 +1081,8 @@ impl Place {
         }
         lo = lo.min(self.plan.shape.deepest(o, o + TILE));
         hi = hi.max(self.plan.shape.highest(o, o + TILE));
-        let y0 = ((lo - 2.5) / v).floor();
+        // in steps of the coarse look below, the same in every square
+        let y0 = ((lo - 2.5) / v / 4.0).floor() * 4.0;
         let ny = ((((hi + 2.0) / v).ceil() - y0) as usize).min(400);
         let (si, sj) = ((s % self.side) as i32, (s / self.side) as i32);
         let near_plain = (0..9).any(|k| self.plain(si + k % 3 - 1, sj + k / 3 - 1));
@@ -1086,10 +1090,32 @@ impl Place {
         let m = n + 3;
         let pos = |i: usize, j: usize, k: usize| Vec3::new(o.x + (i as f32 - 1.0) * v, (y0 + j as f32) * v, o.y + (k as f32 - 1.0) * v);
         let mut f = vec![0.0f32; m * m * (ny + 1)];
+        let value = |p: Vec3| if near_plain { self.rock_at(p) } else { self.plan.shape.solid(&self.plan.relief, p) };
+        // first every fourth sample: where eight corners are all deep inside
+        // or all far outside nothing is looked at closer
+        let (c, cy) = (n / 4 + 3, ny / 4 + 2);
+        let at4 = |i: usize, j: usize, k: usize| pos(i * 4 + 1, j * 4, k * 4 + 1) - vec3(4.0 * v, 0.0, 4.0 * v);
+        let coarse: Vec<f32> = (0..c * c * cy).map(|q| value(at4(q / cy % c, q % cy, q / cy / c))).collect();
+        let sure = 3.2 * v;
+        let mut same = vec![0.0f32; (c - 1) * (c - 1) * (cy - 1)];
+        for (q, s) in same.iter_mut().enumerate() {
+            let (i, j, k) = (q / (cy - 1) % (c - 1), q % (cy - 1), q / (cy - 1) / (c - 1));
+            let w: [f32; 8] = std::array::from_fn(|b| coarse[((k + (b >> 2)) * c + i + (b & 1)) * cy + j + (b >> 1 & 1)]);
+            if w.iter().all(|w| *w > sure) {
+                *s = 1.0;
+            } else if w.iter().all(|w| *w < -sure) {
+                *s = -1.0;
+            }
+        }
         for k in 0..m {
             for i in 0..m {
                 for j in 0..=ny {
-                    f[(k * m + i) * (ny + 1) + j] = if near_plain { self.rock_at(pos(i, j, k)) } else { self.plan.shape.solid(&self.plan.relief, pos(i, j, k)) };
+                    let q = (((k + 3) / 4) * (c - 1) + (i + 3) / 4) * (cy - 1) + (j / 4).min(cy - 2);
+                    if same[q] != 0.0 {
+                        f[(k * m + i) * (ny + 1) + j] = same[q] * 9.0;
+                        continue;
+                    }
+                    f[(k * m + i) * (ny + 1) + j] = value(pos(i, j, k));
                 }
             }
         }
@@ -1438,8 +1464,8 @@ impl Place {
     }
 
     /// The meshes with this sun's light in them.
-    fn bake(&self, sun: Vec3) -> Vec<Mesh> {
-        spread(&self.parts, |p| {
+    fn bake(&self, parts: &[Part], sun: Vec3) -> Vec<Mesh> {
+        spread(parts, |p| {
             let mut m = Mesh { vertices: p.mesh.vertices.clone(), indices: p.mesh.indices.clone(), texture: None };
             for v in &mut m.vertices {
                 v.color[1] = (self.lit(v.position, v.normal.truncate(), sun) * 255.0) as u8;
@@ -1617,6 +1643,7 @@ pub fn course(world: &str) -> Option<Vec<Gate>> {
     let list: &[(f32, f32, f32, u8)] = match world {
         LANDWASSER => landwasser::COURSE,
         ETRETAT => etretat::COURSE,
+        PETRA => petra::COURSE,
         _ => return None,
     };
     let c: Vec<Vec3> = list.iter().map(|g| Vec3::new(g.0, g.1, g.2)).collect();
@@ -1819,10 +1846,14 @@ void main() {
         float b2 = nz(vec2(0.57, y * 0.051)).y;
         c = mix(vec3(0.80, 0.47, 0.34), vec3(0.93, 0.62, 0.46), smoothstep(0.22, 0.74, b2));
         c *= 0.86 + 0.20 * fine.w + 0.10 * nz(vec2(0.83, y * 0.29)).z;
+        // the wall behind columns and frames lies in their shade
+        c *= 1.0 - 0.42 * uv.y;
         bump *= 0.34;
     } else if (mat < 3.5) {
         c = unpack(uv.x) * (0.90 + 0.18 * fine.z);
         gloss = uv.y;
+        // lanterns
+        if (gloss > 1.5) { glow = Cfg.y; gloss = 0.0; }
         bump *= 0.10;
     } else if (mat < 4.5) {
         // plaster, brick or flint, with rows of windows
@@ -1860,7 +1891,8 @@ void main() {
     vec3 bounce = (Cfg.x < 0.5) ? vec3(0.30, 0.31, 0.27) : (Cfg.x < 1.5) ? vec3(0.44, 0.43, 0.38) : vec3(1.10, 0.68, 0.47);
     vec3 amb = mix(FogColor, vec3(0.55, 0.72, 1.0), 0.55) * ((0.46 + 0.20 * M.y) * sky * night);
     amb += bounce * ((0.30 - 0.14 * M.y) * (0.45 + 0.55 * sky) * night) + vec3(0.02);
-    // lamps in the tunnel
+    // candles in the canyon at night, lamps in the tunnel
+    if (Cfg.x > 1.5) amb += vec3(0.42, 0.22, 0.10) * (Cfg.y * smoothstep(0.62, 0.25, color.r));
     if (Cfg.x < 0.5 && mat > 0.5 && mat < 1.5) amb += vec3(0.30, 0.25, 0.18) * smoothstep(0.32, 0.18, sky);
     vec3 sun = SunColor * (0.98 * max(dot(M, L), 0.0) * smoothstep(-0.05, 0.12, dot(N, L)) * color.g * night);
     vec3 lit = c * (amb + sun);
@@ -1956,9 +1988,12 @@ impl Field {
         });
         let tex = tex.1.clone();
         self.parts.clear();
-        for (mut m, p) in p.bake(sun).into_iter().zip(&p.parts) {
-            m.texture = Some(tex.clone());
-            self.parts.push((StaticMesh::new(&m), p.lo, p.hi, p.near, p.far));
+        // a few at a time: all of them twice would be a lot of memory
+        for some in p.parts.chunks(48) {
+            for (mut m, p) in p.bake(some, sun).into_iter().zip(some) {
+                m.texture = Some(tex.clone());
+                self.parts.push((StaticMesh::new(&m), p.lo, p.hi, p.near, p.far));
+            }
         }
     }
 
@@ -2097,10 +2132,11 @@ mod tests {
             let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
             let (open, shut): (Vec<(Vec3, Vec3)>, Vec<Vec3>) = match w {
                 LANDWASSER => landwasser::probes(),
-                _ => (
+                ETRETAT => (
                     vec![(v(-42.0, 14.0, -735.0), v(-42.0, 14.0, -850.0)), (v(-42.0, 38.0, -735.0), v(-42.0, 38.0, -850.0)), (v(1.0, 12.0, -360.0), v(1.0, 12.0, -300.0)), (v(20.0, 12.0, 835.0), v(20.0, 12.0, 895.0))],
                     vec![v(-42.0, 64.0, -788.0), v(-12.0, 20.0, -790.0), v(43.0, 15.0, -400.0), v(16.0, 12.0, -330.0), v(-3.0, 47.0, -331.0), v(40.0, 8.0, 865.0), v(4.0, 31.0, 867.0), v(-200.0, 40.0, -600.0)],
                 ),
+                _ => petra::probes(),
             };
             for (a, b) in open {
                 let n = (a.distance(b) * 2.0) as usize;

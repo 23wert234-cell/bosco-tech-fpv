@@ -432,5 +432,14 @@
   "challenges": [],
   "spots": [],
   "challenge_targets": {}
+ },
+ {
+  "world": "Petra",
+  "races": [
+   "Petra_Siq"
+  ],
+  "challenges": [],
+  "spots": [],
+  "challenge_targets": {}
  }
 ]

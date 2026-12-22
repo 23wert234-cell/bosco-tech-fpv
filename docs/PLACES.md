@@ -1,6 +1,6 @@
 # Real places
 
-Two maps are real places, rebuilt from open survey data at true scale: one
+Three maps are real places, rebuilt from open survey data at true scale: one
 unit is one metre. They are ordinary worlds with a race course and freestyle,
 at the end of the map list. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
@@ -50,6 +50,25 @@ noise, and every building, arch and tomb is made in code.
   the start is levelled for planes.
 - Course: off the cliff, through the arch of Aval, around the needle, along the
   beach and through the Manneporte.
+
+## Petra, Jordan
+
+![Petra](worlds/petra.jpg)
+
+2 x 2 km: the Siq, the Treasury, the theatre and the Royal Tombs.
+
+- From data: the path of the Siq, position of tombs and theatre, tracks
+  (OpenStreetMap); the mountains (Copernicus, 30 m).
+- From published figures: Siq 1.2 km long with walls up to 80 m, Treasury 25 m
+  wide and 39 m high with its six columns, gables, round temple and urn. The
+  porch and the hall behind it can be flown into.
+- Simplified: no open elevation data shows a canyon this narrow, so its walls
+  and all rock detail are procedural and the narrowest parts are widened
+  from 3 m to about 7 m. Statues are only hinted at; lanterns light the
+  path at night. The other tombs are plainer
+  versions with estimated sizes, moved some metres to stand in the cliff of
+  the coarse heights. The city centre beyond the theatre is left out.
+- Course: through the whole Siq, past the Treasury and out towards the theatre.
 
 ## Sources and licences
 
