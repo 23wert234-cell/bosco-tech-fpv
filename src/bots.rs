@@ -60,8 +60,8 @@ struct Level {
 
 const LEVEL: [Level; 4] = [
     Level {
-        react: 1.1, lag: 0.40, lead: 0.3, aim: 4.2, settle: 1.8, loose: 2.2, burst: 1.6, pause: 1.3, cool: 0.95, range: 90.0,
-        view: 40.0, sight: 130.0, near: 12.0, hear: 40.0, speed: 9.0, lean: 24.0, push: 0.2, rate: 2.0,
+        react: 1.4, lag: 0.45, lead: 0.2, aim: 5.5, settle: 2.0, loose: 2.0, burst: 1.3, pause: 2.2, cool: 0.95, range: 75.0,
+        view: 40.0, sight: 120.0, near: 12.0, hear: 40.0, speed: 7.0, lean: 24.0, push: 0.2, rate: 2.0,
         dodge: 0.15, weave: 0.0, cover: 0, wise: false, blunder: 6.0,
     },
     Level {
@@ -298,6 +298,8 @@ pub struct Bot {
     /// the way it chose around obstacles
     way: Vec3,
     way_free: f32,
+    /// 1 in the open, less among obstacles
+    calm: f32,
     scan: usize,
     fight_t: f32,
     // --- hands
@@ -362,6 +364,7 @@ impl Bot {
             goal_t: 0.0,
             way: Vec3::ZERO,
             way_free: 1.0,
+            calm: 0.8,
             scan: 0,
             fight_t: 0.0,
             turn: Vec3::ZERO,
@@ -417,7 +420,7 @@ impl Bot {
     }
 
     /// To a starting place, for a round or the next life.
-    fn place(&mut self, v: &View, start: bool, others: &[Vec3]) {
+    fn place(&mut self, v: &View, f: &Field, start: bool, others: &[Vec3]) {
         let class = self.d.class;
         self.d = Drone::new();
         self.d.class = class;
@@ -426,6 +429,9 @@ impl Bot {
         let first = if start { self.id as u32 } else { self.rng >> 8 & 1023 };
         self.rnd();
         settle(&mut self.d, &v.sc, first, (!start).then_some(others));
+        if self.wing() {
+            self.point_away(v, f);
+        }
         self.spawn = self.d.pos;
         self.placed = true;
         self.jump = self.jump.wrapping_add(1);
@@ -438,6 +444,25 @@ impl Bot {
         self.turn = Vec3::ZERO;
         self.go_at = self.clock + self.lv().react * (0.8 + 0.7 * self.rnd().abs());
         self.send = 0.0;
+    }
+
+    /// A launcher that would throw it into a hill or a wall is turned.
+    fn point_away(&mut self, v: &View, f: &Field) {
+        let (rot, at) = (self.d.rot, self.d.pos + Vec3::Y);
+        let far = |turn: f32| {
+            let q = Quat::from_rotation_y(turn);
+            let dir = (q * flat(rot * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z) + Vec3::Y * 0.3).normalize();
+            let free = (1..=9).take_while(|&i| !f.blocked(v, at + dir * (i as f32 - 1.0) * 6.0, at + dir * i as f32 * 6.0, 1.5, 0.3)).count();
+            (free, q)
+        };
+        let mut best = far(0.0);
+        for i in 1..12 {
+            let o = far(if i % 2 == 0 { -1.0 } else { 1.0 } * ((i + 1) / 2) as f32 * 30.0 * DEG);
+            if o.0 > best.0 {
+                best = o;
+            }
+        }
+        (self.d.rot, self.d.vel) = (best.1 * rot, best.1 * self.d.vel);
     }
 
     // ---- seeing ----
@@ -700,7 +725,7 @@ impl Bot {
     fn intend(&self) -> Vec3 {
         let lv = self.lv();
         let me = self.d.pos;
-        let top = if self.wing() { self.cruise() } else { lv.speed * (DRONE_SPECS[self.d.class].vis_scale + 0.3).clamp(0.7, 1.0) };
+        let top = if self.wing() { self.cruise() } else { lv.speed * (DRONE_SPECS[self.d.class].vis_scale + 0.3).clamp(0.7, 1.0) * self.calm };
         let to = self.believed().map_or(self.goal - me, |b| b.0 - me);
         let ahead = to.normalize_or(Vec3::NEG_Z);
         let across = flat(ahead).cross(Vec3::Y).normalize_or(Vec3::X) * self.side;
@@ -708,6 +733,8 @@ impl Bot {
             Mode::Search => (self.goal - me).clamp_length_max(top * 0.85),
             Mode::Attack if self.wing() => ahead * top,
             Mode::Attack => {
+                // the run may already be faster
+                let top = top.max(self.d.vel.dot(ahead));
                 let h = Vec3::Y * ((to.y + self.stack(to)).clamp(-6.0, 6.0) - ahead.y * top);
                 ahead * top + h
             }
@@ -749,24 +776,29 @@ impl Bot {
         let dt = 0.2f32;
         let speed = v0.length().max(8.0);
         // g it turns with
-        let turn = G * if self.wing() { 1.7 } else { 0.0 } / speed;
+        let turn = G * 1.7 / speed;
+        // a multirotor brakes no harder than it leans
+        let push = (self.lv().lean * DEG).tan() * G * 0.8 * dt;
         while t < long {
             let b;
             if self.wing() {
                 let (h, w) = (vel.normalize_or(want), want.normalize_or_zero());
                 let off = h.angle_between(w);
+                // first it has to roll
+                let turn = if t < 0.3 { 0.0 } else { turn };
                 let h = if off > 1e-3 { turned(h, w, (turn * dt / off).min(1.0)) } else { h };
                 vel = h * speed;
                 b = a + vel * dt;
             } else {
                 let k = 1.0 - (-dt / 0.5f32).exp();
-                let next = vel + (want - vel) * k;
+                let dv = (want - vel) * k;
+                let next = vel + flat(dv).clamp_length_max(push) + Vec3::Y * dv.y.clamp(-5.0 * dt, 11.0 * dt);
                 b = a + (vel + next) * (0.5 * dt);
                 vel = next;
             }
             t += dt;
             // starting from the ground it needs time to gain the room
-            if f.hits(v, a, b, r * (0.4 + t).min(1.0), low * t.min(1.0)) {
+            if f.hits(v, a, b, r * (0.3 + t).min(1.0), low * t.min(1.0)) {
                 return t - dt;
             }
             a = b;
@@ -790,9 +822,18 @@ impl Bot {
         if agl > 75.0 {
             want.y = want.y.min(-2.0);
         }
-        let long = if self.wing() { 3.0 } else { 1.8 };
+        if self.wing() {
+            // no dive it couldn't pull out of, and up first from the launcher
+            let low = me.y - v.sc.terr.height(me.x, me.z);
+            let down = (low - 9.0).max(-4.0) / 2.2;
+            want.y = want.y.max(-down);
+            if self.clock - self.go_at < 3.0 && low < 15.0 {
+                want.y = want.y.max(0.3 * want.length());
+            }
+        }
+        let long = if self.wing() { 3.4 } else { 2.0 };
         let speed = want.length().max(3.0);
-        let mut best = (f32::MIN, want, 0.0);
+        let mut best = (f32::MIN, want, 0.0f32);
         let mut try_it = |b: &Bot, w: Vec3, cost: f32| {
             let t = b.free(v, f, w, long);
             let score = t - cost;
@@ -801,7 +842,8 @@ impl Bot {
             }
             t >= long
         };
-        if !try_it(self, want, 0.0) {
+        let open = try_it(self, want, 0.0);
+        if !open {
             let yaw = (-want.x).atan2(-want.z);
             let pitch = (want.y / speed).clamp(-1.0, 1.0).asin();
             let first = self.side;
@@ -821,9 +863,26 @@ impl Bot {
                 try_it(self, -flat(self.d.vel) * 0.5 + Vec3::Y, 0.6);
             }
         }
+        // where things are in the way all the time it flies slower
+        self.calm = if open { (self.calm + 0.35 * THINK_DT).min(1.0) } else { (self.calm - 1.5 * THINK_DT).max(0.45) };
+        // closer than it likes to something on every side: up and away
+        if best.2 < 0.3 && !self.wing() {
+            best = (0.0, self.escape(v, f), long);
+        }
         // slow down for what comes
         let slow = if self.wing() { 1.0 } else { (best.2 / 1.2).clamp(0.3, 1.0) };
         (self.way, self.way_free) = (best.1 * slow, best.2);
+    }
+
+    /// Towards the most room, and up unless there is a roof.
+    fn escape(&self, v: &View, f: &Field) -> Vec3 {
+        let me = self.d.pos;
+        let roof = [0.5, 1.2, 2.4].iter().any(|&h| f.hits(v, me + Vec3::Y * 0.1, me + Vec3::Y * h, 0.1, 0.0));
+        let from = me - Vec3::Y * if roof { 0.5 } else { 0.0 };
+        let room = |d: Vec3| (1..=4).take_while(|&i| !f.hits(v, from + d * (i as f32 - 1.0) * 2.0, from + d * i as f32 * 2.0, 0.3, 0.0)).count() as f32;
+        let dirs = (0..8).map(|i| Quat::from_rotation_y(i as f32 * std::f32::consts::FRAC_PI_4) * Vec3::X);
+        let best = dirs.map(|d| (room(d), d)).max_by(|a, b| a.0.total_cmp(&b.0)).map_or(Vec3::ZERO, |b| b.1 * b.0.min(2.0) * 2.0);
+        best + Vec3::Y * if roof { -1.5 } else { 4.0 }
     }
 
     // ---- flying ----
@@ -872,7 +931,11 @@ impl Bot {
                 (Mode::Attack, Some((d, _))) if self.way_free > 1.5 => (true, d),
                 _ => (false, self.way.normalize_or(Vec3::NEG_Z)),
             };
-            self.sticks = self.hands_wing(dir, gun, dt);
+            let up = self.pull_up(v);
+            self.sticks = match up {
+                Some(up) => self.hands_wing(up, false, true, dt),
+                None => self.hands_wing(dir, gun, false, dt),
+            };
             return;
         }
         let mut want = Want::Go(self.way, face);
@@ -880,7 +943,7 @@ impl Bot {
             let speed = self.d.vel.dot(dir);
             // the run: guns on the target; before it gets too fast or when
             // the way isn't free it only flies for a moment
-            if self.way_free > 0.9 && dist < lv.range * 1.25 && speed < lv.speed * 1.25 {
+            if self.way_free > 0.9 && dist < lv.range * 1.25 && speed < lv.speed * 1.25 * self.calm {
                 let busy = self.alarm.is_some() || self.aimed_at(all).is_some();
                 let weave = lv.weave * if busy { 24.0 } else { 9.0 } * DEG;
                 let roll = weave * (self.clock * (2.1 + 0.4 * (self.id % 5) as f32) + self.id as f32).sin().signum();
@@ -978,8 +1041,21 @@ impl Bot {
         [w.x / RATE_PITCH, -w.z / RATE_ROLL, w.y / RATE_YAW, thr].map(|s| s.clamp(-1.0, 1.0))
     }
 
+    /// In a dive it could hardly end above the ground: which way out.
+    fn pull_up(&self, v: &View) -> Option<Vec3> {
+        let (p, vel) = (self.d.pos, self.d.vel);
+        if self.d.wing.phase == Phase::Held || vel.y > 1.0 {
+            return None;
+        }
+        let speed = vel.length().max(5.0);
+        let ground = [0.0, 0.6, 1.2].map(|t| v.sc.terr.height(p.x + vel.x * t, p.z + vel.z * t)).into_iter().fold(f32::MIN, f32::max);
+        let steep = 1.0 - flat(vel).length() / speed;
+        let need = speed * speed * steep / (2.2 * G) - vel.y * 0.5 + 3.5;
+        (p.y - ground < need).then(|| (flat(vel).normalize_or(self.d.rot * Vec3::NEG_Z) + Vec3::Y * 0.45).normalize())
+    }
+
     /// Bank until the lift points where it has to go, and pull.
-    fn hands_wing(&mut self, dir: Vec3, gun: bool, dt: f32) -> [f32; 4] {
+    fn hands_wing(&mut self, dir: Vec3, gun: bool, hard: bool, dt: f32) -> [f32; 4] {
         let lv = self.lv();
         if self.d.wing.phase == Phase::Held {
             // the launcher wants to see a closed throttle now and then
@@ -1001,14 +1077,14 @@ impl Bot {
         let e = (dir - from * dir.dot(from)).normalize_or(self.d.up()) * off.min(1.2);
         // m/s² across the path, as much as the wing carries
         let slow = v / vs;
-        let most = (0.75 * slow * slow).clamp(0.6, 2.0 + 2.5 * lv.push) * G;
-        let k = if gun { 3.0 } else { 2.0 };
+        let most = (0.75 * slow * slow).clamp(0.6, if hard { 5.0 } else { 2.0 + 2.5 * lv.push }) * G;
+        let k = if hard { 5.0 } else if gun { 3.0 } else { 2.0 };
         let a = (e * v * k).clamp_length_max(most);
         let lift = inv * (a + Vec3::Y * G);
         let roll = lift.x.atan2(lift.y);
         let ab = inv * a;
         let pull = ab.y / v * roll.cos().max(0.0).powi(2) + if gun { (inv * e).y * 1.5 * roll.cos().max(0.0) } else { 0.0 };
-        let hands = (lv.rate / 4.0).clamp(0.5, 1.0);
+        let hands = if hard { 1.0 } else { (lv.rate / 4.0).clamp(0.5, 1.0) };
         let r = (roll * 5.0 * hands).clamp(-6.0 * hands, 6.0 * hands) / (540.0 * DEG);
         let p = pull / (300.0 * DEG);
         // the last degrees sideways with the rudder
@@ -1075,6 +1151,9 @@ impl Bot {
         #[cfg(test)]
         {
             self.tally.stuck = self.tally.stuck.max(self.still.1);
+            if self.still.1 > 4.0 && self.still.1 % 1.0 < dt && std::env::var("BT_LOG").is_ok() {
+                println!("T   still {:.0} s: {} {:?} at {:.1} v {:.1} up {:.2} way {:.1} free {:.1} want {:.1} sticks {:.2?} guns {:.1} dmg {}", self.still.1, self.level, self.mode, self.d.pos, self.d.vel, self.d.up(), self.way, self.way_free, self.intend(), self.sticks, self.guns.heat, self.d.damaged);
+            }
         }
         if self.still.1 > 3.0 && (self.still.1 % 1.5) < dt {
             self.side = -self.side;
@@ -1131,7 +1210,7 @@ impl Host {
                 // taken over with a wreck, or a new round
                 let start = b.round != v.round || v.phase != P_RUNNING;
                 b.round = v.round;
-                b.place(v, start, &spots);
+                b.place(v, field, start, &spots);
             }
             let shot = v.events.iter().any(|e| matches!(e, S2C::Kill { victim, shot: true, .. } if *victim == b.id));
             if shot && b.d.crash_t <= 0.0 {
@@ -1162,14 +1241,18 @@ impl Host {
                 b.clock += dt;
             }
             #[cfg(test)]
-            let crashes = b.d.crashes;
+            let (crashes, was) = (b.d.crashes, b.d.vel);
             b.fly(v, field, dt);
             #[cfg(test)]
-            {
-                b.tally.crashes += b.d.crashes.saturating_sub(crashes);
+            if b.d.crashes > crashes {
+                b.tally.crashes += 1;
+                if std::env::var("BT_LOG").is_ok() {
+                    let h = v.sc.terr.height(b.d.pos.x, b.d.pos.z);
+                    println!("T   own {} class {} {:?} at {:.0} ground {h:.0} v {:.0} air {:.0}/{:.0} way {:.0} free {:.1} sticks {:.1?} roll {:.0} alive {:.0}", b.level, b.d.class, b.mode, b.d.pos, was, b.d.wing.air, b.d.wing.vs, b.way, b.way_free, b.sticks, (b.d.rot * Vec3::X).y.asin() / DEG, b.clock - b.go_at);
+                }
             }
             if std::mem::take(&mut b.d.ev_respawn) {
-                b.place(v, false, &spots);
+                b.place(v, field, false, &spots);
             }
             (b.d.ev_bump, b.d.ev_crash) = (false, false);
             if b.guns.step(b.trigger && b.d.crash_t <= 0.0, dt) {
@@ -1228,9 +1311,13 @@ mod tests {
         alt: f32,
         seed: u32,
         shoots: bool,
+        aimed: f32,
+        err: Vec4,
+        shots: u32,
+        hits: u32,
         fire: bool,
         /// keys pressed a moment ago arrive now
-        late: VecDeque<(f32, f32)>,
+        late: VecDeque<(f32, f32, f32, f32)>,
     }
 
     impl Beginner {
@@ -1256,14 +1343,22 @@ mod tests {
             if let Some(o) = near.filter(|_| self.shoots) {
                 let to = o.pos - d.pos;
                 let off = ((-to.x).atan2(-to.z) - (-gun.x).atan2(-gun.z) + 9.4248) % std::f32::consts::TAU - std::f32::consts::PI;
-                self.late.push_back((self.t, off));
+                let high = gun.y.asin() - (to.y / to.length()).asin();
+                // how fast it moves across the picture
+                let across = flat(to).cross(o.vel - d.vel).y / flat(to).length_squared().max(25.0);
+                self.late.push_back((self.t, off, high, across));
                 while self.late.len() > 1 && self.late[1].0 < self.t - 0.35 {
                     self.late.pop_front();
                 }
-                let off = self.late[0].1;
-                yaw = if off.abs() > 0.07 { 0.3 * off.signum() } else { 0.0 };
+                let (_, off, high, across) = self.late[0];
+                self.rol = 0.0;
+                self.pit = (self.pit - high * 1.2 * dt).clamp(-0.3, 0.15);
+                // taps, longer ones the further it is off
+                yaw = ((off * 1.5 + across * 0.7) / 220f32.to_radians()).clamp(-0.4, 0.4);
                 self.alt = (o.pos.y - terr.height(d.pos.x, d.pos.z)).clamp(4.0, 30.0);
-                self.fire = off.abs() < 0.12;
+                self.fire = off.abs() < 0.08 && high.abs() < 0.12;
+                self.aimed += dt;
+                self.err += vec4(off.abs(), high.abs(), high, to.length()) * dt;
             }
             let agl = d.pos.y - terr.height(d.pos.x, d.pos.z);
             let thr = 0.37 + ((self.alt - agl) * 0.35 - d.vel.y).clamp(-2.0, 2.0) * 0.06;
@@ -1460,10 +1555,12 @@ mod tests {
                     settle(&mut p.d, &sc, self.frames, Some(&spots));
                     (p.spawn, p.jump) = (p.d.pos, p.jump.wrapping_add(1));
                 }
+                p.ai.shots += p.ai.fire as u32;
                 if p.guns.step(p.ai.fire && p.d.crash_t <= 0.0 && self.race.1 == P_RUNNING, dt) {
                     let dir = p.guns.scatter(pvp::gun_dir(&p.d, 1), p.d.up(), p.ai.rnd(), p.ai.rnd());
                     let free = ray(&sc, p.d.pos, dir, GUN_RANGE);
                     let hit = first_hit(p.d.pos, dir, free, targets.iter().map(|o| (o.id, o.pos, o.class)));
+                    p.ai.hits += hit.is_some() as u32;
                     let to = hit.map_or(p.d.pos + dir * free, |h| h.1);
                     let shot = Shot { t: now, from: p.d.pos.into(), to: to.into(), victim: hit.map_or(0, |h| h.0), seen: now };
                     self.w.message(3, p.id, C2S::Fire(shot), now);
@@ -1553,6 +1650,106 @@ mod tests {
                         cost / runs as f64, worst * 1e6
                     );
                 }
+            }
+        }
+        voxel::leave();
+    }
+
+    /// Each level alone against somebody who flies like a beginner.
+    #[test]
+    #[ignore]
+    fn against_a_beginner() {
+        let _g = lock();
+        let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
+        let runs: u64 = env("BT_RUNS", "4").parse().unwrap();
+        for world in env("BT_WORLDS", "WinterMood,Paris,BlockWorld").split(',') {
+            for class in [5usize, 9] {
+                for level in 0..4u8 {
+                    let (mut won, mut lost, mut own, mut bot_own, mut t, mut first, mut n) = (0, 0, 0, 0, 0.0f32, 0.0f32, 0);
+                    let mut tally = Tally::default();
+                    let mut aim = (0.0, 0, 0);
+                    for run in 0..runs {
+                        let mut a = Arena::new(Land::new(world), &[(level, class)], run * 17 + 3);
+                        let me = a.beginner(true);
+                        a.w = a.w.with_bots(3, 0);
+                        while a.race.1 != P_RUNNING {
+                            a.run(0.1);
+                        }
+                        let mut up = a.now;
+                        let mut hit: Option<u32> = None;
+                        let (mut nk, mut nh) = (0, 0);
+                        while a.race.1 == P_RUNNING {
+                            a.run(0.1);
+                            t += 0.1;
+                            for h in &a.hurts[nh..] {
+                                if h.1 == me {
+                                    hit.get_or_insert(h.0);
+                                }
+                            }
+                            nh = a.hurts.len();
+                            for &(at, victim, by, _) in &a.kills[nk..] {
+                                if victim == me && by != 0 && by != me {
+                                    lost += 1;
+                                    first += (at - hit.unwrap_or(up)) as f32 / 1000.0;
+                                    n += 1;
+                                } else if victim == me {
+                                    own += 1;
+                                } else if by == me {
+                                    won += 1;
+                                } else {
+                                    bot_own += 1;
+                                }
+                                if victim == me {
+                                    (up, hit) = (at, None);
+                                }
+                            }
+                            nk = a.kills.len();
+                        }
+                        let p = &a.people[0].ai;
+                        println!("T   err {:.3?}", p.err / p.aimed.max(0.1));
+                        aim = (aim.0 + p.aimed, aim.1 + p.shots / 6, aim.2 + p.hits);
+                        let b = &a.host.bots[0].tally;
+                        (tally.shots, tally.hits) = (tally.shots + b.shots, tally.hits + b.hits);
+                    }
+                    println!(
+                        "T {world:<12} class {class} {:<6} beginner:bot {won:>3}:{lost:<3} own crashes {own}:{bot_own}  one kill every {:.0} s, {:.1} s from the first hit, hit% {:.1}  (it had a target for {:.0} s, shots {} hits {})",
+                        LEVELS[level as usize], t / lost.max(1) as f32, first / n.max(1) as f32, 100.0 * tally.hits as f32 / tally.shots.max(1) as f32, aim.0, aim.1, aim.2
+                    );
+                }
+            }
+        }
+        voxel::leave();
+    }
+
+    /// Seven of all levels and kinds: what a frame costs, and how they crash.
+    #[test]
+    #[ignore]
+    fn seven() {
+        let _g = lock();
+        let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
+        for world in env("BT_WORLDS", "WinterMood,Paris,BlockWorld,Island,Tokyo").split(',') {
+            let all = [(0, 5), (1, 9), (2, 6), (3, 5), (0, 10), (2, 12), (3, 9)];
+            let mut a = Arena::new(Land::new(world), &all, 5);
+            while a.race.1 != P_RUNNING {
+                a.run(0.1);
+            }
+            (a.host_s, a.frames) = (0.0, 10);
+            let mut each = Vec::new();
+            while a.race.1 == P_RUNNING {
+                let s = a.host_s;
+                a.step(0.016);
+                each.push(a.host_s - s);
+            }
+            each.sort_by(f64::total_cmp);
+            let q = |p: f64| each[((each.len() - 1) as f64 * p) as usize] * 1e6;
+            let ids: Vec<String> = a.jobs.iter().map(|j| format!("{}/{}", LEVELS[j.level as usize], j.class)).collect();
+            println!("T {world}: mean {:.0} us, median {:.0}, 99% {:.0}, max {:.0}  {}", each.iter().sum::<f64>() / each.len() as f64 * 1e6, q(0.5), q(0.99), q(1.0), ids.join(" "));
+            for j in &a.jobs {
+                let own = a.kills.iter().filter(|k| k.1 == j.id && (k.2 == 0 || !k.3)).count();
+                let k = a.kills.iter().filter(|k| k.2 == j.id).count();
+                let d = a.kills.iter().filter(|k| k.1 == j.id).count();
+                let b = a.bot(j.id);
+                println!("T    {:<6} class {:>2}: kills {k} deaths {d} own {own} stuck {:.1}", LEVELS[j.level as usize], j.class, b.tally.stuck);
             }
         }
         voxel::leave();
