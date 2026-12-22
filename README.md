@@ -7,11 +7,17 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 
 What you get:
 
-- 22 maps: racing circuits and freestyle spots based on real locations
+- 23 maps: racing circuits and freestyle spots based on real locations, plus
+  Block World, a map made of one-metre blocks
+- 13 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and four
+  fixed-wing planes
+- Screenshots, video recording and instant replay, on any key or pad button
 - Race mode (gates, timer, medals) and freestyle mode (trick scoring)
 - First-person FPV camera plus chase camera; acro and angle flight
 - A calibration screen at first launch for gamepads and FPV radios
 - Sound from the original game: menu music, propeller, wind, impacts
+
+![All aircraft](docs/drones/all.jpg)
 
 ## Download (Linux x86_64)
 
@@ -167,6 +173,18 @@ In OPTIONS you can change volume, expo, rate profile, wind, sticks overlay,
 pitch invert, field of view, sensitivity, deadzone, music and night mode;
 settings are saved to `options.json` next to the game.
 
+### Graphics settings
+
+VIDEO SETTINGS has presets and separate rows, so you can trade looks for frame
+rate one thing at a time. The nature rows are:
+
+- **FOLIAGE QUALITY** (LOW to ULTRA): detail and distance of trees and bushes.
+- **GRASS** (OFF to ULTRA): how much grass is drawn, and how far out.
+- **WATER QUALITY** (LOW to HIGH): waves, reflections and shoreline foam.
+
+Water is not solid: a drone that goes in is lost, and you start again from the
+last gate or the pad.
+
 ## Developer notes
 
 Building in a minimal container needs the X11/GL/Xkb libraries at *runtime*
@@ -192,6 +210,19 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Main menu: W/S or arrows pick a row, A/D or arrows switch tabs, Enter or
   click launches, QUIT exits. `Esc` pauses mid-race.
 
+### Screenshots, video and replay
+
+| Action | Key | Saved to |
+|---|---|---|
+| Screenshot | `F12` | `data/screenshots` |
+| Start or stop recording | `F9` | `data/videos` |
+| Save the last moments | `F10` | `data/replays` |
+
+Set your own keys or pad buttons in the key binding settings; no pad button is
+set at first. `F10` needs INSTANT REPLAY switched on in VIDEO SETTINGS. It is
+off by default because it keeps recording while you fly. Videos are AVI files
+with sound, or MP4 if `ffmpeg` is installed.
+
 ## Dev hooks (env)
 
 - `TRYP_DEMO=1` — gate-steering autopilot flies the whole course.
@@ -202,6 +233,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - `TRYP_NOVSYNC=1` — uncapped frame rate.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
+- `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
+- `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
+- `tools/render_drones.sh` — render every aircraft to `docs/drones` (needs Xvfb
+  and an up-to-date release build). The models come from the build123d scripts
+  in `tools/cad`.
 
 ## Fidelity sources
 
