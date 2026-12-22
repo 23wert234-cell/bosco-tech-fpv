@@ -1,9 +1,30 @@
 services:
-  bosco-mp-server:
+  bosco-mp-racing:
     build: ./server
-    container_name: bosco-tech-fpv-mp
+    container_name: bosco-tech-fpv-racing
     ports:
       - "7777:7777"
     environment:
       - MP_BIND=0.0.0.0:7777
+      - MP_MODE=RACING
+    restart: unless-stopped
+
+  bosco-mp-freestyle:
+    build: ./server
+    container_name: bosco-tech-fpv-freestyle
+    ports:
+      - "7778:7777"
+    environment:
+      - MP_BIND=0.0.0.0:7777
+      - MP_MODE=FREESTYLE
+    restart: unless-stopped
+
+  bosco-mp-kamikaze:
+    build: ./server
+    container_name: bosco-tech-fpv-kamikaze
+    ports:
+      - "7779:7777"
+    environment:
+      - MP_BIND=0.0.0.0:7777
+      - MP_MODE=KAMIKAZE
     restart: unless-stopped

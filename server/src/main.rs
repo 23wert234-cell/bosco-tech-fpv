@@ -5,15 +5,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MAGIC: [u8; 4] = *b"BTMP";
-const PKT_LEN: usize = 44; // 4 magic + 4 id + 4 world_hash + 32 (8 f32s: px,py,pz,qx,qy,qz,qw,rpm)
+const PKT_LEN: usize = 44; // 4 magic + 4 id + 4 room_hash + 32 (8 f32s: px,py,pz,qx,qy,qz,qw,rpm)
 
 struct Peer {
-    world: u32,
+    room: u32,
     pkt: [u8; PKT_LEN],
     last_seen: Instant,
 }
 
-fn handle_client(mut stream: TcpStream, peers: Arc<Mutex<HashMap<u32, Peer>>>) {
+fn handle_client(mut stream: TcpStream, peers: Arc<Mutex<HashMap<u32, Peer>>>, mode: Arc<String>) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
@@ -71,7 +71,7 @@ fn handle_client(mut stream: TcpStream, peers: Arc<Mutex<HashMap<u32, Peer>>>) {
 
         if method == "POST" && path == "/sync" && body.len() == PKT_LEN && body[..4] == MAGIC {
             let id = u32::from_le_bytes(body[4..8].try_into().unwrap());
-            let world = u32::from_le_bytes(body[8..12].try_into().unwrap());
+            let room = u32::from_le_bytes(body[8..12].try_into().unwrap());
             let mut pkt = [0u8; PKT_LEN];
             pkt.copy_from_slice(&body[..PKT_LEN]);
 
@@ -82,13 +82,13 @@ fn handle_client(mut stream: TcpStream, peers: Arc<Mutex<HashMap<u32, Peer>>>) {
                 map.insert(
                     id,
                     Peer {
-                        world,
+                        room,
                         pkt,
                         last_seen: Instant::now(),
                     },
                 );
                 for (&other_id, other) in map.iter() {
-                    if other_id != id && other.world == world {
+                    if other_id != id && other.room == room {
                         out.extend_from_slice(&other.pkt);
                     }
                 }
@@ -107,7 +107,7 @@ fn handle_client(mut stream: TcpStream, peers: Arc<Mutex<HashMap<u32, Peer>>>) {
                 map.retain(|_, p| p.last_seen.elapsed() < Duration::from_secs(5));
                 map.len()
             };
-            let msg = format!("Bosco Tech FPV Multiplayer Relay OK — {count} pilots online\n");
+            let msg = format!("Bosco Tech FPV [{mode}] Multiplayer Relay OK — {count} pilots online\n");
             let hdr = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: {conn_hdr}\r\nCache-Control: no-store\r\n\r\n",
                 msg.len()
@@ -134,15 +134,17 @@ fn handle_client(mut stream: TcpStream, peers: Arc<Mutex<HashMap<u32, Peer>>>) {
 
 fn main() {
     let bind_addr = std::env::var("MP_BIND").unwrap_or_else(|_| "0.0.0.0:7777".to_string());
+    let mode = Arc::new(std::env::var("MP_MODE").unwrap_or_else(|_| "ALL".to_string()));
     let listener = TcpListener::bind(&bind_addr).expect("bind TCP socket");
-    println!("Bosco Tech FPV HTTP/TCP multiplayer relay listening on {bind_addr}");
+    println!("Bosco Tech FPV [{}] HTTP/TCP multiplayer relay listening on {bind_addr}", *mode);
 
     let peers: Arc<Mutex<HashMap<u32, Peer>>> = Arc::new(Mutex::new(HashMap::new()));
 
     for incoming in listener.incoming() {
         if let Ok(stream) = incoming {
             let peers = Arc::clone(&peers);
-            std::thread::spawn(move || handle_client(stream, peers));
+            let mode = Arc::clone(&mode);
+            std::thread::spawn(move || handle_client(stream, peers, mode));
         }
     }
 }

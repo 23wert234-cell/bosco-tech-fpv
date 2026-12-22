@@ -14386,6 +14386,7 @@ async fn main() {
     let mut rc_held = [0.0f32; 4];
     let mut rc_rxloss = false;
     let mut mp_client: Option<MpClient> = None;
+    let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
     if let Some(o) = load_opts() {
@@ -14638,7 +14639,7 @@ async fn main() {
             "SELECT MAP",
             "QUIT",
         ],
-        &["RANKED", "SPOTLIGHT MULTI", "JOIN SESSION", "QUIT"],
+        &["RACING SERVER", "FREESTYLE SERVER", "KAMIKAZE SERVER", "RANKED", "QUIT"],
         &["TRACK EDITOR", "CHALLENGE EDITOR", "QUIT"],
         &[
             "AUDIO",
@@ -16289,9 +16290,29 @@ async fn main() {
                                 menu_sel = 0;
                                 info_scroll = 0;
                             }
-                            "JOIN SESSION" => {
-                                let host = std::env::var("TRYP_MP_HOST")
+                            "RACING SERVER" => {
+                                let host = std::env::var("TRYP_MP_HOST_RACING")
+                                    .or_else(|_| std::env::var("TRYP_MP_HOST"))
                                     .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
+                                mp_mode = 0;
+                                mp_client = MpClient::connect(&host);
+                                race_mode = 0;
+                                start_race = true;
+                            }
+                            "FREESTYLE SERVER" => {
+                                let host = std::env::var("TRYP_MP_HOST_FREESTYLE")
+                                    .or_else(|_| std::env::var("TRYP_MP_HOST"))
+                                    .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
+                                mp_mode = 1;
+                                mp_client = MpClient::connect(&host);
+                                race_mode = 1;
+                                start_race = true;
+                            }
+                            "KAMIKAZE SERVER" => {
+                                let host = std::env::var("TRYP_MP_HOST_KAMIKAZE")
+                                    .or_else(|_| std::env::var("TRYP_MP_HOST"))
+                                    .unwrap_or_else(|_| "drones.timslinuxlab.com:80".to_string());
+                                mp_mode = 2;
                                 mp_client = MpClient::connect(&host);
                                 race_mode = 1;
                                 start_race = true;
@@ -16733,7 +16754,19 @@ async fn main() {
                 );
             }
             if let Some(mp) = mp_client.as_mut() {
-                mp.step(dt, world_hash_u32(&cur_pal.world), drone.pos, drone.rot, drone.rpm / RPM_FULL);
+                let room_key = format!("{}:{mp_mode}", cur_pal.world);
+                mp.step(dt, world_hash_u32(&room_key), drone.pos, drone.rot, drone.rpm / RPM_FULL);
+                // Kamikaze mode: ramming another pilot's drone triggers a mid-air collision crash!
+                if mp_mode == 2 && drone.crash_t <= 0.0 {
+                    for peer in mp.peers.values() {
+                        let d = drone.pos - peer.pos;
+                        if d.length() < 1.2 {
+                            let n = d.try_normalize().unwrap_or(Vec3::Y);
+                            drone.crash(22.0, n);
+                            break;
+                        }
+                    }
+                }
             }
             if !set_prop_dmg {
                 drone.damaged = false;
@@ -19049,8 +19082,13 @@ async fn main() {
         }
         if let Some(mp) = &mp_client {
             if !menu {
+                let m_lbl = match mp_mode {
+                    0 => "RACING",
+                    1 => "FREESTYLE",
+                    _ => "KAMIKAZE",
+                };
                 hud_text(
-                    &format!("MP: {} PILOTS ({})", mp.peers.len() + 1, mp.host),
+                    &format!("MP [{m_lbl}]: {} PILOTS ({})", mp.peers.len() + 1, mp.host),
                     16.0,
                     sh - 48.0,
                     16.0,
