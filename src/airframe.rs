@@ -521,6 +521,27 @@ mod tests {
     }
 
     #[test]
+    fn propellers_follow_any_hub_axis() {
+        let part = |name: &str, pivot, axis, pos: Vec<Vec3>, tris| Part { name: name.into(), mat: Mat::Prop, pivot, axis, radius: 0.1, normal: vec![Vec3::Y; pos.len()], pos, tris };
+        let blade = vec![Vec3::ZERO, Vec3::new(0.1, 0.0, 0.0), Vec3::new(0.05, 0.0, 0.01)];
+        for axis in [Vec3::Z, Vec3::NEG_Z, Vec3::Y, Vec3::NEG_Y, Vec3::X] {
+            // one and three hubs, on a class drawn at scale 1
+            for n in [1, 3] {
+                let hub = |i| Vec3::new(i as f32 * 0.4, 0.05, 0.3);
+                let mut parts = vec![part("prop2", Vec3::ZERO, Vec3::Y, blade.clone(), vec![0, 1, 2])];
+                parts.extend((0..n).map(|i| part("hub", hub(i), axis, vec![], vec![])));
+                let b = DroneBuild { prop_style: 1, ..Default::default() };
+                let m = build_model_props(&Model { parts }, FIRST_WING, 0.7, 1.0, b).unwrap();
+                let each = m.vertices.len() / n;
+                for (i, v) in m.vertices.iter().enumerate() {
+                    let d = v.position - hub(i / each);
+                    assert!(d.dot(axis).abs() < 1e-5 && d.length() < 0.1001, "axis {axis}: {d:?} is out of the disc");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn preview_shows_the_whole_aircraft() {
         for (c, ..) in multirotors() {
             let (scale, low) = preview_fit(c, &body_mesh(c, DroneBuild::default(), 25.0).unwrap());
