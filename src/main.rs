@@ -11636,7 +11636,7 @@ void main() {
         float inv_span = max(RtYRange.y, 1e-5);
         float cell_top = RtYRange.x + rt.a / inv_span;
         float above = smoothstep(cell_top - 2.0, cell_top - 0.3, wpos.y);
-        float rtao = mix(mix(0.62, 1.0, rt.g), 1.0, above * 0.80);
+        float rtao = mix(mix(0.76, 1.0, rt.g), 1.0, above * 0.85);
 
         // Near-field RT shadow raymarch (beyond 130 m baked RtMap already gives soft RT shadows,
         // cutting 8x texture loop overhead on distant geometry!)
@@ -11652,15 +11652,15 @@ void main() {
                 vec2 suv = clamp((rp.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
                 float blk = RtYRange.x + texture2D(RtMap, suv).a / inv_span;
                 float diff = blk - rp.y;
-                if (diff > 0.4) {
-                    float penumbra = clamp(diff / (0.85 + t * 0.11), 0.0, 1.0);
-                    march_vis = min(march_vis, 1.0 - penumbra * 0.72);
+                if (diff > 1.2) {
+                    float penumbra = clamp((diff - 1.2) / (1.4 + t * 0.14), 0.0, 1.0);
+                    march_vis = min(march_vis, 1.0 - penumbra * 0.38);
                 }
             }
             float dist_fade = smoothstep(90.0, 130.0, d);
             march_vis = mix(march_vis, 1.0, max(above * 0.90, dist_fade));
         }
-        float local_sun = mix(sun_vis, sun_vis * march_vis, 0.50);
+        float local_sun = mix(sun_vis, sun_vis * march_vis, 0.30);
 
         // Dynamic drone contact ray-shadow on nearby terrain, paths & roofs
         if (d < 45.0) {
