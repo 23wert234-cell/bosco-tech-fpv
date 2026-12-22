@@ -230,6 +230,60 @@ impl Drop for StaticVertices {
     }
 }
 
+/// Vertices and 32-bit indices uploaded once; every draw picks index ranges.
+pub struct StaticRanges {
+    vertex_buffer: miniquad::BufferId,
+    index_buffer: miniquad::BufferId,
+    texture: Option<Texture2D>,
+    count: i32,
+}
+
+impl StaticRanges {
+    pub fn new(vertices: &[Vertex], indices: &[u32], texture: Option<Texture2D>) -> StaticRanges {
+        let ctx = crate::get_quad_context();
+        StaticRanges {
+            vertex_buffer: ctx.new_buffer(
+                miniquad::BufferType::VertexBuffer,
+                miniquad::BufferUsage::Immutable,
+                miniquad::BufferSource::slice(vertices),
+            ),
+            index_buffer: ctx.new_buffer(
+                miniquad::BufferType::IndexBuffer,
+                miniquad::BufferUsage::Immutable,
+                miniquad::BufferSource::slice(indices),
+            ),
+            texture,
+            count: indices.len() as i32,
+        }
+    }
+
+    pub fn draw_all(&self) {
+        self.draw(&[(0, self.count)]);
+    }
+
+    /// Draw `(first index, index count)` ranges in the given order.
+    pub fn draw(&self, ranges: &[(i32, i32)]) {
+        let used = || ranges.iter().copied().filter(|r| r.1 > 0);
+        DRAW_CALLS.fetch_add(used().count() as u64, std::sync::atomic::Ordering::Relaxed);
+        DRAW_IDX.fetch_add(used().map(|r| r.1 as u64).sum(), std::sync::atomic::Ordering::Relaxed);
+        let context = get_context();
+        context.gl.texture(self.texture.as_ref());
+        context.gl.draw_mode(DrawMode::Triangles);
+        context
+            .gl
+            .retained_geometry(self.vertex_buffer, self.index_buffer, used());
+    }
+}
+
+impl Drop for StaticRanges {
+    fn drop(&mut self) {
+        if let Ok(mut dropped) = DROPPED_BUFFERS.lock() {
+            dropped.push(self.vertex_buffer);
+            dropped.push(self.index_buffer);
+        }
+    }
+}
+
 fn draw_quad(vertices: [Vertex; 4]) {
     let context = get_context();
     let indices = [0, 1, 2, 0, 2, 3];

@@ -640,6 +640,13 @@ gl_loader!(
         type_: GLenum,
         pixels: *mut GLvoid
     ) -> (),
+    fn glMapBufferRange(
+        target: GLenum,
+        offset: GLintptr,
+        length: GLsizeiptr,
+        access: GLbitfield
+    ) -> *mut ::core::ffi::c_void,
+    fn glUnmapBuffer(target: GLenum) -> GLboolean,
     fn glBeginQuery(target: GLenum, id: GLuint) -> (),
     fn glDeleteQueries(n: GLsizei, ids: *const GLuint) -> (),
     fn glEndQuery(target: GLenum) -> (),

@@ -3,4 +3,6 @@
 ghost_*.json
 leaderboard.json
 /data/photos/
+/data/screenshots/
+/data/videos/
 /dist

@@ -13,6 +13,8 @@ macroquad = { path = "vendor-mq", features = ["audio"] }
 miniquad = { path = "vendor-miniquad" }
 serde_json = "1.0.157"
 serde = { version = "1.0", features = ["derive"] }
+# compresses the frames of a recording
+jpeg-encoder = { version = "0.6", features = ["simd"] }
 
 # vendored quad-snd 0.2.8: ALSA write loop retries instead of dropping the
 # buffer on EPIPE (underrun gaps read as motor cut-outs / restarts)
