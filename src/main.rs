@@ -1562,6 +1562,10 @@ const EXPO_LEVELS: [f32; 5] = [0.1, 0.2, 0.3, 0.4, 0.5];
 // six steps down to 10%: the ported original recordings are much hotter
 // than the synths they replaced, so the bottom of the range had to move
 const AUDIO_LEVELS: [f32; 6] = [0.1, 0.2, 0.35, 0.55, 0.8, 1.0];
+const VOL_LEVELS: [f32; 7] = [0.0, 0.1, 0.2, 0.35, 0.55, 0.8, 1.0];
+fn default_vol_full() -> usize {
+    VOL_LEVELS.len() - 1
+}
 const FOV_LEVELS: [f32; 4] = [90.0, 100.0, 110.0, 120.0];
 /// OPTIONS SENSITIVITY: global multiplier on the rate profile (all devices)
 const SENS_LEVELS: [f32; 9] = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5];
@@ -2644,6 +2648,15 @@ struct Opts {
     sticks: bool,
     invert: bool,
     music: bool,
+    /// per-channel volume indices into VOL_LEVELS (0%..100%)
+    #[serde(default = "default_vol_full")]
+    vol_props: usize,
+    #[serde(default = "default_vol_full")]
+    vol_wind: usize,
+    #[serde(default = "default_vol_full")]
+    vol_crash: usize,
+    #[serde(default = "default_vol_full")]
+    vol_music: usize,
     /// added with issue #16; older options.json files load with it on
     #[serde(default = "default_true")]
     minimap: bool,
@@ -3008,6 +3021,10 @@ fn opts_defaults() -> Opts {
         sticks: true,
         invert: true, // pilot default: pads report up as positive
         music: true,
+        vol_props: default_vol_full(),
+        vol_wind: default_vol_full(),
+        vol_crash: default_vol_full(),
+        vol_music: default_vol_full(),
         minimap: true,
         vtx: true,
         vtx_preset: 1,
@@ -4087,6 +4104,10 @@ fn live_opts(
     sticks: bool,
     invert: bool,
     music: bool,
+    vol_props: usize,
+    vol_wind: usize,
+    vol_crash: usize,
+    vol_music: usize,
     minimap: bool,
     vtx: bool,
     vtp: u8,
@@ -4124,6 +4145,10 @@ fn live_opts(
         sticks,
         invert,
         music,
+        vol_props,
+        vol_wind,
+        vol_crash,
+        vol_music,
         minimap,
         vtx,
         vtx_preset: vtp,
@@ -15487,6 +15512,10 @@ async fn main() {
     let mut set_sticks = od.sticks;
     let mut set_invert = od.invert; // pilot default: pads report up as positive
     let mut set_music = od.music;
+    let mut set_vol_props = od.vol_props.min(VOL_LEVELS.len() - 1);
+    let mut set_vol_wind = od.vol_wind.min(VOL_LEVELS.len() - 1);
+    let mut set_vol_crash = od.vol_crash.min(VOL_LEVELS.len() - 1);
+    let mut set_vol_music = od.vol_music.min(VOL_LEVELS.len() - 1);
     let mut set_sens = od.sens; // SENS_LEVELS index -> 100%
     let mut set_dz = od.dz; // DEADZONE_LEVELS index -> 5%
     let mut set_minimap = od.minimap;
@@ -15571,6 +15600,10 @@ async fn main() {
         set_sticks = o.sticks;
         set_invert = o.invert;
         set_music = o.music;
+        set_vol_props = o.vol_props.min(VOL_LEVELS.len() - 1);
+        set_vol_wind = o.vol_wind.min(VOL_LEVELS.len() - 1);
+        set_vol_crash = o.vol_crash.min(VOL_LEVELS.len() - 1);
+        set_vol_music = o.vol_music.min(VOL_LEVELS.len() - 1);
         set_minimap = o.minimap;
         set_vtx = o.vtx || std::env::var("TRYP_VTX").is_ok();
         set_vtx_preset = (o.vtx_preset as usize).min(VTX_PRESET_NAMES.len() - 1);
@@ -15627,6 +15660,10 @@ async fn main() {
                         set_sticks,
                         set_invert,
                         set_music,
+                        set_vol_props,
+                        set_vol_wind,
+                        set_vol_crash,
+                        set_vol_music,
                         set_minimap,
                         set_vtx,
                         set_vtx_preset as u8,
@@ -16350,9 +16387,17 @@ async fn main() {
         }
         let frame_start = std::time::Instant::now();
         let mv = AUDIO_LEVELS[set_audio];
+        let v_props = VOL_LEVELS[set_vol_props];
+        let v_wind = VOL_LEVELS[set_vol_wind];
+        let v_crash = VOL_LEVELS[set_vol_crash];
+        let v_music = VOL_LEVELS[set_vol_music];
         let onoff = |b: bool| if b { "ON" } else { "OFF" };
         let audio_rows: Vec<String> = vec![
-            format!("AUDIO VOLUME    {}%", (AUDIO_LEVELS[set_audio] * 100.0) as i32),
+            format!("MASTER VOLUME   {}%", (AUDIO_LEVELS[set_audio] * 100.0).round() as i32),
+            format!("DRONE PROPS     {}%", (v_props * 100.0).round() as i32),
+            format!("WIND & AMBIENCE {}%", (v_wind * 100.0).round() as i32),
+            format!("CRASHING        {}%", (v_crash * 100.0).round() as i32),
+            format!("MUSIC VOLUME    {}%", (v_music * 100.0).round() as i32),
             format!("MUSIC           {}", onoff(set_music)),
         ];
         let ctrl_rows: Vec<String> = vec![
@@ -16836,6 +16881,10 @@ async fn main() {
                             set_sticks,
                             set_invert,
                             set_music,
+                            set_vol_props,
+                            set_vol_wind,
+                            set_vol_crash,
+                            set_vol_music,
                             set_minimap,
                             set_vtx,
                             set_vtx_preset as u8,
@@ -16888,6 +16937,10 @@ async fn main() {
                         set_sticks,
                         set_invert,
                         set_music,
+                        set_vol_props,
+                        set_vol_wind,
+                        set_vol_crash,
+                        set_vol_music,
                         set_minimap,
                         set_vtx,
                         set_vtx_preset as u8,
@@ -16929,6 +16982,10 @@ async fn main() {
                         set_sticks,
                         set_invert,
                         set_music,
+                        set_vol_props,
+                        set_vol_wind,
+                        set_vol_crash,
+                        set_vol_music,
                         set_minimap,
                         set_vtx,
                         set_vtx_preset as u8,
@@ -17022,7 +17079,7 @@ async fn main() {
                 if changed {
                     save_opts(&live_opts(
                         wind_preset, rate_profile, set_audio, set_expo, set_fov, set_sens, set_dz,
-                        set_sticks, set_invert, set_music, set_minimap, set_vtx,
+                        set_sticks, set_invert, set_music, set_vol_props, set_vol_wind, set_vol_crash, set_vol_music, set_minimap, set_vtx,
                         set_vtx_preset as u8, set_vtx_intensity, set_night, set_tod, set_cb, set_rscale,
                         set_rt, set_gfx, set_foliage, set_post, set_vdist, set_fps, set_cam_tilt,
                         set_dyn_fov, set_prop_dmg, set_batt_sim, set_goggle, set_drone_class,
@@ -17033,7 +17090,7 @@ async fn main() {
                     osd_drag = None;
                     save_opts(&live_opts(
                         wind_preset, rate_profile, set_audio, set_expo, set_fov, set_sens, set_dz,
-                        set_sticks, set_invert, set_music, set_minimap, set_vtx,
+                        set_sticks, set_invert, set_music, set_vol_props, set_vol_wind, set_vol_crash, set_vol_music, set_minimap, set_vtx,
                         set_vtx_preset as u8, set_vtx_intensity, set_night, set_tod, set_cb, set_rscale,
                         set_rt, set_gfx, set_foliage, set_post, set_vdist, set_fps, set_cam_tilt,
                         set_dyn_fov, set_prop_dmg, set_batt_sim, set_goggle, set_drone_class,
@@ -17108,7 +17165,19 @@ async fn main() {
                 };
                 match (sub, row) {
                     (8, 0) => set_audio = up(set_audio, AUDIO_LEVELS.len(), dir),
-                    (8, 1) => set_music = !set_music,
+                    (8, 1) => set_vol_props = up(set_vol_props, VOL_LEVELS.len(), dir),
+                    (8, 2) => set_vol_wind = up(set_vol_wind, VOL_LEVELS.len(), dir),
+                    (8, 3) => set_vol_crash = up(set_vol_crash, VOL_LEVELS.len(), dir),
+                    (8, 4) => {
+                        set_vol_music = up(set_vol_music, VOL_LEVELS.len(), dir);
+                        set_music = set_vol_music > 0;
+                    }
+                    (8, 5) => {
+                        set_music = !set_music;
+                        if set_music && set_vol_music == 0 {
+                            set_vol_music = default_vol_full();
+                        }
+                    }
                     (9, 0) => rate_profile = up(rate_profile, RATE_PROFILE_NAMES.len(), dir),
                     (9, 1) => set_expo = up(set_expo, EXPO_LEVELS.len(), dir),
                     (9, 2) => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
@@ -17183,6 +17252,10 @@ async fn main() {
                     set_sticks,
                     set_invert,
                     set_music,
+                    set_vol_props,
+                    set_vol_wind,
+                    set_vol_crash,
+                    set_vol_music,
                     set_minimap,
                     set_vtx,
                     set_vtx_preset as u8,
@@ -18261,7 +18334,7 @@ async fn main() {
                             snd,
                             macroquad::audio::PlaySoundParams {
                                 looped: false,
-                                volume: ((0.35 + sp / 20.0).min(1.0) * mv).clamp(0.0, 1.0),
+                                volume: ((0.35 + sp / 20.0).min(1.0) * mv * v_crash).clamp(0.0, 1.0),
                             },
                         );
                     }
@@ -18445,7 +18518,7 @@ async fn main() {
             if let Some(sn) = pick(&snd_thud, hit_slot) {
                 // issue #76: the BINKA decodes are RMS-0.5 hits - the old
                 // 0.8/0.9/0.7 stack read as a burst of static, not a hit
-                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.45 * mv });
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.45 * mv * v_crash });
             }
         }
         if std::mem::take(&mut drone.ev_crash) {
@@ -18455,15 +18528,15 @@ async fn main() {
             gate_streak = 0;
             combo.break_chain();
             if let Some(sn) = pick(&snd_crash, hit_slot) {
-                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv });
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv * v_crash });
             }
             // the original layers a camera-break transient and the prop
             // spool-down on a hard hit
             if let Some(sn) = pick(&snd_cam, hit_slot) {
-                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.4 * mv });
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.4 * mv * v_crash });
             }
             if let Some(sn) = &snd_stop {
-                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.35 * mv });
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.35 * mv * v_crash });
             }
         }
         drone.ev_respawn = false;
@@ -18864,7 +18937,7 @@ async fn main() {
             } else {
                 0.14 + 0.86 * (drone.rpm / RPM_FULL).clamp(0.0, 1.0).sqrt()
             };
-            let vol = (0.45 * level * mv * motor_fade * run).clamp(0.0, 1.0);
+            let vol = (0.45 * level * mv * v_props * motor_fade * run).clamp(0.0, 1.0);
             motor_sm += (vol - motor_sm) * (dt * 25.0).min(1.0);
             let vis_scale = DRONE_SPECS[set_drone_class].vis_scale;
             let (pp, pg, ep, eg) = prop_rpm_pitch_and_gains(
@@ -18887,7 +18960,7 @@ async fn main() {
             // gusts (issue #36) are heard as well as felt
             let air = drone.vel - Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_PRESET_MULT[wind_preset])
                 - drone.gust * 2.5;
-            let wvol = (0.5 * wind_gain(air.length()) * mv * motor_fade * if paused || photo { 0.0 } else { 1.0 })
+            let wvol = (0.5 * wind_gain(air.length()) * mv * v_wind * motor_fade * if paused || photo { 0.0 } else { 1.0 })
                 .clamp(0.0, 1.0);
             wind_sm += (wvol - wind_sm) * (dt * 6.0).min(1.0);
             if wind_bands.is_empty() {
@@ -18938,19 +19011,19 @@ async fn main() {
             };
             macroquad::audio::set_sound_volume(
                 m,
-                (0.16 * mv * duck_gain * if set_music { 1.0 } else { 0.0 }).clamp(0.0, 1.0),
+                (0.16 * mv * v_music * duck_gain * if set_music { 1.0 } else { 0.0 }).clamp(0.0, 1.0),
             );
         }
 
         if let Some(r) = &rain_snd {
-            let want = if rain_world(&cur_pal.world) && !menu && !paused { 0.3 * mv } else { 0.0 };
+            let want = if rain_world(&cur_pal.world) && !menu && !paused { 0.3 * mv * v_wind } else { 0.0 };
             rain_sm += (want - rain_sm) * (dt * 2.0).min(1.0);
             macroquad::audio::set_sound_volume(r, rain_sm.clamp(0.0, 1.0));
         }
         // ambience (issue #105): the active world's bed rides the AUDIO level
         {
             let fam = amb_family(&cur_pal.world) as usize;
-            let want = 0.22 * mv;
+            let want = 0.22 * mv * v_wind;
             amb_sm += (want - amb_sm) * (dt * 2.0).min(1.0);
             for (i, s) in amb_snds.iter().enumerate() {
                 macroquad::audio::set_sound_volume(s, if i == fam { amb_sm } else { 0.0 });
