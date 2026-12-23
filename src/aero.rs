@@ -364,6 +364,11 @@ impl Drone {
     }
 }
 
+/// Speed of the air `h` below the rotors: the same jet as in `Wake`.
+pub fn wash_speed(force: f32, vis: f32, h: f32) -> f32 {
+    (2.0 * induced(force, vis)).min(6.8 * (force / RHO).sqrt() / h)
+}
+
 /// Below this height over the highest ground a quad has to look what is under
 /// its propellers.
 pub fn ge_height(vis: f32) -> f32 {

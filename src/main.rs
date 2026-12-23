@@ -21,6 +21,7 @@ mod capture;
 #[cfg(target_arch = "wasm32")]
 #[path = "capture_web.rs"]
 mod capture;
+mod downwash;
 mod flee;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
@@ -6604,83 +6605,6 @@ fn click_slot(seed: &mut u64, n: usize) -> usize {
 /// one-shot collision sounds (issue #14), synthesized: "thud" = a 120 ms
 /// low knock for a gate bump, "crash" = a 600 ms noisy crunch falling in
 /// pitch. 16-bit mono 22050 Hz, byte-rate = sample_rate * block_align.
-/// Prop wash on the ground (issues #34/#86): below WASH_H the downwash
-/// kicks up a world-tinted ring of dust (sand, gravel, snow, spray), and
-/// more of it at high throttle and low height.
-const WASH_H: f32 = 3.0;
-const MAX_WASH: usize = 360;
-
-/// particles per second for a height above ground and a throttle (0..1)
-fn wash_rate(agl: f32, thr: f32) -> f32 {
-    if !(0.0..WASH_H).contains(&agl) {
-        return 0.0;
-    }
-    let near = 1.0 - agl / WASH_H;
-    160.0 * thr.clamp(0.0, 1.0) * near * near.sqrt()
-}
-
-/// dust colour: the world's ground tint, white in snow, white-blue spray
-/// over water
-fn wash_color(pal: &Palette, over_water: bool) -> Color {
-    if over_water {
-        Color::new(0.85, 0.92, 1.0, 1.0)
-    } else if pal.snow {
-        Color::new(0.96, 0.97, 1.0, 1.0)
-    } else {
-        let g = pal.ground;
-        Color::new((g[0] * 1.1).min(1.0), (g[1] * 1.05).min(1.0), (g[2] * 0.95).min(1.0), 1.0)
-    }
-}
-
-/// Which prop-wash effect a surface gets (#229 seed 2). Two systems
-/// used to fire together on snow by accident: the radial dust puffs
-/// (#34/#86, every surface) and the snow spray bursts with their own swirl
-/// marks (`WashState`). Now each surface runs exactly one: dry snow gets
-/// the spray, everything else (dirt, sand, gravel, and water even in a
-/// snow world) gets the puffs. `TRYP_WASH` still forces the spray anywhere.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum WashKind {
-    Puffs,
-    Spray,
-}
-
-fn wash_kind(snow: bool, over_water: bool) -> WashKind {
-    if snow && !over_water {
-        WashKind::Spray
-    } else {
-        WashKind::Puffs
-    }
-}
-
-/// one wash puff: position, velocity, seconds left, its lifetime
-type Puff = (Vec3, Vec3, f32, f32);
-
-/// a puff thrown out radially from under the quad along the ground
-fn wash_puff(ground: Vec3, thr: f32, k: u32) -> Puff {
-    let h = |x: u32| {
-        let mut v = x.wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
-        v ^= v >> 15;
-        v = v.wrapping_mul(0x2c1b_3c6d);
-        v ^= v >> 12;
-        (v >> 8) as f32 / 16_777_216.0
-    };
-    let a = h(k) * std::f32::consts::TAU;
-    let out = Vec3::new(a.cos(), 0.0, a.sin());
-    let sp = (3.0 + 5.0 * h(k ^ 0x51ed)) * (0.5 + 0.7 * thr);
-    let life = 0.45 + 0.45 * h(k ^ 0xa5a5);
-    (ground + out * (0.3 + 0.4 * h(k ^ 7)) + Vec3::Y * 0.1, out * sp + Vec3::Y * (0.6 + 1.2 * h(k ^ 99)), life, life)
-}
-
-/// one puff step: drag slows it, it settles slowly, never sinks below
-/// the ground point it was born over
-fn wash_step(p: &mut Puff, dt: f32, floor: f32) {
-    p.1 *= (-2.5 * dt).exp();
-    p.1.y -= 1.5 * dt;
-    p.0 += p.1 * dt;
-    p.0.y = p.0.y.max(floor);
-    p.2 -= dt;
-}
-
 /// Water interaction (issue #183). A landmark is a water slab when it is
 /// flat (at most 2 m tall), wide and clearly blue. Frozen ice is pale, so
 /// it doesn't count. The surface is the slab's exact top.
@@ -11777,6 +11701,18 @@ varying highp vec4 v_nrm;
 uniform mat4 Model;
 uniform mat4 Projection;
 uniform vec4 FolCfg;
+// rotor wash on the ground: x, z, radius, strength; height of the ground
+uniform vec4 Blow[4];
+uniform vec4 BlowY;
+vec3 blown(vec3 p, vec4 b, float y) {
+    vec2 d = p.xz - b.xy;
+    float r = length(d) + 0.01;
+    // an unused one has no radius
+    float q = r / max(b.z * 1.6, 0.1);
+    float k = b.w * q * exp(1.0 - q) * (1.0 - smoothstep(1.0, 2.5, abs(p.y - y)));
+    k *= 0.85 + 0.15 * sin(FolCfg.x * 31.0 - r * 7.0);
+    return vec3(d.x / r, -0.45, d.y / r) * k;
+}
 void main() {
     vec4 w = Model * vec4(position, 1.0);
     float wind_k = FolCfg.y;
@@ -11786,6 +11722,10 @@ void main() {
     vec2 gust = vec2(sin(phase), cos(phase * 0.77 + 1.3)) * (0.14 * wind_k * sway_mask);
     w.x += gust.x;
     w.z += gust.y;
+    if (sway_mask > 0.0 && Blow[0].w + Blow[1].w + Blow[2].w + Blow[3].w > 0.0) {
+        vec3 b = blown(w.xyz, Blow[0], BlowY.x) + blown(w.xyz, Blow[1], BlowY.y) + blown(w.xyz, Blow[2], BlowY.z) + blown(w.xyz, Blow[3], BlowY.w);
+        w.xyz += b * (0.55 * sway_mask);
+    }
     gl_Position = Projection * w;
     wpos = w.xyz;
     color = color0 / 255.0;
@@ -11876,6 +11816,8 @@ fn load_foliage_material() -> Option<Material> {
             UniformDesc::new("RtYRange", UniformType::Float2),
             UniformDesc::new("RtCfg", UniformType::Float4),
             UniformDesc::new("FolCfg", UniformType::Float4),
+            UniformDesc::new("Blow", UniformType::Float4).array(downwash::AIRCRAFT),
+            UniformDesc::new("BlowY", UniformType::Float4),
         ],
         textures: vec!["RtMap".to_string()],
     };
@@ -13464,165 +13406,6 @@ fn build_dust(
     }
 }
 
-// ---- issue #86: prop-wash snow spray in the snow worlds
-/// Spray particle slots under the props.
-const WASH_N: usize = 64;
-/// Swirl-mark ring buffer on the snow.
-const WASH_DECALS: usize = 8;
-const WASH_LIFE_S: f32 = 0.7;
-const WASH_DECAL_S: f32 = 2.5;
-const WASH_SPAWN_DT: f32 = 0.03;
-/// The props must be this close to the snow for spray.
-const WASH_AGL_M: f32 = 6.0;
-
-/// Ring buffers of spray particles and ground swirl marks; `age < 0` marks a
-/// dead slot so spawning never allocates.
-#[derive(Default)]
-struct WashState {
-    parts: Vec<([f32; 3], [f32; 3], f32)>,
-    decals: Vec<([f32; 3], f32)>,
-    spawn_t: f32,
-    spawned: u32,
-}
-
-impl WashState {
-    fn new() -> Self {
-        WashState {
-            parts: vec![([0.0; 3], [0.0; 3], -1.0); WASH_N],
-            decals: vec![([0.0; 3], -1.0); WASH_DECALS],
-            spawn_t: 0.0,
-            spawned: 0,
-        }
-    }
-}
-
-/// Spray kicks up when the props are low over snow with the throttle up.
-/// `forced` is the TRYP_WASH headless hook.
-fn wash_active(snow: bool, agl: f32, thr: f32, on_pad: bool, forced: bool) -> bool {
-    forced || (snow && !on_pad && agl < WASH_AGL_M && thr > 0.15)
-}
-
-fn wash_spawn(st: &mut WashState, pos: Vec3, ground: f32) {
-    let slot = (st.spawned as usize) % WASH_N;
-    // golden-angle fan so consecutive bursts spread instead of stacking
-    let ang = (st.spawned as f32) * 2.39996;
-    let r = 2.2 + 0.8 * ((st.spawned as f32 * 0.7).fract());
-    st.parts[slot] = (
-        [pos.x, pos.y - 0.4, pos.z],
-        [
-            ang.cos() * r,
-            1.2 + 0.6 * ((st.spawned as f32 * 0.31).fract()),
-            ang.sin() * r,
-        ],
-        0.0,
-    );
-    // swirl marks ring themselves around the spawn point: stacking eight
-    // decals on one spot compounds the alpha into a solid pale patch
-    let dang = (st.spawned as f32) * 2.39996 + 1.7;
-    st.decals[(st.spawned as usize) % WASH_DECALS] = (
-        [pos.x + dang.cos() * 2.4, ground + 0.05, pos.z + dang.sin() * 2.4],
-        0.0,
-    );
-    st.spawned += 1;
-}
-
-/// Age and integrate every live slot; dead slots stay dead.
-fn spray_step(st: &mut WashState, dt: f32) {
-    for p in st.parts.iter_mut() {
-        if p.2 < 0.0 {
-            continue;
-        }
-        p.2 += dt;
-        if p.2 > WASH_LIFE_S {
-            p.2 = -1.0;
-            continue;
-        }
-        p.0[0] += p.1[0] * dt;
-        p.0[1] += p.1[1] * dt;
-        p.0[2] += p.1[2] * dt;
-        p.1[0] *= 0.96;
-        p.1[2] *= 0.96;
-        p.1[1] = p.1[1] - 3.0 * dt;
-    }
-    for d in st.decals.iter_mut() {
-        if d.1 < 0.0 {
-            continue;
-        }
-        d.1 += dt;
-        if d.1 > WASH_DECAL_S {
-            d.1 = -1.0;
-        }
-    }
-}
-
-/// Camera-facing spray billboards plus flat swirl marks on the snow.
-fn build_wash(st: &WashState, cam_fwd: Vec3, tex: &Texture2D, frustum: &Frustum) -> Mesh {
-    let mut vs: Vec<Vertex> = Vec::new();
-    let mut is: Vec<u16> = Vec::new();
-    let right0 = cam_fwd.cross(Vec3::Y).normalize();
-    for p in st.parts.iter() {
-        if p.2 < 0.0 {
-            continue;
-        }
-        let k = p.2 / WASH_LIFE_S;
-        let alpha = 0.55 * (1.0 - k);
-        if alpha <= 0.003 {
-            continue;
-        }
-        let c = Vec3::new(p.0[0], p.0[1], p.0[2]);
-        if !frustum.sees(c, 2.0) {
-            continue;
-        }
-        let w = (0.6 + 1.6 * k) * 0.5;
-        let a = right0 * w;
-        let b = Vec3::Y * w;
-        let col = Color::new(0.92, 0.95, 1.0, alpha);
-        let base = vs.len() as u16;
-        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            vs.push(Vertex::new2(
-                c + a * du + b * dv,
-                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
-                col,
-            ));
-        }
-        is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-    for d in st.decals.iter() {
-        if d.1 < 0.0 {
-            continue;
-        }
-        let k = d.1 / WASH_DECAL_S;
-        // faint: a swirl mark, not a spotlight on the snow
-        let alpha = 0.12 * (1.0 - k);
-        if alpha <= 0.003 {
-            continue;
-        }
-        let c = Vec3::new(d.0[0], d.0[1], d.0[2]);
-        if !frustum.sees(c, 4.0) {
-            continue;
-        }
-        let w = (1.6 + 2.0 * k) * 0.5;
-        let a = Vec3::X * w;
-        let b = Vec3::Z * w;
-        let col = Color::new(0.85, 0.9, 0.97, alpha);
-        let base = vs.len() as u16;
-        // both windings: a flat decal seen from above must not cull away
-        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            vs.push(Vertex::new2(
-                c + a * du + b * dv,
-                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
-                col,
-            ));
-        }
-        is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3, base + 2, base + 3, base]);
-    }
-    Mesh {
-        vertices: vs,
-        indices: is,
-        texture: Some(tex.clone()),
-    }
-}
-
 /// Far horizon silhouettes (issue #79): two ridge rings around the basin
 /// centre at 1.5x and 2.2x the 1 km world radius, so every world has a
 /// skyline past its cliffs. Heights are a seeded sum of sines (stable per
@@ -15073,8 +14856,7 @@ async fn main() {
     let sky_mat = load_sky_material(&noise_tex);
     let foliage_mat = load_foliage_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
-    let wash_forced = std::env::var("TRYP_WASH").is_ok();
-    let mut wash = WashState::new();
+    let mut wash = downwash::Downwash::new(&cloud_tex);
     let cam_hook = std::env::var("TRYP_CAM").ok();
     let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
     // TRYP_SPECTATE=frame[:chase] enters spectate at that frame so the
@@ -16056,12 +15838,7 @@ async fn main() {
     // water interaction (issue #183)
     let snd_splash = macroquad::audio::load_sound_from_bytes(&make_splash()).await.ok();
     let mut droplets: Vec<Droplet> = Vec::new();
-    // prop wash (issues #34/#86): puffs and their spawn accumulator; snow
-    // swirl marks come from the spray system (#229 seed 2)
-    let mut puffs: Vec<(Puff, f32)> = Vec::new();
-    let mut wash_acc = 0.0f32;
-    let mut wash_n = 0u32;
-    let wash_low = std::env::var("TRYP_WASH_LOW").is_ok();
+    let wash_low: Option<f32> = std::env::var("TRYP_WASH_LOW").ok().map(|v| v.parse().ok().filter(|_| v != "1").unwrap_or(1.2));
     let mut was_wet = false;
     // where the drone was last frame, for the block collision
     let mut block_from = Vec3::ZERO;
@@ -18134,20 +17911,6 @@ async fn main() {
                 drone.pack_v = 25.2;
             }
             gmeter.update(drone.vel, dt);
-            // prop-wash snow spray (issue #86): bursts under the props when
-            // low over snow, plus brief swirl marks on the snow tint
-            let over_water = {
-                let gy = terrain.floor(drone.pos);
-                water_surface(&water, drone.pos).is_some_and(|t| t > gy)
-            };
-            let spray_here = wash_kind(cur_pal.snow, over_water) == WashKind::Spray;
-            if !is_wing(drone.class) && wash_active(spray_here, agl, thr, drone.on_pad, wash_forced)
-                && get_time() as f32 - wash.spawn_t >= WASH_SPAWN_DT
-            {
-                wash_spawn(&mut wash, drone.pos, terrain.floor(drone.pos));
-                wash.spawn_t = get_time() as f32;
-            }
-            spray_step(&mut wash, dt);
             // water (issue #183): splash on crossing the surface, drag while
             // under it; never solid
             {
@@ -18181,28 +17944,6 @@ async fn main() {
                     drone.vel = water_drag(drone.vel, dt);
                 }
                 was_wet = wet;
-            }
-            // prop wash (issues #34/#86): dust ring under the quad near the
-            // ground, a swirl mark on snow
-            {
-                let gy = terrain.floor(drone.pos);
-                let surf = water_surface(&water, drone.pos).filter(|t| *t > gy);
-                let floor = surf.unwrap_or(gy);
-                let agl = drone.pos.y - floor;
-                // #229 seed 2: dry snow runs the spray above instead
-                let puffs_here = wash_kind(cur_pal.snow, surf.is_some()) == WashKind::Puffs;
-                let rate = if drone.on_pad || !puffs_here || is_wing(drone.class) { 0.0 } else { wash_rate(agl, drone.thr_cmd) };
-                wash_acc += rate * dt;
-                let at = Vec3::new(drone.pos.x, floor, drone.pos.z);
-                while wash_acc >= 1.0 {
-                    wash_acc -= 1.0;
-                    wash_n = wash_n.wrapping_add(1);
-                    puffs.push((wash_puff(at, drone.thr_cmd, wash_n), floor + 0.05));
-                }
-                if puffs.len() > MAX_WASH {
-                    let extra = puffs.len() - MAX_WASH;
-                    puffs.drain(..extra);
-                }
             }
             // issue #41: course-side furniture is cosmetic - brushing it
             // whips the banners and topples the tyre stacks, no push-out
@@ -18250,6 +17991,14 @@ async fn main() {
                 drone.collide_aabb_drone(c, h, vis_scale);
             }
         }
+        // what the rotors stir up, own and others'
+        if !paused && !photo {
+            let flies = !spectate && !drone.on_pad && !drone.finished && drone.crash_t <= 0.0;
+            let own = downwash::Source { pos: drone.pos, up: drone.up(), vel: drone.vel, class: drone.class, rpm: drone.rpm / RPM_FULL };
+            let sc = downwash::Scene { terr: &terrain, water: &water, boxes: &near.boxes, pal: &cur_pal };
+            let others = mp_client.iter().flat_map(|mp| mp.sources());
+            wash.step(dt, flies.then_some(own), others, cam.position, &sc, set_post, soil_color(&cur_pal.world));
+        }
         if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 3 && !paused) {
             let ready = !menu && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
             let held = is_key_down(key_from_code(binds.fire)) || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
@@ -18281,11 +18030,16 @@ async fn main() {
                 | if mp_mode == 3 { pvp.flags(&drone) } else { 0 };
             mp.send_state(&drone, gates.len(), flags, [rol, pit, yw]);
         }
-        // dev hook: TRYP_WASH_LOW=1 pins the quad 1.2 m above the ground once
-        // the race is live (prop-wash verification, issues #34/#86)
-        if wash_low && drone.racing {
-            let gy = terrain.floor(drone.pos);
-            drone.pos.y = gy + 1.2;
+        // dev hook: TRYP_WASH_LOW=1 pins the quad 1.2 m above whatever is
+        // below it (another number: that many metres), at TRYP_AT if given
+        if let Some(h) = wash_low.filter(|_| !drone.on_pad && drone.crash_t <= 0.0) {
+            if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
+                drone.pos = at;
+                drone.vel = Vec3::ZERO;
+            }
+            let top = near.boxes.iter().filter(|(c, b)| (drone.pos - *c).abs().with_y(0.0).cmple(*b).all()).map(|(c, b)| c.y + b.y);
+            let gy = top.chain(water_surface(&water, drone.pos)).fold(terrain.height(drone.pos.x, drone.pos.z), f32::max);
+            drone.pos.y = gy + h;
             drone.vel.y = 0.0;
         }
         // dev hook: TRYP_WATER_DROP=<tick> drops the quad into the deepest
@@ -19248,11 +19002,6 @@ async fn main() {
                 &frustum,
             ));
         }
-        // ---- prop-wash spray (issue #86): unlit alpha-blended billboards
-        if wash.parts.iter().any(|p| p.2 >= 0.0) || wash.decals.iter().any(|d| d.1 >= 0.0) {
-            let cfwd = (cam.target - cam.position).normalize();
-            billboards.push(build_wash(&wash, cfwd, &cloud_tex, &frustum));
-        }
         if kami_world_dirty {
             // a blast cratered the ground, shattered boulders or felled a
             // building with a flag on it
@@ -19517,8 +19266,8 @@ async fn main() {
         }
         // topping up while flying may cost at most a millisecond or so
         grass_field.update(&ground_ctx, cam.position, obstacle_gen, if voxel::active() { 0 } else { set_grass }, &foliage_tex, 0.0008);
-        // the vertex shader sways plants by up to 0.14 * 2.4 m
-        let sees_swaying = |min: Vec3, max: Vec3| frustum.sees_box(min - Vec3::splat(0.4), max + Vec3::splat(0.4));
+        // the vertex shader sways plants by up to 0.14 * 2.4 m, rotor wash by 0.55
+        let sees_swaying = |min: Vec3, max: Vec3| frustum.sees_box(min - Vec3::splat(0.8), max + Vec3::splat(0.8));
         if let Some(fm) = &foliage_mat {
             let bush_range = [180.0f32, 320.0, 480.0, 700.0][set_foliage] * vdist_mult;
             let sss = [0.25f32, 0.65, 1.0, 1.35][set_post];
@@ -19540,6 +19289,7 @@ async fn main() {
                 let wind = WIND_PRESET_MULT[wind_preset].clamp(0.4, 2.4);
                 fm.set_uniform("FolCfg", Vec4::new((get_time() % 3600.0) as f32, wind, far, sss));
             };
+            wash.bend(fm, set_foliage > 0);
             gl_use_material(fm);
             reach(obs_max_d);
             for (oi, m) in moving.iter().filter(|(oi, _)| obstacles[*oi].tree) {
@@ -19740,25 +19490,6 @@ async fn main() {
                 }
             }
         }
-        // prop wash puffs (issues #34/#86)
-        {
-            let ddt = if paused || photo { 0.0 } else { get_frame_time().min(0.05) };
-            for (p, floor) in puffs.iter_mut() {
-                wash_step(p, ddt, *floor);
-            }
-            puffs.retain(|(p, _)| p.2 > 0.0);
-            for (p, _) in &puffs {
-                if !frustum.sees(p.0, 0.4) {
-                    continue;
-                }
-                let age = 1.0 - p.2 / p.3;
-                let mut c = wash_color(&cur_pal, water_surface(&water, p.0).is_some_and(|t| p.0.y <= t + 0.6));
-                c.a = 0.45 * (1.0 - age) * (age * 6.0).min(1.0);
-                // small grains that spread out flat as they slow
-                let g = 0.07 + 0.12 * age;
-                draw_cube(p.0, Vec3::new(g * 1.6, g * 0.6, g * 1.6), None, c);
-            }
-        }
         // splash droplets (issue #183): fall under gravity and fade
         {
             let ddt = if paused || photo { 0.0 } else { get_frame_time().min(0.05) };
@@ -19891,6 +19622,7 @@ async fn main() {
             m.set_uniform("SunDir", cur_pal.sun);
             m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
             m.set_uniform("SkyColor", Vec3::from(cur_pal.sky));
+            wash.ripples(m);
             m.set_uniform(
                 "WatCfg",
                 Vec4::new(
@@ -20225,6 +19957,15 @@ async fn main() {
                     is.extend_from_slice(&[0, i0, i1, i0, o0, o1, i0, o1, i1]);
                 }
                 draw_mesh(&Mesh { vertices: vs, indices: is, texture: None });
+            }
+        }
+        {
+            // the sky takes most of the colour out of the sun
+            let sun = Vec3::from(cur_pal.sun_col);
+            let light = if set_night { Vec3::new(0.20, 0.22, 0.28) } else { sun.lerp(Vec3::splat(sun.max_element()), 0.75).min(Vec3::ONE) };
+            wash.draw(&cam, light, |p, r| frustum.sees(p, r));
+            if let Some(m) = &fog_mat {
+                gl_use_material(m);
             }
         }
         // sun shafts through the AlpineRide pines (issue #85), drawn last
@@ -24338,36 +24079,6 @@ mod foliage184_tests {
     use super::*;
 
     #[test]
-    fn prop_wash_kicks_up_near_the_ground_only() {
-        assert_eq!(wash_rate(5.0, 1.0), 0.0, "too high");
-        assert_eq!(wash_rate(-0.5, 1.0), 0.0, "below ground");
-        assert_eq!(wash_rate(1.0, 0.0), 0.0, "no throttle, no wash");
-        assert!(wash_rate(0.5, 1.0) > wash_rate(2.0, 1.0), "stronger when lower");
-        assert!(wash_rate(1.0, 1.0) > wash_rate(1.0, 0.4), "stronger at high throttle");
-        // puffs fly out along the ground, slow down, settle and expire
-        let mut p = wash_puff(Vec3::ZERO, 1.0, 42);
-        let v0 = Vec3::new(p.1.x, 0.0, p.1.z).length();
-        assert!(v0 > 1.0 && p.1.y > 0.0);
-        for _ in 0..30 {
-            wash_step(&mut p, 1.0 / 60.0, 0.05);
-        }
-        assert!(Vec3::new(p.1.x, 0.0, p.1.z).length() < v0);
-        assert!(p.0.y >= 0.05);
-        for _ in 0..60 {
-            wash_step(&mut p, 1.0 / 60.0, 0.05);
-        }
-        assert!(p.2 <= 0.0, "gone within ~1 s");
-        // tint: snow is white, other worlds use their ground colour
-        let snow = palette_for("WinterMood");
-        let c = wash_color(&snow, false);
-        assert!(c.r > 0.9 && c.b > 0.9);
-        let desert = palette_for("DesertLostTemple");
-        let d = wash_color(&desert, false);
-        assert!(d.r >= d.b, "sandy dust");
-        assert!(wash_color(&desert, true).b > 0.9, "spray over water");
-    }
-
-    #[test]
     fn city_windows_light_a_share_of_each_facade() {
         let tower: Landmark = (Vec3::new(0.0, 15.0, -200.0), Vec3::new(12.0, 31.0, 10.0), WHITE);
         let shed: Landmark = (Vec3::new(50.0, 2.0, -200.0), Vec3::new(8.0, 5.0, 8.0), WHITE);
@@ -24527,44 +24238,6 @@ mod banners114_tests {
         assert_eq!(m.vertices[5].color[3], 0);
         ob.sp = Species::Boulder;
         assert!(build_shafts(std::slice::from_ref(&ob), &pal, Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0).vertices.is_empty());
-    }
-}
-
-#[cfg(test)]
-mod wash86_tests {
-    use super::*;
-
-    #[test]
-    fn wash_active_needs_snow_low_and_throttle() {
-        assert!(wash_active(true, 3.0, 0.5, false, false));
-        assert!(!wash_active(false, 3.0, 0.5, false, false));
-        assert!(!wash_active(true, 7.0, 0.5, false, false));
-        assert!(!wash_active(true, 3.0, 0.1, false, false));
-        assert!(!wash_active(true, 3.0, 0.5, true, false));
-        assert!(wash_active(false, 50.0, 0.0, true, true));
-    }
-
-    #[test]
-    fn spray_rises_fades_then_dies_and_decals_ring_cap() {
-        let mut st = WashState::new();
-        let p0 = Vec3::new(1.0, 2.0, -3.0);
-        for _ in 0..5 {
-            wash_spawn(&mut st, p0, 0.0);
-        }
-        spray_step(&mut st, 0.1);
-        let live: Vec<_> = st.parts.iter().filter(|p| p.2 >= 0.0).collect();
-        assert_eq!(live.len(), 5);
-        assert!(live.iter().all(|p| p.0[1] > 1.6), "spray rises off the spawn height");
-        spray_step(&mut st, WASH_LIFE_S + 0.1);
-        assert!(st.parts.iter().all(|p| p.2 < 0.0), "spray expires");
-        for i in 0..20 {
-            wash_spawn(&mut st, Vec3::new(i as f32, 2.0, 0.0), 0.0);
-        }
-        assert_eq!(
-            st.decals.iter().filter(|d| d.1 >= 0.0).count(),
-            WASH_DECALS,
-            "swirl marks ring-cap"
-        );
     }
 }
 
@@ -25261,39 +24934,6 @@ mod cal229_tests {
         assert_eq!(cal_phase1_pick(0, 1), CalPick::Calibrate);
         assert_eq!(cal_phase1_pick(1, 2), CalPick::Calibrate);
         assert_eq!(cal_phase1_pick(2, 1), CalPick::Skip);
-    }
-}
-
-#[cfg(test)]
-mod washsel229_tests {
-    use super::*;
-
-    fn worlds() -> Vec<WorldEntry> {
-        serde_json::from_str(WORLDS_JSON).unwrap()
-    }
-
-    #[test]
-    fn each_surface_runs_exactly_one_wash_system() {
-        // dry snow: spray only, so no puffs on top of it
-        assert_eq!(wash_kind(true, false), WashKind::Spray);
-        // water in a snow world, and every dry non-snow surface: puffs only
-        assert_eq!(wash_kind(true, true), WashKind::Puffs);
-        assert_eq!(wash_kind(false, false), WashKind::Puffs);
-        assert_eq!(wash_kind(false, true), WashKind::Puffs);
-    }
-
-    #[test]
-    fn every_world_has_an_explicit_wash_system() {
-        // the selection follows the palette, so each world's choice is
-        // fixed: snow worlds spray, the rest puff
-        let snowy = worlds().iter().filter(|w| palette_for(&w.world).snow).count();
-        assert!(snowy >= 1, "WinterMood at least is a snow world");
-        for w in worlds() {
-            let k = wash_kind(palette_for(&w.world).snow, false);
-            assert_eq!(k == WashKind::Spray, palette_for(&w.world).snow, "{}", w.world);
-            // the spray only fires where it was chosen (unless forced)
-            assert_eq!(wash_active(k == WashKind::Spray, 2.0, 0.8, false, false), k == WashKind::Spray, "{}", w.world);
-        }
     }
 }
 

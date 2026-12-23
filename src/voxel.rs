@@ -110,6 +110,22 @@ pub fn floor(p: Vec3) -> Option<f32> {
     })
 }
 
+/// What the block under a point is made of, for the rotor wash.
+pub fn ground(p: Vec3) -> Option<downwash::Ground> {
+    use downwash::Ground::*;
+    with(|g| {
+        let (x, y, z) = cell(p);
+        let y = (0..=y.min(H - 1)).rev().find(|&y| g.solid(x, y, z)).unwrap_or(0);
+        match g.at(x, y, z) & 31 {
+            GRASS | LEAVES | BIRCH_LEAVES | SPRUCE_LEAVES => Grass,
+            SNOW => Snow,
+            SAND => Dust(1.0),
+            DIRT => Dust(0.6),
+            _ => Dust(0.1),
+        }
+    })
+}
+
 /// Underside of the first block above a point, at most `r` up.
 pub fn roof(p: Vec3, r: f32) -> Option<f32> {
     with(|g| {

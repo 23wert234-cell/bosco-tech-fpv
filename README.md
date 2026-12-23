@@ -1569,6 +1569,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Round 62: prop wash on the ground (#34, #86)
 
+(Replaced by `src/downwash.rs`, see "Rotor wash" at the end.)
+
 - Below 3 m above the ground (or above the water surface) the downwash throws a ring of small grains out from under the quad. They spread along the ground, slow down, settle and fade in under a second. The rate goes up toward the ground and with throttle (`wash_rate`), and it's capped at 360 live grains. Nothing comes off while the quad sits on the pad.
 - The tint comes from the world (`wash_color`): its ground colour for dust, sand and gravel, white in snow worlds, and white-blue spray over water.
 - Snow worlds (#86): while the wash is strong, a pale scoured disc with a brighter swept arm is left on the snow every 0.25 s. Each mark fades over 2.5 s, and at most 16 are kept.
@@ -1770,6 +1772,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Round 79: one prop-wash system per surface (#229, seed item 2)
 
+(Replaced by `src/downwash.rs`, see "Rotor wash" at the end.)
+
 Two prop-wash effects used to fire together over snow by accident: the
 radial dust puffs from #34/#86 (which run on every surface) and the snow
 spray bursts with their own swirl marks. `wash_kind(snow, over_water)` now
@@ -1905,3 +1909,23 @@ ground effect.
   more lift.
 
 `cargo test --release aero_table -- --ignored --nocapture` prints the numbers.
+
+## Rotor wash (src/downwash.rs)
+
+What the rotors blow about below them, in place of the grey cubes and the
+separate snow spray. How much follows from the speed at which the wash reaches
+the ground, so from thrust, propeller size and height: a hovering 5" starts at
+about 4 m, tiny whoops hardly do anything.
+
+- Dry ground: low streaks, dust in the colour of the ground and a few grains;
+  most in the desert, little on concrete and asphalt, a trace on roofs.
+- Snow: powder and flakes. Grass: blades and a little dust.
+- Water: rings running outward, white water and spray.
+- Grass and bushes bend away from the wash (vertex shader), not at the lowest
+  foliage setting.
+- Up to three other quads within 45 m of the camera do the same (one on LOW).
+- POST EFFECTS sets the most particles: 90 on LOW, then 220, 360 and 420, all
+  in one draw call.
+
+`TRYP_WASH_LOW=0.3` pins the quad 0.3 m above ground, water or roof (1 means
+1.2 m, 1.0 is 1 m), with `TRYP_AT=x,y,z` over that place.

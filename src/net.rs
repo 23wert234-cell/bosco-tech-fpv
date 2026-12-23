@@ -1401,6 +1401,14 @@ impl NetClient {
         self.peers.values().filter_map(move |p| flying(p).and_then(|n| aero::Wake::of(p.class, n.pos, n.rot, n.vel, n.rpm)))
     }
 
+    /// The same for the dust below them.
+    pub fn sources(&self) -> impl Iterator<Item = downwash::Source> + '_ {
+        self.peers.values().filter_map(|p| {
+            let n = p.now.filter(|n| n.flags & (F_CRASHED | F_ON_PAD | F_FINISHED) == 0)?;
+            Some(downwash::Source { pos: n.pos, up: n.rot * Vec3::Y, vel: n.vel, class: p.class, rpm: n.rpm })
+        })
+    }
+
     pub fn positions(&self) -> Vec<Vec3> {
         self.peers.values().filter_map(|p| p.now.map(|n| n.pos)).collect()
     }
