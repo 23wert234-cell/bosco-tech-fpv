@@ -8,8 +8,9 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 What you get:
 
 - 22 maps: racing circuits and freestyle spots based on real locations, plus
-  Block World, a map made of one-metre blocks, and three real places built from
-  open survey data: the Landwasser Viaduct, the cliffs of Étretat and Petra
+  Block World, a map made of one-metre blocks, and four real places built from
+  open survey data: the Landwasser Viaduct, the cliffs of Étretat, Petra and the
+  ruined works of Rüdersdorf
   ([how they were made, and credits](docs/PLACES.md))
 - 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes
@@ -24,6 +25,7 @@ What you get:
 
 Map data of the real places: © OpenStreetMap contributors (ODbL); Source:
 Federal Office of Topography swisstopo; IGN – LiDAR HD (Licence Ouverte 2.0);
+© GeoBasis-DE / LGB, dl-de/by-2-0, data changed;
 Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
 reserved. Details in [docs/PLACES.md](docs/PLACES.md).

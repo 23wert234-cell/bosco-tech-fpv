@@ -314,7 +314,7 @@ impl Tris {
     fn column(&self, x: f32, z: f32, lo: f32, hi: f32) -> impl DoubleEndedIterator<Item = (f32, &[u32])> {
         let (at, a, b) = self.square(x, z).map_or((0, 0, -1), |s| self.squares[s]);
         let sub = |v: f32| ((((v + self.half) / CELL).floor() as i64).rem_euclid(TILE_CELLS as i64)) as usize;
-        let rows = (b - a + 1).max(0) as usize;
+        let rows = b.saturating_sub(a).saturating_add(1).max(0) as usize;
         let col = at as usize + (sub(z) * TILE_CELLS + sub(x)) * rows;
         let (y0, y1) = (((lo / BIN).floor() as i32).max(a), ((hi / BIN).floor() as i32).min(b));
         (y0..=y1).map(move |y| {
@@ -1356,7 +1356,12 @@ impl Place {
             let p = b.v[t[0] as usize].position / 128.0;
             squares.entry((p.x.floor() as i32, p.z.floor() as i32)).or_default().push(*t);
         }
-        for ts in squares.into_values() {
+        for mut ts in squares.into_values() {
+            // neighbours together, to leave out what is not seen
+            ts.sort_by_cached_key(|t| {
+                let p = t.iter().map(|&i| b.v[i as usize].position).sum::<Vec3>() / vec3(48.0, 30.0, 48.0);
+                (p.x.floor() as i32, p.z.floor() as i32, p.y.floor() as i32)
+            });
             let mut new = std::collections::HashMap::new();
             let mut vs = Vec::new();
             let ts: Vec<[u32; 3]> = ts
@@ -2321,7 +2326,7 @@ impl Field {
             .collect();
         some.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (_, mesh) in some {
-            mesh.draw_visible(&sees);
+            mesh.draw_near_first(cam, &sees);
         }
         true
     }

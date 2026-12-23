@@ -1,8 +1,9 @@
 # Real places
 
-Three maps are real places, rebuilt from open survey data at true scale: one
-unit is one metre. They are ordinary worlds with a race course and freestyle,
-at the end of the map list. Code: `src/places.rs` and `src/places/`; data:
+Four maps are real places, rebuilt from open survey data at true scale: one
+unit is one metre. They are ordinary worlds with race courses and freestyle.
+Three stand at the end of the map list, Rüdersdorf took the place of the old map
+of that name. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
 
 No photographs, commercial models or map imagery are included. Photos were
@@ -74,6 +75,32 @@ noise, and every building, arch and tomb is made in code.
 - Course: through the whole Siq, past the Treasury and out towards the theatre.
   It is a course for drones: planes fit, but the bends are very tight for them.
 
+## Rüdersdorf works, Germany
+
+![Rüdersdorf](worlds/rudersdorf.jpg)
+
+1.7 x 1.7 km around the ruin of the chemical works near Berlin, with the
+museum kilns, the canal and the edge of the limestone quarry. 36 m above the
+sea is height 0; the map is turned by 10.5 degrees so that the halls lie along
+its axes.
+
+- From data: the ground (laser survey, 1 m, sampled at 2 m), outline and roof
+  height of every hall, the silos, the chimneys (one is broken off at half its
+  height) and the shaft kilns, all measured in the laser points because the
+  official outlines are up to 5 m off; most trees at their measured place and height;
+  bare and green ground from the aerial photograph; roads, rails, water and
+  the other houses (OpenStreetMap).
+- From photos and descriptions, only looked at: kinds of facade, vaulted roof with its
+  cross lights, silos on a table of columns.
+- Guessed: everything indoors (floors and their heights, stairs, columns, stumps of the
+  rotary kilns), which windows and silos are open, the holes, paint, lamps, the
+  opening at the foot of the broken chimney.
+- Simplified: woods are filled up between the measured tree tops, other houses are
+  plain blocks. People, vehicles, signs and graffiti are left out.
+- Courses: Kiln Halls goes through the halls, under the silos and up through
+  the floors, for small and nimble craft; Quarry Dive goes round the chimneys and
+  down into the quarry, and suits planes.
+
 ## Old maps that are real places
 
 Being rebuilt one after the other from open data. The old maps' own data is not
@@ -81,7 +108,7 @@ used; the names of the places come from public news of the game they were in.
 
 | Map | Place | Evidence | Open data | Confidence |
 | --- | --- | --- | --- | --- |
-| Rudersdorf | former chemical works at Rüdersdorf near Berlin, 52.484 N 13.790 E | named in the news, photos | LGB Brandenburg: 1 m ground, surface model, laser points, LoD2, aerial photo (dl-de/by-2-0) | certain |
+| Rudersdorf (done) | former chemical works at Rüdersdorf near Berlin, 52.484 N 13.790 E | named in the news, photos | LGB Brandenburg: 1 m ground, surface model, laser points, LoD2, aerial photo (dl-de/by-2-0) | certain |
 | Paris | Eiffel Tower and Champ de Mars | named in the news | IGN LiDAR HD, BD TOPO | certain |
 | OderTwins | Vogelsang power station near Eisenhüttenstadt, 52.168 N 14.701 E | two 100 m chimneys by the Oder; no source uses the name | LGB Brandenburg | probable |
 | Luminy | Luminy in Marseille; the new map shows the Calanques beside it | named in the news | IGN LiDAR HD, BD TOPO | certain |
@@ -93,12 +120,14 @@ used; the names of the places come from public news of the game they were in.
 | --- | --- | --- | --- |
 | swissALTI3D, swisstopo | relief of Landwasser | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | Source: Federal Office of Topography swisstopo |
 | LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
+| DGM1, bDOM, laser points and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
 | Copernicus GLO-30 | country around the maps, relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 
 The `.json` files in `data/places/` are databases derived from OpenStreetMap
 and are available under the ODbL 1.0 as well. The tree list inside
-`Etretat.json` comes from LiDAR HD.
+`Etretat.json` comes from LiDAR HD, the one in `RudersdorfWorks.json` from the
+data of the LGB.
 
 Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence
 and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and
