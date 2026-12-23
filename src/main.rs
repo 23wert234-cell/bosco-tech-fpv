@@ -15722,7 +15722,7 @@ async fn main() {
     let mut info_scroll = 0usize;
     // a page is always the newest version, closing it is up to the player, and
     // it plays on the server it came from
-    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "QUIT" | "SERVER ADDRESS");
+    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "QUIT");
     let upd_state = std::sync::Arc::new(Mutex::new(UpdateState::default()));
     let mut upd_restart_t = 0.0f32;
     // CREATION tab track editor
