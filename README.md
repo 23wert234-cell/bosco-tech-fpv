@@ -1991,9 +1991,9 @@ drag of the propellers and is weaker.
 
 - Turning needs throttle. From hover up a 5" rolls at 90 % of the full rate
   after 45 ms, a tiny whoop after 25 ms, the X-class after 130 ms. With less
-  throttle it takes longer, and without there is next to nothing: a quad that
-  turns goes on turning until the motors pull again.
-- OPTIONS > CONTROLS > AIRMODE (OFF at first) keeps all of the steering in the
+  throttle it takes longer. Without throttle and with airmode off there is next
+  to nothing: a quad that turns goes on turning until the motors pull again.
+- OPTIONS > CONTROLS > AIRMODE (ON at first) keeps all of the steering in the
   air without throttle, as Betaflight's airmode does. It comes on with the
   first throttle after take-off and goes off on the ground.
 - At full throttle steering takes a little of the climb. An empty pack or

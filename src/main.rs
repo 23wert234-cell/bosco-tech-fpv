@@ -2908,7 +2908,7 @@ struct Opts {
     #[serde(default = "default_true")]
     batt_sim: bool,
     /// full steering without throttle in the air (src/motors.rs)
-    #[serde(default)]
+    #[serde(default = "default_true")]
     airmode: bool,
     /// optical rounded FPV goggle bezel & vignette
     #[serde(default = "default_true")]
@@ -3262,7 +3262,7 @@ fn opts_defaults() -> Opts {
         dyn_fov: true,
         prop_dmg: true,
         batt_sim: true,
-        airmode: false,
+        airmode: true,
         goggle: true,
         drone_class: default_drone_class(),
         drone_build: DroneBuild::default(),
@@ -22096,8 +22096,8 @@ mod tests {
         let js = r#"{"wind":1,"rate":1,"audio":3,"expo":2,"fov":2,"sens":5,"dz":2,"sticks":true,"invert":true,"music":true}"#;
         let o: Opts = serde_json::from_str(js).unwrap();
         assert!(o.minimap);
-        // no airmode in it is OFF, and it comes back as it was saved
-        assert!(!o.airmode);
+        // no airmode in it is ON, as on most real quads, and it comes back as it was saved
+        assert!(o.airmode);
         for airmode in [true, false] {
             let js = serde_json::to_string(&Opts { airmode, ..opts_defaults() }).unwrap();
             assert_eq!(serde_json::from_str::<Opts>(&js).unwrap().airmode, airmode);
@@ -25885,7 +25885,7 @@ mod realism_collision_rt_tests {
     fn options_categories_and_pilot_settings_defaults_are_valid() {
         let d = opts_defaults();
         assert_eq!(CAM_TILTS[d.cam_tilt], 25.0);
-        assert!(d.dyn_fov && d.prop_dmg && d.batt_sim && d.goggle && !d.airmode);
+        assert!(d.dyn_fov && d.prop_dmg && d.batt_sim && d.goggle && d.airmode);
         assert_eq!(OSD_MODE_NAMES[d.osd_mode], "FULL");
     }
 }
