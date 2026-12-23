@@ -2311,6 +2311,109 @@ impl Field {
     }
 }
 
+/// For the server's copy of the map (src/solid_maps.rs).
+#[cfg(test)]
+pub mod solid_columns {
+    use super::*;
+
+    /// lowest run of a column that has an end below
+    pub const NO_FLOOR: i32 = -500;
+
+    pub struct Out {
+        pub half: f32,
+        /// `TILE`s whose ground is in the columns, by row
+        pub rock: Vec<bool>,
+        /// solid stretches of each square metre, by row
+        pub runs: Vec<Vec<(i32, i32)>>,
+    }
+
+    /// A triangle reaches into the cube of 1 m around `c`; now and then said
+    /// of one that only comes close.
+    fn meets(c: Vec3, t: [Vec3; 3]) -> bool {
+        const H: f32 = 0.51;
+        let (lo, hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+        if (c - H).cmpgt(hi).any() || (c + H).cmplt(lo).any() {
+            return false;
+        }
+        let n = (t[1] - t[0]).cross(t[2] - t[0]);
+        (c - t[0]).dot(n).abs() <= n.abs().dot(Vec3::splat(H)) + 1e-4 && c.distance(closest_on_triangle(c, t)) <= H * 1.7321
+    }
+
+    /// The cubes of 1 m no surface reaches into, if they are solid.
+    pub fn make() -> Option<Out> {
+        with(|p| {
+            let (half, side) = (p.plan.half, p.side);
+            let cave = |s: usize| {
+                let lo = p.corner(s);
+                p.plan.caves.iter().any(|(line, r)| {
+                    let r = r + 1.0;
+                    line.windows(2).any(|w| (lo.x - r < w[0].x.max(w[1].x)) && (lo.x + TILE + r > w[0].x.min(w[1].x)) && (lo.y - r < w[0].z.max(w[1].z)) && (lo.y + TILE + r > w[0].z.min(w[1].z)))
+                })
+            };
+            let rock: Vec<bool> = (0..side * side).map(|s| p.rock[s] || cave(s)).collect();
+            const N: usize = TILE as usize;
+            let squares: Vec<usize> = (0..side * side).collect();
+            let each = spread(&squares, |&s| {
+                let (at, a, b) = p.tris.squares[s];
+                let mut runs = vec![Vec::new(); N * N];
+                if b < a {
+                    return runs;
+                }
+                let lo = p.corner(s);
+                let (y0, high) = (a * BIN as i32 - 1, ((b - a + 1) * BIN as i32) as usize + 2);
+                let mut met = vec![false; N * N * high];
+                let end = at as usize + (b - a + 1) as usize * TILE_CELLS * TILE_CELLS;
+                let mut list = p.tris.list[p.tris.first[at as usize] as usize..p.tris.first[end] as usize].to_vec();
+                list.sort_unstable();
+                list.dedup();
+                for i in list {
+                    let t = p.tris.corners(i);
+                    let (l, h) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+                    let c = |v: f32, o: f32, n: usize| ((v - o).floor().max(0.0) as usize).min(n - 1);
+                    for z in c(l.z - 0.02, lo.y, N)..=c(h.z + 0.02, lo.y, N) {
+                        for x in c(l.x - 0.02, lo.x, N)..=c(h.x + 0.02, lo.x, N) {
+                            for y in c(l.y - 0.02, y0 as f32, high)..=c(h.y + 0.02, y0 as f32, high) {
+                                let m = &mut met[(z * N + x) * high + y];
+                                *m = *m || meets(Vec3::new(lo.x + x as f32 + 0.5, (y0 + y as i32) as f32 + 0.5, lo.y + z as f32 + 0.5), t);
+                            }
+                        }
+                    }
+                }
+                for (k, runs) in runs.iter_mut().enumerate() {
+                    let met = &met[k * high..(k + 1) * high];
+                    let at = |y: usize| Vec3::new(lo.x + (k % N) as f32 + 0.5, (y0 + y as i32) as f32 + 0.5, lo.y + (k / N) as f32 + 0.5);
+                    let mut y = 0;
+                    while y < high {
+                        if met[y] {
+                            y += 1;
+                            continue;
+                        }
+                        let from = y;
+                        while y < high && !met[y] {
+                            y += 1;
+                        }
+                        // all of it is one or the other
+                        if p.tris.inside(at((from + y) / 2)) {
+                            if from > 0 && runs.is_empty() {
+                                runs.push((NO_FLOOR, NO_FLOOR));
+                            }
+                            runs.push((if from == 0 { NO_FLOOR } else { y0 + from as i32 }, y0 + y as i32));
+                        }
+                    }
+                }
+                runs
+            });
+            let mut runs = vec![Vec::new(); side * side * N * N];
+            for (s, all) in each.into_iter().enumerate() {
+                for (k, r) in all.into_iter().enumerate() {
+                    runs[(s / side * N + k / N) * side * N + s % side * N + k % N] = r;
+                }
+            }
+            Out { half, rock, runs }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

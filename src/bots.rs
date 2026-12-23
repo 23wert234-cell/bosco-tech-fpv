@@ -1374,14 +1374,14 @@ impl Host {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::local::room::{Out, World};
     use std::sync::Arc;
 
     /// A person in the arena: where it is, as its game would tell.
     pub struct Person {
-        id: u16,
+        pub id: u16,
         out: Arc<Out>,
         d: Drone,
         guns: Guns,
@@ -1469,7 +1469,7 @@ mod tests {
         ticks: u32,
         t: f32,
         pub host: Host,
-        jobs: Vec<Job>,
+        pub jobs: Vec<Job>,
         pub vitals: Vec<(u16, u8, u8)>,
         pub race: (u8, u8),
         pub kills: Vec<(u32, u16, u16, bool)>,
@@ -1481,6 +1481,8 @@ mod tests {
         pub host_s: f64,
         frames: u32,
         pub worst: f64,
+        /// everything told to the server about bots and people: when, who, what
+        pub tape: Vec<(u32, u16, C2S)>,
     }
 
     pub struct Land {
@@ -1498,7 +1500,7 @@ mod tests {
             let water = water_rects(&lm);
             Land { pal, terr, lm, structs, obs, water }
         }
-        fn scene(&self) -> Scene<'_> {
+        pub fn scene(&self) -> Scene<'_> {
             Scene { gates: &[], terr: &self.terr, landmarks: &self.lm, structs: &self.structs, obstacles: &self.obs }
         }
     }
@@ -1528,6 +1530,7 @@ mod tests {
                 host_s: 0.0,
                 frames: 0,
                 worst: 0.0,
+                tape: Vec::new(),
             };
             a.run(0.6);
             assert_eq!(a.jobs.len(), bots.len());
@@ -1632,6 +1635,7 @@ mod tests {
                 if let C2S::Fire(s) = &m {
                     self.shots.push((id, self.race.1, *s));
                 }
+                self.tape.push((now, id, m.clone()));
                 self.w.message(3, spy, C2S::Bot(id, Box::new(m)), now);
             }
             // the people, after the bots have moved
@@ -1661,11 +1665,14 @@ mod tests {
                     p.ai.hits += hit.is_some() as u32;
                     let to = hit.map_or(p.d.pos + dir * free, |h| h.1);
                     let shot = Shot { t: now, from: p.d.pos.into(), to: to.into(), victim: hit.map_or(0, |h| h.0), seen: now, pellets: 1 };
+                    self.tape.push((now, p.id, C2S::Fire(shot)));
                     self.w.message(3, p.id, C2S::Fire(shot), now);
                 }
                 if self.frames % 2 == 0 {
                     let flags = if p.d.pos.distance(p.spawn) < 1.0 { F_ON_PAD } else { 0 };
-                    self.w.message(3, p.id, C2S::State(state_of(&p.d, now, 1, flags, p.jump, [0.0; 3])), now);
+                    let m = C2S::State(state_of(&p.d, now, 1, flags, p.jump, [0.0; 3]));
+                    self.tape.push((now, p.id, m.clone()));
+                    self.w.message(3, p.id, m, now);
                 }
             }
             events

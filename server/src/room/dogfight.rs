@@ -92,8 +92,13 @@ impl Fight {
         true
     }
 
+    /// Went down and isn't back yet.
+    pub(super) fn down_at(&self) -> Option<u32> {
+        self.down.map(|d| d.0)
+    }
+
     /// Where it was at `t`; a little beyond the last pose straight on.
-    fn at(&self, t: u32) -> Option<[f32; 3]> {
+    pub(super) fn at(&self, t: u32) -> Option<[f32; 3]> {
         let i = self.trail.iter().rposition(|s| since(t, s.t) >= 0);
         let a = self.trail.get(i.unwrap_or(0))?;
         let ms = since(t, a.t).max(0) as f32;
@@ -208,6 +213,11 @@ impl Room {
         if !here || !ahead || len > g.range + 10.0 {
             return;
         }
+        if self.refuses(id, &shot, now) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let f = &mut p.fight;
         (f.protected, f.fired) = (false, now);
         self.shots.push((id, from, to));
         if !on || victim == id {

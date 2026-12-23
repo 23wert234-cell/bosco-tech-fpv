@@ -5,9 +5,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+#[cfg(test)]
+#[path = "../server/src/maps.rs"]
+pub mod maps;
 #[allow(dead_code)]
 #[path = "../server/src/room.rs"]
 pub mod room;
+#[allow(dead_code)]
+#[path = "../server/src/solid.rs"]
+pub mod solid;
 #[allow(dead_code)]
 #[path = "../server/src/votes.rs"]
 mod votes;

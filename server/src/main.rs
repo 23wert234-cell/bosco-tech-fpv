@@ -2,7 +2,9 @@
 //! port, see docs/PROTOCOL.md. A thread reads and a thread writes for every
 //! client, so a slow one only ever waits for itself.
 mod proto;
+mod maps;
 mod room;
+mod solid;
 #[cfg(test)]
 mod tests;
 mod votes;
@@ -10,7 +12,7 @@ mod web;
 mod ws;
 
 use proto::*;
-use room::{Msg, Out, World, DATA};
+use room::{checks::Check, Msg, Out, World, DATA};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -33,6 +35,7 @@ struct Config {
     /// Dogfight: bots join until there are this many pilots, and their level
     bots: usize,
     bot_level: u8,
+    check: Check,
 }
 
 impl Default for Config {
@@ -47,6 +50,7 @@ impl Default for Config {
             idle_timeout: Duration::from_secs(30),
             bots: 0,
             bot_level: MIXED,
+            check: Check::On,
         }
     }
 }
@@ -397,7 +401,7 @@ fn start(bind: &str, cfg: Config) -> io::Result<SocketAddr> {
     let listener = TcpListener::bind(bind)?;
     let addr = listener.local_addr()?;
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-    let world = World::new(seed).with_bots(cfg.bots, cfg.bot_level);
+    let world = World::new(seed).with_bots(cfg.bots, cfg.bot_level).with_check(cfg.check, maps::data);
     let srv = Arc::new(Server { cfg, start: Instant::now(), world: Mutex::new(world), conns: Mutex::default() });
     let ticker = srv.clone();
     std::thread::spawn(move || {
@@ -442,6 +446,15 @@ fn main() {
     if !wanted.is_empty() && LEVELS[level as usize] != wanted {
         eprintln!("MP_BOT_LEVEL {wanted}: not one of {}", LEVELS.join(", "));
     }
+    let wanted = var("MP_CHECK").unwrap_or_default().trim().to_ascii_lowercase();
+    let check = match wanted.as_str() {
+        "off" | "0" => Check::Off,
+        "log" => Check::Log,
+        _ => d.check,
+    };
+    if !matches!(wanted.as_str(), "" | "off" | "0" | "log" | "on" | "1") {
+        eprintln!("MP_CHECK {wanted}: not one of on, log, off");
+    }
     let cfg = Config {
         mode,
         web: var("MP_WEB_DIR").map(PathBuf::from),
@@ -450,6 +463,7 @@ fn main() {
         proxy: var("MP_TRUST_PROXY").is_some_and(|v| v == "1"),
         bots: num("MP_BOTS", d.bots),
         bot_level: level,
+        check,
         ..d
     };
     if let Some(w) = cfg.web.as_ref().filter(|w| !w.is_dir()) {
