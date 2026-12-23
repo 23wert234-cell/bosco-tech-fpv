@@ -70,7 +70,7 @@ pub struct WingSpec {
     pub tip_z: f32,
     /// wheels, hardest survivable touchdown
     pub wheels: bool,
-    land_v: f32,
+    pub land_v: f32,
     /// stands level on a nose wheel, not on its tail
     nose_wheel: bool,
     /// acro lets go of the surfaces with the sticks: dihedral and tail bring
@@ -1380,15 +1380,15 @@ pub(crate) mod tests {
 
     const CLASSES: std::ops::Range<usize> = FIRST_WING..DRONE_SPECS.len();
 
-    fn eff(c: usize) -> DroneSpec {
+    pub(crate) fn eff(c: usize) -> DroneSpec {
         effective_drone_spec(DRONE_SPECS[c], build_for(c, DroneBuild::default()))
     }
-    fn flat() -> Terrain {
+    pub(crate) fn flat() -> Terrain {
         set_active_map_bounds(-1000.0, -1430.0, 2000.0, 2000.0);
         Terrain { h: vec![0.0; 161 * 161] }
     }
     /// flying level along -Z at `v`, 150 m up
-    fn flying(c: usize, v: f32) -> Drone {
+    pub(crate) fn flying(c: usize, v: f32) -> Drone {
         let mut d = Drone::new();
         let e = eff(c);
         d.class = c;
@@ -1401,7 +1401,7 @@ pub(crate) mod tests {
         d.rot = orient(0.0, alpha_for(wing(c), e.mass, 1.0, v), 0.0);
         d
     }
-    fn step(d: &mut Drone, dt: f32, [p, r, y, t]: [f32; 4], gates: &mut [Gate], terr: &Terrain, wind: f32) {
+    pub(crate) fn step(d: &mut Drone, dt: f32, [p, r, y, t]: [f32; 4], gates: &mut [Gate], terr: &Terrain, wind: f32) {
         d.soc = 1.0;
         d.batt_mah = 1e6;
         d.update(dt, p, r, y, t, wind, [1.0; 3], gates, terr, true, eff(d.class));
@@ -1874,7 +1874,7 @@ pub(crate) mod tests {
         (pal, gates, t, lm, structs, obs)
     }
 
-    fn bump_world(d: &mut Drone, lm: &[Landmark], structs: &[Prop], obs: &mut [Obstacle]) {
+    pub(crate) fn bump_world(d: &mut Drone, lm: &[Landmark], structs: &[Prop], obs: &mut [Obstacle]) {
         for o in obs.iter_mut() {
             o.collide_drone(d, 1.0);
         }

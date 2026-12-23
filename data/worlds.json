@@ -271,15 +271,6 @@
   "challenge_targets": {}
  },
  {
-  "world": "Bardwell",
-  "races": [
-   "Bardwell"
-  ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
- },
- {
   "world": "CementFactory",
   "races": [
    "BandoFabrica",
@@ -338,41 +329,12 @@
   "challenge_targets": {}
  },
  {
-  "world": "61RA",
-  "races": [
-   "61RA",
-   "SecondRace"
-  ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
- },
- {
   "world": "Paris",
   "races": [
    "Freefalling",
    "MarsRampage",
    "eiffelDive",
    "roadToEiffel"
-  ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
- },
- {
-  "world": "Disney",
-  "races": [
-   "Disnay_BandoLoverRace1",
-   "Disnay_BandoLoversGP26x3Laps"
-  ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
- },
- {
-  "world": "Festival",
-  "races": [
-   "Festival"
   ],
   "challenges": [],
   "spots": [],
