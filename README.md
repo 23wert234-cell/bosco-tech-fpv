@@ -1889,3 +1889,13 @@ permutation with the identical stable spatial ordering (and the same
 remainder-tail behaviour as `as_chunks_mut`). Both toolchains checked:
 1.87 reproduces the error before and compiles after; 1.100.1 builds with
 zero warnings and 318/318 tests green. PR #264.
+
+## Round 87: browser version reachable from the LAN when asked (#261)
+
+`bosco-web` in docker-compose.yml published only on 127.0.0.1:8090, so a
+NAS or home-server install could not be opened from another device without
+editing the file. The bind address is now `${BOSCO_WEB_BIND:-127.0.0.1:8090}`:
+the default stays local-only, and `BOSCO_WEB_BIND=0.0.0.0:8090` (or one LAN
+address) opens it up. web/README.md documents it, plus how to put an HTTPS
+reverse proxy or a `cloudflared` tunnel in front so `/ws` multiplayer works
+over `wss://`. No game code changed.

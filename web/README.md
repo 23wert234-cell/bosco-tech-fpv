@@ -19,8 +19,26 @@ FLAC/MP3) and wasm-opt make the download smaller.
   `?mode=`. The page also works while they are down. Behind this proxy all
   players share one address: set `MP_TRUST_PROXY=1` on game servers that are
   only reachable through it.
+- Only the machine running Docker can open the page by default. To reach it
+  from other devices on the LAN (a NAS, TrueNAS, a home server), set the bind
+  address before starting it:
+
+  ```sh
+  BOSCO_WEB_BIND=0.0.0.0:8090 docker compose up -d bosco-web
+  ```
+
+  or put `BOSCO_WEB_BIND=0.0.0.0:8090` in a `.env` file next to
+  `docker-compose.yml`. A single LAN address such as `192.168.1.20:8090`
+  limits it to that network card.
 - To offer it on the internet put a reverse proxy with HTTPS in front;
-  fullscreen, controllers and recording need it.
+  fullscreen, controllers and recording need it. Point the proxy (Caddy,
+  nginx, Traefik, or a `cloudflared` tunnel) at `bosco-web` port 8090 for the
+  whole site, `/ws` included, and let it pass WebSocket upgrades: the page
+  connects back to `wss://<your host>/ws`, which `bosco-web` forwards to the
+  game servers. With `cloudflared`, a public hostname with service
+  `http://bosco-web:8080` (same Docker network) or `http://<host>:8090` is
+  enough; Cloudflare passes WebSockets through by default. The proxy can
+  then reach `bosco-web` while `BOSCO_WEB_BIND` stays on `127.0.0.1`.
 - `.github/workflows/web.yml` publishes to GitHub Pages, only when started by
   hand, without multiplayer.
 
