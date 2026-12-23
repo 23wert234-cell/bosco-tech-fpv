@@ -2176,11 +2176,23 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
     );
     // square patches instead of map-wide rows: easier to cull, and nearer ones
     // can be drawn first
-    let (quads, _) = gi.as_chunks_mut::<6>();
-    quads.sort_by_key(|q| {
-        let (i, j) = (q[0] as usize % (N + 1), q[0] as usize / (N + 1));
+    // as_chunks_mut was stabilised in 1.88 but the crate msrv is 1.87 (#260):
+    // same stable spatial ordering of the triangle quads, via an index
+    // permutation instead of a chunk slice.
+    let tri = gi.len() / 6;
+    let key = |k: usize| {
+        let v = gi[k * 6] as usize;
+        let (i, j) = (v % (N + 1), v / (N + 1));
         (j / 16, i / 16, j / 4, i / 8, j, i)
-    });
+    };
+    let mut order: Vec<usize> = (0..tri).collect();
+    order.sort_by_key(|&k| key(k));
+    let mut sorted = Vec::with_capacity(gi.len());
+    for &k in &order {
+        sorted.extend_from_slice(&gi[k * 6..k * 6 + 6]);
+    }
+    sorted.extend_from_slice(&gi[tri * 6..]);
+    gi.copy_from_slice(&sorted);
     if rm.is_none() {
         let (rv, ri) = course_ribbon(pal, &h, N, HALF, ZC, cell_avg, tile);
         let rbase = gv.len() as u16;
