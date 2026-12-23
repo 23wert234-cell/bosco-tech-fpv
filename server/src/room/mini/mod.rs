@@ -137,7 +137,10 @@ impl Mine {
 }
 
 pub struct Mini {
-    pub game: u8,
+    /// where, and by that which game
+    pub here: &'static Arena,
+    /// how often each game has been voted for: its places take turns
+    tours: [u8; GAMES],
     votes: BTreeMap<u16, u8>,
     ball: ball::Ball,
     /// clock of `ball`
@@ -160,7 +163,8 @@ pub struct Mini {
 impl Mini {
     pub fn new(seed: u64) -> Mini {
         Mini {
-            game: super::mini::arena::RIBBON,
+            here: &ARENAS[0],
+            tours: [0; GAMES],
             votes: BTreeMap::new(),
             ball: ball::Ball::kickoff(),
             ball_at: 0,
@@ -198,6 +202,7 @@ impl Mini {
 
     /// Flies the ball up to `now`; the goal it is in, if any.
     fn fly(&mut self, now: u32) -> Option<u8> {
+        let pitch = self.here.pitch()?;
         while since(now, self.ball_at) >= ball::STEP as i32 {
             self.was.push_back((self.ball_at, self.ball));
             if self.was.len() as i32 > LATE_MS / ball::STEP as i32 {
@@ -207,10 +212,10 @@ impl Mini {
             for (_, t) in self.touches.iter().filter(|(_, t)| since(t.t, self.ball_at) >= 0 && since(t.t, end) < 0) {
                 self.ball.kick(t.ball, t.pos, t.vel);
             }
-            self.ball.step();
+            self.ball.step(pitch);
             self.ball_at = end;
             if self.pause.is_none() {
-                if let Some(g) = self.ball.goal() {
+                if let Some(g) = self.ball.goal(pitch) {
                     return Some(g);
                 }
             }
@@ -233,10 +238,14 @@ impl Mini {
 impl World {
     /// The mini games begin with this one.
     #[allow(dead_code)]
-    pub fn on_game(mut self, game: u8) -> World {
+    pub fn on_game(self, game: u8) -> World {
+        self.on_arena(of_game(game, 0))
+    }
+
+    pub fn on_arena(mut self, a: &'static Arena) -> World {
         let r = &mut self.rooms[MINI as usize];
-        r.mini.game = game.min(GAMES as u8 - 1);
-        r.vote.current = ARENAS[r.mini.game as usize].into();
+        r.mini.here = a;
+        r.vote.current = a.name.into();
         self
     }
 }
@@ -247,11 +256,11 @@ impl Room {
         for &v in self.mini.votes.values() {
             votes[v as usize] += 1;
         }
-        S2C::Game { game: self.mini.game, votes }
+        S2C::Game { game: self.game(), votes }
     }
 
     fn game(&self) -> u8 {
-        self.mini.game
+        self.mini.here.game
     }
 
     /// The first pilot is there: nothing is left of those before.
@@ -328,8 +337,10 @@ impl Room {
 
     fn set_game(&mut self, game: u8, now: u32) {
         self.mini.votes.clear();
-        self.mini.game = game;
-        self.vote.current = ARENAS[game as usize].into();
+        let k = &mut self.mini.tours[game as usize];
+        self.mini.here = of_game(game, *k as usize);
+        *k = k.wrapping_add(1);
+        self.vote.current = self.mini.here.name.into();
         self.mini.fresh(now);
         // before the map, so that every game knows what it loads
         self.all(&self.game_msg());
@@ -382,6 +393,7 @@ impl Room {
 
     pub(super) fn mini_state(&mut self, id: u16, s: State, now: u32) {
         let (game, start) = (self.game(), self.since);
+        let s = self.mini.here.state(s);
         let Some(p) = self.players.get_mut(&id) else { return };
         let m = &mut p.mine;
         let last = m.trail.back().copied();
@@ -421,7 +433,7 @@ impl Room {
     /// A pilot films from the pose `a` to `b`.
     fn film(&mut self, id: u16, a: State, b: State, ms: i32) {
         let game = self.game();
-        let (Some(c), Some(p)) = (film::course(game), self.players.get_mut(&id)) else { return };
+        let (Some(c), Some(p)) = (self.mini.here.course(), self.players.get_mut(&id)) else { return };
         let dt = since(b.t, a.t).min(250) as f32 / 1000.0;
         let on = b.flags & (F_CRASHED | F_ON_PAD | F_MENU) == 0;
         let tilt = tilt(p.craft[0], p.craft[10]);
@@ -489,7 +501,7 @@ impl Room {
             return;
         }
         let ago = since(now, t.t);
-        let v = p.state.map_or([0.0; 3], |s| s.vel);
+        let v = p.mine.trail.back().map_or([0.0; 3], |s| s.vel);
         let here = p.mine.at(t.t).is_some_and(|x| dist(x, t.pos) < 2.0 + 0.08 * len(v));
         let side = p.mine.side;
         // the ball as it was then; both saw it about there
@@ -588,15 +600,16 @@ impl Room {
     }
 
     fn herd(&mut self, now: u32) {
-        let drones: Vec<P3> = self.players.values().filter(|p| Self::plays(p, now)).filter_map(|p| p.state.map(|s| s.pos)).collect();
+        let drones: Vec<P3> = self.players.values().filter(|p| Self::plays(p, now)).filter_map(|p| p.mine.trail.back().map(|s| s.pos)).collect();
         let mut open = [false; PENS as usize];
         self.players.values().for_each(|p| open[(p.mine.side % PENS) as usize] = true);
+        let Some(pens) = self.mini.here.pens() else { return };
         self.mini.flock.fill(self.players.len());
         let dt = since(now, self.mini.flock_at).clamp(0, 100) as f32 / 1000.0;
         self.mini.flock_at = now;
-        for (pen, at) in self.mini.flock.step(dt, &drones, open) {
+        for (pen, at) in self.mini.flock.step(pens, dt, &drones, open) {
             // the owner who is nearest drove it there
-            let d = |p: &Player| p.state.map_or(f32::MAX, |s| dist(s.pos, at));
+            let d = |p: &Player| p.mine.trail.back().map_or(f32::MAX, |s| dist(s.pos, at));
             let owners = self.players.iter().filter(|(_, p)| p.mine.side == pen);
             let Some(id) = owners.min_by(|a, b| d(a.1).total_cmp(&d(b.1))).map(|x| *x.0) else { continue };
             let p = self.players.get_mut(&id).unwrap();

@@ -117,7 +117,7 @@ fn impossible_cuts_are_refused() {
 }
 
 fn game(s: &Sim) -> u8 {
-    s.room().mini.game
+    s.room().mini.here.game
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn votes_choose_the_game_and_there_is_no_end() {
     let mut s = sim(0);
     let a = s.join(1);
     let got = a.got();
-    assert!(got.iter().any(|m| matches!(m, S2C::Map { current, .. } if current == ARENAS[0])));
+    assert!(got.iter().any(|m| matches!(m, S2C::Map { current, .. } if current == ARENAS[0].name)));
     assert!(got.contains(&S2C::Game { game: 0, votes: vec![0; GAMES] }));
     assert!(!got.iter().any(|m| matches!(m, S2C::Race { .. } | S2C::Standings { .. } | S2C::Rules { .. })));
     // alone one decides
@@ -133,13 +133,13 @@ fn votes_choose_the_game_and_there_is_no_end() {
         let was = s.room().epoch;
         s.send(&a, C2S::Vote(g));
         assert_eq!((game(&s), s.room().epoch), (g, was.wrapping_add(1)));
-        assert_eq!(s.room().vote.current, ARENAS[g as usize]);
+        assert_eq!(s.room().vote.current, ARENAS[g as usize].name);
         s.run(2_000);
     }
     // what each game is told comes before the map
     let got = a.got();
     let i = got.iter().position(|m| matches!(m, S2C::Game { game: 1, .. })).unwrap();
-    assert!(matches!(&got[i + 1], S2C::Map { current, .. } if current == ARENAS[1]));
+    assert!(matches!(&got[i + 1], S2C::Map { current, .. } if current == ARENAS[1].name));
     let (b, c) = (s.join(2), s.join(3));
     s.send(&a, C2S::Vote(3));
     s.send(&a, C2S::Vote(3));
@@ -384,7 +384,7 @@ fn film(game: u8, shake: bool, gap: bool) -> (Sim, Client) {
     let mut s = sim(game);
     let a = s.join(1);
     s.run(100);
-    let c = film::course(game).unwrap();
+    let c = of_game(game, 0).course().unwrap();
     for i in 0..400u32 {
         s.run(50);
         let ms = since(s.now, s.room().since);
@@ -422,7 +422,7 @@ fn a_camera_that_leaps_or_lies_on_the_ground_films_nothing() {
     let mut s = sim(DRIFT);
     let a = s.join(1);
     s.run(100);
-    let c = film::course(DRIFT).unwrap();
+    let c = of_game(DRIFT, 0).course().unwrap();
     for i in 0..200u32 {
         s.run(50);
         // before another car every time
@@ -493,4 +493,30 @@ fn nothing_grows_for_ever() {
             assert!(m.encode().len() <= 8192);
         }
     }
+}
+
+/// The same game on a map, off the origin and turned: nothing in the rules
+/// notices, only the poses are the map's.
+#[test]
+fn an_arena_can_be_anywhere() {
+    let place = &arena::tests::ELSEWHERE;
+    let run = |a: &'static Arena| {
+        let mut s = Sim::new(MINI);
+        s.w = World::new(1).on_arena(a);
+        let c = s.join(1);
+        s.run(200);
+        let put = |s: &mut Sim| {
+            let at = add(ball(s).pos, AHEAD, -ball::R - 0.3);
+            pose(s, &c, a.world(at), a.world_dir([0.0, 0.0, -18.0]));
+        };
+        put(&mut s);
+        s.run(50);
+        put(&mut s);
+        hit(&mut s, &c, 1, AHEAD, 18.0, 0);
+        assert!(ball(&s).vel[2] < -20.0, "{:?}", ball(&s));
+        s.run(300);
+        ball(&s)
+    };
+    let (there, here) = (run(place), run(&ARENAS[BALL as usize]));
+    assert!(dist(there.pos, here.pos) < 0.01, "{there:?} {here:?}");
 }

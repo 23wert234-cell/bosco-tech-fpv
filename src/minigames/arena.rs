@@ -1,39 +1,27 @@
-//! The arenas: level ground made for one game each, in the landscape of a map
-//! we have. Where things are is in the server's room/mini, so that it can
-//! judge; here is how it looks and what one runs into.
+//! The arenas as they look, and what one runs into. Where things are is in
+//! the server's table (room/mini/arena.rs), so that it can judge.
 use super::super::*;
 use super::geo::*;
-use super::rules::{self, arena::*, film};
+use super::rules::{arena::*, film};
 use ::std::cell::{Cell, RefCell};
 
-const NOWHERE: u8 = 255;
 /// squares of 1 m where nothing grows
 const HALF: i32 = 150;
 
 thread_local! {
-    static HERE: Cell<u8> = const { Cell::new(NOWHERE) };
+    static HERE: Cell<Option<&'static Arena>> = const { Cell::new(None) };
     static BARE: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
-}
-
-/// The game of an arena.
-pub fn game_of(world: &str) -> Option<u8> {
-    ARENAS.iter().position(|a| *a == world).map(|g| g as u8)
 }
 
 /// Their entries behind those of data/worlds.json.
 pub fn entries() -> impl Iterator<Item = WorldEntry> {
-    ARENAS.iter().map(|a| WorldEntry { world: a.to_string(), races: vec!["FREESTYLE".into()], challenges: Vec::new(), challenge_targets: Default::default(), spots: Vec::new() })
-}
-
-/// The map whose sky, ground and plants an arena has.
-fn look(game: u8) -> &'static str {
-    ["AlpineRide", "Disney", "Alizol", "Bardwell", "DesertLostTemple"][game as usize]
+    ARENAS.iter().map(|a| WorldEntry { world: a.name.into(), races: vec!["FREESTYLE".into()], challenges: Vec::new(), challenge_targets: Default::default(), spots: Vec::new() })
 }
 
 /// Texture of the track, or the first one again.
-fn track_texture(game: u8) -> Option<&'static str> {
-    match game {
-        DRIFT => Some("assets/ground_rudersdorf.png"),
+fn track_texture(a: &Arena) -> Option<&'static str> {
+    match a.game {
+        DRIFT if a.dress => Some("assets/ground_rudersdorf.png"),
         BIKES => Some("assets/ground_desert.png"),
         _ => None,
     }
@@ -42,38 +30,38 @@ fn track_texture(game: u8) -> Option<&'static str> {
 /// What a browser has to fetch for this arena besides the files of its map.
 #[cfg(target_arch = "wasm32")]
 pub fn files(world: &str) -> Option<(&'static str, Option<String>)> {
-    let g = game_of(world)?;
-    Some((look(g), track_texture(g).map(str::to_string)))
+    let a = named(world)?;
+    Some((a.map, track_texture(a).map(str::to_string)))
 }
 
-/// Any world begins: is it one of ours? Returns the map that lends its looks.
+/// Any world begins: is it one of ours? Returns the map to load.
 pub fn enter(world: &str) -> String {
-    let game = game_of(world);
-    HERE.set(game.unwrap_or(NOWHERE));
-    let Some(game) = game else { return world.to_string() };
-    let course = film::course(game);
+    let here = named(world);
+    HERE.set(here);
+    let Some(a) = here else { return world.to_string() };
     let bare = (0..4 * HALF * HALF).map(|i| {
         let (x, z) = ((i % (2 * HALF) - HALF) as f32 + 0.5, (i / (2 * HALF) - HALF) as f32 + 0.5);
-        match game {
-            BALL => x.abs() < PITCH[0] + 4.0 && z.abs() < PITCH[2] + GOAL[2] + 3.0,
-            DRIFT | BIKES => {
-                let yard = x.abs() < 42.0 && (98.0..128.0).contains(&z);
-                yard || course.is_some_and(|c| c.nearest(x, z).1.abs() < c.half + 2.2)
+        match &a.field {
+            Field::Air => false,
+            Field::Pitch(p) => a.dress && x.abs() < p.half[0] + 4.0 && z.abs() < p.half[2] + p.goal[2] + 3.0,
+            Field::Pens(p) => (0..PENS).any(|k| {
+                let (ahead, across) = pen_local(k, x, z);
+                ahead > p.near && ahead < p.far && across.abs() < p.half
+            }),
+            Field::Track(t) => {
+                let (gx, gz, _) = t.grid;
+                let yard = a.dress && (x - gx).abs() < 42.0 && (-6.0..24.0).contains(&(z - gz));
+                yard || a.course().is_some_and(|c| c.nearest(x, z).1.abs() < c.half + 2.2)
             }
-            GOATS => (0..PENS).any(|p| pen_local(p, x, z).0 > PEN.0 && pen_local(p, x, z).1.abs() < PEN.2 && pen_local(p, x, z).0 < PEN.1),
-            _ => false,
         }
     });
     BARE.set(bare.collect());
-    look(game).to_string()
+    a.map.to_string()
 }
 
-fn here() -> Option<u8> {
-    Some(HERE.get()).filter(|g| *g != NOWHERE)
-}
-
+/// The landscape is made for the arena and lies around it.
 pub fn active() -> bool {
-    here().is_some()
+    HERE.get().is_some_and(|a| !a.on_map)
 }
 
 /// Distance along the direction of a pen, and across it.
@@ -82,7 +70,7 @@ fn pen_local(pen: u8, x: f32, z: f32) -> (f32, f32) {
     (x * s + z * c, x * c - z * s)
 }
 
-/// The landscape lies around the arena instead of along a course.
+/// The middle of that landscape is at the origin instead of along a course.
 pub fn shift() -> f32 {
     if active() { -430.0 } else { 0.0 }
 }
@@ -97,10 +85,7 @@ pub fn level(x: f32, z: f32, y: f32) -> f32 {
 }
 
 pub fn pad_at() -> Option<(Vec3, f32)> {
-    here().map(|g| {
-        let (x, z, yaw) = pad(g);
-        (vec3(x, 0.06, z), yaw)
-    })
+    HERE.get().map(|a| (Vec3::from(a.world([a.pad.0, 0.06, a.pad.1])), a.pad.2 + a.heading))
 }
 
 /// No trees and rocks where the game is.
@@ -110,8 +95,10 @@ pub fn taken(p: Vec3, r: f32) -> bool {
 
 /// No grass on a track or on the pitch.
 pub fn bare(x: f32, z: f32) -> bool {
+    let Some(a) = HERE.get() else { return false };
+    let [x, _, z] = a.local([x, 0.0, z]);
     let (i, j) = (x.floor() as i32 + HALF, z.floor() as i32 + HALF);
-    active() && (0..2 * HALF).contains(&i) && (0..2 * HALF).contains(&j) && BARE.with_borrow(|b| b[(j * 2 * HALF + i) as usize])
+    (0..2 * HALF).contains(&i) && (0..2 * HALF).contains(&j) && BARE.with_borrow(|b| b[(j * 2 * HALF + i) as usize])
 }
 
 /// A low wall or fence from `a` to `b`.
@@ -130,9 +117,12 @@ struct Pole {
     top: f32,
 }
 
-pub struct Arena {
-    pub game: u8,
+/// An arena with all that stands in it.
+pub struct Site {
+    pub at: &'static Arena,
     pub meshes: Vec<StaticMesh>,
+    /// drawn last: one looks through it
+    pub net: Option<StaticMesh>,
     walls: Vec<Wall>,
     poles: Vec<Pole>,
 }
@@ -156,6 +146,7 @@ pub const PEN_COL: [Color; 8] = [
 ];
 
 struct Build {
+    a: &'static Arena,
     /// what stands about, without a texture
     g: Vec<Geo>,
     walls: Vec<Wall>,
@@ -345,9 +336,11 @@ impl Build {
 
 /// Air-race pylons of cloth to fly around, and straw at the edge.
 fn meadow(b: &mut Build) {
-    for i in 0..14 {
-        let a = i as f32 * 2.399_963;
-        let r = 26.0 + 78.0 * ((i as f32 + 0.5) / 14.0).sqrt();
+    let (edge, dress) = (b.a.r, b.a.dress);
+    for i in 0..if dress { 14 } else { 0 } {
+        // between the starting places, which are spread the same way
+        let a = i as f32 * 2.399_963 + 0.3;
+        let r = edge * (0.2 + 0.6 * ((i as f32 + 0.5) / 14.0).sqrt());
         let (x, z) = (a.sin() * r, a.cos() * r);
         let h = 9.0 + 5.0 * noise(i, 4);
         let col = [rgb(0.86, 0.12, 0.10), rgb(0.95, 0.60, 0.06), rgb(0.12, 0.35, 0.80)][i as usize % 3];
@@ -363,34 +356,32 @@ fn meadow(b: &mut Build) {
     for i in 0..24 {
         let a = i as f32 / 24.0 * std::f32::consts::TAU;
         let (s, c) = a.sin_cos();
-        let r = AREA_R[arena_ribbon()];
-        let (x, z) = (s * r, c * r);
+        let (x, z) = (s * edge, c * edge);
         b.geo().tube(vec3(x, 0.0, z), vec3(x, 5.0, z), 0.05, 0.03, 6, WHITE_LINE, 0.5);
         let (p, d) = (vec3(x, 4.9, z), vec3(c, 0.0, -s));
         b.geo().tri([p, p - Vec3::Y * 0.9, p + d * 1.7 - Vec3::Y * 0.5], if i % 2 == 0 { rgb(0.95, 0.60, 0.06) } else { rgb(0.86, 0.12, 0.10) }, 0.8);
         b.pole(x, z, 0.08, 5.0);
     }
+    if !dress {
+        return;
+    }
     for i in 0..9 {
         let a = i as f32 * 0.698 + 0.3;
-        let r = 116.0;
+        let r = edge - 14.0;
         let (p, d) = (vec2(a.sin() * r, a.cos() * r), vec2(a.cos(), -a.sin()));
         b.bales(p - d * 2.5, p + d * 2.5, 1 + i % 2);
     }
-    b.stand(vec3(0.0, 0.0, 124.0), 0.0, 16.0, 6);
-}
-
-fn arena_ribbon() -> usize {
-    rules::arena::RIBBON as usize
+    b.stand(vec3(0.0, 0.0, edge - 6.0), 0.0, 16.0, 6);
 }
 
 /// The pitch, its lines, the posts of the cage and what stands around it.
 /// The net itself is see-through and has a mesh of its own.
-fn cage(b: &mut Build) -> Geo {
-    let [w, h, l] = PITCH;
-    let [gw, gh, gd] = GOAL;
+fn cage(b: &mut Build, pitch: &Pitch) -> Geo {
+    let Pitch { half: [w, h, l], goal: [gw, gh, gd] } = *pitch;
+    let dress = b.a.dress;
     // mown in stripes
     let n = 20;
-    for i in 0..n {
+    for i in 0..if dress { n } else { 0 } {
         let (z0, z1) = (-l + 2.0 * l * i as f32 / n as f32, -l + 2.0 * l * (i + 1) as f32 / n as f32);
         for k in 0..12 {
             let (x0, x1) = (-w + 2.0 * w * k as f32 / 12.0, -w + 2.0 * w * (k + 1) as f32 / 12.0);
@@ -398,7 +389,8 @@ fn cage(b: &mut Build) -> Geo {
             b.geo().quad([vec3(x0, 0.03, z1), vec3(x1, 0.03, z1), vec3(x1, 0.03, z0), vec3(x0, 0.03, z0)], c, 0.92);
         }
     }
-    let line = |b: &mut Build, x0: f32, z0: f32, x1: f32, z1: f32, c: Color| b.geo().quad([vec3(x0, 0.05, z1), vec3(x1, 0.05, z1), vec3(x1, 0.05, z0), vec3(x0, 0.05, z0)], c, 0.8);
+    // a map's own pitch has its own lines
+    let line = |b: &mut Build, x0: f32, z0: f32, x1: f32, z1: f32, c: Color| if dress { b.geo().quad([vec3(x0, 0.05, z1), vec3(x1, 0.05, z1), vec3(x1, 0.05, z0), vec3(x0, 0.05, z0)], c, 0.8) };
     line(b, -w, -0.10, w, 0.10, WHITE_LINE);
     for s in [-1.0f32, 1.0] {
         let t = TEAM[(s < 0.0) as usize];
@@ -422,7 +414,7 @@ fn cage(b: &mut Build) -> Geo {
         b.geo().tube(vec3(-gw, gh * 0.9, s * (l + gd)), vec3(gw, gh * 0.9, s * (l + gd)), 0.10, 0.10, 6, t, 0.4);
     }
     // circle in the middle
-    for i in 0..48 {
+    for i in 0..if dress { 48 } else { 0 } {
         let at = |k: i32, r: f32| { let (s, c) = (k as f32 / 48.0 * std::f32::consts::TAU).sin_cos(); vec3(s * r, 0.05, c * r) };
         b.geo().quad([at(i, 9.1), at(i + 1, 9.1), at(i + 1, 8.9), at(i, 8.9)], WHITE_LINE, 0.8);
     }
@@ -450,7 +442,8 @@ fn cage(b: &mut Build) -> Geo {
     }
     // boards at the foot of the net
     let boards = [rgb(0.12, 0.30, 0.55), rgb(0.88, 0.88, 0.86), rgb(0.80, 0.16, 0.12), rgb(0.10, 0.11, 0.13), rgb(0.93, 0.70, 0.12)];
-    for i in 0..20 {
+    let bn = if dress { (l / 2.5) as usize } else { 0 };
+    for i in 0..bn {
         let z = -l + 2.5 + 5.0 * i as f32;
         for s in [-1.0f32, 1.0] {
             let c = boards[(i * 3 + (s > 0.0) as usize * 2) % 5];
@@ -462,7 +455,7 @@ fn cage(b: &mut Build) -> Geo {
             }
         }
     }
-    for s in [-1.0f32, 1.0] {
+    for s in if dress { &[-1.0f32, 1.0][..] } else { &[] }.iter().copied() {
         b.stand(vec3(s * (w + 14.0), 0.0, -24.0), s * -1.571 + std::f32::consts::PI, 20.0, 9);
         b.stand(vec3(s * (w + 14.0), 0.0, 24.0), s * -1.571 + std::f32::consts::PI, 20.0, 9);
         for z in [-54.0, 54.0] {
@@ -502,12 +495,12 @@ fn cage(b: &mut Build) -> Geo {
     net
 }
 
-fn pasture(b: &mut Build) {
+fn pasture(b: &mut Build, pens: &Pens) {
     let at = |pen: u8, ahead: f32, across: f32| {
         let (s, c) = pen_angle(pen).sin_cos();
         vec2(ahead * s + across * c, ahead * c - across * s)
     };
-    let (near, far, half) = PEN;
+    let Pens { near, far, half } = *pens;
     for p in 0..PENS {
         let col = PEN_COL[p as usize];
         // around the pasture: between this mouth and the next one
@@ -578,7 +571,7 @@ fn skirt(h: f32) -> f32 {
 
 /// The track itself, its edge and what marks its corners.
 fn track(b: &mut Build, c: &film::Course, dirt: bool) -> Geo {
-    let mut g = Geo::default();
+    let (a, mut g) = (b.a, Geo::default());
     let m = c.path.len();
     let half = c.half + 0.4;
     let at = |i: usize, side: f32, y: f32| {
@@ -671,34 +664,40 @@ fn track(b: &mut Build, c: &film::Course, dirt: bool) -> Geo {
             b.geo().quad([f(u, s0), f(u, s1), f(w, s1), f(w, s0)], if (k + r) % 2 == 0 { WHITE_LINE } else { rgb(0.05, 0.05, 0.06) }, 0.8);
         }
     }
+    if !a.dress {
+        return g;
+    }
     // the paddock behind the start straight
+    let Field::Track(film_track) = &a.field else { return g };
+    let (gx, gz, _) = film_track.grid;
     let cols = [rgb(0.80, 0.12, 0.10), rgb(0.12, 0.34, 0.72), rgb(0.93, 0.62, 0.08), rgb(0.15, 0.52, 0.28)];
     for i in 0..4 {
-        let x = -42.0 + i as f32 * 28.0;
-        b.tent(x, 126.0, 0.0, cols[i]);
-        b.van(x + 8.0, 127.0, if i % 2 == 0 { 0.1 } else { -0.15 }, if i % 2 == 0 { WHITE_LINE } else { mul(cols[i], 0.9) });
+        let x = gx - 42.0 + i as f32 * 28.0;
+        b.tent(x, gz + 22.0, 0.0, cols[i]);
+        b.van(x + 8.0, gz + 23.0, if i % 2 == 0 { 0.1 } else { -0.15 }, if i % 2 == 0 { WHITE_LINE } else { mul(cols[i], 0.9) });
     }
-    b.stand(vec3(-64.0, 0.0, 112.0), -0.45, 11.0, 7);
-    b.stand(vec3(64.0, 0.0, 112.0), 0.45, 11.0, 7);
+    b.stand(vec3(gx - 64.0, 0.0, gz + 8.0), -0.45, 11.0, 7);
+    b.stand(vec3(gx + 64.0, 0.0, gz + 8.0), 0.45, 11.0, 7);
     g
 }
 
 /// All of it but the ground: without a texture, the track, and what one sees
 /// through.
-fn build(game: u8) -> (Build, Option<Geo>, Option<Geo>) {
-    let mut b = Build { g: Vec::new(), walls: Vec::new(), poles: Vec::new() };
+fn build(a: &'static Arena) -> (Build, Option<Geo>, Option<Geo>) {
+    let mut b = Build { a, g: Vec::new(), walls: Vec::new(), poles: Vec::new() };
     let (mut road, mut net) = (None, None);
-    match game {
-        BALL => net = Some(cage(&mut b)),
-        GOATS => pasture(&mut b),
-        DRIFT | BIKES => road = film::course(game).map(|c| track(&mut b, c, game == BIKES)),
-        _ => meadow(&mut b),
+    match &a.field {
+        Field::Air => meadow(&mut b),
+        Field::Pitch(p) => net = Some(cage(&mut b, p)),
+        Field::Pens(p) => pasture(&mut b, p),
+        // a car park is its own track
+        Field::Track(_) => road = a.course().map(|c| track(&mut b, c, a.game == BIKES)).filter(|_| track_texture(a).is_some()),
     }
     (b, road, net)
 }
 
 /// Half a rotor away from it a multirotor touches something.
-fn reach(d: &Drone) -> f32 {
+pub fn reach(d: &Drone) -> f32 {
     if is_wing(d.class) { 0.35 } else { (QUAD_ARM + PROP_R) * DRONE_SPECS[d.class].vis_scale.max(0.6) }
 }
 
@@ -718,28 +717,67 @@ pub fn bump(d: &mut Drone, n: Vec3, deep: f32, against: Vec3, back: f32, soft: b
     }
 }
 
-impl Arena {
-    /// For the world that was just entered.
-    pub async fn load(game: u8) -> Arena {
-        let (b, road, net) = build(game);
-        let mut meshes: Vec<StaticMesh> = b.g.into_iter().chain(net).map(|g| StaticMesh::new(&g.mesh())).collect();
-        if let Some(road) = road {
-            let t = load_ground_texture(track_texture(game).unwrap()).await;
-            meshes.push(StaticMesh::new(&Mesh { texture: Some(t), ..road.mesh() }));
+/// From the coordinates of an arena to those of the map.
+pub fn matrix(a: &Arena) -> Mat4 {
+    Mat4::from_rotation_translation(Quat::from_rotation_y(a.heading), a.at.into())
+}
+
+impl Site {
+    /// For the world that was just entered; None if it is no arena.
+    pub async fn load() -> Option<Site> {
+        let a = HERE.get()?;
+        let (b, road, net) = build(a);
+        let m = matrix(a);
+        let mut meshes: Vec<StaticMesh> = b.g.into_iter().map(|g| StaticMesh::new(&g.moved(m).mesh())).collect();
+        if let (Some(road), Some(t)) = (road, track_texture(a)) {
+            let t = load_ground_texture(t).await;
+            meshes.push(StaticMesh::new(&Mesh { texture: Some(t), ..road.moved(m).mesh() }));
         }
-        Arena { game, meshes, walls: b.walls, poles: b.poles }
+        let net = net.map(|g| StaticMesh::new(&g.moved(m).mesh()));
+        Some(Site { at: a, meshes, net, walls: b.walls, poles: b.poles })
     }
 
     /// Without what is only seen.
     #[cfg(test)]
-    pub fn solid(game: u8) -> Arena {
-        let (b, ..) = build(game);
-        Arena { game, meshes: Vec::new(), walls: b.walls, poles: b.poles }
+    pub fn solid(a: &'static Arena) -> Site {
+        let (b, ..) = build(a);
+        Site { at: a, meshes: Vec::new(), net: None, walls: b.walls, poles: b.poles }
+    }
+
+    /// `f` with the aircraft in the coordinates of the arena.
+    pub fn inside<T>(&self, d: &mut Drone, f: impl FnOnce(&Site, &mut Drone) -> T) -> T {
+        let a = self.at;
+        let q = Quat::from_rotation_y(a.heading);
+        let turned = a.heading != 0.0;
+        d.pos = a.local(d.pos.into()).into();
+        d.from = d.from.map(|(p, r)| (a.local(p.into()).into(), r));
+        if turned {
+            (d.vel, d.rot) = (q.conjugate() * d.vel, q.conjugate() * d.rot);
+        }
+        let out = f(self, d);
+        d.pos = a.world(d.pos.into()).into();
+        d.from = d.from.map(|(p, r)| (a.world(p.into()).into(), r));
+        if turned {
+            (d.vel, d.rot) = (q * d.vel, q * d.rot);
+        }
+        out
+    }
+
+    /// Something is within `r` of this place on the map: for the bots.
+    pub fn blocks(&self, p: Vec3, r: f32) -> bool {
+        let p = Vec3::from(self.at.local(p.into()));
+        let q = vec2(p.x, p.z);
+        let out = self.at.pitch().is_some_and(|n| p.x.abs() > n.half[0] - 0.5 || p.y > n.half[1] - 0.5 || p.z.abs() > n.half[2] - 0.5);
+        let near = |w: &Wall| {
+            let ab = w.b - w.a;
+            (q - w.a - ab * ((q - w.a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)).length() < r
+        };
+        out || self.poles.iter().any(|o| p.y < o.top + r && q.distance(o.at) < o.r + r) || self.walls.iter().any(|w| p.y < w.top + r && near(w))
     }
 
     /// Height of a ramp here, above the ground of the map.
     pub fn ramp(&self, p: Vec3) -> f32 {
-        let Some(c) = film::course(self.game).filter(|c| !c.jumps.is_empty() && p.y < 4.0) else { return 0.0 };
+        let Some(c) = self.at.course().filter(|c| !c.jumps.is_empty() && p.y < 4.0) else { return 0.0 };
         let (s, side) = c.nearest(p.x, p.z);
         let h = c.ground(s);
         let half = c.half + 0.4;
@@ -747,15 +785,18 @@ impl Arena {
     }
 
     /// After a step of its flight: what of the arena is in its way.
+    /// `rides`: the vehicles in its coordinates.
     pub fn collide(&self, d: &mut Drone, rides: &[film::Ride]) {
-        if d.crash_t > 0.0 {
-            return;
+        if d.crash_t <= 0.0 {
+            self.inside(d, |s, d| s.hits(d, rides));
         }
+    }
+
+    fn hits(&self, d: &mut Drone, rides: &[film::Ride]) {
         let r = reach(d);
-        if self.game == BALL {
+        if let Some(p) = self.at.pitch() {
             // nets on all sides, those of the goals behind their mouths
-            let [w, h, l] = PITCH;
-            let [gw, gh, gd] = GOAL;
+            let Pitch { half: [w, h, l], goal: [gw, gh, gd] } = *p;
             let inside = d.pos.z.abs() > l - r + 0.02 && d.pos.x.abs() < gw && d.pos.y < gh;
             let (lx, ly, lz) = if inside { (gw, gh, l + gd) } else { (w, h, l) };
             for (i, lim) in [(0, lx), (2, lz)] {
@@ -822,7 +863,7 @@ impl Arena {
             if c.distance_squared(d.pos) > 25.0 {
                 continue;
             }
-            let (half, up) = if self.game == DRIFT { (vec3(0.93, 0.62, 2.2), 0.68) } else { (vec3(0.28, 0.85, 0.95), 1.0) };
+            let (half, up) = if self.at.game == DRIFT { (vec3(0.93, 0.62, 2.2), 0.68) } else { (vec3(0.28, 0.85, 0.95), 1.0) };
             let q = Quat::from_rotation_y(ride.yaw + ride.slide);
             let l = q.conjugate() * (d.pos - c - Vec3::Y * up);
             let over = half + r - l.abs();
@@ -843,25 +884,28 @@ mod tests {
 
     #[test]
     fn arenas_have_free_starts_and_a_level_middle() {
-        for game in 0..GAMES as u8 {
-            let look = enter(ARENAS[game as usize]);
-            assert!(active() && look != ARENAS[game as usize]);
+        for at in &ARENAS {
+            let game = at.name;
+            assert!(enter(at.name) == at.map && active() != at.on_map);
+            if at.on_map {
+                continue;
+            }
             assert!((0..360).all(|a| level(LEVEL_R * (a as f32).sin(), LEVEL_R * (a as f32).cos(), 40.0) == 0.0));
             assert_eq!(level(500.0, 0.0, 40.0), 40.0);
-            let a = Arena::solid(game);
+            let a = Site::solid(at);
             for side in 0..8 {
                 for k in 0..32 {
-                    let (x, z, _) = start(game, side, k);
+                    let (x, z, _) = at.start(side, k);
                     let mut d = Drone::new();
                     d.pos = vec3(x, 0.3, z);
                     a.collide(&mut d, &[]);
                     assert!(d.pos.distance(vec3(x, 0.3, z)) < 0.01, "{game} {side} {k}: {x} {z}");
-                    assert!(x.hypot(z) < AREA_R[game as usize], "{game} {k}");
+                    assert!(x.hypot(z) < at.r, "{game} {k}");
                 }
             }
-            let (b, road, net) = build(game);
+            let (b, road, net) = build(at);
             let n: usize = b.g.iter().map(|g| g.v.len()).sum();
-            println!("{}: {n} vertices, road {:?}, net {:?}, {} walls, {} poles", ARENAS[game as usize], road.map(|g| g.v.len()), net.map(|g| g.v.len()), a.walls.len(), a.poles.len());
+            println!("{}: {n} vertices, road {:?}, net {:?}, {} walls, {} poles", game, road.map(|g| g.v.len()), net.map(|g| g.v.len()), a.walls.len(), a.poles.len());
             assert!(n < 160_000 && b.g.iter().all(|g| g.v.len() < 65_000));
         }
         enter("Paris");
@@ -871,7 +915,7 @@ mod tests {
     #[test]
     fn walls_hold_and_ramps_carry() {
         // through a fence, into the net, onto a ramp
-        let a = Arena::solid(GOATS);
+        let a = Site::solid(of_game(GOATS, 0));
         let w = a.walls[0];
         let mid = (w.a + w.b) * 0.5;
         let dir = mid.normalize();
@@ -880,20 +924,21 @@ mod tests {
             let p = mid - dir * 1.0;
             (d.pos, d.vel) = (vec3(p.x, 0.6, p.y), vec3(dir.x, 0.0, dir.y) * v);
             for _ in 0..60 {
-                d.from = Some((d.pos, d.rot));
+                d.from = Some((d.pos, 0.0));
                 d.pos += d.vel / 60.0;
                 a.collide(&mut d, &[]);
             }
             assert!(vec2(d.pos.x, d.pos.z).length() < mid.length(), "{v}");
             assert_eq!(d.crash_t > 0.0, v > 5.0);
         }
-        let a = Arena::solid(BALL);
+        let a = Site::solid(of_game(BALL, 0));
+        let Pitch { half: hf, goal } = *a.at.pitch().unwrap();
         let mut d = Drone::new();
         (d.pos, d.vel) = (vec3(0.0, 15.0, -40.0), vec3(3.0, 0.0, -30.0));
         for _ in 0..200 {
             d.pos += d.vel / 60.0;
             a.collide(&mut d, &[]);
-            assert!(d.pos.z.abs() < PITCH[2] && d.pos.x.abs() < PITCH[0]);
+            assert!(d.pos.z.abs() < hf[2] && d.pos.x.abs() < hf[0]);
         }
         assert!(d.crash_t <= 0.0);
         (d.pos, d.vel) = (vec3(0.0, 2.0, -40.0), vec3(0.0, 0.0, -10.0));
@@ -901,9 +946,9 @@ mod tests {
             d.pos += d.vel / 60.0;
             a.collide(&mut d, &[]);
         }
-        assert!(d.pos.z.abs() < PITCH[2] + GOAL[2]);
-        let a = Arena::solid(BIKES);
-        let c = film::course(BIKES).unwrap();
+        assert!(d.pos.z.abs() < hf[2] + goal[2]);
+        let a = Site::solid(of_game(BIKES, 0));
+        let c = a.at.course().unwrap();
         let j = c.jumps[0];
         let top = c.path[((j.s + j.up + 2.0) / c.ds) as usize];
         assert!((a.ramp(vec3(top[0], 1.0, top[1])) - j.h).abs() < 0.05);

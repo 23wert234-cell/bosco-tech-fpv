@@ -11,7 +11,7 @@ pub mod room;
 #[allow(dead_code)]
 #[path = "../server/src/votes.rs"]
 mod votes;
-pub use votes::MAPS;
+pub use votes::{needed_votes, MAPS};
 use room::{Out, World};
 
 const TICK_MS: f64 = 33.0;
@@ -33,8 +33,8 @@ impl Local {
     }
 
     /// One of the mini games.
-    pub fn mini(game: u8, bots: usize, level: u8, seed: u64) -> Local {
-        Self::of(MINI, World::new(seed).with_bots(bots + 1, level).on_game(game))
+    pub fn mini(at: &'static room::mini::arena::Arena, bots: usize, level: u8, seed: u64) -> Local {
+        Self::of(MINI, World::new(seed).with_bots(bots + 1, level).on_arena(at))
     }
 
     fn of(mode: u8, w: World) -> Local {

@@ -5,8 +5,8 @@ pub const MOST: usize = 36;
 /// an aircraft frightens them from here, m
 pub const FEAR_R: f32 = 16.0;
 const RUN: f32 = 7.5;
-/// they graze within this; the pens begin behind it
-pub const FENCE_R: f32 = 76.0;
+/// they graze up to so far before the mouths of the pens
+pub const EDGE: f32 = 1.0;
 /// ms in the pen until it comes back to the middle
 const HOME_MS: f32 = 5_000.0;
 
@@ -63,7 +63,8 @@ impl Flock {
     }
 
     /// `open`: pens somebody owns. Returns the pens of goats that came home.
-    pub fn step(&mut self, dt: f32, drones: &[P3], open: [bool; PENS as usize]) -> Vec<(u8, P3)> {
+    pub fn step(&mut self, pens: &Pens, dt: f32, drones: &[P3], open: [bool; PENS as usize]) -> Vec<(u8, P3)> {
+        let fence = pens.near - EDGE;
         let mut home = Vec::new();
         let was = self.goats.clone();
         for i in 0..was.len() {
@@ -137,19 +138,19 @@ impl Flock {
             (g.x, g.z) = (g.x + g.vx * dt, g.z + g.vz * dt);
             // the fence, with the open pens as the only gaps
             let r = hyp(g.x, g.z);
-            if r > FENCE_R {
+            if r > fence {
                 let a = g.x.atan2(g.z);
                 let side = ((a - pen_angle(0)) / std::f32::consts::FRAC_PI_4).round().rem_euclid(PENS as f32) as u8;
                 let (s, c) = pen_angle(side).sin_cos();
                 let (ahead, across) = (g.x * s + g.z * c, g.x * c - g.z * s);
-                let in_pen = hyp(was[i].x, was[i].z) > FENCE_R;
-                let half = PEN.2 - 0.7;
+                let in_pen = hyp(was[i].x, was[i].z) > fence;
+                let half = pens.half - 0.7;
                 // nobody wanders home by itself
                 if open[side as usize] && (in_pen || g.scared > 0.1) && across.abs() < half + if in_pen { 9.0 } else { 0.0 } {
                     let across = across.clamp(-half, half);
-                    let ahead = ahead.min(PEN.1 - 1.2);
+                    let ahead = ahead.min(pens.far - 1.2);
                     (g.x, g.z) = (ahead * s + across * c, ahead * c - across * s);
-                    if ahead > PEN.0 + 2.0 {
+                    if ahead > pens.near + 2.0 {
                         g.home = Some(0.0);
                         home.push((side, [g.x, 0.8, g.z]));
                     }
@@ -157,7 +158,7 @@ impl Flock {
                     // along it
                     let (nx, nz) = (g.x / r, g.z / r);
                     let out = (g.vx * nx + g.vz * nz).max(0.0);
-                    (g.x, g.z) = (nx * FENCE_R, nz * FENCE_R);
+                    (g.x, g.z) = (nx * fence, nz * fence);
                     let t = if g.vx * nz - g.vz * nx >= 0.0 { 1.0 } else { -1.0 };
                     (g.vx, g.vz) = (g.vx - nx * out + nz * t * out * 0.8, g.vz - nz * out - nx * t * out * 0.8);
                 }
@@ -179,14 +180,15 @@ mod tests {
 
     #[test]
     fn goats_run_away_and_can_be_driven_home() {
+        let pens = of_game(GOATS, 0).pens().unwrap();
         let mut f = Flock::new(7);
         f.fill(1);
         assert_eq!(f.goats.len(), 17);
         // left alone they stay about where they are
         for _ in 0..3000 {
-            assert!(f.step(0.033, &[], [true; 8]).is_empty());
+            assert!(f.step(pens, 0.033, &[], [true; 8]).is_empty());
         }
-        assert!(f.goats.iter().all(|g| hyp(g.x, g.z) <= FENCE_R + 0.01));
+        assert!(f.goats.iter().all(|g| hyp(g.x, g.z) <= pens.near - EDGE + 0.01));
         // a dog behind the farthest one, on the way to pen 2
         let mut open = [false; 8];
         open[2] = true;
@@ -196,13 +198,13 @@ mod tests {
             let far = f.goats.iter().filter(|g| g.home.is_none()).min_by(|a, b| (a.x * s + a.z * c).total_cmp(&(b.x * s + b.z * c)));
             let Some(g) = far else {
                 // all of them are home: they come back in a moment
-                f.step(0.033, &[], open);
+                f.step(pens, 0.033, &[], open);
                 continue;
             };
             let (dx, dz) = (g.x - s * 79.0, g.z - c * 79.0);
             let l = hyp(dx, dz).max(1.0);
             let dog = [g.x + dx / l * 6.0, 2.0, g.z + dz / l * 6.0];
-            for (pen, _) in f.step(0.033, &[dog], open) {
+            for (pen, _) in f.step(pens, 0.033, &[dog], open) {
                 assert_eq!(pen, 2);
                 home += 1;
             }

@@ -23,10 +23,10 @@ impl Ball {
         Ball { pos: [0.0, R, 0.0], vel: [0.0; 3], spin: [0.0; 3] }
     }
 
-    pub fn step(&mut self) {
+    pub fn step(&mut self, on: &Pitch) {
         let dt = STEP as f32 / 1000.0;
-        let (w, h, l) = (PITCH[0] - R, PITCH[1] - R, PITCH[2] - R);
-        let (gw, gh, gl) = (GOAL[0] - R, GOAL[1] - R, PITCH[2] + GOAL[2] - R);
+        let (w, h, l) = (on.half[0] - R, on.half[1] - R, on.half[2] - R);
+        let (gw, gh, gl) = (on.goal[0] - R, on.goal[1] - R, on.half[2] + on.goal[2] - R);
         let b = self;
         b.vel[1] -= FALL * dt;
         for v in &mut b.vel {
@@ -93,8 +93,8 @@ impl Ball {
     }
 
     /// Whose goal it is in: 0 the one at +Z.
-    pub fn goal(&self) -> Option<u8> {
-        (self.pos[2].abs() > PITCH[2] + R * 0.5).then_some((self.pos[2] < 0.0) as u8)
+    pub fn goal(&self, on: &Pitch) -> Option<u8> {
+        (self.pos[2].abs() > on.half[2] + R * 0.5).then_some((self.pos[2] < 0.0) as u8)
     }
 }
 
@@ -104,19 +104,20 @@ mod tests {
 
     #[test]
     fn the_ball_stays_in_the_cage_and_comes_to_rest() {
+        let on = &Pitch { half: [30.0, 20.0, 50.0], goal: [8.0, 7.0, 6.0] };
         let mut b = Ball::kickoff();
         b.vel = [31.0, 17.0, 12.0];
         for i in 0..60_000 {
-            b.step();
-            assert!(b.pos[0].abs() <= PITCH[0] && (R - 0.01..=PITCH[1]).contains(&b.pos[1]) && b.pos[2].abs() <= PITCH[2] + GOAL[2], "{i} {b:?}");
+            b.step(on);
+            assert!(b.pos[0].abs() <= on.half[0] && (R - 0.01..=on.half[1]).contains(&b.pos[1]) && b.pos[2].abs() <= on.half[2] + on.goal[2], "{i} {b:?}");
         }
         assert!(len(b.vel) < 0.1 && b.pos[1] == R, "{b:?}");
         // straight ahead into the goal, not past the posts
         for (x, want) in [(0.0, Some(1)), (20.0, None)] {
             let mut b = Ball { pos: [x, R, -30.0], vel: [0.0, 0.0, -25.0], spin: [0.0; 3] };
             let seen = (0..300).any(|_| {
-                b.step();
-                b.goal() == Some(1)
+                b.step(on);
+                b.goal(on) == Some(1)
             });
             assert_eq!(seen, want.is_some());
         }

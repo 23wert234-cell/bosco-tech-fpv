@@ -31,6 +31,11 @@ pub fn mode_name(mode: u8) -> &'static str {
     ["RACING", "FREESTYLE", "KAMIKAZE", "DOGFIGHT", "MINIGAMES"][mode.min(MINI) as usize]
 }
 
+/// The same for the screen.
+pub fn mode_label(mode: u8) -> &'static str {
+    if mode == MINI { "MINI GAMES" } else { mode_name(mode) }
+}
+
 /// Address to connect to and `Host` header: a scheme and path are dropped,
 /// the port is 80 unless given.
 pub fn parse_host(raw: &str) -> (String, String) {
@@ -80,6 +85,9 @@ pub struct Profile {
     pub level: u8,
     #[serde(default)]
     pub map: String,
+    /// SOLO > MINI GAMES: the arena; an empty one is the first one
+    #[serde(default)]
+    pub mini: String,
     /// aircraft for Dogfight and Kamikaze, and the guns
     #[serde(default)]
     pub loadouts: crate::loadout::Loadouts,
@@ -94,7 +102,7 @@ impl Profile {
         let mut p = data_paths("multiplayer.json")
             .iter()
             .find_map(|p| serde_json::from_slice::<Profile>(&std::fs::read(p).ok()?).ok())
-            .unwrap_or(Profile { name: String::new(), host: String::new(), bots: 3, level: 0, map: String::new(), loadouts: Default::default() });
+            .unwrap_or(Profile { name: String::new(), host: String::new(), bots: 3, level: 0, map: String::new(), mini: String::new(), loadouts: Default::default() });
         (p.bots, p.level) = (p.bots.clamp(1, 7), p.level.min(MIXED));
         p.map = p.arena().into();
         p.loadouts = p.loadouts.clamped();
@@ -113,6 +121,10 @@ impl Profile {
     pub fn arena(&self) -> &'static str {
         let maps = crate::local::MAPS;
         maps.iter().find(|m| **m == self.map).unwrap_or(&maps[0])
+    }
+
+    pub fn place(&self) -> &'static minigames::Arena {
+        minigames::rules::arena::named(&self.mini).unwrap_or(minigames::of_game(0, 0))
     }
 
     /// The menu SOLO > DOGFIGHT.
@@ -853,6 +865,8 @@ pub struct Mini {
     pub my_vote: Option<u8>,
     pub scores: Vec<Tally>,
     pub news: Vec<S2C>,
+    /// colour of everybody: that of the team, the pen or the ribbon
+    pub tints: Vec<(u16, Color)>,
 }
 
 impl NetClient {
@@ -868,9 +882,9 @@ impl NetClient {
     }
 
     /// The same for the mini games.
-    pub fn solo_mini(game: u8, bots: usize, level: u8, name: &str, craft: Craft) -> NetClient {
-        eprintln!("mp: solo mini game {game}, {bots} bots, {}", LEVELS[level.min(MIXED) as usize]);
-        Self::new(Line::Solo(crate::local::Local::mini(game, bots, level, random())), "OFFLINE".into(), MINI, name, craft)
+    pub fn solo_mini(at: &'static minigames::Arena, bots: usize, level: u8, name: &str, craft: Craft) -> NetClient {
+        eprintln!("mp: solo mini game in {}, {bots} bots, {}", at.name, LEVELS[level.min(MIXED) as usize]);
+        Self::new(Line::Solo(crate::local::Local::mini(at, bots, level, random())), "OFFLINE".into(), MINI, name, craft)
     }
 
     /// It can be paused, and nobody else is there.
@@ -1014,7 +1028,7 @@ impl NetClient {
         match m {
             S2C::Welcome { mode, .. } if mode != self.mode => {
                 eprintln!("mp: put into mode {mode}");
-                self.status = format!("THIS SERVER HAS NO {} YET", mode_name(self.mode));
+                self.status = format!("THIS SERVER HAS NO {} YET", mode_label(self.mode));
                 self.link = None;
             }
             S2C::Welcome { id, now, mode, .. } => {
@@ -1318,6 +1332,16 @@ impl NetClient {
         self.mini.game.filter(|_| self.mode == MINI && self.online() && self.on_map())
     }
 
+    /// The colour of somebody in the mini game.
+    pub fn tint(&self, id: u16) -> Option<Color> {
+        self.mini.tints.iter().find(|t| t.0 == id).map(|t| t.1)
+    }
+
+    /// People here, bots don't vote; the same sum as on the server.
+    pub fn votes_needed(&self) -> usize {
+        crate::local::needed_votes(self.peers.len() + 1 - self.bots.iter().filter(|b| self.peers.contains_key(&b.0)).count())
+    }
+
     /// ms on the server's clock since this map began.
     pub fn map_ms(&self) -> i32 {
         self.moment().0.wrapping_sub(self.since) as i32
@@ -1327,6 +1351,23 @@ impl NetClient {
     pub fn vote_game(&mut self, game: u8) {
         self.mini.my_vote = Some(game).filter(|g| Some(*g) != self.mini.game);
         self.send(C2S::Vote(game));
+    }
+
+    /// TAB is held: 1 to 5 vote for a game, 6 to 0 say something. What to
+    /// tell the pilot.
+    pub fn game_keys(&mut self) -> Option<String> {
+        use KeyCode::*;
+        for (k, t) in [Key6, Key7, Key8, Key9, Key0].into_iter().zip(QUICK_CHAT) {
+            if is_key_pressed(k) {
+                self.chat(t);
+            }
+        }
+        let g = [Key1, Key2, Key3, Key4, Key5].into_iter().position(is_key_pressed)?;
+        self.vote_game(g as u8);
+        Some(match self.mini.my_vote {
+            Some(_) => format!("VOTED FOR {}", minigames::NAMES[g]),
+            None => format!("STAYING WITH {}", minigames::NAMES[g]),
+        })
     }
 
     /// A cut or a touch.
@@ -1429,8 +1470,10 @@ impl NetClient {
         let mut fresh = 1;
         let pulse = 0.5 + 0.5 * (get_time() as f32 * 5.0).sin();
         let light = if self.mode == 2 { Color::new(1.0, 0.35, 0.15, 0.90) } else { Color::new(0.25, 0.92, 1.0, 0.90) };
-        for n in self.peers.values().filter_map(|p| p.now) {
-            draw_sphere(n.pos + Vec3::Y * (1.05 + pulse * 0.18), 0.24 + pulse * 0.08, None, light);
+        // the colour of the team in a mini game
+        let light = |id: u16| self.tint(id).map_or(light, |c| Color { a: 0.90, ..c });
+        for (id, n) in self.peers.iter().filter_map(|(&id, p)| Some((id, p.now?))) {
+            draw_sphere(n.pos + Vec3::Y * (1.05 + pulse * 0.18), 0.24 + pulse * 0.08, None, light(id));
         }
         for p in self.peers.values() {
             let Some(pose) = p.beside(me) else { continue };
@@ -1480,7 +1523,7 @@ impl NetClient {
             if a <= 0.0 {
                 continue;
             }
-            let col = if pose.flags & F_CRASHED != 0 { Color::new(1.0, 0.45, 0.35, a) } else if self.level_of(id).is_some() { Color::new(1.0, 0.8, 0.45, a) } else { Color::new(0.55, 0.9, 1.0, a) };
+            let col = if pose.flags & F_CRASHED != 0 { Color::new(1.0, 0.45, 0.35, a) } else if let Some(c) = self.tint(id) { Color::new(c.r * 0.7 + 0.3, c.g * 0.7 + 0.3, c.b * 0.7 + 0.3, a) } else if self.level_of(id).is_some() { Color::new(1.0, 0.8, 0.45, a) } else { Color::new(0.55, 0.9, 1.0, a) };
             let c = view * (pose.pos + Vec3::Y * 1.6).extend(1.0);
             let (x, y) = (c.x / c.w.abs().max(1e-4), -c.y / c.w.abs().max(1e-4));
             if c.w > 0.0 && x.abs() < 1.0 && y.abs() < 1.0 {
@@ -1612,7 +1655,7 @@ impl NetClient {
         let vote = self.vote.as_ref().filter(|_| self.mode == 3);
         let (w, h) = (420.0, 58.0 + rows as f32 * 22.0 + if vote.is_some() { 100.0 } else { 0.0 });
         // the flight timer is 134 px above the bottom
-        let pics = if vote.is_some() { crate::maps::vote_height(w, screen_height() - 300.0 - h) } else { 0.0 };
+        let pics = if vote.is_some() { crate::maps::vote_height(w, 3, screen_height() - 300.0 - h) } else { 0.0 };
         let h = h + pics;
         let mid = if vote.is_some() { screen_height() * 0.5 } else { screen_height() - 210.0 };
         let (x, y) = ((screen_width() - w) * 0.5, mid - h * 0.5);
@@ -1660,17 +1703,22 @@ impl NetClient {
         let max = 12;
         let shown = self.peers.len().min(max);
         let extra = self.peers.len() - shown;
-        let vote_h = if self.vote.is_some() { 112.0 } else { 0.0 };
+        let mini = self.mode == MINI && self.online();
+        let game = self.mini.game.unwrap_or(0) as usize % minigames::GAMES;
+        // the mini games are always voted for, and the same way
+        let maps_vote = self.vote.as_ref().filter(|_| !mini);
+        let places: [&str; minigames::GAMES] = std::array::from_fn(|g| if g == game { world } else { minigames::of_game(g as u8, 0).name });
+        let (n, vote_h) = if mini { (minigames::GAMES, 156.0) } else { (3, if maps_vote.is_some() { 112.0 } else { 0.0 }) };
         let (pw, row_h) = (620.0f32.min(sw - 32.0), if shown > 8 { 22.0 } else { 27.0 });
         let ph = 130.0 + (1 + shown + usize::from(extra > 0)) as f32 * row_h + vote_h;
         // the stick display starts 124 px above the bottom
-        let pics = if self.vote.is_some() { crate::maps::vote_height(pw, sh - 248.0 - ph) } else { 0.0 };
+        let pics = if vote_h > 0.0 { crate::maps::vote_height(pw, n, sh - 248.0 - ph) } else { 0.0 };
         let ph = ph + pics;
         let (px, py) = ((sw - pw) * 0.5, ((sh - ph) * 0.5).max(4.0));
         let (state, accent) = self.state_text();
         panel(px, py, pw, ph, accent);
         let title = if self.is_solo() { "SOLO" } else { "MULTIPLAYER" };
-        draw_text(&format!("{title}  ·  {}  ·  {}", mode_name(self.mode), world.to_uppercase()), px + 18.0, py + 30.0, 22.0, WHITE);
+        draw_text(&format!("{title}  ·  {}  ·  {}", mode_label(self.mode), if mini { minigames::NAMES[game].into() } else { world.to_uppercase() }), px + 18.0, py + 30.0, 22.0, WHITE);
         let who = if self.is_solo() { state } else { format!("{}  ·  {}  ·  {state}", self.host, self.pilots()) };
         draw_text(&who, px + 18.0, py + 52.0, 15.0, accent);
         let cols = [px + 18.0, px + 190.0, px + 256.0, px + 318.0, px + 416.0, px + pw - 76.0];
@@ -1687,10 +1735,13 @@ impl NetClient {
             }
         };
         // in a dogfight the scores matter, not where the others are
-        let fight = self.mode == 3;
-        let place = |id: u16| self.standings.iter().position(|s| s.id == id);
-        let score = |id: u16| place(id).map_or(("0".into(), "0".into()), |i| (self.standings[i].n.to_string(), self.standings[i].time.to_string()));
-        row(hy, 14.0, GREY, ["PILOT", if fight { "KILLS" } else { "DIST" }, if fight { "DEATHS" } else { "ALT" }, "STATUS", "AIRCRAFT", if self.is_solo() { "LEVEL" } else if self.bots.is_empty() { "PING" } else { "PING/LEVEL" }]);
+        let fight = self.mode == 3 || mini;
+        let place = |id: u16| if mini { self.mini.scores.iter().position(|s| s.id == id) } else { self.standings.iter().position(|s| s.id == id) };
+        let score = |id: u16| match self.mini.scores.iter().find(|s| s.id == id) {
+            Some(s) => (s.score.to_string(), s.best.to_string()),
+            None => place(id).map_or(("0".into(), "0".into()), |i| (self.standings[i].n.to_string(), self.standings[i].time.to_string())),
+        };
+        row(hy, 14.0, GREY, ["PILOT", if mini { "POINTS" } else if fight { "KILLS" } else { "DIST" }, if mini { "BEST" } else if fight { "DEATHS" } else { "ALT" }, "STATUS", "AIRCRAFT", if self.is_solo() { "LEVEL" } else if self.bots.is_empty() { "PING" } else { "PING/LEVEL" }]);
         let line = Color::new(1.0, 1.0, 1.0, 0.16);
         draw_line(px + 14.0, hy + 6.0, px + pw - 14.0, hy + 6.0, 1.0, line);
         let alt = |p: Vec3| format!("{:.0} m", (p.y - terr.floor(p)).max(0.0));
@@ -1729,7 +1780,31 @@ impl NetClient {
         if extra > 0 {
             draw_text(&format!("+ {extra} more pilots"), cols[0], y0 + (1 + shown) as f32 * row_h, 15.0, GREY);
         }
-        if let Some(v) = &self.vote {
+        if mini {
+            let vy = py + ph - pics - 178.0;
+            draw_line(px + 14.0, vy, px + pw - 14.0, vy, 1.0, line);
+            let need = self.votes_needed();
+            draw_text(&format!("NEXT GAME: AT ONCE WITH {need} VOTE{}  ·  PRESS [1] TO [5]", if need == 1 { "" } else { "S" }), px + 18.0, vy + 20.0, 14.0, accent);
+            for (i, name) in minigames::NAMES.iter().enumerate() {
+                let y = vy + 42.0 + i as f32 * 22.0;
+                let mine = self.mini.my_vote == Some(i as u8);
+                let votes = self.mini.votes.get(i).copied().unwrap_or(0) as usize;
+                let col = if mine { GREEN } else if i == game { AMBER } else { WHITE };
+                draw_text(&format!("[{}] {name}", i + 1), px + 18.0, y, 16.0, col);
+                if i == game {
+                    draw_text(if self.mini.my_vote.is_some() { "IS ON  ·  PRESS TO TAKE THE VOTE BACK" } else { "IS ON" }, px + 260.0, y, 15.0, AMBER);
+                    continue;
+                }
+                let (bx, bw) = (px + 260.0, pw - 350.0);
+                draw_rectangle(bx, y - 12.0, bw, 13.0, Color::new(0.12, 0.16, 0.22, 1.0));
+                draw_rectangle(bx, y - 12.0, bw * (votes as f32 / need.max(1) as f32).min(1.0), 13.0, if mine { Color::new(0.45, 1.0, 0.6, 0.9) } else { Color::new(0.35, 0.72, 0.95, 0.85) });
+                draw_text(&format!("{votes}/{need}"), bx + bw + 12.0, y, 15.0, col);
+            }
+            if pics > 0.0 {
+                crate::maps::draw_vote(&places, self.mini.my_vote.map(usize::from), px, vy + 138.0, pw);
+            }
+        }
+        if let Some(v) = maps_vote {
             let vy = py + ph - pics - 134.0;
             draw_line(px + 14.0, vy, px + pw - 14.0, vy, 1.0, line);
             draw_text(&format!("MAP VOTE (51% = {}/{} VOTES)  ·  PRESS [1] / [2] / [3]", v.needed, v.online), px + 18.0, vy + 20.0, 14.0, accent);
@@ -1748,7 +1823,7 @@ impl NetClient {
                 crate::maps::draw_vote(&v.candidates, self.my_vote, px, vy + 94.0, pw);
             }
         }
-        let chat: Vec<String> = QUICK_CHAT.iter().enumerate().map(|(i, t)| format!("[{}] {t}", i + 4)).collect();
+        let chat: Vec<String> = QUICK_CHAT.iter().enumerate().map(|(i, t)| format!("[{}] {t}", (i + if mini { 6 } else { 4 }) % 10)).collect();
         draw_text(&format!("SAY  {}", chat.join("  ")), px + 18.0, py + ph - 28.0, 14.0, GREY);
         draw_text(if self.is_solo() { "HOLD [TAB] TO VIEW" } else { "HOLD [TAB] TO VIEW  ·  RESTART DISABLED IN MULTIPLAYER" }, px + 18.0, py + ph - 10.0, 13.0, Color::new(0.60, 0.68, 0.75, 0.85));
     }
@@ -1759,7 +1834,7 @@ impl NetClient {
         let rows = (self.peers.len() + 1).min(11);
         let (state, accent) = self.state_text();
         panel(x, y, w, 84.0 + rows as f32 * 22.0, accent);
-        draw_text(&if self.is_solo() { "SOLO DOGFIGHT".into() } else { format!("{} SERVER", mode_name(self.mode)) }, x + 14.0, y + 26.0, 20.0, WHITE);
+        draw_text(&if self.is_solo() { format!("SOLO {}", mode_label(self.mode)) } else { format!("{} SERVER", mode_label(self.mode)) }, x + 14.0, y + 26.0, 20.0, WHITE);
         draw_text(&self.host, x + 14.0, y + 44.0, 14.0, GREY);
         // long reasons in two lines
         let cut = state.char_indices().filter(|(i, c)| *c == ' ' && *i < 40).last().map_or(state.len(), |c| c.0);

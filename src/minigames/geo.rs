@@ -17,6 +17,11 @@ pub fn mul(c: Color, k: f32) -> Color {
     Color::new((c.r * k).min(1.0), (c.g * k).min(1.0), (c.b * k).min(1.0), c.a)
 }
 
+/// The same, seen through.
+pub fn fade(c: Color, a: f32) -> Color {
+    Color { a: c.a * a, ..c }
+}
+
 impl Geo {
     pub fn vert(&mut self, p: Vec3, uv: Vec2, c: Color, n: Vec3, rough: f32) -> u16 {
         let mut v = Vertex::new2(p, uv, c);
@@ -164,6 +169,54 @@ impl Geo {
             v
         }));
         self.i.extend(g.i.iter().map(|i| i + first));
+    }
+
+    /// All of it at another place.
+    pub fn moved(mut self, m: Mat4) -> Geo {
+        if m != Mat4::IDENTITY {
+            for v in &mut self.v {
+                v.position = m.transform_point3(v.position);
+                v.normal = m.transform_vector3(v.normal.truncate()).extend(v.normal.w);
+            }
+        }
+        self
+    }
+
+    /// The same in place.
+    pub fn turn(&mut self, m: Mat4) {
+        if m != Mat4::IDENTITY {
+            *self = std::mem::take(self).moved(m);
+        }
+    }
+
+    /// A round spot that looks along `n`.
+    pub fn disc(&mut self, p: Vec3, n: Vec3, r: f32, mid: Color, rim: Color) {
+        if self.v.len() > 64_000 {
+            return;
+        }
+        let x = n.any_orthonormal_vector() * r;
+        let y = n.cross(x);
+        let i = self.vert(p, Vec2::ZERO, mid, Vec3::Y, 0.9);
+        for k in 0..12u16 {
+            let (s, c) = (k as f32 / 12.0 * std::f32::consts::TAU).sin_cos();
+            self.vert(p + x * c + y * s, Vec2::ZERO, rim, Vec3::Y, 0.9);
+            self.i.extend([i, i + 1 + k, i + 1 + (k + 1) % 12]);
+        }
+    }
+
+    /// A flat ring on the ground.
+    pub fn ring(&mut self, p: Vec3, r: f32, wide: f32, c: Color) {
+        let first = self.v.len() as u16;
+        for k in 0..=32 {
+            let (s, co) = (k as f32 / 32.0 * std::f32::consts::TAU).sin_cos();
+            for r in [r - wide, r] {
+                self.vert(p + vec3(s, 0.0, co) * r, Vec2::ZERO, c, Vec3::Y, 0.9);
+            }
+        }
+        for k in 0..32u16 {
+            let i = first + k * 2;
+            self.i.extend([i, i + 1, i + 3, i, i + 3, i + 2]);
+        }
     }
 
     pub fn mesh(self) -> Mesh {

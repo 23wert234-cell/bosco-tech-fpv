@@ -3,7 +3,6 @@
 //! their place follows from the clock alone: every game and the server have
 //! it exactly, however slow the line is.
 use super::arena::*;
-use std::sync::OnceLock;
 
 /// after so many laps everything repeats, tricks too
 pub const PATTERN: u32 = 8;
@@ -66,32 +65,6 @@ pub struct Ride {
     pub bend: f32,
 }
 
-const DRIFT_LINE: [(f32, f32); 16] = [
-    (-58.0, 74.0), (0.0, 82.0), (58.0, 74.0), (92.0, 40.0), (74.0, 4.0), (34.0, 14.0), (2.0, 34.0), (-26.0, 18.0),
-    (-10.0, -12.0), (34.0, -24.0), (76.0, -40.0), (74.0, -80.0), (26.0, -92.0), (-30.0, -84.0), (-78.0, -50.0), (-92.0, 18.0),
-];
-const DIRT_LINE: [(f32, f32); 18] = [
-    (-60.0, 82.0), (0.0, 84.0), (60.0, 82.0), (92.0, 62.0), (74.0, 42.0), (30.0, 40.0), (-20.0, 42.0), (-46.0, 24.0),
-    (-20.0, 6.0), (30.0, 6.0), (78.0, 4.0), (96.0, -24.0), (72.0, -46.0), (20.0, -44.0), (-34.0, -48.0), (-74.0, -62.0),
-    (-98.0, -20.0), (-94.0, 40.0),
-];
-/// two pairs, door to door
-const DRIFTERS: [(u32, f32); 4] = [(0, -1.2), (620, 1.3), (17_000, 1.0), (17_700, -1.4)];
-const RIDERS: [(u32, f32); 6] = [(0, -1.6), (900, 1.4), (6_000, 0.2), (15_000, -1.0), (16_100, 1.6), (27_000, 0.0)];
-
-/// The course of a game that has one.
-pub fn course(game: u8) -> Option<&'static Course> {
-    static BOTH: [OnceLock<Course>; 2] = [const { OnceLock::new() }; 2];
-    match game {
-        DRIFT => Some(BOTH[0].get_or_init(|| Course::new(&DRIFT_LINE, 6.5, &[], &DRIFTERS))),
-        BIKES => Some(BOTH[1].get_or_init(|| {
-            let j = |s: f32, h: f32, top: f32| Jump { s, up: 3.4 * h, top, down: 5.0 * h, h };
-            Course::new(&DIRT_LINE, 4.5, &[j(36.0, 2.2, 7.0), j(82.0, 2.6, 8.0), j(196.0, 2.4, 8.0), j(258.0, 2.6, 8.0), j(390.0, 2.4, 8.0), j(528.0, 2.0, 6.0), j(588.0, 2.6, 8.0), j(730.0, 2.4, 8.0)], &RIDERS)
-        })),
-        _ => None,
-    }
-}
-
 fn hash(a: u32, b: u32, c: u32) -> f32 {
     let mut h = a.wrapping_mul(0x9e37_79b9) ^ b.wrapping_mul(0x85eb_ca6b) ^ c.wrapping_mul(0xc2b2_ae35) ^ 0x27d4_eb2f;
     h ^= h >> 15;
@@ -101,7 +74,8 @@ fn hash(a: u32, b: u32, c: u32) -> f32 {
 }
 
 impl Course {
-    fn new(line: &[(f32, f32)], half: f32, jumps: &[Jump], field: &'static [(u32, f32)]) -> Course {
+    pub fn new(track: &Track) -> Course {
+        let &Track { line, half, jumps, field, .. } = track;
         let bikes = !jumps.is_empty();
         // a smooth closed curve through the points, then evenly spaced
         let n = line.len();
@@ -343,6 +317,10 @@ pub fn picture(game: u8, c: &Course, cam: P3, rot: [f32; 4], tilt_deg: f32, ms: 
 mod tests {
     use super::*;
 
+    fn course(game: u8) -> Option<&'static Course> {
+        of_game(game, 0).course()
+    }
+
     #[test]
     fn courses_are_closed_smooth_and_do_not_cross() {
         for game in [DRIFT, BIKES] {
@@ -367,7 +345,7 @@ mod tests {
             }
             // nobody starts on the track
             for k in 0..32 {
-                let (x, z, _) = start(game, 0, k);
+                let (x, z, _) = of_game(game, 0).start(0, k);
                 assert!(c.nearest(x, z).1.abs() > c.half + 4.0, "{k}");
             }
         }
