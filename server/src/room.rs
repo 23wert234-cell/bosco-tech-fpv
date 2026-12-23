@@ -470,7 +470,7 @@ impl Room {
         self.dirty = true;
     }
 
-    fn on_blast(&mut self, id: u16, pos: [f32; 3], mask: u16, now: u32) {
+    fn on_blast(&mut self, id: u16, pos: [f32; 3], mask: u32, now: u32) {
         let dist = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
         let Some(p) = self.players.get_mut(&id) else { return };
         let near = p.state.is_some_and(|s| dist(s.pos, pos) < 80.0);
@@ -865,13 +865,13 @@ mod tests {
         }
         s.send(&a, C2S::Blast { pos: [500.0, 0.0, 0.0], mask: 0 });
         assert!(b.got().is_empty(), "too far from the pilot");
-        s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 0xf001 });
+        s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 0x7f80_0001 });
         let got = b.got();
-        assert_eq!(got, [S2C::Blast { id: a.id, old: false, pos: [0.0; 3], mask: 1 }, S2C::Hit { victim: b.id, by: a.id }]);
-        assert_eq!(s.order()[0], (a.id, 4, 0));
+        assert_eq!(got, [S2C::Blast { id: a.id, old: false, pos: [0.0; 3], mask: 0x80_0001 }, S2C::Hit { victim: b.id, by: a.id }]);
+        assert_eq!(s.order()[0], (a.id, 5, 0));
         s.run(1000);
         s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 1 });
-        assert_eq!(s.order()[0].1, 4, "vehicle and pilot are already gone");
+        assert_eq!(s.order()[0].1, 5, "vehicle and pilot are already gone");
         let d = s.join(4);
         assert_eq!(d.got().iter().filter(|m| matches!(m, S2C::Blast { old: true, .. })).count(), 2);
     }

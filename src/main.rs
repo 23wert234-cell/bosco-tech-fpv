@@ -26,6 +26,7 @@ mod near;
 mod net;
 mod placement;
 mod pvp;
+mod sentry;
 mod voxel;
 mod tuning;
 mod wing;
@@ -14365,6 +14366,7 @@ enum TargetKind {
     Truck,
     Bus,
     Sentry,
+    Moto,
 }
 
 #[derive(Clone, Debug)]
@@ -14392,15 +14394,11 @@ fn target_half(kind: TargetKind) -> Vec3 {
         TargetKind::Truck => Vec3::new(1.25, 1.32, 3.6),
         TargetKind::Bus => Vec3::new(1.32, 1.48, 5.1),
         TargetKind::Sentry => Vec3::new(0.55, 0.95, 0.55),
+        TargetKind::Moto => Vec3::new(0.42, 0.75, 1.1),
     }
 }
 
 fn update_target_pose(t: &mut KamiTarget, terr: &Terrain) {
-    if t.kind == TargetKind::Sentry {
-        let gy = terr.height(t.center.x, t.center.z);
-        t.pos = Vec3::new(t.center.x, gy + t.half.y, t.center.z);
-        return;
-    }
     let (ox, oz, sx, sz) = active_map_bounds();
     let margin = 14.0;
     let raw_x = t.center.x + t.rx * t.phase.cos();
@@ -14411,7 +14409,9 @@ fn update_target_pose(t: &mut KamiTarget, terr: &Terrain) {
     let dz = t.rz * t.phase.cos() * t.dir;
     t.yaw = dx.atan2(dz);
     let gy = terr.height(x, z);
-    t.pos = Vec3::new(x, gy + t.half.y * 0.5 + 0.08, z);
+    // the target bots' feet are at the bottom of their box
+    let up = if t.kind == TargetKind::Sentry { t.half.y } else { t.half.y * 0.5 + 0.08 };
+    t.pos = Vec3::new(x, gy + up, z);
 }
 
 fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarget> {
@@ -14452,12 +14452,12 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
         let rx = ring.0 + rnd() * (ring.1 - ring.0);
         let rz = ring.0 + rnd() * (ring.1 - ring.0);
         let speed = match kind {
-            TargetKind::Car => 11.5 + rnd() * 3.5,
-            TargetKind::Suv => 9.5 + rnd() * 3.0,
-            TargetKind::Van => 8.5 + rnd() * 2.5,
-            TargetKind::Truck => 7.2 + rnd() * 2.0,
-            TargetKind::Bus => 6.4 + rnd() * 1.8,
-            TargetKind::Sentry => 0.0,
+            TargetKind::Car => 20.0 + rnd() * 6.0,
+            TargetKind::Suv => 17.0 + rnd() * 5.0,
+            TargetKind::Van => 15.0 + rnd() * 4.0,
+            TargetKind::Truck => 12.5 + rnd() * 3.0,
+            TargetKind::Bus => 11.0 + rnd() * 3.0,
+            TargetKind::Sentry | TargetKind::Moto => 0.0,
         };
         let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
         let phase = (i as f32 / kinds.len() as f32) * std::f32::consts::TAU + rnd() * 0.4;
@@ -14493,11 +14493,12 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
         let mut s_tgt = KamiTarget {
             kind: TargetKind::Sentry,
             center,
-            rx: 0.0,
-            rz: 0.0,
-            speed: 0.0,
-            phase: 0.0,
-            dir: 1.0,
+            // walks its round
+            rx: 9.0 + (j % 3) as f32 * 2.0,
+            rz: 12.0 - (j % 2) as f32 * 3.0,
+            speed: 3.2,
+            phase: a,
+            dir: if j % 2 == 0 { 1.0 } else { -1.0 },
             pos: center,
             yaw: a + std::f32::consts::PI,
             half: sentry_half,
@@ -14507,6 +14508,27 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
         };
         update_target_pose(&mut s_tgt, terr);
         out.push(s_tgt);
+    }
+    // after the others, whose numbers and places older games know
+    for j in 0..6usize {
+        let r = 34.0 + j as f32 * 17.0;
+        let mut m = KamiTarget {
+            kind: TargetKind::Moto,
+            center: pad,
+            rx: r + rnd() * 14.0,
+            rz: r + rnd() * 14.0,
+            speed: 27.0 + rnd() * 6.0,
+            phase: rnd() * std::f32::consts::TAU,
+            dir: if j % 2 == 0 { -1.0 } else { 1.0 },
+            pos: pad,
+            yaw: 0.0,
+            half: target_half(TargetKind::Moto),
+            col: palette[j],
+            alive: true,
+            respawn_t: 0.0,
+        };
+        update_target_pose(&mut m, terr);
+        out.push(m);
     }
     out
 }
@@ -14539,8 +14561,12 @@ fn draw_kamikaze_target(t: &KamiTarget, now: f32) {
         let visor = Color::new(1.0, 0.20, 0.10, 1.0);
         unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
         // Legs
-        draw_cube(Vec3::new(-0.18, -0.52, 0.0), Vec3::new(0.22, 0.72, 0.24), None, gear);
-        draw_cube(Vec3::new(0.18, -0.52, 0.0), Vec3::new(0.22, 0.72, 0.24), None, gear);
+        let step = 0.16 * (t.phase * 40.0).sin();
+        draw_cube(Vec3::new(-0.18, -0.58, step), Vec3::new(0.22, 0.74, 0.24), None, gear);
+        draw_cube(Vec3::new(0.18, -0.58, -step), Vec3::new(0.22, 0.74, 0.24), None, gear);
+        // Rifle, held in front
+        draw_cube(Vec3::new(0.12, 0.30, 0.55), Vec3::new(0.09, 0.13, 0.95), None, Color::new(0.06, 0.06, 0.07, 1.0));
+        draw_cube(Vec3::new(0.32, 0.22, 0.28), Vec3::new(0.15, 0.15, 0.48), None, gear);
         // Armored torso + shoulder pads
         draw_cube(Vec3::new(0.0, 0.10, 0.0), Vec3::new(0.62, 0.68, 0.34), None, t.col);
         draw_cube(Vec3::new(-0.42, 0.28, 0.0), Vec3::new(0.22, 0.24, 0.30), None, gear);
@@ -14560,13 +14586,42 @@ fn draw_kamikaze_target(t: &KamiTarget, now: f32) {
     let head = Color::new(1.0, 0.96, 0.78, 1.0);
     let tail = Color::new(1.0, 0.14, 0.08, 1.0);
     let (hx, hy, hz) = (t.half.x, t.half.y, t.half.z);
+    if t.kind == TargetKind::Moto {
+        // leaning into its curve
+        let lean = Mat4::from_rotation_z(0.32 * t.dir);
+        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m * lean);
+        let suit = Color::new(0.13, 0.13, 0.16, 1.0);
+        for z in [-0.72, 0.72] {
+            // two crossed blocks look round
+            draw_cube(Vec3::new(0.0, -0.13, z), Vec3::new(0.14, 0.62, 0.44), None, tire);
+            draw_cube(Vec3::new(0.0, -0.13, z), Vec3::new(0.13, 0.44, 0.62), None, tire);
+        }
+        draw_cube(Vec3::new(0.0, 0.05, 0.0), Vec3::new(0.26, 0.36, 0.86), None, Color::new(0.30, 0.31, 0.33, 1.0));
+        draw_cube(Vec3::new(0.0, 0.34, 0.24), Vec3::new(0.32, 0.26, 0.56), None, t.col);
+        draw_cube(Vec3::new(0.0, 0.33, -0.42), Vec3::new(0.26, 0.12, 0.66), None, suit);
+        draw_cube(Vec3::new(0.0, 0.56, 0.58), Vec3::new(0.66, 0.06, 0.07), None, tire);
+        draw_cube(Vec3::new(0.0, 0.40, 0.72), Vec3::new(0.24, 0.22, 0.10), None, head);
+        draw_cube(Vec3::new(0.0, 0.34, -0.78), Vec3::new(0.22, 0.10, 0.07), None, tail);
+        // Rider
+        draw_cube(Vec3::new(0.0, 0.72, -0.14), Vec3::new(0.44, 0.62, 0.32), None, suit);
+        for x in [-0.24, 0.24] {
+            draw_cube(Vec3::new(x, 0.30, 0.02), Vec3::new(0.15, 0.46, 0.44), None, suit);
+            draw_cube(Vec3::new(x, 0.78, 0.22), Vec3::new(0.13, 0.14, 0.58), None, suit);
+        }
+        draw_cube(Vec3::new(0.0, 1.19, -0.04), Vec3::new(0.30, 0.32, 0.34), None, t.col);
+        draw_cube(Vec3::new(0.0, 1.20, 0.14), Vec3::new(0.25, 0.13, 0.05), None, glass);
+        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        let pulse = 0.5 + 0.5 * (now * 5.0).sin();
+        draw_sphere(t.pos + Vec3::Y * (2.1 + pulse * 0.25), 0.20 + pulse * 0.08, None, Color::new(1.0, 0.22, 0.08, 0.85));
+        return;
+    }
     unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
     // Main chassis body
     let body_h = match t.kind {
         TargetKind::Car => hy * 0.95,
         TargetKind::Suv => hy * 1.05,
         TargetKind::Van | TargetKind::Bus => hy * 1.65,
-        TargetKind::Truck | TargetKind::Sentry => hy * 0.95,
+        TargetKind::Truck | TargetKind::Sentry | TargetKind::Moto => hy * 0.95,
     };
     draw_cube(Vec3::new(0.0, body_h * 0.22, 0.0), Vec3::new(hx * 2.0, body_h, hz * 2.0), None, t.col);
     // Cabin / cargo upper silhouette
@@ -14591,7 +14646,7 @@ fn draw_kamikaze_target(t: &KamiTarget, now: f32) {
         TargetKind::Bus => {
             draw_cube(Vec3::new(0.0, body_h * 0.42, 0.0), Vec3::new(hx * 2.04, hy * 0.55, hz * 1.88), None, glass);
         }
-        TargetKind::Sentry => {}
+        TargetKind::Sentry | TargetKind::Moto => {}
     }
     // 4 wheels
     let wx = hx * 0.94;
@@ -15247,6 +15302,7 @@ async fn main() {
     let mut mp_client: Option<net::NetClient> = None;
     let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE, 3 = DOGFIGHT
     let mut pvp = pvp::Pvp::new().await;
+    let mut sentries = sentry::Sentries::new();
     let mut mp_notice_t = 0.0f32;
     let mut mp_notice_txt = String::new();
     // dev hook: TRYP_MP=<mode> joins a server at once (TRYP_MP_HOST)
@@ -18104,6 +18160,17 @@ async fn main() {
                 mp_notice_t = 2.6;
             }
         }
+        if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 2 && !paused) {
+            let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
+            let me = !menu && cal_phase == 0 && !photo && !spectate && kami_safe_t <= 0.0 && drone.armed
+                && drone.pos.distance(active_pad().0) >= KAMIKAZE_RING_R + 4.0;
+            if sentries.step(&mut kami_targets, mp, &drone, me, &sc, &mut pvp, dt, mv * v_crash) {
+                // goes off like after any other crash
+                drone.crash(28.0, Vec3::Y);
+                mp_notice_txt = "SHOT DOWN BY A TARGET BOT".to_string();
+                mp_notice_t = 2.6;
+            }
+        }
         if let Some(mp) = mp_client.as_mut() {
             let near_pad = drone.pos.distance(active_pad().0) < KAMIKAZE_RING_R + 4.0;
             let safe = mp_mode == 2 && (kami_safe_t > 0.0 || near_pad);
@@ -19971,7 +20038,7 @@ async fn main() {
         // Remote multiplayer drones, each with its own airframe
         if let Some(mp) = mp_client.as_mut() {
             mp.draw_peers(cam.position, drone.pos, set_night);
-            if mp_mode == 3 {
+            if matches!(mp_mode, 2 | 3) {
                 pvp.draw(mp, cam.position, |p, r| frustum.sees(p, r));
             }
         }
@@ -20647,6 +20714,9 @@ async fn main() {
                 mp.draw_hud(gates.len());
                 if mp_mode == 3 {
                     pvp.draw_hud(mp, &cam, &drone, &key_name(key_from_code(binds.fire)));
+                }
+                if mp_mode == 2 {
+                    sentries.draw_hud(&pvp, &cam, &drone);
                 }
                 mp.draw_results();
                 let extra_txt = if mp_mode == 2 && !kami_targets.is_empty() {
@@ -25521,7 +25591,7 @@ mod all_worlds_identity_tests {
         let base_h = terr.h.clone();
         let pad = Vec3::new(0.0, 10.0, 0.0);
         let mut targets = spawn_kamikaze_targets(pad, &terr, 99);
-        assert_eq!(targets.len(), 18);
+        assert_eq!(targets.len(), 24);
         let p0 = targets[0].pos;
         step_kamikaze_targets(&mut targets, &terr, 0.5);
         assert!((targets[0].pos - p0).length() > 0.5, "targets should drive along loop");
