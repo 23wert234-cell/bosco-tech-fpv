@@ -8193,6 +8193,7 @@ fn retain_supported_hollow_parts(parts: Vec<Landmark>, bot: f32) -> Vec<Landmark
 
 fn build_world_landmarks(pal: &Palette, terrain: &mut Terrain, gates: &[Gate], pad: Vec3) -> Vec<Landmark> {
     let (box_ox, box_oz, box_sx, box_sz) = active_map_bounds();
+    let mut standing = Vec::new();
     let raw: Vec<Landmark> = if let Some(rm) = real_map_for(&pal.world) {
         let mut v = Vec::with_capacity(rm.boxes.len());
         for b in &rm.boxes {
@@ -8219,14 +8220,19 @@ fn build_world_landmarks(pal: &Palette, terrain: &mut Terrain, gates: &[Gate], p
             }
             v.push((b.c, b.sz, col));
         }
-        let v = placement::settle(dedup_overlapping_boxes(v), terrain, gates);
-        placement::level_sites(&v, terrain, pad);
-        v
+        let v = dedup_overlapping_boxes(v);
+        // what stands on the ground as the map has it
+        standing = ground_and_prune_landmarks(v.clone(), terrain);
+        let v = placement::settle(v, terrain, gates);
+        let sites: Vec<Landmark> = v.iter().filter(|b| b.1).map(|b| b.0).collect();
+        placement::level_sites(&sites, terrain, pad);
+        v.into_iter().map(|b| b.0).collect()
     } else {
         build_landmarks(pal, terrain)
     };
     let terrain = &*terrain;
-    let clean = ground_and_prune_landmarks(raw, terrain);
+    let mut clean = ground_and_prune_landmarks(raw, terrain);
+    placement::bring_back(&mut clean, standing, terrain);
 
     let mut out: Vec<Landmark> = Vec::with_capacity(clean.len() + 320);
     let mut hollowed = 0usize;
