@@ -20,6 +20,8 @@ const LATE_MAX: f32 = 12.0;
 /// metres nobody accounts for, and how fast they are forgotten, m/s
 const SLACK: f32 = 6.0;
 const FORGET: f32 = 6.0;
+/// blocks lift who is stuck in them so far, m
+const LIFT: f32 = 40.0;
 /// m/s gained at once: a collision, a catapult
 const KICK: f32 = 12.0;
 /// a silence of this length may hide a crash and a respawn, s
@@ -84,6 +86,8 @@ pub struct Motion {
     round: u8,
     start: V3,
     crashed: Option<u32>,
+    /// metres it was lifted of late
+    lifted: f32,
     held: Option<(u32, u32)>,
     pub counts: [u32; FAULTS.len()],
 }
@@ -177,10 +181,26 @@ impl Motion {
         // the sky ends 220 m above the ground, and pushes down where that falls
         let drop = if l.pos[1] > SKY { (l.pos[1] - s.pos[1]).max(0.0) } else { 0.0 };
         let far = dist(s.pos, [l.pos[0], l.pos[1] - drop, l.pos[2]]);
+        // who is stuck in blocks is lifted out, 8 m at once, and again in a
+        // tall building
+        self.lifted = (self.lifted - FORGET * dt).max(0.0);
+        let still = |v: V3| dot(v, v) < 1.0;
+        let up = s.pos[1] - l.pos[1];
+        if far > 1.0 && (0.0..8.5).contains(&up) && far - up < 0.5 && still(s.vel) && self.lifted < LIFT {
+            self.lifted += up;
+            return None;
+        }
         if s.jump != l.jump {
             let may = self.may_start(&l, dt, now, a) && is_start(s.pos, a);
             if may {
                 self.start = s.pos;
+            }
+            if far > SLACK && a.starts && !may && s.flags & F_ON_PAD != 0 && is_start(s.pos, a) {
+                // started again from the menu, or with another aircraft: fine,
+                // but no way to get behind somebody
+                (self.start, self.debt) = (s.pos, 0.0);
+                self.hold(now, 0.0, class_top);
+                return None;
             }
             if far > SLACK && a.starts && !may {
                 self.hold(now, far, class_top);
@@ -207,7 +227,9 @@ impl Motion {
         if over > 0.0 {
             // a clock that was off explains some of it every time, not all the time
             self.debt += over;
-            if self.debt > SLACK + v * SKEW {
+            // walls push wrecks out of them by metres
+            let slack = if is_down { 4.0 * SLACK } else { SLACK };
+            if self.debt > slack + v * SKEW {
                 self.debt = 0.0;
                 self.hold(now, far, class_top);
                 return Some(if far > 50.0 { Fault::Jump } else { Fault::Speed });
@@ -334,6 +356,11 @@ mod tests {
         assert_eq!(go(&mut m, there(3_000, 20.0, 2, 0)), None);
         assert_eq!(go(&mut m, there(3_033, 520.0, 2, 0)), Some(Fault::Jump));
         assert!(m.is_held(6_500) && !m.is_held(13_100));
+        // back to the pad by the menu
+        let mut k = Motion::default();
+        k.round = 1;
+        go(&mut k, there(0, 60.0, 0, 0));
+        assert_eq!((go(&mut k, there(33, 0.0, 1, F_ON_PAD)), k.is_held(1_000), k.is_held(2_100)), (None, true, false));
         // after a crash
         for (t, x, jump, flags, want) in [(20_000, 520.0, 2, F_CRASHED), (21_500, 40.0, 3, 0), (21_533, 90.0, 4, 0)].into_iter().zip([None, None, Some(Fault::Jump)]).map(|((t, x, j, f), w)| (t, x, j, f, w)) {
             assert_eq!(go(&mut m, there(t, x, jump, flags)), want, "{t}");

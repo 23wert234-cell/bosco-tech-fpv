@@ -111,6 +111,10 @@ impl Room {
             return;
         }
         if let Some(f) = self.around(id, now, |m, a| m.step(s, now, a)).flatten() {
+            #[cfg(test)]
+            if let Some(l) = self.players[&id].motion.poses.iter().nth_back(1) {
+                println!("{f:?} of {id} at {now}: {:?}\n  {l:?}\n  {s:?}", self.checks.check);
+            }
             self.fault(id, f);
         }
     }
@@ -166,12 +170,13 @@ impl Room {
             return Some(Fault::Inside);
         }
         // the muzzle is on this pilot's side of the wall
-        let poses = &p.motion.poses;
-        if let Some(l) = poses.iter().rev().find(|s| since(t, s.t) >= 0).or(poses.front()) {
+        let behind = |l: &State| {
             let gap = (since(t, l.t).abs() as f32 / 1000.0).min(0.3);
-            if m.is_through(l.pos, from, 1.0 + 0.3 * (limits(p.craft[0]).0 * gap)) {
-                return Some(Fault::Blocked);
-            }
+            m.is_through(l.pos, from, 1.0 + 0.3 * limits(p.craft[0]).0 * gap)
+        };
+        let mut near = p.motion.poses.iter().rev().filter(|l| since(t, l.t).abs() < 250).peekable();
+        if near.peek().is_some() && near.all(behind) {
+            return Some(Fault::Blocked);
         }
         // Honest games have looked along this very line. If their world isn't
         // quite this one, any part of the victim will do, also where it was a
@@ -447,6 +452,51 @@ mod tests {
         }
         r.s.run(100);
         assert!(r.s.room().checks.map.is_none(), "an empty room keeps nothing");
+    }
+
+    /// `cargo test --release cost -- --ignored --nocapture`: a full room, all
+    /// with the fastest gun, 30 poses a second each.
+    #[test]
+    #[ignore]
+    fn cost() {
+        for map in ["Paris", "Petra"] {
+            let m = Solid::read(maps::data(map).unwrap()).unwrap();
+            let mut took = [0.0; 2];
+            for (k, check) in [Check::Off, Check::On].into_iter().enumerate() {
+                let mut s = Sim::new(3);
+                s.w = World::new(1).on_map(map).with_check(check, maps::data);
+                s.w.wait_for_map(3);
+                let c: Vec<Client> = (1..=32).map(|k| s.join(k)).collect();
+                for c in &c {
+                    s.w.message(3, c.id, C2S::Profile { name: "ACE".into(), craft: [0; 11], arms: [1, 0] }, s.now);
+                }
+                let (mut spent, mut worst, mut shots) = (0.0f64, 0.0f64, 0);
+                for i in 0..60 * 30u32 {
+                    s.now = s.now.wrapping_add(33);
+                    let epoch = s.room().epoch;
+                    let at = |k: usize| {
+                        let w = i as f32 * 0.02 + k as f32 * 0.6;
+                        plus(m.pad, [(20.0 + 2.0 * k as f32) * w.cos(), 12.0 + (k % 7) as f32 * 3.0, (20.0 + 2.0 * k as f32) * w.sin()], 1.0)
+                    };
+                    let begin = std::time::Instant::now();
+                    for (k, c) in c.iter().enumerate() {
+                        let (a, b) = (at(k), at((k + 5) % 32));
+                        s.w.message(3, c.id, C2S::State(State { t: s.now, epoch, pos: a, rot: look(plus(b, a, -1.0)), flags: F_ARMED, ..Default::default() }), s.now);
+                        if (i + k as u32) % 2 == 0 {
+                            shots += 1;
+                            s.w.message(3, c.id, C2S::Fire(Shot { t: s.now, from: a, to: b, victim: (k as u16 + 5) % 32 + 1, seen: s.now, pellets: 1 }), s.now);
+                        }
+                    }
+                    let one = begin.elapsed().as_secs_f64();
+                    (spent, worst) = (spent + one, worst.max(one));
+                    s.w.tick(s.now, i);
+                    c.iter().for_each(|c| drop(c.out.now()));
+                }
+                took[k] = spent / 60.0 * 100.0;
+                println!("T {map} {check:?}: {shots} shots, all messages of 32 pilots: {:.3} % of a core, longest 33 ms: {:.2} ms, noted {:?}", took[k], worst * 1000.0, s.w.faults(3, c[0].id));
+            }
+            assert!(took[1] < 5.0);
+        }
     }
 
     /// Nonsense from games that are not one: no panic.

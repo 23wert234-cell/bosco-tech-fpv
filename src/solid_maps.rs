@@ -327,22 +327,22 @@ const NETS: [Net; 4] = [
     Net { name: "awful", delay: 250.0, jitter: 250.0, loss: 0.08, skew: 100.0 },
 ];
 
-fn checked(map: &str) -> World {
+fn checked(map: &str, mode: u8) -> World {
     let mut w = World::new(5).on_map(map).with_check(Check::Log, maps::data);
-    w.wait_for_map(3);
+    w.wait_for_map(mode);
     w
 }
 
 /// Plays a tape to a server over a line: what it noted about each pilot, and
 /// the shots it passed on.
-fn play(map: &str, tape: &Tape, net: &Net, seed: u32) -> (Vec<(usize, [u32; 6])>, usize) {
-    let mut w = checked(map);
+fn play(map: &str, mode: u8, tape: &Tape, net: &Net, seed: u32) -> (Vec<(usize, [u32; 6])>, usize) {
+    let mut w = checked(map, mode);
     let mut r = Rnd(seed | 1);
     let outs: Vec<(u16, u16, usize, Arc<Out>)> = tape.class.iter().map(|(&id, &class)| {
         let out = Arc::new(Out::default());
         let mut craft = [0u8; 11];
         (craft[0], craft[10]) = (class as u8, 1);
-        (id, w.join(3, id as u64 + 1, "P", craft, 0, [0; 2], out.clone(), 900).unwrap(), class, out)
+        (id, w.join(mode, id as u64 + 1, "P", craft, 0, [0; 2], out.clone(), 900).unwrap(), class, out)
     }).collect();
     let mut mail: Vec<(u32, u16, C2S)> = Vec::new();
     for (id, new, ..) in &outs {
@@ -375,12 +375,12 @@ fn play(map: &str, tape: &Tape, net: &Net, seed: u32) -> (Vec<(usize, [u32; 6])>
             }
             outs[1..].iter().for_each(|o| drop(o.3.now()));
         }
-        let room = &mut w.rooms[3];
+        let room = &mut w.rooms[mode as usize];
         let (began, round) = tape.rounds.iter().rev().find(|r| r.0 <= at).copied().unwrap_or((0, 1));
         (room.round, room.phase, room.at) = (round, P_RUNNING, began);
-        w.message(3, id, m, at);
+        w.message(mode, id, m, at);
     }
-    (outs.iter().map(|o| (o.2, w.faults(3, o.1))).collect(), shots)
+    (outs.iter().map(|o| (o.2, w.faults(mode, o.1))).collect(), shots)
 }
 
 /// Sticks held for a while at random: full throttle, dives, flips, walls.
@@ -455,6 +455,8 @@ fn wild(map: &str, secs: f32, fps: f32, seed: u32) -> (Tape, Vec<(f32, f32, u32)
             s.frame(&mut w, dt.min(0.05), h.st, 2.0, [1.4; 3]);
             if was <= 0.0 && s.d.crash_t > 0.0 {
                 top[i].2 += 1;
+                // what Kamikaze makes of it
+                tape.said.push((now, i as u16 + 1, C2S::Blast { pos: s.d.pos.into(), mask: MASK_UNKNOWN, look: [1, 1] }));
             } else if s.d.crash_t <= 0.0 && was <= 0.0 {
                 top[i].0 = top[i].0.max(s.d.vel.length());
                 top[i].1 = top[i].1.max((s.d.vel.length() - v.length()) / dt.min(0.05));
@@ -508,9 +510,9 @@ fn setting(k: &str, d: &str) -> String {
 fn honest(what: &str, map: &str, tape: &Tape) {
     let states = tape.said.iter().filter(|m| matches!(m.2, C2S::State(_))).count();
     let hits = tape.said.iter().filter(|m| matches!(m.2, C2S::Fire(Shot { victim: 1.., .. }))).count();
-    for (k, net) in NETS.iter().enumerate() {
-        let (noted, shots) = play(map, tape, net, 77 + k as u32);
-        println!("T {map:<12} {what:<8} {:<17} {states} poses, {} shots, {hits} hits; {shots} passed on, alarms {:?}", net.name, tape.said.len() - states, noted.iter().fold([0; 6], |a, n| std::array::from_fn::<u32, 6, _>(|i| a[i] + n.1[i])));
+    for (k, (mode, net)) in [3, 2].into_iter().flat_map(|m| NETS.iter().map(move |n| (m, n))).enumerate() {
+        let (noted, shots) = play(map, mode, tape, net, 77 + k as u32);
+        println!("T {map:<12} mode {mode} {what:<8} {:<17} {states} poses, {} others, {hits} hits; {shots} shots passed on, alarms {:?}", net.name, tape.said.len() - states, noted.iter().fold([0; 6], |a, n| std::array::from_fn::<u32, 6, _>(|i| a[i] + n.1[i])));
         for (class, f) in noted {
             assert!(f == [0; 6], "{map}, {what}, {}: class {class}, {:?}", net.name, FAULTS.iter().zip(f).filter(|f| f.1 > 0).collect::<Vec<_>>());
         }
