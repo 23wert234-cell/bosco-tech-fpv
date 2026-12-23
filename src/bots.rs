@@ -94,6 +94,7 @@ pub struct Other {
     pub safe: bool,
     /// server clock of this pose
     pub seen: u32,
+    pub wake: Option<aero::Wake>,
 }
 
 /// A bot the server wants flown, and where it is if it flies already.
@@ -1139,7 +1140,8 @@ impl Bot {
     }
 
     /// One frame of physics, as the main loop does it for the pilot.
-    fn fly(&mut self, v: &View, f: &Field, dt: f32) {
+    fn fly(&mut self, v: &View, f: &Field, all: &[Other], dt: f32) {
+        let me = self.id;
         let spec = self.spec();
         let d = &mut self.d;
         let agl = d.pos.y - v.sc.terr.floor(d.pos);
@@ -1150,6 +1152,7 @@ impl Bot {
         }
         let from = d.pos;
         let [p, r, y, t] = self.sticks;
+        d.feel(dt, f.near(from).iter().filter_map(|&i| f.boxes.get(i as usize).copied()), v.water, all.iter().filter(|o| o.id != me).filter_map(|o| o.wake));
         d.update(dt, p, r, y, t, v.wind, [1.0; 3], &mut [], v.sc.terr, true, spec);
         if d.ev_respawn {
             return;
@@ -1238,7 +1241,7 @@ impl Host {
         let mut others = Vec::new();
         if me.crash_t <= 0.0 {
             let aim = pvp::gun_dir(me, tilt);
-            others.push(Other { id: mp.id, pos: me.pos, vel: me.vel, aim, class: me.class, hp: mp.vital(mp.id).0, safe: in_menu || safe(mp.id), seen: now });
+            others.push(Other { id: mp.id, pos: me.pos, vel: me.vel, aim, class: me.class, hp: mp.vital(mp.id).0, safe: in_menu || safe(mp.id), seen: now, wake: aero::Wake::of_drone(me) });
         }
         let mut jobs = Vec::new();
         for (&id, p) in &mp.peers {
@@ -1247,7 +1250,7 @@ impl Host {
             } else if let Some(n) = p.now.filter(|n| n.flags & F_CRASHED == 0) {
                 let deg = if is_wing(p.class) { wing::CAM_TILTS[p.tilt] } else { CAM_TILTS[p.tilt] };
                 let aim = n.rot * Quat::from_rotation_x(deg * DEG) * Vec3::NEG_Z;
-                others.push(Other { id, pos: n.pos, vel: n.vel, aim, class: p.class, hp: mp.vital(id).0, safe: n.flags & F_MENU != 0 || safe(id), seen: mp.seen(id) });
+                others.push(Other { id, pos: n.pos, vel: n.vel, aim, class: p.class, hp: mp.vital(id).0, safe: n.flags & F_MENU != 0 || safe(id), seen: mp.seen(id), wake: aero::Wake::of(p.class, n.pos, n.rot, n.vel, n.rpm) });
             }
         }
         let (wind, exposure) = air;
@@ -1287,6 +1290,7 @@ impl Host {
             hp: vital(b.id).0,
             safe: vital(b.id).1 & V_SAFE != 0,
             seen: v.now,
+            wake: aero::Wake::of_drone(&b.d),
         }));
         let spots: Vec<Vec3> = all.iter().map(|o| o.pos).collect();
         // enough for all of them to think as often as they want
@@ -1328,7 +1332,7 @@ impl Host {
             }
             #[cfg(test)]
             let (crashes, was) = (b.d.crashes, b.d.vel);
-            b.fly(v, field, dt);
+            b.fly(v, field, &all, dt);
             #[cfg(test)]
             if b.d.crashes > crashes {
                 b.tally.crashes += 1;
@@ -1598,6 +1602,7 @@ mod tests {
                         hp: vital(p.id).0,
                         safe: vital(p.id).1 & V_SAFE != 0,
                         seen: now,
+                        wake: aero::Wake::of_drone(&p.d),
                     });
                 }
             }
@@ -1629,7 +1634,7 @@ mod tests {
                 self.w.message(3, spy, C2S::Bot(id, Box::new(m)), now);
             }
             // the people, after the bots have moved
-            let targets: Vec<Other> = self.host.bots.iter().filter(|b| b.d.crash_t <= 0.0).map(|b| Other { id: b.id, pos: b.d.pos, vel: b.d.vel, aim: b.gun_dir(), class: b.d.class, hp: 100, safe: false, seen: now }).collect();
+            let targets: Vec<Other> = self.host.bots.iter().filter(|b| b.d.crash_t <= 0.0).map(|b| Other { id: b.id, pos: b.d.pos, vel: b.d.vel, aim: b.gun_dir(), class: b.d.class, hp: 100, safe: false, seen: now, wake: None }).collect();
             let sc = self.land.scene();
             for p in &mut self.people {
                 let st = if self.race.1 == P_RUNNING { p.ai.sticks(&p.d, sc.terr, &targets, dt) } else { [0.0; 4] };
@@ -1706,7 +1711,7 @@ mod tests {
     fn a_higher_level_wins_and_nobody_crashes_all_the_time() {
         let _g = lock();
         let (mut own, mut n) = (0, 0.0);
-        for (world, class, runs) in [(TOWN, 5, 2), (OPEN, 5, 1), (voxel::WORLD, 5, 1), (TOWN, 9, 2)] {
+        for (world, class, runs) in [(TOWN, 5, 2), (OPEN, 5, 1), (voxel::WORLD, 5, 3), (TOWN, 9, 2)] {
             let mut all = [0; 2];
             for lo in 0..3 {
                 let (k, o, stuck) = duel(world, class, lo, lo + 1, runs);
@@ -1769,7 +1774,7 @@ mod tests {
         sc.structs = if wall { &boxes } else { &[] };
         let pose = Pose { pos: home, rot: Quat::IDENTITY, vel: Vec3::ZERO, rpm: 0.35, ctl: Vec3::ZERO, flags: F_ARMED, jump: 7 };
         let jobs = [Job { id: 0xf001, level, class: 5, build: DroneBuild::default(), tilt: 1, pose: Some(pose) }];
-        let o = Other { id: 9, pos: home + at, vel: Vec3::ZERO, aim: Vec3::Y, class: 5, hp: 100, safe: false, seen: 1 };
+        let o = Other { id: 9, pos: home + at, vel: Vec3::ZERO, aim: Vec3::Y, class: 5, hp: 100, safe: false, seen: 1, wake: None };
         let mut host = Host::default();
         let (mut knows, mut fires) = (None, None);
         let view = |now: u32| View { sc: Scene { gates: &[], ..sc }, water: &[], others: std::slice::from_ref(&o), jobs: &jobs, vitals: &[], events: &[], now, epoch: 1, round: 1, phase: P_RUNNING, time: 0.0, wind: 0.0, exposure: 0.0 };

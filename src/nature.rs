@@ -1145,7 +1145,7 @@ impl GroundCtx<'_> {
 }
 
 /// How grassy the ground is at a spot, 0..1: patches, thinning on slopes.
-fn cover_at(b: &Biome, pal: &Palette, terr: &Terrain, x: f32, z: f32) -> f32 {
+pub fn cover_at(b: &Biome, pal: &Palette, terr: &Terrain, x: f32, z: f32) -> f32 {
     let c = most_cover(b, pal, x, z);
     if c <= 0.0 {
         return 0.0;
@@ -1649,8 +1649,22 @@ uniform vec3 SunColor;
 uniform vec3 SkyColor;
 // time, quality 0..2, night 0/1, wind
 uniform vec4 WatCfg;
+// rotor wash: x, z, radius, strength
+uniform vec4 Blow[4];
 
 //NOISE
+// rings running outward (slope xy) and the white water between them (z)
+vec3 rings(vec2 p, vec4 b) {
+    vec2 to = p - b.xy;
+    float r = length(to) + 0.001;
+    float q = r / (b.z + 0.25);
+    // unused, or too far out to see
+    if (b.w <= 0.0 || q > 9.0) return vec3(0.0);
+    float k = b.w * smoothstep(0.1, 0.8, q) * exp(-0.55 * max(q - 1.0, 0.0));
+    float t = atan(to.y, to.x);
+    float a = r * 17.0 - WatCfg.x * 21.0 + 0.5 * sin(t * 3.0 + r * 2.0) + 0.4 * sin(t * 7.0 - r * 3.1 + WatCfg.x * 1.7);
+    return vec3(to / r * (cos(a) * 0.34 * k), k * exp(-1.1 * abs(q - 1.1)) * (0.55 + 0.45 * sin(a)));
+}
 vec2 wave(vec2 p, vec2 dir, float len, float speed, float amp) {
     return dir * (cos(dot(p, dir) * (6.2832 / len) + WatCfg.x * speed) * amp);
 }
@@ -1677,6 +1691,12 @@ void main() {
     }
     // waves smaller than a pixel only sparkle: calm them with distance
     g *= WatCfg.w / (1.0 + d * 0.006);
+    float white = 0.0;
+    if (Blow[0].w + Blow[1].w + Blow[2].w + Blow[3].w > 0.0) {
+        vec3 b = rings(p, Blow[0]) + rings(p, Blow[1]) + rings(p, Blow[2]) + rings(p, Blow[3]);
+        g += b.xy / (1.0 + d * 0.03);
+        white = clamp(b.z, 0.0, 1.0);
+    }
     vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
 
     float night = (WatCfg.z > 0.5) ? 0.30 : 1.0;
@@ -1704,6 +1724,8 @@ void main() {
         col = mix(col, vec3(0.92, 0.95, 0.96) * (0.35 + 0.65 * night), foam * 0.65);
         alpha = max(alpha, foam * 0.8);
     }
+    col = mix(col, vec3(0.88, 0.94, 0.97) * (0.35 + 0.65 * night), white * 0.5);
+    alpha = max(alpha, white * 0.6);
     // the sheet melts into the bank instead of cutting it
     alpha *= smoothstep(-0.04, 0.10, depth);
 
@@ -1742,6 +1764,7 @@ pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
             UniformDesc::new("SunColor", UniformType::Float3),
             UniformDesc::new("SkyColor", UniformType::Float3),
             UniformDesc::new("WatCfg", UniformType::Float4),
+            UniformDesc::new("Blow", UniformType::Float4).array(downwash::AIRCRAFT),
         ],
         textures: vec!["Noise".to_string()],
     };
