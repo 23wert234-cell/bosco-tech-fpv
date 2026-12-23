@@ -103,7 +103,7 @@ struct Near {
 /// Blocks of the near ground that are drawn as one.
 const NEAR_CELLS: usize = 128;
 /// how coarse it may get by distance: error and longest side in metres, from, to
-const NEAR_LOD: [(f32, f32, f32, f32); 3] = [(0.02, 4.0, 0.0, 150.0), (0.09, 8.0, 150.0, 420.0), (0.35, 16.0, 420.0, f32::MAX)];
+const NEAR_LOD: [(f32, f32, f32, f32); 3] = [(0.025, 4.0, 0.0, 90.0), (0.09, 8.0, 90.0, 420.0), (0.35, 16.0, 420.0, f32::MAX)];
 
 impl Near {
     /// Its rim is laid onto the wide grid, so no gap opens between the two.
@@ -1094,10 +1094,27 @@ trait Shape: Sync + Send {
     fn paint(&self, r: &Relief, x: f32, z: f32) -> [f32; 2];
     /// Grass may grow here (roads, beaches and houses say no).
     fn green(&self, x: f32, z: f32) -> f32;
+    /// what grass grows at a spot, if this place knows
+    fn turf(&self, _x: f32, _z: f32) -> Option<Turf> {
+        None
+    }
     /// how loose the ground is, if this place knows
     fn dust(&self, _x: f32, _z: f32) -> Option<f32> {
         None
     }
+}
+
+/// Grass as somebody keeps it, or doesn't.
+#[derive(Clone, Copy, Default)]
+pub struct Turf {
+    /// share of the tufts that stand, 0..1
+    pub cover: f32,
+    /// length of the blades in metres
+    pub blade: f32,
+    /// how much their length differs, 0..1
+    pub uneven: f32,
+    /// colour of the ground there, before lighting
+    pub color: [f32; 3],
 }
 
 /// What the files and the code of a place come down to.
@@ -1985,6 +2002,26 @@ pub fn green(x: f32, z: f32) -> f32 {
     .unwrap_or(1.0)
 }
 
+/// The grass at a spot, in places that say what is mown and what isn't.
+pub fn turf(x: f32, z: f32) -> Option<Turf> {
+    with(|p| p.plan.shape.turf(x, z)).flatten()
+}
+
+/// Does this place say so?
+pub fn has_turf() -> bool {
+    with(|p| p.plan.shape.turf(0.0, 0.0).is_some()).unwrap_or(false)
+}
+
+/// Something built stands within `r` of a tuft, or over its root.
+pub fn stands_at(p: Vec3, r: f32) -> bool {
+    with(|q| q.tris.touches(p + Vec3::Y * 0.08, r) || q.tris.inside(p + Vec3::Y * 0.15)).unwrap_or(false)
+}
+
+/// Sunlight on the ground at a point: 1 free, 0 in the shadow.
+pub fn sunlit(p: Vec3, sun: Vec3) -> f32 {
+    with(|q| q.lit(p, Vec3::Y, sun)).unwrap_or(1.0)
+}
+
 /// How loose the ground is at a spot, where a place knows it: a dirt infield
 /// gives dust, asphalt and turf next to none.
 pub fn dust(x: f32, z: f32) -> Option<f32> {
@@ -2211,11 +2248,22 @@ void main() {
     // along the wall, whichever way it runs
     vec2 side = vec2(wpos.x + wpos.z * 0.62, wpos.y);
 #define TRI(k, o) (nz(wpos.zy * (k) + (o)) * T.x + nz(wpos.xz * (k) + (o)) * T.y + nz(wpos.xy * (k) + (o)) * T.z)
-    vec4 fine = TRI(0.21, 0.0);
-    vec4 mid = TRI(0.043, 0.3);
+    // on level ground the other two sides weigh nothing; the campus is level
+    bool level = Cfg.x > 2.5 && max(A.x, A.z) < 0.35;
+    vec4 fine;
+    vec4 mid;
+    if (level) {
+        fine = nz(wpos.xz * 0.21);
+        mid = nz(wpos.xz * 0.043 + 0.3);
+    } else {
+        fine = TRI(0.21, 0.0);
+        mid = TRI(0.043, 0.3);
+    }
     vec4 big = nz(wpos.xz * 0.0061 + 0.17);
     float close = clamp(1.3 - d / 90.0, 0.0, 1.0);
-    vec4 grit = mix(vec4(0.5), TRI(1.13, 0.0), close);
+    vec4 grit = vec4(0.5);
+    if (level) grit = mix(grit, nz(wpos.xz * 1.13), close);
+    else grit = mix(grit, TRI(1.13, 0.0), close);
     float up = N.y + (mid.x - 0.5) * 0.30 + (fine.y - 0.5) * 0.16;
     vec3 bump = (vec3(fine.x, mid.y, fine.z) - 0.5) * 0.62 + (grit.xyz - 0.5) * 0.45 * close;
     vec3 c = vec3(0.5);
@@ -2314,9 +2362,22 @@ void main() {
             vec2 q = wpos.xz / 512.0 + 0.5;
             if (min(q.x, q.y) > 0.002 && max(q.x, q.y) < 0.998) {
                 vec4 m = smoothstep(0.30, 0.70, texture2D(Map, q));
-                c = mix(vec3(0.55, 0.47, 0.34), vec3(0.44, 0.40, 0.26), mid.x) * (0.80 + 0.30 * fine.z);
-                vec3 lawn = mix(vec3(0.18, 0.27, 0.09), vec3(0.42, 0.38, 0.21), smoothstep(0.42, 0.78, big.x * 0.35 + mid.z * 0.45 + nz(wpos.xz * 0.019).y * 0.30));
-                c = mix(c, lawn * (0.78 + 0.34 * fine.z) * (0.84 + 0.32 * grit.x), m.a);
+                c = mix(vec3(0.55, 0.47, 0.34), vec3(0.44, 0.40, 0.26), mid.x);
+                float dry = big.x * 0.35 + mid.z * 0.45 + nz(wpos.xz * 0.019).y * 0.30;
+                // (`turf` in campus.rs has the same sums for the blades)
+                vec3 lawn = mix(vec3(0.17, 0.27, 0.09), vec3(0.39, 0.38, 0.19), smoothstep(0.50, 0.84, dry));
+                vec3 wild = mix(vec3(0.24, 0.29, 0.11), vec3(0.47, 0.41, 0.24), smoothstep(0.30, 0.62, dry));
+                c = mix(c, wild, 0.80 * smoothstep(0.40, 0.58, mid.w * 0.55 + big.z * 0.45));
+                c *= 0.80 + 0.30 * fine.z;
+                float blades = 1.0;
+                if (d < 16.0 && m.r + m.g < 0.99) {
+                    // thatch between the blades
+                    vec2 p = wpos.xz;
+                    vec4 s = nz(vec2(p.x * 6.9 + p.y * 3.1, p.y * 6.7 - p.x * 3.3));
+                    blades = mix(1.0, 0.45 + 0.55 * (s.x + s.y), clamp(1.5 - d / 10.6, 0.0, 1.0));
+                }
+                c = mix(c, c * blades, 0.6);
+                c = mix(c, lawn * (0.78 + 0.34 * fine.z) * (0.84 + 0.32 * grit.x) * blades, m.a);
                 c = mix(c, mix(vec3(0.62, 0.42, 0.29), vec3(0.70, 0.52, 0.38), mid.x) * (0.88 + 0.2 * grit.y), m.b);
                 vec3 slab = mix(vec3(0.62, 0.60, 0.55), vec3(0.72, 0.70, 0.65), mid.y) * (0.90 + 0.14 * fine.x);
                 vec2 j = abs(fract(vec2(dot(wpos.xz, vec2(0.887, 0.4617)), dot(wpos.xz, vec2(-0.4617, 0.887))) / 3.0) - 0.5);
@@ -2324,7 +2385,7 @@ void main() {
                 c = mix(c, slab, m.g);
                 vec3 tar = mix(vec3(0.21, 0.21, 0.22), vec3(0.31, 0.31, 0.31), mid.x * 0.7 + 0.3 * fine.y) * (0.92 + 0.16 * grit.z);
                 // cracks, sealed with fresh tar
-                tar *= 1.0 - 0.16 * (1.0 - smoothstep(0.003, 0.010, abs(nz(wpos.xz * 0.021).z - 0.5))) * close;
+                if (m.r > 0.0) tar *= 1.0 - 0.16 * (1.0 - smoothstep(0.003, 0.010, abs(nz(wpos.xz * 0.021).z - 0.5))) * close;
                 c = mix(c, tar, m.r);
                 bump *= 1.0 - 0.75 * max(m.r, m.g);
                 vec2 f = wpos.xz - vec2(-41.0, -83.7);
@@ -2333,7 +2394,7 @@ void main() {
                 if (round < 41.0) {
                     float w = 0.03 + d * 0.0011;
                     vec3 lane = mix(vec3(0.66, 0.57, 0.45), vec3(0.75, 0.67, 0.55), mid.x) * (0.90 + 0.18 * fine.y);
-                    vec3 g = mix(vec3(0.10, 0.23, 0.09), vec3(0.13, 0.28, 0.11), step(0.5, fract(f.y / 9.144))) * (0.90 + 0.12 * fine.z + 0.10 * grit.x);
+                    vec3 g = mix(vec3(0.10, 0.23, 0.09), vec3(0.13, 0.28, 0.11), step(0.5, fract(f.y / 9.144))) * (0.90 + 0.12 * fine.z + 0.10 * grit.x) * mix(1.0, blades, 0.5);
                     vec3 white = vec3(0.86, 0.87, 0.85);
                     vec2 a = abs(f);
                     // red run-ups behind both end lines
@@ -2557,6 +2618,16 @@ fn noise_image() -> Image {
     })
     .concat();
     Image { bytes, width: N as u16, height: N as u16 }
+}
+
+/// The same noise as `nz` in the shader reads: channel `c` at `p`.
+fn nz(p: Vec2, c: usize) -> f32 {
+    static N: std::sync::OnceLock<Image> = std::sync::OnceLock::new();
+    let n = N.get_or_init(noise_image);
+    let q = p * 256.0 - 0.5;
+    let (f, i) = (q - q.floor(), q.floor());
+    let at = |a: i32, b: i32| n.bytes[(((i.y as i32 + b).rem_euclid(256) * 256 + (i.x as i32 + a).rem_euclid(256)) * 4) as usize + c] as f32 / 255.0;
+    mix(mix(at(0, 0), at(1, 0), f.x), mix(at(0, 1), at(1, 1), f.x), f.y)
 }
 
 /// The lettering of the campus.

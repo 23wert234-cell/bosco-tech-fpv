@@ -477,6 +477,8 @@ pub struct Street {
 
 struct Campus {
     canvas: Arc<Canvas>,
+    /// where no mower gets to, 0..255 for every metre: fences and trees
+    wild: Vec<u8>,
     paint: Paint,
 }
 
@@ -485,6 +487,32 @@ fn oval(p: Vec2) -> f32 {
     let q = p - FIELD;
     let (x, y) = (q.dot(EAST), q.dot(NORTH));
     x.hypot((y.abs() - 48.0).max(0.0))
+}
+
+/// The football field: a nap of a finger's breadth, none on lines, numbers and
+/// letters, so they stay sharp. Measures as in the shader.
+fn nap(p: Vec2) -> Option<Turf> {
+    let q = p - FIELD;
+    let f = vec2(q.dot(EAST), q.dot(NORTH));
+    let a = f.abs();
+    let near = |v: f32, step: f32| ((v / step + 0.5).rem_euclid(1.0) - 0.5).abs() * step;
+    let mut paint = (a.x - 24.45).abs() < 0.22 && a.y < 55.1 || (a.y - 54.8).abs() < 0.22 && a.x < 24.7;
+    if a.x < 24.4 && a.y < 54.8 {
+        let ten = near(f.y, 9.144);
+        paint |= (a.y - 45.72).abs() < 0.2;
+        paint |= if a.y > 45.72 { a.x < 16.4 && (a.y - 50.29).abs() < 3.7 } else { near(f.y, 4.572) < 0.16 || (a.x - 16.4).abs() < 1.2 && ten < 2.0 };
+        paint |= ((a.x - 8.13).abs() < 0.45 || a.x > 23.6) && near(f.y, 0.9144) < 0.14;
+    }
+    // the red run-ups
+    paint |= f.y < -57.9 && f.distance(vec2(-1.0, -58.5)) < 15.7 || (f.y - 66.5).abs() < 0.8 && a.x < 22.2 || (f.x - 28.7).abs() < 0.8 && (-20.2..26.2).contains(&f.y);
+    let color = if a.y > 45.72 && a.y < 54.86 && a.x < 24.4 {
+        [0.07, 0.17, 0.075]
+    } else if (f.y / 9.144).rem_euclid(1.0) < 0.5 {
+        [0.10, 0.23, 0.09]
+    } else {
+        [0.13, 0.28, 0.11]
+    };
+    Some(Turf { cover: if paint { 0.0 } else { 1.0 }, blade: 0.016, uneven: 0.1, color })
 }
 
 impl Shape for Campus {
@@ -517,6 +545,34 @@ impl Shape for Campus {
                 0.5 * smooth(0.35, 0.8, g) * (1.0 - smooth(0.05, 0.3, a))
             }
         }
+    }
+
+    fn turf(&self, x: f32, z: f32) -> Option<Turf> {
+        let p = vec2(x, z);
+        let none = Some(Turf::default());
+        let c = self.canvas.at(x, z)?;
+        let o = oval(p);
+        if o < 40.6 {
+            return if o < 30.7 { nap(p) } else { none };
+        }
+        if c[ASPHALT] + c[CONCRETE] + c[DIRT] > 0.03 {
+            return none;
+        }
+        // the same sums as in the shader
+        let (big, mid) = (p * 0.0061 + 0.17, p * 0.043 + 0.3);
+        let dry = nz(big, 0) * 0.35 + nz(mid, 2) * 0.45 + nz(p * 0.019, 1) * 0.30;
+        let blend = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|k| mix(a[k], b[k], t));
+        let long = self.wild[(z + REACH) as usize * 512 + (x + REACH) as usize] as f32 / 255.0;
+        if c[LAWN] < 0.5 {
+            let some = smooth(0.40, 0.58, nz(mid, 3) * 0.55 + nz(big, 2) * 0.45);
+            let color = blend([0.24, 0.29, 0.11], [0.47, 0.41, 0.24], smooth(0.30, 0.62, dry));
+            return Some(Turf { cover: (0.10 + 0.72 * some).max(0.75 * long), blade: 0.11 + 0.08 * some, uneven: 1.0, color });
+        }
+        let t = smooth(0.50, 0.84, dry);
+        let color = blend([0.17, 0.27, 0.09], [0.39, 0.38, 0.19], t);
+        let outfield = z > 60.0 && x < 108.0;
+        let (blade, cover, uneven) = if outfield { (0.035, 1.0 - 0.15 * t, 0.15) } else { (0.055, 1.0 - 0.35 * t, 0.35) };
+        Some(Turf { cover: cover.max(long), blade: mix(blade, 0.13, long), uneven: mix(uneven, 1.0, long), color })
     }
 
     fn dust(&self, x: f32, z: f32) -> Option<f32> {
@@ -665,11 +721,34 @@ pub fn plan() -> Plan {
         woods.push((p, r, r * sp.height_k(), sp));
     }
     let map = canvas.px.concat();
+    let mut wild = vec![0u8; 512 * 512];
+    let mut leave = |c: Vec2, r: f32| {
+        let g = |v: f32| (v + REACH).clamp(0.0, 511.0) as usize;
+        for j in g(c.y - r - 1.0)..=g(c.y + r + 1.0) {
+            for i in g(c.x - r - 1.0)..=g(c.x + r + 1.0) {
+                let d = vec2(i as f32 + 0.5 - REACH, j as f32 + 0.5 - REACH).distance(c);
+                let w = &mut wild[j * 512 + i];
+                *w = (*w).max((255.0 * smooth(r + 0.7, r - 0.2, d)) as u8);
+            }
+        }
+    };
+    for t in &b.nets {
+        let [p, q, _] = t.map(|i| b.v[i as usize].position);
+        for k in 0..=(p.distance(q) as usize) {
+            let c = p.lerp(q, k as f32 / p.distance(q).max(1.0));
+            if c.y < ground(c.x, c.z) + 0.6 {
+                leave(vec2(c.x, c.z), 0.6);
+            }
+        }
+    }
+    for t in &near {
+        leave(vec2(t.1.0.x, t.1.0.z), 1.0);
+    }
     Plan {
         relief,
         far,
         half,
-        shape: Box::new(Campus { canvas, paint: ground_paint }),
+        shape: Box::new(Campus { canvas, wild, paint: ground_paint }),
         voxel: 2.0,
         steep: 99.0,
         build: b,
