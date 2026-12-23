@@ -71,6 +71,11 @@ pub struct WingSpec {
     /// wheels, hardest survivable touchdown
     pub wheels: bool,
     land_v: f32,
+    /// stands level on a nose wheel, not on its tail
+    nose_wheel: bool,
+    /// acro lets go of the surfaces with the sticks: dihedral and tail bring
+    /// it back to level flight
+    calm: bool,
     /// flight camera (up, forward)
     pub cam: [f32; 2],
     /// propeller rpm shown for the game's RPM_FULL, and its sound pitch
@@ -78,7 +83,7 @@ pub struct WingSpec {
     pub pitch_k: f32,
 }
 
-const WINGS: [WingSpec; 4] = [
+const WINGS: [WingSpec; 5] = [
     // 900 mm flying wing: elevons, winglets, pusher
     WingSpec {
         span: 0.90, area: 0.20, cl_max: 1.05, a0: -0.026, sharp: 28.0, cd0: 0.030, oswald: 0.75,
@@ -88,6 +93,7 @@ const WINGS: [WingSpec; 4] = [
         kx: 0.12, kp: 0.10, v_prop: 38.0, disc: 0.032, wash: 0.0,
         fus_r: 0.035, wing_y: 0.0, tip_y: 0.0, tip_z: 0.15,
         wheels: false, land_v: 3.4, cam: [0.05, 0.20], rpm_k: 0.75, pitch_k: 0.80,
+        nose_wheel: false, calm: false,
     },
     // 700 mm pylon racer: small wing, big motor, tractor
     WingSpec {
@@ -98,6 +104,7 @@ const WINGS: [WingSpec; 4] = [
         kx: 0.09, kp: 0.13, v_prop: 60.0, disc: 0.024, wash: 0.7,
         fus_r: 0.028, wing_y: 0.0, tip_y: 0.005, tip_z: 0.02,
         wheels: false, land_v: 3.0, cam: [0.05, 0.05], rpm_k: 0.90, pitch_k: 1.05,
+        nose_wheel: false, calm: false,
     },
     // 1600 mm explorer glider: pod and boom, high aspect ratio, pusher
     WingSpec {
@@ -108,6 +115,7 @@ const WINGS: [WingSpec; 4] = [
         kx: 0.20, kp: 0.20, v_prop: 27.0, disc: 0.050, wash: 0.0,
         fus_r: 0.055, wing_y: 0.055, tip_y: 0.12, tip_z: 0.05,
         wheels: false, land_v: 3.0, cam: [0.06, 0.36], rpm_k: 0.55, pitch_k: 0.62,
+        nose_wheel: false, calm: false,
     },
     // 1200 mm twin bush plane: thick slatted wing, big wheels, two tractors
     WingSpec {
@@ -118,6 +126,18 @@ const WINGS: [WingSpec; 4] = [
         kx: 0.17, kp: 0.17, v_prop: 30.0, disc: 0.065, wash: 0.35,
         fus_r: 0.05, wing_y: 0.06, tip_y: 0.064, tip_z: 0.045,
         wheels: true, land_v: 4.5, cam: [0.09, 0.28], rpm_k: 0.50, pitch_k: 0.68,
+        nose_wheel: false, calm: false,
+    },
+    // 1400 mm trainer: flat-bottomed high wing with dihedral, tractor
+    WingSpec {
+        span: 1.40, area: 0.33, cl_max: 1.30, a0: -0.060, sharp: 25.0, cd0: 0.038, oswald: 0.80,
+        cma: 0.75, cmq: 11.0, cmde: 0.32, brk: 0.16,
+        helix: 0.13, clp: 0.50, clb: 0.13, drop: 0.0,
+        cnb: 0.08, cnr: 0.20, rud_beta: 0.30, adverse: 0.010, cyb: 0.40,
+        kx: 0.18, kp: 0.19, v_prop: 45.0, disc: 0.051, wash: 0.35,
+        fus_r: 0.048, wing_y: 0.075, tip_y: 0.133, tip_z: 0.035,
+        wheels: true, land_v: 4.2, cam: [0.055, 0.13], rpm_k: 0.42, pitch_k: 0.60,
+        nose_wheel: true, calm: true,
     },
 ];
 
@@ -474,6 +494,11 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
         let want = want_rates(d, s, spec.mass, &flow, sticks, rate);
         let rud_stick = if d.acro { (-sticks[2]).clamp(-1.0, 1.0) } else { 0.0 };
         let mut cmd = surfaces(s, spec.mass, &flow, d.wing.w, jet, want, rud_stick);
+        if s.calm && d.acro {
+            let held = |v: f32| (v.abs() * 12.0).min(1.0);
+            let k = [held(sticks[1]), held(sticks[0]), held(sticks[1]).max(held(sticks[2]))];
+            cmd = std::array::from_fn(|i| cmd[i] * k[i]);
+        }
         if s.wheels && d.wing.ground {
             // rolling, the pedals steer; no turning into the wind
             cmd[2] = (-sticks[2]).clamp(-1.0, 1.0);
@@ -737,12 +762,16 @@ fn touch_ground(d: &mut Drone, s: &WingSpec, terr: &Terrain, h: f32) {
     let nb = d.rot.conjugate() * n;
     let heavy = (1.0 - (v / (d.wing.vs * 1.05).max(1.0)).powi(2)).clamp(0.0, 1.0);
     // a tail dragger sits on its tail wheel
-    let rest = if s.wheels { (size.belly + tail_y).atan2(size.tail) } else { 0.03 };
+    let rest = if s.nose_wheel { 0.0 } else if s.wheels { (size.belly + tail_y).atan2(size.tail) } else { 0.03 };
     let k = 14.0 * h;
     d.wing.w.z += (-6.0 * nb.x.atan2(nb.y) - d.wing.w.z) * k * heavy.max(0.4);
     d.wing.w.x += (6.0 * (rest - (-nb.z).clamp(-1.0, 1.0).asin()) - d.wing.w.x) * k * heavy;
     if hit[0] {
         d.wing.w.x = d.wing.w.x.max(0.6);
+    }
+    if s.nose_wheel {
+        // no lower than the wheel lets it
+        d.wing.w.x = d.wing.w.x.max(6.0 * nb.z.clamp(0.0, 1.0));
     }
     if hit[2] && !hit[1] {
         d.wing.w.x = d.wing.w.x.min(0.0);
@@ -1608,10 +1637,72 @@ pub(crate) mod tests {
         }
     }
 
+    /// Acro, sticks let go: bank after `secs`, height lost, highest and
+    /// lowest airspeed in stall speeds, climb or sink at the end.
+    fn hands_off(c: usize, bank: f32, pitch: f32, secs: f32) -> [f32; 5] {
+        let t = flat();
+        let vs = figures(c, &eff(c)).stall;
+        let mut d = flying(c, figures(c, &eff(c)).cruise);
+        d.rot = orient(0.0, pitch, bank);
+        d.rpm = RPM_FULL * 0.6;
+        let (mut low, mut fast, mut slow) = (d.pos.y, 0.0f32, f32::MAX);
+        for _ in 0..(secs * 60.0) as usize {
+            step(&mut d, 1.0 / 60.0, [0.0, 0.0, 0.0, 0.55], &mut [], &t, 0.0);
+            low = low.min(d.pos.y);
+            fast = fast.max(d.wing.air / vs);
+            slow = slow.min(d.wing.air / vs);
+            if d.crash_t > 0.0 || d.pos.y < 2.0 {
+                break;
+            }
+        }
+        [d.euler().1.to_degrees().abs(), 150.0 - low, fast, slow, d.wing.vario.abs()]
+    }
+
+    /// Power off in acro, the stick held back until it stalls and for two
+    /// more seconds, then let go: most bank, height lost, highest alpha.
+    fn deep_stall(c: usize) -> [f32; 3] {
+        let t = flat();
+        let mut d = flying(c, figures(c, &eff(c)).stall * 1.4);
+        d.gust = Vec3::new(0.6, 0.0, 0.0);
+        let (mut bank, mut alpha, mut since, mut y, mut low) = (0.0f32, 0.0f32, 0.0, 0.0, f32::MAX);
+        while since < 6.0 {
+            let p = if since < 2.0 { 0.5 } else { 0.0 };
+            step(&mut d, 1.0 / 60.0, [p, 0.0, 0.0, if since < 2.0 { 0.0 } else { 0.7 }], &mut [], &t, 1.0);
+            if d.wing.stall > 0.5 || since > 0.0 {
+                y = if since == 0.0 { d.pos.y } else { y };
+                since += 1.0 / 60.0;
+                low = low.min(d.pos.y);
+                bank = bank.max(d.euler().1.abs());
+                alpha = alpha.max(d.wing.alpha);
+            }
+        }
+        [bank.to_degrees(), y - low, alpha.to_degrees()]
+    }
+
+    #[test]
+    fn the_trainer_looks_after_itself() {
+        for c in CLASSES {
+            let f = figures(c, &eff(c));
+            let (h, dive, s) = (hands_off(c, 0.8, 0.0, 15.0), hands_off(c, 0.5, -0.5, 15.0), deep_stall(c));
+            println!("{:<24} stall {:.1} cruise {:.1} top {:.1} m/s glide {:.1} turn {:.1} m | 46 deg bank, hands off: {h:.1?} | dive: {dive:.1?} | stall: {s:.1?}", net::short_class(c), f.stall, f.cruise, f.top, f.glide, f.turn);
+            if wing(c).calm {
+                for r in [h, dive] {
+                    assert!(r[0] < 6.0 && r[1] < 35.0 && r[3] > 1.0 && r[4] < 2.5, "{c}: {r:?}");
+                }
+                assert!(s[0] < 15.0 && s[1] < 20.0, "{c}: {s:?}");
+            }
+        }
+    }
+
     #[test]
     fn wheels_roll_off_after_waiting() {
+        for c in CLASSES.filter(|&c| wing(c).wheels) {
+            rolls_off(c);
+        }
+    }
+
+    fn rolls_off(c: usize) {
         let t = flat();
-        let c = FIRST_WING + 3;
         let mut d = Drone::new();
         d.class = c;
         d.acro = false;
@@ -1629,7 +1720,7 @@ pub(crate) mod tests {
             assert!(d.wing.phase == Phase::Air, "back on the launcher after {i} frames");
         }
         assert!(d.crashes == 0 && d.pos.y > 8.0 && run < 25.0, "{} crashes, {} m up, {run} m on the ground", d.crashes, d.pos.y);
-        println!("off the ground after {run:.0} m");
+        println!("{c}: off the ground after {run:.0} m");
     }
 
     #[test]

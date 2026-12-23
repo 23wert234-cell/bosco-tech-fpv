@@ -1882,6 +1882,8 @@ mod tests {
         let b = DroneBuild { frame_style: 3, prop_col: 5, ..Default::default() };
         let p = Peer::new("A".into(), craft_of(10, &b, 4), [0; 2]);
         assert_eq!((p.class, p.build, p.tilt), (10, b, 4));
+        // the numbers are in saved files and in every game online: only append
+        assert_eq!([9, 10, 11, 12, 13].map(|c| short_class(c).split(' ').next().unwrap()), ["FLYING", "PYLON", "EXPLORER", "TWIN", "TRAINER"]);
     }
 
     /// a client without a connection that was just let in
