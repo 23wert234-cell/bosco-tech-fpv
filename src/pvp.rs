@@ -97,6 +97,8 @@ pub struct Pvp {
     seed: u32,
     tracers: Vec<Tracer>,
     parts: Vec<Part>,
+    /// where others were just shot down, for the explosion of one's choice
+    pub wrecks: Vec<Vec3>,
     smoke: f32,
     /// time left of the hit marker, and whether it was a kill
     mark: (f32, bool),
@@ -292,6 +294,7 @@ impl Pvp {
             seed: 7,
             tracers: Vec::new(),
             parts: Vec::new(),
+            wrecks: Vec::new(),
             smoke: 0.0,
             mark: (0.0, false),
             hurt: Vec::new(),
@@ -475,6 +478,9 @@ impl Pvp {
                         down = Some(mp.name_of(by).to_string()).filter(|_| shot);
                     } else if let Some(n) = mp.peers.get(&victim).and_then(|p| p.now) {
                         self.burst(n.pos);
+                        if shot {
+                            self.wrecks.push(n.pos);
+                        }
                     }
                 }
                 _ => {}

@@ -17934,9 +17934,10 @@ async fn main() {
             shake = 0.45;
             hit_flash = 0.35;
             let now = get_time() as f32;
+            let look = explosions.choice();
             let hit_n = kamikaze_detonate_world(
                 bpos,
-                explosions.choice(),
+                look,
                 &mut explosions,
                 &mut debris,
                 &mut debris_seed,
@@ -17958,7 +17959,7 @@ async fn main() {
                 &mut kami_bldg_dirty,
             );
             if let Some(mp) = mp_client.as_mut() {
-                mp.send_blast(bpos, &kami_targets);
+                mp.send_blast(bpos, look, &kami_targets);
             }
             kami_world_dirty = true;
             kami_blasted_this_frame = true;
@@ -17980,8 +17981,7 @@ async fn main() {
                 let n_debris = debris.len();
                 kamikaze_detonate_world(
                     b.pos,
-                    // the message has no type and size yet
-                    boom::Style::PLAIN,
+                    b.look,
                     &mut explosions,
                     &mut debris,
                     &mut debris_seed,
@@ -18167,9 +18167,10 @@ async fn main() {
                         shake = 0.45;
                         hit_flash = 0.35;
                         let now = get_time() as f32;
+                        let look = explosions.choice();
                         let hit_n = kamikaze_detonate_world(
                             bpos,
-                            explosions.choice(),
+                            look,
                             &mut explosions,
                             &mut debris,
                             &mut debris_seed,
@@ -18190,7 +18191,7 @@ async fn main() {
                             &mut foliage_dirty,
                             &mut kami_bldg_dirty,
                         );
-                        mp.send_blast(bpos, &kami_targets);
+                        mp.send_blast(bpos, look, &kami_targets);
                         kami_world_dirty = true;
                         kami_blasted_this_frame = true;
                         drone.crash(28.0, n);
@@ -18341,6 +18342,9 @@ async fn main() {
                 mp_notice_txt = format!("SHOT DOWN BY {by}");
                 mp_notice_t = 2.6;
             }
+            for p in pvp.wrecks.drain(..) {
+                explosions.wreck(p, &|x, z| ground_or_water(&terrain, &water, x, z));
+            }
         }
         if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 2 && !paused) {
             let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
@@ -18454,9 +18458,10 @@ async fn main() {
             let now = get_time() as f32;
             if mp_client.is_some() && mp_mode == 2 && !drone.drowned && !kami_blasted_this_frame && kami_safe_t <= 0.0 {
                 // Kamikaze server: slamming into any building, tree, rock, car, or ground explodes & destroys it!
+                let look = explosions.choice();
                 let hit_n = kamikaze_detonate_world(
                     drone.pos,
-                    explosions.choice(),
+                    look,
                     &mut explosions,
                     &mut debris,
                     &mut debris_seed,
@@ -18478,7 +18483,7 @@ async fn main() {
                     &mut kami_bldg_dirty,
                 );
                 if let Some(mp) = mp_client.as_mut() {
-                    mp.send_blast(drone.pos, &kami_targets);
+                    mp.send_blast(drone.pos, look, &kami_targets);
                 }
                 kami_world_dirty = true;
                 drone.crash_t = KAMIKAZE_CAM_DUR;

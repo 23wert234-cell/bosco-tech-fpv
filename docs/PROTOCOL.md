@@ -32,6 +32,12 @@ Little endian. The first byte is the message type.
 - `arms`: 2 × `u8`: gun (table under Dogfight, unknown ones count as 0), colour
   of its tracers (0 = the usual one; only a matter of looks). Always the last
   field of a message, and missing in games and servers from before the guns
+- `look`: 2 × `u8`, how a blast is drawn, nothing else: type (0 classic,
+  1 mushroom cloud, 2 fireball, 3 shockwave, 4 cluster, 5 fireworks, 6 plasma,
+  7 confetti, 8 blocky; unknown ones count as 0) and size (0 small, 1 normal,
+  2 large, 3 huge; unknown ones count as 1). Send the type that was drawn, also
+  if it was picked at random. Always the last field, passed on unchanged by the
+  server; missing in older games and servers = 0, 1
 - `state` (38 bytes): `u32` time, `u8` map epoch, `u8` flags, `u8` jump,
   `u8` gates passed, `vec3` position, 4 × `i16` quaternion x y z w (÷ 32767),
   3 × `i16` velocity (cm/s), `u8` propeller speed (÷ 255), 3 × `i8` roll, pitch
@@ -57,7 +63,7 @@ A receiver ignores message types it does not know and bytes after the known fiel
 | 0x03 | PROFILE | `text` name, `craft`, `arms` wanted (may be missing = 0, 0) | after a change |
 | 0x04 | VOTE | `u8` choice 0..2 | |
 | 0x05 | GATE | `u8` round, `u8` passed, `u8` gates of the course, `u32` time of the crossing, `u32` penalty ms | passed = gates of the course: finished |
-| 0x06 | BLAST | `vec3`, `u16` targets destroyed (bit mask, 0 to 14), `u32` all targets destroyed | Kamikaze. Older games leave the `u32` out |
+| 0x06 | BLAST | `vec3`, `u16` targets destroyed (bit mask, 0 to 14), `u32` all targets destroyed, `look` | Kamikaze. Older games end after the `u16` or the `u32` |
 | 0x07 | CHAT | `text`, up to 80 characters | |
 | 0x08 | PING | `u32` any number, `u16` last round trip in ms (0 = not known) | about once a second |
 | 0x09 | FIRE | `u32` time, `vec3` from, `vec3` to, `u16` victim (0 = nobody), `u32` time of the victim's pose on the screen, `u8` pellets that hit (may be missing = 1) | Dogfight, one per shot |
@@ -82,7 +88,7 @@ never shown to others.
 | 0x86 | MAP | `u8` epoch, `u32` since, `text` current, 3 × `text` candidates, 3 × `u8` votes, `u8` players, `u8` votes needed | |
 | 0x87 | RACE | `u8` round, `u8` phase, `u32` at | |
 | 0x88 | STANDINGS | `u8` round, `u8` n, n × (`u16` id, `u16` n, `u8` flags, `u32` ms) | sorted, best first |
-| 0x89 | BLAST | `u16` id, `u8` old, `vec3`, `u16` targets, `u32` all targets | old = 1: happened before you joined. Only bit 15 of the `u16` and bit 31 of the `u32`: sent by a client that can't tell, take those within 13 m |
+| 0x89 | BLAST | `u16` id, `u8` old, `vec3`, `u16` targets, `u32` all targets, `look` | old = 1: happened before you joined. Only bit 15 of the `u16` and bit 31 of the `u32`: sent by a client that can't tell, take those within 13 m |
 | 0x8a | HIT | `u16` victim, `u16` by | victim was caught by another pilot's blast |
 | 0x8b | CHAT | `u16` id, `text` | |
 | 0x8c | PONG | `u32` the number, `u32` now | |
@@ -129,7 +135,7 @@ the time since `since`. Vehicles that flee from an aircraft leave that place for
 while; each game works that out from the poses it knows, and a BLAST names what
 it hit. After a reconnect the old BLASTs come again: skip those
 already shown (same position). The last 512 of a map are kept until the map
-changes. Pilots start on a ring of 14 m around the pad, at `id % 12` × 30°.
+changes, with their `look`. Pilots start on a ring of 14 m around the pad, at `id % 12` × 30°.
 
 **Dogfight.** Added without a new version number: 0x09 and 0x8e to 0x92 are used
 in mode 3 only, and games that don't know mode 3 never get into it. RACE has the
@@ -221,7 +227,8 @@ Bots don't count for votes, for `players` in MAP, for the 32 places, in
 `POST /sync /leave /vote /vote/set /blast`, `GET /vote /vote/roll /blasts`,
 each with `?mode=`, answer as they did before version 2. These pilots are
 players of the same rooms, so both kinds see each other, vote together and
-share one list of blasts. What HTTP cannot carry is filled in: they are called
+share one list of blasts. What HTTP cannot carry is filled in: their blasts are
+CLASSIC, they are called
 `PILOT 1A2B`, fly a grey 5", and their speed is computed from the positions.
 Races don't wait for them and the results leave them out, and no HIT is sent
 for them. They are gone after 5 s without `/sync`.

@@ -214,6 +214,8 @@ panel beside the rows plays the current choice.
 - **EXPLOSION SIZE** (SMALL to HUGE): only the picture and the sound. Blast
   radius, crater, damage and score are the same for every type and size. With
   others on the map it is drawn at most a little larger than normal.
+- In multiplayer everybody sees the type and size its pilot chose; aircraft
+  shot down in a Dogfight go off in your own type, always small.
 - **EXPLOSION PARTICLES** (LOW to ULTRA): fewer are faster. The presets in
   VIDEO SETTINGS set it too.
 - **REDUCED FLASHES**: light swells instead of flashing. Even without it there
@@ -380,7 +382,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   `TRYP_BLAST_AT=<tick>`, `x` and `z` metres from the pad (0,-40), several of
   them 14 m apart. Types are 0 to 8 in the order of the table above, 255 is
   RANDOM. `TRYP_BOOM_SIZE=<0..3>` and `TRYP_BOOM_PARTS=<0..3>` replace the
-  size and particle settings. The menu page is `TRYP_TAB=4 TRYP_MENUSUB=15`.
+  size and particle settings. The menu page is `TRYP_TAB=4 TRYP_MENUSUB=19`.
 - `tools/render_drones.sh` — render every aircraft to `docs/drones` (needs Xvfb
   and an up-to-date release build). The models come from the build123d scripts
   in `tools/cad`.

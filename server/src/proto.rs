@@ -11,6 +11,10 @@ pub const MAX_C2S: usize = 256;
 pub const MAX_S2C: usize = 8192;
 pub const MAX_NAME: usize = 16;
 pub const MAX_CHAT: usize = 80;
+/// How a blast is drawn: type and size, as the pilot chose them. The server
+/// only passes them on; a game shows what it doesn't know as this one.
+pub type Look = [u8; 2];
+pub const LOOK_PLAIN: Look = [0, 1];
 /// BLAST of an old client that doesn't tell: each game decides by distance
 pub const MASK_UNKNOWN: u32 = 1 << 31;
 /// ... in the 16 bits that older games read and write
@@ -171,7 +175,7 @@ pub enum C2S {
     Vote(u8),
     /// gates passed, gates of the course, server clock at the crossing, penalty ms
     Gate { round: u8, n: u8, total: u8, t: u32, penalty: u32 },
-    Blast { pos: [f32; 3], mask: u32 },
+    Blast { pos: [f32; 3], mask: u32, look: Look },
     Chat(String),
     Ping { t: u32, rtt: u16 },
     Fire(Shot),
@@ -191,7 +195,7 @@ pub enum S2C {
     Race { round: u8, phase: u8, at: u32 },
     Standings { round: u8, list: Vec<Standing> },
     /// `old`: from before this client joined
-    Blast { id: u16, old: bool, pos: [f32; 3], mask: u32 },
+    Blast { id: u16, old: bool, pos: [f32; 3], mask: u32, look: Look },
     Hit { victim: u16, by: u16 },
     Chat { id: u16, text: String },
     Pong { t: u32, now: u32 },
@@ -312,12 +316,16 @@ impl<'a> R<'a> {
     fn arms(&mut self) -> Option<Arms> {
         self.raw(2)?.try_into().ok()
     }
-    /// finite and within 50 km
+    /// games from before the explosion types end before it
+    fn look(&mut self) -> Look {
+        self.raw(2).and_then(|b| b.try_into().ok()).unwrap_or(LOOK_PLAIN)
+    }
     fn mask(&mut self) -> Option<u32> {
         let old = self.u16()?;
         // older games end here
         Some(self.u32().unwrap_or(if old == MASK_UNKNOWN_16 { MASK_UNKNOWN } else { old as u32 }))
     }
+    /// finite and within 50 km
     fn vec3(&mut self) -> Option<[f32; 3]> {
         let mut v = [0.0; 3];
         for x in &mut v {
@@ -366,7 +374,7 @@ impl C2S {
             C2S::Profile { name, craft, arms } => w.u8(3).text(name).raw(craft).raw(arms),
             C2S::Vote(c) => w.u8(4).u8(*c),
             C2S::Gate { round, n, total, t, penalty } => w.u8(5).u8(*round).u8(*n).u8(*total).u32(*t).u32(*penalty),
-            C2S::Blast { pos, mask } => w.u8(6).vec3(pos).mask(*mask),
+            C2S::Blast { pos, mask, look } => w.u8(6).vec3(pos).mask(*mask).raw(look),
             C2S::Chat(t) => w.u8(7).text(t),
             C2S::Ping { t, rtt } => w.u8(8).u32(*t).u16(*rtt),
             C2S::Fire(s) => w.u8(9).u32(s.t).vec3(&s.from).vec3(&s.to).u16(s.victim).u32(s.seen).u8(s.pellets),
@@ -392,7 +400,7 @@ impl C2S {
             3 => C2S::Profile { name: r.text()?, craft: r.craft()?, arms: r.arms().unwrap_or_default() },
             4 => C2S::Vote(r.u8()?),
             5 => C2S::Gate { round: r.u8()?, n: r.u8()?, total: r.u8()?, t: r.u32()?, penalty: r.u32()? },
-            6 => C2S::Blast { pos: r.vec3()?, mask: r.mask()? },
+            6 => C2S::Blast { pos: r.vec3()?, mask: r.mask()?, look: r.look() },
             7 => C2S::Chat(r.text()?),
             8 => C2S::Ping { t: r.u32()?, rtt: r.u16()? },
             9 => C2S::Fire(Shot { t: r.u32()?, from: r.vec3()?, to: r.vec3()?, victim: r.u16()?, seen: r.u32()?, pellets: r.u8().unwrap_or(1) }),
@@ -447,8 +455,8 @@ impl S2C {
                     w.u16(s.id).u16(s.n).u8(s.flags).u32(s.time);
                 }
             }
-            S2C::Blast { id, old, pos, mask } => {
-                w.u8(0x89).u16(*id).u8(*old as u8).vec3(pos).mask(*mask);
+            S2C::Blast { id, old, pos, mask, look } => {
+                w.u8(0x89).u16(*id).u8(*old as u8).vec3(pos).mask(*mask).raw(look);
             }
             S2C::Hit { victim, by } => {
                 w.u8(0x8a).u16(*victim).u16(*by);
@@ -524,7 +532,7 @@ impl S2C {
                 let one = |r: &mut R| Some(Standing { id: r.u16()?, n: r.u16()?, flags: r.u8()?, time: r.u32()? });
                 S2C::Standings { round, list: (0..n).map(|_| one(&mut r)).collect::<Option<_>>()? }
             }
-            0x89 => S2C::Blast { id: r.u16()?, old: r.u8()? != 0, pos: r.vec3()?, mask: r.mask()? },
+            0x89 => S2C::Blast { id: r.u16()?, old: r.u8()? != 0, pos: r.vec3()?, mask: r.mask()?, look: r.look() },
             0x8a => S2C::Hit { victim: r.u16()?, by: r.u16()? },
             0x8b => S2C::Chat { id: r.u16()?, text: r.text()? },
             0x8c => S2C::Pong { t: r.u32()?, now: r.u32()? },
@@ -580,7 +588,7 @@ mod tests {
             C2S::Profile { name: "PILOT-1234".into(), craft, arms: [1, 0] },
             C2S::Vote(2),
             C2S::Gate { round: 9, n: 3, total: 26, t: 77_000, penalty: 2000 },
-            C2S::Blast { pos: [1.0, 2.0, 3.0], mask: 0xff_8fff },
+            C2S::Blast { pos: [1.0, 2.0, 3.0], mask: 0xff_8fff, look: [7, 3] },
             C2S::Chat("GG".into()),
             C2S::Ping { t: u32::MAX, rtt: 40 },
             C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4, pellets: 6 }),
@@ -606,7 +614,7 @@ mod tests {
             },
             S2C::Race { round: 1, phase: P_COUNTDOWN, at: 5000 },
             S2C::Standings { round: 1, list: vec![Standing { id: 7, n: 12, flags: 1, time: 61_234 }] },
-            S2C::Blast { id: 7, old: true, pos: [1.0, 2.0, 3.0], mask: 5 },
+            S2C::Blast { id: 7, old: true, pos: [1.0, 2.0, 3.0], mask: 5, look: [255, 200] },
             S2C::Hit { victim: 1, by: 2 },
             S2C::Chat { id: 7, text: "hi".into() },
             S2C::Pong { t: 1, now: 2 },
@@ -642,6 +650,28 @@ mod tests {
         assert_eq!(list.len(), 64);
     }
 
+    /// Games of all ages read each other's BLAST: the first ones end after 16
+    /// bits of mask, the next ones after 32, and nobody minds what follows.
+    #[test]
+    fn blasts_of_every_age_are_understood() {
+        let new = C2S::Blast { pos: [1.0, 2.0, 3.0], mask: 0x20_0005, look: [7, 3] }.encode();
+        assert_eq!(new.len(), 1 + 12 + 2 + 4 + 2);
+        let is = |m: &[u8], mask, look| assert_eq!(C2S::decode(m), Some(C2S::Blast { pos: [1.0, 2.0, 3.0], mask, look }));
+        is(&new, 0x20_0005, [7, 3]);
+        is(&new[..new.len() - 2], 0x20_0005, LOOK_PLAIN);
+        is(&new[..new.len() - 6], 5, LOOK_PLAIN);
+        is(&[&new[..], &[9, 9, 9]].concat(), 0x20_0005, [7, 3]);
+        // half a look is none
+        is(&new[..new.len() - 1], 0x20_0005, LOOK_PLAIN);
+        let new = S2C::Blast { id: 7, old: true, pos: [1.0, 2.0, 3.0], mask: MASK_UNKNOWN, look: [2, 0] }.encode();
+        for (cut, want) in [(0, [2, 0]), (2, LOOK_PLAIN), (6, LOOK_PLAIN)] {
+            let got = S2C::decode(&new[..new.len() - cut]);
+            assert_eq!(got, Some(S2C::Blast { id: 7, old: true, pos: [1.0, 2.0, 3.0], mask: MASK_UNKNOWN, look: want }));
+        }
+        // the start is what those games always read
+        assert_eq!(new[..18], [0x89, 7, 0, 1, 0, 0, 0x80, 0x3f, 0, 0, 0, 0x40, 0, 0, 0x40, 0x40, 0, 0x80]);
+    }
+
     #[test]
     fn malformed_messages_are_refused_without_panic() {
         // every truncation, and every byte replaced
@@ -650,8 +680,8 @@ mod tests {
         all.push(S2C::States { now: 1, list: vec![(1, state()); 3] }.encode());
         for m in &all {
             for n in 0..m.len() {
-                // a BLAST of an older game ends before the last number
-                let old_blast = matches!(m[0], 6 | 0x89) && n + 4 >= m.len();
+                // a BLAST of an older game ends before the look or the last mask
+                let old_blast = matches!(m[0], 6 | 0x89) && n + 6 >= m.len();
                 // ... and others before the guns
                 let no_guns = matches!(m[0], 3 | 0x83) && n + 2 >= m.len() || matches!(m[0], 9 | 10) && n + 1 >= m.len();
                 assert!(C2S::decode(&m[..n]).is_none() || m[0] == 1 || old_blast || no_guns, "{:x} {n}", m[0]);
@@ -668,7 +698,7 @@ mod tests {
         for bad in [f32::NAN, f32::INFINITY, 1e9] {
             assert!(C2S::decode(&C2S::State(State { pos: [0.0, bad, 0.0], ..state() }).encode()).is_none());
             assert!(C2S::decode(&C2S::Fire(Shot { t: 0, from: [0.0; 3], to: [0.0, 0.0, bad], victim: 1, seen: 0, pellets: 1 }).encode()).is_none());
-            assert!(C2S::decode(&C2S::Blast { pos: [bad, 0.0, 0.0], mask: 0 }.encode()).is_none());
+            assert!(C2S::decode(&C2S::Blast { pos: [bad, 0.0, 0.0], mask: 0, look: LOOK_PLAIN }.encode()).is_none());
         }
         assert!(C2S::decode(&C2S::State(State { rot: [0.0; 4], ..state() }).encode()).is_none());
         // a bot only flies and shoots

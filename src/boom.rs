@@ -1097,6 +1097,15 @@ impl Fx {
         ok
     }
 
+    /// Somebody was shot down in a dogfight: on top of the usual burst the
+    /// type chosen here, always small. CLASSIC adds nothing.
+    pub fn wreck(&mut self, at: Vec3, ground: &dyn Fn(f32, f32) -> f32) {
+        let kind = self.choice().kind;
+        if kind != CLASSIC {
+            self.start(Style { kind, size: 0 }, at, false, ground, prefs());
+        }
+    }
+
     /// Set off an explosion. `ground` gives the height of the ground or the
     /// water, `wet` says which of them is under it.
     pub fn start(&mut self, style: Style, at: Vec3, wet: bool, ground: &dyn Fn(f32, f32) -> f32, prefs: Prefs) {
@@ -2730,6 +2739,31 @@ mod tests {
         let odd = Prefs { kind: 99, size: 7, parts: 9, soft: true }.clamped();
         assert_eq!(odd, Prefs { kind: CLASSIC, size: NORMAL, parts: 3, soft: true });
         assert_eq!(style(200, 200).known(), Style::PLAIN);
+    }
+
+    #[test]
+    fn a_wreck_is_small_and_classic_adds_nothing() {
+        for kind in (0..KINDS as u8).chain([RANDOM]) {
+            set_prefs(Prefs { kind, size: 3, ..Prefs::default() });
+            let mut fx = Fx::new();
+            fx.env.mp = true;
+            fx.wreck(Vec3::Y * 60.0, &flat);
+            assert!(kind != CLASSIC || fx.booms.iter().all(Option::is_none) && fx.classic.is_empty());
+            assert!(fx.booms.iter().flatten().all(|b| b.scale <= SIZES[0]));
+        }
+        set_prefs(Prefs::default());
+    }
+
+    /// What is sent has to be what was drawn.
+    #[test]
+    fn random_is_settled_before_it_is_drawn_or_sent() {
+        set_prefs(Prefs { kind: RANDOM, size: 3, ..Prefs::default() });
+        let mut fx = Fx::new();
+        for _ in 0..200 {
+            let look = fx.choice();
+            assert!((look.kind as usize) < KINDS && look == look.known() && look.size == 3);
+        }
+        set_prefs(Prefs::default());
     }
 
     #[test]
