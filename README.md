@@ -227,7 +227,8 @@ also the colour of your tracers and the gun:
 | `SCATTER` | 8 x 5, less beyond 25 m | 2 | 90 m | hard to miss with up close, useless from afar |
 | `LONG RANGE` | 20, less beyond 300 m | 3.3 | 400 m | precise; the slowest kill close by |
 
-Another gun comes with the next respawn. The server decides about damage, rate and
+The aircraft on that page fires the gun at a target 30 m away, with its real rate,
+spread and heat; `G` lets you hear it. Another gun comes with the next respawn. The server decides about damage, rate and
 heat. An older server only has `BALANCED`. Bots always use that one.
 
 **Bots.** SOLO > DOGFIGHT is the same fight offline, with the same rules, against
@@ -343,6 +344,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 12 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
+- `tools/render_maps.sh [world...]` — take the pictures of the maps in the menus,
+  `assets/previews/<world>.jpg`; a new map gets a line with its view in there.
 - `tools/render_drones.sh` — render every aircraft to `docs/drones` (needs Xvfb
   and an up-to-date release build). The models come from the build123d scripts
   in `tools/cad`.

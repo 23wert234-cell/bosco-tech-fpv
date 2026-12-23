@@ -216,7 +216,7 @@ mod tests {
             let img = read(&p).expect("can be read");
             assert_eq!((img.width as f32, img.height as f32), (W, H), "{p}");
         }
-        assert!(sum > 0 && sum < 1_150_000, "{sum} bytes");
+        assert!(sum > 0 && sum < 1_100_000, "{sum} bytes");
     }
 
     #[test]

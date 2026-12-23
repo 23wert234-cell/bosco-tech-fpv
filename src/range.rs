@@ -77,7 +77,7 @@ impl Range {
     /// The turntable's own movement: to and fro behind the aircraft, where one
     /// sees the shots and the target. From elsewhere it finds back.
     pub fn sway(&mut self, yaw: f32, dt: f32) -> f32 {
-        use std::f32::consts::{PI, TAU};
+        use ::std::f32::consts::{PI, TAU};
         let yaw = (yaw + PI).rem_euclid(TAU) - PI;
         let side = if yaw < 0.0 { -1.0 } else { 1.0 };
         let a = yaw.abs();

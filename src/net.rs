@@ -1482,7 +1482,8 @@ impl NetClient {
         let rows = self.standings.len().min(10);
         let vote = self.vote.as_ref().filter(|_| self.mode == 3);
         let (w, h) = (420.0, 58.0 + rows as f32 * 22.0 + if vote.is_some() { 100.0 } else { 0.0 });
-        let pics = if vote.is_some() { crate::maps::vote_height(w, screen_height() - 24.0 - h) } else { 0.0 };
+        // the flight timer is 134 px above the bottom
+        let pics = if vote.is_some() { crate::maps::vote_height(w, screen_height() - 300.0 - h) } else { 0.0 };
         let h = h + pics;
         let mid = if vote.is_some() { screen_height() * 0.5 } else { screen_height() - 210.0 };
         let (x, y) = ((screen_width() - w) * 0.5, mid - h * 0.5);
@@ -1533,7 +1534,8 @@ impl NetClient {
         let vote_h = if self.vote.is_some() { 112.0 } else { 0.0 };
         let (pw, row_h) = (620.0f32.min(sw - 32.0), if shown > 8 { 22.0 } else { 27.0 });
         let ph = 130.0 + (1 + shown + usize::from(extra > 0)) as f32 * row_h + vote_h;
-        let pics = if self.vote.is_some() { crate::maps::vote_height(pw, sh - 16.0 - ph) } else { 0.0 };
+        // the stick display starts 124 px above the bottom
+        let pics = if self.vote.is_some() { crate::maps::vote_height(pw, sh - 248.0 - ph) } else { 0.0 };
         let ph = ph + pics;
         let (px, py) = ((sw - pw) * 0.5, ((sh - ph) * 0.5).max(4.0));
         let (state, accent) = self.state_text();
