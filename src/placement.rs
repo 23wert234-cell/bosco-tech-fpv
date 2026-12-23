@@ -54,11 +54,12 @@ fn clusters(boxes: &[Landmark], gap: f32) -> Vec<Vec<usize>> {
 }
 
 /// Raw map boxes in, boxes on their ground out: groups that lie mostly
-/// below the surface are lifted onto it as a whole, whatever a mountain
-/// swallows is dropped. Groups on the race course keep their place, the
-/// gates were set around them.
-pub fn settle(raw: Vec<Landmark>, terr: &Terrain, gates: &[Gate]) -> Vec<Landmark> {
-    let mut out = Vec::with_capacity(raw.len());
+/// below the surface are lifted onto it as a whole. Groups on the race course
+/// keep their place, the gates were set around them. The order stays, later
+/// steps depend on it. False: the box sticks in a steep slope and gets no
+/// level site.
+pub fn settle(raw: Vec<Landmark>, terr: &Terrain, gates: &[Gate]) -> Vec<(Landmark, bool)> {
+    let mut out: Vec<(Landmark, bool)> = raw.iter().map(|l| (*l, true)).collect();
     for group in clusters(&raw, 0.4) {
         let (mut all, mut below) = (0.0, 0.0);
         let mut need: Vec<f32> = Vec::new();
@@ -90,8 +91,9 @@ pub fn settle(raw: Vec<Landmark>, terr: &Terrain, gates: &[Gate]) -> Vec<Landmar
             lift = need.get(need.len() / 2).copied().unwrap_or(0.0).max(0.0);
         }
         for &i in &group {
-            let (mut c, sz, col) = raw[i];
+            let (mut c, sz, _) = raw[i];
             c.y += lift;
+            out[i].0 .0 = c;
             if !at_gate(c - sz * 0.5, c + sz * 0.5) {
                 let g = ground_under(terr, c, sz);
                 let (bot, top) = (c.y - sz.y * 0.5, c.y + sz.y * 0.5);
@@ -100,10 +102,9 @@ pub fn settle(raw: Vec<Landmark>, terr: &Terrain, gates: &[Gate]) -> Vec<Landmar
                 let rise = g[22] - g[2];
                 let steep = (rise > sz.y * 0.8 && g[22] - bot > sz.y * 0.6) || rise > 0.55 * sz.x.hypot(sz.z).max(6.0);
                 if covered > if is_crag(&raw[i]) { 16 } else { 9 } || (steep && !is_crag(&raw[i]) && sz.y > 2.0) {
-                    continue;
+                    out[i].1 = false;
                 }
             }
-            out.push((c, sz, col));
         }
     }
     out
@@ -174,21 +175,76 @@ pub fn sync_relief(relief: &mut Mesh, terr: &Terrain) {
     }
 }
 
-/// Last pass over the finished boxes: drop what the ground hides completely
-/// and what hangs in the air with nothing connecting it to the ground.
-pub fn clean_up(boxes: Vec<Landmark>, terr: &Terrain) -> Vec<Landmark> {
-    let seen: Vec<Landmark> = boxes
-        .into_iter()
-        .filter(|l| is_water(l) || ground_under(terr, l.0, l.1)[0] < l.0.y + l.1.y * 0.5 - 0.03)
-        .collect();
-    let mut keep = vec![false; seen.len()];
-    for group in clusters(&seen, 0.6) {
-        let grounded = group.iter().any(|&i| is_water(&seen[i]) || seen[i].0.y - seen[i].1.y * 0.5 < ground_under(terr, seen[i].0, seen[i].1)[24] + 1.5);
-        for i in group {
-            keep[i] = grounded;
+/// Lifted neighbours and dug out sites leave some buildings with nothing under
+/// them. They stay all the same, with their walls drawn down to the new ground.
+pub fn bring_back(boxes: &mut Vec<Landmark>, standing: Vec<Landmark>, terr: &Terrain) {
+    // the same place and base, at any height
+    let key = |l: &Landmark| [l.0.x, l.0.z, l.1.x, l.1.z].map(f32::to_bits);
+    let have: std::collections::HashSet<_> = boxes.iter().map(key).collect();
+    let first = boxes.len();
+    boxes.extend(standing.into_iter().filter(|l| !have.contains(&key(l))));
+    for i in first..boxes.len() {
+        let (c, sz, _) = boxes[i];
+        let (bot, top) = (c.y - sz.y * 0.5, c.y + sz.y * 0.5);
+        let low = ground_under(terr, c, sz)[0] - 0.9;
+        let held = boxes.iter().enumerate().any(|(j, b)| j != i && box_supported_by(c, sz, b.0, b.1));
+        if !held && !is_water(&boxes[i]) && bot > low && bot - low < 30.0 {
+            boxes[i].0.y = (low + top) * 0.5;
+            boxes[i].1.y = top - low;
         }
     }
-    seen.into_iter().zip(keep).filter(|(_, k)| *k).map(|(l, _)| l).collect()
+}
+
+/// Last pass over the finished boxes: drop only what the ground hides completely.
+pub fn clean_up(boxes: Vec<Landmark>, terr: &Terrain) -> Vec<Landmark> {
+    boxes
+        .into_iter()
+        .filter(|l| is_water(l) || ground_under(terr, l.0, l.1)[0] < l.0.y + l.1.y * 0.5 - 0.03)
+        .collect()
+}
+
+/// Groups of boxes that touch nothing below them come down to the ground as a
+/// whole. The few that would then stand in the way of the course go.
+pub fn set_down(boxes: &mut Vec<Landmark>, terr: &Terrain, blocks: impl Fn(Vec3, Vec3) -> bool) {
+    let mut gone = vec![false; boxes.len()];
+    for group in clusters(boxes, 0.6) {
+        if group.iter().any(|&i| is_water(&boxes[i])) {
+            continue;
+        }
+        let gap = |&i: &usize| boxes[i].0.y - boxes[i].1.y * 0.5 - ground_under(terr, boxes[i].0, boxes[i].1)[0];
+        let gap = group.iter().map(gap).fold(f32::INFINITY, f32::min);
+        let down = Vec3::Y * (gap + 0.3);
+        if gap > 0.0 {
+            let bad = group.iter().any(|&i| blocks(boxes[i].0 - down, boxes[i].1));
+            for &i in &group {
+                boxes[i].0 -= down;
+                gone[i] = bad;
+            }
+        }
+    }
+    let mut gone = gone.into_iter();
+    boxes.retain(|_| !gone.next().unwrap());
+    // buildings that only lean on a neighbour get walls down to the ground
+    for i in 0..boxes.len() {
+        let (c, sz, _) = boxes[i];
+        if is_water(&boxes[i]) || sz.x.min(sz.z) < 4.0 || sz.y < 3.0 {
+            continue;
+        }
+        let bot = c.y - sz.y * 0.5;
+        let gap = bot - ground_under(terr, c, sz)[0];
+        if gap < 0.3 || gap > sz.y {
+            continue;
+        }
+        let under = |o: &Landmark| {
+            let (d, h) = ((c - o.0).abs(), (sz + o.1) * 0.5);
+            d.x < h.x && d.z < h.z && d.y < h.y + 0.6 && o.0.y - o.1.y * 0.5 < bot - 0.2
+        };
+        let low = Vec3::Y * (gap + 0.3) * 0.5;
+        if !boxes.iter().enumerate().any(|(j, o)| j != i && under(o)) && !blocks(c - low, sz + low * 2.0) {
+            boxes[i].0 -= low;
+            boxes[i].1 += low * 2.0;
+        }
+    }
 }
 
 /// Gates must stand on the ground, not in it, and in reach of each other.
@@ -301,22 +357,23 @@ mod tests {
         let t = hill(0.0);
         let hall: Landmark = (Vec3::new(50.0, -9.0, 50.0), Vec3::new(20.0, 10.0, 20.0), STONE);
         let hut: Landmark = (Vec3::new(50.0, -2.0, 50.0), Vec3::new(8.0, 4.0, 8.0), STONE);
-        let out = settle(vec![hall, hut], &t, &[]);
+        let out: Vec<Landmark> = settle(vec![hall, hut], &t, &[]).into_iter().map(|b| b.0).collect();
         assert_eq!(out.len(), 2);
         assert!((out[0].0.y - 5.0).abs() < 0.1, "stands on the ground: {:?}", out[0].0);
         assert!((out[1].0.y - out[0].0.y - 7.0).abs() < 1e-3, "the group stays together");
         let gate = Gate { c: Vec3::new(50.0, -5.0, 50.0), yaw: 0.0, flash: 0.0, shape: 0 };
-        assert_eq!(settle(vec![hall], &t, &[gate])[0].0, hall.0);
+        assert_eq!(settle(vec![hall], &t, &[gate])[0].0 .0, hall.0);
     }
 
     #[test]
-    fn houses_inside_a_mountain_go_but_standing_ones_stay() {
+    fn houses_in_a_mountainside_stay_without_a_level_site() {
         let t = hill(1.2);
         let inside: Landmark = (Vec3::new(100.0, 122.0, 0.0), Vec3::new(30.0, 8.0, 30.0), STONE);
-        assert!(settle(vec![inside], &t, &[]).is_empty());
+        let out = settle(vec![inside], &t, &[]);
+        assert!(out.len() == 1 && !out[0].1);
         let t = hill(0.1);
         let fine: Landmark = (Vec3::new(100.0, 14.0, 0.0), Vec3::new(20.0, 9.0, 20.0), STONE);
-        assert_eq!(settle(vec![fine], &t, &[]).len(), 1);
+        assert!(settle(vec![fine], &t, &[])[0].1);
     }
 
     #[test]
@@ -331,13 +388,38 @@ mod tests {
     }
 
     #[test]
-    fn hidden_and_hovering_boxes_are_dropped() {
+    fn buildings_that_lost_their_ground_come_back_on_it() {
+        let t = hill(0.0);
+        let have: Landmark = (Vec3::new(0.0, 3.0, 0.0), Vec3::new(8.0, 6.0, 8.0), STONE);
+        let lost: Landmark = (Vec3::new(60.0, 13.0, 0.0), Vec3::new(8.0, 6.0, 8.0), STONE);
+        let mut l = vec![have];
+        bring_back(&mut l, vec![have, lost], &t);
+        assert_eq!(l.len(), 2);
+        assert!((l[1].0.y + l[1].1.y * 0.5 - 16.0).abs() < 1e-3 && l[1].0.y - l[1].1.y * 0.5 < 0.0, "{:?}", l[1]);
+    }
+
+    #[test]
+    fn floating_groups_come_down_but_not_onto_the_course() {
+        let t = hill(0.0);
+        let b = |x: f32, y: f32| -> Landmark { (Vec3::new(x, y, 0.0), Vec3::new(4.0, 2.0, 4.0), STONE) };
+        let mut l = vec![b(0.0, 1.0), b(0.0, 3.0), b(40.0, 9.0), b(40.0, 11.0), b(80.0, 9.0)];
+        set_down(&mut l, &t, |c, _| c.x > 60.0);
+        let y: Vec<f32> = l.iter().map(|b| (b.0.y * 10.0).round() / 10.0).collect();
+        assert_eq!(y, [1.0, 3.0, 0.7, 2.7]);
+        // leans on the first and hangs 3 m over the ground
+        let mut l = vec![(Vec3::new(0.0, 10.0, 0.0), Vec3::new(8.0, 20.0, 8.0), STONE), (Vec3::new(8.0, 8.0, 0.0), Vec3::new(8.0, 10.0, 8.0), STONE)];
+        set_down(&mut l, &t, |_, _| false);
+        assert!((l[1].0.y + l[1].1.y * 0.5 - 13.0).abs() < 1e-3 && l[1].0.y - l[1].1.y * 0.5 < 0.0, "{:?}", l[1]);
+    }
+
+    #[test]
+    fn only_hidden_boxes_are_dropped() {
         let t = hill(0.0);
         let b = |y: f32, x: f32| -> Landmark { (Vec3::new(x, y, 0.0), Vec3::new(4.0, 2.0, 4.0), STONE) };
         // on the ground, stacked on it, underground, in the air
         let out = clean_up(vec![b(1.0, 0.0), b(3.0, 0.0), b(-3.0, 40.0), b(20.0, 80.0)], &t);
-        assert_eq!(out.len(), 2);
-        assert!(out.iter().all(|l| l.0.x == 0.0));
+        assert_eq!(out.len(), 3);
+        assert!(out.iter().all(|l| l.0.x != 40.0));
     }
 
     #[test]

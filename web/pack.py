@@ -12,7 +12,7 @@ FFMPEG = shutil.which("ffmpeg")
 KEYS = [
     ("Throttle, yaw", "W S, A D"), ("Pitch, roll", "↑ ↓, ← →"), ("Restart", "R"), ("Pause, menu", "Esc"),
     ("Cockpit or chase view", "C"), ("Acro or angle mode", "V"), ("Return home", "H"), ("Arm or disarm", "X"),
-    ("Photo mode", "F2"), ("Record video", "F9"), ("Screenshot", "F12"),
+    ("Fire (Dogfight)", "Space"), ("Photo mode", "F2"), ("Record video", "F9"), ("Screenshot", "F12"),
 ]
 
 

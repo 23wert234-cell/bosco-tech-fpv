@@ -15,6 +15,7 @@ What you get:
   fixed-wing planes
 - Screenshots, video recording and instant replay, on any key or pad button
 - Race mode (gates, timer, medals) and freestyle mode (trick scoring)
+- Dogfights, online or against bots of four levels
 - First-person FPV camera plus chase camera; acro and angle flight
 - A calibration screen at first launch for gamepads and FPV radios
 - Sound from the original game: menu music, propeller, wind, impacts
@@ -201,29 +202,86 @@ last gate or the pad.
 ## Multiplayer
 
 MULTIPLAYER in the menu: set a pilot name and the server address
-(`host:port`), then pick racing, freestyle or kamikaze. Everybody on a server
+(`host:port`), then pick racing, freestyle, kamikaze or dogfight. Everybody on a server
 flies the same map; hold TAB for the pilots, to vote for the next map (1-3) or
 to say something (4-8). Name and address are kept in `multiplayer.json`.
 
-A server for all three modes:
+**Dogfight.** Shoot the others down; 15 kills or the most after 5 minutes win
+the round, then everybody votes for the next map (1-3). `Space` or controller
+button 5 fires, both can be changed in the key binding settings; the browser's
+touch controls have a FIRE button.
+
+- The guns look where the camera looks, so its tilt decides how you attack. The
+  mark shows where the shots end, also in the chase view.
+- The usual gun: 10 shots a second reach 250 m. A hit takes 10 of 100 health, less beyond
+  100 m. Hot guns spread, and lock for 3 seconds after 2 seconds of steady fire:
+  shoot in bursts.
+- After a respawn you are protected for 3 seconds in the air, until your first
+  shot. A crash within 6 seconds of a hit is the shooter's kill.
+- Hold TAB for the scores. Alone the guns work too.
+
+**Loadout.** MULTIPLAYER > LOADOUT (or the last row of SOLO > DOGFIGHT) keeps an
+aircraft of its own for Dogfight and another for Kamikaze. USE GARAGE DRONE, the
+default, flies the one from OPTIONS > DRONES; with OWN DRONE the rows of the garage
+appear, and your garage drone is back when you leave. In Kamikaze this changes
+looks and handling only, the blast is the same for everybody. For Dogfight there is
+also the colour of your tracers and the gun:
+
+| Gun | Damage (of 100) | Shots/s | Reach | |
+|---|---|---|---|---|
+| `BALANCED` | 10, less beyond 100 m | 10 | 250 m | good at everything, best at nothing |
+| `RAPID` | 7, less beyond 60 m | 17 | 160 m | forgives a bad aim; short reach, soon hot |
+| `HEAVY` | 34, less beyond 120 m | 2.2 | 200 m | three hits; a miss costs half a second |
+| `SCATTER` | 8 x 5, less beyond 25 m | 2 | 90 m | hard to miss with up close, useless from afar |
+| `LONG RANGE` | 20, less beyond 300 m | 3.3 | 400 m | precise; the slowest kill close by |
+
+Another gun comes with the next respawn. The server decides about damage, rate and
+heat. An older server only has `BALANCED`. Bots always use that one.
+
+**Bots.** SOLO > DOGFIGHT is the same fight offline, with the same rules, against
+1 to 7 bots of a level and on a map of your choice. It can be paused; the last
+choice is kept. On a server bots can fill the empty places (`MP_BOTS`, off
+unless set): one goes when a pilot joins, and one comes back 3 s after a pilot
+has left. They are called `BOT ...`, are drawn in amber with their level, and
+neither vote nor keep a room open.
+
+Bots fly the same aircraft with the same sticks, guns, heat and health as you, and
+have to see somebody (in front, near by, nothing in between) or hear shots before
+they fight. The levels differ in skill only:
+
+| | |
+|---|---|
+| `EASY` | slow to notice and to turn, wide of the mark, long bursts and long breaks |
+| `MEDIUM` | leads its target a little, dodges now and then, fires in bursts |
+| `HARD` | fast, weaves in an attack, picks its targets, takes cover when hurt |
+| `ACE` | aims well from far, watches its heat, always moving; still has lapses |
+| `MIXED` | some of each |
+
+A server for all modes:
 
 ```sh
 MP_BIND=127.0.0.1:7777 cargo run --release --manifest-path server/Cargo.toml
-docker compose up -d --build     # or one per mode, ports 7777 to 7779
+docker compose up -d --build     # or one per mode, ports 7777 to 7780
 ```
 
 | Server variable | |
 |---|---|
 | `MP_BIND` | address and port, `0.0.0.0:7777` |
-| `MP_MODE` | mode of clients that don't ask for one |
+| `MP_MODE` | mode of clients that don't ask for one (never `DOGFIGHT`) |
 | `MP_WEB_DIR` | also serve these files, e.g. the browser version |
 | `MP_MAX_CONNS`, `MP_MAX_PER_IP` | 512 and 32 connections |
 | `MP_TRUST_PROXY=1` | take addresses from `X-Forwarded-For`; only behind a proxy |
+| `MP_BOTS` | Dogfight: bots join until there are this many pilots, 0 (none) to 8 |
+| `MP_BOT_LEVEL` | `EASY`, `MEDIUM`, `HARD`, `ACE` or `MIXED` (the default) |
+
+The server knows no terrain, so the game of one of the pilots flies the bots. While
+all pilots have games from before the bots, there are none.
 
 The same port speaks plain TCP, WebSocket (`/ws`) and the HTTP calls of older
 games, see [docs/PROTOCOL.md](docs/PROTOCOL.md). In the game
-`TRYP_MP_HOST` (or `TRYP_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`) overrides
-the address and `TRYP_MP=0..2` joins at start.
+`TRYP_MP_HOST` (or `TRYP_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`,
+`_DOGFIGHT`) overrides the address and `TRYP_MP=0..3` joins at start.
+`TRYP_SOLO=3:HARD:Paris` starts a fight against bots.
 
 ## Developer notes
 
@@ -275,8 +333,8 @@ only stay up while air flows over the wing:
 | Start or stop recording | `F9` | `data/videos` |
 | Save the last moments | `F10` | `data/replays` |
 
-Set your own keys or pad buttons in the key binding settings; no pad button is
-set at first. `F10` needs INSTANT REPLAY switched on in VIDEO SETTINGS. It is
+Set your own keys or pad buttons in the key binding settings; only the
+guns have a pad button at first. `F10` needs INSTANT REPLAY switched on in VIDEO SETTINGS. It is
 off by default because it keeps recording while you fly. Videos are AVI files,
 or MP4 if `ffmpeg` is installed, and have no sound.
 
@@ -563,8 +621,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Per-world ground surfaces: every world now renders a real BaseColor
   surface decoded from the game's own bulks (toRGBA bc3/bc1 → 512² PNGs in
   `assets/ground_<world>.png`, mapped by `GROUND_TEX` in main.rs; WinterMood
-  keeps `snow_road`). `ground_lib` is built at boot and `make_world` picks
-  the per-world surface, falling back to grass/cliff when a file is missing.
+  keeps `snow_road`). `load_ground` loads the one of the current world.
 - INVERT PITCH is on by default and flips the AIRFRAME response only: the
   stick overlay keeps drawing the physical stick direction, so the overlay
   never shows a stick moving opposite to the hands.

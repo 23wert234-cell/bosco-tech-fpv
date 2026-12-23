@@ -141,7 +141,11 @@ function make_touch_ui() {
         el.reset = release;
         put();
     });
-    box.querySelectorAll("button").forEach(b => {
+    // button 5, like the right shoulder button of a controller
+    const fire = $("fire"), pull = on => e => { e.preventDefault(); pad.buttons[5] = { pressed: on }; };
+    fire.onpointerdown = pull(true);
+    fire.onpointerup = fire.onpointercancel = pull(false);
+    box.querySelectorAll("button[data-key]").forEach(b => {
         const key = type => e => { e.preventDefault(); canvas.dispatchEvent(new KeyboardEvent(type, { code: b.dataset.key, key: b.dataset.key })); };
         b.onpointerdown = key("keydown");
         b.onpointerup = b.onpointercancel = key("keyup");
@@ -149,6 +153,7 @@ function make_touch_ui() {
     box.hidden = false;
     return { on: false, pad, show(on) {
         this.on = on;
+        pad.buttons = [];
         box.classList.toggle("menu", !on);
         if (on) pad.connected = true;
         else box.querySelectorAll(".stick").forEach(s => s.reset());
@@ -335,7 +340,11 @@ Object.assign(importObject.env, {
         const name = String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
         return /swiftshader|llvmpipe|software|basic render|mali|adreno|powervr/i.test(name) || matchMedia("(pointer: coarse)").matches;
     },
-    plat_flying(on) { if (touch_ui && !!on !== touch_ui.on) touch_ui.show(!!on); },
+    plat_flying(on, guns) {
+        if (!touch_ui) return;
+        $("fire").hidden = !guns;
+        if (!!on !== touch_ui.on) touch_ui.show(!!on);
+    },
     plat_pad(i, axes, buttons) {
         if (i === 0) pads = all_pads();
         const g = pads[i];

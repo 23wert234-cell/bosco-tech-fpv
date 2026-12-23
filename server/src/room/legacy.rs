@@ -51,7 +51,7 @@ impl World {
         let id = match self.rooms[mode as usize].find_old(old) {
             Some(id) => id,
             None => {
-                let id = self.join(mode, 0, &format!("PILOT {:04X}", old & 0xffff), CRAFT, Arc::new(Out::nobody()), now).ok()?;
+                let id = self.join(mode, 0, &format!("PILOT {:04X}", old & 0xffff), CRAFT, 0, [0; 2], Arc::new(Out::nobody()), now).ok()?;
                 self.rooms[mode as usize].players.get_mut(&id)?.old = Some(Old { id: old, seen: now });
                 id
             }
@@ -159,7 +159,7 @@ mod tests {
     }
 
     fn native(w: &mut World, mode: u8, key: u64, now: u32) -> u16 {
-        let id = w.join(mode, key, "NEW", [0; 11], Arc::new(Out::default()), now).unwrap();
+        let id = w.join(mode, key, "NEW", [0; 11], 0, [0; 2], Arc::new(Out::default()), now).unwrap();
         let epoch = w.rooms[mode as usize].epoch;
         w.message(mode, id, C2S::State(State { t: now, epoch, pos: [6.0, 5.0, 0.0], rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() }), now);
         id

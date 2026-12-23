@@ -30,7 +30,7 @@ unsafe extern "C" {
     fn plat_ready();
     fn plat_was_hidden() -> bool;
     fn plat_slow_gpu() -> bool;
-    fn plat_flying(on: bool);
+    fn plat_flying(on: bool, guns: bool);
     fn plat_pad(i: usize, axes: *mut f32, buttons: *mut u32) -> i32;
     fn plat_pad_name(i: usize) -> i32;
     fn plat_ws_open(url: *const u8, n: usize) -> u32;
@@ -293,14 +293,15 @@ pub fn first_run(mut o: super::Opts) -> super::Opts {
 }
 
 /// Once per frame: controllers into the statics the Linux thread fills on the
-/// desktop. `flying` shows the touch sticks. True when the page was hidden since the last frame.
-pub fn frame(flying: bool) -> bool {
+/// desktop. `flying` shows the touch sticks, `guns` their
+/// trigger. True when the page was hidden since the last frame.
+pub fn frame(flying: bool, guns: bool) -> bool {
     use super::{PAD_BTNS, PAD_MAX, PAD_RANGE, PAD_RAW};
     use ::std::sync::atomic::Ordering::Relaxed;
     thread_local! {
         static LAST: RefCell<[Option<([i16; 8], u32)>; 4]> = const { RefCell::new([None; 4]) };
     }
-    unsafe { plat_flying(flying) };
+    unsafe { plat_flying(flying, guns) };
     let mut open = 0;
     LAST.with_borrow_mut(|last| {
         for (i, last) in last.iter_mut().enumerate() {

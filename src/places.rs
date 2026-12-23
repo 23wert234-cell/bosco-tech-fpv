@@ -203,6 +203,8 @@ struct Tris {
     squares: Vec<(u32, i32, i32)>,
     first: Vec<u32>,
     list: Vec<u32>,
+    /// highest point of every cell, buildings too
+    tops: Vec<f32>,
 }
 
 const BIN: f32 = 8.0;
@@ -274,7 +276,31 @@ impl Tris {
                 at[c] += 1;
             });
         }
-        (self.first, self.list) = (first, list);
+        let row = (side * TC) as usize;
+        let mut tops = vec![f32::MIN; row * row];
+        for t in &self.t {
+            let (x0, x1, z0, z1, ..) = cells(t);
+            let top = tri(t).iter().fold(f32::MIN, |a, p| a.max(p.y));
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    let c = &mut tops[z as usize * row + x as usize];
+                    *c = c.max(top);
+                }
+            }
+        }
+        (self.first, self.list, self.tops) = (first, list, tops);
+    }
+
+    /// A triangle comes closer to a point than `r`.
+    fn touches(&self, p: Vec3, r: f32) -> bool {
+        self.gap(p, r) < r
+    }
+
+    /// Distance to the nearest triangle, at most `r`.
+    fn gap(&self, p: Vec3, r: f32) -> f32 {
+        let mut d = r;
+        self.near(p, r, |i| d = d.min(p.distance(closest_on_triangle(p, self.corners(i)))));
+        d
     }
 
     fn corners(&self, i: u32) -> [Vec3; 3] {
@@ -981,6 +1007,11 @@ impl Place {
         p.mesh_build();
         p.mesh_far();
         p.tris.sort(half);
+        for (k, top) in p.tris.tops.iter_mut().enumerate() {
+            let at = k / n * (n + 1) + k % n;
+            let g = [at, at + 1, at + n + 1, at + n + 2].map(|i| p.ground[i]);
+            *top = g.into_iter().fold(*top, f32::max);
+        }
         p
     }
 
@@ -1402,25 +1433,113 @@ impl Place {
         self.grid(x, z)
     }
 
+    /// Is the ground here one of the triangles? At the edge of a square of rock
+    /// they end a little early, and the grid goes on.
+    fn meshed(&self, x: f32, z: f32) -> bool {
+        self.is_rock(x, z) && self.tris.below(x, z, f32::MAX, false).is_some()
+    }
+
     fn in_cave(&self, p: Vec3) -> bool {
         self.plan.caves.iter().any(|(line, r)| {
             line.windows(2).any(|w| {
                 let q = closest_on_segment(p, w[0], w[1]);
-                vec2(p.x - q.x, p.z - q.z).length() < r + 0.6 && p.y > q.y - 1.0 && p.y < q.y + r * 3.0
+                vec2(p.x - q.x, p.z - q.z).length() < r + 0.6 && p.y > q.y - 1.0 && p.y < q.y + r * 2.3
             })
         })
     }
 
     fn floor(&self, p: Vec3) -> f32 {
         let built = self.tris.below(p.x, p.z, p.y + 0.3, true);
-        if self.is_rock(p.x, p.z) || self.in_cave(p) {
+        if self.in_cave(p) || self.meshed(p.x, p.z) {
             return built.unwrap_or(-20.0);
         }
         built.unwrap_or(f32::MIN).max(self.grid(p.x, p.z))
     }
 
     fn is_solid(&self, p: Vec3) -> bool {
-        (!self.is_rock(p.x, p.z) && !self.in_cave(p) && p.y < self.grid(p.x, p.z)) || self.tris.inside(p)
+        (p.y < self.grid(p.x, p.z) && !self.meshed(p.x, p.z) && !self.in_cave(p)) || self.tris.inside(p)
+    }
+
+    /// Nothing within `r` of a spot is higher than this.
+    fn peak(&self, x: f32, z: f32, r: f32) -> f32 {
+        let g = |v: f32| ((v + self.plan.half) / CELL).clamp(0.0, self.n as f32 - 1.0) as usize;
+        let (x0, x1) = (g(x - r), g(x + r));
+        (g(z - r)..=g(z + r)).flat_map(|j| &self.tris.tops[j * self.n + x0..=j * self.n + x1]).fold(f32::MIN, |a, &b| a.max(b))
+    }
+
+    /// Nothing to bump into between two corners. Looks at whole boxes of
+    /// triangles, so it may say no too often.
+    fn is_free(&self, lo: Vec3, hi: Vec3) -> bool {
+        let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+        if lo.y > self.peak(mid.x, mid.z, half.x.max(half.z)) {
+            return true;
+        }
+        let mut any = false;
+        // as far as `push_out` looks for the way out
+        self.tris.near(mid, half.max_element() + 1.2, |_| any = true);
+        !any && !self.tris.inside(mid)
+    }
+
+    /// Last free point on the way from `a` to `b`, if something is in between.
+    fn stop(&self, a: Vec3, b: Vec3) -> Option<Vec3> {
+        if let Some(t) = self.tris.hit(a, b) {
+            return Some(a.lerp(b, (t - 0.03 / a.distance(b).max(0.03)).max(0.0)));
+        }
+        // from above plain ground to below the ground of a square of rock:
+        // that way leads past the edge of both
+        let slip = self.is_rock(b.x, b.z) && !self.is_rock(a.x, a.z) && self.tris.inside(b);
+        let y = if slip { self.height(b.x, b.z) + 0.05 } else { f32::MAX };
+        (y - b.y < a.distance(b) + 0.5).then(|| b.with_y(y))
+    }
+
+    /// How far a shot or a look gets.
+    fn ray(&self, from: Vec3, dir: Vec3, max: f32) -> f32 {
+        if self.is_solid(from) {
+            return 0.0;
+        }
+        let mut t = self.tris.hit(from, from + dir * max).map_or(max, |k| k * max);
+        // the plain ground isn't made of these triangles
+        let rock = |t: f32| self.is_rock(from.x + dir.x * t, from.z + dir.z * t);
+        let under = |t: f32| {
+            let p = from + dir * t;
+            p.y < self.grid(p.x, p.z) && !self.meshed(p.x, p.z) && !self.in_cave(p)
+        };
+        let mut a = 0.0;
+        while a < t {
+            let mut b = (a + 1.0f32).min(t);
+            if under(b) {
+                for _ in 0..6 {
+                    let m = (a + b) * 0.5;
+                    if under(m) { b = m } else { a = m }
+                }
+                t = a;
+                break;
+            }
+            // just below the ground where the squares of rock begin
+            if rock(b) && !rock(a) && self.tris.inside(from + dir * b) {
+                t = a;
+                break;
+            }
+            a = b;
+        }
+        t
+    }
+
+    /// Is something within `r` of the short way from `a` to `b`, or the
+    /// ground less than `low` below it?
+    fn blocks(&self, a: Vec3, b: Vec3, r: f32, low: f32) -> bool {
+        let (mid, half) = ((a + b) * 0.5, a.distance(b) * 0.5);
+        if a.y.min(b.y) - low.max(r) > self.peak(mid.x, mid.z, half + r) {
+            return false;
+        }
+        let deep = |p: Vec3| self.is_solid(p) || p.y - low < self.floor(p) || self.streams(p - Vec3::Y * low);
+        if deep(b) || deep(mid) || self.tris.hit(a, b).is_some() {
+            return true;
+        }
+        // one that is too close already may get away from there
+        let r = r.min(self.tris.gap(a, r) * 0.95);
+        let n = (2.0 * half / (r * 1.4).max(0.4)).ceil().max(1.0) as usize;
+        r > 0.0 && (1..=n).any(|k| self.tris.touches(a.lerp(b, k as f32 / n as f32), r))
     }
 
     fn streams(&self, p: Vec3) -> bool {
@@ -1520,6 +1639,14 @@ pub mod solid {
     pub fn floor(at: Vec3) -> Option<f32> {
         voxel::floor(at).or_else(|| with(|p| p.floor(at)))
     }
+    /// Nothing within `r` of a spot is higher than this.
+    pub fn peak(x: f32, z: f32, r: f32) -> Option<f32> {
+        voxel::peak(x, z, r).or_else(|| with(|p| p.peak(x, z, r)))
+    }
+    /// Nothing solid reaches into the box between two corners.
+    pub fn is_free(lo: Vec3, hi: Vec3) -> bool {
+        voxel::is_free(lo, hi) && with(|p| p.is_free(lo, hi)).unwrap_or(true)
+    }
     pub fn is_solid(at: Vec3) -> bool {
         voxel::is_solid(at) || with(|p| p.is_solid(at)).unwrap_or(false)
     }
@@ -1528,13 +1655,36 @@ pub mod solid {
     }
     /// Last free point on the way from `a` to `b`, if something is in between.
     pub fn stop_at(a: Vec3, b: Vec3) -> Option<Vec3> {
-        voxel::stop_at(a, b).or_else(|| with(|p| p.tris.hit(a, b)).flatten().map(|t| a.lerp(b, (t - 0.03 / a.distance(b).max(0.03)).max(0.0))))
+        voxel::stop_at(a, b).or_else(|| with(|p| p.stop(a, b)).flatten())
     }
 }
 
 /// Ground under a free point of a place, the top of the rock for a point in it.
 pub fn below(p: Vec3) -> Option<f32> {
     with(|q| if q.is_solid(p) { q.height(p.x, p.z) } else { q.floor(p) })
+}
+
+/// Where an aircraft that was at `a` may be instead of `b`. Being pushed out
+/// of one wall must not end behind another one.
+pub fn held(a: Vec3, b: Vec3) -> Vec3 {
+    with(|p| {
+        let q = p.stop(a, b).unwrap_or(b);
+        // nor under the turf beside a rock
+        let deep = p.grid(q.x, q.z) - q.y;
+        if (0.0..1.5).contains(&deep) && !p.meshed(q.x, q.z) && !p.in_cave(q) { q + Vec3::Y * (deep + 0.05) } else { q }
+    })
+    .unwrap_or(b)
+}
+
+/// Free way of a shot in a real place, up to `max`.
+pub fn ray(from: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+    with(|p| p.ray(from, dir, max))
+}
+
+/// Something in the way of a pilot who wants `r` metres around and `low`
+/// below; None in other worlds.
+pub fn blocks(a: Vec3, b: Vec3, r: f32, low: f32) -> Option<bool> {
+    with(|p| p.blocks(a, b, r, low))
 }
 
 /// Which way is up on the ground at (x, z); None outside rock. A drone on
@@ -1593,6 +1743,23 @@ pub fn outer_water() -> Vec<Mesh> {
 pub fn obstacles() -> Option<Vec<Obstacle>> {
     with(|p| p.plan.trees.iter().map(|&(p, r, sp)| Obstacle::new(p, r, sp)).collect())
 }
+
+/// Kamikaze: gives every vehicle and target bot a round on open, fairly level
+/// ground; around the pad there are cliffs, a river and houses. The rounds are
+/// a table, so that all games of a room have the same ones.
+pub fn park(targets: &mut [KamiTarget], terr: &Terrain) {
+    let Some(kind) = with(|p| p.kind) else { return };
+    for (t, &(x, z, r)) in targets.iter_mut().zip(ROUNDS[kind]) {
+        t.center = Vec3::new(x as f32, 0.0, z as f32);
+        t.center.y = terr.height(t.center.x, t.center.z);
+        (t.rx, t.rz) = (r as f32, r as f32);
+        t.speed = t.speed.min((20.0 * t.rx).sqrt());
+        update_target_pose(t, terr);
+    }
+}
+
+/// Centre and radius. Made by `cargo test find_rounds -- --ignored`.
+const ROUNDS: [&[(i16, i16, i16)]; 3] = include!("places/rounds.in");
 
 /// Woods beyond the reach of most flights: only drawn.
 pub fn outer_trees(pal: &Palette) -> Option<[nature::Geo; 4]> {
@@ -2040,7 +2207,7 @@ mod tests {
 
     /// Run with a world built, in map order; the lock keeps the shared
     /// "last place" from being rebuilt for every test.
-    fn each(f: impl Fn(&str, &Place, &[Gate])) {
+    fn each(mut f: impl FnMut(&str, &Place, &[Gate])) {
         for w in WORLDS {
             if std::env::var("PL_ONLY").is_ok_and(|o| o != w) {
                 continue;
@@ -2157,6 +2324,95 @@ mod tests {
         });
     }
 
+    /// Why a vehicle can't drive a round; `trees` are the ones it must avoid.
+    fn bad_round(p: &Place, c: Vec2, r: f32, trees: bool, loose: f32) -> bool {
+        let pad = vec2(active_pad().0.x, active_pad().0.z);
+        let n = (r * 1.6) as usize;
+        let at = |k: usize, off: f32| c + Vec2::from_angle(k as f32 / n as f32 * std::f32::consts::TAU) * (r + off);
+        let home = p.height(c.x, c.y) - active_pad().0.y;
+        if home.abs() > 30.0 || c.distance(pad) < r + 24.0 || c.abs().max_element() + r > p.plan.half - 30.0 {
+            return true;
+        }
+        // as far to the side as one that flees gets
+        let side = if r > 13.0 { 8.0 } else { 0.0 };
+        [-side, 0.0, side].iter().any(|&off| {
+            (0..n).any(|k| {
+                let (a, b) = (at(k, off), at(k + 1, off));
+                let (y, z) = (p.height(a.x, a.y), p.height(b.x, b.y));
+                let q = Vec3::new(a.x, y, a.y);
+                (y - z).abs() > 0.42 * loose * a.distance(b)
+                    || (p.height(a.x + 1.5, a.y) - p.height(a.x - 1.5, a.y)).hypot(p.height(a.x, a.y + 1.5) - p.height(a.x, a.y - 1.5)) > 1.3 * loose
+                    || p.blocks(q + Vec3::Y * 6.0, q + Vec3::Y * 1.9, 1.8, 0.0)
+                    || p.streams(q + Vec3::Y * 0.1)
+                    || (p.floor(q + Vec3::Y * 1.5) - y).abs() > 0.3
+                    || (p.kind == 1 && y < 3.0)
+                    || trees && p.plan.trees.iter().any(|t| vec2(t.0.x, t.0.z).distance(a) < t.1 * 0.7 + 1.0)
+            })
+        })
+    }
+
+    #[test]
+    #[ignore]
+    fn find_rounds() {
+        let mut out = String::from("[\n");
+        each(|w, p, _| {
+            let (pad, mut seed, mut done) = (active_pad().0, 7i32, Vec::<(Vec2, f32)>::new());
+            let mut rnd = || {
+                seed += 1;
+                hash3(seed, 5, 9)
+            };
+            out += "    &[";
+            for i in 0..net::proto::TARGETS as usize {
+                let small = (12..18).contains(&i) || i >= 24;
+                let found = (0..60_000).find_map(|k| {
+                    let k = k as f32 / 60_000.0;
+                    let r = if small { 7.0 + 5.0 * rnd() } else { mix(20.0, 14.0, k) + 22.0 * rnd() * (1.0 - k) };
+                    let c = vec2(pad.x, pad.z) + Vec2::from_angle(rnd() * std::f32::consts::TAU) * (30.0 + (120.0 + 430.0 * k) * rnd());
+                    let (c, r) = (c.round(), r.round());
+                    let apart = done.iter().all(|d| d.0.distance(c) > if k < 0.5 { 0.8 * (d.1 + r) } else { 12.0 });
+                    (apart && !bad_round(p, c, r, k < 0.6, 1.0 + 0.4 * k)).then_some((c, r))
+                });
+                let (c, r) = found.unwrap_or_else(|| panic!("{w}: no round for {i}"));
+                done.push((c, r));
+                out += &format!("({}, {}, {}), ", c.x, c.y, r);
+            }
+            out += "],\n";
+            println!("T {w}: farthest {:.0} m", done.iter().map(|d| d.0.distance(vec2(pad.x, pad.z))).fold(0.0, f32::max));
+        });
+        std::fs::write("src/places/rounds.in", out + "]\n").unwrap();
+    }
+
+    #[test]
+    fn kamikaze_targets_have_open_ground() {
+        each(|w, p, _| {
+            assert_eq!(ROUNDS[p.kind].len(), net::proto::TARGETS as usize);
+            for &(x, z, r) in ROUNDS[p.kind] {
+                assert!(!bad_round(p, vec2(x as f32, z as f32), r as f32, false, 1.4), "{w}: round at {x} {z}, radius {r}");
+            }
+            let mut terr = Terrain { h: p.ground.clone() };
+            let mut l = spawn_kamikaze_targets(active_pad().0, &terr, 5);
+            let wet = |q: Vec3| p.streams(q) || p.kind == 1 && q.y < 1.0;
+            for _ in 0..600 {
+                step_kamikaze_targets(&mut l, &terr, 0.1);
+                for t in &l {
+                    assert!(!solid::is_solid(t.pos + Vec3::Y) && !wet(t.pos), "{w}: {:?} at {:.0}", t.kind, t.pos);
+                    assert!((t.pos.y - terr.under(t.pos + Vec3::Y * 0.5)).abs() < 2.5, "{w}: {:?} hangs at {:.2}, height {} floor {} solid {} rock {}", t.kind, t.pos, p.height(t.pos.x, t.pos.z), p.floor(t.pos), p.is_solid(t.pos + Vec3::Y * 0.5), p.is_rock(t.pos.x, t.pos.z));
+                }
+            }
+            // a blast gets the vehicle and the tree, not the ground
+            let (was, at) = (terr.h.clone(), l[0].pos);
+            let mut trees = obstacles().unwrap();
+            trees[0].p = at + Vec3::X * 2.0;
+            let mut relief = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
+            let mut rocks = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
+            let n = kamikaze_detonate_world(
+                at, &mut Vec::new(), &mut Vec::new(), &mut 3, &mut trees, &mut [], &mut p.plan.water.clone(), &mut Vec::new(), &mut Vec::new(), &mut l,
+                &mut rocks, &mut terr, &mut relief, None, None, &mut Vec::new(), false, 0.0, &mut false, &mut false,
+            );
+            assert!(n >= 2 && !l[0].alive && trees[0].broken() && terr.h == was, "{w}: {n}");
+        });
+    }
+
     #[test]
     fn nothing_floats_or_drowns() {
         each(|w, p, _| {
@@ -2170,6 +2426,18 @@ mod tests {
             let n = p.tris.built as usize;
             assert!(p.tris.t.len() > n + 1000, "{w}: no buildings");
             assert!(p.parts.iter().all(|m| m.mesh.vertices.len() < 65_536 && m.mesh.vertices.iter().all(|v| v.position.is_finite())));
+            // no strip without ground where grid and rock meet
+            for s in (0..p.rock.len()).filter(|&s| p.rock[s]) {
+                let o = p.corner(s);
+                for k in 0..64 {
+                    let (a, b) = (k as f32 * 0.5 + 0.13, 0.02 + 0.5 * hash3(k, s as i32, 4));
+                    for q in [vec2(a, b), vec2(a, TILE - b), vec2(b, a), vec2(TILE - b, a)] {
+                        let q = o + q;
+                        let (h, f) = (p.height(q.x, q.y), p.floor(Vec3::new(q.x, p.height(q.x, q.y) + 0.2, q.y)));
+                        assert!((h - f).abs() < 0.6 || f > h, "{w}: at {q} the ground is {h}, the floor {f}");
+                    }
+                }
+            }
             // the ground is closed: from high above one always lands on it
             for k in 0..4000 {
                 let (x, z) = (hash3(k, 1, 1), hash3(k, 2, 1));

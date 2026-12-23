@@ -938,12 +938,29 @@ fn grow_boulder(g: &mut Geo, o: &Obstacle, pal: &Palette) {
 
 type Span = (i32, i32);
 
-/// Every tree and boulder of a world at every LOD, uploaded once. A frame
-/// only picks index ranges.
+/// Many plants in one vertex buffer. Any of them go into a single draw call:
+/// their indices are gathered every frame.
+struct Plants {
+    verts: StaticVertices,
+    index: Vec<u32>,
+}
+
+impl Plants {
+    fn new(g: Geo, tex: &Texture2D) -> Self {
+        Plants { verts: StaticVertices::new(&g.v, Some(tex.clone())), index: g.i }
+    }
+
+    fn draw(&self, spans: impl Iterator<Item = Span>) {
+        let picked: Vec<u32> = spans.flat_map(|(a, n)| &self.index[a as usize..(a + n) as usize]).copied().collect();
+        self.verts.draw(&picked);
+    }
+}
+
+/// Every tree and boulder of a world at every LOD, uploaded once.
 pub struct ScatterMesh {
-    trees: Option<StaticRanges>,
-    boulders: Option<StaticRanges>,
-    shadows: Option<StaticRanges>,
+    trees: Plants,
+    boulders: Plants,
+    shadows: Plants,
     /// per obstacle: near, mid and far model (boulders use one)
     spans: Vec<[Span; 3]>,
     shade: Vec<Span>,
@@ -1046,7 +1063,7 @@ pub struct ScatterPick {
 impl ScatterMesh {
     pub fn new(obstacles: &[Obstacle], pal: &Palette, terr: &Terrain, world_id: u32, tier: usize, tex: &Texture2D, rock: &Texture2D) -> Self {
         let (t, b, s, spans, shade) = build_scatter(obstacles, pal, terr, tier);
-        ScatterMesh { trees: t.upload(tex), boulders: b.upload(rock), shadows: s.upload(tex), spans, shade, key: (world_id, tier, pal.sun) }
+        ScatterMesh { trees: Plants::new(t, tex), boulders: Plants::new(b, rock), shadows: Plants::new(s, tex), spans, shade, key: (world_id, tier, pal.sun) }
     }
 
     pub fn is_for(&self, world_id: u32, tier: usize, pal: &Palette) -> bool {
@@ -1074,30 +1091,23 @@ impl ScatterMesh {
     }
 
     pub fn draw_boulders(&self, pick: &ScatterPick) {
-        if let Some(m) = &self.boulders {
-            m.draw(&pick.boulders);
-        }
+        self.boulders.draw(pick.boulders.iter().copied());
     }
 
     pub fn draw_shadows(&self, pick: &ScatterPick) {
-        if let Some(m) = &self.shadows {
-            m.draw(&pick.shadows);
-        }
+        self.shadows.draw(pick.shadows.iter().copied());
     }
 
     /// nearest first, so hidden leaves behind them are rejected early
     pub fn draw_trees(&self, pick: &mut ScatterPick) {
         pick.trees.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some(m) = &self.trees {
-            m.draw(&pick.trees.iter().map(|t| t.1).collect::<Vec<_>>());
-        }
+        self.trees.draw(pick.trees.iter().map(|t| t.1));
     }
 
     /// one tree or boulder on its own: toppled, or shaking from a hit
     pub fn draw_one(&self, i: usize, o: &Obstacle) {
-        if let Some(m) = if o.tree { &self.trees } else { &self.boulders } {
-            m.draw(&self.spans[i][0..1]);
-        }
+        let m = if o.tree { &self.trees } else { &self.boulders };
+        m.draw(std::iter::once(self.spans[i][0]));
     }
 }
 
@@ -1628,16 +1638,7 @@ uniform vec3 SkyColor;
 // time, quality 0..2, night 0/1, wind
 uniform vec4 WatCfg;
 
-float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-// slope of one travelling wave
+//NOISE
 vec2 wave(vec2 p, vec2 dir, float len, float speed, float amp) {
     return dir * (cos(dot(p, dir) * (6.2832 / len) + WatCfg.x * speed) * amp);
 }
@@ -1708,7 +1709,7 @@ void main() {
 }
 "#;
 
-pub fn load_water_material() -> Option<Material> {
+pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -1730,10 +1731,11 @@ pub fn load_water_material() -> Option<Material> {
             UniformDesc::new("SkyColor", UniformType::Float3),
             UniformDesc::new("WatCfg", UniformType::Float4),
         ],
-        ..Default::default()
+        textures: vec!["Noise".to_string()],
     };
     let vs = FOG_VS.replace("varying lowp vec2 uv", "varying highp vec2 uv");
-    load_material(ShaderSource::Glsl { vertex: &vs, fragment: WATER_FS }, params)
+    load_material(ShaderSource::Glsl { vertex: &vs, fragment: &WATER_FS.replace("//NOISE", NOISE_GLSL) }, params)
+        .inspect(|m| m.set_texture("Noise", noise.clone()))
         .map_err(|e| eprintln!("water: material failed ({e:?})"))
         .ok()
 }
