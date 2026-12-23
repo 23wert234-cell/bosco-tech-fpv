@@ -126,7 +126,7 @@ impl World {
     pub fn old_blast(&mut self, mode: u8, old: u32, world: u32, pos: [f32; 3], now: u32) -> String {
         let r = &mut self.rooms[mode as usize];
         if let Some(id) = r.find_old(old).filter(|_| world == hash(&r.vote.current, mode) && pos.iter().all(|x| x.is_finite())) {
-            r.on_blast(id, pos, MASK_UNKNOWN, now);
+            r.on_blast(id, pos, MASK_UNKNOWN, LOOK_PLAIN, now);
         }
         format!("{{\"seq\":{}}}\n", r.blast_seq)
     }
@@ -179,10 +179,10 @@ mod tests {
         let room = hash("QuarryValley", 2);
         assert_eq!(w.old_blast(2, 0xabcd_1234, room, [1.0, 5.0, 0.0], 1200), "{\"seq\":1}\n");
         let msgs = w.rooms[2].players[&new].out.q.lock().unwrap().msgs.iter().filter_map(|m| S2C::decode(&m.1)).collect::<Vec<_>>();
-        assert_eq!(msgs.iter().filter(|m| matches!(m, S2C::Blast { mask: MASK_UNKNOWN, old: false, .. })).count(), 1);
+        assert_eq!(msgs.iter().filter(|m| matches!(m, S2C::Blast { mask: MASK_UNKNOWN, old: false, look: LOOK_PLAIN, .. })).count(), 1);
         assert!(msgs.iter().any(|m| matches!(m, S2C::Hit { victim, .. } if *victim == new)));
         // a new pilot's reaches the old one, under the number of its aircraft
-        w.message(2, new, C2S::Blast { pos: [6.5, 5.0, 0.0], mask: 0 }, 9000);
+        w.message(2, new, C2S::Blast { pos: [6.5, 5.0, 0.0], mask: 0, look: [6, 2] }, 9000);
         let log = w.old_blasts(2, room, 1);
         assert_eq!(log, format!("{{\"seq\":2,\"blasts\":[{{\"seq\":2,\"id\":{new},\"x\":6.500,\"y\":5.000,\"z\":0.000}}]}}\n"));
         assert!(w.old_blasts(2, room, 0).contains("\"id\":2882343476"));

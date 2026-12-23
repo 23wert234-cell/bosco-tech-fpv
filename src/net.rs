@@ -760,6 +760,8 @@ pub struct RemoteBlast {
     /// from before we came: no fireworks
     pub old: bool,
     pub pos: Vec3,
+    /// how its pilot wants it to look
+    pub look: boom::Style,
     mask: u32,
 }
 
@@ -1080,9 +1082,9 @@ impl NetClient {
             }
             S2C::Race { round, phase, at } => self.race = (round, phase, at),
             S2C::Standings { list, .. } => self.standings = list,
-            S2C::Blast { id, old, pos, mask } => {
+            S2C::Blast { id, old, pos, mask, look: [kind, size] } => {
                 if id != self.id || old {
-                    self.blasts.push_back(RemoteBlast { old, pos: pos.into(), mask });
+                    self.blasts.push_back(RemoteBlast { old, pos: pos.into(), look: boom::Style { kind, size }.known(), mask });
                 }
             }
             S2C::Hit { victim, by } => {
@@ -1309,13 +1311,13 @@ impl NetClient {
     }
 
     /// Kamikaze: our own explosion. Vehicles it destroyed have just started
-    /// their respawn time.
-    pub fn send_blast(&mut self, pos: Vec3, targets: &[KamiTarget]) {
+    /// their respawn time. `look`: as it was drawn here, never RANDOM.
+    pub fn send_blast(&mut self, pos: Vec3, look: boom::Style, targets: &[KamiTarget]) {
         self.shown.insert(pos.to_array().map(f32::to_bits));
         if self.on_map() {
             let gone = |t: &KamiTarget| !t.alive && t.respawn_t == KAMIKAZE_TARGET_RESPAWN_S;
             let mask = targets.iter().take(TARGETS as usize).enumerate().fold(0, |m, (i, t)| m | (gone(t) as u32) << i);
-            self.send(C2S::Blast { pos: pos.into(), mask });
+            self.send(C2S::Blast { pos: pos.into(), mask, look: [look.kind, look.size] });
         }
     }
 
@@ -1926,22 +1928,23 @@ mod tests {
         assert!((c.start_in().unwrap() - 5.0).abs() < 0.2);
 
         let mut c = joined(2);
-        let blast = |id, old| S2C::Blast { id, old, pos: [1.0; 3], mask: 2 };
+        let blast = |id, old| S2C::Blast { id, old, pos: [1.0; 3], mask: 2, look: [boom::CONFETTI, 2] };
         c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11], arms: None });
         c.message(1.0, blast(9, true));
         assert!(c.next_blast().is_none(), "the map isn't loaded yet");
         c.loaded("Paris", &[]);
-        assert!(c.next_blast().is_some_and(|b| b.old));
+        assert!(c.next_blast().is_some_and(|b| b.old && b.look == boom::Style { kind: boom::CONFETTI, size: 2 }));
         c.message(1.0, blast(7, false));
         assert!(c.next_blast().is_none(), "our own");
         // back after a lost connection: only what was missed
-        c.send_blast(Vec3::splat(2.0), &[]);
+        c.send_blast(Vec3::splat(2.0), boom::Style::PLAIN, &[]);
         c.message(1.0, S2C::Welcome { version: VERSION, id: 7, mode: 2, now: 1000 });
         c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11], arms: None });
         for x in [1.0, 2.0, 3.0] {
-            c.message(1.0, S2C::Blast { id: 9, old: true, pos: [x; 3], mask: 0 });
+            c.message(1.0, S2C::Blast { id: 9, old: true, pos: [x; 3], mask: 0, look: [200, 9] });
         }
-        assert_eq!(c.next_blast().map(|b| b.pos.x), Some(3.0));
+        // a type and a size of some later version
+        assert_eq!(c.next_blast().map(|b| (b.pos.x, b.look)), Some((3.0, boom::Style::PLAIN)));
         assert!(c.next_blast().is_none());
         c.message(1.0, S2C::Hit { victim: 7, by: 9 });
         assert_eq!(c.take_hit().as_deref(), Some("ACE"));
