@@ -17,7 +17,7 @@ pub mod solid;
 #[allow(dead_code)]
 #[path = "../server/src/votes.rs"]
 mod votes;
-pub use votes::MAPS;
+pub use votes::{allowed, MAPS};
 use room::{Out, World};
 
 const MODE: u8 = 3;
