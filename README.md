@@ -1735,22 +1735,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Hook: TRYP_TRAIN_T=<s> pins the train clock for headless shots. The log line `rail: crossing at ...` gives the spot.
 - Test: one train per period, arms fully down when the train arrives, lamps flashing beforehand, the crossing open and dark otherwise, the track at right angles to the leg, and the track mesh fits u16.
 
-## Round 71: detailed city facades and roof crowns (#216)
-
-- Near detail: city buildings within 150 m of the camera get real windows on the faces turned toward you.
-  - Each window has a frame standing 26 cm proud of the facade, shaded reveals down to the glass, and a sill slab with a lit top and a shaded nose.
-  - On blocks with glass window bands, each band becomes a framed ribbon row. Other buildings get one row per 3 m floor.
-  - The detail is rebuilt every 25 m of camera travel and capped at 240k vertices, in u16-safe batches (`MeshBatch`).
-- Day: the glass is non-emissive and dark, with a sky-coloured fresnel sheen at grazing angles.
-- Night, per window:
-  - warm lamps across a spread of colour temperatures, plus the odd cool TV-blue room
-  - about one lit room in five has its curtain half drawn
-  - some dark rooms show a figure against a dim lamp; the rest are dark glass
-- Near buildings drop the printed grid texture. Beyond 150 m the flat #107 grid (night) or the plain facade (day) stays, which is the LOD fallback.
-- Roof crowns: every open flat roof gets a parapet, one to three plant boxes, and on about a third of the wider roofs a timber water tank on legs. Roofs already capped by a mansard or tier are skipped.
-- Frame time: headless Paris at night, race to frame 600, took 32.4 s with the detail on and 31.7 s with it off (TRYP_FACADES=0), about +2 %.
-- Tests: near-only placement, frames proud of the facade, non-emissive day glass, mixed night states, parapets unless covered, rows following glass bands.
-
 ## Round 72: living forests (#215)
 
 - Ages: trees now scatter in four ages, sapling (0.5x), young (0.75x), mature (1x) and overgrown (1.3x). The age comes from a stable per-position hash (`tree_age_at`), so the collision radius scales with it and stays honest.
@@ -2072,3 +2056,23 @@ keep their number (`TRYP_WIDX` takes a number or a name; the old numbers 8, 15,
 17 and 18 are the first map), the list is in `src/maps.rs`. On an older server
 that is still on one of them the game says so and stays connected, to vote for
 another map or to leave. Records and ghosts of these maps stay on the disk.
+
+## What the maps are made of (src/facade.rs, src/backdrop.rs)
+
+- **Buildings.** Every solid box gets a material by its colour and world and,
+  if it is a building, windows of a kind that suits the place (homes, works,
+  offices, ruins, castles, sheds, glass fronts, town houses). Frames, sills,
+  doors, panes that mirror the sky, broken and boarded ones, dirt, rain
+  streaks, rust and lit rooms at night are worked out in the shader and fade
+  into an even tone far away. The boxes are the ones that are hit.
+- **Backdrop.** Two ranges of hills or mountains with real relief, woods, rock
+  and snow by country, lit when they are built; heaped clouds with a flat foot.
+- **Trees.** Crowns of three builds, four tones of leaves, ragged side views
+  for far away.
+- `src/geometry_tests.rs` holds a hash of all solid shapes of every map and
+  course (`src/geometry.in`): the looks may change, these may not.
+
+`assets/surface/*.jpg` are cut from photo textures of ambientCG.com, licence
+CC0 1.0 (public domain): Concrete036, Bricks097, CorrugatedSteel005,
+Plaster007, Bricks112B (stone), Planks023A, Gravel041, Rock030. They were scaled
+to 512 px, evened out and set to a common brightness.
