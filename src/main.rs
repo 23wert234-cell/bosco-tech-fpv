@@ -16349,7 +16349,7 @@ async fn main() {
                         .map(|s| match (*s, &mp_edit) {
                             ("PILOT NAME", Some((false, t))) | ("SERVER ADDRESS", Some((true, t))) => format!("{s:<16}{t}_"),
                             ("PILOT NAME", _) => format!("{s:<16}{}", mp_profile.name),
-                            ("SERVER ADDRESS", _) => format!("{s:<16}{}", mp_profile.host),
+                            ("SERVER ADDRESS", _) => format!("{s:<16}{}", mp_profile.shown_host()),
                             _ => s.to_string(),
                         })
                         .collect(),
@@ -16806,8 +16806,7 @@ async fn main() {
             if done == Some(true) {
                 let t = net::proto::clean_text(text, 80);
                 match (*addr, t.is_empty()) {
-                    (true, true) => mp_profile.host = net::DEFAULT_HOST.to_string(),
-                    (true, false) => mp_profile.host = t,
+                    (true, _) => mp_profile.set_host(t),
                     (false, false) => mp_profile.name = t,
                     _ => {}
                 }
@@ -17349,7 +17348,7 @@ async fn main() {
                                 menu_sel = 0;
                             }
                             "PILOT NAME" => mp_edit = Some((false, mp_profile.name.clone())),
-                            "SERVER ADDRESS" => mp_edit = Some((true, mp_profile.host.clone())),
+                            "SERVER ADDRESS" => mp_edit = Some((true, mp_profile.shown_host())),
                             "LEAVE SERVER" => mp_client = None,
                             _ => {
                                 race_mode = 0;
