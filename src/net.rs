@@ -464,8 +464,21 @@ mod link {
     }
 
     impl Link {
-        pub fn open(_host: &str, mode: u8) -> Link {
-            Link { ws: Ws::open(&format!("/ws?mode={}", mode_name(mode))), greeted: Cell::new(false) }
+        pub fn open(host: &str, mode: u8) -> Link {
+            let h = host.trim().trim_end_matches('/');
+            let q = mode_name(mode);
+            let url = if h.is_empty() {
+                format!("/ws?mode={q}")
+            } else if h.starts_with("ws://") || h.starts_with("wss://") || h.starts_with("http://") || h.starts_with("https://") {
+                format!("{h}/ws?mode={q}")
+            } else if h.ends_with(":80") {
+                format!("ws://{h}/ws?mode={q}")
+            } else if h.ends_with(":443") {
+                format!("wss://{h}/ws?mode={q}")
+            } else {
+                format!("//{h}/ws?mode={q}")
+            };
+            Link { ws: Ws::open(&url), greeted: Cell::new(false) }
         }
 
         pub fn send(&self, m: Vec<u8>) {
