@@ -72,5 +72,5 @@ fn geometry_of_every_map_is_unchanged() {
     for l in &was {
         assert!(now.iter().any(|n| n == l), "changed: {l}\nnow: {:?}", now.iter().find(|n| n.split(' ').next() == l.split(' ').next()));
     }
-    assert!(was.len() >= 26);
+    assert!(was.len() >= 22);
 }

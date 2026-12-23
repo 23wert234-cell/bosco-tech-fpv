@@ -28,14 +28,13 @@ fn loose(world: &str) -> f32 {
         "DesertLostTemple" => 1.0,
         places::PETRA => 0.8,
         "Luminy" => 0.9,
-        "Bardwell" => 0.8,
         "QuarryValley" | "SanCarlo" | "IronMine" => 0.6,
         "Forges" | "OderTwins" | "ChinaRace" => 0.4,
         places::LANDWASSER => 0.3,
         // pebbles
         places::ETRETAT => 0.1,
         // concrete and asphalt
-        "CementFactory" | "61RA" | "Paris" | "Rudersdorf" => 0.18,
+        "CementFactory" | "Paris" | "Rudersdorf" => 0.18,
         _ => 0.5,
     }
 }
@@ -483,7 +482,7 @@ mod tests {
     #[test]
     fn it_spreads_outward_and_stays_within_its_budget() {
         let t = flat();
-        for (world, tier) in [("DesertLostTemple", 0), ("WinterMood", 2), ("WinterMood", 3), ("Bardwell", 3)] {
+        for (world, tier) in [("DesertLostTemple", 0), ("WinterMood", 2), ("WinterMood", 3), ("Alizol", 3)] {
             let pal = palette_for(world);
             let sc = Scene { terr: &t, water: &[], boxes: &[], pal: &pal };
             let mut w = Downwash::still();
