@@ -189,6 +189,10 @@ impl Field {
             if b.y - low < voxel::WATER_TOP {
                 return true;
             }
+        } else if let Some(hit) = places::blocks(a, b, r, low) {
+            if hit {
+                return true;
+            }
         } else if b.y - low < sc.terr.height(b.x, b.z) {
             return true;
         }
@@ -856,7 +860,7 @@ impl Bot {
         }
         if self.wing() {
             // no dive it couldn't pull out of, and up first from the launcher
-            let low = me.y - v.sc.terr.height(me.x, me.z);
+            let low = me.y - v.sc.terr.under(me);
             let down = (low - 9.0).max(-4.0) / 2.2;
             want.y = want.y.max(-down);
             if self.clock - self.go_at < 3.0 && low < 15.0 {
@@ -966,7 +970,7 @@ impl Bot {
         };
         if self.wing() {
             let (gun, dir) = match (self.mode, line) {
-                (Mode::Attack, Some((d, _))) if self.way_free > 1.5 && (d.y > 0.1 || self.d.pos.y - v.sc.terr.height(self.d.pos.x, self.d.pos.z) > 7.0) => (true, d),
+                (Mode::Attack, Some((d, _))) if self.way_free > 1.5 && (d.y > 0.1 || self.d.pos.y - v.sc.terr.under(self.d.pos) > 7.0) => (true, d),
                 _ => (false, self.way.normalize_or(Vec3::NEG_Z)),
             };
             let up = self.pull_up(v);
@@ -1086,7 +1090,7 @@ impl Bot {
             return None;
         }
         let speed = vel.length().max(5.0);
-        let ground = [0.0, 0.6, 1.2].map(|t| v.sc.terr.height(p.x + vel.x * t, p.z + vel.z * t)).into_iter().fold(f32::MIN, f32::max);
+        let ground = [0.0, 0.6, 1.2].map(|t| v.sc.terr.under(p + flat(vel) * t)).into_iter().fold(f32::MIN, f32::max);
         let steep = 1.0 - flat(vel).length() / speed;
         let need = speed * speed * steep / (2.2 * G) - vel.y * 0.5 + 3.5;
         (p.y - ground < need).then(|| (flat(vel).normalize_or(self.d.rot * Vec3::NEG_Z) + Vec3::Y * 0.45).normalize())
@@ -1175,7 +1179,7 @@ impl Bot {
                 }
             }
         }
-        if voxel::active() {
+        if solid::active() {
             d.collide_blocks(if from.distance(d.pos) < 6.0 { from } else { d.pos }, scale);
         }
     }
@@ -1973,5 +1977,45 @@ mod tests {
             }
         }
         voxel::leave();
+    }
+
+    /// Real places: bots start on free ground, keep out of the rock and don't
+    /// get stuck in it.
+    #[test]
+    fn real_places_are_fair_ground() {
+        let _g = lock();
+        for world in places::WORLDS {
+            if std::env::var("PL_ONLY").is_ok_and(|o| o != world) {
+                continue;
+            }
+            let all = [(3, 5), (2, 6), (1, 5), (3, 9), (0, 5), (2, 12)];
+            let mut a = Arena::new(Land::new(world), &all, 5);
+            let mut was: Vec<Option<Vec3>> = vec![None; all.len()];
+            let (mut inside, mut through, mut low, mut under) = (0, 0, 0u32, 0u32);
+            for _ in 0..(100.0 / 0.016) as usize {
+                a.step(0.016);
+                for (b, was) in a.host.bots.iter().zip(&mut was) {
+                    let p = b.d.pos;
+                    let up = b.d.crash_t <= 0.0 && b.placed;
+                    if up {
+                        inside += solid::is_solid(p + Vec3::Y * 0.05) as u32;
+                        if let Some(q) = was.filter(|q| q.distance(p) < 3.0) {
+                            let lift = Vec3::Y * 0.1;
+                            through += solid::stop_at(q + lift, p + lift).is_some() as u32;
+                        }
+                        low += (p.y - a.land.terr.under(p) < 15.0) as u32;
+                        under += (a.land.terr.height(p.x, p.z) > p.y + 1.0) as u32;
+                    }
+                    *was = up.then_some(p);
+                }
+            }
+            let min = 1.7 * all.len() as f32;
+            let stuck = a.host.bots.iter().map(|b| b.tally.stuck).fold(0.0, f32::max);
+            let own = a.kills.iter().filter(|k| k.2 == 0).count();
+            println!("T {world}: {} kills, {own} own crashes, {} shots, stuck {stuck:.1} s, frames inside {inside}, through {through}, low {low}, under a roof {under}, {:.0} us/frame worst {:.0}", a.kills.len(), a.shots.len(), a.host_s / a.frames as f64 * 1e6, a.worst * 1e6);
+            assert!(inside == 0 && through == 0, "{world}: {inside} frames in the rock, {through} times through it");
+            assert!(stuck < 10.0 && (own as f32) < 1.5 * min && a.shots.len() > 100, "{world}: stuck {stuck:.0} s, {own} crashes, {} shots", a.shots.len());
+        }
+        places::leave();
     }
 }

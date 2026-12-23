@@ -25,6 +25,7 @@ def world_files():
     late |= {str(p.relative_to(repo)) for p in (repo / "data").rglob("*_height.f32")}
     # these come one by one when the menu shows them (src/maps.rs)
     late |= {str(p.relative_to(repo)) for p in (repo / "assets/previews").glob("*.jpg")}
+    late |= {str(p.relative_to(repo)) for p in (repo / "data/places").iterdir()}
     # the first world is behind the menu
     return late - {"data/quarry_height.f32", "data/maps/QuarryValley_height.f32"}
 

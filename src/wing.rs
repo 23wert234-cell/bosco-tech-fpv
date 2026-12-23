@@ -570,7 +570,7 @@ impl Scene<'_> {
             while s < LOOK {
                 let p = from + dir * s;
                 let gap = Vec3::Y * (s * 0.05).clamp(0.1, 1.0);
-                let under = |q: Vec3| if voxel::active() { voxel::is_solid(q) || voxel::is_solid(q - gap) } else { q.y < self.terr.height(q.x, q.z) + gap.y };
+                let under = |q: Vec3| if solid::active() { solid::is_solid(q) || solid::is_solid(q - gap) } else { q.y < self.terr.height(q.x, q.z) + gap.y };
                 if [p, p + tip, p - tip].into_iter().any(under)
                     || boxes.iter().any(|b| (p - b.0).abs().cmple(b.1).all())
                     || round.iter().any(|o| p.y < o.top() + 0.4 && (p.x - o.p.x).hypot(p.z - o.p.z) < o.r * 1.1 + w)
@@ -695,7 +695,7 @@ fn touch_ground(d: &mut Drone, s: &WingSpec, terr: &Terrain, h: f32) {
     let bank = (d.rot * Vec3::X).dot(n).abs();
     let tail_y = -size.belly * 0.4;
     // a block's side is a wall, not ground to be lifted onto
-    let step = if voxel::active() { 0.05 + d.vel.y.abs() * h } else { f32::MAX };
+    let step = if solid::active() { 0.05 + d.vel.y.abs() * h } else { f32::MAX };
     let mut up = 0.0f32;
     let mut hit = [false; 5];
     for (k, p) in [
@@ -796,7 +796,7 @@ pub fn respawn(d: &mut Drone, gates: &[Gate], terr: &Terrain) {
     let Some(g) = d.next.checked_sub(1).and_then(|i| gates.get(i)) else { return };
     let n = g.normal();
     d.pos = g.c + n * 3.0 + Vec3::Y * (g.height() * 0.5);
-    d.pos.y = d.pos.y.max(terr.height(d.pos.x, d.pos.z) + 2.5);
+    d.pos.y = d.pos.y.max(terr.under(d.pos) + 2.5);
     let (mut yaw, mut climb) = (g.yaw + std::f32::consts::PI, 0.0f32);
     if let Some(t) = gates.get(d.next) {
         let to = t.c + Vec3::Y * (t.height() * 0.5) - d.pos;
@@ -805,7 +805,7 @@ pub fn respawn(d: &mut Drone, gates: &[Gate], terr: &Terrain) {
     }
     for k in 1..=8 {
         let p = d.pos + heading(yaw, 0.0) * (k as f32 * 5.0);
-        climb = climb.max((terr.height(p.x, p.z) + 2.5 - d.pos.y).atan2(k as f32 * 5.0).min(0.5));
+        climb = climb.max((terr.under(p) + 2.5 - d.pos.y).atan2(k as f32 * 5.0).min(0.5));
     }
     d.rot = orient(yaw, climb + 0.05, 0.0);
     d.vel = heading(yaw, climb) * (vs * 1.9);
@@ -939,12 +939,16 @@ pub fn collide_aabb(d: &mut Drone, c: Vec3, h: Vec3) {
 /// The blocks of Block World.
 pub fn collide_blocks(d: &mut Drone) {
     let m = Vec3::splat(reach(d.class));
-    if voxel::is_free(d.pos.min(d.wing.prev) - m, d.pos.max(d.wing.prev) + m) {
+    if solid::is_free(d.pos.min(d.wing.prev) - m, d.pos.max(d.wing.prev) + m) {
         return;
     }
-    let hit = sweep(d, |a, b, r| samples(a, b).find_map(|p| voxel::push_out(p, r).map(|(n, pen)| (n, pen, p))));
+    let was = d.wing.prev;
+    let hit = sweep(d, |a, b, r| samples(a, b).find_map(|p| solid::push_out(p, r).map(|(n, pen)| (n, pen, p))));
     if let Some((n, tip, lever)) = hit {
         strike(d, n, tip, lever);
+    }
+    if d.pos.distance(was) < 6.0 {
+        d.pos = places::held(was, d.pos);
     }
 }
 
@@ -1041,7 +1045,7 @@ fn steer(d: &Drone, aim: Vec3, speed: f32, terr: &Terrain, clear: f32) -> [f32; 
         for k in [4.0f32, 8.0, 14.0, 22.0, 34.0] {
             if k < dist {
                 let p = d.pos + f * k;
-                climb = climb.max((terr.height(p.x, p.z) + clear - d.pos.y).atan2(k));
+                climb = climb.max((terr.under(p) + clear - d.pos.y).atan2(k));
             }
         }
     }
@@ -1744,6 +1748,13 @@ pub(crate) mod tests {
             return (pal, gates, t, vec![voxel::sea()], Vec::new(), Vec::new());
         }
         voxel::leave();
+        if places::is(name) {
+            let (_, t, marks, pad, yaw) = places::enter(name);
+            set_active_pad(pad, yaw);
+            let obs = places::obstacles().unwrap_or_default();
+            return (pal, gates, t, marks, Vec::new(), obs);
+        }
+        places::leave();
         let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
         let (mut g, _, mut t) = build_terrain(&tex, &tex, &pal);
         placement::settle_gates(&mut gates, &t);
@@ -1796,7 +1807,7 @@ pub(crate) mod tests {
                     if nature::in_water(&wt, d.pos) {
                         d.drown();
                     }
-                    if voxel::active() {
+                    if solid::active() {
                         d.collide_blocks(Vec3::ZERO, 1.0);
                     }
                     bump_world(&mut d, &lm, &structs, &mut obs);
@@ -1818,7 +1829,9 @@ pub(crate) mod tests {
                 for r in fly_course(&w.world, course, secs, |d, _, _| [(d.wing.ramp / CLIMB_MAX).max(0.1), 0.0, 0.0, 0.8]) {
                     let vs = r.d.wing.vs;
                     assert!(r.d.crashes == 0, "{} {course} {}: crashed after {:.1} s", w.world, r.d.class, r.time);
-                    let rolling = r.d.wing.ground && wing(r.d.class).wheels && r.d.wing.air > 4.0;
+                    // (its wheels leave a level runway for single frames)
+                    let low = r.d.wing.ground || (r.d.pos.y - active_pad().0.y).abs() < 0.3;
+                    let rolling = low && wing(r.d.class).wheels && r.d.wing.air > 4.0;
                     assert!(r.d.wing.phase == Phase::Air && (r.d.wing.air > vs || rolling), "{} {course} {}: {} m/s", w.world, r.d.class, r.d.wing.air);
                 }
             }

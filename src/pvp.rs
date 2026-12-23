@@ -127,6 +127,8 @@ pub fn ray(sc: &Scene, from: Vec3, dir: Vec3, max: f32) -> f32 {
             return 0.0;
         }
         t = voxel::stop_at(from, from + dir * max).map_or(max, |p| p.distance(from));
+    } else if let Some(free) = places::ray(from, dir, max) {
+        t = free;
     } else {
         let under = |t: f32| {
             let p = from + dir * t;
@@ -214,8 +216,10 @@ fn spawn_point(sc: &Scene, pad: Vec3, seat: u32, others: Option<&[Vec3]>) -> Vec
             && (p.y - pad.y).abs() < 30.0
             && sc.terr.normal(x, z).y > 0.85
             // not on a treetop or the edge of a block
-            && (!voxel::active() || [(1.5, 0.0), (-1.5, 0.0), (0.0, 1.5), (0.0, -1.5)].iter().all(|d| (sc.terr.height(x + d.0, z + d.1) - p.y).abs() < 1.1))
+            && (!solid::active() || [(1.5, 0.0), (-1.5, 0.0), (0.0, 1.5), (0.0, -1.5)].iter().all(|d| (sc.terr.height(x + d.0, z + d.1) - p.y).abs() < 1.1))
             && !(voxel::active() && p.y <= voxel::WATER_TOP)
+            // nor in a house, under a bridge or in a river
+            && places::blocks(p + Vec3::Y * 12.0, p + Vec3::Y * 1.7, 1.6, 1.0) != Some(true)
             && sc.landmarks.iter().all(|l| clear(l.0, l.1 * 0.5))
             && sc.structs.iter().all(|s| clear(s.c, s.h))
             && sc.obstacles.iter().all(|o| o.broken() || vec2(o.p.x - x, o.p.z - z).length() > o.r + 2.5))

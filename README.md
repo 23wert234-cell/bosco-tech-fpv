@@ -7,8 +7,10 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 
 What you get:
 
-- 23 maps: racing circuits and freestyle spots based on real locations, plus
-  Block World, a map made of one-metre blocks
+- 26 maps: racing circuits and freestyle spots based on real locations, plus
+  Block World, a map made of one-metre blocks, and three real places built from
+  open survey data: the Landwasser Viaduct, the cliffs of Étretat and Petra
+  ([how they were made, and credits](docs/PLACES.md))
 - 13 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and four
   fixed-wing planes
 - Screenshots, video recording and instant replay, on any key or pad button
@@ -19,6 +21,12 @@ What you get:
 - Sound from the original game: menu music, propeller, wind, impacts
 
 ![All aircraft](docs/drones/all.jpg)
+
+Map data of the real places: © OpenStreetMap contributors (ODbL); Source:
+Federal Office of Topography swisstopo; IGN – LiDAR HD (Licence Ouverte 2.0);
+Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
+2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
+reserved. Details in [docs/PLACES.md](docs/PLACES.md).
 
 ## Download (Linux x86_64)
 

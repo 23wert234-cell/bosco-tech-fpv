@@ -31,6 +31,12 @@ fn load(name: &str, course: Option<&str>) -> World {
         return World { gates, terr, water: water_rects(&lm), lm, structs: Vec::new(), obs: Vec::new(), kind: pal.kind };
     }
     voxel::leave();
+    if places::is(name) {
+        let (_, terr, lm, pad, yaw) = places::enter(name);
+        set_active_pad(pad, yaw);
+        return World { gates, terr, water: water_rects(&lm), lm, structs: Vec::new(), obs: places::obstacles().unwrap_or_default(), kind: pal.kind };
+    }
+    places::leave();
     let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
     let (mut g, _, mut terr) = build_terrain(&tex, &tex, &pal);
     placement::settle_gates(&mut gates, &terr);
@@ -111,7 +117,7 @@ impl Sim {
                 }
             }
         }
-        if voxel::active() {
+        if solid::active() {
             let from = if self.block_from.distance(d.pos) < 6.0 { self.block_from } else { d.pos };
             d.collide_blocks(from, vis);
             self.block_from = d.pos;
@@ -693,4 +699,69 @@ fn an_arm_that_hits_turns_the_quad_about_it() {
         fly(&mut d, &flat(), 240.0, 0.5, 0.0, |_, d| { d.collide_aabb_drone(Vec3::new(300.0, 50.0, 300.0), Vec3::new(4.0, 9.0, 0.15), vis); [0.0, 0.0, 0.0, 0.4] });
         assert!(d.vel.z > 0.0 && d.fwd().x.abs() < 0.1, "class {c}: {} facing {}", d.vel, d.fwd());
     }
+}
+
+/// Aircraft thrown at the rock and the buildings of the real places, at all
+/// speeds and frame rates: none gets inside or through.
+#[test]
+fn nothing_flies_through_a_real_place() {
+    let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+    for name in places::WORLDS {
+        if std::env::var("PL_ONLY").is_ok_and(|o| o != name) {
+            continue;
+        }
+        let mut w = load(name, None);
+        let gates = places::course(name).unwrap();
+        let (mut runs, mut hits, mut bad) = (0, 0, Vec::new());
+        for class in [5usize, 0, 8, 9, 12] {
+            let mut rnd = Rnd(31 + class as u32);
+            for run in 0..if std::env::var("PL_FULL").is_ok() { 1500 } else { 300 } {
+                // from somewhere along the course: that leads past everything
+                let k = (rnd.next() * (gates.len() - 1) as f32) as usize;
+                let from = gates[k].c.lerp(gates[k + 1].c, rnd.next()) + Vec3::Y * (1.2 + 30.0 * rnd.next().powi(3));
+                let dir = Vec3::new(rnd.pm(), rnd.pm() * 0.5, rnd.pm()).normalize_or(Vec3::X);
+                let far = places::ray(from, dir, 60.0).unwrap();
+                if !(4.0..60.0).contains(&far) {
+                    continue;
+                }
+                let mut s = Sim::new(class, &w);
+                (s.d.on_pad, s.d.armed) = (false, true);
+                s.d.pos = from + dir * (far - 9.0).max(0.0);
+                s.d.vel = dir * (4.0 + 50.0 * rnd.next());
+                s.d.rot = Quat::from_rotation_y(rnd.pm() * 3.0);
+                s.d.acro = run % 2 == 0;
+                if is_wing(class) {
+                    s.d.rot = Quat::from_rotation_arc(Vec3::NEG_Z, dir);
+                    (s.d.wing.phase, s.d.wing.air) = (wing::Phase::Air, s.d.vel.length());
+                }
+                (s.block_from, s.d.wing.prev, s.d.from) = (s.d.pos, s.d.pos, None);
+                let dt = 1.0 / RATES[run % 4];
+                let st = [rnd.pm(), rnd.pm(), rnd.pm(), rnd.next()];
+                runs += 1;
+                let (mut touched, mut sunk) = (false, 0);
+                for _ in 0..(1.2 / dt) as usize {
+                    let was = s.d.pos;
+                    s.frame(&mut w, dt, st, 1.0, [1.0; 3]);
+                    touched |= std::mem::take(&mut s.d.ev_bump) | std::mem::take(&mut s.d.ev_crash);
+                    let p = s.d.pos;
+                    if p.distance(was) > 5.0 {
+                        break; // respawned
+                    }
+                    let up = if is_wing(class) { Vec3::ZERO } else { Vec3::Y * 0.05 };
+                    // (a graze of the turf or a joint in the masonry is no depth)
+                    let deep = [Vec3::ZERO, Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z].iter().all(|o| solid::is_solid(p + *o * 0.3));
+                    // (a tree may push a wreck into a slope for one frame)
+                    sunk = if deep { sunk + 1 } else { 0 };
+                    if sunk > 1 || solid::stop_at(was + up, p + up).is_some() {
+                        bad.push(format!("class {class} {:.0} Hz at {p:.2} from {was:.2} v {:.1} crashed {:.1}", 1.0 / dt, s.d.vel, s.d.crash_t));
+                        break;
+                    }
+                }
+                hits += touched as u32;
+            }
+        }
+        println!("T {name}: {runs} throws, {hits} hits, {} through", bad.len());
+        assert!(runs > 300 && hits * 2 > runs && bad.is_empty(), "{name}: {}\n{}", bad.len(), bad[..bad.len().min(25)].join("\n"));
+    }
+    places::leave();
 }
