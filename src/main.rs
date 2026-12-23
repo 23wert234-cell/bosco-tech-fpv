@@ -21204,7 +21204,7 @@ async fn main() {
             let msg = if bc.destroyed > 0 {
                 format!("IMPACT  ·  {} DESTROYED", bc.destroyed)
             } else {
-                "IMPACT  ·  CRATERED".to_string()
+                format!("IMPACT  ·  {}", if places::active() { "SCORCHED" } else { "CRATERED" })
             };
             let tw = measure_text(&msg, None, 28, 1.0).width;
             hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() - 78.0, 28.0, Color::new(1.0, 0.62, 0.22, 1.0));

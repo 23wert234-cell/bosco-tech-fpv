@@ -15,6 +15,9 @@ noise, and every building, arch and tomb is made in code.
   tunnel or a canyon, squares of 32 m become solid rock, meshed at load time.
 - Drones and planes collide with the same triangles that are drawn, so what
   looks open is open. `cargo test places::` flies every gate, opening and pad.
+- In Kamikaze the targets stand on open ground, from a fixed list. A blast
+  destroys targets, trees, gates, furniture and vehicles. Rock, ground,
+  buildings and the viaduct stay whole and only keep a scorch mark.
 - The country beyond the map comes from Copernicus heights, to look at only.
 
 ## Landwasser Viaduct, Switzerland
