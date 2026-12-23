@@ -37,6 +37,14 @@ impl VoteState {
         s
     }
 
+    /// Another first map; an unknown one is ignored.
+    pub fn start_on(&mut self, map: &str) {
+        if MAPS.contains(&map) {
+            self.current = map.to_string();
+            self.pick_three();
+        }
+    }
+
     fn next_rand(&mut self) -> usize {
         self.rng = self.rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (self.rng >> 33) as usize

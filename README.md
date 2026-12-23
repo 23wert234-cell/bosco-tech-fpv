@@ -13,6 +13,7 @@ What you get:
   fixed-wing planes
 - Screenshots, video recording and instant replay, on any key or pad button
 - Race mode (gates, timer, medals) and freestyle mode (trick scoring)
+- Dogfights, online or against bots of four levels
 - First-person FPV camera plus chase camera; acro and angle flight
 - A calibration screen at first launch for gamepads and FPV radios
 - Sound from the original game: menu music, propeller, wind, impacts
@@ -211,6 +212,25 @@ touch controls have a FIRE button.
   shot. A crash within 6 seconds of a hit is the shooter's kill.
 - Hold TAB for the scores. Alone the guns work too.
 
+**Bots.** SOLO > DOGFIGHT is the same fight offline, with the same rules, against
+1 to 7 bots of a level and on a map of your choice. It can be paused; the last
+choice is kept. On a server bots can fill the empty places (`MP_BOTS`, off
+unless set): one goes when a pilot joins, and one comes back 3 s after a pilot
+has left. They are called `BOT ...`, are drawn in amber with their level, and
+neither vote nor keep a room open.
+
+Bots fly the same aircraft with the same sticks, guns, heat and health as you, and
+have to see somebody (in front, near by, nothing in between) or hear shots before
+they fight. The levels differ in skill only:
+
+| | |
+|---|---|
+| `EASY` | slow to notice and to turn, wide of the mark, long bursts and long breaks |
+| `MEDIUM` | leads its target a little, dodges now and then, fires in bursts |
+| `HARD` | fast, weaves in an attack, picks its targets, takes cover when hurt |
+| `ACE` | aims well from far, watches its heat, always moving; still has lapses |
+| `MIXED` | some of each |
+
 A server for all modes:
 
 ```sh
@@ -225,11 +245,17 @@ docker compose up -d --build     # or one per mode, ports 7777 to 7780
 | `MP_WEB_DIR` | also serve these files, e.g. the browser version |
 | `MP_MAX_CONNS`, `MP_MAX_PER_IP` | 512 and 32 connections |
 | `MP_TRUST_PROXY=1` | take addresses from `X-Forwarded-For`; only behind a proxy |
+| `MP_BOTS` | Dogfight: bots join until there are this many pilots, 0 (none) to 8 |
+| `MP_BOT_LEVEL` | `EASY`, `MEDIUM`, `HARD`, `ACE` or `MIXED` (the default) |
+
+The server knows no terrain, so the game of one of the pilots flies the bots. While
+all pilots have games from before the bots, there are none.
 
 The same port speaks plain TCP, WebSocket (`/ws`) and the HTTP calls of older
 games, see [docs/PROTOCOL.md](docs/PROTOCOL.md). In the game
 `TRYP_MP_HOST` (or `TRYP_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`,
 `_DOGFIGHT`) overrides the address and `TRYP_MP=0..3` joins at start.
+`TRYP_SOLO=3:HARD:Paris` starts a fight against bots.
 
 ## Developer notes
 
