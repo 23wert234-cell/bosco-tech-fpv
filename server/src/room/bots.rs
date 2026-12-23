@@ -1,4 +1,4 @@
-//! Bots that fill up a Dogfight. This server knows no terrain, so one of the
+//! Bots that fill up a Dogfight or a mini game. This server knows no terrain, so one of the
 //! games in the room flies them; for the rules they are pilots like all the
 //! others. Here they come and go, and find another game when theirs is gone.
 use super::*;
@@ -74,10 +74,12 @@ impl Bots {
 }
 
 impl World {
-    /// In Dogfight bots join until there are `fill` pilots.
+    /// In Dogfight and the mini games bots join until there are `fill` pilots.
     pub fn with_bots(mut self, fill: usize, level: u8) -> World {
-        let b = &mut self.rooms[3].bots;
-        (b.fill, b.level) = (fill.min(MAX_FILL), level.min(MIXED));
+        for mode in [3, MINI] {
+            let b = &mut self.rooms[mode as usize].bots;
+            (b.fill, b.level) = (fill.min(MAX_FILL), level.min(MIXED));
+        }
         self
     }
 
@@ -181,12 +183,17 @@ impl Room {
         };
         let (n, c) = (b.random(NAMES.len()), b.random(CRAFTS.len()));
         let name = (0..NAMES.len()).map(|i| format!("BOT {}", NAMES[(n + i) % NAMES.len()])).find(|n| !used(&|p| p.name == *n));
-        let craft = (0..CRAFTS.len()).map(|i| CRAFTS[(c + i) % CRAFTS.len()]).find(|c| !used(&|p| p.craft == *c));
+        // no aeroplanes in the mini games: some are played in a cage
+        let may = |c: &Craft| self.mode != MINI || c[0] < mini::arena::FIRST_PLANE;
+        let craft = (0..CRAFTS.len()).map(|i| CRAFTS[(c + i) % CRAFTS.len()]).find(|c| may(c) && !used(&|p| p.craft == *c));
         let name = self.unique_name(id, &name.unwrap_or_default());
-        let craft = craft.unwrap_or(CRAFTS[c]);
+        let craft = craft.unwrap_or(CRAFTS[0]);
         let bot = Player { bot: Some(level), ..Player::new(0, name, craft, Arc::new(Out::nobody()), now) };
         self.players.insert(id, bot);
         self.tell_player(id);
+        if self.mode == MINI {
+            self.mini_join(id, now);
+        }
     }
 }
 
