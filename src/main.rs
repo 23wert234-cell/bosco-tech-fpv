@@ -11707,8 +11707,8 @@ uniform vec4 BlowY;
 vec3 blown(vec3 p, vec4 b, float y) {
     vec2 d = p.xz - b.xy;
     float r = length(d) + 0.01;
-    // an unused one has no radius
     float q = r / max(b.z * 1.6, 0.1);
+    if (b.w <= 0.0 || q > 9.0) return vec3(0.0);
     float k = b.w * q * exp(1.0 - q) * (1.0 - smoothstep(1.0, 2.5, abs(p.y - y)));
     k *= 0.85 + 0.15 * sin(FolCfg.x * 31.0 - r * 7.0);
     return vec3(d.x / r, -0.45, d.y / r) * k;

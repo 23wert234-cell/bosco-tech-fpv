@@ -1643,6 +1643,8 @@ vec3 rings(vec2 p, vec4 b) {
     vec2 to = p - b.xy;
     float r = length(to) + 0.001;
     float q = r / (b.z + 0.25);
+    // unused, or too far out to see
+    if (b.w <= 0.0 || q > 9.0) return vec3(0.0);
     float k = b.w * smoothstep(0.1, 0.8, q) * exp(-0.55 * max(q - 1.0, 0.0));
     float t = atan(to.y, to.x);
     float a = r * 17.0 - WatCfg.x * 21.0 + 0.5 * sin(t * 3.0 + r * 2.0) + 0.4 * sin(t * 7.0 - r * 3.1 + WatCfg.x * 1.7);
