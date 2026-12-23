@@ -203,6 +203,50 @@ pub fn clean_up(boxes: Vec<Landmark>, terr: &Terrain) -> Vec<Landmark> {
         .collect()
 }
 
+/// Groups of boxes that touch nothing below them come down to the ground as a
+/// whole. The few that would then stand in the way of the course go.
+pub fn set_down(boxes: &mut Vec<Landmark>, terr: &Terrain, blocks: impl Fn(Vec3, Vec3) -> bool) {
+    let mut gone = vec![false; boxes.len()];
+    for group in clusters(boxes, 0.6) {
+        if group.iter().any(|&i| is_water(&boxes[i])) {
+            continue;
+        }
+        let gap = |&i: &usize| boxes[i].0.y - boxes[i].1.y * 0.5 - ground_under(terr, boxes[i].0, boxes[i].1)[0];
+        let gap = group.iter().map(gap).fold(f32::INFINITY, f32::min);
+        let down = Vec3::Y * (gap + 0.3);
+        if gap > 0.0 {
+            let bad = group.iter().any(|&i| blocks(boxes[i].0 - down, boxes[i].1));
+            for &i in &group {
+                boxes[i].0 -= down;
+                gone[i] = bad;
+            }
+        }
+    }
+    let mut gone = gone.into_iter();
+    boxes.retain(|_| !gone.next().unwrap());
+    // buildings that only lean on a neighbour get walls down to the ground
+    for i in 0..boxes.len() {
+        let (c, sz, _) = boxes[i];
+        if is_water(&boxes[i]) || sz.x.min(sz.z) < 4.0 || sz.y < 3.0 {
+            continue;
+        }
+        let bot = c.y - sz.y * 0.5;
+        let gap = bot - ground_under(terr, c, sz)[0];
+        if gap < 0.3 || gap > sz.y {
+            continue;
+        }
+        let under = |o: &Landmark| {
+            let (d, h) = ((c - o.0).abs(), (sz + o.1) * 0.5);
+            d.x < h.x && d.z < h.z && d.y < h.y + 0.6 && o.0.y - o.1.y * 0.5 < bot - 0.2
+        };
+        let low = Vec3::Y * (gap + 0.3) * 0.5;
+        if !boxes.iter().enumerate().any(|(j, o)| j != i && under(o)) && !blocks(c - low, sz + low * 2.0) {
+            boxes[i].0 -= low;
+            boxes[i].1 += low * 2.0;
+        }
+    }
+}
+
 /// Gates must stand on the ground, not in it, and in reach of each other.
 pub fn settle_gates(gates: &mut [Gate], terr: &Terrain) {
     let far = |a: Vec3, b: Vec3| (a.x - b.x).hypot(a.z - b.z);
@@ -352,6 +396,20 @@ mod tests {
         bring_back(&mut l, vec![have, lost], &t);
         assert_eq!(l.len(), 2);
         assert!((l[1].0.y + l[1].1.y * 0.5 - 16.0).abs() < 1e-3 && l[1].0.y - l[1].1.y * 0.5 < 0.0, "{:?}", l[1]);
+    }
+
+    #[test]
+    fn floating_groups_come_down_but_not_onto_the_course() {
+        let t = hill(0.0);
+        let b = |x: f32, y: f32| -> Landmark { (Vec3::new(x, y, 0.0), Vec3::new(4.0, 2.0, 4.0), STONE) };
+        let mut l = vec![b(0.0, 1.0), b(0.0, 3.0), b(40.0, 9.0), b(40.0, 11.0), b(80.0, 9.0)];
+        set_down(&mut l, &t, |c, _| c.x > 60.0);
+        let y: Vec<f32> = l.iter().map(|b| (b.0.y * 10.0).round() / 10.0).collect();
+        assert_eq!(y, [1.0, 3.0, 0.7, 2.7]);
+        // leans on the first and hangs 3 m over the ground
+        let mut l = vec![(Vec3::new(0.0, 10.0, 0.0), Vec3::new(8.0, 20.0, 8.0), STONE), (Vec3::new(8.0, 8.0, 0.0), Vec3::new(8.0, 10.0, 8.0), STONE)];
+        set_down(&mut l, &t, |_, _| false);
+        assert!((l[1].0.y + l[1].1.y * 0.5 - 13.0).abs() < 1e-3 && l[1].0.y - l[1].1.y * 0.5 < 0.0, "{:?}", l[1]);
     }
 
     #[test]
