@@ -80,7 +80,7 @@ impl Scene<'_> {
         } else if nature::cover_at(&nature::biome(&self.pal.world), self.pal, self.terr, p.x, p.z) > 0.5 {
             Ground::Grass
         } else {
-            Ground::Dust(loose(&self.pal.world))
+            Ground::Dust(places::dust(p.x, p.z).unwrap_or_else(|| loose(&self.pal.world)))
         };
         (floor, kind, voxel::active())
     }

@@ -251,6 +251,7 @@ pub fn plan() -> Plan {
         stream: Vec::new(),
         stream_w: 0.0,
         pad,
+        map: Vec::new(),
     }
 }
 

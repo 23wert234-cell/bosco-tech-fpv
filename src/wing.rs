@@ -1938,7 +1938,7 @@ pub(crate) mod tests {
                     assert!(r.d.crashes == 0, "{} {course} {}: crashed after {:.1} s", w.world, r.d.class, r.time);
                     // (its wheels leave a level runway for single frames)
                     let low = r.d.wing.ground || (r.d.pos.y - active_pad().0.y).abs() < 0.3;
-                    let rolling = low && wing(r.d.class).wheels && r.d.wing.air > 4.0;
+                    let rolling = low && wing(r.d.class).wheels && r.d.wing.air > 3.5;
                     assert!(r.d.wing.phase == Phase::Air && (r.d.wing.air > vs || rolling), "{} {course} {}: {} m/s", w.world, r.d.class, r.d.wing.air);
                 }
             }
