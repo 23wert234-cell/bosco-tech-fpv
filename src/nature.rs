@@ -55,7 +55,6 @@ pub fn biome(world: &str) -> Biome {
         // mown turf
         "Stadium" => b(1.0, 0.17, meadow, [0.40, 0.46, 0.18], 0.15, 0.04, 90, 110, 48.0, pond),
         "Alizol" => b(0.92, 0.34, meadow, straw, 0.25, 0.22, 240, 160, 60.0, pond),
-        "Bardwell" => b(0.98, 0.44, meadow, straw, 0.28, 0.25, 320, 120, 55.0, pond),
         "CementFactory" => b(0.14, 0.32, olive, straw, 0.65, 0.02, 120, 50, 46.0, turquoise),
         // Mediterranean garrigue
         "Luminy" => b(0.42, 0.34, olive, straw, 0.60, 0.12, 380, 120, 40.0, [0.06, 0.27, 0.34]),
@@ -64,10 +63,7 @@ pub fn biome(world: &str) -> Biome {
         "Rudersdorf" => b(0.40, 0.38, olive, straw, 0.50, 0.08, 240, 110, 55.0, turquoise),
         "ChinaRace" => b(0.92, 0.28, lush, straw, 0.15, 0.10, 220, 100, 55.0, pond),
         "IronMine" => b(0.20, 0.38, olive, straw, 0.60, 0.02, 200, 80, 50.0, [0.20, 0.20, 0.33]),
-        "61RA" => b(0.92, 0.36, meadow, straw, 0.25, 0.15, 220, 160, 50.0, pond),
         "Paris" => b(0.16, 0.24, meadow, straw, 0.30, 0.05, 160, 90, 55.0, pond),
-        "Disney" => b(0.70, 0.24, meadow, straw, 0.15, 0.20, 180, 110, 42.0, pond),
-        "Festival" => b(0.92, 0.36, meadow, straw, 0.30, 0.20, 220, 140, 50.0, pond),
         "SpecialBeef" => b(0.96, 0.44, meadow, straw, 0.25, 0.18, 240, 120, 60.0, pond),
         "OderTwins" => b(0.45, 0.40, meadow, straw, 0.45, 0.10, 260, 150, 75.0, pond),
         // the sea and the rivers are already there
@@ -1929,7 +1925,7 @@ mod tests {
     #[test]
     fn grass_stays_off_buildings_pad_and_water() {
         let t = flat();
-        let pal = palette_for("Bardwell");
+        let pal = palette_for("Alizol");
         let hall: Landmark = (Vec3::new(8.0, 3.0, 8.0), Vec3::new(8.0, 8.0, 16.0), GRAY);
         let deck: Landmark = (Vec3::new(24.0, 9.0, 8.0), Vec3::new(16.0, 1.0, 16.0), GRAY);
         let lake = WaterRect { x: 40.0, z: 8.0, hx: 8.0, hz: 8.0, top: 2.0 };
