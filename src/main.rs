@@ -8299,6 +8299,7 @@ fn build_world_landmarks(pal: &Palette, terrain: &mut Terrain, gates: &[Gate], p
             }
         }
         out = placement::clean_up(out, terrain);
+        placement::set_down(&mut out, terrain, |c, sz| box_blocks_course(c, sz, gates, pad));
     }
     if out.len() < 10 {
         out = ground_and_prune_landmarks(build_landmarks(pal, terrain), terrain);
