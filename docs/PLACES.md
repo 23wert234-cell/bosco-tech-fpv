@@ -98,8 +98,8 @@ its axes.
 - Simplified: woods are filled up between the measured tree tops, other houses are
   plain blocks. The graffiti are scribbles made up by the shader. People, vehicles and
   signs are left out.
-- Courses: Kiln Halls goes through the halls, under the silos and up through
-  the floors, for small and nimble craft; Quarry Dive goes round the chimneys and
+- Courses: Kiln Halls goes through the halls, the upper floor of the mill
+  and under the silos, for small and nimble craft; Quarry Dive goes round the chimneys and
   down into the quarry, and suits planes.
 
 ## Old maps that are real places
