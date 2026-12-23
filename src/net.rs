@@ -151,10 +151,15 @@ impl Profile {
         std::env::var(format!("TRYP_MP_HOST_{}", mode_name(mode))).or_else(|_| std::env::var("TRYP_MP_HOST")).unwrap_or_else(|_| self.host.clone())
     }
 
-    /// the server the page came from
+    /// the saved address if set, otherwise the server the page came from
     #[cfg(target_arch = "wasm32")]
     pub fn host_for(&self, _mode: u8) -> String {
-        crate::platform::page_host()
+        let h = self.host.trim();
+        if h.is_empty() {
+            crate::platform::page_host()
+        } else {
+            h.to_string()
+        }
     }
 }
 
