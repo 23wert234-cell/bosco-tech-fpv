@@ -1779,6 +1779,8 @@ pub fn load_shadow_material() -> Option<Material> {
     let params = MaterialParams {
         pipeline_params: PipelineParams {
             depth_write: false,
+            // (without this it isn't compared at all, and shows through walls)
+            depth_read_only: true,
             depth_test: Comparison::LessOrEqual,
             color_blend: Some(BlendState::new(
                 Equation::Add,

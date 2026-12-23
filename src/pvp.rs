@@ -206,7 +206,11 @@ fn spawn_point(sc: &Scene, pad: Vec3, seat: u32, others: Option<&[Vec3]>) -> Vec
         // the golden angle spreads any number of seats
         let a = k as f32 * 2.399_963;
         let (x, z) = (pad.x + a.cos() * r, pad.z + a.sin() * r);
-        let p = vec3(x, sc.terr.height(x, z), z);
+        let mut p = vec3(x, sc.terr.height(x, z), z);
+        if places::active() {
+            // the floor of a hall lies on the ground
+            p.y = sc.terr.floor(p + Vec3::Y * 0.3);
+        }
         let inside = x > ox + 15.0 && x < ox + sx - 15.0 && z > oz + 15.0 && z < oz + sz - 15.0;
         let clear = |c: Vec3, h: Vec3| {
             let d = (c - p).abs();

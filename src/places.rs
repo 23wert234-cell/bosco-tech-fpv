@@ -2453,7 +2453,8 @@ mod tests {
                     || p.streams(q + Vec3::Y * 0.1)
                     || (p.floor(q + Vec3::Y * 1.5) - y).abs() > 0.3
                     || (p.kind == 1 && y < 3.0)
-                    || (p.kind == 3 && y < 1.0)
+                    // (not through halls: only a few points of a round are looked at)
+                    || (p.kind == 3 && (y < 1.0 || p.tris.hit(q + Vec3::Y * 1.2, Vec3::new(b.x, z + 1.2, b.y)).is_some() || p.tris.below(a.x, a.y, 1e6, true).is_some_and(|t| t > y + 0.5)))
                     || trees && p.plan.trees.iter().any(|t| vec2(t.0.x, t.0.z).distance(a) < t.1 * 0.7 + 1.0)
             })
         })
