@@ -2,17 +2,13 @@
 //! decides what its shots hit on its own screen; the server decides whether
 //! that counts and owns health, kills and rounds.
 use super::*;
+use crate::loadout::{look, tracer_color};
 use crate::net::{proto::*, NetClient, PEER_SCALE};
 use crate::wing::Scene;
 use macroquad::audio::{load_sound_from_bytes, play_sound, PlaySoundParams, Sound};
 
-const SHOT_DT: f32 = 0.1;
-const HEAT_SHOT: f32 = 0.045;
-const COOL: f32 = 0.3;
-/// ... when they have overheated
+/// COOL when they have overheated
 const COOL_JAMMED: f32 = 0.22;
-/// the guns cool down after a pause of this long
-const COOL_WAIT: f32 = 0.25;
 /// overheated guns are locked until here
 const UNJAM: f32 = 0.35;
 const TRACER_V: f32 = 500.0;
@@ -24,6 +20,8 @@ const RED: Color = Color::new(1.0, 0.38, 0.28, 1.0);
 /// Heat of the guns, 0..1. Long bursts lose accuracy and lock them.
 #[derive(Default)]
 pub struct Guns {
+    /// index in GUNS
+    pub kind: u8,
     pub heat: f32,
     pub jammed: bool,
     wait: f32,
@@ -31,6 +29,10 @@ pub struct Guns {
 }
 
 impl Guns {
+    pub fn of(kind: u8) -> Guns {
+        Guns { kind, ..Guns::default() }
+    }
+
     /// true: a shot leaves the guns
     pub fn step(&mut self, trigger: bool, dt: f32) -> bool {
         self.wait -= dt;
@@ -43,8 +45,11 @@ impl Guns {
             return false;
         }
         // at a low frame rate the next shot comes a little early
-        self.wait = (self.wait + SHOT_DT).max(0.0);
-        self.heat = (self.heat + HEAT_SHOT).min(1.0);
+        let g = gun(self.kind);
+        // (after a pause two of a quick gun leave at once, but never of a slow one)
+        let early = if g.dt > 0.1 { dt } else { g.dt };
+        self.wait = self.wait.max(-early) + g.dt;
+        self.heat = (self.heat + g.heat).min(1.0);
         self.jammed = self.heat >= 1.0;
         self.cool = COOL_WAIT;
         true
@@ -52,7 +57,8 @@ impl Guns {
 
     /// radians off the aim
     pub fn spread(&self) -> f32 {
-        0.002 + 0.012 * self.heat
+        let (cold, hot) = gun(self.kind).spread;
+        cold + hot * self.heat
     }
 
     /// Direction of a shot: off the aim by the spread times `x` and `y` (-1..1).
@@ -71,6 +77,7 @@ struct Tracer {
     col: Color,
     /// what it strikes at the end: the ground or an aircraft
     metal: bool,
+    gun: u8,
 }
 
 struct Part {
@@ -99,7 +106,8 @@ pub struct Pvp {
     aim: Vec3,
     spawn: Option<Vec3>,
     is_demo: bool,
-    shot_snd: Option<Sound>,
+    /// one for each gun
+    shot_snd: Vec<Option<Sound>>,
     hit_snd: Option<Sound>,
 }
 
@@ -170,6 +178,14 @@ pub fn first_hit(from: Vec3, dir: Vec3, max: f32, targets: impl Iterator<Item = 
         }
     }
     best.map(|(t, id)| (id, from + dir * t.min(max)))
+}
+
+/// Of all that left the barrel at once: whom most of it hit and how often,
+/// and where. A shot is told as one, with one victim.
+fn salvo(ends: &[(Vec3, Option<u16>)]) -> (Vec3, Option<u16>, u8) {
+    let hits = |id: u16| ends.iter().filter(|e| e.1 == Some(id)).count();
+    let best = ends.iter().filter_map(|e| Some((e.0, e.1?, hits(e.1?)))).reduce(|a, b| if b.2 > a.2 { b } else { a });
+    best.map_or((ends[0].0, None, 1), |(to, id, n)| (to, Some(id), n as u8))
 }
 
 /// A free place on the ground for the next life. At the start of a round
@@ -265,6 +281,11 @@ fn alpha(c: Color, a: f32) -> Color {
 
 impl Pvp {
     pub async fn new() -> Pvp {
+        let mut shot_snd = Vec::new();
+        for i in 0..GUNS.len() {
+            let (dur, tone, noise) = look(i as u8).sound;
+            shot_snd.push(load_sound_from_bytes(&synth(dur, tone, noise)).await.ok());
+        }
         Pvp {
             guns: Guns::default(),
             left: false,
@@ -277,7 +298,7 @@ impl Pvp {
             aim: Vec3::ZERO,
             spawn: None,
             is_demo: std::env::var_os("TRYP_DEMO").is_some(),
-            shot_snd: load_sound_from_bytes(&synth(0.11, (260.0, 90.0), 0.75)).await.ok(),
+            shot_snd,
             hit_snd: load_sound_from_bytes(&synth(0.09, (1500.0, 900.0), 0.15)).await.ok(),
         }
     }
@@ -321,8 +342,12 @@ impl Pvp {
     }
 
     pub fn tracer(&mut self, a: Vec3, b: Vec3, col: Color, metal: bool) {
+        self.trace(a, b, col, metal, 0);
+    }
+
+    fn trace(&mut self, a: Vec3, b: Vec3, col: Color, metal: bool, gun: u8) {
         if self.tracers.len() < MAX_TRACERS {
-            self.tracers.push(Tracer { a, b, at: 0.0, was: 0.0, col, metal });
+            self.tracers.push(Tracer { a, b, at: 0.0, was: 0.0, col, metal, gun });
         }
     }
 
@@ -366,7 +391,10 @@ impl Pvp {
     /// possible. Returns who shot us down, once.
     pub fn step(&mut self, mp: &mut NetClient, d: &Drone, tilt: usize, trigger: Option<bool>, sc: &Scene, dt: f32, vol: f32) -> Option<String> {
         let dir = gun_dir(d, tilt);
-        let free = ray(sc, d.pos, dir, GUN_RANGE);
+        let kind = mp.my_gun();
+        let g = gun(kind);
+        self.guns.kind = kind;
+        let free = ray(sc, d.pos, dir, g.range);
         self.aim = d.pos + dir * free;
         let play = |s: &Option<Sound>, v: f32| {
             if let Some(s) = s.as_ref().filter(|_| v * vol > 0.01) {
@@ -375,33 +403,55 @@ impl Pvp {
         };
         if self.guns.step(trigger == Some(true), dt) {
             let side = dir.cross(d.up()).normalize_or(Vec3::X);
-            let (x, y) = (self.rnd(), self.rnd());
-            let dir = self.guns.scatter(dir, d.up(), x, y);
-            let free = ray(sc, d.pos, dir, GUN_RANGE);
             let there = |p: &net::Peer| p.now.filter(|n| n.flags & F_CRASHED == 0).map(|n| n.pos);
-            let peers = mp.peers.iter().filter_map(|(&id, p)| Some((id, there(p)?, p.class)));
-            let hit = first_hit(d.pos, dir, free, peers);
-            let to = hit.map_or(d.pos + dir * free, |h| h.1);
-            mp.fire(d.pos, to, hit.map(|h| h.0));
+            let mut ends = Vec::new();
+            for _ in 0..g.pellets {
+                let (x, y) = (self.rnd(), self.rnd());
+                let dir = self.guns.scatter(dir, d.up(), x, y);
+                let free = ray(sc, d.pos, dir, g.range);
+                let peers = mp.peers.iter().filter_map(|(&id, p)| Some((id, there(p)?, p.class)));
+                let hit = first_hit(d.pos, dir, free, peers);
+                ends.push((hit.map_or(d.pos + dir * free, |h| h.1), hit.map(|h| h.0)));
+            }
+            let (to, victim, n) = salvo(&ends);
+            mp.fire(d.pos, to, victim, n);
+            let dir = (to - d.pos).normalize_or(dir);
             // from two barrels beside and below the camera
             self.left = !self.left;
             let muzzle = d.pos + dir * 0.25 + side * if self.left { -0.12 } else { 0.12 } - d.up() * 0.06;
-            self.tracer(muzzle, to, Color::new(1.0, 0.85, 0.35, 1.0), hit.is_some());
-            self.part(muzzle, d.vel, 0.05, (0.05, 0.1), Color::new(1.0, 0.85, 0.5, 0.9), 0.0);
-            play(&self.shot_snd, 0.5);
+            for (to, hit) in ends {
+                self.trace(muzzle, to, mp.my_tracers(), hit.is_some(), kind);
+            }
+            let size = if look(kind).wide > 2.0 || g.pellets > 1 { 2.0 } else { 1.0 };
+            self.part(muzzle, d.vel, 0.05, (0.05 * size, 0.1 * size), Color::new(1.0, 0.85, 0.5, 0.9), 0.0);
+            play(self.sound(kind), 0.5);
         }
         let mut down = None;
-        let mut heard = 0.0f32;
+        // the loudest shot of the others, and its gun
+        let mut heard = (0.0f32, 0);
         for m in std::mem::take(&mut mp.fight) {
             match m {
                 S2C::Shots(l) => {
                     for (id, a, b) in l.into_iter().filter(|s| s.0 != mp.id) {
                         let (a, b) = (Vec3::from(a), Vec3::from(b));
                         // from where the aircraft is on this screen
-                        let a = mp.peers.get(&id).and_then(|p| p.now).map_or(a, |n| n.pos);
-                        self.tracer(a, b, Color::new(1.0, 0.5, 0.3, 1.0), false);
+                        let peer = mp.peers.get(&id);
+                        let a = peer.and_then(|p| p.now).map_or(a, |n| n.pos);
+                        let [kind, col] = peer.map_or([0; 2], |p| p.arms);
+                        let col = tracer_color(col, false);
+                        self.trace(a, b, col, false, kind);
+                        // told is one line; the other pellets go beside it
+                        let (dir, len) = ((b - a).normalize_or(Vec3::X), a.distance(b));
+                        let guns = Guns::of(kind);
+                        for _ in 1..gun(kind).pellets {
+                            let way = guns.scatter(dir, Vec3::Y, self.rnd(), self.rnd());
+                            self.trace(a, a + way * len, col, false, kind);
+                        }
                         self.part(a, Vec3::ZERO, 0.06, (0.3, 0.5), Color::new(1.0, 0.8, 0.4, 0.9), 0.0);
-                        heard = heard.max(1.0 - a.distance(d.pos) / 220.0);
+                        let near = 1.0 - a.distance(d.pos) / 220.0;
+                        if near > heard.0 {
+                            heard = (near, kind);
+                        }
                     }
                 }
                 S2C::Hurt { victim, by, from, .. } => {
@@ -430,7 +480,7 @@ impl Pvp {
                 _ => {}
             }
         }
-        play(&self.shot_snd, 0.35 * heard);
+        play(self.sound(heard.1), 0.35 * heard.0);
         self.smoke += dt;
         if self.smoke > 0.07 {
             self.smoke = 0.0;
@@ -454,8 +504,12 @@ impl Pvp {
         self.hurt.push((from, 0.0));
     }
 
+    fn sound(&self, kind: u8) -> &Option<Sound> {
+        self.shot_snd.get(kind as usize).unwrap_or(&self.shot_snd[0])
+    }
+
     pub fn bang(&self, volume: f32) {
-        if let Some(s) = self.shot_snd.as_ref().filter(|_| volume > 0.01) {
+        if let Some(s) = self.sound(0).as_ref().filter(|_| volume > 0.01) {
             play_sound(s, PlaySoundParams { looped: false, volume });
         }
     }
@@ -474,7 +528,7 @@ impl Pvp {
                 let t = self.tracers.swap_remove(i);
                 if t.metal {
                     self.sparks(t.b, 3, 4.0);
-                } else if t.a.distance(t.b) < GUN_RANGE - 1.0 {
+                } else if t.a.distance(t.b) < gun(t.gun).range - 1.0 {
                     let up = self.rnd3() * 0.6 + Vec3::Y * 1.5;
                     self.part(t.b, up, 0.5, (0.1, 0.45), Color::new(0.7, 0.66, 0.6, 0.55), 0.0);
                 }
@@ -531,9 +585,9 @@ impl Pvp {
         }
         for t in &self.tracers {
             let dir = (t.b - t.a).normalize_or_zero();
-            let (a, b) = (t.a + dir * (t.at - 14.0).min(t.was).max(0.0), t.a + dir * t.at);
+            let (a, b) = (t.a + dir * (t.at - look(t.gun).long).min(t.was).max(0.0), t.a + dir * t.at);
             // at least about two pixels wide
-            let w = |p: Vec3| dir.cross(eye - p).normalize_or_zero() * (0.012 + 0.0016 * eye.distance(p));
+            let w = |p: Vec3| dir.cross(eye - p).normalize_or_zero() * (0.012 + 0.0016 * eye.distance(p)) * look(t.gun).wide;
             let (wa, wb) = (w(a), w(b));
             let i = m.vertices.len() as u16;
             m.vertices.extend([(a - wa, 0.0), (a + wa, 0.0), (b + wb, 1.0), (b - wb, 1.0)].map(|(p, k)| Vertex::new2(p, Vec2::ZERO, alpha(t.col, k))));
@@ -612,6 +666,9 @@ impl Pvp {
         bar(x, y, 200.0, 9.0, hp as f32 / HP_FULL, health_col(hp));
         bar(x, y + 15.0, 200.0, 5.0, self.guns.heat, if self.guns.jammed { RED } else { Color::new(1.0, 0.7, 0.25, 1.0) });
         hud_text(&hp.to_string(), x + 208.0, y + 10.0, 18.0, health_col(hp));
+        if let Some(t) = mp.gun_note() {
+            hud_text(&t, x + 208.0, y + 25.0, 14.0, mp.my_tracers());
+        }
         let note = if self.guns.jammed {
             Some(("GUNS OVERHEATED".to_string(), RED))
         } else if flags & V_SAFE != 0 && mp.fighting() {
@@ -679,6 +736,19 @@ mod tests {
         }
     }
 
+    /// Two shells at once after a pause would be most of a kill.
+    #[test]
+    fn a_slow_gun_waits_after_every_shot() {
+        for (i, g) in GUNS.iter().enumerate().filter(|g| g.1.dt > 0.1) {
+            for fps in [30, 60, 144] {
+                let (dt, mut guns) = (1.0 / fps as f32, Guns::of(i as u8));
+                (0..fps * 5).for_each(|_| _ = guns.step(false, dt));
+                let at: Vec<f32> = (0..fps * 3).filter(|_| guns.step(true, dt)).map(|i| i as f32 * dt).collect();
+                assert!(at.len() > 5 && at.windows(2).all(|w| w[1] - w[0] > g.dt - 1.01 * dt), "{} {fps}: {at:?}", g.name);
+            }
+        }
+    }
+
     #[test]
     fn terrain_buildings_and_blocks_stop_shots() {
         let t = flat();
@@ -707,9 +777,17 @@ mod tests {
         assert_eq!(hit(250.0), Some((2, at(-40.0, 0.0))));
         assert_eq!(hit(30.0), None, "a wall in front of it");
         // what the server allows is more than what counts as a hit here
-        for d in [5.0, 100.0, 250.0] {
+        for d in [5.0, 100.0, 250.0, 400.0] {
             assert!((0..DRONE_SPECS.len()).all(|c| hit_radius(c, d) < 4.0 + 0.01 * d));
         }
+    }
+
+    #[test]
+    fn a_salvo_counts_for_whom_it_hit_most() {
+        let at = |x: f32| vec3(x, 0.0, 0.0);
+        assert_eq!(salvo(&[(at(1.0), None), (at(2.0), None)]), (at(1.0), None, 1));
+        assert_eq!(salvo(&[(at(1.0), None), (at(2.0), Some(4)), (at(3.0), Some(9)), (at(4.0), Some(9))]), (at(3.0), Some(9), 2));
+        assert_eq!(salvo(&[(at(5.0), Some(1))]), (at(5.0), Some(1), 1));
     }
 
     #[test]

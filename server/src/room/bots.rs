@@ -184,9 +184,9 @@ impl Room {
         let craft = (0..CRAFTS.len()).map(|i| CRAFTS[(c + i) % CRAFTS.len()]).find(|c| !used(&|p| p.craft == *c));
         let name = self.unique_name(id, &name.unwrap_or_default());
         let craft = craft.unwrap_or(CRAFTS[c]);
-        let bot = Player { bot: Some(level), ..Player::new(0, name.clone(), craft, Arc::new(Out::nobody()), now) };
+        let bot = Player { bot: Some(level), ..Player::new(0, name, craft, Arc::new(Out::nobody()), now) };
         self.players.insert(id, bot);
-        self.all(&S2C::Player { id, name, craft });
+        self.tell_player(id);
     }
 }
 
@@ -203,7 +203,7 @@ mod tests {
 
     fn enter(s: &mut Sim, key: u64, caps: u8) -> Client {
         let out = Arc::new(Out::default());
-        let id = s.w.join(3, key, "ACE", [0; 11], caps, out.clone(), s.now).unwrap();
+        let id = s.w.join(3, key, "ACE", [0; 11], caps, [0; 2], out.clone(), s.now).unwrap();
         Client { id, out }
     }
 
@@ -352,7 +352,7 @@ mod tests {
         // no more shots than the guns have, and only from where it is
         let hp = |s: &Sim| s.room().players[&a.id].fight.hp;
         let shot = |s: &Sim, x: f32| {
-            let shot = Shot { t: s.now, from: [x, 9.0, 0.0], to: [a.id as f32, 0.0, -0.1], victim: a.id, seen: s.now };
+            let shot = Shot { t: s.now, from: [x, 9.0, 0.0], to: [a.id as f32, 0.0, -0.1], victim: a.id, seen: s.now, pellets: 1 };
             C2S::Bot(id, Box::new(C2S::Fire(shot)))
         };
         let m = shot(&s, 200.0);
@@ -372,7 +372,7 @@ mod tests {
             let mut s = Sim::new(mode);
             s.w = World::new(1).with_bots(8, 0);
             let out = Arc::new(Out::default());
-            let id = s.w.join(mode, 1, "ACE", [0; 11], CAN_HOST, out.clone(), s.now).unwrap();
+            let id = s.w.join(mode, 1, "ACE", [0; 11], CAN_HOST, [0; 2], out.clone(), s.now).unwrap();
             let a = Client { id, out };
             s.pose(&a, [0.0; 3], 0);
             s.run(3_000);

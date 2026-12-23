@@ -29,6 +29,9 @@ Little endian. The first byte is the message type.
 - `craft`: 11 × `u8`: class (index in `DRONE_SPECS`), then `frame_style
   frame_col accent_col prop_style prop_col led_col cam_mount motor_kv
   batt_spec`, then the camera tilt index. Clamp to the known range when drawing.
+- `arms`: 2 × `u8`: gun (table under Dogfight, unknown ones count as 0), colour
+  of its tracers (0 = the usual one; only a matter of looks). Always the last
+  field of a message, and missing in games and servers from before the guns
 - `state` (38 bytes): `u32` time, `u8` map epoch, `u8` flags, `u8` jump,
   `u8` gates passed, `vec3` position, 4 × `i16` quaternion x y z w (÷ 32767),
   3 × `i16` velocity (cm/s), `u8` propeller speed (÷ 255), 3 × `i8` roll, pitch
@@ -49,15 +52,15 @@ A receiver ignores message types it does not know and bytes after the known fiel
 | type | name | fields | |
 |---|---|---|---|
 | 0x00 | NOP | | keeps the connection open |
-| 0x01 | HELLO | `u16` version, `u8` mode, `u64` key, `text` name, `craft`, `u8` abilities (may be missing = 0) | must be first, within 10 s. Abilities: 1 can fly bots |
+| 0x01 | HELLO | `u16` version, `u8` mode, `u64` key, `text` name, `craft`, `u8` abilities (may be missing = 0), `arms` wanted (may be missing = 0, 0) | must be first, within 10 s. Abilities: 1 can fly bots |
 | 0x02 | STATE | `state` | up to 30 per second, 2 per second is enough while nothing moves |
-| 0x03 | PROFILE | `text` name, `craft` | after a change |
+| 0x03 | PROFILE | `text` name, `craft`, `arms` wanted (may be missing = 0, 0) | after a change |
 | 0x04 | VOTE | `u8` choice 0..2 | |
 | 0x05 | GATE | `u8` round, `u8` passed, `u8` gates of the course, `u32` time of the crossing, `u32` penalty ms | passed = gates of the course: finished |
 | 0x06 | BLAST | `vec3`, `u16` targets destroyed (bit mask, 0 to 14), `u32` all targets destroyed | Kamikaze. Older games leave the `u32` out |
 | 0x07 | CHAT | `text`, up to 80 characters | |
 | 0x08 | PING | `u32` any number, `u16` last round trip in ms (0 = not known) | about once a second |
-| 0x09 | FIRE | `u32` time, `vec3` from, `vec3` to, `u16` victim (0 = nobody), `u32` time of the victim's pose on the screen | Dogfight, one per shot |
+| 0x09 | FIRE | `u32` time, `vec3` from, `vec3` to, `u16` victim (0 = nobody), `u32` time of the victim's pose on the screen, `u8` pellets that hit (may be missing = 1) | Dogfight, one per shot |
 | 0x0a | BOT | `u16` id of the bot, then a whole STATE or FIRE message | only from the player who flies the bots |
 
 Mode: 0 racing, 1 freestyle, 2 kamikaze, 3 dogfight, 255 the server's default
@@ -73,7 +76,7 @@ never shown to others.
 |---|---|---|---|
 | 0x81 | WELCOME | `u16` version, `u16` your id, `u8` mode, `u32` now | |
 | 0x82 | REJECT | `u8` code, `text` reason | then the connection is closed |
-| 0x83 | PLAYER | `u16` id, `text` name, `craft` | joined or changed; also sent for yourself, with the name you got |
+| 0x83 | PLAYER | `u16` id, `text` name, `craft`, `arms` in use (missing: the server only knows gun 0) | joined or changed; also sent for yourself, with the name and the gun you got |
 | 0x84 | LEFT | `u16` id | |
 | 0x85 | STATES | `u32` now, `u8` n, n × (`u16` id, `state`) | 30 per second, only states that are new; includes your own |
 | 0x86 | MAP | `u8` epoch, `u32` since, `text` current, 3 × `text` candidates, 3 × `u8` votes, `u8` players, `u8` votes needed | |
@@ -141,11 +144,28 @@ first among equals.
 Shots hit at once. The shooter's game finds out what is hit on its own screen
 and tells the server, which decides:
 
-- 10 damage up to 100 m, falling to 5 at 250 m; everybody has 100.
-- A shot is ignored, and not passed on, if it comes faster than 10.5 per second
-  (5 at once) or 5 per second in the long run (28 at once, the heat of the
-  guns), if the sender is down, if `from` is more than 6 m + 0.1 s × speed from
-  where it was at that time, if it goes backwards or further than 260 m.
+- Everybody has 100 health. A hit takes what the sender's gun does at that
+  distance: the first number up to `full`, falling evenly to the second at the
+  end of the range. SCATTER sends one FIRE for its 8 pellets; the damage is times
+  the pellets that hit, 8 at most (for the other guns always 1).
+- A shot is ignored, and not passed on, if it comes faster than the gun's rate or,
+  in the long run, its heat allow, if the sender is down, if `from` is more than
+  6 m + 0.1 s × speed from where it was at that time, if it goes backwards or
+  more than 10 m further than the range.
+
+| | gun | damage | full to | range | rate per s (at once) | long run per s (at once) |
+|---|---|---|---|---|---|---|
+| 0 | BALANCED | 10 to 5 | 100 m | 250 m | 10.5 (5) | 5 (28) |
+| 1 | RAPID | 7 to 2 | 60 m | 160 m | 17.5 (7.7) | 7.2 (37) |
+| 2 | HEAVY | 34 to 15 | 120 m | 200 m | 2.3 (1.9) | 1.5 (7) |
+| 3 | SCATTER | 8 × 5 to 1 | 25 m | 90 m | 2.1 (1.8) | 1.4 (6.3) |
+| 4 | LONG RANGE | 20 to 14 | 300 m | 400 m | 3.5 (2.3) | 2.3 (14.8) |
+
+- The gun is the server's to give. HELLO brings the first one; another one, asked
+  for with PROFILE, comes when its pilot goes down or a round begins, never in the
+  middle of a life, and is as hot as the last one was. PLAYER then tells everybody.
+  A game shoots with the gun PLAYER gave it, so on a server that doesn't send one
+  it has gun 0, and an old game has gun 0 on every server.
 - A hit counts only in phase 2, for a victim that is alive and not protected, if
   `to` is within 4 m + 1 % of the distance + 0.05 s × speed of the victim's
   place at the given time. That time may be at most 1 s ago and not in an

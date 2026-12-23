@@ -54,8 +54,8 @@ impl Local {
     pub fn send(&self, m: &[u8]) {
         let (now, mut w) = (self.ms.get() as u32, self.w.borrow_mut());
         match C2S::decode(m) {
-            Some(C2S::Hello { key, name, craft, caps, .. }) => {
-                if let Ok(id) = w.join(MODE, key, &name, craft, caps, self.out.clone(), now) {
+            Some(C2S::Hello { key, name, craft, caps, arms, .. }) => {
+                if let Ok(id) = w.join(MODE, key, &name, craft, caps, arms, self.out.clone(), now) {
                     self.id.set(id);
                 }
             }
