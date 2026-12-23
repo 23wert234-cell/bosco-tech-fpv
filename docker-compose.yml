@@ -60,7 +60,9 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
-  # the game in the browser: http://127.0.0.1:8090
+  # the game in the browser: http://127.0.0.1:8090. Only this machine can
+  # reach it by default; set BOSCO_WEB_BIND=0.0.0.0:8090 (or one LAN
+  # address, e.g. 192.168.1.20:8090) to open it to other devices.
   bosco-web:
     build:
       context: .
@@ -68,7 +70,7 @@ services:
     image: bosco-web
     container_name: bosco-tech-fpv-web
     ports:
-      - "127.0.0.1:8090:8080"
+      - "${BOSCO_WEB_BIND:-127.0.0.1:8090}:8080"
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
