@@ -14995,7 +14995,7 @@ async fn main() {
     let mut ghost_best = load_ghost(&rec_key).unwrap_or_default();
     let mut board = load_board();
     // far silhouette rings (issue #79), rebuilt when the world changes
-    let mut horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal) });
+    let mut horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal, &terrain) });
     let mut horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
     // bird flocks (issue #110), rebuilt with the course
     let mut flocks: Vec<Flock> = Vec::new();
@@ -18272,7 +18272,7 @@ async fn main() {
             bldg_key = rkey;
         }
         if horizon_key != (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze) {
-            horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal) });
+            horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal, &terrain) });
             horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
         }
         // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
