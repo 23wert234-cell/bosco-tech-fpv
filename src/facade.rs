@@ -409,7 +409,7 @@ impl Surfaces {
                         let img = j().unwrap_or_else(|| Image::gen_image_color(2, 2, Color::new(0.62, 0.61, 0.58, 1.0)));
                         let t = Texture2D::from_image(&img);
                         t.set_trilinear_mipmaps();
-                        set_anisotropy(&t, 8);
+                        set_anisotropy(&t, 4);
                         set_repeat(&t);
                         t
                     })
@@ -563,7 +563,7 @@ const WALL_FS: &str = r#"
     bump_step = 0.007;
     vec3 wall = tex_c.rgb * color.rgb * 1.22;
     float big = noise(at * 0.13 + own * 31.0);
-    float run = up > 0.5 ? big : noise(vec2(a * 1.1 + own * 57.0, wpos.y * 0.07));
+    float run = up > 0.5 || (RtCfg.x < 0.5 && d > 60.0) ? big : noise(vec2(a * 1.1 + own * 57.0, wpos.y * 0.07));
     // rain runs down a wall, dirt splashes up its foot
     wall *= 0.80 + 0.30 * big;
     wall *= 1.0 - (0.36 - 0.12 * step(2.5, mat) * step(mat, 3.5)) * smoothstep(0.50, 0.92, run);
@@ -732,4 +732,86 @@ pub fn wall_shaders(vs: &str, fs: &str) -> (String, String) {
     let vs = hi(vs).replace("    v_nrm = normal;", &unpack);
     let fs = hi(fs).replace("#version 100", "#version 100\n#define WALL").replace("//WALL\n", WALL_FS).replace("//LIT\n", WALL_LIT);
     (vs, fs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUSE: Landmark = (Vec3::new(30.0, 9.0, -100.0), Vec3::new(16.0, 20.0, 12.0), Color::new(0.68, 0.66, 0.62, 1.0));
+
+    fn all(b: &Batches) -> Vec<Vertex> {
+        b.meshes().flat_map(|m| m.vertices.clone()).collect()
+    }
+
+    /// kind, columns and rows as the vertex shader unpacks them
+    fn unpack(v: &Vertex) -> (usize, usize, usize) {
+        let k = (v.normal.truncate().length() - 0.5).floor() as usize;
+        let c = (v.normal.w + 0.5).floor() as usize;
+        (k % 16, c / 512, c % 512 / 16)
+    }
+
+    #[test]
+    fn what_is_seen_is_what_is_hit() {
+        let t = Terrain { h: vec![0.0; 251 * 251] };
+        for world in ["QuarryValley", "WinterMood", "DesertLostTemple", "AlpineRide"] {
+            let b = build(&[HOUSE], &[], &palette_for(world), &t);
+            assert!(b.meshes().all(|m| m.vertices.len() <= 16_000 && m.indices.iter().all(|&i| (i as usize) < m.vertices.len())));
+            let v = all(&b);
+            // the underside is in the ground
+            assert!(v.len() >= 20);
+            for v in v {
+                let d = (v.position - HOUSE.0).abs() - HOUSE.1 * 0.5;
+                assert!(d.max_element() <= 0.25, "{world}: {:?} stands off the wall", v.position);
+            }
+        }
+    }
+
+    #[test]
+    fn windows_fit_the_wall_and_survive_the_packing() {
+        let t = Terrain { h: vec![0.0; 251 * 251] };
+        for world in ["QuarryValley", "WinterMood", "MegaBando", "ChinaRace", "DesertLostTemple"] {
+            let v = all(&build(&[HOUSE], &[], &palette_for(world), &t));
+            let walls: Vec<_> = v.iter().filter(|v| v.normal.y.abs() < 0.1).map(unpack).filter(|w| (1..=8).contains(&w.0)).collect();
+            assert!(!walls.is_empty(), "{world}: a blind building");
+            for (k, cols, rows) in walls {
+                let l = [Look::Home, Look::Works, Look::Office, Look::Ruin, Look::Slit, Look::Shed, Look::Glass, Look::Town][k - 1];
+                assert_eq!(l as usize, k);
+                let (w, h) = l.grid();
+                assert!(cols >= 1 && rows >= 1 && cols as f32 * w <= 16.0 && rows as f32 * h <= 19.0, "{world} {l:?} {cols}x{rows}");
+            }
+        }
+        // no windows on sheds and poles
+        let pole = (Vec3::new(0.0, 10.0, 0.0), Vec3::new(1.0, 21.0, 1.0), HOUSE.2);
+        let low = (Vec3::new(50.0, 1.0, 0.0), Vec3::new(8.0, 4.0, 8.0), HOUSE.2);
+        assert!(all(&build(&[pole, low], &[], &palette_for("QuarryValley"), &t)).iter().map(unpack).all(|w| !(1..=8).contains(&w.0)));
+    }
+
+    #[test]
+    fn parapets_only_on_open_roofs() {
+        let crown = |lm: &[Landmark]| {
+            let mut b = Batches::default();
+            roofs(&mut b, lm, &palette_for("ChinaRace"));
+            all(&b).len()
+        };
+        let mansard = (Vec3::new(30.0, 20.5, -100.0), Vec3::new(14.4, 3.0, 10.8), HOUSE.2);
+        assert!(crown(&[HOUSE]) > 0);
+        assert_eq!(crown(&[HOUSE, mansard]), 0);
+    }
+
+    #[test]
+    fn shaders_get_their_walls() {
+        let (vs, fs) = wall_shaders(FOG_VS, FOG_FS);
+        assert!(vs.contains("v_face = vec4") && vs.contains("invariant gl_Position") && vs.contains("gl_Position = Projection * w;"));
+        assert!(fs.contains("#define WALL") && !fs.contains("//WALL\n") && !fs.contains("//LIT\n"));
+    }
+
+    #[test]
+    fn every_surface_has_its_photo() {
+        for (name, _) in SURFACES {
+            let b = std::fs::read(format!("assets/surface/{name}.jpg")).unwrap();
+            let (w, h, _) = jpeg::decode(&b).expect(name);
+            assert!((w, h) == (512, 512) && b.len() < 110_000, "{name}");
+        }
+    }
 }

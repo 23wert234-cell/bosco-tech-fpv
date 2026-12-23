@@ -11397,7 +11397,7 @@ void main() {
         N = normalize(N + vec3((bump_l - bump_x) * (bfade * 1.25), 0.0, (bump_l - bump_y) * (bfade * 1.25)));
 #elif defined(WALL)
         vec3 bitang = up > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0);
-        N = normalize(N + (along * (bump_l - bump_x) + bitang * (bump_l - bump_y)) * (bfade * 2.2 * (1.0 - glass)));
+        N = normalize(N + (along * (bump_l - bump_x) + bitang * (bump_l - bump_y)) * (bfade * 1.5 * (1.0 - glass)));
 #else
         vec3 tang = (abs(N.y) > 0.5) ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N));
         vec3 bitang = normalize(cross(N, tang));
@@ -11509,30 +11509,6 @@ fn load_depth_material() -> Option<Material> {
 }
 
 const DEPTH_FS: &str = "#version 100\nvoid main() { gl_FragColor = vec4(1.0); }";
-
-/// Framebuffer rects (x, y, w, h; origin bottom left) covering each quad of a
-/// billboard mesh. A quad that reaches behind the camera takes the whole view.
-fn quad_rects(m: &Mesh, clip: Mat4, w: f32, h: f32) -> Vec<(i32, i32, i32, i32)> {
-    const PAD: f32 = 2.0;
-    m.vertices
-        .chunks(4)
-        .filter_map(|q| {
-            let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
-            for v in q {
-                let p = clip * v.position.extend(1.0);
-                if p.w < 1e-3 {
-                    (lo, hi) = (Vec2::ZERO, vec2(w, h));
-                    break;
-                }
-                let s = vec2((p.x / p.w * 0.5 + 0.5) * w, (p.y / p.w * 0.5 + 0.5) * h);
-                (lo, hi) = (lo.min(s), hi.max(s));
-            }
-            let lo = (lo - Vec2::splat(PAD)).floor().max(Vec2::ZERO);
-            let hi = (hi + Vec2::splat(PAD)).ceil().min(vec2(w, h));
-            (hi.x > lo.x && hi.y > lo.y).then(|| (lo.x as i32, lo.y as i32, (hi.x - lo.x) as i32, (hi.y - lo.y) as i32))
-        })
-        .collect()
-}
 
 /// What the world material is for. Terrain is drawn after what stands on it,
 /// so it has to be nearer to win a pixel; walls are in facade.rs.
@@ -12402,7 +12378,7 @@ fn build_clouds(
     order.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (_, i, c) in order {
         let (_base, size) = cloud_base(i);
-        let h = size * 0.52;
+        let h = size * 0.60;
         let d = c - cam_pos;
         let dist = d.length();
         if !frustum.sees(c, size) {
@@ -12424,7 +12400,7 @@ fn build_clouds(
         let k = backdrop::KINDS as f32;
         let cell = vec2((i % 2) as f32, (i / 2 % 2) as f32) / k;
         let flip = if i % 3 == 0 { -1.0 } else { 1.0 };
-        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        for (du, dv) in [(-1.0, backdrop::FOOT), (1.0, backdrop::FOOT), (1.0, backdrop::HEAD), (-1.0, backdrop::HEAD)] {
             vs.push(Vertex::new2(
                 c + r2 * du + u2 * dv,
                 cell + vec2((du * flip + 1.0) * 0.5, (1.0 - dv) * 0.5) / k,
@@ -18318,30 +18294,12 @@ async fn main() {
                 horizon.draw_visible(sees);
             }
         };
-        // The sky comes after the opaque world, which hides most of it. The
-        // billboards are the exception: they blend over the sky and write
-        // depth, so a cloud in front of a hill shows sky, not hill. The sky
-        // under their rects is drawn up front.
-        let (vw, vh) = match &cam.render_target {
-            Some(rt) => (rt.texture.width(), rt.texture.height()),
-            None => (screen_width() * screen_dpi_scale(), screen_height() * screen_dpi_scale()),
-        };
+        // The sky comes after the opaque world, which hides most of it, and
+        // the billboards after the sky they blend over.
         // from above, the block clouds lie over the ground and hide it
         let sky_first = voxel::active() && cam.position.y > voxel::CLOUD_Y;
         if sky_first {
             draw_sky();
-        }
-        // mountains of a real place reach into the clouds: those come last
-        let high_clouds = places::active().then(|| billboards.remove(0));
-        for m in &billboards {
-            for (x, y, w, h) in quad_rects(m, cam.matrix(), vw, vh) {
-                unsafe { get_internal_gl() }.quad_gl.scissor(Some((x, vh as i32 - y - h, w, h)));
-                draw_sky();
-            }
-        }
-        unsafe { get_internal_gl() }.quad_gl.scissor(None);
-        for m in &billboards {
-            draw_mesh(m);
         }
         let terrain_tag = if cur_pal.snow {
             -1.0f32
@@ -18421,7 +18379,7 @@ async fn main() {
         if !sky_first {
             draw_sky();
         }
-        if let Some(m) = &high_clouds {
+        for m in &billboards {
             draw_mesh(m);
         }
         if let Some(m) = &fog_mat {

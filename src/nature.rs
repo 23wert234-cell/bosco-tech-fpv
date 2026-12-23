@@ -736,14 +736,14 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
             g.tube(&trunk, sides, CELL_BARK, bark, 0.06);
             // crown: overlapping lobes, each on its own branch
             // tall and narrow, round, or wide and open
-            let (tall, wide) = [(1.10, 0.74), (1.0, 0.95), (0.86, 1.14)][(h1 * 2.99) as usize];
+            let (tall, wide) = [(1.10, 0.74), (1.0, 0.95), (0.86, 1.04)][(h1 * 2.99) as usize];
             let n = 7 + (age * 4.0) as usize;
-            let mut lobes = vec![(p + bend + Vec3::Y * r * (2.62 + 0.28 * tall), r * 0.52)];
+            let mut lobes = vec![(p + bend + Vec3::Y * r * (2.50 + 0.28 * tall), r * 0.52)];
             for k in 0..n {
                 let a = k as f32 * 2.39 + h2 * tau;
                 let f = (k as f32 * 0.618 + h1).fract();
-                let up = 1.50 + 1.42 * f * tall;
-                let out = r * wide * (0.42 + 0.46 * (f * 2.6 + 0.35).sin().max(0.0)) * rng.range(0.80, 1.18);
+                let up = 1.50 + 1.22 * f * tall;
+                let out = r * wide * (0.42 + 0.46 * (f * 2.6 + 0.35).sin().max(0.0)) * rng.range(0.78, 1.04);
                 let c = p + bend + Vec3::new(a.cos() * out, r * up, a.sin() * out);
                 lobes.push((c, r * rng.range(0.32, 0.52)));
                 if detail || k < 3 {
