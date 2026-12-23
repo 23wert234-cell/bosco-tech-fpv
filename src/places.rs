@@ -2406,7 +2406,7 @@ mod tests {
             let mut relief = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
             let mut rocks = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
             let n = kamikaze_detonate_world(
-                at, &mut Vec::new(), &mut Vec::new(), &mut 3, &mut trees, &mut [], &mut p.plan.water.clone(), &mut Vec::new(), &mut Vec::new(), &mut l,
+                at, crate::boom::Style::PLAIN, &mut crate::boom::Fx::new(), &mut Vec::new(), &mut 3, &mut trees, &mut [], &mut p.plan.water.clone(), &mut Vec::new(), &mut Vec::new(), &mut l,
                 &mut rocks, &mut terr, &mut relief, None, None, &mut Vec::new(), false, 0.0, &mut false, &mut false,
             );
             assert!(n >= 2 && !l[0].alive && trees[0].broken() && terr.h == was, "{w}: {n}");

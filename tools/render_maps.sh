@@ -38,6 +38,10 @@ view() {
     OderTwins) echo "1 -40,30,-400,54,60,-590" ;;
     Fjordland) echo "1 -60,80,160,20,0,-80" ;;
     BlockWorld) echo "1 110,40,-110,0,5,0" ;;
+    # with a = in front: map coordinates instead
+    Landwasser) echo "1 =-95,98,95,12,78,-4" ;;
+    Etretat) echo "1 =-75,45,-600,20,22,-360" ;;
+    Petra) echo "1 =-264,52,119,-287,58.5,127.6" ;;
     *) echo "1 60,30,90,0,5,-20" ;;
     esac
 }
