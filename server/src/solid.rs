@@ -196,7 +196,8 @@ pub fn guess(h: &[i32], side: usize, k: usize) -> i32 {
         (0, 0) => 0,
         (_, 0) => h[k - 1],
         (0, _) => h[k - side],
-        _ => h[k - 1] + h[k - side] - h[k - side - 1],
+        // (a damaged file may hold any numbers)
+        _ => h[k - 1].wrapping_add(h[k - side]).wrapping_sub(h[k - side - 1]),
     }
 }
 
