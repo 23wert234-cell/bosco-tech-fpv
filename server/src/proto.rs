@@ -16,7 +16,7 @@ pub const MASK_UNKNOWN: u32 = 1 << 31;
 /// ... in the 16 bits that older games read and write
 const MASK_UNKNOWN_16: u16 = 1 << 15;
 /// vehicles and target bots in Kamikaze, one bit each in a blast's mask
-pub const TARGETS: u16 = 24;
+pub const TARGETS: u16 = 30;
 
 /// `State::flags`
 pub const F_ARMED: u8 = 1;

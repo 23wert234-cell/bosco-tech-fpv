@@ -20,6 +20,7 @@ mod capture;
 #[cfg(target_arch = "wasm32")]
 #[path = "capture_web.rs"]
 mod capture;
+mod flee;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
 mod local;
@@ -14393,6 +14394,8 @@ struct KamiTarget {
     col: Color,
     alive: bool,
     respawn_t: f32,
+    /// running from an aircraft
+    flight: flee::Flight,
 }
 
 fn target_half(kind: TargetKind) -> Vec3 {
@@ -14410,17 +14413,45 @@ fn target_half(kind: TargetKind) -> Vec3 {
 fn update_target_pose(t: &mut KamiTarget, terr: &Terrain) {
     let (ox, oz, sx, sz) = active_map_bounds();
     let margin = 14.0;
-    let raw_x = t.center.x + t.rx * t.phase.cos();
-    let raw_z = t.center.z + t.rz * t.phase.sin();
+    let (ahead, side, turn) = t.flight.place(((t.rx + t.rz) * 0.5).max(8.0));
+    let phase = t.phase + ahead * t.dir;
+    let raw_x = t.center.x + (t.rx + side) * phase.cos();
+    let raw_z = t.center.z + (t.rz + side) * phase.sin();
     let x = raw_x.clamp(ox + margin, ox + sx - margin);
     let z = raw_z.clamp(oz + margin, oz + sz - margin);
-    let dx = -t.rx * t.phase.sin() * t.dir;
-    let dz = t.rz * t.phase.cos() * t.dir;
-    t.yaw = dx.atan2(dz);
+    let dx = -t.rx * phase.sin() * t.dir;
+    let dz = t.rz * phase.cos() * t.dir;
+    t.yaw = dx.atan2(dz) + turn;
     let gy = terr.height(x, z);
     // the target bots' feet are at the bottom of their box
     let up = if t.kind == TargetKind::Sentry { t.half.y } else { t.half.y * 0.5 + 0.08 };
     t.pos = Vec3::new(x, gy + up, z);
+}
+
+fn target_bot(pad: Vec3, terr: &Terrain, j: usize, a: f32, dist: f32) -> KamiTarget {
+    let (ox, oz, sx, sz) = active_map_bounds();
+    let x = (pad.x + a.cos() * dist).clamp(ox + 16.0, ox + sx - 16.0);
+    let z = (pad.z + a.sin() * dist).clamp(oz + 16.0, oz + sz - 16.0);
+    let center = Vec3::new(x, terr.height(x, z), z);
+    let mut t = KamiTarget {
+        kind: TargetKind::Sentry,
+        center,
+        // walks its round
+        rx: 9.0 + (j % 3) as f32 * 2.0,
+        rz: 12.0 - (j % 2) as f32 * 3.0,
+        speed: 3.2,
+        phase: a,
+        dir: if j % 2 == 0 { 1.0 } else { -1.0 },
+        pos: center,
+        yaw: a + std::f32::consts::PI,
+        half: target_half(TargetKind::Sentry),
+        col: Color::new(0.18, 0.20, 0.24, 1.0),
+        alive: true,
+        respawn_t: 0.0,
+        flight: Default::default(),
+    };
+    update_target_pose(&mut t, terr);
+    t
 }
 
 fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarget> {
@@ -14461,11 +14492,11 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
         let rx = ring.0 + rnd() * (ring.1 - ring.0);
         let rz = ring.0 + rnd() * (ring.1 - ring.0);
         let speed = match kind {
-            TargetKind::Car => 20.0 + rnd() * 6.0,
-            TargetKind::Suv => 17.0 + rnd() * 5.0,
-            TargetKind::Van => 15.0 + rnd() * 4.0,
-            TargetKind::Truck => 12.5 + rnd() * 3.0,
-            TargetKind::Bus => 11.0 + rnd() * 3.0,
+            TargetKind::Car => 23.0 + rnd() * 6.0,
+            TargetKind::Suv => 20.0 + rnd() * 5.0,
+            TargetKind::Van => 17.0 + rnd() * 4.0,
+            TargetKind::Truck => 14.0 + rnd() * 3.0,
+            TargetKind::Bus => 12.5 + rnd() * 3.0,
             TargetKind::Sentry | TargetKind::Moto => 0.0,
         };
         let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
@@ -14486,37 +14517,15 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
             col,
             alive: true,
             respawn_t: 0.0,
+            flight: Default::default(),
         };
         update_target_pose(&mut t, terr);
         out.push(t);
     }
     // Stylized armored target bots tucked around corners/cover around the play area
-    let sentry_half = target_half(TargetKind::Sentry);
-    let (ox, oz, sx, sz) = active_map_bounds();
     for j in 0..6usize {
         let a = (j as f32 / 6.0) * std::f32::consts::TAU + rnd() * 0.5;
-        let dist = 28.0 + rnd() * 78.0;
-        let x = (pad.x + a.cos() * dist).clamp(ox + 16.0, ox + sx - 16.0);
-        let z = (pad.z + a.sin() * dist).clamp(oz + 16.0, oz + sz - 16.0);
-        let center = Vec3::new(x, terr.height(x, z), z);
-        let mut s_tgt = KamiTarget {
-            kind: TargetKind::Sentry,
-            center,
-            // walks its round
-            rx: 9.0 + (j % 3) as f32 * 2.0,
-            rz: 12.0 - (j % 2) as f32 * 3.0,
-            speed: 3.2,
-            phase: a,
-            dir: if j % 2 == 0 { 1.0 } else { -1.0 },
-            pos: center,
-            yaw: a + std::f32::consts::PI,
-            half: sentry_half,
-            col: Color::new(0.18, 0.20, 0.24, 1.0),
-            alive: true,
-            respawn_t: 0.0,
-        };
-        update_target_pose(&mut s_tgt, terr);
-        out.push(s_tgt);
+        out.push(target_bot(pad, terr, j, a, 28.0 + rnd() * 78.0));
     }
     // after the others, whose numbers and places older games know
     for j in 0..6usize {
@@ -14535,9 +14544,14 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
             col: palette[j],
             alive: true,
             respawn_t: 0.0,
+            flight: Default::default(),
         };
         update_target_pose(&mut m, terr);
         out.push(m);
+    }
+    for j in 0..6usize {
+        let a = (j as f32 / 6.0 + 1.0 / 12.0) * std::f32::consts::TAU + rnd() * 0.4;
+        out.push(target_bot(pad, terr, j, a, 45.0 + rnd() * 100.0));
     }
     out
 }
@@ -17903,6 +17917,9 @@ async fn main() {
                 kami_safe_t = (kami_safe_t - dt).max(0.0);
             }
             if mp_client.is_some() && mp_mode == 2 {
+                if let Some(mp) = &mp_client {
+                    flee::step(&mut kami_targets, &flee::threats(mp, &drone), get_time() as f32, dt);
+                }
                 step_kamikaze_targets(&mut kami_targets, &terrain, dt);
                 if let Some(mp) = &mp_client {
                     mp.sync_targets(&mut kami_targets, &terrain);
@@ -25637,7 +25654,7 @@ mod all_worlds_identity_tests {
         let base_h = terr.h.clone();
         let pad = Vec3::new(0.0, 10.0, 0.0);
         let mut targets = spawn_kamikaze_targets(pad, &terr, 99);
-        assert_eq!(targets.len(), 24);
+        assert_eq!(targets.len(), 30);
         let p0 = targets[0].pos;
         step_kamikaze_targets(&mut targets, &terr, 0.5);
         assert!((targets[0].pos - p0).length() > 0.5, "targets should drive along loop");

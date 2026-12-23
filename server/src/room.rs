@@ -911,11 +911,11 @@ mod tests {
         assert!(b.got().is_empty(), "too far from the pilot");
         s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 0x7f80_0001 });
         let got = b.got();
-        assert_eq!(got, [S2C::Blast { id: a.id, old: false, pos: [0.0; 3], mask: 0x80_0001 }, S2C::Hit { victim: b.id, by: a.id }]);
-        assert_eq!(s.order()[0], (a.id, 5, 0));
+        assert_eq!(got, [S2C::Blast { id: a.id, old: false, pos: [0.0; 3], mask: 0x3f80_0001 }, S2C::Hit { victim: b.id, by: a.id }]);
+        assert_eq!(s.order()[0], (a.id, 11, 0));
         s.run(1000);
         s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 1 });
-        assert_eq!(s.order()[0].1, 5, "vehicle and pilot are already gone");
+        assert_eq!(s.order()[0].1, 11, "vehicle and pilot are already gone");
         let d = s.join(4);
         assert_eq!(d.got().iter().filter(|m| matches!(m, S2C::Blast { old: true, .. })).count(), 2);
     }

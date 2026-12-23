@@ -121,8 +121,10 @@ backwards or come impossibly fast.
 **Kamikaze.** The server passes a BLAST on if it is near the sender's last
 position, decides with the last known poses which other pilots are caught
 (8 m) and sends HIT. 3 points for a pilot, 1 for a target; standings use `n`
-for points. There are 24 targets: 12 vehicles, 6 target bots, 6 motorcycles. They follow from the map: their position is a function of
-the time since `since`. After a reconnect the old BLASTs come again: skip those
+for points. There are 30 targets: 12 vehicles, 6 target bots, 6 motorcycles, 6 more target bots. They follow from the map: their position is a function of
+the time since `since`. Vehicles that flee from an aircraft leave that place for a
+while; each game works that out from the poses it knows, and a BLAST names what
+it hit. After a reconnect the old BLASTs come again: skip those
 already shown (same position). The last 512 of a map are kept until the map
 changes. Pilots start on a ring of 14 m around the pad, at `id % 12` × 30°.
 
