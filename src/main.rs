@@ -306,6 +306,27 @@ struct WorldEntry {
 }
 const WORLDS_JSON: &str = include_str!("../data/worlds.json");
 
+/// All maps, in the order of their numbers. `TRYP_OLD_MAPS=1` puts those that
+/// were made anew back to what they were, to compare; not for online flights.
+fn world_list() -> Vec<WorldEntry> {
+    #[allow(unused_mut)]
+    let mut l: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
+    #[cfg(not(target_arch = "wasm32"))]
+    if maps::old_wanted() {
+        for e in old_worlds() {
+            if let Some(w) = l.iter_mut().find(|w| w.world == local::name_now(&e.world)) {
+                *w = e;
+            }
+        }
+    }
+    l
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn old_worlds() -> Vec<WorldEntry> {
+    serde_json::from_str(include_str!("../data/worlds_old.json")).expect("data/worlds_old.json")
+}
+
 /// Per-world look: sky, ground tint, cliff tint, terrain noise phase. The
 /// asset packs ship no colour table we could anchor to, so these are
 /// inferred from the world names and promo shots; QuarryValley's dusty
@@ -434,7 +455,7 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | "Rudersdorf" => {
+        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | "Rudersdorf" | places::QUARRY => {
             WorldKind::Industrial
         }
         "Paris" | "ChinaRace" | "SpecialBeef" | places::CAMPUS => WorldKind::City,
@@ -1030,6 +1051,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("Etretat", "assets/ground_alpine.png"),
     ("Petra", "assets/ground_desert.png"),
     ("CollegeCampus", "assets/ground_alpine.png"),
+    ("QuarryTerraces", "assets/ground_alpine.png"),
 ];
 
 
@@ -1198,7 +1220,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 12] = [
+const FREE_WORLDS: [&str; 13] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1211,6 +1233,7 @@ const FREE_WORLDS: [&str; 12] = [
     places::ETRETAT,
     places::PETRA,
     places::CAMPUS,
+    places::QUARRY,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -1222,6 +1245,7 @@ fn races_too(world: &str) -> bool {
 }
 
 fn pretty_world(s: &str) -> String {
+    let s = local::name_shown(s);
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if c.is_ascii_uppercase() && i > 0 && !out.ends_with(' ') {
@@ -1284,7 +1308,7 @@ fn quick_race_always_starts_a_race_course() {
             assert!(to != w || !(1..=worlds[w].races.len()).contains(&c) || course == c);
         }
     }
-    assert_eq!(course_list(&worlds[0])[race_pick(&worlds, Some((0, 0))).1], "QuarryMaster");
+    assert_eq!(course_list(&worlds[0])[race_pick(&worlds, Some((0, 0))).1], "GrandTour");
 }
 
 /// issue #99: medal tier for a finished challenge run against its
@@ -8979,7 +9003,7 @@ fn build_gates_for_course(
     qv_master: bool,
     prof: &CourseProfile,
 ) -> Vec<Gate> {
-    if let Some(g) = places::course(world).or_else(|| load_gates_from_file(world, course, qv_master)) {
+    if let Some(g) = places::course(world, course).or_else(|| load_gates_from_file(world, course, qv_master)) {
         return g;
     }
     let mut g = build_gates(seed, qv_master, prof);
@@ -14046,7 +14070,7 @@ async fn main() {
     let mut preview_drag: Option<(f32, f32)> = None;
     let mut gun_range = pvp::range::Range::new();
     // the ground of the current world (path, texture)
-    let mut ground = load_ground("QuarryValley", None).await;
+    let mut ground = load_ground(places::QUARRY, None).await;
     // mip chains for the world textures: kills distance aliasing like UE's
     // default LODBias/forced-lod texture streaming
     for t in [&end_tex, &big_tex, &cliff_tex, &cliff_snow] {
@@ -14427,15 +14451,15 @@ async fn main() {
     let (mut quad_mesh, mut quad_fit) = drone_meshes(set_drone_class, set_drone_build, CAM_TILTS[set_cam_tilt]);
     let mut surfaces = wing_model::Surfaces::new(set_drone_class, set_drone_build);
     let pilot_mesh = StaticMesh::new(&build_pilot_mesh());
-    let mut cur_pal = palette_for("QuarryValley");
+    let mut cur_pal = palette_for(places::QUARRY);
     apply_time_of_day(&mut cur_pal, set_tod);
     // one seed per (world, course): gates and the terrain corridor share it,
     // and different courses of one world fly different meanders
-    cur_pal.seed = course_seed("QuarryValley", "QuarryMaster");
+    cur_pal.seed = course_seed(places::QUARRY, "GrandTour");
     // gates and the terrain corridor must share ONE seed or the flat ribbon
     // misses the gate line and the map looks unlevel
-    let mut gates = build_gates_for_course("QuarryValley", "QuarryMaster", cur_pal.seed, true, &cur_pal.course);
-    let mut race_label = String::from("QUARRY VALLEY / QUARRYMASTER");
+    let mut gates = build_gates_for_course(places::QUARRY, "GrandTour", cur_pal.seed, false, &cur_pal.course);
+    let mut race_label = String::from("QUARRY VALLEY / GRANDTOUR");
     // the terrain meshes, height sampler and boulder scatter only change with
     // the world/course, so they are built once per race start - they used to
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
@@ -14540,7 +14564,7 @@ async fn main() {
     // maps were); racing maps keep the valley clear. Filled at start_race.
     let mut structs: Vec<Prop> = Vec::new();
     // ghost / best time / best medal belong to one course
-    let mut course_key = String::from("QuarryValley/QuarryMaster");
+    let mut course_key = String::from("QuarryTerraces/GrandTour");
     let mut kbd_thr = 0.0f32;
     // hotplug state (issue #122): open pad count last frame, the notice
     // timer (+ connected, - disconnected) and the last throttle flown
@@ -14808,8 +14832,7 @@ async fn main() {
     if std::env::var("TRYP_MENUNW").is_ok() {
         menu_sub = 2;
     }
-    let worlds: Vec<WorldEntry> =
-        serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
+    let worlds = world_list();
     // Issue #2 (PI half): the packaged subLevels store no per-checkpoint
     // transforms, so the gate polyline is derived from the shipped course
     // family itself. TRYP_GATEEXPORT=<path> dumps every (world, course) line
@@ -15362,7 +15385,7 @@ async fn main() {
                 spectate = false;
                 photo = false;
                 start_race = true;
-                mp_notice_txt = format!("MAP  {}", worlds[wi].world.to_uppercase());
+                mp_notice_txt = format!("MAP  {}", pretty_world(&worlds[wi].world));
                 mp_notice_t = 2.6;
                 eprintln!("mp: synced world to {}", worlds[wi].world);
             }
@@ -19503,7 +19526,7 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Rudersdorf" | "QuarryValley") {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Rudersdorf" | "QuarryValley" | places::QUARRY) {
                 25 * set_post
             } else {
                 0
@@ -19610,7 +19633,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == "WinterMood" {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Rudersdorf" | "QuarryValley") {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Rudersdorf" | "QuarryValley" | places::QUARRY) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -23071,6 +23094,20 @@ mod challenge99_tests {
     }
 
     #[test]
+    fn remade_maps_keep_their_number_and_name() {
+        let (now, old) = (worlds(), old_worlds());
+        assert_eq!(old.len(), local::REMADE.len());
+        assert!(now.iter().all(|w| local::name_now(&w.world) == w.world));
+        for o in old {
+            let w = now.iter().find(|w| w.world == local::name_now(&o.world)).expect("in the list");
+            assert_eq!(pretty_world(&w.world), pretty_world(&o.world));
+            assert!(w.world != o.world && w.races.len() >= o.races.len(), "{}: fewer courses", w.world);
+            // their records must not meet either
+            assert!(!course_list(w).iter().any(|c| c != "FREESTYLE" && course_list(&o).contains(c)), "{}: a course kept its name", w.world);
+        }
+    }
+
+    #[test]
     fn chal_medal_tiers_are_bronze_silver_gold() {
         // 50 s target: gold <= 40, silver <= 45, bronze <= 50
         assert_eq!(chal_medal(39.99, 50.0), Some("GOLD"));
@@ -23087,10 +23124,10 @@ mod challenge99_tests {
     #[test]
     fn target_for_resolves_challenge_keys_only() {
         let w = worlds();
-        assert!(target_for("QuarryValley/AroundAndDown", &w).is_some());
+        assert!(target_for("QuarryTerraces/FirstShift", &w).is_some());
         // races and freestyle carry no target
-        assert!(target_for("QuarryValley/QuarryMaster", &w).is_none());
-        assert!(target_for("QuarryValley/FREESTYLE", &w).is_none());
+        assert!(target_for("QuarryTerraces/GrandTour", &w).is_none());
+        assert!(target_for("QuarryTerraces/FREESTYLE", &w).is_none());
         assert!(target_for("Nowherehere/X", &w).is_none());
         assert!(target_for("no-slash", &w).is_none());
     }
@@ -24303,7 +24340,7 @@ mod all_worlds_identity_tests {
                 real_ue5_gate_courses += 1;
             }
         }
-        assert_eq!(real_count, 17);
+        assert_eq!(real_count, 17 - local::REMADE.len());
         assert!(real_ue5_gate_courses >= 15);
     }
 

@@ -169,14 +169,14 @@ mod tests {
     fn old_and_new_pilots_share_aircraft_votes_and_blasts() {
         let mut w = World::new(1);
         let new = native(&mut w, 2, 1, 1000);
-        let seen = w.old_sync(2, &pkt(0xabcd_1234, "QuarryValley", 2, 0.0), 1000).unwrap();
+        let seen = w.old_sync(2, &pkt(0xabcd_1234, "QuarryTerraces", 2, 0.0), 1000).unwrap();
         assert_eq!((seen.len(), &seen[4..8]), (PKT, &(new as u32).to_le_bytes()[..]));
-        w.old_sync(2, &pkt(0xabcd_1234, "QuarryValley", 2, 1.0), 1100).unwrap();
+        w.old_sync(2, &pkt(0xabcd_1234, "QuarryTerraces", 2, 1.0), 1100).unwrap();
         let p = w.rooms[2].players.values().find(|p| p.old.is_some()).unwrap();
         assert_eq!((p.name.as_str(), p.state.unwrap().vel[0].round()), ("PILOT 1234", 10.0));
 
         // an old pilot's blast: once in the log, a hit for the new one near it
-        let room = hash("QuarryValley", 2);
+        let room = hash("QuarryTerraces", 2);
         assert_eq!(w.old_blast(2, 0xabcd_1234, room, [1.0, 5.0, 0.0], 1200), "{\"seq\":1}\n");
         let msgs = w.rooms[2].players[&new].out.q.lock().unwrap().msgs.iter().filter_map(|m| S2C::decode(&m.1)).collect::<Vec<_>>();
         assert_eq!(msgs.iter().filter(|m| matches!(m, S2C::Blast { mask: MASK_UNKNOWN, old: false, look: LOOK_PLAIN, .. })).count(), 1);
@@ -189,7 +189,7 @@ mod tests {
         assert!(w.old_blasts(2, room, 2).contains("[]") && w.old_blasts(2, room ^ 1, 0).contains("[]"));
 
         // gone after 5 s of silence; then one vote is enough
-        w.old_sync(2, &pkt(7, "QuarryValley", 2, 0.0), 9000);
+        w.old_sync(2, &pkt(7, "QuarryTerraces", 2, 0.0), 9000);
         assert!(w.old_vote(2, Some((7, 0)), 9000).contains("\"votes\":[1, 0, 0],\"online\":2,\"needed\":2"));
         let want = w.rooms[2].vote.candidates[0].clone();
         w.message(2, new, C2S::Vote(0), 9000);
@@ -205,7 +205,7 @@ mod tests {
         let mut run = |w: &mut World, ms: u32| {
             for _ in 0..ms / 100 {
                 now += 100;
-                w.old_sync(0, &pkt(7, "QuarryValley", 0, 0.0), now);
+                w.old_sync(0, &pkt(7, "QuarryTerraces", 0, 0.0), now);
                 w.tick(now, now / 33);
             }
             now

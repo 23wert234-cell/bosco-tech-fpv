@@ -14,12 +14,16 @@ mod campus;
 mod etretat;
 mod landwasser;
 mod petra;
+mod props;
+mod quarry;
+mod ruin;
 
 pub const LANDWASSER: &str = "Landwasser";
 pub const ETRETAT: &str = "Etretat";
 pub const PETRA: &str = "Petra";
 pub const CAMPUS: &str = "CollegeCampus";
-pub const WORLDS: [&str; 4] = [LANDWASSER, ETRETAT, PETRA, CAMPUS];
+pub const QUARRY: &str = "QuarryTerraces";
+pub const WORLDS: [&str; 5] = [LANDWASSER, ETRETAT, PETRA, CAMPUS, QUARRY];
 
 /// This world is one of the real places.
 pub fn is(world: &str) -> bool {
@@ -313,7 +317,7 @@ impl Tris {
     fn column(&self, x: f32, z: f32, lo: f32, hi: f32) -> impl DoubleEndedIterator<Item = (f32, &[u32])> {
         let (at, a, b) = self.square(x, z).map_or((0, 0, -1), |s| self.squares[s]);
         let sub = |v: f32| ((((v + self.half) / CELL).floor() as i64).rem_euclid(TILE_CELLS as i64)) as usize;
-        let rows = (b - a + 1).max(0) as usize;
+        let rows = b.saturating_sub(a).saturating_add(1).max(0) as usize;
         let col = at as usize + (sub(z) * TILE_CELLS + sub(x)) * rows;
         let (y0, y1) = (((lo / BIN).floor() as i32).max(a), ((hi / BIN).floor() as i32).min(b));
         (y0..=y1).map(move |y| {
@@ -523,6 +527,16 @@ enum Mat {
     Net = 8,
     /// letters and marks, uv on the sheet of signs
     Sign = 9,
+    /// old concrete, plastered brick and window panes; uv in metres
+    Concrete = 10,
+    Brick = 11,
+    Panes = 12,
+    /// corrugated steel, colour in uv.x, uv.y the height above its foot
+    Sheet = 13,
+    /// painted steel, colour in uv.x; uv.y 1 for warning stripes
+    Steel = 14,
+    /// blocks and lumps of granite, brightness in uv.x
+    Granite = 15,
 }
 
 fn pack(c: [f32; 3]) -> f32 {
@@ -541,9 +555,21 @@ struct Build {
     nets: Vec<[u32; 3]>,
     /// thin paint on the ground, not drawn from far away
     decals: Vec<[u32; 3]>,
+    /// what is square and lies along the axes, corner to corner: thin walls
+    /// for the server, see `solid_columns`
+    #[cfg(test)]
+    boxes: Vec<(Vec3, Vec3)>,
 }
 
 impl Build {
+    #[cfg(test)]
+    fn boxed(&mut self, o: Vec3, sides: [Vec3; 3]) {
+        if sides.iter().all(|s| s.abs().max_element() > s.length() - 1e-5) {
+            let e = o + sides[0] + sides[1] + sides[2];
+            self.boxes.push((o.min(e), o.max(e)));
+        }
+    }
+
     fn vert(&mut self, p: Vec3, n: Vec3, uv: Vec2, m: Mat) -> u32 {
         let mut v = Vertex::new2(p, uv, WHITE);
         v.normal = Vec4::new(n.x, n.y, n.z, m as u8 as f32);
@@ -594,6 +620,10 @@ impl Build {
     /// Box whose top has other half axes than its foot.
     #[allow(clippy::too_many_arguments)]
     fn taper(&mut self, c: Vec3, u: Vec3, w: Vec3, u1: Vec3, w1: Vec3, h: f32, m: Mat, uv: Option<Vec2>) {
+        #[cfg(test)]
+        if u == u1 && w == w1 {
+            self.boxed(c - u - w, [u * 2.0, w * 2.0, Vec3::Y * h]);
+        }
         let t = c + Vec3::Y * h;
         let a = [c - u - w, c + u - w, c + u + w, c - u + w];
         let b = [t - u1 - w1, t + u1 - w1, t + u1 + w1, t - u1 + w1];
@@ -896,6 +926,8 @@ struct Part {
     far: f32,
     /// has holes: drawn after the rest
     holes: bool,
+    /// what `fragment` makes for it, if it is known
+    look: Option<usize>,
 }
 
 /// How a place shapes and paints its rock. The heights it was made from
@@ -969,7 +1001,14 @@ pub struct Place {
     rock: Vec<bool>,
     side: usize,
     tris: Tris,
+    /// highest point of what can be hit
+    top: f32,
+    /// squares of rock's size with something built in or next to them
+    near_built: Vec<bool>,
     parts: Vec<Part>,
+    /// thin walls of the works, for the server
+    #[cfg(test)]
+    thin: Vec<(Vec3, Vec3)>,
 }
 
 thread_local! {
@@ -998,7 +1037,8 @@ impl Place {
             0 => landwasser::plan(),
             1 => etretat::plan(),
             2 => petra::plan(),
-            _ => campus::plan(),
+            3 => campus::plan(),
+            _ => quarry::plan(),
         };
         Place::build(kind, plan)
     }
@@ -1034,12 +1074,22 @@ impl Place {
             }
             cliffs > 4
         });
-        let mut p = Place { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), kind, plan, ground, n, rock, side, tris: Tris::default(), parts: Vec::new() };
+        let mut p = Place { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), kind, plan, ground, n, rock, side, tris: Tris::default(), top: 0.0, near_built: vec![false; side * side], parts: Vec::new(), #[cfg(test)] thin: Vec::new() };
         p.mesh_rock();
         p.mesh_ground();
         p.mesh_build();
         p.mesh_far();
         p.tris.sort(half);
+        for t in &p.tris.t[p.tris.built as usize..] {
+            let v = p.tris.v[t[0] as usize];
+            let at = |v: f32, d: f32| (((v + d + half) / TILE).max(0.0) as usize).min(side - 1);
+            for k in [(-6.0, -6.0), (6.0, -6.0), (-6.0, 6.0), (6.0, 6.0)] {
+                p.near_built[at(v.z, k.1) * side + at(v.x, k.0)] = true;
+            }
+        }
+        // (that of what is built, where the heights tell the rest)
+        let from = if WORLDS[p.kind] == QUARRY { p.tris.built as usize } else { 0 };
+        p.top = p.tris.t[from..].iter().flatten().fold(f32::MIN, |a, &i| a.max(p.tris.v[i as usize].y));
         for (k, top) in p.tris.tops.iter_mut().enumerate() {
             let at = k / n * (n + 1) + k % n;
             let g = [at, at + 1, at + n + 1, at + n + 2].map(|i| p.ground[i]);
@@ -1080,6 +1130,11 @@ impl Place {
         let b = |f: f32| (f.clamp(0.0, 1.0) * 255.0) as u8;
         v.color = [b(self.sky(p, n)), 255, b(grass * top), b(gravel * top)];
         v.normal = Vec4::new(n.x, n.y, n.z, Mat::Ground as u8 as f32);
+        if WORLDS[self.kind] == QUARRY {
+            // the coarsest noise, to look up less for every pixel
+            let c = |s: f32| (0.5 + 1.1 * noise2(p.x / 17.0, p.z / 17.0, s)).clamp(0.0, 1.0);
+            v.uv = vec2(c(40.0), c(41.0));
+        }
         v
     }
 
@@ -1091,8 +1146,10 @@ impl Place {
             let base = self.tris.v.len() as u32;
             self.tris.v.extend(vs.iter().map(|v| v.position));
             self.tris.t.extend(ts.iter().map(|t| t.map(|i| i + base)));
-            self.parts.extend(part(vs, &ts, 0.0, 420.0));
-            self.parts.extend(part(vf, &tf, 420.0, f32::MAX));
+            // (terraces keep their shape in the coarse one)
+            let near = if WORLDS[self.kind] == QUARRY { 250.0 } else { 420.0 };
+            self.parts.extend(part(vs, &ts, 0.0, near));
+            self.parts.extend(part(vf, &tf, near, f32::MAX));
         }
         self.tris.built = self.tris.t.len() as u32;
     }
@@ -1336,7 +1393,7 @@ impl Place {
                     2 => (330.0, 760.0),
                     _ => (760.0, f32::MAX),
                 };
-                self.parts.extend(part(v, &t, near, far));
+                self.parts.extend(part(v, &t, near, far).into_iter().map(|p| Part { look: Some(3), ..p }));
             }
         }
     }
@@ -1344,6 +1401,10 @@ impl Place {
     /// Buildings: into the collision mesh, and cut into squares for drawing.
     fn mesh_build(&mut self) {
         let mut b = std::mem::take(&mut self.plan.build);
+        #[cfg(test)]
+        if WORLDS[self.kind] == QUARRY {
+            self.thin = std::mem::take(&mut b.boxes);
+        }
         let rows: Vec<usize> = (0..b.v.len().div_ceil(4096)).collect();
         let shade = spread(&rows, |&r| {
             let end = ((r + 1) * 4096).min(b.v.len());
@@ -1351,7 +1412,8 @@ impl Place {
         })
         .concat();
         for (v, s) in b.v.iter_mut().zip(shade) {
-            v.color[0] = s;
+            // (what is built indoors brings its own share of the light)
+            v.color[0] = (s as u16 * v.color[0] as u16 / 255) as u8;
         }
         let base = self.tris.v.len() as u32;
         self.tris.v.extend(b.v.iter().map(|v| v.position));
@@ -1440,7 +1502,7 @@ impl Place {
                 }
             }
         }
-        self.parts.extend(part(vs, &ts, 0.0, f32::MAX));
+        self.parts.extend(part(vs, &ts, 0.0, f32::MAX).into_iter().map(|p| Part { look: Some(4), ..p }));
     }
 
     // ---- questions the game asks ----
@@ -1594,8 +1656,20 @@ impl Place {
             return 0.0;
         }
         let o = p + n * 0.35;
+        if WORLDS[self.kind] == QUARRY {
+            // the triangles up to where no house is high enough any more, the hill from its heights
+            let far = (self.top - o.y) / sun.y.max(0.05);
+            let end = sun * far.clamp(0.0, 260.0);
+            let n = (end.x.hypot(end.z) / 16.0).ceil().max(1.0);
+            let built = far > 0.5 && (0..=n as usize).any(|k| {
+                let q = o + end * (k as f32 / n);
+                self.tris.square(q.x, q.z).is_some_and(|s| self.near_built[s])
+            });
+            return if self.shaded(o, sun) || built && self.tris.hit(o, o + end).is_some() { 0.0 } else { 1.0 };
+        }
         if self.plan.sights.iter().any(|s| s.0.distance_squared(p) < s.1 * s.1) {
-            let far = 260.0;
+            // up to where nothing is high enough any more
+            let far = ((self.top - o.y) / sun.y.max(0.05)).clamp(1.0, 260.0);
             return if self.tris.hit(o, o + sun * far).is_some() || self.shaded(o + sun * far, sun) { 0.0 } else { 1.0 };
         }
         if self.shaded(o, sun) { 0.0 } else { 1.0 }
@@ -1638,7 +1712,7 @@ fn part(v: Vec<Vertex>, t: &[[u32; 3]], near: f32, far: f32) -> Vec<Part> {
             lo = lo.min(v.position);
             hi = hi.max(v.position);
         }
-        Part { mesh, lo, hi, near, far, holes: false }
+        Part { mesh, lo, hi, near, far, holes: false, look: None }
     };
     if t.is_empty() {
         return Vec::new();
@@ -1761,7 +1835,7 @@ pub fn in_stream(at: Vec3) -> bool {
 /// Open sea around the map.
 pub fn outer_water() -> Vec<Mesh> {
     with(|p| {
-        let Some(l) = p.plan.water.first() else { return Vec::new() };
+        let Some(l) = p.plan.water.first().filter(|_| WORLDS[p.kind] == ETRETAT) else { return Vec::new() };
         let (half, y) = (p.plan.half, l.0.y + l.1.y * 0.5);
         let far = 4950.0;
         let mut m = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
@@ -1802,7 +1876,7 @@ pub fn park(targets: &mut [KamiTarget], terr: &Terrain) {
 }
 
 /// Centre and radius. Made by `cargo test find_rounds -- --ignored`.
-const ROUNDS: [&[(i16, i16, i16)]; 3] = include!("places/rounds.in");
+const ROUNDS: [&[(i16, i16, i16)]; WORLDS.len()] = include!("places/rounds.in");
 
 /// Woods beyond the reach of most flights: only drawn.
 pub fn outer_trees(pal: &Palette) -> Option<[nature::Geo; 4]> {
@@ -1818,7 +1892,7 @@ pub fn outer_trees(pal: &Palette) -> Option<[nature::Geo; 4]> {
 
 /// Limits of the map for a race: x, y, z from and to.
 pub fn bounds(world: &str) -> Option<(f32, f32, f32, f32, f32, f32)> {
-    is(world).then_some((-1250.0, 1250.0, -60.0, 760.0, -1250.0, 1250.0))
+    is(world).then_some((-1250.0, 1250.0, -100.0, 760.0, -1250.0, 1250.0))
 }
 
 /// Build or fetch a place and make it the one being flown. The ground mesh
@@ -1853,15 +1927,23 @@ pub fn enter(world: &str) -> (Mesh, Terrain, Vec<Landmark>, Vec3, f32) {
     (relief, t, marks, pad, yaw)
 }
 
-/// The race course of a place.
-pub fn course(world: &str) -> Option<Vec<Gate>> {
-    let list: &[(f32, f32, f32, u8)] = match world {
-        LANDWASSER => landwasser::COURSE,
-        ETRETAT => etretat::COURSE,
-        PETRA => petra::COURSE,
-        CAMPUS => campus::COURSE,
-        _ => return None,
-    };
+/// The race courses of a place: names as in data/worlds.json, and gates.
+type Course = (&'static str, &'static [(f32, f32, f32, u8)]);
+fn courses(world: &str) -> &'static [Course] {
+    match world {
+        LANDWASSER => &[("Landwasser_Viaduct", landwasser::COURSE)],
+        ETRETAT => &[("Etretat_Arches", etretat::COURSE)],
+        PETRA => &[("Petra_Siq", petra::COURSE)],
+        CAMPUS => &[("CollegeCampus_Loop", campus::COURSE)],
+        QUARRY => quarry::COURSES,
+        _ => &[],
+    }
+}
+
+/// A race course of a place; its first one for any other name.
+pub fn course(world: &str, name: &str) -> Option<Vec<Gate>> {
+    let all = courses(world);
+    let list = all.iter().find(|c| c.0 == name).or(all.first())?.1;
     let c: Vec<Vec3> = list.iter().map(|g| Vec3::new(g.0, g.1, g.2)).collect();
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
     Some(
@@ -1884,6 +1966,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
     Some(match world {
         LANDWASSER => ([0.30, 0.52, 0.84], [0.44, 0.60, 0.36], [0.60, 0.60, 0.58]),
         ETRETAT => ([0.34, 0.60, 0.90], [0.56, 0.66, 0.38], [0.88, 0.86, 0.80]),
+        QUARRY => ([0.33, 0.55, 0.84], [0.60, 0.60, 0.48], [0.66, 0.63, 0.58]),
         CAMPUS => ([0.30, 0.55, 0.88], [0.60, 0.62, 0.42], [0.66, 0.60, 0.50]),
         PETRA => ([0.28, 0.52, 0.86], [0.82, 0.60, 0.46], [0.74, 0.46, 0.36]),
         _ => return None,
@@ -1898,6 +1981,7 @@ pub fn sun(world: &str) -> Option<Vec3> {
         ETRETAT => (36.0, 0.88, -0.25),
         PETRA => (62.0, 0.93, -0.36),
         CAMPUS => (48.0, -0.62, 0.68),
+        QUARRY => (43.0, -0.74, 0.52),
         _ => return None,
     };
     let (s, c) = up.to_radians().sin_cos();
@@ -1911,6 +1995,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         ETRETAT => Some((420.0, 6000.0)),
         PETRA => Some((380.0, 5600.0)),
         CAMPUS => Some((420.0, 7200.0)),
+        QUARRY => Some((340.0, 5200.0)),
         _ => None,
     }
 }
@@ -1932,7 +2017,7 @@ uniform vec3 FogColor;
 uniform vec2 FogRange;
 uniform vec3 SunDir;
 uniform vec3 SunColor;
-// place 0..3, night 0/1, time
+// place 0..4, night 0/1, time
 uniform vec4 Cfg;
 
 // tiling noise: four independent channels
@@ -1972,10 +2057,34 @@ void main() {
     T /= T.x + T.y + T.z;
     // along the wall, whichever way it runs
     vec2 side = vec2(wpos.x + wpos.z * 0.62, wpos.y);
+#ifdef FLAT
+#define TRI(k, o) nz(wpos.xz * (k) + (o))
+#else
 #define TRI(k, o) (nz(wpos.zy * (k) + (o)) * T.x + nz(wpos.xz * (k) + (o)) * T.y + nz(wpos.xy * (k) + (o)) * T.z)
+#endif
+    // both agree where they meet
+    if (PLACE > 3.5) T = mix(T, vec3(0.0, 1.0, 0.0), smoothstep(0.58, 0.68, A.y));
+#ifndef PACKED
     vec4 fine = TRI(0.21, 0.0);
     vec4 mid = TRI(0.043, 0.3);
     vec4 big = nz(wpos.xz * 0.0061 + 0.17);
+#else
+    // both in one picture, and seen aslant: level ground needs one look, walls two
+    vec4 both = texture2D(Signs, (wpos.xz + wpos.y * vec2(0.71, 0.53)) * 0.043);
+#ifndef FLAT
+    float turned = smoothstep(0.25, 0.60, abs(dot(N, vec3(-0.71, 1.0, -0.53))));
+    both = mix(texture2D(Signs, (wpos.xz + wpos.y * vec2(-0.53, 0.71)) * 0.043), both, turned);
+#endif
+    vec4 fine = vec4(both.rg, 1.0 - both.gr);
+    vec4 mid = vec4(both.ba, 1.0 - both.ba);
+#undef TRI
+#define TRI(k, o) nz((wpos.xz + wpos.y * vec2(0.71, 0.53)) * (k) + (o))
+#ifdef GROUND
+    vec4 big = vec4(uv, 1.0 - uv);
+#else
+    vec4 big = nz(wpos.xz * 0.0061 + 0.17);
+#endif
+#endif
     float close = clamp(1.3 - d / 90.0, 0.0, 1.0);
     vec4 grit = mix(vec4(0.5), TRI(1.13, 0.0), close);
     float up = N.y + (mid.x - 0.5) * 0.30 + (fine.y - 0.5) * 0.16;
@@ -2048,6 +2157,8 @@ void main() {
             turf = mix(rock, vec3(0.52, 0.47, 0.28), 0.5);
             loose = mix(vec3(0.84, 0.64, 0.47), vec3(0.72, 0.52, 0.38), mid.x * 0.6 + fine.x * 0.4);
             green = smoothstep(0.62, 0.80, up) * grass;
+        } else if (Cfg.x > 3.5) {
+//ROCK
         } else {
             // a city in a dry land: yards, streets, hills with brush
             rock = mix(vec3(0.50, 0.44, 0.33), vec3(0.40, 0.36, 0.26), mid.x);
@@ -2072,7 +2183,8 @@ void main() {
         c = mix(rock, turf * mix((0.74 + 0.5 * fine.z) * (0.86 + 0.28 * grit.x), 1.0, flat_), green * smoothstep(0.05, 0.4, grass));
         // gravel, sand and mud that people and water leave
         c = mix(c, loose * (0.80 + 0.28 * fine.z + 0.18 * (grit.y - 0.5)), smoothstep(0.35, 0.65, gravel + (mid.y - 0.5) * 0.35) * smoothstep(0.35, 0.6, up));
-        if (Cfg.x > 2.5) {
+//YARD
+        if (Cfg.x > 2.5 && Cfg.x < 3.5) {
             vec2 q = wpos.xz / 512.0 + 0.5;
             if (min(q.x, q.y) > 0.002 && max(q.x, q.y) < 0.998) {
                 vec4 m = smoothstep(0.30, 0.70, texture2D(Map, q));
@@ -2134,7 +2246,7 @@ void main() {
             c = mix(c, c * 0.60, smoothstep(1.2, 0.2, wpos.y));
             c = mix(c, mix(vec3(0.16, 0.18, 0.12), vec3(0.50, 0.49, 0.40), mid.x), smoothstep(-0.4, -1.8, wpos.y));
         }
-    } else if (mat < 1.5) {
+    } else if (PLACE < 3.5 && mat < 1.5) {
         vec2 b = blocks(uv, vec2(0.62, 0.31), d);
         c = mix(vec3(0.46, 0.44, 0.41), vec3(0.76, 0.71, 0.63), b.x * 0.75 + 0.25 * fine.w);
         c = mix(c, vec3(0.34, 0.33, 0.30), smoothstep(0.55, 0.85, nz(vec2(uv.x * 0.045, uv.y * 0.008)).x) * 0.45);
@@ -2142,7 +2254,7 @@ void main() {
         c *= 0.80 + 0.36 * fine.z;
         bump *= 0.55;
         bump.y -= b.y * 0.25;
-    } else if (mat < 2.5) {
+    } else if (PLACE < 3.5 && mat < 2.5) {
         float y = wpos.y + (nz(wpos.xz * 0.013).x - 0.5) * 5.0;
         float b2 = nz(vec2(0.57, y * 0.051)).y;
         c = mix(vec3(0.80, 0.47, 0.34), vec3(0.93, 0.62, 0.46), smoothstep(0.22, 0.74, b2));
@@ -2177,7 +2289,9 @@ void main() {
         c = mix(c, vec3(0.88, 0.93, 0.94), foam * 0.55);
         bump = (vec3(nz(fl * 1.9).x, 0.5, nz(fl * 1.9 + 0.4).y) - 0.5) * 0.7;
         gloss = 0.8;
-    } else if (mat > 8.5) {
+    } else if (mat > 9.5) {
+//WORKS
+    } else if (PLACE < 3.5 && mat > 8.5) {
         // letters: white on slate, or paint on the ground
         vec4 t = texture2D(Signs, uv);
         float ink = smoothstep(0.35, 0.65, t.r);
@@ -2198,7 +2312,7 @@ void main() {
         if (max(e.x, e.y) < (dark > 0.5 ? 0.42 : 0.44)) discard;
         c = dark > 0.5 ? vec3(0.07, 0.07, 0.08) : vec3(0.55, 0.57, 0.58);
         bump *= 0.0;
-    } else if (mat > 6.5) {
+    } else if (PLACE < 3.5 && mat > 6.5) {
         float style = floor(uv.y / 100.0 + 0.01);
         float y = uv.y - style * 100.0;
         float a = dot(wpos.xz, normalize(vec2(-N.z, N.x) + 1e-4));
@@ -2282,9 +2396,11 @@ void main() {
     lit = mix(lit, clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0), 0.6);
     // air: thin near by, a veil over kilometres
     float k = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
-    k = 1.0 - pow(1.0 - k, 2.2);
+    k = 1.0 - (1.0 - k) * (1.0 - k) * (0.8 + 0.2 * (1.0 - k));
     if (FogRange.x < 0.0) k = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
-    float toward = pow(max(dot(vdir, L), 0.0), 6.0);
+    float toward = max(dot(vdir, L), 0.0);
+    toward *= toward;
+    toward *= toward * toward;
     vec3 fog = mix(FogColor, mix(FogColor, SunColor, 0.42), toward * 0.55 * night);
     gl_FragColor = vec4(mix(lit, fog, k * 0.96), 1.0);
 }
@@ -2321,18 +2437,70 @@ fn noise_image() -> Image {
     Image { bytes, width: N as u16, height: N as u16 }
 }
 
+/// Fine noise (red, green) five times over coarse noise (blue, alpha).
+fn both_image() -> Image {
+    const N: usize = 512;
+    let from = noise_image();
+    let at = |x: usize, y: usize, ch: usize| from.bytes[((y & 255) * 256 + (x & 255)) * 4 + ch] as u32;
+    let mut bytes = Vec::with_capacity(N * N * 4);
+    for y in 0..N {
+        for x in 0..N {
+            for ch in 0..2 {
+                let (u, w) = (x * 5 / 2, y * 5 / 2);
+                bytes.push(((at(u, w, ch) + at(u + 1, w, ch) + at(u, w + 1, ch) + at(u + 1, w + 1, ch)) / 4) as u8);
+            }
+            for ch in 0..2 {
+                let (u, w) = (x / 2, y / 2);
+                bytes.push(((at(u, w, ch) + at(u + (x & 1), w, ch) + at(u, w + (y & 1), ch) + at(u + (x & 1), w + (y & 1), ch)) / 4) as u8);
+            }
+        }
+    }
+    Image { bytes, width: N as u16, height: N as u16 }
+}
+
 /// The lettering of the campus.
 fn signs_image() -> Image {
     let sheet = std::fs::read("data/places/CollegeCampus_signs.png").ok().and_then(|b| Image::from_file_with_format(&b, None).ok());
     sheet.unwrap_or_else(|| Image::gen_image_color(1024, 1024, BLACK))
 }
 
+/// A part on the graphics card.
+struct Piece {
+    mesh: StaticMesh,
+    lo: Vec3,
+    hi: Vec3,
+    near: f32,
+    far: f32,
+    holes: bool,
+    look: usize,
+}
+
+/// The shader with only what one place needs: the ground (0), what is built
+/// (1), both (2), ground that is never a wall (3), the country around (4), and
+/// (5, 6) as 0 and 3 but away from the painted yard. Weak graphics cards work out every branch for every pixel.
+fn fragment(kind: usize, look: usize) -> String {
+    let mut s = FS.replace("//ROCK\n", quarry::ROCK_FS).replace("//YARD\n", quarry::YARD_FS).replace("//WORKS\n", props::WORKS_FS);
+    s = s.replace("Cfg.x", "PLACE").replacen("void main() {", &format!("const float PLACE = {kind}.0;\nvoid main() {{"), 1);
+    if WORLDS[kind] == QUARRY {
+        let set = ["GROUND", "WORKS", "", "GROUND FLAT", "GROUND FLAT AWAY NO_YARD", "GROUND NO_YARD", "GROUND FLAT NO_YARD"][look];
+        let set: String = set.split_whitespace().map(|d| format!("#define {d}\n")).collect();
+        s = s.replacen("void main() {", &format!("#define PACKED\n{set}void main() {{"), 1);
+    }
+    match look {
+        0 | 3.. => s.replacen("float mat = floor(v_nrm.w + 0.5);", "const float mat = 0.0;", 1),
+        1 => s.replacen("if (mat < 0.5) {", "if (false) {", 1),
+        _ => s,
+    }
+}
+
 /// The place on the graphics card.
 #[derive(Default)]
 pub struct Field {
     key: Option<(u32, Vec3)>,
-    parts: Vec<(StaticMesh, Vec3, Vec3, f32, f32, bool)>,
-    look: Option<(Option<Material>, Texture2D)>,
+    parts: Vec<Piece>,
+    noise: Option<Texture2D>,
+    /// see `fragment`; and of which place
+    look: Option<([Option<Material>; 7], usize)>,
     /// pictures only this place has; the material doesn't keep them alive
     own: [Option<Texture2D>; 2],
 }
@@ -2346,57 +2514,91 @@ pub struct Light {
     pub time: f32,
 }
 
+/// One size of a picture for each pixel, not two: half the work, and in noise
+/// nobody sees where they change.
+fn near_mip(t: &Texture2D) {
+    use macroquad::miniquad::{FilterMode, MipmapFilterMode};
+    let gl = unsafe { macroquad::window::get_internal_gl() };
+    gl.quad_context.texture_set_min_filter(t.raw_miniquad_id(), FilterMode::Linear, MipmapFilterMode::Nearest);
+}
+
 impl Field {
     fn upload(&mut self, p: &Place, sun: Vec3) {
-        let tex = self.look.get_or_insert_with(|| {
-            use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
+        use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
+        let noise = self.noise.get_or_insert_with(|| {
             let tex = Texture2D::from_image(&noise_image());
             set_repeat(&tex);
             tex.set_trilinear_mipmaps();
-            let params = MaterialParams {
-                pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() },
-                uniforms: vec![
-                    UniformDesc::new("CamPos", UniformType::Float3),
-                    UniformDesc::new("FogColor", UniformType::Float3),
-                    UniformDesc::new("FogRange", UniformType::Float2),
-                    UniformDesc::new("SunDir", UniformType::Float3),
-                    UniformDesc::new("SunColor", UniformType::Float3),
-                    UniformDesc::new("Cfg", UniformType::Float4),
-                ],
-                textures: vec!["Map".into(), "Signs".into()],
-                ..Default::default()
-            };
-            let vs = FOG_VS.replace("varying lowp", "varying highp");
-            let mat = load_material(ShaderSource::Glsl { vertex: &vs, fragment: FS }, params).map_err(|e| eprintln!("places: material failed ({e:?})")).ok();
-            (mat, tex)
+            tex
         });
-        if let Some(m) = &tex.0 {
-            let own = |image: &Image| {
-                let t = Texture2D::from_image(image);
-                t.set_trilinear_mipmaps();
-                t
+        if self.look.as_ref().is_none_or(|l| l.1 != p.kind) {
+            let vs = FOG_VS.replace("varying lowp", "varying highp");
+            let make = |look: usize| {
+                let params = MaterialParams {
+                    pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() },
+                    uniforms: vec![
+                        UniformDesc::new("CamPos", UniformType::Float3),
+                        UniformDesc::new("FogColor", UniformType::Float3),
+                        UniformDesc::new("FogRange", UniformType::Float2),
+                        UniformDesc::new("SunDir", UniformType::Float3),
+                        UniformDesc::new("SunColor", UniformType::Float3),
+                        UniformDesc::new("Cfg", UniformType::Float4),
+                    ],
+                    textures: vec!["Map".into(), "Signs".into()],
+                    ..Default::default()
+                };
+                load_material(ShaderSource::Glsl { vertex: &vs, fragment: &fragment(p.kind, look) }, params).map_err(|e| eprintln!("places: material failed ({e:?})")).ok()
             };
-            let (map, signs) = if p.plan.map.is_empty() {
-                (tex.1.clone(), tex.1.clone())
+            // the first three places have no parts for the others
+            let more = |k: usize| if WORLDS[p.kind] == QUARRY { make(k) } else { None };
+            self.look = Some(([make(0), make(1), make(2), more(3), more(4), more(5), more(6)], p.kind));
+        }
+        let own = |image: &Image| {
+            let t = Texture2D::from_image(image);
+            t.set_trilinear_mipmaps();
+            t
+        };
+        if WORLDS[p.kind] == QUARRY {
+            near_mip(noise);
+        } else {
+            noise.set_trilinear_mipmaps();
+        }
+        let (map, signs) = if p.plan.map.is_empty() {
+            (noise.clone(), noise.clone())
+        } else {
+            (own(&Image { bytes: p.plan.map.clone(), width: 1024, height: 1024 }), if WORLDS[p.kind] == CAMPUS {
+                own(&signs_image())
             } else {
-                (own(&Image { bytes: p.plan.map.clone(), width: 1024, height: 1024 }), own(&signs_image()))
-            };
+                let t = own(&both_image());
+                set_repeat(&t);
+                near_mip(&t);
+                t
+            })
+        };
+        for m in self.look.iter().flat_map(|l| l.0.iter().flatten()) {
             m.set_texture("Map", map.clone());
             m.set_texture("Signs", signs.clone());
-            self.own = [Some(map), Some(signs)];
         }
-        let tex = tex.1.clone();
+        self.own = [Some(map), Some(signs)];
+        let tex = noise.clone();
         self.parts.clear();
         // a few at a time: all of them twice would be a lot of memory
         for some in p.parts.chunks(48) {
             for (mut m, p) in p.bake(some, sun).into_iter().zip(some) {
                 m.texture = Some(tex.clone());
-                self.parts.push((StaticMesh::new(&m), p.lo, p.hi, p.near, p.far, p.holes));
+                let ground = m.vertices.iter().filter(|v| v.normal.w < 0.5).count();
+                let known = p.look.filter(|k| self.look.as_ref().is_some_and(|l| l.0[*k].is_some()));
+                let away = p.lo.x > 258.0 || p.hi.x < -258.0 || p.lo.z > 258.0 || p.hi.z < -258.0 || p.hi.y < -4.5 || p.lo.y > 9.5;
+                let look = if let Some(k) = known {
+                    if k == 3 && away { 6 } else { k }
+                } else if ground == m.vertices.len() && away && WORLDS[self.look.as_ref().unwrap().1] == QUARRY {
+                    5
+                } else if ground == m.vertices.len() { 0 } else if ground == 0 { 1 } else { 2 };
+                self.parts.push(Piece { mesh: StaticMesh::new(&m), lo: p.lo, hi: p.hi, near: p.near, far: p.far, holes: p.holes, look });
             }
         }
     }
 
-    /// Draw the ground, rock and buildings; true if this world has them.
     pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
         let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else {
             if self.key.take().is_some() {
@@ -2410,21 +2612,31 @@ impl Field {
             self.key = Some((p.id, l.sun));
             eprintln!("place: light and upload {:.2} s", t.elapsed().as_secs_f32());
         }
-        let Some((Some(m), _)) = &self.look else { return false };
-        m.set_uniform("CamPos", cam);
-        m.set_uniform("FogColor", l.haze);
-        m.set_uniform("FogRange", l.fog);
-        m.set_uniform("SunDir", l.sun);
-        m.set_uniform("SunColor", l.sun_col);
-        m.set_uniform("Cfg", Vec4::new(p.kind as f32, l.night as u8 as f32, l.time % 1000.0, 0.0));
-        gl_use_material(m);
-        for last in [false, true] {
-            for (mesh, lo, hi, near, far, _) in self.parts.iter().filter(|p| p.5 == last) {
-                let d = cam.distance(cam.clamp(*lo, *hi)) / reach;
-                if d >= *near && d < *far && sees(*lo, *hi) {
-                    mesh.draw_visible(&sees);
-                }
+        let Some((looks, _)) = &self.look else { return false };
+        for m in looks.iter().flatten() {
+            m.set_uniform("CamPos", cam);
+            m.set_uniform("FogColor", l.haze);
+            m.set_uniform("FogRange", l.fog);
+            m.set_uniform("SunDir", l.sun);
+            m.set_uniform("SunColor", l.sun_col);
+            m.set_uniform("Cfg", Vec4::new(p.kind as f32, l.night as u8 as f32, l.time % 1000.0, 0.0));
+        }
+        // near ones first: they hide a lot of the rest
+        let mut seen: Vec<(f32, &Piece)> = self
+            .parts
+            .iter()
+            .map(|p| (cam.distance(cam.clamp(p.lo, p.hi)) / reach, p))
+            .filter(|(d, p)| *d >= p.near && *d < p.far && sees(p.lo, p.hi))
+            .collect();
+        seen.sort_by(|a, b| a.1.holes.cmp(&b.1.holes).then(a.0.total_cmp(&b.0)));
+        let mut on = usize::MAX;
+        for (_, p) in seen {
+            if on != p.look {
+                on = p.look;
+                let Some(m) = &looks[on] else { return false };
+                gl_use_material(m);
             }
+            p.mesh.draw_near_first(cam, &sees);
         }
         true
     }
@@ -2444,6 +2656,8 @@ pub mod solid_columns {
         pub rock: Vec<bool>,
         /// solid stretches of each square metre, by row
         pub runs: Vec<Vec<(i32, i32)>>,
+        /// walls and floors too thin for that, corner to corner
+        pub boxes: Vec<(Vec3, Vec3)>,
     }
 
     /// A triangle reaches into the cube of 1 m around `c`; now and then said
@@ -2528,7 +2742,7 @@ pub mod solid_columns {
                     runs[(s / side * N + k / N) * side * N + s % side * N + k % N] = r;
                 }
             }
-            Out { half, rock, runs }
+            Out { half, rock, runs, boxes: p.thin.clone() }
         })
     }
 }
@@ -2546,10 +2760,10 @@ mod tests {
             }
             let (_, t, marks, pad, yaw) = enter(w);
             set_active_pad(pad, yaw);
-            assert_eq!(marks.len(), (w == ETRETAT) as usize);
+            assert_eq!(marks.len(), if w == ETRETAT { 1 } else if w == QUARRY { 2 } else { 0 });
             assert!(t.h.iter().all(|h| h.is_finite()));
             let p = ACTIVE.with(|a| a.borrow().clone()).unwrap();
-            f(w, &p, &course(w).unwrap());
+            f(w, &p, &course(w, "").unwrap());
             leave();
         }
     }
@@ -2566,9 +2780,10 @@ mod tests {
     /// buildings, trees and water.
     #[test]
     fn courses_are_open_from_the_pad_to_the_finish() {
-        each(|w, p, gates| {
-            let mut bad = Vec::new();
-            assert!((20..=32).contains(&gates.len()), "{w}: {} gates", gates.len());
+        let mut bad = Vec::new();
+        each(|w, p, _| for (name, _) in courses(w) {
+            let gates = &course(w, name).unwrap()[..];
+            assert!((if w == QUARRY { 6 } else { 20 }..=36).contains(&gates.len()), "{w}: {} gates", gates.len());
             for (i, g) in gates.iter().enumerate() {
                 let side = Vec3::new(g.yaw.cos(), 0.0, -g.yaw.sin());
                 for s in [-1.0f32, -0.5, 0.0, 0.5, 1.0] {
@@ -2604,8 +2819,9 @@ mod tests {
                     }
                 }
             }
-            assert!(bad.is_empty(), "{w}:\n{}", bad.join("\n"));
+            bad.iter_mut().filter(|b| !b.starts_with('[')).for_each(|b| *b = format!("[{w}/{name}] {b}"));
         });
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     /// The areas for games in docs/PLACES.md are level, free, and at the
@@ -2679,7 +2895,8 @@ mod tests {
                     vec![v(-42.0, 64.0, -788.0), v(-12.0, 20.0, -790.0), v(43.0, 15.0, -400.0), v(16.0, 12.0, -330.0), v(-3.0, 47.0, -331.0), v(40.0, 8.0, 865.0), v(4.0, 31.0, 867.0), v(-200.0, 40.0, -600.0)],
                 ),
                 PETRA => petra::probes(),
-                _ => campus::probes(),
+                CAMPUS => campus::probes(),
+                _ => quarry::probes(),
             };
             for (a, b) in open {
                 let n = (a.distance(b) * 2.0) as usize;
@@ -2717,6 +2934,8 @@ mod tests {
                     || p.streams(q + Vec3::Y * 0.1)
                     || (p.floor(q + Vec3::Y * 1.5) - y).abs() > 0.3
                     || (p.kind == 1 && y < 3.0)
+                    // (not through halls: only a few points of a round are looked at)
+                    || (WORLDS[p.kind] == QUARRY && (p.tris.hit(q + Vec3::Y * 1.2, Vec3::new(b.x, z + 1.2, b.y)).is_some() || p.tris.below(a.x, a.y, 1e6, true).is_some_and(|t| t > y + 0.5)))
                     || trees && p.plan.trees.iter().any(|t| vec2(t.0.x, t.0.z).distance(a) < t.1 * 0.7 + 1.0)
             })
         })
@@ -2728,6 +2947,7 @@ mod tests {
         let mut out = String::from("[\n");
         each(|w, p, _| {
             if !crate::local::allowed(w, 2) {
+                out += "    &[],\n";
                 return;
             }
             let (pad, mut seed, mut done) = (active_pad().0, 7i32, Vec::<(Vec2, f32)>::new());
@@ -2760,7 +2980,7 @@ mod tests {
     fn kamikaze_targets_have_open_ground() {
         each(|w, p, _| {
             if !crate::local::allowed(w, 2) {
-                return assert!(ROUNDS.get(p.kind).is_none());
+                return assert!(ROUNDS[p.kind].is_empty());
             }
             assert_eq!(ROUNDS[p.kind].len(), net::proto::TARGETS as usize);
             for &(x, z, r) in ROUNDS[p.kind] {
@@ -2823,7 +3043,7 @@ mod tests {
                 let h = p.height(q.x, q.y);
                 let r = p.plan.relief.at(q.x, q.y);
                 assert!(h > r - 14.0 || p.is_rock(q.x, q.y), "{w}: ground at {q} is {h}, data say {r}");
-                assert!(h > -25.0 && h < 750.0, "{w}: hole at {q}: {h}");
+                assert!(h > -90.0 && h < 750.0, "{w}: hole at {q}: {h}");
             }
         });
     }

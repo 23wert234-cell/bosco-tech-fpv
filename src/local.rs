@@ -17,7 +17,10 @@ pub mod solid;
 #[allow(dead_code)]
 #[path = "../server/src/votes.rs"]
 mod votes;
-pub use votes::{allowed, MAPS};
+pub use votes::{allowed, name_now, name_shown, MAPS};
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+pub use votes::REMADE;
 use room::{Out, World};
 
 const MODE: u8 = 3;

@@ -339,12 +339,12 @@ fn http_files_old_clients_and_traversal() {
     let (h, b) = c.http(&old('A'));
     assert!(h.starts_with("HTTP/1.1 200") && h.contains("keep-alive") && b.is_empty());
     let (_, b) = c.http("GET /vote?mode=KAMIKAZE HTTP/1.1\n\n");
-    assert!(b.starts_with(b"{\"mode\":\"KAMIKAZE\",\"current\":\"QuarryValley\"") && b.ends_with(b"\"online\":1,\"needed\":1,\"solo_control\":false,\"changed\":false}\n"));
+    assert!(b.starts_with(b"{\"mode\":\"KAMIKAZE\",\"current\":\"QuarryTerraces\"") && b.ends_with(b"\"online\":1,\"needed\":1,\"solo_control\":false,\"changed\":false}\n"));
     assert_eq!(c.http("GET /blasts?mode=KAMIKAZE&room=5&since=3 HTTP/1.1\n\n").1, b"{\"seq\":3,\"blasts\":[]}\n");
     assert_eq!(c.http("POST /blast?mode=KAMIKAZE&id=65&x=nan HTTP/1.1\n\n").1, b"{\"seq\":0}\n");
     assert!(c.http("POST /vote/set?id=65&map=Paris HTTP/1.1\n\n").0.starts_with("HTTP/1.1 403"));
     let (_, b) = c.http("POST /vote?mode=KAMIKAZE&id=65&choice=1 HTTP/1.1\n\n");
-    assert!(b.ends_with(b"\"changed\":true}\n") && !b.starts_with(b"{\"mode\":\"KAMIKAZE\",\"current\":\"QuarryValley\""));
+    assert!(b.ends_with(b"\"changed\":true}\n") && !b.starts_with(b"{\"mode\":\"KAMIKAZE\",\"current\":\"QuarryTerraces\""));
     assert_eq!(c.http("POST /leave?id=65 HTTP/1.1\n\n").1, b"OK\n");
     assert!(c.http("GET /vote?mode=RACING HTTP/1.1\nConnection: close\n\n").0.contains("Connection: close"));
     let _ = fs::remove_dir_all(root);

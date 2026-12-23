@@ -432,6 +432,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_NOVSYNC=1` — uncapped frame rate.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
+- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before (`data/worlds_old.json`), to compare.
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.

@@ -3,7 +3,7 @@
 Three maps are real places, rebuilt from open survey data at true scale: one
 unit is one metre. They are ordinary worlds with a race course and freestyle,
 at the end of the map list. A fourth, the College Campus, is a made-up college
-built the same way. Code: `src/places.rs` and `src/places/`; data:
+built the same way, and Quarry Valley is made up altogether. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
 
 No photographs, commercial models or map imagery are included. Photos were
@@ -119,6 +119,29 @@ middle.
 
 Up to 8 m above them nothing is in the way. The goals stand just outside of the
 turf's lines, 54.9 m from the middle.
+
+## Quarry Valley
+
+![Quarry Valley](worlds/quarry_valley.jpg)
+
+1.4 x 1.4 km, all made up: ground, buildings and courses are written in
+`src/places/quarry.rs` and made while the map loads. It takes the place of an
+older map of that name; inside the game and online it is `QuarryTerraces`.
+
+- The way of the stone: dug in the pit (terraces of 14 m, 42 m below the yard,
+  with water at its lowest end), up the haul road to the crusher at the edge,
+  along a roofed belt to the house of the sieves, from there to three heaps and
+  on a second belt to four silos over the siding of the railway.
+- Around it: workshop, containers, a portal crane over blocks for masons, the
+  ruin of an old sawing hall, office, scales, fuel, a basin for the water of the
+  pit, a tunnel to the upper terraces, a village and a river.
+- To fly through: workshop, sawing hall, crusher, sieves, both belts, the house
+  over the silos and one silo that was cut open, containers, tunnel.
+- Five races and 15 challenges in `src/places/quarry_courses.in`. Their targets
+  are 1.4 to 1.65 times what a sure pilot needs on paper; `cargo test
+  challenge_times -- --ignored --nocapture` prints the table.
+- `src/places/props.rs` (vehicles, containers, rails, cranes, belts, sheds) and
+  `src/places/ruin.rs` (halls) are meant for other maps too.
 
 ## Sources and licences
 

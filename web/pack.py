@@ -21,7 +21,7 @@ def world_files():
     with a world, or by the menu."""
     main = (repo / "src/main.rs").read_text()
     ground = dict(re.findall(r'\("(\w+)", "(assets/[\w/]+\.png)"\)', main.split("GROUND_TEX", 1)[1].split("];", 1)[0]))
-    late = set(ground.values()) - {ground["QuarryValley"], "assets/snow_road.png"}
+    late = set(ground.values()) - {ground["QuarryTerraces"], "assets/snow_road.png"}
     late |= {str(p.relative_to(repo)) for p in (repo / "data").rglob("*_height.f32")}
     # these come one by one when the menu shows them (src/maps.rs)
     late |= {str(p.relative_to(repo)) for p in (repo / "assets/previews").glob("*.jpg")}
