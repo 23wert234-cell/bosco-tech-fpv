@@ -177,6 +177,13 @@ fn make_server_maps() {
         println!("T {m}: {} bytes, {} boxes, {} trees and rocks, {} solid stretches; made in {t1:.1?}, read in {:.1?}, {} kB in memory", b.len(), r.boxes.len(), r.posts.len(), r.runs.iter().map(Vec::len).sum::<usize>(), t.elapsed(), s.size() / 1024);
         std::fs::write(file(m), b).unwrap();
     }
+    // of maps that are gone
+    for f in std::fs::read_dir("server/src/maps").unwrap().flatten() {
+        let name = f.file_name().into_string().unwrap();
+        if name.strip_suffix(".bin").is_some_and(|m| !MAPS.contains(&m)) {
+            std::fs::remove_file(f.path()).unwrap();
+        }
+    }
     let list: String = MAPS.iter().map(|m| format!("    (\"{m}\", include_bytes!(\"{m}.bin\")),\n")).collect();
     std::fs::write("server/src/maps/list.in", format!("&[\n{list}]\n")).unwrap();
     println!("T {sum} bytes in all");
@@ -393,7 +400,7 @@ struct Wild {
 
 /// All classes at once, for `secs`, at `fps`; now and then a new round, and
 /// a window in the background.
-fn wild(map: &str, secs: f32, fps: f32, seed: u32) -> (Tape, Vec<(f32, f32, u32)>) {
+fn wild(map: &str, secs: f32, fps: f32, seed: u32) -> (Tape, Vec<(f32, f32, u32, f32, u32)>) {
     let mut w = crate::phys_tests::load(map, None);
     let mut r = Rnd(seed);
     let mut tape = Tape { rounds: vec![(0, 1)], ..Tape::default() };
@@ -403,7 +410,7 @@ fn wild(map: &str, secs: f32, fps: f32, seed: u32) -> (Tape, Vec<(f32, f32, u32)
     // jump, next state, next shot, way asleep until, start place, new round at
     let mut more = vec![(0u8, 0.0f32, 0.0f32, 0.0f32, Vec3::ZERO, 0.0f32); n];
     let mut told: Vec<Option<(f32, State)>> = vec![None; n];
-    let mut top = vec![(0.0f32, 0.0f32, 0u32); n];
+    let mut top = vec![(0.0f32, 0.0f32, 0u32, 0.0f32, 0u32); n];
     let (mut t, mut round_at, mut round) = (0.0f32, 30.0, 1u8);
     for (i, s) in sims.iter_mut().enumerate() {
         tape.class.insert(i as u16 + 1, i);
@@ -451,8 +458,12 @@ fn wild(map: &str, secs: f32, fps: f32, seed: u32) -> (Tape, Vec<(f32, f32, u32)
             if s.d.on_pad && t > 1.0 {
                 s.d.on_pad = false;
             }
-            let (was, v) = (s.d.crash_t, s.d.vel);
-            s.frame(&mut w, dt.min(0.05), h.st, 2.0, [1.4; 3]);
+            let turtle = s.d.mot.turtle;
+            let (was, v, was_rot) = (s.d.crash_t, s.d.vel, s.d.rot);
+            // the fastest rates there are, for every other class
+            let k = if i % 2 == 0 { SENS_LEVELS[SENS_LEVELS.len() - 1] } else { 1.0 };
+            s.frame(&mut w, dt.min(0.05), h.st, 2.0, RATE_PROFILE_MULT[0].map(|r| r * k));
+            top[i].3 = top[i].3.max(if s.d.crash_t > 0.0 { 0.0 } else { was_rot.angle_between(s.d.rot).to_degrees() / dt.min(0.05) });
             if was <= 0.0 && s.d.crash_t > 0.0 {
                 top[i].2 += 1;
                 // what Kamikaze makes of it
@@ -461,6 +472,7 @@ fn wild(map: &str, secs: f32, fps: f32, seed: u32) -> (Tape, Vec<(f32, f32, u32)
                 top[i].0 = top[i].0.max(s.d.vel.length());
                 top[i].1 = top[i].1.max((s.d.vel.length() - v.length()) / dt.min(0.05));
             }
+            top[i].4 += (s.d.mot.turtle && !turtle) as u32;
             let again = more[i].5 > 0.0 && t > more[i].5;
             if was > 0.0 && s.d.crash_t <= 0.0 || again {
                 let sc = wing::Scene { gates: &[], terr: &w.terr, landmarks: &w.lm, structs: &w.structs, obstacles: &w.obs };
@@ -480,7 +492,7 @@ fn wild(map: &str, secs: f32, fps: f32, seed: u32) -> (Tape, Vec<(f32, f32, u32)
             if t > more[i].2 && d.crash_t <= 0.0 {
                 more[i].2 = t + 0.12;
                 let sc = wing::Scene { gates: &[], terr: &w.terr, landmarks: &w.lm, structs: &w.structs, obstacles: &w.obs };
-                let dir = pvp::gun_dir(d, 1);
+                let dir = pvp::gun_dir(d, i % 6);
                 let free = pvp::ray(&sc, d.pos, dir, GUNS[0].range);
                 let all = sims.iter().enumerate().filter(|o| o.0 != i && o.1.d.crash_t <= 0.0).map(|(k, o)| (k as u16 + 1, o.d.pos, k));
                 let hit = pvp::first_hit(d.pos, dir, free, all);
@@ -529,7 +541,7 @@ fn honest_pilots_never_notice_the_checks() {
         for run in 0..runs {
             for fps in [60.0, 15.0, 144.0] {
                 let (tape, top) = wild(map, secs, fps, 11 + run * 1000 + fps as u32);
-                println!("T {map} at {fps} fps, class: m/s, m/s2, crashes: {}", top.iter().enumerate().map(|(i, t)| format!("{i}: {:.0} {:.0} {}", t.0, t.1, t.2)).collect::<Vec<_>>().join(", "));
+                println!("T {map} at {fps} fps, class: m/s, m/s2, crashes, deg/s, turtles: {}", top.iter().enumerate().map(|(i, t)| format!("{i}: {:.0} {:.0} {} {:.0} {}", t.0, t.1, t.2, t.3, t.4)).collect::<Vec<_>>().join(", "));
                 honest("wild", map, &tape);
             }
         }
