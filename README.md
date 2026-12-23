@@ -1958,6 +1958,32 @@ address) opens it up. web/README.md documents it, plus how to put an HTTPS
 reverse proxy or a `cloudflared` tunnel in front so `/ws` multiplayer works
 over `wss://`. No game code changed.
 
+## Motors (src/motors.rs)
+
+A quad turns because its four motors pull unevenly, not by itself. The flight
+controller compares the turn rate with what the sticks (or the angle mode) ask
+for and shifts thrust from one side to the other; the motors need their time to
+follow and the body has to be sped up and stopped again. Yaw comes from the
+drag of the propellers and is weaker.
+
+![Turn rate against throttle, and the motors in a roll](docs/pr/motors.jpg)
+
+- Turning needs throttle. From hover up a 5" rolls at 90 % of the full rate
+  after 45 ms, a tiny whoop after 25 ms, the X-class after 130 ms. With less
+  throttle it takes longer, and without there is next to nothing: a quad that
+  turns goes on turning until the motors pull again.
+- OPTIONS > CONTROLS > AIRMODE (OFF at first) keeps all of the steering in the
+  air without throttle, as Betaflight's airmode does. It comes on with the
+  first throttle after take-off and goes off on the ground.
+- At full throttle steering takes a little of the climb. An empty pack or
+  cracked props weaken it. Disarmed, empty or crashed nothing steers.
+- On the ground it stands on its feet: the sticks do nothing without throttle,
+  and with enough of it the quad tips over an edge.
+- Upside down on the ground: hold pitch or roll, and the motors
+  flip it over in about a second ("turtle mode").
+
+`cargo test --release motor_table -- --ignored --nocapture` prints the numbers.
+
 ## Rotor air (src/aero.rs)
 
 What the air does to a quad acts on each propeller by itself, so whatever

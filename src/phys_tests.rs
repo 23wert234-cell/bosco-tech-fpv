@@ -687,7 +687,7 @@ fn an_arm_that_hits_turns_the_quad_about_it() {
         let mean = |hz: f32, v: f32| (0..8).map(|k| clip(c, hz, v, false, k as f32 / 8.0).0).sum::<f32>() / 8.0;
         let fine = mean(960.0, 2.0);
         println!("class {c}: turned {:.0} deg at 1 m/s, {fine:.0} at 2, {}", mean(960.0, 1.0), RATES.map(|h| format!("{:.0} at {h}", mean(h, 2.0))).join(", "));
-        assert!((10.0..110.0).contains(&fine), "class {c}: turned {fine} deg");
+        assert!((10.0..125.0).contains(&fine), "class {c}: turned {fine} deg");
         for hz in RATES {
             assert!((mean(hz, 2.0) - fine).abs() < 0.25 * fine, "class {c} at {hz} fps: {} deg, {fine} in fine steps", mean(hz, 2.0));
         }

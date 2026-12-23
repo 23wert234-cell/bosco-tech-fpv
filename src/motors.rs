@@ -16,7 +16,7 @@ const SHIFT: f32 = 0.5;
 const SHIFT_YAW: f32 = 0.4;
 /// what is left of that without throttle: one side can still rise a little
 /// above idle
-const SHIFT_IDLE: f32 = 0.006;
+const SHIFT_IDLE: f32 = 0.002;
 /// The motors are driven harder than needed to change speed this much faster
 /// than they would by themselves, but not faster than that (s).
 const PUSH: f32 = 8.0;
@@ -203,7 +203,8 @@ impl Drone {
         acc *= full;
         let mut thrust = spec.max_thrust / spec.mass * power * self.mot.mean(|u| u * u);
         if self.mot.turtle {
-            let go = Vec3::new(sticks[0], 0.0, -sticks[1]).clamp_length_max(1.0) * TURTLE_RATE;
+            // (a keyboard has weak sticks)
+            let go = Vec3::new(sticks[0], 0.0, -sticks[1]).normalize_or_zero() * TURTLE_RATE;
             acc = ((go - self.spin.with_y(0.0)) * 200.0).clamp_length_max(2.5 * self.weight_turns(G, spec));
             thrust = 0.0;
         }
@@ -313,6 +314,28 @@ mod tests {
         (when * 1000.0, most.to_degrees())
     }
 
+    /// Numbers for docs/pr/motors.jpg.
+    #[test]
+    #[ignore = "recorder"]
+    fn motor_plot() {
+        let t = flat();
+        for i in 0..=40 {
+            let thr = i as f32 / 40.0;
+            let rate = |airmode: bool| {
+                let mut d = quad(5, 100.0, thr);
+                (d.mot.airmode, d.mot.up) = (airmode, airmode);
+                fly(&mut d, &t, 480.0, 0.1, |_, _| [0.0, 1.0, 0.0, thr]);
+                d.spin.z.abs().to_degrees()
+            };
+            println!("THR {thr} {} {}", rate(false), rate(true));
+        }
+        let mut d = quad(5, 100.0, hover(5));
+        fly(&mut d, &t, 480.0, 0.7, |s, d| {
+            println!("ROLL {s} {} {:?}", d.spin.z.to_degrees(), d.mot.u);
+            [0.0, if (0.05..0.45).contains(&s) { 1.0 } else { 0.0 }, 0.0, hover(5)]
+        });
+    }
+
     /// `cargo test --release motor_table -- --ignored --nocapture`
     #[test]
     #[ignore = "table"]
@@ -345,7 +368,7 @@ mod tests {
             for axis in 0..3 {
                 let full = [RATE_PITCH, RATE_YAW, RATE_ROLL][axis].to_degrees();
                 let idle = respond(c, axis, 0.0, false).1 / full;
-                assert!(idle > 0.002 && idle < 0.35, "class {c} axis {axis}: idling motors turn almost nothing, {idle}");
+                assert!(idle > 0.001 && idle < 0.15, "class {c} axis {axis}: idling motors turn almost nothing, {idle}");
                 let mut last = f32::INFINITY;
                 // the angle turned in the first 150 ms would do as well
                 for t in [0.05, 0.1, 0.2, 0.3, hover(c)] {
@@ -427,7 +450,7 @@ mod tests {
         let t = flat();
         for c in QUADS {
             for hz in RATES {
-                for (p, r) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                for (p, r) in [(1.0, 0.0), (-KBD_SENS, 0.0), (0.0, 1.0), (0.0, -KBD_SENS)] {
                     for acro in [true, false] {
                         let mut d = quad(c, 0.3, 0.0);
                         d.rot = orient(0.3, 0.1, 3.0);

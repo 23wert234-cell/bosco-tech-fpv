@@ -6276,6 +6276,15 @@ impl Drone {
             self.vel.z *= fr;
             self.tumble *= (-30.0 * dt).exp();
         }
+        // and so does a quad on its side or back
+        if !wreck_down && self.on_its_back() {
+            let fr = (-6.0 * dt).exp();
+            self.vel.x *= fr;
+            self.vel.z *= fr;
+            if self.thr_cmd < 0.05 && self.vel.length() < 0.5 {
+                self.vel = Vec3::ZERO;
+            }
+        }
         // no hard x/z walls: leaving the valley trips the DisqualifySphere
         // check in the main loop (the old +-240 m clamp made its |x| > 430
         // test unreachable and left invisible walls instead)
