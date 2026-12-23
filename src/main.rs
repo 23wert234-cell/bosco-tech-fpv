@@ -6150,8 +6150,9 @@ struct StickRest {
 
 impl StickRest {
     const NEW: Self = Self { pads: 0, seen: [false; 3], off: [0.0; 3], still: [(0.0, 0.0); 3] };
-    /// furthest from zero that is taken for a worn stick
-    const REACH: f32 = 0.15;
+    /// furthest from zero that is taken for a worn stick: 15%, as large as
+    /// `norm_ch` makes it before the stick has shown its whole travel
+    const REACH: f32 = 0.15 / 0.7;
 
     fn apply(&mut self, pads: usize, v: [f32; 3], idle: bool, dt: f32) -> [f32; 3] {
         if pads != self.pads {
