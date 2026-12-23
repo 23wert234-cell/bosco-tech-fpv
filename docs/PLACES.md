@@ -74,6 +74,19 @@ noise, and every building, arch and tomb is made in code.
 - Course: through the whole Siq, past the Treasury and out towards the theatre.
   It is a course for drones: planes fit, but the bends are very tight for them.
 
+## Old maps that are real places
+
+Being rebuilt one after the other from open data. The old maps' own data is not
+used; the names of the places come from public news of the game they were in.
+
+| Map | Place | Evidence | Open data | Confidence |
+| --- | --- | --- | --- | --- |
+| Rudersdorf | former chemical works at Rüdersdorf near Berlin, 52.484 N 13.790 E | named in the news, photos | LGB Brandenburg: 1 m ground, surface model, laser points, LoD2, aerial photo (dl-de/by-2-0) | certain |
+| Paris | Eiffel Tower and Champ de Mars | named in the news | IGN LiDAR HD, BD TOPO | certain |
+| OderTwins | Vogelsang power station near Eisenhüttenstadt, 52.168 N 14.701 E | two 100 m chimneys by the Oder; no source uses the name | LGB Brandenburg | probable |
+| Luminy | Luminy in Marseille; the new map shows the Calanques beside it | named in the news | IGN LiDAR HD, BD TOPO | certain |
+| SanCarlo | announced as an invented town on a Mediterranean island | no evidence for one real place | - | none |
+
 ## Sources and licences
 
 | Data | Used for | Licence | Credit |
