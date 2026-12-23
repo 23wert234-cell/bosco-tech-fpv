@@ -71,7 +71,7 @@ const SLATE: [f32; 3] = [0.20, 0.25, 0.29];
 
 /// What the houses are called, made-up names: middle, top and width on
 /// the sheet of signs.
-const LABELS: [(f32, f32, f32); 14] = [
+const LABELS: [(f32, f32, f32); 15] = [
     // DEPT. OF EECS
     (256.0, 256.0, 425.0),
     // DEPT. OF MEDIA ARTS
@@ -87,19 +87,21 @@ const LABELS: [(f32, f32, f32); 14] = [
     // DEPT. OF BIOMEDICAL TECHNOLOGY
     (256.0, 576.0, 512.0),
     // STUDENT CENTER
-    (256.0, 832.0, 498.0),
-    // CLASSROOMS A
-    (256.0, 640.0, 447.0),
-    // CLASSROOMS B
-    (768.0, 640.0, 446.0),
-    // CLASSROOMS C
-    (256.0, 704.0, 445.0),
+    (768.0, 576.0, 498.0),
+    // BUILDING 100
+    (256.0, 640.0, 402.0),
+    // BUILDING 200
+    (768.0, 640.0, 402.0),
+    // BUILDING 300
+    (256.0, 704.0, 402.0),
     // LIBRARY
     (768.0, 704.0, 258.0),
     // MULTIPURPOSE HALL
-    (768.0, 768.0, 512.0),
+    (256.0, 768.0, 512.0),
     // GYMNASIUM
-    (256.0, 768.0, 360.0),
+    (768.0, 768.0, 360.0),
+    // CHAPEL
+    (256.0, 832.0, 238.0),
 ];
 
 const fn v(x: f32, z: f32) -> Vec2 {
@@ -955,6 +957,8 @@ fn college(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Valu
     }
     sites.push((gable(v(56.4, 65.6), s * 24.8, e * 11.0), 14.8));
     sites.push((tall1.to_vec(), 14.7));
+    // between the hall and the gymnasium
+    sites.push((gable(v(65.8, 82.2), s * 15.2, e * 6.9), 12.8));
     let others = [shape("small"), halls[0].0.to_vec(), shape("row1"), tall2.to_vec(), tall3.to_vec(), shape("shed"), shape("stand")];
     names(b, &sites, &others, canvas, ground);
 
