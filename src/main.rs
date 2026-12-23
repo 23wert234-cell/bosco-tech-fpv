@@ -29,6 +29,8 @@ mod flee;
 mod gallery;
 mod jpeg;
 mod loadout;
+#[cfg(test)]
+mod solid_maps;
 mod local;
 mod maps;
 mod motors;
@@ -5328,8 +5330,13 @@ struct Drone {
     /// signed lateral direction of the last impact, -1 (hard left) to
     /// +1 (hard right) relative to the nose (issue #115)
     ev_pan: f32,
-    /// impact speed of the last crash (m/s) and crashes this run (issue #27)
+    /// how hard the last crash hit (m/s into the surface) and crashes this run
+    /// (issue #27)
     crash_v: f32,
+    /// speed at the start of this step, before any collision slows it, and the
+    /// one it crashed with: what the pilot is told
+    flown: f32,
+    crash_speed: f32,
     crashes: u32,
     /// gust acceleration (m/s^2, world) set by the main loop each frame
     /// from `gust_accel` (issue #36); zero in tests unless set
@@ -5515,7 +5522,7 @@ impl Drone {
             prev: [0.0; 32], prop: 0.0,
             crash_t: 0.0, drowned: false, tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
-            crash_v: 0.0, crashes: 0,
+            crash_v: 0.0, flown: 0.0, crash_speed: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
             class: 0, wing: wing::State::default(), air: aero::Air::default(), ail: 0.0, elev: 0.0, rud: 0.0,
         }
@@ -5563,6 +5570,7 @@ impl Drone {
         self.crash_t = CRASH_RESPAWN_S;
         self.drowned = false;
         self.crash_v = impact;
+        self.crash_speed = self.flown.max(self.vel.length());
         // a hard hit cracks the props (issue #90); they stay cracked through
         // the respawn until the pilot repairs them
         if impact >= HARD_CRASH_V {
@@ -6041,6 +6049,7 @@ impl Drone {
         race_live: bool,
         spec: DroneSpec,
     ) {
+        self.flown = self.vel.length();
         // throttle is absolute on a real radio; 0..1 (a negative value made
         // powf(1.6) NaN and froze the whole sim)
         self.thr_cmd = thr.clamp(0.0, 1.0);
@@ -20776,7 +20785,7 @@ async fn main() {
             let msg = if drone.drowned {
                 "LOST IN WATER".to_string()
             } else {
-                format!("CRASHED  {:.0} km/h", drone.crash_v * 3.6)
+                format!("CRASHED  {:.0} km/h", drone.crash_speed * 3.6)
             };
             let tw = measure_text(&msg, None, 48, 1.0).width;
             hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * msg_y, 48.0, Color::new(1.0, 0.25, 0.2, 1.0));
@@ -22511,6 +22520,42 @@ mod collision_tests {
             seen[s] = true;
         }
         assert!(seen.iter().all(|&x| x), "every pool slot must be reachable");
+    }
+
+    #[test]
+    fn the_crash_speed_told_is_the_speed_flown() {
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        for (class, hz) in [(0, 60.0), (6, 30.0), (6, 144.0), (8, 60.0), (FIRST_WING, 60.0)] {
+            // flat into the ground, and along a wall: fast, but not head-on
+            for (vel, wall) in [(Vec3::new(0.0, -7.0, -27.0), false), (Vec3::new(8.0, 0.0, -26.0), true)] {
+                let (mut gates, _, mut d) = setup();
+                (d.class, d.on_pad) = (class, false);
+                (d.pos, d.vel) = (Vec3::new(300.0, if wall { 50.0 } else { 1.5 }, 300.0), vel);
+                if is_wing(class) && !wall {
+                    // (it would flare and land)
+                    d.vel.y = -15.0;
+                }
+                let mut before = 0.0;
+                for _ in 0..hz as usize {
+                    before = d.vel.length();
+                    d.update(1.0 / hz, 0.0, 0.0, 0.0, 0.3, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[class]);
+                    if wall && d.crash_t <= 0.0 {
+                        d.collide_aabb_drone(Vec3::new(305.0, 50.0, 280.0), Vec3::new(2.0, 30.0, 60.0), DRONE_SPECS[class].vis_scale);
+                    }
+                    if d.crash_t > 0.0 {
+                        break;
+                    }
+                }
+                assert!(d.crash_t > 0.0, "class {class}, wall {wall}");
+                assert!((d.crash_speed - before).abs() < 1.0, "class {class}, wall {wall}: {} told, {before} flown", d.crash_speed);
+                assert!(d.crash_speed > 20.0);
+            }
+        }
+        // shot down: no made-up speed either
+        let (_, _, mut d) = setup();
+        d.vel = Vec3::new(0.0, 0.0, -10.0);
+        d.crash(28.0, Vec3::Y);
+        assert_eq!((d.crash_v, d.crash_speed), (28.0, 10.0));
     }
 
     #[test]

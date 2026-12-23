@@ -309,9 +309,20 @@ docker compose up -d --build     # or one per mode, ports 7777 to 7780
 | `MP_TRUST_PROXY=1` | take addresses from `X-Forwarded-For`; only behind a proxy |
 | `MP_BOTS` | Dogfight: bots join until there are this many pilots, 0 (none) to 8 |
 | `MP_BOT_LEVEL` | `EASY`, `MEDIUM`, `HARD`, `ACE` or `MIXED` (the default) |
+| `MP_CHECK` | `on` (the default): shots through walls and impossible movements don't count; `log`: they are only noted in the log; `off` |
 
-The server knows no terrain, so the game of one of the pilots flies the bots. While
+The server has no flight model, so the game of one of the pilots flies the bots. While
 all pilots have games from before the bots, there are none.
+
+In Dogfight and Kamikaze the server knows what is solid on each map and checks shots
+and movements, see [Checks](docs/PROTOCOL.md#checks). It can't tell who aims with the
+help of a program or sees through walls. Its maps are in `server/src/maps`. After a
+change to a world, or for a new one (add it to `MAPS` in `server/src/votes.rs`), make
+them again; a test fails if they no longer match, and maps without a file aren't checked:
+
+```sh
+cargo test --release make_server_maps -- --ignored
+```
 
 The same port speaks plain TCP, WebSocket (`/ws`) and the HTTP calls of older
 games, see [docs/PROTOCOL.md](docs/PROTOCOL.md). In the game
