@@ -420,6 +420,15 @@ impl Tris {
 
     /// Share of the way from `a` to `b` at which a surface is hit from outside.
     fn hit(&self, a: Vec3, b: Vec3) -> Option<f32> {
+        self.first(a, b, false)
+    }
+
+    /// Something is between two points.
+    fn any(&self, a: Vec3, b: Vec3) -> bool {
+        self.first(a, b, true).is_some()
+    }
+
+    fn first(&self, a: Vec3, b: Vec3, any: bool) -> Option<f32> {
         let d = b - a;
         let len = vec2(d.x, d.z).length();
         let n = (len / CELL).ceil().max(1.0) as usize;
@@ -437,6 +446,9 @@ impl Tris {
                     for (_, bin) in self.column(mid(x), mid(z), lo.y, hi.y) {
                         for &i in bin {
                             if let Some(t) = ray_triangle(a, d, self.corners(i)) {
+                                if any {
+                                    return Some(t);
+                                }
                                 best = best.min(t);
                             }
                         }
@@ -1665,7 +1677,7 @@ impl Place {
                 let q = o + end * (k as f32 / n);
                 self.tris.square(q.x, q.z).is_some_and(|s| self.near_built[s])
             });
-            return if self.shaded(o, sun) || built && self.tris.hit(o, o + end).is_some() { 0.0 } else { 1.0 };
+            return if self.shaded(o, sun) || built && self.tris.any(o, o + end) { 0.0 } else { 1.0 };
         }
         if self.plan.sights.iter().any(|s| s.0.distance_squared(p) < s.1 * s.1) {
             // up to where nothing is high enough any more
@@ -1696,8 +1708,12 @@ impl Place {
     fn bake(&self, parts: &[Part], sun: Vec3) -> Vec<Mesh> {
         spread(parts, |p| {
             let mut m = Mesh { vertices: p.mesh.vertices.clone(), indices: p.mesh.indices.clone(), texture: None };
+            // corners of neighbouring faces are often the same point
+            let mut known = std::collections::HashMap::with_capacity(m.vertices.len() / 2);
             for v in &mut m.vertices {
-                v.color[1] = (self.lit(v.position, v.normal.truncate(), sun) * 255.0) as u8;
+                let (q, n) = (v.position, v.normal);
+                let key = [q.x, q.y, q.z, n.x, n.y, n.z].map(f32::to_bits);
+                v.color[1] = *known.entry(key).or_insert_with(|| (self.lit(q, n.truncate(), sun) * 255.0) as u8);
             }
             m
         })
