@@ -4591,7 +4591,10 @@ fn norm_ch(slot: usize, raw: i16) -> f32 {
         // instead of clamping every stick input to +-1.
     }
     let ax = chan_axes(pad_kind())[slot];
-    let m = PAD_MAX.lock().unwrap()[ax].max(0.25);
+    // every backend delivers +-32767. What the axis has shown so far only
+    // helps sticks that stop a little short of it: taken alone, a stick
+    // that has done nothing but drift yet read as fully deflected
+    let m = PAD_MAX.lock().unwrap()[ax].max(0.7 * 32767.0);
     (raw as f32 / m * chan_sign(slot)).clamp(-1.0, 1.0)
 }
 
@@ -6127,6 +6130,55 @@ impl Gate {
 /// mid-stick throttle dropped to 0% as soon as the pilot let go of pitch/roll
 static PAD_LATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// the quad stands on its pad or a menu is open: nobody is steering, so a
+/// stick that lies still shows where its centre is
+static PAD_IDLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PAD_REST: Mutex<StickRest> = Mutex::new(StickRest::NEW);
+
+/// Where pitch, roll and yaw rest. Worn sticks do not come back to zero, and
+/// some devices that are no controller at all report an axis at its end for
+/// ever: neither may turn the quad.
+struct StickRest {
+    /// controllers connected when this was learned
+    pads: usize,
+    /// seen near the centre since then; until that an axis does not count
+    seen: [bool; 3],
+    off: [f32; 3],
+    /// where it lies still and for how long, s
+    still: [(f32, f32); 3],
+}
+
+impl StickRest {
+    const NEW: Self = Self { pads: 0, seen: [false; 3], off: [0.0; 3], still: [(0.0, 0.0); 3] };
+    /// furthest from zero that is taken for a worn stick
+    const REACH: f32 = 0.15;
+
+    fn apply(&mut self, pads: usize, v: [f32; 3], idle: bool, dt: f32) -> [f32; 3] {
+        if pads != self.pads {
+            *self = Self { pads, ..Self::NEW };
+        }
+        std::array::from_fn(|i| {
+            let v = v[i];
+            self.seen[i] |= v.abs() < 0.25;
+            if !self.seen[i] {
+                return 0.0;
+            }
+            let (at, t) = &mut self.still[i];
+            if !idle || v.abs() > Self::REACH || (v - *at).abs() > 0.01 {
+                (*at, *t) = (v, 0.0);
+            } else {
+                *t += dt;
+                if *t >= 1.0 {
+                    self.off[i] = *at;
+                }
+            }
+            // full travel stays full to both sides
+            let d = v - self.off[i];
+            (d / (1.0 - self.off[i] * d.signum())).clamp(-1.0, 1.0)
+        })
+    }
+}
+
 /// keyboard throttle rate (full travel in ~1.25 s while W/S is held)
 const KBD_THR_RATE: f32 = 0.8;
 
@@ -6209,10 +6261,16 @@ fn sticks(
             };
             norm_ch(slot, raw[ax])
         };
+        let [o_pit, o_rol, o_yaw] = PAD_REST.lock().unwrap().apply(
+            PAD_OPEN.load(Ordering::Relaxed),
+            [o(0), o(1), o(2)],
+            PAD_IDLE.load(Ordering::Relaxed),
+            dt,
+        );
         // a stick resting inside the deadzone (analog drift) must not grab
         // control from the keyboard
         let wake = pad_dz.max(0.02);
-        let moved = (0..3).any(|s| o(s).abs() > wake)
+        let moved = [o_pit, o_rol, o_yaw].iter().any(|v| v.abs() > wake)
             || o(3).abs() > 0.02;
         if moved && !kbd_used {
             PAD_LATCH.store(true, Ordering::Relaxed);
@@ -6237,9 +6295,9 @@ fn sticks(
             } else {
                 ((o(3) + 1.0) * 0.5).clamp(0.0, 1.0)
             };
-            pit = shape_dz(o(0), expo, pad_dz);
-            rol = shape_dz(o(1), expo, pad_dz);
-            yw = shape_dz(o(2), expo, pad_dz);
+            pit = shape_dz(o_pit, expo, pad_dz);
+            rol = shape_dz(o_rol, expo, pad_dz);
+            yw = shape_dz(o_yaw, expo, pad_dz);
         }
     }
     // rate limiting: keyboard steps ease in/out, the pad only de-jitters.
@@ -15127,6 +15185,7 @@ async fn main() {
         let pad_btns_now = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
         let pad_pressed_mask = pad_btns_now & !pad_btns_prev;
         pad_btns_prev = pad_btns_now;
+        PAD_IDLE.store(in_ui || drone.on_pad, std::sync::atomic::Ordering::Relaxed);
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
             &flight_keys,
             &binds,
@@ -22523,6 +22582,40 @@ mod input_tests {
         assert!(shape_dz(0.07, 0.3, 0.03) > 0.0);
         assert!((shape_dz(1.0, 0.3, 0.15) - 1.0).abs() < 1e-6);
         assert!((shape_dz(-1.0, 0.0, 0.0) + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_drifting_stick_does_not_turn_the_quad() {
+        let mut r = StickRest::NEW;
+        let mut run = |v: f32, idle, n| (0..n).map(|_| r.apply(1, [0.0, 0.0, v], idle, 0.016)[2]).last().unwrap();
+        // a worn stick on the pad: its place becomes the centre
+        assert!(run(0.12, true, 1) > 0.1);
+        assert_eq!(run(0.12, true, 80), 0.0);
+        // in flight both ends still give everything, and a small steady
+        // turn stays a turn
+        assert!((run(1.0, false, 1) - 1.0).abs() < 1e-6 && (run(-1.0, false, 1) + 1.0).abs() < 1e-6);
+        assert!(run(0.05, false, 500) < -0.05);
+        // held far over on the pad is steering, not wear
+        assert!(run(0.5, true, 500) > 0.4);
+    }
+
+    #[test]
+    fn an_axis_stuck_at_its_end_does_not_count_until_it_was_centred() {
+        let mut r = StickRest::NEW;
+        assert_eq!(r.apply(1, [0.0, 0.0, 1.0], false, 0.016)[2], 0.0);
+        r.apply(1, [0.0; 3], false, 0.016);
+        assert_eq!(r.apply(1, [0.0, 0.0, 1.0], false, 0.016)[2], 1.0);
+        // another device joins: the same again
+        assert_eq!(r.apply(2, [0.0, 0.0, 1.0], false, 0.016)[2], 0.0);
+    }
+
+    #[test]
+    fn little_travel_seen_so_far_is_not_full_deflection() {
+        let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        *CAL.lock().unwrap() = None;
+        *PAD_MAX.lock().unwrap() = [0.25; 8];
+        assert!(norm_ch(2, -300).abs() < 0.02);
+        assert_eq!(norm_ch(2, -32767), 1.0);
     }
 
     #[test]
