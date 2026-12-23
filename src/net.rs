@@ -648,7 +648,7 @@ pub struct RemoteBlast {
     /// from before we came: no fireworks
     pub old: bool,
     pub pos: Vec3,
-    mask: u16,
+    mask: u32,
 }
 
 pub struct NetClient {
@@ -1093,7 +1093,7 @@ impl NetClient {
         self.shown.insert(pos.to_array().map(f32::to_bits));
         if self.on_map() {
             let gone = |t: &KamiTarget| !t.alive && t.respawn_t == KAMIKAZE_TARGET_RESPAWN_S;
-            let mask = targets.iter().take(16).enumerate().fold(0, |m, (i, t)| m | (gone(t) as u16) << i);
+            let mask = targets.iter().take(TARGETS as usize).enumerate().fold(0, |m, (i, t)| m | (gone(t) as u32) << i);
             self.send(C2S::Blast { pos: pos.into(), mask });
         }
     }
@@ -1457,7 +1457,7 @@ fn short_class(class: usize) -> &'static str {
 
 /// Somebody else's blast takes the vehicles it took there.
 pub fn destroy_targets(b: &RemoteBlast, targets: &mut [KamiTarget], debris: &mut Vec<(Vec3, Vec3, Vec3, Color, f32)>, seed: &mut u32) {
-    for (i, t) in targets.iter_mut().enumerate().take(16) {
+    for (i, t) in targets.iter_mut().enumerate().take(TARGETS as usize) {
         // an old client can't tell which ones: those in reach, like it does itself
         let near = b.mask == MASK_UNKNOWN && aabb_within_blast(t.pos, t.half, b.pos, KAMIKAZE_BLAST_R);
         if (near || b.mask & 1 << i != 0) && t.alive {

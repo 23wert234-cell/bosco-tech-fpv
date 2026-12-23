@@ -98,7 +98,7 @@ pub struct Pvp {
 }
 
 /// Free way of a shot, up to `max`.
-fn ray(sc: &Scene, from: Vec3, dir: Vec3, max: f32) -> f32 {
+pub fn ray(sc: &Scene, from: Vec3, dir: Vec3, max: f32) -> f32 {
     let mut t = max;
     if voxel::active() {
         if voxel::is_solid(from) {
@@ -262,12 +262,12 @@ impl Pvp {
     }
 
     /// -1..1
-    fn rnd(&mut self) -> f32 {
+    pub fn rnd(&mut self) -> f32 {
         self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (self.seed >> 8) as f32 / 8_388_608.0 - 1.0
     }
 
-    fn rnd3(&mut self) -> Vec3 {
+    pub fn rnd3(&mut self) -> Vec3 {
         vec3(self.rnd(), self.rnd(), self.rnd())
     }
 
@@ -299,7 +299,7 @@ impl Pvp {
         }
     }
 
-    fn tracer(&mut self, a: Vec3, b: Vec3, col: Color, metal: bool) {
+    pub fn tracer(&mut self, a: Vec3, b: Vec3, col: Color, metal: bool) {
         if self.tracers.len() < MAX_TRACERS {
             self.tracers.push(Tracer { a, b, at: 0.0, was: 0.0, col, metal });
         }
@@ -431,6 +431,23 @@ impl Pvp {
             }
         }
         self.mark.0 -= dt;
+        self.effects(dt);
+        down
+    }
+
+    /// Shot at from there.
+    pub fn shot_at(&mut self, from: Vec3) {
+        self.hurt.push((from, 0.0));
+    }
+
+    pub fn bang(&self, volume: f32) {
+        if let Some(s) = self.shot_snd.as_ref().filter(|_| volume > 0.01) {
+            play_sound(s, PlaySoundParams { looped: false, volume });
+        }
+    }
+
+    /// Moves tracers, sparks and smoke.
+    pub fn effects(&mut self, dt: f32) {
         self.hurt.iter_mut().for_each(|h| h.1 += dt);
         self.hurt.retain(|h| h.1 < 1.2);
         for i in (0..self.tracers.len()).rev() {
@@ -455,7 +472,6 @@ impl Pvp {
             p.p += p.v * dt;
         }
         self.parts.retain(|p| p.age < p.life);
-        down
     }
 
     /// The server's protection lasts longer while still on the pad.
@@ -514,6 +530,26 @@ impl Pvp {
         }
     }
 
+    /// Where the shots come from: up is ahead.
+    pub fn draw_hurt(&self, cam: &Camera3D, at: Vec3) {
+        let (w, h) = (screen_width(), screen_height());
+        let f = (cam.target - cam.position).normalize_or(Vec3::NEG_Z);
+        let right = f.cross(cam.up).normalize_or(Vec3::X);
+        let up = right.cross(f);
+        for (from, age) in &self.hurt {
+            let to = *from - at;
+            let ahead = to.dot(f);
+            let v = vec2(to.dot(right), -ahead - to.dot(up) * 0.3).normalize_or(vec2(0.0, 1.0));
+            let (c, n) = (vec2(w, h) * 0.5 + v * 120.0, v.perp() * 34.0);
+            let col = alpha(RED, 1.0 - age / 1.2);
+            draw_triangle(c + v * 16.0, c + n, c - n, col);
+            let a = (0.3 - age) * 1.2;
+            if a > 0.0 {
+                draw_rectangle_lines(0.0, 0.0, w, h, 26.0, alpha(RED, a));
+            }
+        }
+    }
+
     pub fn draw_hud(&self, mp: &NetClient, cam: &Camera3D, d: &Drone, fire: &str) {
         let (w, h) = (screen_width(), screen_height());
         let view = cam.matrix();
@@ -557,22 +593,7 @@ impl Pvp {
                 }
             }
         }
-        // where the shots come from: up is ahead
-        let f = (cam.target - cam.position).normalize_or(Vec3::NEG_Z);
-        let right = f.cross(cam.up).normalize_or(Vec3::X);
-        let up = right.cross(f);
-        for (from, age) in &self.hurt {
-            let to = *from - d.pos;
-            let ahead = to.dot(f);
-            let v = vec2(to.dot(right), -ahead - to.dot(up) * 0.3).normalize_or(vec2(0.0, 1.0));
-            let (c, n) = (vec2(w, h) * 0.5 + v * 120.0, v.perp() * 34.0);
-            let col = alpha(RED, 1.0 - age / 1.2);
-            draw_triangle(c + v * 16.0, c + n, c - n, col);
-            let a = (0.3 - age) * 1.2;
-            if a > 0.0 {
-                draw_rectangle_lines(0.0, 0.0, w, h, 26.0, alpha(RED, a));
-            }
-        }
+        self.draw_hurt(cam, d.pos);
         let (x, y) = (w * 0.5 - 100.0, h * 0.655);
         bar(x, y, 200.0, 9.0, hp as f32 / HP_FULL, health_col(hp));
         bar(x, y + 15.0, 200.0, 5.0, self.guns.heat, if self.guns.jammed { RED } else { Color::new(1.0, 0.7, 0.25, 1.0) });
@@ -593,7 +614,7 @@ impl Pvp {
 
 const HP_FULL: f32 = 100.0;
 
-fn health_col(hp: u8) -> Color {
+pub fn health_col(hp: u8) -> Color {
     match hp {
         0..=20 => RED,
         21..=50 => Color::new(1.0, 0.78, 0.25, 1.0),
@@ -601,7 +622,7 @@ fn health_col(hp: u8) -> Color {
     }
 }
 
-fn bar(x: f32, y: f32, w: f32, h: f32, k: f32, col: Color) {
+pub fn bar(x: f32, y: f32, w: f32, h: f32, k: f32, col: Color) {
     draw_rectangle(x - 1.5, y - 1.5, w + 3.0, h + 3.0, Color::new(0.0, 0.0, 0.0, 0.55));
     draw_rectangle(x, y, w * k.clamp(0.0, 1.0), h, col);
 }
