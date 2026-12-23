@@ -33,8 +33,15 @@ fn nose([x, y, z, w]: [f32; 4]) -> [f32; 3] {
     [-2.0 * (x * z + w * y), -2.0 * (y * z - w * x), -(1.0 - 2.0 * (x * x + y * y))]
 }
 
+/// Index of a gun this server has.
+pub fn known(i: u8) -> u8 {
+    if (i as usize) < GUNS.len() { i } else { 0 }
+}
+
 pub struct Fight {
-    hp: u8,
+    pub(super) hp: u8,
+    /// the gun of this life
+    pub(super) gun: u8,
     /// went down at, and its game has shown that
     down: Option<(u32, bool)>,
     spawned: u32,
@@ -49,10 +56,12 @@ pub struct Fight {
 }
 
 impl Fight {
-    pub fn new(now: u32) -> Fight {
+    pub fn new(now: u32, kind: u8) -> Fight {
         let b = |left| Bucket { left, at: now };
+        let g = gun(kind);
         Fight {
             hp: HP,
+            gun: kind,
             down: None,
             spawned: now,
             took_off: None,
@@ -60,14 +69,27 @@ impl Fight {
             fired: now,
             hit: None,
             trail: VecDeque::new(),
-            rate: b(5.0),
-            heat: b(28.0),
+            rate: b(g.rate_limit().1),
+            heat: b(g.heat_limit().1),
         }
     }
 
     pub fn spawn(&mut self, now: u32) {
         (self.hp, self.down, self.spawned, self.took_off) = (HP, None, now, None);
         (self.protected, self.hit) = (true, None);
+    }
+
+    /// Another gun is as hot as the last one was.
+    fn equip(&mut self, kind: u8) -> bool {
+        let kind = known(kind);
+        if kind == self.gun {
+            return false;
+        }
+        let (a, b) = (gun(self.gun), gun(kind));
+        self.rate.left *= b.rate_limit().1 / a.rate_limit().1;
+        self.heat.left *= b.heat_limit().1 / a.heat_limit().1;
+        self.gun = kind;
+        true
     }
 
     /// Where it was at `t`; a little beyond the last pose straight on.
@@ -87,6 +109,20 @@ impl Fight {
 }
 
 impl Room {
+    /// Gives a pilot the gun it wants: only between two lives, so that nobody
+    /// changes it to shoot on with a cold one.
+    fn equip(&mut self, id: u16) {
+        if self.players.get_mut(&id).is_some_and(|p| p.fight.equip(p.arms[0])) {
+            self.tell_player(id);
+        }
+    }
+
+    pub(super) fn equip_all(&mut self) {
+        for id in self.players.keys().copied().collect::<Vec<_>>() {
+            self.equip(id);
+        }
+    }
+
     fn fight_on(&self) -> bool {
         self.phase == P_RUNNING
     }
@@ -114,6 +150,7 @@ impl Room {
                 let ms = since(now, *at);
                 if ms > DOWN_MAX_MS || (*shown && ms > DOWN_MS) {
                     f.spawn(now);
+                    self.equip(id);
                 }
             }
             None if crashed => self.fight_down(id, None, now),
@@ -133,6 +170,8 @@ impl Room {
             k.score.points += on as u16;
         }
         self.all(&S2C::Kill { victim: id, by: killer.unwrap_or(0), shot: by.is_some() });
+        // the game knows it before the next life begins
+        self.equip(id);
         self.dirty |= on;
     }
 
@@ -156,7 +195,9 @@ impl Room {
         let Some(p) = self.players.get_mut(&id).filter(|_| self.mode == 3) else { return };
         let Some(s) = p.state.filter(|s| p.fight.down.is_none() && s.flags & F_CRASHED == 0) else { return };
         let f = &mut p.fight;
-        if !f.rate.take(now, 10.5, 5.0) || !f.heat.take(now, 5.0, 28.0) {
+        let g = gun(f.gun);
+        let ((rate, burst), (long, cold)) = (g.rate_limit(), g.heat_limit());
+        if !f.rate.take(now, rate, burst) || !f.heat.take(now, long, cold) {
             return;
         }
         let t = if (-100..=LAG_MS).contains(&since(now, shot.t)) { shot.t } else { now };
@@ -164,7 +205,7 @@ impl Room {
         let n = nose(s.rot);
         let ahead = (0..3).map(|i| n[i] * (to[i] - from[i])).sum::<f32>() > 0.0;
         let here = f.at(t).is_some_and(|at| dist(at, from) < 6.0 + 0.1 * speed(&s));
-        if !here || !ahead || len > GUN_RANGE + 10.0 {
+        if !here || !ahead || len > g.range + 10.0 {
             return;
         }
         (f.protected, f.fired) = (false, now);
@@ -179,7 +220,7 @@ impl Room {
             return;
         }
         let f = &mut v.fight;
-        f.hp = f.hp.saturating_sub(gun_damage(len));
+        f.hp = f.hp.saturating_sub(g.damage(len).saturating_mul(shot.pellets.clamp(1, g.pellets)));
         f.hit = Some((id, now));
         let hp = f.hp;
         self.all(&S2C::Hurt { victim, by: id, hp, from });
@@ -194,6 +235,7 @@ impl Room {
     }
 
     pub(super) fn fight(&mut self, now: u32) {
+        self.fill_up(now);
         for p in self.players.values_mut() {
             let f = &mut p.fight;
             let flown = f.took_off.map_or(0, |t| since(now, t));
@@ -225,6 +267,7 @@ impl Room {
                     for p in self.players.values_mut().filter(|p| p.fight.down.is_none()) {
                         p.fight.spawn(now);
                     }
+                    self.equip_all();
                     self.set_phase(P_RUNNING, self.at);
                 }
             }
@@ -282,7 +325,7 @@ mod tests {
     }
 
     fn shot(s: &Sim, victim: u16, to: [f32; 3]) -> Shot {
-        Shot { t: s.now, from: Z, to, victim, seen: s.now.wrapping_sub(100) }
+        Shot { t: s.now, from: Z, to, victim, seen: s.now.wrapping_sub(100), pellets: 1 }
     }
 
     fn hp(s: &Sim, c: &Client) -> u8 {
@@ -330,11 +373,6 @@ mod tests {
     }
 
     #[test]
-    fn damage_falls_with_the_distance() {
-        assert_eq!([0.0, 100.0, 175.0, 250.0, 900.0].map(gun_damage), [10, 10, 8, 5, 5]);
-    }
-
-    #[test]
     fn faster_than_the_guns_can_shoot_does_not_count() {
         let (mut s, c) = fight(2);
         for _ in 0..50 {
@@ -351,6 +389,129 @@ mod tests {
         }
         let n: usize = c[1].got().iter().map(|m| if let S2C::Shots(l) = m { l.len() } else { 0 }).sum();
         assert!((100..=128).contains(&n), "{n}");
+    }
+
+    fn arm(s: &mut Sim, c: &Client, kind: u8) {
+        s.send(c, C2S::Profile { name: "ACE".into(), craft: [0; 11], arms: [kind, 0] });
+    }
+
+    /// Somebody crashes and is back, the protection over.
+    fn respawn(s: &mut Sim, c: &[Client], who: usize) {
+        s.pose(&c[who], [0.0, 0.0, -50.0 * who as f32], F_ARMED | F_CRASHED);
+        s.run(1_000);
+        hover(s, c, 4_000);
+    }
+
+    fn gun_of(got: &[S2C], id: u16) -> Option<u8> {
+        got.iter().rev().find_map(|m| if let S2C::Player { id: i, arms, .. } = m { (*i == id).then_some((*arms)?[0]) } else { None })
+    }
+
+    #[test]
+    fn another_gun_comes_with_the_next_life() {
+        let (mut s, c) = fight(2);
+        let hit = |s: &mut Sim, pellets: u8| {
+            let was = hp(s, &c[1]);
+            let m = Shot { pellets, ..shot(s, c[1].id, FAR) };
+            s.send(&c[0], C2S::Fire(m));
+            was - hp(s, &c[1])
+        };
+        arm(&mut s, &c[0], 2);
+        assert_eq!(hit(&mut s, 1), 10, "still the old one");
+        assert_eq!(gun_of(&c[1].got(), c[0].id), None);
+        respawn(&mut s, &c, 0);
+        assert_eq!(gun_of(&c[1].got(), c[0].id), Some(2), "everybody is told");
+        assert_eq!(gun_of(&c[0].got(), c[0].id), Some(2));
+        assert_eq!(hit(&mut s, 200), 34, "one shell, whatever the game says");
+        // no other gun in between, with the damage of this one or its rate
+        arm(&mut s, &c[0], 1);
+        assert_eq!(hit(&mut s, 1), 0, "not that fast");
+        hover(&mut s, &c, 500);
+        assert_eq!(hit(&mut s, 1), 34);
+        // pellets count, but no more than there are; 50 m is far for them
+        arm(&mut s, &c[0], 3);
+        respawn(&mut s, &c, 0);
+        respawn(&mut s, &c, 1);
+        let d = GUNS[3].damage(50.0);
+        assert_eq!((hit(&mut s, 3), d), (3 * d, 3));
+        hover(&mut s, &c, 1_000);
+        assert_eq!(hit(&mut s, 255), 8 * d);
+        hover(&mut s, &c, 1_000);
+        assert_eq!(hit(&mut s, 0), d);
+        // a gun this server doesn't have
+        arm(&mut s, &c[0], 77);
+        respawn(&mut s, &c, 0);
+        assert_eq!(gun_of(&c[1].got(), c[0].id), Some(0));
+        respawn(&mut s, &c, 1);
+        assert_eq!(hit(&mut s, 9), 10);
+    }
+
+    /// However fast somebody shoots, a gun does no more than its own limits allow.
+    #[test]
+    fn every_gun_has_its_own_rate_heat_and_range() {
+        for (i, g) in GUNS.iter().enumerate() {
+            let (mut s, c) = fight(2);
+            arm(&mut s, &c[0], i as u8);
+            respawn(&mut s, &c, 0);
+            c[1].got();
+            let far = |d: f32| [0.0, 0.0, -d];
+            let n = |c: &Client| c.got().iter().map(|m| if let S2C::Shots(l) = m { l.len() } else { 0 }).sum::<usize>();
+            let secs = 30;
+            for _ in 0..secs * 50 {
+                for _ in 0..3 {
+                    let m = shot(&s, 0, far(60.0));
+                    s.send(&c[0], C2S::Fire(m));
+                }
+                s.now = s.now.wrapping_add(20);
+                if s.now % 60 < 20 {
+                    s.pose(&c[0], Z, F_ARMED);
+                    s.run(0);
+                    s.w.tick(s.now, 1);
+                }
+            }
+            s.run(100);
+            let (per, cold) = g.heat_limit();
+            let most = cold + per * secs as f32 + 1.0;
+            let shots = n(&c[1]) as f32;
+            assert!(shots <= most && shots > most * 0.8, "{}: {shots} of {most}", g.name);
+            // range
+            hover(&mut s, &c, 9_000);
+            c[1].got();
+            for (d, ok) in [(g.range, 1), (g.range + 11.0, 0)] {
+                let m = shot(&s, 0, far(d));
+                s.send(&c[0], C2S::Fire(m));
+                hover(&mut s, &c, 2_000);
+                assert_eq!(n(&c[1]), ok, "{} at {d}", g.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_hot_gun_stays_hot_when_it_is_changed() {
+        let mut f = Fight::new(0, 0);
+        for _ in 0..21 {
+            assert!(f.heat.take(0, 0.0, 28.0));
+        }
+        for kind in [2, 1, 4, 3, 0] {
+            assert!(f.equip(kind) && !f.equip(kind));
+            let left = f.heat.left / gun(kind).heat_limit().1;
+            assert!((left - 0.25).abs() < 1e-3, "{kind}: {left}");
+        }
+    }
+
+    /// A game from before the guns, whose messages end earlier.
+    #[test]
+    fn an_old_game_fights_with_the_first_gun() {
+        let (mut s, c) = fight(2);
+        let cut = |m: C2S, n: usize| {
+            let b = m.encode();
+            C2S::decode(&b[..b.len() - n]).unwrap()
+        };
+        let m = cut(C2S::Profile { name: "OLD".into(), craft: [3; 11], arms: [2, 2] }, 2);
+        s.send(&c[0], m);
+        respawn(&mut s, &c, 0);
+        let m = cut(C2S::Fire(Shot { pellets: 9, ..shot(&s, c[1].id, FAR) }), 1);
+        s.send(&c[0], m);
+        assert_eq!((hp(&s, &c[1]), gun_of(&c[1].got(), c[0].id)), (90, Some(0)));
     }
 
     #[test]

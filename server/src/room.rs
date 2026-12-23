@@ -1,10 +1,16 @@
 //! Game state: rooms, pilots, races and blasts. No sockets here; every call
 //! gets the server clock, so tests can run it in no time.
+//!
+//! The game includes this file too, for its offline Dogfight: hence the paths.
+#[path = "room/bots.rs"]
+mod bots;
+#[path = "room/dogfight.rs"]
 mod dogfight;
+#[path = "room/legacy.rs"]
 mod legacy;
 
-use crate::proto::*;
-use crate::votes::{needed_votes, VoteState};
+use super::proto::*;
+use super::votes::{needed_votes, VoteState};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{Shutdown, TcpStream};
 use std::sync::{Arc, Condvar, Mutex};
@@ -94,6 +100,15 @@ impl Out {
         self.cv.notify_one();
     }
 
+    /// What there is to write, without waiting.
+    #[allow(dead_code)]
+    pub fn now(&self) -> Vec<Msg> {
+        let mut q = self.q.lock().unwrap();
+        let mut v: Vec<Msg> = q.msgs.drain(..).map(|m| m.1).collect();
+        v.extend(q.states.take());
+        v
+    }
+
     /// Everything to write next, waiting for it; None when closed.
     pub fn take(&self) -> Option<Vec<(u8, Msg)>> {
         let mut q = self.q.lock().unwrap();
@@ -148,6 +163,8 @@ struct Player {
     key: u64,
     name: String,
     craft: Craft,
+    /// the guns it wants; those it has are in `fight`
+    arms: Arms,
     out: Arc<Out>,
     state: Option<State>,
     fresh: bool,
@@ -162,6 +179,36 @@ struct Player {
     b_all: Bucket,
     old: Option<legacy::Old>,
     fight: dogfight::Fight,
+    /// a bot, and its level
+    bot: Option<u8>,
+    caps: u8,
+}
+
+impl Player {
+    fn new(key: u64, name: String, craft: Craft, out: Arc<Out>, now: u32) -> Player {
+        let b = |n: f32| Bucket { left: n, at: now };
+        Player {
+            key,
+            name,
+            craft,
+            arms: [0; 2],
+            out,
+            state: None,
+            fresh: false,
+            score: Score::default(),
+            ping: 0,
+            down: None,
+            b_state: b(30.0),
+            b_msg: b(20.0),
+            b_chat: b(3.0),
+            b_blast: b(2.0),
+            b_all: b(400.0),
+            old: None,
+            fight: dogfight::Fight::new(now, 0),
+            bot: None,
+            caps: 0,
+        }
+    }
 }
 
 struct Blast {
@@ -200,6 +247,7 @@ pub struct Room {
     shots: Vec<(u16, [f32; 3], [f32; 3])>,
     told_vitals: Vec<(u16, u8, u8)>,
     alone: Option<u32>,
+    bots: bots::Bots,
 }
 
 impl Room {
@@ -223,6 +271,7 @@ impl Room {
             shots: Vec::new(),
             told_vitals: Vec::new(),
             alone: None,
+            bots: bots::Bots::new(seed),
         }
     }
 
@@ -233,8 +282,24 @@ impl Room {
         }
     }
 
+    fn player_msg(id: u16, p: &Player) -> S2C {
+        S2C::Player { id, name: p.name.clone(), craft: p.craft, arms: Some([p.fight.gun, p.arms[1]]) }
+    }
+
+    /// Tells everybody how a pilot looks now.
+    fn tell_player(&self, id: u16) {
+        if let Some(p) = self.players.get(&id) {
+            self.all(&Self::player_msg(id, p));
+        }
+    }
+
+    /// Pilots without the bots, who have no vote and keep no room open.
+    fn people(&self) -> usize {
+        self.players.values().filter(|p| p.bot.is_none()).count()
+    }
+
     fn map_msg(&self) -> S2C {
-        let n = self.players.len();
+        let n = self.people();
         S2C::Map {
             epoch: self.epoch,
             since: self.since,
@@ -282,6 +347,8 @@ impl Room {
             p.score = Score { total: p.score.total, ..Score::default() };
         }
         self.dirty = true;
+        // everybody starts anew
+        self.equip_all();
         self.set_phase(P_COUNTDOWN, now.wrapping_add(COUNTDOWN_MS));
     }
 
@@ -293,8 +360,9 @@ impl Room {
         self.seats.clear();
         for p in self.players.values_mut() {
             (p.state, p.fresh, p.down, p.score) = (None, false, None, Score::default());
-            p.fight = dogfight::Fight::new(now);
+            p.fight = dogfight::Fight::new(now, p.fight.gun);
         }
+        self.equip_all();
         self.all(&self.map_msg());
         self.dirty = true;
         self.shots.clear();
@@ -390,7 +458,7 @@ impl Room {
 
     /// true: that decided it
     fn on_vote(&mut self, id: u16, choice: usize, now: u32) -> bool {
-        let changed = self.vote.cast(id, choice, self.players.len());
+        let changed = self.vote.cast(id, choice, self.people());
         if changed {
             self.change_map(now);
         } else {
@@ -417,6 +485,9 @@ impl Room {
 
     fn on_state(&mut self, id: u16, mut s: State, now: u32) {
         let alone = self.racers().filter(|p| p.state.is_some()).count() == 1;
+        if self.bot_leaps(id, &s) {
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         if !p.b_state.take(now, 60.0, 30.0) || s.epoch != self.epoch {
             return;
@@ -491,11 +562,11 @@ impl Room {
         }
         let m = S2C::Blast { id, old: false, pos, mask: if known { hit_mask } else { MASK_UNKNOWN } }.encode();
         let m: Msg = m.into();
-        for (_, o) in self.players.iter().filter(|(&i, _)| i != id) {
+        for (_, o) in self.players.iter().filter(|p| *p.0 != id) {
             o.out.push(DATA, m.clone());
         }
         let mut victims = Vec::new();
-        for (&vid, v) in self.players.iter_mut().filter(|(&i, _)| i != id) {
+        for (&vid, v) in self.players.iter_mut().filter(|p| *p.0 != id) {
             let Some(s) = v.state else { continue };
             // where it is by now
             let dt = since(now, s.t).clamp(0, 250) as f32 / 1000.0;
@@ -533,10 +604,11 @@ impl World {
     }
 
     pub fn players(&self) -> usize {
-        self.rooms.iter().map(|r| r.players.len()).sum()
+        self.rooms.iter().map(Room::people).sum()
     }
 
-    pub fn join(&mut self, mode: u8, key: u64, name: &str, craft: Craft, out: Arc<Out>, now: u32) -> Result<u16, (u8, &'static str)> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn join(&mut self, mode: u8, key: u64, name: &str, craft: Craft, caps: u8, arms: Arms, out: Arc<Out>, now: u32) -> Result<u16, (u8, &'static str)> {
         let r = &mut self.rooms[mode.min(3) as usize];
         // the same program again: it lost its connection before we noticed
         if let Some((&id, _)) = r.players.iter().find(|(_, p)| key != 0 && p.key == key) {
@@ -548,7 +620,7 @@ impl World {
             }
             r.leave(id, now);
         }
-        if r.players.len() >= MAX_PLAYERS {
+        if r.people() >= MAX_PLAYERS {
             return Err((R_FULL, "SERVER FULL"));
         }
         r.seats.retain(|s| since(now, s.left) < SEAT_MS);
@@ -570,33 +642,13 @@ impl World {
         }
         let score = seat.filter(|s| s.round == r.round && s.epoch == r.epoch).map_or(Score::default(), |s| s.score);
         let name = r.unique_name(id, name);
-        let b = |n: f32| Bucket { left: n, at: now };
         out.send(&S2C::Welcome { version: VERSION, id, mode: r.mode, now });
-        let me = S2C::Player { id, name: name.clone(), craft };
-        r.all(&me);
-        r.players.insert(
-            id,
-            Player {
-                key,
-                name,
-                craft,
-                out: out.clone(),
-                state: None,
-                fresh: false,
-                score,
-                ping: 0,
-                down: None,
-                b_state: b(30.0),
-                b_msg: b(20.0),
-                b_chat: b(3.0),
-                b_blast: b(2.0),
-                b_all: b(400.0),
-                old: None,
-                fight: dogfight::Fight::new(now),
-            },
-        );
+        let fight = dogfight::Fight::new(now, dogfight::known(arms[0]));
+        let me = Player { score, caps, arms, fight, ..Player::new(key, name, craft, out.clone(), now) };
+        r.all(&Room::player_msg(id, &me));
+        r.players.insert(id, me);
         for (&id, p) in &r.players {
-            out.send(&S2C::Player { id, name: p.name.clone(), craft: p.craft });
+            out.send(&Room::player_msg(id, p));
         }
         r.all(&r.map_msg());
         if matches!(r.mode, 0 | 3) {
@@ -605,6 +657,9 @@ impl World {
         if r.mode == 3 {
             out.send(&S2C::Rules { kills: dogfight::KILL_LIMIT, time: dogfight::ROUND_MS });
             out.send(&S2C::Vitals(r.vitals()));
+            if r.bots.any() {
+                out.send(&r.bots_msg());
+            }
         }
         if mode != 1 {
             out.send(&S2C::Standings { round: r.round, list: r.standings() });
@@ -626,27 +681,35 @@ impl World {
     /// false: this client floods the server
     pub fn message(&mut self, mode: u8, id: u16, m: C2S, now: u32) -> bool {
         let r = &mut self.rooms[mode.min(3) as usize];
+        // a bot has limits of its own, like any pilot
+        let (id, m) = match m {
+            C2S::Bot(bot, m) if r.flies(id, bot, now) => (bot, *m),
+            m => (id, m),
+        };
         let Some(p) = r.players.get_mut(&id) else { return true };
         if !p.b_all.take(now, 200.0, 400.0) {
             return false;
         }
         // shots have a limit of their own
-        if !matches!(m, C2S::State(_) | C2S::Nop | C2S::Fire(_)) && !p.b_msg.take(now, 10.0, 20.0) {
+        if !matches!(m, C2S::State(_) | C2S::Nop | C2S::Fire(_) | C2S::Bot(..)) && !p.b_msg.take(now, 10.0, 20.0) {
             return true;
         }
         match m {
-            C2S::Nop | C2S::Hello { .. } => {}
+            // also the last words of a client whose bots somebody else flies now
+            C2S::Nop | C2S::Hello { .. } | C2S::Bot(..) => {}
             C2S::State(s) => r.on_state(id, s, now),
             C2S::Ping { t, rtt } => {
                 p.ping = rtt.min(9999);
                 p.out.send(&S2C::Pong { t, now });
             }
-            C2S::Profile { name, craft } => {
+            C2S::Profile { name, craft, arms } => {
                 let name = r.unique_name(id, &name);
                 let p = r.players.get_mut(&id).unwrap();
-                if (&p.name, p.craft) != (&name, craft) {
-                    (p.name, p.craft) = (name.clone(), craft);
-                    r.all(&S2C::Player { id, name, craft });
+                // another gun is only noted, see `equip`
+                let changed = (&p.name, p.craft, p.arms[1]) != (&name, craft, arms[1]);
+                (p.name, p.craft, p.arms) = (name, craft, arms);
+                if changed {
+                    r.tell_player(id);
                 }
             }
             C2S::Vote(c) => {
@@ -686,6 +749,10 @@ impl Room {
         self.all(&S2C::Left(id));
         self.all(&self.map_msg());
         self.dirty = true;
+        if self.people() == 0 {
+            self.players.clear();
+            self.bots.reset();
+        }
     }
 }
 
@@ -704,10 +771,7 @@ mod tests {
     }
     impl Client {
         pub(super) fn got(&self) -> Vec<S2C> {
-            let mut q = self.out.q.lock().unwrap();
-            let mut v: Vec<Msg> = q.msgs.drain(..).map(|m| m.1).collect();
-            v.extend(q.states.take());
-            v.iter().map(|m| S2C::decode(m).unwrap()).collect()
+            self.out.now().iter().map(|m| S2C::decode(m).unwrap()).collect()
         }
     }
     impl Sim {
@@ -717,7 +781,7 @@ mod tests {
         }
         pub(super) fn join(&mut self, key: u64) -> Client {
             let out = Arc::new(Out::default());
-            let id = self.w.join(self.mode, key, "ACE", [0; 11], out.clone(), self.now).unwrap();
+            let id = self.w.join(self.mode, key, "ACE", [0; 11], 0, [0; 2], out.clone(), self.now).unwrap();
             Client { id, out }
         }
         pub(super) fn run(&mut self, ms: u32) {
@@ -867,11 +931,11 @@ mod tests {
         assert!(b.got().is_empty(), "too far from the pilot");
         s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 0x7f80_0001 });
         let got = b.got();
-        assert_eq!(got, [S2C::Blast { id: a.id, old: false, pos: [0.0; 3], mask: 0x80_0001 }, S2C::Hit { victim: b.id, by: a.id }]);
-        assert_eq!(s.order()[0], (a.id, 5, 0));
+        assert_eq!(got, [S2C::Blast { id: a.id, old: false, pos: [0.0; 3], mask: 0x3f80_0001 }, S2C::Hit { victim: b.id, by: a.id }]);
+        assert_eq!(s.order()[0], (a.id, 11, 0));
         s.run(1000);
         s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 1 });
-        assert_eq!(s.order()[0].1, 5, "vehicle and pilot are already gone");
+        assert_eq!(s.order()[0].1, 11, "vehicle and pilot are already gone");
         let d = s.join(4);
         assert_eq!(d.got().iter().filter(|m| matches!(m, S2C::Blast { old: true, .. })).count(), 2);
     }
@@ -906,7 +970,7 @@ mod tests {
         for k in 3..=MAX_PLAYERS as u64 {
             s.join(k);
         }
-        assert!(s.w.join(1, 99, "X", [0; 11], Arc::new(Out::default()), s.now).is_err());
+        assert!(s.w.join(1, 99, "X", [0; 11], 0, [0; 2], Arc::new(Out::default()), s.now).is_err());
         // nobody reads: the queue has an end
         for _ in 0..2 * MAX_QUEUE {
             b.out.send(&S2C::Left(1));

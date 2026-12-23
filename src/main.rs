@@ -14,13 +14,17 @@ mod platform;
 use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 
 mod airframe;
+mod bots;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 #[cfg(target_arch = "wasm32")]
 #[path = "capture_web.rs"]
 mod capture;
+mod flee;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
+mod loadout;
+mod local;
 mod nature;
 mod near;
 mod net;
@@ -14344,6 +14348,7 @@ fn mp_restart_allowed(in_mp: bool) -> bool {
     !in_mp
 }
 
+/// A dogfight against bots stops with the game, a server doesn't.
 fn mp_pause_allowed(in_mp: bool) -> bool {
     !in_mp
 }
@@ -14391,6 +14396,8 @@ struct KamiTarget {
     col: Color,
     alive: bool,
     respawn_t: f32,
+    /// running from an aircraft
+    flight: flee::Flight,
 }
 
 fn target_half(kind: TargetKind) -> Vec3 {
@@ -14408,17 +14415,45 @@ fn target_half(kind: TargetKind) -> Vec3 {
 fn update_target_pose(t: &mut KamiTarget, terr: &Terrain) {
     let (ox, oz, sx, sz) = active_map_bounds();
     let margin = 14.0;
-    let raw_x = t.center.x + t.rx * t.phase.cos();
-    let raw_z = t.center.z + t.rz * t.phase.sin();
+    let (ahead, side, turn) = t.flight.place(((t.rx + t.rz) * 0.5).max(8.0));
+    let phase = t.phase + ahead * t.dir;
+    let raw_x = t.center.x + (t.rx + side) * phase.cos();
+    let raw_z = t.center.z + (t.rz + side) * phase.sin();
     let x = raw_x.clamp(ox + margin, ox + sx - margin);
     let z = raw_z.clamp(oz + margin, oz + sz - margin);
-    let dx = -t.rx * t.phase.sin() * t.dir;
-    let dz = t.rz * t.phase.cos() * t.dir;
-    t.yaw = dx.atan2(dz);
+    let dx = -t.rx * phase.sin() * t.dir;
+    let dz = t.rz * phase.cos() * t.dir;
+    t.yaw = dx.atan2(dz) + turn;
     let gy = terr.height(x, z);
     // the target bots' feet are at the bottom of their box
     let up = if t.kind == TargetKind::Sentry { t.half.y } else { t.half.y * 0.5 + 0.08 };
     t.pos = Vec3::new(x, gy + up, z);
+}
+
+fn target_bot(pad: Vec3, terr: &Terrain, j: usize, a: f32, dist: f32) -> KamiTarget {
+    let (ox, oz, sx, sz) = active_map_bounds();
+    let x = (pad.x + a.cos() * dist).clamp(ox + 16.0, ox + sx - 16.0);
+    let z = (pad.z + a.sin() * dist).clamp(oz + 16.0, oz + sz - 16.0);
+    let center = Vec3::new(x, terr.height(x, z), z);
+    let mut t = KamiTarget {
+        kind: TargetKind::Sentry,
+        center,
+        // walks its round
+        rx: 9.0 + (j % 3) as f32 * 2.0,
+        rz: 12.0 - (j % 2) as f32 * 3.0,
+        speed: 3.2,
+        phase: a,
+        dir: if j % 2 == 0 { 1.0 } else { -1.0 },
+        pos: center,
+        yaw: a + std::f32::consts::PI,
+        half: target_half(TargetKind::Sentry),
+        col: Color::new(0.18, 0.20, 0.24, 1.0),
+        alive: true,
+        respawn_t: 0.0,
+        flight: Default::default(),
+    };
+    update_target_pose(&mut t, terr);
+    t
 }
 
 fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarget> {
@@ -14459,11 +14494,11 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
         let rx = ring.0 + rnd() * (ring.1 - ring.0);
         let rz = ring.0 + rnd() * (ring.1 - ring.0);
         let speed = match kind {
-            TargetKind::Car => 20.0 + rnd() * 6.0,
-            TargetKind::Suv => 17.0 + rnd() * 5.0,
-            TargetKind::Van => 15.0 + rnd() * 4.0,
-            TargetKind::Truck => 12.5 + rnd() * 3.0,
-            TargetKind::Bus => 11.0 + rnd() * 3.0,
+            TargetKind::Car => 23.0 + rnd() * 6.0,
+            TargetKind::Suv => 20.0 + rnd() * 5.0,
+            TargetKind::Van => 17.0 + rnd() * 4.0,
+            TargetKind::Truck => 14.0 + rnd() * 3.0,
+            TargetKind::Bus => 12.5 + rnd() * 3.0,
             TargetKind::Sentry | TargetKind::Moto => 0.0,
         };
         let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
@@ -14484,37 +14519,15 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
             col,
             alive: true,
             respawn_t: 0.0,
+            flight: Default::default(),
         };
         update_target_pose(&mut t, terr);
         out.push(t);
     }
     // Stylized armored target bots tucked around corners/cover around the play area
-    let sentry_half = target_half(TargetKind::Sentry);
-    let (ox, oz, sx, sz) = active_map_bounds();
     for j in 0..6usize {
         let a = (j as f32 / 6.0) * std::f32::consts::TAU + rnd() * 0.5;
-        let dist = 28.0 + rnd() * 78.0;
-        let x = (pad.x + a.cos() * dist).clamp(ox + 16.0, ox + sx - 16.0);
-        let z = (pad.z + a.sin() * dist).clamp(oz + 16.0, oz + sz - 16.0);
-        let center = Vec3::new(x, terr.height(x, z), z);
-        let mut s_tgt = KamiTarget {
-            kind: TargetKind::Sentry,
-            center,
-            // walks its round
-            rx: 9.0 + (j % 3) as f32 * 2.0,
-            rz: 12.0 - (j % 2) as f32 * 3.0,
-            speed: 3.2,
-            phase: a,
-            dir: if j % 2 == 0 { 1.0 } else { -1.0 },
-            pos: center,
-            yaw: a + std::f32::consts::PI,
-            half: sentry_half,
-            col: Color::new(0.18, 0.20, 0.24, 1.0),
-            alive: true,
-            respawn_t: 0.0,
-        };
-        update_target_pose(&mut s_tgt, terr);
-        out.push(s_tgt);
+        out.push(target_bot(pad, terr, j, a, 28.0 + rnd() * 78.0));
     }
     // after the others, whose numbers and places older games know
     for j in 0..6usize {
@@ -14533,9 +14546,14 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
             col: palette[j],
             alive: true,
             respawn_t: 0.0,
+            flight: Default::default(),
         };
         update_target_pose(&mut m, terr);
         out.push(m);
+    }
+    for j in 0..6usize {
+        let a = (j as f32 / 6.0 + 1.0 / 12.0) * std::f32::consts::TAU + rnd() * 0.4;
+        out.push(target_bot(pad, terr, j, a, 45.0 + rnd() * 100.0));
     }
     out
 }
@@ -15304,18 +15322,29 @@ async fn main() {
     let mut rc_held = [0.0f32; 4];
     let mut rc_rxloss = false;
     let mut mp_profile = net::Profile::load();
+    let mut hangar = loadout::Hangar::new();
     // the row being typed into: false the name, true the address
     let mut mp_edit: Option<(bool, String)> = None;
     let mut mp_client: Option<net::NetClient> = None;
     let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE, 3 = DOGFIGHT
     let mut pvp = pvp::Pvp::new().await;
     let mut sentries = sentry::Sentries::new();
+    // the bots of a dogfight, where this game flies them
+    let mut crew = bots::Host::default();
     let mut mp_notice_t = 0.0f32;
     let mut mp_notice_txt = String::new();
     // dev hook: TRYP_MP=<mode> joins a server at once (TRYP_MP_HOST)
     if let Some(m) = std::env::var("TRYP_MP").ok().and_then(|v| v.parse::<u8>().ok()) {
         mp_mode = m.min(3);
         mp_client = Some(net::NetClient::connect(&mp_profile.host_for(mp_mode), mp_mode, &mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt)));
+    }
+    // dev hook: TRYP_SOLO=<bots>:<level>:<map> starts a dogfight against bots
+    if let Ok(v) = std::env::var("TRYP_SOLO") {
+        let v: Vec<&str> = v.split(':').collect();
+        let level = v.get(1).and_then(|l| net::proto::LEVELS.iter().position(|x| x == l)).unwrap_or(4);
+        let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
+        mp_mode = 3;
+        mp_client = Some(net::NetClient::solo(v.get(2).unwrap_or(&""), v[0].parse().unwrap_or(3), level as u8, &mp_profile.name, craft));
     }
     let mut explosions: Vec<(Vec3, f32)> = Vec::new();
     let mut blast_cam: Option<BlastCam> = None;
@@ -15386,9 +15415,18 @@ async fn main() {
     if let Some(c) = std::env::var("TRYP_CLASS").ok().and_then(|v| v.parse::<usize>().ok()) {
         set_drone_class = c.min(DRONE_SPECS.len() - 1);
     }
+    // takes out the aircraft of a loadout, or the garage's again
+    macro_rules! hangar_show {
+        ($to:expr) => {
+            if hangar.show($to, &mut mp_profile.loadouts, (&mut set_drone_class, &mut set_drone_build, &mut set_cam_tilt)) {
+                mp_profile.save();
+            }
+        };
+    }
     // write every current setting to options.json
     macro_rules! save_now {
-        () => {
+        () => {{
+            let (class, build, tilt) = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt).parts();
             save_opts(&Opts {
                 wind: wind_preset,
                 rate: rate_profile,
@@ -15421,20 +15459,20 @@ async fn main() {
                 post_fx: set_post,
                 view_dist: set_vdist,
                 fps_cap: set_fps,
-                cam_tilt: set_cam_tilt,
+                cam_tilt: tilt,
                 dyn_fov: set_dyn_fov,
                 prop_dmg: set_prop_dmg,
                 batt_sim: set_batt_sim,
                 goggle: set_goggle,
-                drone_class: set_drone_class,
-                drone_build: set_drone_build,
+                drone_class: class,
+                drone_build: build,
                 osd_mode: set_osd_mode,
                 keys: binds,
                 pad_binds,
                 osd_layout,
                 version: OPTIONS_VERSION,
             })
-        };
+        }};
     }
     // issue #124 headless hook: TRYP_BIND="row:code" rebinds one capture
     // row and persists it, so the capture -> options.json path can be
@@ -15625,6 +15663,7 @@ async fn main() {
         &[
             "QUICK RACE",
             "FREESTYLE",
+            "DOGFIGHT",
             "CHALLENGE",
             "SELECT MAP",
             "QUIT",
@@ -15634,6 +15673,7 @@ async fn main() {
             "FREESTYLE SERVER",
             "KAMIKAZE SERVER",
             "DOGFIGHT SERVER",
+            "LOADOUT",
             "PILOT NAME",
             "SERVER ADDRESS",
             "LEAVE SERVER",
@@ -16195,6 +16235,21 @@ async fn main() {
         let v_wind = VOL_LEVELS[set_vol_wind];
         let v_crash = VOL_LEVELS[set_vol_crash];
         let v_music = VOL_LEVELS[set_vol_music];
+        // a page about another aircraft than the one that is flown has it in
+        // hand while it reads the keys and draws, the flight in between has not
+        macro_rules! hangar_page {
+            () => {
+                hangar_show!(mp_profile.loadouts.shown(menu_tab, menu_sub, mp_client.as_ref().map(|m| m.mode)))
+            };
+        }
+        macro_rules! hangar_fly {
+            () => {
+                hangar_show!(mp_profile.loadouts.flown(mp_client.as_ref().map(|m| m.mode)))
+            };
+        }
+        if menu {
+            hangar_page!();
+        }
         // OPTIONS rows of menu_sub 7..=12
         let opt_rows: [Vec<String>; 6] = if menu {
             let onoff = |b: bool| if b { "ON" } else { "OFF" };
@@ -16284,6 +16339,7 @@ async fn main() {
         } else {
             Default::default()
         };
+        hangar_fly!();
         macro_rules! menu_items {
             () => {{
                 let items: Vec<String> = match menu_sub {
@@ -16310,6 +16366,8 @@ async fn main() {
                     6 => bind_rows(&binds, bind_sel),
                     7..=12 => opt_rows[menu_sub - 7].clone(),
                     13 => pad_bind_rows(&pad_binds, pad_bind_sel),
+                    15 => mp_profile.solo_rows(),
+                    loadout::MENU..=loadout::KAMIKAZE => mp_profile.loadouts.rows(menu_sub, &opt_rows[3]),
                     _ => course_list(&worlds[menu_world]),
                 };
                 items
@@ -16339,8 +16397,9 @@ async fn main() {
         let mut mp_reset = false;
         let mut mp_hold = false;
         if let Some(mp) = mp_client.as_mut() {
-            mp.poll(dt);
-            mp.set_profile(&mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt));
+            // before the first words to the server, which tell it
+            mp.set_profile(&mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt), mp_profile.loadouts.arms());
+            mp.poll(if paused && mp.is_solo() { 0.0 } else { dt });
             let wanted = mp.map_to_load().map(|m| worlds.iter().position(|w| w.world == m).ok_or(m));
             if let Some(Err(m)) = wanted {
                 mp_notice_txt = format!("UPDATE THE GAME TO FLY ON {}", m.to_uppercase());
@@ -16766,6 +16825,7 @@ async fn main() {
         // cal_was: the frame calibration ends (save/skip) must not leak its
         // ENTER/click into the menu, or saving calibration launches a race
         if menu && cal_phase == 0 && !cal_was && !typing {
+            hangar_page!();
             // issue #124: while a bind row is armed the next key press
             // becomes the new binding (Escape cancels); the key press is
             // consumed so it does not also navigate the list
@@ -16888,6 +16948,8 @@ async fn main() {
                 } else if menu_sub == 13 {
                     menu_sub = 9;
                     menu_sel = 6;
+                } else if menu_sub >= loadout::MENU {
+                    (menu_sub, menu_sel) = hangar.leave(menu_sub);
                 } else if menu_sub >= 7 {
                     menu_sub = 0;
                     menu_sel = 0;
@@ -16903,6 +16965,7 @@ async fn main() {
             }
             let items = menu_items!();
             let in_opt_cat = menu_tab == 4 && matches!(menu_sub, 7..=12);
+            let garage = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt);
             // cycle the value on the selected OPTIONS category row
             let mut cycle_opt = |sub: usize, row: usize, dir: i32| {
                 let row = if sub == 10 { wing::menu_row(set_drone_class, row) } else { row };
@@ -16998,8 +17061,8 @@ async fn main() {
             let (mx, my) = mouse_position();
             let cw = screen_width();
             let mut hov = -1isize;
-            let row_x0 = if menu_tab == 4 && menu_sub == 10 { cw / 2.0 - 460.0 } else { cw / 2.0 - 210.0 };
-            let row_w = if menu_tab == 4 && menu_sub == 10 { 440.0 } else { 420.0 };
+            let row_x0 = if loadout::turntable(menu_tab, menu_sub) { cw / 2.0 - 460.0 } else { cw / 2.0 - 210.0 };
+            let row_w = if loadout::turntable(menu_tab, menu_sub) { 440.0 } else { 420.0 };
             for i in wstart..(wstart + 9).min(items.len()) {
                 let y = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
                 if mx >= row_x0 && mx <= row_x0 + row_w && my >= y - 26.0 && my <= y + 12.0 {
@@ -17049,6 +17112,12 @@ async fn main() {
             if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && (is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left)) {
                 if in_opt_cat {
                     cycle_opt(menu_sub, menu_sel, -1);
+                } else if menu_sub == 15 {
+                    mp_profile.solo_turn(menu_sel, -1);
+                } else if menu_sub >= loadout::MENU {
+                    if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, -1, garage) {
+                        cycle_opt(10, row, -1);
+                    }
                 } else {
                     menu_tab = (menu_tab + MENU_TABS.len() - 1) % MENU_TABS.len();
                     menu_sel = 0;
@@ -17057,6 +17126,12 @@ async fn main() {
             if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && (is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right)) {
                 if in_opt_cat {
                     cycle_opt(menu_sub, menu_sel, 1);
+                } else if menu_sub == 15 {
+                    mp_profile.solo_turn(menu_sel, 1);
+                } else if menu_sub >= loadout::MENU {
+                    if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, 1, garage) {
+                        cycle_opt(10, row, 1);
+                    }
                 } else {
                     menu_tab = (menu_tab + 1) % MENU_TABS.len();
                     menu_sel = 0;
@@ -17085,6 +17160,11 @@ async fn main() {
                 if menu_sub == 3 {
                     info_scroll += 1;
                 }
+            }
+            // the wheel reaches what is outside of a long list's window
+            let wheel = mouse_wheel().1;
+            if items.len() > 9 && wheel.abs() > 0.01 && mx < row_x0 + row_w && bind_sel.is_none() && pad_bind_sel.is_none() {
+                menu_sel = if wheel < 0.0 { (menu_sel.max(4) + 1).min(items.len() - 1) } else { menu_sel.min(items.len() - 5).saturating_sub(1) };
             }
             // CREATION tab track editor: the shape list is edited in place
             if menu_sub == 5 && !ed_shapes.is_empty() {
@@ -17217,6 +17297,10 @@ async fn main() {
                                 menu_sel = 0;
                                 menu_sub = 1;
                             }
+                            "DOGFIGHT" => {
+                                menu_sub = 15;
+                                menu_sel = 0;
+                            }
                             "CHALLENGE" => {
                                 // random world + random course, straight in
                                 mp_client = None;
@@ -17259,6 +17343,10 @@ async fn main() {
                                     &mp_profile.name,
                                     net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt),
                                 ));
+                            }
+                            "LOADOUT" => {
+                                menu_sub = loadout::MENU;
+                                menu_sel = 0;
                             }
                             "PILOT NAME" => mp_edit = Some((false, mp_profile.name.clone())),
                             "SERVER ADDRESS" => mp_edit = Some((true, mp_profile.host.clone())),
@@ -17323,6 +17411,26 @@ async fn main() {
                         pad_bind_sel = Some(act);
                         eprintln!("pad_binds: capturing {}", PAD_BIND_NAMES[act]);
                     }
+                } else if menu_sub == 15 {
+                    if act == 0 {
+                        let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
+                        mp_mode = 3;
+                        mp_client = Some(net::NetClient::solo(mp_profile.arena(), mp_profile.bots, mp_profile.level, &mp_profile.name, craft));
+                    } else if act == 4 {
+                        hangar.back = menu_sub;
+                        menu_sub = loadout::DOGFIGHT;
+                        menu_sel = 0;
+                    } else {
+                        mp_profile.solo_turn(act, 1);
+                    }
+                } else if menu_sub == loadout::MENU {
+                    hangar.back = menu_sub;
+                    menu_sub = loadout::DOGFIGHT + act.min(1);
+                    menu_sel = 0;
+                } else if menu_sub > loadout::MENU {
+                    if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, act, 1, garage) {
+                        cycle_opt(10, row, 1);
+                    }
                 } else if menu_sub == 14 {
                     // OSD layout editor handles its own input
                 } else if matches!(menu_sub, 7..=12) {
@@ -17361,6 +17469,7 @@ async fn main() {
                 }
             }
         }
+        hangar_fly!();
         // Run start_race outside `if menu` so in-game multiplayer map vote changes take effect immediately.
         if start_race {
                 start_race = false;
@@ -17468,6 +17577,7 @@ async fn main() {
                 if let Some(mp) = mp_client.as_mut() {
                     mp.loaded(&w.world, &kami_targets);
                 }
+                crew = bots::Host::default();
                 furns = if race_mode == 1 {
                     Vec::new()
                 } else {
@@ -17599,7 +17709,7 @@ async fn main() {
                 photo = false; // ESC leaves photo mode first
                 kbd_thr = photo_thr;
                 eprintln!("photo: off");
-            } else if mp_pause_allowed(mp_client.is_some()) {
+            } else if mp_pause_allowed(mp_client.as_ref().is_some_and(|m| !m.is_solo())) {
                 paused = !paused;
                 eprintln!("pause: {paused}");
             } else {
@@ -17611,7 +17721,7 @@ async fn main() {
                 eprintln!("mp: menu opened (pause disabled in multiplayer)");
             }
         }
-        if mp_client.is_some() && paused {
+        if mp_client.as_ref().is_some_and(|m| !m.is_solo()) && paused {
             paused = false;
         }
         if !menu && !paused && is_key_pressed(KeyCode::F2) {
@@ -17732,7 +17842,8 @@ async fn main() {
                 paused = false;
                 spectate = false;
             } else {
-                mp_notice_txt = "RESTART DISABLED IN MULTIPLAYER".to_string();
+                let solo = mp_client.as_ref().is_some_and(|m| m.is_solo());
+                mp_notice_txt = if solo { "NO RESTART IN A DOGFIGHT" } else { "RESTART DISABLED IN MULTIPLAYER" }.to_string();
                 mp_notice_t = 2.0;
                 eprintln!("mp: restart disabled in multiplayer");
             }
@@ -17871,6 +17982,9 @@ async fn main() {
                 kami_safe_t = (kami_safe_t - dt).max(0.0);
             }
             if mp_client.is_some() && mp_mode == 2 {
+                if let Some(mp) = &mp_client {
+                    flee::step(&mut kami_targets, &flee::threats(mp, &drone), get_time() as f32, dt);
+                }
                 step_kamikaze_targets(&mut kami_targets, &terrain, dt);
                 if let Some(mp) = &mp_client {
                     mp.sync_targets(&mut kami_targets, &terrain);
@@ -18160,6 +18274,8 @@ async fn main() {
             let ready = !menu && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
             let held = is_key_down(key_from_code(binds.fire)) || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
             let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
+            let air = (WIND_PRESET_MULT[wind_preset], gust_exposure(cur_pal.kind));
+            crew.run(mp, &drone, set_cam_tilt, menu, wing::Scene { gates: &gates, ..sc }, &water, air, dt);
             if let Some(by) = pvp.step(mp, &drone, set_cam_tilt, ready.then_some(held), &sc, dt, mv * v_crash) {
                 drone.crash(28.0, Vec3::Y);
                 drone.damaged = false;
@@ -20013,6 +20129,9 @@ async fn main() {
                 }
             }
         }
+        if menu {
+            hangar_page!();
+        }
         // rebuild customized 3D airframe whenever the class, build options or camera tilt change
         if quad_mesh_key != (set_drone_class, set_drone_build, set_cam_tilt) {
             quad_mesh_key = (set_drone_class, set_drone_build, set_cam_tilt);
@@ -20145,7 +20264,7 @@ async fn main() {
 
         gl_use_default_material();
         // Live 3D rotating Drone Preview turntable when DRONES customizer is open
-        if menu && menu_tab == 4 && menu_sub == 10 {
+        if menu && loadout::turntable(menu_tab, menu_sub) {
             let rt = preview_rt.get_or_insert_with(|| {
                 let r = render_target_ex(560, 420, RenderTargetParams { sample_count: 1, depth: true });
                 r.texture.set_filter(FilterMode::Linear);
@@ -20734,8 +20853,9 @@ async fn main() {
                 };
                 let m_lbl = net::mode_name(mp_mode);
                 let (txt, col) = if mp.online() {
+                    let what = if mp.is_solo() { format!("SOLO [{m_lbl}]") } else { format!("MP [{m_lbl} · {} ms]", mp.ping_ms()) };
                     (
-                        format!("MP [{m_lbl} · {} ms]: {} PILOTS{extra_txt} · HOLD [TAB] LIST", mp.ping_ms(), mp.peers.len() + 1),
+                        format!("{what}: {}{extra_txt} · HOLD [TAB] LIST", mp.pilots()),
                         Color::new(0.45, 1.0, 0.6, 0.92),
                     )
                 } else {
@@ -21414,7 +21534,7 @@ async fn main() {
             }
             let items = menu_items!();
             let wstart = menu_window(menu_sel, items.len());
-            let in_drone_gar = menu_tab == 4 && menu_sub == 10;
+            let in_drone_gar = loadout::turntable(menu_tab, menu_sub);
             let list_x = if in_drone_gar { cw / 2.0 - 440.0 } else { cw / 2.0 - 120.0 };
             let list_fs = if in_drone_gar { 22.0 } else { 26.0 };
             if menu_sub != 3 && menu_sub != 5 {
@@ -21430,7 +21550,7 @@ async fn main() {
                 draw_text(&format!("{prefix}{}", items[i]), list_x, ry, list_fs, col);
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=loadout::KAMIKAZE) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
@@ -21459,6 +21579,14 @@ async fn main() {
                     "PICK A SERVER TO JOIN  ·  ADDRESS IS HOST:PORT"
                 };
                 draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
+            if menu_sub == 15 {
+                let hint = "DOGFIGHT AGAINST BOTS, OFFLINE  ·  A/D OR CLICK ADJUSTS  ·  ESC BACK";
+                draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
+            if let Some(hint) = loadout::hint(menu_sub) {
+                let x = if in_drone_gar { list_x } else { cw / 2.0 - 120.0 };
+                draw_text(hint, x, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
             }
             // issue #124: tell the pilot what the capture list wants
             if menu_tab == 4 && menu_sub == 6 {
@@ -21506,7 +21634,7 @@ async fn main() {
                     Color::new(0.45, 1.0, 0.6, 0.9),
                 );
             }
-            if menu_tab == 4 && menu_sub == 10 {
+            if in_drone_gar {
                 let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
                 draw_rectangle(px, py, pw, ph + 86.0, Color::new(0.06, 0.08, 0.11, 0.95));
                 draw_rectangle_lines(px, py, pw, ph + 86.0, 1.5, Color::new(0.45, 1.0, 0.6, 0.55));
@@ -21523,6 +21651,7 @@ async fn main() {
                         },
                     );
                 }
+                loadout::draw_info(menu_sub, &mp_profile.loadouts, px + 14.0, py + 50.0);
                 draw_text("3D DRONE PREVIEW", px + 14.0, py + 22.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
                 let spin_lbl = if preview_spin { "[P] PROPS: ON" } else { "[P] PROPS: OFF" };
                 let (sx, sy, sw, sh) = (px + pw - 154.0, py + 6.0, 142.0, 22.0);
@@ -21607,7 +21736,7 @@ async fn main() {
                 draw_rectangle(bx, by, bw * fill, bh, accent);
             }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=loadout::KAMIKAZE) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&wing::record_key(&key, set_drone_class)), None);
@@ -21696,7 +21825,7 @@ async fn main() {
             } else if menu_tab == 4 && matches!(menu_sub, 7..=12) {
                 draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            } else {
+            } else if !loadout::page(menu_sub) {
                 let hint = if menu_from_race {
                     "W/S or arrows · Enter flies · ESC back to race · QUIT exits"
                 } else {
@@ -21708,6 +21837,7 @@ async fn main() {
             }
         }
 
+        hangar_fly!();
         if cal_phase > 0 {
             let (sw, sh) = (screen_width(), screen_height());
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.88));
@@ -25598,7 +25728,7 @@ mod all_worlds_identity_tests {
         let base_h = terr.h.clone();
         let pad = Vec3::new(0.0, 10.0, 0.0);
         let mut targets = spawn_kamikaze_targets(pad, &terr, 99);
-        assert_eq!(targets.len(), 24);
+        assert_eq!(targets.len(), 30);
         let p0 = targets[0].pos;
         step_kamikaze_targets(&mut targets, &terr, 0.5);
         assert!((targets[0].pos - p0).length() > 0.5, "targets should drive along loop");

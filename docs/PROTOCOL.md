@@ -29,6 +29,9 @@ Little endian. The first byte is the message type.
 - `craft`: 11 × `u8`: class (index in `DRONE_SPECS`), then `frame_style
   frame_col accent_col prop_style prop_col led_col cam_mount motor_kv
   batt_spec`, then the camera tilt index. Clamp to the known range when drawing.
+- `arms`: 2 × `u8`: gun (table under Dogfight, unknown ones count as 0), colour
+  of its tracers (0 = the usual one; only a matter of looks). Always the last
+  field of a message, and missing in games and servers from before the guns
 - `state` (38 bytes): `u32` time, `u8` map epoch, `u8` flags, `u8` jump,
   `u8` gates passed, `vec3` position, 4 × `i16` quaternion x y z w (÷ 32767),
   3 × `i16` velocity (cm/s), `u8` propeller speed (÷ 255), 3 × `i8` roll, pitch
@@ -49,15 +52,16 @@ A receiver ignores message types it does not know and bytes after the known fiel
 | type | name | fields | |
 |---|---|---|---|
 | 0x00 | NOP | | keeps the connection open |
-| 0x01 | HELLO | `u16` version, `u8` mode, `u64` key, `text` name, `craft` | must be first, within 10 s |
+| 0x01 | HELLO | `u16` version, `u8` mode, `u64` key, `text` name, `craft`, `u8` abilities (may be missing = 0), `arms` wanted (may be missing = 0, 0) | must be first, within 10 s. Abilities: 1 can fly bots |
 | 0x02 | STATE | `state` | up to 30 per second, 2 per second is enough while nothing moves |
-| 0x03 | PROFILE | `text` name, `craft` | after a change |
+| 0x03 | PROFILE | `text` name, `craft`, `arms` wanted (may be missing = 0, 0) | after a change |
 | 0x04 | VOTE | `u8` choice 0..2 | |
 | 0x05 | GATE | `u8` round, `u8` passed, `u8` gates of the course, `u32` time of the crossing, `u32` penalty ms | passed = gates of the course: finished |
 | 0x06 | BLAST | `vec3`, `u16` targets destroyed (bit mask, 0 to 14), `u32` all targets destroyed | Kamikaze. Older games leave the `u32` out |
 | 0x07 | CHAT | `text`, up to 80 characters | |
 | 0x08 | PING | `u32` any number, `u16` last round trip in ms (0 = not known) | about once a second |
-| 0x09 | FIRE | `u32` time, `vec3` from, `vec3` to, `u16` victim (0 = nobody), `u32` time of the victim's pose on the screen | Dogfight, one per shot |
+| 0x09 | FIRE | `u32` time, `vec3` from, `vec3` to, `u16` victim (0 = nobody), `u32` time of the victim's pose on the screen, `u8` pellets that hit (may be missing = 1) | Dogfight, one per shot |
+| 0x0a | BOT | `u16` id of the bot, then a whole STATE or FIRE message | only from the player who flies the bots |
 
 Mode: 0 racing, 1 freestyle, 2 kamikaze, 3 dogfight, 255 the server's default
 (never 3, whose rules a client must know). A server that doesn't know a mode uses
@@ -72,7 +76,7 @@ never shown to others.
 |---|---|---|---|
 | 0x81 | WELCOME | `u16` version, `u16` your id, `u8` mode, `u32` now | |
 | 0x82 | REJECT | `u8` code, `text` reason | then the connection is closed |
-| 0x83 | PLAYER | `u16` id, `text` name, `craft` | joined or changed; also sent for yourself, with the name you got |
+| 0x83 | PLAYER | `u16` id, `text` name, `craft`, `arms` in use (missing: the server only knows gun 0) | joined or changed; also sent for yourself, with the name and the gun you got |
 | 0x84 | LEFT | `u16` id | |
 | 0x85 | STATES | `u32` now, `u8` n, n × (`u16` id, `state`) | 30 per second, only states that are new; includes your own |
 | 0x86 | MAP | `u8` epoch, `u32` since, `text` current, 3 × `text` candidates, 3 × `u8` votes, `u8` players, `u8` votes needed | |
@@ -88,6 +92,7 @@ never shown to others.
 | 0x90 | KILL | `u16` victim, `u16` by (0 = nobody), `u8` shot | shot = 0: crashed; `by` is then who hit it last |
 | 0x91 | VITALS | `u8` n, n × (`u16` id, `u8` health, `u8` flags) | after every change. Flags: 1 protected, 2 down |
 | 0x92 | RULES | `u16` kills, `u32` ms | what ends a round; once after joining |
+| 0x93 | BOTS | `u16` who flies them (0 = nobody), `u8` n, n × (`u16` id, `u8` level) | Dogfight on a server with bots: after joining and after every change. Levels: 0 easy, 1 medium, 2 hard, 3 ace |
 
 Reject codes: 1 other version (update the game), 2 full, 3 bad message, 4 too many
 messages, 5 this key connected again. After 1 a client must not reconnect by itself.
@@ -119,8 +124,10 @@ backwards or come impossibly fast.
 **Kamikaze.** The server passes a BLAST on if it is near the sender's last
 position, decides with the last known poses which other pilots are caught
 (8 m) and sends HIT. 3 points for a pilot, 1 for a target; standings use `n`
-for points. There are 24 targets: 12 vehicles, 6 target bots, 6 motorcycles. They follow from the map: their position is a function of
-the time since `since`. After a reconnect the old BLASTs come again: skip those
+for points. There are 30 targets: 12 vehicles, 6 target bots, 6 motorcycles, 6 more target bots. They follow from the map: their position is a function of
+the time since `since`. Vehicles that flee from an aircraft leave that place for a
+while; each game works that out from the poses it knows, and a BLAST names what
+it hit. After a reconnect the old BLASTs come again: skip those
 already shown (same position). The last 512 of a map are kept until the map
 changes. Pilots start on a ring of 14 m around the pad, at `id % 12` × 30°.
 
@@ -137,11 +144,28 @@ first among equals.
 Shots hit at once. The shooter's game finds out what is hit on its own screen
 and tells the server, which decides:
 
-- 10 damage up to 100 m, falling to 5 at 250 m; everybody has 100.
-- A shot is ignored, and not passed on, if it comes faster than 10.5 per second
-  (5 at once) or 5 per second in the long run (28 at once, the heat of the
-  guns), if the sender is down, if `from` is more than 6 m + 0.1 s × speed from
-  where it was at that time, if it goes backwards or further than 260 m.
+- Everybody has 100 health. A hit takes what the sender's gun does at that
+  distance: the first number up to `full`, falling evenly to the second at the
+  end of the range. SCATTER sends one FIRE for its 8 pellets; the damage is times
+  the pellets that hit, 8 at most (for the other guns always 1).
+- A shot is ignored, and not passed on, if it comes faster than the gun's rate or,
+  in the long run, its heat allow, if the sender is down, if `from` is more than
+  6 m + 0.1 s × speed from where it was at that time, if it goes backwards or
+  more than 10 m further than the range.
+
+| | gun | damage | full to | range | rate per s (at once) | long run per s (at once) |
+|---|---|---|---|---|---|---|
+| 0 | BALANCED | 10 to 5 | 100 m | 250 m | 10.5 (5) | 5 (28) |
+| 1 | RAPID | 7 to 2 | 60 m | 160 m | 17.5 (7.7) | 7.2 (37) |
+| 2 | HEAVY | 34 to 15 | 120 m | 200 m | 2.3 (1.9) | 1.5 (7) |
+| 3 | SCATTER | 8 × 5 to 1 | 25 m | 90 m | 2.1 (1.8) | 1.4 (6.3) |
+| 4 | LONG RANGE | 20 to 14 | 300 m | 400 m | 3.5 (2.3) | 2.3 (14.8) |
+
+- The gun is the server's to give. HELLO brings the first one; another one, asked
+  for with PROFILE, comes when its pilot goes down or a round begins, never in the
+  middle of a life, and is as hot as the last one was. PLAYER then tells everybody.
+  A game shoots with the gun PLAYER gave it, so on a server that doesn't send one
+  it has gun 0, and an old game has gun 0 on every server.
 - A hit counts only in phase 2, for a victim that is alive and not protected, if
   `to` is within 4 m + 1 % of the distance + 0.05 s × speed of the victim's
   place at the given time. That time may be at most 1 s ago and not in an
@@ -156,6 +180,41 @@ crash and the crashed flag; the first state without it, 0.8 s later at the
 earliest, is the next life with full health. It is protected until 3 s after
 taking off (flag 8 gone), 10 s at most, or until its first shot. A pilot who has
 been in the menu for 5 s without shooting or being hit can't be hurt.
+
+### Bots
+
+With `MP_BOTS` set, players that are bots join a Dogfight until it has that many
+pilots. For every game they are players like others (PLAYER, STATES, SHOTS,
+KILL ...) with a name that begins with `BOT `; BOTS only adds who they are, and
+a game that doesn't know it plays on all the same.
+
+The server has neither the terrain nor the flight model, both are in the game. So
+one game in the room, the *host*, flies them: it sends their STATE and FIRE
+inside of BOT, up to 30 states a second each. The server picks a player who said
+it can (HELLO), has loaded the map and has the best ping, and keeps it. If the
+host leaves, or says nothing about the bots for 1.5 s, another one is picked and
+goes on from the last pose with the same `jump`; health, kills and the round are
+the server's and are not touched. If nobody can fly them, they leave.
+
+What a bot does is judged by the rules above, with limits of its own: rate and
+heat of the guns, range, place of the shooter, place of the victim,
+protection. In addition a bot's STATE is dropped if it is further from the last one
+than 90 m/s allow, except from the pad or after a crash. The host gets no
+earlier or better picture of the bots than others: it draws them from STATES
+like everybody. BOT from anybody else, for an id that isn't a bot, or with
+another message in it does nothing.
+
+What a modified host can do: fly the bots badly or well. It can hold them still to
+collect kills, let them hunt somebody with a perfect aim (within the rate, range
+and damage of the guns), shoot through walls with them, or crash them. Each of
+these it could do before with its own aircraft or a second connection, but here
+one game does it with up to 7 aircraft, and kills of willing bots come easier
+than any before. It can't change health, kills, the round or another
+pilot, nor fake a hit where nobody is. Where scores have to mean something, leave
+`MP_BOTS` off.
+
+Bots don't count for votes, for `players` in MAP, for the 32 places, in
+`/health`, or as a reason to keep a room open: when the last person leaves, they go.
 
 ## Older games (HTTP)
 

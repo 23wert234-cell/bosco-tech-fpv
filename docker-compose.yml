@@ -51,6 +51,9 @@ services:
     environment:
       - MP_BIND=0.0.0.0:7777
       - MP_MODE=DOGFIGHT
+      # bots join until there are so many pilots, e.g. MP_BOTS=4
+      - MP_BOTS=${MP_BOTS:-0}
+      - MP_BOT_LEVEL=${MP_BOT_LEVEL:-MIXED}
     init: true
     read_only: true
     cap_drop: [ALL]
