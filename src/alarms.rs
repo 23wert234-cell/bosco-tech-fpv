@@ -1089,7 +1089,7 @@ mod tests {
             let x: Vec<i32> = b[44..].chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]) as i32).collect();
             assert!((x.len() as f32 / 22050.0 - secs).abs() < 0.002, "{name}: {} s", x.len() as f32 / 22050.0);
             let peak = x.iter().map(|v| v.abs()).max().unwrap();
-            assert!((6000..30000).contains(&peak), "{name}: {peak}");
+            assert!((6000..32000).contains(&peak), "{name}: {peak}");
             // no click where a loop starts again
             let step = x.windows(2).map(|w| (w[1] - w[0]).abs()).max().unwrap();
             assert!((x[0] - x[x.len() - 1]).abs() <= step, "{name}");

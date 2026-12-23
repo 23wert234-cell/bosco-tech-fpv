@@ -81,7 +81,7 @@ def edges(x, s=0.006):
     return x
 
 
-def level(x, rms, peak=0.84):
+def level(x, rms, peak=0.95):
     """Loudness as wanted where it sounds; tips are rounded off, not cut."""
     loud = np.abs(x) > 0.05 * np.abs(x).max()
     x = x * rms / np.sqrt(np.mean(x[loud] ** 2))
@@ -142,7 +142,7 @@ class Speaker:
 # ---- in the style of Boeing ----
 
 b = Speaker("en_US-norman-medium.onnx", (330, 4300), 0.96, 1.0, 2.2)
-LOUD, VOICE, SOFT = 0.24, 0.23, 0.17
+LOUD, VOICE, SOFT = 0.32, 0.34, 0.25
 
 stroke = ring([(92, 1.0, 0.018), (1600, 0.5, 0.010), (2200, 0.35, 0.008), (3200, 0.28, 0.006)], 0.06)
 save("b_shaker", place(0.8, [(k / 15, stroke * (1.0 if k % 2 else 0.85) + 0.45 * click(0.06, 700, 5000, 0.007)) for k in range(12)]), LOUD, True)
@@ -153,7 +153,7 @@ clack = [(k / 8 + at, x + 0.4 * click(0.05, 1000, 6000, 0.003)) for k in range(8
 save("b_clacker", place(1.0, clack), LOUD, True)
 
 gong = [(1300, 1.0, 0.16), (2800, 0.8, 0.10), (3000, 0.6, 0.12), (4350, 0.25, 0.04), (640, 0.2, 0.2)]
-save("b_bell", place(1.0, [(k / 14, ring(gong, 0.7) + 0.3 * click(0.7, 2500, 8000, 0.002)) for k in range(14)]), 0.20, True)
+save("b_bell", place(1.0, [(k / 14, ring(gong, 0.7) + 0.3 * click(0.7, 2500, 8000, 0.002)) for k in range(14)]), 0.28, True)
 
 t = secs(0.3)
 whoop = edges(tone(400 + 400 * t / 0.3, 10 ** (9 / 20 * (t / 0.3 - 1))), 0.01)
@@ -184,7 +184,7 @@ stall, again = a.words("Stall", "stall")
 save("a_stall", place(1.95, [(0.0, cricket * 0.75), (0.74, stall), (1.34, again)]), VOICE, True)
 
 ding = [(1050, 1.0, 0.16), (2100, 0.45, 0.10), (3150, 0.2, 0.05), (4200, 0.1, 0.03)]
-save("a_crc", place(1.2, [(k * 0.4, ring(ding, 0.8)) for k in range(3)]), 0.20, True)
+save("a_crc", place(1.2, [(k * 0.4, ring(ding, 0.8)) for k in range(3)]), 0.28, True)
 save("a_chime", ring([(f * 0.75, v, d * 1.1) for f, v, d in ding], 0.7), SOFT)
 
 # a bugle's triplets
