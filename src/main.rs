@@ -20290,7 +20290,7 @@ async fn main() {
                 preview_pitch = (preview_pitch + (my - ly) * 0.009).clamp(0.12, 1.25);
                 preview_drag = Some((mx, my));
             } else {
-                preview_yaw += dt * 0.50;
+                preview_yaw = if menu_sub == loadout::DOGFIGHT { gun_range.sway(preview_yaw, dt) } else { preview_yaw + dt * 0.50 };
             }
             let (_, wy) = mouse_wheel();
             if in_box && wy.abs() > 0.01 {
@@ -21674,11 +21674,11 @@ async fn main() {
                         },
                     );
                 }
-                loadout::draw_info(menu_sub, &mp_profile.loadouts, px + 14.0, py + 50.0);
                 if menu_sub == loadout::DOGFIGHT {
                     loadout::gun_button(cw, false);
                     gun_range.draw_heat(px + 14.0, py + 294.0);
                 }
+                loadout::draw_info(menu_sub, &mp_profile.loadouts, px + 14.0, py + 50.0);
                 draw_text("3D DRONE PREVIEW", px + 14.0, py + 22.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
                 let spin_lbl = if preview_spin { "[P] PROPS: ON" } else { "[P] PROPS: OFF" };
                 let (sx, sy, sw, sh) = (px + pw - 154.0, py + 6.0, 142.0, 22.0);
@@ -21722,13 +21722,13 @@ async fn main() {
                 draw_text(
                     &match fig {
                         Some(f) => format!(
-                            "TURN {:.0} m · {} MOTOR · {} · DRAG ORBIT / SCROLL ZOOM / R RESET",
+                            "TURN {:.0} m · {} MOTOR · {} · DRAG / SCROLL / R RESET",
                             f.turn,
                             wing::KV_NAMES[set_drone_build.motor_kv],
                             PROP_STYLE_NAMES[set_drone_build.prop_style],
                         ),
                         None => format!(
-                            "{} · {} · {} · DRAG ORBIT / SCROLL ZOOM / R RESET",
+                            "{} · {} · {} · DRAG / SCROLL / R RESET",
                             FRAME_STYLE_NAMES[set_drone_build.frame_style],
                             MOTOR_KV_NAMES[set_drone_build.motor_kv],
                             PROP_STYLE_NAMES[set_drone_build.prop_style],

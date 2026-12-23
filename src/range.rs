@@ -25,12 +25,14 @@ pub struct Range {
     /// nose down by the camera's tilt, as in flight: so the guns are level
     pose: Quat,
     lift: f32,
+    /// the way it turns by itself
+    back: bool,
 }
 
 impl Range {
     pub fn new() -> Range {
         let fx = Pvp { way: AT / SCALE / FAR, ..Pvp::silent() };
-        Range { fx, arms: None, rest: false, marks: Vec::new(), pose: Quat::IDENTITY, lift: 0.0 }
+        Range { fx, arms: None, rest: false, marks: Vec::new(), pose: Quat::IDENTITY, lift: 0.0, back: false }
     }
 
     /// One frame. True when it is another gun than before.
@@ -72,11 +74,24 @@ impl Range {
         self.fx.show_shot(from, dir, up, Vec3::ZERO, ends, tracer_color(arms[1], true), 1.0 / SCALE);
     }
 
+    /// The turntable's own movement: to and fro behind the aircraft, where one
+    /// sees the shots and the target. From elsewhere it finds back.
+    pub fn sway(&mut self, yaw: f32, dt: f32) -> f32 {
+        use std::f32::consts::{PI, TAU};
+        let yaw = (yaw + PI).rem_euclid(TAU) - PI;
+        let side = if yaw < 0.0 { -1.0 } else { 1.0 };
+        let a = yaw.abs();
+        self.back = if a > 1.0 { true } else if a < 0.45 { false } else { self.back };
+        side * (a + dt * if self.back { -0.25 } else { 0.25 })
+    }
+
     /// Eye and target of the page's camera for the turntable's angles.
     pub fn camera(&self, yaw: f32, pitch: f32, zoom: f32) -> (Vec3, Vec3) {
+        // lower than for the aircraft alone, or the target hides behind the text
+        let pitch = pitch * 0.6;
         // close up it looks at the aircraft, from farther away at both
         let mid = vec3(0.0, self.lift, -(0.08 + (zoom - 0.28) * 1.7).clamp(0.0, AT * 0.45));
-        (mid + vec3(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()) * zoom * 2.8, mid)
+        (mid + vec3(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()) * zoom * 2.5, mid)
     }
 
     /// Where the aircraft is, on a post from the stand at `low`.
@@ -132,6 +147,7 @@ impl Range {
     /// Heat of the guns, as in the fight.
     pub fn draw_heat(&self, x: f32, y: f32) {
         let grey = Color::new(0.80, 0.85, 0.90, 1.0);
+        draw_rectangle(x - 10.0, y - 15.0, 432.0, 47.0, Color::new(0.06, 0.08, 0.11, 0.8));
         draw_text("HEAT", x, y, 14.0, grey);
         heat_bar(x + 40.0, y - 7.0, 130.0, &self.fx.guns);
         let (t, col) = if self.rest { ("COOLING DOWN", Color::new(1.0, 0.7, 0.25, 1.0)) } else { ("TARGET AT 30 m", grey) };
@@ -170,6 +186,19 @@ mod tests {
         assert!(!r.fx.tracers.is_empty() && r.fx.tracers.iter().all(|t| t.col == tracer_color(3, true)));
         assert!(r.step([3, 3], 5, 3, 0.02));
         assert_eq!((r.fx.tracers.len(), r.fx.guns.kind), (gun(3).pellets as usize, 3));
+    }
+
+    #[test]
+    fn it_turns_where_the_target_is_in_view() {
+        for start in [-9.0, -3.1, -0.8, 0.0, 0.65, 2.0, 3.1, 30.0] {
+            let (mut r, mut yaw) = (Range::new(), start);
+            for i in 0..60 * 40 {
+                let next = r.sway(yaw, 1.0 / 60.0);
+                assert!(((next - yaw).sin()).abs() < 0.005, "no jump");
+                yaw = next;
+                assert!(i < 60 * 9 || (0.44..1.01).contains(&yaw.abs()), "{start}: {yaw}");
+            }
+        }
     }
 
     #[test]
