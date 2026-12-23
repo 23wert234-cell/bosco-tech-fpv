@@ -1,7 +1,7 @@
 """Builds the fixed-wing aircraft: assets/models/<id>.baf, plus <id>_far.baf,
 the coarse version for other players' aircraft.
 
-  python tools/cad/fixed_wings.py [flying_wing pylon_racer explorer_glider twin_bush]
+  python tools/cad/fixed_wings.py [flying_wing pylon_racer explorer_glider twin_bush trainer]
 
 Every aircraft is drawn in its own frame (mm, X right, Y up, -Z nose, wing
 root leading edge at z = 0) and moved so the centre of gravity is the origin.
@@ -169,6 +169,26 @@ class Foil:
             return self.m * 8.2 * x * (1 - x) * (0.86 - x)
         m, p = self.m, self.p
         return m / p ** 2 * (2 * p * x - x * x) if x < p else m / (1 - p) ** 2 * (1 - 2 * p + 2 * p * x - x * x)
+
+
+class FlatFoil(Foil):
+    """Clark Y, the classic flat-bottomed section: ordinates in % of chord."""
+    XS = np.array([0, 1.25, 2.5, 5, 7.5, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100]) / 100
+    UP = np.array([3.5, 5.45, 6.5, 7.9, 8.85, 9.6, 10.69, 11.36, 11.7, 11.4, 10.52, 9.15, 7.35, 5.22, 2.8, 1.49, 0.12]) / 100
+    DN = np.array([3.5, 1.93, 1.47, 0.93, 0.63, 0.42, 0.15, 0.03, 0, 0, 0, 0, 0, 0, 0, 0, 0]) / 100
+
+    def __init__(self, te=0.008):
+        super().__init__(0.117, te=te)
+        # over the root of x the round nose is a smooth curve
+        self.q = np.linspace(0, 1, 801)
+        up, dn = (PchipInterpolator(np.sqrt(self.XS), y)(self.q) for y in (self.UP, self.DN))
+        self.h, self.c = (up - dn) / 2, (up + dn) / 2
+
+    def half(self, x):
+        return float(np.interp(math.sqrt(x), self.q, self.h)) + self.te / 2 * x
+
+    def mean(self, x):
+        return float(np.interp(math.sqrt(x), self.q, self.c)) + self.te / 2 * x
 
 
 def section(foil, st):
@@ -932,8 +952,8 @@ def slice_y(pts, y, h):
     return Solid.extrude(Face(Wire.make_polygon([Vector(a, y, b) for a, b in pts], close=True)), Vector(0, h, 0))
 
 
-def wheel(c, at, r, w, mirror=False):
-    """Fat low-pressure tyre with a tread, on a spoked rim."""
+def wheel(c, at, r, w, mirror=False, tread=True):
+    """Fat low-pressure tyre with a tread (or a smooth one), on a spoked rim."""
     at = np.array(at, float)
     hub = r * 0.42
     prof = [(-w * 0.40, hub), (-w * 0.5, hub * 1.35), (-w * 0.5, r * 0.80), (-w * 0.40, r * 0.94), (-w * 0.2, r * 0.995), (w * 0.2, r * 0.995), (w * 0.40, r * 0.94), (w * 0.5, r * 0.80), (w * 0.5, hub * 1.35), (w * 0.40, hub)]
@@ -952,7 +972,7 @@ def wheel(c, at, r, w, mirror=False):
             spokes.append(rings(q))
         c.put("body", "steel", spokes, mirror, crease=10)
         blocks = []
-        for i in range(15):
+        for i in range(15 if tread else 0):
             a = 2 * math.pi * (i + 0.5) / 15
             d, f = np.array((0, math.sin(a), math.cos(a))), np.array((0, math.cos(a), -math.sin(a)))
             for s in (1, -1):
@@ -1086,7 +1106,129 @@ def twin_bush():
     c.finish("twin_bush")
 
 
-ALL = [flying_wing, pylon_racer, explorer_glider, twin_bush]
+def trainer():
+    c = Craft((0, 12, 72))
+    lift = 0.0787  # dihedral, 4.5 degrees a side
+    tips = [(640, 0, 240), (688, 16, 214, 0, 0.9), (700, 40, 164, 0, 0.6)] if LO else [(640, 0, 240), (664, 3, 235), (681, 10, 222, 0, 0.96), (692, 20, 204, 0, 0.87), (698, 32, 182, 0, 0.74), (700, 44, 158, 0, 0.58)]
+    w = Surface(FlatFoil(), [(0, 0, 0, 240)] + [(x, x * lift, *q) for x, *q in tips], (330, 632, 0.765, 0.765))
+    wy = 82
+    k = Location((0, wy, 0))
+    f = Body([(-212, 31, -32, 64, 2.2), (-165, 38, -45, 82, 2.7), (-100, 44, -54, 92, 3.2), (-64, 47, -57, 94, 3.4), (-10, 84, -59, 96, 3.8), (120, 86, -59, 96, 4.0), (232, 82, -55, 92, 3.8), (290, 52, -47, 78, 3.4), (480, 36, -26, 48, 3.0), (690, 24, -6, 22, 2.6), (758, 20, 0, 12, 2.4)], 22, seg=24, step=16)
+    hull = f.solid
+    if not LO:
+        # window for the camera, cowl intakes, chin scoop, air outlets
+        hull = cut(hull, box((0, 66, -46), (24, 25, 44)), [box((s * 18, 2, -206), (10, 18, 24)) for s in (1, -1)], box((0, -48, -168), (30, 16, 34)), [box((s * 45, -14, -112), (12, 20, 26), (0, s * 10, 0)) for s in (1, -1)])
+        c.put("body", "rubber", [box((18, 2, -194.5), (10, 18, 1)), box((40, -14, -112), (2, 20, 26))], True)
+        c.put("body", "rubber", [box((0, -40.5, -168), (30, 1, 34)), box((0, 66, -25), (24, 25, 2))])
+        c.put("body", "steel", [tube((x, -7, -203), (x, 11, -203), 0.8, n=6) for x in (15.5, 18, 20.5)], True)
+    hull = c.put("body", "white", hull, like=f, tol=0.2)
+    # orange cowl, dark belly under an orange flash that climbs to the tail
+    c.paint(hull, "accent", band(-213, -128), rim=False)
+    c.paint(hull, "frame", band(-128, -119))
+    low = [(-119, -42, -34, -8), (100, -42, -34, -10), (290, -30, -24, -4), (560, -8, -4, 8), (760, 3, 5, 10)]
+    c.paint(hull, "frame", [[(-90, z), (y, z), (y2, z2), (-90, z2)] for (z, y, _, _), (z2, y2, _, _) in zip(low, low[1:])], "x", rim=False)
+    c.paint(hull, "accent", [[(a, z), (b, z), (b2, z2), (a2, z2)] for (z, _, a, b), (z2, _, a2, b2) in zip(low, low[1:])], "x")
+    # windscreen and three side windows
+    c.paint(hull, "glass", [[(50, -62), (100, -62), (100, -9), (57, -9)]], "x", fat=0.8)
+    wins = [(4, 50), (60, 110), (120, 164)]
+    c.paint(hull, "glass", [rrect(42, a, 72, b, 6) for a, b in wins], "x", fat=0.8)
+    if not LO:
+        c.paint(hull, "frame", [[(47.4, -64.5), (50, -64.5), (57, -9), (54.4, -6.5)], [(54.4, -9), (100, -9), (100, -6.5), (54.4, -6.5)]], "x", fat=1.0)
+        c.paint(hull, "frame", [rrect(39.8, a - 2.2, 74.2, b + 2.2, 8) for a, b in wins], "x", fat=0.45, rim=False)
+        # battery hatch in the nose with its latch, cowl screws, louvres
+        c.paint(hull, "frame", [rrect(-29.4, -160.4, 29.4, -75.6, 8)], side=1, fat=0.6, rim=False)
+        c.paint(hull, "accent", [rrect(-28, -159, 28, -128, 7), rrect(-28, -119, 28, -77, 7)], side=1, fat=1.0)
+        c.paint(hull, "plate", [rrect(-7, -90, 7, -81, 3)], side=1, fat=2.4)
+        c.put("body", "steel", [tube((f.size(-136)[2] - 2, y, -136), (f.size(-136)[2] + 0.4, y, -136), 2.3, n=8) for y in (-20, 14)], True)
+        c.paint(hull, "rubber", [rrect(-2, 196 + 11 * i, 16, 201 + 11 * i, 2) for i in range(4)], "x", fat=0.3, rim=False)
+        for s in (1, -1):
+            c.paint(hull, "frame", lettering("BOSCO", 27, (15, 92), "x", s), "x", s, rim=False)
+    # wing: white centre, orange outer panels, dark tips
+    skin = surface(c, w, "ail_r", "white", k)
+    c.paint(skin, "accent", w.slant(470, 166, 0))
+    c.paint(skin, "frame", w.slant(448, 14, 0))
+    c.paint(skin, "frame", w.slant(645, 90, 0))
+    c.paint(skin, "accent", w.along(52, 448, -0.05, 0.10, 6), side=1)
+    if LO:
+        c.paint(skin, "frame", w.slant(200, 70, 0), side=-1)
+    else:
+        # broad bars below tell the pilot which side is up
+        c.paint(skin, "frame", w.slant(170, 70, 0) + w.slant(290, 70, 0), side=-1, fat=0.6)
+        c.paint(skin, "plate", w.slant(51, 1.4, 0) + w.along(52, 326, 0.762, 0.767) + w.slant(327, 1.4, 0, 0.765), fat=0.3, rim=False)
+        c.paint(skin, "battery", w.along(52, 446, 0.30, 0.314), side=1, fat=0.3, rim=False)
+        c.paint(skin, "frame", lettering("BOSCO", 62, (252, 128)), side=1, half=1, rim=False)
+        c.paint(skin, "frame", lettering("TRAINER", 54, (-252, 128)), side=1, half=-1, rim=False)
+        servo(c, w, "ail_r", 480, 0.42, -1, k, 13)
+        # the wing is held by rubber bands over two dowels
+        over = lambda x0, x1: [np.array((x0, 76, -17))] + [w.at(abs(x0 + (x1 - x0) * u), u, 1, 1.3) + (x0 + (x1 - x0) * u - abs(x0 + (x1 - x0) * u), wy, 0) for u in (0.0, 0.03, 0.10, 0.2, 0.32, 0.45, 0.6, 0.8, 1.0)] + [np.array((x1, 66, 254))]
+        for a, b in ((40, 40), (45, 45), (35, -35), (-35, 35)):
+            pts = over(a, b)
+            c.put("body", "rubber", [tube(p, q, 1.5, n=6) for p, q in zip(pts, pts[1:])], a == b)
+        c.put("body", "steel", [tube((-54, 76, -17), (54, 76, -17), 3, n=10), tube((-54, 66, 254), (54, 66, 254), 3, n=10)])
+        c.put("body", "accent", [tube((52, 76, -17), (56, 76, -17), 4.4, n=12), tube((52, 66, 254), (56, 66, 254), 4.4, n=12)], True)
+    if not LO:
+        c.put("body", "frame", box((410, 410 * lift + wy + 9, 3), (40, 12, 9), (0, 0, 4.5), r=2.5), True)
+    c.put("body", "led", box((410, 410 * lift + wy + 9, 1.4), (34, 8, 9), (0, 0, 4.5), r=2.5), True)
+    c.put("body", "led", box((698, 700 * lift + wy + 9, 112), (6, 5, 24), r=1.5), True)
+    # motor in the cowl, seen through the intakes
+    c.put("body", "bell", lathe([(0, 21), (4, 21)], (0, 0, -211), (0, 0, -1), 28))
+    spinner(c, (0, 0, -217), (0, 0, -1), 24, 42, mat="frame")
+    c.hub((0, 0, -226), (0, 0, -1), 127)
+    props(c, 127, 150, 25, 8, 8)
+    # tail
+    st = [(-8, 0, 0, 172), (150, 0, 48, 118), (176, 0, 60, 98), (187, 0, 72, 78, 0, 0.9), (192, 0, 86, 54, 0, 0.7)]
+    fin = Surface(Foil(0.075, te=0.014), [st[i] for i in (0, 2, 4)] if LO else st, (16, 172, 0.62, 0.50))
+    fs = surface(c, fin, "rud", "white", Location((0, 20, 588), (0, 0, 90)), False)
+    c.paint(fs, "accent", [[(104, -50), (220, -50), (220, 300), (104, 300)]])
+    c.paint(fs, "frame", [[(92, -50), (99, -50), (99, 300), (92, 300)]])
+    c.put("body", "white", poly_prism([(14, 480), (22, 620), (84, 632), (54, 594), (40, 550)], "x", -2.6, 2.6))
+    st = [(0, 0, 0, 152), (222, 0, 18, 122), (240, 0, 25, 108), (249, 0, 35, 88, 0, 0.9), (254, 0, 48, 62, 0, 0.7)]
+    stab = Surface(Foil(0.075, te=0.014), [st[i] for i in (0, 2, 4)] if LO else st, (13, 230, 0.64, 0.60))
+    ss = surface(c, stab, "elev", "white", Location((0, 11, 598)))
+    c.paint(ss, "accent", stab.slant(166, 200, 0))
+    c.paint(ss, "frame", stab.slant(152, 8, 0))
+    if not LO:
+        c.put("body", "steel", [tube((9, -2, 655), (120, 9, 655), 1.4, n=6), tube((2, 92, 662), (120, 14, 655), 1.0, n=6)], True)
+        rh = fin.a + (fin.b - fin.a) * 0.10
+        ry, rz, ez = 20 + rh[0], 588 + rh[2], 598 + stab.a[2]
+        c.put("rud", "white", slice_y([(0, rz + 1), (-13, rz - 2), (-13, rz + 2), (-1, rz + 13)], ry, 1.4))
+        c.put("elev", "white", poly_prism([(11, ez + 1), (-3, ez - 2), (-3, ez + 2), (9, ez + 13)], "x", 24, 25.4))
+        c.put("body", "steel", [tube((-13, 18, 540), (-11, ry + 0.7, rz + 7), 0.9, n=6), tube((13, 4, 540), (24, -1, ez + 7), 0.9, n=6)])
+        c.put("body", "steel", tube((0, 2, 716), (0, -34, 752), 1.6, n=8))
+        c.put("body", "rubber", tube((0, -34, 750), (0, -36, 764), 2.6, n=8))
+    # tricycle undercarriage: spring legs behind the centre of gravity and a
+    # steered nose wheel on a sprung strut
+    ground, gz, gx, r = -190, 122, 128, 37
+    gy = ground + r
+    leg = Face(Wire.make_polygon([Vector(*p, gz - 12) for p in ((0, -56), (38, -56), (98, gy + 9), (gx - 13, gy + 4), (gx - 13, gy - 2), (94, gy + 3), (34, -62), (0, -62))], close=True))
+    c.put("body", "steel", Solid.extrude(leg, Vector(0, 0, 24)), True)
+    c.put("body", "steel", tube((gx - 17, gy, gz), (gx + 17, gy, gz), 3, n=10), True)
+    wheel(c, (gx + 2, gy, gz), r, 25, True, False)
+    nz, nr = -138, 32
+    ny = ground + nr
+    c.put("body", "steel", [tube((0, -46, nz + 6), (0, ny + 44, nz + 2), 3.4, n=10)])
+    c.put("body", "frame", box((0, ny + 42, nz + 2), (34, 6, 14), r=1.5))
+    c.put("body", "steel", tube((15, ny + 42, nz + 2), (15, ny - 3, nz), 2.6, n=8, flat=0.7), True)
+    c.put("body", "steel", tube((-19, ny, nz), (19, ny, nz), 2.4, n=8))
+    wheel(c, (0, ny, nz), nr, 20, tread=False)
+    if not LO:
+        c.put("body", "plate", [box((0, -60, gz), (72, 5, 32), r=1.5), box((0, -55, nz + 6), (30, 8, 30), r=1.5)])
+        # coil spring, steering arm and its rod
+        coil = [np.array((7 * math.cos(a), -61 - 26 * a / (8 * math.pi), nz + 5 + 7 * math.sin(a))) for a in np.linspace(0, 8 * math.pi, 41)]
+        c.put("body", "accent", [tube(p, q, 1.3, n=5) for p, q in zip(coil, coil[1:])])
+        c.put("body", "white", box((9, -90, nz + 3), (24, 3, 8), r=0.8))
+        c.put("body", "steel", tube((18, -90, nz + 3), (24, -52, nz + 52), 0.9, n=6))
+    c.put("body", "led", box((0, 10, 757), (6, 8, 6), r=1.5))
+    fpv(c, (0, 66, -44), 17)
+    cams(c, (0, wy + w.at(0, 0.42)[1] - 2, 101))
+    if not LO:
+        gps(c, (0, f.top(330) - 3, 330))
+        lollipop(c, (0, f.top(420) - 2, 420), (0, 1, 0.12), 50)
+        c.put("body", "rubber", tube((-10, f.top(380) - 2, 380), (-14, f.top(380) + 52, 404), 0.9, n=6))
+    c.finish("trainer")
+
+
+ALL = [flying_wing, pylon_racer, explorer_glider, twin_bush, trainer]
 
 if __name__ == "__main__":
     want = [a for a in sys.argv[1:] if not a.startswith("-")]

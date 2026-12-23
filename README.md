@@ -11,7 +11,7 @@ What you get:
   Block World, a map made of one-metre blocks, and three real places built from
   open survey data: the Landwasser Viaduct, the cliffs of Étretat and Petra
   ([how they were made, and credits](docs/PLACES.md))
-- 13 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and four
+- 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes
 - Screenshots, video recording and instant replay, on any key or pad button
 - Race mode (gates, timer, medals) and freestyle mode (trick scoring)
@@ -346,7 +346,7 @@ PCM device — quad-snd panics harmlessly on its own thread.
 
 ### Flying the wings
 
-The four fixed-wing planes (OPTIONS > DRONES) use the same sticks, but they
+The five fixed-wing planes (OPTIONS > DRONES) use the same sticks, but they
 only stay up while air flows over the wing:
 
 - Raise the throttle past a third and the launcher throws the plane into the
@@ -354,6 +354,9 @@ only stay up while air flows over the wing:
   launcher.
 - Angle mode is the easy way in: roll sets the bank, pitch the climb. In acro
   the sticks set turn rates, as far as the control surfaces can deliver them.
+- Never flown a plane? Take the TRAINER 1400mm: it is slow, stalls gently
+  straight ahead, and in acro it levels itself when you let go of the sticks.
+  Like the bush plane it has wheels and rolls off a level strip by itself.
 - Too slow, or pulling too hard, and the wing stalls: STALL flashes and the
   picture shakes. Let go of the stick and add throttle.
 - The speed on the display is airspeed, with the climb rate below it.
@@ -385,7 +388,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
-- `TRYP_CLASS=<n>` — fly aircraft n (9 to 12 are the wings).
+- `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
 - `TRYP_BOOM=<type>[,<count>[,<x>,<z>]]` — a full Kamikaze explosion at tick
   `TRYP_BLAST_AT=<tick>`, `x` and `z` metres from the pad (0,-40), several of
