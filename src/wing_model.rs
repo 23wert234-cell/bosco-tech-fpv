@@ -90,7 +90,7 @@ mod tests {
     use super::airframe::{body_mesh, coarse_model as far_model, far_body_mesh, fixed_mesh, props_mesh, Model};
     use super::*;
 
-    const WINGS: [(usize, f32); 4] = [(9, 0.9), (10, 0.7), (11, 1.6), (12, 1.2)];
+    const WINGS: [(usize, f32); 5] = [(9, 0.9), (10, 0.7), (11, 1.6), (12, 1.2), (13, 1.4)];
 
     fn tris(m: &Model, want: impl Fn(&str) -> bool) -> usize {
         m.parts.iter().filter(|p| want(&p.name)).map(|p| p.tris.len() / 3).sum()
@@ -181,7 +181,7 @@ mod tests {
             assert!(edge_moves(9, side, 0.0, 1.0, 0.0).y < -0.005);
             assert!(edge_moves(11, side, 0.0, 1.0, 0.0).length() < 1e-6);
         }
-        for c in [11, 12] {
+        for c in [11, 12, 13] {
             assert!(edge_moves(c, "elev", 0.0, 1.0, 0.0).y < -0.005);
             assert!(edge_moves(c, "rud", 0.0, 0.0, 1.0).x > 0.005);
         }
