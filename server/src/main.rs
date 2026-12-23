@@ -2,7 +2,9 @@
 //! port, see docs/PROTOCOL.md. A thread reads and a thread writes for every
 //! client, so a slow one only ever waits for itself.
 mod proto;
+mod maps;
 mod room;
+mod solid;
 #[cfg(test)]
 mod tests;
 mod votes;

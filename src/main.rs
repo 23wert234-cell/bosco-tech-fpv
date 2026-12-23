@@ -28,6 +28,8 @@ mod flee;
 mod gallery;
 mod jpeg;
 mod loadout;
+#[cfg(test)]
+mod solid_maps;
 mod local;
 mod maps;
 mod nature;

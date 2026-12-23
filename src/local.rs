@@ -9,6 +9,9 @@ use std::sync::Arc;
 #[path = "../server/src/room.rs"]
 pub mod room;
 #[allow(dead_code)]
+#[path = "../server/src/solid.rs"]
+pub mod solid;
+#[allow(dead_code)]
 #[path = "../server/src/votes.rs"]
 mod votes;
 pub use votes::MAPS;

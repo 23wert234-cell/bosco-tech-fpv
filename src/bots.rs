@@ -1373,7 +1373,7 @@ impl Host {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::local::room::{Out, World};
     use std::sync::Arc;
@@ -1497,7 +1497,7 @@ mod tests {
             let water = water_rects(&lm);
             Land { pal, terr, lm, structs, obs, water }
         }
-        fn scene(&self) -> Scene<'_> {
+        pub fn scene(&self) -> Scene<'_> {
             Scene { gates: &[], terr: &self.terr, landmarks: &self.lm, structs: &self.structs, obstacles: &self.obs }
         }
     }
