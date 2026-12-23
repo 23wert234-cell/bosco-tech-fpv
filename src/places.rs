@@ -2041,6 +2041,39 @@ pub fn turf(x: f32, z: f32) -> Option<Turf> {
     with(|p| p.plan.shape.turf(x, z)).flatten()
 }
 
+/// The wide grid for those who know no finer ground, such as the server: its
+/// corners are lowered until it is nowhere above the ground of the game.
+#[cfg(test)]
+pub fn grid_below() -> Option<Vec<f32>> {
+    with(|p| {
+        let near = p.plan.relief.near.as_deref()?;
+        let (w, k, half) = (p.n + 1, CELL as usize * 2, p.plan.half);
+        let mut low = p.ground.clone();
+        for j in 0..p.n {
+            for i in 0..p.n {
+                let (x, z) = (i as f32 * CELL - half, j as f32 * CELL - half);
+                if !near.covers(x + 0.1, z + 0.1) {
+                    continue;
+                }
+                let at = [j * w + i, j * w + i + 1, (j + 1) * w + i, (j + 1) * w + i + 1];
+                let [a, b, c, d] = at.map(|q| p.ground[q]);
+                // both are flat between the points of a grid of half a metre
+                let mut over = 0.0f32;
+                for q in 0..(k + 1) * (k + 1) {
+                    let (u, v) = ((q % (k + 1)) as f32 / k as f32, (q / (k + 1)) as f32 / k as f32);
+                    let y = if u + v <= 1.0 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v) };
+                    over = over.max(y - near.at(x + u * CELL, z + v * CELL));
+                }
+                for (q, y) in at.into_iter().zip([a, b, c, d]) {
+                    low[q] = low[q].min(y - over);
+                }
+            }
+        }
+        Some(low)
+    })
+    .flatten()
+}
+
 /// Does this place say so?
 pub fn has_turf() -> bool {
     with(|p| p.plan.shape.turf(0.0, 0.0).is_some()).unwrap_or(false)
@@ -2295,7 +2328,7 @@ void main() {
     vec2 side = vec2(wpos.x + wpos.z * 0.62, wpos.y);
 #define TRI(k, o) (nz(wpos.zy * (k) + (o)) * T.x + nz(wpos.xz * (k) + (o)) * T.y + nz(wpos.xy * (k) + (o)) * T.z)
     // on level ground the other two sides weigh nothing; the campus is level
-    bool level = Cfg.x > 2.5 && max(A.x, A.z) < 0.35;
+    bool level = Cfg.x > 3.5 && max(A.x, A.z) < 0.35;
     vec4 fine;
     vec4 mid;
     if (level) {
