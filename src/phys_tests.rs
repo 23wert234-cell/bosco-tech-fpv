@@ -3,17 +3,17 @@
 //! --nocapture --test-threads=1` prints the speed, trace and flight tables.
 use super::*;
 
-struct World {
+pub(crate) struct World {
     gates: Vec<Gate>,
-    terr: Terrain,
-    lm: Vec<Landmark>,
-    structs: Vec<Prop>,
-    obs: Vec<Obstacle>,
+    pub(crate) terr: Terrain,
+    pub(crate) lm: Vec<Landmark>,
+    pub(crate) structs: Vec<Prop>,
+    pub(crate) obs: Vec<Obstacle>,
     water: Vec<WaterRect>,
     kind: WorldKind,
 }
 
-fn load(name: &str, course: Option<&str>) -> World {
+pub(crate) fn load(name: &str, course: Option<&str>) -> World {
     let mut pal = palette_for(name);
     pal.open = course.is_none();
     pal.seed = course_seed(name, course.unwrap_or("FREESTYLE"));
@@ -56,17 +56,17 @@ fn courses() -> Vec<(String, String)> {
         .collect()
 }
 
-struct Sim {
-    d: Drone,
+pub(crate) struct Sim {
+    pub(crate) d: Drone,
     time: f32,
     was_wet: bool,
-    block_from: Vec3,
+    pub(crate) block_from: Vec3,
     near: near::Near,
     spent: std::time::Duration,
 }
 
 impl Sim {
-    fn new(class: usize, w: &World) -> Sim {
+    pub(crate) fn new(class: usize, w: &World) -> Sim {
         let mut d = Drone::new();
         d.class = class;
         place_on_pad(&mut d, &w.terr);
@@ -82,7 +82,7 @@ impl Sim {
     }
 
     /// The physics part of the main loop.
-    fn frame(&mut self, w: &mut World, dt: f32, [p, r, y, t]: [f32; 4], wind: f32, rate: [f32; 3]) {
+    pub(crate) fn frame(&mut self, w: &mut World, dt: f32, [p, r, y, t]: [f32; 4], wind: f32, rate: [f32; 3]) {
         let d = &mut self.d;
         let spec = effective_drone_spec(DRONE_SPECS[d.class], wing::build_for(d.class, DroneBuild::default()));
         let begin = std::time::Instant::now();

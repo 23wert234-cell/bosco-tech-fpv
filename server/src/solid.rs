@@ -30,6 +30,7 @@ const END: f32 = 0.3;
 
 /// What a box is: only shots mind water and trees.
 pub const WALL: u8 = 0;
+#[allow(dead_code)]
 pub const WATER: u8 = 1;
 
 fn add(a: V3, b: V3, k: f32) -> V3 {
@@ -175,6 +176,7 @@ impl Rice {
 
     /// The other way round, for `src/solid_maps.rs`.
     #[cfg(test)]
+    #[allow(dead_code)]
     pub fn write(&mut self, v: i32, bit: &mut dyn FnMut(u32)) {
         let u = (v << 1 ^ v >> 31) as u32;
         let k = self.k();
@@ -582,6 +584,7 @@ impl Solid {
 
     /// More than what rounding makes of the same world.
     #[cfg(test)]
+    #[allow(dead_code)]
     pub fn differs(&self, o: &Solid) -> bool {
         let off = |a: &V3, b: &V3| (0..3).any(|i| (a[i] - b[i]).abs() > 0.1);
         let (g, h) = (&self.ground, &o.ground);

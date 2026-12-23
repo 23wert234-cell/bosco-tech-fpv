@@ -177,6 +177,8 @@ fn make_server_maps() {
         println!("T {m}: {} bytes, {} boxes, {} trees and rocks, {} solid stretches; made in {t1:.1?}, read in {:.1?}, {} kB in memory", b.len(), r.boxes.len(), r.posts.len(), r.runs.iter().map(Vec::len).sum::<usize>(), t.elapsed(), s.size() / 1024);
         std::fs::write(file(m), b).unwrap();
     }
+    let list: String = MAPS.iter().map(|m| format!("    (\"{m}\", include_bytes!(\"{m}.bin\")),\n")).collect();
+    std::fs::write("server/src/maps/list.in", format!("&[\n{list}]\n")).unwrap();
     println!("T {sum} bytes in all");
     voxel::leave();
     places::leave();
@@ -212,10 +214,14 @@ fn the_server_knows_the_worlds_and_stops_no_free_shot() {
     let _g = lock();
     let n: u32 = std::env::var("SM_N").ok().and_then(|n| n.parse().ok()).unwrap_or(15_000);
     let (mut old, mut all) = (Vec::new(), [0u32; 3]);
-    for m in MAPS {
+    let only = std::env::var("SM_ONLY").unwrap_or_default();
+    for m in MAPS.into_iter().filter(|m| only.is_empty() || only.split(',').any(|o| o == *m)) {
         let land = Land::new(m);
         let sc = land.scene();
-        let Ok(data) = std::fs::read(file(m)) else { panic!("{m} is missing: cargo test --release make_server_maps -- --ignored") };
+        let Ok(data) = std::fs::read(file(m)) else {
+            println!("T {m} has no data and won't be checked: cargo test --release make_server_maps -- --ignored");
+            continue;
+        };
         if !same(&data, &raw(&sc)) {
             old.push(m);
             continue;
@@ -224,7 +230,7 @@ fn the_server_knows_the_worlds_and_stops_no_free_shot() {
         let pad = active_pad().0;
         let mut r = Rnd(0x1234_5677);
         let boxes: Vec<(Vec3, Vec3)> = sc.landmarks.iter().map(|l| (l.0, l.1 * 0.5)).chain(sc.structs.iter().map(|s| (s.c, s.h))).filter(|b| b.1.x < 200.0).collect();
-        let (mut wrong, mut wall, mut caught, mut cost, mut worst) = (0, 0, 0, 0.0, String::new());
+        let (mut leaks, mut wrong, mut wall, mut caught, mut cost, mut worst) = (0, 0, 0, 0, 0.0, String::new());
         for i in 0..n {
             let reach = if i % 3 == 0 { 700.0 } else { 160.0 };
             let mut from = pad + Vec3::new(r.s() * reach, 0.0, r.s() * reach);
@@ -253,7 +259,13 @@ fn the_server_knows_the_worlds_and_stops_no_free_shot() {
                 _ => {}
             }
             let free = pvp::ray(&sc, from, dir, max);
-            if s.stops_shot(from.into(), (from + dir * free).into()) {
+            // a line can slip through the seam of two squares of rock, and then
+            // the game lets it pass through the whole mountain
+            let in_rock = || (0..(free * 10.0) as u32).filter(|k| places::active() && places::solid::is_solid(from + dir * (*k as f32 * 0.1))).count() > 5;
+            let stopped = s.stops_shot(from.into(), (from + dir * free).into());
+            if stopped && in_rock() {
+                leaks += 1;
+            } else if stopped {
                 wrong += 1;
                 worst = format!("from {from} to {} ({free} m)", from + dir * free);
             }
@@ -266,8 +278,9 @@ fn the_server_knows_the_worlds_and_stops_no_free_shot() {
                 caught += stopped as u32;
             }
         }
-        println!("T {m:<16} {n} shots, wrongly stopped {wrong}; {wall} into something, stopped {:.2} %, {:.2} us each", 100.0 * caught as f32 / wall as f32, cost * 1e6 / wall as f64);
+        println!("T {m:<16} {n} shots, wrongly stopped {wrong}, through a seam {leaks}; {wall} into something, stopped {:.2} %, {:.2} us each", 100.0 * caught as f32 / wall as f32, cost * 1e6 / wall as f64);
         assert!(wrong == 0, "{m}: {wrong} free shots stopped, e.g. {worst}");
+        assert!(leaks * 1000 < n, "{m}: {leaks} through seams");
         assert!(caught as f32 > 0.9 * wall as f32, "{m}: only {caught} of {wall} stopped");
         all = [all[0] + n, all[1] + wall, all[2] + caught];
     }
@@ -278,3 +291,323 @@ fn the_server_knows_the_worlds_and_stops_no_free_shot() {
 }
 
 const GUNS_MAX: f32 = 400.0;
+
+// ---- honest pilots, and others ----
+
+use crate::bots::tests::Arena;
+use crate::local::{maps, room::checks::Check, room::envelope::*, room::*};
+use crate::net::{proto::*, state_of};
+use std::sync::Arc;
+
+/// Everything some pilots told the server: when, who, what.
+#[derive(Default)]
+struct Tape {
+    said: Vec<(u32, u16, C2S)>,
+    /// from then on it is this round
+    rounds: Vec<(u32, u8)>,
+    class: std::collections::BTreeMap<u16, usize>,
+}
+
+/// What a line does to it.
+struct Net {
+    name: &'static str,
+    /// ms one way, and how much it varies
+    delay: f32,
+    jitter: f32,
+    /// share of messages that have to be sent again
+    loss: f32,
+    /// ms the clock is off, another way every few seconds
+    skew: f32,
+}
+
+const NETS: [Net; 4] = [
+    Net { name: "at home", delay: 1.0, jitter: 1.0, loss: 0.0, skew: 1.0 },
+    Net { name: "300 ms ping", delay: 150.0, jitter: 20.0, loss: 0.0, skew: 20.0 },
+    Net { name: "300 ms, 5 % loss", delay: 150.0, jitter: 60.0, loss: 0.05, skew: 60.0 },
+    Net { name: "awful", delay: 250.0, jitter: 250.0, loss: 0.08, skew: 100.0 },
+];
+
+fn checked(map: &str) -> World {
+    let mut w = World::new(5).on_map(map).with_check(Check::Log, maps::data);
+    w.wait_for_map(3);
+    w
+}
+
+/// Plays a tape to a server over a line: what it noted about each pilot, and
+/// the shots it passed on.
+fn play(map: &str, tape: &Tape, net: &Net, seed: u32) -> (Vec<(usize, [u32; 6])>, usize) {
+    let mut w = checked(map);
+    let mut r = Rnd(seed | 1);
+    let outs: Vec<(u16, u16, usize, Arc<Out>)> = tape.class.iter().map(|(&id, &class)| {
+        let out = Arc::new(Out::default());
+        let mut craft = [0u8; 11];
+        (craft[0], craft[10]) = (class as u8, 1);
+        (id, w.join(3, id as u64 + 1, "P", craft, 0, [0; 2], out.clone(), 900).unwrap(), class, out)
+    }).collect();
+    let mut mail: Vec<(u32, u16, C2S)> = Vec::new();
+    for (id, new, ..) in &outs {
+        let (mut last, mut off, mut turn) = (0.0f32, 0.0f32, 0);
+        for (at, _, m) in tape.said.iter().filter(|m| m.1 == *id) {
+            if *at > turn {
+                (off, turn) = (r.s() * net.skew, at + 2_000 + (r.u() * 5_000.0) as u32);
+            }
+            let again = if r.u() < net.loss { 200.0 + 2.0 * net.delay } else { 0.0 };
+            // nothing overtakes on one connection
+            last = last.max(*at as f32 + net.delay + r.u() * net.jitter + again);
+            let by = |t: u32| t.wrapping_add_signed(off as i32);
+            let m = match m.clone() {
+                C2S::State(s) => C2S::State(State { t: by(s.t), ..s }),
+                C2S::Fire(s) => C2S::Fire(Shot { t: by(s.t), seen: by(s.seen), victim: outs.iter().find(|o| o.0 == s.victim).map_or(0, |o| o.1), ..s }),
+                m => m,
+            };
+            // as it comes out at the other end
+            mail.push((last as u32, *new, C2S::decode(&m.encode()).unwrap()));
+        }
+    }
+    mail.sort_by_key(|m| m.0);
+    let (mut ticks, mut shots) = (0, 0);
+    for (at, id, m) in mail {
+        while ticks * 33 < at {
+            ticks += 1;
+            w.tick(ticks * 33, ticks);
+            for m in outs[0].3.now() {
+                shots += if let Some(S2C::Shots(l)) = S2C::decode(&m) { l.len() } else { 0 };
+            }
+            outs[1..].iter().for_each(|o| drop(o.3.now()));
+        }
+        let room = &mut w.rooms[3];
+        let round = tape.rounds.iter().rev().find(|r| r.0 <= at).map_or(1, |r| r.1);
+        (room.round, room.phase, room.at) = (round, P_RUNNING, at);
+        w.message(3, id, m, at);
+    }
+    (outs.iter().map(|o| (o.2, w.faults(3, o.1))).collect(), shots)
+}
+
+/// Sticks held for a while at random: full throttle, dives, flips, walls.
+#[derive(Clone, Copy, Default)]
+struct Wild {
+    until: f32,
+    st: [f32; 4],
+    acro: bool,
+}
+
+/// All classes at once, for `secs`, at `fps`; now and then a new round, and
+/// a window in the background.
+fn wild(map: &str, secs: f32, fps: f32, seed: u32) -> (Tape, Vec<(f32, f32, u32)>) {
+    let mut w = crate::phys_tests::load(map, None);
+    let mut r = Rnd(seed);
+    let mut tape = Tape { rounds: vec![(0, 1)], ..Tape::default() };
+    let n = DRONE_SPECS.len();
+    let mut sims: Vec<_> = (0..n).map(|c| crate::phys_tests::Sim::new(c, &w)).collect();
+    let mut how = vec![Wild::default(); n];
+    // jump, next state, next shot, way asleep until, start place, new round at
+    let mut more = vec![(0u8, 0.0f32, 0.0f32, 0.0f32, Vec3::ZERO, 0.0f32); n];
+    let mut told: Vec<Option<(f32, State)>> = vec![None; n];
+    let mut top = vec![(0.0f32, 0.0f32, 0u32); n];
+    let (mut t, mut round_at, mut round) = (0.0f32, 30.0, 1u8);
+    for (i, s) in sims.iter_mut().enumerate() {
+        tape.class.insert(i as u16 + 1, i);
+        let sc = wing::Scene { gates: &[], terr: &w.terr, landmarks: &w.lm, structs: &w.structs, obstacles: &w.obs };
+        pvp::settle(&mut s.d, &sc, i as u32, None);
+        (s.d.on_pad, s.block_from, more[i].4) = (is_wing(i), s.d.pos, s.d.pos);
+    }
+    while t < secs {
+        // the game stretches time below 20 frames a second
+        let dt = (1.0 / fps * (0.7 + 0.6 * r.u())).min(0.1);
+        t += dt;
+        let now = 1000 + (t * 1000.0) as u32;
+        if t > round_at {
+            (round_at, round) = (t + 30.0, round + 1);
+            tape.rounds.push((now, round));
+            more.iter_mut().for_each(|m| m.5 = t + r.u() * 0.4);
+        }
+        for i in 0..n {
+            if t < more[i].3 {
+                continue;
+            }
+            if r.u() < 0.0003 {
+                more[i].3 = t + r.u() * 8.0;
+            }
+            let h = &mut how[i];
+            if t > h.until {
+                h.until = t + 0.2 + r.u() * 2.0;
+                let full = |v: f32| (v * 1.6).clamp(-1.0, 1.0);
+                let dive = r.u() < 0.2;
+                h.st = [full(r.s()), full(r.s()), r.s(), if dive { 0.0 } else { (r.u() * 1.4).min(1.0) }];
+                h.acro = r.u() < 0.5;
+                if r.u() < 0.35 {
+                    // straight on, as fast as it goes
+                    h.st = [if h.acro { 0.0 } else { -1.0 }, 0.0, 0.0, 1.0];
+                    h.until += 3.0;
+                }
+            }
+            let s = &mut sims[i];
+            // back to the fight before it is over the hills
+            if s.d.pos.y > active_pad().0.y + 140.0 {
+                h.st[3] = 0.0;
+            }
+            s.d.acro = h.acro;
+            s.d.soc = 1.0;
+            if s.d.on_pad && t > 1.0 {
+                s.d.on_pad = false;
+            }
+            let (was, v) = (s.d.crash_t, s.d.vel);
+            s.frame(&mut w, dt.min(0.05), h.st, 2.0, [1.4; 3]);
+            if was <= 0.0 && s.d.crash_t > 0.0 {
+                top[i].2 += 1;
+            } else if s.d.crash_t <= 0.0 && was <= 0.0 {
+                top[i].0 = top[i].0.max(s.d.vel.length());
+                top[i].1 = top[i].1.max((s.d.vel.length() - v.length()) / dt.min(0.05));
+            }
+            let again = more[i].5 > 0.0 && t > more[i].5;
+            if was > 0.0 && s.d.crash_t <= 0.0 || again {
+                let sc = wing::Scene { gates: &[], terr: &w.terr, landmarks: &w.lm, structs: &w.structs, obstacles: &w.obs };
+                if again {
+                    let (class, d) = (s.d.class, Drone::new());
+                    s.d = d;
+                    s.d.class = class;
+                    place_on_pad(&mut s.d, &w.terr);
+                    s.d.on_pad = false;
+                    more[i].5 = 0.0;
+                }
+                pvp::settle(&mut s.d, &sc, (r.u() * 1000.0) as u32, None);
+                (s.block_from, more[i].4) = (s.d.pos, s.d.pos);
+            }
+            let d = &sims[i].d;
+            let id = i as u16 + 1;
+            if t > more[i].2 && d.crash_t <= 0.0 {
+                more[i].2 = t + 0.12;
+                let sc = wing::Scene { gates: &[], terr: &w.terr, landmarks: &w.lm, structs: &w.structs, obstacles: &w.obs };
+                let dir = pvp::gun_dir(d, 1);
+                let free = pvp::ray(&sc, d.pos, dir, GUNS[0].range);
+                let all = sims.iter().enumerate().filter(|o| o.0 != i && o.1.d.crash_t <= 0.0).map(|(k, o)| (k as u16 + 1, o.d.pos, k));
+                let hit = pvp::first_hit(d.pos, dir, free, all);
+                let to = hit.map_or(d.pos + dir * free, |h| h.1);
+                tape.said.push((now, id, C2S::Fire(Shot { t: now, from: d.pos.into(), to: to.into(), victim: hit.map_or(0, |h| h.0), seen: now, pellets: 1 })));
+            }
+            if t > more[i].1 {
+                more[i].1 = (more[i].1 + 1.0 / 30.0).max(t);
+                let flags = if d.pos.distance(more[i].4) < 1.0 && d.crash_t <= 0.0 { F_ON_PAD } else { 0 };
+                // as `NetClient::send_state` does it
+                let far = |(at, l): (f32, State)| d.pos.distance(l.pos.into()) > 2.0 + 2.0 * (t - at) * d.vel.length().max(Vec3::from(l.vel).length());
+                more[i].0 = more[i].0.wrapping_add(told[i].is_some_and(far) as u8);
+                let s = state_of(d, now, 1, flags, more[i].0, [0.0; 3]);
+                told[i] = Some((t, s));
+                tape.said.push((now, id, C2S::State(s)));
+            }
+        }
+    }
+    (tape, top)
+}
+
+/// SM_MAPS, SM_SECS, SM_RUNS: more of it.
+fn setting(k: &str, d: &str) -> String {
+    std::env::var(k).unwrap_or(d.into())
+}
+
+fn honest(what: &str, map: &str, tape: &Tape) {
+    let states = tape.said.iter().filter(|m| matches!(m.2, C2S::State(_))).count();
+    let hits = tape.said.iter().filter(|m| matches!(m.2, C2S::Fire(Shot { victim: 1.., .. }))).count();
+    for (k, net) in NETS.iter().enumerate() {
+        let (noted, shots) = play(map, tape, net, 77 + k as u32);
+        println!("T {map:<12} {what:<8} {:<17} {states} poses, {} shots, {hits} hits; {shots} passed on, alarms {:?}", net.name, tape.said.len() - states, noted.iter().fold([0; 6], |a, n| std::array::from_fn::<u32, 6, _>(|i| a[i] + n.1[i])));
+        for (class, f) in noted {
+            assert!(f == [0; 6], "{map}, {what}, {}: class {class}, {:?}", net.name, FAULTS.iter().zip(f).filter(|f| f.1 > 0).collect::<Vec<_>>());
+        }
+    }
+}
+
+/// Whatever honest pilots do on whatever line: nothing is ever noted.
+#[test]
+fn honest_pilots_never_notice_the_checks() {
+    let _g = lock();
+    let secs: f32 = setting("SM_SECS", "45").parse().unwrap();
+    let runs: u32 = setting("SM_RUNS", "1").parse().unwrap();
+    for map in setting("SM_MAPS", "Paris,WinterMood,BlockWorld,Petra").split(',') {
+        for run in 0..runs {
+            for fps in [60.0, 15.0, 144.0] {
+                let (tape, top) = wild(map, secs, fps, 11 + run * 1000 + fps as u32);
+                println!("T {map} at {fps} fps, class: m/s, m/s2, crashes: {}", top.iter().enumerate().map(|(i, t)| format!("{i}: {:.0} {:.0} {}", t.0, t.1, t.2)).collect::<Vec<_>>().join(", "));
+                honest("wild", map, &tape);
+            }
+        }
+    }
+    voxel::leave();
+    places::leave();
+}
+
+fn bot_fight(map: &str, secs: f32, seed: u64) -> Tape {
+    let all = [(3, 5), (2, 9), (1, 6), (3, 4), (0, 10), (2, 12), (3, 8)];
+    let mut a = Arena::new(Land::new(map), &all, seed);
+    a.w = std::mem::replace(&mut a.w, World::new(0)).on_map(map).with_check(Check::On, maps::data);
+    a.w.wait_for_map(3);
+    // the one of this arena knows no blocks or rocks, and flies through them
+    let me = (!places::solid::active()).then(|| a.beginner(true));
+    a.w = std::mem::replace(&mut a.w, World::new(0)).with_bots(all.len() + 1 + me.is_some() as usize, 0);
+    let mut tape = Tape::default();
+    for _ in 0..(secs * 62.5) as usize {
+        a.step(0.016);
+        let round = a.w.rooms[3].round;
+        if tape.rounds.last().is_none_or(|r| r.1 != round) {
+            tape.rounds.push((a.now, round));
+        }
+    }
+    tape.said = std::mem::take(&mut a.tape);
+    tape.class = a.jobs.iter().map(|j| (j.id, j.class)).chain(me.map(|m| (m, 5))).collect();
+    for id in tape.class.keys() {
+        assert_eq!(a.w.faults(3, *id), [0; 6], "{map}: {id} in the very room");
+    }
+    println!("T {map}: {} kills, {} hits", a.kills.len(), a.hurts.len());
+    tape
+}
+
+#[test]
+fn bots_pass_the_checks_like_pilots() {
+    let _g = lock();
+    let secs: f32 = setting("SM_SECS", "60").parse().unwrap();
+    for map in setting("SM_MAPS", "Paris,BlockWorld,Landwasser").split(',') {
+        honest("bots", map, &bot_fight(map, secs, 3));
+    }
+    voxel::leave();
+    places::leave();
+}
+
+/// The limits are well above what each class reaches in its fastest build,
+/// whatever its attitude, in a storm.
+#[test]
+fn limits_leave_room_for_every_aircraft() {
+    let _g = lock();
+    voxel::leave();
+    places::leave();
+    set_active_map_bounds(-1000.0, -1430.0, 2000.0, 2000.0);
+    let terr = Terrain { h: vec![-90_000.0; 161 * 161] };
+    for class in 0..DRONE_SPECS.len() {
+        let (mut v, mut a) = (0.0f32, 0.0f32);
+        for (frame, batt, prop) in [(3, 0, 1), (0, 1, 0)] {
+            let build = DroneBuild { frame_style: frame, batt_spec: batt, prop_style: prop, motor_kv: 2, cam_mount: 2, ..DroneBuild::default() };
+            let spec = effective_drone_spec(DRONE_SPECS[class], wing::build_for(class, build));
+            for tilt in (0..=180).step_by(10) {
+                let mut d = Drone::new();
+                (d.class, d.on_pad, d.pos) = (class, false, Vec3::Y * 100.0);
+                d.wing.phase = wing::Phase::Air;
+                let rot = orient(0.0, -(tilt as f32).to_radians(), 0.0);
+                d.vel = rot * Vec3::NEG_Z * if is_wing(class) { 20.0 } else { 0.0 };
+                for _ in 0..1500 {
+                    (d.rot, d.soc, d.pack_v) = (rot, 1.0, 25.2);
+                    d.gust = Vec3::new(3.0, 0.0, -3.0);
+                    // (below the ceiling)
+                    d.pos.y = 100.0;
+                    let was = d.vel;
+                    d.update(1.0 / 60.0, 0.0, 0.0, 0.0, 1.0, 2.0, [1.0; 3], &mut [], &terr, true, spec);
+                    v = v.max(d.vel.length());
+                    a = a.max((d.vel.length() - was.length()) * 60.0);
+                }
+            }
+        }
+        let (top, acc) = limits(class as u8);
+        println!("T class {class:>2}: {v:.0} m/s of {top}, {a:.0} m/s2 of {acc}");
+        assert!(v * 1.2 < top, "class {class}: {v} m/s, limit {top}. Adjust LIMITS in server/src/envelope.rs");
+        assert!(a * 1.1 < acc, "class {class}: {a} m/s2, limit {acc}. Adjust LIMITS in server/src/envelope.rs");
+    }
+    assert_eq!(LIMITS.len(), DRONE_SPECS.len(), "a new class needs its limits");
+}

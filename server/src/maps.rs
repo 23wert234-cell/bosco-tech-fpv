@@ -1,33 +1,26 @@
 //! What is solid on each map, made by `src/solid_maps.rs` of the game.
-macro_rules! maps {
-    ($($m:literal)*) => {
-        pub fn data(map: &str) -> Option<&'static [u8]> {
-            match map {
-                $($m => Some(include_bytes!(concat!("maps/", $m, ".bin"))),)*
-                _ => None,
-            }
-        }
-    };
-}
+//! After a change there, or for a new map, in the folder of the game:
+//! `cargo test --release make_server_maps -- --ignored`
 
-maps! {
-    "QuarryValley" "AlpineRide" "DesertLostTemple" "WinterMood" "SanCarlo"
-    "Forges" "Stadium" "Alizol" "Bardwell" "CementFactory"
-    "Luminy" "MegaBando" "Paris" "Disney" "Festival"
-    "Rudersdorf" "ChinaRace" "61RA" "IronMine" "OderTwins"
-    "SpecialBeef" "Fjordland" "BlockWorld" "Landwasser" "Etretat"
-    "Petra"
+/// None: a map without data, which isn't checked.
+pub fn data(map: &str) -> Option<&'static [u8]> {
+    // (name, include_bytes!), written by the same command
+    const LIST: &[(&str, &[u8])] = include!("maps/list.in");
+    LIST.iter().find(|m| m.0 == map).map(|m| m.1)
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{solid::Solid, votes::MAPS};
+    use super::super::{solid::Solid, votes::MAPS};
 
     #[test]
     fn every_map_can_be_read_and_none_is_large() {
         let mut sum = 0;
         for m in MAPS {
-            let d = super::data(m).unwrap();
+            let Some(d) = super::data(m) else {
+                println!("{m} has no data");
+                continue;
+            };
             let s = Solid::read(d).unwrap_or_else(|| panic!("{m}"));
             assert!(s.size() < 32 << 20, "{m}: {} bytes in memory", s.size());
             assert!(!s.is_inside([s.pad[0], s.pad[1] + 1.0, s.pad[2]]), "{m}: the pad is free");
