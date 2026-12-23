@@ -310,6 +310,8 @@ struct Boom {
     slow: f32,
     /// may it flash? See `Fx::flash_at`
     flash: bool,
+    /// how bright its shells, rings and glows are, less if others just went off
+    bright: f32,
     heard: bool,
     hue: f32,
 }
@@ -396,11 +398,12 @@ pub struct Fx {
     order: Vec<(f32, u32)>,
     vs: Vec<Vertex>,
     clock: f32,
-    /// particle level of the last explosion
+    /// particle level and REDUCED FLASHES of the last explosion
     level: u8,
-    /// share of the smoke that is drawn, see FILL
+    soft: bool,
+    /// share of the largest puffs that is drawn, see FILL
     keep: f32,
-    /// what all smoke would cover, in pictures
+    /// what the smoke that is drawn covers, in pictures
     fill: f32,
     /// when the last flashes were, or will be
     flashes: Vec<f32>,
@@ -998,7 +1001,7 @@ fn light(b: &Boom, soft: bool) -> ([f32; 3], f32, f32) {
     };
     // without a flash the light only swells
     let k = if soft || !b.flash { k.min(0.8) * smooth(0.0, 0.45, t) } else { k };
-    (col, k, reach * b.scale)
+    (col, if soft { k * 0.5 } else { k }, reach * b.scale)
 }
 
 impl Fx {
@@ -1015,6 +1018,7 @@ impl Fx {
             vs: Vec::new(),
             clock: 0.0,
             level: HIGH,
+            soft: false,
             keep: 1.0,
             fill: 0.0,
             flashes: Vec::with_capacity(16),
@@ -1098,6 +1102,7 @@ impl Fx {
         let level = self.forced[2].unwrap_or(prefs.parts).min(3);
         let mp = self.env.mp;
         self.level = level;
+        self.soft = prefs.soft;
         self.ids += 1;
         self.recent = (self.clock, size);
         self.last_classic = kind == CLASSIC;
@@ -1115,6 +1120,9 @@ impl Fx {
         // several at once share the budget
         let active = self.booms.iter().flatten().count();
         let n = COUNT_K[level as usize] / (1.0 + 0.10 * active as f32);
+        // waves of light that sweep past one after the other would flicker
+        let fresh = self.booms.iter().flatten().filter(|b| b.t < 1.5).count();
+        let bright = if prefs.soft { 0.4 } else { 1.0 } / (1.0 + 0.9 * fresh as f32);
         // the mushroom is a landmark; among others it is a small, quick one
         let (scale, slow) = if kind == MUSHROOM && mp { (0.55 * size, 0.5) } else { (size, size.powf(0.3)) };
         let g = ground(at.x, at.z);
@@ -1174,7 +1182,7 @@ impl Fx {
         // until its last particle is gone
         let life = self.parts[first..].iter().map(|p| p.life - p.age).fold(0.0, f32::max);
         let o = foot + (o - foot) * scale;
-        self.booms[slot] = Some(Boom { kind, id: self.ids, o, g, t: 0.0, life, scale, slow, flash: flashes[0] > 0.0, heard: false, hue });
+        self.booms[slot] = Some(Boom { kind, id: self.ids, o, g, t: 0.0, life, scale, slow, flash: flashes[0] > 0.0, bright, heard: false, hue });
         self.thin(first, CAPS[level as usize]);
     }
 
@@ -1917,7 +1925,8 @@ impl Fx {
         for r in self.rings.iter().filter(|r| r.age > 0.0) {
             let (r1, fade) = (r.radius(), 1.0 - r.age / r.life);
             let r0 = (r1 - r.width).max(0.0);
-            let a = r.a * fade.min(1.0) * if view.night { 0.6 } else { 1.0 };
+            let bright = self.booms[r.slot as usize].map_or(1.0, |b| b.bright);
+            let a = r.a * bright * fade.min(1.0) * if view.night { 0.6 } else { 1.0 };
             for i in 0..RING_SEG {
                 let j = (i + 1) % RING_SEG;
                 // it passes behind trees and walls, not over them
@@ -1929,7 +1938,7 @@ impl Fx {
                     Vec3::new(r.o.x + c * r1, r.h[i] + 0.25, r.o.z + s * r1)
                 };
                 // and it does not blind when it sweeps past the eye
-                let a = a * smooth(1.0, 16.0, at(i, (r0 + r1) * 0.5).distance(view.pos)).max(0.12);
+                let a = a * smooth(3.0, 26.0, at(i, (r0 + r1) * 0.5).distance(view.pos)).max(0.08);
                 quad(vs, [at(i, r0), at(i, r1), at(j, r1), at(j, r0)], BAND, r.col, a, Vec4::new(NO_GROUND, 0.0, FLAT, r.add));
             }
         }
@@ -1944,7 +1953,13 @@ impl Fx {
             }
         }
 
-        self.fill = 0.0;
+        // what puffs cover, by how large they look
+        let mut covers = [0.0f32; 16];
+        let class = |cover: f32| (cover / 0.05).min(1.0) * 15.0;
+        let covered = |s: f32, d: f32| {
+            let across = |half: f32| (s / (d.max(0.3) * half)).min(1.0);
+            across(view.half.x) * across(view.half.y)
+        };
         // the last puffs before the eye thin out: inside a cloud one still
         // sees where one flies
         let near = |s: f32, dist: f32| smooth(s * 0.25, s * 1.15 + 1.0, dist);
@@ -1958,15 +1973,22 @@ impl Fx {
                 self.order.push((d, i as u32));
                 let s = p.size();
                 if matches!(p.look, Look::Puff(_)) && near(s, to.length()) > 0.02 {
-                    let across = |half: f32| (s / (d.max(0.3) * half)).min(1.0);
-                    self.fill += across(view.half.x) * across(view.half.y);
+                    let c = covered(s, d);
+                    covers[class(c) as usize] += c;
                 }
             }
         }
-        let want = (FILL[self.level.min(3) as usize] / self.fill.max(0.01)).min(1.0);
+        // small ones stay the longest: they make the shape, the large ones are
+        // haze right before the eye
+        let total = |keep: f32| covers.iter().enumerate().map(|(i, c)| c * keep.powf(i as f32 / 15.0)).sum::<f32>();
+        let mut want = 1.0f32;
+        while total(want) > FILL[self.level.min(3) as usize] && want > 0.001 {
+            want *= 0.9;
+        }
         // less at once, more again slowly
         self.keep = if want < self.keep { want } else { self.keep + (want - self.keep) * 0.05 };
-        let keep = self.keep * 1.1;
+        self.fill = total(self.keep);
+        let keep = self.keep;
         self.order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         for &(_, i) in &self.order {
             let p = &self.parts[i as usize];
@@ -1979,7 +2001,7 @@ impl Fx {
             let base = mix3(p.c0, p.c1, u);
             let fire = fires[p.slot as usize];
             // fire is less bright for an eye in the middle of it
-            let dim = 0.55 + 0.45 * smooth(0.7, 2.2, fire.0.distance(view.pos) / fire.2);
+            let dim = if self.soft { 0.72 } else { 1.0 } * (0.55 + 0.45 * smooth(0.7, 2.2, fire.0.distance(view.pos) / fire.2));
             let shade = |n: Vec3| {
                 let d = fire.0 - p.p;
                 let near = fire.1 * (0.55 + 0.45 * n.dot(d.normalize_or_zero())) / (1.0 + d.length_squared() / (fire.2 * fire.2));
@@ -1998,7 +2020,10 @@ impl Fx {
                         continue;
                     }
                     // each puff has its place in the queue to leave
-                    a *= ((keep - (p.spin * 977.0).rem_euclid(1.0)) * 10.0).clamp(0.0, 1.0);
+                    if keep < 1.0 {
+                        let share = keep.powf(class(covered(s, to.dot(fwd))) / 15.0) * 1.1;
+                        a *= ((share - (p.spin * 977.0).rem_euclid(1.0)) * 10.0).clamp(0.0, 1.0);
+                    }
                     if a < 0.01 {
                         continue;
                     }
@@ -2015,16 +2040,19 @@ impl Fx {
                     for (x, y, uu, vv) in [(-1.0, -1.0, 0.0, 0.0), (1.0, -1.0, 1.0, 0.0), (1.0, 1.0, 1.0, 1.0), (-1.0, 1.0, 0.0, 1.0f32)] {
                         let (rx, ry) = (x * cs - y * sn, x * sn + y * cs);
                         let off = right * rx + up * ry;
-                        let c = if p.lit { tint(base, shade((off * 0.55 + out * 0.8 - fwd * 0.25).normalize_or_zero())) } else { base };
+                        // even over snow in full sun it is not pure white
+                        let c = if p.lit { tint(base, shade((off * 0.55 + out * 0.8 - fwd * 0.25).normalize_or_zero())).map(|v| v.min(0.70)) } else { base };
                         vs.push(corner(p.p + off * s, uv(t as usize, uu, vv), c, a, k));
                     }
                 }
                 Look::Glow | Look::Shell | Look::Streak => {
+                    a *= self.booms[p.slot as usize].map_or(1.0, |b| b.bright);
                     a *= (1.0 - late).powf(if p.look == Look::Glow { 1.5 } else { 1.0 });
                     // what fills the picture must not blind
                     let wide = s / dist.max(0.5);
                     a *= match p.look {
-                        Look::Shell => smooth(s * 0.02, s * 0.35, dist).max(0.25),
+                        // a shell fades before it sweeps over the eye
+                        Look::Shell => smooth(s * 0.4, s * 1.5, dist).max(0.12),
                         _ => (0.55 / wide.max(0.55)).powf(1.5),
                     };
                     if a < 0.01 {
@@ -2041,7 +2069,7 @@ impl Fx {
                     quad(vs, [c - x - y, c + x - y, c + x + y, c - x + y], t, base, a, Vec4::new(NO_GROUND, 0.0, PLAIN, p.add));
                 }
                 Look::Spark => {
-                    a *= 1.0 - late * late;
+                    a *= (1.0 - late * late) * if self.soft { 0.6 } else { 1.0 };
                     if p.k[1] > 0.0 && u > 0.6 {
                         // dying stars glitter
                         a *= 0.45 + 0.55 * (p.age * 26.0 + i as f32 * 1.7).sin().abs();
@@ -2536,7 +2564,7 @@ mod tests {
                 fx.build(&view);
                 thinned |= fx.keep < 0.9;
                 // what is drawn: the share kept of what there would be
-                assert!(fx.keep * fx.fill < FILL[parts as usize] * 1.05, "{parts}: {} of {}", fx.keep, fx.fill);
+                assert!(fx.fill < FILL[parts as usize] * 1.05, "{parts}: {}", fx.fill);
             }
             assert!(thinned);
         }
@@ -2576,7 +2604,7 @@ mod tests {
                         }
                         *b = b.min(t.elapsed().as_secs_f64() * 1e6);
                         quads = quads.max(fx.vs.len() / 4);
-                        fill = fill.max(fx.fill * fx.keep);
+                        fill = fill.max(fx.fill);
                         keep = keep.min(fx.keep);
                     }
                 }

@@ -190,6 +190,39 @@ rate one thing at a time. The nature rows are:
 Water is not solid: a drone that goes in is lost, and you start again from the
 last gate or the pad.
 
+### Explosions
+
+OPTIONS > EXPLOSIONS sets how a Kamikaze explosion looks and sounds. The
+panel beside the rows plays the current choice.
+
+![All explosion types](docs/explosions.jpg)
+
+| Type | |
+|---|---|
+| CLASSIC | what the game always had, and the default |
+| MUSHROOM CLOUD | a tall stem with a rolling cap, stays longest |
+| FIREBALL | a boiling ball of fire, black smoke, small flames left on the ground |
+| SHOCKWAVE | a clear shell and a wall of dust race outwards, no fire |
+| CLUSTER | a small burst, then fourteen more around it |
+| FIREWORKS | coloured stars, then three rockets that burst above |
+| PLASMA | a cyan and violet ball with crawling bolts |
+| CONFETTI | a party popper: paper flutters down with the wind and lies there a while |
+| BLOCKY | cubes that change size and colour in steps |
+
+- **EXPLOSION TYPE**: one of these, or RANDOM for another one each time.
+- **EXPLOSION SIZE** (SMALL to HUGE): only the picture and the sound. Blast
+  radius, crater, damage and score are the same for every type and size. With
+  others on the map it is drawn at most a little larger than normal.
+- **EXPLOSION PARTICLES** (LOW to ULTRA): fewer are faster. The presets in
+  VIDEO SETTINGS set it too.
+- **REDUCED FLASHES**: light swells instead of flashing. Even without it there
+  are never more than three flashes a second.
+
+The types live in `src/boom.rs`. Nothing passes 6000 particles or lets smoke
+cover the picture more than 17 times (ULTRA; 3500 and 11 on HIGH). What each
+type costs:
+`cargo test --release cost_table -- --ignored --nocapture`.
+
 ## Multiplayer
 
 MULTIPLAYER in the menu: set a pilot name and the server address
@@ -285,6 +318,11 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 12 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
+- `TRYP_BOOM=<type>[,<count>[,<x>,<z>]]` — a full Kamikaze explosion at tick
+  `TRYP_BLAST_AT=<tick>`, `x` and `z` metres from the pad (0,-40), several of
+  them 14 m apart. Types are 0 to 8 in the order of the table above, 255 is
+  RANDOM. `TRYP_BOOM_SIZE=<0..3>` and `TRYP_BOOM_PARTS=<0..3>` replace the
+  size and particle settings. The menu page is `TRYP_TAB=4 TRYP_MENUSUB=15`.
 - `tools/render_drones.sh` — render every aircraft to `docs/drones` (needs Xvfb
   and an up-to-date release build). The models come from the build123d scripts
   in `tools/cad`.
