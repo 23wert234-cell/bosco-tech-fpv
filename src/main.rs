@@ -15,6 +15,7 @@ use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 
 mod aero;
 mod airframe;
+mod alarms;
 mod boom;
 mod bots;
 #[cfg(not(target_arch = "wasm32"))]
@@ -2847,6 +2848,11 @@ struct Opts {
     vol_crash: usize,
     #[serde(default = "default_vol_full")]
     vol_music: usize,
+    /// cockpit alarms of the planes: index into alarms::SETS, and their volume
+    #[serde(default = "alarms::default_set")]
+    alarms: usize,
+    #[serde(default = "default_vol_full")]
+    vol_alarms: usize,
     /// added with issue #16; older options.json files load with it on
     #[serde(default = "default_true")]
     minimap: bool,
@@ -3242,6 +3248,8 @@ fn opts_defaults() -> Opts {
         vol_wind: default_vol_full(),
         vol_crash: default_vol_full(),
         vol_music: default_vol_full(),
+        alarms: alarms::DEFAULT,
+        vol_alarms: default_vol_full(),
         minimap: true,
         vtx: true,
         vtx_preset: 1,
@@ -15118,6 +15126,8 @@ async fn main() {
     let mut set_vol_wind = od.vol_wind.min(VOL_LEVELS.len() - 1);
     let mut set_vol_crash = od.vol_crash.min(VOL_LEVELS.len() - 1);
     let mut set_vol_music = od.vol_music.min(VOL_LEVELS.len() - 1);
+    let mut set_alarms = od.alarms.min(alarms::SETS.len() - 1);
+    let mut set_vol_alarms = od.vol_alarms.min(VOL_LEVELS.len() - 1);
     let mut set_sens = od.sens; // SENS_LEVELS index -> 100%
     let mut set_dz = od.dz; // DEADZONE_LEVELS index -> 5%
     let mut set_minimap = od.minimap;
@@ -15205,6 +15215,7 @@ async fn main() {
         mp_client = Some(net::NetClient::solo(v.get(2).unwrap_or(&""), v[0].parse().unwrap_or(3), level as u8, &mp_profile.name, craft));
     }
     let mut explosions = boom::Fx::load().await;
+    let mut cockpit = alarms::Alarms::load().await;
     let mut blast_cam: Option<BlastCam> = None;
     let mut chase_yaw = 0.0f32;
     let mut chase_init = false;
@@ -15230,6 +15241,8 @@ async fn main() {
         set_vol_wind = o.vol_wind.min(VOL_LEVELS.len() - 1);
         set_vol_crash = o.vol_crash.min(VOL_LEVELS.len() - 1);
         set_vol_music = o.vol_music.min(VOL_LEVELS.len() - 1);
+        set_alarms = o.alarms.min(alarms::SETS.len() - 1);
+        set_vol_alarms = o.vol_alarms.min(VOL_LEVELS.len() - 1);
         set_minimap = o.minimap;
         set_vtx = o.vtx || std::env::var("TRYP_VTX").is_ok();
         set_vtx_preset = (o.vtx_preset as usize).min(VTX_PRESET_NAMES.len() - 1);
@@ -15301,6 +15314,8 @@ async fn main() {
                 vol_wind: set_vol_wind,
                 vol_crash: set_vol_crash,
                 vol_music: set_vol_music,
+                alarms: set_alarms,
+                vol_alarms: set_vol_alarms,
                 minimap: set_minimap,
                 vtx: set_vtx,
                 vtx_preset: set_vtx_preset as u8,
@@ -16131,6 +16146,8 @@ async fn main() {
                 format!("CRASHING        {}%", (v_crash * 100.0).round() as i32),
                 format!("MUSIC VOLUME    {}%", (v_music * 100.0).round() as i32),
                 format!("MUSIC           {}", onoff(set_music)),
+                format!("COCKPIT ALARMS  {}", alarms::SETS[set_alarms]),
+                format!("ALARM VOLUME    {}%", (VOL_LEVELS[set_vol_alarms] * 100.0).round() as i32),
             ];
             let ctrl_rows: Vec<String> = vec![
                 format!("RATE PROFILE    {}", RATE_PROFILE_NAMES[rate_profile]),
@@ -16858,6 +16875,14 @@ async fn main() {
                             set_vol_music = default_vol_full();
                         }
                     }
+                    (8, 6 | 7) => {
+                        if row == 6 {
+                            set_alarms = up(set_alarms, alarms::SETS.len(), dir);
+                        } else {
+                            set_vol_alarms = up(set_vol_alarms, VOL_LEVELS.len(), dir);
+                        }
+                        cockpit.preview(set_alarms, mv * VOL_LEVELS[set_vol_alarms]);
+                    }
                     (9, 0) => rate_profile = up(rate_profile, RATE_PROFILE_NAMES.len(), dir),
                     (9, 1) => set_expo = up(set_expo, EXPO_LEVELS.len(), dir),
                     (9, 2) => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
@@ -17347,6 +17372,8 @@ async fn main() {
         // Run start_race outside `if menu` so in-game multiplayer map vote changes take effect immediately.
         if start_race {
                 start_race = false;
+                // before the world loads, which may take a while
+                cockpit.stop();
                 menu = false;
                 paused = false;
                 menu_from_race = false;
@@ -18803,6 +18830,12 @@ async fn main() {
                     macroquad::audio::set_sound_volume(s, (wind_sm * v).clamp(0.0, 1.0));
                 }
             }
+        }
+        {
+            let live = !menu && !paused && !photo && !spectate && cal_phase == 0 && countdown <= 0.0;
+            let spec = effective_drone_spec(DRONE_SPECS[set_drone_class], wing::build_for(set_drone_class, set_drone_build));
+            let around = alarms::Around { live, course: drone.next < gates.len(), autopilot: rth != Rth::Off, terr: &terrain, water: &water };
+            cockpit.step(&drone, &spec, &around, set_alarms, mv * VOL_LEVELS[set_vol_alarms], menu, dt);
         }
         if let Some(m) = &music_snd {
             // issue #116: duck envelope - 0.08 s attack down to -6 dB,
@@ -20880,11 +20913,13 @@ async fn main() {
                     "T H R O T T L E  T O  L A U N C H"
                 } else if wing::stall_warning(&drone) && (get_time() * 8.0) as i64 % 2 == 0 {
                     "S T A L L"
+                } else if (get_time() * 4.0) as i64 % 2 == 0 {
+                    cockpit.text()
                 } else {
                     ""
                 };
                 let tw = measure_text(msg, None, 34, 1.0).width;
-                hud_text(msg, (sw - tw) / 2.0, sh * 0.42, 34.0, if msg.starts_with('S') { Color::new(1.0, 0.30, 0.25, 1.0) } else { WHITE });
+                hud_text(msg, (sw - tw) / 2.0, sh * 0.42, 34.0, if !msg.starts_with("T H R") { Color::new(1.0, 0.30, 0.25, 1.0) } else { WHITE });
             }
             if low_batt && blink {
                 let msg = if drone.soc <= 0.0 { "B A T T E R Y  E M P T Y" } else { "L O W  V O L T A G E" };
