@@ -17,9 +17,12 @@ const SKEW: f32 = 0.12;
 /// one message may have hurried by this, and all in a row, s
 const LATE: f32 = 1.5;
 const LATE_MAX: f32 = 12.0;
-/// metres nobody accounts for, and how fast they are forgotten, m/s
-const SLACK: f32 = 6.0;
+/// metres nobody accounts for (the game pushes aircraft out of walls by
+/// several at once), and how fast they are forgotten, m/s
+const SLACK: f32 = 12.0;
 const FORGET: f32 = 6.0;
+/// wrecks are pushed up whole cliffs
+const WRECK: f32 = 50.0;
 /// blocks lift who is stuck in them so far, m
 const LIFT: f32 = 40.0;
 /// m/s gained at once: a collision, a catapult
@@ -89,6 +92,8 @@ pub struct Motion {
     /// metres it was lifted of late
     lifted: f32,
     held: Option<(u32, u32)>,
+    /// shots in a row that went somewhere else than it looked
+    pub aside: u8,
     pub counts: [u32; FAULTS.len()],
 }
 
@@ -190,7 +195,7 @@ impl Motion {
             self.lifted += up;
             return None;
         }
-        if s.jump != l.jump {
+        if s.jump != l.jump && !(is_down && far < WRECK) {
             let may = self.may_start(&l, dt, now, a) && is_start(s.pos, a);
             if may {
                 self.start = s.pos;
@@ -227,8 +232,7 @@ impl Motion {
         if over > 0.0 {
             // a clock that was off explains some of it every time, not all the time
             self.debt += over;
-            // walls push wrecks out of them by metres
-            let slack = if is_down { 4.0 * SLACK } else { SLACK };
+            let slack = if is_down { WRECK } else { SLACK };
             if self.debt > slack + v * SKEW {
                 self.debt = 0.0;
                 self.hold(now, far, class_top);
@@ -280,8 +284,8 @@ pub fn can_aim(poses: &VecDeque<State>, t: u32, dir: V3) -> bool {
     let near = (0..poses.len()).min_by_key(|&i| (t.wrapping_sub(poses[i].t) as i32).unsigned_abs()).unwrap_or(0);
     [poses.len() - 1, near].iter().any(|&i| {
         let s = &poses[i];
-        // as fast as it turned before that, and faster
-        let rate = if i > 0 { turned(&poses[i - 1], s) / ms(s.t, poses[i - 1].t).max(0.01) } else { 0.0 };
+        // as fast as it turned before that, and faster: a blow can make it spin
+        let rate = (i.saturating_sub(4)..i).map(|k| turned(&poses[k], &poses[k + 1]) / ms(poses[k + 1].t, poses[k].t).max(0.01)).fold(0.0, f32::max);
         let look = turn(s.rot, [0.0, TILT, -1.0]);
         let c = dot(look, dir) / (len * dot(look, look).sqrt());
         c.clamp(-1.0, 1.0).acos().to_degrees() < AIM + (TURN + 1.5 * rate) * ms(t, s.t).abs().min(0.15)

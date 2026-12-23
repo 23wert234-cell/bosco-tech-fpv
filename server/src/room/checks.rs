@@ -21,6 +21,8 @@ pub type Source = fn(&str) -> Option<&'static [u8]>;
 const LOG_MS: i32 = 10_000;
 /// games start a new round so soon after it began
 const NEW_MS: i32 = 10_000;
+/// so many shots in a row to a side are too many
+const ASIDE: u8 = 3;
 /// Kamikaze: walls and ground so close to a blast may be gone, m
 const HOLE: f32 = 30.0;
 
@@ -156,15 +158,19 @@ impl Room {
         if self.is_held(id, now) {
             return true;
         }
-        self.shot_fault(id, shot).is_some_and(|f| self.fault(id, f))
+        if let Some(f) = self.shot_fault(id, shot) {
+            return self.fault(id, f);
+        }
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        let ok = can_aim(&p.motion.poses, shot.t, [0, 1, 2].map(|i| shot.to[i] - shot.from[i]));
+        p.motion.aside = if ok { 0 } else { p.motion.aside.saturating_add(1) };
+        // somebody rammed it: once or twice proves nothing
+        p.motion.aside >= ASIDE && self.fault(id, Fault::Aim)
     }
 
     fn shot_fault(&self, id: u16, shot: &Shot) -> Option<Fault> {
         let Shot { t, from, to, victim, seen, .. } = *shot;
         let p = self.players.get(&id)?;
-        if !can_aim(&p.motion.poses, t, [0, 1, 2].map(|i| to[i] - from[i])) {
-            return Some(Fault::Aim);
-        }
         let m = self.solid()?;
         if m.is_inside(from) {
             return Some(Fault::Inside);
@@ -350,9 +356,18 @@ mod tests {
             r.s.run(50);
         }
         // (the pose is 20 ms old)
-        let shot = Shot { t: r.s.now.wrapping_sub(30), from: a, to: b, victim: r.c[1].id, seen: r.s.now.wrapping_sub(100), pellets: 1 };
-        r.s.send(&r.c[0], C2S::Fire(shot));
-        assert_eq!((r.hp(), r.noted(Fault::Aim)), (100, 1));
+        for (hp, n) in [(90, 0), (80, 0), (80, 1), (80, 2)] {
+            let shot = Shot { t: r.s.now.wrapping_sub(30), from: a, to: b, victim: r.c[1].id, seen: r.s.now.wrapping_sub(100), pellets: 1 };
+            r.s.send(&r.c[0], C2S::Fire(shot));
+            assert_eq!((r.hp(), r.noted(Fault::Aim)), (hp, n));
+            for _ in 0..4 {
+                for i in 0..2 {
+                    r.at[1] = if i == 0 { aside } else { there };
+                    r.pose(i, 0, [0.0; 3]);
+                }
+                r.s.run(50);
+            }
+        }
         // out of the ground
         let mut r = Ring::new(3, Check::On, a, b);
         let m = Solid::read(maps::data("Paris").unwrap()).unwrap();

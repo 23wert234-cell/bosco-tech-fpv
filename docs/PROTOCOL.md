@@ -241,8 +241,9 @@ then, and for a map without a file, walls aren't checked.
   of a wall, a trunk or the ground, or 0.6 m of blocks or rock; its last 0.3 m don't
   count;
 - if `from` is inside of something, or there is a wall between it and the sender;
-- if the direction is too far from the nose: 50° (that covers all tilts of the
-  camera) and 800° a second, more in a flip, for the time to the nearest pose.
+- from the third in a row whose direction is too far from the nose: 50° (that covers all tilts of the
+  camera) and 800° a second, more in a flip or after a blow, for the time to the
+  nearest pose.
 
 **Movements** (Dogfight, Kamikaze) are not simulated again. There are only limits
 that an honest game doesn't get near:
@@ -251,7 +252,8 @@ that an honest game doesn't get near:
   least 20 % and 10 % above what the fastest build reaches in a full-throttle dive
   with a gale behind it, and 12 m/s at once for collisions;
 - the way between two poses fits their speed and the time, by the clock of the game or
-  of the server, whichever is longer. 6 m and 0.12 s are free, and forgotten at 6 m/s.
+  of the server, whichever is longer. 12 m and 0.12 s are free (the game pushes
+  aircraft out of walls), and forgotten at 6 m/s.
   Falling is free above 145 m, where the end of the sky pushes down;
 - no way through walls or the ground. One that could have led around them is allowed,
   so this finds less the rarer the poses are. Kamikaze: not within 30 m of a blast,
