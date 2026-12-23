@@ -1586,8 +1586,8 @@ fn course_list(w: &WorldEntry) -> Vec<String> {
     v
 }
 
-/// Map and course of SOLO > QUICK RACE: what the player picked last, if one
-/// can race there, or else the campus. It is always a real race course, never
+/// Map and course of QUICK RACE and RANKED: the ones picked, if one can race
+/// there, or else the campus. It is always a real race course, never
 /// FREESTYLE or a challenge.
 fn race_pick(worlds: &[WorldEntry], picked: Option<(usize, usize)>) -> (usize, usize) {
     let (world, course) = picked.filter(|&(w, _)| worlds.get(w).is_some_and(|w| !w.races.is_empty())).unwrap_or_else(|| {
@@ -16957,7 +16957,7 @@ async fn main() {
                             }
                             "RANKED" => {
                                 mp_client = None;
-                                race_world(&mut sel_world);
+                                (sel_world, sel_course) = race_pick(&worlds, Some((sel_world, sel_course)));
                                 race_mode = 2;
                                 start_race = true;
                             }
@@ -16972,6 +16972,7 @@ async fn main() {
                         match row.as_str() {
                             "RANKED" => {
                                 mp_client = None;
+                                (sel_world, sel_course) = race_pick(&worlds, Some((sel_world, sel_course)));
                                 race_mode = 2;
                                 start_race = true;
                             }
