@@ -30,6 +30,7 @@ mod jpeg;
 mod loadout;
 mod local;
 mod maps;
+mod motors;
 mod nature;
 mod near;
 mod net;
@@ -2912,6 +2913,9 @@ struct Opts {
     /// live battery voltage sag & pack drain
     #[serde(default = "default_true")]
     batt_sim: bool,
+    /// full steering without throttle in the air (src/motors.rs)
+    #[serde(default)]
+    airmode: bool,
     /// optical rounded FPV goggle bezel & vignette
     #[serde(default = "default_true")]
     goggle: bool,
@@ -3262,6 +3266,7 @@ fn opts_defaults() -> Opts {
         dyn_fov: true,
         prop_dmg: true,
         batt_sim: true,
+        airmode: false,
         goggle: true,
         drone_class: default_drone_class(),
         drone_build: DroneBuild::default(),
@@ -5316,9 +5321,9 @@ struct Drone {
     drowned: bool,
     /// body-frame tumble rates while crashed (rad/s)
     tumble: Vec3,
-    /// body rates (rad/s) from being hit off centre; the flight controller
-    /// stops them again
+    /// body rates of a quad (rad/s)
     spin: Vec3,
+    mot: motors::Motors,
     /// where this frame's flight began and how long it took, for collisions
     /// on the way
     from: Option<(Vec3, f32)>,
@@ -5393,9 +5398,12 @@ const BAR_R: f32 = 0.1; // gate planks are 0.2 m thick
 const CRASH_GATE_V: f32 = 7.0; // m/s into a gate bar
 const CRASH_GROUND_V: f32 = 5.0; // m/s into the terrain
 const CRASH_RESPAWN_S: f32 = 1.5;
-/// radius of gyration of a quad of size 1, a little less than its arms are
-/// long: the mass sits in the stack, the battery and the motors
+/// what uneven air turns a quad of size 1 by (aero.rs): tuned with this, the
+/// real radii are motors::GYRATION
 const GYRATION: f32 = 0.10;
+/// The same against a blow on an arm. More than the real one: arms and props
+/// give way, and the pilot shall be able to fly on.
+const GYRATION_BLOW: f32 = 0.14;
 /// impact speed that cracks the props (issue #90)
 const HARD_CRASH_V: f32 = 10.0;
 /// thrust left with cracked props
@@ -5470,6 +5478,7 @@ fn place_on_pad(d: &mut Drone, terr: &Terrain) {
     d.vel = Vec3::ZERO;
     d.tumble = Vec3::ZERO;
     d.spin = Vec3::ZERO;
+    (d.mot.ground, d.mot.roof) = (None, None);
     d.rpm = RPM_IDLE;
     d.thr_cmd = 0.0;
     d.wing = wing::State::default();
@@ -5510,7 +5519,7 @@ impl Drone {
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
             prev: [0.0; 32], prop: 0.0,
-            crash_t: 0.0, drowned: false, tumble: Vec3::ZERO, spin: Vec3::ZERO, from: None,
+            crash_t: 0.0, drowned: false, tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
@@ -5602,6 +5611,7 @@ impl Drone {
         self.vel = Vec3::ZERO;
         self.tumble = Vec3::ZERO;
         self.spin = Vec3::ZERO;
+        (self.mot.ground, self.mot.roof) = (None, None);
         self.air.calm();
         self.rpm = RPM_IDLE;
         self.thr_cmd = 0.0;
@@ -5668,8 +5678,8 @@ impl Drone {
     /// The end of an arm (motor hub, `lever` from the centre) runs into
     /// something with outward normal `n`: the impulse of a rigid body hit off
     /// its centre, which stops the arm and lets the rest swing round it. `bounce` is 1 + restitution.
-    /// Returns how fast that point was going in, or 0 while the quad still
-    /// spins from the last blow: that is one bump, not one per frame.
+    /// Returns how fast that point was going in, or 0 right after the last
+    /// blow: that is one bump, not one per frame.
     fn strike_arm(&mut self, lever: Vec3, n: Vec3, bounce: f32, vis_scale: f32) -> f32 {
         let into = -(self.vel + (self.rot * self.spin).cross(lever)).dot(n);
         if into <= 0.0 {
@@ -5679,34 +5689,16 @@ impl Drone {
         if self.rpm > 0.25 * RPM_FULL && -self.vel.dot(n) > 2.4 {
             self.damaged = true;
         }
-        let heard = if self.spin.length() < 3.0 { into } else { 0.0 };
+        let heard = if self.mot.jolt <= 0.0 { into } else { 0.0 };
+        self.mot.jolt = 0.1;
         let turn = lever.cross(n);
-        let k2 = (GYRATION * vis_scale).powi(2);
+        let k2 = (GYRATION_BLOW * vis_scale).powi(2);
         let j = into * bounce / (1.0 + turn.length_squared() / k2);
         self.vel += n * j;
         if self.crash_t <= 0.0 {
             self.spin += self.rot.conjugate() * turn * (j / k2);
         }
         heard
-    }
-
-    /// Turn on from a blow while the flight controller stops the spin. That
-    /// takes about as long as the motors need to answer, for yaw longer: only
-    /// the props' drag turns that. Without motors the air alone slows it.
-    fn unwind(&mut self, dt: f32) {
-        if self.spin == Vec3::ZERO {
-            return;
-        }
-        let stop = if self.armed && self.soc > 0.0 {
-            Vec3::new(1.0, 0.5, 1.0) / DRONE_SPECS[self.class].motor_spool.clamp(0.02, 0.06)
-        } else {
-            Vec3::splat(2.0)
-        };
-        self.rot = (self.rot * Quat::from_scaled_axis(self.spin * dt)).normalize();
-        self.spin *= (stop * -dt).exp();
-        if self.spin.length_squared() < 1e-4 {
-            self.spin = Vec3::ZERO;
-        }
     }
 
     /// Apply Coulomb-like tangential friction along surface normal `n`.
@@ -5776,7 +5768,7 @@ impl Drone {
         // a restart is not a flight path
         let n = if way.length() < 6.0 { (way.length() / (0.1 * vis_scale)).ceil().max(1.0) } else { 1.0 };
         let mut step = way / n;
-        let start = self.vel;
+        let (start, spin) = (self.vel, self.spin);
         self.pos = to - step * (n - 1.0);
         for k in 1..=n as usize {
             let was = self.vel;
@@ -5787,7 +5779,7 @@ impl Drone {
             if k < n as usize {
                 self.pos += step;
                 if self.vel != start {
-                    self.unwind(dt / n);
+                    self.rot = (self.rot * Quat::from_scaled_axis((self.spin - spin) * (dt / n))).normalize();
                 }
             }
         }
@@ -5839,6 +5831,9 @@ impl Drone {
                 let impact = -vn;
                 self.vel -= delta * vn * 1.35;
                 Self::apply_surface_friction(&mut self.vel, delta, impact, 0.62);
+                if delta.y > 0.65 {
+                    self.mot.roof = Some(delta);
+                }
                 if delta.y > 0.65 && self.thr_cmd < 0.08 && self.vel.length() < 0.6 {
                     self.vel = Vec3::ZERO;
                 }
@@ -5909,6 +5904,9 @@ impl Drone {
     /// Bounce off a wall or a block, with the body or with an arm.
     fn hit_block(&mut self, n: Vec3, bounce: f32, arm: Option<Vec3>, vis_scale: f32) {
         let impact = -self.vel.dot(n);
+        if n.y > 0.65 && impact > 0.0 {
+            self.mot.roof = Some(n);
+        }
         let into = if let Some(lever) = arm {
             self.strike_arm(lever, n, bounce, vis_scale)
         } else {
@@ -6027,6 +6025,8 @@ impl Drone {
                 break; // respawned: it starts with the next frame
             }
         }
+        // the collisions of this frame tell anew
+        self.mot.roof = None;
     }
 
     fn step(
@@ -6060,14 +6060,28 @@ impl Drone {
         // stop (issue #28); after the respawn they spool up from zero
         // an empty pack also cuts the motors (issue #39): the quad drops
         // and lands, or crashes if it comes down fast
-        // a tired pack (issue #89) can't reach full rpm and spools slower
-        let (ceil, spool) = low_battery_limits(self.soc);
-        let target = if !self.armed || self.crash_t > 0.0 || self.soc <= 0.0 {
-            0.0
+        if is_wing(self.class) {
+            // a tired pack (issue #89) can't reach full rpm and spools slower
+            let (ceil, spool) = low_battery_limits(self.soc);
+            let target = if !self.armed || self.crash_t > 0.0 || self.soc <= 0.0 {
+                0.0
+            } else {
+                motor_rpm_target(self.thr_cmd, ceil)
+            };
+            self.rpm += (target - self.rpm) * (dt / (spec.motor_spool * spool)).min(1.0);
         } else {
-            motor_rpm_target(self.thr_cmd, ceil)
-        };
-        self.rpm += (target - self.rpm) * (dt / (spec.motor_spool * spool)).min(1.0);
+            if !self.on_pad {
+                // motor torque (issue #87): speeding up one diagonal pair to
+                // yaw left kicks the frame into a short right roll (and vice
+                // versa) until the props settle. Driven by the change of
+                // commanded yaw rate, so it follows the RATE profile and a
+                // steady yaw doesn't drift. It decays within ~0.2 s.
+                let yaw_rate = if self.acro { yaw * RATE_YAW * rate[2] } else { yaw * 220f32.to_radians() };
+                self.torque_roll = torque_kick(self.torque_roll, yaw_rate - self.yaw_rate_prev, dt);
+                self.yaw_rate_prev = yaw_rate;
+            }
+            self.drive(dt, [pitch, roll, yaw], rate, &spec);
+        }
         // pre-start hold: motors spool and telemetry runs, but the drone
         // stays pinned to the pad until StartMatch (isStarting in the exe).
         // The gate crossing detectors are seeded here with the true side of
@@ -6097,7 +6111,7 @@ impl Drone {
         // battery: sag under load, capacity drain
         // pack current (issue #39): motors draw ~ throttle^1.5 (as rpm
         // fraction), plus drag work rising with airspeed
-        let load = (self.rpm / RPM_FULL).powf(1.5);
+        let load = if is_wing(self.class) { (self.rpm / RPM_FULL).powf(1.5) } else { self.mot.load() };
         let amps = (load * 45.0 + 0.25 * self.vel.length()) * (spec.max_thrust / MAX_THRUST).clamp(0.18, 2.5);
         let ocv = 19.2 + (25.2 - 19.2) * self.soc;
         // the loaded voltage follows the current with a short lag, so it
@@ -6117,42 +6131,13 @@ impl Drone {
             return;
         }
 
-        // motor torque (issue #87): speeding up one diagonal pair to yaw
-        // left kicks the frame into a short right roll (and vice versa)
-        // until the props settle. Driven by the change of commanded yaw
-        // rate, so it follows the RATE profile and a steady yaw doesn't
-        // drift. The kick decays with a ~0.2 s time constant.
-        let yaw_rate = if self.acro { yaw * RATE_YAW * rate[2] } else { yaw * 220f32.to_radians() };
-        self.torque_roll = torque_kick(self.torque_roll, yaw_rate - self.yaw_rate_prev, dt);
-        self.yaw_rate_prev = yaw_rate;
-
+        let dmg = if self.damaged { DAMAGED_THRUST } else { 1.0 };
         if self.crash_t > 0.0 {
             self.rot = (self.rot * Quat::from_scaled_axis(self.tumble * dt)).normalize();
             self.tumble *= (-1.2 * dt).exp();
-        } else if self.acro {
-            // expo/deadzone already applied upstream by shape(). Body-frame
-            // rotation vector: x = pitch (nose up), y = yaw (left),
-            // z = -roll (right bank)
-            let stall = self.fwd().y; // issue #91: sin of the attitude pitch
-            let w = Vec3::new(
-                stall_pitch_rate(pitch * rate[1], stall),
-                yaw * RATE_YAW * rate[2],
-                -roll * RATE_ROLL * rate[0] - self.torque_roll,
-            ) * dt;
-            if w.length_squared() > 0.0 {
-                self.rot = (self.rot * Quat::from_scaled_axis(w)).normalize();
-            }
         } else {
-            let (p0, r0, y0) = self.euler();
-            let k = (10.0 * dt).min(1.0);
-            let p = p0 + (pitch * ANGLE_MAX - p0) * k;
-            // the torque kick leans the frame; angle mode then levels it
-            let r = r0 + (roll * ANGLE_MAX - r0) * k + self.torque_roll * dt;
-            let y = y0 + yaw * 220f32.to_radians() * dt;
-            self.rot = orient(y, p, r);
+            self.turn(dt, [pitch, roll, yaw], volts * volts * dmg, &spec);
         }
-
-        self.unwind(dt);
 
         // thrust along body up, rotated into world; the air changes it close
         // to the ground, in one's own wash and in that of others (aero.rs)
@@ -6160,8 +6145,8 @@ impl Drone {
         // floor at spawn height wherever the map dips below zero (pits,
         // ravines, valleys)
         let (clear, high) = (over > 0.0, over > aero::ge_height(spec.vis_scale));
-        let dmg = if self.damaged { DAMAGED_THRUST } else { 1.0 };
-        let thrust = spec.max_thrust * (self.rpm / RPM_FULL).powi(2) * volts * volts * dmg;
+        // (backwards they only turn it over)
+        let thrust = if self.mot.turtle { 0.0 } else { spec.max_thrust * (self.rpm / RPM_FULL).powi(2) * volts * volts * dmg };
         let (lift, ge_damp) = self.rotor_air(dt, thrust, high, terrain, &spec);
         let thrust = thrust * lift;
         // cracked props shake the frame (issue #90)
@@ -6197,7 +6182,7 @@ impl Drone {
             self.vel -= v_plane.normalize() * (d_pl * dt).min(sp_pl);
         }
         // When disarmed on the ground, hold position completely (no wind/slope drift)
-        let gy = if high && self.pos.y < 149.0 { f32::MIN } else { terrain.floor(self.pos) + 0.06 * spec.vis_scale };
+        let gy = if high && self.pos.y < 149.0 { f32::MIN } else { terrain.floor(self.pos) + motors::stand_height(self.up().y) * spec.vis_scale };
         // (only once it is down: a falling quad with idle motors has to hit)
         if self.crash_t <= 0.0 && self.rpm <= 2000.0 && self.pos.y <= gy + 0.02 && self.vel.length() < 2.0 {
             self.vel = Vec3::ZERO;
@@ -6210,6 +6195,7 @@ impl Drone {
         // checked against the airframe bottom, inverted top battery/camera,
         // and all 4 oriented prop rims so steep banks/prop strikes register.
         let mut wreck_down = false;
+        self.mot.ground = None;
         // (within a centimetre counts as down, but not on the way up)
         if self.pos.y <= gy || self.pos.y <= gy + 0.01 && self.vel.y <= 0.0 {
             // impact speed into the slope decides land vs crash
@@ -6224,11 +6210,7 @@ impl Drone {
             if vn < 0.0 {
                 self.vel -= n * vn;
             }
-            // Gently level the quad toward the terrain normal when resting at low throttle
-            if self.crash_t <= 0.0 && self.thr_cmd < 0.15 {
-                let align = Quat::from_rotation_arc(self.up(), n);
-                self.rot = self.rot.slerp((align * self.rot).normalize(), (6.0 * dt).min(1.0));
-            }
+            self.mot.ground = Some(n);
             // ground friction, frame-rate independent (0.9/frame at 60 fps
             // made the slide shorter on 144 Hz screens)
             if !wreck_down {
@@ -6257,6 +6239,7 @@ impl Drone {
                 self.crash(impact, n);
             }
             self.pos.y += top_gy - top_pt.y;
+            self.mot.ground = Some(n);
             wreck_down |= self.crash_t > 0.0;
             let vn = self.vel.dot(n);
             if vn < 0.0 {
@@ -6278,6 +6261,7 @@ impl Drone {
         for (lever, rn, deep) in blows(hits).into_iter().flatten() {
             let impact = -self.vel.dot(rn);
             self.pos.y += deep;
+            self.mot.ground = self.mot.ground.or(Some(rn));
             wreck_down |= self.crash_t > 0.0;
             self.strike_arm(lever, rn, 1.15, spec.vis_scale);
             if impact > CRASH_GROUND_V {
@@ -15156,6 +15140,7 @@ async fn main() {
     let mut set_dyn_fov = od.dyn_fov;
     let mut set_prop_dmg = od.prop_dmg;
     let mut set_batt_sim = od.batt_sim;
+    let mut set_airmode = od.airmode;
     let mut set_goggle = od.goggle;
     let mut set_drone_class = od.drone_class.min(DRONE_SPECS.len() - 1);
     let mut set_drone_build = od.drone_build.clamped();
@@ -15250,6 +15235,7 @@ async fn main() {
         set_dyn_fov = o.dyn_fov;
         set_prop_dmg = o.prop_dmg;
         set_batt_sim = o.batt_sim;
+        set_airmode = o.airmode;
         set_goggle = o.goggle;
         set_drone_class = o.drone_class.min(DRONE_SPECS.len() - 1);
         set_drone_build = o.drone_build.clamped();
@@ -15321,6 +15307,7 @@ async fn main() {
                 dyn_fov: set_dyn_fov,
                 prop_dmg: set_prop_dmg,
                 batt_sim: set_batt_sim,
+                airmode: set_airmode,
                 goggle: set_goggle,
                 drone_class: class,
                 drone_build: build,
@@ -16149,6 +16136,7 @@ async fn main() {
                     "RECALIBRATE     {}",
                     if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
                 ),
+                format!("AIRMODE         {}", onoff(set_airmode)),
             ];
             let drone_rows: Vec<String> = vec![
                 format!("DRONE SIZE/WT   {}", DRONE_SPECS[set_drone_class].name),
@@ -16862,6 +16850,7 @@ async fn main() {
                     (9, 2) => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
                     (9, 3) => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
                     (9, 4) => set_invert = !set_invert,
+                    (9, 8) => set_airmode = !set_airmode,
                     (10, 0) => set_drone_class = up(set_drone_class, DRONE_SPECS.len(), dir),
                     (10, 1) => set_drone_build.frame_style = up(set_drone_build.frame_style, FRAME_STYLE_NAMES.len(), dir),
                     (10, 2) => set_drone_build.frame_col = up(set_drone_build.frame_col, FRAME_COL_NAMES.len(), dir),
@@ -17929,6 +17918,7 @@ async fn main() {
                 }
                 let others = mp_client.iter().flat_map(|mp| mp.wakes());
                 drone.feel(dt, near.boxes.iter().copied(), &water, others);
+                drone.mot.airmode = set_airmode || demo || rth != Rth::Off;
                 drone.update(
                     dt,
                     f_pit,
@@ -18750,12 +18740,10 @@ async fn main() {
             let (pp, pg, ep, eg) = if is_wing(set_drone_class) {
                 wing::sound(set_drone_class, drone.rpm / RPM_FULL, drone.damaged, get_time() as f32)
             } else {
-                prop_rpm_pitch_and_gains(
-                    drone.rpm / RPM_FULL,
-                    vis_scale,
-                    drone.damaged,
-                    get_time() as f32,
-                )
+                let of = |rpm: f32| prop_rpm_pitch_and_gains(rpm, vis_scale, drone.damaged, get_time() as f32);
+                let ((pp, pg, ..), (.., ep, eg)) = (of(drone.rpm / RPM_FULL), of(drone.mot.fastest()));
+                // the props sound like all four, the engines like the fastest
+                (pp, pg, ep, eg)
             };
             if let Some(m) = &prop {
                 macroquad::audio::set_sound_pitch(m, pp);
@@ -21004,6 +20992,11 @@ async fn main() {
                 draw_rectangle(x, y + 8.0, tw * (drone.repair_t / REPAIR_HOLD_S).min(1.0), 4.0, Color::new(0.45, 1.0, 0.6, 1.0));
             }
         }
+        if drone.on_its_back() && !menu {
+            let msg = "UPSIDE DOWN - PITCH OR ROLL TO FLIP OVER";
+            let tw = measure_text(msg, None, 20, 1.0).width;
+            hud_text(msg, (screen_width() - tw) / 2.0, screen_height() * 0.72 + 28.0, 20.0, Color::new(1.0, 0.75, 0.2, 1.0));
+        }
         // controller hotplug notice (issue #122)
         if pad_notice != 0.0 {
             let up = pad_notice > 0.0;
@@ -21527,6 +21520,9 @@ async fn main() {
             if let Some(hint) = loadout::hint(menu_sub) {
                 let x = if in_drone_gar { list_x } else { cw / 2.0 - 120.0 };
                 draw_text(hint, x, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
+            if menu_sub == 9 && menu_sel == 8 {
+                draw_text(motors::AIRMODE_HINT, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
             }
             // issue #124: tell the pilot what the capture list wants
             if menu_tab == 4 && menu_sub == 6 {
@@ -22260,7 +22256,8 @@ mod tests {
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         d.pos.y = 50.0;
         let mut gates: Vec<Gate> = Vec::new();
-        for _ in 0..10 {
+        d.rpm = motor_rpm_target(0.5, 1.0);
+        for _ in 0..16 {
             d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let f = d.fwd();
@@ -22312,21 +22309,20 @@ mod tests {
 
     #[test]
     fn level_pitch_rate_is_untouched_by_stall() {
-        // issue #91 regression pin: level full stick must climb at the
-        // raw-curve rate (sim: 0.991 rad over 10 frames with the rebalanced
-        // STALL_AUTH/STALL_BLEED) - the stall term only bites once the
-        // nose is up
+        // issue #91 regression pin: level full stick must reach the raw-curve
+        // rate - the stall term only bites once the nose is up
         let mut d = Drone::new();
         d.racing = true;
         d.on_pad = false;
         d.pos.y = 50.0;
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         let mut gates: Vec<Gate> = Vec::new();
-        for _ in 0..10 {
+        d.rpm = motor_rpm_target(0.5, 1.0);
+        for _ in 0..30 {
+            d.rot = Quat::IDENTITY;
             d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
-        let (p, _, _) = d.euler();
-        assert!((p - 0.991).abs() < 0.02, "level pitch {p:?}");
+        assert!((d.spin.x / RATE_PITCH - 1.0).abs() < 0.03, "{} rad/s", d.spin.x);
     }
 
     #[test]
@@ -22396,6 +22392,12 @@ mod tests {
         let js = r#"{"wind":1,"rate":1,"audio":3,"expo":2,"fov":2,"sens":5,"dz":2,"sticks":true,"invert":true,"music":true}"#;
         let o: Opts = serde_json::from_str(js).unwrap();
         assert!(o.minimap);
+        // no airmode in it is OFF, and it comes back as it was saved
+        assert!(!o.airmode);
+        for airmode in [true, false] {
+            let js = serde_json::to_string(&Opts { airmode, ..opts_defaults() }).unwrap();
+            assert_eq!(serde_json::from_str::<Opts>(&js).unwrap().airmode, airmode);
+        }
     }
 
     #[test]
@@ -23211,7 +23213,8 @@ mod collision_tests {
         d.on_pad = false;
         d.acro = true;
         d.pos = Vec3::new(300.0, 20.0, 300.0);
-        for _ in 0..10 {
+        d.rpm = motor_rpm_target(0.5, 1.0);
+        for _ in 0..30 {
             d.update(1.0 / 120.0, 0.0, 0.0, 1.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let kicked = d.euler().1;
@@ -23220,7 +23223,8 @@ mod collision_tests {
         d.on_pad = false;
         d.acro = true;
         d.pos = Vec3::new(300.0, 20.0, 300.0);
-        for _ in 0..10 {
+        d.rpm = motor_rpm_target(0.5, 1.0);
+        for _ in 0..30 {
             d.update(1.0 / 120.0, 0.0, 0.2, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         assert!(kicked * d.euler().1 > 0.0, "left yaw rolls right ({kicked} vs {})", d.euler().1);
@@ -26236,7 +26240,7 @@ mod realism_collision_rt_tests {
     fn options_categories_and_pilot_settings_defaults_are_valid() {
         let d = opts_defaults();
         assert_eq!(CAM_TILTS[d.cam_tilt], 25.0);
-        assert!(d.dyn_fov && d.prop_dmg && d.batt_sim && d.goggle);
+        assert!(d.dyn_fov && d.prop_dmg && d.batt_sim && d.goggle && !d.airmode);
         assert_eq!(OSD_MODE_NAMES[d.osd_mode], "FULL");
     }
 }

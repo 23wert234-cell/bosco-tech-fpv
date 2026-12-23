@@ -1042,9 +1042,9 @@ impl Bot {
         let vel = self.d.vel;
         let up = self.d.up();
         let agl = self.d.pos.y - v.sc.terr.floor(self.d.pos);
-        // on its side on the ground: motors off, it rights itself
+        // on its side on the ground: it flips itself over
         if agl < 0.6 && up.y < 0.5 {
-            return [0.0; 4];
+            return [0.0, 1.0, 0.0, 0.0];
         }
         let low = agl < 1.6 && vel.length() < 4.0;
         let (q, thrust, vy) = match want {
@@ -1147,6 +1147,7 @@ impl Bot {
         let agl = d.pos.y - v.sc.terr.floor(d.pos);
         d.gust = gust_accel(v.time, v.wind, v.exposure, agl);
         d.batt_mah = spec.batt_mah;
+        d.mot.airmode = true;
         if is_wing(d.class) {
             wing::prepare(d, &v.sc);
         }

@@ -135,6 +135,7 @@ impl Sim {
 /// The game's demo pilot for the quads.
 fn demo(d: &mut Drone, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32; 4] {
     d.acro = false;
+    d.mot.airmode = true;
     if is_wing(d.class) {
         return wing::demo(d, gates, terr);
     }
@@ -469,8 +470,9 @@ fn quads_keep_their_figures_at_every_frame_rate() {
         for hz in RATES {
             let f = figures(c, hz);
             for k in 0..7 {
-                // the own wash (aero.rs) makes stopping a fall and braking a little longer
-                let most = match k { 4 => 0.10, 5 => 0.03, _ => 0.015 };
+                // the own wash (aero.rs) makes stopping a fall and braking a
+                // little longer, and the roll has to be got going (motors.rs)
+                let most = match k { 3 => 0.16, 4 => 0.10, 5 => 0.05, 1 => 0.07, _ => 0.015 };
                 assert!((f[k] / known[k] - 1.0).abs() < most, "class {c} at {hz} fps, figure {k}: {f:?}, known as {known:?}");
             }
         }
@@ -685,7 +687,7 @@ fn an_arm_that_hits_turns_the_quad_about_it() {
         let mean = |hz: f32, v: f32| (0..8).map(|k| clip(c, hz, v, false, k as f32 / 8.0).0).sum::<f32>() / 8.0;
         let fine = mean(960.0, 2.0);
         println!("class {c}: turned {:.0} deg at 1 m/s, {fine:.0} at 2, {}", mean(960.0, 1.0), RATES.map(|h| format!("{:.0} at {h}", mean(h, 2.0))).join(", "));
-        assert!((15.0..90.0).contains(&fine), "class {c}: turned {fine} deg");
+        assert!((10.0..110.0).contains(&fine), "class {c}: turned {fine} deg");
         for hz in RATES {
             assert!((mean(hz, 2.0) - fine).abs() < 0.25 * fine, "class {c} at {hz} fps: {} deg, {fine} in fine steps", mean(hz, 2.0));
         }
