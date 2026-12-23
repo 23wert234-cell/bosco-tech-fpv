@@ -28,7 +28,7 @@ const BOT: Color = Color::new(1.0, 0.84, 0.55, 0.88);
 const GREY: Color = Color::new(0.65, 0.72, 0.80, 1.0);
 
 pub fn mode_name(mode: u8) -> &'static str {
-    ["RACING", "FREESTYLE", "KAMIKAZE", "DOGFIGHT"][mode.min(3) as usize]
+    ["RACING", "FREESTYLE", "KAMIKAZE", "DOGFIGHT", "MINIGAMES"][mode.min(MINI) as usize]
 }
 
 /// Address to connect to and `Host` header: a scheme and path are dropped,
@@ -840,6 +840,19 @@ pub struct NetClient {
     /// the bots and their levels, and the player whose game flies them
     pub bots: Vec<(u16, u8)>,
     bot_host: u16,
+    pub mini: Mini,
+}
+
+/// The mini games: which one is on, what it is worth so far, and what the
+/// server told since the last frame.
+#[derive(Default)]
+pub struct Mini {
+    /// None until the server has told
+    pub game: Option<u8>,
+    pub votes: Vec<u8>,
+    pub my_vote: Option<u8>,
+    pub scores: Vec<Tally>,
+    pub news: Vec<S2C>,
 }
 
 impl NetClient {
@@ -852,6 +865,12 @@ impl NetClient {
     pub fn solo(map: &str, bots: usize, level: u8, name: &str, craft: Craft) -> NetClient {
         eprintln!("mp: solo dogfight on {map}, {bots} bots, {}", LEVELS[level.min(MIXED) as usize]);
         Self::new(Line::Solo(crate::local::Local::new(map, bots, level, random())), "OFFLINE".into(), 3, name, craft)
+    }
+
+    /// The same for the mini games.
+    pub fn solo_mini(game: u8, bots: usize, level: u8, name: &str, craft: Craft) -> NetClient {
+        eprintln!("mp: solo mini game {game}, {bots} bots, {}", LEVELS[level.min(MIXED) as usize]);
+        Self::new(Line::Solo(crate::local::Local::mini(game, bots, level, random())), "OFFLINE".into(), MINI, name, craft)
     }
 
     /// It can be paused, and nobody else is there.
@@ -911,6 +930,7 @@ impl NetClient {
             shown_at: 0.0,
             bots: Vec::new(),
             bot_host: 0,
+            mini: Mini::default(),
         }
     }
 
@@ -997,7 +1017,7 @@ impl NetClient {
                 self.status = format!("THIS SERVER HAS NO {} YET", mode_name(self.mode));
                 self.link = None;
             }
-            S2C::Welcome { id, now, .. } => {
+            S2C::Welcome { id, now, mode, .. } => {
                 (self.id, self.seat) = (id, id);
                 self.status = "ONLINE".into();
                 self.sync = Sync { offset: now as f64 - t * 1000.0, ..Sync::default() };
@@ -1008,6 +1028,11 @@ impl NetClient {
                 self.blasts.clear();
                 (self.bots, self.bot_host) = (Vec::new(), 0);
                 self.gun = None;
+                self.mini = Mini::default();
+                if mode == MINI {
+                    // it has no beginning and no end
+                    self.race = (0, P_RUNNING, now);
+                }
                 eprintln!("mp: joined as {id}");
             }
             S2C::Reject { code, why } => {
@@ -1132,6 +1157,17 @@ impl NetClient {
                 self.note(s, col);
                 self.fight.push(m);
             }
+            S2C::Game { game, votes } => {
+                if self.mini.game != Some(game) {
+                    self.mini = Mini { game: Some(game), ..Mini::default() };
+                }
+                self.mini.votes = votes;
+            }
+            S2C::Scores(l) => {
+                self.mini.scores.clone_from(&l);
+                self.tell(S2C::Scores(l));
+            }
+            S2C::Ball(_) | S2C::Goats { .. } | S2C::Event { .. } => self.tell(m),
             S2C::Pings(l) => {
                 for (id, ms) in l {
                     if let Some(p) = self.peers.get_mut(&id) {
@@ -1140,6 +1176,14 @@ impl NetClient {
                 }
             }
         }
+    }
+
+    /// For the mini game; nobody takes it out in a pause or while a map loads.
+    fn tell(&mut self, m: S2C) {
+        if self.mini.news.len() > 300 {
+            self.mini.news.drain(..100);
+        }
+        self.mini.news.push(m);
     }
 
     /// The server's map, while this game has another one loaded.
@@ -1206,7 +1250,7 @@ impl NetClient {
 
     /// The server's bots are flown in this game.
     pub fn hosting(&self) -> bool {
-        self.mode == 3 && self.online() && self.on_map() && self.bot_host == self.id
+        self.mode >= 3 && self.online() && self.on_map() && self.bot_host == self.id
     }
 
     /// Level of a bot; None for people.
@@ -1260,8 +1304,36 @@ impl NetClient {
         }
     }
 
+    /// `clock()`, or in solo that of its server.
+    pub fn local(&self, server: u32) -> f64 {
+        self.sync.local(server, self.time())
+    }
+
     fn until(&self, at: u32) -> f32 {
         at.wrapping_sub(self.sync.server(self.time())) as i32 as f32 / 1000.0
+    }
+
+    /// A mini game is on and its arena loaded: which one.
+    pub fn mini_game(&self) -> Option<u8> {
+        self.mini.game.filter(|_| self.mode == MINI && self.online() && self.on_map())
+    }
+
+    /// ms on the server's clock since this map began.
+    pub fn map_ms(&self) -> i32 {
+        self.moment().0.wrapping_sub(self.since) as i32
+    }
+
+    /// For another mini game; for the one that is on: none after all.
+    pub fn vote_game(&mut self, game: u8) {
+        self.mini.my_vote = Some(game).filter(|g| Some(*g) != self.mini.game);
+        self.send(C2S::Vote(game));
+    }
+
+    /// A cut or a touch.
+    pub fn send_mini(&self, m: C2S) {
+        if self.on_map() {
+            self.send(m);
+        }
     }
 
     pub fn cast_vote(&mut self, choice: usize) {

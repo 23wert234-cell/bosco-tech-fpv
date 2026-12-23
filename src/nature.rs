@@ -1251,7 +1251,7 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
             continue;
         }
         let cover = cover_at(&b, ctx.pal, ctx.terr, x, z);
-        if chance > cover || built_over(&boxes, p) {
+        if chance > cover || built_over(&boxes, p) || minigames::arena::bare(x, z) {
             continue;
         }
         let dry = (vnoise2(x * 0.06, z * 0.06, ctx.pal.seed + 21.0) * 0.9 + (tone - 0.5) * 0.35 + b.dryness - 0.45).clamp(0.0, 1.0);
@@ -1400,7 +1400,7 @@ pub fn build_bushes(ctx: &GroundCtx, gates: &[Gate]) -> Mesh {
         if pt_blocks_course(p, 7.0, gates, ctx.pad) || ctx.terr.normal(x, z).y < 0.74 || places::green(x, z) < 0.5 {
             continue;
         }
-        if water_surface(ctx.water, p).is_some_and(|t| p.y < t + 0.4) || built_over(&boxes, p) {
+        if water_surface(ctx.water, p).is_some_and(|t| p.y < t + 0.4) || built_over(&boxes, p) || minigames::arena::taken(p, 0.0) {
             continue;
         }
         let s = 0.7 + 1.1 * size * size;

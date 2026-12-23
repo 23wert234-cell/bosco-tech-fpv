@@ -269,6 +269,9 @@ pub fn loading(title: &str, done: f32) {
 
 /// Everything only `world` needs.
 pub async fn fetch_world(world: &str) {
+    // an arena needs what it borrows from a map, and perhaps its track
+    let arena = super::minigames::arena::files(world);
+    let (world, more) = arena.map_or((world, None), |(w, t)| (w, t));
     let mut files = vec![format!("data/maps/{world}_height.f32")];
     files.extend(super::GROUND_TEX.iter().filter(|(w, _)| *w == world).map(|(_, p)| p.to_string()));
     files.extend(match world {
@@ -280,6 +283,7 @@ pub async fn fetch_world(world: &str) {
     if super::places::is(world) {
         files.extend([".hgt", "_far.hgt", ".json"].map(|e| format!("data/places/{world}{e}")));
     }
+    files.extend(more);
     fetch(&files, "LOADING WORLD").await;
 }
 

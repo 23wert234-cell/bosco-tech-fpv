@@ -1,0 +1,915 @@
+//! The arenas: level ground made for one game each, in the landscape of a map
+//! we have. Where things are is in the server's room/mini, so that it can
+//! judge; here is how it looks and what one runs into.
+use super::super::*;
+use super::geo::*;
+use super::rules::{self, arena::*, film};
+use ::std::cell::{Cell, RefCell};
+
+const NOWHERE: u8 = 255;
+/// squares of 1 m where nothing grows
+const HALF: i32 = 150;
+
+thread_local! {
+    static HERE: Cell<u8> = const { Cell::new(NOWHERE) };
+    static BARE: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The game of an arena.
+pub fn game_of(world: &str) -> Option<u8> {
+    ARENAS.iter().position(|a| *a == world).map(|g| g as u8)
+}
+
+/// Their entries behind those of data/worlds.json.
+pub fn entries() -> impl Iterator<Item = WorldEntry> {
+    ARENAS.iter().map(|a| WorldEntry { world: a.to_string(), races: vec!["FREESTYLE".into()], challenges: Vec::new(), challenge_targets: Default::default(), spots: Vec::new() })
+}
+
+/// The map whose sky, ground and plants an arena has.
+fn look(game: u8) -> &'static str {
+    ["AlpineRide", "Disney", "Alizol", "Bardwell", "DesertLostTemple"][game as usize]
+}
+
+/// Texture of the track, or the first one again.
+fn track_texture(game: u8) -> Option<&'static str> {
+    match game {
+        DRIFT => Some("assets/ground_rudersdorf.png"),
+        BIKES => Some("assets/ground_desert.png"),
+        _ => None,
+    }
+}
+
+/// What a browser has to fetch for this arena besides the files of its map.
+#[cfg(target_arch = "wasm32")]
+pub fn files(world: &str) -> Option<(&'static str, Option<String>)> {
+    let g = game_of(world)?;
+    Some((look(g), track_texture(g).map(str::to_string)))
+}
+
+/// Any world begins: is it one of ours? Returns the map that lends its looks.
+pub fn enter(world: &str) -> String {
+    let game = game_of(world);
+    HERE.set(game.unwrap_or(NOWHERE));
+    let Some(game) = game else { return world.to_string() };
+    let course = film::course(game);
+    let bare = (0..4 * HALF * HALF).map(|i| {
+        let (x, z) = ((i % (2 * HALF) - HALF) as f32 + 0.5, (i / (2 * HALF) - HALF) as f32 + 0.5);
+        match game {
+            BALL => x.abs() < PITCH[0] + 4.0 && z.abs() < PITCH[2] + GOAL[2] + 3.0,
+            DRIFT | BIKES => {
+                let yard = x.abs() < 42.0 && (98.0..128.0).contains(&z);
+                yard || course.is_some_and(|c| c.nearest(x, z).1.abs() < c.half + 2.2)
+            }
+            GOATS => (0..PENS).any(|p| pen_local(p, x, z).0 > PEN.0 && pen_local(p, x, z).1.abs() < PEN.2 && pen_local(p, x, z).0 < PEN.1),
+            _ => false,
+        }
+    });
+    BARE.set(bare.collect());
+    look(game).to_string()
+}
+
+fn here() -> Option<u8> {
+    Some(HERE.get()).filter(|g| *g != NOWHERE)
+}
+
+pub fn active() -> bool {
+    here().is_some()
+}
+
+/// Distance along the direction of a pen, and across it.
+fn pen_local(pen: u8, x: f32, z: f32) -> (f32, f32) {
+    let (s, c) = pen_angle(pen).sin_cos();
+    (x * s + z * c, x * c - z * s)
+}
+
+/// The landscape lies around the arena instead of along a course.
+pub fn shift() -> f32 {
+    if active() { -430.0 } else { 0.0 }
+}
+
+/// Height of the ground where the map would have `y`.
+pub fn level(x: f32, z: f32, y: f32) -> f32 {
+    if !active() {
+        return y;
+    }
+    let u = ((x.hypot(z) - LEVEL_R - 8.0) / 130.0).clamp(0.0, 1.0);
+    y * u * u * (3.0 - 2.0 * u)
+}
+
+pub fn pad_at() -> Option<(Vec3, f32)> {
+    here().map(|g| {
+        let (x, z, yaw) = pad(g);
+        (vec3(x, 0.06, z), yaw)
+    })
+}
+
+/// No trees and rocks where the game is.
+pub fn taken(p: Vec3, r: f32) -> bool {
+    active() && p.x.hypot(p.z) < 146.0 + r
+}
+
+/// No grass on a track or on the pitch.
+pub fn bare(x: f32, z: f32) -> bool {
+    let (i, j) = (x.floor() as i32 + HALF, z.floor() as i32 + HALF);
+    active() && (0..2 * HALF).contains(&i) && (0..2 * HALF).contains(&j) && BARE.with_borrow(|b| b[(j * 2 * HALF + i) as usize])
+}
+
+/// A low wall or fence from `a` to `b`.
+#[derive(Clone, Copy)]
+struct Wall {
+    a: Vec2,
+    b: Vec2,
+    top: f32,
+}
+
+/// Something round that stands there, narrower at the top.
+#[derive(Clone, Copy)]
+struct Pole {
+    at: Vec2,
+    r: f32,
+    top: f32,
+}
+
+pub struct Arena {
+    pub game: u8,
+    pub meshes: Vec<StaticMesh>,
+    walls: Vec<Wall>,
+    poles: Vec<Pole>,
+}
+
+const WHITE_LINE: Color = Color::new(0.93, 0.94, 0.92, 1.0);
+const WOOD: Color = Color::new(0.42, 0.31, 0.21, 1.0);
+const STRAW: Color = Color::new(0.78, 0.64, 0.34, 1.0);
+const STEEL: Color = Color::new(0.58, 0.60, 0.62, 1.0);
+/// of the two teams of DRONE BALL
+pub const TEAM: [Color; 2] = [Color::new(0.16, 0.48, 1.0, 1.0), Color::new(1.0, 0.47, 0.08, 1.0)];
+/// of the pens
+pub const PEN_COL: [Color; 8] = [
+    Color::new(0.90, 0.16, 0.13, 1.0),
+    Color::new(0.16, 0.46, 0.95, 1.0),
+    Color::new(1.0, 0.78, 0.10, 1.0),
+    Color::new(0.18, 0.70, 0.32, 1.0),
+    Color::new(0.62, 0.28, 0.85, 1.0),
+    Color::new(1.0, 0.50, 0.10, 1.0),
+    Color::new(0.12, 0.74, 0.76, 1.0),
+    Color::new(0.95, 0.45, 0.68, 1.0),
+];
+
+struct Build {
+    /// what stands about, without a texture
+    g: Vec<Geo>,
+    walls: Vec<Wall>,
+    poles: Vec<Pole>,
+}
+
+fn noise(a: i32, b: i32) -> f32 {
+    vn_hash(a as f32 * 0.731, b as f32 * 0.417, 3.7)
+}
+
+impl Build {
+    fn geo(&mut self) -> &mut Geo {
+        if self.g.last().is_none_or(|g| g.v.len() > 50_000) {
+            self.g.push(Geo::default());
+        }
+        self.g.last_mut().unwrap()
+    }
+
+    fn pole(&mut self, x: f32, z: f32, r: f32, top: f32) {
+        self.poles.push(Pole { at: vec2(x, z), r, top });
+    }
+
+    fn wall(&mut self, a: Vec2, b: Vec2, top: f32) {
+        self.walls.push(Wall { a, b, top });
+    }
+
+    /// Posts and three rails.
+    fn fence(&mut self, a: Vec2, b: Vec2, col: Color) {
+        let n = ((b - a).length() / 2.6).ceil().max(1.0) as i32;
+        let at = |i: i32, y: f32| { let p = a.lerp(b, i as f32 / n as f32); vec3(p.x, y, p.y) };
+        let yaw = (-(b - a).y).atan2((b - a).x);
+        for i in 0..=n {
+            let k = 0.85 + 0.25 * noise(at(i, 0.0).x as i32, at(i, 0.0).z as i32);
+            self.geo().block(at(i, 0.62), vec3(0.06, 0.64, 0.06), yaw, mul(col, k));
+        }
+        for y in [0.42, 0.78, 1.12] {
+            let (p, q) = (at(0, y), at(n, y));
+            self.geo().block((p + q) * 0.5, vec3((q - p).length() * 0.5, 0.055, 0.022), yaw, mul(col, 0.95 + 0.1 * noise((y * 10.0) as i32, p.x as i32)));
+        }
+        self.wall(a, b, 1.2);
+    }
+
+    /// Straw bales in a row.
+    fn bales(&mut self, a: Vec2, b: Vec2, high: i32) {
+        let d = b - a;
+        let n = (d.length() / 1.25).round().max(1.0) as i32;
+        let yaw = (-d.y).atan2(d.x);
+        for h in 0..high {
+            for i in 0..n {
+                let p = a.lerp(b, (i as f32 + 0.5) / n as f32);
+                let k = 0.86 + 0.24 * noise(p.x as i32 * 3 + h, p.y as i32);
+                let at = vec3(p.x, 0.30 + 0.6 * h as f32, p.y);
+                self.geo().block(at, vec3(0.60, 0.30, 0.36), yaw + (k - 0.98) * 0.35, mul(STRAW, k));
+                for s in [-0.25, 0.25] {
+                    self.geo().block(at + Quat::from_rotation_y(yaw) * vec3(s, 0.0, 0.0), vec3(0.012, 0.305, 0.366), yaw, mul(STRAW, 0.55));
+                }
+            }
+        }
+        self.wall(a, b, 0.6 * high as f32);
+    }
+
+    /// Stacks of tyres in two colours.
+    fn tyres(&mut self, a: Vec2, b: Vec2) {
+        let n = ((b - a).length() / 0.72).round().max(1.0) as i32;
+        for i in 0..=n {
+            let p = a.lerp(b, i as f32 / n as f32);
+            for h in 0..3 {
+                let c = if i / 4 % 2 == 0 { rgb(0.07, 0.07, 0.075) } else if h == 1 { rgb(0.80, 0.80, 0.78) } else { rgb(0.72, 0.10, 0.08) };
+                let y = 0.02 + 0.26 * h as f32;
+                self.geo().tube(vec3(p.x, y, p.y), vec3(p.x, y + 0.23, p.y), 0.34, 0.34, 9, c, 0.85);
+            }
+        }
+        self.wall(a, b, 0.8);
+    }
+
+    /// A tent for the paddock.
+    fn tent(&mut self, x: f32, z: f32, yaw: f32, col: Color) {
+        let m = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), vec3(x, 0.0, z));
+        let p = |x: f32, y: f32, z: f32| m.transform_point3(vec3(x, y, z));
+        for (sx, sz) in [(-2.4, -2.0), (2.4, -2.0), (2.4, 2.0), (-2.4, 2.0)] {
+            self.geo().tube(p(sx, 0.0, sz), p(sx, 2.4, sz), 0.04, 0.04, 6, STEEL, 0.4);
+            let w = p(sx, 0.0, sz);
+            self.pole(w.x, w.z, 0.08, 2.4);
+        }
+        let top = p(0.0, 3.4, 0.0);
+        let c = [p(-2.5, 2.35, -2.1), p(2.5, 2.35, -2.1), p(2.5, 2.35, 2.1), p(-2.5, 2.35, 2.1)];
+        for k in 0..4 {
+            self.geo().tri([c[(k + 1) % 4], c[k], top], if k % 2 == 0 { col } else { WHITE_LINE }, 0.8);
+            let d = Vec3::Y * 0.28;
+            self.geo().quad([c[k] - d, c[(k + 1) % 4] - d, c[(k + 1) % 4], c[k]], col, 0.8);
+        }
+        self.geo().block(p(0.0, 0.42, 1.2), vec3(1.6, 0.42, 0.35), yaw, rgb(0.28, 0.29, 0.31));
+    }
+
+    /// A box van, as solid as it looks.
+    fn van(&mut self, x: f32, z: f32, yaw: f32, col: Color) {
+        let q = Quat::from_rotation_y(yaw);
+        let at = |v: Vec3| vec3(x, 0.0, z) + q * v;
+        self.geo().block(at(vec3(0.0, 1.75, 0.7)), vec3(1.1, 1.25, 2.3), yaw, col);
+        self.geo().block(at(vec3(0.0, 1.15, -2.3)), vec3(1.02, 0.65, 0.72), yaw, mul(col, 0.9));
+        self.geo().block(at(vec3(0.0, 2.05, -2.0)), vec3(0.96, 0.32, 0.42), yaw, rgb(0.08, 0.11, 0.14));
+        self.geo().block(at(vec3(0.0, 0.42, 0.0)), vec3(0.95, 0.12, 2.9), yaw, rgb(0.08, 0.08, 0.09));
+        self.geo().block(at(vec3(1.105, 1.8, 0.7)), vec3(0.01, 0.35, 1.8), yaw, WHITE_LINE);
+        self.geo().block(at(vec3(-1.105, 1.8, 0.7)), vec3(0.01, 0.35, 1.8), yaw, WHITE_LINE);
+        for (sx, sz) in [(-0.98, -2.0), (0.98, -2.0), (-0.98, 1.9), (0.98, 1.9)] {
+            self.geo().tube(at(vec3(sx - 0.13, 0.38, sz)), at(vec3(sx + 0.13, 0.38, sz)), 0.38, 0.38, 12, rgb(0.05, 0.05, 0.05), 0.9);
+        }
+        for s in [-1.1f32, 1.1] {
+            let (a, b) = (at(vec3(s, 0.0, -3.0)), at(vec3(s, 0.0, 3.0)));
+            self.wall(vec2(a.x, a.z), vec2(b.x, b.z), 3.0);
+        }
+        for e in [-3.0f32, 3.0] {
+            let (a, b) = (at(vec3(-1.1, 0.0, e)), at(vec3(1.1, 0.0, e)));
+            self.wall(vec2(a.x, a.z), vec2(b.x, b.z), 3.0);
+        }
+        let m = at(Vec3::ZERO);
+        self.pole(m.x, m.z, 1.1, 3.0);
+    }
+
+    /// A mast with floodlights that look at the middle.
+    fn mast(&mut self, x: f32, z: f32, h: f32) {
+        self.geo().tube(vec3(x, 0.0, z), vec3(x, h, z), 0.32, 0.16, 10, STEEL, 0.5);
+        self.geo().block(vec3(x, 0.4, z), vec3(0.6, 0.4, 0.6), 0.0, rgb(0.55, 0.55, 0.53));
+        let yaw = x.atan2(z);
+        let m = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-0.45), vec3(x, h, z));
+        self.geo().cube(m, vec3(1.9, 0.9, 0.10), rgb(0.20, 0.21, 0.23), 0.6);
+        for i in 0..8 {
+            let l = m * Mat4::from_translation(vec3((i % 4) as f32 * 0.9 - 1.35, (i / 4) as f32 * 0.8 - 0.4, -0.14));
+            self.geo().cube(l, vec3(0.34, 0.28, 0.06), rgb(1.0, 0.99, 0.92), 0.25);
+        }
+        self.pole(x, z, 0.35, h);
+    }
+
+    /// Steps with seats, and people on some of them; they look along -Z.
+    fn stand(&mut self, at: Vec3, yaw: f32, wide: f32, rows: i32) {
+        let q = Quat::from_rotation_y(yaw);
+        let p = |x: f32, y: f32, z: f32| at + q * vec3(x, y, z);
+        for r in 0..rows {
+            let (y, z) = (0.45 * (r + 1) as f32, 0.85 * r as f32);
+            self.geo().block(p(0.0, y * 0.5, z), vec3(wide, y * 0.5, 0.43), yaw, rgb(0.56, 0.57, 0.58));
+            let n = (wide * 2.0 / 0.62) as i32;
+            for i in 0..n {
+                let x = -wide + 0.35 + i as f32 * 0.62;
+                let h = noise(i * 3 + r * 71, (at.x + at.z) as i32);
+                let seat = if (i / 9 + r / 3) % 2 == 0 { rgb(0.13, 0.28, 0.50) } else { rgb(0.80, 0.81, 0.80) };
+                self.geo().block(p(x, y + 0.16, z + 0.18), vec3(0.24, 0.17, 0.05), yaw, seat);
+                if h > 0.45 {
+                    let hue = noise(i * 7, r * 13);
+                    let c = PEN_COL[(hue * 7.99) as usize];
+                    let c = Color::new(c.r * 0.55 + 0.18, c.g * 0.55 + 0.18, c.b * 0.55 + 0.18, 1.0);
+                    self.geo().block(p(x, y + 0.34, z + 0.02), vec3(0.19, 0.30, 0.12), yaw + (hue - 0.5) * 0.5, c);
+                    let skin = mul(rgb(0.86, 0.66, 0.52), 0.55 + 0.45 * noise(r, i));
+                    self.geo().ball(p(x, y + 0.77, z), Vec3::splat(0.115), 4, |n| if n.y > 0.35 { rgb(0.16, 0.11, 0.08) } else { skin }, 0.9);
+                }
+            }
+        }
+        let back = 0.85 * rows as f32;
+        for (a, b) in [((-wide, -0.4), (wide, -0.4)), ((-wide, -0.4), (-wide, back)), ((wide, -0.4), (wide, back)), ((-wide, back), (wide, back))] {
+            let (a, b) = (p(a.0, 0.0, a.1), p(b.0, 0.0, b.1));
+            self.wall(vec2(a.x, a.z), vec2(b.x, b.z), 0.45 * rows as f32 + 0.9);
+        }
+    }
+
+    /// A banner between two posts over a track or beside it.
+    fn gantry(&mut self, a: Vec3, b: Vec3, y: f32, col: Color) {
+        for p in [a, b] {
+            self.geo().tube(p, p + Vec3::Y * (y + 1.3), 0.16, 0.16, 8, STEEL, 0.4);
+            self.pole(p.x, p.z, 0.2, y + 1.3);
+        }
+        let d = b - a;
+        let yaw = (-d.z).atan2(d.x);
+        let m = (a + b) * 0.5 + Vec3::Y * (y + 0.6);
+        self.geo().block(m, vec3(d.length() * 0.5, 0.6, 0.10), yaw, col);
+        let n = (d.length() / 0.8) as i32;
+        for i in 0..n {
+            for r in 0..2 {
+                if (i + r) % 2 == 0 {
+                    let q = Quat::from_rotation_y(yaw) * vec3((i as f32 + 0.5) * d.length() / n as f32 - d.length() * 0.5, 0.42 - 0.24 * r as f32, 0.0);
+                    self.geo().block(m + q, vec3(d.length() / n as f32 * 0.5, 0.12, 0.115), yaw, WHITE_LINE);
+                }
+            }
+        }
+    }
+}
+
+// ---- the arenas ----
+
+/// Air-race pylons of cloth to fly around, and straw at the edge.
+fn meadow(b: &mut Build) {
+    for i in 0..14 {
+        let a = i as f32 * 2.399_963;
+        let r = 26.0 + 78.0 * ((i as f32 + 0.5) / 14.0).sqrt();
+        let (x, z) = (a.sin() * r, a.cos() * r);
+        let h = 9.0 + 5.0 * noise(i, 4);
+        let col = [rgb(0.86, 0.12, 0.10), rgb(0.95, 0.60, 0.06), rgb(0.12, 0.35, 0.80)][i as usize % 3];
+        for k in 0..7 {
+            let (u, w) = (k as f32 / 7.0, (k + 1) as f32 / 7.0);
+            let c = if k % 2 == 0 { col } else { WHITE_LINE };
+            b.geo().tube(vec3(x, h * u, z), vec3(x, h * w, z), 1.25 - 0.95 * u, 1.25 - 0.95 * w, 16, c, 0.7);
+        }
+        b.geo().tube(vec3(x, 0.0, z), vec3(x, 0.12, z), 1.5, 1.45, 16, rgb(0.14, 0.14, 0.15), 0.9);
+        b.pole(x, z, 1.25, h);
+    }
+    // the pylons of the edge, with a flag
+    for i in 0..24 {
+        let a = i as f32 / 24.0 * std::f32::consts::TAU;
+        let (s, c) = a.sin_cos();
+        let r = AREA_R[arena_ribbon()];
+        let (x, z) = (s * r, c * r);
+        b.geo().tube(vec3(x, 0.0, z), vec3(x, 5.0, z), 0.05, 0.03, 6, WHITE_LINE, 0.5);
+        let (p, d) = (vec3(x, 4.9, z), vec3(c, 0.0, -s));
+        b.geo().tri([p, p - Vec3::Y * 0.9, p + d * 1.7 - Vec3::Y * 0.5], if i % 2 == 0 { rgb(0.95, 0.60, 0.06) } else { rgb(0.86, 0.12, 0.10) }, 0.8);
+        b.pole(x, z, 0.08, 5.0);
+    }
+    for i in 0..9 {
+        let a = i as f32 * 0.698 + 0.3;
+        let r = 116.0;
+        let (p, d) = (vec2(a.sin() * r, a.cos() * r), vec2(a.cos(), -a.sin()));
+        b.bales(p - d * 2.5, p + d * 2.5, 1 + i % 2);
+    }
+    b.stand(vec3(0.0, 0.0, 124.0), 0.0, 16.0, 6);
+}
+
+fn arena_ribbon() -> usize {
+    rules::arena::RIBBON as usize
+}
+
+/// The pitch, its lines, the posts of the cage and what stands around it.
+/// The net itself is see-through and has a mesh of its own.
+fn cage(b: &mut Build) -> Geo {
+    let [w, h, l] = PITCH;
+    let [gw, gh, gd] = GOAL;
+    // mown in stripes
+    let n = 20;
+    for i in 0..n {
+        let (z0, z1) = (-l + 2.0 * l * i as f32 / n as f32, -l + 2.0 * l * (i + 1) as f32 / n as f32);
+        for k in 0..12 {
+            let (x0, x1) = (-w + 2.0 * w * k as f32 / 12.0, -w + 2.0 * w * (k + 1) as f32 / 12.0);
+            let c = mul(if i % 2 == 0 { rgb(0.25, 0.44, 0.15) } else { rgb(0.32, 0.53, 0.20) }, 0.94 + 0.12 * noise(i, k));
+            b.geo().quad([vec3(x0, 0.03, z1), vec3(x1, 0.03, z1), vec3(x1, 0.03, z0), vec3(x0, 0.03, z0)], c, 0.92);
+        }
+    }
+    let line = |b: &mut Build, x0: f32, z0: f32, x1: f32, z1: f32, c: Color| b.geo().quad([vec3(x0, 0.05, z1), vec3(x1, 0.05, z1), vec3(x1, 0.05, z0), vec3(x0, 0.05, z0)], c, 0.8);
+    line(b, -w, -0.10, w, 0.10, WHITE_LINE);
+    for s in [-1.0f32, 1.0] {
+        let t = TEAM[(s < 0.0) as usize];
+        line(b, -w, s * l - 0.12, w, s * l + 0.12, WHITE_LINE);
+        line(b, s * w - 0.12, -l, s * w + 0.12, l, WHITE_LINE);
+        // the area before the goal, and the floor in it
+        line(b, -gw - 5.0, s * (l - 12.0) - 0.1, gw + 5.0, s * (l - 12.0) + 0.1, WHITE_LINE);
+        for x in [-gw - 5.0, gw + 5.0] {
+            let (a, c) = (s * (l - 12.0), s * l);
+            line(b, x - 0.1, a.min(c), x + 0.1, a.max(c), WHITE_LINE);
+        }
+        let (a, c) = (s * l, s * (l + gd));
+        line(b, -gw, a.min(c), gw, a.max(c), mul(t, 0.55));
+        // its frame
+        for x in [-gw, gw] {
+            b.geo().tube(vec3(x, 0.0, s * l), vec3(x, gh, s * l), 0.22, 0.22, 10, t, 0.35);
+            b.geo().tube(vec3(x, gh, s * l), vec3(x, gh * 0.9, s * (l + gd)), 0.10, 0.10, 6, t, 0.4);
+            b.geo().tube(vec3(x, 0.0, s * (l + gd)), vec3(x, gh * 0.9, s * (l + gd)), 0.10, 0.10, 6, t, 0.4);
+        }
+        b.geo().tube(vec3(-gw, gh, s * l), vec3(gw, gh, s * l), 0.22, 0.22, 10, t, 0.35);
+        b.geo().tube(vec3(-gw, gh * 0.9, s * (l + gd)), vec3(gw, gh * 0.9, s * (l + gd)), 0.10, 0.10, 6, t, 0.4);
+    }
+    // circle in the middle
+    for i in 0..48 {
+        let at = |k: i32, r: f32| { let (s, c) = (k as f32 / 48.0 * std::f32::consts::TAU).sin_cos(); vec3(s * r, 0.05, c * r) };
+        b.geo().quad([at(i, 9.1), at(i + 1, 9.1), at(i + 1, 8.9), at(i, 8.9)], WHITE_LINE, 0.8);
+    }
+    // posts and beams
+    let posts = 10;
+    for i in 0..=posts {
+        let z = -l + 2.0 * l * i as f32 / posts as f32;
+        for x in [-w - 0.1, w + 0.1] {
+            b.geo().tube(vec3(x, 0.0, z), vec3(x, h, z), 0.12, 0.10, 8, STEEL, 0.4);
+        }
+        if i % 2 == 0 {
+            b.geo().tube(vec3(-w, h, z), vec3(w, h, z), 0.05, 0.05, 6, STEEL, 0.4);
+        }
+    }
+    for x in [-w, -w * 0.5, w * 0.5, w] {
+        for z in [-l - 0.1, l + 0.1] {
+            b.geo().tube(vec3(x, 0.0, z), vec3(x, h, z), 0.12, 0.10, 8, STEEL, 0.4);
+        }
+    }
+    for y in [h * 0.5, h] {
+        for s in [-1.0f32, 1.0] {
+            b.geo().tube(vec3(s * w, y, -l), vec3(s * w, y, l), 0.06, 0.06, 6, STEEL, 0.4);
+            b.geo().tube(vec3(-w, y, s * l), vec3(w, y, s * l), 0.06, 0.06, 6, STEEL, 0.4);
+        }
+    }
+    // boards at the foot of the net
+    let boards = [rgb(0.12, 0.30, 0.55), rgb(0.88, 0.88, 0.86), rgb(0.80, 0.16, 0.12), rgb(0.10, 0.11, 0.13), rgb(0.93, 0.70, 0.12)];
+    for i in 0..20 {
+        let z = -l + 2.5 + 5.0 * i as f32;
+        for s in [-1.0f32, 1.0] {
+            let c = boards[(i * 3 + (s > 0.0) as usize * 2) % 5];
+            b.geo().block(vec3(s * (w + 0.28), 0.55, z), vec3(0.05, 0.50, 2.45), 0.0, c);
+            for k in 0..3 {
+                let light = c.r + c.g + c.b > 1.5;
+                let ink = if light { rgb(0.10, 0.12, 0.16) } else { WHITE_LINE };
+                b.geo().block(vec3(s * (w + 0.225), 0.55, z - 1.2 + 1.2 * k as f32), vec3(0.012, 0.16, 0.42 - 0.1 * k as f32), 0.0, ink);
+            }
+        }
+    }
+    for s in [-1.0f32, 1.0] {
+        b.stand(vec3(s * (w + 14.0), 0.0, -24.0), s * -1.571 + std::f32::consts::PI, 20.0, 9);
+        b.stand(vec3(s * (w + 14.0), 0.0, 24.0), s * -1.571 + std::f32::consts::PI, 20.0, 9);
+        for z in [-54.0, 54.0] {
+            b.mast(s * (w + 9.0), z, 27.0);
+        }
+    }
+    // the net: a wire every so often, so thin that one looks through it
+    let mut net = Geo::default();
+    let wire = Color::new(0.75, 0.78, 0.80, 0.34);
+    let mut sheet = |o: Vec3, u: Vec3, v: Vec3, gap: f32, t: f32| {
+        let (nu, nv) = ((u.length() / gap).round() as i32, (v.length() / gap).round() as i32);
+        let (du, dv) = (u.normalize() * t, v.normalize() * t);
+        for i in 0..=nu {
+            let p = o + u * (i as f32 / nu as f32);
+            net.quad([p - du, p + du, p + du + v, p - du + v], wire, 0.6);
+        }
+        for i in 0..=nv {
+            let p = o + v * (i as f32 / nv as f32);
+            net.quad([p - dv, p - dv + u, p + dv + u, p + dv], wire, 0.6);
+        }
+    };
+    for s in [-1.0f32, 1.0] {
+        sheet(vec3(s * w, 0.0, -l), Vec3::Z * 2.0 * l, Vec3::Y * h, 1.25, 0.012);
+        for x in [-w, gw] {
+            sheet(vec3(x, 0.0, s * l), Vec3::X * (w - gw), Vec3::Y * h, 1.25, 0.012);
+        }
+        sheet(vec3(-gw, gh, s * l), Vec3::X * 2.0 * gw, Vec3::Y * (h - gh), 1.25, 0.012);
+        // the nets of the goals are finer
+        let back = s * (l + gd);
+        sheet(vec3(-gw, 0.0, back), Vec3::X * 2.0 * gw, Vec3::Y * gh * 0.9, 0.5, 0.014);
+        sheet(vec3(-gw, gh, s * l), Vec3::X * 2.0 * gw, vec3(0.0, -gh * 0.1, s * gd), 0.5, 0.014);
+        for x in [-gw, gw] {
+            sheet(vec3(x, 0.0, s * l), Vec3::Z * s * gd, Vec3::Y * gh * 0.95, 0.5, 0.014);
+        }
+    }
+    sheet(vec3(-w, h, -l), Vec3::X * 2.0 * w, Vec3::Z * 2.0 * l, 2.5, 0.012);
+    net
+}
+
+fn pasture(b: &mut Build) {
+    let at = |pen: u8, ahead: f32, across: f32| {
+        let (s, c) = pen_angle(pen).sin_cos();
+        vec2(ahead * s + across * c, ahead * c - across * s)
+    };
+    let (near, far, half) = PEN;
+    for p in 0..PENS {
+        let col = PEN_COL[p as usize];
+        // around the pasture: between this mouth and the next one
+        let gap = (half / near).asin();
+        let (a0, a1) = (pen_angle(p) + gap, pen_angle(p + 1) + if p + 1 == PENS { std::f32::consts::TAU } else { 0.0 } - gap);
+        let n = 9;
+        for i in 0..n {
+            let q = |k: i32| { let a = a0 + (a1 - a0) * k as f32 / n as f32; vec2(a.sin(), a.cos()) * near };
+            b.fence(q(i), q(i + 1), WOOD);
+        }
+        // three sides of the pen, in its colour
+        let paint = Color::new(col.r * 0.7 + 0.12, col.g * 0.7 + 0.12, col.b * 0.7 + 0.12, 1.0);
+        for s in [-half, half] {
+            b.fence(at(p, near, s), at(p, far, s), paint);
+        }
+        b.fence(at(p, far, -half), at(p, far, half), paint);
+        // straw floor and a shelter at the back
+        let q = |a: f32, s: f32, y: f32| { let v = at(p, a, s); vec3(v.x, y, v.y) };
+        for i in 0..5 {
+            for k in 0..5 {
+                let (a, s) = (near + (far - near) * i as f32 / 5.0, -half + 2.0 * half * k as f32 / 5.0);
+                let c = mul(STRAW, 0.72 + 0.25 * noise(i + p as i32 * 9, k));
+                b.geo().quad([q(a, s, 0.04), q(a + 2.2, s, 0.04), q(a + 2.2, s + 2.0, 0.04), q(a, s + 2.0, 0.04)], c, 0.95);
+            }
+        }
+        let yaw = pen_angle(p);
+        for s in [-half + 0.3, half - 0.3] {
+            for a in [far + 0.4, far + 4.0] {
+                let v = q(a, s, 1.4);
+                b.geo().block(v, vec3(0.09, 1.4, 0.09), yaw, WOOD);
+                b.pole(v.x, v.z, 0.14, 2.8);
+            }
+        }
+        b.geo().quad([q(far - 0.2, -half - 0.3, 3.2), q(far - 0.2, half + 0.3, 3.2), q(far + 4.6, half + 0.3, 2.6), q(far + 4.6, -half - 0.3, 2.6)], paint, 0.75);
+        b.geo().quad([q(far - 0.2, -half - 0.3, 3.05), q(far - 0.2, half + 0.3, 3.05), q(far - 0.2, half + 0.3, 3.25), q(far - 0.2, -half - 0.3, 3.25)], WHITE_LINE, 0.75);
+        b.geo().quad([q(far + 4.2, -half, 0.0), q(far + 4.2, half, 0.0), q(far + 4.2, half, 2.65), q(far + 4.2, -half, 2.65)], mul(WOOD, 0.9), 0.85);
+        let (v, w) = (at(p, far + 4.2, -half), at(p, far + 4.2, half));
+        b.wall(v, w, 2.7);
+        // two flags at the mouth show from afar whose it is
+        for s in [-half, half] {
+            let v = q(near, s, 0.0);
+            b.geo().tube(v, v + Vec3::Y * 6.0, 0.07, 0.05, 8, WHITE_LINE, 0.5);
+            let d = q(near, s + 1.9 * s.signum(), 0.0) - v;
+            b.geo().quad([v + Vec3::Y * 4.7, v + d + Vec3::Y * 4.7, v + d + Vec3::Y * 5.9, v + Vec3::Y * 5.9], col, 0.8);
+            b.pole(v.x, v.z, 0.12, 6.0);
+        }
+    }
+    // a trough and some straw in the middle ring
+    for i in 0..6 {
+        let a = i as f32 * 1.047 + 0.2;
+        let r = 42.0 + 14.0 * noise(i, 1);
+        let (p, d) = (vec2(a.sin() * r, a.cos() * r), vec2(a.cos(), -a.sin()));
+        if i % 3 == 0 {
+            let yaw = a + 0.4;
+            b.geo().block(vec3(p.x, 0.28, p.y), vec3(1.4, 0.28, 0.42), yaw, rgb(0.50, 0.50, 0.49));
+            b.geo().block(vec3(p.x, 0.55, p.y), vec3(1.28, 0.02, 0.32), yaw, rgb(0.10, 0.16, 0.18));
+        } else {
+            b.geo().tube(vec3(p.x - d.x * 0.6, 0.62, p.y - d.y * 0.6), vec3(p.x + d.x * 0.6, 0.62, p.y + d.y * 0.6), 0.62, 0.62, 16, mul(STRAW, 0.9), 0.95);
+            b.pole(p.x, p.y, 0.7, 1.2);
+        }
+    }
+}
+
+/// How far the side of a ramp runs out.
+fn skirt(h: f32) -> f32 {
+    0.4 + h * 0.8
+}
+
+/// The track itself, its edge and what marks its corners.
+fn track(b: &mut Build, c: &film::Course, dirt: bool) -> Geo {
+    let mut g = Geo::default();
+    let m = c.path.len();
+    let half = c.half + 0.4;
+    let at = |i: usize, side: f32, y: f32| {
+        let p = c.path[i % m];
+        vec3(p[0] + p[2].cos() * side, y, p[1] - p[2].sin() * side)
+    };
+    const ACROSS: usize = 9;
+    for i in 0..=m {
+        let h = c.ground(i as f32 * c.ds);
+        let next = c.ground((i + 1) as f32 * c.ds);
+        let p = c.path[i % m];
+        let n = (vec3(0.0, 1.0, 0.0) + vec3(p[2].sin(), 0.0, p[2].cos()) * ((next - h) / c.ds)).normalize();
+        for k in 0..ACROSS {
+            let (s, y, kk) = match k {
+                0 => (-half - skirt(h), -0.05, 0.75),
+                8 => (half + skirt(h), -0.05, 0.75),
+                _ => {
+                    let u = (k as f32 - 4.0) / 3.0;
+                    // ruts, or the dark lines the drifters have painted
+                    let rut = 0.5 + 0.5 * (u * 7.0 + (i as f32 * 0.07).sin()).cos();
+                    (u * half, h + 0.045 + if dirt { 0.05 * u.abs() } else { 0.0 }, if dirt { 0.78 + 0.22 * rut } else { 0.92 - 0.42 * (p[3].abs() * 16.0).min(1.0) * rut })
+                }
+            };
+            let v = at(i, s, y);
+            let base = if dirt { rgb(0.98, 0.82, 0.62) } else { rgb(0.62, 0.62, 0.64) };
+            let k2 = kk * (0.93 + 0.14 * noise(i as i32 / 3, k as i32));
+            g.vert(v, vec2(v.x, v.z) / 5.0, mul(base, k2), n, if dirt { 0.92 } else { 0.72 });
+        }
+    }
+    for i in 0..m {
+        for k in 0..ACROSS - 1 {
+            let a = (i * ACROSS + k) as u16;
+            let w = ACROSS as u16;
+            g.i.extend([a, a + 1, a + w + 1, a, a + w + 1, a + w]);
+        }
+    }
+    if dirt {
+        for j in &c.jumps {
+            // marked edges, and straw beside the take-off
+            let i = (j.s / c.ds) as usize;
+            for s in [-1.0f32, 1.0] {
+                let side = half + skirt(j.h) + 0.7;
+                for k in [0, 6, 12] {
+                    let v = at(i + k, s * side, 0.0);
+                    b.geo().tube(v, v + Vec3::Y * 1.5, 0.04, 0.03, 5, WHITE_LINE, 0.5);
+                    b.geo().tri([v + Vec3::Y * 1.5, v + Vec3::Y * 0.95, v + Vec3::Y * 1.22 + (at(i + k + 1, s * side, 0.0) - v)], rgb(0.92, 0.42, 0.06), 0.8);
+                }
+                let (p, q) = (at(i + (j.up + 2.0) as usize, s * (side + 0.5), 0.0), at(i + (j.up + j.top) as usize, s * (side + 0.5), 0.0));
+                b.bales(vec2(p.x, p.z), vec2(q.x, q.z), 1);
+            }
+        }
+    }
+    // the corners: kerbs inside, a barrier outside
+    let mut i = 0;
+    while i < m {
+        let k = c.path[i][3];
+        if k.abs() < 0.03 {
+            i += 1;
+            continue;
+        }
+        let (inner, outer) = (-k.signum(), k.signum());
+        if !dirt {
+            for (s, wide) in [(inner, 0.75), (outer, 0.6)] {
+                let col = if i / 2 % 2 == 0 { rgb(0.80, 0.10, 0.08) } else { WHITE_LINE };
+                let (a, d) = (s * half, s * (half + wide));
+                let (p, q, r, t) = (at(i, a, 0.07), at(i + 1, a, 0.07), at(i + 1, d, 0.11), at(i, d, 0.11));
+                b.geo().quad(if s > 0.0 { [p, t, r, q] } else { [p, q, r, t] }, col, 0.6);
+            }
+        }
+        // pieces of 6 m, where the other parts of the track leave room
+        if i % 6 == 0 && k.abs() > 0.045 {
+            let side = outer * (half + 3.2);
+            let (p, q) = (at(i, side, 0.0), at(i + 6, side, 0.0));
+            let free = [p, q].iter().all(|v| c.nearest(v.x, v.z).1.abs() > half + 2.4);
+            if free {
+                if dirt { b.bales(vec2(p.x, p.z), vec2(q.x, q.z), 1) } else { b.tyres(vec2(p.x, p.z), vec2(q.x, q.z)) }
+            }
+        }
+        i += 1;
+    }
+    // start and finish
+    let (p, q) = (at(3, -half - 1.4, 0.0), at(3, half + 1.4, 0.0));
+    b.gantry(p, q, if dirt { 5.6 } else { 5.0 }, if dirt { rgb(0.90, 0.38, 0.05) } else { rgb(0.10, 0.12, 0.16) });
+    for r in 0..3 {
+        for k in 0..14 {
+            let (s0, s1) = (-half + half * k as f32 / 7.0, -half + half * (k + 1) as f32 / 7.0);
+            let y = 0.09 + if dirt { 0.05 } else { 0.0 };
+            let f = |i: f32, s: f32| at(2, s, y).lerp(at(3, s, y), i);
+            let (u, w) = (r as f32 * 0.6, (r + 1) as f32 * 0.6);
+            b.geo().quad([f(u, s0), f(u, s1), f(w, s1), f(w, s0)], if (k + r) % 2 == 0 { WHITE_LINE } else { rgb(0.05, 0.05, 0.06) }, 0.8);
+        }
+    }
+    // the paddock behind the start straight
+    let cols = [rgb(0.80, 0.12, 0.10), rgb(0.12, 0.34, 0.72), rgb(0.93, 0.62, 0.08), rgb(0.15, 0.52, 0.28)];
+    for i in 0..4 {
+        let x = -42.0 + i as f32 * 28.0;
+        b.tent(x, 126.0, 0.0, cols[i]);
+        b.van(x + 8.0, 127.0, if i % 2 == 0 { 0.1 } else { -0.15 }, if i % 2 == 0 { WHITE_LINE } else { mul(cols[i], 0.9) });
+    }
+    b.stand(vec3(-64.0, 0.0, 112.0), -0.45, 11.0, 7);
+    b.stand(vec3(64.0, 0.0, 112.0), 0.45, 11.0, 7);
+    g
+}
+
+/// All of it but the ground: without a texture, the track, and what one sees
+/// through.
+fn build(game: u8) -> (Build, Option<Geo>, Option<Geo>) {
+    let mut b = Build { g: Vec::new(), walls: Vec::new(), poles: Vec::new() };
+    let (mut road, mut net) = (None, None);
+    match game {
+        BALL => net = Some(cage(&mut b)),
+        GOATS => pasture(&mut b),
+        DRIFT | BIKES => road = film::course(game).map(|c| track(&mut b, c, game == BIKES)),
+        _ => meadow(&mut b),
+    }
+    (b, road, net)
+}
+
+/// Half a rotor away from it a multirotor touches something.
+fn reach(d: &Drone) -> f32 {
+    if is_wing(d.class) { 0.35 } else { (QUAD_ARM + PROP_R) * DRONE_SPECS[d.class].vis_scale.max(0.6) }
+}
+
+/// Pushes it out along `n` and lets it bounce; `soft` things don't break it.
+pub fn bump(d: &mut Drone, n: Vec3, deep: f32, against: Vec3, back: f32, soft: bool) {
+    d.pos += n * deep;
+    let into = -(d.vel - against).dot(n);
+    if into <= 0.0 {
+        return;
+    }
+    d.vel += n * into * (1.0 + back);
+    if into > CRASH_GROUND_V && !soft {
+        d.crash(into, n);
+    } else if into > 0.5 {
+        d.ev_bump = true;
+        d.ev_pan = d.pan_from_normal(n);
+    }
+}
+
+impl Arena {
+    /// For the world that was just entered.
+    pub async fn load(game: u8) -> Arena {
+        let (b, road, net) = build(game);
+        let mut meshes: Vec<StaticMesh> = b.g.into_iter().chain(net).map(|g| StaticMesh::new(&g.mesh())).collect();
+        if let Some(road) = road {
+            let t = load_ground_texture(track_texture(game).unwrap()).await;
+            meshes.push(StaticMesh::new(&Mesh { texture: Some(t), ..road.mesh() }));
+        }
+        Arena { game, meshes, walls: b.walls, poles: b.poles }
+    }
+
+    /// Without what is only seen.
+    #[cfg(test)]
+    pub fn solid(game: u8) -> Arena {
+        let (b, ..) = build(game);
+        Arena { game, meshes: Vec::new(), walls: b.walls, poles: b.poles }
+    }
+
+    /// Height of a ramp here, above the ground of the map.
+    pub fn ramp(&self, p: Vec3) -> f32 {
+        let Some(c) = film::course(self.game).filter(|c| !c.jumps.is_empty() && p.y < 4.0) else { return 0.0 };
+        let (s, side) = c.nearest(p.x, p.z);
+        let h = c.ground(s);
+        let half = c.half + 0.4;
+        h * ((half + skirt(h) - side.abs()) / skirt(h)).clamp(0.0, 1.0)
+    }
+
+    /// After a step of its flight: what of the arena is in its way.
+    pub fn collide(&self, d: &mut Drone, rides: &[film::Ride]) {
+        if d.crash_t > 0.0 {
+            return;
+        }
+        let r = reach(d);
+        if self.game == BALL {
+            // nets on all sides, those of the goals behind their mouths
+            let [w, h, l] = PITCH;
+            let [gw, gh, gd] = GOAL;
+            let inside = d.pos.z.abs() > l - r + 0.02 && d.pos.x.abs() < gw && d.pos.y < gh;
+            let (lx, ly, lz) = if inside { (gw, gh, l + gd) } else { (w, h, l) };
+            for (i, lim) in [(0, lx), (2, lz)] {
+                let over = d.pos[i].abs() - (lim - r);
+                if over > 0.0 {
+                    let mut n = Vec3::ZERO;
+                    n[i] = -d.pos[i].signum();
+                    bump(d, n, over.min(60.0), Vec3::ZERO, 0.25, true);
+                }
+            }
+            let over = d.pos.y - (ly - r);
+            if over > 0.0 {
+                bump(d, Vec3::NEG_Y, over, Vec3::ZERO, 0.25, true);
+            }
+        }
+        let ramp = self.ramp(d.pos);
+        if ramp > 0.0 && d.pos.y < ramp + 0.06 {
+            let e = 0.4;
+            let slope = |o: Vec3| (self.ramp(d.pos + o) - self.ramp(d.pos - o)) / (2.0 * e);
+            let n = vec3(-slope(Vec3::X * e), 1.0, -slope(Vec3::Z * e)).normalize();
+            bump(d, n, (ramp + 0.06 - d.pos.y) * n.y, Vec3::ZERO, 0.2, false);
+        }
+        let p = vec2(d.pos.x, d.pos.z);
+        for o in &self.poles {
+            if d.pos.y > o.top {
+                continue;
+            }
+            // cones are thinner further up
+            let thick = if o.r > 1.2 { o.r * (1.0 - 0.75 * d.pos.y / o.top) } else { o.r };
+            let off = p - o.at;
+            let deep = thick + r - off.length();
+            if deep > 0.0 {
+                let n = off.normalize_or(Vec2::X);
+                // cloth gives way
+                bump(d, vec3(n.x, 0.0, n.y), deep, Vec3::ZERO, 0.3, o.r > 1.2);
+            }
+        }
+        let from = d.from.map(|f| vec2(f.0.x, f.0.z)).filter(|f| f.distance_squared(p) < 36.0).unwrap_or(p);
+        for w in &self.walls {
+            if d.pos.y > w.top + 0.05 {
+                continue;
+            }
+            let ab = w.b - w.a;
+            let u = ((p - w.a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
+            let off = p - (w.a + ab * u);
+            let n = vec2(-ab.y, ab.x).normalize_or(Vec2::X);
+            // the side it came from
+            let was = (from - w.a).dot(n);
+            let now = (p - w.a).dot(n);
+            let through = was * now < 0.0 && (0.001..0.999).contains(&u);
+            let deep = if through { r + 0.05 + off.length() } else { r + 0.05 - off.length() };
+            if deep > 0.0 {
+                let n = if through { n * was.signum() } else { off.normalize_or(n) };
+                // from above it lands on it
+                if w.top - d.pos.y < 0.25 && d.vel.y < 0.0 {
+                    bump(d, Vec3::Y, w.top + 0.06 - d.pos.y, Vec3::ZERO, 0.2, false);
+                } else {
+                    bump(d, vec3(n.x, 0.0, n.y), deep, Vec3::ZERO, 0.3, false);
+                }
+            }
+        }
+        for ride in rides {
+            let c = Vec3::from(ride.pos);
+            if c.distance_squared(d.pos) > 25.0 {
+                continue;
+            }
+            let (half, up) = if self.game == DRIFT { (vec3(0.93, 0.62, 2.2), 0.68) } else { (vec3(0.28, 0.85, 0.95), 1.0) };
+            let q = Quat::from_rotation_y(ride.yaw + ride.slide);
+            let l = q.conjugate() * (d.pos - c - Vec3::Y * up);
+            let over = half + r - l.abs();
+            if over.min_element() > 0.0 {
+                let mut n = Vec3::ZERO;
+                let i = if over.x <= over.y && over.x <= over.z { 0 } else if over.y <= over.z { 1 } else { 2 };
+                n[i] = if l[i] < 0.0 { -1.0 } else { 1.0 };
+                let v = vec3(-ride.yaw.sin(), 0.0, -ride.yaw.cos()) * ride.speed;
+                bump(d, q * n, over[i], v, 0.3, false);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arenas_have_free_starts_and_a_level_middle() {
+        for game in 0..GAMES as u8 {
+            let look = enter(ARENAS[game as usize]);
+            assert!(active() && look != ARENAS[game as usize]);
+            assert!((0..360).all(|a| level(LEVEL_R * (a as f32).sin(), LEVEL_R * (a as f32).cos(), 40.0) == 0.0));
+            assert_eq!(level(500.0, 0.0, 40.0), 40.0);
+            let a = Arena::solid(game);
+            for side in 0..8 {
+                for k in 0..32 {
+                    let (x, z, _) = start(game, side, k);
+                    let mut d = Drone::new();
+                    d.pos = vec3(x, 0.3, z);
+                    a.collide(&mut d, &[]);
+                    assert!(d.pos.distance(vec3(x, 0.3, z)) < 0.01, "{game} {side} {k}: {x} {z}");
+                    assert!(x.hypot(z) < AREA_R[game as usize], "{game} {k}");
+                }
+            }
+            let (b, road, net) = build(game);
+            let n: usize = b.g.iter().map(|g| g.v.len()).sum();
+            println!("{}: {n} vertices, road {:?}, net {:?}, {} walls, {} poles", ARENAS[game as usize], road.map(|g| g.v.len()), net.map(|g| g.v.len()), a.walls.len(), a.poles.len());
+            assert!(n < 160_000 && b.g.iter().all(|g| g.v.len() < 65_000));
+        }
+        enter("Paris");
+        assert!(!active() && level(0.0, 0.0, 7.0) == 7.0 && !taken(Vec3::ZERO, 1.0) && !bare(0.0, 0.0));
+    }
+
+    #[test]
+    fn walls_hold_and_ramps_carry() {
+        // through a fence, into the net, onto a ramp
+        let a = Arena::solid(GOATS);
+        let w = a.walls[0];
+        let mid = (w.a + w.b) * 0.5;
+        let dir = mid.normalize();
+        for v in [3.0f32, 20.0] {
+            let mut d = Drone::new();
+            let p = mid - dir * 1.0;
+            (d.pos, d.vel) = (vec3(p.x, 0.6, p.y), vec3(dir.x, 0.0, dir.y) * v);
+            for _ in 0..60 {
+                d.from = Some((d.pos, d.rot));
+                d.pos += d.vel / 60.0;
+                a.collide(&mut d, &[]);
+            }
+            assert!(vec2(d.pos.x, d.pos.z).length() < mid.length(), "{v}");
+            assert_eq!(d.crash_t > 0.0, v > 5.0);
+        }
+        let a = Arena::solid(BALL);
+        let mut d = Drone::new();
+        (d.pos, d.vel) = (vec3(0.0, 15.0, -40.0), vec3(3.0, 0.0, -30.0));
+        for _ in 0..200 {
+            d.pos += d.vel / 60.0;
+            a.collide(&mut d, &[]);
+            assert!(d.pos.z.abs() < PITCH[2] && d.pos.x.abs() < PITCH[0]);
+        }
+        assert!(d.crash_t <= 0.0);
+        (d.pos, d.vel) = (vec3(0.0, 2.0, -40.0), vec3(0.0, 0.0, -10.0));
+        for _ in 0..120 {
+            d.pos += d.vel / 60.0;
+            a.collide(&mut d, &[]);
+        }
+        assert!(d.pos.z.abs() < PITCH[2] + GOAL[2]);
+        let a = Arena::solid(BIKES);
+        let c = film::course(BIKES).unwrap();
+        let j = c.jumps[0];
+        let top = c.path[((j.s + j.up + 2.0) / c.ds) as usize];
+        assert!((a.ramp(vec3(top[0], 1.0, top[1])) - j.h).abs() < 0.05);
+        let mut d = Drone::new();
+        (d.pos, d.vel) = (vec3(top[0], j.h - 0.5, top[1]), vec3(0.0, -2.0, 0.0));
+        a.collide(&mut d, &[]);
+        assert!(d.pos.y > j.h && d.vel.y > 0.0 && d.crash_t <= 0.0);
+    }
+}

@@ -30,6 +30,7 @@ mod jpeg;
 mod loadout;
 mod local;
 mod maps;
+mod minigames;
 mod nature;
 mod near;
 mod net;
@@ -657,6 +658,10 @@ fn load_real_map_uncached(world: &str) -> Option<std::sync::Arc<RealMap>> {
 }
 
 fn real_map_for(world: &str) -> Option<std::sync::Arc<RealMap>> {
+    // an arena only borrows the looks of a map
+    if minigames::arena::active() {
+        return None;
+    }
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static CACHE: OnceLock<Mutex<HashMap<String, Option<std::sync::Arc<RealMap>>>>> = OnceLock::new();
@@ -1962,7 +1967,9 @@ fn real_map_world_bounds(rm: &RealMap) -> (f32, f32, f32, f32) {
 fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh, Terrain) {
     const N: usize = 250;
     const HALF: f32 = 1000.0;
-    const ZC: f32 = -430.0;
+    // the middle; an arena has it at the origin
+    #[allow(non_snake_case)]
+    let ZC: f32 = -430.0 - minigames::arena::shift();
     let rm = real_map_for(&pal.world);
     let (ox, oz, sx, sz) = if let Some(ref rm) = rm {
         real_map_world_bounds(rm)
@@ -2079,7 +2086,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 let hd2 = (x - 70.0) * (x - 70.0) + (z + 350.0) * (z + 350.0);
                 y -= 10.0 * (-hd2 / (2.0 * 80.0 * 80.0)).exp();
             }
-            h[j * (N + 1) + i] = y;
+            h[j * (N + 1) + i] = minigames::arena::level(x, z, y);
         }
     }
     // Fjordland: raise an island dome so the sea slab (-9.9 m) surrounds
@@ -7743,6 +7750,9 @@ fn obstacle_profile(world: &str, kind: WorldKind) -> ObstacleProfile {
 /// slabs, ponds and buildings all reject it, while the Fjordland sea
 /// slab, which lies under the island, doesn't.
 fn scatter_blocked(p: Vec3, r: f32, landmarks: &[Landmark], structs: &[Prop]) -> bool {
+    if minigames::arena::taken(p, r) {
+        return true;
+    }
     let hit = |c: Vec3, half: Vec3, margin: f32| {
         (p.x - c.x).abs() < half.x + r && (p.z - c.z).abs() < half.z + r && p.y < c.y + half.y + margin
     };
@@ -11199,7 +11209,7 @@ enum Kit {
 }
 
 fn build_freestyle(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Prop> {
-    if solid::active() {
+    if solid::active() || minigames::arena::active() {
         return Vec::new();
     }
     let th = struct_theme(&pal.world);
@@ -15393,7 +15403,7 @@ async fn main() {
         places::leave();
         let (mut g, c, mut t) = build_terrain(ground, if pal.snow { &cliff_snow } else { &cliff_tex }, pal);
         placement::settle_gates(gs, &t);
-        let (pad, pad_yaw) = pad_for_world(&pal.world, gs, &t);
+        let (pad, pad_yaw) = minigames::arena::pad_at().unwrap_or_else(|| pad_for_world(&pal.world, gs, &t));
         set_active_pad(pad, pad_yaw);
         eprintln!(
             "terrain gv={} gi={} cv={} ci={} pad={:?}",
@@ -15403,6 +15413,11 @@ async fn main() {
             c.indices.len(),
             pad
         );
+        if minigames::arena::active() {
+            nature::tint_ground(&mut g, pal, &t);
+            let rocks = build_rocks(&t, &[], &[]);
+            return (g, StaticMesh::new(&c), t, rocks, Vec::new());
+        }
         let mut marks = build_world_landmarks(pal, &mut t, gs, pad);
         placement::sync_relief(&mut g, &t);
         let spots = if pal.open { build_freestyle(pal.seed, pal, &t) } else { Vec::new() };
@@ -15745,8 +15760,11 @@ async fn main() {
     if std::env::var("TRYP_MENUNW").is_ok() {
         menu_sub = 2;
     }
-    let worlds: Vec<WorldEntry> =
+    let mut worlds: Vec<WorldEntry> =
         serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
+    // the arenas of the mini games follow; only those can be flown there
+    let maps_n = worlds.len();
+    worlds.extend(minigames::arena::entries());
     // Issue #2 (PI half): the packaged subLevels store no per-checkpoint
     // transforms, so the gate polyline is derived from the shipped course
     // family itself. TRYP_GATEEXPORT=<path> dumps every (world, course) line
@@ -15754,7 +15772,7 @@ async fn main() {
     if let Some(path) = std::env::var("TRYP_GATEEXPORT").ok() {
         let mut all: serde_json::Map<String, serde_json::Value> =
             serde_json::Map::new();
-        for w in &worlds {
+        for w in &worlds[..maps_n] {
             for course in w.races.iter().chain(w.challenges.iter()) {
                 let pal = palette_for(&w.world);
                 let seed = course_seed(&w.world, course);
@@ -15785,7 +15803,7 @@ async fn main() {
     let world_names: Vec<String> = worlds.iter().map(|w| pretty_world(&w.world)).collect();
     // map lists are filtered by side of the race/freestyle split
     let wl_of = |free: bool| -> Vec<usize> {
-        worlds
+        worlds[..maps_n]
             .iter()
             .enumerate()
             .filter(|(_, w)| is_free(&w.world) == free || !w.races.is_empty() && races_too(&w.world))
@@ -15801,7 +15819,7 @@ async fn main() {
                 .unwrap_or(0);
         }
     };
-    sel_world = sel_world.min(worlds.len() - 1);
+    sel_world = sel_world.min(maps_n - 1);
     // QUICK RACE flies the real QuarryMaster route by default, like the
     // TRYP_NOMENU boot; index 0 of QuarryValley's list is LittleCorridor
     let mut sel_course: usize = sel_course.take().unwrap_or_else(|| {
@@ -17181,7 +17199,7 @@ async fn main() {
                                 let h = (tick as u64)
                                     .wrapping_mul(6364136223846793005)
                                     >> 33;
-                                sel_world = (h as usize) % worlds.len();
+                                sel_world = (h as usize) % maps_n;
                                 race_world(&mut sel_world);
                                 let cl = course_list(&worlds[sel_world]);
                                 sel_course = ((h >> 8) as usize % cl.len()).min(cl.len() - 1);
@@ -17378,7 +17396,10 @@ async fn main() {
                 trick_dirty = false;
                 trick_pop = 0.0;
                 challenge_missed = false;
-                sel_world = sel_world.min(worlds.len() - 1);
+                // an arena is only there for its game
+                if sel_world >= maps_n && !(mp_client.is_some() && mp_mode == net::proto::MINI) {
+                    sel_world = 0;
+                }
                 let w = &worlds[sel_world];
                 let cl = course_list(w);
                 let mut course = cl[sel_course.min(cl.len() - 1)].clone();
@@ -17403,8 +17424,10 @@ async fn main() {
                         voxel::prepare(&mut block_field).await;
                     }
                 }
-                ground = load_ground(&w.world, Some(ground)).await;
-                cur_pal = palette_for(&w.world);
+                // the map whose looks it has: its own, except for an arena
+                let looks = minigames::arena::enter(&w.world);
+                ground = load_ground(&looks, Some(ground)).await;
+                cur_pal = palette_for(&looks);
                 cur_pal.open = race_mode == 1;
                 apply_time_of_day(&mut cur_pal, set_tod);
                 cur_pal.seed = course_seed(&w.world, &course);

@@ -570,7 +570,7 @@ impl Room {
         self.mini.unfair = None;
         let last = |bot: bool| {
             let all = self.players.iter().filter(move |(_, p)| p.mine.side == from && p.bot.is_some() == bot);
-            all.min_by_key(|(&id, p)| (since(now, p.mine.joined), id)).map(|x| *x.0)
+            all.min_by_key(|x| (since(now, x.1.mine.joined), *x.0)).map(|x| *x.0)
         };
         let mv = if bots { last(true).or_else(|| last(false)) } else { last(false) };
         if let Some(p) = mv.and_then(|id| self.players.get_mut(&id)) {
