@@ -809,7 +809,7 @@ pub struct NetClient {
     pub peers: BTreeMap<u16, Peer>,
     pub vote: Option<Vote>,
     pub my_vote: Option<usize>,
-    epoch: u8,
+    pub epoch: u8,
     since: u32,
     /// epoch and map this game has loaded
     loaded: Option<(u8, String)>,
@@ -840,6 +840,11 @@ pub struct NetClient {
     /// the bots and their levels, and the player whose game flies them
     pub bots: Vec<(u16, u8)>,
     bot_host: u16,
+}
+
+/// A map in the list of a vote.
+fn ballot(map: &str) -> String {
+    map.to_uppercase() + if crate::maps::gone(map).is_some() { " (NOT IN THE GAME)" } else { "" }
 }
 
 impl NetClient {
@@ -1563,7 +1568,7 @@ impl NetClient {
             for i in 0..3 {
                 let ry = vy + 22.0 + i as f32 * 21.0;
                 let col = if self.my_vote == Some(i) { GREEN } else { WHITE };
-                draw_text(&format!("[{}]  {}", i + 1, v.candidates[i].to_uppercase()), x + 16.0, ry, 17.0, col);
+                draw_text(&format!("[{}]  {}", i + 1, ballot(&v.candidates[i])), x + 16.0, ry, 17.0, col);
                 draw_text(&v.votes[i].to_string(), x + 270.0, ry, 17.0, col);
             }
             if pics > 0.0 {
@@ -1573,6 +1578,9 @@ impl NetClient {
     }
 
     fn state_text(&self) -> (String, Color) {
+        if let Some(gone) = self.map_to_load().and_then(crate::maps::gone) {
+            return (gone, AMBER);
+        }
         if self.is_solo() {
             ("OFFLINE AGAINST BOTS".into(), GREEN)
         } else if self.online() {
@@ -1669,7 +1677,7 @@ impl NetClient {
                 draw_rectangle(bx, y - 12.0, bw, 13.0, Color::new(0.12, 0.16, 0.22, 1.0));
                 draw_rectangle(bx, y - 12.0, bw * frac, 13.0, if mine { Color::new(0.45, 1.0, 0.6, 0.9) } else { Color::new(0.35, 0.72, 0.95, 0.85) });
                 let col = if mine { GREEN } else { WHITE };
-                draw_text(&format!("[{}] {}", i + 1, v.candidates[i].to_uppercase()), px + 18.0, y, 16.0, col);
+                draw_text(&format!("[{}] {}", i + 1, ballot(&v.candidates[i])), px + 18.0, y, 16.0, col);
                 draw_text(&format!("{}/{}", v.votes[i], v.needed), bx + bw + 12.0, y, 15.0, col);
             }
             if pics > 0.0 {
@@ -1934,12 +1942,12 @@ mod tests {
             needed: 1,
         };
         c.my_vote = Some(1);
-        c.message(2.0, vote(2, "Disney"));
-        assert_eq!((c.map_to_load(), c.my_vote), (Some("Disney"), None));
-        c.loaded("Disney", &[]);
+        c.message(2.0, vote(2, "Petra"));
+        assert_eq!((c.map_to_load(), c.my_vote), (Some("Petra"), None));
+        c.loaded("Petra", &[]);
         // the same map again after a server restart is loaded afresh
-        c.message(3.0, vote(1, "Disney"));
-        assert_eq!(c.map_to_load(), Some("Disney"));
+        c.message(3.0, vote(1, "Petra"));
+        assert_eq!(c.map_to_load(), Some("Petra"));
         c.id = 0;
         assert_eq!(c.map_to_load(), None, "offline the pilot flies on");
     }

@@ -7,7 +7,7 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 
 What you get:
 
-- 26 maps: racing circuits and freestyle spots based on real locations, plus
+- 22 maps: racing circuits and freestyle spots based on real locations, plus
   Block World, a map made of one-metre blocks, and three real places built from
   open survey data: the Landwasser Viaduct, the cliffs of Étretat and Petra
   ([how they were made, and credits](docs/PLACES.md))
@@ -480,11 +480,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   7.35, only tiny index-like pockets at 0x0 / 0x640 / 0x4ba80).
 
 ## Done since parking
-- Disney castle banners (#114): cloth banners hang off the four castle
-  turrets (rod + three cloth segments in the castle palette) and stream
-  downwind with the same droop/flutter law as the windsocks, so they read
-  the WIND preset: limp in calm air, lifted and fluttering harder as the
-  wind rises. Identified headless via TRYP_BANNERDBG ("banner: turrets 4").
 - Analog VTX rework (user report): the glitch overlay was one thin rolling
   line; it is now a real 5.8 GHz analogue look - per-frame grain that
   thickens as the link degrades, a haze wash that lifts the blacks, rainbow
@@ -500,7 +495,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   spawn on open ground; the camera is clamped above the ground surface so
   the near plane can no longer clip through the floor and show the far side
   (the upside-down see-through). SanCarlo harbour rebuilt (dug basin, one
-  water body, terraced houses, quay, casino, yachts), Paris / Disney /
+  water body, terraced houses, quay, casino, yachts), Paris /
   Fjordland and the shared city kit rebuilt with detailed buildings
   (facades, mansard roofs, window bands, shopfronts) instead of plain
   blocks, Fjordland gets an island dome plus a painted village, and trees
@@ -542,9 +537,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   Twelve worlds now place landmark kits built from those names - Alizol tank
   yard + warehouse, CementFactory silos + kiln stack, IronMine headframe + pit
   rim, Rudersdorf village + church, Stadium floodlights + goal + wood fence,
-  61RA sport plots, Forges furnaces + vault, OderTwins twin stacks + bridge,
-  MegaBando cages + stalls, ChinaRace arch bridge, Luminy pool, Bardwell
-  hangar + grange + trees.
+  Forges furnaces + vault, OderTwins twin stacks + bridge,
+  MegaBando cages + stalls, ChinaRace arch bridge, Luminy pool.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
   alpha-blended billboards at altitude that drift with the WIND preset
   direction, wrap around the camera (parallax) and fade out between the
@@ -575,7 +569,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   RANKED, QUICK TRYP, row defaults) stay on the racing side.
 - Real-location signatures on the freestyle side: each freestyle world
   carries one recognisable landmark on top of its family kit - Paris
-  Eiffel Tower, Disney fairytale castle, SanCarlo harbour with yachts and
+  Eiffel Tower, SanCarlo harbour with yachts and
   casino, WinterMood ski jump, AlpineRide rock castle, DesertLostTemple
   ruined colonnade, QuarryValley crane.
 - Horizon rings are per-world now: every map used to end in the same
@@ -661,7 +655,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   (L_Luminy ubulk, 256x256 at offset 9132032) from `data/chinacourse_height.f32`
   and `data/luminy_height.f32`; `real_height` generalised to
   `sample_height(grid, w, x, sz)` and `Palette.height` selects the plane.
-  IronMine / Bardwell / MegaBando / CementFactory / OderTwins ubulks scanned
+  IronMine / MegaBando / CementFactory / OderTwins ubulks scanned
   dead (no smooth fp16 plane: rowdiff 0.00, p8 = p80 = 0) and stay procedural. Both worlds verified in shotbox with their own hill
   silhouettes.
 - Per-world ground surfaces: every world now renders a real BaseColor
@@ -1220,8 +1214,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   |---|---|---|---|
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
   | Forges, OderTwins, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
-  | AlpineRide, Stadium, Luminy, Disney, Bardwell, MegaBando, Festival | 6 | 85 | grass / dirt fields |
-  | Paris, Rudersdorf, CementFactory, 61RA | 8 | 64 | asphalt, concrete slabs |
+  | AlpineRide, Stadium, Luminy, MegaBando | 6 | 85 | grass / dirt fields |
+  | Paris, Rudersdorf, CementFactory | 8 | 64 | asphalt, concrete slabs |
   | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
   | QuarryValley | 12 | 43 | blasted rock floor, 1-3 m fractures |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
@@ -1234,7 +1228,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Open: a screenshot-measured calibration needs original-game captures
   (3 distances per world). Drop them in the repo and the table can be
   refined. Texture problems seen while checking: `ground_alizol.png` is a
-  foliage card atlas, and forges / odertwins / 61ra / cement show
+  foliage card atlas, and forges / odertwins / cement show
   smeared mirrored bands (2:1 sources squeezed to 512x512), which read as
   streaks at grazing angles.
 
@@ -1696,13 +1690,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Hook: TRYP_TRAIN_T=<s> pins the train clock for headless shots. The log line `rail: crossing at ...` gives the spot.
 - Test: one train per period, arms fully down when the train arrives, lamps flashing beforehand, the crossing open and dark otherwise, the track at right angles to the leg, and the track mesh fits u16.
 
-## Round 70: the Bardwell hangar opens up (#43)
-
-- The hangar used to be a solid steel box, so nothing you park inside could ever be seen. It is now an open-front shell - back wall, two sides, a lintel over the doorway and a roof slab - and inside it sit a green charging pad with a white landing mark and one parked quad with four rotor discs, astern of the pad.
-- Every box goes through the same landmark put() path, so terrain height and course meander apply exactly as they do to every other structure.
-- Hook: TRYP_HANGARDBG=1 prints the pad's world position.
-- Test: the pad and the quad sit inside the open shell, the shell has a back and two sides but an open front, and every box stays under u16 and above ground.
-
 ## Round 71: detailed city facades and roof crowns (#216)
 
 - Near detail: city buildings within 150 m of the camera get real windows on the faces turned toward you.
@@ -2003,3 +1990,11 @@ about 4 m, tiny whoops hardly do anything.
 
 `TRYP_WASH_LOW=0.3` pins the quad 0.3 m above ground, water or roof (1 means
 1.2 m, 1.0 is 1 m), with `TRYP_AT=x,y,z` over that place.
+
+## Maps that were taken out
+
+Bardwell, 61RA, Disney and Festival are no longer in the game. The other maps
+keep their number (`TRYP_WIDX` takes a number or a name; the old numbers 8, 15,
+17 and 18 are the first map), the list is in `src/maps.rs`. On an older server
+that is still on one of them the game says so and stays connected, to vote for
+another map or to leave. Records and ghosts of these maps stay on the disk.
