@@ -403,5 +403,14 @@
   "challenges": [],
   "spots": [],
   "challenge_targets": {}
+ },
+ {
+  "world": "CollegeCampus",
+  "races": [
+   "CollegeCampus_Loop"
+  ],
+  "challenges": [],
+  "spots": [],
+  "challenge_targets": {}
  }
 ]

@@ -280,6 +280,9 @@ pub async fn fetch_world(world: &str) {
     if super::places::is(world) {
         files.extend([".hgt", "_far.hgt", ".json"].map(|e| format!("data/places/{world}{e}")));
     }
+    if world == super::places::CAMPUS {
+        files.push(format!("data/places/{world}_signs.png"));
+    }
     fetch(&files, "LOADING WORLD").await;
 }
 
