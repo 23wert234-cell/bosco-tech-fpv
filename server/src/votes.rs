@@ -1,13 +1,12 @@
 //! The shared map of a room and the vote for the next one.
 use std::collections::HashMap;
 
-pub const MAPS: [&str; 26] = [
+pub const MAPS: [&str; 22] = [
     "QuarryValley", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
-    "Forges", "Stadium", "Alizol", "Bardwell", "CementFactory",
-    "Luminy", "MegaBando", "Paris", "Disney", "Festival",
-    "Rudersdorf", "ChinaRace", "61RA", "IronMine", "OderTwins",
-    "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser", "Etretat",
-    "Petra",
+    "Forges", "Stadium", "Alizol", "CementFactory", "Luminy",
+    "MegaBando", "Paris", "Rudersdorf", "ChinaRace", "IronMine",
+    "OderTwins", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
+    "Etretat", "Petra",
 ];
 
 /// Maps made anew: their old name inside the game and the new one. A new map

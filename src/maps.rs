@@ -12,6 +12,40 @@ const W: f32 = 480.0;
 const H: f32 = 270.0;
 const EDGE: Color = Color::new(0.45, 1.0, 0.6, 0.55);
 
+/// Maps that were taken out, with the number they had: the numbers of the
+/// others (`TRYP_WIDX`) stay as they are, and older servers may still be on one.
+const REMOVED: [(usize, &str); 4] = [(8, "Bardwell"), (15, "61RA"), (17, "Disney"), (18, "Festival")];
+
+/// Row in worlds.json of the world with this number or name; the first if it
+/// is gone.
+pub fn row(which: &str) -> usize {
+    match which.parse::<usize>() {
+        Ok(n) if REMOVED.iter().any(|r| r.0 == n) => 0,
+        Ok(n) => n - REMOVED.iter().filter(|r| r.0 < n).count(),
+        Err(_) => {
+            let which = if old_wanted() { which } else { local::name_now(which) };
+            world_list().iter().position(|w| w.world == which).unwrap_or(0)
+        }
+    }
+}
+
+/// `TRYP_OLD_MAPS=1`: maps that were made anew as they were before.
+pub fn old_wanted() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return false;
+    #[cfg(not(target_arch = "wasm32"))]
+    std::env::var_os("TRYP_OLD_MAPS").is_some()
+}
+
+/// What to tell who meets this map on an older server.
+pub fn gone(world: &str) -> Option<String> {
+    // the map was made anew, the server still has the old one
+    if local::name_now(world) != world && !old_wanted() {
+        return Some(format!("THIS SERVER IS TOO OLD FOR {}", pretty_world(world)));
+    }
+    REMOVED.iter().any(|r| r.1 == world).then(|| format!("{} IS NO LONGER IN THE GAME", world.to_uppercase()))
+}
+
 enum Pic {
     Coming(Load),
     /// and since when
@@ -95,7 +129,7 @@ pub fn draw(world: &str, r: Rect, name: bool) {
         matches!(pic, Pic::Missing)
     });
     if missing {
-        let (t, size) = ("NO PICTURE YET", if r.w < 200.0 { 13 } else { 18 });
+        let (t, size) = (if gone(world).is_some() { "NOT IN THE GAME" } else { "NO PICTURE YET" }, if r.w < 200.0 { 13 } else { 18 });
         let tw = measure_text(t, None, size, 1.0).width;
         draw_text(t, r.x + (r.w - tw) * 0.5, r.y + r.h * 0.5, size as f32, Color::new(0.55, 0.65, 0.72, 1.0));
     }
@@ -220,8 +254,25 @@ mod tests {
     }
 
     #[test]
+    fn removed_maps_leave_a_gap() {
+        let worlds: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+        let name = |n: usize| worlds[row(&n.to_string())].world.as_str();
+        let numbers = [(0, "QuarryValley"), (7, "Alizol"), (9, "CementFactory"), (14, "IronMine"), (16, "Paris"), (19, "SpecialBeef"), (22, "BlockWorld"), (25, "Petra")];
+        assert!(numbers.iter().all(|&(n, w)| name(n) == w && worlds[row(w)].world == w));
+        for (n, w) in REMOVED {
+            assert_eq!(name(n), "QuarryValley");
+            assert!(gone(w).is_some() && !crate::local::MAPS.contains(&w) && worlds.iter().all(|e| e.world != w));
+            assert!(!std::path::Path::new(&path(w).unwrap()).exists());
+        }
+        for w in crate::local::MAPS {
+            assert!(gone(w).is_none() && worlds.iter().any(|e| e.world == w), "{w}");
+        }
+        assert_eq!(worlds.len(), crate::local::MAPS.len());
+    }
+
+    #[test]
     fn only_our_files_are_opened() {
-        assert_eq!(path("61RA").as_deref(), Some("assets/previews/61RA.jpg"));
+        assert_eq!(path("Paris").as_deref(), Some("assets/previews/Paris.jpg"));
         assert!(["", "../x", "a/b", "a.b", "a b"].iter().all(|w| path(w).is_none()));
         assert!(read("assets/previews/nothing.jpg").is_none());
     }
