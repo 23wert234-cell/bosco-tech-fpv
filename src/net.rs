@@ -112,7 +112,7 @@ impl Profile {
 
     pub fn arena(&self) -> &'static str {
         let maps = crate::local::MAPS;
-        maps.iter().find(|m| **m == self.map).unwrap_or(&maps[0])
+        maps.iter().find(|m| **m == crate::local::name_now(&self.map)).unwrap_or(&maps[0])
     }
 
     /// The menu SOLO > DOGFIGHT.
@@ -1563,7 +1563,7 @@ impl NetClient {
             for i in 0..3 {
                 let ry = vy + 22.0 + i as f32 * 21.0;
                 let col = if self.my_vote == Some(i) { GREEN } else { WHITE };
-                draw_text(&format!("[{}]  {}", i + 1, v.candidates[i].to_uppercase()), x + 16.0, ry, 17.0, col);
+                draw_text(&format!("[{}]  {}", i + 1, crate::local::name_shown(&v.candidates[i]).to_uppercase()), x + 16.0, ry, 17.0, col);
                 draw_text(&v.votes[i].to_string(), x + 270.0, ry, 17.0, col);
             }
             if pics > 0.0 {
@@ -1598,7 +1598,7 @@ impl NetClient {
         let (state, accent) = self.state_text();
         panel(px, py, pw, ph, accent);
         let title = if self.is_solo() { "SOLO" } else { "MULTIPLAYER" };
-        draw_text(&format!("{title}  ·  {}  ·  {}", mode_name(self.mode), world.to_uppercase()), px + 18.0, py + 30.0, 22.0, WHITE);
+        draw_text(&format!("{title}  ·  {}  ·  {}", mode_name(self.mode), crate::local::name_shown(world).to_uppercase()), px + 18.0, py + 30.0, 22.0, WHITE);
         let who = if self.is_solo() { state } else { format!("{}  ·  {}  ·  {state}", self.host, self.pilots()) };
         draw_text(&who, px + 18.0, py + 52.0, 15.0, accent);
         let cols = [px + 18.0, px + 190.0, px + 256.0, px + 318.0, px + 416.0, px + pw - 76.0];
@@ -1669,7 +1669,7 @@ impl NetClient {
                 draw_rectangle(bx, y - 12.0, bw, 13.0, Color::new(0.12, 0.16, 0.22, 1.0));
                 draw_rectangle(bx, y - 12.0, bw * frac, 13.0, if mine { Color::new(0.45, 1.0, 0.6, 0.9) } else { Color::new(0.35, 0.72, 0.95, 0.85) });
                 let col = if mine { GREEN } else { WHITE };
-                draw_text(&format!("[{}] {}", i + 1, v.candidates[i].to_uppercase()), px + 18.0, y, 16.0, col);
+                draw_text(&format!("[{}] {}", i + 1, crate::local::name_shown(&v.candidates[i]).to_uppercase()), px + 18.0, y, 16.0, col);
                 draw_text(&format!("{}/{}", v.votes[i], v.needed), bx + bw + 12.0, y, 15.0, col);
             }
             if pics > 0.0 {

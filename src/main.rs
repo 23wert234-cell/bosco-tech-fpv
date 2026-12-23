@@ -300,6 +300,27 @@ struct WorldEntry {
 }
 const WORLDS_JSON: &str = include_str!("../data/worlds.json");
 
+/// All maps, in the order of their numbers. `TRYP_OLD_MAPS=1` puts those that
+/// were made anew back to what they were, to compare; not for online flights.
+fn world_list() -> Vec<WorldEntry> {
+    #[allow(unused_mut)]
+    let mut l: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var_os("TRYP_OLD_MAPS").is_some() {
+        for e in old_worlds() {
+            if let Some(w) = l.iter_mut().find(|w| w.world == local::name_now(&e.world)) {
+                *w = e;
+            }
+        }
+    }
+    l
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn old_worlds() -> Vec<WorldEntry> {
+    serde_json::from_str(include_str!("../data/worlds_old.json")).expect("data/worlds_old.json")
+}
+
 /// Per-world look: sky, ground tint, cliff tint, terrain noise phase. The
 /// asset packs ship no colour table we could anchor to, so these are
 /// inferred from the world names and promo shots; QuarryValley's dusty
@@ -1563,6 +1584,7 @@ fn races_too(world: &str) -> bool {
 }
 
 fn pretty_world(s: &str) -> String {
+    let s = local::name_shown(s);
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if c.is_ascii_uppercase() && i > 0 && !out.ends_with(' ') {
@@ -4831,7 +4853,10 @@ fn list_ghosts(wings: bool) -> Vec<(String, f32)> {
             }
             if let Ok(txt) = std::fs::read_to_string(e.path()) {
                 if let Ok(g) = serde_json::from_str::<Ghost>(&txt) {
-                    if wing::record_course(&g.course).1 == wings && seen.insert(g.course.clone()) {
+                    // (those of a map that was made anew have no gates to fly any more)
+                    let world = g.course.split('/').next().unwrap_or("");
+                    let gone = local::name_now(world) != world && std::env::var_os("TRYP_OLD_MAPS").is_none();
+                    if !gone && wing::record_course(&g.course).1 == wings && seen.insert(g.course.clone()) {
                         out.push((g.course.clone(), g.time));
                     }
                 }
@@ -15745,8 +15770,7 @@ async fn main() {
     if std::env::var("TRYP_MENUNW").is_ok() {
         menu_sub = 2;
     }
-    let worlds: Vec<WorldEntry> =
-        serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
+    let worlds = world_list();
     // Issue #2 (PI half): the packaged subLevels store no per-checkpoint
     // transforms, so the gate polyline is derived from the shipped course
     // family itself. TRYP_GATEEXPORT=<path> dumps every (world, course) line
@@ -16274,7 +16298,11 @@ async fn main() {
             mp.poll(if paused && mp.is_solo() { 0.0 } else { dt });
             let wanted = mp.map_to_load().map(|m| worlds.iter().position(|w| w.world == m).ok_or(m));
             if let Some(Err(m)) = wanted {
-                mp_notice_txt = format!("UPDATE THE GAME TO FLY ON {}", m.to_uppercase());
+                mp_notice_txt = if local::name_now(m) == m {
+                    format!("UPDATE THE GAME TO FLY ON {}", m.to_uppercase())
+                } else {
+                    format!("THIS SERVER IS TOO OLD FOR {}", pretty_world(m))
+                };
                 mp_notice_t = 1.0;
             }
             if let Some(Ok(wi)) = wanted {
@@ -16286,7 +16314,7 @@ async fn main() {
                 spectate = false;
                 photo = false;
                 start_race = true;
-                mp_notice_txt = format!("MAP  {}", worlds[wi].world.to_uppercase());
+                mp_notice_txt = format!("MAP  {}", pretty_world(&worlds[wi].world));
                 mp_notice_t = 2.6;
                 eprintln!("mp: synced world to {}", worlds[wi].world);
             }
@@ -24032,6 +24060,20 @@ mod challenge99_tests {
 
     fn worlds() -> Vec<WorldEntry> {
         serde_json::from_str(WORLDS_JSON).unwrap()
+    }
+
+    #[test]
+    fn remade_maps_keep_their_number_and_name() {
+        let (now, old) = (worlds(), old_worlds());
+        assert_eq!(old.len(), local::REMADE.len());
+        assert!(now.iter().all(|w| local::name_now(&w.world) == w.world));
+        for o in old {
+            let w = now.iter().find(|w| w.world == local::name_now(&o.world)).expect("in the list");
+            assert_eq!(pretty_world(&w.world), pretty_world(&o.world));
+            assert!(w.world != o.world && w.races.len() >= o.races.len(), "{}: fewer courses", w.world);
+            // their records must not meet either
+            assert!(!course_list(w).iter().any(|c| c != "FREESTYLE" && course_list(&o).contains(c)), "{}: a course kept its name", w.world);
+        }
     }
 
     #[test]
