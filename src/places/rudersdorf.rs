@@ -353,6 +353,7 @@ pub fn plan() -> Plan {
         stream: Vec::new(),
         stream_w: 0.0,
         map: Vec::new(),
+        roofs: None,
         pad,
     }
 }

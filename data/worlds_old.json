@@ -8,5 +8,17 @@
   "challenges": [],
   "spots": [],
   "challenge_targets": {}
+ },
+ {
+  "world": "Paris",
+  "races": [
+   "Freefalling",
+   "MarsRampage",
+   "eiffelDive",
+   "roadToEiffel"
+  ],
+  "challenges": [],
+  "spots": [],
+  "challenge_targets": {}
  }
 ]

@@ -329,12 +329,12 @@
   "challenge_targets": {}
  },
  {
-  "world": "Paris",
+  "world": "ParisSeine",
   "races": [
-   "Freefalling",
-   "MarsRampage",
-   "eiffelDive",
-   "roadToEiffel"
+   "Paris_TowerDive",
+   "Paris_SeineBridges",
+   "Paris_ChampDeMars",
+   "Paris_Rooftops"
   ],
   "challenges": [],
   "spots": [],
