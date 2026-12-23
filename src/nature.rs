@@ -1163,7 +1163,7 @@ pub struct LawnRing {
 }
 pub const LAWN: [LawnRing; 2] = [
     LawnRing { side: 8.0, density: [0.0, 0.0, 5.0, 8.0, 18.0], reach: [0.0, 0.0, 15.0, 22.0, 34.0], card: 0.14 },
-    LawnRing { side: 4.0, density: [0.0, 0.0, 30.0, 46.0, 80.0], reach: [0.0, 0.0, 6.5, 8.5, 12.0], card: 0.075 },
+    LawnRing { side: 4.0, density: [0.0, 0.0, 55.0, 95.0, 140.0], reach: [0.0, 0.0, 6.5, 8.5, 12.0], card: 0.06 },
 ];
 
 /// What the ground scatter has to respect.
@@ -1282,10 +1282,12 @@ fn build_turf(ctx: &GroundCtx, r: &mut Rng, (x0, z0): (f32, f32), size: f32, n: 
         }
         let up = ctx.terr.normal(x, z);
         let h = t.blade * (1.0 + t.uneven * (1.3 * tall - 0.55));
-        let w = card * (0.7 + 0.6 * tone) * if t.uneven < 0.6 { 1.0 } else { 1.7 };
+        let w = card * (0.7 + 0.6 * tone) * if t.blade < 0.02 { 0.45 } else if t.uneven < 0.6 { 1.0 } else { 1.7 };
         let shade = (0.42 + 0.58 * lit(x, z)) * (0.88 + 0.24 * tone);
-        let hi = t.color.map(|c| c * 1.95 * shade);
-        let lo = t.color.map(|c| c * 1.15 * shade);
+        // (a nap shows more of its feet)
+        let k = if t.blade < 0.02 { 1.25 } else { 1.0 };
+        let hi = t.color.map(|c| c * 1.95 * k * shade);
+        let lo = t.color.map(|c| c * 1.15 * k * shade);
         // which half of the picture, and how much of its width
         let (v0, v1) = if t.uneven < 0.6 { (6.0, 123.0) } else { (134.0, 251.0) };
         let long = w / h.max(0.01) * 0.5 * (v1 - v0) / 117.0;
