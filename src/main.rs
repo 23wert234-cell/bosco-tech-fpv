@@ -2907,9 +2907,6 @@ struct Opts {
     /// live battery voltage sag & pack drain
     #[serde(default = "default_true")]
     batt_sim: bool,
-    /// full steering without throttle in the air (src/motors.rs)
-    #[serde(default = "default_true")]
-    airmode: bool,
     /// optical rounded FPV goggle bezel & vignette
     #[serde(default = "default_true")]
     goggle: bool,
@@ -3262,7 +3259,6 @@ fn opts_defaults() -> Opts {
         dyn_fov: true,
         prop_dmg: true,
         batt_sim: true,
-        airmode: true,
         goggle: true,
         drone_class: default_drone_class(),
         drone_build: DroneBuild::default(),
@@ -14855,7 +14851,6 @@ async fn main() {
     let mut set_dyn_fov = od.dyn_fov;
     let mut set_prop_dmg = od.prop_dmg;
     let mut set_batt_sim = od.batt_sim;
-    let mut set_airmode = od.airmode;
     let mut set_goggle = od.goggle;
     let mut set_drone_class = od.drone_class.min(DRONE_SPECS.len() - 1);
     let mut set_drone_build = od.drone_build.clamped();
@@ -14955,7 +14950,6 @@ async fn main() {
         set_dyn_fov = o.dyn_fov;
         set_prop_dmg = o.prop_dmg;
         set_batt_sim = o.batt_sim;
-        set_airmode = o.airmode;
         set_goggle = o.goggle;
         set_drone_class = o.drone_class.min(DRONE_SPECS.len() - 1);
         set_drone_build = o.drone_build.clamped();
@@ -15029,7 +15023,6 @@ async fn main() {
                 dyn_fov: set_dyn_fov,
                 prop_dmg: set_prop_dmg,
                 batt_sim: set_batt_sim,
-                airmode: set_airmode,
                 goggle: set_goggle,
                 drone_class: class,
                 drone_build: build,
@@ -15858,7 +15851,6 @@ async fn main() {
                     "RECALIBRATE     {}",
                     if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
                 ),
-                format!("AIRMODE         {}", onoff(set_airmode)),
             ];
             let drone_rows: Vec<String> = vec![
                 format!("DRONE SIZE/WT   {}", DRONE_SPECS[set_drone_class].name),
@@ -16590,7 +16582,6 @@ async fn main() {
                     (9, 2) => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
                     (9, 3) => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
                     (9, 4) => set_invert = !set_invert,
-                    (9, 8) => set_airmode = !set_airmode,
                     (10, 0) => set_drone_class = up(set_drone_class, DRONE_SPECS.len(), dir),
                     (10, 1) => set_drone_build.frame_style = up(set_drone_build.frame_style, FRAME_STYLE_NAMES.len(), dir),
                     (10, 2) => set_drone_build.frame_col = up(set_drone_build.frame_col, FRAME_COL_NAMES.len(), dir),
@@ -17660,7 +17651,7 @@ async fn main() {
                 }
                 let others = mp_client.iter().flat_map(|mp| mp.wakes());
                 drone.feel(dt, near.boxes.iter().copied(), &water, others);
-                drone.mot.airmode = set_airmode || demo || rth != Rth::Off;
+                drone.mot.airmode = true;
                 drone.update(
                     dt,
                     f_pit,
@@ -21225,9 +21216,6 @@ async fn main() {
                 let x = if in_drone_gar { list_x } else { cw / 2.0 - 120.0 };
                 draw_text(hint, x, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
             }
-            if menu_sub == 9 && menu_sel == 8 {
-                draw_text(motors::AIRMODE_HINT, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
-            }
             // issue #124: tell the pilot what the capture list wants
             if menu_tab == 4 && menu_sub == 6 {
                 let hint = if bind_sel.is_some() {
@@ -22096,12 +22084,6 @@ mod tests {
         let js = r#"{"wind":1,"rate":1,"audio":3,"expo":2,"fov":2,"sens":5,"dz":2,"sticks":true,"invert":true,"music":true}"#;
         let o: Opts = serde_json::from_str(js).unwrap();
         assert!(o.minimap);
-        // no airmode in it is ON, as on most real quads, and it comes back as it was saved
-        assert!(o.airmode);
-        for airmode in [true, false] {
-            let js = serde_json::to_string(&Opts { airmode, ..opts_defaults() }).unwrap();
-            assert_eq!(serde_json::from_str::<Opts>(&js).unwrap().airmode, airmode);
-        }
     }
 
     #[test]
@@ -25885,7 +25867,7 @@ mod realism_collision_rt_tests {
     fn options_categories_and_pilot_settings_defaults_are_valid() {
         let d = opts_defaults();
         assert_eq!(CAM_TILTS[d.cam_tilt], 25.0);
-        assert!(d.dyn_fov && d.prop_dmg && d.batt_sim && d.goggle && d.airmode);
+        assert!(d.dyn_fov && d.prop_dmg && d.batt_sim && d.goggle);
         assert_eq!(OSD_MODE_NAMES[d.osd_mode], "FULL");
     }
 }

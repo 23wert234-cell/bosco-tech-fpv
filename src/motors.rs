@@ -40,8 +40,6 @@ const GRIP: f32 = 0.5;
 const OVER: f32 = 0.35;
 const TURTLE_RATE: f32 = 5.0;
 
-pub const AIRMODE_HINT: &str = "ON: FULL PITCH, ROLL AND YAW IN THE AIR EVEN WITHOUT THROTTLE";
-
 const IDLE: f32 = RPM_IDLE / RPM_FULL;
 
 /// Which way more thrust of a motor turns the quad. Hubs as in
@@ -54,7 +52,8 @@ pub struct Motors {
     pub u: [f32; 4],
     /// `Drone::rpm` as this left it: whoever sets that sets all motors
     seen: f32,
-    /// the pilot's setting, and whether it has come on in this flight
+    /// the flight controller has airmode (all in the game do; tests compare),
+    /// and whether it has come on in this flight
     pub airmode: bool,
     up: bool,
     /// what it stands or lies on (normal), the ground and anything else

@@ -1989,13 +1989,16 @@ drag of the propellers and is weaker.
 
 ![Turn rate against throttle, and the motors in a roll](docs/pr/motors.jpg)
 
+The green line is how the game flies; the orange one is the same quad without
+airmode, for comparison.
+
 - Turning needs throttle. From hover up a 5" rolls at 90 % of the full rate
   after 45 ms, a tiny whoop after 25 ms, the X-class after 130 ms. With less
-  throttle it takes longer. Without throttle and with airmode off there is next
-  to nothing: a quad that turns goes on turning until the motors pull again.
-- OPTIONS > CONTROLS > AIRMODE (ON at first) keeps all of the steering in the
-  air without throttle, as Betaflight's airmode does. It comes on with the
-  first throttle after take-off and goes off on the ground.
+  throttle the motors alone would take longer, and at none do next to nothing.
+- In the air the flight controller raises the motors for that, so all of the
+  steering is there without throttle too, as with Betaflight's airmode (on by
+  default there). It comes on with the first throttle after take-off and goes
+  off on the ground.
 - At full throttle steering takes a little of the climb. An empty pack or
   cracked props weaken it. Disarmed, empty or crashed nothing steers.
 - On the ground it stands on its feet: the sticks do nothing without throttle,
