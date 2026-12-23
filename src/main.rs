@@ -16,6 +16,7 @@ use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 mod aero;
 mod airframe;
 mod alarms;
+mod backdrop;
 mod boom;
 mod bots;
 #[cfg(not(target_arch = "wasm32"))]
@@ -8300,7 +8301,8 @@ fn draw_obstacle_lod(o: &Obstacle, pal: &Palette, dist_sq: f32, cube: &mut dyn F
 /// of cubes; the cubes, their colours and their order are the ones
 /// `draw_obstacle_lod` emits.
 struct ObstacleMesh {
-    verts: StaticVertices,
+    /// crates in planks, barriers in concrete
+    verts: [StaticVertices; 2],
     /// per obstacle and LOD: first cube, cube count
     spans: Vec<[(u32, u32); 3]>,
     key: ObstacleKey,
@@ -8343,16 +8345,19 @@ fn bake_obstacles(obstacles: &[Obstacle], pal: &Palette) -> (Vec<(Vec3, Vec3, Co
 }
 
 impl ObstacleMesh {
-    fn new(obstacles: &[Obstacle], pal: &Palette, key: ObstacleKey) -> Self {
+    fn new(obstacles: &[Obstacle], pal: &Palette, key: ObstacleKey, tex: &facade::Surfaces) -> Self {
         let (cubes, spans) = bake_obstacles(obstacles, pal);
-        let verts: Vec<Vertex> = cubes.iter().flat_map(|&(c, sz, col)| cube_vertices(c, sz, col)).collect();
-        ObstacleMesh { verts: StaticVertices::new(&verts, None), spans, key }
+        let verts = [true, false].map(|crates| {
+            let verts: Vec<Vertex> = cubes.iter().flat_map(|&(c, sz, col)| facade::thing(c, sz, col, crates)).collect();
+            StaticVertices::new(&verts, Some(tex.of(crates).clone()))
+        });
+        ObstacleMesh { verts, spans, key }
     }
     /// append the indices of one obstacle at one LOD
     fn push(&self, i: usize, lod: usize, out: &mut Vec<u32>) {
         let (first, n) = self.spans[i][lod];
         for c in first..first + n {
-            out.extend(CUBE_INDICES.iter().map(|&k| c * 24 + k as u32));
+            out.extend((0..6).flat_map(|f| [0, 1, 2, 0, 2, 3].map(|k| c * 24 + f * 4 + k)));
         }
     }
 }
@@ -11333,8 +11338,15 @@ void main() {
             + vec2(macro_n, mid_n) * 0.42;
         vec2 pB = vec2(wpos.x * 0.391 + wpos.z * 0.920, -wpos.x * 0.920 + wpos.z * 0.391) * (ts * 0.41)
             + vec2(mid_n, -macro_n) * 0.38;
-        vec4 tA = texture2D(Texture, pA);
-        vec4 tB = texture2D(Texture, pB);
+        // far away the photo once more, much larger: its repeats don't show
+        float wide = smoothstep(140.0, 420.0, d);
+        vec4 tA = texture2D(Texture, wide < 1.0 ? pA : pB * 0.21);
+        vec4 tB = wide < 1.0 ? texture2D(Texture, pB) : tA;
+        if (wide > 0.0 && wide < 1.0) {
+            vec4 tW = texture2D(Texture, pB * 0.21);
+            tA = mix(tA, tW, wide);
+            tB = mix(tB, tW, wide);
+        }
         float lA = dot(tA.rgb, vec3(0.299, 0.587, 0.114));
         float lB = dot(tB.rgb, vec3(0.299, 0.587, 0.114));
         float w = clamp(macro_n * 0.65 + mid_n * 0.35 + (lA - lB) * 0.28, 0.0, 1.0);
@@ -11952,7 +11964,7 @@ fn load_additive_material(depth_test: macroquad::miniquad::Comparison) -> Option
 
 /// Cloud billboards per frame. Sparse on purpose: the original sky reads
 /// open, not overcast.
-const CLOUD_N: u32 = 26;
+const CLOUD_N: u32 = 15;
 /// Half-width of the wrap box the billboards live in, metres.
 const CLOUD_R: f32 = 2600.0;
 /// Drift speed multiplier on top of WIND_MS * preset: clouds at 12 m/s
@@ -11979,7 +11991,7 @@ fn cloud_base(i: u32) -> (Vec3, f32) {
     let a = i as f32 * 2.3999632;
     let rad = 500.0 + 1900.0 * cloud_hash(i, 1);
     let y = 300.0 + 340.0 * cloud_hash(i, 2);
-    let size = 150.0 + 230.0 * cloud_hash(i, 3);
+    let size = 260.0 + 330.0 * cloud_hash(i, 3);
     (Vec3::new(a.cos() * rad, y, a.sin() * rad), size)
 }
 
@@ -12005,10 +12017,9 @@ fn cloud_sun_fade(dir: Vec3, sun: Vec3) -> f32 {
     ((0.97 - dir.dot(sun)) / 0.11).clamp(0.0, 1.0)
 }
 
-/// Soft unlit cloud puff, generated at boot: smooth radial falloff modulated
-/// by two sine octaves so silhouettes read lumpy, not circular. White RGB,
-/// alpha in the falloff.
-fn cloud_image() -> Image {
+/// Soft round puff for dust, spray and smoke: white, alpha falling off to the
+/// rim, a little lumpy.
+fn puff_image() -> Image {
     const N: u32 = 128;
     let mut img = Image::gen_image_color(N as u16, N as u16, Color::new(1.0, 1.0, 1.0, 1.0));
     for y in 0..N {
@@ -12033,8 +12044,14 @@ fn cloud_image() -> Image {
     img
 }
 
+fn make_puff_texture() -> Texture2D {
+    let t = Texture2D::from_image(&puff_image());
+    t.set_trilinear_mipmaps();
+    t
+}
+
 fn make_cloud_texture() -> Texture2D {
-    let t = Texture2D::from_image(&cloud_image());
+    let t = Texture2D::from_image(&backdrop::cloud_image());
     t.set_trilinear_mipmaps();
     t
 }
@@ -12366,6 +12383,7 @@ fn build_clouds(
     t: f32,
     wind_mult: f32,
     sun: Vec3,
+    tint: Vec3,
     tex: &Texture2D,
     frustum: &Frustum,
 ) -> Mesh {
@@ -12384,7 +12402,7 @@ fn build_clouds(
     order.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (_, i, c) in order {
         let (_base, size) = cloud_base(i);
-        let h = size * 0.55;
+        let h = size * 0.52;
         let d = c - cam_pos;
         let dist = d.length();
         if !frustum.sees(c, size) {
@@ -12395,18 +12413,21 @@ fn build_clouds(
             continue; // culled behind the sun direction
         }
         // near fade so billboards do not pop as the camera crosses them
-        let alpha = 0.55 * fade * ((dist - 150.0) / 300.0).clamp(0.0, 1.0);
+        let alpha = 0.92 * fade * ((dist - 150.0) / 300.0).clamp(0.0, 1.0);
         if alpha <= 0.003 {
             continue;
         }
         let r2 = right0 * (size * 0.5);
         let u2 = up0 * (h * 0.5);
-        let col = Color::new(1.0, 1.0, 1.0, alpha);
+        let col = Color::new(tint.x, tint.y, tint.z, alpha);
         let b = vs.len() as u16;
+        let k = backdrop::KINDS as f32;
+        let cell = vec2((i % 2) as f32, (i / 2 % 2) as f32) / k;
+        let flip = if i % 3 == 0 { -1.0 } else { 1.0 };
         for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             vs.push(Vertex::new2(
                 c + r2 * du + u2 * dv,
-                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
+                cell + vec2((du * flip + 1.0) * 0.5, (1.0 - dv) * 0.5) / k,
                 col,
             ));
         }
@@ -12553,64 +12574,6 @@ fn build_dust(
         indices: is,
         texture: Some(tex.clone()),
     }
-}
-
-/// Far horizon silhouettes (issue #79): two ridge rings around the basin
-/// centre at 1.5x and 2.2x the 1 km world radius, so every world has a
-/// skyline past its cliffs. Heights are a seeded sum of sines (stable per
-/// world), colours are the haze pulled toward the cliff tone, the far ring
-/// paler for aerial perspective. Drawn with the sky, before the fog
-/// material, so distance fog doesn't wash it into the sky.
-fn horizon_ridge_h(a: f32, seed: f32, far: bool) -> f32 {
-    let s = seed * 0.37;
-    // tall enough to rise over the basin's own cliff rim (~6 deg from the
-    // centre) by a few degrees
-    let base = if far { 420.0 } else { 260.0 };
-    let amp = if far { 200.0 } else { 140.0 };
-    let n = 0.45 * (a * 3.0 + s).sin()
-        + 0.3 * (a * 7.0 + s * 1.7).sin()
-        + 0.15 * (a * 13.0 + s * 2.3).sin()
-        + 0.1 * (a * 29.0 + s * 3.1).sin();
-    (base + amp * n).max(25.0)
-}
-
-fn build_horizon(pal: &Palette) -> Mesh {
-    const SEG: u16 = 180;
-    let (ox, oz, sx, sz) = active_map_bounds();
-    let centre = Vec3::new(ox + sx * 0.5, 0.0, oz + sz * 0.5);
-    let span = sx.max(sz);
-    let r_near = (span * 0.56).clamp(1500.0, 3800.0);
-    let r_far = (span * 0.78).clamp(2200.0, 4200.0);
-    let mut vs = Vec::new();
-    let mut is: Vec<u16> = Vec::new();
-    let mix = |a: [f32; 3], b: [f32; 3], t: f32, k: f32| {
-        Color::new(
-            (a[0] + (b[0] - a[0]) * t) * k,
-            (a[1] + (b[1] - a[1]) * t) * k,
-            (a[2] + (b[2] - a[2]) * t) * k,
-            1.0,
-        )
-    };
-    // far ring first so the near one draws over it
-    for (r, far, t, k) in [(r_far, true, 0.25, 0.92), (r_near, false, 0.5, 0.78)] {
-        let base = vs.len() as u16;
-        for i in 0..=SEG {
-            let a = i as f32 / SEG as f32 * std::f32::consts::TAU;
-            let (sn, cs) = a.sin_cos();
-            let p = centre + Vec3::new(sn * r, 0.0, cs * r);
-            let h = horizon_ridge_h(a, pal.seed, far);
-            let top = mix(pal.haze, pal.cliff, t, k);
-            let foot = mix(pal.haze, pal.cliff, t * 0.6, k * 0.9);
-            vs.push(Vertex::new2(p + Vec3::Y * -950.0, vec2(0.0, 0.0), foot));
-            vs.push(Vertex::new2(p + Vec3::Y * (h + 140.0), vec2(0.0, 0.0), top));
-        }
-        for i in 0..SEG {
-            let (b0, t0, b1, t1) = (base + 2 * i, base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 3);
-            // both windings: seen from inside, never culled
-            is.extend_from_slice(&[b0, b1, t1, b0, t1, t0, b0, t1, b1, b0, t0, t1]);
-        }
-    }
-    Mesh { vertices: vs, indices: is, texture: None }
 }
 
 /// Procedural 5" quad airframe in body space (+x right, +y up, -z nose),
@@ -14001,7 +13964,11 @@ async fn main() {
     .map(|fam| later(move || make_amb(fam)));
     let (end_tex, big_tex, cliff_tex, cliff_snow) = (end_tex(), big_tex(), cliff_tex(), cliff_snow());
     // soft cloud puffs for the drifting billboard layer (issue #80)
+    let puff_tex = make_puff_texture();
     let cloud_tex = make_cloud_texture();
+    let range_tex = Texture2D::from_image(&backdrop::detail_image());
+    range_tex.set_trilinear_mipmaps();
+    set_repeat(&range_tex);
     let foliage_tex = Texture2D::from_image(&foliage_img());
     foliage_tex.set_trilinear_mipmaps();
     let glare_tex = make_glare_texture();
@@ -14026,7 +13993,7 @@ async fn main() {
     let sky_mat = load_sky_material(&noise_tex);
     let foliage_mat = load_foliage_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
-    let mut wash = downwash::Downwash::new(&cloud_tex);
+    let mut wash = downwash::Downwash::new(&puff_tex);
     let cam_hook = std::env::var("TRYP_CAM").ok();
     let mut cam_hook_frame = 0usize;
     let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
@@ -14538,7 +14505,7 @@ async fn main() {
     // baked obstacle cubes; the generation goes up whenever the scatter is rebuilt
     let mut obstacle_gen = 0u32;
     let mut obstacle_mesh: Option<ObstacleMesh> = None;
-    let mut obstacle_idx: Vec<u32> = Vec::new();
+    let mut obstacle_idx: [Vec<u32>; 2] = Default::default();
     let mut foliage_dirty = false;
     // level crossing (issue #109): track mesh keyed by world and course
     let mut rail: Option<(String, Vec3, Vec3, StaticMesh)> = None;
@@ -15043,8 +15010,8 @@ async fn main() {
     let mut ghost_best = load_ghost(&rec_key).unwrap_or_default();
     let mut board = load_board();
     // far silhouette rings (issue #79), rebuilt when the world changes
-    let mut horizon = StaticMesh::new(&build_horizon(&cur_pal));
-    let mut horizon_key = (cur_pal.world.clone(), cur_pal.seed);
+    let mut horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal) });
+    let mut horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
     // bird flocks (issue #110), rebuilt with the course
     let mut flocks: Vec<Flock> = Vec::new();
     let mut flock_key = (String::new(), f32::NAN, usize::MAX);
@@ -18265,6 +18232,7 @@ async fn main() {
                     get_time() as f32,
                     WIND_PRESET_MULT[wind_preset],
                     SUN.with(|s| s.get()),
+                    backdrop::cloud_tint(&cur_pal),
                     &cloud_tex,
                     &frustum,
                 ));
@@ -18280,7 +18248,7 @@ async fn main() {
                 get_time() as f32,
                 WIND_PRESET_MULT[wind_preset],
                 &|x: f32, z: f32| terrain.height(x, z),
-                &cloud_tex,
+                &puff_tex,
                 &frustum,
             ));
         }
@@ -18318,9 +18286,9 @@ async fn main() {
             });
             bldg_key = rkey;
         }
-        if horizon_key.0 != cur_pal.world || horizon_key.1 != cur_pal.seed {
-            horizon = StaticMesh::new(&build_horizon(&cur_pal));
-            horizon_key = (cur_pal.world.clone(), cur_pal.seed);
+        if horizon_key != (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze) {
+            horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal) });
+            horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
         }
         // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
         let sky_dome = build_sky(cam.position, &cur_pal);
@@ -18465,7 +18433,7 @@ async fn main() {
         let obs_max_sq = obs_max_d * obs_max_d;
         let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
         if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
-            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey));
+            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
         }
         if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
             scatter = Some(nature::ScatterMesh::new(
@@ -18474,7 +18442,7 @@ async fn main() {
         }
         let omesh = obstacle_mesh.as_ref().unwrap();
         let plants = scatter.as_ref().unwrap();
-        obstacle_idx.clear();
+        obstacle_idx.iter_mut().for_each(Vec::clear);
         let mut pick = nature::ScatterPick::default();
         // hit or felled trees and boulders, each with its own transform
         let mut moving: Vec<(usize, Mat4)> = Vec::new();
@@ -18498,7 +18466,7 @@ async fn main() {
             }
             let lod_d2 = dist_sq / (vdist_mult * vdist_mult);
             if !o.broken() && o.flash <= 0.0 {
-                omesh.push(oi, obstacle_lod(lod_d2), &mut obstacle_idx);
+                omesh.push(oi, obstacle_lod(lod_d2), &mut obstacle_idx[(o.sp != Species::Crate) as usize]);
                 continue;
             }
             // toppled or flashing: drawn live
@@ -18512,7 +18480,17 @@ async fn main() {
                 draw_obstacle_lod(o, &cur_pal, lod_d2, &mut cube);
             }
         }
-        omesh.verts.draw(&obstacle_idx);
+        if let Some(m) = &wall_mat {
+            gl_use_material(m);
+        }
+        for (v, idx) in omesh.verts.iter().zip(&obstacle_idx) {
+            if !idx.is_empty() {
+                v.draw(idx);
+            }
+        }
+        if let Some(m) = &fog_mat {
+            gl_use_material(m);
+        }
         plants.draw_boulders(&pick);
         for (oi, m) in moving.iter().filter(|(oi, _)| !obstacles[*oi].tree) {
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(*m);
@@ -22339,25 +22317,6 @@ mod collision_tests {
     }
 
     #[test]
-    fn horizon_rings_are_closed_seeded_and_u16_safe() {
-        let pal = palette_for("AlpineRide");
-        let m = build_horizon(&pal);
-        assert!(m.vertices.len() < u16::MAX as usize);
-        assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
-        // ring closes: the last column sits on the first
-        let a = m.vertices[0].position;
-        let b = m.vertices[2 * 180].position;
-        assert!((a - b).length() < 1e-2);
-        // stable per seed, different across seeds, always above the floor
-        for k in 0..64 {
-            let x = k as f32 * 0.1;
-            assert_eq!(horizon_ridge_h(x, 3.0, false), horizon_ridge_h(x, 3.0, false));
-            assert!(horizon_ridge_h(x, 3.0, true) >= 25.0);
-        }
-        assert!((0..64).any(|k| (horizon_ridge_h(k as f32 * 0.1, 3.0, false) - horizon_ridge_h(k as f32 * 0.1, 9.0, false)).abs() > 5.0));
-    }
-
-    #[test]
     fn crash_marks_sit_on_the_ground_fade_and_cap() {
         let t = Terrain { h: vec![2.0; 161 * 161] };
         let d = Decal::at(Vec3::new(5.0, 7.0, -50.0), 20.0, &t, false, 100.0);
@@ -22595,8 +22554,8 @@ mod cloud_tests {
     }
 
     #[test]
-    fn cloud_image_is_a_soft_white_puff() {
-        let img = cloud_image();
+    fn puff_image_is_soft_and_white() {
+        let img = puff_image();
         let n = 128usize;
         let a = |x: usize, y: usize| img.bytes[(y * n + x) * 4 + 3];
         assert_eq!(a(0, 0), 0);

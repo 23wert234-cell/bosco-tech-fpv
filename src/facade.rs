@@ -418,9 +418,20 @@ impl Surfaces {
         }
     }
 
-    pub fn rock(&self) -> &Texture2D {
-        &self.0[ROCK]
+    /// what `thing` is made of
+    pub fn of(&self, crates: bool) -> &Texture2D {
+        &self.0[if crates { PLANKS } else { CONCRETE }]
     }
+}
+
+/// A crate, or a part of a concrete barrier: six faces of four corners.
+pub fn thing(c: Vec3, sz: Vec3, col: Color, crates: bool) -> Vec<Vertex> {
+    let mut b = Batches::default();
+    let k = if crates { 2.0 } else { 1.4 };
+    let s = Skin { mat: if crates { PLANKS } else { CONCRETE }, tint: [col.r, col.g, col.b].map(|v| (v * k).min(1.0)) };
+    let foot = c.y - sz.y * 0.5;
+    b.block(c, sz * 0.5, &s, if crates && sz.y > sz.x * 0.5 { Look::Crate } else { Look::Bare }, 1.0, &|_, _| foot + 0.2);
+    std::mem::take(&mut b.by[s.mat].out[0].vertices)
 }
 
 /// All solid boxes of a world: buildings, freestyle structures, crags.
