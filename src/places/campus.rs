@@ -71,7 +71,7 @@ const SLATE: [f32; 3] = [0.20, 0.25, 0.29];
 
 /// What the houses are called, made-up names: middle, top and width on
 /// the sheet of signs.
-const LABELS: [(f32, f32, f32); 15] = [
+const LABELS: [(f32, f32, f32); 14] = [
     // DEPT. OF EECS
     (256.0, 256.0, 425.0),
     // DEPT. OF MEDIA ARTS
@@ -100,8 +100,6 @@ const LABELS: [(f32, f32, f32); 15] = [
     (768.0, 768.0, 512.0),
     // GYMNASIUM
     (256.0, 768.0, 360.0),
-    // DEPT. OF HUMANITIES
-    (768.0, 576.0, 316.0),
 ];
 
 const fn v(x: f32, z: f32) -> Vec2 {
@@ -868,8 +866,8 @@ fn college(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Valu
         sites.push((shape(name), top));
     }
     sites.push((gable(v(56.4, 65.6), s * 24.8, e * 11.0), 14.8));
-    sites.extend([(tall1.to_vec(), 14.7), (shape("small"), 10.8)]);
-    let others = [halls[0].0.to_vec(), shape("row1"), tall2.to_vec(), tall3.to_vec(), shape("shed"), shape("stand")];
+    sites.push((tall1.to_vec(), 14.7));
+    let others = [shape("small"), halls[0].0.to_vec(), shape("row1"), tall2.to_vec(), tall3.to_vec(), shape("shed"), shape("stand")];
     names(b, &sites, &others, canvas, ground);
 
     // ---- what stands on the roofs ----
