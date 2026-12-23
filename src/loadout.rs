@@ -263,6 +263,19 @@ pub fn hint(sub: usize) -> Option<&'static str> {
     })
 }
 
+/// [G], a shot of the gun to listen to, below the turntable's other button.
+/// With `ask` nothing is drawn: is it clicked?
+pub fn gun_button(sw: f32, ask: bool) -> bool {
+    let r = Rect::new(sw / 2.0 + 306.0, 339.0, 142.0, 22.0);
+    if ask {
+        return is_mouse_button_pressed(MouseButton::Left) && r.contains(mouse_position().into());
+    }
+    draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.12, 0.16, 0.21, 0.95));
+    draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.0, Color::new(0.45, 1.0, 0.6, 0.75));
+    draw_text("[G] HEAR GUN", r.x + 10.0, r.y + 16.0, 15.0, Color::new(0.85, 0.95, 0.90, 1.0));
+    false
+}
+
 /// What the page's choices do, over the turntable at `x`, `y`.
 pub fn draw_info(sub: usize, l: &Loadouts, x: f32, y: f32) {
     let (g, k) = (gun(l.gun), look(l.gun));

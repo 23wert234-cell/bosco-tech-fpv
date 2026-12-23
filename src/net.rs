@@ -1482,6 +1482,8 @@ impl NetClient {
         let rows = self.standings.len().min(10);
         let vote = self.vote.as_ref().filter(|_| self.mode == 3);
         let (w, h) = (420.0, 58.0 + rows as f32 * 22.0 + if vote.is_some() { 100.0 } else { 0.0 });
+        let pics = if vote.is_some() { crate::maps::vote_height(w, screen_height() - 24.0 - h) } else { 0.0 };
+        let h = h + pics;
         let mid = if vote.is_some() { screen_height() * 0.5 } else { screen_height() - 210.0 };
         let (x, y) = ((screen_width() - w) * 0.5, mid - h * 0.5);
         panel(x, y, w, h, GREEN);
@@ -1498,13 +1500,16 @@ impl NetClient {
         }
         if let Some(v) = vote {
             draw_text("KILLS / DEATHS", x + 270.0, y + 28.0, 14.0, GREY);
-            let vy = y + h - 82.0;
+            let vy = y + h - pics - 82.0;
             draw_text("NEXT MAP  -  PRESS [1] [2] [3], MOST VOTES WIN", x + 16.0, vy, 15.0, GREEN);
             for i in 0..3 {
                 let ry = vy + 22.0 + i as f32 * 21.0;
                 let col = if self.my_vote == Some(i) { GREEN } else { WHITE };
                 draw_text(&format!("[{}]  {}", i + 1, v.candidates[i].to_uppercase()), x + 16.0, ry, 17.0, col);
                 draw_text(&v.votes[i].to_string(), x + 270.0, ry, 17.0, col);
+            }
+            if pics > 0.0 {
+                crate::maps::draw_vote(&v.candidates, self.my_vote, x, vy + 74.0, w);
             }
         }
     }
@@ -1528,6 +1533,8 @@ impl NetClient {
         let vote_h = if self.vote.is_some() { 112.0 } else { 0.0 };
         let (pw, row_h) = (620.0f32.min(sw - 32.0), if shown > 8 { 22.0 } else { 27.0 });
         let ph = 130.0 + (1 + shown + usize::from(extra > 0)) as f32 * row_h + vote_h;
+        let pics = if self.vote.is_some() { crate::maps::vote_height(pw, sh - 16.0 - ph) } else { 0.0 };
+        let ph = ph + pics;
         let (px, py) = ((sw - pw) * 0.5, ((sh - ph) * 0.5).max(4.0));
         let (state, accent) = self.state_text();
         panel(px, py, pw, ph, accent);
@@ -1592,7 +1599,7 @@ impl NetClient {
             draw_text(&format!("+ {extra} more pilots"), cols[0], y0 + (1 + shown) as f32 * row_h, 15.0, GREY);
         }
         if let Some(v) = &self.vote {
-            let vy = py + ph - 134.0;
+            let vy = py + ph - pics - 134.0;
             draw_line(px + 14.0, vy, px + pw - 14.0, vy, 1.0, line);
             draw_text(&format!("MAP VOTE (51% = {}/{} VOTES)  ·  PRESS [1] / [2] / [3]", v.needed, v.online), px + 18.0, vy + 20.0, 14.0, accent);
             for i in 0..3 {
@@ -1605,6 +1612,9 @@ impl NetClient {
                 let col = if mine { GREEN } else { WHITE };
                 draw_text(&format!("[{}] {}", i + 1, v.candidates[i].to_uppercase()), px + 18.0, y, 16.0, col);
                 draw_text(&format!("{}/{}", v.votes[i], v.needed), bx + bw + 12.0, y, 15.0, col);
+            }
+            if pics > 0.0 {
+                crate::maps::draw_vote(&v.candidates, self.my_vote, px, vy + 94.0, pw);
             }
         }
         let chat: Vec<String> = QUICK_CHAT.iter().enumerate().map(|(i, t)| format!("[{}] {t}", i + 4)).collect();
