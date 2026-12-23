@@ -1586,6 +1586,41 @@ fn course_list(w: &WorldEntry) -> Vec<String> {
     v
 }
 
+/// Map and course of SOLO > QUICK RACE: what the player picked last, if one
+/// can race there, or else the campus. It is always a real race course, never
+/// FREESTYLE or a challenge.
+fn race_pick(worlds: &[WorldEntry], picked: Option<(usize, usize)>) -> (usize, usize) {
+    let (world, course) = picked.filter(|&(w, _)| worlds.get(w).is_some_and(|w| !w.races.is_empty())).unwrap_or_else(|| {
+        (worlds.iter().position(|w| w.world == places::CAMPUS).unwrap_or(0), 0)
+    });
+    let races = &worlds[world].races;
+    // row 0 of `course_list` is FREESTYLE
+    let main = races.iter().position(|c| c == "QuarryMaster").unwrap_or(0) + 1;
+    (world, if (1..=races.len()).contains(&course) { course } else { main })
+}
+
+#[cfg(test)]
+#[test]
+fn quick_race_always_starts_a_race_course() {
+    let worlds: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    let at = |name: &str| worlds.iter().position(|w| w.world == name).unwrap();
+    let campus = (at(places::CAMPUS), 1);
+    assert_eq!(race_pick(&worlds, None), campus);
+    // nothing to race there
+    assert_eq!(race_pick(&worlds, Some((at("Forges"), 1))), campus);
+    assert_eq!(race_pick(&worlds, Some((999, 0))), campus);
+    for w in 0..worlds.len() {
+        for c in 0..40 {
+            let (to, course) = race_pick(&worlds, Some((w, c)));
+            assert!(to == w || worlds[w].races.is_empty() && to == campus.0);
+            let name = &course_list(&worlds[to])[course];
+            assert!(worlds[to].races.contains(name), "{name}");
+            assert!(to != w || !(1..=worlds[w].races.len()).contains(&c) || course == c);
+        }
+    }
+    assert_eq!(course_list(&worlds[0])[race_pick(&worlds, Some((0, 0))).1], "QuarryMaster");
+}
+
 /// issue #99: medal tier for a finished challenge run against its
 /// worlds.json target: bronze at target, silver at 90 %, gold at 80 %;
 /// None when the run is slower than the target or the target is missing
@@ -15512,7 +15547,7 @@ async fn main() {
         }
     };
     sel_world = sel_world.min(worlds.len() - 1);
-    // QUICK RACE flies the real QuarryMaster route by default, like the
+    // RANKED and QUICK FLY use the real QuarryMaster route by default, like the
     // TRYP_NOMENU boot; index 0 of QuarryValley's list is LittleCorridor
     let mut sel_course: usize = sel_course.take().unwrap_or_else(|| {
         course_list(&worlds[sel_world])
@@ -15520,6 +15555,8 @@ async fn main() {
             .position(|c| c == "QuarryMaster")
             .unwrap_or(0)
     });
+    // map and course the player has picked, for SOLO > QUICK RACE
+    let mut own_map = std::env::var("TRYP_WIDX").is_ok().then_some((sel_world, sel_course));
     let ui_click = macroquad::audio::load_sound("assets/ui_click.wav").await.ok();
     // issue #117: two more short click variants so hover and confirm do not
     // repeat one identical sample on every event; each event picks uniformly
@@ -16926,7 +16963,7 @@ async fn main() {
                             }
                             _ => {
                                 mp_client = None;
-                                race_world(&mut sel_world);
+                                (sel_world, sel_course) = race_pick(&worlds, own_map);
                                 race_mode = 0;
                                 start_race = true;
                             }
@@ -16980,6 +17017,7 @@ async fn main() {
                             // freestyle worlds fly straight into freestyle
                             mp_client = None;
                             sel_world = wi;
+                            own_map = Some((wi, 0));
                             race_mode = 1;
                             start_race = true;
                         } else {
@@ -16999,6 +17037,7 @@ async fn main() {
                                 sel_world = wi;
                                 let cl = course_list(&worlds[wi]);
                                 sel_course = cl.iter().position(|x| x == wing::record_course(c).0).unwrap_or(0);
+                                own_map = Some((wi, sel_course));
                                 race_mode = 2;
                                 start_race = true;
                             }
@@ -17069,6 +17108,7 @@ async fn main() {
                         sel_course = act.min(cl.len() - 1);
                         race_mode = 0;
                     }
+                    own_map = Some((sel_world, act));
                     start_race = true;
                 }
             }
