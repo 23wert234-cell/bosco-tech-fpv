@@ -360,9 +360,43 @@ only stay up while air flows over the wing:
 - Too slow, or pulling too hard, and the wing stalls: STALL flashes and the
   picture shakes. Let go of the stick and add throttle.
 - The speed on the display is airspeed, with the climb rate below it.
+- The cockpit warns you, see below.
 - A slow, level belly landing is fine. Wing tips and noses break.
 - `H` (return to home) flies the plane back and circles over the pad.
 - Best times and ghosts are kept apart from the multirotors'.
+
+### Cockpit alarms
+
+The planes have warning sounds in two sets, in the style of Boeing and in the
+style of Airbus cockpits: OPTIONS > AUDIO > COCKPIT ALARMS (`BOEING`, `AIRBUS`
+or `OFF`), with an ALARM VOLUME of their own. Changing a row plays a sample.
+The multirotors have none. Only the most urgent one is heard, in this order:
+
+| Reason | Boeing | Airbus |
+|---|---|---|
+| the wing stalls | stick shaker | cricket, "stall, stall" |
+| hitting the ground in about half a second | whoop whoop, "pull up" | "pull up, pull up" |
+| a slope or cliff ahead | "terrain, terrain" | same |
+| sinking too fast for the height | "sink rate, sink rate" | same |
+| 12 % above the top speed in level flight | clacker | repeating chime |
+| battery empty; damaged by a crash (once) | fire bell | repeating chime |
+| steep bank, sinking, nobody turning or rolling | "bank angle, bank angle" | same |
+| height lost again right after a launch (not on a course) | "don't sink, don't sink" | same |
+| landing: 5, 4, 3, 2 and 1 m above the ground | "fifty" to "ten" | same, with "retard" |
+| return to home switched off | wailer | cavalry charge |
+| battery below 12 %, below 5 % | four beeps | single chime |
+
+The ground warnings look along the flight path, not at the height: fast and low
+between the gates is fine, too steep a dive is not. They know the ground, water
+and the blocks of Block World, but not buildings, trees or gates.
+
+Nothing in `assets/alarms` is a recording of a cockpit or comes from another
+program. `tools/alarm_sounds.py` computes the rattles, bells, chimes and tones
+and has the words spoken by two open [Piper](https://github.com/OHF-Voice/piper1-gpl)
+voices, then sent through a small loudspeaker: `en_US-norman-medium` (public
+domain; trained from scratch on public domain LibriVox readings) and
+`en_US-joe-medium` (CC0 data and a CC0 base voice). Boeing and Airbus are
+trademarks of their owners, who have nothing to do with this game.
 
 ### Screenshots, video and replay
 
