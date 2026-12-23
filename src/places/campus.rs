@@ -71,41 +71,37 @@ const SLATE: [f32; 3] = [0.20, 0.25, 0.29];
 
 /// What the houses are called, made-up names: middle, top and width on
 /// the sheet of signs.
-const LABELS: [(f32, f32, f32); 17] = [
-    // DEPT. OF ARCHITECTURE
-    (256.0, 256.0, 373.0),
+const LABELS: [(f32, f32, f32); 15] = [
     // DEPT. OF EECS
-    (768.0, 256.0, 425.0),
-    // DEPT. OF DIGITAL DESIGN
-    (256.0, 320.0, 398.0),
-    // DEPT. OF MATERIALS ENGINEERING
-    (768.0, 320.0, 512.0),
-    // DEPT. OF BIOMEDICAL TECHNOLOGY
-    (256.0, 512.0, 512.0),
+    (256.0, 256.0, 425.0),
     // DEPT. OF MEDIA ARTS
-    (768.0, 512.0, 311.0),
+    (768.0, 256.0, 311.0),
+    // DEPT. OF MATERIALS ENGINEERING
+    (256.0, 320.0, 512.0),
+    // DEPT. OF DIGITAL DESIGN
+    (768.0, 320.0, 398.0),
+    // DEPT. OF ARCHITECTURE
+    (256.0, 512.0, 373.0),
     // ADMINISTRATION
-    (256.0, 576.0, 493.0),
-    // DEPT. OF MATHEMATICS
-    (768.0, 576.0, 361.0),
-    // DEPT. OF SCIENCE
-    (256.0, 640.0, 488.0),
+    (768.0, 512.0, 493.0),
+    // DEPT. OF BIOMEDICAL TECHNOLOGY
+    (256.0, 576.0, 512.0),
     // DEPT. OF HUMANITIES
-    (768.0, 640.0, 316.0),
+    (768.0, 576.0, 316.0),
     // CLASSROOMS A
-    (256.0, 704.0, 447.0),
+    (256.0, 640.0, 447.0),
     // CLASSROOMS B
-    (768.0, 704.0, 446.0),
+    (768.0, 640.0, 446.0),
     // CLASSROOMS C
-    (256.0, 768.0, 445.0),
+    (256.0, 704.0, 445.0),
     // LIBRARY
-    (768.0, 768.0, 258.0),
+    (768.0, 704.0, 258.0),
     // GYMNASIUM
-    (256.0, 832.0, 360.0),
+    (256.0, 768.0, 360.0),
     // MULTIPURPOSE HALL
-    (768.0, 832.0, 512.0),
+    (768.0, 768.0, 512.0),
     // STUDENT CENTER
-    (256.0, 896.0, 498.0),
+    (256.0, 832.0, 498.0),
 ];
 
 const fn v(x: f32, z: f32) -> Vec2 {
@@ -865,14 +861,15 @@ fn college(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Valu
 
     // ---- names on the houses ----
     let gable = |c: Vec2, u: Vec2, w: Vec2| vec![c - u - w, c + u - w, c + u + w, c - u + w];
-    let mut sites: Vec<(Vec<Vec2>, f32)> = halls[..6].iter().map(|h| (h.0.to_vec(), h.1)).collect();
+    // five of the halls, from the front building on; the sixth has no name
+    let mut sites: Vec<(Vec<Vec2>, f32)> = halls[1..6].iter().rev().map(|h| (h.0.to_vec(), h.1)).collect();
     sites.push((front.to_vec(), 15.75));
-    for (name, top) in [("row1", 13.32), ("row2", 13.12), ("row3", 12.82), ("block1", 12.22), ("block2", 11.92), ("block3", 11.62), ("north", 17.5)] {
+    for (name, top) in [("row2", 13.12), ("row3", 12.82), ("block1", 12.22), ("block2", 11.92), ("block3", 11.62), ("north", 17.5)] {
         sites.push((shape(name), top));
     }
     sites.push((gable(v(56.4, 65.6), s * 24.8, e * 11.0), 14.8));
     sites.extend([(tall1.to_vec(), 14.7), (shape("small"), 10.8)]);
-    let others = [tall2.to_vec(), tall3.to_vec(), shape("shed"), shape("stand")];
+    let others = [halls[0].0.to_vec(), shape("row1"), tall2.to_vec(), tall3.to_vec(), shape("shed"), shape("stand")];
     names(b, &sites, &others, canvas, ground);
 
     // ---- what stands on the roofs ----
