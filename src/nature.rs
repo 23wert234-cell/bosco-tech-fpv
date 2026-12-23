@@ -743,9 +743,9 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
                 let a = k as f32 * 2.39 + h2 * tau;
                 let f = (k as f32 * 0.618 + h1).fract();
                 let up = 1.50 + 1.22 * f * tall;
-                let out = r * wide * (0.42 + 0.46 * (f * 2.6 + 0.35).sin().max(0.0)) * rng.range(0.78, 1.04);
+                let out = r * wide * (0.42 + 0.46 * (f * 2.6 + 0.35).sin().max(0.0)) * rng.range(0.76, 1.0);
                 let c = p + bend + Vec3::new(a.cos() * out, r * up, a.sin() * out);
-                lobes.push((c, r * rng.range(0.32, 0.52)));
+                lobes.push((c, r * rng.range(0.32, 0.50)));
                 if detail || k < 3 {
                     let mid = fork.lerp(c, 0.55) - Vec3::Y * r * 0.08;
                     let from = fork - Vec3::Y * r * 0.25 * rng.f();
@@ -779,6 +779,11 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
                     col = mix(col.map(|c| c * 0.8), white, (n.y * 0.9).clamp(0.0, 0.85));
                 }
                 let sz = size * rng.range(0.82, 1.18);
+                // no leaf hangs out further than the crown's share of the tree
+                let flat = |q: Vec3| Vec2::new(q.x - p.x, q.z - p.z);
+                let reach = [u + v, u - v, v - u, -u - v].map(|k| flat(at + k * sz).length()).into_iter().fold(0.0, f32::max);
+                let pull = flat(at).normalize_or_zero() * (reach - r * 2.2).clamp(0.0, flat(at).length());
+                let at = at - Vec3::new(pull.x, 0.0, pull.y);
                 g.card(at, u * sz, v * sz, if h1 > 0.5 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.32 + 0.25 * depth), n);
             }
         }

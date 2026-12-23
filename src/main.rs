@@ -11339,7 +11339,7 @@ void main() {
         vec2 pB = vec2(wpos.x * 0.391 + wpos.z * 0.920, -wpos.x * 0.920 + wpos.z * 0.391) * (ts * 0.41)
             + vec2(mid_n, -macro_n) * 0.38;
         // far away the photo once more, much larger: its repeats don't show
-        float wide = smoothstep(140.0, 420.0, d);
+        float wide = RtCfg.x < 0.5 ? smoothstep(150.0, 200.0, d) : smoothstep(140.0, 420.0, d);
         vec4 tA = texture2D(Texture, wide < 1.0 ? pA : pB * 0.21);
         vec4 tB = wide < 1.0 ? texture2D(Texture, pB) : tA;
         if (wide > 0.0 && wide < 1.0) {
