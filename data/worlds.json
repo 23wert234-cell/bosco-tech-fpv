@@ -300,10 +300,10 @@
   "challenge_targets": {}
  },
  {
-  "world": "Rudersdorf",
+  "world": "RudersdorfWorks",
   "races": [
-   "Rudersdorf",
-   "RudersrofEndurance"
+   "Rudersdorf_KilnHalls",
+   "Rudersdorf_QuarryDive"
   ],
   "challenges": [],
   "spots": [],

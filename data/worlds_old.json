@@ -1,1 +1,12 @@
-[]
+[
+ {
+  "world": "Rudersdorf",
+  "races": [
+   "Rudersdorf",
+   "RudersrofEndurance"
+  ],
+  "challenges": [],
+  "spots": [],
+  "challenge_targets": {}
+ }
+]

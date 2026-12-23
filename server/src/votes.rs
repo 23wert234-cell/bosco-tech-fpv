@@ -4,7 +4,7 @@ use std::collections::HashMap;
 pub const MAPS: [&str; 22] = [
     "QuarryValley", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
     "Forges", "Stadium", "Alizol", "CementFactory", "Luminy",
-    "MegaBando", "Paris", "Rudersdorf", "ChinaRace", "IronMine",
+    "MegaBando", "Paris", "RudersdorfWorks", "ChinaRace", "IronMine",
     "OderTwins", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
     "Etretat", "Petra",
 ];
@@ -12,7 +12,7 @@ pub const MAPS: [&str; 22] = [
 /// Maps made anew: their old name inside the game and the new one. A new map
 /// has the old one's place and shown name, but as its ground is another one
 /// it is never the same map online, nor in records and ghosts.
-pub const REMADE: &[(&str, &str)] = &[];
+pub const REMADE: &[(&str, &str)] = &[("Rudersdorf", "RudersdorfWorks")];
 
 /// What a map is called today, for names in saved files and settings.
 pub fn name_now(map: &str) -> &str {

@@ -716,7 +716,7 @@ fn nothing_flies_through_a_real_place() {
             continue;
         }
         let mut w = load(name, None);
-        let gates = places::course(name).unwrap();
+        let gates = places::course(name, "").unwrap();
         let (mut runs, mut hits, mut bad) = (0, 0, Vec::new());
         for class in [5usize, 0, 8, 9, 12] {
             let mut rnd = Rnd(31 + class as u32);

@@ -13,11 +13,14 @@ use std::sync::Arc;
 mod etretat;
 mod landwasser;
 mod petra;
+mod rudersdorf;
+mod ruin;
 
 pub const LANDWASSER: &str = "Landwasser";
 pub const ETRETAT: &str = "Etretat";
 pub const PETRA: &str = "Petra";
-pub const WORLDS: [&str; 3] = [LANDWASSER, ETRETAT, PETRA];
+pub const RUDERSDORF: &str = "RudersdorfWorks";
+pub const WORLDS: [&str; 4] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF];
 
 /// This world is one of the real places.
 pub fn is(world: &str) -> bool {
@@ -514,6 +517,10 @@ enum Mat {
     River = 5,
     /// roof tiles, colour in uv.x
     Roof = 6,
+    /// old concrete, plastered brick and window panes; uv in metres
+    Concrete = 7,
+    Brick = 8,
+    Panes = 9,
 }
 
 fn pack(c: [f32; 3]) -> f32 {
@@ -937,6 +944,8 @@ pub struct Place {
     rock: Vec<bool>,
     side: usize,
     tris: Tris,
+    /// highest point of what can be hit
+    top: f32,
     parts: Vec<Part>,
 }
 
@@ -965,7 +974,8 @@ impl Place {
         let plan = match kind {
             0 => landwasser::plan(),
             1 => etretat::plan(),
-            _ => petra::plan(),
+            2 => petra::plan(),
+            _ => rudersdorf::plan(),
         };
         Place::build(kind, plan)
     }
@@ -1001,12 +1011,13 @@ impl Place {
             }
             cliffs > 4
         });
-        let mut p = Place { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), kind, plan, ground, n, rock, side, tris: Tris::default(), parts: Vec::new() };
+        let mut p = Place { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), kind, plan, ground, n, rock, side, tris: Tris::default(), top: 0.0, parts: Vec::new() };
         p.mesh_rock();
         p.mesh_ground();
         p.mesh_build();
         p.mesh_far();
         p.tris.sort(half);
+        p.top = p.tris.v.iter().fold(f32::MIN, |a, v| a.max(v.y));
         for (k, top) in p.tris.tops.iter_mut().enumerate() {
             let at = k / n * (n + 1) + k % n;
             let g = [at, at + 1, at + n + 1, at + n + 2].map(|i| p.ground[i]);
@@ -1318,7 +1329,8 @@ impl Place {
         })
         .concat();
         for (v, s) in b.v.iter_mut().zip(shade) {
-            v.color[0] = s;
+            // (what is built indoors brings its own share of the light)
+            v.color[0] = (s as u16 * v.color[0] as u16 / 255) as u8;
         }
         let base = self.tris.v.len() as u32;
         self.tris.v.extend(b.v.iter().map(|v| v.position));
@@ -1559,7 +1571,8 @@ impl Place {
         }
         let o = p + n * 0.35;
         if self.plan.sights.iter().any(|s| s.0.distance_squared(p) < s.1 * s.1) {
-            let far = 260.0;
+            // up to where nothing is high enough any more
+            let far = ((self.top - o.y) / sun.y.max(0.05)).clamp(1.0, 260.0);
             return if self.tris.hit(o, o + sun * far).is_some() || self.shaded(o + sun * far, sun) { 0.0 } else { 1.0 };
         }
         if self.shaded(o, sun) { 0.0 } else { 1.0 }
@@ -1719,7 +1732,7 @@ pub fn in_stream(at: Vec3) -> bool {
 /// Open sea around the map.
 pub fn outer_water() -> Vec<Mesh> {
     with(|p| {
-        let Some(l) = p.plan.water.first() else { return Vec::new() };
+        let Some(l) = p.plan.water.first().filter(|_| WORLDS[p.kind] == ETRETAT) else { return Vec::new() };
         let (half, y) = (p.plan.half, l.0.y + l.1.y * 0.5);
         let far = 4950.0;
         let mut m = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
@@ -1759,7 +1772,7 @@ pub fn park(targets: &mut [KamiTarget], terr: &Terrain) {
 }
 
 /// Centre and radius. Made by `cargo test find_rounds -- --ignored`.
-const ROUNDS: [&[(i16, i16, i16)]; 3] = include!("places/rounds.in");
+const ROUNDS: [&[(i16, i16, i16)]; WORLDS.len()] = include!("places/rounds.in");
 
 /// Woods beyond the reach of most flights: only drawn.
 pub fn outer_trees(pal: &Palette) -> Option<[nature::Geo; 4]> {
@@ -1775,7 +1788,7 @@ pub fn outer_trees(pal: &Palette) -> Option<[nature::Geo; 4]> {
 
 /// Limits of the map for a race: x, y, z from and to.
 pub fn bounds(world: &str) -> Option<(f32, f32, f32, f32, f32, f32)> {
-    is(world).then_some((-1250.0, 1250.0, -60.0, 760.0, -1250.0, 1250.0))
+    is(world).then_some((-1250.0, 1250.0, -100.0, 760.0, -1250.0, 1250.0))
 }
 
 /// Build or fetch a place and make it the one being flown. The ground mesh
@@ -1810,14 +1823,22 @@ pub fn enter(world: &str) -> (Mesh, Terrain, Vec<Landmark>, Vec3, f32) {
     (relief, t, marks, pad, yaw)
 }
 
-/// The race course of a place.
-pub fn course(world: &str) -> Option<Vec<Gate>> {
-    let list: &[(f32, f32, f32, u8)] = match world {
-        LANDWASSER => landwasser::COURSE,
-        ETRETAT => etretat::COURSE,
-        PETRA => petra::COURSE,
-        _ => return None,
-    };
+/// The race courses of a place: names as in data/worlds.json, and gates.
+type Course = (&'static str, &'static [(f32, f32, f32, u8)]);
+fn courses(world: &str) -> &'static [Course] {
+    match world {
+        LANDWASSER => &[("Landwasser_Viaduct", landwasser::COURSE)],
+        ETRETAT => &[("Etretat_Arches", etretat::COURSE)],
+        PETRA => &[("Petra_Siq", petra::COURSE)],
+        RUDERSDORF => &[("Rudersdorf_KilnHalls", rudersdorf::HALLS), ("Rudersdorf_QuarryDive", rudersdorf::QUARRY)],
+        _ => &[],
+    }
+}
+
+/// A race course of a place; its first one for any other name.
+pub fn course(world: &str, name: &str) -> Option<Vec<Gate>> {
+    let all = courses(world);
+    let list = all.iter().find(|c| c.0 == name).or(all.first())?.1;
     let c: Vec<Vec3> = list.iter().map(|g| Vec3::new(g.0, g.1, g.2)).collect();
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
     Some(
@@ -1841,6 +1862,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         LANDWASSER => ([0.30, 0.52, 0.84], [0.44, 0.60, 0.36], [0.60, 0.60, 0.58]),
         ETRETAT => ([0.34, 0.60, 0.90], [0.56, 0.66, 0.38], [0.88, 0.86, 0.80]),
         PETRA => ([0.28, 0.52, 0.86], [0.82, 0.60, 0.46], [0.74, 0.46, 0.36]),
+        RUDERSDORF => ([0.33, 0.53, 0.82], [0.52, 0.56, 0.38], [0.74, 0.73, 0.69]),
         _ => return None,
     })
 }
@@ -1852,6 +1874,7 @@ pub fn sun(world: &str) -> Option<Vec3> {
         LANDWASSER => (46.0f32, -0.80, 0.55),
         ETRETAT => (36.0, 0.88, -0.25),
         PETRA => (62.0, 0.93, -0.36),
+        RUDERSDORF => (40.0, -0.72, 0.60),
         _ => return None,
     };
     let (s, c) = up.to_radians().sin_cos();
@@ -1864,6 +1887,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         LANDWASSER => Some((500.0, 6800.0)),
         ETRETAT => Some((420.0, 6000.0)),
         PETRA => Some((380.0, 5600.0)),
+        RUDERSDORF => Some((380.0, 5200.0)),
         _ => None,
     }
 }
@@ -1882,7 +1906,7 @@ uniform vec3 FogColor;
 uniform vec2 FogRange;
 uniform vec3 SunDir;
 uniform vec3 SunColor;
-// place 0..2, night 0/1, time
+// place 0..3, night 0/1, time
 uniform vec4 Cfg;
 
 // tiling noise: four independent channels
@@ -1978,6 +2002,24 @@ void main() {
             turf = mix(vec3(0.25, 0.36, 0.11), vec3(0.52, 0.50, 0.24), clamp(big.x * 0.8 + mid.z * 0.7 - 0.35, 0.0, 1.0));
             loose = mix(vec3(0.58, 0.54, 0.47), vec3(0.76, 0.72, 0.64), fine.x * 0.7 + grit.w * 0.3);
             green = smoothstep(0.50, 0.70, up);
+        } else if (Cfg.x > 2.5) {
+            // limestone: pale beds, bluish where it was blasted lately
+            float y = wpos.y + (big.x - 0.5) * 5.0;
+            float bed = nz(vec2(0.37, y * 0.043)).x;
+            rock = mix(vec3(0.60, 0.59, 0.55), vec3(0.88, 0.85, 0.77), smoothstep(0.22, 0.72, bed * 0.7 + nz(vec2(0.71, y * 0.19)).y * 0.4));
+            rock = mix(rock, vec3(0.52, 0.55, 0.57), smoothstep(0.55, 0.80, big.y) * 0.55);
+            rock *= 0.80 + 0.38 * fine.w;
+            turf = mix(vec3(0.24, 0.32, 0.11), vec3(0.50, 0.47, 0.24), clamp(big.x * 0.9 + mid.z * 0.7 - 0.35, 0.0, 1.0));
+            // leaves and brambles under the trees
+            turf = mix(mix(vec3(0.17, 0.19, 0.09), vec3(0.30, 0.25, 0.15), mid.w), turf, smoothstep(0.35, 0.72, grass));
+            // old slabs of concrete with weeds in the joints
+            vec2 q = fract(wpos.xz * 0.2) * 5.0;
+            q = min(q, 5.0 - q);
+            float joint = (1.0 - smoothstep(0.05, 0.22 + d * 0.004, min(q.x, q.y))) * clamp(1.3 - d * 0.008, 0.0, 1.0);
+            vec3 slab = mix(vec3(0.44, 0.42, 0.38), vec3(0.62, 0.59, 0.53), nz(floor(wpos.xz * 0.2) * 0.137).x * 0.6 + fine.y * 0.4);
+            slab = mix(slab, turf * 0.9, max(joint * 0.8, smoothstep(0.62, 0.78, mid.x) * 0.7));
+            loose = mix(rock * vec3(1.02, 1.01, 0.98), slab, smoothstep(0.10, 0.35, grass) * smoothstep(1.0, 3.0, wpos.y));
+            green = smoothstep(0.55, 0.75, up);
         } else {
             // sandstone: bands of red, rose, ochre and cream that swirl
             float y = wpos.y + (nz(wpos.xz * 0.0045).x - 0.5) * 13.0 + (nz(vec2(side.x * 0.014, wpos.y * 0.006)).y - 0.5) * 5.0;
@@ -2048,24 +2090,86 @@ void main() {
         c = mix(c, vec3(0.88, 0.93, 0.94), foam * 0.55);
         bump = (vec3(nz(fl * 1.9).x, 0.5, nz(fl * 1.9 + 0.4).y) - 0.5) * 0.7;
         gloss = 0.8;
+    } else if (mat > 6.5 && mat < 7.5) {
+        // concrete cast between boards, streaked by rain, mossy where flat
+        float pour = nz(vec2(floor(uv.x / 1.9) * 0.173, floor(uv.y * 0.5) * 0.311)).x;
+        c = mix(vec3(0.45, 0.43, 0.39), vec3(0.66, 0.63, 0.56), big.w * 0.35 + fine.w * 0.3 + pour * 0.35);
+        float board = abs(fract(uv.y * 3.6) - 0.5);
+        c *= 1.0 - 0.10 * smoothstep(0.42, 0.5, board) * close;
+        if (A.y < 0.5) {
+            float run = nz(vec2(uv.x * 0.13, uv.y * 0.007)).w * 0.65 + nz(vec2(uv.x * 0.41, uv.y * 0.013)).z * 0.35;
+            c = mix(c, vec3(0.20, 0.19, 0.17), smoothstep(0.50, 0.74, run) * 0.62);
+            // rust from the steel inside
+            c = mix(c, vec3(0.42, 0.24, 0.13), smoothstep(0.74, 0.86, fine.x * 0.5 + mid.y * 0.5) * 0.7);
+        } else if (N.y > 0.0) {
+            vec3 moss = mix(vec3(0.25, 0.27, 0.13), vec3(0.34, 0.27, 0.19), fine.y);
+            float wet = smoothstep(0.45, 0.70, mid.x * 0.6 + fine.z * 0.4);
+            c = mix(c * 0.80, moss, wet * mix(0.25, 0.75, smoothstep(0.55, 0.9, color.r)));
+        }
+        bump *= 0.38;
+    } else if (mat > 7.5 && mat < 8.5) {
+        // brick, much of it still under grey plaster
+        vec2 b = blocks(uv, vec2(0.25, 0.083), d * 2.0);
+        vec3 brick = mix(vec3(0.40, 0.23, 0.16), vec3(0.66, 0.44, 0.31), b.x * 0.6 + fine.w * 0.4);
+        brick = mix(brick, vec3(0.55, 0.51, 0.45), b.y * 0.8);
+        vec3 coat = mix(vec3(0.50, 0.47, 0.41), vec3(0.70, 0.66, 0.57), mid.w * 0.6 + fine.y * 0.4);
+        c = mix(brick, coat, smoothstep(0.40, 0.47, nz(uv * 0.037 + 0.2).x * 0.7 + nz(uv * 0.17).y * 0.3));
+        c = mix(c, vec3(0.20, 0.18, 0.16), smoothstep(0.54, 0.80, nz(vec2(uv.x * 0.11, uv.y * 0.010)).z) * 0.55);
+        bump *= 0.4;
+    } else if (mat > 8.5) {
+        // small panes in steel bars: dusty, some mended with board
+        vec2 g = uv / vec2(0.60, 0.72);
+        vec2 e = abs(fract(g) - 0.5);
+        float w = 0.05 + d * 0.0012;
+        float bar = smoothstep(0.5 - w, 0.5 - w * 0.5, max(e.x, e.y)) * clamp(1.2 - d * 0.004, 0.25, 1.0);
+        vec4 one = nz(floor(g) * vec2(0.173, 0.291));
+        c = mix(vec3(0.10, 0.13, 0.13), vec3(0.42, 0.46, 0.43), smoothstep(0.35, 0.75, one.x * 0.6 + fine.w * 0.5));
+        c = mix(c, vec3(0.44, 0.34, 0.23), step(0.72, one.y));
+        c = mix(c, vec3(0.22, 0.15, 0.11), bar);
+        gloss = 0.7 * step(one.y, 0.72) * (1.0 - bar);
+        bump *= 0.12;
     } else {
         c = unpack(uv.x) * (0.74 + 0.34 * fine.w + 0.16 * fine.y);
         c *= 0.86 + 0.14 * step(0.35, fract(dot(wpos, vec3(0.0, 3.6, 0.0))));
         bump *= 0.4;
     }
 
+    if (mat > 6.5 && mat < 8.5 && A.y < 0.4 && uv.y > 0.1 && uv.y < 3.4 && d < 260.0) {
+        // painted by visitors: letters nobody can read, each in its own frame
+        vec2 f = vec2(uv.x / 3.7, 0.0);
+        vec4 who = nz(vec2(floor(f.x) * 0.217, floor(N.x * 2.0 + N.z * 5.0) * 0.131 + floor(wpos.x * 0.02 + wpos.z * 0.03) * 0.37));
+        vec2 p = vec2(fract(f.x) * 3.7 - 1.85, uv.y - 1.1 - who.y * 0.7);
+        if (who.x > 0.45 && abs(p.x) < 1.80) {
+            // block letters: a box with two notches each
+            float at = (p.x + p.y * (who.w - 0.5) * 0.6) / 0.62 + (fine.x - 0.5) * 0.25;
+            vec4 h = nz(vec2(floor(at) * 0.193 + who.z, who.w));
+            vec2 l = vec2((fract(at) - 0.5) * 0.62, p.y + (h.w - 0.5) * 0.5 + (fine.y - 0.5) * 0.2);
+            float s = max(abs(l.x) - 0.29, abs(l.y) - 0.58);
+            s = max(s, -max(abs(l.x - (h.x - 0.5) * 0.9) - 0.08, abs(l.y - 0.26) - 0.15));
+            s = max(s, -max(abs(l.x - (h.y - 0.5) * 0.9) - 0.08, abs(l.y + 0.26) - 0.17));
+            s = max(s, abs(at + 0.1) - 2.4 - who.y);
+            vec3 a = 0.45 + 0.35 * cos(6.283 * (who.z * 2.3 + vec3(0.0, 0.33, 0.67)));
+            vec3 t2 = 0.5 + 0.35 * cos(6.283 * (who.w * 1.9 + 0.4 + vec3(0.0, 0.33, 0.67)));
+            float worn = 0.88 - 0.5 * smoothstep(0.5, 0.8, mid.z);
+            c = mix(c, vec3(0.80, 0.79, 0.75) * (0.8 + 0.3 * fine.w), smoothstep(0.17, 0.14, s) * worn * step(0.62, who.x));
+            c = mix(c, vec3(0.07), smoothstep(0.075, 0.055, s) * worn);
+            c = mix(c, mix(a, t2, smoothstep(-0.5, 0.5, p.y)) * (0.75 + 0.3 * fine.w), smoothstep(0.0, -0.02, s) * worn);
+        }
+    }
+
     vec3 M = normalize(N + bump * clamp(1.25 - d / 900.0, 0.15, 1.0));
     float night = (Cfg.y > 0.5) ? 0.26 : 1.0;
     // the walls of a sandstone canyon light each other
-    float sky = (Cfg.x > 1.5) ? 0.32 + 0.68 * color.r : color.r;
+    float sky = (Cfg.x > 2.5) ? 0.24 + 0.76 * color.r : (Cfg.x > 1.5) ? 0.32 + 0.68 * color.r : color.r;
     vec3 L = normalize(SunDir);
     // light thrown back by sunlit rock and sand fills the shade
-    vec3 bounce = (Cfg.x < 0.5) ? vec3(0.30, 0.31, 0.27) : (Cfg.x < 1.5) ? vec3(0.44, 0.43, 0.38) : vec3(1.10, 0.68, 0.47);
+    vec3 bounce = (Cfg.x < 0.5) ? vec3(0.30, 0.31, 0.27) : (Cfg.x < 1.5) ? vec3(0.44, 0.43, 0.38) : (Cfg.x < 2.5) ? vec3(1.10, 0.68, 0.47) : vec3(0.40, 0.38, 0.33);
     vec3 amb = mix(FogColor, vec3(0.55, 0.72, 1.0), 0.55) * ((0.46 + 0.20 * M.y) * sky * night);
     amb += bounce * ((0.30 - 0.14 * M.y) * (0.45 + 0.55 * sky) * night) + vec3(0.02);
     // candles in the canyon at night, lamps in the tunnel
-    if (Cfg.x > 1.5) amb += vec3(0.42, 0.22, 0.10) * (Cfg.y * smoothstep(0.62, 0.25, color.r));
+    if (Cfg.x > 1.5 && Cfg.x < 2.5) amb += vec3(0.42, 0.22, 0.10) * (Cfg.y * smoothstep(0.62, 0.25, color.r));
     if (Cfg.x < 0.5 && mat > 0.5 && mat < 1.5) amb += vec3(0.30, 0.25, 0.18) * smoothstep(0.32, 0.18, sky);
+    if (Cfg.x > 2.5) amb += vec3(0.20, 0.16, 0.10) * (Cfg.y * smoothstep(0.75, 0.35, color.r));
     vec3 sun = SunColor * (0.98 * max(dot(M, L), 0.0) * smoothstep(-0.05, 0.12, dot(N, L)) * color.g * night);
     vec3 lit = c * (amb + sun);
     if (gloss > 0.0) {
@@ -2207,6 +2311,7 @@ mod tests {
 
     /// Run with a world built, in map order; the lock keeps the shared
     /// "last place" from being rebuilt for every test.
+    /// With its first course; `all_courses` goes through the others too.
     fn each(mut f: impl FnMut(&str, &Place, &[Gate])) {
         for w in WORLDS {
             if std::env::var("PL_ONLY").is_ok_and(|o| o != w) {
@@ -2214,10 +2319,10 @@ mod tests {
             }
             let (_, t, marks, pad, yaw) = enter(w);
             set_active_pad(pad, yaw);
-            assert_eq!(marks.len(), (w == ETRETAT) as usize);
+            assert_eq!(marks.len(), if w == ETRETAT { 1 } else if w == RUDERSDORF { 3 } else { 0 });
             assert!(t.h.iter().all(|h| h.is_finite()));
             let p = ACTIVE.with(|a| a.borrow().clone()).unwrap();
-            f(w, &p, &course(w).unwrap());
+            f(w, &p, &course(w, "").unwrap());
             leave();
         }
     }
@@ -2234,7 +2339,8 @@ mod tests {
     /// buildings, trees and water.
     #[test]
     fn courses_are_open_from_the_pad_to_the_finish() {
-        each(|w, p, gates| {
+        each(|w, p, _| for (name, _) in courses(w) {
+            let gates = &course(w, name).unwrap()[..];
             let mut bad = Vec::new();
             assert!((20..=32).contains(&gates.len()), "{w}: {} gates", gates.len());
             for (i, g) in gates.iter().enumerate() {
@@ -2272,7 +2378,7 @@ mod tests {
                     }
                 }
             }
-            assert!(bad.is_empty(), "{w}:\n{}", bad.join("\n"));
+            assert!(bad.is_empty(), "{w} {name}:\n{}", bad.join("\n"));
         });
     }
 
@@ -2308,6 +2414,7 @@ mod tests {
                     vec![(v(-42.0, 14.0, -735.0), v(-42.0, 14.0, -850.0)), (v(-42.0, 38.0, -735.0), v(-42.0, 38.0, -850.0)), (v(1.0, 12.0, -360.0), v(1.0, 12.0, -300.0)), (v(20.0, 12.0, 835.0), v(20.0, 12.0, 895.0))],
                     vec![v(-42.0, 64.0, -788.0), v(-12.0, 20.0, -790.0), v(43.0, 15.0, -400.0), v(16.0, 12.0, -330.0), v(-3.0, 47.0, -331.0), v(40.0, 8.0, 865.0), v(4.0, 31.0, 867.0), v(-200.0, 40.0, -600.0)],
                 ),
+                RUDERSDORF => rudersdorf::probes(),
                 _ => petra::probes(),
             };
             for (a, b) in open {
@@ -2346,6 +2453,7 @@ mod tests {
                     || p.streams(q + Vec3::Y * 0.1)
                     || (p.floor(q + Vec3::Y * 1.5) - y).abs() > 0.3
                     || (p.kind == 1 && y < 3.0)
+                    || (p.kind == 3 && y < 1.0)
                     || trees && p.plan.trees.iter().any(|t| vec2(t.0.x, t.0.z).distance(a) < t.1 * 0.7 + 1.0)
             })
         })
@@ -2391,7 +2499,7 @@ mod tests {
             }
             let mut terr = Terrain { h: p.ground.clone() };
             let mut l = spawn_kamikaze_targets(active_pad().0, &terr, 5);
-            let wet = |q: Vec3| p.streams(q) || p.kind == 1 && q.y < 1.0;
+            let wet = |q: Vec3| p.streams(q) || p.kind == 1 && q.y < 1.0 || p.kind == 3 && q.y < -0.5;
             for _ in 0..600 {
                 step_kamikaze_targets(&mut l, &terr, 0.1);
                 for t in &l {
@@ -2446,7 +2554,7 @@ mod tests {
                 let h = p.height(q.x, q.y);
                 let r = p.plan.relief.at(q.x, q.y);
                 assert!(h > r - 14.0 || p.is_rock(q.x, q.y), "{w}: ground at {q} is {h}, data say {r}");
-                assert!(h > -25.0 && h < 750.0, "{w}: hole at {q}: {h}");
+                assert!(h > -90.0 && h < 750.0, "{w}: hole at {q}: {h}");
             }
         });
     }

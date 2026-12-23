@@ -451,7 +451,7 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | "Rudersdorf" => {
+        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | "Rudersdorf" | places::RUDERSDORF => {
             WorldKind::Industrial
         }
         "Paris" | "ChinaRace" | "SpecialBeef" => WorldKind::City,
@@ -1382,6 +1382,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("Landwasser", "assets/ground_alpine.png"),
     ("Etretat", "assets/ground_alpine.png"),
     ("Petra", "assets/ground_desert.png"),
+    ("RudersdorfWorks", "assets/ground_alpine.png"),
 ];
 
 
@@ -1550,7 +1551,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 11] = [
+const FREE_WORLDS: [&str; 12] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1562,6 +1563,7 @@ const FREE_WORLDS: [&str; 11] = [
     places::LANDWASSER,
     places::ETRETAT,
     places::PETRA,
+    places::RUDERSDORF,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -9285,7 +9287,7 @@ fn build_gates_for_course(
     qv_master: bool,
     prof: &CourseProfile,
 ) -> Vec<Gate> {
-    if let Some(g) = places::course(world).or_else(|| load_gates_from_file(world, course, qv_master)) {
+    if let Some(g) = places::course(world, course).or_else(|| load_gates_from_file(world, course, qv_master)) {
         return g;
     }
     let mut g = build_gates(seed, qv_master, prof);
