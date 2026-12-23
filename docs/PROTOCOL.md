@@ -242,7 +242,7 @@ then, and for a map without a file, walls aren't checked.
   count;
 - if `from` is inside of something, or there is a wall between it and the sender;
 - if the direction is too far from the nose: 50° (that covers all tilts of the
-  camera) and 500° a second, more in a flip, for the time to the nearest pose.
+  camera) and 800° a second, more in a flip, for the time to the nearest pose.
 
 **Movements** (Dogfight, Kamikaze) are not simulated again. There are only limits
 that an honest game doesn't get near:

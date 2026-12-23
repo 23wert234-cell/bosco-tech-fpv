@@ -162,7 +162,7 @@ impl Room {
     fn shot_fault(&self, id: u16, shot: &Shot) -> Option<Fault> {
         let Shot { t, from, to, victim, seen, .. } = *shot;
         let p = self.players.get(&id)?;
-        if !can_aim(p.motion.poses.iter(), t, [0, 1, 2].map(|i| to[i] - from[i])) {
+        if !can_aim(&p.motion.poses, t, [0, 1, 2].map(|i| to[i] - from[i])) {
             return Some(Fault::Aim);
         }
         let m = self.solid()?;
@@ -349,7 +349,8 @@ mod tests {
             }
             r.s.run(50);
         }
-        let shot = Shot { t: r.s.now, from: a, to: b, victim: r.c[1].id, seen: r.s.now.wrapping_sub(100), pellets: 1 };
+        // (the pose is 20 ms old)
+        let shot = Shot { t: r.s.now.wrapping_sub(30), from: a, to: b, victim: r.c[1].id, seen: r.s.now.wrapping_sub(100), pellets: 1 };
         r.s.send(&r.c[0], C2S::Fire(shot));
         assert_eq!((r.hp(), r.noted(Fault::Aim)), (100, 1));
         // out of the ground

@@ -266,35 +266,31 @@ const TILT: f32 = 0.4;
 /// degrees any aim may be off: half the range of tilts, spread, and some
 const AIM: f32 = 50.0;
 /// degrees a second an aircraft may turn at once, unseen
-const TURN: f32 = 500.0;
+const TURN: f32 = 800.0;
 
-/// Can these guns shoot that way? `poses`: the last ones, latest at the end,
-/// all times as the game gave them.
-pub fn can_aim<'a>(poses: impl DoubleEndedIterator<Item = &'a State>, t: u32, dir: V3) -> bool {
+/// Can these guns shoot that way? `poses`: the last ones as they came, all
+/// times as the game gave them.
+pub fn can_aim(poses: &VecDeque<State>, t: u32, dir: V3) -> bool {
     let len = dot(dir, dir).sqrt();
-    if !(len > 0.5) {
+    if !(len > 0.5) || poses.is_empty() {
         return true;
     }
-    let mut last: Option<&State> = None;
-    for s in poses.rev() {
-        let gap = ms(t, s.t).abs();
-        // where it looked long before says nothing
-        if gap > 0.15 && last.is_some() {
-            break;
-        }
-        // as fast as it turned between the two poses, and faster
-        let rate = last.map_or(0.0, |l| {
-            let c = (0..4).map(|i| l.rot[i] * s.rot[i]).sum::<f32>().abs().min(1.0);
-            2.0 * c.acos().to_degrees() / ms(l.t, s.t).max(0.01)
-        });
+    // A shot comes right after the pose before it. Only if poses got lost or
+    // the clock was set another one is nearer.
+    let near = (0..poses.len()).min_by_key(|&i| (t.wrapping_sub(poses[i].t) as i32).unsigned_abs()).unwrap_or(0);
+    [poses.len() - 1, near].iter().any(|&i| {
+        let s = &poses[i];
+        // as fast as it turned before that, and faster
+        let rate = if i > 0 { turned(&poses[i - 1], s) / ms(s.t, poses[i - 1].t).max(0.01) } else { 0.0 };
         let look = turn(s.rot, [0.0, TILT, -1.0]);
         let c = dot(look, dir) / (len * dot(look, look).sqrt());
-        if c.clamp(-1.0, 1.0).acos().to_degrees() < AIM + (TURN + 1.5 * rate) * gap.min(0.07) {
-            return true;
-        }
-        last = Some(s);
-    }
-    last.is_none()
+        c.clamp(-1.0, 1.0).acos().to_degrees() < AIM + (TURN + 1.5 * rate) * ms(t, s.t).abs().min(0.15)
+    })
+}
+
+/// degrees
+fn turned(a: &State, b: &State) -> f32 {
+    2.0 * (0..4).map(|i| a.rot[i] * b.rot[i]).sum::<f32>().abs().min(1.0).acos().to_degrees()
 }
 
 #[cfg(test)]
@@ -390,8 +386,8 @@ mod tests {
 
     #[test]
     fn guns_do_not_shoot_sideways() {
-        let still = [at(0, [0.0; 3], [0.0; 3]), at(33, [0.0; 3], [0.0; 3])];
-        let can = |d: V3| can_aim(still.iter(), 40, d);
+        let still = VecDeque::from([at(0, [0.0; 3], [0.0; 3]), at(33, [0.0; 3], [0.0; 3])]);
+        let can = |d: V3| can_aim(&still, 40, d);
         for deg in [0.0f32, 15.0, 45.0] {
             assert!(can([0.0, 50.0 * deg.to_radians().tan(), -50.0]), "{deg}");
         }
@@ -399,12 +395,12 @@ mod tests {
         for d in [[50.0, 0.0, -5.0], [0.0, -50.0, -5.0], [0.0, 0.0, 50.0], [-50.0, 9.0, 0.0]] {
             assert!(!can(d), "{d:?}");
         }
-        assert!(can_aim([].iter(), 0, [1.0, 0.0, 0.0]));
+        assert!(can_aim(&VecDeque::new(), 0, [1.0, 0.0, 0.0]));
         // in a flip it may be anywhere a moment later
         let half = |deg: f32| (deg.to_radians() * 0.5).sin_cos();
         let (s, c) = half(33.0);
-        let flip = [still[0], State { rot: [s, 0.0, 0.0, c], ..still[1] }];
-        assert!(can_aim(flip.iter(), 70, [0.0, 50.0, 10.0]));
+        let flip = VecDeque::from([still[0], State { rot: [s, 0.0, 0.0, c], ..still[1] }]);
+        assert!(can_aim(&flip, 70, [0.0, 50.0, 10.0]));
     }
 
     #[test]
@@ -422,7 +418,7 @@ mod tests {
             let (t, now) = (next() << 9, next() << 9);
             let s = State { t, jump: next() as u8 & 1, flags: next() as u8, ..s };
             go_at(&mut m, s, now);
-            can_aim([s, s].iter(), now, s.pos);
+            can_aim(&[s, s].into(), now, s.pos);
         }
     }
 }
