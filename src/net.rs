@@ -80,6 +80,9 @@ pub struct Profile {
     pub level: u8,
     #[serde(default)]
     pub map: String,
+    /// aircraft for Dogfight and Kamikaze, and the guns
+    #[serde(default)]
+    pub loadouts: crate::loadout::Loadouts,
 }
 
 fn three() -> usize {
@@ -91,9 +94,10 @@ impl Profile {
         let mut p = data_paths("multiplayer.json")
             .iter()
             .find_map(|p| serde_json::from_slice::<Profile>(&std::fs::read(p).ok()?).ok())
-            .unwrap_or(Profile { name: String::new(), host: String::new(), bots: 3, level: 0, map: String::new() });
+            .unwrap_or(Profile { name: String::new(), host: String::new(), bots: 3, level: 0, map: String::new(), loadouts: Default::default() });
         (p.bots, p.level) = (p.bots.clamp(1, 7), p.level.min(MIXED));
         p.map = p.arena().into();
+        p.loadouts = p.loadouts.clamped();
         p.name = clean_text(&p.name, MAX_NAME);
         p.host = clean_text(&p.host, 100);
         if p.host.is_empty() {
@@ -118,6 +122,7 @@ impl Profile {
             format!("BOTS            {}", self.bots),
             format!("LEVEL           {}", LEVELS[self.level as usize]),
             format!("MAP             {}", crate::pretty_world(self.arena())),
+            format!("LOADOUT         {}", self.loadouts.summary()),
         ]
     }
 
@@ -575,6 +580,7 @@ pub struct Peer {
     pub class: usize,
     pub build: DroneBuild,
     pub tilt: usize,
+    pub arms: Arms,
     pub ping: u16,
     track: Track,
     /// how far behind it is shown, s
@@ -589,12 +595,13 @@ pub struct Peer {
 }
 
 impl Peer {
-    fn new(name: String, craft: Craft) -> Peer {
+    fn new(name: String, craft: Craft, arms: Arms) -> Peer {
         let mut p = Peer {
             name: String::new(),
             class: 0,
             build: DroneBuild::default(),
             tilt: 0,
+            arms,
             ping: 0,
             track: Track::default(),
             delay: 0.12,
@@ -603,11 +610,12 @@ impl Peer {
             now: None,
             spin: 0.0,
         };
-        p.set(name, craft);
+        p.set(name, craft, arms);
         p
     }
 
-    fn set(&mut self, name: String, craft: Craft) {
+    fn set(&mut self, name: String, craft: Craft, arms: Arms) {
+        self.arms = arms;
         let c = craft.map(usize::from);
         self.name = clean_text(&name, MAX_NAME);
         self.class = c[0].min(DRONE_SPECS.len() - 1);
@@ -743,7 +751,10 @@ pub struct NetClient {
     key: u64,
     name: String,
     craft: Craft,
-    told: (String, Craft),
+    /// the guns wanted, and the one the server gave us; None if it knows only one
+    arms: Arms,
+    gun: Option<u8>,
+    told: (String, Craft, Arms),
     told_at: f64,
     /// 0 until the server let us in
     pub id: u16,
@@ -821,7 +832,9 @@ impl NetClient {
             key: random(),
             name: name.into(),
             craft,
-            told: (name.into(), craft),
+            arms: [0; 2],
+            gun: None,
+            told: (name.into(), craft, [0; 2]),
             told_at: 0.0,
             id: 0,
             status: "CONNECTING...".into(),
@@ -896,8 +909,8 @@ impl NetClient {
         while let Some(e) = self.link.as_ref().and_then(Line::recv) {
             match e {
                 Ev::Open => {
-                    self.told = (self.name.clone(), self.craft);
-                    let m = C2S::Hello { version: VERSION, mode: self.mode, key: self.key, name: self.name.clone(), craft: self.craft, caps: CAN_HOST };
+                    self.told = (self.name.clone(), self.craft, self.arms);
+                    let m = C2S::Hello { version: VERSION, mode: self.mode, key: self.key, name: self.name.clone(), craft: self.craft, caps: CAN_HOST, arms: self.arms };
                     self.link.as_ref().unwrap().send(m.encode());
                 }
                 Ev::Msg(t, m) => {
@@ -923,9 +936,10 @@ impl NetClient {
             self.ping_at = now + if self.pings < 6 { 0.15 } else { 1.0 };
             self.send(C2S::Ping { t: (now * 1000.0) as i64 as u32, rtt: self.ping_ms().min(9999) as u16 });
         }
-        if self.told != (self.name.clone(), self.craft) && now - self.told_at > 0.5 {
-            (self.told, self.told_at) = ((self.name.clone(), self.craft), now);
-            self.send(C2S::Profile { name: self.name.clone(), craft: self.craft });
+        let me = (self.name.clone(), self.craft, self.arms);
+        if self.told != me && now - self.told_at > 0.5 {
+            self.send(C2S::Profile { name: me.0.clone(), craft: me.1, arms: me.2 });
+            (self.told, self.told_at) = (me, now);
         }
         self.shown_at = now;
         for p in self.peers.values_mut() {
@@ -950,6 +964,7 @@ impl NetClient {
                 self.standings.clear();
                 self.blasts.clear();
                 (self.bots, self.bot_host) = (Vec::new(), 0);
+                self.gun = None;
                 eprintln!("mp: joined as {id}");
             }
             S2C::Reject { code, why } => {
@@ -962,15 +977,21 @@ impl NetClient {
                     self.link = None;
                 }
             }
-            S2C::Player { id, name, craft } => {
+            S2C::Player { id, name, craft, arms } => {
                 if id == self.id {
-                    // the server may have added a number
+                    // the server may have added a number to the name
+                    let gun = arms.map(|a| a[0]);
+                    if self.mode == 3 && gun != self.gun {
+                        eprintln!("mp: gun {}", proto::gun(gun.unwrap_or(0)).name);
+                    }
+                    self.gun = gun;
                     return;
                 }
+                let arms = arms.unwrap_or_default();
                 if let Some(p) = self.peers.get_mut(&id) {
-                    p.set(name, craft);
+                    p.set(name, craft, arms);
                 } else {
-                    let p = Peer::new(name, craft);
+                    let p = Peer::new(name, craft, arms);
                     // the first ones were here before us
                     if self.pings > 3 {
                         self.note(format!("{} JOINED", p.name), GREY);
@@ -1169,11 +1190,30 @@ impl NetClient {
         self.peers.get(&id).map_or(0, |p| self.sync.server(self.shown_at - p.delay))
     }
 
-    /// One shot, and whom it hit on this screen.
-    pub fn fire(&self, from: Vec3, to: Vec3, victim: Option<u16>) {
+    /// The gun of this life; the server decides about it.
+    pub fn my_gun(&self) -> u8 {
+        self.gun.unwrap_or(0)
+    }
+
+    pub fn my_tracers(&self) -> Color {
+        crate::loadout::tracer_color(self.arms[1], true)
+    }
+
+    /// Beside the heat of the guns; nothing for who has always had the first one.
+    pub fn gun_note(&self) -> Option<String> {
+        let (now, next) = (proto::gun(self.my_gun()).name, proto::gun(self.arms[0]).name);
+        match self.gun {
+            _ if now == next => (self.my_gun() != 0).then(|| now.into()),
+            None if self.online() => Some(format!("{now}  -  THIS SERVER HAS NO OTHER GUN")),
+            _ => Some(format!("{now}  -  {next} AFTER THE NEXT RESPAWN")),
+        }
+    }
+
+    /// One shot, whom it hit on this screen, and with how many pellets.
+    pub fn fire(&self, from: Vec3, to: Vec3, victim: Option<u16>, pellets: u8) {
         let seen = victim.map_or(0, |v| self.seen(v));
         if self.on_map() {
-            self.send(C2S::Fire(Shot { t: self.sync.server(self.time()), from: from.into(), to: to.into(), victim: victim.unwrap_or(0), seen }));
+            self.send(C2S::Fire(Shot { t: self.sync.server(self.time()), from: from.into(), to: to.into(), victim: victim.unwrap_or(0), seen, pellets }));
         }
     }
 
@@ -1190,11 +1230,11 @@ impl NetClient {
         self.send(C2S::Chat(clean_text(text, MAX_CHAT)));
     }
 
-    pub fn set_profile(&mut self, name: &str, craft: Craft) {
+    pub fn set_profile(&mut self, name: &str, craft: Craft, arms: Arms) {
         if self.name != name {
             self.name = name.into();
         }
-        self.craft = craft;
+        (self.craft, self.arms) = (craft, arms);
     }
 
     /// After the physics: reports the own aircraft at a fixed rate.
@@ -1616,7 +1656,7 @@ fn status(flags: u8) -> &'static str {
 }
 
 /// class name without the weight
-fn short_class(class: usize) -> &'static str {
+pub fn short_class(class: usize) -> &'static str {
     DRONE_SPECS[class.min(DRONE_SPECS.len() - 1)].name.split(" (").next().unwrap_or("")
 }
 
@@ -1767,11 +1807,11 @@ mod tests {
 
     #[test]
     fn a_strangers_aircraft_is_always_drawable() {
-        let p = Peer::new("\u{7}BAD\u{202e}".into(), [255; 11]);
+        let p = Peer::new("\u{7}BAD\u{202e}".into(), [255; 11], [255; 2]);
         assert_eq!(p.name, "BAD");
         assert_eq!((p.class, p.build, p.tilt), (DRONE_SPECS.len() - 1, p.build.clamped(), CAM_TILTS.len() - 1));
         let b = DroneBuild { frame_style: 3, prop_col: 5, ..Default::default() };
-        let p = Peer::new("A".into(), craft_of(10, &b, 4));
+        let p = Peer::new("A".into(), craft_of(10, &b, 4), [0; 2]);
         assert_eq!((p.class, p.build, p.tilt), (10, b, 4));
     }
 
@@ -1832,7 +1872,7 @@ mod tests {
 
         let mut c = joined(2);
         let blast = |id, old| S2C::Blast { id, old, pos: [1.0; 3], mask: 2 };
-        c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11] });
+        c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11], arms: None });
         c.message(1.0, blast(9, true));
         assert!(c.next_blast().is_none(), "the map isn't loaded yet");
         c.loaded("Paris", &[]);
@@ -1842,7 +1882,7 @@ mod tests {
         // back after a lost connection: only what was missed
         c.send_blast(Vec3::splat(2.0), &[]);
         c.message(1.0, S2C::Welcome { version: VERSION, id: 7, mode: 2, now: 1000 });
-        c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11] });
+        c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11], arms: None });
         for x in [1.0, 2.0, 3.0] {
             c.message(1.0, S2C::Blast { id: 9, old: true, pos: [x; 3], mask: 0 });
         }
@@ -1851,6 +1891,26 @@ mod tests {
         c.message(1.0, S2C::Hit { victim: 7, by: 9 });
         assert_eq!(c.take_hit().as_deref(), Some("ACE"));
         assert_eq!(c.take_hit(), None);
+    }
+
+    #[test]
+    fn the_server_says_which_gun_it_is() {
+        let mut c = joined(3);
+        let told = |arms| S2C::Player { id: 7, name: "ME".into(), craft: [5; 11], arms };
+        c.message(1.0, told(Some([0, 0])));
+        assert_eq!((c.my_gun(), c.gun_note()), (0, None));
+        c.set_profile("ME", [5; 11], [2, 3]);
+        assert_eq!(c.my_gun(), 0);
+        assert!(c.gun_note().unwrap().contains("HEAVY AFTER"));
+        c.message(1.0, told(Some([2, 3])));
+        assert_eq!((c.my_gun(), c.gun_note().as_deref()), (2, Some("HEAVY")));
+        // a server from before the guns
+        c.message(1.0, S2C::Welcome { version: VERSION, id: 7, mode: 3, now: 1000 });
+        c.message(1.0, told(None));
+        assert_eq!(c.my_gun(), 0);
+        assert!(c.gun_note().unwrap().starts_with("BALANCED"));
+        c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11], arms: Some([3, 2]) });
+        assert_eq!(c.peers[&9].arms, [3, 2]);
     }
 
     #[test]

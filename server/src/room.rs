@@ -163,6 +163,8 @@ struct Player {
     key: u64,
     name: String,
     craft: Craft,
+    /// the guns it wants; those it has are in `fight`
+    arms: Arms,
     out: Arc<Out>,
     state: Option<State>,
     fresh: bool,
@@ -189,6 +191,7 @@ impl Player {
             key,
             name,
             craft,
+            arms: [0; 2],
             out,
             state: None,
             fresh: false,
@@ -201,7 +204,7 @@ impl Player {
             b_blast: b(2.0),
             b_all: b(400.0),
             old: None,
-            fight: dogfight::Fight::new(now),
+            fight: dogfight::Fight::new(now, 0),
             bot: None,
             caps: 0,
         }
@@ -279,6 +282,17 @@ impl Room {
         }
     }
 
+    fn player_msg(id: u16, p: &Player) -> S2C {
+        S2C::Player { id, name: p.name.clone(), craft: p.craft, arms: Some([p.fight.gun, p.arms[1]]) }
+    }
+
+    /// Tells everybody how a pilot looks now.
+    fn tell_player(&self, id: u16) {
+        if let Some(p) = self.players.get(&id) {
+            self.all(&Self::player_msg(id, p));
+        }
+    }
+
     /// Pilots without the bots, who have no vote and keep no room open.
     fn people(&self) -> usize {
         self.players.values().filter(|p| p.bot.is_none()).count()
@@ -333,6 +347,8 @@ impl Room {
             p.score = Score { total: p.score.total, ..Score::default() };
         }
         self.dirty = true;
+        // everybody starts anew
+        self.equip_all();
         self.set_phase(P_COUNTDOWN, now.wrapping_add(COUNTDOWN_MS));
     }
 
@@ -344,8 +360,9 @@ impl Room {
         self.seats.clear();
         for p in self.players.values_mut() {
             (p.state, p.fresh, p.down, p.score) = (None, false, None, Score::default());
-            p.fight = dogfight::Fight::new(now);
+            p.fight = dogfight::Fight::new(now, p.fight.gun);
         }
+        self.equip_all();
         self.all(&self.map_msg());
         self.dirty = true;
         self.shots.clear();
@@ -591,7 +608,7 @@ impl World {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn join(&mut self, mode: u8, key: u64, name: &str, craft: Craft, caps: u8, out: Arc<Out>, now: u32) -> Result<u16, (u8, &'static str)> {
+    pub fn join(&mut self, mode: u8, key: u64, name: &str, craft: Craft, caps: u8, arms: Arms, out: Arc<Out>, now: u32) -> Result<u16, (u8, &'static str)> {
         let r = &mut self.rooms[mode.min(3) as usize];
         // the same program again: it lost its connection before we noticed
         if let Some((&id, _)) = r.players.iter().find(|(_, p)| key != 0 && p.key == key) {
@@ -626,11 +643,12 @@ impl World {
         let score = seat.filter(|s| s.round == r.round && s.epoch == r.epoch).map_or(Score::default(), |s| s.score);
         let name = r.unique_name(id, name);
         out.send(&S2C::Welcome { version: VERSION, id, mode: r.mode, now });
-        let me = S2C::Player { id, name: name.clone(), craft };
-        r.all(&me);
-        r.players.insert(id, Player { score, caps, ..Player::new(key, name, craft, out.clone(), now) });
+        let fight = dogfight::Fight::new(now, dogfight::known(arms[0]));
+        let me = Player { score, caps, arms, fight, ..Player::new(key, name, craft, out.clone(), now) };
+        r.all(&Room::player_msg(id, &me));
+        r.players.insert(id, me);
         for (&id, p) in &r.players {
-            out.send(&S2C::Player { id, name: p.name.clone(), craft: p.craft });
+            out.send(&Room::player_msg(id, p));
         }
         r.all(&r.map_msg());
         if matches!(r.mode, 0 | 3) {
@@ -684,12 +702,14 @@ impl World {
                 p.ping = rtt.min(9999);
                 p.out.send(&S2C::Pong { t, now });
             }
-            C2S::Profile { name, craft } => {
+            C2S::Profile { name, craft, arms } => {
                 let name = r.unique_name(id, &name);
                 let p = r.players.get_mut(&id).unwrap();
-                if (&p.name, p.craft) != (&name, craft) {
-                    (p.name, p.craft) = (name.clone(), craft);
-                    r.all(&S2C::Player { id, name, craft });
+                // another gun is only noted, see `equip`
+                let changed = (&p.name, p.craft, p.arms[1]) != (&name, craft, arms[1]);
+                (p.name, p.craft, p.arms) = (name, craft, arms);
+                if changed {
+                    r.tell_player(id);
                 }
             }
             C2S::Vote(c) => {
@@ -761,7 +781,7 @@ mod tests {
         }
         pub(super) fn join(&mut self, key: u64) -> Client {
             let out = Arc::new(Out::default());
-            let id = self.w.join(self.mode, key, "ACE", [0; 11], 0, out.clone(), self.now).unwrap();
+            let id = self.w.join(self.mode, key, "ACE", [0; 11], 0, [0; 2], out.clone(), self.now).unwrap();
             Client { id, out }
         }
         pub(super) fn run(&mut self, ms: u32) {
@@ -950,7 +970,7 @@ mod tests {
         for k in 3..=MAX_PLAYERS as u64 {
             s.join(k);
         }
-        assert!(s.w.join(1, 99, "X", [0; 11], 0, Arc::new(Out::default()), s.now).is_err());
+        assert!(s.w.join(1, 99, "X", [0; 11], 0, [0; 2], Arc::new(Out::default()), s.now).is_err());
         // nobody reads: the queue has an end
         for _ in 0..2 * MAX_QUEUE {
             b.out.send(&S2C::Left(1));

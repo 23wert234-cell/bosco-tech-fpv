@@ -22,6 +22,7 @@ mod capture;
 mod capture;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
+mod loadout;
 mod local;
 mod nature;
 mod near;
@@ -15306,6 +15307,7 @@ async fn main() {
     let mut rc_held = [0.0f32; 4];
     let mut rc_rxloss = false;
     let mut mp_profile = net::Profile::load();
+    let mut hangar = loadout::Hangar::new();
     // the row being typed into: false the name, true the address
     let mut mp_edit: Option<(bool, String)> = None;
     let mut mp_client: Option<net::NetClient> = None;
@@ -15398,9 +15400,18 @@ async fn main() {
     if let Some(c) = std::env::var("TRYP_CLASS").ok().and_then(|v| v.parse::<usize>().ok()) {
         set_drone_class = c.min(DRONE_SPECS.len() - 1);
     }
+    // takes out the aircraft of a loadout, or the garage's again
+    macro_rules! hangar_show {
+        ($to:expr) => {
+            if hangar.show($to, &mut mp_profile.loadouts, (&mut set_drone_class, &mut set_drone_build, &mut set_cam_tilt)) {
+                mp_profile.save();
+            }
+        };
+    }
     // write every current setting to options.json
     macro_rules! save_now {
-        () => {
+        () => {{
+            let (class, build, tilt) = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt).parts();
             save_opts(&Opts {
                 wind: wind_preset,
                 rate: rate_profile,
@@ -15433,20 +15444,20 @@ async fn main() {
                 post_fx: set_post,
                 view_dist: set_vdist,
                 fps_cap: set_fps,
-                cam_tilt: set_cam_tilt,
+                cam_tilt: tilt,
                 dyn_fov: set_dyn_fov,
                 prop_dmg: set_prop_dmg,
                 batt_sim: set_batt_sim,
                 goggle: set_goggle,
-                drone_class: set_drone_class,
-                drone_build: set_drone_build,
+                drone_class: class,
+                drone_build: build,
                 osd_mode: set_osd_mode,
                 keys: binds,
                 pad_binds,
                 osd_layout,
                 version: OPTIONS_VERSION,
             })
-        };
+        }};
     }
     // issue #124 headless hook: TRYP_BIND="row:code" rebinds one capture
     // row and persists it, so the capture -> options.json path can be
@@ -15647,6 +15658,7 @@ async fn main() {
             "FREESTYLE SERVER",
             "KAMIKAZE SERVER",
             "DOGFIGHT SERVER",
+            "LOADOUT",
             "PILOT NAME",
             "SERVER ADDRESS",
             "LEAVE SERVER",
@@ -16208,6 +16220,21 @@ async fn main() {
         let v_wind = VOL_LEVELS[set_vol_wind];
         let v_crash = VOL_LEVELS[set_vol_crash];
         let v_music = VOL_LEVELS[set_vol_music];
+        // a page about another aircraft than the one that is flown has it in
+        // hand while it reads the keys and draws, the flight in between has not
+        macro_rules! hangar_page {
+            () => {
+                hangar_show!(mp_profile.loadouts.shown(menu_tab, menu_sub, mp_client.as_ref().map(|m| m.mode)))
+            };
+        }
+        macro_rules! hangar_fly {
+            () => {
+                hangar_show!(mp_profile.loadouts.flown(mp_client.as_ref().map(|m| m.mode)))
+            };
+        }
+        if menu {
+            hangar_page!();
+        }
         // OPTIONS rows of menu_sub 7..=12
         let opt_rows: [Vec<String>; 6] = if menu {
             let onoff = |b: bool| if b { "ON" } else { "OFF" };
@@ -16297,6 +16324,7 @@ async fn main() {
         } else {
             Default::default()
         };
+        hangar_fly!();
         macro_rules! menu_items {
             () => {{
                 let items: Vec<String> = match menu_sub {
@@ -16324,6 +16352,7 @@ async fn main() {
                     7..=12 => opt_rows[menu_sub - 7].clone(),
                     13 => pad_bind_rows(&pad_binds, pad_bind_sel),
                     15 => mp_profile.solo_rows(),
+                    loadout::MENU..=loadout::KAMIKAZE => mp_profile.loadouts.rows(menu_sub, &opt_rows[3]),
                     _ => course_list(&worlds[menu_world]),
                 };
                 items
@@ -16353,8 +16382,9 @@ async fn main() {
         let mut mp_reset = false;
         let mut mp_hold = false;
         if let Some(mp) = mp_client.as_mut() {
+            // before the first words to the server, which tell it
+            mp.set_profile(&mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt), mp_profile.loadouts.arms());
             mp.poll(if paused && mp.is_solo() { 0.0 } else { dt });
-            mp.set_profile(&mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt));
             let wanted = mp.map_to_load().map(|m| worlds.iter().position(|w| w.world == m).ok_or(m));
             if let Some(Err(m)) = wanted {
                 mp_notice_txt = format!("UPDATE THE GAME TO FLY ON {}", m.to_uppercase());
@@ -16780,6 +16810,7 @@ async fn main() {
         // cal_was: the frame calibration ends (save/skip) must not leak its
         // ENTER/click into the menu, or saving calibration launches a race
         if menu && cal_phase == 0 && !cal_was && !typing {
+            hangar_page!();
             // issue #124: while a bind row is armed the next key press
             // becomes the new binding (Escape cancels); the key press is
             // consumed so it does not also navigate the list
@@ -16902,6 +16933,8 @@ async fn main() {
                 } else if menu_sub == 13 {
                     menu_sub = 9;
                     menu_sel = 6;
+                } else if menu_sub >= loadout::MENU {
+                    (menu_sub, menu_sel) = hangar.leave(menu_sub);
                 } else if menu_sub >= 7 {
                     menu_sub = 0;
                     menu_sel = 0;
@@ -16917,6 +16950,7 @@ async fn main() {
             }
             let items = menu_items!();
             let in_opt_cat = menu_tab == 4 && matches!(menu_sub, 7..=12);
+            let garage = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt);
             // cycle the value on the selected OPTIONS category row
             let mut cycle_opt = |sub: usize, row: usize, dir: i32| {
                 let row = if sub == 10 { wing::menu_row(set_drone_class, row) } else { row };
@@ -17012,8 +17046,8 @@ async fn main() {
             let (mx, my) = mouse_position();
             let cw = screen_width();
             let mut hov = -1isize;
-            let row_x0 = if menu_tab == 4 && menu_sub == 10 { cw / 2.0 - 460.0 } else { cw / 2.0 - 210.0 };
-            let row_w = if menu_tab == 4 && menu_sub == 10 { 440.0 } else { 420.0 };
+            let row_x0 = if loadout::turntable(menu_tab, menu_sub) { cw / 2.0 - 460.0 } else { cw / 2.0 - 210.0 };
+            let row_w = if loadout::turntable(menu_tab, menu_sub) { 440.0 } else { 420.0 };
             for i in wstart..(wstart + 9).min(items.len()) {
                 let y = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
                 if mx >= row_x0 && mx <= row_x0 + row_w && my >= y - 26.0 && my <= y + 12.0 {
@@ -17065,6 +17099,10 @@ async fn main() {
                     cycle_opt(menu_sub, menu_sel, -1);
                 } else if menu_sub == 15 {
                     mp_profile.solo_turn(menu_sel, -1);
+                } else if menu_sub >= loadout::MENU {
+                    if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, -1, garage) {
+                        cycle_opt(10, row, -1);
+                    }
                 } else {
                     menu_tab = (menu_tab + MENU_TABS.len() - 1) % MENU_TABS.len();
                     menu_sel = 0;
@@ -17075,6 +17113,10 @@ async fn main() {
                     cycle_opt(menu_sub, menu_sel, 1);
                 } else if menu_sub == 15 {
                     mp_profile.solo_turn(menu_sel, 1);
+                } else if menu_sub >= loadout::MENU {
+                    if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, 1, garage) {
+                        cycle_opt(10, row, 1);
+                    }
                 } else {
                     menu_tab = (menu_tab + 1) % MENU_TABS.len();
                     menu_sel = 0;
@@ -17103,6 +17145,11 @@ async fn main() {
                 if menu_sub == 3 {
                     info_scroll += 1;
                 }
+            }
+            // the wheel reaches what is outside of a long list's window
+            let wheel = mouse_wheel().1;
+            if items.len() > 9 && wheel.abs() > 0.01 && mx < row_x0 + row_w && bind_sel.is_none() && pad_bind_sel.is_none() {
+                menu_sel = if wheel < 0.0 { (menu_sel.max(4) + 1).min(items.len() - 1) } else { menu_sel.min(items.len() - 5).saturating_sub(1) };
             }
             // CREATION tab track editor: the shape list is edited in place
             if menu_sub == 5 && !ed_shapes.is_empty() {
@@ -17282,6 +17329,10 @@ async fn main() {
                                     net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt),
                                 ));
                             }
+                            "LOADOUT" => {
+                                menu_sub = loadout::MENU;
+                                menu_sel = 0;
+                            }
                             "PILOT NAME" => mp_edit = Some((false, mp_profile.name.clone())),
                             "SERVER ADDRESS" => mp_edit = Some((true, mp_profile.host.clone())),
                             "LEAVE SERVER" => mp_client = None,
@@ -17350,8 +17401,20 @@ async fn main() {
                         let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
                         mp_mode = 3;
                         mp_client = Some(net::NetClient::solo(mp_profile.arena(), mp_profile.bots, mp_profile.level, &mp_profile.name, craft));
+                    } else if act == 4 {
+                        hangar.back = menu_sub;
+                        menu_sub = loadout::DOGFIGHT;
+                        menu_sel = 0;
                     } else {
                         mp_profile.solo_turn(act, 1);
+                    }
+                } else if menu_sub == loadout::MENU {
+                    hangar.back = menu_sub;
+                    menu_sub = loadout::DOGFIGHT + act.min(1);
+                    menu_sel = 0;
+                } else if menu_sub > loadout::MENU {
+                    if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, act, 1, garage) {
+                        cycle_opt(10, row, 1);
                     }
                 } else if menu_sub == 14 {
                     // OSD layout editor handles its own input
@@ -17391,6 +17454,7 @@ async fn main() {
                 }
             }
         }
+        hangar_fly!();
         // Run start_race outside `if menu` so in-game multiplayer map vote changes take effect immediately.
         if start_race {
                 start_race = false;
@@ -20047,6 +20111,9 @@ async fn main() {
                 }
             }
         }
+        if menu {
+            hangar_page!();
+        }
         // rebuild customized 3D airframe whenever the class, build options or camera tilt change
         if quad_mesh_key != (set_drone_class, set_drone_build, set_cam_tilt) {
             quad_mesh_key = (set_drone_class, set_drone_build, set_cam_tilt);
@@ -20179,7 +20246,7 @@ async fn main() {
 
         gl_use_default_material();
         // Live 3D rotating Drone Preview turntable when DRONES customizer is open
-        if menu && menu_tab == 4 && menu_sub == 10 {
+        if menu && loadout::turntable(menu_tab, menu_sub) {
             let rt = preview_rt.get_or_insert_with(|| {
                 let r = render_target_ex(560, 420, RenderTargetParams { sample_count: 1, depth: true });
                 r.texture.set_filter(FilterMode::Linear);
@@ -21449,7 +21516,7 @@ async fn main() {
             }
             let items = menu_items!();
             let wstart = menu_window(menu_sel, items.len());
-            let in_drone_gar = menu_tab == 4 && menu_sub == 10;
+            let in_drone_gar = loadout::turntable(menu_tab, menu_sub);
             let list_x = if in_drone_gar { cw / 2.0 - 440.0 } else { cw / 2.0 - 120.0 };
             let list_fs = if in_drone_gar { 22.0 } else { 26.0 };
             if menu_sub != 3 && menu_sub != 5 {
@@ -21465,7 +21532,7 @@ async fn main() {
                 draw_text(&format!("{prefix}{}", items[i]), list_x, ry, list_fs, col);
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=loadout::KAMIKAZE) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
@@ -21498,6 +21565,10 @@ async fn main() {
             if menu_sub == 15 {
                 let hint = "DOGFIGHT AGAINST BOTS, OFFLINE  ·  A/D OR CLICK ADJUSTS  ·  ESC BACK";
                 draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
+            if let Some(hint) = loadout::hint(menu_sub) {
+                let x = if in_drone_gar { list_x } else { cw / 2.0 - 120.0 };
+                draw_text(hint, x, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
             }
             // issue #124: tell the pilot what the capture list wants
             if menu_tab == 4 && menu_sub == 6 {
@@ -21545,7 +21616,7 @@ async fn main() {
                     Color::new(0.45, 1.0, 0.6, 0.9),
                 );
             }
-            if menu_tab == 4 && menu_sub == 10 {
+            if in_drone_gar {
                 let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
                 draw_rectangle(px, py, pw, ph + 86.0, Color::new(0.06, 0.08, 0.11, 0.95));
                 draw_rectangle_lines(px, py, pw, ph + 86.0, 1.5, Color::new(0.45, 1.0, 0.6, 0.55));
@@ -21562,6 +21633,7 @@ async fn main() {
                         },
                     );
                 }
+                loadout::draw_info(menu_sub, &mp_profile.loadouts, px + 14.0, py + 50.0);
                 draw_text("3D DRONE PREVIEW", px + 14.0, py + 22.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
                 let spin_lbl = if preview_spin { "[P] PROPS: ON" } else { "[P] PROPS: OFF" };
                 let (sx, sy, sw, sh) = (px + pw - 154.0, py + 6.0, 142.0, 22.0);
@@ -21646,7 +21718,7 @@ async fn main() {
                 draw_rectangle(bx, by, bw * fill, bh, accent);
             }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=loadout::KAMIKAZE) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&wing::record_key(&key, set_drone_class)), None);
@@ -21735,7 +21807,7 @@ async fn main() {
             } else if menu_tab == 4 && matches!(menu_sub, 7..=12) {
                 draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            } else {
+            } else if !loadout::page(menu_sub) {
                 let hint = if menu_from_race {
                     "W/S or arrows · Enter flies · ESC back to race · QUIT exits"
                 } else {
@@ -21747,6 +21819,7 @@ async fn main() {
             }
         }
 
+        hangar_fly!();
         if cal_phase > 0 {
             let (sw, sh) = (screen_width(), screen_height());
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.88));

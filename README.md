@@ -205,12 +205,30 @@ touch controls have a FIRE button.
 
 - The guns look where the camera looks, so its tilt decides how you attack. The
   mark shows where the shots end, also in the chase view.
-- 10 shots a second reach 250 m. A hit takes 10 of 100 health, less beyond
+- The usual gun: 10 shots a second reach 250 m. A hit takes 10 of 100 health, less beyond
   100 m. Hot guns spread, and lock for 3 seconds after 2 seconds of steady fire:
   shoot in bursts.
 - After a respawn you are protected for 3 seconds in the air, until your first
   shot. A crash within 6 seconds of a hit is the shooter's kill.
 - Hold TAB for the scores. Alone the guns work too.
+
+**Loadout.** MULTIPLAYER > LOADOUT (or the last row of SOLO > DOGFIGHT) keeps an
+aircraft of its own for Dogfight and another for Kamikaze. USE GARAGE DRONE, the
+default, flies the one from OPTIONS > DRONES; with OWN DRONE the rows of the garage
+appear, and your garage drone is back when you leave. In Kamikaze this changes
+looks and handling only, the blast is the same for everybody. For Dogfight there is
+also the colour of your tracers and the gun:
+
+| Gun | Damage (of 100) | Shots/s | Reach | |
+|---|---|---|---|---|
+| `BALANCED` | 10, less beyond 100 m | 10 | 250 m | good at everything, best at nothing |
+| `RAPID` | 7, less beyond 60 m | 17 | 160 m | forgives a bad aim; short reach, soon hot |
+| `HEAVY` | 34, less beyond 120 m | 2.2 | 200 m | three hits; a miss costs half a second |
+| `SCATTER` | 8 x 5, less beyond 25 m | 2 | 90 m | hard to miss with up close, useless from afar |
+| `LONG RANGE` | 20, less beyond 300 m | 3.3 | 400 m | precise; the slowest kill close by |
+
+Another gun comes with the next respawn. The server decides about damage, rate and
+heat. An older server only has `BALANCED`. Bots always use that one.
 
 **Bots.** SOLO > DOGFIGHT is the same fight offline, with the same rules, against
 1 to 7 bots of a level and on a map of your choice. It can be paused; the last

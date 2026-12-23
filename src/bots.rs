@@ -1345,7 +1345,7 @@ impl Host {
                 let hit = first_hit(from, dir, free, all.iter().filter(|o| o.id != b.id).map(|o| (o.id, o.pos, o.class)));
                 let to = hit.map_or(from + dir * free, |h| h.1);
                 let seen = hit.and_then(|h| all.iter().find(|o| o.id == h.0)).map_or(0, |o| o.seen);
-                let shot = Shot { t: v.now, from: from.into(), to: to.into(), victim: hit.map_or(0, |h| h.0), seen };
+                let shot = Shot { t: v.now, from: from.into(), to: to.into(), victim: hit.map_or(0, |h| h.0), seen, pellets: 1 };
                 self.out.push((b.id, C2S::Fire(shot)));
                 #[cfg(test)]
                 {
@@ -1500,7 +1500,7 @@ mod tests {
         pub fn new(land: Land, bots: &[(u8, usize)], seed: u64) -> Arena {
             let out = Arc::new(Out::default());
             let mut w = World::new(seed).with_bots(bots.len() + 1, 0);
-            let id = w.join(3, 1, "SPY", [5; 11], CAN_HOST, out.clone(), 1000).unwrap();
+            let id = w.join(3, 1, "SPY", [5; 11], CAN_HOST, [0; 2], out.clone(), 1000).unwrap();
             let mut a = Arena {
                 w,
                 now: 1000,
@@ -1532,7 +1532,7 @@ mod tests {
         pub fn beginner(&mut self, shoots: bool) -> u16 {
             let out = Arc::new(Out::default());
             let k = self.people.len() as u64 + 2;
-            let id = self.w.join(3, k, "BEGINNER", [5; 11], 0, out.clone(), self.now).unwrap();
+            let id = self.w.join(3, k, "BEGINNER", [5; 11], 0, [0; 2], out.clone(), self.now).unwrap();
             let mut d = Drone::new();
             (d.class, d.on_pad, d.acro) = (5, false, false);
             place_on_pad(&mut d, &self.land.terr);
@@ -1650,7 +1650,7 @@ mod tests {
                     let hit = first_hit(p.d.pos, dir, free, targets.iter().map(|o| (o.id, o.pos, o.class)));
                     p.ai.hits += hit.is_some() as u32;
                     let to = hit.map_or(p.d.pos + dir * free, |h| h.1);
-                    let shot = Shot { t: now, from: p.d.pos.into(), to: to.into(), victim: hit.map_or(0, |h| h.0), seen: now };
+                    let shot = Shot { t: now, from: p.d.pos.into(), to: to.into(), victim: hit.map_or(0, |h| h.0), seen: now, pellets: 1 };
                     self.w.message(3, p.id, C2S::Fire(shot), now);
                 }
                 if self.frames % 2 == 0 {

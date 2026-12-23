@@ -247,7 +247,7 @@ fn session(srv: &Server, input: &mut Input, ws: bool, out: &Arc<Out>) -> io::Res
         Ok(())
     };
     let Some(m) = input.message(ws, out, Instant::now() + srv.cfg.hello_timeout)? else { return Ok(()) };
-    let Some(C2S::Hello { version, mode, key, name, craft, caps }) = C2S::decode(&m) else {
+    let Some(C2S::Hello { version, mode, key, name, craft, caps, arms }) = C2S::decode(&m) else {
         return reject(R_BAD, "NOT A GAME CLIENT");
     };
     if version != VERSION {
@@ -255,7 +255,7 @@ fn session(srv: &Server, input: &mut Input, ws: bool, out: &Arc<Out>) -> io::Res
         return reject(R_VERSION, &format!("PLEASE UPDATE THE {who} (PROTOCOL {version}, SERVER {VERSION})"));
     }
     let mode = if mode < 4 { mode } else { srv.cfg.mode };
-    let joined = srv.world.lock().unwrap().join(mode, key, &name, craft, caps, out.clone(), srv.now());
+    let joined = srv.world.lock().unwrap().join(mode, key, &name, craft, caps, arms, out.clone(), srv.now());
     let id = match joined {
         Ok(id) => id,
         Err((code, why)) => return reject(code, why),

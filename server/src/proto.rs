@@ -28,15 +28,66 @@ pub const F_DAMAGED: u8 = 16;
 pub const F_SAFE: u8 = 32;
 pub const F_MENU: u8 = 64;
 
-/// DOGFIGHT: metres a shot reaches
-pub const GUN_RANGE: f32 = 250.0;
+/// DOGFIGHT: metres a shot of the first gun reaches
+pub const GUN_RANGE: f32 = GUNS[0].range;
 /// flags in `Vitals`
 pub const V_SAFE: u8 = 1;
 pub const V_DOWN: u8 = 2;
 
-/// Health a hit takes: 10 up to 100 m, 5 at the end of the range.
-pub fn gun_damage(dist: f32) -> u8 {
-    (10.0 - 5.0 * ((dist - 100.0) / (GUN_RANGE - 100.0)).clamp(0.0, 1.0)).round() as u8
+/// The guns of a Dogfight. The game shoots with these numbers, the server
+/// judges by them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gun {
+    pub name: &'static str,
+    /// health a hit takes near by, and at the end of the range
+    pub damage: (f32, f32),
+    /// full damage up to here, m
+    pub full: f32,
+    pub range: f32,
+    /// seconds between two shots
+    pub dt: f32,
+    /// heat of a shot; at 1 the guns lock
+    pub heat: f32,
+    /// radians off the aim: cold, and what heat adds
+    pub spread: (f32, f32),
+    /// what leaves the barrel at once, each with this damage
+    pub pellets: u8,
+}
+
+pub const GUNS: [Gun; 5] = [
+    Gun { name: "BALANCED", damage: (10.0, 5.0), full: 100.0, range: 250.0, dt: 0.1, heat: 0.045, spread: (0.002, 0.012), pellets: 1 },
+    Gun { name: "RAPID", damage: (7.0, 2.0), full: 60.0, range: 160.0, dt: 0.06, heat: 0.034, spread: (0.006, 0.018), pellets: 1 },
+    Gun { name: "HEAVY", damage: (34.0, 15.0), full: 120.0, range: 200.0, dt: 0.45, heat: 0.18, spread: (0.002, 0.012), pellets: 1 },
+    Gun { name: "SCATTER", damage: (5.0, 1.0), full: 25.0, range: 90.0, dt: 0.5, heat: 0.2, spread: (0.028, 0.01), pellets: 8 },
+    Gun { name: "LONG RANGE", damage: (20.0, 14.0), full: 300.0, range: 400.0, dt: 0.3, heat: 0.085, spread: (0.0006, 0.006), pellets: 1 },
+];
+
+/// Heat the guns lose in a second, after a pause of `COOL_WAIT`.
+pub const COOL: f32 = 0.3;
+pub const COOL_WAIT: f32 = 0.25;
+
+/// What nobody knows is the first one.
+pub fn gun(i: u8) -> &'static Gun {
+    GUNS.get(i as usize).unwrap_or(&GUNS[0])
+}
+
+impl Gun {
+    /// Health one hit (of one pellet) takes.
+    pub fn damage(&self, dist: f32) -> u8 {
+        let u = ((dist - self.full) / (self.range - self.full)).clamp(0.0, 1.0);
+        (self.damage.0 + (self.damage.1 - self.damage.0) * u).round() as u8
+    }
+
+    /// Shots a second and at once that the server takes: a little more than
+    /// the gun can do, for a line that delivers them unevenly.
+    pub fn rate_limit(&self) -> (f32, f32) {
+        (1.05 / self.dt, 1.0 + 0.4 / self.dt)
+    }
+
+    /// The same for the heat: what it allows in the long run.
+    pub fn heat_limit(&self) -> (f32, f32) {
+        (1.25 / (self.dt.min(COOL_WAIT) + self.heat / COOL), 1.26 / self.heat)
+    }
 }
 
 /// what a client can do, told in HELLO: fly the server's bots in Dogfight
@@ -60,6 +111,8 @@ pub const P_RESULTS: u8 = 3;
 
 /// class, the nine DroneBuild indices in struct order, camera tilt index
 pub type Craft = [u8; 11];
+/// index in GUNS, colour of the tracers (only a matter of looks)
+pub type Arms = [u8; 2];
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct State {
@@ -104,15 +157,17 @@ pub struct Shot {
     pub victim: u16,
     /// server clock of the victim's pose that was on the screen
     pub seen: u32,
+    /// how many pellets hit, 1 from games that don't know it
+    pub pellets: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum C2S {
     Nop,
-    /// `caps`: CAN_HOST, 0 from games that don't know it
-    Hello { version: u16, mode: u8, key: u64, name: String, craft: Craft, caps: u8 },
+    /// `caps`: CAN_HOST; `arms`: the guns it wants. 0 from games that don't know it
+    Hello { version: u16, mode: u8, key: u64, name: String, craft: Craft, caps: u8, arms: Arms },
     State(State),
-    Profile { name: String, craft: Craft },
+    Profile { name: String, craft: Craft, arms: Arms },
     Vote(u8),
     /// gates passed, gates of the course, server clock at the crossing, penalty ms
     Gate { round: u8, n: u8, total: u8, t: u32, penalty: u32 },
@@ -128,7 +183,8 @@ pub enum C2S {
 pub enum S2C {
     Welcome { version: u16, id: u16, mode: u8, now: u32 },
     Reject { code: u8, why: String },
-    Player { id: u16, name: String, craft: Craft },
+    /// `arms`: the guns it has now; None from servers that only know the first
+    Player { id: u16, name: String, craft: Craft, arms: Option<Arms> },
     Left(u16),
     States { now: u32, list: Vec<(u16, State)> },
     Map { epoch: u8, since: u32, current: String, candidates: [String; 3], votes: [u8; 3], online: u8, needed: u8 },
@@ -252,6 +308,10 @@ impl<'a> R<'a> {
     fn craft(&mut self) -> Option<Craft> {
         self.raw(11)?.try_into().ok()
     }
+    /// older games and servers end before it
+    fn arms(&mut self) -> Option<Arms> {
+        self.raw(2)?.try_into().ok()
+    }
     /// finite and within 50 km
     fn mask(&mut self) -> Option<u32> {
         let old = self.u16()?;
@@ -299,17 +359,17 @@ impl C2S {
         let mut w = W(Vec::with_capacity(48));
         match self {
             C2S::Nop => w.u8(0),
-            C2S::Hello { version, mode, key, name, craft, caps } => {
-                w.u8(1).u16(*version).u8(*mode).raw(&key.to_le_bytes()).text(name).raw(craft).u8(*caps)
+            C2S::Hello { version, mode, key, name, craft, caps, arms } => {
+                w.u8(1).u16(*version).u8(*mode).raw(&key.to_le_bytes()).text(name).raw(craft).u8(*caps).raw(arms)
             }
             C2S::State(s) => w.u8(2).state(s),
-            C2S::Profile { name, craft } => w.u8(3).text(name).raw(craft),
+            C2S::Profile { name, craft, arms } => w.u8(3).text(name).raw(craft).raw(arms),
             C2S::Vote(c) => w.u8(4).u8(*c),
             C2S::Gate { round, n, total, t, penalty } => w.u8(5).u8(*round).u8(*n).u8(*total).u32(*t).u32(*penalty),
             C2S::Blast { pos, mask } => w.u8(6).vec3(pos).mask(*mask),
             C2S::Chat(t) => w.u8(7).text(t),
             C2S::Ping { t, rtt } => w.u8(8).u32(*t).u16(*rtt),
-            C2S::Fire(s) => w.u8(9).u32(s.t).vec3(&s.from).vec3(&s.to).u16(s.victim).u32(s.seen),
+            C2S::Fire(s) => w.u8(9).u32(s.t).vec3(&s.from).vec3(&s.to).u16(s.victim).u32(s.seen).u8(s.pellets),
             C2S::Bot(id, m) => w.u8(10).u16(*id).raw(&m.encode()),
         };
         w.0
@@ -324,18 +384,18 @@ impl C2S {
                 let version = r.u16()?;
                 if version != VERSION {
                     // the rest may look different: enough to answer properly
-                    return Some(C2S::Hello { version, mode: 0, key: 0, name: String::new(), craft: [0; 11], caps: 0 });
+                    return Some(C2S::Hello { version, mode: 0, key: 0, name: String::new(), craft: [0; 11], caps: 0, arms: [0; 2] });
                 }
-                C2S::Hello { version, mode: r.u8()?, key: r.u64()?, name: r.text()?, craft: r.craft()?, caps: r.u8().unwrap_or(0) }
+                C2S::Hello { version, mode: r.u8()?, key: r.u64()?, name: r.text()?, craft: r.craft()?, caps: r.u8().unwrap_or(0), arms: r.arms().unwrap_or_default() }
             }
             2 => C2S::State(r.state()?),
-            3 => C2S::Profile { name: r.text()?, craft: r.craft()? },
+            3 => C2S::Profile { name: r.text()?, craft: r.craft()?, arms: r.arms().unwrap_or_default() },
             4 => C2S::Vote(r.u8()?),
             5 => C2S::Gate { round: r.u8()?, n: r.u8()?, total: r.u8()?, t: r.u32()?, penalty: r.u32()? },
             6 => C2S::Blast { pos: r.vec3()?, mask: r.mask()? },
             7 => C2S::Chat(r.text()?),
             8 => C2S::Ping { t: r.u32()?, rtt: r.u16()? },
-            9 => C2S::Fire(Shot { t: r.u32()?, from: r.vec3()?, to: r.vec3()?, victim: r.u16()?, seen: r.u32()? }),
+            9 => C2S::Fire(Shot { t: r.u32()?, from: r.vec3()?, to: r.vec3()?, victim: r.u16()?, seen: r.u32()?, pellets: r.u8().unwrap_or(1) }),
             10 => {
                 let id = r.u16()?;
                 // nothing else, and no bot of a bot
@@ -359,8 +419,8 @@ impl S2C {
             S2C::Reject { code, why } => {
                 w.u8(0x82).u8(*code).text(why);
             }
-            S2C::Player { id, name, craft } => {
-                w.u8(0x83).u16(*id).text(name).raw(craft);
+            S2C::Player { id, name, craft, arms } => {
+                w.u8(0x83).u16(*id).text(name).raw(craft).raw(arms.as_ref().map_or(&[], |a| a));
             }
             S2C::Left(id) => {
                 w.u8(0x84).u16(*id);
@@ -441,7 +501,7 @@ impl S2C {
         Some(match r.u8()? {
             0x81 => S2C::Welcome { version: r.u16()?, id: r.u16()?, mode: r.u8()?, now: r.u32()? },
             0x82 => S2C::Reject { code: r.u8()?, why: r.text()? },
-            0x83 => S2C::Player { id: r.u16()?, name: r.text()?, craft: r.craft()? },
+            0x83 => S2C::Player { id: r.u16()?, name: r.text()?, craft: r.craft()?, arms: r.arms() },
             0x84 => S2C::Left(r.u16()?),
             0x85 => {
                 let now = r.u32()?;
@@ -516,15 +576,15 @@ mod tests {
         let craft = [9, 1, 2, 3, 0, 5, 4, 2, 1, 3, 2];
         vec![
             C2S::Nop,
-            C2S::Hello { version: VERSION, mode: 2, key: u64::MAX - 5, name: "Jörg".into(), craft, caps: CAN_HOST },
-            C2S::Profile { name: "PILOT-1234".into(), craft },
+            C2S::Hello { version: VERSION, mode: 2, key: u64::MAX - 5, name: "Jörg".into(), craft, caps: CAN_HOST, arms: [3, 1] },
+            C2S::Profile { name: "PILOT-1234".into(), craft, arms: [1, 0] },
             C2S::Vote(2),
             C2S::Gate { round: 9, n: 3, total: 26, t: 77_000, penalty: 2000 },
             C2S::Blast { pos: [1.0, 2.0, 3.0], mask: 0xff_8fff },
             C2S::Chat("GG".into()),
             C2S::Ping { t: u32::MAX, rtt: 40 },
-            C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4 }),
-            C2S::Bot(61_441, Box::new(C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4 }))),
+            C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4, pellets: 6 }),
+            C2S::Bot(61_441, Box::new(C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4, pellets: 6 }))),
         ]
     }
 
@@ -532,7 +592,8 @@ mod tests {
         vec![
             S2C::Welcome { version: VERSION, id: 40_000, mode: 1, now: 5 },
             S2C::Reject { code: R_FULL, why: "SERVER FULL".into() },
-            S2C::Player { id: 7, name: "A".into(), craft: [1; 11] },
+            S2C::Player { id: 7, name: "A".into(), craft: [1; 11], arms: Some([4, 2]) },
+            S2C::Player { id: 7, name: "A".into(), craft: [1; 11], arms: None },
             S2C::Left(7),
             S2C::Map {
                 epoch: 4,
@@ -591,8 +652,10 @@ mod tests {
             for n in 0..m.len() {
                 // a BLAST of an older game ends before the last number
                 let old_blast = matches!(m[0], 6 | 0x89) && n + 4 >= m.len();
-                assert!(C2S::decode(&m[..n]).is_none() || m[0] == 1 || old_blast, "{:x} {n}", m[0]);
-                assert!(S2C::decode(&m[..n]).is_none() || old_blast);
+                // ... and others before the guns
+                let no_guns = matches!(m[0], 3 | 0x83) && n + 2 >= m.len() || matches!(m[0], 9 | 10) && n + 1 >= m.len();
+                assert!(C2S::decode(&m[..n]).is_none() || m[0] == 1 || old_blast || no_guns, "{:x} {n}", m[0]);
+                assert!(S2C::decode(&m[..n]).is_none() || old_blast || no_guns);
             }
             for i in 0..m.len() {
                 for v in [0, 1, 0x7f, 0x80, 0xff] {
@@ -604,7 +667,7 @@ mod tests {
         }
         for bad in [f32::NAN, f32::INFINITY, 1e9] {
             assert!(C2S::decode(&C2S::State(State { pos: [0.0, bad, 0.0], ..state() }).encode()).is_none());
-            assert!(C2S::decode(&C2S::Fire(Shot { t: 0, from: [0.0; 3], to: [0.0, 0.0, bad], victim: 1, seen: 0 }).encode()).is_none());
+            assert!(C2S::decode(&C2S::Fire(Shot { t: 0, from: [0.0; 3], to: [0.0, 0.0, bad], victim: 1, seen: 0, pellets: 1 }).encode()).is_none());
             assert!(C2S::decode(&C2S::Blast { pos: [bad, 0.0, 0.0], mask: 0 }.encode()).is_none());
         }
         assert!(C2S::decode(&C2S::State(State { rot: [0.0; 4], ..state() }).encode()).is_none());
@@ -614,10 +677,44 @@ mod tests {
         }
         // a game from before the bots doesn't say that it can fly them
         let mut old = c2s()[1].encode();
-        old.pop();
-        assert!(matches!(C2S::decode(&old), Some(C2S::Hello { caps: 0, craft: [9, ..], .. })));
+        old.truncate(old.len() - 3);
+        assert!(matches!(C2S::decode(&old), Some(C2S::Hello { caps: 0, craft: [9, ..], arms: [0, 0], .. })));
         // another version is recognised whatever follows
         assert!(matches!(C2S::decode(&[1, 99, 0]), Some(C2S::Hello { version: 99, .. })));
+    }
+
+    /// Games and servers from before the guns end their messages earlier, and
+    /// don't look at what is behind.
+    #[test]
+    fn who_does_not_know_the_guns_has_the_first_one() {
+        let cut = |b: Vec<u8>, n: usize| b[..b.len() - n].to_vec();
+        let mine = c2s();
+        let craft = [9, 1, 2, 3, 0, 5, 4, 2, 1, 3, 2];
+        assert!(matches!(C2S::decode(&cut(mine[1].encode(), 2)), Some(C2S::Hello { caps: CAN_HOST, arms: [0, 0], .. })));
+        assert_eq!(C2S::decode(&cut(mine[2].encode(), 2)), Some(C2S::Profile { name: "PILOT-1234".into(), craft, arms: [0, 0] }));
+        let shot = Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4, pellets: 1 };
+        assert_eq!(C2S::decode(&cut(mine[8].encode(), 1)), Some(C2S::Fire(shot)));
+        assert_eq!(C2S::decode(&cut(mine[9].encode(), 1)), Some(C2S::Bot(61_441, Box::new(C2S::Fire(shot)))));
+        let player = |arms| S2C::Player { id: 7, name: "A".into(), craft, arms };
+        assert_eq!(S2C::decode(&cut(player(Some([4, 2])).encode(), 2)), Some(player(None)));
+        // what the old ones read is where it always was
+        assert!(player(Some([4, 2])).encode().starts_with(&player(None).encode()));
+        assert_eq!((gun(0), gun(200)), (&GUNS[0], &GUNS[0]));
+    }
+
+    /// The first gun is the one there always was, with the same limits.
+    #[test]
+    fn the_guns_keep_what_they_promise() {
+        let g = &GUNS[0];
+        assert_eq!([0.0, 100.0, 175.0, 250.0, 900.0].map(|d| g.damage(d)), [10, 10, 8, 5, 5]);
+        let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        assert!(near(g.rate_limit(), (10.5, 5.0)) && near(g.heat_limit(), (5.0, 28.0)), "{:?} {:?}", g.rate_limit(), g.heat_limit());
+        for g in &GUNS {
+            assert!(g.full < g.range && g.damage.0 > g.damage.1 && g.pellets > 0);
+            // however unevenly the shots arrive: no kill in one moment
+            let at_once = g.rate_limit().1.floor() * g.damage(0.0) as f32 * g.pellets as f32;
+            assert!(at_once <= 50.0, "{}: {at_once}", g.name);
+        }
     }
 
     #[test]
