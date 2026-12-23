@@ -2295,11 +2295,17 @@ impl Field {
         m.set_uniform("SunColor", l.sun_col);
         m.set_uniform("Cfg", Vec4::new(p.kind as f32, l.night as u8 as f32, l.time % 1000.0, 0.0));
         gl_use_material(m);
-        for (mesh, lo, hi, near, far) in &self.parts {
-            let d = cam.distance(cam.clamp(*lo, *hi)) / reach;
-            if d >= *near && d < *far && sees(*lo, *hi) {
-                mesh.draw_visible(&sees);
-            }
+        // the nearest first: what they hide costs little then
+        let mut some: Vec<(f32, &StaticMesh)> = self
+            .parts
+            .iter()
+            .map(|(mesh, lo, hi, near, far)| (cam.distance(cam.clamp(*lo, *hi)) / reach, mesh, lo, hi, near, far))
+            .filter(|(d, _, lo, hi, near, far)| d >= *near && d < *far && sees(**lo, **hi))
+            .map(|p| (p.0, p.1))
+            .collect();
+        some.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, mesh) in some {
+            mesh.draw_visible(&sees);
         }
         true
     }
