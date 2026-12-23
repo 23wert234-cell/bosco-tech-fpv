@@ -197,13 +197,11 @@ fn footprints() -> Vec<((f32, f32), (f32, f32), f32)> {
     f
 }
 
-pub fn plan() -> Plan {
-    let mut relief = Relief::load(RUDERSDORF);
-    let bare = Relief::load("RudersdorfWorks_bare");
-    let j = read_json(RUDERSDORF);
-    let half = 864.0;
-    let pad = (vec2(-36.0, 66.0), vec2(0.0, -1.0));
-    let feet = footprints();
+const PAD: (Vec2, Vec2) = (vec2(-36.0, 66.0), vec2(0.0, -1.0));
+
+/// The ground, even under the buildings and round the pad.
+fn relief() -> Relief {
+    let (mut relief, feet, pad) = (Relief::load(RUDERSDORF), footprints(), PAD);
     for (k, h) in relief.h.iter_mut().enumerate() {
         let q = vec2(relief.x0 + (k % relief.w) as f32 * relief.cell, relief.z0 + (k / relief.w) as f32 * relief.cell);
         for (x, z, y) in &feet {
@@ -214,6 +212,15 @@ pub fn plan() -> Plan {
         let (s, side) = (pad.0.y - q.y, (q.x - pad.0.x).abs());
         *h = mix(*h, 4.1, smooth(11.0, 6.0, side) * smooth(-14.0, -8.0, s) * smooth(60.0, 40.0, s));
     }
+    relief
+}
+
+pub fn plan() -> Plan {
+    let (relief, feet) = (relief(), footprints());
+    let bare = Relief::load("RudersdorfWorks_bare");
+    let j = read_json(RUDERSDORF);
+    let half = 864.0;
+    let pad = PAD;
     let houses: Vec<Vec<f32>> = list(&j["houses"]).iter().map(floats).filter(|h| h.len() == 7).collect();
     let line = |v: &serde_json::Value| {
         let r = floats(v);
@@ -623,6 +630,14 @@ fn museum(b: &mut Build, ground: impl Fn(f32, f32) -> f32) {
     let c = Vec3::new(-65.3, ground(-65.3, 202.3) - 0.6, 202.3);
     tube(b, c, &[(0.0, 4.1), (8.0, 4.05), (16.0, 4.0), (24.0, 3.95), (27.5, 3.95)], 0.4, 24, &|a, h| if h > 8.0 && h < 16.0 && (a * 6.0).fract() < 0.2 { PANES } else { BRICK });
     b.round(c + Vec3::Y * 27.4, &[(0.0, 4.4), (0.4, 4.4), (1.1, 0.3)], 24, Mat::Roof, slate.unwrap_or_default());
+}
+
+/// Walls and floors of the works, for the server.
+#[cfg(test)]
+pub fn boxes() -> Vec<(Vec3, Vec3)> {
+    let (mut b, relief) = (Build::default(), relief());
+    works(&mut b, |x, z| relief.at(x, z));
+    b.boxes
 }
 
 /// Ways that must be free and spots that must not, for the tests.

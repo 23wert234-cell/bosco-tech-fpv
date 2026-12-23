@@ -46,6 +46,8 @@ pub fn plate(b: &mut Build, map: Map, s: &[f32], t: &[f32], d: f32, cell: &dyn F
         b.t.push([i[0], i[2], i[3]]);
     };
     let (ns, nt) = (s.len() - 1, t.len() - 1);
+    #[cfg(test)]
+    boxes(b, map, s, t, d, cell);
     let full = |i: isize, j: isize| i >= 0 && j >= 0 && (i as usize) < ns && (j as usize) < nt && !matches!(cell(i as usize, j as usize), HOLE | PANES);
     for j in 0..nt {
         for i in 0..ns {
@@ -72,6 +74,37 @@ pub fn plate(b: &mut Build, map: Map, s: &[f32], t: &[f32], d: f32, cell: &dyn F
                     face(b, [(p.0, p.1, d), (q.0, q.1, d), (q.0, q.1, 0.0), (p.0, p.1, 0.0)], Mat::Concrete, [w(p, d), w(q, d), w(q, 0.0), w(p, 0.0)], true);
                 }
             }
+        }
+    }
+}
+
+/// The plate as few boxes, if it is flat and lies along the axes.
+#[cfg(test)]
+fn boxes(b: &mut Build, map: Map, s: &[f32], t: &[f32], d: f32, cell: &dyn Fn(usize, usize) -> u8) {
+    let (ns, nt) = (s.len() - 1, t.len() - 1);
+    let (o, mid, end) = (map(s[0], t[0], 0.0), map(mix(s[0], s[ns], 0.5), mix(t[0], t[nt], 0.5), 0.0), map(s[ns], t[nt], 0.0));
+    if mid.distance((o + end) * 0.5) > 0.01 {
+        return;
+    }
+    let kind = |i: usize, j: usize| match cell(i, j) {
+        HOLE => 0,
+        PANES => 2,
+        _ => 1,
+    };
+    let mut done = vec![false; ns * nt];
+    for j in 0..nt {
+        for i in 0..ns {
+            let c = kind(i, j);
+            let open = |done: &[bool], i: usize, j: usize| !done[j * ns + i] && kind(i, j) == c;
+            if c == 0 || !open(&done, i, j) {
+                continue;
+            }
+            let i1 = (i..ns).find(|&k| !open(&done, k, j)).unwrap_or(ns);
+            let j1 = (j..nt).find(|&l| !(i..i1).all(|k| open(&done, k, l))).unwrap_or(nt);
+            (j..j1).for_each(|l| done[l * ns + i..l * ns + i1].fill(true));
+            let (f, k) = if c == 2 { (d * 0.4, d * 0.4 + 0.07) } else { (0.0, d) };
+            let o = map(s[i], t[j], f);
+            b.boxed(o, [map(s[i1], t[j], f) - o, map(s[i], t[j1], f) - o, map(s[i], t[j], k) - o]);
         }
     }
 }

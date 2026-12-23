@@ -59,10 +59,12 @@ fn raw(sc: &wing::Scene) -> Raw {
         let (ox, oz, sx, sz) = active_map_bounds();
         r.bounds = [ox, oz, sx, sz];
     }
+    let mut thin = Vec::new();
     if let Some(c) = places::solid_columns::make() {
         let n = (2.0 * c.half) as usize;
         r.tiles = (2.0 * c.half / TILE) as usize;
         (r.rock, r.runs, r.nx, r.nz, r.corner) = (c.rock, c.runs, n, n, [-c.half; 2]);
+        thin = c.boxes;
     }
     // rounded inwards
     let corner = |c: Vec3, h: Vec3| {
@@ -76,6 +78,12 @@ fn raw(sc: &wing::Scene) -> Raw {
     for s in sc.structs {
         let (lo, size) = corner(s.c, s.h);
         r.boxes.push((WALL, lo, size));
+    }
+    for (a, b) in thin {
+        let (lo, size) = corner((a + b) * 0.5, (b - a) * 0.5);
+        if size.iter().all(|s| *s > 0) {
+            r.boxes.push((WALL, lo, size));
+        }
     }
     r.boxes.sort_by_key(|b| (b.1[0] >> 11, b.1[2], b.1[0], b.1[1]));
     // what somebody may have broken stops nothing here

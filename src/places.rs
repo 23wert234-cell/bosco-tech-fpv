@@ -535,9 +535,21 @@ struct Build {
     t: Vec<[u32; 3]>,
     /// triangles nobody can bump into: roads, water
     ghost: Vec<[u32; 3]>,
+    /// what is square and lies along the axes, corner to corner: thin walls
+    /// for the server, see `solid_columns`
+    #[cfg(test)]
+    boxes: Vec<(Vec3, Vec3)>,
 }
 
 impl Build {
+    #[cfg(test)]
+    fn boxed(&mut self, o: Vec3, sides: [Vec3; 3]) {
+        if sides.iter().all(|s| s.abs().max_element() > s.length() - 1e-3) {
+            let e = o + sides[0] + sides[1] + sides[2];
+            self.boxes.push((o.min(e), o.max(e)));
+        }
+    }
+
     fn vert(&mut self, p: Vec3, n: Vec3, uv: Vec2, m: Mat) -> u32 {
         let mut v = Vertex::new2(p, uv, WHITE);
         v.normal = Vec4::new(n.x, n.y, n.z, m as u8 as f32);
@@ -578,6 +590,10 @@ impl Build {
     /// Box whose top has other half axes than its foot.
     #[allow(clippy::too_many_arguments)]
     fn taper(&mut self, c: Vec3, u: Vec3, w: Vec3, u1: Vec3, w1: Vec3, h: f32, m: Mat, uv: Option<Vec2>) {
+        #[cfg(test)]
+        if u == u1 && w == w1 {
+            self.boxed(c - u - w, [u * 2.0, w * 2.0, Vec3::Y * h]);
+        }
         let t = c + Vec3::Y * h;
         let a = [c - u - w, c + u - w, c + u + w, c - u + w];
         let b = [t - u1 - w1, t + u1 - w1, t + u1 + w1, t - u1 + w1];
@@ -2325,6 +2341,8 @@ pub mod solid_columns {
         pub rock: Vec<bool>,
         /// solid stretches of each square metre, by row
         pub runs: Vec<Vec<(i32, i32)>>,
+        /// walls and floors too thin for that, corner to corner
+        pub boxes: Vec<(Vec3, Vec3)>,
     }
 
     /// A triangle reaches into the cube of 1 m around `c`; now and then said
@@ -2409,7 +2427,8 @@ pub mod solid_columns {
                     runs[(s / side * N + k / N) * side * N + s % side * N + k % N] = r;
                 }
             }
-            Out { half, rock, runs }
+            let boxes = if p.kind == 3 { rudersdorf::boxes() } else { Vec::new() };
+            Out { half, rock, runs, boxes }
         })
     }
 }
