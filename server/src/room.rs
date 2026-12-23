@@ -569,11 +569,11 @@ impl Room {
         if self.mode != 2 || !near || !p.b_blast.take(now, 1.0, 2.0) {
             return;
         }
-        p.down = Some(now);
         // everybody shall see the same holes, but it hits nothing
-        let is_held = self.is_held(id, now);
-        let mask = if is_held && mask != MASK_UNKNOWN { 0 } else { mask };
+        let is_dud = self.is_dud(id, pos, now);
+        let mask = if is_dud && mask != MASK_UNKNOWN { 0 } else { mask };
         let Some(p) = self.players.get_mut(&id) else { return };
+        p.down = Some(now);
         let old_id = legacy::old_id(id, p);
         let mut points = 0;
         let mut hit_mask = 0;
@@ -591,7 +591,7 @@ impl Room {
             o.out.push(DATA, m.clone());
         }
         let mut victims = Vec::new();
-        for (&vid, v) in self.players.iter_mut().filter(|p| *p.0 != id && !is_held) {
+        for (&vid, v) in self.players.iter_mut().filter(|p| *p.0 != id && !is_dud) {
             let Some(s) = v.state else { continue };
             // where it is by now
             let dt = since(now, s.t).clamp(0, 250) as f32 / 1000.0;

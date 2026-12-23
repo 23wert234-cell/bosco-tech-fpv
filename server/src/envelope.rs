@@ -80,8 +80,9 @@ pub struct Motion {
     debt: f32,
     /// top speed, which falls slowly after a change of the aircraft
     top: f32,
-    /// round of the last start
+    /// round of the last start, and where that was
     round: u8,
+    start: V3,
     crashed: Option<u32>,
     held: Option<(u32, u32)>,
     pub counts: [u32; FAULTS.len()],
@@ -91,12 +92,18 @@ pub struct Motion {
 pub struct Around<'a> {
     pub class: u8,
     pub round: u8,
+    /// it began only just now
+    pub is_new: bool,
     /// None: unknown, or not to be looked at
     pub solid: Option<&'a Solid>,
     /// places where something was blown up
     pub holes: &'a dyn Fn(V3) -> bool,
     /// starting places are known
     pub starts: bool,
+}
+
+fn is_start(p: V3, a: &Around) -> bool {
+    a.solid.is_none_or(|m| (p[0] - m.pad[0]).hypot(p[2] - m.pad[2]) < START_R)
 }
 
 fn ms(a: u32, b: u32) -> f32 {
@@ -134,6 +141,18 @@ impl Motion {
         self.crashed = Some(now);
     }
 
+    /// After a crash, for a new round, or when nothing was heard of it.
+    fn may_start(&self, l: &State, dt: f32, now: u32, a: &Around) -> bool {
+        self.crashed.is_some_and(|c| ms(now, c) < 20.0) || l.flags & F_ON_PAD != 0 && dist(l.pos, self.start) < SLACK || self.round != a.round && a.is_new || dt > SILENCE
+    }
+
+    /// Kamikaze: can it have blown itself up there?
+    pub fn can_blast(&self, pos: V3, now: u32, a: &Around) -> bool {
+        let Some((l, at)) = self.last else { return true };
+        let gap = ms(now, at).max(0.0);
+        dist(l.pos, pos) < SLACK + self.top * (gap + 0.15) || self.may_start(&l, gap, now, a) && is_start(pos, a)
+    }
+
     /// The next pose, with the time its game gave it.
     pub fn step(&mut self, s: &State, now: u32, a: &Around) -> Option<Fault> {
         let is_down = s.flags & F_CRASHED != 0;
@@ -143,7 +162,7 @@ impl Motion {
         let (class_top, acc) = limits(a.class);
         let Some((l, at)) = self.last.replace((*s, now)) else {
             // who comes back after a lost connection may be anywhere
-            (self.top, self.round, self.late) = (class_top, a.round, LATE);
+            (self.top, self.round, self.late, self.start) = (class_top, a.round, LATE, s.pos);
             return None;
         };
         // Poses can be late, all at once, or by a clock that was just set. The
@@ -159,10 +178,11 @@ impl Motion {
         let drop = if l.pos[1] > SKY { (l.pos[1] - s.pos[1]).max(0.0) } else { 0.0 };
         let far = dist(s.pos, [l.pos[0], l.pos[1] - drop, l.pos[2]]);
         if s.jump != l.jump {
-            // Dogfight and Kamikaze: after a crash, or for a new round
-            let may = self.crashed.is_some_and(|c| ms(now, c) < 20.0) || l.flags & F_ON_PAD != 0 || self.round != a.round || dt > SILENCE;
-            let near = a.solid.is_none_or(|m| (s.pos[0] - m.pad[0]).hypot(s.pos[2] - m.pad[2]) < START_R);
-            if far > SLACK && a.starts && !(may && near) {
+            let may = self.may_start(&l, dt, now, a) && is_start(s.pos, a);
+            if may {
+                self.start = s.pos;
+            }
+            if far > SLACK && a.starts && !may {
                 self.hold(now, far, class_top);
                 return Some(Fault::Jump);
             }
@@ -224,7 +244,7 @@ const TILT: f32 = 0.4;
 /// degrees any aim may be off: half the range of tilts, spread, and some
 const AIM: f32 = 50.0;
 /// degrees a second an aircraft may turn at once, unseen
-const TURN: f32 = 600.0;
+const TURN: f32 = 500.0;
 
 /// Can these guns shoot that way? `poses`: the last ones, latest at the end,
 /// all times as the game gave them.
@@ -236,6 +256,10 @@ pub fn can_aim<'a>(poses: impl DoubleEndedIterator<Item = &'a State>, t: u32, di
     let mut last: Option<&State> = None;
     for s in poses.rev() {
         let gap = ms(t, s.t).abs();
+        // where it looked long before says nothing
+        if gap > 0.15 && last.is_some() {
+            break;
+        }
         // as fast as it turned between the two poses, and faster
         let rate = last.map_or(0.0, |l| {
             let c = (0..4).map(|i| l.rot[i] * s.rot[i]).sum::<f32>().abs().min(1.0);
@@ -243,7 +267,7 @@ pub fn can_aim<'a>(poses: impl DoubleEndedIterator<Item = &'a State>, t: u32, di
         });
         let look = turn(s.rot, [0.0, TILT, -1.0]);
         let c = dot(look, dir) / (len * dot(look, look).sqrt());
-        if c.clamp(-1.0, 1.0).acos().to_degrees() < AIM + (TURN + 1.5 * rate) * gap.min(0.12) {
+        if c.clamp(-1.0, 1.0).acos().to_degrees() < AIM + (TURN + 1.5 * rate) * gap.min(0.07) {
             return true;
         }
         last = Some(s);
@@ -265,7 +289,7 @@ mod tests {
     }
 
     fn go_at(m: &mut Motion, s: State, now: u32) -> Option<Fault> {
-        m.step(&s, now, &Around { class: 5, round: 1, solid: None, holes: &|_| false, starts: true })
+        m.step(&s, now, &Around { class: 5, round: 1, is_new: true, solid: None, holes: &|_| false, starts: true })
     }
 
     #[test]

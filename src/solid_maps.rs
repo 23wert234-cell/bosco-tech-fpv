@@ -376,8 +376,8 @@ fn play(map: &str, tape: &Tape, net: &Net, seed: u32) -> (Vec<(usize, [u32; 6])>
             outs[1..].iter().for_each(|o| drop(o.3.now()));
         }
         let room = &mut w.rooms[3];
-        let round = tape.rounds.iter().rev().find(|r| r.0 <= at).map_or(1, |r| r.1);
-        (room.round, room.phase, room.at) = (round, P_RUNNING, at);
+        let (began, round) = tape.rounds.iter().rev().find(|r| r.0 <= at).copied().unwrap_or((0, 1));
+        (room.round, room.phase, room.at) = (round, P_RUNNING, began);
         w.message(3, id, m, at);
     }
     (outs.iter().map(|o| (o.2, w.faults(3, o.1))).collect(), shots)
