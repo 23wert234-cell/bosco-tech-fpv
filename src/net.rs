@@ -151,15 +151,35 @@ impl Profile {
         std::env::var(format!("TRYP_MP_HOST_{}", mode_name(mode))).or_else(|_| std::env::var("TRYP_MP_HOST")).unwrap_or_else(|_| self.host.clone())
     }
 
-    /// the saved address if set, otherwise the server the page came from
+    /// the address the player typed, otherwise the server the page came from
+    /// (`DEFAULT_HOST` is what `load` fills in, nobody's choice)
     #[cfg(target_arch = "wasm32")]
     pub fn host_for(&self, _mode: u8) -> String {
-        let h = self.host.trim();
-        if h.is_empty() {
+        if self.host == DEFAULT_HOST {
             crate::platform::page_host()
         } else {
-            h.to_string()
+            self.host.clone()
         }
+    }
+
+    /// typed in the menu; nothing, or what stood there already, keeps the default
+    pub fn set_host(&mut self, t: String) {
+        if t.is_empty() || t == self.shown_host() && self.host == DEFAULT_HOST {
+            self.host = DEFAULT_HOST.into();
+        } else if cfg!(target_arch = "wasm32") && t == DEFAULT_HOST {
+            // there the default means the page's server, so spell this one differently
+            self.host = t.trim_end_matches(":80").into();
+        } else {
+            self.host = t;
+        }
+    }
+
+    /// for the menu
+    pub fn shown_host(&self) -> String {
+        #[cfg(target_arch = "wasm32")]
+        return self.host_for(0);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.host.clone()
     }
 }
 
@@ -450,7 +470,22 @@ mod link {
     }
 }
 
-/// A WebSocket to `/ws` of the page's own server.
+/// Where a browser finds a server's WebSocket. Without a scheme or a telling
+/// port it takes the page's scheme; platform.js makes it secure on https pages.
+#[cfg(any(target_arch = "wasm32", test))]
+fn ws_url(host: &str, mode: &str) -> String {
+    let h = host.trim().trim_end_matches('/');
+    let scheme = match h {
+        "" => "",
+        _ if h.contains("://") => "",
+        _ if h.ends_with(":80") => "ws://",
+        _ if h.ends_with(":443") => "wss://",
+        _ => "//",
+    };
+    format!("{scheme}{h}/ws?mode={mode}")
+}
+
+/// A WebSocket to `/ws` of the page's own server, or of the one typed in.
 #[cfg(target_arch = "wasm32")]
 mod link {
     use super::*;
@@ -465,19 +500,7 @@ mod link {
 
     impl Link {
         pub fn open(host: &str, mode: u8) -> Link {
-            let h = host.trim().trim_end_matches('/');
-            let q = mode_name(mode);
-            let url = if h.is_empty() {
-                format!("/ws?mode={q}")
-            } else if h.starts_with("ws://") || h.starts_with("wss://") || h.starts_with("http://") || h.starts_with("https://") {
-                format!("{h}/ws?mode={q}")
-            } else if h.ends_with(":80") {
-                format!("ws://{h}/ws?mode={q}")
-            } else if h.ends_with(":443") {
-                format!("wss://{h}/ws?mode={q}")
-            } else {
-                format!("//{h}/ws?mode={q}")
-            };
+            let url = ws_url(host, mode_name(mode));
             Link { ws: Ws::open(&url), greeted: Cell::new(false) }
         }
 
@@ -1716,6 +1739,20 @@ pub fn edit_text(text: &mut String, max: usize) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_addresses() {
+        for (host, url) in [
+            ("", "/ws?mode=race"),
+            ("a.example", "//a.example/ws?mode=race"),
+            ("10.0.0.2:8090", "//10.0.0.2:8090/ws?mode=race"),
+            ("a.example:80", "ws://a.example:80/ws?mode=race"),
+            ("a.example:443", "wss://a.example:443/ws?mode=race"),
+            (" https://a.example/ ", "https://a.example/ws?mode=race"),
+        ] {
+            assert_eq!(ws_url(host, "race"), url);
+        }
+    }
 
     fn pose(pos: Vec3, vel: Vec3) -> Pose {
         Pose { pos, rot: Quat::IDENTITY, vel, rpm: 0.5, ctl: Vec3::ZERO, flags: F_ARMED, jump: 0 }

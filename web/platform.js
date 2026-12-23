@@ -367,6 +367,8 @@ Object.assign(importObject.env, {
         try {
             const u = new URL(text(p, n), location.href);
             u.protocol = u.protocol.replace("http", "ws");
+            // browsers block an insecure connection from a secure page
+            if (location.protocol === "https:") u.protocol = "wss:";
             s.ws = new WebSocket(u);
             s.ws.binaryType = "arraybuffer";
             s.ws.onmessage = e => { if (typeof e.data !== "string") s.inbox.push([importObject.env.now(), new Uint8Array(e.data)]); };
