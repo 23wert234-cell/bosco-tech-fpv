@@ -82,6 +82,75 @@ struct Plane {
     last: i32,
     stride: usize,
     px: Vec<u8>,
+    done: bool,
+}
+
+/// Pixels of the finest plane for one of the coarsest.
+fn most(planes: &[Plane]) -> (usize, usize) {
+    planes.iter().fold((1, 1), |m, p| (m.0.max(p.h), m.1.max(p.v)))
+}
+
+/// The blocks of the planes in `scan`.
+fn read_scan(bits: &mut Bits, planes: &mut [Plane], scan: &[usize], (w, h): (usize, usize), every: usize, quant: &[[f32; 64]; 4], codes: &[Codes]) -> Option<()> {
+    let (hm, vm) = most(planes);
+    // a plane on its own comes block by block, without those past the edge
+    let alone = scan.len() == 1;
+    let (nx, ny) = if alone {
+        let p = &planes[scan[0]];
+        ((w * p.h).div_ceil(8 * hm), (h * p.v).div_ceil(8 * vm))
+    } else {
+        (w.div_ceil(8 * hm), h.div_ceil(8 * vm))
+    };
+    let wave: [[f32; 8]; 8] = std::array::from_fn(|x| {
+        std::array::from_fn(|u| {
+            let k = if u == 0 { std::f32::consts::FRAC_1_SQRT_2 } else { 1.0 };
+            0.5 * k * ((2 * x + 1) as f32 * u as f32 * std::f32::consts::PI / 16.0).cos()
+        })
+    });
+    for unit in 0..nx * ny {
+        if every > 0 && unit > 0 && unit % every == 0 {
+            bits.restart()?;
+            planes.iter_mut().for_each(|p| p.last = 0);
+        }
+        for &i in scan {
+            let p = &mut planes[i];
+            let (ph, pv) = if alone { (1, 1) } else { (p.h, p.v) };
+            for k in 0..ph * pv {
+                let q = &quant[p.quant];
+                let mut f = [0f32; 64];
+                let n = bits.code(&codes[p.dc])?;
+                p.last = p.last.wrapping_add(bits.value(n.min(15))?);
+                f[0] = p.last as f32 * q[0];
+                let mut i = 1;
+                while i < 64 {
+                    let c = bits.code(&codes[p.ac])?;
+                    let (zeros, n) = ((c >> 4) as usize, c & 15);
+                    if n == 0 && zeros < 15 {
+                        break;
+                    }
+                    i += zeros;
+                    let z = *ZIGZAG.get(i)? as usize;
+                    f[z] = bits.value(n)? as f32 * q[z];
+                    i += 1;
+                }
+                let (x0, y0) = ((unit % nx * ph + k % ph) * 8, (unit / nx * pv + k / ph) * 8);
+                // rows, then columns
+                let mut t = [0f32; 64];
+                for (r, f) in f.chunks_exact(8).enumerate().filter(|r| r.1.iter().any(|v| *v != 0.0)) {
+                    for x in 0..8 {
+                        t[r * 8 + x] = (0..8).map(|u| f[u] * wave[x][u]).sum();
+                    }
+                }
+                for y in 0..8 {
+                    for x in 0..8 {
+                        let v: f32 = (0..8).map(|u| t[u * 8 + x] * wave[y][u]).sum();
+                        p.px[(y0 + y) * p.stride + x0 + x] = (v + 128.5) as u8;
+                    }
+                }
+            }
+        }
+    }
+    Some(())
 }
 
 /// Width, height and RGBA rows from the top.
@@ -135,81 +204,43 @@ pub fn decode(b: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
                     if !matches!((ch, cv), (1 | 2, 1 | 2)) || c[2] > 3 {
                         return None;
                     }
-                    planes.push(Plane { id: c[0], h: ch, v: cv, quant: c[2] as usize, dc: 0, ac: 0, last: 0, stride: 0, px: Vec::new() });
+                    planes.push(Plane { id: c[0], h: ch, v: cv, quant: c[2] as usize, dc: 0, ac: 0, last: 0, stride: 0, px: Vec::new(), done: false });
+                }
+                let (hm, vm) = most(&planes);
+                for p in &mut planes {
+                    p.stride = w.div_ceil(8 * hm) * p.h * 8;
+                    p.px = vec![0; p.stride * h.div_ceil(8 * vm) * p.v * 8];
                 }
             }
             // progressive and the like
             0xc2..=0xcf => return None,
             0xda => {
-                // all planes in one scan
-                if planes.is_empty() || *s.first()? as usize != planes.len() {
-                    return None;
-                }
-                for (p, c) in planes.iter_mut().zip(s.get(1..1 + 2 * s[0] as usize)?.chunks_exact(2)) {
-                    if p.id != c[0] || c[1] >> 4 > 3 || c[1] & 15 > 3 {
+                // all planes at once, or one after the other
+                let n = *s.first()? as usize;
+                let mut scan = Vec::new();
+                for c in s.get(1..1 + 2 * n)?.chunks_exact(2) {
+                    let i = planes.iter().position(|p| p.id == c[0] && !p.done)?;
+                    if c[1] >> 4 > 3 || c[1] & 15 > 3 {
                         return None;
                     }
-                    (p.dc, p.ac) = ((c[1] >> 4) as usize, 4 + (c[1] & 15) as usize);
+                    let p = &mut planes[i];
+                    (p.dc, p.ac, p.done) = ((c[1] >> 4) as usize, 4 + (c[1] & 15) as usize, true);
+                    scan.push(i);
                 }
-                break;
+                if scan.is_empty() || n > 1 && n != planes.len() {
+                    return None;
+                }
+                let mut bits = Bits { b, at, byte: 0, left: 0 };
+                read_scan(&mut bits, &mut planes, &scan, (w, h), every, &quant, &codes)?;
+                if planes.iter().all(|p| p.done) {
+                    break;
+                }
+                at = bits.at;
             }
             _ => {}
         }
     }
-    let (hm, vm) = planes.iter().fold((1, 1), |m, p| (m.0.max(p.h), m.1.max(p.v)));
-    let (nx, ny) = (w.div_ceil(8 * hm), h.div_ceil(8 * vm));
-    for p in &mut planes {
-        p.stride = nx * p.h * 8;
-        p.px = vec![0; p.stride * ny * p.v * 8];
-    }
-    let wave: [[f32; 8]; 8] = std::array::from_fn(|x| {
-        std::array::from_fn(|u| {
-            let k = if u == 0 { std::f32::consts::FRAC_1_SQRT_2 } else { 1.0 };
-            0.5 * k * ((2 * x + 1) as f32 * u as f32 * std::f32::consts::PI / 16.0).cos()
-        })
-    });
-    let mut bits = Bits { b, at, byte: 0, left: 0 };
-    for unit in 0..nx * ny {
-        if every > 0 && unit > 0 && unit % every == 0 {
-            bits.restart()?;
-            planes.iter_mut().for_each(|p| p.last = 0);
-        }
-        for p in &mut planes {
-            for k in 0..p.h * p.v {
-                let q = &quant[p.quant];
-                let mut f = [0f32; 64];
-                let n = bits.code(&codes[p.dc])?;
-                p.last = p.last.wrapping_add(bits.value(n.min(15))?);
-                f[0] = p.last as f32 * q[0];
-                let mut i = 1;
-                while i < 64 {
-                    let c = bits.code(&codes[p.ac])?;
-                    let (zeros, n) = ((c >> 4) as usize, c & 15);
-                    if n == 0 && zeros < 15 {
-                        break;
-                    }
-                    i += zeros;
-                    let z = *ZIGZAG.get(i)? as usize;
-                    f[z] = bits.value(n)? as f32 * q[z];
-                    i += 1;
-                }
-                let (x0, y0) = ((unit % nx * p.h + k % p.h) * 8, (unit / nx * p.v + k / p.h) * 8);
-                // rows, then columns
-                let mut t = [0f32; 64];
-                for (r, f) in f.chunks_exact(8).enumerate().filter(|r| r.1.iter().any(|v| *v != 0.0)) {
-                    for x in 0..8 {
-                        t[r * 8 + x] = (0..8).map(|u| f[u] * wave[x][u]).sum();
-                    }
-                }
-                for y in 0..8 {
-                    for x in 0..8 {
-                        let v: f32 = (0..8).map(|u| t[u * 8 + x] * wave[y][u]).sum();
-                        p.px[(y0 + y) * p.stride + x0 + x] = (v + 128.5) as u8;
-                    }
-                }
-            }
-        }
-    }
+    let (hm, vm) = most(&planes);
     // the colours are often half as fine: blended between their pixels
     let full = |p: &Plane| {
         if (p.h, p.v) == (hm, vm) {
@@ -252,11 +283,12 @@ mod tests {
         (0..w * h).flat_map(|i| [wave(i % w, 0.05), wave(i / w, 0.07), wave(i % w + i / w, 0.04), 255]).collect()
     }
 
-    fn packed(w: usize, h: usize, s: SamplingFactor, restart: u16) -> Vec<u8> {
+    fn packed(w: usize, h: usize, s: SamplingFactor, restart: u16, planes: bool) -> Vec<u8> {
         let mut out = Vec::new();
         let mut e = Encoder::new(&mut out, 92);
         e.set_sampling_factor(s);
-        e.set_optimized_huffman_tables(true);
+        // then it writes one plane after the other
+        e.set_optimized_huffman_tables(planes);
         if restart > 0 {
             e.set_restart_interval(restart);
         }
@@ -267,8 +299,8 @@ mod tests {
     #[test]
     fn pictures_come_back_as_they_were() {
         for s in [SamplingFactor::F_1_1, SamplingFactor::F_2_1, SamplingFactor::F_2_2] {
-            for (w, h, restart) in [(480, 270, 0), (33, 17, 0), (8, 8, 0), (100, 41, 3)] {
-                let (gw, gh, got) = decode(&packed(w, h, s, restart)).expect("decodes");
+            for (w, h, restart, planes) in [(480, 270, 0, true), (480, 270, 0, false), (33, 17, 0, true), (33, 17, 0, false), (8, 8, 0, true), (100, 41, 3, true), (100, 41, 3, false)] {
+                let (gw, gh, got) = decode(&packed(w, h, s, restart, planes)).expect("decodes");
                 assert_eq!((gw, gh, got.len()), (w, h, w * h * 4));
                 let off = got.iter().zip(picture(w, h)).map(|(a, b)| a.abs_diff(b) as u64).sum::<u64>() as f64 / got.len() as f64;
                 assert!(off < 2.5, "{w}x{h}: {off:.2} off");
@@ -278,7 +310,7 @@ mod tests {
 
     #[test]
     fn damaged_files_are_no_picture_and_no_panic() {
-        let good = packed(64, 48, SamplingFactor::F_2_2, 0);
+        let good = packed(64, 48, SamplingFactor::F_2_2, 0, true);
         assert!((0..good.len() - 2).step_by(7).all(|n| decode(&good[..n]).is_none()));
         assert!(decode(b"").is_none() && decode(b"\x89PNG\r\n\x1a\n").is_none());
         let mut seed = 5u32;
