@@ -71,6 +71,11 @@ pub struct WingSpec {
     /// wheels, hardest survivable touchdown
     pub wheels: bool,
     land_v: f32,
+    /// stands level on a nose wheel, not on its tail
+    nose_wheel: bool,
+    /// acro lets go of the surfaces with the sticks: dihedral and tail bring
+    /// it back to level flight
+    calm: bool,
     /// flight camera (up, forward)
     pub cam: [f32; 2],
     /// propeller rpm shown for the game's RPM_FULL, and its sound pitch
@@ -78,7 +83,7 @@ pub struct WingSpec {
     pub pitch_k: f32,
 }
 
-const WINGS: [WingSpec; 4] = [
+const WINGS: [WingSpec; 5] = [
     // 900 mm flying wing: elevons, winglets, pusher
     WingSpec {
         span: 0.90, area: 0.20, cl_max: 1.05, a0: -0.026, sharp: 28.0, cd0: 0.030, oswald: 0.75,
@@ -88,6 +93,7 @@ const WINGS: [WingSpec; 4] = [
         kx: 0.12, kp: 0.10, v_prop: 38.0, disc: 0.032, wash: 0.0,
         fus_r: 0.035, wing_y: 0.0, tip_y: 0.0, tip_z: 0.15,
         wheels: false, land_v: 3.4, cam: [0.05, 0.20], rpm_k: 0.75, pitch_k: 0.80,
+        nose_wheel: false, calm: false,
     },
     // 700 mm pylon racer: small wing, big motor, tractor
     WingSpec {
@@ -98,6 +104,7 @@ const WINGS: [WingSpec; 4] = [
         kx: 0.09, kp: 0.13, v_prop: 60.0, disc: 0.024, wash: 0.7,
         fus_r: 0.028, wing_y: 0.0, tip_y: 0.005, tip_z: 0.02,
         wheels: false, land_v: 3.0, cam: [0.05, 0.05], rpm_k: 0.90, pitch_k: 1.05,
+        nose_wheel: false, calm: false,
     },
     // 1600 mm explorer glider: pod and boom, high aspect ratio, pusher
     WingSpec {
@@ -108,6 +115,7 @@ const WINGS: [WingSpec; 4] = [
         kx: 0.20, kp: 0.20, v_prop: 27.0, disc: 0.050, wash: 0.0,
         fus_r: 0.055, wing_y: 0.055, tip_y: 0.12, tip_z: 0.05,
         wheels: false, land_v: 3.0, cam: [0.06, 0.36], rpm_k: 0.55, pitch_k: 0.62,
+        nose_wheel: false, calm: false,
     },
     // 1200 mm twin bush plane: thick slatted wing, big wheels, two tractors
     WingSpec {
@@ -118,6 +126,18 @@ const WINGS: [WingSpec; 4] = [
         kx: 0.17, kp: 0.17, v_prop: 30.0, disc: 0.065, wash: 0.35,
         fus_r: 0.05, wing_y: 0.06, tip_y: 0.064, tip_z: 0.045,
         wheels: true, land_v: 4.5, cam: [0.09, 0.28], rpm_k: 0.50, pitch_k: 0.68,
+        nose_wheel: false, calm: false,
+    },
+    // 1400 mm trainer: flat-bottomed high wing with dihedral, tractor
+    WingSpec {
+        span: 1.40, area: 0.33, cl_max: 1.30, a0: -0.060, sharp: 25.0, cd0: 0.038, oswald: 0.80,
+        cma: 0.75, cmq: 11.0, cmde: 0.32, brk: 0.16,
+        helix: 0.13, clp: 0.50, clb: 0.13, drop: 0.0,
+        cnb: 0.08, cnr: 0.20, rud_beta: 0.30, adverse: 0.010, cyb: 0.40,
+        kx: 0.18, kp: 0.19, v_prop: 45.0, disc: 0.051, wash: 0.35,
+        fus_r: 0.048, wing_y: 0.075, tip_y: 0.133, tip_z: 0.035,
+        wheels: true, land_v: 4.2, cam: [0.055, 0.13], rpm_k: 0.42, pitch_k: 0.60,
+        nose_wheel: true, calm: true,
     },
 ];
 
@@ -313,6 +333,15 @@ impl Flow {
         let (cl, cd, stall) = s.polar(alpha);
         Flow { v, sp, q: 0.5 * RHO * sp * sp, sb, cb2: 1.0 - sb * sb, alpha, cl, cd, stall, side: (sb * 8.0 + -w.z * 0.5).tanh() }
     }
+    /// Less than a span above the ground a wing drags less behind it and
+    /// carries a little more: `left` is what is left of the induced drag.
+    fn near_ground(&mut self, s: &WingSpec, left: f32) {
+        let slope = |ar: f32| ar / (2.0 + (4.0 + ar * ar).sqrt());
+        let more = (slope(s.ar() / left) / slope(s.ar())).min(1.15);
+        let (was, k) = (self.cl, 1.0 / (std::f32::consts::PI * s.oswald * s.ar()));
+        self.cl *= 1.0 + (1.0 - self.stall) * (more - 1.0);
+        self.cd += (1.0 - self.stall) * k * (left * self.cl * self.cl - was * was);
+    }
     /// Force (N) in body axes.
     fn force(&self, s: &WingSpec, cd_k: f32) -> Vec3 {
         let dir = self.v / self.sp;
@@ -470,10 +499,21 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
             // both sideways sticks steer, the wings stay level
             sticks = [sticks[0], 0.0, (sticks[2] - sticks[1]).clamp(-1.0, 1.0)];
         }
-        let flow = Flow::new(s, vb, d.wing.w);
+        let mut flow = Flow::new(s, vb, d.wing.w);
+        if !high {
+            let left = aero::wing_near_ground((d.wing_height(terr) + s.wing_y) / s.span);
+            if left < 1.0 {
+                flow.near_ground(s, left);
+            }
+        }
         let want = want_rates(d, s, spec.mass, &flow, sticks, rate);
         let rud_stick = if d.acro { (-sticks[2]).clamp(-1.0, 1.0) } else { 0.0 };
         let mut cmd = surfaces(s, spec.mass, &flow, d.wing.w, jet, want, rud_stick);
+        if s.calm && d.acro {
+            let held = |v: f32| (v.abs() * 12.0).min(1.0);
+            let k = [held(sticks[1]), held(sticks[0]), held(sticks[1]).max(held(sticks[2]))];
+            cmd = std::array::from_fn(|i| cmd[i] * k[i]);
+        }
         if s.wheels && d.wing.ground {
             // rolling, the pedals steer; no turning into the wind
             cmd[2] = (-sticks[2]).clamp(-1.0, 1.0);
@@ -570,7 +610,7 @@ impl Scene<'_> {
             while s < LOOK {
                 let p = from + dir * s;
                 let gap = Vec3::Y * (s * 0.05).clamp(0.1, 1.0);
-                let under = |q: Vec3| if voxel::active() { voxel::is_solid(q) || voxel::is_solid(q - gap) } else { q.y < self.terr.height(q.x, q.z) + gap.y };
+                let under = |q: Vec3| if solid::active() { solid::is_solid(q) || solid::is_solid(q - gap) } else { q.y < self.terr.height(q.x, q.z) + gap.y };
                 if [p, p + tip, p - tip].into_iter().any(under)
                     || boxes.iter().any(|b| (p - b.0).abs().cmple(b.1).all())
                     || round.iter().any(|o| p.y < o.top() + 0.4 && (p.x - o.p.x).hypot(p.z - o.p.z) < o.r * 1.1 + w)
@@ -695,7 +735,7 @@ fn touch_ground(d: &mut Drone, s: &WingSpec, terr: &Terrain, h: f32) {
     let bank = (d.rot * Vec3::X).dot(n).abs();
     let tail_y = -size.belly * 0.4;
     // a block's side is a wall, not ground to be lifted onto
-    let step = if voxel::active() { 0.05 + d.vel.y.abs() * h } else { f32::MAX };
+    let step = if solid::active() { 0.05 + d.vel.y.abs() * h } else { f32::MAX };
     let mut up = 0.0f32;
     let mut hit = [false; 5];
     for (k, p) in [
@@ -737,12 +777,16 @@ fn touch_ground(d: &mut Drone, s: &WingSpec, terr: &Terrain, h: f32) {
     let nb = d.rot.conjugate() * n;
     let heavy = (1.0 - (v / (d.wing.vs * 1.05).max(1.0)).powi(2)).clamp(0.0, 1.0);
     // a tail dragger sits on its tail wheel
-    let rest = if s.wheels { (size.belly + tail_y).atan2(size.tail) } else { 0.03 };
+    let rest = if s.nose_wheel { 0.0 } else if s.wheels { (size.belly + tail_y).atan2(size.tail) } else { 0.03 };
     let k = 14.0 * h;
     d.wing.w.z += (-6.0 * nb.x.atan2(nb.y) - d.wing.w.z) * k * heavy.max(0.4);
     d.wing.w.x += (6.0 * (rest - (-nb.z).clamp(-1.0, 1.0).asin()) - d.wing.w.x) * k * heavy;
     if hit[0] {
         d.wing.w.x = d.wing.w.x.max(0.6);
+    }
+    if s.nose_wheel {
+        // no lower than the wheel lets it
+        d.wing.w.x = d.wing.w.x.max(6.0 * nb.z.clamp(0.0, 1.0));
     }
     if hit[2] && !hit[1] {
         d.wing.w.x = d.wing.w.x.min(0.0);
@@ -796,7 +840,7 @@ pub fn respawn(d: &mut Drone, gates: &[Gate], terr: &Terrain) {
     let Some(g) = d.next.checked_sub(1).and_then(|i| gates.get(i)) else { return };
     let n = g.normal();
     d.pos = g.c + n * 3.0 + Vec3::Y * (g.height() * 0.5);
-    d.pos.y = d.pos.y.max(terr.height(d.pos.x, d.pos.z) + 2.5);
+    d.pos.y = d.pos.y.max(terr.under(d.pos) + 2.5);
     let (mut yaw, mut climb) = (g.yaw + std::f32::consts::PI, 0.0f32);
     if let Some(t) = gates.get(d.next) {
         let to = t.c + Vec3::Y * (t.height() * 0.5) - d.pos;
@@ -805,7 +849,7 @@ pub fn respawn(d: &mut Drone, gates: &[Gate], terr: &Terrain) {
     }
     for k in 1..=8 {
         let p = d.pos + heading(yaw, 0.0) * (k as f32 * 5.0);
-        climb = climb.max((terr.height(p.x, p.z) + 2.5 - d.pos.y).atan2(k as f32 * 5.0).min(0.5));
+        climb = climb.max((terr.under(p) + 2.5 - d.pos.y).atan2(k as f32 * 5.0).min(0.5));
     }
     d.rot = orient(yaw, climb + 0.05, 0.0);
     d.vel = heading(yaw, climb) * (vs * 1.9);
@@ -939,12 +983,16 @@ pub fn collide_aabb(d: &mut Drone, c: Vec3, h: Vec3) {
 /// The blocks of Block World.
 pub fn collide_blocks(d: &mut Drone) {
     let m = Vec3::splat(reach(d.class));
-    if voxel::is_free(d.pos.min(d.wing.prev) - m, d.pos.max(d.wing.prev) + m) {
+    if solid::is_free(d.pos.min(d.wing.prev) - m, d.pos.max(d.wing.prev) + m) {
         return;
     }
-    let hit = sweep(d, |a, b, r| samples(a, b).find_map(|p| voxel::push_out(p, r).map(|(n, pen)| (n, pen, p))));
+    let was = d.wing.prev;
+    let hit = sweep(d, |a, b, r| samples(a, b).find_map(|p| solid::push_out(p, r).map(|(n, pen)| (n, pen, p))));
     if let Some((n, tip, lever)) = hit {
         strike(d, n, tip, lever);
+    }
+    if d.pos.distance(was) < 6.0 {
+        d.pos = places::held(was, d.pos);
     }
 }
 
@@ -1041,7 +1089,7 @@ fn steer(d: &Drone, aim: Vec3, speed: f32, terr: &Terrain, clear: f32) -> [f32; 
         for k in [4.0f32, 8.0, 14.0, 22.0, 34.0] {
             if k < dist {
                 let p = d.pos + f * k;
-                climb = climb.max((terr.height(p.x, p.z) + clear - d.pos.y).atan2(k));
+                climb = climb.max((terr.under(p) + clear - d.pos.y).atan2(k));
             }
         }
     }
@@ -1313,16 +1361,16 @@ pub(crate) mod tests {
     #[test]
     fn quads_fly_exactly_as_before() {
         const WAS: [(usize, f32, [f32; 10]); 10] = [
-            (0, 60.0, [-7.381338, -3.5293913, 0.56253976, -0.124237254, -0.008595109, -0.021692589, -0.04802607, 0.5036599, 0.99575293, 1.0]),
-            (0, 144.0, [-6.8524537, -3.4932616, -0.1258584, -0.124856375, -0.008619123, -0.023440197, -0.048555102, 0.5090518, 0.99573165, 1.0]),
-            (3, 60.0, [-34.67843, -3.098596, -14.684733, 0.16581002, -0.028593654, -0.095842205, -0.30309924, 0.4563056, 0.9957037, 2.0]),
-            (3, 144.0, [-34.93805, -3.0799263, -12.693664, 0.16662745, -0.025982274, -0.094504304, -0.29836327, 0.40063605, 0.9957171, 2.0]),
-            (5, 60.0, [-50.663082, -1.4185939, -19.034908, -0.29661092, 0.013516347, -0.30585432, -0.32741868, 0.529701, 0.97655565, 2.0]),
-            (5, 144.0, [-50.3722, -1.4457353, -18.51244, -0.21626285, 0.00827233, -0.2649378, -0.32511687, 0.5096364, 0.9765602, 2.0]),
-            (6, 60.0, [-31.026308, -3.3589656, 2.6414838, 0.11097302, -0.008202306, 0.021609806, -0.004925139, 0.14564013, 0.9760248, 1.0]),
-            (6, 144.0, [-31.067377, -3.355972, 2.6998172, 0.109346956, -0.008066092, 0.020878904, -0.0054857573, 0.15515542, 0.9758751, 1.0]),
-            (8, 60.0, [-23.912386, -3.7512286, -2.1502566, 0.02231311, -6.909575e-5, 0.01747217, -0.013533721, 0.19730225, 0.94142634, 1.0]),
-            (8, 144.0, [-23.846348, -3.7514307, -2.23212, 0.02009389, -6.208941e-5, 0.016364751, -0.014257301, 0.2089681, 0.94146454, 1.0]),
+            (0, 60.0, [-31.863615, -3.3398201, -9.128111, 0.24692424, -0.01825255, -0.16739523, -0.09813528, 0.8826034, 0.99557245, 1.0]),
+            (0, 144.0, [-32.208035, -3.314688, -8.707129, 0.24150614, -0.017813202, -0.17404993, -0.098596275, 0.8970923, 0.99554884, 1.0]),
+            (3, 60.0, [-33.65338, -3.1760464, -13.553928, 0.17122008, -0.029633217, -0.09253016, -0.29463157, 0.32130334, 0.995733, 2.0]),
+            (3, 144.0, [-33.466526, -3.1896577, -13.98821, 0.17148568, -0.026816798, -0.09263505, -0.2952795, 0.32040057, 0.9957453, 2.0]),
+            (5, 60.0, [-49.352886, -1.5490937, -19.329454, -0.3051642, 0.019412216, -0.3190599, -0.3241845, 0.49941394, 0.97660214, 2.0]),
+            (5, 144.0, [-48.82612, -1.6075052, -17.544956, -0.35283923, 0.026799615, -0.31615254, -0.3175187, 0.50076395, 0.97658193, 2.0]),
+            (6, 60.0, [-30.455431, -3.400646, 3.118976, 0.08714054, -0.006440785, 0.015364879, -0.01575227, 0.24490552, 0.9759628, 1.0]),
+            (6, 144.0, [-30.175585, -3.421079, 3.0949166, 0.09127663, -0.0067330943, 0.017379884, -0.013481535, 0.2280388, 0.9759033, 1.0]),
+            (8, 60.0, [-22.875465, -3.7543995, -2.325109, 0.019056667, -5.9007667e-5, 0.020602839, -0.01436572, 0.20464285, 0.9415751, 1.0]),
+            (8, 144.0, [-22.990234, -3.7540483, -2.403, 0.019549921, -6.0413033e-5, 0.020652086, -0.013650328, 0.20360443, 0.9415886, 1.0]),
         ];
         for (class, hz, was) in WAS {
             let now = quad_flight(class, 1.0 / hz);
@@ -1604,10 +1652,72 @@ pub(crate) mod tests {
         }
     }
 
+    /// Acro, sticks let go: bank after `secs`, height lost, highest and
+    /// lowest airspeed in stall speeds, climb or sink at the end.
+    fn hands_off(c: usize, bank: f32, pitch: f32, secs: f32) -> [f32; 5] {
+        let t = flat();
+        let vs = figures(c, &eff(c)).stall;
+        let mut d = flying(c, figures(c, &eff(c)).cruise);
+        d.rot = orient(0.0, pitch, bank);
+        d.rpm = RPM_FULL * 0.6;
+        let (mut low, mut fast, mut slow) = (d.pos.y, 0.0f32, f32::MAX);
+        for _ in 0..(secs * 60.0) as usize {
+            step(&mut d, 1.0 / 60.0, [0.0, 0.0, 0.0, 0.55], &mut [], &t, 0.0);
+            low = low.min(d.pos.y);
+            fast = fast.max(d.wing.air / vs);
+            slow = slow.min(d.wing.air / vs);
+            if d.crash_t > 0.0 || d.pos.y < 2.0 {
+                break;
+            }
+        }
+        [d.euler().1.to_degrees().abs(), 150.0 - low, fast, slow, d.wing.vario.abs()]
+    }
+
+    /// Power off in acro, the stick held back until it stalls and for two
+    /// more seconds, then let go: most bank, height lost, highest alpha.
+    fn deep_stall(c: usize) -> [f32; 3] {
+        let t = flat();
+        let mut d = flying(c, figures(c, &eff(c)).stall * 1.4);
+        d.gust = Vec3::new(0.6, 0.0, 0.0);
+        let (mut bank, mut alpha, mut since, mut y, mut low) = (0.0f32, 0.0f32, 0.0, 0.0, f32::MAX);
+        while since < 6.0 {
+            let p = if since < 2.0 { 0.5 } else { 0.0 };
+            step(&mut d, 1.0 / 60.0, [p, 0.0, 0.0, if since < 2.0 { 0.0 } else { 0.7 }], &mut [], &t, 1.0);
+            if d.wing.stall > 0.5 || since > 0.0 {
+                y = if since == 0.0 { d.pos.y } else { y };
+                since += 1.0 / 60.0;
+                low = low.min(d.pos.y);
+                bank = bank.max(d.euler().1.abs());
+                alpha = alpha.max(d.wing.alpha);
+            }
+        }
+        [bank.to_degrees(), y - low, alpha.to_degrees()]
+    }
+
+    #[test]
+    fn the_trainer_looks_after_itself() {
+        for c in CLASSES {
+            let f = figures(c, &eff(c));
+            let (h, dive, s) = (hands_off(c, 0.8, 0.0, 15.0), hands_off(c, 0.5, -0.5, 15.0), deep_stall(c));
+            println!("{:<24} stall {:.1} cruise {:.1} top {:.1} m/s glide {:.1} turn {:.1} m | 46 deg bank, hands off: {h:.1?} | dive: {dive:.1?} | stall: {s:.1?}", net::short_class(c), f.stall, f.cruise, f.top, f.glide, f.turn);
+            if wing(c).calm {
+                for r in [h, dive] {
+                    assert!(r[0] < 6.0 && r[1] < 35.0 && r[3] > 1.0 && r[4] < 2.5, "{c}: {r:?}");
+                }
+                assert!(s[0] < 15.0 && s[1] < 20.0, "{c}: {s:?}");
+            }
+        }
+    }
+
     #[test]
     fn wheels_roll_off_after_waiting() {
+        for c in CLASSES.filter(|&c| wing(c).wheels) {
+            rolls_off(c);
+        }
+    }
+
+    fn rolls_off(c: usize) {
         let t = flat();
-        let c = FIRST_WING + 3;
         let mut d = Drone::new();
         d.class = c;
         d.acro = false;
@@ -1625,7 +1735,7 @@ pub(crate) mod tests {
             assert!(d.wing.phase == Phase::Air, "back on the launcher after {i} frames");
         }
         assert!(d.crashes == 0 && d.pos.y > 8.0 && run < 25.0, "{} crashes, {} m up, {run} m on the ground", d.crashes, d.pos.y);
-        println!("off the ground after {run:.0} m");
+        println!("{c}: off the ground after {run:.0} m");
     }
 
     #[test]
@@ -1666,7 +1776,8 @@ pub(crate) mod tests {
         let (fx, fz) = spots().find(|&(x, z)| flat_way(x, z, 48)).expect("48 m of level ground");
         let (wx, wz) = spots().find(|&(x, z)| flat_way(x, z, 12) && (-2..=2).all(|i| top(x + i as f32, z - 12.0) >= top(x, z) + 4.0)).expect("a wall");
         for c in CLASSES {
-            let mut d = flying(c, figures(c, &eff(c)).stall * 1.35);
+            // slow enough that the glider doesn't float past the 48 m
+            let mut d = flying(c, figures(c, &eff(c)).stall * 1.2);
             d.acro = false;
             d.pos = Vec3::new(fx, top(fx, fz) + size(c).belly + 0.1, fz);
             d.wing.prev = d.pos;
@@ -1744,6 +1855,13 @@ pub(crate) mod tests {
             return (pal, gates, t, vec![voxel::sea()], Vec::new(), Vec::new());
         }
         voxel::leave();
+        if places::is(name) {
+            let (_, t, marks, pad, yaw) = places::enter(name);
+            set_active_pad(pad, yaw);
+            let obs = places::obstacles().unwrap_or_default();
+            return (pal, gates, t, marks, Vec::new(), obs);
+        }
+        places::leave();
         let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
         let (mut g, _, mut t) = build_terrain(&tex, &tex, &pal);
         placement::settle_gates(&mut gates, &t);
@@ -1796,7 +1914,7 @@ pub(crate) mod tests {
                     if nature::in_water(&wt, d.pos) {
                         d.drown();
                     }
-                    if voxel::active() {
+                    if solid::active() {
                         d.collide_blocks(Vec3::ZERO, 1.0);
                     }
                     bump_world(&mut d, &lm, &structs, &mut obs);
@@ -1818,7 +1936,9 @@ pub(crate) mod tests {
                 for r in fly_course(&w.world, course, secs, |d, _, _| [(d.wing.ramp / CLIMB_MAX).max(0.1), 0.0, 0.0, 0.8]) {
                     let vs = r.d.wing.vs;
                     assert!(r.d.crashes == 0, "{} {course} {}: crashed after {:.1} s", w.world, r.d.class, r.time);
-                    let rolling = r.d.wing.ground && wing(r.d.class).wheels && r.d.wing.air > 4.0;
+                    // (its wheels leave a level runway for single frames)
+                    let low = r.d.wing.ground || (r.d.pos.y - active_pad().0.y).abs() < 0.3;
+                    let rolling = low && wing(r.d.class).wheels && r.d.wing.air > 4.0;
                     assert!(r.d.wing.phase == Phase::Air && (r.d.wing.air > vs || rolling), "{} {course} {}: {} m/s", w.world, r.d.class, r.d.wing.air);
                 }
             }

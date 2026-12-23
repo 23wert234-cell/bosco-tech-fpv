@@ -760,6 +760,8 @@ pub struct RemoteBlast {
     /// from before we came: no fireworks
     pub old: bool,
     pub pos: Vec3,
+    /// how its pilot wants it to look
+    pub look: boom::Style,
     mask: u32,
 }
 
@@ -1080,9 +1082,9 @@ impl NetClient {
             }
             S2C::Race { round, phase, at } => self.race = (round, phase, at),
             S2C::Standings { list, .. } => self.standings = list,
-            S2C::Blast { id, old, pos, mask } => {
+            S2C::Blast { id, old, pos, mask, look: [kind, size] } => {
                 if id != self.id || old {
-                    self.blasts.push_back(RemoteBlast { old, pos: pos.into(), mask });
+                    self.blasts.push_back(RemoteBlast { old, pos: pos.into(), look: boom::Style { kind, size }.known(), mask });
                 }
             }
             S2C::Hit { victim, by } => {
@@ -1309,13 +1311,13 @@ impl NetClient {
     }
 
     /// Kamikaze: our own explosion. Vehicles it destroyed have just started
-    /// their respawn time.
-    pub fn send_blast(&mut self, pos: Vec3, targets: &[KamiTarget]) {
+    /// their respawn time. `look`: as it was drawn here, never RANDOM.
+    pub fn send_blast(&mut self, pos: Vec3, look: boom::Style, targets: &[KamiTarget]) {
         self.shown.insert(pos.to_array().map(f32::to_bits));
         if self.on_map() {
             let gone = |t: &KamiTarget| !t.alive && t.respawn_t == KAMIKAZE_TARGET_RESPAWN_S;
             let mask = targets.iter().take(TARGETS as usize).enumerate().fold(0, |m, (i, t)| m | (gone(t) as u32) << i);
-            self.send(C2S::Blast { pos: pos.into(), mask });
+            self.send(C2S::Blast { pos: pos.into(), mask, look: [look.kind, look.size] });
         }
     }
 
@@ -1436,6 +1438,20 @@ impl NetClient {
         if bots == 0 { format!("{n} PILOTS") } else { format!("{n} PILOT{} + {bots} BOT{}", s(n), s(bots)) }
     }
 
+    /// What the rotors of the others blow about.
+    pub fn wakes(&self) -> impl Iterator<Item = aero::Wake> + '_ {
+        let flying = |p: &Peer| p.now.filter(|n| n.flags & (F_CRASHED | F_ON_PAD) == 0);
+        self.peers.values().filter_map(move |p| flying(p).and_then(|n| aero::Wake::of(p.class, n.pos, n.rot, n.vel, n.rpm)))
+    }
+
+    /// The same for the dust below them.
+    pub fn sources(&self) -> impl Iterator<Item = downwash::Source> + '_ {
+        self.peers.values().filter_map(|p| {
+            let n = p.now.filter(|n| n.flags & (F_CRASHED | F_ON_PAD | F_FINISHED) == 0)?;
+            Some(downwash::Source { pos: n.pos, up: n.rot * Vec3::Y, vel: n.vel, class: p.class, rpm: n.rpm })
+        })
+    }
+
     pub fn positions(&self) -> Vec<Vec3> {
         self.peers.values().filter_map(|p| p.now.map(|n| n.pos)).collect()
     }
@@ -1523,6 +1539,9 @@ impl NetClient {
         let rows = self.standings.len().min(10);
         let vote = self.vote.as_ref().filter(|_| self.mode == 3);
         let (w, h) = (420.0, 58.0 + rows as f32 * 22.0 + if vote.is_some() { 100.0 } else { 0.0 });
+        // the flight timer is 134 px above the bottom
+        let pics = if vote.is_some() { crate::maps::vote_height(w, screen_height() - 300.0 - h) } else { 0.0 };
+        let h = h + pics;
         let mid = if vote.is_some() { screen_height() * 0.5 } else { screen_height() - 210.0 };
         let (x, y) = ((screen_width() - w) * 0.5, mid - h * 0.5);
         panel(x, y, w, h, GREEN);
@@ -1539,13 +1558,16 @@ impl NetClient {
         }
         if let Some(v) = vote {
             draw_text("KILLS / DEATHS", x + 270.0, y + 28.0, 14.0, GREY);
-            let vy = y + h - 82.0;
+            let vy = y + h - pics - 82.0;
             draw_text("NEXT MAP  -  PRESS [1] [2] [3], MOST VOTES WIN", x + 16.0, vy, 15.0, GREEN);
             for i in 0..3 {
                 let ry = vy + 22.0 + i as f32 * 21.0;
                 let col = if self.my_vote == Some(i) { GREEN } else { WHITE };
                 draw_text(&format!("[{}]  {}", i + 1, v.candidates[i].to_uppercase()), x + 16.0, ry, 17.0, col);
                 draw_text(&v.votes[i].to_string(), x + 270.0, ry, 17.0, col);
+            }
+            if pics > 0.0 {
+                crate::maps::draw_vote(&v.candidates, self.my_vote, x, vy + 74.0, w);
             }
         }
     }
@@ -1569,6 +1591,9 @@ impl NetClient {
         let vote_h = if self.vote.is_some() { 112.0 } else { 0.0 };
         let (pw, row_h) = (620.0f32.min(sw - 32.0), if shown > 8 { 22.0 } else { 27.0 });
         let ph = 130.0 + (1 + shown + usize::from(extra > 0)) as f32 * row_h + vote_h;
+        // the stick display starts 124 px above the bottom
+        let pics = if self.vote.is_some() { crate::maps::vote_height(pw, sh - 248.0 - ph) } else { 0.0 };
+        let ph = ph + pics;
         let (px, py) = ((sw - pw) * 0.5, ((sh - ph) * 0.5).max(4.0));
         let (state, accent) = self.state_text();
         panel(px, py, pw, ph, accent);
@@ -1633,7 +1658,7 @@ impl NetClient {
             draw_text(&format!("+ {extra} more pilots"), cols[0], y0 + (1 + shown) as f32 * row_h, 15.0, GREY);
         }
         if let Some(v) = &self.vote {
-            let vy = py + ph - 134.0;
+            let vy = py + ph - pics - 134.0;
             draw_line(px + 14.0, vy, px + pw - 14.0, vy, 1.0, line);
             draw_text(&format!("MAP VOTE (51% = {}/{} VOTES)  ·  PRESS [1] / [2] / [3]", v.needed, v.online), px + 18.0, vy + 20.0, 14.0, accent);
             for i in 0..3 {
@@ -1646,6 +1671,9 @@ impl NetClient {
                 let col = if mine { GREEN } else { WHITE };
                 draw_text(&format!("[{}] {}", i + 1, v.candidates[i].to_uppercase()), px + 18.0, y, 16.0, col);
                 draw_text(&format!("{}/{}", v.votes[i], v.needed), bx + bw + 12.0, y, 15.0, col);
+            }
+            if pics > 0.0 {
+                crate::maps::draw_vote(&v.candidates, self.my_vote, px, vy + 94.0, pw);
             }
         }
         let chat: Vec<String> = QUICK_CHAT.iter().enumerate().map(|(i, t)| format!("[{}] {t}", i + 4)).collect();
@@ -1868,6 +1896,8 @@ mod tests {
         let b = DroneBuild { frame_style: 3, prop_col: 5, ..Default::default() };
         let p = Peer::new("A".into(), craft_of(10, &b, 4), [0; 2]);
         assert_eq!((p.class, p.build, p.tilt), (10, b, 4));
+        // the numbers are in saved files and in every game online: only append
+        assert_eq!([9, 10, 11, 12, 13].map(|c| short_class(c).split(' ').next().unwrap()), ["FLYING", "PYLON", "EXPLORER", "TWIN", "TRAINER"]);
     }
 
     /// a client without a connection that was just let in
@@ -1926,22 +1956,23 @@ mod tests {
         assert!((c.start_in().unwrap() - 5.0).abs() < 0.2);
 
         let mut c = joined(2);
-        let blast = |id, old| S2C::Blast { id, old, pos: [1.0; 3], mask: 2 };
+        let blast = |id, old| S2C::Blast { id, old, pos: [1.0; 3], mask: 2, look: [boom::CONFETTI, 2] };
         c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11], arms: None });
         c.message(1.0, blast(9, true));
         assert!(c.next_blast().is_none(), "the map isn't loaded yet");
         c.loaded("Paris", &[]);
-        assert!(c.next_blast().is_some_and(|b| b.old));
+        assert!(c.next_blast().is_some_and(|b| b.old && b.look == boom::Style { kind: boom::CONFETTI, size: 2 }));
         c.message(1.0, blast(7, false));
         assert!(c.next_blast().is_none(), "our own");
         // back after a lost connection: only what was missed
-        c.send_blast(Vec3::splat(2.0), &[]);
+        c.send_blast(Vec3::splat(2.0), boom::Style::PLAIN, &[]);
         c.message(1.0, S2C::Welcome { version: VERSION, id: 7, mode: 2, now: 1000 });
         c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11], arms: None });
         for x in [1.0, 2.0, 3.0] {
-            c.message(1.0, S2C::Blast { id: 9, old: true, pos: [x; 3], mask: 0 });
+            c.message(1.0, S2C::Blast { id: 9, old: true, pos: [x; 3], mask: 0, look: [200, 9] });
         }
-        assert_eq!(c.next_blast().map(|b| b.pos.x), Some(3.0));
+        // a type and a size of some later version
+        assert_eq!(c.next_blast().map(|b| (b.pos.x, b.look)), Some((3.0, boom::Style::PLAIN)));
         assert!(c.next_blast().is_none());
         c.message(1.0, S2C::Hit { victim: 7, by: 9 });
         assert_eq!(c.take_hit().as_deref(), Some("ACE"));

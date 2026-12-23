@@ -250,6 +250,11 @@ pub async fn fetch(files: &[String], title: &str) {
     }
 }
 
+/// Starts the download of `path`, if it is not here yet. True when it is over.
+pub fn fetched(path: &str) -> bool {
+    unsafe { plat_fetch(path.as_ptr(), path.len()) >= 1.0 }
+}
+
 /// A frame with nothing but a progress bar, `done` 0..1.
 pub fn loading(title: &str, done: f32) {
     set_default_camera();
@@ -272,6 +277,9 @@ pub async fn fetch_world(world: &str) {
         "Luminy" => Some("data/luminy_height.f32".to_string()),
         _ => None,
     });
+    if super::places::is(world) {
+        files.extend([".hgt", "_far.hgt", ".json"].map(|e| format!("data/places/{world}{e}")));
+    }
     fetch(&files, "LOADING WORLD").await;
 }
 

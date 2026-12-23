@@ -70,7 +70,10 @@ pub fn biome(world: &str) -> Biome {
         "Festival" => b(0.92, 0.36, meadow, straw, 0.30, 0.20, 220, 140, 50.0, pond),
         "SpecialBeef" => b(0.96, 0.44, meadow, straw, 0.25, 0.18, 240, 120, 60.0, pond),
         "OderTwins" => b(0.45, 0.40, meadow, straw, 0.45, 0.10, 260, 150, 75.0, pond),
-        // the sea is already there
+        // the sea and the rivers are already there
+        places::LANDWASSER => b(0.96, 0.44, lush, straw, 0.16, 0.30, 380, 0, 0.0, pond),
+        places::ETRETAT => b(0.97, 0.42, meadow, straw, 0.34, 0.16, 260, 0, 0.0, [0.07, 0.27, 0.31]),
+        places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
         "Fjordland" => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),
         _ => b(0.6, 0.34, meadow, straw, 0.3, 0.1, 200, 60, 50.0, pond),
     }
@@ -1142,13 +1145,21 @@ impl GroundCtx<'_> {
 }
 
 /// How grassy the ground is at a spot, 0..1: patches, thinning on slopes.
-fn cover_at(b: &Biome, pal: &Palette, terr: &Terrain, x: f32, z: f32) -> f32 {
+pub fn cover_at(b: &Biome, pal: &Palette, terr: &Terrain, x: f32, z: f32) -> f32 {
+    let c = most_cover(b, pal, x, z);
+    if c <= 0.0 {
+        return 0.0;
+    }
+    c * ((terr.normal(x, z).y - 0.72) / 0.14).clamp(0.0, 1.0)
+}
+
+/// The same on level ground, without asking for its height.
+fn most_cover(b: &Biome, pal: &Palette, x: f32, z: f32) -> f32 {
     let patch = 0.65 * vnoise2(x * 0.045, z * 0.045, pal.seed + 3.0) + 0.35 * vnoise2(x * 0.17, z * 0.17, pal.seed + 8.0);
     // full cover keeps small gaps, sparse cover gathers in clumps
     let edge = 1.0 - b.grass;
     let c = ((patch - edge * 0.80 + 0.10) / 0.22).clamp(0.0, 1.0);
-    let steep = ((terr.normal(x, z).y - 0.72) / 0.14).clamp(0.0, 1.0);
-    c * steep
+    if c > 0.0 { c * places::green(x, z) } else { 0.0 }
 }
 
 /// Greener soil under the grass, browner between it.
@@ -1212,6 +1223,10 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
         if Vec2::new(x - ctx.pad.x, z - ctx.pad.z).length() < 5.0 {
             continue;
         }
+        // heights among rock are dear, and most tufts end here
+        if places::active() && chance > most_cover(&b, ctx.pal, x, z) {
+            continue;
+        }
         let p = Vec3::new(x, ctx.terr.height(x, z), z);
         // depth below the nearest water surface: < 0 on dry land
         let below = wet
@@ -1224,7 +1239,7 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
         }
         if below > -0.55 {
             // reed belt along the shore, in clumps
-            if chance < 0.55 && vnoise2(x * 0.16, z * 0.16, 2.0) > 0.42 {
+            if !places::active() && chance < 0.55 && vnoise2(x * 0.16, z * 0.16, 2.0) > 0.42 {
                 let h = 1.0 + 0.9 * size;
                 let c = [0.46, 0.50, 0.24].map(|c| c * (0.8 + 0.35 * tone));
                 for k in 0..2 {
@@ -1382,7 +1397,7 @@ pub fn build_bushes(ctx: &GroundCtx, gates: &[Gate]) -> Mesh {
         }
         let p = Vec3::new(x, ctx.terr.height(x, z), z);
         // see-through but in the way of nobody: clear of the race line
-        if pt_blocks_course(p, 7.0, gates, ctx.pad) || ctx.terr.normal(x, z).y < 0.74 {
+        if pt_blocks_course(p, 7.0, gates, ctx.pad) || ctx.terr.normal(x, z).y < 0.74 || places::green(x, z) < 0.5 {
             continue;
         }
         if water_surface(ctx.water, p).is_some_and(|t| p.y < t + 0.4) || built_over(&boxes, p) {
@@ -1616,7 +1631,7 @@ pub fn murk(night: bool) -> (Vec3, Vec2) {
 /// an elevated pool stays dry.
 pub fn in_water(rects: &[WaterRect], p: Vec3) -> bool {
     const DEEP: f32 = 4.5;
-    rects.iter().any(|w| (p.x - w.x).abs() <= w.hx && (p.z - w.z).abs() <= w.hz && p.y < w.top && p.y > w.top - DEEP)
+    places::in_stream(p) || rects.iter().any(|w| (p.x - w.x).abs() <= w.hx && (p.z - w.z).abs() <= w.hz && p.y < w.top && p.y > w.top - DEEP)
 }
 
 pub const WATER_FS: &str = r#"#version 100
@@ -1634,8 +1649,22 @@ uniform vec3 SunColor;
 uniform vec3 SkyColor;
 // time, quality 0..2, night 0/1, wind
 uniform vec4 WatCfg;
+// rotor wash: x, z, radius, strength
+uniform vec4 Blow[4];
 
 //NOISE
+// rings running outward (slope xy) and the white water between them (z)
+vec3 rings(vec2 p, vec4 b) {
+    vec2 to = p - b.xy;
+    float r = length(to) + 0.001;
+    float q = r / (b.z + 0.25);
+    // unused, or too far out to see
+    if (b.w <= 0.0 || q > 9.0) return vec3(0.0);
+    float k = b.w * smoothstep(0.1, 0.8, q) * exp(-0.55 * max(q - 1.0, 0.0));
+    float t = atan(to.y, to.x);
+    float a = r * 17.0 - WatCfg.x * 21.0 + 0.5 * sin(t * 3.0 + r * 2.0) + 0.4 * sin(t * 7.0 - r * 3.1 + WatCfg.x * 1.7);
+    return vec3(to / r * (cos(a) * 0.34 * k), k * exp(-1.1 * abs(q - 1.1)) * (0.55 + 0.45 * sin(a)));
+}
 vec2 wave(vec2 p, vec2 dir, float len, float speed, float amp) {
     return dir * (cos(dot(p, dir) * (6.2832 / len) + WatCfg.x * speed) * amp);
 }
@@ -1662,6 +1691,12 @@ void main() {
     }
     // waves smaller than a pixel only sparkle: calm them with distance
     g *= WatCfg.w / (1.0 + d * 0.006);
+    float white = 0.0;
+    if (Blow[0].w + Blow[1].w + Blow[2].w + Blow[3].w > 0.0) {
+        vec3 b = rings(p, Blow[0]) + rings(p, Blow[1]) + rings(p, Blow[2]) + rings(p, Blow[3]);
+        g += b.xy / (1.0 + d * 0.03);
+        white = clamp(b.z, 0.0, 1.0);
+    }
     vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
 
     float night = (WatCfg.z > 0.5) ? 0.30 : 1.0;
@@ -1689,6 +1724,8 @@ void main() {
         col = mix(col, vec3(0.92, 0.95, 0.96) * (0.35 + 0.65 * night), foam * 0.65);
         alpha = max(alpha, foam * 0.8);
     }
+    col = mix(col, vec3(0.88, 0.94, 0.97) * (0.35 + 0.65 * night), white * 0.5);
+    alpha = max(alpha, white * 0.6);
     // the sheet melts into the bank instead of cutting it
     alpha *= smoothstep(-0.04, 0.10, depth);
 
@@ -1727,6 +1764,7 @@ pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
             UniformDesc::new("SunColor", UniformType::Float3),
             UniformDesc::new("SkyColor", UniformType::Float3),
             UniformDesc::new("WatCfg", UniformType::Float4),
+            UniformDesc::new("Blow", UniformType::Float4).array(downwash::AIRCRAFT),
         ],
         textures: vec!["Noise".to_string()],
     };

@@ -17,11 +17,15 @@ KEYS = [
 
 
 def world_files():
-    """What fetch_world() in src/platform.rs downloads together with a world."""
+    """What is downloaded later: by fetch_world() in src/platform.rs together
+    with a world, or by the menu."""
     main = (repo / "src/main.rs").read_text()
     ground = dict(re.findall(r'\("(\w+)", "(assets/[\w/]+\.png)"\)', main.split("GROUND_TEX", 1)[1].split("];", 1)[0]))
     late = set(ground.values()) - {ground["QuarryValley"], "assets/snow_road.png"}
     late |= {str(p.relative_to(repo)) for p in (repo / "data").rglob("*_height.f32")}
+    # these come one by one when the menu shows them (src/maps.rs)
+    late |= {str(p.relative_to(repo)) for p in (repo / "assets/previews").glob("*.jpg")}
+    late |= {str(p.relative_to(repo)) for p in (repo / "data/places").iterdir()}
     # the first world is behind the menu
     return late - {"data/quarry_height.f32", "data/maps/QuarryValley_height.f32"}
 
@@ -63,7 +67,7 @@ for p in sorted([*(repo / "assets").rglob("*"), *(repo / "data").rglob("*")]):
         sounds.append(p)
     elif name in late:
         data = p.read_bytes()
-        files[name] = [put(p.name, data, p.suffix != ".png"), len(data)]
+        files[name] = [put(p.name, data, p.suffix not in {".png", ".jpg"}), len(data)]
     # of the pictures only the ones the game opens; everything else goes in
     elif p.suffix not in {".png", ".bin"} or name in src:
         # compiled into the game or read at the start

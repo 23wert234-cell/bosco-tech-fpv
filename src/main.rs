@@ -13,24 +13,31 @@ mod platform;
 #[cfg(target_arch = "wasm32")]
 use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 
+mod aero;
 mod airframe;
+mod boom;
 mod bots;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 #[cfg(target_arch = "wasm32")]
 #[path = "capture_web.rs"]
 mod capture;
+mod downwash;
 mod flee;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
+mod jpeg;
 mod loadout;
 mod local;
+mod maps;
 mod nature;
 mod near;
 mod net;
 mod placement;
+mod places;
 mod pvp;
 mod sentry;
+use places::solid;
 mod voxel;
 mod tuning;
 mod wing;
@@ -69,7 +76,7 @@ fn is_wing(class: usize) -> bool {
     class >= FIRST_WING
 }
 
-const DRONE_SPECS: [DroneSpec; 13] = [
+const DRONE_SPECS: [DroneSpec; 14] = [
     DroneSpec { name: "65mm TINYWHOOP (24g)", mass: 0.024, max_thrust: 0.95, motor_spool: 0.012, drag: 0.028, vis_scale: 0.30, batt_mah: 300.0 },
     DroneSpec { name: "75mm WHOOP (38g)", mass: 0.038, max_thrust: 1.55, motor_spool: 0.015, drag: 0.025, vis_scale: 0.36, batt_mah: 450.0 },
     DroneSpec { name: "2\" TOOTHPICK (85g)", mass: 0.085, max_thrust: 4.2, motor_spool: 0.018, drag: 0.020, vis_scale: 0.44, batt_mah: 450.0 },
@@ -83,6 +90,7 @@ const DRONE_SPECS: [DroneSpec; 13] = [
     DroneSpec { name: "PYLON RACER 700mm (480g)", mass: 0.48, max_thrust: 14.0, motor_spool: 0.04, drag: 0.003, vis_scale: 1.0, batt_mah: 1300.0 },
     DroneSpec { name: "EXPLORER GLIDER 1600mm (1.4kg)", mass: 1.40, max_thrust: 13.0, motor_spool: 0.08, drag: 0.004, vis_scale: 1.0, batt_mah: 5200.0 },
     DroneSpec { name: "TWIN BUSH PLANE 1200mm (1.8kg)", mass: 1.80, max_thrust: 24.0, motor_spool: 0.08, drag: 0.008, vis_scale: 1.0, batt_mah: 4000.0 },
+    DroneSpec { name: "TRAINER 1400mm (1.5kg)", mass: 1.50, max_thrust: 18.5, motor_spool: 0.08, drag: 0.006, vis_scale: 1.0, batt_mah: 3000.0 },
 ];
 
 fn default_drone_class() -> usize { 5 }
@@ -424,8 +432,8 @@ fn world_kind(world: &str) -> WorldKind {
             WorldKind::Industrial
         }
         "Paris" | "ChinaRace" | "Disney" | "Festival" | "61RA" | "SpecialBeef" => WorldKind::City,
-        "AlpineRide" | "WinterMood" | "Fjordland" => WorldKind::Alpine,
-        "DesertLostTemple" => WorldKind::Desert,
+        "AlpineRide" | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
+        "DesertLostTemple" | places::PETRA => WorldKind::Desert,
         "Stadium" => WorldKind::Stadium,
         _ => WorldKind::Rural,
     }
@@ -722,6 +730,9 @@ fn rc_link_filter(lq: u32, stick_in: [f32; 4], held: &mut [f32; 4], tick: u32) -
 }
 
 fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32, f32) {
+    if let Some(b) = places::bounds(world) {
+        return b;
+    }
     if world == voxel::WORLD {
         return (-450.0, 450.0, -5.0, 260.0, -1020.0, 250.0);
     }
@@ -781,7 +792,7 @@ fn palette_for(world: &str) -> Palette {
         "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
         voxel::WORLD => ([0.30, 0.56, 0.95], [0.40, 0.62, 0.28], [0.52, 0.52, 0.54]),
         // QuarryValley: dusty quarry floor, anchored by extracted textures
-        _ => ([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0]),
+        _ => places::colors(world).unwrap_or(([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0])),
     };
     let kind = world_kind(world);
     Palette {
@@ -808,6 +819,7 @@ fn palette_for(world: &str) -> Palette {
         },
         haze: haze_for(world, sky),
         fog: match kind {
+            _ if places::is(world) => places::fog(world).unwrap_or((240.0, 1600.0)),
             WorldKind::Desert => (180.0, 1300.0),
             WorldKind::Alpine => (260.0, 1700.0),
             WorldKind::City => (200.0, 1400.0),
@@ -1260,6 +1272,9 @@ fn apply_time_of_day(p: &mut Palette, tod: usize) {
 }
 
 fn sun_dir(world: &str, kind: WorldKind) -> Vec3 {
+    if let Some(d) = places::sun(world) {
+        return d;
+    }
     let elev: f32 = match kind {
         WorldKind::Desert => 62.0,
         WorldKind::Alpine if world == "WinterMood" => 22.0,
@@ -1352,6 +1367,9 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("Forges", "assets/ground_forges.png"),
     ("OderTwins", "assets/ground_odertwins.png"),
     ("Fjordland", "assets/ground_alpine.png"),
+    ("Landwasser", "assets/ground_alpine.png"),
+    ("Etretat", "assets/ground_alpine.png"),
+    ("Petra", "assets/ground_desert.png"),
 ];
 
 
@@ -1521,7 +1539,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 9] = [
+const FREE_WORLDS: [&str; 12] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1531,9 +1549,17 @@ const FREE_WORLDS: [&str; 9] = [
     "Disney",
     "Fjordland",
     voxel::WORLD,
+    places::LANDWASSER,
+    places::ETRETAT,
+    places::PETRA,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
+}
+
+/// Free worlds that have a race course as well.
+fn races_too(world: &str) -> bool {
+    world == voxel::WORLD || places::is(world)
 }
 
 fn pretty_world(s: &str) -> String {
@@ -2914,6 +2940,9 @@ struct Opts {
     /// customizable per-widget positions and visibility for the OSD layout editor
     #[serde(default = "osd_layout_default")]
     osd_layout: OsdLayout,
+    /// EXPLOSION, EXPLOSION EFFECTS and REDUCED FLASHES
+    #[serde(default)]
+    boom: boom::Prefs,
 }
 
 pub const RT_QUALITY_NAMES: [&str; 5] = ["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"];
@@ -3242,6 +3271,7 @@ fn opts_defaults() -> Opts {
         keys: key_binds_defaults(),
         pad_binds: pad_binds_defaults(),
         osd_layout: osd_layout_defaults(),
+        boom: boom::Prefs::default(),
     }
 }
 
@@ -4390,7 +4420,7 @@ fn view_clear(a: Vec3, b: Vec3, terrain: &Terrain, landmarks: &[Landmark], struc
             let d = (q - c).abs();
             d.x < h.x + PAD && d.y < h.y + PAD && d.z < h.z + PAD
         };
-        (if voxel::active() { !voxel::is_solid(q) && !voxel::is_solid(q - Vec3::Y * 0.15) } else { q.y > terrain.height(q.x, q.z) + 0.15 })
+        (if solid::active() { !solid::is_solid(q) && !solid::is_solid(q - Vec3::Y * 0.15) } else { q.y > terrain.height(q.x, q.z) + 0.15 })
             && !landmarks.iter().any(|l| !is_water(l) && inside(l.0, l.1 * 0.5))
             && !structs.iter().any(|s| inside(s.c, s.h))
             && !obstacles.iter().any(|o| {
@@ -5181,6 +5211,9 @@ impl Terrain {
         if voxel::active() {
             return Vec3::Y;
         }
+        if let Some(n) = places::normal(x, z) {
+            return n;
+        }
         let (e, grid) = (0.5, self.grid());
         let dx = self.on(grid, x + e, z) - self.on(grid, x - e, z);
         let dz = self.on(grid, x, z + e) - self.on(grid, x, z - e);
@@ -5189,13 +5222,18 @@ impl Terrain {
     const ZC: f32 = -430.0;
     /// ground below a point: under a roof of blocks that isn't `height`
     fn floor(&self, p: Vec3) -> f32 {
-        voxel::floor(p).unwrap_or_else(|| self.height(p.x, p.z))
+        solid::floor(p).unwrap_or_else(|| self.height(p.x, p.z))
+    }
+    /// What has to be cleared at a point: under an arch or a bridge that is
+    /// the ground below it, elsewhere the `height`.
+    fn under(&self, p: Vec3) -> f32 {
+        places::below(p).unwrap_or_else(|| self.height(p.x, p.z))
     }
     /// No ground within `r` of a spot is higher than this: the highest corner
     /// of the grid cells around it, or what their steepest slope makes of the
     /// height at the spot. Far above it there is nothing to look for.
     fn peak(&self, x: f32, z: f32, r: f32) -> f32 {
-        if let Some(y) = voxel::peak(x, z, r) {
+        if let Some(y) = solid::peak(x, z, r) {
             return y;
         }
         let side = (self.h.len() as f32).sqrt().round() as usize;
@@ -5216,7 +5254,7 @@ impl Terrain {
         top.min(self.height(x, z) + steep.sqrt() * r + 0.01)
     }
     fn height(&self, x: f32, z: f32) -> f32 {
-        if let Some(y) = voxel::height(x, z) {
+        if let Some(y) = solid::height(x, z) {
             return y;
         }
         self.on(self.grid(), x, z)
@@ -5314,6 +5352,8 @@ struct Drone {
     /// index into DRONE_SPECS; the wings fly, collide and launch differently
     class: usize,
     wing: wing::State,
+    /// ground effect, own and others' wash
+    air: aero::Air,
     /// control surfaces, -1..1: roll right, nose up, nose right
     ail: f32,
     elev: f32,
@@ -5475,7 +5515,7 @@ impl Drone {
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
-            class: 0, wing: wing::State::default(), ail: 0.0, elev: 0.0, rud: 0.0,
+            class: 0, wing: wing::State::default(), air: aero::Air::default(), ail: 0.0, elev: 0.0, rud: 0.0,
         }
     }
 
@@ -5563,6 +5603,7 @@ impl Drone {
         self.vel = Vec3::ZERO;
         self.tumble = Vec3::ZERO;
         self.spin = Vec3::ZERO;
+        self.air.calm();
         self.rpm = RPM_IDLE;
         self.thr_cmd = 0.0;
         self.crash_t = 0.0;
@@ -5839,15 +5880,15 @@ impl Drone {
         }
         let lift = Vec3::Y * 0.05;
         let reach = Vec3::splat((QUAD_ARM + PROP_R + 0.08) * vis_scale + 0.05);
-        if voxel::is_free(self.pos.min(from) - reach, self.pos.max(from) + reach) {
+        if solid::is_free(self.pos.min(from) - reach, self.pos.max(from) + reach) {
             return;
         }
-        if let Some(p) = voxel::stop_at(from + lift, self.pos + lift) {
+        if let Some(p) = solid::stop_at(from + lift, self.pos + lift) {
             self.pos = p - lift;
         }
         for _ in 0..3 {
             let (c, r) = self.core_sphere(vis_scale);
-            let Some((n, pen)) = voxel::push_out(c, r) else { break };
+            let Some((n, pen)) = solid::push_out(c, r) else { break };
             self.pos += n * pen;
             self.hit_block(n, 1.35, None, vis_scale);
         }
@@ -5855,7 +5896,7 @@ impl Drone {
         let hits = self.prop_centers(vis_scale).map(|hub| {
             let rims = (0..8).filter_map(|a| {
                 let (s, c) = (a as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-                voxel::push_out(hub + self.rot * Vec3::new(s * r, 0.0, c * r), 0.014 * vis_scale)
+                solid::push_out(hub + self.rot * Vec3::new(s * r, 0.0, c * r), 0.014 * vis_scale)
             });
             rims.max_by(|a, b| a.1.total_cmp(&b.1)).map(|(n, pen)| (hub - self.pos, n, pen))
         });
@@ -5863,6 +5904,7 @@ impl Drone {
             self.pos += n * pen;
             self.hit_block(n, 1.25, Some(lever), vis_scale);
         }
+        self.pos = places::held(from + lift, self.pos + lift) - lift;
     }
 
     /// Bounce off a wall or a block, with the body or with an arm.
@@ -6034,6 +6076,7 @@ impl Drone {
         // first live frame.
         if self.on_pad && !self.finished {
             self.vel = Vec3::ZERO;
+            self.air.calm();
             if is_wing(self.class) && self.wing.phase == wing::Phase::Held {
                 wing::hold(self, gates, terrain);
             }
@@ -6112,32 +6155,22 @@ impl Drone {
 
         self.unwind(dt);
 
-        // thrust along body up, rotated into world; ground effect (issue
-        // #88) boosts it and damps the sink rate in the last ~2 m
+        // thrust along body up, rotated into world; the air changes it close
+        // to the ground, in one's own wash and in that of others (aero.rs)
         // raw heightfield height: clamping to 0.0 used to put an invisible
         // floor at spawn height wherever the map dips below zero (pits,
         // ravines, valleys)
-        let (clear, high) = (over > 0.0, over > GE_H + 0.06);
-        let agl = if high { GE_H } else { self.pos.y - (terrain.floor(self.pos) + 0.06) };
-        let (ge_lift, ge_damp) = ground_effect(agl);
+        let (clear, high) = (over > 0.0, over > aero::ge_height(spec.vis_scale));
         let dmg = if self.damaged { DAMAGED_THRUST } else { 1.0 };
-        let thrust = spec.max_thrust * (self.rpm / RPM_FULL).powi(2) * volts * volts * ge_lift * dmg;
-        // cracked props shake the frame (issue #90); rapid descent into own
-        // wake adds subtle propwash oscillation (#242)
+        let thrust = spec.max_thrust * (self.rpm / RPM_FULL).powi(2) * volts * volts * dmg;
+        let (lift, ge_damp) = self.rotor_air(dt, thrust, high, terrain, &spec);
+        let thrust = thrust * lift;
+        // cracked props shake the frame (issue #90)
         let up_dir = self.up();
-        let v_up = self.vel.dot(up_dir);
-        if self.crash_t <= 0.0 {
-            if self.damaged {
-                self.wobble_t += dt;
-                let (wp, wr) = prop_wobble(self.wobble_t, self.rpm / RPM_FULL);
-                self.rot = (self.rot * Quat::from_scaled_axis(Vec3::new(wp, 0.0, wr) * dt)).normalize();
-            } else if v_up < -3.5 && self.rpm > 0.15 * RPM_FULL {
-                self.wobble_t += dt;
-                let pw = ((-v_up - 3.5) / 14.0).clamp(0.0, 1.0) * 0.18;
-                let wp = (self.wobble_t * 34.0).sin() * pw;
-                let wr = (self.wobble_t * 29.0 + 1.1).cos() * pw;
-                self.rot = (self.rot * Quat::from_scaled_axis(Vec3::new(wp, 0.0, wr) * dt)).normalize();
-            }
+        if self.crash_t <= 0.0 && self.damaged {
+            self.wobble_t += dt;
+            let (wp, wr) = prop_wobble(self.wobble_t, self.rpm / RPM_FULL);
+            self.rot = (self.rot * Quat::from_scaled_axis(Vec3::new(wp, 0.0, wr) * dt)).normalize();
         }
         let a = thrust / spec.mass;
         self.vel += up_dir * (a * dt);
@@ -6340,7 +6373,8 @@ impl Gate {
         }
         for s in [-1.0f32, 1.0] {
             let p = self.c + side * (s * hw);
-            let gy = terrain.height(p.x, p.z);
+            // on a bridge, down to its deck
+            let gy = if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) };
             if p.y - gy > 0.1 {
                 v.push((Vec3::new(p.x, gy, p.z), p));
             }
@@ -6621,83 +6655,6 @@ fn click_slot(seed: &mut u64, n: usize) -> usize {
 /// one-shot collision sounds (issue #14), synthesized: "thud" = a 120 ms
 /// low knock for a gate bump, "crash" = a 600 ms noisy crunch falling in
 /// pitch. 16-bit mono 22050 Hz, byte-rate = sample_rate * block_align.
-/// Prop wash on the ground (issues #34/#86): below WASH_H the downwash
-/// kicks up a world-tinted ring of dust (sand, gravel, snow, spray), and
-/// more of it at high throttle and low height.
-const WASH_H: f32 = 3.0;
-const MAX_WASH: usize = 360;
-
-/// particles per second for a height above ground and a throttle (0..1)
-fn wash_rate(agl: f32, thr: f32) -> f32 {
-    if !(0.0..WASH_H).contains(&agl) {
-        return 0.0;
-    }
-    let near = 1.0 - agl / WASH_H;
-    160.0 * thr.clamp(0.0, 1.0) * near * near.sqrt()
-}
-
-/// dust colour: the world's ground tint, white in snow, white-blue spray
-/// over water
-fn wash_color(pal: &Palette, over_water: bool) -> Color {
-    if over_water {
-        Color::new(0.85, 0.92, 1.0, 1.0)
-    } else if pal.snow {
-        Color::new(0.96, 0.97, 1.0, 1.0)
-    } else {
-        let g = pal.ground;
-        Color::new((g[0] * 1.1).min(1.0), (g[1] * 1.05).min(1.0), (g[2] * 0.95).min(1.0), 1.0)
-    }
-}
-
-/// Which prop-wash effect a surface gets (#229 seed 2). Two systems
-/// used to fire together on snow by accident: the radial dust puffs
-/// (#34/#86, every surface) and the snow spray bursts with their own swirl
-/// marks (`WashState`). Now each surface runs exactly one: dry snow gets
-/// the spray, everything else (dirt, sand, gravel, and water even in a
-/// snow world) gets the puffs. `TRYP_WASH` still forces the spray anywhere.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum WashKind {
-    Puffs,
-    Spray,
-}
-
-fn wash_kind(snow: bool, over_water: bool) -> WashKind {
-    if snow && !over_water {
-        WashKind::Spray
-    } else {
-        WashKind::Puffs
-    }
-}
-
-/// one wash puff: position, velocity, seconds left, its lifetime
-type Puff = (Vec3, Vec3, f32, f32);
-
-/// a puff thrown out radially from under the quad along the ground
-fn wash_puff(ground: Vec3, thr: f32, k: u32) -> Puff {
-    let h = |x: u32| {
-        let mut v = x.wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
-        v ^= v >> 15;
-        v = v.wrapping_mul(0x2c1b_3c6d);
-        v ^= v >> 12;
-        (v >> 8) as f32 / 16_777_216.0
-    };
-    let a = h(k) * std::f32::consts::TAU;
-    let out = Vec3::new(a.cos(), 0.0, a.sin());
-    let sp = (3.0 + 5.0 * h(k ^ 0x51ed)) * (0.5 + 0.7 * thr);
-    let life = 0.45 + 0.45 * h(k ^ 0xa5a5);
-    (ground + out * (0.3 + 0.4 * h(k ^ 7)) + Vec3::Y * 0.1, out * sp + Vec3::Y * (0.6 + 1.2 * h(k ^ 99)), life, life)
-}
-
-/// one puff step: drag slows it, it settles slowly, never sinks below
-/// the ground point it was born over
-fn wash_step(p: &mut Puff, dt: f32, floor: f32) {
-    p.1 *= (-2.5 * dt).exp();
-    p.1.y -= 1.5 * dt;
-    p.0 += p.1 * dt;
-    p.0.y = p.0.y.max(floor);
-    p.2 -= dt;
-}
-
 /// Water interaction (issue #183). A landmark is a water slab when it is
 /// flat (at most 2 m tall), wide and clearly blue. Frozen ice is pale, so
 /// it doesn't count. The surface is the slab's exact top.
@@ -8349,6 +8306,9 @@ fn build_world_obstacles(
     if voxel::active() {
         return Vec::new();
     }
+    if let Some(o) = places::obstacles() {
+        return o;
+    }
     if let Some(rm) = real_map_for(&pal.world) {
         let (ax, az, asx, asz) = active_map_bounds();
         let prof = obstacle_profile(&pal.world, pal.kind);
@@ -8788,23 +8748,6 @@ impl GMeter {
         }
         self.prev_v = Some(vel);
     }
-}
-
-/// Ground-effect cushion (issue #88): below GE_H metres above the terrain
-/// the prop wash bounces off the ground, so thrust gets up to GE_LIFT more
-/// and a descent is damped by up to GE_DAMP per second. Both fade with the
-/// square of the remaining height and vanish at GE_H. Returns
-/// (thrust multiplier, sink damping 1/s).
-const GE_H: f32 = 0.85;
-const GE_LIFT: f32 = 0.12;
-const GE_DAMP: f32 = 2.5;
-
-fn ground_effect(agl: f32) -> (f32, f32) {
-    if agl >= GE_H {
-        return (1.0, 0.0);
-    }
-    let k = (1.0 - agl.max(0.0) / GE_H).powi(2);
-    (1.0 + GE_LIFT * k, GE_DAMP * k)
 }
 
 /// roll kick per rad/s of yaw-rate change (issue #87)
@@ -9335,7 +9278,7 @@ fn build_gates_for_course(
     qv_master: bool,
     prof: &CourseProfile,
 ) -> Vec<Gate> {
-    if let Some(g) = load_gates_from_file(world, course, qv_master) {
+    if let Some(g) = places::course(world).or_else(|| load_gates_from_file(world, course, qv_master)) {
         return g;
     }
     let mut g = build_gates(seed, qv_master, prof);
@@ -9432,7 +9375,7 @@ impl Furn {
 /// just outside the obstacle keep-clear band. Cosmetic only.
 fn build_furniture(gates: &[Gate], pal: &Palette, terr: &Terrain, landmarks: &[Landmark]) -> Vec<Furn> {
     let mut out = Vec::new();
-    if gates.len() < 2 {
+    if gates.len() < 2 || places::active() {
         return out;
     }
     let clear = obstacle_profile(&pal.world, pal.kind).clear;
@@ -11256,7 +11199,7 @@ enum Kit {
 }
 
 fn build_freestyle(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Prop> {
-    if voxel::active() {
+    if solid::active() {
         return Vec::new();
     }
     let th = struct_theme(&pal.world);
@@ -11555,6 +11498,9 @@ fn build_outer_world_lods(
     if voxel::active() {
         return OuterLods { quad_centers: [Vec3::ZERO; 4], mid: Default::default(), far: Default::default(), trees: Default::default() };
     }
+    if let Some(trees) = places::outer_trees(pal) {
+        return OuterLods { quad_centers: [Vec3::ZERO; 4], mid: Default::default(), far: Default::default(), trees };
+    }
     let (ox, oz, sx, sz) = active_map_bounds();
     let cx = ox + sx * 0.5;
     let cz = oz + sz * 0.5;
@@ -11811,6 +11757,18 @@ varying highp vec4 v_nrm;
 uniform mat4 Model;
 uniform mat4 Projection;
 uniform vec4 FolCfg;
+// rotor wash on the ground: x, z, radius, strength; height of the ground
+uniform vec4 Blow[4];
+uniform vec4 BlowY;
+vec3 blown(vec3 p, vec4 b, float y) {
+    vec2 d = p.xz - b.xy;
+    float r = length(d) + 0.01;
+    float q = r / max(b.z * 1.6, 0.1);
+    if (b.w <= 0.0 || q > 9.0) return vec3(0.0);
+    float k = b.w * q * exp(1.0 - q) * (1.0 - smoothstep(1.0, 2.5, abs(p.y - y)));
+    k *= 0.85 + 0.15 * sin(FolCfg.x * 31.0 - r * 7.0);
+    return vec3(d.x / r, -0.45, d.y / r) * k;
+}
 void main() {
     vec4 w = Model * vec4(position, 1.0);
     float wind_k = FolCfg.y;
@@ -11820,6 +11778,10 @@ void main() {
     vec2 gust = vec2(sin(phase), cos(phase * 0.77 + 1.3)) * (0.14 * wind_k * sway_mask);
     w.x += gust.x;
     w.z += gust.y;
+    if (sway_mask > 0.0 && Blow[0].w + Blow[1].w + Blow[2].w + Blow[3].w > 0.0) {
+        vec3 b = blown(w.xyz, Blow[0], BlowY.x) + blown(w.xyz, Blow[1], BlowY.y) + blown(w.xyz, Blow[2], BlowY.z) + blown(w.xyz, Blow[3], BlowY.w);
+        w.xyz += b * (0.55 * sway_mask);
+    }
     gl_Position = Projection * w;
     wpos = w.xyz;
     color = color0 / 255.0;
@@ -11846,6 +11808,8 @@ uniform vec4 RtBounds;
 uniform vec2 RtYRange;
 uniform vec4 RtCfg;
 uniform vec4 FolCfg;
+uniform vec4 BoomAt;
+uniform vec3 BoomCol;
 void main() {
     vec4 tex = texture2D(Texture, uv);
     float d = length(wpos - CamPos);
@@ -11876,6 +11840,12 @@ void main() {
     vec3 sss_col = mix(SunColor, vec3(0.75, 0.95, 0.35), 0.45) * (back_lit * 0.78 * sun_vis);
     vec3 lit = albedo * (ambient + direct + sss_col);
     lit = (lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14);
+    // an explosion close by
+    if (BoomCol.r > 0.0) {
+        vec3 bl = BoomAt.xyz - wpos;
+        float bk = max(1.0 - length(bl) / BoomAt.w, 0.0);
+        lit += albedo * BoomCol * (bk * bk * (0.35 + 0.65 * max(dot(N, normalize(bl)), 0.0)));
+    }
 
     float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     f = f * f * (3.0 - 2.0 * f);
@@ -11910,6 +11880,10 @@ fn load_foliage_material() -> Option<Material> {
             UniformDesc::new("RtYRange", UniformType::Float2),
             UniformDesc::new("RtCfg", UniformType::Float4),
             UniformDesc::new("FolCfg", UniformType::Float4),
+            UniformDesc::new("BoomAt", UniformType::Float4),
+            UniformDesc::new("BoomCol", UniformType::Float3),
+            UniformDesc::new("Blow", UniformType::Float4).array(downwash::AIRCRAFT),
+            UniformDesc::new("BlowY", UniformType::Float4),
         ],
         textures: vec!["RtMap".to_string()],
     };
@@ -12001,6 +11975,8 @@ uniform vec4 RtBounds;
 uniform vec2 RtYRange;
 uniform vec4 RtCfg;
 uniform vec3 DronePos;
+uniform vec4 BoomAt;
+uniform vec3 BoomCol;
 
 //NOISE
 vec3 aces_tonemap(vec3 x) {
@@ -12139,6 +12115,12 @@ void main() {
         lit = c.rgb * (amb + dir_l + vec3(0.14 * night_k));
         lit = mix(lit, aces_tonemap(lit * 1.08), 0.38);
     }
+    // an explosion close by
+    if (BoomCol.r > 0.0) {
+        vec3 bl = BoomAt.xyz - wpos;
+        float bk = max(1.0 - length(bl) / BoomAt.w, 0.0);
+        lit += c.rgb * BoomCol * (bk * bk * (0.35 + 0.65 * max(dot(N, normalize(bl)), 0.0)));
+    }
 
     float f = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     f = f * f * (3.0 - 2.0 * f);
@@ -12224,6 +12206,8 @@ fn load_fog_material(noise: &Texture2D, ground: bool) -> Option<Material> {
             UniformDesc::new("RtYRange", UniformType::Float2),
             UniformDesc::new("RtCfg", UniformType::Float4),
             UniformDesc::new("DronePos", UniformType::Float3),
+            UniformDesc::new("BoomAt", UniformType::Float4),
+            UniformDesc::new("BoomCol", UniformType::Float3),
         ],
         textures: vec!["RtMap".to_string(), "Noise".to_string()],
     };
@@ -13498,165 +13482,6 @@ fn build_dust(
     }
 }
 
-// ---- issue #86: prop-wash snow spray in the snow worlds
-/// Spray particle slots under the props.
-const WASH_N: usize = 64;
-/// Swirl-mark ring buffer on the snow.
-const WASH_DECALS: usize = 8;
-const WASH_LIFE_S: f32 = 0.7;
-const WASH_DECAL_S: f32 = 2.5;
-const WASH_SPAWN_DT: f32 = 0.03;
-/// The props must be this close to the snow for spray.
-const WASH_AGL_M: f32 = 6.0;
-
-/// Ring buffers of spray particles and ground swirl marks; `age < 0` marks a
-/// dead slot so spawning never allocates.
-#[derive(Default)]
-struct WashState {
-    parts: Vec<([f32; 3], [f32; 3], f32)>,
-    decals: Vec<([f32; 3], f32)>,
-    spawn_t: f32,
-    spawned: u32,
-}
-
-impl WashState {
-    fn new() -> Self {
-        WashState {
-            parts: vec![([0.0; 3], [0.0; 3], -1.0); WASH_N],
-            decals: vec![([0.0; 3], -1.0); WASH_DECALS],
-            spawn_t: 0.0,
-            spawned: 0,
-        }
-    }
-}
-
-/// Spray kicks up when the props are low over snow with the throttle up.
-/// `forced` is the TRYP_WASH headless hook.
-fn wash_active(snow: bool, agl: f32, thr: f32, on_pad: bool, forced: bool) -> bool {
-    forced || (snow && !on_pad && agl < WASH_AGL_M && thr > 0.15)
-}
-
-fn wash_spawn(st: &mut WashState, pos: Vec3, ground: f32) {
-    let slot = (st.spawned as usize) % WASH_N;
-    // golden-angle fan so consecutive bursts spread instead of stacking
-    let ang = (st.spawned as f32) * 2.39996;
-    let r = 2.2 + 0.8 * ((st.spawned as f32 * 0.7).fract());
-    st.parts[slot] = (
-        [pos.x, pos.y - 0.4, pos.z],
-        [
-            ang.cos() * r,
-            1.2 + 0.6 * ((st.spawned as f32 * 0.31).fract()),
-            ang.sin() * r,
-        ],
-        0.0,
-    );
-    // swirl marks ring themselves around the spawn point: stacking eight
-    // decals on one spot compounds the alpha into a solid pale patch
-    let dang = (st.spawned as f32) * 2.39996 + 1.7;
-    st.decals[(st.spawned as usize) % WASH_DECALS] = (
-        [pos.x + dang.cos() * 2.4, ground + 0.05, pos.z + dang.sin() * 2.4],
-        0.0,
-    );
-    st.spawned += 1;
-}
-
-/// Age and integrate every live slot; dead slots stay dead.
-fn spray_step(st: &mut WashState, dt: f32) {
-    for p in st.parts.iter_mut() {
-        if p.2 < 0.0 {
-            continue;
-        }
-        p.2 += dt;
-        if p.2 > WASH_LIFE_S {
-            p.2 = -1.0;
-            continue;
-        }
-        p.0[0] += p.1[0] * dt;
-        p.0[1] += p.1[1] * dt;
-        p.0[2] += p.1[2] * dt;
-        p.1[0] *= 0.96;
-        p.1[2] *= 0.96;
-        p.1[1] = p.1[1] - 3.0 * dt;
-    }
-    for d in st.decals.iter_mut() {
-        if d.1 < 0.0 {
-            continue;
-        }
-        d.1 += dt;
-        if d.1 > WASH_DECAL_S {
-            d.1 = -1.0;
-        }
-    }
-}
-
-/// Camera-facing spray billboards plus flat swirl marks on the snow.
-fn build_wash(st: &WashState, cam_fwd: Vec3, tex: &Texture2D, frustum: &Frustum) -> Mesh {
-    let mut vs: Vec<Vertex> = Vec::new();
-    let mut is: Vec<u16> = Vec::new();
-    let right0 = cam_fwd.cross(Vec3::Y).normalize();
-    for p in st.parts.iter() {
-        if p.2 < 0.0 {
-            continue;
-        }
-        let k = p.2 / WASH_LIFE_S;
-        let alpha = 0.55 * (1.0 - k);
-        if alpha <= 0.003 {
-            continue;
-        }
-        let c = Vec3::new(p.0[0], p.0[1], p.0[2]);
-        if !frustum.sees(c, 2.0) {
-            continue;
-        }
-        let w = (0.6 + 1.6 * k) * 0.5;
-        let a = right0 * w;
-        let b = Vec3::Y * w;
-        let col = Color::new(0.92, 0.95, 1.0, alpha);
-        let base = vs.len() as u16;
-        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            vs.push(Vertex::new2(
-                c + a * du + b * dv,
-                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
-                col,
-            ));
-        }
-        is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-    for d in st.decals.iter() {
-        if d.1 < 0.0 {
-            continue;
-        }
-        let k = d.1 / WASH_DECAL_S;
-        // faint: a swirl mark, not a spotlight on the snow
-        let alpha = 0.12 * (1.0 - k);
-        if alpha <= 0.003 {
-            continue;
-        }
-        let c = Vec3::new(d.0[0], d.0[1], d.0[2]);
-        if !frustum.sees(c, 4.0) {
-            continue;
-        }
-        let w = (1.6 + 2.0 * k) * 0.5;
-        let a = Vec3::X * w;
-        let b = Vec3::Z * w;
-        let col = Color::new(0.85, 0.9, 0.97, alpha);
-        let base = vs.len() as u16;
-        // both windings: a flat decal seen from above must not cull away
-        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            vs.push(Vertex::new2(
-                c + a * du + b * dv,
-                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
-                col,
-            ));
-        }
-        is.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3, base + 2, base + 3, base]);
-    }
-    Mesh {
-        vertices: vs,
-        indices: is,
-        texture: Some(tex.clone()),
-    }
-}
-
 /// Far horizon silhouettes (issue #79): two ridge rings around the basin
 /// centre at 1.5x and 2.2x the 1 km world radius, so every world has a
 /// skyline past its cliffs. Heights are a seeded sum of sines (stable per
@@ -14380,6 +14205,7 @@ const KAMIKAZE_DECAL_R: f32 = 13.0;
 const KAMIKAZE_FX_DUR: f32 = 2.0;
 const KAMIKAZE_CAM_DUR: f32 = 3.6;
 const KAMIKAZE_MAX_DEBRIS: usize = 200;
+const KAMIKAZE_DEBRIS_LIFE: f32 = 4.5;
 const KAMIKAZE_TARGET_RESPAWN_S: f32 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14567,6 +14393,7 @@ fn spawn_kamikaze_targets(pad: Vec3, terr: &Terrain, seed: u32) -> Vec<KamiTarge
         let a = (j as f32 / 6.0 + 1.0 / 12.0) * std::f32::consts::TAU + rnd() * 0.4;
         out.push(target_bot(pad, terr, j, a, 45.0 + rnd() * 100.0));
     }
+    places::park(&mut out, terr);
     out
 }
 
@@ -14908,13 +14735,15 @@ fn spawn_blast_debris(
         let off = Vec3::new((rnd() - 0.5) * 1.2, rnd() * 1.2, (rnd() - 0.5) * 1.2);
         let tint = 0.72 + rnd() * 0.35;
         let c = Color::new((col.r * tint).min(1.0), (col.g * tint).min(1.0), (col.b * tint).min(1.0), 1.0);
-        debris.push((origin + off, vel, sz, c, 4.5));
+        debris.push((origin + off, vel, sz, c, KAMIKAZE_DEBRIS_LIFE));
     }
 }
 
 fn kamikaze_detonate_world(
     bpos: Vec3,
-    explosions: &mut Vec<(Vec3, f32)>,
+    // only the looks: nothing below may depend on it
+    look: boom::Style,
+    explosions: &mut boom::Fx,
     debris: &mut Vec<(Vec3, Vec3, Vec3, Color, f32)>,
     seed: &mut u32,
     obstacles: &mut [Obstacle],
@@ -14934,7 +14763,10 @@ fn kamikaze_detonate_world(
     foliage_dirty: &mut bool,
     bldg_dirty: &mut bool,
 ) -> usize {
-    explosions.push((bpos, 0.0));
+    let look = look.known();
+    let water = water_rects(landmarks);
+    let wet = water_surface(&water, bpos).is_some_and(|w| w > terrain.height(bpos.x, bpos.z));
+    explosions.start(look, bpos, wet, &|x, z| ground_or_water(terrain, &water, x, z), boom::prefs());
     let mut destroyed = 0usize;
 
     // 1. Obstacles (trees, rocks, barrels, crates, poles)
@@ -15018,19 +14850,31 @@ fn kamikaze_detonate_world(
 
     // 8. Ground crater (protected spawn pad + capped depth) + scorch decal
     voxel::blast(bpos, KAMIKAZE_CRATER_R * 0.6, pad_safe.map(|p| p.0));
+    // (rock, ground and buildings of a real place stand any blast)
+    let depth = if places::active() { 0.0 } else { KAMIKAZE_CRATER_DEPTH };
     crater_terrain_safe(
         terrain,
         relief,
         bpos,
         KAMIKAZE_CRATER_R,
-        KAMIKAZE_CRATER_DEPTH,
+        depth,
         pad_safe,
         base_terrain_h,
         KAMIKAZE_MAX_CRATER_DEPTH,
     );
-    push_decal(decals, Decal::at(bpos, KAMIKAZE_DECAL_R, terrain, snow, now), now);
+    if look.kind == boom::CLASSIC {
+        let d = Decal::at(bpos, KAMIKAZE_DECAL_R, terrain, snow, now);
+        push_decal(decals, Decal { size: d.size * explosions.drawn_size(look), ..d }, now);
+    }
+    explosions.mark(look, bpos, wet, &|x, z| ground_or_water(terrain, &water, x, z));
     spawn_blast_debris(debris, bpos + Vec3::Y * 0.5, bpos, Color::new(1.0, 0.42, 0.08, 1.0), 10, 0.28, seed);
+    explosions.dress(look, debris, KAMIKAZE_DEBRIS_LIFE);
     destroyed
+}
+
+fn ground_or_water(terrain: &Terrain, water: &[WaterRect], x: f32, z: f32) -> f32 {
+    let g = terrain.height(x, z);
+    water_surface(water, Vec3::new(x, 0.0, z)).map_or(g, |w| w.max(g))
 }
 
 fn world_hash_u32(name: &str) -> u32 {
@@ -15102,14 +14946,15 @@ async fn main() {
     let water_mat = nature::load_water_material(&noise_tex);
     let blocks = voxel::look();
     let mut block_field = voxel::Field::default();
+    let mut place_field = places::Field::default();
     let block_clouds = [const { std::cell::OnceCell::new() }; 2];
     let shadow_mat = nature::load_shadow_material();
     let sky_mat = load_sky_material(&noise_tex);
     let foliage_mat = load_foliage_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
-    let wash_forced = std::env::var("TRYP_WASH").is_ok();
-    let mut wash = WashState::new();
+    let mut wash = downwash::Downwash::new(&cloud_tex);
     let cam_hook = std::env::var("TRYP_CAM").ok();
+    let mut cam_hook_frame = 0usize;
     let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
     // TRYP_SPECTATE=frame[:chase] enters spectate at that frame so the
     // replay camera can be checked headless
@@ -15136,6 +14981,7 @@ async fn main() {
     let mut preview_spin = false;
     let mut preview_prop_ang = 0.0f32;
     let mut preview_drag: Option<(f32, f32)> = None;
+    let mut gun_range = pvp::range::Range::new();
     // the ground of the current world (path, texture)
     let mut ground = load_ground("QuarryValley", None).await;
     // mip chains for the world textures: kills distance aliasing like UE's
@@ -15358,7 +15204,7 @@ async fn main() {
         mp_mode = 3;
         mp_client = Some(net::NetClient::solo(v.get(2).unwrap_or(&""), v[0].parse().unwrap_or(3), level as u8, &mp_profile.name, craft));
     }
-    let mut explosions: Vec<(Vec3, f32)> = Vec::new();
+    let mut explosions = boom::Fx::load().await;
     let mut blast_cam: Option<BlastCam> = None;
     let mut chase_yaw = 0.0f32;
     let mut chase_init = false;
@@ -15412,6 +15258,7 @@ async fn main() {
         binds = o.keys;
         pad_binds = o.pad_binds;
         osd_layout = o.osd_layout;
+        boom::set_prefs(o.boom);
         if binds != key_binds_defaults() {
             // issue #124: make a reloaded custom binding visible headless
             eprintln!("keys: loaded custom bindings from options.json");
@@ -15482,6 +15329,7 @@ async fn main() {
                 keys: binds,
                 pad_binds,
                 osd_layout,
+                boom: boom::prefs(),
                 version: OPTIONS_VERSION,
             })
         }};
@@ -15536,6 +15384,13 @@ async fn main() {
             return (bare(), StaticMesh::new(&bare()), t, bare(), vec![voxel::sea()]);
         }
         voxel::leave();
+        if places::is(&pal.world) {
+            let (g, t, marks, pad, yaw) = places::enter(&pal.world);
+            set_active_pad(pad, yaw);
+            let bare = || Mesh { vertices: vec![Vertex::new2(Vec3::ZERO, Vec2::ZERO, WHITE)], indices: vec![0, 0, 0], texture: None };
+            return (g, StaticMesh::new(&bare()), t, bare(), marks);
+        }
+        places::leave();
         let (mut g, c, mut t) = build_terrain(ground, if pal.snow { &cliff_snow } else { &cliff_tex }, pal);
         placement::settle_gates(gs, &t);
         let (pad, pad_yaw) = pad_for_world(&pal.world, gs, &t);
@@ -15566,6 +15421,7 @@ async fn main() {
     // per-world lookups that only change with the landmarks
     let mut water = water_rects(&landmarks);
     let mut water_meshes = retain(&if voxel::active() { voxel::water_mesh() } else { nature::build_water(&landmarks, &terrain) });
+    water_meshes.extend(retain(&places::outer_water()));
     let mut flag_spots = flag_landmarks(&landmarks);
     // windsocks that stand free, with their number; None = to be placed
     let mut sock_spots: Option<Vec<(usize, Vec3)>> = None;
@@ -15700,6 +15556,7 @@ async fn main() {
             "HUD SETTINGS",
             "WORLD & WEATHER",
             "VIDEO SETTINGS",
+            "EXPLOSIONS",
         ],
     ];
     let mut menu = std::env::var("TRYP_NOMENU").is_err();
@@ -15931,14 +15788,14 @@ async fn main() {
         worlds
             .iter()
             .enumerate()
-            .filter(|(_, w)| is_free(&w.world) == free || w.world == voxel::WORLD)
+            .filter(|(_, w)| is_free(&w.world) == free || !w.races.is_empty() && races_too(&w.world))
             .map(|(i, _)| i)
             .collect()
     };
     let mut list_free = std::env::var("TRYP_FREE").is_ok();
     // race entry points stay on the racing side of the split
     let race_world = |s: &mut usize| {
-        if is_free(&worlds[*s].world) && worlds[*s].world != voxel::WORLD {
+        if is_free(&worlds[*s].world) && !races_too(&worlds[*s].world) {
             *s = (0..worlds.len())
                 .find(|&i| !is_free(&worlds[i].world))
                 .unwrap_or(0);
@@ -16090,18 +15947,18 @@ async fn main() {
     // water interaction (issue #183)
     let snd_splash = macroquad::audio::load_sound_from_bytes(&make_splash()).await.ok();
     let mut droplets: Vec<Droplet> = Vec::new();
-    // prop wash (issues #34/#86): puffs and their spawn accumulator; snow
-    // swirl marks come from the spray system (#229 seed 2)
-    let mut puffs: Vec<(Puff, f32)> = Vec::new();
-    let mut wash_acc = 0.0f32;
-    let mut wash_n = 0u32;
-    let wash_low = std::env::var("TRYP_WASH_LOW").is_ok();
+    let wash_low: Option<f32> = std::env::var("TRYP_WASH_LOW").ok().map(|v| v.parse().ok().filter(|_| v != "1").unwrap_or(1.2));
     let mut was_wet = false;
     // where the drone was last frame, for the block collision
     let mut block_from = Vec3::ZERO;
     let mut near = near::Near::default();
     let mut splash_n = 0u32;
     let blast_at: Option<u32> = std::env::var("TRYP_BLAST_AT").ok().and_then(|v| v.parse().ok());
+    let boom_hook: Option<(usize, f32, f32)> = std::env::var("TRYP_BOOM").ok().map(|v| {
+        let mut it = v.split(',').skip(1).map(|x| x.trim().parse::<f32>().ok());
+        let mut num = |or: f32| it.next().flatten().unwrap_or(or);
+        (num(1.0).clamp(1.0, 64.0) as usize, num(0.0), num(-40.0))
+    });
     let water_drop: Option<u32> = std::env::var("TRYP_WATER_DROP").ok().and_then(|v| v.parse().ok());
     // DisqualifySphere: >0 runs the DQ pause before the restart
     let mut disq_t = -1.0f32;
@@ -16147,6 +16004,8 @@ async fn main() {
     let (ft_hook, stats_hook, top_hook) = (has("TRYP_FT"), has("TRYP_STATS"), has("TRYP_TOP"));
     let (train_t_hook, drift_t_hook) = (num("TRYP_TRAIN_T"), num("TRYP_DRIFT_T"));
     let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
     let facades_hook = std::env::var("TRYP_FACADES").map_or(true, |v| v != "0");
     loop {
         #[cfg(target_arch = "wasm32")]
@@ -16380,6 +16239,7 @@ async fn main() {
                     13 => pad_bind_rows(&pad_binds, pad_bind_sel),
                     15 => mp_profile.solo_rows(),
                     loadout::MENU..=loadout::KAMIKAZE => mp_profile.loadouts.rows(menu_sub, &opt_rows[3]),
+                    boom::MENU => boom::prefs().rows(),
                     _ => course_list(&worlds[menu_world]),
                 };
                 items
@@ -16959,7 +16819,7 @@ async fn main() {
                 } else if menu_sub == 13 {
                     menu_sub = 9;
                     menu_sel = 6;
-                } else if menu_sub >= loadout::MENU {
+                } else if (loadout::MENU..=loadout::KAMIKAZE).contains(&menu_sub) {
                     (menu_sub, menu_sel) = hangar.leave(menu_sub);
                 } else if menu_sub >= 7 {
                     menu_sub = 0;
@@ -16975,7 +16835,7 @@ async fn main() {
                 }
             }
             let items = menu_items!();
-            let in_opt_cat = menu_tab == 4 && matches!(menu_sub, 7..=12);
+            let in_opt_cat = menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU);
             let garage = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt);
             // cycle the value on the selected OPTIONS category row
             let mut cycle_opt = |sub: usize, row: usize, dir: i32| {
@@ -17034,6 +16894,7 @@ async fn main() {
                         apply_time_of_day(&mut cur_pal, set_tod);
                         SUN.with(|c| c.set(cur_pal.sun));
                     }
+                    (boom::MENU, _) => boom::edit_prefs(|p| p.cycle(row, dir)),
                     (7, 0) => {
                         set_gfx = up(set_gfx, GFX_PRESET_NAMES.len(), dir);
                         let (rs, rt, fq, gq, wq, px, vd) = match set_gfx {
@@ -17050,6 +16911,7 @@ async fn main() {
                         set_foliage = fq;
                         set_post = px;
                         set_vdist = vd;
+                        boom::edit_prefs(|p| p.parts = set_gfx.min(3) as u8);
                     }
                     (7, 1) => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
                     (7, 2) => set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir),
@@ -17264,6 +17126,7 @@ async fn main() {
                             2 => 10,
                             3 => 11,
                             4 => 12,
+                            6 => boom::MENU,
                             _ => 7,
                         };
                         menu_sel = 0;
@@ -17438,13 +17301,13 @@ async fn main() {
                     hangar.back = menu_sub;
                     menu_sub = loadout::DOGFIGHT + act.min(1);
                     menu_sel = 0;
-                } else if menu_sub > loadout::MENU {
+                } else if loadout::page(menu_sub) {
                     if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, act, 1, garage) {
                         cycle_opt(10, row, 1);
                     }
                 } else if menu_sub == 14 {
                     // OSD layout editor handles its own input
-                } else if matches!(menu_sub, 7..=12) {
+                } else if matches!(menu_sub, 7..=12 | boom::MENU) {
                     if menu_sub == 9 && act == 5 {
                         menu_sub = 6;
                         menu_sel = 0;
@@ -17573,6 +17436,7 @@ async fn main() {
                 rocks = StaticMesh::new(&rocks_src);
                 water = water_rects(&landmarks);
                 water_meshes = retain(&if voxel::active() { voxel::water_mesh() } else { nature::build_water(&landmarks, &terrain) });
+                water_meshes.extend(retain(&places::outer_water()));
                 flag_spots = flag_landmarks(&landmarks);
                 sock_spots = None;
                 kami_safe_t = 0.6;
@@ -17892,8 +17756,10 @@ async fn main() {
             shake = 0.45;
             hit_flash = 0.35;
             let now = get_time() as f32;
+            let look = explosions.choice();
             let hit_n = kamikaze_detonate_world(
                 bpos,
+                look,
                 &mut explosions,
                 &mut debris,
                 &mut debris_seed,
@@ -17915,7 +17781,7 @@ async fn main() {
                 &mut kami_bldg_dirty,
             );
             if let Some(mp) = mp_client.as_mut() {
-                mp.send_blast(bpos, &kami_targets);
+                mp.send_blast(bpos, look, &kami_targets);
             }
             kami_world_dirty = true;
             kami_blasted_this_frame = true;
@@ -17934,9 +17800,10 @@ async fn main() {
         if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 2 && !paused) {
             let begin = net::clock();
             while let Some(b) = mp.next_blast() {
-                let (n_fx, n_debris) = (explosions.len(), debris.len());
+                let n_debris = debris.len();
                 kamikaze_detonate_world(
                     b.pos,
+                    b.look,
                     &mut explosions,
                     &mut debris,
                     &mut debris_seed,
@@ -17960,7 +17827,7 @@ async fn main() {
                 kami_world_dirty = true;
                 if b.old {
                     // only its traces are left
-                    explosions.truncate(n_fx);
+                    explosions.undo();
                     debris.truncate(n_debris);
                     if net::clock() - begin < 0.008 {
                         continue;
@@ -18015,10 +17882,12 @@ async fn main() {
                 blast_cam = None;
                 drone.crash_t = drone.crash_t.min(0.0001);
             }
-            for e in explosions.iter_mut() {
-                e.1 += dt;
-            }
-            explosions.retain(|e| e.1 < KAMIKAZE_FX_DUR);
+            explosions.env = boom::Env {
+                dust: boom::dust(soil_color(&cur_pal.world), cur_pal.snow),
+                wind: cloud_wind() * (WIND_MS * WIND_PRESET_MULT[wind_preset]),
+                mp: mp_client.is_some(),
+            };
+            explosions.step(dt, &|x, z| ground_or_water(&terrain, &water, x, z));
         }
         if !paused {
             for d in debris.iter_mut() {
@@ -18059,6 +17928,8 @@ async fn main() {
                 if is_wing(set_drone_class) {
                     wing::prepare(&mut drone, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
                 }
+                let others = mp_client.iter().flat_map(|mp| mp.wakes());
+                drone.feel(dt, near.boxes.iter().copied(), &water, others);
                 drone.update(
                     dt,
                     f_pit,
@@ -18120,8 +17991,10 @@ async fn main() {
                         shake = 0.45;
                         hit_flash = 0.35;
                         let now = get_time() as f32;
+                        let look = explosions.choice();
                         let hit_n = kamikaze_detonate_world(
                             bpos,
+                            look,
                             &mut explosions,
                             &mut debris,
                             &mut debris_seed,
@@ -18142,7 +18015,7 @@ async fn main() {
                             &mut foliage_dirty,
                             &mut kami_bldg_dirty,
                         );
-                        mp.send_blast(bpos, &kami_targets);
+                        mp.send_blast(bpos, look, &kami_targets);
                         kami_world_dirty = true;
                         kami_blasted_this_frame = true;
                         drone.crash(28.0, n);
@@ -18165,20 +18038,6 @@ async fn main() {
                 drone.pack_v = 25.2;
             }
             gmeter.update(drone.vel, dt);
-            // prop-wash snow spray (issue #86): bursts under the props when
-            // low over snow, plus brief swirl marks on the snow tint
-            let over_water = {
-                let gy = terrain.floor(drone.pos);
-                water_surface(&water, drone.pos).is_some_and(|t| t > gy)
-            };
-            let spray_here = wash_kind(cur_pal.snow, over_water) == WashKind::Spray;
-            if !is_wing(drone.class) && wash_active(spray_here, agl, thr, drone.on_pad, wash_forced)
-                && get_time() as f32 - wash.spawn_t >= WASH_SPAWN_DT
-            {
-                wash_spawn(&mut wash, drone.pos, terrain.floor(drone.pos));
-                wash.spawn_t = get_time() as f32;
-            }
-            spray_step(&mut wash, dt);
             // water (issue #183): splash on crossing the surface, drag while
             // under it; never solid
             {
@@ -18212,28 +18071,6 @@ async fn main() {
                     drone.vel = water_drag(drone.vel, dt);
                 }
                 was_wet = wet;
-            }
-            // prop wash (issues #34/#86): dust ring under the quad near the
-            // ground, a swirl mark on snow
-            {
-                let gy = terrain.floor(drone.pos);
-                let surf = water_surface(&water, drone.pos).filter(|t| *t > gy);
-                let floor = surf.unwrap_or(gy);
-                let agl = drone.pos.y - floor;
-                // #229 seed 2: dry snow runs the spray above instead
-                let puffs_here = wash_kind(cur_pal.snow, surf.is_some()) == WashKind::Puffs;
-                let rate = if drone.on_pad || !puffs_here || is_wing(drone.class) { 0.0 } else { wash_rate(agl, drone.thr_cmd) };
-                wash_acc += rate * dt;
-                let at = Vec3::new(drone.pos.x, floor, drone.pos.z);
-                while wash_acc >= 1.0 {
-                    wash_acc -= 1.0;
-                    wash_n = wash_n.wrapping_add(1);
-                    puffs.push((wash_puff(at, drone.thr_cmd, wash_n), floor + 0.05));
-                }
-                if puffs.len() > MAX_WASH {
-                    let extra = puffs.len() - MAX_WASH;
-                    puffs.drain(..extra);
-                }
             }
             // issue #41: course-side furniture is cosmetic - brushing it
             // whips the banners and topples the tyre stacks, no push-out
@@ -18271,7 +18108,7 @@ async fn main() {
             }
             // freestyle structures and solid buildings use accurate multi-part
             // airframe core + 4 oriented prop-disc hitboxes scaled by drone size.
-            if voxel::active() {
+            if solid::active() {
                 // a respawn or a dev hook moves it further than any flight
                 let from = if block_from.distance(drone.pos) < 6.0 { block_from } else { drone.pos };
                 drone.collide_blocks(from, vis_scale);
@@ -18280,6 +18117,14 @@ async fn main() {
             for &(c, h) in &near.boxes {
                 drone.collide_aabb_drone(c, h, vis_scale);
             }
+        }
+        // what the rotors stir up, own and others'
+        if !paused && !photo {
+            let flies = !spectate && !drone.on_pad && !drone.finished && drone.crash_t <= 0.0;
+            let own = downwash::Source { pos: drone.pos, up: drone.up(), vel: drone.vel, class: drone.class, rpm: drone.rpm / RPM_FULL };
+            let sc = downwash::Scene { terr: &terrain, water: &water, boxes: &near.boxes, pal: &cur_pal };
+            let others = mp_client.iter().flat_map(|mp| mp.sources());
+            wash.step(dt, flies.then_some(own), others, cam.position, &sc, set_post, soil_color(&cur_pal.world));
         }
         if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 3 && !paused) {
             let ready = !menu && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
@@ -18292,6 +18137,9 @@ async fn main() {
                 drone.damaged = false;
                 mp_notice_txt = format!("SHOT DOWN BY {by}");
                 mp_notice_t = 2.6;
+            }
+            for p in pvp.wrecks.drain(..) {
+                explosions.wreck(p, &|x, z| ground_or_water(&terrain, &water, x, z));
             }
         }
         if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 2 && !paused) {
@@ -18312,11 +18160,16 @@ async fn main() {
                 | if mp_mode == 3 { pvp.flags(&drone) } else { 0 };
             mp.send_state(&drone, gates.len(), flags, [rol, pit, yw]);
         }
-        // dev hook: TRYP_WASH_LOW=1 pins the quad 1.2 m above the ground once
-        // the race is live (prop-wash verification, issues #34/#86)
-        if wash_low && drone.racing {
-            let gy = terrain.floor(drone.pos);
-            drone.pos.y = gy + 1.2;
+        // dev hook: TRYP_WASH_LOW=1 pins the quad 1.2 m above whatever is
+        // below it (another number: that many metres), at TRYP_AT if given
+        if let Some(h) = wash_low.filter(|_| !drone.on_pad && drone.crash_t <= 0.0) {
+            if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
+                drone.pos = at;
+                drone.vel = Vec3::ZERO;
+            }
+            let top = near.boxes.iter().filter(|(c, b)| (drone.pos - *c).abs().with_y(0.0).cmple(*b).all()).map(|(c, b)| c.y + b.y);
+            let gy = top.chain(water_surface(&water, drone.pos)).fold(terrain.height(drone.pos.x, drone.pos.z), f32::max);
+            drone.pos.y = gy + h;
             drone.vel.y = 0.0;
         }
         // dev hook: TRYP_WATER_DROP=<tick> drops the quad into the deepest
@@ -18351,7 +18204,40 @@ async fn main() {
         }
         // dev hook: TRYP_BLAST_AT=<tick> blows a hole into Block World 12 m
         // ahead of the drone
-        if blast_at == Some(tick) {
+        // TRYP_BOOM=<type>[,<how many>[,<x>,<z>]] makes it the whole Kamikaze
+        // explosion of that type, x and z metres from the pad
+        if let Some((n, x, z)) = boom_hook.filter(|_| blast_at == Some(tick)) {
+            for i in 0..n {
+                // a few at once: in a row, 14 m apart
+                let p = active_pad().0 + Vec3::new(x + (i as f32 - (n - 1) as f32 * 0.5) * 14.0, 0.0, z);
+                let p = p.with_y(ground_or_water(&terrain, &water, p.x, p.z) + 0.6);
+                let hit = kamikaze_detonate_world(
+                    p,
+                    explosions.choice(),
+                    &mut explosions,
+                    &mut debris,
+                    &mut debris_seed,
+                    &mut obstacles,
+                    &mut furns,
+                    &mut landmarks,
+                    &mut structs,
+                    &mut gates,
+                    &mut kami_targets,
+                    &mut rocks_src,
+                    &mut terrain,
+                    &mut relief_src,
+                    Some(&base_terrain_h),
+                    Some((active_pad().0, KAMIKAZE_PAD_SAFE_R)),
+                    &mut decals,
+                    cur_pal.snow,
+                    get_time() as f32,
+                    &mut foliage_dirty,
+                    &mut kami_bldg_dirty,
+                );
+                kami_world_dirty = true;
+                eprintln!("boom: test blast at {p:?} (destroyed {hit} objects)");
+            }
+        } else if blast_at == Some(tick) {
             let p = drone.pos + drone.fwd() * 12.0;
             voxel::blast(Vec3::new(p.x, terrain.height(p.x, p.z), p.z), KAMIKAZE_CRATER_R * 0.6, None);
         }
@@ -18373,8 +18259,10 @@ async fn main() {
             let now = get_time() as f32;
             if mp_client.is_some() && mp_mode == 2 && !drone.drowned && !kami_blasted_this_frame && kami_safe_t <= 0.0 {
                 // Kamikaze server: slamming into any building, tree, rock, car, or ground explodes & destroys it!
+                let look = explosions.choice();
                 let hit_n = kamikaze_detonate_world(
                     drone.pos,
+                    look,
                     &mut explosions,
                     &mut debris,
                     &mut debris_seed,
@@ -18396,7 +18284,7 @@ async fn main() {
                     &mut kami_bldg_dirty,
                 );
                 if let Some(mp) = mp_client.as_mut() {
-                    mp.send_blast(drone.pos, &kami_targets);
+                    mp.send_blast(drone.pos, look, &kami_targets);
                 }
                 kami_world_dirty = true;
                 drone.crash_t = KAMIKAZE_CAM_DUR;
@@ -18444,7 +18332,7 @@ async fn main() {
             gate_streak = 0;
             combo.break_chain();
             if let Some(sn) = pick(&snd_crash, hit_slot) {
-                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv * v_crash });
+                macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv * v_crash * explosions.loud() });
             }
             // the original layers a camera-break transient and the prop
             // spool-down on a hard hit
@@ -19043,6 +18931,7 @@ async fn main() {
                 blast_cam = None;
             } else {
                 let (p, tgt, fovy) = kamikaze_after_cam(bc.pos, bc.yaw, bc.t, KAMIKAZE_CAM_DUR);
+                let (p, tgt) = explosions.frame(bc.pos, p, tgt);
                 cam.position = p;
                 cam.target = tgt;
                 cam.up = Vec3::Y;
@@ -19052,6 +18941,10 @@ async fn main() {
         if is_wing(drone.class) && !paused && drone.crash_t <= 0.0 {
             shake = shake.max(0.10 * drone.wing.stall); // buffet
         }
+        if !paused && !photo {
+            explosions.play(cam.position, 0.9 * mv * v_crash);
+        }
+        let shake = if paused || photo { shake } else { (shake * explosions.loud()).max(explosions.shake(cam.position)) };
         if shake > 0.01 && replay.is_none() {
             // camera shake: a few incommensurate sines, amplitude from the hit
             let t = get_time() as f32;
@@ -19234,9 +19127,18 @@ async fn main() {
                     None => (cam.position, cam.target),
                 }
             } else {
-                let f: Vec<f32> = v.split(',').filter_map(|q| q.parse().ok()).collect();
+                // several views parted by ';' take turns, 25 frames each;
+                // one that starts with '=' is in map coordinates
+                let views: Vec<&str> = v.split(';').collect();
+                let v = views[(cam_hook_frame.saturating_sub(8) / 25) % views.len()];
+                cam_hook_frame += 1;
+                let f: Vec<f32> = v.trim_start_matches('=').split(',').filter_map(|q| q.parse().ok()).collect();
                 let o = active_pad().0;
+                if v.starts_with('=') {
+                    (Vec3::new(f[0], f[1], f[2]), Vec3::new(f[3], f[4], f[5]))
+                } else {
                 (Vec3::new(o.x + f[0], g(o.x + f[0], o.z + f[2]) + f[1], o.z + f[2]), Vec3::new(o.x + f[3], g(o.x + f[3], o.z + f[5]) + f[4], o.z + f[5]))
+                }
             };
             cam.position = p;
             cam.target = t;
@@ -19267,7 +19169,7 @@ async fn main() {
         }
         // ---- dust devils (issue #112): far desert floor only; unlit
         // alpha-blended stacked quads drifting with the WIND preset
-        if world_kind(&cur_pal.world) == WorldKind::Desert {
+        if world_kind(&cur_pal.world) == WorldKind::Desert && !places::active() {
             let cfwd = (cam.target - cam.position).normalize();
             billboards.push(build_dust(
                 cam.position,
@@ -19278,11 +19180,6 @@ async fn main() {
                 &cloud_tex,
                 &frustum,
             ));
-        }
-        // ---- prop-wash spray (issue #86): unlit alpha-blended billboards
-        if wash.parts.iter().any(|p| p.2 >= 0.0) || wash.decals.iter().any(|d| d.1 >= 0.0) {
-            let cfwd = (cam.target - cam.position).normalize();
-            billboards.push(build_wash(&wash, cfwd, &cloud_tex, &frustum));
         }
         if kami_world_dirty {
             // a blast cratered the ground, shattered boulders or felled a
@@ -19346,7 +19243,8 @@ async fn main() {
                 gl.push_model_matrix(Mat4::from_translation(voxel::cloud_offset(cam.position, drift)));
                 block_clouds[set_night as usize].get_or_init(|| StaticMesh::new(&voxel::clouds(set_night))).draw();
                 gl.pop_model_matrix();
-            } else {
+            } else if !places::active() {
+                // (a real place brings its own country)
                 horizon.draw_visible(sees);
             }
         };
@@ -19363,6 +19261,8 @@ async fn main() {
         if sky_first {
             draw_sky();
         }
+        // mountains of a real place reach into the clouds: those come last
+        let high_clouds = places::active().then(|| billboards.remove(0));
         for m in &billboards {
             for (x, y, w, h) in quad_rects(m, cam.matrix(), vw, vh) {
                 unsafe { get_internal_gl() }.quad_gl.scissor(Some((x, vh as i32 - y - h, w, h)));
@@ -19382,6 +19282,7 @@ async fn main() {
         let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
         // under water you see a few metres of murk
         let (haze, fog_range) = if nature::in_water(&water, cam.position) { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
+        let (boom_at, boom_col) = explosions.light(cam.position, set_night, boom::prefs().soft);
         for (m, tag) in [(&fog_mat, 0.0), (&ground_mat, terrain_tag)] {
             let Some(m) = m else { continue };
             m.set_uniform("CamPos", cam.position);
@@ -19396,6 +19297,8 @@ async fn main() {
             }
             m.set_uniform("RtCfg", Vec4::new(set_rt as f32, tag, if set_night { 1.0 } else { 0.0 }, sky_clock));
             m.set_uniform("DronePos", drone.pos);
+            m.set_uniform("BoomAt", boom_at);
+            m.set_uniform("BoomCol", boom_col);
         }
 
         // ---- world ----
@@ -19429,6 +19332,8 @@ async fn main() {
             gl_use_material(m);
         }
         relief.draw_near_first(cam.position, sees);
+        let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: get_time() as f32 };
+        place_field.draw(cam.position, vdist_mult, &light, sees);
         block_field.update(&blocks.atlas, cam.position, cur_pal.sun, vdist_mult);
         if let Some(m) = blocks.mat.as_ref().filter(|_| voxel::active()) {
             m.set_uniform("CamPos", cam.position);
@@ -19437,12 +19342,17 @@ async fn main() {
             m.set_uniform("SunDir", cur_pal.sun);
             m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
             m.set_uniform("Night", set_night as u8 as f32);
+            m.set_uniform("BoomAt", boom_at);
+            m.set_uniform("BoomCol", boom_col);
             gl_use_material(m);
             block_field.draw(cam.position, vdist_mult, set_grass > 0, sees);
         }
         gl_use_default_material();
         if !sky_first {
             draw_sky();
+        }
+        if let Some(m) = &high_clouds {
+            draw_mesh(m);
         }
         if let Some(m) = &fog_mat {
             gl_use_material(m);
@@ -19548,8 +19458,8 @@ async fn main() {
         }
         // topping up while flying may cost at most a millisecond or so
         grass_field.update(&ground_ctx, cam.position, obstacle_gen, if voxel::active() { 0 } else { set_grass }, &foliage_tex, 0.0008);
-        // the vertex shader sways plants by up to 0.14 * 2.4 m
-        let sees_swaying = |min: Vec3, max: Vec3| frustum.sees_box(min - Vec3::splat(0.4), max + Vec3::splat(0.4));
+        // the vertex shader sways plants by up to 0.14 * 2.4 m, rotor wash by 0.55
+        let sees_swaying = |min: Vec3, max: Vec3| frustum.sees_box(min - Vec3::splat(0.8), max + Vec3::splat(0.8));
         if let Some(fm) = &foliage_mat {
             let bush_range = [180.0f32, 320.0, 480.0, 700.0][set_foliage] * vdist_mult;
             let sss = [0.25f32, 0.65, 1.0, 1.35][set_post];
@@ -19558,6 +19468,8 @@ async fn main() {
             fm.set_uniform("FogRange", fog_range);
             fm.set_uniform("SunDir", cur_pal.sun);
             fm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
+            fm.set_uniform("BoomAt", boom_at);
+            fm.set_uniform("BoomCol", boom_col);
             if let Some((ref rtex, rb, ry)) = rt_map_state {
                 fm.set_texture("RtMap", rtex.clone());
                 fm.set_uniform("RtBounds", Vec4::new(rb[0], rb[1], rb[2], rb[3]));
@@ -19571,6 +19483,7 @@ async fn main() {
                 let wind = WIND_PRESET_MULT[wind_preset].clamp(0.4, 2.4);
                 fm.set_uniform("FolCfg", Vec4::new((get_time() % 3600.0) as f32, wind, far, sss));
             };
+            wash.bend(fm, set_foliage > 0);
             gl_use_material(fm);
             reach(obs_max_d);
             for (oi, m) in moving.iter().filter(|(oi, _)| obstacles[*oi].tree) {
@@ -19771,25 +19684,6 @@ async fn main() {
                 }
             }
         }
-        // prop wash puffs (issues #34/#86)
-        {
-            let ddt = if paused || photo { 0.0 } else { get_frame_time().min(0.05) };
-            for (p, floor) in puffs.iter_mut() {
-                wash_step(p, ddt, *floor);
-            }
-            puffs.retain(|(p, _)| p.2 > 0.0);
-            for (p, _) in &puffs {
-                if !frustum.sees(p.0, 0.4) {
-                    continue;
-                }
-                let age = 1.0 - p.2 / p.3;
-                let mut c = wash_color(&cur_pal, water_surface(&water, p.0).is_some_and(|t| p.0.y <= t + 0.6));
-                c.a = 0.45 * (1.0 - age) * (age * 6.0).min(1.0);
-                // small grains that spread out flat as they slow
-                let g = 0.07 + 0.12 * age;
-                draw_cube(p.0, Vec3::new(g * 1.6, g * 0.6, g * 1.6), None, c);
-            }
-        }
         // splash droplets (issue #183): fall under gravity and fade
         {
             let ddt = if paused || photo { 0.0 } else { get_frame_time().min(0.05) };
@@ -19922,6 +19816,7 @@ async fn main() {
             m.set_uniform("SunDir", cur_pal.sun);
             m.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
             m.set_uniform("SkyColor", Vec3::from(cur_pal.sky));
+            wash.ripples(m);
             m.set_uniform(
                 "WatCfg",
                 Vec4::new(
@@ -20011,9 +19906,11 @@ async fn main() {
             // on the ground instead of leaving it hanging in the air
             for s in [-1.0f32, 1.0f32] {
                 let p = g.c + side * (s * hw);
-                let gy = terrain.height(p.x, p.z);
+                let gy = if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) };
                 let leg = p.y - gy;
-                if leg > 0.1 && frustum.sees(Vec3::new(p.x, gy + leg * 0.5, p.z), leg * 0.5 + 0.2) {
+                // high above a gorge or the sea a gate hangs free
+                let hung = places::active() && leg > 14.0;
+                if leg > 0.1 && !hung && frustum.sees(Vec3::new(p.x, gy + leg * 0.5, p.z), leg * 0.5 + 0.2) {
                     bar3d(
                         Vec3::new(p.x, gy, p.z),
                         p,
@@ -20087,7 +19984,7 @@ async fn main() {
                 draw_triangles(&vs, &TWO_SIDED, Some(tex));
             }
             // pylon
-            if i % 2 == 0 {
+            if i % 2 == 0 && !places::active() {
                 // beside the gate (lateral), not on the racing line
                 let pp = g.c + side * (hw + 3.8);
                 let gy = terrain.height(pp.x, pp.z);
@@ -20157,16 +20054,7 @@ async fn main() {
             }
         }
         // Kamikaze red & orange 3D fireball explosions, smoke plumes & shockwave rings
-        for &(epos, et) in &explosions {
-            let k = (et / KAMIKAZE_FX_DUR).clamp(0.0, 1.0);
-            let fade = 1.0 - k;
-            let (smoke_r, red_r, orange_r, core_r, ring_r) = kamikaze_fx_radii(et);
-            draw_sphere(epos, smoke_r, None, Color::new(0.14, 0.08, 0.06, fade * 0.58));
-            draw_sphere(epos, red_r, None, Color::new(0.95, 0.12, 0.04, fade * 0.80));
-            draw_sphere(epos, orange_r, None, Color::new(1.0, 0.45, 0.05, fade * 0.90));
-            draw_sphere(epos, core_r, None, Color::new(1.0, 0.92, 0.45, (1.0 - k * 1.65).max(0.0)));
-            draw_cylinder_wires(epos, ring_r, ring_r, 0.14, None, Color::new(1.0, 0.35, 0.06, fade * 0.85));
-        }
+        explosions.draw_classic();
         // Flying rubble debris from destroyed buildings, structures, trees & boulders
         for &(dpos, _, dsz, dcol, dlife) in &debris {
             let a = (dlife / 1.2).clamp(0.0, 1.0);
@@ -20176,7 +20064,7 @@ async fn main() {
         if let Some(mp) = mp_client.as_mut() {
             mp.draw_peers(cam.position, drone.pos, set_night);
             if matches!(mp_mode, 2 | 3) {
-                pvp.draw(mp, cam.position, |p, r| frustum.sees(p, r));
+                pvp.draw(Some(mp), cam.position, |p, r| frustum.sees(p, r));
             }
         }
         // drone model (chase view / finish 3D side-view): one airframe mesh
@@ -20240,7 +20128,7 @@ async fn main() {
                 let r = size + agl * 0.03;
                 let dark = Color::new(0.0, 0.0, 0.0, a);
                 let rim = Color::new(0.0, 0.0, 0.0, 0.0);
-                let at = |x: f32, z: f32| Vec3::new(x, (if voxel::active() { gy } else { terrain.height(x, z) }) + 0.05, z);
+                let at = |x: f32, z: f32| Vec3::new(x, (if solid::active() { gy } else { terrain.height(x, z) }) + 0.05, z);
                 let mut vs = vec![Vertex::new2(at(shown.pos.x, shown.pos.z), vec2(0.5, 0.5), dark)];
                 let mut is: Vec<u16> = Vec::new();
                 const SEG: u16 = 14;
@@ -20256,6 +20144,27 @@ async fn main() {
                     is.extend_from_slice(&[0, i0, i1, i0, o0, o1, i0, o1, i1]);
                 }
                 draw_mesh(&Mesh { vertices: vs, indices: is, texture: None });
+            }
+        }
+        // every other explosion look: smoke has to cover what is behind it
+        explosions.draw(&boom::View {
+            pos: cam.position,
+            fwd: (cam.target - cam.position).normalize_or_zero(),
+            up: cam.up,
+            half: vec2(cam.aspect.unwrap_or(screen_width() / screen_height()), 1.0) * (cam.fovy * 0.5).tan(),
+            haze,
+            fog: fog_range,
+            sun: cur_pal.sun,
+            sun_col: Vec3::from(cur_pal.sun_col),
+            night: set_night,
+        });
+        {
+            // the sky takes most of the colour out of the sun
+            let sun = Vec3::from(cur_pal.sun_col);
+            let light = if set_night { Vec3::new(0.20, 0.22, 0.28) } else { sun.lerp(Vec3::splat(sun.max_element()), 0.75).min(Vec3::ONE) };
+            wash.draw(&cam, light, |p, r| frustum.sees(p, r));
+            if let Some(m) = &fog_mat {
+                gl_use_material(m);
             }
         }
         // sun shafts through the AlpineRide pines (issue #85), drawn last
@@ -20274,6 +20183,9 @@ async fn main() {
         }
 
         gl_use_default_material();
+        if menu && menu_tab == 4 && menu_sub == boom::MENU {
+            explosions.preview(dt, boom::prefs());
+        }
         // Live 3D rotating Drone Preview turntable when DRONES customizer is open
         if menu && loadout::turntable(menu_tab, menu_sub) {
             let rt = preview_rt.get_or_insert_with(|| {
@@ -20296,7 +20208,7 @@ async fn main() {
                 preview_pitch = (preview_pitch + (my - ly) * 0.009).clamp(0.12, 1.25);
                 preview_drag = Some((mx, my));
             } else {
-                preview_yaw += dt * 0.50;
+                preview_yaw = if menu_sub == loadout::DOGFIGHT { gun_range.sway(preview_yaw, dt) } else { preview_yaw + dt * 0.50 };
             }
             let (_, wy) = mouse_wheel();
             if in_box && wy.abs() > 0.01 {
@@ -20313,14 +20225,24 @@ async fn main() {
             if preview_spin {
                 preview_prop_ang += dt * 42.0;
             }
-            let p_cam_pos = Vec3::new(
+            let mut p_cam_pos = Vec3::new(
                 preview_yaw.sin() * preview_pitch.cos() * preview_zoom,
                 preview_pitch.sin() * preview_zoom + 0.03,
                 preview_yaw.cos() * preview_pitch.cos() * preview_zoom,
             );
+            let mut p_cam_tgt = Vec3::new(0.0, 0.025, 0.0);
+            // the page of the guns has a target too
+            let firing = menu_sub == loadout::DOGFIGHT;
+            if firing {
+                let arms = mp_profile.loadouts.arms();
+                if gun_range.step(arms, set_drone_class, set_cam_tilt, dt) || is_key_pressed(KeyCode::G) || loadout::gun_button(cw, true) {
+                    pvp.sample(arms[0], 0.25 * mv * v_crash);
+                }
+                (p_cam_pos, p_cam_tgt) = gun_range.camera(preview_yaw, preview_pitch, preview_zoom);
+            }
             let p_cam = Camera3D {
                 position: p_cam_pos,
-                target: Vec3::new(0.0, 0.025, 0.0),
+                target: p_cam_tgt,
                 up: Vec3::Y,
                 fovy: 38f32.to_radians(),
                 aspect: Some(560.0 / 420.0),
@@ -20334,7 +20256,8 @@ async fn main() {
             draw_cylinder(Vec3::new(0.0, low - 0.018, 0.0), 0.22, 0.23, 0.014, None, Color::new(0.12, 0.14, 0.18, 1.0));
             draw_cylinder_wires(Vec3::new(0.0, low - 0.0035, 0.0), 0.21, 0.21, 0.002, None, Color::new(0.26, 0.55, 0.45, 0.6));
             draw_cylinder_wires(Vec3::new(0.0, low - 0.0035, 0.0), 0.14, 0.14, 0.002, None, Color::new(0.20, 0.28, 0.34, 0.5));
-            let p_model = Mat4::from_scale(Vec3::splat(vis));
+            let stand = if firing { gun_range.stand(low) } else { Mat4::IDENTITY };
+            let p_model = stand * Mat4::from_scale(Vec3::splat(vis));
             let p_props = drone_props(
                 set_drone_class,
                 preview_prop_ang,
@@ -20346,6 +20269,9 @@ async fn main() {
             surfaces.draw(0.0, 0.0, 0.0);
             draw_mesh(&p_props);
             unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+            if firing {
+                gun_range.draw(p_cam_pos);
+            }
         }
         set_default_camera();
         // ---- analog VTX post-process (issue #22 v2): must draw BEFORE any
@@ -20422,6 +20348,10 @@ async fn main() {
             photo_snap = false;
             capture::screenshot("photos", &recorder.notes);
             photo_flash = 1.0;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(f) = map_pic.take_if(|_| frame == 20) {
+            maps::shoot(f);
         }
         if photo {
             if photo_flash > 0.0 {
@@ -21134,7 +21064,7 @@ async fn main() {
         // crash flash (issues #27/#28): a red vignette fading over ~1 s
         // plus a brief full-frame tint, and CRASHED with the impact speed
         // much weaker over the outside replay, which it would hide
-        let hit_flash = if replay.is_some() { hit_flash * 0.3 } else { hit_flash };
+        let hit_flash = if replay.is_some() || boom::prefs().soft { hit_flash * 0.3 } else { hit_flash };
         if hit_flash > 0.0 {
             draw_vignette(Color::new(0.9, 0.05, 0.02, (0.75 * hit_flash).min(0.75)));
             let tint = ((hit_flash - 0.7) / 0.3).clamp(0.0, 1.0) * 0.35;
@@ -21146,7 +21076,7 @@ async fn main() {
             let msg = if bc.destroyed > 0 {
                 format!("IMPACT  ·  {} DESTROYED", bc.destroyed)
             } else {
-                "IMPACT  ·  CRATERED".to_string()
+                format!("IMPACT  ·  {}", if places::active() { "SCORCHED" } else { "CRATERED" })
             };
             let tw = measure_text(&msg, None, 28, 1.0).width;
             hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() - 78.0, 28.0, Color::new(1.0, 0.62, 0.22, 1.0));
@@ -21561,7 +21491,7 @@ async fn main() {
                 draw_text(&format!("{prefix}{}", items[i]), list_x, ry, list_fs, col);
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=loadout::KAMIKAZE) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=boom::MENU) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
@@ -21628,13 +21558,14 @@ async fn main() {
                     Color::new(0.45, 1.0, 0.6, 0.9),
                 );
             }
-            if menu_tab == 4 && matches!(menu_sub, 7..=12) {
+            if menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU) {
                 let title = match menu_sub {
                     7 => "VIDEO SETTINGS",
                     8 => "AUDIO",
                     9 => "CONTROLS",
                     10 => "DRONE GARAGE",
                     11 => "HUD SETTINGS",
+                    boom::MENU => "EXPLOSIONS",
                     _ => "WORLD & WEATHER",
                 };
                 draw_text(
@@ -21644,6 +21575,9 @@ async fn main() {
                     15.0,
                     Color::new(0.45, 1.0, 0.6, 0.9),
                 );
+            }
+            if menu_tab == 4 && menu_sub == boom::MENU {
+                explosions.draw_preview(cw / 2.0 + 250.0, 306.0);
             }
             if in_drone_gar {
                 let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
@@ -21661,6 +21595,10 @@ async fn main() {
                             ..Default::default()
                         },
                     );
+                }
+                if menu_sub == loadout::DOGFIGHT {
+                    loadout::gun_button(cw, false);
+                    gun_range.draw_heat(px + 14.0, py + 294.0);
                 }
                 loadout::draw_info(menu_sub, &mp_profile.loadouts, px + 14.0, py + 50.0);
                 draw_text("3D DRONE PREVIEW", px + 14.0, py + 22.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
@@ -21706,13 +21644,13 @@ async fn main() {
                 draw_text(
                     &match fig {
                         Some(f) => format!(
-                            "TURN {:.0} m · {} MOTOR · {} · DRAG ORBIT / SCROLL ZOOM / R RESET",
+                            "TURN {:.0} m · {} MOTOR · {} · DRAG / SCROLL / R RESET",
                             f.turn,
                             wing::KV_NAMES[set_drone_build.motor_kv],
                             PROP_STYLE_NAMES[set_drone_build.prop_style],
                         ),
                         None => format!(
-                            "{} · {} · {} · DRAG ORBIT / SCROLL ZOOM / R RESET",
+                            "{} · {} · {} · DRAG / SCROLL / R RESET",
                             FRAME_STYLE_NAMES[set_drone_build.frame_style],
                             MOTOR_KV_NAMES[set_drone_build.motor_kv],
                             PROP_STYLE_NAMES[set_drone_build.prop_style],
@@ -21747,11 +21685,21 @@ async fn main() {
                 draw_rectangle(bx, by, bw * fill, bh, accent);
             }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=loadout::KAMIKAZE) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=boom::MENU) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&wing::record_key(&key, set_drone_class)), None);
                 }
+            }
+            // the highlighted map
+            let map = match menu_sub {
+                1 => wl_of(list_free).get(menu_sel).map(|&i| worlds[i].world.as_str()),
+                2 => Some(worlds[menu_world].world.as_str()),
+                15 => Some(mp_profile.arena()),
+                _ => None,
+            };
+            if let Some(map) = map {
+                maps::draw_menu(menu_sub, map, &items);
             }
             // info screen
             if menu_sub == 3 {
@@ -21833,7 +21781,7 @@ async fn main() {
             if menu_tab == 4 && menu_sub == 0 {
                 draw_text("Enter or click opens a category · W/S picks row · A/D switches tab",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            } else if menu_tab == 4 && matches!(menu_sub, 7..=12) {
+            } else if menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU) {
                 draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
             } else if !loadout::page(menu_sub) {
@@ -22463,6 +22411,30 @@ mod tests {
         assert!(migrated.contains(&"minimap".to_string()));
         assert!(migrated.contains(&"version".to_string()));
         assert!(!migrated.contains(&"wind".to_string()));
+    }
+
+    #[test]
+    fn explosion_settings_are_saved_and_older_files_load() {
+        let mut o = opts_defaults();
+        o.boom = boom::Prefs { kind: boom::CONFETTI, size: 3, parts: 0, soft: true };
+        let js = serde_json::to_string(&o).unwrap();
+        assert_eq!(serde_json::from_str::<Opts>(&js).unwrap(), o);
+        o.boom.kind = boom::RANDOM;
+        let js = serde_json::to_string(&o).unwrap();
+        assert_eq!(serde_json::from_str::<Opts>(&js).unwrap().boom.kind, boom::RANDOM);
+
+        // a file from before: everything else stays, explosions as they were
+        let mut v = serde_json::to_value(&o).unwrap();
+        v.as_object_mut().unwrap().remove("boom");
+        let (old, migrated) = migrate_opts(&mut v).unwrap();
+        assert_eq!(migrated, ["boom"]);
+        assert_eq!(old, Opts { boom: boom::Prefs::default(), ..o });
+
+        // half a setting, and one from a later version
+        let js = r#"{"wind":1,"boom":{"kind":77,"size":9}}"#;
+        let (o, _) = migrate_opts(&mut serde_json::from_str(js).unwrap()).unwrap();
+        boom::set_prefs(o.boom);
+        assert_eq!(boom::prefs(), boom::Prefs::default());
     }
 
     #[test]
@@ -23121,11 +23093,17 @@ mod collision_tests {
 
     #[test]
     fn ground_effect_cushions_low_and_vanishes_high() {
-        assert_eq!(ground_effect(2.0), (1.0, 0.0));
-        assert_eq!(ground_effect(40.0), (1.0, 0.0));
-        let (l0, d0) = ground_effect(0.0);
-        assert!((l0 - 1.12).abs() < 1e-6 && (d0 - 2.5).abs() < 1e-6);
-        let (l1, d1) = ground_effect(0.4);
+        let ground = Terrain { h: vec![0.0; 161 * 161] };
+        let effect = |y: f32| {
+            let mut d = Drone::new();
+            d.pos = Vec3::new(300.0, y + 0.06, 300.0);
+            d.rotor_air(0.002, 12.0, false, &ground, &DRONE_SPECS[6])
+        };
+        assert_eq!(effect(2.0), (1.0, 0.0));
+        assert_eq!(effect(40.0), (1.0, 0.0));
+        let (l0, d0) = effect(0.0);
+        assert!((1.10..1.20).contains(&l0) && (d0 - 2.5).abs() < 1e-3, "{l0} {d0}");
+        let (l1, d1) = effect(0.4);
         assert!(l1 > 1.0 && l1 < l0 && d1 > 0.0 && d1 < d0);
         // an unpowered drop from 2 m with a 6 m/s sink: without the cushion
         // gravity alone would bring it in at ~8.6 m/s; the cushion takes a
@@ -24363,36 +24341,6 @@ mod foliage184_tests {
     use super::*;
 
     #[test]
-    fn prop_wash_kicks_up_near_the_ground_only() {
-        assert_eq!(wash_rate(5.0, 1.0), 0.0, "too high");
-        assert_eq!(wash_rate(-0.5, 1.0), 0.0, "below ground");
-        assert_eq!(wash_rate(1.0, 0.0), 0.0, "no throttle, no wash");
-        assert!(wash_rate(0.5, 1.0) > wash_rate(2.0, 1.0), "stronger when lower");
-        assert!(wash_rate(1.0, 1.0) > wash_rate(1.0, 0.4), "stronger at high throttle");
-        // puffs fly out along the ground, slow down, settle and expire
-        let mut p = wash_puff(Vec3::ZERO, 1.0, 42);
-        let v0 = Vec3::new(p.1.x, 0.0, p.1.z).length();
-        assert!(v0 > 1.0 && p.1.y > 0.0);
-        for _ in 0..30 {
-            wash_step(&mut p, 1.0 / 60.0, 0.05);
-        }
-        assert!(Vec3::new(p.1.x, 0.0, p.1.z).length() < v0);
-        assert!(p.0.y >= 0.05);
-        for _ in 0..60 {
-            wash_step(&mut p, 1.0 / 60.0, 0.05);
-        }
-        assert!(p.2 <= 0.0, "gone within ~1 s");
-        // tint: snow is white, other worlds use their ground colour
-        let snow = palette_for("WinterMood");
-        let c = wash_color(&snow, false);
-        assert!(c.r > 0.9 && c.b > 0.9);
-        let desert = palette_for("DesertLostTemple");
-        let d = wash_color(&desert, false);
-        assert!(d.r >= d.b, "sandy dust");
-        assert!(wash_color(&desert, true).b > 0.9, "spray over water");
-    }
-
-    #[test]
     fn city_windows_light_a_share_of_each_facade() {
         let tower: Landmark = (Vec3::new(0.0, 15.0, -200.0), Vec3::new(12.0, 31.0, 10.0), WHITE);
         let shed: Landmark = (Vec3::new(50.0, 2.0, -200.0), Vec3::new(8.0, 5.0, 8.0), WHITE);
@@ -24552,44 +24500,6 @@ mod banners114_tests {
         assert_eq!(m.vertices[5].color[3], 0);
         ob.sp = Species::Boulder;
         assert!(build_shafts(std::slice::from_ref(&ob), &pal, Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0).vertices.is_empty());
-    }
-}
-
-#[cfg(test)]
-mod wash86_tests {
-    use super::*;
-
-    #[test]
-    fn wash_active_needs_snow_low_and_throttle() {
-        assert!(wash_active(true, 3.0, 0.5, false, false));
-        assert!(!wash_active(false, 3.0, 0.5, false, false));
-        assert!(!wash_active(true, 7.0, 0.5, false, false));
-        assert!(!wash_active(true, 3.0, 0.1, false, false));
-        assert!(!wash_active(true, 3.0, 0.5, true, false));
-        assert!(wash_active(false, 50.0, 0.0, true, true));
-    }
-
-    #[test]
-    fn spray_rises_fades_then_dies_and_decals_ring_cap() {
-        let mut st = WashState::new();
-        let p0 = Vec3::new(1.0, 2.0, -3.0);
-        for _ in 0..5 {
-            wash_spawn(&mut st, p0, 0.0);
-        }
-        spray_step(&mut st, 0.1);
-        let live: Vec<_> = st.parts.iter().filter(|p| p.2 >= 0.0).collect();
-        assert_eq!(live.len(), 5);
-        assert!(live.iter().all(|p| p.0[1] > 1.6), "spray rises off the spawn height");
-        spray_step(&mut st, WASH_LIFE_S + 0.1);
-        assert!(st.parts.iter().all(|p| p.2 < 0.0), "spray expires");
-        for i in 0..20 {
-            wash_spawn(&mut st, Vec3::new(i as f32, 2.0, 0.0), 0.0);
-        }
-        assert_eq!(
-            st.decals.iter().filter(|d| d.1 >= 0.0).count(),
-            WASH_DECALS,
-            "swirl marks ring-cap"
-        );
     }
 }
 
@@ -25290,39 +25200,6 @@ mod cal229_tests {
 }
 
 #[cfg(test)]
-mod washsel229_tests {
-    use super::*;
-
-    fn worlds() -> Vec<WorldEntry> {
-        serde_json::from_str(WORLDS_JSON).unwrap()
-    }
-
-    #[test]
-    fn each_surface_runs_exactly_one_wash_system() {
-        // dry snow: spray only, so no puffs on top of it
-        assert_eq!(wash_kind(true, false), WashKind::Spray);
-        // water in a snow world, and every dry non-snow surface: puffs only
-        assert_eq!(wash_kind(true, true), WashKind::Puffs);
-        assert_eq!(wash_kind(false, false), WashKind::Puffs);
-        assert_eq!(wash_kind(false, true), WashKind::Puffs);
-    }
-
-    #[test]
-    fn every_world_has_an_explicit_wash_system() {
-        // the selection follows the palette, so each world's choice is
-        // fixed: snow worlds spray, the rest puff
-        let snowy = worlds().iter().filter(|w| palette_for(&w.world).snow).count();
-        assert!(snowy >= 1, "WinterMood at least is a snow world");
-        for w in worlds() {
-            let k = wash_kind(palette_for(&w.world).snow, false);
-            assert_eq!(k == WashKind::Spray, palette_for(&w.world).snow, "{}", w.world);
-            // the spray only fires where it was chosen (unless forced)
-            assert_eq!(wash_active(k == WashKind::Spray, 2.0, 0.8, false, false), k == WashKind::Spray, "{}", w.world);
-        }
-    }
-}
-
-#[cfg(test)]
 mod osd21_tests {
     use super::*;
 
@@ -25409,7 +25286,7 @@ mod all_worlds_identity_tests {
     #[test]
     fn all_22_worlds_have_unique_palettes_and_landmarks() {
         let ws = worlds();
-        assert_eq!(ws.len(), 23);
+        assert_eq!(ws.len(), 26);
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         for (i, w) in ws.iter().enumerate() {
             let p = palette_for(&w.world);
@@ -25530,12 +25407,12 @@ mod all_worlds_identity_tests {
     #[test]
     fn real_maps_all_21_tryp_worlds_load_terrain_landmarks_and_courses() {
         let ws = worlds();
-        assert_eq!(ws.len(), 23);
+        assert_eq!(ws.len(), 26);
         let mut real_count = 0usize;
         let mut real_ue5_gate_courses = 0usize;
         for w in &ws {
             let rm = real_map_for(&w.world);
-            if w.world == "Fjordland" || w.world == voxel::WORLD {
+            if w.world == "Fjordland" || w.world == voxel::WORLD || places::is(&w.world) {
                 assert!(rm.is_none(), "{} stays procedural", w.world);
                 continue;
             }
@@ -25684,7 +25561,7 @@ mod all_worlds_identity_tests {
         assert!((relief.vertices[center_idx].position.y - terr.h[center_idx]).abs() < 1e-4);
         assert_eq!(terr.h[0], 10.0, "far corner untouched");
 
-        let mut explosions = Vec::new();
+        let mut explosions = boom::Fx::new();
         let mut debris = Vec::new();
         let mut seed = 1u32;
         let mut structs = vec![Prop { c: Vec3::new(5.0, 2.0, 0.0), h: Vec3::new(2.0, 2.0, 2.0), col: WHITE }];
@@ -25697,6 +25574,7 @@ mod all_worlds_identity_tests {
         targets[0].alive = true;
         let count = kamikaze_detonate_world(
             Vec3::ZERO,
+            boom::Style::PLAIN,
             &mut explosions,
             &mut debris,
             &mut seed,
@@ -25723,6 +25601,75 @@ mod all_worlds_identity_tests {
         assert!(gates.is_empty(), "near gate destroyed");
         assert!(!targets[0].alive && targets[0].respawn_t > 0.0, "near target destroyed");
         assert!(!debris.is_empty());
+    }
+
+    /// The look of an explosion decides nothing: not what is destroyed, not
+    /// the crater, not even the random numbers that follow.
+    #[test]
+    fn every_explosion_type_and_size_does_the_same_to_the_world() {
+        set_active_map_bounds(-100.0, -100.0, 200.0, 200.0);
+        let outcome = |look: boom::Style, prefs: boom::Prefs| {
+            boom::set_prefs(prefs);
+            let mut terr = Terrain { h: vec![10.0; 11 * 11] };
+            let mut relief = Mesh {
+                vertices: vec![Vertex::new2(Vec3::new(0.0, 10.0, 0.0), Vec2::ZERO, WHITE); 11 * 11],
+                indices: Vec::new(),
+                texture: None,
+            };
+            let mut rocks = Mesh {
+                vertices: (0..60).map(|i| Vertex::new2(Vec3::new(i as f32, 10.0, (i % 3) as f32), Vec2::ZERO, WHITE)).collect(),
+                indices: (0..60).collect(),
+                texture: None,
+            };
+            let (mut debris, mut decals, mut seed) = (Vec::new(), Vec::new(), 7u32);
+            // a row outwards, so a changed radius would change the count
+            let row = |i: usize| Vec3::new(2.0 + i as f32 * 1.5, 11.0, 0.0);
+            let mut structs: Vec<Prop> = (0..30).map(|i| Prop { c: row(i), h: Vec3::splat(0.2), col: WHITE }).collect();
+            let mut gates: Vec<Gate> = (0..30).map(|i| Gate { c: row(i), yaw: 0.0, flash: 0.0, shape: 0 }).collect();
+            let mut lm: Vec<Landmark> = (0..30).map(|i| (row(i), Vec3::splat(0.4), WHITE)).collect();
+            let mut targets = spawn_kamikaze_targets(Vec3::new(0.0, 10.0, 0.0), &terr, 42);
+            for (i, t) in targets.iter_mut().enumerate() {
+                t.pos = row(i * 2);
+            }
+            let (mut fol, mut bldg) = (false, false);
+            let n = kamikaze_detonate_world(
+                Vec3::new(0.0, 10.0, 0.0),
+                look,
+                &mut boom::Fx::new(),
+                &mut debris,
+                &mut seed,
+                &mut [],
+                &mut [],
+                &mut lm,
+                &mut structs,
+                &mut gates,
+                &mut targets,
+                &mut rocks,
+                &mut terr,
+                &mut relief,
+                None,
+                None,
+                &mut decals,
+                false,
+                1.0,
+                &mut fol,
+                &mut bldg,
+            );
+            let hit: Vec<(bool, f32)> = targets.iter().map(|t| (t.alive, t.respawn_t)).collect();
+            let thrown: Vec<(Vec3, Vec3, f32)> = debris.iter().map(|d| (d.0, d.1, d.4)).collect();
+            ((n, lm.len(), structs.len(), gates.len(), hit), (terr.h, rocks.indices, seed, thrown), (fol, bldg))
+        };
+        let plain = outcome(boom::Style::PLAIN, boom::Prefs::default());
+        assert!(plain.0.0 > 10 && plain.0.2 > 0 && plain.0.3 > 0, "some went, some stayed");
+        assert!(plain.1.0.iter().any(|&h| h < 9.0));
+        for kind in (0..boom::KINDS as u8).chain([99, boom::RANDOM]) {
+            for size in 0..5 {
+                for parts in [0, 3] {
+                    let prefs = boom::Prefs { kind, size, parts, soft: parts == 0 };
+                    assert_eq!(outcome(boom::Style { kind, size }, prefs), plain, "type {kind} size {size}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -25943,7 +25890,7 @@ mod all_worlds_identity_tests {
         let ws = worlds();
         assert!(!ws.is_empty());
         for w in &ws {
-            if w.world == "Fjordland" || w.world == voxel::WORLD {
+            if w.world == "Fjordland" || w.world == voxel::WORLD || places::is(&w.world) {
                 continue;
             }
             let rm = real_map_for(&w.world).expect("real map exists");

@@ -7,9 +7,11 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 
 What you get:
 
-- 23 maps: racing circuits and freestyle spots based on real locations, plus
-  Block World, a map made of one-metre blocks
-- 13 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and four
+- 26 maps: racing circuits and freestyle spots based on real locations, plus
+  Block World, a map made of one-metre blocks, and three real places built from
+  open survey data: the Landwasser Viaduct, the cliffs of Étretat and Petra
+  ([how they were made, and credits](docs/PLACES.md))
+- 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes
 - Screenshots, video recording and instant replay, on any key or pad button
 - Race mode (gates, timer, medals) and freestyle mode (trick scoring)
@@ -19,6 +21,12 @@ What you get:
 - Sound from the original game: menu music, propeller, wind, impacts
 
 ![All aircraft](docs/drones/all.jpg)
+
+Map data of the real places: © OpenStreetMap contributors (ODbL); Source:
+Federal Office of Topography swisstopo; IGN – LiDAR HD (Licence Ouverte 2.0);
+Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
+2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
+reserved. Details in [docs/PLACES.md](docs/PLACES.md).
 
 ## Download (Linux x86_64)
 
@@ -191,6 +199,41 @@ rate one thing at a time. The nature rows are:
 Water is not solid: a drone that goes in is lost, and you start again from the
 last gate or the pad.
 
+### Explosions
+
+OPTIONS > EXPLOSIONS sets how a Kamikaze explosion looks and sounds. The
+panel beside the rows plays the current choice.
+
+![All explosion types](docs/explosions.jpg)
+
+| Type | |
+|---|---|
+| CLASSIC | what the game always had, and the default |
+| MUSHROOM CLOUD | a tall stem with a rolling cap, stays longest |
+| FIREBALL | a boiling ball of fire, black smoke, small flames left on the ground |
+| SHOCKWAVE | a clear shell and a wall of dust race outwards, no fire |
+| CLUSTER | a small burst, then fourteen more around it |
+| FIREWORKS | coloured stars, then three rockets that burst above |
+| PLASMA | a cyan and violet ball with crawling bolts |
+| CONFETTI | a party popper: paper flutters down with the wind and lies there a while |
+| BLOCKY | cubes that change size and colour in steps |
+
+- **EXPLOSION TYPE**: one of these, or RANDOM for another one each time.
+- **EXPLOSION SIZE** (SMALL to HUGE): only the picture and the sound. Blast
+  radius, crater, damage and score are the same for every type and size. With
+  others on the map it is drawn at most a little larger than normal.
+- In multiplayer everybody sees the type and size its pilot chose; aircraft
+  shot down in a Dogfight go off in your own type, always small.
+- **EXPLOSION PARTICLES** (LOW to ULTRA): fewer are faster. The presets in
+  VIDEO SETTINGS set it too.
+- **REDUCED FLASHES**: light swells instead of flashing. Even without it there
+  are never more than three flashes a second.
+
+The types live in `src/boom.rs`. Nothing passes 6000 particles or lets smoke
+cover the picture more than 17 times (ULTRA; 3500 and 11 on HIGH). What each
+type costs:
+`cargo test --release cost_table -- --ignored --nocapture`.
+
 ## Multiplayer
 
 MULTIPLAYER in the menu: set a pilot name and the server address
@@ -227,7 +270,8 @@ also the colour of your tracers and the gun:
 | `SCATTER` | 8 x 5, less beyond 25 m | 2 | 90 m | hard to miss with up close, useless from afar |
 | `LONG RANGE` | 20, less beyond 300 m | 3.3 | 400 m | precise; the slowest kill close by |
 
-Another gun comes with the next respawn. The server decides about damage, rate and
+The aircraft on that page fires the gun at a target 30 m away, with its real rate,
+spread and heat; `G` lets you hear it. Another gun comes with the next respawn. The server decides about damage, rate and
 heat. An older server only has `BALANCED`. Bots always use that one.
 
 **Bots.** SOLO > DOGFIGHT is the same fight offline, with the same rules, against
@@ -302,7 +346,7 @@ PCM device — quad-snd panics harmlessly on its own thread.
 
 ### Flying the wings
 
-The four fixed-wing planes (OPTIONS > DRONES) use the same sticks, but they
+The five fixed-wing planes (OPTIONS > DRONES) use the same sticks, but they
 only stay up while air flows over the wing:
 
 - Raise the throttle past a third and the launcher throws the plane into the
@@ -310,6 +354,9 @@ only stay up while air flows over the wing:
   launcher.
 - Angle mode is the easy way in: roll sets the bank, pitch the climb. In acro
   the sticks set turn rates, as far as the control surfaces can deliver them.
+- Never flown a plane? Take the TRAINER 1400mm: it is slow, stalls gently
+  straight ahead, and in acro it levels itself when you let go of the sticks.
+  Like the bush plane it has wheels and rolls off a level strip by itself.
 - Too slow, or pulling too hard, and the wing stalls: STALL flashes and the
   picture shakes. Let go of the stick and add throttle.
 - The speed on the display is airspeed, with the climb rate below it.
@@ -341,8 +388,15 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
-- `TRYP_CLASS=<n>` — fly aircraft n (9 to 12 are the wings).
+- `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
+- `TRYP_BOOM=<type>[,<count>[,<x>,<z>]]` — a full Kamikaze explosion at tick
+  `TRYP_BLAST_AT=<tick>`, `x` and `z` metres from the pad (0,-40), several of
+  them 14 m apart. Types are 0 to 8 in the order of the table above, 255 is
+  RANDOM. `TRYP_BOOM_SIZE=<0..3>` and `TRYP_BOOM_PARTS=<0..3>` replace the
+  size and particle settings. The menu page is `TRYP_TAB=4 TRYP_MENUSUB=19`.
+- `tools/render_maps.sh [world...]` — take the pictures of the maps in the menus,
+  `assets/previews/<world>.jpg`; a new map gets a line with its view in there.
 - `tools/render_drones.sh` — render every aircraft to `docs/drones` (needs Xvfb
   and an up-to-date release build). The models come from the build123d scripts
   in `tools/cad`.
@@ -1569,6 +1623,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Round 62: prop wash on the ground (#34, #86)
 
+(Replaced by `src/downwash.rs`, see "Rotor wash" at the end.)
+
 - Below 3 m above the ground (or above the water surface) the downwash throws a ring of small grains out from under the quad. They spread along the ground, slow down, settle and fade in under a second. The rate goes up toward the ground and with throttle (`wash_rate`), and it's capped at 360 live grains. Nothing comes off while the quad sits on the pad.
 - The tint comes from the world (`wash_color`): its ground colour for dust, sand and gravel, white in snow worlds, and white-blue spray over water.
 - Snow worlds (#86): while the wash is strong, a pale scoured disc with a brighter swept arm is left on the snow every 0.25 s. Each mark fades over 2.5 s, and at most 16 are kept.
@@ -1770,6 +1826,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Round 79: one prop-wash system per surface (#229, seed item 2)
 
+(Replaced by `src/downwash.rs`, see "Rotor wash" at the end.)
+
 Two prop-wash effects used to fire together over snow by accident: the
 radial dust puffs from #34/#86 (which run on every surface) and the snow
 spray bursts with their own swirl marks. `wash_kind(snow, over_water)` now
@@ -1899,3 +1957,49 @@ the default stays local-only, and `BOSCO_WEB_BIND=0.0.0.0:8090` (or one LAN
 address) opens it up. web/README.md documents it, plus how to put an HTTPS
 reverse proxy or a `cloudflared` tunnel in front so `/ws` multiplayer works
 over `wss://`. No game code changed.
+
+## Rotor air (src/aero.rs)
+
+What the air does to a quad acts on each propeller by itself, so whatever
+reaches only some of them also tilts the quad. The planes only get their own
+ground effect.
+
+- Ground effect: the quad model of Sanchez-Cuevas et al. (2017), from the
+  height of every propeller over ground, roofs, water or blocks. A quad of any
+  size gets 15 % more thrust on the ground, 11 % at 2 propeller radii, 6 % at
+  3, 2 % at 6 and nothing above 10. It fades with speed. Half over an edge the
+  quad tilts off it, 2.5 times as much as with a real flight controller.
+  Close under a roof it is drawn up. The cushion that softens landings is
+  still there.
+- Vortex ring: sinking at 0.5 to 1.5 times the induced velocity of a hover
+  (8 m/s on the 5") costs up to 15 % thrust after half a second; real
+  propellers lose 20 to 50 %. Flying off sideways ends it.
+- Dirty air: after a fall the propellers shake the quad when the throttle
+  comes up, by 1 to 3 degrees on small quads.
+- 3 % more thrust when flying along.
+- The wash of other quads is a round turbulent jet up to 15 m long that takes
+  at most a quarter of the thrust; it trails behind a fast one.
+- A plane less than a span above the ground has less induced drag and a little
+  more lift.
+
+`cargo test --release aero_table -- --ignored --nocapture` prints the numbers.
+
+## Rotor wash (src/downwash.rs)
+
+What the rotors blow about below them, in place of the grey cubes and the
+separate snow spray. How much follows from the speed at which the wash reaches
+the ground, so from thrust, propeller size and height: a hovering 5" starts at
+about 4 m, tiny whoops hardly do anything.
+
+- Dry ground: low streaks, dust in the colour of the ground and a few grains;
+  most in the desert, little on concrete and asphalt, a trace on roofs.
+- Snow: powder and flakes. Grass: blades and a little dust.
+- Water: rings running outward, white water and spray.
+- Grass and bushes bend away from the wash (vertex shader), not at the lowest
+  foliage setting.
+- Up to three other quads within 45 m of the camera do the same (one on LOW).
+- POST EFFECTS sets the most particles: 90 on LOW, then 220, 360 and 420, all
+  in one draw call.
+
+`TRYP_WASH_LOW=0.3` pins the quad 0.3 m above ground, water or roof (1 means
+1.2 m, 1.0 is 1 m), with `TRYP_AT=x,y,z` over that place.

@@ -216,6 +216,7 @@ struct Blast {
     id: u16,
     old_id: u32,
     pos: [f32; 3],
+    look: Look,
 }
 
 struct Seat {
@@ -541,7 +542,7 @@ impl Room {
         self.dirty = true;
     }
 
-    fn on_blast(&mut self, id: u16, pos: [f32; 3], mask: u32, now: u32) {
+    fn on_blast(&mut self, id: u16, pos: [f32; 3], mask: u32, look: Look, now: u32) {
         let dist = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
         let Some(p) = self.players.get_mut(&id) else { return };
         let near = p.state.is_some_and(|s| dist(s.pos, pos) < 80.0);
@@ -560,7 +561,7 @@ impl Room {
                 points += 1;
             }
         }
-        let m = S2C::Blast { id, old: false, pos, mask: if known { hit_mask } else { MASK_UNKNOWN } }.encode();
+        let m = S2C::Blast { id, old: false, pos, mask: if known { hit_mask } else { MASK_UNKNOWN }, look }.encode();
         let m: Msg = m.into();
         for (_, o) in self.players.iter().filter(|p| *p.0 != id) {
             o.out.push(DATA, m.clone());
@@ -589,7 +590,7 @@ impl Room {
             self.blasts.pop_front();
         }
         self.blast_seq += 1;
-        self.blasts.push_back(Blast { seq: self.blast_seq, id, old_id, pos });
+        self.blasts.push_back(Blast { seq: self.blast_seq, id, old_id, pos, look });
     }
 }
 
@@ -665,7 +666,7 @@ impl World {
             out.send(&S2C::Standings { round: r.round, list: r.standings() });
         }
         for b in &r.blasts {
-            out.send(&S2C::Blast { id: b.id, old: true, pos: b.pos, mask: 0 });
+            out.send(&S2C::Blast { id: b.id, old: true, pos: b.pos, mask: 0, look: b.look });
         }
         Ok(id)
     }
@@ -716,7 +717,7 @@ impl World {
                 r.on_vote(id, c as usize, now);
             }
             C2S::Gate { round, n, total, t, penalty } => r.on_gate(id, round, n, total, t, penalty, now),
-            C2S::Blast { pos, mask } => r.on_blast(id, pos, mask, now),
+            C2S::Blast { pos, mask, look } => r.on_blast(id, pos, mask, look, now),
             C2S::Fire(s) => r.on_fire(id, s, now),
             C2S::Chat(t) => {
                 let text = clean_text(&t, MAX_CHAT);
@@ -927,17 +928,19 @@ mod tests {
         for x in [&a, &b, &c] {
             x.got();
         }
-        s.send(&a, C2S::Blast { pos: [500.0, 0.0, 0.0], mask: 0 });
+        s.send(&a, C2S::Blast { pos: [500.0, 0.0, 0.0], mask: 0, look: LOOK_PLAIN });
         assert!(b.got().is_empty(), "too far from the pilot");
-        s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 0x7f80_0001 });
+        s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 0x7f80_0001, look: [7, 3] });
         let got = b.got();
-        assert_eq!(got, [S2C::Blast { id: a.id, old: false, pos: [0.0; 3], mask: 0x3f80_0001 }, S2C::Hit { victim: b.id, by: a.id }]);
+        assert_eq!(got, [S2C::Blast { id: a.id, old: false, pos: [0.0; 3], mask: 0x3f80_0001, look: [7, 3] }, S2C::Hit { victim: b.id, by: a.id }]);
         assert_eq!(s.order()[0], (a.id, 11, 0));
         s.run(1000);
-        s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 1 });
+        s.send(&a, C2S::Blast { pos: [0.0; 3], mask: 1, look: [2, 0] });
         assert_eq!(s.order()[0].1, 11, "vehicle and pilot are already gone");
         let d = s.join(4);
-        assert_eq!(d.got().iter().filter(|m| matches!(m, S2C::Blast { old: true, .. })).count(), 2);
+        // who comes later is told how they looked
+        let looks = d.got().iter().filter_map(|m| if let S2C::Blast { old: true, look, .. } = m { Some(*look) } else { None }).collect::<Vec<_>>();
+        assert_eq!(looks, [[7, 3], [2, 0]]);
     }
 
     #[test]

@@ -153,6 +153,7 @@ static FILES: [[&[u8]; 2]; DRONE_SPECS.len()] = baf![
     "pylon_racer" "pylon_racer_far",
     "explorer_glider" "explorer_glider_far",
     "twin_bush" "twin_bush_far",
+    "trainer" "trainer_far",
 ];
 
 /// Parsed the first time an aircraft is seen.
