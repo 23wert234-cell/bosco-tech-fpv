@@ -24,8 +24,10 @@ mod capture;
 mod flee;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
+mod jpeg;
 mod loadout;
 mod local;
+mod maps;
 mod nature;
 mod near;
 mod net;
@@ -15177,6 +15179,7 @@ async fn main() {
     let mut preview_spin = false;
     let mut preview_prop_ang = 0.0f32;
     let mut preview_drag: Option<(f32, f32)> = None;
+    let mut gun_range = pvp::range::Range::new();
     // the ground of the current world (path, texture)
     let mut ground = load_ground("QuarryValley", None).await;
     // mip chains for the world textures: kills distance aliasing like UE's
@@ -16196,6 +16199,8 @@ async fn main() {
     let (ft_hook, stats_hook, top_hook) = (has("TRYP_FT"), has("TRYP_STATS"), has("TRYP_TOP"));
     let (train_t_hook, drift_t_hook) = (num("TRYP_TRAIN_T"), num("TRYP_DRIFT_T"));
     let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
     let facades_hook = std::env::var("TRYP_FACADES").map_or(true, |v| v != "0");
     loop {
         #[cfg(target_arch = "wasm32")]
@@ -20277,7 +20282,7 @@ async fn main() {
         if let Some(mp) = mp_client.as_mut() {
             mp.draw_peers(cam.position, drone.pos, set_night);
             if matches!(mp_mode, 2 | 3) {
-                pvp.draw(mp, cam.position, |p, r| frustum.sees(p, r));
+                pvp.draw(Some(mp), cam.position, |p, r| frustum.sees(p, r));
             }
         }
         // drone model (chase view / finish 3D side-view): one airframe mesh
@@ -20412,7 +20417,7 @@ async fn main() {
                 preview_pitch = (preview_pitch + (my - ly) * 0.009).clamp(0.12, 1.25);
                 preview_drag = Some((mx, my));
             } else {
-                preview_yaw += dt * 0.50;
+                preview_yaw = if menu_sub == loadout::DOGFIGHT { gun_range.sway(preview_yaw, dt) } else { preview_yaw + dt * 0.50 };
             }
             let (_, wy) = mouse_wheel();
             if in_box && wy.abs() > 0.01 {
@@ -20429,14 +20434,24 @@ async fn main() {
             if preview_spin {
                 preview_prop_ang += dt * 42.0;
             }
-            let p_cam_pos = Vec3::new(
+            let mut p_cam_pos = Vec3::new(
                 preview_yaw.sin() * preview_pitch.cos() * preview_zoom,
                 preview_pitch.sin() * preview_zoom + 0.03,
                 preview_yaw.cos() * preview_pitch.cos() * preview_zoom,
             );
+            let mut p_cam_tgt = Vec3::new(0.0, 0.025, 0.0);
+            // the page of the guns has a target too
+            let firing = menu_sub == loadout::DOGFIGHT;
+            if firing {
+                let arms = mp_profile.loadouts.arms();
+                if gun_range.step(arms, set_drone_class, set_cam_tilt, dt) || is_key_pressed(KeyCode::G) || loadout::gun_button(cw, true) {
+                    pvp.sample(arms[0], 0.25 * mv * v_crash);
+                }
+                (p_cam_pos, p_cam_tgt) = gun_range.camera(preview_yaw, preview_pitch, preview_zoom);
+            }
             let p_cam = Camera3D {
                 position: p_cam_pos,
-                target: Vec3::new(0.0, 0.025, 0.0),
+                target: p_cam_tgt,
                 up: Vec3::Y,
                 fovy: 38f32.to_radians(),
                 aspect: Some(560.0 / 420.0),
@@ -20450,7 +20465,8 @@ async fn main() {
             draw_cylinder(Vec3::new(0.0, low - 0.018, 0.0), 0.22, 0.23, 0.014, None, Color::new(0.12, 0.14, 0.18, 1.0));
             draw_cylinder_wires(Vec3::new(0.0, low - 0.0035, 0.0), 0.21, 0.21, 0.002, None, Color::new(0.26, 0.55, 0.45, 0.6));
             draw_cylinder_wires(Vec3::new(0.0, low - 0.0035, 0.0), 0.14, 0.14, 0.002, None, Color::new(0.20, 0.28, 0.34, 0.5));
-            let p_model = Mat4::from_scale(Vec3::splat(vis));
+            let stand = if firing { gun_range.stand(low) } else { Mat4::IDENTITY };
+            let p_model = stand * Mat4::from_scale(Vec3::splat(vis));
             let p_props = drone_props(
                 set_drone_class,
                 preview_prop_ang,
@@ -20462,6 +20478,9 @@ async fn main() {
             surfaces.draw(0.0, 0.0, 0.0);
             draw_mesh(&p_props);
             unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+            if firing {
+                gun_range.draw(p_cam_pos);
+            }
         }
         set_default_camera();
         // ---- analog VTX post-process (issue #22 v2): must draw BEFORE any
@@ -20538,6 +20557,10 @@ async fn main() {
             photo_snap = false;
             capture::screenshot("photos", &recorder.notes);
             photo_flash = 1.0;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(f) = map_pic.take_if(|_| frame == 20) {
+            maps::shoot(f);
         }
         if photo {
             if photo_flash > 0.0 {
@@ -21782,6 +21805,10 @@ async fn main() {
                         },
                     );
                 }
+                if menu_sub == loadout::DOGFIGHT {
+                    loadout::gun_button(cw, false);
+                    gun_range.draw_heat(px + 14.0, py + 294.0);
+                }
                 loadout::draw_info(menu_sub, &mp_profile.loadouts, px + 14.0, py + 50.0);
                 draw_text("3D DRONE PREVIEW", px + 14.0, py + 22.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
                 let spin_lbl = if preview_spin { "[P] PROPS: ON" } else { "[P] PROPS: OFF" };
@@ -21826,13 +21853,13 @@ async fn main() {
                 draw_text(
                     &match fig {
                         Some(f) => format!(
-                            "TURN {:.0} m · {} MOTOR · {} · DRAG ORBIT / SCROLL ZOOM / R RESET",
+                            "TURN {:.0} m · {} MOTOR · {} · DRAG / SCROLL / R RESET",
                             f.turn,
                             wing::KV_NAMES[set_drone_build.motor_kv],
                             PROP_STYLE_NAMES[set_drone_build.prop_style],
                         ),
                         None => format!(
-                            "{} · {} · {} · DRAG ORBIT / SCROLL ZOOM / R RESET",
+                            "{} · {} · {} · DRAG / SCROLL / R RESET",
                             FRAME_STYLE_NAMES[set_drone_build.frame_style],
                             MOTOR_KV_NAMES[set_drone_build.motor_kv],
                             PROP_STYLE_NAMES[set_drone_build.prop_style],
@@ -21872,6 +21899,16 @@ async fn main() {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&wing::record_key(&key, set_drone_class)), None);
                 }
+            }
+            // the highlighted map
+            let map = match menu_sub {
+                1 => wl_of(list_free).get(menu_sel).map(|&i| worlds[i].world.as_str()),
+                2 => Some(worlds[menu_world].world.as_str()),
+                15 => Some(mp_profile.arena()),
+                _ => None,
+            };
+            if let Some(map) = map {
+                maps::draw_menu(menu_sub, map, &items);
             }
             // info screen
             if menu_sub == 3 {

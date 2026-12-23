@@ -108,10 +108,16 @@ pub struct Pvp {
     aim: Vec3,
     spawn: Option<Vec3>,
     is_demo: bool,
+    /// the way of a shot as it is drawn, 1 in the game (see range.rs)
+    way: f32,
     /// one for each gun
     shot_snd: Vec<Option<Sound>>,
     hit_snd: Option<Sound>,
 }
+
+/// The turntable of the loadout page; it uses all of the above.
+#[path = "range.rs"]
+pub mod range;
 
 /// Free way of a shot, up to `max`.
 pub fn ray(sc: &Scene, from: Vec3, dir: Vec3, max: f32) -> f32 {
@@ -265,10 +271,14 @@ fn synth(dur: f32, tone: (f32, f32), noise: f32) -> Vec<u8> {
     wav
 }
 
+/// Degrees from the nose up to where the camera and the guns look.
+fn tilt_deg(class: usize, tilt: usize) -> f32 {
+    if is_wing(class) { wing::CAM_TILTS[tilt] } else { CAM_TILTS[tilt] }
+}
+
 /// Direction of the camera and the guns: up from the nose by the camera tilt.
 pub fn gun_dir(d: &Drone, tilt: usize) -> Vec3 {
-    let deg = if is_wing(d.class) { wing::CAM_TILTS[tilt] } else { CAM_TILTS[tilt] };
-    (d.fwd() + d.up() * deg.to_radians().tan()).normalize()
+    (d.fwd() + d.up() * tilt_deg(d.class, tilt).to_radians().tan()).normalize()
 }
 
 /// On the screen, if it is in front of the camera.
@@ -288,6 +298,10 @@ impl Pvp {
             let (dur, tone, noise) = look(i as u8).sound;
             shot_snd.push(load_sound_from_bytes(&synth(dur, tone, noise)).await.ok());
         }
+        Pvp { shot_snd, hit_snd: load_sound_from_bytes(&synth(0.09, (1500.0, 900.0), 0.15)).await.ok(), ..Pvp::silent() }
+    }
+
+    pub fn silent() -> Pvp {
         Pvp {
             guns: Guns::default(),
             left: false,
@@ -301,8 +315,9 @@ impl Pvp {
             aim: Vec3::ZERO,
             spawn: None,
             is_demo: std::env::var_os("TRYP_DEMO").is_some(),
-            shot_snd,
-            hit_snd: load_sound_from_bytes(&synth(0.09, (1500.0, 900.0), 0.15)).await.ok(),
+            way: 1.0,
+            shot_snd: Vec::new(),
+            hit_snd: None,
         }
     }
 
@@ -384,10 +399,37 @@ impl Pvp {
         let peers = mp.peers.values().filter_map(|p| p.now).filter(|n| n.flags & F_CRASHED == 0).map(|n| n.pos);
         let Some(t) = peers.min_by(|a, b| near(a).total_cmp(&near(b))) else { return false };
         let v = t - d.pos;
-        let deg = if is_wing(d.class) { wing::CAM_TILTS[tilt] } else { CAM_TILTS[tilt] };
+        let deg = tilt_deg(d.class, tilt);
         let want = orient((-v.x).atan2(-v.z), v.y.atan2(v.x.hypot(v.z)) - deg.to_radians(), 0.0);
         d.rot = d.rot.slerp(want, (30.0 * dt).min(1.0)).normalize();
         gun_dir(d, tilt).dot(v.normalize_or_zero()) > 0.9985 && self.guns.heat < 0.6
+    }
+
+    /// All that leaves the barrel at once: where it ends, and whom it hits.
+    /// `sees` has the free way in a direction, and the targets.
+    fn volley<T: Iterator<Item = (u16, Vec3, usize)>>(&mut self, at: Vec3, dir: Vec3, up: Vec3, sees: impl Fn(Vec3) -> (f32, T)) -> Vec<(Vec3, Option<u16>)> {
+        let n = gun(self.guns.kind).pellets;
+        let one = |_| {
+            let (x, y) = (self.rnd(), self.rnd());
+            let dir = self.guns.scatter(dir, up, x, y);
+            let (free, targets) = sees(dir);
+            let hit = first_hit(at, dir, free, targets);
+            (hit.map_or(at + dir * free, |h| h.1), hit.map(|h| h.0))
+        };
+        (0..n).map(one).collect()
+    }
+
+    /// Tracers and muzzle flash; `size` is that of the aircraft.
+    fn show_shot(&mut self, at: Vec3, dir: Vec3, up: Vec3, vel: Vec3, ends: Vec<(Vec3, Option<u16>)>, col: Color, size: f32) {
+        // from two barrels beside and below the camera
+        let (kind, side) = (self.guns.kind, dir.cross(up).normalize_or(Vec3::X));
+        self.left = !self.left;
+        let muzzle = at + (dir * 0.25 + side * if self.left { -0.12 } else { 0.12 } - up * 0.06) * size;
+        for (to, hit) in ends {
+            self.trace(muzzle, to, col, hit.is_some(), kind);
+        }
+        let size = if look(kind).wide > 2.0 || gun(kind).pellets > 1 { 2.0 * size } else { size };
+        self.part(muzzle, vel, 0.05, (0.05 * size, 0.1 * size), Color::new(1.0, 0.85, 0.5, 0.9), 0.0);
     }
 
     /// Everything for one frame. `trigger` is None while no shots are
@@ -405,28 +447,15 @@ impl Pvp {
             }
         };
         if self.guns.step(trigger == Some(true), dt) {
-            let side = dir.cross(d.up()).normalize_or(Vec3::X);
             let there = |p: &net::Peer| p.now.filter(|n| n.flags & F_CRASHED == 0).map(|n| n.pos);
-            let mut ends = Vec::new();
-            for _ in 0..g.pellets {
-                let (x, y) = (self.rnd(), self.rnd());
-                let dir = self.guns.scatter(dir, d.up(), x, y);
-                let free = ray(sc, d.pos, dir, g.range);
+            let ends = self.volley(d.pos, dir, d.up(), |dir| {
                 let peers = mp.peers.iter().filter_map(|(&id, p)| Some((id, there(p)?, p.class)));
-                let hit = first_hit(d.pos, dir, free, peers);
-                ends.push((hit.map_or(d.pos + dir * free, |h| h.1), hit.map(|h| h.0)));
-            }
+                (ray(sc, d.pos, dir, g.range), peers)
+            });
             let (to, victim, n) = salvo(&ends);
             mp.fire(d.pos, to, victim, n);
             let dir = (to - d.pos).normalize_or(dir);
-            // from two barrels beside and below the camera
-            self.left = !self.left;
-            let muzzle = d.pos + dir * 0.25 + side * if self.left { -0.12 } else { 0.12 } - d.up() * 0.06;
-            for (to, hit) in ends {
-                self.trace(muzzle, to, mp.my_tracers(), hit.is_some(), kind);
-            }
-            let size = if look(kind).wide > 2.0 || g.pellets > 1 { 2.0 } else { 1.0 };
-            self.part(muzzle, d.vel, 0.05, (0.05 * size, 0.1 * size), Color::new(1.0, 0.85, 0.5, 0.9), 0.0);
+            self.show_shot(d.pos, dir, d.up(), d.vel, ends, mp.my_tracers(), 1.0);
             play(self.sound(kind), 0.5);
         }
         let mut down = None;
@@ -514,6 +543,13 @@ impl Pvp {
         self.shot_snd.get(kind as usize).unwrap_or(&self.shot_snd[0])
     }
 
+    /// A single shot to listen to.
+    pub fn sample(&self, kind: u8, volume: f32) {
+        if let Some(s) = self.sound(kind).as_ref().filter(|_| volume > 0.01) {
+            play_sound(s, PlaySoundParams { looped: false, volume });
+        }
+    }
+
     pub fn bang(&self, volume: f32) {
         if let Some(s) = self.sound(0).as_ref().filter(|_| volume > 0.01) {
             play_sound(s, PlaySoundParams { looped: false, volume });
@@ -529,12 +565,12 @@ impl Pvp {
             // drawn to its end before it goes
             let end = t.a.distance(t.b);
             t.was = t.at;
-            t.at = (t.at + TRACER_V * dt).min(end);
+            t.at = (t.at + TRACER_V * self.way * dt).min(end);
             if t.was >= end {
                 let t = self.tracers.swap_remove(i);
                 if t.metal {
                     self.sparks(t.b, 3, 4.0);
-                } else if t.a.distance(t.b) < gun(t.gun).range - 1.0 {
+                } else if t.a.distance(t.b) < (gun(t.gun).range - 1.0) * self.way {
                     let up = self.rnd3() * 0.6 + Vec3::Y * 1.5;
                     self.part(t.b, up, 0.5, (0.1, 0.45), Color::new(0.7, 0.66, 0.6, 0.55), 0.0);
                 }
@@ -554,7 +590,7 @@ impl Pvp {
     }
 
     /// Tracers, sparks and smoke, in one or two draw calls; inside the 3D pass.
-    pub fn draw(&self, mp: &NetClient, eye: Vec3, sees: impl Fn(Vec3, f32) -> bool) {
+    pub fn draw(&self, mp: Option<&NetClient>, eye: Vec3, sees: impl Fn(Vec3, f32) -> bool) {
         let mut m = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
         let mut disc = |p: Vec3, r: f32, mid: Color, rim: Color| {
             if !sees(p, r) {
@@ -584,14 +620,14 @@ impl Pvp {
             let c = alpha(p.col, 1.0 - u * u);
             disc(p.p, p.r.0 + (p.r.1 - p.r.0) * u, c, alpha(c, if p.fall > 0.0 { 0.5 } else { 0.0 }));
         }
-        for (id, p) in &mp.peers {
+        for (mp, (id, p)) in mp.iter().flat_map(|mp| mp.peers.iter().map(move |p| (mp, p))) {
             if let Some(n) = p.now.filter(|_| mp.vital(*id).1 & V_SAFE != 0) {
                 disc(n.pos + Vec3::Y * 0.1, 1.5, alpha(BLUE, 0.05), alpha(BLUE, 0.45));
             }
         }
         for t in &self.tracers {
             let dir = (t.b - t.a).normalize_or_zero();
-            let (a, b) = (t.a + dir * (t.at - look(t.gun).long).min(t.was).max(0.0), t.a + dir * t.at);
+            let (a, b) = (t.a + dir * (t.at - look(t.gun).long * self.way).min(t.was).max(0.0), t.a + dir * t.at);
             // at least about two pixels wide
             let w = |p: Vec3| dir.cross(eye - p).normalize_or_zero() * (0.012 + 0.0016 * eye.distance(p)) * look(t.gun).wide;
             let (wa, wb) = (w(a), w(b));
@@ -670,7 +706,7 @@ impl Pvp {
         self.draw_hurt(cam, d.pos);
         let (x, y) = (w * 0.5 - 100.0, h * 0.655);
         bar(x, y, 200.0, 9.0, hp as f32 / HP_FULL, health_col(hp));
-        bar(x, y + 15.0, 200.0, 5.0, self.guns.heat, if self.guns.jammed { RED } else { Color::new(1.0, 0.7, 0.25, 1.0) });
+        heat_bar(x, y + 15.0, 200.0, &self.guns);
         hud_text(&hp.to_string(), x + 208.0, y + 10.0, 18.0, health_col(hp));
         if let Some(t) = mp.gun_note() {
             hud_text(&t, x + 208.0, y + 25.0, 14.0, mp.my_tracers());
@@ -702,6 +738,10 @@ pub fn health_col(hp: u8) -> Color {
 pub fn bar(x: f32, y: f32, w: f32, h: f32, k: f32, col: Color) {
     draw_rectangle(x - 1.5, y - 1.5, w + 3.0, h + 3.0, Color::new(0.0, 0.0, 0.0, 0.55));
     draw_rectangle(x, y, w * k.clamp(0.0, 1.0), h, col);
+}
+
+fn heat_bar(x: f32, y: f32, w: f32, g: &Guns) {
+    bar(x, y, w, 5.0, g.heat, if g.jammed { RED } else { Color::new(1.0, 0.7, 0.25, 1.0) });
 }
 
 #[cfg(test)]
