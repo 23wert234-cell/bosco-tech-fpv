@@ -1146,12 +1146,20 @@ impl GroundCtx<'_> {
 
 /// How grassy the ground is at a spot, 0..1: patches, thinning on slopes.
 fn cover_at(b: &Biome, pal: &Palette, terr: &Terrain, x: f32, z: f32) -> f32 {
+    let c = most_cover(b, pal, x, z);
+    if c <= 0.0 {
+        return 0.0;
+    }
+    c * ((terr.normal(x, z).y - 0.72) / 0.14).clamp(0.0, 1.0)
+}
+
+/// The same on level ground, without asking for its height.
+fn most_cover(b: &Biome, pal: &Palette, x: f32, z: f32) -> f32 {
     let patch = 0.65 * vnoise2(x * 0.045, z * 0.045, pal.seed + 3.0) + 0.35 * vnoise2(x * 0.17, z * 0.17, pal.seed + 8.0);
     // full cover keeps small gaps, sparse cover gathers in clumps
     let edge = 1.0 - b.grass;
     let c = ((patch - edge * 0.80 + 0.10) / 0.22).clamp(0.0, 1.0);
-    let steep = ((terr.normal(x, z).y - 0.72) / 0.14).clamp(0.0, 1.0);
-    c * steep * places::green(x, z)
+    if c > 0.0 { c * places::green(x, z) } else { 0.0 }
 }
 
 /// Greener soil under the grass, browner between it.
@@ -1213,6 +1221,10 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
         let (x, z) = (x0 + r.f() * CHUNK, z0 + r.f() * CHUNK);
         let (chance, turn, size, kind, tone) = (r.f(), r.f() * tau, r.f(), r.f(), r.f());
         if Vec2::new(x - ctx.pad.x, z - ctx.pad.z).length() < 5.0 {
+            continue;
+        }
+        // heights among rock are dear, and most tufts end here
+        if places::active() && chance > most_cover(&b, ctx.pal, x, z) {
             continue;
         }
         let p = Vec3::new(x, ctx.terr.height(x, z), z);
