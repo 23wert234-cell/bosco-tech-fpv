@@ -22208,6 +22208,8 @@ async fn main() {
     }
 }
 #[cfg(test)]
+mod geometry_tests;
+#[cfg(test)]
 mod phys_tests;
 #[cfg(test)]
 mod tests {
