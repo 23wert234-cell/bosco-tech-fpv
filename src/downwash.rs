@@ -79,6 +79,9 @@ impl Scene<'_> {
             Ground::Snow
         } else if nature::cover_at(&nature::biome(&self.pal.world), self.pal, self.terr, p.x, p.z) > 0.5 {
             Ground::Grass
+        } else if self.pal.world == places::RUDERSDORF && floor < 0.0 {
+            // limestone in the quarry
+            Ground::Dust(0.7)
         } else {
             Ground::Dust(loose(&self.pal.world))
         };
