@@ -151,14 +151,14 @@ impl Profile {
         std::env::var(format!("TRYP_MP_HOST_{}", mode_name(mode))).or_else(|_| std::env::var("TRYP_MP_HOST")).unwrap_or_else(|_| self.host.clone())
     }
 
-    /// the address the player typed, otherwise the server the page came from
-    /// (`DEFAULT_HOST` is what `load` fills in, nobody's choice)
+    /// the saved address (defaults to `DEFAULT_HOST`), or the page's server if cleared
     #[cfg(target_arch = "wasm32")]
     pub fn host_for(&self, _mode: u8) -> String {
-        if self.host == DEFAULT_HOST {
+        let h = self.host.trim();
+        if h.is_empty() {
             crate::platform::page_host()
         } else {
-            self.host.clone()
+            h.to_string()
         }
     }
 
