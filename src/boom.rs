@@ -56,6 +56,7 @@ pub struct Style {
 
 impl Style {
     /// The explosion the game always had.
+    #[cfg(test)]
     pub const PLAIN: Style = Style { kind: CLASSIC, size: NORMAL };
 
     /// From outside: unknown types look classic, unknown sizes normal.
