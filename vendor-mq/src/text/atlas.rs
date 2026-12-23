@@ -53,7 +53,8 @@ pub struct Atlas {
     cursor_y: u16,
     max_line_height: u16,
 
-    pub dirty: bool,
+    /// rows of the image the texture does not have yet
+    dirty: std::ops::Range<u16>,
 
     filter: miniquad::FilterMode,
 
@@ -87,7 +88,7 @@ impl Atlas {
             texture,
             cursor_x: 0,
             cursor_y: 0,
-            dirty: false,
+            dirty: 0..0,
             max_line_height: 0,
             sprites: GlyphMap::default(),
             filter,
@@ -121,21 +122,18 @@ impl Atlas {
 
     pub fn texture(&mut self) -> miniquad::TextureId {
         let ctx = get_quad_context();
-        if self.dirty {
-            self.dirty = false;
-            let (texture_width, texture_height) = ctx.texture_size(self.texture);
-            if texture_width != self.image.width as _ || texture_height != self.image.height as _ {
+        let rows = std::mem::take(&mut self.dirty);
+        if !rows.is_empty() {
+            let (width, height) = (self.image.width, self.image.height);
+            if ctx.texture_size(self.texture) != (width as u32, height as u32) {
                 ctx.delete_texture(self.texture);
-
-                self.texture = ctx.new_texture_from_rgba8(
-                    self.image.width,
-                    self.image.height,
-                    &self.image.bytes[..],
-                );
+                self.texture = ctx.new_texture_from_rgba8(width, height, &self.image.bytes);
                 ctx.texture_set_filter(self.texture, self.filter, miniquad::MipmapFilterMode::None);
+            } else {
+                let stride = width as usize * 4;
+                let bytes = &self.image.bytes[rows.start as usize * stride..rows.end as usize * stride];
+                ctx.texture_update_part(self.texture, 0, rows.start as i32, width as i32, rows.len() as i32, bytes);
             }
-
-            ctx.texture_update(self.texture, &self.image.bytes);
         }
 
         self.texture
@@ -202,7 +200,12 @@ impl Atlas {
             // cache the new sprite
             self.cache_sprite(key, sprite);
         } else {
-            self.dirty = true;
+            let end = y + height as u16;
+            self.dirty = if self.dirty.is_empty() {
+                y..end
+            } else {
+                self.dirty.start.min(y)..self.dirty.end.max(end)
+            };
 
             for j in 0..height {
                 for i in 0..width {

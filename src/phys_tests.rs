@@ -1,0 +1,696 @@
+//! Physics measured the way the game runs it: one call per frame, then the
+//! collisions with everything around. `cargo test --release phys_ -- --ignored
+//! --nocapture --test-threads=1` prints the speed, trace and flight tables.
+use super::*;
+
+struct World {
+    gates: Vec<Gate>,
+    terr: Terrain,
+    lm: Vec<Landmark>,
+    structs: Vec<Prop>,
+    obs: Vec<Obstacle>,
+    water: Vec<WaterRect>,
+    kind: WorldKind,
+}
+
+fn load(name: &str, course: Option<&str>) -> World {
+    let mut pal = palette_for(name);
+    pal.open = course.is_none();
+    pal.seed = course_seed(name, course.unwrap_or("FREESTYLE"));
+    let mut gates = match course {
+        None => Vec::new(),
+        Some(c) => build_gates_for_course(name, c, pal.seed, c == "QuarryMaster", &pal.course),
+    };
+    for g in gates.iter_mut() {
+        g.c.y += island_dome(name, g.c.x, g.c.z);
+    }
+    if name == voxel::WORLD {
+        let (terr, pad, yaw) = voxel::enter(&mut gates);
+        set_active_pad(pad, yaw);
+        let lm = vec![voxel::sea()];
+        return World { gates, terr, water: water_rects(&lm), lm, structs: Vec::new(), obs: Vec::new(), kind: pal.kind };
+    }
+    voxel::leave();
+    let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
+    let (mut g, _, mut terr) = build_terrain(&tex, &tex, &pal);
+    placement::settle_gates(&mut gates, &terr);
+    let (pad, yaw) = pad_for_world(name, &gates, &terr);
+    set_active_pad(pad, yaw);
+    let mut lm = build_world_landmarks(&pal, &mut terr, &gates, pad);
+    let structs = if pal.open { build_freestyle(pal.seed, &pal, &terr) } else { Vec::new() };
+    nature::carve_lake(&mut terr, &mut g, &mut lm, &structs, &pal, &gates, pad);
+    let obs = build_world_obstacles(pal.seed, &pal, &terr, &lm, &structs, &gates, pad);
+    World { gates, water: water_rects(&lm), terr, lm, structs, obs, kind: pal.kind }
+}
+
+fn courses() -> Vec<(String, String)> {
+    let ws: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    ws.iter()
+        .map(|w| (w.world.clone(), course_list(w).into_iter().find(|c| c != "FREESTYLE").unwrap_or("Block_Run".into())))
+        .collect()
+}
+
+struct Sim {
+    d: Drone,
+    time: f32,
+    was_wet: bool,
+    block_from: Vec3,
+    near: near::Near,
+    spent: std::time::Duration,
+}
+
+impl Sim {
+    fn new(class: usize, w: &World) -> Sim {
+        let mut d = Drone::new();
+        d.class = class;
+        place_on_pad(&mut d, &w.terr);
+        Sim { block_from: d.pos, d, time: 0.0, was_wet: false, near: Default::default(), spent: Default::default() }
+    }
+
+    /// The countdown.
+    fn wait(&mut self, w: &mut World) {
+        for _ in 0..10 {
+            self.frame(w, 1.0 / 60.0, [0.0; 4], 1.0, [1.0; 3]);
+        }
+        self.d.on_pad = false;
+    }
+
+    /// The physics part of the main loop.
+    fn frame(&mut self, w: &mut World, dt: f32, [p, r, y, t]: [f32; 4], wind: f32, rate: [f32; 3]) {
+        let d = &mut self.d;
+        let spec = effective_drone_spec(DRONE_SPECS[d.class], wing::build_for(d.class, DroneBuild::default()));
+        let begin = std::time::Instant::now();
+        let agl = d.pos.y - w.terr.floor(d.pos);
+        d.gust = gust_accel(self.time, wind, gust_exposure(w.kind), agl);
+        d.batt_mah = spec.batt_mah;
+        if is_wing(d.class) {
+            wing::prepare(d, &wing::Scene { gates: &w.gates, terr: &w.terr, landmarks: &w.lm, structs: &w.structs, obstacles: &w.obs });
+        }
+        d.update(dt, p, r, y, t, wind, rate, &mut w.gates, &w.terr, true, spec);
+        d.racing |= d.next > 0;
+        let wet = if self.was_wet {
+            water_surface(&w.water, d.pos).is_some_and(|top| d.pos.y < top)
+        } else {
+            nature::in_water(&w.water, d.pos)
+        };
+        if wet {
+            d.drown();
+            d.vel = water_drag(d.vel, dt);
+        }
+        self.was_wet = wet;
+        let vis = DRONE_SPECS[d.class].vis_scale;
+        self.near.update(d.pos, 0, &w.obs, &w.structs, &w.lm);
+        self.near.seat(d);
+        for &i in &self.near.obstacles {
+            let o = &mut w.obs[i];
+            let pre = d.vel;
+            if o.collide_drone(d, vis) {
+                let dv = d.vel - pre;
+                if dv.length() > CRASH_GROUND_V && d.crash_t <= 0.0 {
+                    d.crash(dv.length(), dv.normalize_or_zero());
+                }
+            }
+        }
+        if voxel::active() {
+            let from = if self.block_from.distance(d.pos) < 6.0 { self.block_from } else { d.pos };
+            d.collide_blocks(from, vis);
+            self.block_from = d.pos;
+        }
+        for &(c, h) in &self.near.boxes {
+            d.collide_aabb_drone(c, h, vis);
+        }
+        d.ev_respawn = false;
+        self.spent += begin.elapsed();
+        self.time += dt;
+    }
+}
+
+/// The game's demo pilot for the quads.
+fn demo(d: &mut Drone, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32; 4] {
+    d.acro = false;
+    if is_wing(d.class) {
+        return wing::demo(d, gates, terr);
+    }
+    let gy = gates.get(d.next).map_or(3.0, |g| g.c.y + g.height() * 0.5);
+    let thr = (HOVER_TRM + (gy - d.pos.y) * 0.25 - d.vel.y * 0.12 + last_pitch.abs() * 0.25).clamp(0.3, 1.0);
+    let Some(g) = gates.get(d.next) else { return [0.0, 0.0, 0.0, thr] };
+    let to = g.demo_aim(d.pos) - d.pos;
+    let dist = to.x.hypot(to.z).max(0.5);
+    let yaw = d.yaw();
+    let err = ((-to.x).atan2(-to.z) - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    let (f, r) = (Vec3::new(-yaw.sin(), 0.0, -yaw.cos()), Vec3::new(yaw.cos(), 0.0, -yaw.sin()));
+    let want = (to.dot(r) * 0.8).clamp(-8.0, 8.0);
+    [
+        ((d.vel.dot(f) - (dist * 0.8).clamp(2.0, 16.0)) * 0.06).clamp(-0.9, 0.5),
+        ((want - d.vel.dot(r)) * 0.06).clamp(-0.8, 0.8),
+        (err * 2.0).clamp(-1.0, 1.0),
+        thr,
+    ]
+}
+
+struct Rnd(u32);
+impl Rnd {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 >> 8) as f32 / 16_777_216.0
+    }
+    fn pm(&mut self) -> f32 {
+        self.next() * 2.0 - 1.0
+    }
+}
+
+fn mix(h: &mut u64, d: &Drone) {
+    let w = d.wing.w;
+    for v in [d.pos.x, d.pos.y, d.pos.z, d.vel.x, d.vel.y, d.vel.z, d.rot.x, d.rot.y, d.rot.z, d.rot.w, d.rpm, d.soc, d.pack_v, w.x, w.y, w.z, d.crash_t, d.race_t, d.ev_pan, d.wing.vario] {
+        *h = (*h ^ v.to_bits() as u64).wrapping_mul(0x100_0000_01b3);
+    }
+    *h = (*h ^ (d.crashes as u64 * 64 + d.next as u64 * 4 + d.damaged as u64 * 2 + d.ev_bump as u64)).wrapping_mul(0x100_0000_01b3);
+}
+
+/// One line per world and class: fingerprint of every state on the way, and
+/// the time a simulated second takes. Two flights each: the demo pilot, and
+/// random acro sticks that are thrown at trees, walls and gates.
+#[test]
+#[ignore = "benchmark"]
+fn phys_bench() {
+    let only = std::env::var("PH_WORLD").ok();
+    let reps: usize = std::env::var("PH_REPS").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    for (name, course) in courses() {
+        if only.as_ref().is_some_and(|o| !o.split(',').any(|x| x == name)) {
+            continue;
+        }
+        for free in [false, true] {
+            let mut w = load(&name, (!free).then_some(course.as_str()));
+            for class in [0, 5, 8, 9, 12] {
+                let (mut hash, mut best, mut end, mut hits) = (0u64, f64::MAX, (0, 0), 0);
+                for _ in 0..reps {
+                    hash = 0xcbf2_9ce4_8422_2325;
+                    hits = 0;
+                    w.obs.iter_mut().for_each(|o| o.restore());
+                    let mut s = Sim::new(class, &w);
+                    s.wait(&mut w);
+                    s.spent = Default::default();
+                    let mut rnd = Rnd(77 + class as u32);
+                    let (mut st, secs) = ([0.0f32; 4], 60);
+                    let mut frame = 0;
+                    for sec in 0..secs {
+                        for _ in 0..60 {
+                            if !free {
+                                st = demo(&mut s.d, &w.gates, &w.terr, st[0]);
+                            } else {
+                                if frame % 20 == 0 {
+                                    st = [rnd.pm() * 0.4, rnd.pm() * 0.4, rnd.pm(), 0.3 + 0.5 * rnd.next()];
+                                    s.d.acro = sec % 3 != 0;
+                                }
+                                // next to something solid, on the way into it
+                                if frame % 90 == 0 {
+                                    let k = rnd.next();
+                                    let at = if k < 0.4 && !w.obs.is_empty() {
+                                        w.obs[(rnd.next() * w.obs.len() as f32) as usize].p + Vec3::Y * 2.0 * rnd.next()
+                                    } else if k < 0.6 && !w.structs.is_empty() {
+                                        w.structs[(rnd.next() * w.structs.len() as f32) as usize].c
+                                    } else {
+                                        let l = &w.lm[(rnd.next() * w.lm.len() as f32) as usize];
+                                        l.0 + Vec3::Y * l.1.y * 0.5 * rnd.pm()
+                                    };
+                                    let mut dir = Vec3::new(rnd.pm(), 0.4 * rnd.next(), rnd.pm()).normalize_or(Vec3::X);
+                                    if name == voxel::WORLD {
+                                        dir = Vec3::new(rnd.pm(), 0.1 * rnd.next(), rnd.pm()).normalize_or(Vec3::X);
+                                    }
+                                    let at = if name == voxel::WORLD {
+                                        let q = active_pad().0 + Vec3::new(rnd.pm() * 250.0, 0.0, rnd.pm() * 250.0);
+                                        Vec3::new(q.x, w.terr.height(q.x, q.z) + 3.0 * rnd.next(), q.z)
+                                    } else {
+                                        at
+                                    };
+                                    s.d.pos = at + dir * 9.0;
+                                    s.d.pos.y = s.d.pos.y.max(w.terr.height(s.d.pos.x, s.d.pos.z) + 0.3);
+                                    s.d.vel = -dir * (4.0 + 22.0 * rnd.next());
+                                    s.d.crash_t = 0.0;
+                                }
+                            }
+                            s.frame(&mut w, 1.0 / 60.0, st, 1.0, [1.0; 3]);
+                            hits += (std::mem::take(&mut s.d.ev_bump) || std::mem::take(&mut s.d.ev_crash)) as u32;
+                            mix(&mut hash, &s.d);
+                            frame += 1;
+                            s.d.soc = s.d.soc.max(0.5);
+                        }
+                    }
+                    best = best.min(s.spent.as_secs_f64() / secs as f64 * 1e6);
+                    end = (s.d.next, s.d.crashes);
+                }
+                println!("PH {name} {} c{class} {hash:016x} us/s {best:.1} gates {} crashes {} hits {hits} obs {} boxes {}", if free { "free" } else { "race" }, end.0, end.1, w.obs.len(), w.lm.len() + w.structs.len());
+            }
+        }
+    }
+    voxel::leave();
+}
+
+const RATES: [f32; 4] = [30.0, 60.0, 144.0, 240.0];
+
+fn flat() -> Terrain {
+    voxel::leave();
+    set_active_map_bounds(-1000.0, -1430.0, 2000.0, 2000.0);
+    Terrain { h: vec![0.0; 161 * 161] }
+}
+
+/// A quad in the air with its motors at a throttle.
+fn quad(class: usize, y: f32, thr: f32) -> Drone {
+    let mut d = Drone::new();
+    d.class = class;
+    d.on_pad = false;
+    d.pos = Vec3::new(300.0, y, 300.0);
+    d.rpm = motor_rpm_target(thr, 1.0);
+    d
+}
+
+fn fly(d: &mut Drone, terr: &Terrain, hz: f32, secs: f32, wind: f32, mut sticks: impl FnMut(f32, &mut Drone) -> [f32; 4]) {
+    for i in 0..(secs * hz).round() as usize {
+        d.soc = 1.0;
+        d.batt_mah = 1e9;
+        let [p, r, y, t] = sticks(i as f32 / hz, d);
+        d.update(1.0 / hz, p, r, y, t, wind, [1.0; 3], &mut [], terr, true, DRONE_SPECS[d.class]);
+    }
+}
+
+/// What a pilot knows a quad by: hover throttle, level top speed at 45 deg,
+/// climb after 3 s of full throttle, time for a full roll, height lost
+/// stopping a 12 m/s fall, distance to stop from 20 m/s, fall speed.
+fn figures(class: usize, hz: f32) -> [f32; 7] {
+    let t = flat();
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..14 {
+        let m = (lo + hi) / 2.0;
+        let mut d = quad(class, 100.0, m);
+        fly(&mut d, &t, hz, 2.0, 0.0, |_, _| [0.0, 0.0, 0.0, m]);
+        if d.vel.y > 0.0 { hi = m } else { lo = m }
+    }
+    let hover = (lo + hi) / 2.0;
+    let mut d = quad(class, 100.0, 1.0);
+    d.rot = orient(0.0, -45f32.to_radians(), 0.0);
+    fly(&mut d, &t, hz, 12.0, 0.0, |_, d| { d.pos.y = 100.0; d.vel.y = 0.0; [0.0, 0.0, 0.0, 1.0] });
+    let top = d.vel.x.hypot(d.vel.z);
+    let mut d = quad(class, 60.0, hover);
+    fly(&mut d, &t, hz, 3.0, 0.0, |_, d| { d.pos.y = d.pos.y.min(100.0); [0.0, 0.0, 0.0, 1.0] });
+    let climb = d.vel.y;
+    let mut d = quad(class, 100.0, hover);
+    let (mut turned, mut last, mut roll) = (0.0f32, Vec3::X, 9.0f32);
+    fly(&mut d, &t, hz, 1.0, 0.0, |s, d| {
+        let x = d.rot * Vec3::X;
+        let step = last.angle_between(x);
+        if turned < std::f32::consts::TAU && turned + step >= std::f32::consts::TAU {
+            roll = s - (turned + step - std::f32::consts::TAU) / step / hz;
+        }
+        turned += step;
+        last = x;
+        [0.0, 1.0, 0.0, hover]
+    });
+    let mut d = quad(class, 100.0, 0.0);
+    d.vel.y = -12.0;
+    let mut low = 100.0f32;
+    fly(&mut d, &t, hz, 3.0, 0.0, |_, d| { low = low.min(d.pos.y); [0.0, 0.0, 0.0, 1.0] });
+    let drop = 100.0 - low;
+    // angle mode, nose up against 20 m/s
+    let mut d = quad(class, 100.0, hover);
+    d.acro = false;
+    d.vel.z = -20.0;
+    let mut far = 0.0f32;
+    fly(&mut d, &t, hz, 6.0, 0.0, |_, d| { far = far.max(300.0 - d.pos.z); d.pos.y = 100.0; [0.7, 0.0, 0.0, hover] });
+    let mut d = quad(class, 100.0, 0.0);
+    fly(&mut d, &t, hz, 12.0, 0.0, |_, d| { d.pos.y = 100.0; [0.0; 4] });
+    [hover, top, climb, roll, drop, far, -d.vel.y]
+}
+
+#[test]
+#[ignore = "table"]
+fn phys_figures() {
+    println!("FIG class   hz    hover     top   climb  roll360    drop    stop    fall");
+    for c in 0..FIRST_WING {
+        for hz in RATES {
+            println!("FIG {c:5} {hz:4} {}", figures(c, hz).map(|v| format!("{v:8.3}")).join(""));
+        }
+    }
+}
+
+/// Things that go wrong, counted.
+#[test]
+#[ignore = "table"]
+fn phys_probe() {
+    let t = flat();
+    // how often a quad ends up behind a 0.3 m wall, a tree trunk, a gate post
+    for hz in RATES {
+        for v in [15.0f32, 30.0, 45.0] {
+            let (mut wall, mut tree, mut post, mut n, mut quiet) = (0, 0, 0, 0, 0);
+            for c in [0, 5, 8] {
+                for k in 0..40 {
+                    n += 1;
+                    let vis = DRONE_SPECS[c].vis_scale;
+                    let start = |z: f32| {
+                        let mut d = quad(c, 50.0, 0.5);
+                        d.pos.z = 300.0 + z + k as f32 * v / hz / 40.0;
+                        d.vel.z = -v;
+                        d
+                    };
+                    let behind = |d: &Drone| d.crash_t <= 0.0 && d.pos.z < 298.0;
+                    let mut d = start(4.0);
+                    fly(&mut d, &t, hz, 9.0 / v, 0.0, |_, d| { d.collide_aabb_drone(Vec3::new(300.0, 50.0, 300.0), Vec3::new(5.0, 9.0, 0.15), vis); [0.0, 0.0, 0.0, 0.5] });
+                    wall += behind(&d) as i32;
+                    quiet += (!behind(&d) && d.crashes == 0) as i32;
+                    let mut o = Obstacle::new(Vec3::new(300.0, 49.0, 300.0), 2.6, Species::Pine);
+                    o.hp = f32::INFINITY;
+                    let mut d = start(4.0);
+                    fly(&mut d, &t, hz, 9.0 / v, 0.0, |_, d| { o.collide_drone(d, vis); [0.0, 0.0, 0.0, 0.5] });
+                    tree += behind(&d) as i32;
+                    let mut g = [Gate { c: Vec3::new(302.2, 49.0, 300.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
+                    let mut d = start(4.0);
+                    for _ in 0..(9.0 / v * hz) as usize {
+                        d.update(1.0 / hz, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut g, &t, true, DRONE_SPECS[c]);
+                    }
+                    post += behind(&d) as i32;
+                }
+            }
+            println!("THROUGH {hz:4} fps {v:3} m/s: wall {wall}/{n} (stopped but not crashed {quiet}) trunk {tree}/{n} post {post}/{n}");
+        }
+    }
+    // hands off in the wind
+    for wind in [1.0, 5.0] {
+        for c in [0, 5, 8] {
+            let mut d = quad(c, 100.0, 0.5);
+            d.acro = false;
+            fly(&mut d, &t, 60.0, 60.0, wind, |_, d| { d.pos.y = 100.0; d.vel.y = 0.0; [0.0, 0.0, 0.0, 0.5] });
+            println!("DRIFT class {c}: {:.1} m/s in {:.0} m/s of wind", d.vel.length(), WIND_MS * wind);
+        }
+    }
+    // one arm against a wall end
+    for hz in RATES {
+        for c in [0, 5, 8] {
+            let vis = DRONE_SPECS[c].vis_scale;
+            let mut d = quad(c, 50.0, 0.5);
+            d.vel.z = -3.0;
+            d.pos.z = 300.6;
+            fly(&mut d, &t, hz, 0.7, 0.0, |_, d| { d.collide_aabb_drone(Vec3::new(301.0 + 0.10 * vis, 50.0, 300.0), Vec3::new(1.0, 9.0, 0.15), vis); [0.0, 0.0, 0.0, 0.5] });
+            println!("ARM {hz:4} fps class {c}: nose turned {:6.1} deg, vel {:.1}", d.fwd().angle_between(Vec3::NEG_Z).to_degrees(), d.vel);
+        }
+    }
+    // at rest: on the ground, a slope and a roof
+    let slope = Terrain { h: (0..161 * 161).map(|i| (i % 161) as f32 * 12.5 * 0.3).collect() };
+    for hz in RATES {
+        for (what, terr, roof) in [("ground", &t, false), ("slope", &slope, false), ("roof", &t, true)] {
+            for thr in [0.0, 0.2] {
+                for tilt in [0.0, 0.5] {
+                    let mut d = quad(5, 0.0, 0.0);
+                    d.pos.y = if roof { 21.0 } else { terr.height(300.0, 300.0) + 0.6 };
+                    d.rot = orient(0.0, tilt, 0.3 * tilt);
+                    let (mut a, mut path) = (Vec3::ZERO, 0.0);
+                    fly(&mut d, terr, hz, 6.0, 0.0, |s, d| {
+                        if roof { d.collide_aabb_drone(Vec3::new(300.0, 10.0, 300.0), Vec3::splat(10.0), 0.92) }
+                        if s > 4.0 { path += a.distance(d.pos); }
+                        a = d.pos;
+                        [0.0, 0.0, 0.0, thr]
+                    });
+                    println!("REST {hz:4} fps {what:6} thr {thr} tilt {tilt}: {path:.3} m in 2 s, up {:.2}, crashes {}", d.up().y, d.crashes);
+                }
+            }
+        }
+    }
+    // a wreck on the ground
+    for hz in RATES {
+        let mut d = quad(5, 1.0, 0.5);
+        d.vel = Vec3::new(0.0, -8.0, -20.0);
+        let (mut turned, mut last) = (0.0f32, d.rot);
+        fly(&mut d, &t, hz, 1.4, 0.0, |_, d| { turned += last.angle_between(d.rot); last = d.rot; [0.0; 4] });
+        println!("WRECK {hz:4} fps: slides {:.1} m, turns {:.0} deg", 300.0 - d.pos.z, turned.to_degrees());
+    }
+    // how the same sticks end up
+    for c in [0, 5, 8] {
+        let run = |hz: f32| {
+            let mut d = quad(c, 100.0, 0.5);
+            d.rpm = RPM_IDLE;
+            fly(&mut d, &t, hz, 6.0, 1.0, |s, d| {
+                d.acro = s < 3.0;
+                let k = (s * 2.0 + 1e-3) as i32;
+                [[-0.2, 0.0, 0.1][(k % 3) as usize], [0.3, -0.3][(k % 2) as usize], 0.2, if k % 4 == 0 { 0.8 } else { 0.55 }]
+            });
+            d.pos
+        };
+        let best = run(1920.0);
+        println!("SAME class {c}: {:.0} m flown, off by {}", best.distance(Vec3::new(300.0, 100.0, 300.0)), RATES.map(|h| format!("{:.2} m at {h}", run(h).distance(best))).join(", "));
+    }
+}
+
+// ---- what has to stay true ----
+
+/// The figures at 240 fps before the physics were reworked: what medals and
+/// muscle memory are built on.
+const KNOWN: [[f32; 7]; FIRST_WING] = [
+    [0.397, 12.15, 30.67, 0.500, 1.78, 21.46, 15.33],
+    [0.390, 13.17, 33.04, 0.500, 1.80, 22.26, 16.21],
+    [0.347, 16.25, 41.47, 0.500, 1.54, 23.78, 18.07],
+    [0.354, 17.08, 42.78, 0.500, 1.67, 24.46, 19.06],
+    [0.322, 19.22, 48.52, 0.500, 1.50, 25.24, 20.16],
+    [0.320, 20.40, 47.66, 0.500, 1.73, 26.68, 22.36],
+    [0.431, 17.90, 35.39, 0.500, 3.70, 27.18, 23.45],
+    [0.433, 19.24, 34.85, 0.500, 3.41, 28.32, 25.68],
+    [0.450, 18.53, 24.34, 0.500, 4.83, 30.03, 28.71],
+];
+
+#[test]
+fn quads_keep_their_figures_at_every_frame_rate() {
+    for (c, known) in KNOWN.iter().enumerate() {
+        for hz in RATES {
+            let f = figures(c, hz);
+            for k in 0..7 {
+                assert!((f[k] / known[k] - 1.0).abs() < if k == 4 { 0.04 } else { 0.01 }, "class {c} at {hz} fps, figure {k}: {f:?}, known as {known:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_same_sticks_fly_the_same_way_at_every_frame_rate() {
+    let t = flat();
+    for c in 0..FIRST_WING {
+        let run = |hz: f32| {
+            let mut d = quad(c, 100.0, 0.5);
+            d.rpm = RPM_IDLE;
+            fly(&mut d, &t, hz, 6.0, 1.0, |s, d| {
+                d.acro = s < 3.0;
+                let k = (s * 2.0 + 1e-3) as i32;
+                [[-0.2, 0.0, 0.1][(k % 3) as usize], [0.3, -0.3][(k % 2) as usize], 0.2, if k % 4 == 0 { 0.8 } else { 0.55 }]
+            });
+            d.pos
+        };
+        let fine = run(1920.0);
+        for hz in RATES {
+            assert!(run(hz).distance(fine) < 0.35, "class {c} at {hz} fps: {} m off", run(hz).distance(fine));
+        }
+    }
+}
+
+#[test]
+fn a_fall_with_idle_motors_ends_in_a_crash_at_every_frame_rate() {
+    let t = flat();
+    for hz in RATES {
+        for k in 0..20 {
+            let mut d = quad(5, 5.0 + k as f32 * 0.05, 0.0);
+            fly(&mut d, &t, hz, 1.4, 0.0, |_, _| [0.0; 4]);
+            assert_eq!(d.crashes, 1, "from {} m at {hz} fps", 5.0 + k as f32 * 0.05);
+        }
+    }
+}
+
+#[test]
+fn a_wreck_comes_to_rest_the_same_way_at_every_frame_rate() {
+    let t = flat();
+    let run = |hz: f32| {
+        let mut d = quad(5, 1.0, 0.5);
+        d.vel = Vec3::new(0.0, -8.0, -20.0);
+        let (mut turned, mut last) = (0.0f32, d.rot);
+        fly(&mut d, &t, hz, 1.4, 0.0, |_, d| { turned += last.angle_between(d.rot); last = d.rot; [0.0; 4] });
+        assert!(d.crash_t > 0.0 && d.vel.length() < 0.5);
+        (300.0 - d.pos.z, turned)
+    };
+    let (far, turned) = run(1920.0);
+    for hz in RATES {
+        let (f, a) = run(hz);
+        assert!((f - far).abs() < 0.5 && (a - turned).abs() < 0.3, "{hz} fps: slides {f} m of {far}, turns {a} rad of {turned}");
+    }
+}
+
+#[test]
+fn takes_off_as_soon_at_every_frame_rate() {
+    let t = flat();
+    for c in 0..FIRST_WING {
+        let height = |hz: f32| {
+            let mut d = quad(c, 0.06 * DRONE_SPECS[c].vis_scale, 0.0);
+            fly(&mut d, &t, hz, 1.0, 0.0, |_, _| [0.0, 0.0, 0.0, 0.6]);
+            d.pos.y
+        };
+        let fine = height(960.0);
+        assert!(fine > 1.5, "class {c}: {fine} m after a second");
+        for hz in RATES {
+            assert!((height(hz) / fine - 1.0).abs() < 0.04, "class {c} at {hz} fps: {} m of {fine}", height(hz));
+        }
+    }
+}
+/// Fly at something at z = 300 from 4 m away and say where it ends.
+fn ram(class: usize, hz: f32, v: f32, shift: f32, gates: &mut [Gate], mut hit: impl FnMut(&mut Drone, f32)) -> Drone {
+    let t = flat();
+    let mut d = quad(class, 50.0, 0.5);
+    d.pos.z = 304.0 + shift * v / hz;
+    d.vel.z = -v;
+    for _ in 0..(9.0 / v * hz) as usize {
+        d.update(1.0 / hz, 0.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], gates, &t, true, DRONE_SPECS[class]);
+        hit(&mut d, DRONE_SPECS[class].vis_scale);
+    }
+    d
+}
+
+#[test]
+fn nothing_solid_lets_a_fast_quad_through() {
+    let stopped = |d: &Drone, what: &str, hz: f32, v: f32| {
+        // a wreck may fall past a post
+        let past = if what == "gate post" { 0.0 } else { 299.0 };
+        assert!(d.crashes == 1 && d.pos.z > past && d.pos.y < 51.5, "{what} at {hz} fps and {v} m/s: {} crashes, at {}", d.crashes, d.pos);
+    };
+    for c in [0, 5, 8] {
+        for hz in RATES {
+            for v in [15.0f32, 30.0, 50.0] {
+                for k in 0..7 {
+                    let shift = k as f32 / 7.0;
+                    let d = ram(c, hz, v, shift, &mut [], |d, vis| d.collide_aabb_drone(Vec3::new(300.0, 50.0, 300.0), Vec3::new(5.0, 9.0, 0.15), vis));
+                    stopped(&d, "wall", hz, v);
+                    let mut o = Obstacle::new(Vec3::new(300.0, 49.0, 300.0), 2.6, Species::Pine);
+                    o.hp = f32::INFINITY;
+                    let d = ram(c, hz, v, shift, &mut [], |d, vis| {
+                        let was = d.vel;
+                        // as the main loop does it
+                        if o.collide_drone(d, vis) && (d.vel - was).length() > CRASH_GROUND_V {
+                            d.crash((d.vel - was).length(), Vec3::Z);
+                        }
+                    });
+                    stopped(&d, "tree", hz, v);
+                    let mut g = [Gate { c: Vec3::new(302.2, 49.0, 300.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
+                    stopped(&ram(c, hz, v, shift, &mut g, |_, _| ()), "gate post", hz, v);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn flying_past_a_wall_touches_nothing_and_grazing_it_slides_along() {
+    for hz in RATES {
+        let wall = |d: &mut Drone, vis: f32| d.collide_aabb_drone(Vec3::new(302.0, 50.0, 300.0), Vec3::new(1.5, 9.0, 3.0), vis);
+        let mut free = ram(5, hz, 30.0, 0.0, &mut [], |_, _| ());
+        let by = ram(5, hz, 30.0, 0.0, &mut [], wall);
+        assert_eq!((by.pos, by.crashes), (free.pos, 0));
+        // 1.5 m/s sideways into it is a bump, not a stop
+        let t = flat();
+        let mut d = quad(5, 50.0, 0.5);
+        (d.pos, d.vel) = (Vec3::new(300.2, 50.0, 302.5), Vec3::new(1.5, 0.0, -30.0));
+        free.vel = d.vel;
+        fly(&mut d, &t, hz, 0.15, 0.0, |_, d| { wall(d, 0.92); [0.0, 0.0, 0.0, 0.5] });
+        assert!(d.crashes == 0 && d.vel.x < 0.0 && d.vel.z < -24.0 && d.pos.z < 299.0, "{hz} fps: {} at {}", d.vel, d.pos);
+    }
+}
+
+#[test]
+fn a_quad_can_take_off_from_every_pad() {
+    let ws: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    for e in &ws {
+        for course in course_list(e) {
+            let mut w = load(&e.world, (course != "FREESTYLE").then_some(course.as_str()));
+            for c in [0, 5, 8] {
+                let mut s = Sim::new(c, &w);
+                s.wait(&mut w);
+                let y = s.d.pos.y;
+                s.d.acro = false;
+                // the first metre: some start in a tunnel with a low roof
+                for _ in 0..60 {
+                    if s.d.pos.y <= y + 1.0 {
+                        s.frame(&mut w, 1.0 / 60.0, [0.0, 0.0, 0.0, 0.6], 0.0, [1.0; 3]);
+                    }
+                }
+                assert!(s.d.pos.y > y + 1.0 && s.d.crashes == 0, "{} {course} class {c}: from {y} to {}, {} crashes", e.world, s.d.pos.y, s.d.crashes);
+            }
+        }
+    }
+    voxel::leave();
+}
+
+#[test]
+fn a_propeller_is_pushed_off_an_edge_the_same_way_all_over_the_map() {
+    let t = flat();
+    for at in [Vec3::new(0.0, 5.0, 0.0), Vec3::new(300.0, 50.0, 300.0), Vec3::new(-771.3, 31.7, 613.9), Vec3::new(1003.7, 80.1, -1207.3)] {
+        for c in [0, 5, 8] {
+            let vis = DRONE_SPECS[c].vis_scale;
+            // the right front propeller reaches 2.5 cm (at size 1) over the edge
+            let edge = (QUAD_ARM * std::f32::consts::FRAC_1_SQRT_2 + PROP_R - 0.025) * vis;
+            let hub_z = -QUAD_ARM * std::f32::consts::FRAC_1_SQRT_2 * vis;
+            // how fast the hub that touches is still going in
+            let tip = |d: &Drone| (d.vel + (d.rot * d.spin).cross(d.prop_centers(vis)[1] - d.pos)).x;
+            for turn in 0..8 {
+                let mut d = quad(c, 0.0, 0.5);
+                d.pos = at + Vec3::new(0.0, turn as f32 * 0.013, turn as f32 * 0.017);
+                d.vel = Vec3::X;
+                let mut post = quad(c, 0.0, 0.5);
+                (post.pos, post.vel) = (d.pos, d.vel);
+                let (wall, h) = (Vec3::new(at.x + edge + 1.0, at.y, d.pos.z + hub_z), Vec3::new(1.0, 4.0, 0.02 * vis));
+                d.collide_aabb_drone(wall, h, vis);
+                let moved = d.pos.x - at.x;
+                assert!(moved < -0.015 * vis && moved > -0.05 * vis && tip(&d) < 0.1, "class {c} at {at}: wall moves it {moved}, {} m/s", tip(&d));
+                // the same with the post of a gate
+                let mut g = [Gate { c: Vec3::new(at.x + edge + BAR_R - 2.2, at.y - 1.0, d.pos.z + hub_z), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
+                post.collide_gates(&mut g, &t, vis);
+                let moved = post.pos.x - at.x;
+                assert!(moved < -0.015 * vis && moved > -0.05 * vis && tip(&post) < 0.1, "class {c} at {at}: post moves it {moved}, {} m/s", tip(&post));
+            }
+        }
+    }
+}
+
+/// Fly past the end of a wall with one arm in its way and say how far that
+/// turns the quad at most.
+fn clip(class: usize, hz: f32, v: f32, left: bool, shift: f32) -> (f32, Drone) {
+    let t = flat();
+    let vis = DRONE_SPECS[class].vis_scale;
+    let side = if left { -1.0 } else { 1.0 };
+    let mut d = quad(class, 50.0, HOVER_TRM * 0.7);
+    d.vel.z = -v;
+    d.pos.z = 300.7 + shift * v / hz;
+    let mut most = 0.0f32;
+    fly(&mut d, &t, hz, 0.7 / v + 0.25, 0.0, |_, d| {
+        d.collide_aabb_drone(Vec3::new(300.0 + side * (1.0 + 0.08 * vis), 50.0, 300.0), Vec3::new(1.0, 9.0, 0.15), vis);
+        most = most.max(d.fwd().angle_between(Vec3::NEG_Z));
+        [0.0, 0.0, 0.0, 0.4]
+    });
+    (most.to_degrees(), d)
+}
+
+#[test]
+fn an_arm_that_hits_turns_the_quad_about_it() {
+    for c in [0, 5, 6, 8] {
+        let mean = |hz: f32, v: f32| (0..8).map(|k| clip(c, hz, v, false, k as f32 / 8.0).0).sum::<f32>() / 8.0;
+        let fine = mean(960.0, 2.0);
+        println!("class {c}: turned {:.0} deg at 1 m/s, {fine:.0} at 2, {}", mean(960.0, 1.0), RATES.map(|h| format!("{:.0} at {h}", mean(h, 2.0))).join(", "));
+        assert!((15.0..90.0).contains(&fine), "class {c}: turned {fine} deg");
+        for hz in RATES {
+            assert!((mean(hz, 2.0) - fine).abs() < 0.25 * fine, "class {c} at {hz} fps: {} deg, {fine} in fine steps", mean(hz, 2.0));
+        }
+        // the arm that hit stays behind: right arm, nose to the right
+        let (_, r) = clip(c, 240.0, 2.0, false, 0.0);
+        let (_, l) = clip(c, 240.0, 2.0, true, 0.0);
+        assert!(r.fwd().x > 0.1 && l.fwd().x < -0.1, "class {c}: noses at {} and {}", r.fwd(), l.fwd());
+        // and it is over soon
+        assert!(r.spin.length() < 1.5, "class {c}: still spins at {}", r.spin);
+        // both arms at once: straight back
+        let vis = DRONE_SPECS[c].vis_scale;
+        let mut d = quad(c, 50.0, 0.4);
+        (d.pos.z, d.vel.z) = (300.7, -2.0);
+        fly(&mut d, &flat(), 240.0, 0.5, 0.0, |_, d| { d.collide_aabb_drone(Vec3::new(300.0, 50.0, 300.0), Vec3::new(4.0, 9.0, 0.15), vis); [0.0, 0.0, 0.0, 0.4] });
+        assert!(d.vel.z > 0.0 && d.fwd().x.abs() < 0.1, "class {c}: {} facing {}", d.vel, d.fwd());
+    }
+}

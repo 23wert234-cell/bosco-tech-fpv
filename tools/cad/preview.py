@@ -6,11 +6,12 @@ Several models or a yaw/frame list (yaw=35,145,250) make a contact sheet.
 Shading follows src/airframe.rs.
 """
 import math
-import struct
 import sys
 
 import numpy as np
 from PIL import Image
+
+import baf
 
 COL = np.array([[.11, .11, .13], [.19, .20, .23], [.95, .42, .10], [.20, .95, .65], [.72, .74, .78], [.78, .44, .16], [.08, .24, .16], [.07, .07, .08],
                 [.05, .14, .24], [.66, .68, .71], [.12, .12, .14], [.13, .14, .17], [.92, .92, .94], [.88, .89, .90], [.95, .78, .12], [.10, .12, .15]])
@@ -18,22 +19,8 @@ GLOSS = np.array([.10, .12, .10, 0, .55, .30, .15, .06, .9, .55, .2, .12, .12, .
 
 
 def load(path):
-    b = open(path, "rb").read()
-    assert b[:4] == b"BAF1"
-    at, parts = 8, []
-    for _ in range(struct.unpack_from("<I", b, 4)[0]):
-        name = b[at:at + 24].rstrip(b"\0").decode().split(".")[0]
-        mat, = struct.unpack_from("<I", b, at + 24)
-        h = struct.unpack_from("<7f", b, at + 28)
-        nv, nt = struct.unpack_from("<2I", b, at + 56)
-        at += 64
-        raw = np.frombuffer(b, np.uint8, nv * 16, at).reshape(nv, 16)
-        v = raw[:, :12].copy().view("<f4").reshape(nv, 3).astype(float)
-        n = raw[:, 12:15].copy().view(np.int8).astype(float) / 127
-        t = np.frombuffer(b, "<u2", nt * 3, at + nv * 16).reshape(nt, 3).astype(int)
-        at += nv * 16 + nt * 6
-        parts.append((name, mat, np.array(h[:3]), np.array(h[3:6]), h[6], v, n, t))
-    return parts
+    return [(name.split(".")[0], mat, np.array(h[:3]), np.array(h[3:6]), h[6], v[:, :12].copy().view("<f4").reshape(-1, 3).astype(float),
+             v[:, 12:].copy().view(np.int8).astype(float) / 127, t) for name, mat, h, v, t in baf.load(path)]
 
 
 def rx(a):

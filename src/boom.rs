@@ -8,6 +8,9 @@
 //! light share a draw call.
 use super::*;
 
+/// `menu_sub` of OPTIONS > EXPLOSIONS
+pub const MENU: usize = loadout::KAMIKAZE + 1;
+
 // ---- types ----
 
 /// Ids are stable: they are saved and fit into one byte of a message.

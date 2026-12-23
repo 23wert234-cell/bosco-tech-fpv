@@ -28,8 +28,6 @@ enum DrawSource {
     Retained(BufferId, BufferId),
     /// retained vertices, indices streamed this frame
     RetainedVertices(BufferId),
-    /// no geometry: reset depth to the far plane inside a framebuffer rect
-    ClearDepth(i32, i32, i32, i32),
 }
 
 struct DrawCall {
@@ -787,8 +785,7 @@ impl QuadGl {
                 (screen_width as u32, screen_height as u32)
             };
 
-            let is_clear = matches!(dc.source, DrawSource::ClearDepth(..));
-            if pipeline.wants_screen_texture && !is_clear {
+            if pipeline.wants_screen_texture {
                 if open_pass.take().is_some() {
                     ctx.end_render_pass();
                 }
@@ -808,16 +805,6 @@ impl QuadGl {
                 open_pass = Some(dc.render_pass);
                 // the scissor test is switched on by apply_pipeline
                 applied = None;
-            }
-
-            if let DrawSource::ClearDepth(x, y, w, h) = dc.source {
-                // scissoring (needed for the rect) is enabled by apply_pipeline
-                ctx.apply_pipeline(&pipeline.pipeline);
-                ctx.apply_scissor_rect(x, y, w, h);
-                ctx.clear(None, Some(1.0), None);
-                applied = None;
-                dc.source = DrawSource::Stream;
-                continue;
             }
 
             let bindings = self.bindings.as_mut().unwrap();
@@ -1100,12 +1087,6 @@ impl QuadGl {
         self.push_draw_call(DrawSource::RetainedVertices(vertex_buffer))
             .indices_count = indices.len();
         self.batch_index_buffer.extend_from_slice(indices);
-    }
-
-    /// Queue a depth reset (to the far plane) of a framebuffer rect, origin
-    /// bottom left, in order with the surrounding draws.
-    pub fn clear_depth_rect(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        self.push_draw_call(DrawSource::ClearDepth(x, y, w, h));
     }
 
     pub fn delete_pipeline(&mut self, pipeline: GlPipeline) {

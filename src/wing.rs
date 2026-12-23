@@ -8,7 +8,7 @@ use super::*;
 const RHO: f32 = 1.225;
 /// longest physics step: 1/480 s keeps the fastest moment (roll damping of
 /// the racer in a dive) far from the stability limit
-const STEP: f32 = 1.0 / 480.0;
+pub const STEP: f32 = 1.0 / 480.0;
 /// full-stick rates; what the aircraft really does is up to the surfaces
 const RATE_ROLL: f32 = 540f32.to_radians();
 const RATE_PITCH: f32 = 300f32.to_radians();
@@ -20,6 +20,8 @@ const CLIMB_MAX: f32 = 35f32.to_radians();
 pub const CAM_TILTS: [f32; 6] = [0.0, 3.0, 6.0, 9.0, 12.0, 18.0];
 /// the MOTOR KV option by effect: the quad figures would be wrong here
 pub const KV_NAMES: [&str; 3] = ["CRUISE", "STOCK", "RACE"];
+/// no aircraft gets faster than this, whatever happens to it
+const V_MAX: f32 = 90.0;
 /// throttle that releases the launcher
 const LAUNCH_THR: f32 = 0.35;
 const LAUNCH_ACC: f32 = 45.0;
@@ -133,6 +135,11 @@ pub struct Size {
 }
 
 pub fn size(class: usize) -> Size {
+    static SIZES: std::sync::OnceLock<[Size; WINGS.len()]> = std::sync::OnceLock::new();
+    SIZES.get_or_init(|| std::array::from_fn(|i| measure(FIRST_WING + i)))[class.saturating_sub(FIRST_WING).min(WINGS.len() - 1)]
+}
+
+fn measure(class: usize) -> Size {
     let half = wing_model::half_size(class).unwrap_or(Vec3::new(wing(class).span * 0.5, 0.05, 0.3));
     let (lo, hi) = wing_model::bounds(class).unwrap_or((-half, half));
     Size { half: half.x, belly: half.y, nose: -lo.z, tail: hi.z }
@@ -258,7 +265,7 @@ pub struct State {
     /// just respawned in the air
     fresh: bool,
     /// where the last frame's sweep of the hitbox started
-    prev: Vec3,
+    pub prev: Vec3,
     /// demo pilot: flying round for another approach
     around: bool,
 }
@@ -281,34 +288,57 @@ pub fn wind_at(pos: Vec3, gust: Vec3, wind_mult: f32, terr: &Terrain) -> Vec3 {
     v + Vec3::Y * ((v.x * gx + v.z * gz) * (-agl / 30.0).exp()).clamp(-1.5, 4.0)
 }
 
-/// Forces (N) and moments (Nm, as a rotation vector) in body axes for a
-/// velocity `v` through the air. `jet`: extra dynamic pressure at the tail.
-fn aero(s: &WingSpec, cd_k: f32, v: Vec3, w: Vec3, [ail, elev, rud]: [f32; 3], jet: f32) -> (Vec3, Vec3, f32, f32) {
-    let sp = v.length().max(0.01);
-    let q = 0.5 * RHO * sp * sp;
-    let a = (-v.y).atan2(-v.z);
-    let sb = v.x / sp;
-    let cb2 = 1.0 - sb * sb;
-    let (cl, cd, st) = s.polar(a);
-    let dir = v / sp;
-    let lift = Vec3::X.cross(dir).normalize_or(Vec3::Y);
-    let force = lift * (q * s.area * cl * cb2)
-        - dir * (q * s.area * (cd + s.cd0 * (cd_k - 1.0)))
-        - Vec3::X * (q * s.area * s.cyb * sb);
-    // damping terms: q * rate * length / 2V without the division
-    let qd = 0.25 * RHO * sp;
-    let (b, c) = (s.span, s.chord());
-    let qt = q * cb2 + jet;
-    let (p, r) = (-w.z, -w.y);
-    let pitch = q * s.area * c * (-s.cma * (a - 0.05).sin() - s.brk * st * a.signum())
-        + qt * s.area * c * s.cmde * elev
-        - (qd + 0.5 * jet / sp.max(8.0)) * s.area * c * c * s.cmq * w.x;
-    let side = (sb * 8.0 + p * 0.5).tanh();
-    let roll = s.area * b * (q * s.helix * s.clp * (1.0 - 0.55 * st) * ail - q * s.clb * sb + q * s.drop * st * side)
-        + qd * s.area * b * b * (-s.clp * (1.0 - 1.05 * st) * p + 0.25 * cl * r);
-    let yaw = s.area * b * (q * s.cnb * sb + qt * s.cnb * s.rud_beta * rud - q * s.adverse * cl * ail)
-        - (qd + 0.5 * jet / sp.max(8.0)) * s.area * b * b * s.cnr * r;
-    (force, Vec3::new(pitch, -yaw, -roll), a, st)
+/// The air at the aircraft in body axes, with everything about it that takes
+/// trigonometry: a step needs it for the rates, the surfaces and the forces.
+struct Flow {
+    v: Vec3,
+    sp: f32,
+    q: f32,
+    /// sine of the sideslip angle, cosine squared
+    sb: f32,
+    cb2: f32,
+    alpha: f32,
+    cl: f32,
+    cd: f32,
+    stall: f32,
+    /// which wing drops in a stall
+    side: f32,
+}
+
+impl Flow {
+    fn new(s: &WingSpec, v: Vec3, w: Vec3) -> Flow {
+        let sp = v.length().max(0.01);
+        let sb = v.x / sp;
+        let alpha = (-v.y).atan2(-v.z);
+        let (cl, cd, stall) = s.polar(alpha);
+        Flow { v, sp, q: 0.5 * RHO * sp * sp, sb, cb2: 1.0 - sb * sb, alpha, cl, cd, stall, side: (sb * 8.0 + -w.z * 0.5).tanh() }
+    }
+    /// Force (N) in body axes.
+    fn force(&self, s: &WingSpec, cd_k: f32) -> Vec3 {
+        let dir = self.v / self.sp;
+        let lift = Vec3::X.cross(dir).normalize_or(Vec3::Y);
+        lift * (self.q * s.area * self.cl * self.cb2)
+            - dir * (self.q * s.area * (self.cd + s.cd0 * (cd_k - 1.0)))
+            - Vec3::X * (self.q * s.area * s.cyb * self.sb)
+    }
+    /// Moments (Nm, as a rotation vector) in body axes. `jet`: extra dynamic
+    /// pressure at the tail.
+    fn moment(&self, s: &WingSpec, w: Vec3, [ail, elev, rud]: [f32; 3], jet: f32) -> Vec3 {
+        let Flow { sp, q, sb, cb2, alpha: a, cl, stall: st, side, .. } = *self;
+        // damping terms: q * rate * length / 2V without the division
+        let qd = 0.25 * RHO * sp;
+        let (b, c) = (s.span, s.chord());
+        let qt = q * cb2 + jet;
+        let (p, r) = (-w.z, -w.y);
+        let pitch = q * s.area * c * (-s.cma * (a - 0.05).sin() - s.brk * st * a.signum())
+            + qt * s.area * c * s.cmde * elev
+            - (qd + 0.5 * jet / sp.max(8.0)) * s.area * c * c * s.cmq * w.x;
+        let roll = s.area * b * (q * s.helix * s.clp * (1.0 - 0.55 * st) * ail - q * s.clb * sb + q * s.drop * st * side)
+            + qd * s.area * b * b * (-s.clp * (1.0 - 1.05 * st) * p + 0.25 * cl * r);
+        let yaw = s.area * b * (q * s.cnb * sb + qt * s.cnb * s.rud_beta * rud - q * s.adverse * cl * ail)
+            - (qd + 0.5 * jet / sp.max(8.0)) * s.area * b * b * s.cnr * r;
+        Vec3::new(pitch, -yaw, -roll)
+    }
 }
 
 fn inertia(s: &WingSpec, mass: f32) -> Vec3 {
@@ -325,7 +355,8 @@ fn alpha_for(s: &WingSpec, mass: f32, n: f32, v: f32) -> f32 {
 /// Stick commands to body rates (nose up, nose right, roll right).
 /// Acro: the sticks are rates. Angle: roll (and yaw) command a bank, pitch a
 /// climb angle, turns are coordinated and slow flight is protected.
-fn want_rates(d: &Drone, s: &WingSpec, mass: f32, vb: Vec3, [pitch, roll, yaw]: [f32; 3], rate: [f32; 3]) -> [f32; 3] {
+fn want_rates(d: &Drone, s: &WingSpec, mass: f32, air: &Flow, [pitch, roll, yaw]: [f32; 3], rate: [f32; 3]) -> [f32; 3] {
+    let vb = air.v;
     let v = vb.length().max(3.0);
     let inv = d.rot.conjugate();
     let down = inv * Vec3::NEG_Y;
@@ -333,9 +364,9 @@ fn want_rates(d: &Drone, s: &WingSpec, mass: f32, vb: Vec3, [pitch, roll, yaw]: 
     let ball = (G * down.x - d.wing.w.z * -vb.y) / v;
     // past the stall more elevator only digs the hole deeper: acro stops in
     // the mush, where letting go is enough to recover, angle short of it
-    let (a, lim) = ((-vb.y).atan2(-vb.z), s.a_stall() * if d.acro { 1.25 } else { 0.95 });
+    let (a, lim) = (air.alpha, s.a_stall() * if d.acro { 1.25 } else { 0.95 });
     // the angle of attack grows with what the nose turns faster than the path
-    let path = (0.5 * RHO * v * v * s.area * s.polar(a).0 / mass + G * down.y) / v;
+    let path = (0.5 * RHO * v * v * s.area * air.cl / mass + G * down.y) / v;
     let safe = |q: f32| if vb.length() > 5.0 { q.min(path + (lim - a) * 9.0).max(path - (lim + a) * 9.0) } else { q };
     if d.acro {
         return [safe(pitch * RATE_PITCH * rate[1]), ball.clamp(-3.0, 3.0), roll * RATE_ROLL * rate[0]];
@@ -364,12 +395,10 @@ fn want_rates(d: &Drone, s: &WingSpec, mass: f32, vb: Vec3, [pitch, roll, yaw]: 
 /// Deflections that would give the wanted rates, as far as the surfaces go:
 /// the model is inverted for a first-order response, so the aircraft holds
 /// its attitude at any speed and simply runs out of authority when slow.
-fn surfaces(s: &WingSpec, mass: f32, vb: Vec3, w: Vec3, jet: f32, want: [f32; 3], rud_stick: f32) -> [f32; 3] {
+fn surfaces(s: &WingSpec, mass: f32, air: &Flow, w: Vec3, jet: f32, want: [f32; 3], rud_stick: f32) -> [f32; 3] {
     let i = inertia(s, mass);
-    let sp = vb.length().max(0.01);
-    let q = 0.5 * RHO * sp * sp;
-    let sb = vb.x / sp;
-    let (_, m0, _, st) = aero(s, 1.0, vb, w, [0.0; 3], jet);
+    let Flow { q, sb, stall: st, .. } = *air;
+    let m0 = air.moment(s, w, [0.0; 3], jet);
     let ap = (want[0] - w.x) * 14.0;
     let ay = (want[1] + w.y) * 6.0 + sb * 20.0;
     let ar = (want[2] + w.z) * 16.0;
@@ -418,6 +447,10 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
     let i = inertia(s, spec.mass);
     let n = (dt / STEP).ceil().max(1.0);
     let h = dt / n;
+    // no ground anywhere the airframe can get to in this frame
+    let size = size(d.class);
+    let reach = 2.0 * size.half.max(size.nose) + 0.4 + V_MAX * dt;
+    let high = d.wing.phase != Phase::Bungee && d.pos.y - terr.peak(d.pos.x, d.pos.z, reach) > reach;
     for _ in 0..n as usize {
         if d.wing.phase == Phase::Bungee {
             let dir = Quat::from_axis_angle(d.rot * Vec3::X, -alpha_for(s, spec.mass, 1.0, LAUNCH_K * d.wing.vs)) * d.fwd();
@@ -437,9 +470,10 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
             // both sideways sticks steer, the wings stay level
             sticks = [sticks[0], 0.0, (sticks[2] - sticks[1]).clamp(-1.0, 1.0)];
         }
-        let want = want_rates(d, s, spec.mass, vb, sticks, rate);
+        let flow = Flow::new(s, vb, d.wing.w);
+        let want = want_rates(d, s, spec.mass, &flow, sticks, rate);
         let rud_stick = if d.acro { (-sticks[2]).clamp(-1.0, 1.0) } else { 0.0 };
-        let mut cmd = surfaces(s, spec.mass, vb, d.wing.w, jet, want, rud_stick);
+        let mut cmd = surfaces(s, spec.mass, &flow, d.wing.w, jet, want, rud_stick);
         if s.wheels && d.wing.ground {
             // rolling, the pedals steer; no turning into the wind
             cmd[2] = (-sticks[2]).clamp(-1.0, 1.0);
@@ -448,7 +482,8 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
         d.ail += (cmd[0] - d.ail) * k;
         d.elev += (cmd[1] - d.elev) * k;
         d.rud += (cmd[2] - d.rud) * k;
-        let (mut f, m, a, st) = aero(s, cd_k, vb, d.wing.w, [d.ail, d.elev, d.rud], jet);
+        let m = flow.moment(s, d.wing.w, [d.ail, d.elev, d.rud], jet);
+        let mut f = flow.force(s, cd_k);
         f.z -= t;
         d.wing.w += m / i * h;
         if d.damaged {
@@ -460,12 +495,16 @@ pub fn fly(d: &mut Drone, dt: f32, sticks: [f32; 3], wind_mult: f32, rate: [f32;
         d.wing.w = d.wing.w.clamp_length_max(25.0);
         d.rot = (d.rot * Quat::from_scaled_axis(d.wing.w * h)).normalize();
         d.vel += (d.rot * (f / spec.mass) - Vec3::Y * G) * h;
-        d.vel = d.vel.clamp_length_max(90.0);
+        d.vel = d.vel.clamp_length_max(V_MAX);
         d.pos += d.vel * h;
-        d.wing.alpha = a;
-        d.wing.stall = st;
+        d.wing.alpha = flow.alpha;
+        d.wing.stall = flow.stall;
         d.wing.air = vb.length();
-        touch_ground(d, s, terr, h);
+        if high {
+            d.wing.ground = false;
+        } else {
+            touch_ground(d, s, terr, h);
+        }
         if d.crash_t > 0.0 {
             break;
         }
@@ -899,6 +938,10 @@ pub fn collide_aabb(d: &mut Drone, c: Vec3, h: Vec3) {
 
 /// The blocks of Block World.
 pub fn collide_blocks(d: &mut Drone) {
+    let m = Vec3::splat(reach(d.class));
+    if voxel::is_free(d.pos.min(d.wing.prev) - m, d.pos.max(d.wing.prev) + m) {
+        return;
+    }
     let hit = sweep(d, |a, b, r| samples(a, b).find_map(|p| voxel::push_out(p, r).map(|(n, pen)| (n, pen, p))));
     if let Some((n, tip, lever)) = hit {
         strike(d, n, tip, lever);
@@ -916,8 +959,11 @@ fn closest(a: Vec3, b: Vec3, c: Vec3, e: Vec3) -> (Vec3, Vec3) {
 }
 
 pub fn collide_gates(d: &mut Drone, gates: &mut [Gate], terr: &Terrain) {
+    let reach = reach(d.class) + BAR_R;
     for g in gates.iter_mut() {
-        if (g.c - d.pos).length_squared() > 15.0 * 15.0 {
+        // the frame is flat: on this frame's way it has to come within reach
+        let (now, was) = (g.side_of(d.pos), g.side_of(d.wing.prev));
+        if (g.c - d.pos).length_squared() > 15.0 * 15.0 || now.min(was) > reach || now.max(was) < -reach {
             continue;
         }
         let bars = g.bars(terr);
@@ -1224,7 +1270,7 @@ pub fn draw_launcher(d: &Drone, terr: &Terrain) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A quad flight through gates, wind, ground and a wall, as numbers.
@@ -1250,20 +1296,33 @@ mod tests {
         [d.pos.x, d.pos.y, d.pos.z, d.vel.x, d.vel.y, d.vel.z, d.rot.x, d.rot.w, d.soc, d.crashes as f32]
     }
 
-    /// recorded before the wings were added
+    /// Prints the table of `quads_fly_exactly_as_before` after a wanted change
+    /// of the quads' physics.
+    #[test]
+    #[ignore = "recorder"]
+    fn record_quad_flights() {
+        for class in [0, 3, 5, 6, 8] {
+            for hz in [60.0, 144.0] {
+                println!("            ({class}, {hz:.1}, {:?}),", quad_flight(class, 1.0 / hz));
+            }
+        }
+    }
+
+    /// recorded before the wings were added, and again with each wanted change
+    /// of the quads' physics
     #[test]
     fn quads_fly_exactly_as_before() {
         const WAS: [(usize, f32, [f32; 10]); 10] = [
-            (0, 60.0, [-30.814896, -3.416414, -5.217473, 0.010165627, -0.0008200705, -0.05412758, -0.060355626, 0.62192166, 0.9955538, 1.0]),
-            (0, 144.0, [-32.406864, -3.3002005, -4.485153, 0.012195382, -0.0009280704, -0.057159845, -0.06091431, 0.62276167, 0.9955352, 1.0]),
-            (3, 60.0, [-38.539127, -2.740961, -13.360663, -2.7569394, 0.32066137, -1.862841, -0.6142848, 0.18169543, 0.99550235, 2.0]),
-            (3, 144.0, [-46.83131, -1.8991189, -12.369665, 0.21358551, -0.02304712, -0.09920895, -0.16065812, 0.37505698, 0.9955594, 2.0]),
-            (5, 60.0, [-60.137825, -0.5391365, -15.613995, -7.127838, 0.69669557, -2.4627867, -0.91495264, -0.10363628, 0.97540194, 2.0]),
-            (5, 144.0, [-60.263996, -0.5728966, -12.881314, -0.12264194, 0.011907663, -0.16869493, -0.16420296, 0.5354099, 0.9751665, 2.0]),
-            (6, 60.0, [-26.083048, -3.719796, 2.6214418, 0.038387578, -0.003097102, -0.030920332, -0.044711325, 0.51397794, 0.97610724, 1.0]),
-            (6, 144.0, [-25.74529, -3.7444756, 3.2790306, 0.0427281, -0.00325194, -0.029479688, -0.04381802, 0.50331676, 0.9758742, 1.0]),
-            (8, 60.0, [-18.703896, -3.767158, 1.2238599, -0.026776873, 9.0517104e-5, -0.023953855, -0.044376045, 0.47796276, 0.9403622, 1.0]),
-            (8, 144.0, [-15.61244, -3.7766106, -0.25821322, -0.02680169, 8.5454434e-5, -0.02292779, -0.043556433, 0.4696751, 0.9421499, 1.0]),
+            (0, 60.0, [-7.381338, -3.5293913, 0.56253976, -0.124237254, -0.008595109, -0.021692589, -0.04802607, 0.5036599, 0.99575293, 1.0]),
+            (0, 144.0, [-6.8524537, -3.4932616, -0.1258584, -0.124856375, -0.008619123, -0.023440197, -0.048555102, 0.5090518, 0.99573165, 1.0]),
+            (3, 60.0, [-34.67843, -3.098596, -14.684733, 0.16581002, -0.028593654, -0.095842205, -0.30309924, 0.4563056, 0.9957037, 2.0]),
+            (3, 144.0, [-34.93805, -3.0799263, -12.693664, 0.16662745, -0.025982274, -0.094504304, -0.29836327, 0.40063605, 0.9957171, 2.0]),
+            (5, 60.0, [-50.663082, -1.4185939, -19.034908, -0.29661092, 0.013516347, -0.30585432, -0.32741868, 0.529701, 0.97655565, 2.0]),
+            (5, 144.0, [-50.3722, -1.4457353, -18.51244, -0.21626285, 0.00827233, -0.2649378, -0.32511687, 0.5096364, 0.9765602, 2.0]),
+            (6, 60.0, [-31.026308, -3.3589656, 2.6414838, 0.11097302, -0.008202306, 0.021609806, -0.004925139, 0.14564013, 0.9760248, 1.0]),
+            (6, 144.0, [-31.067377, -3.355972, 2.6998172, 0.109346956, -0.008066092, 0.020878904, -0.0054857573, 0.15515542, 0.9758751, 1.0]),
+            (8, 60.0, [-23.912386, -3.7512286, -2.1502566, 0.02231311, -6.909575e-5, 0.01747217, -0.013533721, 0.19730225, 0.94142634, 1.0]),
+            (8, 144.0, [-23.846348, -3.7514307, -2.23212, 0.02009389, -6.208941e-5, 0.016364751, -0.014257301, 0.2089681, 0.94146454, 1.0]),
         ];
         for (class, hz, was) in WAS {
             let now = quad_flight(class, 1.0 / hz);
@@ -1667,7 +1726,7 @@ mod tests {
     }
 
     /// A world as the game builds it: ground, pad, buildings and trees.
-    fn world(name: &str, course: &str) -> (Palette, Vec<Gate>, Terrain, Vec<Landmark>, Vec<Prop>, Vec<Obstacle>) {
+    pub(crate) fn world(name: &str, course: &str) -> (Palette, Vec<Gate>, Terrain, Vec<Landmark>, Vec<Prop>, Vec<Obstacle>) {
         let mut pal = palette_for(name);
         pal.open = course == "FREESTYLE";
         pal.seed = course_seed(name, course);
