@@ -7,10 +7,10 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 
 What you get:
 
-- 22 maps: racing circuits and freestyle spots based on real locations, plus
+- 23 maps: racing circuits and freestyle spots based on real locations, plus
   Block World, a map made of one-metre blocks, and three real places built from
-  open survey data: the Landwasser Viaduct, the cliffs of Étretat and Petra
-  ([how they were made, and credits](docs/PLACES.md))
+  open survey data: the Landwasser Viaduct, the cliffs of Étretat and Petra,
+  and a made-up college campus ([how they were made, and credits](docs/PLACES.md))
 - 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes
 - Screenshots, video recording and instant replay, on any key or pad button
