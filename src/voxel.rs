@@ -110,6 +110,15 @@ pub fn floor(p: Vec3) -> Option<f32> {
     })
 }
 
+/// Underside of the first block above a point, at most `r` up.
+pub fn roof(p: Vec3, r: f32) -> Option<f32> {
+    with(|g| {
+        let (x, y, z) = cell(p);
+        (y + 1..=(p.y + r).floor() as i32).find(|&y| g.solid(x, y, z)).map(|y| y as f32)
+    })
+    .flatten()
+}
+
 /// No column within `r` of a spot is higher than this.
 pub fn peak(x: f32, z: f32, r: f32) -> Option<f32> {
     with(|g| {

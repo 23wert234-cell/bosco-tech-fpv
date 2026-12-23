@@ -13,6 +13,7 @@ mod platform;
 #[cfg(target_arch = "wasm32")]
 use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 
+mod aero;
 mod airframe;
 mod bots;
 #[cfg(not(target_arch = "wasm32"))]
@@ -5302,6 +5303,8 @@ struct Drone {
     /// index into DRONE_SPECS; the wings fly, collide and launch differently
     class: usize,
     wing: wing::State,
+    /// ground effect, own and others' wash
+    air: aero::Air,
     /// control surfaces, -1..1: roll right, nose up, nose right
     ail: f32,
     elev: f32,
@@ -5463,7 +5466,7 @@ impl Drone {
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
-            class: 0, wing: wing::State::default(), ail: 0.0, elev: 0.0, rud: 0.0,
+            class: 0, wing: wing::State::default(), air: aero::Air::default(), ail: 0.0, elev: 0.0, rud: 0.0,
         }
     }
 
@@ -5551,6 +5554,7 @@ impl Drone {
         self.vel = Vec3::ZERO;
         self.tumble = Vec3::ZERO;
         self.spin = Vec3::ZERO;
+        self.air.calm();
         self.rpm = RPM_IDLE;
         self.thr_cmd = 0.0;
         self.crash_t = 0.0;
@@ -6022,6 +6026,7 @@ impl Drone {
         // first live frame.
         if self.on_pad && !self.finished {
             self.vel = Vec3::ZERO;
+            self.air.calm();
             if is_wing(self.class) && self.wing.phase == wing::Phase::Held {
                 wing::hold(self, gates, terrain);
             }
@@ -6100,32 +6105,22 @@ impl Drone {
 
         self.unwind(dt);
 
-        // thrust along body up, rotated into world; ground effect (issue
-        // #88) boosts it and damps the sink rate in the last ~2 m
+        // thrust along body up, rotated into world; the air changes it close
+        // to the ground, in one's own wash and in that of others (aero.rs)
         // raw heightfield height: clamping to 0.0 used to put an invisible
         // floor at spawn height wherever the map dips below zero (pits,
         // ravines, valleys)
-        let (clear, high) = (over > 0.0, over > GE_H + 0.06);
-        let agl = if high { GE_H } else { self.pos.y - (terrain.floor(self.pos) + 0.06) };
-        let (ge_lift, ge_damp) = ground_effect(agl);
+        let (clear, high) = (over > 0.0, over > aero::ge_height(spec.vis_scale));
         let dmg = if self.damaged { DAMAGED_THRUST } else { 1.0 };
-        let thrust = spec.max_thrust * (self.rpm / RPM_FULL).powi(2) * volts * volts * ge_lift * dmg;
-        // cracked props shake the frame (issue #90); rapid descent into own
-        // wake adds subtle propwash oscillation (#242)
+        let thrust = spec.max_thrust * (self.rpm / RPM_FULL).powi(2) * volts * volts * dmg;
+        let (lift, ge_damp) = self.rotor_air(dt, thrust, high, terrain, &spec);
+        let thrust = thrust * lift;
+        // cracked props shake the frame (issue #90)
         let up_dir = self.up();
-        let v_up = self.vel.dot(up_dir);
-        if self.crash_t <= 0.0 {
-            if self.damaged {
-                self.wobble_t += dt;
-                let (wp, wr) = prop_wobble(self.wobble_t, self.rpm / RPM_FULL);
-                self.rot = (self.rot * Quat::from_scaled_axis(Vec3::new(wp, 0.0, wr) * dt)).normalize();
-            } else if v_up < -3.5 && self.rpm > 0.15 * RPM_FULL {
-                self.wobble_t += dt;
-                let pw = ((-v_up - 3.5) / 14.0).clamp(0.0, 1.0) * 0.18;
-                let wp = (self.wobble_t * 34.0).sin() * pw;
-                let wr = (self.wobble_t * 29.0 + 1.1).cos() * pw;
-                self.rot = (self.rot * Quat::from_scaled_axis(Vec3::new(wp, 0.0, wr) * dt)).normalize();
-            }
+        if self.crash_t <= 0.0 && self.damaged {
+            self.wobble_t += dt;
+            let (wp, wr) = prop_wobble(self.wobble_t, self.rpm / RPM_FULL);
+            self.rot = (self.rot * Quat::from_scaled_axis(Vec3::new(wp, 0.0, wr) * dt)).normalize();
         }
         let a = thrust / spec.mass;
         self.vel += up_dir * (a * dt);
@@ -8776,23 +8771,6 @@ impl GMeter {
         }
         self.prev_v = Some(vel);
     }
-}
-
-/// Ground-effect cushion (issue #88): below GE_H metres above the terrain
-/// the prop wash bounces off the ground, so thrust gets up to GE_LIFT more
-/// and a descent is damped by up to GE_DAMP per second. Both fade with the
-/// square of the remaining height and vanish at GE_H. Returns
-/// (thrust multiplier, sink damping 1/s).
-const GE_H: f32 = 0.85;
-const GE_LIFT: f32 = 0.12;
-const GE_DAMP: f32 = 2.5;
-
-fn ground_effect(agl: f32) -> (f32, f32) {
-    if agl >= GE_H {
-        return (1.0, 0.0);
-    }
-    let k = (1.0 - agl.max(0.0) / GE_H).powi(2);
-    (1.0 + GE_LIFT * k, GE_DAMP * k)
 }
 
 /// roll kick per rad/s of yaw-rate change (issue #87)
@@ -18048,6 +18026,8 @@ async fn main() {
                 if is_wing(set_drone_class) {
                     wing::prepare(&mut drone, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
                 }
+                let others = mp_client.iter().flat_map(|mp| mp.wakes());
+                drone.feel(dt, near.boxes.iter().copied(), &water, others);
                 drone.update(
                     dt,
                     f_pit,
@@ -23110,11 +23090,17 @@ mod collision_tests {
 
     #[test]
     fn ground_effect_cushions_low_and_vanishes_high() {
-        assert_eq!(ground_effect(2.0), (1.0, 0.0));
-        assert_eq!(ground_effect(40.0), (1.0, 0.0));
-        let (l0, d0) = ground_effect(0.0);
-        assert!((l0 - 1.12).abs() < 1e-6 && (d0 - 2.5).abs() < 1e-6);
-        let (l1, d1) = ground_effect(0.4);
+        let ground = Terrain { h: vec![0.0; 161 * 161] };
+        let effect = |y: f32| {
+            let mut d = Drone::new();
+            d.pos = Vec3::new(300.0, y + 0.06, 300.0);
+            d.rotor_air(0.002, 12.0, false, &ground, &DRONE_SPECS[6])
+        };
+        assert_eq!(effect(2.0), (1.0, 0.0));
+        assert_eq!(effect(40.0), (1.0, 0.0));
+        let (l0, d0) = effect(0.0);
+        assert!((1.10..1.20).contains(&l0) && (d0 - 2.5).abs() < 1e-3, "{l0} {d0}");
+        let (l1, d1) = effect(0.4);
         assert!(l1 > 1.0 && l1 < l0 && d1 > 0.0 && d1 < d0);
         // an unpowered drop from 2 m with a 6 m/s sink: without the cushion
         // gravity alone would bring it in at ~8.6 m/s; the cushion takes a

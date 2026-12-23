@@ -1879,3 +1879,29 @@ trades vertex setup for fewer triangles rasterized, which is the side that
 matters on a fill-rate-bound real GPU. Same commit fixes two tests that the
 pilot-station merge shipped failing (whoop mass floor, pad link-quality
 rounding). #217 stays open only for the human eyeball pass.
+
+## Rotor air (src/aero.rs)
+
+What the air does to a quad acts on each propeller by itself, so whatever
+reaches only some of them also tilts the quad. The planes only get their own
+ground effect.
+
+- Ground effect: the quad model of Sanchez-Cuevas et al. (2017), from the
+  height of every propeller over ground, roofs, water or blocks. A quad of any
+  size gets 15 % more thrust on the ground, 11 % at 2 propeller radii, 6 % at
+  3, 2 % at 6 and nothing above 10. It fades with speed. Half over an edge the
+  quad tilts off it, 2.5 times as much as with a real flight controller.
+  Close under a roof it is drawn up. The cushion that softens landings is
+  still there.
+- Vortex ring: sinking at 0.5 to 1.5 times the induced velocity of a hover
+  (8 m/s on the 5") costs up to 15 % thrust after half a second; real
+  propellers lose 20 to 50 %. Flying off sideways ends it.
+- Dirty air: after a fall the propellers shake the quad when the throttle
+  comes up, by 1 to 3 degrees on small quads.
+- 3 % more thrust when flying along.
+- The wash of other quads is a round turbulent jet up to 15 m long that takes
+  at most a quarter of the thrust; it trails behind a fast one.
+- A plane less than a span above the ground has less induced drag and a little
+  more lift.
+
+`cargo test --release aero_table -- --ignored --nocapture` prints the numbers.

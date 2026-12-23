@@ -1395,6 +1395,12 @@ impl NetClient {
         if bots == 0 { format!("{n} PILOTS") } else { format!("{n} PILOT{} + {bots} BOT{}", s(n), s(bots)) }
     }
 
+    /// What the rotors of the others blow about.
+    pub fn wakes(&self) -> impl Iterator<Item = aero::Wake> + '_ {
+        let flying = |p: &Peer| p.now.filter(|n| n.flags & (F_CRASHED | F_ON_PAD) == 0);
+        self.peers.values().filter_map(move |p| flying(p).and_then(|n| aero::Wake::of(p.class, n.pos, n.rot, n.vel, n.rpm)))
+    }
+
     pub fn positions(&self) -> Vec<Vec3> {
         self.peers.values().filter_map(|p| p.now.map(|n| n.pos)).collect()
     }
