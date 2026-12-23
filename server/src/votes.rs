@@ -4,10 +4,26 @@ use std::collections::HashMap;
 pub const MAPS: [&str; 23] = [
     "QuarryValley", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
     "Forges", "Stadium", "Alizol", "CementFactory", "Luminy",
-    "MegaBando", "Paris", "Rudersdorf", "ChinaRace", "IronMine",
+    "MegaBando", "Paris", "RudersdorfWorks", "ChinaRace", "IronMine",
     "OderTwins", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
     "Etretat", "Petra", "CollegeCampus",
 ];
+
+/// Maps made anew: their old name inside the game and the new one. A new map
+/// has the old one's place and shown name, but as its ground is another one
+/// it is never the same map online, nor in records and ghosts.
+pub const REMADE: &[(&str, &str)] = &[("Rudersdorf", "RudersdorfWorks")];
+
+/// What a map is called today, for names in saved files and settings.
+pub fn name_now(map: &str) -> &str {
+    REMADE.iter().find(|r| r.0 == map).map_or(map, |r| r.1)
+}
+
+/// The name the menus show.
+#[allow(dead_code)]
+pub fn name_shown(map: &str) -> &str {
+    REMADE.iter().find(|r| r.1 == map).map_or(map, |r| r.0)
+}
 
 /// Is this map offered in this mode (0 racing, 1 freestyle, 2 Kamikaze,
 /// 3 Dogfight)? A campus is for racing and freestyle: nobody shoots
@@ -48,6 +64,7 @@ impl VoteState {
 
     /// Another first map; one that is unknown or not for this mode is ignored.
     pub fn start_on(&mut self, map: &str) {
+        let map = name_now(map);
         if allowed(map, self.mode) {
             self.current = map.to_string();
             self.pick_three();
@@ -124,6 +141,18 @@ mod tests {
         for (online, needed) in [(0, 1), (1, 1), (2, 2), (3, 2), (4, 3), (5, 3), (10, 6)] {
             assert_eq!(needed_votes(online), needed);
         }
+    }
+
+    #[test]
+    fn a_remade_map_takes_the_place_of_the_old_one() {
+        for (old, new) in REMADE {
+            assert!(MAPS.contains(new) && !MAPS.contains(old), "{old}");
+            assert_eq!((name_now(old), name_now(new), name_shown(new)), (*new, *new, *old));
+            let mut v = VoteState::new(7, 0);
+            v.start_on(old);
+            assert_eq!(v.current, *new);
+        }
+        assert_eq!((name_now("Nowhere"), name_shown("Nowhere")), ("Nowhere", "Nowhere"));
     }
 
     #[test]

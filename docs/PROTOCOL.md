@@ -257,7 +257,7 @@ that an honest game doesn't get near:
   Falling is free above 145 m, where the end of the sky pushes down;
 - no way through walls or the ground. One that could have led around them is allowed,
   so this finds less the rarer the poses are. On the real places (Landwasser, Étretat,
-  Petra) it is only noted, because the game itself lets an aircraft slip into a rock now
+  Petra, Rüdersdorf) it is only noted, because the game itself lets an aircraft slip into a rock now
   and then; shots are checked there like everywhere. Kamikaze: not within 30 m of a blast,
   there may be a hole;
 - a leap only to a place within 160 m of the pad, and only after a crash, from
