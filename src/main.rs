@@ -22,7 +22,9 @@ mod capture;
 #[cfg(target_arch = "wasm32")]
 #[path = "capture_web.rs"]
 mod capture;
+mod custom;
 mod downwash;
+mod editor;
 mod flee;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
