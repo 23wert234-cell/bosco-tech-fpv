@@ -172,6 +172,10 @@ impl Room {
         let Shot { t, from, to, victim, seen, .. } = *shot;
         let p = self.players.get(&id)?;
         let m = self.solid()?;
+        // in a rock a shot goes nowhere, in the game too
+        if solid::dist(from, to) < 1.0 {
+            return None;
+        }
         if m.is_inside(from) {
             return Some(Fault::Inside);
         }

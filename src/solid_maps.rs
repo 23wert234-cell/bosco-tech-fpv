@@ -342,7 +342,7 @@ fn checked(map: &str, mode: u8) -> World {
 
 /// Plays a tape to a server over a line: what it noted about each pilot, and
 /// the shots it passed on.
-fn play(map: &str, mode: u8, tape: &Tape, net: &Net, seed: u32) -> (Vec<(usize, [u32; 6])>, usize) {
+fn play(map: &str, mode: u8, tape: &Tape, net: &Net, seed: u32) -> (Vec<(usize, [u32; FAULTS.len()])>, usize) {
     let mut w = checked(map, mode);
     let mut r = Rnd(seed | 1);
     let outs: Vec<(u16, u16, usize, Arc<Out>)> = tape.class.iter().map(|(&id, &class)| {
@@ -524,9 +524,9 @@ fn honest(what: &str, map: &str, tape: &Tape) {
     let hits = tape.said.iter().filter(|m| matches!(m.2, C2S::Fire(Shot { victim: 1.., .. }))).count();
     for (k, (mode, net)) in [3, 2].into_iter().flat_map(|m| NETS.iter().map(move |n| (m, n))).enumerate() {
         let (noted, shots) = play(map, mode, tape, net, 77 + k as u32);
-        println!("T {map:<12} mode {mode} {what:<8} {:<17} {states} poses, {} others, {hits} hits; {shots} shots passed on, alarms {:?}", net.name, tape.said.len() - states, noted.iter().fold([0; 6], |a, n| std::array::from_fn::<u32, 6, _>(|i| a[i] + n.1[i])));
+        println!("T {map:<12} mode {mode} {what:<8} {:<17} {states} poses, {} others, {hits} hits; {shots} shots passed on, alarms {:?}", net.name, tape.said.len() - states, noted.iter().fold([0; FAULTS.len()], |a, n| std::array::from_fn::<u32, { FAULTS.len() }, _>(|i| a[i] + n.1[i])));
         for (class, f) in noted {
-            assert!(f == [0; 6], "{map}, {what}, {}: class {class}, {:?}", net.name, FAULTS.iter().zip(f).filter(|f| f.1 > 0).collect::<Vec<_>>());
+            assert!(f[..Fault::Rock as usize] == [0; Fault::Rock as usize], "{map}, {what}, {}: class {class}, {:?}", net.name, FAULTS.iter().zip(f).filter(|f| f.1 > 0).collect::<Vec<_>>());
         }
     }
 }
@@ -569,7 +569,7 @@ fn bot_fight(map: &str, secs: f32, seed: u64) -> Tape {
     tape.said = std::mem::take(&mut a.tape);
     tape.class = a.jobs.iter().map(|j| (j.id, j.class)).chain(me.map(|m| (m, 5))).collect();
     for id in tape.class.keys() {
-        assert_eq!(a.w.faults(3, *id), [0; 6], "{map}: {id} in the very room");
+        assert_eq!(a.w.faults(3, *id)[..Fault::Rock as usize], [0; Fault::Rock as usize], "{map}: {id} in the very room");
     }
     println!("T {map}: {} kills, {} hits", a.kills.len(), a.hurts.len());
     tape

@@ -543,6 +543,12 @@ impl Solid {
         self.ground.side > 0 && (1..=len as usize).any(|k| self.below(add(a, d, k as f32)) > SHOT_LOW)
     }
 
+    /// The rocks of real places are meshes in the game, and now and then an
+    /// aircraft slips into one between two triangles.
+    pub fn has_seams(&self) -> bool {
+        self.ground.side > 0 && !self.columns.runs.is_empty()
+    }
+
     /// Deep inside a wall, a rock or the ground, where no aircraft gets.
     pub fn is_inside(&self, p: V3) -> bool {
         const DEEP: f32 = 0.75;

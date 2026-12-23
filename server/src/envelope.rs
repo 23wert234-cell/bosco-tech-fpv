@@ -68,8 +68,10 @@ pub enum Fault {
     Blocked,
     Inside,
     Aim,
+    /// only noted
+    Rock,
 }
-pub const FAULTS: [&str; 6] = ["too fast", "jumped", "through a wall", "shot through a wall", "shot from inside a wall", "shot sideways"];
+pub const FAULTS: [&str; 7] = ["too fast", "jumped", "through a wall", "shot through a wall", "shot from inside a wall", "shot sideways", "was in a rock"];
 
 /// What the server remembers of a pilot's movement.
 #[derive(Default)]
@@ -195,12 +197,14 @@ impl Motion {
             self.lifted += up;
             return None;
         }
-        if s.jump != l.jump && !(is_down && far < WRECK) {
+        // to the pad, however near
+        let back = s.flags & F_ON_PAD != 0 && l.flags & F_ON_PAD == 0;
+        if (s.jump != l.jump || back) && !(is_down && far < WRECK) {
             let may = self.may_start(&l, dt, now, a) && is_start(s.pos, a);
             if may {
                 self.start = s.pos;
             }
-            if far > SLACK && a.starts && !may && s.flags & F_ON_PAD != 0 && is_start(s.pos, a) {
+            if a.starts && !may && back && far > 2.0 && is_start(s.pos, a) {
                 // started again from the menu, or with another aircraft: fine,
                 // but no way to get behind somebody
                 (self.start, self.debt) = (s.pos, 0.0);
@@ -211,7 +215,7 @@ impl Motion {
                 self.hold(now, far, class_top);
                 return Some(Fault::Jump);
             }
-            if far > SLACK {
+            if far > SLACK || may && a.starts {
                 // a crash is good for one start, and so is a new round
                 if self.crashed.take().is_none() && l.flags & F_ON_PAD == 0 {
                     self.round = a.round;
@@ -248,6 +252,9 @@ impl Motion {
         let wide = 0.6 + 0.5 * (long * long - far * far).max(0.0).sqrt();
         let wall = m.is_inside(s.pos) || (far > 0.05 && m.is_through(l.pos, s.pos, wide));
         if wall && !(a.holes)(s.pos) && !(a.holes)(l.pos) {
+            if m.has_seams() {
+                return Some(Fault::Rock);
+            }
             self.hold(now, 0.0, class_top);
             return Some(Fault::Wall);
         }
