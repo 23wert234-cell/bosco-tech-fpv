@@ -83,6 +83,148 @@ struct Relief {
     z0: f32,
     cell: f32,
     h: Vec<f32>,
+    /// the middle of the map in more detail
+    near: Option<Box<Near>>,
+}
+
+/// Ground every metre around the middle of a map. Triangles split only as far
+/// as the ground asks for: right angles in the odd corners, long sides from
+/// one even corner to the next, so neighbours always share whole edges. The
+/// heights lie on the triangles drawn close up; what is seen is what is hit.
+#[derive(Clone)]
+struct Near {
+    /// cells per side, a power of two, around the middle of the map
+    n: usize,
+    h: Vec<f32>,
+    /// how far off the ground is if a triangle isn't split at this corner
+    off: Vec<f32>,
+}
+
+/// Blocks of the near ground that are drawn as one.
+const NEAR_CELLS: usize = 128;
+/// how coarse it may get by distance: error and longest side in metres, from, to
+const NEAR_LOD: [(f32, f32, f32, f32); 3] = [(0.02, 4.0, 0.0, 150.0), (0.09, 8.0, 150.0, 420.0), (0.35, 16.0, 420.0, f32::MAX)];
+
+impl Near {
+    /// Its rim is laid onto the wide grid, so no gap opens between the two.
+    fn new(wide: &Relief, fine: &Relief) -> Option<Near> {
+        let n = fine.w - 1;
+        if !n.is_power_of_two() || n < NEAR_CELLS || fine.d != fine.w || fine.cell != 1.0 || fine.x0 != -(n as f32) * 0.5 || fine.z0 != fine.x0 {
+            return None;
+        }
+        let mut near = Near { n, h: fine.h.clone(), off: vec![0.0; (n + 1) * (n + 1)] };
+        for k in 0..=n {
+            for (i, j) in [(k, 0), (k, n), (0, k), (n, k)] {
+                near.h[j * (n + 1) + i] = wide.at(i as f32 + fine.x0, j as f32 + fine.x0);
+            }
+        }
+        // from the smallest triangles up; one that is split splits its parents
+        let mut len = 1;
+        while len < n {
+            // corners in the middle of level or upright sides of 2 len
+            for j in (0..=n).step_by(len) {
+                for i in (0..=n).step_by(len) {
+                    let (a, b) = (i / len % 2, j / len % 2);
+                    if a + b == 1 {
+                        let (p, q) = if a == 1 { ((i - len, j), (i + len, j)) } else { ((i, j - len), (i, j + len)) };
+                        let mut e = near.bend((i, j), p, q);
+                        if len > 1 {
+                            let k = len / 2;
+                            for (x, y) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                                e = e.max(near.off_at(i as isize + x * k as isize, j as isize + y * k as isize));
+                            }
+                        }
+                        near.off[j * (n + 1) + i] = e;
+                    }
+                }
+            }
+            // and of the slanted ones around the middles of the squares
+            for j in (len..n).step_by(2 * len) {
+                for i in (len..n).step_by(2 * len) {
+                    // which way it is cut turns from square to square
+                    let e = if (i / len / 2 + j / len / 2) % 2 == 0 { near.bend((i, j), (i - len, j - len), (i + len, j + len)) } else { near.bend((i, j), (i + len, j - len), (i - len, j + len)) };
+                    let l = len as isize;
+                    let e = [(-l, 0), (l, 0), (0, -l), (0, l)].iter().fold(e, |e, d| e.max(near.off_at(i as isize + d.0, j as isize + d.1)));
+                    near.off[j * (n + 1) + i] = e;
+                }
+            }
+            len *= 2;
+        }
+        // the ground itself is what the finest of the drawn meshes shows
+        let was = near.h.clone();
+        let mut h = was.clone();
+        near.each(NEAR_LOD[0].0, NEAR_LOD[0].1, &mut |t| {
+            let v = t.map(|(i, j)| vec2(i as f32, j as f32));
+            let y = t.map(|(i, j)| was[j * (n + 1) + i]);
+            let all = (v[1] - v[0]).perp_dot(v[2] - v[0]);
+            let (lo, hi) = (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]));
+            for j in lo.y as usize..=hi.y as usize {
+                for i in lo.x as usize..=hi.x as usize {
+                    let p = vec2(i as f32, j as f32);
+                    let k = [(v[1] - p).perp_dot(v[2] - p) / all, (v[2] - p).perp_dot(v[0] - p) / all, (v[0] - p).perp_dot(v[1] - p) / all];
+                    if k.iter().all(|k| *k >= 0.0) {
+                        h[j * (n + 1) + i] = k[0] * y[0] + k[1] * y[1] + k[2] * y[2];
+                    }
+                }
+            }
+        });
+        near.h = h;
+        Some(near)
+    }
+
+    fn get(&self, i: usize, j: usize) -> f32 {
+        self.h[j * (self.n + 1) + i]
+    }
+
+    fn off_at(&self, i: isize, j: isize) -> f32 {
+        let n = self.n as isize;
+        if i < 0 || j < 0 || i > n || j > n { 0.0 } else { self.off[(j * (n + 1) + i) as usize] }
+    }
+
+    fn bend(&self, m: (usize, usize), p: (usize, usize), q: (usize, usize)) -> f32 {
+        (self.get(m.0, m.1) - (self.get(p.0, p.1) + self.get(q.0, q.1)) * 0.5).abs()
+    }
+
+    /// All triangles that show the ground with at most this error and with
+    /// level sides no longer than `long`.
+    fn each(&self, error: f32, long: f32, f: &mut dyn FnMut([(usize, usize); 3])) {
+        let n = self.n;
+        // right angle in c, facing the sky
+        let mut todo = vec![[(0, 0), (n, n), (n, 0)], [(n, n), (0, 0), (0, n)]];
+        while let Some([a, b, c]) = todo.pop() {
+            let m = ((a.0 + b.0) / 2, (a.1 + b.1) / 2);
+            // its longest level side
+            let level = a.0.abs_diff(b.0).max(a.1.abs_diff(b.1));
+            if level > 1 && (level as f32 > long || self.off[m.1 * (n + 1) + m.0] > error) {
+                todo.push([c, a, m]);
+                todo.push([b, c, m]);
+            } else {
+                f([a, b, c]);
+            }
+        }
+    }
+
+    fn covers(&self, x: f32, z: f32) -> bool {
+        x.abs().max(z.abs()) < self.n as f32 * 0.5
+    }
+
+    /// Height of the triangle at a spot inside.
+    fn at(&self, x: f32, z: f32) -> f32 {
+        let o = self.n as f32 * 0.5;
+        let (u, v) = ((x + o).clamp(0.0, self.n as f32 - 1e-3), (z + o).clamp(0.0, self.n as f32 - 1e-3));
+        let (i, j) = (u as usize, v as usize);
+        let (u, v) = (u - i as f32, v - j as f32);
+        let k = j * (self.n + 1) + i;
+        let (a, b, c, d) = (self.h[k], self.h[k + 1], self.h[k + self.n + 1], self.h[k + self.n + 2]);
+        if (i + j) % 2 == 0 {
+            // cut from a to d
+            if u > v { a + (b - a) * u + (d - b) * v } else { a + (c - a) * v + (d - c) * u }
+        } else if u + v < 1.0 {
+            a + (b - a) * u + (c - a) * v
+        } else {
+            d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v)
+        }
+    }
 }
 
 impl Relief {
@@ -126,18 +268,46 @@ impl Relief {
                 q[j * w + i] = v + left + up - corner;
             }
         }
-        Some(Relief { w, d, x0: f(8), z0: f(12), cell: f(16), h: q.iter().map(|&v| base + v as f32 * step).collect() })
+        Some(Relief { w, d, x0: f(8), z0: f(12), cell: f(16), h: q.iter().map(|&v| base + v as f32 * step).collect(), near: None })
     }
 
     fn load(name: &str) -> Relief {
         let path = format!("data/places/{name}.hgt");
         std::fs::read(&path).ok().and_then(|b| Relief::decode(&b)).unwrap_or_else(|| {
             eprintln!("places: {path} is missing or damaged");
-            Relief { w: 2, d: 2, x0: -1000.0, z0: -1000.0, cell: 2000.0, h: vec![0.0; 4] }
+            Relief { w: 2, d: 2, x0: -1000.0, z0: -1000.0, cell: 2000.0, h: vec![0.0; 4], near: None }
         })
     }
 
+    /// Lay a finer grid over the middle.
+    fn refine(&mut self, name: &str) {
+        self.near = Near::new(self, &Relief::load(name)).map(Box::new);
+    }
+
+    fn close(&self, x: f32, z: f32) -> Option<&Near> {
+        self.near.as_deref().filter(|n| n.covers(x, z))
+    }
+
+    /// The height the drawn ground really has, not the smooth one.
+    fn drawn(&self, x: f32, z: f32) -> f32 {
+        if let Some(n) = self.close(x, z) {
+            return n.at(x, z);
+        }
+        let (u, w) = ((x - self.x0) / self.cell, (z - self.z0) / self.cell);
+        let (i, k) = ((u.max(0.0) as usize).min(self.w - 2), (w.max(0.0) as usize).min(self.d - 2));
+        let (fu, fw) = (u - i as f32, w - k as f32);
+        let at = |i: usize, k: usize| self.h[k * self.w + i];
+        if fu + fw <= 1.0 {
+            at(i, k) + (at(i + 1, k) - at(i, k)) * fu + (at(i, k + 1) - at(i, k)) * fw
+        } else {
+            at(i + 1, k + 1) + (at(i, k + 1) - at(i + 1, k + 1)) * (1.0 - fu) + (at(i + 1, k) - at(i + 1, k + 1)) * (1.0 - fw)
+        }
+    }
+
     fn at(&self, x: f32, z: f32) -> f32 {
+        if let Some(n) = self.close(x, z) {
+            return n.at(x, z);
+        }
         let u = ((x - self.x0) / self.cell).clamp(0.0, self.w as f32 - 1.001);
         let v = ((z - self.z0) / self.cell).clamp(0.0, self.d as f32 - 1.001);
         let (i, j) = (u as usize, v as usize);
@@ -1037,6 +1207,7 @@ impl Place {
         let mut p = Place { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), kind, plan, ground, n, rock, side, tris: Tris::default(), parts: Vec::new() };
         p.mesh_rock();
         p.mesh_ground();
+        p.mesh_near();
         p.mesh_build();
         p.mesh_far();
         p.tris.sort(half);
@@ -1044,6 +1215,12 @@ impl Place {
             let at = k / n * (n + 1) + k % n;
             let g = [at, at + 1, at + n + 1, at + n + 2].map(|i| p.ground[i]);
             *top = g.into_iter().fold(*top, f32::max);
+            let at = |k: usize| k as f32 * CELL - half;
+            if let Some(near) = p.plan.relief.close(at(k % n) + 0.1, at(k / n) + 0.1) {
+                let o = near.n / 2;
+                let (i, j) = ((at(k % n) + o as f32) as usize, (at(k / n) + o as f32) as usize);
+                *top = (0..25).fold(*top, |t, c| t.max(near.get(i + c % 5, j + c / 5)));
+            }
         }
         p
     }
@@ -1271,9 +1448,13 @@ impl Place {
         h[(j.clamp(0, n) * (n + 1) + i.clamp(0, n)) as usize]
     }
 
-    /// A cell in the middle of rock; cells next to its edge are drawn too so
+    /// A cell in the middle of rock, or under the finer ground; cells next to its edge are drawn too so
     /// no gap opens between the two.
     fn hidden(&self, i: usize, j: usize) -> bool {
+        let mid = |k: usize| (k as f32 + 0.5) * CELL - self.plan.half;
+        if self.plan.relief.close(mid(i), mid(j)).is_some() {
+            return true;
+        }
         let r = |i: isize, j: isize| {
             let c = |v: isize| v.clamp(0, self.n as isize - 1) as usize / TILE_CELLS;
             self.rock[c(j) * self.side + c(i)]
@@ -1338,6 +1519,58 @@ impl Place {
                 };
                 self.parts.extend(part(v, &t, near, far));
             }
+        }
+    }
+
+    /// The finer ground in the middle of the map, block by block.
+    fn mesh_near(&mut self) {
+        let Some(near) = self.plan.relief.near.as_deref() else { return };
+        let (n, side) = (near.n, near.n / NEAR_CELLS);
+        type Tri = [(usize, usize); 3];
+        let mut jobs: Vec<(usize, usize, Vec<Tri>)> = Vec::new();
+        for (l, &(error, long, ..)) in NEAR_LOD.iter().enumerate() {
+            let mut blocks = vec![Vec::new(); side * side];
+            near.each(error, long, &mut |t| {
+                let c = |k: fn(&(usize, usize)) -> usize| t.iter().map(k).sum::<usize>() / 3 / NEAR_CELLS;
+                blocks[c(|p| p.1).min(side - 1) * side + c(|p| p.0).min(side - 1)].push(t);
+            });
+            jobs.extend(blocks.into_iter().enumerate().map(|(k, t)| (l, k, t)));
+        }
+        let made = spread(&jobs, |(l, k, list)| {
+            let (i0, j0) = (k % side * NEAR_CELLS, k / side * NEAR_CELLS);
+            let mut id = std::collections::HashMap::new();
+            let (mut vs, mut ts): (Vec<Vertex>, Vec<[u32; 3]>) = Default::default();
+            let mut vert = |(i, j): (usize, usize), drop: f32| {
+                *id.entry((i, j, drop > 0.0)).or_insert_with(|| {
+                    // as wide as the triangles there, so noise doesn't show
+                    let e = 1usize << l;
+                    let g = |a: usize, b: usize| near.get(a.min(n), b.min(n));
+                    let (a, b) = ((i.saturating_sub(e), (i + e).min(n)), (j.saturating_sub(e), (j + e).min(n)));
+                    let up = Vec3::new((g(a.0, j) - g(a.1, j)) / (a.1 - a.0) as f32, 1.0, (g(i, b.0) - g(i, b.1)) / (b.1 - b.0) as f32).normalize();
+                    let o = n as f32 * 0.5;
+                    let mut v = self.vertex(Vec3::new(i as f32 - o, near.get(i, j), j as f32 - o), up);
+                    v.position.y -= drop;
+                    vs.push(v);
+                    vs.len() as u32 - 1
+                })
+            };
+            for t in list {
+                ts.push(t.map(|p| vert(p, 0.0)));
+                // a skirt hides cracks between levels
+                for e in 0..3 {
+                    let (p, q) = (t[e], t[(e + 1) % 3]);
+                    let rim = |a: usize, b: usize, o: usize| a == b && (a == o || a == o + NEAR_CELLS);
+                    if rim(p.0, q.0, i0) || rim(p.1, q.1, j0) {
+                        let k = [vert(p, 0.0), vert(q, 0.0), vert(q, 1.0), vert(p, 1.0)];
+                        ts.push([k[0], k[1], k[2]]);
+                        ts.push([k[0], k[2], k[3]]);
+                    }
+                }
+            }
+            (vs, ts)
+        });
+        for ((l, ..), (v, t)) in jobs.iter().zip(made) {
+            self.parts.extend(part(v, &t, NEAR_LOD[*l].2, NEAR_LOD[*l].3));
         }
     }
 
@@ -1447,6 +1680,9 @@ impl Place {
 
     /// Height of the drawn ground grid.
     fn grid(&self, x: f32, z: f32) -> f32 {
+        if let Some(n) = self.plan.relief.close(x, z) {
+            return n.at(x, z);
+        }
         let n = self.n as f32;
         let u = ((x + self.plan.half) / CELL).clamp(0.0, n - 1e-3);
         let v = ((z + self.plan.half) / CELL).clamp(0.0, n - 1e-3);
@@ -1670,7 +1906,7 @@ pub mod solid {
         voxel::active() || super::active()
     }
     pub fn height(x: f32, z: f32) -> Option<f32> {
-        voxel::height(x, z).or_else(|| with(|p| p.is_rock(x, z).then(|| p.height(x, z))).flatten())
+        voxel::height(x, z).or_else(|| with(|p| (p.is_rock(x, z) || p.plan.relief.close(x, z).is_some()).then(|| p.height(x, z))).flatten())
     }
     pub fn floor(at: Vec3) -> Option<f32> {
         voxel::floor(at).or_else(|| with(|p| p.floor(at)))
@@ -1723,12 +1959,14 @@ pub fn blocks(a: Vec3, b: Vec3, r: f32, low: f32) -> Option<bool> {
     with(|p| p.blocks(a, b, r, low))
 }
 
-/// Which way is up on the ground at (x, z); None outside rock. A drone on
+/// Which way is up on the ground at (x, z); None on the plain wide grid. A drone on
 /// the floor of a canyon stands level however steep the walls are.
 pub fn normal(x: f32, z: f32) -> Option<Vec3> {
     with(|p| {
-        p.is_rock(x, z).then(|| {
-            let e = 0.5;
+        let near = p.plan.relief.close(x, z).is_some();
+        (near || p.is_rock(x, z)).then(|| {
+            // a wheel or a leg rests on more than one pebble
+            let e = if near { 0.8 } else { 0.5 };
             let n = Vec3::new(p.height(x - e, z) - p.height(x + e, z), 2.0 * e, p.height(x, z - e) - p.height(x, z + e)).normalize();
             if n.y < 0.55 { Vec3::Y } else { n }
         })
@@ -2643,6 +2881,81 @@ mod tests {
             }
             bad.dedup();
             assert!(bad.is_empty(), "{}", bad.join("\n"));
+        });
+    }
+
+    /// The finer ground: no step at its rim, hit where it is drawn, and what
+    /// stands or is painted on it touches it.
+    #[test]
+    fn near_ground_fits() {
+        each(|w, p, _| {
+            let Some(near) = p.plan.relief.near.as_deref() else { return assert_ne!(w, CAMPUS) };
+            let o = near.n as f32 * 0.5;
+            for k in 0..near.n * 4 {
+                let t = k as f32 * 0.25 - o;
+                for (a, b) in [(vec2(t, 1.0), vec2(0.0, 1.0)), (vec2(t, -1.0), vec2(0.0, 1.0)), (vec2(1.0, t), vec2(1.0, 0.0)), (vec2(-1.0, t), vec2(1.0, 0.0))] {
+                    let q = a * (Vec2::ONE - b) + a * b * o;
+                    let (x, y) = (q * (1.0 - 1e-5 * b), q * (1.0 + 1e-5 * b));
+                    assert!((p.grid(x.x, x.y) - p.grid(y.x, y.y)).abs() < 0.01, "step at {q}");
+                }
+            }
+            // drawn triangles, close up, against the height the game asks for
+            let (mut tris, mut area, mut off) = ([0; 3], 0.0, 0.0f32);
+            for (l, &(error, long, ..)) in NEAR_LOD.iter().enumerate() {
+                near.each(error, long, &mut |t| {
+                    tris[l] += 1;
+                    let v = t.map(|(i, j)| Vec3::new(i as f32 - o, near.get(i, j), j as f32 - o));
+                    let up = (v[1] - v[0]).cross(v[2] - v[0]);
+                    assert!(up.y > 0.0);
+                    if l == 0 {
+                        area += up.y * 0.5;
+                        for k in [(0.6, 0.2), (0.2, 0.6), (0.2, 0.2), (0.45, 0.45)] {
+                            let q = v[0] + (v[1] - v[0]) * k.0 + (v[2] - v[0]) * k.1;
+                            off = off.max((near.at(q.x, q.z) - q.y).abs());
+                        }
+                    }
+                });
+            }
+            println!("T {w}: near ground of {tris:?} triangles, {off:.4} m between drawn and hit");
+            assert!(off < 0.002 && (area - 4.0 * o * o).abs() < 1.0);
+            // marks on the ground, and feet of walls
+            let b = &campus::plan().build;
+            let mut deep = Vec::new();
+            let mut count = 0;
+            for t in &b.decals {
+                let v = t.map(|i| b.v[i as usize].position);
+                for k in [(0.5, 0.0), (0.0, 0.5), (0.5, 0.5), (0.33, 0.33)] {
+                    let q = v[0] + (v[1] - v[0]) * k.0 + (v[2] - v[0]) * k.1;
+                    count += 1;
+                    if near.covers(q.x, q.z) && p.grid(q.x, q.z) > q.y - 0.004 {
+                        deep.push((p.grid(q.x, q.z) - q.y, q));
+                    }
+                }
+            }
+            deep.sort_by(|a, b| b.0.total_cmp(&a.0));
+            assert!(deep.is_empty(), "{} of {count} marks under the ground, {:.2?}", deep.len(), &deep[..deep.len().min(12)]);
+            let mut gaps = Vec::new();
+            // (eaves may hang low over a bank)
+            for t in b.t.iter().filter(|t| b.v[t[0] as usize].normal.w != Mat::Roof as u8 as f32) {
+                let v = t.map(|i| b.v[i as usize].position);
+                let low = v[0].y.min(v[1].y).min(v[2].y);
+                for e in 0..3 {
+                    let (p0, p1) = (v[e], v[(e + 1) % 3]);
+                    if (p0.y - low).abs() > 1e-3 || (p1.y - low).abs() > 1e-3 || v[(e + 2) % 3].y < low + 0.5 || p0.distance(p1) < 1.5 {
+                        continue;
+                    }
+                    for k in 0..(p0.distance(p1) as usize) {
+                        let q = p0.lerp(p1, (k as f32 + 0.5) / p0.distance(p1));
+                        let g = p.grid(q.x, q.z);
+                        // from here up to a storey: too high for a gap under a wall
+                        if near.covers(q.x, q.z) && q.y > g + 0.01 && q.y < g + 1.6 && !p.tris.inside(q - Vec3::Y * 0.07) && !p.tris.touches(q - Vec3::Y * 0.2, 0.06) {
+                            gaps.push((q.y - g, q));
+                        }
+                    }
+                }
+            }
+            gaps.sort_by(|a, b| b.0.total_cmp(&a.0));
+            assert!(gaps.is_empty(), "{} gaps under walls, {:.2?}", gaps.len(), &gaps[..gaps.len().min(40)]);
         });
     }
 
