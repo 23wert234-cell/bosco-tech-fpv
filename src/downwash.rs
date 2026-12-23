@@ -83,7 +83,7 @@ impl Scene<'_> {
             // limestone in the quarry
             Ground::Dust(0.7)
         } else {
-            Ground::Dust(loose(&self.pal.world))
+            Ground::Dust(places::dust(p.x, p.z).unwrap_or_else(|| loose(&self.pal.world)))
         };
         (floor, kind, voxel::active())
     }

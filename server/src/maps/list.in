@@ -21,4 +21,5 @@
     ("Landwasser", include_bytes!("Landwasser.bin")),
     ("Etretat", include_bytes!("Etretat.bin")),
     ("Petra", include_bytes!("Petra.bin")),
+    ("CollegeCampus", include_bytes!("CollegeCampus.bin")),
 ]

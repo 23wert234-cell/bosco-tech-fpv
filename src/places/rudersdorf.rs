@@ -352,6 +352,7 @@ pub fn plan() -> Plan {
         water,
         stream: Vec::new(),
         stream_w: 0.0,
+        map: Vec::new(),
         pad,
     }
 }

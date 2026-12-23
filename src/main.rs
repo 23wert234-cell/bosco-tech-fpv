@@ -16,6 +16,7 @@ use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 mod aero;
 mod airframe;
 mod alarms;
+mod backdrop;
 mod boom;
 mod bots;
 #[cfg(not(target_arch = "wasm32"))]
@@ -24,6 +25,7 @@ mod capture;
 #[path = "capture_web.rs"]
 mod capture;
 mod downwash;
+mod facade;
 mod flee;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
@@ -456,7 +458,7 @@ fn world_kind(world: &str) -> WorldKind {
         "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | "Rudersdorf" | places::RUDERSDORF => {
             WorldKind::Industrial
         }
-        "Paris" | "ChinaRace" | "SpecialBeef" => WorldKind::City,
+        "Paris" | "ChinaRace" | "SpecialBeef" | places::CAMPUS => WorldKind::City,
         "AlpineRide" | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         "DesertLostTemple" | places::PETRA => WorldKind::Desert,
         "Stadium" => WorldKind::Stadium,
@@ -884,360 +886,24 @@ fn neon_signs(landmarks: &[Landmark], pal: &Palette) -> Vec<(Vec3, Vec3, f32, Co
         .collect()
 }
 
-/// Lit windows for city worlds at night (issue #107): every building-sized
-/// landmark box (at least 6 m tall and 4 m wide each way) gets a grid of
-/// windows on its four faces, one row per 3 m floor and one column per
-/// 2.6 m. About a third are lit, in warm tungsten shades with the odd
-/// cool TV-blue one; unlit windows are left out so the facade shows.
-/// The quads are batched into a few meshes (u16 indices: a new mesh every
-/// 16k vertices).
-fn build_city_windows(landmarks: &[Landmark], seed: f32) -> Vec<Mesh> {
-    let mut out: Vec<Mesh> = Vec::new();
-    let mut quad = |c: Vec3, a: Vec3, b: Vec3, col: Color| {
-        if out.last().is_none_or(|m| m.vertices.len() + 4 > 16_000) {
-            out.push(Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None });
-        }
-        let m = out.last_mut().unwrap();
-        let k = m.vertices.len() as u16;
-        for p in [c - a - b, c + a - b, c + a + b, c - a + b] {
-            m.vertices.push(Vertex::new2(p, Vec2::ZERO, col));
-        }
-        m.indices.extend_from_slice(&[k, k + 1, k + 2, k, k + 2, k + 3]);
-    };
-    for (n, (c, sz, _)) in landmarks.iter().enumerate() {
-        if sz.y < 6.0 || sz.x < 4.0 || sz.z < 4.0 {
-            continue;
-        }
-        let base = c.y - sz.y * 0.5 + 1.0; // landmarks are sunk 1 m
-        let top = c.y + sz.y * 0.5 - 1.5;
-        let floors = ((top - base - 2.0) / 3.0).floor().max(0.0) as i32 + 1;
-        // faces: (outward normal, along-face axis, face half-width)
-        let faces = [
-            (Vec3::X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
-            (Vec3::NEG_X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
-            (Vec3::Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
-            (Vec3::NEG_Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
-        ];
-        for (f, (nrm, along, half_w, depth)) in faces.iter().enumerate() {
-            let cols = (((half_w * 2.0 - 2.0) / 2.6).floor() as i32).max(1);
-            let span = (cols - 1) as f32 * 2.6;
-            for fl in 0..floors {
-                let y = base + 2.0 + fl as f32 * 3.0;
-                if y > top {
-                    break;
-                }
-                for k in 0..cols {
-                    let h = vn_hash(n as f32 * 3.7 + f as f32, (fl * 131 + k) as f32 * 0.37, seed + 3.1);
-                    if h > 0.32 {
-                        continue;
-                    }
-                    let col = if h < 0.03 {
-                        Color::new(0.65, 0.80, 1.0, 1.0)
-                    } else if h < 0.17 {
-                        Color::new(1.0, 0.82, 0.48, 1.0)
-                    } else {
-                        Color::new(1.0, 0.66, 0.30, 1.0)
-                    };
-                    let off = -span * 0.5 + k as f32 * 2.6;
-                    let p = Vec3::new(c.x, y, c.z) + *nrm * (depth + 0.06) + *along * off;
-                    quad(p, *along * 0.55, Vec3::Y * 0.7, col);
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Detailed city facades (issue #216): buildings within this distance of
-/// the camera get framed, recessed windows with per-window life; beyond it
-/// the flat #107 grid (night) or the plain facade (day) stays
-const FACADE_NEAR: f32 = 150.0;
-/// rebuild the near facades once the camera has moved this far
-const FACADE_REBUILD: f32 = 25.0;
-/// vertex budget for the near facades
-const FACADE_MAX_VERTS: usize = 240_000;
-
 /// u16-safe mesh batcher: starts a new mesh before one passes 16k vertices
+#[derive(Default)]
 struct MeshBatch {
     out: Vec<Mesh>,
 }
 
 impl MeshBatch {
-    fn new() -> Self {
-        MeshBatch { out: Vec::new() }
-    }
-    fn verts(&self) -> usize {
-        self.out.iter().map(|m| m.vertices.len()).sum()
-    }
     fn mesh(&mut self, n: usize) -> &mut Mesh {
         if self.out.last().is_none_or(|m| m.vertices.len() + n > 16_000) {
             self.out.push(Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None });
         }
         self.out.last_mut().unwrap()
     }
-    /// quad from four corners in winding order
-    fn quad(&mut self, p: [Vec3; 4], col: Color) {
-        let m = self.mesh(4);
-        let k = m.vertices.len() as u16;
-        for q in p {
-            m.vertices.push(Vertex::new2(q, Vec2::ZERO, col));
-        }
-        m.indices.extend_from_slice(&[k, k + 1, k + 2, k, k + 2, k + 3]);
-    }
-    /// flat rectangle centred at c spanning +-a and +-b
-    fn rect(&mut self, c: Vec3, a: Vec3, b: Vec3, col: Color) {
-        self.quad([c - a - b, c + a - b, c + a + b, c - a + b], col);
-    }
-    /// axis-aligned box without its bottom face, shaded per face so it
-    /// reads as a volume without lighting
-    fn cube(&mut self, c: Vec3, h: Vec3, col: Color) {
-        let sh = |k: f32| Color::new(col.r * k, col.g * k, col.b * k, col.a);
-        let (x, y, z) = (Vec3::X * h.x, Vec3::Y * h.y, Vec3::Z * h.z);
-        self.rect(c + y, x, z, sh(1.0));
-        self.rect(c + x, z, y, sh(0.82));
-        self.rect(c - x, z, y, sh(0.70));
-        self.rect(c + z, x, y, sh(0.76));
-        self.rect(c - z, x, y, sh(0.64));
-    }
 }
 
 /// a building-sized landmark box: what carries windows and roof detail
 fn is_building(l: &Landmark) -> bool {
     l.1.y >= 6.0 && l.1.x >= 4.0 && l.1.z >= 4.0
-}
-
-/// window rows on a building: the centre heights and the glass
-/// half-height. City blocks with glass window bands (thin glass slabs
-/// wrapped round the body) put a framed row on each band; others get one
-/// row per 3 m floor
-fn window_rows(l: &Landmark, landmarks: &[Landmark]) -> (Vec<f32>, f32) {
-    let (c, sz, _) = l;
-    let mut bands: Vec<f32> = landmarks
-        .iter()
-        .filter(|b| {
-            b.1.y < 1.5
-                && (b.0.x - c.x).abs() < 0.5
-                && (b.0.z - c.z).abs() < 0.5
-                && b.0.y > c.y - sz.y * 0.5 + 3.0
-                && b.0.y < c.y + sz.y * 0.5
-                && b.2.b > b.2.r
-        })
-        .map(|b| b.0.y)
-        .collect();
-    if !bands.is_empty() {
-        bands.sort_by(|a, b| a.total_cmp(b));
-        return (bands, 0.5);
-    }
-    let base = c.y - sz.y * 0.5 + 1.0; // landmarks are sunk 1 m
-    let top = c.y + sz.y * 0.5 - 1.5;
-    let mut rows = Vec::new();
-    let mut y = base + 2.0;
-    while y <= top {
-        rows.push(y);
-        y += 3.0;
-    }
-    (rows, 0.7)
-}
-
-/// framed windows with depth and per-window life on the buildings near
-/// the camera (issue #216). Only faces turned toward the camera are built.
-/// Day: non-emissive dark glass with a sky-coloured fresnel sheen. Night:
-/// warm and cool lit rooms, half-drawn curtains, dark rooms with a figure
-/// against a dim lamp, and plain dark glass.
-fn build_facades(landmarks: &[Landmark], seed: f32, cam: Vec3, night: bool, sky: [f32; 3]) -> Vec<Mesh> {
-    let mut mb = MeshBatch::new();
-    let mut near: Vec<(f32, usize)> = landmarks
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| is_building(l))
-        .map(|(n, l)| (Vec2::new(l.0.x - cam.x, l.0.z - cam.z).length(), n))
-        .filter(|(d, n)| *d < FACADE_NEAR + landmarks[*n].1.xz().length() * 0.5)
-        .collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, n) in near {
-        if mb.verts() > FACADE_MAX_VERTS {
-            break;
-        }
-        let l = &landmarks[n];
-        let (c, sz, col) = (l.0, l.1, l.2);
-        let (rows, gh) = window_rows(l, landmarks);
-        let dim = if night { 0.42 } else { 1.0 };
-        let frame = Color::new(
-            (col.r + (1.0 - col.r) * 0.35) * dim,
-            (col.g + (1.0 - col.g) * 0.35) * dim,
-            (col.b + (1.0 - col.b) * 0.35) * dim,
-            1.0,
-        );
-        let sh = |k: f32| Color::new(frame.r * k, frame.g * k, frame.b * k, 1.0);
-        let faces = [
-            (Vec3::X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
-            (Vec3::NEG_X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
-            (Vec3::Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
-            (Vec3::NEG_Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
-        ];
-        for (f, (nrm, along, half_w, depth)) in faces.iter().enumerate() {
-            let face_c = c + *nrm * *depth;
-            if (cam - face_c).dot(*nrm) <= 0.0 {
-                continue; // facing away from the camera
-            }
-            let cols = (((half_w * 2.0 - 2.0) / 2.6).floor() as i32).max(1);
-            let span = (cols - 1) as f32 * 2.6;
-            let gw = 0.55;
-            for (fl, &y) in rows.iter().enumerate() {
-                for k in 0..cols {
-                    let off = -span * 0.5 + k as f32 * 2.6;
-                    let at = Vec3::new(c.x, y, c.z) + *nrm * *depth + *along * off;
-                    let (g0, f0, s0) = (0.12, 0.26, 0.45); // glass, frame face, sill nose
-                    let (a, b) = (*along, Vec3::Y);
-                    // frame: four bars standing proud of the facade
-                    let fw = 0.12;
-                    mb.rect(at + *nrm * f0 + b * (gh + fw), a * (gw + 2.0 * fw), b * fw, sh(1.05));
-                    mb.rect(at + *nrm * f0 - b * (gh + fw), a * (gw + 2.0 * fw), b * fw, sh(1.05));
-                    mb.rect(at + *nrm * f0 + a * (gw + fw), a * fw, b * gh, sh(0.98));
-                    mb.rect(at + *nrm * f0 - a * (gw + fw), a * fw, b * gh, sh(0.98));
-                    // reveals: the inner faces of the frame from glass to front
-                    let rd = (f0 - g0) * 0.5;
-                    let mid = at + *nrm * (g0 + rd);
-                    mb.rect(mid + b * gh, a * gw, *nrm * rd, sh(0.50));
-                    mb.rect(mid - b * gh, a * gw, *nrm * rd, sh(0.80));
-                    mb.rect(mid + a * gw, *nrm * rd, b * gh, sh(0.62));
-                    mb.rect(mid - a * gw, *nrm * rd, b * gh, sh(0.70));
-                    // sill: a slab under the window, top lit, nose shaded
-                    let sy = -(gh + 2.0 * fw);
-                    mb.rect(at + *nrm * (s0 * 0.5) + b * sy, a * (gw + 0.3), *nrm * (s0 * 0.5), sh(1.12));
-                    mb.rect(at + *nrm * s0 + b * (sy - 0.07), a * (gw + 0.3), b * 0.07, sh(0.75));
-                    // glass and what is behind it
-                    let g = at + *nrm * g0;
-                    let h = vn_hash(n as f32 * 3.7 + f as f32, (fl as i32 * 131 + k) as f32 * 0.37, seed + 3.1);
-                    let h2 = vn_hash(n as f32 * 1.3 + k as f32, fl as f32 * 0.71 + f as f32, seed + 9.7);
-                    if !night {
-                        // fresnel: grazing views mirror the sky, head-on
-                        // views see into the dark room
-                        let v = (cam - g).normalize_or_zero();
-                        let fr = (1.0 - v.dot(*nrm).abs()).powi(2) * 0.55 + 0.08 + h2 * 0.06;
-                        let base = [0.07, 0.09, 0.12];
-                        let gc = Color::new(
-                            base[0] + (sky[0] - base[0]) * fr,
-                            base[1] + (sky[1] - base[1]) * fr,
-                            base[2] + (sky[2] - base[2]) * fr,
-                            1.0,
-                        );
-                        mb.rect(g, a * gw, b * gh, gc);
-                        continue;
-                    }
-                    if h <= 0.32 {
-                        // lit room: cool TV blue or a spread of warm lamps
-                        let lit = if h < 0.03 {
-                            Color::new(0.62, 0.78, 1.0, 1.0)
-                        } else {
-                            let w = h2;
-                            Color::new(1.0, 0.62 + 0.22 * w, 0.28 + 0.24 * w, 1.0)
-                        };
-                        if h2 < 0.22 {
-                            // half-drawn curtain over the top of the window
-                            let ch = gh * 0.8;
-                            mb.rect(g - b * (ch * 0.5), a * gw, b * (gh - ch * 0.5), lit);
-                            let cur = Color::new(lit.r * 0.38, lit.g * 0.26, lit.b * 0.18, 1.0);
-                            mb.rect(g + b * (gh - ch * 0.5), a * gw, b * (ch * 0.5), cur);
-                        } else {
-                            mb.rect(g, a * gw, b * gh, lit);
-                        }
-                    } else if h2 < 0.12 {
-                        // dim lamp at the back, a figure standing in front
-                        mb.rect(g, a * gw, b * gh, Color::new(0.30, 0.20, 0.12, 1.0));
-                        let fx = a * ((h2 * 8.0 - 0.5) * gw * 0.8);
-                        let fig = Color::new(0.03, 0.03, 0.04, 1.0);
-                        mb.rect(g + *nrm * 0.01 + fx - b * (gh * 0.35), a * (gw * 0.22), b * (gh * 0.65), fig);
-                        mb.rect(g + *nrm * 0.01 + fx + b * (gh * 0.45), a * (gw * 0.12), b * (gh * 0.14), fig);
-                    } else {
-                        mb.rect(g, a * gw, b * gh, Color::new(0.04, 0.05, 0.08, 1.0));
-                    }
-                }
-            }
-        }
-    }
-    mb.out
-}
-
-/// is the top of this building covered by another box (a mansard, a
-/// stepped tier) so roof clutter would clip into it
-fn roof_covered(l: &Landmark, landmarks: &[Landmark]) -> bool {
-    let top = l.0.y + l.1.y * 0.5;
-    landmarks.iter().any(|o| {
-        !std::ptr::eq(o, l)
-            && (o.0.x - l.0.x).abs() < l.1.x * 0.5
-            && (o.0.z - l.0.z).abs() < l.1.z * 0.5
-            && (o.0.y - o.1.y * 0.5 - top).abs() < 0.6
-            && o.1.x * o.1.z > l.1.x * l.1.z * 0.3
-    })
-}
-
-/// Roof crowns for city skylines (issue #216): a parapet round every open
-/// flat roof, plant boxes and, on some, a timber water tank on legs, so
-/// buildings stop ending in a flat edge. One static batch per world.
-fn build_roofs(landmarks: &[Landmark], seed: f32, night: bool) -> Vec<Mesh> {
-    let mut mb = MeshBatch::new();
-    let dim = if night { 0.4 } else { 1.0 };
-    for (n, l) in landmarks.iter().enumerate() {
-        if !is_building(l) || roof_covered(l, landmarks) {
-            continue;
-        }
-        let (c, sz, col) = (l.0, l.1, l.2);
-        let top = c.y + sz.y * 0.5;
-        let pc = Color::new(col.r * 0.9 * dim, col.g * 0.9 * dim, col.b * 0.9 * dim, 1.0);
-        let (hx, hz, t, ph) = (sz.x * 0.5, sz.z * 0.5, 0.15, 0.45);
-        mb.cube(Vec3::new(c.x, top + ph, c.z + hz - t), Vec3::new(hx, ph, t), pc);
-        mb.cube(Vec3::new(c.x, top + ph, c.z - hz + t), Vec3::new(hx, ph, t), pc);
-        mb.cube(Vec3::new(c.x + hx - t, top + ph, c.z), Vec3::new(t, ph, hz - 2.0 * t), pc);
-        mb.cube(Vec3::new(c.x - hx + t, top + ph, c.z), Vec3::new(t, ph, hz - 2.0 * t), pc);
-        let h = vn_hash(n as f32 * 2.9, 0.37, seed + 21.0);
-        let grey = Color::new(0.58 * dim, 0.59 * dim, 0.60 * dim, 1.0);
-        // plant boxes: one to three, kept inside the parapet
-        let boxes = 1 + (h * 3.0) as usize;
-        for k in 0..boxes.min(3) {
-            let u = vn_hash(k as f32 * 1.7, n as f32, seed + 4.0) - 0.5;
-            let v = vn_hash(n as f32, k as f32 * 2.3, seed + 5.0) - 0.5;
-            let p = Vec3::new(c.x + u * (hx - 2.0).max(0.0), top + 0.55, c.z + v * (hz - 2.0).max(0.0));
-            mb.cube(p, Vec3::new(0.8, 0.55, 0.6), grey);
-            mb.cube(p + Vec3::new(0.0, 0.62, 0.0), Vec3::new(0.35, 0.07, 0.35), Color::new(0.25 * dim, 0.25 * dim, 0.27 * dim, 1.0));
-        }
-        // timber water tank on legs, on roughly a third of the wider roofs
-        if h < 0.35 && sz.x >= 8.0 && sz.z >= 8.0 {
-            let tc = Vec3::new(c.x - hx * 0.35, top, c.z + hz * 0.3);
-            let wood = Color::new(0.45 * dim, 0.32 * dim, 0.22 * dim, 1.0);
-            for (dx, dz) in [(-0.9, -0.9), (0.9, -0.9), (-0.9, 0.9), (0.9, 0.9)] {
-                mb.cube(tc + Vec3::new(dx, 0.9, dz), Vec3::new(0.1, 0.9, 0.1), Color::new(0.2 * dim, 0.2 * dim, 0.22 * dim, 1.0));
-            }
-            // octagonal barrel with a low conical cap
-            let (r, y0, y1) = (1.3, tc.y + 1.8, tc.y + 4.0);
-            let ring = |k: usize, rr: f32, y: f32| {
-                let a = k as f32 / 8.0 * std::f32::consts::TAU;
-                Vec3::new(tc.x + a.cos() * rr, y, tc.z + a.sin() * rr)
-            };
-            for k in 0..8 {
-                let k1 = (k + 1) % 8;
-                let shade = 0.65 + 0.35 * ((k as f32 / 8.0 * std::f32::consts::TAU).cos() * 0.5 + 0.5);
-                let wc = Color::new(wood.r * shade, wood.g * shade, wood.b * shade, 1.0);
-                mb.quad([ring(k, r, y0), ring(k1, r, y0), ring(k1, r, y1), ring(k, r, y1)], wc);
-                let apex = Vec3::new(tc.x, y1 + 0.7, tc.z);
-                mb.quad([ring(k, r + 0.1, y1), ring(k1, r + 0.1, y1), apex, apex], Color::new(wc.r * 0.8, wc.g * 0.8, wc.b * 0.8, 1.0));
-            }
-        }
-        // mechanical penthouse / stairwell bulkhead + antenna mast on larger buildings
-        if sz.x >= 10.0 && sz.z >= 10.0 && h > 0.42 {
-            let ph_col = Color::new(col.r * 0.78 * dim, col.g * 0.78 * dim, col.b * 0.80 * dim, 1.0);
-            let pc_pos = Vec3::new(c.x + hx * 0.25, top + 1.1, c.z - hz * 0.22);
-            mb.cube(pc_pos, Vec3::new(1.8, 1.1, 1.5), ph_col);
-            // louvered door / vent strip on the bulkhead
-            mb.cube(pc_pos + Vec3::new(0.0, -0.1, 1.52), Vec3::new(0.55, 0.75, 0.05), Color::new(0.22 * dim, 0.24 * dim, 0.26 * dim, 1.0));
-            if sz.y >= 18.0 {
-                let mast_x = pc_pos.x + 1.1;
-                let mast_z = pc_pos.z - 0.8;
-                mb.cube(Vec3::new(mast_x, top + 4.2, mast_z), Vec3::new(0.07, 2.2, 0.07), Color::new(0.55 * dim, 0.57 * dim, 0.60 * dim, 1.0));
-            }
-        }
-    }
-    mb.out
 }
 
 const TIME_OF_DAY_NAMES: [&str; 6] = ["DAWN", "MORNING", "NOON", "GOLDEN HOUR", "SUNSET", "NIGHT"];
@@ -1385,6 +1051,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("Etretat", "assets/ground_alpine.png"),
     ("Petra", "assets/ground_desert.png"),
     ("RudersdorfWorks", "assets/ground_alpine.png"),
+    ("CollegeCampus", "assets/ground_alpine.png"),
 ];
 
 
@@ -1553,7 +1220,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 12] = [
+const FREE_WORLDS: [&str; 13] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1566,6 +1233,7 @@ const FREE_WORLDS: [&str; 12] = [
     places::ETRETAT,
     places::PETRA,
     places::RUDERSDORF,
+    places::CAMPUS,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -1606,6 +1274,41 @@ fn course_list(w: &WorldEntry) -> Vec<String> {
     v.extend(w.races.clone());
     v.extend(w.challenges.clone());
     v
+}
+
+/// Map and course of QUICK RACE and RANKED: the ones picked, if one can race
+/// there, or else the campus. It is always a real race course, never
+/// FREESTYLE or a challenge.
+fn race_pick(worlds: &[WorldEntry], picked: Option<(usize, usize)>) -> (usize, usize) {
+    let (world, course) = picked.filter(|&(w, _)| worlds.get(w).is_some_and(|w| !w.races.is_empty())).unwrap_or_else(|| {
+        (worlds.iter().position(|w| w.world == places::CAMPUS).unwrap_or(0), 0)
+    });
+    let races = &worlds[world].races;
+    // row 0 of `course_list` is FREESTYLE
+    let main = races.iter().position(|c| c == "QuarryMaster").unwrap_or(0) + 1;
+    (world, if (1..=races.len()).contains(&course) { course } else { main })
+}
+
+#[cfg(test)]
+#[test]
+fn quick_race_always_starts_a_race_course() {
+    let worlds: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    let at = |name: &str| worlds.iter().position(|w| w.world == name).unwrap();
+    let campus = (at(places::CAMPUS), 1);
+    assert_eq!(race_pick(&worlds, None), campus);
+    // nothing to race there
+    assert_eq!(race_pick(&worlds, Some((at("Forges"), 1))), campus);
+    assert_eq!(race_pick(&worlds, Some((999, 0))), campus);
+    for w in 0..worlds.len() {
+        for c in 0..40 {
+            let (to, course) = race_pick(&worlds, Some((w, c)));
+            assert!(to == w || worlds[w].races.is_empty() && to == campus.0);
+            let name = &course_list(&worlds[to])[course];
+            assert!(worlds[to].races.contains(name), "{name}");
+            assert!(to != w || !(1..=worlds[w].races.len()).contains(&c) || course == c);
+        }
+    }
+    assert_eq!(course_list(&worlds[0])[race_pick(&worlds, Some((0, 0))).1], "QuarryMaster");
 }
 
 /// issue #99: medal tier for a finished challenge run against its
@@ -4912,7 +4615,10 @@ fn norm_ch(slot: usize, raw: i16) -> f32 {
         // instead of clamping every stick input to +-1.
     }
     let ax = chan_axes(pad_kind())[slot];
-    let m = PAD_MAX.lock().unwrap()[ax].max(0.25);
+    // every backend delivers +-32767. What the axis has shown so far only
+    // helps sticks that stop a little short of it: taken alone, a stick
+    // that has done nothing but drift yet read as fully deflected
+    let m = PAD_MAX.lock().unwrap()[ax].max(0.7 * 32767.0);
     (raw as f32 / m * chan_sign(slot)).clamp(-1.0, 1.0)
 }
 
@@ -6448,6 +6154,56 @@ impl Gate {
 /// mid-stick throttle dropped to 0% as soon as the pilot let go of pitch/roll
 static PAD_LATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// the quad stands on its pad or a menu is open: nobody is steering, so a
+/// stick that lies still shows where its centre is
+static PAD_IDLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PAD_REST: Mutex<StickRest> = Mutex::new(StickRest::NEW);
+
+/// Where pitch, roll and yaw rest. Worn sticks do not come back to zero, and
+/// some devices that are no controller at all report an axis at its end for
+/// ever: neither may turn the quad.
+struct StickRest {
+    /// controllers connected when this was learned
+    pads: usize,
+    /// seen near the centre since then; until that an axis does not count
+    seen: [bool; 3],
+    off: [f32; 3],
+    /// where it lies still and for how long, s
+    still: [(f32, f32); 3],
+}
+
+impl StickRest {
+    const NEW: Self = Self { pads: 0, seen: [false; 3], off: [0.0; 3], still: [(0.0, 0.0); 3] };
+    /// furthest from zero that is taken for a worn stick: 15%, as large as
+    /// `norm_ch` makes it before the stick has shown its whole travel
+    const REACH: f32 = 0.15 / 0.7;
+
+    fn apply(&mut self, pads: usize, v: [f32; 3], idle: bool, dt: f32) -> [f32; 3] {
+        if pads != self.pads {
+            *self = Self { pads, ..Self::NEW };
+        }
+        std::array::from_fn(|i| {
+            let v = v[i];
+            self.seen[i] |= v.abs() < 0.25;
+            if !self.seen[i] {
+                return 0.0;
+            }
+            let (at, t) = &mut self.still[i];
+            if !idle || v.abs() > Self::REACH || (v - *at).abs() > 0.01 {
+                (*at, *t) = (v, 0.0);
+            } else {
+                *t += dt;
+                if *t >= 1.0 {
+                    self.off[i] = *at;
+                }
+            }
+            // full travel stays full to both sides
+            let d = v - self.off[i];
+            (d / (1.0 - self.off[i] * d.signum())).clamp(-1.0, 1.0)
+        })
+    }
+}
+
 /// keyboard throttle rate (full travel in ~1.25 s while W/S is held)
 const KBD_THR_RATE: f32 = 0.8;
 
@@ -6530,10 +6286,16 @@ fn sticks(
             };
             norm_ch(slot, raw[ax])
         };
+        let [o_pit, o_rol, o_yaw] = PAD_REST.lock().unwrap().apply(
+            PAD_OPEN.load(Ordering::Relaxed),
+            [o(0), o(1), o(2)],
+            PAD_IDLE.load(Ordering::Relaxed),
+            dt,
+        );
         // a stick resting inside the deadzone (analog drift) must not grab
         // control from the keyboard
         let wake = pad_dz.max(0.02);
-        let moved = (0..3).any(|s| o(s).abs() > wake)
+        let moved = [o_pit, o_rol, o_yaw].iter().any(|v| v.abs() > wake)
             || o(3).abs() > 0.02;
         if moved && !kbd_used {
             PAD_LATCH.store(true, Ordering::Relaxed);
@@ -6558,9 +6320,9 @@ fn sticks(
             } else {
                 ((o(3) + 1.0) * 0.5).clamp(0.0, 1.0)
             };
-            pit = shape_dz(o(0), expo, pad_dz);
-            rol = shape_dz(o(1), expo, pad_dz);
-            yw = shape_dz(o(2), expo, pad_dz);
+            pit = shape_dz(o_pit, expo, pad_dz);
+            rol = shape_dz(o_rol, expo, pad_dz);
+            yw = shape_dz(o_yaw, expo, pad_dz);
         }
     }
     // rate limiting: keyboard steps ease in/out, the pad only de-jitters.
@@ -8668,7 +8430,8 @@ fn draw_obstacle_lod(o: &Obstacle, pal: &Palette, dist_sq: f32, cube: &mut dyn F
 /// of cubes; the cubes, their colours and their order are the ones
 /// `draw_obstacle_lod` emits.
 struct ObstacleMesh {
-    verts: StaticVertices,
+    /// crates in planks, barriers in concrete
+    verts: [StaticVertices; 2],
     /// per obstacle and LOD: first cube, cube count
     spans: Vec<[(u32, u32); 3]>,
     key: ObstacleKey,
@@ -8711,16 +8474,19 @@ fn bake_obstacles(obstacles: &[Obstacle], pal: &Palette) -> (Vec<(Vec3, Vec3, Co
 }
 
 impl ObstacleMesh {
-    fn new(obstacles: &[Obstacle], pal: &Palette, key: ObstacleKey) -> Self {
+    fn new(obstacles: &[Obstacle], pal: &Palette, key: ObstacleKey, tex: &facade::Surfaces) -> Self {
         let (cubes, spans) = bake_obstacles(obstacles, pal);
-        let verts: Vec<Vertex> = cubes.iter().flat_map(|&(c, sz, col)| cube_vertices(c, sz, col)).collect();
-        ObstacleMesh { verts: StaticVertices::new(&verts, None), spans, key }
+        let verts = [true, false].map(|crates| {
+            let verts: Vec<Vertex> = cubes.iter().flat_map(|&(c, sz, col)| facade::thing(c, sz, col, crates)).collect();
+            StaticVertices::new(&verts, Some(tex.of(crates).clone()))
+        });
+        ObstacleMesh { verts, spans, key }
     }
     /// append the indices of one obstacle at one LOD
     fn push(&self, i: usize, lod: usize, out: &mut Vec<u32>) {
         let (first, n) = self.spans[i][lod];
         for c in first..first + n {
-            out.extend(CUBE_INDICES.iter().map(|&k| c * 24 + k as u32));
+            out.extend((0..6).flat_map(|f| [0, 1, 2, 0, 2, 3].map(|k| c * 24 + f * 4 + k)));
         }
     }
 }
@@ -11168,8 +10934,8 @@ fn outer_ground_height(x: f32, z: f32, terr: &Terrain) -> f32 {
 /// outside the play area so every map looks seamlessly surrounded.
 struct OuterLods {
     quad_centers: [Vec3; 4],
-    mid: [Vec<Mesh>; 4],
-    far: [Vec<Mesh>; 4],
+    mid: [facade::Batches; 4],
+    far: [facade::Batches; 4],
     trees: [nature::Geo; 4],
 }
 
@@ -11186,39 +10952,12 @@ fn retain(meshes: &[Mesh]) -> Vec<StaticMesh> {
     meshes.iter().map(StaticMesh::new).collect()
 }
 
-fn push_lod_box(mb: &mut MeshBatch, c: Vec3, half: Vec3, col: Color, rough: f32) {
-    let sh = |k: f32| Color::new((col.r * k).min(1.0), (col.g * k).min(1.0), (col.b * k).min(1.0), col.a);
-    let faces = [
-        (Vec3::Y, Vec3::X, Vec3::Z, 1.00f32),
-        (Vec3::X, Vec3::Z, Vec3::Y, 0.84),
-        (Vec3::NEG_X, Vec3::Z, Vec3::Y, 0.72),
-        (Vec3::Z, Vec3::X, Vec3::Y, 0.78),
-        (Vec3::NEG_Z, Vec3::X, Vec3::Y, 0.66),
-    ];
-    for (n, au, av, k) in faces {
-        let m = mb.mesh(4);
-        let base = m.vertices.len() as u16;
-        let fc = sh(k);
-        let n4 = Vec4::new(n.x, n.y, n.z, rough);
-        for (sa, sb) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            let q = c + n * half + au * (half * sa) + av * (half * sb);
-            let mut v = Vertex::new2(q, vec2(0.5, 0.5), fc);
-            v.normal = n4;
-            m.vertices.push(v);
-        }
-        m.indices.extend_from_slice(&[
-            base, base + 1, base + 2, base, base + 2, base + 3,
-        ]);
-    }
-}
-
 fn build_outer_world_lods(
     terr: &Terrain,
     pal: &Palette,
     gates: &[Gate],
     landmarks: &[Landmark],
     pad: Vec3,
-    night: bool,
 ) -> OuterLods {
     if voxel::active() {
         return OuterLods { quad_centers: [Vec3::ZERO; 4], mid: Default::default(), far: Default::default(), trees: Default::default() };
@@ -11251,8 +10990,8 @@ fn build_outer_world_lods(
     }
 
     let water = water_rects(landmarks);
-    let mut mid_b = [MeshBatch::new(), MeshBatch::new(), MeshBatch::new(), MeshBatch::new()];
-    let mut far_b = [MeshBatch::new(), MeshBatch::new(), MeshBatch::new(), MeshBatch::new()];
+    let mut mid_b: [facade::Batches; 4] = Default::default();
+    let mut far_b: [facade::Batches; 4] = Default::default();
 
     let mut s = ((pal.seed * 1337.0).abs() as u32 | 1) ^ 0x9e37_79b9;
     let mut rnd = move || {
@@ -11299,13 +11038,10 @@ fn build_outer_world_lods(
         (pal.cliff[2] * 0.62).max(0.16),
         1.0,
     );
-    let bldg_col = |r1: f32| -> Color {
-        match pal.kind {
-            WorldKind::City => Color::new(0.48 + 0.24 * r1, 0.48 + 0.22 * r1, 0.50 + 0.22 * r1, 1.0),
-            WorldKind::Industrial => Color::new(0.40 + 0.18 * r1, 0.39 + 0.16 * r1, 0.38 + 0.14 * r1, 1.0),
-            WorldKind::Desert => Color::new(0.68 + 0.12 * r1, 0.54 + 0.10 * r1, 0.38, 1.0),
-            _ => Color::new(0.58 + 0.16 * r1, 0.52 + 0.14 * r1, 0.46 + 0.12 * r1, 1.0),
-        }
+    let sand = Color::new((pal.cliff[0] * 1.2).min(1.0), (pal.cliff[1] * 1.12).min(1.0), pal.cliff[2], 1.0);
+    let building = |b: &mut facade::Batches, x: f32, y: f32, z: f32, (w, h, d): (f32, f32, f32), sunk: f32, r: f32| {
+        let (skin, look) = facade::outer_skin(&pal.world, r);
+        b.block(Vec3::new(x, y + h * 0.5 - sunk * 0.5, z), Vec3::new(w, h + sunk, d) * 0.5, &skin, look, 1.0, &|_, _| y);
     };
 
     // Tier 1 (Mid LOD): species-matched multi-tier tree LODs, suburban buildings,
@@ -11338,12 +11074,7 @@ fn build_outer_world_lods(
                         continue;
                     }
                     let h = (8.0 + r3 * 26.0) * (1.15 - 0.35 * ((rad - mid_r0) / (mid_r1 - mid_r0).max(1.0)));
-                    let bc = bldg_col(r1);
-                    push_lod_box(mb, Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), bc, 0.78);
-                    push_lod_box(mb, Vec3::new(x, y + h + 0.45, z), Vec3::new(w * 0.48, 0.55, d * 0.48), Color::new(0.26, 0.28, 0.32, 1.0), 0.72);
-                    if night && k % 3 == 0 {
-                        push_lod_box(mb, Vec3::new(x, y + h * 0.65, z), Vec3::new(w * 0.51, 1.1, d * 0.51), Color::new(1.0, 0.78, 0.38, 1.0), 0.4);
-                    }
+                    building(mb, x, y, z, (w, h, d), 4.0, r1);
                 }
             }
             WorldKind::Industrial => {
@@ -11355,16 +11086,15 @@ fn build_outer_world_lods(
                         continue;
                     }
                     let h = 7.0 + r3 * 12.0;
-                    push_lod_box(mb, Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), bldg_col(r1), 0.76);
-                    push_lod_box(mb, Vec3::new(x, y + h + 0.6, z), Vec3::new(w * 0.52, 0.6, d * 0.52), Color::new(0.25, 0.27, 0.30, 1.0), 0.55);
+                    building(mb, x, y, z, (w, h, d), 4.0, r1);
                     if k % 12 == 0 {
                         let sh = 18.0 + r2 * 14.0;
-                        push_lod_box(mb, Vec3::new(x + w * 0.45, y + sh * 0.5 - 2.0, z), Vec3::new(1.3, sh * 0.5 + 2.0, 1.3), Color::new(0.45, 0.30, 0.24, 1.0), 0.80);
+                        mb.chimney(Vec3::new(x + w * 0.5 + 2.0, y - 2.0, z), 1.3, sh + 2.0);
                     }
                 } else if k % 6 == 1 {
                     let rw = 4.0 + r1 * 9.0;
                     let rh = 2.5 + r2 * 5.0;
-                    push_lod_box(mb, Vec3::new(x, y + rh * 0.4 - 1.5, z), Vec3::new(rw, rh + 1.5, rw * (0.7 + 0.5 * r3)), rock_col, 0.90);
+                    mb.lump(Vec3::new(x, y - 0.4, z), Vec3::new(rw, rh, rw * (0.7 + 0.5 * r3)), rock_col);
                 } else {
                     let th = 7.5 + r2 * 7.5;
                     nature::outer_tree(&mut trees[q], x, y, z, 2.4 + r1 * 1.5, th, tree_species(pine_dom && r3 > 0.35, false), pal);
@@ -11378,8 +11108,7 @@ fn build_outer_world_lods(
                     let mw = 9.0 + r1 * 22.0;
                     let md = 9.0 + r2 * 22.0;
                     let mh = 5.0 + r3 * 16.0;
-                    push_lod_box(mb, Vec3::new(x, y + mh * 0.5 - 2.5, z), Vec3::new(mw * 0.5, mh * 0.5 + 2.5, md * 0.5), bldg_col(r1), 0.90);
-                    push_lod_box(mb, Vec3::new(x, y + mh + 1.5, z), Vec3::new(mw * 0.32, 2.0, md * 0.32), rock_col, 0.92);
+                    mb.lump(Vec3::new(x, y - 1.0, z), Vec3::new(mw * 0.6, mh, md * 0.6), sand);
                 }
             }
             WorldKind::Alpine | WorldKind::Rural | WorldKind::Stadium => {
@@ -11391,12 +11120,13 @@ fn build_outer_world_lods(
                         continue;
                     }
                     let h = 4.5 + r3 * 4.5;
-                    push_lod_box(mb, Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), bldg_col(r1), 0.82);
-                    push_lod_box(mb, Vec3::new(x, y + h + 0.6, z), Vec3::new(w * 0.55, 0.8, d * 0.55), Color::new(0.42, 0.24, 0.20, 1.0), 0.84);
+                    let (skin, look) = facade::outer_skin(&pal.world, r1);
+                    let roof = if pal.snow { [0.95, 0.97, 1.0] } else if r2 > 0.6 { [0.42, 0.42, 0.45] } else { [0.72, 0.46, 0.38] };
+                    mb.house(Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), &skin, look, roof);
                 } else if k % 9 == 1 {
                     let rw = 3.5 + r1 * 8.0;
                     let rh = 2.5 + r2 * 5.5;
-                    push_lod_box(mb, Vec3::new(x, y + rh * 0.4 - 1.5, z), Vec3::new(rw, rh + 1.5, rw * 0.85), rock_col, 0.90);
+                    mb.lump(Vec3::new(x, y - 0.4, z), Vec3::new(rw, rh, rw * 0.85), rock_col);
                 } else {
                     let th = 8.5 + r2 * 9.0;
                     nature::outer_tree(&mut trees[q], x, y, z, 2.5 + r1 * 1.6, th, tree_species(pine_dom || r3 > 0.45, palm_dom), pal);
@@ -11426,19 +11156,19 @@ fn build_outer_world_lods(
                     continue;
                 }
                 let h = 12.0 + r2 * 36.0;
-                push_lod_box(fb, Vec3::new(x, y + h * 0.5 - 3.0, z), Vec3::new(w * 0.5, h * 0.5 + 3.0, w * 0.5), bldg_col(r1), 0.82);
+                building(fb, x, y, z, (w, h, w), 6.0, r1);
             }
             WorldKind::Desert => {
                 let w = 18.0 + r1 * 36.0;
                 let h = 10.0 + r2 * 28.0;
-                push_lod_box(fb, Vec3::new(x, y + h * 0.5 - 3.0, z), Vec3::new(w * 0.5, h * 0.5 + 3.0, w * 0.45), bldg_col(r1), 0.92);
+                fb.lump(Vec3::new(x, y - 2.0, z), Vec3::new(w * 0.7, h, w * 0.6), sand);
             }
             _ => {
                 if k % 3 == 0 {
                     // Distant hillside rock outcrop
                     let w = 12.0 + r1 * 24.0;
                     let h = 7.0 + r2 * 16.0;
-                    push_lod_box(fb, Vec3::new(x, y + h * 0.5 - 3.0, z), Vec3::new(w * 0.5, h * 0.5 + 3.0, w * 0.5), rock_col, 0.92);
+                    fb.lump(Vec3::new(x, y - 2.0, z), Vec3::new(w * 0.7, h, w * 0.6), rock_col);
                 } else {
                     // Distant tree grove
                     for t in 0..4 {
@@ -11462,8 +11192,8 @@ fn build_outer_world_lods(
     ];
     OuterLods {
         quad_centers: qc,
-        mid: mid_b.map(|b| b.out),
-        far: far_b.map(|b| b.out),
+        mid: mid_b,
+        far: far_b,
         trees,
     }
 }
@@ -11737,8 +11467,15 @@ void main() {
             + vec2(macro_n, mid_n) * 0.42;
         vec2 pB = vec2(wpos.x * 0.391 + wpos.z * 0.920, -wpos.x * 0.920 + wpos.z * 0.391) * (ts * 0.41)
             + vec2(mid_n, -macro_n) * 0.38;
-        vec4 tA = texture2D(Texture, pA);
-        vec4 tB = texture2D(Texture, pB);
+        // far away the photo once more, much larger: its repeats don't show
+        float wide = RtCfg.x < 0.5 ? smoothstep(150.0, 200.0, d) : smoothstep(140.0, 420.0, d);
+        vec4 tA = texture2D(Texture, wide < 1.0 ? pA : pB * 0.21);
+        vec4 tB = wide < 1.0 ? texture2D(Texture, pB) : tA;
+        if (wide > 0.0 && wide < 1.0) {
+            vec4 tW = texture2D(Texture, pB * 0.21);
+            tA = mix(tA, tW, wide);
+            tB = mix(tB, tW, wide);
+        }
         float lA = dot(tA.rgb, vec3(0.299, 0.587, 0.114));
         float lB = dot(tB.rgb, vec3(0.299, 0.587, 0.114));
         float w = clamp(macro_n * 0.65 + mid_n * 0.35 + (lA - lB) * 0.28, 0.0, 1.0);
@@ -11765,18 +11502,31 @@ void main() {
         tex_c.rgb *= 0.93 + 0.14 * macro_n;
         bump_l = dot(tA.rgb, vec3(0.299, 0.587, 0.114));
     }
+#elif defined(WALL)
+    // walls, see facade.rs
+    vec3 N0 = N;
+    float glass = 0.0;
+    vec3 glow = vec3(0.0);
+//WALL
 #else
     tex_c = texture2D(Texture, uv);
     bump_l = dot(tex_c.rgb, vec3(0.299, 0.587, 0.114));
 #endif
 
     // Distance-gated micro-bump normal relief (saves 2 texture taps beyond 68 m)
+#ifdef WALL
+    if (d < 68.0 && RtCfg.x >= 0.5) {
+#else
     if (d < 68.0) {
+#endif
         float bump_x = dot(texture2D(Texture, bump_uv + vec2(bump_step, 0.0)).rgb, vec3(0.299, 0.587, 0.114));
         float bump_y = dot(texture2D(Texture, bump_uv + vec2(0.0, bump_step)).rgb, vec3(0.299, 0.587, 0.114));
         float bfade = (1.0 - d / 68.0);
 #ifdef GROUND
         N = normalize(N + vec3((bump_l - bump_x) * (bfade * 1.25), 0.0, (bump_l - bump_y) * (bfade * 1.25)));
+#elif defined(WALL)
+        vec3 bitang = up > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0);
+        N = normalize(N + (along * (bump_l - bump_x) + bitang * (bump_l - bump_y)) * (bfade * 1.5 * (1.0 - glass)));
 #else
         vec3 tang = (abs(N.y) > 0.5) ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N));
         vec3 bitang = normalize(cross(N, tang));
@@ -11785,7 +11535,11 @@ void main() {
 #endif
     }
 
+#ifdef WALL
+    vec4 c = vec4(tex_c.rgb, color.a);
+#else
     vec4 c = color * tex_c;
+#endif
     float night_k = (RtCfg.z > 0.5) ? 0.28 : 1.0;
     float sky_hemi = 0.5 + 0.5 * N.y;
     float ndotl = max(dot(N, sdir) * 0.86 + 0.14, 0.0);
@@ -11840,6 +11594,9 @@ void main() {
         lit = c.rgb * (amb + dir_l + vec3(0.14 * night_k));
         lit = mix(lit, aces_tonemap(lit * 1.08), 0.38);
     }
+#ifdef WALL
+//LIT
+#endif
     // an explosion close by
     if (BoomCol.r > 0.0) {
         vec3 bl = BoomAt.xyz - wpos;
@@ -11882,38 +11639,21 @@ fn load_depth_material() -> Option<Material> {
 
 const DEPTH_FS: &str = "#version 100\nvoid main() { gl_FragColor = vec4(1.0); }";
 
-/// Framebuffer rects (x, y, w, h; origin bottom left) covering each quad of a
-/// billboard mesh. A quad that reaches behind the camera takes the whole view.
-fn quad_rects(m: &Mesh, clip: Mat4, w: f32, h: f32) -> Vec<(i32, i32, i32, i32)> {
-    const PAD: f32 = 2.0;
-    m.vertices
-        .chunks(4)
-        .filter_map(|q| {
-            let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
-            for v in q {
-                let p = clip * v.position.extend(1.0);
-                if p.w < 1e-3 {
-                    (lo, hi) = (Vec2::ZERO, vec2(w, h));
-                    break;
-                }
-                let s = vec2((p.x / p.w * 0.5 + 0.5) * w, (p.y / p.w * 0.5 + 0.5) * h);
-                (lo, hi) = (lo.min(s), hi.max(s));
-            }
-            let lo = (lo - Vec2::splat(PAD)).floor().max(Vec2::ZERO);
-            let hi = (hi + Vec2::splat(PAD)).ceil().min(vec2(w, h));
-            (hi.x > lo.x && hi.y > lo.y).then(|| (lo.x as i32, lo.y as i32, (hi.x - lo.x) as i32, (hi.y - lo.y) as i32))
-        })
-        .collect()
+/// What the world material is for. Terrain is drawn after what stands on it,
+/// so it has to be nearer to win a pixel; walls are in facade.rs.
+#[derive(Clone, Copy, PartialEq)]
+enum Fog {
+    Things,
+    Ground,
+    Wall,
 }
 
-/// `ground`: the variant for terrain. It is drawn after what stands on it, so
-/// it has to be nearer to win a pixel.
-fn load_fog_material(noise: &Texture2D, ground: bool) -> Option<Material> {
+fn load_fog_material(noise: &Texture2D, what: Fog) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
             depth_write: true,
-            depth_test: if ground { Comparison::Less } else { Comparison::LessOrEqual },
+            depth_test: if what == Fog::Ground { Comparison::Less } else { Comparison::LessOrEqual },
             color_blend: Some(BlendState::new(
                 Equation::Add,
                 BlendFactor::Value(BlendValue::SourceAlpha),
@@ -11936,9 +11676,13 @@ fn load_fog_material(noise: &Texture2D, ground: bool) -> Option<Material> {
         ],
         textures: vec!["RtMap".to_string(), "Noise".to_string()],
     };
-    let head = if ground { "#version 100\n#define GROUND" } else { "#version 100" };
-    let fs = FOG_FS.replace("#version 100", head).replace("//NOISE", NOISE_GLSL);
-    match load_material(ShaderSource::Glsl { vertex: FOG_VS, fragment: &fs }, params) {
+    let (vs, fs) = match what {
+        Fog::Things => (FOG_VS.to_string(), FOG_FS.to_string()),
+        Fog::Ground => (FOG_VS.to_string(), FOG_FS.replace("#version 100", "#version 100\n#define GROUND")),
+        Fog::Wall => facade::wall_shaders(FOG_VS, FOG_FS),
+    };
+    let fs = fs.replace("//NOISE", NOISE_GLSL);
+    match load_material(ShaderSource::Glsl { vertex: &vs, fragment: &fs }, params) {
         Ok(m) => {
             m.set_texture("Noise", noise.clone());
             Some(m)
@@ -12325,7 +12069,7 @@ fn load_additive_material(depth_test: macroquad::miniquad::Comparison) -> Option
 
 /// Cloud billboards per frame. Sparse on purpose: the original sky reads
 /// open, not overcast.
-const CLOUD_N: u32 = 26;
+const CLOUD_N: u32 = 15;
 /// Half-width of the wrap box the billboards live in, metres.
 const CLOUD_R: f32 = 2600.0;
 /// Drift speed multiplier on top of WIND_MS * preset: clouds at 12 m/s
@@ -12352,7 +12096,7 @@ fn cloud_base(i: u32) -> (Vec3, f32) {
     let a = i as f32 * 2.3999632;
     let rad = 500.0 + 1900.0 * cloud_hash(i, 1);
     let y = 300.0 + 340.0 * cloud_hash(i, 2);
-    let size = 150.0 + 230.0 * cloud_hash(i, 3);
+    let size = 260.0 + 330.0 * cloud_hash(i, 3);
     (Vec3::new(a.cos() * rad, y, a.sin() * rad), size)
 }
 
@@ -12378,10 +12122,9 @@ fn cloud_sun_fade(dir: Vec3, sun: Vec3) -> f32 {
     ((0.97 - dir.dot(sun)) / 0.11).clamp(0.0, 1.0)
 }
 
-/// Soft unlit cloud puff, generated at boot: smooth radial falloff modulated
-/// by two sine octaves so silhouettes read lumpy, not circular. White RGB,
-/// alpha in the falloff.
-fn cloud_image() -> Image {
+/// Soft round puff for dust, spray and smoke: white, alpha falling off to the
+/// rim, a little lumpy.
+fn puff_image() -> Image {
     const N: u32 = 128;
     let mut img = Image::gen_image_color(N as u16, N as u16, Color::new(1.0, 1.0, 1.0, 1.0));
     for y in 0..N {
@@ -12406,8 +12149,14 @@ fn cloud_image() -> Image {
     img
 }
 
+fn make_puff_texture() -> Texture2D {
+    let t = Texture2D::from_image(&puff_image());
+    t.set_trilinear_mipmaps();
+    t
+}
+
 fn make_cloud_texture() -> Texture2D {
-    let t = Texture2D::from_image(&cloud_image());
+    let t = Texture2D::from_image(&backdrop::cloud_image());
     t.set_trilinear_mipmaps();
     t
 }
@@ -12507,285 +12256,6 @@ fn make_teardrop_texture() -> Texture2D {
     let t = Texture2D::from_image(&teardrop_image());
     t.set_trilinear_mipmaps();
     t
-}
-
-// ---- issue #107: city window lights at night ----
-// A sparse warm window grid on a dark facade: unlit cells stay opaque dark
-// so the building face never reads as a hole, lit cells glow warm. Only
-// City-kind landmarks at night carry it; day palettes draw plain stucco.
-const WIN_CELLS_X: u32 = 6;
-const WIN_CELLS_Y: u32 = 10;
-const WIN_LIT_P: f32 = 0.34;
-const WIN_DIM_P: f32 = 0.12;
-
-fn window_mask(i: u32, j: u32, seed: u32) -> u8 {
-    // 0 dark, 1 warm lit, 2 dim lit
-    let mut h = (seed ^ i.wrapping_mul(0x9e3779b1) ^ j.wrapping_mul(0x85ebca6b)).wrapping_mul(0xc2b2ae35);
-    h ^= h >> 15;
-    h = h.wrapping_mul(0x2545f491);
-    h ^= h >> 13;
-    let v = (h % 1000) as f32 / 1000.0;
-    if v < WIN_LIT_P {
-        1
-    } else if v < WIN_LIT_P + WIN_DIM_P {
-        2
-    } else {
-        0
-    }
-}
-
-fn city_windows_on(night: bool, kind: WorldKind) -> bool {
-    night && kind == WorldKind::City
-}
-
-fn window_light_image() -> Image {
-    let w = 64u32;
-    let h = 64u32;
-    let mut img = Image::gen_image_color(w as u16, h as u16, Color::new(0.09, 0.10, 0.13, 1.0));
-    let cw = w as f32 / WIN_CELLS_X as f32;
-    let ch = h as f32 / WIN_CELLS_Y as f32;
-    for j in 0..WIN_CELLS_Y {
-        for i in 0..WIN_CELLS_X {
-            let m = window_mask(i, j, 107);
-            if m == 0 {
-                continue;
-            }
-            let (r, g, b) = if m == 1 { (1.0, 0.72, 0.36) } else { (0.85, 0.6, 0.28) };
-            let x0 = (i as f32 * cw + cw * 0.24) as u32;
-            let y0 = (j as f32 * ch + ch * 0.22) as u32;
-            let x1 = (i as f32 * cw + cw * 0.76) as u32;
-            let y1 = (j as f32 * ch + ch * 0.74) as u32;
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    img.set_pixel(x, y, Color::new(r, g, b, 1.0));
-                }
-            }
-        }
-    }
-    img
-}
-
-fn make_window_texture() -> Texture2D {
-    let t = Texture2D::from_image(&window_light_image());
-    t.set_trilinear_mipmaps();
-    t
-}
-
-/// Generate four procedural 256x256 tileable architectural textures:
-/// 0 = poured formwork concrete, 1 = running-bond brickwork,
-/// 2 = corrugated/ribbed steel cladding, 3 = architectural stone/glass facade.
-fn make_arch_textures() -> [Texture2D; 4] {
-    const N: u32 = 256;
-    let hash = |x: u32, y: u32, s: u32| -> f32 {
-        let mut h = x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263) ^ s.wrapping_mul(1442695041);
-        h = (h ^ (h >> 13)).wrapping_mul(1274126177);
-        ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
-    };
-    let mk = |fill: &dyn Fn(u32, u32) -> Color| -> Texture2D {
-        let mut img = Image::gen_image_color(N as u16, N as u16, WHITE);
-        for y in 0..N {
-            for x in 0..N {
-                img.set_pixel(x, y, fill(x, y));
-            }
-        }
-        let t = Texture2D::from_image(&img);
-        t.set_trilinear_mipmaps();
-        set_anisotropy(&t, 8);
-        set_repeat(&t);
-        t
-    };
-
-    // 0: Poured architectural concrete (formwork panels, tie bolts, water streaks, speckle)
-    let concrete = mk(&|x, y| {
-        let panel_x = x % 64;
-        let panel_y = y % 128;
-        let seam = if panel_x < 2 || panel_y < 2 { 0.80 } else { 1.0 };
-        let bolt = if (panel_x == 12 || panel_x == 52) && (panel_y == 20 || panel_y == 108) {
-            0.68
-        } else {
-            1.0
-        };
-        let coarse = hash(x / 4, y / 4, 11) * 0.08;
-        let fine = hash(x, y, 17) * 0.08;
-        let streak = ((x as f32 * 0.19).sin() * 0.5 + 0.5) * 0.04;
-        let v = (0.86 + coarse + fine - streak) * seam * bolt;
-        Color::new(v.clamp(0.0, 1.0), (v * 0.99).clamp(0.0, 1.0), (v * 0.96).clamp(0.0, 1.0), 1.0)
-    });
-
-    // 1: Running-bond brick masonry (mortar joints + per-brick kiln tint)
-    let brick = mk(&|x, y| {
-        let row = y / 16;
-        let ry = y % 16;
-        let x_off = if row % 2 == 1 { 16 } else { 0 };
-        let bx = (x + x_off) / 32;
-        let rx = (x + x_off) % 32;
-        if ry < 2 || rx < 2 {
-            let m = 0.72 + hash(x, y, 23) * 0.08;
-            return Color::new(m, m * 0.97, m * 0.92, 1.0);
-        }
-        let bt = hash(bx, row, 29);
-        let grain = hash(x, y, 31) * 0.10;
-        let edge = if ry == 2 || ry == 15 { 0.90 } else { 1.0 };
-        let r = ((0.84 + bt * 0.16 + grain) * edge).clamp(0.0, 1.0);
-        let g = ((0.76 + bt * 0.12 + grain) * edge).clamp(0.0, 1.0);
-        let b = ((0.70 + bt * 0.10 + grain) * edge).clamp(0.0, 1.0);
-        Color::new(r, g, b, 1.0)
-    });
-
-    // 2: Corrugated / ribbed industrial steel cladding with horizontal panel lap seams
-    let metal = mk(&|x, y| {
-        let rib = ((x as f32 / 16.0) * std::f32::consts::TAU).sin() * 0.12;
-        let seam = if y % 64 < 2 { 0.76 } else { 1.0 };
-        let rivet = if y % 64 == 5 && x % 16 == 8 { 1.08 } else { 1.0 };
-        let wear = hash(x / 2, y / 8, 41) * 0.06;
-        let v = ((0.88 + rib + wear) * seam * rivet).clamp(0.0, 1.0);
-        Color::new(v * 0.97, v * 0.99, v, 1.0)
-    });
-
-    // 3: Architectural daylight stone & recessed glass bay facade
-    let facade = mk(&|x, y| {
-        let cx = x % 32;
-        let cy = y % 48;
-        let in_win = cx >= 6 && cx < 26 && cy >= 10 && cy < 38;
-        if in_win {
-            // Glass pane with mullion + sky reflection gradient
-            if cx == 16 {
-                return Color::new(0.45, 0.47, 0.50, 1.0);
-            }
-            let sky_ref = (1.0 - (cy - 10) as f32 / 28.0) * 0.16;
-            let room = hash(x / 32, y / 48, 53) * 0.10;
-            return Color::new(0.24 + room + sky_ref * 0.7, 0.30 + room + sky_ref * 0.9, 0.38 + room + sky_ref, 1.0);
-        }
-        // Sill / lintel accent
-        if cy == 8 || cy == 9 || cy == 38 {
-            return Color::new(0.75, 0.75, 0.73, 1.0);
-        }
-        let g = 0.88 + hash(x, y, 59) * 0.08 - if cy == 0 { 0.08 } else { 0.0 };
-        Color::new(g, g * 0.98, g * 0.95, 1.0)
-    });
-
-    [concrete, brick, metal, facade]
-}
-
-fn classify_building_mat(sz: Vec3, col: Color, world: &str) -> usize {
-    if sz.y < 1.8 || (sz.x > 14.0 && sz.z > 14.0 && sz.y < 3.5) {
-        return 0; // concrete path, floor slab, foundation, bridge
-    }
-    let sat = (col.r.max(col.g).max(col.b) - col.r.min(col.g).min(col.b)).max(0.0);
-    let dark_steel = col.r < 0.36 && col.g < 0.38 && col.b < 0.42;
-    let painted_panel = sat > 0.42 || (sat > 0.16 && col.b > col.r * 0.85);
-    if painted_panel || dark_steel || (sz.x < 1.5 && sz.z < 1.5 && sz.y >= 4.0) {
-        return 2; // painted shipping container, steel truss, column, silo
-    }
-    let warm_brick = col.r > col.b * 1.25 && col.r > 0.38 && col.g < col.r * 0.85;
-    if warm_brick || (world == "Rudersdorf" && sz.y >= 4.0 && col.r > 0.35) {
-        return 1; // brick masonry
-    }
-    if sz.y >= 7.0 && sz.x >= 5.0 && sz.z >= 5.0 {
-        return 3; // urban multi-story facade
-    }
-    0 // concrete
-}
-
-fn push_textured_box(
-    batches: &mut [MeshBatch; 5],
-    bucket: usize,
-    c: Vec3,
-    h: Vec3,
-    col: Color,
-    tile_m: f32,
-) {
-    let sh = |k: f32| Color::new((col.r * k).min(1.0), (col.g * k).min(1.0), (col.b * k).min(1.0), col.a);
-    let faces = [
-        (Vec3::Y, Vec3::X, Vec3::Z, 1.00f32, 0.98f32),
-        (Vec3::NEG_Y, Vec3::X, Vec3::Z, 0.46, 0.46),
-        (Vec3::X, Vec3::Z, Vec3::Y, 0.86, 0.72),
-        (Vec3::NEG_X, Vec3::Z, Vec3::Y, 0.74, 0.62),
-        (Vec3::Z, Vec3::X, Vec3::Y, 0.80, 0.67),
-        (Vec3::NEG_Z, Vec3::X, Vec3::Y, 0.68, 0.56),
-    ];
-    let mb = &mut batches[bucket];
-    for (n, au, av, k_top, k_bot) in faces {
-        let p0 = c + n * h - au * h - av * h;
-        let p1 = c + n * h + au * h - av * h;
-        let p2 = c + n * h + au * h + av * h;
-        let p3 = c + n * h - au * h + av * h;
-        let uv_for = |p: Vec3| -> Vec2 {
-            if n.y.abs() > 0.5 {
-                vec2(p.x / tile_m, p.z / tile_m)
-            } else if n.x.abs() > 0.5 {
-                vec2(p.z / tile_m, -p.y / tile_m)
-            } else {
-                vec2(p.x / tile_m, -p.y / tile_m)
-            }
-        };
-        let (ct, cb) = (sh(k_top), sh(k_bot));
-        let cols = if n.y.abs() > 0.5 { [ct, ct, ct, ct] } else { [cb, cb, ct, ct] };
-        let rough = if bucket >= 2 { 0.32f32 } else { 0.80f32 };
-        let nrm4 = Vec4::new(n.x, n.y, n.z, rough);
-        let m = mb.mesh(4);
-        let base = m.vertices.len() as u16;
-        for (idx, q) in [p0, p1, p2, p3].into_iter().enumerate() {
-            let mut v = Vertex::new2(q, uv_for(q), cols[idx]);
-            v.normal = nrm4;
-            m.vertices.push(v);
-        }
-        m.indices.extend_from_slice(&[
-            base, base + 1, base + 2, base, base + 2, base + 3,
-        ]);
-    }
-}
-
-/// Batched world-space UV building & freestyle structure meshes so every
-/// wall, pillar, container, bridge, path and tower carries crisp surface
-/// textures with ground/face AO instead of untextured flat cubes.
-fn build_building_batches(
-    landmarks: &[Landmark],
-    structs: &[Prop],
-    pal: &Palette,
-    city_night: bool,
-    arch_texs: &[Texture2D; 4],
-    win_tex: &Texture2D,
-    rock_tex: &Texture2D,
-) -> Vec<Mesh> {
-    let mut batches = [
-        MeshBatch::new(),
-        MeshBatch::new(),
-        MeshBatch::new(),
-        MeshBatch::new(),
-        MeshBatch::new(),
-    ];
-    let tile_of = [5.0f32, 3.6, 4.0, 9.0, 14.0];
-    for l in landmarks {
-        if is_water(l) || placement::is_crag(l) {
-            continue;
-        }
-        let (c, sz, col) = *l;
-        let bucket = if city_night && sz.y >= 6.0 && sz.x >= 6.0 && sz.z >= 4.0 {
-            4
-        } else {
-            classify_building_mat(sz, col, &pal.world)
-        };
-        let draw_col = if bucket == 4 { WHITE } else { col };
-        push_textured_box(&mut batches, bucket, c, sz * 0.5, draw_col, tile_of[bucket]);
-    }
-    for s in structs {
-        let bucket = classify_building_mat(s.h * 2.0, s.col, &pal.world);
-        push_textured_box(&mut batches, bucket, s.c, s.h, s.col, tile_of[bucket]);
-    }
-    let mut out = Vec::new();
-    for (idx, b) in batches.into_iter().enumerate() {
-        let tex = if idx < 4 { arch_texs[idx].clone() } else { win_tex.clone() };
-        for mut m in b.out {
-            m.texture = Some(tex.clone());
-            out.push(m);
-        }
-    }
-    for mut m in placement::build_crags(landmarks, pal) {
-        m.texture = Some(rock_tex.clone());
-        out.push(m);
-    }
-    out
 }
 
 /// Ray vs AABB slab hit test returning nearest hit distance t in (t_min, t_max].
@@ -13018,6 +12488,7 @@ fn build_clouds(
     t: f32,
     wind_mult: f32,
     sun: Vec3,
+    tint: Vec3,
     tex: &Texture2D,
     frustum: &Frustum,
 ) -> Mesh {
@@ -13036,7 +12507,7 @@ fn build_clouds(
     order.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (_, i, c) in order {
         let (_base, size) = cloud_base(i);
-        let h = size * 0.55;
+        let h = size * 0.60;
         let d = c - cam_pos;
         let dist = d.length();
         if !frustum.sees(c, size) {
@@ -13047,18 +12518,21 @@ fn build_clouds(
             continue; // culled behind the sun direction
         }
         // near fade so billboards do not pop as the camera crosses them
-        let alpha = 0.55 * fade * ((dist - 150.0) / 300.0).clamp(0.0, 1.0);
+        let alpha = 0.92 * fade * ((dist - 150.0) / 300.0).clamp(0.0, 1.0);
         if alpha <= 0.003 {
             continue;
         }
         let r2 = right0 * (size * 0.5);
         let u2 = up0 * (h * 0.5);
-        let col = Color::new(1.0, 1.0, 1.0, alpha);
+        let col = Color::new(tint.x, tint.y, tint.z, alpha);
         let b = vs.len() as u16;
-        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        let k = backdrop::KINDS as f32;
+        let cell = vec2((i % 2) as f32, (i / 2 % 2) as f32) / k;
+        let flip = if i % 3 == 0 { -1.0 } else { 1.0 };
+        for (du, dv) in [(-1.0, backdrop::FOOT), (1.0, backdrop::FOOT), (1.0, backdrop::HEAD), (-1.0, backdrop::HEAD)] {
             vs.push(Vertex::new2(
                 c + r2 * du + u2 * dv,
-                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
+                cell + vec2((du * flip + 1.0) * 0.5, (1.0 - dv) * 0.5) / k,
                 col,
             ));
         }
@@ -13205,64 +12679,6 @@ fn build_dust(
         indices: is,
         texture: Some(tex.clone()),
     }
-}
-
-/// Far horizon silhouettes (issue #79): two ridge rings around the basin
-/// centre at 1.5x and 2.2x the 1 km world radius, so every world has a
-/// skyline past its cliffs. Heights are a seeded sum of sines (stable per
-/// world), colours are the haze pulled toward the cliff tone, the far ring
-/// paler for aerial perspective. Drawn with the sky, before the fog
-/// material, so distance fog doesn't wash it into the sky.
-fn horizon_ridge_h(a: f32, seed: f32, far: bool) -> f32 {
-    let s = seed * 0.37;
-    // tall enough to rise over the basin's own cliff rim (~6 deg from the
-    // centre) by a few degrees
-    let base = if far { 420.0 } else { 260.0 };
-    let amp = if far { 200.0 } else { 140.0 };
-    let n = 0.45 * (a * 3.0 + s).sin()
-        + 0.3 * (a * 7.0 + s * 1.7).sin()
-        + 0.15 * (a * 13.0 + s * 2.3).sin()
-        + 0.1 * (a * 29.0 + s * 3.1).sin();
-    (base + amp * n).max(25.0)
-}
-
-fn build_horizon(pal: &Palette) -> Mesh {
-    const SEG: u16 = 180;
-    let (ox, oz, sx, sz) = active_map_bounds();
-    let centre = Vec3::new(ox + sx * 0.5, 0.0, oz + sz * 0.5);
-    let span = sx.max(sz);
-    let r_near = (span * 0.56).clamp(1500.0, 3800.0);
-    let r_far = (span * 0.78).clamp(2200.0, 4200.0);
-    let mut vs = Vec::new();
-    let mut is: Vec<u16> = Vec::new();
-    let mix = |a: [f32; 3], b: [f32; 3], t: f32, k: f32| {
-        Color::new(
-            (a[0] + (b[0] - a[0]) * t) * k,
-            (a[1] + (b[1] - a[1]) * t) * k,
-            (a[2] + (b[2] - a[2]) * t) * k,
-            1.0,
-        )
-    };
-    // far ring first so the near one draws over it
-    for (r, far, t, k) in [(r_far, true, 0.25, 0.92), (r_near, false, 0.5, 0.78)] {
-        let base = vs.len() as u16;
-        for i in 0..=SEG {
-            let a = i as f32 / SEG as f32 * std::f32::consts::TAU;
-            let (sn, cs) = a.sin_cos();
-            let p = centre + Vec3::new(sn * r, 0.0, cs * r);
-            let h = horizon_ridge_h(a, pal.seed, far);
-            let top = mix(pal.haze, pal.cliff, t, k);
-            let foot = mix(pal.haze, pal.cliff, t * 0.6, k * 0.9);
-            vs.push(Vertex::new2(p + Vec3::Y * -950.0, vec2(0.0, 0.0), foot));
-            vs.push(Vertex::new2(p + Vec3::Y * (h + 140.0), vec2(0.0, 0.0), top));
-        }
-        for i in 0..SEG {
-            let (b0, t0, b1, t1) = (base + 2 * i, base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 3);
-            // both windings: seen from inside, never culled
-            is.extend_from_slice(&[b0, b1, t1, b0, t1, t0, b0, t1, b1, b0, t0, t1]);
-        }
-    }
-    Mesh { vertices: vs, indices: is, texture: None }
 }
 
 /// Procedural 5" quad airframe in body space (+x right, +y up, -z nose),
@@ -14640,6 +14056,7 @@ async fn main() {
         ["assets/end_gate.png", "assets/big_gate.png", "assets/cliff_wall.png", "assets/cliff_snow.png"].map(texture_later);
     let music = later(|| std::fs::read("assets/orig/music_menu.wav").unwrap_or_else(|_| make_music()));
     let rain = later(make_rain);
+    let wall_tex = facade::Surfaces::load();
     let ambience = [
         AmbFamily::Rural,
         AmbFamily::City,
@@ -14652,22 +14069,26 @@ async fn main() {
     .map(|fam| later(move || make_amb(fam)));
     let (end_tex, big_tex, cliff_tex, cliff_snow) = (end_tex(), big_tex(), cliff_tex(), cliff_snow());
     // soft cloud puffs for the drifting billboard layer (issue #80)
+    let puff_tex = make_puff_texture();
     let cloud_tex = make_cloud_texture();
+    let range_tex = Texture2D::from_image(&backdrop::detail_image());
+    range_tex.set_trilinear_mipmaps();
+    set_repeat(&range_tex);
     let foliage_tex = Texture2D::from_image(&foliage_img());
     foliage_tex.set_trilinear_mipmaps();
     let glare_tex = make_glare_texture();
     // issue #77: the original's teal/white ring bands + teardrop flags
     let ring_tex = make_gate_ring_texture();
     let tear_tex = make_teardrop_texture();
-    let win_tex = make_window_texture();
-    let arch_texs = make_arch_textures();
+    let wall_tex = wall_tex();
     let glare_mat = load_glare_material();
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
     let noise_tex = noise_texture();
-    let fog_mat = load_fog_material(&noise_tex, false);
+    let fog_mat = load_fog_material(&noise_tex, Fog::Things);
+    let wall_mat = load_fog_material(&noise_tex, Fog::Wall);
     let depth_mat = load_depth_material();
-    let ground_mat = load_fog_material(&noise_tex, true);
+    let ground_mat = load_fog_material(&noise_tex, Fog::Ground);
     let water_mat = nature::load_water_material(&noise_tex);
     let blocks = voxel::look();
     let mut block_field = voxel::Field::default();
@@ -14677,7 +14098,7 @@ async fn main() {
     let sky_mat = load_sky_material(&noise_tex);
     let foliage_mat = load_foliage_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
-    let mut wash = downwash::Downwash::new(&cloud_tex);
+    let mut wash = downwash::Downwash::new(&puff_tex);
     let cam_hook = std::env::var("TRYP_CAM").ok();
     let mut cam_hook_frame = 0usize;
     let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
@@ -14859,14 +14280,7 @@ async fn main() {
     let mut set_night = od.night || od.time_of_day == 5;
     let mut set_tod = if od.night { 5 } else { od.time_of_day.min(TIME_OF_DAY_NAMES.len() - 1) };
     // lit city windows (issue #107), rebuilt when the world changes
-    let mut city_windows: Vec<StaticMesh> = Vec::new();
-    let mut window_key = (String::new(), f32::NAN, usize::MAX);
     // detailed near facades and roof crowns (issue #216)
-    let mut facades: Vec<StaticMesh> = Vec::new();
-    let mut facade_at = Vec3::splat(f32::MAX);
-    let mut facade_key = (String::new(), f32::NAN, usize::MAX, false);
-    let mut roofs: Vec<StaticMesh> = Vec::new();
-    let mut roof_key = (String::new(), f32::NAN, usize::MAX, false);
     let mut set_cb = std::env::var("TRYP_CB").is_ok();
     // issue #121: render scale; TRYP_RSCALE=<index> forces it headless
     let mut set_rscale = default_rscale();
@@ -15196,7 +14610,7 @@ async fn main() {
     // baked obstacle cubes; the generation goes up whenever the scatter is rebuilt
     let mut obstacle_gen = 0u32;
     let mut obstacle_mesh: Option<ObstacleMesh> = None;
-    let mut obstacle_idx: Vec<u32> = Vec::new();
+    let mut obstacle_idx: [Vec<u32>; 2] = Default::default();
     let mut foliage_dirty = false;
     // level crossing (issue #109): track mesh keyed by world and course
     let mut rail: Option<(String, Vec3, Vec3, StaticMesh)> = None;
@@ -15533,7 +14947,7 @@ async fn main() {
         }
     };
     sel_world = sel_world.min(worlds.len() - 1);
-    // QUICK RACE flies the real QuarryMaster route by default, like the
+    // RANKED and QUICK FLY use the real QuarryMaster route by default, like the
     // TRYP_NOMENU boot; index 0 of QuarryValley's list is LittleCorridor
     let mut sel_course: usize = sel_course.take().unwrap_or_else(|| {
         course_list(&worlds[sel_world])
@@ -15541,6 +14955,8 @@ async fn main() {
             .position(|c| c == "QuarryMaster")
             .unwrap_or(0)
     });
+    // map and course the player has picked, for SOLO > QUICK RACE
+    let mut own_map = std::env::var("TRYP_WIDX").is_ok().then_some((sel_world, sel_course));
     let ui_click = macroquad::audio::load_sound("assets/ui_click.wav").await.ok();
     // issue #117: two more short click variants so hover and confirm do not
     // repeat one identical sample on every event; each event picks uniformly
@@ -15700,8 +15116,8 @@ async fn main() {
     let mut ghost_best = load_ghost(&rec_key).unwrap_or_default();
     let mut board = load_board();
     // far silhouette rings (issue #79), rebuilt when the world changes
-    let mut horizon = StaticMesh::new(&build_horizon(&cur_pal));
-    let mut horizon_key = (cur_pal.world.clone(), cur_pal.seed);
+    let mut horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal, &terrain) });
+    let mut horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
     // bird flocks (issue #110), rebuilt with the course
     let mut flocks: Vec<Flock> = Vec::new();
     let mut flock_key = (String::new(), f32::NAN, usize::MAX);
@@ -15737,7 +15153,6 @@ async fn main() {
     let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
     #[cfg(not(target_arch = "wasm32"))]
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
-    let facades_hook = std::env::var("TRYP_FACADES").map_or(true, |v| v != "0");
     loop {
         #[cfg(target_arch = "wasm32")]
         if platform::frame(!menu && !paused && cal_phase == 0, mp_client.is_some() && mp_mode == 3) && !menu && cal_phase == 0 {
@@ -15794,6 +15209,7 @@ async fn main() {
         let pad_btns_now = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
         let pad_pressed_mask = pad_btns_now & !pad_btns_prev;
         pad_btns_prev = pad_btns_now;
+        PAD_IDLE.store(in_ui || drone.on_pad, std::sync::atomic::Ordering::Relaxed);
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
             &flight_keys,
             &binds,
@@ -16941,13 +16357,13 @@ async fn main() {
                             }
                             "RANKED" => {
                                 mp_client = None;
-                                race_world(&mut sel_world);
+                                (sel_world, sel_course) = race_pick(&worlds, Some((sel_world, sel_course)));
                                 race_mode = 2;
                                 start_race = true;
                             }
                             _ => {
                                 mp_client = None;
-                                race_world(&mut sel_world);
+                                (sel_world, sel_course) = race_pick(&worlds, own_map);
                                 race_mode = 0;
                                 start_race = true;
                             }
@@ -16956,6 +16372,7 @@ async fn main() {
                         match row.as_str() {
                             "RANKED" => {
                                 mp_client = None;
+                                (sel_world, sel_course) = race_pick(&worlds, Some((sel_world, sel_course)));
                                 race_mode = 2;
                                 start_race = true;
                             }
@@ -17001,6 +16418,7 @@ async fn main() {
                             // freestyle worlds fly straight into freestyle
                             mp_client = None;
                             sel_world = wi;
+                            own_map = Some((wi, 0));
                             race_mode = 1;
                             start_race = true;
                         } else {
@@ -17020,6 +16438,7 @@ async fn main() {
                                 sel_world = wi;
                                 let cl = course_list(&worlds[wi]);
                                 sel_course = cl.iter().position(|x| x == wing::record_course(c).0).unwrap_or(0);
+                                own_map = Some((wi, sel_course));
                                 race_mode = 2;
                                 start_race = true;
                             }
@@ -17090,6 +16509,7 @@ async fn main() {
                         sel_course = act.min(cl.len() - 1);
                         race_mode = 0;
                     }
+                    own_map = Some((sel_world, act));
                     start_race = true;
                 }
             }
@@ -18923,6 +18343,7 @@ async fn main() {
                     get_time() as f32,
                     WIND_PRESET_MULT[wind_preset],
                     SUN.with(|s| s.get()),
+                    backdrop::cloud_tint(&cur_pal),
                     &cloud_tex,
                     &frustum,
                 ));
@@ -18938,7 +18359,7 @@ async fn main() {
                 get_time() as f32,
                 WIND_PRESET_MULT[wind_preset],
                 &|x: f32, z: f32| terrain.height(x, z),
-                &cloud_tex,
+                &puff_tex,
                 &frustum,
             ));
         }
@@ -18953,11 +18374,10 @@ async fn main() {
             kami_world_dirty = false;
         }
         let rkey = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), structs.len(), set_night);
-        let city_night = city_windows_on(set_night, world_kind(&cur_pal.world));
         if kami_bldg_dirty {
             // Fast mid-game Kamikaze destruction: rebuild building batches immediately
             // without stalling on full-map RT lightmap / outer LOD rebaking.
-            bldg_meshes = retain(&build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex, &cliff_tex));
+            bldg_meshes = retain(&facade::build(&landmarks, &structs, &cur_pal, &terrain).finish(&wall_tex));
             rt_key = rkey.clone();
             bldg_key = rkey.clone();
             kami_bldg_dirty = false;
@@ -18967,19 +18387,19 @@ async fn main() {
             rt_key = rkey.clone();
         }
         if rkey != bldg_key {
-            bldg_meshes = retain(&build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex, &cliff_tex));
-            let ol = build_outer_world_lods(&terrain, &cur_pal, &gates, &landmarks, active_pad().0, set_night);
+            bldg_meshes = retain(&facade::build(&landmarks, &structs, &cur_pal, &terrain).finish(&wall_tex));
+            let ol = build_outer_world_lods(&terrain, &cur_pal, &gates, &landmarks, active_pad().0);
             outer_lods = Some(OuterLodsGpu {
                 quad_centers: ol.quad_centers,
-                mid: ol.mid.map(|b| retain(&b)),
-                far: ol.far.map(|b| retain(&b)),
+                mid: ol.mid.map(|b| retain(&b.finish(&wall_tex))),
+                far: ol.far.map(|b| retain(&b.finish(&wall_tex))),
                 trees: ol.trees.map(|g| g.upload(&foliage_tex)),
             });
             bldg_key = rkey;
         }
-        if horizon_key.0 != cur_pal.world || horizon_key.1 != cur_pal.seed {
-            horizon = StaticMesh::new(&build_horizon(&cur_pal));
-            horizon_key = (cur_pal.world.clone(), cur_pal.seed);
+        if horizon_key != (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze) {
+            horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal, &terrain) });
+            horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
         }
         // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
         let sky_dome = build_sky(cam.position, &cur_pal);
@@ -19009,30 +18429,12 @@ async fn main() {
                 horizon.draw_visible(sees);
             }
         };
-        // The sky comes after the opaque world, which hides most of it. The
-        // billboards are the exception: they blend over the sky and write
-        // depth, so a cloud in front of a hill shows sky, not hill. The sky
-        // under their rects is drawn up front.
-        let (vw, vh) = match &cam.render_target {
-            Some(rt) => (rt.texture.width(), rt.texture.height()),
-            None => (screen_width() * screen_dpi_scale(), screen_height() * screen_dpi_scale()),
-        };
+        // The sky comes after the opaque world, which hides most of it, and
+        // the billboards after the sky they blend over.
         // from above, the block clouds lie over the ground and hide it
         let sky_first = voxel::active() && cam.position.y > voxel::CLOUD_Y;
         if sky_first {
             draw_sky();
-        }
-        // mountains of a real place reach into the clouds: those come last
-        let high_clouds = places::active().then(|| billboards.remove(0));
-        for m in &billboards {
-            for (x, y, w, h) in quad_rects(m, cam.matrix(), vw, vh) {
-                unsafe { get_internal_gl() }.quad_gl.scissor(Some((x, vh as i32 - y - h, w, h)));
-                draw_sky();
-            }
-        }
-        unsafe { get_internal_gl() }.quad_gl.scissor(None);
-        for m in &billboards {
-            draw_mesh(m);
         }
         let terrain_tag = if cur_pal.snow {
             -1.0f32
@@ -19044,7 +18446,7 @@ async fn main() {
         // under water you see a few metres of murk
         let (haze, fog_range) = if nature::in_water(&water, cam.position) { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
         let (boom_at, boom_col) = explosions.light(cam.position, set_night, boom::prefs().soft);
-        for (m, tag) in [(&fog_mat, 0.0), (&ground_mat, terrain_tag)] {
+        for (m, tag) in [(&fog_mat, 0.0), (&wall_mat, 0.0), (&ground_mat, terrain_tag)] {
             let Some(m) = m else { continue };
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
@@ -19081,7 +18483,7 @@ async fn main() {
         }
         // only the depth of solid buildings yet: their colour goes over the
         // tree shadows, but the ground behind them needs no shading
-        if let (Some(m), Some(_)) = (&depth_mat, &fog_mat) {
+        if let (Some(m), Some(_)) = (&depth_mat, &wall_mat) {
             gl_use_material(m);
             for m in &scenery {
                 m.draw_part(true, sees);
@@ -19112,7 +18514,7 @@ async fn main() {
         if !sky_first {
             draw_sky();
         }
-        if let Some(m) = &high_clouds {
+        for m in &billboards {
             draw_mesh(m);
         }
         if let Some(m) = &fog_mat {
@@ -19124,7 +18526,7 @@ async fn main() {
         let obs_max_sq = obs_max_d * obs_max_d;
         let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
         if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
-            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey));
+            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
         }
         if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
             scatter = Some(nature::ScatterMesh::new(
@@ -19133,7 +18535,7 @@ async fn main() {
         }
         let omesh = obstacle_mesh.as_ref().unwrap();
         let plants = scatter.as_ref().unwrap();
-        obstacle_idx.clear();
+        obstacle_idx.iter_mut().for_each(Vec::clear);
         let mut pick = nature::ScatterPick::default();
         // hit or felled trees and boulders, each with its own transform
         let mut moving: Vec<(usize, Mat4)> = Vec::new();
@@ -19157,7 +18559,7 @@ async fn main() {
             }
             let lod_d2 = dist_sq / (vdist_mult * vdist_mult);
             if !o.broken() && o.flash <= 0.0 {
-                omesh.push(oi, obstacle_lod(lod_d2), &mut obstacle_idx);
+                omesh.push(oi, obstacle_lod(lod_d2), &mut obstacle_idx[(o.sp != Species::Crate) as usize]);
                 continue;
             }
             // toppled or flashing: drawn live
@@ -19171,7 +18573,17 @@ async fn main() {
                 draw_obstacle_lod(o, &cur_pal, lod_d2, &mut cube);
             }
         }
-        omesh.verts.draw(&obstacle_idx);
+        if let Some(m) = &wall_mat {
+            gl_use_material(m);
+        }
+        for (v, idx) in omesh.verts.iter().zip(&obstacle_idx) {
+            if !idx.is_empty() {
+                v.draw(idx);
+            }
+        }
+        if let Some(m) = &fog_mat {
+            gl_use_material(m);
+        }
         plants.draw_boulders(&pick);
         for (oi, m) in moving.iter().filter(|(oi, _)| !obstacles[*oi].tree) {
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(*m);
@@ -19193,7 +18605,7 @@ async fn main() {
             gl_use_material(m);
             plants.draw_shadows(&pick);
         }
-        if let Some(m) = &fog_mat {
+        if let Some(m) = &wall_mat {
             gl_use_material(m);
         } else {
             gl_use_default_material();
@@ -19535,8 +18947,9 @@ async fn main() {
         // issue #107: at night the city skyline reads inhabited - big
         // landmark bodies carry the warm window grid, mansards / bands /
         // shopfronts keep their plain colours
-        // Textured architectural building & freestyle structure batches
-        // (concrete, brick, metal, daylight facades, or night window grid)
+        if let Some(m) = &wall_mat {
+            gl_use_material(m);
+        }
         for m in &scenery {
             m.draw_part(false, sees);
         }
@@ -19566,40 +18979,6 @@ async fn main() {
             gl_use_material(m);
         } else {
             gl_use_default_material();
-        }
-        // lit windows in city worlds at night (issue #107)
-        if set_night && cur_pal.kind == WorldKind::City {
-            let key = (cur_pal.world.clone(), cur_pal.seed, landmarks.len());
-            if key != window_key {
-                city_windows = retain(&build_city_windows(&landmarks, cur_pal.seed));
-                eprintln!("city windows: {} lit", city_windows.iter().map(|m| m.vertex_count() / 4).sum::<usize>());
-                window_key = key;
-            }
-            for m in &city_windows {
-                m.draw_visible(sees);
-            }
-        }
-        // city facades and skylines (issue #216): framed windows with
-        // per-window life near the camera, roof crowns everywhere
-        // TRYP_FACADES=0 turns the #216 detail off for A/B frame-time checks
-        if cur_pal.kind == WorldKind::City && facades_hook {
-            let rk = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), set_night);
-            if rk != roof_key {
-                roofs = retain(&build_roofs(&landmarks, cur_pal.seed, set_night));
-                roof_key = rk;
-            }
-            for m in &roofs {
-                m.draw_visible(sees);
-            }
-            let fk = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), set_night);
-            if fk != facade_key || cam.position.distance(facade_at) > FACADE_REBUILD {
-                facades = retain(&build_facades(&landmarks, cur_pal.seed, cam.position, set_night, cur_pal.sky));
-                facade_at = cam.position;
-                facade_key = fk;
-            }
-            for m in &facades {
-                m.draw_visible(sees);
-            }
         }
         // neon signs in Paris at night (issue #113): blade signs with a dark
         // frame, bright tube panels each side and a soft glow halo; one
@@ -21927,6 +21306,8 @@ async fn main() {
     }
 }
 #[cfg(test)]
+mod geometry_tests;
+#[cfg(test)]
 mod phys_tests;
 #[cfg(test)]
 mod tests {
@@ -23065,25 +22446,6 @@ mod collision_tests {
     }
 
     #[test]
-    fn horizon_rings_are_closed_seeded_and_u16_safe() {
-        let pal = palette_for("AlpineRide");
-        let m = build_horizon(&pal);
-        assert!(m.vertices.len() < u16::MAX as usize);
-        assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
-        // ring closes: the last column sits on the first
-        let a = m.vertices[0].position;
-        let b = m.vertices[2 * 180].position;
-        assert!((a - b).length() < 1e-2);
-        // stable per seed, different across seeds, always above the floor
-        for k in 0..64 {
-            let x = k as f32 * 0.1;
-            assert_eq!(horizon_ridge_h(x, 3.0, false), horizon_ridge_h(x, 3.0, false));
-            assert!(horizon_ridge_h(x, 3.0, true) >= 25.0);
-        }
-        assert!((0..64).any(|k| (horizon_ridge_h(k as f32 * 0.1, 3.0, false) - horizon_ridge_h(k as f32 * 0.1, 9.0, false)).abs() > 5.0));
-    }
-
-    #[test]
     fn crash_marks_sit_on_the_ground_fade_and_cap() {
         let t = Terrain { h: vec![2.0; 161 * 161] };
         let d = Decal::at(Vec3::new(5.0, 7.0, -50.0), 20.0, &t, false, 100.0);
@@ -23247,6 +22609,40 @@ mod input_tests {
     }
 
     #[test]
+    fn a_drifting_stick_does_not_turn_the_quad() {
+        let mut r = StickRest::NEW;
+        let mut run = |v: f32, idle, n| (0..n).map(|_| r.apply(1, [0.0, 0.0, v], idle, 0.016)[2]).last().unwrap();
+        // a worn stick on the pad: its place becomes the centre
+        assert!(run(0.12, true, 1) > 0.1);
+        assert_eq!(run(0.12, true, 80), 0.0);
+        // in flight both ends still give everything, and a small steady
+        // turn stays a turn
+        assert!((run(1.0, false, 1) - 1.0).abs() < 1e-6 && (run(-1.0, false, 1) + 1.0).abs() < 1e-6);
+        assert!(run(0.05, false, 500) < -0.05);
+        // held far over on the pad is steering, not wear
+        assert!(run(0.5, true, 500) > 0.4);
+    }
+
+    #[test]
+    fn an_axis_stuck_at_its_end_does_not_count_until_it_was_centred() {
+        let mut r = StickRest::NEW;
+        assert_eq!(r.apply(1, [0.0, 0.0, 1.0], false, 0.016)[2], 0.0);
+        r.apply(1, [0.0; 3], false, 0.016);
+        assert_eq!(r.apply(1, [0.0, 0.0, 1.0], false, 0.016)[2], 1.0);
+        // another device joins: the same again
+        assert_eq!(r.apply(2, [0.0, 0.0, 1.0], false, 0.016)[2], 0.0);
+    }
+
+    #[test]
+    fn little_travel_seen_so_far_is_not_full_deflection() {
+        let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        *CAL.lock().unwrap() = None;
+        *PAD_MAX.lock().unwrap() = [0.25; 8];
+        assert!(norm_ch(2, -300).abs() < 0.02);
+        assert_eq!(norm_ch(2, -32767), 1.0);
+    }
+
+    #[test]
     fn keyboard_steps_are_rate_limited() {
         // one 16 ms frame of a held key reaches only part of the step,
         // then converges; releasing eases back to zero
@@ -23321,8 +22717,8 @@ mod cloud_tests {
     }
 
     #[test]
-    fn cloud_image_is_a_soft_white_puff() {
-        let img = cloud_image();
+    fn puff_image_is_soft_and_white() {
+        let img = puff_image();
         let n = 128usize;
         let a = |x: usize, y: usize| img.bytes[(y * n + x) * 4 + 3];
         assert_eq!(a(0, 0), 0);
@@ -24112,28 +23508,6 @@ mod foliage184_tests {
     use super::*;
 
     #[test]
-    fn city_windows_light_a_share_of_each_facade() {
-        let tower: Landmark = (Vec3::new(0.0, 15.0, -200.0), Vec3::new(12.0, 31.0, 10.0), WHITE);
-        let shed: Landmark = (Vec3::new(50.0, 2.0, -200.0), Vec3::new(8.0, 5.0, 8.0), WHITE);
-        let pole: Landmark = (Vec3::new(80.0, 10.0, -200.0), Vec3::new(1.0, 21.0, 1.0), WHITE);
-        assert!(build_city_windows(&[shed, pole], 0.5).is_empty(), "no windows on sheds or poles");
-        let m = build_city_windows(&[tower], 0.5);
-        let lit: usize = m.iter().map(|x| x.vertices.len() / 4).sum();
-        // 9 floors x (4 + 3 + 4 + 3) columns = 126 slots, about a third lit
-        assert!((20..=70).contains(&lit), "lit {lit}");
-        for v in m.iter().flat_map(|x| x.vertices.iter()) {
-            let p = v.position;
-            // on the faces (just outside), inside the facade's height
-            let on_x = (p.x.abs() - 6.06).abs() < 0.6;
-            let on_z = ((p.z + 200.0).abs() - 5.06).abs() < 0.6;
-            assert!(on_x || on_z, "window off the facade at {p}");
-            assert!(p.y > 0.0 && p.y < 30.5, "{p}");
-        }
-        // deterministic
-        assert_eq!(build_city_windows(&[tower], 0.5)[0].vertices.len(), m[0].vertices.len());
-    }
-
-    #[test]
     fn neon_signs_hang_on_paris_facades_facing_the_course() {
         let mut pal = palette_for("Paris");
         pal.seed = course_seed("Paris", "Freefalling");
@@ -24275,68 +23649,6 @@ mod banners114_tests {
 }
 
 #[cfg(test)]
-mod windows107_tests {
-    use super::*;
-
-    #[test]
-    fn window_mask_is_deterministic_and_sparse() {
-        // same cell, same seed -> same verdict
-        for &(i, j) in &[(0u32, 0u32), (3, 7), (5, 9)] {
-            assert_eq!(window_mask(i, j, 107), window_mask(i, j, 107));
-        }
-        // lit fraction stays near the 34% + 12% law across cells and seeds
-        let mut lit = 0usize;
-        let mut n = 0usize;
-        for seed in 0..40u32 {
-            for j in 0..WIN_CELLS_Y {
-                for i in 0..WIN_CELLS_X {
-                    let m = window_mask(i, j, seed.wrapping_mul(977) + 13);
-                    assert!(m <= 2);
-                    if m > 0 {
-                        lit += 1;
-                    }
-                    n += 1;
-                }
-            }
-        }
-        let frac = lit as f32 / n as f32;
-        assert!(
-            (0.25..0.60).contains(&frac),
-            "lit fraction {frac} outside the sparse-window law"
-        );
-    }
-
-    #[test]
-    fn window_lights_are_night_city_only() {
-        assert!(city_windows_on(true, WorldKind::City));
-        assert!(!city_windows_on(false, WorldKind::City));
-        assert!(!city_windows_on(true, WorldKind::Alpine));
-        assert!(!city_windows_on(true, WorldKind::Desert));
-    }
-
-    #[test]
-    fn window_light_image_is_opaque_and_warm() {
-        let img = window_light_image();
-        assert_eq!((img.width, img.height), (64u16, 64u16));
-        let mut warm = 0usize;
-        for px in img.bytes.chunks(4) {
-            assert_eq!(px[3], 255, "facade must stay opaque");
-            let (r, _, b) = (px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
-            if r > 0.5 && r > b {
-                warm += 1;
-            }
-        }
-        let total = (img.width * img.height) as usize;
-        assert!(
-            warm > 0 && (warm as f32 / total as f32) < 0.5,
-            "sparse warm cells expected, got {warm}/{total}"
-        );
-    }
-
-}
-
-
-#[cfg(test)]
 mod lod119_tests {
     use super::lod_coarse;
 
@@ -24366,7 +23678,7 @@ mod lod119_tests {
             (x * x + z * z).sqrt() > 12.0
         };
         let in_block = |i: usize, j: usize| -> bool {
-            (0..2).any(|dj| (0..2).any(|di| lod_coarse(i - di, j - dj, out)))
+            (0..2).any(|dj| (0..2).any(|di| i >= di && j >= dj && lod_coarse(i - di, j - dj, out)))
         };
         let mut count = vec![0u8; n * n];
         for j in 0..n {
@@ -24444,74 +23756,6 @@ mod train109_tests {
         assert!((c.z + 105.0).abs() < 1e-3 && dir.z.abs() < 1e-6);
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         assert!(build_track(c, dir, &terr).vertices.len() <= u16::MAX as usize + 1);
-    }
-}
-
-#[cfg(test)]
-mod facades216_tests {
-    use super::*;
-
-    fn block() -> Vec<Landmark> {
-        let stucco = Color::new(0.82, 0.78, 0.70, 1.0);
-        vec![
-            (Vec3::new(30.0, 9.0, -100.0), Vec3::new(16.0, 20.0, 12.0), stucco),
-            (Vec3::new(30.0, 9.0, -900.0), Vec3::new(16.0, 20.0, 12.0), stucco),
-        ]
-    }
-
-    #[test]
-    fn near_buildings_get_framed_windows_far_ones_do_not() {
-        let lm = block();
-        let cam = Vec3::new(0.0, 5.0, -100.0);
-        let day = build_facades(&lm, 1.0, cam, false, [0.4, 0.6, 0.8]);
-        let n: usize = day.iter().map(|m| m.vertices.len()).sum();
-        assert!(n > 0);
-        assert!(day.iter().all(|m| m.vertices.len() <= 16_000));
-        // nothing lands on the far block
-        assert!(day.iter().flat_map(|m| &m.vertices).all(|v| v.position.z > -500.0));
-        // frames stand proud of the facade facing the camera (-x face)
-        let face = 30.0 - 8.0;
-        assert!(day.iter().flat_map(|m| &m.vertices).any(|v| v.position.x < face - 0.2));
-        assert!(day.iter().flat_map(|m| &m.vertices).all(|v| v.position.x <= face + 0.01));
-        // day glass is not emissive: nothing brighter than the frame tint
-        assert!(day.iter().flat_map(|m| &m.vertices).all(|v| v.color[0] < 255 || v.color[1] < 255));
-    }
-
-    #[test]
-    fn night_windows_have_mixed_life() {
-        let lm = block();
-        let cam = Vec3::new(0.0, 5.0, -100.0);
-        let night = build_facades(&lm, 2.0, cam, true, [0.02, 0.03, 0.08]);
-        let cols: Vec<[u8; 4]> = night.iter().flat_map(|m| m.vertices.iter().map(|v| v.color)).collect();
-        assert!(cols.iter().any(|c| c[0] == 255 && c[2] < 200), "warm lit rooms");
-        assert!(cols.iter().any(|c| c[0] < 15 && c[1] < 15 && c[2] < 25), "dark glass or figures");
-    }
-
-    #[test]
-    fn roofs_get_parapets_unless_covered() {
-        let lm = block();
-        let r = build_roofs(&lm, 1.0, false);
-        let top = 19.0;
-        assert!(r.iter().flat_map(|m| &m.vertices).any(|v| (v.position.y - (top + 0.9)).abs() < 0.01));
-        let mut covered = lm.clone();
-        covered.push((Vec3::new(30.0, 20.5, -100.0), Vec3::new(14.4, 3.0, 10.8), Color::new(0.3, 0.33, 0.4, 1.0)));
-        covered.push((Vec3::new(30.0, 20.5, -900.0), Vec3::new(14.4, 3.0, 10.8), Color::new(0.3, 0.33, 0.4, 1.0)));
-        assert!(roof_covered(&covered[0], &covered));
-        assert!(build_roofs(&covered, 1.0, false).iter().all(|m| m.vertices.is_empty()));
-    }
-
-    #[test]
-    fn window_rows_follow_glass_bands() {
-        let mut lm = block();
-        let glass = Color::new(0.16, 0.20, 0.26, 1.0);
-        for k in 0..3 {
-            lm.push((Vec3::new(30.0, 4.0 + k as f32 * 3.4, -100.0), Vec3::new(16.2, 1.1, 6.6), glass));
-        }
-        let (rows, gh) = window_rows(&lm[0], &lm);
-        assert_eq!(rows.len(), 3);
-        assert!((rows[1] - 7.4).abs() < 1e-4 && gh < 0.6);
-        let (rows, _) = window_rows(&lm[1], &lm);
-        assert!(rows.len() >= 5);
     }
 }
 
@@ -25005,7 +24249,7 @@ mod all_worlds_identity_tests {
     #[test]
     fn all_worlds_have_unique_palettes_and_landmarks() {
         let ws = worlds();
-        assert_eq!(ws.len(), 22);
+        assert_eq!(ws.len(), 23);
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         for (i, w) in ws.iter().enumerate() {
             let p = palette_for(&w.world);
@@ -25119,7 +24363,7 @@ mod all_worlds_identity_tests {
     #[test]
     fn real_maps_load_terrain_landmarks_and_courses() {
         let ws = worlds();
-        assert_eq!(ws.len(), 22);
+        assert_eq!(ws.len(), 23);
         let mut real_count = 0usize;
         let mut real_ue5_gate_courses = 0usize;
         for w in &ws {
@@ -25817,11 +25061,6 @@ mod realism_collision_rt_tests {
         );
         assert!(hit.is_some_and(|t| (t - 8.0).abs() < 1e-3), "hit={hit:?}");
 
-        assert_eq!(classify_building_mat(Vec3::new(10.0, 0.5, 10.0), Color::new(0.4, 0.4, 0.4, 1.0), "Paris"), 0);
-        assert_eq!(classify_building_mat(Vec3::new(8.0, 12.0, 8.0), Color::new(0.62, 0.32, 0.22, 1.0), "Rudersdorf"), 1);
-        assert_eq!(classify_building_mat(Vec3::new(3.0, 3.0, 12.0), Color::new(0.8, 0.2, 0.2, 1.0), "Forges"), 2);
-        assert_eq!(classify_building_mat(Vec3::new(12.0, 20.0, 12.0), Color::new(0.75, 0.74, 0.72, 1.0), "Paris"), 3);
-
         // Migrate v2 options.json missing `rt` field -> defaults to MEDIUM (2)
         let mut v = serde_json::json!({
             "wind": 2, "rate": 1, "audio": 4, "expo": 2, "fov": 2,
@@ -25922,11 +25161,11 @@ mod realism_collision_rt_tests {
         for world in ["QuarryValley", "AlpineRide", "DesertLostTemple", "Paris"] {
             let pal = palette_for(world);
             let gates = vec![Gate { c: Vec3::new(0.0, 2.0, -60.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
-            let ol = build_outer_world_lods(&t, &pal, &gates, &[], Vec3::ZERO, false);
-            let mid_v: usize = ol.mid.iter().flatten().map(|m| m.vertices.len()).sum();
-            let far_v: usize = ol.far.iter().flatten().map(|m| m.vertices.len()).sum();
+            let ol = build_outer_world_lods(&t, &pal, &gates, &[], Vec3::ZERO);
+            let mid_v: usize = ol.mid.iter().flat_map(|b| b.meshes()).map(|m| m.vertices.len()).sum();
+            let far_v: usize = ol.far.iter().flat_map(|b| b.meshes()).map(|m| m.vertices.len()).sum();
             assert!(mid_v > 100 && far_v > 100, "{world}: expected populated outer LODs, got mid={mid_v} far={far_v}");
-            for m in ol.mid.iter().chain(ol.far.iter()).flatten() {
+            for m in ol.mid.iter().chain(ol.far.iter()).flat_map(|b| b.meshes()) {
                 for v in &m.vertices {
                     let near_gate = (v.position.x - 0.0).abs() < 60.0 && (v.position.z + 60.0).abs() < 60.0;
                     assert!(!near_gate, "{world}: outer LOD leaked near gate at {:?}", v.position);

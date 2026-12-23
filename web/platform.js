@@ -595,6 +595,9 @@ $("help").onclick = () => $("keys").showModal();
 $("keys").addEventListener("close", () => canvas.focus());
 window.addEventListener("focus", () => { if (!$("keys").open) canvas.focus(); });
 canvas.addEventListener("pointerdown", () => canvas.focus());
+// the page's own buttons take the keyboard: the canvas never hears a held key
+// being let go then
+canvas.addEventListener("blur", () => { if (!touch_ui && wasm_exports) wasm_exports.focus(false); });
 
 // the buttons show only while the mouse moves near the top
 let tools_timer = 0;

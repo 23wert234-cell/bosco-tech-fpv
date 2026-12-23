@@ -268,7 +268,7 @@ impl Room {
             mode,
             epoch: 1,
             since: 0,
-            vote: VoteState::new(seed.wrapping_add(mode as u64 * 7919)),
+            vote: VoteState::new(seed.wrapping_add(mode as u64 * 7919), mode),
             players: BTreeMap::new(),
             seats: Vec::new(),
             round: 0,

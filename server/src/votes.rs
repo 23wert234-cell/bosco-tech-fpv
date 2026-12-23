@@ -1,12 +1,12 @@
 //! The shared map of a room and the vote for the next one.
 use std::collections::HashMap;
 
-pub const MAPS: [&str; 22] = [
+pub const MAPS: [&str; 23] = [
     "QuarryValley", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
     "Forges", "Stadium", "Alizol", "CementFactory", "Luminy",
     "MegaBando", "Paris", "RudersdorfWorks", "ChinaRace", "IronMine",
     "OderTwins", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
-    "Etretat", "Petra",
+    "Etretat", "Petra", "CollegeCampus",
 ];
 
 /// Maps made anew: their old name inside the game and the new one. A new map
@@ -25,6 +25,13 @@ pub fn name_shown(map: &str) -> &str {
     REMADE.iter().find(|r| r.1 == map).map_or(map, |r| r.0)
 }
 
+/// Is this map offered in this mode (0 racing, 1 freestyle, 2 Kamikaze,
+/// 3 Dogfight)? A campus is for racing and freestyle: nobody shoots
+/// or bombs there.
+pub fn allowed(map: &str, mode: u8) -> bool {
+    MAPS.contains(&map) && !(map == "CollegeCampus" && matches!(mode, 2 | 3))
+}
+
 pub fn needed_votes(online: usize) -> usize {
     if online <= 1 {
         1
@@ -39,24 +46,26 @@ pub struct VoteState {
     pub candidates: [String; 3],
     pub votes: HashMap<u16, usize>,
     rng: u64,
+    mode: u8,
 }
 
 impl VoteState {
-    pub fn new(seed: u64) -> Self {
+    pub fn new(seed: u64, mode: u8) -> Self {
         let mut s = Self {
             current: "QuarryValley".to_string(),
             candidates: ["AlpineRide".to_string(), "SanCarlo".to_string(), "Paris".to_string()],
             votes: HashMap::new(),
             rng: seed | 1,
+            mode,
         };
         s.pick_three();
         s
     }
 
-    /// Another first map; an unknown one is ignored.
+    /// Another first map; one that is unknown or not for this mode is ignored.
     pub fn start_on(&mut self, map: &str) {
         let map = name_now(map);
-        if MAPS.contains(&map) {
+        if allowed(map, self.mode) {
             self.current = map.to_string();
             self.pick_three();
         }
@@ -73,7 +82,7 @@ impl VoteState {
         while picked.len() < 3 && guard < 200 {
             guard += 1;
             let m = MAPS[self.next_rand() % MAPS.len()];
-            if m != self.current && !picked.contains(&m) {
+            if m != self.current && allowed(m, self.mode) && !picked.contains(&m) {
                 picked.push(m);
             }
         }
@@ -139,7 +148,7 @@ mod tests {
         for (old, new) in REMADE {
             assert!(MAPS.contains(new) && !MAPS.contains(old), "{old}");
             assert_eq!((name_now(old), name_now(new), name_shown(new)), (*new, *new, *old));
-            let mut v = VoteState::new(7);
+            let mut v = VoteState::new(7, 0);
             v.start_on(old);
             assert_eq!(v.current, *new);
         }
@@ -148,7 +157,7 @@ mod tests {
 
     #[test]
     fn majority_changes_the_map_to_a_candidate() {
-        let mut v = VoteState::new(7);
+        let mut v = VoteState::new(7, 0);
         let target = v.candidates[1].clone();
         assert!(!v.cast(10, 1, 3), "1/3 = 33% must not change");
         assert!(!v.cast(10, 1, 3), "voting twice counts once");
@@ -162,5 +171,25 @@ mod tests {
         v.cast(11, 2, 9);
         v.cast(12, 0, 9);
         assert!(v.close() && v.current == target);
+    }
+
+    #[test]
+    fn the_campus_is_only_for_racing_and_freestyle() {
+        assert!(!allowed("Nowhere", 0) && allowed("CollegeCampus", 0) && allowed("CollegeCampus", 1) && !allowed("CollegeCampus", 2) && !allowed("CollegeCampus", 3));
+        for mode in 0..4 {
+            assert!(MAPS.iter().all(|m| *m == "CollegeCampus" || allowed(m, mode)));
+            let mut seen = false;
+            for seed in 0..60 {
+                let mut v = VoteState::new(seed * 977, mode);
+                for k in 0..20 {
+                    seen |= v.candidates.iter().any(|c| c == "CollegeCampus") || v.current == "CollegeCampus";
+                    assert!(v.candidates.iter().all(|c| allowed(c, mode)) && allowed(&v.current, mode));
+                    v.cast(1, k % 3, 1);
+                }
+                v.start_on("CollegeCampus");
+                assert_eq!(v.current == "CollegeCampus", mode < 2, "mode {mode}");
+            }
+            assert_eq!(seen, mode < 2);
+        }
     }
 }

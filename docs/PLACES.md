@@ -2,8 +2,9 @@
 
 Four maps are real places, rebuilt from open survey data at true scale: one
 unit is one metre. They are ordinary worlds with race courses and freestyle.
-Three stand at the end of the map list, Rüdersdorf took the place of the old map
-of that name. Code: `src/places.rs` and `src/places/`; data:
+Three stand near the end of the map list, Rüdersdorf took the place of the old
+map of that name. A fifth, the College Campus, is a made-up college built the
+same way. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
 
 No photographs, commercial models or map imagery are included. Photos were
@@ -102,6 +103,51 @@ its axes.
   and under the silos, for small and nimble craft; Quarry Dive goes round the chimneys and
   down into the quarry, and suits planes.
 
+## College Campus
+
+![College Campus](worlds/college_campus.jpg)
+
+A made-up college; buildings and ground based on open data. The map is for
+practice in the simulator, not a survey, and doesn't replace looking at the
+real site before a flight.
+
+1.4 x 1.4 km: low houses around a lawn, halls in steps, a football field with a
+track, two baseball fields, car parks and the streets around them. It is the
+map of SOLO > QUICK RACE until the player picks another. Racing and freestyle
+only: votes, menus and servers don't offer it for Kamikaze or Dogfight.
+
+- From data: relief (USGS, 2 m), outlines of houses and streets (OpenStreetMap),
+  heights of the roofs, trees, fences, nets, lamps on the grounds, the
+  scoreboard and two overhead lines with their poles (USGS laser scan).
+- How close, measured against the same scan: roofs of the campus 0.3 m in height,
+  fences about 1 m in place. Estimated: outlines of houses and trees 1 m in place,
+  poles of the overhead lines 0.5 m. The crowns of the trees are generic.
+- Guessed: fronts, windows, colours, cars, hedges, benches, basketball hoops, the
+  goals (standard size), lamps along the streets, how far the wires sag, the
+  panel of the scoreboard. The names on the houses are only markers.
+- Missing: thinner wires below the main ones, wires to single houses, the
+  overhead lines further away, fences of the gardens around, anything built or
+  planted after the scan. Wires are drawn a little thicker than they are.
+- No people, no interiors, no brands.
+- Course: up the field, over the halls and along the front, down the lane behind
+  the low houses, over the lawn, along the drive, behind the long hall, around
+  the outfield and home. It stays away from the overhead lines.
+
+Level, open areas for games, `AREAS` in `src/places/campus.rs`, checked by a
+test. x points east, z south, in metres; heights are those of the ground in the
+middle.
+
+| Area | Middle x, z | Half length, half width | Long side points to | Ground | Slope across it |
+| --- | --- | --- | --- | --- | --- |
+| Turf of the field | -41.0, -83.7 | 54, 26 | 0.462, -0.887 | 9.2 | 0.2 m |
+| Car park, north | 6.0, -199.5 | 28, 12 | 0.888, 0.459 | 11.3 | 1.6 m |
+| Dirt infield | -36.0, 97.0 | 17, 17 | 0.255, 0.967 | 6.1 | 0.3 m |
+| Outfield | -32.0, 134.0 | 32, 24 | 0.887, 0.462 | 5.7 | 1.0 m |
+| Lawn | 113.0, -46.0 | 30, 14 | 0.462, -0.887 | 8.6 | 1.2 m |
+
+Up to 8 m above them nothing is in the way. The goals stand just outside of the
+turf's lines, 54.9 m from the middle.
+
 ## Old maps that are real places
 
 Being rebuilt one after the other from open data. The old maps' own data is not
@@ -123,12 +169,15 @@ used; the names of the places come from public news of the game they were in.
 | LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
 | DGM1, bDOM, laser points and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
 | Copernicus GLO-30 | country around the maps, relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of the College Campus | public domain | Data courtesy of the U.S. Geological Survey |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 
 The `.json` files in `data/places/` are databases derived from OpenStreetMap
 and are available under the ODbL 1.0 as well. The tree list inside
 `Etretat.json` comes from LiDAR HD, the one in `RudersdorfWorks.json` from the
-data of the LGB.
+data of the LGB, the one inside `CollegeCampus.json` from the
+scan of the U.S. Geological Survey. The lettering of the signs is set in DejaVu Sans.
+`tools/places_data.py` makes the data of the four real places.
 
 Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence
 and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and

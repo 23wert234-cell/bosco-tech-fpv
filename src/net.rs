@@ -110,9 +110,14 @@ impl Profile {
         p
     }
 
+    /// The maps one can have a dogfight on.
+    fn arenas() -> Vec<&'static str> {
+        crate::local::MAPS.into_iter().filter(|m| crate::local::allowed(m, 3)).collect()
+    }
+
     pub fn arena(&self) -> &'static str {
-        let maps = crate::local::MAPS;
-        maps.iter().find(|m| **m == crate::local::name_now(&self.map)).unwrap_or(&maps[0])
+        let maps = Self::arenas();
+        maps.iter().find(|m| **m == crate::local::name_now(&self.map)).copied().unwrap_or(maps[0])
     }
 
     /// The menu SOLO > DOGFIGHT.
@@ -129,7 +134,7 @@ impl Profile {
     /// Another value for one of its rows.
     pub fn solo_turn(&mut self, row: usize, dir: i32) {
         let step = |i: usize, n: usize| (i as i32 + dir).rem_euclid(n as i32) as usize;
-        let maps = crate::local::MAPS;
+        let maps = Self::arenas();
         match row {
             1 => self.bots = 1 + step(self.bots - 1, 7),
             2 => self.level = step(self.level as usize, LEVELS.len()) as u8,
@@ -1775,6 +1780,13 @@ pub fn edit_text(text: &mut String, max: usize) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dogfight_menu_leaves_out_the_campus() {
+        let maps = Profile::arenas();
+        assert_eq!(maps.len(), crate::local::MAPS.len() - 1);
+        assert!(!maps.contains(&"CollegeCampus") && crate::local::MAPS.contains(&"CollegeCampus"));
+    }
 
     #[test]
     fn browser_addresses() {

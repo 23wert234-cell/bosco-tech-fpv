@@ -71,6 +71,7 @@ pub fn biome(world: &str) -> Biome {
         places::ETRETAT => b(0.97, 0.42, meadow, straw, 0.34, 0.16, 260, 0, 0.0, [0.07, 0.27, 0.31]),
         places::RUDERSDORF => b(0.94, 0.44, lush, straw, 0.42, 0.14, 300, 0, 0.0, [0.10, 0.20, 0.17]),
         places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
+        places::CAMPUS => b(0.80, 0.16, meadow, straw, 0.42, 0.04, 220, 0, 0.0, pond),
         "Fjordland" => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),
         _ => b(0.6, 0.34, meadow, straw, 0.3, 0.1, 200, 60, 50.0, pond),
     }
@@ -515,15 +516,16 @@ fn paint_impostor(sp: Species) -> Vec<[f32; 4]> {
             for s in [-1.0f32, 1.0] {
                 c.stroke(vec2(128.0, 176.0), vec2(128.0 + s * 52.0, 104.0), 8.0, 3.0, bark);
             }
-            let lobes = [(128.0, 78.0, 66.0), (76.0, 106.0, 50.0), (180.0, 104.0, 52.0), (104.0, 58.0, 46.0), (158.0, 60.0, 46.0), (128.0, 122.0, 58.0)];
+            // ragged clumps, each bright on top and dark below
+            let lobes = [(150.0, 150.0, 34.0), (92.0, 148.0, 32.0), (52.0, 124.0, 32.0), (204.0, 120.0, 34.0), (126.0, 118.0, 44.0), (84.0, 88.0, 40.0), (176.0, 80.0, 40.0), (120.0, 46.0, 34.0), (150.0, 54.0, 28.0)];
             let mut spots = Vec::new();
-            for i in 0..1700 {
-                let (lx, ly, lr) = lobes[i % lobes.len()];
-                let (a, d) = (r.f() * std::f32::consts::TAU, r.f().sqrt());
-                spots.push((vec2(lx + a.cos() * d * lr, ly + a.sin() * d * lr), a, (ly + a.sin() * d * lr - ly) / lr));
+            for i in 0..1900 {
+                let (lx, ly, lr) = lobes[i * lobes.len() / 1900];
+                let (a, d) = (r.f() * std::f32::consts::TAU, r.f().sqrt() * r.range(0.8, 1.12));
+                spots.push((vec2(lx + a.cos() * d * lr, ly + a.sin() * d * lr * 0.86), a, a.sin() * d));
             }
             for (p, a, lift) in spots {
-                let k = (0.62 - 0.22 * lift + 0.16 * (1.0 - p.y / 180.0)) * r.range(0.72, 1.18);
+                let k = (0.60 - 0.27 * lift + 0.14 * (1.0 - p.y / 180.0)) * r.range(0.70, 1.18);
                 let tone = leaf_tone(&mut r, k);
                 c.leaf(p.x, p.y, a, r.range(7.0, 12.0), 6.0, tone);
             }
@@ -690,17 +692,21 @@ const SHADOW_DIST: [f32; 4] = [0.0, 110.0, 200.0, 320.0];
 fn leaf_color(sp: Species, pal: &Palette, h1: f32, h2: f32, age: f32) -> [f32; 3] {
     let base = match sp {
         Species::Pine if pal.snow => [0.30, 0.42, 0.34],
-        Species::Pine => [0.20, 0.33, 0.17],
+        Species::Pine => [0.165, 0.255, 0.150],
         Species::Palm => [0.36, 0.47, 0.18],
         _ if pal.snow => [0.80, 0.84, 0.86],
         _ => match pal.kind {
             WorldKind::Desert => [0.46, 0.48, 0.24],
-            _ => [0.34, 0.46, 0.17],
+            _ => {
+                // oak, beech, ash, birch
+                let kinds = [[0.235, 0.315, 0.125], [0.27, 0.375, 0.145], [0.255, 0.33, 0.175], [0.345, 0.41, 0.175]];
+                kinds[(h2 * 3.99) as usize]
+            }
         },
     };
     // young trees are fresher, old ones deeper; a few lean toward yellow
     let k = 1.14 - 0.26 * age + (h1 - 0.5) * 0.18;
-    let warm = if h2 > 0.86 && !pal.snow { 0.12 } else { (h2 - 0.5) * 0.06 };
+    let warm = if h2 > 0.95 && !pal.snow { 0.10 } else { (h2 - 0.5) * 0.06 };
     [base[0] * k + warm, base[1] * k + warm * 0.4, base[2] * k]
 }
 
@@ -731,14 +737,17 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
             trunk.push((p + bend + Vec3::Y * r * 2.7, w * 0.30));
             g.tube(&trunk, sides, CELL_BARK, bark, 0.06);
             // crown: overlapping lobes, each on its own branch
-            let n = 5 + (age * 3.0) as usize;
-            let mut lobes = vec![(p + bend + Vec3::Y * r * 2.75, r * 0.80)];
+            // tall and narrow, round, or wide and open
+            let (tall, wide) = [(1.10, 0.74), (1.0, 0.95), (0.86, 1.04)][(h1 * 2.99) as usize];
+            let n = 7 + (age * 4.0) as usize;
+            let mut lobes = vec![(p + bend + Vec3::Y * r * (2.50 + 0.28 * tall), r * 0.52)];
             for k in 0..n {
                 let a = k as f32 * 2.39 + h2 * tau;
-                let up = 1.95 + 1.0 * ((k as f32 * 0.618 + h1).fract());
-                let out = r * (0.62 - 0.16 * (up - 1.95)) * rng.range(0.85, 1.1);
+                let f = (k as f32 * 0.618 + h1).fract();
+                let up = 1.50 + 1.22 * f * tall;
+                let out = r * wide * (0.42 + 0.46 * (f * 2.6 + 0.35).sin().max(0.0)) * rng.range(0.76, 1.0);
                 let c = p + bend + Vec3::new(a.cos() * out, r * up, a.sin() * out);
-                lobes.push((c, r * rng.range(0.44, 0.60)));
+                lobes.push((c, r * rng.range(0.32, 0.50)));
                 if detail || k < 3 {
                     let mid = fork.lerp(c, 0.55) - Vec3::Y * r * 0.08;
                     let from = fork - Vec3::Y * r * 0.25 * rng.f();
@@ -765,12 +774,18 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
                 let n = ((at - heart).normalize_or(Vec3::Y) + Vec3::Y * 0.25).normalize();
                 // darker inside and underneath
                 let depth = (at.distance(heart) / (r * 1.25)).clamp(0.0, 1.0);
-                let ao = 0.52 + 0.34 * depth + 0.20 * (0.5 + 0.5 * n.y);
+                let under = ((at.y - c.y) / lr).clamp(-1.0, 1.0);
+                let ao = 0.44 + 0.32 * depth + 0.18 * (0.5 + 0.5 * n.y) + 0.16 * under;
                 let mut col = leaf.map(|c| c * ao * rng.range(0.90, 1.12));
                 if pal.snow {
                     col = mix(col.map(|c| c * 0.8), white, (n.y * 0.9).clamp(0.0, 0.85));
                 }
                 let sz = size * rng.range(0.82, 1.18);
+                // no leaf hangs out further than the crown's share of the tree
+                let flat = |q: Vec3| Vec2::new(q.x - p.x, q.z - p.z);
+                let reach = [u + v, u - v, v - u, -u - v].map(|k| flat(at + k * sz).length()).into_iter().fold(0.0, f32::max);
+                let pull = flat(at).normalize_or_zero() * (reach - r * 2.2).clamp(0.0, flat(at).length());
+                let at = at - Vec3::new(pull.x, 0.0, pull.y);
                 g.card(at, u * sz, v * sz, if h1 > 0.5 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.32 + 0.25 * depth), n);
             }
         }
@@ -1779,7 +1794,7 @@ pub fn load_shadow_material() -> Option<Material> {
     let params = MaterialParams {
         pipeline_params: PipelineParams {
             depth_write: false,
-            // (without this it isn't compared at all, and shows through walls)
+            // without this they would show through walls
             depth_read_only: true,
             depth_test: Comparison::LessOrEqual,
             color_blend: Some(BlendState::new(
