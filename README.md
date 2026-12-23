@@ -1879,3 +1879,13 @@ trades vertex setup for fewer triangles rasterized, which is the side that
 matters on a fill-rate-bound real GPU. Same commit fixes two tests that the
 pilot-station merge shipped failing (whoop mass floor, pad link-quality
 rounding). #217 stays open only for the human eyeball pass.
+
+## Round 86: the 1.87 msrv is real again (#260)
+
+`Cargo.toml` declares `rust-version = "1.87"`, but the terrain LOD quad
+sort used `slice::as_chunks_mut::<6>` - stabilised in 1.88 - so
+`cargo +1.87.0 test` died with E0658 at the sort. The sort is now an index
+permutation with the identical stable spatial ordering (and the same
+remainder-tail behaviour as `as_chunks_mut`). Both toolchains checked:
+1.87 reproduces the error before and compiles after; 1.100.1 builds with
+zero warnings and 318/318 tests green. PR #264.
