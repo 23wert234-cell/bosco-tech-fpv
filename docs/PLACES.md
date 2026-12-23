@@ -96,7 +96,8 @@ its axes.
   rotary kilns), which windows and silos are open, the holes, paint, lamps, the
   opening at the foot of the broken chimney.
 - Simplified: woods are filled up between the measured tree tops, other houses are
-  plain blocks. People, vehicles, signs and graffiti are left out.
+  plain blocks. The graffiti are scribbles made up by the shader. People, vehicles and
+  signs are left out.
 - Courses: Kiln Halls goes through the halls, under the silos and up through
   the floors, for small and nimble craft; Quarry Dive goes round the chimneys and
   down into the quarry, and suits planes.
