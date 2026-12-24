@@ -5,7 +5,7 @@
 use super::campus::{ring, triangles};
 use super::paris::{car, ground_of, points, tint, v3, Axis, Canvas, ASPHALT, GRAVEL as EARTH, HALF, LAWN, PAVING};
 use super::*;
-use std::collections::HashMap;
+use ::std::collections::HashMap;
 
 const PAD: (Vec2, Vec2) = (vec2(-132.4, 120.0), vec2(-0.116, -0.993));
 
