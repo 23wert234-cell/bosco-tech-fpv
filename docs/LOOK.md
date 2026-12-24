@@ -1,23 +1,53 @@
 # The modern look
 
-A look test for remade maps: scanned materials, light worked out from the real
-shapes, things built in detail. It is behind `TRYP_LOOK=1` and then takes the
-place of Quarry Valley; everything else is as it was.
+How remade maps are drawn: scanned materials, light worked out from the real
+shapes, things built in detail. Quarry Valley (`QuarryWorks`) is the first; what
+it shows and where that comes from is in [PLACES.md](PLACES.md).
 
 - `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
-  from a picture taken from the air, the stones and blades from the scans.
+  from a picture taken from the air, the stones and blades from the scans, laid
+  twice in two sizes so that nothing comes back in rows.
 - `src/look/kit.rs`: parts to build with (bevelled boxes, steel sections, walls
   with real openings). Every thing says what it touches.
 - `src/look/parts.rs`: belts, machines, wagons, small buildings, plants.
-- `src/look/shade.rs`: a picture of what the sun sees, and the share of open
-  sky for every corner and every 25 cm of the ground, made when the map loads.
+- `src/look/shade.rs`: a picture of what the sun sees, made when the map loads,
+  and the share of open sky for every corner and every spot of the ground. That
+  is worked out beforehand: `LIGHT=/tmp/light cargo test --release bake_quarry --
+  --ignored`, then `tools/look_light.py`. Do it again after changing what is
+  built or the ground.
 - `src/look/check.rs`: `faults` finds things that cut into each other, belts
   through closed walls, faces in one plane, things in the air, sunk into the
   ground or inside out. It works for any map built with the kit; the test
   `built_well` runs it on this one.
-- `src/places/quarry_look.rs`: the works themselves.
-- `tools/look_data.py`, `tools/look_assets.py`: make the files in
-  `data/places/Quarry_look*` and `assets/look/`.
+- `src/places/quarry.rs`, `src/places/quarry/town.rs`: the works, the houses.
+- `tools/look_data.py`, `tools/look_assets.py`, `tools/look_env.py`: make the
+  files in `data/places/Quarry_look*` and `assets/look/`.
+
+## Quality
+
+| GRAPHICS PRESET | what is different |
+| --- | --- |
+| LOW | pictures half as large, one shadow sample, no reliefs far off, plants and small parts end sooner |
+| MEDIUM, HIGH | glass, painted steel and puddles mirror the works around (`assets/look/env.jpg`) |
+| ULTRA, EPIC | shadows get softer the further what throws them is away |
+
+A browser gets the same shapes with the light between LOW and MEDIUM: no
+mirrors, no soft shadows. FOLIAGE QUALITY and VIEW DISTANCE work as on all maps.
+
+## Light
+
+All of it is in two places, so that it can become one model for all maps: the
+direction and colour of the sun, haze and its distances come from
+`places::Light`; what is made of them (strength of the sun, the blue of the sky,
+light thrown back by the ground, light inside, film curve, haze towards the sun)
+stands together at the end of `fs.glsl`. `plants_vs.glsl` has the same numbers
+for leaves.
+
+## Heights (`.hgt`, `PLH2`)
+
+A header in text, then a grey PNG: the difference of each height to what its
+neighbours let expect, zigzag coded (0, -1, 1, -2 ...), low and high bytes apart.
+`write_hgt` in `tools/look_data.py` writes it, `Relief::decode` reads it.
 
 The place is modelled on a real stone quarry at the foot of a mountain. It is
 not meant to be a likeness of the firm that runs it, and shows no names.
@@ -39,4 +69,5 @@ Scans of [Poly Haven](https://polyhaven.com/license), changed:
 | leaves, grass and weeds | [tree_small_02](https://polyhaven.com/a/tree_small_02), [island_tree_01](https://polyhaven.com/a/island_tree_01), [shrub_04](https://polyhaven.com/a/shrub_04), [shrub_03](https://polyhaven.com/a/shrub_03), [nettle_plant](https://polyhaven.com/a/nettle_plant), [weed_plant_02](https://polyhaven.com/a/weed_plant_02), [grass_medium_01](https://polyhaven.com/a/grass_medium_01), [grass_medium_02](https://polyhaven.com/a/grass_medium_02), [dandelion_01](https://polyhaven.com/a/dandelion_01) | CC0 1.0 |
 | things | [boulder_01](https://polyhaven.com/a/boulder_01), [namaqualand_boulder_03](https://polyhaven.com/a/namaqualand_boulder_03), [barrel_03](https://polyhaven.com/a/barrel_03), [old_tyre](https://polyhaven.com/a/old_tyre), [concrete_road_barrier_02](https://polyhaven.com/a/concrete_road_barrier_02), [concrete_road_barrier](https://polyhaven.com/a/concrete_road_barrier), [utility_box_02](https://polyhaven.com/a/utility_box_02), [small_lpg_tank](https://polyhaven.com/a/small_lpg_tank) | CC0 1.0 |
 
-Buildings, belts, machines and wagons are made in code for this game.
+Buildings, belts, machines, cars and wagons are made in code for this game;
+`env.jpg` is a picture the game took of itself.

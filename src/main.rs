@@ -24160,8 +24160,8 @@ mod all_worlds_identity_tests {
                 real_ue5_gate_courses += 1;
             }
         }
-        assert_eq!(real_count, 15);
-        assert!(real_ue5_gate_courses >= 15);
+        assert_eq!(real_count, 14);
+        assert!(real_ue5_gate_courses >= 14);
     }
 
     #[test]

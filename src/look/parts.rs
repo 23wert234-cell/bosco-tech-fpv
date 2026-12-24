@@ -77,6 +77,8 @@ pub fn belt(k: &mut Kit, a: Vec3, b: Vec3, w: f32, col: [f32; 3], hood: bool, lo
             k.tube(v3(-w * 0.5, y, -0.28), v3(w * 0.5, y, -0.28), 0.285, 16);
         }
         if load {
+            // (only a skin; the belt under it is what one hits)
+            let solid = std::mem::replace(&mut k.solid, false);
             k.paint(Mat::Gravel, [0.80, 0.80, 0.80]);
             let n = (l / 0.8) as usize;
             let top = |i: usize| 0.17 + 0.05 * dice(i as i32, 3);
@@ -88,6 +90,7 @@ pub fn belt(k: &mut Kit, a: Vec3, b: Vec3, w: f32, col: [f32; 3], hood: bool, lo
                     k.quad(if s > 0.0 { q } else { [q[3], q[2], q[1], q[0]] });
                 }
             }
+            k.solid = solid;
         }
         if hood {
             k.paint(Mat::Sheet, [0.62, 0.64, 0.63]);
@@ -471,7 +474,7 @@ pub fn car(k: &mut Kit, col: [f32; 3], kind: u8) {
             }
         }
         k.paint(Mat::Metal, DARK);
-        for w in rings.windows(2).filter(|_| !far) {
+        for w in rings.windows(2) {
             k.quad([w[0][n - 1], w[0][0], w[1][0], w[1][n - 1]]);
         }
     }
@@ -858,6 +861,8 @@ fn heap(k: &mut Kit, c: Vec3, rx: f32, rz: f32, h: f32, col: [f32; 3]) {
             k.tri([q + 1, q + m, q + m + 1]);
         }
     }
+    // closed below, or the air under it would count as solid
+    k.quad([c + v3(-rx, 0.0, -rz), c + v3(rx, 0.0, -rz), c + v3(rx, 0.0, rz), c + v3(-rx, 0.0, rz)]);
 }
 
 /// Tracked excavator with its arm bent and the bucket on the ground.

@@ -2277,20 +2277,22 @@ fn courses(world: &str) -> &'static [Course] {
 /// A race course of a place; its first one for any other name.
 pub fn course(world: &str, name: &str) -> Option<Vec<Gate>> {
     let all = courses(world);
-    let list = all.iter().find(|c| c.0 == name).or(all.first())?.1;
+    Some(gates_of(all.iter().find(|c| c.0 == name).or(all.first())?.1))
+}
+
+/// Gates that stand across the way from the one before to the next.
+pub fn gates_of(list: &[(f32, f32, f32, u8)]) -> Vec<Gate> {
     let c: Vec<Vec3> = list.iter().map(|g| Vec3::new(g.0, g.1, g.2)).collect();
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
-    Some(
-        (0..c.len())
-            .map(|i| {
-                // face the middle between where one comes from and goes to
-                let from = if i > 0 { flat(c[i] - c[i - 1]) } else { Vec3::ZERO };
-                let to = if i + 1 < c.len() { flat(c[i + 1] - c[i]) } else { Vec3::ZERO };
-                let d = if i == 0 { to } else { from + to };
-                Gate { c: c[i], yaw: d.x.atan2(d.z), flash: 0.0, shape: list[i].3 }
-            })
-            .collect(),
-    )
+    (0..c.len())
+        .map(|i| {
+            // face the middle between where one comes from and goes to
+            let from = if i > 0 { flat(c[i] - c[i - 1]) } else { Vec3::ZERO };
+            let to = if i + 1 < c.len() { flat(c[i + 1] - c[i]) } else { Vec3::ZERO };
+            let d = if i == 0 { to } else { from + to };
+            Gate { c: c[i], yaw: d.x.atan2(d.z), flash: 0.0, shape: list[i].3 }
+        })
+        .collect()
 }
 
 // ---- looks ----
@@ -3494,7 +3496,9 @@ mod tests {
         each(|w, p, _| for (name, _) in courses(w) {
             let gates = &course(w, name).unwrap()[..];
             let mut bad = Vec::new();
-            assert!((20..=32).contains(&gates.len()), "{w}: {} gates", gates.len());
+            // (challenges are shorter)
+            let least = if w == QUARRY && !quarry::COURSES[..5].iter().any(|c| c.0 == *name) { 9 } else { 20 };
+            assert!((least..=32).contains(&gates.len()), "{w}: {} gates", gates.len());
             for (i, g) in gates.iter().enumerate() {
                 let side = Vec3::new(g.yaw.cos(), 0.0, -g.yaw.sin());
                 for s in [-1.0f32, -0.5, 0.0, 0.5, 1.0] {
@@ -3682,6 +3686,7 @@ mod tests {
                 RUDERSDORF => rudersdorf::probes(),
                 PETRA => petra::probes(),
                 PARIS => paris::probes(),
+                QUARRY => quarry::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {
@@ -3787,21 +3792,23 @@ mod tests {
             // a blast gets the vehicle and the tree, not the ground
             let (was, at) = (terr.h.clone(), l[0].pos);
             let mut trees = obstacles().unwrap();
-            trees[0].p = at + Vec3::X * 2.0;
+            // (those of the quarry are part of the map)
+            let any = !trees.is_empty();
+            trees.iter_mut().take(1).for_each(|t| t.p = at + Vec3::X * 2.0);
             let mut relief = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
             let mut rocks = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
             let n = kamikaze_detonate_world(
                 at, crate::boom::Style::PLAIN, &mut crate::boom::Fx::new(), &mut Vec::new(), &mut 3, &mut trees, &mut [], &mut p.plan.water.clone(), &mut Vec::new(), &mut Vec::new(), &mut l,
                 &mut rocks, &mut terr, &mut relief, None, None, &mut Vec::new(), false, 0.0, &mut false, &mut false,
             );
-            assert!(n >= 2 && !l[0].alive && trees[0].broken() && terr.h == was, "{w}: {n}");
+            assert!(n > any as _ && !l[0].alive && trees.first().is_none_or(|t| t.broken()) && terr.h == was, "{w}: {n}");
         });
     }
 
     #[test]
     fn nothing_floats_or_drowns() {
         each(|w, p, _| {
-            assert!((300..=1200).contains(&p.plan.trees.len()), "{w}: {} trees", p.plan.trees.len());
+            assert!((300..=1200).contains(&p.plan.trees.len()) || w == QUARRY, "{w}: {} trees", p.plan.trees.len());
             for (q, r, _) in &p.plan.trees {
                 let h = p.height(q.x, q.z);
                 assert!((h - q.y).abs() < 1.6 + r * 0.8, "{w}: tree at {q:.1}, ground {h:.1}");

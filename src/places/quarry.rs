@@ -47,13 +47,16 @@ pub(super) fn plan() -> Plan {
         }));
         b.t.push(i);
     }
-    for (i, t) in scene.ground.all().iter().flat_map(|g| g.lids.iter().flat_map(|l| l.tris(g))).enumerate() {
-        let n = b.v.len() as u32;
-        let _ = i;
-        for p in t {
-            b.vert(p, Vec3::Y, Vec2::ZERO, super::Mat::Concrete);
+    // (with an underside, or all below them would count as rock)
+    for t in scene.ground.all().iter().flat_map(|g| g.lids.iter().flat_map(|l| l.tris(g))) {
+        let low = t.map(|p| p - Vec3::Y * 0.1);
+        for t in [t, [low[0], low[2], low[1]]] {
+            let n = b.v.len() as u32;
+            for p in t {
+                b.vert(p, Vec3::Y, Vec2::ZERO, super::Mat::Concrete);
+            }
+            b.t.push([n, n + 1, n + 2]);
         }
-        b.t.push([n, n + 1, n + 2]);
     }
     // trunks of the woods, three sides are enough
     for (foot, h, _) in scene.kit.woods.iter().filter(|w| w.1 > 4.5) {
@@ -70,7 +73,7 @@ pub(super) fn plan() -> Plan {
         }
     }
     crate::look::enter(scene);
-    Plan { relief, far: Relief { w: 2, d: 2, x0: -9.0, z0: -9.0, cell: 1.0, h: vec![0.0; 4], near: None }, half: HALF, shape: Box::new(Bare), voxel: 1.0, steep: f32::MAX, build: b, caves: Vec::new(), trees: Vec::new(), woods: Vec::new(), sights: Vec::new(), water: Vec::new(), stream: Vec::new(), stream_w: 0.0, pad: (vec2(-66.0, 18.0), vec2(0.0, -1.0)), map: Vec::new(), roofs: None }
+    Plan { relief, far: Relief { w: 2, d: 2, x0: -9.0, z0: -9.0, cell: 1.0, h: vec![0.0; 4], near: None }, half: HALF, shape: Box::new(Bare), voxel: 1.0, steep: f32::MAX, build: b, caves: Vec::new(), trees: Vec::new(), woods: Vec::new(), sights: Vec::new(), water: Vec::new(), stream: Vec::new(), stream_w: 0.0, pad: (vec2(-66.0, 14.0), vec2(0.0, -1.0)), map: Vec::new(), roofs: None }
 }
 
 /// Everything, and the ground every metre for what flies into it.
@@ -659,6 +662,9 @@ impl Shed {
         }
         // frame inside
         let n = (d / 5.5).round().max(1.0) as usize;
+        // (no post in the middle of a gate)
+        let gate = holes[2].iter().chain(holes[3]).any(|h| h.y0 < self.base && h.x0 < d * 0.5 && h.x1 > d * 0.5);
+        let n = if gate { n | 1 } else { n };
         for i in 0..=n {
             let z = mix(self.lo.y + 0.3, self.hi.y - 0.3, i as f32 / n as f32);
             k.paint(M::Metal, GREEN);
@@ -799,7 +805,7 @@ fn works(k: &mut Kit, gr: &Ground) {
     k.thing("main belt", Kind::Runs, &["trestle", "hopper", "hall"]);
     belt(k, a, b, 1.0, ZINC, true, true);
     walk(k, on(-31.0), on(-87.9), 0.72);
-    for x in [-41.0, -57.0, -73.0] {
+    for x in [-41.0, -55.8, -76.2] {
         let p = on(x) - Vec3::Y * low;
         k.thing(format!("trestle {x}"), Kind::Stands, &["main belt"]);
         trestle(k, p, d, 1.6, if x < -50.0 { 1.8 } else { 0.0 }, &g, GREEN);
@@ -1383,6 +1389,22 @@ fn plants(k: &mut Kit, g: &Ground, d: &Data) {
     });
     let built = std::mem::replace(k, Kit::new());
     *k = Kit::join(std::iter::once(built).chain(made).collect());
+}
+
+/// Ways that are open, and points in something solid.
+#[cfg(test)]
+pub fn probes() -> (Vec<(Vec3, Vec3)>, Vec<Vec3>) {
+    let open = vec![
+        // the lorries' tunnel, two halls, under the long belt, under the motorway
+        (v3(-90.0, 0.6, 180.0), v3(-22.0, 9.0, 180.0)),
+        (v3(-170.0, 2.5, -149.6), v3(-114.0, 2.5, -149.6)),
+        (v3(-55.6, 3.0, -106.0), v3(-55.6, 3.0, -140.0)),
+        (v3(-64.0, 5.0, -10.0), v3(-64.0, 5.0, -50.0)),
+        (v3(-238.0, 6.0, -343.0), v3(-287.0, 6.0, -281.0)),
+    ];
+    // hillside, hall, a house, a heap
+    let shut = vec![v3(120.0, 40.0, 0.0), v3(-320.0, 4.0, 20.0), v3(-190.0, 3.0, -170.0), v3(-69.3, 2.0, -64.4)];
+    (open, shut)
 }
 
 /// Light of the sky for tools/look_light.py, a few minutes:

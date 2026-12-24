@@ -8,14 +8,44 @@
    "RailAndRoad",
    "ValleyLoop"
   ],
-  "challenges": [],
+  "challenges": [
+   "BeltLimbo",
+   "ConveyorClimb",
+   "FirstShift",
+   "GoodsYard",
+   "HallHopper",
+   "HeapHop",
+   "LorryRoad",
+   "ParkingLot",
+   "RailSlalom",
+   "RockFaceRun",
+   "RoundTrip",
+   "TowerSpin",
+   "TunnelRun",
+   "YardSlalom"
+  ],
   "spots": [
    "Spots_QW_Plant",
    "Spots_QW_Hillside",
    "Spots_QW_RockFace",
    "Spots_QW_Village"
   ],
-  "challenge_targets": {}
+  "challenge_targets": {
+   "BeltLimbo": 52,
+   "ConveyorClimb": 79,
+   "FirstShift": 35.5,
+   "GoodsYard": 74.5,
+   "HallHopper": 72,
+   "HeapHop": 57.5,
+   "LorryRoad": 88,
+   "ParkingLot": 86,
+   "RailSlalom": 84,
+   "RockFaceRun": 121,
+   "RoundTrip": 85.5,
+   "TowerSpin": 62.5,
+   "TunnelRun": 77,
+   "YardSlalom": 70.5
+  }
  },
  {
   "world": "AlpineRide",
