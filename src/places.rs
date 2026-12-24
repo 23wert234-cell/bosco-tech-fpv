@@ -691,7 +691,7 @@ enum Mat {
     River = 5,
     /// roof tiles, colour in uv.x
     Roof = 6,
-    /// a college wall, colour in uv.x; uv.y is the height above its foot, plus
+    /// a school wall, colour in uv.x; uv.y is the height above its foot, plus
     /// 0 for classrooms, 100 workshops, 200 no windows, 300 brick offices, 400
     /// high windows, 500 a screen of patterned blocks, 600 bare
     /// brick, 700 smooth plaster, 800 plaster over brick with small windows, 900

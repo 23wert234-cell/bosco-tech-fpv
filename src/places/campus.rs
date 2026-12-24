@@ -1,4 +1,4 @@
-//! A college: low houses around a lawn, halls in steps, a football field
+//! A high school: low houses around a lawn, halls in steps, a football field
 //! with a track, and baseball. Modelled on a real campus from open data, see
 //! docs/PLACES.md. x points east, z south, in metres.
 #[path = "campus/halls.rs"]
@@ -78,47 +78,6 @@ const SAND: [f32; 3] = [0.94, 0.86, 0.67];
 const WHITE_ROOF: [f32; 3] = [0.84, 0.85, 0.85];
 const WHITE: [f32; 3] = [0.88, 0.89, 0.88];
 const SLATE: [f32; 3] = [0.20, 0.25, 0.29];
-
-/// What the houses are called: middle, top and width on
-/// the sheet of signs.
-const LABELS: [(f32, f32, f32); 18] = [
-    // DEPT. OF EECS
-    (256.0, 256.0, 425.0),
-    // DEPT. OF MEDIA ARTS
-    (768.0, 256.0, 311.0),
-    // DEPT. OF MATERIALS ENGINEERING
-    (256.0, 320.0, 512.0),
-    // DEPT. OF DIGITAL DESIGN
-    (768.0, 320.0, 398.0),
-    // DEPT. OF ARCHITECTURE
-    (256.0, 512.0, 373.0),
-    // ADMINISTRATION
-    (768.0, 512.0, 493.0),
-    // DEPT. OF BIOMEDICAL TECHNOLOGY
-    (256.0, 576.0, 512.0),
-    // STUDENT UNION
-    (768.0, 576.0, 466.0),
-    // BUILDING 400
-    (256.0, 640.0, 402.0),
-    // BUILDING 500
-    (768.0, 640.0, 402.0),
-    // BUILDING 600
-    (256.0, 704.0, 402.0),
-    // LIBRARY
-    (768.0, 704.0, 258.0),
-    // TECH HALL
-    (256.0, 768.0, 321.0),
-    // GYMNASIUM
-    (768.0, 768.0, 360.0),
-    // CHAPEL
-    (256.0, 832.0, 238.0),
-    // MAINTENANCE
-    (768.0, 832.0, 415.0),
-    // LECTURE HALLS
-    (256.0, 896.0, 451.0),
-    // BAND
-    (768.0, 896.0, 182.0),
-];
 
 const fn v(x: f32, z: f32) -> Vec2 {
     vec2(x, z)
@@ -220,7 +179,7 @@ fn painted(streets: &[Street]) -> Canvas {
     on(LAWN, &[v(-14.0, -16.0), v(5.0, 3.0), v(14.0, 18.0), v(24.0, 27.0), v(16.0, 40.0), v(-30.0, 24.0), v(-42.0, 15.0), v(-25.0, -4.0)]);
     on(LAWN, &[v(-52.0, 62.0), v(36.0, 101.0), v(105.0, 133.0), v(105.0, 150.0), v(62.0, 190.0), v(-30.0, 189.0), v(-60.0, 176.0), v(-94.0, 150.0), v(-70.0, 100.0)]);
     on(LAWN, &[v(116.0, -168.0), v(156.0, -148.0), v(202.0, -128.0), v(200.0, -117.0), v(156.0, -130.0)]);
-    // the car parks of the college and its neighbour, drives, courts
+    // the car parks of the school and its neighbour, drives, courts
     on(ASPHALT, &[v(-37.0, -243.0), v(62.0, -194.0), v(50.0, -161.0), v(-53.0, -208.0)]);
     on(ASPHALT, &[v(63.0, -192.0), v(75.0, -188.0), v(120.0, -168.0), v(158.0, -147.0), v(150.0, -138.0), v(125.0, -141.0), v(100.0, -146.0), v(90.0, -166.0), v(64.0, -157.0), v(51.0, -162.0)]);
     on(ASPHALT, &[v(46.0, -160.0), v(63.0, -157.0), v(69.0, -137.0), v(54.0, -126.0), v(60.0, -110.0), v(41.0, -100.0), v(45.0, -89.0), v(25.0, -79.0), v(12.0, -54.0), v(-6.0, -38.0), v(-12.0, -29.0), v(-24.0, -26.0), v(-12.0, -48.0), v(20.0, -107.0)]);
@@ -701,7 +660,7 @@ pub fn plan() -> Plan {
         .collect();
     let houses: Vec<Vec<f32>> = list(&j["houses"]).iter().map(floats).filter(|h| h.len() == 6).collect();
     let blocks: Vec<Vec<f32>> = list(&j["blocks"]).iter().map(floats).filter(|h| h.len() > 6).collect();
-    // the drives of the college are painted, not laid
+    // the drives of the school are painted, not laid
     let campus = |s: &Street| s.kind == 3 && s.p.iter().all(|p| p.x > -165.0 && p.x < 235.0 && p.y > -250.0 && p.y < 190.0);
     let streets: Vec<Street> = streets.into_iter().filter(|s| !campus(s)).collect();
     let canvas = Arc::new(painted(&streets));
@@ -798,7 +757,7 @@ pub fn plan() -> Plan {
         let p = ring(p);
         prism(&mut b, &p, (lo - 0.8, foot + h[0]), (if style == 0 { Mat::House } else { Mat::Front }, wall, foot, if style == 2 { PLAIN } else { GLASS }), roof);
     }
-    college(&mut b, &j["campus"], &j["units"], &canvas, &ground);
+    school(&mut b, &j["campus"], &j["units"], &ground);
 
     // ---- cars along the streets, lamps ----
     let mut seed = 0;
@@ -987,8 +946,8 @@ fn lamp(b: &mut Build, at: Vec3, to: Vec2, h: f32, arm: f32) {
     b.flat([c - u + w, c - u - w, c + u - w, c + u + w], Mat::Paint, vec2(pack([0.86, 0.84, 0.76]), 2.0));
 }
 
-/// The buildings and grounds of the college.
-fn college(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Value, canvas: &Canvas, ground: &dyn Fn(f32, f32) -> f32) {
+/// The buildings and grounds of the school.
+fn school(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Value, ground: &dyn Fn(f32, f32) -> f32) {
     let at = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
     let on = |p: Vec2| at(p, ground(p.x, p.y));
     let shape = |name: &str| pairs(&outlines[name]);
@@ -1071,7 +1030,7 @@ fn college(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Valu
     }
 
     // ---- the big hall, the chapel, the gymnasium and its side rooms ----
-    let (e, s) = (vec2(0.889, 0.458), vec2(-0.458, 0.889));
+    let s = vec2(-0.458, 0.889);
     halls::tech_hall(b, ground);
     halls::gymnasium(b, ground);
     let tall = |foot: f32, top: f32| Hall { foot, eave: top - 0.35, slab: 0.35, over: 0.0, wall: [0.83, 0.81, 0.76], style: GLASS, roof: WHITE_ROOF };
@@ -1092,25 +1051,6 @@ fn college(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Valu
     boxed(b, at(v(130.8, 76.2), 9.85), v(-3.4, 7.2), 0.28, 0.20, [0.30, 0.31, 0.32]);
     let q = v(132.8, 92.2);
     boxed(b, on(q) - Vec3::Y * 0.4, s * 2.6, 1.3, 3.2, [0.80, 0.80, 0.78]);
-
-    // ---- names on the houses ----
-    // five of the halls, from the front building on; the sixth comes later
-    let mut sites: Vec<(Vec<Vec2>, f32)> = halls[1..6].iter().rev().map(|h| (h.0.to_vec(), h.1)).collect();
-    sites.push((front.to_vec(), 15.3));
-    for (name, top) in [("row2", 13.12), ("row3", 12.82), ("block1", 12.22), ("block2", 11.92), ("block3", 11.62), ("north", 17.5)] {
-        sites.push((shape(name), top));
-    }
-    // the big hall with its forward part, the gymnasium, the chapel between
-    let from = |c: Vec2, p: &[(f32, f32)]| p.iter().map(|q| c + e * q.0 + s * q.1).collect::<Vec<_>>();
-    let hall = v(56.4, 65.6);
-    sites.push((from(hall, &[(-11.2, -24.2), (-7.0, -24.2), (-7.0, -28.0), (6.6, -28.0), (6.6, -24.2), (11.1, -24.2), (11.1, 24.0), (-11.2, 24.0)]), 14.4));
-    sites.push((from(v(93.7, 96.7), &[(-14.6, -17.8), (14.6, -17.8), (14.6, 14.5), (-14.6, 14.5)]), 14.35));
-    sites.push((from(hall, &[(11.0, -5.1), (20.6, -5.1), (20.6, -1.4), (23.9, -1.4), (23.9, 24.0), (11.0, 24.0)]), 12.6));
-    sites.push((halls[0].0.to_vec(), halls[0].1));
-    sites.push((shape("row1"), 13.32));
-    sites.push((shape("small"), 10.8));
-    let others = [halls[6].0.to_vec(), tall2.to_vec(), tall3.to_vec(), shape("shed"), shape("stand")];
-    names(b, &sites, &others, canvas, ground);
 
     // ---- what stands on the roofs ----
     for (k, u) in floats(units).chunks_exact(3).enumerate() {
@@ -1150,83 +1090,6 @@ fn roof_at(b: &Build, p: Vec2) -> Option<f32> {
         }
     }
     best
-}
-
-/// A panel with the name of a house on both sides; `foot` is the middle of
-/// its lower edge, `n` where it faces, `dot` the size of a dot of the sheet.
-fn panel(b: &mut Build, foot: Vec3, n: Vec2, dot: f32, (x, y, w): (f32, f32, f32)) {
-    let left = vec2(-n.y, n.x) * w * 0.5 * dot;
-    let up = Vec3::Y * 64.0 * dot;
-    boxed(b, foot - Vec3::Y * 0.04, left * (1.0 + 0.04 / left.length()), 0.05, up.y + 0.08, [0.70, 0.71, 0.71]);
-    for k in [1.0, -1.0] {
-        let (p, l) = (foot + flat(n) * 0.07 * k, flat(left) * k);
-        sign(b, [p + l, p - l, p - l + up, p + l + up], (x - w * 0.5, y, x + w * 0.5, y + 64.0), false);
-    }
-}
-
-/// Names at the edges of the roofs, where a wall is free, and small ones
-/// beside the way to it. `sites` are the outlines and heights of the houses,
-/// in the order of `LABELS`.
-fn names(b: &mut Build, sites: &[(Vec<Vec2>, f32)], others: &[Vec<Vec2>], canvas: &Canvas, ground: &dyn Fn(f32, f32) -> f32) {
-    let within = |p: &[Vec2], q: Vec2| {
-        (0..p.len()).fold(false, |odd, k| {
-            let (a, c) = (p[k], p[(k + 1) % p.len()]);
-            odd ^ ((a.y > q.y) != (c.y > q.y) && q.x < (c.x - a.x) * (q.y - a.y) / (c.y - a.y) + a.x)
-        })
-    };
-    let taken = |q: Vec2| sites.iter().any(|s| within(&s.0, q)) || others.iter().any(|o| within(o, q));
-    for ((p, top), label) in sites.iter().zip(LABELS) {
-        // free stretches of its walls: length, middle, way out
-        let mut runs: Vec<(f32, Vec2, Vec2)> = Vec::new();
-        for k in 0..p.len() {
-            let (a, c) = (p[k], p[(k + 1) % p.len()]);
-            let t = (c - a).normalize_or_zero();
-            let mut n = vec2(-t.y, t.x);
-            if within(p, (a + c) * 0.5 + n * 0.3) {
-                n = -n;
-            }
-            let steps = a.distance(c) as usize;
-            let mut from = None;
-            for i in 0..=steps + 1 {
-                let free = i <= steps && ![1.5, 5.0].iter().any(|&d| taken(a + t * i as f32 + n * d));
-                match (free, from) {
-                    (true, None) => from = Some(i),
-                    (false, Some(f)) => {
-                        runs.push(((i - 1 - f) as f32, a + t * (f + i - 1) as f32 * 0.5, n));
-                        from = None;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        runs.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let Some(&(long, m, n)) = runs.first() else { continue };
-        let dot = 0.025f32.min((long - 0.4) / label.2);
-        panel(b, Vec3::new(m.x, top - 0.45, m.y) + flat(n) * 0.13, n, dot, label);
-        if let Some(&(long, m, n)) = runs.iter().find(|r| (r.2.dot(n) < 0.5 || r.1.distance(m) > 30.0) && r.0 > label.2 * 0.016) {
-            let dot = 0.025f32.min((long - 0.4) / label.2);
-            panel(b, Vec3::new(m.x, top - 0.45, m.y) + flat(n) * 0.13, n, dot, label);
-        }
-        // the small one stands on grass or bare ground, off the areas for games
-        let t = vec2(-n.y, n.x);
-        let spot = (0..45).map(|k| m + n * (3.0 + (k / 9) as f32) + t * ((k % 9) as f32 - 4.0) * 2.0).find(|&q| {
-            [-2.4, 0.0, 2.4].iter().all(|&s| {
-                let q = q + t * s;
-                let paved = canvas.at(q.x, q.y).is_none_or(|c| c[ASPHALT] + c[CONCRETE] > 0.2);
-                let game = AREAS.iter().any(|a| {
-                    let d = q - a.1;
-                    let w = a.2.normalize();
-                    d.dot(w).abs() < a.3 + 1.0 && d.perp_dot(w).abs() < a.4 + 1.0
-                });
-                !paved && !game && !taken(q)
-            })
-        });
-        if let Some(q) = spot {
-            let foot = Vec3::new(q.x, ground(q.x, q.y), q.y);
-            boxed(b, foot - Vec3::Y * 0.4, t * (label.2 * 0.0042 + 0.15), 0.16, 0.95, BRICK);
-            panel(b, foot + Vec3::Y * 0.60, n, 0.0084, label);
-        }
-    }
 }
 
 /// Goals, benches and numbers of the football field; its lines and

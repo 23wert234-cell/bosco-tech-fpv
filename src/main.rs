@@ -1226,6 +1226,11 @@ fn pretty_world(s: &str) -> String {
     out
 }
 
+/// A course as the menus and the HUD name it.
+fn course_shown(course: &str) -> String {
+    course.replace(places::CAMPUS, "BoscoTech")
+}
+
 /// deterministic per (world, course) phase so every course flies a different
 /// meander but the same course always flies the same one
 fn course_seed(world: &str, course: &str) -> f32 {
@@ -16436,9 +16441,9 @@ async fn main() {
                     2 => format!(
                         "RANKED / {} / {}",
                         pretty_world(&w.world),
-                        course.to_uppercase()
+                        course_shown(&course).to_uppercase()
                     ),
-                    _ => format!("{} / {}", pretty_world(&w.world), course.to_uppercase()),
+                    _ => format!("{} / {}", pretty_world(&w.world), course_shown(&course).to_uppercase()),
                 };
 
                 eprintln!(
@@ -20307,7 +20312,7 @@ async fn main() {
                 };
                 let prefix = if sel { "> " } else { "  " };
                 let ry = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
-                draw_text(&format!("{prefix}{}", items[i]), list_x, ry, list_fs, col);
+                draw_text(&format!("{prefix}{}", course_shown(&items[i])), list_x, ry, list_fs, col);
                 if menu_sub == 0 && items[i] == "UPDATE" {
                     updates.draw_mark(list_x + 112.0, ry);
                 }
@@ -20488,7 +20493,7 @@ async fn main() {
             if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=update_page::MENU) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
-                    draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&wing::record_key(&key, set_drone_class)), None);
+                    draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {}", course_shown(c)), board.top(&wing::record_key(&key, set_drone_class)), None);
                 }
             }
             // the highlighted map
@@ -22880,6 +22885,26 @@ mod challenge99_tests {
             // their records must not meet either
             assert!(!course_list(w).iter().any(|c| c != "FREESTYLE" && course_list(&o).contains(c)), "{}: a course kept its name", w.world);
         }
+    }
+
+    /// The school got another name on the screen, not in files: what is saved
+    /// or linked as CollegeCampus still opens it, and its times stay.
+    #[test]
+    fn the_school_keeps_its_place_under_its_new_name() {
+        let now = worlds();
+        let row = maps::row("CollegeCampus");
+        assert_eq!((row, now[row].world.as_str()), (22, places::CAMPUS));
+        assert_eq!(pretty_world(places::CAMPUS), "BOSCO TECH");
+        assert_eq!(course_list(&now[row]), ["FREESTYLE", "CollegeCampus_Loop"]);
+        assert_eq!(course_shown("CollegeCampus_Loop"), "BoscoTech_Loop");
+        assert_eq!(wing::record_key("CollegeCampus/CollegeCampus_Loop", 0), "CollegeCampus/CollegeCampus_Loop");
+        assert_eq!(race_pick(&now, None), (row, 1));
+        // nothing on the screen says college, and the name is no wider than others
+        let longest = now.iter().filter(|w| w.world != places::CAMPUS).map(|w| pretty_world(&w.world).len()).max().unwrap();
+        for w in &now {
+            assert!(!pretty_world(&w.world).contains("COLLEGE") && course_list(w).iter().all(|c| !course_shown(c).contains("College")));
+        }
+        assert!(pretty_world(places::CAMPUS).len() <= longest);
     }
 
     /// Saved files and links may name a map as it was before it was made anew.

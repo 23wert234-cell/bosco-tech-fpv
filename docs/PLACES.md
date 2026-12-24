@@ -3,7 +3,7 @@
 Six maps are real places, rebuilt from open survey data at true scale: one
 unit is one metre. They are ordinary worlds with race courses and freestyle.
 Three stand near the end of the map list, Rüdersdorf and Paris took the place of
-the old maps of those names, and the College Campus is the first map of quick
+the old maps of those names, and Bosco Tech is the first map of quick
 races. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
 
@@ -138,11 +138,11 @@ park runs along its axis; the tower stands at x 0, z -150.
   Mars is fast and wide and suits planes; Rooftops goes down the
   streets beside the park and back over the zinc roofs.
 
-## College Campus
+## Bosco Tech
 
-![College Campus](worlds/college_campus.jpg)
+![Bosco Tech](worlds/college_campus.jpg)
 
-Modelled on the campus of Don Bosco Technical Institute from open data; name and
+Modelled on the high school campus of Don Bosco Technical Institute from open data; name and
 campus used with permission. The map is for practice in the simulator, not a survey, and doesn't replace looking at the
 real site before a flight.
 
@@ -173,9 +173,9 @@ only: votes, menus and servers don't offer it for Kamikaze or Dogfight.
   From photographs without measures, so parts of them can be half a metre off.
   The other fronts are guessed, and so are most colours of roofs, cars, benches,
   lamps along the streets, two pylons far off, how far the wires sag and the panel of the scoreboard.
-- The department signs on the houses are simplified and larger than real ones,
-  to find the way from the air. The red corner stripes are real; on which corner
-  they are is estimated for some halls.
+- Only lettering that is there in reality: the big hall's front, the front building,
+  the white sign, the end zones and the red corner stripes; on which corner the
+  stripes are is estimated for some halls.
 - Strings of bulbs, wires of the radio mast and nets of the hoops can be seen but
   not hit: nobody can see them in time at speed. Posts, hoops and the mast are solid.
 - Missing: thinner wires below the main ones, wires to single houses, the
@@ -223,8 +223,8 @@ used; the names of the places come from public news of the game they were in.
 | BD TOPO, IGN | houses and waters of Paris | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | DGM1, bDOM, laser points and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
 | Copernicus GLO-30 | country around the maps (but not Paris), relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
-| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of the College Campus | public domain | Data courtesy of the U.S. Geological Survey |
-| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of the College Campus | public domain | Data courtesy of the U.S. Geological Survey |
+| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
+| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 
 The `.json` files in `data/places/` are databases derived from OpenStreetMap
