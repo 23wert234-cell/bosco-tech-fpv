@@ -515,10 +515,10 @@ pub fn breezeway(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
     }
 }
 
-/// A low block: cream plaster over a foot of brick, an uneven gable whose
-/// ridge runs away from the lawn. Corners from the north-west on, `top` is
-/// the height of the eaves in the north, the ridge, the eaves in the south.
-pub fn block(b: &mut Build, r: [Vec2; 4], foot: f32, top: [f32; 3], ground: &dyn Fn(f32, f32) -> f32) {
+/// A low block: cream plaster over a foot of brick, a gable whose ridge runs away from the lawn. Corners from the north-west on, `top` is
+/// the height of the eaves in the north, the ridge, the eaves in the south;
+/// `front` where its door is and how wide, and the windows.
+pub fn block(b: &mut Build, r: [Vec2; 4], foot: f32, top: [f32; 3], front: (f32, f32, &[(f32, f32)]), ground: &dyn Fn(f32, f32) -> f32) {
     let roof = [0.86, 0.82, 0.73];
     let [north, ridge, south] = top.map(|t| t - 0.14);
     let up = |q: Vec2, y: f32| Vec3::new(q.x, y, q.y);
@@ -526,7 +526,7 @@ pub fn block(b: &mut Build, r: [Vec2; 4], foot: f32, top: [f32; 3], ground: &dyn
     prism(b, &ring(r.to_vec()), (foot - 1.6, low), (Mat::Front, CREAM, foot, BLOCK), roof);
     let away = (r[1] - r[0]).normalize();
     let across = (r[3] - r[0]).normalize();
-    let (m0, m1) = (r[0].lerp(r[3], 0.36), r[1].lerp(r[2], 0.36));
+    let (m0, m1) = (r[0].lerp(r[3], 0.46), r[1].lerp(r[2], 0.46));
     let uv = |q: Vec3| vec2(pack(CREAM), BASED + q.y - foot);
     for (n, a, m, c) in [(-away, r[0], m0, r[3]), (away, r[1], m1, r[2])] {
         upright(b, &[up(a, low), up(c, low), up(c, south), up(m, ridge), up(a, north)], n, uv, Mat::Front);
@@ -552,18 +552,26 @@ pub fn block(b: &mut Build, r: [Vec2; 4], foot: f32, top: [f32; 3], ground: &dyn
     // the gable towards the lawn: a door set back, windows, benches, a bin
     let on = |t: f32, o: f32| r[0].lerp(r[3], t) - away * o;
     let y = |q: Vec2| ground(q.x, q.y);
-    let d = on(0.48, 0.0);
-    let f = y(on(0.48, 0.6));
-    boxed(b, up(d, f - 0.3), across * 0.62, 0.05, 2.5, [0.62, 0.52, 0.42]);
-    boxed(b, up(d, f - 0.3), across * 0.50, 0.08, 2.4, [0.09, 0.10, 0.11]);
-    for (t, half, h) in [(0.62, 0.95, 0.55), (0.78, 0.35, 0.75)] {
+    let (at, half, windows) = front;
+    let d = on(at, 0.0);
+    let f = y(on(at, 0.6));
+    boxed(b, up(d, f - 0.3), across * (half + 0.08), 0.05, 2.62, [0.34, 0.30, 0.24]);
+    boxed(b, up(d, f - 0.3), across * half, 0.08, 2.54, [0.07, 0.07, 0.07]);
+    // a metre of brick below, whatever the ground does
+    let long = r[0].distance(r[3]);
+    for (s0, s1) in [(0.0, at - half / long), (at + half / long, 1.0)] {
+        let [p, q] = [s0, s1].map(|s| on(s, 0.04));
+        let uv = |c: Vec3| vec2(pack(BRICK), BARE + c.y - f + 0.6);
+        airy(b, |b| upright(b, &[up(p, f - 0.6), up(q, f - 0.6), up(q, f + 1.02), up(p, f + 1.02)], -away, uv, Mat::Front));
+    }
+    for &(t, half) in windows {
         // flat on the wall, which is what one hits
         airy(b, |b| {
-            boxed(b, up(on(t, 0.0), f + 1.45), across * (half + 0.06), 0.04, h + 0.12, [0.70, 0.62, 0.50]);
-            b.block(up(on(t, 0.0), f + 1.51), flat(across) * half, flat(away) * 0.07, h, Mat::Paint, Some(vec2(pack([0.07, 0.09, 0.11]), 0.6)));
+            boxed(b, up(on(t, 0.0), f + 0.98), across * (half + 0.07), 0.04, 1.08, [0.17, 0.15, 0.11]);
+            b.block(up(on(t, 0.0), f + 1.05), flat(across) * half, flat(away) * 0.07, 0.94, Mat::Paint, Some(vec2(pack([0.10, 0.12, 0.11]), 0.6)));
         });
     }
-    for t in [0.10, 0.22, 0.34, 0.66, 0.80] {
+    for t in [0.17, 0.33, 0.64, 0.88] {
         let q = on(t, 0.75);
         boxed(b, up(q, y(q) + 0.42), across * 0.95, 0.17, 0.06, [0.52, 0.34, 0.24]);
         for e in [-0.75, 0.75] {
@@ -909,8 +917,7 @@ pub fn terrace(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
     fence(b, &[v(71.6, -6.2), v(71.3, -4.2), v(64.9, 6.3), v(59.6, 15.0)], ground, 1.05, true);
 
     // the big trees along the lawn fork low, into several stems
-    // (two of the row are left out, the course goes through them)
-    for (i, t) in ROW.into_iter().enumerate().filter(|t| t.0 != 3 && t.0 != 4) {
+    for (i, t) in ROW.into_iter().enumerate() {
         let foot = Vec3::new(t.x, ground(t.x, t.y) - 0.3, t.y);
         for k in 0..4 {
             let r = |s: i32| hash3(i as i32, k, s);
