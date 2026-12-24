@@ -11,7 +11,7 @@
     ("Luminy", include_bytes!("Luminy.bin")),
     ("MegaBando", include_bytes!("MegaBando.bin")),
     ("Paris", include_bytes!("Paris.bin")),
-    ("Rudersdorf", include_bytes!("Rudersdorf.bin")),
+    ("RudersdorfWorks", include_bytes!("RudersdorfWorks.bin")),
     ("ChinaRace", include_bytes!("ChinaRace.bin")),
     ("IronMine", include_bytes!("IronMine.bin")),
     ("OderTwins", include_bytes!("OderTwins.bin")),
@@ -21,4 +21,5 @@
     ("Landwasser", include_bytes!("Landwasser.bin")),
     ("Etretat", include_bytes!("Etretat.bin")),
     ("Petra", include_bytes!("Petra.bin")),
+    ("CollegeCampus", include_bytes!("CollegeCampus.bin")),
 ]

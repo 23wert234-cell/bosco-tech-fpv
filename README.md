@@ -8,9 +8,10 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 What you get:
 
 - 23 maps: racing circuits and freestyle spots based on real locations, plus
-  Block World, a map made of one-metre blocks, and three real places built from
-  open survey data: the Landwasser Viaduct, the cliffs of Étretat and Petra,
-  and a made-up college campus ([how they were made, and credits](docs/PLACES.md))
+  Block World, a map made of one-metre blocks, four real places built from
+  open survey data: the Landwasser Viaduct, the cliffs of Étretat, Petra and the
+  ruined works of Rüdersdorf, and a made-up college campus
+  ([how they were made, and credits](docs/PLACES.md))
 - 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes
 - Screenshots, video recording and instant replay, on any key or pad button
@@ -24,6 +25,7 @@ What you get:
 
 Map data of the real places: © OpenStreetMap contributors (ODbL); Source:
 Federal Office of Topography swisstopo; IGN – LiDAR HD (Licence Ouverte 2.0);
+© GeoBasis-DE / LGB, dl-de/by-2-0, data changed;
 Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
 reserved. Details in [docs/PLACES.md](docs/PLACES.md).
@@ -432,6 +434,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_NOVSYNC=1` — uncapped frame rate.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
+- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before (`data/worlds_old.json`), to compare.
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.

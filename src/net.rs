@@ -117,7 +117,7 @@ impl Profile {
 
     pub fn arena(&self) -> &'static str {
         let maps = Self::arenas();
-        maps.iter().find(|m| **m == self.map).copied().unwrap_or(maps[0])
+        maps.iter().find(|m| **m == crate::local::name_now(&self.map)).copied().unwrap_or(maps[0])
     }
 
     /// The menu SOLO > DOGFIGHT.
@@ -849,7 +849,7 @@ pub struct NetClient {
 
 /// A map in the list of a vote.
 fn ballot(map: &str) -> String {
-    map.to_uppercase() + if crate::maps::gone(map).is_some() { " (NOT IN THE GAME)" } else { "" }
+    crate::local::name_shown(map).to_uppercase() + if crate::maps::gone(map).is_some() { " (NOT IN THE GAME)" } else { "" }
 }
 
 impl NetClient {
@@ -1611,7 +1611,7 @@ impl NetClient {
         let (state, accent) = self.state_text();
         panel(px, py, pw, ph, accent);
         let title = if self.is_solo() { "SOLO" } else { "MULTIPLAYER" };
-        draw_text(&format!("{title}  ·  {}  ·  {}", mode_name(self.mode), world.to_uppercase()), px + 18.0, py + 30.0, 22.0, WHITE);
+        draw_text(&format!("{title}  ·  {}  ·  {}", mode_name(self.mode), crate::local::name_shown(world).to_uppercase()), px + 18.0, py + 30.0, 22.0, WHITE);
         let who = if self.is_solo() { state } else { format!("{}  ·  {}  ·  {state}", self.host, self.pilots()) };
         draw_text(&who, px + 18.0, py + 52.0, 15.0, accent);
         let cols = [px + 18.0, px + 190.0, px + 256.0, px + 318.0, px + 416.0, px + pw - 76.0];
