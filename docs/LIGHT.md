@@ -23,6 +23,10 @@ the picture is the same as before, dot for dot.
 - **Mirrors**: the scenery once around from over the start, 4 x 256 x 256 dots,
   drawn once per map and time of day.
 - **Scanned materials** in `assets/scan`: brightness and slope, no colour.
+- **Leaves**: twigs of a scan (`leaves.jpg`, made by `tools/leaf_pack.py`) stand
+  in for the painted ones, on the same cards. On the hedges of the campus
+  `places::hedges` lays more of them; what stops a drone is the smooth shape
+  below, as before.
 - Gates and markers keep the shader they always had.
 
 ## Steps
@@ -71,3 +75,7 @@ polyhaven.com/license on 24 December 2026; packed by `tools/scan_pack.py`.
 | rock_face_03 | Dario Barresi, Rico Cilliers |
 | weathered_brown_planks | Dimitrios Savva, Rico Cilliers |
 | corrugated_iron_02 | Jenelle van Heerden, Sergej Majboroda |
+
+`leaves` is made of [tree_small_02](https://polyhaven.com/a/tree_small_02) and
+[island_tree_01](https://polyhaven.com/a/island_tree_01), also from polyhaven.com
+under CC0 1.0, by way of the plant sheet of Quarry Valley.

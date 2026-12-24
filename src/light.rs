@@ -867,6 +867,12 @@ mod tests {
             let b = std::fs::read(format!("assets/scan/{name}.jpg")).unwrap();
             let (w, h, px) = crate::jpeg::decode(&b).expect(name);
             assert_eq!((w, h), (1024, 1024), "{name}");
+            if name == "leaves" {
+                // outline in green: neither empty nor a full square
+                let full = px.chunks(4).filter(|p| p[1] > 100).count() as f32 / (1024.0 * 1024.0);
+                assert!((0.3..0.7).contains(&full), "{full}");
+                continue;
+            }
             let mean = px.chunks(4).map(|p| p[0] as f32).sum::<f32>() / (1024.0 * 1024.0);
             assert!((mean - 127.0).abs() < 9.0, "{name} would change the colours: {mean}");
         }
