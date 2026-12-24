@@ -463,7 +463,7 @@ fn halls(k: &mut Kit, g: &Ground) {
     k.grain = 7.0;
     for (n, (x, z, yaw, a, b, h, wall)) in HALLS.into_iter().enumerate() {
         k.thing(format!("hall {n}"), Kind::Stands, &[]);
-        let foot = g.at(x, z) - 0.02;
+        let foot = g.at(x, z) + 0.04;
         k.place(v3(x, 0.0, z), yaw);
         let s = Shed { lo: vec2(-a, -b), hi: vec2(a, b), foot, top: (foot + h, foot + h + 1.1), base: 1.0, out: [0.5, 0.5], wall };
         let gate = |c: f32, w: f32| hole(c, w, 0.0, h - 2.6, Fill::Open);
@@ -553,7 +553,7 @@ fn motorway(k: &mut Kit, g: &Ground, r: &Relief) {
     k.thing("motorway", Kind::Stands, &["pier", "house"]);
     // its section, clockwise as one looks along it: deck with walls at both sides, a hollow beam under each half
     let half: [(f32, f32); 14] = [(0.0, 0.0), (0.0, 0.85), (0.35, 0.85), (0.45, 0.0), (12.6, -0.12), (12.7, 0.95), (13.0, 0.95), (13.05, -0.55), (9.9, -0.75), (8.6, -2.1), (4.0, -2.1), (2.7, -0.75), (0.0, -0.7), (0.0, -0.7)];
-    let tar = [0.34, 0.335, 0.34];
+    let tar = [0.36, 0.36, 0.37];
     let stone = [0.66, 0.65, 0.61];
     for i in 0..line.len() - 1 {
         k.foot = -999.0;
@@ -566,7 +566,7 @@ fn motorway(k: &mut Kit, g: &Ground, r: &Relief) {
                 }
                 let at = |o: Vec3, d: Vec3, p: (f32, f32)| o + d * p.0 * s + Vec3::Y * p.1;
                 let road = p == (0.45, 0.0);
-                k.paint(M::Concrete, if road { tar } else { stone });
+                k.paint(if road { M::Gravel } else { M::Concrete }, if road { tar } else { stone });
                 let f = [at(a, sa, p), at(b, sb, p), at(b, sb, q), at(a, sa, q)];
                 k.quad(if s < 0.0 { f } else { [f[1], f[0], f[3], f[2]] });
             }

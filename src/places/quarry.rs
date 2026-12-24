@@ -162,6 +162,10 @@ fn ground(d: &mut Data) -> Ground {
     if n != 512 {
         return g;
     }
+    crags(&mut g, |i, j| {
+        let a = ((j * 2).min(1023) * 1024 + (i * 2).min(1023)) * 4;
+        [0, 1, 2].map(|c| air[a + c] as f32)
+    }, 20.0);
     let mut dug = vec![0.0f32; g.h.len()];
     // level ground under what is built, a bank around it
     for (x0, x1, z0, z1, y) in PADS {
@@ -189,6 +193,7 @@ fn ground(d: &mut Data) -> Ground {
             }
         }
     }
+    level(&mut g, town::HALLS.map(|a| wide.at(a.0, a.1) + 0.12));
     g.under = Some(wide);
     for j in 0..=n {
         for i in 0..=n {
@@ -281,6 +286,60 @@ fn square(g: &Ground, x: f32, z: f32, r: f32) -> Vec<usize> {
     (c(z - r)..=c(z + r)).flat_map(move |j| (i0..=i1).map(move |i| j * (n + 1) + i)).collect()
 }
 
+/// Where machines stand in the pit.
+const MACHINES: [(f32, f32); 5] = [(293.0, 226.0), (286.5, 219.0), (343.5, 238.0), (-31.0, 172.0), (-22.0, 140.0)];
+
+/// The survey sees a rock face as a smooth slope: beds of stone that stick
+/// out in ledges, broken by gullies, where it is steep and bare.
+fn crags(g: &mut Ground, seen: impl Fn(usize, usize) -> [f32; 3] + Sync, from: f32) {
+    let (n, e) = (g.n, (4.0 / g.cell) as usize);
+    let rows: Vec<usize> = (0..=n).collect();
+    let q = &*g;
+    let made = spread(&rows, |&j| {
+        (0..=n).map(|i| {
+            let k = j * (n + 1) + i;
+            let (x, z, h) = (q.lo.x + i as f32 * q.cell, q.lo.y + j as f32 * q.cell, q.h[k]);
+            let steep = 1.0 / q.normal(i, j, e).y;
+            if x < from || steep < 1.2 {
+                return h;
+            }
+            let [r, gr, b] = seen(i, j);
+            let rim = i.min(j).min(n - i).min(n - j) as f32 * q.cell;
+            let bare = smooth(1.2, 1.5, steep) * smooth(12.0, 3.0, gr - (r + b) * 0.5) * smooth(from, from + 12.0, x) * smooth(2.0, 14.0, rim) * MACHINES.iter().map(|m| smooth(12.0, 24.0, (x - m.0).hypot(z - m.1))).fold(1.0, f32::min);
+            if bare <= 0.0 {
+                return h;
+            }
+            // the beds are tilted and not quite even
+            let bed = h + 0.24 * x - 0.30 * z + 4.5 * noise2(x / 37.0, z / 37.0, 61.0) + 1.1 * noise2(x / 7.0, z / 7.0, 62.0);
+            let ledge = |thick: f32| {
+                let t = bed / thick;
+                (smooth(0.28, 0.78, t - t.floor()) - (t - t.floor())) * thick
+            };
+            let large = smooth(-0.5, 0.4, noise2(x / 24.0, z / 24.0, 63.0));
+            let gully = noise2(x / 13.0 + h / 60.0, z / 13.0, 64.0);
+            let deep = noise2(x / 34.0 + h / 90.0, z / 34.0, 66.0);
+            h + bare * (ledge(17.0) * 0.75 * large + ledge(7.3) * 0.7 + ledge(2.9) * 0.6 + 4.5 * (deep.abs() * 2.2 - 0.7).min(0.4) + 1.6 * (gully.abs() * 2.0 - 0.6).min(0.5) + 0.5 * noise2(x / 3.1, z / 3.1, 65.0))
+        }).collect::<Vec<f32>>()
+    });
+    g.h = made.concat();
+}
+
+/// Even ground under the halls, a hand below their floors.
+fn level(g: &mut Ground, floors: [f32; 3]) {
+    let n = g.n;
+    for ((x, z, yaw, a, b, ..), y) in town::HALLS.into_iter().zip(floors) {
+        let (s, c) = yaw.sin_cos();
+        for k in square(g, x, z, 41.0) {
+            let (u, w) = ((k % (n + 1)) as f32 * g.cell + g.lo.x - x, (k / (n + 1)) as f32 * g.cell + g.lo.y - z);
+            if u.abs().max(w.abs()) < 40.0 {
+                let (u, w) = (u * c - w * s, u * s + w * c);
+                let d = (u.abs() - a).max(w.abs() - b).max(0.0);
+                g.h[k] = mix(g.h[k], y - 0.06 - 0.06 * smooth(0.0, -0.8, (u.abs() - a).max(w.abs() - b)), smooth(9.0, 1.5, d));
+            }
+        }
+    }
+}
+
 /// The whole map in cells of a metre.
 fn land(d: &mut Data) -> Ground {
     let r = Relief { h: std::mem::take(&mut d.land.h), near: None, ..d.land };
@@ -299,8 +358,14 @@ fn land(d: &mut Data) -> Ground {
             g.h[k] = mix(line(wide, x, z, HALF, 16.0), g.h[k], smooth(0.0, 24.0, e));
         }
     }
+    let pic = std::mem::take(&mut g.air);
+    crags(&mut g, |i, j| {
+        let a = (j.min(1023) * 1024 + i.min(1023)) * 4;
+        [0, 1, 2].map(|c| pic[a + c] as f32)
+    }, 20.0);
+    g.air = pic;
     // machines stand on even ground, sloping as it does
-    for (x, z) in [(293.0, 226.0), (286.5, 219.0), (343.5, 238.0), (-31.0, 172.0), (-22.0, 140.0)] {
+    for (x, z) in MACHINES {
         let y = g.at(x, z);
         let (a, b) = ((g.at(x + 6.0, z) - g.at(x - 6.0, z)) / 12.0, (g.at(x, z + 6.0) - g.at(x, z - 6.0)) / 12.0);
         for k in square(&g, x, z, 11.0) {
@@ -311,19 +376,8 @@ fn land(d: &mut Data) -> Ground {
             }
         }
     }
-    // level under the halls
-    for (x, z, yaw, a, b, ..) in town::HALLS {
-        let y = g.at(x, z);
-        let (s, c) = yaw.sin_cos();
-        for k in square(&g, x, z, 41.0) {
-            let (u, w) = ((k % (n + 1)) as f32 + g.lo.x - x, (k / (n + 1)) as f32 + g.lo.y - z);
-            if u.abs().max(w.abs()) < 40.0 {
-                let (u, w) = (u * c - w * s, u * s + w * c);
-                let d = (u.abs() - a).max(w.abs() - b).max(0.0);
-                g.h[k] = mix(g.h[k], y - 0.06, smooth(9.0, 1.5, d));
-            }
-        }
-    }
+    let floors = town::HALLS.map(|a| g.at(a.0, a.1));
+    level(&mut g, floors);
     let rows: Vec<usize> = (0..=n).collect();
     let kinds = spread(&rows, |&j| (0..=n).map(|i| {
         let (x, z) = (g.lo.x + i as f32, g.lo.y + j as f32);

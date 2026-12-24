@@ -13988,7 +13988,7 @@ async fn main() {
     let rscale_env: Option<usize> = std::env::var("TRYP_RSCALE").ok().and_then(|v| v.parse().ok());
     let mut set_rt = od.rt;
     let mut set_gfx = od.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
-    look::set_low(set_gfx == 0);
+    look::set_quality(set_gfx);
     let mut set_foliage = od.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
     let mut set_grass = od.grass_q.min(nature::GRASS_NAMES.len() - 1);
     let mut set_water = od.water_q.min(nature::WATER_NAMES.len() - 1);
@@ -18254,7 +18254,7 @@ async fn main() {
         }
         relief.draw_near_first(cam.position, sees);
         let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: get_time() as f32 };
-        look::set_low(set_gfx == 0);
+        look::set_quality(set_gfx);
         place_field.draw(cam.position, vdist_mult, &light, sees);
         block_field.update(&blocks.atlas, cam.position, cur_pal.sun, vdist_mult);
         if let Some(m) = blocks.mat.as_ref().filter(|_| voxel::active()) {

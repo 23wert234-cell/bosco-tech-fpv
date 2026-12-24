@@ -429,24 +429,37 @@ pub fn car(k: &mut Kit, col: [f32; 3], kind: u8) {
     let (a, b) = if kind == 2 { (3, 4) } else { (1, s.len() - 4) };
     let grain = std::mem::replace(&mut k.grain, 1000.0);
     let end = s[s.len() - 1].0;
+    const TRIM: [f32; 3] = [0.07, 0.07, 0.075];
+    // between two of these cuts lies another on a round line
+    let cut = |i: usize| {
+        let of = |c: &(f32, f32, f32, f32, f32)| [c.0, c.1, c.2, c.3, c.4];
+        let (p, q) = (of(&s[i / 2]), of(&s[(i / 2 + 1).min(s.len() - 1)]));
+        if i.is_multiple_of(2) {
+            return p;
+        }
+        let (o, r) = (of(&s[(i / 2).saturating_sub(1)]), of(&s[(i / 2 + 2).min(s.len() - 1)]));
+        std::array::from_fn(|n| if n == 0 { (p[0] + q[0]) * 0.5 } else { (9.0 * (p[n] + q[n]) - o[n] - r[n]) / 16.0 })
+    };
     for far in [false, true] {
         (k.lod, k.plain, k.solid) = if far { (8, true, true) } else { (7, false, false) };
-        k.wear = 0.06;
-        let rings: Vec<Vec<Vec3>> = s.iter().map(|&(x, y, t, w, r)| {
+        k.wear = 0.03;
+        let rings: Vec<Vec<Vec3>> = (0..2 * s.len() - 1).step_by(1 + far as usize).map(|i| {
+            let [x, y, t, w, r] = cut(i);
             // from the lower left over the roof to the lower right
-            let half = |s: f32| [v3(x, 0.24, s * w * 0.93), v3(x, 0.55, s * (w + 0.02)), v3(x, y, s * w * 0.97), v3(x, t - 0.03, s * r), v3(x, t + 0.03, s * r * 0.5)];
+            let half = |s: f32| [v3(x, 0.21, s * w * 0.90), v3(x, 0.36, s * (w + 0.005)), v3(x, 0.55f32.min(y - 0.05), s * (w + 0.03)), v3(x, y - 0.05, s * (w + 0.012)), v3(x, y, s * w * 0.965), v3(x, t - 0.045, s * r), v3(x, t + 0.03, s * r * 0.62)];
             let mut p: Vec<Vec3> = half(-1.0).to_vec();
             p.extend(half(1.0).into_iter().rev());
             p
         }).collect();
-        let rings: Vec<Vec<Vec3>> = if far { rings.into_iter().map(|r| [0, 2, 3, 6, 7, 9].map(|i| r[i]).to_vec()).collect() } else { rings };
+        let rings: Vec<Vec<Vec3>> = if far { rings.into_iter().map(|r| [0, 4, 5, 8, 9, 13].map(|i| r[i]).to_vec()).collect() } else { rings };
         let n = rings[0].len();
         hull(k, &rings, false, |i, j| {
-            let side = if far { j == 1 || j == 3 } else { j == 2 || j == 6 };
-            let roof = if far { j == 2 } else { (3..=5).contains(&j) };
+            let i = if far { i } else { i / 2 };
+            let side = if far { j == 1 || j == 3 } else { j == 4 || j == 8 };
+            let roof = if far { j == 2 } else { (5..=7).contains(&j) };
             let screen = i == b || i == a && kind != 2;
             let glass = side && (a..=b).contains(&i) || roof && screen;
-            Some(if glass { (Mat::Glass, [0.4, 0.5, 0.2]) } else { (Mat::Metal, col) })
+            Some(if glass { (Mat::Glass, [0.4, 0.5, 0.2]) } else if !far && (j == 0 || j == 12) { (Mat::Rubber, TRIM) } else { (Mat::Metal, col) })
         });
         // front, back and floor
         k.paint(Mat::Metal, col);
@@ -463,34 +476,60 @@ pub fn car(k: &mut Kit, col: [f32; 3], kind: u8) {
         }
     }
     (k.lod, k.plain, k.solid) = (7, false, false);
-    // bumpers, lamps, plate
-    k.paint(Mat::Metal, [0.13, 0.13, 0.14]);
-    let w = s[0].3 * 0.98;
-    k.block(v3(s[0].0 - 0.05, 0.215, -w), v3(s[0].0 + 0.1, 0.46, w), 0.0);
-    k.block(v3(end - 0.1, 0.205, -w), v3(end + 0.05, 0.42, w), 0.0);
+    // a flat piece on the front (1) or the back (-1): height, side, half sizes
+    let flat = |k: &mut Kit, f: f32, y: f32, z: f32, h: f32, w: f32, off: f32| {
+        let x = if f > 0.0 { end + off } else { s[0].0 - off };
+        k.quad([v3(x, y - h, z + f * w), v3(x, y - h, z - f * w), v3(x, y + h, z - f * w), v3(x, y + h, z + f * w)]);
+    };
+    let (front, back) = (s[s.len() - 1], s[0]);
+    // lower bumper, grille, plates
+    k.paint(Mat::Rubber, TRIM);
+    flat(k, 1.0, 0.29, 0.0, 0.075, front.3 * 0.86, 0.010);
+    flat(k, -1.0, 0.29, 0.0, 0.075, back.3 * 0.86, 0.010);
+    flat(k, 1.0, front.1 - 0.075, 0.0, 0.045, front.3 * 0.44, 0.012);
+    k.paint(Mat::Metal, [0.80, 0.80, 0.78]);
+    flat(k, 1.0, 0.41, 0.0, 0.05, 0.22, 0.014);
+    flat(k, -1.0, 0.49, 0.0, 0.05, 0.22, 0.014);
     for z in [-1.0f32, 1.0] {
         k.paint(Mat::Glass, [1.0, 1.0, 0.2]);
-        let (c, y) = (z * w * 0.76, s[s.len() - 1].1 - 0.09);
-        k.quad([v3(end + 0.012, y - 0.06, c + 0.13), v3(end + 0.012, y - 0.06, c - 0.13), v3(end + 0.012, y + 0.05, c - 0.13), v3(end + 0.012, y + 0.05, c + 0.13)]);
-        k.paint(Mat::Metal, [0.55, 0.05, 0.05]);
-        let y = s[0].1 - 0.08;
-        k.quad([v3(s[0].0 - 0.012, y - 0.08, c - 0.11), v3(s[0].0 - 0.012, y - 0.08, c + 0.11), v3(s[0].0 - 0.012, y + 0.06, c + 0.11), v3(s[0].0 - 0.012, y + 0.06, c - 0.11)]);
-        // mirrors
+        flat(k, 1.0, front.1 - 0.07, z * front.3 * 0.71, 0.052, front.3 * 0.21, 0.016);
+        k.paint(Mat::Metal, [0.42, 0.03, 0.03]);
+        flat(k, -1.0, back.1 - 0.10, z * back.3 * 0.79, 0.08, back.3 * 0.15, 0.016);
+        // posts between the panes, mirrors
+        k.paint(Mat::Rubber, TRIM);
+        if kind != 2 {
+            let i = s.len() - 5;
+            let (p, q) = (s[i], s[i + 1]);
+            for t in [0.10f32, 0.92] {
+                let at = |u: f32, up: bool| {
+                    let m = |a: f32, b: f32| a + (b - a) * u;
+                    if up { v3(m(p.0, q.0), m(p.2, q.2) - 0.05, z * (m(p.4, q.4) + 0.016)) } else { v3(m(p.0, q.0), m(p.1, q.1), z * (m(p.3, q.3) * 0.965 + 0.016)) }
+                };
+                let e = 0.045;
+                let q = [at(t - e, false), at(t + e, false), at(t + e, true), at(t - e, true)];
+                k.quad(if z > 0.0 { q } else { [q[1], q[0], q[3], q[2]] });
+            }
+        }
         k.paint(Mat::Metal, col);
         let m = s[s.len() - 3];
-        k.block(v3(m.0 - 0.28, m.1 + 0.03, z * (m.3 + 0.06) - 0.08), v3(m.0 - 0.14, m.1 + 0.16, z * (m.3 + 0.06) + 0.08), 0.0);
+        k.block(v3(m.0 - 0.30, m.1 + 0.03, z * (m.3 + 0.08) - 0.09), v3(m.0 - 0.16, m.1 + 0.15, z * (m.3 + 0.08) + 0.09), 0.03);
     }
     k.lod = 0;
     let r = if kind == 2 { 0.35 } else { 0.32 };
     let l = if kind == 2 { [-1.75, 1.75] } else { [s[0].0 + 0.75, end - 0.72] };
     for x in l {
         for z in [-1.0f32, 1.0] {
-            let c = v3(x, r, z * (s[3].3 - 0.17));
+            let i = s.iter().rposition(|p| p.0 <= x).unwrap_or(0);
+            let t = (x - s[i].0) / (s[i + 1].0 - s[i].0);
+            let c = v3(x, r, z * (s[i].3 + (s[i + 1].3 - s[i].3) * t - 0.178));
             k.lod = 7;
+            // the arch over it
+            k.paint(Mat::Rubber, [0.03, 0.03, 0.03]);
+            k.lathe(c + Vec3::Y * 0.02, Vec3::Z * z, &[(r + 0.055, 0.10), (r + 0.05, 0.207), (0.0, 0.208)], 16);
             k.paint(Mat::Rubber, [0.09, 0.09, 0.09]);
-            k.lathe(c, Vec3::Z * z, &[(r, 0.0), (r, 0.19), (r * 0.68, 0.205)], 12);
-            k.paint(Mat::Metal, [0.56, 0.57, 0.58]);
-            k.lathe(c, Vec3::Z * z, &[(r * 0.68, 0.204), (0.0, 0.17)], 9);
+            k.lathe(c, Vec3::Z * z, &[(r, 0.09), (r, 0.215), (r * 0.72, 0.228)], 14);
+            k.paint(Mat::Metal, [0.42, 0.43, 0.44]);
+            k.lathe(c, Vec3::Z * z, &[(r * 0.72, 0.227), (r * 0.62, 0.213), (r * 0.2, 0.217), (0.0, 0.222)], 10);
             (k.lod, k.plain) = (8, true);
             k.paint(Mat::Rubber, [0.09, 0.09, 0.09]);
             k.lathe(c, Vec3::Z * z, &[(r, 0.08), (r, 0.2), (0.0, 0.2)], 5);

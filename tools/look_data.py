@@ -131,6 +131,16 @@ def smooth_fill(im, bad, sig):
     return out
 
 
+def even(im, dots, where):
+    """Dark spots of the bare yard, left by shadows and damp, are lifted."""
+    lum = im.mean(-1)
+    bare = (1 - np.clip((im[..., 1] - im[..., [0, 2]].mean(-1) - 3) / 8, 0, 1)) * where
+    soft = gaussian_filter(lum, 1.5 * dots)
+    around = gaussian_filter(lum * (bare + 1e-3), 22 * dots) / gaussian_filter(bare + 1e-3, 22 * dots)
+    up = np.clip(np.minimum(around, 122) / np.maximum(soft, 20), 1, 2.2) ** 0.8
+    return im * gaussian_filter(1 + (up - 1) * bare, dots)[..., None]
+
+
 img = tifffile.imread(SRC / "swissimage-dop10_2023_2561-1137_0.1_2056.tif")[..., :3]
 c0 = round((X1 + E0 - 2561000) * 10)
 r0 = round((1138000 - (N0 - Z1)) * 10)
@@ -167,6 +177,7 @@ fill = np.stack([gaussian_filter(fill[..., k], 1.6) for k in range(3)], -1)
 # (no greener than the grass that grows there)
 over_green = np.maximum(fill[..., 1] - fill[..., [0, 2]].mean(-1) - 20, 0)
 fill = fill - over_green[..., None] * np.array([0.0, 0.7, 0.0])
+fill = even(fill, 4, np.clip((60 - gx) / 20, 0, 1))
 Image.fromarray(np.clip(fill, 0, 255).astype(np.uint8)).save(OUT / "Quarry_look.jpg", quality=80, subsampling=2, optimize=True)
 # the whole map: a dot for every metre
 L = 2048
@@ -248,6 +259,8 @@ forest = gaussian_filter((veg > 3).astype(float), 6) > 0.6
 bad = maximum_filter((stands | ((veg > 1.0) & (gx < 60)) | (cast & dark)) & ~forest & seen, 5)
 col = smooth_fill(col, bad, (3, 8, 20, 50))
 col = np.stack([gaussian_filter(col[..., k], 1.2).reshape(L // 2, 2, L // 2, 2).mean((1, 3)) for k in range(3)], -1)
+gx, gz = np.meshgrid(np.arange(L // 2) + 0.5 - 512, np.arange(L // 2) + 0.5 - 512)
+col = even(col, 1, np.clip((60 - gx) / 20, 0, 1) * np.clip((gx + 225) / 20, 0, 1))
 Image.fromarray(np.clip(col, 0, 255).astype(np.uint8)).save(OUT / "Quarry_look_land.jpg", quality=78, subsampling=2, optimize=True)
 # 2560 m around the middle
 cx, cz = np.meshgrid((np.arange(768) + 0.5) / 0.3 - 1280, (np.arange(768) + 0.5) / 0.3 - 1280)

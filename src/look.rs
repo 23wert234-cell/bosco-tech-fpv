@@ -83,7 +83,7 @@ pub const GRAVEL: u8 = 1;
 pub const ASPHALT: u8 = 2;
 pub const CLIFF: u8 = 3;
 /// name of the picture, how many times a metre it repeats, mean brightness
-const PAIRS: [(&str, f32, f32); 4] = [("grass", 0.45, 0.193), ("gravel", 0.62, 0.0584), ("asphalt", 0.40, 0.0869), ("rock", 0.0, 0.150)];
+const PAIRS: [(&str, f32, f32); 4] = [("grass", 0.45, 0.193), ("gravel", 0.62, 0.0584), ("asphalt", 0.40, 0.206), ("rock", 0.0, 0.150)];
 const DIRT: (f32, f32) = (0.40, 0.0853);
 
 impl Ground {
@@ -190,7 +190,7 @@ struct Look {
     /// the pictures; the materials don't keep them alive
     _keep: Vec<Texture2D>,
     sun: Vec3,
-    low: bool,
+    want: Quality,
     axes: [Vec4; 4],
     size: f32,
     /// trees to draw one by one: leaves and bark, `TREES` large ones, then bushes
@@ -213,18 +213,39 @@ fn dir() -> &'static str {
 thread_local! {
     static LOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// what the settings ask for
-    static WANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WANT: std::cell::Cell<usize> = const { std::cell::Cell::new(2) };
 }
 
-/// The graphics preset LOW: small pictures, plain shadows, shorter reach.
-pub fn set_low(low: bool) {
-    WANT.with(|w| w.set(low));
+/// Light and materials for a graphics preset: 0 with small pictures, plain
+/// shadows and shorter reach, from 1 on glass, metal and water mirror what
+/// stands around, from 3 on shadows get softer the further they fall. A
+/// browser keeps to the simple light.
+pub fn set_quality(preset: usize) {
+    WANT.with(|w| w.set(preset));
+}
+
+/// The three kinds there are.
+fn wanted() -> Quality {
+    match WANT.with(|w| w.get()) {
+        0 => Quality::Low,
+        1.. if cfg!(target_arch = "wasm32") => Quality::Plain,
+        1 | 2 => Quality::Rich,
+        _ => Quality::Best,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Quality {
+    Low,
+    Plain,
+    Rich,
+    Best,
 }
 
 /// What a browser has to fetch before `enter`.
 #[cfg(target_arch = "wasm32")]
 pub fn files() -> Vec<String> {
-    let dir = if WANT.with(|w| w.get()) { "assets/look/low" } else { "assets/look" };
+    let dir = if wanted() == Quality::Low { "assets/look/low" } else { "assets/look" };
     let mut names: Vec<&str> = DRAWN.iter().flat_map(|d| [d.1, d.2]).filter(|n| !n.is_empty() && *n != "plants").collect();
     names.extend(["plants_c", "plants_a", "grass_c", "grass_n", "asphalt_c", "asphalt_n"]);
     names.sort_unstable();
@@ -321,19 +342,20 @@ fn cores() -> usize {
 
 /// Get the map that was entered ready to be drawn, behind a progress bar.
 pub async fn prepare(sun: Vec3) {
-    let low = WANT.with(|w| w.get());
+    let want = wanted();
     let Some((scene, was)) = SCENE.with(|s| s.borrow_mut().take()) else { return };
     let look = match was {
-        Some(k) if k.sun == sun && k.low == low => k,
-        _ => Look::new(&scene, sun, low, Some(std::time::Instant::now())).await,
+        Some(k) if k.sun == sun && k.want == want => k,
+        _ => Look::new(&scene, sun, want, Some(std::time::Instant::now())).await,
     };
     SCENE.with(|s| *s.borrow_mut() = Some((scene, Some(look))));
 }
 
 impl Look {
     /// `show` has a frame with a progress bar drawn now and then.
-    async fn new(s: &Scene, sun: Vec3, low: bool, mut show: Option<Bar>) -> Look {
+    async fn new(s: &Scene, sun: Vec3, want: Quality, mut show: Option<Bar>) -> Look {
         use macroquad::miniquad::{Comparison, CullFace, PipelineParams, UniformType};
+        let low = want == Quality::Low;
         LOW.with(|l| l.set(low));
         let t0 = std::time::Instant::now();
         let sky = Sky::new(s);
@@ -348,7 +370,7 @@ impl Look {
         }
         let side = if low { 1024 } else { 2048 };
         let cut = cores().div_ceil(2).min(8);
-        let names: std::collections::BTreeSet<&'static str> = DRAWN.iter().flat_map(|d| [d.1, d.2]).filter(|n| !n.is_empty() && *n != "plants").chain(["plants_c", "plants_a", "grass_c", "grass_n", "asphalt_c", "asphalt_n"]).collect();
+        let names: std::collections::BTreeSet<&'static str> = DRAWN.iter().flat_map(|d| [d.1, d.2]).filter(|n| !n.is_empty() && *n != "plants").chain(["plants_c", "plants_a", "grass_c", "grass_n", "asphalt_c", "asphalt_n"]).chain((want as u8 > 1).then_some("env")).collect();
         let jobs: Vec<Job> = (0..2 * cut).map(Job::Sun).chain(names.into_iter().map(Job::Read)).collect();
         let dir = dir();
         let (mut strips, mut pictures) = (Vec::new(), std::collections::HashMap::new());
@@ -433,7 +455,16 @@ impl Look {
                 z >= img.bytes[k] as f32 + img.bytes[k + 1] as f32 / 255.0
             }).count() as f32 * 0.25
         };
+        // what glass and water mirror
+        let rich = matches!(want, Quality::Rich | Quality::Best);
+        let env = rich.then(|| {
+            let t = Texture2D::from_image(&picture("env"));
+            keep.push(t.clone());
+            t
+        });
         let make = |set: &str, tex: &[(&str, Texture2D)], extra: &[(&str, Vec4)]| {
+            let mut tex = tex.to_vec();
+            tex.extend(env.iter().filter(|_| !set.contains("PLANTS")).map(|t| ("Env", t.clone())));
             let names = ["CamPos", "SunDir", "SunColor", "FogColor"];
             let mut uniforms: Vec<UniformDesc> = names.iter().map(|n| UniformDesc::new(n, UniformType::Float3)).collect();
             uniforms.push(UniformDesc::new("FogRange", UniformType::Float2));
@@ -445,10 +476,10 @@ impl Look {
                 textures: tex.iter().map(|t| t.0.to_string()).collect(),
                 ..Default::default()
             };
-            let set = shader(&if low { format!("LOW;{set}") } else { set.to_string() });
+            let set = shader(&format!("{}{set}", match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
             let source = if set.contains("PLANTS") { ShaderSource::Glsl { vertex: include_str!("look/plants_vs.glsl"), fragment: include_str!("look/plants_fs.glsl") } } else { ShaderSource::Glsl { vertex: &vs, fragment: &set } };
             let m = load_material(source, params).map_err(|e| eprintln!("look: material failed ({e:?})")).ok()?;
-            for (n, t) in tex {
+            for (n, t) in &tex {
                 m.set_texture(n, t.clone());
             }
             for (n, v) in extra {
@@ -626,7 +657,9 @@ impl Look {
                         }
                     }
                 }
-                (d / 7.0).min(1.0)
+                // (up to 7 m, not in a straight line)
+                let r = |s: f32, k: f32| places::noise2(i as f32 * g.cell / s, j as f32 * g.cell / s, k);
+                (d * g.cell / (6.5 + 7.0 * r(7.0, 29.0) + 2.0 * r(2.1, 30.0)).clamp(0.6, 11.0)).min(1.0)
             };
             let made = places::spread(&all, |&b| {
                 let (bi, bj) = (b % blocks, b / blocks);
@@ -723,20 +756,21 @@ impl Look {
         let woods = squares_of.into_iter().filter_map(|((x, z), t)| cells.get(&(4, x, z)).map(|b| (b.0, b.1, t))).collect();
         let parts: Vec<Piece> = parts.into_iter().map(|(p, c)| Piece { by: c.map_or(p.by, |c| cells[&c]), ..p }).collect();
         eprintln!("look: {} parts, {:.2} s", parts.len(), t0.elapsed().as_secs_f32());
-        Look { mats, parts, _keep: keep, sun, low, axes, size, squares, stock, woods }
+        Look { mats, parts, _keep: keep, sun, want, axes, size, squares, stock, woods }
     }
 }
 
 /// Draw the map; false if there is none.
 pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
-    let low = WANT.with(|w| w.get());
+    let want = wanted();
+    let low = want == Quality::Low;
     SCENE.with(|s| {
         let mut s = s.borrow_mut();
         let Some((scene, look)) = s.as_mut() else { return false };
-        if look.as_ref().is_none_or(|k| k.sun != l.sun || k.low != low) {
+        if look.as_ref().is_none_or(|k| k.sun != l.sun || k.want != want) {
             *look = None;
             // (without a bar it never waits)
-            let made = ::core::pin::pin!(Look::new(scene, l.sun, low, None)).poll(&mut ::core::task::Context::from_waker(::core::task::Waker::noop()));
+            let made = ::core::pin::pin!(Look::new(scene, l.sun, want, None)).poll(&mut ::core::task::Context::from_waker(::core::task::Waker::noop()));
             let ::core::task::Poll::Ready(made) = made else { return false };
             *look = Some(made);
         }
