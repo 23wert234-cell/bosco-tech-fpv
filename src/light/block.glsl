@@ -12,7 +12,7 @@
     if (BoomCol.r > 0.0) {
         vec3 bl = BoomAt.xyz - wpos;
         float bk = max(1.0 - length(bl) / BoomAt.w, 0.0);
-        lit += alb * BoomCol * (2.0 * bk * bk * (0.35 + 0.65 * max(dot(N, normalize(bl)), 0.0)));
+        lit += alb * BoomCol * (1.5 / LtExpo * bk * bk * (0.35 + 0.65 * max(dot(N, normalize(bl)), 0.0)));
     }
     float k = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     k = k * k * (3.0 - 2.0 * k);
