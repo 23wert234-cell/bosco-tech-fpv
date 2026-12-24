@@ -7,7 +7,10 @@
 //! look stays.
 
 use macroquad::prelude::*;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+
+/// The card has no room left for the pictures of this step.
+pub static FULL: AtomicBool = AtomicBool::new(false);
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
@@ -396,7 +399,7 @@ impl Lit {
                     if !software() {
                         glTexParameterf(ARRAY, 0x84FE, 4.0); // anisotropy; unknown to a driver it does nothing
                     }
-                    while glGetError() != 0 {}
+                    note_errors();
                     glActiveTexture(GL_TEXTURE0);
                 }));
             }
@@ -607,9 +610,21 @@ fn compare(t: &Texture2D) {
             for (k, v) in [(0x884C, 0x884E), (0x884D, 0x0203), (GL_TEXTURE_MIN_FILTER, GL_LINEAR), (GL_TEXTURE_MAG_FILTER, GL_LINEAR), (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)] {
                 glTexParameteri(GL_TEXTURE_2D, k, v as i32);
             }
+            note_errors();
             glActiveTexture(GL_TEXTURE0);
         }
     }));
+}
+
+/// Forgets what the card complained about, unless it is out of memory.
+unsafe fn note_errors() {
+    loop {
+        match unsafe { macroquad::miniquad::gl::glGetError() } {
+            0 => return,
+            0x0505 => FULL.store(true, Relaxed),
+            _ => {}
+        }
+    }
 }
 
 const CAST_SOLID: &str = r#"#version 100
@@ -673,9 +688,9 @@ fn half(px: &[u8], n: usize) -> Vec<u8> {
 /// No graphics card behind this driver? Only on the thread that draws.
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn software() -> bool {
-    let name = macroquad::miniquad::gl::glGetString(0x1F01);
+    let name = unsafe { macroquad::miniquad::gl::glGetString(0x1F01) };
     !name.is_null() && {
-        let name = std::ffi::CStr::from_ptr(name as *const _).to_string_lossy();
+        let name = unsafe { std::ffi::CStr::from_ptr(name as *const _) }.to_string_lossy();
         ["llvmpipe", "softpipe", "SwiftShader"].iter().any(|s| name.contains(s))
     }
 }
@@ -748,7 +763,14 @@ impl Bench {
         if !ON || args.next().as_deref() != Some("--benchmark") {
             return false;
         }
-        let world = args.next().unwrap_or_else(|| "CollegeCampus".into());
+        let (mut world, mut size) = ("CollegeCampus".to_string(), None);
+        for a in args {
+            match window(&a) {
+                Some(s) => size = Some(s),
+                None => world = a,
+            }
+        }
+        let _ = SIZE.set(size.unwrap_or((1920, 1080)));
         for (k, v) in [("TRYP_NOVSYNC", "1"), ("TRYP_NOMENU", "1"), ("TRYP_AUTOSTART", "1"), ("TRYP_NOCAL", "1"), ("TRYP_MP_HOST", "127.0.0.1:1"), ("TRYP_WIDX", &world)] {
             // Safety: nothing else runs yet
             unsafe { std::env::set_var(k, v) };
@@ -818,8 +840,22 @@ impl Bench {
     }
 }
 
+static SIZE: std::sync::OnceLock<(i32, i32)> = std::sync::OnceLock::new();
+
+/// How big `--benchmark` wants the window.
+pub fn bench_size() -> Option<(i32, i32)> {
+    SIZE.get().copied()
+}
+
+/// "1920x1080"
+fn window(s: &str) -> Option<(i32, i32)> {
+    let (w, h) = s.split_once('x')?;
+    let ok = |v: &str| v.parse().ok().filter(|v| (320..=7680).contains(v));
+    Some((ok(w)?, ok(h)?))
+}
+
 /// What the driver calls the graphics card, some frames after asking.
-fn card() -> Arc<std::sync::Mutex<String>> {
+pub fn card() -> Arc<std::sync::Mutex<String>> {
     let name = Arc::new(std::sync::Mutex::new(String::new()));
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -830,7 +866,13 @@ fn card() -> Arc<std::sync::Mutex<String>> {
                 let p = glGetString(k);
                 if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p as *const _).to_string_lossy().into_owned() }
             };
-            *out.lock().unwrap() = format!("{} | OpenGL {}", get(0x1F01), get(0x1F02));
+            while glGetError() != 0 {}
+            // NVIDIA tells how much memory there is, in KB; others do not
+            let mut kb = 0;
+            glGetIntegerv(0x9048, &mut kb);
+            let known = glGetError() == 0 && kb > 0;
+            let mem = if known { format!("{} MB", kb / 1024) } else { "memory not known".into() };
+            *out.lock().unwrap() = format!("{} | {mem} | OpenGL {}", get(0x1F01), get(0x1F02));
         }));
     }
     name
@@ -839,6 +881,14 @@ fn card() -> Arc<std::sync::Mutex<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_benchmark_knows_a_size_from_a_map() {
+        assert_eq!(window("1920x1080"), Some((1920, 1080)));
+        for s in ["CollegeCampus", "1920", "0x5", "axb"] {
+            assert_eq!(window(s), None, "{s}");
+        }
+    }
 
     #[test]
     fn low_and_off_are_the_old_look() {

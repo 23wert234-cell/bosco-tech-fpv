@@ -9247,6 +9247,9 @@ fn conf() -> macroquad::conf::Conf {
     c.miniquad_conf.window_title = "BOSCO TECH FPV".into();
     c.miniquad_conf.window_width = 1280;
     c.miniquad_conf.window_height = 720;
+    if let Some((w, h)) = light::bench_size() {
+        (c.miniquad_conf.window_width, c.miniquad_conf.window_height) = (w, h);
+    }
     c.miniquad_conf.high_dpi = cfg!(target_arch = "wasm32");
     c.miniquad_conf.platform.webgl_version = macroquad::miniquad::conf::WebGLVersion::WebGL2;
     // default drawcall caps (10000 verts / 5000 indices) and even 524k
@@ -14060,6 +14063,7 @@ async fn main() {
     let mut set_rt = od.rt;
     let mut set_rt_auto = true;
     let mut watch = light::Watch::default();
+    let card = light::card();
     let mut bench = std::env::args().any(|a| a == "--benchmark").then(light::Bench::new).filter(|_| light::ON);
     let mut set_gfx = od.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
     let mut set_foliage = od.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
@@ -18260,6 +18264,11 @@ async fn main() {
             set_rt -= 1;
             save_now!();
         }
+        if light::FULL.swap(false, std::sync::atomic::Ordering::Relaxed) && set_rt > 1 && bench.is_none() {
+            eprintln!("light: no memory left on the card, one step down");
+            set_rt -= 1;
+            save_now!();
+        }
         let mut lights = light::level(set_rt);
         if lights > 0 && lit_looks.is_none() {
             lit_looks = Some(Looks::load(&noise_tex, true));
@@ -20692,6 +20701,12 @@ async fn main() {
                     15.0,
                     Color::new(0.45, 1.0, 0.6, 0.9),
                 );
+            }
+            if menu_tab == 4 && menu_sub == 7 {
+                // a laptop may have started the game on its slower card
+                if let Some(c) = card.lock().unwrap().split(" | ").next().filter(|c| !c.is_empty()) {
+                    draw_text(&format!("GRAPHICS CARD  {}", c.trim_end_matches("/PCIe/SSE2").to_uppercase()), cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 34.0, 15.0, Color::new(0.62, 0.72, 0.78, 1.0));
+                }
             }
             if menu_tab == 4 && menu_sub == boom::MENU {
                 explosions.draw_preview(cw / 2.0 + 250.0, 306.0);
