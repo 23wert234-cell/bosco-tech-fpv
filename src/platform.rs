@@ -281,7 +281,7 @@ pub async fn fetch_world(world: &str) {
         files.extend([".hgt", "_bare.hgt", "_far.hgt", ".json"].map(|e| format!("data/places/{world}{e}")));
     }
     if world == super::places::CAMPUS {
-        files.extend(["_near.hgt", "_signs.png"].map(|e| format!("data/places/{world}{e}")));
+        files.extend(["_near.hgt", "_signs.png", "_emblem.png"].map(|e| format!("data/places/{world}{e}")));
     }
     if world == super::places::PARIS {
         files.push(format!("data/places/{world}_far.png"));

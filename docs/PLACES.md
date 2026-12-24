@@ -1,10 +1,10 @@
 # Real places
 
-Five maps are real places, rebuilt from open survey data at true scale: one
+Six maps are real places, rebuilt from open survey data at true scale: one
 unit is one metre. They are ordinary worlds with race courses and freestyle.
 Three stand near the end of the map list, Rüdersdorf and Paris took the place of
-the old maps of those names. A sixth, the College Campus, is a made-up college
-built the same way. Code: `src/places.rs` and `src/places/`; data:
+the old maps of those names, and Bosco Tech is the first map of quick
+races. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
 
 No photographs, commercial models or map imagery are included. Photos were
@@ -138,12 +138,12 @@ park runs along its axis; the tower stands at x 0, z -150.
   Mars is fast and wide and suits planes; Rooftops goes down the
   streets beside the park and back over the zinc roofs.
 
-## College Campus
+## Bosco Tech
 
-![College Campus](worlds/college_campus.jpg)
+![Bosco Tech](worlds/college_campus.jpg)
 
-A made-up college; buildings and ground based on open data. The map is for
-practice in the simulator, not a survey, and doesn't replace looking at the
+Modelled on the high school campus of Don Bosco Technical Institute from open data; name and
+campus used with permission. The map is for practice in the simulator, not a survey, and doesn't replace looking at the
 real site before a flight.
 
 1.4 x 1.4 km: low houses around a lawn, halls in steps, a football field with a
@@ -166,13 +166,22 @@ only: votes, menus and servers don't offer it for Kamikaze or Dogfight.
   poles of the overhead lines 0.5 m. The crowns of the trees are generic.
 - Grass: short blades on lawns and outfields, longer ones on banks, along fences
   and under trees, a nap on the turf of the field. Where it is dry is made up.
-- Guessed: fronts, windows, colours, cars, hedges, benches, basketball hoops, the
-  goals (standard size), lamps along the streets, how far the wires sag, the
-  panel of the scoreboard. The names on the houses are only markers.
+- Fronts after photographs: the big hall, the tower beside the chapel, the
+  gymnasium's side towards the courts, the long house at the courts with its
+  terrace, the gable ends of the three blocks, the tall windowless house, the open
+  way at the front building, the backs of the halls, the courts and the field.
+  From photographs without measures, so parts of them can be half a metre off.
+  The other fronts are guessed, and so are most colours of roofs, cars, benches,
+  lamps along the streets, two pylons far off, how far the wires sag and the panel of the scoreboard.
+- Only lettering that is there in reality: the big hall's front, the front building,
+  the white sign, the end zones and the red corner stripes; on which corner the
+  stripes are is estimated for some halls.
+- Strings of bulbs, wires of the radio mast and nets of the hoops can be seen but
+  not hit: nobody can see them in time at speed. Posts, hoops and the mast are solid.
 - Missing: thinner wires below the main ones, wires to single houses, the
   overhead lines further away, fences of the gardens around, anything built or
   planted after the scan. Wires are drawn a little thicker than they are.
-- No people, no interiors, no brands.
+- No people, no interiors, nothing about how the site is run.
 - Course: up the field, over the halls and along the front, down the lane behind
   the low houses, over the lawn, along the drive, behind the long hall, around
   the outfield and home. It stays away from the overhead lines.
@@ -214,15 +223,20 @@ used; the names of the places come from public news of the game they were in.
 | BD TOPO, IGN | houses and waters of Paris | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | DGM1, bDOM, laser points and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
 | Copernicus GLO-30 | country around the maps (but not Paris), relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
-| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of the College Campus | public domain | Data courtesy of the U.S. Geological Survey |
+| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
+| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 
 The `.json` files in `data/places/` are databases derived from OpenStreetMap
 and are available under the ODbL 1.0 as well. The tree list inside
 `Etretat.json` comes from LiDAR HD, the one in `RudersdorfWorks.json` from the
-data of the LGB, tree heights and houses in `ParisSeine.json` from the IGN, the tree list inside `CollegeCampus.json` from the
-scan of the U.S. Geological Survey. The lettering of the signs is set in DejaVu Sans.
-`tools/places_data.py` makes the data of the five real places.
+data of the LGB, tree heights and houses in `ParisSeine.json` from the IGN, the
+tree list inside `CollegeCampus.json` from the
+scan of the U.S. Geological Survey. The lettering of the signs is set in DejaVu Sans
+and DejaVu Serif. `tools/places_data.py` makes the data of the other five places.
+
+`CollegeCampus_emblem.png`, on the front of the big hall: school emblem used with
+permission; not covered by the project's licence.
 
 Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence
 and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and
