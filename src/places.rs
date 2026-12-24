@@ -1238,6 +1238,7 @@ pub fn active() -> bool {
 }
 
 pub fn leave() {
+    crate::look::leave();
     ACTIVE.with(|a| *a.borrow_mut() = None);
 }
 
@@ -1267,7 +1268,7 @@ pub fn build(world: &str, plan: Plan) -> Arc<Place> {
 /// Whether `look::early` can and has to make it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn to_make(world: &str) -> bool {
-    world == QUARRY && LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|p| WORLDS[p.kind] != world)
+    world == QUARRY && (!crate::look::here() || LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|p| WORLDS[p.kind] != world))
 }
 
 impl Place {
@@ -2250,7 +2251,10 @@ pub fn bounds(world: &str) -> Option<(f32, f32, f32, f32, f32, f32)> {
 /// only carries heights and colours for the grass; the field draws the rest.
 pub fn enter(world: &str) -> (Mesh, Terrain, Vec<Landmark>, Vec3, f32) {
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let kept = last.as_ref().filter(|p| WORLDS[p.kind] == world).cloned();
+    if world != QUARRY {
+        crate::look::leave();
+    }
+    let kept = last.as_ref().filter(|p| WORLDS[p.kind] == world && (world != QUARRY || cfg!(test) || crate::look::here())).cloned();
     let p = kept.unwrap_or_else(|| {
         // free the old one first
         *last = None;

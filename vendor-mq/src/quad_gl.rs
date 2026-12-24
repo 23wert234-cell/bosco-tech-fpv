@@ -384,12 +384,11 @@ impl PipelineExt {
 }
 
 struct PipelinesStorage {
-    pipelines: [Option<PipelineExt>; Self::MAX_PIPELINES],
-    pipelines_amount: usize,
+    // (a deleted one leaves a gap for the next)
+    pipelines: Vec<Option<PipelineExt>>,
 }
 
 impl PipelinesStorage {
-    const MAX_PIPELINES: usize = 64;
     const TRIANGLES_PIPELINE: GlPipeline = GlPipeline(0);
     const LINES_PIPELINE: GlPipeline = GlPipeline(1);
     const TRIANGLES_DEPTH_PIPELINE: GlPipeline = GlPipeline(2);
@@ -421,8 +420,7 @@ impl PipelinesStorage {
         };
 
         let mut storage = PipelinesStorage {
-            pipelines: [const { None }; Self::MAX_PIPELINES],
-            pipelines_amount: 0,
+            pipelines: Vec::new(),
         };
 
         let triangles_pipeline = storage.make_pipeline(
@@ -510,11 +508,10 @@ impl PipelinesStorage {
             params,
         );
 
-        let id = self
-            .pipelines
-            .iter()
-            .position(|p| p.is_none())
-            .unwrap_or_else(|| panic!("Pipelines amount exceeded"));
+        let id = self.pipelines.iter().position(|p| p.is_none()).unwrap_or_else(|| {
+            self.pipelines.push(None);
+            self.pipelines.len() - 1
+        });
 
         let mut max_offset = 0;
 
@@ -547,7 +544,6 @@ impl PipelinesStorage {
             textures,
             textures_data: BTreeMap::new(),
         });
-        self.pipelines_amount += 1;
 
         GlPipeline(id)
     }

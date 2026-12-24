@@ -291,6 +291,11 @@ pub fn leave() {
     SCENE.with(|s| s.borrow_mut().take());
 }
 
+/// Whether there is a map to draw.
+pub fn here() -> bool {
+    SCENE.with(|s| s.borrow().is_some())
+}
+
 /// Take in what a map made.
 pub fn enter(scene: Scene) {
     eprintln!("look: {} corners, {} triangles, {} things", scene.kit.v.len(), scene.kit.t.len(), scene.kit.things.len());
