@@ -72,13 +72,15 @@ Path | Status | Evidence and use
 `assets/audio/metal_L80.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/metal_R40.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/metal_R80.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/motor.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/motor.wav` | own | main.rs; tools/quad_audio.py
+`assets/audio/motor_big.wav` | own | main.rs; tools/quad_audio.py
 `assets/audio/music_menu.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/race_Fail_03.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/race_Finish.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/race_Start_Go_3.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/race_Start_Ready_3.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/rotor.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/rotor.wav` | own | main.rs; tools/quad_audio.py
+`assets/audio/rotor_big.wav` | own | main.rs; tools/quad_audio.py
 `assets/audio/stop.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/ui_click.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/ui_click_b.wav` | own | main.rs; tools/own_audio.py

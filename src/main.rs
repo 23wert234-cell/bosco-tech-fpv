@@ -2204,6 +2204,12 @@ fn decode_wav_mono(bytes: &[u8]) -> Option<(u32, Vec<f32>)> {
     Some((sr, out))
 }
 
+/// Which propeller and motor loops an aircraft has: 0 up to 5 inch, 1 the
+/// bigger quads and the planes.
+fn motor_set(class: usize) -> usize {
+    (is_wing(class) || DRONE_SPECS[class].vis_scale > 1.1) as usize
+}
+
 /// Continuous pitch and gain for the synthesized rotor and motor layers.
 /// Returns (prop_pitch, prop_gain, eng_pitch, eng_gain).
 fn prop_rpm_pitch_and_gains(rpm_frac: f32, vis_scale: f32, damaged: bool, t: f32) -> (f32, f32, f32, f32) {
@@ -13702,12 +13708,11 @@ async fn main() {
     let prop_engine = macroquad::audio::load_sound("assets/audio/motor.wav")
         .await
         .ok();
-    if prop.is_some() {
-        eprintln!(
-            "prop: synthesized continuous-pitch audio loaded (engine={})",
-            prop_engine.is_some()
-        );
-    }
+    // [0] up to 5 inch, sharp; [1] the big quads and the planes, deeper
+    let prop_big = macroquad::audio::load_sound("assets/audio/rotor_big.wav").await.ok();
+    let engine_big = macroquad::audio::load_sound("assets/audio/motor_big.wav").await.ok();
+    let motor_sets = [(prop, prop_engine), (prop_big, engine_big)];
+    eprintln!("prop: loops loaded (small={} big={})", motor_sets[0].1.is_some(), motor_sets[1].1.is_some());
     // Five synthesized bands crossfade with airspeed.
     let mut wind_bands: Vec<(f32, macroquad::audio::Sound)> = Vec::new();
     for (name, centre) in [
@@ -17507,17 +17512,8 @@ async fn main() {
         if !motors_started && (drone.racing || drone.thr_cmd > 0.05) {
             // first arm/spool: start the seamless loop once, at volume 0,
             // and let the per-frame fade bring it up
-            if let Some(m) = &prop {
-                macroquad::audio::play_sound(
-                    m,
-                    macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
-                );
-            }
-            if let Some(e) = &prop_engine {
-                macroquad::audio::play_sound(
-                    e,
-                    macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
-                );
+            for s in motor_sets.iter().flat_map(|(p, e)| [p, e]).flatten() {
+                macroquad::audio::play_sound(s, macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 });
             }
             if let Some(w) = &wind_snd {
                 macroquad::audio::play_sound(
@@ -17570,13 +17566,13 @@ async fn main() {
                 // the props sound like all four, the engines like the fastest
                 (pp, pg, ep, eg)
             };
-            if let Some(m) = &prop {
-                macroquad::audio::set_sound_pitch(m, pp);
-                macroquad::audio::set_sound_volume(m, (motor_sm * pg).clamp(0.0, 1.0));
-            }
-            if let Some(e) = &prop_engine {
-                macroquad::audio::set_sound_pitch(e, ep);
-                macroquad::audio::set_sound_volume(e, (motor_sm * eg).clamp(0.0, 1.0));
+            let used = motor_set(set_drone_class);
+            for (i, (p, e)) in motor_sets.iter().enumerate() {
+                for (snd, pitch, gain) in [(p, pp, pg), (e, ep, eg)] {
+                    let Some(snd) = snd else { continue };
+                    macroquad::audio::set_sound_pitch(snd, pitch);
+                    macroquad::audio::set_sound_volume(snd, if i == used { (motor_sm * gain).clamp(0.0, 1.0) } else { 0.0 });
+                }
             }
             // wind layer: airspeed = ground velocity minus the wind preset's
             // air movement; ducks with the ESC pause like the motors
@@ -24629,10 +24625,15 @@ mod realism_collision_rt_tests {
 
     #[test]
     fn rotor_wav_decode_and_continuous_rpm_pitch() {
-        let prop_bytes = std::fs::read("assets/audio/rotor.wav").expect("rotor.wav");
-        let (sr, mono) = decode_wav_mono(&prop_bytes).expect("valid rotor.wav");
-        assert_eq!(sr, 44100);
-        assert!(mono.len() > 100_000 && mono.iter().all(|s| s.is_finite()));
+        for name in ["rotor", "motor", "rotor_big", "motor_big"] {
+            let bytes = std::fs::read(format!("assets/audio/{name}.wav")).expect(name);
+            let (sr, mono) = decode_wav_mono(&bytes).expect(name);
+            assert_eq!(sr, 44100);
+            assert!(mono.len() > 100_000 && mono.iter().all(|s| s.is_finite()));
+        }
+        // whoops to 5 inch, 7 inch and X-class, planes
+        let sets: Vec<usize> = (0..DRONE_SPECS.len()).map(motor_set).collect();
+        assert_eq!(sets, [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1]);
 
         let (p_idle, g_idle, e_idle, eg_idle) = prop_rpm_pitch_and_gains(0.07, 1.0, false, 0.0);
         let (p_full, g_full, e_full, eg_full) = prop_rpm_pitch_and_gains(1.0, 1.0, false, 0.0);
