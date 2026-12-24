@@ -219,8 +219,8 @@ for Kamikaze or Dogfight.
   4 km the country is drawn nearer and smaller by the same share, so from the middle
   of the map it looks as high and as wide as it is.
 - Courses: Campus Run between the halls, Decks and Pools over the
-  upper parking deck and around the stadium, Palm Streets along Pico Boulevard and under two
-  bridges of the freeway, and Big Loop, a wide round that suits planes.
+  upper parking deck and around the stadium, Palm Streets along Pico Boulevard and down into the
+  cut of the freeway, under one of its bridges, and Big Loop, a wide round that suits planes.
 
 ## Bosco Tech
 
@@ -330,7 +330,8 @@ data only. The tree list inside
 tree heights and houses in `ParisSeine.json` from the IGN, the
 tree list inside `CollegeCampus.json` from the
 scan of the U.S. Geological Survey. The lettering of the signs is set in DejaVu Sans
-and DejaVu Serif. `tools/places_data.py` makes the data of the other six places.
+and DejaVu Serif. `tools/places_data.py` makes the data of the older places,
+`tools/santa_monica_data.py` that of Santa Monica.
 
 `CollegeCampus_emblem.png`, on the front of the big hall: school emblem used with
 permission; not covered by the project's licence.
