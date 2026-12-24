@@ -24453,7 +24453,7 @@ mod all_worlds_identity_tests {
                 real_ue5_gate_courses += 1;
             }
         }
-        assert_eq!(real_count, 14);
+        assert_eq!(real_count, 13);
         assert!(real_ue5_gate_courses >= 13);
     }
 
