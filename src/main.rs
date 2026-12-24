@@ -14280,9 +14280,19 @@ async fn main() {
         (g, StaticMesh::new(&c), t, rocks, marks)
     };
     // relief and boulders keep a CPU copy: Kamikaze blasts carve into them
-    let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = {
+    // the menu, which covers nearly all of it, does not wait for the world
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut to_come = std::env::var_os("TRYP_NOMENU").is_none() && !look::finished();
+    #[cfg(target_arch = "wasm32")]
+    let to_come = false;
+    let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = if to_come {
+        set_active_map_bounds(-512.0, -512.0, 1024.0, 1024.0);
+        set_active_pad(Vec3::new(-66.0, 0.0, 14.0), 0.0);
+        let bare = || Mesh { vertices: vec![Vertex::new2(Vec3::ZERO, Vec2::ZERO, WHITE)], indices: vec![0, 0, 0], texture: None };
+        (bare(), StaticMesh::new(&bare()), Terrain { h: vec![0.0; 9] }, bare(), Vec::new())
+    } else {
         #[cfg(not(target_arch = "wasm32"))]
-        look::arrive().await;
+        look::arrive(places::QUARRY).await;
         make_world(&cur_pal, &mut gates, &ground.1)
     };
     look::prepare(cur_pal.sun).await;
@@ -14879,6 +14889,31 @@ async fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
     loop {
+        #[cfg(not(target_arch = "wasm32"))]
+        if to_come && frame > 2 && look::ready().await {
+            to_come = false;
+            (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
+            look::prepare(cur_pal.sun).await;
+            base_terrain_h = terrain.h.clone();
+            relief = StaticMesh::new(&relief_src);
+            rocks = StaticMesh::new(&rocks_src);
+            water = water_rects(&landmarks);
+            water_meshes = retain(&nature::build_water(&landmarks, &terrain));
+            water_meshes.extend(retain(&places::outer_water()));
+            flag_spots = flag_landmarks(&landmarks);
+            sock_spots = None;
+            furns = build_furniture(&gates, &cur_pal, &terrain, &landmarks);
+            obstacles = build_world_obstacles(cur_pal.seed, &cur_pal, &terrain, &landmarks, &[], &gates, active_pad().0);
+            obstacle_gen += 1;
+            bushes = make_bushes(
+                &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &[], water: &water, pad: active_pad().0, relief: &relief_src.vertices, soil: soil_color(&cur_pal.world) },
+                &gates,
+            );
+            horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal, &terrain) });
+            place_on_pad(&mut drone, &terrain);
+            last = std::time::Instant::now();
+            eprintln!("boot: the world is there");
+        }
         #[cfg(target_arch = "wasm32")]
         if platform::frame(!menu && !paused && cal_phase == 0, mp_client.is_some() && mp_mode == 3) && !menu && cal_phase == 0 {
             paused = true; // the page was in the background
@@ -16371,8 +16406,9 @@ async fn main() {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
+                    to_come = false;
                     look::early(&w.world, cur_pal.sun);
-                    look::arrive().await;
+                    look::arrive(&w.world).await;
                 }
                 #[cfg(target_arch = "wasm32")]
                 if w.world == places::QUARRY {

@@ -187,7 +187,8 @@ struct Look {
 thread_local! {
     static SCENE: std::cell::RefCell<Option<(Scene, Option<Look>)>> = const { std::cell::RefCell::new(None) };
     /// what was worked out for it already
-    static MATS_READY: std::cell::RefCell<Option<Mats>> = const { std::cell::RefCell::new(None) };
+    #[cfg(not(target_arch = "wasm32"))]
+    static COMING: std::cell::RefCell<Coming> = const { std::cell::RefCell::new(Coming(None, 0)) };
     static COOKED: std::cell::RefCell<Option<Cooked>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -334,7 +335,11 @@ pub async fn prepare(sun: Vec3) {
                 None => cook(&scene, sun, want, &mut show).await,
             };
             step(&mut show, 0.86).await;
-            Look::new(&scene, cooked, MATS_READY.with(|m| m.borrow_mut().take()), show).await
+            #[cfg(not(target_arch = "wasm32"))]
+            let mats = COMING.with(|c| c.take()).0;
+            #[cfg(target_arch = "wasm32")]
+            let mats = None;
+            Look::new(&scene, cooked, mats, show).await
         }
     };
     SCENE.with(|s| *s.borrow_mut() = Some((scene, Some(look))));
@@ -873,6 +878,19 @@ struct Job {
 #[cfg(not(target_arch = "wasm32"))]
 static JOB: std::sync::Mutex<Option<Job>> = std::sync::Mutex::new(None);
 
+/// This thread and those it starts only get what the others leave.
+#[cfg(not(target_arch = "wasm32"))]
+fn stand_back() {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn nice(by: i32) -> i32;
+        }
+        // (on Linux it counts for the thread, not for the program)
+        unsafe { nice(10) };
+    }
+}
+
 /// Begin to make a map that is drawn this way while other things go on;
 /// `places::enter` takes it.
 #[cfg(not(target_arch = "wasm32"))]
@@ -884,6 +902,7 @@ pub fn early(world: &str, sun: Vec3) {
     let (name, want) = (world.to_string(), wanted());
     let (send, got) = std::sync::mpsc::channel();
     let made = std::thread::spawn(move || {
+        stand_back();
         let scans = std::thread::spawn(move || {
             let p = Arc::new(pictures(want));
             let _ = send.send(p.clone());
@@ -901,35 +920,66 @@ pub fn early(world: &str, sun: Vec3) {
     *job = Some(Job { world: world.to_string(), want, scans: got, made });
 }
 
-/// Shows a progress bar until the map begun with `early` is there; makes its
-/// materials in the meantime.
+/// What was made of the materials while the map is on its way.
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn arrive() {
+#[derive(Default)]
+struct Coming(Option<Mats>, usize);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Coming {
+    /// Makes one step; true if there was nothing to do.
+    async fn step(&mut self) -> bool {
+        if self.0.is_none() {
+            let scans = JOB.lock().unwrap().as_ref().and_then(|j| Some((j.scans.try_recv().ok()?, j.want)));
+            let Some((p, want)) = scans else { return true };
+            self.0 = Some(Mats::new(&p, want, &mut None).await);
+        } else if let Some(m) = self.0.as_ref().filter(|m| self.1 < m.mats.len()) {
+            m.warm(self.1);
+            self.1 += 1;
+        } else {
+            return true;
+        }
+        false
+    }
+}
+
+/// Whether the map begun with `early` is there, or there is none.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn finished() -> bool {
+    JOB.lock().unwrap().as_ref().is_none_or(|j| j.made.is_finished())
+}
+
+/// The same for the menu, which goes on; once in every frame.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn ready() -> bool {
+    let mut c = COMING.with(|c| c.take());
+    let mut idle = false;
+    for _ in 0..3 {
+        idle = idle || c.step().await;
+    }
+    COMING.with(|k| k.replace(c));
+    idle && finished()
+}
+
+/// Shows a progress bar until the map begun with `early` is there; makes its
+/// materials in the meantime. Another map than `world` is dropped.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn arrive(world: &str) {
+    if JOB.lock().unwrap().take_if(|j| j.world != world).is_some() {
+        COMING.with(|c| c.take());
+    }
     let begin = std::time::Instant::now();
-    let (mut mats, mut warm) = (None::<Mats>, 0);
-    loop {
-        let (over, scans) = match JOB.lock().unwrap().as_ref() {
-            Some(j) => (j.made.is_finished(), if mats.is_none() { j.scans.try_recv().ok().map(|p| (p, j.want)) } else { None }),
-            None => (true, None),
-        };
-        if let Some((p, want)) = scans {
-            mats = Some(Mats::new(&p, want, &mut None).await);
-        }
-        if over {
-            break;
-        }
-        if let Some(m) = mats.as_ref().filter(|m| warm < m.mats.len()) {
-            m.warm(warm);
-            warm += 1;
-        }
+    let mut c = COMING.with(|c| c.take());
+    while !finished() {
+        let idle = c.step().await;
         // (nobody knows how long it takes; the last part is for the graphics card)
         loading("LOADING WORLD", 0.85 * (1.0 - (-begin.elapsed().as_secs_f32() * 1.2).exp()));
         next_frame().await;
-        if mats.is_none() || warm >= MATS + 19 {
+        if idle {
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
     }
-    MATS_READY.with(|m| *m.borrow_mut() = mats);
+    COMING.with(|k| k.replace(c));
 }
 
 /// The map begun with `early`, if it is this one.
