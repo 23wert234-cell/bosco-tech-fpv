@@ -194,6 +194,7 @@ Path | Status | Evidence and use
 `assets/previews/OderTwins.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/ParisSeine.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Petra.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/QuarryWorks.jpg` | own render; underlying rights: swisstopo open data | maps.rs; tools/render_maps.sh
 `assets/previews/RudersdorfWorks.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/SanCarlo.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/SpecialBeef.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh

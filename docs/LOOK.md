@@ -27,20 +27,28 @@ it shows and where that comes from is in [PLACES.md](PLACES.md).
 
 | GRAPHICS PRESET | what is different |
 | --- | --- |
-| LOW | pictures half as large, one shadow sample, no reliefs far off, plants and small parts end sooner |
+| LOW | pictures half as large, one shadow sample, no reliefs far off, thinner crowns, plants and small parts end sooner |
 | MEDIUM, HIGH | glass, painted steel and puddles mirror the works around (`assets/look/env.jpg`) |
 | ULTRA, EPIC | shadows get softer the further what throws them is away |
 
 A browser gets the same shapes with the light between LOW and MEDIUM: no
 mirrors, no soft shadows. FOLIAGE QUALITY and VIEW DISTANCE work as on all maps.
 
+## Loading and drawing
+
+The map is made on other threads from the first moment on (`look::early`), the
+materials meanwhile on the one that draws; the menu does not wait for either.
+Everything of one material lies in few common buffers (`pack`), neighbours next to
+each other, a corner in 24 bytes (`small`): a driver minds the changes between
+buffers most. Whoever leaves the map frees it (`places::enter`, `places::leave`).
+
 ## Light
 
 All of it is in two places, so that it can become one model for all maps: the
 direction and colour of the sun, haze and its distances come from
-`places::Light`; what is made of them (strength of the sun, the blue of the sky,
-light thrown back by the ground, light inside, film curve, haze towards the sun)
-stands together at the end of `fs.glsl`. `plants_vs.glsl` has the same numbers
+`places::Light`; strength of the sun, the blue of the sky and light thrown back by
+the ground are worked out of them once a picture (`lights` in `look::draw`); light
+inside, film curve and haze towards the sun stand together at the end of `fs.glsl`. `plants_vs.glsl` has the same numbers
 for leaves.
 
 ## Heights (`.hgt`, `PLH2`)
