@@ -889,7 +889,11 @@ impl Build {
             let row = [-1.0f32, 0.0, 1.0].map(|e| {
                 let q = pts[k] + side * e;
                 let up = Vec3::new(y(q.x - 1.0, q.y) - y(q.x + 1.0, q.y), 2.0, y(q.x, q.y - 1.0) - y(q.x, q.y + 1.0)).normalize();
-                self.vert(Vec3::new(q.x, y(q.x, q.y), q.y), up, uv(s, e), m)
+                let i = self.vert(Vec3::new(q.x, y(q.x, q.y), q.y), up, uv(s, e), m);
+                // for the light: how wide it is, and how far in from its edge
+                self.v[i as usize].color[2] = (width * 0.5 / 8.0 * 255.0).clamp(1.0, 250.0) as u8;
+                self.v[i as usize].color[3] = if e == 0.0 { 255 } else { 0 };
+                i
             });
             if let Some(l) = last {
                 for e in 0..2 {
@@ -2221,6 +2225,47 @@ pub fn outer_trees(pal: &Palette) -> Option<[nature::Geo; 4]> {
     })
 }
 
+/// Leaves on everything clipped and green that is built of smooth faces:
+/// hedges, shrubs in pots. Only to look at, and only for the light of
+/// light.rs; what stops a drone stays the smooth shape.
+pub fn hedges() -> Vec<Mesh> {
+    let green = |v: &Vertex| {
+        let c = v.uv.x as u32;
+        let c = [c >> 16 & 255, c >> 8 & 255, c & 255].map(|v| v as f32 / 255.0);
+        let mat = v.normal.w;
+        ((mat == Mat::Paint as u8 as f32 || mat == Mat::Roof as u8 as f32) && v.uv.y == 0.0 && c[1] > c[0] * 1.02 && c[1] > c[2] * 1.45).then_some(c)
+    };
+    with(|p| {
+        let mut g = nature::Geo::default();
+        if WORLDS[p.kind] != CAMPUS {
+            return Vec::new();
+        }
+        for m in p.parts.iter().map(|p| &p.mesh) {
+            for t in m.indices.chunks_exact(3) {
+                let v = [0, 1, 2].map(|k| &m.vertices[t[k] as usize]);
+                let Some(c) = green(v[0]) else { continue };
+                // the paint is brighter than leaves are
+                let grey = c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1;
+                let c = c.map(|v| (v * 0.72 + grey * 0.28) * 0.82);
+                let q = v.map(|v| v.position);
+                let n = (q[1] - q[0]).cross(q[2] - q[0]);
+                let area = n.length() * 0.5;
+                if area < 0.02 || q[0].x.abs().max(q[0].z.abs()) > 330.0 {
+                    continue;
+                }
+                // (faces of round shapes are wound either way)
+                let out = v.iter().map(|v| v.normal.truncate()).sum::<Vec3>().normalize_or(Vec3::Y);
+                if out.y < -0.5 {
+                    continue;
+                }
+                nature::twigs(&mut g, q, out, area, c);
+            }
+        }
+        g.meshes()
+    })
+    .unwrap_or_default()
+}
+
 /// Limits of the map for a race: x, y, z from and to.
 pub fn bounds(world: &str) -> Option<(f32, f32, f32, f32, f32, f32)> {
     is(world).then_some((-1250.0, 1250.0, -100.0, 760.0, -1250.0, 1250.0))
@@ -2568,6 +2613,7 @@ void main() {
             c = mix(c, lawn * (0.78 + 0.34 * fine.z) * (0.84 + 0.32 * grit.x), m.a);
             c = mix(c, tar, m.r);
             c = mix(c, mix(vec3(0.50, 0.42, 0.31), vec3(0.34, 0.27, 0.18), grit.w) * (0.86 + 0.2 * grit.y), rim_ * smoothstep(0.35, 0.65, mid.z * 0.5 + fine.w * 0.5) * mix(0.75, 0.35, yard));
+            // what lies here, for the light
             // the sports field (`sports` in santa_monica.rs has the same sums)
             vec2 f = wpos.xz - vec2(-137.6, 75.4);
             f = vec2(dot(f, vec2(0.9933, -0.1159)), dot(f, vec2(0.1159, 0.9933)));
@@ -2593,6 +2639,7 @@ void main() {
                 float rim = abs(max(a.x - 24.6, a.y - 55.06));
                 g = mix(g, white, 1.0 - smoothstep(0.18, 0.18 + w, rim));
                 c = mix(g, track, smoothstep(-w, w, edge));
+                // (turf and track, for the light)
                 bump *= 0.45;
                 m = vec4(1.0, 0.0, 0.0, 0.0);
             }
@@ -2615,7 +2662,7 @@ void main() {
             float width = wpos.z < -1200.0 ? mix(110.0, 285.0, clamp((wpos.z + 2400.0) / 1200.0, 0.0, 1.0)) : mix(285.0, 160.0, clamp((wpos.z + 1200.0) / 2100.0, 0.0, 1.0));
             float beach = here * (1.0 - wet) * smoothstep(-width - soft_, -width + soft_, out_);
             side_ = mix(side_, mix(vec3(0.70, 0.60, 0.44), vec3(0.80, 0.71, 0.54), t.y) * mix(0.74, 1.0, smoothstep(0.0, -26.0, out_)), beach);
-            vec3 sea = mix(vec3(0.05, 0.22, 0.29), vec3(0.012, 0.095, 0.21), smoothstep(0.0, 420.0, out_)) * (0.82 + 0.36 * u.y);
+            vec3 sea = mix(vec3(0.07, 0.28, 0.35), vec3(0.03, 0.165, 0.32), smoothstep(0.0, 420.0, out_)) * (0.82 + 0.36 * u.y);
             side_ = mix(side_, sea, wet);
             float surf = smoothstep(26.0, 12.0, abs(out_ - 14.0)) + 0.7 * smoothstep(9.0, 3.0, abs(out_ - 52.0 - 16.0 * (u.z - 0.5))) * step(0.42, t.z);
             side_ = mix(side_, vec3(0.90, 0.93, 0.93), clamp(surf, 0.0, 1.0) * here * step(0.0, out_) * 0.85);
@@ -3528,8 +3575,11 @@ fn blades_image() -> Vec<u8> {
 #[derive(Default)]
 pub struct Field {
     key: Option<(u32, Vec3)>,
-    parts: Vec<(StaticMesh, Vec3, Vec3, f32, f32, bool)>,
+    parts: Vec<(StaticMesh, Vec3, Vec3, f32, f32, bool, bool)>,
     look: Option<(Option<Material>, Texture2D)>,
+    /// the same with the light of light.rs, once it is needed
+    /// that of light.rs, for one place only: which, and the material
+    lit: Option<(usize, Option<Material>)>,
     /// pictures only this place has; the material doesn't keep them alive
     own: [Option<Texture2D>; 2],
 }
@@ -3543,28 +3593,50 @@ pub struct Light {
     pub time: f32,
 }
 
+/// Which looks of the shader a place has: the two ruins share theirs.
+fn look(kind: usize) -> usize {
+    match WORLDS[kind] {
+        ODER => 3,
+        SANTA_MONICA => 6,
+        _ => kind,
+    }
+}
+
+fn params() -> MaterialParams {
+    use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
+    MaterialParams {
+        pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() },
+        uniforms: vec![
+            UniformDesc::new("CamPos", UniformType::Float3),
+            UniformDesc::new("FogColor", UniformType::Float3),
+            UniformDesc::new("FogRange", UniformType::Float2),
+            UniformDesc::new("SunDir", UniformType::Float3),
+            UniformDesc::new("SunColor", UniformType::Float3),
+            UniformDesc::new("Cfg", UniformType::Float4),
+        ],
+        textures: vec!["Map".into(), "Signs".into()],
+        ..Default::default()
+    }
+}
+
 impl Field {
+    /// Everything solid near by, for the pictures of light.rs.
+    pub fn cast(&self, cam: Vec3, reach: f32, sees: impl Fn(Vec3, Vec3) -> bool) {
+        for (mesh, lo, hi, near, far, ..) in &self.parts {
+            let d = cam.distance(cam.clamp(*lo, *hi)) / reach;
+            if d >= *near && d < *far && sees(*lo, *hi) {
+                mesh.draw_visible(&sees);
+            }
+        }
+    }
+
     fn upload(&mut self, p: &Place, sun: Vec3) {
         let tex = self.look.get_or_insert_with(|| {
-            use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
             let tex = Texture2D::from_image(&noise_image());
             set_repeat(&tex);
             tex.set_trilinear_mipmaps();
-            let params = MaterialParams {
-                pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() },
-                uniforms: vec![
-                    UniformDesc::new("CamPos", UniformType::Float3),
-                    UniformDesc::new("FogColor", UniformType::Float3),
-                    UniformDesc::new("FogRange", UniformType::Float2),
-                    UniformDesc::new("SunDir", UniformType::Float3),
-                    UniformDesc::new("SunColor", UniformType::Float3),
-                    UniformDesc::new("Cfg", UniformType::Float4),
-                ],
-                textures: vec!["Map".into(), "Signs".into()],
-                ..Default::default()
-            };
             let vs = FOG_VS.replace("varying lowp", "varying highp");
-            let mat = load_material(ShaderSource::Glsl { vertex: &vs, fragment: FS }, params).map_err(|e| eprintln!("places: material failed ({e:?})")).ok();
+            let mat = load_material(ShaderSource::Glsl { vertex: &vs, fragment: FS }, params()).map_err(|e| eprintln!("places: material failed ({e:?})")).ok();
             (mat, tex)
         });
         if let Some(m) = &tex.0 {
@@ -3592,13 +3664,15 @@ impl Field {
         for some in p.parts.chunks(48) {
             for (mut m, p) in p.bake(some, sun).into_iter().zip(some) {
                 m.texture = Some(tex.clone());
-                self.parts.push((StaticMesh::new(&m), p.lo, p.hi, p.near, p.far, p.holes));
+                // fences, letters and iron of `FS` are cut out dot by dot
+                let cut = p.holes || m.vertices.iter().any(|v| matches!(v.normal.w.round() as i32, 8 | 9 | 15));
+                self.parts.push((StaticMesh::new(&m), p.lo, p.hi, p.near, p.far, p.holes, cut));
             }
         }
     }
 
     /// Draw the ground, rock and buildings; true if this world has them.
-    pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
+    pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, lit: &crate::light::Lit, depth: Option<&Material>, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
         let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else {
             if self.key.take().is_some() {
                 self.parts.clear();
@@ -3612,28 +3686,49 @@ impl Field {
             eprintln!("place: light and upload {:.2} s", t.elapsed().as_secs_f32());
         }
         let Some((Some(m), _)) = &self.look else { return false };
+        let better = if lit.active() {
+            let kind = look(p.kind);
+            if self.lit.as_ref().is_none_or(|l| l.0 != kind) {
+                // the branches of the other places would only slow it down
+                self.lit = Some((kind, crate::light::load(crate::light::Kind::Place(kind), &FOG_VS.replace("varying lowp", "varying highp"), FS, params())));
+            }
+            self.lit.as_ref().and_then(|l| l.1.as_ref())
+        } else {
+            None
+        };
+        if let (Some(b), [Some(map), Some(signs)]) = (better, &self.own) {
+            b.set_texture("Map", map.clone());
+            b.set_texture("Signs", signs.clone());
+            lit.apply(b);
+        }
+        let m = better.unwrap_or(m);
         m.set_uniform("CamPos", cam);
         m.set_uniform("FogColor", l.haze);
         m.set_uniform("FogRange", l.fog);
         m.set_uniform("SunDir", l.sun);
         m.set_uniform("SunColor", l.sun_col);
-        // the two ruins share their looks
-        let look = match WORLDS[p.kind] {
-            ODER => 3,
-            SANTA_MONICA => 6,
-            _ => p.kind,
-        };
-        m.set_uniform("Cfg", Vec4::new(look as f32, l.night as u8 as f32, l.time % 1000.0, 0.0));
+        m.set_uniform("Cfg", Vec4::new(look(p.kind) as f32, l.night as u8 as f32, l.time % 1000.0, 0.0));
         gl_use_material(m);
         // the nearest first: what they hide costs little then; what has holes last
         let mut some: Vec<(bool, f32, &StaticMesh)> = self
             .parts
             .iter()
-            .map(|(mesh, lo, hi, near, far, holes)| (cam.distance(cam.clamp(*lo, *hi)) / reach, mesh, lo, hi, near, far, *holes))
+            .map(|(mesh, lo, hi, near, far, holes, _)| (cam.distance(cam.clamp(*lo, *hi)) / reach, mesh, lo, hi, near, far, *holes))
             .filter(|(d, _, lo, hi, near, far, _)| d >= *near && d < *far && sees(**lo, **hi))
             .map(|p| (p.6, p.0, p.1))
             .collect();
         some.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        // the new light costs more for every dot: shade only what is seen
+        if let Some(depth) = depth.filter(|_| lit.active() && better.is_some()) {
+            gl_use_material(depth);
+            for (mesh, lo, hi, near, far, _, cut) in &self.parts {
+                let d = cam.distance(cam.clamp(*lo, *hi));
+                if !cut && d < 700.0 && d / reach >= *near && d / reach < *far && sees(*lo, *hi) {
+                    mesh.draw_visible(&sees);
+                }
+            }
+            gl_use_material(m);
+        }
         for (_, _, mesh) in some {
             mesh.draw_near_first(cam, &sees);
         }

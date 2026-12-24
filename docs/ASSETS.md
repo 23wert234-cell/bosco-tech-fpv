@@ -72,13 +72,15 @@ Path | Status | Evidence and use
 `assets/audio/metal_L80.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/metal_R40.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/metal_R80.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/motor.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/motor.wav` | own | main.rs; tools/quad_audio.py
+`assets/audio/motor_big.wav` | own | main.rs; tools/quad_audio.py
 `assets/audio/music_menu.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/race_Fail_03.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/race_Finish.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/race_Start_Go_3.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/race_Start_Ready_3.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/rotor.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/rotor.wav` | own | main.rs; tools/quad_audio.py
+`assets/audio/rotor_big.wav` | own | main.rs; tools/quad_audio.py
 `assets/audio/stop.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/ui_click.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/ui_click_b.wav` | own | main.rs; tools/own_audio.py
@@ -159,6 +161,21 @@ Path | Status | Evidence and use
 `assets/previews/SpecialBeef.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/Stadium.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/WinterMood.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/scan/age.jpg` | own work | light.rs; tools/age_pack.py
+`assets/scan/asphalt_04.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/asphalt_04; authors in docs/LIGHT.md
+`assets/scan/bark_brown_02.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/bark_brown_02; authors in docs/LIGHT.md
+`assets/scan/clay_roof_tiles_02.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/clay_roof_tiles_02; authors in docs/LIGHT.md
+`assets/scan/coast_sand_01.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/coast_sand_01; authors in docs/LIGHT.md
+`assets/scan/concrete_floor_02.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/concrete_floor_02; authors in docs/LIGHT.md
+`assets/scan/corrugated_iron_02.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/corrugated_iron_02; authors in docs/LIGHT.md
+`assets/scan/forrest_ground_01.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/forrest_ground_01; authors in docs/LIGHT.md
+`assets/scan/gravel_ground_01.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/gravel_ground_01; authors in docs/LIGHT.md
+`assets/scan/leafy_grass.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/leafy_grass; authors in docs/LIGHT.md
+`assets/scan/leaves.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/tree_small_02 https://polyhaven.com/a/island_tree_01; authors in docs/LIGHT.md
+`assets/scan/painted_plaster_wall.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/painted_plaster_wall; authors in docs/LIGHT.md
+`assets/scan/red_brick_03.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/red_brick_03; authors in docs/LIGHT.md
+`assets/scan/rock_face_03.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/rock_face_03; authors in docs/LIGHT.md
+`assets/scan/weathered_brown_planks.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/weathered_brown_planks; authors in docs/LIGHT.md
 `assets/snow_road.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/surface/brick.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Bricks097
 `assets/surface/concrete.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Concrete036
@@ -226,7 +243,7 @@ Path | Status | Evidence and use
 `data/places/OderPowerhouse.hgt` | free licence: dl-de/by-2-0 | places.rs scenery; PLACES.md
 `data/places/OderPowerhouse.json` | free licence: ODbL 1.0 + dl-de/by-2-0 | places.rs scenery; PLACES.md
 `data/places/OderPowerhouse_bare.hgt` | free licence: dl-de/by-2-0 | places.rs scenery; PLACES.md
-`data/places/OderPowerhouse_far.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
+`data/places/OderPowerhouse_far.hgt` | free licence: dl-de/by-2-0 + Copernicus DEM | places.rs scenery; PLACES.md
 `data/places/ParisSeine.hgt` | free licence: Etalab 2.0 | places.rs scenery; PLACES.md
 `data/places/ParisSeine.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/ParisSeine_far.hgt` | free licence: Etalab 2.0 | places.rs scenery; PLACES.md

@@ -69,12 +69,10 @@ for i, band in enumerate(['5to30','30to50','50to70','70to110','110toEnd']):
     write('wind_'+band, gust*(noise(t,40,260+i*85)+(.09+i*.04)*noise(t,750,2400)),.304 if not i else .344)
 
 sr = 44100
-for name, seconds, freq, rms in [('rotor',12,201,.425),('motor',4,426,.141)]:
-    t = clock(seconds)
-    phase = tau*freq*t+.48*np.sin(tau*5*t)+.19*np.sin(tau*13*t)
-    body = sum(np.sin(k*phase)/k**1.35 for k in range(1,7))
-    wash = noise(t,135,1650)*(.72+.21*np.cos(phase))
-    write(name,body+(.88 if name=='rotor' else .26)*wash,rms)
+# Propellers and motors: tools/quad_audio.py. Same random numbers as ever for
+# the sounds below.
+for seconds in (12, 4):
+    noise(clock(seconds),135,1650)
 
 sr = 24000
 for name, length, level, notes in [

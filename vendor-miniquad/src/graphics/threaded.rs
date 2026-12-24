@@ -278,6 +278,9 @@ impl RenderingBackend for ThreadedContext {
     fn run_gl(&mut self, f: GlCall) {
         self.push(Cmd::Call(f));
     }
+    fn finish_gl(&mut self) {
+        self.sync(&mut |_| {});
+    }
     fn new_shader(&mut self, shader: ShaderSource, meta: ShaderMeta) -> Result<ShaderId, ShaderError> {
         let (mut args, mut out) = (Some((shader, meta)), None);
         self.sync(&mut |ctx| {
@@ -355,7 +358,8 @@ impl RenderingBackend for ThreadedContext {
         depth_img: Option<TextureId>,
     ) -> RenderPass {
         let id = RenderPass(self.passes.len());
-        self.passes.push(color_img.to_vec());
+        // bosco: the size of a depth-only pass is that of its depth
+        self.passes.push(if color_img.is_empty() { depth_img.into_iter().collect() } else { color_img.to_vec() });
         let (color, resolve) = (color_img.to_vec(), resolve_img.map(|r| r.to_vec()));
         self.call(move |ctx| {
             assert!(ctx.new_render_pass_mrt(&color, resolve.as_deref(), depth_img) == id);

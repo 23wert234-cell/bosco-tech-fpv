@@ -11,7 +11,7 @@ folder = out/'own-audio'
 folder.mkdir(exist_ok=True, parents=True)
 html = ['<!doctype html><html lang="en"><meta charset="utf-8"><title>Bosco Tech sound check</title>',
         '<h1>Bosco Tech sound check</h1><p>New sounds only. Start at low volume. Flight layers play separately here at their file levels. In play, speed and throttle change the mix.</p>']
-labels = {'rotor':'Propeller wash','motor':'Motor whine','music_menu':'Menu music',
+labels = {'rotor':'Propeller wash','motor':'Motor whine','rotor_big':'Propeller wash, big','motor_big':'Motor whine, big','music_menu':'Menu music',
           'dirt':'Ground impact','glass':'Camera break','metal':'Metal impact','stop':'Propeller stop',
           'ui_ratchet01':'Menu hover','gate_best':'Best gate time','arm_dn':'Disarm','arm_up':'Arm'}
 for path in sorted(Path('assets/audio').glob('*.wav')):

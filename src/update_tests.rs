@@ -742,8 +742,43 @@ fn a_release_that_is_just_being_replaced() {
 #[test]
 fn every_failure_says_what_to_do() {
     let trees = [Tree::Changed, Tree::Branch("x".into()), Tree::Ahead, Tree::Beyond, Tree::Foreign, Tree::NoGit];
-    let all = [Fail::Offline, Fail::Broken, Fail::NotReady, Fail::Mismatch, Fail::Unreadable, Fail::NoTool, Fail::NoSpace, Fail::NotWritable("/x".into()), Fail::WontRun, Fail::RolledBack];
+    let all = [Fail::Offline, Fail::Broken, Fail::NotReady, Fail::Mismatch, Fail::Unreadable, Fail::NoTool, Fail::NoSpace, Fail::NotWritable("/x".into()), Fail::WontRun, Fail::RolledBack, Fail::NoRestart];
     for t in all.iter().map(Fail::text).chain(trees.iter().map(Tree::text)) {
         assert!((20..190).contains(&t.len()) && t.ends_with('.') && version::clean(&t, 200) == t, "{t}");
     }
+}
+
+// ---- RESTART NOW; the other half of it is in tests/restart.rs ----
+
+#[cfg(unix)]
+#[test]
+fn a_restart_starts_the_new_version_and_waits_for_its_answer() {
+    let (d, s) = (Dir::new("relaunch"), Server::new());
+    let site = appimage(&d, &s, &id('1'));
+    let target = d.0.join("My Bosco.AppImage");
+    let put = |body: &str| {
+        // like an update does it, never into a file that runs
+        let new = d.0.join("new");
+        std::fs::write(&new, format!("#!/bin/sh\n{body}\n")).unwrap();
+        make_runnable(&new).unwrap();
+        std::fs::rename(&new, &target).unwrap();
+    };
+    put("echo ready; echo \"$1 $2\" >\"$0.said\"; cat >/dev/null; echo end >\"$0.end\"");
+    assert_eq!(site.relaunch(), Ok(()));
+    let said = d.0.join("My Bosco.AppImage.said");
+    let until = Instant::now() + Duration::from_secs(5);
+    while std::fs::read_to_string(&said).map_or(true, |t| t.is_empty()) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read_to_string(&said).unwrap(), format!("{RELAY} {}\n", std::process::id()));
+    assert!(!d.0.join("My Bosco.AppImage.end").exists(), "it knows that this process still runs");
+    // one that dies, one that hangs, none at all: the game goes on and says so
+    put("exit 1");
+    assert_eq!(site.relaunch(), Err(Fail::NoRestart));
+    put("echo $$ >\"$0.pid\"; exec sleep 600");
+    assert_eq!(site.relaunch(), Err(Fail::NoRestart));
+    let pid = std::fs::read_to_string(d.0.join("My Bosco.AppImage.pid")).unwrap();
+    assert!(!alive(pid.trim().parse().unwrap()));
+    std::fs::remove_file(&target).unwrap();
+    assert_eq!(site.relaunch(), Err(Fail::NoRestart));
 }
