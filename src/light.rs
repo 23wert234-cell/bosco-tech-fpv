@@ -335,6 +335,12 @@ fn sky(s: &Scene) -> Sky {
         crate::places::ETRETAT => 0.82,
         _ => 1.0,
     };
+    if s.pal.world == crate::places::QUARRY {
+        // its shade is deep and warm by day; at sunset it is that of all maps
+        // (look.glsl does the rest)
+        let day = (1.0 - low) * (1.0 - low);
+        amb *= Vec3::ONE.lerp(Vec3::new(0.42, 0.40, 0.385), day);
+    }
     Sky { sun, zen: zen / shut, haze: haze / shut, amb, expo: expo * shut, mie: 1.0 }
 }
 
