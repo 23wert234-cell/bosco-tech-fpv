@@ -12,6 +12,16 @@ struct Shape {
     tris: Vec<[Vec3; 3]>,
     /// leaves with their uv: they let light through
     leaves: Vec<([Vec3; 3], [Vec2; 3])>,
+    /// around all of them
+    lo: Vec3,
+    hi: Vec3,
+}
+
+impl Shape {
+    fn bound(mut self) -> Shape {
+        (self.lo, self.hi) = self.tris.iter().chain(self.leaves.iter().map(|l| &l.0)).flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, p| (b.0.min(*p), b.1.max(*p)));
+        self
+    }
 }
 
 pub struct Sky {
@@ -145,7 +155,7 @@ impl Sky {
     pub fn new(s: &Scene) -> Sky {
         let k = &s.kit;
         let squares = s.ground.all();
-        const SOME: usize = 40000;
+        const SOME: usize = 10000;
         // what is built in pieces, then the squares of ground in strips
         let mut jobs: Vec<(usize, usize)> = (0..k.t.len().div_ceil(SOME)).map(|i| (usize::MAX, i)).collect();
         jobs.extend(squares.iter().enumerate().flat_map(|(q, g)| (0..g.n.div_ceil(64)).map(move |i| (q, i))));
@@ -168,7 +178,7 @@ impl Sky {
                         }
                     }
                 }
-                return shape;
+                return shape.map(Shape::bound);
             }
             let g = squares[q];
             for j in (part * 64..g.n.min(part * 64 + 64)).step_by(2) {
@@ -185,7 +195,7 @@ impl Sky {
                 shape[1].tris.extend(g.lids.iter().flat_map(|l| l.tris(g)));
             }
             shape[0].tris = shape[1].tris.clone();
-            shape
+            shape.map(Shape::bound)
         });
         let all = shape.iter().flat_map(|s| &s[1].tris).flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, p| (b.0.min(*p), b.1.max(*p)));
         // (the small one tells well enough where a leaf is)
@@ -196,11 +206,16 @@ impl Sky {
     /// Some rows of the picture with `n` dots along a side.
     fn look(&self, d: Vec3, lo: Vec3, hi: Vec3, n: usize, rows: (usize, usize), far: bool) -> Seen {
         let mut s = Seen::new(d, lo, hi, n, rows);
-        for t in self.shape.iter().flat_map(|p| &p[far as usize].tris) {
+        // only what reaches these rows
+        let parts: Vec<&Shape> = self.shape.iter().map(|p| &p[far as usize]).filter(|p| {
+            let y = (0..8).map(|k| s.on(v3(if k & 1 > 0 { p.hi.x } else { p.lo.x }, if k & 2 > 0 { p.hi.y } else { p.lo.y }, if k & 4 > 0 { p.hi.z } else { p.lo.z })).y).fold((f32::MAX, f32::MIN), |r, y| (r.0.min(y), r.1.max(y)));
+            p.lo.x <= p.hi.x && y.1 >= rows.0 as f32 - 1.0 && y.0 <= rows.1 as f32 + 1.0
+        }).collect();
+        for t in parts.iter().flat_map(|p| &p.tris) {
             s.fill(*t, |_, _| true);
         }
         let w = self.alpha_w;
-        for (t, uv) in self.shape.iter().flat_map(|p| &p[far as usize].leaves) {
+        for (t, uv) in parts.iter().flat_map(|p| &p.leaves) {
             s.fill(*t, |i, j| {
                 let q = uv[0] * i + uv[1] * j + uv[2] * (1.0 - i - j);
                 let (x, y) = ((q.x * w as f32) as usize, (q.y * w as f32) as usize);

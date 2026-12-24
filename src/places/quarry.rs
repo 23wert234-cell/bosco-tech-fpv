@@ -85,11 +85,12 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
     let mut d = data();
     let g = ground(&mut d);
     // (each core builds a part of it)
-    let mut kit = Kit::join(spread(&[0, 1, 2], |part| {
+    let mut kit = Kit::join(spread(&[0, 1, 2, 3], |part| {
         let mut k = Kit::new();
         match part {
             0 => works(&mut k, &g),
             1 => town::build(&mut k, &g, &d),
+            2 => town::build_more(&mut k, &g, &d),
             _ => {
                 tunnel(&mut k, &g);
                 railway(&mut k, &g);
@@ -157,22 +158,46 @@ fn picture(name: &str) -> (usize, Vec<u8>) {
     }, |(w, _, b)| (w, b))
 }
 
+fn side_by_side<A: Send, B>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B) -> (A, B) {
+    #[cfg(target_arch = "wasm32")]
+    return (a(), b());
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::scope(|s| {
+        let a = s.spawn(a);
+        let b = b();
+        (a.join().unwrap(), b)
+    })
+}
+
 fn ground(d: &mut Data) -> Ground {
     let mut near = Relief { h: std::mem::take(&mut d.near.h), near: None, ..d.near };
     let n = near.w - 1;
     let mut air = std::mem::take(&mut d.pics[0].1);
-    let mut land = land(d);
-    around(&mut land, &d.wide, &d.far);
-    dig(&mut land);
+    let low = Relief { h: std::mem::take(&mut d.land.h), near: None, ..d.land };
+    let (pic, wide_pic) = (std::mem::take(&mut d.pics[1]), std::mem::take(&mut d.pics[2]));
+    // (what does not wait for each other at the same time)
+    let mut near = Ground { lo: vec2(near.x0, near.z0), n, cell: 0.5, h: std::mem::take(&mut near.h), kind: vec![(GRAVEL, 0, 0); (n + 1) * (n + 1)], air: Vec::new(), air_n: 1024, under: None, lids: Vec::new(), wide: Vec::new(), wide_air: Default::default() };
+    let mut crag = || if n == 512 {
+        crags(&mut near, |i, j| {
+            let a = ((j * 2).min(1023) * 1024 + (i * 2).min(1023)) * 4;
+            [0, 1, 2].map(|c| air[a + c] as f32)
+        }, 20.0);
+    };
+    let (mut land, around) = side_by_side(|| {
+        let mut l = land(low, pic, wide_pic, &d.wide);
+        dig(&mut l);
+        l
+    }, || {
+        crag();
+        around(&d.wide, &d.far)
+    });
+    land.wide = around;
     let (wide, wide_air) = (std::mem::take(&mut land.wide), std::mem::take(&mut land.wide_air));
-    let mut g = Ground { lo: vec2(near.x0, near.z0), n, cell: 0.5, h: std::mem::take(&mut near.h), kind: vec![(GRAVEL, 0, 0); (n + 1) * (n + 1)], air: Vec::new(), air_n: 1024, under: Some(Box::new(land)), lids: Vec::new(), wide, wide_air };
+    let mut g = near;
+    (g.under, g.wide, g.wide_air) = (Some(Box::new(land)), wide, wide_air);
     if n != 512 {
         return g;
     }
-    crags(&mut g, |i, j| {
-        let a = ((j * 2).min(1023) * 1024 + (i * 2).min(1023)) * 4;
-        [0, 1, 2].map(|c| air[a + c] as f32)
-    }, 20.0);
     let mut dug = vec![0.0f32; g.h.len()];
     // level ground under what is built, a bank around it
     for (x0, x1, z0, z1, y) in PADS {
@@ -348,15 +373,12 @@ fn level(g: &mut Ground, floors: [f32; 3]) {
 }
 
 /// The whole map in cells of a metre.
-fn land(d: &mut Data) -> Ground {
-    let r = Relief { h: std::mem::take(&mut d.land.h), near: None, ..d.land };
-    let (air_n, air) = std::mem::take(&mut d.pics[1]);
+fn land(r: Relief, (air_n, air): (usize, Vec<u8>), wide_air: (usize, Vec<u8>), wide: &Relief) -> Ground {
     let n = r.w - 1;
-    let mut g = Ground { lo: vec2(r.x0, r.z0), n, cell: r.cell, h: r.h, kind: vec![(GRAVEL, 0, 0); (n + 1) * (n + 1)], air, air_n, under: None, lids: Vec::new(), wide: Vec::new(), wide_air: std::mem::take(&mut d.pics[2]) };
+    let mut g = Ground { lo: vec2(r.x0, r.z0), n, cell: r.cell, h: r.h, kind: vec![(GRAVEL, 0, 0); (n + 1) * (n + 1)], air, air_n, under: None, lids: Vec::new(), wide: Vec::new(), wide_air };
     if n != 1024 || air_n != 1024 {
         return g;
     }
-    let wide = &d.wide;
     for k in 0..g.h.len() {
         let (i, j) = (k % (n + 1), k / (n + 1));
         let e = i.min(j).min(n - i).min(n - j) as f32;
@@ -538,9 +560,10 @@ fn tunnel(k: &mut Kit, gr: &Ground) {
 }
 
 /// The hillside and the mountains.
-fn around(g: &mut Ground, r: &Relief, f: &Relief) {
+type Far = (Vec<Vertex>, Vec<[u32; 3]>);
+fn around(r: &Relief, f: &Relief) -> Vec<Far> {
     const W: f32 = 1280.0;
-    let mut add = |lo: Vec2, n: usize, cell: f32, h: &dyn Fn(f32, f32) -> f32, hole: &dyn Fn(f32, f32) -> bool, far: bool| {
+    let add = |lo: Vec2, n: usize, cell: f32, h: &dyn Fn(f32, f32) -> f32, hole: &dyn Fn(f32, f32) -> bool, far: bool| {
         let (mut v, mut t) = (Vec::new(), Vec::new());
         for j in 0..=n {
             for i in 0..=n {
@@ -575,19 +598,19 @@ fn around(g: &mut Ground, r: &Relief, f: &Relief) {
                 t.extend([[k, k + m, k + 1], [k + 1, k + m, k + m + 1]]);
             }
         }
-        if !t.is_empty() {
-            g.wide.push((v, t));
-        }
+        (v, t)
     };
-    for k in 0..100 {
+    let all: Vec<usize> = (0..164).collect();
+    let made = spread(&all, |&k| if k < 100 {
         let lo = vec2((k % 10) as f32, (k / 10) as f32) * 256.0 - W;
-        add(lo, 16, 16.0, &|x, z| if x.abs().max(z.abs()) > W - 1.0 { r.at(x, z).min(f.at(x, z)) } else { r.at(x, z) }, &|x, z| x.abs().max(z.abs()) < HALF, false);
-    }
-    for k in 0..64 {
+        add(lo, 16, 16.0, &|x, z| if x.abs().max(z.abs()) > W - 1.0 { r.at(x, z).min(f.at(x, z)) } else { r.at(x, z) }, &|x, z| x.abs().max(z.abs()) < HALF, false)
+    } else {
+        let k = k - 100;
         let lo = vec2((k % 8) as f32, (k / 8) as f32) * 3600.0 - 14400.0;
         // it dips under the finer land
-        add(lo, 30, 120.0, &|x, z| f.at(x, z) - 60.0 * smooth(130.0, 0.0, x.abs().max(z.abs()) - W), &|x, z| x.abs().max(z.abs()) < W - 130.0, true);
-    }
+        add(lo, 30, 120.0, &|x, z| f.at(x, z) - 60.0 * smooth(130.0, 0.0, x.abs().max(z.abs()) - W), &|x, z| x.abs().max(z.abs()) < W - 130.0, true)
+    });
+    made.into_iter().filter(|m| !m.1.is_empty()).collect()
 }
 
 /// Height on the straight lines of the coarser ground that begins at `half`.

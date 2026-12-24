@@ -187,6 +187,7 @@ struct Look {
 thread_local! {
     static SCENE: std::cell::RefCell<Option<(Scene, Option<Look>)>> = const { std::cell::RefCell::new(None) };
     /// what was worked out for it already
+    static MATS_READY: std::cell::RefCell<Option<Mats>> = const { std::cell::RefCell::new(None) };
     static COOKED: std::cell::RefCell<Option<Cooked>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -328,12 +329,12 @@ pub async fn prepare(sun: Vec3) {
             let cooked = match ready {
                 Some(c) => c,
                 #[cfg(not(target_arch = "wasm32"))]
-                None => cook(&scene, sun, want, || pictures(want)),
+                None => cook(&scene, sun, want, || Arc::new(pictures(want))),
                 #[cfg(target_arch = "wasm32")]
                 None => cook(&scene, sun, want, &mut show).await,
             };
             step(&mut show, 0.86).await;
-            Look::new(&scene, cooked, show).await
+            Look::new(&scene, cooked, MATS_READY.with(|m| m.borrow_mut().take()), show).await
         }
     };
     SCENE.with(|s| *s.borrow_mut() = Some((scene, Some(look))));
@@ -358,7 +359,7 @@ type Pictures = std::collections::HashMap<String, Image>;
 /// All of a map that can be worked out without the graphics card.
 struct Cooked {
     light: shade::Lit,
-    pictures: Pictures,
+    pictures: Arc<Pictures>,
     air: Image,
     cuts: Vec<Cut>,
     /// leaves and bark
@@ -638,7 +639,7 @@ fn ground(s: &Scene, low: bool) -> Vec<Cut> {
 
 /// `pictures` may come from elsewhere.
 #[cfg(not(target_arch = "wasm32"))]
-fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Pictures + Send) -> Cooked {
+fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Arc<Pictures> + Send) -> Cooked {
     std::thread::scope(|t| {
         let pictures = t.spawn(pictures);
         let open = t.spawn(|| shade::Open::load(s.light, s.sharp));
@@ -658,7 +659,7 @@ fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Pictures
 async fn cook(s: &Scene, sun: Vec3, want: Quality, show: &mut Option<Bar>) -> Cooked {
     let low = want == Quality::Low;
     step(show, 0.35).await;
-    let pictures = pictures(want);
+    let pictures = Arc::new(pictures(want));
     step(show, 0.5).await;
     let light = Sky::new(s).lit(sun, s.sharp, low);
     step(show, 0.6).await;
@@ -669,16 +670,25 @@ async fn cook(s: &Scene, sun: Vec3, want: Quality, show: &mut Option<Bar>) -> Co
     Cooked { light, pictures, air, cuts, stock: stock(), woods, sun, want }
 }
 
-impl Look {
+/// Materials and scans. They need nothing of a map: what the sun sees and the
+/// picture from the air are put in later.
+struct Mats {
+    want: Quality,
+    mats: Vec<Option<Material>>,
+    tex_of: Vec<Texture2D>,
+    /// which of the two each one reads
+    reads: Vec<(bool, bool)>,
+    keep: Vec<Texture2D>,
+}
+
+impl Mats {
     /// `show` has a frame with a progress bar drawn now and then.
-    async fn new(s: &Scene, c: Cooked, mut show: Option<Bar>) -> Look {
+    async fn new(pictures: &Pictures, want: Quality, show: &mut Option<Bar>) -> Mats {
         use macroquad::miniquad::{Comparison, CullFace, PipelineParams, UniformType};
-        let (want, sun) = (c.want, c.sun);
         let low = want == Quality::Low;
         LOW.with(|l| l.set(low));
-        let t0 = std::time::Instant::now();
         let mut keep: Vec<Texture2D> = Vec::new();
-        let picture = |n: &str| &c.pictures[n];
+        let picture = |n: &str| &pictures[n];
         let mut named: std::collections::HashMap<String, Texture2D> = Default::default();
         let mut get = |n: &str, keep: &mut Vec<Texture2D>| {
             named
@@ -696,10 +706,11 @@ impl Look {
                 })
                 .clone()
         };
-        let (axes, size) = (c.light.axes, c.light.size);
-        let shade = Texture2D::from_image(&c.light.img);
+        // (stand-ins, kept until the real ones come)
+        let blank = Image::gen_image_color(4, 4, GRAY);
+        let (shade, air) = (Texture2D::from_image(&blank), upload(&blank, false));
         shade.set_filter(FilterMode::Nearest);
-        keep.push(shade.clone());
+        keep.extend([shade.clone(), air.clone()]);
         let vs = FOG_VS.replace("varying lowp", "varying highp");
         // what glass and water mirror
         let rich = matches!(want, Quality::Rich | Quality::Best);
@@ -739,15 +750,12 @@ impl Look {
         for (set, c, n, p) in DRAWN {
             let tex = if n.is_empty() { Vec::new() } else { vec![("Shade", shade.clone()), ("Nrm", get(n, &mut keep))] };
             let p = nums(p);
-            step(&mut show, 0.72).await;
+            step(show, 0.86).await;
             mats.push(make(set, &tex, if n.is_empty() { &[("Wood", Vec4::ZERO)] } else { &p }));
             tex_of.push(get(c, &mut keep));
         }
-        let air = upload(&c.air, false);
-        keep.push(air.clone());
-        let all = s.ground.all();
-        let squares: Vec<Vec4> = all.iter().enumerate().map(|(i, g)| Vec4::new(g.lo.x, g.lo.y, g.n as f32 * g.cell, i as f32)).collect();
-        let area = squares[0];
+        // (set for each square while it is drawn)
+        let area = Vec4::ONE;
         for (k, (b, scale, mean)) in PAIRS.iter().enumerate() {
             let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&format!("{b}_all"), &mut keep))];
             // (hue of the scan, turf; -, bumps, reflections)
@@ -760,7 +768,7 @@ impl Look {
             let mean = [("Area", area), ("Mean", Vec4::new(DIRT.1, *mean, DIRT.0, *scale)), p1, p2];
             // both materials; only the second; far off; with puddles
             for more in ["DRY;", "DRY;ONE;", "FLAT;", if low { "FLAT;WET;" } else { "" }] {
-                step(&mut show, 0.8).await;
+                step(show, 0.88).await;
                 mats.push(make(&format!("{more}{set}"), &tex, &mean));
                 tex_of.push(get("dirt_all", &mut keep));
             }
@@ -772,12 +780,54 @@ impl Look {
             mats.push(make(&format!("{more}GROUND"), &tex, &[("Area", area), ("Mean", Vec4::new(DIRT.1, DIRT.1, DIRT.0, DIRT.0)), p1, p2]));
             tex_of.push(get("dirt_all", &mut keep));
         }
-        let (n, bytes) = &s.ground.wide_air;
-        let wide = upload(&Image { bytes: bytes.clone(), width: *n as u16, height: *n as u16 }, false);
-        keep.push(wide.clone());
         let tex = [("Shade", shade.clone()), ("TexB", get("rock_all", &mut keep))];
         mats.push(make("FLAT;FARGROUND", &tex, &nums([1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0])));
-        tex_of.push(wide);
+        tex_of.push(air.clone());
+        let reads = (0..mats.len()).map(|k| (k != Mat::Plants as usize, (MATS..MATS + 18).contains(&k))).collect();
+        Mats { want, mats, tex_of, reads, keep }
+    }
+
+    /// Has the driver finish one program: many wait with that until something
+    /// is drawn. Nothing of it is seen.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn warm(&self, k: usize) {
+        let Some(m) = self.mats[k].as_ref() else { return };
+        set_camera(&Camera3D::default());
+        gl_use_material(m);
+        let v = [0.0, 0.0, 0.0].map(|x| Vertex::new2(Vec3::splat(x), Vec2::ZERO, WHITE)).to_vec();
+        StaticMesh::new(&Mesh { vertices: v, indices: vec![0, 1, 2], texture: Some(self.tex_of[k].clone()) }).draw();
+        gl_use_default_material();
+        set_default_camera();
+    }
+}
+
+impl Look {
+    /// `ready` are materials made before.
+    async fn new(s: &Scene, c: Cooked, ready: Option<Mats>, mut show: Option<Bar>) -> Look {
+        let t0 = std::time::Instant::now();
+        let (want, sun) = (c.want, c.sun);
+        let Mats { mats, mut tex_of, reads, mut keep, .. } = match ready.filter(|m| m.want == want) {
+            Some(m) => m,
+            None => Mats::new(&c.pictures, want, &mut show).await,
+        };
+        LOW.with(|l| l.set(want == Quality::Low));
+        let (axes, size) = (c.light.axes, c.light.size);
+        let shade = Texture2D::from_image(&c.light.img);
+        shade.set_filter(FilterMode::Nearest);
+        let air = upload(&c.air, false);
+        for (m, (a, b)) in mats.iter().zip(reads).filter_map(|(m, r)| Some((m.as_ref()?, r))) {
+            if a {
+                m.set_texture("Shade", shade.clone());
+            }
+            if b {
+                m.set_texture("Map", air.clone());
+            }
+        }
+        let squares: Vec<Vec4> = s.ground.all().iter().enumerate().map(|(i, g)| Vec4::new(g.lo.x, g.lo.y, g.n as f32 * g.cell, i as f32)).collect();
+        let (n, bytes) = &s.ground.wide_air;
+        let wide = upload(&Image { bytes: bytes.clone(), width: *n as u16, height: *n as u16 }, false);
+        *tex_of.last_mut().unwrap() = wide.clone();
+        keep.extend([shade, air, wide]);
         let mut parts = Vec::new();
         // what stands in for each other goes by the same box: kind, x, z
         let mut cells: std::collections::HashMap<(u8, i32, i32), (Vec3, Vec3)> = Default::default();
@@ -813,9 +863,15 @@ impl Look {
 
 /// A map another thread is working on.
 #[cfg(not(target_arch = "wasm32"))]
-type Job = std::thread::JoinHandle<(Arc<places::Place>, Scene, Cooked)>;
+struct Job {
+    world: String,
+    want: Quality,
+    /// there before the rest
+    scans: std::sync::mpsc::Receiver<Arc<Pictures>>,
+    made: std::thread::JoinHandle<(Arc<places::Place>, Scene, Cooked)>,
+}
 #[cfg(not(target_arch = "wasm32"))]
-static JOB: std::sync::Mutex<Option<(String, Job)>> = std::sync::Mutex::new(None);
+static JOB: std::sync::Mutex<Option<Job>> = std::sync::Mutex::new(None);
 
 /// Begin to make a map that is drawn this way while other things go on;
 /// `places::enter` takes it.
@@ -826,8 +882,13 @@ pub fn early(world: &str, sun: Vec3) {
         return;
     }
     let (name, want) = (world.to_string(), wanted());
+    let (send, got) = std::sync::mpsc::channel();
     let made = std::thread::spawn(move || {
-        let scans = std::thread::spawn(move || pictures(want));
+        let scans = std::thread::spawn(move || {
+            let p = Arc::new(pictures(want));
+            let _ = send.send(p.clone());
+            p
+        });
         let plan = places::plan(&name);
         let scene = SCENE.with(|s| s.borrow_mut().take()).expect("a map with a scene").0;
         let (place, cooked) = std::thread::scope(|t| {
@@ -837,26 +898,45 @@ pub fn early(world: &str, sun: Vec3) {
         });
         (place, scene, cooked)
     });
-    *job = Some((world.to_string(), made));
+    *job = Some(Job { world: world.to_string(), want, scans: got, made });
 }
 
-/// Shows a progress bar until the map begun with `early` is there.
+/// Shows a progress bar until the map begun with `early` is there; makes its
+/// materials in the meantime.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn arrive() {
     let begin = std::time::Instant::now();
-    while JOB.lock().unwrap().as_ref().is_some_and(|j| !j.1.is_finished()) {
+    let (mut mats, mut warm) = (None::<Mats>, 0);
+    loop {
+        let (over, scans) = match JOB.lock().unwrap().as_ref() {
+            Some(j) => (j.made.is_finished(), if mats.is_none() { j.scans.try_recv().ok().map(|p| (p, j.want)) } else { None }),
+            None => (true, None),
+        };
+        if let Some((p, want)) = scans {
+            mats = Some(Mats::new(&p, want, &mut None).await);
+        }
+        if over {
+            break;
+        }
+        if let Some(m) = mats.as_ref().filter(|m| warm < m.mats.len()) {
+            m.warm(warm);
+            warm += 1;
+        }
         // (nobody knows how long it takes; the last part is for the graphics card)
         loading("LOADING WORLD", 0.85 * (1.0 - (-begin.elapsed().as_secs_f32() * 1.2).exp()));
         next_frame().await;
-        std::thread::sleep(std::time::Duration::from_millis(8));
+        if mats.is_none() || warm >= MATS + 19 {
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
     }
+    MATS_READY.with(|m| *m.borrow_mut() = mats);
 }
 
 /// The map begun with `early`, if it is this one.
 pub fn arrived(_world: &str) -> Option<Arc<places::Place>> {
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some((_, job)) = JOB.lock().unwrap().take_if(|j| j.0 == _world) {
-        let (place, scene, cooked) = job.join().ok()?;
+    if let Some(job) = JOB.lock().unwrap().take_if(|j| j.world == _world) {
+        let (place, scene, cooked) = job.made.join().ok()?;
         SCENE.with(|s| *s.borrow_mut() = Some((scene, None)));
         COOKED.with(|c| *c.borrow_mut() = Some(cooked));
         return Some(place);
@@ -876,10 +956,10 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
             // (without a bar it never waits)
             let made = ::core::pin::pin!(async {
                 #[cfg(not(target_arch = "wasm32"))]
-                let cooked = cook(scene, l.sun, want, || pictures(want));
+                let cooked = cook(scene, l.sun, want, || Arc::new(pictures(want)));
                 #[cfg(target_arch = "wasm32")]
                 let cooked = cook(scene, l.sun, want, &mut None).await;
-                Look::new(scene, cooked, None).await
+                Look::new(scene, cooked, None, None).await
             }).poll(&mut ::core::task::Context::from_waker(::core::task::Waker::noop()));
             let ::core::task::Poll::Ready(made) = made else { return false };
             *look = Some(made);

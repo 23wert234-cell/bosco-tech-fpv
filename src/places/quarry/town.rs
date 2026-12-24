@@ -120,13 +120,16 @@ pub fn build(k: &mut Kit, g: &Ground, d: &Data) {
     (k.grain, k.sharp) = (11.0, true);
     motorway(k, g, &d.wide);
     houses(k, g, &read(&d.j));
-    k.grain = 2.6;
+}
+
+/// The rest of it, for another core.
+pub fn build_more(k: &mut Kit, g: &Ground, d: &Data) {
+    k.sharp = true;
     halls(k, g);
     away(k, &floats(&d.j["away"]), &d.wide);
     cars(k, g);
     pit(k, g);
     lamps(k, g);
-    k.sharp = false;
 }
 
 // ---- houses ----
