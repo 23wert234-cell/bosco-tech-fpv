@@ -52,7 +52,7 @@
             which = LT_ROCK; wide = 3.4; k = vec2(0.35, 0.45);
         } else if (mat < 3.5) {
             // hedges and creepers are painted green: leaves
-            if (c.g > c.r * 1.12 && c.g > c.b * 1.25) { which = LT_WILD; wide = 1.1; k = vec2(1.5, 1.6); rough = 0.75; alb *= mix(0.55, 1.0, smoothstep(40.0, 120.0, d)); }
+            if (c.g > c.r * 1.12 && c.g > c.b * 1.25) { which = LT_WILD; wide = 1.1; k = vec2(1.5, 1.6); rough = 0.9; alb *= mix(0.30, 1.0, smoothstep(50.0, 140.0, d)); }
             else if (lies) { which = LT_GRAVEL; wide = 2.2; k = vec2(0.35, 0.35); }
             else { which = LT_PLASTER; k = vec2(0.6, 0.5); }
         } else if (mat < 4.5) {

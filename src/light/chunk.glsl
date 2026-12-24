@@ -18,7 +18,7 @@ uniform sampler2DArray LtMat;
 #define LtLow LtV[4].w
 #define LtAmb LtV[5].rgb
 // watered lawns: the sun shines through the blades as well
-#define LtLawn mix(vec3(1.0), vec3(0.88, 1.16, 0.60), LtV[5].w)
+#define LtLawn mix(vec3(1.0), vec3(0.96, 1.06, 0.66), LtV[5].w)
 #define LtDir LtV[8].xyz
 #define LtHasMat LtV[13].z
 #define LtHasEnv LtV[13].w
@@ -224,7 +224,7 @@ vec4 lt_leaves(sampler2D old, vec2 uv) {
         vec2 o = c.y < 0.5 ? (c.x < 1.5 ? c * 0.5 : vec2(-1.0)) : c == vec2(3.0, 2.0) ? vec2(0.0, 0.5) : c == vec2(0.0, 3.0) ? vec2(0.5) : vec2(-1.0);
         if (o.x >= 0.0) {
             vec3 t = textureGrad(LtMat, vec3(o + fract(g) * 0.5, LT_LEAVES), dx, dy).rgb;
-            return vec4(mix(vec3(0.88, 0.98, 0.66), vec3(0.95, 0.72, 0.58), t.b) * t.r, t.g);
+            return vec4(mix(vec3(0.88, 0.98, 0.66), vec3(0.95, 0.72, 0.58), t.b) * (0.12 + 1.30 * t.r), t.g);
         }
     }
     return textureGrad(old, uv, dx * 0.5, dy * 0.5);

@@ -783,7 +783,7 @@ fn fan_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: 
 
 /// Twigs over one face of a clipped hedge, close enough to hide it.
 pub fn twigs(g: &mut Geo, q: [Vec3; 3], out: Vec3, area: f32, col: [f32; 3]) {
-    const EACH: f32 = 0.085;
+    const EACH: f32 = 0.040;
     let mut r = Rng::new((q[0].x * 331.7) as i32 as u32 ^ ((q[1].z * 157.3) as i32 as u32).rotate_left(11) ^ ((q[2].y * 911.0) as i32 as u32).rotate_left(21));
     let n = (area / EACH + r.f()) as usize;
     for _ in 0..n {
@@ -794,7 +794,7 @@ pub fn twigs(g: &mut Geo, q: [Vec3; 3], out: Vec3, area: f32, col: [f32; 3]) {
         let (s, c) = (r.f() * std::f32::consts::TAU).sin_cos();
         let w = u.cross(dir);
         let (u, w) = (u * c + w * s, w * c - u * s);
-        let size = r.range(0.17, 0.30);
+        let size = r.range(0.16, 0.27);
         let tone = r.range(0.95, 1.5);
         g.card(at + out * r.range(-0.03, 0.05), u * size, w * size, if r.f() < 0.7 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col.map(|c| c * tone), 0.06), (out + dir * 0.6 + Vec3::Y * 0.2).normalize());
     }
