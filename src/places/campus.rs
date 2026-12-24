@@ -831,6 +831,8 @@ pub fn plan() -> Plan {
     let mut woods = Vec::new();
     for (k, t) in floats(&j["trees"]).chunks_exact(4).enumerate() {
         let (q, h, wide) = (vec2(t[0], t[1]), t[2].clamp(3.0, 28.0), t[3]);
+        // the first of the big row leans: its trunk is where the photograph has it
+        let q = if q.distance(ROW[0]) < 1.8 { ROW[0] } else { q };
         let r = hash3(k as i32, 1, 5);
         // tall with a small crown: a palm; wide or low: a leafy tree
         let slim = kinds.get(k) == Some(&b'2');

@@ -1162,8 +1162,8 @@ pub struct LawnRing {
     card: f32,
 }
 pub const LAWN: [LawnRing; 2] = [
-    LawnRing { side: 8.0, density: [0.0, 4.0, 10.0, 15.0, 22.0], reach: [0.0, 16.0, 28.0, 38.0, 52.0], card: 0.11 },
-    LawnRing { side: 4.0, density: [0.0, 36.0, 75.0, 115.0, 160.0], reach: [0.0, 6.5, 9.0, 11.0, 14.0], card: 0.05 },
+    LawnRing { side: 8.0, density: [0.0, 4.0, 10.0, 15.0, 22.0], reach: [0.0, 16.0, 25.0, 34.0, 52.0], card: 0.11 },
+    LawnRing { side: 4.0, density: [0.0, 36.0, 75.0, 115.0, 160.0], reach: [0.0, 6.5, 8.2, 10.0, 14.0], card: 0.05 },
 ];
 
 /// What the ground scatter has to respect.

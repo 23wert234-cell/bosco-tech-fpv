@@ -2490,12 +2490,12 @@ void main() {
                 c = mix(c, c * blades, 0.6);
                 // worn through to the earth in places, and a few dry leaves
                 lawn = mix(lawn, vec3(0.42, 0.33, 0.20), smoothstep(0.66, 0.72, mid.y * 0.6 + big.y * 0.4));
-                if (d < 14.0 && m.a > 0.5) {
+                if (d < 8.0 && m.a > 0.5) {
                     vec2 cell = wpos.xz * 3.1;
                     vec2 i = mod(floor(cell), 61.0);
                     vec4 h = fract(vec4(0.754, 0.569, 0.439, 0.327) * (i.x * 7.13 + i.y * 3.71 + i.x * i.y * 0.37));
                     vec2 q = fract(cell) - 0.5 + (h.yz - 0.5) * 0.6;
-                    float leaf = step(length(q * vec2(1.0, 1.9)), 0.11) * step(0.60, h.x) * clamp(2.0 - d / 7.0, 0.0, 1.0);
+                    float leaf = step(length(q * vec2(1.0, 1.9)), 0.11) * step(0.60, h.x) * clamp(2.0 - d / 4.0, 0.0, 1.0);
                     lawn = mix(lawn, mix(vec3(0.44, 0.28, 0.13), vec3(0.62, 0.50, 0.30), h.w), leaf);
                 }
                 c = mix(c, lawn * (0.78 + 0.34 * fine.z) * (0.84 + 0.32 * grit.x) * blades, m.a);

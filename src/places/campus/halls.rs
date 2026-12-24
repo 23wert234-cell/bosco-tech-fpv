@@ -909,14 +909,15 @@ pub fn terrace(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
     fence(b, &[v(71.6, -6.2), v(71.3, -4.2), v(64.9, 6.3), v(59.6, 15.0)], ground, 1.05, true);
 
     // the big trees along the lawn fork low, into several stems
-    for (i, t) in ROW.into_iter().enumerate() {
+    // (two of the row are left out, the course goes through them)
+    for (i, t) in ROW.into_iter().enumerate().filter(|t| t.0 != 3 && t.0 != 4) {
         let foot = Vec3::new(t.x, ground(t.x, t.y) - 0.3, t.y);
         for k in 0..4 {
             let r = |s: i32| hash3(i as i32, k, s);
             let d = flat(Vec2::from_angle((k as f32 + 0.7 * r(1)) * 1.571));
             let side = d.cross(Vec3::Y);
             let ring = |o: f32, y: f32, w: f32| (0..6).map(|a| Vec2::from_angle(a as f32 * 1.0472) * w).map(|a| foot + d * (o + a.x) + side * a.y + Vec3::Y * y).collect::<Vec<_>>();
-            let rows = [ring(0.35, 0.0, 0.50), ring(0.75, 2.2, 0.34), ring(1.5 + 0.5 * r(2), 5.2, 0.25), ring(2.3 + 0.8 * r(3), 8.6, 0.12)];
+            let rows = [ring(0.35, 0.0, 0.50), ring(0.75, 2.2, 0.34), ring(1.2 + 0.4 * r(2), 5.0, 0.25), ring(1.7 + 0.5 * r(3), 7.8, 0.14)];
             for w in rows.windows(2) {
                 for a in 0..6 {
                     let c = (a + 1) % 6;
