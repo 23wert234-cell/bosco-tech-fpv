@@ -28,7 +28,7 @@ fn loose(world: &str) -> f32 {
         "DesertLostTemple" => 1.0,
         places::PETRA => 0.8,
         "Luminy" => 0.9,
-        "QuarryValley" | "SanCarlo" | "IronMine" => 0.6,
+        places::QUARRY | "SanCarlo" | "IronMine" => 0.6,
         "Forges" | places::ODER | "ChinaRace" => 0.4,
         places::LANDWASSER => 0.3,
         // pebbles

@@ -1,50 +1,57 @@
 [
  {
-  "world": "QuarryValley",
+  "world": "QuarryWorks",
   "races": [
-   "LittleCorridor",
-   "QuarryMaster",
-   "SimpleLine",
-   "TheTour",
-   "TurnFactory"
+   "WorksTour",
+   "PlantSprint",
+   "HillClimb",
+   "RailAndRoad",
+   "ValleyLoop"
   ],
   "challenges": [
-   "AroundAndDown",
-   "CloseToGround",
-   "EasyDiveFactory",
-   "LittleSewerVisit",
-   "MetalCorridor",
-   "QuarryCliffs",
-   "QuarryGap",
-   "QuarryTour",
-   "SharpTurn",
-   "SiloGap",
-   "StarterSlope",
-   "TowersOpenings",
-   "TyreCorridor",
-   "tightDrop"
+   "BeltLimbo",
+   "ConveyorClimb",
+   "FirstShift",
+   "GoodsYard",
+   "HallHopper",
+   "HeapHop",
+   "LorryRoad",
+   "ParkingLot",
+   "RailSlalom",
+   "RockFaceRun",
+   "RoundTrip",
+   "TowerSpin",
+   "TunnelRun",
+   "YardSlalom"
   ],
   "spots": [
-   "Spots_QV_QuarryFactory",
-   "Spots_QV_QuarryMountain",
-   "Spots_QV_QuarryStorage",
-   "Spots_QV_VillagesValley"
+   "Spots_QW_Plant",
+   "Spots_QW_Hillside",
+   "Spots_QW_RockFace",
+   "Spots_QW_Village"
   ],
   "challenge_targets": {
-   "AroundAndDown": 41.5,
-   "CloseToGround": 47.5,
-   "EasyDiveFactory": 51.5,
-   "LittleSewerVisit": 53,
-   "MetalCorridor": 50,
-   "QuarryCliffs": 52,
-   "QuarryGap": 36.5,
-   "QuarryTour": 38.5,
-   "SharpTurn": 41,
-   "SiloGap": 37,
-   "StarterSlope": 48.5,
-   "TowersOpenings": 54,
-   "TyreCorridor": 37.5,
-   "tightDrop": 54
+   "BeltLimbo": 52,
+   "ConveyorClimb": 79,
+   "FirstShift": 35.5,
+   "GoodsYard": 74.5,
+   "HallHopper": 72,
+   "HeapHop": 57.5,
+   "LorryRoad": 88,
+   "ParkingLot": 86,
+   "RailSlalom": 84,
+   "RockFaceRun": 121,
+   "RoundTrip": 85.5,
+   "TowerSpin": 62.5,
+   "TunnelRun": 77,
+   "YardSlalom": 70.5
+  },
+  "race_laps": {
+   "HillClimb": 157,
+   "PlantSprint": 68,
+   "RailAndRoad": 124,
+   "ValleyLoop": 148.5,
+   "WorksTour": 94
   }
  },
  {

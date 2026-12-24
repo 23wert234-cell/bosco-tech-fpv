@@ -16,6 +16,7 @@ mod landwasser;
 mod paris;
 mod petra;
 mod oder;
+mod quarry;
 mod rudersdorf;
 mod ruin;
 
@@ -26,7 +27,8 @@ pub const RUDERSDORF: &str = "RudersdorfWorks";
 pub const CAMPUS: &str = "CollegeCampus";
 pub const PARIS: &str = "ParisSeine";
 pub const ODER: &str = "OderPowerhouse";
-pub const WORLDS: [&str; 7] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER];
+pub const QUARRY: &str = "QuarryWorks";
+pub const WORLDS: [&str; 8] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY];
 
 /// This world is one of the real places.
 pub fn is(world: &str) -> bool {
@@ -42,7 +44,7 @@ const CHUNK_CELLS: usize = 64;
 
 // ---- noise ----
 
-fn hash3(x: i32, y: i32, z: i32) -> f32 {
+pub fn hash3(x: i32, y: i32, z: i32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
     h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
     h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
@@ -61,7 +63,7 @@ fn noise3(p: Vec3) -> f32 {
     2.0 * l(l(row(y, z), row(y + 1, z), t.y), l(row(y, z + 1), row(y + 1, z + 1), t.y), t.z) - 1.0
 }
 
-fn noise2(x: f32, z: f32, seed: f32) -> f32 {
+pub fn noise2(x: f32, z: f32, seed: f32) -> f32 {
     noise3(Vec3::new(x, seed * 7.31 + 0.5, z))
 }
 
@@ -237,12 +239,14 @@ impl Near {
 impl Relief {
     /// The format is described in tools/places_data.py.
     fn decode(b: &[u8]) -> Option<Relief> {
-        if b.len() < 28 || &b[..4] != b"PLH1" {
+        if b.len() < 28 || !matches!(&b[..4], b"PLH1" | b"PLH2") {
             return None;
         }
         let f = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
         let (w, d) = (u16::from_le_bytes([b[4], b[5]]) as usize, u16::from_le_bytes([b[6], b[7]]) as usize);
         let (base, step) = (f(20), f(24));
+        // the second kind is a grey picture: lower bytes of the numbers, below them the upper ones
+        let grey = if &b[..4] == b"PLH2" { Some(Image::from_file_with_format(&b[28..], Some(ImageFormat::Png)).ok().filter(|i| i.bytes.len() == w * d * 8)?.bytes) } else { None };
         let mut at = 28;
         let mut var = || {
             let (mut v, mut s) = (0u32, 0);
@@ -260,7 +264,11 @@ impl Relief {
         let mut zeros = 0;
         for j in 0..d {
             for i in 0..w {
-                let v = if zeros > 0 {
+                let v = if let Some(p) = &grey {
+                    let k = j * w + i;
+                    let v = p[k * 4] as u32 | (p[(k + w * d) * 4] as u32) << 8;
+                    (v >> 1) as i32 ^ -((v & 1) as i32)
+                } else if zeros > 0 {
                     zeros -= 1;
                     0
                 } else {
@@ -340,7 +348,7 @@ impl Relief {
 }
 
 /// Work through `items` on all cores; in the browser one after the other.
-fn spread<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub fn spread<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     #[cfg(target_arch = "wasm32")]
     return items.iter().map(f).collect();
     #[cfg(not(target_arch = "wasm32"))]
@@ -643,7 +651,7 @@ fn ray_triangle(o: Vec3, d: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
     (u >= -1e-5 && v >= -1e-5 && u + v <= 1.0001).then_some(t)
 }
 
-fn closest_on_triangle(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
+pub fn closest_on_triangle(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 {
@@ -1181,7 +1189,7 @@ pub struct Turf {
 }
 
 /// What the files and the code of a place come down to.
-struct Plan {
+pub struct Plan {
     relief: Relief,
     far: Relief,
     /// half the width of the square map, a multiple of 16 m
@@ -1242,22 +1250,43 @@ pub fn active() -> bool {
 }
 
 pub fn leave() {
+    crate::look::leave();
     ACTIVE.with(|a| *a.borrow_mut() = None);
+}
+
+fn kind_of(world: &str) -> usize {
+    WORLDS.iter().position(|w| *w == world).unwrap_or(0)
+}
+
+/// What a place is made of; one that is drawn by `look` leaves its scene there.
+pub fn plan(world: &str) -> Plan {
+    match kind_of(world) {
+        0 => landwasser::plan(),
+        1 => etretat::plan(),
+        2 => petra::plan(),
+        3 => rudersdorf::plan(),
+        4 => campus::plan(),
+        5 => paris::plan(),
+        6 => oder::plan(),
+        _ => quarry::plan(),
+    }
+}
+
+/// Its ground and what one can hit.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build(world: &str, plan: Plan) -> Arc<Place> {
+    Arc::new(Place::build(kind_of(world), plan))
+}
+
+/// Whether `look::early` can and has to make it.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn to_make(world: &str) -> bool {
+    world == QUARRY && (!crate::look::here() || LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|p| WORLDS[p.kind] != world))
 }
 
 impl Place {
     fn load(world: &str) -> Place {
-        let kind = WORLDS.iter().position(|w| *w == world).unwrap_or(0);
-        let plan = match kind {
-            0 => landwasser::plan(),
-            1 => etretat::plan(),
-            2 => petra::plan(),
-            3 => rudersdorf::plan(),
-            4 => campus::plan(),
-            5 => paris::plan(),
-            _ => oder::plan(),
-        };
-        Place::build(kind, plan)
+        Place::build(kind_of(world), plan(world))
     }
 
     fn build(kind: usize, plan: Plan) -> Place {
@@ -1292,11 +1321,18 @@ impl Place {
             cliffs > 4
         });
         let mut p = Place { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), kind, plan, ground, n, rock, side, tris: Tris::default(), top: 0.0, parts: Vec::new() };
-        p.mesh_rock();
-        p.mesh_ground();
-        p.mesh_near();
-        p.mesh_build();
-        p.mesh_far();
+        if WORLDS[kind] == QUARRY {
+            // (look.rs draws it; here it is only to be hit)
+            let b = std::mem::take(&mut p.plan.build);
+            p.tris.v = b.v.iter().map(|v| v.position).collect();
+            p.tris.t = b.t;
+        } else {
+            p.mesh_rock();
+            p.mesh_ground();
+            p.mesh_near();
+            p.mesh_build();
+            p.mesh_far();
+        }
         p.tris.sort(half);
         p.top = p.tris.v.iter().fold(f32::MIN, |a, v| a.max(v.y));
         for (k, top) in p.tris.tops.iter_mut().enumerate() {
@@ -2276,13 +2312,16 @@ pub fn enter(world: &str) -> (Mesh, Terrain, Vec<Landmark>, Vec3, f32) {
     // two maps at once would be drawn into each other
     voxel::leave();
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let kept = last.as_ref().filter(|p| WORLDS[p.kind] == world).cloned();
+    if world != QUARRY {
+        crate::look::leave();
+    }
+    let kept = last.as_ref().filter(|p| WORLDS[p.kind] == world && (world != QUARRY || cfg!(test) || crate::look::here())).cloned();
     let p = kept.unwrap_or_else(|| {
         // free the old one first
         *last = None;
         ACTIVE.with(|a| *a.borrow_mut() = None);
         let t = std::time::Instant::now();
-        let p = Arc::new(Place::load(world));
+        let p = crate::look::arrived(world).unwrap_or_else(|| Arc::new(Place::load(world)));
         eprintln!("place {world}: {} rock squares, {} triangles to hit, {:.2} s", p.rock.iter().filter(|r| **r).count(), p.tris.t.len(), t.elapsed().as_secs_f32());
         p
     });
@@ -2314,6 +2353,7 @@ fn courses(world: &str) -> &'static [Course] {
         RUDERSDORF => &[("Rudersdorf_KilnHalls", rudersdorf::HALLS), ("Rudersdorf_QuarryDive", rudersdorf::QUARRY)],
         ODER => &[("OderTwins_BunkerHouse", oder::HALLS), ("OderTwins_RiverRun", oder::RIVER)],
         CAMPUS => &[("CollegeCampus_Loop", campus::COURSE)],
+        QUARRY => quarry::COURSES,
         PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
         _ => &[],
     }
@@ -2322,20 +2362,22 @@ fn courses(world: &str) -> &'static [Course] {
 /// A race course of a place; its first one for any other name.
 pub fn course(world: &str, name: &str) -> Option<Vec<Gate>> {
     let all = courses(world);
-    let list = all.iter().find(|c| c.0 == name).or(all.first())?.1;
+    Some(gates_of(all.iter().find(|c| c.0 == name).or(all.first())?.1))
+}
+
+/// Gates that stand across the way from the one before to the next.
+pub fn gates_of(list: &[(f32, f32, f32, u8)]) -> Vec<Gate> {
     let c: Vec<Vec3> = list.iter().map(|g| Vec3::new(g.0, g.1, g.2)).collect();
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
-    Some(
-        (0..c.len())
-            .map(|i| {
-                // face the middle between where one comes from and goes to
-                let from = if i > 0 { flat(c[i] - c[i - 1]) } else { Vec3::ZERO };
-                let to = if i + 1 < c.len() { flat(c[i + 1] - c[i]) } else { Vec3::ZERO };
-                let d = if i == 0 { to } else { from + to };
-                Gate { c: c[i], yaw: d.x.atan2(d.z), flash: 0.0, shape: list[i].3 }
-            })
-            .collect(),
-    )
+    (0..c.len())
+        .map(|i| {
+            // face the middle between where one comes from and goes to
+            let from = if i > 0 { flat(c[i] - c[i - 1]) } else { Vec3::ZERO };
+            let to = if i + 1 < c.len() { flat(c[i + 1] - c[i]) } else { Vec3::ZERO };
+            let d = if i == 0 { to } else { from + to };
+            Gate { c: c[i], yaw: d.x.atan2(d.z), flash: 0.0, shape: list[i].3 }
+        })
+        .collect()
 }
 
 // ---- looks ----
@@ -2347,6 +2389,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         ETRETAT => ([0.34, 0.60, 0.90], [0.56, 0.66, 0.38], [0.88, 0.86, 0.80]),
         CAMPUS => ([0.30, 0.55, 0.88], [0.60, 0.62, 0.42], [0.66, 0.60, 0.50]),
         PETRA => ([0.28, 0.52, 0.86], [0.82, 0.60, 0.46], [0.74, 0.46, 0.36]),
+        QUARRY => ([0.33, 0.55, 0.84], [0.60, 0.60, 0.48], [0.66, 0.63, 0.58]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         ODER => ([0.36, 0.56, 0.82], [0.44, 0.55, 0.32], [0.66, 0.65, 0.60]),
         RUDERSDORF => ([0.33, 0.53, 0.82], [0.52, 0.56, 0.38], [0.74, 0.73, 0.69]),
@@ -2365,6 +2408,7 @@ pub fn sun(world: &str) -> Option<Vec3> {
         // late morning: light on the open front towards the river
         ODER => (38.0, 0.78, 0.62),
         CAMPUS => (48.0, -0.62, 0.68),
+        QUARRY => (43.0, -0.74, 0.52),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
         _ => return None,
@@ -2383,6 +2427,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         ODER => Some((400.0, 5600.0)),
         CAMPUS => Some((420.0, 7200.0)),
         PARIS => Some((460.0, 6400.0)),
+        QUARRY => Some((340.0, 5200.0)),
         _ => None,
     }
 }
@@ -3323,7 +3368,8 @@ impl Field {
     /// Has the place that is flown now, and no other, on the graphics card.
     /// Before anything is drawn of it: its shadows come first, and stay.
     pub fn ready(&mut self, sun: Vec3) {
-        let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else {
+        let place = ACTIVE.with(|a| a.borrow().clone()).filter(|p| WORLDS[p.kind] != QUARRY);
+        let Some(p) = place else {
             if self.key.take().is_some() {
                 self.parts.clear();
             }
@@ -3338,7 +3384,8 @@ impl Field {
     }
 
     /// Everything solid near by, for the pictures of light.rs.
-    pub fn cast(&self, cam: Vec3, reach: f32, sees: impl Fn(Vec3, Vec3) -> bool) {
+    pub fn cast(&self, cam: Vec3, reach: f32, job: usize, lit: &crate::light::Lit, sees: impl Fn(Vec3, Vec3) -> bool) {
+        look::cast(cam, reach, job, lit, &sees);
         for (mesh, lo, hi, near, far, _, _, road) in &self.parts {
             let d = cam.distance(cam.clamp(*lo, *hi)) / reach;
             // (a road lies on the ground: it has no shadow)
@@ -3394,6 +3441,11 @@ impl Field {
     /// Draw the ground, rock and buildings; true if this world has them.
     pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, lit: &crate::light::Lit, depth: Option<&Material>, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
         self.ready(l.sun);
+        // (maps in the modern look draw themselves)
+        if with(|p| WORLDS[p.kind] == QUARRY) == Some(true) {
+            return look::draw(cam, reach, l, lit, &sees);
+        }
+        look::leave();
         let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else { return false };
         let Some((Some(m), _)) = &self.look else { return false };
         let better = if lit.active() {
@@ -3595,7 +3647,9 @@ mod tests {
         each(|w, p, _| for (name, _) in courses(w) {
             let gates = &course(w, name).unwrap()[..];
             let mut bad = Vec::new();
-            assert!((20..=32).contains(&gates.len()), "{w}: {} gates", gates.len());
+            // (challenges are shorter)
+            let least = if w == QUARRY && !quarry::COURSES[..5].iter().any(|c| c.0 == *name) { 9 } else { 20 };
+            assert!((least..=32).contains(&gates.len()), "{w}: {} gates", gates.len());
             for (i, g) in gates.iter().enumerate() {
                 let side = Vec3::new(g.yaw.cos(), 0.0, -g.yaw.sin());
                 for s in [-1.0f32, -0.5, 0.0, 0.5, 1.0] {
@@ -3678,7 +3732,8 @@ mod tests {
     /// The shader knows six places; a seventh would get the ground of Paris.
     #[test]
     fn every_place_has_a_look_of_the_shader() {
-        for (kind, w) in WORLDS.iter().enumerate() {
+        // (Quarry Valley has shaders of its own, see look.rs)
+        for (kind, w) in WORLDS.iter().enumerate().filter(|w| *w.1 != QUARRY) {
             assert!(look(kind) < 6, "{w}");
             assert!(FS.contains("// place 0..5"));
         }
@@ -3794,6 +3849,7 @@ mod tests {
                 ODER => oder::probes(),
                 PETRA => petra::probes(),
                 PARIS => paris::probes(),
+                QUARRY => quarry::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {
@@ -3899,21 +3955,23 @@ mod tests {
             // a blast gets the vehicle and the tree, not the ground
             let (was, at) = (terr.h.clone(), l[0].pos);
             let mut trees = obstacles().unwrap();
-            trees[0].p = at + Vec3::X * 2.0;
+            // (those of the quarry are part of the map)
+            let any = !trees.is_empty();
+            trees.iter_mut().take(1).for_each(|t| t.p = at + Vec3::X * 2.0);
             let mut relief = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
             let mut rocks = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
             let n = kamikaze_detonate_world(
                 at, crate::boom::Style::PLAIN, &mut crate::boom::Fx::new(), &mut Vec::new(), &mut 3, &mut trees, &mut [], &mut p.plan.water.clone(), &mut Vec::new(), &mut Vec::new(), &mut l,
                 &mut rocks, &mut terr, &mut relief, None, None, &mut Vec::new(), false, 0.0, &mut false, &mut false,
             );
-            assert!(n >= 2 && !l[0].alive && trees[0].broken() && terr.h == was, "{w}: {n}");
+            assert!(n > any as _ && !l[0].alive && trees.first().is_none_or(|t| t.broken()) && terr.h == was, "{w}: {n}");
         });
     }
 
     #[test]
     fn nothing_floats_or_drowns() {
         each(|w, p, _| {
-            assert!((300..=1200).contains(&p.plan.trees.len()), "{w}: {} trees", p.plan.trees.len());
+            assert!((300..=1200).contains(&p.plan.trees.len()) || w == QUARRY, "{w}: {} trees", p.plan.trees.len());
             for (q, r, _) in &p.plan.trees {
                 let h = p.height(q.x, q.z);
                 assert!((h - q.y).abs() < 1.6 + r * 0.8, "{w}: tree at {q:.1}, ground {h:.1}");

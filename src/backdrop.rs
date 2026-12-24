@@ -25,7 +25,7 @@ fn range_of(pal: &Palette) -> Range {
         (WorldKind::Alpine, _) if pal.snow => r([330.0, 620.0], 1.0, 0.30, 0.10),
         (WorldKind::Alpine, _) => r([330.0, 640.0], 1.0, 0.55, 0.62),
         (WorldKind::Desert, _) => r([150.0, 260.0], 0.75, -1.0, 2.0),
-        (_, "QuarryValley" | "IronMine") => r([210.0, 380.0], 0.75, 0.70, 2.0),
+        (_, "IronMine") => r([210.0, 380.0], 0.75, 0.70, 2.0),
         (WorldKind::City | WorldKind::Stadium, _) => r([120.0, 250.0], 0.25, 2.0, 2.0),
         _ => r([165.0, 330.0], 0.45, 1.1, 2.0),
     }

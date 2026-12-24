@@ -104,11 +104,52 @@ Path | Status | Evidence and use
 `assets/ground_ironmine.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_luminy.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_megabando.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
-`assets/ground_quarry.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_sancarlo.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_specialbeef.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_stadium.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/logo.svg` | own | launcher and website; 1c90c85
+`assets/look/asphalt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/asphalt_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/concrete_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/concrete_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/dirt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/dirt_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/env.jpg` | own render of our Quarry Valley | look.rs; tools/look_env.py
+`assets/look/grass_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/grass_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/gravel_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/gravel_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/asphalt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/asphalt_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/concrete_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/concrete_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/dirt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/dirt_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/grass_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/grass_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/gravel_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/gravel_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/metal_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/metal_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/plants_a.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/plants_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/props_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/props_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/rock_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/rock_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/sheet_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/sheet_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/metal_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/metal_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/plants_a.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/plants_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/props.dat` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/props_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/props_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/rock_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/rock_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/sheet_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/sheet_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/models/cinewhoop25.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/cinewhoop25_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/explorer_glider.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
@@ -154,7 +195,7 @@ Path | Status | Evidence and use
 `assets/previews/OderPowerhouse.jpg` | own render of open data map | maps.rs; tools/render_maps.sh
 `assets/previews/ParisSeine.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Petra.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/QuarryValley.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/QuarryWorks.jpg` | own render; underlying rights: swisstopo open data | maps.rs; tools/render_maps.sh
 `assets/previews/RudersdorfWorks.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/SanCarlo.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/SpecialBeef.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
@@ -193,7 +234,6 @@ Path | Status | Evidence and use
 `data/gates/IronMine.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/Luminy.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/MegaBando.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
-`data/gates/QuarryValley.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/SanCarlo.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/Stadium.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
@@ -217,8 +257,6 @@ Path | Status | Evidence and use
 `data/maps/Luminy_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/MegaBando.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/MegaBando_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/QuarryValley.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/QuarryValley_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/SanCarlo.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/SanCarlo_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
@@ -250,10 +288,19 @@ Path | Status | Evidence and use
 `data/places/Petra.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
 `data/places/Petra.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/Petra_far.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
+`data/places/Quarry_look.hgt` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
+`data/places/Quarry_look.jpg` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
+`data/places/Quarry_look.json` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
+`data/places/Quarry_look.sky` | own, worked out from the map | places/quarry.rs; tools/look_light.py
+`data/places/Quarry_look_far.hgt` | free licence: Copernicus DEM | places/quarry.rs; tools/look_data.py; PLACES.md
+`data/places/Quarry_look_land.hgt` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
+`data/places/Quarry_look_land.jpg` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
+`data/places/Quarry_look_light.jpg` | own, worked out from the map | places/quarry.rs; tools/look_light.py
+`data/places/Quarry_look_wide.hgt` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
+`data/places/Quarry_look_wide.jpg` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
 `data/places/RudersdorfWorks.hgt` | free licence: dl-de/by-2-0 | places.rs scenery; PLACES.md
 `data/places/RudersdorfWorks.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/RudersdorfWorks_bare.hgt` | free licence: dl-de/by-2-0 | places.rs scenery; PLACES.md
 `data/places/RudersdorfWorks_far.hgt` | free licence: dl-de/by-2-0 | places.rs scenery; PLACES.md
-`data/quarry_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: height grid; README map extraction notes
 `data/worlds.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: world catalogue; README map extraction notes
 `data/worlds_old.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: legacy index migration; README map extraction notes

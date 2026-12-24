@@ -103,6 +103,33 @@ its axes.
   and under the silos, for small and nimble craft; Quarry Dive goes round the chimneys and
   down into the quarry, and suits planes.
 
+## Quarry Valley
+
+![Quarry Valley](worlds/quarry.jpg)
+
+1 x 1 km of a stone quarry at the foot of a mountain, with the gravel works, the
+trading estate beside it and a motorway on pillars; around it 2.5 km of fields and
+hills and 29 km of mountains. The ground is that of a real place (quarry at Arvel
+near Villeneuve, Switzerland), but the works are made up: it is not meant to be a
+likeness of the firm there, and shows no names. 378 m above the sea is height 0.
+
+- From data: relief (swissALTI3D and laser points of swissSURFACE3D, 0.5 to 1 m;
+  Copernicus GLO-30 further off), colour of the ground (SWISSIMAGE, shadows and
+  what stands there taken out), houses with their roofs (swissBUILDINGS3D),
+  trees with their place and height (laser points), line of rails and motorway.
+- Made up: belts, screens, halls that can be flown through, wagons, lorries,
+  machines, the lorries' tunnel, fronts of the houses, parked cars, lamps.
+- The survey sees rock as a smooth slope; ledges and gullies up to 3 m deep are
+  added (`crags` in `src/places/quarry.rs`).
+- Simplified: leaves let machines through, only trunks are solid, and trees do not
+  break in KAMIKAZE. No people, brands or signs.
+- Courses: Works Tour (through two halls), Plant Sprint, Hill Climb (up the hill
+  and back through the tunnel), Rail And Road (along the rails and under the
+  motorway), Valley Loop (wide, suits planes), and 14 challenges. The
+  demo pilot flies them all in the test `the_quarry_can_be_flown`.
+- It took the place of an older Quarry Valley under the same name and number.
+  Records and ghosts of the two are kept apart.
+
 ## OderTwins: Vogelsang power station, Germany
 
 ![OderTwins](worlds/odertwins.jpg)
@@ -266,10 +293,11 @@ used; the names of the places come from public news of the game they were in.
 | Data | Used for | Licence | Credit |
 | --- | --- | --- | --- |
 | swissALTI3D, swisstopo | relief of Landwasser | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | Source: Federal Office of Topography swisstopo |
+| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swissBUILDINGS3D, swisstopo | relief, trees, colour of the ground, houses, rails and motorway of Quarry Valley | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo |
 | LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat; relief, tower, roofs and trees of Paris | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
 | BD TOPO, IGN | houses and waters of Paris | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps (but not Paris), relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| Copernicus GLO-30 | country around the maps (but not Paris), relief of Petra, mountains of Quarry Valley | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
 | 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
 | NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |

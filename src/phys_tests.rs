@@ -19,7 +19,7 @@ pub(crate) fn load(name: &str, course: Option<&str>) -> World {
     pal.seed = course_seed(name, course.unwrap_or("FREESTYLE"));
     let mut gates = match course {
         None => Vec::new(),
-        Some(c) => build_gates_for_course(name, c, pal.seed, c == "QuarryMaster", &pal.course),
+        Some(c) => build_gates_for_course(name, c, pal.seed, &pal.course),
     };
     for g in gates.iter_mut() {
         g.c.y += island_dome(name, g.c.x, g.c.z);
@@ -154,6 +154,30 @@ fn demo(d: &mut Drone, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32;
         (err * 2.0).clamp(-1.0, 1.0),
         thr,
     ]
+}
+
+/// The demo pilot flies through all gates: seconds from the start, how often
+/// it hit something and the gate it got to.
+fn lap(w: &mut World) -> (f32, usize, usize) {
+    let mut s = Sim::new(0, w);
+    s.wait(w);
+    let (mut pitch, mut hits, mut stuck) = (0.0, Vec::new(), (0, 0.0));
+    while s.d.next < w.gates.len() && !s.d.finished && s.time < 400.0 && s.time - stuck.1 < 30.0 {
+        let st = demo(&mut s.d, &w.gates, &w.terr, pitch);
+        pitch = st[0];
+        let was = s.d.crash_t;
+        s.frame(w, 1.0 / 60.0, st, 0.0, [1.0; 3]);
+        if was <= 0.0 && s.d.crash_t > 0.0 {
+            hits.push((s.d.next, s.d.pos.round()));
+        }
+        if s.d.next != stuck.0 {
+            stuck = (s.d.next, s.time);
+        }
+    }
+    if !hits.is_empty() || s.d.next < w.gates.len() && !s.d.finished {
+        println!("  before gate, at: {hits:?}, stopped before {} at {:.0}", s.d.next, s.d.pos);
+    }
+    (s.time, hits.len(), s.d.next)
 }
 
 struct Rnd(u32);
@@ -769,4 +793,24 @@ fn nothing_flies_through_a_real_place() {
         assert!(runs > 300 && hits * 2 > runs && bad.is_empty(), "{name}: {}\n{}", bad.len(), bad[..bad.len().min(25)].join("\n"));
     }
     places::leave();
+}
+
+/// Every race and challenge of the quarry: the demo pilot gets through all
+/// gates without touching anything, and within the time a challenge asks for.
+#[test]
+fn the_quarry_can_be_flown() {
+    let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    let q = all.iter().find(|w| w.world == places::QUARRY).unwrap();
+    assert!(q.races.len() >= 5 && q.challenges.len() >= 14 && q.spots.len() >= 4);
+    let mut w = load(places::QUARRY, Some(&q.races[0]));
+    let mut wrong = Vec::new();
+    for c in q.races.iter().chain(&q.challenges) {
+        w.gates = places::course(places::QUARRY, c).unwrap();
+        let (time, hits, next) = lap(&mut w);
+        println!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
+        if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.7) || q.race_laps.get(c).is_some_and(|t| (time - t).abs() > t * 0.05) {
+            wrong.push(format!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }

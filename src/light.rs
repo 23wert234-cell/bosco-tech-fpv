@@ -35,6 +35,9 @@ pub enum Kind {
     /// a real place, compiled for it alone
     Place(usize),
     Glare,
+    /// what `look` draws, and its plants
+    Look,
+    LookLeaf,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -55,6 +58,8 @@ pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
         Kind::Water => ("    // reflected sky:", read("water", include_str!("light/water.glsl"))),
         Kind::Block => ("    float night = (Night", read("block", include_str!("light/block.glsl"))),
         Kind::Place(_) => ("    float night = (Cfg.y", read("place", include_str!("light/place.glsl"))),
+        Kind::Look => ("    float face = smoothstep(-0.02", read("look", include_str!("light/look.glsl"))),
+        Kind::LookLeaf => ("    vec3 col = t.rgb", read("look_leaf", include_str!("light/look_leaf.glsl"))),
         Kind::Glare => ("void main()", read("glare", include_str!("light/glare.glsl"))),
     };
     let mut fs = fs.to_string();
@@ -330,6 +335,12 @@ fn sky(s: &Scene) -> Sky {
         crate::places::ETRETAT => 0.82,
         _ => 1.0,
     };
+    if s.pal.world == crate::places::QUARRY {
+        // its shade is deep and warm by day; at sunset it is that of all maps
+        // (look.glsl does the rest)
+        let day = (1.0 - low) * (1.0 - low);
+        amb *= Vec3::ONE.lerp(Vec3::new(0.42, 0.40, 0.385), day);
+    }
     Sky { sun, zen: zen / shut, haze: haze / shut, amb, expo: expo * shut, mie: 1.0 }
 }
 
@@ -561,7 +572,7 @@ impl Lit {
         let fill = match s.pal.world.as_str() {
             "Forges" => grey * 1.15,
             "CementFactory" => grey * 0.55,
-            crate::places::RUDERSDORF | crate::places::ODER => grey * 0.50,
+            crate::places::RUDERSDORF | crate::places::ODER | crate::places::QUARRY => grey * 0.50,
             _ => l.amb * 0.20,
         };
         // an open sea far from the start mirrors no trees; by the Oder all
