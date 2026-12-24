@@ -117,7 +117,8 @@ const BRICKS: [(&str, &str); 4] = [
 /// What the ending wants to know of the ruin and of Paris: where plaster has
 /// come off, what lies on the ground, and slabs laid in bond.
 #[cfg(not(target_arch = "wasm32"))]
-const GROUNDS: [(&str, &str); 6] = [
+const GROUNDS: [(&str, &str); 7] = [
+    ("c * (Cfg.x > 4.5 ? 0.70 : 0.42), b.y)", "c * (Cfg.x > 4.5 ? 0.70 : 0.66), b.y)"),
     ("    float lt_brick = 0.0;\n", "    float lt_brick = 0.0;\n    float lt_coat = 1.0;\n    vec2 lt_slab = vec2(0.0);\n"),
     ("        vec2 b = blocks(uv, vec2(0.25, 0.083), d * 2.0);\n        vec3 brick = mix(vec3(0.40, 0.23, 0.16), vec3(0.66, 0.44, 0.31), b.x * 0.6 + fine.w * 0.4);\n        brick = mix(brick, vec3(0.55, 0.51, 0.45), b.y * 0.8);\n", "        vec3 brick = mix(vec3(0.40, 0.23, 0.16), vec3(0.62, 0.40, 0.28), fine.w);\n"),
     ("        c = mix(brick, coat, smoothstep(0.40, 0.47, nz(uv * 0.037 + 0.2).x * 0.7 + nz(uv * 0.17).y * 0.3));\n", "        lt_coat = nz(uv * 0.037 + 0.2).x * 0.7 + nz(uv * 0.17).y * 0.3 + (nz(uv * 0.61).z - 0.5) * 0.07;\n        c = mix(brick, coat, smoothstep(0.430, 0.438, lt_coat));\n        lt_brick = step(lt_coat, 0.434);\n"),
@@ -326,6 +327,7 @@ fn sky(s: &Scene) -> Sky {
     let shut = match s.pal.world.as_str() {
         "BlockWorld" => 0.58,
         crate::places::PETRA => 0.78,
+        crate::places::ETRETAT => 0.82,
         _ => 1.0,
     };
     Sky { sun, zen: zen / shut, haze: haze / shut, amb, expo: expo * shut, mie: 1.0 }
@@ -553,11 +555,16 @@ impl Lit {
         let fill = match s.pal.world.as_str() {
             "Forges" => grey * 1.15,
             "CementFactory" => grey * 0.55,
-            crate::places::RUDERSDORF => grey * 0.50,
+            crate::places::RUDERSDORF | crate::places::ODER => grey * 0.50,
             _ => l.amb * 0.20,
         };
-        // an open sea far from the start mirrors no trees
-        v[21] = fill.extend((s.pal.world == "BlockWorld") as u8 as f32);
+        // an open sea far from the start mirrors no trees; by the Oder all
+        // ground is soil, not only what lies above the quarry
+        v[21] = fill.extend(match s.pal.world.as_str() {
+            "BlockWorld" => 1.0,
+            crate::places::ODER => -1.0,
+            _ => 0.0,
+        });
         for k in 0..6 {
             v[14 + k] = s.flyers.get(k).map_or(Vec4::ZERO, |f| f.0.extend(f.1));
         }

@@ -904,6 +904,12 @@ impl Build {
     }
 }
 
+/// Is it part of a road laid by `Build::ribbon`? Its edges are ragged with the
+/// light, so roads are drawn on their own. (Rails are narrower.)
+fn is_road(v: &Vertex) -> bool {
+    v.normal.w.round() as i32 == Mat::Paint as i32 && (8..=250).contains(&v.color[2])
+}
+
 /// Points every `step` metres along a line, its corners rounded a little.
 fn resample(line: &[Vec2], step: f32) -> Vec<Vec2> {
     let mut out = Vec::new();
@@ -1679,7 +1685,8 @@ impl Place {
         for (kind, l) in [&b.t, &b.ghost, &b.nets, &b.decals, &b.fine].into_iter().enumerate() {
             for t in l {
                 let p = b.v[t[0] as usize].position / 128.0;
-                squares.entry((p.x.floor() as i32, p.z.floor() as i32, kind.max(1))).or_default().push(*t);
+                let kind = if kind == 1 && t.iter().all(|&i| is_road(&b.v[i as usize])) { 0 } else { kind.max(1) };
+                squares.entry((p.x.floor() as i32, p.z.floor() as i32, kind)).or_default().push(*t);
             }
         }
         for ((_, _, kind), mut ts) in squares {
@@ -3275,7 +3282,7 @@ fn blades_image() -> Vec<u8> {
 #[derive(Default)]
 pub struct Field {
     key: Option<(u32, Vec3)>,
-    parts: Vec<(StaticMesh, Vec3, Vec3, f32, f32, bool, bool)>,
+    parts: Vec<(StaticMesh, Vec3, Vec3, f32, f32, bool, bool, bool)>,
     look: Option<(Option<Material>, Texture2D)>,
     /// the same with the light of light.rs, once it is needed
     /// that of light.rs, for one place only: which, and the material
@@ -3313,9 +3320,10 @@ fn params() -> MaterialParams {
 impl Field {
     /// Everything solid near by, for the pictures of light.rs.
     pub fn cast(&self, cam: Vec3, reach: f32, sees: impl Fn(Vec3, Vec3) -> bool) {
-        for (mesh, lo, hi, near, far, ..) in &self.parts {
+        for (mesh, lo, hi, near, far, _, _, road) in &self.parts {
             let d = cam.distance(cam.clamp(*lo, *hi)) / reach;
-            if d >= *near && d < *far && sees(*lo, *hi) {
+            // (a road lies on the ground: it has no shadow)
+            if !road && d >= *near && d < *far && sees(*lo, *hi) {
                 mesh.draw_visible(&sees);
             }
         }
@@ -3355,9 +3363,11 @@ impl Field {
         for some in p.parts.chunks(48) {
             for (mut m, p) in p.bake(some, sun).into_iter().zip(some) {
                 m.texture = Some(tex.clone());
-                // fences, letters and iron of `FS` are cut out dot by dot
-                let cut = p.holes || m.vertices.iter().any(|v| matches!(v.normal.w.round() as i32, 8 | 9 | 15));
-                self.parts.push((StaticMesh::new(&m), p.lo, p.hi, p.near, p.far, p.holes, cut));
+                // fences, letters and iron of `FS` are cut out dot by dot,
+                // and with the light the edges of roads
+                let road = m.vertices.iter().all(is_road);
+                let cut = p.holes || road || m.vertices.iter().any(|v| matches!(v.normal.w.round() as i32, 8 | 9 | 15));
+                self.parts.push((StaticMesh::new(&m), p.lo, p.hi, p.near, p.far, p.holes, cut, road));
             }
         }
     }
@@ -3404,7 +3414,7 @@ impl Field {
         let mut some: Vec<(bool, f32, &StaticMesh)> = self
             .parts
             .iter()
-            .map(|(mesh, lo, hi, near, far, holes, _)| (cam.distance(cam.clamp(*lo, *hi)) / reach, mesh, lo, hi, near, far, *holes))
+            .map(|(mesh, lo, hi, near, far, holes, ..)| (cam.distance(cam.clamp(*lo, *hi)) / reach, mesh, lo, hi, near, far, *holes))
             .filter(|(d, _, lo, hi, near, far, _)| d >= *near && d < *far && sees(**lo, **hi))
             .map(|p| (p.6, p.0, p.1))
             .collect();
@@ -3412,7 +3422,7 @@ impl Field {
         // the new light costs more for every dot: shade only what is seen
         if let Some(depth) = depth.filter(|_| lit.active() && better.is_some()) {
             gl_use_material(depth);
-            for (mesh, lo, hi, near, far, _, cut) in &self.parts {
+            for (mesh, lo, hi, near, far, _, cut, _) in &self.parts {
                 let d = cam.distance(cam.clamp(*lo, *hi));
                 if !cut && d < 700.0 && d / reach >= *near && d / reach < *far && sees(*lo, *hi) {
                     mesh.draw_visible(&sees);
