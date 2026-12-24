@@ -5,14 +5,14 @@ pub const MAPS: [&str; 23] = [
     "QuarryValley", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
     "Forges", "Stadium", "Alizol", "CementFactory", "Luminy",
     "MegaBando", "ParisSeine", "RudersdorfWorks", "ChinaRace", "IronMine",
-    "OderTwins", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
+    "OderPowerhouse", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
     "Etretat", "Petra", "CollegeCampus",
 ];
 
 /// Maps made anew: their old name inside the game and the new one. A new map
 /// has the old one's place and shown name, but as its ground is another one
 /// it is never the same map online, nor in records and ghosts.
-pub const REMADE: &[(&str, &str)] = &[("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine")];
+pub const REMADE: &[(&str, &str)] = &[("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine"), ("OderTwins", "OderPowerhouse")];
 
 /// Maps the menus call otherwise than files, servers and records do.
 const SHOWN: &[(&str, &str)] = &[("CollegeCampus", "Bosco Tech")];
@@ -28,11 +28,14 @@ pub fn name_shown(map: &str) -> &str {
     REMADE.iter().map(|r| (r.1, r.0)).chain(SHOWN.iter().copied()).find(|r| r.0 == map).map_or(map, |r| r.1)
 }
 
+/// Maps for racing and freestyle only, nobody shoots or bombs there: a
+/// campus, and a place where many people suffered and died in the war.
+pub const PEACEFUL: &[&str] = &["CollegeCampus", "OderPowerhouse"];
+
 /// Is this map offered in this mode (0 racing, 1 freestyle, 2 Kamikaze,
-/// 3 Dogfight)? A campus is for racing and freestyle: nobody shoots
-/// or bombs there.
+/// 3 Dogfight)?
 pub fn allowed(map: &str, mode: u8) -> bool {
-    MAPS.contains(&map) && !(map == "CollegeCampus" && matches!(mode, 2 | 3))
+    MAPS.contains(&map) && !(PEACEFUL.contains(&map) && matches!(mode, 2 | 3))
 }
 
 pub fn needed_votes(online: usize) -> usize {
@@ -186,22 +189,30 @@ mod tests {
     }
 
     #[test]
-    fn the_campus_is_only_for_racing_and_freestyle() {
-        assert!(!allowed("Nowhere", 0) && allowed("CollegeCampus", 0) && allowed("CollegeCampus", 1) && !allowed("CollegeCampus", 2) && !allowed("CollegeCampus", 3));
+    fn some_maps_are_only_for_racing_and_freestyle() {
+        assert!(!allowed("Nowhere", 0));
+        for m in PEACEFUL {
+            assert!(allowed(m, 0) && allowed(m, 1) && !allowed(m, 2) && !allowed(m, 3), "{m}");
+        }
         for mode in 0..4 {
-            assert!(MAPS.iter().all(|m| *m == "CollegeCampus" || allowed(m, mode)));
-            let mut seen = false;
+            assert!(MAPS.iter().all(|m| PEACEFUL.contains(m) || allowed(m, mode)));
+            let mut seen = [false; PEACEFUL.len()];
             for seed in 0..60 {
                 let mut v = VoteState::new(seed * 977, mode);
                 for k in 0..20 {
-                    seen |= v.candidates.iter().any(|c| c == "CollegeCampus") || v.current == "CollegeCampus";
+                    for (s, m) in seen.iter_mut().zip(PEACEFUL) {
+                        *s |= v.candidates.iter().any(|c| c == m) || v.current == *m;
+                    }
                     assert!(v.candidates.iter().all(|c| allowed(c, mode)) && allowed(&v.current, mode));
                     v.cast(1, k % 3, 1);
                 }
-                v.start_on("CollegeCampus");
-                assert_eq!(v.current == "CollegeCampus", mode < 2, "mode {mode}");
+                // its former name is no way around it either
+                for m in PEACEFUL.iter().copied().chain(["OderTwins"]) {
+                    v.start_on(m);
+                    assert_eq!(v.current == name_now(m), mode < 2, "{m}, mode {mode}");
+                }
             }
-            assert_eq!(seen, mode < 2);
+            assert_eq!(seen, [mode < 2; PEACEFUL.len()]);
         }
     }
 }

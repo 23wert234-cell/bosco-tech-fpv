@@ -1,9 +1,9 @@
 # Real places
 
-Six maps are real places, rebuilt from open survey data at true scale: one
+Seven maps are real places, rebuilt from open survey data at true scale: one
 unit is one metre. They are ordinary worlds with race courses and freestyle.
-Three stand near the end of the map list, Rüdersdorf and Paris took the place of
-the old maps of those names, and Bosco Tech is the first map of quick
+Three stand near the end of the map list; Rüdersdorf, Paris and OderTwins took the
+place of the old maps of those names, and Bosco Tech is the first map of quick
 races. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
 
@@ -102,6 +102,44 @@ its axes.
 - Courses: Kiln Halls goes through the halls, the upper floor of the mill
   and under the silos, for small and nimble craft; Quarry Dive goes round the chimneys and
   down into the quarry, and suits planes.
+
+## OderTwins: Vogelsang power station, Germany
+
+![OderTwins](worlds/odertwins.jpg)
+
+1.7 x 1.7 km around the ruin of the Vogelsang power station near
+Eisenhüttenstadt, with the Oder and its groynes, the dikes, the allotments and
+the wooded edge of the valley. **That this is the place the map is named after
+is probable, not certain:** two chimneys of 100 m side by side at the Oder fit,
+but no source names it. 30 m above the sea is height 0; the map is turned by
+7.2 degrees so that the houses lie along its axes.
+
+The power station was built from 1943 to 1945 by Jewish forced labourers and
+prisoners of war. It never went into regular service; its machines and steel halls were taken
+down as reparations. Around it lay one of the bridgeheads on the Oder in 1945,
+where very many died. What is left is a listed monument. The map shows the ruin
+only and is no invitation to enter it. It is for racing and freestyle: votes, menus
+and servers don't offer it for Kamikaze or Dogfight.
+
+- From data: ground (laser survey, 1 m, sampled at 2 m); outline, floors and
+  roofs of the two long houses with the holes in them, the pump house and the
+  crusher house, measured in the laser points; height (100 m), place and taper of both
+  chimneys; trees west of the river at their place and height; houses and roads.
+- From photos and descriptions, only looked at: the open front of the bunker
+  house, the bare frame of the pump house.
+- Guessed: two of the floors in the eastern part of the bunker house, stairs, columns
+  indoors, which windows are open, the openings at the foot of the chimneys (so
+  that one can fall through them and leave below), the two huts in the west, lamps,
+  rubble, scribbles on the walls.
+- East of the river the survey ends some metres behind the bank: from there the
+  ground is the coarse satellite model, the dike, the old arm of the river and the trees are
+  drawn after the aerial photo, and the height of houses and trees is a guess.
+- Simplified: the river stands level at -1.75 m and doesn't flow. The steel
+  halls between the houses are gone and are missing here as well.
+  There are fewer trees between the houses than in reality, or nobody could fly there.
+- Courses: Bunker House goes lengthwise through both houses and between the columns
+  of the pump house, for quads; River Run goes low along the Oder, climbs
+  and passes between the two chimneys, and suits planes.
 
 ## Paris, France
 
@@ -219,7 +257,7 @@ used; the names of the places come from public news of the game they were in.
 | --- | --- | --- | --- | --- |
 | Rudersdorf (done) | former chemical works at Rüdersdorf near Berlin, 52.484 N 13.790 E | named in the news, photos | LGB Brandenburg: 1 m ground, surface model, laser points, LoD2, aerial photo (dl-de/by-2-0) | certain |
 | Paris (done) | Eiffel Tower and Champ de Mars, 48.858 N 2.295 E | named in the news; old courses "eiffelDive" and "roadToEiffel" | IGN LiDAR HD, BD TOPO | certain |
-| OderTwins | Vogelsang power station near Eisenhüttenstadt, 52.168 N 14.701 E | two 100 m chimneys by the Oder; no source uses the name | LGB Brandenburg | probable |
+| OderTwins (done) | Vogelsang power station near Eisenhüttenstadt, 52.168 N 14.701 E | two 100 m chimneys by the Oder; no source uses the name | LGB Brandenburg: as above | probable |
 | Luminy | Luminy in Marseille; the new map shows the Calanques beside it | named in the news | IGN LiDAR HD, BD TOPO | certain |
 | SanCarlo | announced as an invented town on a Mediterranean island | no evidence for one real place | - | none |
 
@@ -230,7 +268,7 @@ used; the names of the places come from public news of the game they were in.
 | swissALTI3D, swisstopo | relief of Landwasser | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | Source: Federal Office of Topography swisstopo |
 | LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat; relief, tower, roofs and trees of Paris | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
 | BD TOPO, IGN | houses and waters of Paris | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
-| DGM1, bDOM, laser points and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
+| DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
 | Copernicus GLO-30 | country around the maps (but not Paris), relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
 | 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
 | NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
@@ -238,11 +276,12 @@ used; the names of the places come from public news of the game they were in.
 
 The `.json` files in `data/places/` are databases derived from OpenStreetMap
 and are available under the ODbL 1.0 as well. The tree list inside
-`Etretat.json` comes from LiDAR HD, the one in `RudersdorfWorks.json` from the
-data of the LGB, tree heights and houses in `ParisSeine.json` from the IGN, the
+`Etretat.json` comes from LiDAR HD, those in `RudersdorfWorks.json` and
+`OderPowerhouse.json` and most houses in the latter from the data of the LGB,
+tree heights and houses in `ParisSeine.json` from the IGN, the
 tree list inside `CollegeCampus.json` from the
 scan of the U.S. Geological Survey. The lettering of the signs is set in DejaVu Sans
-and DejaVu Serif. `tools/places_data.py` makes the data of the other five places.
+and DejaVu Serif. `tools/places_data.py` makes the data of the other six places.
 
 `CollegeCampus_emblem.png`, on the front of the big hall: school emblem used with
 permission; not covered by the project's licence.
@@ -258,4 +297,4 @@ original products.
 
 Dimensions: rhb.ch and Wikipedia (Landwasser Viaduct); lehavre-etretat-tourisme.com,
 lieux-insolites.fr and odysseedelaterre.fr (Étretat); archnet.org, visitpetra.jo
-and edgepedia (Petra); toureiffel.paris (Eiffel Tower).
+and edgepedia (Petra); Wikipedia and kunsttexte.de 2/2002 (Vogelsang); toureiffel.paris (Eiffel Tower).

@@ -44,15 +44,18 @@ pub fn patch(_: Kind, vs: &str, fs: &str) -> (String, String) {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
-    let chunk = include_str!("light/chunk.glsl").replace("//WEAR\n", include_str!("light/wear.glsl"));
+    // dev hook: TRYP_GLSL=<folder> takes the endings from there, to try things
+    let own = std::env::var("TRYP_GLSL").ok();
+    let read = |name: &str, built: &'static str| own.as_ref().and_then(|d| std::fs::read_to_string(format!("{d}/{name}.glsl")).ok()).unwrap_or_else(|| built.into());
+    let chunk = read("chunk", include_str!("light/chunk.glsl")).replace("//WEAR\n", &read("wear", include_str!("light/wear.glsl")));
     let (from, tail) = match kind {
-        Kind::Fog => ("    float night_k = (RtCfg.z", include_str!("light/fog.glsl")),
-        Kind::Leaf => ("    float night_k = (RtCfg.z", include_str!("light/leaf.glsl")),
-        Kind::Sky => ("    vec3 rd = normalize(v_dir);", include_str!("light/sky.glsl")),
-        Kind::Water => ("    // reflected sky:", include_str!("light/water.glsl")),
-        Kind::Block => ("    float night = (Night", include_str!("light/block.glsl")),
-        Kind::Place(_) => ("    float night = (Cfg.y", include_str!("light/place.glsl")),
-        Kind::Glare => ("void main()", include_str!("light/glare.glsl")),
+        Kind::Fog => ("    float night_k = (RtCfg.z", read("fog", include_str!("light/fog.glsl"))),
+        Kind::Leaf => ("    float night_k = (RtCfg.z", read("leaf", include_str!("light/leaf.glsl"))),
+        Kind::Sky => ("    vec3 rd = normalize(v_dir);", read("sky", include_str!("light/sky.glsl"))),
+        Kind::Water => ("    // reflected sky:", read("water", include_str!("light/water.glsl"))),
+        Kind::Block => ("    float night = (Night", read("block", include_str!("light/block.glsl"))),
+        Kind::Place(_) => ("    float night = (Cfg.y", read("place", include_str!("light/place.glsl"))),
+        Kind::Glare => ("void main()", read("glare", include_str!("light/glare.glsl"))),
     };
     let mut fs = fs.to_string();
     if let Kind::Place(_) = kind {
@@ -751,6 +754,7 @@ impl Watch {
 /// fast as the card can; what it finds goes into benchmark.txt.
 pub struct Bench {
     pub rt: usize,
+    only: bool,
     t: f32,
     times: Vec<f32>,
     calls: u64,
@@ -784,7 +788,9 @@ impl Bench {
     }
 
     pub fn new() -> Bench {
-        Bench { rt: 1, t: 0.0, times: Vec::new(), calls: 0, lines: Vec::new(), card: card() }
+        // dev hook: TRYP_BRT=<step> measures only that one
+        let only = std::env::var("TRYP_BRT").ok().and_then(|v| v.parse().ok());
+        Bench { rt: only.unwrap_or(1), only: only.is_some(), t: 0.0, times: Vec::new(), calls: 0, lines: Vec::new(), card: card() }
     }
 
     /// Where the camera is and looks: along the gates, a little above them.
@@ -831,7 +837,7 @@ impl Bench {
         (self.t, self.calls) = (0.0, 0);
         self.times.clear();
         self.rt += 1;
-        if self.rt < crate::RT_QUALITY_NAMES.len() {
+        if self.rt < crate::RT_QUALITY_NAMES.len() && !self.only {
             return false;
         }
         let name = self.card.lock().unwrap().clone();
@@ -859,25 +865,21 @@ fn window(s: &str) -> Option<(i32, i32)> {
     Some((ok(w)?, ok(h)?))
 }
 
-/// What the driver calls the graphics card, some frames after asking.
-pub fn card() -> Arc<std::sync::Mutex<String>> {
+/// The graphics card and its memory, some frames after asking.
+fn card() -> Arc<std::sync::Mutex<String>> {
     let name = Arc::new(std::sync::Mutex::new(String::new()));
     #[cfg(not(target_arch = "wasm32"))]
     {
         use macroquad::miniquad::gl::*;
         let out = name.clone();
         unsafe { get_internal_gl() }.quad_context.run_gl(Box::new(move |_| unsafe {
-            let get = |k| {
-                let p = glGetString(k);
-                if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p as *const _).to_string_lossy().into_owned() }
-            };
             while glGetError() != 0 {}
             // NVIDIA tells how much memory there is, in KB; others do not
             let mut kb = 0;
             glGetIntegerv(0x9048, &mut kb);
             let known = glGetError() == 0 && kb > 0;
             let mem = if known { format!("{} MB", kb / 1024) } else { "memory not known".into() };
-            *out.lock().unwrap() = format!("{} | {mem} | OpenGL {}", get(0x1F01), get(0x1F02));
+            *out.lock().unwrap() = format!("{} | {mem}", crate::gpu::card());
         }));
     }
     name

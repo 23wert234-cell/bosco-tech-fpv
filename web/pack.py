@@ -31,14 +31,12 @@ def world_files():
 
 
 def sound(path):
-    """The browser decodes FLAC on its own (same samples, so loops still fit);
-    only the long menu track is lossy."""
+    """Use lossless browser decoding for all loops, including the menu track."""
     if not FFMPEG:
         return path.read_bytes(), "wav"
-    long = path.stat().st_size > 8_000_000
-    codec = ["-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3"] if long else ["-c:a", "flac", "-compression_level", "12", "-f", "flac"]
+    codec = ["-c:a", "flac", "-compression_level", "12", "-f", "flac"]
     out = subprocess.run([FFMPEG, "-v", "error", "-i", str(path), "-map_metadata", "-1", *codec, "-"], check=True, stdout=subprocess.PIPE).stdout
-    return (out, "mp3" if long else "flac") if len(out) < path.stat().st_size else (path.read_bytes(), "wav")
+    return (out, "flac") if len(out) < path.stat().st_size else (path.read_bytes(), "wav")
 
 
 def put(name, data, squeeze):
@@ -55,21 +53,24 @@ def put(name, data, squeeze):
 
 shutil.rmtree(dist, ignore_errors=True)
 dist.mkdir(parents=True)
+for credit in ("ASSETS.md", "PLACES.md"):
+    shutil.copyfile(repo / "docs" / credit, dist / credit)
 
 src = "\n".join(p.read_text() for p in (repo / "src").glob("*.rs"))
 late, boot, files, sounds = world_files(), [], {}, []
 for p in sorted([*(repo / "assets").rglob("*"), *(repo / "data").rglob("*")]):
     name = str(p.relative_to(repo))
     # (the aircraft models are inside the wasm, the scanned materials only for the desktop)
-    if not p.is_file() or p.suffix in {".ubulk", ".uasset", ".svg"} or re.match(r"data/(photos|screenshots|videos|replays)/|assets/(models|scan)/", name):
+    if not p.is_file() or p.suffix in {".ubulk", ".uasset", ".bin", ".svg"} or re.match(r"data/(photos|screenshots|videos|replays)/|assets/(models|scan)/", name):
         continue
     if p.suffix == ".wav":
-        sounds.append(p)
+        if p.parent.name in {"alarms", "audio"}:
+            sounds.append(p)
     elif name in late:
         data = p.read_bytes()
         files[name] = [put(p.name, data, p.suffix not in {".png", ".jpg"}), len(data)]
     # of the pictures only the ones the game opens; everything else goes in
-    elif p.suffix not in {".png", ".bin"} or name in src:
+    elif p.suffix != ".png" or name in src:
         # compiled into the game or read at the start
         boot.append((name, p.read_bytes()))
 with cf.ThreadPoolExecutor() as pool:
@@ -88,13 +89,23 @@ manifest = {
 }
 (dist / "assets.json").write_text(json.dumps(manifest, separators=(",", ":")))
 
-js = "\n".join((repo / f).read_text() for f in ("vendor-miniquad/js/gl.js", "vendor-qnds/js/audio.js", "web/platform.js"))
+js = "\n".join((repo / f).read_text() for f in ("vendor-miniquad/js/gl.js", "vendor-qnds/js/audio.js", "web/platform.js", "web/touch.js"))
 keys = "\n".join(f"    <tr><th>{html.escape(what)}</th><td>" + re.sub(r"[^\s,]+", lambda k: f"<kbd>{k[0]}</kbd>", key) + "</td></tr>" for what, key in KEYS)
 page = (web / "index.html").read_text()
+# for the home screen of phones; addresses in it are relative to it, in /a/
+icons = {size: put(f"icon-{size}.png", (web / f"icon-{size}.png").read_bytes(), False) for size in ("180", "192", "512")}
+app = {
+    "name": "BOSCO TECH FPV", "short_name": "BOSCO FPV", "description": "FPV drone racing and freestyle.",
+    "id": "../", "start_url": "../", "scope": "../", "display": "fullscreen", "display_override": ["fullscreen", "standalone"], "orientation": "any",
+    "background_color": "#08090d", "theme_color": "#08090d",
+    "icons": [{"src": icons[s].split("/", 1)[1], "sizes": f"{s}x{s}", "type": "image/png", "purpose": p} for s in ("192", "512") for p in ("any", "maskable")],
+}
 for mark, value in {
     "@js@": put("game.js", js.encode(), True),
     "@css@": put("style.css", (web / "style.css").read_bytes(), True),
     "@icon@": put("logo.svg", (repo / "assets/logo.svg").read_bytes(), True),
+    "@touchicon@": icons["180"],
+    "@app@": put("app.webmanifest", json.dumps(app, separators=(",", ":")).encode(), True),
     "@keys@": keys,
 }.items():
     page = page.replace(mark, value)

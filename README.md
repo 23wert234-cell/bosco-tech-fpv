@@ -8,10 +8,10 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 What you get:
 
 - 23 maps: racing circuits and freestyle spots based on real locations, plus
-  Block World, a map made of one-metre blocks, six real places built from
+  Block World, a map made of one-metre blocks, seven real places built from
   open survey data: the Landwasser Viaduct, the cliffs of Étretat, Petra, the
-  ruined works of Rüdersdorf and Paris around the Eiffel Tower,
-  and Bosco Tech, a high school campus
+  ruined works of Rüdersdorf, a power station by the Oder, Paris around the
+  Eiffel Tower, and Bosco Tech, a high school campus
   ([how they were made, and credits](docs/PLACES.md))
 - 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes
@@ -20,7 +20,23 @@ What you get:
 - Dogfights, online or against bots of four levels
 - First-person FPV camera plus chase camera; acro and angle flight
 - A calibration screen at first launch for gamepads and FPV radios
-- Sound from the original game: menu music, propeller, wind, impacts
+- Synthesized menu music, propeller, wind, impacts and race signals
+
+**Asset rights:** [Inventory and credits](docs/ASSETS.md). Legacy maps,
+placements, courses and some tuning values still come from TRYP FPV.
+Commercial redistribution is unresolved. Earlier development rounds below
+record historical extractions; the current tree replaces those sounds and
+textures and removes the unused UE interface exports. Rendered previews
+still depict their respective maps.
+
+From the repository root use `python3 -I tools/own_audio.py` and
+`python3 -I tools/own_materials.py` (NumPy, Pillow) to regenerate the audio,
+signs and materials. The latter uses the CC0 ambientCG sources credited below.
+Run `python3 -I tools/test_assets.py` to check inventory coverage.
+`python3 -I tools/check_audio.py OUTPUT` writes a local listening page,
+RMS and peak levels, spectral plots and loop checks for the new sounds.
+The native mixer reads PCM16; the website uses browser decoding of FLAC
+or WAV for these clips. Check the mix by ear on both platforms.
 
 ![All aircraft](docs/drones/all.jpg)
 
@@ -158,7 +174,8 @@ cargo run --release
 ### In the browser
 
 `docker compose up -d --build bosco-web`, then open http://127.0.0.1:8090.
-More in [web/README.md](web/README.md).
+It also runs on phones and tablets, with sticks on the screen or a Bluetooth
+controller. More in [web/README.md](web/README.md).
 
 ### Updating the game
 
@@ -191,6 +208,12 @@ pitch invert, field of view, sensitivity, deadzone, music and night mode;
 settings are saved to `options.json` next to the game.
 
 ### Graphics settings
+
+On a Linux laptop with built-in graphics and an NVIDIA card (NVIDIA's own
+driver) the game uses the NVIDIA card. GRAPHICS CARD at the end of VIDEO
+SETTINGS switches to POWER SAVING, the built-in one, from the next start on,
+and shows the card in use. If you set `__NV_PRIME_RENDER_OFFLOAD`,
+`__GLX_VENDOR_LIBRARY_NAME` or `DRI_PRIME` yourself, nothing is changed.
 
 VIDEO SETTINGS has presets and separate rows, so you can trade looks for frame
 rate one thing at a time. The nature rows are:
@@ -352,6 +375,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Gamepad or radio (standard Mode-2 layout: left stick throttle + yaw,
   right stick pitch + roll), or keyboard: W/S throttle, A/D yaw, arrow keys
   pitch and roll.
+- Phone or tablet (browser version): the left thumb has throttle and yaw, the
+  right one pitch and roll, and the throttle stays where you leave it. Stick
+  mode 1-4, size and visibility are in OPTIONS > CONTROLS > TOUCH STICKS.
+- Bluetooth controllers and radios work as well: pair them in the system's
+  settings, then press a button in the game.
 - `C` switches first-person / chase camera, `V` angle / acro mode, `R` puts
   the drone back on its feet.
 - `B` and `X` cycle the wind strength and the control rates in flight.
@@ -435,7 +463,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_NOVSYNC=1` — uncapped frame rate.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
-- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json`.
+- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json` (none at present).
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
@@ -586,7 +614,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   Twelve worlds now place landmark kits built from those names - Alizol tank
   yard + warehouse, CementFactory silos + kiln stack, IronMine headframe + pit
   rim, Rudersdorf village + church, Stadium floodlights + goal + wood fence,
-  Forges furnaces + vault, OderTwins twin stacks + bridge,
+  Forges furnaces + vault,
   MegaBando cages + stalls, ChinaRace arch bridge, Luminy pool.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
   alpha-blended billboards at altitude that drift with the WIND preset
@@ -704,7 +732,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   (L_Luminy ubulk, 256x256 at offset 9132032) from `data/chinacourse_height.f32`
   and `data/luminy_height.f32`; `real_height` generalised to
   `sample_height(grid, w, x, sz)` and `Palette.height` selects the plane.
-  IronMine / MegaBando / CementFactory / OderTwins ubulks scanned
+  IronMine / MegaBando / CementFactory ubulks scanned
   dead (no smooth fp16 plane: rowdiff 0.00, p8 = p80 = 0) and stay procedural. Both worlds verified in shotbox with their own hill
   silhouettes.
 - Per-world ground surfaces: every world now renders a real BaseColor
@@ -1262,7 +1290,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | world | tile (m) | texels/m | texture shows |
   |---|---|---|---|
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
-  | Forges, OderTwins, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
+  | Forges, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
   | AlpineRide, Stadium, Luminy, MegaBando | 6 | 85 | grass / dirt fields |
   | CementFactory | 8 | 64 | asphalt, concrete slabs |
   | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
@@ -1277,7 +1305,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Open: a screenshot-measured calibration needs original-game captures
   (3 distances per world). Drop them in the repo and the table can be
   refined. Texture problems seen while checking: `ground_alizol.png` is a
-  foliage card atlas, and forges / odertwins / cement show
+  foliage card atlas, and forges / cement show
   smeared mirrored bands (2:1 sources squeezed to 512x512), which read as
   streaks at grazing angles.
 
@@ -1729,15 +1757,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Each boat trails a wake: a strip of quads along the last 5 s of its path, bright at the stern and widening and fading back into the water colour.
 - Purely decorative: there's no collision, and they're frustum-culled.
 - Test: boats stay inside the slab, move slowly and face their direction of travel. The wake fades from bright to water colour.
-
-## Round 70: level crossing with a passing train (#109)
-
-- In OderTwins (and the old Rudersdorf), a railway crosses the race line at right angles. It sits halfway along the leg a third of the way through the course. The 720 m track follows the ground and has a ballast bed, sleepers and two rails, all in one mesh.
-- Every 40 s a train passes at 30 m/s. It has a red locomotive with a cab, a window and a yellow nose, plus three green freight wagons.
-- Warning first: about 6 s before the train reaches the crossing, red lamps flash at 1.5 Hz and the striped barrier arms swing down across the course over 3 s. They lift again over 3 s once the train has cleared.
-- Purely visual: there's no collision, and the drone can fly through the train.
-- Hook: TRYP_TRAIN_T=<s> pins the train clock for headless shots. The log line `rail: crossing at ...` gives the spot.
-- Test: one train per period, arms fully down when the train arrives, lamps flashing beforehand, the crossing open and dark otherwise, the track at right angles to the leg, and the track mesh fits u16.
 
 ## Round 72: living forests (#215)
 

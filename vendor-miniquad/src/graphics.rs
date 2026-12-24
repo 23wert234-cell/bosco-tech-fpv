@@ -1226,6 +1226,9 @@ pub trait RenderingBackend {
     /// thread owns the context (it may run after this returns). Nothing happens
     /// on backends without OpenGL.
     fn run_gl(&mut self, _f: GlCall) {}
+    /// Wait until everything recorded so far, `run_gl` calls too, has run.
+    /// Without this a call may wait for the end of the frame.
+    fn finish_gl(&mut self) {}
     /// GL texture name for a handle; only the OpenGL backend fills this in.
     /// Used by the game's post-process pass to sample render targets.
     fn texture_gl_name(&self, _texture: TextureId) -> u32 {

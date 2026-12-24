@@ -5,5 +5,6 @@
 set -e
 cd "$(dirname "$0")"
 git pull --ff-only
+test -s assets/audio/music_menu.wav && test -s docs/ASSETS.md || exit 1
 cargo build --release
 ./target/release/bosco-tech-fpv

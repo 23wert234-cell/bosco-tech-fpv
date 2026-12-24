@@ -14,6 +14,9 @@ Needs numpy, scipy, tifffile, imagecodecs and pyproj. <downloads> holds
   bb/{dgm,bdom}_33<E>-<N>.tif, dop_*.jpg, lod2_*_geb.gml   LGB Brandenburg,
                        tiles 416/417/418 x 5814/5815/5816, unpacked
   bb_osm/osm.json, bb_dem/*.tif               as above
+  oder/<kind>_33<E>-<N>/*  LGB Brandenburg again, kinds dgm, bdom, dop, lod2,
+                       tiles 478/479 x 5778/5779/5780, dop 480 too
+  oder/osm/osm.json, oder/dem/*.tif           as above
   paris_{mnt,mns}/{mnt,mns}.bil               IGN LiDAR HD, 2500 x 2500 at 1 m,
                        EPSG:2154, BBOX 647096,6860903,649596,6863403
   paris_bd/b{0,5000}.json                     BD TOPO buildings there (GeoJSON)
@@ -402,6 +405,164 @@ def rudersdorf():
     out = {"houses": houses, "roads": roads(els, f, half, keep), "rails": rails, "water": [list(r) for r in rects], "trees": tr}
     (OUT / "RudersdorfWorks.json").write_text(json.dumps(out, separators=(",", ":")))
     print("Rudersdorf: houses", len(houses), "trees", len(tr) // 3, "rails", len(rails), "roads", len(out["roads"]))
+
+
+def oder():
+    import xml.etree.ElementTree as ET
+    from PIL import Image, ImageDraw
+    from scipy.ndimage import binary_opening, label, uniform_filter
+
+    Image.MAX_IMAGE_PIXELS = None
+    turn = np.radians(7.2)
+    f = Frame(25833, 479540.0, 5779745.0, (np.sin(turn), np.cos(turn)))
+    half, cell, zero, level = 864.0, 2.0, 30.0, -1.75
+    x, z = grid(half, cell)
+    e, n = f.en(x, z)
+
+    def tiles(kind, es, m, read):
+        a = np.vstack([np.hstack([read(next(p for p in sorted((SRC / f"oder/{kind}_33{i}-{j}").iterdir()) if p.suffix in (".tif", ".jpg"))) for i in es]) for j in (5780, 5779, 5778)])
+        at = [(5781000 - n) / m - 0.5, (e - es[0] * 1000) / m - 0.5]
+        return map_coordinates(a, at, order=1, mode="nearest") if a.ndim == 2 else np.stack([map_coordinates(a[..., k], at, order=1, mode="nearest") for k in range(3)], -1)
+
+    def picture(p):
+        return np.asarray(Image.open(p).convert("RGB").resize((500, 500), Image.BOX)).astype(np.float32)
+
+    t = tiles("dgm", (478, 479), 1.0, lambda p: tifffile.imread(p).astype(np.float32)) - zero
+    s = tiles("bdom", (478, 479), 1.0, lambda p: tifffile.imread(p).astype(np.float32).reshape(1000, 5, 1000, 5).max((1, 3))) - zero
+    c = tiles("dop", (478, 479, 480), 2.0, picture)
+    # the survey ends at the tile's edge, a little beyond the river
+    far_side = e > 479996
+    els = osm("oder/osm")
+
+    def raster(tags, width=0):
+        im = Image.new("L", (865, 865))
+        d = ImageDraw.Draw(im)
+        for el in els:
+            if not any(el.get("tags", {}).get(k) in v for k, v in tags.items()):
+                continue
+            for g in [el["geometry"]] if "geometry" in el else [m["geometry"] for m in el.get("members", []) if m.get("role") == "outer" and "geometry" in m]:
+                q = [tuple(v) for v in (f.line(g) + half) / cell]
+                if len(q) > 2 and not width:
+                    d.polygon(q, fill=1)
+                elif width:
+                    d.line(q, fill=1, width=width)
+        return np.asarray(im) > 0
+
+    # Poland: heights of the satellite radar model, too coarse for its dike
+    dem = next((SRC / "oder/dem").glob("*.tif"))
+    wide = gaussian_filter(copernicus(dem, f, x, z, 52, 14), 12) - zero
+    edge = np.where(far_side, np.nan, t)
+    flood = float(np.nanmedian(edge[(e > 479900) & ~far_side]))
+    # the radar sees reeds and trees: keep its shape, not its level
+    bias = float(np.median(wide[(e > 479900) & ~far_side])) - flood
+    p2 = np.clip(wide - bias, level + 0.5, 3.0)
+    print("Polish bank: survey", round(flood, 2), "radar higher by", round(bias, 2))
+    d = distance_transform_edt(far_side) * cell
+    near = distance_transform_edt(far_side, return_indices=True)[1]
+    at_edge = t[near[0], near[1]]
+    k = np.clip(d / 90.0, 0, 1)
+    h = np.where(far_side, at_edge * (1 - k) + p2 * k, t)
+    # its dike, drawn after the photograph; as high as where the survey meets it
+    dike = np.array([(405, -864), (518, -609), (591, -418), (673, -173), (696, 9), (691, 227), (673, 390), (631, 554), (573, 745), (556, 864)], float)
+    im = Image.new("L", (865, 865))
+    ImageDraw.Draw(im).line([tuple(v) for v in (dike + half) / cell], fill=1)
+    off = distance_transform_edt(np.asarray(im) == 0) * cell
+    end = (z > 700) & ~far_side & (off < 30)
+    crown = float(t[end].max()) if end.any() else 2.6
+    print("dike in the east", round(crown, 2))
+    h = np.where(far_side, np.maximum(h, crown - np.maximum(off - 2.5, 0) / 3.0), h)
+    # ---- water: level in the survey and next to the river, or mapped ----
+    lum, green = c.mean(-1), (2 * c[..., 1] - c[..., 0] - c[..., 2]) / (c.sum(-1) + 1.0)
+
+    def rough(a):
+        return np.sqrt(np.maximum(uniform_filter(a * a, 5) - uniform_filter(a, 5) ** 2, 0))
+
+    def large(m, least):
+        parts, _ = label(m)
+        size = np.bincount(parts.ravel())
+        return (parts > 0) & (size[parts] > least)
+
+    flat = (rough(t.astype(float)) < 0.03) & (t < -1.3) & ~far_side
+    parts, _ = label(flat)
+    river = parts == parts[432, 567]
+    beside = distance_transform_edt(~river) * cell < 30
+    mapped = raster({"natural": ("water",)})
+    # the old arm in the north is only in the photograph
+    arm = far_side & (rough(lum.astype(float)) < 1.6) & (lum < 92) & (green < 0.085) & (x < 660) & (z < 60)
+    water = river | (flat & beside & (x > 100 - np.maximum(z - 150, 0) * 0.75)) | (mapped & (h < 0.5)) | (binary_opening(arm, iterations=2) & (x > 400))
+    water = large(water, 60)
+    d = distance_transform_edt(water) * cell
+    h = np.where(water, level - 0.45 - np.minimum(d * 0.12, 3.0), np.maximum(h, level + 0.4))
+    write_hgt("OderPowerhouse.hgt", h, -half, -half, cell, 0.15)
+    # slabs of water in bands along the bend
+    rects = []
+    for a in np.arange(-half, half, 216.0):
+        r = water & (z >= a) & (z <= a + 216)
+        rects.append([float(max(x[r].min() - 6, -half)), float(min(x[r].max() + 6, half)), float(a), float(a + 216)])
+    print("water", int(water.sum() * cell * cell), "m2", rects)
+    tall = (s - t > 3.0) & ~far_side
+    bare = np.clip((0.035 - green) / 0.05, 0, 1) * np.clip((lum - 85) / 35, 0, 1)
+    bare = gaussian_filter(np.where(tall | water, 0.0, bare), 0.9)[::2, ::2]
+    write_hgt("OderPowerhouse_bare.hgt", np.round(bare * 5) / 5, -half, -half, 2 * cell, 0.2)
+    X, Z = grid(4950.0, 150.0)
+    write_hgt("OderPowerhouse_far.hgt", copernicus(dem, f, X, Z, 52, 14) - zero - 1.0, -4950.0, -4950.0, 150.0, 0.5)
+
+    houses, mask = [], np.zeros(h.shape, bool)
+
+    def put(q, tall_, flat_, least):
+        box = box_of(q)
+        if box is None or np.abs(q).max() > half - 12:
+            return
+        area, m, a, w, yaw = box
+        # the works are made by hand
+        if -115 < m[0] < 60 and -45 < m[1] < 145:
+            return
+        i, j, r = int((m[0] + half) / cell), int((m[1] + half) / cell), int(max(a, w) / cell) + 1
+        mask[max(j - r, 0) : j + r + 1, max(i - r, 0) : i + r + 1] = True
+        if area > least:
+            houses.append(r1(m) + r1([a, w]) + [round(float(yaw), 2), round(tall_, 1), flat_])
+
+    for path in sorted((SRC / "oder").glob("lod2_*/*_geb.gml")):
+        for b in ET.parse(path).getroot().iter():
+            if not b.tag.endswith("}Building"):
+                continue
+            pos = [np.array(v.text.split(), float).reshape(-1, 3) for g in b.iter() if g.tag.endswith("}GroundSurface") for v in g.iter() if v.tag.endswith("}posList")]
+            tall_ = [float(v.text) for v in b.iter() if v.tag.endswith("}measuredHeight")]
+            roof = [v.text for v in b.iter() if v.tag.endswith("}roofType")]
+            if pos and tall_:
+                q = max(pos, key=len)[:, :2] - f.c
+                put(np.stack([q @ f.r, -(q @ f.f)], 1), max(tall_), int(roof[:1] == ["1000"]), 18)
+    known = len(houses)
+    # beyond the river only the outlines are known: barns 6 m, houses 5 m
+    for el in els:
+        if "building" in el.get("tags", {}) and "geometry" in el:
+            q = f.line(el["geometry"])
+            if q[:, 0].min() > 400:
+                put(q, 6.0 if np.ptp(q, 0).max() > 30 else 5.0, 0, 18)
+    dry = distance_transform_edt(~water) * cell
+    skip = mask | (dry < 4) | far_side
+    tr = trees_from(t, s, -half, -half, cell, skip, 4.0, 3)
+    canopy = np.where(skip, 0.0, np.clip(s - t, 0, 40))
+    # there the photograph shows where trees stand, not how tall they are
+    dark = far_side & (lum < 84) & (rough(lum.astype(float)) > 4.0) & (green > 0.1) & ~mask & (dry > 6)
+    canopy = np.where(dark, 9.0, canopy)
+    free = np.ones(h.shape, bool)
+    for i, j in zip(tr[0::3], tr[1::3]):
+        free[int((j + half) / cell), int((i + half) / cell)] = False
+    gap = distance_transform_edt(free) * cell
+    rng = np.random.default_rng(12)
+    for j, i in rng.permutation(np.argwhere(canopy > 5.0)):
+        if gap[j, i] > 7.0:
+            tr += [int(i * cell - half), int(j * cell - half), int(min(canopy[j, i], 28) * (rng.uniform(0.6, 1.2) if far_side[j, i] else 1))]
+            a, b, k, l = max(j - 4, 0), j + 5, max(i - 4, 0), i + 5
+            y, x_ = np.mgrid[a : min(b, 865), k : min(l, 865)]
+            gap[a:b, k:l] = np.minimum(gap[a:b, k:l], np.hypot(y - j, x_ - i) * cell)
+    keep = dict(ROAD, track=3.0)
+    for k in ("footway", "steps", "cycleway"):
+        keep.pop(k)
+    out = {"houses": houses, "roads": roads(els, f, half, keep), "water": rects, "trees": tr}
+    (OUT / "OderPowerhouse.json").write_text(json.dumps(out, separators=(",", ":")))
+    print("Oder: houses", known, "+", len(houses) - known, "trees", len(tr) // 3, "of them beyond", int(sum(far_side[int((b + half) / cell), int((a + half) / cell)] for a, b in zip(tr[0::3], tr[1::3]))), "roads", len(out["roads"]))
 
 
 def paris():
@@ -804,6 +965,6 @@ def paris():
           {k: len(json.dumps(v)) // 1000 for k, v in out.items()}, len(text) // 1000)
 
 
-for make in (etretat, landwasser, petra, rudersdorf, paris):
+for make in (etretat, landwasser, petra, rudersdorf, oder, paris):
     if len(sys.argv) < 4 or make.__name__ in sys.argv[3:]:
         make()

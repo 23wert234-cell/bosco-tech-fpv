@@ -27,7 +27,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential ca-certificates curl file git jq pkg-config \
+            build-essential ca-certificates curl file git jq pkg-config python3 \
             libasound2-dev desktop-file-utils xvfb \
             libgl1 libgl1-mesa-dri libglx-mesa0 libx11-6 libxcursor1 libxi6 \
             libxinerama1 libxkbcommon0 libxrandr2 libxss1
@@ -48,6 +48,7 @@ jobs:
             ~/.cargo/registry
             target/release
           key: appimage-${{ hashFiles('Cargo.lock') }}
+      - run: python3 -I tools/test_assets.py
       - run: cargo test --release --locked
       - run: cargo build --release --locked
       - run: packaging/appimage/build.sh

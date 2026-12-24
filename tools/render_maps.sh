@@ -29,13 +29,13 @@ view() {
     ChinaRace) echo "0 70,30,-60,-40,3,30" ;;
     IronMine) echo "1 -70,30,-70,0,8,10" ;;
     SpecialBeef) echo "0 110,40,-110,0,5,0" ;;
-    OderTwins) echo "1 -40,30,-400,54,60,-590" ;;
     Fjordland) echo "1 -60,80,160,20,0,-80" ;;
     BlockWorld) echo "1 110,40,-110,0,5,0" ;;
     # with a = in front: map coordinates instead
     Landwasser) echo "1 =-95,98,95,12,78,-4" ;;
     Etretat) echo "1 =-75,45,-600,20,22,-360" ;;
     RudersdorfWorks) echo "1 =-75,30,125,8,12,-10" ;;
+    OderPowerhouse) echo "1 =78,34,92,0,24,-4" ;;
     ParisSeine) echo "1 =-185,62,190,10,118,-150" ;;
     Petra) echo "1 =-264,52,119,-287,58.5,127.6" ;;
     CollegeCampus) echo "1 =-95,34,-10,-10,6,-110" ;;
