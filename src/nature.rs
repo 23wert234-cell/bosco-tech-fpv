@@ -712,9 +712,9 @@ impl Geo {
             let w = path[1].1;
             for (i, v) in self.v[first..].iter_mut().enumerate() {
                 let c = line[i / (sides + 1)].0;
-                let low = (1.0 - (v.position.y - y) / (w * 5.0)).clamp(0.0, 1.0);
+                let low = (1.0 - (v.position.y - y) / (w * 3.2)).clamp(0.0, 1.0);
                 let a = (i % (sides + 1)) as f32 / sides as f32 * std::f32::consts::TAU;
-                let k = 1.0 + low * low * (0.35 + 0.30 * (a * 4.0 + s.x).cos());
+                let k = 1.0 + low * low * low * (0.16 + 0.26 * (a * 4.0 + s.x).cos());
                 v.position = c + (v.position - c) * k;
             }
         }
@@ -891,7 +891,7 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
             let bend = Vec3::new((h1 - 0.5) * r * 0.35, 0.0, (h2 - 0.5) * r * 0.35);
             let w = r * (0.13 + 0.05 * age);
             let fork = p + bend * 0.6 + Vec3::Y * r * 1.45;
-            let mut trunk = vec![(p - Vec3::Y * 0.8, w * 1.9), (p + Vec3::Y * r * 0.12, w * 1.35)];
+            let mut trunk = vec![(p - Vec3::Y * 0.8, w * if fine() { 1.45 } else { 1.9 }), (p + Vec3::Y * r * 0.12, w * if fine() { 1.2 } else { 1.35 })];
             if detail {
                 trunk.push((p + bend * 0.15 + Vec3::Y * r * 0.6, w));
             }

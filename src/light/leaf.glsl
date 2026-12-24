@@ -19,7 +19,7 @@
     float through = pow(max(dot(vdir, sdir), 0.0), 3.0) * (0.35 + 0.65 * FolCfg.w);
     vec3 yellow = alb * vec3(1.25, 1.30, 0.55);
     float open = LtLevel < 1.5 ? ao : lt_open(wpos, N) * ao;
-    vec3 lit = alb * (LtAmb * ((0.62 + 0.38 * N.y) * (0.45 + 0.55 * open)) + LtGnd * (0.35 - 0.25 * N.y));
+    vec3 lit = alb * (grass ? 1.7 : 1.0) * (LtAmb * ((0.62 + 0.38 * N.y) * (0.45 + 0.55 * open)) + LtGnd * (0.35 - 0.25 * N.y));
     lit += LtSun * sun * (alb * wrap * 1.05 + yellow * (through * 0.75 + (grass ? 0.02 : 0.10)));
     if (BoomCol.r > 0.0) {
         vec3 bl = BoomAt.xyz - wpos;

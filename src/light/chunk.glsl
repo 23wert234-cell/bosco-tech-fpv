@@ -44,7 +44,8 @@ vec3 lt_sky(vec3 r) {
     // red stays by the horizon and turns pale, not purple, on its way to blue
     float t = 1.0 - pow(1.0 - y, 3.2 + 2.6 * LtLow);
     vec3 c = mix(low, LtZen, t);
-    c.g += LtLow * t * (1.0 - t) * 0.45 * (c.r + c.b);
+    float pale = LtLow * smoothstep(0.0, 0.45, t) * (1.0 - t);
+    c = mix(c, vec3(dot(c, vec3(0.25, 0.65, 0.10))) * vec3(1.12, 1.0, 0.86), min(pale * 1.5, 0.8));
     float s = max(dot(r, LtDir), 0.0);
     float s2 = s * s;
     float s8 = s2 * s2 * s2 * s2;
