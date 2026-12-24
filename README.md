@@ -20,7 +20,23 @@ What you get:
 - Dogfights, online or against bots of four levels
 - First-person FPV camera plus chase camera; acro and angle flight
 - A calibration screen at first launch for gamepads and FPV radios
-- Sound from the original game: menu music, propeller, wind, impacts
+- Synthesized menu music, propeller, wind, impacts and race signals
+
+**Asset rights:** [Inventory and credits](docs/ASSETS.md). Legacy maps,
+placements, courses and some tuning values still come from TRYP FPV.
+Commercial redistribution is unresolved. Earlier development rounds below
+record historical extractions; the current tree replaces those sounds and
+textures and removes the unused UE interface exports. Rendered previews
+still depict their respective maps.
+
+From the repository root use `python3 -I tools/own_audio.py` and
+`python3 -I tools/own_materials.py` (NumPy, Pillow) to regenerate the audio,
+signs and materials. The latter uses the CC0 ambientCG sources credited below.
+Run `python3 -I tools/test_assets.py` to check inventory coverage.
+`python3 -I tools/check_audio.py OUTPUT` writes a local listening page,
+RMS and peak levels, spectral plots and loop checks for the new sounds.
+The native mixer reads PCM16; the website uses browser decoding of FLAC
+or WAV for these clips. Check the mix by ear on both platforms.
 
 ![All aircraft](docs/drones/all.jpg)
 
@@ -159,7 +175,8 @@ cargo run --release
 ### In the browser
 
 `docker compose up -d --build bosco-web`, then open http://127.0.0.1:8090.
-More in [web/README.md](web/README.md).
+It also runs on phones and tablets, with sticks on the screen or a Bluetooth
+controller. More in [web/README.md](web/README.md).
 
 ### Updating the game
 
@@ -353,6 +370,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Gamepad or radio (standard Mode-2 layout: left stick throttle + yaw,
   right stick pitch + roll), or keyboard: W/S throttle, A/D yaw, arrow keys
   pitch and roll.
+- Phone or tablet (browser version): the left thumb has throttle and yaw, the
+  right one pitch and roll, and the throttle stays where you leave it. Stick
+  mode 1-4, size and visibility are in OPTIONS > CONTROLS > TOUCH STICKS.
+- Bluetooth controllers and radios work as well: pair them in the system's
+  settings, then press a button in the game.
 - `C` switches first-person / chase camera, `V` angle / acro mode, `R` puts
   the drone back on its feet.
 - `B` and `X` cycle the wind strength and the control rates in flight.

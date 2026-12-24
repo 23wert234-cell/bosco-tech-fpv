@@ -18,6 +18,7 @@ unsafe extern "C" {
     fn plat_log(p: *const u8, n: usize);
     fn plat_now() -> f64;
     fn plat_unix_time() -> f64;
+    fn plat_https() -> bool;
     fn plat_host() -> i32;
     fn plat_random(bytes: *mut u8, n: usize);
     fn plat_sleep(secs: f64);
@@ -30,9 +31,14 @@ unsafe extern "C" {
     fn plat_ready();
     fn plat_was_hidden() -> bool;
     fn plat_slow_gpu() -> bool;
-    fn plat_flying(on: bool, guns: bool);
+    fn plat_touch(out: *mut f32) -> u32;
+    fn plat_act() -> i32;
+    fn plat_sticks(axes: *mut f32);
+    fn plat_rest();
+    fn plat_screen(p: *const u8, n: usize);
     fn plat_pad(i: usize, axes: *mut f32, buttons: *mut u32) -> i32;
     fn plat_pad_name(i: usize) -> i32;
+    fn plat_pad_id(i: usize) -> i32;
     fn plat_ws_open(url: *const u8, n: usize) -> u32;
     fn plat_ws_state(id: u32) -> u32;
     fn plat_ws_send(id: u32, p: *const u8, n: usize) -> bool;
@@ -54,6 +60,11 @@ pub(crate) fn taken_text(len: i32) -> Option<String> {
 /// `host:port` of the page.
 pub fn page_host() -> String {
     taken_text(unsafe { plat_host() }).unwrap_or_default()
+}
+
+/// Did the page come over HTTPS? Then it may only connect to `wss://`.
+pub fn page_https() -> bool {
+    unsafe { plat_https() }
 }
 
 /// Unpredictable, for keys (std's own source is a constant on wasm).
@@ -156,6 +167,10 @@ pub mod std {
 
     pub mod process {
         pub use ::std::process::*;
+        /// Nothing in the wasm build calls this one: the Linux-only callers
+        /// of `std::process::id()` never compile here. Kept as the shim's
+        /// answer for any future wasm code that wants a pid.
+        #[allow(dead_code)]
         pub fn id() -> u32 {
             super::super::random() as u32
         }
@@ -282,57 +297,209 @@ pub fn ready() {
     unsafe { plat_ready() };
 }
 
-/// Quality for the first visit: one step below native, everything low where
-/// the browser has no real GPU. OPTIONS still offers every level.
+/// Options for the first visit: quality one step below native, everything
+/// low where the browser has no real GPU; OPTIONS still offers every level.
+/// A phone has no keys for what a controller has no button for.
 pub fn first_run(mut o: super::Opts) -> super::Opts {
     let slow = unsafe { plat_slow_gpu() };
     (o.gfx_preset, o.rscale, o.rt, o.foliage_q, o.grass_q, o.water_q, o.post_fx, o.view_dist) =
         if slow { (0, 0, 1, 0, 1, 0, 0, 0) } else { (1, 1, 2, 1, 2, 1, 1, 1) };
+    if super::touch::device() {
+        o.pad_binds = super::pads::phone_binds();
+    }
     o
 }
 
-/// Once per frame: controllers into the statics the Linux thread fills on the
-/// desktop. `flying` shows the touch sticks, `guns` their
-/// trigger. True when the page was hidden since the last frame.
-pub fn frame(flying: bool, guns: bool) -> bool {
-    use super::{PAD_BTNS, PAD_MAX, PAD_RANGE, PAD_RAW};
-    use ::std::sync::atomic::Ordering::Relaxed;
-    thread_local! {
-        static LAST: RefCell<[Option<([i16; 8], u32)>; 4]> = const { RefCell::new([None; 4]) };
+/// What the page's fingers do, for `touch`. Also called once at the start.
+pub fn touch_poll(lost: bool) {
+    let mut v = [0f32; 7];
+    let bits = unsafe { plat_touch(v.as_mut_ptr()) };
+    let bit = |i: u32| bits >> i & 1 != 0;
+    super::touch::set(super::touch::State {
+        on: bit(0),
+        device: bit(1),
+        sticks: bit(2),
+        fire: bit(4),
+        glass: bit(5),
+        lost,
+        free: [v[0], v[1], v[2]],
+        hole: bit(3).then(|| Rect::new(v[3], v[4], v[5], v[6])),
+        act: taken_text(unsafe { plat_act() }).map_or(super::touch::Act::None, |a| super::touch::Act::read(&a)),
+    });
+}
+
+pub fn touch_rest() {
+    unsafe { plat_rest() };
+}
+
+pub fn touch_show(screen: &str) {
+    unsafe { plat_screen(screen.as_ptr(), screen.len()) };
+}
+
+#[derive(Clone, Copy)]
+struct Seen {
+    axes: [f32; 8],
+    n: usize,
+    btns: u32,
+    /// held since before it was there: the press that wakes a controller up
+    /// is no command
+    old: u32,
+    /// where the sticks were when another one took over
+    base: [f32; 8],
+}
+
+/// Who flies: one controller, or the sticks on the glass.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Nobody,
+    Pad(usize),
+    Glass,
+}
+
+thread_local! {
+    static SEEN: RefCell<[Option<Seen>; 4]> = const { RefCell::new([None; 4]) };
+    static SOURCE: ::std::cell::Cell<Source> = const { ::std::cell::Cell::new(Source::Nobody) };
+    /// the player calibrated the controller in use
+    static CALIBRATED: ::std::cell::Cell<bool> = const { ::std::cell::Cell::new(false) };
+}
+
+/// The browser's whole name of a controller, and whether its axes are in the
+/// standard order.
+fn pad_id(i: usize) -> Option<(String, bool)> {
+    let s = taken_text(unsafe { plat_pad_id(i) })?;
+    Some((s.get(1..)?.to_string(), s.starts_with('+')))
+}
+
+/// The calibration of a controller, and whether the player made it. Before
+/// there was a file for each, `controller.json` was for all of them.
+fn calibration(id: &str, standard: bool, axes: &[f32]) -> (Option<super::PadCal>, bool) {
+    let read = |f: &str| serde_json::from_slice::<super::PadCal>(&std::fs::read(f).ok()?).ok().filter(|c| c.ver == 3);
+    if let Some(c) = read(&super::pads::file(id)) {
+        return (Some(c), true);
     }
-    unsafe { plat_flying(flying, guns) };
+    let own = std::fs::read_dir("").is_ok_and(|mut d| d.any(|f| f.is_ok_and(|f| f.file_name().to_string_lossy().starts_with("controller-"))));
+    if let Some(c) = read("controller.json").filter(|_| !own) {
+        return (Some(c), true);
+    }
+    (super::pads::preset(id, standard, axes), false)
+}
+
+/// Is there a calibration made by the player for what is in use?
+pub fn calibrated() -> bool {
+    CALIBRATED.get()
+}
+
+/// A calibration was saved: also for this controller alone.
+pub fn cal_saved(js: &str) {
+    CALIBRATED.set(true);
+    if let Source::Pad(i) = SOURCE.get() {
+        if let Some((id, _)) = pad_id(i) {
+            _ = std::fs::write(super::pads::file(&id), js);
+        }
+    }
+}
+
+fn take_over(to: Source, seen: &mut [Option<Seen>; 4]) {
+    use super::{CAL, PAD_MAX, PAD_RANGE, PAD_RAW, PAD_REST};
+    if SOURCE.replace(to) == to {
+        return;
+    }
+    // how it lay before somebody took hold of it
+    let mut rest = [0.0; 8];
+    if let Source::Pad(i) = to {
+        rest = seen[i].map_or(rest, |p| p.base);
+    }
+    let open = seen.iter().flatten().count();
+    seen.iter_mut().flatten().for_each(|p| p.base = p.axes);
+    let (cal, own, n) = match to {
+        Source::Pad(i) => {
+            let Some((p, (id, standard))) = seen[i].zip(pad_id(i)) else { return };
+            let (cal, own) = calibration(&id, standard, &p.axes[..p.n]);
+            (cal, own, p.n)
+        }
+        Source::Glass => (Some(super::pads::touch()), false, 4),
+        Source::Nobody => return,
+    };
+    *CAL.lock().unwrap() = cal;
+    CALIBRATED.set(own);
+    let (mut range, mut max) = ([0.0; 8], [0.25; 8]);
+    range[..n].fill(32767.0);
+    if n == 4 {
+        // the browser's standard layout always uses the full range
+        max[..4].fill(32767.0);
+    }
+    *PAD_RANGE.lock().unwrap() = range;
+    *PAD_MAX.lock().unwrap() = max;
+    *PAD_RAW.lock().unwrap() = None;
+    let axes = cal.map_or(super::chan_axes(0), |c| c.ax);
+    let centred = ::std::array::from_fn(|k| rest[axes[k].min(7)].abs() < 0.25);
+    *PAD_REST.lock().unwrap() = super::StickRest { pads: open, seen: centred, ..super::StickRest::NEW };
+}
+
+/// Once per frame: fingers and controllers into the statics the Linux thread
+/// fills on the desktop. True when the page was hidden since the last frame.
+/// While `calibrating` the glass only has buttons.
+pub fn frame(calibrating: bool) -> bool {
+    use super::{PAD_BTNS, PAD_DEV, PAD_MAX, PAD_RAW};
+    use ::std::sync::atomic::Ordering::Relaxed;
+    let mut lost = false;
     let mut open = 0;
-    LAST.with_borrow_mut(|last| {
-        for (i, last) in last.iter_mut().enumerate() {
-            let (mut ax, mut btns) = ([0f32; 8], 0u32);
-            let n = unsafe { plat_pad(i, ax.as_mut_ptr(), &mut btns) };
+    let mut woken = None;
+    SEEN.with_borrow_mut(|seen| {
+        for (i, seen) in seen.iter_mut().enumerate() {
+            let (mut axes, mut btns) = ([0f32; 8], 0u32);
+            let n = unsafe { plat_pad(i, axes.as_mut_ptr(), &mut btns) };
             if n < 0 {
-                *last = None;
+                if seen.take().is_some() && SOURCE.get() == Source::Pad(i) {
+                    lost = true;
+                    SOURCE.set(Source::Nobody);
+                }
                 continue;
             }
             open += 1;
-            let now = ax.map(|v| (v.clamp(-1.0, 1.0) * 32767.0) as i16);
-            let fresh = last.is_none();
-            let (was, was_btns) = last.replace((now, btns)).unwrap_or(([0; 8], 0));
-            if fresh {
-                PAD_RANGE.lock().unwrap()[..(n as usize).min(8)].fill(32767.0);
-                if n == 4 {
-                    // the browser's standard layout always uses the full range
-                    PAD_MAX.lock().unwrap()[..4].fill(32767.0);
-                }
+            let axes = axes.map(|v| v.clamp(-1.0, 1.0));
+            let Some(p) = seen else {
+                *seen = Some(Seen { axes, n: (n as usize).min(8), btns, old: btns, base: axes });
+                continue;
+            };
+            if SOURCE.get() != Source::Pad(i) && super::pads::used(&p.base, &axes, btns & !p.btns) {
+                woken = Some(i);
             }
-            // like joydev events: only what changed, so an idle second pad
-            // does not hold the sticks of the first
-            for a in (0..(n as usize).min(8)).filter(|&a| fresh || now[a] != was[a]) {
-                PAD_RAW.lock().unwrap().get_or_insert([0; 8])[a] = now[a];
-                let mut max = PAD_MAX.lock().unwrap();
-                max[a] = max[a].max((now[a] as f32).abs());
-            }
-            PAD_BTNS.fetch_or(btns & !was_btns, Relaxed);
-            PAD_BTNS.fetch_and(!(was_btns & !btns), Relaxed);
+            p.old &= btns;
+            (p.axes, p.btns) = (axes, btns);
         }
+        super::publish_pad_count(open);
+        touch_poll(lost);
+        let first = seen.iter().position(Option::is_some);
+        // the one picked for the calibration, by its place in the list
+        let picked = PAD_DEV.lock().unwrap().take().and_then(|k| (0..4).filter(|&i| seen[i].is_some()).nth(k));
+        let to = match SOURCE.get() {
+            _ if picked.is_some() => Source::Pad(picked.unwrap()),
+            Source::Pad(i) if calibrating => Source::Pad(i),
+            _ if super::touch::glass() && !calibrating => Source::Glass,
+            now => woken.map(Source::Pad).or(matches!(now, Source::Pad(_)).then_some(now)).or(first.map(Source::Pad)).unwrap_or(Source::Nobody),
+        };
+        take_over(to, seen);
+        let (axes, n, btns) = match to {
+            Source::Pad(i) => seen[i].map_or(([0.0; 8], 0, 0), |p| (p.axes, p.n, p.btns & !p.old)),
+            Source::Glass => {
+                let mut axes = [0f32; 8];
+                unsafe { plat_sticks(axes.as_mut_ptr()) };
+                (axes, 4, 0)
+            }
+            Source::Nobody => ([0.0; 8], 0, 0),
+        };
+        PAD_BTNS.store(btns, Relaxed);
+        if n == 0 {
+            // nothing to fly with but the keyboard
+            *PAD_RAW.lock().unwrap() = None;
+            return;
+        }
+        let now = axes.map(|v| (v * 32767.0) as i16);
+        *PAD_RAW.lock().unwrap() = Some(now);
+        let mut max = PAD_MAX.lock().unwrap();
+        max.iter_mut().zip(now).for_each(|(m, v)| *m = m.max((v as f32).abs()));
     });
-    super::publish_pad_count(open);
     unsafe { plat_was_hidden() }
 }
 
