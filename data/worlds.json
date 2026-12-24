@@ -281,10 +281,12 @@
   "challenge_targets": {}
  },
  {
-  "world": "Luminy",
+  "world": "PalosVerdes",
   "races": [
-   "JustKeepFlying",
-   "Luminy"
+   "PalosVerdes_Fairways",
+   "PalosVerdes_CliffDive",
+   "PalosVerdes_Hillside",
+   "PalosVerdes_OceanSweep"
   ],
   "challenges": [],
   "spots": [],

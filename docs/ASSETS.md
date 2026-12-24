@@ -102,7 +102,6 @@ Path | Status | Evidence and use
 `assets/ground_desert.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_forges.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_ironmine.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
-`assets/ground_luminy.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_megabando.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_quarry.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_sancarlo.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
@@ -149,9 +148,9 @@ Path | Status | Evidence and use
 `assets/previews/Forges.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/IronMine.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/Landwasser.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/Luminy.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/MegaBando.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/OderPowerhouse.jpg` | own render of map from survey data (dl-de/by-2-0, ODbL 1.0, Copernicus) | maps.rs; tools/render_maps.sh
+`assets/previews/PalosVerdes.jpg` | own render of map from public domain survey data | maps.rs; tools/render_maps.sh
 `assets/previews/ParisSeine.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Petra.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/QuarryValley.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
@@ -192,14 +191,12 @@ Path | Status | Evidence and use
 `data/gates/ChinaRace.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/DesertLostTemple.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/IronMine.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
-`data/gates/Luminy.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/MegaBando.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/QuarryValley.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/SanCarlo.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/Stadium.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/WinterMood.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
-`data/luminy_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: height grid; README map extraction notes
 `data/maps/Alizol.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/Alizol_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/AlpineRide.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
@@ -214,8 +211,6 @@ Path | Status | Evidence and use
 `data/maps/Forges_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/IronMine.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/IronMine_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/Luminy.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/Luminy_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/MegaBando.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/MegaBando_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/QuarryValley.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
@@ -244,6 +239,11 @@ Path | Status | Evidence and use
 `data/places/OderPowerhouse.json` | free licence: ODbL 1.0 + dl-de/by-2-0 | places.rs scenery; PLACES.md
 `data/places/OderPowerhouse_bare.hgt` | free licence: dl-de/by-2-0 | places.rs scenery; PLACES.md
 `data/places/OderPowerhouse_far.hgt` | free licence: dl-de/by-2-0 + Copernicus DEM | places.rs scenery; PLACES.md
+`data/places/PalosVerdes.hgt` | public domain: USGS 3DEP | places.rs scenery; PLACES.md
+`data/places/PalosVerdes.json` | public domain: USGS 3DEP lidar, NAIP, Census TIGER/Line, own analysis | places.rs scenery; PLACES.md
+`data/places/PalosVerdes_far.hgt` | public domain: USGS 3DEP | places.rs scenery; PLACES.md
+`data/places/PalosVerdes_far.png` | public domain: NAIP and USGS 3DEP, colours reduced | places.rs scenery; PLACES.md
+`data/places/PalosVerdes_ground.png` | public domain: NAIP and USGS 3DEP lidar, own analysis (classes with soft edges, no photograph) | places.rs scenery; PLACES.md
 `data/places/ParisSeine.hgt` | free licence: Etalab 2.0 | places.rs scenery; PLACES.md
 `data/places/ParisSeine.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/ParisSeine_far.hgt` | free licence: Etalab 2.0 | places.rs scenery; PLACES.md

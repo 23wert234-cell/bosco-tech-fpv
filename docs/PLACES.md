@@ -1,9 +1,9 @@
 # Real places
 
-Seven maps are real places, rebuilt from open survey data at true scale: one
+Nine maps are real places, rebuilt from open survey data at true scale: one
 unit is one metre. They are ordinary worlds with race courses and freestyle.
 Santa Monica and three others stand near the end of the map list; Rüdersdorf, Paris and OderTwins took the
-place of the old maps of those names, and Bosco Tech is the first map of quick
+place of the old maps of those names, Palos Verdes Cliffs that of Luminy, and Bosco Tech is the first map of quick
 races. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
 
@@ -222,6 +222,44 @@ for Kamikaze or Dogfight.
   upper parking deck and around the stadium, Palm Streets along Pico Boulevard and down into the
   cut of the freeway, under one of its bridges, and Big Loop, a wide round that suits planes.
 
+## Palos Verdes Cliffs, California
+
+![Palos Verdes Cliffs](worlds/palosverdes.jpg)
+
+1.7 x 1.7 km of the coast at Rancho Palos Verdes: a public golf course on the
+terraces above the ocean, its clubhouse, ponds and trails, the cliffs and the
+beach below, and the streets on the hillside behind. x runs east, z south;
+height 0 is the water as the survey has it. The map is not made, checked or endorsed by the
+course, its owners or the city.
+
+Flying drones there in reality: the city allows it in only two places in its parks, with a
+permit, and on private land only if the owner agrees
+([City of Rancho Palos Verdes](https://www.rpvca.gov/1319/Drones)); neither place is on this map.
+
+The map is for racing and freestyle: votes, menus and servers don't offer it
+for Kamikaze or Dogfight. It took the place of Luminy, whose data is gone from the
+game; saved settings and links with the old name lead here, records are kept apart.
+
+- Measured in the laser survey of 2023: ground (1 m, sampled at 3 m); outline, height and
+  roof shape of the houses, taken apart into rectangles; the roofs of the clubhouse, read off by hand to
+  about half a metre; place, height and width of trees and palms.
+- Measured in the aerial photo of 2024, in colour and infrared: greens, fairways, rough,
+  bunkers, ponds, asphalt, bare earth, colour of the roofs. Told apart by a program, so a
+  small bunker can be missing. Cart paths and trails, the drive, car parks, terrace and lawns at
+  the clubhouse were traced by hand on the same photo.
+- Measured in the survey of 2016: houses and trees outside of the map.
+- Estimated: all fronts, arcades, windows and doors of the clubhouse, how far its roofs stand
+  out, chimneys, the paving, tables, hedges, palms and flowers around it, the width of the paths
+  (2.7 m), the strips of semi-rough and the collars of the greens, cars on the car parks, where on a green the flag stands, the stripes the mowers leave, layers and colours of the
+  cliffs, depth of the ponds and the sea floor, the breakers, the kinds of plants.
+- Changed: the graded, empty land beside the drive is shown as meadow.
+- Left out: names, lettering, logos, big flags, signs, people, golf carts, nets, fences,
+  what is inside of buildings.
+- Beyond 4 km the country is drawn nearer and smaller by the same share.
+- Courses: Fairways from the first tee to the ponds and home, Cliff Dive over
+  the edge and along the beach, Hillside up through the streets, and Ocean Sweep, a wide
+  round over course and water that suits planes.
+
 ## Bosco Tech
 
 ![Bosco Tech](worlds/college_campus.jpg)
@@ -304,7 +342,7 @@ used; the names of the places come from public news of the game they were in.
 | Rudersdorf (done) | former chemical works at Rüdersdorf near Berlin, 52.484 N 13.790 E | named in the news, photos | LGB Brandenburg: 1 m ground, surface model, laser points, LoD2, aerial photo (dl-de/by-2-0) | certain |
 | Paris (done) | Eiffel Tower and Champ de Mars, 48.858 N 2.295 E | named in the news; old courses "eiffelDive" and "roadToEiffel" | IGN LiDAR HD, BD TOPO | certain |
 | OderTwins (done) | Vogelsang power station near Eisenhüttenstadt, 52.168 N 14.701 E | two 100 m chimneys by the Oder; no source uses the name | LGB Brandenburg: as above | probable |
-| Luminy | Luminy in Marseille; the new map shows the Calanques beside it | named in the news | IGN LiDAR HD, BD TOPO | certain |
+| Luminy (replaced by Palos Verdes Cliffs) | Luminy in Marseille | named in the news | IGN LiDAR HD, BD TOPO | certain |
 | SanCarlo | announced as an invented town on a Mediterranean island | no evidence for one real place | - | none |
 
 ## Sources and licences
@@ -315,15 +353,15 @@ used; the names of the places come from public news of the game they were in.
 | LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat; relief, tower, roofs and trees of Paris | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
 | BD TOPO, IGN | houses and waters of Paris | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps (but not Paris and Santa Monica), relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
-| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech; relief, buildings and trees of Santa Monica | public domain | Data courtesy of the U.S. Geological Survey |
-| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica | public domain | Data courtesy of the U.S. Geological Survey; USDA |
-| TIGER/Line, U.S. Census Bureau | course of the streets of Santa Monica | public domain | U.S. Census Bureau, TIGER/Line |
+| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs | public domain | Data courtesy of the U.S. Geological Survey |
+| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs | public domain | Data courtesy of the U.S. Geological Survey; USDA |
+| TIGER/Line, U.S. Census Bureau | course of the streets of Santa Monica and Palos Verdes Cliffs | public domain | U.S. Census Bureau, TIGER/Line |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 
 The `.json` files in `data/places/` are databases derived from OpenStreetMap
-and are available under the ODbL 1.0 as well, except `SantaMonica.json`, which has
-nothing from OpenStreetMap in it: it and the other `SantaMonica` files were made from public domain
+and are available under the ODbL 1.0 as well, except `SantaMonica.json` and `PalosVerdes.json`, which have
+nothing from OpenStreetMap in them: they and the other files of these two maps were made from public domain
 data only. The tree list inside
 `Etretat.json` comes from LiDAR HD, those in `RudersdorfWorks.json` and
 `OderPowerhouse.json` and most houses in the latter from the data of the LGB,
@@ -331,7 +369,7 @@ tree heights and houses in `ParisSeine.json` from the IGN, the
 tree list inside `CollegeCampus.json` from the
 scan of the U.S. Geological Survey. The lettering of the signs is set in DejaVu Sans
 and DejaVu Serif. `tools/places_data.py` makes the data of the older places,
-`tools/santa_monica_data.py` that of Santa Monica.
+`tools/santa_monica_data.py` and `tools/palos_verdes_data.py` that of the two in California.
 
 `CollegeCampus_emblem.png`, on the front of the big hall: school emblem used with
 permission; not covered by the project's licence.

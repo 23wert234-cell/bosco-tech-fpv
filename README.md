@@ -11,7 +11,7 @@ What you get:
   Block World, a map made of one-metre blocks, eight real places built from
   open survey data: the Landwasser Viaduct, the cliffs of Étretat, Petra, the
   ruined works of Rüdersdorf, a power station by the Oder, Paris around the
-  Eiffel Tower, Santa Monica around its college, and Bosco Tech, a high school
+  Eiffel Tower, Santa Monica around its college, the cliffs of Palos Verdes with a golf course, and Bosco Tech, a high school
   campus
   ([how they were made, and credits](docs/PLACES.md))
 - 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
@@ -625,7 +625,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   yard + warehouse, CementFactory silos + kiln stack, IronMine headframe + pit
   rim, Rudersdorf village + church, Stadium floodlights + goal + wood fence,
   Forges furnaces + vault,
-  MegaBando cages + stalls, ChinaRace arch bridge, Luminy pool.
+  MegaBando cages + stalls, ChinaRace arch bridge.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
   alpha-blended billboards at altitude that drift with the WIND preset
   direction, wrap around the camera (parallax) and fade out between the
@@ -738,9 +738,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   test fly) persisted to custom_course.json. PR #47.
 - Map porting (per-world real terrain): the fp16-plane heightmap extractor
   (`tools/rar-extract/heightmap.mjs`, validated against the quarry plane) now
-  feeds ChinaRace (L_HuiyangSCE ubulk, 512x512 at offset 720896) and Luminy
-  (L_Luminy ubulk, 256x256 at offset 9132032) from `data/chinacourse_height.f32`
-  and `data/luminy_height.f32`; `real_height` generalised to
+  feeds ChinaRace (L_HuiyangSCE ubulk, 512x512 at offset 720896) from
+  `data/chinacourse_height.f32`; `real_height` generalised to
   `sample_height(grid, w, x, sz)` and `Palette.height` selects the plane.
   IronMine / MegaBando / CementFactory ubulks scanned
   dead (no smooth fp16 plane: rowdiff 0.00, p8 = p80 = 0) and stay procedural. Both worlds verified in shotbox with their own hill
@@ -1301,7 +1300,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   |---|---|---|---|
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
   | Forges, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
-  | AlpineRide, Stadium, Luminy, MegaBando | 6 | 85 | grass / dirt fields |
+  | AlpineRide, Stadium, MegaBando | 6 | 85 | grass / dirt fields |
   | CementFactory | 8 | 64 | asphalt, concrete slabs |
   | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
   | QuarryValley | 12 | 43 | blasted rock floor, 1-3 m fractures |

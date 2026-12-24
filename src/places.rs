@@ -18,6 +18,7 @@ mod petra;
 mod oder;
 mod rudersdorf;
 mod ruin;
+mod palos_verdes;
 mod santa_monica;
 
 pub const LANDWASSER: &str = "Landwasser";
@@ -28,7 +29,8 @@ pub const CAMPUS: &str = "CollegeCampus";
 pub const PARIS: &str = "ParisSeine";
 pub const ODER: &str = "OderPowerhouse";
 pub const SANTA_MONICA: &str = "SantaMonica";
-pub const WORLDS: [&str; 8] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, SANTA_MONICA];
+pub const PALOS_VERDES: &str = "PalosVerdes";
+pub const WORLDS: [&str; 9] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, SANTA_MONICA, PALOS_VERDES];
 
 /// This world is one of the real places.
 pub fn is(world: &str) -> bool {
@@ -1263,7 +1265,8 @@ impl Place {
             4 => campus::plan(),
             5 => paris::plan(),
             6 => oder::plan(),
-            _ => santa_monica::plan(),
+            7 => santa_monica::plan(),
+            _ => palos_verdes::plan(),
         };
         Place::build(kind, plan)
     }
@@ -2177,7 +2180,7 @@ pub fn in_stream(at: Vec3) -> bool {
 /// Open sea around the map.
 pub fn outer_water() -> Vec<Mesh> {
     with(|p| {
-        let Some(l) = p.plan.water.first().filter(|_| WORLDS[p.kind] == ETRETAT) else { return Vec::new() };
+        let Some(l) = p.plan.water.first().filter(|_| matches!(WORLDS[p.kind], ETRETAT | PALOS_VERDES)) else { return Vec::new() };
         let (half, y) = (p.plan.half, l.0.y + l.1.y * 0.5);
         let far = 4950.0;
         let mut m = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
@@ -2326,6 +2329,12 @@ fn courses(world: &str) -> &'static [Course] {
             ("SantaMonica_PalmStreets", santa_monica::STREETS),
             ("SantaMonica_BigLoop", santa_monica::LOOP),
         ],
+        PALOS_VERDES => &[
+            ("PalosVerdes_Fairways", palos_verdes::LINKS),
+            ("PalosVerdes_CliffDive", palos_verdes::BEACH),
+            ("PalosVerdes_Hillside", palos_verdes::HILL),
+            ("PalosVerdes_OceanSweep", palos_verdes::SWEEP),
+        ],
         ODER => &[("OderTwins_BunkerHouse", oder::HALLS), ("OderTwins_RiverRun", oder::RIVER)],
         CAMPUS => &[("CollegeCampus_Loop", campus::COURSE)],
         PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
@@ -2362,6 +2371,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         CAMPUS => ([0.30, 0.55, 0.88], [0.60, 0.62, 0.42], [0.66, 0.60, 0.50]),
         PETRA => ([0.28, 0.52, 0.86], [0.82, 0.60, 0.46], [0.74, 0.46, 0.36]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
+        PALOS_VERDES => ([0.27, 0.51, 0.86], [0.44, 0.56, 0.32], [0.72, 0.62, 0.46]),
         SANTA_MONICA => ([0.28, 0.52, 0.86], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         ODER => ([0.36, 0.56, 0.82], [0.44, 0.55, 0.32], [0.66, 0.65, 0.60]),
         RUDERSDORF => ([0.33, 0.53, 0.82], [0.52, 0.56, 0.38], [0.74, 0.73, 0.69]),
@@ -2380,6 +2390,8 @@ pub fn sun(world: &str) -> Option<Vec3> {
         // late morning: light on the open front towards the river
         ODER => (38.0, 0.78, 0.62),
         CAMPUS => (48.0, -0.62, 0.68),
+        // afternoon, the cliffs in the light
+        PALOS_VERDES => (40.0, -0.62, 0.78),
         // afternoon, over the ocean
         SANTA_MONICA => (44.0, -0.70, 0.71),
         // afternoon, from beyond the left bank
@@ -2400,7 +2412,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         ODER => Some((400.0, 5600.0)),
         CAMPUS => Some((420.0, 7200.0)),
         PARIS => Some((460.0, 6400.0)),
-        SANTA_MONICA => Some((900.0, 13500.0)),
+        SANTA_MONICA | PALOS_VERDES => Some((900.0, 13500.0)),
         _ => None,
     }
 }
@@ -2411,6 +2423,7 @@ fn look(kind: usize) -> usize {
     match WORLDS[kind] {
         ODER => 3,
         SANTA_MONICA => 6,
+        PALOS_VERDES => 7,
         _ => kind,
     }
 }
@@ -2433,7 +2446,7 @@ uniform vec3 FogColor;
 uniform vec2 FogRange;
 uniform vec3 SunDir;
 uniform vec3 SunColor;
-// place 0..6, night 0/1, time
+// place 0..7, night 0/1, time
 uniform vec4 Cfg;
 
 // tiling noise: four independent channels
@@ -2589,6 +2602,101 @@ void main() {
             turf = mix(rock, vec3(0.52, 0.47, 0.28), 0.5);
             loose = mix(vec3(0.84, 0.64, 0.47), vec3(0.72, 0.52, 0.38), mid.x * 0.6 + fine.x * 0.4);
             green = smoothstep(0.62, 0.80, up) * grass;
+        } else if (Cfg.x > 6.5) {
+            // Palos Verdes: mown grass, sand, paths; between them brush, and the cliffs
+            vec2 q = wpos.xz / 1728.0 + 0.5;
+            float in_ = step(0.0005, min(q.x, q.y)) * step(max(q.x, q.y), 0.9995);
+            // what is laid or mown has clean edges, bare earth frays
+            vec4 raw = texture2D(Map, q + (fine.xy - 0.5) * 0.00002);
+            vec4 m = vec4(smoothstep(0.46, 0.54, raw.r), smoothstep(0.46, 0.54, raw.g), smoothstep(0.70, 0.80, raw.b + (fine.x - 0.5) * 0.10), smoothstep(0.14, 0.26, raw.a + (fine.y - 0.5) * 0.10));
+            // slabs are both
+            float slab_ = m.r * m.g;
+            m.r -= slab_;
+            // cut by cut: rough, semi-rough, fairway, the collar of a green, green
+            float semi = smoothstep(0.44, 0.52, raw.a);
+            float fair = smoothstep(0.58, 0.66, raw.a);
+            float ring_ = smoothstep(0.73, 0.79, raw.a);
+            float putt = smoothstep(0.88, 0.95, raw.a);
+            float bare = smoothstep(0.20, 0.44, raw.b + (fine.w - 0.5) * 0.24) * (1.0 - m.b);
+            // brush: sage and buckwheat, straw between them, in spring yellow with mustard
+            vec3 brush = mix(vec3(0.215, 0.225, 0.130), vec3(0.340, 0.325, 0.205), clamp(mid.x * 0.9 + fine.z * 0.7 - 0.30, 0.0, 1.0));
+            brush = mix(brush, vec3(0.150, 0.175, 0.090), smoothstep(0.50, 0.64, mid.w * 0.6 + fine.x * 0.4) * 0.75);
+            brush = mix(brush, vec3(0.500, 0.430, 0.290), smoothstep(0.54, 0.70, mid.z * 0.6 + big.y * 0.4) * 0.55);
+            brush = mix(brush, vec3(0.55, 0.49, 0.14), smoothstep(0.60, 0.74, big.x) * smoothstep(0.42, 0.68, fine.w) * 0.42);
+            brush *= 0.84 + 0.32 * grit.x;
+            vec3 earth = mix(vec3(0.47, 0.37, 0.25), vec3(0.62, 0.51, 0.36), mid.x * 0.6 + big.y * 0.4) * (0.86 + 0.24 * grit.y);
+            // terraces of shale and sandstone, runnels down them
+            float y = wpos.y + (big.x - 0.5) * 5.0 + (mid.x - 0.5) * 2.4 + side.x * 0.02;
+            vec3 cliff = mix(vec3(0.49, 0.385, 0.265), vec3(0.65, 0.535, 0.38), smoothstep(0.25, 0.75, nz(vec2(0.37, y * 0.047)).x * 0.6 + nz(vec2(0.71, y * 0.21)).y * 0.4));
+            cliff *= 1.0 - 0.13 * smoothstep(0.50, 0.75, nz(side * vec2(0.060, 0.012)).w);
+            cliff *= (0.80 + 0.36 * fine.w) * (0.84 + 0.32 * grit.y);
+            float fall = smoothstep(0.86, 0.70, N.y + (mid.y - 0.5) * 0.22);
+            brush = mix(brush, mix(earth, cliff, 0.6), smoothstep(0.93, 0.84, N.y + (mid.z - 0.5) * 0.12) * 0.6);
+            brush = mix(brush, cliff, fall);
+            // the beach: sand above, cobbles below, dark where waves reach
+            float shore = smoothstep(6.5, 3.5, wpos.y + (mid.y - 0.5) * 2.0) * (1.0 - fall * 0.7);
+            vec3 beach = mix(vec3(0.60, 0.53, 0.41), vec3(0.74, 0.67, 0.53), mid.x * 0.5 + fine.y * 0.5);
+            beach = mix(beach, vec3(0.38, 0.36, 0.33) * (0.7 + 0.6 * grit.z), smoothstep(0.44, 0.60, fine.z * 0.6 + mid.w * 0.4) * smoothstep(3.6, 1.6, wpos.y) * 0.75);
+            // dark and smooth as far as the waves run up, white where they are now
+            float run = 0.42 + 0.30 * sin(Cfg.z * 0.42 + big.x * 9.0 + mid.x * 2.0);
+            beach *= mix(vec3(1.0), vec3(0.50, 0.49, 0.50), smoothstep(1.55, 0.95, wpos.y + (mid.z - 0.5) * 0.7));
+            float wash = smoothstep(run + 0.04, run - 0.10, wpos.y) * smoothstep(run - 0.75, run - 0.12, wpos.y);
+            beach = mix(beach, vec3(0.86, 0.88, 0.88), wash * smoothstep(0.34, 0.62, fine.x * 0.6 + grit.y * 0.4) * 0.85);
+            c = mix(brush, earth, bare * (1.0 - fall));
+            c = mix(c, beach, shore);
+            // grass: long, on the fairways in stripes, on the greens in squares
+            float up2 = 1.0 - smoothstep(120.0, 420.0, d);
+            vec2 g = vec2(dot(wpos.xz, vec2(0.966, 0.259)), dot(wpos.xz, vec2(-0.259, 0.966)));
+            vec2 band = smoothstep(vec2(0.46), vec2(0.54), abs(fract(g / vec2(11.0, 11.0)) - 0.5) * 2.0);
+            vec2 cut = smoothstep(vec2(0.40), vec2(0.60), abs(fract(g.yx / 3.2) - 0.5) * 2.0);
+            vec3 rough_ = mix(vec3(0.130, 0.185, 0.080), vec3(0.205, 0.250, 0.115), clamp(mid.z * 0.7 + big.x * 0.5 - 0.10, 0.0, 1.0)) * (0.78 + 0.36 * fine.z) * (0.86 + 0.28 * grit.x);
+            vec3 way = mix(vec3(0.205, 0.285, 0.125), vec3(0.250, 0.335, 0.150), 0.25 + 0.5 * mix(0.5, band.y, 0.35 + 0.65 * up2)) * (0.93 + 0.12 * fine.z);
+            way = mix(way, vec3(0.36, 0.38, 0.19), smoothstep(0.60, 0.80, mid.w * 0.6 + big.y * 0.4) * 0.18);
+            vec3 green_ = mix(vec3(0.290, 0.375, 0.175), vec3(0.308, 0.398, 0.188), mix(0.5, abs(cut.x - cut.y), up2)) * (0.96 + 0.07 * fine.x);
+            // (every cut a little lighter and calmer than the one around it)
+            vec3 lawn = mix(rough_, mix(vec3(0.185, 0.250, 0.110), vec3(0.222, 0.288, 0.128), fine.z * 0.6 + mid.z * 0.4), semi * 0.9);
+            lawn = mix(lawn, way, fair);
+            lawn = mix(lawn, vec3(0.255, 0.335, 0.150) * (0.96 + 0.08 * fine.z), ring_);
+            lawn = mix(lawn, green_, putt);
+            c = mix(c, lawn, m.a);
+            // bunkers: pale sand, raked, a dark lip of earth and grass around it
+            float lip = smoothstep(0.30, 0.55, raw.b) * (1.0 - smoothstep(0.66, 0.92, raw.b)) * smoothstep(8.0, 10.0, wpos.y);
+            vec3 sand = mix(vec3(0.66, 0.61, 0.50), vec3(0.75, 0.70, 0.59), mid.y * 0.5 + fine.x * 0.5);
+            sand *= 1.0 - 0.07 * smoothstep(0.30, 0.70, abs(fract((g.x + 0.8 * mid.x) / 0.22) - 0.5) * 2.0) * close;
+            c = mix(c, sand, m.b * smoothstep(7.0, 9.0, wpos.y));
+            c = mix(c, vec3(0.26, 0.24, 0.13) * (0.8 + 0.4 * fine.y), lip * 0.55);
+            // paths of pale concrete with a cast edge, streets
+            vec3 path = mix(vec3(0.51, 0.45, 0.36), vec3(0.61, 0.545, 0.44), mid.y * 0.5 + fine.x * 0.5) * (0.92 + 0.14 * grit.z);
+            path *= 1.0 - 0.24 * smoothstep(0.66, 0.58, raw.g) * smoothstep(120.0, 40.0, d);
+            // around the clubhouse: slabs in bond, a darker course now and then
+            vec2 sl = vec2(dot(wpos.xz, vec2(0.865, 0.501)), dot(wpos.xz, vec2(-0.501, 0.865))) / vec2(1.2, 0.8);
+            sl.x += 0.5 * mod(floor(sl.y), 2.0);
+            vec2 sj = abs(fract(sl) - 0.5) * vec2(1.2, 0.8) - vec2(0.6, 0.4);
+            float sn = clamp(1.7 - d / 45.0, 0.0, 1.0);
+            vec3 pave = mix(vec3(0.52, 0.45, 0.36), vec3(0.62, 0.55, 0.45), mix(0.5, nz(floor(sl) * vec2(0.137, 0.371)).x, sn) * 0.7 + mid.y * 0.3) * (0.95 + 0.10 * grit.z);
+            pave = mix(pave, vec3(0.45, 0.30, 0.22), step(5.5, mod(floor(sl.y), 7.0)) * 0.55);
+            pave *= 1.0 - 0.30 * smoothstep(-0.022, -0.008, max(sj.x, sj.y)) * sn;
+            path = mix(path, pave, slab_);
+            c = mix(c, path, m.g);
+            vec3 tar = mix(vec3(0.185, 0.182, 0.180), vec3(0.275, 0.270, 0.262), mid.x * 0.6 + 0.4 * fine.y) * (0.92 + 0.16 * grit.z);
+            tar *= 1.0 - 0.24 * smoothstep(0.62, 0.80, fine.w * 0.6 + mid.z * 0.4);
+            c = mix(c, tar, m.r);
+            // (what lies here at Palos Verdes, for the light)
+            // beyond the map: the colours of the photograph
+            vec3 land = texture2D(Signs, wpos.xz / 24000.0 + 0.5).rgb;
+            float near = clamp(1.8 - d / 2200.0, 0.0, 1.0);
+            vec4 t = nz(wpos.xz * 0.0173);
+            vec4 u = nz(wpos.xz * 0.0047 + 0.3);
+            vec3 side_ = pow(land, vec3(1.25)) * 0.80 * (0.86 + 0.28 * t.x + 0.50 * near * (t.y - 0.5));
+            side_ = mix(side_, vec3(0.15, 0.17, 0.09), smoothstep(0.50, 0.66, t.z) * 0.6 * near);
+            side_ = mix(side_, mix(vec3(0.21, 0.22, 0.13), vec3(0.40, 0.35, 0.23), u.x * 0.6 + t.x * 0.4), smoothstep(0.985, 0.94, N.y) * 0.75);
+            c = mix(side_, c, in_);
+            flat_ = 1.0 - in_ * (1.0 - 0.8 * max(max(m.r, m.g), m.a * fair));
+            bump *= 1.0 - flat_;
+            rock = c;
+            turf = c;
+            loose = c;
+            green = 0.0;
         } else if (Cfg.x > 5.5) {
             // Santa Monica: what the picture of the ground says
             vec2 q = wpos.xz / 1728.0 + 0.5;
@@ -3534,6 +3642,7 @@ fn signs_image(kind: usize) -> Image {
     let name = match WORLDS[kind] {
         PARIS => "data/places/ParisSeine_far.png",
         SANTA_MONICA => "data/places/SantaMonica_far.png",
+        PALOS_VERDES => "data/places/PalosVerdes_far.png",
         _ => "data/places/CollegeCampus_signs.png",
     };
     let sheet = std::fs::read(name).ok().and_then(|b| Image::from_file_with_format(&b, None).ok());
@@ -3881,7 +3990,7 @@ mod tests {
             }
             let (_, t, marks, pad, yaw) = enter(w);
             set_active_pad(pad, yaw);
-            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else { 0 });
+            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else { 0 });
             assert_eq!(water_rects(&marks).len(), marks.len(), "{w}: too little blue to count as water");
             assert!(t.h.iter().all(|h| h.is_finite()));
             let p = ACTIVE.with(|a| a.borrow().clone()).unwrap();
@@ -3985,12 +4094,12 @@ mod tests {
 
     /// The finer ground: no step at its rim, hit where it is drawn, and what
     /// stands or is painted on it touches it.
-    /// The shader knows seven places; another one would get the ground of Paris.
+    /// The shader knows eight places; another one would get the ground of Paris.
     #[test]
     fn every_place_has_a_look_of_the_shader() {
         for (kind, w) in WORLDS.iter().enumerate() {
-            assert!(look(kind) < 7, "{w}");
-            assert!(FS.contains("// place 0..6"));
+            assert!(look(kind) < 8, "{w}");
+            assert!(FS.contains("// place 0..7"));
         }
         assert_eq!(WORLDS[look(6)], RUDERSDORF);
     }
@@ -4105,6 +4214,7 @@ mod tests {
                 PETRA => petra::probes(),
                 PARIS => paris::probes(),
                 SANTA_MONICA => santa_monica::probes(),
+                PALOS_VERDES => palos_verdes::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {

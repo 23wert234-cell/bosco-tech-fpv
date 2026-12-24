@@ -509,12 +509,6 @@ static QUARRY_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("da
 static CHINACOURSE_HEIGHT: &[u8] = include_bytes!("../data/chinacourse_height.f32");
 #[cfg(target_arch = "wasm32")]
 static CHINACOURSE_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("data/chinacourse_height.f32"));
-/// Luminy (L_Luminy) landscape: 256x256 f32 metres, fp16 plane at ubulk
-/// offset 9132032.
-#[cfg(not(target_arch = "wasm32"))]
-static LUMINY_HEIGHT: &[u8] = include_bytes!("../data/luminy_height.f32");
-#[cfg(target_arch = "wasm32")]
-static LUMINY_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("data/luminy_height.f32"));
 /// Bilinear sample of an f32 height grid over the same 2 km sheet; (x, sz)
 /// are world coords centred on the basin (sz = z - ZC).
 fn sample_height(grid: &[u8], w: usize, x: f32, sz: f32) -> f32 {
@@ -811,7 +805,6 @@ fn palette_for(world: &str) -> Palette {
         // issue #217: CementFactory is chalk and dust - milky sky, pale
         // limestone ground, bright quarry faces
         "CementFactory" => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
-        "Luminy" => ([0.36, 0.64, 0.90], [0.76, 0.74, 0.64], [0.82, 0.80, 0.74]),
         // issue #217: MegaBando is a derelict mega-site gone back to
         // nature - grey-green overcast, moss and weeds, stained concrete
         "MegaBando" => ([0.52, 0.58, 0.60], [0.44, 0.50, 0.32], [0.52, 0.54, 0.48]),
@@ -836,7 +829,6 @@ fn palette_for(world: &str) -> Palette {
         real: world == "QuarryValley",
         height: match world {
             "ChinaRace" => Some((&*CHINACOURSE_HEIGHT, 512)),
-            "Luminy" => Some((&*LUMINY_HEIGHT, 256)),
             _ => None,
         },
         kind,
@@ -967,7 +959,6 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "Alizol" => (0.5, [0.86, 0.90, 0.92]),
         "Stadium" => (0.5, [0.84, 0.88, 0.94]),
         "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
-        "Luminy" => (0.45, [0.88, 0.92, 0.96]),
         "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
         _ => (0.55, [0.88, 0.91, 0.95]),
     };
@@ -1012,7 +1003,6 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("SanCarlo", "assets/ground_sancarlo.png"),
     ("Stadium", "assets/ground_stadium.png"),
     ("CementFactory", "assets/ground_cement.png"),
-    ("Luminy", "assets/ground_luminy.png"),
     ("ChinaRace", "assets/ground_chinacourse.png"),
     ("Alizol", "assets/ground_alizol.png"),
     ("MegaBando", "assets/ground_megabando.png"),
@@ -1028,6 +1018,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("CollegeCampus", "assets/ground_alpine.png"),
     ("ParisSeine", "assets/ground_alpine.png"),
     ("SantaMonica", "assets/ground_alpine.png"),
+    ("PalosVerdes", "assets/ground_alpine.png"),
 ];
 
 
@@ -1176,7 +1167,7 @@ fn ground_tile_m(world: &str) -> f32 {
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
         "Forges" | "IronMine" | "SanCarlo" => 5.0,
         // grass and dirt fields: clumps of ~10-30 cm
-        "AlpineRide" | "Stadium" | "Luminy" | "MegaBando" => 6.0,
+        "AlpineRide" | "Stadium" | "MegaBando" => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
         "CementFactory" => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
@@ -1196,7 +1187,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 15] = [
+const FREE_WORLDS: [&str; 16] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1212,6 +1203,7 @@ const FREE_WORLDS: [&str; 15] = [
     places::CAMPUS,
     places::PARIS,
     places::SANTA_MONICA,
+    places::PALOS_VERDES,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -6618,7 +6610,7 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
 fn shaft_strength(world: &str, night: bool, sun: Vec3, cam_fwd: Vec3) -> f32 {
     let ok = matches!(
         world,
-        "AlpineRide" | "Fjordland" | "ChinaRace" | "Luminy"
+        "AlpineRide" | "Fjordland" | "ChinaRace"
     );
     if !ok || night || sun.y >= 0.7 {
         return 0.0;
@@ -9310,40 +9302,6 @@ fn chinarace_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, 
     }
 }
 
-/// Luminy identity: modernist Mediterranean campus blocks with sun-louvers,
-/// outdoor sports court, and course-side limestone walls, lamp standards
-/// and pine planters outside the keep-clear band.
-fn luminy_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let lime = Color::new(0.86, 0.84, 0.78, 1.0);
-    let louver = Color::new(0.46, 0.48, 0.52, 1.0);
-    let court = Color::new(0.68, 0.36, 0.26, 1.0);
-    let pine = Color::new(0.16, 0.36, 0.18, 1.0);
-    // modernist campus blocks + outdoor sports court
-    put(out, -84.0, -480.0, 0.0, 24.0, 12.0, 38.0, lime);
-    put(out, -84.0, -480.0, 12.0, 25.0, 1.2, 39.0, louver);
-    put(out, 74.0, -460.0, -0.3, 24.0, 0.4, 38.0, court);
-    // course-side dressing every 85 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 85.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 0.8, 1.4, 8.0, lime);
-            }
-            1 => {
-                put(out, dx, z, 0.0, 0.4, 6.5, 0.4, louver);
-                put(out, dx - sd * 0.5, z, 6.5, 1.2, 0.4, 0.6, lime);
-            }
-            _ => {
-                put(out, dx, z, 0.0, 2.4, 0.8, 2.4, lime);
-                put(out, dx, z, 0.8, 1.8, 2.6, 1.8, pine);
-            }
-        }
-    }
-}
-
 /// Alizol identity: tank farm with catwalk bridges, flare stack with
 /// glowing tip, pipe manifolds, and course-side valve stations and
 /// drum pallets outside the keep-clear band.
@@ -10396,21 +10354,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                 put(&mut out, -50.0 - i as f32 * 6.0, -260.0, 0.0, 1.2, 7.0, 1.2, brick);
             }
             chinarace_dressing(&mut out, &put, prof.corridor);
-        }
-        "Luminy" => {
-            let water = Color::new(0.20, 0.45, 0.55, 1.0);
-            let white = Color::new(0.85, 0.85, 0.83, 1.0);
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
-            put(&mut out, 60.0, -300.0, -0.4, 24.0, 0.3, 16.0, water); // SM_Luminy_Pool_Cylinder
-            put(&mut out, 60.0, -291.0, 0.0, 26.0, 1.0, 1.5, white);
-            put(&mut out, 60.0, -309.0, 0.0, 26.0, 1.0, 1.5, white);
-            put(&mut out, 47.5, -300.0, 0.0, 1.5, 1.0, 18.0, white);
-            put(&mut out, 72.5, -300.0, 0.0, 1.5, 1.0, 18.0, white);
-            put(&mut out, -60.0, -300.0, 0.0, 10.0, 6.0, 10.0, white); // SM_Cylinder_Wall_Pool
-            for i in 0..5 {
-                put(&mut out, -40.0 - i as f32 * 10.0, -360.0, 0.0, 0.4, 2.0, 8.0, conc); // SM_Fence_1
-            }
-            luminy_dressing(&mut out, &put, prof.corridor);
         }
         "SpecialBeef" => {
             specialbeef_dressing(&mut out, &put, prof.corridor);
@@ -19514,7 +19457,7 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Luminy" | "QuarryValley") {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "QuarryValley") {
                 25 * set_post
             } else {
                 0
@@ -19621,7 +19564,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == "WinterMood" {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Luminy" | "QuarryValley") {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "QuarryValley") {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -24307,7 +24250,6 @@ mod all_worlds_identity_tests {
             "Alizol",
             "Stadium",
             "ChinaRace",
-            "Luminy",
         ];
         for w in upgraded {
             let mut pal = palette_for(w);
@@ -24325,7 +24267,6 @@ mod all_worlds_identity_tests {
                 "Alizol" => alizol_dressing(&mut dressing, &put, pal.course.corridor),
                 "Stadium" => stadium_dressing(&mut dressing, &put, pal.course.corridor),
                 "ChinaRace" => chinarace_dressing(&mut dressing, &put, pal.course.corridor),
-                "Luminy" => luminy_dressing(&mut dressing, &put, pal.course.corridor),
                 _ => unreachable!(),
             }
             for l in &dressing {
@@ -24458,7 +24399,7 @@ mod all_worlds_identity_tests {
                 real_ue5_gate_courses += 1;
             }
         }
-        assert_eq!(real_count, 14);
+        assert_eq!(real_count, 13);
         assert!(real_ue5_gate_courses >= 15);
     }
 

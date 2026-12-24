@@ -117,7 +117,7 @@ const BRICKS: [(&str, &str); 4] = [
 /// What the ending wants to know of the ruin and of Paris: where plaster has
 /// come off, what lies on the ground, and slabs laid in bond.
 #[cfg(not(target_arch = "wasm32"))]
-const GROUNDS: [(&str, &str); 9] = [
+const GROUNDS: [(&str, &str); 10] = [
     ("c * (Cfg.x > 4.5 ? 0.70 : 0.42), b.y)", "c * (Cfg.x > 4.5 ? 0.70 : 0.66), b.y)"),
     ("    float lt_brick = 0.0;\n", "    float lt_brick = 0.0;\n    float lt_coat = 1.0;\n    vec2 lt_slab = vec2(0.0);\n"),
     ("        vec2 b = blocks(uv, vec2(0.25, 0.083), d * 2.0);\n        vec3 brick = mix(vec3(0.40, 0.23, 0.16), vec3(0.66, 0.44, 0.31), b.x * 0.6 + fine.w * 0.4);\n        brick = mix(brick, vec3(0.55, 0.51, 0.45), b.y * 0.8);\n", "        vec3 brick = mix(vec3(0.40, 0.23, 0.16), vec3(0.62, 0.40, 0.28), fine.w);\n"),
@@ -125,6 +125,8 @@ const GROUNDS: [(&str, &str); 9] = [
     ("            vec2 j = abs(fract(wpos.xz / vec2(0.8, 0.5)) - 0.5);\n", "            lt_m = m;\n            lt_slab = wpos.xz / vec2(0.8, 0.5);\n            lt_slab.x += 0.5 * mod(floor(lt_slab.y), 2.0);\n            vec2 j = abs(fract(lt_slab) - 0.5);\n"),
     ("            slab *= 1.0 - 0.18 * smoothstep(0.46, 0.49, max(j.x, j.y)) * close;\n", "            slab *= 1.0 - 0.30 * smoothstep(0.46, 0.49, max(j.x, j.y)) * close;\n"),
     ("            vec3 tar = mix(vec3(0.22, 0.22, 0.23), vec3(0.32, 0.32, 0.32)", "            vec3 tar = mix(vec3(0.20, 0.20, 0.20), vec3(0.31, 0.305, 0.295)"),
+    // Palos Verdes: streets, paths, sand and brush, grass
+    ("            // (what lies here at Palos Verdes, for the light)\n", "            lt_m = m;\n            lt_slab = vec2(fall, shore);\n"),
     // Santa Monica: ground, slabs, turf and track
     ("            // what lies here, for the light\n", "            lt_m = m;\n            lt_slab = vec2(dot(wpos.xz, vec2(0.993, -0.116)), dot(wpos.xz, vec2(0.116, 0.993))) / 1.5;\n"),
     ("                // (turf and track, for the light)\n", "                lt_round = edge > 0.0 ? 35.0 : 10.0;\n"),
@@ -570,7 +572,7 @@ impl Lit {
         // an open sea far from the start mirrors no trees; by the Oder all
         // ground is soil, not only what lies above the quarry
         v[21] = fill.extend(match s.pal.world.as_str() {
-            "BlockWorld" => 1.0,
+            "BlockWorld" | crate::places::PALOS_VERDES => 1.0,
             crate::places::ODER => -1.0,
             _ => 0.0,
         });

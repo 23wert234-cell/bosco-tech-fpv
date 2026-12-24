@@ -287,7 +287,6 @@ pub async fn fetch_world(world: &str) {
     files.extend(match world {
         "QuarryValley" => Some("data/quarry_height.f32".to_string()),
         "ChinaRace" => Some("data/chinacourse_height.f32".to_string()),
-        "Luminy" => Some("data/luminy_height.f32".to_string()),
         _ => None,
     });
     if super::places::is(world) {
@@ -299,7 +298,7 @@ pub async fn fetch_world(world: &str) {
     if world == super::places::PARIS {
         files.push(format!("data/places/{world}_far.png"));
     }
-    if world == super::places::SANTA_MONICA {
+    if [super::places::SANTA_MONICA, super::places::PALOS_VERDES].contains(&world) {
         files.extend(["_far.png", "_ground.png"].map(|e| format!("data/places/{world}{e}")));
     }
     fetch(&files, "LOADING WORLD").await;
