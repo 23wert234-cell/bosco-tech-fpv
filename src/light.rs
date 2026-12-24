@@ -465,6 +465,12 @@ impl Lit {
         let _ = size;
     }
 
+    /// Scans, or what is mirrored, are still on their way.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn loading(&self) -> bool {
+        self.active() && (self.reading.is_some() || !self.env_ready)
+    }
+
     pub fn failed(&self) -> bool {
         self.failed
     }
@@ -678,6 +684,8 @@ unsafe fn note_errors() {
         match unsafe { macroquad::miniquad::gl::glGetError() } {
             0 => return,
             0x0505 => FULL.store(true, Relaxed),
+            #[cfg(not(target_arch = "wasm32"))]
+            e if crate::tour::LOUD.load(Relaxed) => eprintln!("tour: GL error {e:#06x} put aside by light.rs"),
             _ => {}
         }
     }
