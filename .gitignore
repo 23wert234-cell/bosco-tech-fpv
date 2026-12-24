@@ -12,3 +12,4 @@ leaderboard.json
 /dist
 /server/target/
 __pycache__/
+/benchmark.txt

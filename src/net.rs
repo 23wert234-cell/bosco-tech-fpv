@@ -145,6 +145,9 @@ impl Profile {
     }
 
     pub fn save(&self) {
+        if crate::light::benching() {
+            return;
+        }
         if let Ok(js) = serde_json::to_string(self) {
             let _ = data_paths("multiplayer.json").iter().any(|p| std::fs::write(p, &js).is_ok());
         }

@@ -829,7 +829,8 @@ impl Bench {
     }
 
     /// One frame took `dt` and `calls` draw calls; true when all is written.
-    pub fn frame(&mut self, dt: f32, calls: u64, world: &str) -> bool {
+    /// `set` are the other settings that count.
+    pub fn frame(&mut self, dt: f32, calls: u64, world: &str, set: &str) -> bool {
         self.t += dt.min(0.25);
         if self.t > Self::WARM {
             self.times.push(dt);
@@ -853,7 +854,7 @@ impl Bench {
         }
         let name = self.card.lock().unwrap().clone();
         let (w, h) = (screen_width(), screen_height());
-        let text = format!("BOSCO TECH FPV {}, map {world}, {w:.0}x{h:.0}\n{name}\n\n{}\n", env!("CARGO_PKG_VERSION"), self.lines.join("\n"));
+        let text = format!("BOSCO TECH FPV {}, map {world}, {w:.0}x{h:.0}\n{name}\n{set}\n\n{}\n", env!("CARGO_PKG_VERSION"), self.lines.join("\n"));
         match std::fs::write("benchmark.txt", &text) {
             Ok(()) => println!("{text}\nwritten to {}", std::env::current_dir().map(|d| d.join("benchmark.txt").display().to_string()).unwrap_or_default()),
             Err(e) => println!("{text}\nbenchmark.txt could not be written: {e}"),
@@ -867,6 +868,11 @@ static SIZE: std::sync::OnceLock<(i32, i32)> = std::sync::OnceLock::new();
 /// How big `--benchmark` wants the window.
 pub fn bench_size() -> Option<(i32, i32)> {
     SIZE.get().copied()
+}
+
+/// `--benchmark` runs: settings, records and the like stay as they are.
+pub fn benching() -> bool {
+    SIZE.get().is_some()
 }
 
 /// "1920x1080"

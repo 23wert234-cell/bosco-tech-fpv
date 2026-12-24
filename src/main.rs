@@ -3567,7 +3567,9 @@ fn migrate_opts(v: &mut serde_json::Value) -> Option<(Opts, Vec<String>)> {
     if let (Some(obj), Some(dobj)) = (v.as_object_mut(), def.as_object()) {
         for (k, dv) in dobj {
             if !matches!(obj.get(k), Some(x) if !x.is_null()) {
-                obj.insert(k.clone(), dv.clone());
+                // a light somebody chose before this key existed stays chosen
+                let chosen = k == "rt_auto" && obj.get("rt").is_some_and(|rt| *rt != dobj["rt"]);
+                obj.insert(k.clone(), if chosen { false.into() } else { dv.clone() });
                 migrated.push(k.clone());
             }
         }
@@ -3592,7 +3594,7 @@ fn load_opts() -> Option<Opts> {
                 "options: migrated missing key(s) {} -> schema v{OPTIONS_VERSION}",
                 migrated.join(", ")
             );
-            if let Ok(js) = serde_json::to_string(&o) {
+            if let Some(js) = serde_json::to_string(&o).ok().filter(|_| !light::benching()) {
                 let _ = std::fs::write(&p, js);
             }
         }
@@ -3602,6 +3604,9 @@ fn load_opts() -> Option<Opts> {
 }
 
 fn save_opts(o: &Opts) {
+    if light::benching() {
+        return;
+    }
     if let Ok(js) = serde_json::to_string(o) {
         for p in data_paths("options.json") {
             if std::fs::write(&p, &js).is_ok() {
@@ -4223,6 +4228,9 @@ fn load_ghost(course: &str) -> Option<Ghost> {
 }
 
 fn save_ghost(g: &Ghost) {
+    if light::benching() {
+        return;
+    }
     if let Ok(js) = serde_json::to_string(g) {
         for p in data_paths(&ghost_name(&g.course)) {
             if std::fs::write(&p, &js).is_ok() {
@@ -4418,6 +4426,9 @@ fn load_board() -> Leaderboard {
 }
 
 fn save_board(b: &Leaderboard) {
+    if light::benching() {
+        return;
+    }
     if let Ok(js) = serde_json::to_string_pretty(b) {
         for p in data_paths("leaderboard.json") {
             if std::fs::write(&p, &js).is_ok() {
@@ -13914,6 +13925,8 @@ async fn main() {
     let mut set_rt = od.rt;
     let mut set_rt_auto = true;
     let mut watch = light::Watch::default();
+    // what it lowered, and how long to say so
+    let mut slow_note = (String::new(), 0.0f32);
     let mut bench = std::env::args().any(|a| a == "--benchmark").then(light::Bench::new).filter(|_| light::ON);
     let mut set_gfx = od.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
     let mut set_foliage = od.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
@@ -15511,7 +15524,7 @@ async fn main() {
         }
         updates.frame();
         if menu {
-            updates.quiet_check(set_update_check);
+            updates.quiet_check(set_update_check && !light::benching());
         }
         #[cfg(not(target_arch = "wasm32"))]
         if updates.leaving() {
@@ -18151,19 +18164,20 @@ async fn main() {
         if let Some(b) = &mut bench {
             set_rt = b.rt;
             let calls = macroquad::models::DRAW_CALLS.swap(0, std::sync::atomic::Ordering::Relaxed);
-            if b.frame(get_frame_time(), calls, &cur_pal.world) {
+            let set = format!("render scale {:.2}x, analog VTX {}, foliage {}, grass {}, view distance {}", RENDER_SCALES[set_rscale], if set_vtx { "on" } else { "off" }, QUALITY_TIER_NAMES[set_foliage], nature::GRASS_NAMES[set_grass], VIEW_DIST_NAMES[set_vdist]);
+            if b.frame(get_frame_time(), calls, &cur_pal.world, &set) {
                 std::process::exit(0);
             }
         } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt) + (set_rscale == 1) as usize, FPS_CAPS[set_fps]) {
             // fewer dots only when there is no light left to save on
             if light::level(set_rt) > 0 {
                 set_rt -= 1;
-                mp_notice_txt = format!("SLOW: RT LIGHTING NOW {}  -  OPTIONS, VIDEO", RT_QUALITY_NAMES[set_rt]);
+                slow_note.0 = format!("SLOW: RT LIGHTING NOW {}  -  OPTIONS, VIDEO", RT_QUALITY_NAMES[set_rt]);
             } else {
                 set_rscale = 0;
-                mp_notice_txt = format!("SLOW: RENDER SCALE NOW {:.2}x  -  OPTIONS, VIDEO", RENDER_SCALES[set_rscale]);
+                slow_note.0 = format!("SLOW: RENDER SCALE NOW {:.2}x  -  OPTIONS, VIDEO", RENDER_SCALES[set_rscale]);
             }
-            mp_notice_t = 4.0;
+            slow_note.1 = 5.0;
             save_now!();
         }
         if light::FULL.swap(false, std::sync::atomic::Ordering::Relaxed) && set_rt > 1 && bench.is_none() {
@@ -19751,6 +19765,14 @@ async fn main() {
             let mode_lbl = if drone.acro { "A C R O" } else { "A N G L" };
             let rpm_k = if is_wing(set_drone_class) { wing::wing(set_drone_class).rpm_k } else { 1.0 };
             hud_text(&format!("{mode_lbl}  RPM {}", (drone.rpm * rpm_k) as u32), wx, wy, 24.0, c);
+        }
+        if menu {
+            slow_note.1 = 0.0;
+        }
+        if slow_note.1 > 0.0 {
+            slow_note.1 -= dt;
+            let nw = measure_text(&slow_note.0, None, 22, 1.0).width;
+            hud_text(&slow_note.0, (sw - nw) * 0.5, sh * 0.26, 22.0, Color::new(1.0, 0.72, 0.25, (slow_note.1 / 0.5).clamp(0.0, 1.0)));
         }
         if !drone.armed && !menu && !drone.finished {
             let warn = if touch::on() { "THROTTLE DOWN, THEN TAP ARM".to_string() } else { format!("DISARMED · PRESS [{}] TO ARM", key_name(key_from_code(binds.arm))) };
@@ -21491,6 +21513,14 @@ mod tests {
         assert!(migrated.contains(&"minimap".to_string()));
         assert!(migrated.contains(&"version".to_string()));
         assert!(!migrated.contains(&"wind".to_string()));
+    }
+
+    #[test]
+    fn a_light_chosen_in_an_older_file_is_not_lowered() {
+        for (js, auto) in [(r#"{"rt":3}"#, false), (r#"{"rt":2}"#, true), (r#"{"wind":1}"#, true), (r#"{"rt":3,"rt_auto":true}"#, true)] {
+            let (o, _) = migrate_opts(&mut serde_json::from_str(js).unwrap()).unwrap();
+            assert_eq!(o.rt_auto, Some(auto), "{js}");
+        }
     }
 
     #[test]
