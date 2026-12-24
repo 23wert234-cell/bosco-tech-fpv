@@ -8,9 +8,10 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 What you get:
 
 - 23 maps: racing circuits and freestyle spots based on real locations, plus
-  Block World, a map made of one-metre blocks, six real places built from
+  Block World, a map made of one-metre blocks, seven real places built from
   open survey data: the Landwasser Viaduct, the cliffs of Étretat, Petra, the
-  ruined works of Rüdersdorf, a power station by the Oder and Paris around the Eiffel Tower, and a made-up college campus
+  ruined works of Rüdersdorf, a power station by the Oder, Paris around the
+  Eiffel Tower, and Bosco Tech, a high school campus
   ([how they were made, and credits](docs/PLACES.md))
 - 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes

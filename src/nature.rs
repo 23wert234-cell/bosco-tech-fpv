@@ -730,6 +730,50 @@ fn leaf_color(sp: Species, pal: &Palette, h1: f32, h2: f32, age: f32) -> [f32; 3
     [base[0] * k + warm, base[1] * k + warm * 0.4, base[2] * k]
 }
 
+/// A high crown like a fan on many stems that part near the ground, with gaps
+/// one sees the sky through: `h` high, `wide` from the middle to the edge.
+fn fan_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: usize, detail: bool) {
+    let mut rng = Rng::new((p.x * 91.7) as i32 as u32 ^ ((p.z * 57.3) as i32 as u32).rotate_left(16));
+    let bark = [0.62, 0.55, 0.48];
+    // the same number near and far, or the leaves of the missing ones would float
+    let stems = 11;
+    let w = h * 0.012;
+    let mut lobes = Vec::new();
+    for k in 0..stems {
+        let a = k as f32 * 2.39996;
+        // the ones in the middle go up, the outer ones lean out and stay lower
+        let out = ((k as f32 + 0.6) / stems as f32).sqrt();
+        let d = Vec3::new(a.cos(), 0.0, a.sin());
+        let tip = p + d * wide * 0.80 * out + Vec3::Y * h * (0.93 - 0.36 * out.powi(3)) * rng.range(0.95, 1.0);
+        let low = p + d * h * 0.02 + Vec3::Y * h * 0.10;
+        let mid = p + d * wide * 0.42 * out + Vec3::Y * h * 0.42;
+        g.tube(&[(p - Vec3::Y * 0.5, w * 1.5), (low, w), (mid, w * 0.62), (mid.lerp(tip, 0.55), w * 0.34), (tip, w * 0.08)], if detail { 5 } else { 3 }, CELL_BARK, bark, 0.06);
+        for t in [0.30, 0.62, 0.95] {
+            let side = Vec3::new(rng.f() - 0.5, 0.25 * (rng.f() - 0.5), rng.f() - 0.5) * wide * 0.32;
+            let c = mid.lerp(tip, t) + side + d * wide * 0.10 * out;
+            if detail {
+                g.tube(&[(mid.lerp(tip, t * 0.7), w * 0.26), (c, w * 0.06)], 3, CELL_BARK, bark, 0.10);
+            }
+            lobes.push((c, wide * rng.range(0.19, 0.30)));
+        }
+    }
+    let heart = p + Vec3::Y * h * 0.58;
+    let size = wide * 0.150 * (240.0 / cards.max(1) as f32).powf(0.42).min(1.7);
+    for k in 0..cards {
+        let (c, lr) = lobes[k % lobes.len()];
+        let dir = Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5).normalize_or(Vec3::Y);
+        let at = c + dir * lr * rng.range(0.25, 0.80);
+        let face = (dir + Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 1.3).normalize_or(Vec3::Y);
+        let u = face.cross(if face.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+        let v = u.cross(face);
+        let n = ((at - heart).normalize_or(Vec3::Y) + Vec3::Y * 0.35).normalize();
+        let up = ((at.y - p.y) / h).clamp(0.0, 1.0);
+        let col = leaf.map(|c| c * (0.52 + 0.52 * up) * rng.range(0.86, 1.16));
+        let sz = size * rng.range(0.75, 1.2);
+        g.card(at, u * sz, v * sz, if k % 2 == 0 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.50), n);
+    }
+}
+
 /// Tree models span the collision shape in `Obstacle::effective_radius`:
 /// bare trunk below, crown of radius ~r up to `height_k * r`.
 fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: bool) {
@@ -738,12 +782,16 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
     let h1 = vn_hash(p.x * 0.13, p.z * 0.17, 5.3);
     let h2 = vn_hash(p.x * 0.29, p.z * 0.11, 8.1);
     let mut rng = Rng::new((p.x * 91.7) as i32 as u32 ^ ((p.z * 57.3) as i32 as u32).rotate_left(16));
-    let leaf = leaf_color(o.sp, pal, h1, h2, age);
+    let leaf = crate::places::bloom(p.x, p.z).unwrap_or_else(|| leaf_color(o.sp, pal, h1, h2, age));
     let white = [0.95, 0.97, 1.0];
     let mix = |a: [f32; 3], b: [f32; 3], k: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k);
     let sides = if detail { 7 } else { 4 };
     let tau = std::f32::consts::TAU;
     match o.sp {
+        Species::Broadleaf if crate::places::fan(p.x, p.z).is_some() => {
+            let (h, wide, fill) = crate::places::fan(p.x, p.z).unwrap_or((r * 3.6, r, 1.0));
+            fan_tree(g, p, (h, wide), leaf, (cards as f32 * 2.6 * fill) as usize, detail);
+        }
         Species::Broadleaf => {
             let bark = [0.95, 0.92, 0.88].map(|c| c * (0.80 + 0.3 * h2));
             let bend = Vec3::new((h1 - 0.5) * r * 0.35, 0.0, (h2 - 0.5) * r * 0.35);
@@ -929,6 +977,9 @@ fn impostor(g: &mut Geo, base: Vec3, r: f32, h: f32, sp: Species, col: [f32; 3],
 /// Outer-world scenery tree: the same side views the far LOD uses.
 pub fn outer_tree(g: &mut Geo, x: f32, y: f32, z: f32, r: f32, h: f32, sp: Species, pal: &Palette) {
     let h1 = vn_hash(x * 0.13, z * 0.17, 5.3);
+    if let (Some((h, wide, fill)), Some(leaf)) = (crate::places::fan(x, z), crate::places::bloom(x, z)) {
+        return fan_tree(g, Vec3::new(x, y, z), (h, wide), leaf, (240.0 * fill) as usize, true);
+    }
     let col = leaf_color(sp, pal, h1, vn_hash(x * 0.29, z * 0.11, 8.1), h1);
     impostor(g, Vec3::new(x, y, z), r, h, sp, col, h1 * 3.0);
 }
@@ -1017,7 +1068,7 @@ pub fn build_scatter(obstacles: &[Obstacle], pal: &Palette, terr: &Terrain, tier
             let far = track(&mut trees, &mut |g| {
                 let age = tree_age_at(o.p.x, o.p.z);
                 let (h1, h2) = (vn_hash(o.p.x * 0.13, o.p.z * 0.17, 5.3), vn_hash(o.p.x * 0.29, o.p.z * 0.11, 8.1));
-                let col = if o.sp == Species::DeadTree { [0.9, 0.9, 0.9] } else { leaf_color(o.sp, pal, h1, h2, age) };
+                let col = if o.sp == Species::DeadTree { [0.9, 0.9, 0.9] } else { crate::places::bloom(o.p.x, o.p.z).unwrap_or_else(|| leaf_color(o.sp, pal, h1, h2, age)) };
                 impostor(g, o.p, o.r, o.r * o.sp.height_k(), o.sp, col, h1 * 3.0);
             });
             if SHADOW_DIST[tier] > 0.0 {
@@ -1162,8 +1213,8 @@ pub struct LawnRing {
     card: f32,
 }
 pub const LAWN: [LawnRing; 2] = [
-    LawnRing { side: 8.0, density: [0.0, 0.0, 5.0, 8.0, 18.0], reach: [0.0, 0.0, 15.0, 22.0, 34.0], card: 0.14 },
-    LawnRing { side: 4.0, density: [0.0, 0.0, 55.0, 95.0, 140.0], reach: [0.0, 0.0, 6.5, 8.5, 12.0], card: 0.06 },
+    LawnRing { side: 8.0, density: [0.0, 4.0, 10.0, 15.0, 22.0], reach: [0.0, 16.0, 25.0, 34.0, 52.0], card: 0.11 },
+    LawnRing { side: 4.0, density: [0.0, 36.0, 75.0, 115.0, 160.0], reach: [0.0, 6.5, 8.2, 10.0, 14.0], card: 0.05 },
 ];
 
 /// What the ground scatter has to respect.
@@ -1283,11 +1334,15 @@ fn build_turf(ctx: &GroundCtx, r: &mut Rng, (x0, z0): (f32, f32), size: f32, n: 
         let up = ctx.terr.normal(x, z);
         let h = t.blade * (1.0 + t.uneven * (1.3 * tall - 0.55));
         let w = card * (0.7 + 0.6 * tone) * if t.blade < 0.02 { 0.45 } else if t.uneven < 0.6 { 1.0 } else { 1.7 };
-        let shade = (0.42 + 0.58 * lit(x, z)) * (0.88 + 0.24 * tone);
+        let shade = (0.42 + 0.58 * lit(x, z)) * (0.94 + 0.12 * tone);
         // (a nap shows more of its feet)
         let k = if t.blade < 0.02 { 1.25 } else { 1.0 };
         let hi = t.color.map(|c| c * 1.95 * k * shade);
-        let lo = t.color.map(|c| c * 1.15 * k * shade);
+        // the feet of mown grass are the ground, or each card would stand out
+        let mown = t.uneven < 0.6 && t.blade >= 0.02;
+        let lo = t.color.map(|c| c * if mown { 1.62 } else { 1.15 } * k * shade);
+        // and its blades spread from there
+        let (narrow, wide) = if mown { (0.55, 1.10) } else { (1.0, 1.0) };
         // which half of the picture, and how much of its width
         let (v0, v1) = if t.uneven < 0.6 { (6.0, 123.0) } else { (134.0, 251.0) };
         let long = w / h.max(0.01) * 0.5 * (v1 - v0) / 117.0;
@@ -1299,12 +1354,12 @@ fn build_turf(ctx: &GroundCtx, r: &mut Rng, (x0, z0): (f32, f32), size: f32, n: 
             let p = p + Vec3::new(a.sin(), 0.0, -a.cos()) * (w * (k as f32 * 1.6 - 0.8));
             // the root line follows a slope
             let u = u - Vec3::Y * (u.dot(up) / up.y.max(0.3));
-            let lean = Vec3::new(-a.sin(), 0.0, a.cos()) * h * (if k == 0 { 0.65 } else { -0.70 } - 0.4 * (tone - 0.5));
+            let lean = Vec3::new(-a.sin(), 0.0, a.cos()) * h * (if size < CHUNK { 0.5 * (tone - 0.5) } else if k == 0 { 0.65 } else { -0.70 } - 0.4 * (tone - 0.5));
             // short blades hardly give way to the wind
             let sway = (h * 2.4).min(0.55);
             let (foot, top) = (p - Vec3::Y * 0.004, Vec3::Y * h + lean);
             let b = g.v.len() as u32;
-            for (at, u, v, c, s) in [(foot - u, 0.0, v1, lo, 0.0), (foot + u, long, v1, lo, 0.0), (foot + u + top, long, v0, hi, sway), (foot - u + top, 0.0, v0, hi, sway)] {
+            for (at, u, v, c, s) in [(foot - u * narrow, 0.0, v1, lo, 0.0), (foot + u * narrow, long, v1, lo, 0.0), (foot + u * wide + top, long, v0, hi, sway), (foot - u * wide + top, 0.0, v0, hi, sway)] {
                 g.vert(at, vec2(u + (tone + k as f32 * 0.37) * 7.0, v / CELL as f32), rgba(c, s), up);
             }
             g.i.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
@@ -1509,7 +1564,7 @@ impl Grass {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (d, c) in near {
             // thin out with distance: a full field reads the same from afar
-            let keep = if self.ring.is_some() { (1.1 - d / far).clamp(0.15, 1.0) } else { (1.15 - 0.85 * d / far).clamp(0.3, 1.0) };
+            let keep = if self.ring.is_some() { (1.15 - d / far).clamp(0.25, 1.0) } else { (1.15 - 0.85 * d / far).clamp(0.3, 1.0) };
             // whole plants only: every one is made of 6-index cards, in
             // pairs or triples, so a multiple of 36 ends between plants
             let n = ((c.n as f32 * keep) as i32 / 36 * 36).max(36).min(c.n);
@@ -1898,6 +1953,8 @@ pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
                 BlendFactor::Value(BlendValue::SourceAlpha),
                 BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
             )),
+            // (the picture stays opaque, as with the leaves)
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
             ..Default::default()
         },
         uniforms: vec![
@@ -1934,6 +1991,8 @@ pub fn load_shadow_material() -> Option<Material> {
                 BlendFactor::Value(BlendValue::SourceAlpha),
                 BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
             )),
+            // (the picture stays opaque, as with the leaves)
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
             ..Default::default()
         },
         uniforms: vec![UniformDesc::new("CamPos", UniformType::Float3), UniformDesc::new("Shade", UniformType::Float2)],
@@ -2110,7 +2169,7 @@ mod tests {
             // lawn, outfield and football field are green, more so with quality
             for (x, z) in [(113.0, -46.0), (-20.0, 130.0), (-41.0, -80.0)] {
                 let n: Vec<usize> = (0..5).map(|q| at(x, z, ring, q).v.len()).collect();
-                assert!(n[1] == 0 && n[1..].windows(2).all(|w| w[0] < w[1]), "{x} {z}: {n:?}");
+                assert!(n[0] == 0 && n.windows(2).all(|w| w[0] < w[1]), "{x} {z}: {n:?}");
             }
             // car park, track, infield, a roof
             for (x, z) in [(6.0, -199.5), (-8.0, -66.0), (30.0, -30.0), (90.0, 28.0)] {

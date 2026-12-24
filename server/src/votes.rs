@@ -14,6 +14,9 @@ pub const MAPS: [&str; 23] = [
 /// it is never the same map online, nor in records and ghosts.
 pub const REMADE: &[(&str, &str)] = &[("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine"), ("OderTwins", "OderPowerhouse")];
 
+/// Maps the menus call otherwise than files, servers and records do.
+const SHOWN: &[(&str, &str)] = &[("CollegeCampus", "Bosco Tech")];
+
 /// What a map is called today, for names in saved files and settings.
 pub fn name_now(map: &str) -> &str {
     REMADE.iter().find(|r| r.0 == map).map_or(map, |r| r.1)
@@ -22,7 +25,7 @@ pub fn name_now(map: &str) -> &str {
 /// The name the menus show.
 #[allow(dead_code)]
 pub fn name_shown(map: &str) -> &str {
-    REMADE.iter().find(|r| r.1 == map).map_or(map, |r| r.0)
+    REMADE.iter().map(|r| (r.1, r.0)).chain(SHOWN.iter().copied()).find(|r| r.0 == map).map_or(map, |r| r.1)
 }
 
 /// Is this map offered in this mode (0 racing, 1 freestyle, 2 Kamikaze,
@@ -153,6 +156,15 @@ mod tests {
             assert_eq!(v.current, *new);
         }
         assert_eq!((name_now("Nowhere"), name_shown("Nowhere")), ("Nowhere", "Nowhere"));
+    }
+
+    #[test]
+    fn the_school_is_shown_by_its_name_only() {
+        assert_eq!((name_shown("CollegeCampus"), name_now("CollegeCampus")), ("Bosco Tech", "CollegeCampus"));
+        assert!(MAPS.iter().all(|m| !name_shown(m).contains("College") && !name_shown(m).is_empty()));
+        let mut v = VoteState::new(7, 0);
+        v.start_on("CollegeCampus");
+        assert_eq!(v.current, "CollegeCampus");
     }
 
     #[test]
