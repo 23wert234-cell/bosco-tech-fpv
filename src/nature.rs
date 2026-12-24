@@ -63,7 +63,6 @@ pub fn biome(world: &str) -> Biome {
         "ChinaRace" => b(0.92, 0.28, lush, straw, 0.15, 0.10, 220, 100, 55.0, pond),
         "IronMine" => b(0.20, 0.38, olive, straw, 0.60, 0.02, 200, 80, 50.0, [0.20, 0.20, 0.33]),
         "SpecialBeef" => b(0.96, 0.44, meadow, straw, 0.25, 0.18, 240, 120, 60.0, pond),
-        "OderTwins" => b(0.45, 0.40, meadow, straw, 0.45, 0.10, 260, 150, 75.0, pond),
         // the sea and the rivers are already there
         places::LANDWASSER => b(0.96, 0.44, lush, straw, 0.16, 0.30, 380, 0, 0.0, pond),
         places::ETRETAT => b(0.97, 0.42, meadow, straw, 0.34, 0.16, 260, 0, 0.0, [0.07, 0.27, 0.31]),

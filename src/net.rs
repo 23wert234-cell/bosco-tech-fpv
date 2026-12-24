@@ -1820,10 +1820,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dogfight_menu_leaves_out_the_campus() {
+    fn dogfight_menu_leaves_out_the_peaceful_maps() {
         let maps = Profile::arenas();
-        assert_eq!(maps.len(), crate::local::MAPS.len() - 1);
-        assert!(!maps.contains(&"CollegeCampus") && crate::local::MAPS.contains(&"CollegeCampus"));
+        assert_eq!(maps.len(), crate::local::MAPS.len() - crate::local::PEACEFUL.len());
+        assert!(crate::local::PEACEFUL.iter().all(|m| !maps.contains(m) && crate::local::MAPS.contains(m)));
     }
 
     #[test]

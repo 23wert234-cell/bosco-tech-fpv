@@ -2188,7 +2188,7 @@ pub fn obstacles() -> Option<Vec<Obstacle>> {
 /// a table, so that all games of a room have the same ones.
 pub fn park(targets: &mut [KamiTarget], terr: &Terrain) {
     let Some(kind) = with(|p| p.kind) else { return };
-    // (the row of the campus is empty: it is closed to this mode)
+    // (rows are empty where this mode is not offered)
     for (t, &(x, z, r)) in targets.iter_mut().zip(ROUNDS.get(kind).copied().unwrap_or(&[])) {
         t.center = Vec3::new(x as f32, 0.0, z as f32);
         t.center.y = terr.height(t.center.x, t.center.z);
@@ -3712,7 +3712,7 @@ mod tests {
                     // not on the quays, on the road or between the feet of the tower
                     || (p.kind == 5 && (y < 0.3 || p.plan.shape.dust(a.x, a.y).is_none_or(|d| d < 0.08) || a.distance(vec2(0.0, -150.0)) < 95.0))
                     // (not through halls: only a few points of a round are looked at)
-                    || (matches!(p.kind, 3 | 6) && (y < if p.kind == 3 { 1.0 } else { -1.45 } || p.tris.hit(q + Vec3::Y * 1.2, Vec3::new(b.x, z + 1.2, b.y)).is_some() || p.tris.below(a.x, a.y, 1e6, true).is_some_and(|t| t > y + 0.5)))
+                    || (p.kind == 3 && (y < 1.0 || p.tris.hit(q + Vec3::Y * 1.2, Vec3::new(b.x, z + 1.2, b.y)).is_some() || p.tris.below(a.x, a.y, 1e6, true).is_some_and(|t| t > y + 0.5)))
                     || trees && p.plan.trees.iter().any(|t| vec2(t.0.x, t.0.z).distance(a) < t.1 * 0.7 + 1.0)
             })
         })
@@ -3765,7 +3765,7 @@ mod tests {
             }
             let mut terr = Terrain { h: p.ground.clone() };
             let mut l = spawn_kamikaze_targets(active_pad().0, &terr, 5);
-            let wet = |q: Vec3| p.streams(q) || p.kind == 1 && q.y < 1.0 || p.kind == 3 && q.y < -0.5 || p.kind == 6 && q.y < -1.6 || p.kind == 5 && q.y < -5.0;
+            let wet = |q: Vec3| p.streams(q) || p.kind == 1 && q.y < 1.0 || p.kind == 3 && q.y < -0.5 || p.kind == 5 && q.y < -5.0;
             for _ in 0..600 {
                 step_kamikaze_targets(&mut l, &terr, 0.1);
                 for t in &l {

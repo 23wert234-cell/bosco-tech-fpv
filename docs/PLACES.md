@@ -118,7 +118,8 @@ The power station was built from 1943 to 1945 by Jewish forced labourers and
 prisoners of war. It never went into regular service; its machines and steel halls were taken
 down as reparations. Around it lay one of the bridgeheads on the Oder in 1945,
 where very many died. What is left is a listed monument. The map shows the ruin
-only and is no invitation to enter it.
+only and is no invitation to enter it. It is for racing and freestyle: votes, menus
+and servers don't offer it for Kamikaze or Dogfight.
 
 - From data: ground (laser survey, 1 m, sampled at 2 m); outline, floors and
   roofs of the two long houses with the holes in them, the pump house and the
