@@ -40,7 +40,7 @@ pub fn patch(_: Kind, vs: &str, fs: &str) -> (String, String) {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
-    const CHUNK: &str = include_str!("light/chunk.glsl");
+    let chunk = include_str!("light/chunk.glsl").replace("//WEAR\n", include_str!("light/wear.glsl"));
     let (from, tail) = match kind {
         Kind::Fog => ("    float night_k = (RtCfg.z", include_str!("light/fog.glsl")),
         Kind::Leaf => ("    float night_k = (RtCfg.z", include_str!("light/leaf.glsl")),
@@ -54,6 +54,8 @@ pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
     if kind == Kind::Place {
         // bricks come from a scan now, not drawn course by course
         fs = fs.replace("    float wash = 0.0;\n", "    float wash = 0.0;\n    float lt_brick = 0.0;\n");
+        // no edge between grass and paving is a ruled line
+        fs = fs.replace("texture2D(Map, q))", "texture2D(Map, q + (vec2(mid.y, mid.z) + vec2(fine.x, fine.z) * 0.5 - 0.75) * (Cfg.x > 4.5 ? 0.0004 : 0.0016)))");
         for (a, b) in BRICKS.into_iter().chain(NOISES) {
             assert!(fs.contains(a), "the shader has the old lines");
             fs = fs.replace(a, b);
@@ -76,7 +78,7 @@ pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
             .replace("texture2D(", "texture(")
             .replace("gl_FragColor", "LtOut")
     };
-    let fs = format!("{}out highp vec4 LtOut;\nprecision highp float;\n{CHUNK}\n{}", &fs[..main], &fs[main..]);
+    let fs = format!("{}out highp vec4 LtOut;\nprecision highp float;\n{chunk}\n{}", &fs[..main], &fs[main..]);
     let (vs, fs) = (modern(vs, "out"), modern(&fs, "in"));
     (vs, fs)
 }
@@ -635,7 +637,7 @@ void main() {
 
 /// Files in assets/scan, in the order of the numbers in chunk.glsl.
 #[cfg(not(target_arch = "wasm32"))]
-const SCANS: [&str; 14] = [
+const SCANS: [&str; 15] = [
     "asphalt_04",
     "concrete_floor_02",
     "painted_plaster_wall",
@@ -651,6 +653,8 @@ const SCANS: [&str; 14] = [
     // twigs instead of painted leaves, see tools/leaf_pack.py
     "leaves",
     "bark_brown_02",
+    // no scan, see tools/age_pack.py
+    "age",
 ];
 
 /// The picture at half its size.
@@ -862,6 +866,9 @@ mod tests {
             let b = std::fs::read(format!("assets/scan/{name}.jpg")).unwrap();
             let (w, h, px) = crate::jpeg::decode(&b).expect(name);
             assert_eq!((w, h), (1024, 1024), "{name}");
+            if name == "age" {
+                continue;
+            }
             if name == "leaves" {
                 // outline in green: neither empty nor a full square
                 let full = px.chunks(4).filter(|p| p[1] > 100).count() as f32 / (1024.0 * 1024.0);

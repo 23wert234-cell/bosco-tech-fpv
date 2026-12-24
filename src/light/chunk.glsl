@@ -218,6 +218,7 @@ vec3 lt_tex2(float which, vec2 p, vec2 dx, vec2 dy, float wide, float patch_) {
 #define LT_TILES 11.0
 #define LT_LEAVES 12.0
 #define LT_BARK 13.0
+#define LT_AGE 14.0
 
 // twigs of a scan in the cells of the painted atlas they stand for
 vec4 lt_leaves(sampler2D old, vec2 uv) {
@@ -239,10 +240,11 @@ vec4 lt_leaves(sampler2D old, vec2 uv) {
     return textureGrad(old, uv, dx * 0.5, dy * 0.5);
 }
 
+//WEAR
 // N0 is the face, N the same with its relief; V runs from the eye
 vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, float ao) {
     float up = 0.5 + 0.5 * N.y;
-    float open = lt_open(P, N0) * ao;
+    float open = (lt_seen < 0.0 ? lt_open(P, N0) : lt_seen) * ao;
     float nl = clamp(dot(N, LtDir), 0.0, 1.0);
     float face = smoothstep(0.0, 0.10, dot(N0, LtDir));
     float sun = nl * face > 0.0 ? lt_sun(P, N0) * face : 0.0;

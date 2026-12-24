@@ -23,6 +23,7 @@
         alb *= mix(1.0, t.x, 0.65 * k);
         vec3 a = steep && abs(N0.x) > abs(N0.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
         N = normalize(N + (a * t.y - (steep ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)) * t.z) * (0.8 * k));
+        if (!steep) lt_wear(LtSoil, alb, N, rough, N0, wpos, d, 1.0);
     }
 #elif defined(WALL)
     if (LtHasMat > 0.5 && d < 90.0 && glass < 0.05) {
@@ -35,6 +36,8 @@
             alb *= mix(1.0, t.x, 0.6 * k);
             N = normalize(N + (along * t.y - (up > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0)) * t.z) * (0.6 * k));
         }
+        // (runs and splashes are in the old wall already)
+        if (kind < 8.5) lt_wear(which > -0.5 ? which : LT_BRICK, alb, N, rough, N0, wpos, d, 0.6);
     }
 #endif
     if (RtCfg.x >= 0.5) {

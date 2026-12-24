@@ -5,8 +5,8 @@
     // scanned materials
     // the painted relief is coarse; a low sun would turn it into spots
     M = normalize(mix(N, M, 0.25 + 0.35 * clamp(LtDir.y * 1.5, 0.0, 1.0)));
+    float which = -1.0;
     if (LtHasMat > 0.5 && gloss < 0.2 && flat_ < 0.5) {
-        float which = -1.0;
         float wide = 2.0;
         // how much of its brightness and of its relief
         vec2 k = vec2(1.0, 1.0);
@@ -20,7 +20,9 @@
                 if (c.g > c.r * 0.98) alb *= LtLawn;
                 vec2 q = wpos.xz / 512.0 + 0.5;
                 if (min(q.x, q.y) > 0.002 && max(q.x, q.y) < 0.998) {
-                    vec4 m = smoothstep(0.30, 0.70, texture2D(Map, q));
+                    vec4 m = smoothstep(0.30, 0.70, texture2D(Map, q + (vec2(mid.y, mid.z) + vec2(fine.x, fine.z) * 0.5 - 0.75) * 0.0016));
+                    // two metres around: is there a path?
+                    if (d < 60.0) lt_edge = min(dot(textureLod(Map, q, 3.0).rg, vec2(1.0)) * 2.0, 1.0);
                     vec2 f = wpos.xz - vec2(-41.0, -83.7);
                     f = vec2(dot(f, vec2(0.8870, 0.4617)), dot(f, vec2(0.4617, -0.8870)));
                     float round = length(vec2(f.x, max(abs(f.y) - 48.0, 0.0)));
@@ -58,7 +60,7 @@
             // stems of the big trees
             else if (c.r > c.b * 1.6 && c.r < 0.40 && c.g > c.r * 0.70) { which = LT_BARK; wide = 1.1; k = vec2(1.0, 1.5); }
             else if (lies) { which = LT_GRAVEL; wide = 2.2; k = vec2(0.35, 0.35); }
-            else { which = LT_PLASTER; k = vec2(0.6, 0.5); }
+            else { which = LT_PLASTER; k = vec2(0.8, 1.0); }
         } else if (mat < 4.5) {
             which = LT_PLASTER; k = vec2(1.0, 0.9);
         } else if (mat > 5.5 && mat < 6.5) {
@@ -66,7 +68,7 @@
         } else if (mat > 6.5 && mat < 7.5) {
             which = lt_brick > 0.5 ? LT_BRICK : LT_PLASTER;
             wide = lt_brick > 0.5 ? 1.0 : 2.4;
-            k = vec2(1.0, lt_brick > 0.5 ? 1.0 : 1.1);
+            k = vec2(1.0, lt_brick > 0.5 ? 1.5 : 1.6);
         } else if (mat > 9.5 && mat < 11.5) {
             which = LT_CONCRETE; wide = 2.8; k = vec2(0.8, 0.8);
         } else if (mat > 12.5 && mat < 13.5) {
@@ -81,6 +83,20 @@
             alb = min(brick, 0.95);
             M = normalize(M + (along * t.y - (lies ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0)) * t.z) * (k.y * 0.9));
         }
+    }
+    if (gloss < 0.2 && mat < 14.5 && !(mat > 7.5 && mat < 9.5)) {
+        float kind = which;
+        float how = Cfg.x > 2.5 && Cfg.x < 3.5 ? 1.5 : 1.0;
+        if (mat < 0.5 && Cfg.x > 3.5 && Cfg.x < 4.5) {
+            // the sports field is cared for
+            vec2 f = wpos.xz - vec2(-41.0, -83.7);
+            f = vec2(dot(f, vec2(0.8870, 0.4617)), dot(f, vec2(0.4617, -0.8870)));
+            if (length(vec2(f.x, max(abs(f.y) - 48.0, 0.0))) < 39.8) how = 0.0;
+        }
+        if (mat > 6.5 && mat < 7.5) lt_foot = uv.y - floor(uv.y / 100.0 + 0.01) * 100.0;
+        else if (mat > 12.5 && mat < 13.5 || mat > 3.5 && mat < 4.5) lt_foot = max(uv.y, 0.0);
+        if (kind == LT_BARK || mat > 2.5 && mat < 3.5 && c.g > c.r * 1.12 && c.g > c.b * 1.25) how = 0.0;
+        if (kind >= 0.0) lt_wear(kind, alb, M, rough, N, wpos, d, how);
     }
     // a pane shows little of its own colour and much of what is around
     float glass = smoothstep(0.60, 0.68, gloss);
