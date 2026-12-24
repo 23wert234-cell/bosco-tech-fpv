@@ -1,0 +1,632 @@
+//! Light and shadow for the desktop game: one model for every surface out of
+//! doors. It works in linear light with a sun, a sky and a ground that throws
+//! light back, takes the sun's shadows from a cached picture of the scenery,
+//! and ends in one exposure and one film curve. The website and the settings
+//! OFF and LOW keep the shaders as they are written in their modules; here
+//! they get new endings (`patch`). If a driver refuses one of them, the old
+//! look stays.
+
+use macroquad::prelude::*;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+
+use crate::Palette;
+
+/// The new light is for the desktop only; `None` and 0 let the rest fall away
+/// on the website.
+pub const ON: bool = cfg!(not(target_arch = "wasm32"));
+
+/// Steps of the setting RT LIGHTING: 0 the old look, 1 to 3 the new one.
+pub fn level(rt: usize) -> usize {
+    if ON { rt.saturating_sub(1) } else { 0 }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Fog,
+    Leaf,
+    Sky,
+    Water,
+    Block,
+    Place,
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn patch(_: Kind, vs: &str, fs: &str) -> (String, String) {
+    (vs.into(), fs.into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
+    const CHUNK: &str = include_str!("light/chunk.glsl");
+    let (from, tail) = match kind {
+        Kind::Fog => ("    float night_k = (RtCfg.z", include_str!("light/fog.glsl")),
+        Kind::Leaf => ("    float night_k = (RtCfg.z", include_str!("light/leaf.glsl")),
+        Kind::Sky => ("    vec3 rd = normalize(v_dir);", include_str!("light/sky.glsl")),
+        Kind::Water => ("    // reflected sky:", include_str!("light/water.glsl")),
+        Kind::Block => ("    float night = (Night", include_str!("light/block.glsl")),
+        Kind::Place => ("    float night = (Cfg.y", include_str!("light/place.glsl")),
+    };
+    let mut fs = fs.to_string();
+    if kind == Kind::Place {
+        // bricks come from a scan now, not drawn course by course
+        fs = fs.replace("    float wash = 0.0;\n", "    float wash = 0.0;\n    float lt_brick = 0.0;\n");
+        for (a, b) in BRICKS {
+            assert!(fs.contains(a), "the shader has the old bricks");
+            fs = fs.replace(a, b);
+        }
+    }
+    let at = fs.find(from).expect("the shader has the old light");
+    let fs = format!("{}{tail}", &fs[..at]);
+    let main = fs.rfind("void main()").unwrap();
+    let head = "#version 140\n#define varying in\n#define texture2D texture\nout vec4 LtOut;\n#define gl_FragColor LtOut\nprecision highp float;\n";
+    let fs = format!("{}{CHUNK}\n{}", &fs[..main], &fs[main..]).replace("varying lowp", "varying highp").replace("#version 100\n", head);
+    let vs = vs.replace("varying lowp", "varying highp").replace("#version 100\n", "#version 140\n#define varying out\n#define attribute in\n");
+    (vs, fs)
+}
+
+/// Lines of the place shader that draw brick, and what stands there instead.
+#[cfg(not(target_arch = "wasm32"))]
+const BRICKS: [(&str, &str); 4] = [
+    ("mix(vec3(0.52, 0.23, 0.16), vec3(0.58, 0.53, 0.48), joint * 0.6) * (0.85 + 0.3 * fine.w), step(y, 1.0));", "vec3(0.52, 0.23, 0.16), step(y, 1.0));\n            lt_brick = step(y, 1.0);"),
+    ("mix(vec3(0.50, 0.25, 0.18), vec3(0.58, 0.53, 0.48), joint * 0.6) * (0.85 + 0.3 * fine.w), base);", "vec3(0.50, 0.25, 0.18), base);\n            lt_brick = base;"),
+    ("c = unpack(uv.x) * mix(1.0, 0.70 + 0.62 * tone, clamp(1.6 - d / 60.0, 0.25, 1.0)) * (0.92 + 0.14 * fine.z);", "c = unpack(uv.x) * (0.92 + 0.14 * fine.z);\n            lt_brick = 1.0;"),
+    ("c = mix(c, vec3(0.60, 0.55, 0.50), joint * 0.65);", ""),
+];
+
+/// What a patched material needs on top of its own uniforms.
+pub fn uniforms() -> Vec<UniformDesc> {
+    use macroquad::miniquad::UniformType::*;
+    vec![
+        UniformDesc::new("LtV", Float4).array(SLOTS),
+        UniformDesc::new("LtShadow", Int1),
+        UniformDesc::new("LtEnv", Int1),
+        UniformDesc::new("LtMat", Int1),
+    ]
+}
+
+const SLOTS: usize = 20;
+/// texture units past those the drawing library uses
+const UNITS: [i32; 3] = [13, 14, 15];
+
+/// Tells the samplers their units; once for every new material.
+pub fn wire(m: &Material) {
+    for (name, unit) in ["LtShadow", "LtEnv", "LtMat"].into_iter().zip(UNITS) {
+        m.set_uniform(name, unit);
+    }
+}
+
+/// `load_material` for the new look.
+pub fn load(kind: Kind, vs: &str, fs: &str, mut params: MaterialParams) -> Option<Material> {
+    if !ON {
+        return None;
+    }
+    let (vs, fs) = patch(kind, vs, fs);
+    params.uniforms.extend(uniforms());
+    load_material(ShaderSource::Glsl { vertex: &vs, fragment: &fs }, params)
+        .inspect(wire)
+        .map_err(|e| eprintln!("light: {kind:?} failed, the old look stays ({e:?})"))
+        .ok()
+}
+
+/// One of the four pictures in the shadow texture.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Shot {
+    /// middle in the picture's own axes, half its width
+    at: Vec2,
+    half: f32,
+}
+
+/// What to draw for the pictures: `(which, camera, sees)`.
+pub struct Job {
+    pub cam: ShotCam,
+    pub kind: usize,
+    axes: [Vec3; 2],
+    shot: Shot,
+}
+
+impl Job {
+    /// Whether a box throws its shadow into this picture.
+    pub fn sees(&self, min: Vec3, max: Vec3) -> bool {
+        let (c, h) = ((min + max) * 0.5, (max - min) * 0.5);
+        let on = |a: Vec3, at: f32| (c.dot(a) - at).abs() <= h.dot(a.abs()) + self.shot.half;
+        on(self.axes[0], self.shot.at.x) && on(self.axes[1], self.shot.at.y)
+    }
+}
+
+/// A camera over one corner of the shadow picture.
+#[derive(Clone)]
+pub struct ShotCam {
+    matrix: Mat4,
+    pass: macroquad::texture::RenderPass,
+    view: (i32, i32, i32, i32),
+}
+
+impl Camera for ShotCam {
+    fn matrix(&self) -> Mat4 {
+        self.matrix
+    }
+    fn depth_enabled(&self) -> bool {
+        true
+    }
+    fn render_pass(&self) -> Option<macroquad::texture::RenderPass> {
+        Some(self.pass.clone())
+    }
+    fn viewport(&self) -> Option<(i32, i32, i32, i32)> {
+        Some(self.view)
+    }
+}
+
+/// metres in front of and behind the scenery's middle that cast shadows
+const DEEP: f32 = 4000.0;
+
+pub struct Lit {
+    level: usize,
+    pass: Option<macroquad::texture::RenderPass>,
+    tile: i32,
+    shots: [Shot; 4],
+    fresh: [bool; 4],
+    /// world, sun, time of day; another one needs new pictures
+    key: Option<(String, Vec3, u64)>,
+    pub env: Option<RenderTarget>,
+    pub env_ready: bool,
+    pub solid: Option<Material>,
+    pub leaf: Option<Material>,
+    wipe: Option<Material>,
+    v: [Vec4; SLOTS],
+    failed: bool,
+    pub mats: bool,
+    /// GL name of the scanned materials, their size, and those still being read
+    array: Arc<AtomicU32>,
+    size: usize,
+    reading: Option<Receiver<(usize, Vec<u8>)>>,
+    read: usize,
+}
+
+pub struct Scene<'a> {
+    pub pal: &'a Palette,
+    pub tod: usize,
+    pub night: bool,
+    pub haze: Vec3,
+    pub under_water: bool,
+    pub eye: Vec3,
+    pub time: f32,
+    pub wet: f32,
+    /// anything else that changes the scenery
+    pub state: u64,
+    pub bounds: (f32, f32, f32, f32),
+    pub flyers: &'a [(Vec3, f32)],
+}
+
+fn lin(c: Vec3) -> Vec3 {
+    c * (c * (c * 0.305_306_02 + 0.682_171_1) + 0.012_522_878)
+}
+
+/// colour of the sun and how strong, colour of the sky's own light, exposure
+struct Sky {
+    sun: Vec3,
+    zen: Vec3,
+    haze: Vec3,
+    amb: Vec3,
+    expo: f32,
+    mie: f32,
+}
+
+/// 1 with the sun near the horizon, 0 from 25 degrees up.
+fn low(up: f32) -> f32 {
+    1.0 - ((up - 0.12) / 0.30).clamp(0.0, 1.0)
+}
+
+/// The palette's colours as light. The shares of sun and sky are those of a
+/// clear day: about 5 to 1 on level ground at noon, 1 to 1 near sunset.
+fn sky(s: &Scene) -> Sky {
+    let p = s.pal;
+    let col = |c: [f32; 3]| lin(Vec3::from(c).min(Vec3::ONE));
+    let (zen, haze) = (col(p.sky), lin(s.haze.min(Vec3::ONE)));
+    let up = p.sun.y.max(0.02);
+    if s.night {
+        let moon = Vec3::new(0.55, 0.68, 1.0) * 0.085;
+        return Sky { sun: moon, zen: zen * 0.30, haze: haze * 0.28, amb: Vec3::new(0.016, 0.021, 0.036), expo: 5.0, mie: 0.10 };
+    }
+    // air takes blue out of a low sun
+    let path = 1.0 / (up + 0.06);
+    let thin = Vec3::new((-0.055 * path).exp(), (-0.095 * path).exp(), (-0.19 * path).exp());
+    let own = Vec3::from(p.sun_col);
+    let own = own / own.max_element();
+    let lum = |c: Vec3| c.dot(Vec3::new(0.21, 0.72, 0.07));
+    // overcast worlds have a dull sky: less sun, more of everything else
+    let blue = ((p.sky[2] - p.sky[0]) * 3.0).clamp(0.0, 1.0);
+    let dull = if s.tod == 2 || s.tod == 1 { 1.0 - blue } else { 0.0 };
+    let sun = thin * Vec3::ONE.lerp(own, 0.45) * (3.9 * (1.0 - 0.45 * dull));
+    // the eye opens up when there is less light, though not all the way
+    let expo = 1.38 / (lum(sun) * (0.3 + 0.7 * up) + 0.55);
+    // the sky looks as painted; its light on the ground is that same sky's
+    let (zen, haze) = (zen * (0.95 / expo), haze * (0.80 / expo));
+    // (a red horizon is only one side of it)
+    let low = low(up);
+    let mut amb = zen * (0.66 + 0.24 * low) + haze * (0.34 - 0.20 * low);
+    // seen by a camera set for the sun, shade is only bluish
+    amb = amb.lerp(Vec3::splat(lum(amb)), 0.35 + 0.2 * low) * (1.0 + 0.5 * low);
+    Sky { sun, zen, haze, amb, expo, mie: 1.0 }
+}
+
+impl Lit {
+    pub fn new() -> Lit {
+        Lit {
+            level: 0,
+            pass: None,
+            tile: 0,
+            shots: Default::default(),
+            fresh: [false; 4],
+            key: None,
+            env: None,
+            env_ready: false,
+            solid: None,
+            leaf: None,
+            wipe: None,
+            v: [Vec4::ZERO; SLOTS],
+            failed: false,
+            mats: false,
+            array: Default::default(),
+            size: 0,
+            reading: None,
+            read: 0,
+        }
+    }
+
+    fn prepare(&mut self, level: usize) -> bool {
+        if self.failed {
+            return false;
+        }
+        if self.solid.is_none() {
+            use macroquad::miniquad::{Comparison, PipelineParams};
+            let make = |fs: &str, test: Comparison| {
+                let vs = crate::FOG_VS.replace("varying lowp", "varying highp");
+                let params = MaterialParams {
+                    pipeline_params: PipelineParams { depth_write: true, depth_test: test, ..Default::default() },
+                    ..Default::default()
+                };
+                load_material(ShaderSource::Glsl { vertex: &vs, fragment: fs }, params).map_err(|e| eprintln!("light: shadows failed ({e:?})")).ok()
+            };
+            // wire mesh lets most of the light through
+            self.solid = make(CAST_SOLID, Comparison::LessOrEqual);
+            self.leaf = make(CAST_LEAF, Comparison::LessOrEqual);
+            self.wipe = make(crate::DEPTH_FS, Comparison::Always);
+            if self.solid.is_none() || self.leaf.is_none() || self.wipe.is_none() {
+                self.failed = true;
+                return false;
+            }
+        }
+        let tile = [1024, 1024, 2048, 4096][level.min(3)];
+        if self.tile != tile {
+            self.pass = None;
+            let pass = macroquad::texture::depth_target(tile as u32 * 2, tile as u32 * 2);
+            compare(&pass.color_texture);
+            self.pass = Some(pass);
+            self.tile = tile;
+            self.fresh = [false; 4];
+        }
+        self.level = level;
+        self.scans(if level == 1 { 512 } else { 1024 });
+        true
+    }
+
+    /// Reads the scanned materials beside the game and hands them to the card
+    /// one per frame; until all are there surfaces look as they are painted.
+    fn scans(&mut self, size: usize) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use macroquad::miniquad::gl::*;
+            const ARRAY: u32 = 0x8C1A;
+            if self.size != size {
+                (self.size, self.read, self.mats) = (size, 0, false);
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.reading = Some(rx);
+                std::thread::spawn(move || {
+                    for (k, name) in SCANS.iter().enumerate() {
+                        let img = std::fs::read(format!("assets/scan/{name}.jpg")).ok().and_then(|b| crate::jpeg::decode(&b));
+                        let Some((1024, 1024, px)) = img else {
+                            eprintln!("light: no scan of {name}, surfaces stay plain");
+                            return;
+                        };
+                        if tx.send((k, if size == 512 { half(&px, 1024) } else { px })).is_err() {
+                            return;
+                        }
+                    }
+                });
+                let array = self.array.clone();
+                unsafe { get_internal_gl() }.quad_context.run_gl(Box::new(move |_| unsafe {
+                    let mut name = array.load(Relaxed);
+                    if name == 0 {
+                        glGenTextures(1, &mut name);
+                        array.store(name, Relaxed);
+                    }
+                    glActiveTexture(GL_TEXTURE0 + UNITS[2] as u32);
+                    glBindTexture(ARRAY, name);
+                    let mut s = size as i32;
+                    let mut level = 0;
+                    while s > 0 {
+                        glTexImage3D(ARRAY, level, GL_RGBA8 as i32, s, s, SCANS.len() as i32, 0, GL_RGBA, GL_UNSIGNED_BYTE, std::ptr::null());
+                        s /= 2;
+                        level += 1;
+                    }
+                    for (k, v) in [(GL_TEXTURE_MIN_FILTER, 0x2703), (GL_TEXTURE_MAG_FILTER, GL_LINEAR as i32), (GL_TEXTURE_WRAP_S, GL_REPEAT as i32), (GL_TEXTURE_WRAP_T, GL_REPEAT as i32)] {
+                        glTexParameteri(ARRAY, k, v);
+                    }
+                    if !software() {
+                        glTexParameterf(ARRAY, 0x84FE, 4.0); // anisotropy; unknown to a driver it does nothing
+                    }
+                    while glGetError() != 0 {}
+                    glActiveTexture(GL_TEXTURE0);
+                }));
+            }
+            let Some((k, px)) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) else { return };
+            self.read += 1;
+            let last = self.read == SCANS.len();
+            let array = self.array.clone();
+            unsafe { get_internal_gl() }.quad_context.run_gl(Box::new(move |_| unsafe {
+                glActiveTexture(GL_TEXTURE0 + UNITS[2] as u32);
+                glBindTexture(ARRAY, array.load(Relaxed));
+                glTexSubImage3D(ARRAY, 0, 0, 0, k as i32, size as i32, size as i32, 1, GL_RGBA, GL_UNSIGNED_BYTE, px.as_ptr() as *const _);
+                if last {
+                    glGenerateMipmap(ARRAY);
+                }
+                glActiveTexture(GL_TEXTURE0);
+            }));
+            if last {
+                self.reading = None;
+                self.mats = true;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = size;
+    }
+
+    pub fn active(&self) -> bool {
+        self.level > 0
+    }
+
+    /// Sets everything up for a frame; the pictures that have to be drawn first.
+    pub fn frame(&mut self, level: usize, s: &Scene) -> Vec<Job> {
+        if !ON || level == 0 || !self.prepare(level) {
+            self.level = 0;
+            return Vec::new();
+        }
+        let key = (s.pal.world.clone(), s.pal.sun, s.state);
+        if self.key.as_ref() != Some(&key) {
+            if self.key.as_ref().is_none_or(|k| (&k.0, k.1) != (&key.0, key.1)) {
+                self.env_ready = false;
+            }
+            self.key = Some(key);
+            self.fresh = [false; 4];
+        }
+        let d = s.pal.sun.normalize();
+        let r = d.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+        let u = r.cross(d);
+        let axes = [[r, u], [r, u], [r, u], [Vec3::X, Vec3::Z]];
+        let toward = [d, d, d, Vec3::Y];
+        let (ox, oz, sx, sz) = s.bounds;
+        let mid = Vec3::new(ox + sx * 0.5, 0.0, oz + sz * 0.5);
+        let half = [[36.0, 36.0, 56.0, 72.0][self.level], [150.0, 150.0, 260.0, 300.0][self.level], (sx.max(sz) * 0.62).clamp(500.0, 2200.0), [150.0, 150.0, 260.0, 300.0][self.level]];
+        let mut jobs = Vec::new();
+        for k in 0..4 {
+            let near = if k == 2 { mid } else { s.eye };
+            let want = vec2(near.dot(axes[k][0]), near.dot(axes[k][1]));
+            let shot = self.shots[k];
+            let moved = (want - shot.at).abs().max_element() > half[k] * 0.22;
+            if self.fresh[k] && !moved && shot.half == half[k] {
+                continue;
+            }
+            // one at a time once flying
+            if self.fresh[k] && !jobs.is_empty() {
+                continue;
+            }
+            // whole dots, so nothing swims
+            let dot = 2.0 * half[k] / self.tile as f32;
+            let shot = Shot { at: (want / dot).round() * dot, half: half[k] };
+            self.shots[k] = shot;
+            self.fresh[k] = true;
+            let (x, y, z) = (axes[k][0], axes[k][1], toward[k]);
+            let f = 1.0 / half[k];
+            let matrix = Mat4::from_cols(
+                Vec4::new(x.x * f, y.x * f, -z.x / DEEP, 0.0),
+                Vec4::new(x.y * f, y.y * f, -z.y / DEEP, 0.0),
+                Vec4::new(x.z * f, y.z * f, -z.z / DEEP, 0.0),
+                Vec4::new(-shot.at.x * f, -shot.at.y * f, 0.0, 1.0),
+            );
+            let t = self.tile;
+            let view = ([0, t, 0, t][k], [0, 0, t, t][k], t, t);
+            jobs.push(Job { cam: ShotCam { matrix, pass: self.pass.clone().unwrap(), view }, kind: k, axes: axes[k], shot });
+        }
+        let l = sky(s);
+        let albedo = lin(Vec3::from(s.pal.ground).min(Vec3::ONE));
+        let albedo = albedo.lerp(Vec3::splat(albedo.dot(Vec3::splat(1.0 / 3.0))), 0.6) * 0.6;
+        let gnd = albedo * (l.sun * (d.y.max(0.0) * 0.75) + l.amb);
+        let v = &mut self.v;
+        v[0] = Vec4::new(self.level as f32, s.night as u8 as f32, s.time % 1000.0, if s.under_water { l.expo * 1.2 } else { l.expo });
+        v[1] = l.sun.extend(0.0);
+        v[2] = l.zen.extend(s.wet);
+        v[3] = l.haze.extend(if s.under_water { 0.0 } else { l.mie });
+        v[4] = gnd.extend(if s.night { 0.0 } else { low(d.y) });
+        v[5] = l.amb.extend(0.0);
+        v[6] = r.extend(0.5 / self.tile as f32);
+        // a dot of a picture is this many metres wide, times its scale
+        v[7] = u.extend(2.0 / self.tile as f32);
+        let zs = 0.5 / DEEP;
+        v[8] = d.extend(zs);
+        for k in 0..3 {
+            let c = self.shots[k];
+            v[9 + k] = Vec4::new(1.0 / c.half, c.at.x, c.at.y, 0.5);
+        }
+        let c = self.shots[3];
+        v[12] = Vec4::new(1.0 / c.half, c.at.x, c.at.y, zs);
+        v[13] = Vec4::new(0.5, 1.0, self.mats as u8 as f32, self.env_ready as u8 as f32);
+        for k in 0..6 {
+            v[14 + k] = s.flyers.get(k).map_or(Vec4::ZERO, |f| f.0.extend(f.1));
+        }
+        jobs
+    }
+
+    /// Empties the corner of the shadow picture the camera is set to.
+    pub fn wipe(&self, job: &Job) {
+        if let Some(m) = &self.wipe {
+            gl_use_material(m);
+            unsafe { get_internal_gl() }.quad_gl.push_model_matrix(job.cam.matrix.inverse());
+            let p = |x: f32, y: f32| Vertex::new(x, y, 0.999_99, 0.0, 0.0, WHITE);
+            draw_mesh(&Mesh { vertices: vec![p(-1.0, -1.0), p(1.0, -1.0), p(1.0, 1.0), p(-1.0, 1.0)], indices: vec![0, 1, 2, 0, 2, 3], texture: None });
+            unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+        }
+    }
+
+    /// Puts the pictures where the materials look for them. The drawing
+    /// library never touches these units.
+    pub fn bind(&self) {
+        use macroquad::miniquad::{gl::*, RenderingBackend};
+        if !ON {
+            return;
+        }
+        let ids = [self.pass.as_ref().map(|p| p.color_texture.raw_miniquad_id()), self.env.as_ref().map(|e| e.texture.raw_miniquad_id())];
+        let array = self.array.load(Relaxed);
+        unsafe { get_internal_gl() }.quad_context.run_gl(Box::new(move |ctx| unsafe {
+            for (id, unit) in ids.into_iter().zip(UNITS) {
+                if let Some(id) = id {
+                    let name = ctx.texture_gl_name(id);
+                    glActiveTexture(GL_TEXTURE0 + unit as u32);
+                    glBindTexture(GL_TEXTURE_2D, name);
+                }
+            }
+            if array != 0 {
+                glActiveTexture(GL_TEXTURE0 + UNITS[2] as u32);
+                glBindTexture(0x8C1A, array); // GL_TEXTURE_2D_ARRAY
+            }
+            glActiveTexture(GL_TEXTURE0);
+        }));
+    }
+
+    pub fn wants_mirror(&self) -> bool {
+        self.active() && !self.env_ready && self.fresh.iter().all(|f| *f)
+    }
+
+    /// Side of one of the four pictures around, in dots.
+    const SIDE: i32 = 256;
+
+    pub fn start_mirror(&mut self) {
+        let env = self.env.get_or_insert_with(|| render_target_ex(4 * Self::SIDE as u32, Self::SIDE as u32, RenderTargetParams { sample_count: 1, depth: true }));
+        set_camera(&ShotCam { matrix: Mat4::IDENTITY, pass: env.render_pass.clone(), view: (0, 0, 4 * Self::SIDE, Self::SIDE) });
+        clear_background(Color::new(0.0, 0.0, 0.0, 0.0));
+        self.v[1].w = 1.0;
+        self.v[13].w = 0.0;
+    }
+
+    /// East, south, west and north, a quarter of the way around each.
+    pub fn mirror_cam(&self, k: usize, eye: Vec3) -> Option<ShotCam> {
+        let env = self.env.as_ref()?;
+        let to = [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z][k];
+        let matrix = Mat4::perspective_rh_gl(std::f32::consts::FRAC_PI_2, 1.0, 0.3, 9000.0) * Mat4::look_at_rh(eye, eye + to, Vec3::Y);
+        Some(ShotCam { matrix, pass: env.render_pass.clone(), view: (k as i32 * Self::SIDE, 0, Self::SIDE, Self::SIDE) })
+    }
+
+    pub fn end_mirror(&mut self) {
+        use macroquad::miniquad::{gl::*, RenderingBackend};
+        self.v[1].w = 0.0;
+        self.v[13].w = 1.0;
+        self.env_ready = true;
+        let Some(id) = self.env.as_ref().map(|e| e.texture.raw_miniquad_id()) else { return };
+        unsafe { get_internal_gl() }.quad_context.run_gl(Box::new(move |ctx| unsafe {
+            let name = ctx.texture_gl_name(id);
+            glActiveTexture(GL_TEXTURE0 + UNITS[1] as u32);
+            glBindTexture(GL_TEXTURE_2D, name);
+            glGenerateMipmap(GL_TEXTURE_2D);
+            for (k, v) in [(GL_TEXTURE_MIN_FILTER, 0x2703), (GL_TEXTURE_MAG_FILTER, GL_LINEAR as i32), (GL_TEXTURE_WRAP_S, GL_REPEAT as i32), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE as i32)] {
+                glTexParameteri(GL_TEXTURE_2D, k, v);
+            }
+            glActiveTexture(GL_TEXTURE0);
+        }));
+    }
+
+    /// Gives a material this frame's light.
+    pub fn apply(&self, m: &Material) {
+        m.set_uniform_array("LtV", &self.v);
+    }
+}
+
+/// A depth picture answers with "nearer than" and smooths between four dots.
+fn compare(t: &Texture2D) {
+    use macroquad::miniquad::{gl::*, RenderingBackend};
+    let id = t.raw_miniquad_id();
+    unsafe { get_internal_gl() }.quad_context.run_gl(Box::new(move |ctx| {
+        let name = ctx.texture_gl_name(id);
+        unsafe {
+            glActiveTexture(GL_TEXTURE0 + UNITS[0] as u32);
+            glBindTexture(GL_TEXTURE_2D, name);
+            for (k, v) in [(0x884C, 0x884E), (0x884D, 0x0203), (GL_TEXTURE_MIN_FILTER, GL_LINEAR), (GL_TEXTURE_MAG_FILTER, GL_LINEAR), (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)] {
+                glTexParameteri(GL_TEXTURE_2D, k, v as i32);
+            }
+            glActiveTexture(GL_TEXTURE0);
+        }
+    }));
+}
+
+const CAST_SOLID: &str = r#"#version 100
+#ifdef GL_ES
+precision highp float;
+#endif
+varying highp vec4 v_nrm;
+varying highp vec4 color;
+void main() {
+    // (only the meshes of places keep a number up here)
+    if (v_nrm.w > 7.5 && v_nrm.w < 8.5 && fract((gl_FragCoord.x + gl_FragCoord.y * 3.0) * 0.2) > 0.25) discard;
+    gl_FragColor = vec4(1.0);
+}"#;
+
+const CAST_LEAF: &str = r#"#version 100
+#ifdef GL_ES
+precision highp float;
+#endif
+varying highp vec2 uv;
+uniform sampler2D Texture;
+void main() {
+    if (texture2D(Texture, uv).a < 0.40) discard;
+    gl_FragColor = vec4(1.0);
+}"#;
+
+/// Files in assets/scan, in the order of the numbers in chunk.glsl.
+#[cfg(not(target_arch = "wasm32"))]
+const SCANS: [&str; 12] = [
+    "asphalt_04",
+    "concrete_floor_02",
+    "painted_plaster_wall",
+    "red_brick_03",
+    "leafy_grass",
+    "forrest_ground_01",
+    "gravel_ground_01",
+    "rock_face_03",
+    "coast_sand_01",
+    "weathered_brown_planks",
+    "corrugated_iron_02",
+    "clay_roof_tiles_02",
+];
+
+/// The picture at half its size.
+#[cfg(not(target_arch = "wasm32"))]
+fn half(px: &[u8], n: usize) -> Vec<u8> {
+    let at = |x: usize, y: usize, c: usize| px[(y * n + x) * 4 + c] as u32;
+    let mut out = Vec::with_capacity(n * n);
+    for y in (0..n).step_by(2) {
+        for x in (0..n).step_by(2) {
+            out.extend((0..4).map(|c| ((at(x, y, c) + at(x + 1, y, c) + at(x, y + 1, c) + at(x + 1, y + 1, c) + 2) / 4) as u8));
+        }
+    }
+    out
+}
+
+/// No graphics card behind this driver? Only on the thread that draws.
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn software() -> bool {
+    let name = macroquad::miniquad::gl::glGetString(0x1F01);
+    !name.is_null() && {
+        let name = std::ffi::CStr::from_ptr(name as *const _).to_string_lossy();
+        ["llvmpipe", "softpipe", "SwiftShader"].iter().any(|s| name.contains(s))
+    }
+}

@@ -3214,6 +3214,8 @@ pub struct Field {
     key: Option<(u32, Vec3)>,
     parts: Vec<(StaticMesh, Vec3, Vec3, f32, f32, bool)>,
     look: Option<(Option<Material>, Texture2D)>,
+    /// the same with the light of light.rs, once it is needed
+    lit: Option<Option<Material>>,
     /// pictures only this place has; the material doesn't keep them alive
     own: [Option<Texture2D>; 2],
 }
@@ -3227,28 +3229,41 @@ pub struct Light {
     pub time: f32,
 }
 
+fn params() -> MaterialParams {
+    use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
+    MaterialParams {
+        pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() },
+        uniforms: vec![
+            UniformDesc::new("CamPos", UniformType::Float3),
+            UniformDesc::new("FogColor", UniformType::Float3),
+            UniformDesc::new("FogRange", UniformType::Float2),
+            UniformDesc::new("SunDir", UniformType::Float3),
+            UniformDesc::new("SunColor", UniformType::Float3),
+            UniformDesc::new("Cfg", UniformType::Float4),
+        ],
+        textures: vec!["Map".into(), "Signs".into()],
+        ..Default::default()
+    }
+}
+
 impl Field {
+    /// Everything solid near by, for the pictures of light.rs.
+    pub fn cast(&self, cam: Vec3, reach: f32, sees: impl Fn(Vec3, Vec3) -> bool) {
+        for (mesh, lo, hi, near, far, _) in &self.parts {
+            let d = cam.distance(cam.clamp(*lo, *hi)) / reach;
+            if d >= *near && d < *far && sees(*lo, *hi) {
+                mesh.draw_visible(&sees);
+            }
+        }
+    }
+
     fn upload(&mut self, p: &Place, sun: Vec3) {
         let tex = self.look.get_or_insert_with(|| {
-            use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
             let tex = Texture2D::from_image(&noise_image());
             set_repeat(&tex);
             tex.set_trilinear_mipmaps();
-            let params = MaterialParams {
-                pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() },
-                uniforms: vec![
-                    UniformDesc::new("CamPos", UniformType::Float3),
-                    UniformDesc::new("FogColor", UniformType::Float3),
-                    UniformDesc::new("FogRange", UniformType::Float2),
-                    UniformDesc::new("SunDir", UniformType::Float3),
-                    UniformDesc::new("SunColor", UniformType::Float3),
-                    UniformDesc::new("Cfg", UniformType::Float4),
-                ],
-                textures: vec!["Map".into(), "Signs".into()],
-                ..Default::default()
-            };
             let vs = FOG_VS.replace("varying lowp", "varying highp");
-            let mat = load_material(ShaderSource::Glsl { vertex: &vs, fragment: FS }, params).map_err(|e| eprintln!("places: material failed ({e:?})")).ok();
+            let mat = load_material(ShaderSource::Glsl { vertex: &vs, fragment: FS }, params()).map_err(|e| eprintln!("places: material failed ({e:?})")).ok();
             (mat, tex)
         });
         if let Some(m) = &tex.0 {
@@ -3282,7 +3297,7 @@ impl Field {
     }
 
     /// Draw the ground, rock and buildings; true if this world has them.
-    pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
+    pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, lit: &crate::light::Lit, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
         let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else {
             if self.key.take().is_some() {
                 self.parts.clear();
@@ -3296,6 +3311,17 @@ impl Field {
             eprintln!("place: light and upload {:.2} s", t.elapsed().as_secs_f32());
         }
         let Some((Some(m), _)) = &self.look else { return false };
+        let better = if lit.active() {
+            self.lit.get_or_insert_with(|| crate::light::load(crate::light::Kind::Place, &FOG_VS.replace("varying lowp", "varying highp"), FS, params())).as_ref()
+        } else {
+            None
+        };
+        if let (Some(b), [Some(map), Some(signs)]) = (better, &self.own) {
+            b.set_texture("Map", map.clone());
+            b.set_texture("Signs", signs.clone());
+            lit.apply(b);
+        }
+        let m = better.unwrap_or(m);
         m.set_uniform("CamPos", cam);
         m.set_uniform("FogColor", l.haze);
         m.set_uniform("FogRange", l.fog);

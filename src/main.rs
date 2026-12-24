@@ -30,6 +30,7 @@ mod flee;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
 mod jpeg;
+mod light;
 mod loadout;
 #[cfg(test)]
 mod solid_maps;
@@ -11198,7 +11199,7 @@ void main() {
     gl_FragColor = vec4(mix(lit, fog_lit, clamp(f * 0.94, 0.0, 0.96)), fade_edge);
 }"#;
 
-fn load_foliage_material() -> Option<Material> {
+fn load_foliage_material(lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -11231,6 +11232,9 @@ fn load_foliage_material() -> Option<Material> {
         ],
         textures: vec!["RtMap".to_string()],
     };
+    if lit {
+        return light::load(light::Kind::Leaf, FOLIAGE_VS, FOLIAGE_FS, params);
+    }
     match load_material(ShaderSource::Glsl { vertex: FOLIAGE_VS, fragment: FOLIAGE_FS }, params) {
         Ok(m) => Some(m),
         Err(e) => {
@@ -11526,6 +11530,34 @@ fn load_depth_material() -> Option<Material> {
         .ok()
 }
 
+/// The materials of the world, once with the light written in the shaders and
+/// once with that of light.rs.
+struct Looks {
+    fog: Option<Material>,
+    wall: Option<Material>,
+    ground: Option<Material>,
+    water: Option<Material>,
+    sky: Option<Material>,
+    foliage: Option<Material>,
+}
+
+impl Looks {
+    fn load(noise: &Texture2D, lit: bool) -> Looks {
+        Looks {
+            fog: load_fog_material(noise, Fog::Things, lit),
+            wall: load_fog_material(noise, Fog::Wall, lit),
+            ground: load_fog_material(noise, Fog::Ground, lit),
+            water: nature::load_water_material(noise, lit),
+            sky: load_sky_material(noise, lit),
+            foliage: load_foliage_material(lit),
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Material> {
+        [&self.fog, &self.wall, &self.ground, &self.water, &self.sky, &self.foliage].into_iter().flatten()
+    }
+}
+
 const DEPTH_FS: &str = "#version 100\nvoid main() { gl_FragColor = vec4(1.0); }";
 
 /// What the world material is for. Terrain is drawn after what stands on it,
@@ -11537,7 +11569,7 @@ enum Fog {
     Wall,
 }
 
-fn load_fog_material(noise: &Texture2D, what: Fog) -> Option<Material> {
+fn load_fog_material(noise: &Texture2D, what: Fog, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -11571,6 +11603,9 @@ fn load_fog_material(noise: &Texture2D, what: Fog) -> Option<Material> {
         Fog::Wall => facade::wall_shaders(FOG_VS, FOG_FS),
     };
     let fs = fs.replace("//NOISE", NOISE_GLSL);
+    if lit {
+        return light::load(light::Kind::Fog, &vs, &fs, params).inspect(|m| m.set_texture("Noise", noise.clone()));
+    }
     match load_material(ShaderSource::Glsl { vertex: &vs, fragment: &fs }, params) {
         Ok(m) => {
             m.set_texture("Noise", noise.clone());
@@ -11701,7 +11736,7 @@ void main() {
     gl_FragColor = vec4(col, 1.0);
 }"#;
 
-fn load_sky_material(noise: &Texture2D) -> Option<Material> {
+fn load_sky_material(noise: &Texture2D, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -11721,6 +11756,9 @@ fn load_sky_material(noise: &Texture2D) -> Option<Material> {
         ],
         textures: vec!["Noise".to_string()],
     };
+    if lit {
+        return light::load(light::Kind::Sky, SKY_VS, &SKY_FS.replace("//NOISE", NOISE_GLSL), params).inspect(|m| m.set_texture("Noise", noise.clone()));
+    }
     match load_material(ShaderSource::Glsl { vertex: SKY_VS, fragment: &SKY_FS.replace("//NOISE", NOISE_GLSL) }, params) {
         Ok(m) => {
             m.set_texture("Noise", noise.clone());
@@ -13718,6 +13756,36 @@ fn world_hash_u32(name: &str) -> u32 {
 /// both sides of a quad
 const TWO_SIDED: [u16; 12] = [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2];
 
+/// The frame of a gate as it stands in the light: posts, bar and legs.
+fn gate_shadow(g: &Gate, ground: impl Fn(Vec3) -> f32) {
+    let (side, up) = (g.side(), Vec3::Y);
+    let (hw, ht) = (g.half_width(), g.height());
+    let bar = |a: Vec3, b: Vec3| {
+        // crossed planks, so it is as wide from every side
+        let d = (b - a).normalize_or_zero();
+        let n = d.cross(if d.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize_or_zero();
+        bar3d(a, b, n, 0.2, WHITE, None);
+        bar3d(a, b, d.cross(n), 0.2, WHITE, None);
+    };
+    for s in [-1.0f32, 1.0] {
+        let p = g.c + side * (s * hw);
+        let leg = p.y - ground(p);
+        if leg > 0.1 && leg < 14.0 {
+            bar(p, p - up * leg);
+        }
+        if g.shape != 6 {
+            bar(p, p + up * ht);
+        } else {
+            bar(p, g.c + up * (ht + 1.0));
+        }
+    }
+    if g.shape != 6 {
+        let h = up * (ht + 1.0);
+        let vs = [g.c - side * hw + h - up, g.c + side * hw + h - up, g.c + side * hw + h + up, g.c - side * hw + h + up].map(|p| Vertex::new2(p, vec2(0.0, 0.0), WHITE));
+        draw_triangles(&vs, &TWO_SIDED, None);
+    }
+}
+
 fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<&Texture2D>) {
     let dir = (p2 - p1).normalize();
     let perp = n.cross(dir).normalize() * (t * 0.5);
@@ -13781,18 +13849,15 @@ async fn main() {
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
     let noise_tex = noise_texture();
-    let fog_mat = load_fog_material(&noise_tex, Fog::Things);
-    let wall_mat = load_fog_material(&noise_tex, Fog::Wall);
+    let old_looks = Looks::load(&noise_tex, false);
+    let mut lit_looks: Option<Looks> = None;
+    let mut lit = light::Lit::new();
     let depth_mat = load_depth_material();
-    let ground_mat = load_fog_material(&noise_tex, Fog::Ground);
-    let water_mat = nature::load_water_material(&noise_tex);
-    let blocks = voxel::look();
+    let mut blocks = voxel::look();
     let mut block_field = voxel::Field::default();
     let mut place_field = places::Field::default();
     let block_clouds = [const { std::cell::OnceCell::new() }; 2];
     let shadow_mat = nature::load_shadow_material();
-    let sky_mat = load_sky_material(&noise_tex);
-    let foliage_mat = load_foliage_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     let mut wash = downwash::Downwash::new(&puff_tex);
     let cam_hook = std::env::var("TRYP_CAM").ok();
@@ -18147,6 +18212,116 @@ async fn main() {
             horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal, &terrain) });
             horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
         }
+        // ---- light.rs: the pictures the light needs, then this frame's values ----
+        let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist];
+        let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
+        // under water you see a few metres of murk
+        let murky = nature::in_water(&water, cam.position);
+        let (haze, fog_range) = if murky { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
+        let mut lights = light::level(set_rt);
+        if lights > 0 && lit_looks.is_none() {
+            lit_looks = Some(Looks::load(&noise_tex, true));
+            voxel::light_up(&mut blocks);
+        }
+        if lit_looks.as_ref().is_some_and(|l| l.all().count() < 6) {
+            lights = 0;
+        }
+        if light::ON {
+            let mut flyers: Vec<(Vec3, f32)> = Vec::new();
+            if !menu {
+                let r = if is_wing(set_drone_class) { wing::wing(set_drone_class).span * 0.30 } else { 0.17 * DRONE_SPECS[set_drone_class].vis_scale };
+                flyers.push((shown.pos, r));
+            }
+            if let Some(mp) = &mp_client {
+                flyers.extend(mp.flyers(cam.position));
+            }
+            let broken = obstacles.iter().filter(|o| o.broken()).count() as u64;
+            let state = [obstacle_gen as u64, set_foliage as u64, landmarks.len() as u64, structs.len() as u64, broken, scatter.is_some() as u64, block_field.built() as u64 / 24, cur_pal.seed.to_bits() as u64]
+                .iter()
+                .fold(7u64, |h, v| h.wrapping_mul(1_099_511_628_211) ^ v);
+            let jobs = lit.frame(
+                lights,
+                &light::Scene {
+                    pal: &cur_pal,
+                    tod: set_tod,
+                    night: set_night,
+                    haze,
+                    under_water: murky,
+                    eye: cam.position,
+                    time: sky_clock,
+                    wet: if rain_world(&cur_pal.world) { 1.0 } else { 0.0 },
+                    state,
+                    bounds: active_map_bounds(),
+                    flyers: &flyers,
+                },
+            );
+            for job in &jobs {
+                set_camera(&job.cam);
+                lit.wipe(job);
+                let sees = |min: Vec3, max: Vec3| job.sees(min, max);
+                if let Some(m) = &lit.solid {
+                    gl_use_material(m);
+                }
+                rocks.draw_visible(sees);
+                cliffs.draw_visible(sees);
+                for m in &bldg_meshes {
+                    m.draw_part(true, sees);
+                }
+                relief.draw_visible(sees);
+                place_field.cast(cam.position, vdist_mult, sees);
+                if voxel::active() {
+                    block_field.draw(cam.position, vdist_mult, false, sees);
+                }
+                if let Some(om) = &obstacle_mesh {
+                    let mut idx: [Vec<u32>; 2] = Default::default();
+                    for (oi, o) in obstacles.iter().enumerate() {
+                        if !o.tree && o.sp != Species::Boulder && !o.broken() && job.sees(o.p - Vec3::splat(o.r * 3.0), o.p + Vec3::splat(o.r * 3.0)) {
+                            om.push(oi, 0, &mut idx[(o.sp != Species::Crate) as usize]);
+                        }
+                    }
+                    for (v, idx) in om.verts.iter().zip(&idx) {
+                        if !idx.is_empty() {
+                            v.draw(idx);
+                        }
+                    }
+                }
+                if job.kind < 3 {
+                    for g in &gates {
+                        if job.sees(g.c - Vec3::splat(8.0), g.c + Vec3::splat(12.0)) {
+                            gate_shadow(g, |p| if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) });
+                        }
+                    }
+                }
+                if let Some(plants) = &scatter {
+                    let mut pick = nature::ScatterPick::default();
+                    for (oi, o) in obstacles.iter().enumerate() {
+                        let h = o.r * o.sp.height_k();
+                        let r = Vec3::splat(h.max(o.r * 3.0));
+                        if plants.has(o) && !o.broken() && job.sees(o.p - r, o.p + r) {
+                            plants.pick(oi, o, [0.0, 90.0, 90.0, 90.0][job.kind], &mut pick);
+                        }
+                    }
+                    plants.draw_boulders(&pick);
+                    if let Some(m) = &lit.leaf {
+                        gl_use_material(m);
+                    }
+                    plants.draw_trees(&mut pick);
+                }
+                gl_use_default_material();
+            }
+            if !jobs.is_empty() {
+                set_camera(&cam);
+            }
+            if lit.active() {
+                lit.bind();
+                if let Some(l) = &lit_looks {
+                    l.all().for_each(|m| lit.apply(m));
+                }
+            }
+        }
+        let gate_mat = &old_looks.fog;
+        let looks = if lit.active() { lit_looks.as_ref().unwrap_or(&old_looks) } else { &old_looks };
+        let (fog_mat, wall_mat, ground_mat, water_mat, sky_mat, foliage_mat) = (&looks.fog, &looks.wall, &looks.ground, &looks.water, &looks.sky, &looks.foliage);
         // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
         let sky_dome = build_sky(cam.position, &cur_pal);
         let draw_sky = || {
@@ -18187,12 +18362,8 @@ async fn main() {
         } else {
             1.0 / ground_tile_m(&cur_pal.world).max(1.0)
         };
-        let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist];
-        let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
-        // under water you see a few metres of murk
-        let (haze, fog_range) = if nature::in_water(&water, cam.position) { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
         let (boom_at, boom_col) = explosions.light(cam.position, set_night, boom::prefs().soft);
-        for (m, tag) in [(&fog_mat, 0.0), (&wall_mat, 0.0), (&ground_mat, terrain_tag)] {
+        for (m, tag) in [(&old_looks.fog, 0.0), (fog_mat, 0.0), (wall_mat, 0.0), (ground_mat, terrain_tag)] {
             let Some(m) = m else { continue };
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
@@ -18208,6 +18379,69 @@ async fn main() {
             m.set_uniform("DronePos", drone.pos);
             m.set_uniform("BoomAt", boom_at);
             m.set_uniform("BoomCol", boom_col);
+        }
+
+        // what windows and water mirror: the scenery once around, taken from
+        // over the start when a map or its light is new
+        if lit.wants_mirror() && scatter.is_some() && obstacle_mesh.is_some() {
+            let eye = active_pad().0 + Vec3::Y * 5.0;
+            lit.start_mirror();
+            for m in looks.all() {
+                m.set_uniform("CamPos", eye);
+                lit.apply(m);
+            }
+            let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: 0.0 };
+            for k in 0..4 {
+                let Some(c) = lit.mirror_cam(k, eye) else { break };
+                set_camera(&c);
+                let f = Frustum::from_matrix(c.matrix());
+                let sees = |min: Vec3, max: Vec3| f.sees_box(min, max);
+                if let Some(m) = ground_mat {
+                    gl_use_material(m);
+                }
+                relief.draw_visible(sees);
+                if let Some(m) = fog_mat {
+                    gl_use_material(m);
+                }
+                rocks.draw_visible(sees);
+                cliffs.draw_visible(sees);
+                if let Some(m) = wall_mat {
+                    gl_use_material(m);
+                }
+                for m in &bldg_meshes {
+                    m.draw_visible(sees);
+                }
+                place_field.draw(eye, vdist_mult, &light, &lit, sees);
+                if let Some(m) = blocks.of(true).filter(|_| voxel::active()) {
+                    lit.apply(m);
+                    m.set_uniform("CamPos", eye);
+                    m.set_uniform("FogRange", fog_range);
+                    gl_use_material(m);
+                    block_field.draw(eye, vdist_mult, false, sees);
+                }
+                if let (Some(plants), Some(fm)) = (&scatter, foliage_mat) {
+                    let mut pick = nature::ScatterPick::default();
+                    for (oi, o) in obstacles.iter().enumerate() {
+                        if o.tree && !o.broken() && f.sees(o.p + Vec3::Y * (o.r * o.sp.height_k() * 0.5), o.r * o.sp.height_k()) {
+                            plants.pick(oi, o, 90.0f32.max(o.p.distance(eye)), &mut pick);
+                        }
+                    }
+                    fm.set_uniform("FogRange", fog_range);
+                    fm.set_uniform("SunDir", cur_pal.sun);
+                    fm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
+                    fm.set_uniform("FolCfg", Vec4::new(0.0, 0.0, 3000.0, 1.0));
+                    gl_use_material(fm);
+                    plants.draw_trees(&mut pick);
+                }
+                gl_use_default_material();
+            }
+            set_camera(&cam);
+            lit.end_mirror();
+            lit.bind();
+            for m in looks.all() {
+                m.set_uniform("CamPos", cam.position);
+                lit.apply(m);
+            }
         }
 
         // ---- world ----
@@ -18242,9 +18476,12 @@ async fn main() {
         }
         relief.draw_near_first(cam.position, sees);
         let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: get_time() as f32 };
-        place_field.draw(cam.position, vdist_mult, &light, sees);
+        place_field.draw(cam.position, vdist_mult, &light, &lit, sees);
         block_field.update(&blocks.atlas, cam.position, cur_pal.sun, vdist_mult);
-        if let Some(m) = blocks.mat.as_ref().filter(|_| voxel::active()) {
+        if let Some(m) = blocks.of(lit.active()).filter(|_| voxel::active()) {
+            if lit.active() {
+                lit.apply(m);
+            }
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
             m.set_uniform("FogRange", fog_range);
@@ -18345,7 +18582,7 @@ async fn main() {
         }
         // vegetation (issue #184): shadows on the ground first, then trees,
         // bushes and the grass around the camera
-        if let Some(m) = &shadow_mat {
+        if let Some(m) = shadow_mat.as_ref().filter(|_| !lit.active()) {
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("Shade", vec2(if set_night { 0.25 } else { 0.55 }, nature::shadow_reach(set_foliage) * vdist_mult));
             gl_use_material(m);
@@ -18730,7 +18967,7 @@ async fn main() {
         for m in &water_meshes {
             m.draw_visible(sees);
         }
-        if let Some(m) = &fog_mat {
+        if let Some(m) = gate_mat {
             gl_use_material(m);
         } else {
             gl_use_default_material();

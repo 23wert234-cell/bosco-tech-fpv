@@ -1,0 +1,105 @@
+    // the old light ends here; see light.rs
+    float sky = (Cfg.x > 2.5 && Cfg.x < 3.5) ? 0.24 + 0.76 * color.r : (Cfg.x > 1.5 && Cfg.x < 2.5) ? 0.32 + 0.68 * color.r : color.r;
+    vec3 alb = lt_lin(clamp(c, 0.0, 1.0));
+    float rough = gloss > 0.0 ? mix(0.60, 0.07, clamp(gloss * 1.35, 0.0, 1.0)) : 0.85;
+    // scanned materials
+    // the painted relief is coarse; a low sun would turn it into spots
+    M = normalize(mix(N, M, 0.25 + 0.35 * clamp(LtDir.y * 1.5, 0.0, 1.0)));
+    if (LtHasMat > 0.5 && gloss < 0.2 && flat_ < 0.5) {
+        float which = -1.0;
+        float wide = 2.0;
+        // how much of its brightness and of its relief
+        vec2 k = vec2(1.0, 1.0);
+        bool lies = A.y > 0.7;
+        vec3 along = lies ? vec3(1.0, 0.0, 0.0) : normalize(vec3(-N.z, 0.0, N.x) + vec3(1e-5, 0.0, 0.0));
+        vec2 p = lies ? wpos.xz : vec2(dot(wpos, along), -wpos.y);
+        if (mat < 0.5) {
+            if (Cfg.x > 3.5 && Cfg.x < 4.5) {
+                which = LT_LAWN; wide = 1.7; k = vec2(0.9, 0.9);
+                vec2 q = wpos.xz / 512.0 + 0.5;
+                if (min(q.x, q.y) > 0.002 && max(q.x, q.y) < 0.998) {
+                    vec4 m = smoothstep(0.30, 0.70, texture2D(Map, q));
+                    vec2 f = wpos.xz - vec2(-41.0, -83.7);
+                    f = vec2(dot(f, vec2(0.8870, 0.4617)), dot(f, vec2(0.4617, -0.8870)));
+                    float round = length(vec2(f.x, max(abs(f.y) - 48.0, 0.0)));
+                    if (round < 31.0) { which = LT_LAWN; wide = 0.62; k = vec2(0.75, 0.6); alb *= 1.35; }
+                    else if (round < 39.8) { which = LT_SAND; wide = 5.0; k = vec2(0.6, 0.7); }
+                    else if (m.r > 0.5) { which = LT_ASPHALT; wide = 3.2; k = vec2(1.0, 0.9); rough = 0.78; }
+                    else if (m.g > 0.5) { which = LT_CONCRETE; wide = 2.6; k = vec2(0.55, 0.45); rough = 0.74; }
+                    else if (m.b > 0.5) { which = LT_SAND; wide = 5.0; k = vec2(0.9, 0.9); }
+                    else if (m.a < 0.5) { which = LT_WILD; wide = 2.2; }
+                }
+            } else if (Cfg.x > 4.5) {
+                vec4 m = texture2D(Map, wpos.xz / 1728.0 + 0.5);
+                if (m.a > 0.5) { which = LT_LAWN; wide = 1.8; }
+                else if (m.r > 0.5) { which = LT_ASPHALT; wide = 3.2; k = vec2(0.9, 0.8); rough = 0.75; }
+                else if (m.b > 0.5) { which = LT_SAND; wide = 5.0; k = vec2(0.8, 0.8); }
+                else { which = LT_CONCRETE; wide = 2.4; k = vec2(0.5, 0.4); rough = 0.75; }
+            } else if (!lies) {
+                which = LT_ROCK; wide = 6.0; k = vec2(0.9, 1.0);
+            } else if (color.a > 0.5) {
+                which = LT_GRAVEL; wide = 3.0;
+            } else if (color.b > 0.35 && !(Cfg.x > 1.5 && Cfg.x < 2.5)) {
+                which = LT_WILD; wide = 2.4;
+            } else {
+                which = LT_ROCK; wide = 4.0; k = vec2(0.8, 0.9);
+            }
+        } else if (mat < 1.5) {
+            which = LT_CONCRETE; wide = 1.9; k = vec2(0.6, 0.8);
+        } else if (mat < 2.5) {
+            which = LT_ROCK; wide = 3.4; k = vec2(0.35, 0.45);
+        } else if (mat < 3.5) {
+            // hedges and creepers are painted green: leaves
+            if (c.g > c.r * 1.12 && c.g > c.b * 1.25) { which = LT_WILD; wide = 1.1; k = vec2(1.5, 1.6); rough = 0.65; }
+            else if (lies) { which = LT_GRAVEL; wide = 2.2; k = vec2(0.35, 0.35); }
+            else { which = LT_PLASTER; k = vec2(0.6, 0.5); }
+        } else if (mat < 4.5) {
+            which = LT_PLASTER; k = vec2(1.0, 0.9);
+        } else if (mat > 5.5 && mat < 6.5) {
+            which = LT_TILES; wide = 2.5; k = vec2(0.6, 0.5);
+        } else if (mat > 6.5 && mat < 7.5) {
+            which = lt_brick > 0.5 ? LT_BRICK : LT_PLASTER;
+            wide = lt_brick > 0.5 ? 1.0 : 2.4;
+            k = vec2(1.0, lt_brick > 0.5 ? 1.0 : 1.1);
+        } else if (mat > 9.5 && mat < 11.5) {
+            which = LT_CONCRETE; wide = 2.8; k = vec2(0.8, 0.8);
+        } else if (mat > 12.5 && mat < 13.5) {
+            which = LT_PLASTER; wide = 2.2; k = vec2(0.8, 0.7);
+        }
+        if (which >= 0.0) {
+            vec2 dx = dFdx(p);
+            vec2 dy = dFdy(p);
+            vec3 t = lies ? lt_tex2(which, p, dx, dy, wide, mid.z * 0.6 + big.y * 0.4) : lt_tex(which, p, dx, dy, wide);
+            vec3 brick = alb * mix(1.0, t.x, k.x);
+            if (which == LT_BRICK) brick = mix(mix(brick, vec3(dot(brick, vec3(0.33))), 0.22), vec3(0.30, 0.26, 0.22), smoothstep(1.55, 2.0, t.x));
+            alb = min(brick, 0.95);
+            M = normalize(M + (along * t.y - (lies ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0)) * t.z) * (k.y * 0.9));
+        }
+    }
+    // a pane shows little of its own colour and much of what is around
+    float glass = smoothstep(0.60, 0.68, gloss);
+    alb *= 1.0 - 0.62 * glass;
+    vec3 lit = lt_shade(alb, N, mix(M, N, glass * 0.85), wpos, vdir, rough, gloss > 0.0 ? mix(0.05, 0.13, glass) : 0.03, sky);
+    // sunlit rock and sand around a narrow place light it too
+    vec3 bounce = (Cfg.x < 0.5) ? vec3(0.07, 0.07, 0.06) : (Cfg.x < 1.5) ? vec3(0.13, 0.12, 0.10) : (Cfg.x < 2.5) ? vec3(0.62, 0.26, 0.13) : (Cfg.x < 3.5) ? vec3(0.12, 0.11, 0.08) : vec3(0.10, 0.085, 0.065);
+    vec3 lamp = bounce * LtSun * (0.26 * (0.35 + 0.65 * sky) * (1.0 - 0.5 * M.y));
+    // candles in the canyon at night, lamps in the tunnel
+    if (Cfg.x > 1.5 && Cfg.x < 2.5) lamp += vec3(0.060, 0.022, 0.006) * (Cfg.y * smoothstep(0.62, 0.25, color.r));
+    if (Cfg.x < 0.5 && mat > 0.5 && mat < 1.5) lamp += vec3(0.30, 0.20, 0.10) * (smoothstep(0.32, 0.18, sky) * 0.8 / LtExpo);
+    if (Cfg.x > 2.5 && Cfg.x < 3.5) lamp += vec3(0.020, 0.013, 0.006) * (Cfg.y * smoothstep(0.75, 0.35, color.r));
+    if (Cfg.x > 4.5 && Cfg.y > 0.5) {
+        // street lamps from below, and warm floodlight on the tower
+        float street = exp(-max(wpos.y - 1.0, 0.0) * 0.10) * step(d, 1e4);
+        if (mat < 0.5) lamp += vec3(0.050, 0.030, 0.012) * (0.25 + 0.75 * smoothstep(0.1, 0.8, texture2D(Map, wpos.xz / 1728.0 + 0.5).r)) * step(max(abs(wpos.x), abs(wpos.z)), 864.0);
+        else if (mat > 12.5 && mat < 13.5) lamp += vec3(0.055, 0.028, 0.008) * street;
+        else if (mat > 14.5) lamp += vec3(0.46, 0.25, 0.085) * (0.35 + 0.65 * abs(dot(N, normalize(vec3(0.5, -0.6, 0.62))))) * (0.80 + 0.35 * exp(-abs(wpos.y - 58.0) * 0.03));
+    }
+    lit += alb * lamp;
+    lit = mix(lit, vec3(1.0, 0.50, 0.16) * (1.0 / LtExpo), glow);
+    // air: thin near by, a veil over kilometres
+    float k = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
+    k = 1.0 - pow(1.0 - k, 2.2);
+    if (FogRange.x < 0.0) k = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
+    k = max(k * 0.96, 0.05 * clamp(d / 420.0, 0.0, 1.0));
+    gl_FragColor = vec4(lt_view(lt_air(lit, vdir, k)), 1.0);
+}

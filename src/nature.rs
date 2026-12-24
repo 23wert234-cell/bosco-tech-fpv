@@ -1941,7 +1941,7 @@ void main() {
 }
 "#;
 
-pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
+pub fn load_water_material(noise: &Texture2D, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -1969,6 +1969,9 @@ pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
         textures: vec!["Noise".to_string()],
     };
     let vs = FOG_VS.replace("varying lowp vec2 uv", "varying highp vec2 uv");
+    if lit {
+        return crate::light::load(crate::light::Kind::Water, &vs, &WATER_FS.replace("//NOISE", NOISE_GLSL), params).inspect(|m| m.set_texture("Noise", noise.clone()));
+    }
     load_material(ShaderSource::Glsl { vertex: &vs, fragment: &WATER_FS.replace("//NOISE", NOISE_GLSL) }, params)
         .inspect(|m| m.set_texture("Noise", noise.clone()))
         .map_err(|e| eprintln!("water: material failed ({e:?})"))

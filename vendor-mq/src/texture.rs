@@ -475,6 +475,22 @@ pub fn render_target_ex(width: u32, height: u32, params: RenderTargetParams) -> 
     }
 }
 
+/// bosco: a pass that only keeps depth; its `color_texture` is that depth.
+pub fn depth_target(width: u32, height: u32) -> RenderPass {
+    let depth = get_quad_context().new_render_texture(miniquad::TextureParams {
+        width,
+        height,
+        format: miniquad::TextureFormat::Depth,
+        ..Default::default()
+    });
+    let pass = get_quad_context().new_render_pass_mrt(&[], None, Some(depth));
+    RenderPass {
+        color_texture: Texture2D { texture: get_context().textures.store_texture(depth) },
+        depth_texture: None,
+        render_pass: Arc::new(pass),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DrawTextureParams {
     pub dest_size: Option<Vec2>,
