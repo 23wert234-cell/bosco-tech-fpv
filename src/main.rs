@@ -39,10 +39,13 @@ mod motors;
 mod nature;
 mod near;
 mod net;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod pads;
 mod placement;
 mod places;
 mod pvp;
 mod sentry;
+mod touch;
 use places::solid;
 mod voxel;
 mod tuning;
@@ -2494,6 +2497,14 @@ fn cal_now() -> Option<PadCal> {
     *CAL.lock().unwrap()
 }
 
+/// Did the player calibrate the controller?
+fn calibrated() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return platform::calibrated();
+    #[cfg(not(target_arch = "wasm32"))]
+    cal_now().is_some()
+}
+
 fn pad_kind() -> u8 {
     cal_now().map(|c| c.kind).unwrap_or(0)
 }
@@ -3035,6 +3046,7 @@ fn osd_layout_default() -> OsdLayout {
 /// Screen bounding rectangle `(x, y_baseline, w, h)` for HUD widget `idx`.
 fn osd_widget_box(idx: usize, sw: f32, sh: f32, l: &OsdLayout) -> (f32, f32, f32, f32) {
     let [nx, ny] = l.pos[idx.min(9)];
+    let moved = [nx, ny] != osd_pos_def()[idx.min(9)];
     let (w, h) = match idx {
         0 => (230.0, 58.0),
         1 => (235.0, 30.0),
@@ -3047,6 +3059,10 @@ fn osd_widget_box(idx: usize, sw: f32, sh: f32, l: &OsdLayout) -> (f32, f32, f32
         8 => (190.0, 32.0),
         _ => (340.0, 34.0),
     };
+    // between the touch sticks, unless the pilot has put it elsewhere
+    if let Some((x, y)) = touch::osd(idx, sw, w).filter(|_| !moved) {
+        return (x, y, w, h);
+    }
     let x = (nx * sw).clamp(8.0, (sw - w - 8.0).max(8.0));
     let y = (ny * sh).clamp(28.0, (sh - 12.0).max(28.0));
     (x, y, w, h)
@@ -4497,6 +4513,30 @@ fn today() -> String {
 
 /// TOP 5 panel (issue #96): under the course list and on the finish
 /// screen; `hi` marks the run that just made the board
+/// A picture `aspect` wide in the middle of `r`, as large as fits.
+fn draw_picture(t: &Texture2D, aspect: f32, r: Rect) {
+    let w = r.w.min(r.h * aspect);
+    let size = vec2(w, w / aspect);
+    let at = r.point() + (r.size() - size) * 0.5;
+    draw_texture_ex(t, at.x, at.y, WHITE, DrawTextureParams { dest_size: Some(size), flip_y: true, ..Default::default() });
+}
+
+/// Two lines about an aircraft, for the garage.
+fn drone_specs(class: usize, build: DroneBuild) -> [String; 2] {
+    let eff = effective_drone_spec(DRONE_SPECS[class], wing::build_for(class, build));
+    if is_wing(class) {
+        let f = wing::figures(class, &eff);
+        return [
+            format!("STALL {:.0}   CRUISE {:.0}   TOP {:.0} km/h   GLIDE {:.0}:1   {:.0}g", f.stall * 3.6, f.cruise * 3.6, f.top * 3.6, f.glide, eff.mass * 1000.0),
+            format!("TURN {:.0} m · {} MOTOR · {}", f.turn, wing::KV_NAMES[build.motor_kv], PROP_STYLE_NAMES[build.prop_style]),
+        ];
+    }
+    [
+        format!("MASS {:.0}g   THRUST {:.1}N   TWR {:.1}:1   BATT {:.0}mAh", eff.mass * 1000.0, eff.max_thrust, eff.max_thrust / (eff.mass * G), eff.batt_mah),
+        format!("{} · {} · {}", FRAME_STYLE_NAMES[build.frame_style], MOTOR_KV_NAMES[build.motor_kv], PROP_STYLE_NAMES[build.prop_style]),
+    ]
+}
+
 fn draw_top5(x: f32, y: f32, title: &str, rows: &[LbEntry], hi: Option<usize>) {
     let h = 34.0 + LB_KEEP as f32 * 20.0;
     draw_rectangle(x - 10.0, y - 22.0, 250.0, h, Color::new(0.04, 0.05, 0.07, 0.78));
@@ -13946,7 +13986,10 @@ async fn main() {
     // migration of an older options.json
     let od = opts_defaults();
     #[cfg(target_arch = "wasm32")]
-    let od = platform::first_run(od);
+    let od = {
+        platform::touch_poll(false);
+        platform::first_run(od)
+    };
     let mut wind_preset = od.wind; // DA_DefaultWIndPreset unless cycled
     let mut rate_profile = od.rate; // MEDIUM default
     // OPTIONS-tab settings: the menu rows below cycle these live
@@ -14438,6 +14481,8 @@ async fn main() {
     let mut challenge_t = 0.0f32;
     let mut challenge_missed = false;
     let mut info_scroll = 0usize;
+    // medals and best times of the courses on show, for the page's menu
+    let mut touch_courses: Option<Vec<String>> = None;
     // a page is always the newest version, closing it is up to the player, and
     // it plays on the server it came from
     let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "UPDATE CHECK" | "QUIT");
@@ -14512,6 +14557,8 @@ async fn main() {
                         break;
                     }
                 }
+                #[cfg(target_arch = "wasm32")]
+                platform::cal_saved(&js);
                 match wrote {
                     Some(p) => eprintln!("controller: calibration saved to {}", p.display()),
                     None => eprintln!("controller: calibration save FAILED - no writable controller.json location"),
@@ -14554,7 +14601,12 @@ async fn main() {
     // issue #229: with no controller plugged in, SKIP is pre-selected so
     // ENTER (or ESC) gets straight into the game
     let mut cal_nodev_t = 0.0f32;
-    if !pad_cal_loaded && std::env::var("TRYP_NOCAL").is_err() {
+    #[cfg(target_arch = "wasm32")]
+    if pad_cal_loaded {
+        platform::cal_saved("");
+    }
+    // (a phone has its touch sticks and knows the common controllers)
+    if !pad_cal_loaded && std::env::var("TRYP_NOCAL").is_err() && !touch::device() {
         cal_phase = 1; // first run: ask gamepad vs radio, like the original
         if (0..4).filter(|&i| pad_dev_exists(i)).count() == 0 {
             cal_sel = 2;
@@ -14855,7 +14907,7 @@ async fn main() {
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
     loop {
         #[cfg(target_arch = "wasm32")]
-        if platform::frame(!menu && !paused && cal_phase == 0, mp_client.is_some() && mp_mode == 3) && !menu && cal_phase == 0 {
+        if platform::frame(cal_phase > 0) && !menu && cal_phase == 0 {
             paused = true; // the page was in the background
         }
         if frame <= 8 {
@@ -14905,6 +14957,13 @@ async fn main() {
             }
             eprintln!("hotplug: {}", if up { "connected" } else { "disconnected" });
         }
+        // without a finger on the glass nobody flies on a phone now
+        if touch::lost_pad() && touch::device() && !menu && cal_phase == 0 && !drone.finished {
+            kbd_thr = last_thr;
+            paused = true;
+        }
+        // the page has the menus and the buttons: a tap is no click as well
+        simulate_mouse_with_touch(!touch::on());
         pads_prev = pads_now;
         let pad_btns_now = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
         let pad_pressed_mask = pad_btns_now & !pad_btns_prev;
@@ -14997,7 +15056,7 @@ async fn main() {
                 ),
                 format!(
                     "RECALIBRATE     {}",
-                    if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
+                    if calibrated() { "SAVED" } else { "NOT SET" }
                 ),
             ];
             let drone_rows: Vec<String> = vec![
@@ -15124,7 +15183,7 @@ async fn main() {
             mp.poll(if paused && mp.is_solo() { 0.0 } else { dt });
             let wanted = mp.map_to_load().map(|m| worlds.iter().position(|w| w.world == m).ok_or(m));
             if let Some(Err(m)) = wanted {
-                mp_notice_txt = maps::gone(m).map(|t| t + "  -  HOLD [TAB] TO VOTE FOR ANOTHER MAP").unwrap_or_else(|| format!("UPDATE THE GAME TO FLY ON {}", m.to_uppercase()));
+                mp_notice_txt = maps::gone(m).map(|t| t + touch::say("  -  TAP LIST TO VOTE FOR ANOTHER MAP", "  -  HOLD [TAB] TO VOTE FOR ANOTHER MAP")).unwrap_or_else(|| format!("UPDATE THE GAME TO FLY ON {}", m.to_uppercase()));
                 mp_notice_t = 1.0;
                 // an older server on a map this game no longer has: off the
                 // menu once, over the own map, to read that and to vote
@@ -15362,6 +15421,7 @@ async fn main() {
         if cal_phase > 0 {
             let confirm =
                 is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
+            cal_sel = touch::row().filter(|_| cal_phase == 1).unwrap_or(cal_sel);
             // every axis is recorded for the whole calibration walk so
             // nothing the user moves is ever lost
             if cal_phase == 2 || cal_phase == 3 {
@@ -15479,7 +15539,7 @@ async fn main() {
                 }
             }
             // ESC on the first screen is SKIP: never a dead end (#229)
-            if cal_phase == 1 && is_key_pressed(KeyCode::Escape) {
+            if cal_phase == 1 && is_key_pressed(KeyCode::Escape) || touch::did("cancel") {
                 cal_phase = 0;
             }
             cal_nodev_t = (cal_nodev_t - get_frame_time()).max(0.0);
@@ -15529,6 +15589,7 @@ async fn main() {
                 if is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right) {
                     cal_sel = (cal_sel + 1) % 3;
                 }
+                cal_dev = touch::tab().map_or(cal_dev, |i| i.min(n - 1));
             }
         }
         // typing a name or an address keeps every key to itself
@@ -15595,6 +15656,25 @@ async fn main() {
         // ENTER/click into the menu, or saving calibration launches a race
         if menu && cal_phase == 0 && !cal_was && !typing && !on_update {
             hangar_page!();
+            if let Some(t) = touch::tab() {
+                (menu_tab, menu_sub, menu_sel) = (t.min(MENU_TABS.len() - 1), 0, 0);
+            }
+            if touch::did("ghosts") {
+                (menu_sub, menu_sel) = (4, 0);
+            }
+            if let Some(i) = touch::row() {
+                (menu_sel, ed_cur) = if menu_sub == 5 { (0, i.min(ed_shapes.len().saturating_sub(1))) } else { (i, ed_cur) };
+            }
+            if let Some((i, t)) = touch::text().filter(|_| menu_sub == 0) {
+                let row = MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).nth(i).copied();
+                let t = net::proto::clean_text(&t, if row == Some("PILOT NAME") { net::proto::MAX_NAME } else { 80 });
+                match row {
+                    Some("PILOT NAME") if !t.is_empty() => mp_profile.name = t,
+                    Some("SERVER ADDRESS") => mp_profile.set_host(t),
+                    _ => {}
+                }
+                mp_profile.save();
+            }
             // issue #124: while a bind row is armed the next key press
             // becomes the new binding (Escape cancels); the key press is
             // consumed so it does not also navigate the list
@@ -15719,7 +15799,7 @@ async fn main() {
                     menu_sel = 6;
                 } else if (loadout::MENU..=loadout::KAMIKAZE).contains(&menu_sub) {
                     (menu_sub, menu_sel) = hangar.leave(menu_sub);
-                } else if menu_sub >= 7 || menu_sub == 3 {
+                } else if menu_sub >= 7 || menu_sub == 3 || touch::on() && matches!(menu_sub, 4 | 5) {
                     menu_sub = 0;
                     menu_sel = 0;
                 } else if menu_sub > 0 {
@@ -15733,6 +15813,9 @@ async fn main() {
                 }
             }
             let items = menu_items!();
+            if touch::row().is_some() {
+                menu_sel = menu_sel.min(items.len().saturating_sub(1));
+            }
             let in_opt_cat = menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU);
             let garage = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt);
             // cycle the value on the selected OPTIONS category row
@@ -15837,7 +15920,8 @@ async fn main() {
                 save_now!();
             };
             let wstart = menu_window(menu_sel, items.len());
-            let (mx, my) = mouse_position();
+            // (the page draws its own rows)
+            let (mx, my) = if touch::on() { (-1e4, -1e4) } else { mouse_position() };
             let cw = screen_width();
             let mut hov = -1isize;
             let row_x0 = if loadout::turntable(menu_tab, menu_sub) { cw / 2.0 - 460.0 } else { cw / 2.0 - 210.0 };
@@ -15897,7 +15981,7 @@ async fn main() {
                     if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, -1, garage) {
                         cycle_opt(10, row, -1);
                     }
-                } else {
+                } else if menu_sub != 5 {
                     menu_tab = (menu_tab + MENU_TABS.len() - 1) % MENU_TABS.len();
                     menu_sel = 0;
                 }
@@ -15911,7 +15995,7 @@ async fn main() {
                     if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, 1, garage) {
                         cycle_opt(10, row, 1);
                     }
-                } else {
+                } else if menu_sub != 5 {
                     menu_tab = (menu_tab + 1) % MENU_TABS.len();
                     menu_sel = 0;
                 }
@@ -16290,6 +16374,7 @@ async fn main() {
                     o.restore();
                 }
                 kbd_thr = 0.0;
+                touch::rest();
                 started = false;
                 trick_track = TrickTrack::new();
                 trick_score = 0.0;
@@ -16468,6 +16553,7 @@ async fn main() {
                 pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, false);
             }
             kbd_thr = 0.0;
+            touch::rest();
             rth = Rth::Off;
             started = false;
             countdown = if race_mode == 1 { 0.0 } else { 3.0 };
@@ -16497,7 +16583,7 @@ async fn main() {
                     let pb = key_from_code(binds.pause);
                     pb != KeyCode::Escape && is_key_pressed(pb)
                 }
-                || pad_btn_pressed(pad_pressed_mask, pad_binds.pause))
+                || pad_btn_pressed(pad_pressed_mask, if touch::device() && pad_binds.pause < 0 { pads::PAUSE } else { pad_binds.pause }))
         {
             if photo {
                 photo = false; // ESC leaves photo mode first
@@ -16610,7 +16696,7 @@ async fn main() {
             mp_notice_t = (mp_notice_t - dt).max(0.0);
         }
         if mp_reset
-            || (is_key_pressed(KeyCode::R) || pad_btn_pressed(pad_pressed_mask, pad_binds.restart))
+            || (is_key_pressed(KeyCode::R) || pad_btn_pressed(pad_pressed_mask, pad_binds.restart) && !(paused && touch::device()))
                 && !menu
                 && cal_phase == 0
         {
@@ -16625,6 +16711,7 @@ async fn main() {
                     pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, true);
                 }
                 kbd_thr = 0.0;
+                touch::rest();
                 rth = Rth::Off;
                 disq_t = -1.0;
                 started = false;
@@ -16657,6 +16744,7 @@ async fn main() {
         // quad mid-air with its motor droning at the last throttle.
         if !menu && !paused
             && (is_key_pressed(key_from_code(binds.arm))
+                || touch::did("arm")
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.arm)))
         {
             if drone.armed {
@@ -16669,6 +16757,7 @@ async fn main() {
         let mut kami_blasted_this_frame = false;
         if !menu && !paused && mp_client.is_some() && mp_mode == 2 && drone.crash_t <= 0.0
             && (is_key_pressed(key_from_code(binds.detonate))
+                || touch::did("boom")
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.detonate)))
         {
             let bpos = drone.pos;
@@ -16866,6 +16955,7 @@ async fn main() {
                 if drone.ev_respawn && mp_client.is_some() && mp_mode == 2 {
                     let pid = mp_client.as_ref().map_or(0, |m| m.seat());
                     place_on_pad_mp(&mut drone, &terrain, pid, mp_mode, true);
+                    touch::rest();
                     kami_safe_t = 0.6;
                 }
                 if let Some(mp) = mp_client.as_ref().filter(|_| drone.ev_respawn && mp_mode == 3) {
@@ -17051,7 +17141,7 @@ async fn main() {
         }
         if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 3 && !paused) {
             let ready = !menu && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
-            let held = is_key_down(key_from_code(binds.fire)) || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
+            let held = is_key_down(key_from_code(binds.fire)) || touch::fire() || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
             let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
             let air = (WIND_PRESET_MULT[wind_preset], gust_exposure(cur_pal.kind));
             crew.run(mp, &drone, set_cam_tilt, menu, wing::Scene { gates: &gates, ..sc }, &water, air, dt);
@@ -19039,7 +19129,10 @@ async fn main() {
             let cw = screen_width();
             let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
             let (mx, my) = mouse_position();
-            let in_box = mx >= px && mx <= px + pw && my >= py + 34.0 && my <= py + ph;
+            let in_box = match touch::hole() {
+                Some(r) => r.contains(vec2(mx, my)),
+                None => mx >= px && mx <= px + pw && my >= py + 34.0 && my <= py + ph,
+            };
             if is_mouse_button_pressed(MouseButton::Left) && in_box {
                 preview_drag = Some((mx, my));
             }
@@ -19078,7 +19171,7 @@ async fn main() {
             let firing = menu_sub == loadout::DOGFIGHT;
             if firing {
                 let arms = mp_profile.loadouts.arms();
-                if gun_range.step(arms, set_drone_class, set_cam_tilt, dt) || is_key_pressed(KeyCode::G) || loadout::gun_button(cw, true) {
+                if gun_range.step(arms, set_drone_class, set_cam_tilt, dt) || is_key_pressed(KeyCode::G) || !touch::on() && loadout::gun_button(cw, true) {
                     pvp.sample(arms[0], 0.25 * mv * v_crash);
                 }
                 (p_cam_pos, p_cam_tgt) = gun_range.camera(preview_yaw, preview_pitch, preview_zoom);
@@ -19595,7 +19688,7 @@ async fn main() {
             hud_text(&format!("{mode_lbl}  RPM {}", (drone.rpm * rpm_k) as u32), wx, wy, 24.0, c);
         }
         if !drone.armed && !menu && !drone.finished {
-            let warn = format!("DISARMED · PRESS [{}] TO ARM", key_name(key_from_code(binds.arm)));
+            let warn = if touch::on() { "THROTTLE DOWN, THEN TAP ARM".to_string() } else { format!("DISARMED · PRESS [{}] TO ARM", key_name(key_from_code(binds.arm))) };
             let ww = measure_text(&warn, None, 26, 1.0).width;
             hud_text(&warn, (sw - ww) * 0.5, sh * 0.29, 26.0, Color::new(1.0, 0.72, 0.20, 1.0));
         }
@@ -19620,7 +19713,7 @@ async fn main() {
                 let (txt, col) = if mp.online() {
                     let what = if mp.is_solo() { format!("SOLO [{m_lbl}]") } else { format!("MP [{m_lbl} · {} ms]", mp.ping_ms()) };
                     (
-                        format!("{what}: {}{extra_txt} · HOLD [TAB] LIST", mp.pilots()),
+                        format!("{what}: {}{extra_txt}{}", mp.pilots(), touch::say("", " · HOLD [TAB] LIST")),
                         Color::new(0.45, 1.0, 0.6, 0.92),
                     )
                 } else {
@@ -19660,10 +19753,10 @@ async fn main() {
         // 8: FLY TIMER (bottom-center default)
         if show_w(8, 2) {
             let (mut wx, mut wy, _, _) = osd_widget_box(8, sw, sh, &osd_layout);
-            if !in_osd_edit && set_sticks && (osd_layout.pos[8][1] - 0.955).abs() < 0.04 {
+            if !in_osd_edit && set_sticks && !touch::sticks() && (osd_layout.pos[8][1] - 0.955).abs() < 0.04 {
                 wy = sh - 134.0;
             }
-            if !in_osd_edit && osd_layout == osd_layout_defaults() {
+            if !in_osd_edit && !touch::sticks() && osd_layout == osd_layout_defaults() {
                 let ttxt = {
                     let fly_s = if drone.racing { drone.race_t.max(0.0) } else { get_time() as f32 };
                     format!("FLY {:02}:{:02}", (fly_s as u32) / 60, (fly_s as u32) % 60)
@@ -19678,7 +19771,7 @@ async fn main() {
         // 9: ALT / GOGGLES (bottom-right default, balanced with bottom-left)
         if show_w(9, 2) {
             let (mut wx, wy, _, _) = osd_widget_box(9, sw, sh, &osd_layout);
-            if !in_osd_edit && set_minimap && !menu && cal_phase == 0 && osd_layout == osd_layout_defaults() {
+            if !in_osd_edit && set_minimap && !menu && cal_phase == 0 && !touch::sticks() && osd_layout == osd_layout_defaults() {
                 wx = (sw - 565.0).max(sw * 0.55);
             }
             let a = w_alpha(9);
@@ -19698,6 +19791,11 @@ async fn main() {
                 let msg = "D I S A R M E D";
                 let tw = measure_text(msg, None, 34, 1.0).width;
                 hud_text(msg, (sw - tw) / 2.0, sh * 0.42, 34.0, WHITE);
+                if touch::sticks() && drone.armed && !is_wing(set_drone_class) && countdown <= 0.0 {
+                    let msg = "PUSH THE THROTTLE UP TO TAKE OFF";
+                    let tw = measure_text(msg, None, 24, 1.0).width;
+                    hud_text(msg, (sw - tw) / 2.0, sh * 0.42 + 32.0, 24.0, Color::new(1.0, 0.85, 0.3, 1.0));
+                }
             }
             if is_wing(set_drone_class) && !drone.finished {
                 let msg = if drone.wing.phase == wing::Phase::Held && drone.armed && drone.crash_t <= 0.0 && countdown <= 0.0 {
@@ -19724,10 +19822,12 @@ async fn main() {
         }
 
         // Course / race status strip cleanly above bottom-left power block
-        if !in_osd_edit && set_osd_mode <= 1 {
-            hud_text(&race_label, 16.0, sh - 134.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.65));
+        if !in_osd_edit && set_osd_mode <= 1 && !(touch::sticks() && mp_client.is_some()) {
+            // the left thumb would hide it
+            let base = if touch::sticks() { 196.0 } else { sh - 134.0 };
+            hud_text(&race_label, 16.0, base, 16.0, Color::new(1.0, 1.0, 1.0, 0.65));
             if race_mode == 1 {
-                hud_text(&format!("TRICK SCORE {}", trick_score), 16.0, sh - 156.0, 16.0, Color::new(0.55, 1.0, 0.65, 0.9));
+                hud_text(&format!("TRICK SCORE {}", trick_score), 16.0, base - 22.0, 16.0, Color::new(0.55, 1.0, 0.65, 0.9));
             }
             if challenge_t > 0.0 {
                 let col = if challenge_missed {
@@ -19738,7 +19838,7 @@ async fn main() {
                 hud_text(
                     &format!("TARGET {:.0}s{}", challenge_t, if challenge_missed { " MISSED" } else { "" }),
                     16.0,
-                    sh - 178.0,
+                    base - 44.0,
                     16.0,
                     col,
                 );
@@ -19817,7 +19917,9 @@ async fn main() {
         // cracked props (issue #90): warning + repair prompt with progress
         if drone.damaged && !menu {
             let red = Color::new(1.0, 0.45, 0.3, 1.0);
-            let msg = if is_wing(set_drone_class) {
+            let msg = if touch::on() {
+                "PROPS DAMAGED - LAND, THEN TAP REPAIR"
+            } else if is_wing(set_drone_class) {
                 "PROP DAMAGED - LAND & PRESS F TO REPAIR"
             } else {
                 "PROPS DAMAGED - LAND & HOLD THR+YAW (OR F) TO REPAIR"
@@ -19842,10 +19944,16 @@ async fn main() {
             let left = pad_notice.abs();
             let a = left.min(1.0);
             let (msg, col) = if up {
-                let cal = if cal_now().is_some() { "CALIBRATION KEPT" } else { "NOT CALIBRATED" };
+                let cal = if calibrated() {
+                    "CALIBRATION KEPT"
+                } else if cal_now().is_some() || touch::device() {
+                    "READY TO FLY"
+                } else {
+                    "NOT CALIBRATED"
+                };
                 (format!("CONTROLLER CONNECTED - {cal}"), Color::new(0.45, 1.0, 0.6, a))
             } else {
-                ("CONTROLLER DISCONNECTED - KEYBOARD".to_string(), Color::new(1.0, 0.6, 0.3, a))
+                (if touch::device() { "CONTROLLER DISCONNECTED" } else { "CONTROLLER DISCONNECTED - KEYBOARD" }.to_string(), Color::new(1.0, 0.6, 0.3, a))
             };
             let tw = measure_text(&msg, None, 22, 1.0).width;
             hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * 0.2, 22.0, col);
@@ -19910,10 +20018,11 @@ async fn main() {
                 format!("IMPACT  ·  {}", if places::active() { "SCORCHED" } else { "CRATERED" })
             };
             let tw = measure_text(&msg, None, 28, 1.0).width;
-            hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() - 78.0, 28.0, Color::new(1.0, 0.62, 0.22, 1.0));
-            let sub = "[MOVE / SPACE / CLICK] RESPAWN";
+            let y = if touch::sticks() { screen_height() * 0.66 } else { screen_height() - 78.0 };
+            hud_text(&msg, (screen_width() - tw) / 2.0, y, 28.0, Color::new(1.0, 0.62, 0.22, 1.0));
+            let sub = touch::say("MOVE A STICK TO RESPAWN", "[MOVE / SPACE / CLICK] RESPAWN");
             let sw = measure_text(sub, None, 16, 1.0).width;
-            hud_text(sub, (screen_width() - sw) / 2.0, screen_height() - 48.0, 16.0, Color::new(0.9, 0.9, 0.9, 0.85));
+            hud_text(sub, (screen_width() - sw) / 2.0, y + 30.0, 16.0, Color::new(0.9, 0.9, 0.9, 0.85));
         } else if drone.crash_t > 0.0 {
             // clear of the drone in the middle of the replay
             let msg_y = if replay.is_some() { 0.24 } else { 0.36 };
@@ -19984,13 +20093,14 @@ async fn main() {
             let steps = train_steps();
             let cur = train_step.min(steps.len() - 1);
             let msg = if train_done {
-                "TRAINING COMPLETE - free fly, K or ESC back".to_string()
+                touch::say("TRAINING COMPLETE - free flight, PAUSE leads back", "TRAINING COMPLETE - free fly, K or ESC back").to_string()
             } else {
                 format!(
-                    "TRAINING {}/{} · {} - K SKIP",
+                    "TRAINING {}/{} · {}{}",
                     cur + 1,
                     steps.len(),
-                    if is_wing(set_drone_class) { steps[cur].1.replace("HOVER OVER", "FLY OVER") } else { steps[cur].1.to_string() }
+                    if is_wing(set_drone_class) { steps[cur].1.replace("HOVER OVER", "FLY OVER") } else { steps[cur].1.to_string() },
+                    touch::say("", " - K SKIP"),
                 )
             };
             let w = measure_text(&msg, None, 22, 1.0).width;
@@ -20128,7 +20238,13 @@ async fn main() {
                 board.top(&rec_key),
                 lb_rank,
             );
-            if spectate {
+            if touch::on() {
+                // the page has buttons for it
+                if let Some(note) = mp_client.as_ref().and_then(|mp| mp.race_note(true)) {
+                    let w = measure_text(&note, None, 20, 1.0).width;
+                    hud_text(&note, (screen_width() - w) * 0.5, 84.0, 20.0, Color::new(0.45, 1.0, 0.6, 0.95));
+                }
+            } else if spectate {
                 hud_text(
                     "SPECTATE  -  C chase/orbit  arrows orbit  ESC menu",
                     16.0,
@@ -20169,6 +20285,7 @@ async fn main() {
                 );
             }
         }
+        if !touch::on() {
         hud_text(
             "W/S thr · A/D yaw · arrows pitch/roll · pad · C cam · V acro · R reset · F repair · H home",
             16.0,
@@ -20176,6 +20293,7 @@ async fn main() {
             14.0,
             Color::new(1.0, 1.0, 1.0, 0.45),
         );
+        }
 
         // Sticks element: both radio sticks as live crosshairs, centred at
         // the bottom of the screen (mode 2: left = throttle+yaw, right =
@@ -20183,9 +20301,11 @@ async fn main() {
         if set_minimap && !menu && cal_phase == 0 {
             let sz = 180.0;
             let others = mp_client.as_ref().map_or(Vec::new(), |mp| mp.positions());
-            draw_minimap(screen_width() - sz - 16.0, screen_height() - sz - 16.0, sz, &gates, drone.next, drone.pos, drone.fwd(), &others);
+            let at = vec2(screen_width() - sz - 16.0, screen_height() - sz - 16.0);
+            let (at, sz) = if touch::sticks() { (touch::map_at(), touch::map_size()) } else { (at, sz) };
+            draw_minimap(at.x, at.y, sz, &gates, drone.next, drone.pos, drone.fwd(), &others);
         }
-        if set_sticks {
+        if set_sticks && !touch::sticks() {
             let sw = 74.0;
             let gap = 22.0;
             let x0 = (screen_width() - sw * 2.0 - gap) / 2.0;
@@ -20220,7 +20340,7 @@ async fn main() {
         }
         // over the rest of the HUD
         if let Some(mp) = &mp_client {
-            if tab_list_open(true, menu, cal_phase, is_key_down(KeyCode::Tab)) {
+            if tab_list_open(true, menu, cal_phase, is_key_down(KeyCode::Tab)) && !touch::on() {
                 mp.draw_tab_list(&cur_pal.world, &drone, &terrain);
             }
         }
@@ -20249,11 +20369,23 @@ async fn main() {
                 let tag = format!("{} [{}]", OSD_WIDGET_NAMES[idx], if on { "ON" } else { "OFF" });
                 hud_text(&tag, wx, wy - 28.0, 13.0, box_col);
             }
+            if !touch::on() {
             draw_rectangle(cw * 0.12, 6.0, cw * 0.76, 36.0, Color::new(0.05, 0.07, 0.10, 0.88));
             draw_rectangle_lines(cw * 0.12, 6.0, cw * 0.76, 36.0, 1.5, Color::new(0.45, 1.0, 0.6, 0.75));
             let bar = "OSD LAYOUT EDITOR · DRAG WIDGETS · R-CLICK/SPACE TOGGLE · ARROWS NUDGE · R RESET · ESC SAVE";
             let bw = measure_text(bar, None, 16, 1.0).width;
             hud_text(bar, (cw - bw) * 0.5, 29.0, 16.0, Color::new(0.45, 1.0, 0.6, 1.0));
+            }
+        } else if menu && touch::on() {
+            // the page's menu lies on this, with a gap for the model
+            draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.05, 0.06, 0.08, 0.92));
+            if let Some(r) = touch::hole() {
+                if menu_sub == boom::MENU {
+                    explosions.draw_preview_in(r);
+                } else if let Some(rt) = &preview_rt {
+                    draw_picture(&rt.texture, 560.0 / 420.0, r);
+                }
+            }
         } else if menu {
             // WB_MainMenu_NEW_FRESH: dark full-screen menu over the live scene
             let cw = screen_width();
@@ -20440,54 +20572,11 @@ async fn main() {
                 {
                     preview_spin = !preview_spin;
                 }
-                let eff = effective_drone_spec(DRONE_SPECS[set_drone_class], wing::build_for(set_drone_class, set_drone_build));
-                let twr = eff.max_thrust / (eff.mass * G);
-                let fig = is_wing(set_drone_class).then(|| wing::figures(set_drone_class, &eff));
+                let specs = drone_specs(set_drone_class, set_drone_build);
                 let spec_y = py + ph + 16.0;
                 draw_line(px + 10.0, spec_y - 12.0, px + pw - 10.0, spec_y - 12.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
-                draw_text(
-                    &match fig {
-                        Some(f) => format!(
-                            "STALL {:.0}   CRUISE {:.0}   TOP {:.0} km/h   GLIDE {:.0}:1   {:.0}g",
-                            f.stall * 3.6,
-                            f.cruise * 3.6,
-                            f.top * 3.6,
-                            f.glide,
-                            eff.mass * 1000.0,
-                        ),
-                        None => format!(
-                            "MASS {:.0}g   THRUST {:.1}N   TWR {:.1}:1   BATT {:.0}mAh",
-                            eff.mass * 1000.0,
-                            eff.max_thrust,
-                            twr,
-                            eff.batt_mah,
-                        ),
-                    },
-                    px + 14.0,
-                    spec_y + 10.0,
-                    16.0,
-                    Color::new(0.86, 0.90, 0.94, 1.0),
-                );
-                draw_text(
-                    &match fig {
-                        Some(f) => format!(
-                            "TURN {:.0} m · {} MOTOR · {} · DRAG / SCROLL / R RESET",
-                            f.turn,
-                            wing::KV_NAMES[set_drone_build.motor_kv],
-                            PROP_STYLE_NAMES[set_drone_build.prop_style],
-                        ),
-                        None => format!(
-                            "{} · {} · {} · DRAG / SCROLL / R RESET",
-                            FRAME_STYLE_NAMES[set_drone_build.frame_style],
-                            MOTOR_KV_NAMES[set_drone_build.motor_kv],
-                            PROP_STYLE_NAMES[set_drone_build.prop_style],
-                        ),
-                    },
-                    px + 14.0,
-                    spec_y + 34.0,
-                    13.0,
-                    Color::new(0.55, 0.65, 0.72, 1.0),
-                );
+                draw_text(&specs[0], px + 14.0, spec_y + 10.0, 16.0, Color::new(0.86, 0.90, 0.94, 1.0));
+                draw_text(&format!("{} · DRAG / SCROLL / R RESET", specs[1]), px + 14.0, spec_y + 34.0, 13.0, Color::new(0.55, 0.65, 0.72, 1.0));
             }
             // course list: TOP 5 for the highlighted course (issue #96)
             if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=update_page::MENU) {
@@ -20584,6 +20673,9 @@ async fn main() {
         if cal_phase > 0 {
             let (sw, sh) = (screen_width(), screen_height());
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.88));
+        }
+        if cal_phase > 0 && !touch::on() {
+            let (sw, sh) = (screen_width(), screen_height());
             let title = match cal_phase {
                 1 => "CONNECT CONTROLLER",
                 2 => "AXIS CHECK",
@@ -20845,6 +20937,10 @@ async fn main() {
         if paused && !menu {
             let (sw, sh) = (screen_width(), screen_height());
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.55));
+        }
+        if touch::on() {
+        } else if paused && !menu {
+            let (sw, sh) = (screen_width(), screen_height());
             let msg = "PAUSED";
             let w = measure_text(msg, None, 56, 1.0).width;
             draw_text(msg, (sw - w) / 2.0, sh / 2.0 - 20.0, 56.0, WHITE);
@@ -20882,7 +20978,7 @@ async fn main() {
 
         // drawn mouse pointer for every screen the mouse is used on: the
         // hardware cursor was reported invisible on the user's setup
-        if menu || cal_phase > 0 || paused {
+        if (menu || cal_phase > 0 || paused) && !touch::on() {
             let (mx, my) = mouse_position();
             draw_triangle(
                 Vec2::new(mx, my),
@@ -20904,6 +21000,136 @@ async fn main() {
             );
         }
         } // !photo (issue #97)
+
+        if touch::on() {
+            use serde_json::json;
+            let guns = mp_client.is_some() && mp_mode == 3;
+            let screen = if cal_phase > 0 {
+                let raw = PAD_RAW.lock().unwrap().unwrap_or([0; 8]);
+                let (axes, sgn) = cal_axes_sgn(cal_kind as u8, &chk_ax, &chk_sgn);
+                // pitch, roll, yaw, throttle: where it is and how far it was
+                let at: Vec<i32> = (0..4).map(|i| (raw[axes[i]] as f32 / 327.67 * sgn[i] * if i == 2 { -1.0 } else { 1.0 }) as i32).collect();
+                let full: Vec<i32> = axes.iter().map(|&a| ((cal_hi[a] - cal_rest[a]).max(cal_rest[a] - cal_lo[a]) / 327.67).clamp(0.0, 100.0) as i32).collect();
+                let devices: Vec<String> = (0..4).filter(|&i| pad_dev_exists(i)).map(pad_dev_name).collect();
+                json!({ "s": "cal", "phase": cal_phase, "devices": devices, "dev": cal_dev, "step": chk_step.min(3), "at": at, "full": full, "limit": cal_limit_thr, "none": cal_nodev_t > 0.0 })
+            } else if menu && menu_sub == 14 {
+                json!({ "s": "osd", "name": OSD_WIDGET_NAMES[osd_ed_sel], "on": osd_layout.on[osd_ed_sel] })
+            } else if menu {
+                let items = menu_items!();
+                if menu_sub != 2 {
+                    touch_courses = None;
+                }
+                let courses = |i: usize| -> String {
+                    let key = format!("{}/{}", worlds[menu_world].world, items[i]);
+                    let rec = wing::record_key(&key, set_drone_class);
+                    let medal = target_for(&key, &worlds).and_then(|tgt| load_ghost(&rec).and_then(|g| chal_medal(g.time, tgt)));
+                    let best = board.top(&rec).first().map(|e| format!("{:.2} s", e.time));
+                    [medal.map(str::to_string), best].into_iter().flatten().collect::<Vec<_>>().join("  ")
+                };
+                if menu_sub == 2 && touch_courses.is_none() {
+                    touch_courses = Some((0..items.len()).map(courses).collect());
+                }
+                let rows: Vec<serde_json::Value> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| match menu_sub {
+                        0 if t.starts_with("PILOT NAME") => json!({ "t": "PILOT NAME", "v": mp_profile.name, "k": "text", "max": net::proto::MAX_NAME }),
+                        0 if t.starts_with("SERVER ADDRESS") => json!({ "t": "SERVER ADDRESS", "v": mp_profile.shown_host(), "k": "text", "max": 80 }),
+                        1 => json!({ "t": t, "k": "map", "map": worlds[wl_of(list_free)[i]].world }),
+                        2 => json!({ "t": course_shown(t), "v": touch_courses.as_ref().and_then(|c| c.get(i)), "k": "go" }),
+                        6 | 13 => {
+                            let (t, v) = touch::split(t);
+                            json!({ "t": t, "v": v, "k": "go" })
+                        }
+                        7..=12 | 15.. => {
+                            let (t, v) = touch::split(t);
+                            let go = matches!((menu_sub, i), (9, 5..=7) | (11, 5) | (15, 0 | 4) | (loadout::MENU, _));
+                            json!({ "t": t, "v": v, "k": if go { "go" } else { "set" } })
+                        }
+                        _ => json!({ "t": t, "k": "go" }),
+                    })
+                    .collect();
+                let title = match menu_sub {
+                    0 => MENU_TABS[menu_tab].to_string(),
+                    1 if list_free => "FREESTYLE MAPS".into(),
+                    1 => "SELECT MAP".into(),
+                    2 => world_names[menu_world].clone(),
+                    3 => "WHATS NEW".into(),
+                    4 => "GHOSTS".into(),
+                    5 => "TRACK EDITOR".into(),
+                    6 => "KEY BINDINGS".into(),
+                    7 => "VIDEO".into(),
+                    8 => "AUDIO".into(),
+                    9 => "CONTROLS".into(),
+                    10 => "DRONE GARAGE".into(),
+                    11 => "HUD SETTINGS".into(),
+                    12 => "WORLD & WEATHER".into(),
+                    13 => "PAD BINDINGS".into(),
+                    15 => "SOLO DOGFIGHT".into(),
+                    loadout::MENU => "LOADOUT".into(),
+                    loadout::DOGFIGHT => "DOGFIGHT LOADOUT".into(),
+                    loadout::KAMIKAZE => "KAMIKAZE LOADOUT".into(),
+                    _ => "EXPLOSIONS".into(),
+                };
+                let table = loadout::turntable(menu_tab, menu_sub);
+                let mut v = json!({ "s": "menu", "id": menu_tab * 100 + menu_sub, "sub": menu_sub, "title": title, "rows": rows, "sel": menu_sel, "live": menu_from_race, "paused": paused });
+                if menu_sub == 0 {
+                    v["tabs"] = json!(MENU_TABS);
+                    v["tab"] = json!(menu_tab);
+                    if menu_tab == 2 {
+                        v["mp"] = json!(mp_client.as_ref().map(|m| m.for_page(None)));
+                    }
+                }
+                match menu_sub {
+                    2 => v["map"] = json!(worlds[menu_world].world),
+                    15 => v["map"] = json!(mp_profile.arena()),
+                    3 => {
+                        let news: Vec<_> = version::CHANGES.iter().filter(|c| !c.text.is_empty()).map(|c| [version::day(c.date), c.text.clone()]).collect();
+                        v["news"] = json!(news);
+                        v["own"] = json!(version::own_label());
+                    }
+                    5 => {
+                        let shape = |s: &u8| GATE_SHAPE_NAMES[GATE_SHAPES.iter().position(|x| x == s).unwrap_or(0)];
+                        v["rows"] = json!(ed_shapes.iter().enumerate().map(|(i, s)| json!({ "t": format!("GATE {:02}", i + 1), "v": shape(s), "k": "set" })).collect::<Vec<_>>());
+                        v["sel"] = json!(ed_cur);
+                        v["target"] = json!(TARGET_TIMES[ed_target_idx]);
+                    }
+                    6 if bind_sel.is_some() => v["cap"] = json!("key"),
+                    13 if pad_bind_sel.is_some() => v["cap"] = json!("pad"),
+                    _ => {}
+                }
+                if table {
+                    let mut info = loadout::info(menu_sub, &mp_profile.loadouts);
+                    hangar_page!();
+                    info.extend(drone_specs(set_drone_class, set_drone_build));
+                    hangar_fly!();
+                    v["info"] = json!(info);
+                    v["spin"] = json!(preview_spin);
+                }
+                v["hole"] = json!(if table { 4.0 / 3.0 } else if menu_sub == boom::MENU { 1.35 } else { 0.0 });
+                v
+            } else if photo {
+                json!({ "s": "photo" })
+            } else if spectate {
+                json!({ "s": "spec" })
+            } else if paused {
+                json!({ "s": "pause", "mp": mp_client.is_some() })
+            } else if drone.finished {
+                let gh = if !ghost_best.s.is_empty() { &ghost_best } else { &ghost_rec };
+                json!({ "s": "done", "go": !mp_client.as_ref().is_some_and(|mp| mp.racing()), "ghost": !gh.s.is_empty(), "mp": mp_client.is_some() })
+            } else {
+                let open = is_key_down(KeyCode::Tab);
+                json!({
+                    "s": "fly", "guns": guns, "boom": mp_client.is_some() && mp_mode == 2, "armed": drone.armed, "acro": drone.acro,
+                    "rth": rth != Rth::Off, "fix": drone.damaged || drone.soc < 0.12, "skip": training && !train_done, "blast": blast_cam.is_some(),
+                    "mp": mp_client.is_some(), "solo": mp_client.as_ref().is_none_or(|m| m.is_solo()), "rec": recorder.time().is_some(),
+                    "replay": set_replay > 0,
+                    "vote": mp_client.as_ref().filter(|m| open || m.voting()).and_then(|m| m.vote_for_page()),
+                    "list": mp_client.as_ref().filter(|_| open).map(|m| m.for_page(Some(&drone))),
+                })
+            };
+            touch::show(&screen);
+        }
 
         // screenshots and recording, from every screen: taken here, so the
         // notes drawn below stay out of the pictures. A key being captured
