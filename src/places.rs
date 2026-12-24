@@ -1177,7 +1177,7 @@ pub struct Turf {
 }
 
 /// What the files and the code of a place come down to.
-struct Plan {
+pub struct Plan {
     relief: Relief,
     far: Relief,
     /// half the width of the square map, a multiple of 16 m
@@ -1241,19 +1241,38 @@ pub fn leave() {
     ACTIVE.with(|a| *a.borrow_mut() = None);
 }
 
+fn kind_of(world: &str) -> usize {
+    WORLDS.iter().position(|w| *w == world).unwrap_or(0)
+}
+
+/// What a place is made of; one that is drawn by `look` leaves its scene there.
+pub fn plan(world: &str) -> Plan {
+    match kind_of(world) {
+        0 => landwasser::plan(),
+        1 => etretat::plan(),
+        2 => petra::plan(),
+        3 => rudersdorf::plan(),
+        4 => campus::plan(),
+        5 => paris::plan(),
+        _ => quarry::plan(),
+    }
+}
+
+/// Its ground and what one can hit.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build(world: &str, plan: Plan) -> Arc<Place> {
+    Arc::new(Place::build(kind_of(world), plan))
+}
+
+/// Whether `look::early` can and has to make it.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn to_make(world: &str) -> bool {
+    world == QUARRY && LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|p| WORLDS[p.kind] != world)
+}
+
 impl Place {
     fn load(world: &str) -> Place {
-        let kind = WORLDS.iter().position(|w| *w == world).unwrap_or(0);
-        let plan = match kind {
-            0 => landwasser::plan(),
-            1 => etretat::plan(),
-            2 => petra::plan(),
-            3 => rudersdorf::plan(),
-            4 => campus::plan(),
-            5 => paris::plan(),
-            _ => quarry::plan(),
-        };
-        Place::build(kind, plan)
+        Place::build(kind_of(world), plan(world))
     }
 
     fn build(kind: usize, plan: Plan) -> Place {
@@ -2237,7 +2256,7 @@ pub fn enter(world: &str) -> (Mesh, Terrain, Vec<Landmark>, Vec3, f32) {
         *last = None;
         ACTIVE.with(|a| *a.borrow_mut() = None);
         let t = std::time::Instant::now();
-        let p = Arc::new(Place::load(world));
+        let p = crate::look::arrived(world).unwrap_or_else(|| Arc::new(Place::load(world)));
         eprintln!("place {world}: {} rock squares, {} triangles to hit, {:.2} s", p.rock.iter().filter(|r| **r).count(), p.tris.t.len(), t.elapsed().as_secs_f32());
         p
     });

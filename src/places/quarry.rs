@@ -39,12 +39,16 @@ pub(super) fn plan() -> Plan {
     let (fine, scene) = make();
     let relief = Relief { w: 1025, d: 1025, x0: -HALF, z0: -HALF, cell: 1.0, h: fine, near: None };
     let mut b = Build::default();
-    let mut of = std::collections::HashMap::new();
+    let mut of = vec![u32::MAX; scene.kit.v.len()];
     for t in scene.kit.t.iter().filter(|t| t.solid) {
-        let i = t.i.map(|i| *of.entry(i).or_insert_with(|| {
-            let v = &scene.kit.v[i as usize];
-            b.vert(v.position, v.normal.truncate(), Vec2::ZERO, super::Mat::Concrete)
-        }));
+        let i = t.i.map(|i| {
+            let at = &mut of[i as usize];
+            if *at == u32::MAX {
+                let v = &scene.kit.v[i as usize];
+                *at = b.vert(v.position, v.normal.truncate(), Vec2::ZERO, super::Mat::Concrete);
+            }
+            *at
+        });
         b.t.push(i);
     }
     // (with an underside, or all below them would count as rock)

@@ -13749,6 +13749,16 @@ async fn main() {
         gallery::run(&dir).await;
         std::process::exit(0);
     }
+    let opts = load_opts();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // the map behind the menu, while the sounds and the rest are read
+        let (gfx, tod) = opts.as_ref().map_or((default_gfx_preset(), default_tod()), |o| (o.gfx_preset, if o.night && o.time_of_day == default_tod() { 5 } else { o.time_of_day }));
+        look::set_quality(gfx.min(GFX_PRESET_NAMES.len() - 1));
+        let mut pal = palette_for(places::QUARRY);
+        apply_time_of_day(&mut pal, tod.min(TIME_OF_DAY_NAMES.len() - 1));
+        look::early(places::QUARRY, pal.sun);
+    }
     gamepad_thread();
     // the UI draws its own pointer (the hardware cursor was reported
     // invisible on some setups), so the system one stays off
@@ -14066,7 +14076,7 @@ async fn main() {
     let mut kami_bldg_dirty = false;
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
-    if let Some(o) = load_opts() {
+    if let Some(o) = opts {
         wind_preset = o.wind.min(WIND_PRESET_NAMES.len() - 1);
         rate_profile = o.rate.min(RATE_PROFILE_NAMES.len() - 1);
         set_audio = o.audio.min(AUDIO_LEVELS.len() - 1);
@@ -14270,7 +14280,11 @@ async fn main() {
         (g, StaticMesh::new(&c), t, rocks, marks)
     };
     // relief and boulders keep a CPU copy: Kamikaze blasts carve into them
-    let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
+    let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = {
+        #[cfg(not(target_arch = "wasm32"))]
+        look::arrive().await;
+        make_world(&cur_pal, &mut gates, &ground.1)
+    };
     look::prepare(cur_pal.sun).await;
     let mut base_terrain_h: Vec<f32> = terrain.h.clone();
     let mut relief = StaticMesh::new(&relief_src);
@@ -16355,6 +16369,12 @@ async fn main() {
                 for g in gates.iter_mut() {
                     g.c.y += island_dome(&cur_pal.world, g.c.x, g.c.z);
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    look::early(&w.world, cur_pal.sun);
+                    look::arrive().await;
+                }
+                #[cfg(target_arch = "wasm32")]
                 if w.world == places::QUARRY {
                     look::loading("LOADING WORLD", 0.1);
                     next_frame().await;
