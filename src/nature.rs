@@ -69,6 +69,7 @@ pub fn biome(world: &str) -> Biome {
         places::ODER => b(0.95, 0.36, lush, straw, 0.42, 0.12, 300, 0, 0.0, [0.09, 0.20, 0.18]),
         places::RUDERSDORF => b(0.94, 0.44, lush, straw, 0.42, 0.14, 300, 0, 0.0, [0.10, 0.20, 0.17]),
         places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
+        places::SANTA_MONICA => b(0.90, 0.14, lush, straw, 0.44, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.20]),
         places::PARIS => b(0.92, 0.15, lush, straw, 0.26, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.15]),
         places::CAMPUS => b(0.80, 0.16, meadow, straw, 0.42, 0.04, 220, 0, 0.0, pond),
         "Fjordland" => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),
@@ -773,6 +774,24 @@ fn fan_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: 
     }
 }
 
+/// The head of a tall palm: green leaves all around, dead ones hang below.
+fn palm_crown(g: &mut Geo, p: Vec3, h: f32, wide: f32, leaf: [f32; 3]) {
+    let mut rng = Rng::new((p.x * 91.7) as i32 as u32 ^ ((p.z * 57.3) as i32 as u32).rotate_left(16));
+    let hub = p + Vec3::Y * (h - wide * 0.45);
+    for k in 0..15 {
+        let a = k as f32 * 2.39996;
+        let t = k as f32 / 15.0;
+        let dir = Vec3::new(a.cos(), 1.0 - 1.35 * t, a.sin()).normalize();
+        let shade = rng.range(0.85, 1.1) * (1.0 - 0.18 * t);
+        g.bough(hub, dir, wide * rng.range(1.05, 1.3), wide * 0.36, 0.35 + 0.25 * t, rng.range(-0.4, 0.4), 2, CELL_FROND, leaf.map(|c| c * shade * 0.75), leaf.map(|c| c * shade * 1.12), 0.5);
+    }
+    for k in 0..6 {
+        let a = k as f32 * 1.05 + p.x;
+        let dir = Vec3::new(a.cos() * 0.34, -0.94, a.sin() * 0.34);
+        g.bough(hub + Vec3::Y * wide * 0.05, dir, wide * 1.15, wide * 0.30, 0.1, 0.0, 1, CELL_FROND, [0.42, 0.33, 0.20], [0.52, 0.41, 0.25], 0.2);
+    }
+}
+
 /// Tree models span the collision shape in `Obstacle::effective_radius`:
 /// bare trunk below, crown of radius ~r up to `height_k * r`.
 fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: bool) {
@@ -976,10 +995,13 @@ fn impostor(g: &mut Geo, base: Vec3, r: f32, h: f32, sp: Species, col: [f32; 3],
 /// Outer-world scenery tree: the same side views the far LOD uses.
 pub fn outer_tree(g: &mut Geo, x: f32, y: f32, z: f32, r: f32, h: f32, sp: Species, pal: &Palette) {
     let h1 = vn_hash(x * 0.13, z * 0.17, 5.3);
+    if let (Species::Palm, Some((h, wide, _)), Some(leaf)) = (sp, crate::places::fan(x, z), crate::places::bloom(x, z)) {
+        return palm_crown(g, Vec3::new(x, y, z), h, wide, leaf);
+    }
     if let (Some((h, wide, fill)), Some(leaf)) = (crate::places::fan(x, z), crate::places::bloom(x, z)) {
         return fan_tree(g, Vec3::new(x, y, z), (h, wide), leaf, (240.0 * fill) as usize, true);
     }
-    let col = leaf_color(sp, pal, h1, vn_hash(x * 0.29, z * 0.11, 8.1), h1);
+    let col = crate::places::bloom(x, z).unwrap_or_else(|| leaf_color(sp, pal, h1, vn_hash(x * 0.29, z * 0.11, 8.1), h1));
     impostor(g, Vec3::new(x, y, z), r, h, sp, col, h1 * 3.0);
 }
 

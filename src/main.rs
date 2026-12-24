@@ -466,7 +466,7 @@ fn world_kind(world: &str) -> WorldKind {
         "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF | places::ODER => {
             WorldKind::Industrial
         }
-        "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS => WorldKind::City,
+        "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
         "AlpineRide" | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         "DesertLostTemple" | places::PETRA => WorldKind::Desert,
         "Stadium" => WorldKind::Stadium,
@@ -1023,6 +1023,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("OderPowerhouse", "assets/ground_alpine.png"),
     ("CollegeCampus", "assets/ground_alpine.png"),
     ("ParisSeine", "assets/ground_alpine.png"),
+    ("SantaMonica", "assets/ground_alpine.png"),
 ];
 
 
@@ -1191,7 +1192,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 14] = [
+const FREE_WORLDS: [&str; 15] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1206,6 +1207,7 @@ const FREE_WORLDS: [&str; 14] = [
     places::ODER,
     places::CAMPUS,
     places::PARIS,
+    places::SANTA_MONICA,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)

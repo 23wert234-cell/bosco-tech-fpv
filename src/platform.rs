@@ -299,6 +299,9 @@ pub async fn fetch_world(world: &str) {
     if world == super::places::PARIS {
         files.push(format!("data/places/{world}_far.png"));
     }
+    if world == super::places::SANTA_MONICA {
+        files.extend(["_far.png", "_ground.png"].map(|e| format!("data/places/{world}{e}")));
+    }
     fetch(&files, "LOADING WORLD").await;
 }
 
