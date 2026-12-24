@@ -69,6 +69,7 @@ pub fn biome(world: &str) -> Biome {
         // the sea and the rivers are already there
         places::LANDWASSER => b(0.96, 0.44, lush, straw, 0.16, 0.30, 380, 0, 0.0, pond),
         places::ETRETAT => b(0.97, 0.42, meadow, straw, 0.34, 0.16, 260, 0, 0.0, [0.07, 0.27, 0.31]),
+        places::RUDERSDORF => b(0.94, 0.44, lush, straw, 0.42, 0.14, 300, 0, 0.0, [0.10, 0.20, 0.17]),
         places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
         places::CAMPUS => b(0.80, 0.16, meadow, straw, 0.42, 0.04, 220, 0, 0.0, pond),
         "Fjordland" => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),
@@ -531,6 +532,26 @@ fn paint_impostor(sp: Species) -> Vec<[f32; 4]> {
         }
     }
     c.finish()
+}
+
+/// Short grass, in cards of any width: the upper half is mown, the lower one
+/// left alone. It repeats sideways, twice as wide as high.
+pub fn lawn_image() -> Image {
+    let mut c = Canvas::new();
+    let mut r = Rng::new(59);
+    for (foot, blades) in [(123.0, 46), (251.0, 34)] {
+        let mown = foot < 200.0;
+        for i in 0..blades {
+            let x = 8.0 + 240.0 * (i as f32 * 0.618).fract();
+            let h = if mown { r.range(84.0, 114.0) } else { r.range(38.0, 116.0) };
+            let lean = if mown { r.range(-20.0, 20.0) } else { r.range(-52.0, 52.0) };
+            let k = r.range(0.74, 1.12);
+            let tip = vec2((x + lean).clamp(7.0, 249.0), foot - h);
+            c.blade(vec2(x, foot), tip, r.range(-7.0, 7.0), r.range(5.5, 8.0), [0.44 * k, 0.48 * k, 0.40 * k], [0.98 * k, 1.0 * k, 0.86 * k]);
+        }
+    }
+    let bytes = c.finish().iter().flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)).collect();
+    Image { bytes, width: CELL as u16, height: CELL as u16 }
 }
 
 /// The whole atlas as RGBA8.
@@ -1130,6 +1151,21 @@ const CHUNK: f32 = 16.0;
 const GRASS_DENSITY: [f32; 5] = [0.0, 0.8, 1.4, 2.2, 3.2];
 pub const GRASS_DIST: [f32; 5] = [0.0, 34.0, 52.0, 76.0, 115.0];
 
+/// On kept lawns two more layers of short blades stand around the camera, the
+/// closer the denser and in the smaller chunks.
+pub struct LawnRing {
+    side: f32,
+    /// tufts per square metre, by quality as above
+    density: [f32; 5],
+    pub reach: [f32; 5],
+    /// half the width of a card of mown grass
+    card: f32,
+}
+pub const LAWN: [LawnRing; 2] = [
+    LawnRing { side: 8.0, density: [0.0, 0.0, 5.0, 8.0, 18.0], reach: [0.0, 0.0, 15.0, 22.0, 34.0], card: 0.14 },
+    LawnRing { side: 4.0, density: [0.0, 0.0, 55.0, 95.0, 140.0], reach: [0.0, 0.0, 6.5, 8.5, 12.0], card: 0.06 },
+];
+
 /// What the ground scatter has to respect.
 pub struct GroundCtx<'a> {
     pub pal: &'a Palette,
@@ -1209,6 +1245,81 @@ fn built_over(boxes: &[(Vec3, Vec3)], p: Vec3) -> bool {
     })
 }
 
+/// Tufts of a place that says how its grass is kept; `size` is the side of the
+/// chunk and `n` how many are tried. Short grass is lit as the ground it hides:
+/// its colour and shadow are the ones of the ground.
+fn build_turf(ctx: &GroundCtx, r: &mut Rng, (x0, z0): (f32, f32), size: f32, n: usize, card: f32) -> Geo {
+    let mut g = Geo::default();
+    const S: usize = 9;
+    let mut sun = [f32::NAN; S * S];
+    let step = size / (S - 1) as f32;
+    let mut lit = |x: f32, z: f32| {
+        let (u, v) = ((x - x0) / step, (z - z0) / step);
+        let (i, j) = ((u as usize).min(S - 2), (v as usize).min(S - 2));
+        let mut at = |i: usize, j: usize| {
+            let k = j * S + i;
+            if sun[k].is_nan() {
+                let (x, z) = (x0 + i as f32 * step, z0 + j as f32 * step);
+                sun[k] = places::sunlit(Vec3::new(x, ctx.terr.height(x, z), z), ctx.pal.sun);
+            }
+            sun[k]
+        };
+        let (fu, fv) = (u - i as f32, v - j as f32);
+        (at(i, j) * (1.0 - fu) + at(i + 1, j) * fu) * (1.0 - fv) + (at(i, j + 1) * (1.0 - fu) + at(i + 1, j + 1) * fu) * fv
+    };
+    for _ in 0..n {
+        let (x, z) = (x0 + r.f() * size, z0 + r.f() * size);
+        let (chance, turn, tall, tone) = (r.f(), r.f() * std::f32::consts::TAU, r.f(), r.f());
+        // the wide layer is there for long grass: short blades don't show from afar
+        let share = |t: &places::Turf| if size < CHUNK || t.uneven > 0.6 { t.cover } else { t.cover * (t.blade * 5.0 - 0.12).max(0.0) };
+        let Some(t) = places::turf(x, z).filter(|t| chance < share(t)) else { continue };
+        if (x - ctx.pad.x).hypot(z - ctx.pad.z) < 1.6 {
+            continue;
+        }
+        let p = Vec3::new(x, ctx.terr.height(x, z), z);
+        if places::stands_at(p, 0.10) {
+            continue;
+        }
+        let up = ctx.terr.normal(x, z);
+        let h = t.blade * (1.0 + t.uneven * (1.3 * tall - 0.55));
+        let w = card * (0.7 + 0.6 * tone) * if t.blade < 0.02 { 0.45 } else if t.uneven < 0.6 { 1.0 } else { 1.7 };
+        let shade = (0.42 + 0.58 * lit(x, z)) * (0.88 + 0.24 * tone);
+        // (a nap shows more of its feet)
+        let k = if t.blade < 0.02 { 1.25 } else { 1.0 };
+        let hi = t.color.map(|c| c * 1.95 * k * shade);
+        let lo = t.color.map(|c| c * 1.15 * k * shade);
+        // which half of the picture, and how much of its width
+        let (v0, v1) = if t.uneven < 0.6 { (6.0, 123.0) } else { (134.0, 251.0) };
+        let long = w / h.max(0.01) * 0.5 * (v1 - v0) / 117.0;
+        // the dense layers have single cards, turned anyhow
+        for k in 0..if size < CHUNK { 1 } else { 2 } {
+            let a = turn + k as f32 * (1.1 + tall);
+            let u = Vec3::new(a.cos(), 0.0, a.sin()) * w;
+            // side by side, not a cross
+            let p = p + Vec3::new(a.sin(), 0.0, -a.cos()) * (w * (k as f32 * 1.6 - 0.8));
+            // the root line follows a slope
+            let u = u - Vec3::Y * (u.dot(up) / up.y.max(0.3));
+            let lean = Vec3::new(-a.sin(), 0.0, a.cos()) * h * (if k == 0 { 0.65 } else { -0.70 } - 0.4 * (tone - 0.5));
+            // short blades hardly give way to the wind
+            let sway = (h * 2.4).min(0.55);
+            let (foot, top) = (p - Vec3::Y * 0.004, Vec3::Y * h + lean);
+            let b = g.v.len() as u32;
+            for (at, u, v, c, s) in [(foot - u, 0.0, v1, lo, 0.0), (foot + u, long, v1, lo, 0.0), (foot + u + top, long, v0, hi, sway), (foot - u + top, 0.0, v0, hi, sway)] {
+                g.vert(at, vec2(u + (tone + k as f32 * 0.37) * 7.0, v / CELL as f32), rgba(c, s), up);
+            }
+            g.i.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+    }
+    g
+}
+
+/// A chunk of one of the dense layers close to the camera.
+fn build_lawn(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize, ring: usize) -> Geo {
+    let mut r = Rng::new((cx as u32).wrapping_mul(0x2f0b_4c47) ^ (cz as u32).wrapping_mul(0x4cf5_ad43) ^ 0x51ed);
+    let l = &LAWN[ring];
+    build_turf(ctx, &mut r, (cx as f32 * l.side, cz as f32 * l.side), l.side, (l.density[tier] * l.side * l.side) as usize, l.card)
+}
+
 /// Plants of one chunk. Tufts come in random order, so drawing only the
 /// first half of the indices thins the chunk evenly.
 pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
@@ -1227,6 +1338,9 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
         .collect();
     let mut r = Rng::new((cx as u32).wrapping_mul(0x1f1f_1f1f) ^ (cz as u32).wrapping_mul(0x5f35_6495) ^ (ctx.pal.seed * 97.0) as i32 as u32);
     let n = (GRASS_DENSITY[tier] * CHUNK * CHUNK) as usize;
+    if places::turf(x0 + 0.5 * CHUNK, z0 + 0.5 * CHUNK).is_some() {
+        return build_turf(ctx, &mut r, (x0, z0), CHUNK, n, 0.15);
+    }
     let tau = std::f32::consts::TAU;
     for _ in 0..n {
         let (x, z) = (x0 + r.f() * CHUNK, z0 + r.f() * CHUNK);
@@ -1313,28 +1427,47 @@ struct Chunk {
 #[derive(Default)]
 pub struct Grass {
     chunks: std::collections::HashMap<(i32, i32), Chunk>,
-    key: (u32, usize),
+    key: (u32, usize, u32),
+    /// one of the dense layers on kept lawns
+    ring: Option<usize>,
 }
 
 impl Grass {
+    pub fn lawn(ring: usize) -> Grass {
+        Grass { ring: Some(ring), ..Default::default() }
+    }
+
+    /// how far it is drawn, 0 = not at all
+    pub fn reach(&self, tier: usize) -> f32 {
+        match self.ring {
+            Some(_) if !places::has_turf() => 0.0,
+            Some(k) => LAWN[k].reach[tier],
+            None => GRASS_DIST[tier],
+        }
+    }
+
     /// forget everything: the ground or what stands on it has changed
     pub fn clear(&mut self) {
         self.chunks.clear();
     }
 
     /// Build missing chunks, nearest first, for at most `budget` seconds.
-    pub fn update(&mut self, ctx: &GroundCtx, cam: Vec3, world_id: u32, tier: usize, tex: &Texture2D, budget: f64) {
-        if self.key != (world_id, tier) {
+    pub fn update(&mut self, ctx: &GroundCtx, cam: Vec3, world_id: u32, tier: usize, tex: [&Texture2D; 2], budget: f64) {
+        let kept = places::has_turf();
+        // the shadows are in the blades there
+        let sun = if kept { ctx.pal.sun.x.to_bits() ^ ctx.pal.sun.y.to_bits().rotate_left(9) } else { 0 };
+        if self.key != (world_id, tier, sun) {
             self.chunks.clear();
-            self.key = (world_id, tier);
+            self.key = (world_id, tier, sun);
         }
-        let far = GRASS_DIST[tier];
+        let far = self.reach(tier);
+        let side = self.ring.map_or(CHUNK, |k| LAWN[k].side);
         let height = cam.y - ctx.terr.height(cam.x, cam.z);
-        if tier == 0 || height > far {
+        if far <= 0.0 || height > far {
             return;
         }
-        let (cx, cz) = ((cam.x / CHUNK).floor() as i32, (cam.z / CHUNK).floor() as i32);
-        let reach = (far / CHUNK).ceil() as i32;
+        let (cx, cz) = ((cam.x / side).floor() as i32, (cam.z / side).floor() as i32);
+        let reach = (far / side).ceil() as i32;
         self.chunks.retain(|k, _| (k.0 - cx).abs() <= reach + 2 && (k.1 - cz).abs() <= reach + 2);
         let mut want: Vec<(i32, (i32, i32))> = Vec::new();
         for z in -reach..=reach {
@@ -1350,14 +1483,14 @@ impl Grass {
         let budget = if self.chunks.is_empty() { 0.15 } else { budget };
         let start = std::time::Instant::now();
         for (_, k) in want {
-            let g = build_chunk(ctx, k.0, k.1, tier);
+            let g = self.ring.map_or_else(|| build_chunk(ctx, k.0, k.1, tier), |r| build_lawn(ctx, k.0, k.1, tier, r));
             let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
             for v in &g.v {
                 min = min.min(v.position);
                 max = max.max(v.position);
             }
             let n = g.i.len() as i32;
-            self.chunks.insert(k, Chunk { mesh: g.upload(tex), n, min, max });
+            self.chunks.insert(k, Chunk { mesh: g.upload(tex[places::turf((k.0 as f32 + 0.5) * side, (k.1 as f32 + 0.5) * side).is_some() as usize]), n, min, max });
             if start.elapsed().as_secs_f64() > budget {
                 break;
             }
@@ -1365,7 +1498,7 @@ impl Grass {
     }
 
     pub fn draw(&self, cam: Vec3, tier: usize, sees: impl Fn(Vec3, Vec3) -> bool) {
-        let far = GRASS_DIST[tier];
+        let far = self.reach(tier);
         let mut near: Vec<(f32, &Chunk)> = self
             .chunks
             .values()
@@ -1376,7 +1509,7 @@ impl Grass {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (d, c) in near {
             // thin out with distance: a full field reads the same from afar
-            let keep = (1.15 - 0.85 * d / far).clamp(0.3, 1.0);
+            let keep = if self.ring.is_some() { (1.1 - d / far).clamp(0.15, 1.0) } else { (1.15 - 0.85 * d / far).clamp(0.3, 1.0) };
             // whole plants only: every one is made of 6-index cards, in
             // pairs or triples, so a multiple of 36 ends between plants
             let n = ((c.n as f32 * keep) as i32 / 36 * 36).max(36).min(c.n);
@@ -1960,6 +2093,46 @@ mod tests {
         // more quality, more grass
         let n: Vec<usize> = (0..5).map(|q| build_chunk(&ctx, 0, 1, q).v.len()).collect();
         assert!(n[0] == 0 && n.windows(2).all(|w| w[0] < w[1]), "{n:?}");
+    }
+
+    /// Kept lawns: short blades where grass is, nothing on hard ground, on the
+    /// track, on the lines of the field or in walls; none of it elsewhere.
+    #[test]
+    fn lawns_of_the_campus_are_grass_only() {
+        let pal = palette_for(places::CAMPUS);
+        let (_, t, _, pad, _) = places::enter(places::CAMPUS);
+        let ctx = GroundCtx { pal: &pal, terr: &t, landmarks: &[], structs: &[], water: &[], pad, relief: &[], soil: [0.5; 3] };
+        let at = |x: f32, z: f32, ring: usize, q: usize| {
+            let s = LAWN[ring].side;
+            build_lawn(&ctx, (x / s).floor() as i32, (z / s).floor() as i32, q, ring)
+        };
+        for ring in [0, 1] {
+            // lawn, outfield and football field are green, more so with quality
+            for (x, z) in [(113.0, -46.0), (-20.0, 130.0), (-41.0, -80.0)] {
+                let n: Vec<usize> = (0..5).map(|q| at(x, z, ring, q).v.len()).collect();
+                assert!(n[1] == 0 && n[1..].windows(2).all(|w| w[0] < w[1]), "{x} {z}: {n:?}");
+            }
+            // car park, track, infield, a roof
+            for (x, z) in [(6.0, -199.5), (-8.0, -66.0), (30.0, -30.0), (90.0, 28.0)] {
+                let near = at(x, z, ring, 4).v.iter().filter(|v| (v.position.x - x).hypot(v.position.z - z) < 2.5).count();
+                assert_eq!(near, 0, "grass at {x} {z}");
+            }
+        }
+        let mut n = 0;
+        for i in -20..20 {
+            for j in -20..20 {
+                for v in build_lawn(&ctx, i, j, 3, 0).v.chunks_exact(4) {
+                    let p = (v[0].position + v[1].position) * 0.5;
+                    let h = t.height(p.x, p.z);
+                    n += 1;
+                    assert!((p.y - h).abs() < 0.25, "tuft {:.2} m off the ground at {p}", p.y - h);
+                    assert!((v[2].position.y - v[1].position.y) < 0.40, "too long at {p}");
+                }
+            }
+        }
+        assert!(n > 100_000, "{n}");
+        places::leave();
+        assert!(Grass::lawn(0).reach(3) == 0.0 && Grass::default().reach(3) == GRASS_DIST[3]);
     }
 
     #[test]

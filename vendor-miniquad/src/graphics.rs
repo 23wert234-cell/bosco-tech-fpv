@@ -340,7 +340,7 @@ impl TextureFormat {
             TextureFormat::RGB8 => 3 * square,
             TextureFormat::RGBA8 => 4 * square,
             TextureFormat::RGBA16F => 8 * square,
-            TextureFormat::Depth => 2 * square,
+            TextureFormat::Depth => 4 * square,
             TextureFormat::Depth32 => 4 * square,
             TextureFormat::Alpha => 1 * square,
         }

@@ -23,14 +23,26 @@ pub fn row(which: &str) -> usize {
         Ok(n) if REMOVED.iter().any(|r| r.0 == n) => 0,
         Ok(n) => n - REMOVED.iter().filter(|r| r.0 < n).count(),
         Err(_) => {
-            let worlds: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap_or_default();
-            worlds.iter().position(|w| w.world == which).unwrap_or(0)
+            let which = if old_wanted() { which } else { local::name_now(which) };
+            world_list().iter().position(|w| w.world == which).unwrap_or(0)
         }
     }
 }
 
+/// `TRYP_OLD_MAPS=1`: maps that were made anew as they were before.
+pub fn old_wanted() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return false;
+    #[cfg(not(target_arch = "wasm32"))]
+    std::env::var_os("TRYP_OLD_MAPS").is_some()
+}
+
 /// What to tell who meets this map on an older server.
 pub fn gone(world: &str) -> Option<String> {
+    // the map was made anew, the server still has the old one
+    if local::name_now(world) != world && !old_wanted() {
+        return Some(format!("THIS SERVER IS TOO OLD FOR {}", pretty_world(world)));
+    }
     REMOVED.iter().any(|r| r.1 == world).then(|| format!("{} IS NO LONGER IN THE GAME", world.to_uppercase()))
 }
 

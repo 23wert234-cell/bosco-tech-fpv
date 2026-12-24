@@ -306,6 +306,27 @@ struct WorldEntry {
 }
 const WORLDS_JSON: &str = include_str!("../data/worlds.json");
 
+/// All maps, in the order of their numbers. `TRYP_OLD_MAPS=1` puts those that
+/// were made anew back to what they were, to compare; not for online flights.
+fn world_list() -> Vec<WorldEntry> {
+    #[allow(unused_mut)]
+    let mut l: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
+    #[cfg(not(target_arch = "wasm32"))]
+    if maps::old_wanted() {
+        for e in old_worlds() {
+            if let Some(w) = l.iter_mut().find(|w| w.world == local::name_now(&e.world)) {
+                *w = e;
+            }
+        }
+    }
+    l
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn old_worlds() -> Vec<WorldEntry> {
+    serde_json::from_str(include_str!("../data/worlds_old.json")).expect("data/worlds_old.json")
+}
+
 /// Per-world look: sky, ground tint, cliff tint, terrain noise phase. The
 /// asset packs ship no colour table we could anchor to, so these are
 /// inferred from the world names and promo shots; QuarryValley's dusty
@@ -434,7 +455,7 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | "Rudersdorf" => {
+        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | "Rudersdorf" | places::RUDERSDORF => {
             WorldKind::Industrial
         }
         "Paris" | "ChinaRace" | "SpecialBeef" | places::CAMPUS => WorldKind::City,
@@ -1029,6 +1050,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("Landwasser", "assets/ground_alpine.png"),
     ("Etretat", "assets/ground_alpine.png"),
     ("Petra", "assets/ground_desert.png"),
+    ("RudersdorfWorks", "assets/ground_alpine.png"),
     ("CollegeCampus", "assets/ground_alpine.png"),
 ];
 
@@ -1198,7 +1220,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 12] = [
+const FREE_WORLDS: [&str; 13] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1210,6 +1232,7 @@ const FREE_WORLDS: [&str; 12] = [
     places::LANDWASSER,
     places::ETRETAT,
     places::PETRA,
+    places::RUDERSDORF,
     places::CAMPUS,
 ];
 fn is_free(world: &str) -> bool {
@@ -1222,6 +1245,7 @@ fn races_too(world: &str) -> bool {
 }
 
 fn pretty_world(s: &str) -> String {
+    let s = local::name_shown(s);
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if c.is_ascii_uppercase() && i > 0 && !out.ends_with(' ') {
@@ -9038,7 +9062,7 @@ fn build_gates_for_course(
     qv_master: bool,
     prof: &CourseProfile,
 ) -> Vec<Gate> {
-    if let Some(g) = places::course(world).or_else(|| load_gates_from_file(world, course, qv_master)) {
+    if let Some(g) = places::course(world, course).or_else(|| load_gates_from_file(world, course, qv_master)) {
         return g;
     }
     let mut g = build_gates(seed, qv_master, prof);
@@ -14052,6 +14076,9 @@ async fn main() {
     set_repeat(&range_tex);
     let foliage_tex = Texture2D::from_image(&foliage_img());
     foliage_tex.set_trilinear_mipmaps();
+    let lawn_tex = Texture2D::from_image(&nature::lawn_image());
+    set_repeat(&lawn_tex);
+    lawn_tex.set_trilinear_mipmaps();
     let glare_tex = make_glare_texture();
     // issue #77: the original's teal/white ring bands + teardrop flags
     let ring_tex = make_gate_ring_texture();
@@ -14582,6 +14609,7 @@ async fn main() {
         &gates,
     );
     let mut grass_field = nature::Grass::default();
+    let mut lawns = [0, 1].map(nature::Grass::lawn);
     let mut scatter: Option<nature::ScatterMesh> = None;
     // baked obstacle cubes; the generation goes up whenever the scatter is rebuilt
     let mut obstacle_gen = 0u32;
@@ -14867,8 +14895,7 @@ async fn main() {
     if std::env::var("TRYP_MENUNW").is_ok() {
         menu_sub = 2;
     }
-    let worlds: Vec<WorldEntry> =
-        serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
+    let worlds = world_list();
     // Issue #2 (PI half): the packaged subLevels store no per-checkpoint
     // transforms, so the gate polyline is derived from the shipped course
     // family itself. TRYP_GATEEXPORT=<path> dumps every (world, course) line
@@ -15422,7 +15449,7 @@ async fn main() {
                 spectate = false;
                 photo = false;
                 start_race = true;
-                mp_notice_txt = format!("MAP  {}", worlds[wi].world.to_uppercase());
+                mp_notice_txt = format!("MAP  {}", pretty_world(&worlds[wi].world));
                 mp_notice_t = 2.6;
                 eprintln!("mp: synced world to {}", worlds[wi].world);
             }
@@ -18603,11 +18630,15 @@ async fn main() {
         if foliage_dirty {
             // a blast tore up the ground
             grass_field.clear();
+            lawns.iter_mut().for_each(nature::Grass::clear);
             bushes = make_bushes(&ground_ctx, &gates);
             foliage_dirty = false;
         }
         // topping up while flying may cost at most a millisecond or so
-        grass_field.update(&ground_ctx, cam.position, obstacle_gen, if voxel::active() { 0 } else { set_grass }, &foliage_tex, 0.0008);
+        grass_field.update(&ground_ctx, cam.position, obstacle_gen, if voxel::active() { 0 } else { set_grass }, [&foliage_tex, &lawn_tex], 0.0008);
+        for l in &mut lawns {
+            l.update(&ground_ctx, cam.position, obstacle_gen, set_grass, [&foliage_tex, &lawn_tex], 0.0005);
+        }
         // the vertex shader sways plants by up to 0.14 * 2.4 m, rotor wash by 0.55
         let sees_swaying = |min: Vec3, max: Vec3| frustum.sees_box(min - Vec3::splat(0.8), max + Vec3::splat(0.8));
         if let Some(fm) = &foliage_mat {
@@ -18649,6 +18680,11 @@ async fn main() {
             if set_grass > 0 {
                 reach(nature::GRASS_DIST[set_grass]);
                 grass_field.draw(cam.position, set_grass, sees_swaying);
+                for l in lawns.iter().filter(|l| l.reach(set_grass) > 0.0) {
+                    reach(l.reach(set_grass));
+                    // (short blades hardly sway)
+                    l.draw(cam.position, set_grass, |min, max| frustum.sees_box(min - Vec3::splat(0.1), max + Vec3::splat(0.1)));
+                }
             }
             if let Some(ol) = &outer_lods {
                 reach(6500.0);
@@ -23165,6 +23201,20 @@ mod challenge99_tests {
     }
 
     #[test]
+    fn remade_maps_keep_their_number_and_name() {
+        let (now, old) = (worlds(), old_worlds());
+        assert_eq!(old.len(), local::REMADE.len());
+        assert!(now.iter().all(|w| local::name_now(&w.world) == w.world));
+        for o in old {
+            let w = now.iter().find(|w| w.world == local::name_now(&o.world)).expect("in the list");
+            assert_eq!(pretty_world(&w.world), pretty_world(&o.world));
+            assert!(w.world != o.world && w.races.len() >= o.races.len(), "{}: fewer courses", w.world);
+            // their records must not meet either
+            assert!(!course_list(w).iter().any(|c| c != "FREESTYLE" && course_list(&o).contains(c)), "{}: a course kept its name", w.world);
+        }
+    }
+
+    #[test]
     fn chal_medal_tiers_are_bronze_silver_gold() {
         // 50 s target: gold <= 40, silver <= 45, bronze <= 50
         assert_eq!(chal_medal(39.99, 50.0), Some("GOLD"));
@@ -23641,7 +23691,7 @@ mod lod119_tests {
             (x * x + z * z).sqrt() > 12.0
         };
         let in_block = |i: usize, j: usize| -> bool {
-            (0..2).any(|dj| (0..2).any(|di| lod_coarse(i - di, j - dj, out)))
+            (0..2).any(|dj| (0..2).any(|di| i >= di && j >= dj && lod_coarse(i - di, j - dj, out)))
         };
         let mut count = vec![0u8; n * n];
         for j in 0..n {
@@ -24397,7 +24447,7 @@ mod all_worlds_identity_tests {
                 real_ue5_gate_courses += 1;
             }
         }
-        assert_eq!(real_count, 17);
+        assert_eq!(real_count, 16);
         assert!(real_ue5_gate_courses >= 15);
     }
 
