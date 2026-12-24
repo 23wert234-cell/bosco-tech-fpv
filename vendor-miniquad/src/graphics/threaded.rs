@@ -278,6 +278,9 @@ impl RenderingBackend for ThreadedContext {
     fn run_gl(&mut self, f: GlCall) {
         self.push(Cmd::Call(f));
     }
+    fn finish_gl(&mut self) {
+        self.sync(&mut |_| {});
+    }
     fn new_shader(&mut self, shader: ShaderSource, meta: ShaderMeta) -> Result<ShaderId, ShaderError> {
         let (mut args, mut out) = (Some((shader, meta)), None);
         self.sync(&mut |ctx| {

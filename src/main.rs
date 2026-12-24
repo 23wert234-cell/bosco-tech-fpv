@@ -37,6 +37,7 @@ mod local;
 mod maps;
 mod motors;
 mod nature;
+mod gpu;
 mod near;
 mod net;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -9129,6 +9130,12 @@ fn train_advance(step: usize, total: usize) -> usize {
 fn conf() -> macroquad::conf::Conf {
     #[cfg(not(target_arch = "wasm32"))]
     update::begin();
+    #[cfg(target_os = "linux")]
+    gpu::choose();
+    window_conf()
+}
+
+fn window_conf() -> macroquad::conf::Conf {
     let mut c = macroquad::conf::Conf::default();
     c.miniquad_conf.window_title = "BOSCO TECH FPV".into();
     c.miniquad_conf.window_width = 1280;
@@ -13586,6 +13593,7 @@ async fn main() {
         gallery::run(&dir).await;
         std::process::exit(0);
     }
+    gpu::up();
     gamepad_thread();
     // the UI draws its own pointer (the hardware cursor was reported
     // invisible on some setups), so the system one stays off
@@ -14886,7 +14894,7 @@ async fn main() {
                 } else {
                     format!("{} FPS", FPS_CAPS[set_fps])
                 };
-                vec![
+                let mut rows = vec![
                     format!("GRAPHICS PRESET {}", GFX_PRESET_NAMES[set_gfx]),
                     format!("RENDER SCALE    {:.2}x", RENDER_SCALES[set_rscale]),
                     format!("RT LIGHTING     {}", RT_QUALITY_NAMES[set_rt]),
@@ -14901,7 +14909,9 @@ async fn main() {
                     format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
                     format!("VTX INTENSITY   {}%", (VTX_INTENSITY_LEVELS[set_vtx_intensity] * 100.0).round() as i32),
                     format!("INSTANT REPLAY  {}", capture::replay_label(set_replay)),
-                ]
+                ];
+                rows.extend(gpu::row().map(|c| format!("GRAPHICS CARD   {c}")));
+                rows
             };
             [video_rows, audio_rows, ctrl_rows, drone_rows, hud_rows, world_rows]
         } else {
@@ -15410,33 +15420,30 @@ async fn main() {
         if menu {
             updates.quiet_check(set_update_check);
         }
-        // why the game can't be restarted now
-        let upd_busy = if mp_client.as_ref().is_some_and(|m| !m.is_solo()) {
-            Some("To restart now, leave the server first (MULTIPLAYER > LEAVE SERVER).")
+        #[cfg(not(target_arch = "wasm32"))]
+        if updates.leaving() {
+            recorder.close();
+            updates.quit();
+            std::process::exit(0);
+        }
+        // what a restart of the game would end
+        let upd_ends = if mp_client.as_ref().is_some_and(|m| !m.is_solo()) {
+            Some("Restarting now leaves the server.")
         } else if menu_from_race && !paused && !drone.on_pad && !drone.finished {
-            Some("To restart now, end or pause the flight first.")
+            Some("Restarting now ends your flight.")
         } else {
             None
         };
         // the page of the update has buttons of its own instead of a list
         let on_update = menu && menu_sub == update_page::MENU;
         if on_update && cal_phase == 0 && !cal_was {
-            let act = updates.input(pad_pressed_mask, upd_busy);
+            let act = updates.input(pad_pressed_mask, upd_ends.is_some());
             #[cfg(not(target_arch = "wasm32"))]
             {
                 if let (Some(s), true) = (&ui_click, act != update_page::Act::None) {
                     macroquad::audio::play_sound(s, macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv });
                 }
-                if act == update_page::Act::Restart {
-                    let e = match update::SITE.apply() {
-                        Ok(()) => {
-                            recorder.close();
-                            update::SITE.exec()
-                        }
-                        Err(e) => e,
-                    };
-                    updates.fail(e);
-                } else if act == update_page::Act::Close {
+                if act == update_page::Act::Close {
                     menu_sub = 0;
                     menu_sel = MENU_TAB_ITEMS[0].iter().position(|s| *s == "UPDATE").unwrap_or(0);
                 }
@@ -15708,6 +15715,7 @@ async fn main() {
                     (7, 11) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
                     (7, 12) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
                     (7, 13) => set_replay = up(set_replay, capture::REPLAY_SECS.len(), dir),
+                    (7, 14) => gpu::cycle(),
                     _ => {}
                 }
                 save_now!();
@@ -20342,12 +20350,15 @@ async fn main() {
             if let Some(map) = map {
                 maps::draw_menu(menu_sub, map, &items);
             }
+            if (menu_sub, menu_sel) == (7, 14) {
+                draw_text(&gpu::note(), 16.0, screen_height() - 54.0, 16.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
             // info screen
             if menu_sub == 3 {
                 version::draw_news(&mut info_scroll);
             }
             if menu_sub == update_page::MENU {
-                updates.draw(upd_busy);
+                updates.draw(upd_ends);
             }
             // CREATION tab track editor
             if menu_sub == 5 {
