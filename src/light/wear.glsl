@@ -86,7 +86,7 @@ void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 
     if (which == LT_LAWN || which == LT_WILD || which == LT_SAND || which == LT_GRAVEL) {
         if (which == LT_LAWN || which == LT_WILD) {
             // trodden to the earth here and there, mostly where one walks
-            float bare = smoothstep(0.66, 0.84, w.r * 0.55 + s.r * 0.38 + 0.20 * nook + 0.34 * lt_edge) * min(k, 1.0);
+            float bare = smoothstep(0.69, 0.87, w.r * 0.55 + s.r * 0.38 + 0.20 * nook + 0.34 * lt_edge) * min(k, 1.0);
             vec3 earth = vec3(0.185, 0.130, 0.078) * (0.65 + 0.7 * s.r);
             alb = mix(alb, earth, 0.85 * bare);
             stone *= bare;
@@ -119,9 +119,9 @@ void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 
     // dust, and in the joints and corners earth
     float gap = (1.0 - tar) * smoothstep(0.05, 0.22, 0.42 - lum) * near;
     alb = mix(alb, dust, k * min(0.10 * smoothstep(0.45, 0.8, w.r) + 0.30 * nook * smoothstep(0.35, 0.7, s.r) + 0.25 * gap, 0.6));
-    stone *= smoothstep(0.42, 0.62, w.r + 0.35 * nook) * min(k, 1.0);
+    stone *= smoothstep(0.58, 0.74, w.r + 0.35 * nook) * min(k, 1.0);
     // one in six is a dry leaf
-    vec3 bit = fract(w.g * 37.0) < 0.17 ? vec3(0.23, 0.115, 0.04) : vec3(0.26, 0.24, 0.21);
+    vec3 bit = fract(w.g * 37.0) < 0.17 ? vec3(0.23, 0.115, 0.04) : vec3(0.20, 0.185, 0.165);
     alb = mix(alb, bit, 0.8 * stone);
     rough = min(rough + 0.12 * k * w.r, 1.0);
     N = lt_bump(N, P, near * (0.007 * s.r + 0.010 * stone - 0.008 * crack + (1.0 - tar) * 0.018 * lum));

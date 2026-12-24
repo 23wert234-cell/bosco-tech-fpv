@@ -182,7 +182,7 @@ vec3 lt_mirror(vec3 r, float rough, float open) {
         float f = a.x > a.y ? (r.x > 0.0 ? r.z / m * 0.5 + 0.5 : 2.5 - r.z / m * 0.5) : (r.z > 0.0 ? 1.5 - r.x / m * 0.5 : 3.5 + r.x / m * 0.5);
         if (abs(v) < 1.0) {
             vec4 e = textureLod(LtEnv, vec2(f * 0.25, v * 0.5 + 0.5), rough * 6.0);
-            c = mix(c, e.rgb * e.rgb * 4.0 / max(e.a, 0.05), e.a * smoothstep(1.0, 0.8, abs(v)));
+            c = mix(c, e.rgb * e.rgb * 4.0 / max(e.a, 0.05), e.a * smoothstep(1.0, 0.8, v) * smoothstep(-0.22, -0.04, v));
         }
     }
     return c * mix(0.25, 1.0, open);
