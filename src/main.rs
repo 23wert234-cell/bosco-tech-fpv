@@ -9168,10 +9168,12 @@ pub enum TrainKind {
 }
 
 /// The quarry guided course: hover, gate, flip.
-fn train_steps() -> Vec<(TrainKind, &'static str)> {
+fn train_steps(world: &str) -> Vec<(TrainKind, &'static str)> {
+    // straight ahead of the start, the ring between two gates of the race
+    let (hover, ring) = if world == places::QUARRY { (120.0, 85.0) } else { (-30.0, -90.0) };
     vec![
-        (TrainKind::Hover(0.0, -30.0), "HOVER OVER THE PAD AHEAD"),
-        (TrainKind::Gate(0.0, -90.0), "FLY THROUGH THE RING AHEAD"),
+        (TrainKind::Hover(0.0, hover), "HOVER OVER THE PAD AHEAD"),
+        (TrainKind::Gate(0.0, ring), "FLY THROUGH THE RING AHEAD"),
         (TrainKind::Trick, "COMPLETE ONE FLIP"),
     ]
 }
@@ -17676,7 +17678,7 @@ async fn main() {
         }
         // issue #38: guided training steps - hint, complete on action, skip
         if training && !menu && drone.racing {
-            let steps = train_steps();
+            let steps = train_steps(&cur_pal.world);
             if is_key_pressed(KeyCode::K) {
                 train_step = train_advance(train_step, steps.len());
                 train_hold = 0.0;
@@ -19065,6 +19067,27 @@ async fn main() {
                 }
             }
         }
+        // the training's zone on the ground, and its ring
+        if training && !menu && !train_done {
+            let steps = train_steps(&cur_pal.world);
+            let col = Color::new(0.9, 0.8, 0.2, 1.0);
+            match steps[train_step.min(steps.len() - 1)].0 {
+                TrainKind::Hover(x, z) => {
+                    for k in 0..24 {
+                        let (s, c) = (k as f32 * std::f32::consts::TAU / 24.0).sin_cos();
+                        let (x, z) = (x + s * 6.0, z + c * 6.0);
+                        draw_cube(Vec3::new(x, terrain.height(x, z) + 0.05, z), vec3(0.5, 0.1, 0.5), None, col);
+                    }
+                }
+                TrainKind::Gate(x, z) => {
+                    let gy = terrain.height(x, z);
+                    draw_cube(Vec3::new(x - 3.0, gy + 2.0, z), vec3(0.3, 4.0, 0.3), None, col);
+                    draw_cube(Vec3::new(x + 3.0, gy + 2.0, z), vec3(0.3, 4.0, 0.3), None, col);
+                    draw_cube(Vec3::new(x, gy + 4.2, z), vec3(6.6, 0.3, 0.3), None, col);
+                }
+                TrainKind::Trick => {}
+            }
+        }
         // ghost replay (AC_GhostRecorder): the best run flies the course
         // again as a translucent quad while the current run is live
         if !menu && drone.racing && !drone.finished {
@@ -20186,9 +20209,9 @@ async fn main() {
                 Color::new(0.5, 1.0, 0.75, a),
             );
         }
-        // issue #38: training hint line, step flash and the target ring
+        // issue #38: training hint line and step flash
         if training && !menu {
-            let steps = train_steps();
+            let steps = train_steps(&cur_pal.world);
             let cur = train_step.min(steps.len() - 1);
             let msg = if train_done {
                 "TRAINING COMPLETE - free fly, K or ESC back".to_string()
@@ -20208,15 +20231,6 @@ async fn main() {
                 22.0,
                 Color::new(0.55, 0.9, 1.0, 0.9),
             );
-            if !train_done {
-                if let TrainKind::Gate(x, z) = steps[cur].0 {
-                    let gy = terrain.height(x, z);
-                    let col = Color::new(0.9, 0.8, 0.2, 1.0);
-                    draw_cube(Vec3::new(x - 3.0, gy + 2.0, z), vec3(0.3, 4.0, 0.3), None, col);
-                    draw_cube(Vec3::new(x + 3.0, gy + 2.0, z), vec3(0.3, 4.0, 0.3), None, col);
-                    draw_cube(Vec3::new(x, gy + 4.2, z), vec3(6.6, 0.3, 0.3), None, col);
-                }
-            }
             if train_pop > 0.0 {
                 let fa = train_pop.min(0.4) / 0.4;
                 let w2 = measure_text(&train_pop_txt, None, 26, 1.0).width;

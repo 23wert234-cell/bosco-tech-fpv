@@ -2899,6 +2899,26 @@ mod tests {
         });
     }
 
+    /// The way of the training: over the marked spot and through the ring.
+    #[test]
+    fn training_in_the_quarry_is_open() {
+        each(|w, p, _| {
+            if w != QUARRY {
+                return;
+            }
+            let mut z = active_pad().0.z;
+            assert!((z - 150.0).abs() < 20.0, "the start is at {z}");
+            while z > 70.0 {
+                for x in [-3.0f32, 0.0, 3.0] {
+                    for up in [2.0, 4.0] {
+                        assert!(free(Vec3::new(x, p.height(x, z) + up, z), 0.5), "something stands at {x} {z}");
+                    }
+                }
+                z -= 1.0;
+            }
+        });
+    }
+
     /// What looks open is open, and what looks solid is solid.
     #[test]
     fn openings_are_open_and_walls_are_not() {

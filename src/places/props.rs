@@ -635,6 +635,8 @@ pub const WORKS_FS: &str = r#"
             c = mix(c, vec3(0.22, 0.15, 0.11), bar);
             gloss = 0.7 * step(one.y, 0.72) * (1.0 - bar);
             bump *= 0.12;
+            // light in some of the rooms at night
+            glow = Cfg.y * 0.75 * step(0.56, nz(vec2(floor((wpos.x + wpos.z) / 6.0) * 0.173, floor(wpos.y / 3.5) * 0.291)).y) * (1.0 - smoothstep(0.40, 0.46, max(abs(fract(uv.x / 0.60) - 0.5), abs(fract(uv.y / 0.72) - 0.5))));
         } else if (mat < 13.5) {
             // corrugated sheets: waves, seams, rust that runs down from them
             float a = dot(wpos.xz, normalize(vec2(-N.z, N.x) + 1e-4));
