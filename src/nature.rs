@@ -69,6 +69,7 @@ pub fn biome(world: &str) -> Biome {
         places::RUDERSDORF => b(0.94, 0.44, lush, straw, 0.42, 0.14, 300, 0, 0.0, [0.10, 0.20, 0.17]),
         places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
         places::QUARRY => b(0.80, 0.40, olive, straw, 0.55, 0.14, 300, 0, 0.0, turquoise),
+        places::ALPINE => b(0.98, 0.40, lush, straw, 0.14, 0.15, 260, 0, 0.0, turquoise),
         places::PARIS => b(0.92, 0.15, lush, straw, 0.26, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.15]),
         places::CAMPUS => b(0.80, 0.16, meadow, straw, 0.42, 0.04, 220, 0, 0.0, pond),
         "Fjordland" => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),

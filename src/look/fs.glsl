@@ -103,12 +103,20 @@ float disc(vec2 g, float z, vec2 px, float hard) {
 }
 #endif
 
-float sunlit(vec3 p) {
+float sunlit(vec3 p, vec3 N) {
+    // a wall the light runs along would shade itself: a dot off it
+    float slant = 1.0 - dot(N, SunDir) * dot(N, SunDir);
+    slant *= slant;
+    slant *= slant * 1.5 * inversesqrt(dot(SunS.xyz, SunS.xyz));
+    p += N * slant;
     vec2 g = vec2(dot(p, SunS.xyz) + SunS.w, dot(p, SunT.xyz) + SunT.w);
     float z = dot(p, SunD.xyz) + SunD.w;
     vec2 px = vec2(1.0, 0.5) / Cfg.z;
     float low = 0.0;
     if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) {
+        p += N * slant * (1.0 / SunF.x - 1.0);
+        g = vec2(dot(p, SunS.xyz) + SunS.w, dot(p, SunT.xyz) + SunT.w);
+        z = dot(p, SunD.xyz) + SunD.w;
         g = (g - vec2(SunS.w, SunT.w)) * SunF.x + SunF.yz;
         if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) return -1.0;
         z = (z - SunD.w) * 0.25 + SunF.w + 0.30;
@@ -352,7 +360,7 @@ void main() {
     float open = 1.0;
 #else
     // (what faces away has no need to ask)
-    float open = face > 0.0 ? sunlit(wpos + N * (0.05 + d * 0.0006)) : 1.0;
+    float open = face > 0.0 ? sunlit(wpos + N * (0.05 + d * 0.0006), N) : 1.0;
     if (open < 0.0) open = 1.0;
 #endif
     float day = 1.0 - Cfg.x * 0.93;
