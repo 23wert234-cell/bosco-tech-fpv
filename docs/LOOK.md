@@ -28,8 +28,8 @@ it shows and where that comes from is in [PLACES.md](PLACES.md).
 | GRAPHICS PRESET | what is different |
 | --- | --- |
 | LOW | pictures half as large, one shadow sample, no reliefs far off, thinner crowns, plants and small parts end sooner |
-| MEDIUM, HIGH | glass, painted steel and puddles mirror the works around (`assets/look/env.jpg`) |
-| ULTRA, EPIC | shadows get softer the further what throws them is away |
+| MEDIUM, HIGH | glass, painted steel and puddles mirror the works around (`assets/look/env.jpg`, or the picture of LIGHT.md) |
+| ULTRA, EPIC | without RT LIGHTING, shadows get softer the further what throws them is away |
 
 A browser gets the same shapes with the light between LOW and MEDIUM: no
 mirrors, no soft shadows. FOLIAGE QUALITY and VIEW DISTANCE work as on all maps.
@@ -44,12 +44,19 @@ buffers most. Whoever leaves the map frees it (`places::enter`, `places::leave`)
 
 ## Light
 
-All of it is in two places, so that it can become one model for all maps: the
-direction and colour of the sun, haze and its distances come from
-`places::Light`; strength of the sun, the blue of the sky and light thrown back by
-the ground are worked out of them once a picture (`lights` in `look::draw`); light
-inside, film curve and haze towards the sun stand together at the end of `fs.glsl`. `plants_vs.glsl` has the same numbers
-for leaves.
+On the desktop with RT LIGHTING on MEDIUM or more it is the one of all maps, see
+[LIGHT.md](LIGHT.md): `src/light/look.glsl` and `look_leaf.glsl` end the shaders
+here, `look::cast` draws what throws shadows. Of what was worked out beforehand
+only the open sky stays, and for leaves the sun, corner by corner; so nothing is
+shaded twice. Wear is `lt_wear`, by material (`WEAR` and the last number in
+`DRAWN`); streaks and dust of `fs.glsl` step back where it works.
+
+Otherwise, in a browser too, the light is that of `fs.glsl`: direction and colour of
+the sun, haze and its distances come from `places::Light`; strength of the sun, the
+blue of the sky and light thrown back by the ground are worked out of them once a
+picture (`lights` in `look::draw`); light inside, film curve and haze towards the
+sun stand together at the end of `fs.glsl`. `plants_vs.glsl` has the same numbers
+for leaves. The materials for the other light are made when the setting changes.
 
 ## Heights (`.hgt`, `PLH2`)
 

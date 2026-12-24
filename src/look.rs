@@ -1413,3 +1413,22 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, lit: &crate::light::Lit, s
         true
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::light::{Kind, patch};
+
+    /// The shared light finds the place where it takes over, and nothing asks
+    /// for the shadows worked out beforehand any more.
+    #[test]
+    fn the_shared_light_takes_over() {
+        for (set, ..) in DRAWN.iter().filter(|d| d.0 != "PLANTS") {
+            let old = shader(&format!("LIT;RICH;{set}"));
+            let (_, fs) = patch(Kind::Look, &FOG_VS, &old);
+            assert!(fs.contains("lt_shade(c") && fs.contains("#define LIT\n") && !fs.contains("sunlit(wpos"), "{set}");
+        }
+        let (_, fs) = patch(Kind::LookLeaf, include_str!("look/plants_vs.glsl"), include_str!("look/plants_fs.glsl"));
+        assert!(fs.contains("lt_view(mix(col"));
+    }
+}
