@@ -3250,10 +3250,11 @@ fn blades_image() -> Vec<u8> {
 #[derive(Default)]
 pub struct Field {
     key: Option<(u32, Vec3)>,
-    parts: Vec<(StaticMesh, Vec3, Vec3, f32, f32, bool)>,
+    parts: Vec<(StaticMesh, Vec3, Vec3, f32, f32, bool, bool)>,
     look: Option<(Option<Material>, Texture2D)>,
     /// the same with the light of light.rs, once it is needed
-    lit: Option<Option<Material>>,
+    /// that of light.rs, for one place only: which, and the material
+    lit: Option<(usize, Option<Material>)>,
     /// pictures only this place has; the material doesn't keep them alive
     own: [Option<Texture2D>; 2],
 }
@@ -3287,7 +3288,7 @@ fn params() -> MaterialParams {
 impl Field {
     /// Everything solid near by, for the pictures of light.rs.
     pub fn cast(&self, cam: Vec3, reach: f32, sees: impl Fn(Vec3, Vec3) -> bool) {
-        for (mesh, lo, hi, near, far, _) in &self.parts {
+        for (mesh, lo, hi, near, far, ..) in &self.parts {
             let d = cam.distance(cam.clamp(*lo, *hi)) / reach;
             if d >= *near && d < *far && sees(*lo, *hi) {
                 mesh.draw_visible(&sees);
@@ -3329,13 +3330,15 @@ impl Field {
         for some in p.parts.chunks(48) {
             for (mut m, p) in p.bake(some, sun).into_iter().zip(some) {
                 m.texture = Some(tex.clone());
-                self.parts.push((StaticMesh::new(&m), p.lo, p.hi, p.near, p.far, p.holes));
+                // fences, letters and iron of `FS` are cut out dot by dot
+                let cut = p.holes || m.vertices.iter().any(|v| matches!(v.normal.w.round() as i32, 8 | 9 | 15));
+                self.parts.push((StaticMesh::new(&m), p.lo, p.hi, p.near, p.far, p.holes, cut));
             }
         }
     }
 
     /// Draw the ground, rock and buildings; true if this world has them.
-    pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, lit: &crate::light::Lit, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
+    pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, lit: &crate::light::Lit, depth: Option<&Material>, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
         let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else {
             if self.key.take().is_some() {
                 self.parts.clear();
@@ -3350,7 +3353,12 @@ impl Field {
         }
         let Some((Some(m), _)) = &self.look else { return false };
         let better = if lit.active() {
-            self.lit.get_or_insert_with(|| crate::light::load(crate::light::Kind::Place, &FOG_VS.replace("varying lowp", "varying highp"), FS, params())).as_ref()
+            let kind = p.kind as usize;
+            if self.lit.as_ref().is_none_or(|l| l.0 != kind) {
+                // the branches of the other places would only slow it down
+                self.lit = Some((kind, crate::light::load(crate::light::Kind::Place(kind), &FOG_VS.replace("varying lowp", "varying highp"), FS, params())));
+            }
+            self.lit.as_ref().and_then(|l| l.1.as_ref())
         } else {
             None
         };
@@ -3371,11 +3379,22 @@ impl Field {
         let mut some: Vec<(bool, f32, &StaticMesh)> = self
             .parts
             .iter()
-            .map(|(mesh, lo, hi, near, far, holes)| (cam.distance(cam.clamp(*lo, *hi)) / reach, mesh, lo, hi, near, far, *holes))
+            .map(|(mesh, lo, hi, near, far, holes, _)| (cam.distance(cam.clamp(*lo, *hi)) / reach, mesh, lo, hi, near, far, *holes))
             .filter(|(d, _, lo, hi, near, far, _)| d >= *near && d < *far && sees(**lo, **hi))
             .map(|p| (p.6, p.0, p.1))
             .collect();
         some.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        // the new light costs more for every dot: shade only what is seen
+        if let Some(depth) = depth.filter(|_| lit.active() && better.is_some()) {
+            gl_use_material(depth);
+            for (mesh, lo, hi, near, far, _, cut) in &self.parts {
+                let d = cam.distance(cam.clamp(*lo, *hi));
+                if !cut && d < 160.0 && d / reach >= *near && d / reach < *far && sees(*lo, *hi) {
+                    mesh.draw_visible(&sees);
+                }
+            }
+            gl_use_material(m);
+        }
         for (_, _, mesh) in some {
             mesh.draw_near_first(cam, &sees);
         }

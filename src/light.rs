@@ -32,7 +32,8 @@ pub enum Kind {
     Sky,
     Water,
     Block,
-    Place,
+    /// a real place, compiled for it alone
+    Place(usize),
     Glare,
 }
 
@@ -50,11 +51,11 @@ pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
         Kind::Sky => ("    vec3 rd = normalize(v_dir);", include_str!("light/sky.glsl")),
         Kind::Water => ("    // reflected sky:", include_str!("light/water.glsl")),
         Kind::Block => ("    float night = (Night", include_str!("light/block.glsl")),
-        Kind::Place => ("    float night = (Cfg.y", include_str!("light/place.glsl")),
+        Kind::Place(_) => ("    float night = (Cfg.y", include_str!("light/place.glsl")),
         Kind::Glare => ("void main()", include_str!("light/glare.glsl")),
     };
     let mut fs = fs.to_string();
-    if kind == Kind::Place {
+    if let Kind::Place(_) = kind {
         // bricks come from a scan now, not drawn course by course
         fs = fs.replace("    float wash = 0.0;\n", "    float wash = 0.0;\n    float lt_brick = 0.0;\n");
         // no edge between grass and paving is a ruled line
@@ -82,7 +83,11 @@ pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
             .replace("gl_FragColor", "LtOut")
     };
     let fs = format!("{}out highp vec4 LtOut;\nprecision highp float;\n{chunk}\n{}", &fs[..main], &fs[main..]);
-    let (vs, fs) = (modern(vs, "out"), modern(&fs, "in"));
+    let (vs, mut fs) = (modern(vs, "out"), modern(&fs, "in"));
+    if let Kind::Place(k) = kind {
+        // the branches of the other places would only slow it down
+        fs = fs.replace("Cfg.x", &format!("{k}.0"));
+    }
     (vs, fs)
 }
 
@@ -284,7 +289,7 @@ fn sky(s: &Scene) -> Sky {
     let zen = zen.lerp(dusk * (lum(zen) * 1.5 / lum(dusk)), 0.85 * low);
     let haze = haze.lerp(Vec3::new(1.0, 0.38, 0.09) * (lum(haze) / 0.49), 0.85 * low);
     // (walls that face a low sun would burn out)
-    let sun = sun * (1.0 - 0.28 * low);
+    let sun = sun * (1.0 - 0.40 * low);
     let (zen, haze) = (zen * (0.95 / expo), haze * ((0.80 + 0.75 * low) / expo));
     // (a red horizon is only one side of it)
     let mut amb = zen * (0.66 + 0.24 * low) + haze * (0.34 - 0.20 * low);

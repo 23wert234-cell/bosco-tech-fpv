@@ -30,8 +30,11 @@ float lt_clear(vec3 P) {
 }
 
 void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 N0, vec3 P, float d, float how) {
-    if (LtHasMat < 0.5 || d > 130.0 || how <= 0.0) return;
-    float k = min(how, 2.0) * (1.0 - smoothstep(60.0, 130.0, d));
+    // the default step looks less far
+    float far = LtLevel < 1.5 ? 55.0 : 130.0;
+    if (LtHasMat < 0.5 || d > far || how <= 0.0) return;
+    float k = min(how, 2.0) * (1.0 - smoothstep(far * 0.5, far, d));
+    float dim = far * 0.55;
     float near = 1.0 - smoothstep(14.0, 38.0, d);
     bool known = LtV[13].y > 0.5 && max(abs(P.x - LtV[12].y), abs(P.z - LtV[12].z)) * LtV[12].x < 0.9;
     vec3 dust = vec3(0.30, 0.25, 0.185);
@@ -46,11 +49,12 @@ void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 
         float foot = 0.0;
         float eave = 0.0;
         if (lt_foot >= 0.0) foot = 1.0 - smoothstep(0.05, 0.30 + 0.75 * b.r, lt_foot);
-        else if (known && d < 70.0) {
+        else if (known && d < dim) {
             vec3 q = P + N0 * 0.5;
-            foot = lt_clear(q + vec3(0.0, 0.4, 0.0)) * (1.0 - 0.5 * lt_clear(q - vec3(0.0, 0.10 + 0.35 * b.r, 0.0)) - 0.5 * lt_clear(q - vec3(0.0, 0.25 + 0.75 * b.r, 0.0)));
+            foot = 1.0 - lt_clear(q - vec3(0.0, 0.20 + 0.60 * b.r, 0.0));
+            if (foot > 0.0) foot *= lt_clear(q + vec3(0.0, 0.4, 0.0));
         }
-        if (known && d < 70.0) eave = lt_clear(P - N0 * 0.5 + vec3(0.0, 0.25 + 1.7 * run, 0.0));
+        if (known && d < dim) eave = lt_clear(P - N0 * 0.5 + vec3(0.0, 0.25 + 1.7 * run, 0.0));
         float wet = smoothstep(0.52, 0.86, run);
         float lum = dot(alb, vec3(0.3, 0.6, 0.1));
         // no wall has one colour
@@ -77,7 +81,7 @@ void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 
     vec2 dy = dFdy(p);
     const mat2 T = mat2(0.829, 0.559, -0.559, 0.829);
     vec3 w = lt_age(T * p, T * dx, T * dy, vec2(0.047));
-    vec3 s = lt_age(p, dx, dy, vec2(0.27));
+    vec3 s = d < dim ? lt_age(p, dx, dy, vec2(0.27)) : vec3(0.5);
     lt_seen = lt_open(P, N0);
     // dirt gathers beside walls and under trees
     float nook = 1.0 - lt_seen;
@@ -106,7 +110,7 @@ void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 
     float crack = smoothstep(0.42, 0.16, s.b) * smoothstep(0.46, 0.60, w.g) * near * (0.35 + 0.65 * tar);
     float spot = smoothstep(0.66, 0.80, s.r * 0.45 + w.g * 0.60);
     alb *= 1.0 - k * (0.45 * crack + 0.20 * spot);
-    if (tar > 0.5 && d < 70.0) {
+    if (tar > 0.5 && d < dim) {
         // places mended with fresher asphalt, square and few
         vec2 c = p / 11.0;
         vec2 i = floor(c);

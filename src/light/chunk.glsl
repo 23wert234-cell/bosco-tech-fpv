@@ -279,7 +279,14 @@ vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, 
 
 // air between here and the eye: the colour of the sky behind it
 vec3 lt_air(vec3 c, vec3 V, float k) {
-    return mix(c, lt_sky(vec3(V.x, 0.0, V.z)), k);
+    // (lt_sky, level; near by there is next to none of it)
+    if (k < 0.004) return c;
+    float side = 0.5 + 0.5 * dot(V.xz, LtDir.xz) / max(length(V.xz) * length(LtDir.xz), 0.001);
+    vec3 low = mix(LtHaze, mix(vec3(dot(LtHaze, vec3(0.21, 0.72, 0.07))), LtZen, 0.6), LtLow * (1.0 - side) * (1.0 - side * 0.5));
+    float s = max(dot(V.xz, LtDir.xz), 0.0);
+    s *= s; s *= s; s *= s;
+    float t = s * s; t *= t; t *= t;
+    return mix(c, low + LtSun * LtMie * (0.02 * s + 0.16 * t), k);
 }
 
 // the face itself where a mesh has no normals

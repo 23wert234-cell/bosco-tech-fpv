@@ -18462,7 +18462,7 @@ async fn main() {
                 for m in &bldg_meshes {
                     m.draw_visible(sees);
                 }
-                place_field.draw(eye, vdist_mult, &light, &lit, sees);
+                place_field.draw(eye, vdist_mult, &light, &lit, None, sees);
                 if let Some(m) = blocks.of(true).filter(|_| voxel::active()) {
                     lit.apply(m);
                     m.set_uniform("CamPos", eye);
@@ -18527,7 +18527,7 @@ async fn main() {
         }
         relief.draw_near_first(cam.position, sees);
         let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: get_time() as f32 };
-        place_field.draw(cam.position, vdist_mult, &light, &lit, sees);
+        place_field.draw(cam.position, vdist_mult, &light, &lit, depth_mat.as_ref(), sees);
         block_field.update(&blocks.atlas, cam.position, cur_pal.sun, vdist_mult);
         if let Some(m) = blocks.of(lit.active()).filter(|_| voxel::active()) {
             if lit.active() {
