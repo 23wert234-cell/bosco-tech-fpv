@@ -8,6 +8,10 @@ Baseline 3679b9b. Unclear means no commercial clearance. Removal from this tree 
 * `src/tuning.rs` optionally reads extracted floats (external TRYP_TUNING table, not shipped); `src/main.rs` uses battery offset 633, SimpleLine medal thresholds, wind preset direction/strength, DT_RatesProfiless names and values, QuarryMaster ordering and prop pitch calibration. See the DA_, DT_ and MetaSound comments and README tuning notes. No flight or scoring changes.
 * Existing surface credits: ambientCG, CC0 1.0, commit 69ac167; each material links to its asset page below. Alarm synthesis and Piper voice sources: tools/alarm_sounds.py and README (e223766, b032ea2); Norman public-domain readings, Joe CC0 data/base. No external audio recordings added. See [PLACES](PLACES.md) for attribution, adaptations and database terms.
 
+## Replacement
+
+Removed UE binaries, unused icons, masks, textures and sounds. The menu and direction markers were already drawn in code. Replaced all active legacy WAVs with original procedural PCM and all active legacy PNGs with generated materials and signs. See tools/own_audio.py and tools/own_materials.py. Old names in history and README describe earlier builds. The map and gate data below still include TRYP FPV content.
+
 ## Files
 
 Path | Status | Evidence and use
@@ -42,39 +46,68 @@ Path | Status | Evidence and use
 `assets/alarms/b_shaker.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
 `assets/alarms/b_sink_rate.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
 `assets/alarms/b_terrain.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/banner_dir.png` | from TRYP FPV | unused; legacy sources above
-`assets/battery_icon.png` | from TRYP FPV | unused; legacy sources above
-`assets/big_gate.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/cliff.png` | unclear | unused; legacy sources above
-`assets/cliff_snow.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/cliff_wall.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/corner_bl.png` | from TRYP FPV | unused; legacy sources above
-`assets/corner_br.png` | from TRYP FPV | unused; legacy sources above
-`assets/corner_tl.png` | from TRYP FPV | unused; legacy sources above
-`assets/corner_tr.png` | from TRYP FPV | unused; legacy sources above
-`assets/door.png` | from TRYP FPV | unused; legacy sources above
-`assets/end_gate.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/gate_blip.wav` | unclear | main.rs playback / rendering; legacy sources above
-`assets/gate_blip_s2.wav` | unclear | main.rs playback / rendering; legacy sources above
-`assets/gate_blip_s4.wav` | unclear | main.rs playback / rendering; legacy sources above
-`assets/grass.png` | unclear | unused; legacy sources above
-`assets/grass_snow.png` | unclear | unused; legacy sources above
-`assets/ground_alizol.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_alpine.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_cement.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_chinacourse.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_desert.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_forges.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_ironmine.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_luminy.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_megabando.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_odertwins.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_quarry.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_sancarlo.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_specialbeef.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/ground_stadium.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
+`assets/audio/arm_dn.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/arm_up.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/challenge_lose.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/challenge_start.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/challenge_win.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/dirt_C.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/dirt_L40.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/dirt_L80.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/dirt_R40.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/dirt_R80.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/gate_best.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/gate_blip.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/gate_blip_s2.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/gate_blip_s4.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/gate_chime.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/glass_C.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/glass_L40.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/glass_L80.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/glass_R40.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/glass_R80.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/medal.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/metal_C.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/metal_L40.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/metal_L80.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/metal_R40.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/metal_R80.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/motor.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/music_menu.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/race_Fail_03.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/race_Finish.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/race_Start_Go_3.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/race_Start_Ready_3.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/rotor.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/stop.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/ui_click.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/ui_click_b.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/ui_click_c.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/ui_ratchet01.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/wind_110toEnd.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/wind_30to50.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/wind_50to70.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/wind_5to30.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/wind_70to110.wav` | own | main.rs; tools/own_audio.py
+`assets/big_gate.png` | own | main.rs; tools/own_materials.py
+`assets/cliff_snow.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/cliff_wall.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/end_gate.png` | own | main.rs; tools/own_materials.py
+`assets/ground_alizol.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_alpine.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_cement.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_chinacourse.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_desert.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_forges.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_ironmine.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_luminy.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_megabando.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_odertwins.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_quarry.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_sancarlo.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_specialbeef.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_stadium.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/logo.svg` | own | launcher and website; 1c90c85
-`assets/medal.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
 `assets/models/cinewhoop25.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/cinewhoop25_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/explorer_glider.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
@@ -103,80 +136,30 @@ Path | Status | Evidence and use
 `assets/models/whoop75_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/xclass.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/xclass_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
-`assets/orig/Impact_Dirt_F1_1.wav` | from TRYP FPV | unused; legacy sources above
-`assets/orig/Impact_Dirt_F1_1_C.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/Impact_Dirt_F1_1_L40.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/Impact_Dirt_F1_1_L80.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/Impact_Dirt_F1_1_R40.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/Impact_Dirt_F1_1_R80.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/Impact_Drone_Force1_02.wav` | from TRYP FPV | unused; legacy sources above
-`assets/orig/Impact_Glass_F1_3.wav` | from TRYP FPV | unused; legacy sources above
-`assets/orig/Impact_Metal_F3_1.wav` | from TRYP FPV | unused; legacy sources above
-`assets/orig/Impact_Metal_F3_1_C.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/Impact_Metal_F3_1_L40.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/Impact_Metal_F3_1_L80.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/Impact_Metal_F3_1_R40.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/Impact_Metal_F3_1_R80.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/TrypFPV_Damaged_CameraBreaking_Body_01.wav` | from TRYP FPV | unused; legacy sources above
-`assets/orig/TrypFPV_Damaged_CameraBreaking_Transient_01.wav` | from TRYP FPV | unused; legacy sources above
-`assets/orig/TrypFPV_Damaged_CameraBreaking_Transient_01_C.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/TrypFPV_Damaged_CameraBreaking_Transient_01_L40.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/TrypFPV_Damaged_CameraBreaking_Transient_01_L80.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/TrypFPV_Damaged_CameraBreaking_Transient_01_R40.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/TrypFPV_Damaged_CameraBreaking_Transient_01_R80.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/arm_dn.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/arm_up.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/challenge_lose.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/challenge_start.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/challenge_win.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/gate_best.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/gate_chime.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/mecanic_transient02.ubulk` | from TRYP FPV | unused; legacy sources above
-`assets/orig/music_menu.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/prop_5p4k.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/prop_5p_4k.uasset` | from TRYP FPV | unused; legacy sources above
-`assets/orig/prop_5p_4k.ubulk` | from TRYP FPV | unused; legacy sources above
-`assets/orig/prop_iflight_1800rpm.uasset` | from TRYP FPV | unused; legacy sources above
-`assets/orig/prop_iflight_1800rpm.ubulk` | from TRYP FPV | unused; legacy sources above
-`assets/orig/prop_iflight_1800rpm.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/props_stopNgo.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/ui_ratchet01.wav` | unclear | main.rs playback / rendering; legacy sources above
-`assets/orig/wind_110toEnd.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/wind_30to50.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/wind_50to70.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/wind_5to30.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/orig/wind_70to110.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/previews/Alizol.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/AlpineRide.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/BlockWorld.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/CementFactory.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/ChinaRace.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/CollegeCampus.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/DesertLostTemple.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/Etretat.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/Fjordland.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/Forges.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/IronMine.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/Landwasser.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/Luminy.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/MegaBando.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/OderTwins.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/ParisSeine.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/Petra.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/QuarryValley.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/RudersdorfWorks.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/SanCarlo.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/SpecialBeef.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/Stadium.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/previews/WinterMood.jpg` | unclear: legacy materials | maps.rs; tools/render_maps.sh
-`assets/race_Fail_03.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/race_Finish.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/race_NewRank.wav` | from TRYP FPV | unused; legacy sources above
-`assets/race_NewScore.wav` | from TRYP FPV | unused; legacy sources above
-`assets/race_Start_Go_3.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/race_Start_Ready_3.wav` | from TRYP FPV | main.rs playback / rendering; legacy sources above
-`assets/sandstone.png` | unclear | unused; legacy sources above
-`assets/snow_road.png` | from TRYP FPV | main.rs playback / rendering; legacy sources above
+`assets/previews/Alizol.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/AlpineRide.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/BlockWorld.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/CementFactory.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/ChinaRace.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/CollegeCampus.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/DesertLostTemple.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/Etretat.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/Fjordland.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/Forges.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/IronMine.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/Landwasser.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/Luminy.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/MegaBando.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/OderTwins.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/ParisSeine.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/Petra.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/QuarryValley.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/RudersdorfWorks.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/SanCarlo.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/SpecialBeef.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/Stadium.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/WinterMood.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/snow_road.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/surface/brick.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Bricks097
 `assets/surface/concrete.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Concrete036
 `assets/surface/gravel.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Gravel041
@@ -185,20 +168,6 @@ Path | Status | Evidence and use
 `assets/surface/rock.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Rock030
 `assets/surface/steel.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=CorrugatedSteel005
 `assets/surface/stone.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Bricks112B
-`assets/ui/mat_chat_bg.bin` | from TRYP FPV | unused; legacy sources above
-`assets/ui/mat_power.bin` | from TRYP FPV | unused; legacy sources above
-`assets/ui/tex_accel.bin` | from TRYP FPV | unused; legacy sources above
-`assets/ui/tex_alt.bin` | from TRYP FPV | unused; legacy sources above
-`assets/ui/tex_angle.bin` | from TRYP FPV | unused; legacy sources above
-`assets/ui/tex_chat_bg.bin` | from TRYP FPV | unused; legacy sources above
-`assets/ui/tex_eye.bin` | from TRYP FPV | unused; legacy sources above
-`assets/ui/tex_eye_full.bin` | from TRYP FPV | unused; legacy sources above
-`assets/ui/tex_power.bin` | from TRYP FPV | unused; legacy sources above
-`assets/ui/tex_speed.bin` | from TRYP FPV | unused; legacy sources above
-`assets/ui_click.wav` | unclear | main.rs playback / rendering; legacy sources above
-`assets/ui_click_b.wav` | unclear | main.rs playback / rendering; legacy sources above
-`assets/ui_click_c.wav` | unclear | main.rs playback / rendering; legacy sources above
-`assets/ui_swap.wav` | unclear | unused; legacy sources above
 `data/chinacourse_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: height grid; README map extraction notes
 `data/gates/Alizol.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/AlpineRide.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
