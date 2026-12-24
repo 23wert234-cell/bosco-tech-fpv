@@ -59,6 +59,11 @@ pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
             fs = fs.replace(a, b);
         }
     }
+    if kind == Kind::Leaf {
+        let old = "    vec4 tex = texture2D(Texture, uv);\n";
+        assert!(fs.contains(old), "the shader has the old leaves");
+        fs = fs.replace(old, "    vec4 tex = lt_leaves(Texture, uv);\n");
+    }
     let at = fs.find(from).expect("the shader has the old light");
     let fs = format!("{}{tail}", &fs[..at]);
     let main = fs.rfind("void main()").unwrap();
@@ -266,14 +271,17 @@ fn sky(s: &Scene) -> Sky {
     let dull = if s.tod == 2 || s.tod == 1 { 1.0 - blue } else { 0.0 };
     let sun = thin * Vec3::ONE.lerp(own, 0.45) * (3.9 * (1.0 - 0.45 * dull));
     // the eye opens up when there is less light, though not all the way
-    let expo = 1.78 / (lum(sun) * (0.3 + 0.7 * up) + 0.55);
+    let expo = 2.6 / (lum(sun) * (0.3 + 0.7 * up) + 0.55);
     // the sky looks as painted; its light on the ground is that same sky's
+    let low = low(up);
+    // over a red horizon the sky stays blue, only deeper; never purple
+    let dusk = Vec3::new(0.30, 0.50, 1.0);
+    let zen = zen.lerp(dusk * (lum(zen) * 1.5 / lum(dusk)), 0.85 * low);
     let (zen, haze) = (zen * (0.95 / expo), haze * (0.80 / expo));
     // (a red horizon is only one side of it)
-    let low = low(up);
     let mut amb = zen * (0.66 + 0.24 * low) + haze * (0.34 - 0.20 * low);
     // seen by a camera set for the sun, shade is only bluish
-    amb = amb.lerp(Vec3::splat(lum(amb)), 0.12 + 0.35 * low) * (1.0 + 0.5 * low);
+    amb = amb.lerp(Vec3::splat(lum(amb)), 0.12 + 0.35 * low) * (1.45 + 0.75 * low);
     Sky { sun, zen, haze, amb, expo, mie: 1.0 }
 }
 
@@ -475,7 +483,7 @@ impl Lit {
         v[2] = l.zen.extend(s.wet);
         v[3] = l.haze.extend(if s.under_water { 0.0 } else { l.mie });
         v[4] = gnd.extend(if s.night { 0.0 } else { low(d.y) });
-        v[5] = l.amb.extend(0.0);
+        v[5] = l.amb.extend((s.pal.world == crate::places::CAMPUS) as u8 as f32);
         v[6] = r.extend(0.5 / self.tile as f32);
         // a dot of a picture is this many metres wide, times its scale
         v[7] = u.extend(2.0 / self.tile as f32);
@@ -620,7 +628,7 @@ void main() {
 
 /// Files in assets/scan, in the order of the numbers in chunk.glsl.
 #[cfg(not(target_arch = "wasm32"))]
-const SCANS: [&str; 12] = [
+const SCANS: [&str; 13] = [
     "asphalt_04",
     "concrete_floor_02",
     "painted_plaster_wall",
@@ -633,6 +641,8 @@ const SCANS: [&str; 12] = [
     "weathered_brown_planks",
     "corrugated_iron_02",
     "clay_roof_tiles_02",
+    // twigs instead of painted leaves, see tools/leaf_pack.py
+    "leaves",
 ];
 
 /// The picture at half its size.

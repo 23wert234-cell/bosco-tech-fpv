@@ -2206,6 +2206,44 @@ pub fn outer_trees(pal: &Palette) -> Option<[nature::Geo; 4]> {
     })
 }
 
+/// Leaves on everything clipped and green that is built of smooth faces:
+/// hedges, shrubs in pots. Only to look at, and only for the light of
+/// light.rs; what stops a drone stays the smooth shape.
+pub fn hedges() -> Vec<Mesh> {
+    let green = |v: &Vertex| {
+        let c = v.uv.x as u32;
+        let c = [c >> 16 & 255, c >> 8 & 255, c & 255].map(|v| v as f32 / 255.0);
+        let mat = v.normal.w;
+        ((mat == Mat::Paint as u8 as f32 || mat == Mat::Roof as u8 as f32) && v.uv.y == 0.0 && c[1] > c[0] * 1.02 && c[1] > c[2] * 1.45).then_some(c)
+    };
+    with(|p| {
+        let mut g = nature::Geo::default();
+        if WORLDS[p.kind] != CAMPUS {
+            return Vec::new();
+        }
+        for m in p.parts.iter().map(|p| &p.mesh) {
+            for t in m.indices.chunks_exact(3) {
+                let v = [0, 1, 2].map(|k| &m.vertices[t[k] as usize]);
+                let Some(c) = green(v[0]) else { continue };
+                let q = v.map(|v| v.position);
+                let n = (q[1] - q[0]).cross(q[2] - q[0]);
+                let area = n.length() * 0.5;
+                if area < 0.02 || q[0].x.abs().max(q[0].z.abs()) > 330.0 {
+                    continue;
+                }
+                // (faces of round shapes are wound either way)
+                let out = v.iter().map(|v| v.normal.truncate()).sum::<Vec3>().normalize_or(Vec3::Y);
+                if out.y < -0.5 {
+                    continue;
+                }
+                nature::twigs(&mut g, q, out, area, c);
+            }
+        }
+        g.meshes()
+    })
+    .unwrap_or_default()
+}
+
 /// Limits of the map for a race: x, y, z from and to.
 pub fn bounds(world: &str) -> Option<(f32, f32, f32, f32, f32, f32)> {
     is(world).then_some((-1250.0, 1250.0, -100.0, 760.0, -1250.0, 1250.0))

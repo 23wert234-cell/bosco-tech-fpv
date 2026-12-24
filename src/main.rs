@@ -14385,6 +14385,9 @@ async fn main() {
         &gates,
     );
     let mut grass_field = nature::Grass::default();
+    // twigs on the hedges of a place, for the light of light.rs
+    let mut hedges: Vec<StaticMesh> = Vec::new();
+    let mut hedges_key = String::new();
     let mut lawns = [0, 1].map(nature::Grass::lawn);
     let mut scatter: Option<nature::ScatterMesh> = None;
     // baked obstacle cubes; the generation goes up whenever the scatter is rebuilt
@@ -18642,6 +18645,10 @@ async fn main() {
             relief: &relief_src.vertices,
             soil: soil_color(&cur_pal.world),
         };
+        if lit.active() && hedges_key != cur_pal.world {
+            hedges_key = cur_pal.world.clone();
+            hedges = places::hedges().into_iter().map(|m| StaticMesh::new(&Mesh { texture: Some(foliage_tex.clone()), ..m })).collect();
+        }
         if foliage_dirty {
             // a blast tore up the ground
             grass_field.clear();
@@ -18692,6 +18699,13 @@ async fn main() {
             bushes.draw_visible(|min, max| {
                 sees_swaying(min, max) && cam.position.distance(cam.position.clamp(min, max)) < bush_range
             });
+            if lit.active() && places::active() {
+                let far = [90.0f32, 140.0, 200.0, 300.0][set_foliage] * vdist_mult;
+                reach(far);
+                for m in hedges.iter() {
+                    m.draw_visible(|min, max| sees_swaying(min, max) && cam.position.distance(cam.position.clamp(min, max)) < far);
+                }
+            }
             if set_grass > 0 {
                 reach(nature::GRASS_DIST[set_grass]);
                 grass_field.draw(cam.position, set_grass, sees_swaying);

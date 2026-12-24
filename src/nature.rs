@@ -603,6 +603,14 @@ impl Geo {
     pub fn upload(&self, tex: &Texture2D) -> Option<StaticRanges> {
         (!self.i.is_empty()).then(|| StaticRanges::new(&self.v, &self.i, Some(tex.clone())))
     }
+
+    /// Cards only, in meshes small enough for 16 bits.
+    pub fn meshes(&self) -> Vec<Mesh> {
+        self.v
+            .chunks(60_000)
+            .map(|v| Mesh { vertices: v.to_vec(), indices: self.i[..v.len() / 4 * 6].iter().map(|&i| i as u16).collect(), texture: None })
+            .collect()
+    }
 }
 
 fn rgba(c: [f32; 3], sway: f32) -> Color {
@@ -770,6 +778,25 @@ fn fan_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: 
         let col = leaf.map(|c| c * (0.52 + 0.52 * up) * rng.range(0.86, 1.16));
         let sz = size * rng.range(0.75, 1.2);
         g.card(at, u * sz, v * sz, if k % 2 == 0 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.50), n);
+    }
+}
+
+/// Twigs over one face of a clipped hedge, close enough to hide it.
+pub fn twigs(g: &mut Geo, q: [Vec3; 3], out: Vec3, area: f32, col: [f32; 3]) {
+    const EACH: f32 = 0.085;
+    let mut r = Rng::new((q[0].x * 331.7) as i32 as u32 ^ ((q[1].z * 157.3) as i32 as u32).rotate_left(11) ^ ((q[2].y * 911.0) as i32 as u32).rotate_left(21));
+    let n = (area / EACH + r.f()) as usize;
+    for _ in 0..n {
+        let (a, b) = (r.f().sqrt(), r.f());
+        let at = q[0] * (1.0 - a) + (q[1] * (1.0 - b) + q[2] * b) * a;
+        let dir = (out + Vec3::new(r.f() - 0.5, r.f() - 0.5, r.f() - 0.5) * 1.1).normalize_or(Vec3::Y);
+        let u = dir.cross(Vec3::new(r.f() - 0.5, 1.0, r.f() - 0.5)).normalize_or(Vec3::X);
+        let (s, c) = (r.f() * std::f32::consts::TAU).sin_cos();
+        let w = u.cross(dir);
+        let (u, w) = (u * c + w * s, w * c - u * s);
+        let size = r.range(0.17, 0.30);
+        let tone = r.range(0.95, 1.5);
+        g.card(at + out * r.range(-0.03, 0.05), u * size, w * size, if r.f() < 0.7 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col.map(|c| c * tone), 0.06), (out + dir * 0.6 + Vec3::Y * 0.2).normalize());
     }
 }
 

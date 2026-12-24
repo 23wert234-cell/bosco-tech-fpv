@@ -16,6 +16,8 @@
         if (mat < 0.5) {
             if (Cfg.x > 3.5 && Cfg.x < 4.5) {
                 which = LT_LAWN; wide = 1.7; k = vec2(0.9, 0.9);
+                vec3 soil = alb;
+                if (c.g > c.r * 0.98) alb *= LtLawn;
                 vec2 q = wpos.xz / 512.0 + 0.5;
                 if (min(q.x, q.y) > 0.002 && max(q.x, q.y) < 0.998) {
                     vec4 m = smoothstep(0.30, 0.70, texture2D(Map, q));
@@ -24,8 +26,8 @@
                     float round = length(vec2(f.x, max(abs(f.y) - 48.0, 0.0)));
                     if (round < 31.0) { which = LT_LAWN; wide = 0.62; k = vec2(0.75, 0.6); alb *= 1.35; }
                     else if (round < 39.8) { which = LT_SAND; wide = 5.0; k = vec2(0.6, 0.7); }
-                    else if (m.r > 0.5) { which = LT_ASPHALT; wide = 3.2; k = vec2(1.0, 0.9); rough = 0.78; }
-                    else if (m.g > 0.5) { which = LT_CONCRETE; wide = 2.6; k = vec2(0.55, 0.45); rough = 0.74; }
+                    else if (m.r > 0.5) { which = LT_ASPHALT; wide = 3.2; k = vec2(1.0, 0.9); rough = 0.78; alb = soil; }
+                    else if (m.g > 0.5) { alb = soil; which = LT_CONCRETE; wide = 2.6; k = vec2(0.55, 0.45); rough = 0.74; }
                     else if (m.b > 0.5) { which = LT_SAND; wide = 5.0; k = vec2(0.9, 0.9); }
                     else if (m.a < 0.5) { which = LT_WILD; wide = 2.2; }
                 }
@@ -50,7 +52,7 @@
             which = LT_ROCK; wide = 3.4; k = vec2(0.35, 0.45);
         } else if (mat < 3.5) {
             // hedges and creepers are painted green: leaves
-            if (c.g > c.r * 1.12 && c.g > c.b * 1.25) { which = LT_WILD; wide = 1.1; k = vec2(1.5, 1.6); rough = 0.65; }
+            if (c.g > c.r * 1.12 && c.g > c.b * 1.25) { which = LT_WILD; wide = 1.1; k = vec2(1.5, 1.6); rough = 0.75; alb *= mix(0.55, 1.0, smoothstep(40.0, 120.0, d)); }
             else if (lies) { which = LT_GRAVEL; wide = 2.2; k = vec2(0.35, 0.35); }
             else { which = LT_PLASTER; k = vec2(0.6, 0.5); }
         } else if (mat < 4.5) {

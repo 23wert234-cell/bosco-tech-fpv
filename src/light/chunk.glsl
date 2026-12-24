@@ -17,6 +17,8 @@ uniform sampler2DArray LtMat;
 #define LtGnd LtV[4].rgb
 #define LtLow LtV[4].w
 #define LtAmb LtV[5].rgb
+// watered lawns: the sun shines through the blades as well
+#define LtLawn mix(vec3(1.0), vec3(0.88, 1.16, 0.60), LtV[5].w)
 #define LtDir LtV[8].xyz
 #define LtHasMat LtV[13].z
 #define LtHasEnv LtV[13].w
@@ -210,6 +212,23 @@ vec3 lt_tex2(float which, vec2 p, vec2 dx, vec2 dy, float wide, float patch_) {
 #define LT_PLANKS 9.0
 #define LT_STEEL 10.0
 #define LT_TILES 11.0
+#define LT_LEAVES 12.0
+
+// twigs of a scan in the cells of the painted atlas they stand for
+vec4 lt_leaves(sampler2D old, vec2 uv) {
+    vec2 g = uv * 4.0;
+    vec2 dx = dFdx(g) * 0.5;
+    vec2 dy = dFdy(g) * 0.5;
+    if (LtHasMat > 0.5 && textureSize(old, 0).x == 1024) {
+        vec2 c = floor(g);
+        vec2 o = c.y < 0.5 ? (c.x < 1.5 ? c * 0.5 : vec2(-1.0)) : c == vec2(3.0, 2.0) ? vec2(0.0, 0.5) : c == vec2(0.0, 3.0) ? vec2(0.5) : vec2(-1.0);
+        if (o.x >= 0.0) {
+            vec3 t = textureGrad(LtMat, vec3(o + fract(g) * 0.5, LT_LEAVES), dx, dy).rgb;
+            return vec4(mix(vec3(0.88, 0.98, 0.66), vec3(0.95, 0.72, 0.58), t.b) * t.r, t.g);
+        }
+    }
+    return textureGrad(old, uv, dx * 0.5, dy * 0.5);
+}
 
 // N0 is the face, N the same with its relief; V runs from the eye
 vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, float ao) {

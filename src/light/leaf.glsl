@@ -1,5 +1,7 @@
     // the old light ends here; see light.rs
     vec3 alb = lt_lin(clamp(albedo, 0.0, 1.0));
+    // grass: the lower half of the atlas' left side, and the sheet of short blades
+    if (textureSize(Texture, 0).x < 1024 || (uv.y > 0.5 && uv.y < 0.75 && uv.x < 0.5)) alb *= LtLawn;
     float ao = 1.0;
     if (RtCfg.x >= 0.5) {
         vec2 ruv = clamp((wpos.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
