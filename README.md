@@ -158,7 +158,8 @@ cargo run --release
 ### In the browser
 
 `docker compose up -d --build bosco-web`, then open http://127.0.0.1:8090.
-More in [web/README.md](web/README.md).
+It also runs on phones and tablets, with sticks on the screen or a Bluetooth
+controller. More in [web/README.md](web/README.md).
 
 ### Updating the game
 
@@ -352,6 +353,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Gamepad or radio (standard Mode-2 layout: left stick throttle + yaw,
   right stick pitch + roll), or keyboard: W/S throttle, A/D yaw, arrow keys
   pitch and roll.
+- Phone or tablet (browser version): the left thumb has throttle and yaw, the
+  right one pitch and roll, and the throttle stays where you leave it. Stick
+  mode 1-4, size and visibility are in OPTIONS > CONTROLS > TOUCH STICKS.
+- Bluetooth controllers and radios work as well: pair them in the system's
+  settings, then press a button in the game.
 - `C` switches first-person / chase camera, `V` angle / acro mode, `R` puts
   the drone back on its feet.
 - `B` and `X` cycle the wind strength and the control rates in flight.

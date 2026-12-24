@@ -722,7 +722,7 @@ impl Pvp {
         let note = if self.guns.jammed {
             Some(("GUNS OVERHEATED".to_string(), RED))
         } else if flags & V_SAFE != 0 && mp.fighting() {
-            Some((format!("PROTECTED UNTIL YOU SHOOT  -  [{fire}] FIRE"), BLUE))
+            Some((if touch::on() { "PROTECTED UNTIL YOU SHOOT".into() } else { format!("PROTECTED UNTIL YOU SHOOT  -  [{fire}] FIRE") }, BLUE))
         } else {
             None
         };

@@ -10,6 +10,11 @@ services:
       - MP_BIND=0.0.0.0:7777
       - MP_MODE=RACING
       - MP_CHECK=${MP_CHECK:-on}
+      # everybody from the website or a tunnel arrives from one address
+      - MP_MAX_PER_IP=${MP_MAX_PER_IP:-256}
+      # bots for the dogfight room, see below
+      - MP_BOTS=${MP_BOTS:-0}
+      - MP_BOT_LEVEL=${MP_BOT_LEVEL:-MIXED}
     init: true
     read_only: true
     cap_drop: [ALL]
