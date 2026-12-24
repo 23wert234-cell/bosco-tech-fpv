@@ -293,7 +293,7 @@ fn arches(b: &mut Build, from: Vec2, to: Vec2, middle: Vec2, n: usize, foot: (f3
     let (a, side) = outer(from, to, middle);
     let step = from.distance(to) / n as f32;
     let wide = wide.min(step * 0.5 - 0.22);
-    let (glass, wall, trim) = (Some(vec2(pack(GLASS), 0.85)), tint([0.81, 0.72, 0.57]), tint(TRIM));
+    let (glass, wall, trim) = (Some(vec2(pack(GLASS), 1.0)), tint([0.81, 0.72, 0.57]), tint(TRIM));
     let top = foot.1 + tall + wide;
     for k in 0..n {
         let m = (k as f32 + 0.5) * step;
@@ -341,7 +341,7 @@ fn windows(b: &mut Build, from: Vec2, to: Vec2, middle: Vec2, n: usize, foot: f3
     let trim = tint(TRIM);
     for k in 0..n {
         let m = (k as f32 + 0.5) * step;
-        a.block(b, (m - wide, m + wide), side(-0.1, 0.04), (foot, foot + tall), Mat::Paint, Some(vec2(pack(GLASS), 0.85)));
+        a.block(b, (m - wide, m + wide), side(-0.1, 0.04), (foot, foot + tall), Mat::Paint, Some(vec2(pack(GLASS), 1.0)));
         for x in [-wide, 0.0, wide] {
             let w = if x == 0.0 { 0.035 } else { 0.10 };
             a.block(b, (m + x - w, m + x + w), side(0.0, if x == 0.0 { 0.09 } else { 0.16 }), (foot, foot + tall), Mat::Paint, trim);
@@ -371,6 +371,8 @@ const BEDS: [&[Vec2]; 6] = [
     &[vec2(-450.0, -155.0), vec2(-436.0, -147.0), vec2(-418.0, -138.0)],
 ];
 const PALMS: &[Vec2] = &[vec2(-407.6, -130.0), vec2(-398.0, -132.4), vec2(-385.6, -127.0), vec2(-379.6, -115.0), vec2(-375.6, -110.0), vec2(-390.0, -113.0), vec2(-449.0, -85.6), vec2(-442.4, -75.0), vec2(-430.0, -68.8), vec2(-418.0, -62.8), vec2(-407.6, -57.6), vec2(-398.0, -63.6), vec2(-382.4, -81.6), vec2(-364.8, -140.4), vec2(-363.6, -129.6), vec2(-350.0, -142.4), vec2(-348.4, -130.4), vec2(-498.8, -195.6), vec2(-488.4, -170.0), vec2(-476.4, -204.0), vec2(-471.6, -182.8), vec2(-452.4, -96.4), vec2(-465.6, -93.6)];
+/// Lamps along the terrace, the court, the drive and the path below.
+const LAMPS: &[Vec2] = &[vec2(-447.2, -83.2), vec2(-436.0, -74.4), vec2(-422.0, -67.6), vec2(-408.8, -61.4), vec2(-397.2, -68.8), vec2(-383.2, -84.8), vec2(-378.6, -109.2), vec2(-394.4, -110.8), vec2(-411.6, -140.4), vec2(-426.4, -148.8), vec2(-441.6, -157.6), vec2(-406.4, -134.0), vec2(-385.6, -128.4), vec2(-458.0, -69.5), vec2(-440.0, -64.0), vec2(-424.0, -56.0), vec2(-408.0, -47.0)];
 /// Kerbs of the drive, the car parks and the lawns between them.
 const KERBS: [&[Vec2]; 4] = [
     &[vec2(-512.0, -178.0), vec2(-515.0, -194.0), vec2(-512.0, -208.0), vec2(-500.0, -216.0), vec2(-480.0, -221.0), vec2(-468.0, -220.0), vec2(-464.0, -210.0), vec2(-460.0, -196.0), vec2(-455.0, -184.0), vec2(-442.0, -173.0), vec2(-426.0, -164.0), vec2(-402.0, -154.0), vec2(-378.0, -145.0), vec2(-367.0, -137.6), vec2(-342.0, -139.0)],
@@ -413,6 +415,14 @@ fn garden(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
         b.block(v3((p + q) * 0.5, y - 0.6), v3(d, 0.0), v3(side * 0.16, 0.0), 1.3, Mat::Paint, tint([0.81, 0.72, 0.57]));
         b.block(v3((p + q) * 0.5, y + 0.7), v3(d, 0.0), v3(side * 0.23, 0.0), 0.10, Mat::Paint, tint(TRIM));
         b.block(v3(p, y - 0.6), v3(d.normalize_or_zero() * 0.24, 0.0), v3(side * 0.24, 0.0), 1.62, Mat::Paint, tint(TRIM));
+    }
+    // plain lamps on posts
+    for p in LAMPS {
+        let (p, dark) = (on(*p), tint([0.13, 0.13, 0.12]));
+        b.block(p - Vec3::Y * 0.3, Vec3::X * 0.10, Vec3::Z * 0.10, 0.75, Mat::Paint, dark);
+        b.block(p + Vec3::Y * 0.4, Vec3::X * 0.045, Vec3::Z * 0.045, 2.7, Mat::Paint, dark);
+        b.block(p + Vec3::Y * 3.1, Vec3::X * 0.13, Vec3::Z * 0.13, 0.34, Mat::Paint, Some(vec2(pack([0.93, 0.88, 0.75]), 2.0)));
+        b.taper(p + Vec3::Y * 3.44, Vec3::X * 0.20, Vec3::Z * 0.20, Vec3::X * 0.04, Vec3::Z * 0.04, 0.16, Mat::Paint, dark);
     }
     // tables under plain sunshades
     for (k, p) in [vec2(-443.6, -87.6), vec2(-436.8, -81.2), vec2(-430.8, -77.6), vec2(-424.4, -74.4), vec2(-418.0, -71.2), vec2(-411.6, -68.0)].into_iter().enumerate() {

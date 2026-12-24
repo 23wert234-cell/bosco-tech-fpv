@@ -2992,6 +2992,12 @@ void main() {
         if (Cfg.x > 3.5 && N.y > 0.9) c *= 0.90 + 0.13 * mid.y + 0.10 * (big.w - 0.5);
         // lanterns
         if (gloss > 1.5) { glow = Cfg.y; gloss = 0.0; }
+        // panes of the clubhouse: rooms with lamps on, not all as bright
+        else if (Cfg.x > 6.5 && gloss > 0.95) {
+            vec2 room = floor(vec2(dot(wpos.xz, vec2(0.865, 0.501)), dot(wpos.xz, vec2(-0.501, 0.865))) / 3.7);
+            glow = Cfg.y * (0.46 + 0.34 * nz(room * vec2(0.173, 0.311)).x + 0.16 * mid.y);
+            gloss = 0.85;
+        }
         bump *= 0.10;
     } else if (mat < 4.5) {
         // plaster, brick or flint, with rows of windows

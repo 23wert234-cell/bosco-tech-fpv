@@ -249,7 +249,7 @@ game; saved settings and links with the old name lead here, records are kept apa
   the clubhouse were traced by hand on the same photo.
 - Measured in the survey of 2016: houses and trees outside of the map.
 - Estimated: all fronts, arcades, windows and doors of the clubhouse, how far its roofs stand
-  out, chimneys, the paving, tables, hedges, palms and flowers around it, the width of the paths
+  out, chimneys, the paving, tables, lamps, hedges, palms and flowers around it, which windows are lit at night, the width of the paths
   (2.7 m), the strips of semi-rough and the collars of the greens, cars on the car parks, where on a green the flag stands, the stripes the mowers leave, layers and colours of the
   cliffs, depth of the ponds and the sea floor, the breakers, the kinds of plants.
 - Changed: the graded, empty land beside the drive is shown as meadow.

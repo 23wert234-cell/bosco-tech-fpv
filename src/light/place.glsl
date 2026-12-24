@@ -277,6 +277,8 @@
         else if (mat > 12.5 && mat < 13.5) lamp += vec3(0.055, 0.028, 0.008) * street;
         else if (mat > 14.5) lamp += vec3(0.46, 0.25, 0.085) * (0.35 + 0.65 * abs(dot(N, normalize(vec3(0.5, -0.6, 0.62))))) * (0.80 + 0.35 * exp(-abs(wpos.y - 58.0) * 0.03));
     }
+    // light from the lamps and windows of the clubhouse on what is around it
+    if (Cfg.x > 6.5 && Cfg.y > 0.5) lamp += vec3(0.046, 0.026, 0.010) * smoothstep(75.0, 22.0, length(wpos.xz - vec2(-425.0, -105.0))) * exp(-max(wpos.y - 66.0, 0.0) * 0.16);
     lit += alb * lamp;
     lit = mix(lit, vec3(1.0, 0.50, 0.16) * (1.0 / LtExpo), glow);
     // air: thin near by, a veil over kilometres
