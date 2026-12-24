@@ -10,7 +10,7 @@ What you get:
 - 23 maps: racing circuits and freestyle spots based on real locations, plus
   Block World, a map made of one-metre blocks, four real places built from
   open survey data: the Landwasser Viaduct, the cliffs of Étretat, Petra and the
-  ruined works of Rüdersdorf, and a made-up college campus
+  ruined works of Rüdersdorf, and a college campus
   ([how they were made, and credits](docs/PLACES.md))
 - 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes
