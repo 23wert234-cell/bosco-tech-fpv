@@ -154,7 +154,9 @@ const BUSHES: usize = 3;
 const TALL: [f32; 2] = [14.0, 3.0];
 
 struct Piece {
-    mesh: StaticMesh,
+    /// which of `Look::packs`, and the triangles in it with their boxes
+    pack: usize,
+    runs: Vec<Run>,
     lo: Vec3,
     hi: Vec3,
     near: f32,
@@ -167,8 +169,12 @@ struct Piece {
     by: (Vec3, Vec3),
 }
 
+/// First index, how many, and the box around them.
+type Run = (i32, i32, Vec3, Vec3);
+
 struct Look {
     mats: Vec<Option<Material>>,
+    packs: Vec<StaticRanges>,
     parts: Vec<Piece>,
     /// the pictures; the materials don't keep them alive
     _keep: Vec<Texture2D>,
@@ -357,6 +363,63 @@ struct Cut {
     cell: Option<(u8, i32, i32)>,
 }
 
+/// Many cuts of one material in the same buffers: to change those is what
+/// costs a driver most.
+struct Pack {
+    v: Vec<Vertex>,
+    t: Vec<u16>,
+    mat: usize,
+    square: usize,
+    pieces: Vec<Packed>,
+}
+
+/// What is left of a `Cut`.
+struct Packed {
+    runs: Vec<Run>,
+    near: f32,
+    far: f32,
+    cell: Option<(u8, i32, i32)>,
+}
+
+fn pack(cuts: Vec<Cut>) -> Vec<Pack> {
+    // of one kind and distance together, neighbours next to each other
+    let mut order: Vec<((usize, usize, u32, u32), Cut)> = cuts.into_iter().filter(|c| !c.t.is_empty()).map(|c| {
+        let p = c.v[0].position;
+        let at = |v: f32| (v / 24.0 + 512.0).clamp(0.0, 1023.0) as u32;
+        let z = (0..10).fold(0, |z, b| z | (at(p.x) >> b & 1) << (2 * b) | (at(p.z) >> b & 1) << (2 * b + 1));
+        ((c.mat, c.square, c.near as u32, z), c)
+    }).collect();
+    order.sort_by_key(|c| c.0);
+    let mut groups: Vec<Vec<Cut>> = Vec::new();
+    let mut corners = usize::MAX / 2;
+    for (_, c) in order {
+        if corners + c.v.len() > 65536 || groups.last().is_none_or(|g| (g[0].mat, g[0].square) != (c.mat, c.square)) {
+            groups.push(Vec::new());
+            corners = 0;
+        }
+        corners += c.v.len();
+        groups.last_mut().unwrap().push(c);
+    }
+    places::spread(&groups, |g| {
+        let mut p = Pack { v: Vec::with_capacity(g.iter().map(|c| c.v.len()).sum()), t: Vec::with_capacity(g.iter().map(|c| c.t.len()).sum()), mat: g[0].mat, square: g[0].square, pieces: Vec::new() };
+        for c in g {
+            let (corner, mut from) = (p.v.len() as u32, p.t.len() as i32);
+            let runs = c.t.chunks(RUN).map(|t| {
+                let (lo, hi) = t.iter().map(|i| c.v[*i as usize].position).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, v| (b.0.min(v), b.1.max(v)));
+                from += t.len() as i32;
+                (from - t.len() as i32, t.len() as i32, lo, hi)
+            }).collect();
+            p.t.extend(c.t.iter().map(|i| (*i as u32 + corner) as u16));
+            p.v.extend_from_slice(&c.v);
+            p.pieces.push(Packed { runs, near: c.near, far: c.far, cell: c.cell });
+        }
+        p
+    })
+}
+
+/// Indices that are drawn or left out together.
+const RUN: usize = 3 * 256;
+
 /// Kind of tree, place, size and turn, light.
 type Woods = std::collections::BTreeMap<(i32, i32), Vec<(Mat4, usize, f32)>>;
 type Pictures = std::collections::HashMap<String, Image>;
@@ -366,7 +429,7 @@ struct Cooked {
     light: shade::Lit,
     pictures: Arc<Pictures>,
     air: Image,
-    cuts: Vec<Cut>,
+    packs: Vec<Pack>,
     /// leaves and bark
     stock: Vec<[(Vec<Vertex>, Vec<u16>); 2]>,
     woods: Woods,
@@ -642,6 +705,11 @@ fn ground(s: &Scene, low: bool) -> Vec<Cut> {
     out
 }
 
+/// The land around.
+fn wide(s: &Scene) -> impl Iterator<Item = Cut> + '_ {
+    s.ground.wide.iter().map(|(v, t)| Cut { v: v.clone(), t: t.iter().flatten().map(|i| *i as u16).collect(), near: 0.0, far: f32::MAX, mat: MATS + 18, square: 0, cell: None })
+}
+
 /// `pictures` may come from elsewhere.
 #[cfg(not(target_arch = "wasm32"))]
 fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Arc<Pictures> + Send) -> Cooked {
@@ -654,8 +722,10 @@ fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Arc<Pict
         let light = Sky::new(s).lit(sun, s.sharp, want == Quality::Low);
         let mut cuts = built(s, &light, &open.join().unwrap());
         cuts.extend(ground.join().unwrap());
+        cuts.extend(wide(s));
+        let packs = t.spawn(|| pack(cuts));
         let woods = woods(s, &light);
-        Cooked { light, pictures: pictures.join().unwrap(), air: air.join().unwrap(), cuts, stock: stock.join().unwrap(), woods, sun, want }
+        Cooked { light, pictures: pictures.join().unwrap(), air: air.join().unwrap(), packs: packs.join().unwrap(), stock: stock.join().unwrap(), woods, sun, want }
     })
 }
 
@@ -671,8 +741,11 @@ async fn cook(s: &Scene, sun: Vec3, want: Quality, show: &mut Option<Bar>) -> Co
     let mut cuts = built(s, &light, &shade::Open::load(s.light, s.sharp));
     step(show, 0.68).await;
     cuts.extend(ground(s, low));
+    cuts.extend(wide(s));
+    step(show, 0.75).await;
+    let packs = pack(cuts);
     let (air, woods) = (air(s), woods(s, &light));
-    Cooked { light, pictures, air, cuts, stock: stock(), woods, sun, want }
+    Cooked { light, pictures, air, packs, stock: stock(), woods, sun, want }
 }
 
 /// Lets the one who asked go on with something else once.
@@ -861,27 +934,20 @@ impl Look {
         let wide = upload(&Image { bytes: bytes.clone(), width: *n as u16, height: *n as u16 }, false);
         *tex_of.last_mut().unwrap() = wide.clone();
         keep.extend([shade, air, wide]);
-        let mut parts = Vec::new();
         // what stands in for each other goes by the same box: kind, x, z
         let mut cells: std::collections::HashMap<(u8, i32, i32), (Vec3, Vec3)> = Default::default();
-        let mut add = |v: Vec<Vertex>, t: Vec<u16>, near: f32, far: f32, mat: usize, square: usize, cell: Option<(u8, i32, i32)>| {
-            if t.is_empty() {
-                return;
-            }
-            let (lo, hi) = v.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, v| (b.0.min(v.position), b.1.max(v.position)));
-            let m = Mesh { vertices: v, indices: t, texture: Some(tex_of[mat].clone()) };
-            if let Some(c) = cell {
-                let b = cells.entry(c).or_insert((lo, hi));
-                *b = (b.0.min(lo), b.1.max(hi));
-            }
-            parts.push((Piece { mesh: StaticMesh::new(&m), lo, hi, near, far, mat, square, by: (lo, hi) }, cell));
-        };
         step(&mut show, 0.9).await;
-        for Cut { v, t, near, far, mat, square, cell } in c.cuts {
-            add(v, t, near, far, mat, square, cell);
-        }
-        for (v, t) in &s.ground.wide {
-            add(v.clone(), t.iter().flatten().map(|i| *i as u16).collect(), 0.0, f32::MAX, MATS + 18, 0, None);
+        let (mut packs, mut parts) = (Vec::new(), Vec::new());
+        for Pack { v, t, mat, square, pieces } in c.packs {
+            for Packed { runs, near, far, cell } in pieces {
+                let (lo, hi) = runs.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, r| (b.0.min(r.2), b.1.max(r.3)));
+                if let Some(c) = cell {
+                    let b = cells.entry(c).or_insert((lo, hi));
+                    *b = (b.0.min(lo), b.1.max(hi));
+                }
+                parts.push((Piece { pack: packs.len(), runs, lo, hi, near, far, mat, square, by: (lo, hi) }, cell));
+            }
+            packs.push(StaticRanges::small(&v, &t, Some(tex_of[mat].clone())));
         }
         let stock = c.stock.into_iter().map(|k| {
             let mut tex = [Mat::Plants, Mat::Rubber].into_iter();
@@ -889,8 +955,8 @@ impl Look {
         }).collect();
         let woods = c.woods.into_iter().filter_map(|((x, z), t)| cells.get(&(4, x, z)).map(|b| (b.0, b.1, t))).collect();
         let parts: Vec<Piece> = parts.into_iter().map(|(p, c)| Piece { by: c.map_or(p.by, |c| cells[&c]), ..p }).collect();
-        eprintln!("look: {} parts, {:.2} s", parts.len(), t0.elapsed().as_secs_f32());
-        Look { mats, parts, _keep: keep, sun, want, axes, size, squares, stock, woods }
+        eprintln!("look: {} parts in {}, {:.2} s", parts.len(), packs.len(), t0.elapsed().as_secs_f32());
+        Look { mats, packs, parts, _keep: keep, sun, want, axes, size, squares, stock, woods }
     }
 }
 
@@ -1087,11 +1153,27 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
             .map(|p| (p.mat == Mat::Plants as usize, cam.distance(cam.clamp(p.by.0, p.by.1)) / if low { reach.min(1.0) * if p.mat == Mat::Plants as usize { 0.4 } else { 0.6 } } else { reach.min(1.35) }, p))
             .filter(|(_, d, p)| *d >= p.near && *d < p.far && sees(p.lo, p.hi))
             .collect();
-        // near ones first, they hide the rest; what has holes last
-        seen.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        // near ones first, they hide the rest, but whole buffers at a time; what has holes last
+        let band = |d: f32| [12.0, 40.0, 130.0].iter().filter(|b| d > **b).count();
+        seen.sort_by_key(|(holes, d, p)| (*holes, band(*d), p.pack, p.runs[0].0));
         let mut on = (usize::MAX, 0);
-        for (_, _, p) in seen {
+        let mut runs: Vec<(i32, i32)> = Vec::new();
+        for of in seen.chunk_by(|a, b| a.2.pack == b.2.pack) {
+            let p = of[0].2;
             let Some(m) = &look.mats[p.mat] else { continue };
+            runs.clear();
+            for (_, _, p) in of {
+                for r in p.runs.iter().filter(|r| p.runs.len() == 1 || sees(r.2, r.3)) {
+                    match runs.last_mut() {
+                        // (a few hidden ones cost less than one more call)
+                        Some(l) if (0..=if p.runs[0].0 < l.0 + l.1 { RUN as i32 } else { 0 }).contains(&(r.0 - l.0 - l.1)) => l.1 = r.0 + r.1 - l.0,
+                        _ => runs.push((r.0, r.1)),
+                    }
+                }
+            }
+            if runs.is_empty() {
+                continue;
+            }
             if on != (p.mat, p.square) {
                 on = (p.mat, p.square);
                 if (MATS..MATS + 18).contains(&p.mat) {
@@ -1099,7 +1181,7 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
                 }
                 gl_use_material(m);
             }
-            p.mesh.draw_near_first(cam, &sees);
+            look.packs[p.pack].draw(&runs);
         }
         // trees close by
         let k = if low { reach.min(1.0) * 0.4 } else { reach.min(1.35) };

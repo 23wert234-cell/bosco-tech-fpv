@@ -808,7 +808,7 @@ fn the_quarry_can_be_flown() {
         w.gates = places::course(places::QUARRY, c).unwrap();
         let (time, hits, next) = lap(&mut w);
         println!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
-        if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.7) {
+        if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.7) || q.race_laps.get(c).is_some_and(|t| (time - t).abs() > t * 0.05) {
             wrong.push(format!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len()));
         }
     }

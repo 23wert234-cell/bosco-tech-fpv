@@ -257,6 +257,8 @@ fn effective_drone_spec(base: DroneSpec, b: DroneBuild) -> DroneSpec {
 // medal rank thresholds + names from DA_QuarryValley_SimpleLine offsets
 // 1124-1144 (six EQuestRaceLevel ranks, MASTER..BRONZE ascending)
 const MEDAL_T: [f32; 6] = [6.9, 7.5, 8.7, 10.0, 16.7, 21.2];
+/// the same as shares of an easy, clean lap
+const MEDAL_LAP: [f32; 6] = [0.7, 0.75, 0.8, 0.87, 1.0, 1.15];
 const MEDAL_N: [&str; 6] = ["MASTER", "TITANE", "PLATINUM", "GOLD", "SILVER", "BRONZE"];
 // Quarry wind (the original HUD has a TrypWindIndicator widget, so wind is
 // real in the sim). Direction anchored to Wind/DA_DefaultWIndPreset off335
@@ -306,6 +308,9 @@ struct WorldEntry {
     /// worlds without the key load with an empty map
     #[serde(default)]
     challenge_targets: std::collections::BTreeMap<String, f32>,
+    /// what an easy, clean lap takes; the medals of the race go by it
+    #[serde(default)]
+    race_laps: std::collections::BTreeMap<String, f32>,
     #[serde(default)]
     #[allow(dead_code)]
     spots: Vec<String>,
@@ -1321,6 +1326,16 @@ fn target_for(key: &str, worlds: &[WorldEntry]) -> Option<f32> {
         .challenge_targets
         .get(c)
         .copied()
+}
+
+/// The six medal times of a course: from its own lap where there is one, a
+/// challenge's from its target.
+fn medal_times(key: &str, worlds: &[WorldEntry]) -> [f32; 6] {
+    let lap = key.split_once('/').and_then(|(w, c)| {
+        let e = worlds.iter().find(|e| e.world == w).filter(|e| !e.race_laps.is_empty())?;
+        e.race_laps.get(c).copied().or_else(|| e.challenge_targets.get(c).map(|t| t / MEDAL_LAP[5]))
+    });
+    lap.map_or(MEDAL_T, |lap| MEDAL_LAP.map(|k| (lap * k * 2.0).round() / 2.0))
 }
 
 /// HUD text with a 1.5 px dark drop shadow, so telemetry stays legible
@@ -14103,6 +14118,7 @@ async fn main() {
         set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
         set_rt = o.rt.min(RT_QUALITY_NAMES.len() - 1);
         set_gfx = o.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
+        look::set_quality(set_gfx);
         set_foliage = o.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
         set_grass = o.grass_q.min(nature::GRASS_NAMES.len() - 1);
         set_water = o.water_q.min(nature::WATER_NAMES.len() - 1);
@@ -17664,7 +17680,7 @@ async fn main() {
                 }
             }
             finish_wall = Some(std::time::Instant::now());
-            let mi = MEDAL_T.iter().position(|t| drone.race_t < *t).unwrap_or(5);
+            let mi = medal_times(&course_key, &worlds).iter().position(|t| drone.race_t < *t).unwrap_or(5);
             let record = best_medal.map_or(true, |b| mi < b);
             best_medal = Some(best_medal.map_or(mi, |b| b.min(mi)));
             if record {
@@ -20176,8 +20192,8 @@ async fn main() {
             );
         }
         if drone.finished {
-            // medal ladder anchored to DA_QuarryValley_SimpleLine floats
-            let mi = MEDAL_T
+            let ladder = medal_times(&course_key, &worlds);
+            let mi = ladder
                 .iter()
                 .position(|t| drone.race_t < *t)
                 .unwrap_or(5);
@@ -20237,7 +20253,7 @@ async fn main() {
             let px = screen_width() - 262.0;
             draw_rectangle(px - 12.0, 110.0, 250.0, 196.0, Color::new(0.04, 0.05, 0.07, 0.75));
             hud_text("RACE RESULTS", px, 118.0, 18.0, Color::new(0.8, 0.8, 0.85, 1.0));
-            for (i, (n, t)) in MEDAL_N.iter().zip(MEDAL_T.iter()).enumerate() {
+            for (i, (n, t)) in MEDAL_N.iter().zip(ladder.iter()).enumerate() {
                 let earned = i == mi;
                 let col = if earned {
                     Color::new(0.95, 0.85, 0.3, 1.0)
@@ -23034,6 +23050,19 @@ mod challenge99_tests {
         assert!(target_for("QuarryWorks/FREESTYLE", &w).is_none());
         assert!(target_for("Nowherehere/X", &w).is_none());
         assert!(target_for("no-slash", &w).is_none());
+    }
+
+    #[test]
+    fn medals_go_by_the_course() {
+        let w = worlds();
+        assert_eq!(medal_times("Nowherehere/X", &w), MEDAL_T);
+        for e in w.iter().filter(|e| !e.race_laps.is_empty()) {
+            for c in e.races.iter().chain(&e.challenges) {
+                let t = medal_times(&format!("{}/{c}", e.world), &w);
+                assert!(t != MEDAL_T && t.windows(2).all(|t| t[0] < t[1]), "{c}: {t:?}");
+                assert_eq!(e.races.contains(c), e.race_laps.contains_key(c), "{c}");
+            }
+        }
     }
 
     #[test]

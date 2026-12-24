@@ -253,7 +253,7 @@ impl Drop for StaticVertices {
     }
 }
 
-/// Vertices and 32-bit indices uploaded once; every draw picks index ranges.
+/// Vertices and indices uploaded once; every draw picks index ranges.
 pub struct StaticRanges {
     vertex_buffer: miniquad::BufferId,
     index_buffer: miniquad::BufferId,
@@ -263,6 +263,15 @@ pub struct StaticRanges {
 
 impl StaticRanges {
     pub fn new(vertices: &[Vertex], indices: &[u32], texture: Option<Texture2D>) -> StaticRanges {
+        Self::with(vertices, indices, texture)
+    }
+
+    /// For up to 65536 vertices.
+    pub fn small(vertices: &[Vertex], indices: &[u16], texture: Option<Texture2D>) -> StaticRanges {
+        Self::with(vertices, indices, texture)
+    }
+
+    fn with<I>(vertices: &[Vertex], indices: &[I], texture: Option<Texture2D>) -> StaticRanges {
         let ctx = crate::get_quad_context();
         StaticRanges {
             vertex_buffer: ctx.new_buffer(
