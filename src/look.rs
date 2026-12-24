@@ -183,7 +183,7 @@ struct Look {
     axes: [Vec4; 4],
     size: f32,
     /// trees to draw one by one: leaves and bark, `TREES` large ones, then bushes
-    stock: Vec<[StaticMesh; 2]>,
+    stock: Vec<[StaticRanges; 2]>,
     /// squares of woods, and every tree: where it goes, which it is, its sun
     woods: Vec<(Vec3, Vec3, Vec<(Mat4, usize, f32)>)>,
     /// place of each square of ground, and which part of their picture it has
@@ -239,7 +239,7 @@ pub fn files() -> Vec<String> {
     names.sort_unstable();
     names.dedup();
     let mut f: Vec<String> = names.iter().map(|n| format!("{dir}/{n}.jpg")).collect();
-    f.push("assets/look/props.bin".into());
+    f.push("assets/look/props.dat".into());
     f.extend([".hgt", "_wide.hgt", "_far.hgt", ".json", ".jpg", "_wide.jpg", "_land.hgt", "_land.jpg", ".sky", "_light.jpg"].map(|e| format!("data/places/Quarry_look{e}")));
     f
 }
@@ -367,7 +367,7 @@ struct Cut {
 /// Many cuts of one material in the same buffers: to change those is what
 /// costs a driver most.
 struct Pack {
-    v: Vec<Vertex>,
+    v: Vec<SmallVertex>,
     t: Vec<u16>,
     mat: usize,
     square: usize,
@@ -381,6 +381,32 @@ struct Packed {
     far: f32,
     cell: Option<(u8, i32, i32)>,
 }
+
+/// A corner as the graphics card gets it: the normal folded onto a square, 12
+/// bits each way, then its fourth number w as w / (1 + w).
+fn small(v: &Vertex) -> SmallVertex {
+    let n = v.normal.truncate();
+    let n = n / (n.x.abs() + n.y.abs() + n.z.abs()).max(1e-6);
+    let mut q = vec2(n.x, n.z);
+    if n.y < 0.0 {
+        q = (Vec2::ONE - vec2(q.y.abs(), q.x.abs())) * vec2(1f32.copysign(q.x), 1f32.copysign(q.y));
+    }
+    let [a, b] = [q.x, q.y].map(|v| ((v * 0.5 + 0.5) * 4094.0).round() as u32);
+    let w = v.normal.w.max(0.0);
+    SmallVertex { position: v.position, uv: v.uv, color: v.color, normal: [a as u8, b as u8, (a >> 8 | b >> 8 << 4) as u8, (w / (1.0 + w) * 254.0).round() as u8] }
+}
+
+/// Undoes `small`.
+const UNPACK: &str = "
+vec4 unpack(vec4 b) {
+    float hi = floor(b.z / 16.0);
+    vec2 q = (b.xy + 256.0 * vec2(b.z - 16.0 * hi, hi)) / 2047.0 - 1.0;
+    vec3 n = vec3(q.x, 1.0 - abs(q.x) - abs(q.y), q.y);
+    if (n.y < 0.0) n.xz = (1.0 - abs(n.zx)) * vec2(n.x < 0.0 ? -1.0 : 1.0, n.z < 0.0 ? -1.0 : 1.0);
+    float w = b.w / 254.0;
+    return vec4(normalize(n), w / max(1.0 - w, 0.004));
+}
+";
 
 fn pack(cuts: Vec<Cut>) -> Vec<Pack> {
     // of one kind and distance together, neighbours next to each other
@@ -411,7 +437,7 @@ fn pack(cuts: Vec<Cut>) -> Vec<Pack> {
                 (from - t.len() as i32, t.len() as i32, lo, hi)
             }).collect();
             p.t.extend(c.t.iter().map(|i| (*i as u32 + corner) as u16));
-            p.v.extend_from_slice(&c.v);
+            p.v.extend(c.v.iter().map(small));
             p.pieces.push(Packed { runs, near: c.near, far: c.far, cell: c.cell });
         }
         p
@@ -810,7 +836,9 @@ impl Mats {
         let (shade, air) = (Texture2D::from_image(&blank), upload(&blank, false, 1));
         shade.set_filter(FilterMode::Nearest);
         keep.extend([shade.clone(), air.clone()]);
-        let vs = FOG_VS.replace("varying lowp", "varying highp");
+        let unpacked = |s: &str| s.replacen("void main()", &format!("{UNPACK}void main()"), 1);
+        let vs = unpacked(&FOG_VS.replace("varying lowp", "varying highp").replace("v_nrm = normal;", "v_nrm = unpack(normal);"));
+        let plants = unpacked(include_str!("look/plants_vs.glsl"));
         // what glass and water mirror
         let rich = matches!(want, Quality::Rich | Quality::Best);
         let env = rich.then(|| {
@@ -833,8 +861,8 @@ impl Mats {
                 ..Default::default()
             };
             let set = shader(&format!("{}{set}", match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
-            let source = if set.contains("PLANTS") { ShaderSource::Glsl { vertex: include_str!("look/plants_vs.glsl"), fragment: include_str!("look/plants_fs.glsl") } } else { ShaderSource::Glsl { vertex: &vs, fragment: &set } };
-            let m = load_material(source, params).map_err(|e| eprintln!("look: material failed ({e:?})")).ok()?;
+            let source = if set.contains("PLANTS") { ShaderSource::Glsl { vertex: &plants, fragment: include_str!("look/plants_fs.glsl") } } else { ShaderSource::Glsl { vertex: &vs, fragment: &set } };
+            let m = load_material_small(source, params).map_err(|e| eprintln!("look: material failed ({e:?})")).ok()?;
             for (n, t) in &tex {
                 m.set_texture(n, t.clone());
             }
@@ -893,8 +921,8 @@ impl Mats {
         let Some(m) = self.mats[k].as_ref() else { return };
         set_camera(&Camera3D::default());
         gl_use_material(m);
-        let v = [0.0, 0.0, 0.0].map(|x| Vertex::new2(Vec3::splat(x), Vec2::ZERO, WHITE)).to_vec();
-        StaticMesh::new(&Mesh { vertices: v, indices: vec![0, 1, 2], texture: Some(self.tex_of[k].clone()) }).draw();
+        let v = small(&Vertex::new2(Vec3::ZERO, Vec2::ZERO, WHITE));
+        StaticRanges::small(&[v; 3], &[0, 1, 2], Some(self.tex_of[k].clone())).draw_all();
         gl_use_default_material();
         set_default_camera();
     }
@@ -952,7 +980,7 @@ impl Look {
         }
         let stock = c.stock.into_iter().map(|k| {
             let mut tex = [Mat::Plants, Mat::Rubber].into_iter();
-            k.map(|(vertices, indices)| StaticMesh::new(&Mesh { vertices, indices, texture: Some(tex_of[tex.next().unwrap() as usize].clone()) }))
+            k.map(|(vertices, indices)| StaticRanges::small(&vertices.iter().map(small).collect::<Vec<_>>(), &indices, Some(tex_of[tex.next().unwrap() as usize].clone())))
         }).collect();
         let woods = c.woods.into_iter().filter_map(|((x, z), t)| cells.get(&(4, x, z)).map(|b| (b.0, b.1, t))).collect();
         let parts: Vec<Piece> = parts.into_iter().map(|(p, c)| Piece { by: c.map_or(p.by, |c| cells[&c]), ..p }).collect();
@@ -1198,7 +1226,7 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
                 }
                 gl_use_material(m);
                 unsafe { get_internal_gl() }.quad_gl.push_model_matrix(*at);
-                look.stock[*which][part].draw();
+                look.stock[*which][part].draw_all();
                 unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
             }
             if part == 0 {

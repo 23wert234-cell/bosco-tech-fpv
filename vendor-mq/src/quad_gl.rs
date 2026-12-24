@@ -435,6 +435,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(triangles_pipeline, Self::TRIANGLES_PIPELINE);
 
@@ -448,6 +449,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(lines_pipeline, Self::LINES_PIPELINE);
 
@@ -463,6 +465,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(triangles_depth_pipeline, Self::TRIANGLES_DEPTH_PIPELINE);
 
@@ -478,6 +481,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(lines_depth_pipeline, Self::LINES_DEPTH_PIPELINE);
 
@@ -492,6 +496,7 @@ impl PipelinesStorage {
         wants_screen_texture: bool,
         mut uniforms: Vec<UniformDesc>,
         textures: Vec<String>,
+        small_vertices: bool,
     ) -> GlPipeline {
         let pipeline = ctx.new_pipeline(
             &[BufferLayout::default()],
@@ -499,7 +504,7 @@ impl PipelinesStorage {
                 VertexAttribute::new("position", VertexFormat::Float3),
                 VertexAttribute::new("texcoord", VertexFormat::Float2),
                 VertexAttribute::new("color0", VertexFormat::Byte4),
-                VertexAttribute::new("normal", VertexFormat::Float4),
+                VertexAttribute::new("normal", if small_vertices { VertexFormat::Byte4 } else { VertexFormat::Float4 }),
             ],
             shader,
             params,
@@ -658,6 +663,7 @@ impl QuadGl {
         params: PipelineParams,
         uniforms: Vec<UniformDesc>,
         textures: Vec<String>,
+        small_vertices: bool,
     ) -> Result<GlPipeline, Error> {
         let mut shader_meta: ShaderMeta = shader::meta();
 
@@ -705,6 +711,7 @@ impl QuadGl {
             wants_screen_texture,
             uniforms,
             textures,
+            small_vertices,
         ))
     }
 

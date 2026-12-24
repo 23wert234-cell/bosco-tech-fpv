@@ -1244,7 +1244,7 @@ fn props() -> Arc<std::collections::HashMap<String, Prop>> {
     static ALL: std::sync::Mutex<Option<Arc<std::collections::HashMap<String, Prop>>>> = std::sync::Mutex::new(None);
     let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
     all.get_or_insert_with(|| {
-        let b = std::fs::read("assets/look/props.bin").unwrap_or_default();
+        let b = std::fs::read("assets/look/props.dat").unwrap_or_default();
         let mut out = std::collections::HashMap::new();
         let u = |i: usize| b.get(i..i + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap())) as usize;
         let mut at = 8;
@@ -1268,7 +1268,7 @@ fn props() -> Arc<std::collections::HashMap<String, Prop>> {
     .clone()
 }
 
-/// One of the scanned things of assets/look/props.bin.
+/// One of the scanned things of assets/look/props.dat.
 pub fn prop(k: &mut Kit, name: &str, at: Affine3A, col: [f32; 3]) {
     let all = props();
     let Some(p) = all.get(name) else { return eprintln!("look: no prop {name}") };
