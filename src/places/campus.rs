@@ -1690,7 +1690,7 @@ pub fn probes() -> (Vec<(Vec3, Vec3)>, Vec<Vec3>) {
             // between the low houses and the garden wall
             (p(209.0, 10.5, -44.0), p(168.0, 10.0, 38.0)),
             // under the light roof
-            (p(46.8, 9.7, 31.2), p(53.2, 9.7, 18.8)),
+            (p(47.4, 9.7, 31.8), p(53.8, 9.7, 19.4)),
             // under the bar of the north goal
             (p(-17.3, 10.8, -123.9), p(-11.3, 10.8, -135.4)),
         ],

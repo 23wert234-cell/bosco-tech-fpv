@@ -17,14 +17,18 @@ const NAVY: [f32; 3] = [0.07, 0.09, 0.13];
 const TILE: [f32; 3] = [0.42, 0.15, 0.13];
 const BLOCKS: [f32; 3] = [0.60, 0.55, 0.45];
 
-/// Faces of a roof, whichever way their corners run.
+/// Faces of a roof, whichever way their corners run. It gets a floor at the
+/// height of its edge: under an open shell all would count as solid.
 fn slopes(b: &mut Build, faces: &[&[Vec3]], col: [f32; 3]) {
     let uv = [vec2(pack(col), 0.0); 3];
+    let low = faces.iter().flat_map(|f| f.iter()).fold(f32::MAX, |m, q| m.min(q.y));
     for f in faces {
         for k in 1..f.len() - 1 {
             let t = [f[0], f[k], f[k + 1]];
             let up = (t[1] - t[0]).cross(t[2] - t[0]).y > 0.0;
-            b.tri(if up { t } else { [t[0], t[2], t[1]] }, uv, Mat::Paint);
+            let t = if up { t } else { [t[0], t[2], t[1]] };
+            b.tri(t, uv, Mat::Paint);
+            b.tri([t[0], t[2], t[1]].map(|q| Vec3::new(q.x, low, q.z)), uv, Mat::Paint);
         }
     }
 }
@@ -280,7 +284,7 @@ pub fn entrance(b: &mut Build, foot: f32) {
     }
     // low planters of brick at the left
     for (s, o, half, deep, h) in [(8.6, 1.9, 2.1, 1.5, 0.75), (8.9, 4.6, 2.4, 0.9, 0.45)] {
-        put(b, s, o, -0.6, half, deep, 0.6 + h, BRICK);
+        put(b, s, o, -0.8, half, deep, 0.8 + h, BRICK);
         put(b, s, o, h - 0.02, half - 0.15, deep - 0.15, 0.05, [0.24, 0.18, 0.12]);
         for k in 0..5 {
             let r = hash3(k, h as i32 * 7 + 1, 4);
@@ -553,8 +557,11 @@ pub fn block(b: &mut Build, r: [Vec2; 4], foot: f32, top: [f32; 3], ground: &dyn
     boxed(b, up(d, f - 0.3), across * 0.62, 0.05, 2.5, [0.62, 0.52, 0.42]);
     boxed(b, up(d, f - 0.3), across * 0.50, 0.08, 2.4, [0.09, 0.10, 0.11]);
     for (t, half, h) in [(0.62, 0.95, 0.55), (0.78, 0.35, 0.75)] {
-        boxed(b, up(on(t, 0.0), f + 1.45), across * (half + 0.06), 0.04, h + 0.12, [0.70, 0.62, 0.50]);
-        b.block(up(on(t, 0.0), f + 1.51), flat(across) * half, flat(away) * 0.07, h, Mat::Paint, Some(vec2(pack([0.07, 0.09, 0.11]), 0.6)));
+        // flat on the wall, which is what one hits
+        airy(b, |b| {
+            boxed(b, up(on(t, 0.0), f + 1.45), across * (half + 0.06), 0.04, h + 0.12, [0.70, 0.62, 0.50]);
+            b.block(up(on(t, 0.0), f + 1.51), flat(across) * half, flat(away) * 0.07, h, Mat::Paint, Some(vec2(pack([0.07, 0.09, 0.11]), 0.6)));
+        });
     }
     for t in [0.10, 0.22, 0.34, 0.66, 0.80] {
         let q = on(t, 0.75);
@@ -855,14 +862,16 @@ pub fn lobby(b: &mut Build, p: &[Vec2; 4], ground: &dyn Fn(f32, f32) -> f32) {
     }
     let dark = Some(vec2(pack([0.07, 0.08, 0.09]), 0.7));
     let f = foot(6.4);
-    b.block(at(6.45, 0.03, f + 1.35), flat(OUT) * 1.1, flat(DOWN) * 0.05, 2.7, Mat::Paint, dark);
+    b.block(at(6.45, 0.03, f - 0.1), flat(OUT) * 1.1, flat(DOWN) * 0.05, 2.7, Mat::Paint, dark);
     for e in [5.4, 6.45, 7.5] {
         boxed(b, at(e, 0.08, f), OUT * 0.04, 0.04, 2.7, [0.55, 0.53, 0.50]);
     }
     for e in [15.0, 22.0, 27.0] {
         let y = foot(e) + 1.9;
-        boxed(b, at(e, 0.05, y - 0.72), OUT * 1.05, 0.05, 1.44, [0.32, 0.14, 0.11]);
-        b.block(at(e, 0.09, y), flat(OUT) * 0.95, flat(DOWN) * 0.05, 1.24, Mat::Paint, dark);
+        airy(b, |b| {
+            boxed(b, at(e, 0.05, y - 0.72), OUT * 1.05, 0.05, 1.44, [0.32, 0.14, 0.11]);
+            b.block(at(e, 0.09, y - 0.62), flat(OUT) * 0.95, flat(DOWN) * 0.05, 1.24, Mat::Paint, dark);
+        });
     }
 }
 
