@@ -2378,6 +2378,12 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
     }
 }
 
+/// Which place's branches of the shader draw a place: the two ruins share
+/// theirs. With the light and without.
+fn look(kind: usize) -> usize {
+    if WORLDS[kind] == ODER { 3 } else { kind }
+}
+
 const FS: &str = r#"#version 100
 #ifdef GL_ES
 precision highp float;
@@ -3372,7 +3378,7 @@ impl Field {
         }
         let Some((Some(m), _)) = &self.look else { return false };
         let better = if lit.active() {
-            let kind = p.kind as usize;
+            let kind = look(p.kind);
             if self.lit.as_ref().is_none_or(|l| l.0 != kind) {
                 // the branches of the other places would only slow it down
                 self.lit = Some((kind, crate::light::load(crate::light::Kind::Place(kind), &FOG_VS.replace("varying lowp", "varying highp"), FS, params())));
@@ -3392,9 +3398,7 @@ impl Field {
         m.set_uniform("FogRange", l.fog);
         m.set_uniform("SunDir", l.sun);
         m.set_uniform("SunColor", l.sun_col);
-        // the two ruins share their looks
-        let look = if WORLDS[p.kind] == ODER { 3 } else { p.kind };
-        m.set_uniform("Cfg", Vec4::new(look as f32, l.night as u8 as f32, l.time % 1000.0, 0.0));
+        m.set_uniform("Cfg", Vec4::new(look(p.kind) as f32, l.night as u8 as f32, l.time % 1000.0, 0.0));
         gl_use_material(m);
         // the nearest first: what they hide costs little then; what has holes last
         let mut some: Vec<(bool, f32, &StaticMesh)> = self
@@ -3652,6 +3656,16 @@ mod tests {
 
     /// The finer ground: no step at its rim, hit where it is drawn, and what
     /// stands or is painted on it touches it.
+    /// The shader knows six places; a seventh would get the ground of Paris.
+    #[test]
+    fn every_place_has_a_look_of_the_shader() {
+        for (kind, w) in WORLDS.iter().enumerate() {
+            assert!(look(kind) < 6, "{w}");
+            assert!(FS.contains("// place 0..5"));
+        }
+        assert_eq!(WORLDS[look(6)], RUDERSDORF);
+    }
+
     #[test]
     fn near_ground_fits() {
         each(|w, p, _| {
