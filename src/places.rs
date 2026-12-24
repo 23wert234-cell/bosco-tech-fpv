@@ -2281,6 +2281,8 @@ pub fn bounds(world: &str) -> Option<(f32, f32, f32, f32, f32, f32)> {
 /// Build or fetch a place and make it the one being flown. The ground mesh
 /// only carries heights and colours for the grass; the field draws the rest.
 pub fn enter(world: &str) -> (Mesh, Terrain, Vec<Landmark>, Vec3, f32) {
+    // two maps at once would be drawn into each other
+    voxel::leave();
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let kept = last.as_ref().filter(|p| WORLDS[p.kind] == world).cloned();
     let p = kept.unwrap_or_else(|| {
@@ -3628,6 +3630,23 @@ fn params() -> MaterialParams {
 }
 
 impl Field {
+    /// Has the place that is flown now, and no other, on the graphics card.
+    /// Before anything is drawn of it: its shadows come first, and stay.
+    pub fn ready(&mut self, sun: Vec3) {
+        let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else {
+            if self.key.take().is_some() {
+                self.parts.clear();
+            }
+            return;
+        };
+        if self.key != Some((p.id, sun)) {
+            let t = std::time::Instant::now();
+            self.upload(&p, sun);
+            self.key = Some((p.id, sun));
+            eprintln!("place: light and upload {:.2} s", t.elapsed().as_secs_f32());
+        }
+    }
+
     /// Everything solid near by, for the pictures of light.rs.
     pub fn cast(&self, cam: Vec3, reach: f32, sees: impl Fn(Vec3, Vec3) -> bool) {
         for (mesh, lo, hi, near, far, _, _, road) in &self.parts {
@@ -3684,18 +3703,8 @@ impl Field {
 
     /// Draw the ground, rock and buildings; true if this world has them.
     pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, lit: &crate::light::Lit, depth: Option<&Material>, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
-        let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else {
-            if self.key.take().is_some() {
-                self.parts.clear();
-            }
-            return false;
-        };
-        if self.key != Some((p.id, l.sun)) {
-            let t = std::time::Instant::now();
-            self.upload(&p, l.sun);
-            self.key = Some((p.id, l.sun));
-            eprintln!("place: light and upload {:.2} s", t.elapsed().as_secs_f32());
-        }
+        self.ready(l.sun);
+        let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else { return false };
         let Some((Some(m), _)) = &self.look else { return false };
         let better = if lit.active() {
             let kind = look(p.kind);

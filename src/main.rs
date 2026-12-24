@@ -48,6 +48,8 @@ mod places;
 mod pvp;
 mod sentry;
 mod touch;
+#[cfg(not(target_arch = "wasm32"))]
+mod tour;
 use places::solid;
 mod voxel;
 mod tuning;
@@ -14812,6 +14814,8 @@ async fn main() {
     let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
     #[cfg(not(target_arch = "wasm32"))]
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
+    #[cfg(not(target_arch = "wasm32"))]
+    let (mut tour, mut tour_built) = (tour::Tour::from_env(), 0);
     loop {
         #[cfg(target_arch = "wasm32")]
         if platform::frame(cal_phase > 0) && !menu && cal_phase == 0 {
@@ -16268,6 +16272,16 @@ async fn main() {
             }
         }
         hangar_fly!();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(s) = tour.as_mut().and_then(tour::Tour::next) {
+            (set_rt, set_foliage, set_grass, set_vdist) = (s.rt, s.foliage, s.grass, s.view);
+            set_rt_auto = false;
+            if let Some(map) = &s.map {
+                (set_tod, set_night, race_mode) = (s.time, s.time == 5, s.mode as u8);
+                (sel_world, sel_course) = (maps::row(map), 0);
+                start_race = true;
+            }
+        }
         // Run start_race outside `if menu` so in-game multiplayer map vote changes take effect immediately.
         if start_race {
                 start_race = false;
@@ -18088,6 +18102,8 @@ async fn main() {
         let sees = |min: Vec3, max: Vec3| frustum.sees_box(min, max);
         let mut billboards: Vec<Mesh> = Vec::new();
         let sky_clock = get_time() as f32;
+        #[cfg(not(target_arch = "wasm32"))]
+        let sky_clock = tour.as_ref().map_or(sky_clock, tour::Tour::clock);
         // ---- clouds (issue #80): unlit alpha-blended billboards drifting
         // with the WIND preset and parallaxing with the camera, culled toward
         // the sun; before the world so terrain occludes them
@@ -18197,6 +18213,17 @@ async fn main() {
         }
         if lit_looks.as_ref().is_some_and(|l| l.all().count() < 7) {
             lights = 0;
+        }
+        // (a new map before anything asks for its shadows)
+        place_field.ready(cur_pal.sun);
+        let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
+        if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
+            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
+        }
+        if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
+            scatter = Some(nature::ScatterMesh::new(
+                &obstacles, &cur_pal, &terrain, obstacle_gen, set_foliage, &foliage_tex, &cliff_tex,
+            ));
         }
         if light::ON {
             let mut flyers: Vec<(Vec3, f32)> = Vec::new();
@@ -18479,15 +18506,6 @@ async fn main() {
         // flash, all with view-distance LODs (issues #29/#31/#32)
         let obs_max_d = 1550.0 * vdist_mult;
         let obs_max_sq = obs_max_d * obs_max_d;
-        let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
-        if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
-            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
-        }
-        if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
-            scatter = Some(nature::ScatterMesh::new(
-                &obstacles, &cur_pal, &terrain, obstacle_gen, set_foliage, &foliage_tex, &cliff_tex,
-            ));
-        }
         let omesh = obstacle_mesh.as_ref().unwrap();
         let plants = scatter.as_ref().unwrap();
         obstacle_idx.iter_mut().for_each(Vec::clear);
@@ -21308,6 +21326,12 @@ async fn main() {
             if elapsed < target {
                 std::thread::sleep(target - elapsed);
             }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(t) = &mut tour {
+            let built = block_field.built();
+            t.frame(&cur_pal.world, obstacles.len(), lit.loading() || built != tour_built);
+            tour_built = built;
         }
         next_frame().await;
     }
