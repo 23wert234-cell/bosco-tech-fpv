@@ -587,6 +587,8 @@ impl<T> StreamPool<T> {
 
 pub struct QuadGl {
     pipelines: PipelinesStorage,
+    /// by their source and what they read
+    programs: std::collections::HashMap<String, miniquad::ShaderId>,
 
     draw_calls: Vec<DrawCall>,
     bindings: Option<Bindings>,
@@ -616,6 +618,7 @@ impl QuadGl {
         let white_texture = ctx.new_texture_from_rgba8(1, 1, &[255, 255, 255, 255]);
 
         QuadGl {
+            programs: Default::default(),
             pipelines: PipelinesStorage::new(ctx),
             state: GlState {
                 clip: None,
@@ -676,12 +679,25 @@ impl QuadGl {
             shader_meta.images.push(texture.clone());
         }
 
-        let source = match shader {
-            ShaderSource::Glsl { fragment, .. } => fragment,
-            ShaderSource::Msl { program } => program,
+        let (vertex, source) = match shader {
+            ShaderSource::Glsl { vertex, fragment } => (vertex, fragment),
+            ShaderSource::Msl { program } => ("", program),
         };
         let wants_screen_texture = source.contains("_ScreenTexture");
-        let shader = ctx.new_shader(shader, shader_meta)?;
+        // the same program is compiled once, however many materials use it
+        // (nothing here ever deletes one)
+        let mut key = format!("{vertex}\0{source}\0{textures:?}");
+        for u in &uniforms {
+            key += &format!("\0{} {:?} {}", u.name, u.uniform_type, u.array_count);
+        }
+        let shader = match self.programs.get(&key) {
+            Some(s) => *s,
+            None => {
+                let s = ctx.new_shader(shader, shader_meta)?;
+                self.programs.insert(key, s);
+                s
+            }
+        };
         Ok(self.pipelines.make_pipeline(
             ctx,
             shader,
