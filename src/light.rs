@@ -30,6 +30,7 @@ pub enum Kind {
     Water,
     Block,
     Place,
+    Glare,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -47,22 +48,31 @@ pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
         Kind::Water => ("    // reflected sky:", include_str!("light/water.glsl")),
         Kind::Block => ("    float night = (Night", include_str!("light/block.glsl")),
         Kind::Place => ("    float night = (Cfg.y", include_str!("light/place.glsl")),
+        Kind::Glare => ("void main()", include_str!("light/glare.glsl")),
     };
     let mut fs = fs.to_string();
     if kind == Kind::Place {
         // bricks come from a scan now, not drawn course by course
         fs = fs.replace("    float wash = 0.0;\n", "    float wash = 0.0;\n    float lt_brick = 0.0;\n");
-        for (a, b) in BRICKS {
-            assert!(fs.contains(a), "the shader has the old bricks");
+        for (a, b) in BRICKS.into_iter().chain(NOISES) {
+            assert!(fs.contains(a), "the shader has the old lines");
             fs = fs.replace(a, b);
         }
     }
     let at = fs.find(from).expect("the shader has the old light");
     let fs = format!("{}{tail}", &fs[..at]);
     let main = fs.rfind("void main()").unwrap();
-    let head = "#version 140\n#define varying in\n#define texture2D texture\nout vec4 LtOut;\n#define gl_FragColor LtOut\nprecision highp float;\n";
-    let fs = format!("{}{CHUNK}\n{}", &fs[..main], &fs[main..]).replace("varying lowp", "varying highp").replace("#version 100\n", head);
-    let vs = vs.replace("varying lowp", "varying highp").replace("#version 100\n", "#version 140\n#define varying out\n#define attribute in\n");
+    // words of the newer language, not macros: strict drivers refuse those
+    let modern = |s: &str, io: &str| {
+        s.replace("#version 100\n", "#version 140\n")
+            .replace("varying lowp ", &format!("{io} highp "))
+            .replace("varying ", &format!("{io} "))
+            .replace("attribute ", "in ")
+            .replace("texture2D(", "texture(")
+            .replace("gl_FragColor", "LtOut")
+    };
+    let fs = format!("{}out highp vec4 LtOut;\nprecision highp float;\n{CHUNK}\n{}", &fs[..main], &fs[main..]);
+    let (vs, fs) = (modern(vs, "out"), modern(&fs, "in"));
     (vs, fs)
 }
 
@@ -73,6 +83,16 @@ const BRICKS: [(&str, &str); 4] = [
     ("mix(vec3(0.50, 0.25, 0.18), vec3(0.58, 0.53, 0.48), joint * 0.6) * (0.85 + 0.3 * fine.w), base);", "vec3(0.50, 0.25, 0.18), base);\n            lt_brick = base;"),
     ("c = unpack(uv.x) * mix(1.0, 0.70 + 0.62 * tone, clamp(1.6 - d / 60.0, 0.25, 1.0)) * (0.92 + 0.14 * fine.z);", "c = unpack(uv.x) * (0.92 + 0.14 * fine.z);\n            lt_brick = 1.0;"),
     ("c = mix(c, vec3(0.60, 0.55, 0.50), joint * 0.65);", ""),
+];
+
+/// The finest painted noise, three reads on a wall: a scan has its place now.
+/// Straight walls take the next one from their own side only.
+#[cfg(not(target_arch = "wasm32"))]
+const NOISES: [(&str, &str); 4] = [
+    ("    if (level) grit = mix(grit, nz(wpos.xz * 1.13), close);\n", ""),
+    ("    else grit = mix(grit, TRI(1.13, 0.0), close);\n", ""),
+    ("        fine = TRI(0.21, 0.0);\n", "        bool plain = Cfg.x > 3.5 && mat > 0.5;\n        vec2 own = A.y > 0.7 ? wpos.xz : A.x > A.z ? wpos.zy : wpos.xy;\n        fine = plain ? nz(own * 0.21) : TRI(0.21, 0.0);\n"),
+    ("        mid = TRI(0.043, 0.3);\n", "        mid = plain ? nz(own * 0.043 + 0.3) : TRI(0.043, 0.3);\n"),
 ];
 
 /// What a patched material needs on top of its own uniforms.
@@ -86,7 +106,7 @@ pub fn uniforms() -> Vec<UniformDesc> {
     ]
 }
 
-const SLOTS: usize = 20;
+const SLOTS: usize = 22;
 /// texture units past those the drawing library uses
 const UNITS: [i32; 3] = [13, 14, 15];
 
@@ -103,6 +123,12 @@ pub fn load(kind: Kind, vs: &str, fs: &str, mut params: MaterialParams) -> Optio
         return None;
     }
     let (vs, fs) = patch(kind, vs, fs);
+    // dev hook: TRYP_SHADERS=<folder> keeps them for other compilers
+    if let Ok(dir) = std::env::var("TRYP_SHADERS") {
+        for (n, ending, text) in [(vs.len(), "vert", &vs), (fs.len(), "frag", &fs)] {
+            let _ = std::fs::write(format!("{dir}/{kind:?}_{n}.{ending}"), text);
+        }
+    }
     params.uniforms.extend(uniforms());
     load_material(ShaderSource::Glsl { vertex: &vs, fragment: &fs }, params)
         .inspect(wire)
@@ -240,14 +266,14 @@ fn sky(s: &Scene) -> Sky {
     let dull = if s.tod == 2 || s.tod == 1 { 1.0 - blue } else { 0.0 };
     let sun = thin * Vec3::ONE.lerp(own, 0.45) * (3.9 * (1.0 - 0.45 * dull));
     // the eye opens up when there is less light, though not all the way
-    let expo = 1.38 / (lum(sun) * (0.3 + 0.7 * up) + 0.55);
+    let expo = 1.78 / (lum(sun) * (0.3 + 0.7 * up) + 0.55);
     // the sky looks as painted; its light on the ground is that same sky's
     let (zen, haze) = (zen * (0.95 / expo), haze * (0.80 / expo));
     // (a red horizon is only one side of it)
     let low = low(up);
     let mut amb = zen * (0.66 + 0.24 * low) + haze * (0.34 - 0.20 * low);
     // seen by a camera set for the sun, shade is only bluish
-    amb = amb.lerp(Vec3::splat(lum(amb)), 0.35 + 0.2 * low) * (1.0 + 0.5 * low);
+    amb = amb.lerp(Vec3::splat(lum(amb)), 0.12 + 0.35 * low) * (1.0 + 0.5 * low);
     Sky { sun, zen, haze, amb, expo, mie: 1.0 }
 }
 
@@ -462,6 +488,7 @@ impl Lit {
         let c = self.shots[3];
         v[12] = Vec4::new(1.0 / c.half, c.at.x, c.at.y, zs);
         v[13] = Vec4::new(0.5, 1.0, self.mats as u8 as f32, self.env_ready as u8 as f32);
+        v[20] = s.eye.extend(soil(&s.pal.world));
         for k in 0..6 {
             v[14 + k] = s.flyers.get(k).map_or(Vec4::ZERO, |f| f.0.extend(f.1));
         }
@@ -628,5 +655,239 @@ unsafe fn software() -> bool {
     !name.is_null() && {
         let name = std::ffi::CStr::from_ptr(name as *const _).to_string_lossy();
         ["llvmpipe", "softpipe", "SwiftShader"].iter().any(|s| name.contains(s))
+    }
+}
+
+/// Which scan lies on the ground of the drawn worlds; -1 for none (snow).
+fn soil(world: &str) -> f32 {
+    match world {
+        "AlpineRide" | "Alizol" | "MegaBando" | "ChinaRace" | "Fjordland" | "OderTwins" => 5.0,
+        "Stadium" => 4.0,
+        "DesertLostTemple" => 8.0,
+        "WinterMood" => -1.0,
+        _ => 6.0,
+    }
+}
+
+/// Watches the first seconds of flying. If they are too slow, the light goes
+/// down a step and the watch starts over; it never goes up by itself, and a
+/// choice in the menu ends it.
+#[derive(Default)]
+pub struct Watch {
+    time: f32,
+    frames: u32,
+}
+
+impl Watch {
+    const WARM: f32 = 2.0;
+    const LONG: f32 = 5.0;
+
+    /// One frame of flying took `dt`; true if the light should go down.
+    pub fn slow(&mut self, dt: f32, level: usize, cap: u32) -> bool {
+        if !ON || level == 0 {
+            return false;
+        }
+        // (a hitch while something loads says nothing)
+        if self.time < Self::WARM + Self::LONG && dt < 0.5 {
+            self.time += dt;
+            self.frames += (self.time > Self::WARM) as u32;
+        } else if self.time < 1e6 && self.frames > 0 {
+            let want = if cap > 0 { cap.min(60) } else { 60 } as f32 * 0.88;
+            let fps = self.frames as f32 / Self::LONG;
+            self.frames = 0;
+            self.time = if fps < want { 0.0 } else { 1e6 };
+            if fps < want {
+                eprintln!("light: {fps:.0} FPS, one step down");
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// `--benchmark [map]`: the same flight once for every step of the light, as
+/// fast as the card can; what it finds goes into benchmark.txt.
+pub struct Bench {
+    pub rt: usize,
+    t: f32,
+    times: Vec<f32>,
+    calls: u64,
+    lines: Vec<String>,
+}
+
+impl Bench {
+    const WARM: f32 = 3.0;
+    const LONG: f32 = 12.0;
+
+    /// Called before the window opens: puts the game on the map without menu.
+    pub fn arrange() -> bool {
+        let mut args = std::env::args().skip(1);
+        if !ON || args.next().as_deref() != Some("--benchmark") {
+            return false;
+        }
+        let world = args.next().unwrap_or_else(|| "CollegeCampus".into());
+        for (k, v) in [("TRYP_NOVSYNC", "1"), ("TRYP_NOMENU", "1"), ("TRYP_AUTOSTART", "1"), ("TRYP_NOCAL", "1"), ("TRYP_MP_HOST", "127.0.0.1:1"), ("TRYP_WIDX", &world)] {
+            // Safety: nothing else runs yet
+            unsafe { std::env::set_var(k, v) };
+        }
+        true
+    }
+
+    pub fn new() -> Bench {
+        Bench { rt: 1, t: 0.0, times: Vec::new(), calls: 0, lines: Vec::new() }
+    }
+
+    /// Where the camera is and looks: along the gates, a little above them.
+    pub fn camera(&self, gates: &[Vec3], pad: Vec3, ground: impl Fn(f32, f32) -> f32) -> (Vec3, Vec3) {
+        let along = |s: f32| {
+            if gates.len() < 2 {
+                let a = s * 0.02;
+                return pad + Vec3::new(a.cos() * 60.0, 12.0, a.sin() * 60.0);
+            }
+            let mut left = s.max(0.0);
+            loop {
+                for (k, g) in gates.iter().enumerate() {
+                    let next = gates[(k + 1) % gates.len()];
+                    let d = g.distance(next).max(0.1);
+                    if left < d {
+                        let p = g.lerp(next, left / d);
+                        return Vec3::new(p.x, p.y.max(ground(p.x, p.z)) + 4.0, p.z);
+                    }
+                    left -= d;
+                }
+            }
+        };
+        let s = self.t * 18.0;
+        (along(s), along(s + 14.0))
+    }
+
+    /// One frame took `dt` and `calls` draw calls; true when all is written.
+    pub fn frame(&mut self, dt: f32, calls: u64, world: &str) -> bool {
+        self.t += dt.min(0.25);
+        if self.t > Self::WARM {
+            self.times.push(dt);
+            self.calls += calls;
+        }
+        if self.t < Self::WARM + Self::LONG {
+            return false;
+        }
+        let n = self.times.len().max(1);
+        let sum: f32 = self.times.iter().sum();
+        self.times.sort_by(|a, b| b.total_cmp(a));
+        let worst = &self.times[..(n / 100).max(1).min(self.times.len())];
+        let low = worst.len() as f32 / worst.iter().sum::<f32>().max(1e-6);
+        self.lines.push(format!("RT LIGHTING {:7} average {:6.1} FPS   1 % low {:6.1} FPS   {:5} draw calls", crate::RT_QUALITY_NAMES[self.rt], n as f32 / sum.max(1e-6), low, self.calls / n as u64));
+        eprintln!("{}", self.lines.last().unwrap());
+        (self.t, self.calls) = (0.0, 0);
+        self.times.clear();
+        self.rt += 1;
+        if self.rt < crate::RT_QUALITY_NAMES.len() {
+            return false;
+        }
+        let name = card();
+        let (w, h) = (screen_width(), screen_height());
+        let text = format!("BOSCO TECH FPV {}, map {world}, {w:.0}x{h:.0}\n{name}\n\n{}\n", env!("CARGO_PKG_VERSION"), self.lines.join("\n"));
+        match std::fs::write("benchmark.txt", &text) {
+            Ok(()) => println!("{text}\nwritten to {}", std::env::current_dir().map(|d| d.join("benchmark.txt").display().to_string()).unwrap_or_default()),
+            Err(e) => println!("{text}\nbenchmark.txt could not be written: {e}"),
+        }
+        true
+    }
+}
+
+/// What the driver calls the graphics card.
+pub fn card() -> String {
+    let name = Arc::new(std::sync::Mutex::new(String::new()));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use macroquad::miniquad::gl::*;
+        let out = name.clone();
+        let done = Arc::new(AtomicU32::new(0));
+        let flag = done.clone();
+        unsafe { get_internal_gl() }.quad_context.run_gl(Box::new(move |_| unsafe {
+            let get = |k| {
+                let p = glGetString(k);
+                if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p as *const _).to_string_lossy().into_owned() }
+            };
+            *out.lock().unwrap() = format!("{} | OpenGL {}", get(0x1F01), get(0x1F02));
+            flag.store(1, Relaxed);
+        }));
+        // the thread that draws may be a frame behind
+        for _ in 0..500 {
+            if done.load(Relaxed) == 1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    let name = name.lock().unwrap().clone();
+    name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn low_and_off_are_the_old_look() {
+        assert_eq!([0, 1, 2, 3, 4].map(level), [0, 0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn every_shader_takes_the_new_ending() {
+        // (the wall shader and the others are patched when the game loads
+        // them; here only that the cuts still fit)
+        let (vs, fs) = patch(Kind::Leaf, crate::FOLIAGE_VS, crate::FOLIAGE_FS);
+        assert!(vs.starts_with("#version 140") && fs.starts_with("#version 140"));
+        for (kind, src) in [(Kind::Leaf, crate::FOLIAGE_FS), (Kind::Fog, crate::FOG_FS), (Kind::Sky, crate::SKY_FS), (Kind::Water, crate::nature::WATER_FS), (Kind::Glare, crate::GLARE_FS)] {
+            let fs = patch(kind, "", src).1;
+            assert!(fs.contains("uniform vec4 LtV[22]") && fs.matches("void main()").count() == 1, "{kind:?}");
+            assert_eq!(fs.matches('{').count(), fs.matches('}').count(), "{kind:?}");
+            assert!(!fs.contains("varying") && !fs.contains("texture2D(") && !fs.contains("gl_FragColor"), "{kind:?}");
+        }
+        assert!(include_str!("light/chunk.glsl").contains(&format!("LtV[{SLOTS}]")));
+    }
+
+    #[test]
+    fn every_scan_is_there() {
+        for name in SCANS {
+            let b = std::fs::read(format!("assets/scan/{name}.jpg")).unwrap();
+            let (w, h, px) = crate::jpeg::decode(&b).expect(name);
+            assert_eq!((w, h), (1024, 1024), "{name}");
+            let mean = px.chunks(4).map(|p| p[0] as f32).sum::<f32>() / (1024.0 * 1024.0);
+            assert!((mean - 127.0).abs() < 9.0, "{name} would change the colours: {mean}");
+        }
+    }
+
+    #[test]
+    fn a_slow_start_goes_down_one_step_at_a_time() {
+        let run = |fps: f32, secs: f32| {
+            let mut w = Watch::default();
+            (0..(secs * fps) as usize).filter(|_| w.slow(1.0 / fps, 2, 0)).count()
+        };
+        assert_eq!(run(60.0, 60.0), 0);
+        assert_eq!(run(30.0, 7.5), 1);
+        assert_eq!(run(30.0, 15.0), 2);
+        // fast once: no more questions
+        let mut w = Watch::default();
+        (0..600).for_each(|_| assert!(!w.slow(1.0 / 60.0, 1, 0)));
+        assert!((0..600).all(|_| !w.slow(1.0 / 20.0, 1, 0)));
+        // a cap of 30 is no slowness, and the old look has no step below
+        let mut w = Watch::default();
+        assert!((0..600).all(|_| !w.slow(1.0 / 30.0, 1, 30)));
+        assert!((0..600).all(|_| !w.slow(1.0 / 9.0, 0, 0)));
+    }
+
+    #[test]
+    fn shade_is_blue_and_much_darker_than_the_sun() {
+        let mut p = crate::palette_for(crate::places::CAMPUS);
+        for tod in 0..5 {
+            crate::apply_time_of_day(&mut p, tod);
+            let s = sky(&Scene { pal: &p, tod, night: false, haze: Vec3::from(p.haze), under_water: false, eye: Vec3::ZERO, time: 0.0, wet: 0.0, state: 0, bounds: (0.0, 0.0, 1.0, 1.0), flyers: &[] });
+            assert!(s.amb.z >= s.amb.x * 0.95 && s.sun.x > s.sun.z, "{tod}: {:?} {:?}", s.amb, s.sun);
+            let share = (s.sun * p.sun.y + s.amb).y / s.amb.y;
+            assert!((1.05..9.0).contains(&share), "{tod}: {share}");
+            p = crate::palette_for(crate::places::CAMPUS);
+        }
     }
 }

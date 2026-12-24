@@ -13,6 +13,30 @@
 #else
     vec3 alb = lt_lin(clamp(c.rgb, 0.0, 1.0));
 #endif
+#ifdef GROUND
+    // the photo of the ground is a few metres wide: near by a finer one on top
+    if (LtHasMat > 0.5 && LtSoil > -0.5 && d < 160.0) {
+        bool steep = N0.y < 0.72;
+        float k = 1.0 - d / 160.0;
+        vec2 p = steep ? (abs(N0.x) > abs(N0.z) ? wpos.zy : wpos.xy) : wpos.xz;
+        vec3 t = lt_tex2(steep ? LT_ROCK : LtSoil, p, dFdx(p), dFdy(p), steep ? 4.6 : 2.3, macro_n);
+        alb *= mix(1.0, t.x, 0.65 * k);
+        vec3 a = steep && abs(N0.x) > abs(N0.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        N = normalize(N + (a * t.y - (steep ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)) * t.z) * (0.8 * k));
+    }
+#elif defined(WALL)
+    if (LtHasMat > 0.5 && d < 90.0 && glass < 0.05) {
+        // bricks, boards and cut stone are in the photo already; what is
+        // smooth there gets its grain
+        float which = mat < 0.5 ? LT_CONCRETE : abs(mat - 3.0) < 0.5 ? LT_PLASTER : abs(mat - 6.0) < 0.5 ? LT_GRAVEL : abs(mat - 7.0) < 0.5 ? LT_ROCK : -1.0;
+        if (which > -0.5) {
+            float k = 1.0 - d / 90.0;
+            vec3 t = lt_tex(which, at, dFdx(at), dFdy(at), 1.7);
+            alb *= mix(1.0, t.x, 0.6 * k);
+            N = normalize(N + (along * t.y - (up > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0)) * t.z) * (0.6 * k));
+        }
+    }
+#endif
     if (RtCfg.x >= 0.5) {
         vec2 ruv = clamp((wpos.xz - RtBounds.xy) * RtBounds.zw, 0.002, 0.998);
         vec4 rt = texture2D(RtMap, ruv);

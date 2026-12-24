@@ -1,6 +1,6 @@
 // The one lighting model of every surface out of doors, see light.rs.
 // Colours are linear in here; lt_view turns them into those of the screen.
-uniform vec4 LtV[20];
+uniform vec4 LtV[22];
 uniform sampler2DShadow LtShadow;
 uniform sampler2D LtEnv;
 uniform sampler2DArray LtMat;
@@ -20,6 +20,8 @@ uniform sampler2DArray LtMat;
 #define LtDir LtV[8].xyz
 #define LtHasMat LtV[13].z
 #define LtHasEnv LtV[13].w
+#define LtEye LtV[20].xyz
+#define LtSoil LtV[20].w
 
 vec3 lt_lin(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
 
@@ -52,6 +54,9 @@ float lt_cas(vec4 c, vec2 tile, vec3 q, float wide) {
     vec3 p = vec3((q.xy - c.yz) * c.x * 0.25 + 0.25 + tile, q.z);
     float t = LtV[6].w;
     float r = t * wide;
+    // further away the soft edge is smaller than a dot of the screen
+    if (LtLevel < 1.5 && wide < 0.9) return lt_tap(p);
+    if (LtLevel < 1.5 && wide < 1.1) return 0.5 * (lt_tap(p + vec3(-r, -r * 0.4, 0.0) * 0.6) + lt_tap(p + vec3(r, r * 0.4, 0.0) * 0.6));
     float s = lt_tap(p + vec3(-r, -r * 0.4, 0.0)) + lt_tap(p + vec3(r * 0.4, -r, 0.0)) + lt_tap(p + vec3(r, r * 0.4, 0.0)) + lt_tap(p + vec3(-r * 0.4, r, 0.0));
     if (LtLevel < 1.5) return s * 0.25;
     s += lt_tap(p);
@@ -110,6 +115,25 @@ float lt_sun(vec3 P, vec3 N) {
     }
     return s;
 }
+// one read, for leaves and blades: there are many, and they are small
+float lt_sun1(vec3 P) {
+    vec2 q = vec2(dot(P, LtV[6].xyz), dot(P, LtV[7].xyz));
+    vec4 c = LtV[9];
+    vec2 tile = vec2(0.0);
+    vec2 e = abs(q - c.yz) * c.x;
+    if (max(e.x, e.y) > 0.96) {
+        c = LtV[10];
+        tile = vec2(0.5, 0.0);
+        e = abs(q - c.yz) * c.x;
+        if (max(e.x, e.y) > 0.97) {
+            c = LtV[11];
+            tile = vec2(0.0, 0.5);
+            e = abs(q - c.yz) * c.x;
+            if (max(e.x, e.y) > 0.99) return 1.0;
+        }
+    }
+    return lt_tap(vec3((q - c.yz) * c.x * 0.25 + 0.25 + tile, c.w - dot(P, LtDir) * LtV[8].w));
+}
 // how much of the sky a point sees, from heights seen from above
 float lt_open(vec3 P, vec3 N) {
     vec4 t = LtV[12];
@@ -122,10 +146,16 @@ float lt_open(vec3 P, vec3 N) {
     float m = t.x * 0.25;
     float zs = t.w;
 #define LT_UP(x, y, h) lt_tap(vec3(uv + vec2(x, y) * m, z - (h) * zs))
+    if (LtLevel < 1.5) {
+        // three reads near by, one of them further out
+        float far = smoothstep(45.0, 70.0, distance(P, LtEye));
+        float one = LT_UP(1.0, 0.5, 0.8);
+        if (far < 1.0) one = mix((one + LT_UP(-0.9, 0.7, 0.8) + LT_UP(-0.1, -1.2, 0.8)) / 3.0, one, far);
+        return mix(one, 1.0, k);
+    }
     float o = LT_UP(0.0, 0.0, 0.4) * 0.8;
     o += LT_UP(0.9, 0.3, 0.7) + LT_UP(-0.3, 0.9, 0.7) + LT_UP(-0.9, -0.3, 0.7) + LT_UP(0.3, -0.9, 0.7);
-    if (LtLevel < 1.5) o /= 4.8;
-    else {
+    {
         o += LT_UP(2.1, 2.4, 2.6) + LT_UP(-2.4, 2.1, 2.6) + LT_UP(-2.1, -2.4, 2.6) + LT_UP(2.4, -2.1, 2.6);
         o += LT_UP(7.5, -1.5, 6.5) + LT_UP(1.5, 7.5, 6.5) + LT_UP(-7.5, 1.5, 6.5) + LT_UP(-1.5, -7.5, 6.5);
         o /= 12.8;
@@ -201,7 +231,7 @@ vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, 
     float nv = clamp(-dot(N, V), 0.02, 1.0);
     float a = max(rough * rough, 0.012);
     float fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - nv, 5.0);
-    if (sun > 0.0) {
+    if (sun > 0.0 && (LtLevel > 1.5 || rough < 0.8)) {
         vec3 H = normalize(LtDir - V);
         float nh = max(dot(N, H), 0.0);
         float dd = nh * nh * (a * a - 1.0) + 1.0;

@@ -2576,6 +2576,10 @@ struct Opts {
     /// files migrate to MEDIUM (2)
     #[serde(default = "default_rt")]
     rt: usize,
+    /// the game may lower `rt` once if the first seconds are slow; a choice in
+    /// the menu ends that (none: a file from before)
+    #[serde(default)]
+    rt_auto: Option<bool>,
     /// graphics scalability preset (0=LOW .. 4=EPIC)
     #[serde(default = "default_gfx_preset")]
     gfx_preset: usize,
@@ -2955,6 +2959,7 @@ fn opts_defaults() -> Opts {
         cb_gates: false,
         rscale: default_rscale(),
         rt: default_rt(),
+        rt_auto: Some(true),
         gfx_preset: default_gfx_preset(),
         foliage_q: default_qual(),
         grass_q: default_grass(),
@@ -9235,6 +9240,7 @@ fn train_advance(step: usize, total: usize) -> usize {
 }
 
 fn conf() -> macroquad::conf::Conf {
+    light::Bench::arrange();
     #[cfg(not(target_arch = "wasm32"))]
     update::begin();
     let mut c = macroquad::conf::Conf::default();
@@ -11539,6 +11545,7 @@ struct Looks {
     water: Option<Material>,
     sky: Option<Material>,
     foliage: Option<Material>,
+    glare: Option<Material>,
 }
 
 impl Looks {
@@ -11550,11 +11557,12 @@ impl Looks {
             water: nature::load_water_material(noise, lit),
             sky: load_sky_material(noise, lit),
             foliage: load_foliage_material(lit),
+            glare: load_glare_material(lit),
         }
     }
 
     fn all(&self) -> impl Iterator<Item = &Material> {
-        [&self.fog, &self.wall, &self.ground, &self.water, &self.sky, &self.foliage].into_iter().flatten()
+        [&self.fog, &self.wall, &self.ground, &self.water, &self.sky, &self.foliage, &self.glare].into_iter().flatten()
     }
 }
 
@@ -11952,17 +11960,17 @@ void main() {
 
 /// Additive, always-passing depth state so the glare sits on top of the
 /// world like a lens effect (issue #81).
-fn load_glare_material() -> Option<Material> {
-    load_additive_material(macroquad::miniquad::Comparison::Always)
+fn load_glare_material(lit: bool) -> Option<Material> {
+    load_additive_material(macroquad::miniquad::Comparison::Always, lit)
 }
 
 /// Same additive blend, depth-tested against the world, for the
 /// AlpineRide sun shafts (issue #85) so hills and trunks hide them.
 fn load_shaft_material() -> Option<Material> {
-    load_additive_material(macroquad::miniquad::Comparison::LessOrEqual)
+    load_additive_material(macroquad::miniquad::Comparison::LessOrEqual, false)
 }
 
-fn load_additive_material(depth_test: macroquad::miniquad::Comparison) -> Option<Material> {
+fn load_additive_material(depth_test: macroquad::miniquad::Comparison, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation, PipelineParams};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -11977,6 +11985,9 @@ fn load_additive_material(depth_test: macroquad::miniquad::Comparison) -> Option
         },
         ..Default::default()
     };
+    if lit {
+        return light::load(light::Kind::Glare, GLARE_VS, GLARE_FS, params);
+    }
     match load_material(ShaderSource::Glsl { vertex: GLARE_VS, fragment: GLARE_FS }, params) {
         Ok(m) => Some(m),
         Err(e) => {
@@ -13845,7 +13856,6 @@ async fn main() {
     let ring_tex = make_gate_ring_texture();
     let tear_tex = make_teardrop_texture();
     let wall_tex = wall_tex();
-    let glare_mat = load_glare_material();
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
     let noise_tex = noise_texture();
@@ -14047,6 +14057,9 @@ async fn main() {
     let mut set_rscale = default_rscale();
     let rscale_env: Option<usize> = std::env::var("TRYP_RSCALE").ok().and_then(|v| v.parse().ok());
     let mut set_rt = od.rt;
+    let mut set_rt_auto = true;
+    let mut watch = light::Watch::default();
+    let mut bench = std::env::args().any(|a| a == "--benchmark").then(light::Bench::new).filter(|_| light::ON);
     let mut set_gfx = od.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
     let mut set_foliage = od.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
     let mut set_grass = od.grass_q.min(nature::GRASS_NAMES.len() - 1);
@@ -14147,6 +14160,7 @@ async fn main() {
         set_cb = set_cb || o.cb_gates;
         set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
         set_rt = o.rt.min(RT_QUALITY_NAMES.len() - 1);
+        set_rt_auto = o.rt_auto.unwrap_or(o.rt == default_rt());
         set_gfx = o.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
         set_foliage = o.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
         set_grass = o.grass_q.min(nature::GRASS_NAMES.len() - 1);
@@ -14221,6 +14235,7 @@ async fn main() {
                 cb_gates: set_cb,
                 rscale: set_rscale,
                 rt: set_rt,
+                rt_auto: Some(set_rt_auto),
                 gfx_preset: set_gfx,
                 foliage_q: set_foliage,
                 grass_q: set_grass,
@@ -15879,13 +15894,17 @@ async fn main() {
                         set_water = wq;
                         set_rscale = rs;
                         set_rt = rt;
+                        set_rt_auto = false;
                         set_foliage = fq;
                         set_post = px;
                         set_vdist = vd;
                         boom::edit_prefs(|p| p.parts = set_gfx.min(3) as u8);
                     }
                     (7, 1) => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
-                    (7, 2) => set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir),
+                    (7, 2) => {
+                        set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir);
+                        set_rt_auto = false;
+                    }
                     (7, 3) => set_foliage = up(set_foliage, QUALITY_TIER_NAMES.len(), dir),
                     (7, 4) => set_grass = up(set_grass, nature::GRASS_NAMES.len(), dir),
                     (7, 5) => set_water = up(set_water, nature::WATER_NAMES.len(), dir),
@@ -18138,6 +18157,13 @@ async fn main() {
             cam.fovy = 75f32.to_radians();
             set_camera(&cam);
         }
+        if let Some(b) = &bench {
+            let line: Vec<Vec3> = gates.iter().map(|g| g.c).collect();
+            (cam.position, cam.target) = b.camera(&line, active_pad().0, |x, z| terrain.height(x, z));
+            cam.up = Vec3::Y;
+            cam.fovy = 90f32.to_radians();
+            set_camera(&cam);
+        }
         let frustum = Frustum::from_matrix(cam.matrix());
         let sees = |min: Vec3, max: Vec3| frustum.sees_box(min, max);
         let mut billboards: Vec<Mesh> = Vec::new();
@@ -18218,12 +18244,22 @@ async fn main() {
         // under water you see a few metres of murk
         let murky = nature::in_water(&water, cam.position);
         let (haze, fog_range) = if murky { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
+        if let Some(b) = &mut bench {
+            set_rt = b.rt;
+            let calls = macroquad::models::DRAW_CALLS.swap(0, std::sync::atomic::Ordering::Relaxed);
+            if b.frame(get_frame_time(), calls, &cur_pal.world) {
+                std::process::exit(0);
+            }
+        } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt), FPS_CAPS[set_fps]) {
+            set_rt -= 1;
+            save_now!();
+        }
         let mut lights = light::level(set_rt);
         if lights > 0 && lit_looks.is_none() {
             lit_looks = Some(Looks::load(&noise_tex, true));
             voxel::light_up(&mut blocks);
         }
-        if lit_looks.as_ref().is_some_and(|l| l.all().count() < 6) {
+        if lit_looks.as_ref().is_some_and(|l| l.all().count() < 7) {
             lights = 0;
         }
         if light::ON {
@@ -18386,7 +18422,7 @@ async fn main() {
         if lit.wants_mirror() && scatter.is_some() && obstacle_mesh.is_some() {
             let eye = active_pad().0 + Vec3::Y * 5.0;
             lit.start_mirror();
-            for m in looks.all() {
+            for m in [fog_mat, wall_mat, ground_mat, foliage_mat].into_iter().flatten() {
                 m.set_uniform("CamPos", eye);
                 lit.apply(m);
             }
@@ -18438,10 +18474,10 @@ async fn main() {
             set_camera(&cam);
             lit.end_mirror();
             lit.bind();
-            for m in looks.all() {
+            for m in [fog_mat, wall_mat, ground_mat, foliage_mat].into_iter().flatten() {
                 m.set_uniform("CamPos", cam.position);
-                lit.apply(m);
             }
+            looks.all().for_each(|m| lit.apply(m));
         }
 
         // ---- world ----
@@ -19453,7 +19489,7 @@ async fn main() {
             let cam_fwd = (cam.target - cam.position).normalize();
             let align = glare_align(cam_fwd, cur_pal.sun);
             if align > 0.0 {
-                if let Some(mat) = &glare_mat {
+                if let Some(mat) = &looks.glare {
                     let sw = screen_width();
                     let sh = screen_height();
                     if let Some(sun_px) =

@@ -8,11 +8,12 @@
     // leaves stand every way around the crown's own roundness, and let some
     // of the sun through
     float nl = dot(N, sdir);
-    float sun = mix(0.22, 1.0, lt_sun(wpos + sdir * 0.45, sdir));
+    vec3 at = wpos + sdir * 0.55;
+    float sun = mix(0.22, 1.0, LtLevel < 1.5 ? lt_sun1(at) : lt_sun(at, sdir));
     float wrap = clamp(nl * 0.62 + 0.38, 0.0, 1.0);
     float through = pow(max(dot(vdir, sdir), 0.0), 3.0) * (0.35 + 0.65 * FolCfg.w);
     vec3 yellow = alb * vec3(1.25, 1.30, 0.55);
-    float open = lt_open(wpos, N) * ao;
+    float open = LtLevel < 1.5 ? ao : lt_open(wpos, N) * ao;
     vec3 lit = alb * (LtAmb * ((0.62 + 0.38 * N.y) * (0.45 + 0.55 * open)) + LtGnd * (0.35 - 0.25 * N.y));
     lit += LtSun * sun * (alb * wrap * 0.85 + yellow * through * 0.75);
     if (BoomCol.r > 0.0) {

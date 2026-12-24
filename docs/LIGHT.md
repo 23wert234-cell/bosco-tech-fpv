@@ -1,0 +1,73 @@
+# Light of the desktop game
+
+One lighting model for everything out of doors: `src/light.rs` and
+`src/light/chunk.glsl`. The website does not have it; there, and with
+RT LIGHTING on OFF or LOW, the shaders run as they stand in their modules and
+the picture is the same as before, dot for dot.
+
+## How it works
+
+- `patch` cuts the old ending off a shader and puts the one from
+  `src/light/*.glsl` there: `fog` (ground, walls, things), `leaf`, `water`,
+  `sky`, `block` (BlockWorld), `place` (the real places) and `glare`. If a
+  driver refuses one of them, the old look stays.
+- Linear light: a sun, a sky and a ground that throws light back. The haze and
+  what windows mirror use the same sky as the one drawn. One exposure and one
+  film curve at the end; the middle of the curve is straight, so measured
+  colours stay.
+- **Shadows** come from one depth texture with four pictures: near, middle and
+  whole map from the sun, and one from above for the darkening in corners and
+  under things. They hold scenery only and are drawn again when the camera has
+  moved a fifth of their width, one per frame, in whole dots, so nothing swims.
+- **What flies** is a round shadow worked out in the shader, up to six.
+- **Mirrors**: the scenery once around from over the start, 4 x 256 x 256 dots,
+  drawn once per map and time of day.
+- **Scanned materials** in `assets/scan`: brightness and slope, no colour.
+- Gates and markers keep the shader they always had.
+
+## Steps
+
+| RT LIGHTING | shadow texture | scans | shadow reads | sky reads | scan reads | memory |
+|---|---|---|---|---|---|---|
+| OFF, LOW | none, the old look | | | | | 0 |
+| MEDIUM (default) | 2048 | 512 | 4 | 5 | 1 | about 35 MB |
+| HIGH | 4096 | 1024 | 5 | 13 | 1 to 2 | about 135 MB |
+| ULTRA | 8192 | 1024 | 9 | 13 | 1 to 2 | about 325 MB |
+
+Reads are per pixel and on top of those of the old shader; twice the shadow
+reads where two pictures meet, one more on smooth surfaces. There is no extra
+pass over the screen on any step.
+
+In the first seconds of flying the game may take the setting down a step if it
+stays under 53 FPS (or 88 % of a lower FPS cap). It never goes up by itself,
+and a choice in the menu ends it.
+
+## Measuring
+
+`bosco-tech-fpv --benchmark` (or `--benchmark ParisSeine`) flies the same line
+once for every step without vsync, about a minute, and writes average and 1 %
+low FPS to `benchmark.txt` beside the game.
+
+## For a new place or world
+
+- The shared light needs nothing. A new shader needs an ending in
+  `src/light/`, a `Kind` and `lit.apply` before it draws.
+- Meshes that throw shadows have to be drawn in the loop over `jobs` in
+  `main.rs`.
+- `soil` in `light.rs` says which scan lies on the ground of a drawn world;
+  `place.glsl` chooses them for the real places.
+
+## Sources of the scans
+
+All from polyhaven.com, licence CC0 1.0 (public domain), checked on
+polyhaven.com/license on 24 December 2026; packed by `tools/scan_pack.py`.
+
+| file | authors |
+|---|---|
+| asphalt_04 | Jenelle van Heerden, Sergej Majboroda |
+| concrete_floor_02, red_brick_03, forrest_ground_01, gravel_ground_01, coast_sand_01 | Rob Tuytel |
+| painted_plaster_wall, clay_roof_tiles_02 | Amal Kumar |
+| leafy_grass | Charlotte Baglioni |
+| rock_face_03 | Dario Barresi, Rico Cilliers |
+| weathered_brown_planks | Dimitrios Savva, Rico Cilliers |
+| corrugated_iron_02 | Jenelle van Heerden, Sergej Majboroda |
