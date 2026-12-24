@@ -887,6 +887,8 @@ pub async fn prepare(field: &mut Field) {
 /// Build the world for a course and make it the active one. The gates are
 /// set down on the land; returns the start pad and its yaw.
 pub fn enter(gates: &mut [Gate]) -> (Terrain, Vec3, f32) {
+    // two maps at once would be drawn into each other
+    crate::places::leave();
     let t0 = std::time::Instant::now();
     set_active_map_bounds(OX as f32, OZ as f32, W as f32, D as f32);
     #[cfg(target_arch = "wasm32")]
@@ -1418,6 +1420,11 @@ impl Field {
         self.have.retain(|k, _| k.2 == 2 || distance(k.0, k.1, cam) < RANGE[k.2] * reach * 1.4 + 40.0);
     }
 
+    /// how many pieces are there; more of them, more shadows
+    pub fn built(&self) -> usize {
+        self.have.len()
+    }
+
     pub fn draw(&self, cam: Vec3, reach: f32, plants: bool, sees: impl Fn(Vec3, Vec3) -> bool) {
         let mut near: Vec<(f32, i32, i32)> = (0..D / CHUNK)
             .flat_map(|z| (0..W / CHUNK).map(move |x| (x, z)))
@@ -1704,15 +1711,35 @@ void main() {
 "#;
 
 pub struct Look {
-    pub mat: Option<Material>,
+    mat: Option<Material>,
+    lit: Option<Material>,
     pub atlas: Texture2D,
 }
 
+impl Look {
+    pub fn of(&self, lit: bool) -> Option<&Material> {
+        self.lit.as_ref().filter(|_| lit).or(self.mat.as_ref())
+    }
+}
+
+/// The second material, with the light of light.rs.
+pub fn light_up(l: &mut Look) {
+    l.lit = crate::light::load(crate::light::Kind::Block, &FOG_VS.replace("varying lowp", "varying highp"), FS, params());
+}
+
 pub fn look() -> Look {
-    use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
     let atlas = Texture2D::from_image(&atlas_image());
     atlas.set_filter(FilterMode::Nearest);
-    let params = MaterialParams {
+    let vs = FOG_VS.replace("varying lowp", "varying highp");
+    let mat = load_material(ShaderSource::Glsl { vertex: &vs, fragment: FS }, params())
+        .map_err(|e| eprintln!("blocks: material failed ({e:?})"))
+        .ok();
+    Look { mat, lit: None, atlas }
+}
+
+fn params() -> MaterialParams {
+    use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
+    MaterialParams {
         pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() },
         uniforms: vec![
             UniformDesc::new("CamPos", UniformType::Float3),
@@ -1725,12 +1752,7 @@ pub fn look() -> Look {
             UniformDesc::new("BoomCol", UniformType::Float3),
         ],
         ..Default::default()
-    };
-    let vs = FOG_VS.replace("varying lowp", "varying highp");
-    let mat = load_material(ShaderSource::Glsl { vertex: &vs, fragment: FS }, params)
-        .map_err(|e| eprintln!("blocks: material failed ({e:?})"))
-        .ok();
-    Look { mat, atlas }
+    }
 }
 
 #[cfg(test)]

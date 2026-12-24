@@ -155,7 +155,9 @@ pub const HEAD: f32 = 0.66;
 const PUFF: usize = 256;
 
 /// Four heaped clouds: bright tops, a flat grey foot, frayed edges.
-pub fn cloud_image() -> Image {
+/// `soft`: frayed and thin at the edges, for the light of light.rs.
+pub fn cloud_image(soft: bool) -> Image {
+    let (tear, body, foot_w, dim) = if soft { (2.1, 1.35, 0.34, 0.08) } else { (1.0, 3.4, 0.10, 0.0) };
     let n = PUFF * KINDS;
     let mut img = Image::gen_image_color(n as u16, n as u16, Color::new(1.0, 1.0, 1.0, 0.0));
     for kind in 0..KINDS * KINDS {
@@ -179,7 +181,7 @@ pub fn cloud_image() -> Image {
                 let (u, v) = (x as f32 / PUFF as f32 * 2.0 - 1.0, 1.0 - y as f32 / PUFF as f32 * 2.0);
                 let fray = |k: f32, o: f32| vnoise2(u * k + s, v * k - s, s + o) - 0.5;
                 let (w1, w2) = (fray(5.0, 1.0), fray(12.0, 2.0) + 0.55 * fray(26.0, 3.0));
-                let (px, py) = (u + 0.09 * w1 + 0.06 * w2, v + 0.08 * fray(6.0, 4.0) + 0.06 * w2);
+                let (px, py) = (u + tear * (0.09 * w1 + 0.06 * w2), v + tear * (0.08 * fray(6.0, 4.0) + 0.06 * w2));
                 let (mut thick, mut lit) = (0.0f32, 0.0f32);
                 for &(cx, cy, cr) in &lumps {
                     let d = Vec2::new(px - cx, (py - cy) * 1.12).length() / cr;
@@ -189,11 +191,11 @@ pub fn cloud_image() -> Image {
                         lit += t * t * (0.5 + 0.5 * ((py - cy) / cr).clamp(-1.0, 1.0));
                     }
                 }
-                let foot = ((v + 0.44 + 0.05 * w1) / 0.10).clamp(0.0, 1.0);
+                let foot = ((v + 0.44 + 0.05 * tear * w1) / foot_w).clamp(0.0, 1.0);
                 let border = ((1.0 - u.abs().max(v.abs())) / 0.10).clamp(0.0, 1.0);
-                let a = (1.0 - (-3.4 * thick).exp()) * foot * border;
+                let a = (1.0 - (-body * thick).exp()) * foot * border;
                 let up = lit / thick.max(1e-4) * 0.55 + ((v + 0.40) / 0.75).clamp(0.0, 1.0) * 0.45;
-                let k = (0.72 + 0.32 * up + 0.10 * w2).clamp(0.0, 1.0);
+                let k = (0.72 + dim + (0.32 - dim) * up + 0.10 * w2).clamp(0.0, 1.0);
                 let o = ((kind / KINDS * PUFF + y) * n + kind % KINDS * PUFF + x) * 4;
                 let px = [k, k + 0.012 * (1.0 - up), k + 0.035 * (1.0 - up), a].map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
                 img.bytes[o..o + 4].copy_from_slice(&px);
@@ -231,7 +233,7 @@ mod tests {
 
     #[test]
     fn clouds_have_soft_edges_and_a_body() {
-        let img = cloud_image();
+        let img = cloud_image(false);
         let n = PUFF * KINDS;
         let a = |x: usize, y: usize| img.bytes[(y * n + x) * 4 + 3];
         for k in 0..KINDS * KINDS {
