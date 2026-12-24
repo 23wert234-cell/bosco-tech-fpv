@@ -45,7 +45,7 @@ mod tests {
             r ^= r << 17;
             r
         };
-        for m in ["Paris", "BlockWorld", "Petra"] {
+        for m in ["ParisSeine", "BlockWorld", "Petra"] {
             let d = super::data(m).unwrap();
             let s = Solid::read(d).unwrap();
             for i in 0..60_000u32 {

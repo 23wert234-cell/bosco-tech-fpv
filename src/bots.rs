@@ -1690,7 +1690,7 @@ pub mod tests {
     }
 
     pub const OPEN: &str = "WinterMood";
-    pub const TOWN: &str = "Paris";
+    pub const TOWN: &str = places::PARIS;
 
     fn lock() -> std::sync::MutexGuard<'static, ()> {
         TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner())
@@ -1719,7 +1719,7 @@ pub mod tests {
     fn a_higher_level_wins_and_nobody_crashes_all_the_time() {
         let _g = lock();
         let (mut own, mut n) = (0, 0.0);
-        for (world, class, runs) in [(TOWN, 5, 2), (OPEN, 5, 1), (voxel::WORLD, 5, 3), (TOWN, 9, 2)] {
+        for (world, class, runs) in [(TOWN, 5, 5), (OPEN, 5, 1), (voxel::WORLD, 5, 3), (TOWN, 9, 2)] {
             let mut all = [0; 2];
             for lo in 0..3 {
                 let (k, o, stuck) = duel(world, class, lo, lo + 1, runs);
@@ -1733,6 +1733,7 @@ pub mod tests {
             assert!(all[1] > all[0], "{world}, class {class}: {all:?}");
         }
         voxel::leave();
+        places::leave();
         assert!((own as f32) < 1.0 * n, "{own} crashes in {n:.0} minutes");
     }
 
@@ -1771,6 +1772,7 @@ pub mod tests {
             }
         }
         voxel::leave();
+        places::leave();
     }
 
     /// A bot of this level hovers high above the pad and looks at `yaw`; s
@@ -1804,7 +1806,7 @@ pub mod tests {
     #[test]
     fn a_bot_needs_time_and_a_free_view() {
         let _g = lock();
-        let land = Land::new("Paris");
+        let land = Land::new("ChinaRace");
         let mut last = 100.0;
         for level in 0..4 {
             let lv = &LEVEL[level as usize];
@@ -1832,7 +1834,7 @@ pub mod tests {
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
         let secs: f32 = env("BT_SECS", "120").parse().unwrap();
         let runs: u64 = env("BT_RUNS", "4").parse().unwrap();
-        for world in env("BT_WORLDS", "WinterMood,Paris,BlockWorld").split(',') {
+        for world in env("BT_WORLDS", "WinterMood,ParisSeine,BlockWorld").split(',') {
             for (kind, class) in [("quads", [5usize, 5]), ("planes", [9, 9])] {
                 if !env("BT_KIND", "quadsplanes").contains(kind) {
                     continue;
@@ -1895,7 +1897,7 @@ pub mod tests {
         let _g = lock();
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
         let runs: u64 = env("BT_RUNS", "4").parse().unwrap();
-        for world in env("BT_WORLDS", "WinterMood,Paris,BlockWorld").split(',') {
+        for world in env("BT_WORLDS", "WinterMood,ParisSeine,BlockWorld").split(',') {
             for class in [5usize, 9] {
                 for level in 0..4u8 {
                     let (mut won, mut lost, mut own, mut bot_own, mut t, mut first, mut n) = (0, 0, 0, 0, 0.0f32, 0.0f32, 0);
@@ -1964,7 +1966,7 @@ pub mod tests {
     fn seven() {
         let _g = lock();
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
-        for world in env("BT_WORLDS", "WinterMood,Paris,BlockWorld,Island,Tokyo").split(',') {
+        for world in env("BT_WORLDS", "WinterMood,ParisSeine,BlockWorld,Island,Tokyo").split(',') {
             let all = [(0, 5), (1, 9), (2, 6), (3, 5), (0, 10), (2, 12), (3, 9)];
             let mut a = Arena::new(Land::new(world), &all, 5);
             while a.race.1 != P_RUNNING {
