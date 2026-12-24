@@ -1901,6 +1901,8 @@ pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
                 BlendFactor::Value(BlendValue::SourceAlpha),
                 BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
             )),
+            // (the picture stays opaque, as with the leaves)
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
             ..Default::default()
         },
         uniforms: vec![
@@ -1937,6 +1939,8 @@ pub fn load_shadow_material() -> Option<Material> {
                 BlendFactor::Value(BlendValue::SourceAlpha),
                 BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
             )),
+            // (the picture stays opaque, as with the leaves)
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
             ..Default::default()
         },
         uniforms: vec![UniformDesc::new("CamPos", UniformType::Float3), UniformDesc::new("Shade", UniformType::Float2)],
