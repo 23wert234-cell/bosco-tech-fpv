@@ -2273,6 +2273,8 @@ pub fn bounds(world: &str) -> Option<(f32, f32, f32, f32, f32, f32)> {
 /// Build or fetch a place and make it the one being flown. The ground mesh
 /// only carries heights and colours for the grass; the field draws the rest.
 pub fn enter(world: &str) -> (Mesh, Terrain, Vec<Landmark>, Vec3, f32) {
+    // two maps at once would be drawn into each other
+    voxel::leave();
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let kept = last.as_ref().filter(|p| WORLDS[p.kind] == world).cloned();
     let p = kept.unwrap_or_else(|| {
