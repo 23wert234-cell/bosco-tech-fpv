@@ -188,7 +188,7 @@ thread_local! {
     static SCENE: std::cell::RefCell<Option<(Scene, Option<Look>)>> = const { std::cell::RefCell::new(None) };
     /// what was worked out for it already
     #[cfg(not(target_arch = "wasm32"))]
-    static COMING: std::cell::RefCell<Coming> = const { std::cell::RefCell::new(Coming(None, 0)) };
+    static COMING: std::cell::RefCell<Coming> = const { std::cell::RefCell::new(Coming::Nothing) };
     static COOKED: std::cell::RefCell<Option<Cooked>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -336,7 +336,7 @@ pub async fn prepare(sun: Vec3) {
             };
             step(&mut show, 0.86).await;
             #[cfg(not(target_arch = "wasm32"))]
-            let mats = COMING.with(|c| c.take()).0;
+            let mats = COMING.with(|c| c.take()).done();
             #[cfg(target_arch = "wasm32")]
             let mats = None;
             Look::new(&scene, cooked, mats, show).await
@@ -675,6 +675,26 @@ async fn cook(s: &Scene, sun: Vec3, want: Quality, show: &mut Option<Bar>) -> Co
     Cooked { light, pictures, air, cuts, stock: stock(), woods, sun, want }
 }
 
+/// Lets the one who asked go on with something else once.
+struct Stop(bool);
+
+impl Future for Stop {
+    type Output = ();
+    fn poll(mut self: ::core::pin::Pin<&mut Self>, _: &mut ::core::task::Context) -> ::core::task::Poll<()> {
+        if ::core::mem::replace(&mut self.0, true) { ::core::task::Poll::Ready(()) } else { ::core::task::Poll::Pending }
+    }
+}
+
+type Making<T> = ::core::pin::Pin<Box<dyn Future<Output = T>>>;
+
+/// One step of it.
+fn go_on<T>(f: &mut Making<T>) -> Option<T> {
+    match f.as_mut().poll(&mut ::core::task::Context::from_waker(::core::task::Waker::noop())) {
+        ::core::task::Poll::Ready(t) => Some(t),
+        ::core::task::Poll::Pending => None,
+    }
+}
+
 /// Materials and scans. They need nothing of a map: what the sun sees and the
 /// picture from the air are put in later.
 struct Mats {
@@ -687,8 +707,8 @@ struct Mats {
 }
 
 impl Mats {
-    /// `show` has a frame with a progress bar drawn now and then.
-    async fn new(pictures: &Pictures, want: Quality, show: &mut Option<Bar>) -> Mats {
+    /// Stops after every one of them, for a frame to be drawn or not.
+    async fn new(pictures: Arc<Pictures>, want: Quality) -> Mats {
         use macroquad::miniquad::{Comparison, CullFace, PipelineParams, UniformType};
         let low = want == Quality::Low;
         LOW.with(|l| l.set(low));
@@ -755,7 +775,7 @@ impl Mats {
         for (set, c, n, p) in DRAWN {
             let tex = if n.is_empty() { Vec::new() } else { vec![("Shade", shade.clone()), ("Nrm", get(n, &mut keep))] };
             let p = nums(p);
-            step(show, 0.86).await;
+            Stop(false).await;
             mats.push(make(set, &tex, if n.is_empty() { &[("Wood", Vec4::ZERO)] } else { &p }));
             tex_of.push(get(c, &mut keep));
         }
@@ -773,7 +793,7 @@ impl Mats {
             let mean = [("Area", area), ("Mean", Vec4::new(DIRT.1, *mean, DIRT.0, *scale)), p1, p2];
             // both materials; only the second; far off; with puddles
             for more in ["DRY;", "DRY;ONE;", "FLAT;", if low { "FLAT;WET;" } else { "" }] {
-                step(show, 0.88).await;
+                Stop(false).await;
                 mats.push(make(&format!("{more}{set}"), &tex, &mean));
                 tex_of.push(get("dirt_all", &mut keep));
             }
@@ -813,7 +833,15 @@ impl Look {
         let (want, sun) = (c.want, c.sun);
         let Mats { mats, mut tex_of, reads, mut keep, .. } = match ready.filter(|m| m.want == want) {
             Some(m) => m,
-            None => Mats::new(&c.pictures, want, &mut show).await,
+            None => {
+                let mut f: Making<Mats> = Box::pin(Mats::new(c.pictures.clone(), want));
+                loop {
+                    if let Some(m) = go_on(&mut f) {
+                        break m;
+                    }
+                    step(&mut show, 0.88).await;
+                }
+            }
         };
         LOW.with(|l| l.set(want == Quality::Low));
         let (axes, size) = (c.light.axes, c.light.size);
@@ -920,26 +948,51 @@ pub fn early(world: &str, sun: Vec3) {
     *job = Some(Job { world: world.to_string(), want, scans: got, made });
 }
 
-/// What was made of the materials while the map is on its way.
+/// The materials while the map is on its way.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
-struct Coming(Option<Mats>, usize);
+enum Coming {
+    #[default]
+    Nothing,
+    Some(Making<Mats>),
+    /// and how many of them are warm
+    All(Mats, usize),
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Coming {
     /// Makes one step; true if there was nothing to do.
-    async fn step(&mut self) -> bool {
-        if self.0.is_none() {
-            let scans = JOB.lock().unwrap().as_ref().and_then(|j| Some((j.scans.try_recv().ok()?, j.want)));
-            let Some((p, want)) = scans else { return true };
-            self.0 = Some(Mats::new(&p, want, &mut None).await);
-        } else if let Some(m) = self.0.as_ref().filter(|m| self.1 < m.mats.len()) {
-            m.warm(self.1);
-            self.1 += 1;
-        } else {
-            return true;
+    fn step(&mut self) -> bool {
+        match self {
+            Coming::Nothing => {
+                let scans = JOB.lock().unwrap().as_ref().and_then(|j| Some((j.scans.try_recv().ok()?, j.want)));
+                let Some((p, want)) = scans else { return true };
+                *self = Coming::Some(Box::pin(Mats::new(p, want)));
+            }
+            Coming::Some(f) => {
+                if let Some(m) = go_on(f) {
+                    *self = Coming::All(m, 0);
+                }
+            }
+            Coming::All(m, k) if *k < m.mats.len() => {
+                m.warm(*k);
+                *k += 1;
+            }
+            _ => return true,
         }
         false
+    }
+
+    fn done(self) -> Option<Mats> {
+        match self {
+            Coming::Nothing => None,
+            Coming::Some(mut f) => loop {
+                if let Some(m) = go_on(&mut f) {
+                    break Some(m);
+                }
+            },
+            Coming::All(m, _) => Some(m),
+        }
     }
 }
 
@@ -951,11 +1004,12 @@ pub fn finished() -> bool {
 
 /// The same for the menu, which goes on; once in every frame.
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn ready() -> bool {
+pub fn ready() -> bool {
+    let begin = std::time::Instant::now();
     let mut c = COMING.with(|c| c.take());
     let mut idle = false;
-    for _ in 0..3 {
-        idle = idle || c.step().await;
+    while !idle && begin.elapsed().as_millis() < 12 {
+        idle = c.step();
     }
     COMING.with(|k| k.replace(c));
     idle && finished()
@@ -971,7 +1025,7 @@ pub async fn arrive(world: &str) {
     let begin = std::time::Instant::now();
     let mut c = COMING.with(|c| c.take());
     while !finished() {
-        let idle = c.step().await;
+        let idle = c.step();
         // (nobody knows how long it takes; the last part is for the graphics card)
         loading("LOADING WORLD", 0.85 * (1.0 - (-begin.elapsed().as_secs_f32() * 1.2).exp()));
         next_frame().await;

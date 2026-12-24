@@ -14890,7 +14890,7 @@ async fn main() {
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
     loop {
         #[cfg(not(target_arch = "wasm32"))]
-        if to_come && frame > 2 && look::ready().await {
+        if to_come && frame > 2 && look::ready() {
             to_come = false;
             (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
             look::prepare(cur_pal.sun).await;
