@@ -136,6 +136,10 @@ millisecond in a fragment shader, a quarter of what is written on it.
 - `look` in `places.rs` says whose branches of the shader a place uses; a new
   place needs an entry or its own, or it gets the ground of Paris.
 - `lt_pool` is where rain stands, `lt_soak` how much a surface drinks.
+- The shadows are drawn first in a frame and kept: whatever throws one has to be
+  the new map's before `lit.frame`. `tools/map_tour.py` flies one game through
+  all maps in many orders and looks for crashes, GL errors, leftovers of the map
+  before and growing memory; run it after changes to maps or light.
 - `soil` in `light.rs` says which scan lies on the ground of a drawn world;
   `place.glsl` chooses them for the real places.
 
