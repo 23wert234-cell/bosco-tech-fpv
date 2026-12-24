@@ -15908,7 +15908,10 @@ async fn main() {
                         set_vdist = vd;
                         boom::edit_prefs(|p| p.parts = set_gfx.min(3) as u8);
                     }
-                    (7, 1) => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
+                    (7, 1) => {
+                        set_rscale = up(set_rscale, RENDER_SCALES.len(), dir);
+                        set_rt_auto = false;
+                    }
                     (7, 2) => {
                         set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir);
                         set_rt_auto = false;
@@ -18261,7 +18264,13 @@ async fn main() {
                 std::process::exit(0);
             }
         } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt), FPS_CAPS[set_fps]) {
-            set_rt -= 1;
+            // the analog picture has 520 lines: drawing fewer dots for it
+            // shows less than poorer light would
+            if set_vtx && set_rscale == 1 && screen_height() >= 1000.0 {
+                set_rscale = 0;
+            } else {
+                set_rt -= 1;
+            }
             save_now!();
         }
         if light::FULL.swap(false, std::sync::atomic::Ordering::Relaxed) && set_rt > 1 && bench.is_none() {

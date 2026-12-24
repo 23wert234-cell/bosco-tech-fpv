@@ -292,7 +292,7 @@ fn sky(s: &Scene) -> Sky {
     let sun = sun * (1.0 - 0.40 * low);
     let (zen, haze) = (zen * (0.95 / expo), haze * ((0.80 + 0.75 * low) / expo));
     // (a red horizon is only one side of it)
-    let mut amb = zen * (0.66 + 0.24 * low) + haze * (0.34 - 0.20 * low);
+    let mut amb = zen * (0.66 + 0.24 * low) + haze * (0.34 - 0.28 * low);
     // seen by a camera set for the sun, shade is only bluish
     amb = amb.lerp(Vec3::splat(lum(amb)), 0.12 + 0.35 * low) * (1.45 + 2.3 * low);
     Sky { sun, zen, haze, amb, expo, mie: 1.0 }
@@ -909,7 +909,9 @@ mod tests {
         for (kind, src) in [(Kind::Leaf, crate::FOLIAGE_FS), (Kind::Fog, crate::FOG_FS), (Kind::Sky, crate::SKY_FS), (Kind::Water, crate::nature::WATER_FS), (Kind::Glare, crate::GLARE_FS)] {
             let fs = patch(kind, "", src).1;
             assert!(fs.contains("uniform vec4 LtV[22]") && fs.matches("void main()").count() == 1, "{kind:?}");
-            assert_eq!(fs.matches('{').count(), fs.matches('}').count(), "{kind:?}");
+            // (`#ifdef` branches of the ground open one more, before and after)
+            let open = |s: &str| s.matches('{').count() as i32 - s.matches('}').count() as i32;
+            assert_eq!(open(&fs), open(src), "{kind:?}");
             assert!(!fs.contains("varying") && !fs.contains("texture2D(") && !fs.contains("gl_FragColor"), "{kind:?}");
         }
         assert!(include_str!("light/chunk.glsl").contains(&format!("LtV[{SLOTS}]")));

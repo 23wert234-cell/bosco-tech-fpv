@@ -27,6 +27,9 @@ the picture is the same as before, dot for dot.
   in for the painted ones, on the same cards. On the hedges of the campus
   `places::hedges` lays more of them; what stops a drone is the smooth shape
   below, as before.
+- **Relief and age**: `lt_wear` in `src/light/wear.glsl`, see below.
+- **Real places are drawn twice**, depth first without colour, so only what is
+  seen gets the light; and their shader is compiled for the one place alone.
 - Gates and markers keep the shader they always had.
 
 ## Steps
@@ -43,14 +46,49 @@ reads where two pictures meet, one more on smooth surfaces. There is no extra
 pass over the screen on any step.
 
 In the first seconds of flying the game may take the setting down a step if it
-stays under 53 FPS (or 88 % of a lower FPS cap). It never goes up by itself,
-and a choice in the menu ends it.
+stays under 53 FPS (or 88 % of a lower FPS cap): on a screen of 1000 lines or
+more with ANALOG VTX on the render scale goes to 0.75 first, which that picture
+hardly shows, then RT LIGHTING. It never goes up by itself, never picks HIGH or
+ULTRA, and a choice in the menu ends it. If the card says it is out of memory,
+RT LIGHTING goes down a step in any case.
+
+## Relief and age
+
+`lt_wear(material, alb, N, rough, N0, P, d, how)` changes the linear colour,
+the relief and the roughness of a surface: blotches, runs of rain under eaves,
+earth at the foot of walls, bare spots and stones in lawns, cracks, mended
+places and dust on asphalt. Call it before `lt_shade`; every patched shader has
+it. Everything goes by world position, so nothing repeats in step with the
+mesh, and fades out before it could shimmer (55 m on MEDIUM, 130 m above that).
+
+| | |
+|---|---|
+| `material` | `LT_ASPHALT`, `LT_CONCRETE`, `LT_PLASTER`, `LT_BRICK`, `LT_LAWN`, `LT_WILD`, `LT_GRAVEL`, `LT_ROCK`, `LT_SAND`, ... |
+| `how` | 1 a place somebody looks after, 2 one nobody does, 0 as new |
+| `lt_foot` | set before: height above the foot of the wall in metres; without it the picture from above is asked |
+| `lt_edge` | set before: 0 to 1, how close a path or a wall is, for lawns |
+
+It lives on one more layer of the scans, `age.jpg`: own work, made of numbers
+by `tools/age_pack.py`. There is no parallax on any step. BlockWorld does not
+use it.
 
 ## Measuring
 
-`bosco-tech-fpv --benchmark` (or `--benchmark ParisSeine`) flies the same line
-once for every step without vsync, about a minute, and writes average and 1 %
-low FPS to `benchmark.txt` beside the game.
+`bosco-tech-fpv --benchmark` (or `--benchmark ParisSeine 1280x720`; 1920x1080 if
+no size is given) flies the same line once for every step without vsync, about a
+minute, and writes the card, its memory if the driver tells, the size, average
+and 1 % low FPS to `benchmark.txt` beside the game.
+
+A laptop may start the game on the slower of its two cards. The benchmark and
+the video settings name the one in use. On Linux with NVIDIA's driver this
+starts it on the NVIDIA card:
+
+    __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia ./bosco-tech-fpv
+
+Campus, 1920x1080, Tesla V100, 4 processor cores, 24 December 2026, milliseconds
+per frame: LOW 2.8, MEDIUM 4.1, HIGH 5.2, ULTRA 5.5. At 3840x2160, where only
+the card counts, MEDIUM takes about 40 % longer than LOW. These say how the steps
+compare, not what another card reaches.
 
 ## For a new place or world
 
