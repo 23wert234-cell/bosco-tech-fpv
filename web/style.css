@@ -95,6 +95,9 @@ button.row:active { background: #263043; }
   #ui nav button { padding: .4rem .1rem; font-size: .7rem; }
   /* the title needs the room; both are on the first page */
   .back ~ .tools { display: none; }
+}
+/* also in two columns on a small phone held sideways */
+@media (max-width: 480px), (max-width: 760px) and (max-height: 480px) {
   .row.set { gap: .3rem; }
   .row.set .v { width: 5.8rem; font-size: .84rem; }
   .row.set .t { font-size: .92rem; }
@@ -147,7 +150,7 @@ aside .big { width: 100%; max-height: 26vh; aspect-ratio: 16 / 9; object-fit: co
 #ask form { text-align: left; }
 /* 16px and more: iPhones zoom into smaller fields */
 #ask input { width: 100%; min-height: 48px; padding: .4rem .7rem; border: 1px solid #3a3f4c; border-radius: 8px; background: #08090d; color: inherit; font-size: 1.1rem; }
-#sheet { width: min(34rem, 94vw); max-height: 92vh; overflow-y: auto; overscroll-behavior: contain; }
+#sheet { width: min(34rem, 94vw); max-height: 92vh; max-height: 92dvh; outline: 0; overflow-y: auto; overscroll-behavior: contain; }
 #sheet fieldset { display: flex; gap: .4rem; margin: .5rem 0; padding: 0; border: 0; }
 #sheet fieldset button { flex: 1; padding: .3rem; }
 #sheet [aria-pressed="true"] { border-color: #73ffa0; color: #73ffa0; }

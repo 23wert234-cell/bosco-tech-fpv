@@ -220,13 +220,14 @@ function flight_buttons() {
     fire.hidden = !(f.guns || f.boom);
     fire.textContent = f.boom ? "Blast" : "Fire";
     more();
-    const vote = $("votes");
-    vote.replaceChildren(...(f.vote && !f.list ? vote_buttons(f.vote) : []));
+    show_votes($("votes"), !f.list && f.vote);
 }
 function more() {
     const m = $("more"), open = more_open && scr.s === "fly";
     m.hidden = !open;
-    if (!open) return;
+    const key = JSON.stringify([open, scr.rth, scr.rec, scr.replay]);
+    if (!open || m.dataset.key === key) { m.dataset.key = key; return; }
+    m.dataset.key = key;
     const b = (text, key, cls) => btn(text, () => { more_open = false; tap("", key); more(); }, cls);
     m.replaceChildren(
         b(scr.rth ? "Stop flying home" : "Fly home", "KeyH"),
@@ -245,11 +246,24 @@ let page_key = "", scroll_of = {};
 const picture = map => { const f = assets.files[`assets/previews/${map}.jpg`]; return f ? f[0] : null; };
 const map_img = (map, cls = "") => { const src = map && picture(map); return src ? h("img" + cls, { src, alt: "", draggable: false, loading: "lazy" }) : h("span.nopic" + cls, null, "No picture yet"); };
 
-const vote_buttons = v => v.maps.map((m, i) => btn(null, () => tap("", "Digit" + (i + 1)), ".vote" + (m.mine ? ".mine" : ""))).map((e, i) => {
-    const m = v.maps[i];
-    e.append(map_img(m.map), h("b", null, m.t), h("small", null, v.needed ? `${m.n} of ${v.needed} votes` : `${m.n} votes`));
-    return e;
-});
+/** The maps to vote for in `e`. The buttons stay while the numbers change: one
+ * that is replaced under a finger loses the tap. */
+function show_votes(e, v) {
+    const maps = v ? v.maps : [], key = JSON.stringify(maps.map(m => m.map));
+    if (e.dataset.key !== key) {
+        e.dataset.key = key;
+        e.replaceChildren(...maps.map((m, i) => {
+            const b = btn(null, () => tap("", "Digit" + (i + 1)), ".vote");
+            b.append(map_img(m.map), h("b", null, m.t), h("small"));
+            return b;
+        }));
+    }
+    maps.forEach((m, i) => {
+        const b = e.children[i], t = v.needed ? `${m.n} of ${v.needed} votes` : `${m.n} votes`;
+        b.classList.toggle("mine", !!m.mine);
+        if (b.lastChild.textContent !== t) b.lastChild.textContent = t;
+    });
+}
 
 /** A row of the list: opens, starts, turns a value or takes a text. */
 function menu_row(r, i) {
@@ -415,15 +429,23 @@ const SHEETS = {
     osd: p => h("div", null, forward_mouse(h("div.drag")), h("div.sheet.osd", null, h("p", null, "Drag a display to its place."), h("div.bar", null, key_btn(`${p.on ? "Hide" : "Show"} ${p.name}`, "Space"), key_btn("Reset all", "KeyR"), key_btn("Done", "Escape", ".main")))),
 };
 function draw_sheet() {
-    const list = scr.s === "fly" && scr.list, key = list ? "list" + JSON.stringify([scr.list, scr.vote]) : JSON.stringify(scr);
-    if (page_key === key) return;
+    const list = scr.s === "fly" && scr.list, key = list ? "list" + JSON.stringify([list.solo, list.chat, !!scr.vote]) : JSON.stringify(scr);
+    if (page_key === key) {
+        // the pings change all the time
+        if (list) {
+            ui.querySelector(".server").replaceWith(server_card(list));
+            if (scr.vote) show_votes(ui.querySelector(".votes"), scr.vote);
+        }
+        return;
+    }
     const drag = page_key.includes('"osd"') && scr.s === "osd" && ui.querySelector(".osd");
     page_key = key;
     if (drag) return drag.replaceWith(SHEETS.osd(scr).querySelector(".osd")); // a finger may be dragging
     if (!list) return ui.replaceChildren(...(SHEETS[scr.s] ? [SHEETS[scr.s](scr)] : []));
-    const close = () => hold("Tab", false), top = ui.querySelector(".sheet.wide")?.scrollTop;
+    const close = () => hold("Tab", false), top = ui.querySelector(".sheet.wide")?.scrollTop, votes = h("div.votes");
+    show_votes(votes, scr.vote);
     ui.replaceChildren(h("div.sheet.wide", null, server_card(scr.list),
-        scr.vote && h("h2", null, "Vote for the next map"), scr.vote && h("div.votes", null, vote_buttons(scr.vote)),
+        scr.vote && h("h2", null, "Vote for the next map"), scr.vote && votes,
         !scr.list.solo && h("h2", null, "Say"), !scr.list.solo && h("div.bar", null, scr.list.chat.map((t, i) => key_btn(t, "Digit" + (i + 4)))),
         btn("Close", close, ".main")));
     if (top) ui.querySelector(".sheet.wide").scrollTop = top;
@@ -441,7 +463,7 @@ function show_layers() {
     ui.dataset.s = s;
     if (!ui.hidden) s === "menu" ? draw_menu() : s === "cal" ? draw_cal() : draw_sheet();
     else page_key = "";
-    if (fly) flight_buttons(); else { more_open = false; $("more").hidden = true; $("votes").replaceChildren(); hold("Tab", false); }
+    if (fly) flight_buttons(); else { more_open = false; $("more").hidden = true; show_votes($("votes")); hold("Tab", false); }
     turn_hint();
     stay_awake(fly || s === "photo" || s === "spec");
     place_layers();
@@ -567,6 +589,8 @@ function dialog(...kids) {
     const d = $("sheet");
     d.replaceChildren(...kids.flat().filter(Boolean), h("form", { method: "dialog" }, h("button.main", null, "Close")));
     if (!d.open) d.showModal();
+    // not on the first button: its frame looks like the choice made
+    if (using !== "pad") d.focus();
     d.scrollTop = 0;
 }
 function touch_settings() {
