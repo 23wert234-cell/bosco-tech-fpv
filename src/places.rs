@@ -3363,6 +3363,24 @@ fn params() -> MaterialParams {
 }
 
 impl Field {
+    /// Has the place that is flown now, and no other, on the graphics card.
+    /// Before anything is drawn of it: its shadows come first, and stay.
+    pub fn ready(&mut self, sun: Vec3) {
+        let place = ACTIVE.with(|a| a.borrow().clone()).filter(|p| WORLDS[p.kind] != QUARRY);
+        let Some(p) = place else {
+            if self.key.take().is_some() {
+                self.parts.clear();
+            }
+            return;
+        };
+        if self.key != Some((p.id, sun)) {
+            let t = std::time::Instant::now();
+            self.upload(&p, sun);
+            self.key = Some((p.id, sun));
+            eprintln!("place: light and upload {:.2} s", t.elapsed().as_secs_f32());
+        }
+    }
+
     /// Everything solid near by, for the pictures of light.rs.
     pub fn cast(&self, cam: Vec3, reach: f32, job: usize, lit: &crate::light::Lit, sees: impl Fn(Vec3, Vec3) -> bool) {
         look::cast(cam, reach, job, lit, &sees);
@@ -3420,25 +3438,13 @@ impl Field {
 
     /// Draw the ground, rock and buildings; true if this world has them.
     pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, lit: &crate::light::Lit, depth: Option<&Material>, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
+        self.ready(l.sun);
         // (maps in the modern look draw themselves)
         if with(|p| WORLDS[p.kind] == QUARRY) == Some(true) {
-            self.key = None;
-            self.parts.clear();
             return look::draw(cam, reach, l, lit, &sees);
         }
         look::leave();
-        let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else {
-            if self.key.take().is_some() {
-                self.parts.clear();
-            }
-            return false;
-        };
-        if self.key != Some((p.id, l.sun)) {
-            let t = std::time::Instant::now();
-            self.upload(&p, l.sun);
-            self.key = Some((p.id, l.sun));
-            eprintln!("place: light and upload {:.2} s", t.elapsed().as_secs_f32());
-        }
+        let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else { return false };
         let Some((Some(m), _)) = &self.look else { return false };
         let better = if lit.active() {
             let kind = look(p.kind);

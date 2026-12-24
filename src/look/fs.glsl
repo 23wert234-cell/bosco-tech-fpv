@@ -219,6 +219,10 @@ void main() {
     float dirt = smoothstep(RUN, RUN + 0.16, run.b + (big.b - 0.6) * 0.5) * STREAK * wall;
 #endif
     c *= mix(vec3(1.0), vec3(0.36, 0.30, 0.23), dirt);
+#if defined(LIT) && defined(WEAR)
+    // rain dries in large spots, most on roofs
+    c *= 1.0 + (big.b - 0.6) * mix(0.30, 1.0, smoothstep(0.5, 0.9, N.y));
+#endif
     float dust = exp(-max(foot, 0.0) * 1.1) * (0.45 + 0.75 * big.b) * wall;
 #if defined(LIT) && defined(WEAR)
     // near by lt_wear sees to it

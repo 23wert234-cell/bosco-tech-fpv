@@ -18192,7 +18192,8 @@ async fn main() {
         if lit_looks.as_ref().is_some_and(|l| l.all().count() < 7) {
             lights = 0;
         }
-        // (a new map's plants before anything asks for their shadows)
+        // (a new map before anything asks for its shadows)
+        place_field.ready(cur_pal.sun);
         let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
         if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
             obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
