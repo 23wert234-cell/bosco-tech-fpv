@@ -5,6 +5,7 @@
     float open = lt_open(wpos, up);
     float sun = lt_sun(wpos, up);
     vec3 sky = lt_mirror(normalize(R), clamp(0.04 + d * 0.0006, 0.0, 0.35), open);
+    if (LtV[21].w > 0.5) sky = mix(sky, lt_sky(normalize(R)), smoothstep(30.0, 120.0, d));
     // what comes back out of the water: little, and green or brown
     float deep = clamp(1.0 - exp(-max(depth, 0.0) * 0.55), 0.0, 1.0);
     vec3 light = LtAmb * open + LtSun * (max(LtDir.y, 0.0) * sun);

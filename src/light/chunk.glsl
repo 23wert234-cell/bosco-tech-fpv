@@ -273,7 +273,7 @@ vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, 
     vec3 amb = LtAmb * (up * open * (1.0 + 0.30 * dot(N, vec3(LtDir.x, 0.0, LtDir.z))));
     amb += LtGnd * ((1.0 - up) * (0.35 + 0.65 * open) + 0.30 * (1.0 - open) * (0.4 + 0.6 * open));
     // no roof is so tight that a pilot would see nothing below it
-    amb += LtAmb * (0.20 * (1.0 - open));
+    amb += LtV[21].rgb * (1.0 - open);
     vec3 c = alb * (amb + LtSun * (nl * sun));
     // the shine: sun as a lobe, the rest as a mirror
     float nv = clamp(-dot(N, V), 0.02, 1.0);

@@ -309,7 +309,13 @@ fn sky(s: &Scene) -> Sky {
     let mut amb = zen * (0.66 + 0.24 * low) + haze * (0.34 - 0.28 * low);
     // seen by a camera set for the sun, shade is only bluish
     amb = amb.lerp(Vec3::splat(lum(amb)), 0.12 + 0.35 * low) * (1.45 + 2.3 * low);
-    Sky { sun, zen, haze, amb, expo, mie: 1.0 }
+    // the eye closes a little over snow and pale rock; the sky stays as painted
+    let shut = match s.pal.world.as_str() {
+        "BlockWorld" => 0.58,
+        crate::places::PETRA => 0.78,
+        _ => 1.0,
+    };
+    Sky { sun, zen: zen / shut, haze: haze / shut, amb, expo: expo * shut, mie: 1.0 }
 }
 
 impl Lit {
@@ -528,6 +534,16 @@ impl Lit {
         v[12] = Vec4::new(1.0 / c.half, c.at.x, c.at.y, zs);
         v[13] = Vec4::new(0.5, 1.0, self.mats as u8 as f32, self.env_ready as u8 as f32);
         v[20] = s.eye.extend(soil(&s.pal.world));
+        // halls to fly in: as much light under the roof as the old look had
+        // and, as there, without the colour of a brown sky
+        let grey = Vec3::splat(l.amb.dot(Vec3::new(0.21, 0.72, 0.07)));
+        let fill = match s.pal.world.as_str() {
+            "Forges" => grey * 1.15,
+            "CementFactory" => grey * 0.55,
+            _ => l.amb * 0.20,
+        };
+        // an open sea far from the start mirrors no trees
+        v[21] = fill.extend((s.pal.world == "BlockWorld") as u8 as f32);
         for k in 0..6 {
             v[14 + k] = s.flyers.get(k).map_or(Vec4::ZERO, |f| f.0.extend(f.1));
         }
