@@ -3,7 +3,7 @@
 //! `check.rs` can find what clips, floats or flickers.
 use super::*;
 
-pub const MATS: usize = 9;
+pub const MATS: usize = 15;
 
 /// In the order of `DRAWN`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -20,6 +20,14 @@ pub enum Mat {
     Rock,
     Props,
     Plants,
+    /// walls of field stone
+    Stone,
+    /// boards and beams with their grain upright, and level
+    Wood,
+    Plank,
+    Shingle,
+    Plaster,
+    Brick,
 }
 
 /// From, to, side of the squares it is drawn in.
@@ -126,6 +134,8 @@ pub struct Kit {
     pub woods: Vec<(Vec3, f32, i32)>,
     /// height the dust of the yard splashes up from
     pub foot: f32,
+    /// which sheet of plants is used: 0 leaf trees, 1 firs, too
+    pub sheet: u8,
 }
 
 use macroquad::math::Affine3A;
@@ -136,7 +146,7 @@ pub fn v3(x: f32, y: f32, z: f32) -> Vec3 {
 
 impl Kit {
     pub fn new() -> Kit {
-        Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, pass: 0, sharp: false, grain: 2.6, woods: Vec::new(), foot: 0.0 }
+        Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, pass: 0, sharp: false, grain: 2.6, woods: Vec::new(), foot: 0.0, sheet: 0 }
     }
 
     /// Put together what several cores have built.

@@ -168,11 +168,20 @@ void main() {
 #endif
 
 #ifdef SOLID
-    vec4 n = texture2D(Nrm, uv * SCALE);
-    vec3 t = texture2D(Texture, uv * SCALE).rgb;
+#ifdef TURN
+    // boards that lie: their grain runs level
+#define AT uv.yx
+#else
+#define AT uv
+#endif
+    vec4 n = texture2D(Nrm, AT * SCALE);
+    vec3 t = texture2D(Texture, AT * SCALE).rgb;
     // the same cloth in another size, so no spot comes back in rows
     vec4 big = texture2D(Nrm, uv * SCALE * 0.137 + 0.31);
     bend = (n.xy - 0.5) * 2.0;
+#ifdef TURN
+    bend = bend.yx;
+#endif
     rough = n.b;
     float foot = v_nrm.w;
 #ifdef METAL

@@ -10,6 +10,7 @@ use super::*;
 use crate::platform::std;
 use std::sync::Arc;
 
+mod alpine;
 mod campus;
 mod etretat;
 mod landwasser;
@@ -17,7 +18,10 @@ mod paris;
 mod petra;
 mod quarry;
 mod rudersdorf;
+#[cfg(test)]
+pub mod route;
 mod ruin;
+mod scape;
 
 pub const LANDWASSER: &str = "Landwasser";
 pub const ETRETAT: &str = "Etretat";
@@ -26,7 +30,17 @@ pub const RUDERSDORF: &str = "RudersdorfWorks";
 pub const CAMPUS: &str = "CollegeCampus";
 pub const PARIS: &str = "ParisSeine";
 pub const QUARRY: &str = "QuarryWorks";
-pub const WORLDS: [&str; 7] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, QUARRY];
+pub const ALPINE: &str = "AlpineTarn";
+pub const WORLDS: [&str; 8] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, QUARRY, ALPINE];
+
+/// Maps of the modern look: the name of their files, and what they are made of.
+pub fn modern(world: &str) -> Option<(&'static str, &'static look::Style)> {
+    match world {
+        QUARRY => Some(("Quarry_look", &look::YARD)),
+        ALPINE => Some((ALPINE, &look::ALPS)),
+        _ => None,
+    }
+}
 
 /// This world is one of the real places.
 pub fn is(world: &str) -> bool {
@@ -1251,7 +1265,8 @@ impl Place {
             3 => rudersdorf::plan(),
             4 => campus::plan(),
             5 => paris::plan(),
-            _ => quarry::plan(),
+            6 => quarry::plan(),
+            _ => alpine::plan(),
         };
         Place::build(kind, plan)
     }
@@ -1288,7 +1303,7 @@ impl Place {
             cliffs > 4
         });
         let mut p = Place { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), kind, plan, ground, n, rock, side, tris: Tris::default(), top: 0.0, parts: Vec::new() };
-        if WORLDS[kind] == QUARRY {
+        if modern(WORLDS[kind]).is_some() {
             // (look.rs draws it; here it is only to be hit)
             let b = std::mem::take(&mut p.plan.build);
             p.tris.v = b.v.iter().map(|v| v.position).collect();
@@ -2269,8 +2284,19 @@ fn courses(world: &str) -> &'static [Course] {
         RUDERSDORF => &[("Rudersdorf_KilnHalls", rudersdorf::HALLS), ("Rudersdorf_QuarryDive", rudersdorf::QUARRY)],
         CAMPUS => &[("CollegeCampus_Loop", campus::COURSE)],
         QUARRY => quarry::COURSES,
+        ALPINE => alpine::COURSES,
         PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
         _ => &[],
+    }
+}
+
+/// What `make_courses` makes the courses of a map from: its races and
+/// challenges, how high above the ground to fly, and the height of a lake.
+#[cfg(test)]
+pub fn routes(world: &str, g: &dyn Fn(f32, f32) -> f32) -> Option<(Vec<route::Route>, f32, Option<f32>, &'static str)> {
+    match world {
+        ALPINE => Some(alpine::routes(g)),
+        _ => None,
     }
 }
 
@@ -2305,6 +2331,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         CAMPUS => ([0.30, 0.55, 0.88], [0.60, 0.62, 0.42], [0.66, 0.60, 0.50]),
         PETRA => ([0.28, 0.52, 0.86], [0.82, 0.60, 0.46], [0.74, 0.46, 0.36]),
         QUARRY => ([0.33, 0.55, 0.84], [0.60, 0.60, 0.48], [0.66, 0.63, 0.58]),
+        ALPINE => ([0.27, 0.50, 0.85], [0.46, 0.58, 0.36], [0.62, 0.61, 0.58]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         RUDERSDORF => ([0.33, 0.53, 0.82], [0.52, 0.56, 0.38], [0.74, 0.73, 0.69]),
         _ => return None,
@@ -2321,6 +2348,8 @@ pub fn sun(world: &str) -> Option<Vec3> {
         RUDERSDORF => (40.0, -0.72, 0.60),
         CAMPUS => (48.0, -0.62, 0.68),
         QUARRY => (43.0, -0.74, 0.52),
+        // afternoon over the lake: the castle rock is lit from the front
+        ALPINE => (40.0, -0.66, 0.60),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
         _ => return None,
@@ -2339,6 +2368,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         CAMPUS => Some((420.0, 7200.0)),
         PARIS => Some((460.0, 6400.0)),
         QUARRY => Some((340.0, 5200.0)),
+        ALPINE => Some((420.0, 7000.0)),
         _ => None,
     }
 }
@@ -3306,7 +3336,7 @@ impl Field {
     /// Draw the ground, rock and buildings; true if this world has them.
     pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
         // (maps in the modern look draw themselves)
-        if with(|p| WORLDS[p.kind] == QUARRY) == Some(true) {
+        if with(|p| modern(WORLDS[p.kind]).is_some()) == Some(true) {
             self.key = None;
             self.parts.clear();
             return look::draw(cam, reach, l, &sees);
@@ -3497,7 +3527,8 @@ mod tests {
             let gates = &course(w, name).unwrap()[..];
             let mut bad = Vec::new();
             // (challenges are shorter)
-            let least = if w == QUARRY && !quarry::COURSES[..5].iter().any(|c| c.0 == *name) { 9 } else { 20 };
+            let races = serde_json::from_str::<Vec<WorldEntry>>(WORLDS_JSON).unwrap().into_iter().find(|e| e.world == w).unwrap().races;
+            let least = if modern(w).is_some() && !races.iter().any(|c| c == name) { 9 } else { 20 };
             assert!((least..=32).contains(&gates.len()), "{w}: {} gates", gates.len());
             for (i, g) in gates.iter().enumerate() {
                 let side = Vec3::new(g.yaw.cos(), 0.0, -g.yaw.sin());
@@ -3687,6 +3718,7 @@ mod tests {
                 PETRA => petra::probes(),
                 PARIS => paris::probes(),
                 QUARRY => quarry::probes(),
+                ALPINE => alpine::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {

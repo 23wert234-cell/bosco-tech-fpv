@@ -97,7 +97,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
     plants(&mut kit, &g, &d);
     let rows: Vec<usize> = (0..1025).collect();
     let fine = spread(&rows, |j| (0..1025).map(|i| g.at(i as f32 - HALF, *j as f32 - HALF)).collect::<Vec<f32>>()).concat();
-    (fine, Scene { kit, ground: g, sharp: (v3(-108.0, -1.0, -116.0), v3(98.0, 46.0, 76.0)), light: "Quarry_look" })
+    (fine, Scene { kit, ground: g, sharp: (v3(-108.0, -1.0, -116.0), v3(98.0, 46.0, 76.0)), light: "Quarry_look", style: &crate::look::YARD, grass: None })
 }
 
 /// Heaps of stone the belts throw up: middle, height.

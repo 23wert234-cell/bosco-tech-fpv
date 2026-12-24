@@ -160,7 +160,7 @@ impl Sky {
         });
         let all = shape.iter().flat_map(|s| &s[1].tris).flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, p| (b.0.min(*p), b.1.max(*p)));
         // (the small one tells well enough where a leaf is)
-        let a = picture("assets/look/low", "plants_a");
+        let a = picture("assets/look/low", &format!("{}_a", s.style.plants));
         Sky { shape, alpha: a.bytes.iter().step_by(4).copied().collect(), alpha_w: a.width as usize, all }
     }
 
