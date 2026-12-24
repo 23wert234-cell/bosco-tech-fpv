@@ -45,9 +45,6 @@ pub struct Lit {
     pub img: Image,
     pub axes: [Vec4; 4],
     pub size: f32,
-    /// what lies behind the works, seen from the sun, asks the wide half: the
-    /// sharp one has no depths for it and would call it shaded
-    pub behind: bool,
 }
 
 impl Lit {
@@ -56,7 +53,7 @@ impl Lit {
         let (a, b) = (&s[0], &s[s.len() / 2]);
         let f = Vec4::new(b.u.truncate().length() / a.u.truncate().length(), b.u.w, b.v.w, b.w.w * DEEP);
         let axes = [a.u, a.v, a.w, f];
-        Lit { img: Image { bytes: s.into_iter().map(|s| s.bytes).collect::<Vec<_>>().concat(), width: n as u16, height: 2 * n as u16 }, axes, size: n as f32, behind: false }
+        Lit { img: Image { bytes: s.into_iter().map(|s| s.bytes).collect::<Vec<_>>().concat(), width: n as u16, height: 2 * n as u16 }, axes, size: n as f32 }
     }
 
     /// The sun at a point, for what is lit corner by corner.
@@ -65,7 +62,9 @@ impl Lit {
         let q = p.extend(1.0);
         let (mut x, mut y, mut z) = (q.dot(axes[0]), q.dot(axes[1]), q.dot(axes[2]) + 0.35);
         let out = |x: f32, y: f32| x < 2.0 || y < 2.0 || x > size - 3.0 || y > size - 3.0;
-        if out(x, y) || self.behind && z < 0.0 {
+        // (what lies behind the works, seen from the sun, has no depths in the
+        // sharp half, which would call it shaded)
+        if out(x, y) || z < 0.0 {
             let f = axes[3];
             (x, y, z) = ((x - axes[0].w) * f.x + f.y, (y - axes[1].w) * f.x + f.z, (z - axes[2].w) * DEEP + f.w + 0.2);
             if out(x, y) {

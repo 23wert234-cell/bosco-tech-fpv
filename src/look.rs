@@ -773,8 +773,7 @@ fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Arc<Pict
         let air = t.spawn(|| air(s));
         let ground = t.spawn(|| ground(s, want == Quality::Low));
         let stock = t.spawn(|| stock(want == Quality::Low));
-        let mut light = Sky::new(s).lit(sun, s.sharp, want == Quality::Low);
-        light.behind = want != Quality::Low;
+        let light = Sky::new(s).lit(sun, s.sharp, want == Quality::Low);
         let mut cuts = built(s, &light, &open.join().unwrap(), want == Quality::Low);
         cuts.extend(ground.join().unwrap());
         cuts.extend(wide(s));
