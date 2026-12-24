@@ -2105,6 +2105,19 @@ pub fn held(a: Vec3, b: Vec3) -> Vec3 {
     .unwrap_or(b)
 }
 
+/// How steep the open ground of a place is, metres up per metre; 0 on rock
+/// with a surface of its own and in other worlds.
+pub fn grade(x: f32, z: f32) -> f32 {
+    with(|p| {
+        if p.meshed(x, z) {
+            return 0.0;
+        }
+        let d = |a: f32, b: f32| (p.grid(x + a, z + b) - p.grid(x - a, z - b)) / 0.6;
+        d(0.3, 0.0).hypot(d(0.0, 0.3))
+    })
+    .unwrap_or(0.0)
+}
+
 /// Free way of a shot in a real place, up to `max`.
 pub fn ray(from: Vec3, dir: Vec3, max: f32) -> Option<f32> {
     with(|p| p.ray(from, dir, max))

@@ -865,3 +865,44 @@ fn can_be_flown(map: &str) {
     }
     assert!(wrong.is_empty(), "{wrong:?}");
 }
+
+/// A fast plane that meets a steep bank of open ground hits it.
+#[test]
+fn planes_do_not_dive_into_steep_banks() {
+    let mut w = load(places::ALPINE, None);
+    let (mut met, mut deep) = (0, 0);
+    let mut rnd = Rnd(77);
+    for _ in 0..4000 {
+        let p = Vec3::new(rnd.pm() * 380.0, 0.0, rnd.pm() * 380.0);
+        if places::grade(p.x, p.z) < 0.9 {
+            continue;
+        }
+        let e = 0.5;
+        let up = Vec3::new(w.terr.height(p.x + e, p.z) - w.terr.height(p.x - e, p.z), 0.0, w.terr.height(p.x, p.z + e) - w.terr.height(p.x, p.z - e)).normalize();
+        let from = p - up * 7.0 + Vec3::Y * (w.terr.height(p.x, p.z) + 0.3);
+        if solid::is_solid(from) || from.y < w.terr.height(from.x, from.z) + 1.5 {
+            continue;
+        }
+        let mut s = Sim::new(12, &w);
+        (s.d.on_pad, s.d.armed) = (false, true);
+        (s.d.pos, s.d.vel, s.d.rot) = (from, up * 36.0, Quat::from_rotation_arc(Vec3::NEG_Z, up));
+        (s.d.wing.phase, s.d.wing.air) = (wing::Phase::Air, 36.0);
+        (s.block_from, s.d.wing.prev, s.d.from) = (from, from, None);
+        met += 1;
+        for _ in 0..40 {
+            let was = s.d.pos;
+            s.frame(&mut w, 1.0 / 60.0, [0.0, 0.0, 0.0, 0.5], 1.0, [1.0; 3]);
+            let p = s.d.pos;
+            if p.distance(was) > 5.0 {
+                break; // respawned
+            }
+            if p.y < w.terr.height(p.x, p.z) - 0.6 {
+                deep += 1;
+                break;
+            }
+        }
+    }
+    println!("T {met} banks, {deep} flown into");
+    assert!(met > 60 && deep == 0, "{deep} of {met}");
+    places::leave();
+}
