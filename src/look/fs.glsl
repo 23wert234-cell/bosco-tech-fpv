@@ -16,6 +16,12 @@ uniform vec3 FogColor;
 uniform vec2 FogRange;
 uniform vec3 SunDir;
 uniform vec3 SunColor;
+// the same for the whole picture: light of the sun, the sky and the yard, the
+// haze as light
+uniform vec3 SunLight;
+uniform vec3 SkyLight;
+uniform vec3 YardLight;
+uniform vec3 Haze;
 // across, up and along the sunbeams; w: where its picture begins
 uniform vec4 SunS;
 uniform vec4 SunT;
@@ -120,6 +126,7 @@ float sunlit(vec3 p) {
 #else
     vec2 l = step(h, vec2(z + 0.08));
 #endif
+#ifndef LOW
     if (low > 0.0) {
         // its dots are large enough to be seen
         vec4 b = texture2D(Shade, (g + vec2(0.0, 1.0 - step(0.5, f.y))) * px);
@@ -127,6 +134,7 @@ float sunlit(vec3 p) {
         float u = f.y > 0.5 ? 1.0 - f.y : f.y;
         return mix(mix(l.x, l.y, f.x), mix(k.x, k.y, f.x), u);
     }
+#endif
     return mix(l.x, l.y, f.x);
 #else
     vec4 a = texture2D(Shade, g * px);
@@ -309,7 +317,11 @@ void main() {
     pa = vec2(pa.x + pa.y * 0.18, pa.y - pa.x * 0.18);
     vec4 n = texture2D(TexB, mix(wpos.xz * 0.23, pa * 0.043, steep));
     float st = n.r * n.r / 0.150;
+#ifdef LOW
+    c *= mix(1.0, st, 0.9);
+#else
     c *= mix(1.0, st * (0.6 + texture2D(TexB, mix(wpos.zx * 0.0063, pa * 0.0083, steep)).r), 0.9);
+#endif
     // the picture is smeared where it was seen from the side
     c = mix(c, vec3(0.115, 0.11, 0.095) * st, 0.55 * smoothstep(0.80, 0.60, N.y));
     bend = (n.gb - 0.5) * 1.4 * clamp(1.3 - d / 900.0, 0.0, 1.0);
@@ -333,10 +345,10 @@ void main() {
     float day = 1.0 - Cfg.x * 0.93;
     float ndl = dot(M, L);
     float lit = max(ndl, 0.0);
-    vec3 sunc = lin(SunColor) * vec3(1.0, 0.955, 0.87) * 2.15 * day;
-    vec3 blue = vec3(0.30, 0.42, 0.62) * mix(vec3(1.0), lin(FogColor) * 1.6, 0.4) * (0.13 + 0.87 * day);
+    vec3 sunc = SunLight;
+    vec3 blue = SkyLight;
     // light from above, and thrown back by the pale yard
-    vec3 amb = mix(vec3(0.20, 0.175, 0.145) * (0.1 + 0.9 * day), blue * 1.12, M.y * 0.5 + 0.5);
+    vec3 amb = mix(YardLight, blue * 1.12, M.y * 0.5 + 0.5);
     amb *= 0.05 + 0.95 * sky * (0.45 + 0.55 * sky);
     // the light that finds its way in through gates and leaves
     amb += vec3(0.052, 0.050, 0.045) * (1.0 - sky) * (0.05 + 0.95 * day);
@@ -350,7 +362,7 @@ void main() {
     float fr = 0.04 + 0.96 * pow(1.0 - max(dot(M, V), 0.0), 5.0) * (1.0 - rough * 0.85);
     col += sunc * lit * open * face * min(a2 / (den * den) * 0.045, 6.0);
     vec3 R = reflect(-V, M);
-    vec3 env = mix(vec3(0.20, 0.18, 0.15), mix(lin(FogColor), blue * 1.3, clamp(R.y * 1.6, 0.0, 1.0)), smoothstep(-0.12, 0.10, R.y)) * day;
+    vec3 env = mix(vec3(0.20, 0.18, 0.15), mix(Haze, blue * 1.3, clamp(R.y * 1.6, 0.0, 1.0)), smoothstep(-0.12, 0.10, R.y)) * day;
 #ifdef RICH
 #if defined(GLASS) || defined(METAL) || defined(GROUND)
     // no pane is quite even
@@ -365,7 +377,7 @@ void main() {
     if (pool > 0.0)
 #endif
     seen = around(R, step(0.2, rough));
-    seen = mix(seen, lin(FogColor), smoothstep(900.0, 250.0, FogRange.y) * 0.8) * mix(vec3(1.0), lin(FogColor) * 1.6, 0.4) * (0.04 + 0.96 * day);
+    seen = mix(seen, Haze, smoothstep(900.0, 250.0, FogRange.y) * 0.8) * mix(vec3(1.0), Haze * 1.6, 0.4) * (0.04 + 0.96 * day);
 #endif
 #endif
 #if defined(RICH) && defined(GLASS)
@@ -384,7 +396,7 @@ void main() {
 #endif
 #ifdef WET
     // the sky in the puddles, nothing else
-    col += mix(lin(FogColor), blue * 1.3, 0.35) * day * (0.05 + 0.85 * pow(1.0 - max(V.y, 0.0), 5.0)) * pool * 0.9;
+    col += mix(Haze, blue * 1.3, 0.35) * day * (0.05 + 0.85 * pow(1.0 - max(V.y, 0.0), 5.0)) * pool * 0.9;
 #endif
 #ifdef GLASS
     // somebody works late

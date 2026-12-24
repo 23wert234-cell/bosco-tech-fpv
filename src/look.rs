@@ -849,7 +849,7 @@ impl Mats {
         let make = |set: &str, tex: &[(&str, Texture2D)], extra: &[(&str, Vec4)]| {
             let mut tex = tex.to_vec();
             tex.extend(env.iter().filter(|_| !set.contains("PLANTS")).map(|t| ("Env", t.clone())));
-            let names = ["CamPos", "SunDir", "SunColor", "FogColor"];
+            let names = ["CamPos", "SunDir", "SunColor", "FogColor", "SunLight", "SkyLight", "YardLight", "Haze"];
             let mut uniforms: Vec<UniformDesc> = names.iter().map(|n| UniformDesc::new(n, UniformType::Float3)).collect();
             uniforms.push(UniformDesc::new("FogRange", UniformType::Float2));
             uniforms.extend(["SunS", "SunT", "SunD", "SunF", "Cfg"].iter().map(|n| UniformDesc::new(n, UniformType::Float4)));
@@ -1164,7 +1164,20 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
             *look = Some(made);
         }
         let look = look.as_ref().unwrap();
-        for m in look.mats.iter().flatten() {
+        let day = if l.night { 0.07 } else { 1.0 };
+        let haze = l.haze * l.haze;
+        let lights = [
+            ("SunLight", l.sun_col * l.sun_col * vec3(1.0, 0.955, 0.87) * 2.15 * day),
+            ("SkyLight", vec3(0.30, 0.42, 0.62) * Vec3::ONE.lerp(haze * 1.6, 0.4) * (0.13 + 0.87 * day)),
+            ("YardLight", vec3(0.20, 0.175, 0.145) * (0.1 + 0.9 * day)),
+            ("Haze", haze),
+        ];
+        for (k, m) in look.mats.iter().enumerate().filter_map(|(k, m)| Some((k, m.as_ref()?))) {
+            if k != Mat::Plants as usize {
+                for (n, v) in lights {
+                    m.set_uniform(n, v);
+                }
+            }
             m.set_uniform("CamPos", cam);
             m.set_uniform("SunDir", l.sun.normalize());
             m.set_uniform("SunColor", l.sun_col);
@@ -1179,12 +1192,12 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
         let mut seen: Vec<(bool, f32, &Piece)> = look
             .parts
             .iter()
-            .map(|p| (p.mat == Mat::Plants as usize, cam.distance(cam.clamp(p.by.0, p.by.1)) / if low { reach.min(1.0) * if p.mat == Mat::Plants as usize { 0.4 } else { 0.6 } } else { reach.min(1.35) }, p))
+            .map(|p| (p.mat == Mat::Plants as usize, cam.distance(cam.clamp(p.by.0, p.by.1)) / if low { reach.min(1.0) * if p.mat == Mat::Plants as usize { 0.3 } else { 0.6 } } else { reach.min(1.35) }, p))
             .filter(|(_, d, p)| *d >= p.near && *d < p.far && sees(p.lo, p.hi))
             .collect();
         // near ones first, they hide the rest, but whole buffers at a time; what has holes last
         let band = |d: f32| [12.0, 40.0, 130.0].iter().filter(|b| d > **b).count();
-        seen.sort_by_key(|(holes, d, p)| (*holes, band(*d), p.pack, p.runs[0].0));
+        seen.sort_by_key(|(holes, d, p)| (*holes, if *holes { ((d + 4.0).ln() * 8.0) as usize } else { band(*d) }, p.pack, p.runs[0].0));
         let mut on = (usize::MAX, 0);
         let mut runs: Vec<(i32, i32)> = Vec::new();
         for of in seen.chunk_by(|a, b| a.2.pack == b.2.pack) {
@@ -1213,7 +1226,7 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
             look.packs[p.pack].draw(&runs);
         }
         // trees close by
-        let k = if low { reach.min(1.0) * 0.4 } else { reach.min(1.35) };
+        let k = if low { reach.min(1.0) * 0.3 } else { reach.min(1.35) };
         let near: Vec<&(Mat4, usize, f32)> = look.woods.iter().filter(|w| cam.distance(cam.clamp(w.0, w.1)) < kit::WOOD_NEAR * k && sees(w.0, w.1)).flat_map(|w| &w.2).filter(|t| {
             let (p, h) = (t.0.w_axis.truncate(), t.0.y_axis.y * TALL[(t.1 >= TREES) as usize]);
             sees(p - vec3(h, 0.5, h) * 0.45, p + vec3(h * 0.45, h * 1.1, h * 0.45))
