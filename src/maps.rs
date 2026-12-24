@@ -73,7 +73,7 @@ fn path(world: &str) -> Option<String> {
     plain.then(|| format!("assets/previews/{world}.jpg"))
 }
 
-fn read(path: &str) -> Option<Image> {
+pub fn read(path: &str) -> Option<Image> {
     let (w, h, bytes) = jpeg::decode(&std::fs::read(path).ok()?)?;
     Some(Image { width: w.try_into().ok()?, height: h.try_into().ok()?, bytes })
 }

@@ -1001,6 +1001,8 @@ fn shade(c: [u8; 4], k: f32, tint: [f32; 3]) -> [u8; 4] {
 /// README). Worlds without their own pack share the nearest biome surface;
 /// Block World has none.
 const GROUND_TEX: &[(&str, &str)] = &[
+    // (only for the colour of its dust; also what a world without one gets)
+    ("QuarryWorks", "assets/look/low/gravel_c.jpg"),
     ("QuarryValley", "assets/ground_quarry.png"),
     ("AlpineRide", "assets/ground_alpine.png"),
     ("DesertLostTemple", "assets/ground_desert.png"),
@@ -1023,7 +1025,6 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("RudersdorfWorks", "assets/ground_alpine.png"),
     ("CollegeCampus", "assets/ground_alpine.png"),
     ("ParisSeine", "assets/ground_alpine.png"),
-    ("QuarryWorks", "assets/ground_alpine.png"),
 ];
 
 
@@ -1054,7 +1055,10 @@ fn soil_color(world: &str) -> [f32; 3] {
 /// (a height/opacity mask, mean ~50%), and drawn as-is the ground was
 /// half transparent: the sky colour showed through as blue streaks.
 async fn load_ground_texture(path: &str) -> Texture2D {
-    let mut img = load_image(path).await.unwrap();
+    let mut img = match path.ends_with(".jpg") {
+        true => maps::read(path).unwrap(),
+        false => load_image(path).await.unwrap(),
+    };
     for px in img.bytes.chunks_exact_mut(4) {
         px[3] = 255;
     }
@@ -9211,10 +9215,10 @@ pub enum TrainKind {
 /// The quarry guided course: hover, gate, flip.
 fn train_steps(world: &str) -> Vec<(TrainKind, &'static str)> {
     // straight ahead of the start, the ring between two gates of the race
-    let (hover, ring) = if world == places::QUARRY { (120.0, 85.0) } else { (-30.0, -90.0) };
+    let (x, hover, ring) = if world == places::QUARRY { (-66.0, 4.0, -9.0) } else { (0.0, -30.0, -90.0) };
     vec![
-        (TrainKind::Hover(0.0, hover), "HOVER OVER THE PAD AHEAD"),
-        (TrainKind::Gate(0.0, ring), "FLY THROUGH THE RING AHEAD"),
+        (TrainKind::Hover(x, hover), "HOVER OVER THE PAD AHEAD"),
+        (TrainKind::Gate(x, ring), "FLY THROUGH THE RING AHEAD"),
         (TrainKind::Trick, "COMPLETE ONE FLIP"),
     ]
 }
