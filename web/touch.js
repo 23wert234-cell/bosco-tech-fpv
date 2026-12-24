@@ -36,6 +36,15 @@ function stick_size(w, h, size) {
 /** Canvas pixels per CSS pixel. */
 const sharpness = (ratio, limit) => Math.min(ratio || 1, limit);
 
+/** Is this a phone or tablet, or a browser that plays one? `force` is "1" or
+ * "0" when somebody chose, w and h are the sides of the screen (not of the
+ * window: a small window on a big screen is a desktop). Browsers that simulate
+ * a phone also change the size of the screen, with or without touch. */
+function phone_like({ force, coarse, agent, points, w, h }) {
+    if (force) return force === "1";
+    return coarse || /Mobi|Android|iPhone|iPad|iPod/.test(agent) || Math.min(w, h) <= (points ? 600 : 500);
+}
+
 /** Is this the name of an FPV radio? See src/pads.rs. */
 const is_radio = id => /radiomaster|jumper|edgetx|opentx|expresslrs|elrs|frsky|taranis|horus|flysky|betafpv|literadio|iflight|commando|tbs|tango|mambo|tx1[256]|boxer|zorro|t-lite|t-pro/i.test(id);
 
@@ -67,16 +76,41 @@ function menu_keys(g) {
 // ---- what is in use ----
 
 const TOUCH_SAVE = "bosco-touch";
-const touch_opts = { size: 1, opacity: 1, mode: 2, sharp: 2 };
+const touch_opts = { size: 1, opacity: 1, mode: 2, sharp: 2, phone: "" };
 try { Object.assign(touch_opts, JSON.parse(localStorage.getItem(TOUCH_SAVE) || "{}")); } catch (e) { /* the defaults do */ }
 if (!STICK_MODES[touch_opts.mode]) touch_opts.mode = 2;
 
 const coarse = matchMedia("(pointer: coarse)");
-const is_device = () => coarse.matches;
+// ?phone=1 and ?phone=0 count for this tab, before PHONE CONTROLS in OPTIONS
+const TAB_PHONE = "bosco-phone";
+let tab_phone = "";
+try {
+    if (page.has("phone")) sessionStorage.setItem(TAB_PHONE, page.get("phone"));
+    tab_phone = sessionStorage.getItem(TAB_PHONE);
+} catch (e) { tab_phone = page.get("phone"); }
+const forced = () => [tab_phone, touch_opts.phone].find(v => v === "1" || v === "0") || "";
+const phone_now = () => phone_like({ force: forced(), coarse: coarse.matches, agent: navigator.userAgent, points: navigator.maxTouchPoints, w: window.screen.width, h: window.screen.height });
+let phone = phone_now();
+const is_device = () => phone;
 /** "touch", "pad" or "keys": who was used last. */
-let using = coarse.matches ? "touch" : "keys";
+let using = phone ? "touch" : "keys";
+/** The last thing pressed was a key: show the chosen row of a menu. */
+let keyed = false;
 /** The page draws the menus. */
-const touch_on = () => is_device() || using === "touch";
+const touch_on = () => phone || using === "touch";
+const show_kind = () => { const c = document.documentElement.classList; c.toggle("as_phone", phone); c.toggle("as_desk", !phone); };
+show_kind();
+/** Browsers can become a phone and back while the game runs. */
+function check_phone() {
+    const now = phone_now();
+    if (now === phone) return;
+    phone = now;
+    show_kind();
+    release_all();
+    if (using !== "pad") using = phone ? "touch" : "keys";
+    resized();
+    if (!open_dialog()) canvas.focus();
+}
 let screen_text = "", scr = { s: "" };
 const APPLE = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
 const installed = () => navigator.standalone || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
@@ -88,13 +122,19 @@ function use(what) {
     show_layers();
 }
 window.addEventListener("pointerdown", e => {
-    if (e.pointerType === "mouse" ? !is_device() : false) use("keys");
+    keyed = false;
+    if (e.pointerType === "mouse" && !phone) use("keys");
     // with a controller in the hands a tap on a button of a menu is only that
-    else if (e.pointerType === "touch" && (using !== "pad" || scr.s === "fly")) use("touch");
+    else if (forced() !== "0" && (using !== "pad" || scr.s === "fly")) use("touch");
 }, true);
 window.addEventListener("pointermove", e => { if (e.pointerType === "mouse" && !is_device() && using === "touch") use("keys"); }, true);
 window.addEventListener("keydown", e => {
-    if (e.isTrusted && !(e.target instanceof HTMLInputElement) && using === "touch" && !/^(Audio|Browser|Meta|OS)/.test(e.code) && e.code) use("keys");
+    if (!e.isTrusted || e.target instanceof HTMLInputElement || using !== "touch" || !e.code || /^(Audio|Browser|Meta|OS)/.test(e.code) || e.ctrlKey || e.metaKey) return;
+    keyed = true;
+    // a tablet with a keyboard loses the sticks until the next touch. Keys and
+    // sticks work together while one is held, and where a mouse plays the finger
+    if (sticks.some(s => s.id !== null) || phone && !coarse.matches || forced() === "1") return;
+    use("keys");
 }, true);
 
 // ---- taps on their way to the game ----
@@ -149,9 +189,16 @@ const sticks = [...box.querySelectorAll(".stick")].map((el, side) => {
         el.classList.remove("held");
         s.put();
     };
+    /** The throttle moved by something else, down is positive. */
+    s.nudge = d => {
+        const y = Math.max(-1, Math.min(1, s.at[1] + d));
+        if (from) from[1] += y - s.at[1];
+        s.at[1] = y;
+        s.put();
+    };
     s.rest = () => { if (s.id === null) { s.at = [0, throttle() ? 1 : 0]; s.put(); } };
     el.onpointerdown = e => {
-        if (s.id !== null) return;
+        if (s.id !== null || e.button > 0) return;
         e.preventDefault();
         s.id = e.pointerId;
         el.setPointerCapture(s.id);
@@ -161,6 +208,8 @@ const sticks = [...box.querySelectorAll(".stick")].map((el, side) => {
     };
     el.onpointermove = e => {
         if (e.pointerId !== s.id) return;
+        // a mouse let go outside of the window
+        if (e.pointerType === "mouse" && !e.buttons) return s.let_go();
         // the knob is a third of the field, so it follows the finger exactly
         const travel = el.offsetWidth / 3, d = [e.clientX - start[0], e.clientY - start[1]];
         s.at = stick_move(from, ...d, travel);
@@ -172,6 +221,8 @@ const sticks = [...box.querySelectorAll(".stick")].map((el, side) => {
     return s;
 });
 const rest_sticks = () => sticks.forEach(s => s.rest());
+// a mouse on the sticks must not take the keyboard from the game
+for (const id of ["touch", "more"]) $(id).addEventListener("mousedown", e => e.preventDefault());
 let fire_id = null;
 function release_all() {
     sticks.forEach(s => s.let_go());
@@ -335,10 +386,13 @@ function draw_menu() {
         if (tab) tab.scrollIntoView({ block: "nearest", inline: "center" });
         ui.dataset.side = "";
     }
-    if (m.sub === 5) {
-        ui.querySelector(".target").textContent = "Target: " + (m.target ? m.target + " s" : "off");
-        [...ui.querySelector(".rows").children].forEach((e, i) => e.classList.toggle("sel", i === m.sel));
-    }
+    if (m.sub === 5) ui.querySelector(".target").textContent = "Target: " + (m.target ? m.target + " s" : "off");
+    const list = ui.querySelector(".rows");
+    if (list) [...list.children].forEach((e, i) => {
+        const sel = (m.sub === 5 || keyed) && i - list.dataset.extra === m.sel;
+        if (sel && keyed && !e.classList.contains("sel")) e.scrollIntoView({ block: "nearest" });
+        e.classList.toggle("sel", sel);
+    });
     // beside the list, or over it on an upright phone
     const side = JSON.stringify([m.hole, m.info, m.spin, m.map, m.mp]);
     if (ui.dataset.side !== side) {
@@ -499,6 +553,22 @@ Object.assign(importObject.env, {
     plat_act() { const a = now_act; now_act = ""; return a ? give(a) : -1; },
     plat_sticks(axes) { getArray(axes, Float32Array, 4).set(scr.s === "photo" ? [0, 1, 0, 0] : stick_axes(touch_opts.mode, sticks.map(s => s.at))); },
     plat_rest: rest_sticks,
+    plat_throttle(v, set) {
+        const s = sticks[throttle_side(touch_opts.mode)];
+        s.nudge(set ? 1 - 2 * v - s.at[1] : -2 * v);
+    },
+    /** PHONE CONTROLS in OPTIONS: 0 auto, 1 on, 2 off. */
+    plat_phone(turn) {
+        const all = ["", "1", "0"];
+        if (turn) {
+            touch_opts.phone = all[(all.indexOf(forced()) + turn + 3) % 3];
+            tab_phone = "";
+            try { sessionStorage.removeItem(TAB_PHONE); } catch (e) { /* not there then */ }
+            save_touch();
+            setTimeout(check_phone); // after this frame
+        }
+        return all.indexOf(forced());
+    },
     plat_screen(p, n) {
         const t = text(p, n);
         if (t === screen_text) return;
@@ -593,8 +663,11 @@ function dialog(...kids) {
     if (using !== "pad") d.focus();
     d.scrollTop = 0;
 }
+function save_touch() {
+    try { localStorage.setItem(TOUCH_SAVE, JSON.stringify(touch_opts)); } catch (e) { /* for this visit then */ }
+}
 function touch_settings() {
-    const save = () => { try { localStorage.setItem(TOUCH_SAVE, JSON.stringify(touch_opts)); } catch (e) { /* for this visit then */ } sticks.forEach(s => { s.let_go(); s.rest(); }); place_layers(); };
+    const save = () => { save_touch(); sticks.forEach(s => { s.let_go(); s.rest(); }); place_layers(); };
     const opt = (title, key, names, values) => choice(title, names, () => values.indexOf(touch_opts[key]), i => { touch_opts[key] = values[i]; save(); if (key === "sharp") resize(canvas, wasm_exports.resize); say_mode(); });
     const what = h("p.dim");
     const say_mode = () => { const [l, r] = STICK_MODES[touch_opts.mode]; what.textContent = `Left stick: ${l[1]} and ${l[0]}. Right stick: ${r[1]} and ${r[0]}. The throttle stays where you leave it.`; };
@@ -688,9 +761,15 @@ document.addEventListener("visibilitychange", () => {
 for (const e of ["gesturestart", "dblclick"]) document.addEventListener(e, ev => { if (touch_on()) ev.preventDefault(); }, { passive: false });
 document.addEventListener("contextmenu", e => { if (touch_on() && !(e.target instanceof HTMLInputElement)) e.preventDefault(); });
 // buttons of the page must not keep a keyboard from the game
-document.addEventListener("click", e => { if (touch_on() && using !== "pad" && !open_dialog() && e.target.closest("#ui, #touch")) canvas.focus({ preventScroll: true }); });
+document.addEventListener("click", e => { if (touch_on() && using !== "pad" && !open_dialog() && e.target.closest("#ui, #touch, #more, #turn")) canvas.focus({ preventScroll: true }); });
 
-coarse.addEventListener("change", () => { using = coarse.matches ? "touch" : using; resized(); });
+$("sheet").addEventListener("close", () => { if (using !== "pad") canvas.focus({ preventScroll: true }); });
+$("ask").addEventListener("close", () => { if (using !== "pad") canvas.focus({ preventScroll: true }); });
+
+coarse.addEventListener("change", check_phone);
+window.addEventListener("resize", check_phone);
+// a new user agent or number of touch points tells nobody
+setInterval(check_phone, 1000);
 function resized() {
     if (!wasm_exports) return;
     // the address bar comes and goes without a resize of the window

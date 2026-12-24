@@ -41,10 +41,7 @@ pub struct State {
     pub device: bool,
     /// the touch sticks are shown
     pub sticks: bool,
-    /// it is the fingers that fly, not a controller or a keyboard; only the
-    /// wasm build reads it (touch::glass is wasm-only), so the field goes
-    /// with it or the Linux build calls it dead
-    #[cfg(target_arch = "wasm32")]
+    /// it is the fingers that fly, not a controller or a keyboard
     pub glass: bool,
     /// a finger is on the trigger
     pub fire: bool,
@@ -79,7 +76,6 @@ pub fn sticks() -> bool {
     NOW.with_borrow(|s| s.sticks)
 }
 
-#[cfg(target_arch = "wasm32")]
 pub fn glass() -> bool {
     NOW.with_borrow(|s| s.glass)
 }
@@ -111,6 +107,14 @@ pub fn text() -> Option<(usize, String)> {
 /// Was this button of the page tapped?
 pub fn did(what: &str) -> bool {
     NOW.with_borrow(|s| matches!(&s.act, Act::Do(d) if d == what))
+}
+
+/// The throttle on the glass, see `platform::touch_throttle`.
+pub fn throttle(v: f32, set: bool) {
+    #[cfg(target_arch = "wasm32")]
+    crate::platform::touch_throttle(v, set);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (v, set);
 }
 
 /// One text with a finger on the glass, another one without.

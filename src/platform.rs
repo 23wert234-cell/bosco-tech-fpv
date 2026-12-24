@@ -19,6 +19,8 @@ unsafe extern "C" {
     fn plat_now() -> f64;
     fn plat_unix_time() -> f64;
     fn plat_https() -> bool;
+    fn plat_throttle(v: f32, set: bool);
+    fn plat_phone(turn: i32) -> i32;
     fn plat_host() -> i32;
     fn plat_random(bytes: *mut u8, n: usize);
     fn plat_sleep(secs: f64);
@@ -336,6 +338,17 @@ pub fn touch_poll(lost: bool) {
         hole: bit(3).then(|| Rect::new(v[3], v[4], v[5], v[6])),
         act: taken_text(unsafe { plat_act() }).map_or(super::touch::Act::None, |a| super::touch::Act::read(&a)),
     });
+}
+
+/// The throttle on the glass follows the keys (`set`: is at `v`, else moves
+/// by it).
+pub fn touch_throttle(v: f32, set: bool) {
+    unsafe { plat_throttle(v, set) };
+}
+
+/// PHONE CONTROLS: by itself, always, never.
+pub fn phone_controls(turn: i32) -> &'static str {
+    ["AUTO", "ON", "OFF"][unsafe { plat_phone(turn) }.clamp(0, 2) as usize]
 }
 
 pub fn touch_rest() {
