@@ -30,6 +30,7 @@ mod flee;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
 mod jpeg;
+mod light;
 mod loadout;
 #[cfg(test)]
 mod solid_maps;
@@ -47,6 +48,8 @@ mod places;
 mod pvp;
 mod sentry;
 mod touch;
+#[cfg(not(target_arch = "wasm32"))]
+mod tour;
 use places::solid;
 mod voxel;
 mod tuning;
@@ -1518,11 +1521,14 @@ fn course_ribbon(
             vec2((cx - w) / tile, z / tile),
             Color::new(g[0], g[1], g[2], 1.0),
         ));
+        // for the light: how far across; too short to be a normal
+        rv.last_mut().unwrap().normal = Vec4::new(-0.25, 0.0, 0.0, 0.0);
         rv.push(Vertex::new2(
             Vec3::new(cx + w, y, z),
             vec2((cx + w) / tile, z / tile),
             Color::new(g[0], g[1], g[2], 1.0),
         ));
+        rv.last_mut().unwrap().normal = Vec4::new(0.25, 0.0, 0.0, 0.0);
         z -= 5.0;
     }
     let k = rv.len() / 2;
@@ -2582,6 +2588,10 @@ struct Opts {
     /// files migrate to MEDIUM (2)
     #[serde(default = "default_rt")]
     rt: usize,
+    /// the game may lower `rt` once if the first seconds are slow; a choice in
+    /// the menu ends that (none: a file from before)
+    #[serde(default)]
+    rt_auto: Option<bool>,
     /// graphics scalability preset (0=LOW .. 4=EPIC)
     #[serde(default = "default_gfx_preset")]
     gfx_preset: usize,
@@ -2962,6 +2972,7 @@ fn opts_defaults() -> Opts {
         cb_gates: false,
         rscale: default_rscale(),
         rt: default_rt(),
+        rt_auto: Some(true),
         gfx_preset: default_gfx_preset(),
         foliage_q: default_qual(),
         grass_q: default_grass(),
@@ -3561,7 +3572,9 @@ fn migrate_opts(v: &mut serde_json::Value) -> Option<(Opts, Vec<String>)> {
     if let (Some(obj), Some(dobj)) = (v.as_object_mut(), def.as_object()) {
         for (k, dv) in dobj {
             if !matches!(obj.get(k), Some(x) if !x.is_null()) {
-                obj.insert(k.clone(), dv.clone());
+                // a light somebody chose before this key existed stays chosen
+                let chosen = k == "rt_auto" && obj.get("rt").is_some_and(|rt| *rt != dobj["rt"]);
+                obj.insert(k.clone(), if chosen { false.into() } else { dv.clone() });
                 migrated.push(k.clone());
             }
         }
@@ -3586,7 +3599,7 @@ fn load_opts() -> Option<Opts> {
                 "options: migrated missing key(s) {} -> schema v{OPTIONS_VERSION}",
                 migrated.join(", ")
             );
-            if let Ok(js) = serde_json::to_string(&o) {
+            if let Some(js) = serde_json::to_string(&o).ok().filter(|_| !light::benching()) {
                 let _ = std::fs::write(&p, js);
             }
         }
@@ -3596,6 +3609,9 @@ fn load_opts() -> Option<Opts> {
 }
 
 fn save_opts(o: &Opts) {
+    if light::benching() {
+        return;
+    }
     if let Ok(js) = serde_json::to_string(o) {
         for p in data_paths("options.json") {
             if std::fs::write(&p, &js).is_ok() {
@@ -4217,6 +4233,9 @@ fn load_ghost(course: &str) -> Option<Ghost> {
 }
 
 fn save_ghost(g: &Ghost) {
+    if light::benching() {
+        return;
+    }
     if let Ok(js) = serde_json::to_string(g) {
         for p in data_paths(&ghost_name(&g.course)) {
             if std::fs::write(&p, &js).is_ok() {
@@ -4412,6 +4431,9 @@ fn load_board() -> Leaderboard {
 }
 
 fn save_board(b: &Leaderboard) {
+    if light::benching() {
+        return;
+    }
     if let Ok(js) = serde_json::to_string_pretty(b) {
         for p in data_paths("leaderboard.json") {
             if std::fs::write(&p, &js).is_ok() {
@@ -9134,6 +9156,7 @@ fn train_advance(step: usize, total: usize) -> usize {
 }
 
 fn conf() -> macroquad::conf::Conf {
+    light::Bench::arrange();
     #[cfg(not(target_arch = "wasm32"))]
     update::begin();
     #[cfg(target_os = "linux")]
@@ -9146,6 +9169,9 @@ fn window_conf() -> macroquad::conf::Conf {
     c.miniquad_conf.window_title = "BOSCO TECH FPV".into();
     c.miniquad_conf.window_width = 1280;
     c.miniquad_conf.window_height = 720;
+    if let Some((w, h)) = light::bench_size() {
+        (c.miniquad_conf.window_width, c.miniquad_conf.window_height) = (w, h);
+    }
     c.miniquad_conf.high_dpi = cfg!(target_arch = "wasm32");
     c.miniquad_conf.platform.webgl_version = macroquad::miniquad::conf::WebGLVersion::WebGL2;
     // default drawcall caps (10000 verts / 5000 indices) and even 524k
@@ -11057,7 +11083,7 @@ void main() {
     gl_FragColor = vec4(mix(lit, fog_lit, clamp(f * 0.94, 0.0, 0.96)), fade_edge);
 }"#;
 
-fn load_foliage_material() -> Option<Material> {
+fn load_foliage_material(lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -11090,6 +11116,9 @@ fn load_foliage_material() -> Option<Material> {
         ],
         textures: vec!["RtMap".to_string()],
     };
+    if lit {
+        return light::load(light::Kind::Leaf, FOLIAGE_VS, FOLIAGE_FS, params);
+    }
     match load_material(ShaderSource::Glsl { vertex: FOLIAGE_VS, fragment: FOLIAGE_FS }, params) {
         Ok(m) => Some(m),
         Err(e) => {
@@ -11385,6 +11414,36 @@ fn load_depth_material() -> Option<Material> {
         .ok()
 }
 
+/// The materials of the world, once with the light written in the shaders and
+/// once with that of light.rs.
+struct Looks {
+    fog: Option<Material>,
+    wall: Option<Material>,
+    ground: Option<Material>,
+    water: Option<Material>,
+    sky: Option<Material>,
+    foliage: Option<Material>,
+    glare: Option<Material>,
+}
+
+impl Looks {
+    fn load(noise: &Texture2D, lit: bool) -> Looks {
+        Looks {
+            fog: load_fog_material(noise, Fog::Things, lit),
+            wall: load_fog_material(noise, Fog::Wall, lit),
+            ground: load_fog_material(noise, Fog::Ground, lit),
+            water: nature::load_water_material(noise, lit),
+            sky: load_sky_material(noise, lit),
+            foliage: load_foliage_material(lit),
+            glare: load_glare_material(lit),
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Material> {
+        [&self.fog, &self.wall, &self.ground, &self.water, &self.sky, &self.foliage, &self.glare].into_iter().flatten()
+    }
+}
+
 const DEPTH_FS: &str = "#version 100\nvoid main() { gl_FragColor = vec4(1.0); }";
 
 /// What the world material is for. Terrain is drawn after what stands on it,
@@ -11396,7 +11455,7 @@ enum Fog {
     Wall,
 }
 
-fn load_fog_material(noise: &Texture2D, what: Fog) -> Option<Material> {
+fn load_fog_material(noise: &Texture2D, what: Fog, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -11430,6 +11489,9 @@ fn load_fog_material(noise: &Texture2D, what: Fog) -> Option<Material> {
         Fog::Wall => facade::wall_shaders(FOG_VS, FOG_FS),
     };
     let fs = fs.replace("//NOISE", NOISE_GLSL);
+    if lit {
+        return light::load(light::Kind::Fog, &vs, &fs, params).inspect(|m| m.set_texture("Noise", noise.clone()));
+    }
     match load_material(ShaderSource::Glsl { vertex: &vs, fragment: &fs }, params) {
         Ok(m) => {
             m.set_texture("Noise", noise.clone());
@@ -11560,7 +11622,7 @@ void main() {
     gl_FragColor = vec4(col, 1.0);
 }"#;
 
-fn load_sky_material(noise: &Texture2D) -> Option<Material> {
+fn load_sky_material(noise: &Texture2D, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -11580,6 +11642,9 @@ fn load_sky_material(noise: &Texture2D) -> Option<Material> {
         ],
         textures: vec!["Noise".to_string()],
     };
+    if lit {
+        return light::load(light::Kind::Sky, SKY_VS, &SKY_FS.replace("//NOISE", NOISE_GLSL), params).inspect(|m| m.set_texture("Noise", noise.clone()));
+    }
     match load_material(ShaderSource::Glsl { vertex: SKY_VS, fragment: &SKY_FS.replace("//NOISE", NOISE_GLSL) }, params) {
         Ok(m) => {
             m.set_texture("Noise", noise.clone());
@@ -11773,17 +11838,17 @@ void main() {
 
 /// Additive, always-passing depth state so the glare sits on top of the
 /// world like a lens effect (issue #81).
-fn load_glare_material() -> Option<Material> {
-    load_additive_material(macroquad::miniquad::Comparison::Always)
+fn load_glare_material(lit: bool) -> Option<Material> {
+    load_additive_material(macroquad::miniquad::Comparison::Always, lit)
 }
 
 /// Same additive blend, depth-tested against the world, for the
 /// AlpineRide sun shafts (issue #85) so hills and trunks hide them.
 fn load_shaft_material() -> Option<Material> {
-    load_additive_material(macroquad::miniquad::Comparison::LessOrEqual)
+    load_additive_material(macroquad::miniquad::Comparison::LessOrEqual, false)
 }
 
-fn load_additive_material(depth_test: macroquad::miniquad::Comparison) -> Option<Material> {
+fn load_additive_material(depth_test: macroquad::miniquad::Comparison, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation, PipelineParams};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -11798,6 +11863,9 @@ fn load_additive_material(depth_test: macroquad::miniquad::Comparison) -> Option
         },
         ..Default::default()
     };
+    if lit {
+        return light::load(light::Kind::Glare, GLARE_VS, GLARE_FS, params);
+    }
     match load_material(ShaderSource::Glsl { vertex: GLARE_VS, fragment: GLARE_FS }, params) {
         Ok(m) => Some(m),
         Err(e) => {
@@ -11903,8 +11971,8 @@ fn make_puff_texture() -> Texture2D {
     t
 }
 
-fn make_cloud_texture() -> Texture2D {
-    let t = Texture2D::from_image(&backdrop::cloud_image());
+fn make_cloud_texture(soft: bool) -> Texture2D {
+    let t = Texture2D::from_image(&backdrop::cloud_image(soft));
     t.set_trilinear_mipmaps();
     t
 }
@@ -13577,6 +13645,36 @@ fn world_hash_u32(name: &str) -> u32 {
 /// both sides of a quad
 const TWO_SIDED: [u16; 12] = [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2];
 
+/// The frame of a gate as it stands in the light: posts, bar and legs.
+fn gate_shadow(g: &Gate, ground: impl Fn(Vec3) -> f32) {
+    let (side, up) = (g.side(), Vec3::Y);
+    let (hw, ht) = (g.half_width(), g.height());
+    let bar = |a: Vec3, b: Vec3| {
+        // crossed planks, so it is as wide from every side
+        let d = (b - a).normalize_or_zero();
+        let n = d.cross(if d.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize_or_zero();
+        bar3d(a, b, n, 0.2, WHITE, None);
+        bar3d(a, b, d.cross(n), 0.2, WHITE, None);
+    };
+    for s in [-1.0f32, 1.0] {
+        let p = g.c + side * (s * hw);
+        let leg = p.y - ground(p);
+        if leg > 0.1 && leg < 14.0 {
+            bar(p, p - up * leg);
+        }
+        if g.shape != 6 {
+            bar(p, p + up * ht);
+        } else {
+            bar(p, g.c + up * (ht + 1.0));
+        }
+    }
+    if g.shape != 6 {
+        let h = up * (ht + 1.0);
+        let vs = [g.c - side * hw + h - up, g.c + side * hw + h - up, g.c + side * hw + h + up, g.c - side * hw + h + up].map(|p| Vertex::new2(p, vec2(0.0, 0.0), WHITE));
+        draw_triangles(&vs, &TWO_SIDED, None);
+    }
+}
+
 fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<&Texture2D>) {
     let dir = (p2 - p1).normalize();
     let perp = n.cross(dir).normalize() * (t * 0.5);
@@ -13623,7 +13721,8 @@ async fn main() {
     let (end_tex, big_tex, cliff_tex, cliff_snow) = (end_tex(), big_tex(), cliff_tex(), cliff_snow());
     // soft cloud puffs for the drifting billboard layer (issue #80)
     let puff_tex = make_puff_texture();
-    let cloud_tex = make_cloud_texture();
+    let cloud_tex = make_cloud_texture(false);
+    let mut soft_cloud_tex: Option<Texture2D> = None;
     let range_tex = Texture2D::from_image(&backdrop::detail_image());
     range_tex.set_trilinear_mipmaps();
     set_repeat(&range_tex);
@@ -13637,22 +13736,18 @@ async fn main() {
     let ring_tex = make_gate_ring_texture();
     let tear_tex = make_teardrop_texture();
     let wall_tex = wall_tex();
-    let glare_mat = load_glare_material();
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
     let noise_tex = noise_texture();
-    let fog_mat = load_fog_material(&noise_tex, Fog::Things);
-    let wall_mat = load_fog_material(&noise_tex, Fog::Wall);
+    let old_looks = Looks::load(&noise_tex, false);
+    let mut lit_looks: Option<Looks> = None;
+    let mut lit = light::Lit::new();
     let depth_mat = load_depth_material();
-    let ground_mat = load_fog_material(&noise_tex, Fog::Ground);
-    let water_mat = nature::load_water_material(&noise_tex);
-    let blocks = voxel::look();
+    let mut blocks = voxel::look();
     let mut block_field = voxel::Field::default();
     let mut place_field = places::Field::default();
     let block_clouds = [const { std::cell::OnceCell::new() }; 2];
     let shadow_mat = nature::load_shadow_material();
-    let sky_mat = load_sky_material(&noise_tex);
-    let foliage_mat = load_foliage_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
     let mut wash = downwash::Downwash::new(&puff_tex);
     let cam_hook = std::env::var("TRYP_CAM").ok();
@@ -13833,6 +13928,11 @@ async fn main() {
     let mut set_rscale = default_rscale();
     let rscale_env: Option<usize> = std::env::var("TRYP_RSCALE").ok().and_then(|v| v.parse().ok());
     let mut set_rt = od.rt;
+    let mut set_rt_auto = true;
+    let mut watch = light::Watch::default();
+    // what it lowered, and how long to say so
+    let mut slow_note = (String::new(), 0.0f32);
+    let mut bench = std::env::args().any(|a| a == "--benchmark").then(light::Bench::new).filter(|_| light::ON);
     let mut set_gfx = od.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
     let mut set_foliage = od.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
     let mut set_grass = od.grass_q.min(nature::GRASS_NAMES.len() - 1);
@@ -13851,9 +13951,9 @@ async fn main() {
     let mut set_drone_build = od.drone_build.clamped();
     let mut set_osd_mode = od.osd_mode.min(OSD_MODE_NAMES.len() - 1);
     let mut rt_map_state: Option<(Texture2D, [f32; 4], [f32; 2])> = None;
-    let mut rt_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
+    let mut rt_key: (String, f32, usize, usize, bool, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false, false);
     let mut bldg_meshes: Vec<StaticMesh> = Vec::new();
-    let mut bldg_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
+    let mut bldg_key: (String, f32, usize, usize, bool, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false, false);
     let mut outer_lods: Option<OuterLodsGpu> = None;
     let mut scene_rt: Option<(RenderTarget, u32, u32)> = None;
     // issue #22 v2: analog VTX post-process pass state
@@ -13933,6 +14033,7 @@ async fn main() {
         set_cb = set_cb || o.cb_gates;
         set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
         set_rt = o.rt.min(RT_QUALITY_NAMES.len() - 1);
+        set_rt_auto = o.rt_auto.unwrap_or(o.rt == default_rt());
         set_gfx = o.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
         set_foliage = o.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
         set_grass = o.grass_q.min(nature::GRASS_NAMES.len() - 1);
@@ -14007,6 +14108,7 @@ async fn main() {
                 cb_gates: set_cb,
                 rscale: set_rscale,
                 rt: set_rt,
+                rt_auto: Some(set_rt_auto),
                 gfx_preset: set_gfx,
                 foliage_q: set_foliage,
                 grass_q: set_grass,
@@ -14156,6 +14258,9 @@ async fn main() {
         &gates,
     );
     let mut grass_field = nature::Grass::default();
+    // twigs on the hedges of a place, for the light of light.rs
+    let mut hedges: Vec<StaticMesh> = Vec::new();
+    let mut hedges_key = String::new();
     let mut lawns = [0, 1].map(nature::Grass::lawn);
     let mut scatter: Option<nature::ScatterMesh> = None;
     // baked obstacle cubes; the generation goes up whenever the scatter is rebuilt
@@ -14707,6 +14812,8 @@ async fn main() {
     let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
     #[cfg(not(target_arch = "wasm32"))]
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
+    #[cfg(not(target_arch = "wasm32"))]
+    let (mut tour, mut tour_built) = (tour::Tour::from_env(), 0);
     loop {
         #[cfg(target_arch = "wasm32")]
         if platform::frame(cal_phase > 0) && !menu && cal_phase == 0 {
@@ -14914,6 +15021,7 @@ async fn main() {
                     format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
                     format!("VTX INTENSITY   {}%", (VTX_INTENSITY_LEVELS[set_vtx_intensity] * 100.0).round() as i32),
                     format!("INSTANT REPLAY  {}", capture::replay_label(set_replay)),
+                    format!("LOWER IF SLOW   {}", if light::ON { onoff(set_rt_auto).to_string() } else { "OFF".into() }),
                 ];
                 rows.extend(gpu::row().map(|c| format!("GRAPHICS CARD   {c}")));
                 rows
@@ -15423,7 +15531,7 @@ async fn main() {
         }
         updates.frame();
         if menu {
-            updates.quiet_check(set_update_check);
+            updates.quiet_check(set_update_check && !light::benching());
         }
         #[cfg(not(target_arch = "wasm32"))]
         if updates.leaving() {
@@ -15702,13 +15810,20 @@ async fn main() {
                         set_water = wq;
                         set_rscale = rs;
                         set_rt = rt;
+                        set_rt_auto = false;
                         set_foliage = fq;
                         set_post = px;
                         set_vdist = vd;
                         boom::edit_prefs(|p| p.parts = set_gfx.min(3) as u8);
                     }
-                    (7, 1) => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
-                    (7, 2) => set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir),
+                    (7, 1) => {
+                        set_rscale = up(set_rscale, RENDER_SCALES.len(), dir);
+                        set_rt_auto = false;
+                    }
+                    (7, 2) => {
+                        set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir);
+                        set_rt_auto = false;
+                    }
                     (7, 3) => set_foliage = up(set_foliage, QUALITY_TIER_NAMES.len(), dir),
                     (7, 4) => set_grass = up(set_grass, nature::GRASS_NAMES.len(), dir),
                     (7, 5) => set_water = up(set_water, nature::WATER_NAMES.len(), dir),
@@ -15720,7 +15835,11 @@ async fn main() {
                     (7, 11) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
                     (7, 12) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
                     (7, 13) => set_replay = up(set_replay, capture::REPLAY_SECS.len(), dir),
-                    (7, 14) => gpu::cycle(),
+                    (7, 14) => {
+                        set_rt_auto = !set_rt_auto && light::ON;
+                        watch = light::Watch::default();
+                    }
+                    (7, 15) => gpu::cycle(),
                     _ => {}
                 }
                 save_now!();
@@ -16151,6 +16270,16 @@ async fn main() {
             }
         }
         hangar_fly!();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(s) = tour.as_mut().and_then(tour::Tour::next) {
+            (set_rt, set_foliage, set_grass, set_vdist) = (s.rt, s.foliage, s.grass, s.view);
+            set_rt_auto = false;
+            if let Some(map) = &s.map {
+                (set_tod, set_night, race_mode) = (s.time, s.time == 5, s.mode as u8);
+                (sel_world, sel_course) = (maps::row(map), 0);
+                start_race = true;
+            }
+        }
         // Run start_race outside `if menu` so in-game multiplayer map vote changes take effect immediately.
         if start_race {
                 start_race = false;
@@ -17960,10 +18089,19 @@ async fn main() {
             cam.fovy = 75f32.to_radians();
             set_camera(&cam);
         }
+        if let Some(b) = &bench {
+            let line: Vec<Vec3> = gates.iter().map(|g| g.c).collect();
+            (cam.position, cam.target) = b.camera(&line, active_pad().0, |x, z| terrain.height(x, z));
+            cam.up = Vec3::Y;
+            cam.fovy = 90f32.to_radians();
+            set_camera(&cam);
+        }
         let frustum = Frustum::from_matrix(cam.matrix());
         let sees = |min: Vec3, max: Vec3| frustum.sees_box(min, max);
         let mut billboards: Vec<Mesh> = Vec::new();
         let sky_clock = get_time() as f32;
+        #[cfg(not(target_arch = "wasm32"))]
+        let sky_clock = tour.as_ref().map_or(sky_clock, tour::Tour::clock);
         // ---- clouds (issue #80): unlit alpha-blended billboards drifting
         // with the WIND preset and parallaxing with the camera, culled toward
         // the sun; before the world so terrain occludes them
@@ -17977,7 +18115,7 @@ async fn main() {
                     WIND_PRESET_MULT[wind_preset],
                     SUN.with(|s| s.get()),
                     backdrop::cloud_tint(&cur_pal),
-                    &cloud_tex,
+                    if light::ON && light::level(set_rt) > 0 { soft_cloud_tex.get_or_insert_with(|| make_cloud_texture(true)) } else { &cloud_tex },
                     &frustum,
                 ));
             }
@@ -18006,7 +18144,9 @@ async fn main() {
             foliage_dirty = true;
             kami_world_dirty = false;
         }
-        let rkey = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), structs.len(), set_night);
+        let finer = light::ON && !lit.failed() && light::level(set_rt) > 0;
+        nature::FINE.store(finer, std::sync::atomic::Ordering::Relaxed);
+        let rkey = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), structs.len(), set_night, finer);
         if kami_bldg_dirty {
             // Fast mid-game Kamikaze destruction: rebuild building batches immediately
             // without stalling on full-map RT lightmap / outer LOD rebaking.
@@ -18034,6 +18174,151 @@ async fn main() {
             horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal, &terrain) });
             horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
         }
+        // ---- light.rs: the pictures the light needs, then this frame's values ----
+        let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist];
+        let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
+        // under water you see a few metres of murk
+        let murky = nature::in_water(&water, cam.position);
+        let (haze, fog_range) = if murky { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
+        if let Some(b) = &mut bench {
+            set_rt = b.rt;
+            let calls = macroquad::models::DRAW_CALLS.swap(0, std::sync::atomic::Ordering::Relaxed);
+            let set = format!("render scale {:.2}x, analog VTX {}, foliage {}, grass {}, view distance {}", RENDER_SCALES[set_rscale], if set_vtx { "on" } else { "off" }, QUALITY_TIER_NAMES[set_foliage], nature::GRASS_NAMES[set_grass], VIEW_DIST_NAMES[set_vdist]);
+            if b.frame(get_frame_time(), calls, &cur_pal.world, &set) {
+                std::process::exit(0);
+            }
+        } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt) + (set_rscale == 1) as usize, FPS_CAPS[set_fps]) {
+            // fewer dots only when there is no light left to save on
+            if light::level(set_rt) > 0 {
+                set_rt -= 1;
+                slow_note.0 = format!("SLOW: RT LIGHTING NOW {}  -  OPTIONS, VIDEO", RT_QUALITY_NAMES[set_rt]);
+            } else {
+                set_rscale = 0;
+                slow_note.0 = format!("SLOW: RENDER SCALE NOW {:.2}x  -  OPTIONS, VIDEO", RENDER_SCALES[set_rscale]);
+            }
+            slow_note.1 = 5.0;
+            save_now!();
+        }
+        if light::FULL.swap(false, std::sync::atomic::Ordering::Relaxed) && set_rt > 1 && bench.is_none() {
+            eprintln!("light: no memory left on the card, one step down");
+            set_rt -= 1;
+            save_now!();
+        }
+        let mut lights = light::level(set_rt);
+        if lights > 0 && lit_looks.is_none() {
+            lit_looks = Some(Looks::load(&noise_tex, true));
+            voxel::light_up(&mut blocks);
+        }
+        if lit_looks.as_ref().is_some_and(|l| l.all().count() < 7) {
+            lights = 0;
+        }
+        // (a new map before anything asks for its shadows)
+        place_field.ready(cur_pal.sun);
+        let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
+        if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
+            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
+        }
+        if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
+            scatter = Some(nature::ScatterMesh::new(
+                &obstacles, &cur_pal, &terrain, obstacle_gen, set_foliage, &foliage_tex, &cliff_tex,
+            ));
+        }
+        if light::ON {
+            let mut flyers: Vec<(Vec3, f32)> = Vec::new();
+            if !menu {
+                let r = if is_wing(set_drone_class) { wing::wing(set_drone_class).span * 0.30 } else { 0.17 * DRONE_SPECS[set_drone_class].vis_scale };
+                flyers.push((shown.pos, r));
+            }
+            if let Some(mp) = &mp_client {
+                flyers.extend(mp.flyers(cam.position));
+            }
+            let broken = obstacles.iter().filter(|o| o.broken()).count() as u64;
+            let state = [obstacle_gen as u64, set_foliage as u64, landmarks.len() as u64, structs.len() as u64, broken, scatter.is_some() as u64, block_field.built() as u64 / 24, cur_pal.seed.to_bits() as u64]
+                .iter()
+                .fold(7u64, |h, v| h.wrapping_mul(1_099_511_628_211) ^ v);
+            let jobs = lit.frame(
+                lights,
+                &light::Scene {
+                    pal: &cur_pal,
+                    tod: set_tod,
+                    night: set_night,
+                    haze,
+                    under_water: murky,
+                    eye: cam.position,
+                    time: sky_clock,
+                    wet: if rain_world(&cur_pal.world) { 1.0 } else { 0.0 },
+                    state,
+                    bounds: active_map_bounds(),
+                    flyers: &flyers,
+                },
+            );
+            for job in &jobs {
+                set_camera(&job.cam);
+                lit.wipe(job);
+                let sees = |min: Vec3, max: Vec3| job.sees(min, max);
+                if let Some(m) = &lit.solid {
+                    gl_use_material(m);
+                }
+                rocks.draw_visible(sees);
+                cliffs.draw_visible(sees);
+                for m in &bldg_meshes {
+                    m.draw_part(true, sees);
+                }
+                relief.draw_visible(sees);
+                place_field.cast(cam.position, vdist_mult, sees);
+                if voxel::active() {
+                    block_field.draw(cam.position, vdist_mult, false, sees);
+                }
+                if let Some(om) = &obstacle_mesh {
+                    let mut idx: [Vec<u32>; 2] = Default::default();
+                    for (oi, o) in obstacles.iter().enumerate() {
+                        if !o.tree && o.sp != Species::Boulder && !o.broken() && job.sees(o.p - Vec3::splat(o.r * 3.0), o.p + Vec3::splat(o.r * 3.0)) {
+                            om.push(oi, 0, &mut idx[(o.sp != Species::Crate) as usize]);
+                        }
+                    }
+                    for (v, idx) in om.verts.iter().zip(&idx) {
+                        if !idx.is_empty() {
+                            v.draw(idx);
+                        }
+                    }
+                }
+                if job.kind < 3 {
+                    for g in &gates {
+                        if job.sees(g.c - Vec3::splat(8.0), g.c + Vec3::splat(12.0)) {
+                            gate_shadow(g, |p| if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) });
+                        }
+                    }
+                }
+                if let Some(plants) = &scatter {
+                    let mut pick = nature::ScatterPick::default();
+                    for (oi, o) in obstacles.iter().enumerate() {
+                        let h = o.r * o.sp.height_k();
+                        let r = Vec3::splat(h.max(o.r * 3.0));
+                        if plants.has(o) && !o.broken() && job.sees(o.p - r, o.p + r) {
+                            plants.pick(oi, o, [0.0, 90.0, 90.0, 90.0][job.kind], &mut pick);
+                        }
+                    }
+                    plants.draw_boulders(&pick);
+                    if let Some(m) = &lit.leaf {
+                        gl_use_material(m);
+                    }
+                    plants.draw_trees(&mut pick);
+                }
+                gl_use_default_material();
+            }
+            if !jobs.is_empty() {
+                set_camera(&cam);
+            }
+            if lit.active() {
+                lit.bind();
+                if let Some(l) = &lit_looks {
+                    l.all().for_each(|m| lit.apply(m));
+                }
+            }
+        }
+        let gate_mat = &old_looks.fog;
+        let looks = if lit.active() { lit_looks.as_ref().unwrap_or(&old_looks) } else { &old_looks };
+        let (fog_mat, wall_mat, ground_mat, water_mat, sky_mat, foliage_mat) = (&looks.fog, &looks.wall, &looks.ground, &looks.water, &looks.sky, &looks.foliage);
         // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
         let sky_dome = build_sky(cam.position, &cur_pal);
         let draw_sky = || {
@@ -18074,12 +18359,8 @@ async fn main() {
         } else {
             1.0 / ground_tile_m(&cur_pal.world).max(1.0)
         };
-        let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist];
-        let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
-        // under water you see a few metres of murk
-        let (haze, fog_range) = if nature::in_water(&water, cam.position) { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
         let (boom_at, boom_col) = explosions.light(cam.position, set_night, boom::prefs().soft);
-        for (m, tag) in [(&fog_mat, 0.0), (&wall_mat, 0.0), (&ground_mat, terrain_tag)] {
+        for (m, tag) in [(&old_looks.fog, 0.0), (fog_mat, 0.0), (wall_mat, 0.0), (ground_mat, terrain_tag)] {
             let Some(m) = m else { continue };
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
@@ -18095,6 +18376,69 @@ async fn main() {
             m.set_uniform("DronePos", drone.pos);
             m.set_uniform("BoomAt", boom_at);
             m.set_uniform("BoomCol", boom_col);
+        }
+
+        // what windows and water mirror: the scenery once around, taken from
+        // over the start when a map or its light is new
+        if lit.wants_mirror() && scatter.is_some() && obstacle_mesh.is_some() {
+            let eye = active_pad().0 + Vec3::Y * 5.0;
+            lit.start_mirror();
+            for m in [fog_mat, wall_mat, ground_mat, foliage_mat].into_iter().flatten() {
+                m.set_uniform("CamPos", eye);
+                lit.apply(m);
+            }
+            let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: 0.0 };
+            for k in 0..4 {
+                let Some(c) = lit.mirror_cam(k, eye) else { break };
+                set_camera(&c);
+                let f = Frustum::from_matrix(c.matrix());
+                let sees = |min: Vec3, max: Vec3| f.sees_box(min, max);
+                if let Some(m) = ground_mat {
+                    gl_use_material(m);
+                }
+                relief.draw_visible(sees);
+                if let Some(m) = fog_mat {
+                    gl_use_material(m);
+                }
+                rocks.draw_visible(sees);
+                cliffs.draw_visible(sees);
+                if let Some(m) = wall_mat {
+                    gl_use_material(m);
+                }
+                for m in &bldg_meshes {
+                    m.draw_visible(sees);
+                }
+                place_field.draw(eye, vdist_mult, &light, &lit, None, sees);
+                if let Some(m) = blocks.of(true).filter(|_| voxel::active()) {
+                    lit.apply(m);
+                    m.set_uniform("CamPos", eye);
+                    m.set_uniform("FogRange", fog_range);
+                    gl_use_material(m);
+                    block_field.draw(eye, vdist_mult, false, sees);
+                }
+                if let (Some(plants), Some(fm)) = (&scatter, foliage_mat) {
+                    let mut pick = nature::ScatterPick::default();
+                    for (oi, o) in obstacles.iter().enumerate() {
+                        if o.tree && !o.broken() && f.sees(o.p + Vec3::Y * (o.r * o.sp.height_k() * 0.5), o.r * o.sp.height_k()) {
+                            plants.pick(oi, o, 90.0f32.max(o.p.distance(eye)), &mut pick);
+                        }
+                    }
+                    fm.set_uniform("FogRange", fog_range);
+                    fm.set_uniform("SunDir", cur_pal.sun);
+                    fm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
+                    fm.set_uniform("FolCfg", Vec4::new(0.0, 0.0, 3000.0, 1.0));
+                    gl_use_material(fm);
+                    plants.draw_trees(&mut pick);
+                }
+                gl_use_default_material();
+            }
+            set_camera(&cam);
+            lit.end_mirror();
+            lit.bind();
+            for m in [fog_mat, wall_mat, ground_mat, foliage_mat].into_iter().flatten() {
+                m.set_uniform("CamPos", cam.position);
+            }
+            looks.all().for_each(|m| lit.apply(m));
         }
 
         // ---- world ----
@@ -18129,9 +18473,12 @@ async fn main() {
         }
         relief.draw_near_first(cam.position, sees);
         let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: get_time() as f32 };
-        place_field.draw(cam.position, vdist_mult, &light, sees);
+        place_field.draw(cam.position, vdist_mult, &light, &lit, depth_mat.as_ref(), sees);
         block_field.update(&blocks.atlas, cam.position, cur_pal.sun, vdist_mult);
-        if let Some(m) = blocks.mat.as_ref().filter(|_| voxel::active()) {
+        if let Some(m) = blocks.of(lit.active()).filter(|_| voxel::active()) {
+            if lit.active() {
+                lit.apply(m);
+            }
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
             m.set_uniform("FogRange", fog_range);
@@ -18157,15 +18504,6 @@ async fn main() {
         // flash, all with view-distance LODs (issues #29/#31/#32)
         let obs_max_d = 1550.0 * vdist_mult;
         let obs_max_sq = obs_max_d * obs_max_d;
-        let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
-        if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
-            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
-        }
-        if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
-            scatter = Some(nature::ScatterMesh::new(
-                &obstacles, &cur_pal, &terrain, obstacle_gen, set_foliage, &foliage_tex, &cliff_tex,
-            ));
-        }
         let omesh = obstacle_mesh.as_ref().unwrap();
         let plants = scatter.as_ref().unwrap();
         obstacle_idx.iter_mut().for_each(Vec::clear);
@@ -18232,7 +18570,7 @@ async fn main() {
         }
         // vegetation (issue #184): shadows on the ground first, then trees,
         // bushes and the grass around the camera
-        if let Some(m) = &shadow_mat {
+        if let Some(m) = shadow_mat.as_ref().filter(|_| !lit.active()) {
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("Shade", vec2(if set_night { 0.25 } else { 0.55 }, nature::shadow_reach(set_foliage) * vdist_mult));
             gl_use_material(m);
@@ -18256,6 +18594,10 @@ async fn main() {
             relief: &relief_src.vertices,
             soil: soil_color(&cur_pal.world),
         };
+        if lit.active() && hedges_key != cur_pal.world {
+            hedges_key = cur_pal.world.clone();
+            hedges = places::hedges().into_iter().map(|m| StaticMesh::new(&Mesh { texture: Some(foliage_tex.clone()), ..m })).collect();
+        }
         if foliage_dirty {
             // a blast tore up the ground
             grass_field.clear();
@@ -18306,6 +18648,13 @@ async fn main() {
             bushes.draw_visible(|min, max| {
                 sees_swaying(min, max) && cam.position.distance(cam.position.clamp(min, max)) < bush_range
             });
+            if lit.active() && places::active() {
+                let far = [90.0f32, 140.0, 200.0, 300.0][set_foliage] * vdist_mult;
+                reach(far);
+                for m in hedges.iter() {
+                    m.draw_visible(|min, max| sees_swaying(min, max) && cam.position.distance(cam.position.clamp(min, max)) < far);
+                }
+            }
             if set_grass > 0 {
                 reach(nature::GRASS_DIST[set_grass]);
                 grass_field.draw(cam.position, set_grass, sees_swaying);
@@ -18571,7 +18920,7 @@ async fn main() {
         for m in &water_meshes {
             m.draw_visible(sees);
         }
-        if let Some(m) = &fog_mat {
+        if let Some(m) = gate_mat {
             gl_use_material(m);
         } else {
             gl_use_default_material();
@@ -19060,7 +19409,7 @@ async fn main() {
             let cam_fwd = (cam.target - cam.position).normalize();
             let align = glare_align(cam_fwd, cur_pal.sun);
             if align > 0.0 {
-                if let Some(mat) = &glare_mat {
+                if let Some(mat) = &looks.glare {
                     let sw = screen_width();
                     let sh = screen_height();
                     if let Some(sun_px) =
@@ -19437,6 +19786,14 @@ async fn main() {
             let mode_lbl = if drone.acro { "A C R O" } else { "A N G L" };
             let rpm_k = if is_wing(set_drone_class) { wing::wing(set_drone_class).rpm_k } else { 1.0 };
             hud_text(&format!("{mode_lbl}  RPM {}", (drone.rpm * rpm_k) as u32), wx, wy, 24.0, c);
+        }
+        if menu {
+            slow_note.1 = 0.0;
+        }
+        if slow_note.1 > 0.0 {
+            slow_note.1 -= dt;
+            let nw = measure_text(&slow_note.0, None, 22, 1.0).width;
+            hud_text(&slow_note.0, (sw - nw) * 0.5, sh * 0.26, 22.0, Color::new(1.0, 0.72, 0.25, (slow_note.1 / 0.5).clamp(0.0, 1.0)));
         }
         if !drone.armed && !menu && !drone.finished {
             let warn = if touch::on() { "THROTTLE DOWN, THEN TAP ARM".to_string() } else { format!("DISARMED · PRESS [{}] TO ARM", key_name(key_from_code(binds.arm))) };
@@ -20346,7 +20703,7 @@ async fn main() {
             if let Some(map) = map {
                 maps::draw_menu(menu_sub, map, &items);
             }
-            if (menu_sub, menu_sel) == (7, 14) {
+            if (menu_sub, menu_sel) == (7, 15) {
                 draw_text(&gpu::note(), 16.0, screen_height() - 54.0, 16.0, Color::new(0.45, 1.0, 0.6, 0.9));
             }
             // info screen
@@ -20968,6 +21325,12 @@ async fn main() {
                 std::thread::sleep(target - elapsed);
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(t) = &mut tour {
+            let built = block_field.built();
+            t.frame(&cur_pal.world, obstacles.len(), lit.loading() || built != tour_built);
+            tour_built = built;
+        }
         next_frame().await;
     }
 }
@@ -21177,6 +21540,14 @@ mod tests {
         assert!(migrated.contains(&"minimap".to_string()));
         assert!(migrated.contains(&"version".to_string()));
         assert!(!migrated.contains(&"wind".to_string()));
+    }
+
+    #[test]
+    fn a_light_chosen_in_an_older_file_is_not_lowered() {
+        for (js, auto) in [(r#"{"rt":3}"#, false), (r#"{"rt":2}"#, true), (r#"{"wind":1}"#, true), (r#"{"rt":3,"rt_auto":true}"#, true)] {
+            let (o, _) = migrate_opts(&mut serde_json::from_str(js).unwrap()).unwrap();
+            assert_eq!(o.rt_auto, Some(auto), "{js}");
+        }
     }
 
     #[test]

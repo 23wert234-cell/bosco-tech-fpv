@@ -603,6 +603,14 @@ impl Geo {
     pub fn upload(&self, tex: &Texture2D) -> Option<StaticRanges> {
         (!self.i.is_empty()).then(|| StaticRanges::new(&self.v, &self.i, Some(tex.clone())))
     }
+
+    /// Cards only, in meshes small enough for 16 bits.
+    pub fn meshes(&self) -> Vec<Mesh> {
+        self.v
+            .chunks(60_000)
+            .map(|v| Mesh { vertices: v.to_vec(), indices: self.i[..v.len() / 4 * 6].iter().map(|&i| i as u16).collect(), texture: None })
+            .collect()
+    }
 }
 
 fn rgba(c: [f32; 3], sway: f32) -> Color {
@@ -675,6 +683,54 @@ impl Geo {
         }
     }
 
+    /// A trunk or branch through `path`: grown, so it wavers a little, and with
+    /// `foot` it spreads into roots there. As it was drawn, unless `fine`.
+    fn limb(&mut self, path: &[(Vec3, f32)], sides: usize, tint: [f32; 3], sway: f32, foot: Option<f32>, detail: bool) {
+        if !fine() || !detail {
+            return self.tube(path, sides, CELL_BARK, tint, sway);
+        }
+        let s = path[0].0;
+        let mut line: Vec<(Vec3, f32)> = Vec::new();
+        for k in 0..path.len() - 1 {
+            let at = |i: isize| path[(k as isize + i).clamp(0, path.len() as isize - 1) as usize];
+            let (a, b, c, d) = (at(-1), at(0), at(1), at(2));
+            let n = if b.0.distance(c.0) > 6.0 * b.1 { 3 } else { 1 };
+            for i in 0..n {
+                let t = i as f32 / n as f32;
+                let q = (b.0 * 2.0 + (c.0 - a.0) * t + (a.0 * 2.0 - b.0 * 5.0 + c.0 * 4.0 - d.0) * t * t + (b.0 * 3.0 - a.0 - c.0 * 3.0 + d.0) * t * t * t) * 0.5;
+                let r = b.1 + (c.1 - b.1) * t;
+                let j = (k * 3 + i) as f32;
+                let off = Vec3::new(vn_hash(s.x + j, s.z, 1.7) - 0.5, 0.0, vn_hash(s.x, s.z + j, 4.1) - 0.5);
+                line.push((q + if i > 0 { off * b.1.max(0.04) * 1.3 } else { Vec3::ZERO }, r * (0.94 + 0.12 * vn_hash(s.z, j, s.x))));
+            }
+        }
+        line.push(path[path.len() - 1]);
+        let first = self.v.len();
+        let sides = if foot.is_some() { sides + 3 } else { sides };
+        self.tube(&line, sides, CELL_BARK, tint, sway);
+        if let Some(y) = foot {
+            let w = path[1].1;
+            for (i, v) in self.v[first..].iter_mut().enumerate() {
+                let c = line[i / (sides + 1)].0;
+                let low = (1.0 - (v.position.y - y) / (w * 3.2)).clamp(0.0, 1.0);
+                let a = (i % (sides + 1)) as f32 / sides as f32 * std::f32::consts::TAU;
+                let k = 1.0 + low * low * low * (0.16 + 0.26 * (a * 4.0 + s.x).cos());
+                v.position = c + (v.position - c) * k;
+            }
+        }
+    }
+
+    /// A card of leaves; at the edge of a crown two small ones that cross, for
+    /// one large one looks like a sheet of paper there.
+    fn spray(&mut self, c: Vec3, u: Vec3, v: Vec3, cell: (u32, u32), col: Color, n: Vec3, edge: bool) {
+        if !fine() || !edge {
+            return self.card(c, u, v, cell, col, n);
+        }
+        let out = u.cross(v).normalize_or(Vec3::Y) * u.length();
+        self.card(c, u * 0.62, v * 0.62, cell, col, n);
+        self.card(c, out * 0.60, v * 0.60, cell, col, n);
+    }
+
     /// leaf or bough that starts at `root` and bends down along its length
     fn bough(&mut self, root: Vec3, dir: Vec3, len: f32, half_w: f32, droop: f32, roll: f32, segs: usize, cell: (u32, u32), lo: [f32; 3], hi: [f32; 3], sway: f32) {
         let (u0, v0, u1, v1) = cell_uv(cell);
@@ -699,6 +755,14 @@ impl Geo {
 }
 
 // ---- trees ----
+
+/// Trees with bent, flared limbs and smaller leaves at the edge of the crown,
+/// for the light of light.rs. What stops a drone is the same either way.
+pub static FINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn fine() -> bool {
+    FINE.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Leaf cards per tree and how far the modelled trees reach, per quality tier.
 const TREE_CARDS: [usize; 4] = [34, 58, 92, 150];
@@ -729,6 +793,11 @@ fn leaf_color(sp: Species, pal: &Palette, h1: f32, h2: f32, age: f32) -> [f32; 3
     [base[0] * k + warm, base[1] * k + warm * 0.4, base[2] * k]
 }
 
+/// -0.5..0.5 beside the crown's own dice, which must keep their order.
+fn rng_free(p: Vec3, k: usize, i: usize) -> f32 {
+    vn_hash(p.x + k as f32 * 1.7, p.z + i as f32 * 3.3, 2.9) - 0.5
+}
+
 /// A high crown like a fan on many stems that part near the ground, with gaps
 /// one sees the sky through: `h` high, `wide` from the middle to the edge.
 fn fan_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: usize, detail: bool) {
@@ -746,7 +815,9 @@ fn fan_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: 
         let tip = p + d * wide * 0.80 * out + Vec3::Y * h * (0.93 - 0.36 * out.powi(3)) * rng.range(0.95, 1.0);
         let low = p + d * h * 0.02 + Vec3::Y * h * 0.10;
         let mid = p + d * wide * 0.42 * out + Vec3::Y * h * 0.42;
-        g.tube(&[(p - Vec3::Y * 0.5, w * 1.5), (low, w), (mid, w * 0.62), (mid.lerp(tip, 0.55), w * 0.34), (tip, w * 0.08)], if detail { 5 } else { 3 }, CELL_BARK, bark, 0.06);
+        let way = Vec3::new(rng_free(p, k, 1), 0.0, rng_free(p, k, 2)) * wide * 0.10;
+        let bent = |q: Vec3, s: f32| if fine() { q + way * s } else { q };
+        g.limb(&[(p - Vec3::Y * 0.5, w * 1.5), (low, w), (bent(mid, 1.0), w * 0.62), (bent(mid.lerp(tip, 0.55), -0.5), w * 0.34), (tip, w * 0.08)], if detail { 5 } else { 3 }, bark, 0.06, None, true);
         for t in [0.30, 0.62, 0.95] {
             let side = Vec3::new(rng.f() - 0.5, 0.25 * (rng.f() - 0.5), rng.f() - 0.5) * wide * 0.32;
             let c = mid.lerp(tip, t) + side + d * wide * 0.10 * out;
@@ -755,6 +826,10 @@ fn fan_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: 
             }
             lobes.push((c, wide * rng.range(0.19, 0.30)));
         }
+    }
+    if fine() {
+        // the stems part above one short foot
+        g.limb(&[(p - Vec3::Y * 0.5, w * 3.6), (p + Vec3::Y * h * 0.03, w * 3.0), (p + Vec3::Y * h * 0.10, w * 2.7), (p + Vec3::Y * h * 0.17, w * 1.6)], 7, bark, 0.0, Some(p.y), true);
     }
     let heart = p + Vec3::Y * h * 0.58;
     let size = wide * 0.150 * (240.0 / cards.max(1) as f32).powf(0.42).min(1.7);
@@ -769,7 +844,27 @@ fn fan_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: 
         let up = ((at.y - p.y) / h).clamp(0.0, 1.0);
         let col = leaf.map(|c| c * (0.52 + 0.52 * up) * rng.range(0.86, 1.16));
         let sz = size * rng.range(0.75, 1.2);
-        g.card(at, u * sz, v * sz, if k % 2 == 0 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.50), n);
+        let edge = ((at - heart) / Vec3::new(wide * 0.9, h * 0.40, wide * 0.9)).length() > 0.72;
+        g.spray(at, u * sz, v * sz, if k % 2 == 0 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.50), n, edge);
+    }
+}
+
+/// Twigs over one face of a clipped hedge, close enough to hide it.
+pub fn twigs(g: &mut Geo, q: [Vec3; 3], out: Vec3, area: f32, col: [f32; 3]) {
+    const EACH: f32 = 0.040;
+    let mut r = Rng::new((q[0].x * 331.7) as i32 as u32 ^ ((q[1].z * 157.3) as i32 as u32).rotate_left(11) ^ ((q[2].y * 911.0) as i32 as u32).rotate_left(21));
+    let n = (area / EACH + r.f()) as usize;
+    for _ in 0..n {
+        let (a, b) = (r.f().sqrt(), r.f());
+        let at = q[0] * (1.0 - a) + (q[1] * (1.0 - b) + q[2] * b) * a;
+        let dir = (out + Vec3::new(r.f() - 0.5, r.f() - 0.5, r.f() - 0.5) * 1.1).normalize_or(Vec3::Y);
+        let u = dir.cross(Vec3::new(r.f() - 0.5, 1.0, r.f() - 0.5)).normalize_or(Vec3::X);
+        let (s, c) = (r.f() * std::f32::consts::TAU).sin_cos();
+        let w = u.cross(dir);
+        let (u, w) = (u * c + w * s, w * c - u * s);
+        let size = r.range(0.16, 0.27);
+        let tone = r.range(0.95, 1.5);
+        g.card(at + out * r.range(-0.03, 0.05), u * size, w * size, if r.f() < 0.7 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col.map(|c| c * tone), 0.06), (out + dir * 0.6 + Vec3::Y * 0.2).normalize());
     }
 }
 
@@ -796,13 +891,13 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
             let bend = Vec3::new((h1 - 0.5) * r * 0.35, 0.0, (h2 - 0.5) * r * 0.35);
             let w = r * (0.13 + 0.05 * age);
             let fork = p + bend * 0.6 + Vec3::Y * r * 1.45;
-            let mut trunk = vec![(p - Vec3::Y * 0.8, w * 1.9), (p + Vec3::Y * r * 0.12, w * 1.35)];
+            let mut trunk = vec![(p - Vec3::Y * 0.8, w * if fine() { 1.45 } else { 1.9 }), (p + Vec3::Y * r * 0.12, w * if fine() { 1.2 } else { 1.35 })];
             if detail {
                 trunk.push((p + bend * 0.15 + Vec3::Y * r * 0.6, w));
             }
             trunk.push((fork, w * 0.80));
             trunk.push((p + bend + Vec3::Y * r * 2.7, w * 0.30));
-            g.tube(&trunk, sides, CELL_BARK, bark, 0.06);
+            g.limb(&trunk, sides, bark, 0.06, Some(p.y), detail);
             // crown: overlapping lobes, each on its own branch
             // tall and narrow, round, or wide and open
             let (tall, wide) = [(1.10, 0.74), (1.0, 0.95), (0.86, 1.04)][(h1 * 2.99) as usize];
@@ -818,7 +913,7 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
                 if detail || k < 3 {
                     let mid = fork.lerp(c, 0.55) - Vec3::Y * r * 0.08;
                     let from = fork - Vec3::Y * r * 0.25 * rng.f();
-                    g.tube(&[(from, w * 0.46), (mid, w * 0.28), (c, w * 0.10)], if detail { 5 } else { 3 }, CELL_BARK, bark, 0.10);
+                    g.limb(&[(from, w * 0.46), (mid, w * 0.28), (c, w * 0.10)], if detail { 5 } else { 3 }, bark, 0.10, None, detail);
                 }
             }
             let heart = p + bend + Vec3::Y * r * 2.35;
@@ -853,7 +948,7 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
                 let reach = [u + v, u - v, v - u, -u - v].map(|k| flat(at + k * sz).length()).into_iter().fold(0.0, f32::max);
                 let pull = flat(at).normalize_or_zero() * (reach - r * 2.2).clamp(0.0, flat(at).length());
                 let at = at - Vec3::new(pull.x, 0.0, pull.y);
-                g.card(at, u * sz, v * sz, if h1 > 0.5 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.32 + 0.25 * depth), n);
+                g.spray(at, u * sz, v * sz, if h1 > 0.5 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.32 + 0.25 * depth), n, depth > 0.86);
             }
         }
         Species::Pine => {
@@ -1046,7 +1141,7 @@ pub struct ScatterMesh {
     /// per obstacle: near, mid and far model (boulders use one)
     spans: Vec<[Span; 3]>,
     shade: Vec<Span>,
-    key: (u32, usize, Vec3),
+    key: (u32, usize, Vec3, bool),
 }
 
 pub fn build_scatter(obstacles: &[Obstacle], pal: &Palette, terr: &Terrain, tier: usize) -> (Geo, Geo, Geo, Vec<[Span; 3]>, Vec<Span>) {
@@ -1145,11 +1240,11 @@ pub struct ScatterPick {
 impl ScatterMesh {
     pub fn new(obstacles: &[Obstacle], pal: &Palette, terr: &Terrain, world_id: u32, tier: usize, tex: &Texture2D, rock: &Texture2D) -> Self {
         let (t, b, s, spans, shade) = build_scatter(obstacles, pal, terr, tier);
-        ScatterMesh { trees: Plants::new(t, tex), boulders: Plants::new(b, rock), shadows: Plants::new(s, tex), spans, shade, key: (world_id, tier, pal.sun) }
+        ScatterMesh { trees: Plants::new(t, tex), boulders: Plants::new(b, rock), shadows: Plants::new(s, tex), spans, shade, key: (world_id, tier, pal.sun, fine()) }
     }
 
     pub fn is_for(&self, world_id: u32, tier: usize, pal: &Palette) -> bool {
-        self.key == (world_id, tier, pal.sun)
+        self.key == (world_id, tier, pal.sun, fine())
     }
 
     pub fn has(&self, o: &Obstacle) -> bool {
@@ -1941,7 +2036,7 @@ void main() {
 }
 "#;
 
-pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
+pub fn load_water_material(noise: &Texture2D, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -1969,6 +2064,9 @@ pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
         textures: vec!["Noise".to_string()],
     };
     let vs = FOG_VS.replace("varying lowp vec2 uv", "varying highp vec2 uv");
+    if lit {
+        return crate::light::load(crate::light::Kind::Water, &vs, &WATER_FS.replace("//NOISE", NOISE_GLSL), params).inspect(|m| m.set_texture("Noise", noise.clone()));
+    }
     load_material(ShaderSource::Glsl { vertex: &vs, fragment: &WATER_FS.replace("//NOISE", NOISE_GLSL) }, params)
         .inspect(|m| m.set_texture("Noise", noise.clone()))
         .map_err(|e| eprintln!("water: material failed ({e:?})"))

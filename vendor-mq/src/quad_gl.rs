@@ -389,7 +389,7 @@ struct PipelinesStorage {
 }
 
 impl PipelinesStorage {
-    const MAX_PIPELINES: usize = 32;
+    const MAX_PIPELINES: usize = 64;
     const TRIANGLES_PIPELINE: GlPipeline = GlPipeline(0);
     const LINES_PIPELINE: GlPipeline = GlPipeline(1);
     const TRIANGLES_DEPTH_PIPELINE: GlPipeline = GlPipeline(2);
@@ -421,7 +421,7 @@ impl PipelinesStorage {
         };
 
         let mut storage = PipelinesStorage {
-            pipelines: Default::default(),
+            pipelines: [const { None }; Self::MAX_PIPELINES],
             pipelines_amount: 0,
         };
 
