@@ -1145,6 +1145,11 @@ trait Shape: Sync + Send {
         None
     }
     /// the tree here has leaves or blossom of a colour of its own
+    /// a tree with a crown like a fan: height, reach of the crown, how full it is
+    fn fan(&self, _x: f32, _z: f32) -> Option<(f32, f32, f32)> {
+        None
+    }
+
     fn bloom(&self, _x: f32, _z: f32) -> Option<[f32; 3]> {
         None
     }
@@ -2092,6 +2097,10 @@ pub fn turf(x: f32, z: f32) -> Option<Turf> {
 }
 
 /// The colour of the tree at a spot, if it has one of its own.
+pub fn fan(x: f32, z: f32) -> Option<(f32, f32, f32)> {
+    with(|p| p.plan.shape.fan(x, z)).flatten()
+}
+
 pub fn bloom(x: f32, z: f32) -> Option<[f32; 3]> {
     with(|p| p.plan.shape.bloom(x, z)).flatten()
 }
@@ -2570,7 +2579,7 @@ void main() {
                 c = mix(vec3(0.55, 0.47, 0.34), vec3(0.44, 0.40, 0.26), mid.x);
                 float dry = big.x * 0.35 + mid.z * 0.45 + nz(wpos.xz * 0.019).y * 0.30;
                 // (`turf` in campus.rs has the same sums for the blades)
-                vec3 lawn = mix(vec3(0.225, 0.315, 0.095), vec3(0.34, 0.355, 0.150), smoothstep(0.50, 0.98, dry));
+                vec3 lawn = mix(vec3(0.262, 0.318, 0.142), vec3(0.375, 0.365, 0.185), smoothstep(0.50, 0.98, dry));
                 vec3 wild = mix(vec3(0.24, 0.29, 0.11), vec3(0.47, 0.41, 0.24), smoothstep(0.30, 0.62, dry));
                 c = mix(c, wild, 0.80 * smoothstep(0.40, 0.58, mid.w * 0.55 + big.z * 0.45));
                 c *= 0.80 + 0.30 * fine.z;
@@ -3023,7 +3032,7 @@ void main() {
             frame *= 1.0 - open * (1.0 - step(abs(w.x), 0.04));
             open *= 1.0 - frame;
         } else if (style > 1.5) {
-            c *= 1.0 - 0.10 * step(0.985, fract(a / 3.05)) * close;
+            c *= 1.0 - 0.10 * step(0.985, fract(a / 3.05)) * close * (1.0 - wash);
         } else if (style > 0.5) {
             // the back of the halls: panels and wide steel doors
             c *= 1.0 - 0.16 * step(0.988, fract(a / 6.1)) * clamp(1.5 - d / 60.0, 0.0, 1.0);

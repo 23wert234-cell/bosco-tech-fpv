@@ -730,6 +730,50 @@ fn leaf_color(sp: Species, pal: &Palette, h1: f32, h2: f32, age: f32) -> [f32; 3
     [base[0] * k + warm, base[1] * k + warm * 0.4, base[2] * k]
 }
 
+/// A high crown like a fan on many stems that part near the ground, with gaps
+/// one sees the sky through: `h` high, `wide` from the middle to the edge.
+fn fan_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: usize, detail: bool) {
+    let mut rng = Rng::new((p.x * 91.7) as i32 as u32 ^ ((p.z * 57.3) as i32 as u32).rotate_left(16));
+    let bark = [0.62, 0.55, 0.48];
+    // the same number near and far, or the leaves of the missing ones would float
+    let stems = 11;
+    let w = h * 0.012;
+    let mut lobes = Vec::new();
+    for k in 0..stems {
+        let a = k as f32 * 2.39996;
+        // the ones in the middle go up, the outer ones lean out and stay lower
+        let out = ((k as f32 + 0.6) / stems as f32).sqrt();
+        let d = Vec3::new(a.cos(), 0.0, a.sin());
+        let tip = p + d * wide * 0.80 * out + Vec3::Y * h * (0.93 - 0.36 * out.powi(3)) * rng.range(0.95, 1.0);
+        let low = p + d * h * 0.02 + Vec3::Y * h * 0.10;
+        let mid = p + d * wide * 0.42 * out + Vec3::Y * h * 0.42;
+        g.tube(&[(p - Vec3::Y * 0.5, w * 1.5), (low, w), (mid, w * 0.62), (mid.lerp(tip, 0.55), w * 0.34), (tip, w * 0.08)], if detail { 5 } else { 3 }, CELL_BARK, bark, 0.06);
+        for t in [0.30, 0.62, 0.95] {
+            let side = Vec3::new(rng.f() - 0.5, 0.25 * (rng.f() - 0.5), rng.f() - 0.5) * wide * 0.32;
+            let c = mid.lerp(tip, t) + side + d * wide * 0.10 * out;
+            if detail {
+                g.tube(&[(mid.lerp(tip, t * 0.7), w * 0.26), (c, w * 0.06)], 3, CELL_BARK, bark, 0.10);
+            }
+            lobes.push((c, wide * rng.range(0.19, 0.30)));
+        }
+    }
+    let heart = p + Vec3::Y * h * 0.58;
+    let size = wide * 0.150 * (240.0 / cards.max(1) as f32).powf(0.42).min(1.7);
+    for k in 0..cards {
+        let (c, lr) = lobes[k % lobes.len()];
+        let dir = Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5).normalize_or(Vec3::Y);
+        let at = c + dir * lr * rng.range(0.25, 0.80);
+        let face = (dir + Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 1.3).normalize_or(Vec3::Y);
+        let u = face.cross(if face.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+        let v = u.cross(face);
+        let n = ((at - heart).normalize_or(Vec3::Y) + Vec3::Y * 0.35).normalize();
+        let up = ((at.y - p.y) / h).clamp(0.0, 1.0);
+        let col = leaf.map(|c| c * (0.52 + 0.52 * up) * rng.range(0.86, 1.16));
+        let sz = size * rng.range(0.75, 1.2);
+        g.card(at, u * sz, v * sz, if k % 2 == 0 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.50), n);
+    }
+}
+
 /// Tree models span the collision shape in `Obstacle::effective_radius`:
 /// bare trunk below, crown of radius ~r up to `height_k * r`.
 fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: bool) {
@@ -744,6 +788,10 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
     let sides = if detail { 7 } else { 4 };
     let tau = std::f32::consts::TAU;
     match o.sp {
+        Species::Broadleaf if crate::places::fan(p.x, p.z).is_some() => {
+            let (h, wide, fill) = crate::places::fan(p.x, p.z).unwrap_or((r * 3.6, r, 1.0));
+            fan_tree(g, p, (h, wide), leaf, (cards as f32 * 2.6 * fill) as usize, detail);
+        }
         Species::Broadleaf => {
             let bark = [0.95, 0.92, 0.88].map(|c| c * (0.80 + 0.3 * h2));
             let bend = Vec3::new((h1 - 0.5) * r * 0.35, 0.0, (h2 - 0.5) * r * 0.35);
@@ -929,6 +977,9 @@ fn impostor(g: &mut Geo, base: Vec3, r: f32, h: f32, sp: Species, col: [f32; 3],
 /// Outer-world scenery tree: the same side views the far LOD uses.
 pub fn outer_tree(g: &mut Geo, x: f32, y: f32, z: f32, r: f32, h: f32, sp: Species, pal: &Palette) {
     let h1 = vn_hash(x * 0.13, z * 0.17, 5.3);
+    if let (Some((h, wide, fill)), Some(leaf)) = (crate::places::fan(x, z), crate::places::bloom(x, z)) {
+        return fan_tree(g, Vec3::new(x, y, z), (h, wide), leaf, (240.0 * fill) as usize, true);
+    }
     let col = leaf_color(sp, pal, h1, vn_hash(x * 0.29, z * 0.11, 8.1), h1);
     impostor(g, Vec3::new(x, y, z), r, h, sp, col, h1 * 3.0);
 }

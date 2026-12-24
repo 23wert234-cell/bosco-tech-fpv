@@ -168,13 +168,22 @@ only: votes, menus and servers don't offer it for Kamikaze or Dogfight.
   and under trees, a nap on the turf of the field. Where it is dry is made up.
 - Fronts after photographs: the big hall, the tower beside the chapel, the
   gymnasium's side towards the courts, the long house at the courts with its
-  terrace, the gable ends of the three blocks, the tall windowless house, the open
+  terrace, the gable ends of the three blocks, the tall house of brick, the open
   way at the front building, the backs of the halls, the courts and the field.
   From photographs without measures, so parts of them can be half a metre off.
-  The other fronts are guessed, and so are most colours of roofs, cars, benches,
+- After stills of videos and a photograph all around the lawn: the yard at the fifth
+  hall (plaster, windows, hedges, awning), the garden behind the front building (wall
+  with the name of the school, pale fields between the windows, shrubs in pots), door
+  and windows of the tall house of brick, the gable ends of the three blocks, colours
+  and shapes of the trees around the lawn. Their ridges and the heights of the trees
+  follow the scan. Estimated: the other two yards, which are made like the first, and
+  how far the windows reach down. The wall with the name stands where the photograph
+  has a low pale wall of its size. Two trees of the big row stand in the way of the
+  race: their crowns can be seen but not hit, their stems are solid.
+- The other fronts are guessed, and so are most colours of roofs, cars, benches,
   lamps along the streets, two pylons far off, how far the wires sag and the panel of the scoreboard.
 - Only lettering that is there in reality: the big hall's front, the front building,
-  the white sign, the end zones and the red corner stripes; on which corner the
+  the wall in the garden, the white sign, the end zones and the red corner stripes; on which corner the
   stripes are is estimated for some halls.
 - Strings of bulbs, wires of the radio mast and nets of the hoops can be seen but
   not hit: nobody can see them in time at speed. Posts, hoops and the mast are solid.

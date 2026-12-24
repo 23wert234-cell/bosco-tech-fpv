@@ -1,6 +1,8 @@
 //! A high school: low houses around a lawn, halls in steps, a football field
 //! with a track, and baseball. Modelled on a real campus from open data, see
 //! docs/PLACES.md. x points east, z south, in metres.
+#[path = "campus/garden.rs"]
+mod garden;
 #[path = "campus/halls.rs"]
 mod halls;
 #[path = "campus/street.rs"]
@@ -499,19 +501,57 @@ fn sign(b: &mut Build, p: [Vec3; 4], (x0, y0, x1, y1): (f32, f32, f32, f32), dec
 const ROOFS: [[f32; 3]; 7] = [[0.42, 0.35, 0.29], [0.36, 0.33, 0.31], [0.50, 0.42, 0.34], [0.58, 0.33, 0.23], [0.47, 0.42, 0.37], [0.60, 0.56, 0.50], [0.80, 0.79, 0.76]];
 
 /// Trees with leaves or blossom of their own colour, as in the photographs:
-/// middle, reach, colour. Jacarandas in purple, then two reds and yellows.
-const BLOOM: [(Vec2, f32, [f32; 3]); 10] = [
+/// middle, reach, colour. Jacarandas in purple, then the reds, the ones that
+/// turn, and the big ones around the lawn.
+const BLOOM: [(Vec2, f32, [f32; 3]); 31] = [
     (v(160.5, -132.0), 5.5, PURPLE),
     (v(173.0, -125.5), 5.5, PURPLE),
     (v(186.0, -119.5), 4.5, PURPLE),
     (v(-171.0, 37.0), 4.0, PURPLE),
-    (v(156.5, -41.5), 2.0, [0.56, 0.21, 0.08]),
-    (v(177.5, -77.5), 1.5, [0.60, 0.24, 0.07]),
-    (v(173.5, -79.5), 1.5, [0.56, 0.38, 0.08]),
-    (v(169.5, -70.5), 2.5, [0.46, 0.40, 0.12]),
-    (v(75.5, 59.5), 3.0, [0.52, 0.42, 0.12]),
-    (v(84.5, 60.5), 2.0, [0.56, 0.42, 0.11]),
+    (v(156.5, -41.5), 1.2, [0.53, 0.24, 0.16]),
+    (v(160.5, -36.5), 1.2, [0.55, 0.26, 0.16]),
+    (v(166.5, -96.5), 1.2, [0.52, 0.22, 0.14]),
+    (v(169.5, -69.5), 1.2, [0.50, 0.23, 0.17]),
+    (v(173.5, -72.5), 1.2, [0.48, 0.24, 0.17]),
+    (v(169.5, -72.5), 1.2, [0.38, 0.28, 0.16]),
+    (v(173.5, -79.5), 1.2, [0.43, 0.22, 0.16]),
+    (v(177.5, -77.5), 1.2, [0.40, 0.26, 0.17]),
+    (v(156.5, -107.5), 1.2, [0.37, 0.31, 0.16]),
+    (v(159.5, -104.5), 1.2, [0.50, 0.25, 0.16]),
+    (v(163.5, -104.5), 1.2, [0.46, 0.29, 0.16]),
+    (v(170.5, -102.5), 1.2, [0.38, 0.29, 0.16]),
+    (v(175.5, -97.5), 1.2, [0.37, 0.33, 0.19]),
+    (v(182.5, -63.5), 1.2, [0.28, 0.26, 0.16]),
+    (v(194.5, -59.5), 1.2, [0.53, 0.46, 0.28]),
+    (v(181.5, -31.5), 1.2, [0.45, 0.40, 0.31]),
+    (v(164.5, 1.5), 1.2, [0.44, 0.41, 0.31]),
+    (v(148.5, -5.5), 1.2, [0.28, 0.28, 0.20]),
+    (FAR, 1.2, [0.37, 0.35, 0.23]),
+    (ROW[0], 1.5, [0.45, 0.37, 0.19]),
+    (ROW[1], 1.5, [0.41, 0.37, 0.18]),
+    (ROW[2], 1.5, [0.49, 0.40, 0.24]),
+    (ROW[3], 1.5, [0.47, 0.40, 0.22]),
+    (ROW[4], 1.5, [0.54, 0.43, 0.17]),
+    (ROW[5], 1.5, [0.23, 0.24, 0.15]),
+    (v(75.5, 59.5), 3.0, [0.58, 0.41, 0.12]),
+    (v(84.5, 60.5), 2.0, [0.67, 0.50, 0.13]),
 ];
+/// Crowns like a fan, by the photographs; heights as in the scan: middle,
+/// height, reach, how full of leaves.
+const FANS: [(Vec2, f32, f32, f32); 10] = [
+    (ROW[0], 16.3, 5.3, 0.75),
+    (ROW[1], 17.6, 6.6, 1.0),
+    (ROW[2], 16.6, 6.2, 0.7),
+    (ROW[3], 20.6, 7.2, 0.9),
+    (ROW[4], 17.8, 7.2, 1.0),
+    (ROW[5], 16.8, 6.6, 1.1),
+    (FAR, 17.6, 8.4, 1.25),
+    (v(194.5, -59.5), 17.0, 6.6, 0.55),
+    (v(181.5, -31.5), 20.7, 5.6, 0.5),
+    (v(164.5, 1.5), 21.4, 5.6, 0.6),
+];
+/// the wide one at the end of the lawn
+const FAR: Vec2 = v(141.8, -102.6);
 const PURPLE: [f32; 3] = [0.47, 0.38, 0.62];
 
 /// The row of big trees along the lawn, and the cypresses at the big hall.
@@ -626,10 +666,14 @@ impl Shape for Campus {
         let t = smooth(0.50, 0.98, dry);
         // worn through to the earth in places
         let bare = smooth(0.66, 0.72, nz(mid, 1) * 0.6 + nz(big, 1) * 0.4);
-        let color = blend(blend([0.225, 0.315, 0.095], [0.34, 0.355, 0.150], t), [0.42, 0.33, 0.20], bare);
+        let color = blend(blend([0.262, 0.318, 0.142], [0.375, 0.365, 0.185], t), [0.42, 0.33, 0.20], bare);
         let outfield = z > 60.0 && x < 108.0;
         let (blade, cover, uneven) = if outfield { (0.035, 1.0 - 0.15 * t, 0.15) } else { (0.060, (1.0 - 0.25 * t) * (1.0 - 0.8 * bare), 0.25) };
         Some(Turf { cover: cover.max(long), blade: mix(blade, 0.13, long), uneven: mix(uneven, 1.0, long), color })
+    }
+
+    fn fan(&self, x: f32, z: f32) -> Option<(f32, f32, f32)> {
+        FANS.iter().find(|f| f.0.distance(vec2(x, z)) < 0.7).map(|f| (f.1, f.2, f.3))
     }
 
     fn bloom(&self, x: f32, z: f32) -> Option<[f32; 3]> {
@@ -793,12 +837,16 @@ pub fn plan() -> Plan {
     for (k, t) in floats(&j["trees"]).chunks_exact(4).enumerate() {
         let (q, h, wide) = (vec2(t[0], t[1]), t[2].clamp(3.0, 28.0), t[3]);
         // the first of the big row leans: its trunk is where the photograph has it
-        let q = if q.distance(ROW[0]) < 1.8 { ROW[0] } else { q };
+        let q = if q.distance(ROW[0]) < 1.8 { ROW[0] } else if q.distance(FAR) < 2.0 { FAR } else { q };
         let r = hash3(k as i32, 1, 5);
         // tall with a small crown: a palm; wide or low: a leafy tree
         let slim = kinds.get(k) == Some(&b'2');
         // the cypresses beside the big hall are built, see `halls::cypresses`
         if [v(44.5, 47.5), v(42.5, 51.5), v(38.5, 59.5), v(30.5, 75.5)].iter().any(|c| c.distance(q) < 0.8) {
+            continue;
+        }
+        // and so are two plants in a yard, see `garden::yards`
+        if [v(80.5, -88.5), v(89.5, -93.5)].iter().any(|c| c.distance(q) < 0.8) {
             continue;
         }
         let sp = if slim { Species::Pine } else if h > 8.0 && wide < 1.9 { Species::Palm } else if h > 15.0 && r < 0.12 && q.length() > 260.0 { Species::Pine } else { Species::Broadleaf };
@@ -810,6 +858,11 @@ pub fn plan() -> Plan {
         near.push((q.distance(vec2(40.0, -10.0)), (p, rad, sp)));
     }
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // the race goes through the crowns of these two: only to look at; their
+    // stems are built, see `halls::terrace`
+    for t in [ROW[3], ROW[4]] {
+        woods.push((Vec3::new(t.x, ground(t.x, t.y) - 0.15, t.y), 5.0, 18.0, Species::Broadleaf));
+    }
     for (_, (p, r, sp)) in near.split_off(near.len().min(900)) {
         woods.push((p, r, r * sp.height_k(), sp));
     }
@@ -994,12 +1047,15 @@ fn school(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Value
         Hall { foot, eave: foot + 3.6, slab: 0.32, over: 0.1, wall: PLASTER, style: LONG, roof: [0.86, 0.82, 0.73] }.build(b, &p);
         halls::awnings(b, p[3], p[0], ground);
     }
+    garden::yards(b, &halls, ground);
+    garden::garden(b, ground);
+    garden::around(b, &shape("north"), ground);
     halls::stripes(b, &halls, ground);
     Hall { foot: 8.9, eave: 12.5, slab: 0.32, over: 0.8, wall: PLASTER, style: GLASS, roof: [0.86, 0.82, 0.73] }.build(b, &shape("row3"));
     // three blocks with an uneven gable towards the lawn
-    halls::block(b, [v(162.4, -69.4), v(198.0, -51.3), v(188.1, -32.2), v(152.7, -50.2)], 8.2, [12.1, 12.7, 11.7], ground);
-    halls::block(b, [v(147.4, -40.0), v(180.8, -23.0), v(170.1, -1.9), v(136.7, -18.9)], 7.9, [11.8, 12.35, 11.5], ground);
-    halls::block(b, [v(131.9, -9.9), v(167.4, 8.3), v(157.5, 27.4), v(122.1, 9.3)], 7.6, [11.4, 12.05, 11.2], ground);
+    halls::block(b, [v(162.4, -69.4), v(198.0, -51.3), v(188.1, -32.2), v(152.7, -50.2)], 8.2, [11.72, 12.58, 11.72], (0.484, 1.1, &[(0.70, 1.25)]), ground);
+    halls::block(b, [v(147.4, -40.0), v(180.8, -23.0), v(170.1, -1.9), v(136.7, -18.9)], 7.9, [11.42, 12.30, 11.42], (0.55, 0.85, &[(0.673, 0.85), (0.82, 0.32)]), ground);
+    halls::block(b, [v(131.9, -9.9), v(167.4, 8.3), v(157.5, 27.4), v(122.1, 9.3)], 7.6, [11.12, 12.03, 11.12], (0.55, 0.85, &[(0.673, 0.85), (0.82, 0.32)]), ground);
     for (foot, top, p) in [
         (8.2, 12.0, [v(198.0, -51.3), v(201.5, -58.0), v(209.8, -53.8), v(192.0, -18.7), v(183.5, -23.0), v(188.1, -32.2)]),
         (7.6, 11.4, [v(167.4, 8.3), v(171.0, 1.4), v(179.4, 5.7), v(161.3, 40.9), v(152.9, 36.6), v(157.5, 27.4)]),
