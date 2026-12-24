@@ -693,7 +693,8 @@ enum Mat {
     /// 0 for classrooms, 100 workshops, 200 no windows, 300 brick offices, 400
     /// high windows, 500 a screen of patterned blocks, 600 bare
     /// brick, 700 smooth plaster, 800 plaster over brick with small windows, 900
-    /// tall panels
+    /// tall panels, 1000 tall dark bays, 1100 plaster over brick, 1200 the same
+    /// with a row of windows
     Front = 7,
     /// chain link; uv in metres, 1000 higher for black netting
     Net = 8,
@@ -2474,7 +2475,7 @@ void main() {
                 c = mix(vec3(0.55, 0.47, 0.34), vec3(0.44, 0.40, 0.26), mid.x);
                 float dry = big.x * 0.35 + mid.z * 0.45 + nz(wpos.xz * 0.019).y * 0.30;
                 // (`turf` in campus.rs has the same sums for the blades)
-                vec3 lawn = mix(vec3(0.18, 0.255, 0.095), vec3(0.32, 0.325, 0.165), smoothstep(0.46, 0.90, dry));
+                vec3 lawn = mix(vec3(0.19, 0.315, 0.080), vec3(0.31, 0.345, 0.135), smoothstep(0.50, 0.98, dry));
                 vec3 wild = mix(vec3(0.24, 0.29, 0.11), vec3(0.47, 0.41, 0.24), smoothstep(0.30, 0.62, dry));
                 c = mix(c, wild, 0.80 * smoothstep(0.40, 0.58, mid.w * 0.55 + big.z * 0.45));
                 c *= 0.80 + 0.30 * fine.z;
@@ -2509,7 +2510,6 @@ void main() {
                     float red = f.y < -65.0 ? step(length(f - vec2(0.0, -64.0)), 15.6) : step(abs(f.y - 63.3), 0.70) * step(-25.0, f.x) * step(f.x, 20.0);
                     red = max(red, step(abs(f.x - 28.7), f.y > -8.0 ? 0.70 : 0.35) * step(-43.0, f.y) * step(f.y, 42.0));
                     g = mix(g, vec3(0.52, 0.17, 0.13) * (0.9 + 0.2 * fine.x), red);
-                    g = mix(g, slab, step(abs(f.x - 28.0), 1.7) * step(abs(a.y - 48.0), 4.0));
                     if (a.x < 26.3 && a.y < 56.75) {
                         float edge = max(smoothstep(24.40 - w, 24.40, a.x), smoothstep(54.86 - w, 54.86, a.y));
                         if (a.y > 45.72) {
@@ -2530,6 +2530,20 @@ void main() {
                         }
                         g = mix(g, white, max(edge, 1.0 - smoothstep(0.05, 0.05 + w, abs(a.y - 45.72))));
                     }
+                    // lines of other games: a gold one around the border, a box in
+                    // gold, a pitch in light blue
+                    float thin = 0.05 + w * 0.5;
+                    float gold = 1.0 - smoothstep(thin, thin + w, abs(max(a.x - 26.37, a.y - 56.82)));
+                    gold = max(gold, (1.0 - smoothstep(0.05, 0.05 + w, abs(max(a.x - 18.0, 36.0 - a.y)))) * step(a.y, 54.86));
+                    float blue = 1.0 - smoothstep(0.05, 0.05 + w, abs(max(a.x - 27.3, a.y - 50.0)));
+                    blue = max(blue, (1.0 - smoothstep(0.05, 0.05 + w, abs(max(a.x - 9.2, 44.5 - a.y)))) * step(a.y, 50.0));
+                    g = mix(g, vec3(0.20, 0.50, 0.66), blue * 0.9);
+                    g = mix(g, vec3(0.80, 0.52, 0.12), gold * 0.9);
+                    // pits of sand in a curb
+                    vec2 pit = abs(vec2(f.x - 28.9, a.y - 48.0));
+                    float curb = max(pit.x - 1.25, pit.y - 3.75);
+                    vec3 sand = mix(vec3(0.55, 0.48, 0.38), vec3(0.68, 0.61, 0.50), mid.y) * (0.84 + 0.3 * grit.x);
+                    if (curb < 0.25) g = curb < 0.0 ? sand : slab;
                     c = mix(g, lane, smoothstep(31.0 - w, 31.0 + w, round));
                     c = mix(c, vec3(0.62, 0.61, 0.57), (1.0 - smoothstep(0.08, 0.08 + w, abs(round - 31.0))));
                     c = mix(c, mix(lawn, vec3(0.50, 0.44, 0.31), 0.5) * (0.8 + 0.3 * fine.z), smoothstep(39.2, 40.2, round + mid.y * 0.6));
@@ -2629,13 +2643,19 @@ void main() {
         // letters: white on slate, or paint on the ground
         vec4 t = texture2D(Signs, uv);
         float ink = smoothstep(0.35, 0.65, t.r);
-        if (N.y > 0.5) {
+        if (uv.y > 1.5) {
+            // the emblem: its three colours and its outline lie side by side
+            vec2 q = vec2(uv.x * 250.0 + 3.0, (uv.y - 2.0) * 252.0 + 2.0) / 1024.0;
+            if (texture2D(Signs, q + vec2(0.75, 0.0)).b < 0.5) discard;
+            c = vec3(texture2D(Signs, q).b, texture2D(Signs, q + vec2(0.25, 0.0)).b, texture2D(Signs, q + vec2(0.5, 0.0)).b);
+        } else if (N.y > 0.5) {
             if (ink < 0.5) discard;
             c = vec3(0.86, 0.87, 0.85);
         } else {
             vec3 back = uv.y < 0.125 ? vec3(0.07, 0.09, 0.13) : vec3(0.20, 0.25, 0.29);
             if (uv.x > 0.65 && uv.y > 0.377 && uv.y < 0.492) back = vec3(0.60, 0.07, 0.09);
-            c = mix(back, uv.y > 0.0625 && uv.y < 0.125 ? vec3(0.80, 0.62, 0.30) : vec3(0.93, 0.92, 0.86), ink);
+            if (uv.x < 0.25 && uv.y > 0.377 && uv.y < 0.492) { back = vec3(0.88, 0.88, 0.86); ink *= 0.92; }
+            c = mix(back, back.x > 0.8 ? vec3(0.05) : uv.y > 0.0625 && uv.y < 0.125 && uv.x > 0.2 && uv.x < 0.8 ? vec3(0.80, 0.62, 0.30) : vec3(0.93, 0.92, 0.86), ink);
             glow = ink * Cfg.y * 0.7;
         }
         bump *= 0.05;
@@ -2657,7 +2677,24 @@ void main() {
         float open = 0.0;
         float frame = 0.0;
         vec3 pane = vec3(0.09, 0.12, 0.15);
-        if (style > 8.5) {
+        if (style > 10.5) {
+            // cream plaster over a foot of red brick
+            float row = floor(y / 0.075);
+            vec2 e = abs(fract(vec2(a / 0.215 + 0.5 * mod(row, 2.0), y / 0.075)) - 0.5);
+            float joint = max(step(0.47, e.x), step(0.42, e.y)) * clamp(1.5 - d / 16.0, 0.0, 1.0);
+            c = mix(c, mix(vec3(0.52, 0.23, 0.16), vec3(0.58, 0.53, 0.48), joint * 0.6) * (0.85 + 0.3 * fine.w), step(y, 1.0));
+            if (style > 11.5) {
+                float x = fract(a / 6.4) * 6.4 - 3.2;
+                float bar = step(0.95, fract(a / 1.07));
+                open = step(abs(y - 2.15), 0.62) * step(abs(x), 2.1) * (1.0 - bar);
+                frame = step(abs(y - 2.15), 0.70) * step(abs(x), 2.18) - open;
+            }
+        } else if (style > 9.5) {
+            // tall dark windows between piers of plaster
+            float x = abs(fract(a / 3.4) - 0.5) * 3.4;
+            open = step(x, 1.12) * step(3.9, y) * step(y, 9.7) * (1.0 - step(abs(fract(y / 1.95) - 0.5), 0.02));
+            c *= 1.0 - 0.12 * step(1.12, x) * step(x, 1.20);
+        } else if (style > 8.5) {
             // tall smooth panels, slim dark red joints between them
             float x = abs(fract(a / 5.4) - 0.5) * 5.4;
             c *= 1.0 - 0.10 * smoothstep(0.45, 0.75, nz(vec2(a * 0.11, y * 0.013)).x);
@@ -2715,12 +2752,9 @@ void main() {
         } else if (style > 1.5) {
             c *= 1.0 - 0.10 * step(0.985, fract(a / 3.05)) * close;
         } else if (style > 0.5) {
-            // workshops: panels, a band of high windows, wide steel doors
+            // the back of the halls: panels and wide steel doors
             c *= 1.0 - 0.16 * step(0.988, fract(a / 6.1)) * clamp(1.5 - d / 60.0, 0.0, 1.0);
             float x = fract(a / 12.2) * 12.2 - 6.1;
-            float bar = step(0.94, fract(a / 1.22));
-            open = step(abs(y - 3.95), 0.42) * step(abs(x), 5.2) * (1.0 - bar);
-            frame = step(abs(y - 3.95), 0.50) * step(abs(x), 5.28) - open;
             float door = step(abs(x), 1.9) * step(y, 3.05) * step(0.4, nz(vec2(floor(a / 12.2) * 0.37, 0.21)).y);
             c = mix(c, vec3(0.42, 0.46, 0.50) * (0.88 + 0.16 * step(0.5, fract(y * 4.0))), door);
         } else {
@@ -2852,6 +2886,17 @@ fn signs_image() -> Image {
     if sheet.width == 1024 && sheet.height == 1024 {
         for (p, g) in sheet.bytes.chunks_exact_mut(4).zip(blades_image()) {
             p[1] = g;
+            p[2] = 0;
+        }
+        // blue has the emblem, one colour beside the other, then its outline
+        let emblem = std::fs::read("data/places/CollegeCampus_emblem.png").ok().and_then(|b| Image::from_file_with_format(&b, None).ok());
+        if let Some(e) = emblem.filter(|e| e.width <= 250 && e.height <= 252) {
+            for (i, p) in e.bytes.chunks_exact(4).enumerate() {
+                let (x, y) = (i % e.width as usize + 3, i / e.width as usize + 2);
+                for (k, v) in p.iter().enumerate() {
+                    sheet.bytes[(y * 1024 + k * 256 + x) * 4 + 2] = *v;
+                }
+            }
         }
     }
     sheet

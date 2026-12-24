@@ -219,7 +219,7 @@ fn masts(b: &mut Build, high: f32, line: &[Vec2], ground: Height) {
 }
 
 /// A thin bar between two points.
-fn strut(b: &mut Build, p: Vec3, q: Vec3, r: f32, col: [f32; 3]) {
+pub fn strut(b: &mut Build, p: Vec3, q: Vec3, r: f32, col: [f32; 3]) {
     let d = (q - p).normalize_or(Vec3::Y);
     let side = if d.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
     let (u, w) = (d.cross(side).normalize() * r, d.cross(d.cross(side)).normalize() * r);

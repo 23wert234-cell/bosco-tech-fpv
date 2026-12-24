@@ -11323,6 +11323,9 @@ fn load_foliage_material() -> Option<Material> {
                 BlendFactor::Value(BlendValue::SourceAlpha),
                 BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
             )),
+            // the picture stays opaque where leaves fade out, or the sky shows
+            // through when it is scaled to the screen
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
             ..Default::default()
         },
         uniforms: vec![
