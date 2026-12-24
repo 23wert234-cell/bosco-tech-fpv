@@ -21,7 +21,23 @@ What you get:
 - Dogfights, online or against bots of four levels
 - First-person FPV camera plus chase camera; acro and angle flight
 - A calibration screen at first launch for gamepads and FPV radios
-- Sound from the original game: menu music, propeller, wind, impacts
+- Synthesized menu music, propeller, wind, impacts and race signals
+
+**Asset rights:** [Inventory and credits](docs/ASSETS.md). Legacy maps,
+placements, courses and some tuning values still come from TRYP FPV.
+Commercial redistribution is unresolved. Earlier development rounds below
+record historical extractions; the current tree replaces those sounds and
+textures and removes the unused UE interface exports. Rendered previews
+still depict their respective maps.
+
+From the repository root use `python3 -I tools/own_audio.py` and
+`python3 -I tools/own_materials.py` (NumPy, Pillow) to regenerate the audio,
+signs and materials. The latter uses the CC0 ambientCG sources credited below.
+Run `python3 -I tools/test_assets.py` to check inventory coverage.
+`python3 -I tools/check_audio.py OUTPUT` writes a local listening page,
+RMS and peak levels, spectral plots and loop checks for the new sounds.
+The native mixer reads PCM16; the website uses browser decoding of FLAC
+or WAV for these clips. Check the mix by ear on both platforms.
 
 ![All aircraft](docs/drones/all.jpg)
 

@@ -1,5 +1,5 @@
 // BOSCO TECH FPV — a spinoff of TRYP FPV, rebuilt from scratch in Rust
-// (original game assets extracted from TRYP_FPV.rar).
+// (legacy map data extracted from TRYP_FPV.rar).
 // No engine framework: macroquad renders, everything else is hand-rolled:
 // Mode 2 radio (keyboard + gamepad), Acro/Angle flight with motor spool and
 // battery sag, FPV camera, gates, HUD.
@@ -997,7 +997,7 @@ fn shade(c: [u8; 4], k: f32, tint: [f32; 3]) -> [u8; 4] {
     [f(c[0], tint[0]), f(c[1], tint[1]), f(c[2], tint[2]), c[3]]
 }
 
-/// Real ground surface per world, decoded out of the original paks (see
+/// Generated surfaces per world (see
 /// README). Worlds without their own pack share the nearest biome surface;
 /// Block World has none.
 const GROUND_TEX: &[(&str, &str)] = &[
@@ -1404,7 +1404,7 @@ const ANGLE_MAX: f32 = 55f32.to_radians();
 #[cfg(test)]
 const DEADZONE: f32 = 0.05;
 const EXPO_LEVELS: [f32; 5] = [0.1, 0.2, 0.3, 0.4, 0.5];
-// six steps down to 10%: the ported original recordings are much hotter
+// six steps down to 10%: the generated flight loops are much hotter
 // than the synths they replaced, so the bottom of the range had to move
 const AUDIO_LEVELS: [f32; 6] = [0.1, 0.2, 0.35, 0.55, 0.8, 1.0];
 const VOL_LEVELS: [f32; 7] = [0.0, 0.1, 0.2, 0.35, 0.55, 0.8, 1.0];
@@ -2024,15 +2024,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
 /// long on purpose: every ALSA/device resampler leaves a one-sample phase
 /// jump at each buffer rewind, and on a 0.5 s loop that tick was audible
 /// twice a second; at 4 s it is a non-event.
-/// The original's propeller recordings (SoundWaves/Propellers/*.ubulk) live
-/// in UE5 FAudioSeekFreeData chunks we cannot decode - "SEEK" magic, 178
-/// chunks, no Ogg/Opus/RIFF magic anywhere, and the payload reads as iid
-/// noise at every offset - so this is a synthesized propeller loop instead:
-/// band-shaped noise for the blade wash plus whole-cycle-quantized
-/// blade-pass tones and a rumble, all integer cycles in 4 s so the loop
-/// closes seamlessly. A single noise-based loop replaces the old
-/// four-sine-bin crossfade, whose beating read as "ringing" whenever the
-/// throttle moved.
 /// Wind layer (issue #5, item 3): a 6 s seamless loop of low, gusty air
 /// noise, mixed under the prop loop with its volume driven by airspeed.
 /// Fully synthesized. Two lowpasses band it to ~60-700 Hz; the gust swell
@@ -2214,9 +2205,8 @@ fn decode_wav_mono(bytes: &[u8]) -> Option<(u32, Vec<f32>)> {
     Some((sr, out))
 }
 
-/// Continuous MetaSound-style pitch and fader gains for the original game's
-/// `Prop_5p_4k` (`prop_5p4k.wav`) and `Prop_iFlight_Engine_2207_1800kv_6s_1800RPM`
-/// (`prop_iflight_1800rpm.wav`) loops. Returns `(prop_pitch, prop_gain, eng_pitch, eng_gain)`.
+/// Continuous pitch and gain for the synthesized rotor and motor layers.
+/// Returns (prop_pitch, prop_gain, eng_pitch, eng_gain).
 fn prop_rpm_pitch_and_gains(rpm_frac: f32, vis_scale: f32, damaged: bool, t: f32) -> (f32, f32, f32, f32) {
     let rf = rpm_frac.clamp(0.0, 1.15);
     let size_pitch = (1.0 / vis_scale.powf(0.28)).clamp(0.80, 1.22);
@@ -13605,7 +13595,7 @@ async fn main() {
     let foliage_img = later(nature::atlas_image);
     let [end_tex, big_tex, cliff_tex, cliff_snow] =
         ["assets/end_gate.png", "assets/big_gate.png", "assets/cliff_wall.png", "assets/cliff_snow.png"].map(texture_later);
-    let music = later(|| std::fs::read("assets/orig/music_menu.wav").unwrap_or_else(|_| make_music()));
+    let music = later(|| std::fs::read("assets/audio/music_menu.wav").unwrap_or_else(|_| make_music()));
     let rain = later(make_rain);
     let wall_tex = facade::Surfaces::load();
     let ambience = [
@@ -13694,29 +13684,25 @@ async fn main() {
     for t in [&cliff_tex, &cliff_snow] {
         set_repeat(t);
     }
-    // motor audio: directly load the original game's decoded 5" prop loop
-    // (prop_5p4k.wav) and iFlight 2207 1800kV motor loop (prop_iflight_1800rpm.wav)
-    // and drive them with real-time continuous pitch shifting in quad-snd,
-    // matching UE5's MSS_Propeller_5p1 MetaSound without comb-filtering or synth buzz.
-    let prop = match macroquad::audio::load_sound("assets/orig/prop_5p4k.wav").await {
+    // motor audio: directly load the synthesized rotor loop
+    // and drive both layers with continuous pitch shifting.
+    let prop = match macroquad::audio::load_sound("assets/audio/rotor.wav").await {
         Ok(s) => Some(s),
         Err(_) => {
-            eprintln!("audio: orig prop_5p4k.wav missing, falling back to synth");
+            eprintln!("audio: rotor.wav missing, falling back to synth");
             macroquad::audio::load_sound_from_bytes(&make_prop()).await.ok()
         }
     };
-    let prop_engine = macroquad::audio::load_sound("assets/orig/prop_iflight_1800rpm.wav")
+    let prop_engine = macroquad::audio::load_sound("assets/audio/motor.wav")
         .await
         .ok();
     if prop.is_some() {
         eprintln!(
-            "prop: original TRYP FPV continuous-pitch audio loaded (engine={})",
+            "prop: synthesized continuous-pitch audio loaded (engine={})",
             prop_engine.is_some()
         );
     }
-    // the original's own wind: five speed-band loops (5-30 ... 110+ km/h)
-    // decoded from the game's audio paks; crossfaded by airspeed below.
-    // A synth layer is the fallback when they are missing.
+    // Five synthesized bands crossfade with airspeed.
     let mut wind_bands: Vec<(f32, macroquad::audio::Sound)> = Vec::new();
     for (name, centre) in [
         ("wind_5to30", 17.5f32),
@@ -13725,7 +13711,7 @@ async fn main() {
         ("wind_70to110", 90.0),
         ("wind_110toEnd", 150.0),
     ] {
-        if let Some(s) = macroquad::audio::load_sound(&format!("assets/orig/{name}.wav"))
+        if let Some(s) = macroquad::audio::load_sound(&format!("assets/audio/{name}.wav"))
             .await
             .ok()
         {
@@ -13733,7 +13719,7 @@ async fn main() {
         }
     }
     if !wind_bands.is_empty() {
-        eprintln!("wind: {} original speed-band loops", wind_bands.len());
+        eprintln!("wind: {} synthesized speed-band loops", wind_bands.len());
     }
     let wind_snd = if wind_bands.is_empty() { macroquad::audio::load_sound_from_bytes(&make_wind()).await.ok() } else { None };
     let mut wind_sm = 0.0f32;
@@ -13743,13 +13729,7 @@ async fn main() {
     let mut motor_sm = 0.0f32;
     // background music: synthesized pad, looped at volume 0 and raised by
     // the per-frame music volume (MUSIC row in OPTIONS silences it)
-    // the original's own menu music when present (decoded from the game's
-    // SEEK/IMA container), the synth pad only as fallback
     let music_bytes = music();
-    eprintln!(
-        "music: {}",
-        if music_bytes.len() > 3_000_000 { "original menu track" } else { "synth pad" }
-    );
     let music_snd = macroquad::audio::load_sound_from_bytes(&music_bytes).await.ok();
     if let Some(m) = &music_snd {
         macroquad::audio::play_sound(
@@ -13780,8 +13760,7 @@ async fn main() {
         }
     }
     let mut amb_sm = 0.0f32;
-    // real new-medal wave from the original pak (TRYP_FPV_RaceSounds_NewMedal)
-    let medal_snd = match macroquad::audio::load_sound("assets/medal.wav").await {
+    let medal_snd = match macroquad::audio::load_sound("assets/audio/medal.wav").await {
         Ok(s) => Some(s),
         Err(e) => {
             eprintln!("medal sound unavailable: {e}");
@@ -14526,12 +14505,12 @@ async fn main() {
     });
     // map and course the player has picked, for SOLO > QUICK RACE
     let mut own_map = std::env::var("TRYP_WIDX").is_ok().then_some((sel_world, sel_course));
-    let ui_click = macroquad::audio::load_sound("assets/ui_click.wav").await.ok();
+    let ui_click = macroquad::audio::load_sound("assets/audio/ui_click.wav").await.ok();
     // issue #117: two more short click variants so hover and confirm do not
     // repeat one identical sample on every event; each event picks uniformly
     // at random among its own pool (the original plus the variants).
-    let click_var_b = macroquad::audio::load_sound("assets/ui_click_b.wav").await.ok();
-    let click_var_c = macroquad::audio::load_sound("assets/ui_click_c.wav").await.ok();
+    let click_var_b = macroquad::audio::load_sound("assets/audio/ui_click_b.wav").await.ok();
+    let click_var_c = macroquad::audio::load_sound("assets/audio/ui_click_c.wav").await.ok();
     let click_variants =
         click_var_b.is_some() as usize + click_var_c.is_some() as usize;
     eprintln!("ui click: {click_variants}/2 variants loaded (issue #117)");
@@ -14539,52 +14518,47 @@ async fn main() {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0x9E3779B97F4A7C15, |d| d.as_nanos() as u64)
         | 1;
-    // the original's own UI ratchet click; synth blip as fallback
-    let hover_snd = match macroquad::audio::load_sound("assets/orig/ui_ratchet01.wav")
+    let hover_snd = match macroquad::audio::load_sound("assets/audio/ui_ratchet01.wav")
         .await
         .ok()
     {
         Some(s) => Some(s),
         None => macroquad::audio::load_sound_from_bytes(&synth_blip()).await.ok(),
     };
-    // race stings: TRYP_FPV_RaceSounds_* from pakchunk100 (PCM16 stereo)
-    let race_ready = macroquad::audio::load_sound("assets/race_Start_Ready_3.wav").await.ok();
-    let race_go = macroquad::audio::load_sound("assets/race_Start_Go_3.wav").await.ok();
-    let race_finish = macroquad::audio::load_sound("assets/race_Finish.wav").await.ok();
+    let race_ready = macroquad::audio::load_sound("assets/audio/race_Start_Ready_3.wav").await.ok();
+    let race_go = macroquad::audio::load_sound("assets/audio/race_Start_Go_3.wav").await.ok();
+    let race_finish = macroquad::audio::load_sound("assets/audio/race_Finish.wav").await.ok();
     // gate-pass blip: issue #118 raises the pitch with the combo streak.
     // macroquad has no pitch API, so the streak picks among three
-    // pre-generated pitch variants (base, +2, +4 semitones) resampled
-    // offline from the base blip; a missing raised slot falls back to
+    // pre-generated pitch variants (base, +2, +4 semitones) synthesized
+    // offline; a missing raised slot falls back to
     // the base blip.
     let gate_blips: [Option<macroquad::audio::Sound>; 3] = [
-        macroquad::audio::load_sound("assets/gate_blip.wav").await.ok(),
-        macroquad::audio::load_sound("assets/gate_blip_s2.wav").await.ok(),
-        macroquad::audio::load_sound("assets/gate_blip_s4.wav").await.ok(),
+        macroquad::audio::load_sound("assets/audio/gate_blip.wav").await.ok(),
+        macroquad::audio::load_sound("assets/audio/gate_blip_s2.wav").await.ok(),
+        macroquad::audio::load_sound("assets/audio/gate_blip_s4.wav").await.ok(),
     ];
     let blip_slots = gate_blips.iter().filter(|s| s.is_some()).count();
     eprintln!("gate blip: {blip_slots}/3 pitch variants loaded (issue #118)");
-    // original race/challenge/arm SFX, BINKA-decoded from the game's audio
-    // paks and RMS-normalised; the synth blips stay as fallback
-    let orig_gate_chime = macroquad::audio::load_sound("assets/orig/gate_chime.wav").await.ok();
-    let orig_gate_best = macroquad::audio::load_sound("assets/orig/gate_best.wav").await.ok();
-    let orig_arm_up = macroquad::audio::load_sound("assets/orig/arm_up.wav").await.ok();
-    let orig_arm_dn = macroquad::audio::load_sound("assets/orig/arm_dn.wav").await.ok();
-    let orig_chal_start = macroquad::audio::load_sound("assets/orig/challenge_start.wav").await.ok();
-    let orig_chal_win = macroquad::audio::load_sound("assets/orig/challenge_win.wav").await.ok();
-    let orig_chal_lose = macroquad::audio::load_sound("assets/orig/challenge_lose.wav").await.ok();
+    let orig_gate_chime = macroquad::audio::load_sound("assets/audio/gate_chime.wav").await.ok();
+    let orig_gate_best = macroquad::audio::load_sound("assets/audio/gate_best.wav").await.ok();
+    let orig_arm_up = macroquad::audio::load_sound("assets/audio/arm_up.wav").await.ok();
+    let orig_arm_dn = macroquad::audio::load_sound("assets/audio/arm_dn.wav").await.ok();
+    let orig_chal_start = macroquad::audio::load_sound("assets/audio/challenge_start.wav").await.ok();
+    let orig_chal_win = macroquad::audio::load_sound("assets/audio/challenge_win.wav").await.ok();
+    let orig_chal_lose = macroquad::audio::load_sound("assets/audio/challenge_lose.wav").await.ok();
     eprintln!(
-        "orig sfx: chime={} best={} arm={} chal={}",
+        "synth sfx: chime={} best={} arm={} chal={}",
         orig_gate_chime.is_some(),
         orig_gate_best.is_some(),
         orig_arm_up.is_some(),
         orig_chal_start.is_some()
     );
-    let race_fail = macroquad::audio::load_sound("assets/race_Fail_03.wav").await.ok();
-    // the original's own impact SFX (decoded from the game's audio paks);
+    let race_fail = macroquad::audio::load_sound("assets/audio/race_Fail_03.wav").await.ok();
     // issue #115: each impact loads as a set of five pre-panned stereo
     // variants, picked at play time by the hit side relative to the nose;
     // the synth thud/crash stay as fallback when the wavs are absent
-    let snd_thud = load_pan_set("assets/orig/Impact_Dirt_F1_1").await;
+    let snd_thud = load_pan_set("assets/audio/dirt").await;
     // count the real variant slots before the synth fallback can pad them
     let mut impact_slots = snd_thud.iter().filter(|s| s.is_some()).count();
     let snd_thud = if snd_thud.iter().all(|s| s.is_none()) {
@@ -14593,7 +14567,7 @@ async fn main() {
     } else {
         snd_thud
     };
-    let snd_crash = load_pan_set("assets/orig/Impact_Metal_F3_1").await;
+    let snd_crash = load_pan_set("assets/audio/metal").await;
     impact_slots += snd_crash.iter().filter(|s| s.is_some()).count();
     let snd_crash = if snd_crash.iter().all(|s| s.is_none()) {
         let s = macroquad::audio::load_sound_from_bytes(&synth_hit(true)).await.ok();
@@ -14601,10 +14575,10 @@ async fn main() {
     } else {
         snd_crash
     };
-    let snd_cam = load_pan_set("assets/orig/TrypFPV_Damaged_CameraBreaking_Transient_01").await;
+    let snd_cam = load_pan_set("assets/audio/glass").await;
     impact_slots += snd_cam.iter().filter(|s| s.is_some()).count();
     eprintln!("impact: {impact_slots}/15 pre-panned variants loaded (issue #115)");
-    let snd_stop = macroquad::audio::load_sound("assets/orig/props_stopNgo.wav")
+    let snd_stop = macroquad::audio::load_sound("assets/audio/stop.wav")
         .await
         .ok();
     let start = std::time::Instant::now();
@@ -17153,7 +17127,7 @@ async fn main() {
         let hit_slot = pan_slot(drone.ev_pan);
         if std::mem::take(&mut drone.ev_bump) {
             if let Some(sn) = pick(&snd_thud, hit_slot) {
-                // issue #76: the BINKA decodes are RMS-0.5 hits - the old
+                // issue #76: keep headroom for simultaneous hits - the old
                 // 0.8/0.9/0.7 stack read as a burst of static, not a hit
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.45 * mv * v_crash });
             }
@@ -17168,7 +17142,7 @@ async fn main() {
             if let Some(sn) = pick(&snd_crash, hit_slot) {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv * v_crash * explosions.loud() });
             }
-            // the original layers a camera-break transient and the prop
+            // layer a camera-break transient and the prop
             // spool-down on a hard hit
             if let Some(sn) = pick(&snd_cam, hit_slot) {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.4 * mv * v_crash });
@@ -17205,8 +17179,8 @@ async fn main() {
             } else {
                 format!("GATE {}/{}   +{:.1} s{vs}", drone.next, gates.len(), split)
             };
-            // the original gate chime takes priority; the "better time"
-            // sting plays over it when the split beats the ghost best
+            // the best-time chime takes priority; this
+            // sting replaces the normal one when the split beats the ghost best
             let better = live_delta.map_or(false, |d| d < 0.0);
             let chime = if better {
                 orig_gate_best.as_ref().or(orig_gate_chime.as_ref())
@@ -17260,7 +17234,7 @@ async fn main() {
                         macroquad::audio::PlaySoundParams { looped: false, volume: 0.9 * mv },
                     );
                 }
-                // the original disarm sound rides along with the DQ
+                // the disarm sound rides along with the DQ
                 if let Some(s) = &orig_arm_dn {
                     macroquad::audio::play_sound(
                         s,
@@ -23926,7 +23900,7 @@ mod all_worlds_identity_tests {
     #[test]
     fn all_worlds_have_unique_palettes_and_landmarks() {
         let ws = worlds();
-        assert_eq!(ws.len(), 23);
+        assert_eq!(ws.len(), 24);
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         for (i, w) in ws.iter().enumerate() {
             let p = palette_for(&w.world);
@@ -24035,7 +24009,7 @@ mod all_worlds_identity_tests {
     #[test]
     fn real_maps_load_terrain_landmarks_and_courses() {
         let ws = worlds();
-        assert_eq!(ws.len(), 23);
+        assert_eq!(ws.len(), 24);
         let mut real_count = 0usize;
         let mut real_ue5_gate_courses = 0usize;
         for w in &ws {
@@ -24645,9 +24619,9 @@ mod realism_collision_rt_tests {
     }
 
     #[test]
-    fn orig_prop_wav_decode_and_continuous_rpm_pitch() {
-        let prop_bytes = std::fs::read("assets/orig/prop_5p4k.wav").expect("orig prop_5p4k.wav");
-        let (sr, mono) = decode_wav_mono(&prop_bytes).expect("valid orig prop_5p4k.wav");
+    fn rotor_wav_decode_and_continuous_rpm_pitch() {
+        let prop_bytes = std::fs::read("assets/audio/rotor.wav").expect("rotor.wav");
+        let (sr, mono) = decode_wav_mono(&prop_bytes).expect("valid rotor.wav");
         assert_eq!(sr, 44100);
         assert!(mono.len() > 100_000 && mono.iter().all(|s| s.is_finite()));
 

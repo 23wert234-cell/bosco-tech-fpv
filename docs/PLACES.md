@@ -196,21 +196,26 @@ for Kamikaze or Dogfight.
 
 - Measured in the laser survey of 2023: ground (1 m, sampled at 4 m); outline,
   height and roof shape of every building; place, height and width of trees and
-  palms; the levels, light wells and solar roofs of the campus; stand and floodlight masts.
-- Measured in the aerial photo of 2024: colour of the roofs, what the ground
-  is covered with, place and width of the streets, pools, lines of the sports field.
+  palms (crowns wider than high are drawn a little narrower); the levels, light
+  wells and solar roofs of the campus; stand and floodlight masts.
+- Measured in the aerial photo of 2024, in colour and infrared: colour of the roofs,
+  what the ground is covered with (lawns, beds, light paving, asphalt), place and width of
+  the streets, pools, lines of the sports field, waterline and beach. The shadows in
+  the photo were worked out from the heights and left out.
 - Measured in the survey of 2016: houses and trees outside of the map, down to
   the beach.
-- Estimated: all fronts. No picture of them was used, so windows, doors, plaster and
-  shop fronts are drawn to fit the height and kind of a building and don't show the real ones. The
+- Estimated: all fronts. No picture of them was used, so glass, clay tiles, concrete,
+  plaster, windows, entrances, sun shades, stair towers, porches and balconies are drawn to fit
+  the height and kind of a building and don't show the real ones. The
   same goes for floors and columns of the parking decks, girders below the stand,
-  thickness and piers of the bridges, street lights, parked cars, road lines and the kinds of trees.
-- The building site beside the curved house is shown as it was in 2024, as bare earth.
+  thickness and piers of the bridges, street lights, parked cars, road lines, the kinds of trees, and what stands on the pier.
+- Beside the curved house was a building site in 2024; the walks and beds there are made up.
 - Left out: names, lettering, logos, signs, people, house numbers, what is inside
   of buildings.
-- The ocean lies 2.4 km to the south-west and 45 m lower. From the ground
-  houses and trees hide it; from about 30 m above the field it is a strip on
-  the horizon. The mountains in the north reach 2 to 3 degrees above the horizon. Beyond
+- The ocean lies 2.5 km to the south-west and 45 m lower. From the ground
+  houses and trees hide it; from about 30 m above the field it is a blue strip on
+  the horizon, with the beach and the pier before it at their true places. The haze over the water is
+  drawn thinner than over the land, so one can see it. The mountains in the north reach 2 to 3 degrees above the horizon. Beyond
   4 km the country is drawn nearer and smaller by the same share, so from the middle
   of the map it looks as high and as wide as it is.
 - Courses: Campus Run between the halls, Decks and Pools over the
@@ -310,7 +315,7 @@ used; the names of the places come from public news of the game they were in.
 | LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat; relief, tower, roofs and trees of Paris | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
 | BD TOPO, IGN | houses and waters of Paris | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps (but not Paris), relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| Copernicus GLO-30 | country around the maps (but not Paris and Santa Monica), relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
 | 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech; relief, buildings and trees of Santa Monica | public domain | Data courtesy of the U.S. Geological Survey |
 | NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica | public domain | Data courtesy of the U.S. Geological Survey; USDA |
 | TIGER/Line, U.S. Census Bureau | course of the streets of Santa Monica | public domain | U.S. Census Bureau, TIGER/Line |
