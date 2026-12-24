@@ -45,12 +45,14 @@
         // from afar as well, where the scan is too fine to show
         float far = smoothstep(14.0, 34.0, d);
         vec4 wide = nz(wpos.xz * 0.0147 + 0.41);
-        alb *= 1.0 + lt_m.a * (0.55 * (wide.x - 0.5) + far * (0.40 * (fine.z - 0.5) + 0.34 * (mid.x - 0.5)));
-        alb = mix(alb, vec3(0.200, 0.170, 0.075), lt_m.a * 0.55 * smoothstep(0.56, 0.72, wide.y * 0.6 + mid.w * 0.4));
+        // (less so where it is mown every day)
+        float lawn = lt_m.a * (Cfg.x > 6.5 ? 0.35 : 1.0);
+        alb *= 1.0 + lawn * (0.55 * (wide.x - 0.5) + far * (0.40 * (fine.z - 0.5) + 0.34 * (mid.x - 0.5)));
+        alb = mix(alb, vec3(0.200, 0.170, 0.075), lawn * 0.55 * smoothstep(0.56, 0.72, wide.y * 0.6 + mid.w * 0.4));
         // rain stands in the hollows of the paving
         lt_pool = smoothstep(0.44, 0.58, mid.y * 0.65 + wide.z * 0.35);
     }
-    if (Cfg.x > 4.5 && mat < 0.5 && lt_m.r >= 0.0 && d < 70.0) {
+    if (Cfg.x > 4.5 && Cfg.x < 6.5 && mat < 0.5 && lt_m.r >= 0.0 && d < 70.0) {
         float paved = (1.0 - max(max(lt_m.a, lt_m.b), lt_m.r)) * step(flat_, 0.9);
         float near = (1.0 - smoothstep(25.0, 60.0, d)) * (Cfg.x > 5.5 ? 0.6 : 1.0);
         vec2 cell = floor(lt_slab);
@@ -124,7 +126,19 @@
                 }
             } else if (Cfg.x > 4.5) {
                 vec4 m = lt_m;
-                if (lt_round < 31.0) { which = LT_LAWN; wide = 0.62; k = vec2(0.6, 0.5); }
+                if (Cfg.x > 6.5) {
+                    // brush, rock, beach; mown grass, sand, paths, streets
+                    which = LT_WILD; wide = 2.1; k = vec2(1.1, 1.2);
+                    if (lt_slab.x > 0.5) { which = LT_ROCK; wide = 5.0; k = vec2(0.9, 1.1); }
+                    else if (lt_slab.y > 0.5) { which = LT_GRAVEL; wide = 2.4; k = vec2(0.8, 1.0); }
+                    if (m.a > 0.5) { which = LT_LAWN; wide = 1.3; k = vec2(0.7, 0.6); }
+                    if (m.b > 0.5 && wpos.y > 8.0) { which = LT_SAND; wide = 3.0; k = vec2(0.4, 0.5); }
+                    // (sand the waves have wet shines)
+                    if (lt_slab.y > 0.5 && wpos.y < 1.1) { k = vec2(0.45, 0.35); rough = 0.34; }
+                    if (m.g > 0.5) { which = LT_CONCRETE; wide = 2.6; k = vec2(0.6, 0.6); rough = 0.78; }
+                    if (m.r > 0.5) { which = LT_ASPHALT; wide = 3.2; k = vec2(0.9, 0.8); rough = 0.75; }
+                }
+                else if (lt_round < 31.0) { which = LT_LAWN; wide = 0.62; k = vec2(0.6, 0.5); }
                 else if (lt_round < 39.8) { which = LT_SAND; wide = 5.0; k = vec2(0.6, 0.7); }
                 else if (lt_sm && m.b > 0.5) { which = LT_WILD; wide = 1.9; k = vec2(1.2, 1.2); }
                 else if (lt_sm && m.g > 0.5) { which = LT_CONCRETE; wide = 2.6; k = vec2(0.7, 0.6); rough = 0.74; }
@@ -235,6 +249,8 @@
             // the sports field is cared for
             if (lt_round < 39.8) how = 0.0;
         }
+        // grass and sand of the course are cared for
+        if (Cfg.x > 6.5 && mat < 0.5 && lt_m.a + lt_m.b > 0.5) how = 0.0;
         if (lt_sm && mat < 0.5 && lt_round < 39.8) how = lt_round < 31.0 ? 0.0 : 0.6;
         if (mat > 9.5 && mat < 11.5 && A.y < 0.4) lt_foot = max(uv.y, 0.0);
         if (mat > 6.5 && mat < 7.5) lt_foot = uv.y - floor(uv.y / 100.0 + 0.01) * 100.0;
@@ -261,6 +277,8 @@
         else if (mat > 12.5 && mat < 13.5) lamp += vec3(0.055, 0.028, 0.008) * street;
         else if (mat > 14.5) lamp += vec3(0.46, 0.25, 0.085) * (0.35 + 0.65 * abs(dot(N, normalize(vec3(0.5, -0.6, 0.62))))) * (0.80 + 0.35 * exp(-abs(wpos.y - 58.0) * 0.03));
     }
+    // light from the lamps and windows of the clubhouse on what is around it
+    if (Cfg.x > 6.5 && Cfg.y > 0.5) lamp += vec3(0.046, 0.026, 0.010) * smoothstep(75.0, 22.0, length(wpos.xz - vec2(-425.0, -105.0))) * exp(-max(wpos.y - 66.0, 0.0) * 0.16);
     lit += alb * lamp;
     lit = mix(lit, vec3(1.0, 0.50, 0.16) * (1.0 / LtExpo), glow);
     // air: thin near by, a veil over kilometres

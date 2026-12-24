@@ -55,8 +55,6 @@ pub fn biome(world: &str) -> Biome {
         "Stadium" => b(1.0, 0.17, meadow, [0.40, 0.46, 0.18], 0.15, 0.04, 90, 110, 48.0, pond),
         "Alizol" => b(0.92, 0.34, meadow, straw, 0.25, 0.22, 240, 160, 60.0, pond),
         "CementFactory" => b(0.14, 0.32, olive, straw, 0.65, 0.02, 120, 50, 46.0, turquoise),
-        // Mediterranean garrigue
-        "Luminy" => b(0.42, 0.34, olive, straw, 0.60, 0.12, 380, 120, 40.0, [0.06, 0.27, 0.34]),
         // derelict and overgrown
         "MegaBando" => b(0.95, 0.55, lush, straw, 0.30, 0.15, 420, 160, 55.0, pond),
         "ChinaRace" => b(0.92, 0.28, lush, straw, 0.15, 0.10, 220, 100, 55.0, pond),
@@ -69,6 +67,7 @@ pub fn biome(world: &str) -> Biome {
         places::RUDERSDORF => b(0.94, 0.44, lush, straw, 0.42, 0.14, 300, 0, 0.0, [0.10, 0.20, 0.17]),
         places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
         places::QUARRY => b(0.80, 0.40, olive, straw, 0.55, 0.14, 300, 0, 0.0, turquoise),
+        places::PALOS_VERDES => b(0.92, 0.26, [0.195, 0.225, 0.110], [0.46, 0.40, 0.24], 0.50, 0.03, 70, 0, 0.0, [0.05, 0.22, 0.30]),
         places::SANTA_MONICA => b(0.90, 0.14, lush, straw, 0.44, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.20]),
         places::PARIS => b(0.92, 0.15, lush, straw, 0.26, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.15]),
         places::CAMPUS => b(0.80, 0.16, meadow, straw, 0.42, 0.04, 220, 0, 0.0, pond),
@@ -2065,6 +2064,20 @@ void main() {
         vec3 b = rings(p, Blow[0]) + rings(p, Blow[1]) + rings(p, Blow[2]) + rings(p, Blow[3]);
         g += b.xy / (1.0 + d * 0.03);
         white = clamp(b.z, 0.0, 1.0);
+    }
+    // the open sea at a beach: breakers roll in where it gets shallow, steep
+    // and white in front, foam in shreds behind them
+    if (color.a < 0.5 && depth < 3.6 && depth > -0.1 && CamPos.y > wpos.y) {
+        float run = depth + (noise(p * 0.021) - 0.5) * 1.5 + (warp - 0.5) * 0.35;
+        float at = run * 0.85 + WatCfg.x * 0.10;
+        float f = fract(at);
+        float some = smoothstep(0.30, 0.58, noise(p * 0.028 + floor(at) * 7.31));
+        float lace = noise(p * 0.55 + WatCfg.x * 0.05) * 0.55 + noise(p * 1.7 - WatCfg.x * 0.08) * 0.45;
+        float crest = smoothstep(0.0, 0.03, f) * exp(-f * 9.0) * 1.5;
+        float trail = exp(-f * 2.6) * smoothstep(0.42, 0.66, lace) * 0.9;
+        float surf = (crest + trail) * some * smoothstep(3.4, 1.8, depth);
+        surf = max(surf, smoothstep(0.42, 0.05, depth) * smoothstep(0.30, 0.55, lace));
+        white = max(white, clamp(surf, 0.0, 1.0) * 1.7);
     }
     vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
 

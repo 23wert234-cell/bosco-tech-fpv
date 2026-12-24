@@ -54,9 +54,9 @@ fn campus(p: Vec2) -> bool {
     (p - vec2(-15.0, -10.0)).abs().cmplt(vec2(221.0, 176.0)).all()
 }
 
-type Street = (f32, f32, Vec<Vec2>);
+pub(super) type Street = (f32, f32, Vec<Vec2>);
 
-fn streets(j: &serde_json::Value) -> Vec<Street> {
+pub(super) fn streets(j: &serde_json::Value) -> Vec<Street> {
     list(&j["streets"]).iter().map(floats).filter(|s| s.len() > 5).map(|s| (s[0], s[1], points(&s[2..]))).collect()
 }
 
@@ -184,12 +184,12 @@ fn pools(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
 // ---- houses ----
 
 /// What a roof is like without the sun that shone on the photograph.
-fn matter(c: [f32; 3]) -> [f32; 3] {
+pub(super) fn matter(c: [f32; 3]) -> [f32; 3] {
     c.map(|v| (v / 255.0).powf(1.45) * 0.80)
 }
 
 /// Tone, style and height of the eaves in one number, as `paris::code`.
-fn code(tone: i32, style: i32, eave: f32) -> f32 {
+pub(super) fn code(tone: i32, style: i32, eave: f32) -> f32 {
     super::paris::code(tone, style, eave)
 }
 
@@ -204,14 +204,16 @@ const GLASS: i32 = 7;
 
 /// One rectangle of a house out of the survey: middle, half sizes, the way
 /// its ridge runs, height of the eaves, rise of the roof, hipped or not.
-struct House {
-    c: Vec2,
-    half: Vec2,
-    u: Vec2,
-    eave: f32,
-    rise: f32,
-    hip: bool,
-    tone: [f32; 3],
+pub(super) struct House {
+    pub c: Vec2,
+    pub half: Vec2,
+    pub u: Vec2,
+    pub eave: f32,
+    pub rise: f32,
+    pub hip: bool,
+    pub tone: [f32; 3],
+    /// may have a shop front
+    pub shop: bool,
 }
 
 impl House {
@@ -220,7 +222,7 @@ impl House {
         [self.c - u + w, self.c + u + w, self.c + u - w, self.c - u - w]
     }
 
-    fn build(&self, b: &mut Build, ground: &dyn Fn(f32, f32) -> f32, seed: i32) {
+    pub fn build(&self, b: &mut Build, ground: &dyn Fn(f32, f32) -> f32, seed: i32) {
         let small = self.half.min_element();
         // walls stand back under the eaves
         let back = if self.rise > 0.0 { (small * 0.2).min(0.45) } else { 0.0 };
@@ -229,10 +231,9 @@ impl House {
         let (lo, foot) = (g.iter().copied().fold(f32::MAX, f32::min), g.iter().sum::<f32>() / 4.0);
         let tall = self.eave - foot;
         let r = |s: i32| hash3(seed, s, 57);
-        let pico = self.c.y > -262.0 && self.c.y < -165.0 && self.half.max_element() > 6.0;
         let style = if self.half.x * self.half.y < 13.0 || tall < 2.3 {
             SHED
-        } else if pico && self.rise == 0.0 {
+        } else if self.shop && self.rise == 0.0 && self.half.max_element() > 6.0 {
             SHOP
         } else if tall > 5.2 || self.half.max_element() > 13.0 {
             FLATS
@@ -782,7 +783,7 @@ struct Town {
     palms: HashMap<(i32, i32), (f32, f32, f32)>,
 }
 
-fn key(x: f32, z: f32) -> (i32, i32) {
+pub(super) fn key(x: f32, z: f32) -> (i32, i32) {
     ((x * 10.0).round() as i32, (z * 10.0).round() as i32)
 }
 
@@ -853,6 +854,8 @@ pub fn plan() -> Plan {
             rise: h[6],
             hip: h[7] > 0.5,
             tone: tones.get(h[8] as usize).copied().unwrap_or([0.5; 3]),
+            // along Pico Boulevard
+            shop: h[1] > -262.0 && h[1] < -165.0,
         })
         .collect();
     let levels: Vec<Level> = list(&j["flats"]).iter().filter_map(Level::read).collect();
@@ -902,6 +905,7 @@ pub fn plan() -> Plan {
             rise: 0.0,
             hip: false,
             tone: tones.get(h[6] as usize).copied().unwrap_or([0.5; 3]),
+            shop: h[1] > -262.0 && h[1] < -165.0,
         };
         house.build(&mut b, &|x, z| far.at(x, z) - 1.0, k as i32);
     }
