@@ -254,13 +254,14 @@ fn picture(dir: &str, name: &str) -> Image {
     Image { bytes, width: w as u16, height: h as u16 }
 }
 
-fn upload(img: &Image, repeat: bool) -> Texture2D {
+/// `sharp`: how many looks a slanted surface may cost.
+fn upload(img: &Image, repeat: bool, sharp: i32) -> Texture2D {
     let t = Texture2D::from_image(img);
     if repeat {
         set_repeat(&t);
     }
     t.set_trilinear_mipmaps();
-    set_anisotropy(&t, if LOW.with(|l| l.get()) { 2 } else { 8 });
+    set_anisotropy(&t, sharp);
     t
 }
 
@@ -793,7 +794,7 @@ impl Mats {
                 .entry(n.to_string())
                 .or_insert_with(|| {
                     let img = picture(n);
-                    let t = upload(img, !n.starts_with("p"));
+                    let t = upload(img, !n.starts_with("p"), if n == "plants" { 1 } else { [2, 4, 4, 8][want as usize] });
                     if n == "plants" || low {
                         // nobody sees the steps between its sizes, and leaves cover each other many times
                         use macroquad::miniquad::MipmapFilterMode;
@@ -806,7 +807,7 @@ impl Mats {
         };
         // (stand-ins, kept until the real ones come)
         let blank = Image::gen_image_color(4, 4, GRAY);
-        let (shade, air) = (Texture2D::from_image(&blank), upload(&blank, false));
+        let (shade, air) = (Texture2D::from_image(&blank), upload(&blank, false, 1));
         shade.set_filter(FilterMode::Nearest);
         keep.extend([shade.clone(), air.clone()]);
         let vs = FOG_VS.replace("varying lowp", "varying highp");
@@ -920,7 +921,7 @@ impl Look {
         let (axes, size) = (c.light.axes, c.light.size);
         let shade = Texture2D::from_image(&c.light.img);
         shade.set_filter(FilterMode::Nearest);
-        let air = upload(&c.air, false);
+        let air = upload(&c.air, false, 1);
         for (m, (a, b)) in mats.iter().zip(reads).filter_map(|(m, r)| Some((m.as_ref()?, r))) {
             if a {
                 m.set_texture("Shade", shade.clone());
@@ -931,7 +932,7 @@ impl Look {
         }
         let squares: Vec<Vec4> = s.ground.all().iter().enumerate().map(|(i, g)| Vec4::new(g.lo.x, g.lo.y, g.n as f32 * g.cell, i as f32)).collect();
         let (n, bytes) = &s.ground.wide_air;
-        let wide = upload(&Image { bytes: bytes.clone(), width: *n as u16, height: *n as u16 }, false);
+        let wide = upload(&Image { bytes: bytes.clone(), width: *n as u16, height: *n as u16 }, false, 4);
         *tex_of.last_mut().unwrap() = wide.clone();
         keep.extend([shade, air, wide]);
         // what stands in for each other goes by the same box: kind, x, z

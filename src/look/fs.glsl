@@ -186,7 +186,8 @@ void main() {
     c = lin(t / MEAN) * lin(color.rgb);
     // rain runs down in stripes, dust of the yard splashes up
 #ifndef LOW
-    vec4 run = texture2D(Nrm, vec2(uv.x * 0.31, uv.y * 0.017 + 0.4));
+    vec4 run = vec4(0.0);
+    if (STREAK > 0.0) run = texture2D(Nrm, vec2(uv.x * 0.31, uv.y * 0.017 + 0.4));
 #endif
     float wall = 1.0 - smoothstep(0.35, 0.7, abs(N.y));
 #ifdef LOW
@@ -321,15 +322,16 @@ void main() {
 #endif
     vec3 B = cross(N, T);
     vec3 M = normalize(N + (T * bend.x + B * bend.y) * close * BUMP);
+    float face = smoothstep(-0.02, 0.10, dot(N, L));
 #ifdef FARGROUND
     float open = 1.0;
 #else
-    float open = sunlit(wpos + N * (0.05 + d * 0.0006));
+    // (what faces away has no need to ask)
+    float open = face > 0.0 ? sunlit(wpos + N * (0.05 + d * 0.0006)) : 1.0;
     if (open < 0.0) open = 1.0;
 #endif
     float day = 1.0 - Cfg.x * 0.93;
     float ndl = dot(M, L);
-    float face = smoothstep(-0.02, 0.10, dot(N, L));
     float lit = max(ndl, 0.0);
     vec3 sunc = lin(SunColor) * vec3(1.0, 0.955, 0.87) * 2.15 * day;
     vec3 blue = vec3(0.30, 0.42, 0.62) * mix(vec3(1.0), lin(FogColor) * 1.6, 0.4) * (0.13 + 0.87 * day);
@@ -355,7 +357,14 @@ void main() {
 #ifdef GLASS
     R += (texture2D(Nrm, uv * 0.09).rgb - 0.5) * 0.05;
 #endif
-    vec3 seen = around(R, step(0.2, rough));
+    vec3 seen = vec3(0.0);
+#ifdef METAL
+    if (fr * (1.0 - rough) * (1.0 - rough) * sky * REFL > 0.002)
+#endif
+#ifdef GROUND
+    if (pool > 0.0)
+#endif
+    seen = around(R, step(0.2, rough));
     seen = mix(seen, lin(FogColor), smoothstep(900.0, 250.0, FogRange.y) * 0.8) * mix(vec3(1.0), lin(FogColor) * 1.6, 0.4) * (0.04 + 0.96 * day);
 #endif
 #endif
