@@ -34,16 +34,15 @@ the picture is the same as before, dot for dot.
 
 ## Steps
 
-| RT LIGHTING | shadow texture | scans | shadow reads | sky reads | scan reads | memory |
-|---|---|---|---|---|---|---|
-| OFF, LOW | none, the old look | | | | | 0 |
-| MEDIUM (default) | 2048 | 512 | 4 | 5 | 1 | about 35 MB |
-| HIGH | 4096 | 1024 | 5 | 13 | 1 to 2 | about 135 MB |
-| ULTRA | 8192 | 1024 | 9 | 13 | 1 to 2 | about 325 MB |
+| RT LIGHTING | shadow texture | scans | graphics memory in all |
+|---|---|---|---|
+| OFF, LOW | none, the old look | | 189 MiB |
+| MEDIUM (default) | 2048 | 512 | 256 MiB |
+| HIGH | 4096 | 1024 | 378 MiB |
+| ULTRA | 8192 | 1024 | 561 MiB |
 
-Reads are per pixel and on top of those of the old shader; twice the shadow
-reads where two pictures meet, one more on smooth surfaces. There is no extra
-pass over the screen on any step.
+Memory is the peak on the campus at 1280x720. There is no extra pass over the
+screen on any step.
 
 In the first seconds of flying the game may take the setting down a step if it
 stays under 53 FPS (or 88 % of a lower FPS cap). RT LIGHTING goes first, the
@@ -53,8 +52,7 @@ video settings turns it off, as does any choice there. If the card says it is
 out of memory, RT LIGHTING goes down a step in any case.
 
 What MEDIUM leaves to HIGH and ULTRA: scans and `lt_wear` beyond 45 m on walls
-and 34 m on the ground, relief
-of dirt beyond 18 m, soft shadow edges beyond 12 m, the finest octave of the
+and 34 m on the ground, relief of dirt beyond 18 m, soft shadow edges beyond 12 m, the finest octave of the
 clouds, wide darkening in corners, two sizes of each scan against repetition.
 
 ## Relief and age
@@ -81,8 +79,11 @@ use it.
 
 `bosco-tech-fpv --benchmark` (or `--benchmark ParisSeine 1280x720`; 1920x1080 if
 no size is given) flies the same line once for every step without vsync, about a
-minute, and writes the card, its memory if the driver tells, the size, average
-and 1 % low FPS to `benchmark.txt` beside the game.
+minute, and writes the card, its memory if the driver tells, the size, the other
+settings that count, average and 1 % low FPS to `benchmark.txt` in the folder it
+is started from. It reads the settings but changes none, and no records.
+
+In the git folder: `git pull && cargo run --release -- --benchmark`.
 
 A laptop may start the game on the slower of its two cards. The benchmark and
 the video settings name the one in use. On Linux with NVIDIA's driver this

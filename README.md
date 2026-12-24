@@ -215,6 +215,15 @@ SETTINGS switches to POWER SAVING, the built-in one, from the next start on,
 and shows the card in use. If you set `__NV_PRIME_RENDER_OFFLOAD`,
 `__GLX_VENDOR_LIBRARY_NAME` or `DRI_PRIME` yourself, nothing is changed.
 
+![The campus before and after](docs/pr/light-campus.jpg)
+
+**RT LIGHTING** sets light, shadows, reflections and surfaces: LOW is the old
+look, MEDIUM the default, HIGH and ULTRA are for strong cards. If the game runs
+too slowly it goes down a step and says so; LOWER IF SLOW turns that off.
+`cargo run --release -- --benchmark` measures every step on your machine in
+about a minute and writes `benchmark.txt`. The website keeps the old look.
+[More on the light](docs/LIGHT.md), [other maps](docs/pr/light-maps.jpg).
+
 VIDEO SETTINGS has presets and separate rows, so you can trade looks for frame
 rate one thing at a time. The nature rows are:
 
