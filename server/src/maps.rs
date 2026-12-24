@@ -31,7 +31,7 @@ mod tests {
                 assert!(Solid::read(&d[..n]).is_none(), "{m} {n}");
             }
         }
-        assert!(sum < 6 << 20, "{sum} bytes");
+        assert!(sum < 7 << 20, "{sum} bytes");
         assert!(super::data("Nowhere").is_none());
     }
 

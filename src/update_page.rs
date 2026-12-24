@@ -24,7 +24,10 @@ enum View {
     Latest { making: bool },
     News(Way),
     Working,
-    Ready,
+    /// `note`: why the restart did not work
+    Ready { note: Option<String> },
+    /// the new version is being put in place and started
+    Restarting,
     /// `look`: it was only the look for a new version that failed
     Failed { text: String, build: bool, look: bool },
 }
@@ -58,7 +61,8 @@ impl Btn {
 
 impl View {
     /// The buttons, and which one is picked at first: never one that stops
-    /// or starts something big by accident.
+    /// or starts something big by accident. RESTART NOW may be: it only ends
+    /// the menu, and `input` picks LATER when it would end more.
     fn buttons(&self) -> (&'static [Btn], usize) {
         match self {
             View::Idle | View::Checking | View::Latest { making: false } | View::News(Way::No(_)) => (&[Btn::Close], 0),
@@ -66,7 +70,8 @@ impl View {
             View::News(Way::Ready) => (&[Btn::Update, Btn::Later], 0),
             View::News(Way::Build(_)) => (&[Btn::Build, Btn::Later], 1),
             View::Working => (&[Btn::Play, Btn::Cancel], 0),
-            View::Ready => (&[Btn::Restart, Btn::Later], 1),
+            View::Ready { .. } => (&[Btn::Restart, Btn::Later], 0),
+            View::Restarting => (&[], 0),
             View::Failed { build: false, .. } => (&[Btn::Retry, Btn::Close], 0),
             View::Failed { build: true, .. } => (&[Btn::Retry, Btn::Build, Btn::Close], 0),
         }
@@ -88,6 +93,8 @@ struct Shared {
     manifest: Option<Manifest>,
     /// the one whose result counts
     job: Arc<Job>,
+    /// the new version waits for this game to end
+    leave: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -96,7 +103,6 @@ pub enum Act {
     /// only a sound
     Click,
     Close,
-    Restart,
 }
 
 pub struct Page {
@@ -124,7 +130,7 @@ impl Page {
         Page {
             unseen: true,
             shown: view.clone(),
-            shared: Arc::new(Mutex::new(Shared { view, manifest, job: Arc::default() })),
+            shared: Arc::new(Mutex::new(Shared { view, manifest, job: Arc::default(), leave: false })),
             task: Task::Check,
             next_check: Instant::now() + Duration::from_secs(CHECK_EVERY.saturating_sub(past)),
             sel: 0,
@@ -173,7 +179,7 @@ impl Page {
                 let (done, total) = (job.done.load(Relaxed), job.total.load(Relaxed));
                 Some((if total > 0 { format!("{}%", done * 100 / total) } else { "...".into() }, BLUE))
             }
-            View::Ready => Some(("READY".into(), GREEN)),
+            View::Ready { .. } => Some(("READY".into(), GREEN)),
             View::Failed { .. } if self.unseen => Some(("!".into(), RED)),
             _ if self.newer() => Some(("NEW".into(), GREEN)),
             _ => None,
@@ -192,7 +198,7 @@ impl Page {
     /// The UPDATE row was picked.
     pub fn open(&mut self) {
         match self.view() {
-            View::Working | View::Ready | View::Checking => {}
+            View::Working | View::Ready { .. } | View::Restarting | View::Checking => {}
             View::Failed { .. } if self.unseen => {}
             _ => self.run(Task::Check),
         }
@@ -245,22 +251,49 @@ impl Page {
         SITE.tidy();
     }
 
-    /// The restart did not work out.
-    pub fn fail(&mut self, f: Fail) {
-        self.shared.lock().unwrap().view = View::Failed { text: f.text(), build: false, look: false };
+    /// Not on the game's thread: git and the start of a program take their
+    /// time, and the player sees that something happens.
+    fn restart(&mut self) {
+        self.shared.lock().unwrap().view = View::Restarting;
         self.task = Task::Check;
+        let shared = self.shared.clone();
+        std::thread::spawn(move || {
+            let r = SITE.apply().and_then(|_| SITE.relaunch());
+            let mut s = shared.lock().unwrap();
+            match r {
+                Ok(()) => s.leave = true,
+                Err(f) => {
+                    eprintln!("update: {f:?}");
+                    s.view = match f {
+                        Fail::NoRestart => View::Ready { note: Some(f.text()) },
+                        _ => View::Failed { text: f.text(), build: false, look: false },
+                    };
+                }
+            }
+        });
     }
 
-    /// Keys, mouse and pad while the page is open. `busy` says why there can
-    /// be no restart now.
-    pub fn input(&mut self, pad: u32, busy: Option<&str>) -> Act {
+    /// The game has to end now, the new version waits for that.
+    pub fn leaving(&self) -> bool {
+        self.shared.lock().unwrap().leave
+    }
+
+    /// Keys, mouse and pad while the page is open. `ends`: a restart would
+    /// end a flight or leave a server.
+    pub fn input(&mut self, pad: u32, ends: bool) -> Act {
         let view = self.view();
         if view != self.shown {
             // what is pressed now was meant for the button before
             (self.sel, self.since) = (view.buttons().1, Instant::now());
+            if ends && matches!(view, View::Ready { .. }) {
+                self.sel = 1;
+            }
             self.shown = view.clone();
         }
         let n = view.buttons().0.len();
+        if n == 0 {
+            return Act::None;
+        }
         // the buttons of a radio are switches, and its axes stand anywhere
         let radio = crate::CAL.lock().unwrap().as_ref().is_some_and(|c| c.kind == 1);
         let pad = if radio { 0 } else { pad };
@@ -290,7 +323,7 @@ impl Page {
             self.sel = i;
         }
         let click = is_mouse_button_pressed(MouseButton::Left) && over.is_some();
-        if !(click || key(&[KeyCode::Enter, KeyCode::Space]) || pad & 1 != 0) || self.since.elapsed().as_secs_f32() < 0.35 {
+        if !(click || key(&[KeyCode::Enter, KeyCode::Space]) || pad & 1 != 0) || !self.awake(click) {
             return Act::None;
         }
         if click {
@@ -298,8 +331,7 @@ impl Page {
         }
         match view.buttons().0[self.sel.min(n - 1)] {
             Btn::Later | Btn::Close | Btn::Play => return Act::Close,
-            Btn::Restart if busy.is_some() => return Act::None,
-            Btn::Restart => return Act::Restart,
+            Btn::Restart => self.restart(),
             Btn::Update => self.run(Task::Get { again: false }),
             Btn::Build => self.run(Task::Build),
             Btn::Cancel => self.cancel(),
@@ -309,6 +341,13 @@ impl Page {
             }),
         }
         Act::Click
+    }
+
+    /// The buttons take a press. A key goes to the picked one, wherever the
+    /// player looks, so RESTART NOW gives them longer to notice.
+    fn awake(&self, mouse: bool) -> bool {
+        let wait = if !mouse && matches!(self.shown, View::Ready { .. }) { 0.8 } else { 0.35 };
+        self.since.elapsed().as_secs_f32() >= wait
     }
 
     /// Bytes per second over the last few seconds.
@@ -328,7 +367,7 @@ impl Page {
         if t < 0.4 { 0.0 } else { (done - first.1) as f64 / t }
     }
 
-    pub fn draw(&mut self, busy: Option<&str>) {
+    pub fn draw(&mut self, ends: Option<&str>) {
         let (view, manifest, job) = {
             let s = self.shared.lock().unwrap();
             (s.view.clone(), s.manifest.clone(), s.job.clone())
@@ -348,7 +387,8 @@ impl Page {
             View::News(_) => ("NEW VERSION AVAILABLE", GREEN),
             View::Working if self.task == Task::Build => ("COMPILING THE UPDATE", BLUE),
             View::Working => ("DOWNLOADING THE UPDATE", BLUE),
-            View::Ready => ("THE UPDATE IS READY", GREEN),
+            View::Ready { .. } => ("THE UPDATE IS READY", GREEN),
+            View::Restarting => ("RESTARTING...", GREEN),
             View::Failed { look: true, .. } => ("LOOKING FOR UPDATES DID NOT WORK", RED),
             View::Failed { .. } => ("THE UPDATE DID NOT WORK", RED),
         };
@@ -432,18 +472,23 @@ impl Page {
                     draw_rectangle(bar.x + bar.w * 0.8 * (1.0 - (2.0 * t - 1.0).abs()), bar.y, bar.w * 0.2, bar.h, Color { a: 0.6, ..BLUE });
                 }
             }
-            View::Ready => {
-                write("The new version starts with the next start of the game.", area.x, y + 18.0 * s, 17.0, TEXT);
-                if let Some(b) = busy {
-                    write(b, area.x, y + 42.0 * s, 16.0, AMBER);
+            View::Ready { note: Some(why) } => say(why, y, 16.0, AMBER),
+            View::Ready { note: None } => {
+                write("RESTART NOW starts the new version. So does the next start of the game.", area.x, y + 18.0 * s, 17.0, TEXT);
+                if let Some(e) = ends {
+                    write(e, area.x, y + 42.0 * s, 16.0, AMBER);
                 }
+            }
+            View::Restarting => {
+                write("The game closes and comes back as the new version in a moment.", area.x, y + 18.0 * s, 17.0, TEXT);
             }
             _ => {}
         }
 
         let list = view.buttons().0;
         for (i, (b, q)) in list.iter().zip(button_rects(r, s, list.len())).enumerate() {
-            let off = *b == Btn::Restart && busy.is_some();
+            // for a moment after they appear they take no press
+            let off = view == self.shown && !self.awake(false);
             let on = i == self.sel.min(list.len() - 1);
             let col = if off { Color::new(0.45, 0.48, 0.52, 1.0) } else if on { GREEN } else { TEXT };
             draw_rectangle(q.x, q.y, q.w, q.h, if on { Color { a: 0.14, ..col } } else { Color::new(0.12, 0.16, 0.21, 0.95) });
@@ -508,7 +553,7 @@ fn work(task: Task, known: Option<Manifest>, job: &Job) -> (View, Option<Manifes
                 _ => SITE.check(job),
             };
             match m.and_then(|m| SITE.get(&m, job).map(|_| m)) {
-                Ok(m) => (View::Ready, Some(m)),
+                Ok(m) => (View::Ready { note: None }, Some(m)),
                 Err(f) => {
                     let build = git && f == Fail::WontRun;
                     (failed(f, build), None)
@@ -516,7 +561,7 @@ fn work(task: Task, known: Option<Manifest>, job: &Job) -> (View, Option<Manifes
             }
         }
         Task::Build => match SITE.build(job) {
-            Ok(()) => (View::Ready, None),
+            Ok(()) => (View::Ready { note: None }, None),
             Err(f) => (failed(f, false), None),
         },
     }
@@ -545,13 +590,13 @@ mod tests {
             View::News(Way::Build(String::new())),
             View::News(Way::No(String::new())),
             View::Working,
-            View::Ready,
+            View::Ready { note: None },
             View::Failed { text: String::new(), build: false, look: true },
             View::Failed { text: String::new(), build: true, look: false },
         ];
         for v in views {
             let (b, first) = v.buttons();
-            assert!(!matches!(b[first], Btn::Cancel | Btn::Restart | Btn::Build), "{v:?}");
+            assert!(!matches!(b[first], Btn::Cancel | Btn::Build), "{v:?}");
             // three of them still fit into a small window
             let r = Rect::new(8.0, 0.0, 624.0, 300.0);
             let q = button_rects(r, 0.8, b.len());
