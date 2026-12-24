@@ -55,21 +55,24 @@ def put(name, data, squeeze):
 
 shutil.rmtree(dist, ignore_errors=True)
 dist.mkdir(parents=True)
+for credit in ("ASSETS.md", "PLACES.md"):
+    shutil.copyfile(repo / "docs" / credit, dist / credit)
 
 src = "\n".join(p.read_text() for p in (repo / "src").glob("*.rs"))
 late, boot, files, sounds = world_files(), [], {}, []
 for p in sorted([*(repo / "assets").rglob("*"), *(repo / "data").rglob("*")]):
     name = str(p.relative_to(repo))
     # (the aircraft models are inside the wasm)
-    if not p.is_file() or p.suffix in {".ubulk", ".uasset", ".svg"} or re.match(r"data/(photos|screenshots|videos|replays)/|assets/models/", name):
+    if not p.is_file() or p.suffix in {".ubulk", ".uasset", ".bin", ".svg"} or re.match(r"data/(photos|screenshots|videos|replays)/|assets/models/", name):
         continue
     if p.suffix == ".wav":
-        sounds.append(p)
+        if p.parent.name in {"alarms", "audio"}:
+            sounds.append(p)
     elif name in late:
         data = p.read_bytes()
         files[name] = [put(p.name, data, p.suffix not in {".png", ".jpg"}), len(data)]
     # of the pictures only the ones the game opens; everything else goes in
-    elif p.suffix not in {".png", ".bin"} or name in src:
+    elif p.suffix != ".png" or name in src:
         # compiled into the game or read at the start
         boot.append((name, p.read_bytes()))
 with cf.ThreadPoolExecutor() as pool:

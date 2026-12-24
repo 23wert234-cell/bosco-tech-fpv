@@ -23,6 +23,10 @@ def noise(t, low, high):
 
 
 def write(name, x, target, pan=False):
+    if name.startswith(('motor', 'rotor', 'wind_', 'music_')):
+        # Choose a quiet join on the periodic signal without changing its period.
+        score = np.abs(x[:4096])+np.abs(np.roll(x,1)[:4096])
+        x = np.roll(x,-int(score.argmin()))
     x = x-x.mean()
     x /= x.std()
     # Set RMS through a soft limiter, leaving headroom for resampling.

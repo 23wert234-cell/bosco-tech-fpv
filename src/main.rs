@@ -2023,15 +2023,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
 /// long on purpose: every ALSA/device resampler leaves a one-sample phase
 /// jump at each buffer rewind, and on a 0.5 s loop that tick was audible
 /// twice a second; at 4 s it is a non-event.
-/// The original's propeller recordings (SoundWaves/Propellers/*.ubulk) live
-/// in UE5 FAudioSeekFreeData chunks we cannot decode - "SEEK" magic, 178
-/// chunks, no Ogg/Opus/RIFF magic anywhere, and the payload reads as iid
-/// noise at every offset - so this is a synthesized propeller loop instead:
-/// band-shaped noise for the blade wash plus whole-cycle-quantized
-/// blade-pass tones and a rumble, all integer cycles in 4 s so the loop
-/// closes seamlessly. A single noise-based loop replaces the old
-/// four-sine-bin crossfade, whose beating read as "ringing" whenever the
-/// throttle moved.
 /// Wind layer (issue #5, item 3): a 6 s seamless loop of low, gusty air
 /// noise, mixed under the prop loop with its volume driven by airspeed.
 /// Fully synthesized. Two lowpasses band it to ~60-700 Hz; the gust swell
@@ -2213,9 +2204,8 @@ fn decode_wav_mono(bytes: &[u8]) -> Option<(u32, Vec<f32>)> {
     Some((sr, out))
 }
 
-/// Continuous MetaSound-style pitch and fader gains for the original game's
-/// `Prop_5p_4k` (`rotor.wav`) and `Prop_iFlight_Engine_2207_1800kv_6s_1800RPM`
-/// (`motor.wav`) loops. Returns `(prop_pitch, prop_gain, eng_pitch, eng_gain)`.
+/// Continuous pitch and gain for the synthesized rotor and motor layers.
+/// Returns (prop_pitch, prop_gain, eng_pitch, eng_gain).
 fn prop_rpm_pitch_and_gains(rpm_frac: f32, vis_scale: f32, damaged: bool, t: f32) -> (f32, f32, f32, f32) {
     let rf = rpm_frac.clamp(0.0, 1.15);
     let size_pitch = (1.0 / vis_scale.powf(0.28)).clamp(0.80, 1.22);
@@ -13882,7 +13872,7 @@ async fn main() {
     let prop = match macroquad::audio::load_sound("assets/audio/rotor.wav").await {
         Ok(s) => Some(s),
         Err(_) => {
-            eprintln!("audio: orig rotor.wav missing, falling back to synth");
+            eprintln!("audio: rotor.wav missing, falling back to synth");
             macroquad::audio::load_sound_from_bytes(&make_prop()).await.ok()
         }
     };
@@ -17321,7 +17311,7 @@ async fn main() {
         let hit_slot = pan_slot(drone.ev_pan);
         if std::mem::take(&mut drone.ev_bump) {
             if let Some(sn) = pick(&snd_thud, hit_slot) {
-                // issue #76: the BINKA decodes are RMS-0.5 hits - the old
+                // issue #76: keep headroom for simultaneous hits - the old
                 // 0.8/0.9/0.7 stack read as a burst of static, not a hit
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.45 * mv * v_crash });
             }
@@ -17336,7 +17326,7 @@ async fn main() {
             if let Some(sn) = pick(&snd_crash, hit_slot) {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv * v_crash * explosions.loud() });
             }
-            // the original layers a camera-break transient and the prop
+            // layer a camera-break transient and the prop
             // spool-down on a hard hit
             if let Some(sn) = pick(&snd_cam, hit_slot) {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.4 * mv * v_crash });
@@ -17373,8 +17363,8 @@ async fn main() {
             } else {
                 format!("GATE {}/{}   +{:.1} s{vs}", drone.next, gates.len(), split)
             };
-            // the original gate chime takes priority; the "better time"
-            // sting plays over it when the split beats the ghost best
+            // the best-time chime takes priority; this
+            // sting replaces the normal one when the split beats the ghost best
             let better = live_delta.map_or(false, |d| d < 0.0);
             let chime = if better {
                 orig_gate_best.as_ref().or(orig_gate_chime.as_ref())
@@ -17428,7 +17418,7 @@ async fn main() {
                         macroquad::audio::PlaySoundParams { looped: false, volume: 0.9 * mv },
                     );
                 }
-                // the original disarm sound rides along with the DQ
+                // the disarm sound rides along with the DQ
                 if let Some(s) = &orig_arm_dn {
                     macroquad::audio::play_sound(
                         s,
@@ -24889,9 +24879,9 @@ mod realism_collision_rt_tests {
     }
 
     #[test]
-    fn orig_prop_wav_decode_and_continuous_rpm_pitch() {
-        let prop_bytes = std::fs::read("assets/audio/rotor.wav").expect("orig rotor.wav");
-        let (sr, mono) = decode_wav_mono(&prop_bytes).expect("valid orig rotor.wav");
+    fn rotor_wav_decode_and_continuous_rpm_pitch() {
+        let prop_bytes = std::fs::read("assets/audio/rotor.wav").expect("rotor.wav");
+        let (sr, mono) = decode_wav_mono(&prop_bytes).expect("valid rotor.wav");
         assert_eq!(sr, 44100);
         assert!(mono.len() > 100_000 && mono.iter().all(|s| s.is_finite()));
 

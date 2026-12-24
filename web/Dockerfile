@@ -20,6 +20,7 @@ COPY --from=info /build-info /build-info
 COPY vendor-mq vendor-mq
 COPY vendor-miniquad vendor-miniquad
 COPY vendor-qnds vendor-qnds
+COPY docs/ASSETS.md docs/PLACES.md docs/
 COPY assets assets
 COPY data data
 COPY src src

@@ -115,6 +115,7 @@ fi
 
 log "Building Bosco Tech FPV (release)..."
 cd "$INSTALL_DIR"
+test -s assets/audio/music_menu.wav && test -s docs/ASSETS.md || exit 1
 cargo build --release
 
 mkdir -p "$BIN_DIR" "$APP_DIR"
@@ -125,6 +126,7 @@ cd "$INSTALL_DIR"
 if [ "\${1:-}" = "--update" ] || [ "\${1:-}" = "update" ]; then
     echo "Updating Bosco Tech FPV..."
     git pull --ff-only
+    test -s assets/audio/music_menu.wav && test -s docs/ASSETS.md || exit 1
     cargo build --release
     echo "Update complete!"
     exit 0

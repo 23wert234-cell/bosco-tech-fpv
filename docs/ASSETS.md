@@ -4,48 +4,48 @@ Baseline 3679b9b. Unclear means no commercial clearance. Removal from this tree 
 
 ## Legacy sources
 
-* TRYP FPV: `assets/orig/` contained UE containers and audio (ea6bd3d, 066daaf, 037da12), including unused unpanned impacts. `assets/ui/` held unused binary UE exports renamed in 00a8e2b. README extraction notes and f3d0172 document the battery, corners, direction mask, door, material and race/UI assets; see 9ccb26d for ground. Variants aa1c8fe and e0b34ed do not confer rights to the source samples. Unverified files are treated as third party.
-* `src/tuning.rs` optionally reads extracted floats (external TRYP_TUNING table, not shipped); `src/main.rs` uses battery offset 633, SimpleLine medal thresholds, wind preset direction/strength, DT_RatesProfiless names and values, QuarryMaster ordering and prop pitch calibration. See the DA_, DT_ and MetaSound comments and README tuning notes. No flight or scoring changes.
-* Existing surface credits: ambientCG, CC0 1.0, commit 69ac167; each material links to its asset page below. Alarm synthesis and Piper voice sources: tools/alarm_sounds.py and README (e223766, b032ea2); Norman public-domain readings, Joe CC0 data/base. No external audio recordings added. See [PLACES](PLACES.md) for attribution, adaptations and database terms.
+* TRYP FPV: `assets/orig/` contained UE containers and audio (ea6bd3d, 066daaf, 037da12), including unused unpanned impacts. `assets/ui/` held unused binary UE exports renamed in 00a8e2b. README extraction notes and f3d0172 document the battery, corners, direction mask, door, material and race/UI assets; see 9ccb26d for ground. Impact variants (aa1c8fe) inherited the recording rights. The old `ui_click_b/c` were project synths per e0b34ed; the base click and swap had unclear provenance. The old short gate blip appears synthesized per README, with resampled variants in b6de1ec; absent a verifiable source for that base all were replaced. Unused race rank/score samples were removed alongside the replaced countdown, race and medal sounds. Unverified files are treated as third party.
+* `src/tuning.rs` optionally reads extracted floats (external TRYP_TUNING table, not shipped); `src/main.rs` uses battery offset 633, SimpleLine medal thresholds, wind preset direction/strength, DT_RatesProfiless names and values, QuarryMaster ordering and gate_band_rgb palette (issue 77). See MEDAL_T, MEDAL_N, WIND_DIR_DEG, WIND_PRESET_MULT, RATE_PROFILE_NAMES, RATE_PROFILE_MULT and the DA_ and DT_ comments and README tuning notes. No flight or scoring changes.
+* Existing surface credits: ambientCG (Lennart Demes), CC0 1.0, commit 69ac167; each material links to its asset page below. Alarm synthesis and Piper voice sources: tools/alarm_sounds.py and README (e223766, b032ea2); Norman public-domain readings, Joe CC0 data/base. No external audio recordings added. See [PLACES](PLACES.md) for attribution, adaptations and database terms.
 
 ## Replacement
 
-Removed UE binaries, unused icons, masks, textures and sounds. The menu and direction markers were already drawn in code. Replaced all active legacy WAVs with original procedural PCM and all active legacy PNGs with generated materials and signs. See tools/own_audio.py and tools/own_materials.py. Old names in history and README describe earlier builds. The map and gate data below still include TRYP FPV content.
+Removed UE binaries, unused icons, masks, textures and sounds. The menu and direction markers were already drawn in code. Replaced all active legacy WAVs with original procedural PCM and all active legacy PNGs with generated materials and signs. See tools/own_audio.py and tools/own_materials.py. The generated ground uses Gravel041 for gravel and grass, Concrete036 for concrete and snow, and Rock030 for rock and cliffs, with project-generated periodic detail. Their individual pages linked below confirm CC0 for commercial use. Old names in history and README describe earlier builds. The map and gate data below still include TRYP FPV content.
 
 ## Files
 
 Path | Status | Evidence and use
 ---|---|---
-`assets/alarms/a_10.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_20.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_30.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_40.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_50.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_ap_off.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_bank_angle.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_chime.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_crc.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_dont_sink.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_pull_up.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_retard.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_sink_rate.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_stall.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/a_terrain.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_10.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_20.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_30.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_40.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_50.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_ap_off.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_bank_angle.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_bell.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_caution.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_clacker.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_dont_sink.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_pull_up.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_shaker.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_sink_rate.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
-`assets/alarms/b_terrain.wav` | own synthesis / public domain or CC0 voice data | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_10.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_20.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_30.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_40.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_50.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_ap_off.wav` | own synthesis | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_bank_angle.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_chime.wav` | own synthesis | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_crc.wav` | own synthesis | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_dont_sink.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_pull_up.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_retard.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_sink_rate.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_stall.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/a_terrain.wav` | own synthesis + Joe (CC0 data/base) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_10.wav` | own synthesis + Norman (public domain) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_20.wav` | own synthesis + Norman (public domain) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_30.wav` | own synthesis + Norman (public domain) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_40.wav` | own synthesis + Norman (public domain) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_50.wav` | own synthesis + Norman (public domain) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_ap_off.wav` | own synthesis | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_bank_angle.wav` | own synthesis + Norman (public domain) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_bell.wav` | own synthesis | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_caution.wav` | own synthesis | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_clacker.wav` | own synthesis | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_dont_sink.wav` | own synthesis + Norman (public domain) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_pull_up.wav` | own synthesis + Norman (public domain) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_shaker.wav` | own synthesis | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_sink_rate.wav` | own synthesis + Norman (public domain) | alarms.rs; tools/alarm_sounds.py
+`assets/alarms/b_terrain.wav` | own synthesis + Norman (public domain) | alarms.rs; tools/alarm_sounds.py
 `assets/audio/arm_dn.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/arm_up.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/challenge_lose.wav` | own | main.rs; tools/own_audio.py
