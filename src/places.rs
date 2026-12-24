@@ -1712,6 +1712,10 @@ impl Place {
                 }
                 let mut v = self.vertex(p, n);
                 v.color[0] = 215;
+                if WORLDS[self.kind] == ODER {
+                    // the valley lies below the map's edge, but is no rock
+                    v.color[2] = (self.plan.shape.paint(&self.plan.relief, x, z)[0] * 255.0) as u8;
+                }
                 vs.push(v);
             }
         }
