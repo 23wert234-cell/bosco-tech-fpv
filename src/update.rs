@@ -9,8 +9,13 @@
 //!                 or the next start, the checkout moves to exactly its commit
 //!                 and it takes its place. A running game keeps its files.
 //!
+//! RESTART NOW starts the new version as a second process without a window.
+//! That waits until this game has ended and then starts the game (`relaunch`,
+//! `relay`), so no window, driver or sound device is taken over half used.
+//!
 //! Nothing in here touches uncommitted or unpublished work.
 use crate::version::{self, Change};
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -125,6 +130,8 @@ pub enum Fail {
     Build(&'static str),
     /// the new version never got to the menu, the old one is back
     RolledBack,
+    /// it is in place, but nothing could be started
+    NoRestart,
 }
 
 impl Fail {
@@ -143,6 +150,7 @@ impl Fail {
             Fail::WontRun => "The ready-made version does not start on this system, so the old one stays.".into(),
             Fail::Tree(t) => t.text(),
             Fail::Git(s) | Fail::Build(s) => (*s).into(),
+            Fail::NoRestart => "The new version is installed, but the game can't start it by itself. Close the game and start it again.".into(),
             Fail::RolledBack => "The new version did not start properly, so the old one is back. Try again when there is a newer one.".into(),
         }
     }
@@ -1022,25 +1030,190 @@ impl Site {
         }
     }
 
-    /// Becomes the version that is in place now. Returns only if that fails.
-    pub fn exec(&self) -> Fail {
-        let Some(t) = self.target() else { return Fail::WontRun };
-        let mut cmd = Command::new(t);
-        cmd.args(std::env::args_os().skip(1));
-        fresh_env(&mut cmd);
+    /// The version that is in place now, started like the player started this
+    /// one: same arguments (after `first`), same folder.
+    fn program(&self, first: &[&str], args: impl Iterator<Item = OsString>) -> Option<Command> {
+        let mut c = Command::new(self.target()?);
+        c.args(first).args(args);
+        // an AppImage works in its own folder; paths the player gave count
+        // from where it was started
+        if let (Kind::AppImage(_), Some(d)) = (&self.kind, std::env::var_os("OWD").filter(|d| Path::new(d).is_dir())) {
+            c.current_dir(d);
+        }
+        fresh_env(&mut c);
+        Some(c)
+    }
+
+    /// Becomes the version that is in place now. Only for a process that has
+    /// no window yet. Returns only if it fails.
+    fn exec(&self) {
+        let Some(mut cmd) = self.program(&[], std::env::args_os().skip(1)) else { return };
+        keep_files();
         #[cfg(unix)]
         eprintln!("update: restart failed: {}", std::os::unix::process::CommandExt::exec(&mut cmd));
         #[cfg(not(unix))]
         if cmd.spawn().is_ok() {
             std::process::exit(0);
         }
-        Fail::WontRun
+    }
+
+    /// Starts the new version as a process of its own, which waits for this
+    /// game to end (see `relay`). After Ok the game has to do that.
+    pub fn relaunch(&self) -> Result<(), Fail> {
+        let log = std::fs::File::create(beside(&self.state, "restart.log".into())).map_or(Stdio::null(), Stdio::from);
+        let me = std::process::id().to_string();
+        let mut c = self.program(&[RELAY, &me], std::env::args_os().skip(1)).ok_or(Fail::NoRestart)?;
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log);
+        // a terminal that closes with the game does not take it along
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut c, 0);
+        keep_files();
+        let mut child = c.spawn().map_err(|e| {
+            eprintln!("update: restart: {e}");
+            Fail::NoRestart
+        })?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        if let Some(mut out) = child.stdout.take() {
+            std::thread::spawn(move || {
+                let mut b = [0; READY.len()];
+                let _ = tx.send(out.read_exact(&mut b).is_ok() && b == *READY);
+            });
+        }
+        if rx.recv_timeout(RELAY_START) == Ok(true) {
+            // its stdin closes when this game is gone
+            std::mem::forget(child);
+            return Ok(());
+        }
+        kill("-KILL", &format!("-{}", child.id()));
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(Fail::NoRestart)
+    }
+
+    /// The process between two versions. It is the new version, without a
+    /// window: waits until the old game `pid` has let go of everything, starts
+    /// the new one and stays until that has reached the menu. A version that
+    /// dies before is started again, and `start` brings the old one back.
+    fn relay(&self, pid: u32) {
+        let _ = std::io::stdout().write_all(READY).and_then(|_| std::io::stdout().flush());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+            let _ = tx.send(());
+        });
+        if rx.recv_timeout(GAME_END).is_err() {
+            // the pipe is open, so `pid` is still that game
+            eprintln!("update: the old version hangs at its end");
+            kill("-KILL", &pid.to_string());
+        }
+        let until = Instant::now() + GAME_END;
+        while alive(pid) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for _ in 0..=TRIES {
+            match self.run_new() {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(e) => eprintln!("update: {e}"),
+            }
+        }
+        tell(&format!("BOSCO TECH FPV could not be started again after the update. Please start it yourself. What went wrong is in {}", beside(&self.state, "restart.log".into()).display()));
+    }
+
+    /// One start of the new version. False if it died before the menu.
+    fn run_new(&self) -> std::io::Result<bool> {
+        let mut c = self.program(&[], std::env::args_os().skip(3)).ok_or(std::io::ErrorKind::NotFound)?;
+        c.stdin(Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::{fd::AsFd, unix::process::CommandExt};
+            let log = std::io::stderr().as_fd().try_clone_to_owned()?;
+            c.stdout(log.try_clone()?).stderr(log);
+            unsafe extern "C" {
+                fn setsid() -> i32;
+            }
+            unsafe {
+                c.pre_exec(|| {
+                    setsid();
+                    Ok(())
+                })
+            };
+        }
+        keep_files();
+        let mut child = c.spawn()?;
+        // compiled here, there is no note that goes away in the menu
+        let noted = self.load().pending.is_some();
+        let since = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            if let Some(st) = child.try_wait()? {
+                eprintln!("update: the new version ended: {st}");
+                // closed by the player, or with the whole session
+                #[cfg(unix)]
+                if matches!(std::os::unix::process::ExitStatusExt::signal(&st), Some(1 | 2 | 15)) {
+                    return Ok(true);
+                }
+                return Ok(st.success());
+            }
+            if if noted { self.load().pending.is_none() } else { since.elapsed() > Duration::from_secs(30) } {
+                return Ok(true);
+            }
+        }
     }
 }
 
-/// An AppImage sets these for itself.
+/// First argument of the process that `relaunch` starts, before the id of the
+/// old game and the player's own arguments. AppRun knows it too.
+const RELAY: &str = "--restart-after";
+const READY: &[u8] = b"ready\n";
+/// for the relay to say that it runs; an AppImage is mounted first
+const RELAY_START: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+/// for the old game to close its window and files
+const GAME_END: Duration = Duration::from_secs(15);
+
+/// An AppImage sets the first ones for itself; the last ones belong to the
+/// click that started this game.
 fn fresh_env(c: &mut Command) {
-    ["APPDIR", "APPIMAGE", "ARGV0", "OWD"].iter().for_each(|k| _ = c.env_remove(k));
+    ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN"].iter().for_each(|k| _ = c.env_remove(k));
+}
+
+/// Nothing this process has open goes to the programs it starts: not the
+/// graphics driver's buffers, and not the pipe that keeps an AppImage mounted.
+fn keep_files() {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+        }
+        const F_SETFD: i32 = 2;
+        const FD_CLOEXEC: i32 = 1;
+        for f in std::fs::read_dir("/dev/fd").into_iter().flatten().flatten() {
+            if let Some(fd) = f.file_name().to_str().and_then(|n| n.parse::<i32>().ok()).filter(|&fd| fd > 2) {
+                unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) };
+            }
+        }
+    }
+}
+
+fn kill(signal: &str, who: &str) {
+    let _ = Command::new("kill").args([signal, "--", who]).stderr(Stdio::null()).status();
+}
+
+/// A process that has ended but was not collected by its parent is gone too.
+fn alive(pid: u32) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    stat.rsplit_once(") ").is_some_and(|(_, s)| !s.starts_with(['Z', 'X']))
+}
+
+/// There is no window of our own any more.
+fn tell(text: &str) {
+    eprintln!("update: {text}");
+    let ways: [&[&str]; 4] = [&["zenity", "--error", "--text"], &["kdialog", "--error"], &["notify-send", "BOSCO TECH FPV"], &["xmessage"]];
+    for w in ways {
+        if Command::new(w[0]).args(&w[1..]).arg(text).stdin(Stdio::null()).stdout(Stdio::null()).status().is_ok_and(|s| s.success()) {
+            return;
+        }
+    }
 }
 
 fn make_runnable(p: &Path) -> std::io::Result<()> {
@@ -1087,7 +1260,7 @@ pub fn hands_off() -> bool {
 /// Before the window opens: `--version`, and what the last update left to do.
 pub fn begin() {
     let own = version::CHANGES.first();
-    match std::env::args().nth(1).as_deref() {
+    match std::env::args_os().nth(1).as_deref().and_then(|a| a.to_str()) {
         Some("--version") => {
             println!("bosco-tech-fpv {}", own.map_or("unknown".into(), |c| format!("{} {}", c.commit, version::day(c.date))));
             std::process::exit(0);
@@ -1100,6 +1273,12 @@ pub fn begin() {
         _ => {}
     }
     LazyLock::force(&SITE);
+    if std::env::args_os().nth(1).is_some_and(|a| a == RELAY) {
+        if let Some(pid) = std::env::args_os().nth(2).and_then(|p| p.to_str()?.parse().ok()) {
+            SITE.relay(pid);
+        }
+        std::process::exit(0);
+    }
     if !hands_off() && SITE.start(own.map_or("", |c| &c.commit)) == Start::Again {
         eprintln!("update: starting the version that is in place now");
         SITE.exec();

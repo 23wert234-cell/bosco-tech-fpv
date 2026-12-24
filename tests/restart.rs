@@ -1,0 +1,144 @@
+//! The process between two versions at RESTART NOW: the real program, with
+//! shell scripts as the versions it starts. No window, no network.
+#![cfg(target_os = "linux")]
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Game(PathBuf);
+
+impl Game {
+    /// A folder like a git checkout, with the real program in it.
+    fn new(name: &str) -> Game {
+        let d = std::env::temp_dir().join(format!("bosco-restart-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("target/release")).unwrap();
+        std::fs::create_dir(d.join(".git")).unwrap();
+        std::fs::write(d.join("Cargo.toml"), "").unwrap();
+        let g = Game(d.canonicalize().unwrap());
+        std::fs::copy(env!("CARGO_BIN_EXE_bosco-tech-fpv"), g.bin()).unwrap();
+        g
+    }
+
+    fn bin(&self) -> PathBuf {
+        self.0.join("target/release/bosco-tech-fpv")
+    }
+
+    /// The restart helper for the "old game" `old`; then `script` becomes the
+    /// version in place, and the note says that it has not run yet.
+    fn relay(&self, old: &Child, script: &str) -> Child {
+        let mut c = Command::new(self.bin());
+        c.args(["--restart-after", &old.id().to_string(), "two words", "ü"]).current_dir(&self.0);
+        // no message windows on the desktop of whoever runs this
+        c.env("PATH", g_path(&self.0)).env("DESKTOP_STARTUP_ID", "old");
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        // "text file busy" while another test forks
+        let mut child = (0..50).find_map(|_| c.spawn().map_err(|_| std::thread::sleep(Duration::from_millis(50))).ok()).unwrap();
+        let mut b = [0; 6];
+        child.stdout.as_mut().unwrap().read_exact(&mut b).unwrap();
+        assert_eq!(&b, b"ready\n");
+        let new = self.0.join("new");
+        std::fs::write(&new, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&new, PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::rename(&new, self.bin()).unwrap();
+        let note = format!(r#"{{"pending":{{"commit":"{}","target":{:?},"backup":"/none","starts":0}}}}"#, "2".repeat(40), self.bin());
+        std::fs::write(self.0.join("target/release/update-state.json"), note).unwrap();
+        child
+    }
+
+    fn read(&self, f: &str) -> String {
+        std::fs::read_to_string(self.0.join(f)).unwrap_or_default()
+    }
+}
+
+impl Drop for Game {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Only the program `kill`.
+fn g_path(d: &Path) -> PathBuf {
+    let p = d.join("path");
+    std::fs::create_dir_all(&p).unwrap();
+    let kill = ["/usr/bin/kill", "/bin/kill"].into_iter().find(|k| Path::new(k).exists()).expect("no kill");
+    let _ = std::os::unix::fs::symlink(kill, p.join("kill"));
+    p
+}
+
+fn sleeper() -> Child {
+    Command::new("sleep").arg("600").spawn().unwrap()
+}
+
+fn wait(what: &str, f: impl FnMut() -> bool) {
+    let (until, mut f) = (Instant::now() + Duration::from_secs(20), f);
+    while !f() {
+        assert!(Instant::now() < until, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The parts of /proc/PID/stat after the name: state, parent, group, session.
+fn stat(pid: &str) -> Vec<String> {
+    let s = std::fs::read_to_string(Path::new("/proc").join(pid).join("stat")).unwrap_or_default();
+    s.rsplit_once(") ").map_or(vec![], |(_, s)| s.split(' ').take(4).map(String::from).collect())
+}
+
+#[test]
+fn the_new_version_starts_when_the_old_one_is_gone() {
+    let (g, mut old) = (Game::new("starts"), sleeper());
+    let mut relay = g.relay(&old, "echo \"$#|$1|$2|$DESKTOP_STARTUP_ID|$PWD\" >said; /bin/ls /proc/$$/fd >fds; echo $$ >pid; read x; echo \"stdin over\" >>said; while [ ! -e quit ]; do /bin/sleep 0.05; done");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(g.read("said"), "", "the old game still runs");
+    // ends, and nobody collects it: that is gone too
+    old.kill().unwrap();
+    drop(relay.stdin.take());
+    wait("the new version starts", || g.read("said").ends_with("stdin over\n"));
+    old.wait().unwrap();
+    assert_eq!(g.read("said"), format!("2|two words|ü||{}\nstdin over\n", g.0.display()));
+    // 10 or 255 is the shell's own script
+    let extra: Vec<String> = g.read("fds").lines().filter(|n| !["0", "1", "2", "10", "255"].contains(n)).map(String::from).collect();
+    assert!(extra.is_empty(), "inherited: {extra:?}");
+    let pid = g.read("pid").trim().to_string();
+    assert_eq!(stat(&pid)[3], pid, "a session of its own");
+    // it stays until the new version has reached the menu, then goes
+    assert!(relay.try_wait().unwrap().is_none());
+    std::fs::write(g.0.join("target/release/update-state.json"), "{}").unwrap();
+    wait("the helper ends", || relay.try_wait().unwrap().is_some());
+    assert_ne!(stat(&pid)[0], "Z");
+    std::fs::write(g.0.join("quit"), "").unwrap();
+}
+
+#[test]
+fn an_old_version_that_hangs_at_its_end_is_stopped() {
+    let (g, mut old) = (Game::new("hangs"), sleeper());
+    // its stdin stays open, as if the game never ended
+    let mut relay = g.relay(&old, "echo x >>said");
+    wait("the old one is stopped", || old.try_wait().unwrap().is_some());
+    wait("the new one starts", || g.read("said") == "x\n");
+    wait("the helper ends", || relay.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn a_version_that_dies_is_started_until_the_old_one_is_back() {
+    // the third start of the real program brings the old one back, see
+    // `Site::start`; here it is a script that does
+    let (g, mut old) = (Game::new("dies"), sleeper());
+    let mut relay = g.relay(&old, "echo x >>said; [ \"$(/bin/cat said)\" = \"x\nx\nx\" ] || exit 1; echo '{}' >target/release/update-state.json; exec /bin/sleep 1");
+    old.kill().unwrap();
+    drop(relay.stdin.take());
+    wait("the helper ends", || relay.try_wait().unwrap().is_some());
+    assert_eq!(g.read("said"), "x\nx\nx\n");
+    old.wait().unwrap();
+
+    // closed by the player before the menu: that is no crash
+    let (g, mut old) = (Game::new("closed"), sleeper());
+    let mut relay = g.relay(&old, "echo x >>said");
+    old.kill().unwrap();
+    drop(relay.stdin.take());
+    wait("the helper ends", || relay.try_wait().unwrap().is_some());
+    assert_eq!(g.read("said"), "x\n");
+    old.wait().unwrap();
+}

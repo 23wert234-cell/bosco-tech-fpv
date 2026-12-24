@@ -16,6 +16,10 @@ SAVES="${BOSCO_SAVE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bosco-tech-fpv-app
 
 mkdir -p "$SAVES/data"
 cd "$SAVES"
+# RESTART NOW: this one only waits for the old version, which still uses the links
+if [ "${1:-}" = --restart-after ]; then
+    exec "$APPDIR/usr/bin/bosco-tech-fpv" "$@"
+fi
 # the mount point changes on every start
 ln -sfn "$SHARE/assets" assets
 for f in "$SHARE"/data/*; do

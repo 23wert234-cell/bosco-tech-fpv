@@ -15622,33 +15622,30 @@ async fn main() {
         if menu {
             updates.quiet_check(set_update_check);
         }
-        // why the game can't be restarted now
-        let upd_busy = if mp_client.as_ref().is_some_and(|m| !m.is_solo()) {
-            Some("To restart now, leave the server first (MULTIPLAYER > LEAVE SERVER).")
+        #[cfg(not(target_arch = "wasm32"))]
+        if updates.leaving() {
+            recorder.close();
+            updates.quit();
+            std::process::exit(0);
+        }
+        // what a restart of the game would end
+        let upd_ends = if mp_client.as_ref().is_some_and(|m| !m.is_solo()) {
+            Some("Restarting now leaves the server.")
         } else if menu_from_race && !paused && !drone.on_pad && !drone.finished {
-            Some("To restart now, end or pause the flight first.")
+            Some("Restarting now ends your flight.")
         } else {
             None
         };
         // the page of the update has buttons of its own instead of a list
         let on_update = menu && menu_sub == update_page::MENU;
         if on_update && cal_phase == 0 && !cal_was {
-            let act = updates.input(pad_pressed_mask, upd_busy);
+            let act = updates.input(pad_pressed_mask, upd_ends.is_some());
             #[cfg(not(target_arch = "wasm32"))]
             {
                 if let (Some(s), true) = (&ui_click, act != update_page::Act::None) {
                     macroquad::audio::play_sound(s, macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv });
                 }
-                if act == update_page::Act::Restart {
-                    let e = match update::SITE.apply() {
-                        Ok(()) => {
-                            recorder.close();
-                            update::SITE.exec()
-                        }
-                        Err(e) => e,
-                    };
-                    updates.fail(e);
-                } else if act == update_page::Act::Close {
+                if act == update_page::Act::Close {
                     menu_sub = 0;
                     menu_sel = MENU_TAB_ITEMS[0].iter().position(|s| *s == "UPDATE").unwrap_or(0);
                 }
@@ -20605,7 +20602,7 @@ async fn main() {
                 version::draw_news(&mut info_scroll);
             }
             if menu_sub == update_page::MENU {
-                updates.draw(upd_busy);
+                updates.draw(upd_ends);
             }
             // CREATION tab track editor
             if menu_sub == 5 {
