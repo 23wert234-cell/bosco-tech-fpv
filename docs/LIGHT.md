@@ -69,7 +69,7 @@ polyhaven.com/license on 24 December 2026; packed by `tools/scan_pack.py`.
 | file | authors |
 |---|---|
 | asphalt_04 | Jenelle van Heerden, Sergej Majboroda |
-| concrete_floor_02, red_brick_03, forrest_ground_01, gravel_ground_01, coast_sand_01 | Rob Tuytel |
+| bark_brown_02, concrete_floor_02, red_brick_03, forrest_ground_01, gravel_ground_01, coast_sand_01 | Rob Tuytel |
 | painted_plaster_wall, clay_roof_tiles_02 | Amal Kumar |
 | leafy_grass | Charlotte Baglioni |
 | rock_face_03 | Dario Barresi, Rico Cilliers |

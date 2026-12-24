@@ -29,6 +29,7 @@ SCANS = [
     ("weathered_brown_planks", 1.8, 0.5, 1.0),
     ("corrugated_iron_02", 2.7, 0.5, 1.0),
     ("clay_roof_tiles_02", 2.5, 0.6, 0.9),
+    ("bark_brown_02", 1.0, 0.3, 1.0),
 ]
 
 

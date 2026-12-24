@@ -12093,8 +12093,8 @@ fn make_puff_texture() -> Texture2D {
     t
 }
 
-fn make_cloud_texture() -> Texture2D {
-    let t = Texture2D::from_image(&backdrop::cloud_image());
+fn make_cloud_texture(soft: bool) -> Texture2D {
+    let t = Texture2D::from_image(&backdrop::cloud_image(soft));
     t.set_trilinear_mipmaps();
     t
 }
@@ -13842,7 +13842,8 @@ async fn main() {
     let (end_tex, big_tex, cliff_tex, cliff_snow) = (end_tex(), big_tex(), cliff_tex(), cliff_snow());
     // soft cloud puffs for the drifting billboard layer (issue #80)
     let puff_tex = make_puff_texture();
-    let cloud_tex = make_cloud_texture();
+    let cloud_tex = make_cloud_texture(false);
+    let mut soft_cloud_tex: Option<Texture2D> = None;
     let range_tex = Texture2D::from_image(&backdrop::detail_image());
     range_tex.set_trilinear_mipmaps();
     set_repeat(&range_tex);
@@ -14078,9 +14079,9 @@ async fn main() {
     let mut set_drone_build = od.drone_build.clamped();
     let mut set_osd_mode = od.osd_mode.min(OSD_MODE_NAMES.len() - 1);
     let mut rt_map_state: Option<(Texture2D, [f32; 4], [f32; 2])> = None;
-    let mut rt_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
+    let mut rt_key: (String, f32, usize, usize, bool, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false, false);
     let mut bldg_meshes: Vec<StaticMesh> = Vec::new();
-    let mut bldg_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
+    let mut bldg_key: (String, f32, usize, usize, bool, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false, false);
     let mut outer_lods: Option<OuterLodsGpu> = None;
     let mut scene_rt: Option<(RenderTarget, u32, u32)> = None;
     // issue #22 v2: analog VTX post-process pass state
@@ -18184,7 +18185,7 @@ async fn main() {
                     WIND_PRESET_MULT[wind_preset],
                     SUN.with(|s| s.get()),
                     backdrop::cloud_tint(&cur_pal),
-                    &cloud_tex,
+                    if light::ON && light::level(set_rt) > 0 { soft_cloud_tex.get_or_insert_with(|| make_cloud_texture(true)) } else { &cloud_tex },
                     &frustum,
                 ));
             }
@@ -18213,7 +18214,9 @@ async fn main() {
             foliage_dirty = true;
             kami_world_dirty = false;
         }
-        let rkey = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), structs.len(), set_night);
+        let finer = light::ON && !lit.failed() && light::level(set_rt) > 0;
+        nature::FINE.store(finer, std::sync::atomic::Ordering::Relaxed);
+        let rkey = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), structs.len(), set_night, finer);
         if kami_bldg_dirty {
             // Fast mid-game Kamikaze destruction: rebuild building batches immediately
             // without stalling on full-map RT lightmap / outer LOD rebaking.

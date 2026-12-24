@@ -30,6 +30,8 @@
                     else if (m.g > 0.5) { alb = soil; which = LT_CONCRETE; wide = 2.6; k = vec2(0.55, 0.45); rough = 0.74; }
                     else if (m.b > 0.5) { which = LT_SAND; wide = 5.0; k = vec2(0.9, 0.9); }
                     else if (m.a < 0.5) { which = LT_WILD; wide = 2.2; }
+                    // a kept lawn: fewer blotches than painted
+                    else alb = mix(alb, lt_lin(vec3(0.300, 0.325, 0.152)) * LtLawn, 0.45);
                 }
             } else if (Cfg.x > 4.5) {
                 vec4 m = texture2D(Map, wpos.xz / 1728.0 + 0.5);
@@ -53,6 +55,8 @@
         } else if (mat < 3.5) {
             // hedges and creepers are painted green: leaves
             if (c.g > c.r * 1.12 && c.g > c.b * 1.25) { which = LT_WILD; wide = 1.1; k = vec2(1.5, 1.6); rough = 0.9; alb *= mix(0.30, 1.0, smoothstep(50.0, 140.0, d)); }
+            // stems of the big trees
+            else if (c.r > c.b * 1.6 && c.r < 0.40 && c.g > c.r * 0.70) { which = LT_BARK; wide = 1.1; k = vec2(1.0, 1.5); }
             else if (lies) { which = LT_GRAVEL; wide = 2.2; k = vec2(0.35, 0.35); }
             else { which = LT_PLASTER; k = vec2(0.6, 0.5); }
         } else if (mat < 4.5) {

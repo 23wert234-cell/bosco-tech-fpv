@@ -277,10 +277,10 @@ fn sky(s: &Scene) -> Sky {
     // over a red horizon the sky stays blue, only deeper; never purple
     let dusk = Vec3::new(0.30, 0.50, 1.0);
     let zen = zen.lerp(dusk * (lum(zen) * 1.5 / lum(dusk)), 0.85 * low);
-    let haze = haze.lerp(Vec3::new(1.0, 0.56, 0.30) * (lum(haze) / 0.63), 0.6 * low);
+    let haze = haze.lerp(Vec3::new(1.0, 0.47, 0.17) * (lum(haze) / 0.56), 0.75 * low);
     // (walls that face a low sun would burn out)
     let sun = sun * (1.0 - 0.28 * low);
-    let (zen, haze) = (zen * (0.95 / expo), haze * (0.80 / expo));
+    let (zen, haze) = (zen * (0.95 / expo), haze * ((0.80 + 0.40 * low) / expo));
     // (a red horizon is only one side of it)
     let mut amb = zen * (0.66 + 0.24 * low) + haze * (0.34 - 0.20 * low);
     // seen by a camera set for the sun, shade is only bluish
@@ -418,6 +418,10 @@ impl Lit {
         }
         #[cfg(target_arch = "wasm32")]
         let _ = size;
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed
     }
 
     pub fn active(&self) -> bool {
@@ -631,7 +635,7 @@ void main() {
 
 /// Files in assets/scan, in the order of the numbers in chunk.glsl.
 #[cfg(not(target_arch = "wasm32"))]
-const SCANS: [&str; 13] = [
+const SCANS: [&str; 14] = [
     "asphalt_04",
     "concrete_floor_02",
     "painted_plaster_wall",
@@ -646,6 +650,7 @@ const SCANS: [&str; 13] = [
     "clay_roof_tiles_02",
     // twigs instead of painted leaves, see tools/leaf_pack.py
     "leaves",
+    "bark_brown_02",
 ];
 
 /// The picture at half its size.
@@ -726,6 +731,7 @@ pub struct Bench {
     times: Vec<f32>,
     calls: u64,
     lines: Vec<String>,
+    card: Arc<std::sync::Mutex<String>>,
 }
 
 impl Bench {
@@ -747,7 +753,7 @@ impl Bench {
     }
 
     pub fn new() -> Bench {
-        Bench { rt: 1, t: 0.0, times: Vec::new(), calls: 0, lines: Vec::new() }
+        Bench { rt: 1, t: 0.0, times: Vec::new(), calls: 0, lines: Vec::new(), card: card() }
     }
 
     /// Where the camera is and looks: along the gates, a little above them.
@@ -797,7 +803,7 @@ impl Bench {
         if self.rt < crate::RT_QUALITY_NAMES.len() {
             return false;
         }
-        let name = card();
+        let name = self.card.lock().unwrap().clone();
         let (w, h) = (screen_width(), screen_height());
         let text = format!("BOSCO TECH FPV {}, map {world}, {w:.0}x{h:.0}\n{name}\n\n{}\n", env!("CARGO_PKG_VERSION"), self.lines.join("\n"));
         match std::fs::write("benchmark.txt", &text) {
@@ -808,32 +814,21 @@ impl Bench {
     }
 }
 
-/// What the driver calls the graphics card.
-pub fn card() -> String {
+/// What the driver calls the graphics card, some frames after asking.
+fn card() -> Arc<std::sync::Mutex<String>> {
     let name = Arc::new(std::sync::Mutex::new(String::new()));
     #[cfg(not(target_arch = "wasm32"))]
     {
         use macroquad::miniquad::gl::*;
         let out = name.clone();
-        let done = Arc::new(AtomicU32::new(0));
-        let flag = done.clone();
         unsafe { get_internal_gl() }.quad_context.run_gl(Box::new(move |_| unsafe {
             let get = |k| {
                 let p = glGetString(k);
                 if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p as *const _).to_string_lossy().into_owned() }
             };
             *out.lock().unwrap() = format!("{} | OpenGL {}", get(0x1F01), get(0x1F02));
-            flag.store(1, Relaxed);
         }));
-        // the thread that draws may be a frame behind
-        for _ in 0..500 {
-            if done.load(Relaxed) == 1 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
     }
-    let name = name.lock().unwrap().clone();
     name
 }
 
