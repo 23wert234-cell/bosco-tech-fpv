@@ -277,11 +277,14 @@ fn sky(s: &Scene) -> Sky {
     // over a red horizon the sky stays blue, only deeper; never purple
     let dusk = Vec3::new(0.30, 0.50, 1.0);
     let zen = zen.lerp(dusk * (lum(zen) * 1.5 / lum(dusk)), 0.85 * low);
+    let haze = haze.lerp(Vec3::new(1.0, 0.56, 0.30) * (lum(haze) / 0.63), 0.6 * low);
+    // (walls that face a low sun would burn out)
+    let sun = sun * (1.0 - 0.28 * low);
     let (zen, haze) = (zen * (0.95 / expo), haze * (0.80 / expo));
     // (a red horizon is only one side of it)
     let mut amb = zen * (0.66 + 0.24 * low) + haze * (0.34 - 0.20 * low);
     // seen by a camera set for the sun, shade is only bluish
-    amb = amb.lerp(Vec3::splat(lum(amb)), 0.12 + 0.35 * low) * (1.45 + 0.75 * low);
+    amb = amb.lerp(Vec3::splat(lum(amb)), 0.12 + 0.35 * low) * (1.45 + 2.3 * low);
     Sky { sun, zen, haze, amb, expo, mie: 1.0 }
 }
 

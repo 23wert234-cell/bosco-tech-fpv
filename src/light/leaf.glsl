@@ -11,7 +11,7 @@
     // of the sun through
     float nl = dot(N, sdir);
     vec3 at = wpos + sdir * 0.55;
-    float sun = mix(0.22, 1.0, LtLevel < 1.5 ? lt_sun1(at) : lt_sun(at, sdir));
+    float sun = mix(0.22 - 0.14 * LtLow, 1.0 - 0.42 * LtLow, LtLevel < 1.5 ? lt_sun1(at) : lt_sun(at, sdir));
     float wrap = clamp(nl * 0.62 + 0.38, 0.0, 1.0);
     float through = pow(max(dot(vdir, sdir), 0.0), 3.0) * (0.35 + 0.65 * FolCfg.w);
     vec3 yellow = alb * vec3(1.25, 1.30, 0.55);

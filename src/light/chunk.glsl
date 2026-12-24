@@ -41,7 +41,10 @@ vec3 lt_sky(vec3 r) {
     // a low sun warms its own side of the horizon, the other turns blue grey
     float side = 0.5 + 0.5 * dot(r.xz, LtDir.xz) / max(length(r.xz) * length(LtDir.xz), 0.001);
     vec3 low = mix(LtHaze, mix(vec3(dot(LtHaze, vec3(0.21, 0.72, 0.07))), LtZen, 0.6), LtLow * (1.0 - side) * (1.0 - side * 0.5));
-    vec3 c = mix(low, LtZen, 1.0 - pow(1.0 - y, 3.2));
+    // red stays by the horizon and turns pale, not purple, on its way to blue
+    float t = 1.0 - pow(1.0 - y, 3.2 + 2.6 * LtLow);
+    vec3 c = mix(low, LtZen, t);
+    c.g += LtLow * t * (1.0 - t) * 0.75 * (c.r + c.b);
     float s = max(dot(r, LtDir), 0.0);
     float s2 = s * s;
     float s8 = s2 * s2 * s2 * s2;
