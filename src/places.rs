@@ -690,7 +690,10 @@ enum Mat {
     /// roof tiles, colour in uv.x
     Roof = 6,
     /// a college wall, colour in uv.x; uv.y is the height above its foot, plus
-    /// 0 for classrooms, 100 workshops, 200 no windows, 300 brick offices
+    /// 0 for classrooms, 100 workshops, 200 no windows, 300 brick offices, 400
+    /// high windows, 500 a screen of patterned blocks, 600 bare
+    /// brick, 700 smooth plaster, 800 plaster over brick with small windows, 900
+    /// tall panels
     Front = 7,
     /// chain link; uv in metres, 1000 higher for black netting
     Net = 8,
@@ -1120,6 +1123,10 @@ trait Shape: Sync + Send {
     /// what grass grows at a spot, if this place knows
     fn turf(&self, _x: f32, _z: f32) -> Option<Turf> {
         None
+    }
+    /// does the tree here stand in purple bloom?
+    fn bloom(&self, _x: f32, _z: f32) -> bool {
+        false
     }
     /// how loose the ground is, if this place knows
     fn dust(&self, _x: f32, _z: f32) -> Option<f32> {
@@ -2041,6 +2048,11 @@ pub fn turf(x: f32, z: f32) -> Option<Turf> {
     with(|p| p.plan.shape.turf(x, z)).flatten()
 }
 
+/// Does the tree at a spot stand in purple bloom?
+pub fn bloom(x: f32, z: f32) -> bool {
+    with(|p| p.plan.shape.bloom(x, z)).unwrap_or(false)
+}
+
 /// The wide grid for those who know no finer ground, such as the server: its
 /// corners are lowered until it is nowhere above the ground of the game.
 #[cfg(test)]
@@ -2462,16 +2474,15 @@ void main() {
                 c = mix(vec3(0.55, 0.47, 0.34), vec3(0.44, 0.40, 0.26), mid.x);
                 float dry = big.x * 0.35 + mid.z * 0.45 + nz(wpos.xz * 0.019).y * 0.30;
                 // (`turf` in campus.rs has the same sums for the blades)
-                vec3 lawn = mix(vec3(0.17, 0.27, 0.09), vec3(0.39, 0.38, 0.19), smoothstep(0.50, 0.84, dry));
+                vec3 lawn = mix(vec3(0.18, 0.255, 0.095), vec3(0.32, 0.325, 0.165), smoothstep(0.46, 0.90, dry));
                 vec3 wild = mix(vec3(0.24, 0.29, 0.11), vec3(0.47, 0.41, 0.24), smoothstep(0.30, 0.62, dry));
                 c = mix(c, wild, 0.80 * smoothstep(0.40, 0.58, mid.w * 0.55 + big.z * 0.45));
                 c *= 0.80 + 0.30 * fine.z;
                 float blades = 1.0;
-                if (d < 16.0 && m.r + m.g < 0.99) {
-                    // thatch between the blades
-                    vec2 p = wpos.xz;
-                    vec4 s = nz(vec2(p.x * 6.9 + p.y * 3.1, p.y * 6.7 - p.x * 3.3));
-                    blades = mix(1.0, 0.45 + 0.55 * (s.x + s.y), clamp(1.5 - d / 10.6, 0.0, 1.0));
+                if (d < 34.0 && m.r + m.g < 0.99) {
+                    // every blade of it, as long as they can be told apart
+                    float s = texture2D(Signs, vec2(wpos.x * 0.83 + wpos.z * 0.24, wpos.z * 0.83 - wpos.x * 0.24) * 0.46).g;
+                    blades = mix(1.0, 0.36 + 1.42 * s, clamp(1.7 - d / 20.0, 0.0, 1.0));
                 }
                 c = mix(c, c * blades, 0.6);
                 c = mix(c, lawn * (0.78 + 0.34 * fine.z) * (0.84 + 0.32 * grit.x) * blades, m.a);
@@ -2495,19 +2506,20 @@ void main() {
                     vec3 white = vec3(0.86, 0.87, 0.85);
                     vec2 a = abs(f);
                     // red run-ups behind both end lines
-                    float red = f.y < -58.0 ? step(length(f - vec2(-1.0, -58.5)), 15.5) : step(abs(f.y - 66.5), 0.65) * step(a.x, 22.0);
-                    red = max(red, step(abs(f.x - 28.7), 0.65) * step(-20.0, f.y) * step(f.y, 26.0));
+                    float red = f.y < -65.0 ? step(length(f - vec2(0.0, -64.0)), 15.6) : step(abs(f.y - 63.3), 0.70) * step(-25.0, f.x) * step(f.x, 20.0);
+                    red = max(red, step(abs(f.x - 28.7), f.y > -8.0 ? 0.70 : 0.35) * step(-43.0, f.y) * step(f.y, 42.0));
                     g = mix(g, vec3(0.52, 0.17, 0.13) * (0.9 + 0.2 * fine.x), red);
+                    g = mix(g, slab, step(abs(f.x - 28.0), 1.7) * step(abs(a.y - 48.0), 4.0));
                     if (a.x < 26.3 && a.y < 56.75) {
                         float edge = max(smoothstep(24.40 - w, 24.40, a.x), smoothstep(54.86 - w, 54.86, a.y));
                         if (a.y > 45.72) {
-                            g = vec3(0.07, 0.17, 0.075) * (0.9 + 0.2 * fine.z);
+                            g = vec3(0.045, 0.045, 0.05) * (0.8 + 0.4 * fine.z);
                             // the south end reads from the other side
                             float s = sign(f.y);
                             vec2 t = vec2(f.x * s, (a.y - 50.29) * 1.0);
-                            vec2 u = s > 0.0 ? vec2(269.0 + t.x * 14.6, 191.5 - t.y * 14.6) : vec2(784.0 + t.x * 14.6, 191.5 - t.y * 14.6);
-                            float on = step(abs(t.x), 16.3) * step(abs(t.y), 3.55);
-                            g = mix(g, white, on * smoothstep(0.35, 0.65, texture2D(Signs, u / 1024.0).r));
+                            vec2 u = vec2(s > 0.0 ? 256.0 : 768.0, 992.0) + vec2(t.x, -t.y) * 10.6;
+                            float on = step(abs(t.x), 23.0) * step(abs(t.y), 2.95);
+                            g = mix(g, vec3(0.86, 0.60, 0.12), on * smoothstep(0.35, 0.65, texture2D(Signs, u / 1024.0).r));
                         } else {
                             // a line every five yards, short ones in between
                             float l = abs(fract(f.y / 4.572 + 0.5) - 0.5) * 4.572;
@@ -2549,6 +2561,8 @@ void main() {
     } else if (mat < 3.5) {
         c = unpack(uv.x) * (0.90 + 0.18 * fine.z);
         gloss = uv.y;
+        // flat roofs gather dust and streaks
+        if (Cfg.x > 3.5 && N.y > 0.9) c *= 0.90 + 0.13 * mid.y + 0.10 * (big.w - 0.5);
         // lanterns
         if (gloss > 1.5) { glow = Cfg.y; gloss = 0.0; }
         bump *= 0.10;
@@ -2619,7 +2633,9 @@ void main() {
             if (ink < 0.5) discard;
             c = vec3(0.86, 0.87, 0.85);
         } else {
-            c = mix(vec3(0.20, 0.25, 0.29), vec3(0.93, 0.92, 0.86), ink);
+            vec3 back = uv.y < 0.125 ? vec3(0.07, 0.09, 0.13) : vec3(0.20, 0.25, 0.29);
+            if (uv.x > 0.65 && uv.y > 0.377 && uv.y < 0.492) back = vec3(0.60, 0.07, 0.09);
+            c = mix(back, uv.y > 0.0625 && uv.y < 0.125 ? vec3(0.80, 0.62, 0.30) : vec3(0.93, 0.92, 0.86), ink);
             glow = ink * Cfg.y * 0.7;
         }
         bump *= 0.05;
@@ -2641,7 +2657,46 @@ void main() {
         float open = 0.0;
         float frame = 0.0;
         vec3 pane = vec3(0.09, 0.12, 0.15);
-        if (style > 2.5) {
+        if (style > 8.5) {
+            // tall smooth panels, slim dark red joints between them
+            float x = abs(fract(a / 5.4) - 0.5) * 5.4;
+            c *= 1.0 - 0.10 * smoothstep(0.45, 0.75, nz(vec2(a * 0.11, y * 0.013)).x);
+            c = mix(c, vec3(0.36, 0.10, 0.10), smoothstep(2.56, 2.60, x));
+        } else if (style > 7.5) {
+            // plaster over a foot of brick, small square windows in threes
+            float base = step(y, 0.95);
+            float row = floor(y / 0.075);
+            vec2 e = abs(fract(vec2(a / 0.215 + 0.5 * mod(row, 2.0), y / 0.075)) - 0.5);
+            float joint = max(step(0.47, e.x), step(0.42, e.y)) * clamp(1.5 - d / 16.0, 0.0, 1.0);
+            c = mix(c, mix(vec3(0.50, 0.25, 0.18), vec3(0.58, 0.53, 0.48), joint * 0.6) * (0.85 + 0.3 * fine.w), base);
+            c *= 1.0 - 0.20 * step(abs(y - 2.28), 0.05) * close;
+            vec2 w = vec2(fract(a / 5.2) * 5.2 - 2.6, y - 2.95);
+            vec2 q = vec2(abs(fract(w.x / 0.80 + 0.5) - 0.5) * 0.80, abs(w.y));
+            float some = step(abs(w.x), 1.2);
+            open = step(q.x, 0.27) * step(q.y, 0.27) * some;
+            frame = step(q.y, 0.37) * some - open;
+        } else if (style > 6.5) {
+            // smooth plaster with one joint across
+            c *= 1.0 - 0.28 * step(abs(y - 3.35), 0.025) * clamp(1.6 - d / 50.0, 0.0, 1.0);
+            c *= 1.0 - 0.09 * smoothstep(0.45, 0.75, nz(vec2(a * 0.13, y * 0.017)).x);
+        } else if (style > 4.5 && style < 5.5) {
+            // blocks with a raised diamond in a round frame, all alike
+            vec2 q = fract(vec2(a, y) / 0.40) - 0.5;
+            vec2 e = abs(q);
+            float k = clamp(1.5 - d / 45.0, 0.0, 1.0);
+            float rib = smoothstep(0.055, 0.02, abs(length(q * vec2(1.35, 1.0)) - 0.40));
+            rib = max(rib, smoothstep(0.06, 0.02, abs(e.x + e.y - 0.30)));
+            rib = max(rib, smoothstep(0.455, 0.475, max(e.x, e.y)));
+            c *= mix(0.94, mix(0.62, 1.16, rib), k);
+        } else if (style > 3.5 && style < 4.5) {
+            // plaster between piers, a row of high windows
+            float x = fract(a / 4.0) * 4.0 - 2.0;
+            c *= 1.0 - 0.13 * step(1.86, abs(x)) * clamp(1.5 - d / 90.0, 0.0, 1.0);
+            c *= 1.0 - 0.10 * smoothstep(0.45, 0.75, nz(vec2(a * 0.11, y * 0.013)).x);
+            float bar = step(0.95, fract(a / 0.75));
+            open = step(abs(y - 7.4), 0.45) * step(abs(x), 1.5) * (1.0 - bar);
+            frame = step(abs(y - 7.4), 0.53) * step(abs(x), 1.58) - open;
+        } else if (style > 2.5) {
             // courses of brick, and two rows of wide windows
             vec2 b = vec2(a / 0.215, y / 0.075);
             float row = floor(b.y);
@@ -2652,7 +2707,7 @@ void main() {
             c = unpack(uv.x) * mix(1.0, 0.70 + 0.62 * tone, clamp(1.6 - d / 60.0, 0.25, 1.0)) * (0.92 + 0.14 * fine.z);
             c = mix(c, vec3(0.60, 0.55, 0.50), joint * 0.65);
             vec2 w = vec2(fract(a / 4.7) * 4.7 - 2.35, fract(y / 3.35) * 3.35 - 1.85);
-            float up = step(0.4, y) * step(y, 6.4);
+            float up = step(0.4, y) * step(y, 6.4) * step(style, 3.5);
             open = step(abs(w.x), 1.18) * step(abs(w.y), 0.58) * up;
             frame = step(abs(w.x), 1.27) * step(abs(w.y), 0.67) * up;
             frame *= 1.0 - open * (1.0 - step(abs(w.x), 0.04));
@@ -2792,7 +2847,46 @@ fn nz(p: Vec2, c: usize) -> f32 {
 /// The lettering of the campus.
 fn signs_image() -> Image {
     let sheet = std::fs::read("data/places/CollegeCampus_signs.png").ok().and_then(|b| Image::from_file_with_format(&b, None).ok());
-    sheet.unwrap_or_else(|| Image::gen_image_color(1024, 1024, BLACK))
+    let mut sheet = sheet.unwrap_or_else(|| Image::gen_image_color(1024, 1024, BLACK));
+    // the letters are in red; green has the blades of a lawn from above
+    if sheet.width == 1024 && sheet.height == 1024 {
+        for (p, g) in sheet.bytes.chunks_exact_mut(4).zip(blades_image()) {
+            p[1] = g;
+        }
+    }
+    sheet
+}
+
+/// Short blades lying over each other, the upper ones in the light; it tiles.
+fn blades_image() -> Vec<u8> {
+    const N: i32 = 1024;
+    let mut px = vec![40u8; (N * N) as usize];
+    let mut seed = 77u32;
+    let mut r = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed >> 8) as f32 / (1 << 24) as f32
+    };
+    const COUNT: usize = 52_000;
+    for i in 0..COUNT {
+        let (x, y, d) = (r() * N as f32, r() * N as f32, Vec2::from_angle(r() * std::f32::consts::TAU));
+        let (long, half) = (12.0 + 14.0 * r(), 1.0 + 0.9 * r());
+        let light = (0.35 + 0.65 * i as f32 / COUNT as f32) * (0.70 + 0.30 * r());
+        for k in 0..long as i32 {
+            let t = k as f32 / long;
+            let w = half * (1.0 - t * t);
+            for e in -2..=2 {
+                if (e as f32).abs() > w {
+                    continue;
+                }
+                let q = vec2(x, y) + d * k as f32 + d.perp() * e as f32;
+                let at = (q.y as i32).rem_euclid(N) * N + (q.x as i32).rem_euclid(N);
+                px[at as usize] = (255.0 * light * (0.55 + 0.45 * t)) as u8;
+            }
+        }
+    }
+    px
 }
 
 /// The place on the graphics card.
@@ -2841,6 +2935,7 @@ impl Field {
         if let Some(m) = &tex.0 {
             let own = |image: &Image| {
                 let t = Texture2D::from_image(image);
+                set_repeat(&t);
                 t.set_trilinear_mipmaps();
                 t
             };
