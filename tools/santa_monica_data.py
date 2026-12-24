@@ -392,6 +392,16 @@ def rects(m, least=32, share=0.05, most=7):
     return out
 
 
+def on_campus(X, Z):
+    """where nothing high and not green is left out"""
+    return (abs(X + 15) < 232) & (Z > -190) & (Z < 165)
+
+
+def in_levels(x, z):
+    """houses kept with every level and corner, not as rectangles"""
+    return abs(x + 15) < 235 and -190 < z < 235 and not (z > 165 and x > 40)
+
+
 def run():
     r = np.load(D + "roofs.npz")
     m, h, known = r["m"], r["h"], r["known"]
@@ -409,8 +419,7 @@ def run():
     m = m & ~binary_opening(leaf, iterations=3)
     m = remove(binary_opening(m, np.ones((5, 5))), 28 / G / G)
     # the campus has roofs of louvres and gardens: nothing green and high there is left out
-    C = (abs(X + 15) < 232) & (Z > -190) & (Z < 165)
-    more = C & (h > 2.6) & (nd < 0.10) & known
+    more = on_campus(X, Z) & (h > 2.6) & (nd < 0.10) & known
     m |= remove(binary_opening(more, np.ones((7, 7))), 60 / G / G)
     m = binary_closing(m, iterations=2) | m
     lab, n = label(m)
@@ -454,7 +463,7 @@ def run():
             return [int(q_) for q_ in np.median(P, 0)]
 
         mid = back(np.array([r + 0.5]), np.array([r + 0.5]))[0]
-        camp = abs(mid[0] + 15) < 235 and -190 < mid[1] < 235 and not (mid[1] > 165 and mid[0] > 40) and M.sum() * G * G > 90
+        camp = in_levels(*mid) and M.sum() * G * G > 90
         if camp:
             # levels: edges higher than a step cut the roof into parts
             E = (maximum_filter(np.where(M, S, -99), 3) - minimum_filter(np.where(M, S, 999), 3) > 0.9) & M
@@ -890,6 +899,13 @@ def wide_at(e, n):
     return np.where(out, far, near)
 
 
+def within(c, p):
+    p = np.array(p)
+    q = np.roll(p, -1, 0)
+    cut = (p[:, 1] > c[1]) != (q[:, 1] > c[1])
+    return bool(((c[0] < (q[cut, 0] - p[cut, 0]) * (c[1] - p[cut, 1]) / (q[cut, 1] - p[cut, 1]) + p[cut, 0]).sum()) % 2)
+
+
 def drawn(x, z):
     """where in the world a drawn far point lies: beyond 4 km pulled in, so all of it fits before the far plane"""
     r = np.hypot(x, z)
@@ -1013,7 +1029,14 @@ def write(parts):
                 int(k),
             ]
         out["houses"] = H
-        out["flats"] = [[round(f["y"] - ZERO, 1)] + f["c"] + [[round(float(v), 1) for q in l for v in q] for l in f["p"]] for f in J["flats"]]
+        out["flats"] = []
+        for f in J["flats"]:
+            # loops outside the first one are parts of their own, not holes
+            ls = [[round(float(v), 1) for q in l for v in q] for l in f["p"]]
+            own = [not within(np.mean(l, 0), f["p"][0]) for l in f["p"][1:]]
+            head = [round(f["y"] - ZERO, 1)] + f["c"]
+            out["flats"].append(head + ls[:1] + [l for l, o in zip(ls[1:], own) if not o])
+            out["flats"] += [head + [l] for l, o in zip(ls[1:], own) if o]
         # trees: x, z, height, crown, palm?
         pal = is_palm(t)
         x, z, h, cr = t[:, 0], t[:, 1], t[:, 2], t[:, 3]

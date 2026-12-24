@@ -47,6 +47,8 @@
     }
     // ---- Santa Monica: plates of concrete, sand on them near the beds
     bool lt_sm = Cfg.x > 5.5;
+    // the ocean keeps the blue one sees from the campus
+    if (lt_sm && mat < 0.5 && veil < 0.3) alb *= vec3(1.3, 1.8, 2.1);
     // the default step far away: thousands of small triangles, so no more than
     // sun, shade and air. Nothing else of it can be made out from here
     if (LtLevel < 1.5 && d > (mat < 0.5 ? 34.0 : 45.0) * lt_reach && gloss < 0.2 && glow <= 0.0 && Cfg.x > 2.5 && Cfg.y < 0.5) {
