@@ -96,6 +96,7 @@
         if (mat > 6.5 && mat < 7.5) lt_foot = uv.y - floor(uv.y / 100.0 + 0.01) * 100.0;
         else if (mat > 12.5 && mat < 13.5 || mat > 3.5 && mat < 4.5) lt_foot = max(uv.y, 0.0);
         if (kind == LT_BARK || mat > 2.5 && mat < 3.5 && c.g > c.r * 1.12 && c.g > c.b * 1.25) how = 0.0;
+        if (kind > 3.5 && kind < 8.5) lt_soak = 0.78;
         if (kind >= 0.0) lt_wear(kind, alb, M, rough, N, wpos, d, how);
     }
     // a pane shows little of its own colour and much of what is around

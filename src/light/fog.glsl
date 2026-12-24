@@ -15,6 +15,7 @@
 #endif
 #ifdef GROUND
     // the photo of the ground is a few metres wide: near by a finer one on top
+    lt_soak = 0.78;
     if (LtHasMat > 0.5 && LtSoil > -0.5 && d < 160.0) {
         bool steep = N0.y < 0.72;
         float k = 1.0 - d / 160.0;

@@ -240,6 +240,8 @@ vec4 lt_leaves(sampler2D old, vec2 uv) {
     return textureGrad(old, uv, dx * 0.5, dy * 0.5);
 }
 
+// how smooth rain makes the ground: paving shines, grass and earth do not
+float lt_soak = 0.16;
 //WEAR
 // N0 is the face, N the same with its relief; V runs from the eye
 vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, float ao) {
@@ -250,12 +252,14 @@ vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, 
     float sun = nl * face > 0.0 ? lt_sun(P, N0) * face : 0.0;
     if (LtWet > 0.0 && N0.y > 0.6) {
         alb *= 1.0 - 0.42 * LtWet;
-        rough = mix(rough, 0.16, LtWet * 0.8);
+        rough = mix(rough, lt_soak, LtWet * 0.8);
     }
     // light from the sky, more from its brighter side, and what the ground
     // and the walls around throw back
     vec3 amb = LtAmb * (up * open * (1.0 + 0.30 * dot(N, vec3(LtDir.x, 0.0, LtDir.z))));
     amb += LtGnd * ((1.0 - up) * (0.35 + 0.65 * open) + 0.30 * (1.0 - open) * (0.4 + 0.6 * open));
+    // no roof is so tight that a pilot would see nothing below it
+    amb += LtAmb * (0.20 * (1.0 - open));
     vec3 c = alb * (amb + LtSun * (nl * sun));
     // the shine: sun as a lobe, the rest as a mirror
     float nv = clamp(-dot(N, V), 0.02, 1.0);
