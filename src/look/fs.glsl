@@ -179,7 +179,11 @@ void main() {
     vec4 n = texture2D(Nrm, uv * SCALE);
     vec3 t = texture2D(Texture, uv * SCALE).rgb;
     // the same cloth in another size, so no spot comes back in rows
+#ifdef LOW
+    vec4 big = vec4(0.6);
+#else
     vec4 big = texture2D(Nrm, uv * SCALE * 0.137 + 0.31);
+#endif
     bend = (n.xy - 0.5) * 2.0;
     rough = n.b;
     float foot = v_nrm.w;
@@ -353,7 +357,7 @@ void main() {
     // the light that finds its way in through gates and leaves
     amb += vec3(0.052, 0.050, 0.045) * (1.0 - sky) * (0.05 + 0.95 * day);
     vec3 col = c * (sunc * lit * open * face + amb);
-#if !defined(FLAT) && !defined(DRY)
+#if !defined(FLAT) && !defined(DRY) && (!defined(LOW) || defined(GLASS) || defined(METAL))
     vec3 H = normalize(L + V);
     float a2 = rough * rough;
     a2 = max(a2 * a2, 0.0012);

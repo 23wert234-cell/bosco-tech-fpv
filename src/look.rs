@@ -526,11 +526,14 @@ fn air(s: &Scene) -> Image {
 }
 
 /// What is built and grows, by material, distance and place.
-fn built(s: &Scene, light: &shade::Lit, open: &shade::Open) -> Vec<Cut> {
+fn built(s: &Scene, light: &shade::Lit, open: &shade::Open, low: bool) -> Vec<Cut> {
     let kit = &s.kit;
     let some: Vec<usize> = (0..kit.t.len().div_ceil(40000)).collect();
     let mut order: Vec<u64> = places::spread(&some, |k| {
-        (k * 40000..kit.t.len().min((k + 1) * 40000)).map(|k| {
+        (k * 40000..kit.t.len().min((k + 1) * 40000)).filter(|k| {
+            let t = &kit.t[*k];
+            !low || t.mat != Mat::Plants || kit.reach[t.reach as usize].0 > 50.0 || kept(&t.i)
+        }).map(|k| {
             let t = &kit.t[k];
             let p = kit.v[t.i[0] as usize].position;
             let c = kit.reach[t.reach as usize].2;
@@ -580,12 +583,17 @@ fn built(s: &Scene, light: &shade::Lit, open: &shade::Open) -> Vec<Cut> {
     }).collect()
 }
 
+/// Whether a leaf stays in the thinner crowns of LOW, by its first corner.
+fn kept(t: &[u32; 3]) -> bool {
+    t.iter().min().unwrap().wrapping_mul(0x9E37_79B1) >> 16 & 15 < 8
+}
+
 /// Trees for the woods, seen from close by.
-fn stock() -> Vec<[(Vec<Vertex>, Vec<u16>); 2]> {
+fn stock(low: bool) -> Vec<[(Vec<Vertex>, Vec<u16>); 2]> {
     (0..TREES + BUSHES).map(|i| {
         let mut k = Kit::new();
         parts::tree(&mut k, Vec3::ZERO, TALL[(i >= TREES) as usize], 7000 + i as i32 * 13, true);
-        [Mat::Plants, Mat::Rubber].map(|m| (k.v.clone(), k.t.iter().filter(|t| t.reach == 3 && t.mat == m).flat_map(|t| t.i).map(|i| i as u16).collect()))
+        [Mat::Plants, Mat::Rubber].map(|m| (k.v.clone(), k.t.iter().filter(|t| t.reach == 3 && t.mat == m && (!low || m != Mat::Plants || kept(&t.i))).flat_map(|t| t.i).map(|i| i as u16).collect()))
     }).collect()
 }
 
@@ -750,9 +758,9 @@ fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Arc<Pict
         let open = t.spawn(|| shade::Open::load(s.light, s.sharp));
         let air = t.spawn(|| air(s));
         let ground = t.spawn(|| ground(s, want == Quality::Low));
-        let stock = t.spawn(stock);
+        let stock = t.spawn(|| stock(want == Quality::Low));
         let light = Sky::new(s).lit(sun, s.sharp, want == Quality::Low);
-        let mut cuts = built(s, &light, &open.join().unwrap());
+        let mut cuts = built(s, &light, &open.join().unwrap(), want == Quality::Low);
         cuts.extend(ground.join().unwrap());
         cuts.extend(wide(s));
         let packs = t.spawn(|| pack(cuts));
@@ -770,14 +778,14 @@ async fn cook(s: &Scene, sun: Vec3, want: Quality, show: &mut Option<Bar>) -> Co
     step(show, 0.5).await;
     let light = Sky::new(s).lit(sun, s.sharp, low);
     step(show, 0.6).await;
-    let mut cuts = built(s, &light, &shade::Open::load(s.light, s.sharp));
+    let mut cuts = built(s, &light, &shade::Open::load(s.light, s.sharp), low);
     step(show, 0.68).await;
     cuts.extend(ground(s, low));
     cuts.extend(wide(s));
     step(show, 0.75).await;
     let packs = pack(cuts);
     let (air, woods) = (air(s), woods(s, &light));
-    Cooked { light, pictures, air, packs, stock: stock(), woods, sun, want }
+    Cooked { light, pictures, air, packs, stock: stock(low), woods, sun, want }
 }
 
 /// Lets the one who asked go on with something else once.
@@ -1199,6 +1207,8 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
             .iter()
             .map(|p| (p.mat == Mat::Plants as usize, cam.distance(cam.clamp(p.by.0, p.by.1)) / if low { reach.min(1.0) * if p.mat == Mat::Plants as usize { 0.3 } else { 0.6 } } else { reach.min(1.35) }, p))
             .filter(|(_, d, p)| *d >= p.near && *d < p.far && sees(p.lo, p.hi))
+            // (loose things are smaller than a dot there)
+            .filter(|(_, d, p)| !low || p.mat != Mat::Props as usize || *d < 150.0)
             .collect();
         // near ones first, they hide the rest, but whole buffers at a time; what has holes last
         let band = |d: f32| [12.0, 40.0, 130.0].iter().filter(|b| d > **b).count();
