@@ -455,7 +455,7 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | "Rudersdorf" | places::RUDERSDORF => {
+        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF => {
             WorldKind::Industrial
         }
         "Paris" | "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS => WorldKind::City,
@@ -803,7 +803,6 @@ fn palette_for(world: &str) -> Palette {
         // issue #217: MegaBando is a derelict mega-site gone back to
         // nature - grey-green overcast, moss and weeds, stained concrete
         "MegaBando" => ([0.52, 0.58, 0.60], [0.44, 0.50, 0.32], [0.52, 0.54, 0.48]),
-        "Rudersdorf" => ([0.48, 0.58, 0.70], [0.68, 0.62, 0.54], [0.56, 0.52, 0.48]),
         "ChinaRace" => ([0.44, 0.64, 0.84], [0.54, 0.68, 0.46], [0.60, 0.62, 0.64]),
         // issue #217: IronMine is iron-oxide country - pale overcast sky,
         // red ochre spoil, dark hematite rock
@@ -987,7 +986,6 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "MegaBando" => (0.5, [0.74, 0.78, 0.74]),
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
         "Alizol" => (0.5, [0.86, 0.90, 0.92]),
-        "Rudersdorf" => (0.55, [0.82, 0.84, 0.86]),
         "OderTwins" => (0.55, [0.80, 0.85, 0.88]),
         "Stadium" => (0.5, [0.84, 0.88, 0.94]),
         "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
@@ -1037,7 +1035,6 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("Stadium", "assets/ground_stadium.png"),
     ("CementFactory", "assets/ground_cement.png"),
     ("Luminy", "assets/ground_luminy.png"),
-    ("Rudersdorf", "assets/ground_rudersdorf.png"),
     ("ChinaRace", "assets/ground_chinacourse.png"),
     ("Paris", "assets/ground_paris.png"),
     ("Alizol", "assets/ground_alizol.png"),
@@ -1203,7 +1200,7 @@ fn ground_tile_m(world: &str) -> f32 {
         // grass and dirt fields: clumps of ~10-30 cm
         "AlpineRide" | "Stadium" | "Luminy" | "MegaBando" => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
-        "Paris" | "Rudersdorf" | "CementFactory" => 8.0,
+        "Paris" | "CementFactory" => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
         "DesertLostTemple" | "WinterMood" => 8.0,
         // quarry floor: blasted rock with 1-3 m fracture lines
@@ -1769,7 +1766,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 "Fjordland" => (150.0, 60.0, 40.0, 0.9),
                 "WinterMood" => (150.0, 70.0, 90.0, 1.0),
                 "AlpineRide" => (130.0, 60.0, 80.0, 1.0),
-                "Paris" | "Rudersdorf" | "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
+                "Paris" | "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
                 "SanCarlo" => (60.0, 20.0, 40.0, 0.3),
                 "Stadium" => (120.0, 8.0, 24.0, 0.08),
@@ -6465,7 +6462,7 @@ fn water_rects(landmarks: &[Landmark]) -> Vec<WaterRect> {
 
 /// level crossing with a passing train (issue #109): worlds that get one
 fn has_rail_crossing(world: &str) -> bool {
-    matches!(world, "Rudersdorf" | "OderTwins")
+    world == "OderTwins"
 }
 
 /// seconds between trains, train speed (m/s), half length of the track (m)
@@ -9471,43 +9468,6 @@ fn alizol_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32
     }
 }
 
-/// Rudersdorf identity: Hoffmann brickworks kiln hall, water tower,
-/// brick cottages, and course-side brick pallets, sleepers and clay
-/// mounds outside the keep-clear band.
-fn rudersdorf_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let brick = Color::new(0.60, 0.34, 0.24, 1.0);
-    let dark = Color::new(0.28, 0.28, 0.30, 1.0);
-    let conc = Color::new(0.56, 0.55, 0.52, 1.0);
-    let wood = Color::new(0.42, 0.30, 0.18, 1.0);
-    // Hoffmann kiln hall + water tower
-    put(out, -84.0, -480.0, 0.0, 26.0, 9.0, 40.0, brick);
-    put(out, -84.0, -480.0, 9.0, 27.0, 2.4, 41.0, dark);
-    put(out, 90.0, -540.0, 0.0, 5.0, 22.0, 5.0, conc);
-    put(out, 90.0, -540.0, 22.0, 8.5, 5.0, 8.5, brick);
-    // course-side dressing every 85 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 85.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 2.6, 1.8, 2.6, brick);
-                put(out, dx + sd * 2.8, z, 0.0, 2.6, 1.4, 2.6, brick);
-            }
-            1 => {
-                for k in 0..3 {
-                    put(out, dx, z + (k as f32 - 1.0) * 1.4, 0.0, 3.0, 0.6, 0.8, wood);
-                }
-            }
-            _ => {
-                put(out, dx, z, 0.0, 5.0, 1.6, 5.0, Color::new(0.56, 0.44, 0.34, 1.0));
-                put(out, dx, z, 1.6, 3.0, 1.0, 3.0, Color::new(0.50, 0.40, 0.30, 1.0));
-            }
-        }
-    }
-}
-
 /// OderTwins identity: river slab under the bridge, turbine hall, coal
 /// bunker, and course-side transformers, cable reels and pipe trestles
 /// outside the keep-clear band.
@@ -10533,19 +10493,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, -45.0, -340.0, 0.0, 2.0, 4.0, 30.0, conc);
             put(&mut out, -60.0, -340.0, 0.0, 8.0, 6.0, 8.0, rust); // SM_Annexe_Funnel
             ironmine_dressing(&mut out, &put, prof.corridor);
-        }
-        "Rudersdorf" => {
-            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
-            let white = Color::new(0.85, 0.85, 0.83, 1.0);
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
-            for i in 0..3 {
-                put(&mut out, 60.0 + (i % 2) as f32 * 12.0, -260.0 - i as f32 * 20.0, 0.0, 10.0, 6.0, 8.0, brick);
-            }
-            put(&mut out, -70.0, -320.0, 0.0, 3.0, 26.0, 3.0, white); // church spire
-            put(&mut out, 80.0, -320.0, 0.0, 3.0, 20.0, 3.0, brick); // SM_Chimney_01
-            put(&mut out, 86.0, -326.0, 0.0, 3.0, 20.0, 3.0, brick);
-            put(&mut out, -60.0, -280.0, 0.0, 8.0, 14.0, 8.0, conc); // SM_Cylinder_Facade
-            rudersdorf_dressing(&mut out, &put, prof.corridor);
         }
         "Stadium" => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
@@ -19601,7 +19548,7 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Rudersdorf" | "QuarryValley") {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "QuarryValley") {
                 25 * set_post
             } else {
                 0
@@ -19708,7 +19655,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == "WinterMood" {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Rudersdorf" | "QuarryValley") {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "QuarryValley") {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -23205,7 +23152,7 @@ mod challenge99_tests {
     #[test]
     fn remade_maps_keep_their_number_and_name() {
         let (now, old) = (worlds(), old_worlds());
-        assert_eq!(old.len(), local::REMADE.len());
+        assert!(old.iter().all(|o| local::REMADE.iter().any(|r| r.0 == o.world)));
         assert!(now.iter().all(|w| local::name_now(&w.world) == w.world));
         for o in old {
             let w = now.iter().find(|w| w.world == local::name_now(&o.world)).expect("in the list");
@@ -23213,6 +23160,25 @@ mod challenge99_tests {
             assert!(w.world != o.world && w.races.len() >= o.races.len(), "{}: fewer courses", w.world);
             // their records must not meet either
             assert!(!course_list(w).iter().any(|c| c != "FREESTYLE" && course_list(&o).contains(c)), "{}: a course kept its name", w.world);
+        }
+    }
+
+    /// Saved files and links may name a map as it was before it was made anew.
+    #[test]
+    fn old_names_lead_to_the_new_maps() {
+        let now = worlds();
+        let courses: Vec<String> = now.iter().flat_map(course_list).collect();
+        for (old, new) in local::REMADE {
+            assert_eq!(now[maps::row(old)].world, *new);
+            assert_eq!(pretty_world(old), pretty_world(new));
+            // the menu of a dogfight, as an older version saved it
+            let p: net::Profile = serde_json::from_str(&format!("{{\"map\":\"{old}\"}}")).unwrap();
+            assert_eq!(p.arena(), *new);
+            // an older server is told apart, and so are records and ghosts
+            assert!(maps::gone(old).is_some() && maps::gone(new).is_none());
+        }
+        for c in ["Rudersdorf", "RudersrofEndurance", "Freefalling", "MarsRampage", "eiffelDive", "roadToEiffel"] {
+            assert!(!courses.iter().any(|n| n == c), "{c}: old times would show up on the new map");
         }
     }
 
@@ -23750,7 +23716,7 @@ mod train109_tests {
 
     #[test]
     fn train_passes_every_period_and_the_barriers_warn_first() {
-        assert!(has_rail_crossing("Rudersdorf") && has_rail_crossing("OderTwins"));
+        assert!(has_rail_crossing("OderTwins"));
         assert!(!has_rail_crossing("Paris"));
         // one run per period, then an empty track
         let run = (2.0 * TRACK_HALF + train_len()) / TRAIN_SPEED;
@@ -23833,7 +23799,7 @@ mod forges217_tests {
     #[test]
     fn forges_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("Forges");
-        for w in ["QuarryValley", "CementFactory", "IronMine", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["QuarryValley", "CementFactory", "IronMine", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "Forges shares a palette with {w}");
         }
@@ -23929,7 +23895,7 @@ mod ironmine217_tests {
     #[test]
     fn ironmine_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("IronMine");
-        for w in ["QuarryValley", "Forges", "CementFactory", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["QuarryValley", "Forges", "CementFactory", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "IronMine shares a palette with {w}");
         }
@@ -24011,7 +23977,7 @@ mod cement217_tests {
     #[test]
     fn cement_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("CementFactory");
-        for w in ["QuarryValley", "Forges", "IronMine", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["QuarryValley", "Forges", "IronMine", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "CementFactory shares a palette with {w}");
         }
@@ -24102,7 +24068,7 @@ mod megabando217_tests {
     #[test]
     fn megabando_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("MegaBando");
-        for w in ["QuarryValley", "Forges", "CementFactory", "IronMine", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["QuarryValley", "Forges", "CementFactory", "IronMine", "AlpineRide", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "MegaBando shares a palette with {w}");
         }
@@ -24291,7 +24257,6 @@ mod all_worlds_identity_tests {
         let upgraded = [
             "SpecialBeef",
             "Alizol",
-            "Rudersdorf",
             "OderTwins",
             "Stadium",
             "ChinaRace",
@@ -24311,7 +24276,6 @@ mod all_worlds_identity_tests {
             match w {
                 "SpecialBeef" => specialbeef_dressing(&mut dressing, &put, pal.course.corridor),
                 "Alizol" => alizol_dressing(&mut dressing, &put, pal.course.corridor),
-                "Rudersdorf" => rudersdorf_dressing(&mut dressing, &put, pal.course.corridor),
                 "OderTwins" => odertwins_dressing(&mut dressing, &put, pal.course.corridor),
                 "Stadium" => stadium_dressing(&mut dressing, &put, pal.course.corridor),
                 "ChinaRace" => chinarace_dressing(&mut dressing, &put, pal.course.corridor),
@@ -25212,17 +25176,16 @@ mod realism_collision_rt_tests {
 mod landmark_sets217_tests {
     use super::*;
 
-    /// The nine worlds #217 revamps must not share a landmark set:
+    /// The worlds #217 revamps must not share a landmark set:
     /// same recipe would show up as identical geometry lists.
     #[test]
-    fn the_nine_217_worlds_do_not_share_a_landmark_set() {
+    fn the_217_worlds_do_not_share_a_landmark_set() {
         let names = [
             "QuarryValley",
             "Forges",
             "CementFactory",
             "IronMine",
             "MegaBando",
-            "Rudersdorf",
             "AlpineRide",
             "WinterMood",
             "Fjordland",

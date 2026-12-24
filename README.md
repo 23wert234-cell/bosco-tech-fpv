@@ -434,7 +434,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_NOVSYNC=1` — uncapped frame rate.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
-- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before (`data/worlds_old.json`), to compare.
+- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json`.
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
@@ -1263,7 +1263,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
   | Forges, OderTwins, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
   | AlpineRide, Stadium, Luminy, MegaBando | 6 | 85 | grass / dirt fields |
-  | Paris, Rudersdorf, CementFactory | 8 | 64 | asphalt, concrete slabs |
+  | Paris, CementFactory | 8 | 64 | asphalt, concrete slabs |
   | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
   | QuarryValley | 12 | 43 | blasted rock floor, 1-3 m fractures |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
@@ -1731,7 +1731,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Round 70: level crossing with a passing train (#109)
 
-- In Rudersdorf and OderTwins, a railway crosses the race line at right angles. It sits halfway along the leg a third of the way through the course. The 720 m track follows the ground and has a ballast bed, sleepers and two rails, all in one mesh.
+- In OderTwins (and the old Rudersdorf), a railway crosses the race line at right angles. It sits halfway along the leg a third of the way through the course. The 720 m track follows the ground and has a ballast bed, sleepers and two rails, all in one mesh.
 - Every 40 s a train passes at 30 m/s. It has a red locomotive with a cab, a window and a yellow nose, plus three green freight wagons.
 - Warning first: about 6 s before the train reaches the crossing, red lamps flash at 1.5 Hz and the striped barrier arms swing down across the course over 3 s. They lift again over 3 s once the train has cleared.
 - Purely visual: there's no collision, and the drone can fly through the train.
@@ -1919,6 +1919,8 @@ WinterMood, Rudersdorf and Fjordland now have the same treatment: the
 "before" build is `658f1f4~1` (before the all-worlds dressing upgrade),
 the "after" build is current main, and both states of a pair share one
 camera pose so the diff is honest.
+
+(Rudersdorf's pair went with the old map.)
 
 WinterMood and Rudersdorf ship top-pose pairs only: the low chase pose
 renders at ~5 min/frame under llvmpipe on those two worlds (foliage SSS

@@ -60,7 +60,6 @@ pub fn biome(world: &str) -> Biome {
         "Luminy" => b(0.42, 0.34, olive, straw, 0.60, 0.12, 380, 120, 40.0, [0.06, 0.27, 0.34]),
         // derelict and overgrown
         "MegaBando" => b(0.95, 0.55, lush, straw, 0.30, 0.15, 420, 160, 55.0, pond),
-        "Rudersdorf" => b(0.40, 0.38, olive, straw, 0.50, 0.08, 240, 110, 55.0, turquoise),
         "ChinaRace" => b(0.92, 0.28, lush, straw, 0.15, 0.10, 220, 100, 55.0, pond),
         "IronMine" => b(0.20, 0.38, olive, straw, 0.60, 0.02, 200, 80, 50.0, [0.20, 0.20, 0.33]),
         "Paris" => b(0.16, 0.24, meadow, straw, 0.30, 0.05, 160, 90, 55.0, pond),

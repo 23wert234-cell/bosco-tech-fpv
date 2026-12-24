@@ -23,7 +23,7 @@ pub fn row(which: &str) -> usize {
         Ok(n) if REMOVED.iter().any(|r| r.0 == n) => 0,
         Ok(n) => n - REMOVED.iter().filter(|r| r.0 < n).count(),
         Err(_) => {
-            let which = if old_wanted() { which } else { local::name_now(which) };
+            let which = if old_here(which) { which } else { local::name_now(which) };
             world_list().iter().position(|w| w.world == which).unwrap_or(0)
         }
     }
@@ -37,10 +37,19 @@ pub fn old_wanted() -> bool {
     std::env::var_os("TRYP_OLD_MAPS").is_some()
 }
 
+/// Is this the old version of a map, wanted and still in the game?
+fn old_here(world: &str) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    let here = |_: &str| false;
+    #[cfg(not(target_arch = "wasm32"))]
+    let here = |world: &str| old_worlds().iter().any(|o| o.world == world);
+    old_wanted() && here(world)
+}
+
 /// What to tell who meets this map on an older server.
 pub fn gone(world: &str) -> Option<String> {
     // the map was made anew, the server still has the old one
-    if local::name_now(world) != world && !old_wanted() {
+    if local::name_now(world) != world && !old_here(world) {
         return Some(format!("THIS SERVER IS TOO OLD FOR {}", pretty_world(world)));
     }
     REMOVED.iter().any(|r| r.1 == world).then(|| format!("{} IS NO LONGER IN THE GAME", world.to_uppercase()))
