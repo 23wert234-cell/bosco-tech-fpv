@@ -11,6 +11,7 @@ use crate::platform::std;
 use std::sync::Arc;
 
 mod alpine;
+mod arena;
 mod campus;
 mod etretat;
 mod landwasser;
@@ -32,14 +33,16 @@ pub const CAMPUS: &str = "CollegeCampus";
 pub const PARIS: &str = "ParisSeine";
 pub const QUARRY: &str = "QuarryWorks";
 pub const ALPINE: &str = "AlpineTarn";
+pub const ARENA: &str = "ValleyStadium";
 pub const ODER: &str = "OderPowerhouse";
-pub const WORLDS: [&str; 9] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, ALPINE];
+pub const WORLDS: [&str; 10] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, ALPINE, ARENA];
 
 /// Maps of the modern look: the name of their files, and what they are made of.
 pub fn modern(world: &str) -> Option<(&'static str, &'static look::Style)> {
     match world {
         QUARRY => Some(("Quarry_look", &look::YARD)),
         ALPINE => Some((ALPINE, &look::ALPS)),
+        ARENA => Some((ARENA, &look::VALLEY)),
         _ => None,
     }
 }
@@ -1277,7 +1280,8 @@ pub fn plan(world: &str) -> Plan {
         5 => paris::plan(),
         6 => oder::plan(),
         7 => quarry::plan(),
-        _ => alpine::plan(),
+        8 => alpine::plan(),
+        _ => arena::plan(),
     }
 }
 
@@ -2379,6 +2383,7 @@ fn courses(world: &str) -> &'static [Course] {
         CAMPUS => &[("CollegeCampus_Loop", campus::COURSE)],
         QUARRY => quarry::COURSES,
         ALPINE => alpine::COURSES,
+        ARENA => arena::COURSES,
         PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
         _ => &[],
     }
@@ -2390,6 +2395,7 @@ fn courses(world: &str) -> &'static [Course] {
 pub fn routes(world: &str, g: &dyn Fn(f32, f32) -> f32) -> Option<(Vec<route::Route>, f32, Option<f32>, &'static str)> {
     match world {
         ALPINE => Some(alpine::routes(g)),
+        ARENA => Some(arena::routes(g)),
         _ => None,
     }
 }
@@ -2426,6 +2432,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         PETRA => ([0.28, 0.52, 0.86], [0.82, 0.60, 0.46], [0.74, 0.46, 0.36]),
         QUARRY => ([0.33, 0.55, 0.84], [0.60, 0.60, 0.48], [0.66, 0.63, 0.58]),
         ALPINE => ([0.27, 0.50, 0.85], [0.46, 0.58, 0.36], [0.62, 0.61, 0.58]),
+        ARENA => ([0.31, 0.54, 0.85], [0.46, 0.56, 0.34], [0.62, 0.61, 0.57]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         ODER => ([0.36, 0.56, 0.82], [0.44, 0.55, 0.32], [0.66, 0.65, 0.60]),
         RUDERSDORF => ([0.33, 0.53, 0.82], [0.52, 0.56, 0.38], [0.74, 0.73, 0.69]),
@@ -2447,6 +2454,8 @@ pub fn sun(world: &str) -> Option<Vec3> {
         QUARRY => (43.0, -0.74, 0.52),
         // afternoon over the lake: the castle rock is lit from the front
         ALPINE => (40.0, -0.66, 0.60),
+        // forenoon: light on the seats and the farms
+        ARENA => (41.0, 0.78, 0.50),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
         _ => return None,
@@ -2467,6 +2476,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         PARIS => Some((460.0, 6400.0)),
         QUARRY => Some((340.0, 5200.0)),
         ALPINE => Some((420.0, 7000.0)),
+        ARENA => Some((400.0, 6200.0)),
         _ => None,
     }
 }
@@ -3870,6 +3880,7 @@ mod tests {
                 PARIS => paris::probes(),
                 QUARRY => quarry::probes(),
                 ALPINE => alpine::probes(),
+                ARENA => arena::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {

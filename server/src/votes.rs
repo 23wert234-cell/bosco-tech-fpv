@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 pub const MAPS: [&str; 23] = [
     "QuarryWorks", "AlpineTarn", "DesertLostTemple", "WinterMood", "SanCarlo",
-    "Forges", "Stadium", "Alizol", "CementFactory", "Luminy",
+    "Forges", "ValleyStadium", "Alizol", "CementFactory", "Luminy",
     "MegaBando", "ParisSeine", "RudersdorfWorks", "ChinaRace", "IronMine",
     "OderPowerhouse", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
     "Etretat", "Petra", "CollegeCampus",
@@ -12,7 +12,7 @@ pub const MAPS: [&str; 23] = [
 /// Maps made anew: their old name inside the game and the new one. A new map
 /// has the old one's place and shown name, but as its ground is another one
 /// it is never the same map online, nor in records and ghosts.
-pub const REMADE: &[(&str, &str)] = &[("QuarryValley", "QuarryWorks"), ("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine"), ("OderTwins", "OderPowerhouse"), ("AlpineRide", "AlpineTarn")];
+pub const REMADE: &[(&str, &str)] = &[("QuarryValley", "QuarryWorks"), ("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine"), ("OderTwins", "OderPowerhouse"), ("AlpineRide", "AlpineTarn"), ("Stadium", "ValleyStadium")];
 
 /// Maps the menus call otherwise than files, servers and records do.
 const SHOWN: &[(&str, &str)] = &[("CollegeCampus", "Bosco Tech")];

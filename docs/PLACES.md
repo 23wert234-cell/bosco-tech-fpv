@@ -158,6 +158,34 @@ the sea is height 0.
 - It took the place of an older Alpine Ride under the same name and number.
   Records and ghosts of the two are kept apart.
 
+## Stadium
+
+![Stadium](worlds/stadium.jpg)
+
+1 x 1 km of a level valley floor between wooded hills, with a small town's sports
+ground. The country is that of a real valley in the Swiss midland, looked up
+beforehand for reserves and flying limits; the sports ground is made up, and the
+game does not say it is that place. 608.5 m above the sea is height 0.
+
+- From data: relief (swissALTI3D, 0.5 m), trees with place and height (the surface
+  model of swissSURFACE3D), colour of the ground (SWISSIMAGE, shadows taken out),
+  97 houses with their real walls and roofs (swissBUILDINGS3D 3.0,
+  `tools/look_houses.py`), the lines of road, lanes and railway; Copernicus GLO-30
+  further off.
+- Made up: the field with its running track, main stand, terrace, floodlights,
+  scoreboard, sports hall, car park and footbridge (`src/look/sport.rs`); windows,
+  doors, shutters, chimneys and colours of the houses (`src/look/village.rs`).
+  No people, brands or signs.
+- Simplified: leaves let machines through, only trunks are solid; the river lies
+  dry in its bed behind the trees.
+- Courses: Track Lap (round the track), Grandstand Run (both passages of the main
+  stand), Gym Circuit (below the scoreboard and through the hall), Floodlight
+  Chase (round the masts, high), Valley Mile (wide, suits planes), Road And Rail
+  (through the stand and below the footbridge). The demo pilot flies them all in
+  the test `new_maps_can_be_flown`.
+- It took the place of an older Stadium under the same name and number. Records
+  and ghosts of the two are kept apart.
+
 ## OderTwins: Vogelsang power station, Germany
 
 ![OderTwins](worlds/odertwins.jpg)
@@ -321,11 +349,11 @@ used; the names of the places come from public news of the game they were in.
 | Data | Used for | Licence | Credit |
 | --- | --- | --- | --- |
 | swissALTI3D, swisstopo | relief of Landwasser | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | Source: Federal Office of Topography swisstopo |
-| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swissBUILDINGS3D, swisstopo | relief, trees, colour of the ground, houses, rails and motorway of Quarry Valley; relief, trees and colour of the ground of Alpine Ride | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo |
+| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swissBUILDINGS3D, swisstopo | relief, trees, colour of the ground, houses, rails and motorway of Quarry Valley; relief, trees and colour of the ground of Alpine Ride; relief, trees, colour of the ground and houses of Stadium | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo |
 | LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat; relief, tower, roofs and trees of Paris | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
 | BD TOPO, IGN | houses and waters of Paris | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps (but not Paris), relief of Petra, mountains of Quarry Valley and Alpine Ride | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| Copernicus GLO-30 | country around the maps (but not Paris), relief of Petra, mountains of Quarry Valley, Alpine Ride and Stadium | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
 | 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
 | NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |

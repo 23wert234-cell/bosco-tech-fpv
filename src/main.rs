@@ -473,7 +473,7 @@ fn world_kind(world: &str) -> WorldKind {
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS => WorldKind::City,
         "AlpineRide" | places::ALPINE | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         "DesertLostTemple" | places::PETRA => WorldKind::Desert,
-        "Stadium" => WorldKind::Stadium,
+        "Stadium" | places::ARENA => WorldKind::Stadium,
         _ => WorldKind::Rural,
     }
 }
@@ -9103,6 +9103,7 @@ fn train_steps(world: &str) -> Vec<(TrainKind, &'static str)> {
     let (hover, ring) = match world {
         places::QUARRY => ((-66.0, 4.0), (-66.0, -9.0)),
         places::ALPINE => ((-16.0, -84.0), (-1.0, -69.0)),
+        places::ARENA => ((85.5, -91.3), (91.6, -72.3)),
         _ => ((0.0, -30.0), (0.0, -90.0)),
     };
     vec![
@@ -24454,7 +24455,7 @@ mod all_worlds_identity_tests {
             }
         }
         // (one less with every map that is made anew)
-        assert_eq!(real_count, 12);
+        assert_eq!(real_count, 11);
         assert!(real_ue5_gate_courses >= 15);
     }
 

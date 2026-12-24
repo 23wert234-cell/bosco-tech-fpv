@@ -258,11 +258,14 @@
   "challenge_targets": {}
  },
  {
-  "world": "Stadium",
+  "world": "ValleyStadium",
   "races": [
-   "AllSkills",
-   "SportsTrack",
-   "Stadium"
+   "TrackLap",
+   "GrandstandRun",
+   "GymCircuit",
+   "FloodlightChase",
+   "ValleyMile",
+   "RoadAndRail"
   ],
   "challenges": [],
   "spots": [],

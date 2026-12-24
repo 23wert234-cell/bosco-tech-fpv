@@ -67,6 +67,8 @@ fn spec(d: &Data) -> Spec {
         clear: vec![[-44.0, -100.0, 13.0]],
         stones: (1.6, [0.62, 0.62, 0.61]),
         kind: meadow,
+        own: wild,
+        dig: |_| 0.0,
         firs: 0.93,
         grass: true,
         sharp: (v3(-108.0, -12.0, -240.0), v3(128.0, 80.0, -40.0)),

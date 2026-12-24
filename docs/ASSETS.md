@@ -221,6 +221,7 @@ Path | Status | Evidence and use
 `assets/previews/SanCarlo.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/SpecialBeef.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/Stadium.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/ValleyStadium.jpg` | own render; underlying rights: swisstopo open government data | maps.rs; tools/render_maps.sh
 `assets/previews/WinterMood.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/scan/age.jpg` | own work | light.rs; tools/age_pack.py
 `assets/scan/asphalt_04.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/asphalt_04; authors in docs/LIGHT.md
@@ -333,5 +334,15 @@ Path | Status | Evidence and use
 `data/places/RudersdorfWorks.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/RudersdorfWorks_bare.hgt` | free licence: dl-de/by-2-0 | places.rs scenery; PLACES.md
 `data/places/RudersdorfWorks_far.hgt` | free licence: dl-de/by-2-0 | places.rs scenery; PLACES.md
+`data/places/ValleyStadium.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium.jpg` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium.json` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium.sky` | own, worked out from the map | places/; tools/look_light.py
+`data/places/ValleyStadium_far.hgt` | free licence: Copernicus DEM | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium_land.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium_land.jpg` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium_light.jpg` | own, worked out from the map | places/; tools/look_light.py
+`data/places/ValleyStadium_wide.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium_wide.jpg` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
 `data/worlds.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: world catalogue; README map extraction notes
 `data/worlds_old.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: legacy index migration; README map extraction notes

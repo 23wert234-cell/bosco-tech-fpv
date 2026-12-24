@@ -1,8 +1,8 @@
 # The modern look
 
 How remade maps are drawn: scanned materials, light worked out from the real
-shapes, things built in detail. Quarry Valley (`QuarryWorks`) and Alpine Ride
-(`AlpineTarn`) are made this way; what they show and where that comes from is in
+shapes, things built in detail. Quarry Valley (`QuarryWorks`), Alpine Ride
+(`AlpineTarn`) and Stadium (`ValleyStadium`) are made this way; what they show and where that comes from is in
 [PLACES.md](PLACES.md).
 
 - `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
@@ -74,7 +74,7 @@ not meant to be a likeness of the firm that runs it, and shows no names.
 
 | Data | Used for | Licence | Credit |
 | --- | --- | --- | --- |
-| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swisstopo | relief, places and sizes of what stands there, trees, colour of the ground; the same for Alpine Ride | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo, data changed |
+| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swisstopo | relief, places and sizes of what stands there, trees, colour of the ground; the same for Alpine Ride and, with houses out of swissBUILDINGS3D 3.0, for Stadium | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo, data changed |
 | Copernicus GLO-30 | the mountains around | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see [PLACES.md](PLACES.md) |
 
 Scans of [Poly Haven](https://polyhaven.com/license), changed:

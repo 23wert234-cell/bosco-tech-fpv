@@ -55,6 +55,21 @@ pub struct Way {
     pub col: [f32; 3],
 }
 
+/// Ground somebody made: second material and its share, colour (0..255) and
+/// how much of it covers the picture; `short`: mown or bare, nothing grows.
+pub struct Own {
+    pub kind: u8,
+    pub share: f32,
+    pub col: [f32; 3],
+    pub much: f32,
+    pub short: bool,
+}
+
+/// Nothing of that sort.
+pub fn wild(_: Vec2) -> Option<Own> {
+    None
+}
+
 pub struct Spec {
     /// its files in data/places
     pub name: &'static str,
@@ -77,6 +92,9 @@ pub struct Spec {
     pub stones: (f32, [f32; 3]),
     /// second material by colour (0..255), slope (1: level) and place
     pub kind: fn([f32; 3], f32, Vec2) -> (u8, f32),
+    pub own: fn(Vec2) -> Option<Own>,
+    /// how much lower the ground lies below something built, in metres
+    pub dig: fn(Vec2) -> f32,
     /// what trees are firs, 0..1
     pub firs: f32,
     pub grass: bool,
@@ -303,6 +321,14 @@ fn shape(g: &mut Ground, s: &Spec) {
     }
 }
 
+/// Room for floors that lie on the ground.
+fn dig(g: &mut Ground, s: &Spec) {
+    let n = g.n;
+    for k in 0..g.h.len() {
+        g.h[k] -= (s.dig)(vec2(g.lo.x + (k % (n + 1)) as f32 * g.cell, g.lo.y + (k / (n + 1)) as f32 * g.cell));
+    }
+}
+
 /// Below 1 inside a puddle.
 fn in_pool(l: &[f32; 5], p: Vec2) -> f32 {
     let (x, z) = (p.x - l[0], p.y - l[1]);
@@ -364,6 +390,18 @@ fn paint(g: &mut Ground, s: &Spec) {
             }
         }
     }
+    // what was laid out
+    let rows: Vec<usize> = (0..m).collect();
+    let q = &*g;
+    let made = spread(&rows, |&j| (0..m).filter_map(|i| {
+        let p = vec2(q.lo.x + (i as f32 + 0.5) * c, q.lo.y + (j as f32 + 0.5) * c);
+        let o = (s.own)(p)?;
+        let k = (j * m + i) * 4;
+        Some((k, [0, 1, 2].map(|n| mix(q.air[k + n] as f32, o.col[n], o.much).clamp(0.0, 255.0) as u8)))
+    }).collect::<Vec<_>>());
+    for (k, c) in made.into_iter().flatten() {
+        g.air[k..k + 3].copy_from_slice(&c);
+    }
     let n = g.n;
     let rows: Vec<usize> = (0..=n).collect();
     let q = &*g;
@@ -378,6 +416,9 @@ fn paint(g: &mut Ground, s: &Spec) {
         let rough = || *known.get_or_init(|| noise2(p.x / 1.7, p.y / 1.7, 54.0) + 0.6 * noise2(p.x / 0.7, p.y / 0.7, 55.0));
         let wet = s.pools.iter().map(|l| smooth(1.05, 0.72, in_pool(l, p))).fold(0.0, f32::max);
         let wet = (wet * 255.0) as u8;
+        if let Some(o) = (s.own)(p).filter(|o| o.much > 0.5) {
+            return (o.kind, (o.share.clamp(0.0, 1.0) * 255.0) as u8, wet);
+        }
         // where grass ends there is bare earth before anything else begins
         let mut left = 1.0f32;
         for (w, t) in s.ways.iter().zip(&tracks) {
@@ -439,10 +480,12 @@ pub fn ground(d: &mut Data, s: &mut Spec) -> Ground {
     crags(&mut land, s);
     treads(&mut land, s);
     shape(&mut land, s);
+    dig(&mut land, s);
     paint(&mut land, s);
     crags(&mut near, s);
     treads(&mut near, s);
     shape(&mut near, s);
+    dig(&mut near, s);
     let n = near.n;
     for k in 0..near.h.len() {
         let (i, j) = (k % (n + 1), k / (n + 1));
@@ -636,6 +679,7 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
     let lakes = s.lakes.clone();
     let (many, grey) = s.stones;
     let rubble = s.rubble.clone();
+    let own = s.own;
     Box::new(move |k, g, lo, side| {
         let n = (side * 2.0) as i32;
         let (i0, j0) = ((lo.x * 2.0) as i32, (lo.y * 2.0) as i32);
@@ -644,6 +688,9 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
                 let s = j.wrapping_mul(4099) + i;
                 let (x, z) = ((i as f32 + dice(s, 41)) * 0.5, (j as f32 + dice(s, 42)) * 0.5);
                 if x.abs().max(z.abs()) > HALF - 1.0 {
+                    continue;
+                }
+                if own(vec2(x, z)).is_some_and(|o| o.short) {
                     continue;
                 }
                 let q = g.of(x, z);

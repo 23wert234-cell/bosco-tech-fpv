@@ -114,7 +114,8 @@ float sunlit(vec3 p, vec3 N) {
     float z = dot(p, SunD.xyz) + SunD.w;
     vec2 px = vec2(1.0, 0.5) / Cfg.z;
     float low = 0.0;
-    if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) {
+    // (nor does it reach further along the light than its numbers do)
+    if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0 || z < 1.0) {
         p += N * slant * (0.5 / SunF.x - 1.0);
         g = vec2(dot(p, SunS.xyz) + SunS.w, dot(p, SunT.xyz) + SunT.w);
         z = dot(p, SunD.xyz) + SunD.w;
