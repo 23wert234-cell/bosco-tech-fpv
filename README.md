@@ -44,7 +44,7 @@ chmod +x Bosco-Tech-FPV-x86_64.AppImage
 GitHub Actions rebuilds it on every push to `main`; a `v*` tag gets a release
 of its own. Settings, ghosts and leaderboards are kept in
 `~/.local/share/bosco-tech-fpv-appimage` (`BOSCO_SAVE_DIR` changes that). To
-update, download the file again.
+update, use HOME > UPDATE in the game.
 
 ## Install and run
 
@@ -161,24 +161,24 @@ More in [web/README.md](web/README.md).
 
 ### Updating the game
 
-The game updates itself with git — there is no installer and nothing else to
-clean up. In the folder where you cloned it, run:
+A green NEW at HOME > UPDATE means that there is a newer version. The page
+behind it shows what changed, downloads the version GitHub has already built
+(nothing is compiled), checks it and offers a restart; LATER uses it at the
+next start. It works for the AppImage and for a clone on Linux x86_64 that is
+on `main` without changes of its own; any other clone is left alone. The game
+looks for new versions every few hours; OPTIONS > UPDATE CHECK turns that off.
 
-```sh
-./update.sh
-```
-
-That pulls the newest version, rebuilds and starts it in one step. By hand it
-is just:
+After such an update start the game with `./target/release/bosco-tech-fpv`:
+`cargo run` would compile it again. To compile the newest version yourself,
+which takes many minutes, run `./update.sh`, or:
 
 ```sh
 git pull
 cargo run --release
 ```
 
-`git pull` fetches the newest maps and fixes, `cargo run --release` rebuilds
-and starts it. Your settings (`options.json`) and controller calibration
-(`controller.json`) live next to the game and survive updates.
+Your settings (`options.json`) and controller calibration (`controller.json`)
+survive updates.
 
 ### First launch
 

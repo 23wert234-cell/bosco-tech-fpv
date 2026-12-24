@@ -1,6 +1,7 @@
 /target
 /server/target
 /controller.json
+/update-state.json
 ghost_*.json
 leaderboard.json
 /data/photos/
