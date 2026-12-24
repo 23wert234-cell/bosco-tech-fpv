@@ -2779,7 +2779,7 @@ fn draw_results_card(
         hud_text("BEST   first run", x + 20.0, y + 126.0, 20.0, gold);
     }
     hud_text(&format!("MEDAL  {medal}"), x + 20.0, y + 178.0, 20.0, gold);
-    hud_text("R retry  ·  Q menu", x + 20.0, y + 218.0, 18.0, Color::new(1.0, 1.0, 1.0, 0.7));
+    hud_text(touch::say("", "R retry  ·  Q menu"), x + 20.0, y + 218.0, 18.0, Color::new(1.0, 1.0, 1.0, 0.7));
     // gate-by-gate split tables (issue #42 vs best, issue #93 vs the
     // course target profile): 8 rows per column, stacked below the card
     // and below each other. Worst case (26 gates, both panels) ends at
@@ -2787,7 +2787,8 @@ fn draw_results_card(
     const PER_COL: usize = 8;
     const ROW_H: f32 = 15.0;
     let px = 16.0;
-    let mut py = 300.0;
+    // on an upright phone the card reaches over the left edge's panels
+    let mut py = if touch::on() && screen_height() > screen_width() { y + h + 90.0 } else { 300.0 };
     let draw_panel = |py: f32, title: &str, rows: usize, delta: &dyn Fn(usize) -> f32| {
         let cols = rows.div_ceil(PER_COL);
         let h = 30.0 + PER_COL.min(rows) as f32 * ROW_H;
@@ -15556,6 +15557,10 @@ async fn main() {
                             cal_sel = 2;
                         } else {
                             cal_kind = cal_sel;
+                            if touch::on() {
+                                // the throttle of a radio does not spring back
+                                cal_limit_thr = cal_kind == 0;
+                            }
                             *PAD_DEV.lock().unwrap() = Some(cal_dev);
                             cal_phase = 2;
                             cal_lo = [f32::MAX; 8];
@@ -19295,7 +19300,7 @@ async fn main() {
                 photo_flash = (photo_flash - dt * 3.0).max(0.0);
             }
             draw_text(
-                "PHOTO  WASD move  Q/E down/up  arrows/right-drag look  ENTER snap  F2 exit",
+                if touch::on() { "" } else { "PHOTO  WASD move  Q/E down/up  arrows/right-drag look  ENTER snap  F2 exit" },
                 16.0,
                 screen_height() - 14.0,
                 18.0,

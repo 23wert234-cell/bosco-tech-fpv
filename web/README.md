@@ -30,8 +30,8 @@ FLAC/MP3) and wasm-opt make the download smaller.
   or put `BOSCO_WEB_BIND=0.0.0.0:8090` in a `.env` file next to
   `docker-compose.yml`. A single LAN address such as `192.168.1.20:8090`
   limits it to that network card.
-- To offer it on the internet put a reverse proxy with HTTPS in front;
-  fullscreen, controllers and recording need it. Point the proxy (Caddy,
+- To offer it on the internet put a reverse proxy with HTTPS in front, see
+  [HTTPS](#https). Point the proxy (Caddy,
   nginx, Traefik, or a `cloudflared` tunnel) at `bosco-web` port 8090 for the
   whole site, `/ws` included, and let it pass WebSocket upgrades: the page
   connects back to `wss://<your host>/ws`, which `bosco-web` forwards to the
@@ -42,6 +42,77 @@ FLAC/MP3) and wasm-opt make the download smaller.
 - `.github/workflows/web.yml` publishes to GitHub Pages, only when started by
   hand, without multiplayer.
 
+## Phones and tablets
+
+- With a finger as the main pointer the page draws the menus itself, in the
+  size of the device, and the game moves its display out from under the
+  thumbs. On a laptop with a touchscreen this starts with the first touch and
+  ends with the mouse.
+- A stick starts where the thumb comes down, so nothing jumps. The throttle
+  stays where it is left; a restart takes it down. OPTIONS > CONTROLS > TOUCH
+  STICKS: mode 1-4, size, visibility, and the sharpness of the picture (up to
+  2 pixels per point at first, up to 4 on request).
+- Upright, the menus work and a flight waits until the phone is turned or
+  "Fly like this" is tapped.
+- The flight pauses when the page is hidden (a call, another tab) and when the
+  controller in use goes away.
+- Fullscreen: a button in the menu where the browser can do it. An iPhone
+  has the whole screen after Share > Add to Home Screen.
+
+### Bluetooth controllers
+
+Pair it in the Bluetooth settings of the phone or computer, come back to the
+page, press a button. The system then passes it on as an ordinary controller
+([Gamepad API](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API)),
+and the sticks on the screen disappear until the next touch.
+
+- Xbox, PlayStation, Switch Pro and others with the standard layout work at
+  once, in the menus too. On a phone: A arms, B starts over, X angle/acro, Y
+  camera, Menu pauses, cross up flies home, cross down repairs, RB fires.
+- Radios in Bluetooth joystick mode (EdgeTX, ExpressLRS and others) are taken
+  as AETR with a throttle that stays put. Systems number the channels
+  differently; if a stick does the wrong thing, OPTIONS > CONTROLS >
+  RECALIBRATE. Every controller keeps its own calibration.
+- The page cannot pair a controller itself. Web Bluetooth would be the only
+  way, and it [blocks HID](https://github.com/WebBluetoothCG/registries/blob/master/gatt_blocklist.txt),
+  the service controllers use; Safari and Firefox
+  [do not have it](https://developer.mozilla.org/en-US/docs/Web/API/Web_Bluetooth_API#browser_compatibility).
+
+## HTTPS
+
+Touch, sticks and controllers also work over plain `http://` (tried with
+Chromium 161; other browsers may differ). Browsers
+[keep the screen on](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API)
+in flight only over HTTPS or on localhost, so for phones use the reverse proxy
+or tunnel you already have. nginx, for example:
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; "" close; }
+server {
+    listen 443 ssl;
+    server_name example.org;
+    ssl_certificate     /etc/ssl/example.org/fullchain.pem;
+    ssl_certificate_key /etc/ssl/example.org/privkey.pem;
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # for /ws, the multiplayer connection
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 90s;
+    }
+}
+```
+
+Caddy passes WebSockets on by itself (`reverse_proxy 127.0.0.1:8090`), and so
+does a tunnel with the service `http://127.0.0.1:8090`.
+
+A page from HTTPS may only open `wss://`. The preset server address has no
+such port, so there the game plays on the server of the page,
+`wss://example.org/ws`. Another address typed in is tried with `wss://`.
+
 ## How it works
 
 - `src/platform.rs` has the browser's side of files, clocks, controllers and
@@ -50,6 +121,10 @@ FLAC/MP3) and wasm-opt make the download smaller.
 - `web/platform.js` loads the game and implements the imports. It comes after
   `vendor-miniquad/js/gl.js` and `vendor-qnds/js/audio.js` in one script and
   may replace functions of both.
+- `web/touch.js` has everything for fingers: menus, sticks, buttons, dialogs,
+  and controllers in the menus. The game tells it once a frame what is on the
+  screen and gets the taps back (`src/touch.rs`). Presets for controllers and
+  radios are in `src/pads.rs`. `node --test web/touch.test.js` tests the sums.
 - `web/pack.py` puts what the menu needs into one pack; ground textures and
   heights load with their world, sounds in the background.
 - Settings, records and ghosts are in `localStorage` as `bosco:<file>`.

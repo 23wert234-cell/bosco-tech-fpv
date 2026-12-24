@@ -78,7 +78,6 @@ dialog form { text-align: right; }
 .tools button { padding: .3rem .7rem; font-size: .85rem; }
 #ui nav { flex: none; display: flex; gap: .3rem; margin-top: 6px; overflow-x: auto; scrollbar-width: none; }
 #ui nav button { flex: 1 0 auto; padding: .4rem .7rem; font-size: .85rem; border-color: transparent; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0; background: #171a21cc; color: #aeb4c1; }
-@media (max-width: 480px) { #ui nav button { padding: .4rem .1rem; font-size: .7rem; } }
 #ui nav [aria-selected="true"] { color: #73ffa0; border-bottom-color: #73ffa0; }
 .body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; padding: 10px 0 max(16px, var(--sb)); }
 .list { flex: 1 0 auto; }
@@ -92,6 +91,15 @@ button.row:active { background: #263043; }
 .row.set button.t { border: 0; background: none; padding: 0; text-align: left; }
 .row.set .v { width: 8.2rem; text-align: center; font-size: .92rem; line-height: 1.25; }
 .row .step { flex: none; width: 48px; height: 44px; padding: 0; font-size: 1.4rem; line-height: 1; }
+@media (max-width: 480px) {
+  #ui nav button { padding: .4rem .1rem; font-size: .7rem; }
+  /* the title needs the room; both are on the first page */
+  .back ~ .tools { display: none; }
+  .row.set { gap: .3rem; }
+  .row.set .v { width: 5.8rem; font-size: .84rem; }
+  .row.set .t { font-size: .92rem; }
+  .row .step { width: 44px; }
+}
 .rows.maps { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
 .row.map { flex-direction: column; align-items: stretch; gap: 0; padding: 0; overflow: hidden; }
 .row.map .t { flex: none; padding: .45rem .6rem; font-size: .9rem; }
@@ -148,7 +156,7 @@ aside .big { width: 100%; max-height: 26vh; aspect-ratio: 16 / 9; object-fit: co
   .body:has(aside:not([hidden])) { flex-direction: row; gap: 12px; overflow: hidden; padding-bottom: 0; }
   .body:has(aside:not([hidden])) > * { flex: 1 1 0; min-width: 0; order: 0; margin: 0; overflow-y: auto; padding-bottom: max(16px, var(--sb)); overscroll-behavior: contain; }
   .rows:not(.maps):only-child { grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }
-  aside .hole { max-height: 58vh; }
+  aside .hole, aside .big { max-height: 58vh; }
   .sheet:not(.wide):not(.cal):not(.osd) { grid-template-columns: 1fr 1fr; width: min(32rem, 90vw); }
   .sheet:not(.wide):not(.cal):not(.osd) h1 { grid-column: 1 / -1; }
 }

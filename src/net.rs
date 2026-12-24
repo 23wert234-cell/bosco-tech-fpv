@@ -156,11 +156,13 @@ impl Profile {
         std::env::var(format!("TRYP_MP_HOST_{}", mode_name(mode))).or_else(|_| std::env::var("TRYP_MP_HOST")).unwrap_or_else(|_| self.host.clone())
     }
 
-    /// the saved address (defaults to `DEFAULT_HOST`), or the page's server if cleared
+    /// the saved address (defaults to `DEFAULT_HOST`), or the page's server if
+    /// cleared, and also over HTTPS: port 80 has no secure connection, and no
+    /// other kind is allowed there
     #[cfg(target_arch = "wasm32")]
     pub fn host_for(&self, _mode: u8) -> String {
         let h = self.host.trim();
-        if h.is_empty() {
+        if h.is_empty() || h == DEFAULT_HOST && crate::platform::page_https() {
             crate::platform::page_host()
         } else {
             h.to_string()

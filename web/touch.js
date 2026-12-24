@@ -204,7 +204,7 @@ function flight_buttons() {
         e.onpointerdown = ev => { ev.preventDefault(); typeof act === "function" ? act() : tap(act, key); };
         return e;
     };
-    const mp = f.mp, list = () => hold("Tab", !keys_down.has("Tab"));
+    const mp = f.mp, list = () => { more_open = false; hold("Tab", !keys_down.has("Tab")); };
     $("left_keys").replaceChildren(
         b("Pause", "", "Escape"),
         mp ? b("List", list) : b("Restart", "", "KeyR"),
@@ -471,7 +471,7 @@ Object.assign(importObject.env, {
     plat_touch(out) {
         if (places.hole) hole_place(); // it scrolls
         getArray(out, Float32Array, 7).set([...places.free, ...(places.hole || [0, 0, 0, 0])]);
-        const bits = [touch_on(), is_device(), !box.hidden && scr.s !== "photo", places.hole, fire_id !== null && scr.guns, using === "touch"];
+        const bits = [touch_on(), is_device(), !box.hidden && scr.s !== "photo" || scr.s === "pause" && using === "touch" && places.free[1] > 0, places.hole, fire_id !== null && scr.guns, using === "touch"];
         return bits.reduce((a, b, i) => b ? a | 1 << i : a, 0);
     },
     plat_act() { const a = now_act; now_act = ""; return a ? give(a) : -1; },

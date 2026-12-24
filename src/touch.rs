@@ -159,13 +159,13 @@ fn narrow() -> bool {
 pub fn map_at() -> Vec2 {
     let [l, r, b] = NOW.with_borrow(|s| s.free);
     let m = map_size();
-    if narrow() { vec2((l + r - m) * 0.5, b - 128.0 - m) } else { vec2(r - 8.0 - m, b - 8.0 - m) }
+    if narrow() { vec2((l + r - m) * 0.5, b - 136.0 - m) } else { vec2(r - 8.0 - m, b - 8.0 - m) }
 }
 
 /// Where the lines above the block at the bottom begin.
 pub fn block_top() -> Vec2 {
     let [l, _, b] = NOW.with_borrow(|s| s.free);
-    vec2(l + 8.0, b - 128.0 - if narrow() { map_size() } else { 24.0 })
+    vec2(l + 8.0, b - 128.0 - if narrow() { 8.0 + map_size() } else { 24.0 })
 }
 
 /// Place of an OSD element that is still where it was at first: the thumbs
@@ -176,8 +176,8 @@ pub fn osd(idx: usize, sw: f32, w: f32) -> Option<(f32, f32)> {
     Some(match idx {
         // beside the compass, over the outer edge of the picture's middle
         // (right of RSSI and HOME)
-        4 => ((sw * 0.5 - 330.0 - w * 0.5).max(252.0), 92.0),
-        5 => (sw * 0.5 + 185.0, 122.0),
+        4 => ((sw * 0.5 - 330.0 - w * 0.5).max(252.0), 64.0),
+        5 => (sw * 0.5 + 185.0, 130.0),
         6 => (x, b - 74.0),
         7 => (x, b - 43.0),
         8 => (x, b - 106.0),

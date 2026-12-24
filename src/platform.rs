@@ -18,6 +18,7 @@ unsafe extern "C" {
     fn plat_log(p: *const u8, n: usize);
     fn plat_now() -> f64;
     fn plat_unix_time() -> f64;
+    fn plat_https() -> bool;
     fn plat_host() -> i32;
     fn plat_random(bytes: *mut u8, n: usize);
     fn plat_sleep(secs: f64);
@@ -59,6 +60,11 @@ pub(crate) fn taken_text(len: i32) -> Option<String> {
 /// `host:port` of the page.
 pub fn page_host() -> String {
     taken_text(unsafe { plat_host() }).unwrap_or_default()
+}
+
+/// Did the page come over HTTPS? Then it may only connect to `wss://`.
+pub fn page_https() -> bool {
+    unsafe { plat_https() }
 }
 
 /// Unpredictable, for keys (std's own source is a constant on wasm).
