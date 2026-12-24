@@ -908,6 +908,26 @@ pub fn terrace(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
     }
     fence(b, &[v(71.6, -6.2), v(71.3, -4.2), v(64.9, 6.3), v(59.6, 15.0)], ground, 1.05, true);
 
+    // the big trees along the lawn fork low, into several stems
+    for (i, t) in ROW.into_iter().enumerate() {
+        let foot = Vec3::new(t.x, ground(t.x, t.y) - 0.3, t.y);
+        for k in 0..4 {
+            let r = |s: i32| hash3(i as i32, k, s);
+            let d = flat(Vec2::from_angle((k as f32 + 0.7 * r(1)) * 1.571));
+            let side = d.cross(Vec3::Y);
+            let ring = |o: f32, y: f32, w: f32| (0..6).map(|a| Vec2::from_angle(a as f32 * 1.0472) * w).map(|a| foot + d * (o + a.x) + side * a.y + Vec3::Y * y).collect::<Vec<_>>();
+            let rows = [ring(0.35, 0.0, 0.50), ring(0.75, 2.2, 0.34), ring(1.5 + 0.5 * r(2), 5.2, 0.25), ring(2.3 + 0.8 * r(3), 8.6, 0.12)];
+            for w in rows.windows(2) {
+                for a in 0..6 {
+                    let c = (a + 1) % 6;
+                    let f = [w[0][a], w[0][c], w[1][c], w[1][a]];
+                    let out = (f[1] - f[0]).cross(f[2] - f[0]).dot(f[0] + f[1] - w[0][0] - w[0][3]) > 0.0;
+                    b.flat(if out { f } else { [f[1], f[0], f[3], f[2]] }, Mat::Paint, vec2(pack([0.33, 0.25, 0.18]), 0.0));
+                }
+            }
+        }
+    }
+
     let p = v(69.6, -21.6);
     let foot = Vec3::new(p.x, ground(p.x, p.y), p.y);
     b.round(foot, &[(0.0, 0.5), (0.5, 0.9), (0.8, 2.1), (1.7, 2.45), (2.5, 1.9), (3.0, 0.9), (3.15, 0.1)], 11, Mat::Roof, vec2(pack([0.13, 0.22, 0.08]), 0.0));

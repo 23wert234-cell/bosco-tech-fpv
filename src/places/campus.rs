@@ -664,7 +664,7 @@ impl Shape for Campus {
         }
         let t = smooth(0.50, 0.98, dry);
         // worn through to the earth in places
-        let bare = smooth(0.80, 0.86, nz(p * 0.027 + 0.6, 0));
+        let bare = smooth(0.66, 0.72, nz(mid, 1) * 0.6 + nz(big, 1) * 0.4);
         let color = blend(blend([0.225, 0.315, 0.095], [0.34, 0.355, 0.150], t), [0.42, 0.33, 0.20], bare);
         let outfield = z > 60.0 && x < 108.0;
         let (blade, cover, uneven) = if outfield { (0.035, 1.0 - 0.15 * t, 0.15) } else { (0.060, (1.0 - 0.25 * t) * (1.0 - 0.8 * bare), 0.25) };
@@ -844,16 +844,7 @@ pub fn plan() -> Plan {
         if !off_course(COURSE, pad, p, rad, h) || q.abs().max_element() > half - 8.0 || oval(q) < 44.0 {
             continue;
         }
-        let far = q.distance(vec2(40.0, -10.0));
-        near.push((far, (p, rad, sp)));
-        // the big ones along the lawn fork low, into several stems
-        if let Some(t) = ROW.iter().find(|t| t.distance(q) < 1.8) {
-            for (a, s) in [(0.9, 0.80), (3.0, 0.72), (5.0, 0.66)] {
-                let q = *t + Vec2::from_angle(a + r) * 1.0;
-                near.push((far, (Vec3::new(q.x, ground(q.x, q.y) - 0.15, q.y), rad * s, sp)));
-            }
-            continue;
-        }
+        near.push((q.distance(vec2(40.0, -10.0)), (p, rad, sp)));
     }
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, (p, r, sp)) in near.split_off(near.len().min(900)) {
