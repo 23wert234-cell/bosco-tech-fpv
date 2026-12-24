@@ -273,7 +273,6 @@ pub async fn fetch_world(world: &str) {
     let mut files = vec![format!("data/maps/{world}_height.f32")];
     files.extend(super::GROUND_TEX.iter().filter(|(w, _)| *w == world).map(|(_, p)| p.to_string()));
     files.extend(match world {
-        "QuarryValley" => Some("data/quarry_height.f32".to_string()),
         "ChinaRace" => Some("data/chinacourse_height.f32".to_string()),
         "Luminy" => Some("data/luminy_height.f32".to_string()),
         _ => None,

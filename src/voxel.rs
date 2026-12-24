@@ -1740,7 +1740,7 @@ mod tests {
     fn course() -> Vec<Gate> {
         let mut pal = palette_for(WORLD);
         pal.seed = course_seed(WORLD, "Block_Run");
-        build_gates(pal.seed, false, &pal.course)
+        build_gates(pal.seed, &pal.course)
     }
 
     #[test]

@@ -742,7 +742,7 @@ mod tests {
     #[test]
     fn what_is_seen_is_what_is_hit() {
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["QuarryValley", "WinterMood", "DesertLostTemple", "AlpineRide"] {
+        for world in ["CementFactory", "WinterMood", "DesertLostTemple", "AlpineRide"] {
             let b = build(&[HOUSE], &[], &palette_for(world), &t);
             assert!(b.meshes().all(|m| m.vertices.len() <= 16_000 && m.indices.iter().all(|&i| (i as usize) < m.vertices.len())));
             let v = all(&b);
@@ -758,7 +758,7 @@ mod tests {
     #[test]
     fn windows_fit_the_wall_and_survive_the_packing() {
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["QuarryValley", "WinterMood", "MegaBando", "ChinaRace", "DesertLostTemple"] {
+        for world in ["CementFactory", "WinterMood", "MegaBando", "ChinaRace", "DesertLostTemple"] {
             let v = all(&build(&[HOUSE], &[], &palette_for(world), &t));
             let walls: Vec<_> = v.iter().filter(|v| v.normal.y.abs() < 0.1).map(unpack).filter(|w| (1..=7).contains(&w.0)).collect();
             assert!(!walls.is_empty(), "{world}: a blind building");
@@ -772,7 +772,7 @@ mod tests {
         // no windows on sheds and poles
         let pole = (Vec3::new(0.0, 10.0, 0.0), Vec3::new(1.0, 21.0, 1.0), HOUSE.2);
         let low = (Vec3::new(50.0, 1.0, 0.0), Vec3::new(8.0, 4.0, 8.0), HOUSE.2);
-        assert!(all(&build(&[pole, low], &[], &palette_for("QuarryValley"), &t)).iter().map(unpack).all(|w| !(1..=7).contains(&w.0)));
+        assert!(all(&build(&[pole, low], &[], &palette_for("CementFactory"), &t)).iter().map(unpack).all(|w| !(1..=7).contains(&w.0)));
     }
 
     #[test]

@@ -45,7 +45,6 @@ pub fn biome(world: &str) -> Biome {
     // mineral-rich quarry water
     let turquoise = [0.09, 0.36, 0.40];
     match world {
-        "QuarryValley" => b(0.34, 0.34, olive, straw, 0.60, 0.05, 220, 60, 62.0, turquoise),
         "AlpineRide" => b(0.95, 0.40, meadow, straw, 0.18, 0.30, 260, 200, 70.0, [0.06, 0.24, 0.32]),
         "DesertLostTemple" => b(0.10, 0.36, olive, [0.66, 0.54, 0.30], 0.85, 0.0, 200, 30, 42.0, [0.07, 0.29, 0.33]),
         // straw poking through the snow; its lakes would be frozen over

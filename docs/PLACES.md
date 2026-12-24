@@ -127,8 +127,8 @@ likeness of the firm there, and shows no names. 378 m above the sea is height 0.
   and back through the tunnel), Rail And Road (along the rails and under the
   motorway), Valley Loop (wide, suits planes), and 14 challenges. The
   demo pilot flies them all in the test `the_quarry_can_be_flown`.
-- It takes the place of the old Quarry Valley, which `TRYP_OLD_MAPS=1` still
-  shows. Records and ghosts of the two are kept apart.
+- It took the place of an older Quarry Valley under the same name and number.
+  Records and ghosts of the two are kept apart.
 
 ## Paris, France
 
