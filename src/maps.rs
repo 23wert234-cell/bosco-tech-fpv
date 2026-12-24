@@ -257,7 +257,7 @@ mod tests {
     fn removed_maps_leave_a_gap() {
         let worlds: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
         let name = |n: usize| worlds[row(&n.to_string())].world.as_str();
-        let numbers = [(0, "QuarryValley"), (7, "Alizol"), (9, "CementFactory"), (14, "IronMine"), (16, "Paris"), (19, "SpecialBeef"), (22, "BlockWorld"), (25, "Petra")];
+        let numbers = [(0, "QuarryValley"), (7, "Alizol"), (9, "CementFactory"), (14, "IronMine"), (16, "ParisSeine"), (19, "SpecialBeef"), (22, "BlockWorld"), (25, "Petra")];
         assert!(numbers.iter().all(|&(n, w)| name(n) == w && worlds[row(w)].world == w));
         for (n, w) in REMOVED {
             assert_eq!(name(n), "QuarryValley");

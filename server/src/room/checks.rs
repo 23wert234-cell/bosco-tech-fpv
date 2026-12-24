@@ -255,7 +255,7 @@ mod tests {
         /// fight and their protection is over.
         fn new(mode: u8, check: Check, a: V, b: V) -> Ring {
             let mut s = Sim::new(mode);
-            s.w = World::new(1).on_map("Paris").with_check(check, maps::data);
+            s.w = World::new(1).on_map("Forges").with_check(check, maps::data);
             s.w.wait_for_map(mode);
             let c = vec![s.join(1), s.join(2)];
             let mut r = Ring { s, c, at: vec![a, b] };
@@ -302,7 +302,7 @@ mod tests {
     /// Two places near the pad, 40 to 80 m apart, with or without something
     /// solid between them, and nothing next to them.
     fn places(wall: bool) -> (V, V) {
-        let m = Solid::read(maps::data("Paris").unwrap()).unwrap();
+        let m = Solid::read(maps::data("Forges").unwrap()).unwrap();
         let mut r = 1u32;
         let mut u = || {
             r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -374,7 +374,7 @@ mod tests {
         }
         // out of the ground
         let mut r = Ring::new(3, Check::On, a, b);
-        let m = Solid::read(maps::data("Paris").unwrap()).unwrap();
+        let m = Solid::read(maps::data("Forges").unwrap()).unwrap();
         let deep = (0..60).map(|k| plus(a, [0.0, -0.5, 0.0], k as f32)).find(|p| m.is_inside(*p)).unwrap();
         r.at[0] = deep;
         r.wait(300);
@@ -479,7 +479,7 @@ mod tests {
     #[test]
     #[ignore]
     fn cost() {
-        for map in ["Paris", "Petra"] {
+        for map in ["ParisSeine", "Petra"] {
             let m = Solid::read(maps::data(map).unwrap()).unwrap();
             let mut took = [0.0; 2];
             for (k, check) in [Check::Off, Check::On].into_iter().enumerate() {
