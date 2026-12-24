@@ -29,13 +29,18 @@ impl Game {
     /// The restart helper for the "old game" `old`; then `script` becomes the
     /// version in place, and the note says that it has not run yet.
     fn relay(&self, old: &Child, script: &str) -> Child {
-        let mut c = Command::new(self.bin());
+        // it gets an open file, as an AppImage or a careless library leaves one
+        std::fs::write(self.0.join("leaked"), "").unwrap();
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", "exec 7<leaked; exec \"$0\" \"$@\""]).arg(self.bin());
         c.args(["--restart-after", &old.id().to_string(), "two words", "ü"]).current_dir(&self.0);
         // no message windows on the desktop of whoever runs this
         c.env("PATH", g_path(&self.0)).env("DESKTOP_STARTUP_ID", "old");
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        // "text file busy" while another test forks
-        let mut child = (0..50).find_map(|_| c.spawn().map_err(|_| std::thread::sleep(Duration::from_millis(50))).ok()).unwrap();
+        let mut child = c.spawn().unwrap();
+        // or this test would show nothing
+        let has = |c: &Child| std::fs::read_link(format!("/proc/{}/fd/7", c.id())).is_ok_and(|p| p.ends_with("leaked"));
+        wait("the helper has the open file", || has(&child));
         let mut b = [0; 6];
         child.stdout.as_mut().unwrap().read_exact(&mut b).unwrap();
         assert_eq!(&b, b"ready\n");
@@ -89,7 +94,7 @@ fn stat(pid: &str) -> Vec<String> {
 #[test]
 fn the_new_version_starts_when_the_old_one_is_gone() {
     let (g, mut old) = (Game::new("starts"), sleeper());
-    let mut relay = g.relay(&old, "echo \"$#|$1|$2|$DESKTOP_STARTUP_ID|$PWD\" >said; /bin/ls /proc/$$/fd >fds; echo $$ >pid; read x; echo \"stdin over\" >>said; while [ ! -e quit ]; do /bin/sleep 0.05; done");
+    let mut relay = g.relay(&old, "echo \"$#|$1|$2|$DESKTOP_STARTUP_ID|$PWD\" >said; /bin/ls -l /proc/$$/fd >fds; echo $$ >pid; read x; echo \"stdin over\" >>said; while [ ! -e quit ]; do /bin/sleep 0.05; done");
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(g.read("said"), "", "the old game still runs");
     // ends, and nobody collects it: that is gone too
@@ -98,9 +103,9 @@ fn the_new_version_starts_when_the_old_one_is_gone() {
     wait("the new version starts", || g.read("said").ends_with("stdin over\n"));
     old.wait().unwrap();
     assert_eq!(g.read("said"), format!("2|two words|ü||{}\nstdin over\n", g.0.display()));
-    // 10 or 255 is the shell's own script
-    let extra: Vec<String> = g.read("fds").lines().filter(|n| !["0", "1", "2", "10", "255"].contains(n)).map(String::from).collect();
-    assert!(extra.is_empty(), "inherited: {extra:?}");
+    // the numbers say nothing: a shell keeps files of its own open
+    let fds = g.read("fds");
+    assert!(fds.contains("/fds") && !fds.contains("leaked"), "{fds}");
     let pid = g.read("pid").trim().to_string();
     assert_eq!(stat(&pid)[3], pid, "a session of its own");
     // it stays until the new version has reached the menu, then goes

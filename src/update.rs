@@ -1175,6 +1175,12 @@ const GAME_END: Duration = Duration::from_secs(15);
 /// click that started this game.
 fn fresh_env(c: &mut Command) {
     ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN"].iter().for_each(|k| _ = c.env_remove(k));
+    // the next version chooses the graphics card again, and does not take
+    // this one's choice for the player's
+    #[cfg(target_os = "linux")]
+    if crate::gpu::ours() {
+        crate::gpu::VARS.iter().for_each(|k| _ = c.env_remove(k));
+    }
 }
 
 /// Nothing this process has open goes to the programs it starts: not the
@@ -1270,6 +1276,8 @@ pub fn begin() {
             println!("{}", serde_json::json!({ "format": 1, "commit": own.map(|c| &c.commit), "date": own.map(|c| c.date), "changes": *version::CHANGES }));
             std::process::exit(0);
         }
+        #[cfg(target_os = "linux")]
+        Some(crate::gpu::PROBE) => crate::gpu::probe(),
         _ => {}
     }
     LazyLock::force(&SITE);

@@ -15,6 +15,9 @@ esac
 SAVES="${BOSCO_SAVE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bosco-tech-fpv-appimage}"
 
 mkdir -p "$SAVES/data"
+# for RESTART NOW: the paths of the player count from here. Not set when the
+# AppImage was unpacked instead of mounted
+export OWD="${OWD:-$PWD}"
 cd "$SAVES"
 # RESTART NOW: this one only waits for the old version, which still uses the links
 if [ "${1:-}" = --restart-after ]; then

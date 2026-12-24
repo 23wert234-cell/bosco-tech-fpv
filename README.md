@@ -193,6 +193,12 @@ settings are saved to `options.json` next to the game.
 
 ### Graphics settings
 
+On a Linux laptop with built-in graphics and an NVIDIA card (NVIDIA's own
+driver) the game uses the NVIDIA card. GRAPHICS CARD at the end of VIDEO
+SETTINGS switches to POWER SAVING, the built-in one, from the next start on,
+and shows the card in use. If you set `__NV_PRIME_RENDER_OFFLOAD`,
+`__GLX_VENDOR_LIBRARY_NAME` or `DRI_PRIME` yourself, nothing is changed.
+
 VIDEO SETTINGS has presets and separate rows, so you can trade looks for frame
 rate one thing at a time. The nature rows are:
 

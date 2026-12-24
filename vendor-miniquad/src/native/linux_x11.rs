@@ -689,6 +689,35 @@ where
     Ok(())
 }
 
+/// Does everything `run` does with GLX up to a current context, without
+/// showing a window, and returns GL_VENDOR and GL_RENDERER. `opened` is called
+/// when there is an X server. May panic or be ended by Xlib where `run` would,
+/// so it is meant for a process of its own.
+pub fn probe(conf: &crate::conf::Conf, opened: impl FnOnce()) -> Option<(String, String)> {
+    unsafe {
+        let mut libx11 = LibX11::try_load().ok()?;
+        (libx11.XInitThreads)();
+        let dpy = (libx11.XOpenDisplay)(std::ptr::null());
+        if dpy.is_null() {
+            return None;
+        }
+        opened();
+        let screen = (*(dpy as _XPrivDisplay)).default_screen;
+        let root = (*(*(dpy as _XPrivDisplay)).screens.offset(screen as isize)).root;
+        libx11.load_extensions(dpy);
+        let mut glx = glx::Glx::init(&mut libx11, dpy, screen, conf).ok()?;
+        let window = libx11.create_window(root, dpy, glx.visual, glx.depth, conf);
+        let (context, glx_window) = glx.create_context(dpy, window);
+        glx.make_current(dpy, glx_window, context);
+        gl::load_gl_funcs(|proc| glx.libgl.get_procaddr(proc));
+        let text = |name| {
+            let s = gl::glGetString(name);
+            (!s.is_null()).then(|| std::ffi::CStr::from_ptr(s as *const _).to_string_lossy().into_owned())
+        };
+        Some((text(gl::GL_VENDOR)?, text(gl::GL_RENDERER)?))
+    }
+}
+
 pub fn run<F>(conf: &crate::conf::Conf, f: &mut Option<F>) -> Result<(), X11Error>
 where
     F: 'static + FnOnce() -> Box<dyn EventHandler>,
