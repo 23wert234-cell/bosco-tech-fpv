@@ -19,7 +19,7 @@ pub mod solid;
 mod votes;
 pub use votes::{allowed, name_now, name_shown, MAPS};
 #[cfg(test)]
-pub use votes::REMADE;
+pub use votes::{PEACEFUL, REMADE};
 use room::{Out, World};
 
 const MODE: u8 = 3;

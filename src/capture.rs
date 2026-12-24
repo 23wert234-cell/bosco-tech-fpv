@@ -629,8 +629,13 @@ impl Recorder {
 
     /// Before the game exits: finish the files, skip the conversion.
     pub fn close(&mut self) {
+        LEAVING.store(true, Ordering::Relaxed);
         self.rec = None;
         self.end_capture(false);
+        // The workers end when the render thread has run what `end_capture`
+        // left for it. That would wait for the end of this frame, and this
+        // frame for the workers: QUIT and RESTART NOW froze the game.
+        unsafe { get_internal_gl() }.quad_context.finish_gl();
         for j in self.closing.drain(..) {
             let _ = j.join();
         }
@@ -678,11 +683,14 @@ impl Active {
     }
 }
 
+/// The game is about to exit.
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
 /// Smaller and playable everywhere, if ffmpeg is there to do it. The AVI is
 /// removed only after the MP4 is complete.
 fn to_mp4(avi: &Path) -> Option<PathBuf> {
     let (out, part) = (avi.with_extension("mp4"), avi.with_extension("part"));
-    let ok = std::process::Command::new("ffmpeg")
+    let child = std::process::Command::new("ffmpeg")
         .args(["-v", "error", "-nostdin", "-y", "-i"])
         .arg(avi)
         .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"])
@@ -690,8 +698,22 @@ fn to_mp4(avi: &Path) -> Option<PathBuf> {
         // an AppImage's bundled libraries are not for system programs
         .env_remove("LD_LIBRARY_PATH")
         .stdin(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+        .spawn();
+    let done = child.is_ok_and(|mut c| {
+        loop {
+            match c.try_wait() {
+                Ok(None) if LEAVING.load(Ordering::Relaxed) => {
+                    // the AVI is whole, and nobody waits minutes for the exit
+                    let _ = c.kill();
+                    let _ = c.wait();
+                    return false;
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+                r => return r.is_ok_and(|s| s.is_some_and(|s| s.success())),
+            }
+        }
+    });
+    let ok = done
         && std::fs::rename(&part, &out).is_ok();
     if ok {
         let _ = std::fs::remove_file(avi);

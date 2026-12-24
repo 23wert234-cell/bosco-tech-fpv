@@ -64,7 +64,7 @@ enum Place {
 
 fn place_of(world: &str) -> Place {
     match world {
-        "MegaBando" | "OderTwins" | "Forges" => Place::Ruin,
+        "MegaBando" | "Forges" => Place::Ruin,
         "Alizol" | "Luminy" | "ChinaRace" => Place::City,
         "SanCarlo" | "WinterMood" | "Bardwell" | "61RA" | "SpecialBeef" | "Fjordland" | "Stadium" => Place::Homes,
         "AlpineRide" | "Disney" => Place::Castle,

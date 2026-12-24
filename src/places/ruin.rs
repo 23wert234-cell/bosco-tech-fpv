@@ -141,11 +141,13 @@ pub struct Hall {
     pub shafts: &'static [(f32, f32, f32, f32, f32, f32)],
     /// columns this far apart, 0 for none
     pub columns: (f32, f32),
+    /// walls without any windows, one bit for each side
+    pub shut: u8,
     pub seed: i32,
 }
 
 pub const HALL: Hall = Hall {
-    x: (0.0, 0.0), z: (0.0, 0.0), base: 0.0, rows: &[], floors: &[], bay: 6.0, open: 0.45, panes: 0.35, gone: (0.06, 0.03), roof: true, cuts: &[], shafts: &[], columns: (0.0, 0.0), seed: 1,
+    x: (0.0, 0.0), z: (0.0, 0.0), base: 0.0, rows: &[], floors: &[], bay: 6.0, open: 0.45, panes: 0.35, gone: (0.06, 0.03), roof: true, cuts: &[], shafts: &[], columns: (0.0, 0.0), shut: 0, seed: 1,
 };
 
 impl Hall {
@@ -192,7 +194,7 @@ impl Hall {
                 if p.y > y && self.cuts.iter().any(|c| c.0 == side && a > c.1 && a < c.2 && p.y > c.3 && p.y < c.4) {
                     return HOLE;
                 }
-                if i % 2 == 0 || j % 3 == 2 {
+                if i % 2 == 0 || j % 3 == 2 || self.shut >> side & 1 == 1 {
                     return CONCRETE;
                 }
                 let h = |k: i32| hash3(self.seed * 8 + side as i32, i as i32 * 3 + k, j as i32 / 3);
@@ -337,5 +339,27 @@ pub fn rubble(b: &mut Build, c: Vec3, r: f32, n: usize, seed: i32) {
         let lean = (h(4) - 0.5) * 0.9;
         let (u, w) = (Vec3::new(turn.x, lean, turn.y) * size, Vec3::new(-turn.y, 0.0, turn.x) * size * (0.4 + 0.6 * h(5)));
         b.block(c + Vec3::new(cs * d * r, (1.0 - d) * r * 0.28 - 0.5, sn * d * r), u, w, 0.5 + 0.7 * h(6), Mat::Concrete, None);
+    }
+}
+
+/// The houses around the ruins: x, z, half sizes, direction, height, flat roof.
+pub fn houses_of(b: &mut Build, houses: &[Vec<f32>], ground: impl Fn(f32, f32) -> f32 + Copy) {
+    for (k, h) in houses.iter().enumerate() {
+        let r = |s: i32| hash3(k as i32, s, 13);
+        let wall = [[0.82, 0.78, 0.70], [0.74, 0.70, 0.64], [0.66, 0.44, 0.34], [0.86, 0.84, 0.80], [0.62, 0.62, 0.61]][(r(1) * 4.99) as usize];
+        if h[6] > 0.5 || h[2].min(h[3]) > 9.0 {
+            // flat roofs: works and stores
+            let (u, w) = (Vec2::from_angle(h[4]) * h[2], vec2(-h[4].sin(), h[4].cos()) * h[3]);
+            let g = [u + w, u - w, -u + w, -u - w].map(|d| ground(h[0] + d.x, h[1] + d.y));
+            let (lo, hi) = (g.iter().copied().fold(f32::MAX, f32::min), g.iter().copied().fold(f32::MIN, f32::max));
+            let (u, w) = (Vec3::new(u.x, 0.0, u.y), Vec3::new(w.x, 0.0, w.y));
+            let c = Vec3::new(h[0], lo - 0.6, h[1]);
+            let tall = hi + h[5].max(2.6) - lo + 0.2;
+            b.block(c, u, w, tall, Mat::Paint, Some(vec2(pack(wall), 0.0)));
+            b.block(c + Vec3::Y * tall, u * (1.0 + 0.25 / u.length()), w * (1.0 + 0.25 / w.length()), 0.35, Mat::Paint, Some(vec2(pack([0.42, 0.42, 0.43]), 0.0)));
+        } else {
+            let roof = [[0.50, 0.27, 0.20], [0.42, 0.24, 0.19], [0.32, 0.31, 0.32], [0.55, 0.33, 0.24]][(r(2) * 3.99) as usize];
+            house(b, &h[..6], ground, wall, roof, 0.85);
+        }
     }
 }
