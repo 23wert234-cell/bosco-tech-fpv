@@ -54,7 +54,8 @@ fn raw(sc: &wing::Scene) -> Raw {
         }
     } else {
         // rounded down
-        r.h = sc.terr.h.iter().map(|h| (h / H_STEP - 0.01).floor() as i32).collect();
+        let below = places::grid_below();
+        r.h = below.as_ref().unwrap_or(&sc.terr.h).iter().map(|h| (h / H_STEP - 0.01).floor() as i32).collect();
         r.side = (r.h.len() as f32).sqrt().round() as usize;
         let (ox, oz, sx, sz) = active_map_bounds();
         r.bounds = [ox, oz, sx, sz];

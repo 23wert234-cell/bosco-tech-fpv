@@ -129,6 +129,7 @@ park runs along its axis; the tower stands at x 0, z -150.
   underpasses are missing. The glass wall around the tower, everything that has to do with its protection
   and all rooms are left out on purpose. The hall that stood on the
   south end of the park until 2024 is not there.
+- The river is real water: a machine that touches it splashes and is slowed.
 - At night the tower stands in plain warm light made for this map. The real
   lighting and its sparkling show are protected and are not copied.
 - No people, names, brands or signs.
@@ -150,12 +151,21 @@ track, two baseball fields, car parks and the streets around them. It is the
 map of SOLO > QUICK RACE until the player picks another. Racing and freestyle
 only: votes, menus and servers don't offer it for Kamikaze or Dogfight.
 
-- From data: relief (USGS, 2 m), outlines of houses and streets (OpenStreetMap),
+- From data: relief (USGS): every metre on the grounds, 512 x 512 m, every 4 m
+  around them, every 75 m for the hills on the horizon; outlines of houses and streets (OpenStreetMap),
   heights of the roofs, trees, fences, nets, lamps on the grounds, the
   scoreboard and two overhead lines with their poles (USGS laser scan).
+- The ground of the grounds against 1.7 million ground points of the scan: half
+  of them within 1 to 2 cm, 95 % within 7 cm, 99 % within 16 cm; turf 3 cm and
+  banks 6 cm (95 %). It is drawn in triangles of up to 4 m that follow it to
+  2.5 cm, and hit where it is drawn. Lone bumps of the scan are taken out, turf,
+  track, courts and car park are smoothed. Under houses it is a guess. Outside
+  of the grounds: 95 % within about 15 cm, more at banks.
 - How close, measured against the same scan: roofs of the campus 0.3 m in height,
   fences about 1 m in place. Estimated: outlines of houses and trees 1 m in place,
   poles of the overhead lines 0.5 m. The crowns of the trees are generic.
+- Grass: short blades on lawns and outfields, longer ones on banks, along fences
+  and under trees, a nap on the turf of the field. Where it is dry is made up.
 - Guessed: fronts, windows, colours, cars, hedges, benches, basketball hoops, the
   goals (standard size), lamps along the streets, how far the wires sag, the
   panel of the scoreboard. The names on the houses are only markers.

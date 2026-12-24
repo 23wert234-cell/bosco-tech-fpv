@@ -332,6 +332,7 @@ pub fn plan() -> Plan {
         z0: -HALF,
         cell: 2.0,
         h: spread(&rows, |&zi| (0..n).map(|xi| land(xi as f32 * 2.0 - HALF, zi as f32 * 2.0 - HALF)).collect::<Vec<f32>>()).concat(),
+        near: None,
     };
     // the approach and the street after the canyon are level across
     for (c, h) in near.iter().zip(whole.h.iter_mut()) {

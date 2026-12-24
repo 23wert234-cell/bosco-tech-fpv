@@ -1066,7 +1066,7 @@ pub fn plan() -> Plan {
 
     // heights with the houses on them, for light and shade
     let n = (2.0 * HALF / 2.0) as usize + 1;
-    let mut roofs = Relief { w: n, d: n, x0: -HALF, z0: -HALF, cell: 2.0, h: Vec::with_capacity(n * n) };
+    let mut roofs = Relief { w: n, d: n, x0: -HALF, z0: -HALF, cell: 2.0, h: Vec::with_capacity(n * n), near: None };
     for k in 0..n * n {
         roofs.h.push(ground((k % n) as f32 * 2.0 - HALF, (k / n) as f32 * 2.0 - HALF));
     }
@@ -1102,7 +1102,7 @@ pub fn plan() -> Plan {
         trees: near.into_iter().map(|t| t.1).collect(),
         woods,
         sights: Vec::new(),
-        water: vec![(Vec3::new(0.0, WATER - 0.5, -215.0), Vec3::new(2.0 * HALF, 1.0, 660.0), Color::new(0.15, 0.27, 0.24, 1.0))],
+        water: vec![(Vec3::new(0.0, WATER - 0.5, -215.0), Vec3::new(2.0 * HALF, 1.0, 660.0), Color::new(0.10, 0.27, 0.24, 1.0))],
         stream: Vec::new(),
         stream_w: 0.0,
         pad: PAD,

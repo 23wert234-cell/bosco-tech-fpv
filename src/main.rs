@@ -14078,6 +14078,9 @@ async fn main() {
     set_repeat(&range_tex);
     let foliage_tex = Texture2D::from_image(&foliage_img());
     foliage_tex.set_trilinear_mipmaps();
+    let lawn_tex = Texture2D::from_image(&nature::lawn_image());
+    set_repeat(&lawn_tex);
+    lawn_tex.set_trilinear_mipmaps();
     let glare_tex = make_glare_texture();
     // issue #77: the original's teal/white ring bands + teardrop flags
     let ring_tex = make_gate_ring_texture();
@@ -14608,6 +14611,7 @@ async fn main() {
         &gates,
     );
     let mut grass_field = nature::Grass::default();
+    let mut lawns = [0, 1].map(nature::Grass::lawn);
     let mut scatter: Option<nature::ScatterMesh> = None;
     // baked obstacle cubes; the generation goes up whenever the scatter is rebuilt
     let mut obstacle_gen = 0u32;
@@ -18628,11 +18632,15 @@ async fn main() {
         if foliage_dirty {
             // a blast tore up the ground
             grass_field.clear();
+            lawns.iter_mut().for_each(nature::Grass::clear);
             bushes = make_bushes(&ground_ctx, &gates);
             foliage_dirty = false;
         }
         // topping up while flying may cost at most a millisecond or so
-        grass_field.update(&ground_ctx, cam.position, obstacle_gen, if voxel::active() { 0 } else { set_grass }, &foliage_tex, 0.0008);
+        grass_field.update(&ground_ctx, cam.position, obstacle_gen, if voxel::active() { 0 } else { set_grass }, [&foliage_tex, &lawn_tex], 0.0008);
+        for l in &mut lawns {
+            l.update(&ground_ctx, cam.position, obstacle_gen, set_grass, [&foliage_tex, &lawn_tex], 0.0005);
+        }
         // the vertex shader sways plants by up to 0.14 * 2.4 m, rotor wash by 0.55
         let sees_swaying = |min: Vec3, max: Vec3| frustum.sees_box(min - Vec3::splat(0.8), max + Vec3::splat(0.8));
         if let Some(fm) = &foliage_mat {
@@ -18674,6 +18682,11 @@ async fn main() {
             if set_grass > 0 {
                 reach(nature::GRASS_DIST[set_grass]);
                 grass_field.draw(cam.position, set_grass, sees_swaying);
+                for l in lawns.iter().filter(|l| l.reach(set_grass) > 0.0) {
+                    reach(l.reach(set_grass));
+                    // (short blades hardly sway)
+                    l.draw(cam.position, set_grass, |min, max| frustum.sees_box(min - Vec3::splat(0.1), max + Vec3::splat(0.1)));
+                }
             }
             if let Some(ol) = &outer_lods {
                 reach(6500.0);

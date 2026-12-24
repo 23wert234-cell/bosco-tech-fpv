@@ -335,7 +335,7 @@ pub fn plan() -> Plan {
         .iter()
         .map(floats)
         .filter(|r| r.len() == 4)
-        .map(|r| (Vec3::new((r[0] + r[1]) * 0.5, WATER - 0.5, (r[2] + r[3]) * 0.5), Vec3::new(r[1] - r[0], 1.0, r[3] - r[2]), Color::new(0.13, 0.27, 0.25, 1.0)))
+        .map(|r| (Vec3::new((r[0] + r[1]) * 0.5, WATER - 0.5, (r[2] + r[3]) * 0.5), Vec3::new(r[1] - r[0], 1.0, r[3] - r[2]), Color::new(0.11, 0.27, 0.25, 1.0)))
         .collect();
     Plan {
         relief,
