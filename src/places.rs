@@ -15,6 +15,7 @@ mod etretat;
 mod landwasser;
 mod paris;
 mod petra;
+mod oder;
 mod rudersdorf;
 mod ruin;
 
@@ -24,7 +25,8 @@ pub const PETRA: &str = "Petra";
 pub const RUDERSDORF: &str = "RudersdorfWorks";
 pub const CAMPUS: &str = "CollegeCampus";
 pub const PARIS: &str = "ParisSeine";
-pub const WORLDS: [&str; 6] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS];
+pub const ODER: &str = "OderPowerhouse";
+pub const WORLDS: [&str; 7] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER];
 
 /// This world is one of the real places.
 pub fn is(world: &str) -> bool {
@@ -1242,7 +1244,8 @@ impl Place {
             2 => petra::plan(),
             3 => rudersdorf::plan(),
             4 => campus::plan(),
-            _ => paris::plan(),
+            5 => paris::plan(),
+            _ => oder::plan(),
         };
         Place::build(kind, plan)
     }
@@ -1722,6 +1725,10 @@ impl Place {
                 }
                 let mut v = self.vertex(p, n);
                 v.color[0] = 215;
+                if WORLDS[self.kind] == ODER {
+                    // the valley lies below the map's edge, but is no rock
+                    v.color[2] = (self.plan.shape.paint(&self.plan.relief, x, z)[0] * 255.0) as u8;
+                }
                 vs.push(v);
             }
         }
@@ -2181,7 +2188,7 @@ pub fn obstacles() -> Option<Vec<Obstacle>> {
 /// a table, so that all games of a room have the same ones.
 pub fn park(targets: &mut [KamiTarget], terr: &Terrain) {
     let Some(kind) = with(|p| p.kind) else { return };
-    // (the row of the campus is empty: it is closed to this mode)
+    // (rows are empty where this mode is not offered)
     for (t, &(x, z, r)) in targets.iter_mut().zip(ROUNDS.get(kind).copied().unwrap_or(&[])) {
         t.center = Vec3::new(x as f32, 0.0, z as f32);
         t.center.y = terr.height(t.center.x, t.center.z);
@@ -2251,6 +2258,7 @@ fn courses(world: &str) -> &'static [Course] {
         ETRETAT => &[("Etretat_Arches", etretat::COURSE)],
         PETRA => &[("Petra_Siq", petra::COURSE)],
         RUDERSDORF => &[("Rudersdorf_KilnHalls", rudersdorf::HALLS), ("Rudersdorf_QuarryDive", rudersdorf::QUARRY)],
+        ODER => &[("OderTwins_BunkerHouse", oder::HALLS), ("OderTwins_RiverRun", oder::RIVER)],
         CAMPUS => &[("CollegeCampus_Loop", campus::COURSE)],
         PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
         _ => &[],
@@ -2286,6 +2294,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         CAMPUS => ([0.30, 0.55, 0.88], [0.60, 0.62, 0.42], [0.66, 0.60, 0.50]),
         PETRA => ([0.28, 0.52, 0.86], [0.82, 0.60, 0.46], [0.74, 0.46, 0.36]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
+        ODER => ([0.36, 0.56, 0.82], [0.44, 0.55, 0.32], [0.66, 0.65, 0.60]),
         RUDERSDORF => ([0.33, 0.53, 0.82], [0.52, 0.56, 0.38], [0.74, 0.73, 0.69]),
         _ => return None,
     })
@@ -2299,6 +2308,8 @@ pub fn sun(world: &str) -> Option<Vec3> {
         ETRETAT => (36.0, 0.88, -0.25),
         PETRA => (62.0, 0.93, -0.36),
         RUDERSDORF => (40.0, -0.72, 0.60),
+        // late morning: light on the open front towards the river
+        ODER => (38.0, 0.78, 0.62),
         CAMPUS => (48.0, -0.62, 0.68),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
@@ -2315,6 +2326,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         ETRETAT => Some((420.0, 6000.0)),
         PETRA => Some((380.0, 5600.0)),
         RUDERSDORF => Some((380.0, 5200.0)),
+        ODER => Some((400.0, 5600.0)),
         CAMPUS => Some((420.0, 7200.0)),
         PARIS => Some((460.0, 6400.0)),
         _ => None,
@@ -3301,7 +3313,9 @@ impl Field {
         m.set_uniform("FogRange", l.fog);
         m.set_uniform("SunDir", l.sun);
         m.set_uniform("SunColor", l.sun_col);
-        m.set_uniform("Cfg", Vec4::new(p.kind as f32, l.night as u8 as f32, l.time % 1000.0, 0.0));
+        // the two ruins share their looks
+        let look = if WORLDS[p.kind] == ODER { 3 } else { p.kind };
+        m.set_uniform("Cfg", Vec4::new(look as f32, l.night as u8 as f32, l.time % 1000.0, 0.0));
         gl_use_material(m);
         // the nearest first: what they hide costs little then; what has holes last
         let mut some: Vec<(bool, f32, &StaticMesh)> = self
@@ -3422,6 +3436,7 @@ pub mod solid_columns {
             let boxes = match p.kind {
                 3 => rudersdorf::boxes(),
                 5 => paris::boxes(),
+                6 => oder::boxes(),
                 _ => Vec::new(),
             };
             Out { half, rock, runs, boxes }
@@ -3443,7 +3458,7 @@ mod tests {
             }
             let (_, t, marks, pad, yaw) = enter(w);
             set_active_pad(pad, yaw);
-            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS { 1 } else if w == RUDERSDORF { 3 } else { 0 });
+            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else { 0 });
             assert_eq!(water_rects(&marks).len(), marks.len(), "{w}: too little blue to count as water");
             assert!(t.h.iter().all(|h| h.is_finite()));
             let p = ACTIVE.with(|a| a.borrow().clone()).unwrap();
@@ -3653,6 +3668,7 @@ mod tests {
                     vec![v(-42.0, 64.0, -788.0), v(-12.0, 20.0, -790.0), v(43.0, 15.0, -400.0), v(16.0, 12.0, -330.0), v(-3.0, 47.0, -331.0), v(40.0, 8.0, 865.0), v(4.0, 31.0, 867.0), v(-200.0, 40.0, -600.0)],
                 ),
                 RUDERSDORF => rudersdorf::probes(),
+                ODER => oder::probes(),
                 PETRA => petra::probes(),
                 PARIS => paris::probes(),
                 _ => campus::probes(),

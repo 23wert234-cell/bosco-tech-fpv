@@ -2015,7 +2015,8 @@ pub mod tests {
                     if up {
                         inside += solid::is_solid(p + Vec3::Y * 0.05) as u32;
                         if let Some(q) = was.filter(|q| q.distance(p) < 3.0) {
-                            let lift = Vec3::Y * 0.1;
+                            // the line the flight model checks, or a ceiling just above counts
+                            let lift = Vec3::Y * 0.05;
                             through += solid::stop_at(q + lift, p + lift).is_some() as u32;
                         }
                         low += (p.y - a.land.terr.under(p) < 15.0) as u32;

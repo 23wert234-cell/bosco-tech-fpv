@@ -463,7 +463,7 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF => {
+        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF | places::ODER => {
             WorldKind::Industrial
         }
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS => WorldKind::City,
@@ -816,7 +816,6 @@ fn palette_for(world: &str) -> Palette {
         // red ochre spoil, dark hematite rock
         "IronMine" => ([0.50, 0.54, 0.60], [0.64, 0.43, 0.31], [0.46, 0.34, 0.30]),
         "SpecialBeef" => ([0.46, 0.58, 0.74], [0.66, 0.64, 0.60], [0.50, 0.50, 0.52]),
-        "OderTwins" => ([0.46, 0.60, 0.74], [0.62, 0.66, 0.56], [0.54, 0.56, 0.58]),
         // Fjordland: cold sea air, wet dark rock, deep green grass
         "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
         voxel::WORLD => ([0.30, 0.56, 0.95], [0.40, 0.62, 0.28], [0.52, 0.52, 0.54]),
@@ -962,7 +961,6 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "MegaBando" => (0.5, [0.74, 0.78, 0.74]),
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
         "Alizol" => (0.5, [0.86, 0.90, 0.92]),
-        "OderTwins" => (0.55, [0.80, 0.85, 0.88]),
         "Stadium" => (0.5, [0.84, 0.88, 0.94]),
         "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
         "Luminy" => (0.45, [0.88, 0.92, 0.96]),
@@ -1017,12 +1015,12 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("IronMine", "assets/ground_ironmine.png"),
     ("SpecialBeef", "assets/ground_specialbeef.png"),
     ("Forges", "assets/ground_forges.png"),
-    ("OderTwins", "assets/ground_odertwins.png"),
     ("Fjordland", "assets/ground_alpine.png"),
     ("Landwasser", "assets/ground_alpine.png"),
     ("Etretat", "assets/ground_alpine.png"),
     ("Petra", "assets/ground_desert.png"),
     ("RudersdorfWorks", "assets/ground_alpine.png"),
+    ("OderPowerhouse", "assets/ground_alpine.png"),
     ("CollegeCampus", "assets/ground_alpine.png"),
     ("ParisSeine", "assets/ground_alpine.png"),
 ];
@@ -1171,7 +1169,7 @@ fn ground_tile_m(world: &str) -> f32 {
         // fine gravel / terrazzo, ~1-3 cm grains
         "ChinaRace" => 4.0,
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
-        "Forges" | "OderTwins" | "IronMine" | "SanCarlo" => 5.0,
+        "Forges" | "IronMine" | "SanCarlo" => 5.0,
         // grass and dirt fields: clumps of ~10-30 cm
         "AlpineRide" | "Stadium" | "Luminy" | "MegaBando" => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
@@ -1193,7 +1191,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 13] = [
+const FREE_WORLDS: [&str; 14] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1205,6 +1203,7 @@ const FREE_WORLDS: [&str; 13] = [
     places::ETRETAT,
     places::PETRA,
     places::RUDERSDORF,
+    places::ODER,
     places::CAMPUS,
     places::PARIS,
 ];
@@ -6471,143 +6470,6 @@ fn water_rects(landmarks: &[Landmark]) -> Vec<WaterRect> {
         .collect()
 }
 
-/// level crossing with a passing train (issue #109): worlds that get one
-fn has_rail_crossing(world: &str) -> bool {
-    world == "OderTwins"
-}
-
-/// seconds between trains, train speed (m/s), half length of the track (m)
-const TRAIN_PERIOD: f32 = 40.0;
-const TRAIN_SPEED: f32 = 30.0;
-const TRACK_HALF: f32 = 360.0;
-/// locomotive + wagons, each this long (m), with this gap
-const TRAIN_CARS: usize = 4;
-const CAR_LEN: f32 = 14.0;
-const CAR_GAP: f32 = 1.2;
-/// the barriers come down while the train is within this distance
-const CROSSING_WARN: f32 = 170.0;
-
-fn train_len() -> f32 {
-    TRAIN_CARS as f32 * (CAR_LEN + CAR_GAP)
-}
-
-/// the crossing: where the track meets the race line, and the track's unit
-/// direction. It crosses the leg between two gates a third of the way in,
-/// at right angles to it, so the train cuts across the course.
-fn rail_crossing(gates: &[Gate]) -> Option<(Vec3, Vec3)> {
-    if gates.len() < 4 {
-        return None;
-    }
-    let i = gates.len() / 3;
-    let (a, b) = (gates[i].c, gates[i + 1].c);
-    let leg = Vec3::new(b.x - a.x, 0.0, b.z - a.z).normalize_or_zero();
-    if leg == Vec3::ZERO {
-        return None;
-    }
-    let m = (a + b) * 0.5;
-    Some((Vec3::new(m.x, 0.0, m.z), Vec3::new(-leg.z, 0.0, leg.x)))
-}
-
-/// distance along the track of the train's front at time t (0 = the
-/// crossing), or None while no train is on the track
-fn train_front(t: f32) -> Option<f32> {
-    let run = (2.0 * TRACK_HALF + train_len()) / TRAIN_SPEED;
-    let ph = t.rem_euclid(TRAIN_PERIOD);
-    (ph < run).then(|| -TRACK_HALF + ph * TRAIN_SPEED)
-}
-
-/// how far the barrier arms are down (0 up .. 1 down) and whether the
-/// warning lights are lit this instant. The lights start flashing and the
-/// arms start falling before the train arrives, and lift once it is clear.
-fn crossing_state(t: f32) -> (f32, bool) {
-    let near = |tt: f32| {
-        train_front(tt).is_some_and(|f| f > -CROSSING_WARN && f - train_len() < 25.0)
-    };
-    if !near(t) {
-        // arms rise over 3 s after the train clears
-        let up = (0..=6).find(|k| near(t - *k as f32 * 0.5)).map(|k| k as f32 * 0.5);
-        return (up.map_or(0.0, |u| 1.0 - u / 3.0), false);
-    }
-    // arms fall over 3 s, lights flash at 1.5 Hz from the first moment
-    let mut since = 0.0;
-    while since < 3.0 && near(t - since - 0.1) {
-        since += 0.1;
-    }
-    ((since / 3.0).min(1.0), (t * 3.0).rem_euclid(2.0) < 1.0)
-}
-
-/// ballast bed, sleepers and two rails following the ground along the
-/// track, as one mesh
-fn build_track(c: Vec3, dir: Vec3, terr: &Terrain) -> Mesh {
-    let side = Vec3::new(-dir.z, 0.0, dir.x);
-    let mut v: Vec<Vertex> = Vec::new();
-    let mut ix: Vec<u16> = Vec::new();
-    let at = |s: f32, w: f32, lift: f32| {
-        let p = c + dir * s + side * w;
-        Vec3::new(p.x, terr.height(p.x, p.z) + lift, p.z)
-    };
-    let mut quad = |v: &mut Vec<Vertex>, p: [Vec3; 4], col: Color| {
-        let b = v.len() as u16;
-        for q in p {
-            v.push(Vertex::new2(q, Vec2::ZERO, col));
-        }
-        ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
-    };
-    let ballast = Color::new(0.50, 0.47, 0.43, 1.0);
-    let sleeper = Color::new(0.36, 0.27, 0.20, 1.0);
-    let rail = Color::new(0.62, 0.63, 0.66, 1.0);
-    let step = 4.0;
-    let n = (2.0 * TRACK_HALF / step) as i32;
-    for k in 0..n {
-        let (s0, s1) = (-TRACK_HALF + k as f32 * step, -TRACK_HALF + (k + 1) as f32 * step);
-        quad(&mut v, [at(s0, -1.9, 0.08), at(s0, 1.9, 0.08), at(s1, 1.9, 0.08), at(s1, -1.9, 0.08)], ballast);
-        for g in [-0.75f32, 0.75] {
-            quad(&mut v, [at(s0, g - 0.06, 0.32), at(s0, g + 0.06, 0.32), at(s1, g + 0.06, 0.32), at(s1, g - 0.06, 0.32)], rail);
-        }
-        for h in [0.0f32, 2.0] {
-            let s = s0 + h;
-            quad(&mut v, [at(s - 0.25, -1.3, 0.16), at(s - 0.25, 1.3, 0.16), at(s + 0.25, 1.3, 0.16), at(s + 0.25, -1.3, 0.16)], sleeper);
-        }
-    }
-    Mesh { vertices: v, indices: ix, texture: None }
-}
-
-/// one train car centred at the origin, facing +z: the locomotive gets a
-/// cab and a yellow nose, wagons are plain freight boxes
-fn draw_train_car(k: usize) {
-    let body = if k == 0 { Color::new(0.78, 0.15, 0.12, 1.0) } else { Color::new(0.30, 0.36, 0.30, 1.0) };
-    draw_cube(vec3(0.0, 0.7, 0.0), vec3(2.6, 0.5, CAR_LEN), None, Color::new(0.15, 0.15, 0.16, 1.0));
-    for z in [-CAR_LEN * 0.33, CAR_LEN * 0.33] {
-        draw_cube(vec3(0.0, 0.45, z), vec3(2.2, 0.9, 2.2), None, Color::new(0.10, 0.10, 0.10, 1.0));
-    }
-    if k == 0 {
-        draw_cube(vec3(0.0, 2.2, -1.5), vec3(2.8, 2.6, CAR_LEN - 3.0), None, body);
-        draw_cube(vec3(0.0, 2.4, CAR_LEN * 0.5 - 1.6), vec3(2.8, 3.0, 2.8), None, body);
-        draw_cube(vec3(0.0, 3.0, CAR_LEN * 0.5 - 0.15), vec3(2.4, 0.9, 0.06), None, Color::new(0.20, 0.30, 0.40, 1.0));
-        draw_cube(vec3(0.0, 1.4, CAR_LEN * 0.5), vec3(2.8, 0.8, 0.2), None, Color::new(0.95, 0.80, 0.10, 1.0));
-    } else {
-        draw_cube(vec3(0.0, 2.3, 0.0), vec3(2.9, 2.8, CAR_LEN - 0.4), None, body);
-    }
-}
-
-/// barrier post with its striped arm, on the side `side` of the road, arm
-/// swinging down over the course as `down` goes 0..1, red lamp when lit
-fn draw_barrier(base: Vec3, along: Vec3, down: f32, lit: bool) {
-    draw_cube(base + Vec3::Y * 1.2, vec3(0.3, 2.4, 0.3), None, Color::new(0.85, 0.85, 0.85, 1.0));
-    let lamp = if lit { Color::new(1.0, 0.12, 0.08, 1.0) } else { Color::new(0.35, 0.08, 0.06, 1.0) };
-    draw_cube(base + Vec3::Y * 2.6, vec3(0.45, 0.45, 0.45), None, lamp);
-    // the arm pivots at the post top: raised it points up, lowered it
-    // reaches 9 m across the course along `along`
-    let ang = down * std::f32::consts::FRAC_PI_2;
-    let pivot = base + Vec3::Y * 2.0;
-    let dir = (Vec3::Y * ang.cos() + along * ang.sin()).normalize();
-    for k in 0..6 {
-        let p = pivot + dir * (0.75 + k as f32 * 1.5);
-        let c = if k % 2 == 0 { Color::new(0.95, 0.12, 0.10, 1.0) } else { Color::new(0.96, 0.96, 0.96, 1.0) };
-        draw_cube(p, vec3(0.22, 0.22, 0.22) + dir.abs() * 1.3, None, c);
-    }
-}
-
 /// boats on the SanCarlo harbour (issue #108)
 const BOAT_N: usize = 3;
 /// boat cruising speed, m/s: slow harbour traffic
@@ -9481,43 +9343,6 @@ fn alizol_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32
     }
 }
 
-/// OderTwins identity: river slab under the bridge, turbine hall, coal
-/// bunker, and course-side transformers, cable reels and pipe trestles
-/// outside the keep-clear band.
-fn odertwins_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let steel = Color::new(0.38, 0.42, 0.46, 1.0);
-    let conc = Color::new(0.56, 0.56, 0.54, 1.0);
-    let coal = Color::new(0.16, 0.17, 0.18, 1.0);
-    let band = Color::new(0.84, 0.22, 0.18, 1.0);
-    // river under the bridge + red aviation bands on twin stacks
-    put(out, -80.0, -300.0, -1.6, 38.0, 0.5, 160.0, Color::new(0.18, 0.36, 0.46, 1.0));
-    put(out, 60.0, -320.0, 28.0, 6.4, 3.0, 6.4, band);
-    put(out, 72.0, -320.0, 28.0, 6.4, 3.0, 6.4, band);
-    // turbine hall + coal bunker
-    put(out, 92.0, -440.0, 0.0, 24.0, 14.0, 38.0, conc);
-    put(out, 92.0, -440.0, 14.0, 25.0, 1.8, 39.0, steel);
-    put(out, -82.0, -520.0, 0.0, 18.0, 4.0, 18.0, coal);
-    // course-side dressing every 85 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 85.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 3.2, 2.8, 3.2, steel);
-                put(out, dx, z, 2.8, 0.6, 1.2, 0.6, conc);
-            }
-            1 => {
-                put(out, dx, z, 0.0, 2.2, 2.2, 1.4, Color::new(0.55, 0.42, 0.26, 1.0));
-            }
-            _ => {
-                put(out, dx, z, 0.0, 4.8, 1.8, 4.8, coal);
-            }
-        }
-    }
-}
-
 /// Course-side dressing and signature landmarks for the 8 original /
 /// freestyle worlds so all 22 maps have rich, recognisable trackside
 /// detail outside the obstacle keep-clear band.
@@ -10492,16 +10317,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, -70.0, -320.0, 0.0, 30.0, 8.0, 14.0, conc); // SM_Vault_Roof
             put(&mut out, -70.0, -320.0, 8.0, 31.0, 1.5, 15.0, dark);
             forges_dressing(&mut out, &put, prof.corridor);
-        }
-        "OderTwins" => {
-            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
-            put(&mut out, 60.0, -320.0, 0.0, 6.0, 36.0, 6.0, brick); // SM_OderTwins_Chimney
-            put(&mut out, 72.0, -320.0, 0.0, 6.0, 36.0, 6.0, brick);
-            put(&mut out, -40.0, -300.0, 6.0, 40.0, 2.0, 8.0, conc); // bridge deck
-            put(&mut out, -55.0, -300.0, 0.0, 3.0, 8.0, 3.0, conc);
-            put(&mut out, -25.0, -300.0, 0.0, 3.0, 8.0, 3.0, conc);
-            odertwins_dressing(&mut out, &put, prof.corridor);
         }
         "MegaBando" => {
             let steel = Color::new(0.42, 0.44, 0.46, 1.0);
@@ -14336,7 +14151,6 @@ async fn main() {
     let mut obstacle_idx: [Vec<u32>; 2] = Default::default();
     let mut foliage_dirty = false;
     // level crossing (issue #109): track mesh keyed by world and course
-    let mut rail: Option<(String, Vec3, Vec3, StaticMesh)> = None;
     // snow drifts (issue #111): grow over the first minute of each race
     let mut drift_t = 0.0f32;
     let mut drift_step = -1i32;
@@ -14876,7 +14690,7 @@ async fn main() {
     let has = |k| std::env::var_os(k).is_some();
     let num = |k| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
     let (ft_hook, stats_hook, top_hook) = (has("TRYP_FT"), has("TRYP_STATS"), has("TRYP_TOP"));
-    let (train_t_hook, drift_t_hook) = (num("TRYP_TRAIN_T"), num("TRYP_DRIFT_T"));
+    let drift_t_hook = num("TRYP_DRIFT_T");
     let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
     #[cfg(not(target_arch = "wasm32"))]
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
@@ -18513,52 +18327,6 @@ async fn main() {
         }
         {
             let t = get_time() as f32;
-            // level crossing with a passing train (issue #109)
-            if has_rail_crossing(&cur_pal.world) {
-                if let Some((c, dir)) = rail_crossing(&gates) {
-                    let key = format!("{}{:?}", cur_pal.world, c);
-                    if rail.as_ref().is_none_or(|r| r.0 != key) {
-                        eprintln!("rail: crossing at {c:?} track dir {dir:?}");
-                        rail = Some((key, c, dir, StaticMesh::new(&build_track(c, dir, &terrain))));
-                    }
-                }
-            } else {
-                rail = None;
-            }
-            if let Some((_, c, dir, mesh)) = &rail {
-                mesh.draw_visible(sees);
-                let (c, dir) = (*c, *dir);
-                let side = Vec3::new(-dir.z, 0.0, dir.x);
-                // dev hook: TRYP_TRAIN_T=<s> pins the train clock for headless shots
-                let t = train_t_hook.unwrap_or(t);
-                let (down, lit) = crossing_state(t);
-                for sgn in [-1.0f32, 1.0] {
-                    // a post on each side of the track, 10 m along the course
-                    // on either side, arms reaching across the course
-                    let p = c + side * (sgn * 4.0) + dir * (sgn * 9.5);
-                    let base = Vec3::new(p.x, terrain.height(p.x, p.z), p.z);
-                    if frustum.sees(base, 12.0) {
-                        draw_barrier(base, -dir * sgn, down, lit);
-                    }
-                }
-                if let Some(front) = train_front(t) {
-                    for k in 0..TRAIN_CARS {
-                        let s = front - CAR_LEN * 0.5 - k as f32 * (CAR_LEN + CAR_GAP);
-                        if s.abs() > TRACK_HALF {
-                            continue;
-                        }
-                        let p = c + dir * s;
-                        let p = Vec3::new(p.x, terrain.height(p.x, p.z) + 0.32, p.z);
-                        if !frustum.sees(p + Vec3::Y * 2.0, CAR_LEN) {
-                            continue;
-                        }
-                        let m = Mat4::from_translation(p) * Mat4::from_rotation_y(dir.x.atan2(dir.z));
-                        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
-                        draw_train_car(k);
-                        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
-                    }
-                }
-            }
             // slow harbour traffic (issue #108): a few boats loop the
             // biggest SanCarlo slab, each trailing a bright wake. Decorative,
             // no collision
@@ -23120,9 +22888,11 @@ mod challenge99_tests {
         for (old, new) in local::REMADE {
             assert_eq!(now[maps::row(old)].world, *new);
             assert_eq!(pretty_world(old), pretty_world(new));
-            // the menu of a dogfight, as an older version saved it
+            // the menu of a dogfight, as an older version saved it; another
+            // map where there are none
             let p: net::Profile = serde_json::from_str(&format!("{{\"map\":\"{old}\"}}")).unwrap();
-            assert_eq!(p.arena(), *new);
+            assert_eq!(p.arena() == *new, local::allowed(new, 3), "{old}");
+            assert!(local::allowed(p.arena(), 3));
             // an older server is told apart, and so are records and ghosts
             assert!(maps::gone(old).is_some() && maps::gone(new).is_none());
         }
@@ -23635,36 +23405,6 @@ mod boats108_tests {
         // bright at the stern, back to the water colour at the tail
         assert!(wake.vertices[0].color[0] > 200);
         assert!(wake.vertices[29].color[0] < 60);
-    }
-}
-
-#[cfg(test)]
-mod train109_tests {
-    use super::*;
-
-    #[test]
-    fn train_passes_every_period_and_the_barriers_warn_first() {
-        assert!(has_rail_crossing("OderTwins"));
-        assert!(!has_rail_crossing("ChinaRace"));
-        // one run per period, then an empty track
-        let run = (2.0 * TRACK_HALF + train_len()) / TRAIN_SPEED;
-        assert!(run < TRAIN_PERIOD);
-        assert!(train_front(0.0).is_some() && train_front(run + 1.0).is_none());
-        assert_eq!(train_front(TRAIN_PERIOD + 2.0), train_front(2.0));
-        // when the front reaches the crossing the arms are fully down and
-        // the lights have been flashing for a while
-        let arrive = TRACK_HALF / TRAIN_SPEED;
-        assert!((crossing_state(arrive).0 - 1.0).abs() < 1e-3);
-        assert!((0..20).any(|k| crossing_state(arrive - 3.0 + k as f32 * 0.1).1));
-        // long before and long after, the road is open and dark
-        assert_eq!(crossing_state(1.0), (0.0, false));
-        assert_eq!(crossing_state(TRAIN_PERIOD - 1.0), (0.0, false));
-        // the track crosses the race leg at right angles
-        let gates: Vec<Gate> = (0..9).map(|i| Gate { c: Vec3::new(0.0, 3.0, -30.0 * i as f32), yaw: 0.0, flash: 0.0, shape: 0 }).collect();
-        let (c, dir) = rail_crossing(&gates).unwrap();
-        assert!((c.z + 105.0).abs() < 1e-3 && dir.z.abs() < 1e-6);
-        let terr = Terrain { h: vec![0.0; 161 * 161] };
-        assert!(build_track(c, dir, &terr).vertices.len() <= u16::MAX as usize + 1);
     }
 }
 
@@ -24185,7 +23925,6 @@ mod all_worlds_identity_tests {
         let upgraded = [
             "SpecialBeef",
             "Alizol",
-            "OderTwins",
             "Stadium",
             "ChinaRace",
             "Luminy",
@@ -24204,7 +23943,6 @@ mod all_worlds_identity_tests {
             match w {
                 "SpecialBeef" => specialbeef_dressing(&mut dressing, &put, pal.course.corridor),
                 "Alizol" => alizol_dressing(&mut dressing, &put, pal.course.corridor),
-                "OderTwins" => odertwins_dressing(&mut dressing, &put, pal.course.corridor),
                 "Stadium" => stadium_dressing(&mut dressing, &put, pal.course.corridor),
                 "ChinaRace" => chinarace_dressing(&mut dressing, &put, pal.course.corridor),
                 "Luminy" => luminy_dressing(&mut dressing, &put, pal.course.corridor),
@@ -24340,7 +24078,7 @@ mod all_worlds_identity_tests {
                 real_ue5_gate_courses += 1;
             }
         }
-        assert_eq!(real_count, 15);
+        assert_eq!(real_count, 14);
         assert!(real_ue5_gate_courses >= 15);
     }
 
@@ -25039,7 +24777,7 @@ mod realism_collision_rt_tests {
 
     #[test]
     fn expanded_real_map_bounds_cover_small_chunks_and_nearby_props() {
-        for world in ["Forges", "ChinaRace", "OderTwins", "QuarryValley", "WinterMood"] {
+        for world in ["Forges", "ChinaRace", "QuarryValley", "WinterMood"] {
             let rm = real_map_for(world).unwrap();
             let (ox, oz, sx, sz) = real_map_world_bounds(&rm);
             assert!(sx >= 2400.0 && sz >= 2400.0, "{world}: {sx}x{sz} too small");

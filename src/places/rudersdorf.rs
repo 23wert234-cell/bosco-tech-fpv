@@ -289,24 +289,7 @@ pub fn plan() -> Plan {
             }
         }
     }
-    for (k, h) in houses.iter().enumerate() {
-        let r = |s: i32| hash3(k as i32, s, 13);
-        let wall = [[0.82, 0.78, 0.70], [0.74, 0.70, 0.64], [0.66, 0.44, 0.34], [0.86, 0.84, 0.80], [0.62, 0.62, 0.61]][(r(1) * 4.99) as usize];
-        if h[6] > 0.5 || h[2].min(h[3]) > 9.0 {
-            // flat roofs: works and stores
-            let (u, w) = (Vec2::from_angle(h[4]) * h[2], vec2(-h[4].sin(), h[4].cos()) * h[3]);
-            let g = [u + w, u - w, -u + w, -u - w].map(|d| ground(h[0] + d.x, h[1] + d.y));
-            let (lo, hi) = (g.iter().copied().fold(f32::MAX, f32::min), g.iter().copied().fold(f32::MIN, f32::max));
-            let (u, w) = (Vec3::new(u.x, 0.0, u.y), Vec3::new(w.x, 0.0, w.y));
-            let c = Vec3::new(h[0], lo - 0.6, h[1]);
-            let tall = hi + h[5].max(2.6) - lo + 0.2;
-            b.block(c, u, w, tall, Mat::Paint, Some(vec2(pack(wall), 0.0)));
-            b.block(c + Vec3::Y * tall, u * (1.0 + 0.25 / u.length()), w * (1.0 + 0.25 / w.length()), 0.35, Mat::Paint, Some(vec2(pack([0.42, 0.42, 0.43]), 0.0)));
-        } else {
-            let roof = [[0.50, 0.27, 0.20], [0.42, 0.24, 0.19], [0.32, 0.31, 0.32], [0.55, 0.33, 0.24]][(r(2) * 3.99) as usize];
-            house(&mut b, &h[..6], ground, wall, roof, 0.85);
-        }
-    }
+    houses_of(&mut b, &houses, ground);
 
     // ---- trees where the survey found them ----
     let mut near: Vec<(f32, (Vec3, f32, Species))> = Vec::new();
