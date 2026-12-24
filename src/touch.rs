@@ -41,7 +41,10 @@ pub struct State {
     pub device: bool,
     /// the touch sticks are shown
     pub sticks: bool,
-    /// it is the fingers that fly, not a controller or a keyboard
+    /// it is the fingers that fly, not a controller or a keyboard; only the
+    /// wasm build reads it (touch::glass is wasm-only), so the field goes
+    /// with it or the Linux build calls it dead
+    #[cfg(target_arch = "wasm32")]
     pub glass: bool,
     /// a finger is on the trigger
     pub fire: bool,

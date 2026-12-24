@@ -167,6 +167,10 @@ pub mod std {
 
     pub mod process {
         pub use ::std::process::*;
+        /// Nothing in the wasm build calls this one: the Linux-only callers
+        /// of `std::process::id()` never compile here. Kept as the shim's
+        /// answer for any future wasm code that wants a pid.
+        #[allow(dead_code)]
         pub fn id() -> u32 {
             super::super::random() as u32
         }
