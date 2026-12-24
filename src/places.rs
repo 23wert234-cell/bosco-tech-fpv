@@ -1283,11 +1283,18 @@ impl Place {
             cliffs > 4
         });
         let mut p = Place { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), kind, plan, ground, n, rock, side, tris: Tris::default(), top: 0.0, parts: Vec::new() };
-        p.mesh_rock();
-        p.mesh_ground();
-        p.mesh_near();
-        p.mesh_build();
-        p.mesh_far();
+        if WORLDS[kind] == QUARRY {
+            // (look.rs draws it; here it is only to be hit)
+            let b = std::mem::take(&mut p.plan.build);
+            p.tris.v = b.v.iter().map(|v| v.position).collect();
+            p.tris.t = b.t;
+        } else {
+            p.mesh_rock();
+            p.mesh_ground();
+            p.mesh_near();
+            p.mesh_build();
+            p.mesh_far();
+        }
         p.tris.sort(half);
         p.top = p.tris.v.iter().fold(f32::MIN, |a, v| a.max(v.y));
         for (k, top) in p.tris.tops.iter_mut().enumerate() {

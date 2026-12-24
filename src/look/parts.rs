@@ -430,7 +430,7 @@ pub fn car(k: &mut Kit, col: [f32; 3], kind: u8) {
     let grain = std::mem::replace(&mut k.grain, 1000.0);
     let end = s[s.len() - 1].0;
     for far in [false, true] {
-        (k.lod, k.plain) = if far { (8, true) } else { (7, false) };
+        (k.lod, k.plain, k.solid) = if far { (8, true, true) } else { (7, false, false) };
         k.wear = 0.06;
         let rings: Vec<Vec<Vec3>> = s.iter().map(|&(x, y, t, w, r)| {
             // from the lower left over the roof to the lower right
@@ -458,11 +458,11 @@ pub fn car(k: &mut Kit, col: [f32; 3], kind: u8) {
             }
         }
         k.paint(Mat::Metal, DARK);
-        for w in rings.windows(2) {
+        for w in rings.windows(2).filter(|_| !far) {
             k.quad([w[0][n - 1], w[0][0], w[1][0], w[1][n - 1]]);
         }
     }
-    (k.lod, k.plain) = (7, false);
+    (k.lod, k.plain, k.solid) = (7, false, false);
     // bumpers, lamps, plate
     k.paint(Mat::Metal, [0.13, 0.13, 0.14]);
     let w = s[0].3 * 0.98;
@@ -488,12 +488,12 @@ pub fn car(k: &mut Kit, col: [f32; 3], kind: u8) {
             let c = v3(x, r, z * (s[3].3 - 0.17));
             k.lod = 7;
             k.paint(Mat::Rubber, [0.09, 0.09, 0.09]);
-            k.lathe(c, Vec3::Z * z, &[(r, 0.0), (r, 0.18), (r * 0.94, 0.205), (r * 0.68, 0.205)], 14);
+            k.lathe(c, Vec3::Z * z, &[(r, 0.0), (r, 0.19), (r * 0.68, 0.205)], 12);
             k.paint(Mat::Metal, [0.56, 0.57, 0.58]);
-            k.lathe(c, Vec3::Z * z, &[(r * 0.68, 0.204), (r * 0.6, 0.18), (0.0, 0.19)], 10);
+            k.lathe(c, Vec3::Z * z, &[(r * 0.68, 0.204), (0.0, 0.17)], 9);
             (k.lod, k.plain) = (8, true);
             k.paint(Mat::Rubber, [0.09, 0.09, 0.09]);
-            k.lathe(c, Vec3::Z * z, &[(r, 0.0), (r, 0.2), (0.0, 0.2)], 6);
+            k.lathe(c, Vec3::Z * z, &[(r, 0.08), (r, 0.2), (0.0, 0.2)], 5);
             k.plain = false;
         }
     }
@@ -782,7 +782,7 @@ pub fn tipper(k: &mut Kit, p: Vec3, yaw: f32, col: [f32; 3], load: bool) {
         k.bar(v3(x0, y1, s * w), v3(x1, y1, s * w), 0.14, 0.12);
     }
     k.block(v3(x1 - 0.05, y0, 0.05 - w), v3(x1, y1 + 0.25, w - 0.05), 0.01);
-    k.block(v3(x1 - 0.02, y1 + 0.18, -w), v3(x1 + 0.7, y1 + 0.25, w), 0.02);
+    k.block(v3(x1 - 0.02, y1 + 0.18, -w), v3(x1 + 0.7, y1 + 0.26, w), 0.02);
     k.block(v3(x0 - 0.06, y0 - 0.05, -w), v3(x0, y1 - 0.05, w), 0.01);
     for z in [-0.8, 0.0, 0.8] {
         k.block(v3(x0 - 0.12, y0, z - 0.05), v3(x0 - 0.05, y1 - 0.1, z + 0.05), 0.01);

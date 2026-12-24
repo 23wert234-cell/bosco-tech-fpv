@@ -116,6 +116,10 @@ pub struct Kit {
     pub lod: u8,
     pub solid: bool,
     pub(super) plain: bool,
+    /// 1 and 2: the close and the plain shape of `twice`
+    pass: u8,
+    /// no bevels
+    pub sharp: bool,
     /// long sides get a corner every so many metres
     pub grain: f32,
     /// trees of the woods: foot, height, number
@@ -132,7 +136,23 @@ pub fn v3(x: f32, y: f32, z: f32) -> Vec3 {
 
 impl Kit {
     pub fn new() -> Kit {
-        Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, grain: 2.6, woods: Vec::new(), foot: 0.0 }
+        Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, pass: 0, sharp: false, grain: 2.6, woods: Vec::new(), foot: 0.0 }
+    }
+
+    /// Put together what several cores have built.
+    pub fn join(parts: Vec<Kit>) -> Kit {
+        let mut parts = parts.into_iter();
+        let mut k = parts.next().unwrap_or_else(Kit::new);
+        k.end();
+        for mut p in parts {
+            p.end();
+            let (v, t) = (k.v.len() as u32, k.t.len());
+            k.v.append(&mut p.v);
+            k.t.extend(p.t.into_iter().map(|q| Tri { i: q.i.map(|i| i + v), ..q }));
+            k.things.extend(p.things.into_iter().map(|q| Thing { from: q.from + t, to: q.to + t, ..q }));
+            k.woods.append(&mut p.woods);
+        }
+        k
     }
 
     /// Everything until the next one belongs to this thing.
@@ -169,6 +189,9 @@ impl Kit {
 
     /// Small parts only seen from close by, nothing to hit.
     pub fn fine(&mut self, lod: u8, f: impl FnOnce(&mut Kit)) {
+        if self.pass == 2 {
+            return;
+        }
         let was = (self.lod, self.solid);
         (self.lod, self.solid) = (lod, false);
         f(self);
@@ -187,7 +210,28 @@ impl Kit {
     }
 
     pub fn tri(&mut self, i: [u32; 3]) {
-        self.t.push(Tri { i, mat: self.mat, reach: self.lod, solid: self.solid && !self.plain, plain: self.plain });
+        // one can hit the plain shape, it is as large as the fine one
+        let (reach, plain, solid) = match self.pass {
+            0 => (self.lod, self.plain, self.solid),
+            1 => (if self.lod == 2 { 2 } else { 7 }, false, false),
+            _ => (8, true, self.solid),
+        };
+        self.t.push(Tri { i, mat: self.mat, reach, solid, plain });
+    }
+
+    /// Vehicles: as they are from close by, and once more in plain shapes
+    /// for further off and to fly into.
+    pub fn twice(&mut self, f: impl Fn(&mut Kit)) {
+        for pass in [1, 2] {
+            self.pass = pass;
+            f(self);
+        }
+        self.pass = 0;
+    }
+
+    /// Corners of something round.
+    fn around(&self, n: usize) -> usize {
+        if self.pass == 2 { (n / 3).max(4) } else { n }
     }
 
     /// Corners anticlockwise as seen from outside; long sides get corners in
@@ -210,7 +254,7 @@ impl Kit {
     }
 
     pub fn sheet(&mut self, p: [Vec3; 4], n: [Vec3; 4]) {
-        let (a, b) = if self.lod == 0 || self.lod >= 7 { (Self::cuts((p[1] - p[0]).length().max((p[2] - p[3]).length()), self.grain), Self::cuts((p[3] - p[0]).length().max((p[2] - p[1]).length()), self.grain)) } else { (vec![0.0, 1.0], vec![0.0, 1.0]) };
+        let (a, b) = if self.pass == 0 && (self.lod == 0 || self.lod >= 7) { (Self::cuts((p[1] - p[0]).length().max((p[2] - p[3]).length()), self.grain), Self::cuts((p[3] - p[0]).length().max((p[2] - p[1]).length()), self.grain)) } else { (vec![0.0, 1.0], vec![0.0, 1.0]) };
         let first = self.v.len() as u32;
         for y in &b {
             for x in &a {
@@ -231,13 +275,13 @@ impl Kit {
     /// A box with its edges taken off.
     pub fn block(&mut self, lo: Vec3, hi: Vec3, bevel: f32) {
         let (c, h) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
-        let e = bevel.min(h.min_element() * 0.45);
-        let (wear, lod) = (self.wear, self.lod);
-        if e >= 0.004 && lod < 2 {
+        let e = if self.sharp || self.pass == 2 || self.pass == 1 && bevel < 0.0125 { 0.0 } else { bevel.min(h.min_element() * 0.45) };
+        let (wear, lod, solid) = (self.wear, self.lod, self.solid);
+        if e >= 0.004 && lod < 2 && self.pass == 0 {
             let near = if e < 0.0125 { 10 } else { 7 };
             (self.lod, self.plain) = (near + 1 + lod, true);
             self.block(lo, hi, 0.0);
-            (self.lod, self.plain) = (near, false);
+            (self.lod, self.plain, self.solid) = (near, false, false);
         }
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
         for a in 0..3 {
@@ -271,7 +315,7 @@ impl Kit {
                 self.tri(if s.x * s.y * s.z > 0.0 { i } else { [i[0], i[2], i[1]] });
             }
         }
-        self.lod = lod;
+        (self.lod, self.solid) = (lod, solid);
     }
 
     /// Box around its middle.
@@ -297,11 +341,14 @@ impl Kit {
         let (f, l) = Self::frame(a, b);
         let t = (w * 0.09).max(0.012);
         self.within(f, |k| {
-            let lod = k.lod;
-            if lod == 0 {
+            let (lod, solid) = (k.lod, k.solid);
+            if k.pass == 2 {
+                return k.block(v3(-w * 0.5, 0.0, -h * 0.5), v3(w * 0.5, l, h * 0.5), 0.0);
+            }
+            if lod == 0 && k.pass == 0 {
                 (k.lod, k.plain) = (8, true);
                 k.block(v3(-w * 0.5, 0.0, -h * 0.5), v3(w * 0.5, l, h * 0.5), 0.0);
-                (k.lod, k.plain) = (7, false);
+                (k.lod, k.plain, k.solid) = (7, false, false);
             }
             let (x, z) = (w * 0.5, h * 0.5);
             // around the section, corner to corner
@@ -316,15 +363,16 @@ impl Kit {
                     k.quad(if up { [q[3], q[2], q[1], q[0]] } else { q });
                 }
             }
-            k.lod = lod;
+            (k.lod, k.solid) = (lod, solid);
         });
     }
 
     /// Round bar or pipe, thinner or wider at its end.
     pub fn cone(&mut self, a: Vec3, b: Vec3, r0: f32, r1: f32, n: usize, caps: bool) {
+        let n = self.around(n);
         let (f, l) = Self::frame(a, b);
         self.within(f, |k| {
-            let cuts = if k.lod == 0 { Self::cuts(l, k.grain) } else { vec![0.0, 1.0] };
+            let cuts = if k.lod == 0 && k.pass == 0 { Self::cuts(l, k.grain) } else { vec![0.0, 1.0] };
             let first = k.v.len() as u32;
             let m = n as u32 + 1;
             for y in &cuts {
@@ -353,6 +401,7 @@ impl Kit {
     }
 
     pub fn disc(&mut self, c: Vec3, n: Vec3, r: f32, sides: usize) {
+        let sides = self.around(sides);
         if r < 0.002 {
             return;
         }
@@ -372,7 +421,10 @@ impl Kit {
     /// Something turned on a lathe: (radius, height) from the bottom up around
     /// the line from `a` along `axis`.
     pub fn lathe(&mut self, a: Vec3, axis: Vec3, shape: &[(f32, f32)], n: usize) {
+        let n = self.around(n);
         let (f, _) = Self::frame(a, a + axis);
+        let plain = [shape[0], shape[shape.len() / 2], shape[shape.len() - 1]];
+        let shape = if self.pass == 2 && shape.len() > 4 { &plain } else { shape };
         self.within(f, |k| {
             for q in shape.windows(2) {
                 let (dr, dy) = (q[1].0 - q[0].0, q[1].1 - q[0].1);
@@ -399,7 +451,8 @@ impl Kit {
         for w in line.windows(2) {
             self.tube(w[0], w[1], r, n);
         }
-        for p in &line[1..line.len() - 1] {
+        let joints = if self.pass == 2 { &[] } else { &line[1..line.len() - 1] };
+        for p in joints {
             self.lathe(*p - Vec3::Y * r * 1.15, Vec3::Y, &[(0.0, 0.0), (r * 0.85, r * 0.3), (r * 1.18, r * 1.15), (r * 0.85, r * 2.0), (0.0, r * 2.3)], n);
         }
     }

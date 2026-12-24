@@ -14267,6 +14267,7 @@ async fn main() {
     };
     // relief and boulders keep a CPU copy: Kamikaze blasts carve into them
     let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
+    look::prepare(cur_pal.sun).await;
     let mut base_terrain_h: Vec<f32> = terrain.h.clone();
     let mut relief = StaticMesh::new(&relief_src);
     let mut rocks = StaticMesh::new(&rocks_src);
@@ -16350,7 +16351,12 @@ async fn main() {
                 for g in gates.iter_mut() {
                     g.c.y += island_dome(&cur_pal.world, g.c.x, g.c.z);
                 }
+                if w.world == places::QUARRY {
+                    look::loading("LOADING WORLD", 0.1);
+                    next_frame().await;
+                }
                 (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
+                look::prepare(cur_pal.sun).await;
                 #[cfg(target_arch = "wasm32")]
                 {
                     block_field.load(&blocks.atlas, active_pad().0, cur_pal.sun, [0.68f32, 1.0, 1.35, 1.75][set_vdist]).await;

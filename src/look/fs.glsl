@@ -24,6 +24,20 @@ uniform vec4 SunD;
 uniform vec4 SunF;
 // night, time, dots of the shadow picture
 uniform vec4 Cfg;
+// numbers of the material, see DRAWN
+uniform vec4 P1;
+uniform vec4 P2;
+#define DUST P2.x
+#define BUMP P2.y
+#define REFL P2.z
+#ifdef GROUND
+#define HUE P1.rgb
+#else
+#define SCALE P1.x
+#define MEAN P1.y
+#define STREAK P1.z
+#define RUN P1.w
+#endif
 #ifdef FARGROUND
 uniform sampler2D TexB;
 #endif
@@ -185,9 +199,9 @@ void main() {
 #endif
 #endif
     float fade = 0.35 + 0.65 * close;
-#ifdef TURF
-    // blades shade each other
-    air *= mix(vec3(1.0), vec3(0.70, 0.66, 0.62), w);
+#ifndef CLIFF
+    // blades of grass shade each other
+    air *= mix(vec3(1.0), vec3(0.70, 0.66, 0.62), w * P1.w);
 #endif
     // the scan's brightness and some of its colour; what lies deep is browner
     vec3 hue = mix(vec3(1.142, 0.976, 0.803), vec3(1.071, 0.993, 0.884), clamp(det, 0.0, 1.0));

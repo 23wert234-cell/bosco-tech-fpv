@@ -75,17 +75,26 @@ pub(super) fn plan() -> Plan {
 
 /// Everything, and the ground every metre for what flies into it.
 pub(super) fn make() -> (Vec<f32>, Scene) {
-    let mut g = ground();
-    let mut kit = Kit::new();
-    works(&mut kit, &g);
-    town::build(&mut kit, &g);
-    tunnel(&mut kit, &g);
-    railway(&mut kit, &g);
-    yard(&mut kit, &g);
-    plants(&mut kit, &mut g);
-    kit.end();
-    let fine = (0..1025 * 1025).map(|k| g.at((k % 1025) as f32 - HALF, (k / 1025) as f32 - HALF)).collect();
-    (fine, Scene { kit, ground: g, sharp: (v3(-108.0, -1.0, -116.0), v3(98.0, 46.0, 76.0)) })
+    let mut d = data();
+    let g = ground(&mut d);
+    // (each core builds a part of it)
+    let mut kit = Kit::join(spread(&[0, 1, 2], |part| {
+        let mut k = Kit::new();
+        match part {
+            0 => works(&mut k, &g),
+            1 => town::build(&mut k, &g, &d),
+            _ => {
+                tunnel(&mut k, &g);
+                railway(&mut k, &g);
+                yard(&mut k, &g);
+            }
+        }
+        k
+    }));
+    plants(&mut kit, &g, &d);
+    let rows: Vec<usize> = (0..1025).collect();
+    let fine = spread(&rows, |j| (0..1025).map(|i| g.at(i as f32 - HALF, *j as f32 - HALF)).collect::<Vec<f32>>()).concat();
+    (fine, Scene { kit, ground: g, sharp: (v3(-108.0, -1.0, -116.0), v3(98.0, 46.0, 76.0)), light: "Quarry_look" })
 }
 
 /// Heaps of stone the belts throw up: middle, height.
@@ -95,6 +104,45 @@ const PADS: [(f32, f32, f32, f32, f32); 7] = [(-96.5, -86.8, -51.5, -28.0, 0.12)
 /// Water in the yard: middle, half sizes, turn.
 const PUDDLES: [(f32, f32, f32, f32, f32); 5] = [(-57.0, -2.0, 4.2, 3.0, 0.4), (-43.0, -38.5, 3.2, 1.6, 0.9), (-68.5, -13.0, 2.2, 1.0, 0.2), (-49.0, 12.0, 2.6, 1.1, 1.2), (-80.0, -26.5, 2.8, 1.0, 0.1)];
 
+/// All there is about the place, unpacked on all cores.
+struct Data {
+    near: Relief,
+    land: Relief,
+    wide: Relief,
+    far: Relief,
+    /// from the air: the works, the map, what is around it
+    pics: [(usize, Vec<u8>); 3],
+    j: serde_json::Value,
+}
+
+fn data() -> Data {
+    enum One {
+        R(Relief),
+        P((usize, Vec<u8>)),
+        J(serde_json::Value),
+    }
+    let made = spread(&[0, 1, 2, 3, 4, 5, 6, 7], |k| match k {
+        0 => One::R(Relief::load("Quarry_look_land")),
+        1 => One::P(picture("Quarry_look")),
+        2 => One::P(picture("Quarry_look_land")),
+        3 => One::R(Relief::load("Quarry_look")),
+        4 => One::P(picture("Quarry_look_wide")),
+        5 => One::R(Relief::load("Quarry_look_wide")),
+        6 => One::R(Relief::load("Quarry_look_far")),
+        _ => One::J(read_json("Quarry_look")),
+    });
+    let (mut r, mut p, mut j) = (Vec::new(), Vec::new(), serde_json::Value::Null);
+    for m in made {
+        match m {
+            One::R(q) => r.push(q),
+            One::P(q) => p.push(q),
+            One::J(q) => j = q,
+        }
+    }
+    let [land, near, wide, far] = <[Relief; 4]>::try_from(r).ok().unwrap();
+    Data { near, land, wide, far, pics: p.try_into().unwrap(), j }
+}
+
 fn picture(name: &str) -> (usize, Vec<u8>) {
     std::fs::read(format!("data/places/{name}.jpg")).ok().and_then(|b| jpeg::decode(&b)).map_or_else(|| {
         eprintln!("look: no picture {name}");
@@ -102,23 +150,24 @@ fn picture(name: &str) -> (usize, Vec<u8>) {
     }, |(w, _, b)| (w, b))
 }
 
-fn ground() -> Ground {
-    let near = Relief::load("Quarry_look");
+fn ground(d: &mut Data) -> Ground {
+    let mut near = Relief { h: std::mem::take(&mut d.near.h), near: None, ..d.near };
     let n = near.w - 1;
-    let (_, mut air) = picture("Quarry_look");
-    let mut land = land();
-    around(&mut land);
+    let mut air = std::mem::take(&mut d.pics[0].1);
+    let mut land = land(d);
+    around(&mut land, &d.wide, &d.far);
     dig(&mut land);
     let (wide, wide_air) = (std::mem::take(&mut land.wide), std::mem::take(&mut land.wide_air));
-    let mut g = Ground { lo: vec2(near.x0, near.z0), n, cell: 0.5, h: near.h, kind: vec![(GRAVEL, 0, 0); (n + 1) * (n + 1)], air: Vec::new(), air_n: 1024, under: Some(Box::new(land)), lids: Vec::new(), wide, wide_air };
+    let mut g = Ground { lo: vec2(near.x0, near.z0), n, cell: 0.5, h: std::mem::take(&mut near.h), kind: vec![(GRAVEL, 0, 0); (n + 1) * (n + 1)], air: Vec::new(), air_n: 1024, under: Some(Box::new(land)), lids: Vec::new(), wide, wide_air };
     if n != 512 {
         return g;
     }
     let mut dug = vec![0.0f32; g.h.len()];
     // level ground under what is built, a bank around it
     for (x0, x1, z0, z1, y) in PADS {
-        for j in 0..=n {
-            for i in 0..=n {
+        let c = |v: f32, lo: f32| ((v - lo) * 2.0).max(0.0) as usize;
+        for j in c(z0 - 3.0, g.lo.y)..=c(z1 + 3.0, g.lo.y).min(n) {
+            for i in c(x0 - 3.0, g.lo.x)..=c(x1 + 3.0, g.lo.x).min(n) {
                 let (x, z) = (g.lo.x + i as f32 * 0.5, g.lo.y + j as f32 * 0.5);
                 let d = (x0 - x).max(x - x1).max(0.0).hypot((z0 - z).max(z - z1).max(0.0));
                 let k = j * (n + 1) + i;
@@ -147,6 +196,9 @@ fn ground() -> Ground {
             let (x, z) = (g.lo.x + i as f32 * 0.5, g.lo.y + j as f32 * 0.5);
             for ((hx, hz, h), base) in HEAPS.into_iter().zip(bases) {
                 let d = (x - hx).hypot(z - hz);
+                if d > h * 1.5 + 1.0 {
+                    continue;
+                }
                 let y = h - d * 0.72 + 0.35 * noise2(x / 2.3, z / 2.3, hx) + 0.12 * noise2(x / 0.8, z / 0.8, hz);
                 // on level ground where it lies, a soft foot and top
                 let top = base + y - 0.5 * smooth(1.6, 0.0, d);
@@ -157,6 +209,9 @@ fn ground() -> Ground {
                 }
             }
             for (px, pz, a, b, t) in PUDDLES {
+                if (x - px).abs().max((z - pz).abs()) > a * 2.0 {
+                    continue;
+                }
                 let (s, c) = t.sin_cos();
                 let (u, w) = ((x - px) * c + (z - pz) * s, (z - pz) * c - (x - px) * s);
                 let d = (u / a).hypot(w / b) + 0.35 * noise2(x / 1.7, z / 1.7, 5.0);
@@ -195,8 +250,9 @@ fn ground() -> Ground {
             }
         }
     }
-    for j in 0..=n {
-        for i in 0..=n {
+    let rows: Vec<usize> = (0..=n).collect();
+    let kinds = spread(&rows, |&j| {
+        (0..=n).map(|i| {
             let k = j * (n + 1) + i;
             let a = (j * 2).min(1023) * 1024 + (i * 2).min(1023);
             let [r, gr, b] = [0, 1, 2].map(|c| air[a * 4 + c] as f32);
@@ -208,36 +264,46 @@ fn ground() -> Ground {
             let (kind, share) = if slope > 0.95 && green < 0.7 && x > 40.0 { (CLIFF, 1.0) } else if green > 0.3 { (GRASS, green) } else { (GRAVEL, grey.max(dug[k])) };
             let hard = smooth(0.0, 1.5, 5.0 - (x + 92.0).abs().max((z + 40.0).abs() - 6.0) + 3.0);
             let (kind, share) = if hard > 0.5 && dug[k] < 0.1 && kind == GRAVEL && share < 0.5 { (ASPHALT, hard * 0.8) } else { (kind, share) };
-            g.kind[k] = (kind, (share * 255.0) as u8, g.kind[k].2);
-        }
-    }
+            (kind, (share * 255.0) as u8, g.kind[k].2)
+        }).collect::<Vec<_>>()
+    });
+    g.kind = kinds.concat();
     g.air = air;
     g
 }
 
+/// Numbers of the corners at most `r` cells from a place.
+fn square(g: &Ground, x: f32, z: f32, r: f32) -> Vec<usize> {
+    let n = g.n;
+    let c = move |v: f32| (v.max(0.0) as usize).min(n);
+    let (x, z) = ((x - g.lo.x) / g.cell, (z - g.lo.y) / g.cell);
+    let (i0, i1) = (c(x - r), c(x + r));
+    (c(z - r)..=c(z + r)).flat_map(move |j| (i0..=i1).map(move |i| j * (n + 1) + i)).collect()
+}
+
 /// The whole map in cells of a metre.
-fn land() -> Ground {
-    let r = Relief::load("Quarry_look_land");
-    let (air_n, air) = picture("Quarry_look_land");
+fn land(d: &mut Data) -> Ground {
+    let r = Relief { h: std::mem::take(&mut d.land.h), near: None, ..d.land };
+    let (air_n, air) = std::mem::take(&mut d.pics[1]);
     let n = r.w - 1;
-    let mut g = Ground { lo: vec2(r.x0, r.z0), n, cell: r.cell, h: r.h, kind: vec![(GRAVEL, 0, 0); (n + 1) * (n + 1)], air, air_n, under: None, lids: Vec::new(), wide: Vec::new(), wide_air: picture("Quarry_look_wide") };
+    let mut g = Ground { lo: vec2(r.x0, r.z0), n, cell: r.cell, h: r.h, kind: vec![(GRAVEL, 0, 0); (n + 1) * (n + 1)], air, air_n, under: None, lids: Vec::new(), wide: Vec::new(), wide_air: std::mem::take(&mut d.pics[2]) };
     if n != 1024 || air_n != 1024 {
         return g;
     }
-    let wide = Relief::load("Quarry_look_wide");
+    let wide = &d.wide;
     for k in 0..g.h.len() {
         let (i, j) = (k % (n + 1), k / (n + 1));
         let e = i.min(j).min(n - i).min(n - j) as f32;
         if e < 24.0 {
             let (x, z) = (g.lo.x + i as f32, g.lo.y + j as f32);
-            g.h[k] = mix(line(&wide, x, z, HALF, 16.0), g.h[k], smooth(0.0, 24.0, e));
+            g.h[k] = mix(line(wide, x, z, HALF, 16.0), g.h[k], smooth(0.0, 24.0, e));
         }
     }
     // machines stand on even ground, sloping as it does
     for (x, z) in [(293.0, 226.0), (286.5, 219.0), (343.5, 238.0), (-31.0, 172.0), (-22.0, 140.0)] {
         let y = g.at(x, z);
         let (a, b) = ((g.at(x + 6.0, z) - g.at(x - 6.0, z)) / 12.0, (g.at(x, z + 6.0) - g.at(x, z - 6.0)) / 12.0);
-        for k in 0..g.h.len() {
+        for k in square(&g, x, z, 11.0) {
             let (u, w) = ((k % (n + 1)) as f32 + g.lo.x - x, (k / (n + 1)) as f32 + g.lo.y - z);
             let d = u.hypot(w);
             if d < 10.0 {
@@ -249,7 +315,7 @@ fn land() -> Ground {
     for (x, z, yaw, a, b, ..) in town::HALLS {
         let y = g.at(x, z);
         let (s, c) = yaw.sin_cos();
-        for k in 0..g.h.len() {
+        for k in square(&g, x, z, 41.0) {
             let (u, w) = ((k % (n + 1)) as f32 + g.lo.x - x, (k / (n + 1)) as f32 + g.lo.y - z);
             if u.abs().max(w.abs()) < 40.0 {
                 let (u, w) = (u * c - w * s, u * s + w * c);
@@ -258,14 +324,14 @@ fn land() -> Ground {
             }
         }
     }
-    for k in 0..g.h.len() {
-        let (i, j) = (k % (n + 1), k / (n + 1));
+    let rows: Vec<usize> = (0..=n).collect();
+    let kinds = spread(&rows, |&j| (0..=n).map(|i| {
         let (x, z) = (g.lo.x + i as f32, g.lo.y + j as f32);
         let [r, gr, b] = g.colour(x, z);
         let steep = 1.0 / g.normal(i, j, 1).y;
         let green = smooth(3.0, 14.0, gr - (r + b) * 0.5);
         let grey = smooth(17.0, 6.0, r - b) * smooth(175.0, 145.0, (r + gr + b) / 3.0);
-        g.kind[k] = if steep > 1.28 && green < 0.75 || steep > 1.55 {
+        if steep > 1.28 && green < 0.75 || steep > 1.55 {
             (CLIFF, 255, 0)
         } else if green > 0.3 {
             (GRASS, (green * 255.0) as u8, 0)
@@ -276,8 +342,9 @@ fn land() -> Ground {
             // broken rock in the pit, trodden earth on its roads
             let pit = smooth(-20.0, 20.0, x) * smooth(200.0, 170.0, (r + gr + b) / 3.0) * 0.75;
             (GRAVEL, (grey.max(pit) * 255.0) as u8, 0)
-        };
-    }
+        }
+    }).collect::<Vec<_>>());
+    g.kind = kinds.concat();
     g
 }
 
@@ -410,9 +477,7 @@ fn tunnel(k: &mut Kit, gr: &Ground) {
 }
 
 /// The hillside and the mountains.
-fn around(g: &mut Ground) {
-    let r = Relief::load("Quarry_look_wide");
-    let f = Relief::load("Quarry_look_far");
+fn around(g: &mut Ground, r: &Relief, f: &Relief) {
     const W: f32 = 1280.0;
     let mut add = |lo: Vec2, n: usize, cell: f32, h: &dyn Fn(f32, f32) -> f32, hole: &dyn Fn(f32, f32) -> bool, far: bool| {
         let (mut v, mut t) = (Vec::new(), Vec::new());
@@ -1001,12 +1066,12 @@ fn railway(k: &mut Kit, gr: &Ground) {
     };
     let (p, yaw) = set(17.0, 1.5);
     k.thing("shunter", Kind::Held, &["track", "wagon 0"]);
-    shunter(k, p, yaw);
+    k.twice(|k| shunter(k, p, yaw));
     // a second string waits in the bend
     for i in (0..5).chain(15..21) {
         let (p, yaw) = set(27.2 + i as f32 * 12.5, 3.9);
         k.thing(format!("wagon {i}"), Kind::Held, &["track", "wagon", "shunter"]);
-        wagon(k, p, yaw, if i == 3 { [0.40, 0.33, 0.28] } else { [0.33, 0.44, 0.37] }, [0.75, 0.6, 0.0, 0.8, 0.5][i % 5]);
+        k.twice(|k| wagon(k, p, yaw, if i == 3 { [0.40, 0.33, 0.28] } else { [0.33, 0.44, 0.37] }, [0.75, 0.6, 0.0, 0.8, 0.5][i % 5]));
     }
     let (p, d) = at(0.6);
     k.thing("buffer stop", Kind::Stands, &["track"]);
@@ -1057,7 +1122,7 @@ fn yard(k: &mut Kit, gr: &Ground) {
     for (name, (x, z), yaw, (l, w), f) in list {
         k.thing(name, Kind::Stands, &[]);
         let at = stand(x, z, yaw, l, w);
-        machine(k, at, f);
+        k.twice(|k| machine(k, at, f));
     }
 
     // offices, stores and what the fitters need, by the road
@@ -1171,8 +1236,7 @@ fn machine(k: &mut Kit, at: Affine3A, f: &dyn Fn(&mut Kit)) {
 
 // ---- what grows ----
 
-fn plants(k: &mut Kit, g: &mut Ground) {
-    let j = read_json("Quarry_look");
+fn plants(k: &mut Kit, g: &Ground, d: &Data) {
     // boxes around everything built, by squares of 8 m
     let mut full: std::collections::HashMap<(i32, i32), Vec<(Vec3, Vec3)>> = Default::default();
     k.end();
@@ -1192,10 +1256,10 @@ fn plants(k: &mut Kit, g: &mut Ground) {
         }
     }
     let free = |p: Vec3, r: f32, h: f32| full.get(&(cell(p.x), cell(p.z))).is_none_or(|l| l.iter().all(|(a, b)| p.x < a.x - r || p.x > b.x + r || p.z < a.z - r || p.z > b.z + r || p.y + h < a.y - 0.5 || p.y > b.y + 0.5));
-    k.thing("trees", Kind::Grows, &[]);
-    let list = floats(&j["trees"]);
-    let wide = Relief::load("Quarry_look_wide");
-    for (i, t) in list.chunks_exact(3).enumerate() {
+    let list = floats(&d.j["trees"]);
+    let wide = &d.wide;
+    const SOME: usize = 700;
+    let trees = |k: &mut Kit, part: usize| for (i, t) in list.chunks_exact(3).enumerate().skip(part * SOME).take(SOME) {
         let (x, z, h) = (t[0] / 2.0 - 600.0, t[1] / 2.0 - 600.0, t[2] / 6.0);
         let own = x.abs().max(z.abs()) < 127.0;
         let inside = x.abs().max(z.abs()) < HALF - 1.0;
@@ -1215,11 +1279,9 @@ fn plants(k: &mut Kit, g: &mut Ground) {
             continue;
         }
         tree(k, foot, h.max(1.2), i as i32, own);
-    }
-    k.thing("tufts", Kind::Grows, &[]);
-    k.at = Affine3A::IDENTITY;
+    };
     let n = g.n;
-    for j in 0..n {
+    let tufts = |k: &mut Kit, part: usize| for j in (part * 32..n).take(32) {
         for i in 0..n {
             let q = j * (n + 1) + i;
             let (kind, share, wet) = g.kind[q];
@@ -1257,8 +1319,24 @@ fn plants(k: &mut Kit, g: &mut Ground) {
             let nr = g.slope(x, z);
             tuft(k, p, size * (0.75 + 0.6 * dice(s, 45)), cell, s, nr, tint);
         }
-    }
-    k.end();
+    };
+    let jobs: Vec<(bool, usize)> = (0..list.len().div_ceil(3 * SOME)).map(|i| (true, i)).chain((0..n.div_ceil(32)).map(|i| (false, i))).collect();
+    let made = spread(&jobs, |(tall, part)| {
+        let mut k = Kit::new();
+        k.thing(if *tall { "trees" } else { "tufts" }, Kind::Grows, &[]);
+        if *tall { trees(&mut k, *part) } else { tufts(&mut k, *part) }
+        k
+    });
+    let built = std::mem::replace(k, Kit::new());
+    *k = Kit::join(std::iter::once(built).chain(made).collect());
+}
+
+/// Light of the sky for tools/look_light.py, a few minutes:
+/// `LIGHT=/tmp/light cargo test --release bake_quarry -- --ignored`
+#[test]
+#[ignore]
+fn bake_quarry() {
+    crate::look::shade::bake(&make().1, &std::env::var("LIGHT").expect("LIGHT: where to write"));
 }
 
 /// Nothing clips, floats or flickers.

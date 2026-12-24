@@ -103,7 +103,9 @@ land = np.where(abs(land - m) > 2.5, m, land)
 gy, gx = np.gradient(gaussian_filter(land, 2.0))
 k = np.clip((np.hypot(gx, gy) - 0.05) / 0.12, 0, 1)
 land = land * k + gaussian_filter(land, 1.6) * (1 - k)
-write_hgt("Quarry_look_land.hgt", land, -512.0, -512.0, 1.0, 0.03, 5)
+# (the survey's grain on steep ground costs much and shows little)
+land = land * (1 - k) + gaussian_filter(land, 0.8) * k
+write_hgt("Quarry_look_land.hgt", land, -512.0, -512.0, 1.0, 0.03, 6)
 # the mountains, 120 m; degrees from metres by the formula of swisstopo
 fx, fz = np.meshgrid(-14400.0 + np.arange(241) * 120, -14400.0 + np.arange(241) * 120)
 a, b = (fx + E0 - 2600000) / 1e6, (N0 - fz - 1200000) / 1e6
@@ -246,11 +248,11 @@ forest = gaussian_filter((veg > 3).astype(float), 6) > 0.6
 bad = maximum_filter((stands | ((veg > 1.0) & (gx < 60)) | (cast & dark)) & ~forest & seen, 5)
 col = smooth_fill(col, bad, (3, 8, 20, 50))
 col = np.stack([gaussian_filter(col[..., k], 1.2).reshape(L // 2, 2, L // 2, 2).mean((1, 3)) for k in range(3)], -1)
-Image.fromarray(np.clip(col, 0, 255).astype(np.uint8)).save(OUT / "Quarry_look_land.jpg", quality=82, subsampling=1, optimize=True)
+Image.fromarray(np.clip(col, 0, 255).astype(np.uint8)).save(OUT / "Quarry_look_land.jpg", quality=78, subsampling=2, optimize=True)
 # 2560 m around the middle
 cx, cz = np.meshgrid((np.arange(768) + 0.5) / 0.3 - 1280, (np.arange(768) + 0.5) / 0.3 - 1280)
 wide = np.stack([map_coordinates(gaussian_filter(two[..., k].astype(float), 0.6), [(cz - az0) / 2, (cx - ax0) / 2], order=1, mode="nearest") for k in range(3)], -1)
-Image.fromarray(np.clip(wide, 0, 255).astype(np.uint8)).save(OUT / "Quarry_look_wide.jpg", quality=80, subsampling=2, optimize=True)
+Image.fromarray(np.clip(wide, 0, 255).astype(np.uint8)).save(OUT / "Quarry_look_wide.jpg", quality=72, subsampling=2, optimize=True)
 
 # ---- trees: tops of the leaves above the ground
 v = pc == 3

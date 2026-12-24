@@ -6,20 +6,36 @@ use super::*;
 /// Steps of depth for a metre in the wide picture of the sun.
 pub const DEEP: f32 = 0.25;
 
-pub struct Sky {
+/// What throws shadows.
+#[derive(Default)]
+struct Shape {
     tris: Vec<[Vec3; 3]>,
-    /// (first triangle, uv) of leaves: they let light through
+    /// leaves with their uv: they let light through
     leaves: Vec<([Vec3; 3], [Vec2; 3])>,
+}
+
+pub struct Sky {
+    /// as it is from close by, and from far off for the wide picture
+    shape: Vec<[Shape; 2]>,
     alpha: Vec<u8>,
     alpha_w: usize,
-    at: Vec<(Vec3, Vec3, bool)>,
-    /// dots of the squares of ground, how many along a side, and their colours
-    spots: Vec<(Vec<(Vec3, Vec3)>, usize, Vec<u8>)>,
-    /// light of the sky per corner of the kit, and the ground's pictures with it in a
-    pub of: Vec<u8>,
-    pub air: Vec<Vec<u8>>,
     /// low and high corner of the map
     all: (Vec3, Vec3),
+}
+
+pub struct Strip {
+    bytes: Vec<u8>,
+    u: Vec4,
+    v: Vec4,
+    w: Vec4,
+}
+
+/// All strips below each other, and the axes of both halves.
+pub fn picture_of(s: Vec<Strip>, n: usize) -> (Image, [Vec4; 4]) {
+    let (a, b) = (&s[0], &s[s.len() / 2]);
+    let f = Vec4::new(b.u.truncate().length() / a.u.truncate().length(), b.u.w, b.v.w, b.w.w * DEEP);
+    let axes = [a.u, a.v, a.w, f];
+    (Image { bytes: s.into_iter().flat_map(|s| s.bytes).collect(), width: n as u16, height: 2 * n as u16 }, axes)
 }
 
 /// Depths seen along `d` (towards the light) over the box lo..hi.
@@ -29,16 +45,18 @@ struct Seen {
     v: Vec4,
     w: Vec4,
     z: Vec<f32>,
+    /// the rows it has, of `n`
+    rows: (usize, usize),
 }
 
 impl Seen {
-    fn new(d: Vec3, lo: Vec3, hi: Vec3, n: usize) -> Seen {
+    fn new(d: Vec3, lo: Vec3, hi: Vec3, n: usize, rows: (usize, usize)) -> Seen {
         let u = if d.y > 0.999 { Vec3::X } else { d.cross(Vec3::Y).normalize() };
         let v = u.cross(d).normalize();
         let span = |a: Vec3| (0..8).map(|k| v3(if k & 1 > 0 { hi.x } else { lo.x }, if k & 2 > 0 { hi.y } else { lo.y }, if k & 4 > 0 { hi.z } else { lo.z }).dot(a)).fold((f32::MAX, f32::MIN), |r, x| (r.0.min(x), r.1.max(x)));
         let (a, b, c) = (span(u), span(v), span(d));
         let k = (n as f32 - 8.0) / (a.1 - a.0).max(b.1 - b.0);
-        Seen { n, u: (u * k).extend(4.0 - a.0 * k), v: (v * k).extend(4.0 - b.0 * k), w: d.extend(1.0 - c.0), z: vec![0.0; n * n] }
+        Seen { n, u: (u * k).extend(4.0 - a.0 * k), v: (v * k).extend(4.0 - b.0 * k), w: d.extend(1.0 - c.0), z: vec![0.0; n * (rows.1 - rows.0)], rows }
     }
 
     fn on(&self, p: Vec3) -> Vec3 {
@@ -53,20 +71,40 @@ impl Seen {
             return;
         }
         let n = self.n as f32;
+        let (y0, y1) = (self.rows.0 as f32, self.rows.1 as f32);
         let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
-        if hi.x < 0.0 || hi.y < 0.0 || lo.x >= n || lo.y >= n {
+        if hi.x < 0.0 || hi.y < y0 || lo.x >= n || lo.y >= y1 {
             return;
         }
         let k = 1.0 / area;
-        for y in lo.y.max(0.0) as usize..=(hi.y.min(n - 1.0) as usize) {
-            let py = y as f32 + 0.5;
-            for x in lo.x.max(0.0) as usize..=(hi.x.min(n - 1.0) as usize) {
+        // how the shares of a and b change along a row and from row to row
+        let (ix, iy) = ((b.y - c.y) * k, (c.x - b.x) * k);
+        let (jx, jy) = ((c.y - a.y) * k, (a.x - c.x) * k);
+        for y in lo.y.max(y0) as usize..=(hi.y.min(y1 - 1.0) as usize) {
+            let py = y as f32 + 0.5 - c.y;
+            let (i0, j0) = (py * iy - c.x * ix, py * jy - c.x * jx);
+            // from where to where all three are positive
+            let (mut from, mut to) = (lo.x.max(0.0), hi.x.min(n - 1.0));
+            for (at, d) in [(i0, ix), (j0, jx), (1.0 - i0 - j0, -ix - jx)] {
+                let x = -at / d;
+                if d > 0.0 {
+                    from = from.max(x - 0.51);
+                } else if d < 0.0 {
+                    to = to.min(x + 0.01);
+                } else if at < 0.0 {
+                    to = -1.0;
+                }
+            }
+            if to < from {
+                continue;
+            }
+            let row = (y - self.rows.0) * self.n;
+            for x in from as usize..=to as usize {
                 let px = x as f32 + 0.5;
-                let i = ((b.x - px) * (c.y - py) - (c.x - px) * (b.y - py)) * k;
-                let j = ((c.x - px) * (a.y - py) - (a.x - px) * (c.y - py)) * k;
+                let (i, j) = (i0 + px * ix, j0 + px * jx);
                 if i >= 0.0 && j >= 0.0 && i + j <= 1.0 && open(i, j) {
                     let z = a.z * i + b.z * j + c.z * (1.0 - i - j);
-                    let o = &mut self.z[y * self.n + x];
+                    let o = &mut self.z[row + x];
                     *o = o.max(z);
                 }
             }
@@ -77,64 +115,63 @@ impl Seen {
 impl Sky {
     pub fn new(s: &Scene) -> Sky {
         let k = &s.kit;
-        let mut tris: Vec<[Vec3; 3]> = Vec::with_capacity(k.t.len());
-        let mut leaves = Vec::new();
-        for t in &k.t {
-            let r = k.reach[t.reach as usize];
-            let far = r.0 > 0.0 && !(r.1 == f32::MAX && t.mat == Mat::Plants);
-            if far || r.1 < 55.0 || t.mat == Mat::Glass {
-                continue;
-            }
-            let p = t.i.map(|i| k.v[i as usize].position);
-            if t.mat == Mat::Plants {
-                // (the far shape of a tree stands in only where there is no near one)
-                if r.0 == 0.0 || t.reach == kit::WOOD {
-                    leaves.push((p, t.i.map(|i| k.v[i as usize].uv)));
-                }
-            } else {
-                tris.push(p);
-            }
-        }
         let squares = s.ground.all();
-        for (q, g) in squares.iter().enumerate() {
-        for j in (0..g.n).step_by(2) {
-            for i in (0..g.n).step_by(2) {
-                let p = g.corner(i + 1, j + 1);
-                if q > 0 && !std::ptr::eq(s.ground.of(p.x, p.z), *g) {
-                    continue;
+        const SOME: usize = 40000;
+        // what is built in pieces, then the squares of ground in strips
+        let mut jobs: Vec<(usize, usize)> = (0..k.t.len().div_ceil(SOME)).map(|i| (usize::MAX, i)).collect();
+        jobs.extend(squares.iter().enumerate().flat_map(|(q, g)| (0..g.n.div_ceil(64)).map(move |i| (q, i))));
+        let shape = places::spread(&jobs, |&(q, part)| {
+            let mut shape: [Shape; 2] = Default::default();
+            if q == usize::MAX {
+                for t in k.t.iter().skip(part * SOME).take(SOME) {
+                    let r = k.reach[t.reach as usize];
+                    // (woods stand close by only as single trees)
+                    let on = [r.1 > 55.0 && (r.0 == 0.0 || t.reach == kit::WOOD), r.1 == f32::MAX];
+                    if t.mat == Mat::Glass || on == [false; 2] {
+                        continue;
+                    }
+                    let p = t.i.map(|i| k.v[i as usize].position);
+                    for (shape, _) in shape.iter_mut().zip(on).filter(|s| s.1) {
+                        if t.mat == Mat::Plants {
+                            shape.leaves.push((p, t.i.map(|i| k.v[i as usize].uv)));
+                        } else {
+                            shape.tris.push(p);
+                        }
+                    }
                 }
-                let q = [g.corner(i, j), g.corner(i, j + 2), g.corner(i + 2, j), g.corner(i + 2, j + 2)];
-                tris.push([q[0], q[1], q[2]]);
-                tris.push([q[2], q[1], q[3]]);
+                return shape;
             }
-        }
-        }
-        for g in &squares {
-            tris.extend(g.lids.iter().flat_map(|l| l.tris(g)));
-        }
-        let all = tris.iter().flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, p| (b.0.min(*p), b.1.max(*p)));
-        let a = picture(dir(), "plants_a");
-        let at = k.v.iter().map(|v| (v.position, v.normal.truncate(), false)).collect();
-        let spots = squares.iter().map(|g| {
-            let n = g.air_n;
-            let c = g.n as f32 * g.cell / n as f32;
-            ((0..n * n).map(|k| {
-                let (x, z) = (g.lo.x + ((k % n) as f32 + 0.5) * c, g.lo.y + ((k / n) as f32 + 0.5) * c);
-                let (_, i, j) = g.index(x, z);
-                let lid = g.lids.iter().find_map(|l| l.at(g, x, z));
-                (v3(x, lid.unwrap_or_else(|| s.ground.at(x, z)), z), if lid.is_some() { Vec3::Y } else { g.normal(i, j, 1) })
-            }).collect(), n, g.air.clone())
-        }).collect();
-        Sky { tris, leaves, alpha: a.bytes.iter().step_by(4).copied().collect(), alpha_w: a.width as usize, at, spots, of: Vec::new(), air: Vec::new(), all }
+            let g = squares[q];
+            for j in (part * 64..g.n.min(part * 64 + 64)).step_by(2) {
+                for i in (0..g.n).step_by(2) {
+                    let p = g.corner(i + 1, j + 1);
+                    if q > 0 && !std::ptr::eq(s.ground.of(p.x, p.z), g) {
+                        continue;
+                    }
+                    let c = [g.corner(i, j), g.corner(i, j + 2), g.corner(i + 2, j), g.corner(i + 2, j + 2)];
+                    shape[1].tris.extend([[c[0], c[1], c[2]], [c[2], c[1], c[3]]]);
+                }
+            }
+            if part == 0 {
+                shape[1].tris.extend(g.lids.iter().flat_map(|l| l.tris(g)));
+            }
+            shape[0].tris = shape[1].tris.clone();
+            shape
+        });
+        let all = shape.iter().flat_map(|s| &s[1].tris).flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, p| (b.0.min(*p), b.1.max(*p)));
+        // (the small one tells well enough where a leaf is)
+        let a = picture("assets/look/low", "plants_a");
+        Sky { shape, alpha: a.bytes.iter().step_by(4).copied().collect(), alpha_w: a.width as usize, all }
     }
 
-    fn look(&self, d: Vec3, lo: Vec3, hi: Vec3, n: usize) -> Seen {
-        let mut s = Seen::new(d, lo, hi, n);
-        for t in &self.tris {
+    /// Some rows of the picture with `n` dots along a side.
+    fn look(&self, d: Vec3, lo: Vec3, hi: Vec3, n: usize, rows: (usize, usize), far: bool) -> Seen {
+        let mut s = Seen::new(d, lo, hi, n, rows);
+        for t in self.shape.iter().flat_map(|p| &p[far as usize].tris) {
             s.fill(*t, |_, _| true);
         }
         let w = self.alpha_w;
-        for (t, uv) in &self.leaves {
+        for (t, uv) in self.shape.iter().flat_map(|p| &p[far as usize].leaves) {
             s.fill(*t, |i, j| {
                 let q = uv[0] * i + uv[1] * j + uv[2] * (1.0 - i - j);
                 let (x, y) = ((q.x * w as f32) as usize, (q.y * w as f32) as usize);
@@ -144,94 +181,27 @@ impl Sky {
         s
     }
 
-    /// The picture the shader reads: two neighbours in each dot, `sharp` in
-    /// its upper half and the whole map below. And the axes of both.
-    pub fn sun(&self, sun: Vec3, (lo, hi): (Vec3, Vec3), n: usize) -> (Image, [Vec4; 4]) {
-        let d = sun.normalize();
-        let s = [(lo, hi), self.all];
-        let s = places::spread(&s, |b| self.look(d, b.0, b.1, n));
-        let mut bytes = vec![0u8; n * n * 8];
+    /// One strip of the picture the shader reads: two neighbours in each dot,
+    /// `sharp` in its upper half and the whole map below.
+    pub fn strip(&self, sun: Vec3, (lo, hi): (Vec3, Vec3), n: usize, (k, cut): (usize, usize)) -> Strip {
+        let far = k >= cut;
+        let (lo, hi) = if far { self.all } else { (lo, hi) };
+        let s = self.look(sun.normalize(), lo, hi, n, (k % cut * n / cut, (k % cut + 1) * n / cut), far);
+        let k = if far { DEEP } else { 1.0 };
         let two = |z: f32| {
             let z = z.clamp(0.0, 254.99);
             [z as u8, (z.fract() * 255.0) as u8]
         };
-        for (h, s) in s.iter().enumerate() {
-            let k = if h == 0 { 1.0 } else { DEEP };
-            for y in 0..n {
-                for x in 0..n {
-                    let (a, b) = (two(s.z[y * n + x] * k), two(s.z[y * n + (x + 1).min(n - 1)] * k));
-                    bytes[((h * n + y) * n + x) * 4..][..4].copy_from_slice(&[a[0], a[1], b[0], b[1]]);
-                }
+        let mut bytes = Vec::with_capacity(s.z.len() * 4);
+        for row in s.z.chunks_exact(n) {
+            let mut a = two(row[0] * k);
+            for x in 1..=n {
+                let b = two(row[x.min(n - 1)] * k);
+                bytes.extend([a[0], a[1], b[0], b[1]]);
+                a = b;
             }
         }
-        let (a, b) = (&s[0], &s[1]);
-        let f = Vec4::new(b.u.truncate().length() / a.u.truncate().length(), b.u.w, b.v.w, b.w.w * DEEP);
-        (Image { bytes, width: n as u16, height: 2 * n as u16 }, [a.u, a.v, a.w, f])
-    }
-
-    /// Open sky from `count` directions, high ones more often.
-    pub fn open(&mut self, count: usize, (lo, hi): (Vec3, Vec3)) {
-        let dirs: Vec<Vec3> = (0..count).map(|k| {
-            let u = (k as f32 + 0.5) / count as f32;
-            let (s, c) = (k as f32 * 2.399_963).sin_cos();
-            let y = (1.0 - u * 0.96).sqrt();
-            let r = (1.0 - y * y).sqrt();
-            v3(c * r, y, s * r)
-        }).collect();
-        let part = |d: &Vec3| {
-            // close to the works in small dots, elsewhere in large ones
-            let near = self.look(*d, lo, hi, 1024);
-            let wide = self.look(*d, self.all.0, self.all.1, 2048);
-            let free = |p: Vec3, n: Vec3, off: f32| {
-                let inside = p.cmpge(lo).all() && p.cmple(hi).all();
-                let (s, k) = if inside { (&near, 1.0) } else { (&wide, 3.2) };
-                let q = s.on(p + n * off * k);
-                let m = s.n as f32 - 1.0;
-                if q.x < 0.0 || q.y < 0.0 || q.x > m || q.y > m {
-                    return true;
-                }
-                s.z[q.y as usize * s.n + q.x as usize] < q.z + 0.12 * k
-            };
-            let a: Vec<u8> = self.at.iter().map(|(p, n, _)| {
-                // leaves take light from all sides, walls from in front
-                (n.dot(*d) > 0.0 && free(*p, *n, 0.28)) as u8
-            }).collect();
-            let b: Vec<Vec<u8>> = self.spots.iter().map(|s| s.0.iter().map(|(p, n)| free(*p, *n, 0.12) as u8).collect()).collect();
-            (a, b)
-        };
-        let (mut sum, mut all) = (vec![0.0f32; self.at.len()], vec![0.0f32; self.at.len()]);
-        let mut spot: Vec<Vec<f32>> = self.spots.iter().map(|s| vec![0.0f32; s.0.len()]).collect();
-        for some in dirs.chunks(12) {
-            let seen = places::spread(some, part);
-            for (d, (a, b)) in some.iter().zip(seen) {
-                for (k, a) in a.iter().enumerate() {
-                    let w = self.at[k].1.dot(*d).max(0.0);
-                    all[k] += w;
-                    sum[k] += w * *a as f32;
-                }
-                for (spot, b) in spot.iter_mut().zip(b) {
-                    spot.iter_mut().zip(b).for_each(|(s, b)| *s += b as f32);
-                }
-            }
-        }
-        self.of = sum.iter().zip(&all).map(|(s, a)| if *a > 0.02 { (s / a * 230.0 + 25.0) as u8 } else { 110 }).collect();
-        for ((_, n, color), mut soft) in std::mem::take(&mut self.spots).into_iter().zip(spot) {
-            // directions are few: smooth out their edges
-            for _ in 0..2 {
-                let was = soft.clone();
-                for y in 1..n - 1 {
-                    for x in 1..n - 1 {
-                        let k = y * n + x;
-                        soft[k] = (was[k] * 4.0 + (was[k - 1] + was[k + 1] + was[k - n] + was[k + n]) * 2.0 + was[k - n - 1] + was[k - n + 1] + was[k + n - 1] + was[k + n + 1]) / 16.0;
-                    }
-                }
-            }
-            let mut color = color;
-            for (c, s) in color.chunks_exact_mut(4).zip(&soft) {
-                c[3] = (18.0 + 237.0 * s / count as f32) as u8;
-            }
-            self.air.push(color);
-        }
+        Strip { bytes, u: s.u, v: s.v, w: s.w }
     }
 
     /// Corner of the ground: share of the second material in a, how wet in b.
@@ -243,4 +213,148 @@ impl Sky {
         v.normal = g.normal(i, j, step.max(1)).extend(1.0);
         v
     }
+}
+
+/// Open sky by place: worked out once and stored, as it takes minutes to do
+/// well (`bake`). Cubes of a metre, half that around the works, for each of
+/// the six ways a face can look.
+pub struct Open {
+    /// key and light, the next free place after its own if that is taken
+    table: Vec<(u32, u8)>,
+    works: (Vec3, Vec3),
+}
+
+/// (x and z of the map, height, way it looks, near the works)
+fn key(p: Vec3, n: Vec3, works: &(Vec3, Vec3)) -> Option<u32> {
+    let a = n.abs();
+    let way = if a.y >= a.x && a.y >= a.z { (n.y < 0.0) as u32 } else if a.x >= a.z { 2 + (n.x < 0.0) as u32 } else { 4 + (n.z < 0.0) as u32 };
+    // (nothing is built on the seams between the cubes)
+    let p = p + n * 0.05 + v3(0.137, 0.113, 0.171);
+    let fine = p.cmpge(works.0).all() && p.cmplt(works.1).all();
+    let (q, high) = if fine { ((p - works.0) * 2.0, 128.0) } else { (p + v3(512.0, 16.0, 512.0), 384.0) };
+    if q.min_element() < 0.0 || q.x >= 1024.0 || q.z >= 1024.0 || q.y >= high {
+        return None;
+    }
+    // sorted by this, neighbours follow each other
+    let y = q.y as u32 + if fine { 384 } else { 0 };
+    Some(((way * 512 + y) * 1024 + q.z as u32) * 1024 + q.x as u32)
+}
+
+impl Open {
+    fn slot(k: u32, n: usize) -> usize {
+        (k.wrapping_mul(0x9E37_79B1) >> 7) as usize & (n - 1)
+    }
+
+    /// Made by tools/look_light.py: how many, how many bytes the steps from
+    /// key to key take (255: four bytes follow), those, and then the light,
+    /// each as the difference from the one before; as a grey picture.
+    pub fn load(name: &str, works: (Vec3, Vec3)) -> Open {
+        let b: Vec<u8> = std::fs::read(format!("data/places/{name}.sky")).ok().and_then(|b| Image::from_file_with_format(&b, Some(ImageFormat::Png)).ok()).map_or_else(Vec::new, |i| i.bytes.into_iter().step_by(4).collect());
+        let word = |i: usize| b.get(i..i + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
+        let (n, long) = (word(0) as usize, word(4) as usize);
+        if b.len() < 8 + long + n || n == 0 {
+            eprintln!("look: no light {name}");
+            return Open { table: vec![(u32::MAX, 0); 2], works };
+        }
+        let size = (n * 2).next_power_of_two();
+        let mut table = vec![(u32::MAX, 0u8); size];
+        let (mut at, mut k, mut light) = (8, 0u32, 0u8);
+        for i in 0..n {
+            let step = b[at] as u32;
+            at += 1;
+            k = k.wrapping_add(if step < 255 { step } else { at += 4; word(at - 4) });
+            light = light.wrapping_add(b[8 + long + i]);
+            let mut s = Self::slot(k, size);
+            while table[s].0 != u32::MAX {
+                s = (s + 1) & (size - 1);
+            }
+            table[s] = (k, light);
+        }
+        Open { table, works }
+    }
+
+    fn get(&self, k: u32) -> Option<u8> {
+        let mut s = Self::slot(k, self.table.len());
+        loop {
+            match self.table[s] {
+                (q, l) if q == k => return Some(l),
+                (u32::MAX, _) => return None,
+                _ => s = (s + 1) & (self.table.len() - 1),
+            }
+        }
+    }
+
+    /// Open sky of a corner that looks along `n`.
+    pub fn of(&self, p: Vec3, n: Vec3) -> u8 {
+        let Some(k) = key(p, n, &self.works) else { return 235 };
+        // (another machine may round to the next cube)
+        self.get(k).or_else(|| [1, 1 << 10, 1 << 20].iter().find_map(|d| self.get(k + d).or_else(|| self.get(k.wrapping_sub(*d))))).unwrap_or(190)
+    }
+}
+
+/// Works out the open sky and writes it as it is; tools/look_light.py packs it.
+#[cfg(test)]
+pub fn bake(s: &Scene, to: &str) {
+    const COUNT: usize = 160;
+    let sky = Sky::new(s);
+    let (lo, hi) = s.sharp;
+    let mut at: std::collections::BTreeMap<u32, Vec<(Vec3, Vec3)>> = Default::default();
+    let built: std::collections::HashSet<u32> = s.kit.t.iter().filter(|t| !matches!(t.mat, Mat::Plants)).flat_map(|t| t.i).collect();
+    for i in built {
+        let v = &s.kit.v[i as usize];
+        let n = v.normal.truncate();
+        if let Some(k) = key(v.position, n, &s.sharp) {
+            at.entry(k).or_default().push((v.position, n));
+        }
+    }
+    let spots: Vec<(Vec3, Vec3, usize)> = at.values().enumerate().flat_map(|(i, l)| l.iter().map(move |(p, n)| (*p, *n, i))).collect();
+    let squares = s.ground.all();
+    let ground: Vec<(Vec3, Vec3)> = squares.iter().flat_map(|g| {
+        let n = g.air_n;
+        let c = g.n as f32 * g.cell / n as f32;
+        (0..n * n).map(move |k| {
+            let (x, z) = (g.lo.x + ((k % n) as f32 + 0.5) * c, g.lo.y + ((k / n) as f32 + 0.5) * c);
+            let (_, i, j) = g.index(x, z);
+            let lid = g.lids.iter().find_map(|l| l.at(g, x, z));
+            (v3(x, lid.unwrap_or_else(|| s.ground.at(x, z)), z), if lid.is_some() { Vec3::Y } else { g.normal(i, j, 1) })
+        })
+    }).collect();
+    let dirs: Vec<Vec3> = (0..COUNT).map(|k| {
+        let u = (k as f32 + 0.5) / COUNT as f32;
+        let (s, c) = (k as f32 * 2.399_963).sin_cos();
+        let y = (1.0 - u * 0.96).sqrt();
+        let r = (1.0 - y * y).sqrt();
+        v3(c * r, y, s * r)
+    }).collect();
+    let (mut sum, mut all, mut open) = (vec![0.0f32; at.len()], vec![0.0f32; at.len()], vec![0u32; ground.len()]);
+    for some in dirs.chunks(8) {
+        let seen = places::spread(some, |d| {
+            let near = sky.look(*d, lo, hi, 2048, (0, 2048), false);
+            let wide = sky.look(*d, sky.all.0, sky.all.1, 6144, (0, 6144), false);
+            let free = |p: Vec3, n: Vec3, off: f32| {
+                let inside = p.cmpge(lo).all() && p.cmple(hi).all();
+                let (s, k) = if inside { (&near, 1.0) } else { (&wide, 1.6) };
+                let q = s.on(p + n * off * k);
+                let m = s.n as f32 - 1.0;
+                q.x < 0.0 || q.y < 0.0 || q.x > m || q.y > m || s.z[q.y as usize * s.n + q.x as usize] < q.z + 0.12 * k
+            };
+            let a: Vec<bool> = spots.iter().map(|(p, n, _)| n.dot(*d) > 0.0 && free(*p, *n, 0.28)).collect();
+            let b: Vec<bool> = ground.iter().map(|(p, n)| free(*p, *n, 0.12)).collect();
+            (a, b)
+        });
+        for (d, (a, b)) in some.iter().zip(seen) {
+            for ((_, n, i), a) in spots.iter().zip(a) {
+                let w = n.dot(*d).max(0.0);
+                all[*i] += w;
+                sum[*i] += w * a as u8 as f32;
+            }
+            open.iter_mut().zip(b).for_each(|(o, b)| *o += b as u32);
+        }
+    }
+    let mut out = (at.len() as u32).to_le_bytes().to_vec();
+    out.extend(at.keys().flat_map(|k| k.to_le_bytes()));
+    out.extend(sum.iter().zip(&all).map(|(s, a)| if *a > 0.02 { (s / a * 230.0 + 25.0) as u8 } else { 110 }));
+    out.extend(open.iter().map(|o| (18.0 + 237.0 * *o as f32 / COUNT as f32) as u8));
+    std::fs::write(to, out).unwrap();
+    eprintln!("{} corners in {} cubes, {} dots of ground", spots.len(), at.len(), ground.len());
 }

@@ -116,17 +116,17 @@ pub const HALLS: [(f32, f32, f32, f32, f32, f32, [f32; 3]); 3] = [
     (-59.0, -123.4, 0.05, 7.6, 8.4, 8.6, [0.70, 0.70, 0.67]),
 ];
 
-pub fn build(k: &mut Kit, g: &Ground) {
-    let j = read_json("Quarry_look");
-    k.grain = 11.0;
-    motorway(k, g);
-    houses(k, g, &read(&j));
+pub fn build(k: &mut Kit, g: &Ground, d: &Data) {
+    (k.grain, k.sharp) = (11.0, true);
+    motorway(k, g, &d.wide);
+    houses(k, g, &read(&d.j));
     k.grain = 2.6;
     halls(k, g);
-    away(k, &floats(&j["away"]));
+    away(k, &floats(&d.j["away"]), &d.wide);
     cars(k, g);
     pit(k, g);
     lamps(k, g);
+    k.sharp = false;
 }
 
 // ---- houses ----
@@ -234,8 +234,9 @@ fn houses(k: &mut Kit, g: &Ground, all: &[House]) {
 fn pane(k: &mut Kit, x0: f32, x1: f32, y0: f32, y1: f32, s: i32) {
     k.paint(M::Metal, [0.34, 0.36, 0.37]);
     k.wear = 0.12;
+    // (nobody sees its narrow sides)
     k.fine(1, |k| for (a, b) in [((x0 - 0.07, y0 - 0.07), (x1 + 0.07, y0)), ((x0 - 0.07, y1), (x1 + 0.07, y1 + 0.07)), ((x0 - 0.07, y0), (x0, y1)), ((x1, y0), (x1 + 0.07, y1))] {
-        k.block(v3(a.0, a.1, 0.002), v3(b.0, b.1, 0.07), 0.0);
+        k.quad([v3(a.0, a.1, 0.045), v3(b.0, a.1, 0.045), v3(b.0, b.1, 0.045), v3(a.0, b.1, 0.045)]);
     });
     k.paint(M::Glass, [0.5 + 0.2 * dice(s, 71), 0.5, if dice(s, 72) > 0.62 { 0.9 } else { 0.2 }]);
     k.quad([v3(x0, y0, 0.03), v3(x1, y0, 0.03), v3(x1, y1, 0.03), v3(x0, y1, 0.03)]);
@@ -245,7 +246,7 @@ fn pane(k: &mut Kit, x0: f32, x1: f32, y0: f32, y1: f32, s: i32) {
             let n = ((x1 - x0) / 1.2) as i32;
             for i in 1..n {
                 let x = mix(x0, x1, i as f32 / n as f32);
-                k.block(v3(x - 0.03, y0, 0.032), v3(x + 0.03, y1, 0.06), 0.0);
+                k.quad([v3(x - 0.03, y0, 0.045), v3(x + 0.03, y0, 0.045), v3(x + 0.03, y1, 0.045), v3(x - 0.03, y1, 0.045)]);
             }
         });
     }
@@ -475,11 +476,10 @@ fn halls(k: &mut Kit, g: &Ground) {
 }
 
 /// Houses outside the map: a box and its roof each.
-fn away(k: &mut Kit, list: &[f32]) {
+fn away(k: &mut Kit, list: &[f32], r: &Relief) {
     k.thing("town", Kind::Grows, &[]);
     k.solid = false;
     k.grain = 400.0;
-    let r = Relief::load("Quarry_look_wide");
     for (i, a) in list.chunks_exact(9).enumerate() {
         let (x, z, w, d, top) = (a[0], a[1], a[2] * 0.5, a[3] * 0.5, a[5]);
         // (the turn grows from x to z)
@@ -546,8 +546,7 @@ pub fn smooth_line(p: &[Vec3], step: f32) -> Vec<Vec3> {
     out
 }
 
-fn motorway(k: &mut Kit, g: &Ground) {
-    let r = Relief::load("Quarry_look_wide");
+fn motorway(k: &mut Kit, g: &Ground, r: &Relief) {
     let land = |x: f32, z: f32| if x.abs().max(z.abs()) < HALF { g.at(x, z) } else { r.at(x, z) };
     let line = smooth_line(&DECK.map(|d| v3(d.0, d.2, d.1)), 12.0);
     let side = |i: usize| (line[(i + 1).min(line.len() - 1)] - line[i.saturating_sub(1)]).with_y(0.0).normalize().cross(Vec3::Y);

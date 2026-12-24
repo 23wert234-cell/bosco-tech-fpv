@@ -3,6 +3,7 @@
 //! out of scans. Shared by all maps that are made this way; the materials are
 //! in assets/look/ (sources: docs/LOOK.md).
 use super::*;
+use ::core::future::Future;
 #[cfg(target_arch = "wasm32")]
 use crate::platform::std;
 
@@ -10,7 +11,7 @@ use crate::platform::std;
 pub mod check;
 pub mod kit;
 pub mod parts;
-mod shade;
+pub mod shade;
 
 use kit::{Kit, Mat, MATS};
 use shade::Sky;
@@ -21,6 +22,8 @@ pub struct Scene {
     pub ground: Ground,
     /// where shadows of the sun are sharp: low and high corner
     pub sharp: (Vec3, Vec3),
+    /// name of its stored light in data/places
+    pub light: &'static str,
 }
 
 /// First column and row, how many cells, and the heights of all corners.
@@ -143,6 +146,24 @@ impl Ground {
     }
 }
 
+/// Numbers need no careful hashing.
+#[derive(Default)]
+struct Fast(u64);
+
+impl std::hash::Hasher for Fast {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, b: &[u8]) {
+        b.iter().for_each(|b| self.write_u32(*b as u32));
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (self.0 ^ n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
+    }
+}
+
+type Quick = std::hash::BuildHasherDefault<Fast>;
+
 /// How many large trees, and bushes, there are to choose from.
 const TREES: usize = 7;
 const BUSHES: usize = 3;
@@ -210,7 +231,7 @@ pub fn files() -> Vec<String> {
     names.dedup();
     let mut f: Vec<String> = names.iter().map(|n| format!("{dir}/{n}.jpg")).collect();
     f.push("assets/look/props.bin".into());
-    f.extend([".hgt", "_wide.hgt", "_far.hgt", ".json", ".jpg", "_wide.jpg", "_land.hgt", "_land.jpg"].map(|e| format!("data/places/Quarry_look{e}")));
+    f.extend([".hgt", "_wide.hgt", "_far.hgt", ".json", ".jpg", "_wide.jpg", "_land.hgt", "_land.jpg", ".sky", "_light.jpg"].map(|e| format!("data/places/Quarry_look{e}")));
     f
 }
 
@@ -239,17 +260,20 @@ fn shader(set: &str) -> String {
     include_str!("look/fs.glsl").replacen("#version 100\n", &format!("#version 100\n{set}"), 1)
 }
 
-/// How each material is drawn: switches of the shader, colour, normals.
-const DRAWN: [(&str, &str, &str); MATS] = [
-    ("SOLID;SCALE 0.33;MEAN 0.60;STREAK 0.8;RUN 0.86;DUST 1.0;BUMP 0.9;REFL 0.6", "concrete_c", "concrete_n"),
-    ("SOLID;SCALE 0.42;MEAN 0.667;STREAK 0.7;RUN 0.355;DUST 0.8;BUMP 1.0;REFL 1.2", "sheet_c", "sheet_n"),
-    ("SOLID;METAL;SCALE 0.7;BUMP 0.8;REFL 1.2", "metal_c", "metal_n"),
-    ("SOLID;SCALE 0.9;MEAN 0.28;STREAK 0.0;RUN 1.0;DUST 0.7;BUMP 0.5;REFL 0.7", "dirt_c", "dirt_n"),
-    ("GLASS;BUMP 0.0;REFL 9.0", "metal_c", "metal_n"),
-    ("SOLID;SCALE 0.62;MEAN 0.237;STREAK 0.0;RUN 1.0;DUST 0.0;BUMP 1.3;REFL 0.6", "gravel_c", "gravel_n"),
-    ("SOLID;SCALE 0.55;MEAN 0.384;STREAK 0.0;RUN 1.0;DUST 0.5;BUMP 1.2;REFL 0.5", "rock_c", "rock_n"),
-    ("PROPS;BUMP 0.0;REFL 1.0", "props_c", "props_n"),
-    ("PLANTS", "plants", ""),
+/// How each material is drawn: switches of the shader, colour, normals, and
+/// its numbers (so few programs do for all): scale, mean, streaks, where they
+/// run; dust, bumps, reflections.
+type Drawn = (&'static str, &'static str, &'static str, [f32; 8]);
+const DRAWN: [Drawn; MATS] = [
+    ("SOLID", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 1.0, 0.9, 0.6, 0.0]),
+    ("SOLID", "sheet_c", "sheet_n", [0.42, 0.667, 0.7, 0.355, 0.8, 1.0, 1.2, 0.0]),
+    ("SOLID;METAL", "metal_c", "metal_n", [0.7, 1.0, 0.0, 1.0, 0.0, 0.8, 1.2, 0.0]),
+    ("SOLID", "dirt_c", "dirt_n", [0.9, 0.28, 0.0, 1.0, 0.7, 0.5, 0.7, 0.0]),
+    ("GLASS", "metal_c", "metal_n", [1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 9.0, 0.0]),
+    ("SOLID", "gravel_c", "gravel_n", [0.62, 0.237, 0.0, 1.0, 0.0, 1.3, 0.6, 0.0]),
+    ("SOLID", "rock_c", "rock_n", [0.55, 0.384, 0.0, 1.0, 0.5, 1.2, 0.5, 0.0]),
+    ("PROPS", "props_c", "props_n", [1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0]),
+    ("PLANTS", "plants", "", [0.0; 8]),
 ];
 
 /// Another map is flown: nothing of this one is kept.
@@ -267,43 +291,114 @@ pub fn enter(scene: Scene) {
     SCENE.with(|s| *s.borrow_mut() = Some((scene, None)));
 }
 
+/// A frame with nothing but a progress bar, `done` 0..1.
+pub fn loading(title: &str, done: f32) {
+    set_default_camera();
+    clear_background(Color::new(0.03, 0.035, 0.05, 1.0));
+    let (w, h) = (screen_width(), screen_height());
+    let tw = measure_text(title, None, 32, 1.0).width;
+    draw_text(title, (w - tw) * 0.5, h * 0.5 - 24.0, 32.0, WHITE);
+    let bw = (w * 0.5).min(420.0);
+    draw_rectangle((w - bw) * 0.5, h * 0.5, bw, 6.0, Color::new(1.0, 1.0, 1.0, 0.15));
+    draw_rectangle((w - bw) * 0.5, h * 0.5, bw * done.min(1.0), 6.0, Color::new(0.95, 0.42, 0.10, 1.0));
+}
+
+/// When the bar was drawn last.
+type Bar = std::time::Instant;
+
+/// Moves the bar if it stood still for a while; a map that is there at once shows none.
+async fn step(show: &mut Option<Bar>, done: f32) {
+    if let Some(last) = show.as_mut().filter(|t| t.elapsed().as_millis() > 150) {
+        loading("LOADING WORLD", done);
+        next_frame().await;
+        *last = std::time::Instant::now();
+    }
+}
+
+fn cores() -> usize {
+    if cfg!(target_arch = "wasm32") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(12) }
+}
+
+/// Get the map that was entered ready to be drawn, behind a progress bar.
+pub async fn prepare(sun: Vec3) {
+    let low = WANT.with(|w| w.get());
+    let Some((scene, was)) = SCENE.with(|s| s.borrow_mut().take()) else { return };
+    let look = match was {
+        Some(k) if k.sun == sun && k.low == low => k,
+        _ => Look::new(&scene, sun, low, Some(std::time::Instant::now())).await,
+    };
+    SCENE.with(|s| *s.borrow_mut() = Some((scene, Some(look))));
+}
+
 impl Look {
-    fn new(s: &mut Scene, sun: Vec3, low: bool) -> Look {
+    /// `show` has a frame with a progress bar drawn now and then.
+    async fn new(s: &Scene, sun: Vec3, low: bool, mut show: Option<Bar>) -> Look {
         use macroquad::miniquad::{Comparison, CullFace, PipelineParams, UniformType};
         LOW.with(|l| l.set(low));
         let t0 = std::time::Instant::now();
-        let mut sky = Sky::new(s);
-        let (img, axes) = sky.sun(sun, s.sharp, if low { 1024 } else { 2048 });
-        sky.open(if cfg!(target_arch = "wasm32") || low { 14 } else { 40 }, s.sharp);
+        let sky = Sky::new(s);
+        // the sun's picture in strips, and all others: each core takes the next one
+        enum Job {
+            Sun(usize),
+            Read(&'static str),
+        }
+        enum Done {
+            Sun(shade::Strip),
+            Read(&'static str, Image),
+        }
+        let side = if low { 1024 } else { 2048 };
+        let cut = cores().div_ceil(2).min(8);
+        let names: std::collections::BTreeSet<&'static str> = DRAWN.iter().flat_map(|d| [d.1, d.2]).filter(|n| !n.is_empty() && *n != "plants").chain(["plants_c", "plants_a", "grass_c", "grass_n", "asphalt_c", "asphalt_n"]).collect();
+        let jobs: Vec<Job> = (0..2 * cut).map(Job::Sun).chain(names.into_iter().map(Job::Read)).collect();
+        let dir = dir();
+        let (mut strips, mut pictures) = (Vec::new(), std::collections::HashMap::new());
+        step(&mut show, 0.35).await;
+        // (some at a time, for the bar to move)
+        let some = if show.is_none() { jobs.len() } else { cores().max(2 * cut) };
+        for (k, some) in jobs.chunks(some).enumerate() {
+            for d in places::spread(some, |j| match j {
+                Job::Sun(k) => Done::Sun(sky.strip(sun, s.sharp, side, (*k, cut))),
+                Job::Read(n) => Done::Read(n, picture(dir, n)),
+            }) {
+                match d {
+                    Done::Sun(s) => strips.push(s),
+                    Done::Read(n, i) => {
+                        pictures.insert(n, i);
+                    }
+                }
+            }
+            step(&mut show, 0.4 + 0.25 * k as f32 / (jobs.len() / some.len()) as f32).await;
+        }
+        let (img, axes) = shade::picture_of(strips, side);
+        let open = shade::Open::load(s.light, s.sharp);
         eprintln!("look: light {:.2} s", t0.elapsed().as_secs_f32());
         let size = img.width as f32;
         let mut keep: Vec<Texture2D> = Vec::new();
-        // unpacking them takes longest, so all cores do it
-        let names: Vec<&str> = DRAWN.iter().flat_map(|d| [d.1, d.2]).filter(|n| !n.is_empty() && *n != "plants").chain(["plants_c", "plants_a", "grass_c", "grass_n", "asphalt_c", "asphalt_n"]).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-        let dir = dir();
-        let read = places::spread(&names, |n| picture(dir, n));
-        let pictures: std::collections::HashMap<&str, Image> = names.into_iter().zip(read).collect();
+        // some are put together from two
+        let two = ["plants", "dirt_all", "grass_all", "gravel_all", "asphalt_all", "rock_all"];
+        let read = |n: &str| pictures.get(n).cloned().unwrap_or_else(|| picture(dir, n));
+        let made = places::spread(&two, |n| {
+            let of = n.strip_suffix("_all");
+            let (mut c, m) = of.map_or_else(|| (read("plants_c"), read("plants_a")), |n| (read(&format!("{n}_c")), read(&format!("{n}_n"))));
+            for (c, m) in c.bytes.chunks_exact_mut(4).zip(m.bytes.chunks_exact(4)) {
+                if of.is_none() {
+                    c[3] = m[0];
+                } else {
+                    // brightness, normal and roughness in one: a look at each dot instead of two
+                    let l = [0, 1, 2].map(|k| c[k] as f32).iter().zip([0.30, 0.55, 0.15]).map(|(c, w)| c * c * w).sum::<f32>().sqrt();
+                    c.copy_from_slice(&[l as u8, m[0], m[1], m[2]]);
+                }
+            }
+            c
+        });
+        pictures.extend(two.into_iter().zip(made));
         let picture = |n: &str| pictures.get(n).cloned().unwrap_or_else(|| picture(dir, n));
         let mut named: std::collections::HashMap<String, Texture2D> = Default::default();
         let mut get = |n: &str, keep: &mut Vec<Texture2D>| {
             named
                 .entry(n.to_string())
                 .or_insert_with(|| {
-                    let img = if n == "plants" {
-                        let (mut c, a) = (picture("plants_c"), picture("plants_a"));
-                        c.bytes.chunks_exact_mut(4).zip(a.bytes.chunks_exact(4)).for_each(|(c, a)| c[3] = a[0]);
-                        c
-                    } else if let Some(n) = n.strip_suffix("_all") {
-                        // brightness, normal and roughness in one: a look at each dot instead of two
-                        let (mut c, m) = (picture(&format!("{n}_c")), picture(&format!("{n}_n")));
-                        for (c, m) in c.bytes.chunks_exact_mut(4).zip(m.bytes.chunks_exact(4)) {
-                            let l = [0, 1, 2].map(|k| c[k] as f32).iter().zip([0.30, 0.55, 0.15]).map(|(c, w)| c * c * w).sum::<f32>().sqrt();
-                            c.copy_from_slice(&[l as u8, m[0], m[1], m[2]]);
-                        }
-                        c
-                    } else {
-                        picture(n)
-                    };
+                    let img = picture(n);
                     let t = upload(&img, !n.starts_with("p"));
                     if n == "plants" || low {
                         // nobody sees the steps between its sizes, and leaves cover each other many times
@@ -315,6 +410,7 @@ impl Look {
                 })
                 .clone()
         };
+        step(&mut show, 0.68).await;
         let shade = Texture2D::from_image(&img);
         shade.set_filter(FilterMode::Nearest);
         keep.push(shade.clone());
@@ -362,27 +458,43 @@ impl Look {
         };
         let mut mats = Vec::new();
         let mut tex_of = Vec::new();
-        for (set, c, n) in DRAWN {
+        let nums = |p: [f32; 8]| [("P1", Vec4::new(p[0], p[1], p[2], p[3])), ("P2", Vec4::new(p[4], p[5], p[6], p[7]))];
+        for (set, c, n, p) in DRAWN {
             let tex = if n.is_empty() { Vec::new() } else { vec![("Shade", shade.clone()), ("Nrm", get(n, &mut keep))] };
-            mats.push(make(set, &tex, if n.is_empty() { &[("Wood", Vec4::ZERO)] } else { &[] }));
+            let p = nums(p);
+            step(&mut show, 0.72).await;
+            mats.push(make(set, &tex, if n.is_empty() { &[("Wood", Vec4::ZERO)] } else { &p }));
             tex_of.push(get(c, &mut keep));
         }
         // the squares' pictures beside each other in one, as a material keeps
         // one texture for the whole frame
         let all = s.ground.all();
         let (count, side) = (all.len(), all[0].air_n);
-        let pics = std::mem::take(&mut sky.air);
-        let bytes = (0..side * count).flat_map(|k| pics[k % count][k / count * side * 4..][..side * 4].iter().copied()).collect();
+        // (how much sky each dot sees is stored below each other)
+        let soft = std::fs::read(format!("data/places/{}_light.jpg", s.light)).ok().and_then(|b| jpeg::decode(&b)).map_or_else(Vec::new, |p| p.2);
+        let mut bytes = Vec::with_capacity(side * side * count * 4);
+        for k in 0..side * count {
+            let row = k / count * side * 4;
+            let sky = soft.get(k % count * side * side * 4 + row..).unwrap_or_default();
+            bytes.extend(all[k % count].air[row..][..side * 4].chunks_exact(4).enumerate().flat_map(|(x, c)| [c[0], c[1], c[2], sky.get(x * 4).copied().unwrap_or(200)]));
+        }
         let air = upload(&Image { bytes, width: (side * count) as u16, height: side as u16 }, false);
         keep.push(air.clone());
         let squares: Vec<Vec4> = all.iter().enumerate().map(|(i, g)| Vec4::new(g.lo.x, g.lo.y, g.n as f32 * g.cell, i as f32)).collect();
         let area = squares[0];
         for (k, (b, scale, mean)) in PAIRS.iter().enumerate() {
             let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&format!("{b}_all"), &mut keep))];
-            let mean = [("Area", area), ("Mean", Vec4::new(DIRT.1, *mean, DIRT.0, *scale))];
-            let set = if k == CLIFF as usize { "GROUND;CLIFF;BUMP 1.1;REFL 0.5;HUE vec3(1.144, 0.967, 0.835)" } else if k == GRASS as usize { "GROUND;TURF;BUMP 1.0;REFL 0.3;HUE vec3(1.106, 0.994, 0.809)" } else { "GROUND;BUMP 1.0;REFL 0.6;HUE vec3(1.010, 1.002, 0.971)" };
+            // (hue of the scan, turf; -, bumps, reflections)
+            let (set, p) = match k as u8 {
+                CLIFF => ("GROUND;CLIFF", [1.144, 0.967, 0.835, 0.0, 0.0, 1.1, 0.5, 0.0]),
+                GRASS => ("GROUND", [1.106, 0.994, 0.809, 1.0, 0.0, 1.0, 0.3, 0.0]),
+                _ => ("GROUND", [1.010, 1.002, 0.971, 0.0, 0.0, 1.0, 0.6, 0.0]),
+            };
+            let [p1, p2] = nums(p);
+            let mean = [("Area", area), ("Mean", Vec4::new(DIRT.1, *mean, DIRT.0, *scale)), p1, p2];
             // both materials; only the second; far off; with puddles
             for more in ["DRY;", "DRY;ONE;", "FLAT;", if low { "FLAT;WET;" } else { "" }] {
+                step(&mut show, 0.8).await;
                 mats.push(make(&format!("{more}{set}"), &tex, &mean));
                 tex_of.push(get("dirt_all", &mut keep));
             }
@@ -390,14 +502,15 @@ impl Look {
         // the first one alone
         let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get("dirt_all", &mut keep))];
         for more in ["DRY;ONE;ONLYDIRT;", "FLAT;ONLYDIRT;"] {
-            mats.push(make(&format!("{more}GROUND;BUMP 1.0;REFL 0.6"), &tex, &[("Area", area), ("Mean", Vec4::new(DIRT.1, DIRT.1, DIRT.0, DIRT.0))]));
+            let [p1, p2] = nums([1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.6, 0.0]);
+            mats.push(make(&format!("{more}GROUND"), &tex, &[("Area", area), ("Mean", Vec4::new(DIRT.1, DIRT.1, DIRT.0, DIRT.0)), p1, p2]));
             tex_of.push(get("dirt_all", &mut keep));
         }
         let (n, bytes) = &s.ground.wide_air;
         let wide = upload(&Image { bytes: bytes.clone(), width: *n as u16, height: *n as u16 }, false);
         keep.push(wide.clone());
         let tex = [("Shade", shade.clone()), ("TexB", get("rock_all", &mut keep))];
-        mats.push(make("FLAT;FARGROUND;BUMP 1.0;REFL 0.0", &tex, &[]));
+        mats.push(make("FLAT;FARGROUND", &tex, &nums([1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0])));
         tex_of.push(wide);
         let mut parts = Vec::new();
         // what stands in for each other goes by the same box: kind, x, z
@@ -415,35 +528,53 @@ impl Look {
             parts.push((Piece { mesh: StaticMesh::new(&m), lo, hi, near, far, mat, square, by: (lo, hi) }, cell));
         };
         // what is built and grows, by material, distance and place
-        let mut order: Vec<(usize, u8, i32, i32, usize)> = s.kit.t.iter().enumerate().map(|(k, t)| {
-            let p = s.kit.v[t.i[0] as usize].position;
-            let c = s.kit.reach[t.reach as usize].2;
-            (t.mat as usize, t.reach, (p.x / c).floor() as i32, (p.z / c).floor() as i32, k)
-        }).collect();
+        let kit = &s.kit;
+        let some: Vec<usize> = (0..kit.t.len().div_ceil(40000)).collect();
+        let mut order: Vec<u64> = places::spread(&some, |k| {
+            (k * 40000..kit.t.len().min((k + 1) * 40000)).map(|k| {
+                let t = &kit.t[k];
+                let p = kit.v[t.i[0] as usize].position;
+                let c = kit.reach[t.reach as usize].2;
+                let at = |v: f32| ((v / c).floor() as i32 + 2048).clamp(0, 4095) as u64;
+                (t.mat as u64) << 60 | (t.reach as u64) << 56 | at(p.x) << 44 | at(p.z) << 32 | k as u64
+            }).collect::<Vec<u64>>()
+        }).concat();
         order.sort_unstable();
-        let mut k = 0;
-        while k < order.len() {
-            let key = |o: &(usize, u8, i32, i32, usize)| (o.0, o.1, o.2, o.3);
-            let mut of = std::collections::HashMap::new();
-            let (mut v, mut t) = (Vec::new(), Vec::new());
-            let from = k;
-            while k < order.len() && key(&order[k]) == key(&order[from]) && v.len() < 65000 && t.len() < 190000 {
-                for i in s.kit.t[order[k].4].i {
+        // pieces of one kind, small enough for 65536 corners
+        let mut pieces: Vec<(usize, usize)> = Vec::new();
+        for (k, o) in order.iter().enumerate() {
+            match pieces.last_mut() {
+                Some((from, to)) if k - *from < 21000 && order[*from] >> 32 == o >> 32 => *to = k + 1,
+                _ => pieces.push((k, k + 1)),
+            }
+        }
+        step(&mut show, 0.85).await;
+        let made = places::spread(&pieces, |&(from, to)| {
+            let mut of: std::collections::HashMap<u32, u16, Quick> = Default::default();
+            let (mut v, mut t) = (Vec::new(), Vec::with_capacity((to - from) * 3));
+            let plant = order[from] >> 60 == Mat::Plants as u64;
+            for o in &order[from..to] {
+                for i in kit.t[*o as u32 as usize].i {
                     t.push(*of.entry(i).or_insert_with(|| {
-                        let mut c = s.kit.v[i as usize];
-                        c.color[3] = (c.color[3] as u16 * sky.of[i as usize] as u16 / 255) as u8;
-                        if s.kit.t[order[from].4].mat == Mat::Plants {
+                        let mut c = kit.v[i as usize];
+                        let sky = if plant { 200 } else { open.of(c.position, c.normal.truncate()) };
+                        c.color[3] = (c.color[3] as u16 * sky as u16 / 255) as u8;
+                        if plant {
                             c.normal.w = lit(c.position);
                         }
                         v.push(c);
                         v.len() as u16 - 1
                     }));
                 }
-                k += 1;
             }
-            let r = s.kit.reach[order[from].1 as usize];
-            let (_, reach, x, z, _) = order[from];
-            add(v, t, r.0, r.1, order[from].0, 0, match reach { 3..=5 => Some((0, x, z)), 7..=9 => Some((1, x, z)), 10..=12 => Some((3, x, z)), kit::WOOD => Some((4, x, z)), _ => None });
+            (v, t)
+        });
+        for ((from, _), (v, t)) in pieces.into_iter().zip(made) {
+            let o = order[from];
+            let (mat, reach) = ((o >> 60) as usize, (o >> 56) as u8 & 15);
+            let (x, z) = (((o >> 44) as i32 & 4095) - 2048, ((o >> 32) as i32 & 4095) - 2048);
+            let r = kit.reach[reach as usize];
+            add(v, t, r.0, r.1, mat, 0, match reach { 3..=5 => Some((0, x, z)), 7..=9 => Some((1, x, z)), 10..=12 => Some((3, x, z)), kit::WOOD => Some((4, x, z)), _ => None });
         }
         // trees for the woods, seen from close by
         let stock = (0..TREES + BUSHES).map(|i| {
@@ -464,13 +595,15 @@ impl Look {
             let c = kit::REACH[kit::WOOD as usize].2;
             squares_of.entry(((foot.x / c).floor() as i32, (foot.z / c).floor() as i32)).or_default().push((Mat4::from_scale_rotation_translation(size, Quat::from_rotation_y(r(34) * 6.28), *foot), which, 0.25 + 0.75 * sun));
         }
+        step(&mut show, 0.93).await;
         // the ground, block by block in three sizes
         for (square, g) in s.ground.all().into_iter().enumerate() {
             // side of a block
             let side = if g.cell < 1.0 { 32 } else { 64 };
             // (the material that covers most of a block)
             let blocks = g.n / side;
-            let kinds: Vec<u8> = (0..blocks * blocks).map(|b| {
+            let all: Vec<usize> = (0..blocks * blocks).collect();
+            let kinds: Vec<u8> = places::spread(&all, |&b| {
                 let (bi, bj) = (b % blocks, b / blocks);
                 let mut share = [0u32; 4];
                 for j in 0..=side {
@@ -480,7 +613,7 @@ impl Look {
                     }
                 }
                 (0..4).max_by_key(|k| share[*k]).unwrap() as u8
-            }).collect();
+            });
             // where blocks of different ones meet, both fade into the first one
             let fade = |i: usize, j: usize, most: u8| {
                 let mut d = f32::MAX;
@@ -495,13 +628,15 @@ impl Look {
                 }
                 (d / 7.0).min(1.0)
             };
-            for bj in 0..blocks {
-                for bi in 0..blocks {
+            let made = places::spread(&all, |&b| {
+                let (bi, bj) = (b % blocks, b / blocks);
+                let mut out = Vec::new();
+                {
                     let most = kinds[bj * blocks + bi];
                     // covered by the finer one
                     let mid = g.lo + (vec2(bi as f32, bj as f32) + 0.5) * side as f32 * g.cell;
                     if square > 0 && !std::ptr::eq(s.ground.of(mid.x, mid.y), g) {
-                        continue;
+                        return out;
                     }
                     // even ground needs no corners every metre
                     let even = square > 0 && (0..side * side).all(|k| {
@@ -546,7 +681,6 @@ impl Look {
                         }
                         // what one needs to look at in this block
                         let part = |f: &dyn Fn(u8) -> bool| v.iter().all(|c| f(c.color[3]));
-                        let low = LOW.with(|l| l.get());
                         let wet = v.iter().any(|c| c.color[2] > 0);
                         let mat = match (l > 0 || low, most == CLIFF) {
                             _ if wet && l == 0 => MATS + most as usize * 4 + 3,
@@ -555,9 +689,13 @@ impl Look {
                             (true, _) => MATS + most as usize * 4 + 2,
                             (false, _) => MATS + most as usize * 4 + part(&|a| a > 247) as usize,
                         };
-                        add(v, t, near, far, mat, square, Some((2 + square as u8 * 8, bi as i32, bj as i32)));
+                        out.push((v, t, near, far, mat, Some((2 + square as u8 * 8, bi as i32, bj as i32))));
                     }
                 }
+                out
+            });
+            for (v, t, near, far, mat, cell) in made.into_iter().flatten() {
+                add(v, t, near, far, mat, square, cell);
             }
         }
         for (square, g) in s.ground.all().into_iter().enumerate() {
@@ -597,7 +735,10 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
         let Some((scene, look)) = s.as_mut() else { return false };
         if look.as_ref().is_none_or(|k| k.sun != l.sun || k.low != low) {
             *look = None;
-            *look = Some(Look::new(scene, l.sun, low));
+            // (without a bar it never waits)
+            let made = ::core::pin::pin!(Look::new(scene, l.sun, low, None)).poll(&mut ::core::task::Context::from_waker(::core::task::Waker::noop()));
+            let ::core::task::Poll::Ready(made) = made else { return false };
+            *look = Some(made);
         }
         let look = look.as_ref().unwrap();
         for m in look.mats.iter().flatten() {
