@@ -23,7 +23,7 @@ pub enum Mat {
 }
 
 /// From, to, side of the squares it is drawn in.
-pub const REACH: [(f32, f32, f32); 13] = [
+pub const REACH: [(f32, f32, f32); 14] = [
     (0.0, f32::MAX, 64.0),
     // rails, frames
     (0.0, 190.0, 48.0),
@@ -43,7 +43,11 @@ pub const REACH: [(f32, f32, f32); 13] = [
     (0.0, 28.0, 32.0),
     (28.0, f32::MAX, 32.0),
     (28.0, 190.0, 32.0),
+    // woods: closer, each tree is drawn by itself (`Kit::woods`)
+    (WOOD_NEAR, f32::MAX, 48.0),
 ];
+pub const WOOD: u8 = 13;
+pub const WOOD_NEAR: f32 = 38.0;
 
 pub struct Tri {
     pub i: [u32; 3],
@@ -111,7 +115,11 @@ pub struct Kit {
     pub wear: f32,
     pub lod: u8,
     pub solid: bool,
-    plain: bool,
+    pub(super) plain: bool,
+    /// long sides get a corner every so many metres
+    pub grain: f32,
+    /// trees of the woods: foot, height, number
+    pub woods: Vec<(Vec3, f32, i32)>,
     /// height the dust of the yard splashes up from
     pub foot: f32,
 }
@@ -124,7 +132,7 @@ pub fn v3(x: f32, y: f32, z: f32) -> Vec3 {
 
 impl Kit {
     pub fn new() -> Kit {
-        Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, foot: 0.0 }
+        Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, grain: 2.6, woods: Vec::new(), foot: 0.0 }
     }
 
     /// Everything until the next one belongs to this thing.
@@ -189,12 +197,12 @@ impl Kit {
         self.sheet(p, [n; 4]);
     }
 
-    fn cuts(l: f32) -> Vec<f32> {
-        if l < 1.6 {
+    fn cuts(l: f32, grain: f32) -> Vec<f32> {
+        if l < grain * 0.62 {
             return vec![0.0, 1.0];
         }
         let e = 0.45 / l;
-        let n = ((l - 0.9) / 2.6).ceil().max(1.0) as usize;
+        let n = ((l - 0.9) / grain).ceil().max(1.0) as usize;
         let mut c = vec![0.0];
         c.extend((0..=n).map(|k| e + (1.0 - 2.0 * e) * k as f32 / n as f32));
         c.push(1.0);
@@ -202,7 +210,7 @@ impl Kit {
     }
 
     pub fn sheet(&mut self, p: [Vec3; 4], n: [Vec3; 4]) {
-        let (a, b) = if self.lod == 0 || self.lod >= 7 { (Self::cuts((p[1] - p[0]).length().max((p[2] - p[3]).length())), Self::cuts((p[3] - p[0]).length().max((p[2] - p[1]).length()))) } else { (vec![0.0, 1.0], vec![0.0, 1.0]) };
+        let (a, b) = if self.lod == 0 || self.lod >= 7 { (Self::cuts((p[1] - p[0]).length().max((p[2] - p[3]).length()), self.grain), Self::cuts((p[3] - p[0]).length().max((p[2] - p[1]).length()), self.grain)) } else { (vec![0.0, 1.0], vec![0.0, 1.0]) };
         let first = self.v.len() as u32;
         for y in &b {
             for x in &a {
@@ -316,7 +324,7 @@ impl Kit {
     pub fn cone(&mut self, a: Vec3, b: Vec3, r0: f32, r1: f32, n: usize, caps: bool) {
         let (f, l) = Self::frame(a, b);
         self.within(f, |k| {
-            let cuts = if k.lod == 0 { Self::cuts(l) } else { vec![0.0, 1.0] };
+            let cuts = if k.lod == 0 { Self::cuts(l, k.grain) } else { vec![0.0, 1.0] };
             let first = k.v.len() as u32;
             let m = n as u32 + 1;
             for y in &cuts {

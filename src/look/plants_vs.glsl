@@ -15,6 +15,8 @@ uniform vec2 FogRange;
 uniform vec3 SunDir;
 uniform vec3 SunColor;
 uniform vec4 Cfg;
+// one tree alone: its sun in x
+uniform vec4 Wood;
 vec3 lin(vec3 c) { return c * c; }
 void main() {
     vec4 w = Model * vec4(position, 1.0);
@@ -23,12 +25,12 @@ void main() {
     vec3 view = w.xyz - CamPos;
     float d = length(view);
     vec3 V = -view / max(d, 0.001);
-    vec3 N = normalize(normal.xyz);
+    vec3 N = normalize(mat3(Model[0].xyz, Model[1].xyz, Model[2].xyz) * normal.xyz);
     // leaves have no back
     if (dot(N, V) < 0.0) N = normalize(N + V * 0.6);
     vec4 c = color0 / 255.0;
     float day = 1.0 - Cfg.x * 0.93;
-    float open = normal.w;
+    float open = mix(normal.w, Wood.x, Wood.y);
     float lit = max(dot(N, SunDir) * 0.7 + 0.3, 0.0) * 0.95;
     vec3 sunc = lin(SunColor) * vec3(1.0, 0.955, 0.87) * 2.15 * day;
     vec3 blue = vec3(0.30, 0.42, 0.62) * mix(vec3(1.0), lin(FogColor) * 1.6, 0.4) * (0.13 + 0.87 * day);

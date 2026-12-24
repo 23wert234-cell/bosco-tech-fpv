@@ -14,6 +14,8 @@ const ZINC: [f32; 3] = [0.60, 0.62, 0.61];
 const GREEN: [f32; 3] = [0.38, 0.46, 0.42];
 const PALE: [f32; 3] = [0.70, 0.69, 0.64];
 
+mod town;
+
 pub const COURSES: &[Course] = &include!("quarry_courses.in");
 
 struct Bare;
@@ -35,8 +37,7 @@ impl Shape for Bare {
 
 pub(super) fn plan() -> Plan {
     let (fine, scene) = make();
-    let mut relief = Relief::load("Quarry_look_wide");
-    relief.near = Near::new(&relief, &Relief { w: 257, d: 257, x0: -128.0, z0: -128.0, cell: 1.0, h: fine, near: None }).map(Box::new);
+    let relief = Relief { w: 1025, d: 1025, x0: -HALF, z0: -HALF, cell: 1.0, h: fine, near: None };
     let mut b = Build::default();
     let mut of = std::collections::HashMap::new();
     for t in scene.kit.t.iter().filter(|t| t.solid) {
@@ -45,6 +46,28 @@ pub(super) fn plan() -> Plan {
             b.vert(v.position, v.normal.truncate(), Vec2::ZERO, super::Mat::Concrete)
         }));
         b.t.push(i);
+    }
+    for (i, t) in scene.ground.all().iter().flat_map(|g| g.lids.iter().flat_map(|l| l.tris(g))).enumerate() {
+        let n = b.v.len() as u32;
+        let _ = i;
+        for p in t {
+            b.vert(p, Vec3::Y, Vec2::ZERO, super::Mat::Concrete);
+        }
+        b.t.push([n, n + 1, n + 2]);
+    }
+    // trunks of the woods, three sides are enough
+    for (foot, h, _) in scene.kit.woods.iter().filter(|w| w.1 > 4.5) {
+        let n = b.v.len() as u32;
+        let r = 0.05 + h * 0.012;
+        for i in 0..3 {
+            let (s, c) = (i as f32 * 2.094).sin_cos();
+            b.vert(*foot + v3(c * r, -0.4, -s * r), Vec3::Y, Vec2::ZERO, super::Mat::Concrete);
+            b.vert(*foot + v3(c * r * 0.4, h * 0.72, -s * r * 0.4), Vec3::Y, Vec2::ZERO, super::Mat::Concrete);
+        }
+        for i in 0..3 {
+            let (a, c) = (n + i * 2, n + (i + 1) % 3 * 2);
+            b.t.extend([[a, c, c + 1], [a, c + 1, a + 1]]);
+        }
     }
     crate::look::enter(scene);
     Plan { relief, far: Relief { w: 2, d: 2, x0: -9.0, z0: -9.0, cell: 1.0, h: vec![0.0; 4], near: None }, half: HALF, shape: Box::new(Bare), voxel: 1.0, steep: f32::MAX, build: b, caves: Vec::new(), trees: Vec::new(), woods: Vec::new(), sights: Vec::new(), water: Vec::new(), stream: Vec::new(), stream_w: 0.0, pad: (vec2(-66.0, 18.0), vec2(0.0, -1.0)), map: Vec::new(), roofs: None }
@@ -55,11 +78,13 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
     let mut g = ground();
     let mut kit = Kit::new();
     works(&mut kit, &g);
+    town::build(&mut kit, &g);
+    tunnel(&mut kit, &g);
     railway(&mut kit, &g);
     yard(&mut kit, &g);
     plants(&mut kit, &mut g);
     kit.end();
-    let fine = (0..257 * 257).map(|k| g.h[k / 257 * 2 * (g.n + 1) + k % 257 * 2]).collect();
+    let fine = (0..1025 * 1025).map(|k| g.at((k % 1025) as f32 - HALF, (k / 1025) as f32 - HALF)).collect();
     (fine, Scene { kit, ground: g, sharp: (v3(-108.0, -1.0, -116.0), v3(98.0, 46.0, 76.0)) })
 }
 
@@ -81,7 +106,11 @@ fn ground() -> Ground {
     let near = Relief::load("Quarry_look");
     let n = near.w - 1;
     let (_, mut air) = picture("Quarry_look");
-    let mut g = Ground { lo: vec2(near.x0, near.z0), n, h: near.h, kind: vec![(GRAVEL, 0, 0); (n + 1) * (n + 1)], air: Vec::new(), wide: Vec::new(), wide_air: (0, Vec::new()) };
+    let mut land = land();
+    around(&mut land);
+    dig(&mut land);
+    let (wide, wide_air) = (std::mem::take(&mut land.wide), std::mem::take(&mut land.wide_air));
+    let mut g = Ground { lo: vec2(near.x0, near.z0), n, cell: 0.5, h: near.h, kind: vec![(GRAVEL, 0, 0); (n + 1) * (n + 1)], air: Vec::new(), air_n: 1024, under: Some(Box::new(land)), lids: Vec::new(), wide, wide_air };
     if n != 512 {
         return g;
     }
@@ -100,7 +129,7 @@ fn ground() -> Ground {
     // (under the heaps, before there are any)
     let bases = HEAPS.map(|(x, z, h)| g.at(x + h, z).min(g.at(x - h, z)).min(g.at(x, z + h)).min(g.at(x, z - h)));
     // its rim lies on the straight lines of the wide ground
-    let wide = Relief::load("Quarry_look_wide");
+    let wide = g.under.take().unwrap();
     for j in 0..=n {
         for i in 0..=n {
             let e = i.min(j).min(n - i).min(n - j) as f32;
@@ -111,6 +140,7 @@ fn ground() -> Ground {
             }
         }
     }
+    g.under = Some(wide);
     for j in 0..=n {
         for i in 0..=n {
             let k = j * (n + 1) + i;
@@ -135,6 +165,21 @@ fn ground() -> Ground {
                     g.kind[k].2 = g.kind[k].2.max((k2 * 255.0) as u8);
                     // level
                     g.h[k] = mix(g.h[k], g.at(px, pz) - 0.03, smooth(1.3, 0.8, d));
+                }
+            }
+        }
+    }
+    // its colours pass into those of the wide picture
+    if let Some(wide) = &g.under {
+        for k in 0..1024 * 1024 {
+            let (i, j) = (k % 1024, k / 1024);
+            let e = i.min(j).min(1023 - i).min(1023 - j) as f32;
+            if e < 72.0 {
+                let c = wide.colour(g.lo.x + (i as f32 + 0.5) * 0.25, g.lo.y + (j as f32 + 0.5) * 0.25);
+                let t = smooth(0.0, 72.0, e);
+                for (n, c) in c.into_iter().enumerate() {
+                    let a = &mut air[k * 4 + n];
+                    *a = mix(c, *a as f32, t) as u8;
                 }
             }
         }
@@ -167,30 +212,208 @@ fn ground() -> Ground {
         }
     }
     g.air = air;
-    g.wide_air = picture("Quarry_look_wide");
-    around(&mut g);
     g
+}
+
+/// The whole map in cells of a metre.
+fn land() -> Ground {
+    let r = Relief::load("Quarry_look_land");
+    let (air_n, air) = picture("Quarry_look_land");
+    let n = r.w - 1;
+    let mut g = Ground { lo: vec2(r.x0, r.z0), n, cell: r.cell, h: r.h, kind: vec![(GRAVEL, 0, 0); (n + 1) * (n + 1)], air, air_n, under: None, lids: Vec::new(), wide: Vec::new(), wide_air: picture("Quarry_look_wide") };
+    if n != 1024 || air_n != 1024 {
+        return g;
+    }
+    let wide = Relief::load("Quarry_look_wide");
+    for k in 0..g.h.len() {
+        let (i, j) = (k % (n + 1), k / (n + 1));
+        let e = i.min(j).min(n - i).min(n - j) as f32;
+        if e < 24.0 {
+            let (x, z) = (g.lo.x + i as f32, g.lo.y + j as f32);
+            g.h[k] = mix(line(&wide, x, z, HALF, 16.0), g.h[k], smooth(0.0, 24.0, e));
+        }
+    }
+    // machines stand on even ground, sloping as it does
+    for (x, z) in [(293.0, 226.0), (286.5, 219.0), (343.5, 238.0), (-31.0, 172.0), (-22.0, 140.0)] {
+        let y = g.at(x, z);
+        let (a, b) = ((g.at(x + 6.0, z) - g.at(x - 6.0, z)) / 12.0, (g.at(x, z + 6.0) - g.at(x, z - 6.0)) / 12.0);
+        for k in 0..g.h.len() {
+            let (u, w) = ((k % (n + 1)) as f32 + g.lo.x - x, (k / (n + 1)) as f32 + g.lo.y - z);
+            let d = u.hypot(w);
+            if d < 10.0 {
+                g.h[k] = mix(g.h[k], y + a * u + b * w, smooth(10.0, 6.0, d));
+            }
+        }
+    }
+    // level under the halls
+    for (x, z, yaw, a, b, ..) in town::HALLS {
+        let y = g.at(x, z);
+        let (s, c) = yaw.sin_cos();
+        for k in 0..g.h.len() {
+            let (u, w) = ((k % (n + 1)) as f32 + g.lo.x - x, (k / (n + 1)) as f32 + g.lo.y - z);
+            if u.abs().max(w.abs()) < 40.0 {
+                let (u, w) = (u * c - w * s, u * s + w * c);
+                let d = (u.abs() - a).max(w.abs() - b).max(0.0);
+                g.h[k] = mix(g.h[k], y - 0.06, smooth(9.0, 1.5, d));
+            }
+        }
+    }
+    for k in 0..g.h.len() {
+        let (i, j) = (k % (n + 1), k / (n + 1));
+        let (x, z) = (g.lo.x + i as f32, g.lo.y + j as f32);
+        let [r, gr, b] = g.colour(x, z);
+        let steep = 1.0 / g.normal(i, j, 1).y;
+        let green = smooth(3.0, 14.0, gr - (r + b) * 0.5);
+        let grey = smooth(17.0, 6.0, r - b) * smooth(175.0, 145.0, (r + gr + b) / 3.0);
+        g.kind[k] = if steep > 1.28 && green < 0.75 || steep > 1.55 {
+            (CLIFF, 255, 0)
+        } else if green > 0.3 {
+            (GRASS, (green * 255.0) as u8, 0)
+        } else if x < -212.0 {
+            // streets and car parks
+            (ASPHALT, (smooth(26.0, 14.0, r - b) * 255.0) as u8, 0)
+        } else {
+            // broken rock in the pit, trodden earth on its roads
+            let pit = smooth(-20.0, 20.0, x) * smooth(200.0, 170.0, (r + gr + b) / 3.0) * 0.75;
+            (GRAVEL, (grey.max(pit) * 255.0) as u8, 0)
+        };
+    }
+    g
+}
+
+/// The lorries' tunnel through the green bank between the yard and the pit:
+/// ends of its floor in x, their heights, its middle in z.
+const TUNNEL: (f32, f32, f32, f32, f32) = (-82.0, -28.0, -1.1, 6.2, 180.0);
+/// half its width inside, its height, how thick its walls are
+const BORE: (f32, f32, f32) = (3.7, 5.6, 0.5);
+
+fn tunnel_floor(x: f32) -> f32 {
+    let (a, b, ya, yb, _) = TUNNEL;
+    mix(ya, yb, ((x - a) / (b - a)).clamp(0.0, 1.0))
+}
+
+/// Cut its trench, and keep the ground over it as a lid.
+fn dig(g: &mut Ground) {
+    let (a, b, _, _, zc) = TUNNEL;
+    let half = 6usize;
+    let row = (zc - g.lo.y) as usize;
+    let (i0, i1) = ((a - g.lo.x) as usize, (b - g.lo.x) as usize);
+    let n = g.n + 1;
+    // where the bank is high enough over the roof
+    let high = |g: &Ground, i: usize| (row - half..=row + half).all(|j| g.h[j * n + i] > tunnel_floor(g.lo.x + i as f32) + BORE.1 + BORE.2 + 0.35);
+    let list: Vec<usize> = (i0..=i1).filter(|i| high(g, *i)).collect();
+    let (Some(&p), Some(&q)) = (list.first(), list.last()) else { return };
+    let h = (row - half..=row + half).flat_map(|j| (p..=q).map(move |i| (i, j))).map(|(i, j)| g.h[j * n + i]).collect();
+    g.lids.push(crate::look::Lid { from: (p, row - half), size: (q - p, 2 * half), h });
+    for i in i0 - 8..=i1 + 8 {
+        let x = g.lo.x + i as f32;
+        // it runs out level into the yards
+        let k = smooth(a - 8.0, a, x) * smooth(b + 8.0, b, x);
+        for j in row - 16..=row + 16 {
+            let d = (j as f32 - row as f32).abs();
+            let bank = (d - half as f32 + 1.0).max(0.0) * if i >= p && i <= q { 40.0 } else { 0.9 };
+            let y = tunnel_floor(x) + bank;
+            let o = &mut g.h[j * n + i];
+            if d <= half as f32 - 1.0 {
+                *o = mix(*o, y, k);
+            } else if i < p || i > q {
+                *o = o.min(mix(*o, y, k));
+            }
+            // driven bare, and the banks beside it are raw
+            let bare = smooth(8.0, 5.0, d) * smooth(a - 14.0, a - 4.0, x) * smooth(b + 14.0, b + 4.0, x);
+            if bare > 0.3 && (i < p || i > q) {
+                g.kind[j * n + i] = (GRAVEL, 170, 0);
+            }
+            if i < p || i > q {
+                let o = (j * g.air_n + i) * 4;
+                for (c, v) in [138.0, 131.0, 122.0].into_iter().enumerate() {
+                    let o = &mut g.air[o + c];
+                    *o = mix(*o as f32, v, bare) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Its walls, roof and portals.
+fn tunnel(k: &mut Kit, gr: &Ground) {
+    let Some(l) = gr.under.as_ref().and_then(|g| g.lids.first().map(|l| (g.lo.x + l.from.0 as f32, g.lo.x + (l.from.0 + l.size.0) as f32))) else { return };
+    let (w, h, t) = BORE;
+    let zc = TUNNEL.4;
+    k.thing("tunnel", Kind::Stands, &["tunnel"]);
+    k.foot = 2.0;
+    let grey = [0.60, 0.59, 0.55];
+    let (x0, x1) = (l.0 - 1.2, l.1 + 1.2);
+    let n = ((x1 - x0) / 4.0).ceil() as usize;
+    let f = |i: usize| mix(x0, x1, i as f32 / n as f32);
+    // chamfered above; seen from inside
+    let ring = [(w, -0.5), (w, h - 1.4), (w - 1.2, h), (1.2 - w, h), (-w, h - 1.4), (-w, -0.5)];
+    let outer = [(w + t, -0.5), (w + t, h + t), (-w - t, h + t), (-w - t, -0.5)];
+    for i in 0..n {
+        let (a, b) = (f(i), f(i + 1));
+        let (ya, yb) = (tunnel_floor(a), tunnel_floor(b));
+        let shade = 0.92 + 0.1 * dice(i as i32, 77);
+        k.paint(M::Concrete, grey.map(|c| c * shade));
+        for r in ring.windows(2) {
+            k.quad([v3(a, ya + r[0].1, zc + r[0].0), v3(a, ya + r[1].1, zc + r[1].0), v3(b, yb + r[1].1, zc + r[1].0), v3(b, yb + r[0].1, zc + r[0].0)]);
+        }
+        for r in outer.windows(2) {
+            k.quad([v3(b, yb + r[0].1, zc + r[0].0), v3(b, yb + r[1].1, zc + r[1].0), v3(a, ya + r[1].1, zc + r[1].0), v3(a, ya + r[0].1, zc + r[0].0)]);
+        }
+        // the lorries' floor
+        k.paint(M::Concrete, [0.44, 0.43, 0.41]);
+        k.quad([v3(a, ya + 0.03, zc + w), v3(b, yb + 0.03, zc + w), v3(b, yb + 0.03, zc - w), v3(a, ya + 0.03, zc - w)]);
+        // lamps and a cable along the roof
+        let m = (a + b) * 0.5;
+        let y = tunnel_floor(m) + h;
+        k.fine(1, |k| {
+            k.paint(M::Metal, [0.30, 0.31, 0.32]);
+            k.block(v3(m - 0.7, y - 0.13, zc - 0.13), v3(m + 0.7, y - 0.003, zc + 0.13), 0.01);
+            k.paint(M::Glass, [0.9, 0.9, 0.95]);
+            k.quad([v3(m - 0.65, y - 0.135, zc - 0.09), v3(m + 0.65, y - 0.135, zc - 0.09), v3(m + 0.65, y - 0.135, zc + 0.09), v3(m - 0.65, y - 0.135, zc + 0.09)]);
+            k.paint(M::Rubber, [0.12; 3]);
+            k.cone(v3(a, ya + h - 0.06, zc + 0.5), v3(b, yb + h - 0.06, zc + 0.5), 0.03, 0.03, 5, false);
+        });
+    }
+    // portals: a wall across, wings that hold the bank
+    let land = gr.under.as_ref().unwrap();
+    for (x, e) in [(l.0, -1.0f32), (l.1, 1.0)] {
+        let y = tunnel_floor(x);
+        let top = (-6..=6).map(|j| land.lids[0].at(land, x, zc + j as f32).unwrap_or(0.0)).fold(0.0, f32::max) + 0.45;
+        k.thing(format!("tunnel portal {x}"), Kind::Stands, &["tunnel"]);
+        k.foot = y;
+        k.paint(M::Concrete, [0.64, 0.63, 0.59]);
+        let (a, b) = (x + e * 1.2, x + e * 1.75);
+        let (a, b) = (a.min(b), a.max(b));
+        for s in [-1.0f32, 1.0] {
+            let z = |v: f32| zc + s * v;
+            k.block(v3(a, y - 0.8, z(w).min(z(8.2))), v3(b, top, z(w).max(z(8.2))), 0.04);
+            // lower and lower away from the bank
+            let q = [(x + e * 1.76, y - 0.8), (x + e * 9.0, y - 0.8 + (tunnel_floor(x + e * 9.0) - y)), (x + e * 9.0, tunnel_floor(x + e * 9.0) + 1.0), (x + e * 1.76, top - 1.2)];
+            k.within(Affine3A::from_translation(v3(0.0, 0.0, z(5.35))), |k| k.slab(&q, -0.22, 0.22));
+            k.paint(M::Metal, [0.80, 0.62, 0.10]);
+            k.wear = 0.4;
+            k.block(v3(a - 0.02, y + 0.1, z(w + 0.06).min(z(w + 0.3))), v3(b + 0.02, y + 1.6, z(w + 0.06).max(z(w + 0.3))), 0.0);
+            k.paint(M::Concrete, [0.64, 0.63, 0.59]);
+        }
+        k.block(v3(a, y + h - 0.02, zc - w), v3(b, top, zc + w), 0.04);
+        // between portal and lid
+        let (p, q) = (x.min(x + e * 1.2), x.max(x + e * 1.2));
+        k.block(v3(p - 0.02, y + h + t - 0.6, zc - 6.0), v3(q + 0.02, top - 0.5, zc + 6.0), 0.0);
+        // how high one may be
+        k.fine(0, |k| {
+            k.paint(M::Metal, [0.84, 0.84, 0.82]);
+            let f = x + e * 1.752;
+            k.block(v3(f.min(f + e * 0.03), y + h + 0.25, zc - 0.45), v3(f.max(f + e * 0.03), y + h + 1.0, zc + 0.45), 0.0);
+        });
+    }
 }
 
 /// The hillside and the mountains.
 fn around(g: &mut Ground) {
     let r = Relief::load("Quarry_look_wide");
     let f = Relief::load("Quarry_look_far");
-    // the finer squares end on the straight lines of the coarser ones
-    let line = |r: &Relief, x: f32, z: f32, half: f32, step: f32| {
-        let on = |v: f32| (v.abs() - half).abs() < 0.1;
-        if on(x) {
-            let a = (z / step).floor() * step;
-            mix(r.at(x, a), r.at(x, a + step), (z - a) / step)
-        } else if on(z) {
-            let a = (x / step).floor() * step;
-            mix(r.at(a, z), r.at(a + step, z), (x - a) / step)
-        } else {
-            r.at(x, z)
-        }
-    };
-    const W: f32 = 1024.0;
-    let south = 1408.0;
+    const W: f32 = 1280.0;
     let mut add = |lo: Vec2, n: usize, cell: f32, h: &dyn Fn(f32, f32) -> f32, hole: &dyn Fn(f32, f32) -> bool, far: bool| {
         let (mut v, mut t) = (Vec::new(), Vec::new());
         for j in 0..=n {
@@ -211,8 +434,8 @@ fn around(g: &mut Ground) {
                     m(m(wood, open, flat.max(smooth(0.72, 0.8, k) * 0.7)), bare, high)
                 };
                 let mut q = Vertex::new2(v3(x, y, z), Vec2::ZERO, Color::new(c[0], c[1], c[2], 1.0));
-                let edge = (W - x.abs()).min(z + 528.0).min(1460.0 - z);
-                q.normal = nr.extend(if far { 0.0 } else { smooth(0.0, 90.0, edge) });
+                let edge = W - x.abs().max(z.abs());
+                q.normal = nr.extend(if far { 0.0 } else { smooth(0.0, 200.0, edge) });
                 v.push(q);
             }
         }
@@ -230,20 +453,28 @@ fn around(g: &mut Ground) {
             g.wide.push((v, t));
         }
     };
-    for k in 0..36 {
-        let lo = vec2((k % 6) as f32, (k / 6) as f32) * 128.0 - 384.0;
-        add(lo, 16, 8.0, &|x, z| line(&r, x, z, 384.0, 16.0), &|x, z| x.abs().max(z.abs()) < 128.0, false);
-    }
-    for k in 0..64 {
-        let lo = vec2((k % 8) as f32, (k / 8) as f32) * 256.0 + vec2(-W, -512.0);
-        if lo.y < south - 1.0 {
-            add(lo, 16, 16.0, &|x, z| if x.abs() > W - 1.0 || z < -511.0 || z > south - 1.0 { r.at(x, z).min(f.at(x, z)) } else { r.at(x, z) }, &|x, z| x.abs().max(z.abs()) < 384.0 || z > south, false);
-        }
+    for k in 0..100 {
+        let lo = vec2((k % 10) as f32, (k / 10) as f32) * 256.0 - W;
+        add(lo, 16, 16.0, &|x, z| if x.abs().max(z.abs()) > W - 1.0 { r.at(x, z).min(f.at(x, z)) } else { r.at(x, z) }, &|x, z| x.abs().max(z.abs()) < HALF, false);
     }
     for k in 0..64 {
         let lo = vec2((k % 8) as f32, (k / 8) as f32) * 3600.0 - 14400.0;
         // it dips under the finer land
-        add(lo, 30, 120.0, &|x, z| f.at(x, z) - 60.0 * smooth(130.0, 0.0, (x.abs() - W).max(-512.0 - z).max(z - south)), &|x, z| x.abs() < W - 130.0 && z > -390.0 && z < south - 130.0, true);
+        add(lo, 30, 120.0, &|x, z| f.at(x, z) - 60.0 * smooth(130.0, 0.0, x.abs().max(z.abs()) - W), &|x, z| x.abs().max(z.abs()) < W - 130.0, true);
+    }
+}
+
+/// Height on the straight lines of the coarser ground that begins at `half`.
+fn line(r: &Relief, x: f32, z: f32, half: f32, step: f32) -> f32 {
+    let on = |v: f32| (v.abs() - half).abs() < 0.1;
+    if on(x) {
+        let a = (z / step).floor() * step;
+        mix(r.at(x, a), r.at(x, a + step), (z - a) / step)
+    } else if on(z) {
+        let a = (x / step).floor() * step;
+        mix(r.at(a, z), r.at(a + step, z), (x - a) / step)
+    } else {
+        r.at(x, z)
     }
 }
 
@@ -736,10 +967,11 @@ fn works(k: &mut Kit, gr: &Ground) {
 // ---- rails ----
 
 fn railway(k: &mut Kit, gr: &Ground) {
-    let on = [vec2(-35.4, -127.0), vec2(-35.6, -110.0), vec2(-36.0, -94.0), vec2(-37.4, -78.0), vec2(-39.4, -64.0), vec2(-42.0, -52.0), vec2(-44.6, -42.0)];
+    let on = [vec2(-215.0, -376.0), vec2(-202.0, -367.0), vec2(-188.0, -359.0), vec2(-173.0, -350.6), vec2(-147.0, -335.0), vec2(-126.0, -323.0), vec2(-108.5, -311.0), vec2(-91.0, -295.0), vec2(-77.4, -280.0), vec2(-67.0, -264.0), vec2(-55.0, -245.0), vec2(-46.0, -224.0), vec2(-40.0, -205.0), vec2(-35.8, -177.0), vec2(-35.2, -150.0), vec2(-35.4, -127.0), vec2(-35.6, -110.0), vec2(-36.0, -94.0), vec2(-37.4, -78.0), vec2(-39.4, -64.0), vec2(-42.0, -52.0), vec2(-44.6, -42.0)];
     let mut line: Vec<Vec3> = Vec::new();
+    let on: Vec<Vec2> = town::smooth_line(&on.map(|p| v3(p.x, 0.0, p.y)), 4.0).iter().map(|p| vec2(p.x, p.z)).collect();
     for w in resample(&on, 4.0) {
-        let y = gr.at(w.x, w.y).min(0.35).max(0.0);
+        let y = if w.y > -130.0 { gr.at(w.x, w.y).min(0.35).max(0.0) } else { gr.at(w.x, w.y) };
         line.push(v3(w.x, y, w.y));
     }
     // even, as a track is
@@ -770,10 +1002,11 @@ fn railway(k: &mut Kit, gr: &Ground) {
     let (p, yaw) = set(17.0, 1.5);
     k.thing("shunter", Kind::Held, &["track", "wagon 0"]);
     shunter(k, p, yaw);
-    for i in 0..5 {
+    // a second string waits in the bend
+    for i in (0..5).chain(15..21) {
         let (p, yaw) = set(27.2 + i as f32 * 12.5, 3.9);
         k.thing(format!("wagon {i}"), Kind::Held, &["track", "wagon", "shunter"]);
-        wagon(k, p, yaw, if i == 3 { [0.40, 0.33, 0.28] } else { [0.33, 0.44, 0.37] }, [0.75, 0.6, 0.0, 0.8, 0.5][i]);
+        wagon(k, p, yaw, if i == 3 { [0.40, 0.33, 0.28] } else { [0.33, 0.44, 0.37] }, [0.75, 0.6, 0.0, 0.8, 0.5][i % 5]);
     }
     let (p, d) = at(0.6);
     k.thing("buffer stop", Kind::Stands, &["track"]);
@@ -801,13 +1034,24 @@ fn yard(k: &mut Kit, gr: &Ground) {
         Affine3A::from_mat3_translation(m, (f + r) * 0.5)
     };
     type Machine<'a> = (&'a str, (f32, f32), f32, (f32, f32), &'a dyn Fn(&mut Kit));
-    let list: [Machine; 7] = [
+    let list: [Machine; 18] = [
         ("loader", (-75.5, 34.0), 1.15, (1.65, 1.1), &|k| loader(k, Vec3::ZERO, 0.0)),
         ("tipper yard", (-61.5, -16.5), 2.75, (3.2, 1.0), &|k| tipper(k, Vec3::ZERO, 0.0, [0.80, 0.80, 0.78], true)),
         ("tipper wait", (-46.0, -20.0), 2.95, (3.2, 1.0), &|k| tipper(k, Vec3::ZERO, 0.0, [0.55, 0.13, 0.10], false)),
         ("tipper bench", (72.0, 11.0), 1.45, (3.2, 1.0), &|k| tipper(k, Vec3::ZERO, 0.0, [0.80, 0.80, 0.78], true)),
         ("digger", (-21.0, 31.0), -0.7, (1.7, 1.1), &|k| digger(k, Vec3::ZERO, 0.0, 0.5, [0.16, 0.50, 0.46])),
         ("loader heap", (-59.0, -56.2), 2.5, (1.65, 1.1), &|k| loader(k, Vec3::ZERO, 0.0)),
+        ("dumper face", (293.0, 226.0), 1.1, (2.2, 1.5), &|k| dumper(k, false)),
+        ("digger face", (286.5, 219.0), 0.75, (1.7, 1.1), &|k| digger(k, Vec3::ZERO, 0.0, 0.5, crate::look::parts::YELLOW)),
+        ("dumper road", (343.5, 238.0), 1.95, (2.2, 1.5), &|k| dumper(k, true)),
+        ("dumper foot", (-31.0, 172.0), 1.5, (2.2, 1.5), &|k| dumper(k, true)),
+        ("loader pit", (-22.0, 140.0), 0.4, (1.65, 1.1), &|k| loader(k, Vec3::ZERO, 0.0)),
+        ("tipper way", (-141.0, 157.0), 1.2, (3.2, 1.0), &|k| tipper(k, Vec3::ZERO, 0.0, [0.16, 0.30, 0.46], true)),
+        ("tipper heap", (-158.0, 186.0), 0.35, (3.2, 1.0), &|k| tipper(k, Vec3::ZERO, 0.0, [0.80, 0.80, 0.78], false)),
+        ("digger heap", (-133.0, 203.0), 2.2, (1.7, 1.1), &|k| digger(k, Vec3::ZERO, 0.0, 0.3, crate::look::parts::YELLOW)),
+        ("loader north", (-160.0, -300.0), 0.9, (1.65, 1.1), &|k| loader(k, Vec3::ZERO, 0.0)),
+        ("tipper plant", (-94.0, -196.0), 1.9, (3.2, 1.0), &|k| tipper(k, Vec3::ZERO, 0.0, [0.80, 0.80, 0.78], false)),
+        ("tipper gate", (-196.0, -28.0), 0.05, (3.2, 1.0), &|k| tipper(k, Vec3::ZERO, 0.0, [0.55, 0.13, 0.10], true)),
         ("digger bench", (74.0, -14.5), 2.9, (1.7, 1.1), &|k| digger(k, Vec3::ZERO, 0.0, -0.4, crate::look::parts::YELLOW)),
     ];
     for (name, (x, z), yaw, (l, w), f) in list {
@@ -929,37 +1173,48 @@ fn machine(k: &mut Kit, at: Affine3A, f: &dyn Fn(&mut Kit)) {
 
 fn plants(k: &mut Kit, g: &mut Ground) {
     let j = read_json("Quarry_look");
-    let r = Relief::load("Quarry_look_wide");
-    // boxes around everything built
-    let mut full: Vec<(Vec3, Vec3)> = Vec::new();
+    // boxes around everything built, by squares of 8 m
+    let mut full: std::collections::HashMap<(i32, i32), Vec<(Vec3, Vec3)>> = Default::default();
     k.end();
+    let cell = |v: f32| (v / 8.0).floor() as i32;
     for t in &k.things {
+        if t.kind == Kind::Grows {
+            continue;
+        }
         // long slanted things in pieces
-        for c in k.t[t.from..t.to].chunks(256) {
+        for c in k.t[t.from..t.to].chunks(if t.to - t.from > 6000 { 64 } else { 256 }) {
             let b = c.iter().flat_map(|t| t.i).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, i| (b.0.min(k.v[i as usize].position), b.1.max(k.v[i as usize].position)));
-            full.push(b);
+            for x in cell(b.0.x - 7.0)..=cell(b.1.x + 7.0) {
+                for z in cell(b.0.z - 7.0)..=cell(b.1.z + 7.0) {
+                    full.entry((x, z)).or_default().push(b);
+                }
+            }
         }
     }
-    let free = |p: Vec3, r: f32, h: f32| full.iter().all(|(a, b)| p.x < a.x - r || p.x > b.x + r || p.z < a.z - r || p.z > b.z + r || p.y + h < a.y - 0.5 || p.y > b.y + 0.5);
+    let free = |p: Vec3, r: f32, h: f32| full.get(&(cell(p.x), cell(p.z))).is_none_or(|l| l.iter().all(|(a, b)| p.x < a.x - r || p.x > b.x + r || p.z < a.z - r || p.z > b.z + r || p.y + h < a.y - 0.5 || p.y > b.y + 0.5));
     k.thing("trees", Kind::Grows, &[]);
     let list = floats(&j["trees"]);
+    let wide = Relief::load("Quarry_look_wide");
     for (i, t) in list.chunks_exact(3).enumerate() {
-        let (x, z, h) = (t[0], t[1], t[2]);
-        let inside = x.abs().max(z.abs()) < 127.0;
-        let y = if inside { g.at(x, z) } else { r.at(x, z) };
-        let foot = v3(x, y, z);
+        let (x, z, h) = (t[0] / 2.0 - 600.0, t[1] / 2.0 - 600.0, t[2] / 6.0);
+        let own = x.abs().max(z.abs()) < 127.0;
+        let inside = x.abs().max(z.abs()) < HALF - 1.0;
+        let foot = v3(x, if inside { g.at(x, z) } else { wide.at(x, z) }, z);
         if inside {
-            let q = ((z - g.lo.y) * 2.0) as usize * (g.n + 1) + ((x - g.lo.x) * 2.0) as usize;
-            // stray points over stone and machines are no trees
-            if g.kind[q].0 != GRASS && h < 12.0 && x < 50.0 || !free(foot, (h * 0.24).max(0.6), h) {
+            let q = g.of(x, z);
+            let kind = q.kind[q.index(x, z).0].0;
+            // stray points over stone, wires and machines are no trees
+            if kind != GRASS && h < 12.0 && x < 50.0 || !free(foot, (h * 0.24).clamp(0.6, 6.0), h) {
+                continue;
+            }
+            if (z - TUNNEL.4).abs() < 9.0 && x > TUNNEL.0 - 12.0 && x < TUNNEL.1 + 4.0 {
                 continue;
             }
         }
-        let near = x.abs().max(z.abs()) < 170.0;
-        if !near && h < 3.0 && i % 3 != 0 {
+        if !own && h < 3.0 && i % 2 != 0 {
             continue;
         }
-        tree(k, foot, h.max(1.2), i as i32, near);
+        tree(k, foot, h.max(1.2), i as i32, own);
     }
     k.thing("tufts", Kind::Grows, &[]);
     k.at = Affine3A::IDENTITY;
@@ -995,8 +1250,7 @@ fn plants(k: &mut Kit, g: &mut Ground) {
             };
             let t = 0.85 + 0.3 * dice(s, 46);
             // as green as the ground it stands on
-            let a = (((z - g.lo.y) * 4.0) as usize).min(1023) * 1024 + (((x - g.lo.x) * 4.0) as usize).min(1023);
-            let c = [0, 1, 2].map(|c| (g.air[a * 4 + c] as f32 / 255.0).powi(2));
+            let c = g.colour(x, z).map(|c| (c / 255.0).powi(2));
             let m = 0.72 * t / c[1].max(0.05);
             let m = if cell == 7 || cell == 13 { m * 0.75 } else { m };
             let tint = [(c[0] * m * 1.15).clamp(0.4, 0.95), 0.72 * t, (c[2] * m).clamp(0.25, 0.7)];

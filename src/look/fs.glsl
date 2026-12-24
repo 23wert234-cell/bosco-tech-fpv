@@ -20,6 +20,8 @@ uniform vec3 SunColor;
 uniform vec4 SunS;
 uniform vec4 SunT;
 uniform vec4 SunD;
+// the wide one below it: its scale against the first, where it begins
+uniform vec4 SunF;
 // night, time, dots of the shadow picture
 uniform vec4 Cfg;
 #ifdef FARGROUND
@@ -30,20 +32,28 @@ uniform sampler2D TexB;
 // first one: brightness, normal, roughness)
 uniform sampler2D Map;
 uniform sampler2D TexB;
-// low corner and size of the map, mean brightness of both materials
+// low corner and size of the square, which half of the map is its own;
+// mean brightness of both materials
 uniform vec4 Area;
 uniform vec4 Mean;
 #endif
 
 float sunlit(vec3 p) {
     vec2 g = vec2(dot(p, SunS.xyz) + SunS.w, dot(p, SunT.xyz) + SunT.w);
-    if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) return -1.0;
     float z = dot(p, SunD.xyz) + SunD.w;
+    vec2 px = vec2(1.0, 0.5) / Cfg.z;
+    float low = 0.0;
+    if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) {
+        g = (g - vec2(SunS.w, SunT.w)) * SunF.x + SunF.yz;
+        if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) return -1.0;
+        z = (z - SunD.w) * 0.25 + SunF.w + 0.30;
+        low = Cfg.z;
+    }
     g -= 0.5;
     vec2 f = fract(g);
-    g = floor(g) + 0.5;
+    g = floor(g) + vec2(0.5, 0.5 + low);
 #if defined(LOW) || defined(FLAT)
-    vec4 a = texture2D(Shade, (g + vec2(0.0, step(0.5, f.y))) / Cfg.z);
+    vec4 a = texture2D(Shade, (g + vec2(0.0, step(0.5, f.y))) * px);
     vec2 h = vec2(a.x * 255.0 + a.y, a.z * 255.0 + a.w);
 #ifdef LOW
     // (its dots are twice as large)
@@ -53,8 +63,8 @@ float sunlit(vec3 p) {
 #endif
     return mix(l.x, l.y, f.x);
 #else
-    vec4 a = texture2D(Shade, g / Cfg.z);
-    vec4 b = texture2D(Shade, (g + vec2(0.0, 1.0)) / Cfg.z);
+    vec4 a = texture2D(Shade, g * px);
+    vec4 b = texture2D(Shade, (g + vec2(0.0, 1.0)) * px);
     vec4 h = vec4(a.x * 255.0 + a.y, a.z * 255.0 + a.w, b.x * 255.0 + b.y, b.z * 255.0 + b.w);
     vec4 l = clamp((vec4(z) - h) * 6.0 + 1.0, 0.0, 1.0);
     return mix(mix(l.x, l.y, f.x), mix(l.z, l.w, f.x), f.y);
@@ -125,7 +135,8 @@ void main() {
 
 #ifdef GROUND
     vec2 q = wpos.xz;
-    vec4 g = texture2D(Map, (q - Area.xy) / Area.z);
+    vec2 at = clamp((q - Area.xy) / Area.z, 0.0005, 0.9995);
+    vec4 g = texture2D(Map, vec2((at.x + Area.w) * 0.5, at.y));
     vec3 air = lin(g.rgb) * 0.56;
     sky = g.a;
     // large spots, worked out for every corner
@@ -136,6 +147,8 @@ void main() {
     // seen from the side the wall faces
     vec2 pa = vec2(mix(q.x, q.y, step(abs(N.z), abs(N.x))), -wpos.y);
     // beds of stone: larger and tilted
+    // (from above where it is hardly steep)
+    pa = mix(pa, q, step(0.74, N.y));
     pa = vec2(pa.x + pa.y * 0.18, pa.y - pa.x * 0.18) * 0.19;
     vec4 m = texture2D(TexB, pa * 0.23 + 0.4);
     vec2 nb = (m.gb - 0.5) * 1.6;
@@ -198,8 +211,10 @@ void main() {
 #endif
 
 #ifdef FARGROUND
-    vec4 g = texture2D(Texture, (wpos.xz - vec2(-1024.0, -528.0)) / 2048.0);
+    vec4 g = texture2D(Texture, wpos.xz / 2560.0 + 0.5);
     c = lin(mix(color.rgb, g.rgb, v_nrm.w)) * 0.50;
+    // meadows shade themselves
+    c *= mix(vec3(1.0), vec3(0.80, 0.74, 0.70), clamp((g.g - (g.r + g.b) * 0.5) * 9.0, 0.0, 1.0) * v_nrm.w);
     // beds of stone where it is steep, loose stones where it isn't
     vec3 A = abs(N);
     float steep = smoothstep(0.95, 0.82, N.y);
@@ -250,6 +265,10 @@ void main() {
 #ifdef GROUND
     col += env * vec3(0.92, 0.93, 0.95) * fr * pool * 0.9;
 #endif
+#endif
+#ifdef WET
+    // the sky in the puddles, nothing else
+    col += mix(lin(FogColor), blue * 1.3, 0.35) * day * (0.05 + 0.85 * pow(1.0 - max(V.y, 0.0), 5.0)) * pool * 0.9;
 #endif
 #ifdef GLASS
     // somebody works late

@@ -237,12 +237,14 @@ impl Near {
 impl Relief {
     /// The format is described in tools/places_data.py.
     fn decode(b: &[u8]) -> Option<Relief> {
-        if b.len() < 28 || &b[..4] != b"PLH1" {
+        if b.len() < 28 || !matches!(&b[..4], b"PLH1" | b"PLH2") {
             return None;
         }
         let f = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
         let (w, d) = (u16::from_le_bytes([b[4], b[5]]) as usize, u16::from_le_bytes([b[6], b[7]]) as usize);
         let (base, step) = (f(20), f(24));
+        // the second kind is a grey picture: lower bytes of the numbers, below them the upper ones
+        let grey = if &b[..4] == b"PLH2" { Some(Image::from_file_with_format(&b[28..], Some(ImageFormat::Png)).ok().filter(|i| i.bytes.len() == w * d * 8)?.bytes) } else { None };
         let mut at = 28;
         let mut var = || {
             let (mut v, mut s) = (0u32, 0);
@@ -260,7 +262,11 @@ impl Relief {
         let mut zeros = 0;
         for j in 0..d {
             for i in 0..w {
-                let v = if zeros > 0 {
+                let v = if let Some(p) = &grey {
+                    let k = j * w + i;
+                    let v = p[k * 4] as u32 | (p[(k + w * d) * 4] as u32) << 8;
+                    (v >> 1) as i32 ^ -((v & 1) as i32)
+                } else if zeros > 0 {
                     zeros -= 1;
                     0
                 } else {

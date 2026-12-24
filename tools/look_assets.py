@@ -43,10 +43,16 @@ def pic(p, mode="RGB"):
 for name, src, size, crack in [
     ("gravel", "gravel_stones", 1024, 0.7), ("dirt", "brown_mud_rocks_01", 1024, 0.6), ("grass", "leafy_grass", 1024, 0.6),
     ("rock", "rock_face_03", 1024, 0.8), ("concrete", "concrete_wall_009", 1024, 0.4), ("sheet", "box_profile_metal_sheet", 512, 0.5),
-    ("metal", "rusty_metal_04", 1024, 0.4), ("asphalt", "asphalt_02", 512, 0.6),
+    ("metal", "rusty_metal_04", 1024, 0.4), ("asphalt", "Asphalt015", 512, 0.6),
 ]:
     d = SRC / "cc0_tex"
-    c, n, arm = pic(d / f"{src}_c.jpg"), pic(d / f"{src}_n.jpg"), pic(d / f"{src}_a.jpg")
+    if src.startswith("Asphalt"):
+        # (ambientCG has roughness by itself, and no cracks here)
+        d = SRC / f"acg_{src}" / f"{src}_1K-JPG"
+        c, n, r = pic(f"{d}_Color.jpg"), pic(f"{d}_NormalGL.jpg"), pic(f"{d}_Roughness.jpg")
+        arm = np.dstack([np.full(r.shape[:2], 255.0), r[..., 0], r[..., 0]])
+    else:
+        c, n, arm = pic(d / f"{src}_c.jpg"), pic(d / f"{src}_n.jpg"), pic(d / f"{src}_a.jpg")
     c *= (1 - crack + crack * arm[..., :1] / 255)
     if name == "sheet":
         # grey, to be painted in any colour

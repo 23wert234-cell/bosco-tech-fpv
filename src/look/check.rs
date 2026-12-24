@@ -79,7 +79,7 @@ pub fn faults(k: &Kit, ground: impl Fn(f32, f32) -> f32) -> Vec<String> {
     let mut out = Vec::new();
     let mut faces = Vec::new();
     for (i, thing) in k.things.iter().enumerate().filter(|t| t.1.kind != Kind::Grows) {
-        let mut turned = 0;
+        let (mut turned, mut place) = (0, Vec3::ZERO);
         for t in k.t[thing.from..thing.to].iter().filter(|t| !t.plain) {
             if t.mat == Mat::Plants {
                 continue;
@@ -94,11 +94,12 @@ pub fn faults(k: &Kit, ground: impl Fn(f32, f32) -> f32) -> Vec<String> {
             // (the scans bring their own)
             if t.mat != Mat::Props && v.iter().map(|v| v.normal.truncate()).sum::<Vec3>().dot(n) < -0.2 {
                 turned += 1;
+                place = p[0];
             }
             faces.push(Face { p, n, thing: i, mat: t.mat });
         }
         if turned > 0 {
-            out.push(format!("{}: {turned} faces are inside out", thing.name));
+            out.push(format!("{}: {turned} faces are inside out at {place:.2}", thing.name));
         }
     }
     let joined = |a: usize, b: usize| {
@@ -204,12 +205,13 @@ pub fn faults(k: &Kit, ground: impl Fn(f32, f32) -> f32) -> Vec<String> {
         let over = |m: fn(Mat) -> bool| k.t[t.from..t.to].iter().filter(|t| m(t.mat)).flat_map(|t| t.i).map(|i| k.v[i as usize].position).map(|p| (p.y - ground(p.x, p.z), p)).min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((low, at)) = over(|m| m != Mat::Plants) else { continue };
         match t.kind {
+            // (a house may be built into a slope)
             Kind::Stands => {
                 if low > 0.03 {
                     out.push(format!("{} floats {low:.2} m over the ground at {at:.1}", t.name));
                 }
                 for (m, most) in [((|m| m == Mat::Rubber) as fn(Mat) -> bool, 0.16), (|m| matches!(m, Mat::Metal | Mat::Glass | Mat::Sheet), 0.35)] {
-                    if let Some((d, at)) = over(m).filter(|o| o.0 < -most) {
+                    if let Some((d, at)) = over(m).filter(|o| o.0 < -most && !t.name.starts_with("house")) {
                         out.push(format!("{} is sunk {:.2} m into the ground at {at:.1}", t.name, -d));
                     }
                 }
