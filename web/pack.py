@@ -31,14 +31,12 @@ def world_files():
 
 
 def sound(path):
-    """The browser decodes FLAC on its own (same samples, so loops still fit);
-    only the long menu track is lossy."""
+    """Use lossless browser decoding for all loops, including the menu track."""
     if not FFMPEG:
         return path.read_bytes(), "wav"
-    long = path.stat().st_size > 8_000_000
-    codec = ["-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3"] if long else ["-c:a", "flac", "-compression_level", "12", "-f", "flac"]
+    codec = ["-c:a", "flac", "-compression_level", "12", "-f", "flac"]
     out = subprocess.run([FFMPEG, "-v", "error", "-i", str(path), "-map_metadata", "-1", *codec, "-"], check=True, stdout=subprocess.PIPE).stdout
-    return (out, "mp3" if long else "flac") if len(out) < path.stat().st_size else (path.read_bytes(), "wav")
+    return (out, "flac") if len(out) < path.stat().st_size else (path.read_bytes(), "wav")
 
 
 def put(name, data, squeeze):
