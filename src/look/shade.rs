@@ -79,7 +79,7 @@ impl Sky {
         for t in &k.t {
             let r = k.reach[t.reach as usize];
             let far = r.0 > 0.0 && !(r.1 == f32::MAX && t.mat == Mat::Plants);
-            if far || r.1 < 70.0 || t.mat == Mat::Glass {
+            if far || r.1 < 55.0 || t.mat == Mat::Glass {
                 continue;
             }
             let p = t.i.map(|i| k.v[i as usize].position);
@@ -100,7 +100,7 @@ impl Sky {
                 tris.push([q[2], q[1], q[3]]);
             }
         }
-        let a = picture("plants_a");
+        let a = picture(dir(), "plants_a");
         let at = k.v.iter().map(|v| (v.position, v.normal.truncate(), false)).collect();
         let n = g.n * 2;
         let spots = (0..n * n).map(|k| {

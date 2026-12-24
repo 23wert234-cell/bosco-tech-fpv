@@ -136,9 +136,9 @@ pub fn files() -> Vec<String> {
     f
 }
 
-fn picture(name: &str) -> Image {
+fn picture(dir: &str, name: &str) -> Image {
     // (a browser may only have those of the other quality)
-    let read = [dir(), "assets/look", "assets/look/low"].iter().find_map(|d| std::fs::read(format!("{d}/{name}.jpg")).ok()).and_then(|b| jpeg::decode(&b));
+    let read = [dir, "assets/look", "assets/look/low"].iter().find_map(|d| std::fs::read(format!("{d}/{name}.jpg")).ok()).and_then(|b| jpeg::decode(&b));
     let Some((w, h, bytes)) = read else {
         eprintln!("look: no picture {name}");
         return Image::gen_image_color(4, 4, GRAY);
@@ -195,6 +195,12 @@ impl Look {
         eprintln!("look: light {:.2} s", t0.elapsed().as_secs_f32());
         let size = img.width as f32;
         let mut keep: Vec<Texture2D> = Vec::new();
+        // unpacking them takes longest, so all cores do it
+        let names: Vec<&str> = DRAWN.iter().flat_map(|d| [d.1, d.2]).filter(|n| !n.is_empty() && *n != "plants").chain(["plants_c", "plants_a", "grass_c", "grass_n", "asphalt_c", "asphalt_n"]).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let dir = dir();
+        let read = places::spread(&names, |n| picture(dir, n));
+        let pictures: std::collections::HashMap<&str, Image> = names.into_iter().zip(read).collect();
+        let picture = |n: &str| pictures.get(n).cloned().unwrap_or_else(|| picture(dir, n));
         let mut named: std::collections::HashMap<String, Texture2D> = Default::default();
         let mut get = |n: &str, keep: &mut Vec<Texture2D>| {
             named
@@ -216,7 +222,7 @@ impl Look {
                         picture(n)
                     };
                     let t = upload(&img, !n.starts_with("p"));
-                    if n == "plants" {
+                    if n == "plants" || low {
                         // nobody sees the steps between its sizes, and leaves cover each other many times
                         use macroquad::miniquad::MipmapFilterMode;
                         unsafe { get_internal_gl() }.quad_context.texture_set_filter(t.raw_miniquad_id(), FilterMode::Linear, MipmapFilterMode::Nearest);
@@ -341,7 +347,7 @@ impl Look {
             }
             let r = s.kit.reach[order[from].1 as usize];
             let (_, reach, x, z, _) = order[from];
-            add(v, t, r.0, r.1, order[from].0, match reach { 3..=5 => Some((0, x, z)), 7..=9 => Some((1, x, z)), _ => None });
+            add(v, t, r.0, r.1, order[from].0, match reach { 3..=5 => Some((0, x, z)), 7..=9 => Some((1, x, z)), 10..=12 => Some((3, x, z)), _ => None });
         }
         // the ground, block by block in three sizes
         let g = &s.ground;
@@ -375,7 +381,7 @@ impl Look {
         for bj in 0..blocks {
             for bi in 0..blocks {
                 let most = kinds[bj * blocks + bi];
-                for (l, step, near, far) in [(0usize, 1usize, 0.0f32, 55.0f32), (1, 2, 55.0, 150.0), (2, 4, 150.0, f32::MAX)] {
+                for (l, step, near, far) in [(0usize, 1usize, 0.0f32, 45.0f32), (1, 2, 45.0, 150.0), (2, 4, 150.0, f32::MAX)] {
                     let m = BLOCK / step;
                     let mut v = Vec::with_capacity((m + 1) * (m + 1) + 4 * m + 4);
                     for j in 0..=m {
@@ -410,7 +416,7 @@ impl Look {
                     let low = LOW.with(|l| l.get());
                     let wet = v.iter().any(|c| c.color[2] > 0);
                     let mat = match (l > 0 || low, most == CLIFF) {
-                        (false, _) if wet => MATS + most as usize * 4 + 3,
+                        _ if wet && l == 0 => MATS + most as usize * 4 + 3,
                         (flat, true) => MATS + 12 + 2 * flat as usize,
                         (flat, false) if part(&|a| a < 8) => MATS + 16 + flat as usize,
                         (true, _) => MATS + most as usize * 4 + 2,
@@ -454,7 +460,7 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
         let mut seen: Vec<(bool, f32, &Piece)> = look
             .parts
             .iter()
-            .map(|p| (p.mat == Mat::Plants as usize, cam.distance(cam.clamp(p.by.0, p.by.1)) / if low { 0.6 * reach.min(1.0) } else { reach.min(1.35) }, p))
+            .map(|p| (p.mat == Mat::Plants as usize, cam.distance(cam.clamp(p.by.0, p.by.1)) / if low { reach.min(1.0) * if p.mat == Mat::Plants as usize { 0.4 } else { 0.6 } } else { reach.min(1.35) }, p))
             .filter(|(_, d, p)| *d >= p.near && *d < p.far && sees(p.lo, p.hi))
             .collect();
         // near ones first, they hide the rest; what has holes last

@@ -45,7 +45,12 @@ float sunlit(vec3 p) {
 #if defined(LOW) || defined(FLAT)
     vec4 a = texture2D(Shade, (g + vec2(0.0, step(0.5, f.y))) / Cfg.z);
     vec2 h = vec2(a.x * 255.0 + a.y, a.z * 255.0 + a.w);
+#ifdef LOW
+    // (its dots are twice as large)
+    vec2 l = step(h, vec2(z + 0.45));
+#else
     vec2 l = step(h, vec2(z + 0.08));
+#endif
     return mix(l.x, l.y, f.x);
 #else
     vec4 a = texture2D(Shade, g / Cfg.z);
@@ -100,9 +105,15 @@ void main() {
 #else
     c = lin(t / MEAN) * lin(color.rgb);
     // rain runs down in stripes, dust of the yard splashes up
+#ifndef LOW
     vec4 run = texture2D(Nrm, vec2(uv.x * 0.31, uv.y * 0.017 + 0.4));
+#endif
     float wall = 1.0 - smoothstep(0.35, 0.7, abs(N.y));
+#ifdef LOW
+    float dirt = 0.0;
+#else
     float dirt = smoothstep(RUN, RUN + 0.16, run.b + (big.b - 0.6) * 0.5) * STREAK * wall;
+#endif
     c *= mix(vec3(1.0), vec3(0.36, 0.30, 0.23), dirt);
     float dust = exp(-max(foot, 0.0) * 1.1) * (0.45 + 0.75 * big.b) * wall;
     // what lies flat collects it
@@ -203,6 +214,10 @@ void main() {
     T = vec3(1.0, 0.0, 0.0);
 #endif
 
+#if defined(LOW) && defined(GROUND) && !defined(CLIFF)
+    // as smooth as the squares without water beside it
+    bend = vec2(0.0);
+#endif
     vec3 B = cross(N, T);
     vec3 M = normalize(N + (T * bend.x + B * bend.y) * close * BUMP);
 #ifdef FARGROUND

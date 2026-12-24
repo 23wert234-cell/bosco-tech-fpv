@@ -7,6 +7,7 @@ pub const MATS: usize = 9;
 
 /// In the order of `DRAWN`.
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[allow(dead_code)]
 pub enum Mat {
     Concrete,
     /// ribbed steel sheet, ribs along the fall line
@@ -22,22 +23,26 @@ pub enum Mat {
 }
 
 /// From, to, side of the squares it is drawn in.
-pub const REACH: [(f32, f32, f32); 10] = [
+pub const REACH: [(f32, f32, f32); 13] = [
     (0.0, f32::MAX, 64.0),
     // rails, frames
     (0.0, 190.0, 48.0),
     // bolts, handles
-    (0.0, 60.0, 24.0),
+    (0.0, 50.0, 24.0),
     // trees close, further, far
-    (0.0, 75.0, 64.0),
-    (75.0, 210.0, 64.0),
+    (0.0, 58.0, 64.0),
+    (58.0, 210.0, 64.0),
     (210.0, f32::MAX, 64.0),
     // half of the grass
-    (0.0, 32.0, 24.0),
+    (0.0, 26.0, 24.0),
     // bevelled boxes, and what they are further off, of the first two
     (0.0, 70.0, 64.0),
     (70.0, f32::MAX, 64.0),
     (70.0, 190.0, 64.0),
+    // the same for thin bars
+    (0.0, 28.0, 32.0),
+    (28.0, f32::MAX, 32.0),
+    (28.0, 190.0, 32.0),
 ];
 
 pub struct Tri {
@@ -46,6 +51,7 @@ pub struct Tri {
     pub reach: u8,
     pub solid: bool,
     /// stands in for something finer when seen from far
+    #[cfg_attr(not(test), allow(dead_code))]
     pub plain: bool,
 }
 
@@ -61,6 +67,8 @@ pub enum Kind {
     Grows,
 }
 
+// (names and joins are for the check)
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct Thing {
     pub name: String,
     pub kind: Kind,
@@ -218,9 +226,10 @@ impl Kit {
         let e = bevel.min(h.min_element() * 0.45);
         let (wear, lod) = (self.wear, self.lod);
         if e >= 0.004 && lod < 2 {
-            (self.lod, self.plain) = (8 + lod, true);
+            let near = if e < 0.0125 { 10 } else { 7 };
+            (self.lod, self.plain) = (near + 1 + lod, true);
             self.block(lo, hi, 0.0);
-            (self.lod, self.plain) = (7, false);
+            (self.lod, self.plain) = (near, false);
         }
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
         for a in 0..3 {
@@ -280,6 +289,12 @@ impl Kit {
         let (f, l) = Self::frame(a, b);
         let t = (w * 0.09).max(0.012);
         self.within(f, |k| {
+            let lod = k.lod;
+            if lod == 0 {
+                (k.lod, k.plain) = (8, true);
+                k.block(v3(-w * 0.5, 0.0, -h * 0.5), v3(w * 0.5, l, h * 0.5), 0.0);
+                (k.lod, k.plain) = (7, false);
+            }
             let (x, z) = (w * 0.5, h * 0.5);
             // around the section, corner to corner
             let ring = [(-x, -z), (x, -z), (x, t - z), (t * 0.5, t - z), (t * 0.5, z - t), (x, z - t), (x, z), (-x, z), (-x, z - t), (-t * 0.5, z - t), (-t * 0.5, t - z), (-x, t - z)];
@@ -293,6 +308,7 @@ impl Kit {
                     k.quad(if up { [q[3], q[2], q[1], q[0]] } else { q });
                 }
             }
+            k.lod = lod;
         });
     }
 
