@@ -15,12 +15,6 @@ mod shade;
 use kit::{Kit, Mat, MATS};
 use shade::Sky;
 
-/// `TRYP_LOOK=1`: the look test takes the place of the quarry.
-pub fn on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("TRYP_LOOK").is_some())
-}
-
 /// What a map hands over to be drawn.
 pub struct Scene {
     pub kit: Kit,
@@ -173,6 +167,11 @@ const DRAWN: [(&str, &str, &str); MATS] = [
     ("PROPS;BUMP 0.0;REFL 1.0", "props_c", "props_n"),
     ("PLANTS", "plants", ""),
 ];
+
+/// Another map is flown: nothing of this one is kept.
+pub fn leave() {
+    SCENE.with(|s| s.borrow_mut().take());
+}
 
 /// Take in what a map made.
 pub fn enter(scene: Scene) {

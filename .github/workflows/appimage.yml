@@ -27,11 +27,17 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential ca-certificates curl file git pkg-config \
+            build-essential ca-certificates curl file git jq pkg-config \
             libasound2-dev desktop-file-utils xvfb \
             libgl1 libgl1-mesa-dri libglx-mesa0 libx11-6 libxcursor1 libxi6 \
             libxinerama1 libxkbcommon0 libxrandr2 libxss1
       - uses: actions/checkout@v7
+        with:
+          # the titles of the latest changes go into the game
+          fetch-depth: 300
+          filter: blob:none
+      # the folder belongs to another user than the container's
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -52,6 +58,15 @@ jobs:
           name: Bosco-Tech-FPV-x86_64.AppImage
           path: dist/Bosco-Tech-FPV-x86_64.AppImage
           if-no-files-found: error
+      - name: Manifest for the updater
+        run: packaging/manifest.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: update
+          path: |
+            dist/bosco-tech-fpv-linux-x86_64
+            dist/update.json
+          if-no-files-found: error
 
   release:
     if: github.event_name == 'push'
@@ -63,10 +78,15 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       FILE: Bosco-Tech-FPV-x86_64.AppImage
+      BINARY: bosco-tech-fpv-linux-x86_64
+      MANIFEST: update.json
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: Bosco-Tech-FPV-x86_64.AppImage
+      - uses: actions/download-artifact@v8
+        with:
+          name: update
       - name: Tagged release
         if: github.ref_type == 'tag'
         run: |
@@ -83,4 +103,10 @@ jobs:
           else
             gh release create appimage-latest --target "$GITHUB_SHA" --title "Latest AppImage" --notes "$notes"
           fi
-          gh release upload appimage-latest "$FILE" --clobber
+          # The game believes the manifest: it goes first and comes back last,
+          # so nobody gets half of one release and half of another.
+          if gh release view appimage-latest --json assets --jq '.assets[].name' | grep -qxF "$MANIFEST"; then
+            gh release delete-asset appimage-latest "$MANIFEST" --yes
+          fi
+          gh release upload appimage-latest "$FILE" "$BINARY" --clobber
+          gh release upload appimage-latest "$MANIFEST"

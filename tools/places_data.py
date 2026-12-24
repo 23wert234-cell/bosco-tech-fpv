@@ -14,6 +14,15 @@ Needs numpy, scipy, tifffile, imagecodecs and pyproj. <downloads> holds
   bb/{dgm,bdom}_33<E>-<N>.tif, dop_*.jpg, lod2_*_geb.gml   LGB Brandenburg,
                        tiles 416/417/418 x 5814/5815/5816, unpacked
   bb_osm/osm.json, bb_dem/*.tif               as above
+  paris_{mnt,mns}/{mnt,mns}.bil               IGN LiDAR HD, 2500 x 2500 at 1 m,
+                       EPSG:2154, BBOX 647096,6860903,649596,6863403
+  paris_bd/b{0,5000}.json                     BD TOPO buildings there (GeoJSON)
+  paris_osm/osm.json                          as above
+  paris_wide/mnt.bil   IGN ground, 1400 x 1400 at 10 m, BBOX 641346,6855153,
+                       655346,6869153; there too water.json (BD TOPO waters),
+                       tall.json (buildings over 48 m), r*.json (buildings of
+                       645646,6859453,651046,6864853) and green.json (parks
+                       and woods, Overpass)
 
 Every map uses metres with x to the right, z towards the viewer and y up.
 .hgt: "PLH1", u16 columns, u16 rows, f32 x0, z0, cell, base, step, then the
@@ -66,8 +75,8 @@ def write_hgt(name, h, x0, z0, cell, step):
     print(name, h.shape, f"{h.min():.1f}..{h.max():.1f} m, {len(out) / 1000:.0f} kB")
 
 
-def osm(d):
-    return json.loads((SRC / d / "osm.json").read_text())["elements"]
+def osm(d, name="osm.json"):
+    return json.loads((SRC / d / name).read_text())["elements"]
 
 
 class Frame:
@@ -395,6 +404,406 @@ def rudersdorf():
     print("Rudersdorf: houses", len(houses), "trees", len(tr) // 3, "rails", len(rails), "roads", len(out["roads"]))
 
 
-for make in (etretat, landwasser, petra, rudersdorf):
+def paris():
+    from PIL import Image, ImageDraw
+    from scipy.ndimage import label, median_filter
+
+    # the axis of the Champ de Mars runs along z, the tower stands at (0, -150)
+    turn = np.radians(314.75)
+    ahead = np.array([np.sin(turn), np.cos(turn)])
+    mid = np.array([648237.22, 6862256.15]) - ahead * 150
+    f = Frame(2154, *mid, ahead)
+    half, cell, zero, level = 864.0, 4.0, 33.9, -7.05
+    raw = {k: np.fromfile(SRC / f"paris_{k}/{k}.bil", "<f4").reshape(2500, 2500) - zero for k in ("mnt", "mns")}
+
+    def survey(k, x, z):
+        e, n = f.en(np.asarray(x, float), np.asarray(z, float))
+        return map_coordinates(raw[k], [6863403 - n - 0.5, e - 647096 - 0.5], order=1, mode="nearest")
+
+    wide = np.fromfile(SRC / "paris_wide/mnt.bil", "<f4").reshape(1400, 1400) - zero
+
+    def country(x, z):
+        e, n = f.en(np.asarray(x, float), np.asarray(z, float))
+        return map_coordinates(wide, [(6869153 - n) / 10 - 0.5, (e - 641346) / 10 - 0.5], order=1, mode="nearest")
+
+    def flat(ring):
+        p = np.array(ring, float)[:, :2] - f.c
+        return np.stack([p @ f.r, -(p @ f.f)], 1)
+
+    def rings(g):
+        return [[flat(r) for r in p] for p in (g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]])]
+
+    def features(name):
+        return json.loads((SRC / name).read_text())["features"]
+
+    def area(p):
+        return 0.5 * float((p[:-1, 0] * p[1:, 1] - p[:-1, 1] * p[1:, 0]).sum())
+
+    def raster(polys, reach, size, mode="L"):
+        """Polygons (with holes) as numbers on a square picture."""
+        im = Image.new(mode, (size, size))
+        d = ImageDraw.Draw(im)
+        for value, rs in polys:
+            for k, r in enumerate(rs):
+                d.polygon([tuple((q + reach) * size / (2 * reach)) for q in r], fill=0 if k else value)
+        return np.asarray(im)
+
+    # ---- the river, its quays and the ground ----
+    river = [p for w in features("paris_wide/water.json") if w["properties"].get("nature") == "Ecoulement naturel" for p in rings(w["geometry"])]
+    x, z = grid(half, cell)
+    h = gaussian_filter(survey("mnt", *grid(half, 2.0)), 0.6)[::2, ::2]
+    wet = raster([(1, p) for p in river], half + 2, 1732)[2:1731:4, 2:1731:4][: h.shape[0], : h.shape[1]] > 0
+    h = np.where(wet, level - 3.0, np.maximum(h, level + 0.8))
+    edges, walls = [], []
+
+    def chain(points, out):
+        """[x, z, foot, top, height at the back, depth] for every point; land lies to the left"""
+        if len(points) > 1:
+            out.append([round(float(v), 1) for p in points for v in p])
+
+    for p in river:
+        for r in p:
+            r = r if area(r) > 0 else r[::-1]
+            r = r[::-1] if r is not p[0] and len(r) != len(p[0]) else r
+            s = np.r_[0, np.cumsum(np.hypot(*np.diff(r, axis=0).T))]
+            at = np.arange(0, s[-1], 8.0)
+            q = np.stack([np.interp(at, s, r[:, k]) for k in (0, 1)], 1)
+            d = np.roll(q, -1, 0) - np.roll(q, 1, 0)
+            d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+            n = np.stack([d[:, 1], -d[:, 0]], 1)
+            # away from the water
+            probe = q + n * 3.0
+            in_ = raster([(1, p_) for p_ in river], 1000.0, 2000)
+            wetside = [in_[min(max(int(b + 1000), 0), 1999), min(max(int(a + 1000), 0), 1999)] > 0 for a, b in probe]
+            if np.mean(np.array(wetside)[np.abs(q).max(1) < 990] if (np.abs(q).max(1) < 990).any() else [0]) > 0.5:
+                n = -n
+            keep = np.abs(q).max(1) < half + 6
+            if not keep.any():
+                continue
+            t = np.arange(0.0, 80.0, 0.5)
+            prof = survey("mnt", q[:, 0, None] + n[:, 0, None] * t, q[:, 1, None] + n[:, 1, None] * t)
+            top = np.maximum(np.median(prof[:, 4:9], 1), level + 0.9)
+            top = median_filter(top, 5, mode="wrap")
+            rise = prof[:, 7:] - prof[:, :-7]
+            rise[:, :3] = 0
+            rise = np.where(np.arange(rise.shape[1]) > 110, 0, rise)
+            big = rise.max(1)
+            place = (rise > np.maximum(big[:, None] * 0.75, 2.0)).argmax(1) * 0.5 + 1.75
+            ok = big > 2.2
+            place = np.where(ok, place, np.nan)
+            smooth_ = np.array([np.nanmedian(np.take(place, range(k - 3, k + 4), mode="wrap")) if np.isfinite(np.take(place, range(k - 3, k + 4), mode="wrap")).sum() > 3 else np.nan for k in range(len(place))])
+            depth = np.where(np.isfinite(smooth_), np.clip(smooth_ + 1.0, 2.0, 12.0), 12.0)
+            at_ = lambda dist: np.array([np.interp(v, t, row) for v, row in zip(np.nan_to_num(dist, nan=0.0), prof)])
+            run = []
+            back = np.maximum(at_(depth - np.where(depth < 12, 2.8, 0)), level + 0.9)
+            idx = [k for k in range(len(q))]
+            first = next((k for k in idx if not keep[k]), 0)
+            idx = idx[first:] + idx[:first]
+            closed = keep.all()
+            for k in idx + ([idx[0]] if closed else []):
+                if keep[k]:
+                    run.append([*q[k], level - 2.6, top[k], back[k], depth[k], *n[k]])
+                elif run:
+                    edges.append(run)
+                    run = []
+            if run:
+                edges.append(run)
+            run, w = [], []
+            foot, crown, rear = at_(smooth_ - 2.6), at_(smooth_ + 2.6), at_(smooth_ + 12.0)
+            for k in idx:
+                good = keep[k] and np.isfinite(smooth_[k]) and crown[k] - foot[k] > 1.6
+                c = q[k] + n[k] * np.nan_to_num(smooth_[k])
+                if good and run and np.hypot(*(c - run[-1][:2])) > 16:
+                    walls.append(run)
+                    run = []
+                if good:
+                    run.append([*c, foot[k], crown[k], rear[k], 12.0, *n[k]])
+                elif run:
+                    walls.append(run)
+                    run = []
+            if run:
+                walls.append(run)
+    walls = [w for w in walls if len(w) > 3]
+    # by the bridge steps and ramps hide the wall from the search
+    walls.append([[a, -317.6 - 0.013 * (a + 70), -4.9, 2.7, 2.6, 12.0, 0.0, 1.0] for a in np.arange(-70.0, 64.0, 8.0)])
+
+    def sink(run, reach):
+        """Under a quay the coarse ground keeps to the level of its foot."""
+        r = np.array(run)
+        for a, b in zip(r[:-1], r[1:]):
+            d = b[:2] - a[:2]
+            u = ((x - a[0]) * d[0] + (z - a[1]) * d[1]) / max(d @ d, 1e-6)
+            k = np.clip(u, 0, 1)
+            n = a[6:8] + (b[6:8] - a[6:8])
+            off = (x - a[0] - d[0] * k) * n[0] + (z - a[1] - d[1] * k) * n[1]
+            dist = np.hypot(x - a[0] - d[0] * k, z - a[1] - d[1] * k)
+            m = (dist < np.minimum(reach, 60)) & (off > -2.2)
+            h[m] = np.minimum(h[m], (a[2] + (b[2] - a[2]) * k)[m] - 0.05)
+
+    for w in walls:
+        sink(w, 5.8)
+    for e in edges:
+        sink(e, 5.8)
+    write_hgt("ParisSeine.hgt", h, -half, -half, cell, 0.1)
+
+    def quay(run):
+        # the way of the land says which side is front
+        r = np.array(run)
+        d = r[-1, :2] - r[0, :2] if len(r) < 3 else r[1, :2] - r[0, :2]
+        if d[0] * r[0, 7] - d[1] * r[0, 6] < 0:
+            r = r[::-1]
+        return [round(float(v), 1) for v in r[:, :6].ravel()]
+
+    # ---- far country, and a picture of what covers it ----
+    X, Z = grid(6000.0, 150.0)
+    far = country(X, Z)
+    write_hgt("ParisSeine_far.hgt", far, -6000.0, -6000.0, 150.0, 0.5)
+    green = []
+    for e in osm("paris_wide", "green.json"):
+        for g in [e["geometry"]] if "geometry" in e else [m["geometry"] for m in e.get("members", []) if m.get("role") == "outer" and "geometry" in m]:
+            if len(g) > 3:
+                green.append((255, [f.line(g)]))
+    pic = [raster([(255, [np.array([[-6e3, -6e3], [6e3, -6e3], [6e3, 6e3], [-6e3, 6e3]])])], 6000.0, 2048), raster(green, 6000.0, 2048), raster([(255, p) for p in river], 6000.0, 2048)]
+    Image.fromarray(np.stack(pic, -1)).resize((512, 512), Image.BOX).quantize(64).save(OUT / "ParisSeine_far.png", optimize=True)
+
+    def clip(r, m):
+        """The part of a ring inside of the map."""
+        for ax, sg in ((0, 1), (0, -1), (1, 1), (1, -1)):
+            out = []
+            for a, b in zip(r, np.roll(r, -1, 0)):
+                u, v = m - sg * a[ax], m - sg * b[ax]
+                if u >= 0:
+                    out.append(a)
+                if (u >= 0) != (v >= 0):
+                    out.append(a + (b - a) * u / (u - v))
+            r = np.array(out)
+            if len(r) < 3:
+                return np.zeros((0, 2))
+        return r
+
+    # ---- buildings: eaves from BD TOPO, roofs from the laser survey ----
+    made = []
+    seen = set()
+    for b in features("paris_bd/b0.json") + features("paris_bd/b5000.json"):
+        t = b["properties"]
+        if b["id"] in seen or t["nature"] in ("Tour, donjon",):
+            continue
+        seen.add(b["id"])
+        for p in rings(b["geometry"]):
+            r = thin(p[0], 0.45)[:-1] if len(p[0]) > 5 else p[0][:-1]
+            if np.abs(r).max() > half - 2:
+                r = clip(r, half - 2)
+            if len(r) < 3 or np.ptp(r, 0).min() < 1:
+                continue
+            c = (r.min(0) + r.max(0)) / 2
+            size = abs(area(np.vstack([r, r[:1]])))
+            if size < 14 or t["nature"] == "Monument" and size < 40:
+                continue
+            lo, hi = r.min(0), r.max(0)
+            gx, gz = np.meshgrid(np.arange(lo[0] + 0.5, hi[0], 1.0), np.arange(lo[1] + 0.5, hi[1], 1.0))
+            im = Image.new("L", (gx.shape[1], gx.shape[0]))
+            ImageDraw.Draw(im).polygon([tuple(q - lo - 0.5) for q in r], fill=1)
+            m = np.asarray(im) > 0
+            if m.sum() < 8:
+                continue
+            up = survey("mns", gx[m], gz[m])
+            g = float(np.median(survey("mnt", r[:, 0], r[:, 1])))
+            top = float(np.percentile(up, 82))
+            # gone, or never higher than a hedge
+            if np.percentile(up, 60) - g < 2.0:
+                continue
+            eave = g + t["hauteur"] if t["hauteur"] else top - 2.5
+            if eave > top + 1.5 or top - eave > 14:
+                eave = top - 0.5
+            if np.abs(c - [0, -150]).max() < 80:
+                # below the tower the laser saw its iron
+                eave = g + min(t["hauteur"] or 4.0, 6.0)
+                top = eave + 0.2
+            year = int((t.get("date_d_apparition") or "0")[:4])
+            tall = eave - g
+            style = 0
+            if t["nature"] in ("Eglise", "Chapelle") or size > 3000 and c[1] < -650 and abs(c[0]) < 460 or c[1] > 730 and abs(c[0]) < 270:
+                style = 3
+            elif np.hypot(c[0] - 360, c[1] + 180) < 130 and size > 1500:
+                style = 4
+            elif year >= 1948 or tall > 27.5 or size > 2600:
+                style = 1
+            elif tall < 8.5:
+                style = 2
+            holes = [thin(q, 0.8) for q in p[1:] if abs(area(q)) > 60]
+            made.append({"p": r, "g": g, "eave": eave, "top": max(top, eave + 0.2), "style": style, "holes": holes, "size": size})
+    # who stands where, half a metre to the dot: walls between two houses
+    size = int(half * 4)
+    im = Image.new("I", (size, size))
+    d = ImageDraw.Draw(im)
+    for k, b in enumerate(made):
+        d.polygon([tuple((q + half) * 2 - 0.5) for q in b["p"]], fill=k + 1)
+        for q in b["holes"]:
+            d.polygon([tuple((v + half) * 2 - 0.5) for v in q], fill=0)
+    who = np.asarray(im)
+
+    def outer(p):
+        return p if area(np.vstack([p, p[:1]])) > 0 else p[::-1]
+
+    houses = []
+    corners = 0
+    for k, b in enumerate(made):
+        p = outer(b["p"])
+        for q in b["holes"]:
+            # a cut from the nearest corner makes the ring one line
+            q = outer(q[:-1])[::-1]
+            dist = np.hypot(p[:, None, 0] - q[None, :, 0], p[:, None, 1] - q[None, :, 1])
+            i, j = np.unravel_index(dist.argmin(), dist.shape)
+            p = np.vstack([p[: i + 1], q[j:], q[: j + 1], p[i:]])
+        low = []
+        for a, c in zip(p, np.roll(p, -1, 0)):
+            e = c - a
+            n = np.hypot(*e)
+            if n < 0.3:
+                low.append(0)
+                continue
+            out = np.array([e[1], -e[0]]) / n * 0.8
+            s = np.linspace(0.12, 0.88, max(int(n), 3))[:, None]
+            at = ((a + e * s + out + half) * 2).astype(int).clip(0, size - 1)
+            w = who[at[:, 1], at[:, 0]]
+            if (w == 0).any() or (w == k + 1).mean() > 0.3:
+                low.append(99 if (w == k + 1).mean() > 0.6 else 0)
+            else:
+                w = w[w != k + 1]
+                low.append(max(int(min(min(made[i - 1]["eave"], made[i - 1]["top"]) for i in w) - b["g"]), 0))
+        corners += len(p)
+        # the way round the game wants it
+        p, low = p[::-1], [low[(len(low) - 2 - i) % len(low)] for i in range(len(low))]
+        houses.append([b["style"], round(b["g"], 1), round(b["eave"] - b["g"], 1), round(b["top"] - b["eave"], 1)] + r1(p) + low)
+
+    # ---- the next streets, as blocks ----
+    reach, dot = 1950.0, 4.0
+    n = int(2 * reach / dot)
+    tall = np.zeros((n, n), np.float32)
+    seen, plain = set(), []
+    for path in sorted((SRC / "paris_wide").glob("r*.json")):
+        for b in json.loads(path.read_text())["features"]:
+            if b["id"] in seen:
+                continue
+            seen.add(b["id"])
+            for p in rings(b["geometry"]):
+                if np.abs(p[0]).max(1).min() < reach and np.abs(p[0]).max() > half - 6:
+                    plain.append((float(b["properties"].get("hauteur") or 9.0) + 2.0, [p[0]]))
+    tall = raster(plain, reach, n, "F")
+    X, Z = np.meshgrid(np.arange(n) * dot - reach + dot / 2, np.arange(n) * dot - reach + dot / 2)
+    mask = (tall > 5) & (np.maximum(abs(X), abs(Z)) > half - 2)
+    parts, count = label(mask)
+    blocks = []
+    for k in range(1, count + 1):
+        jj, ii = np.nonzero(parts == k)
+        if len(jj) * dot * dot < 300:
+            continue
+        cells = set(zip(ii.tolist(), jj.tolist()))
+        nexts = {}
+        for i, j in cells:
+            for (di, dj), a, c in (((0, -1), (i, j), (i + 1, j)), ((1, 0), (i + 1, j), (i + 1, j + 1)), ((0, 1), (i + 1, j + 1), (i, j + 1)), ((-1, 0), (i, j + 1), (i, j))):
+                if (i + di, j + dj) not in cells:
+                    nexts.setdefault(a, []).append(c)
+        a = min(nexts, key=lambda q: (q[1], q[0]))
+        loop, q = [a], nexts[a].pop()
+        while q != a and nexts.get(q):
+            loop.append(q)
+            q = nexts[q].pop()
+        p = np.array(loop + [a], float) * dot - reach
+        half_ = len(p) // 2
+        p = np.vstack([thin(p[: half_ + 1], 4.0)[:-1], thin(p[half_:], 4.0)])[:-1]
+        if len(p) > 2:
+            blocks.append([round(float(np.median(tall[jj, ii][tall[jj, ii] > 0])))] + [round(float(v)) for v in outer(p)[::-1].ravel()])
+    towers = []
+    for b in features("paris_wide/tall.json"):
+        for p in rings(b["geometry"]):
+            box = box_of(p[0])
+            if box and np.abs(box[1]).max() > reach and np.abs(box[1]).max() < 6000 and box[0] > 90:
+                towers.append(r1(box[1]) + r1(box[2:4]) + [round(float(box[4]), 2), round(float(b["properties"]["hauteur"]))])
+
+    # ---- what covers the ground ----
+    els = osm("paris_osm")
+    shapes, streets, basins = [], [], []
+    # 0 asphalt, 1 paving, 2 gravel, 3 lawn
+    order = {"park": 2, "garden": 3, "grass": 3, "flowerbed": 3, "scrub": 3, "wood": 3, "pitch": 1, "playground": 2, "village_green": 3, "recreation_ground": 2}
+    for e in els:
+        t = e.get("tags", {})
+        kind = order.get(t.get("leisure"), order.get(t.get("landuse"), order.get(t.get("natural"))))
+        gs = [e["geometry"]] if "geometry" in e else [m["geometry"] for m in e.get("members", []) if m.get("role") == "outer" and "geometry" in m]
+        for g in gs:
+            if len(g) < 4 or e["type"] == "node":
+                continue
+            p = f.line(g)
+            if np.abs(p).max(1).min() > half or np.hypot(*(p[0] - p[-1])) > 0.5:
+                continue
+            a = abs(area(p))
+            if t.get("natural") == "water" and np.abs(p).max() < half and 12 < a < 9000 and not (np.abs(p[:, 0]) > 120).any() | (p[:, 1] < -500).any() * 0:
+                basins.append(r1(thin(p, 0.3)[:-1]))
+            elif kind is not None and a > 12:
+                shapes.append((-a, [kind] + r1(thin(p, 0.4)[:-1])))
+            elif "highway" in t and t.get("area") == "yes" and a > 30:
+                shapes.append((-a, [2 if t.get("surface") in ("compacted", "gravel", "fine_gravel") else 1] + r1(thin(p, 0.4)[:-1])))
+    base = {"primary": (4, 2), "secondary": (3, 2), "tertiary": (2, 1), "residential": (2, 1), "unclassified": (2, 1), "living_street": (1, 1), "service": (1, 1)}
+    for e in els:
+        t = e.get("tags", {})
+        way = t.get("highway")
+        if "geometry" not in e or way is None or t.get("tunnel") or t.get("bridge") or t.get("indoor") or t.get("area") == "yes" or str(t.get("layer", "0")).startswith("-"):
+            continue
+        p = f.line(e["geometry"])
+        if not (np.abs(p).max(1) < half).any():
+            continue
+        p = thin(p, 0.4)
+        one = t.get("oneway") == "yes"
+        if way in base:
+            lanes = float(t.get("lanes", base[way][1 if one else 0]))
+            streets.append([0, round(lanes * 3.0 + (0.6 if way == "service" else 3.4), 1)] + r1(p))
+        elif way in ("pedestrian", "footway", "path", "steps") and t.get("footway") not in ("sidewalk", "crossing"):
+            kind = 2 if t.get("surface") in ("compacted", "gravel", "fine_gravel", "ground", "dirt", "unpaved") else 0 if t.get("surface") == "asphalt" else 1
+            streets.append([kind if kind else 4, 6.0 if way == "pedestrian" else 2.6] + r1(p))
+    shapes = [s for _, s in sorted(shapes, key=lambda s: s[0])]
+
+    # ---- trees: where OpenStreetMap has them, as tall as measured ----
+    X, Z = grid(half, 2.0)
+    t2, s2 = survey("mnt", X, Z), survey("mns", X, Z)
+    canopy = np.clip(s2 - t2, 0, 40)
+    high = maximum_filter(canopy, 3)
+    # buildings with their edges, the river and the tower grow no trees
+    shut = maximum_filter((who > 0)[1::4, 1::4], 3)
+    skip = np.ones(canopy.shape, bool)
+    skip[: shut.shape[0], : shut.shape[1]] = shut
+    skip |= np.maximum(abs(X), abs(Z + 150)) < 66
+    skip |= raster([(1, p) for p in river], half + 1, X.shape[0]) > 0
+    skip |= (np.abs(X) < 80) & (Z > 560) & (Z < 712)
+    # the water jets of the Trocadéro
+    skip |= (np.abs(X) < 34) & (Z > -690) & (Z < -535)
+    tr = []
+    taken = np.ones(canopy.shape, bool)
+
+    def plant(a, b, tall):
+        tr.extend([round(a), round(b), int(round(min(tall, 28)))])
+        taken[int(round((b + half) / 2)), int(round((a + half) / 2))] = False
+
+    for e in els:
+        if e["type"] == "node" and e.get("tags", {}).get("natural") == "tree":
+            a, b = f.line([e])[0]
+            if max(abs(a), abs(b)) > half - 6 or max(abs(a), abs(b + 150)) < 62:
+                continue
+            tall = high[int(round((b + half) / 2)), int(round((a + half) / 2))]
+            plant(a, b, tall if 4 < tall < 28 else 6)
+    known = len(tr) // 3
+    gap = distance_transform_edt(taken) * 2.0
+    more = trees_from(t2, s2, -half, -half, 2.0, skip | (gap < 7.0), 5.0, 5)
+    for a, b, c in zip(more[0::3], more[1::3], more[2::3]):
+        if max(abs(a), abs(b)) < half - 6:
+            tr += [a, b, c]
+    out = {"houses": houses, "quays": [quay(w) for w in walls], "banks": [quay(e) for e in edges if len(e) > 1], "blocks": blocks, "towers": towers,
+           "shapes": shapes, "streets": streets, "basins": basins, "trees": tr}
+    text = json.dumps(out, separators=(",", ":")).replace(".0,", ",").replace(".0]", "]")
+    (OUT / "ParisSeine.json").write_text(text)
+    print("Paris: houses", len(houses), "corners", corners, "quays", len(walls), len(edges), "blocks", len(blocks), "towers", len(towers), "shapes", len(shapes), "streets", len(streets), "basins", len(basins), "trees", known, len(tr) // 3,
+          {k: len(json.dumps(v)) // 1000 for k, v in out.items()}, len(text) // 1000)
+
+
+for make in (etretat, landwasser, petra, rudersdorf, paris):
     if len(sys.argv) < 4 or make.__name__ in sys.argv[3:]:
         make()

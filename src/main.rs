@@ -47,6 +47,11 @@ mod sentry;
 use places::solid;
 mod voxel;
 mod tuning;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
+#[cfg_attr(target_arch = "wasm32", path = "update_page_web.rs")]
+mod update_page;
+mod version;
 mod wing;
 mod wing_model;
 
@@ -456,10 +461,10 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | "Rudersdorf" | places::RUDERSDORF | places::QUARRY => {
+        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF | places::QUARRY => {
             WorldKind::Industrial
         }
-        "Paris" | "ChinaRace" | "SpecialBeef" | places::CAMPUS => WorldKind::City,
+        "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS => WorldKind::City,
         "AlpineRide" | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         "DesertLostTemple" | places::PETRA => WorldKind::Desert,
         "Stadium" => WorldKind::Stadium,
@@ -804,12 +809,10 @@ fn palette_for(world: &str) -> Palette {
         // issue #217: MegaBando is a derelict mega-site gone back to
         // nature - grey-green overcast, moss and weeds, stained concrete
         "MegaBando" => ([0.52, 0.58, 0.60], [0.44, 0.50, 0.32], [0.52, 0.54, 0.48]),
-        "Rudersdorf" => ([0.48, 0.58, 0.70], [0.68, 0.62, 0.54], [0.56, 0.52, 0.48]),
         "ChinaRace" => ([0.44, 0.64, 0.84], [0.54, 0.68, 0.46], [0.60, 0.62, 0.64]),
         // issue #217: IronMine is iron-oxide country - pale overcast sky,
         // red ochre spoil, dark hematite rock
         "IronMine" => ([0.50, 0.54, 0.60], [0.64, 0.43, 0.31], [0.46, 0.34, 0.30]),
-        "Paris" => ([0.45, 0.60, 0.78], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
         "SpecialBeef" => ([0.46, 0.58, 0.74], [0.66, 0.64, 0.60], [0.50, 0.50, 0.52]),
         "OderTwins" => ([0.46, 0.60, 0.74], [0.62, 0.66, 0.56], [0.54, 0.56, 0.58]),
         // Fjordland: cold sea air, wet dark rock, deep green grass
@@ -856,37 +859,6 @@ fn palette_for(world: &str) -> Palette {
 /// seed so each world is lit from its own side.
 /// Night variant (issue #40): dark sky, cold dim ground and cliff tints and
 /// a moonlit sun colour; applied at race build so baked vertex colours match
-/// Neon signage in Paris at night (issue #113): up to ten emissive signs,
-/// one each on the building-sized landmarks closest to the race line,
-/// mounted on the face that looks at the course, a little above half way up.
-/// Returns (mount point on the facade, outward normal, size, neon colour).
-fn neon_signs(landmarks: &[Landmark], pal: &Palette) -> Vec<(Vec3, Vec3, f32, Color)> {
-    const NEON: [Color; 5] = [
-        Color::new(1.0, 0.25, 0.65, 1.0),
-        Color::new(0.2, 0.95, 1.0, 1.0),
-        Color::new(0.45, 1.0, 0.35, 1.0),
-        Color::new(1.0, 0.85, 0.2, 1.0),
-        Color::new(0.75, 0.4, 1.0, 1.0),
-    ];
-    let mut cand: Vec<(f32, &Landmark)> = landmarks
-        .iter()
-        .filter(|l| l.1.y >= 8.0 && l.1.x >= 5.0 && l.1.z >= 5.0)
-        .map(|l| ((l.0.x - pal.course.center_x(l.0.z, pal.seed)).abs(), l))
-        .collect();
-    cand.sort_by(|a, b| a.0.total_cmp(&b.0));
-    cand.into_iter()
-        .take(10)
-        .enumerate()
-        .map(|(i, (_, (c, sz, _)))| {
-            let toward = if pal.course.center_x(c.z, pal.seed) >= c.x { 1.0 } else { -1.0 };
-            let n = Vec3::X * toward;
-            let y = c.y - sz.y * 0.5 + 1.0 + (sz.y - 1.0) * 0.55;
-            let w = (sz.y * 0.35).min(sz.z * 0.7).min(6.0);
-            (Vec3::new(c.x + toward * (sz.x * 0.5 + 0.12), y, c.z), n, w, NEON[i % NEON.len()])
-        })
-        .collect()
-}
-
 /// u16-safe mesh batcher: starts a new mesh before one passes 16k vertices
 #[derive(Default)]
 struct MeshBatch {
@@ -988,7 +960,6 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "MegaBando" => (0.5, [0.74, 0.78, 0.74]),
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
         "Alizol" => (0.5, [0.86, 0.90, 0.92]),
-        "Rudersdorf" => (0.55, [0.82, 0.84, 0.86]),
         "OderTwins" => (0.55, [0.80, 0.85, 0.88]),
         "Stadium" => (0.5, [0.84, 0.88, 0.94]),
         "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
@@ -1038,9 +1009,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("Stadium", "assets/ground_stadium.png"),
     ("CementFactory", "assets/ground_cement.png"),
     ("Luminy", "assets/ground_luminy.png"),
-    ("Rudersdorf", "assets/ground_rudersdorf.png"),
     ("ChinaRace", "assets/ground_chinacourse.png"),
-    ("Paris", "assets/ground_paris.png"),
     ("Alizol", "assets/ground_alizol.png"),
     ("MegaBando", "assets/ground_megabando.png"),
     ("IronMine", "assets/ground_ironmine.png"),
@@ -1053,7 +1022,8 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("Petra", "assets/ground_desert.png"),
     ("RudersdorfWorks", "assets/ground_alpine.png"),
     ("CollegeCampus", "assets/ground_alpine.png"),
-    ("QuarryTerraces", "assets/ground_alpine.png"),
+    ("ParisSeine", "assets/ground_alpine.png"),
+    ("QuarryWorks", "assets/ground_alpine.png"),
 ];
 
 
@@ -1204,7 +1174,7 @@ fn ground_tile_m(world: &str) -> f32 {
         // grass and dirt fields: clumps of ~10-30 cm
         "AlpineRide" | "Stadium" | "Luminy" | "MegaBando" => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
-        "Paris" | "Rudersdorf" | "CementFactory" => 8.0,
+        "CementFactory" => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
         "DesertLostTemple" | "WinterMood" => 8.0,
         // quarry floor: blasted rock with 1-3 m fracture lines
@@ -1228,7 +1198,6 @@ const FREE_WORLDS: [&str; 14] = [
     "DesertLostTemple",
     "WinterMood",
     "SanCarlo",
-    "Paris",
     "Fjordland",
     voxel::WORLD,
     places::LANDWASSER,
@@ -1236,6 +1205,7 @@ const FREE_WORLDS: [&str; 14] = [
     places::PETRA,
     places::RUDERSDORF,
     places::CAMPUS,
+    places::PARIS,
     places::QUARRY,
 ];
 fn is_free(world: &str) -> bool {
@@ -1311,7 +1281,7 @@ fn quick_race_always_starts_a_race_course() {
             assert!(to != w || !(1..=worlds[w].races.len()).contains(&c) || course == c);
         }
     }
-    assert_eq!(course_list(&worlds[0])[race_pick(&worlds, Some((0, 0))).1], "GrandTour");
+    assert_eq!(course_list(&worlds[0])[race_pick(&worlds, Some((0, 0))).1], "WorksTour");
 }
 
 /// issue #99: medal tier for a finished challenge run against its
@@ -1721,7 +1691,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                             + 2.2 * (vnoise2(x * 0.022, z * 0.022, pal.seed + 5.1) - 0.5));
                     let rim_h = match pal.world.as_str() {
                         "SanCarlo" | "Fjordland" | "DesertLostTemple" => 12.0,
-                        "Paris" | "Stadium" => 18.0,
+                        "Stadium" => 18.0,
                         _ => 42.0,
                     };
                     let rim = ss((d_out - 460.0) / 540.0)
@@ -1770,7 +1740,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 "Fjordland" => (150.0, 60.0, 40.0, 0.9),
                 "WinterMood" => (150.0, 70.0, 90.0, 1.0),
                 "AlpineRide" => (130.0, 60.0, 80.0, 1.0),
-                "Paris" | "Rudersdorf" | "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
+                "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
                 "SanCarlo" => (60.0, 20.0, 40.0, 0.3),
                 "Stadium" => (120.0, 8.0, 24.0, 0.08),
@@ -2669,6 +2639,9 @@ struct Opts {
     /// EXPLOSION, EXPLOSION EFFECTS and REDUCED FLASHES
     #[serde(default)]
     boom: boom::Prefs,
+    /// look for a new version now and then while the menu is open
+    #[serde(default = "default_true")]
+    update_check: bool,
 }
 
 pub const RT_QUALITY_NAMES: [&str; 5] = ["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"];
@@ -3000,6 +2973,7 @@ fn opts_defaults() -> Opts {
         pad_binds: pad_binds_defaults(),
         osd_layout: osd_layout_defaults(),
         boom: boom::Prefs::default(),
+        update_check: true,
     }
 }
 
@@ -6466,7 +6440,7 @@ fn water_rects(landmarks: &[Landmark]) -> Vec<WaterRect> {
 
 /// level crossing with a passing train (issue #109): worlds that get one
 fn has_rail_crossing(world: &str) -> bool {
-    matches!(world, "Rudersdorf" | "OderTwins")
+    world == "OderTwins"
 }
 
 /// seconds between trains, train speed (m/s), half length of the track (m)
@@ -6866,7 +6840,7 @@ fn build_drifts(spots: &[Drift], terr: &Terrain, grow: f32) -> Mesh {
 /// rainy worlds (issue #84): the weather hook (#35) picks per world; rain
 /// falls in the Paris streets and over the Fjordland sea cliffs
 fn rain_world(world: &str) -> bool {
-    matches!(world, "Paris" | "Fjordland")
+    matches!(world, places::PARIS | "Fjordland")
 }
 
 /// ground tint multiplier while the weather is wet: ~20 % darker
@@ -9260,6 +9234,8 @@ fn train_advance(step: usize, total: usize) -> usize {
 }
 
 fn conf() -> macroquad::conf::Conf {
+    #[cfg(not(target_arch = "wasm32"))]
+    update::begin();
     let mut c = macroquad::conf::Conf::default();
     c.miniquad_conf.window_title = "BOSCO TECH FPV".into();
     c.miniquad_conf.window_width = 1280;
@@ -9474,43 +9450,6 @@ fn alizol_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32
     }
 }
 
-/// Rudersdorf identity: Hoffmann brickworks kiln hall, water tower,
-/// brick cottages, and course-side brick pallets, sleepers and clay
-/// mounds outside the keep-clear band.
-fn rudersdorf_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let brick = Color::new(0.60, 0.34, 0.24, 1.0);
-    let dark = Color::new(0.28, 0.28, 0.30, 1.0);
-    let conc = Color::new(0.56, 0.55, 0.52, 1.0);
-    let wood = Color::new(0.42, 0.30, 0.18, 1.0);
-    // Hoffmann kiln hall + water tower
-    put(out, -84.0, -480.0, 0.0, 26.0, 9.0, 40.0, brick);
-    put(out, -84.0, -480.0, 9.0, 27.0, 2.4, 41.0, dark);
-    put(out, 90.0, -540.0, 0.0, 5.0, 22.0, 5.0, conc);
-    put(out, 90.0, -540.0, 22.0, 8.5, 5.0, 8.5, brick);
-    // course-side dressing every 85 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 85.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 2.6, 1.8, 2.6, brick);
-                put(out, dx + sd * 2.8, z, 0.0, 2.6, 1.4, 2.6, brick);
-            }
-            1 => {
-                for k in 0..3 {
-                    put(out, dx, z + (k as f32 - 1.0) * 1.4, 0.0, 3.0, 0.6, 0.8, wood);
-                }
-            }
-            _ => {
-                put(out, dx, z, 0.0, 5.0, 1.6, 5.0, Color::new(0.56, 0.44, 0.34, 1.0));
-                put(out, dx, z, 1.6, 3.0, 1.0, 3.0, Color::new(0.50, 0.40, 0.30, 1.0));
-            }
-        }
-    }
-}
-
 /// OderTwins identity: river slab under the bridge, turbine hall, coal
 /// bunker, and course-side transformers, cable reels and pipe trestles
 /// outside the keep-clear band.
@@ -9639,24 +9578,6 @@ fn original_world_dressing(
                 if i % 3 == 0 {
                     put(out, dx, z, 1.0, 0.5, 4.5, 0.5, c(0.42, 0.30, 0.20));
                     put(out, dx, z, 5.5, 3.2, 1.2, 3.2, c(0.22, 0.48, 0.22));
-                }
-            }
-        }
-        "Paris" => {
-            // Arc de Triomphe silhouette + boulevard streetlamps & kiosks
-            let (ax, az) = (-74.0f32, -520.0f32);
-            put(out, ax - 7.0, az, 0.0, 6.0, 18.0, 10.0, c(0.82, 0.78, 0.70));
-            put(out, ax + 7.0, az, 0.0, 6.0, 18.0, 10.0, c(0.82, 0.78, 0.70));
-            put(out, ax, az, 12.0, 20.0, 8.0, 10.0, c(0.82, 0.78, 0.70));
-            for i in 0..18 {
-                let z = -120.0 - i as f32 * 85.0;
-                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let dx = sd * off;
-                if i % 2 == 0 {
-                    put(out, dx, z, 0.0, 0.35, 6.0, 0.35, c(0.18, 0.22, 0.20));
-                    put(out, dx - sd * 0.5, z, 6.0, 1.0, 0.5, 0.6, c(1.0, 0.90, 0.60));
-                } else {
-                    put(out, dx, z, 0.0, 2.4, 2.8, 3.2, c(0.22, 0.30, 0.24));
                 }
             }
         }
@@ -10283,32 +10204,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
     // real-location signatures for the freestyle side of the split: each
     // freestyle world gets one recognisable landmark on top of its family
     match pal.world.as_str() {
-        "Paris" => {
-            // Eiffel Tower: splayed legs, two decks, a spire
-            let dx = edge + 55.0;
-            let z = -260.0;
-            // the Seine: a long green-blue band well clear of the building
-            // rows, so no house stands in the water
-            put(
-                &mut out,
-                -(edge + 90.0),
-                -420.0,
-                -1.8,
-                50.0,
-                0.5,
-                320.0,
-                Color::new(0.24, 0.36, 0.42, 1.0),
-            );
-            let iron = Color::new(0.44, 0.35, 0.27, 1.0);
-            for &(ox, oz) in &[(9.0f32, 9.0f32), (-9.0, 9.0), (9.0, -9.0), (-9.0, -9.0)] {
-                put(&mut out, dx + ox, z + oz, 0.0, 3.0, 22.0, 3.0, iron);
-            }
-            let mut lift = 22.0;
-            for (w, h) in [(16.0f32, 26.0f32), (10.0, 26.0), (6.0, 30.0), (2.5, 24.0)] {
-                put(&mut out, dx, z, lift, w, h, w, iron);
-                lift += h;
-            }
-        }
         "SanCarlo" => {
             // harbour: water slab, moored yachts, casino with a red roof
             let dx = edge + 55.0;
@@ -10537,19 +10432,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, -60.0, -340.0, 0.0, 8.0, 6.0, 8.0, rust); // SM_Annexe_Funnel
             ironmine_dressing(&mut out, &put, prof.corridor);
         }
-        "Rudersdorf" => {
-            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
-            let white = Color::new(0.85, 0.85, 0.83, 1.0);
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
-            for i in 0..3 {
-                put(&mut out, 60.0 + (i % 2) as f32 * 12.0, -260.0 - i as f32 * 20.0, 0.0, 10.0, 6.0, 8.0, brick);
-            }
-            put(&mut out, -70.0, -320.0, 0.0, 3.0, 26.0, 3.0, white); // church spire
-            put(&mut out, 80.0, -320.0, 0.0, 3.0, 20.0, 3.0, brick); // SM_Chimney_01
-            put(&mut out, 86.0, -326.0, 0.0, 3.0, 20.0, 3.0, brick);
-            put(&mut out, -60.0, -280.0, 0.0, 8.0, 14.0, 8.0, conc); // SM_Cylinder_Facade
-            rudersdorf_dressing(&mut out, &put, prof.corridor);
-        }
         "Stadium" => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
             let steel = Color::new(0.42, 0.44, 0.46, 1.0);
@@ -10677,7 +10559,6 @@ fn struct_theme(world: &str) -> StructTheme {
         "DesertLostTemple" => StructTheme { a: c(0.72, 0.60, 0.42), b: c(0.60, 0.50, 0.36), acc: c(0.85, 0.70, 0.30) },
         "WinterMood" => StructTheme { a: c(0.72, 0.80, 0.90), b: c(0.55, 0.62, 0.72), acc: c(0.35, 0.65, 0.90) },
         "SanCarlo" => StructTheme { a: c(0.85, 0.80, 0.72), b: c(0.60, 0.50, 0.45), acc: c(0.75, 0.35, 0.25) },
-        "Paris" => StructTheme { a: c(0.62, 0.62, 0.64), b: c(0.50, 0.52, 0.56), acc: c(0.35, 0.50, 0.75) },
         "Fjordland" => StructTheme { a: c(0.35, 0.38, 0.42), b: c(0.45, 0.20, 0.16), acc: c(0.70, 0.16, 0.14) },
         _ => StructTheme { a: c(0.45, 0.42, 0.38), b: c(0.55, 0.50, 0.44), acc: c(0.10, 0.75, 0.70) },
     }
@@ -13007,202 +12888,6 @@ fn build_props_custom(spin: f32, rpm_frac: f32, build: DroneBuild) -> Mesh {
     Mesh { vertices: vs, indices: is, texture: None }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum UpdatePhase {
-    Idle,
-    Checking,
-    Pulling,
-    Building,
-    UpToDate,
-    Restarting,
-    Failed,
-}
-
-#[derive(Clone, Debug)]
-struct UpdateState {
-    phase: UpdatePhase,
-    progress: f32,
-    msg: String,
-    started: Option<std::time::Instant>,
-}
-
-impl Default for UpdateState {
-    fn default() -> Self {
-        Self {
-            phase: UpdatePhase::Idle,
-            progress: 0.0,
-            msg: String::new(),
-            started: None,
-        }
-    }
-}
-
-impl UpdateState {
-    fn is_busy(&self) -> bool {
-        matches!(
-            self.phase,
-            UpdatePhase::Checking | UpdatePhase::Pulling | UpdatePhase::Building | UpdatePhase::Restarting
-        )
-    }
-    fn elapsed_s(&self) -> f32 {
-        self.started.map_or(0.0, |t| t.elapsed().as_secs_f32())
-    }
-}
-
-fn update_cargo_path() -> String {
-    let base = std::env::var("PATH").unwrap_or_default();
-    if let Ok(home) = std::env::var("HOME") {
-        format!("{home}/.cargo/bin:{base}")
-    } else {
-        base
-    }
-}
-
-fn build_progress_from_crates(compiled: usize) -> f32 {
-    let c = compiled as f32;
-    (0.38 + (c / (c + 10.0)) * 0.56).clamp(0.38, 0.94)
-}
-
-fn start_self_update(state: std::sync::Arc<Mutex<UpdateState>>) {
-    {
-        let mut s = state.lock().unwrap();
-        if s.is_busy() {
-            return;
-        }
-        // an AppImage has no checkout to pull; `git` would act on whatever
-        // repository its save folder happens to be in
-        if std::env::var_os("APPIMAGE").is_some() {
-            s.phase = UpdatePhase::Failed;
-            s.msg = "APPIMAGE: GET THE NEW VERSION FROM GITHUB RELEASES".to_string();
-            return;
-        }
-        s.phase = UpdatePhase::Checking;
-        s.progress = 0.12;
-        s.msg = "CHECKING FOR UPDATES...".to_string();
-        s.started = Some(std::time::Instant::now());
-    }
-    std::thread::spawn(move || {
-        use std::io::{BufRead, BufReader};
-        use std::process::{Command, Stdio};
-
-        let set_err = |msg: &str| {
-            let mut s = state.lock().unwrap();
-            s.phase = UpdatePhase::Failed;
-            s.msg = msg.to_string();
-        };
-
-        let fetch = Command::new("git").args(["fetch", "--quiet", "origin"]).status();
-        if !fetch.map_or(false, |st| st.success()) {
-            set_err("UPDATE FAILED: GIT FETCH ERROR");
-            return;
-        }
-        let local = Command::new("git").args(["rev-parse", "HEAD"]).output();
-        let remote = Command::new("git")
-            .args(["rev-parse", "@{u}"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .or_else(|| Command::new("git").args(["rev-parse", "origin/main"]).output().ok());
-
-        if let (Ok(l), Some(r)) = (local, remote) {
-            if l.status.success() && r.status.success() && l.stdout == r.stdout {
-                let mut s = state.lock().unwrap();
-                s.phase = UpdatePhase::UpToDate;
-                s.progress = 1.0;
-                s.msg = "ALREADY UP TO DATE".to_string();
-                eprintln!("update: already up to date");
-                return;
-            }
-        }
-
-        {
-            let mut s = state.lock().unwrap();
-            s.phase = UpdatePhase::Pulling;
-            s.progress = 0.28;
-            s.msg = "DOWNLOADING UPDATE...".to_string();
-        }
-        let pull = Command::new("git").args(["pull", "--ff-only"]).status();
-        if !pull.map_or(false, |st| st.success()) {
-            set_err("UPDATE FAILED: GIT PULL ERROR");
-            return;
-        }
-
-        {
-            let mut s = state.lock().unwrap();
-            s.phase = UpdatePhase::Building;
-            s.progress = 0.38;
-            s.msg = "BUILDING RELEASE...".to_string();
-        }
-        let path_env = update_cargo_path();
-        let mut child = match Command::new("cargo")
-            .args(["build", "--release"])
-            .env("PATH", path_env)
-            .stderr(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(_) => {
-                set_err("UPDATE FAILED: CARGO NOT FOUND");
-                return;
-            }
-        };
-
-        if let Some(stderr) = child.stderr.take() {
-            let mut compiled = 0usize;
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let trimmed = line.trim();
-                if let Some(rest) = trimmed.strip_prefix("Compiling ") {
-                    compiled += 1;
-                    let krate = rest.split_whitespace().next().unwrap_or("crate");
-                    let mut s = state.lock().unwrap();
-                    s.progress = build_progress_from_crates(compiled);
-                    s.msg = format!("BUILDING: {krate}");
-                }
-            }
-        }
-
-        match child.wait() {
-            Ok(st) if st.success() => {
-                let mut s = state.lock().unwrap();
-                s.phase = UpdatePhase::Restarting;
-                s.progress = 1.0;
-                s.msg = "UPDATE COMPLETE - RESTARTING...".to_string();
-                eprintln!("update: build complete, restarting");
-            }
-            _ => set_err("UPDATE FAILED: BUILD ERROR"),
-        }
-    });
-}
-
-fn restart_fresh_exe() -> ! {
-    let mut exe = std::env::current_exe()
-        .unwrap_or_else(|_| std::path::PathBuf::from("./target/release/bosco-tech-fpv"));
-    // On Linux, `cargo build --release` unlinks the running binary so
-    // `current_exe()` ends with " (deleted)" and `Command::new` would fail.
-    if let Some(s) = exe.to_str() {
-        if let Some(stripped) = s.strip_suffix(" (deleted)") {
-            exe = std::path::PathBuf::from(stripped);
-        }
-    }
-    if !exe.exists() {
-        let fallback = std::path::PathBuf::from("./target/release/bosco-tech-fpv");
-        if fallback.exists() {
-            exe = fallback;
-        }
-    }
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.args(std::env::args_os().skip(1));
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let err = cmd.exec();
-        eprintln!("update: exec({:?}) failed: {err}", exe);
-    }
-    let _ = cmd.spawn();
-    std::process::exit(0);
-}
-
 fn pilot_station(pad: Vec3, pad_yaw: f32, terr: &Terrain) -> (Vec3, f32) {
     let rot = Quat::from_rotation_y(pad_yaw);
     // Stand 6.5 m to the right and 5.5 m ahead of the pad, clear of the start arch/platform
@@ -14308,6 +13993,7 @@ async fn main() {
     let mut set_prop_dmg = od.prop_dmg;
     let mut set_batt_sim = od.batt_sim;
     let mut set_goggle = od.goggle;
+    let mut set_update_check = od.update_check;
     let mut set_drone_class = od.drone_class.min(DRONE_SPECS.len() - 1);
     let mut set_drone_build = od.drone_build.clamped();
     let mut set_osd_mode = od.osd_mode.min(OSD_MODE_NAMES.len() - 1);
@@ -14407,6 +14093,7 @@ async fn main() {
         set_prop_dmg = o.prop_dmg;
         set_batt_sim = o.batt_sim;
         set_goggle = o.goggle;
+        set_update_check = o.update_check;
         set_drone_class = o.drone_class.min(DRONE_SPECS.len() - 1);
         set_drone_build = o.drone_build.clamped();
         set_osd_mode = o.osd_mode.min(OSD_MODE_NAMES.len() - 1);
@@ -14487,6 +14174,7 @@ async fn main() {
                 pad_binds,
                 osd_layout,
                 boom: boom::prefs(),
+                update_check: set_update_check,
                 version: OPTIONS_VERSION,
             })
         }};
@@ -14523,11 +14211,11 @@ async fn main() {
     apply_time_of_day(&mut cur_pal, set_tod);
     // one seed per (world, course): gates and the terrain corridor share it,
     // and different courses of one world fly different meanders
-    cur_pal.seed = course_seed(places::QUARRY, "GrandTour");
+    cur_pal.seed = course_seed(places::QUARRY, "WorksTour");
     // gates and the terrain corridor must share ONE seed or the flat ribbon
     // misses the gate line and the map looks unlevel
-    let mut gates = build_gates_for_course(places::QUARRY, "GrandTour", cur_pal.seed, false, &cur_pal.course);
-    let mut race_label = String::from("QUARRY VALLEY / GRANDTOUR");
+    let mut gates = build_gates_for_course(places::QUARRY, "WorksTour", cur_pal.seed, false, &cur_pal.course);
+    let mut race_label = String::from("QUARRY VALLEY / WORKSTOUR");
     // the terrain meshes, height sampler and boulder scatter only change with
     // the world/course, so they are built once per race start - they used to
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
@@ -14633,7 +14321,7 @@ async fn main() {
     // maps were); racing maps keep the valley clear. Filled at start_race.
     let mut structs: Vec<Prop> = Vec::new();
     // ghost / best time / best medal belong to one course
-    let mut course_key = String::from("QuarryTerraces/GrandTour");
+    let mut course_key = String::from("QuarryWorks/WorksTour");
     let mut kbd_thr = 0.0f32;
     // hotplug state (issue #122): open pad count last frame, the notice
     // timer (+ connected, - disconnected) and the last throttle flown
@@ -14715,6 +14403,7 @@ async fn main() {
             "WORLD & WEATHER",
             "VIDEO SETTINGS",
             "EXPLOSIONS",
+            "UPDATE CHECK",
         ],
     ];
     let mut menu = std::env::var("TRYP_NOMENU").is_err();
@@ -14749,9 +14438,8 @@ async fn main() {
     let mut info_scroll = 0usize;
     // a page is always the newest version, closing it is up to the player, and
     // it plays on the server it came from
-    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "QUIT");
-    let upd_state = std::sync::Arc::new(Mutex::new(UpdateState::default()));
-    let mut upd_restart_t = 0.0f32;
+    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "UPDATE CHECK" | "QUIT");
+    let mut updates = update_page::Page::new();
     // CREATION tab track editor
     let mut ed_shapes: Vec<u8> = load_custom_shapes();
     let mut ed_cur = 0usize;
@@ -15380,11 +15068,12 @@ async fn main() {
                             ("PILOT NAME", Some((false, t))) | ("SERVER ADDRESS", Some((true, t))) => format!("{s:<16}{t}_"),
                             ("PILOT NAME", _) => format!("{s:<16}{}", mp_profile.name),
                             ("SERVER ADDRESS", _) => format!("{s:<16}{}", mp_profile.shown_host()),
+                            ("UPDATE CHECK", _) => format!("{s:<16}{}", if set_update_check { "ON" } else { "OFF" }),
                             _ => s.to_string(),
                         })
                         .collect(),
                     1 => wl_of(list_free).iter().map(|&i| world_names[i].clone()).collect(),
-                    3 => Vec::new(),
+                    3 | update_page::MENU => Vec::new(),
                     4 => {
                         let gh = list_ghosts(is_wing(set_drone_class));
                         if gh.is_empty() {
@@ -15861,10 +15550,48 @@ async fn main() {
             // keys pressed until now are no part of the text
             while get_char_pressed().is_some() {}
         }
+        updates.frame();
+        if menu {
+            updates.quiet_check(set_update_check);
+        }
+        // why the game can't be restarted now
+        let upd_busy = if mp_client.as_ref().is_some_and(|m| !m.is_solo()) {
+            Some("To restart now, leave the server first (MULTIPLAYER > LEAVE SERVER).")
+        } else if menu_from_race && !paused && !drone.on_pad && !drone.finished {
+            Some("To restart now, end or pause the flight first.")
+        } else {
+            None
+        };
+        // the page of the update has buttons of its own instead of a list
+        let on_update = menu && menu_sub == update_page::MENU;
+        if on_update && cal_phase == 0 && !cal_was {
+            let act = updates.input(pad_pressed_mask, upd_busy);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if let (Some(s), true) = (&ui_click, act != update_page::Act::None) {
+                    macroquad::audio::play_sound(s, macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv });
+                }
+                if act == update_page::Act::Restart {
+                    let e = match update::SITE.apply() {
+                        Ok(()) => {
+                            recorder.close();
+                            update::SITE.exec()
+                        }
+                        Err(e) => e,
+                    };
+                    updates.fail(e);
+                } else if act == update_page::Act::Close {
+                    menu_sub = 0;
+                    menu_sel = MENU_TAB_ITEMS[0].iter().position(|s| *s == "UPDATE").unwrap_or(0);
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = act;
+        }
         // main-menu input: arrows/W-S to pick, Enter/Space/click to launch.
         // cal_was: the frame calibration ends (save/skip) must not leak its
         // ENTER/click into the menu, or saving calibration launches a race
-        if menu && cal_phase == 0 && !cal_was && !typing {
+        if menu && cal_phase == 0 && !cal_was && !typing && !on_update {
             hangar_page!();
             // issue #124: while a bind row is armed the next key press
             // becomes the new binding (Escape cancels); the key press is
@@ -15990,7 +15717,7 @@ async fn main() {
                     menu_sel = 6;
                 } else if (loadout::MENU..=loadout::KAMIKAZE).contains(&menu_sub) {
                     (menu_sub, menu_sel) = hangar.leave(menu_sub);
-                } else if menu_sub >= 7 {
+                } else if menu_sub >= 7 || menu_sub == 3 {
                     menu_sub = 0;
                     menu_sel = 0;
                 } else if menu_sub > 0 {
@@ -16213,6 +15940,9 @@ async fn main() {
             }
             // the wheel reaches what is outside of a long list's window
             let wheel = mouse_wheel().1;
+            if menu_sub == 3 && wheel.abs() > 0.01 {
+                info_scroll = if wheel < 0.0 { info_scroll + 1 } else { info_scroll.saturating_sub(1) };
+            }
             if items.len() > 9 && wheel.abs() > 0.01 && mx < row_x0 + row_w && bind_sel.is_none() && pad_bind_sel.is_none() {
                 menu_sel = if wheel < 0.0 { (menu_sel.max(4) + 1).min(items.len() - 1) } else { menu_sel.min(items.len() - 5).saturating_sub(1) };
             }
@@ -16292,10 +16022,14 @@ async fn main() {
                     let row = MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).nth(act).unwrap().to_string();
                     if row == "QUIT" {
                         recorder.close();
+                        updates.quit();
                         std::process::exit(0);
                     } else if row == "UPDATE" {
-                        start_self_update(upd_state.clone());
-                        eprintln!("update: started background check/update");
+                        updates.open();
+                        menu_sub = update_page::MENU;
+                    } else if row == "UPDATE CHECK" {
+                        set_update_check = !set_update_check;
+                        save_now!();
                     } else if menu_tab == 4 {
                         menu_sub = match act {
                             0 => 8,
@@ -19000,28 +18734,6 @@ async fn main() {
         } else {
             gl_use_default_material();
         }
-        // neon signs in Paris at night (issue #113): blade signs with a dark
-        // frame, bright tube panels each side and a soft glow halo; one
-        // sign buzzes on and off
-        if set_night && cur_pal.world == "Paris" {
-            let t = get_time() as f32;
-            for (i, (c, n, w, col)) in neon_signs(&landmarks, &cur_pal).into_iter().enumerate() {
-                if !frustum.sees(c, w + 3.0) {
-                    continue;
-                }
-                let buzz = if i == 3 && (t * 7.3).sin() + (t * 2.1).sin() > 1.4 { 0.25 } else { 1.0 };
-                // a vertical blade sign sticking out of the facade, so it
-                // faces drones flying along the street; w sets its height
-                let h = w.clamp(3.0, 6.0);
-                let blade = c + n * 1.3;
-                draw_cube(blade, n.abs() * 2.4 + Vec3::Y * (h + 0.4) + Vec3::Z * 0.2, None, Color::new(0.04, 0.03, 0.05, 1.0));
-                for side in [-1.0f32, 1.0] {
-                    let face = blade + Vec3::Z * (0.12 * side);
-                    draw_cube(face, n.abs() * 1.9 + Vec3::Y * h + Vec3::Z * 0.03, None, Color::new(col.r * buzz, col.g * buzz, col.b * buzz, 1.0));
-                    draw_cube(face + Vec3::Z * (0.15 * side), n.abs() * 3.0 + Vec3::Y * (h + 1.4) + Vec3::Z * 0.02, None, Color::new(col.r, col.g, col.b, 0.28 * buzz));
-                }
-            }
-        }
         // freestyle structures now render as textured BuildingBatches above
         // gates
         for (i, g) in gates.iter().enumerate() {
@@ -19627,7 +19339,7 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Rudersdorf" | "QuarryValley" | places::QUARRY) {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Luminy" | "QuarryValley" | places::QUARRY) {
                 25 * set_post
             } else {
                 0
@@ -19734,7 +19446,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == "WinterMood" {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Rudersdorf" | "QuarryValley" | places::QUARRY) {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Luminy" | "QuarryValley" | places::QUARRY) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -20523,15 +20235,6 @@ async fn main() {
                 mp.draw_tab_list(&cur_pal.world, &drone, &terrain);
             }
         }
-        let upd_snap = upd_state.lock().unwrap().clone();
-        if upd_snap.phase == UpdatePhase::Restarting {
-            upd_restart_t += dt;
-            if upd_restart_t >= 0.45 {
-                restart_fresh_exe();
-            }
-        } else {
-            upd_restart_t = 0.0;
-        }
         if menu && menu_sub == 14 {
             // Betaflight-style live full-screen OSD Layout Editor
             let (cw, chh) = (screen_width(), screen_height());
@@ -20569,8 +20272,10 @@ async fn main() {
             draw_rectangle(0.0, 0.0, cw, chh, Color::new(0.05, 0.06, 0.08, 0.92));
             draw_text("BOSCO TECH FPV", cw / 2.0 - 260.0, 130.0, 64.0, Color::new(0.95, 0.35, 0.15, 1.0));
             let sub = &world_names[if menu_sub == 1 { menu_world } else { sel_world }];
+            // in a small window a page covers what is above the list
+            let page_y = if matches!(menu_sub, 3 | update_page::MENU) { version::frame(update_page::HEIGHT).0.y } else { f32::MAX };
             draw_text(
-                sub,
+                if page_y > 220.0 { sub } else { "" },
                 cw / 2.0 - sub.len() as f32 * 6.0,
                 215.0,
                 22.0,
@@ -20579,7 +20284,7 @@ async fn main() {
             // tab row (A/D or arrows switch tabs)
             let tw = 150.0;
             let tx0 = cw / 2.0 - tw * 2.5;
-            for (t, tab) in MENU_TABS.iter().enumerate() {
+            for (t, tab) in MENU_TABS.iter().enumerate().filter(|_| page_y > 286.0) {
                 let sel = t == menu_tab;
                 let col = if sel {
                     Color::new(0.45, 1.0, 0.6, 1.0)
@@ -20608,7 +20313,7 @@ async fn main() {
             let in_drone_gar = loadout::turntable(menu_tab, menu_sub);
             let list_x = if in_drone_gar { cw / 2.0 - 440.0 } else { cw / 2.0 - 120.0 };
             let list_fs = if in_drone_gar { 22.0 } else { 26.0 };
-            if menu_sub != 3 && menu_sub != 5 {
+            if !matches!(menu_sub, 3 | 5 | update_page::MENU) {
                 for i in wstart..(wstart + 9).min(items.len()) {
                 let sel = i == menu_sel;
                 let col = if sel {
@@ -20619,9 +20324,12 @@ async fn main() {
                 let prefix = if sel { "> " } else { "  " };
                 let ry = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
                 draw_text(&format!("{prefix}{}", items[i]), list_x, ry, list_fs, col);
+                if menu_sub == 0 && items[i] == "UPDATE" {
+                    updates.draw_mark(list_x + 112.0, ry);
+                }
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=boom::MENU) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=update_page::MENU) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
@@ -20792,30 +20500,8 @@ async fn main() {
                     Color::new(0.55, 0.65, 0.72, 1.0),
                 );
             }
-            if upd_snap.phase != UpdatePhase::Idle && menu_sub == 0 {
-                let (ux, uy, uw, uh) = (cw / 2.0 - 210.0, 330.0 + 5.6 * MENU_ROW_H, 420.0, 56.0);
-                let accent = match upd_snap.phase {
-                    UpdatePhase::UpToDate | UpdatePhase::Restarting => Color::new(0.45, 1.0, 0.6, 1.0),
-                    UpdatePhase::Failed => Color::new(1.0, 0.32, 0.28, 1.0),
-                    _ => Color::new(0.35, 0.85, 1.0, 1.0),
-                };
-                draw_rectangle(ux, uy, uw, uh, Color::new(0.06, 0.08, 0.11, 0.94));
-                draw_rectangle_lines(ux, uy, uw, uh, 1.5, accent);
-                let pct = (upd_snap.progress * 100.0).round() as i32;
-                let lbl = if upd_snap.is_busy() {
-                    format!("{}  ({pct}% · {:.0}s)", upd_snap.msg, upd_snap.elapsed_s())
-                } else {
-                    upd_snap.msg.clone()
-                };
-                draw_text(&lbl, ux + 12.0, uy + 23.0, 17.0, accent);
-                // Loading bar track + animated fill
-                let (bx, by, bw, bh) = (ux + 12.0, uy + 34.0, uw - 24.0, 12.0);
-                draw_rectangle(bx, by, bw, bh, Color::new(0.12, 0.15, 0.20, 1.0));
-                let fill = if upd_snap.phase == UpdatePhase::Failed { 1.0 } else { upd_snap.progress.clamp(0.0, 1.0) };
-                draw_rectangle(bx, by, bw * fill, bh, accent);
-            }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=boom::MENU) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=update_page::MENU) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&wing::record_key(&key, set_drone_class)), None);
@@ -20833,31 +20519,10 @@ async fn main() {
             }
             // info screen
             if menu_sub == 3 {
-                const TITLE: &str = "WHATS NEW";
-                let lines = [
-                    "freestyle mode on every map",
-                    "real ground textures + heightmaps",
-                    "ghost duels and ranked times",
-                    "track editor in CREATION",
-                ];
-                draw_text(TITLE, cw / 2.0 - TITLE.len() as f32 * 7.0, 300.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
-                let ws = info_scroll.min(lines.len().saturating_sub(9));
-                for (i, l) in lines.iter().enumerate().skip(ws).take(9) {
-                    draw_text(
-                        l,
-                        cw / 2.0 - 300.0,
-                        340.0 + (i - ws) as f32 * MENU_ROW_H,
-                        19.0,
-                        Color::new(0.82, 0.84, 0.88, 1.0),
-                    );
-                }
-                draw_text(
-                    "W/S scroll · ESC back",
-                    16.0,
-                    chh - 52.0,
-                    14.0,
-                    Color::new(1.0, 1.0, 1.0, 0.6),
-                );
+                version::draw_news(&mut info_scroll);
+            }
+            if menu_sub == update_page::MENU {
+                updates.draw(upd_busy);
             }
             // CREATION tab track editor
             if menu_sub == 5 {
@@ -20914,7 +20579,7 @@ async fn main() {
             } else if menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU) {
                 draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            } else if !loadout::page(menu_sub) {
+            } else if !loadout::page(menu_sub) && !matches!(menu_sub, 3 | update_page::MENU) {
                 let hint = if menu_from_race {
                     "W/S or arrows · Enter flies · ESC back to race · QUIT exits"
                 } else {
@@ -22044,7 +21709,7 @@ mod collision_tests {
 
     #[test]
     fn every_world_scatters_its_own_species_off_the_race_line() {
-        for w in ["QuarryValley", "WinterMood", "DesertLostTemple", "Paris", "Stadium", "SanCarlo"] {
+        for w in ["QuarryValley", "WinterMood", "DesertLostTemple", "ChinaRace", "Stadium", "SanCarlo"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -22066,7 +21731,7 @@ mod collision_tests {
         // issue #215: alpine is pine-dominated with sparse snags
         let alp = obstacle_profile("WinterMood", WorldKind::Alpine).tree_sp;
         assert!(alp.iter().filter(|s| **s == Species::Pine).count() * 10 >= alp.len() * 7);
-        assert!(obstacle_profile("Paris", WorldKind::City).rock_sp.contains(&Species::Barrier));
+        assert!(obstacle_profile("ChinaRace", WorldKind::City).rock_sp.contains(&Species::Barrier));
     }
 
     #[test]
@@ -22092,7 +21757,7 @@ mod collision_tests {
 
     #[test]
     fn freestyle_worlds_get_structures_with_gaps() {
-        for w in ["QuarryValley", "AlpineRide", "Paris", "Fjordland", "WinterMood"] {
+        for w in ["QuarryValley", "AlpineRide", "ChinaRace", "Fjordland", "WinterMood"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23222,7 +22887,7 @@ mod challenge99_tests {
     #[test]
     fn remade_maps_keep_their_number_and_name() {
         let (now, old) = (worlds(), old_worlds());
-        assert_eq!(old.len(), local::REMADE.len());
+        assert!(old.iter().all(|o| local::REMADE.iter().any(|r| r.0 == o.world)));
         assert!(now.iter().all(|w| local::name_now(&w.world) == w.world));
         for o in old {
             let w = now.iter().find(|w| w.world == local::name_now(&o.world)).expect("in the list");
@@ -23230,6 +22895,25 @@ mod challenge99_tests {
             assert!(w.world != o.world && w.races.len() >= o.races.len(), "{}: fewer courses", w.world);
             // their records must not meet either
             assert!(!course_list(w).iter().any(|c| c != "FREESTYLE" && course_list(&o).contains(c)), "{}: a course kept its name", w.world);
+        }
+    }
+
+    /// Saved files and links may name a map as it was before it was made anew.
+    #[test]
+    fn old_names_lead_to_the_new_maps() {
+        let now = worlds();
+        let courses: Vec<String> = now.iter().flat_map(course_list).collect();
+        for (old, new) in local::REMADE {
+            assert_eq!(now[maps::row(old)].world, *new);
+            assert_eq!(pretty_world(old), pretty_world(new));
+            // the menu of a dogfight, as an older version saved it
+            let p: net::Profile = serde_json::from_str(&format!("{{\"map\":\"{old}\"}}")).unwrap();
+            assert_eq!(p.arena(), *new);
+            // an older server is told apart, and so are records and ghosts
+            assert!(maps::gone(old).is_some() && maps::gone(new).is_none());
+        }
+        for c in ["Rudersdorf", "RudersrofEndurance", "Freefalling", "MarsRampage", "eiffelDive", "roadToEiffel"] {
+            assert!(!courses.iter().any(|n| n == c), "{c}: old times would show up on the new map");
         }
     }
 
@@ -23250,10 +22934,10 @@ mod challenge99_tests {
     #[test]
     fn target_for_resolves_challenge_keys_only() {
         let w = worlds();
-        assert!(target_for("QuarryTerraces/FirstShift", &w).is_some());
+        assert!(target_for("QuarryWorks/FirstShift", &w).is_some());
         // races and freestyle carry no target
-        assert!(target_for("QuarryTerraces/GrandTour", &w).is_none());
-        assert!(target_for("QuarryTerraces/FREESTYLE", &w).is_none());
+        assert!(target_for("QuarryWorks/WorksTour", &w).is_none());
+        assert!(target_for("QuarryWorks/FREESTYLE", &w).is_none());
         assert!(target_for("Nowherehere/X", &w).is_none());
         assert!(target_for("no-slash", &w).is_none());
     }
@@ -23359,7 +23043,7 @@ mod photo97_ceiling_tests {
         assert!(!scatter_blocked(Vec3::new(10.0, 2.0, 10.0), 1.0, &[sea], &[]));
         assert!(scatter_blocked(Vec3::new(10.0, -12.0, 10.0), 1.0, &[sea], &[]), "flooded pit");
         // real worlds: no obstacle overlaps a landmark it sits below the top of
-        for w in ["SanCarlo", "AlpineRide", "DesertLostTemple", "Paris", "ChinaRace", "QuarryValley"] {
+        for w in ["SanCarlo", "AlpineRide", "DesertLostTemple", "ChinaRace", "QuarryValley"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23540,27 +23224,6 @@ mod foliage184_tests {
     use super::*;
 
     #[test]
-    fn neon_signs_hang_on_paris_facades_facing_the_course() {
-        let mut pal = palette_for("Paris");
-        pal.seed = course_seed("Paris", "Freefalling");
-        let terr = Terrain { h: vec![0.0; 161 * 161] };
-        let marks = build_landmarks(&pal, &terr);
-        let signs = neon_signs(&marks, &pal);
-        assert!(!signs.is_empty() && signs.len() <= 10);
-        for (c, n, w, col) in &signs {
-            // the normal points from the facade toward the race line
-            let cx = pal.course.center_x(c.z, pal.seed);
-            assert!((cx - c.x) * n.x >= 0.0, "faces the course");
-            assert!((3.0..=6.0).contains(&w.clamp(3.0, 6.0)) && *w > 0.0);
-            assert!(c.y > 2.0, "above street level");
-            assert!(col.r.max(col.g).max(col.b) >= 0.95, "saturated neon");
-        }
-        // only building-sized boxes get one
-        let shed: Landmark = (Vec3::new(0.0, 2.0, -100.0), Vec3::new(6.0, 4.0, 6.0), WHITE);
-        assert!(neon_signs(&[shed], &pal).is_empty());
-    }
-
-    #[test]
     fn rain_loop_is_long_seamless_and_well_formed() {
         let w = make_rain();
         let sr = u32::from_le_bytes(w[24..28].try_into().unwrap());
@@ -23580,9 +23243,9 @@ mod foliage184_tests {
 
     #[test]
     fn rain_darkens_only_rainy_worlds() {
-        assert!(rain_world("Paris") && rain_world("Fjordland"));
+        assert!(rain_world(places::PARIS) && rain_world("Fjordland"));
         assert!(!rain_world("WinterMood") && !rain_world("QuarryValley"));
-        assert!((wet_ground("Paris") - 0.8).abs() < 1e-6);
+        assert!((wet_ground(places::PARIS) - 0.8).abs() < 1e-6);
         assert_eq!(wet_ground("DesertLostTemple"), 1.0);
     }
 
@@ -23767,8 +23430,8 @@ mod train109_tests {
 
     #[test]
     fn train_passes_every_period_and_the_barriers_warn_first() {
-        assert!(has_rail_crossing("Rudersdorf") && has_rail_crossing("OderTwins"));
-        assert!(!has_rail_crossing("Paris"));
+        assert!(has_rail_crossing("OderTwins"));
+        assert!(!has_rail_crossing("ChinaRace"));
         // one run per period, then an empty track
         let run = (2.0 * TRACK_HALF + train_len()) / TRAIN_SPEED;
         assert!(run < TRAIN_PERIOD);
@@ -23809,7 +23472,7 @@ mod trees215_tests {
         let big = pines.iter().filter(|o| o.r > 2.3).count();
         assert!(small > 5 && big > 5, "mixed ages: {small} small, {big} big");
         // no world is a monoculture, and snags stay sparse
-        for (w, k) in [("AlpineRide", WorldKind::Alpine), ("Paris", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("QuarryValley", WorldKind::Industrial), ("SanCarlo", WorldKind::Rural)] {
+        for (w, k) in [("AlpineRide", WorldKind::Alpine), ("ChinaRace", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("QuarryValley", WorldKind::Industrial), ("SanCarlo", WorldKind::Rural)] {
             let sp = obstacle_profile(w, k).tree_sp;
             let first = sp[0];
             assert!(sp.iter().any(|s| *s != first), "{w} monoculture");
@@ -23850,7 +23513,7 @@ mod forges217_tests {
     #[test]
     fn forges_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("Forges");
-        for w in ["QuarryValley", "CementFactory", "IronMine", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["QuarryValley", "CementFactory", "IronMine", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "Forges shares a palette with {w}");
         }
@@ -23946,7 +23609,7 @@ mod ironmine217_tests {
     #[test]
     fn ironmine_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("IronMine");
-        for w in ["QuarryValley", "Forges", "CementFactory", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["QuarryValley", "Forges", "CementFactory", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "IronMine shares a palette with {w}");
         }
@@ -23986,7 +23649,7 @@ mod amb105_tests {
     #[test]
     fn amb_family_maps_every_world_to_its_own_bed() {
         assert_eq!(amb_family("SanCarlo"), AmbFamily::Harbour);
-        assert_eq!(amb_family("Paris"), AmbFamily::City);
+        assert_eq!(amb_family(places::PARIS), AmbFamily::City);
         assert_eq!(amb_family("WinterMood"), AmbFamily::Alpine);
         assert_eq!(amb_family("DesertLostTemple"), AmbFamily::Desert);
         assert_eq!(amb_family("Stadium"), AmbFamily::Stadium);
@@ -24028,7 +23691,7 @@ mod cement217_tests {
     #[test]
     fn cement_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("CementFactory");
-        for w in ["QuarryValley", "Forges", "IronMine", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["QuarryValley", "Forges", "IronMine", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "CementFactory shares a palette with {w}");
         }
@@ -24119,7 +23782,7 @@ mod megabando217_tests {
     #[test]
     fn megabando_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("MegaBando");
-        for w in ["QuarryValley", "Forges", "CementFactory", "IronMine", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["QuarryValley", "Forges", "CementFactory", "IronMine", "AlpineRide", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "MegaBando shares a palette with {w}");
         }
@@ -24308,7 +23971,6 @@ mod all_worlds_identity_tests {
         let upgraded = [
             "SpecialBeef",
             "Alizol",
-            "Rudersdorf",
             "OderTwins",
             "Stadium",
             "ChinaRace",
@@ -24328,7 +23990,6 @@ mod all_worlds_identity_tests {
             match w {
                 "SpecialBeef" => specialbeef_dressing(&mut dressing, &put, pal.course.corridor),
                 "Alizol" => alizol_dressing(&mut dressing, &put, pal.course.corridor),
-                "Rudersdorf" => rudersdorf_dressing(&mut dressing, &put, pal.course.corridor),
                 "OderTwins" => odertwins_dressing(&mut dressing, &put, pal.course.corridor),
                 "Stadium" => stadium_dressing(&mut dressing, &put, pal.course.corridor),
                 "ChinaRace" => chinarace_dressing(&mut dressing, &put, pal.course.corridor),
@@ -24357,7 +24018,6 @@ mod all_worlds_identity_tests {
             "DesertLostTemple",
             "WinterMood",
             "SanCarlo",
-            "Paris",
             "Fjordland",
         ] {
             let mut pal = palette_for(w);
@@ -24387,8 +24047,8 @@ mod all_worlds_identity_tests {
     fn gate_polylines_load_from_data_files() {
         let qv = load_gates_from_file("QuarryValley", "QuarryMaster", true);
         assert!(qv.as_ref().is_some_and(|g| g.len() >= 26), "QuarryMaster >= 26 gates");
-        let paris = load_gates_from_file("Paris", "eiffelDive", false);
-        assert!(paris.as_ref().is_some_and(|g| !g.is_empty()), "Paris eiffelDive gates");
+        let sc = load_gates_from_file("SanCarlo", "BeachSlalom", false);
+        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "SanCarlo BeachSlalom gates");
         assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse", false).is_none());
     }
 
@@ -24466,7 +24126,7 @@ mod all_worlds_identity_tests {
                 real_ue5_gate_courses += 1;
             }
         }
-        assert_eq!(real_count, 17 - local::REMADE.len());
+        assert_eq!(real_count, 15);
         assert!(real_ue5_gate_courses >= 15);
     }
 
@@ -24862,18 +24522,6 @@ mod all_worlds_identity_tests {
     }
 
     #[test]
-    fn update_progress_scales_monotonically_and_bounds_cleanly() {
-        let p0 = build_progress_from_crates(0);
-        let p5 = build_progress_from_crates(5);
-        let p50 = build_progress_from_crates(50);
-        assert!(p0 < p5 && p5 < p50 && p50 <= 0.94);
-        let st = UpdateState::default();
-        assert!(!st.is_busy());
-        let busy = UpdateState { phase: UpdatePhase::Building, ..Default::default() };
-        assert!(busy.is_busy());
-    }
-
-    #[test]
     fn all_real_maps_pad_sits_on_ground_inside_bounds_with_full_signal() {
         let ws = worlds();
         assert!(!ws.is_empty());
@@ -25177,7 +24825,7 @@ mod realism_collision_rt_tests {
 
     #[test]
     fn expanded_real_map_bounds_cover_small_chunks_and_nearby_props() {
-        for world in ["Forges", "Paris", "OderTwins", "QuarryValley", "WinterMood"] {
+        for world in ["Forges", "ChinaRace", "OderTwins", "QuarryValley", "WinterMood"] {
             let rm = real_map_for(world).unwrap();
             let (ox, oz, sx, sz) = real_map_world_bounds(&rm);
             assert!(sx >= 2400.0 && sz >= 2400.0, "{world}: {sx}x{sz} too small");
@@ -25190,7 +24838,7 @@ mod realism_collision_rt_tests {
     fn outer_world_lods_populate_outside_core_and_stay_clear_of_gates() {
         set_active_map_bounds(-1200.0, -1630.0, 2400.0, 2400.0);
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["QuarryValley", "AlpineRide", "DesertLostTemple", "Paris"] {
+        for world in ["QuarryValley", "AlpineRide", "DesertLostTemple", "ChinaRace"] {
             let pal = palette_for(world);
             let gates = vec![Gate { c: Vec3::new(0.0, 2.0, -60.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
             let ol = build_outer_world_lods(&t, &pal, &gates, &[], Vec3::ZERO);
@@ -25229,17 +24877,16 @@ mod realism_collision_rt_tests {
 mod landmark_sets217_tests {
     use super::*;
 
-    /// The nine worlds #217 revamps must not share a landmark set:
+    /// The worlds #217 revamps must not share a landmark set:
     /// same recipe would show up as identical geometry lists.
     #[test]
-    fn the_nine_217_worlds_do_not_share_a_landmark_set() {
+    fn the_217_worlds_do_not_share_a_landmark_set() {
         let names = [
             "QuarryValley",
             "Forges",
             "CementFactory",
             "IronMine",
             "MegaBando",
-            "Rudersdorf",
             "AlpineRide",
             "WinterMood",
             "Fjordland",

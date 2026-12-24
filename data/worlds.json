@@ -1,53 +1,21 @@
 [
  {
-  "world": "QuarryTerraces",
+  "world": "QuarryWorks",
   "races": [
-   "GrandTour",
-   "PitLoop",
-   "HallsAndGalleries",
-   "HaulRoad",
-   "RimSprint"
+   "WorksTour",
+   "PlantSprint",
+   "HillClimb",
+   "RailAndRoad",
+   "ValleyLoop"
   ],
-  "challenges": [
-   "FirstShift",
-   "CraneLoop",
-   "ContainerLane",
-   "TyreAlley",
-   "NightShift",
-   "SawHall",
-   "SiloWeave",
-   "BeltRide",
-   "TunnelDash",
-   "TerraceHop",
-   "PumpPond",
-   "FaceDrop",
-   "RiverLine",
-   "CrusherLine",
-   "VillageMail"
-  ],
+  "challenges": [],
   "spots": [
-   "Spots_QT_WorkshopAndHalls",
-   "Spots_QT_SilosAndBelts",
-   "Spots_QT_Terraces",
-   "Spots_QT_TunnelAndRidge"
+   "Spots_QW_Plant",
+   "Spots_QW_Hillside",
+   "Spots_QW_RockFace",
+   "Spots_QW_Village"
   ],
-  "challenge_targets": {
-   "FirstShift": 33.5,
-   "CraneLoop": 30,
-   "ContainerLane": 31,
-   "TyreAlley": 24.5,
-   "NightShift": 33.5,
-   "SawHall": 40,
-   "SiloWeave": 43,
-   "BeltRide": 43.5,
-   "TunnelDash": 48.5,
-   "TerraceHop": 54,
-   "PumpPond": 44.5,
-   "FaceDrop": 56,
-   "RiverLine": 63,
-   "CrusherLine": 41,
-   "VillageMail": 67.5
-  }
+  "challenge_targets": {}
  },
  {
   "world": "AlpineRide",
@@ -331,12 +299,12 @@
   "challenge_targets": {}
  },
  {
-  "world": "Paris",
+  "world": "ParisSeine",
   "races": [
-   "Freefalling",
-   "MarsRampage",
-   "eiffelDive",
-   "roadToEiffel"
+   "Paris_TowerDive",
+   "Paris_SeineBridges",
+   "Paris_ChampDeMars",
+   "Paris_Rooftops"
   ],
   "challenges": [],
   "spots": [],

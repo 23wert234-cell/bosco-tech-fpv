@@ -8,9 +8,9 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 What you get:
 
 - 23 maps: racing circuits and freestyle spots based on real locations, plus
-  Block World, a map made of one-metre blocks, four real places built from
-  open survey data: the Landwasser Viaduct, the cliffs of Étretat, Petra and the
-  ruined works of Rüdersdorf, and a made-up college campus
+  Block World, a map made of one-metre blocks, five real places built from
+  open survey data: the Landwasser Viaduct, the cliffs of Étretat, Petra, the
+  ruined works of Rüdersdorf and Paris around the Eiffel Tower, and a made-up college campus
   ([how they were made, and credits](docs/PLACES.md))
 - 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes
@@ -24,7 +24,7 @@ What you get:
 ![All aircraft](docs/drones/all.jpg)
 
 Map data of the real places: © OpenStreetMap contributors (ODbL); Source:
-Federal Office of Topography swisstopo; IGN – LiDAR HD (Licence Ouverte 2.0);
+Federal Office of Topography swisstopo; IGN – LiDAR HD and BD TOPO (Licence Ouverte 2.0);
 © GeoBasis-DE / LGB, dl-de/by-2-0, data changed;
 Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
@@ -45,7 +45,7 @@ chmod +x Bosco-Tech-FPV-x86_64.AppImage
 GitHub Actions rebuilds it on every push to `main`; a `v*` tag gets a release
 of its own. Settings, ghosts and leaderboards are kept in
 `~/.local/share/bosco-tech-fpv-appimage` (`BOSCO_SAVE_DIR` changes that). To
-update, download the file again.
+update, use HOME > UPDATE in the game.
 
 ## Install and run
 
@@ -162,24 +162,24 @@ More in [web/README.md](web/README.md).
 
 ### Updating the game
 
-The game updates itself with git — there is no installer and nothing else to
-clean up. In the folder where you cloned it, run:
+A green NEW at HOME > UPDATE means that there is a newer version. The page
+behind it shows what changed, downloads the version GitHub has already built
+(nothing is compiled), checks it and offers a restart; LATER uses it at the
+next start. It works for the AppImage and for a clone on Linux x86_64 that is
+on `main` without changes of its own; any other clone is left alone. The game
+looks for new versions every few hours; OPTIONS > UPDATE CHECK turns that off.
 
-```sh
-./update.sh
-```
-
-That pulls the newest version, rebuilds and starts it in one step. By hand it
-is just:
+After such an update start the game with `./target/release/bosco-tech-fpv`:
+`cargo run` would compile it again. To compile the newest version yourself,
+which takes many minutes, run `./update.sh`, or:
 
 ```sh
 git pull
 cargo run --release
 ```
 
-`git pull` fetches the newest maps and fixes, `cargo run --release` rebuilds
-and starts it. Your settings (`options.json`) and controller calibration
-(`controller.json`) live next to the game and survive updates.
+Your settings (`options.json`) and controller calibration (`controller.json`)
+survive updates.
 
 ### First launch
 
@@ -435,7 +435,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_NOVSYNC=1` — uncapped frame rate.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
-- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before (`data/worlds_old.json`), to compare.
+- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json`.
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
@@ -1264,7 +1264,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
   | Forges, OderTwins, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
   | AlpineRide, Stadium, Luminy, MegaBando | 6 | 85 | grass / dirt fields |
-  | Paris, Rudersdorf, CementFactory | 8 | 64 | asphalt, concrete slabs |
+  | CementFactory | 8 | 64 | asphalt, concrete slabs |
   | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
   | QuarryValley | 12 | 43 | blasted rock floor, 1-3 m fractures |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
@@ -1683,7 +1683,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Round 64: neon signs in Paris at night (#113)
 
-- With NIGHT MODE on in Paris, the ten building-sized landmarks closest to the race line each carry a vertical blade sign. Each sign sticks 1.3 m out of the facade that faces the course, a little above half way up, so you see it head-on when flying down the street. A sign has a dark frame, a bright neon panel on each side (pink, cyan, green, yellow, violet) and a soft glow halo. One sign buzzes on and off.
+- (Gone with the old Paris.) With NIGHT MODE on in Paris, the ten building-sized landmarks closest to the race line each carry a vertical blade sign. Each sign sticks 1.3 m out of the facade that faces the course, a little above half way up, so you see it head-on when flying down the street. A sign has a dark frame, a bright neon panel on each side (pink, cyan, green, yellow, violet) and a soft glow halo. One sign buzzes on and off.
 - They're drawn as frustum-culled boxes after the landmarks. Daytime and other worlds are unchanged.
 - No rain pass exists yet (#84), so the wet-ground reflection from the issue has nothing to hook into. It can follow once rain lands.
 - Test: `neon_signs_hang_on_paris_facades_facing_the_course`. cargo test 104/104. Checked with a Paris night chase shot.
@@ -1732,7 +1732,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Round 70: level crossing with a passing train (#109)
 
-- In Rudersdorf and OderTwins, a railway crosses the race line at right angles. It sits halfway along the leg a third of the way through the course. The 720 m track follows the ground and has a ballast bed, sleepers and two rails, all in one mesh.
+- In OderTwins (and the old Rudersdorf), a railway crosses the race line at right angles. It sits halfway along the leg a third of the way through the course. The 720 m track follows the ground and has a ballast bed, sleepers and two rails, all in one mesh.
 - Every 40 s a train passes at 30 m/s. It has a red locomotive with a cab, a window and a yellow nose, plus three green freight wagons.
 - Warning first: about 6 s before the train reaches the crossing, red lamps flash at 1.5 Hz and the striped barrier arms swing down across the course over 3 s. They lift again over 3 s once the train has cleared.
 - Purely visual: there's no collision, and the drone can fly through the train.
@@ -1920,6 +1920,8 @@ WinterMood, Rudersdorf and Fjordland now have the same treatment: the
 "before" build is `658f1f4~1` (before the all-worlds dressing upgrade),
 the "after" build is current main, and both states of a pair share one
 camera pose so the diff is honest.
+
+(Rudersdorf's pair went with the old map.)
 
 WinterMood and Rudersdorf ship top-pose pairs only: the low chase pose
 renders at ~5 min/frame under llvmpipe on those two worlds (foliage SSS

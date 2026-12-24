@@ -46,15 +46,5 @@
    "TyreCorridor": 37.5,
    "tightDrop": 54
   }
- },
- {
-  "world": "Rudersdorf",
-  "races": [
-   "Rudersdorf",
-   "RudersrofEndurance"
-  ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
  }
 ]

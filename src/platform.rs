@@ -7,7 +7,7 @@
 //!   files        read from the downloaded assets; what the game writes
 //!                (options, records, ghosts) goes to localStorage
 //!   environment  `TRYP_...` hooks come from the page address, `?TRYP_X=1`
-//!   threads      scoped ones run at once, others never start
+//!   threads      scoped ones run at once, there are no others
 use macroquad::prelude::*;
 use ::std::cell::RefCell;
 
@@ -169,8 +169,6 @@ pub mod std {
         pub fn sleep(d: Duration) {
             unsafe { super::super::plat_sleep(d.as_secs_f64()) };
         }
-        /// There are no threads: `f` never runs.
-        pub fn spawn<T>(_f: impl FnOnce() -> T) {}
 
         pub struct Scope;
         pub struct Done<T>(T);
@@ -277,15 +275,16 @@ pub async fn fetch_world(world: &str) {
         "Luminy" => Some("data/luminy_height.f32".to_string()),
         _ => None,
     });
-    // (the quarry is made here)
-    if super::places::is(world) && world != super::places::QUARRY {
+    if world == super::places::QUARRY {
+        files.extend(super::look::files());
+    } else if super::places::is(world) {
         files.extend([".hgt", "_bare.hgt", "_far.hgt", ".json"].map(|e| format!("data/places/{world}{e}")));
     }
     if world == super::places::CAMPUS {
         files.extend(["_near.hgt", "_signs.png"].map(|e| format!("data/places/{world}{e}")));
     }
-    if world == super::places::QUARRY && super::look::on() {
-        files.extend(super::look::files());
+    if world == super::places::PARIS {
+        files.push(format!("data/places/{world}_far.png"));
     }
     fetch(&files, "LOADING WORLD").await;
 }

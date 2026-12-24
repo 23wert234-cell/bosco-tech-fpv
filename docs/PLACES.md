@@ -1,10 +1,10 @@
 # Real places
 
-Four maps are real places, rebuilt from open survey data at true scale: one
+Five maps are real places, rebuilt from open survey data at true scale: one
 unit is one metre. They are ordinary worlds with race courses and freestyle.
-Three stand near the end of the map list, Rüdersdorf took the place of the old
-map of that name. A fifth, the College Campus, is a made-up college built the
-same way, and Quarry Valley is made up altogether. Code: `src/places.rs` and `src/places/`; data:
+Three stand near the end of the map list, Rüdersdorf and Paris took the place of
+the old maps of those names. A sixth, the College Campus, is a made-up college
+built the same way. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
 
 No photographs, commercial models or map imagery are included. Photos were
@@ -20,7 +20,7 @@ noise, and every building, arch and tomb is made in code.
 - In Kamikaze the targets stand on open ground, from a fixed list. A blast
   destroys targets, trees, gates, furniture and vehicles. Rock, ground,
   buildings and the viaduct stay whole and only keep a scorch mark.
-- The country beyond the map comes from Copernicus heights, to look at only.
+- The country beyond the map comes from coarser heights, to look at only.
 
 ## Landwasser Viaduct, Switzerland
 
@@ -103,6 +103,41 @@ its axes.
   and under the silos, for small and nimble craft; Quarry Dive goes round the chimneys and
   down into the quarry, and suits planes.
 
+## Paris, France
+
+![Paris](worlds/paris.jpg)
+
+1.7 x 1.7 km around the Eiffel Tower: the Champ de Mars, the Seine with four
+bridges, the gardens of the Trocadéro, the streets on both banks. The
+foot of the tower is height 0, the river lies at -7 m. The map is turned so that the
+park runs along its axis; the tower stands at x 0, z -150.
+
+- From data: ground (LiDAR HD, 1 m, sampled at 4 m); 3,300 houses with outline and
+  eaves (BD TOPO) and roof height (LiDAR HD); shape of the tower up to the
+  second floor (LiDAR HD); quay walls, found as steps in the ground
+  model; 7,400 trees, nine in ten from OpenStreetMap, their heights measured; streets,
+  paths, lawns, basins, bridges (OpenStreetMap). The next streets as plain blocks and high
+  houses up to 6 km away (BD TOPO), hills and river beyond (IGN).
+- From published figures: floors of the tower at 57, 115 and 276 m, 330 m to the
+  tip, 125 m wide at the foot, arches 74 m wide and 39 m high.
+- Guessed: how the ironwork is divided. Legs, crossed girders, arches and
+  floors stand where they really are, but there are fewer and thicker bars. The gaps between them
+  are open and can be flown through, and so is the hole in the first floor. Also guessed: size of that
+  hole, shape of the pavilions, all fronts, shops, roof windows, chimneys, colours, cars,
+  boats, lamps, arches and piers of the bridges.
+- Simplified: trees along the quays and far from the park are only drawn. Tunnels and
+  underpasses are missing. The glass wall around the tower, everything that has to do with its protection
+  and all rooms are left out on purpose. The hall that stood on the
+  south end of the park until 2024 is not there.
+- The river is real water: a machine that touches it splashes and is slowed.
+- At night the tower stands in plain warm light made for this map. The real
+  lighting and its sparkling show are protected and are not copied.
+- No people, names, brands or signs.
+- Courses: Tower Dive climbs around the tower and falls through its first
+  floor; Seine Bridges runs along the river and under three bridges; Champ De
+  Mars is fast and wide and suits planes; Rooftops goes down the
+  streets beside the park and back over the zinc roofs.
+
 ## College Campus
 
 ![College Campus](worlds/college_campus.jpg)
@@ -165,51 +200,29 @@ used; the names of the places come from public news of the game they were in.
 | Map | Place | Evidence | Open data | Confidence |
 | --- | --- | --- | --- | --- |
 | Rudersdorf (done) | former chemical works at Rüdersdorf near Berlin, 52.484 N 13.790 E | named in the news, photos | LGB Brandenburg: 1 m ground, surface model, laser points, LoD2, aerial photo (dl-de/by-2-0) | certain |
-| Paris | Eiffel Tower and Champ de Mars | named in the news | IGN LiDAR HD, BD TOPO | certain |
+| Paris (done) | Eiffel Tower and Champ de Mars, 48.858 N 2.295 E | named in the news; old courses "eiffelDive" and "roadToEiffel" | IGN LiDAR HD, BD TOPO | certain |
 | OderTwins | Vogelsang power station near Eisenhüttenstadt, 52.168 N 14.701 E | two 100 m chimneys by the Oder; no source uses the name | LGB Brandenburg | probable |
 | Luminy | Luminy in Marseille; the new map shows the Calanques beside it | named in the news | IGN LiDAR HD, BD TOPO | certain |
 | SanCarlo | announced as an invented town on a Mediterranean island | no evidence for one real place | - | none |
-
-## Quarry Valley
-
-![Quarry Valley](worlds/quarry_valley.jpg)
-
-1.4 x 1.4 km, all made up: ground, buildings and courses are written in
-`src/places/quarry.rs` and made while the map loads. It takes the place of an
-older map of that name; inside the game and online it is `QuarryTerraces`.
-
-- The way of the stone: dug in the pit (terraces of 14 m, 42 m below the yard,
-  with water at its lowest end), up the haul road to the crusher at the edge,
-  along a roofed belt to the house of the sieves, from there to three heaps and
-  on a second belt to four silos over the siding of the railway.
-- Around it: workshop, containers, a portal crane over blocks for masons, the
-  ruin of an old sawing hall, office, scales, fuel, a basin for the water of the
-  pit, a tunnel to the upper terraces, a village and a river.
-- To fly through: workshop, sawing hall, crusher, sieves, both belts, the house
-  over the silos and one silo that was cut open, containers, tunnel.
-- Five races and 15 challenges in `src/places/quarry_courses.in`. Their targets
-  are 1.4 to 1.65 times what a sure pilot needs on paper; `cargo test
-  challenge_times -- --ignored --nocapture` prints the table.
-- `src/places/props.rs` (vehicles, containers, rails, cranes, belts, sheds) and
-  `src/places/ruin.rs` (halls) are meant for other maps too.
 
 ## Sources and licences
 
 | Data | Used for | Licence | Credit |
 | --- | --- | --- | --- |
 | swissALTI3D, swisstopo | relief of Landwasser | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | Source: Federal Office of Topography swisstopo |
-| LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
+| LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat; relief, tower, roofs and trees of Paris | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
+| BD TOPO, IGN | houses and waters of Paris | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | DGM1, bDOM, laser points and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps, relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| Copernicus GLO-30 | country around the maps (but not Paris), relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
 | 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of the College Campus | public domain | Data courtesy of the U.S. Geological Survey |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 
 The `.json` files in `data/places/` are databases derived from OpenStreetMap
 and are available under the ODbL 1.0 as well. The tree list inside
 `Etretat.json` comes from LiDAR HD, the one in `RudersdorfWorks.json` from the
-data of the LGB, the one inside `CollegeCampus.json` from the
+data of the LGB, tree heights and houses in `ParisSeine.json` from the IGN, the tree list inside `CollegeCampus.json` from the
 scan of the U.S. Geological Survey. The lettering of the signs is set in DejaVu Sans.
-`tools/places_data.py` makes the data of the four real places.
+`tools/places_data.py` makes the data of the five real places.
 
 Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence
 and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and
@@ -222,4 +235,4 @@ original products.
 
 Dimensions: rhb.ch and Wikipedia (Landwasser Viaduct); lehavre-etretat-tourisme.com,
 lieux-insolites.fr and odysseedelaterre.fr (Étretat); archnet.org, visitpetra.jo
-and edgepedia (Petra).
+and edgepedia (Petra); toureiffel.paris (Eiffel Tower).

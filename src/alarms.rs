@@ -699,7 +699,7 @@ mod tests {
 
     /// Courses the demo pilot flies without trouble.
     const OPEN: [(&str, &str); 6] = [
-        ("QuarryTerraces", "RimSprint"),
+        ("QuarryWorks", "ValleyLoop"),
         ("DesertLostTemple", "EasySpeedTest"),
         ("WinterMood", "ArcticRun"),
         ("AlpineRide", "StartingLine"),

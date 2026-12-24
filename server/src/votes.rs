@@ -2,9 +2,9 @@
 use std::collections::HashMap;
 
 pub const MAPS: [&str; 23] = [
-    "QuarryTerraces", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
+    "QuarryWorks", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
     "Forges", "Stadium", "Alizol", "CementFactory", "Luminy",
-    "MegaBando", "Paris", "RudersdorfWorks", "ChinaRace", "IronMine",
+    "MegaBando", "ParisSeine", "RudersdorfWorks", "ChinaRace", "IronMine",
     "OderTwins", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
     "Etretat", "Petra", "CollegeCampus",
 ];
@@ -12,7 +12,7 @@ pub const MAPS: [&str; 23] = [
 /// Maps made anew: their old name inside the game and the new one. A new map
 /// has the old one's place and shown name, but as its ground is another one
 /// it is never the same map online, nor in records and ghosts.
-pub const REMADE: &[(&str, &str)] = &[("QuarryValley", "QuarryTerraces"), ("Rudersdorf", "RudersdorfWorks")];
+pub const REMADE: &[(&str, &str)] = &[("QuarryValley", "QuarryWorks"), ("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine")];
 
 /// What a map is called today, for names in saved files and settings.
 pub fn name_now(map: &str) -> &str {
@@ -52,8 +52,8 @@ pub struct VoteState {
 impl VoteState {
     pub fn new(seed: u64, mode: u8) -> Self {
         let mut s = Self {
-            current: "QuarryTerraces".to_string(),
-            candidates: ["AlpineRide".to_string(), "SanCarlo".to_string(), "Paris".to_string()],
+            current: "QuarryWorks".to_string(),
+            candidates: ["AlpineRide".to_string(), "SanCarlo".to_string(), "ParisSeine".to_string()],
             votes: HashMap::new(),
             rng: seed | 1,
             mode,

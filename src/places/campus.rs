@@ -112,25 +112,25 @@ const fn v(x: f32, z: f32) -> Vec2 {
 
 /// What lies on the ground of the campus, half a metre to the dot: asphalt,
 /// concrete, bare dirt and lawn.
-pub(super) struct Canvas {
-    pub(super) px: Vec<[u8; 4]>,
+struct Canvas {
+    px: Vec<[u8; 4]>,
 }
 
-pub(super) const DOTS: usize = 1024;
-pub(super) const REACH: f32 = 256.0;
-pub(super) const ASPHALT: usize = 0;
-pub(super) const CONCRETE: usize = 1;
-pub(super) const DIRT: usize = 2;
-pub(super) const LAWN: usize = 3;
+const DOTS: usize = 1024;
+const REACH: f32 = 256.0;
+const ASPHALT: usize = 0;
+const CONCRETE: usize = 1;
+const DIRT: usize = 2;
+const LAWN: usize = 3;
 
 impl Canvas {
-    pub(super) fn at(&self, x: f32, z: f32) -> Option<[f32; 4]> {
+    fn at(&self, x: f32, z: f32) -> Option<[f32; 4]> {
         let (i, j) = ((x + REACH) * 2.0, (z + REACH) * 2.0);
         let ok = |k: f32| (0.0..DOTS as f32).contains(&k);
         (ok(i) && ok(j)).then(|| self.px[j as usize * DOTS + i as usize].map(|b| b as f32 / 255.0))
     }
 
-    pub(super) fn fill(&mut self, p: &[Vec2], what: usize) {
+    fn fill(&mut self, p: &[Vec2], what: usize) {
         let mut c = [0; 4];
         c[what] = 255;
         let dot = |k: f32| ((k + REACH) * 2.0 - 0.5).ceil().clamp(0.0, DOTS as f32) as usize;
@@ -150,11 +150,11 @@ impl Canvas {
         }
     }
 
-    pub(super) fn disc(&mut self, c: Vec2, r: f32, what: usize) {
+    fn disc(&mut self, c: Vec2, r: f32, what: usize) {
         self.fill(&(0..24).map(|k| c + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 24.0) * r).collect::<Vec<_>>(), what);
     }
 
-    pub(super) fn band(&mut self, line: &[Vec2], width: f32, what: usize) {
+    fn band(&mut self, line: &[Vec2], width: f32, what: usize) {
         for w in line.windows(2) {
             let d = (w[1] - w[0]).normalize_or_zero();
             let s = vec2(-d.y, d.x) * width * 0.5;
@@ -166,7 +166,7 @@ impl Canvas {
     }
 
     /// Softer edges, so the picture doesn't show its dots.
-    pub(super) fn soften(&mut self) {
+    fn soften(&mut self) {
         let was = self.px.clone();
         for j in 1..DOTS - 1 {
             for i in 1..DOTS - 1 {
@@ -254,7 +254,7 @@ fn painted(streets: &[Street]) -> Canvas {
 // ---- walls and roofs ----
 
 /// Corner list turned so that it faces the sky.
-fn ring(mut p: Vec<Vec2>) -> Vec<Vec2> {
+pub(super) fn ring(mut p: Vec<Vec2>) -> Vec<Vec2> {
     let turn: f32 = (0..p.len()).map(|k| p[k].perp_dot(p[(k + 1) % p.len()])).sum();
     if turn > 0.0 {
         p.reverse();
@@ -277,7 +277,7 @@ fn inset(p: &[Vec2], d: f32) -> Vec<Vec2> {
 }
 
 /// Ear clipping.
-fn triangles(p: &[Vec2]) -> Vec<[usize; 3]> {
+pub(super) fn triangles(p: &[Vec2]) -> Vec<[usize; 3]> {
     let mut left: Vec<usize> = (0..p.len()).collect();
     let mut out = Vec::new();
     while left.len() > 3 {
@@ -344,27 +344,27 @@ impl Hall {
     }
 }
 
-pub(super) fn paint(c: [f32; 3]) -> Option<Vec2> {
+fn paint(c: [f32; 3]) -> Option<Vec2> {
     Some(vec2(pack(c), 0.0))
 }
 
-pub(super) fn flat(d: Vec2) -> Vec3 {
+fn flat(d: Vec2) -> Vec3 {
     Vec3::new(d.x, 0.0, d.y)
 }
 
 /// A box: middle of the foot, half axes on the ground, height.
-pub(super) fn boxed(b: &mut Build, c: Vec3, u: Vec2, w: f32, h: f32, col: [f32; 3]) {
+fn boxed(b: &mut Build, c: Vec3, u: Vec2, w: f32, h: f32, col: [f32; 3]) {
     let side = vec2(-u.y, u.x).normalize_or_zero() * w;
     b.block(c, flat(u), flat(side), h, Mat::Paint, paint(col));
 }
 
-pub(super) fn post(b: &mut Build, at: Vec3, r: f32, h: f32, col: [f32; 3]) {
+fn post(b: &mut Build, at: Vec3, r: f32, h: f32, col: [f32; 3]) {
     boxed(b, at - Vec3::Y * 0.4, vec2(r, 0.0), r, h + 0.4, col);
 }
 
 /// Chain link or netting between posts. It is 6 cm thick, so that nothing
 /// gets behind it.
-pub(super) fn fence(b: &mut Build, line: &[Vec2], ground: &dyn Fn(f32, f32) -> f32, h: f32, dark: bool) {
+fn fence(b: &mut Build, line: &[Vec2], ground: &dyn Fn(f32, f32) -> f32, h: f32, dark: bool) {
     let tint = if dark { 1000.0 } else { 0.0 };
     let col = if dark { [0.10, 0.10, 0.11] } else { [0.52, 0.54, 0.55] };
     let mut run = 0.0;
@@ -405,7 +405,7 @@ pub(super) fn fence(b: &mut Build, line: &[Vec2], ground: &dyn Fn(f32, f32) -> f
 const CARS: [[f32; 3]; 9] = [[0.86, 0.87, 0.88], [0.86, 0.87, 0.88], [0.55, 0.57, 0.60], [0.10, 0.10, 0.12], [0.10, 0.10, 0.12], [0.30, 0.31, 0.34], [0.45, 0.07, 0.07], [0.09, 0.17, 0.36], [0.62, 0.56, 0.46]];
 
 /// A car on its wheels: it leans the way the ground under it does.
-pub(super) fn car(b: &mut Build, at: Vec2, d: Vec2, seed: i32, ground: &dyn Fn(f32, f32) -> f32) {
+fn car(b: &mut Build, at: Vec2, d: Vec2, seed: i32, ground: &dyn Fn(f32, f32) -> f32) {
     let r = |s: i32| hash3(seed, s, 77);
     let col = CARS[(r(1) * 8.99) as usize];
     let (tall, len) = if r(2) < 0.4 { (1.25, 1.04) } else { (1.0, 1.0) };
@@ -432,7 +432,7 @@ pub(super) fn car(b: &mut Build, at: Vec2, d: Vec2, seed: i32, ground: &dyn Fn(f
 }
 
 /// A flat strip on the ground: paint on asphalt.
-pub(super) fn stripe(b: &mut Build, p: Vec2, q: Vec2, w: f32, y: &dyn Fn(f32, f32) -> f32, col: [f32; 3]) {
+fn stripe(b: &mut Build, p: Vec2, q: Vec2, w: f32, y: &dyn Fn(f32, f32) -> f32, col: [f32; 3]) {
     let n = (p.distance(q) / 4.0).ceil().max(1.0) as usize;
     let d = (q - p).normalize_or_zero();
     let s = vec2(-d.y, d.x) * w * 0.5;
@@ -444,7 +444,7 @@ pub(super) fn stripe(b: &mut Build, p: Vec2, q: Vec2, w: f32, y: &dyn Fn(f32, f3
     }
 }
 
-pub(super) const LINE: [f32; 3] = [0.80, 0.80, 0.78];
+const LINE: [f32; 3] = [0.80, 0.80, 0.78];
 
 /// Parking bays: marks beside a line, `n` of them, `depth` long; returns the
 /// middle of every bay and which way a car stands in it.
@@ -761,6 +761,7 @@ pub fn plan() -> Plan {
         stream_w: 0.0,
         pad,
         map,
+        roofs: None,
     }
 }
 
@@ -839,7 +840,7 @@ fn bridge(b: &mut Build, p: &[Vec2], w: f32, ground: &dyn Fn(f32, f32) -> f32) {
 }
 
 /// A street lamp with its arm towards `to`.
-pub(super) fn lamp(b: &mut Build, at: Vec3, to: Vec2, h: f32, arm: f32) {
+fn lamp(b: &mut Build, at: Vec3, to: Vec2, h: f32, arm: f32) {
     let grey = [0.46, 0.47, 0.48];
     post(b, at, 0.08, h, grey);
     let d = to.normalize_or(Vec2::X);

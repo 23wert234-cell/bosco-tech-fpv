@@ -7,9 +7,6 @@ pub const CONCRETE: u8 = 1;
 pub const BRICK: u8 = 2;
 /// old window panes: solid, set back in their frame
 pub const PANES: u8 = 3;
-/// from here on: steel sheets in one of `SHEETS`
-pub const SHEET: u8 = 16;
-pub const SHEETS: [[f32; 3]; 6] = [[0.52, 0.55, 0.56], [0.25, 0.37, 0.45], [0.60, 0.57, 0.48], [0.44, 0.24, 0.17], [0.34, 0.43, 0.34], [0.70, 0.71, 0.69]];
 
 /// Place of a point of a plate: along it, up it, and how deep in it.
 type Map<'a> = &'a dyn Fn(f32, f32, f32) -> Vec3;
@@ -18,7 +15,6 @@ fn mat(c: u8) -> Mat {
     match c {
         BRICK => Mat::Brick,
         PANES => Mat::Panes,
-        c if c >= SHEET => Mat::Sheet,
         _ => Mat::Concrete,
     }
 }
@@ -64,11 +60,7 @@ pub fn plate(b: &mut Build, map: Map, s: &[f32], t: &[f32], d: f32, cell: &dyn F
             let (f, k) = if c == PANES { (d * 0.4, d * 0.4 + 0.07) } else { (0.0, d) };
             // panes count from the corner of their frame
             let o = if c == PANES { vec2(a - (hash3(i as i32, j as i32, (a * 7.0 + l) as i32) * 90.0).floor() * 0.6, l) } else { Vec2::ZERO };
-            let sheet = (c >= SHEET).then(|| pack(SHEETS[(c - SHEET) as usize]));
-            let uv = match sheet {
-                Some(k) => [vec2(k, l), vec2(k, l), vec2(k, h), vec2(k, h)],
-                None => [vec2(a, l) - o, vec2(e, l) - o, vec2(e, h) - o, vec2(a, h) - o],
-            };
+            let uv = [vec2(a, l) - o, vec2(e, l) - o, vec2(e, h) - o, vec2(a, h) - o];
             face(b, [(a, l, f), (e, l, f), (e, h, f), (a, h, f)], m, uv, true);
             face(b, [(e, l, k), (a, l, k), (a, h, k), (e, h, k)], m, [uv[1], uv[0], uv[3], uv[2]], false);
             if c == PANES {
@@ -79,11 +71,7 @@ pub fn plate(b: &mut Build, map: Map, s: &[f32], t: &[f32], d: f32, cell: &dyn F
             for (to, p, q) in [((i, j - 1), (a, l), (e, l)), ((i + 1, j), (e, l), (e, h)), ((i, j + 1), (e, h), (a, h)), ((i - 1, j), (a, h), (a, l))] {
                 if !full(to.0, to.1) {
                     let w = |p: (f32, f32), x: f32| vec2(p.0 + x, p.1);
-                    let (m, uv) = match sheet {
-                        Some(k) => (Mat::Steel, [vec2(k, 0.0); 4]),
-                        None => (Mat::Concrete, [w(p, d), w(q, d), w(q, 0.0), w(p, 0.0)]),
-                    };
-                    face(b, [(p.0, p.1, d), (q.0, q.1, d), (q.0, q.1, 0.0), (p.0, p.1, 0.0)], m, uv, true);
+                    face(b, [(p.0, p.1, d), (q.0, q.1, d), (q.0, q.1, 0.0), (p.0, p.1, 0.0)], Mat::Concrete, [w(p, d), w(q, d), w(q, 0.0), w(p, 0.0)], true);
                 }
             }
         }
@@ -311,8 +299,6 @@ pub fn lid(b: &mut Build, c: Vec3, r: (f32, f32), d: f32, seg: usize) {
 }
 
 /// Steps from `a` to `b` (their middle, at the floor), `w` wide.
-/// (for the next maps)
-#[allow(dead_code)]
 pub fn steps(b: &mut Build, a: Vec3, e: Vec3, w: f32, light: f32) {
     let from = b.v.len();
     let n = ((e.y - a.y) / 0.42).ceil().max(1.0);
@@ -328,8 +314,6 @@ pub fn steps(b: &mut Build, a: Vec3, e: Vec3, w: f32, light: f32) {
 
 /// Stairs round an open well of 7 x 7 m through the floors `y`: two flights
 /// from each to the next. The floors need a shaft there.
-/// (for the next maps)
-#[allow(dead_code)]
 pub fn stairwell(b: &mut Build, c: Vec2, y: &[f32]) {
     for w in y.windows(2) {
         let half = (w[0] + w[1]) * 0.5;

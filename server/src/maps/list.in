@@ -1,5 +1,5 @@
 &[
-    ("QuarryTerraces", include_bytes!("QuarryTerraces.bin")),
+    ("QuarryWorks", include_bytes!("QuarryWorks.bin")),
     ("AlpineRide", include_bytes!("AlpineRide.bin")),
     ("DesertLostTemple", include_bytes!("DesertLostTemple.bin")),
     ("WinterMood", include_bytes!("WinterMood.bin")),
@@ -10,7 +10,7 @@
     ("CementFactory", include_bytes!("CementFactory.bin")),
     ("Luminy", include_bytes!("Luminy.bin")),
     ("MegaBando", include_bytes!("MegaBando.bin")),
-    ("Paris", include_bytes!("Paris.bin")),
+    ("ParisSeine", include_bytes!("ParisSeine.bin")),
     ("RudersdorfWorks", include_bytes!("RudersdorfWorks.bin")),
     ("ChinaRace", include_bytes!("ChinaRace.bin")),
     ("IronMine", include_bytes!("IronMine.bin")),
