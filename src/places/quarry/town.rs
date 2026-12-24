@@ -163,7 +163,7 @@ fn houses(k: &mut Kit, g: &Ground, all: &[House]) {
         // the roof
         k.paint(if hall && !red { M::Sheet } else { M::Concrete }, roof);
         let odd = ODD.contains(&n);
-        for (i, t) in h.t.iter().enumerate() {
+        for t in &h.t {
             let p = t.map(|i| h.p[i] + if odd { Vec3::Y * 0.003 * (i % 17) as f32 } else { Vec3::ZERO });
             let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
             let i = p.map(|p| k.vert(p, n));
