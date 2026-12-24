@@ -4,7 +4,12 @@
     // the default step far away: thousands of small triangles, so no more than
     // sun, shade and air. Nothing else of it can be made out from here
     if (LtLevel < 1.5 && d > (mat < 0.5 ? 34.0 : 45.0) && gloss < 0.2 && glow <= 0.0 && Cfg.x > 3.5 && Cfg.y < 0.5) {
-        if (mat < 0.5 && Cfg.x < 4.5 && c.g > c.r * 0.98) alb *= LtLawn;
+        // (the same colours as below)
+        if (mat < 0.5 && Cfg.x < 4.5 && lt_m.r + lt_m.g < 0.5) {
+            if (c.g > c.r * 0.98) alb *= LtLawn;
+            if (lt_round < 31.0) alb *= 1.35;
+            else if (lt_round > 39.8 && lt_m.b < 0.5 && lt_m.a > 0.5) alb = mix(alb, lt_lin(vec3(0.300, 0.325, 0.152)) * LtLawn, 0.45);
+        }
         float nl = max(dot(N, LtDir), 0.0);
         float sun = nl > 0.0 ? nl * smoothstep(0.0, 0.10, nl) * lt_sun1(wpos + (N + LtDir) * (0.10 + d * 0.005)) : 0.0;
         vec3 lit = alb * (LtAmb * (0.5 + 0.5 * N.y) * (0.2 + 0.8 * sky) + LtGnd * (0.5 - 0.5 * N.y) + LtSun * (sun + 0.02));
