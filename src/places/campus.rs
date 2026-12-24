@@ -69,10 +69,12 @@ pub const AREAS: [(&str, Vec2, Vec2, f32, f32, f32); 5] = [
 ];
 
 const BRICK: [f32; 3] = [0.64, 0.30, 0.20];
-const CREAM: [f32; 3] = [0.88, 0.79, 0.59];
+/// Clean cream plaster of the blocks. Walls with more than 0.925 of red count
+/// as washed in the shader: hardly any stains, warm in the shade.
+const CREAM: [f32; 3] = [0.95, 0.87, 0.66];
 const PLASTER: [f32; 3] = [0.84, 0.62, 0.53];
 /// the halls
-const SAND: [f32; 3] = [0.83, 0.76, 0.60];
+const SAND: [f32; 3] = [0.94, 0.86, 0.67];
 const WHITE_ROOF: [f32; 3] = [0.84, 0.85, 0.85];
 const WHITE: [f32; 3] = [0.88, 0.89, 0.88];
 const SLATE: [f32; 3] = [0.20, 0.25, 0.29];
@@ -602,9 +604,9 @@ fn nap(p: Vec2) -> Option<Turf> {
     let color = if a.y > 45.72 && a.y < 54.86 && a.x < 24.4 {
         [0.05, 0.05, 0.055]
     } else if (f.y / 9.144).rem_euclid(1.0) < 0.5 {
-        [0.10, 0.23, 0.09]
+        [0.118, 0.162, 0.076]
     } else {
-        [0.13, 0.28, 0.11]
+        [0.140, 0.192, 0.090]
     };
     Some(Turf { cover: if paint { 0.0 } else { 1.0 }, blade: 0.016, uneven: 0.1, color })
 }
@@ -1501,7 +1503,7 @@ fn grounds(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
         }
     }
     for (p, q) in [(v(80.0, 53.0), v(87.5, 57.0)), (v(87.5, 57.0), v(82.0, 69.0))] {
-        boxed(b, on((p + q) * 0.5) - Vec3::Y * 0.3, (q - p) * 0.5, 0.14, 1.15, CREAM);
+        boxed(b, on((p + q) * 0.5) - Vec3::Y * 0.3, (q - p) * 0.5, 0.14, 1.15, [0.88, 0.79, 0.59]);
     }
     // a light roof on posts over the tables
     let (c, u, w) = (v(50.6, 25.6), EAST * 3.1, NORTH * 3.0);

@@ -2396,6 +2396,8 @@ void main() {
     float flat_ = 0.0;
     float gloss = 0.0;
     float glow = 0.0;
+    // clean cream plaster, on the campus
+    float wash = 0.0;
 
     if (mat < 0.5) {
         float grass = color.b;
@@ -2589,7 +2591,7 @@ void main() {
                 if (round < 41.0) {
                     float w = 0.03 + d * 0.0011;
                     vec3 lane = mix(vec3(0.66, 0.57, 0.45), vec3(0.75, 0.67, 0.55), mid.x) * (0.90 + 0.18 * fine.y);
-                    vec3 g = mix(vec3(0.10, 0.23, 0.09), vec3(0.13, 0.28, 0.11), step(0.5, fract(f.y / 9.144))) * (0.90 + 0.12 * fine.z + 0.10 * grit.x) * mix(1.0, blades, 0.5);
+                    vec3 g = mix(vec3(0.118, 0.162, 0.076), vec3(0.140, 0.192, 0.090), step(0.5, fract(f.y / 9.144))) * (0.90 + 0.12 * fine.z + 0.10 * grit.x) * mix(1.0, blades, 0.5);
                     vec3 white = vec3(0.86, 0.87, 0.85);
                     vec2 a = abs(f);
                     // red run-ups behind both end lines
@@ -2921,7 +2923,9 @@ void main() {
         float y = uv.y - style * 100.0;
         float a = dot(wpos.xz, normalize(vec2(-N.z, N.x) + 1e-4));
         float fade = clamp(1.4 - d / 420.0, 0.35, 1.0);
-        c = unpack(uv.x) * (0.90 + 0.16 * fine.z);
+        c = unpack(uv.x);
+        if (Cfg.x > 3.5 && Cfg.x < 4.5) wash = step(0.925, c.r);
+        c *= mix(0.90 + 0.16 * fine.z, 0.97 + 0.03 * fine.z, wash);
         float open = 0.0;
         float frame = 0.0;
         vec3 pane = vec3(0.09, 0.12, 0.15);
@@ -2931,6 +2935,7 @@ void main() {
             vec2 e = abs(fract(vec2(a / 0.215 + 0.5 * mod(row, 2.0), y / 0.075)) - 0.5);
             float joint = max(step(0.47, e.x), step(0.42, e.y)) * clamp(1.5 - d / 16.0, 0.0, 1.0);
             c = mix(c, mix(vec3(0.52, 0.23, 0.16), vec3(0.58, 0.53, 0.48), joint * 0.6) * (0.85 + 0.3 * fine.w), step(y, 1.0));
+            wash *= step(1.0, y);
             if (style > 11.5) {
                 float x = fract(a / 6.4) * 6.4 - 3.2;
                 float bar = step(0.95, fract(a / 1.07));
@@ -2963,7 +2968,7 @@ void main() {
         } else if (style > 6.5) {
             // smooth plaster with one joint across
             c *= 1.0 - 0.28 * step(abs(y - 3.35), 0.025) * clamp(1.6 - d / 50.0, 0.0, 1.0);
-            c *= 1.0 - 0.09 * smoothstep(0.45, 0.75, nz(vec2(a * 0.13, y * 0.017)).x);
+            c *= 1.0 - (0.09 - 0.07 * wash) * smoothstep(0.45, 0.75, nz(vec2(a * 0.13, y * 0.017)).x);
         } else if (style > 4.5 && style < 5.5) {
             // blocks with a raised diamond in a round frame, all alike
             vec2 q = fract(vec2(a, y) / 0.40) - 0.5;
@@ -2977,7 +2982,7 @@ void main() {
             // plaster between piers, a row of high windows
             float x = fract(a / 4.0) * 4.0 - 2.0;
             c *= 1.0 - 0.13 * step(1.86, abs(x)) * clamp(1.5 - d / 90.0, 0.0, 1.0);
-            c *= 1.0 - 0.10 * smoothstep(0.45, 0.75, nz(vec2(a * 0.11, y * 0.013)).x);
+            c *= 1.0 - (0.10 - 0.08 * wash) * smoothstep(0.45, 0.75, nz(vec2(a * 0.11, y * 0.013)).x);
             float bar = step(0.95, fract(a / 0.75));
             open = step(abs(y - 7.4), 0.45) * step(abs(x), 1.5) * (1.0 - bar);
             frame = step(abs(y - 7.4), 0.53) * step(abs(x), 1.58) - open;
@@ -3005,6 +3010,7 @@ void main() {
             float x = fract(a / 12.2) * 12.2 - 6.1;
             float door = step(abs(x), 1.9) * step(y, 3.05) * step(0.4, nz(vec2(floor(a / 12.2) * 0.37, 0.21)).y);
             c = mix(c, vec3(0.42, 0.46, 0.50) * (0.88 + 0.16 * step(0.5, fract(y * 4.0))), door);
+            wash *= 1.0 - door;
         } else {
             // classrooms: glass from the sill to the roof, a door now and then
             float x = fract(a / 9.2) * 9.2;
@@ -3021,7 +3027,8 @@ void main() {
         c = mix(c, mix(pane, vec3(0.52, 0.51, 0.46), step(0.60, who) * 0.55), open * fade);
         gloss = open * 0.7 * step(d, 300.0);
         glow = open * step(0.60, who) * Cfg.y * 0.8;
-        bump *= 0.12;
+        wash *= 1.0 - clamp(open + frame, 0.0, 1.0);
+        bump *= 0.12 - 0.09 * wash;
     } else {
         c = unpack(uv.x) * (0.74 + 0.34 * fine.w + 0.16 * fine.y);
         c *= 0.86 + 0.14 * step(0.35, fract(dot(wpos, vec3(0.0, 3.6, 0.0))));
@@ -3060,6 +3067,8 @@ void main() {
     vec3 bounce = (Cfg.x < 0.5) ? vec3(0.30, 0.31, 0.27) : (Cfg.x < 1.5) ? vec3(0.44, 0.43, 0.38) : (Cfg.x < 2.5) ? vec3(1.10, 0.68, 0.47) : (Cfg.x < 3.5) ? vec3(0.40, 0.38, 0.33) : vec3(0.46, 0.43, 0.37);
     vec3 amb = mix(FogColor, vec3(0.55, 0.72, 1.0), 0.55) * ((0.46 + 0.20 * M.y) * sky * night);
     amb += bounce * ((0.30 - 0.14 * M.y) * (0.45 + 0.55 * sky) * night) + vec3(0.02);
+    // a camera sees shaded cream as warm as the wall is
+    amb *= mix(vec3(1.0), vec3(1.80, 1.56, 1.36), wash);
     // candles in the canyon at night, lamps in the tunnel
     if (Cfg.x > 1.5 && Cfg.x < 2.5) amb += vec3(0.42, 0.22, 0.10) * (Cfg.y * smoothstep(0.62, 0.25, color.r));
     if (Cfg.x < 0.5 && mat > 0.5 && mat < 1.5) amb += vec3(0.30, 0.25, 0.18) * smoothstep(0.32, 0.18, sky);
