@@ -11,6 +11,9 @@ Needs numpy, scipy, tifffile, imagecodecs and pyproj. <downloads> holds
   fr_wide/mnt.bil, fr_wide_s/mns.bil          IGN LiDAR HD ground and surface
                        models, 1900 x 1900 at 2 m, EPSG:2154,
                        BBOX 495900,6958400,499700,6962200
+  bb/{dgm,bdom}_33<E>-<N>.tif, dop_*.jpg, lod2_*_geb.gml   LGB Brandenburg,
+                       tiles 416/417/418 x 5814/5815/5816, unpacked
+  bb_osm/osm.json, bb_dem/*.tif               as above
 
 Every map uses metres with x to the right, z towards the viewer and y up.
 .hgt: "PLH1", u16 columns, u16 rows, f32 x0, z0, cell, base, step, then the
@@ -87,7 +90,7 @@ class Frame:
 def copernicus(path, frame, x, z, lat, lon):
     a = tifffile.imread(path).astype(np.float32)
     lo, la = frame.back.transform(*frame.en(x, z))
-    return map_coordinates(a, [(lat + 1 - np.asarray(la)) * 3600, (np.asarray(lo) - lon) * 3600], order=1, mode="nearest")
+    return map_coordinates(a, [(lat + 1 - np.asarray(la)) * 3600, (np.asarray(lo) - lon) * a.shape[1]], order=1, mode="nearest")
 
 
 def grid(half, cell):
@@ -270,6 +273,128 @@ def petra():
     print("Petra: walls", len(out["walls"]), "tombs", len(out["tombs"]))
 
 
-for make in (etretat, landwasser, petra):
+def lgb(f, half, cell):
+    """Ground, surface and aerial colours of Brandenburg on the map's grid."""
+    es, ns = (416, 417, 418), (5816, 5815, 5814)
+
+    def picture(e, n):
+        import io
+        from PIL import Image
+
+        Image.MAX_IMAGE_PIXELS = None
+        return np.asarray(Image.open(io.BytesIO((SRC / f"bb/dop_33{e}-{n}.jpg").read_bytes())).convert("RGB").resize((500, 500), Image.BOX)).astype(np.float32)
+
+    def surface(e, n):
+        a = tifffile.imread(SRC / f"bb/bdom_33{e}-{n}.tif").astype(np.float32)
+        return a.reshape(1000, 5, 1000, 5).max((1, 3))
+
+    x, z = grid(half, cell)
+    e, n = f.en(x, z)
+    out = []
+    for read, m in ((lambda e, n: tifffile.imread(SRC / f"bb/dgm_33{e}-{n}.tif").astype(np.float32), 1.0), (surface, 1.0), (picture, 2.0)):
+        a = np.vstack([np.hstack([read(i, j) for i in es]) for j in ns])
+        at = [(5817000 - n) / m - 0.5, (e - 416000) / m - 0.5]
+        out.append(map_coordinates(a, at, order=1, mode="nearest") if a.ndim == 2 else np.stack([map_coordinates(a[..., k], at, order=1, mode="nearest") for k in range(3)], -1))
+    return out
+
+
+def rudersdorf():
+    import xml.etree.ElementTree as ET
+    from scipy.ndimage import label
+
+    turn = np.radians(10.5)
+    f = Frame(25833, 417800.0, 5815560.0, (np.sin(turn), np.cos(turn)))
+    half, cell, zero, level = 864.0, 2.0, 36.0, -1.54
+    t, s, c = lgb(f, half, cell)
+    t, s = t - zero, s - zero
+    x, z = grid(half, cell)
+    # the canal is flat in the survey: give it a bed
+    water = np.abs(t - level) < 0.05
+    parts, _ = label(water)
+    size = np.bincount(parts.ravel())
+    water = (parts > 0) & (size[parts] > 1500)
+    d = distance_transform_edt(water) * cell
+    # the quarry lies far below the water, other hollows get dry ground
+    parts, _ = label((t < level + 0.4) & ~water)
+    deep = np.zeros(parts.max() + 1, bool)
+    deep[np.unique(parts[t < -12.0])] = True
+    deep[0] = False
+    quarry = deep[parts]
+    h = np.where(water, level - 0.5 - np.minimum(d * 0.16, 3.0), np.where(quarry, t, np.maximum(t, level + 0.4)))
+    write_hgt("RudersdorfWorks.hgt", h, -half, -half, cell, 0.15)
+    rects = [(-half, half, -half, -215.0), (-half, 300.0, -215.0, 0.0), (-half, -440.0, 0.0, half)]
+    left = water.copy()
+    for a, b, p, q in rects:
+        r = (x >= a) & (x <= b) & (z >= p) & (z <= q)
+        assert not (r & quarry).any(), (a, b, p, q, x[r & quarry].min(), z[r & quarry].min())
+        left &= ~r
+    print("water outside the rectangles:", left.sum(), np.c_[x[left], z[left]].min(0), np.c_[x[left], z[left]].max(0))
+    # what is bare ground: from the aerial photo, coarse
+    lum, green = c.mean(-1), (2 * c[..., 1] - c[..., 0] - c[..., 2]) / (c.sum(-1) + 1.0)
+    bare = np.clip((0.045 - green) / 0.05, 0, 1) * np.clip((lum - 75) / 35, 0, 1)
+    tall = (s - t) > 3.0
+    bare = gaussian_filter(np.where(tall & ~quarry, 0.0, bare), 0.9)[::2, ::2]
+    write_hgt("RudersdorfWorks_bare.hgt", np.round(bare * 5) / 5, -half, -half, 2 * cell, 0.2)
+    X, Z = grid(4950.0, 150.0)
+    far = copernicus(next((SRC / "bb_dem").glob("*.tif")), f, X, Z, 52, 13) - zero
+    write_hgt("RudersdorfWorks_far.hgt", far, -4950.0, -4950.0, 150.0, 0.5)
+
+    houses, mask = [], np.zeros(h.shape, bool)
+    for path in sorted((SRC / "bb").glob("lod2_*_geb.gml")):
+        for b in ET.parse(path).getroot().iter():
+            if not b.tag.endswith("}Building"):
+                continue
+            pos = [np.array(e.text.split(), float).reshape(-1, 3) for g in b.iter() if g.tag.endswith("}GroundSurface") for e in g.iter() if e.tag.endswith("}posList")]
+            tall_ = [float(e.text) for e in b.iter() if e.tag.endswith("}measuredHeight")]
+            roof = [e.text for e in b.iter() if e.tag.endswith("}roofType")]
+            if not pos or not tall_:
+                continue
+            q = max(pos, key=len)[:, :2] - f.c
+            q = np.stack([q @ f.r, -(q @ f.f)], 1)
+            if np.abs(q).max() > half - 12:
+                continue
+            box = box_of(q)
+            if box is None:
+                continue
+            area, m, a, w, yaw = box
+            # the works themselves and the museum's kilns are made by hand
+            if -165 < m[0] < 142 and -130 < m[1] < 118 or -130 < m[0] < 20 and 150 < m[1] < 215:
+                continue
+            i, j, r = int((m[0] + half) / cell), int((m[1] + half) / cell), int(max(a, w) / cell) + 1
+            mask[max(j - r, 0) : j + r + 1, max(i - r, 0) : i + r + 1] = True
+            if area > 30:
+                houses.append(r1(m) + r1([a, w]) + [round(float(yaw), 2), round(max(tall_), 1), int(roof[:1] == ["1000"])])
+    skip = mask | water | (h < level + 0.6)
+    tr = trees_from(t, s, -half, -half, cell, skip, 4.0, 3)
+    # closed woods have few separate tops: fill the canopy between them
+    canopy = np.where(skip, 0.0, np.clip(s - t, 0, 40))
+    free = np.ones(h.shape, bool)
+    for i, j in zip(tr[0::3], tr[1::3]):
+        free[int((j + half) / cell), int((i + half) / cell)] = False
+    gap = distance_transform_edt(free) * cell
+    rng = np.random.default_rng(12)
+    for j, i in rng.permutation(np.argwhere(canopy > 5.0)):
+        if gap[j, i] > 7.0:
+            tr += [int(i * cell - half), int(j * cell - half), int(min(canopy[j, i], 28))]
+            a, b, c, d = max(j - 4, 0), j + 5, max(i - 4, 0), i + 5
+            y, x_ = np.mgrid[a : min(b, 865), c : min(d, 865)]
+            gap[a:b, c:d] = np.minimum(gap[a:b, c:d], np.hypot(y - j, x_ - i) * cell)
+    els = osm("bb_osm")
+    keep = dict(ROAD, track=3.2)
+    for k in ("path", "footway", "steps", "cycleway"):
+        keep.pop(k)
+    rails = []
+    for e in els:
+        if e.get("tags", {}).get("railway") in ("rail", "disused", "abandoned", "light_rail", "tram") and "geometry" in e:
+            p = f.line(e["geometry"])
+            p = p[np.abs(p).max(1) < half - 4]
+            if len(p) > 1:
+                rails.append([int("bridge" in e["tags"])] + r1(thin(p, 0.3)))
+    out = {"houses": houses, "roads": roads(els, f, half, keep), "rails": rails, "water": [list(r) for r in rects], "trees": tr}
+    (OUT / "RudersdorfWorks.json").write_text(json.dumps(out, separators=(",", ":")))
+    print("Rudersdorf: houses", len(houses), "trees", len(tr) // 3, "rails", len(rails), "roads", len(out["roads"]))
+
+
+for make in (etretat, landwasser, petra, rudersdorf):
     if len(sys.argv) < 4 or make.__name__ in sys.argv[3:]:
         make()

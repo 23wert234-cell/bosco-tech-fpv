@@ -4,22 +4,15 @@ use std::collections::HashMap;
 pub const MAPS: [&str; 23] = [
     "QuarryTerraces", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
     "Forges", "Stadium", "Alizol", "CementFactory", "Luminy",
-    "MegaBando", "Paris", "Rudersdorf", "ChinaRace", "IronMine",
+    "MegaBando", "Paris", "RudersdorfWorks", "ChinaRace", "IronMine",
     "OderTwins", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
     "Etretat", "Petra", "CollegeCampus",
 ];
 
-/// Is this map offered in this mode (0 racing, 1 freestyle, 2 Kamikaze,
-/// 3 Dogfight)? A campus is for racing and freestyle: nobody shoots
-/// or bombs there.
-pub fn allowed(map: &str, mode: u8) -> bool {
-    MAPS.contains(&map) && !(map == "CollegeCampus" && matches!(mode, 2 | 3))
-}
-
 /// Maps made anew: their old name inside the game and the new one. A new map
 /// has the old one's place and shown name, but as its ground is another one
 /// it is never the same map online, nor in records and ghosts.
-pub const REMADE: &[(&str, &str)] = &[("QuarryValley", "QuarryTerraces")];
+pub const REMADE: &[(&str, &str)] = &[("QuarryValley", "QuarryTerraces"), ("Rudersdorf", "RudersdorfWorks")];
 
 /// What a map is called today, for names in saved files and settings.
 pub fn name_now(map: &str) -> &str {
@@ -30,6 +23,13 @@ pub fn name_now(map: &str) -> &str {
 #[allow(dead_code)]
 pub fn name_shown(map: &str) -> &str {
     REMADE.iter().find(|r| r.1 == map).map_or(map, |r| r.0)
+}
+
+/// Is this map offered in this mode (0 racing, 1 freestyle, 2 Kamikaze,
+/// 3 Dogfight)? A campus is for racing and freestyle: nobody shoots
+/// or bombs there.
+pub fn allowed(map: &str, mode: u8) -> bool {
+    MAPS.contains(&map) && !(map == "CollegeCampus" && matches!(mode, 2 | 3))
 }
 
 pub fn needed_votes(online: usize) -> usize {

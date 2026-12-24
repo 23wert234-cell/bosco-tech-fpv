@@ -25,7 +25,6 @@ view() {
     CementFactory) echo "1 -85,32,-60,0,4,10" ;;
     Luminy) echo "1 -70,30,80,0,4,0" ;;
     MegaBando) echo "1 330,55,-90,150,5,80" ;;
-    Rudersdorf) echo "1 110,40,-110,0,8,0" ;;
     ChinaRace) echo "0 70,30,-60,-40,3,30" ;;
     IronMine) echo "1 -70,30,-70,0,8,10" ;;
     Paris) echo "1 100,40,80,-20,4,100" ;;
@@ -36,6 +35,7 @@ view() {
     # with a = in front: map coordinates instead
     Landwasser) echo "1 =-95,98,95,12,78,-4" ;;
     Etretat) echo "1 =-75,45,-600,20,22,-360" ;;
+    RudersdorfWorks) echo "1 =-75,30,125,8,12,-10" ;;
     Petra) echo "1 =-264,52,119,-287,58.5,127.6" ;;
     QuarryTerraces) echo "1 =-30,46,60,190,-20,-60" ;;
     CollegeCampus) echo "1 =-95,34,-10,-10,6,-110" ;;

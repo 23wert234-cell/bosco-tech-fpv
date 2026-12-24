@@ -134,7 +134,7 @@ fn terrain() -> Relief {
     // the valley is smooth: every other point will do
     let half: Vec<usize> = (0..=n / 2).collect();
     let line = |&j: &usize| half.iter().map(|&i| natural(i as f32 * 2.0 * CELL2 - HALF, j as f32 * 2.0 * CELL2 - HALF)).collect::<Vec<f32>>();
-    let valley = Relief { w: n / 2 + 1, d: n / 2 + 1, x0: -HALF, z0: -HALF, cell: 2.0 * CELL2, h: spread(&half, line).concat() };
+    let valley = Relief { w: n / 2 + 1, d: n / 2 + 1, x0: -HALF, z0: -HALF, cell: 2.0 * CELL2, h: spread(&half, line).concat(), near: None };
     let h = spread(&rows, |&j| {
         (0..n)
             .map(|i| {
@@ -192,7 +192,7 @@ fn terrain() -> Relief {
             .collect::<Vec<f32>>()
     })
     .concat();
-    let mut r = Relief { w: n, d: n, x0: -HALF, z0: -HALF, cell: CELL2, h };
+    let mut r = Relief { w: n, d: n, x0: -HALF, z0: -HALF, cell: CELL2, h, near: None };
     // no thin rock over the tunnel, and open ground before it
     let len = BORE[0].distance(BORE[1]);
     for k in 0..r.h.len() {
@@ -223,7 +223,7 @@ fn country() -> Relief {
             natural(x, z) + far * (190.0 + 330.0 * ridge + 120.0 * wave(x, z, 620.0, 21.0))
         })
         .collect();
-    Relief { w: n, d: n, x0: o, z0: o, cell, h }
+    Relief { w: n, d: n, x0: o, z0: o, cell, h, near: None }
 }
 
 struct Pit {
@@ -356,6 +356,10 @@ pub fn plan() -> Plan {
     near(&mut ground, &[v(-184.0, 200.0), v(-150.0, 260.0), v(-96.0, 318.0), v(-60.0, 380.0), v(-66.0, 450.0)], 2.4);
 
     let mut b = Build::default();
+    #[cfg(test)]
+    {
+        b.exact = true;
+    }
     let g = |x: f32, z: f32| {
         // the height of the drawn triangles, 4 m apart
         let (u, w) = ((x + HALF) / CELL, (z + HALF) / CELL);
@@ -670,7 +674,7 @@ fn yard_things(b: &mut Build, g: &dyn Fn(f32, f32) -> f32) {
         let y = |x: f32, z: f32| g(x, z) + 0.05;
         stripe(b, v(x - 1.4, 134.0), v(x - 1.4, 139.0), 0.1, &y, [0.75, 0.75, 0.72]);
         if hash3(k, 4, 4) < 0.7 {
-            super::campus::car(b, on(x, 136.4), south, 300 + k);
+            super::campus::car(b, v(x, 136.4), south, 300 + k, &|x, z| on(x, z).y);
         }
     }
     // the bar at the entrance
@@ -972,7 +976,7 @@ pub const ROCK_FS: &str = r#"
 /// The yard, from the picture of its ground.
 pub const YARD_FS: &str = r#"
 #ifndef NO_YARD
-        if (Cfg.x > 3.5) {
+        if (Cfg.x > 4.5) {
             vec2 q = wpos.xz / 512.0 + 0.5;
             if (min(q.x, q.y) > 0.002 && max(q.x, q.y) < 0.998 && wpos.y > -4.0 && wpos.y < 9.0) {
                 // its edges are frayed

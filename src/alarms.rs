@@ -703,7 +703,7 @@ mod tests {
         ("DesertLostTemple", "EasySpeedTest"),
         ("WinterMood", "ArcticRun"),
         ("AlpineRide", "StartingLine"),
-        ("Rudersdorf", "Rudersdorf"),
+        ("RudersdorfWorks", "Rudersdorf_QuarryDive"),
         ("Etretat", "Etretat_Arches"),
     ];
 

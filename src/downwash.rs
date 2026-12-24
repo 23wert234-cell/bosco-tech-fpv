@@ -34,7 +34,7 @@ fn loose(world: &str) -> f32 {
         // pebbles
         places::ETRETAT => 0.1,
         // concrete and asphalt
-        "CementFactory" | "Paris" | "Rudersdorf" => 0.18,
+        "CementFactory" | "Paris" | "Rudersdorf" | places::RUDERSDORF => 0.18,
         _ => 0.5,
     }
 }
@@ -79,6 +79,9 @@ impl Scene<'_> {
             Ground::Snow
         } else if nature::cover_at(&nature::biome(&self.pal.world), self.pal, self.terr, p.x, p.z) > 0.5 {
             Ground::Grass
+        } else if self.pal.world == places::RUDERSDORF && floor < 0.0 {
+            // limestone in the quarry
+            Ground::Dust(0.7)
         } else {
             Ground::Dust(places::dust(p.x, p.z).unwrap_or_else(|| loose(&self.pal.world)))
         };

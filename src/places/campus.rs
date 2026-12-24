@@ -86,22 +86,22 @@ const LABELS: [(f32, f32, f32); 15] = [
     (768.0, 512.0, 493.0),
     // DEPT. OF BIOMEDICAL TECHNOLOGY
     (256.0, 576.0, 512.0),
-    // DEPT. OF HUMANITIES
-    (768.0, 576.0, 316.0),
-    // CLASSROOMS A
-    (256.0, 640.0, 447.0),
-    // CLASSROOMS B
-    (768.0, 640.0, 446.0),
-    // CLASSROOMS C
-    (256.0, 704.0, 445.0),
+    // STUDENT CENTER
+    (768.0, 576.0, 498.0),
+    // BUILDING 100
+    (256.0, 640.0, 402.0),
+    // BUILDING 200
+    (768.0, 640.0, 402.0),
+    // BUILDING 300
+    (256.0, 704.0, 402.0),
     // LIBRARY
     (768.0, 704.0, 258.0),
-    // GYMNASIUM
-    (256.0, 768.0, 360.0),
     // MULTIPURPOSE HALL
-    (768.0, 768.0, 512.0),
-    // STUDENT CENTER
-    (256.0, 832.0, 498.0),
+    (256.0, 768.0, 512.0),
+    // GYMNASIUM
+    (768.0, 768.0, 360.0),
+    // CHAPEL
+    (256.0, 832.0, 238.0),
 ];
 
 const fn v(x: f32, z: f32) -> Vec2 {
@@ -379,9 +379,11 @@ pub(super) fn fence(b: &mut Build, line: &[Vec2], ground: &dyn Fn(f32, f32) -> f
             run = t;
             post(b, a, 0.04, h, col);
             let up = Vec3::Y * h;
-            let lo = tint - 0.2;
+            // down into the hollows between two posts
+            let dip = (1..6).map(|i| i as f32 / 6.0).map(|f| mix(a.y, c.y, f) - ground(mix(p.x, q.x, f), mix(p.y, q.y, f))).fold(0.0, f32::max);
+            let lo = tint - 0.2 - dip;
             let hi = tint + h;
-            let down = Vec3::Y * 0.2;
+            let down = Vec3::Y * (0.2 + dip);
             for (e, f, x, y) in [(a + side, c + side, s, t), (c - side, a - side, t, s)] {
                 b.net([e - down, f - down, f + up, e + up], [vec2(x, lo), vec2(y, lo), vec2(y, hi), vec2(x, hi)]);
             }
@@ -402,22 +404,30 @@ pub(super) fn fence(b: &mut Build, line: &[Vec2], ground: &dyn Fn(f32, f32) -> f
 
 const CARS: [[f32; 3]; 9] = [[0.86, 0.87, 0.88], [0.86, 0.87, 0.88], [0.55, 0.57, 0.60], [0.10, 0.10, 0.12], [0.10, 0.10, 0.12], [0.30, 0.31, 0.34], [0.45, 0.07, 0.07], [0.09, 0.17, 0.36], [0.62, 0.56, 0.46]];
 
-pub(super) fn car(b: &mut Build, c: Vec3, d: Vec2, seed: i32) {
+/// A car on its wheels: it leans the way the ground under it does.
+pub(super) fn car(b: &mut Build, at: Vec2, d: Vec2, seed: i32, ground: &dyn Fn(f32, f32) -> f32) {
     let r = |s: i32| hash3(seed, s, 77);
     let col = CARS[(r(1) * 8.99) as usize];
     let (tall, len) = if r(2) < 0.4 { (1.25, 1.04) } else { (1.0, 1.0) };
     let d = d.normalize_or(Vec2::X);
     let s = vec2(-d.y, d.x);
     let gloss = Some(vec2(pack(col), 0.55));
-    let (u, w) = (flat(d) * 2.25 * len, flat(s) * 0.90);
+    // where the four wheels stand
+    let y = |a: f32, e: f32| ground(at.x + d.x * a + s.x * e, at.y + d.y * a + s.y * e);
+    let (l, t) = (2.25 * len * 0.62, 0.81);
+    let feet = [y(l, t), y(l, -t), y(-l, t), y(-l, -t)];
+    let c = Vec3::new(at.x, feet.iter().sum::<f32>() * 0.25, at.y);
+    let (u, w) = (flat(d) + Vec3::Y * (feet[0] + feet[1] - feet[2] - feet[3]) / (4.0 * l), flat(s) + Vec3::Y * (feet[0] + feet[2] - feet[1] - feet[3]) / (4.0 * t));
+    let (ahead, aside) = (u, w);
+    let (u, w) = (u * 2.25 * len, w * 0.90);
     let up = |y: f32| c + Vec3::Y * y;
     b.taper(up(0.26), u, w, u * 0.985, w * 0.97, 0.36, Mat::Paint, gloss);
     b.taper(up(0.62), u * 0.985, w * 0.97, u * 0.95, w * 0.90, 0.26 * tall, Mat::Paint, gloss);
-    let back = flat(d) * -0.28;
+    let back = ahead * -0.28;
     b.taper(up(0.86 * tall) + back, u * 0.66, w * 0.86, u * 0.44, w * 0.70, 0.54 * tall, Mat::Paint, Some(vec2(pack([0.07, 0.08, 0.10]), 0.9)));
     b.taper(up(1.40 * tall) + back, u * 0.45, w * 0.72, u * 0.40, w * 0.66, 0.05, Mat::Paint, gloss);
     for (x, z) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
-        b.block(c + u * 0.62 * x + w * 0.90 * z - Vec3::Y * 0.05, flat(d) * 0.32, flat(s) * 0.11, 0.66, Mat::Paint, paint([0.05, 0.05, 0.05]));
+        b.block(c + u * 0.62 * x + w * 0.90 * z - Vec3::Y * 0.05, ahead * 0.32, aside * 0.11, 0.66, Mat::Paint, paint([0.05, 0.05, 0.05]));
     }
 }
 
@@ -467,6 +477,8 @@ pub struct Street {
 
 struct Campus {
     canvas: Arc<Canvas>,
+    /// where no mower gets to, 0..255 for every metre: fences and trees
+    wild: Vec<u8>,
     paint: Paint,
 }
 
@@ -475,6 +487,32 @@ fn oval(p: Vec2) -> f32 {
     let q = p - FIELD;
     let (x, y) = (q.dot(EAST), q.dot(NORTH));
     x.hypot((y.abs() - 48.0).max(0.0))
+}
+
+/// The football field: a nap of a finger's breadth, none on lines, numbers and
+/// letters, so they stay sharp. Measures as in the shader.
+fn nap(p: Vec2) -> Option<Turf> {
+    let q = p - FIELD;
+    let f = vec2(q.dot(EAST), q.dot(NORTH));
+    let a = f.abs();
+    let near = |v: f32, step: f32| ((v / step + 0.5).rem_euclid(1.0) - 0.5).abs() * step;
+    let mut paint = (a.x - 24.45).abs() < 0.22 && a.y < 55.1 || (a.y - 54.8).abs() < 0.22 && a.x < 24.7;
+    if a.x < 24.4 && a.y < 54.8 {
+        let ten = near(f.y, 9.144);
+        paint |= (a.y - 45.72).abs() < 0.2;
+        paint |= if a.y > 45.72 { a.x < 16.4 && (a.y - 50.29).abs() < 3.7 } else { near(f.y, 4.572) < 0.16 || (a.x - 16.4).abs() < 1.2 && ten < 2.0 };
+        paint |= ((a.x - 8.13).abs() < 0.45 || a.x > 23.6) && near(f.y, 0.9144) < 0.14;
+    }
+    // the red run-ups
+    paint |= f.y < -57.9 && f.distance(vec2(-1.0, -58.5)) < 15.7 || (f.y - 66.5).abs() < 0.8 && a.x < 22.2 || (f.x - 28.7).abs() < 0.8 && (-20.2..26.2).contains(&f.y);
+    let color = if a.y > 45.72 && a.y < 54.86 && a.x < 24.4 {
+        [0.07, 0.17, 0.075]
+    } else if (f.y / 9.144).rem_euclid(1.0) < 0.5 {
+        [0.10, 0.23, 0.09]
+    } else {
+        [0.13, 0.28, 0.11]
+    };
+    Some(Turf { cover: if paint { 0.0 } else { 1.0 }, blade: 0.016, uneven: 0.1, color })
 }
 
 impl Shape for Campus {
@@ -509,6 +547,34 @@ impl Shape for Campus {
         }
     }
 
+    fn turf(&self, x: f32, z: f32) -> Option<Turf> {
+        let p = vec2(x, z);
+        let none = Some(Turf::default());
+        let c = self.canvas.at(x, z)?;
+        let o = oval(p);
+        if o < 40.6 {
+            return if o < 30.7 { nap(p) } else { none };
+        }
+        if c[ASPHALT] + c[CONCRETE] + c[DIRT] > 0.03 {
+            return none;
+        }
+        // the same sums as in the shader
+        let (big, mid) = (p * 0.0061 + 0.17, p * 0.043 + 0.3);
+        let dry = nz(big, 0) * 0.35 + nz(mid, 2) * 0.45 + nz(p * 0.019, 1) * 0.30;
+        let blend = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|k| mix(a[k], b[k], t));
+        let long = self.wild[(z + REACH) as usize * 512 + (x + REACH) as usize] as f32 / 255.0;
+        if c[LAWN] < 0.5 {
+            let some = smooth(0.40, 0.58, nz(mid, 3) * 0.55 + nz(big, 2) * 0.45);
+            let color = blend([0.24, 0.29, 0.11], [0.47, 0.41, 0.24], smooth(0.30, 0.62, dry));
+            return Some(Turf { cover: (0.10 + 0.72 * some).max(0.75 * long), blade: 0.11 + 0.08 * some, uneven: 1.0, color });
+        }
+        let t = smooth(0.50, 0.84, dry);
+        let color = blend([0.17, 0.27, 0.09], [0.39, 0.38, 0.19], t);
+        let outfield = z > 60.0 && x < 108.0;
+        let (blade, cover, uneven) = if outfield { (0.035, 1.0 - 0.15 * t, 0.15) } else { (0.055, 1.0 - 0.35 * t, 0.35) };
+        Some(Turf { cover: cover.max(long), blade: mix(blade, 0.13, long), uneven: mix(uneven, 1.0, long), color })
+    }
+
     fn dust(&self, x: f32, z: f32) -> Option<f32> {
         let o = oval(vec2(x, z));
         if o < 40.0 {
@@ -520,7 +586,8 @@ impl Shape for Campus {
 }
 
 pub fn plan() -> Plan {
-    let relief = Relief::load(CAMPUS);
+    let mut relief = Relief::load(CAMPUS);
+    relief.refine("CollegeCampus_near");
     let far = Relief::load("CollegeCampus_far");
     let j = read_json(CAMPUS);
     let half = 704.0;
@@ -555,18 +622,7 @@ pub fn plan() -> Plan {
     }
 
     let mut b = Build::default();
-    // the height the drawn ground really has, not the smooth one
-    let ground = |x: f32, z: f32| {
-        let (u, w) = ((x - relief.x0) / relief.cell, (z - relief.z0) / relief.cell);
-        let (i, k) = ((u.max(0.0) as usize).min(relief.w - 2), (w.max(0.0) as usize).min(relief.d - 2));
-        let (fu, fw) = (u - i as f32, w - k as f32);
-        let at = |i: usize, k: usize| relief.h[k * relief.w + i];
-        if fu + fw <= 1.0 {
-            at(i, k) + (at(i + 1, k) - at(i, k)) * fu + (at(i, k + 1) - at(i, k)) * fw
-        } else {
-            at(i + 1, k + 1) + (at(i, k + 1) - at(i + 1, k + 1)) * (1.0 - fu) + (at(i + 1, k) - at(i + 1, k + 1)) * (1.0 - fw)
-        }
-    };
+    let ground = |x: f32, z: f32| relief.drawn(x, z);
     let inner = |p: Vec2| p.abs().max_element() < REACH - 6.0;
     for s in &streets {
         if s.p.iter().all(|p| inner(*p)) {
@@ -593,6 +649,15 @@ pub fn plan() -> Plan {
         let wall = [[0.86, 0.80, 0.68], [0.80, 0.71, 0.58], [0.88, 0.86, 0.80], [0.66, 0.68, 0.66], [0.78, 0.66, 0.56]][(r(1) * 4.99) as usize];
         let roof = [[0.42, 0.35, 0.29], [0.36, 0.33, 0.31], [0.50, 0.42, 0.34], [0.58, 0.33, 0.23], [0.45, 0.45, 0.45]][(r(2) * 4.99) as usize];
         house(&mut b, h, ground, wall, roof, 0.38);
+        // a plinth where the ground falls away under a wall
+        let (u, w) = (Vec2::from_angle(h[4]) * h[2], Vec2::from_angle(h[4]).perp() * h[3]);
+        let corners = [vec2(1.0, 1.0), vec2(1.0, -1.0), vec2(-1.0, -1.0), vec2(-1.0, 1.0)].map(|k| vec2(h[0], h[1]) + u * k.x + w * k.y);
+        let low = |p: Vec2| ground(p.x, p.y);
+        let lo = corners.iter().map(|p| low(*p)).fold(low(vec2(h[0], h[1])), f32::min) - 0.6;
+        let least = (0..64).map(|i| low(corners[i / 16].lerp(corners[(i / 16 + 1) % 4], (i % 16) as f32 / 16.0))).fold(f32::MAX, f32::min);
+        if least < lo + 0.05 {
+            prism(&mut b, &ring(corners.to_vec()), (least - 0.3, lo + 0.02), (Mat::Paint, [0.62, 0.60, 0.56], 0.0, 0.0), roof);
+        }
     }
     for (k, h) in blocks.iter().enumerate() {
         let p: Vec<Vec2> = h[1..].chunks_exact(2).map(|c| vec2(c[0], c[1])).collect();
@@ -624,7 +689,7 @@ pub fn plan() -> Plan {
             }
             if s.kind == 0 && hash3(seed, 1, 31) < 0.55 {
                 let q = p + side * (s.w * 0.5 - 1.1);
-                car(&mut b, Vec3::new(q.x, ground(q.x, q.y) + if inner(q) { 0.02 } else { 0.14 }, q.y), d * side.dot(vec2(-d.y, d.x)), seed);
+                car(&mut b, q, d * side.dot(vec2(-d.y, d.x)), seed, &|x, z| ground(x, z) + if inner(q) { 0.02 } else { 0.14 });
             } else if s.kind == 1 || seed % 3 == 0 {
                 let q = p + side * (s.w * 0.5 + 0.8);
                 let away = !s.oneway || side.dot(vec2(-d.y, d.x)) > 0.0;
@@ -656,11 +721,34 @@ pub fn plan() -> Plan {
         woods.push((p, r, r * sp.height_k(), sp));
     }
     let map = canvas.px.concat();
+    let mut wild = vec![0u8; 512 * 512];
+    let mut leave = |c: Vec2, r: f32| {
+        let g = |v: f32| (v + REACH).clamp(0.0, 511.0) as usize;
+        for j in g(c.y - r - 1.0)..=g(c.y + r + 1.0) {
+            for i in g(c.x - r - 1.0)..=g(c.x + r + 1.0) {
+                let d = vec2(i as f32 + 0.5 - REACH, j as f32 + 0.5 - REACH).distance(c);
+                let w = &mut wild[j * 512 + i];
+                *w = (*w).max((255.0 * smooth(r + 0.7, r - 0.2, d)) as u8);
+            }
+        }
+    };
+    for t in &b.nets {
+        let [p, q, _] = t.map(|i| b.v[i as usize].position);
+        for k in 0..=(p.distance(q) as usize) {
+            let c = p.lerp(q, k as f32 / p.distance(q).max(1.0));
+            if c.y < ground(c.x, c.z) + 0.6 {
+                leave(vec2(c.x, c.z), 0.6);
+            }
+        }
+    }
+    for t in &near {
+        leave(vec2(t.1.0.x, t.1.0.z), 1.0);
+    }
     Plan {
         relief,
         far,
         half,
-        shape: Box::new(Campus { canvas, paint: ground_paint }),
+        shape: Box::new(Campus { canvas, wild, paint: ground_paint }),
         voxel: 2.0,
         steep: 99.0,
         build: b,
@@ -826,7 +914,7 @@ fn college(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Valu
     let c = v(56.4, 65.6);
     let gable = |b: &mut Build, c: Vec2, u: Vec2, w: Vec2, foot: f32, eave: f32, ridge: f32| {
         let p = ring(vec![c - u - w, c + u - w, c + u + w, c - u + w]);
-        prism(b, &p, (foot - 1.4, eave), (Mat::Front, [0.85, 0.83, 0.77], foot, PLAIN), WHITE_ROOF);
+        prism(b, &p, (foot - 2.0, eave), (Mat::Front, [0.85, 0.83, 0.77], foot, PLAIN), WHITE_ROOF);
         let (r0, r1) = (at(c - u, ridge), at(c + u, ridge));
         let q = |d: Vec2| at(c + d, eave);
         let white = vec2(pack(WHITE_ROOF), 0.0);
@@ -868,8 +956,10 @@ fn college(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Valu
         sites.push((shape(name), top));
     }
     sites.push((gable(v(56.4, 65.6), s * 24.8, e * 11.0), 14.8));
-    sites.extend([(tall1.to_vec(), 14.7), (shape("small"), 10.8)]);
-    let others = [halls[0].0.to_vec(), shape("row1"), tall2.to_vec(), tall3.to_vec(), shape("shed"), shape("stand")];
+    sites.push((tall1.to_vec(), 14.7));
+    // between the hall and the gymnasium
+    sites.push((gable(v(65.8, 82.2), s * 15.2, e * 6.9), 12.8));
+    let others = [shape("small"), halls[0].0.to_vec(), shape("row1"), tall2.to_vec(), tall3.to_vec(), shape("shed"), shape("stand")];
     names(b, &sites, &others, canvas, ground);
 
     // ---- what stands on the roofs ----
@@ -1029,7 +1119,7 @@ fn entrance(b: &mut Build, foot: f32) {
     // flagpole, 16 m
     let f = p(-4.0, 6.6, 0.0);
     let f = Vec3::new(f.x, foot - 0.2, f.z);
-    boxed(b, f, a * 1.0, 0.8, 1.0, [0.68, 0.67, 0.64]);
+    boxed(b, f - Vec3::Y * 0.8, a * 1.0, 0.8, 1.8, [0.68, 0.67, 0.64]);
     b.round(f, &[(0.9, 0.09), (16.0, 0.045)], 8, Mat::Paint, vec2(pack([0.80, 0.81, 0.82]), 0.4));
     b.round(f, &[(16.0, 0.02), (16.1, 0.11), (16.25, 0.02)], 8, Mat::Paint, vec2(pack(WHITE), 0.5));
 }
@@ -1231,11 +1321,14 @@ fn grounds(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
     fence(b, &[v(-56.2, 18.0), v(-40.0, 26.8), v(-47.0, 41.2)], ground, 2.0, false);
     // towards the gardens in the east: a wall of blocks
     for w in [v(216.0, -50.0), v(203.0, -22.0), v(188.0, 8.0), v(172.0, 40.0), v(154.0, 77.0), v(133.0, 119.0), v(118.0, 148.0)].windows(2) {
-        let n = 5;
+        let n = 8;
         for k in 0..n {
             let (p, q) = (w[0].lerp(w[1], k as f32 / n as f32), w[0].lerp(w[1], (k + 1) as f32 / n as f32));
+            // it stands on a bank: from its lowest foot to a level top
+            let side = (q - p).perp().normalize_or_zero() * 0.1;
+            let foot = (0..12).map(|i| p.lerp(q, (i / 2) as f32 / 5.0) + side * [1.0, -1.0][i % 2]).map(|e| ground(e.x, e.y)).fold(f32::MAX, f32::min) - 0.3;
             let m = (p + q) * 0.5;
-            boxed(b, on(m) - Vec3::Y * 0.6, (q - p) * 0.5, 0.10, 2.4, [0.70, 0.65, 0.57]);
+            boxed(b, Vec3::new(m.x, foot, m.y), (q - p) * 0.5, 0.10, on(m).y + 1.8 - foot, [0.70, 0.65, 0.57]);
         }
     }
     // low walls around the beds by the low houses
@@ -1294,8 +1387,8 @@ fn grounds(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
     lot(b, v(47.0, -186.5), -along, 30, 0.0, 4);
     lot(b, v(150.0, -146.5), v(-0.905, -0.425), 13, 0.45, 5);
     lot(b, v(143.0, -138.8), v(-0.962, -0.275), 9, 0.7, 6);
-    lot(b, v(45.0, -156.0), -NORTH, 15, 0.30, 7);
-    lot(b, v(28.0, -119.0), -NORTH, 9, 0.35, 8);
+    // along the fence of the track, on the side of the halls
+    lot(b, v(17.0, -97.6), v(0.4447, -0.8957), 24, 0.33, 7);
     lot(b, v(199.0, -100.0), v(-0.45, 0.893), 7, 0.7, 9);
     lot(b, v(144.0, 51.0), v(0.889, 0.458), 4, 0.5, 10);
     lot(b, v(118.0, 88.0), v(-0.458, 0.889), 8, 0.35, 11);
@@ -1306,7 +1399,7 @@ fn grounds(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
         lot(b, o + v(6.0 + z * 0.15, 0.0), along, if k < 2 { 23 } else { 19 }, 0.22, 20 + k as i32);
     }
     for (k, (p, d)) in cars.into_iter().enumerate() {
-        car(b, on(p) + Vec3::Y * 0.02, d * if k % 5 == 0 { -1.0 } else { 1.0 }, 900 + k as i32);
+        car(b, p, d * if k % 5 == 0 { -1.0 } else { 1.0 }, 900 + k as i32, &|x, z| ground(x, z) + 0.02);
     }
     // lamps where the survey shows thin posts of this height
     for (p, h, d) in [
