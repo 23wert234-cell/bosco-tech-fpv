@@ -35,6 +35,7 @@ view() {
     Etretat) echo "1 =-75,45,-600,20,22,-360" ;;
     RudersdorfWorks) echo "1 =-75,30,125,8,12,-10" ;;
     OderPowerhouse) echo "1 =78,34,92,0,24,-4" ;;
+    SantaMonica) echo "1 =-150,46,215,10,-4,20" ;;
     ParisSeine) echo "1 =-185,62,190,10,118,-150" ;;
     Petra) echo "1 =-264,52,119,-287,58.5,127.6" ;;
     QuarryWorks) echo "1 =-30,46,60,190,-20,-60" ;;

@@ -52,12 +52,12 @@
     }
     if (Cfg.x > 4.5 && mat < 0.5 && lt_m.r >= 0.0 && d < 70.0) {
         float paved = (1.0 - max(max(lt_m.a, lt_m.b), lt_m.r)) * step(flat_, 0.9);
-        float near = 1.0 - smoothstep(25.0, 60.0, d);
+        float near = (1.0 - smoothstep(25.0, 60.0, d)) * (Cfg.x > 5.5 ? 0.6 : 1.0);
         vec2 cell = floor(lt_slab);
         float one = nz(cell * vec2(0.137, 0.371)).x;
         // (seen from afar single slabs would flicker)
-        alb *= 1.0 + paved * (1.0 - smoothstep(12.0, 38.0, d)) * 0.60 * (one - 0.5);
-        alb *= mix(vec3(1.0), vec3(1.04, 1.0, 0.92), paved);
+        alb *= 1.0 + paved * (1.0 - smoothstep(12.0, 38.0, d)) * (Cfg.x > 5.5 ? 0.22 : 0.60) * (one - 0.5);
+        alb *= mix(vec3(1.0), Cfg.x > 5.5 ? vec3(0.76, 0.78, 0.80) : vec3(1.04, 1.0, 0.92), paved);
         vec4 around = textureLod(Map, wpos.xz / 1728.0 + 0.5, 2.0);
         alb = mix(alb, vec3(0.40, 0.31, 0.19), near * (paved + lt_m.r) * min(around.b * 1.3, 0.7) * smoothstep(0.35, 0.70, fine.x * 0.5 + mid.y * 0.5));
         lt_edge = min((around.r + around.g + around.b) * 1.5, 1.0);
@@ -65,6 +65,10 @@
         float seam = 1.0 - abs(2.0 * lt_m.a - 1.0);
         alb = mix(alb, vec3(0.20, 0.145, 0.082) * (0.7 + 0.6 * fine.z), 0.75 * near * seam * smoothstep(0.30, 0.55, fine.y));
     }
+    // ---- Santa Monica: plates of concrete, sand on them near the beds
+    bool lt_sm = Cfg.x > 5.5;
+    // the ocean keeps the blue one sees from the campus
+    if (lt_sm && mat < 0.5 && veil < 0.3) alb *= vec3(1.3, 1.8, 2.1);
     // the default step far away: thousands of small triangles, so no more than
     // sun, shade and air. Nothing else of it can be made out from here
     if (LtLevel < 1.5 && d > (mat < 0.5 && A.y > 0.7 ? 34.0 : 45.0) * lt_reach && gloss < 0.2 && glow <= 0.0 && Cfg.y < 0.5) {
@@ -81,7 +85,7 @@
         // sunlit rock and sand around, as below
         if (Cfg.x < 2.5) lit += alb * LtSun * ((Cfg.x < 0.5 ? vec3(0.07, 0.07, 0.06) : Cfg.x < 1.5 ? vec3(0.13, 0.12, 0.10) : vec3(0.62, 0.26, 0.13)) * (0.26 * (0.35 + 0.65 * sky) * (1.0 - 0.5 * N.y)));
         float k = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
-        k = max((1.0 - pow(1.0 - k, 2.2)) * 0.96, 0.05 * min(d / 420.0, 1.0));
+        k = max((1.0 - pow(1.0 - k, 2.2)) * 0.96 * veil, 0.05 * min(d / 420.0, 1.0));
         gl_FragColor = vec4(lt_view(lt_air(lit, vdir, k)), 1.0);
         return;
     }
@@ -90,7 +94,7 @@
     // the painted relief is coarse; a low sun would turn it into spots
     M = normalize(mix(N, M, 0.25 + 0.35 * clamp(LtDir.y * 1.5, 0.0, 1.0)));
     float which = -1.0;
-    if (LtHasMat > 0.5 && gloss < 0.2 && flat_ < 0.5) {
+    if (LtHasMat > 0.5 && gloss < 0.2 && (flat_ < 0.5 || lt_sm && flat_ < 0.95)) {
         float wide = 2.0;
         // far away a scan is one colour; the default step stops asking there
         float seen = LtLevel < 1.5 ? (mat < 0.5 && A.y > 0.7 ? 1.0 - smoothstep(34.0 * 0.55, 34.0, d / lt_reach) : 1.0 - smoothstep(26.0, 45.0, d / lt_reach)) : 1.0;
@@ -120,7 +124,11 @@
                 }
             } else if (Cfg.x > 4.5) {
                 vec4 m = lt_m;
-                if (m.a > 0.5) { which = LT_LAWN; wide = 1.8; k = vec2(1.2, 1.2); }
+                if (lt_round < 31.0) { which = LT_LAWN; wide = 0.62; k = vec2(0.6, 0.5); }
+                else if (lt_round < 39.8) { which = LT_SAND; wide = 5.0; k = vec2(0.6, 0.7); }
+                else if (lt_sm && m.b > 0.5) { which = LT_WILD; wide = 1.9; k = vec2(1.2, 1.2); }
+                else if (lt_sm && m.g > 0.5) { which = LT_CONCRETE; wide = 2.6; k = vec2(0.7, 0.6); rough = 0.74; }
+                else if (m.a > 0.5) { which = LT_LAWN; wide = 1.8; k = vec2(1.2, 1.2); }
                 else if (m.r > 0.5) { which = LT_ASPHALT; wide = 3.2; k = vec2(0.9, 0.8); rough = 0.75; }
                 else if (m.b > 0.5) { which = LT_GRAVEL; wide = 2.6; k = vec2(0.40, 0.7); }
                 else { which = LT_CONCRETE; wide = 2.4; k = vec2(0.8, 0.7); rough = 0.72; }
@@ -181,7 +189,12 @@
             which = LT_PLASTER; wide = 2.2; k = vec2(1.0, 1.0);
             // cut stone: courses of 46 cm, blocks of a pace, none quite like the next
             float style = floor(mod(floor(uv.x + 0.5), 64.0) / 8.0);
-            if (d < 45.0 && (style < 0.5 || style > 2.5 && style < 3.5) && dot(c, vec3(0.33)) > 0.30) {
+            if (lt_sm) {
+                float tone = mod(floor(uv.x + 0.5), 8.0);
+                // bare concrete, metal and stone in place of plaster
+                if (style > 6.5 || style > 4.5 && style < 5.5 || style > 2.5 && style < 3.5 && tone > 1.5 && tone < 2.5) { which = LT_CONCRETE; wide = 2.8; k = vec2(0.9, 1.0); }
+                else k = vec2(1.0, 1.5);
+            } else if (d < 45.0 && (style < 0.5 || style > 2.5 && style < 3.5) && dot(c, vec3(0.33)) > 0.30) {
                 vec2 q = vec2(p.x / 0.92, uv.y / 0.46);
                 q.x += 0.5 * mod(floor(q.y), 2.0);
                 vec2 e = (0.5 - abs(fract(q) - 0.5)) * vec2(0.92, 0.46);
@@ -212,7 +225,7 @@
     }
     if (gloss < 0.2 && mat < 14.5 && !(mat > 7.5 && mat < 9.5)) {
         float kind = which;
-        float how = Cfg.x > 2.5 && Cfg.x < 3.5 ? 2.0 : Cfg.x > 4.5 || Cfg.x < 1.5 ? 1.5 : 1.0;
+        float how = Cfg.x > 2.5 && Cfg.x < 3.5 ? 2.0 : Cfg.x > 5.5 ? 1.3 : Cfg.x > 4.5 || Cfg.x < 1.5 ? 1.5 : 1.0;
         if (mat < 0.5 && Cfg.x < 1.5 && lt_side < 0.5) how = 1.0;
         // (floors in the halls: the painted moss is enough)
         if (mat > 9.5 && mat < 10.5 && A.y > 0.7) how = 0.8;
@@ -222,6 +235,7 @@
             // the sports field is cared for
             if (lt_round < 39.8) how = 0.0;
         }
+        if (lt_sm && mat < 0.5 && lt_round < 39.8) how = lt_round < 31.0 ? 0.0 : 0.6;
         if (mat > 9.5 && mat < 11.5 && A.y < 0.4) lt_foot = max(uv.y, 0.0);
         if (mat > 6.5 && mat < 7.5) lt_foot = uv.y - floor(uv.y / 100.0 + 0.01) * 100.0;
         else if (mat > 12.5 && mat < 13.5 || mat > 3.5 && mat < 4.5) lt_foot = max(uv.y, 0.0);
@@ -253,6 +267,6 @@
     float k = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     k = 1.0 - pow(1.0 - k, 2.2);
     if (FogRange.x < 0.0) k = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
-    k = max(k * 0.96, 0.05 * clamp(d / 420.0, 0.0, 1.0));
+    k = max(k * 0.96 * veil, 0.05 * clamp(d / 420.0, 0.0, 1.0));
     gl_FragColor = vec4(lt_view(lt_air(lit, vdir, k)), 1.0);
 }

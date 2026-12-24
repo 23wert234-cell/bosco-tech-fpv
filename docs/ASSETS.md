@@ -192,12 +192,13 @@ Path | Status | Evidence and use
 `assets/previews/Landwasser.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Luminy.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/MegaBando.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
-`assets/previews/OderPowerhouse.jpg` | own render of open data map | maps.rs; tools/render_maps.sh
+`assets/previews/OderPowerhouse.jpg` | own render of map from survey data (dl-de/by-2-0, ODbL 1.0, Copernicus) | maps.rs; tools/render_maps.sh
 `assets/previews/ParisSeine.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Petra.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/QuarryWorks.jpg` | own render; underlying rights: swisstopo open data | maps.rs; tools/render_maps.sh
 `assets/previews/RudersdorfWorks.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/SanCarlo.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/SantaMonica.jpg` | own render of map from public domain survey data | maps.rs; tools/render_maps.sh
 `assets/previews/SpecialBeef.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/Stadium.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/WinterMood.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
@@ -302,5 +303,10 @@ Path | Status | Evidence and use
 `data/places/RudersdorfWorks.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/RudersdorfWorks_bare.hgt` | free licence: dl-de/by-2-0 | places.rs scenery; PLACES.md
 `data/places/RudersdorfWorks_far.hgt` | free licence: dl-de/by-2-0 | places.rs scenery; PLACES.md
+`data/places/SantaMonica.hgt` | public domain: USGS 3DEP | places.rs scenery; PLACES.md
+`data/places/SantaMonica.json` | public domain: USGS 3DEP lidar, NAIP, Census TIGER/Line, own analysis | places.rs scenery; PLACES.md
+`data/places/SantaMonica_far.hgt` | public domain: USGS 3DEP | places.rs scenery; PLACES.md
+`data/places/SantaMonica_far.png` | public domain: NAIP and USGS 3DEP, colours reduced | places.rs scenery; PLACES.md
+`data/places/SantaMonica_ground.png` | public domain: NAIP and USGS 3DEP lidar, own analysis (four classes, no photograph) | places.rs scenery; PLACES.md
 `data/worlds.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: world catalogue; README map extraction notes
-`data/worlds_old.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: legacy index migration; README map extraction notes
+`data/worlds_old.json` | own (empty list) | main.rs / map loaders: legacy index migration; README map extraction notes

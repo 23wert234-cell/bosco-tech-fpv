@@ -19,6 +19,7 @@ mod oder;
 mod quarry;
 mod rudersdorf;
 mod ruin;
+mod santa_monica;
 
 pub const LANDWASSER: &str = "Landwasser";
 pub const ETRETAT: &str = "Etretat";
@@ -28,7 +29,8 @@ pub const CAMPUS: &str = "CollegeCampus";
 pub const PARIS: &str = "ParisSeine";
 pub const ODER: &str = "OderPowerhouse";
 pub const QUARRY: &str = "QuarryWorks";
-pub const WORLDS: [&str; 8] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY];
+pub const SANTA_MONICA: &str = "SantaMonica";
+pub const WORLDS: [&str; 9] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA];
 
 /// This world is one of the real places.
 pub fn is(world: &str) -> bool {
@@ -1099,6 +1101,11 @@ fn list(v: &serde_json::Value) -> &[serde_json::Value] {
 
 /// Room around the race course, for whatever is planted.
 fn off_course(course: &[(f32, f32, f32, u8)], pad: (Vec2, Vec2), p: Vec3, r: f32, h: f32) -> bool {
+    clear_by(9.0, course, pad, p, r, h)
+}
+
+/// The same with `room` metres beside the line.
+fn clear_by(room: f32, course: &[(f32, f32, f32, u8)], pad: (Vec2, Vec2), p: Vec3, r: f32, h: f32) -> bool {
     let line = |a: Vec3, b: Vec3, gap: f32| {
         // compared at the height of the line, if that is within the tree
         let q = closest_on_segment(Vec3::new(p.x, 0.0, p.z), Vec3::new(a.x, 0.0, a.z), Vec3::new(b.x, 0.0, b.z));
@@ -1109,7 +1116,7 @@ fn off_course(course: &[(f32, f32, f32, u8)], pad: (Vec2, Vec2), p: Vec3, r: f32
     let start = Vec3::new(pad.0.x, -1e3, pad.0.y);
     let run = pad.1.normalize_or(vec2(0.0, -1.0));
     let at = |s: f32| start + Vec3::new(run.x, 0.0, run.y) * s;
-    !(line(at(-12.0), at(75.0), 13.0) || line(at(0.0), g(0), 8.0) || (1..course.len()).any(|k| line(g(k - 1), g(k), 9.0)))
+    !(line(at(-12.0), at(75.0), 13.0) || line(at(0.0), g(0), 8.0) || (1..course.len()).any(|k| line(g(k - 1), g(k), room)))
 }
 
 // ---- a place ----
@@ -1268,7 +1275,8 @@ pub fn plan(world: &str) -> Plan {
         4 => campus::plan(),
         5 => paris::plan(),
         6 => oder::plan(),
-        _ => quarry::plan(),
+        7 => quarry::plan(),
+        _ => santa_monica::plan(),
     }
 }
 
@@ -2351,6 +2359,12 @@ fn courses(world: &str) -> &'static [Course] {
         ETRETAT => &[("Etretat_Arches", etretat::COURSE)],
         PETRA => &[("Petra_Siq", petra::COURSE)],
         RUDERSDORF => &[("Rudersdorf_KilnHalls", rudersdorf::HALLS), ("Rudersdorf_QuarryDive", rudersdorf::QUARRY)],
+        SANTA_MONICA => &[
+            ("SantaMonica_CampusRun", santa_monica::CAMPUS_RUN),
+            ("SantaMonica_DecksAndPools", santa_monica::DECKS),
+            ("SantaMonica_PalmStreets", santa_monica::STREETS),
+            ("SantaMonica_BigLoop", santa_monica::LOOP),
+        ],
         ODER => &[("OderTwins_BunkerHouse", oder::HALLS), ("OderTwins_RiverRun", oder::RIVER)],
         CAMPUS => &[("CollegeCampus_Loop", campus::COURSE)],
         QUARRY => quarry::COURSES,
@@ -2391,6 +2405,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         PETRA => ([0.28, 0.52, 0.86], [0.82, 0.60, 0.46], [0.74, 0.46, 0.36]),
         QUARRY => ([0.33, 0.55, 0.84], [0.60, 0.60, 0.48], [0.66, 0.63, 0.58]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
+        SANTA_MONICA => ([0.28, 0.52, 0.86], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         ODER => ([0.36, 0.56, 0.82], [0.44, 0.55, 0.32], [0.66, 0.65, 0.60]),
         RUDERSDORF => ([0.33, 0.53, 0.82], [0.52, 0.56, 0.38], [0.74, 0.73, 0.69]),
         _ => return None,
@@ -2409,6 +2424,8 @@ pub fn sun(world: &str) -> Option<Vec3> {
         ODER => (38.0, 0.78, 0.62),
         CAMPUS => (48.0, -0.62, 0.68),
         QUARRY => (43.0, -0.74, 0.52),
+        // afternoon, over the ocean
+        SANTA_MONICA => (44.0, -0.70, 0.71),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
         _ => return None,
@@ -2428,6 +2445,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         CAMPUS => Some((420.0, 7200.0)),
         PARIS => Some((460.0, 6400.0)),
         QUARRY => Some((340.0, 5200.0)),
+        SANTA_MONICA => Some((900.0, 13500.0)),
         _ => None,
     }
 }
@@ -2435,7 +2453,11 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
 /// Which place's branches of the shader draw a place: the two ruins share
 /// theirs. With the light and without.
 fn look(kind: usize) -> usize {
-    if WORLDS[kind] == ODER { 3 } else { kind }
+    match WORLDS[kind] {
+        ODER => 3,
+        SANTA_MONICA => 6,
+        _ => kind,
+    }
 }
 
 const FS: &str = r#"#version 100
@@ -2456,7 +2478,7 @@ uniform vec3 FogColor;
 uniform vec2 FogRange;
 uniform vec3 SunDir;
 uniform vec3 SunColor;
-// place 0..5, night 0/1, time
+// place 0..6, night 0/1, time
 uniform vec4 Cfg;
 
 // tiling noise: four independent channels
@@ -2484,7 +2506,14 @@ vec2 blocks(vec2 p, vec2 s, float d) {
     return vec2(nz(c * vec2(0.0371, 0.0717)).z, j * clamp(1.6 - d * 0.012, 0.0, 1.0));
 }
 
+// where the waves end at Santa Monica, along the shore
+float coast(float z) {
+    return z < -1200.0 ? mix(-2920.0, -2670.0, (z + 2400.0) / 1200.0) : z < -300.0 ? mix(-2670.0, -2500.0, (z + 1200.0) / 900.0) : z < 900.0 ? mix(-2500.0, -2385.0, (z + 300.0) / 1200.0) : mix(-2385.0, -2230.0, (z - 900.0) / 2700.0);
+}
+
 void main() {
+    // how much of the haze stays before the ocean
+    float veil = 1.0;
     float mat = floor(v_nrm.w + 0.5);
     vec3 view = wpos - CamPos;
     float d = length(view);
@@ -2605,6 +2634,112 @@ void main() {
             turf = mix(rock, vec3(0.52, 0.47, 0.28), 0.5);
             loose = mix(vec3(0.84, 0.64, 0.47), vec3(0.72, 0.52, 0.38), mid.x * 0.6 + fine.x * 0.4);
             green = smoothstep(0.62, 0.80, up) * grass;
+        } else if (Cfg.x > 5.5) {
+            // Santa Monica: what the picture of the ground says
+            vec2 q = wpos.xz / 1728.0 + 0.5;
+            float in_ = step(0.0005, min(q.x, q.y)) * step(max(q.x, q.y), 0.9995);
+            vec4 m = smoothstep(0.30, 0.70, texture2D(Map, q));
+            vec2 j = abs(fract(vec2(dot(wpos.xz, vec2(0.993, -0.116)), dot(wpos.xz, vec2(0.116, 0.993))) / 1.5) - 0.5);
+            vec3 slab = mix(vec3(0.42, 0.40, 0.36), vec3(0.54, 0.51, 0.46), mid.y * 0.6 + fine.x * 0.4);
+            slab *= 1.0 - 0.20 * smoothstep(0.478, 0.492, max(j.x, j.y)) * close;
+            // the campus: warm light concrete with a darker border here and there, beds with bark and low plants
+            vec2 yard_ = smoothstep(vec2(2.0), vec2(-2.0), abs(wpos.xz - vec2(-15.0, -10.0)) - vec2(221.0, 176.0));
+            float yard = yard_.x * yard_.y;
+            vec2 plate = floor(vec2(dot(wpos.xz, vec2(0.993, -0.116)), dot(wpos.xz, vec2(0.116, 0.993))) / 1.5);
+            vec3 warm = mix(vec3(0.56, 0.49, 0.39), vec3(0.67, 0.60, 0.49), nz(plate * 0.173).x * 0.35 + mid.y * 0.35 + fine.x * 0.30);
+            warm *= (1.0 - 0.22 * smoothstep(0.478, 0.492, max(j.x, j.y)) * close) * (0.95 + 0.10 * grit.z);
+            slab = mix(slab, warm, yard);
+            vec3 tar = mix(vec3(0.185, 0.182, 0.180), vec3(0.275, 0.270, 0.262), mid.x * 0.6 + 0.4 * fine.y) * (0.92 + 0.16 * grit.z);
+            // cracks, sealed with fresh tar
+            if (m.r > 0.0) tar *= 1.0 - 0.18 * (1.0 - smoothstep(0.003, 0.010, abs(nz(wpos.xz * 0.021).z - 0.5))) * close;
+            vec3 earth = mix(vec3(0.44, 0.34, 0.23), vec3(0.58, 0.47, 0.34), mid.x * 0.6 + big.y * 0.4) * (0.86 + 0.2 * grit.y);
+            vec3 bark_ = mix(vec3(0.20, 0.135, 0.085), vec3(0.34, 0.245, 0.16), grit.x * 0.6 + fine.y * 0.4);
+            vec3 herb = mix(vec3(0.13, 0.20, 0.075), vec3(0.30, 0.34, 0.15), fine.z * 0.6 + grit.w * 0.4) * (0.72 + 0.45 * grit.y);
+            earth = mix(earth, mix(bark_, herb, smoothstep(0.36, 0.52, mid.x * 0.45 + fine.w * 0.55)), yard);
+            vec3 lawn = mix(vec3(0.17, 0.235, 0.085), vec3(0.32, 0.335, 0.155), clamp(big.x * 0.8 + mid.z * 0.7 - 0.30, 0.0, 1.0));
+            // dry patches in the gardens, few on the watered lawns of the campus
+            lawn = mix(lawn, vec3(0.42, 0.36, 0.22), smoothstep(0.52, 0.78, mid.w * 0.6 + big.y * 0.4) * mix(0.6, 0.15, yard));
+            // repairs in another black, oil where cars stand, slabs of other years
+            vec2 cut = fract(wpos.xz * vec2(0.071, 0.113) + 0.3 * big.xy);
+            tar = mix(tar, tar * mix(0.72, 1.16, step(0.5, big.w)), step(0.60, mid.w) * step(max(abs(cut.x - 0.5), abs(cut.y - 0.5)), 0.36) * 0.55);
+            tar *= 1.0 - 0.28 * smoothstep(0.62, 0.80, fine.w * 0.6 + mid.z * 0.4);
+            slab *= 0.90 + 0.20 * nz(floor(vec2(dot(wpos.xz, vec2(0.993, -0.116)), dot(wpos.xz, vec2(0.116, 0.993))) / 1.5) * 0.173).x;
+            slab = mix(slab, slab * vec3(0.72, 0.68, 0.62), smoothstep(0.52, 0.78, mid.w * 0.6 + fine.y * 0.4) * mix(0.7, 0.28, yard));
+            // where two of them meet neither ends in a line: sand and leaves gather
+            vec4 raw = texture2D(Map, q + (fine.xy - 0.5) * 0.0011);
+            m = smoothstep(0.30, 0.70, raw);
+            // between road and walk runs a kerb, only green and earth fray
+            float fray = clamp(2.5 * (raw.b + raw.a), 0.0, 1.0);
+            m.r = mix(smoothstep(0.42, 0.58, texture2D(Map, q).r), m.r, fray);
+            float rim_ = (1.0 - smoothstep(0.55, 0.98, max(max(raw.r, raw.g), max(raw.b, raw.a)))) * mix(0.25, 1.0, fray);
+            c = slab;
+            c = mix(c, earth, m.b);
+            c = mix(c, lawn * (0.78 + 0.34 * fine.z) * (0.84 + 0.32 * grit.x), m.a);
+            c = mix(c, tar, m.r);
+            c = mix(c, mix(vec3(0.50, 0.42, 0.31), vec3(0.34, 0.27, 0.18), grit.w) * (0.86 + 0.2 * grit.y), rim_ * smoothstep(0.35, 0.65, mid.z * 0.5 + fine.w * 0.5) * mix(0.75, 0.35, yard));
+            // what lies here, for the light
+            // the sports field (`sports` in santa_monica.rs has the same sums)
+            vec2 f = wpos.xz - vec2(-137.6, 75.4);
+            f = vec2(dot(f, vec2(0.9933, -0.1159)), dot(f, vec2(0.1159, 0.9933)));
+            vec2 a = abs(f);
+            vec2 e = a - vec2(35.5, 59.0) + 10.0;
+            float edge = length(max(e, 0.0)) + min(max(e.x, e.y), 0.0) - 10.0;
+            float round = length(vec2(f.x, max(f.y - 41.0, 0.0)));
+            if (f.x > -45.6 && f.x < 48.0 && wpos.z > -10.0 && (f.y < 41.0 || round < 45.6)) {
+                float w = 0.03 + d * 0.0011;
+                vec3 track = vec3(0.62, 0.27, 0.25) * (0.90 + 0.14 * fine.x + 0.08 * grit.y);
+                float lane = abs(fract((round - 37.0) / 1.07 + 0.5) - 0.5) * 1.07;
+                track = mix(track, vec3(0.86, 0.80, 0.77), (1.0 - smoothstep(0.025, 0.025 + w, lane)) * step(36.6, round) * step(round, 45.3) * step(-62.0, f.y) * clamp(1.3 - d / 160.0, 0.0, 0.8));
+                vec3 g = mix(vec3(0.115, 0.175, 0.105), vec3(0.135, 0.205, 0.120), step(0.5, fract(f.y / 9.144))) * (0.90 + 0.12 * fine.z + 0.10 * grit.x);
+                vec3 white = vec3(0.86, 0.87, 0.85);
+                if (a.x < 24.4 && a.y < 54.86) {
+                    // a line every five yards, short ones in between
+                    float l = abs(fract(f.y / 4.572 + 0.5) - 0.5) * 4.572;
+                    float s = abs(fract(f.y / 0.9144 + 0.5) - 0.5) * 0.9144;
+                    float dash = (1.0 - smoothstep(0.05, 0.05 + w, s)) * max(step(abs(a.x - 8.13), 0.31), step(23.7, a.x));
+                    float play = step(a.y, 45.8);
+                    g = mix(g, white, max((1.0 - smoothstep(0.05, 0.05 + w, l)) * 0.9, dash * clamp(1.4 - d / 90.0, 0.0, 0.9)) * play);
+                }
+                float rim = abs(max(a.x - 24.6, a.y - 55.06));
+                g = mix(g, white, 1.0 - smoothstep(0.18, 0.18 + w, rim));
+                c = mix(g, track, smoothstep(-w, w, edge));
+                // (turf and track, for the light)
+                bump *= 0.45;
+                m = vec4(1.0, 0.0, 0.0, 0.0);
+            }
+            // beyond the map: the colours of the photograph, streets and roofs in them
+            vec3 land = texture2D(Signs, wpos.xz / 13000.0 + 0.5).rgb;
+            float wet = smoothstep(0.16, 0.36, land.b - land.r);
+            float near = clamp(1.8 - d / 2200.0, 0.0, 1.0);
+            vec4 t = nz(wpos.xz * 0.0173);
+            vec4 u = nz(wpos.xz * 0.0047 + 0.3);
+            vec3 side_ = pow(land, vec3(1.25)) * 0.80 * (0.86 + 0.28 * t.x + 0.50 * near * (t.y - 0.5));
+            side_ = mix(side_, vec3(0.14, 0.18, 0.09), smoothstep(0.50, 0.66, t.z) * 0.65 * near);
+            side_ = mix(side_, vec3(0.52, 0.50, 0.46), smoothstep(0.60, 0.72, t.w) * 0.45 * near);
+            // hills under brush
+            side_ = mix(side_, mix(vec3(0.17, 0.20, 0.11), vec3(0.35, 0.31, 0.20), u.x), smoothstep(0.004, 0.02, 1.0 - N.y));
+            // the shore as surveyed: wide sand, a line of surf, green then deep blue water
+            float out_ = coast(wpos.z) - wpos.x + (t.x - 0.5) * 14.0;
+            float here = smoothstep(3300.0, 2900.0, abs(wpos.z));
+            float soft_ = 3.0 + d * 0.0012;
+            wet = mix(wet, smoothstep(-soft_, soft_, out_), here);
+            float width = wpos.z < -1200.0 ? mix(110.0, 285.0, clamp((wpos.z + 2400.0) / 1200.0, 0.0, 1.0)) : mix(285.0, 160.0, clamp((wpos.z + 1200.0) / 2100.0, 0.0, 1.0));
+            float beach = here * (1.0 - wet) * smoothstep(-width - soft_, -width + soft_, out_);
+            side_ = mix(side_, mix(vec3(0.70, 0.60, 0.44), vec3(0.80, 0.71, 0.54), t.y) * mix(0.74, 1.0, smoothstep(0.0, -26.0, out_)), beach);
+            vec3 sea = mix(vec3(0.07, 0.28, 0.35), vec3(0.03, 0.165, 0.32), smoothstep(0.0, 420.0, out_)) * (0.82 + 0.36 * u.y);
+            side_ = mix(side_, sea, wet);
+            float surf = smoothstep(26.0, 12.0, abs(out_ - 14.0)) + 0.7 * smoothstep(9.0, 3.0, abs(out_ - 52.0 - 16.0 * (u.z - 0.5))) * step(0.42, t.z);
+            side_ = mix(side_, vec3(0.90, 0.93, 0.93), clamp(surf, 0.0, 1.0) * here * step(0.0, out_) * 0.85);
+            veil = mix(1.0, mix(0.60, 0.16, wet), max(wet, beach) * (1.0 - in_));
+            // (seen from high up it is darker than the sky it mirrors)
+            gloss = wet * (1.0 - in_) * 0.22;
+            c = mix(side_, c, in_);
+            flat_ = 1.0 - in_ * (1.0 - 0.8 * max(m.r, m.g));
+            bump *= 1.0 - flat_;
+            rock = c;
+            turf = c;
+            loose = c;
+            green = 0.0;
         } else if (Cfg.x > 4.5) {
             // Paris: what the picture of the ground says
             vec2 q = wpos.xz / 1728.0 + 0.5;
@@ -2813,7 +2948,7 @@ void main() {
         vec2 fl = vec2(uv.x * 0.09 - Cfg.z * 0.13, uv.y * 0.35);
         float foam = smoothstep(0.52, 0.86, nz(fl).x * 0.6 + nz(fl * 2.7).y * 0.5);
         c = mix(vec3(0.21, 0.35, 0.33), vec3(0.44, 0.52, 0.47), abs(uv.y));
-        if (Cfg.x > 4.5) { c = mix(vec3(0.13, 0.22, 0.20), vec3(0.20, 0.30, 0.26), fine.x); foam *= 0.15; }
+        if (Cfg.x > 4.5) { c = Cfg.x > 5.5 ? mix(vec3(0.12, 0.56, 0.70), vec3(0.24, 0.70, 0.80), fine.x) : mix(vec3(0.13, 0.22, 0.20), vec3(0.20, 0.30, 0.26), fine.x); foam *= Cfg.x > 5.5 ? 0.0 : 0.15; }
         c = mix(c, vec3(0.88, 0.93, 0.94), foam * 0.55);
         bump = (vec3(nz(fl * 1.9).x, 0.5, nz(fl * 1.9 + 0.4).y) - 0.5) * 0.7;
         gloss = 0.8;
@@ -2835,6 +2970,176 @@ void main() {
         }
         gloss = 0.12;
         bump *= 0.10;
+    } else if (mat > 12.5 && Cfg.x > 5.5) {
+        // fronts of Santa Monica: stucco, boards, glass
+        float code = floor(uv.x + 0.5);
+        float eave = floor(code / 64.0) * 0.5;
+        float style = floor(mod(code, 64.0) / 8.0);
+        float tone = mod(code, 8.0);
+        float a = dot(wpos.xz, normalize(vec2(-N.z, N.x) + 1e-4));
+        float fade = clamp(1.5 - d / 420.0, 0.30, 1.0);
+        float y = uv.y;
+        // white, cream, sand, grey, sage, tan, pale blue, warm clay
+        vec3 coat = tone < 1.5 ? vec3(0.78, 0.74, 0.66) : tone < 2.5 ? vec3(0.76, 0.66, 0.50) : tone < 3.5 ? vec3(0.62, 0.59, 0.54) : tone < 4.5 ? vec3(0.55, 0.58, 0.45) : tone < 5.5 ? vec3(0.62, 0.49, 0.35) : tone < 6.5 ? vec3(0.53, 0.60, 0.63) : vec3(0.72, 0.52, 0.39);
+        float open = 0.0;
+        float frame = 0.0;
+        float shade = 0.0;
+        // shade of the lintel on the glass, light on the sill
+        float lid = 0.0;
+        float sill = 0.0;
+        float who = 0.5;
+        vec3 pane = vec3(0.10, 0.13, 0.16);
+        if (style < 0.5 || (style > 1.5 && style < 2.5)) {
+            // small houses: a window here and there, a door, a garage
+            float bay = 3.7 + 0.2 * tone;
+            float cell = floor(a / bay);
+            float x = fract(a / bay) * bay - bay * 0.5;
+            vec4 h = nz(vec2(cell * 0.137 + 0.02 * tone, floor(y / 2.9) * 0.29 + floor(dot(wpos.xz, vec2(0.031, 0.047))) * 0.13));
+            who = h.x;
+            c = coat * (0.90 + 0.16 * fine.z);
+            // boards on some of them
+            c *= 1.0 - 0.13 * step(0.86, fract(y / 0.19)) * step(0.5, fract(tone * 0.377)) * clamp(1.4 - d / 45.0, 0.0, 1.0);
+            float wide = 0.45 + 0.75 * h.y;
+            float up = fract(y / 2.9) * 2.9;
+            float has = step(0.36, h.z) * step(0.0, y) * step(y, eave - 0.35);
+            if (style > 1.5) {
+                float door = step(abs(x), 1.3) * step(y, 2.1) * step(0.45, h.z);
+                c = mix(c, vec3(0.80, 0.79, 0.75) * (0.88 + 0.12 * step(0.12, fract(y / 0.52))), door * fade);
+                has = 0.0;
+            }
+            open = step(abs(x), wide) * step(0.95, up) * step(up, 2.10) * has * (1.0 - step(abs(x), 0.03));
+            frame = step(abs(x), wide + 0.09) * step(0.86, up) * step(up, 2.19) * has - open;
+            lid = step(1.86, up);
+            sill = step(abs(x), wide + 0.16) * step(abs(up - 0.83), 0.06) * has;
+            c = mix(c, mix(vec3(0.36, 0.20, 0.14), vec3(0.18, 0.26, 0.30), step(0.5, h.w)), step(abs(x), 0.48) * step(y, 2.1) * step(0.0, y) * step(h.z, 0.17) * fade);
+        } else if (style < 1.5) {
+            // flats: two or three floors, wide windows, balconies
+            float n = max(floor(eave / 2.9 + 0.5), 1.0);
+            float sh = max(eave / n, 2.4);
+            float f = floor(y / sh);
+            float h = y - f * sh;
+            float bay = 4.2 + 0.25 * mod(tone, 4.0);
+            float x = fract(a / bay) * bay - bay * 0.5;
+            vec4 r = nz(vec2(floor(a / bay) * 0.137, f * 0.271 + 0.05 * tone));
+            who = r.x;
+            c = mix(coat, vec3(0.82, 0.80, 0.76), 0.25) * (0.90 + 0.14 * fine.z);
+            float balc = step(0.62, nz(vec2(floor(a / bay) * 0.137, 0.05 * tone)).z) * step(0.5, f);
+            float in_ = step(0.0, y) * step(y, eave - 0.25);
+            open = step(abs(x), mix(0.95, 1.5, balc)) * step(mix(0.95, 0.05, balc), h) * step(h, 2.2) * in_ * (1.0 - step(abs(x), 0.03));
+            frame = step(abs(x), 1.05) * step(0.85, h) * step(h, 2.3) * in_ * (1.0 - balc) - open;
+            lid = step(1.90, h);
+            sill = step(abs(x), 1.15) * step(abs(h - 0.83), 0.06) * in_ * (1.0 - balc);
+            c = mix(c, c * 0.55, balc * step(abs(x), 1.75) * step(h, 2.4) * (1.0 - open) * in_);
+            float rail = balc * step(abs(x), 1.75) * step(h, 1.0) * in_;
+            c = mix(c, vec3(0.30, 0.30, 0.31), rail * mix(0.5, step(0.6, fract(a * 7.0)), clamp(1.3 - d / 30.0, 0.0, 1.0)));
+            open *= 1.0 - rail * 0.6;
+            shade = step(abs(h - sh + 0.06), 0.05) * step(f, n - 1.5) * 0.4;
+        } else if (style < 3.5) {
+            // halls of the college, each with a front of its own
+            float n = max(floor(eave / 4.3 + 0.5), 1.0);
+            float sh = max(eave / n, 3.0);
+            float f = floor(y / sh);
+            float h = y - f * sh;
+            float in_ = step(0.0, y) * step(y, eave - 0.6);
+            c = tone < 0.5 ? vec3(0.84, 0.82, 0.77) : tone < 1.5 ? vec3(0.72, 0.62, 0.48) : tone < 2.5 ? vec3(0.62, 0.61, 0.58) : tone < 3.5 ? vec3(0.60, 0.44, 0.34) : tone < 4.5 ? vec3(0.76, 0.75, 0.71) : vec3(0.70, 0.68, 0.60);
+            c *= 0.94 + 0.09 * fine.z;
+            float wall = step(nz(vec2(floor(a / 12.0) * 0.193, f * 0.17 + 0.1 * tone)).x, 0.40);
+            who = nz(vec2(floor(a / 4.5) * 0.113, f * 0.271)).x;
+            if (tone < 1.5 || tone > 3.5) {
+                // plaster with bands of windows
+                float x = fract(a / 1.5) * 1.5 - 0.75;
+                open = step(1.0, h) * step(h, sh - 0.9) * step(0.05, 0.75 - abs(x)) * in_ * (1.0 - wall);
+                float slim = step(abs(abs(x) - 0.75), 0.07) * step(0.8, h) * step(h, sh - 0.7) * (1.0 - wall);
+                c *= 1.0 - 0.18 * slim;
+                lid = step(sh - 1.20, h);
+                sill = step(abs(h - 0.94), 0.07) * in_ * (1.0 - wall);
+                c *= 1.0 - 0.14 * step(sh - 0.10, h) - 0.10 * step(0.985, fract(a / 6.0)) * close;
+            } else if (tone < 2.5) {
+                // bare concrete: marks of the boards, deep windows two by two
+                float x = abs(fract(a / 6.0) * 6.0 - 3.0);
+                open = step(abs(x - 1.15), 0.85) * step(0.9, h) * step(h, 2.9) * in_;
+                lid = max(step(2.50, h), step(1.86, x));
+                sill = step(abs(x - 1.15), 0.95) * step(abs(h - 0.82), 0.09) * in_;
+                c *= 1.0 - 0.10 * step(0.93, fract(y / 0.61)) * clamp(1.5 - d / 60.0, 0.0, 1.0);
+                c *= 1.0 - 0.45 * step(length(vec2(abs(fract(a / 1.5) - 0.5) * 1.5, abs(fract(y / 1.22) - 0.5) * 1.22)), 0.035) * step(d, 40.0) * (1.0 - open);
+            } else {
+                // clay tiles in rows, tall windows
+                float x = abs(fract(a / 4.4) * 4.4 - 2.2);
+                open = step(x, 0.80) * step(0.55, h) * step(h, sh - 0.75) * in_ * step(0.03, x);
+                frame = step(x, 0.90) * step(0.45, h) * step(h, sh - 0.65) * in_ - open;
+                lid = step(sh - 1.10, h);
+                vec2 q = vec2(a / 0.60 + 0.5 * mod(floor(y / 0.30), 2.0), y / 0.30);
+                float near = clamp(1.5 - d / 50.0, 0.0, 1.0);
+                c *= mix(1.0, 0.86 + 0.26 * nz(floor(q) * vec2(0.173, 0.219)).x, max(near, 0.3));
+                c *= 1.0 - 0.25 * max(step(0.97, fract(q.x)), step(0.94, fract(q.y))) * near;
+            }
+        } else if (style < 4.5) {
+            // no windows: gymnasium, theatre, stores
+            c = (tone < 0.5 ? vec3(0.80, 0.77, 0.70) : tone < 1.5 ? vec3(0.66, 0.60, 0.51) : vec3(0.56, 0.58, 0.58)) * (0.94 + 0.10 * fine.z);
+            c *= 1.0 - 0.16 * step(0.988, fract(a / 5.5)) * clamp(1.5 - d / 90.0, 0.0, 1.0);
+            c *= 1.0 - 0.14 * step(0.975, fract(y / 3.6)) * clamp(1.5 - d / 90.0, 0.0, 1.0);
+            float x = abs(fract(a / 16.5) * 16.5 - 8.0);
+            open = step(x, 1.7) * step(0.0, y) * step(y, 2.4) * (1.0 - step(abs(x - 0.85), 0.05));
+        } else if (style < 5.5) {
+            // the curved house: glass behind a dense row of white fins
+            float h = fract(y / 4.4) * 4.4;
+            float k = clamp(1.6 - d / 70.0, 0.0, 1.0);
+            float fin = mix(0.50, smoothstep(0.30, 0.36, abs(fract(a / 0.62) - 0.5)), k);
+            float band = step(3.75, h) + step(eave - 0.8, y);
+            c = mix(vec3(0.17, 0.21, 0.24), vec3(0.90, 0.89, 0.86), clamp(max(fin, band), 0.0, 1.0));
+            open = (1.0 - clamp(max(fin, band), 0.0, 1.0)) * 0.7;
+            who = nz(vec2(floor(a / 5.0) * 0.113, floor(y / 4.4) * 0.27)).x;
+            pane = vec3(0.13, 0.18, 0.21);
+        } else if (style > 6.5) {
+            // library and science: glass from floor to floor in a grid of metal
+            float n = max(floor(eave / 4.4 + 0.5), 1.0);
+            float sh = max(eave / n, 3.0);
+            float f = floor(y / sh);
+            float h = y - f * sh;
+            float x = abs(fract(a / 1.6) - 0.5) * 1.6;
+            float solid = step(0.74, nz(vec2(floor(a / 9.6) * 0.193, 0.13 * tone)).x);
+            vec3 clad = tone < 0.5 ? vec3(0.80, 0.79, 0.75) : tone < 1.5 ? vec3(0.50, 0.53, 0.54) : vec3(0.70, 0.60, 0.46);
+            c = clad * (0.93 + 0.10 * fine.z) * (1.0 - 0.14 * max(step(0.985, fract(a / 2.4)), step(0.97, fract(y / 1.1))) * close);
+            float in_ = step(0.0, y) * step(y, eave - 0.5) * (1.0 - solid);
+            open = step(x, 0.765) * step(0.45, h) * step(h, sh - 0.35) * in_ * (1.0 - step(abs(h - 2.55), 0.035));
+            c = mix(c, vec3(0.34, 0.36, 0.37), in_ * (1.0 - open) * step(0.40, h) * step(h, sh - 0.30));
+            lid = step(sh - 0.75, h);
+            who = nz(vec2(floor(a / 1.6) * 0.113, f * 0.271)).x;
+            pane = mix(vec3(0.085, 0.135, 0.150), vec3(0.17, 0.24, 0.26), who) * (0.85 + 0.30 * smoothstep(0.0, eave, y));
+            who *= 0.80;
+        } else {
+            // shops: glass at the street, stucco and a few windows above
+            float x = fract(a / 5.2) * 5.2 - 2.6;
+            vec4 r = nz(vec2(floor(a / 5.2) * 0.137 + 0.03 * tone, 0.41));
+            who = r.x;
+            c = coat * (0.90 + 0.14 * fine.z);
+            float glass = step(abs(x), 2.2) * step(0.45, y) * step(y, 2.75) * step(0.30, r.y);
+            open = glass * (1.0 - step(abs(abs(x) - 0.75), 0.04));
+            frame = step(abs(x), 2.3) * step(0.35, y) * step(y, 2.85) * step(0.30, r.y) - open;
+            lid = step(2.45, y) * step(y, 2.8);
+            // an awning in a plain colour
+            vec3 cloth = r.z > 0.6 ? vec3(0.20, 0.32, 0.30) : r.z > 0.5 ? vec3(0.52, 0.22, 0.18) : vec3(0.26, 0.30, 0.38);
+            c = mix(c, cloth, step(abs(x), 2.4) * step(2.85, y) * step(y, 3.45) * step(0.48, r.w) * step(3.9, eave) * fade);
+            float h = fract((y - 3.8) / 3.1) * 3.1;
+            open += step(abs(x), 1.1) * step(0.9, h) * step(h, 2.2) * step(4.0, y) * step(y, eave - 0.6);
+        }
+        c = mix(c, vec3(0.88, 0.87, 0.84), clamp(frame, 0.0, 1.0) * 0.7 * fade);
+        c *= 1.0 - 0.45 * shade * fade;
+        c = mix(c, c * 1.12 + 0.02, sill * fade);
+        pane *= 1.0 - 0.60 * lid;
+        // rain leaves streaks, sun bleaches, splashes and dust climb the foot
+        vec4 rain = nz(vec2(a * 0.052, y * 0.0075 + 0.1 * tone));
+        float clean = 1.0 - clamp(open, 0.0, 1.0);
+        c *= 1.0 - clean * 0.13 * smoothstep(0.52, 0.80, rain.x * 0.7 + rain.w * 0.3) * smoothstep(-0.5, eave, y);
+        c = mix(c, c * vec3(1.08, 1.05, 0.98), clean * smoothstep(0.50, 0.75, mid.y));
+        c = mix(c, c * vec3(0.90, 0.88, 0.84), clean * smoothstep(0.50, 0.80, fine.x * 0.4 + mid.z * 0.6) * 0.7);
+        c = mix(c, vec3(0.42, 0.35, 0.26), clean * 0.45 * smoothstep(0.25 + 0.75 * rain.y, 0.0, y));
+        // hairlines in the plaster
+        c *= 1.0 - 0.14 * clean * close * step(style, 2.5) * (1.0 - smoothstep(0.004, 0.012, abs(nz(vec2(a, y) * 0.031 + 0.07 * tone).z - 0.5)));
+        c = mix(c, mix(pane, vec3(0.50, 0.48, 0.44) * (1.0 - 0.5 * lid), step(0.66, who) * 0.6), clamp(open, 0.0, 1.0) * fade);
+        glow = clamp(open, 0.0, 1.0) * step(0.60, who) * Cfg.y * 0.85;
+        gloss = clamp(open, 0.0, 1.0) * 0.6 * step(d, 300.0);
+        bump *= 0.12;
     } else if (mat > 12.5) {
         // fronts and roofs of Paris
         float code = floor(uv.x + 0.5);
@@ -3195,6 +3500,7 @@ void main() {
     amb += bounce * ((0.30 - 0.14 * M.y) * (0.45 + 0.55 * sky) * night) + vec3(0.02);
     // a camera sees shaded cream as warm as the wall is
     amb *= mix(vec3(1.0), vec3(1.80, 1.56, 1.36), wash);
+    if (Cfg.x > 5.5 && mat > 12.5 && mat < 13.5) amb *= vec3(1.22, 1.10, 0.98);
     // candles in the canyon at night, lamps in the tunnel
     if (Cfg.x > 1.5 && Cfg.x < 2.5) amb += vec3(0.42, 0.22, 0.10) * (Cfg.y * smoothstep(0.62, 0.25, color.r));
     if (Cfg.x < 0.5 && mat > 0.5 && mat < 1.5) amb += vec3(0.30, 0.25, 0.18) * smoothstep(0.32, 0.18, sky);
@@ -3223,7 +3529,7 @@ void main() {
     if (FogRange.x < 0.0) k = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     float toward = pow(max(dot(vdir, L), 0.0), 6.0);
     vec3 fog = mix(FogColor, mix(FogColor, SunColor, 0.42), toward * 0.55 * night);
-    gl_FragColor = vec4(mix(lit, fog, k * 0.96), 1.0);
+    gl_FragColor = vec4(mix(lit, fog, k * 0.96 * veil), 1.0);
 }
 "#;
 
@@ -3270,7 +3576,11 @@ fn nz(p: Vec2, c: usize) -> f32 {
 
 /// The lettering of the campus, or the country around Paris.
 fn signs_image(kind: usize) -> Image {
-    let name = if WORLDS[kind] == PARIS { "data/places/ParisSeine_far.png" } else { "data/places/CollegeCampus_signs.png" };
+    let name = match WORLDS[kind] {
+        PARIS => "data/places/ParisSeine_far.png",
+        SANTA_MONICA => "data/places/SantaMonica_far.png",
+        _ => "data/places/CollegeCampus_signs.png",
+    };
     let sheet = std::fs::read(name).ok().and_then(|b| Image::from_file_with_format(&b, None).ok());
     let mut sheet = sheet.unwrap_or_else(|| Image::gen_image_color(1024, 1024, BLACK));
     // the letters are in red; green has the blades of a lawn from above
@@ -3729,13 +4039,13 @@ mod tests {
 
     /// The finer ground: no step at its rim, hit where it is drawn, and what
     /// stands or is painted on it touches it.
-    /// The shader knows six places; a seventh would get the ground of Paris.
+    /// The shader knows seven places; another one would get the ground of Paris.
     #[test]
     fn every_place_has_a_look_of_the_shader() {
         // (Quarry Valley has shaders of its own, see look.rs)
         for (kind, w) in WORLDS.iter().enumerate().filter(|w| *w.1 != QUARRY) {
-            assert!(look(kind) < 6, "{w}");
-            assert!(FS.contains("// place 0..5"));
+            assert!(look(kind) < 7, "{w}");
+            assert!(FS.contains("// place 0..6"));
         }
         assert_eq!(WORLDS[look(6)], RUDERSDORF);
     }
@@ -3850,6 +4160,7 @@ mod tests {
                 PETRA => petra::probes(),
                 PARIS => paris::probes(),
                 QUARRY => quarry::probes(),
+                SANTA_MONICA => santa_monica::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {

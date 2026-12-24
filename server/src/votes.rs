@@ -1,12 +1,12 @@
 //! The shared map of a room and the vote for the next one.
 use std::collections::HashMap;
 
-pub const MAPS: [&str; 23] = [
+pub const MAPS: [&str; 24] = [
     "QuarryWorks", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
     "Forges", "Stadium", "Alizol", "CementFactory", "Luminy",
     "MegaBando", "ParisSeine", "RudersdorfWorks", "ChinaRace", "IronMine",
     "OderPowerhouse", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
-    "Etretat", "Petra", "CollegeCampus",
+    "Etretat", "Petra", "CollegeCampus", "SantaMonica",
 ];
 
 /// Maps made anew: their old name inside the game and the new one. A new map
@@ -30,7 +30,7 @@ pub fn name_shown(map: &str) -> &str {
 
 /// Maps for racing and freestyle only, nobody shoots or bombs there: a
 /// campus, and a place where many people suffered and died in the war.
-pub const PEACEFUL: &[&str] = &["CollegeCampus", "OderPowerhouse"];
+pub const PEACEFUL: &[&str] = &["CollegeCampus", "OderPowerhouse", "SantaMonica"];
 
 /// Is this map offered in this mode (0 racing, 1 freestyle, 2 Kamikaze,
 /// 3 Dogfight)?

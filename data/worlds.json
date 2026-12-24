@@ -422,5 +422,17 @@
   "challenges": [],
   "spots": [],
   "challenge_targets": {}
+ },
+ {
+  "world": "SantaMonica",
+  "races": [
+   "SantaMonica_CampusRun",
+   "SantaMonica_DecksAndPools",
+   "SantaMonica_PalmStreets",
+   "SantaMonica_BigLoop"
+  ],
+  "challenges": [],
+  "spots": [],
+  "challenge_targets": {}
  }
 ]
