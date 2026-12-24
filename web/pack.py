@@ -31,14 +31,12 @@ def world_files():
 
 
 def sound(path):
-    """The browser decodes FLAC on its own (same samples, so loops still fit);
-    only the long menu track is lossy."""
+    """Use lossless browser decoding for all loops, including the menu track."""
     if not FFMPEG:
         return path.read_bytes(), "wav"
-    long = path.stat().st_size > 8_000_000
-    codec = ["-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3"] if long else ["-c:a", "flac", "-compression_level", "12", "-f", "flac"]
+    codec = ["-c:a", "flac", "-compression_level", "12", "-f", "flac"]
     out = subprocess.run([FFMPEG, "-v", "error", "-i", str(path), "-map_metadata", "-1", *codec, "-"], check=True, stdout=subprocess.PIPE).stdout
-    return (out, "mp3" if long else "flac") if len(out) < path.stat().st_size else (path.read_bytes(), "wav")
+    return (out, "flac") if len(out) < path.stat().st_size else (path.read_bytes(), "wav")
 
 
 def put(name, data, squeeze):
@@ -55,21 +53,24 @@ def put(name, data, squeeze):
 
 shutil.rmtree(dist, ignore_errors=True)
 dist.mkdir(parents=True)
+for credit in ("ASSETS.md", "PLACES.md"):
+    shutil.copyfile(repo / "docs" / credit, dist / credit)
 
 src = "\n".join(p.read_text() for p in (repo / "src").glob("*.rs"))
 late, boot, files, sounds = world_files(), [], {}, []
 for p in sorted([*(repo / "assets").rglob("*"), *(repo / "data").rglob("*")]):
     name = str(p.relative_to(repo))
     # (the aircraft models are inside the wasm)
-    if not p.is_file() or p.suffix in {".ubulk", ".uasset", ".svg"} or re.match(r"data/(photos|screenshots|videos|replays)/|assets/models/", name):
+    if not p.is_file() or p.suffix in {".ubulk", ".uasset", ".bin", ".svg"} or re.match(r"data/(photos|screenshots|videos|replays)/|assets/models/", name):
         continue
     if p.suffix == ".wav":
-        sounds.append(p)
+        if p.parent.name in {"alarms", "audio"}:
+            sounds.append(p)
     elif name in late:
         data = p.read_bytes()
         files[name] = [put(p.name, data, p.suffix not in {".png", ".jpg"}), len(data)]
     # of the pictures only the ones the game opens; everything else goes in
-    elif p.suffix not in {".png", ".bin"} or name in src:
+    elif p.suffix != ".png" or name in src:
         # compiled into the game or read at the start
         boot.append((name, p.read_bytes()))
 with cf.ThreadPoolExecutor() as pool:
