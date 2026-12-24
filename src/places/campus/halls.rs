@@ -942,3 +942,45 @@ pub fn terrace(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
         }
     });
 }
+
+/// Lattice pylons far off in the south-east, on the bearings of a photograph;
+/// how far they stand is a guess. Only to look at.
+pub fn pylons(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
+    let grey = [0.46, 0.48, 0.50];
+    let at = [v(264.0, 365.0), v(560.0, 295.0)];
+    let along = (at[1] - at[0]).normalize();
+    let arms = [(30.0, 7.5), (36.0, 6.0), (42.0, 4.5)];
+    airy(b, |b| {
+        for p in at {
+            let foot = ground(p.x, p.y) - 0.5;
+            let leg = |k: usize, y: f32| {
+                let w = mix(4.0, 0.8, (y / 28.0).min(1.0));
+                let (s, t) = ([1.0, 1.0, -1.0, -1.0][k % 4], [1.0, -1.0, -1.0, 1.0][k % 4]);
+                let q = p + (along * s + along.perp() * t) * w;
+                Vec3::new(q.x, foot + y, q.y)
+            };
+            let rows = [0.0, 9.0, 17.0, 23.0, 28.0, 34.0, 40.0, 46.0];
+            for y in rows.windows(2) {
+                for k in 0..4 {
+                    street::strut(b, leg(k, y[0]), leg(k, y[1]), 0.16, grey);
+                    street::strut(b, leg(k, y[0]), leg(k + 1, y[1]), 0.08, grey);
+                }
+            }
+            for (y, half) in arms {
+                boxed(b, Vec3::new(p.x, foot + y, p.y), along.perp() * half, 0.18, 0.35, grey);
+            }
+        }
+        for (y, half) in arms {
+            for s in [-1.0, 1.0] {
+                let q = |i: usize| {
+                    let c = at[i] + along.perp() * half * s;
+                    Vec3::new(c.x, ground(at[i].x, at[i].y) + y - 2.0, c.y)
+                };
+                let wire = |t: f32| q(0).lerp(q(1), t) - Vec3::Y * 36.0 * t * (1.0 - t);
+                for k in 0..12 {
+                    street::strut(b, wire(k as f32 / 12.0), wire((k + 1) as f32 / 12.0), 0.05, [0.25, 0.26, 0.27]);
+                }
+            }
+        }
+    });
+}

@@ -1084,6 +1084,7 @@ fn college(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Valu
     halls::white_sign(b, ground);
     halls::cypresses(b, ground);
     halls::terrace(b, ground);
+    halls::pylons(b, ground);
     halls::lawn_things(b, ground);
     halls::eating_court(b, &tall2, &tall3, ground);
     boxed(b, at(v(130.8, 76.2), 9.85), v(-3.4, 7.2), 0.28, 0.20, [0.30, 0.31, 0.32]);

@@ -172,7 +172,7 @@ only: votes, menus and servers don't offer it for Kamikaze or Dogfight.
   way at the front building, the backs of the halls, the courts and the field.
   From photographs without measures, so parts of them can be half a metre off.
   The other fronts are guessed, and so are most colours of roofs, cars, benches,
-  lamps along the streets, how far the wires sag and the panel of the scoreboard.
+  lamps along the streets, two pylons far off, how far the wires sag and the panel of the scoreboard.
 - The department signs on the houses are simplified and larger than real ones,
   to find the way from the air. The red corner stripes are real; on which corner
   they are is estimated for some halls.
