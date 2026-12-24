@@ -234,6 +234,10 @@ pub fn plan() -> Plan {
         let hill = q.x < -430.0 && ground(q.x, q.y) > 1.5;
         let sp = if hash3(k as i32, 1, 5) < if hill { 0.8 } else { 0.03 } { Species::Pine } else { Species::Broadleaf };
         let h = t.y.clamp(3.5, 24.0);
+        // of the saplings every third is enough
+        if t.y < 7.0 && k % 3 != 0 {
+            continue;
+        }
         let rad = (h / sp.height_k() * 1.12).min(6.2);
         let p = Vec3::new(q.x, ground(q.x, q.y) - 0.2, q.y);
         if !off_course(HALLS, pad, p, rad, h) || !off_course(RIVER, pad, p, rad, h) || q.abs().max_element() > half - 8.0 {
