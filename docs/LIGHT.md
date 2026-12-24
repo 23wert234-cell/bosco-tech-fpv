@@ -97,6 +97,8 @@ cores, 24 December 2026:
 | | LOW | MEDIUM | HIGH | ULTRA |
 |---|---|---|---|---|
 | campus | 2.76 | 3.49 | 5.25 | 5.47 |
+| Rudersdorf | 2.90 | 3.63 | 5.23 | |
+| Paris | 3.20 | 3.63 | 5.79 | |
 | Landwasser | 2.82 | 3.47 | | |
 | Stadium | 2.20 | 2.77 | | |
 | Alizol | 2.08 | 2.58 | | |
@@ -112,6 +114,13 @@ millisecond in a fragment shader, a quarter of what is written on it.
   `src/light/`, a `Kind` and `lit.apply` before it draws.
 - Meshes that throw shadows have to be drawn in the loop over `jobs` in
   `main.rs`.
+- `sky` in `light.rs` closes the eye a little over snow and pale rock
+  (BlockWorld, Petra); the light under roofs is set beside `soil`.
+- `lt_reach` shortens the distances of MEDIUM where much is in view: 0.60 in
+  Rudersdorf, so walls there end their wear at 27 m and the ground at 20 m.
+- `GROUNDS` in `light.rs` hands the painted ground of a place to `place.glsl`.
+  Ribbons carry their half width (blue, 8 m = 1) and how far in a point lies
+  (alpha), for edges that crumble.
 - `soil` in `light.rs` says which scan lies on the ground of a drawn world;
   `place.glsl` chooses them for the real places.
 

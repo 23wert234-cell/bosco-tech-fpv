@@ -114,12 +114,16 @@ const BRICKS: [(&str, &str); 4] = [
     ("c = mix(c, vec3(0.60, 0.55, 0.50), joint * 0.65);", ""),
 ];
 
-/// What the ending wants to know of the ruin: where plaster has come off.
+/// What the ending wants to know of the ruin and of Paris: where plaster has
+/// come off, what lies on the ground, and slabs laid in bond.
 #[cfg(not(target_arch = "wasm32"))]
-const GROUNDS: [(&str, &str); 3] = [
-    ("    float lt_brick = 0.0;\n", "    float lt_brick = 0.0;\n    float lt_coat = 1.0;\n"),
+const GROUNDS: [(&str, &str); 6] = [
+    ("    float lt_brick = 0.0;\n", "    float lt_brick = 0.0;\n    float lt_coat = 1.0;\n    vec2 lt_slab = vec2(0.0);\n"),
     ("        vec2 b = blocks(uv, vec2(0.25, 0.083), d * 2.0);\n        vec3 brick = mix(vec3(0.40, 0.23, 0.16), vec3(0.66, 0.44, 0.31), b.x * 0.6 + fine.w * 0.4);\n        brick = mix(brick, vec3(0.55, 0.51, 0.45), b.y * 0.8);\n", "        vec3 brick = mix(vec3(0.40, 0.23, 0.16), vec3(0.62, 0.40, 0.28), fine.w);\n"),
     ("        c = mix(brick, coat, smoothstep(0.40, 0.47, nz(uv * 0.037 + 0.2).x * 0.7 + nz(uv * 0.17).y * 0.3));\n", "        lt_coat = nz(uv * 0.037 + 0.2).x * 0.7 + nz(uv * 0.17).y * 0.3 + (nz(uv * 0.61).z - 0.5) * 0.07;\n        c = mix(brick, coat, smoothstep(0.430, 0.438, lt_coat));\n        lt_brick = step(lt_coat, 0.434);\n"),
+    ("            vec2 j = abs(fract(wpos.xz / vec2(0.8, 0.5)) - 0.5);\n", "            lt_m = m;\n            lt_slab = wpos.xz / vec2(0.8, 0.5);\n            lt_slab.x += 0.5 * mod(floor(lt_slab.y), 2.0);\n            vec2 j = abs(fract(lt_slab) - 0.5);\n"),
+    ("            slab *= 1.0 - 0.18 * smoothstep(0.46, 0.49, max(j.x, j.y)) * close;\n", "            slab *= 1.0 - 0.30 * smoothstep(0.46, 0.49, max(j.x, j.y)) * close;\n"),
+    ("            vec3 tar = mix(vec3(0.22, 0.22, 0.23), vec3(0.32, 0.32, 0.32)", "            vec3 tar = mix(vec3(0.20, 0.20, 0.20), vec3(0.31, 0.305, 0.295)"),
 ];
 
 /// The finest painted noise, three reads on a wall: a scan has its place now.

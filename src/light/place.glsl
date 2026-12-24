@@ -29,6 +29,22 @@
         alb = mix(alb, LT_EARTH * 1.5, 0.60 * smoothstep(0.40, 0.75, mid.x * 0.6 + fine.y * 0.4) * (1.0 - 0.4 * smoothstep(0.5, 2.5, lt_in)));
         alb *= 0.86;
     }
+    // ---- Paris: no slab is like the next, sand is carried onto the paving
+    if (Cfg.x > 4.5 && mat < 0.5 && lt_m.r >= 0.0 && d < 70.0) {
+        float paved = (1.0 - max(max(lt_m.a, lt_m.b), lt_m.r)) * step(flat_, 0.9);
+        float near = 1.0 - smoothstep(25.0, 60.0, d);
+        vec2 cell = floor(lt_slab);
+        float one = nz(cell * vec2(0.137, 0.371)).x;
+        // (seen from afar single slabs would flicker)
+        alb *= 1.0 + paved * (1.0 - smoothstep(12.0, 38.0, d)) * 0.60 * (one - 0.5);
+        alb *= mix(vec3(1.0), vec3(1.04, 1.0, 0.92), paved);
+        vec4 around = textureLod(Map, wpos.xz / 1728.0 + 0.5, 2.0);
+        alb = mix(alb, vec3(0.40, 0.31, 0.19), near * (paved + lt_m.r) * min(around.b * 1.3, 0.7) * smoothstep(0.35, 0.70, fine.x * 0.5 + mid.y * 0.5));
+        lt_edge = min((around.r + around.g + around.b) * 1.5, 1.0);
+        // where lawn and path meet neither wins
+        float seam = 1.0 - abs(2.0 * lt_m.a - 1.0);
+        alb = mix(alb, vec3(0.20, 0.145, 0.082) * (0.7 + 0.6 * fine.z), 0.75 * near * seam * smoothstep(0.30, 0.55, fine.y));
+    }
     // the default step far away: thousands of small triangles, so no more than
     // sun, shade and air. Nothing else of it can be made out from here
     if (LtLevel < 1.5 && d > (mat < 0.5 ? 34.0 : 45.0) * lt_reach && gloss < 0.2 && glow <= 0.0 && Cfg.x > 2.5 && Cfg.y < 0.5) {
@@ -81,11 +97,11 @@
                     else alb = mix(alb, lt_lin(vec3(0.300, 0.325, 0.152)) * LtLawn, 0.45);
                 }
             } else if (Cfg.x > 4.5) {
-                vec4 m = texture2D(Map, wpos.xz / 1728.0 + 0.5);
-                if (m.a > 0.5) { which = LT_LAWN; wide = 1.8; }
+                vec4 m = lt_m;
+                if (m.a > 0.5) { which = LT_LAWN; wide = 1.8; k = vec2(1.2, 1.2); }
                 else if (m.r > 0.5) { which = LT_ASPHALT; wide = 3.2; k = vec2(0.9, 0.8); rough = 0.75; }
-                else if (m.b > 0.5) { which = LT_SAND; wide = 5.0; k = vec2(0.8, 0.8); }
-                else { which = LT_CONCRETE; wide = 2.4; k = vec2(0.5, 0.4); rough = 0.75; }
+                else if (m.b > 0.5) { which = LT_GRAVEL; wide = 2.6; k = vec2(0.40, 0.7); }
+                else { which = LT_CONCRETE; wide = 2.4; k = vec2(0.8, 0.7); rough = 0.72; }
             } else if (!lies) {
                 which = LT_ROCK; wide = 6.0; k = vec2(0.9, 1.0);
             } else if (Cfg.x > 2.5 && lt_floor > 0.5) {
@@ -134,7 +150,20 @@
                 alb *= 1.0 + 0.25 * (1.0 - smoothstep(0.434, 0.446, lt_coat)) * (1.0 - lt_brick);
             }
         } else if (mat > 12.5 && mat < 13.5) {
-            which = LT_PLASTER; wide = 2.2; k = vec2(0.8, 0.7);
+            which = LT_PLASTER; wide = 2.2; k = vec2(1.0, 1.0);
+            // cut stone: courses of 46 cm, blocks of a pace, none quite like the next
+            float style = floor(mod(floor(uv.x + 0.5), 64.0) / 8.0);
+            if (d < 45.0 && (style < 0.5 || style > 2.5 && style < 3.5) && dot(c, vec3(0.33)) > 0.30) {
+                vec2 q = vec2(p.x / 0.92, uv.y / 0.46);
+                q.x += 0.5 * mod(floor(q.y), 2.0);
+                vec2 e = (0.5 - abs(fract(q) - 0.5)) * vec2(0.92, 0.46);
+                float w = 0.008 + d * 0.0010;
+                float fade = 1.0 - smoothstep(18.0, 45.0, d);
+                float one = nz(floor(q) * vec2(0.137, 0.371) + 0.11).y;
+                alb *= 1.0 + fade * (0.36 * (one - 0.5) - 0.32 * (1.0 - smoothstep(w, w * 2.0, min(e.x, e.y))));
+            }
+        } else if (Cfg.x > 4.5 && mat > 13.5 && mat < 14.5) {
+            which = LT_CONCRETE; wide = 3.0; k = vec2(0.6, 0.3);
         }
         if (which >= 0.0 && seen > 0.0) {
             k *= seen;
@@ -151,9 +180,11 @@
     }
     if (gloss < 0.2 && mat < 14.5 && !(mat > 7.5 && mat < 9.5)) {
         float kind = which;
-        float how = Cfg.x > 2.5 && Cfg.x < 3.5 ? 2.0 : 1.0;
+        float how = Cfg.x > 2.5 && Cfg.x < 3.5 ? 2.0 : Cfg.x > 4.5 ? 1.5 : 1.0;
         // (floors in the halls: the painted moss is enough)
         if (mat > 9.5 && mat < 10.5 && A.y > 0.7) how = 0.8;
+        // earth does not stick to a painted post
+        if (mat > 2.5 && mat < 3.5 && !(A.y > 0.7) && Cfg.x > 4.5 && c.g < 0.30) how = 0.25;
         if (mat < 0.5 && Cfg.x > 3.5 && Cfg.x < 4.5) {
             // the sports field is cared for
             if (lt_round < 39.8) how = 0.0;
