@@ -185,7 +185,7 @@ vec3 lt_mirror(vec3 r, float rough, float open) {
         float f = a.x > a.y ? (r.x > 0.0 ? r.z / m * 0.5 + 0.5 : 2.5 - r.z / m * 0.5) : (r.z > 0.0 ? 1.5 - r.x / m * 0.5 : 3.5 + r.x / m * 0.5);
         if (abs(v) < 1.0) {
             vec4 e = textureLod(LtEnv, vec2(f * 0.25, v * 0.5 + 0.5), rough * 6.0);
-            c = mix(c, e.rgb * e.rgb * 4.0 / max(e.a, 0.05), e.a * smoothstep(1.0, 0.8, v) * smoothstep(-0.22, -0.04, v));
+            c = mix(c, e.rgb * e.rgb * 4.0 / max(e.a, 0.05), e.a * (1.0 - smoothstep(0.8, 1.0, v)) * smoothstep(-0.22, -0.04, v));
         }
     }
     return c * mix(0.25, 1.0, open);
@@ -247,6 +247,8 @@ vec4 lt_leaves(sampler2D old, vec2 uv) {
 
 // how smooth rain makes the ground: paving shines, grass and earth do not
 float lt_soak = 0.16;
+// where water stands on it, 0 to 1
+float lt_pool = 1.0;
 //WEAR
 // N0 is the face, N the same with its relief; V runs from the eye
 vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, float ao) {
@@ -265,8 +267,9 @@ vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, 
         }
     }
     if (LtWet > 0.0 && N0.y > 0.6) {
-        alb *= 1.0 - 0.42 * LtWet;
-        rough = mix(rough, lt_soak, LtWet * 0.8);
+        // (grass drinks it, stone turns dark)
+        alb *= 1.0 - (lt_soak > 0.5 ? 0.26 : 0.30 + 0.12 * lt_pool) * LtWet;
+        rough = mix(rough, lt_soak, LtWet * (0.45 + 0.35 * lt_pool));
     }
     // light from the sky, more from its brighter side, and what the ground
     // and the walls around throw back
@@ -290,7 +293,7 @@ vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, 
         c += LtSun * (min(D * vh * fh, 60.0) * nl * sun);
     }
     if (rough < 0.73) {
-        float k = smoothstep(0.75, 0.45, rough);
+        float k = (1.0 - smoothstep(0.45, 0.75, rough));
         float g = 1.0 - nv;
         float g2 = g * g;
         float fr = f0 + (max(1.0 - rough, f0) - f0) * (g2 * g2 * g);
