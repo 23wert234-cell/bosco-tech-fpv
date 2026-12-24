@@ -201,7 +201,9 @@ pub fn dress(k: &mut Kit, w: Wall, col: [f32; 3]) {
             }
             if g.arch > 0.05 {
                 let m = ((h * PI + g.arch) / 0.42).round().max(5.0) as usize | 1;
-                let on = |t: f32, o: f32| { let a = PI * (1.0 - t); (a.cos() * (h - 0.022 + o), g.y1 + a.sin() * (g.arch - 0.022 + o)) };
+                // (it stands out over the wall, which has fewer corners)
+                let r = 0.022f32.max(h * 0.020);
+                let on = |t: f32, o: f32| { let a = PI * (1.0 - t); (a.cos() * (h - r + o), g.y1 + a.sin() * (g.arch - r + o)) };
                 for i in 0..m {
                     let (a, b) = ((i as f32 + 0.02) / m as f32, (i as f32 + 0.98) / m as f32);
                     let o = if i == m / 2 { 0.52 } else { 0.40 };
@@ -407,7 +409,9 @@ pub fn roof(k: &mut Kit, h: &House) {
     let z = h.b + oz;
     for s in [-1.0f32, 1.0] {
         k.paint(h.roof.0, h.roof.1);
-        let p = [v3(s * e, y(e), s * z), v3(s * e, y(e), -s * z), v3(0.0, y(0.0), -s * z), v3(0.0, y(0.0), s * z)];
+        // (they cross under the ridge)
+        let c = s * (z - 0.002 + 0.002 * s);
+        let p = [v3(s * e, y(e), c), v3(s * e, y(e), -c), v3(0.0, y(0.0), -c), v3(0.0, y(0.0), c)];
         plate(k, p, t, (Mat::Wood, h.wood.map(|c| c * 0.9)));
         k.paint(Mat::Wood, h.wood);
         let n = ((2.0 * z - 0.3) / 0.85).round() as usize;
@@ -421,12 +425,12 @@ pub fn roof(k: &mut Kit, h: &House) {
         // boards before the rafters' ends
         for g in [-1.0f32, 1.0] {
             k.paint(Mat::Plank, h.wood.map(|c| c * 0.85));
-            let q = v3(0.0, -0.05 * l, g * (z + 0.027));
+            let q = v3(0.0, -0.05 * l, g * (z + 0.027 + 0.004 * s));
             k.bar(v3(s * (e + 0.02), y(e + 0.02), 0.0) + q, v3(s * 0.01, y(0.01), 0.0) + q, 0.04, 0.24);
         }
-        k.bar(v3(s * (e + 0.024), y(e) - 0.12, -z), v3(s * (e + 0.024), y(e) - 0.12, z), 0.035, 0.16);
+        k.bar(v3(s * (e + 0.024), y(e) - 0.12, 0.012 - z), v3(s * (e + 0.024), y(e) - 0.12, z - 0.012), 0.035, 0.16);
         // purlins stand out at the gables
-        for x in [h.a - 0.1, h.a * 0.5] {
+        for x in [h.a - 0.115, h.a * 0.5] {
             let py = up(x) - 0.16 * l;
             for g in [-1.0f32, 1.0] {
                 k.block(v3(s * x - 0.09, py - 0.1, (g * (h.b - 0.05)).min(g * (z - 0.05))), v3(s * x + 0.09, py + 0.09, (g * (h.b - 0.05)).max(g * (z - 0.05))), 0.015);
@@ -434,7 +438,7 @@ pub fn roof(k: &mut Kit, h: &House) {
         }
         // ridge
         k.paint(h.roof.0, h.roof.1.map(|c| c * 0.82));
-        k.bar(v3(s * 0.123, y(0.11) + 0.03, -z - 0.05), v3(s * 0.123, y(0.11) + 0.03, z + 0.05), 0.24, 0.035);
+        k.bar(v3(s * 0.123, y(0.11) + 0.03, -z - 0.064), v3(s * 0.123, y(0.11) + 0.03, z + 0.064), 0.24, 0.035);
     }
 }
 
@@ -462,7 +466,7 @@ pub fn balcony(k: &mut Kit, x0: f32, x1: f32, y: f32, z: f32, d: f32, wood: [f32
     }
     k.paint(Mat::Plank, wood);
     k.block(v3(x0 - 0.04, y + 1.0, z + d - 0.17), v3(x1 + 0.04, y + 1.05, z + d + 0.01), 0.012);
-    for (a, b) in [((x0 + 0.03, z + 0.02), (x0 + 0.08, z + d - 0.18)), ((x1 - 0.08, z + 0.02), (x1 - 0.03, z + d - 0.18))] {
+    for (a, b) in [((x0 + 0.045, z + 0.02), (x0 + 0.09, z + d - 0.18)), ((x1 - 0.09, z + 0.02), (x1 - 0.045, z + d - 0.18))] {
         k.block(v3(a.0, y + 0.99, a.1), v3(b.0, y + 1.04, b.1), 0.01);
     }
     // sawn boards

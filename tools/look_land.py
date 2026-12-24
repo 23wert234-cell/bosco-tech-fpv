@@ -182,6 +182,8 @@ def ground(im, x0, z0, side):
     out[..., 0] -= red
     out[..., 2] += np.maximum(out[..., 1] - out[..., 2] - 45, 0)
     out[..., 2] -= np.maximum(out[..., 2] - out[..., 1] - 2, 0)
+    # scree is grey, not pink
+    out[..., 1] = np.maximum(out[..., 1], (out[..., 0] + out[..., 2]) / 2 - 1)
     # walls of rock are bare: what grows on their ledges is smeared over them
     steep = np.clip((1 / np.maximum(nr[1], 0.2) - 1.32) / 0.35, 0, 1)[..., None] * 0.75
     m = out.mean(-1, keepdims=True)

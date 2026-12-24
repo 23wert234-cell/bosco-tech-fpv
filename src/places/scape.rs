@@ -60,6 +60,8 @@ pub struct Spec {
     pub ways: Vec<Way>,
     /// how far ledges stand out of rock faces, 1: metres
     pub crags: f32,
+    /// how much steep meadows are trodden into steps, 0..1
+    pub treads: f32,
     /// puddles: middle, half sizes, turn
     pub pools: Vec<[f32; 5]>,
     /// where walls came down more stones lie: middle, radius
@@ -176,6 +178,32 @@ fn crags(g: &mut Ground, s: &Spec) {
         let gully = noise2(x / 13.0 + h / 60.0, z / 13.0, 64.0);
         let deep = noise2(x / 34.0 + h / 90.0, z / 34.0, 66.0);
         h + bare * (ledge(7.3) * 0.7 + ledge(2.9) * 0.6 + 3.0 * (deep.abs() * 2.2 - 0.7).min(0.4) + 1.6 * (gully.abs() * 2.0 - 0.6).min(0.5) + 0.5 * noise2(x / 3.1, z / 3.1, 65.0))
+    }).collect::<Vec<f32>>());
+    g.h = made.concat();
+}
+
+/// Cattle tread small steps into steep meadows, along the slope.
+fn treads(g: &mut Ground, s: &Spec) {
+    if s.treads <= 0.0 {
+        return;
+    }
+    let n = g.n;
+    let rows: Vec<usize> = (0..=n).collect();
+    let q = &*g;
+    let every = (1.0 / q.cell) as usize;
+    let made = spread(&rows, |&j| (0..=n).map(|i| {
+        let h = q.h[j * (n + 1) + i];
+        let (x, z) = (q.lo.x + i as f32 * q.cell, q.lo.y + j as f32 * q.cell);
+        let edge = 400.0 - x.abs().max(z.abs());
+        let steep = 1.0 / q.normal(i, j, 2 * every).y;
+        let much = smooth(1.05, 1.16, steep) * smooth(1.62, 1.40, steep) * smooth(-0.35, 0.35, noise2(x / 41.0, z / 41.0, 71.0)) * smooth(0.0, 60.0, edge) * s.treads;
+        if much <= 0.0 {
+            return h;
+        }
+        const HIGH: f32 = 1.5;
+        let p = h / HIGH + 0.9 * noise2(x / 34.0, z / 34.0, 72.0) + 0.28 * noise2(x / 6.5, z / 6.5, 73.0);
+        let f = p - p.floor();
+        h + HIGH * much * (smooth(0.32, 0.80, f) - f) * 0.62
     }).collect::<Vec<f32>>());
     g.h = made.concat();
 }
@@ -307,6 +335,11 @@ fn paint(g: &mut Ground, s: &Spec) {
         for f in s.flats.iter().filter(|f| f.worn > 0.0) {
             left = left.min(1.0 - f.worn * smooth(2.6, -0.4, f.off(p.x, p.y) + 1.3 * rough));
         }
+        // washed stones along a lake
+        let h = q.h[j * (n + 1) + i];
+        if steep < 1.5 && s.lakes.iter().any(|l| h < l[0] + 0.45 + 0.35 * rough && p.x > l[1] - 3.0 && p.x < l[3] + 3.0 && p.y > l[2] - 3.0 && p.y < l[4] + 3.0) {
+            return (GRAVEL, 235, wet);
+        }
         let (k, share) = (s.kind)(col, steep, p);
         (k, (share.clamp(0.0, 1.0) * if k == CLIFF { 1.0 } else { left } * 255.0) as u8, wet)
     }).collect::<Vec<_>>());
@@ -342,9 +375,11 @@ pub fn ground(d: &mut Data, s: &mut Spec) -> Ground {
         }
     }
     crags(&mut land, s);
+    treads(&mut land, s);
     shape(&mut land, s);
     paint(&mut land, s);
     crags(&mut near, s);
+    treads(&mut near, s);
     shape(&mut near, s);
     let n = near.n;
     for k in 0..near.h.len() {
@@ -553,6 +588,7 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
                 let (kind, share, _) = q.kind[q.index(x, z).0];
                 let lush = if kind == GRASS { share as f32 / 255.0 } else { 0.0 };
                 let fell = rubble.iter().map(|r| smooth(r[2], r[2] * 0.4, (x - r[0]).hypot(z - r[1]))).fold(0.0, f32::max);
+                let fell = lakes.iter().filter(|l| { let y = g.at(x, z); y > l[0] - 0.1 && y < l[0] + 0.8 && x > l[1] - 3.0 && x < l[3] + 3.0 && z > l[2] - 3.0 && z < l[4] + 3.0 }).fold(fell, |f, _| f.max(0.8));
                 if dice(s, 47) < fell * 0.22 {
                     let p = v3(x, g.at(x, z), z);
                     if free(&full, p, 0.05, 0.3) {

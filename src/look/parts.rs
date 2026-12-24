@@ -1428,7 +1428,7 @@ pub fn fir(k: &mut Kit, foot: Vec3, h: f32, seed: i32, near: bool) {
     if near {
         k.lod = 3;
         k.solid = true;
-        k.paint(Mat::Rubber, [0.33, 0.29, 0.26]);
+        k.paint(Mat::Rubber, [0.31, 0.24, 0.18]);
         k.foot = -999.0;
         let r0 = 0.04 + h * 0.011;
         k.cone(foot - Vec3::Y * 0.4, foot + Vec3::Y * 0.3, r0 * 1.5, r0 * 1.05, 8, false);
