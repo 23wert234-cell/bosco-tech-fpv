@@ -31,7 +31,6 @@ pub enum Look {
     Slit = 5,
     Shed = 6,
     Glass = 7,
-    Town = 8,
     Crate = 9,
     Roof = 10,
 }
@@ -47,7 +46,6 @@ impl Look {
             Look::Slit => (4.4, 4.6),
             Look::Shed => (3.0, 4.8),
             Look::Glass => (1.4, 3.2),
-            Look::Town => (2.2, 3.2),
             _ => (1.0, 1.0),
         }
     }
@@ -66,8 +64,8 @@ enum Place {
 
 fn place_of(world: &str) -> Place {
     match world {
-        "MegaBando" | "Rudersdorf" | "OderTwins" | "Forges" => Place::Ruin,
-        "Paris" | "Alizol" | "Luminy" | "ChinaRace" => Place::City,
+        "MegaBando" | "OderTwins" | "Forges" => Place::Ruin,
+        "Alizol" | "Luminy" | "ChinaRace" => Place::City,
         "SanCarlo" | "WinterMood" | "Bardwell" | "61RA" | "SpecialBeef" | "Fjordland" | "Stadium" => Place::Homes,
         "AlpineRide" | "Disney" => Place::Castle,
         "DesertLostTemple" => Place::Temple,
@@ -125,7 +123,6 @@ fn skin(c: Vec3, sz: Vec3, col: Color, world: &str) -> Skin {
         return match place {
             Place::Temple => of(STONE, [0.88, 0.78, 0.68], 0.42),
             Place::Castle => of(STONE, [0.72, 0.80, 0.98], 0.46),
-            Place::City if world == "Paris" => of(PLASTER, pick(&[[1.0, 0.95, 0.84], [0.98, 0.92, 0.80], [0.94, 0.91, 0.84]]), 0.46),
             Place::City if !dark => of(CONCRETE, pick(&[grey, [1.0, 0.97, 0.90], [0.88, 0.91, 0.94]]), 0.46),
             Place::Homes if !dark => of(PLASTER, pick(&[[0.96, 0.94, 0.88], [0.92, 0.86, 0.74], [0.88, 0.89, 0.90]]), 0.46),
             _ if br > 1.5 => of(STEEL, pick(&[[0.52, 0.66, 0.80], [0.60, 0.70, 0.74], [0.50, 0.60, 0.66]]), 0.29),
@@ -176,7 +173,6 @@ fn look(c: Vec3, sz: Vec3, s: &Skin, world: &str) -> Look {
         (Place::Temple | Place::Castle, _) => Look::Slit,
         (Place::Ruin, _) => if h > 0.7 { Look::Works } else { Look::Ruin },
         (Place::Works, _) => Look::Works,
-        (Place::City, _) if world == "Paris" => Look::Town,
         (Place::City, _) => if h > 0.4 { Look::Office } else { Look::Home },
         (Place::Homes, _) => Look::Home,
     }
@@ -382,7 +378,7 @@ pub fn outer_skin(world: &str, r: f32) -> (Skin, Look) {
     let pale = pick(&[[0.98, 0.95, 0.88], [0.92, 0.88, 0.80], [0.88, 0.90, 0.92], [0.96, 0.84, 0.70]]);
     match place_of(world) {
         Place::City if r > 0.55 => (Skin { mat: STEEL, tint: [0.62, 0.68, 0.74] }, Look::Glass),
-        Place::City => (Skin { mat: PLASTER, tint: pale }, if world == "Paris" { Look::Town } else { Look::Office }),
+        Place::City => (Skin { mat: PLASTER, tint: pale }, Look::Office),
         Place::Works | Place::Ruin if r > 0.5 => (Skin { mat: STEEL, tint: pick(&[[0.80, 0.82, 0.80], [0.56, 0.66, 0.74], [0.86, 0.80, 0.70]]) }, Look::Shed),
         Place::Works | Place::Ruin => (Skin { mat: CONCRETE, tint: [0.92, 0.91, 0.87] }, Look::Works),
         Place::Temple => (Skin { mat: STONE, tint: [1.0, 0.92, 0.82] }, Look::Slit),
@@ -573,15 +569,14 @@ const WALL_FS: &str = r#"
         wall = mix(wall, vec3(0.34, 0.17, 0.09) * (0.55 + 0.8 * bump_l), rust * 0.72);
     }
     float px = d * 0.0011 / clamp(abs(dot(vdir, N)), 0.25, 1.0) + 0.012;
-    if (kind > 0.5 && kind < 8.5) {
+    if (kind > 0.5 && kind < 7.5) {
         // bay and floor, opening: half width, sill, head; depth of the wall
         vec2 cell = vec2(2.8, 3.0);
         vec4 w = vec4(0.56, 0.95, 2.36, 0.14);
         vec2 pane = vec2(0.56, 0.71);
         vec3 frame = vec3(0.80, 0.79, 0.75);
         float lit_k = 0.22;
-        if (kind > 7.5) { cell = vec2(2.2, 3.2); w = vec4(0.52, 0.30, 2.62, 0.18); pane = vec2(0.52, 0.80); lit_k = 0.32; }
-        else if (kind > 6.5) { cell = vec2(1.4, 3.2); w = vec4(0.66, 0.05, 3.12, 0.03); pane = vec2(9.0, 2.2); frame = vec3(0.30, 0.32, 0.34); lit_k = 0.32; }
+        if (kind > 6.5) { cell = vec2(1.4, 3.2); w = vec4(0.66, 0.05, 3.12, 0.03); pane = vec2(9.0, 2.2); frame = vec3(0.30, 0.32, 0.34); lit_k = 0.32; }
         else if (kind > 5.5) { cell = vec2(3.0, 4.8); w = vec4(1.30, 3.30, 4.25, 0.06); pane = vec2(0.65, 9.0); frame = vec3(0.42, 0.44, 0.45); lit_k = 0.10; }
         else if (kind > 4.5) { cell = vec2(4.4, 4.6); w = vec4(0.24, 1.50, 3.05, 0.34); pane = vec2(9.0); lit_k = 0.10; }
         else if (kind > 3.5) { cell = vec2(3.2, 3.3); w = vec4(0.84, 0.92, 2.62, 0.30); pane = vec2(0.56, 0.85); frame = vec3(0.36, 0.33, 0.29); lit_k = 0.0; }
@@ -601,9 +596,9 @@ const WALL_FS: &str = r#"
         }
         float far = 1.0 - smoothstep(0.10, 0.34, px / w.x);
         // floors: a ledge between them, a sill, and what the rain washed off
-        if (kind < 4.5 || kind > 7.5) {
+        if (kind < 4.5) {
             float ledge = smoothstep(0.10 + px, 0.10, abs(p.y - 0.06)) * step(0.5, id.y) * step(id.y, rows + 0.5);
-            wall *= 1.0 + (kind > 7.5 || kind < 1.5 ? 0.12 : -0.16) * ledge * far;
+            wall *= 1.0 + (kind < 1.5 ? 0.12 : -0.16) * ledge * far;
             wall *= 1.0 - 0.30 * far * smoothstep(0.16 + px, 0.16, abs(p.y + 0.12)) * step(0.5, id.y) * step(id.y, rows + 0.5);
         }
         vec2 V = vec2(dot(vdir, along), vdir.y) / max(-dot(vdir, N), 0.22);
@@ -633,7 +628,7 @@ const WALL_FS: &str = r#"
         float pd = fract(sin(dot(pn + id * 7.0, vec2(41.3, 17.9)) + own * 13.0) * 9731.7);
         // the room behind: darker below, now and then a curtain
         vec3 room = vec3(0.045, 0.050, 0.055) * (0.6 + 0.9 * dice.x);
-        float curtain = kind < 1.5 || kind > 7.5 ? step(0.62, dice.y) : 0.0;
+        float curtain = kind < 1.5 ? step(0.62, dice.y) : 0.0;
         room = mix(room, vec3(0.42, 0.40, 0.36) * (0.8 + 0.2 * sin(q.x * 40.0)), curtain * step(w.x * (0.35 + 0.5 * dice.z), abs(q.x)));
         glass = 1.0;
         if (kind > 3.5 && kind < 4.5) {
@@ -662,13 +657,6 @@ const WALL_FS: &str = r#"
         vec3 inside = mix(room, frame * (0.72 + 0.4 * big), bar);
         glass *= (1.0 - bar) * back * hole;
         wall = mix(wall, mix(cut, inside, back), hole);
-        if (kind > 7.5 && (id.y == 1.0 || id.y == 4.0)) {
-            // iron balconies
-            float rail = step(p.y, 1.02) * step(0.06, p.y) * on;
-            float iron = max(step(0.96, p.y), step(0.62, fract(p.x * 8.0)) * far + 0.38 * (1.0 - far));
-            wall = mix(wall, vec3(0.07, 0.07, 0.08), rail * iron * 0.9);
-            glass *= 1.0 - rail * iron;
-        }
         if (RtCfg.z > 0.5) {
             float who = step(1.0 - lit_k, dice.z) * (1.0 - door) * back * hole * (1.0 - bar) * max(glass, 0.0);
             vec3 lamp = dice.x > 0.92 ? vec3(0.62, 0.78, 1.0) : vec3(1.0, 0.60 + 0.24 * dice.y, 0.27 + 0.26 * dice.y);
@@ -772,10 +760,10 @@ mod tests {
         let t = Terrain { h: vec![0.0; 251 * 251] };
         for world in ["QuarryValley", "WinterMood", "MegaBando", "ChinaRace", "DesertLostTemple"] {
             let v = all(&build(&[HOUSE], &[], &palette_for(world), &t));
-            let walls: Vec<_> = v.iter().filter(|v| v.normal.y.abs() < 0.1).map(unpack).filter(|w| (1..=8).contains(&w.0)).collect();
+            let walls: Vec<_> = v.iter().filter(|v| v.normal.y.abs() < 0.1).map(unpack).filter(|w| (1..=7).contains(&w.0)).collect();
             assert!(!walls.is_empty(), "{world}: a blind building");
             for (k, cols, rows) in walls {
-                let l = [Look::Home, Look::Works, Look::Office, Look::Ruin, Look::Slit, Look::Shed, Look::Glass, Look::Town][k - 1];
+                let l = [Look::Home, Look::Works, Look::Office, Look::Ruin, Look::Slit, Look::Shed, Look::Glass][k - 1];
                 assert_eq!(l as usize, k);
                 let (w, h) = l.grid();
                 assert!(cols >= 1 && rows >= 1 && cols as f32 * w <= 16.0 && rows as f32 * h <= 19.0, "{world} {l:?} {cols}x{rows}");
@@ -784,7 +772,7 @@ mod tests {
         // no windows on sheds and poles
         let pole = (Vec3::new(0.0, 10.0, 0.0), Vec3::new(1.0, 21.0, 1.0), HOUSE.2);
         let low = (Vec3::new(50.0, 1.0, 0.0), Vec3::new(8.0, 4.0, 8.0), HOUSE.2);
-        assert!(all(&build(&[pole, low], &[], &palette_for("QuarryValley"), &t)).iter().map(unpack).all(|w| !(1..=8).contains(&w.0)));
+        assert!(all(&build(&[pole, low], &[], &palette_for("QuarryValley"), &t)).iter().map(unpack).all(|w| !(1..=7).contains(&w.0)));
     }
 
     #[test]

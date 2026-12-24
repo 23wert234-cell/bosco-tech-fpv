@@ -327,6 +327,7 @@ pub fn plan() -> Plan {
         stream_w: RIVER,
         pad,
         map: Vec::new(),
+        roofs: None,
     }
 }
 
