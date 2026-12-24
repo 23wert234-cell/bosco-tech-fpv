@@ -63,10 +63,21 @@ pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
         fs = fs.replace("    float wash = 0.0;\n", "    float wash = 0.0;\n    float lt_brick = 0.0;\n");
         // no edge between grass and paving is a ruled line
         fs = fs.replace("texture2D(Map, q))", "texture2D(Map, q + (vec2(mid.y, mid.z) + vec2(fine.x, fine.z) * 0.5 - 0.75) * (Cfg.x > 4.5 ? 0.0004 : 0.0016)))");
+        // what the ground of the campus is and where its field lies, for the end
+        fs = fs.replace("    float lt_brick = 0.0;\n", "    float lt_brick = 0.0;\n    vec4 lt_m = vec4(-1.0);\n    float lt_round = 1e3;\n");
+        for (a, b) in [("                c = mix(vec3(0.55, 0.47, 0.34)", "                lt_m = m;\n"), ("                if (round < 41.0) {", "                lt_round = round;\n")] {
+            assert!(fs.contains(a), "the shader has the old ground");
+            fs = fs.replace(a, &format!("{b}{a}"));
+        }
         for (a, b) in BRICKS.into_iter().chain(NOISES) {
             assert!(fs.contains(a), "the shader has the old lines");
             fs = fs.replace(a, b);
         }
+    }
+    if kind == Kind::Sky {
+        // the last octave of the clouds hardly shows: its mean instead
+        fs = fs.replace("i < 4; i++", "i < 3; i++").replace("    return v;\n}\n\nvoid main", "    return v + 0.031;\n}\n\nvoid main");
+        assert!(fs.contains("v + 0.031"), "the sky has its clouds");
     }
     if kind == Kind::Leaf {
         let old = "    vec4 tex = texture2D(Texture, uv);\n";
@@ -292,7 +303,7 @@ fn sky(s: &Scene) -> Sky {
     let zen = zen.lerp(dusk * (lum(zen) * 1.5 / lum(dusk)), 0.85 * low);
     let haze = haze.lerp(Vec3::new(1.0, 0.38, 0.09) * (lum(haze) / 0.49), 0.85 * low);
     // (walls that face a low sun would burn out)
-    let sun = sun * (1.0 - 0.40 * low);
+    let sun = sun * (1.0 - 0.54 * low);
     let (zen, haze) = (zen * (0.95 / expo), haze * ((0.80 + 0.75 * low) / expo));
     // (a red horizon is only one side of it)
     let mut amb = zen * (0.66 + 0.24 * low) + haze * (0.34 - 0.28 * low);

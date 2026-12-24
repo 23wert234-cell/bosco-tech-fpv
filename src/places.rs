@@ -2232,6 +2232,9 @@ pub fn hedges() -> Vec<Mesh> {
             for t in m.indices.chunks_exact(3) {
                 let v = [0, 1, 2].map(|k| &m.vertices[t[k] as usize]);
                 let Some(c) = green(v[0]) else { continue };
+                // the paint is brighter than leaves are
+                let grey = c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1;
+                let c = c.map(|v| (v * 0.72 + grey * 0.28) * 0.82);
                 let q = v.map(|v| v.position);
                 let n = (q[1] - q[0]).cross(q[2] - q[0]);
                 let area = n.length() * 0.5;
@@ -3403,7 +3406,7 @@ impl Field {
             gl_use_material(depth);
             for (mesh, lo, hi, near, far, _, cut) in &self.parts {
                 let d = cam.distance(cam.clamp(*lo, *hi));
-                if !cut && d < 160.0 && d / reach >= *near && d / reach < *far && sees(*lo, *hi) {
+                if !cut && d < 700.0 && d / reach >= *near && d / reach < *far && sees(*lo, *hi) {
                     mesh.draw_visible(&sees);
                 }
             }

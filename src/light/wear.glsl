@@ -31,11 +31,11 @@ float lt_clear(vec3 P) {
 
 void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 N0, vec3 P, float d, float how) {
     // the default step looks less far
-    float far = LtLevel < 1.5 ? 55.0 : 130.0;
+    float far = LtLevel < 1.5 ? 45.0 : 130.0;
     if (LtHasMat < 0.5 || d > far || how <= 0.0) return;
     float k = min(how, 2.0) * (1.0 - smoothstep(far * 0.5, far, d));
     float dim = far * 0.55;
-    float near = 1.0 - smoothstep(14.0, 38.0, d);
+    float near = LtLevel < 1.5 ? 1.0 - smoothstep(9.0, 24.0, d) : 1.0 - smoothstep(14.0, 38.0, d);
     bool known = LtV[13].y > 0.5 && max(abs(P.x - LtV[12].y), abs(P.z - LtV[12].z)) * LtV[12].x < 0.9;
     vec3 dust = vec3(0.30, 0.25, 0.185);
     if (abs(N0.y) < 0.7) {
@@ -44,7 +44,7 @@ void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 
         vec2 dx = dFdx(p);
         vec2 dy = dFdy(p);
         vec3 b = lt_age(p, dx, dy, vec2(0.19));
-        float run = lt_age(p, dx, dy, vec2(0.27, 0.041)).g;
+        float run = LtLevel < 1.5 && d > 28.0 ? 0.5 : lt_age(p, dx, dy, vec2(0.27, 0.041)).g;
         // earth splashed up the foot, and what the rain brings from the roof
         float foot = 0.0;
         float eave = 0.0;
@@ -100,7 +100,7 @@ void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 
             stone *= 0.7;
         }
         alb = mix(alb, vec3(0.33, 0.30, 0.25) * (0.7 + 0.6 * w.g), 0.75 * stone);
-        N = lt_bump(N, P, near * (h + 0.012 * s.r + 0.016 * stone));
+        if (near > 0.0) N = lt_bump(N, P, near * (h + 0.012 * s.r + 0.016 * stone));
         return;
     }
     // paved: asphalt, slabs, roofs
@@ -114,7 +114,7 @@ void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 
         // places mended with fresher asphalt, square and few
         vec2 c = p / 11.0;
         vec2 i = floor(c);
-        vec4 r = fract(sin(vec4(dot(i, vec2(12.99, 78.23)), dot(i, vec2(39.35, 11.14)), dot(i, vec2(73.16, 52.24)), dot(i, vec2(27.17, 91.41)))) * 4375.85);
+        vec4 r = fract(vec4(0.7548, 0.5698, 0.4384, 0.3247) * (i.x * 7.13 + i.y * 3.71 + i.x * i.y * 0.37));
         vec2 e = abs((fract(c) - 0.5) * 11.0 - (r.xy - 0.5) * 5.0) - vec2(0.5 + 1.4 * r.z, 0.4 + 1.0 * r.x);
         float o = max(e.x, e.y) + 0.10 * (s.r - 0.5);
         float px = 0.01 + d * 0.002;
@@ -128,5 +128,5 @@ void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 
     vec3 bit = fract(w.g * 37.0) < 0.17 ? vec3(0.23, 0.115, 0.04) : vec3(0.20, 0.185, 0.165);
     alb = mix(alb, bit, 0.8 * stone);
     rough = min(rough + 0.12 * k * w.r, 1.0);
-    N = lt_bump(N, P, near * (0.007 * s.r + 0.010 * stone - 0.008 * crack + (1.0 - tar) * 0.018 * lum));
+    if (near > 0.0) N = lt_bump(N, P, near * (0.007 * s.r + 0.010 * stone - 0.008 * crack + (1.0 - tar) * 0.018 * lum));
 }

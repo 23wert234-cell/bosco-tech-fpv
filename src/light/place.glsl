@@ -1,6 +1,18 @@
     // the old light ends here; see light.rs
     float sky = (Cfg.x > 2.5 && Cfg.x < 3.5) ? 0.24 + 0.76 * color.r : (Cfg.x > 1.5 && Cfg.x < 2.5) ? 0.32 + 0.68 * color.r : color.r;
     vec3 alb = lt_lin(clamp(c, 0.0, 1.0));
+    // the default step far away: thousands of small triangles, so no more than
+    // sun, shade and air. Nothing else of it can be made out from here
+    if (LtLevel < 1.5 && d > 45.0 && gloss < 0.2 && glow <= 0.0 && Cfg.x > 3.5 && Cfg.y < 0.5) {
+        if (mat < 0.5 && Cfg.x < 4.5 && c.g > c.r * 0.98) alb *= LtLawn;
+        float nl = max(dot(N, LtDir), 0.0);
+        float sun = nl > 0.0 ? nl * smoothstep(0.0, 0.10, nl) * lt_sun1(wpos + (N + LtDir) * (0.10 + d * 0.005)) : 0.0;
+        vec3 lit = alb * (LtAmb * (0.5 + 0.5 * N.y) * (0.2 + 0.8 * sky) + LtGnd * (0.5 - 0.5 * N.y) + LtSun * (sun + 0.02));
+        float k = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
+        k = max((1.0 - pow(1.0 - k, 2.2)) * 0.96, 0.05 * min(d / 420.0, 1.0));
+        gl_FragColor = vec4(lt_view(lt_air(lit, vdir, k)), 1.0);
+        return;
+    }
     float rough = gloss > 0.0 ? mix(0.60, 0.07, clamp(gloss * 1.35, 0.0, 1.0)) : 0.85;
     // scanned materials
     // the painted relief is coarse; a low sun would turn it into spots
@@ -8,6 +20,8 @@
     float which = -1.0;
     if (LtHasMat > 0.5 && gloss < 0.2 && flat_ < 0.5) {
         float wide = 2.0;
+        // far away a scan is one colour; the default step stops asking there
+        float seen = LtLevel < 1.5 ? 1.0 - smoothstep(26.0, 45.0, d) : 1.0;
         // how much of its brightness and of its relief
         vec2 k = vec2(1.0, 1.0);
         bool lies = A.y > 0.7;
@@ -18,14 +32,11 @@
                 which = LT_LAWN; wide = 1.7; k = vec2(0.9, 0.9);
                 vec3 soil = alb;
                 if (c.g > c.r * 0.98) alb *= LtLawn;
-                vec2 q = wpos.xz / 512.0 + 0.5;
-                if (min(q.x, q.y) > 0.002 && max(q.x, q.y) < 0.998) {
-                    vec4 m = smoothstep(0.30, 0.70, texture2D(Map, q + (vec2(mid.y, mid.z) + vec2(fine.x, fine.z) * 0.5 - 0.75) * 0.0016));
+                vec4 m = lt_m;
+                if (m.r >= 0.0) {
                     // two metres around: is there a path?
-                    if (d < 60.0) lt_edge = min(dot(textureLod(Map, q, 3.0).rg, vec2(1.0)) * 2.0, 1.0);
-                    vec2 f = wpos.xz - vec2(-41.0, -83.7);
-                    f = vec2(dot(f, vec2(0.8870, 0.4617)), dot(f, vec2(0.4617, -0.8870)));
-                    float round = length(vec2(f.x, max(abs(f.y) - 48.0, 0.0)));
+                    if (d < 45.0) lt_edge = min(dot(textureLod(Map, wpos.xz / 512.0 + 0.5, 3.0).rg, vec2(1.0)) * 2.0, 1.0);
+                    float round = lt_round;
                     if (round < 31.0) { which = LT_LAWN; wide = 0.62; k = vec2(0.75, 0.6); alb *= 1.35; }
                     else if (round < 39.8) { which = LT_SAND; wide = 5.0; k = vec2(0.6, 0.7); }
                     else if (m.r > 0.5) { which = LT_ASPHALT; wide = 3.2; k = vec2(1.0, 0.9); rough = 0.78; alb = soil; }
@@ -74,13 +85,16 @@
         } else if (mat > 12.5 && mat < 13.5) {
             which = LT_PLASTER; wide = 2.2; k = vec2(0.8, 0.7);
         }
-        if (which >= 0.0) {
+        if (which >= 0.0 && seen > 0.0) {
+            k *= seen;
             vec2 dx = dFdx(p);
             vec2 dy = dFdy(p);
             vec3 t = lies ? lt_tex2(which, p, dx, dy, wide, mid.z * 0.6 + big.y * 0.4) : lt_tex(which, p, dx, dy, wide);
             vec3 brick = alb * mix(1.0, t.x, k.x);
             if (which == LT_BRICK) brick = mix(mix(brick, vec3(dot(brick, vec3(0.33))), 0.22), vec3(0.30, 0.26, 0.22), smoothstep(1.55, 2.0, t.x));
             alb = min(brick, 0.95);
+            // its relief is finer than the painted one
+            if (LtLevel < 1.5) M = N;
             M = normalize(M + (along * t.y - (lies ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0)) * t.z) * (k.y * 0.9));
         }
     }
@@ -89,9 +103,7 @@
         float how = Cfg.x > 2.5 && Cfg.x < 3.5 ? 1.5 : 1.0;
         if (mat < 0.5 && Cfg.x > 3.5 && Cfg.x < 4.5) {
             // the sports field is cared for
-            vec2 f = wpos.xz - vec2(-41.0, -83.7);
-            f = vec2(dot(f, vec2(0.8870, 0.4617)), dot(f, vec2(0.4617, -0.8870)));
-            if (length(vec2(f.x, max(abs(f.y) - 48.0, 0.0))) < 39.8) how = 0.0;
+            if (lt_round < 39.8) how = 0.0;
         }
         if (mat > 6.5 && mat < 7.5) lt_foot = uv.y - floor(uv.y / 100.0 + 0.01) * 100.0;
         else if (mat > 12.5 && mat < 13.5 || mat > 3.5 && mat < 4.5) lt_foot = max(uv.y, 0.0);

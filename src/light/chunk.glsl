@@ -71,6 +71,23 @@ float lt_cas(vec4 c, vec2 tile, vec3 q, float wide) {
     s += lt_tap(p + vec3(-w, -w * 0.2, 0.0)) + lt_tap(p + vec3(w * 0.2, -w, 0.0)) + lt_tap(p + vec3(w, w * 0.2, 0.0)) + lt_tap(p + vec3(-w * 0.2, w, 0.0));
     return s / 9.0;
 }
+// what flies: round, and softer the further it is from its shadow
+float lt_flyers(vec3 P) {
+    float s = 1.0;
+    for (int i = 14; i < 20; i++) {
+        vec4 b = LtV[i];
+        if (b.w <= 0.0) break;
+        vec3 to = b.xyz - P;
+        float along = dot(to, LtDir);
+        if (along > b.w * 0.8 && along < 90.0) {
+            float pen = 0.02 + along * 0.0093;
+            float perp = length(to - LtDir * along);
+            float k = b.w * b.w / ((b.w + pen) * (b.w + pen));
+            s *= 1.0 - 0.80 * k * (1.0 - smoothstep(max(b.w - pen, 0.0), b.w + pen, perp));
+        }
+    }
+    return s;
+}
 // 0 in the shade, 1 in the sun
 float lt_sun(vec3 P, vec3 N) {
     float slope = 1.0 - clamp(dot(N, LtDir), 0.0, 1.0);
@@ -106,20 +123,7 @@ float lt_sun(vec3 P, vec3 N) {
         }
         s = mix(s, f, k0);
     }
-    // what flies: round, and softer the further it is from its shadow
-    for (int i = 14; i < 20; i++) {
-        vec4 b = LtV[i];
-        if (b.w <= 0.0) break;
-        vec3 to = b.xyz - P;
-        float along = dot(to, LtDir);
-        if (along > b.w * 0.8 && along < 90.0) {
-            float pen = 0.02 + along * 0.0093;
-            float perp = length(to - LtDir * along);
-            float k = b.w * b.w / ((b.w + pen) * (b.w + pen));
-            s *= 1.0 - 0.80 * k * (1.0 - smoothstep(max(b.w - pen, 0.0), b.w + pen, perp));
-        }
-    }
-    return s;
+    return s * lt_flyers(P);
 }
 // one read, for leaves and blades: there are many, and they are small
 float lt_sun1(vec3 P) {
@@ -154,9 +158,8 @@ float lt_open(vec3 P, vec3 N) {
 #define LT_UP(x, y, h) lt_tap(vec3(uv + vec2(x, y) * m, z - (h) * zs))
     if (LtLevel < 1.5) {
         // three reads near by, one of them further out
-        float far = smoothstep(45.0, 70.0, distance(P, LtEye));
-        float one = LT_UP(1.0, 0.5, 0.8);
-        if (far < 1.0) one = mix((one + LT_UP(-0.9, 0.7, 0.8) + LT_UP(-0.1, -1.2, 0.8)) / 3.0, one, far);
+        float one = LT_UP(0.9, 0.6, 0.8);
+        if (distance(P, LtEye) < 45.0) one = 0.5 * (one + LT_UP(-0.9, -0.6, 0.8));
         return mix(one, 1.0, k);
     }
     float o = LT_UP(0.0, 0.0, 0.4) * 0.8;
@@ -222,10 +225,12 @@ vec3 lt_tex2(float which, vec2 p, vec2 dx, vec2 dy, float wide, float patch_) {
 
 // twigs of a scan in the cells of the painted atlas they stand for
 vec4 lt_leaves(sampler2D old, vec2 uv) {
+    // (blades have a sheet of their own)
+    if (LtHasMat < 0.5 || textureSize(old, 0).x != 1024) return texture(old, uv);
     vec2 g = uv * 4.0;
     vec2 dx = dFdx(g) * 0.5;
     vec2 dy = dFdy(g) * 0.5;
-    if (LtHasMat > 0.5 && textureSize(old, 0).x == 1024) {
+    {
         vec2 c = floor(g);
         vec2 o = c.y < 0.5 ? (c.x < 1.5 ? c * 0.5 : vec2(-1.0)) : c == vec2(3.0, 2.0) ? vec2(0.0, 0.5) : c == vec2(0.0, 3.0) ? vec2(0.5) : vec2(-1.0);
         if (c == vec2(0.0, 1.0)) {
@@ -249,7 +254,16 @@ vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, 
     float open = (lt_seen < 0.0 ? lt_open(P, N0) : lt_seen) * ao;
     float nl = clamp(dot(N, LtDir), 0.0, 1.0);
     float face = smoothstep(0.0, 0.10, dot(N0, LtDir));
-    float sun = nl * face > 0.0 ? lt_sun(P, N0) * face : 0.0;
+    float sun = 0.0;
+    float d = LtLevel < 1.5 ? distance(P, LtEye) : 0.0;
+    if (nl * face > 0.0) {
+        // the default step: further off a soft edge is narrower than a dot
+        if (d < 20.0) sun = lt_sun(P, N0) * face;
+        else {
+            sun = lt_sun1(P + (N0 + LtDir) * (0.10 + d * 0.005)) * face;
+            if (d < 60.0) sun *= lt_flyers(P);
+        }
+    }
     if (LtWet > 0.0 && N0.y > 0.6) {
         alb *= 1.0 - 0.42 * LtWet;
         rough = mix(rough, lt_soak, LtWet * 0.8);
@@ -263,19 +277,23 @@ vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, 
     vec3 c = alb * (amb + LtSun * (nl * sun));
     // the shine: sun as a lobe, the rest as a mirror
     float nv = clamp(-dot(N, V), 0.02, 1.0);
-    float a = max(rough * rough, 0.012);
-    float fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - nv, 5.0);
-    if (sun > 0.0 && (LtLevel > 1.5 || rough < 0.8)) {
+    if (sun > 0.0 && (LtLevel > 1.5 || rough < (d < 50.0 ? 0.8 : 0.5))) {
+        float a = max(rough * rough, 0.012);
         vec3 H = normalize(LtDir - V);
         float nh = max(dot(N, H), 0.0);
         float dd = nh * nh * (a * a - 1.0) + 1.0;
         float D = a * a / (dd * dd);
         float vh = 0.25 / (mix(nl, 1.0, a) * mix(nv, 1.0, a) + 0.05);
-        float fh = f0 + (1.0 - f0) * pow(1.0 - max(dot(H, -V), 0.0), 5.0);
+        float g = 1.0 - max(dot(H, -V), 0.0);
+        float g2 = g * g;
+        float fh = f0 + (1.0 - f0) * (g2 * g2 * g);
         c += LtSun * (min(D * vh * fh, 60.0) * nl * sun);
     }
-    if (rough < 0.75) {
+    if (rough < 0.73) {
         float k = smoothstep(0.75, 0.45, rough);
+        float g = 1.0 - nv;
+        float g2 = g * g;
+        float fr = f0 + (max(1.0 - rough, f0) - f0) * (g2 * g2 * g);
         c = mix(c, lt_mirror(reflect(V, N), rough, open), fr * k);
     }
     return c;
