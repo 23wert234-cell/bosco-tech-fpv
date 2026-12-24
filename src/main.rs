@@ -46,6 +46,11 @@ mod sentry;
 use places::solid;
 mod voxel;
 mod tuning;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
+#[cfg_attr(target_arch = "wasm32", path = "update_page_web.rs")]
+mod update_page;
+mod version;
 mod wing;
 mod wing_model;
 
@@ -2666,6 +2671,9 @@ struct Opts {
     /// EXPLOSION, EXPLOSION EFFECTS and REDUCED FLASHES
     #[serde(default)]
     boom: boom::Prefs,
+    /// look for a new version now and then while the menu is open
+    #[serde(default = "default_true")]
+    update_check: bool,
 }
 
 pub const RT_QUALITY_NAMES: [&str; 5] = ["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"];
@@ -2997,6 +3005,7 @@ fn opts_defaults() -> Opts {
         pad_binds: pad_binds_defaults(),
         osd_layout: osd_layout_defaults(),
         boom: boom::Prefs::default(),
+        update_check: true,
     }
 }
 
@@ -9255,6 +9264,8 @@ fn train_advance(step: usize, total: usize) -> usize {
 }
 
 fn conf() -> macroquad::conf::Conf {
+    #[cfg(not(target_arch = "wasm32"))]
+    update::begin();
     let mut c = macroquad::conf::Conf::default();
     c.miniquad_conf.window_title = "BOSCO TECH FPV".into();
     c.miniquad_conf.window_width = 1280;
@@ -13002,202 +13013,6 @@ fn build_props_custom(spin: f32, rpm_frac: f32, build: DroneBuild) -> Mesh {
     Mesh { vertices: vs, indices: is, texture: None }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum UpdatePhase {
-    Idle,
-    Checking,
-    Pulling,
-    Building,
-    UpToDate,
-    Restarting,
-    Failed,
-}
-
-#[derive(Clone, Debug)]
-struct UpdateState {
-    phase: UpdatePhase,
-    progress: f32,
-    msg: String,
-    started: Option<std::time::Instant>,
-}
-
-impl Default for UpdateState {
-    fn default() -> Self {
-        Self {
-            phase: UpdatePhase::Idle,
-            progress: 0.0,
-            msg: String::new(),
-            started: None,
-        }
-    }
-}
-
-impl UpdateState {
-    fn is_busy(&self) -> bool {
-        matches!(
-            self.phase,
-            UpdatePhase::Checking | UpdatePhase::Pulling | UpdatePhase::Building | UpdatePhase::Restarting
-        )
-    }
-    fn elapsed_s(&self) -> f32 {
-        self.started.map_or(0.0, |t| t.elapsed().as_secs_f32())
-    }
-}
-
-fn update_cargo_path() -> String {
-    let base = std::env::var("PATH").unwrap_or_default();
-    if let Ok(home) = std::env::var("HOME") {
-        format!("{home}/.cargo/bin:{base}")
-    } else {
-        base
-    }
-}
-
-fn build_progress_from_crates(compiled: usize) -> f32 {
-    let c = compiled as f32;
-    (0.38 + (c / (c + 10.0)) * 0.56).clamp(0.38, 0.94)
-}
-
-fn start_self_update(state: std::sync::Arc<Mutex<UpdateState>>) {
-    {
-        let mut s = state.lock().unwrap();
-        if s.is_busy() {
-            return;
-        }
-        // an AppImage has no checkout to pull; `git` would act on whatever
-        // repository its save folder happens to be in
-        if std::env::var_os("APPIMAGE").is_some() {
-            s.phase = UpdatePhase::Failed;
-            s.msg = "APPIMAGE: GET THE NEW VERSION FROM GITHUB RELEASES".to_string();
-            return;
-        }
-        s.phase = UpdatePhase::Checking;
-        s.progress = 0.12;
-        s.msg = "CHECKING FOR UPDATES...".to_string();
-        s.started = Some(std::time::Instant::now());
-    }
-    std::thread::spawn(move || {
-        use std::io::{BufRead, BufReader};
-        use std::process::{Command, Stdio};
-
-        let set_err = |msg: &str| {
-            let mut s = state.lock().unwrap();
-            s.phase = UpdatePhase::Failed;
-            s.msg = msg.to_string();
-        };
-
-        let fetch = Command::new("git").args(["fetch", "--quiet", "origin"]).status();
-        if !fetch.map_or(false, |st| st.success()) {
-            set_err("UPDATE FAILED: GIT FETCH ERROR");
-            return;
-        }
-        let local = Command::new("git").args(["rev-parse", "HEAD"]).output();
-        let remote = Command::new("git")
-            .args(["rev-parse", "@{u}"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .or_else(|| Command::new("git").args(["rev-parse", "origin/main"]).output().ok());
-
-        if let (Ok(l), Some(r)) = (local, remote) {
-            if l.status.success() && r.status.success() && l.stdout == r.stdout {
-                let mut s = state.lock().unwrap();
-                s.phase = UpdatePhase::UpToDate;
-                s.progress = 1.0;
-                s.msg = "ALREADY UP TO DATE".to_string();
-                eprintln!("update: already up to date");
-                return;
-            }
-        }
-
-        {
-            let mut s = state.lock().unwrap();
-            s.phase = UpdatePhase::Pulling;
-            s.progress = 0.28;
-            s.msg = "DOWNLOADING UPDATE...".to_string();
-        }
-        let pull = Command::new("git").args(["pull", "--ff-only"]).status();
-        if !pull.map_or(false, |st| st.success()) {
-            set_err("UPDATE FAILED: GIT PULL ERROR");
-            return;
-        }
-
-        {
-            let mut s = state.lock().unwrap();
-            s.phase = UpdatePhase::Building;
-            s.progress = 0.38;
-            s.msg = "BUILDING RELEASE...".to_string();
-        }
-        let path_env = update_cargo_path();
-        let mut child = match Command::new("cargo")
-            .args(["build", "--release"])
-            .env("PATH", path_env)
-            .stderr(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(_) => {
-                set_err("UPDATE FAILED: CARGO NOT FOUND");
-                return;
-            }
-        };
-
-        if let Some(stderr) = child.stderr.take() {
-            let mut compiled = 0usize;
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let trimmed = line.trim();
-                if let Some(rest) = trimmed.strip_prefix("Compiling ") {
-                    compiled += 1;
-                    let krate = rest.split_whitespace().next().unwrap_or("crate");
-                    let mut s = state.lock().unwrap();
-                    s.progress = build_progress_from_crates(compiled);
-                    s.msg = format!("BUILDING: {krate}");
-                }
-            }
-        }
-
-        match child.wait() {
-            Ok(st) if st.success() => {
-                let mut s = state.lock().unwrap();
-                s.phase = UpdatePhase::Restarting;
-                s.progress = 1.0;
-                s.msg = "UPDATE COMPLETE - RESTARTING...".to_string();
-                eprintln!("update: build complete, restarting");
-            }
-            _ => set_err("UPDATE FAILED: BUILD ERROR"),
-        }
-    });
-}
-
-fn restart_fresh_exe() -> ! {
-    let mut exe = std::env::current_exe()
-        .unwrap_or_else(|_| std::path::PathBuf::from("./target/release/bosco-tech-fpv"));
-    // On Linux, `cargo build --release` unlinks the running binary so
-    // `current_exe()` ends with " (deleted)" and `Command::new` would fail.
-    if let Some(s) = exe.to_str() {
-        if let Some(stripped) = s.strip_suffix(" (deleted)") {
-            exe = std::path::PathBuf::from(stripped);
-        }
-    }
-    if !exe.exists() {
-        let fallback = std::path::PathBuf::from("./target/release/bosco-tech-fpv");
-        if fallback.exists() {
-            exe = fallback;
-        }
-    }
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.args(std::env::args_os().skip(1));
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let err = cmd.exec();
-        eprintln!("update: exec({:?}) failed: {err}", exe);
-    }
-    let _ = cmd.spawn();
-    std::process::exit(0);
-}
-
 fn pilot_station(pad: Vec3, pad_yaw: f32, terr: &Terrain) -> (Vec3, f32) {
     let rot = Quat::from_rotation_y(pad_yaw);
     // Stand 6.5 m to the right and 5.5 m ahead of the pad, clear of the start arch/platform
@@ -14302,6 +14117,7 @@ async fn main() {
     let mut set_prop_dmg = od.prop_dmg;
     let mut set_batt_sim = od.batt_sim;
     let mut set_goggle = od.goggle;
+    let mut set_update_check = od.update_check;
     let mut set_drone_class = od.drone_class.min(DRONE_SPECS.len() - 1);
     let mut set_drone_build = od.drone_build.clamped();
     let mut set_osd_mode = od.osd_mode.min(OSD_MODE_NAMES.len() - 1);
@@ -14401,6 +14217,7 @@ async fn main() {
         set_prop_dmg = o.prop_dmg;
         set_batt_sim = o.batt_sim;
         set_goggle = o.goggle;
+        set_update_check = o.update_check;
         set_drone_class = o.drone_class.min(DRONE_SPECS.len() - 1);
         set_drone_build = o.drone_build.clamped();
         set_osd_mode = o.osd_mode.min(OSD_MODE_NAMES.len() - 1);
@@ -14481,6 +14298,7 @@ async fn main() {
                 pad_binds,
                 osd_layout,
                 boom: boom::prefs(),
+                update_check: set_update_check,
                 version: OPTIONS_VERSION,
             })
         }};
@@ -14709,6 +14527,7 @@ async fn main() {
             "WORLD & WEATHER",
             "VIDEO SETTINGS",
             "EXPLOSIONS",
+            "UPDATE CHECK",
         ],
     ];
     let mut menu = std::env::var("TRYP_NOMENU").is_err();
@@ -14743,9 +14562,8 @@ async fn main() {
     let mut info_scroll = 0usize;
     // a page is always the newest version, closing it is up to the player, and
     // it plays on the server it came from
-    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "QUIT");
-    let upd_state = std::sync::Arc::new(Mutex::new(UpdateState::default()));
-    let mut upd_restart_t = 0.0f32;
+    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "UPDATE CHECK" | "QUIT");
+    let mut updates = update_page::Page::new();
     // CREATION tab track editor
     let mut ed_shapes: Vec<u8> = load_custom_shapes();
     let mut ed_cur = 0usize;
@@ -15374,11 +15192,12 @@ async fn main() {
                             ("PILOT NAME", Some((false, t))) | ("SERVER ADDRESS", Some((true, t))) => format!("{s:<16}{t}_"),
                             ("PILOT NAME", _) => format!("{s:<16}{}", mp_profile.name),
                             ("SERVER ADDRESS", _) => format!("{s:<16}{}", mp_profile.shown_host()),
+                            ("UPDATE CHECK", _) => format!("{s:<16}{}", if set_update_check { "ON" } else { "OFF" }),
                             _ => s.to_string(),
                         })
                         .collect(),
                     1 => wl_of(list_free).iter().map(|&i| world_names[i].clone()).collect(),
-                    3 => Vec::new(),
+                    3 | update_page::MENU => Vec::new(),
                     4 => {
                         let gh = list_ghosts(is_wing(set_drone_class));
                         if gh.is_empty() {
@@ -15855,10 +15674,48 @@ async fn main() {
             // keys pressed until now are no part of the text
             while get_char_pressed().is_some() {}
         }
+        updates.frame();
+        if menu {
+            updates.quiet_check(set_update_check);
+        }
+        // why the game can't be restarted now
+        let upd_busy = if mp_client.as_ref().is_some_and(|m| !m.is_solo()) {
+            Some("To restart now, leave the server first (MULTIPLAYER > LEAVE SERVER).")
+        } else if menu_from_race && !paused && !drone.on_pad && !drone.finished {
+            Some("To restart now, end or pause the flight first.")
+        } else {
+            None
+        };
+        // the page of the update has buttons of its own instead of a list
+        let on_update = menu && menu_sub == update_page::MENU;
+        if on_update && cal_phase == 0 && !cal_was {
+            let act = updates.input(pad_pressed_mask, upd_busy);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if let (Some(s), true) = (&ui_click, act != update_page::Act::None) {
+                    macroquad::audio::play_sound(s, macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv });
+                }
+                if act == update_page::Act::Restart {
+                    let e = match update::SITE.apply() {
+                        Ok(()) => {
+                            recorder.close();
+                            update::SITE.exec()
+                        }
+                        Err(e) => e,
+                    };
+                    updates.fail(e);
+                } else if act == update_page::Act::Close {
+                    menu_sub = 0;
+                    menu_sel = MENU_TAB_ITEMS[0].iter().position(|s| *s == "UPDATE").unwrap_or(0);
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = act;
+        }
         // main-menu input: arrows/W-S to pick, Enter/Space/click to launch.
         // cal_was: the frame calibration ends (save/skip) must not leak its
         // ENTER/click into the menu, or saving calibration launches a race
-        if menu && cal_phase == 0 && !cal_was && !typing {
+        if menu && cal_phase == 0 && !cal_was && !typing && !on_update {
             hangar_page!();
             // issue #124: while a bind row is armed the next key press
             // becomes the new binding (Escape cancels); the key press is
@@ -15984,7 +15841,7 @@ async fn main() {
                     menu_sel = 6;
                 } else if (loadout::MENU..=loadout::KAMIKAZE).contains(&menu_sub) {
                     (menu_sub, menu_sel) = hangar.leave(menu_sub);
-                } else if menu_sub >= 7 {
+                } else if menu_sub >= 7 || menu_sub == 3 {
                     menu_sub = 0;
                     menu_sel = 0;
                 } else if menu_sub > 0 {
@@ -16207,6 +16064,9 @@ async fn main() {
             }
             // the wheel reaches what is outside of a long list's window
             let wheel = mouse_wheel().1;
+            if menu_sub == 3 && wheel.abs() > 0.01 {
+                info_scroll = if wheel < 0.0 { info_scroll + 1 } else { info_scroll.saturating_sub(1) };
+            }
             if items.len() > 9 && wheel.abs() > 0.01 && mx < row_x0 + row_w && bind_sel.is_none() && pad_bind_sel.is_none() {
                 menu_sel = if wheel < 0.0 { (menu_sel.max(4) + 1).min(items.len() - 1) } else { menu_sel.min(items.len() - 5).saturating_sub(1) };
             }
@@ -16286,10 +16146,14 @@ async fn main() {
                     let row = MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).nth(act).unwrap().to_string();
                     if row == "QUIT" {
                         recorder.close();
+                        updates.quit();
                         std::process::exit(0);
                     } else if row == "UPDATE" {
-                        start_self_update(upd_state.clone());
-                        eprintln!("update: started background check/update");
+                        updates.open();
+                        menu_sub = update_page::MENU;
+                    } else if row == "UPDATE CHECK" {
+                        set_update_check = !set_update_check;
+                        save_now!();
                     } else if menu_tab == 4 {
                         menu_sub = match act {
                             0 => 8,
@@ -20504,15 +20368,6 @@ async fn main() {
                 mp.draw_tab_list(&cur_pal.world, &drone, &terrain);
             }
         }
-        let upd_snap = upd_state.lock().unwrap().clone();
-        if upd_snap.phase == UpdatePhase::Restarting {
-            upd_restart_t += dt;
-            if upd_restart_t >= 0.45 {
-                restart_fresh_exe();
-            }
-        } else {
-            upd_restart_t = 0.0;
-        }
         if menu && menu_sub == 14 {
             // Betaflight-style live full-screen OSD Layout Editor
             let (cw, chh) = (screen_width(), screen_height());
@@ -20550,8 +20405,10 @@ async fn main() {
             draw_rectangle(0.0, 0.0, cw, chh, Color::new(0.05, 0.06, 0.08, 0.92));
             draw_text("BOSCO TECH FPV", cw / 2.0 - 260.0, 130.0, 64.0, Color::new(0.95, 0.35, 0.15, 1.0));
             let sub = &world_names[if menu_sub == 1 { menu_world } else { sel_world }];
+            // in a small window a page covers what is above the list
+            let page_y = if matches!(menu_sub, 3 | update_page::MENU) { version::frame(update_page::HEIGHT).0.y } else { f32::MAX };
             draw_text(
-                sub,
+                if page_y > 220.0 { sub } else { "" },
                 cw / 2.0 - sub.len() as f32 * 6.0,
                 215.0,
                 22.0,
@@ -20560,7 +20417,7 @@ async fn main() {
             // tab row (A/D or arrows switch tabs)
             let tw = 150.0;
             let tx0 = cw / 2.0 - tw * 2.5;
-            for (t, tab) in MENU_TABS.iter().enumerate() {
+            for (t, tab) in MENU_TABS.iter().enumerate().filter(|_| page_y > 286.0) {
                 let sel = t == menu_tab;
                 let col = if sel {
                     Color::new(0.45, 1.0, 0.6, 1.0)
@@ -20589,7 +20446,7 @@ async fn main() {
             let in_drone_gar = loadout::turntable(menu_tab, menu_sub);
             let list_x = if in_drone_gar { cw / 2.0 - 440.0 } else { cw / 2.0 - 120.0 };
             let list_fs = if in_drone_gar { 22.0 } else { 26.0 };
-            if menu_sub != 3 && menu_sub != 5 {
+            if !matches!(menu_sub, 3 | 5 | update_page::MENU) {
                 for i in wstart..(wstart + 9).min(items.len()) {
                 let sel = i == menu_sel;
                 let col = if sel {
@@ -20600,9 +20457,12 @@ async fn main() {
                 let prefix = if sel { "> " } else { "  " };
                 let ry = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
                 draw_text(&format!("{prefix}{}", items[i]), list_x, ry, list_fs, col);
+                if menu_sub == 0 && items[i] == "UPDATE" {
+                    updates.draw_mark(list_x + 112.0, ry);
+                }
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=boom::MENU) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=update_page::MENU) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
@@ -20773,30 +20633,8 @@ async fn main() {
                     Color::new(0.55, 0.65, 0.72, 1.0),
                 );
             }
-            if upd_snap.phase != UpdatePhase::Idle && menu_sub == 0 {
-                let (ux, uy, uw, uh) = (cw / 2.0 - 210.0, 330.0 + 5.6 * MENU_ROW_H, 420.0, 56.0);
-                let accent = match upd_snap.phase {
-                    UpdatePhase::UpToDate | UpdatePhase::Restarting => Color::new(0.45, 1.0, 0.6, 1.0),
-                    UpdatePhase::Failed => Color::new(1.0, 0.32, 0.28, 1.0),
-                    _ => Color::new(0.35, 0.85, 1.0, 1.0),
-                };
-                draw_rectangle(ux, uy, uw, uh, Color::new(0.06, 0.08, 0.11, 0.94));
-                draw_rectangle_lines(ux, uy, uw, uh, 1.5, accent);
-                let pct = (upd_snap.progress * 100.0).round() as i32;
-                let lbl = if upd_snap.is_busy() {
-                    format!("{}  ({pct}% · {:.0}s)", upd_snap.msg, upd_snap.elapsed_s())
-                } else {
-                    upd_snap.msg.clone()
-                };
-                draw_text(&lbl, ux + 12.0, uy + 23.0, 17.0, accent);
-                // Loading bar track + animated fill
-                let (bx, by, bw, bh) = (ux + 12.0, uy + 34.0, uw - 24.0, 12.0);
-                draw_rectangle(bx, by, bw, bh, Color::new(0.12, 0.15, 0.20, 1.0));
-                let fill = if upd_snap.phase == UpdatePhase::Failed { 1.0 } else { upd_snap.progress.clamp(0.0, 1.0) };
-                draw_rectangle(bx, by, bw * fill, bh, accent);
-            }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=boom::MENU) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=update_page::MENU) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&wing::record_key(&key, set_drone_class)), None);
@@ -20814,31 +20652,10 @@ async fn main() {
             }
             // info screen
             if menu_sub == 3 {
-                const TITLE: &str = "WHATS NEW";
-                let lines = [
-                    "freestyle mode on every map",
-                    "real ground textures + heightmaps",
-                    "ghost duels and ranked times",
-                    "track editor in CREATION",
-                ];
-                draw_text(TITLE, cw / 2.0 - TITLE.len() as f32 * 7.0, 300.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
-                let ws = info_scroll.min(lines.len().saturating_sub(9));
-                for (i, l) in lines.iter().enumerate().skip(ws).take(9) {
-                    draw_text(
-                        l,
-                        cw / 2.0 - 300.0,
-                        340.0 + (i - ws) as f32 * MENU_ROW_H,
-                        19.0,
-                        Color::new(0.82, 0.84, 0.88, 1.0),
-                    );
-                }
-                draw_text(
-                    "W/S scroll · ESC back",
-                    16.0,
-                    chh - 52.0,
-                    14.0,
-                    Color::new(1.0, 1.0, 1.0, 0.6),
-                );
+                version::draw_news(&mut info_scroll);
+            }
+            if menu_sub == update_page::MENU {
+                updates.draw(upd_busy);
             }
             // CREATION tab track editor
             if menu_sub == 5 {
@@ -20895,7 +20712,7 @@ async fn main() {
             } else if menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU) {
                 draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            } else if !loadout::page(menu_sub) {
+            } else if !loadout::page(menu_sub) && !matches!(menu_sub, 3 | update_page::MENU) {
                 let hint = if menu_from_race {
                     "W/S or arrows · Enter flies · ESC back to race · QUIT exits"
                 } else {
@@ -24840,18 +24657,6 @@ mod all_worlds_identity_tests {
         // reads 99%, not 100% - still deep in the full-delivery class (>= 75).
         assert!(lq >= 95, "station link must stay full-signal, got {lq}");
         assert_eq!(rssi, -38);
-    }
-
-    #[test]
-    fn update_progress_scales_monotonically_and_bounds_cleanly() {
-        let p0 = build_progress_from_crates(0);
-        let p5 = build_progress_from_crates(5);
-        let p50 = build_progress_from_crates(50);
-        assert!(p0 < p5 && p5 < p50 && p50 <= 0.94);
-        let st = UpdateState::default();
-        assert!(!st.is_busy());
-        let busy = UpdateState { phase: UpdatePhase::Building, ..Default::default() };
-        assert!(busy.is_busy());
     }
 
     #[test]

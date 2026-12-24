@@ -7,7 +7,7 @@
 //!   files        read from the downloaded assets; what the game writes
 //!                (options, records, ghosts) goes to localStorage
 //!   environment  `TRYP_...` hooks come from the page address, `?TRYP_X=1`
-//!   threads      scoped ones run at once, others never start
+//!   threads      scoped ones run at once, there are no others
 use macroquad::prelude::*;
 use ::std::cell::RefCell;
 
@@ -169,8 +169,6 @@ pub mod std {
         pub fn sleep(d: Duration) {
             unsafe { super::super::plat_sleep(d.as_secs_f64()) };
         }
-        /// There are no threads: `f` never runs.
-        pub fn spawn<T>(_f: impl FnOnce() -> T) {}
 
         pub struct Scope;
         pub struct Done<T>(T);
