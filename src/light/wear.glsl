@@ -31,11 +31,11 @@ float lt_clear(vec3 P) {
 
 void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 N0, vec3 P, float d, float how) {
     // the default step looks less far
-    float far = LtLevel < 1.5 ? 45.0 : 130.0;
+    float far = LtLevel < 1.5 ? (abs(N0.y) < 0.7 ? 45.0 : 34.0) : 130.0;
     if (LtHasMat < 0.5 || d > far || how <= 0.0) return;
     float k = min(how, 2.0) * (1.0 - smoothstep(far * 0.5, far, d));
     float dim = far * 0.55;
-    float near = LtLevel < 1.5 ? 1.0 - smoothstep(9.0, 24.0, d) : 1.0 - smoothstep(14.0, 38.0, d);
+    float near = LtLevel < 1.5 ? 1.0 - smoothstep(8.0, 18.0, d) : 1.0 - smoothstep(14.0, 38.0, d);
     bool known = LtV[13].y > 0.5 && max(abs(P.x - LtV[12].y), abs(P.z - LtV[12].z)) * LtV[12].x < 0.9;
     vec3 dust = vec3(0.30, 0.25, 0.185);
     if (abs(N0.y) < 0.7) {

@@ -3,7 +3,7 @@
     vec3 alb = lt_lin(clamp(c, 0.0, 1.0));
     // the default step far away: thousands of small triangles, so no more than
     // sun, shade and air. Nothing else of it can be made out from here
-    if (LtLevel < 1.5 && d > 45.0 && gloss < 0.2 && glow <= 0.0 && Cfg.x > 3.5 && Cfg.y < 0.5) {
+    if (LtLevel < 1.5 && d > (mat < 0.5 ? 34.0 : 45.0) && gloss < 0.2 && glow <= 0.0 && Cfg.x > 3.5 && Cfg.y < 0.5) {
         if (mat < 0.5 && Cfg.x < 4.5 && c.g > c.r * 0.98) alb *= LtLawn;
         float nl = max(dot(N, LtDir), 0.0);
         float sun = nl > 0.0 ? nl * smoothstep(0.0, 0.10, nl) * lt_sun1(wpos + (N + LtDir) * (0.10 + d * 0.005)) : 0.0;
@@ -21,7 +21,7 @@
     if (LtHasMat > 0.5 && gloss < 0.2 && flat_ < 0.5) {
         float wide = 2.0;
         // far away a scan is one colour; the default step stops asking there
-        float seen = LtLevel < 1.5 ? 1.0 - smoothstep(26.0, 45.0, d) : 1.0;
+        float seen = LtLevel < 1.5 ? (mat < 0.5 ? 1.0 - smoothstep(34.0 * 0.55, 34.0, d) : 1.0 - smoothstep(26.0, 45.0, d)) : 1.0;
         // how much of its brightness and of its relief
         vec2 k = vec2(1.0, 1.0);
         bool lies = A.y > 0.7;

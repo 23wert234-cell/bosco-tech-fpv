@@ -159,7 +159,7 @@ float lt_open(vec3 P, vec3 N) {
     if (LtLevel < 1.5) {
         // three reads near by, one of them further out
         float one = LT_UP(0.9, 0.6, 0.8);
-        if (distance(P, LtEye) < 45.0) one = 0.5 * (one + LT_UP(-0.9, -0.6, 0.8));
+        if (distance(P, LtEye) < 25.0) one = 0.5 * (one + LT_UP(-0.9, -0.6, 0.8));
         return mix(one, 1.0, k);
     }
     float o = LT_UP(0.0, 0.0, 0.4) * 0.8;
@@ -258,7 +258,7 @@ vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, 
     float d = LtLevel < 1.5 ? distance(P, LtEye) : 0.0;
     if (nl * face > 0.0) {
         // the default step: further off a soft edge is narrower than a dot
-        if (d < 20.0) sun = lt_sun(P, N0) * face;
+        if (d < 12.0) sun = lt_sun(P, N0) * face;
         else {
             sun = lt_sun1(P + (N0 + LtDir) * (0.10 + d * 0.005)) * face;
             if (d < 60.0) sun *= lt_flyers(P);

@@ -46,11 +46,16 @@ reads where two pictures meet, one more on smooth surfaces. There is no extra
 pass over the screen on any step.
 
 In the first seconds of flying the game may take the setting down a step if it
-stays under 53 FPS (or 88 % of a lower FPS cap): on a screen of 1000 lines or
-more with ANALOG VTX on the render scale goes to 0.75 first, which that picture
-hardly shows, then RT LIGHTING. It never goes up by itself, never picks HIGH or
-ULTRA, and a choice in the menu ends it. If the card says it is out of memory,
-RT LIGHTING goes down a step in any case.
+stays under 53 FPS (or 88 % of a lower FPS cap). RT LIGHTING goes first, the
+render scale (to 0.75) only when no light is left. It says so on the screen,
+never goes up by itself, never picks HIGH or ULTRA, and LOWER IF SLOW in the
+video settings turns it off, as does any choice there. If the card says it is
+out of memory, RT LIGHTING goes down a step in any case.
+
+What MEDIUM leaves to HIGH and ULTRA: scans and `lt_wear` beyond 45 m on walls
+and 34 m on the ground, relief
+of dirt beyond 18 m, soft shadow edges beyond 12 m, the finest octave of the
+clouds, wide darkening in corners, two sizes of each scan against repetition.
 
 ## Relief and age
 
@@ -59,7 +64,7 @@ the relief and the roughness of a surface: blotches, runs of rain under eaves,
 earth at the foot of walls, bare spots and stones in lawns, cracks, mended
 places and dust on asphalt. Call it before `lt_shade`; every patched shader has
 it. Everything goes by world position, so nothing repeats in step with the
-mesh, and fades out before it could shimmer (55 m on MEDIUM, 130 m above that).
+mesh, and fades out before it could shimmer (34 to 45 m on MEDIUM, 130 m above that).
 
 | | |
 |---|---|
@@ -85,10 +90,20 @@ starts it on the NVIDIA card:
 
     __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia ./bosco-tech-fpv
 
-Campus, 1920x1080, Tesla V100, 4 processor cores, 24 December 2026, milliseconds
-per frame: LOW 2.8, MEDIUM 4.1, HIGH 5.2, ULTRA 5.5. At 3840x2160, where only
-the card counts, MEDIUM takes about 40 % longer than LOW. These say how the steps
-compare, not what another card reaches.
+Milliseconds per frame at 1920x1080 with ANALOG VTX, Tesla V100, 4 processor
+cores, 24 December 2026:
+
+| | LOW | MEDIUM | HIGH | ULTRA |
+|---|---|---|---|---|
+| campus | 2.76 | 3.49 | 5.25 | 5.47 |
+| Landwasser | 2.82 | 3.47 | | |
+| Stadium | 2.20 | 2.77 | | |
+| Alizol | 2.08 | 2.58 | | |
+| CementFactory | 1.92 | 2.36 | | |
+
+These say how the steps compare, not what another card reaches. In a plain test
+that V100 did 1.8 billion multiply-adds and 90 million texture reads per
+millisecond in a fragment shader, a quarter of what is written on it.
 
 ## For a new place or world
 

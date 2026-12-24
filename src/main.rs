@@ -15001,6 +15001,7 @@ async fn main() {
                     format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
                     format!("VTX INTENSITY   {}%", (VTX_INTENSITY_LEVELS[set_vtx_intensity] * 100.0).round() as i32),
                     format!("INSTANT REPLAY  {}", capture::replay_label(set_replay)),
+                    format!("LOWER IF SLOW   {}", if light::ON { onoff(set_rt_auto).to_string() } else { "OFF".into() }),
                 ];
                 rows.extend(gpu::row().map(|c| format!("GRAPHICS CARD   {c}")));
                 rows
@@ -15814,7 +15815,11 @@ async fn main() {
                     (7, 11) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
                     (7, 12) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
                     (7, 13) => set_replay = up(set_replay, capture::REPLAY_SECS.len(), dir),
-                    (7, 14) => gpu::cycle(),
+                    (7, 14) => {
+                        set_rt_auto = !set_rt_auto && light::ON;
+                        watch = light::Watch::default();
+                    }
+                    (7, 15) => gpu::cycle(),
                     _ => {}
                 }
                 save_now!();
@@ -18149,14 +18154,16 @@ async fn main() {
             if b.frame(get_frame_time(), calls, &cur_pal.world) {
                 std::process::exit(0);
             }
-        } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt), FPS_CAPS[set_fps]) {
-            // the analog picture has 520 lines: drawing fewer dots for it
-            // shows less than poorer light would
-            if set_vtx && set_rscale == 1 && screen_height() >= 1000.0 {
-                set_rscale = 0;
-            } else {
+        } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt) + (set_rscale == 1) as usize, FPS_CAPS[set_fps]) {
+            // fewer dots only when there is no light left to save on
+            if light::level(set_rt) > 0 {
                 set_rt -= 1;
+                mp_notice_txt = format!("SLOW: RT LIGHTING NOW {}  -  OPTIONS, VIDEO", RT_QUALITY_NAMES[set_rt]);
+            } else {
+                set_rscale = 0;
+                mp_notice_txt = format!("SLOW: RENDER SCALE NOW {:.2}x  -  OPTIONS, VIDEO", RENDER_SCALES[set_rscale]);
             }
+            mp_notice_t = 4.0;
             save_now!();
         }
         if light::FULL.swap(false, std::sync::atomic::Ordering::Relaxed) && set_rt > 1 && bench.is_none() {
@@ -20653,7 +20660,7 @@ async fn main() {
             if let Some(map) = map {
                 maps::draw_menu(menu_sub, map, &items);
             }
-            if (menu_sub, menu_sel) == (7, 14) {
+            if (menu_sub, menu_sel) == (7, 15) {
                 draw_text(&gpu::note(), 16.0, screen_height() - 54.0, 16.0, Color::new(0.45, 1.0, 0.6, 0.9));
             }
             // info screen
