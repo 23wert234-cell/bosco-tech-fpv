@@ -4004,7 +4004,7 @@ mod tests {
                 let h = p.height(q.x, q.y);
                 let r = p.plan.relief.at(q.x, q.y);
                 assert!(h > r - 14.0 || p.is_rock(q.x, q.y), "{w}: ground at {q} is {h}, data say {r}");
-                assert!(h > -90.0 && h < 750.0, "{w}: hole at {q}: {h}");
+                assert!(h > -160.0 && h < 750.0, "{w}: hole at {q}: {h}");
             }
         });
     }

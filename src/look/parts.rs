@@ -1360,7 +1360,11 @@ pub fn tree(k: &mut Kit, foot: Vec3, h: f32, seed: i32, near: bool) {
     if near && !bush {
         k.lod = 3;
         k.solid = true;
-        k.paint(Mat::Rubber, [0.36, 0.33, 0.29]);
+        if k.sheet == 1 {
+            k.paint(Mat::Wood, [0.33, 0.29, 0.24]);
+        } else {
+            k.paint(Mat::Rubber, [0.36, 0.33, 0.29]);
+        }
         k.foot = -999.0;
         let r0 = 0.045 + h * 0.014;
         let lean = v3(r(8) - 0.5, 0.0, r(9) - 0.5) * h * 0.06;
@@ -1428,7 +1432,7 @@ pub fn fir(k: &mut Kit, foot: Vec3, h: f32, seed: i32, near: bool) {
     if near {
         k.lod = 3;
         k.solid = true;
-        k.paint(Mat::Rubber, [0.31, 0.24, 0.18]);
+        k.paint(Mat::Wood, [0.27, 0.20, 0.15]);
         k.foot = -999.0;
         let r0 = 0.04 + h * 0.011;
         k.cone(foot - Vec3::Y * 0.4, foot + Vec3::Y * 0.3, r0 * 1.5, r0 * 1.05, 8, false);

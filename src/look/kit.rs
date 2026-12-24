@@ -381,6 +381,7 @@ impl Kit {
     pub fn cone(&mut self, a: Vec3, b: Vec3, r0: f32, r1: f32, n: usize, caps: bool) {
         let n = self.around(n);
         let (f, l) = Self::frame(a, b);
+        let upright = self.at.transform_vector3(b - a).normalize_or_zero().y.abs() > 0.8;
         self.within(f, |k| {
             let cuts = if k.lod == 0 && k.pass == 0 { Self::cuts(l, k.grain) } else { vec![0.0, 1.0] };
             let first = k.v.len() as u32;
@@ -390,6 +391,12 @@ impl Kit {
                     let (s, c) = (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
                     let r = r0 + (r1 - r0) * y;
                     k.vert(v3(c * r, l * y, -s * r), v3(c, (r0 - r1) / l.max(0.001), -s));
+                    if upright {
+                        // laid around it, not each side for itself
+                        if let Some(v) = k.v.last_mut() {
+                            v.uv.x = i as f32 / n as f32 * std::f32::consts::TAU * r0.max(r1);
+                        }
+                    }
                 }
             }
             for j in 0..cuts.len() as u32 - 1 {

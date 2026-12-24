@@ -16338,7 +16338,7 @@ async fn main() {
                     look::arrive(&w.world).await;
                 }
                 #[cfg(target_arch = "wasm32")]
-                if w.world == places::QUARRY {
+                if places::modern(&w.world).is_some() {
                     look::loading("LOADING WORLD", 0.1);
                     next_frame().await;
                 }
@@ -24449,7 +24449,8 @@ mod all_worlds_identity_tests {
                 real_ue5_gate_courses += 1;
             }
         }
-        assert_eq!(real_count, 14);
+        // (one less with every map that is made anew)
+        assert_eq!(real_count, 12);
         assert!(real_ue5_gate_courses >= 15);
     }
 

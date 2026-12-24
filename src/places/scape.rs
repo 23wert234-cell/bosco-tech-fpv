@@ -34,6 +34,11 @@ impl Flat {
         (u.abs() - self.a).max(0.0).hypot((w.abs() - self.b).max(0.0))
     }
 
+    /// Whether it may be nearer than `r`, quickly told.
+    fn close(&self, x: f32, z: f32, r: f32) -> bool {
+        (x - self.x).abs().max((z - self.z).abs()) < self.a + self.b + r
+    }
+
     /// A place in its own frame on the map.
     pub fn at(&self, u: f32, w: f32) -> Vec2 {
         let (s, c) = self.yaw.sin_cos();
@@ -149,6 +154,38 @@ fn off_line(line: &[Vec2], p: Vec2) -> f32 {
     }).fold(f32::MAX, f32::min)
 }
 
+/// A way by squares of 16 m, for the many who ask how far it is.
+struct Track {
+    cells: Vec<Vec<[Vec2; 2]>>,
+}
+
+impl Track {
+    const N: usize = 66;
+
+    fn cell(v: f32) -> usize {
+        ((v + HALF) / 16.0 + 1.0).clamp(0.0, Self::N as f32 - 1.0) as usize
+    }
+
+    fn new(w: &Way) -> Track {
+        let r = w.w + 9.0;
+        let mut cells = vec![Vec::new(); Self::N * Self::N];
+        for l in w.line.windows(2) {
+            let (a, b) = (l[0].min(l[1]) - r, l[0].max(l[1]) + r);
+            for j in Self::cell(a.y)..=Self::cell(b.y) {
+                for i in Self::cell(a.x)..=Self::cell(b.x) {
+                    cells[j * Self::N + i].push([l[0], l[1]]);
+                }
+            }
+        }
+        Track { cells }
+    }
+
+    /// Metres to its middle, right up to 9 m from its edge.
+    fn off(&self, p: Vec2) -> f32 {
+        self.cells[Self::cell(p.y) * Self::N + Self::cell(p.x)].iter().map(|l| off_line(l, p)).fold(f32::MAX, f32::min)
+    }
+}
+
 /// Ledges, gullies and beds in bare steep rock, which a survey sees smooth.
 fn crags(g: &mut Ground, s: &Spec) {
     if s.crags <= 0.0 {
@@ -157,6 +194,7 @@ fn crags(g: &mut Ground, s: &Spec) {
     let (n, e) = (g.n, (4.0 / g.cell) as usize);
     let rows: Vec<usize> = (0..=n).collect();
     let q = &*g;
+    let tracks: Vec<Track> = s.ways.iter().map(Track::new).collect();
     let made = spread(&rows, |&j| (0..=n).map(|i| {
         let (x, z, h) = (q.lo.x + i as f32 * q.cell, q.lo.y + j as f32 * q.cell, q.h[j * (n + 1) + i]);
         let steep = 1.0 / q.normal(i, j, e).y;
@@ -164,8 +202,8 @@ fn crags(g: &mut Ground, s: &Spec) {
             return h;
         }
         let rim = i.min(j).min(n - i).min(n - j) as f32 * q.cell;
-        let off = s.flats.iter().map(|f| f.off(x, z)).fold(f32::MAX, f32::min);
-        let road = s.ways.iter().map(|w| off_line(&w.line, vec2(x, z)) - w.w).fold(f32::MAX, f32::min);
+        let off = s.flats.iter().filter(|f| f.close(x, z, 14.0)).map(|f| f.off(x, z)).fold(f32::MAX, f32::min);
+        let road = s.ways.iter().zip(&tracks).map(|(w, t)| t.off(vec2(x, z)) - w.w).fold(f32::MAX, f32::min);
         let bare = smooth(1.25, 1.65, steep) * smooth(2.0, 14.0, rim) * smooth(5.0, 14.0, off) * smooth(2.0, 7.0, road) * s.crags;
         if bare <= 0.0 {
             return h;
@@ -196,7 +234,11 @@ fn treads(g: &mut Ground, s: &Spec) {
         let (x, z) = (q.lo.x + i as f32 * q.cell, q.lo.y + j as f32 * q.cell);
         let edge = 400.0 - x.abs().max(z.abs());
         let steep = 1.0 / q.normal(i, j, 2 * every).y;
-        let much = smooth(1.05, 1.16, steep) * smooth(1.62, 1.40, steep) * smooth(-0.35, 0.35, noise2(x / 41.0, z / 41.0, 71.0)) * smooth(0.0, 60.0, edge) * s.treads;
+        let much = smooth(1.05, 1.16, steep) * smooth(1.62, 1.40, steep) * smooth(0.0, 60.0, edge) * s.treads;
+        if much <= 0.0 {
+            return h;
+        }
+        let much = much * smooth(-0.35, 0.35, noise2(x / 41.0, z / 41.0, 71.0));
         if much <= 0.0 {
             return h;
         }
@@ -263,11 +305,11 @@ fn shape(g: &mut Ground, s: &Spec) {
 
 /// Below 1 inside a puddle.
 fn in_pool(l: &[f32; 5], p: Vec2) -> f32 {
-    let (s, c) = l[4].sin_cos();
     let (x, z) = (p.x - l[0], p.y - l[1]);
     if x.abs().max(z.abs()) > 2.0 * l[2].max(l[3]) {
         return 9.0;
     }
+    let (s, c) = l[4].sin_cos();
     ((x * c + z * s) / l[2]).hypot((z * c - x * s) / l[3]) + 0.35 * noise2(p.x / 1.7, p.y / 1.7, 5.0)
 }
 
@@ -275,24 +317,35 @@ fn in_pool(l: &[f32; 5], p: Vec2) -> f32 {
 fn paint(g: &mut Ground, s: &Spec) {
     let m = g.air_n;
     let c = g.n as f32 * g.cell / m as f32;
-    for w in &s.ways {
+    let tracks: Vec<Track> = s.ways.iter().map(Track::new).collect();
+    for (w, track) in s.ways.iter().zip(&tracks) {
         let (lo, hi) = w.line.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |b, p| (b.0.min(*p), b.1.max(*p)));
         let i = |v: f32| ((v / c).max(0.0) as usize).min(m);
         let r = w.w + 2.0;
-        for j in i(lo.y - r - g.lo.y)..i(hi.y + r - g.lo.y) {
-            for i in i(lo.x - r - g.lo.x)..i(hi.x + r - g.lo.x) {
-                let p = vec2(g.lo.x + (i as f32 + 0.5) * c, g.lo.y + (j as f32 + 0.5) * c);
-                let d = off_line(&w.line, p) + 0.5 * noise2(p.x / 1.9, p.y / 1.9, 51.0) + 0.25 * noise2(p.x / 0.6, p.y / 0.6, 52.0);
+        let rows: Vec<usize> = (i(lo.y - r - g.lo.y)..i(hi.y + r - g.lo.y)).collect();
+        let cols = i(lo.x - r - g.lo.x)..i(hi.x + r - g.lo.x);
+        let q = &*g;
+        let made = spread(&rows, |&j| {
+            let mut new = Vec::new();
+            for i in cols.clone() {
+                let p = vec2(q.lo.x + (i as f32 + 0.5) * c, q.lo.y + (j as f32 + 0.5) * c);
+                let d = track.off(p);
+                if d > w.w + 2.0 {
+                    continue;
+                }
+                let d = d + 0.5 * noise2(p.x / 1.9, p.y / 1.9, 51.0) + 0.25 * noise2(p.x / 0.6, p.y / 0.6, 52.0);
                 let t = smooth(w.w + 0.35, w.w - 0.35, d) * 0.9;
                 if t > 0.0 {
                     // grass between the wheels
                     let v = 1.0 + 0.10 * noise2(p.x / 3.0, p.y / 3.0, 53.0);
-                    for (n, q) in w.col.iter().enumerate() {
-                        let a = &mut g.air[(j * m + i) * 4 + n];
-                        *a = mix(*a as f32, q * v, t).clamp(0.0, 255.0) as u8;
-                    }
+                    let k = (j * m + i) * 4;
+                    new.push((k, [0, 1, 2].map(|n| mix(q.air[k + n] as f32, w.col[n] * v, t).clamp(0.0, 255.0) as u8)));
                 }
             }
+            new
+        });
+        for (k, c) in made.into_iter().flatten() {
+            g.air[k..k + 3].copy_from_slice(&c);
         }
     }
     // trodden earth shows where people and cattle go
@@ -320,24 +373,33 @@ fn paint(g: &mut Ground, s: &Spec) {
         let a = (f(j as f32 * q.cell) * m + f(i as f32 * q.cell)) * 4;
         let col = [0, 1, 2].map(|k| q.air[a + k] as f32);
         let steep = 1.0 / q.normal(i, j, (1.0 / q.cell) as usize).y;
-        let rough = noise2(p.x / 1.7, p.y / 1.7, 54.0) + 0.6 * noise2(p.x / 0.7, p.y / 0.7, 55.0);
+        // (asked for only where it counts)
+        let known = ::core::cell::OnceCell::new();
+        let rough = || *known.get_or_init(|| noise2(p.x / 1.7, p.y / 1.7, 54.0) + 0.6 * noise2(p.x / 0.7, p.y / 0.7, 55.0));
         let wet = s.pools.iter().map(|l| smooth(1.05, 0.72, in_pool(l, p))).fold(0.0, f32::max);
         let wet = (wet * 255.0) as u8;
         // where grass ends there is bare earth before anything else begins
         let mut left = 1.0f32;
-        for w in &s.ways {
-            let d = off_line(&w.line, p) - w.w + 0.35 * rough;
+        for (w, t) in s.ways.iter().zip(&tracks) {
+            let d = t.off(p) - w.w;
+            if d > 3.0 {
+                continue;
+            }
+            let d = d + 0.35 * rough();
             if d < 0.0 && steep < 1.4 {
                 return (w.kind, (smooth(0.0, -0.7, d) * 225.0) as u8, wet);
             }
             left = left.min(smooth(0.0, 1.3, d));
         }
         for f in s.flats.iter().filter(|f| f.worn > 0.0) {
-            left = left.min(1.0 - f.worn * smooth(2.6, -0.4, f.off(p.x, p.y) + 1.3 * rough));
+            let d = if f.close(p.x, p.y, 5.5) { f.off(p.x, p.y) } else { f32::MAX };
+            if d < 5.5 {
+                left = left.min(1.0 - f.worn * smooth(2.6, -0.4, d + 1.3 * rough()));
+            }
         }
         // washed stones along a lake
         let h = q.h[j * (n + 1) + i];
-        if steep < 1.5 && s.lakes.iter().any(|l| h < l[0] + 0.45 + 0.35 * rough && p.x > l[1] - 3.0 && p.x < l[3] + 3.0 && p.y > l[2] - 3.0 && p.y < l[4] + 3.0) {
+        if steep < 1.5 && s.lakes.iter().any(|l| h < l[0] + 1.2 && h < l[0] + 0.45 + 0.35 * rough() && p.x > l[1] - 3.0 && p.x < l[3] + 3.0 && p.y > l[2] - 3.0 && p.y < l[4] + 3.0) {
             return (GRAVEL, 235, wet);
         }
         let (k, share) = (s.kind)(col, steep, p);

@@ -334,7 +334,7 @@ const DRAWN: [Drawn; MATS] = [
     ("SOLID", "wood_c", "wood_n", [0.52, 0.588, 0.5, 0.70, 0.45, 1.5, 0.4, 0.0]),
     ("SOLID;TURN", "wood_c", "wood_n", [0.52, 0.588, 0.35, 0.70, 0.45, 1.5, 0.4, 0.0]),
     ("SOLID", "shingle_c", "shingle_n", [0.42, 0.44, 0.0, 1.0, 0.0, 1.8, 0.4, 0.0]),
-    ("SOLID", "plaster_c", "plaster_n", [0.45, 0.586, 0.10, 0.90, 0.85, 1.6, 0.4, 0.0]),
+    ("SOLID", "plaster_c", "plaster_n", [0.45, 0.586, 0.22, 0.90, 0.85, 0.9, 0.4, 4.5]),
     ("SOLID", "brick_c", "brick_n", [0.45, 0.45, 0.5, 0.70, 0.35, 1.4, 0.4, 0.0]),
 ];
 
@@ -913,8 +913,9 @@ impl Mats {
                 .entry(n.to_string())
                 .or_insert_with(|| {
                     let img = picture(n);
-                    let t = upload(img, !n.starts_with("p"), if n == "plants" { 1 } else { [2, 4, 4, 8][want as usize] });
-                    if n == "plants" || low {
+                    let leaves = n.starts_with("plants");
+                    let t = upload(img, !leaves && !n.starts_with("props"), if leaves { 1 } else { [2, 4, 4, 8][want as usize] });
+                    if leaves || low {
                         // nobody sees the steps between its sizes, and leaves cover each other many times
                         use macroquad::miniquad::MipmapFilterMode;
                         unsafe { get_internal_gl() }.quad_context.texture_set_filter(t.raw_miniquad_id(), FilterMode::Linear, MipmapFilterMode::Nearest);

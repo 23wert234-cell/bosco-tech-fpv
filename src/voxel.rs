@@ -875,11 +875,11 @@ pub async fn prepare(field: &mut Field) {
     *field = Field::default();
     let mut g = Grid::empty();
     for z in (0..D).step_by(CHUNK as usize) {
-        crate::platform::loading("LOADING WORLD", z as f32 / D as f32 * 0.5);
+        crate::look::loading("LOADING WORLD", z as f32 / D as f32 * 0.5);
         next_frame().await;
         g.shape(z, CHUNK);
     }
-    crate::platform::loading("LOADING WORLD", 0.5);
+    crate::look::loading("LOADING WORLD", 0.5);
     next_frame().await;
     LAND.set(Some(g));
 }
@@ -1336,7 +1336,7 @@ impl Field {
         let Some((id, grid)) = ACTIVE.with(|a| a.borrow().clone()) else { return };
         *self = Field { id, sun, grid: Some(grid.clone()), atlas: Some(atlas.clone()), ..Default::default() };
         while self.mesh(&grid, cam, reach, 0.03) {
-            crate::platform::loading("LOADING WORLD", 0.6 + 0.4 * self.have.len() as f32 / 800.0);
+            crate::look::loading("LOADING WORLD", 0.6 + 0.4 * self.have.len() as f32 / 800.0);
             next_frame().await;
         }
         self.debt = 0.0;

@@ -36,6 +36,7 @@ uniform vec4 P2;
 #define DUST P2.x
 #define BUMP P2.y
 #define REFL P2.z
+// P2.w: how soft the stripes of rain are
 #ifdef GROUND
 #define HUE P1.rgb
 #else
@@ -104,17 +105,17 @@ float disc(vec2 g, float z, vec2 px, float hard) {
 #endif
 
 float sunlit(vec3 p, vec3 N) {
-    // a wall the light runs along would shade itself: a dot off it
+    // a wall the light runs along would shade itself (`disc` looks three dots around)
     float slant = 1.0 - dot(N, SunDir) * dot(N, SunDir);
     slant *= slant;
-    slant *= slant * 1.5 * inversesqrt(dot(SunS.xyz, SunS.xyz));
+    slant *= slant * 4.2 * inversesqrt(dot(SunS.xyz, SunS.xyz));
     p += N * slant;
     vec2 g = vec2(dot(p, SunS.xyz) + SunS.w, dot(p, SunT.xyz) + SunT.w);
     float z = dot(p, SunD.xyz) + SunD.w;
     vec2 px = vec2(1.0, 0.5) / Cfg.z;
     float low = 0.0;
     if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) {
-        p += N * slant * (1.0 / SunF.x - 1.0);
+        p += N * slant * (0.5 / SunF.x - 1.0);
         g = vec2(dot(p, SunS.xyz) + SunS.w, dot(p, SunT.xyz) + SunT.w);
         z = dot(p, SunD.xyz) + SunD.w;
         g = (g - vec2(SunS.w, SunT.w)) * SunF.x + SunF.yz;
@@ -216,7 +217,7 @@ void main() {
     // rain runs down in stripes, dust of the yard splashes up
 #ifndef LOW
     vec4 run = vec4(0.0);
-    if (STREAK > 0.0) run = texture2D(Nrm, vec2(uv.x * 0.31, uv.y * 0.017 + 0.4));
+    if (STREAK > 0.0) run = texture2D(Nrm, vec2(uv.x * 0.31, uv.y * 0.017 + 0.4), P2.w);
 #endif
     float wall = 1.0 - smoothstep(0.35, 0.7, abs(N.y));
 #ifdef LOW
