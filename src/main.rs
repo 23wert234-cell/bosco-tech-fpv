@@ -9100,10 +9100,14 @@ pub enum TrainKind {
 /// The quarry guided course: hover, gate, flip.
 fn train_steps(world: &str) -> Vec<(TrainKind, &'static str)> {
     // straight ahead of the start, the ring between two gates of the race
-    let (x, hover, ring) = if world == places::QUARRY { (-66.0, 4.0, -9.0) } else { (0.0, -30.0, -90.0) };
+    let (hover, ring) = match world {
+        places::QUARRY => ((-66.0, 4.0), (-66.0, -9.0)),
+        places::ALPINE => ((-16.0, -84.0), (-1.0, -69.0)),
+        _ => ((0.0, -30.0), (0.0, -90.0)),
+    };
     vec![
-        (TrainKind::Hover(x, hover), "HOVER OVER THE PAD AHEAD"),
-        (TrainKind::Gate(x, ring), "FLY THROUGH THE RING AHEAD"),
+        (TrainKind::Hover(hover.0, hover.1), "HOVER OVER THE PAD AHEAD"),
+        (TrainKind::Gate(ring.0, ring.1), "FLY THROUGH THE RING AHEAD"),
         (TrainKind::Trick, "COMPLETE ONE FLIP"),
     ]
 }

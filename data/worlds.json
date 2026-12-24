@@ -88,20 +88,20 @@
    "Spots_AT_Scree"
   ],
   "challenge_targets": {
-   "ArchHopper": 117.5,
-   "BarnStorm": 83,
-   "BoatLanding": 108,
-   "OuterWard": 99,
-   "ChapelRound": 86.5,
-   "CliffHanger": 72.5,
-   "FirstLight": 67.5,
-   "ForestLane": 78.5,
-   "HamletSlalom": 63,
-   "KeepSpiral": 129,
-   "LakeSkimmer": 123.5,
-   "HighPasture": 127.5,
-   "ShoreTower": 90.5,
-   "YardLoop": 98
+   "ArchHopper": 93.5,
+   "BarnStorm": 94.5,
+   "BoatLanding": 96,
+   "OuterWard": 90,
+   "ChapelRound": 75,
+   "CliffHanger": 66.5,
+   "FirstLight": 58,
+   "ForestLane": 64.5,
+   "HamletSlalom": 52,
+   "KeepSpiral": 142.5,
+   "LakeSkimmer": 112.5,
+   "HighPasture": 124,
+   "ShoreTower": 106,
+   "YardLoop": 86
   }
  },
  {
