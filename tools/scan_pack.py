@@ -52,7 +52,10 @@ def main():
         wide = soft(y, 90)
         r = y / (wide * (1 - keep) + y.mean() * keep)
         r = 1 + (r / r.mean() - 1) * k
-        px = np.stack([np.clip(r * 0.5, 0, 1), n[..., 0], n[..., 1]], -1)
+        # a picture that leans as a whole would be dark wherever it lies
+        s = n[..., :2] - n[..., :2].mean((0, 1))
+        s *= min(1.0, 0.165 / np.hypot(s[..., 0], s[..., 1]).mean()) if name in ("gravel_ground_01", "forrest_ground_01") else 1.0
+        px = np.stack([np.clip(r * 0.5, 0, 1), np.clip(0.5 + s[..., 0], 0, 1), np.clip(0.5 + s[..., 1], 0, 1)], -1)
         p = f"{out}/{name}.jpg"
         Image.fromarray((px * 255 + 0.5).astype(np.uint8)).save(p, quality=72, subsampling=0, optimize=True)
         total += os.path.getsize(p)
