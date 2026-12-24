@@ -6,6 +6,8 @@
 // Everything is placed by world position and fades before it could shimmer.
 float lt_foot = -1.0;
 float lt_edge = 0.0;
+// share of the usual distance on the default step, for places with much in view
+float lt_reach = 1.0;
 // what lt_open said, so lt_shade does not ask again
 float lt_seen = -1.0;
 
@@ -31,7 +33,7 @@ float lt_clear(vec3 P) {
 
 void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 N0, vec3 P, float d, float how) {
     // the default step looks less far
-    float far = LtLevel < 1.5 ? (abs(N0.y) < 0.7 ? 45.0 : 34.0) : 130.0;
+    float far = LtLevel < 1.5 ? (abs(N0.y) < 0.7 ? 45.0 : 34.0) * lt_reach : 130.0;
     if (LtHasMat < 0.5 || d > far || how <= 0.0) return;
     float k = min(how, 2.0) * (1.0 - smoothstep(far * 0.5, far, d));
     float dim = far * 0.55;

@@ -887,7 +887,11 @@ impl Build {
             let row = [-1.0f32, 0.0, 1.0].map(|e| {
                 let q = pts[k] + side * e;
                 let up = Vec3::new(y(q.x - 1.0, q.y) - y(q.x + 1.0, q.y), 2.0, y(q.x, q.y - 1.0) - y(q.x, q.y + 1.0)).normalize();
-                self.vert(Vec3::new(q.x, y(q.x, q.y), q.y), up, uv(s, e), m)
+                let i = self.vert(Vec3::new(q.x, y(q.x, q.y), q.y), up, uv(s, e), m);
+                // for the light: how wide it is, and how far in from its edge
+                self.v[i as usize].color[2] = (width * 0.5 / 8.0 * 255.0).clamp(1.0, 250.0) as u8;
+                self.v[i as usize].color[3] = if e == 0.0 { 255 } else { 0 };
+                i
             });
             if let Some(l) = last {
                 for e in 0..2 {

@@ -69,7 +69,7 @@ pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
             assert!(fs.contains(a), "the shader has the old ground");
             fs = fs.replace(a, &format!("{b}{a}"));
         }
-        for (a, b) in BRICKS.into_iter().chain(NOISES) {
+        for (a, b) in BRICKS.into_iter().chain(NOISES).chain(GROUNDS) {
             assert!(fs.contains(a), "the shader has the old lines");
             fs = fs.replace(a, b);
         }
@@ -114,13 +114,22 @@ const BRICKS: [(&str, &str); 4] = [
     ("c = mix(c, vec3(0.60, 0.55, 0.50), joint * 0.65);", ""),
 ];
 
+/// What the ending wants to know of the ruin: where plaster has come off.
+#[cfg(not(target_arch = "wasm32"))]
+const GROUNDS: [(&str, &str); 3] = [
+    ("    float lt_brick = 0.0;\n", "    float lt_brick = 0.0;\n    float lt_coat = 1.0;\n"),
+    ("        vec2 b = blocks(uv, vec2(0.25, 0.083), d * 2.0);\n        vec3 brick = mix(vec3(0.40, 0.23, 0.16), vec3(0.66, 0.44, 0.31), b.x * 0.6 + fine.w * 0.4);\n        brick = mix(brick, vec3(0.55, 0.51, 0.45), b.y * 0.8);\n", "        vec3 brick = mix(vec3(0.40, 0.23, 0.16), vec3(0.62, 0.40, 0.28), fine.w);\n"),
+    ("        c = mix(brick, coat, smoothstep(0.40, 0.47, nz(uv * 0.037 + 0.2).x * 0.7 + nz(uv * 0.17).y * 0.3));\n", "        lt_coat = nz(uv * 0.037 + 0.2).x * 0.7 + nz(uv * 0.17).y * 0.3 + (nz(uv * 0.61).z - 0.5) * 0.07;\n        c = mix(brick, coat, smoothstep(0.430, 0.438, lt_coat));\n        lt_brick = step(lt_coat, 0.434);\n"),
+];
+
 /// The finest painted noise, three reads on a wall: a scan has its place now.
 /// Straight walls take the next one from their own side only.
 #[cfg(not(target_arch = "wasm32"))]
-const NOISES: [(&str, &str); 4] = [
+const NOISES: [(&str, &str); 5] = [
+    ("bool level = Cfg.x > 3.5 &&", "bool level = Cfg.x > 2.5 &&"),
     ("    if (level) grit = mix(grit, nz(wpos.xz * 1.13), close);\n", ""),
     ("    else grit = mix(grit, TRI(1.13, 0.0), close);\n", ""),
-    ("        fine = TRI(0.21, 0.0);\n", "        bool plain = Cfg.x > 3.5 && mat > 0.5;\n        vec2 own = A.y > 0.7 ? wpos.xz : A.x > A.z ? wpos.zy : wpos.xy;\n        fine = plain ? nz(own * 0.21) : TRI(0.21, 0.0);\n"),
+    ("        fine = TRI(0.21, 0.0);\n", "        bool plain = Cfg.x > 2.5 && mat > 0.5;\n        vec2 own = A.y > 0.7 ? wpos.xz : A.x > A.z ? wpos.zy : wpos.xy;\n        fine = plain ? nz(own * 0.21) : TRI(0.21, 0.0);\n"),
     ("        mid = TRI(0.043, 0.3);\n", "        mid = plain ? nz(own * 0.043 + 0.3) : TRI(0.043, 0.3);\n"),
 ];
 
@@ -540,6 +549,7 @@ impl Lit {
         let fill = match s.pal.world.as_str() {
             "Forges" => grey * 1.15,
             "CementFactory" => grey * 0.55,
+            crate::places::RUDERSDORF => grey * 0.50,
             _ => l.amb * 0.20,
         };
         // an open sea far from the start mirrors no trees
