@@ -16,6 +16,7 @@ mod landwasser;
 mod petra;
 mod props;
 mod quarry;
+mod quarry_look;
 mod rudersdorf;
 mod ruin;
 
@@ -41,7 +42,7 @@ const CHUNK_CELLS: usize = 64;
 
 // ---- noise ----
 
-fn hash3(x: i32, y: i32, z: i32) -> f32 {
+pub fn hash3(x: i32, y: i32, z: i32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
     h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
     h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
@@ -60,7 +61,7 @@ fn noise3(p: Vec3) -> f32 {
     2.0 * l(l(row(y, z), row(y + 1, z), t.y), l(row(y, z + 1), row(y + 1, z + 1), t.y), t.z) - 1.0
 }
 
-fn noise2(x: f32, z: f32, seed: f32) -> f32 {
+pub fn noise2(x: f32, z: f32, seed: f32) -> f32 {
     noise3(Vec3::new(x, seed * 7.31 + 0.5, z))
 }
 
@@ -339,7 +340,7 @@ impl Relief {
 }
 
 /// Work through `items` on all cores; in the browser one after the other.
-fn spread<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub fn spread<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     #[cfg(target_arch = "wasm32")]
     return items.iter().map(f).collect();
     #[cfg(not(target_arch = "wasm32"))]
@@ -654,7 +655,7 @@ fn ray_triangle(o: Vec3, d: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
     (u >= -1e-5 && v >= -1e-5 && u + v <= 1.0001).then_some(t)
 }
 
-fn closest_on_triangle(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
+pub fn closest_on_triangle(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 {
@@ -1244,6 +1245,7 @@ impl Place {
             2 => petra::plan(),
             3 => rudersdorf::plan(),
             4 => campus::plan(),
+            _ if look::on() => quarry_look::plan(),
             _ => quarry::plan(),
         };
         Place::build(kind, plan)
@@ -3057,6 +3059,9 @@ impl Field {
     }
 
     pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
+        if look::on() && with(|p| WORLDS[p.kind] == QUARRY) == Some(true) && look::draw(cam, reach, l, &sees) {
+            return true;
+        }
         let Some(p) = ACTIVE.with(|a| a.borrow().clone()) else {
             if self.key.take().is_some() {
                 self.parts.clear();

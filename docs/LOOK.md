@@ -1,0 +1,41 @@
+# The modern look
+
+A look test for remade maps: scanned materials, light worked out from the real
+shapes, things built in detail. It is behind `TRYP_LOOK=1` and then takes the
+place of Quarry Valley; everything else is as it was.
+
+- `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
+  from a picture taken from the air, the stones and blades from the scans.
+- `src/look/kit.rs`: parts to build with (bevelled boxes, steel sections, walls
+  with real openings). Every thing says what it touches.
+- `src/look/parts.rs`: belts, machines, wagons, small buildings, plants.
+- `src/look/shade.rs`: a picture of what the sun sees, and the share of open
+  sky for every corner and every 25 cm of the ground, made when the map loads.
+- `src/look/check.rs`: `faults` finds things that cut into each other, belts
+  through closed walls, faces in one plane, things in the air, sunk into the
+  ground or inside out. It works for any map built with the kit; the test
+  `built_well` runs it on this one.
+- `src/places/quarry_look.rs`: the works themselves.
+- `tools/look_data.py`, `tools/look_assets.py`: make the files in
+  `data/places/Quarry_look*` and `assets/look/`.
+
+The place is modelled on a real stone quarry at the foot of a mountain. It is
+not meant to be a likeness of the firm that runs it, and shows no names.
+
+## Sources and licences
+
+| Data | Used for | Licence | Credit |
+| --- | --- | --- | --- |
+| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swisstopo | relief, places and sizes of what stands there, trees, colour of the ground | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo, data changed |
+| Copernicus GLO-30 | the mountains around | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see [PLACES.md](PLACES.md) |
+
+Scans of [Poly Haven](https://polyhaven.com/license), changed:
+
+| Used for | Scans | Licence |
+| --- | --- | --- |
+| ground | [gravel_stones](https://polyhaven.com/a/gravel_stones), [brown_mud_rocks_01](https://polyhaven.com/a/brown_mud_rocks_01), [leafy_grass](https://polyhaven.com/a/leafy_grass), [rock_face_03](https://polyhaven.com/a/rock_face_03), [asphalt_02](https://polyhaven.com/a/asphalt_02) | CC0 1.0 |
+| walls and steel | [concrete_wall_009](https://polyhaven.com/a/concrete_wall_009), [box_profile_metal_sheet](https://polyhaven.com/a/box_profile_metal_sheet), [rusty_metal_04](https://polyhaven.com/a/rusty_metal_04) | CC0 1.0 |
+| leaves, grass and weeds | [tree_small_02](https://polyhaven.com/a/tree_small_02), [island_tree_01](https://polyhaven.com/a/island_tree_01), [shrub_04](https://polyhaven.com/a/shrub_04), [shrub_03](https://polyhaven.com/a/shrub_03), [nettle_plant](https://polyhaven.com/a/nettle_plant), [weed_plant_02](https://polyhaven.com/a/weed_plant_02), [grass_medium_01](https://polyhaven.com/a/grass_medium_01), [grass_medium_02](https://polyhaven.com/a/grass_medium_02), [dandelion_01](https://polyhaven.com/a/dandelion_01) | CC0 1.0 |
+| things | [boulder_01](https://polyhaven.com/a/boulder_01), [namaqualand_boulder_03](https://polyhaven.com/a/namaqualand_boulder_03), [barrel_03](https://polyhaven.com/a/barrel_03), [old_tyre](https://polyhaven.com/a/old_tyre), [concrete_road_barrier_02](https://polyhaven.com/a/concrete_road_barrier_02), [concrete_road_barrier](https://polyhaven.com/a/concrete_road_barrier), [utility_box_02](https://polyhaven.com/a/utility_box_02), [small_lpg_tank](https://polyhaven.com/a/small_lpg_tank) | CC0 1.0 |
+
+Buildings, belts, machines and wagons are made in code for this game.

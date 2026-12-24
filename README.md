@@ -28,7 +28,8 @@ Federal Office of Topography swisstopo; IGN – LiDAR HD (Licence Ouverte 2.0);
 © GeoBasis-DE / LGB, dl-de/by-2-0, data changed;
 Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
-reserved. Details in [docs/PLACES.md](docs/PLACES.md).
+reserved. Details in [docs/PLACES.md](docs/PLACES.md) and, for the scanned
+materials (CC0) of the look test `TRYP_LOOK=1`, [docs/LOOK.md](docs/LOOK.md).
 
 ## Download (Linux x86_64)
 

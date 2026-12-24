@@ -1,0 +1,253 @@
+#version 100
+precision highp float;
+varying vec2 uv;
+varying vec4 color;
+varying vec3 wpos;
+varying vec4 v_nrm;
+// colour of the material, its normal (rg) and roughness (b)
+uniform sampler2D Texture;
+#if !defined(GROUND) && !defined(FARGROUND)
+uniform sampler2D Nrm;
+#endif
+// depth of what the sun sees: two dots beside each other in rg and ba
+uniform sampler2D Shade;
+uniform vec3 CamPos;
+uniform vec3 FogColor;
+uniform vec2 FogRange;
+uniform vec3 SunDir;
+uniform vec3 SunColor;
+// across, up and along the sunbeams; w: where its picture begins
+uniform vec4 SunS;
+uniform vec4 SunT;
+uniform vec4 SunD;
+// night, time, dots of the shadow picture
+uniform vec4 Cfg;
+#ifdef FARGROUND
+uniform sampler2D TexB;
+#endif
+#ifdef GROUND
+// colour from the air with the open sky in a; the second material (as the
+// first one: brightness, normal, roughness)
+uniform sampler2D Map;
+uniform sampler2D TexB;
+// low corner and size of the map, mean brightness of both materials
+uniform vec4 Area;
+uniform vec4 Mean;
+#endif
+
+float sunlit(vec3 p) {
+    vec2 g = vec2(dot(p, SunS.xyz) + SunS.w, dot(p, SunT.xyz) + SunT.w);
+    if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) return -1.0;
+    float z = dot(p, SunD.xyz) + SunD.w;
+    g -= 0.5;
+    vec2 f = fract(g);
+    g = floor(g) + 0.5;
+#if defined(LOW) || defined(FLAT)
+    vec4 a = texture2D(Shade, (g + vec2(0.0, step(0.5, f.y))) / Cfg.z);
+    vec2 h = vec2(a.x * 255.0 + a.y, a.z * 255.0 + a.w);
+    vec2 l = step(h, vec2(z + 0.08));
+    return mix(l.x, l.y, f.x);
+#else
+    vec4 a = texture2D(Shade, g / Cfg.z);
+    vec4 b = texture2D(Shade, (g + vec2(0.0, 1.0)) / Cfg.z);
+    vec4 h = vec4(a.x * 255.0 + a.y, a.z * 255.0 + a.w, b.x * 255.0 + b.y, b.z * 255.0 + b.w);
+    vec4 l = clamp((vec4(z) - h) * 6.0 + 1.0, 0.0, 1.0);
+    return mix(mix(l.x, l.y, f.x), mix(l.z, l.w, f.x), f.y);
+#endif
+}
+
+vec3 lin(vec3 c) { return c * c; }
+
+void main() {
+    vec3 view = wpos - CamPos;
+    float d = length(view);
+    vec3 V = -view / max(d, 0.001);
+    vec3 N = normalize(v_nrm.xyz);
+    vec3 L = SunDir;
+    vec3 c;
+    vec2 bend = vec2(0.0);
+    float rough = 0.9;
+    float sky = color.a;
+    float metal = 0.0;
+    float close = clamp(1.4 - d / 110.0, 0.0, 1.0);
+    vec3 T = abs(N.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : normalize(vec3(N.z, 0.0, -N.x));
+
+#ifdef PROPS
+    c = lin(texture2D(Texture, uv).rgb) * color.rgb * 1.15;
+    rough = texture2D(Nrm, uv).b;
+#endif
+
+#ifdef GLASS
+    c = vec3(0.012, 0.016, 0.017) + 0.05 * color.rgb * texture2D(Nrm, uv * 0.31).b;
+    rough = 0.08 + 0.25 * texture2D(Nrm, uv * 0.13).b;
+#endif
+
+#ifdef SOLID
+    vec4 n = texture2D(Nrm, uv * SCALE);
+    vec3 t = texture2D(Texture, uv * SCALE).rgb;
+    // the same cloth in another size, so no spot comes back in rows
+    vec4 big = texture2D(Nrm, uv * SCALE * 0.137 + 0.31);
+    bend = (n.xy - 0.5) * 2.0;
+    rough = n.b;
+    float foot = v_nrm.w;
+#ifdef METAL
+    // paint, and rust where it wore off: at the edges and in old scratches
+    float rust = smoothstep(0.0, 0.05, t.r - t.b + foot * 0.30 - 0.30 + (big.b - 0.7) * 0.25);
+    vec3 paint = lin(color.rgb) * (0.70 + 0.40 * big.b) * (0.92 + 0.5 * (t.g - 0.25));
+    c = mix(paint, lin(t) * vec3(1.35, 1.15, 1.05), rust);
+    rough = mix(0.42 + 0.25 * big.b, 0.9, rust);
+    bend *= 0.35 + 0.65 * rust;
+#else
+    c = lin(t / MEAN) * lin(color.rgb);
+    // rain runs down in stripes, dust of the yard splashes up
+    vec4 run = texture2D(Nrm, vec2(uv.x * 0.31, uv.y * 0.017 + 0.4));
+    float wall = 1.0 - smoothstep(0.35, 0.7, abs(N.y));
+    float dirt = smoothstep(RUN, RUN + 0.16, run.b + (big.b - 0.6) * 0.5) * STREAK * wall;
+    c *= mix(vec3(1.0), vec3(0.36, 0.30, 0.23), dirt);
+    float dust = exp(-max(foot, 0.0) * 1.1) * (0.45 + 0.75 * big.b) * wall;
+    // what lies flat collects it
+    dust = max(dust, smoothstep(0.7, 0.95, N.y) * (0.25 + 0.5 * big.b));
+    c = mix(c, vec3(0.255, 0.215, 0.165) * (0.7 + 0.5 * n.b), clamp(dust * DUST, 0.0, 0.85));
+    rough = mix(rough, 0.95, clamp(dust, 0.0, 1.0));
+#endif
+#endif
+
+#ifdef GROUND
+    vec2 q = wpos.xz;
+    vec4 g = texture2D(Map, (q - Area.xy) / Area.z);
+    vec3 air = lin(g.rgb) * 0.56;
+    sky = g.a;
+    // large spots, worked out for every corner
+    float far = color.r;
+    float w = color.a;
+    T = vec3(1.0, 0.0, 0.0);
+#ifdef CLIFF
+    // seen from the side the wall faces
+    vec2 pa = vec2(mix(q.x, q.y, step(abs(N.z), abs(N.x))), -wpos.y);
+    // beds of stone: larger and tilted
+    pa = vec2(pa.x + pa.y * 0.18, pa.y - pa.x * 0.18) * 0.19;
+    vec4 m = texture2D(TexB, pa * 0.23 + 0.4);
+    vec2 nb = (m.gb - 0.5) * 1.6;
+#ifndef FLAT
+    vec4 m2 = texture2D(TexB, pa);
+    nb += (m2.gb - 0.5) * 2.0 * close;
+    m.r = m2.r * (0.45 + 0.55 * m.r / 0.4);
+#endif
+    if (N.y < 0.8) T = normalize(vec3(N.z, 0.0, -N.x) + 0.0001);
+    w = smoothstep(0.16, 0.40, 1.0 - N.y + (m.r - 0.4) * 0.5) * w;
+#else
+    vec4 m = texture2D(TexB, q * Mean.w);
+    vec2 nb = (m.gb - 0.5) * 2.0;
+#endif
+    float det = m.r * m.r / Mean.y;
+#ifdef FLAT
+    // far off only one of the two is looked at
+    w = smoothstep(0.30, 0.70, w + (far - 0.5) * 0.5);
+#ifdef CLIFF
+    bend = nb * w;
+#endif
+#else
+    bend = nb;
+    rough = m.a;
+#ifndef ONE
+    vec4 k = texture2D(Texture, q * Mean.z);
+    float da = k.r * k.r / Mean.x;
+#ifndef CLIFF
+    w = smoothstep(0.30, 0.70, w + (det - da) * 0.10 + (far - 0.5) * 0.5);
+#endif
+    det = mix(da, det, w);
+    bend = mix((k.gb - 0.5) * 2.0, nb, w);
+    rough = mix(k.a, m.a, w);
+#endif
+#endif
+    float fade = 0.35 + 0.65 * close;
+#ifdef TURF
+    // blades shade each other
+    air *= mix(vec3(1.0), vec3(0.70, 0.66, 0.62), w);
+#endif
+    // the scan's brightness and some of its colour; what lies deep is browner
+    vec3 hue = mix(vec3(1.142, 0.976, 0.803), vec3(1.071, 0.993, 0.884), clamp(det, 0.0, 1.0));
+#ifdef ONLYDIRT
+    c = air * mix(vec3(1.0), det * hue, fade) * (0.70 + 0.55 * far);
+#else
+    c = air * mix(vec3(1.0), det * mix(hue, HUE, w), fade) * (0.70 + 0.55 * far);
+#endif
+#ifndef CLIFF
+    bend *= fade;
+#endif
+#ifndef DRY
+    // puddles and wet ground where the yard dips
+    float wet = color.b;
+    c *= 1.0 - 0.5 * wet;
+    float pool = smoothstep(0.42, 0.92, wet + (0.45 - m.r) * 0.6 + (far - 0.5) * 0.5);
+    rough = mix(rough, 0.05, pool);
+    bend *= 1.0 - pool;
+    c = mix(c, vec3(0.055, 0.048, 0.038), pool * 0.7);
+#endif
+#endif
+
+#ifdef FARGROUND
+    vec4 g = texture2D(Texture, (wpos.xz - vec2(-1024.0, -528.0)) / 2048.0);
+    c = lin(mix(color.rgb, g.rgb, v_nrm.w)) * 0.50;
+    // beds of stone where it is steep, loose stones where it isn't
+    vec3 A = abs(N);
+    float steep = smoothstep(0.95, 0.82, N.y);
+    vec2 pa = vec2(mix(wpos.x, wpos.z, step(A.z, A.x)), -wpos.y);
+    pa = vec2(pa.x + pa.y * 0.18, pa.y - pa.x * 0.18);
+    vec4 n = texture2D(TexB, mix(wpos.xz * 0.23, pa * 0.043, steep));
+    float st = n.r * n.r / 0.150;
+    c *= mix(1.0, st * (0.6 + texture2D(TexB, mix(wpos.zx * 0.0063, pa * 0.0083, steep)).r), 0.9);
+    // the picture is smeared where it was seen from the side
+    c = mix(c, vec3(0.115, 0.11, 0.095) * st, 0.55 * smoothstep(0.80, 0.60, N.y));
+    bend = (n.gb - 0.5) * 1.4 * clamp(1.3 - d / 900.0, 0.0, 1.0);
+    T = vec3(1.0, 0.0, 0.0);
+#endif
+
+    vec3 B = cross(N, T);
+    vec3 M = normalize(N + (T * bend.x + B * bend.y) * close * BUMP);
+#ifdef FARGROUND
+    float open = 1.0;
+#else
+    float open = sunlit(wpos + N * (0.05 + d * 0.0006));
+    if (open < 0.0) open = 1.0;
+#endif
+    float day = 1.0 - Cfg.x * 0.93;
+    float ndl = dot(M, L);
+    float face = smoothstep(-0.02, 0.10, dot(N, L));
+    float lit = max(ndl, 0.0);
+    vec3 sunc = lin(SunColor) * vec3(1.0, 0.955, 0.87) * 2.15 * day;
+    vec3 blue = vec3(0.30, 0.42, 0.62) * mix(vec3(1.0), lin(FogColor) * 1.6, 0.4) * (0.13 + 0.87 * day);
+    // light from above, and thrown back by the pale yard
+    vec3 amb = mix(vec3(0.20, 0.175, 0.145) * (0.1 + 0.9 * day), blue * 1.12, M.y * 0.5 + 0.5);
+    amb *= 0.05 + 0.95 * sky * (0.45 + 0.55 * sky);
+    vec3 col = c * (sunc * lit * open * face + amb);
+#if !defined(FLAT) && !defined(DRY)
+    vec3 H = normalize(L + V);
+    float a2 = rough * rough;
+    a2 = max(a2 * a2, 0.0012);
+    float nh = max(dot(M, H), 0.0);
+    float den = nh * nh * (a2 - 1.0) + 1.0;
+    float fr = 0.04 + 0.96 * pow(1.0 - max(dot(M, V), 0.0), 5.0) * (1.0 - rough * 0.85);
+    col += sunc * lit * open * face * min(a2 / (den * den) * 0.045, 6.0);
+    vec3 R = reflect(-V, M);
+    vec3 env = mix(vec3(0.20, 0.18, 0.15), mix(lin(FogColor), blue * 1.3, clamp(R.y * 1.6, 0.0, 1.0)), smoothstep(-0.12, 0.10, R.y)) * day;
+    col += env * fr * (1.0 - rough) * (1.0 - rough) * sky * REFL;
+#ifdef GROUND
+    col += env * vec3(0.92, 0.93, 0.95) * fr * pool * 0.9;
+#endif
+#endif
+#ifdef GLASS
+    // somebody works late
+    col += vec3(1.0, 0.62, 0.26) * Cfg.x * step(0.5, color.b) * 0.8;
+#endif
+    // film curve, then to the screen's scale
+    col *= 0.92;
+    col = clamp(col * (2.51 * col + 0.03) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
+    col = sqrt(col);
+    float mist = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
+    mist = 1.0 - (1.0 - mist) * (1.0 - mist);
+    float toward = max(dot(-V, L), 0.0);
+    toward *= toward;
+    vec3 fog = mix(FogColor, mix(FogColor, SunColor, 0.42), toward * toward * 0.5 * day);
+    gl_FragColor = vec4(mix(col, fog, mist * 0.95), 1.0);
+}
