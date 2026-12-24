@@ -18,8 +18,8 @@ impl Page {
     pub fn draw_mark(&self, _x: f32, _y: f32) {}
     pub fn open(&mut self) {}
     pub fn quit(&self) {}
-    pub fn input(&mut self, _pad: u32, _busy: Option<&str>) -> Act {
+    pub fn input(&mut self, _pad: u32, _ends: bool) -> Act {
         Act::None
     }
-    pub fn draw(&mut self, _busy: Option<&str>) {}
+    pub fn draw(&mut self, _ends: Option<&str>) {}
 }

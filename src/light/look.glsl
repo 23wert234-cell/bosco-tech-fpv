@@ -1,0 +1,46 @@
+    // the old light ends here; see light.rs
+    vec3 E = -V;
+#ifdef FARGROUND
+    sky = 1.0;
+#endif
+    // the open sky was worked out beforehand, finer than from above
+    lt_seen = sky;
+    lt_soak = 0.6;
+#ifdef WEAR
+#ifdef SOLID
+    lt_foot = max(foot, 0.0);
+    lt_wear(WEAR, c, M, rough, N, wpos, d, 1.4);
+#else
+    // where two materials meet, neither
+    float mine = w > 0.5 ? WEAR : LT_GRAVEL;
+    float how = mine == LT_WILD ? 0.6 : 1.5;
+#ifndef DRY
+#ifndef FLAT
+    how *= 1.0 - pool;
+#endif
+#endif
+    if (d < 130.0) lt_wear(mine, c, M, rough, N, wpos, d, WEAR == LT_GRAVEL ? how : how * min(abs(w - 0.5) * 4.0, 1.0));
+#endif
+#endif
+#if defined(FLAT)
+    // far off: sun, shade and air
+    float nl = max(dot(M, LtDir), 0.0) * smoothstep(0.0, 0.10, dot(N, LtDir));
+    if (nl > 0.0) nl *= LtLevel < 1.5 ? lt_sun1(wpos + (N + LtDir) * (0.10 + d * 0.005)) : lt_sun(wpos, N);
+    float up = 0.5 + 0.5 * M.y;
+    vec3 lit = c * (LtAmb * (up * sky) + LtGnd * (1.0 - up) + LtV[21].rgb * (1.0 - sky) + LtSun * nl);
+#ifdef WET
+    lit += lt_sky(reflect(E, N)) * ((0.02 + 0.98 * pow(1.0 - max(V.y, 0.0), 5.0)) * pool);
+#endif
+#else
+#ifdef GLASS
+    vec3 lit = lt_shade(c, N, N, wpos, E, 0.08, 0.08, 1.0);
+    // somebody works late
+    lit += vec3(1.0, 0.45, 0.10) * (LtNight * step(0.5, color.b) * 0.8 / LtExpo);
+#else
+    vec3 lit = lt_shade(c, N, M, wpos, E, rough, 0.04, 1.0);
+#endif
+#endif
+    float mist = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
+    mist = max((1.0 - (1.0 - mist) * (1.0 - mist)) * 0.95, 0.05 * min(d / 420.0, 1.0));
+    gl_FragColor = vec4(lt_view(lt_air(lit, E, mist)), 1.0);
+}

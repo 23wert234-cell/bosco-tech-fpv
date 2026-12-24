@@ -29,7 +29,7 @@ fn loose(world: &str) -> f32 {
         places::PETRA => 0.8,
         "Luminy" => 0.9,
         places::QUARRY | "SanCarlo" | "IronMine" => 0.6,
-        "Forges" | "OderTwins" | "ChinaRace" => 0.4,
+        "Forges" | places::ODER | "ChinaRace" => 0.4,
         places::LANDWASSER => 0.3,
         // pebbles
         places::ETRETAT => 0.1,

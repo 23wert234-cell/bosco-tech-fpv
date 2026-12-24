@@ -145,6 +145,9 @@ impl Profile {
     }
 
     pub fn save(&self) {
+        if crate::light::benching() {
+            return;
+        }
         if let Ok(js) = serde_json::to_string(self) {
             let _ = data_paths("multiplayer.json").iter().any(|p| std::fs::write(p, &js).is_ok());
         }
@@ -1365,6 +1368,21 @@ impl NetClient {
 
     /// The other aircraft, larger than life and with a light above them, so
     /// that they can be seen from afar; inside the 3D pass.
+    /// The aircraft nearest to `eye` and their radius, for their shadows.
+    pub fn flyers(&self, eye: Vec3) -> Vec<(Vec3, f32)> {
+        let mut all: Vec<(Vec3, f32)> = self
+            .peers
+            .values()
+            .filter_map(|p| {
+                let wide = if is_wing(p.class) { crate::wing::wing(p.class).span * 0.30 } else { 0.17 };
+                p.now.map(|n| (n.pos, wide * DRONE_SPECS[p.class].vis_scale.max(1.0) * PEER_SCALE))
+            })
+            .collect();
+        all.sort_by(|a, b| a.0.distance_squared(eye).total_cmp(&b.0.distance_squared(eye)));
+        all.truncate(5);
+        all
+    }
+
     pub fn draw_peers(&mut self, eye: Vec3, me: Vec3, night: bool) {
         let mut fresh = 1;
         let pulse = 0.5 + 0.5 * (get_time() as f32 * 5.0).sin();
@@ -1820,10 +1838,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dogfight_menu_leaves_out_the_campus() {
+    fn dogfight_menu_leaves_out_the_peaceful_maps() {
         let maps = Profile::arenas();
-        assert_eq!(maps.len(), crate::local::MAPS.len() - 1);
-        assert!(!maps.contains(&"CollegeCampus") && crate::local::MAPS.contains(&"CollegeCampus"));
+        assert_eq!(maps.len(), crate::local::MAPS.len() - crate::local::PEACEFUL.len());
+        assert!(crate::local::PEACEFUL.iter().all(|m| !maps.contains(m) && crate::local::MAPS.contains(m)));
     }
 
     #[test]

@@ -9,8 +9,10 @@ uniform sampler2D Texture;
 #if !defined(GROUND) && !defined(FARGROUND)
 uniform sampler2D Nrm;
 #endif
+#ifndef LIT
 // depth of what the sun sees: two dots beside each other in rg and ba
 uniform sampler2D Shade;
+#endif
 uniform vec3 CamPos;
 uniform vec3 FogColor;
 uniform vec2 FogRange;
@@ -58,7 +60,9 @@ uniform vec4 Area;
 uniform vec4 Mean;
 #endif
 
-#ifdef RICH
+// (with the light of light.rs, LIT, everything from `face` on is another, see
+// light/look.glsl)
+#if defined(RICH) && !defined(LIT)
 // what stands around the yard, four sides of a box beside each other, sharp
 // and below it soft (tools/look_env.py)
 uniform sampler2D Env;
@@ -75,6 +79,7 @@ vec3 around(vec3 R, float soft) {
 }
 #endif
 
+#ifndef LIT
 #if defined(SOFT) && !defined(FLAT)
 // how much of the sun's disc is seen: the higher above what throws the
 // shadow, the softer its edge
@@ -148,6 +153,7 @@ float sunlit(vec3 p) {
     return hard;
 #endif
 }
+#endif
 
 vec3 lin(vec3 c) { return c * c; }
 
@@ -209,6 +215,10 @@ void main() {
 #endif
     c *= mix(vec3(1.0), vec3(0.36, 0.30, 0.23), dirt);
     float dust = exp(-max(foot, 0.0) * 1.1) * (0.45 + 0.75 * big.b) * wall;
+#if defined(LIT) && defined(WEAR)
+    // near by lt_wear sees to it
+    dust *= smoothstep(0.5, 1.0, d / (LtLevel < 1.5 ? 45.0 : 130.0));
+#endif
     // what lies flat collects it
     dust = max(dust, smoothstep(0.7, 0.95, N.y) * (0.25 + 0.5 * big.b));
     c = mix(c, vec3(0.255, 0.215, 0.165) * (0.7 + 0.5 * n.b), clamp(dust * DUST, 0.0, 0.85));
