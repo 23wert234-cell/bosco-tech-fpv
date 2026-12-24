@@ -136,29 +136,29 @@ Path | Status | Evidence and use
 `assets/models/whoop75_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/xclass.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/xclass_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
-`assets/previews/Alizol.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/AlpineRide.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/BlockWorld.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/CementFactory.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/ChinaRace.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/CollegeCampus.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/DesertLostTemple.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/Alizol.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/AlpineRide.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/BlockWorld.jpg` | own render; project block world | maps.rs; tools/render_maps.sh
+`assets/previews/CementFactory.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/ChinaRace.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/CollegeCampus.jpg` | own render; check school permission and survey credits | maps.rs; tools/render_maps.sh
+`assets/previews/DesertLostTemple.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/Etretat.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Fjordland.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/Forges.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/IronMine.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/Forges.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/IronMine.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/Landwasser.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/Luminy.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/MegaBando.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/OderTwins.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/Luminy.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/MegaBando.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/OderTwins.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/ParisSeine.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Petra.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/QuarryValley.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/QuarryValley.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/RudersdorfWorks.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/SanCarlo.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/SpecialBeef.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/Stadium.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/WinterMood.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/SanCarlo.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/SpecialBeef.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/Stadium.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/WinterMood.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/snow_road.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/surface/brick.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Bricks097
 `assets/surface/concrete.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Concrete036
@@ -216,9 +216,9 @@ Path | Status | Evidence and use
 `data/places/CollegeCampus.hgt` | free licence: USGS public domain / project artwork | places.rs scenery; PLACES.md
 `data/places/CollegeCampus.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/CollegeCampus_emblem.png` | unclear: school permission, verify commercial scope | places.rs scenery; PLACES.md
-`data/places/CollegeCampus_far.hgt` | free licence: USGS public domain / project artwork | places.rs scenery; PLACES.md
+`data/places/CollegeCampus_far.hgt` | unclear: check USGS vs Copernicus DEM for far field | places.rs scenery; PLACES.md
 `data/places/CollegeCampus_near.hgt` | free licence: USGS public domain / project artwork | places.rs scenery; PLACES.md
-`data/places/CollegeCampus_signs.png` | free licence: USGS public domain / project artwork | places.rs scenery; PLACES.md
+`data/places/CollegeCampus_signs.png` | own artwork, DejaVu Sans and Serif lettering | places.rs scenery; PLACES.md
 `data/places/Etretat.hgt` | free licence: Etalab 2.0 | places.rs scenery; PLACES.md
 `data/places/Etretat.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/Etretat_far.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
@@ -228,7 +228,7 @@ Path | Status | Evidence and use
 `data/places/ParisSeine.hgt` | free licence: Etalab 2.0 | places.rs scenery; PLACES.md
 `data/places/ParisSeine.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/ParisSeine_far.hgt` | free licence: Etalab 2.0 | places.rs scenery; PLACES.md
-`data/places/ParisSeine_far.png` | free licence: Etalab 2.0 | places.rs scenery; PLACES.md
+`data/places/ParisSeine_far.png` | free licence: Etalab 2.0 + ODbL 1.0 (IGN water, OSM vegetation; tools/places_data.py) | places.rs scenery; PLACES.md
 `data/places/Petra.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
 `data/places/Petra.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/Petra_far.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
