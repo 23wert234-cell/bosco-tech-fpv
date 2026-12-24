@@ -97,14 +97,19 @@ cores, 24 December 2026:
 | | LOW | MEDIUM | HIGH | ULTRA |
 |---|---|---|---|---|
 | campus | 2.76 | 3.49 | 5.25 | 5.47 |
-| Rudersdorf | 2.90 | 3.63 | 5.23 | |
-| Paris | 3.20 | 3.63 | 5.79 | |
-| Landwasser | 2.82 | 3.47 | | |
+| Rudersdorf | 2.93 | 3.69 | 5.23 | |
+| Paris | 3.23 | 3.77 | 5.79 | |
+| Landwasser | 3.17 | 3.71 | | |
+| Petra | 2.56 | 2.97 | | |
+| OderPowerhouse | 2.90 | 3.75 | | |
+| Etretat | 2.36 | 2.80 | | |
+| Fjordland | 2.25 | 2.78 | | |
 | Stadium | 2.20 | 2.77 | | |
 | Alizol | 2.08 | 2.58 | | |
 | CementFactory | 1.92 | 2.36 | | |
 
-These say how the steps compare, not what another card reaches. In a plain test
+(The real places and Fjordland were measured on a busy machine: give or take
+a tenth.) These say how the steps compare, not what another card reaches. In a plain test
 that V100 did 1.8 billion multiply-adds and 90 million texture reads per
 millisecond in a fragment shader, a quarter of what is written on it.
 
@@ -117,10 +122,17 @@ millisecond in a fragment shader, a quarter of what is written on it.
 - `sky` in `light.rs` closes the eye a little over snow and pale rock
   (BlockWorld, Petra); the light under roofs is set beside `soil`.
 - `lt_reach` shortens the distances of MEDIUM where much is in view: 0.60 in
-  Rudersdorf, so walls there end their wear at 27 m and the ground at 20 m.
+  Rudersdorf, so walls there end their wear at 27 m and the ground at 20 m;
+  0.42 by the Oder, 0.75 in Petra.
 - `GROUNDS` in `light.rs` hands the painted ground of a place to `place.glsl`.
   Ribbons carry their half width (blue, 8 m = 1) and how far in a point lies
-  (alpha), for edges that crumble.
+  (alpha), for edges that crumble: the ground below shows through. Roads are
+  therefore meshes of their own, without a shadow (`is_road` in `places.rs`).
+- The worn path of a drawn world says in a normal too short to be one how far
+  across a point lies (`course_ribbon` in `main.rs`).
+- `look` in `places.rs` says whose branches of the shader a place uses; a new
+  place needs an entry or its own, or it gets the ground of Paris.
+- `lt_pool` is where rain stands, `lt_soak` how much a surface drinks.
 - `soil` in `light.rs` says which scan lies on the ground of a drawn world;
   `place.glsl` chooses them for the real places.
 

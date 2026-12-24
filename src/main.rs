@@ -1521,11 +1521,14 @@ fn course_ribbon(
             vec2((cx - w) / tile, z / tile),
             Color::new(g[0], g[1], g[2], 1.0),
         ));
+        // for the light: how far across; too short to be a normal
+        rv.last_mut().unwrap().normal = Vec4::new(-0.25, 0.0, 0.0, 0.0);
         rv.push(Vertex::new2(
             Vec3::new(cx + w, y, z),
             vec2((cx + w) / tile, z / tile),
             Color::new(g[0], g[1], g[2], 1.0),
         ));
+        rv.last_mut().unwrap().normal = Vec4::new(0.25, 0.0, 0.0, 0.0);
         z -= 5.0;
     }
     let k = rv.len() / 2;
