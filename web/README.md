@@ -34,8 +34,9 @@ FLAC/MP3) and wasm-opt make the download smaller.
   [HTTPS](#https). Point the proxy (Caddy,
   nginx, Traefik, or a `cloudflared` tunnel) at `bosco-web` port 8090 for the
   whole site, `/ws` included, and let it pass WebSocket upgrades: the page
-  connects back to `wss://<your host>/ws`, which `bosco-web` forwards to the
-  game servers. With `cloudflared`, a public hostname with service
+  connects back to `wss://<your host>/ws`, which `bosco-web` forwards to
+  `bosco-mp-racing`. That server has a room for every mode, so pilots in the
+  browser meet those who play the downloaded game on port 7777. With `cloudflared`, a public hostname with service
   `http://bosco-web:8080` (same Docker network) or `http://<host>:8090` is
   enough; Cloudflare passes WebSockets through by default. The proxy can
   then reach `bosco-web` while `BOSCO_WEB_BIND` stays on `127.0.0.1`.
