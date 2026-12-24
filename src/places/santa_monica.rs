@@ -7,7 +7,11 @@ use super::paris::{car, ground_of, points, tint, v3, Axis, Canvas, ASPHALT, GRAV
 use super::*;
 use std::collections::HashMap;
 
-const PAD: (Vec2, Vec2) = (vec2(-137.6, 98.0), vec2(-0.116, -0.993));
+const PAD: (Vec2, Vec2) = (vec2(-132.4, 120.0), vec2(-0.116, -0.993));
+
+/// How far a tree has to stand from the line of a course: less than
+/// elsewhere, or the avenues would lose theirs.
+const ROOM: f32 = 5.5;
 
 // ---- the ground ----
 
@@ -32,7 +36,10 @@ fn painted(j: &serde_json::Value, bridges: &[Bridge]) -> Canvas {
         }
     }
     for s in &streets {
-        c.band(&s.2, s.1, ASPHALT);
+        // (walks and drives on the campus are in the picture already)
+        for w in s.2.windows(2).filter(|w| s.0 < 0.5 || !campus((w[0] + w[1]) * 0.5)) {
+            c.band(w, s.1, ASPHALT);
+        }
     }
     // under the bridges runs the freeway, not the street
     for b in bridges {
@@ -40,6 +47,11 @@ fn painted(j: &serde_json::Value, bridges: &[Bridge]) -> Canvas {
     }
     c.soften();
     c
+}
+
+/// On the grounds of the college (`yard` in the shader).
+fn campus(p: Vec2) -> bool {
+    (p - vec2(-15.0, -10.0)).abs().cmplt(vec2(221.0, 176.0)).all()
 }
 
 type Street = (f32, f32, Vec<Vec2>);
@@ -188,6 +200,7 @@ const HALL: i32 = 3;
 const BLANK: i32 = 4;
 const FINS: i32 = 5;
 const SHOP: i32 = 6;
+const GLASS: i32 = 7;
 
 /// One rectangle of a house out of the survey: middle, half sizes, the way
 /// its ridge runs, height of the eaves, rise of the roof, hipped or not.
@@ -233,6 +246,12 @@ impl House {
             let (q, s) = (p[i], p[(i + 1) % 4]);
             b.quad([v3(q, lo - 0.5), v3(s, lo - 0.5), v3(s, top), v3(q, top)], [uv(lo - 0.5), uv(lo - 0.5), uv(top), uv(top)], Mat::Stone);
         }
+        if self.c.length() < 480.0 && (style == HOME || style == FLATS) {
+            let from = b.t.len();
+            self.dress(b, p, foot, style, &r);
+            let some = b.t.split_off(from);
+            b.fine.extend(some);
+        }
         let c = vec2(pack(self.tone), 0.0);
         let q = self.corners(0.0);
         if self.rise == 0.0 {
@@ -275,26 +294,106 @@ impl House {
     }
 }
 
-/// A hole becomes part of the outline by a cut to it.
-fn joined(mut p: Vec<Vec2>, holes: &[Vec<Vec2>]) -> Vec<Vec2> {
-    for h in holes {
-        let mut h = ring(h.clone());
-        h.reverse();
-        let mut best = (f32::MAX, 0, 0);
-        for (i, a) in p.iter().enumerate() {
-            for (k, c) in h.iter().enumerate() {
-                let d = a.distance_squared(*c);
-                if d < best.0 {
-                    best = (d, i, k);
+impl House {
+    /// Porches and chimneys of small houses, galleries of flats.
+    fn dress(&self, b: &mut Build, p: [Vec2; 4], foot: f32, style: i32, r: &dyn Fn(i32) -> f32) {
+        let white = tint([0.80, 0.78, 0.73]);
+        // (the corners run so that the outside is to the left of each wall)
+        let i = (r(41) * 3.99) as usize;
+        let (q, s) = (p[i], p[(i + 1) % 4]);
+        let (a, l) = (Axis::new(q, s), q.distance(s));
+        let e = if (a.o + a.d * (l * 0.5) + a.s - self.c).length_squared() > (a.o + a.d * (l * 0.5) - self.c).length_squared() { 1.0 } else { -1.0 };
+        let out = |x: f32, y: f32| ((x * e).min(y * e), (x * e).max(y * e));
+        if style == HOME {
+            if r(42) < 0.55 && l > 6.0 && self.eave - foot > 2.5 {
+                let m = l * (0.35 + 0.3 * r(43));
+                let w = 1.3 + 0.9 * r(44);
+                a.block(b, (m - w, m + w), out(0.0, 1.7), (foot + 2.36, foot + 2.52), Mat::Paint, Some(vec2(pack(self.tone), 0.0)));
+                for k in [m - w + 0.12, m + w - 0.12] {
+                    a.block(b, (k - 0.07, k + 0.07), out(1.5, 1.64), (foot - 0.3, foot + 2.36), Mat::Paint, white);
+                }
+                a.block(b, (m - w, m + w), out(0.0, 1.8), (foot - 0.4, foot + 0.16), Mat::Paint, tint([0.55, 0.53, 0.49]));
+            }
+            if r(45) < 0.40 && self.rise > 0.5 {
+                let o = self.c + self.u * (self.half.x * (r(46) - 0.5)) + vec2(-self.u.y, self.u.x) * (self.half.y * 0.45);
+                b.block(v3(o, self.eave - 0.3), v3(self.u, 0.0) * 0.38, v3(vec2(-self.u.y, self.u.x), 0.0) * 0.32, self.rise + 1.3, Mat::Paint, tint([0.44, 0.29, 0.22]));
+            }
+            return;
+        }
+        let tall = self.eave - foot;
+        if tall > 5.2 && l > 9.0 && r(47) < 0.6 {
+            let n = (tall / 2.9).round().max(1.0);
+            for f in 1..n as i32 {
+                let y = foot + tall / n * f as f32;
+                a.block(b, (0.6, l - 0.6), out(0.0, 1.25), (y - 0.18, y), Mat::Paint, tint([0.66, 0.64, 0.59]));
+                a.block(b, (0.6, l - 0.6), out(1.19, 1.25), (y + 0.92, y + 1.0), Mat::Paint, tint([0.30, 0.30, 0.31]));
+                for k in 0..=(l / 2.4) as i32 {
+                    let s = (0.65 + k as f32 * 2.4).min(l - 0.65);
+                    a.block(b, (s - 0.03, s + 0.03), out(1.19, 1.25), (y, y + 0.95), Mat::Paint, tint([0.30, 0.30, 0.31]));
                 }
             }
         }
-        let (_, i, k) = best;
+    }
+}
+
+/// Holes become part of the outline by cuts to them, the nearest one first.
+fn joined(mut p: Vec<Vec2>, holes: &[Vec<Vec2>]) -> Vec<Vec2> {
+    let mut left: Vec<Vec<Vec2>> = holes
+        .iter()
+        .map(|h| {
+            let mut h = ring(h.clone());
+            h.reverse();
+            h
+        })
+        .collect();
+    while !left.is_empty() {
+        let mut best = (f32::MAX, 0, 0, 0);
+        for (n, h) in left.iter().enumerate() {
+            for (i, a) in p.iter().enumerate() {
+                for (k, c) in h.iter().enumerate() {
+                    let d = a.distance_squared(*c);
+                    if d < best.0 {
+                        best = (d, n, i, k);
+                    }
+                }
+            }
+        }
+        let (_, n, i, k) = best;
+        let h = left.remove(n);
         let mut way: Vec<Vec2> = h[k..].iter().chain(&h[..=k]).copied().collect();
         way.push(p[i]);
         p.splice(i + 1..i + 1, way);
     }
     p
+}
+
+/// Ear clipping for outlines that touch themselves where they were cut.
+fn ears(p: &[Vec2]) -> Vec<[Vec2; 3]> {
+    let mut left = p.to_vec();
+    let mut out = Vec::new();
+    let turn = |a: Vec2, b: Vec2, c: Vec2| (b - a).perp_dot(c - a);
+    while left.len() > 3 {
+        let n = left.len();
+        let at = |k: usize| [left[(k + n - 1) % n], left[k], left[(k + 1) % n]];
+        let free = |[a, b, c]: [Vec2; 3]| !left.iter().any(|&q| q != a && q != b && q != c && turn(a, b, q) <= 0.0 && turn(b, c, q) <= 0.0 && turn(c, a, q) <= 0.0);
+        // the best shaped one; what has no area may always go
+        let k = (0..n)
+            .filter_map(|k| {
+                let [a, b, c] = at(k);
+                let t = turn(a, b, c);
+                let long = a.distance(b).max(b.distance(c)).max(c.distance(a)).max(1e-3);
+                (t < -1e-4 && free([a, b, c])).then_some((k, -t / (long * long))).or((t.abs() <= 1e-4).then_some((k, 9.0)))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(0, |k| k.0);
+        let t = at(k);
+        if turn(t[0], t[1], t[2]) < -1e-4 {
+            out.push(t);
+        }
+        left.remove(k);
+    }
+    out.push([left[0], left[1], left[2]]);
+    out
 }
 
 /// A level of a campus building: outline, light wells, height, colour.
@@ -333,7 +432,7 @@ impl Level {
     /// Top or underside of a slab in its shape.
     fn sheet(&self, b: &mut Build, y: f32, up: bool, uv: Vec2) {
         let p = joined(self.p.clone(), &self.holes);
-        let mut todo: Vec<[Vec2; 3]> = triangles(&p).into_iter().map(|t| t.map(|i| p[i])).collect();
+        let mut todo = ears(&p);
         while let Some(t) = todo.pop() {
             // small ones on top, as the light is worked out at their corners
             let k = (0..3).max_by(|&i, &k| t[i].distance_squared(t[(i + 1) % 3]).total_cmp(&t[k].distance_squared(t[(k + 1) % 3]))).unwrap_or(0);
@@ -366,18 +465,9 @@ impl Level {
     fn build(&self, b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
         let g: Vec<f32> = self.p.iter().map(|q| ground(q.x, q.y)).collect();
         let (lo, foot) = (g.iter().copied().fold(f32::MAX, f32::min), g.iter().sum::<f32>() / g.len() as f32);
-        let (m, tall) = (self.mid(), self.y - foot);
-        let near = |x: f32, z: f32, r: f32| m.distance(vec2(x, z)) < r;
-        let style = if near(125.0, 125.0, 45.0) {
-            FINS
-        } else if near(-62.0, 122.0, 14.0) || near(-60.0, 60.0, 26.0) || near(66.0, -60.0, 30.0) || tall < 3.0 {
-            BLANK
-        } else if self.p[0].x < -225.0 || m.y > 190.0 && m.x > 0.0 {
-            HOME
-        } else {
-            HALL
-        };
-        let k = code(if style == HALL { (m.x.abs() * 0.07) as i32 % 3 } else { 0 }, style, tall.max(1.0));
+        let tall = self.y - foot;
+        let (style, tone) = if tall < 3.0 { (BLANK, 0) } else { self.kind() };
+        let k = code(tone, style, tall.max(1.0));
         self.sides(b, (lo - 0.5, self.y), |y| vec2(k, y - foot), Mat::Stone);
         self.sheet(b, self.y, true, vec2(pack(self.tone), 0.0));
         // the edge of the roof stands up a little
@@ -394,12 +484,149 @@ impl Level {
         }
     }
 
+    /// What its fronts are made of: a guess that fits its use and shape.
+    fn kind(&self) -> (i32, i32) {
+        let m = self.mid();
+        let near = |x: f32, z: f32, r: Vec2| (m - vec2(x, z)).abs().cmple(r).all();
+        if m.distance(vec2(125.0, 125.0)) < 45.0 {
+            (FINS, 0)
+        } else if near(154.0, -121.0, vec2(44.0, 48.0)) {
+            (GLASS, 0)
+        } else if near(15.0, 98.0, vec2(30.0, 72.0)) {
+            (GLASS, if m.y > 128.0 { 2 } else { 1 })
+        } else if near(-62.0, 60.0, vec2(34.0, 34.0)) {
+            (BLANK, 0)
+        } else if near(-57.0, 134.0, vec2(34.0, 36.0)) {
+            (BLANK, 1)
+        } else if near(74.0, -70.0, vec2(34.0, 34.0)) {
+            (BLANK, 2)
+        } else if self.p[0].x < -225.0 || m.y > 190.0 && m.x > 0.0 {
+            (HOME, 0)
+        } else if near(-137.0, -98.0, vec2(42.0, 26.0)) || near(-62.0, 12.0, vec2(34.0, 22.0)) {
+            (HALL, 2)
+        } else if near(-16.0, -56.0, vec2(24.0, 48.0)) {
+            (HALL, 3)
+        } else if near(88.0, 14.0, vec2(42.0, 46.0)) {
+            (HALL, 1)
+        } else if near(164.0, 44.0, vec2(36.0, 68.0)) {
+            (HALL, 4)
+        } else if near(160.0, -46.0, vec2(36.0, 26.0)) {
+            (HALL, 5)
+        } else {
+            (HALL, 0)
+        }
+    }
+
+    /// What stands out from the walls: a plinth, blades against the sun, fins,
+    /// piers, one entrance under a roof, a tower with stairs.
+    fn dress(&self, b: &mut Build, ground: &dyn Fn(f32, f32) -> f32, all: &[Level]) {
+        let (style, tone) = self.kind();
+        let foot = self.p.iter().map(|q| ground(q.x, q.y)).sum::<f32>() / self.p.len() as f32;
+        let tall = self.y - foot;
+        if tall < 3.4 || style == HOME || style == FINS {
+            return;
+        }
+        let gray = |v: f32| tint([0.64 * v, 0.62 * v, 0.57 * v]);
+        let metal = tint([0.66, 0.67, 0.67]);
+        let sun = vec2(-0.90, -0.40);
+        // free stretches of wall, and from which height on
+        let mut free: Vec<(Axis, f32, f32)> = Vec::new();
+        for i in 0..self.p.len() {
+            let (q, s) = (self.p[i], self.p[(i + 1) % self.p.len()]);
+            let l = q.distance(s);
+            // (backwards, so that what lies before the wall is negative)
+            let a = Axis::new(s, q);
+            if l < 6.0 || self.holds(a.o + a.d * (l * 0.5) - a.s * 0.6) {
+                continue;
+            }
+            let mut low = f32::MIN;
+            for t in [0.05f32, 0.3, 0.5, 0.7, 0.95] {
+                let o = a.o + a.d * (l * t) - a.s * 1.2;
+                low = all.iter().filter(|k| !std::ptr::eq(*k, self) && k.holds(o)).map(|k| k.y).fold(low.max(ground(o.x, o.y)), f32::max);
+            }
+            if low < self.y - 3.0 {
+                free.push((a, l, low));
+            }
+        }
+        let floors = (tall / if style == GLASS { 4.4 } else { 4.3 }).round().max(1.0);
+        let high = (tall / floors).max(3.0);
+        for (a, l, low) in &free {
+            let onto = |y0: f32, y1: f32| (y0.max(*low), y1);
+            let grounded = *low < foot + 2.5;
+            if grounded {
+                a.block(b, (-0.05, l + 0.05), (-0.07, 0.0), (*low - 0.4, low + 0.45), Mat::Paint, gray(0.72));
+            }
+            if style == BLANK {
+                // broad panels, some of them set forward
+                let mut s = 2.75;
+                while s < l - 2.0 {
+                    a.block(b, (s - 0.2, s + 0.2), (-0.18, 0.0), onto(foot, self.y - 0.3), Mat::Paint, gray(if tone == 2 { 0.86 } else { 1.12 }));
+                    s += 5.5;
+                }
+                continue;
+            }
+            let facing = (-a.s).dot(sun);
+            for f in 0..floors as i32 {
+                let y = foot + high * (f + 1) as f32 - if style == GLASS { 0.30 } else { 0.80 };
+                if y < low + 2.0 || y > self.y - 0.2 {
+                    continue;
+                }
+                if style == GLASS || tone < 2 || tone > 3 {
+                    if facing > 0.25 {
+                        a.block(b, (0.4, l - 0.4), (-if style == GLASS { 1.0 } else { 0.7 }, 0.0), (y, y + 0.09), Mat::Paint, metal);
+                    } else if style != GLASS {
+                        a.block(b, (0.2, l - 0.2), (-0.16, 0.0), (y, y + 0.16), Mat::Paint, gray(1.2));
+                    }
+                }
+            }
+            if tone == 2 && style == HALL {
+                let n = (l / 6.0).floor().max(1.0);
+                for k in 0..=n as i32 {
+                    let s = k as f32 * l / n;
+                    a.block(b, (s - 0.28, s + 0.28), (-0.42, 0.0), onto(foot - 0.4, self.y + 0.1), Mat::Paint, gray(0.96));
+                }
+            } else if style == GLASS && facing < 0.0 {
+                let n = (l / 3.2).floor().max(1.0);
+                for k in 0..=n as i32 {
+                    let s = k as f32 * l / n;
+                    a.block(b, (s - 0.04, s + 0.04), (-0.32, 0.0), onto(foot + 3.6, self.y), Mat::Paint, metal);
+                }
+            }
+        }
+        // the way in, on the longest wall that stands on the ground
+        let Some((a, l, low)) = free.iter().filter(|f| f.2 < foot + 1.6 && f.1 > 12.0).max_by(|p, q| p.1.total_cmp(&q.1)) else { return };
+        let (m, w) = (l * 0.5, 3.4);
+        a.block(b, (m - w, m + w), (-2.6, 0.0), (low + 3.05, low + 3.35), Mat::Paint, gray(if tone == 1 { 1.2 } else { 1.05 }));
+        for s in [m - w + 0.3, m + w - 0.3] {
+            a.block(b, (s - 0.09, s + 0.09), (-2.45, -2.27), (low - 0.3, low + 3.05), Mat::Paint, metal);
+        }
+        a.block(b, (m - 2.2, m + 2.2), (-0.10, 0.0), (*low, low + 2.75), Mat::Paint, tint([0.30, 0.31, 0.32]));
+        for k in 0..4 {
+            let s = m - 1.56 + k as f32 * 1.04;
+            a.block(b, (s - 0.46, s + 0.46), (-0.14, -0.09), (low + 0.12, low + 2.6), Mat::Paint, Some(vec2(pack([0.10, 0.14, 0.16]), 0.7)));
+        }
+        // stairs in a tower of their own, at the end of the same wall
+        if tall > 7.0 && *l > 26.0 && style != BLANK {
+            let k = code(if style == GLASS { 0 } else { tone.min(2) }, BLANK, tall + 1.4);
+            let (s0, s1, t) = (l - 5.4, l - 0.8, -1.5);
+            let c = [a.at(s0, 0.0, 0.0), a.at(s0, t, 0.0), a.at(s1, t, 0.0), a.at(s1, 0.0, 0.0)].map(|v| vec2(v.x, v.z));
+            let top = self.y + 1.4;
+            for (p, q) in [(c[1], c[0]), (c[2], c[1]), (c[3], c[2]), (c[0], c[3])] {
+                let uv = |y: f32| vec2(k, y - low + 3.0);
+                b.quad([v3(p, low - 0.4), v3(q, low - 0.4), v3(q, top), v3(p, top)], [uv(low - 0.4), uv(low - 0.4), uv(top), uv(top)], Mat::Stone);
+            }
+            b.flat([v3(c[3], top), v3(c[2], top), v3(c[1], top), v3(c[0], top)], Mat::Paint, vec2(pack([0.62, 0.61, 0.58]), 0.0));
+            // a slit of glass up its middle
+            a.block(b, ((s0 + s1) * 0.5 - 0.35, (s0 + s1) * 0.5 + 0.35), (t - 0.05, t), (low + 3.0, top - 1.0), Mat::Paint, Some(vec2(pack([0.13, 0.18, 0.20]), 0.7)));
+        }
+    }
+
     /// A house for cars: open floors on columns, one can fly through.
     fn garage(&self, b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
         let foot = self.p.iter().map(|q| ground(q.x, q.y)).sum::<f32>() / self.p.len() as f32;
         let n = ((self.y - foot) / 3.3).round().max(1.0);
         let high = (self.y - foot) / n;
-        let raw = |v: f32| vec2(pack([0.66 * v, 0.65 * v, 0.61 * v]), 0.0);
+        let raw = |v: f32| vec2(pack([0.84 * v, 0.82 * v, 0.77 * v]), 0.0);
         let from = b.v.len();
         for k in 1..=n as i32 {
             let y = foot + high * k as f32;
@@ -501,6 +728,42 @@ impl Bridge {
     }
 }
 
+/// The pier two and a half kilometres away, only to look at: the deck where
+/// the photograph has it; what stands on it is simplified and its height guessed.
+fn pier(b: &mut Build) {
+    let a = Axis::new(vec2(-2290.0, -716.0), vec2(-2800.0, -648.0));
+    let sea = -45.6;
+    let wood = tint([0.42, 0.34, 0.27]);
+    a.block(b, (0.0, 515.0), (-6.0, 6.0), (sea + 5.4, sea + 6.6), Mat::Paint, wood);
+    a.block(b, (60.0, 350.0), (-52.0, 6.0), (sea + 5.4, sea + 6.6), Mat::Paint, wood);
+    a.block(b, (478.0, 520.0), (-16.0, 16.0), (sea + 5.4, sea + 6.6), Mat::Paint, wood);
+    for k in 0..26 {
+        let s = 6.0 + k as f32 * 20.0;
+        let wide = if (60.0..350.0).contains(&s) { -50.0 } else { -5.0 };
+        for t in [wide, 5.0] {
+            a.block(b, (s - 0.4, s + 0.4), (t - 0.4, t + 0.4), (sea - 1.0, sea + 5.4), Mat::Paint, wood);
+        }
+    }
+    for (s, t, w, h, c) in [(90.0, -26.0, 20.0, 9.0, [0.78, 0.74, 0.66]), (150.0, -12.0, 16.0, 6.0, [0.62, 0.36, 0.28]), (290.0, -34.0, 14.0, 6.5, [0.74, 0.72, 0.68]), (330.0, -14.0, 12.0, 5.0, [0.40, 0.52, 0.56]), (499.0, 0.0, 9.0, 7.5, [0.76, 0.74, 0.70])] {
+        a.block(b, (s - w, s + w), (t - 9.0, t + 9.0), (sea + 6.6, sea + 6.6 + h), Mat::Paint, tint(c));
+    }
+    // a wheel, seen from the campus almost from its side
+    let (hub, r) = (a.at(225.0, -34.0, sea + 24.0), 14.0f32);
+    let along = v3(a.s, 0.0);
+    let rim = |k: i32| hub + (along * (k as f32 * std::f32::consts::TAU / 20.0).cos() + Vec3::Y * (k as f32 * std::f32::consts::TAU / 20.0).sin()) * r;
+    let side = v3(a.d, 0.0);
+    for k in 0..20 {
+        super::paris::beam(b, rim(k), rim(k + 1), side, (0.55, 0.55), false, false);
+        if k % 2 == 0 {
+            super::paris::beam(b, hub, rim(k), side, (0.22, 0.22), false, false);
+            b.block(rim(k) - Vec3::Y * 1.6, along * 0.9, side * 0.9, 1.7, Mat::Paint, tint(if k % 4 == 0 { [0.70, 0.28, 0.22] } else { [0.80, 0.68, 0.28] }));
+        }
+    }
+    for e in [-7.0, 7.0] {
+        super::paris::beam(b, hub, hub + along * e - Vec3::Y * 17.4, side, (0.6, 0.6), false, false);
+    }
+}
+
 /// A street light on a long arm, over the road.
 fn lamp(b: &mut Build, at: Vec3, over: Vec2) {
     let gray = tint([0.52, 0.53, 0.52]);
@@ -514,8 +777,9 @@ fn lamp(b: &mut Build, at: Vec3, over: Vec2) {
 
 struct Town {
     canvas: Arc<Canvas>,
-    /// palms by the decimetre: height and reach of the crown
-    palms: HashMap<(i32, i32), (f32, f32)>,
+    /// palms, wide and slender trees by the decimetre: height, reach of the
+    /// crown, and how full it is (1 for palms)
+    palms: HashMap<(i32, i32), (f32, f32, f32)>,
 }
 
 fn key(x: f32, z: f32) -> (i32, i32) {
@@ -536,17 +800,19 @@ impl Shape for Town {
     }
 
     fn green(&self, x: f32, z: f32) -> f32 {
-        if x.abs().max(z.abs()) > HALF || sports(vec2(x, z)) < 2 { 0.0 } else { 0.20 * self.canvas.at(x, z)[LAWN] }
+        if x.abs().max(z.abs()) > HALF || sports(vec2(x, z)) < 2 { 0.0 } else {
+            0.20 * self.canvas.at(x, z)[LAWN]
+        }
     }
 
     fn fan(&self, x: f32, z: f32) -> Option<(f32, f32, f32)> {
-        self.palms.get(&key(x, z)).map(|p| (p.0, p.1, 1.0))
+        self.palms.get(&key(x, z)).copied()
     }
 
     fn bloom(&self, x: f32, z: f32) -> Option<[f32; 3]> {
         // figs, eucalyptus, olives, magnolias, a few turning yellow
         const LEAF: [[f32; 3]; 6] = [[0.17, 0.24, 0.10], [0.20, 0.26, 0.12], [0.27, 0.31, 0.19], [0.24, 0.29, 0.13], [0.30, 0.33, 0.15], [0.40, 0.36, 0.17]];
-        if self.palms.contains_key(&key(x, z)) {
+        if self.palms.get(&key(x, z)).is_some_and(|p| p.2 == 1.0) {
             return Some([0.27, 0.33, 0.14]);
         }
         let h = |s: i32| hash3((x * 10.0) as i32, (z * 10.0) as i32, s);
@@ -607,7 +873,13 @@ pub fn plan() -> Plan {
         }
         match on {
             Some(d) => l.canopy(&mut b, d.y),
-            None => l.build(&mut b, &ground),
+            None => {
+                l.build(&mut b, &ground);
+                let from = b.t.len();
+                l.dress(&mut b, &ground, &levels);
+                let some = b.t.split_off(from);
+                b.fine.extend(some);
+            }
         }
     }
     for (k, h) in houses.iter().enumerate() {
@@ -633,6 +905,7 @@ pub fn plan() -> Plan {
         };
         house.build(&mut b, &|x, z| far.at(x, z) - 1.0, k as i32);
     }
+    pier(&mut b);
     let rest = b.t.split_off(solid);
     b.ghost.extend(rest);
 
@@ -715,20 +988,34 @@ pub fn plan() -> Plan {
         }
         if t[3] < 0.0 {
             // palms: the trunk is solid, the leaves give way
-            let wide = (-t[3]).clamp(1.3, 3.0);
-            if COURSES.iter().any(|c| !off_course(c, PAD, v3(q, y), wide, h)) {
+            let wide = (-t[3] * 1.3).clamp(2.0, 3.4);
+            if COURSES.iter().any(|c| !clear_by(ROOM, c, PAD, v3(q, y), wide, h)) {
                 continue;
             }
             b.round(v3(q, y - 0.4), &[(0.0, 0.34), (1.2, 0.22), (h - 0.4, 0.15)], 6, Mat::Paint, vec2(pack([0.47, 0.41, 0.34]), 0.0));
-            palms.insert(key(q.x, q.y), (h, wide));
+            palms.insert(key(q.x, q.y), (h, wide, 1.0));
             woods.push((v3(q, y), wide, h, Species::Palm));
             continue;
         }
         // broad crowns: such a tree stands a little deeper, or it would be too slim
+        let slim = h / t[3].max(0.5);
+        if slim > 3.3 && h > 6.0 {
+            // slender ones: cypresses, pines, young eucalyptus
+            let p = v3(q, y - 0.1);
+            if COURSES.iter().all(|c| clear_by(ROOM, c, PAD, p, h / 4.4, h)) {
+                palms.insert(key(p.x, p.z), (h, (t[3] * 1.05).clamp(h / 5.5, h / 3.4), 0.5));
+                near.push((q.length(), (p, h / 4.4, Species::Pine)));
+            }
+            continue;
+        }
         let rad = (t[3] / 1.12).clamp(h / 3.6, h / 2.7);
         let p = v3(q, y - (rad * 3.6 - h).min(1.2 + rad * 0.5) - 0.1);
-        if COURSES.iter().any(|c| !off_course(c, PAD, p, rad, rad * 3.6)) {
+        if COURSES.iter().any(|c| !clear_by(ROOM, c, PAD, p, rad, rad * 3.6)) {
             continue;
+        }
+        if slim < 2.0 && h > 5.0 && q.length() < 420.0 {
+            // wide open crowns as surveyed, on many stems
+            palms.insert(key(p.x, p.z), (rad * 3.6, (t[3] * 1.05).min(rad * 1.45), 0.62));
         }
         near.push((q.length(), (p, rad, Species::Broadleaf)));
     }
@@ -739,6 +1026,9 @@ pub fn plan() -> Plan {
         woods.push((Vec3::new(t[0], far.at(t[0], t[1]) - 0.8, t[1]), r, t[2], Species::Broadleaf));
     }
     for (_, (p, r, sp)) in near.split_off(near.len().min(1150)) {
+        if sp != Species::Pine {
+            palms.remove(&key(p.x, p.z));
+        }
         woods.push((p, r, r * sp.height_k(), sp));
     }
 
@@ -792,4 +1082,169 @@ pub fn plan() -> Plan {
 }
 
 /// Every course: the trees keep clear of all of them.
-const COURSES: [&[(f32, f32, f32, u8)]; 0] = [];
+const COURSES: [&[(f32, f32, f32, u8)]; 4] = [CAMPUS_RUN, DECKS, STREETS, LOOP];
+
+/// Between the halls: the alley south of the parking deck, the quad, the
+/// curved house and Pearl Street.
+pub const CAMPUS_RUN: &[(f32, f32, f32, u8)] = &[
+    (-136.0, 6.0, 86.0, 0),
+    (-142.0, 7.0, 38.0, 0),
+    (-140.0, 8.0, 8.0, 0),
+    (-118.0, 8.0, -7.0, 0),
+    (-90.0, 7.0, -10.5, 0),
+    (-62.0, 7.0, -11.0, 0),
+    (-44.0, 8.0, -20.0, 0),
+    (-45.0, 9.0, -48.0, 0),
+    (-46.0, 9.0, -82.0, 0),
+    (-34.0, 9.0, -105.0, 0),
+    (0.0, 9.0, -107.0, 0),
+    (30.0, 9.0, -98.0, 0),
+    (34.0, 8.0, -70.0, 0),
+    (24.0, 8.0, -40.0, 0),
+    (26.0, 7.0, -4.0, 0),
+    (42.0, 7.0, 22.0, 0),
+    (48.0, 7.0, 50.0, 0),
+    (58.0, 7.0, 78.0, 0),
+    (60.0, 8.0, 118.0, 0),
+    (62.0, 9.0, 156.0, 0),
+    (44.0, 9.0, 177.0, 0),
+    (8.0, 8.0, 176.0, 0),
+    (-40.0, 8.0, 175.0, 0),
+    (-88.0, 9.0, 173.0, 0),
+    (-112.0, 9.0, 152.0, 0),
+    (-126.0, 7.0, 122.0, 5),
+];
+
+/// Stadium, the upper parking deck, the lane behind it, both pools and back
+/// over the stand.
+pub const DECKS: &[(f32, f32, f32, u8)] = &[
+    (-137.0, 5.0, 84.0, 0),
+    (-143.0, 7.0, 36.0, 0),
+    (-150.0, 12.0, -2.0, 0),
+    (-160.0, 16.0, -24.0, 0),
+    (-150.0, 12.0, -41.0, 0),
+    (-126.0, 12.0, -42.0, 0),
+    (-104.0, 17.0, -52.0, 0),
+    (-90.0, 12.0, -76.0, 0),
+    (-95.0, 9.0, -104.0, 0),
+    (-104.0, 8.0, -128.0, 0),
+    (-128.0, 7.0, -134.0, 0),
+    (-160.0, 7.0, -134.0, 0),
+    (-190.0, 8.0, -138.0, 0),
+    (-214.0, 8.0, -130.0, 0),
+    (-232.0, 9.0, -104.0, 0),
+    (-226.0, 9.0, -76.0, 0),
+    (-207.0, 8.0, -52.0, 0),
+    (-204.0, 9.0, -18.0, 0),
+    (-205.0, 13.0, 14.0, 0),
+    (-200.0, 14.0, 50.0, 0),
+    (-192.0, 14.0, 96.0, 0),
+    (-176.0, 10.0, 130.0, 0),
+    (-152.0, 7.0, 146.0, 0),
+    (-124.0, 6.0, 138.0, 0),
+    (-110.0, 6.0, 108.0, 0),
+    (-114.0, 6.0, 66.0, 0),
+    (-122.0, 6.0, 36.0, 0),
+    (-140.0, 6.0, 24.0, 0),
+    (-152.0, 6.0, 44.0, 0),
+    (-146.0, 6.0, 84.0, 5),
+];
+
+/// Along Pico Boulevard and up the hill, down into the cut of the freeway,
+/// under two bridges and home between the palms.
+pub const STREETS: &[(f32, f32, f32, u8)] = &[
+    (-136.0, 6.0, 86.0, 0),
+    (-143.0, 10.0, 34.0, 0),
+    (-128.0, 17.0, -52.0, 0),
+    (-106.0, 14.0, -88.0, 0),
+    (-96.0, 11.0, -132.0, 0),
+    (-92.0, 11.0, -172.0, 0),
+    (-66.0, 11.0, -196.0, 0),
+    (0.0, 11.0, -198.0, 0),
+    (180.0, 12.0, -191.0, 0),
+    (246.0, 13.0, -206.0, 0),
+    (266.0, 14.0, -262.0, 0),
+    (232.0, 16.0, -440.0, 0),
+    (212.0, 18.0, -640.0, 0),
+    (238.0, 12.0, -700.0, 0),
+    (242.0, 2.0, -742.0, 0),
+    (214.0, -6.0, -756.0, 0),
+    (178.0, -8.2, -752.6, 0),
+    (14.0, -9.0, -765.0, 0),
+    (-130.0, -11.0, -749.0, 0),
+    (-196.0, -12.5, -751.4, 0),
+    (-228.0, -11.0, -747.0, 0),
+    (-268.0, -2.0, -727.0, 0),
+    (-276.0, 10.0, -686.0, 0),
+    (-236.0, 14.0, -652.0, 0),
+    (-184.0, 14.0, -646.0, 0),
+    (-160.0, 14.0, -560.0, 0),
+    (-139.0, 15.0, -460.0, 0),
+    (-97.0, 13.0, -180.0, 0),
+    (-108.0, 15.0, -86.0, 0),
+    (-128.0, 17.0, -44.0, 0),
+    (-138.0, 11.0, 6.0, 0),
+    (-138.0, 6.0, 60.0, 5),
+];
+
+/// A wide round over the roofs, for planes too: along Pico Boulevard, over the
+/// park and back above Pearl Street, the ocean ahead.
+pub const LOOP: &[(f32, f32, f32, u8)] = &[
+    (-138.0, 9.0, 76.0, 0),
+    (-146.0, 17.0, 14.0, 0),
+    (-154.0, 26.0, -60.0, 0),
+    (-150.0, 34.0, -140.0, 0),
+    (-104.0, 38.0, -208.0, 0),
+    (-20.0, 38.0, -240.0, 0),
+    (90.0, 36.0, -244.0, 0),
+    (210.0, 35.0, -240.0, 0),
+    (340.0, 34.0, -240.0, 0),
+    (470.0, 34.0, -226.0, 0),
+    (562.0, 34.0, -160.0, 0),
+    (600.0, 33.0, -60.0, 0),
+    (594.0, 32.0, 50.0, 0),
+    (540.0, 32.0, 140.0, 0),
+    (450.0, 32.0, 190.0, 0),
+    (340.0, 32.0, 204.0, 0),
+    (220.0, 33.0, 206.0, 0),
+    (110.0, 34.0, 212.0, 0),
+    (0.0, 33.0, 232.0, 0),
+    (-76.0, 27.0, 238.0, 0),
+    (-122.0, 18.0, 200.0, 0),
+    (-136.0, 11.0, 150.0, 0),
+    (-137.0, 8.0, 104.0, 5),
+];
+
+/// Ways that must be free and spots that must not, for the tests.
+#[cfg(test)]
+pub fn probes() -> (Vec<(Vec3, Vec3)>, Vec<Vec3>) {
+    let v = Vec3::new;
+    (
+        vec![
+            // the alley by the parking deck, and under two bridges
+            (v(-100.0, 7.0, -10.5), v(-52.0, 7.0, -10.8)),
+            (v(214.0, -8.0, -752.6), v(140.0, -8.0, -752.6)),
+            (v(-160.0, -12.4, -751.4), v(-228.0, -12.0, -751.4)),
+            // down into the court of the curved house, over the upper deck
+            (v(108.0, 40.0, 122.0), v(108.0, 8.0, 122.0)),
+            (v(-150.0, 10.4, -42.0), v(-124.0, 10.4, -42.0)),
+        ],
+        // a deck, the gymnasium, a roof, the bridge
+        vec![v(-140.0, 8.1, -41.0), v(-55.0, 6.0, 60.0), v(170.0, 10.0, 130.0), v(178.0, -4.8, -757.0)],
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn roofs_cover_their_outline_and_no_more() {
+    let area = |p: &[Vec2]| ((0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum::<f32>() * 0.5).abs();
+    let j = read_json(SANTA_MONICA);
+    let levels: Vec<Level> = list(&j["flats"]).iter().filter_map(Level::read).collect();
+    assert!(levels.len() > 100 && levels.iter().any(|l| l.holes.len() > 3));
+    for l in &levels {
+        let want = area(&l.p) - l.holes.iter().map(|h| area(h)).sum::<f32>();
+        let t = ears(&joined(l.p.clone(), &l.holes));
+        let got: f32 = t.iter().map(|t| area(t)).sum();
+        assert!((want - got).abs() < 1.0 + want * 0.004, "{want} {got} at {}", l.mid());
+    }
+}
