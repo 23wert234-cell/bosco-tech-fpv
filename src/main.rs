@@ -458,7 +458,7 @@ fn world_kind(world: &str) -> WorldKind {
         "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF => {
             WorldKind::Industrial
         }
-        "Paris" | "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS => WorldKind::City,
+        "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS => WorldKind::City,
         "AlpineRide" | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         "DesertLostTemple" | places::PETRA => WorldKind::Desert,
         "Stadium" => WorldKind::Stadium,
@@ -807,7 +807,6 @@ fn palette_for(world: &str) -> Palette {
         // issue #217: IronMine is iron-oxide country - pale overcast sky,
         // red ochre spoil, dark hematite rock
         "IronMine" => ([0.50, 0.54, 0.60], [0.64, 0.43, 0.31], [0.46, 0.34, 0.30]),
-        "Paris" => ([0.45, 0.60, 0.78], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
         "SpecialBeef" => ([0.46, 0.58, 0.74], [0.66, 0.64, 0.60], [0.50, 0.50, 0.52]),
         "OderTwins" => ([0.46, 0.60, 0.74], [0.62, 0.66, 0.56], [0.54, 0.56, 0.58]),
         // Fjordland: cold sea air, wet dark rock, deep green grass
@@ -854,37 +853,6 @@ fn palette_for(world: &str) -> Palette {
 /// seed so each world is lit from its own side.
 /// Night variant (issue #40): dark sky, cold dim ground and cliff tints and
 /// a moonlit sun colour; applied at race build so baked vertex colours match
-/// Neon signage in Paris at night (issue #113): up to ten emissive signs,
-/// one each on the building-sized landmarks closest to the race line,
-/// mounted on the face that looks at the course, a little above half way up.
-/// Returns (mount point on the facade, outward normal, size, neon colour).
-fn neon_signs(landmarks: &[Landmark], pal: &Palette) -> Vec<(Vec3, Vec3, f32, Color)> {
-    const NEON: [Color; 5] = [
-        Color::new(1.0, 0.25, 0.65, 1.0),
-        Color::new(0.2, 0.95, 1.0, 1.0),
-        Color::new(0.45, 1.0, 0.35, 1.0),
-        Color::new(1.0, 0.85, 0.2, 1.0),
-        Color::new(0.75, 0.4, 1.0, 1.0),
-    ];
-    let mut cand: Vec<(f32, &Landmark)> = landmarks
-        .iter()
-        .filter(|l| l.1.y >= 8.0 && l.1.x >= 5.0 && l.1.z >= 5.0)
-        .map(|l| ((l.0.x - pal.course.center_x(l.0.z, pal.seed)).abs(), l))
-        .collect();
-    cand.sort_by(|a, b| a.0.total_cmp(&b.0));
-    cand.into_iter()
-        .take(10)
-        .enumerate()
-        .map(|(i, (_, (c, sz, _)))| {
-            let toward = if pal.course.center_x(c.z, pal.seed) >= c.x { 1.0 } else { -1.0 };
-            let n = Vec3::X * toward;
-            let y = c.y - sz.y * 0.5 + 1.0 + (sz.y - 1.0) * 0.55;
-            let w = (sz.y * 0.35).min(sz.z * 0.7).min(6.0);
-            (Vec3::new(c.x + toward * (sz.x * 0.5 + 0.12), y, c.z), n, w, NEON[i % NEON.len()])
-        })
-        .collect()
-}
-
 /// u16-safe mesh batcher: starts a new mesh before one passes 16k vertices
 #[derive(Default)]
 struct MeshBatch {
@@ -1036,7 +1004,6 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("CementFactory", "assets/ground_cement.png"),
     ("Luminy", "assets/ground_luminy.png"),
     ("ChinaRace", "assets/ground_chinacourse.png"),
-    ("Paris", "assets/ground_paris.png"),
     ("Alizol", "assets/ground_alizol.png"),
     ("MegaBando", "assets/ground_megabando.png"),
     ("IronMine", "assets/ground_ironmine.png"),
@@ -1200,7 +1167,7 @@ fn ground_tile_m(world: &str) -> f32 {
         // grass and dirt fields: clumps of ~10-30 cm
         "AlpineRide" | "Stadium" | "Luminy" | "MegaBando" => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
-        "Paris" | "CementFactory" => 8.0,
+        "CementFactory" => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
         "DesertLostTemple" | "WinterMood" => 8.0,
         // quarry floor: blasted rock with 1-3 m fracture lines
@@ -1218,13 +1185,12 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 14] = [
+const FREE_WORLDS: [&str; 13] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
     "WinterMood",
     "SanCarlo",
-    "Paris",
     "Fjordland",
     voxel::WORLD,
     places::LANDWASSER,
@@ -1717,7 +1683,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                             + 2.2 * (vnoise2(x * 0.022, z * 0.022, pal.seed + 5.1) - 0.5));
                     let rim_h = match pal.world.as_str() {
                         "SanCarlo" | "Fjordland" | "DesertLostTemple" => 12.0,
-                        "Paris" | "Stadium" => 18.0,
+                        "Stadium" => 18.0,
                         _ => 42.0,
                     };
                     let rim = ss((d_out - 460.0) / 540.0)
@@ -1766,7 +1732,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 "Fjordland" => (150.0, 60.0, 40.0, 0.9),
                 "WinterMood" => (150.0, 70.0, 90.0, 1.0),
                 "AlpineRide" => (130.0, 60.0, 80.0, 1.0),
-                "Paris" | "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
+                "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
                 "SanCarlo" => (60.0, 20.0, 40.0, 0.3),
                 "Stadium" => (120.0, 8.0, 24.0, 0.08),
@@ -6862,7 +6828,7 @@ fn build_drifts(spots: &[Drift], terr: &Terrain, grow: f32) -> Mesh {
 /// rainy worlds (issue #84): the weather hook (#35) picks per world; rain
 /// falls in the Paris streets and over the Fjordland sea cliffs
 fn rain_world(world: &str) -> bool {
-    matches!(world, "Paris" | places::PARIS | "Fjordland")
+    matches!(world, places::PARIS | "Fjordland")
 }
 
 /// ground tint multiplier while the weather is wet: ~20 % darker
@@ -9599,24 +9565,6 @@ fn original_world_dressing(
                 }
             }
         }
-        "Paris" => {
-            // Arc de Triomphe silhouette + boulevard streetlamps & kiosks
-            let (ax, az) = (-74.0f32, -520.0f32);
-            put(out, ax - 7.0, az, 0.0, 6.0, 18.0, 10.0, c(0.82, 0.78, 0.70));
-            put(out, ax + 7.0, az, 0.0, 6.0, 18.0, 10.0, c(0.82, 0.78, 0.70));
-            put(out, ax, az, 12.0, 20.0, 8.0, 10.0, c(0.82, 0.78, 0.70));
-            for i in 0..18 {
-                let z = -120.0 - i as f32 * 85.0;
-                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let dx = sd * off;
-                if i % 2 == 0 {
-                    put(out, dx, z, 0.0, 0.35, 6.0, 0.35, c(0.18, 0.22, 0.20));
-                    put(out, dx - sd * 0.5, z, 6.0, 1.0, 0.5, 0.6, c(1.0, 0.90, 0.60));
-                } else {
-                    put(out, dx, z, 0.0, 2.4, 2.8, 3.2, c(0.22, 0.30, 0.24));
-                }
-            }
-        }
         "Fjordland" => {
             // Nordic lighthouse + timber dock & boathouse + weathered sea stacks + moored boat hull
             put(out, -86.0, -520.0, 0.0, 4.5, 22.0, 4.5, c(0.90, 0.90, 0.88));
@@ -10240,32 +10188,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
     // real-location signatures for the freestyle side of the split: each
     // freestyle world gets one recognisable landmark on top of its family
     match pal.world.as_str() {
-        "Paris" => {
-            // Eiffel Tower: splayed legs, two decks, a spire
-            let dx = edge + 55.0;
-            let z = -260.0;
-            // the Seine: a long green-blue band well clear of the building
-            // rows, so no house stands in the water
-            put(
-                &mut out,
-                -(edge + 90.0),
-                -420.0,
-                -1.8,
-                50.0,
-                0.5,
-                320.0,
-                Color::new(0.24, 0.36, 0.42, 1.0),
-            );
-            let iron = Color::new(0.44, 0.35, 0.27, 1.0);
-            for &(ox, oz) in &[(9.0f32, 9.0f32), (-9.0, 9.0), (9.0, -9.0), (-9.0, -9.0)] {
-                put(&mut out, dx + ox, z + oz, 0.0, 3.0, 22.0, 3.0, iron);
-            }
-            let mut lift = 22.0;
-            for (w, h) in [(16.0f32, 26.0f32), (10.0, 26.0), (6.0, 30.0), (2.5, 24.0)] {
-                put(&mut out, dx, z, lift, w, h, w, iron);
-                lift += h;
-            }
-        }
         "SanCarlo" => {
             // harbour: water slab, moored yachts, casino with a red roof
             let dx = edge + 55.0;
@@ -10621,7 +10543,6 @@ fn struct_theme(world: &str) -> StructTheme {
         "DesertLostTemple" => StructTheme { a: c(0.72, 0.60, 0.42), b: c(0.60, 0.50, 0.36), acc: c(0.85, 0.70, 0.30) },
         "WinterMood" => StructTheme { a: c(0.72, 0.80, 0.90), b: c(0.55, 0.62, 0.72), acc: c(0.35, 0.65, 0.90) },
         "SanCarlo" => StructTheme { a: c(0.85, 0.80, 0.72), b: c(0.60, 0.50, 0.45), acc: c(0.75, 0.35, 0.25) },
-        "Paris" => StructTheme { a: c(0.62, 0.62, 0.64), b: c(0.50, 0.52, 0.56), acc: c(0.35, 0.50, 0.75) },
         "Fjordland" => StructTheme { a: c(0.35, 0.38, 0.42), b: c(0.45, 0.20, 0.16), acc: c(0.70, 0.16, 0.14) },
         _ => StructTheme { a: c(0.45, 0.42, 0.38), b: c(0.55, 0.50, 0.44), acc: c(0.10, 0.75, 0.70) },
     }
@@ -18942,28 +18863,6 @@ async fn main() {
         } else {
             gl_use_default_material();
         }
-        // neon signs in Paris at night (issue #113): blade signs with a dark
-        // frame, bright tube panels each side and a soft glow halo; one
-        // sign buzzes on and off
-        if set_night && cur_pal.world == "Paris" {
-            let t = get_time() as f32;
-            for (i, (c, n, w, col)) in neon_signs(&landmarks, &cur_pal).into_iter().enumerate() {
-                if !frustum.sees(c, w + 3.0) {
-                    continue;
-                }
-                let buzz = if i == 3 && (t * 7.3).sin() + (t * 2.1).sin() > 1.4 { 0.25 } else { 1.0 };
-                // a vertical blade sign sticking out of the facade, so it
-                // faces drones flying along the street; w sets its height
-                let h = w.clamp(3.0, 6.0);
-                let blade = c + n * 1.3;
-                draw_cube(blade, n.abs() * 2.4 + Vec3::Y * (h + 0.4) + Vec3::Z * 0.2, None, Color::new(0.04, 0.03, 0.05, 1.0));
-                for side in [-1.0f32, 1.0] {
-                    let face = blade + Vec3::Z * (0.12 * side);
-                    draw_cube(face, n.abs() * 1.9 + Vec3::Y * h + Vec3::Z * 0.03, None, Color::new(col.r * buzz, col.g * buzz, col.b * buzz, 1.0));
-                    draw_cube(face + Vec3::Z * (0.15 * side), n.abs() * 3.0 + Vec3::Y * (h + 1.4) + Vec3::Z * 0.02, None, Color::new(col.r, col.g, col.b, 0.28 * buzz));
-                }
-            }
-        }
         // freestyle structures now render as textured BuildingBatches above
         // gates
         for (i, g) in gates.iter().enumerate() {
@@ -19548,7 +19447,7 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "QuarryValley") {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Luminy" | "QuarryValley") {
                 25 * set_post
             } else {
                 0
@@ -19655,7 +19554,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == "WinterMood" {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "QuarryValley") {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Luminy" | "QuarryValley") {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -21974,7 +21873,7 @@ mod collision_tests {
 
     #[test]
     fn every_world_scatters_its_own_species_off_the_race_line() {
-        for w in ["QuarryValley", "WinterMood", "DesertLostTemple", "Paris", "Stadium", "SanCarlo"] {
+        for w in ["QuarryValley", "WinterMood", "DesertLostTemple", "ChinaRace", "Stadium", "SanCarlo"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -21996,7 +21895,7 @@ mod collision_tests {
         // issue #215: alpine is pine-dominated with sparse snags
         let alp = obstacle_profile("WinterMood", WorldKind::Alpine).tree_sp;
         assert!(alp.iter().filter(|s| **s == Species::Pine).count() * 10 >= alp.len() * 7);
-        assert!(obstacle_profile("Paris", WorldKind::City).rock_sp.contains(&Species::Barrier));
+        assert!(obstacle_profile("ChinaRace", WorldKind::City).rock_sp.contains(&Species::Barrier));
     }
 
     #[test]
@@ -22022,7 +21921,7 @@ mod collision_tests {
 
     #[test]
     fn freestyle_worlds_get_structures_with_gaps() {
-        for w in ["QuarryValley", "AlpineRide", "Paris", "Fjordland", "WinterMood"] {
+        for w in ["QuarryValley", "AlpineRide", "ChinaRace", "Fjordland", "WinterMood"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23308,7 +23207,7 @@ mod photo97_ceiling_tests {
         assert!(!scatter_blocked(Vec3::new(10.0, 2.0, 10.0), 1.0, &[sea], &[]));
         assert!(scatter_blocked(Vec3::new(10.0, -12.0, 10.0), 1.0, &[sea], &[]), "flooded pit");
         // real worlds: no obstacle overlaps a landmark it sits below the top of
-        for w in ["SanCarlo", "AlpineRide", "DesertLostTemple", "Paris", "ChinaRace", "QuarryValley"] {
+        for w in ["SanCarlo", "AlpineRide", "DesertLostTemple", "ChinaRace", "QuarryValley"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23489,27 +23388,6 @@ mod foliage184_tests {
     use super::*;
 
     #[test]
-    fn neon_signs_hang_on_paris_facades_facing_the_course() {
-        let mut pal = palette_for("Paris");
-        pal.seed = course_seed("Paris", "Freefalling");
-        let terr = Terrain { h: vec![0.0; 161 * 161] };
-        let marks = build_landmarks(&pal, &terr);
-        let signs = neon_signs(&marks, &pal);
-        assert!(!signs.is_empty() && signs.len() <= 10);
-        for (c, n, w, col) in &signs {
-            // the normal points from the facade toward the race line
-            let cx = pal.course.center_x(c.z, pal.seed);
-            assert!((cx - c.x) * n.x >= 0.0, "faces the course");
-            assert!((3.0..=6.0).contains(&w.clamp(3.0, 6.0)) && *w > 0.0);
-            assert!(c.y > 2.0, "above street level");
-            assert!(col.r.max(col.g).max(col.b) >= 0.95, "saturated neon");
-        }
-        // only building-sized boxes get one
-        let shed: Landmark = (Vec3::new(0.0, 2.0, -100.0), Vec3::new(6.0, 4.0, 6.0), WHITE);
-        assert!(neon_signs(&[shed], &pal).is_empty());
-    }
-
-    #[test]
     fn rain_loop_is_long_seamless_and_well_formed() {
         let w = make_rain();
         let sr = u32::from_le_bytes(w[24..28].try_into().unwrap());
@@ -23529,9 +23407,9 @@ mod foliage184_tests {
 
     #[test]
     fn rain_darkens_only_rainy_worlds() {
-        assert!(rain_world("Paris") && rain_world("Fjordland"));
+        assert!(rain_world(places::PARIS) && rain_world("Fjordland"));
         assert!(!rain_world("WinterMood") && !rain_world("QuarryValley"));
-        assert!((wet_ground("Paris") - 0.8).abs() < 1e-6);
+        assert!((wet_ground(places::PARIS) - 0.8).abs() < 1e-6);
         assert_eq!(wet_ground("DesertLostTemple"), 1.0);
     }
 
@@ -23717,7 +23595,7 @@ mod train109_tests {
     #[test]
     fn train_passes_every_period_and_the_barriers_warn_first() {
         assert!(has_rail_crossing("OderTwins"));
-        assert!(!has_rail_crossing("Paris"));
+        assert!(!has_rail_crossing("ChinaRace"));
         // one run per period, then an empty track
         let run = (2.0 * TRACK_HALF + train_len()) / TRAIN_SPEED;
         assert!(run < TRAIN_PERIOD);
@@ -23758,7 +23636,7 @@ mod trees215_tests {
         let big = pines.iter().filter(|o| o.r > 2.3).count();
         assert!(small > 5 && big > 5, "mixed ages: {small} small, {big} big");
         // no world is a monoculture, and snags stay sparse
-        for (w, k) in [("AlpineRide", WorldKind::Alpine), ("Paris", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("QuarryValley", WorldKind::Industrial), ("SanCarlo", WorldKind::Rural)] {
+        for (w, k) in [("AlpineRide", WorldKind::Alpine), ("ChinaRace", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("QuarryValley", WorldKind::Industrial), ("SanCarlo", WorldKind::Rural)] {
             let sp = obstacle_profile(w, k).tree_sp;
             let first = sp[0];
             assert!(sp.iter().any(|s| *s != first), "{w} monoculture");
@@ -23935,7 +23813,7 @@ mod amb105_tests {
     #[test]
     fn amb_family_maps_every_world_to_its_own_bed() {
         assert_eq!(amb_family("SanCarlo"), AmbFamily::Harbour);
-        assert_eq!(amb_family("Paris"), AmbFamily::City);
+        assert_eq!(amb_family(places::PARIS), AmbFamily::City);
         assert_eq!(amb_family("WinterMood"), AmbFamily::Alpine);
         assert_eq!(amb_family("DesertLostTemple"), AmbFamily::Desert);
         assert_eq!(amb_family("Stadium"), AmbFamily::Stadium);
@@ -24304,7 +24182,6 @@ mod all_worlds_identity_tests {
             "DesertLostTemple",
             "WinterMood",
             "SanCarlo",
-            "Paris",
             "Fjordland",
         ] {
             let mut pal = palette_for(w);
@@ -24334,8 +24211,8 @@ mod all_worlds_identity_tests {
     fn gate_polylines_load_from_data_files() {
         let qv = load_gates_from_file("QuarryValley", "QuarryMaster", true);
         assert!(qv.as_ref().is_some_and(|g| g.len() >= 26), "QuarryMaster >= 26 gates");
-        let paris = load_gates_from_file("Paris", "eiffelDive", false);
-        assert!(paris.as_ref().is_some_and(|g| !g.is_empty()), "Paris eiffelDive gates");
+        let sc = load_gates_from_file("SanCarlo", "BeachSlalom", false);
+        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "SanCarlo BeachSlalom gates");
         assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse", false).is_none());
     }
 
@@ -25124,7 +25001,7 @@ mod realism_collision_rt_tests {
 
     #[test]
     fn expanded_real_map_bounds_cover_small_chunks_and_nearby_props() {
-        for world in ["Forges", "Paris", "OderTwins", "QuarryValley", "WinterMood"] {
+        for world in ["Forges", "ChinaRace", "OderTwins", "QuarryValley", "WinterMood"] {
             let rm = real_map_for(world).unwrap();
             let (ox, oz, sx, sz) = real_map_world_bounds(&rm);
             assert!(sx >= 2400.0 && sz >= 2400.0, "{world}: {sx}x{sz} too small");
@@ -25137,7 +25014,7 @@ mod realism_collision_rt_tests {
     fn outer_world_lods_populate_outside_core_and_stay_clear_of_gates() {
         set_active_map_bounds(-1200.0, -1630.0, 2400.0, 2400.0);
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["QuarryValley", "AlpineRide", "DesertLostTemple", "Paris"] {
+        for world in ["QuarryValley", "AlpineRide", "DesertLostTemple", "ChinaRace"] {
             let pal = palette_for(world);
             let gates = vec![Gate { c: Vec3::new(0.0, 2.0, -60.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
             let ol = build_outer_world_lods(&t, &pal, &gates, &[], Vec3::ZERO);

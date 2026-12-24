@@ -34,7 +34,7 @@ fn loose(world: &str) -> f32 {
         // pebbles
         places::ETRETAT => 0.1,
         // concrete and asphalt
-        "CementFactory" | "Paris" | places::RUDERSDORF | places::PARIS => 0.18,
+        "CementFactory" | places::RUDERSDORF | places::PARIS => 0.18,
         _ => 0.5,
     }
 }

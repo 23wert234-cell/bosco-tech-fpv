@@ -62,7 +62,6 @@ pub fn biome(world: &str) -> Biome {
         "MegaBando" => b(0.95, 0.55, lush, straw, 0.30, 0.15, 420, 160, 55.0, pond),
         "ChinaRace" => b(0.92, 0.28, lush, straw, 0.15, 0.10, 220, 100, 55.0, pond),
         "IronMine" => b(0.20, 0.38, olive, straw, 0.60, 0.02, 200, 80, 50.0, [0.20, 0.20, 0.33]),
-        "Paris" => b(0.16, 0.24, meadow, straw, 0.30, 0.05, 160, 90, 55.0, pond),
         "SpecialBeef" => b(0.96, 0.44, meadow, straw, 0.25, 0.18, 240, 120, 60.0, pond),
         "OderTwins" => b(0.45, 0.40, meadow, straw, 0.45, 0.10, 260, 150, 75.0, pond),
         // the sea and the rivers are already there

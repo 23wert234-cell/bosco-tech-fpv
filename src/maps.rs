@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn only_our_files_are_opened() {
-        assert_eq!(path("Paris").as_deref(), Some("assets/previews/Paris.jpg"));
+        assert_eq!(path("Petra").as_deref(), Some("assets/previews/Petra.jpg"));
         assert!(["", "../x", "a/b", "a.b", "a b"].iter().all(|w| path(w).is_none()));
         assert!(read("assets/previews/nothing.jpg").is_none());
     }

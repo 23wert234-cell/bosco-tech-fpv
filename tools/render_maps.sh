@@ -28,7 +28,6 @@ view() {
     MegaBando) echo "1 330,55,-90,150,5,80" ;;
     ChinaRace) echo "0 70,30,-60,-40,3,30" ;;
     IronMine) echo "1 -70,30,-70,0,8,10" ;;
-    Paris) echo "1 100,40,80,-20,4,100" ;;
     SpecialBeef) echo "0 110,40,-110,0,5,0" ;;
     OderTwins) echo "1 -40,30,-400,54,60,-590" ;;
     Fjordland) echo "1 -60,80,160,20,0,-80" ;;
