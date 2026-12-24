@@ -285,12 +285,12 @@ fn shader(set: &str) -> String {
 
 /// How each material is drawn: switches of the shader, colour, normals, and
 /// its numbers (so few programs do for all): scale, mean, streaks, where they
-/// run; dust, bumps, reflections.
+/// run; dust, bumps, reflections, how much `lt_wear` adds.
 // (WEAR: what light/wear.glsl takes it for)
 type Drawn = (&'static str, &'static str, &'static str, [f32; 8]);
 const DRAWN: [Drawn; MATS] = [
-    ("SOLID;WEAR 1.0", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 1.0, 0.9, 0.6, 0.0]),
-    ("SOLID;WEAR 2.0", "sheet_c", "sheet_n", [0.42, 0.667, 0.7, 0.355, 0.8, 1.0, 1.2, 0.0]),
+    ("SOLID;WEAR 1.0", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 1.0, 0.9, 0.6, 1.3]),
+    ("SOLID;WEAR 2.0", "sheet_c", "sheet_n", [0.42, 0.667, 0.7, 0.355, 0.8, 1.0, 1.2, 0.45]),
     ("SOLID;METAL", "metal_c", "metal_n", [0.7, 1.0, 0.0, 1.0, 0.0, 0.8, 1.2, 0.0]),
     ("SOLID", "dirt_c", "dirt_n", [0.9, 0.28, 0.0, 1.0, 0.7, 0.5, 0.7, 0.0]),
     ("GLASS", "metal_c", "metal_n", [1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 9.0, 0.0]),
@@ -773,7 +773,8 @@ fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Arc<Pict
         let air = t.spawn(|| air(s));
         let ground = t.spawn(|| ground(s, want == Quality::Low));
         let stock = t.spawn(|| stock(want == Quality::Low));
-        let light = Sky::new(s).lit(sun, s.sharp, want == Quality::Low);
+        let mut light = Sky::new(s).lit(sun, s.sharp, want == Quality::Low);
+        light.behind = want != Quality::Low;
         let mut cuts = built(s, &light, &open.join().unwrap(), want == Quality::Low);
         cuts.extend(ground.join().unwrap());
         cuts.extend(wide(s));
@@ -1236,6 +1237,8 @@ uniform mat4 Model;
 uniform mat4 Projection;
 void main() {
     gl_Position = Projection * Model * vec4(position, 1.0);
+    // mountains further off than the picture is deep throw shadows too
+    gl_Position.z = clamp(gl_Position.z, -0.999, 0.999);
     uv = texcoord + (color0.xy + normal.xy) * 0.0;
 }";
 const CAST_FS: &str = "#version 100

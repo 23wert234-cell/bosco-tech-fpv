@@ -59,8 +59,8 @@ void main() {
     light = vec4(c.rgb * l * 3.13, mist);
 #ifdef LIT
     amb = LtV[5].rgb * ((0.5 + 0.5 * N.y) * c.a) + LtV[4].rgb * (0.5 - 0.5 * N.y) + LtV[21].rgb * (1.0 - c.a);
-    l = LtV[1].rgb * open * (lit + vec3(0.85, 1.1, 0.4) * 0.30 * toward * toward * toward) + amb;
-    light = vec4(c.rgb * l * 3.13, max(mist, 0.05 * min(d / 420.0, 1.0)));
+    l = LtV[1].rgb * open * (lit + vec3(0.85, 1.1, 0.4) * 0.20 * toward * toward * toward) + amb;
+    light = vec4(c.rgb * l * 2.85, max(mist, 0.03 * min(d / 420.0, 1.0)));
     fog = vec4(air(-V), mix(0.42, 0.24, clamp(d / 120.0, 0.0, 1.0)));
     return;
 #endif

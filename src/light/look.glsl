@@ -9,7 +9,7 @@
 #ifdef WEAR
 #ifdef SOLID
     lt_foot = max(foot, 0.0);
-    lt_wear(WEAR, c, M, rough, N, wpos, d, 1.4);
+    lt_wear(WEAR, c, M, rough, N, wpos, d, P2.w);
 #else
     // where two materials meet, neither
     float mine = w > 0.5 ? WEAR : LT_GRAVEL;
@@ -20,6 +20,15 @@
 #endif
 #endif
     if (d < 130.0) lt_wear(mine, c, M, rough, N, wpos, d, WEAR == LT_GRAVEL ? how : how * min(abs(w - 0.5) * 4.0, 1.0));
+#endif
+#endif
+#ifdef GROUND
+    // the picture from the air is a little too bright for a sun this strong
+    c *= 0.86;
+#ifdef DRY
+    rough = 0.9;
+#else
+    rough = mix(0.9, 0.05, pool);
 #endif
 #endif
 #if defined(FLAT)
@@ -33,14 +42,18 @@
 #endif
 #else
 #ifdef GLASS
-    vec3 lit = lt_shade(c, N, N, wpos, E, 0.08, 0.08, 1.0);
+    vec3 lit = lt_shade(c, N, N, wpos, E, 0.08, 0.16, 1.0);
     // somebody works late
     lit += vec3(1.0, 0.45, 0.10) * (LtNight * step(0.5, color.b) * 0.8 / LtExpo);
 #else
     vec3 lit = lt_shade(c, N, M, wpos, E, rough, 0.04, 1.0);
+#if defined(GROUND) && !defined(DRY)
+    // open water shows the sky before anything else
+    if (pool > 0.0) lit += lt_sky(reflect(E, N)) * (pool * (0.05 + 0.60 * pow(1.0 - max(V.y, 0.0), 4.0)));
+#endif
 #endif
 #endif
     float mist = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
-    mist = max((1.0 - (1.0 - mist) * (1.0 - mist)) * 0.95, 0.05 * min(d / 420.0, 1.0));
+    mist = max((1.0 - (1.0 - mist) * (1.0 - mist)) * 0.95, 0.03 * min(d / 420.0, 1.0));
     gl_FragColor = vec4(lt_view(lt_air(lit, E, mist)), 1.0);
 }

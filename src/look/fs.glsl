@@ -113,7 +113,12 @@ float sunlit(vec3 p) {
     float z = dot(p, SunD.xyz) + SunD.w;
     vec2 px = vec2(1.0, 0.5) / Cfg.z;
     float low = 0.0;
+#ifdef RICH
+    // (also what lies behind the sharp one)
+    if (min(min(g.x, g.y), z * 1e3 + 2.0) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) {
+#else
     if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) {
+#endif
         g = (g - vec2(SunS.w, SunT.w)) * SunF.x + SunF.yz;
         if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) return -1.0;
         z = (z - SunD.w) * 0.25 + SunF.w + 0.30;
@@ -217,7 +222,7 @@ void main() {
     float dust = exp(-max(foot, 0.0) * 1.1) * (0.45 + 0.75 * big.b) * wall;
 #if defined(LIT) && defined(WEAR)
     // near by lt_wear sees to it
-    dust *= smoothstep(0.5, 1.0, d / (LtLevel < 1.5 ? 45.0 : 130.0));
+    dust *= mix(1.0, smoothstep(0.5, 1.0, d / (LtLevel < 1.5 ? 45.0 : 130.0)), min(P2.w, 1.0));
 #endif
     // what lies flat collects it
     dust = max(dust, smoothstep(0.7, 0.95, N.y) * (0.25 + 0.5 * big.b));
