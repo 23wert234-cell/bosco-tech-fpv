@@ -350,8 +350,11 @@
   "challenge_targets": {}
  },
  {
-  "world": "OderTwins",
-  "races": [],
+  "world": "OderPowerhouse",
+  "races": [
+   "OderTwins_BunkerHouse",
+   "OderTwins_RiverRun"
+  ],
   "challenges": [],
   "spots": [],
   "challenge_targets": {}

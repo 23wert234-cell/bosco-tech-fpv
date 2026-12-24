@@ -67,6 +67,7 @@ pub fn biome(world: &str) -> Biome {
         // the sea and the rivers are already there
         places::LANDWASSER => b(0.96, 0.44, lush, straw, 0.16, 0.30, 380, 0, 0.0, pond),
         places::ETRETAT => b(0.97, 0.42, meadow, straw, 0.34, 0.16, 260, 0, 0.0, [0.07, 0.27, 0.31]),
+        places::ODER => b(0.95, 0.36, lush, straw, 0.42, 0.12, 300, 0, 0.0, [0.09, 0.20, 0.18]),
         places::RUDERSDORF => b(0.94, 0.44, lush, straw, 0.42, 0.14, 300, 0, 0.0, [0.10, 0.20, 0.17]),
         places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
         places::PARIS => b(0.92, 0.15, lush, straw, 0.26, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.15]),

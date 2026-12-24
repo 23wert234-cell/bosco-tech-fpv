@@ -5,14 +5,14 @@ pub const MAPS: [&str; 23] = [
     "QuarryValley", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
     "Forges", "Stadium", "Alizol", "CementFactory", "Luminy",
     "MegaBando", "ParisSeine", "RudersdorfWorks", "ChinaRace", "IronMine",
-    "OderTwins", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
+    "OderPowerhouse", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
     "Etretat", "Petra", "CollegeCampus",
 ];
 
 /// Maps made anew: their old name inside the game and the new one. A new map
 /// has the old one's place and shown name, but as its ground is another one
 /// it is never the same map online, nor in records and ghosts.
-pub const REMADE: &[(&str, &str)] = &[("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine")];
+pub const REMADE: &[(&str, &str)] = &[("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine"), ("OderTwins", "OderPowerhouse")];
 
 /// What a map is called today, for names in saved files and settings.
 pub fn name_now(map: &str) -> &str {

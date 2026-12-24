@@ -460,7 +460,7 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF => {
+        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF | places::ODER => {
             WorldKind::Industrial
         }
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS => WorldKind::City,
@@ -1020,6 +1020,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("Etretat", "assets/ground_alpine.png"),
     ("Petra", "assets/ground_desert.png"),
     ("RudersdorfWorks", "assets/ground_alpine.png"),
+    ("OderPowerhouse", "assets/ground_alpine.png"),
     ("CollegeCampus", "assets/ground_alpine.png"),
     ("ParisSeine", "assets/ground_alpine.png"),
 ];
@@ -1190,7 +1191,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryValley" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 13] = [
+const FREE_WORLDS: [&str; 14] = [
     "QuarryValley",
     "AlpineRide",
     "DesertLostTemple",
@@ -1202,6 +1203,7 @@ const FREE_WORLDS: [&str; 13] = [
     places::ETRETAT,
     places::PETRA,
     places::RUDERSDORF,
+    places::ODER,
     places::CAMPUS,
     places::PARIS,
 ];
@@ -24107,7 +24109,7 @@ mod all_worlds_identity_tests {
                 real_ue5_gate_courses += 1;
             }
         }
-        assert_eq!(real_count, 15);
+        assert_eq!(real_count, 14);
         assert!(real_ue5_gate_courses >= 15);
     }
 
