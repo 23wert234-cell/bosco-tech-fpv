@@ -89,13 +89,23 @@ manifest = {
 }
 (dist / "assets.json").write_text(json.dumps(manifest, separators=(",", ":")))
 
-js = "\n".join((repo / f).read_text() for f in ("vendor-miniquad/js/gl.js", "vendor-qnds/js/audio.js", "web/platform.js"))
+js = "\n".join((repo / f).read_text() for f in ("vendor-miniquad/js/gl.js", "vendor-qnds/js/audio.js", "web/platform.js", "web/touch.js"))
 keys = "\n".join(f"    <tr><th>{html.escape(what)}</th><td>" + re.sub(r"[^\s,]+", lambda k: f"<kbd>{k[0]}</kbd>", key) + "</td></tr>" for what, key in KEYS)
 page = (web / "index.html").read_text()
+# for the home screen of phones; addresses in it are relative to it, in /a/
+icons = {size: put(f"icon-{size}.png", (web / f"icon-{size}.png").read_bytes(), False) for size in ("180", "192", "512")}
+app = {
+    "name": "BOSCO TECH FPV", "short_name": "BOSCO FPV", "description": "FPV drone racing and freestyle.",
+    "id": "../", "start_url": "../", "scope": "../", "display": "fullscreen", "display_override": ["fullscreen", "standalone"], "orientation": "any",
+    "background_color": "#08090d", "theme_color": "#08090d",
+    "icons": [{"src": icons[s].split("/", 1)[1], "sizes": f"{s}x{s}", "type": "image/png", "purpose": p} for s in ("192", "512") for p in ("any", "maskable")],
+}
 for mark, value in {
     "@js@": put("game.js", js.encode(), True),
     "@css@": put("style.css", (web / "style.css").read_bytes(), True),
     "@icon@": put("logo.svg", (repo / "assets/logo.svg").read_bytes(), True),
+    "@touchicon@": icons["180"],
+    "@app@": put("app.webmanifest", json.dumps(app, separators=(",", ":")).encode(), True),
     "@keys@": keys,
 }.items():
     page = page.replace(mark, value)
