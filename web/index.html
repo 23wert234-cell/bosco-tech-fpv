@@ -3,11 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <title>BOSCO TECH FPV</title>
 <meta name="description" content="FPV drone racing and freestyle in the browser.">
 <meta name="theme-color" content="#08090d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BOSCO FPV">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="@icon@">
+<link rel="apple-touch-icon" href="@touchicon@">
+<link rel="manifest" href="@app@">
 <link rel="stylesheet" href="@css@">
 </head>
 <body>
@@ -19,7 +24,12 @@
   <div id="bar"><div id="fill"></div></div>
   <p id="detail"></p>
   <button id="retry" hidden>Reload</button>
-  <table>
+  <ul class="touch_only">
+    <li>Two sticks on the screen: throttle and turning on the left, direction on the right</li>
+    <li>Or a Bluetooth controller: pair it in your phone's settings, come back, press a button</li>
+    <li>Best held sideways</li>
+  </ul>
+  <table class="keys_only">
     <tr><th>Throttle / yaw</th><td><kbd>W</kbd> <kbd>S</kbd> / <kbd>A</kbd> <kbd>D</kbd></td></tr>
     <tr><th>Pitch / roll</th><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd> / <kbd>&larr;</kbd> <kbd>&rarr;</kbd></td></tr>
     <tr><th>Controller or radio</th><td>plug it in and press any button</td></tr>
@@ -27,19 +37,36 @@
   <noscript>The game needs JavaScript.</noscript>
 </main>
 
-<div id="touch" class="menu" hidden>
-  <div class="stick"><i></i></div>
-  <div class="keys">
-    <button id="fire" hidden>Fire</button>
-    <button data-key="Escape">Pause</button>
-    <button data-key="KeyR">Restart</button>
-    <button data-key="KeyC">Camera</button>
-    <button data-key="Escape" class="m">Back</button>
-    <button data-key="KeyQ" class="m">Quit race</button>
-    <button data-key="Enter" class="m">OK</button>
+<!-- phones and tablets, filled by touch.js -->
+<div id="touch" hidden>
+  <div class="hand">
+    <div id="left_keys" class="keys"></div>
+    <div class="stick"><i></i></div>
   </div>
-  <div class="stick"><i></i></div>
+  <button id="fire" type="button" hidden>Fire</button>
+  <div id="votes" class="votes"></div>
+  <div class="hand">
+    <div id="right_keys" class="keys"></div>
+    <div class="stick"><i></i></div>
+  </div>
 </div>
+<div id="more" hidden></div>
+<div id="ui" hidden></div>
+<div id="turn" hidden>
+  <div class="phone"></div>
+  <h2>Turn your phone sideways</h2>
+  <p>There is room for the sticks and the view then.</p>
+  <button id="turn_full" type="button" class="main">Fullscreen and turn</button>
+  <button id="turn_ok" type="button">Fly like this</button>
+</div>
+<dialog id="ask">
+  <form method="dialog">
+    <h2 id="ask_title"></h2>
+    <input id="ask_text" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-labelledby="ask_title">
+    <div class="bar"><button value="ok" class="main">Save</button><button value="" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="sheet"></dialog>
 
 <div id="tools" hidden>
   <button id="help">Controls</button>
@@ -52,8 +79,9 @@
 @keys@
   </table>
   <p>Every key can be changed in OPTIONS. A game controller or an FPV radio in
-  USB joystick mode works too: plug it in, press any button on it, then choose
-  RECALIBRATE in OPTIONS &gt; CONTROLS. Settings, records and ghosts stay in
+  joystick mode works too, by USB or paired by Bluetooth in the system's
+  settings: connect it, press any button on it, then choose RECALIBRATE in
+  OPTIONS &gt; CONTROLS. Settings, records and ghosts stay in
   this browser. Screenshots and videos go to your downloads.</p>
   <form method="dialog"><button>Close</button></form>
 </dialog>

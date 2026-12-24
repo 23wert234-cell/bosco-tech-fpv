@@ -156,11 +156,13 @@ impl Profile {
         std::env::var(format!("TRYP_MP_HOST_{}", mode_name(mode))).or_else(|_| std::env::var("TRYP_MP_HOST")).unwrap_or_else(|_| self.host.clone())
     }
 
-    /// the saved address (defaults to `DEFAULT_HOST`), or the page's server if cleared
+    /// the saved address (defaults to `DEFAULT_HOST`), or the page's server if
+    /// cleared, and also over HTTPS: port 80 has no secure connection, and no
+    /// other kind is allowed there
     #[cfg(target_arch = "wasm32")]
     pub fn host_for(&self, _mode: u8) -> String {
         let h = self.host.trim();
-        if h.is_empty() {
+        if h.is_empty() || h == DEFAULT_HOST && crate::platform::page_https() {
             crate::platform::page_host()
         } else {
             h.to_string()
@@ -1474,7 +1476,12 @@ impl NetClient {
         for (i, (text, col, at)) in self.log.iter().rev().enumerate() {
             let a = (9.0 - (now - at) as f32).clamp(0.0, 1.0);
             if a > 0.0 {
-                hud_text(text, 16.0, sh - 218.0 - i as f32 * 20.0, 16.0, Color::new(col.r, col.g, col.b, a));
+                // not under the thumb
+                let at = if touch::sticks() { touch::block_top() } else { vec2(16.0, sh - 218.0) };
+                if touch::sticks() && i > 3 {
+                    break;
+                }
+                hud_text(text, at.x, at.y - i as f32 * 20.0, 16.0, Color::new(col.r, col.g, col.b, a));
             }
         }
         if !self.online() || self.mode == 1 || self.standings.is_empty() {
@@ -1492,7 +1499,7 @@ impl NetClient {
         let first = self.standings[0];
         for (i, s) in self.standings.iter().enumerate() {
             // the first six and always oneself
-            if i >= 6 && s.id != self.id {
+            if i >= if touch::sticks() { 3 } else { 6 } && s.id != self.id {
                 continue;
             }
             y += 19.0;
@@ -1569,7 +1576,7 @@ impl NetClient {
         if let Some(v) = vote {
             draw_text("KILLS / DEATHS", x + 270.0, y + 28.0, 14.0, GREY);
             let vy = y + h - pics - 82.0;
-            draw_text("NEXT MAP  -  PRESS [1] [2] [3], MOST VOTES WIN", x + 16.0, vy, 15.0, GREEN);
+            draw_text(touch::say("NEXT MAP  -  TAP ONE, MOST VOTES WIN", "NEXT MAP  -  PRESS [1] [2] [3], MOST VOTES WIN"), x + 16.0, vy, 15.0, GREEN);
             for i in 0..3 {
                 let ry = vy + 22.0 + i as f32 * 21.0;
                 let col = if self.my_vote == Some(i) { GREEN } else { WHITE };
@@ -1692,6 +1699,37 @@ impl NetClient {
         let chat: Vec<String> = QUICK_CHAT.iter().enumerate().map(|(i, t)| format!("[{}] {t}", i + 4)).collect();
         draw_text(&format!("SAY  {}", chat.join("  ")), px + 18.0, py + ph - 28.0, 14.0, GREY);
         draw_text(if self.is_solo() { "HOLD [TAB] TO VIEW" } else { "HOLD [TAB] TO VIEW  ·  RESTART DISABLED IN MULTIPLAYER" }, px + 18.0, py + ph - 10.0, 13.0, Color::new(0.60, 0.68, 0.75, 0.85));
+    }
+
+    /// Status and pilots for the page's menu and list on phones; in flight
+    /// with what `draw_tab_list` tells about them.
+    pub fn for_page(&self, me: Option<&Drone>) -> serde_json::Value {
+        let fight = self.mode == 3;
+        let score = |id: u16| self.standings.iter().find(|s| s.id == id).map_or("0 / 0".into(), |s| format!("{} / {}", s.n, s.time));
+        let own = if self.online() && !self.is_solo() { format!("{} ms", self.ping_ms()) } else { String::new() };
+        let mut rows = vec![(self.id, format!("{} (YOU)", self.name), own, String::new())];
+        rows.extend(self.peers.iter().map(|(&id, p)| {
+            let ping = self.level_of(id).map_or_else(|| format!("{} ms", p.ping), str::to_string);
+            let state = match p.now {
+                Some(n) if p.lost(self.time()) || fight => if p.lost(self.time()) { "NO SIGNAL".into() } else { status(n.flags).to_string() },
+                Some(n) => me.map_or(String::new(), |d| format!("{:.0} m  {}", n.pos.distance(d.pos), status(n.flags))),
+                None => "LOADING".into(),
+            };
+            (id, p.name.clone(), ping, state)
+        }));
+        if fight {
+            rows.sort_by_key(|r| self.standings.iter().position(|s| s.id == r.0).unwrap_or(usize::MAX));
+        }
+        let rows: Vec<_> = rows.into_iter().map(|(id, name, ping, state)| [name, if fight && me.is_some() { score(id) } else { String::new() }, state, ping]).collect();
+        let title = if self.is_solo() { "SOLO DOGFIGHT".into() } else { format!("{} SERVER", mode_name(self.mode)) };
+        serde_json::json!({ "title": title, "host": if self.is_solo() { "" } else { &self.host }, "state": self.state_text().0, "ok": self.online(), "rows": if self.online() { rows } else { Vec::new() }, "chat": QUICK_CHAT, "solo": self.is_solo() })
+    }
+
+    /// The maps to vote for: name, picture, votes, votes needed, own choice.
+    pub fn vote_for_page(&self) -> Option<serde_json::Value> {
+        let v = self.vote.as_ref()?;
+        let maps: Vec<_> = (0..3).map(|i| serde_json::json!({ "t": ballot(&v.candidates[i]), "map": v.candidates[i], "n": v.votes[i], "mine": self.my_vote == Some(i) })).collect();
+        Some(serde_json::json!({ "maps": maps, "needed": if self.mode == 3 { 0 } else { v.needed as u32 } }))
     }
 
     /// Status and pilots beside the menu's list.

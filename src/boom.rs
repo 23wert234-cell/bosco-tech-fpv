@@ -2409,6 +2409,12 @@ impl Fx {
     }
 
     /// The picture made by `preview`, with a frame, in the menu.
+    pub fn draw_preview_in(&self, r: Rect) {
+        if let Some(pv) = &self.preview {
+            draw_picture(&pv.rt.texture, pv.rt.texture.width() / pv.rt.texture.height(), r);
+        }
+    }
+
     pub fn draw_preview(&self, x: f32, y: f32) {
         let Some(pv) = &self.preview else { return };
         let w = (screen_width() - x - 16.0).min(372.0);

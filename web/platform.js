@@ -101,65 +101,7 @@ try {
 let pads = [];
 const PAD_AXES = 8;
 
-function all_pads() {
-    const p = navigator.getGamepads ? [...navigator.getGamepads()] : [];
-    if (touch_ui && touch_ui.pad.connected) {
-        const free = p.findIndex(g => !g);
-        p[free < 0 ? p.length : free] = touch_ui.pad;
-    }
-    return p;
-}
-
-/** Two sticks and a few keys for touch screens, passed on as a controller.
- * Like on a radio the throttle stays where the thumb left it. */
-function make_touch_ui() {
-    const box = $("touch"), pad = { id: "Touch sticks", connected: false, axes: [0, 0, 0, 0], buttons: [] };
-    [...box.querySelectorAll(".stick")].forEach((el, side) => {
-        const knob = el.firstElementChild, throttle = side === 0;
-        let id = null, x = 0, y = throttle ? 1 : 0;
-        const put = () => {
-            pad.axes[side * 2] = x;
-            pad.axes[side * 2 + 1] = throttle ? (y - 1) / 2 : y;
-            knob.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
-        };
-        const move = e => {
-            if (e.pointerId !== id) return;
-            const r = el.getBoundingClientRect(), k = v => Math.max(-1, Math.min(1, v * 3)); // the knob is a third of the field
-            x = k((e.clientX - r.left) / r.width - .5);
-            y = k((e.clientY - r.top) / r.height - .5);
-            put();
-        };
-        const release = e => {
-            if (e && e.pointerId !== id) return;
-            id = null; x = 0;
-            if (!throttle || !e) y = throttle ? 1 : 0;
-            put();
-        };
-        el.onpointerdown = e => { id = e.pointerId; el.setPointerCapture(id); move(e); };
-        el.onpointermove = move;
-        el.onpointerup = el.onpointercancel = release;
-        el.reset = release;
-        put();
-    });
-    // button 5, like the right shoulder button of a controller
-    const fire = $("fire"), pull = on => e => { e.preventDefault(); pad.buttons[5] = { pressed: on }; };
-    fire.onpointerdown = pull(true);
-    fire.onpointerup = fire.onpointercancel = pull(false);
-    box.querySelectorAll("button[data-key]").forEach(b => {
-        const key = type => e => { e.preventDefault(); canvas.dispatchEvent(new KeyboardEvent(type, { code: b.dataset.key, key: b.dataset.key })); };
-        b.onpointerdown = key("keydown");
-        b.onpointerup = b.onpointercancel = key("keyup");
-    });
-    box.hidden = false;
-    return { on: false, pad, show(on) {
-        this.on = on;
-        pad.buttons = [];
-        box.classList.toggle("menu", !on);
-        if (on) pad.connected = true;
-        else box.querySelectorAll(".stick").forEach(s => s.reset());
-    } };
-}
-let touch_ui = null;
+const all_pads = () => navigator.getGamepads ? [...navigator.getGamepads()] : [];
 
 // ---- WebSocket ----
 
@@ -294,6 +236,7 @@ Object.assign(importObject.env, {
     plat_now: seconds,
     plat_unix_time: () => Date.now() / 1000,
     plat_host: () => give(location.host),
+    plat_https: () => location.protocol === "https:" ? 1 : 0,
     plat_random(p, n) { crypto.getRandomValues(heap(p, n)); },
     plat_sleep(s) { next_frame_at = performance.now() + s * 1000; },
     plat_take(dst) { heap(dst, result.length).set(result); result = new Uint8Array(0); },
@@ -329,21 +272,16 @@ Object.assign(importObject.env, {
     plat_ready() {
         $("load").hidden = true;
         $("tools").hidden = false;
-        if (matchMedia("(pointer: coarse)").matches) touch_ui = make_touch_ui();
         game_up();
         canvas.focus();
         document.documentElement.dataset.game = "ready";
+        show_layers();
     },
     plat_was_hidden() { const h = was_hidden; was_hidden = false; return h; },
     plat_slow_gpu() {
         const e = gl.getExtension("WEBGL_debug_renderer_info");
         const name = String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
         return /swiftshader|llvmpipe|software|basic render|mali|adreno|powervr/i.test(name) || matchMedia("(pointer: coarse)").matches;
-    },
-    plat_flying(on, guns) {
-        if (!touch_ui) return;
-        $("fire").hidden = !guns;
-        if (!!on !== touch_ui.on) touch_ui.show(!!on);
     },
     plat_pad(i, axes, buttons) {
         if (i === 0) pads = all_pads();
@@ -359,6 +297,12 @@ Object.assign(importObject.env, {
     plat_pad_name(i) {
         const g = all_pads()[i];
         return give(g ? g.id.replace(/\s*\(.*$/, "").toUpperCase() || "CONTROLLER" : null);
+    },
+
+    /** "+" for the standard layout, then the whole name. */
+    plat_pad_id(i) {
+        const g = all_pads()[i];
+        return give(g ? (g.mapping === "standard" ? "+" : "-") + g.id : null);
     },
 
     plat_ws_open(p, n) {
@@ -458,8 +402,17 @@ function init_webgl() {
     gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: true, stencil: true, powerPreference: "high-performance" });
     if (!gl) throw new Error("WebGL2 is not available");
     for (const e of ["EXT_texture_filter_anisotropic", "EXT_color_buffer_float", "OES_texture_float_linear"]) gl.getExtension(e);
-    canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); crashed("The graphics driver stopped", "WebGL context lost. Reload to continue."); });
+    canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); lost_context(); });
     fast_gl();
+}
+
+/** Everything on the graphics card is gone. Phones do this to pages in the
+ * background; then nobody is flying, and the page may simply start again. */
+function lost_context() {
+    const again = () => location.reload();
+    if (document.hidden) document.addEventListener("visibilitychange", again, { once: true });
+    if (is_device()) crashed("The phone took back the graphics memory", "Reload to go on. Settings and records are saved.");
+    else crashed("The graphics driver stopped", "WebGL context lost. Reload to continue.");
 }
 
 // One view on the wasm memory instead of a new one per call: these run
@@ -527,9 +480,9 @@ Object.assign(importObject.env, {
 const MIN_W = 1120, MIN_H = 630;
 
 /** Canvas pixels per CSS pixel: sharp on high-DPI screens, but no more than
- * 2x, phones claim up to 4. */
+ * 2x, phones claim up to 4; there it can be set. */
 function pixel_ratio() {
-    return Math.min(window.devicePixelRatio || 1, 2);
+    return sharpness(window.devicePixelRatio, is_device() ? touch_opts.sharp : 2);
 }
 
 /** Canvas pixels per unit of the game's screen_width(). */
@@ -557,6 +510,7 @@ function animation(now) {
     if (now + 2 < next_frame_at) return;
     try {
         const t = performance.now();
+        if (touch_on()) before_frame();
         wasm_exports.frame();
         if (DEBUG) frame_stats(performance.now() - t, now);
     } catch (e) {
@@ -586,6 +540,7 @@ function toggle_fullscreen(on) {
 document.addEventListener("fullscreenchange", () => {
     const on = !!document.fullscreenElement;
     // Chromium: ESC opens the game's menu, holding it leaves fullscreen
+    if (on) lock_sideways();
     if (navigator.keyboard && navigator.keyboard.lock) on ? navigator.keyboard.lock().catch(() => { }) : navigator.keyboard.unlock();
     $("full").textContent = on ? "Exit fullscreen" : "Fullscreen";
     canvas.focus();
@@ -593,16 +548,16 @@ document.addEventListener("fullscreenchange", () => {
 $("full").onclick = () => toggle_fullscreen(!document.fullscreenElement);
 $("help").onclick = () => $("keys").showModal();
 $("keys").addEventListener("close", () => canvas.focus());
-window.addEventListener("focus", () => { if (!$("keys").open) canvas.focus(); });
+window.addEventListener("focus", () => { if (!document.querySelector("dialog[open]")) canvas.focus(); });
 canvas.addEventListener("pointerdown", () => canvas.focus());
 // the page's own buttons take the keyboard: the canvas never hears a held key
 // being let go then
-canvas.addEventListener("blur", () => { if (!touch_ui && wasm_exports) wasm_exports.focus(false); });
+canvas.addEventListener("blur", () => { if (!touch_on() && wasm_exports) wasm_exports.focus(false); });
 
 // the buttons show only while the mouse moves near the top
 let tools_timer = 0;
 window.addEventListener("pointermove", e => {
-    const near = e.clientY < 90;
+    const near = e.clientY < 90 && e.pointerType !== "touch";
     $("tools").classList.toggle("on", near);
     clearTimeout(tools_timer);
     if (near) tools_timer = setTimeout(() => $("tools").classList.remove("on"), 2500);
@@ -683,4 +638,4 @@ async function start() {
         crashed("The game could not start", e);
     }
 }
-start();
+// (start() is at the end of touch.js)
