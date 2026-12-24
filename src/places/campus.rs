@@ -299,7 +299,7 @@ fn painted(streets: &[Street]) -> Canvas {
 // ---- walls and roofs ----
 
 /// Corner list turned so that it faces the sky.
-fn ring(mut p: Vec<Vec2>) -> Vec<Vec2> {
+pub(super) fn ring(mut p: Vec<Vec2>) -> Vec<Vec2> {
     let turn: f32 = (0..p.len()).map(|k| p[k].perp_dot(p[(k + 1) % p.len()])).sum();
     if turn > 0.0 {
         p.reverse();
@@ -322,7 +322,7 @@ fn inset(p: &[Vec2], d: f32) -> Vec<Vec2> {
 }
 
 /// Ear clipping.
-fn triangles(p: &[Vec2]) -> Vec<[usize; 3]> {
+pub(super) fn triangles(p: &[Vec2]) -> Vec<[usize; 3]> {
     let mut left: Vec<usize> = (0..p.len()).collect();
     let mut out = Vec::new();
     while left.len() > 3 {
@@ -893,6 +893,7 @@ pub fn plan() -> Plan {
         stream_w: 0.0,
         pad,
         map,
+        roofs: None,
     }
 }
 

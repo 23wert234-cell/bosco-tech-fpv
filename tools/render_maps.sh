@@ -28,7 +28,6 @@ view() {
     MegaBando) echo "1 330,55,-90,150,5,80" ;;
     ChinaRace) echo "0 70,30,-60,-40,3,30" ;;
     IronMine) echo "1 -70,30,-70,0,8,10" ;;
-    Paris) echo "1 100,40,80,-20,4,100" ;;
     SpecialBeef) echo "0 110,40,-110,0,5,0" ;;
     OderTwins) echo "1 -40,30,-400,54,60,-590" ;;
     Fjordland) echo "1 -60,80,160,20,0,-80" ;;
@@ -37,6 +36,7 @@ view() {
     Landwasser) echo "1 =-95,98,95,12,78,-4" ;;
     Etretat) echo "1 =-75,45,-600,20,22,-360" ;;
     RudersdorfWorks) echo "1 =-75,30,125,8,12,-10" ;;
+    ParisSeine) echo "1 =-185,62,190,10,118,-150" ;;
     Petra) echo "1 =-264,52,119,-287,58.5,127.6" ;;
     CollegeCampus) echo "1 =-95,34,-10,-10,6,-110" ;;
     *) echo "1 60,30,90,0,5,-20" ;;

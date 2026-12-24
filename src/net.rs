@@ -1854,11 +1854,11 @@ mod tests {
 
     #[test]
     fn a_solo_dogfight_starts_and_can_be_paused() {
-        let mut c = NetClient::solo("Paris", 3, 1, "ACE", [5; 11]);
+        let mut c = NetClient::solo("ParisSeine", 3, 1, "ACE", [5; 11]);
         assert!(c.is_solo());
         c.poll(0.016);
-        assert_eq!((c.online(), c.map_to_load()), (true, Some("Paris")));
-        c.loaded("Paris", &[]);
+        assert_eq!((c.online(), c.map_to_load()), (true, Some("ParisSeine")));
+        c.loaded("ParisSeine", &[]);
         let mut d = Drone::new();
         d.pos = vec3(1.0, 2.0, 3.0);
         for _ in 0..300 {
@@ -1934,15 +1934,15 @@ mod tests {
             online: 1,
             needed: 1,
         };
-        c.message(1.0, m(1, "Paris"));
+        c.message(1.0, m(1, "ParisSeine"));
         c
     }
 
     #[test]
     fn everybody_flies_the_servers_map() {
         let mut c = joined(0);
-        assert_eq!(c.map_to_load(), Some("Paris"));
-        c.loaded("Paris", &[]);
+        assert_eq!(c.map_to_load(), Some("ParisSeine"));
+        c.loaded("ParisSeine", &[]);
         assert_eq!(c.map_to_load(), None);
         let vote = |epoch, current: &str| S2C::Map {
             epoch,
@@ -1969,7 +1969,7 @@ mod tests {
         let mut c = joined(0);
         c.message(1.0, S2C::Race { round: 4, phase: P_WAIT, at: 0 });
         assert!(!c.new_round(), "not before the map is there");
-        c.loaded("Paris", &[]);
+        c.loaded("ParisSeine", &[]);
         assert!(!c.new_round() && c.start_in().is_none());
         c.message(1.0, S2C::Race { round: 5, phase: P_COUNTDOWN, at: c.sync.server(clock()) + 5000 });
         assert!(c.new_round() && !c.new_round());
@@ -1980,7 +1980,7 @@ mod tests {
         c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11], arms: None });
         c.message(1.0, blast(9, true));
         assert!(c.next_blast().is_none(), "the map isn't loaded yet");
-        c.loaded("Paris", &[]);
+        c.loaded("ParisSeine", &[]);
         assert!(c.next_blast().is_some_and(|b| b.old && b.look == boom::Style { kind: boom::CONFETTI, size: 2 }));
         c.message(1.0, blast(7, false));
         assert!(c.next_blast().is_none(), "our own");

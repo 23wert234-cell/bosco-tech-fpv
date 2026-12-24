@@ -13,6 +13,7 @@ use std::sync::Arc;
 mod campus;
 mod etretat;
 mod landwasser;
+mod paris;
 mod petra;
 mod rudersdorf;
 mod ruin;
@@ -22,7 +23,8 @@ pub const ETRETAT: &str = "Etretat";
 pub const PETRA: &str = "Petra";
 pub const RUDERSDORF: &str = "RudersdorfWorks";
 pub const CAMPUS: &str = "CollegeCampus";
-pub const WORLDS: [&str; 5] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS];
+pub const PARIS: &str = "ParisSeine";
+pub const WORLDS: [&str; 6] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS];
 
 /// This world is one of the real places.
 pub fn is(world: &str) -> bool {
@@ -704,6 +706,13 @@ enum Mat {
     Concrete = 10,
     Brick = 11,
     Panes = 12,
+    /// a house front in Paris; uv.x holds tone, style and height of the eaves
+    /// (`paris::code`), uv.y is the height above the street
+    Stone = 13,
+    /// its roof: uv.y is the height above the eaves, 50 and more for the top
+    Zinc = 14,
+    /// the ironwork of the tower; uv.y 10 to 11 is a lattice girder
+    Iron = 15,
 }
 
 fn pack(c: [f32; 3]) -> f32 {
@@ -722,6 +731,8 @@ struct Build {
     nets: Vec<[u32; 3]>,
     /// thin paint on the ground, not drawn from far away
     decals: Vec<[u32; 3]>,
+    /// solid, but too small to be drawn from far away
+    fine: Vec<[u32; 3]>,
     /// what is square and lies along the axes, corner to corner: thin walls
     /// for the server, see `solid_columns`
     #[cfg(test)]
@@ -1133,6 +1144,10 @@ trait Shape: Sync + Send {
     fn dust(&self, _x: f32, _z: f32) -> Option<f32> {
         None
     }
+    /// share of the sun that comes through something too fine for the heights
+    fn veil(&self, _p: Vec3, _sun: Vec3) -> f32 {
+        1.0
+    }
 }
 
 /// Grass as somebody keeps it, or doesn't.
@@ -1175,6 +1190,8 @@ struct Plan {
     /// picture of the ground around the middle (512 m wide, 1024 dots), or
     /// nothing: asphalt, concrete, dirt, lawn
     map: Vec<u8>,
+    /// heights with the houses on them, where these are to shade the streets
+    roofs: Option<Relief>,
 }
 
 pub struct Place {
@@ -1219,7 +1236,8 @@ impl Place {
             1 => etretat::plan(),
             2 => petra::plan(),
             3 => rudersdorf::plan(),
-            _ => campus::plan(),
+            4 => campus::plan(),
+            _ => paris::plan(),
         };
         Place::build(kind, plan)
     }
@@ -1287,12 +1305,15 @@ impl Place {
 
     /// Light from the sky that reaches the ground here, 0..1.
     fn sky(&self, p: Vec3, n: Vec3) -> f32 {
+        let tall = self.plan.roofs.as_ref().unwrap_or(&self.plan.relief);
+        // (walls look at the street before them, not at their own house)
+        let p = if self.plan.roofs.is_some() { p + Vec3::new(n.x, 0.0, n.z) * 2.4 } else { p };
         let mut open = 0.0;
         for k in 0..8 {
             let (s, c) = (k as f32 * std::f32::consts::FRAC_PI_4 + 0.2).sin_cos();
             let mut up = (-(n.x * c + n.z * s) / n.y.abs().max(0.15)).max(0.0).min(6.0);
             for d in [4.0f32, 11.0, 28.0, 70.0] {
-                up = up.max((self.plan.relief.at(p.x + c * d, p.z + s * d) - p.y - 0.4) / d);
+                up = up.max((tall.at(p.x + c * d, p.z + s * d) - p.y - 0.4) / d);
             }
             open += 1.0 - up / (1.0 + up * up).sqrt();
         }
@@ -1641,9 +1662,9 @@ impl Place {
         }
         let base = self.tris.v.len() as u32;
         self.tris.v.extend(b.v.iter().map(|v| v.position));
-        self.tris.t.extend(b.t.iter().chain(&b.nets).map(|t| t.map(|i| i + base)));
+        self.tris.t.extend(b.t.iter().chain(&b.nets).chain(&b.fine).map(|t| t.map(|i| i + base)));
         let mut squares: std::collections::BTreeMap<(i32, i32, usize), Vec<[u32; 3]>> = Default::default();
-        for (kind, l) in [&b.t, &b.ghost, &b.nets, &b.decals].into_iter().enumerate() {
+        for (kind, l) in [&b.t, &b.ghost, &b.nets, &b.decals, &b.fine].into_iter().enumerate() {
             for t in l {
                 let p = b.v[t[0] as usize].position / 128.0;
                 squares.entry((p.x.floor() as i32, p.z.floor() as i32, kind.max(1))).or_default().push(*t);
@@ -1668,8 +1689,8 @@ impl Place {
                     })
                 })
                 .collect();
-            let far = [f32::MAX, f32::MAX, 420.0, 260.0][kind];
-            self.parts.extend(part(vs, &ts, 0.0, far).into_iter().map(|p| Part { holes: kind > 1, ..p }));
+            let far = [f32::MAX, f32::MAX, 420.0, 260.0, 300.0][kind];
+            self.parts.extend(part(vs, &ts, 0.0, far).into_iter().map(|p| Part { holes: kind == 2 || kind == 3, ..p }));
         }
     }
 
@@ -1893,19 +1914,24 @@ impl Place {
             let far = ((self.top - o.y) / sun.y.max(0.05)).clamp(1.0, 260.0);
             return if self.tris.hit(o, o + sun * far).is_some() || self.shaded(o + sun * far, sun) { 0.0 } else { 1.0 };
         }
+        if self.plan.roofs.is_some() {
+            let o = p + Vec3::new(n.x, 0.0, n.z) * 2.4 + Vec3::Y * 0.3;
+            return if self.shaded(o, sun) { 0.0 } else { self.plan.shape.veil(o, sun) };
+        }
         if self.shaded(o, sun) { 0.0 } else { 1.0 }
     }
 
     /// Something in the heights stands before the sun.
     fn shaded(&self, o: Vec3, sun: Vec3) -> bool {
         let flat = vec2(sun.x, sun.z).length().max(0.05);
+        let tall = self.plan.roofs.as_ref().unwrap_or(&self.plan.relief);
         let mut d = 3.0;
         while d < 900.0 {
             let q = o + sun * (d / flat);
             if q.y > o.y + 520.0 || q.x.abs().max(q.z.abs()) > self.plan.half {
                 return false;
             }
-            if self.plan.relief.at(q.x, q.z) > q.y + 0.5 {
+            if tall.at(q.x, q.z) > q.y + 0.5 {
                 return true;
             }
             d *= 1.22;
@@ -2146,7 +2172,7 @@ pub fn obstacles() -> Option<Vec<Obstacle>> {
 /// a table, so that all games of a room have the same ones.
 pub fn park(targets: &mut [KamiTarget], terr: &Terrain) {
     let Some(kind) = with(|p| p.kind) else { return };
-    // (the campus is closed to this mode)
+    // (the row of the campus is empty: it is closed to this mode)
     for (t, &(x, z, r)) in targets.iter_mut().zip(ROUNDS.get(kind).copied().unwrap_or(&[])) {
         t.center = Vec3::new(x as f32, 0.0, z as f32);
         t.center.y = terr.height(t.center.x, t.center.z);
@@ -2157,8 +2183,7 @@ pub fn park(targets: &mut [KamiTarget], terr: &Terrain) {
 }
 
 /// Centre and radius. Made by `cargo test find_rounds -- --ignored`.
-/// (none for the campus, the last one)
-const ROUNDS: [&[(i16, i16, i16)]; WORLDS.len() - 1] = include!("places/rounds.in");
+const ROUNDS: [&[(i16, i16, i16)]; WORLDS.len()] = include!("places/rounds.in");
 
 /// Woods beyond the reach of most flights: only drawn.
 pub fn outer_trees(pal: &Palette) -> Option<[nature::Geo; 4]> {
@@ -2218,6 +2243,7 @@ fn courses(world: &str) -> &'static [Course] {
         PETRA => &[("Petra_Siq", petra::COURSE)],
         RUDERSDORF => &[("Rudersdorf_KilnHalls", rudersdorf::HALLS), ("Rudersdorf_QuarryDive", rudersdorf::QUARRY)],
         CAMPUS => &[("CollegeCampus_Loop", campus::COURSE)],
+        PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
         _ => &[],
     }
 }
@@ -2250,6 +2276,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         ETRETAT => ([0.34, 0.60, 0.90], [0.56, 0.66, 0.38], [0.88, 0.86, 0.80]),
         CAMPUS => ([0.30, 0.55, 0.88], [0.60, 0.62, 0.42], [0.66, 0.60, 0.50]),
         PETRA => ([0.28, 0.52, 0.86], [0.82, 0.60, 0.46], [0.74, 0.46, 0.36]),
+        PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         RUDERSDORF => ([0.33, 0.53, 0.82], [0.52, 0.56, 0.38], [0.74, 0.73, 0.69]),
         _ => return None,
     })
@@ -2264,6 +2291,8 @@ pub fn sun(world: &str) -> Option<Vec3> {
         PETRA => (62.0, 0.93, -0.36),
         RUDERSDORF => (40.0, -0.72, 0.60),
         CAMPUS => (48.0, -0.62, 0.68),
+        // afternoon, from beyond the left bank
+        PARIS => (42.0, -0.74, 0.62),
         _ => return None,
     };
     let (s, c) = up.to_radians().sin_cos();
@@ -2278,6 +2307,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         PETRA => Some((380.0, 5600.0)),
         RUDERSDORF => Some((380.0, 5200.0)),
         CAMPUS => Some((420.0, 7200.0)),
+        PARIS => Some((460.0, 6400.0)),
         _ => None,
     }
 }
@@ -2291,7 +2321,8 @@ varying highp vec4 color;
 varying highp vec3 wpos;
 varying highp vec4 v_nrm;
 uniform sampler2D Texture;
-// the ground of the campus, and its letters
+// the ground of the campus and its letters; for Paris the ground and the
+// country around
 uniform sampler2D Map;
 uniform sampler2D Signs;
 uniform vec3 CamPos;
@@ -2299,7 +2330,7 @@ uniform vec3 FogColor;
 uniform vec2 FogRange;
 uniform vec3 SunDir;
 uniform vec3 SunColor;
-// place 0..4, night 0/1, time
+// place 0..5, night 0/1, time
 uniform vec4 Cfg;
 
 // tiling noise: four independent channels
@@ -2446,6 +2477,46 @@ void main() {
             turf = mix(rock, vec3(0.52, 0.47, 0.28), 0.5);
             loose = mix(vec3(0.84, 0.64, 0.47), vec3(0.72, 0.52, 0.38), mid.x * 0.6 + fine.x * 0.4);
             green = smoothstep(0.62, 0.80, up) * grass;
+        } else if (Cfg.x > 4.5) {
+            // Paris: what the picture of the ground says
+            vec2 q = wpos.xz / 1728.0 + 0.5;
+            float in_ = step(0.0005, min(q.x, q.y)) * step(max(q.x, q.y), 0.9995);
+            vec4 m = smoothstep(0.30, 0.70, texture2D(Map, q));
+            vec2 j = abs(fract(wpos.xz / vec2(0.8, 0.5)) - 0.5);
+            vec3 slab = mix(vec3(0.50, 0.49, 0.46), vec3(0.62, 0.60, 0.55), mid.y * 0.6 + fine.x * 0.4);
+            slab *= 1.0 - 0.18 * smoothstep(0.46, 0.49, max(j.x, j.y)) * close;
+            vec3 tar = mix(vec3(0.22, 0.22, 0.23), vec3(0.32, 0.32, 0.32), mid.x * 0.6 + 0.4 * fine.y) * (0.92 + 0.16 * grit.z);
+            // pale sand of the alleys, darker where it is damp
+            vec3 sand = mix(vec3(0.68, 0.59, 0.44), vec3(0.82, 0.74, 0.59), mid.x * 0.6 + big.y * 0.4) * (0.90 + 0.14 * grit.y);
+            vec3 lawn = mix(vec3(0.17, 0.30, 0.08), vec3(0.36, 0.44, 0.15), clamp(big.x * 0.8 + mid.z * 0.7 - 0.30, 0.0, 1.0));
+            lawn = mix(lawn, vec3(0.50, 0.44, 0.25), smoothstep(0.62, 0.82, mid.w) * 0.35);
+            c = slab;
+            c = mix(c, sand, m.b);
+            c = mix(c, lawn * (0.78 + 0.34 * fine.z) * (0.84 + 0.32 * grit.x), m.a);
+            c = mix(c, tar, m.r);
+            // beyond the map: woods and parks, roofs, the river
+            vec4 land = texture2D(Signs, wpos.xz / 12000.0 + 0.5);
+            float roofs = smoothstep(1880.0, 2050.0, max(abs(wpos.x), abs(wpos.z)));
+            vec2 w = wpos.xz + (big.xy - 0.5) * 60.0;
+            vec4 t = nz(w * 0.0043);
+            vec4 u = nz(w * 0.021);
+            float near = clamp(2.0 - d / 2600.0, 0.0, 1.0);
+            vec3 town = mix(vec3(0.42, 0.44, 0.47), vec3(0.68, 0.64, 0.56), smoothstep(0.35, 0.65, u.x) * (0.4 + 0.6 * near) + (1.0 - near) * 0.3);
+            town = mix(town, vec3(0.26, 0.29, 0.20), smoothstep(0.55, 0.75, t.y) * 0.5 + smoothstep(0.62, 0.75, u.y) * 0.4 * near);
+            vec3 side_ = mix(town, vec3(0.38, 0.38, 0.37), 1.0 - roofs);
+            side_ = mix(side_, mix(vec3(0.13, 0.20, 0.08), vec3(0.24, 0.31, 0.13), t.x), smoothstep(0.35, 0.65, land.g));
+            float wet = smoothstep(0.35, 0.65, land.b);
+            // the bed of the river
+            c = mix(c, vec3(0.10, 0.13, 0.10) * (0.8 + 0.4 * fine.x), smoothstep(-7.0, -7.6, wpos.y));
+            side_ = mix(side_, vec3(0.12, 0.19, 0.17), wet);
+            gloss = wet * (1.0 - in_) * 0.8;
+            c = mix(side_, c, in_);
+            flat_ = 1.0 - in_ * (1.0 - 0.8 * max(m.r, m.g));
+            bump *= 1.0 - flat_;
+            rock = c;
+            turf = c;
+            loose = c;
+            green = 0.0;
         } else {
             // a city in a dry land: yards, streets, hills with brush
             rock = mix(vec3(0.50, 0.44, 0.33), vec3(0.40, 0.36, 0.26), mid.x);
@@ -2467,10 +2538,10 @@ void main() {
             }
         }
         bump *= 1.0 - flat_;
-        c = mix(rock, turf * mix((0.74 + 0.5 * fine.z) * (0.86 + 0.28 * grit.x), 1.0, flat_), green * smoothstep(0.05, 0.4, grass));
+        if (Cfg.x < 4.5) c = mix(rock, turf * mix((0.74 + 0.5 * fine.z) * (0.86 + 0.28 * grit.x), 1.0, flat_), green * smoothstep(0.05, 0.4, grass));
         // gravel, sand and mud that people and water leave
-        c = mix(c, loose * (0.80 + 0.28 * fine.z + 0.18 * (grit.y - 0.5)), smoothstep(0.35, 0.65, gravel + (mid.y - 0.5) * 0.35) * smoothstep(0.35, 0.6, up));
-        if (Cfg.x > 3.5) {
+        if (Cfg.x < 4.5) c = mix(c, loose * (0.80 + 0.28 * fine.z + 0.18 * (grit.y - 0.5)), smoothstep(0.35, 0.65, gravel + (mid.y - 0.5) * 0.35) * smoothstep(0.35, 0.6, up));
+        if (Cfg.x > 3.5 && Cfg.x < 4.5) {
             vec2 q = wpos.xz / 512.0 + 0.5;
             if (min(q.x, q.y) > 0.002 && max(q.x, q.y) < 0.998) {
                 vec4 m = smoothstep(0.30, 0.70, texture2D(Map, q));
@@ -2572,10 +2643,11 @@ void main() {
             c = mix(c, mix(vec3(0.16, 0.18, 0.12), vec3(0.50, 0.49, 0.40), mid.x), smoothstep(-0.4, -1.8, wpos.y));
         }
     } else if (mat < 1.5) {
-        vec2 b = blocks(uv, vec2(0.62, 0.31), d);
+        vec2 b = blocks(Cfg.x > 4.5 ? uv * 0.55 : uv, vec2(0.62, 0.31), d);
         c = mix(vec3(0.46, 0.44, 0.41), vec3(0.76, 0.71, 0.63), b.x * 0.75 + 0.25 * fine.w);
         c = mix(c, vec3(0.34, 0.33, 0.30), smoothstep(0.55, 0.85, nz(vec2(uv.x * 0.045, uv.y * 0.008)).x) * 0.45);
-        c = mix(c, c * 0.42, b.y);
+        if (Cfg.x > 4.5) c = mix(vec3(0.60, 0.56, 0.48), vec3(0.74, 0.69, 0.59), b.x * 0.6 + 0.4 * fine.w) * (1.0 - 0.35 * smoothstep(0.5, 0.8, nz(vec2(uv.x * 0.05, uv.y * 0.012)).x));
+        c = mix(c, c * (Cfg.x > 4.5 ? 0.70 : 0.42), b.y);
         c *= 0.80 + 0.36 * fine.z;
         bump *= 0.55;
         bump.y -= b.y * 0.25;
@@ -2613,9 +2685,169 @@ void main() {
         vec2 fl = vec2(uv.x * 0.09 - Cfg.z * 0.13, uv.y * 0.35);
         float foam = smoothstep(0.52, 0.86, nz(fl).x * 0.6 + nz(fl * 2.7).y * 0.5);
         c = mix(vec3(0.21, 0.35, 0.33), vec3(0.44, 0.52, 0.47), abs(uv.y));
+        if (Cfg.x > 4.5) { c = mix(vec3(0.13, 0.22, 0.20), vec3(0.20, 0.30, 0.26), fine.x); foam *= 0.15; }
         c = mix(c, vec3(0.88, 0.93, 0.94), foam * 0.55);
         bump = (vec3(nz(fl * 1.9).x, 0.5, nz(fl * 1.9 + 0.4).y) - 0.5) * 0.7;
         gloss = 0.8;
+    } else if (mat > 14.5) {
+        // wrought iron under many coats of paint
+        c = vec3(0.45, 0.345, 0.245) * (0.80 + 0.30 * fine.w);
+        c = mix(c, vec3(0.28, 0.21, 0.15), smoothstep(0.60, 0.85, mid.y) * 0.35);
+        if (uv.y > 9.5) {
+            // two flanges with crossed bars between them
+            float y = abs(uv.y - 10.5) * 2.0;
+            vec2 z = abs(fract(vec2(uv.x + uv.y, uv.x - uv.y)) - 0.5);
+            float hole = step(y, 0.62) * step(max(z.x, z.y), 0.34);
+            if (hole > 0.5 && d < 110.0) discard;
+            c *= 1.0 - 0.22 * step(y, 0.62) * step(110.0, d);
+        } else if (uv.y > 0.4) {
+            // a cast band under the floors, panel by panel
+            float a = fract((wpos.x + wpos.z) / 1.9) - 0.5;
+            c *= 1.0 - 0.35 * smoothstep(0.42, 0.47, abs(a)) - 0.25 * step(abs(length(vec2(a * 1.9, fract(wpos.y / 1.8) - 0.5)) - 0.38), 0.05);
+        }
+        gloss = 0.12;
+        bump *= 0.10;
+    } else if (mat > 12.5) {
+        // fronts and roofs of Paris
+        float code = floor(uv.x + 0.5);
+        float eave = floor(code / 64.0) * 0.5;
+        float style = floor(mod(code, 64.0) / 8.0);
+        float tone = mod(code, 8.0);
+        float a = dot(wpos.xz, normalize(vec2(-N.z, N.x) + 1e-4));
+        float fade = clamp(1.5 - d / 420.0, 0.30, 1.0);
+        float y = uv.y;
+        if (mat > 13.5) {
+            // zinc, slate or gravel
+            vec3 zinc = mix(vec3(0.44, 0.49, 0.54), vec3(0.58, 0.62, 0.66), tone / 7.0);
+            c = zinc * (0.84 + 0.22 * fine.w + 0.10 * mid.x);
+            if (y < 49.0) {
+                // the steep part with its windows
+                if (mod(tone, 3.0) > 0.5) c = vec3(0.24, 0.27, 0.32) * (0.80 + 0.3 * fine.w) * (0.90 + 0.10 * step(0.3, fract(y * 5.0)));
+                if (style < 0.5) {
+                    float x = fract(a / 2.9) * 2.9 - 1.45;
+                    float box_ = step(abs(x), 0.78) * step(0.30, y) * step(y, 2.75);
+                    float pane = step(abs(x), 0.46) * step(0.55, y) * step(y, 2.25) * (1.0 - step(abs(x), 0.035));
+                    c = mix(c, vec3(0.74, 0.71, 0.65), box_ * 0.9 * fade);
+                    c = mix(c, vec3(0.09, 0.11, 0.14), pane * fade);
+                    float who = nz(vec2(floor(a / 2.9) * 0.113, 0.37) + floor(wpos.xz * 0.02) * 0.07).x;
+                    glow = pane * step(0.62, who) * Cfg.y;
+                    gloss = pane * 0.5 * step(d, 300.0);
+                } else {
+                    gloss = 0.1;
+                }
+            } else {
+                if (style > 0.5 && style < 2.5) c = mix(vec3(0.46, 0.45, 0.42), vec3(0.62, 0.60, 0.56), mid.y * 0.5 + tone * 0.07) * (0.84 + 0.26 * fine.z);
+                // standing seams, and on the blocks far off the yards between
+                float seam = smoothstep(0.44, 0.48, abs(fract(dot(wpos.xz, vec2(0.83, 0.55)) / 0.62) - 0.5));
+                c *= 1.0 - 0.20 * seam * clamp(1.2 - d / 70.0, 0.0, 1.0);
+                if (y > 55.0 && style < 0.5) {
+                    vec4 t = nz(wpos.xz * 0.017);
+                    c = mix(c, vec3(0.70, 0.65, 0.56), smoothstep(0.55, 0.62, t.y) * 0.7);
+                    c = mix(c, vec3(0.20, 0.20, 0.19), smoothstep(0.60, 0.66, t.x) * 0.8);
+                }
+                gloss = 0.08;
+            }
+            bump *= 0.12;
+        } else {
+            // cut stone from cream to grey
+            vec3 stone = mix(vec3(0.74, 0.67, 0.54), vec3(0.86, 0.81, 0.70), fract(tone * 0.377));
+            float open = 0.0;
+            float frame = 0.0;
+            float iron = 0.0;
+            float shade = 0.0;
+            float who = 0.0;
+            vec3 pane = vec3(0.10, 0.12, 0.15);
+            c = stone * (0.88 + 0.20 * fine.z);
+            c *= 1.0 - 0.16 * smoothstep(0.50, 0.80, nz(vec2(a * 0.045, y * 0.010)).x);
+            if (style < 0.5) {
+                // Haussmann: a tall ground floor, storeys with balconies
+                float n = max(floor((eave - 4.3) / 3.15 + 0.5), 1.0);
+                float sh = (eave - 4.3) / n;
+                float bay = 2.55 + 0.12 * tone;
+                float f = floor((y - 4.3) / sh);
+                float h = (y - 4.3) - f * sh;
+                float x = fract(a / bay) * bay - bay * 0.5;
+                who = nz(vec2(floor(a / bay) * 0.113, f * 0.271) + floor(wpos.xz * 0.02) * 0.07).x;
+                if (f >= 0.0 && f < n) {
+                    float top = min(sh - 0.55, 2.45);
+                    open = step(abs(x), 0.52) * step(0.12, h) * step(h, top);
+                    frame = step(abs(x), 0.70) * step(h, top + 0.18) - open;
+                    open *= 1.0 - step(abs(x), 0.035) - step(abs(h - top * 0.72), 0.03) * step(0.035, abs(x));
+                    // railings: across the front on the second and the last floor
+                    float long_ = max(step(abs(f - 1.0), 0.1), step(abs(f - n + 1.0), 0.1)) * step(1.5, n);
+                    float bars = mix(0.62, 0.35 + 0.65 * step(0.55, fract(a * 8.0)), clamp(1.4 - d / 26.0, 0.0, 1.0));
+                    iron = step(h, 0.95) * max(long_, step(abs(x), 0.62)) * bars;
+                    iron = max(iron, step(abs(h - 0.93), 0.035) * max(long_, step(abs(x), 0.62)));
+                    // the slab under them, and its shade
+                    c = mix(c, stone * 1.08, long_ * step(sh - 0.16, h));
+                    shade = step(abs(h - sh + 0.30), 0.14) * max(step(abs(f), 0.1) * step(2.5, n), step(abs(f - n + 2.0), 0.1));
+                } else if (f < 0.0) {
+                    // shops, gates, plain stone with wide joints
+                    float sb = 4.4;
+                    float s = fract(a / sb) * sb - sb * 0.5;
+                    float k = nz(vec2(floor(a / sb) * 0.217, 0.53) + floor(wpos.xz * 0.012) * 0.11).y;
+                    who = k;
+                    if (k > 0.50) {
+                        vec3 wood = k > 0.72 ? vec3(0.10, 0.17, 0.14) : k > 0.64 ? vec3(0.30, 0.08, 0.08) : k > 0.57 ? vec3(0.10, 0.12, 0.20) : vec3(0.55, 0.50, 0.42);
+                        c = mix(c, wood * (0.9 + 0.2 * fine.y), step(abs(s), 2.0) * step(y, 3.5) * (0.4 + 0.6 * fade));
+                        open = step(abs(s), 1.80) * step(0.55, y) * step(y, 2.75) * (1.0 - step(abs(abs(s) - 0.6), 0.04));
+                    } else {
+                        open = step(abs(s), 0.65) * step(0.9, y) * step(y, 3.1);
+                        float gate = step(k, 0.30) * step(abs(s), 1.15) * step(y, 3.2);
+                        c = mix(c, vec3(0.16, 0.19, 0.17), gate * fade);
+                        open *= 1.0 - gate;
+                        c *= 1.0 - 0.14 * step(0.93, fract(y / 0.46)) * (1.0 - gate) * clamp(1.4 - d / 90.0, 0.0, 1.0);
+                    }
+                }
+                // the cornice
+                c = mix(c, stone * 1.12, step(eave - 0.42, y));
+                shade = max(shade, step(abs(y - eave + 0.58), 0.16));
+            } else if (style < 1.5) {
+                // after the war: bands of windows, balconies, stone or concrete
+                float n = max(floor(eave / 2.85 + 0.5), 1.0);
+                float sh = eave / n;
+                float h = fract(y / sh) * sh;
+                float bay = 3.4 + 0.3 * mod(tone, 3.0);
+                float x = fract(a / bay) * bay - bay * 0.5;
+                who = nz(vec2(floor(a / bay) * 0.113, floor(y / sh) * 0.271) + floor(wpos.xz * 0.02) * 0.07).x;
+                c = mix(stone, vec3(0.78, 0.77, 0.74), 0.3 + 0.1 * tone) * (0.88 + 0.18 * fine.z);
+                float wide = mod(tone, 2.0) > 0.5 ? bay * 0.5 : bay * 0.34;
+                open = step(abs(x), wide) * step(0.85, h) * step(h, sh - 0.35) * step(y, eave - 0.3) * (1.0 - step(abs(x), 0.04)) * step(0.0, y);
+                c = mix(c, c * 0.72, step(h, 0.85) * step(2.5, mod(tone, 4.0)) * fade);
+            } else if (style < 2.5) {
+                float x = fract(a / 3.1) * 3.1 - 1.55;
+                float h = fract(y / 3.0) * 3.0;
+                who = nz(vec2(floor(a / 3.1) * 0.113, 0.7)).x;
+                c = mix(stone, vec3(0.62, 0.55, 0.47), fract(tone * 0.61)) * (0.84 + 0.24 * fine.z);
+                open = step(abs(x), 0.55) * step(0.9, h) * step(h, 2.2) * step(y, eave - 0.5) * step(0.25, who) * step(0.0, y);
+                frame = step(abs(x), 0.66) * step(0.8, h) * step(h, 2.3) * step(y, eave - 0.4) * step(0.25, who) * step(0.0, y) - open;
+            } else if (style < 3.5) {
+                // great houses of the state: tall windows between pilasters
+                float x = fract(a / 4.6) * 4.6 - 2.3;
+                float r = y / eave;
+                c = mix(vec3(0.80, 0.75, 0.64), vec3(0.88, 0.84, 0.75), mid.x) * (0.90 + 0.16 * fine.z);
+                c *= 1.0 - 0.10 * step(0.95, fract(y / 0.62)) * clamp(1.3 - d / 90.0, 0.0, 1.0);
+                open = step(abs(x), 0.95) * step(0.16, r) * step(r, 0.78) * (1.0 - step(abs(x), 0.05)) * (1.0 - step(0.94, fract(y / 1.6)));
+                frame = step(abs(x), 1.12) * step(0.14, r) * step(r, 0.80) - open;
+                shade = max(step(1.75, abs(x)) * step(abs(abs(x) - 1.80), 0.05) * step(r, 0.88), step(abs(r - 0.895), 0.010));
+                who = 0.3 + 0.4 * nz(vec2(floor(a / 4.6) * 0.17, 0.3)).x;
+            } else {
+                // the museum by the river: glass and rust red
+                float x = fract(a / 1.8);
+                c = mix(vec3(0.42, 0.16, 0.12), vec3(0.50, 0.33, 0.20), step(0.5, nz(vec2(floor(a / 7.2) * 0.31, 0.1)).x)) * (0.85 + 0.25 * fine.z);
+                open = step(0.10, x) * step(x, 0.90) * step(0.35, nz(vec2(floor(a / 7.2) * 0.17, floor(y / 6.0) * 0.23)).y) * step(1.0, y);
+                who = 0.4;
+            }
+            c = mix(c, vec3(0.88, 0.86, 0.80), clamp(frame, 0.0, 1.0) * 0.6 * fade);
+            c *= 1.0 - 0.45 * shade * fade;
+            // curtains in some of them
+            c = mix(c, mix(pane, vec3(0.50, 0.47, 0.42), step(0.66, who) * 0.6), open * fade);
+            glow = open * step(0.57, who) * Cfg.y * 0.85;
+            c = mix(c, vec3(0.06, 0.065, 0.07), iron * fade * 0.9);
+            glow *= 1.0 - iron * 0.8;
+            gloss = open * (1.0 - iron) * 0.6 * step(d, 260.0);
+            bump *= 0.12;
+        }
     } else if (mat > 9.5 && mat < 10.5) {
         // concrete cast between boards, streaked by rain, mossy where flat
         float pour = nz(vec2(floor(uv.x / 1.9) * 0.173, floor(uv.y * 0.5) * 0.311)).x;
@@ -2642,7 +2874,7 @@ void main() {
         c = mix(brick, coat, smoothstep(0.40, 0.47, nz(uv * 0.037 + 0.2).x * 0.7 + nz(uv * 0.17).y * 0.3));
         c = mix(c, vec3(0.20, 0.18, 0.16), smoothstep(0.54, 0.80, nz(vec2(uv.x * 0.11, uv.y * 0.010)).z) * 0.55);
         bump *= 0.4;
-    } else if (mat > 11.5) {
+    } else if (mat > 11.5 && mat < 12.5) {
         // small panes in steel bars: dusty, some mended with board
         vec2 g = uv / vec2(0.60, 0.72);
         vec2 e = abs(fract(g) - 0.5);
@@ -2832,6 +3064,13 @@ void main() {
     if (Cfg.x > 1.5 && Cfg.x < 2.5) amb += vec3(0.42, 0.22, 0.10) * (Cfg.y * smoothstep(0.62, 0.25, color.r));
     if (Cfg.x < 0.5 && mat > 0.5 && mat < 1.5) amb += vec3(0.30, 0.25, 0.18) * smoothstep(0.32, 0.18, sky);
     if (Cfg.x > 2.5 && Cfg.x < 3.5) amb += vec3(0.20, 0.16, 0.10) * (Cfg.y * smoothstep(0.75, 0.35, color.r));
+    if (Cfg.x > 4.5 && Cfg.y > 0.5) {
+        // street lamps from below, and warm floodlight on the tower
+        float street = exp(-max(wpos.y - 1.0, 0.0) * 0.10) * step(d, 1e4);
+        if (mat < 0.5) amb += vec3(0.24, 0.18, 0.11) * (0.25 + 0.75 * smoothstep(0.1, 0.8, texture2D(Map, wpos.xz / 1728.0 + 0.5).r)) * step(max(abs(wpos.x), abs(wpos.z)), 864.0);
+        else if (mat > 12.5 && mat < 13.5) amb += vec3(0.26, 0.17, 0.08) * street;
+        else if (mat > 14.5) amb += vec3(0.92, 0.66, 0.38) * (0.35 + 0.65 * abs(dot(N, normalize(vec3(0.5, -0.6, 0.62))))) * (0.80 + 0.35 * exp(-abs(wpos.y - 58.0) * 0.03));
+    }
     vec3 sun = SunColor * (0.98 * max(dot(M, L), 0.0) * smoothstep(-0.05, 0.12, dot(N, L)) * color.g * night);
     vec3 lit = c * (amb + sun);
     if (gloss > 0.0) {
@@ -2894,12 +3133,13 @@ fn nz(p: Vec2, c: usize) -> f32 {
     mix(mix(at(0, 0), at(1, 0), f.x), mix(at(0, 1), at(1, 1), f.x), f.y)
 }
 
-/// The lettering of the campus.
-fn signs_image() -> Image {
-    let sheet = std::fs::read("data/places/CollegeCampus_signs.png").ok().and_then(|b| Image::from_file_with_format(&b, None).ok());
+/// The lettering of the campus, or the country around Paris.
+fn signs_image(kind: usize) -> Image {
+    let name = if WORLDS[kind] == PARIS { "data/places/ParisSeine_far.png" } else { "data/places/CollegeCampus_signs.png" };
+    let sheet = std::fs::read(name).ok().and_then(|b| Image::from_file_with_format(&b, None).ok());
     let mut sheet = sheet.unwrap_or_else(|| Image::gen_image_color(1024, 1024, BLACK));
     // the letters are in red; green has the blades of a lawn from above
-    if sheet.width == 1024 && sheet.height == 1024 {
+    if WORLDS[kind] == CAMPUS && sheet.width == 1024 && sheet.height == 1024 {
         for (p, g) in sheet.bytes.chunks_exact_mut(4).zip(blades_image()) {
             p[1] = g;
             p[2] = 0;
@@ -3003,7 +3243,10 @@ impl Field {
             let (map, signs) = if p.plan.map.is_empty() {
                 (tex.1.clone(), tex.1.clone())
             } else {
-                (own(&Image { bytes: p.plan.map.clone(), width: 1024, height: 1024 }), own(&signs_image()))
+                {
+                    let n = (p.plan.map.len() as f32 / 4.0).sqrt() as u16;
+                    (own(&Image { bytes: p.plan.map.clone(), width: n, height: n }), own(&signs_image(p.kind)))
+                }
             };
             m.set_texture("Map", map.clone());
             m.set_texture("Signs", signs.clone());
@@ -3158,7 +3401,11 @@ pub mod solid_columns {
                     runs[(s / side * N + k / N) * side * N + s % side * N + k % N] = r;
                 }
             }
-            let boxes = if p.kind == 3 { rudersdorf::boxes() } else { Vec::new() };
+            let boxes = match p.kind {
+                3 => rudersdorf::boxes(),
+                5 => paris::boxes(),
+                _ => Vec::new(),
+            };
             Out { half, rock, runs, boxes }
         })
     }
@@ -3178,7 +3425,8 @@ mod tests {
             }
             let (_, t, marks, pad, yaw) = enter(w);
             set_active_pad(pad, yaw);
-            assert_eq!(marks.len(), if w == ETRETAT { 1 } else if w == RUDERSDORF { 3 } else { 0 });
+            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS { 1 } else if w == RUDERSDORF { 3 } else { 0 });
+            assert_eq!(water_rects(&marks).len(), marks.len(), "{w}: too little blue to count as water");
             assert!(t.h.iter().all(|h| h.is_finite()));
             let p = ACTIVE.with(|a| a.borrow().clone()).unwrap();
             f(w, &p, &course(w, "").unwrap());
@@ -3388,6 +3636,7 @@ mod tests {
                 ),
                 RUDERSDORF => rudersdorf::probes(),
                 PETRA => petra::probes(),
+                PARIS => paris::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {
@@ -3426,6 +3675,8 @@ mod tests {
                     || p.streams(q + Vec3::Y * 0.1)
                     || (p.floor(q + Vec3::Y * 1.5) - y).abs() > 0.3
                     || (p.kind == 1 && y < 3.0)
+                    // not on the quays, on the road or between the feet of the tower
+                    || (p.kind == 5 && (y < 0.3 || p.plan.shape.dust(a.x, a.y).is_none_or(|d| d < 0.08) || a.distance(vec2(0.0, -150.0)) < 95.0))
                     // (not through halls: only a few points of a round are looked at)
                     || (p.kind == 3 && (y < 1.0 || p.tris.hit(q + Vec3::Y * 1.2, Vec3::new(b.x, z + 1.2, b.y)).is_some() || p.tris.below(a.x, a.y, 1e6, true).is_some_and(|t| t > y + 0.5)))
                     || trees && p.plan.trees.iter().any(|t| vec2(t.0.x, t.0.z).distance(a) < t.1 * 0.7 + 1.0)
@@ -3439,6 +3690,7 @@ mod tests {
         let mut out = String::from("[\n");
         each(|w, p, _| {
             if !crate::local::allowed(w, 2) {
+                out += "    &[],\n";
                 return;
             }
             let (pad, mut seed, mut done) = (active_pad().0, 7i32, Vec::<(Vec2, f32)>::new());
@@ -3471,7 +3723,7 @@ mod tests {
     fn kamikaze_targets_have_open_ground() {
         each(|w, p, _| {
             if !crate::local::allowed(w, 2) {
-                return assert!(ROUNDS.get(p.kind).is_none());
+                return assert!(ROUNDS[p.kind].is_empty());
             }
             assert_eq!(ROUNDS[p.kind].len(), net::proto::TARGETS as usize);
             for &(x, z, r) in ROUNDS[p.kind] {
@@ -3479,7 +3731,7 @@ mod tests {
             }
             let mut terr = Terrain { h: p.ground.clone() };
             let mut l = spawn_kamikaze_targets(active_pad().0, &terr, 5);
-            let wet = |q: Vec3| p.streams(q) || p.kind == 1 && q.y < 1.0 || p.kind == 3 && q.y < -0.5;
+            let wet = |q: Vec3| p.streams(q) || p.kind == 1 && q.y < 1.0 || p.kind == 3 && q.y < -0.5 || p.kind == 5 && q.y < -5.0;
             for _ in 0..600 {
                 step_kamikaze_targets(&mut l, &terr, 0.1);
                 for t in &l {

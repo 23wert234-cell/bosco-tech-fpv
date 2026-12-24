@@ -720,7 +720,7 @@ fn nothing_flies_through_a_real_place() {
         let (mut runs, mut hits, mut bad) = (0, 0, Vec::new());
         for class in [5usize, 0, 8, 9, 12] {
             let mut rnd = Rnd(31 + class as u32);
-            for run in 0..if std::env::var("PL_FULL").is_ok() { 1500 } else { 300 } {
+            for run in 0..if std::env::var("PL_FULL").is_ok() { 1500 } else if name == places::PARIS { 500 } else { 300 } {
                 // from somewhere along the course: that leads past everything
                 let k = (rnd.next() * (gates.len() - 1) as f32) as usize;
                 let from = gates[k].c.lerp(gates[k + 1].c, rnd.next()) + Vec3::Y * (1.2 + 30.0 * rnd.next().powi(3));
