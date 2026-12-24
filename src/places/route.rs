@@ -144,7 +144,11 @@ pub fn gates(places: &[Vec3], space: f32, wet: G, high: f32) -> Result<Vec<(f32,
     let n = out.len();
     let list: Vec<_> = out.iter().enumerate().map(|(i, c)| (r(c.x), r(c.y - 1.25), r(c.z), if i == n - 1 { 5 } else { 0 })).collect();
     // what the map asks for has to be possible as well (same rule as the test in places.rs)
-    for (i, g) in super::gates_of(&list).iter().enumerate() {
+    let all = super::gates_of(&list);
+    for (i, g) in all.iter().enumerate() {
+        if i > 0 && (g.c - all[i - 1].c).normalize_or_zero().dot(Vec3::new(g.yaw.sin(), 0.0, g.yaw.cos())) < 0.36 {
+            return Err(format!("FAILED gate {i} at {:.0} touches: flat angle", g.c));
+        }
         if solid::stop_at(g.c + Vec3::Y * 0.4, g.c - Vec3::Y * 0.85).is_some() || g.c.y < height(g.c, wet) + 0.85 {
             return Err(format!("FAILED gate {i} at {:.0} touches: too low", g.c));
         }

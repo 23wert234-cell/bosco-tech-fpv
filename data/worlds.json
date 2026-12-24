@@ -91,8 +91,8 @@
    "ArchHopper": 93.5,
    "BarnStorm": 70.5,
    "BoatLanding": 96,
-   "OuterWard": 90,
-   "ChapelRound": 75,
+   "OuterWard": 75.5,
+   "ChapelRound": 77.5,
    "CliffHanger": 66.5,
    "FirstLight": 58,
    "ForestLane": 64.5,
@@ -100,7 +100,7 @@
    "KeepSpiral": 142.5,
    "LakeSkimmer": 112.5,
    "HighPasture": 124,
-   "ShoreTower": 106,
+   "ShoreTower": 107,
    "YardLoop": 86
   }
  },

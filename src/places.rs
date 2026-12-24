@@ -3669,6 +3669,7 @@ mod tests {
     /// buildings, trees and water.
     #[test]
     fn courses_are_open_from_the_pad_to_the_finish() {
+        let mut all = Vec::new();
         each(|w, p, _| for (name, _) in courses(w) {
             let gates = &course(w, name).unwrap()[..];
             let mut bad = Vec::new();
@@ -3711,8 +3712,11 @@ mod tests {
                     }
                 }
             }
-            assert!(bad.is_empty(), "{w} {name}:\n{}", bad.join("\n"));
+            if !bad.is_empty() {
+                all.push(format!("{w} {name}:\n{}", bad.join("\n")));
+            }
         });
+        assert!(all.is_empty(), "{}", all.join("\n"));
     }
 
     /// The areas for games in docs/PLACES.md are level, free, and at the
