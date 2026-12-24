@@ -38,6 +38,17 @@ impl Vertex {
     }
 }
 
+/// A `Vertex` in 24 bytes. What the last four mean is up to the vertex shader
+/// (see `load_material_small`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct SmallVertex {
+    pub position: Vec3,
+    pub uv: Vec2,
+    pub color: [u8; 4],
+    pub normal: [u8; 4],
+}
+
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u16>,
@@ -253,7 +264,7 @@ impl Drop for StaticVertices {
     }
 }
 
-/// Vertices and 32-bit indices uploaded once; every draw picks index ranges.
+/// Vertices and indices uploaded once; every draw picks index ranges.
 pub struct StaticRanges {
     vertex_buffer: miniquad::BufferId,
     index_buffer: miniquad::BufferId,
@@ -263,6 +274,15 @@ pub struct StaticRanges {
 
 impl StaticRanges {
     pub fn new(vertices: &[Vertex], indices: &[u32], texture: Option<Texture2D>) -> StaticRanges {
+        Self::with(vertices, indices, texture)
+    }
+
+    /// For up to 65536 vertices and a material of `load_material_small`.
+    pub fn small(vertices: &[SmallVertex], indices: &[u16], texture: Option<Texture2D>) -> StaticRanges {
+        Self::with(vertices, indices, texture)
+    }
+
+    fn with<V, I>(vertices: &[V], indices: &[I], texture: Option<Texture2D>) -> StaticRanges {
         let ctx = crate::get_quad_context();
         StaticRanges {
             vertex_buffer: ctx.new_buffer(

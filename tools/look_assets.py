@@ -297,5 +297,5 @@ for i, (name, src, want) in enumerate(PROPS):
     print(name, len(row), "corners", len(f) // 3, "triangles", (hi - lo).round(2).tolist())
 save("props_c", ac, 80, 2)
 save("props_n", an, 78, 0)
-(OUT / "props.bin").write_bytes(blob)
+(OUT / "props.dat").write_bytes(blob)
 print("full", sum(x.stat().st_size for x in OUT.glob("*.*")) // 1024, "kB, low", sum(x.stat().st_size for x in (OUT / "low").glob("*")) // 1024, "kB")

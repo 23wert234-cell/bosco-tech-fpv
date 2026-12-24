@@ -22,15 +22,16 @@ void main() {
     vec4 w = Model * vec4(position, 1.0);
     gl_Position = Projection * w;
     uv = texcoord;
+    vec4 n = unpack(normal);
     vec3 view = w.xyz - CamPos;
     float d = length(view);
     vec3 V = -view / max(d, 0.001);
-    vec3 N = normalize(mat3(Model[0].xyz, Model[1].xyz, Model[2].xyz) * normal.xyz);
+    vec3 N = normalize(mat3(Model[0].xyz, Model[1].xyz, Model[2].xyz) * n.xyz);
     // leaves have no back
     if (dot(N, V) < 0.0) N = normalize(N + V * 0.6);
     vec4 c = color0 / 255.0;
     float day = 1.0 - Cfg.x * 0.93;
-    float open = mix(normal.w, Wood.x, Wood.y);
+    float open = mix(n.w, Wood.x, Wood.y);
     float lit = max(dot(N, SunDir) * 0.7 + 0.3, 0.0) * 0.95;
     vec3 sunc = lin(SunColor) * vec3(1.0, 0.955, 0.87) * 2.15 * day;
     vec3 blue = vec3(0.30, 0.42, 0.62) * mix(vec3(1.0), lin(FogColor) * 1.6, 0.4) * (0.13 + 0.87 * day);

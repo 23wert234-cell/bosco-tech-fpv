@@ -1191,7 +1191,7 @@ pub struct Turf {
 }
 
 /// What the files and the code of a place come down to.
-struct Plan {
+pub struct Plan {
     relief: Relief,
     far: Relief,
     /// half the width of the square map, a multiple of 16 m
@@ -1252,23 +1252,48 @@ pub fn active() -> bool {
 }
 
 pub fn leave() {
+    crate::look::leave();
     ACTIVE.with(|a| *a.borrow_mut() = None);
+}
+
+fn kind_of(world: &str) -> usize {
+    WORLDS.iter().position(|w| *w == world).unwrap_or(0)
+}
+
+/// What a place is made of; one that is drawn by `look` leaves its scene there.
+pub fn plan(world: &str) -> Plan {
+    match kind_of(world) {
+        0 => landwasser::plan(),
+        1 => etretat::plan(),
+        2 => petra::plan(),
+        3 => rudersdorf::plan(),
+        4 => campus::plan(),
+        5 => paris::plan(),
+        6 => quarry::plan(),
+        _ => alpine::plan(),
+    }
+}
+
+/// What a map of the modern look is built with.
+pub fn style(world: &str) -> &'static crate::look::Style {
+    modern(world).map_or(&crate::look::YARD, |m| m.1)
+}
+
+/// Its ground and what one can hit.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build(world: &str, plan: Plan) -> Arc<Place> {
+    Arc::new(Place::build(kind_of(world), plan))
+}
+
+/// Whether `look::early` can and has to make it.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn to_make(world: &str) -> bool {
+    modern(world).is_some() && (!crate::look::here() || LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|p| WORLDS[p.kind] != world))
 }
 
 impl Place {
     fn load(world: &str) -> Place {
-        let kind = WORLDS.iter().position(|w| *w == world).unwrap_or(0);
-        let plan = match kind {
-            0 => landwasser::plan(),
-            1 => etretat::plan(),
-            2 => petra::plan(),
-            3 => rudersdorf::plan(),
-            4 => campus::plan(),
-            5 => paris::plan(),
-            6 => quarry::plan(),
-            _ => alpine::plan(),
-        };
-        Place::build(kind, plan)
+        Place::build(kind_of(world), plan(world))
     }
 
     fn build(kind: usize, plan: Plan) -> Place {
@@ -2246,13 +2271,16 @@ pub fn bounds(world: &str) -> Option<(f32, f32, f32, f32, f32, f32)> {
 /// only carries heights and colours for the grass; the field draws the rest.
 pub fn enter(world: &str) -> (Mesh, Terrain, Vec<Landmark>, Vec3, f32) {
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let kept = last.as_ref().filter(|p| WORLDS[p.kind] == world).cloned();
+    if modern(world).is_none() {
+        crate::look::leave();
+    }
+    let kept = last.as_ref().filter(|p| WORLDS[p.kind] == world && (modern(world).is_none() || cfg!(test) || crate::look::here())).cloned();
     let p = kept.unwrap_or_else(|| {
         // free the old one first
         *last = None;
         ACTIVE.with(|a| *a.borrow_mut() = None);
         let t = std::time::Instant::now();
-        let p = Arc::new(Place::load(world));
+        let p = crate::look::arrived(world).unwrap_or_else(|| Arc::new(Place::load(world)));
         eprintln!("place {world}: {} rock squares, {} triangles to hit, {:.2} s", p.rock.iter().filter(|r| **r).count(), p.tris.t.len(), t.elapsed().as_secs_f32());
         p
     });
@@ -3840,7 +3868,7 @@ mod tests {
     #[test]
     fn nothing_floats_or_drowns() {
         each(|w, p, _| {
-            assert!((300..=1200).contains(&p.plan.trees.len()) || w == QUARRY, "{w}: {} trees", p.plan.trees.len());
+            assert!((300..=1200).contains(&p.plan.trees.len()) || modern(w).is_some(), "{w}: {} trees", p.plan.trees.len());
             for (q, r, _) in &p.plan.trees {
                 let h = p.height(q.x, q.z);
                 assert!((h - q.y).abs() < 1.6 + r * 0.8, "{w}: tree at {q:.1}, ground {h:.1}");

@@ -12,6 +12,16 @@ struct Shape {
     tris: Vec<[Vec3; 3]>,
     /// leaves with their uv: they let light through
     leaves: Vec<([Vec3; 3], [Vec2; 3])>,
+    /// around all of them
+    lo: Vec3,
+    hi: Vec3,
+}
+
+impl Shape {
+    fn bound(mut self) -> Shape {
+        (self.lo, self.hi) = self.tris.iter().chain(self.leaves.iter().map(|l| &l.0)).flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, p| (b.0.min(*p), b.1.max(*p)));
+        self
+    }
 }
 
 pub struct Sky {
@@ -30,12 +40,41 @@ pub struct Strip {
     w: Vec4,
 }
 
-/// All strips below each other, and the axes of both halves.
-pub fn picture_of(s: Vec<Strip>, n: usize) -> (Image, [Vec4; 4]) {
-    let (a, b) = (&s[0], &s[s.len() / 2]);
-    let f = Vec4::new(b.u.truncate().length() / a.u.truncate().length(), b.u.w, b.v.w, b.w.w * DEEP);
-    let axes = [a.u, a.v, a.w, f];
-    (Image { bytes: s.into_iter().flat_map(|s| s.bytes).collect(), width: n as u16, height: 2 * n as u16 }, axes)
+/// The picture of what the sun sees, and the axes of both halves.
+pub struct Lit {
+    pub img: Image,
+    pub axes: [Vec4; 4],
+    pub size: f32,
+}
+
+impl Lit {
+    /// All strips below each other.
+    fn new(s: Vec<Strip>, n: usize) -> Lit {
+        let (a, b) = (&s[0], &s[s.len() / 2]);
+        let f = Vec4::new(b.u.truncate().length() / a.u.truncate().length(), b.u.w, b.v.w, b.w.w * DEEP);
+        let axes = [a.u, a.v, a.w, f];
+        Lit { img: Image { bytes: s.into_iter().map(|s| s.bytes).collect::<Vec<_>>().concat(), width: n as u16, height: 2 * n as u16 }, axes, size: n as f32 }
+    }
+
+    /// The sun at a point, for what is lit corner by corner.
+    pub fn lit(&self, p: Vec3) -> f32 {
+        let (axes, size) = (&self.axes, self.size);
+        let q = p.extend(1.0);
+        let (mut x, mut y, mut z) = (q.dot(axes[0]), q.dot(axes[1]), q.dot(axes[2]) + 0.35);
+        let out = |x: f32, y: f32| x < 2.0 || y < 2.0 || x > size - 3.0 || y > size - 3.0;
+        if out(x, y) {
+            let f = axes[3];
+            (x, y, z) = ((x - axes[0].w) * f.x + f.y, (y - axes[1].w) * f.x + f.z, (z - axes[2].w) * DEEP + f.w + 0.2);
+            if out(x, y) {
+                return 1.0;
+            }
+            y += size;
+        }
+        [(0, 0), (1, 0), (0, 1), (1, 1)].iter().filter(|o| {
+            let k = ((y as usize + o.1) * self.img.width as usize + x as usize + o.0) * 4;
+            z >= self.img.bytes[k] as f32 + self.img.bytes[k + 1] as f32 / 255.0
+        }).count() as f32 * 0.25
+    }
 }
 
 /// Depths seen along `d` (towards the light) over the box lo..hi.
@@ -116,7 +155,7 @@ impl Sky {
     pub fn new(s: &Scene) -> Sky {
         let k = &s.kit;
         let squares = s.ground.all();
-        const SOME: usize = 40000;
+        const SOME: usize = 10000;
         // what is built in pieces, then the squares of ground in strips
         let mut jobs: Vec<(usize, usize)> = (0..k.t.len().div_ceil(SOME)).map(|i| (usize::MAX, i)).collect();
         jobs.extend(squares.iter().enumerate().flat_map(|(q, g)| (0..g.n.div_ceil(64)).map(move |i| (q, i))));
@@ -139,7 +178,7 @@ impl Sky {
                         }
                     }
                 }
-                return shape;
+                return shape.map(Shape::bound);
             }
             let g = squares[q];
             for j in (part * 64..g.n.min(part * 64 + 64)).step_by(2) {
@@ -156,7 +195,7 @@ impl Sky {
                 shape[1].tris.extend(g.lids.iter().flat_map(|l| l.tris(g)));
             }
             shape[0].tris = shape[1].tris.clone();
-            shape
+            shape.map(Shape::bound)
         });
         let all = shape.iter().flat_map(|s| &s[1].tris).flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, p| (b.0.min(*p), b.1.max(*p)));
         // (the small one tells well enough where a leaf is)
@@ -167,11 +206,16 @@ impl Sky {
     /// Some rows of the picture with `n` dots along a side.
     fn look(&self, d: Vec3, lo: Vec3, hi: Vec3, n: usize, rows: (usize, usize), far: bool) -> Seen {
         let mut s = Seen::new(d, lo, hi, n, rows);
-        for t in self.shape.iter().flat_map(|p| &p[far as usize].tris) {
+        // only what reaches these rows
+        let parts: Vec<&Shape> = self.shape.iter().map(|p| &p[far as usize]).filter(|p| {
+            let y = (0..8).map(|k| s.on(v3(if k & 1 > 0 { p.hi.x } else { p.lo.x }, if k & 2 > 0 { p.hi.y } else { p.lo.y }, if k & 4 > 0 { p.hi.z } else { p.lo.z })).y).fold((f32::MAX, f32::MIN), |r, y| (r.0.min(y), r.1.max(y)));
+            p.lo.x <= p.hi.x && y.1 >= rows.0 as f32 - 1.0 && y.0 <= rows.1 as f32 + 1.0
+        }).collect();
+        for t in parts.iter().flat_map(|p| &p.tris) {
             s.fill(*t, |_, _| true);
         }
         let w = self.alpha_w;
-        for (t, uv) in self.shape.iter().flat_map(|p| &p[far as usize].leaves) {
+        for (t, uv) in parts.iter().flat_map(|p| &p.leaves) {
             s.fill(*t, |i, j| {
                 let q = uv[0] * i + uv[1] * j + uv[2] * (1.0 - i - j);
                 let (x, y) = ((q.x * w as f32) as usize, (q.y * w as f32) as usize);
@@ -204,15 +248,31 @@ impl Sky {
         Strip { bytes, u: s.u, v: s.v, w: s.w }
     }
 
-    /// Corner of the ground: share of the second material in a, how wet in b.
-    pub fn ground(&self, g: &Ground, i: usize, j: usize, step: usize, most: u8) -> Vertex {
-        let k = g.kind[j * (g.n + 1) + i];
-        let mut v = Vertex::new2(g.corner(i, j), Vec2::ZERO, WHITE);
-        let far = |s: f32, k: f32| places::noise2(v.position.x / s, v.position.z / s, k);
-        v.color = [((0.545 + 0.20 * far(9.0, 21.0) + 0.16 * far(2.2, 22.0) + 0.1 * far(27.0, 23.0)).clamp(0.0, 1.0) * 255.0) as u8, 255, k.2, if most == CLIFF { 255 } else if k.0 == most { k.1 } else { 0 }];
-        v.normal = g.normal(i, j, step.max(1)).extend(1.0);
-        v
+    /// All of it, in strips on all cores.
+    pub fn lit(&self, sun: Vec3, sharp: (Vec3, Vec3), low: bool) -> Lit {
+        let side = if low { 1024 } else { 2048 };
+        let cut = cores().min(8);
+        let jobs: Vec<usize> = (0..2 * cut).collect();
+        Lit::new(places::spread(&jobs, |k| self.strip(sun, sharp, side, (*k, cut))), side)
     }
+}
+
+/// Corner of the ground: share of the second material in a, how wet in b.
+pub fn corner(g: &Ground, i: usize, j: usize, step: usize, most: u8) -> Vertex {
+    Vertex { color: colours(g, i, j, most), ..bare(g, i, j, step) }
+}
+
+pub fn bare(g: &Ground, i: usize, j: usize, step: usize) -> Vertex {
+    let mut v = Vertex::new2(g.corner(i, j), Vec2::ZERO, WHITE);
+    v.normal = g.normal(i, j, step.max(1)).extend(1.0);
+    v
+}
+
+pub fn colours(g: &Ground, i: usize, j: usize, most: u8) -> [u8; 4] {
+    let k = g.kind[j * (g.n + 1) + i];
+    let (x, z) = (g.lo.x + i as f32 * g.cell, g.lo.y + j as f32 * g.cell);
+    let far = |s: f32, k: f32| places::noise2(x / s, z / s, k);
+    [((0.545 + 0.20 * far(9.0, 21.0) + 0.16 * far(2.2, 22.0) + 0.1 * far(27.0, 23.0)).clamp(0.0, 1.0) * 255.0) as u8, 255, k.2, if most == CLIFF { 255 } else if k.0 == most { k.1 } else { 0 }]
 }
 
 /// Open sky by place: worked out once and stored, as it takes minutes to do

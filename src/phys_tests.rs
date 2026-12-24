@@ -19,7 +19,7 @@ pub(crate) fn load(name: &str, course: Option<&str>) -> World {
     pal.seed = course_seed(name, course.unwrap_or("FREESTYLE"));
     let mut gates = match course {
         None => Vec::new(),
-        Some(c) => build_gates_for_course(name, c, pal.seed, c == "QuarryMaster", &pal.course),
+        Some(c) => build_gates_for_course(name, c, pal.seed, &pal.course),
     };
     for g in gates.iter_mut() {
         g.c.y += island_dome(name, g.c.x, g.c.z);
@@ -859,7 +859,7 @@ fn can_be_flown(map: &str) {
         w.gates = places::course(map, c).unwrap();
         let (time, hits, next) = lap(&mut w);
         println!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
-        if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.7) {
+        if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.7) || q.race_laps.get(c).is_some_and(|t| (time - t).abs() > t * 0.05) {
             wrong.push(format!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len()));
         }
     }

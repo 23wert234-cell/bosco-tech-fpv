@@ -45,6 +45,13 @@
    "TowerSpin": 62.5,
    "TunnelRun": 77,
    "YardSlalom": 70.5
+  },
+  "race_laps": {
+   "HillClimb": 157,
+   "PlantSprint": 68,
+   "RailAndRoad": 124,
+   "ValleyLoop": 148.5,
+   "WorksTour": 94
   }
  },
  {
