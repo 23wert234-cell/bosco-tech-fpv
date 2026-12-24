@@ -69,8 +69,8 @@ pub const AREAS: [(&str, Vec2, Vec2, f32, f32, f32); 5] = [
 ];
 
 const BRICK: [f32; 3] = [0.64, 0.30, 0.20];
-const CREAM: [f32; 3] = [0.83, 0.79, 0.70];
-const PLASTER: [f32; 3] = [0.74, 0.55, 0.46];
+const CREAM: [f32; 3] = [0.88, 0.79, 0.59];
+const PLASTER: [f32; 3] = [0.84, 0.62, 0.53];
 /// the halls
 const SAND: [f32; 3] = [0.83, 0.76, 0.60];
 const WHITE_ROOF: [f32; 3] = [0.84, 0.85, 0.85];
@@ -212,7 +212,7 @@ fn painted(streets: &[Street]) -> Canvas {
     }
     let mut on = |what: usize, p: &[Vec2]| c.fill(p, what);
     // lawns
-    on(LAWN, &[v(110.0, -104.0), v(142.0, -96.0), v(163.0, -79.0), v(119.0, 13.0), v(76.0, -5.0), v(64.0, -24.0), v(88.0, -70.0)]);
+    on(LAWN, &[v(110.0, -104.0), v(142.0, -96.0), v(163.0, -79.0), v(119.5, 17.0), v(73.5, -2.5), v(64.0, -24.0), v(88.0, -70.0)]);
     on(LAWN, &[v(135.0, -117.0), v(178.0, -105.0), v(175.0, -82.0), v(142.0, -96.0), v(112.0, -104.0)]);
     on(LAWN, &[v(-56.0, -204.0), v(46.0, -160.0), v(19.0, -104.0), v(-12.0, -44.0), v(-45.0, 6.0), v(-105.0, -10.0), v(-120.0, -80.0)]);
     on(LAWN, &[v(-14.0, -16.0), v(5.0, 3.0), v(14.0, 18.0), v(24.0, 27.0), v(16.0, 40.0), v(-30.0, 24.0), v(-42.0, 15.0), v(-25.0, -4.0)]);
@@ -228,7 +228,7 @@ fn painted(streets: &[Street]) -> Canvas {
     on(ASPHALT, &[v(-100.0, -140.0), v(-62.0, -204.0), v(-46.0, -243.0), v(-70.0, -254.0), v(-118.0, -160.0), v(-112.0, -138.0)]);
     on(CONCRETE, &[v(104.0, -125.0), v(114.0, -107.0), v(62.0, -23.0), v(76.0, -12.0), v(68.0, 16.0), v(56.0, 34.0), v(36.0, 30.0), v(14.0, 18.0), v(36.0, 8.0), v(52.0, -18.0), v(45.0, -35.0), v(66.0, -44.0), v(58.0, -61.0), v(79.0, -70.0), v(72.0, -87.0), v(92.0, -96.0), v(85.0, -113.0)]);
     on(ASPHALT, &[v(73.0, -4.0), v(118.0, 15.0), v(104.0, 47.0), v(99.0, 55.0), v(88.0, 78.0), v(79.0, 99.0), v(70.0, 100.0), v(82.0, 74.0), v(88.0, 58.0), v(77.0, 50.0), v(73.0, 46.0), v(62.0, 37.0), v(55.0, 34.0), v(62.0, 14.0)]);
-    on(DIRT, &[v(118.0, 17.0), v(148.0, 37.0), v(138.0, 60.0), v(105.0, 46.0)]);
+    on(LAWN, &[v(118.0, 14.5), v(148.0, 37.0), v(138.0, 60.0), v(103.6, 46.0)]);
     on(CONCRETE, &[v(100.0, 53.0), v(105.0, 47.0), v(138.0, 60.0), v(150.0, 66.0), v(144.0, 76.0), v(128.0, 66.0), v(120.0, 80.0), v(91.0, 65.0)]);
     on(ASPHALT, &[v(147.0, 38.0), v(163.0, 42.0), v(152.0, 65.0), v(138.0, 60.0)]);
     on(ASPHALT, &[v(121.0, 82.0), v(136.0, 90.0), v(146.0, 78.0), v(128.0, 122.0), v(101.0, 117.0)]);
@@ -238,11 +238,18 @@ fn painted(streets: &[Street]) -> Canvas {
     c.band(&[v(216.0, -76.0), v(213.0, -52.0), v(195.0, -15.0), v(183.0, 9.0), v(166.0, 43.0), v(147.0, 80.0), v(126.0, 120.0), v(108.0, 128.0)], 7.5, ASPHALT);
     c.band(&[v(-68.0, 46.0), v(-103.0, 128.0), v(-126.0, 168.0)], 7.0, ASPHALT);
     c.band(&[v(114.0, -112.0), v(141.0, -96.0), v(166.0, -77.0), v(192.0, -68.0)], 2.6, CONCRETE);
-    c.band(&[v(157.0, -73.0), v(119.0, 13.0)], 3.4, CONCRETE);
+    c.band(&[v(160.6, -71.0), v(119.8, 9.6)], 4.8, CONCRETE);
+    for (p, r) in [(v(126.0, 30.0), 3.2), (v(134.5, 41.0), 3.8), (v(121.5, 40.0), 1.8)] {
+        c.disc(p, r, DIRT);
+    }
+    // bare earth under the big trees at the other side of the lawn
+    for t in ROW {
+        c.disc(t + v(0.8, 0.3), 2.3, DIRT);
+    }
     c.fill(&[v(-119.0, -63.5), v(-100.0, -62.0), v(-96.0, -54.0), v(-103.0, -42.0), v(-124.0, -51.0)], CONCRETE);
     // under the open way at the front building, and beside the courts
     c.band(&[v(108.4, -143.5), v(105.6, -127.0), v(107.0, -122.0)], 4.6, CONCRETE);
-    c.band(&[v(75.6, -8.6), v(62.6, 16.4)], 3.0, CONCRETE);
+    c.band(&[v(74.4, -6.2), v(68.0, 5.4), v(61.8, 16.0)], 1.9, CONCRETE);
     c.band(&[v(162.0, -146.0), v(148.0, -134.0)], 5.0, CONCRETE);
     // strips and islands of the car parks
     c.band(&[v(-52.0, -206.0), v(47.0, -157.8)], 3.0, CONCRETE);
@@ -350,7 +357,6 @@ fn prism(b: &mut Build, p: &[Vec2], (lo, hi): (f32, f32), wall: (Mat, [f32; 3], 
         let style = match kind {
             STEPS if n.x > 0.5 || n.y > 0.5 => SMOOTH,
             LONG if n.x > 0.5 => GLASS,
-            LOBBY => if n.y < -0.5 { GLASS } else { SMOOTH },
             HIGH if n.x < -0.5 => BAYS,
             HIGH if n.y < -0.5 => SMOOTH,
             BLOCK if n.x.abs() > 0.5 => BASED,
@@ -383,7 +389,6 @@ const TALL: f32 = 900.0;
 const BAYS: f32 = 1000.0;
 const BASED: f32 = 1100.0;
 const BLOCK: f32 = 1200.0;
-const LOBBY: f32 = 1300.0;
 
 /// Walls under a flat roof that hangs over them.
 struct Hall {
@@ -532,8 +537,25 @@ fn sign(b: &mut Build, p: [Vec3; 4], (x0, y0, x1, y1): (f32, f32, f32, f32), dec
 /// reaches.
 const ROOFS: [[f32; 3]; 7] = [[0.42, 0.35, 0.29], [0.36, 0.33, 0.31], [0.50, 0.42, 0.34], [0.58, 0.33, 0.23], [0.47, 0.42, 0.37], [0.60, 0.56, 0.50], [0.80, 0.79, 0.76]];
 
-/// Trees in purple bloom, as in the photograph: middle and reach.
-const BLOOM: [(Vec2, f32); 4] = [(v(160.5, -132.0), 5.5), (v(173.0, -125.5), 5.5), (v(186.0, -119.5), 4.5), (v(-171.0, 37.0), 4.0)];
+/// Trees with leaves or blossom of their own colour, as in the photographs:
+/// middle, reach, colour. Jacarandas in purple, then two reds and yellows.
+const BLOOM: [(Vec2, f32, [f32; 3]); 10] = [
+    (v(160.5, -132.0), 5.5, PURPLE),
+    (v(173.0, -125.5), 5.5, PURPLE),
+    (v(186.0, -119.5), 4.5, PURPLE),
+    (v(-171.0, 37.0), 4.0, PURPLE),
+    (v(156.5, -41.5), 2.0, [0.56, 0.21, 0.08]),
+    (v(177.5, -77.5), 1.5, [0.60, 0.24, 0.07]),
+    (v(173.5, -79.5), 1.5, [0.56, 0.38, 0.08]),
+    (v(169.5, -70.5), 2.5, [0.46, 0.40, 0.12]),
+    (v(75.5, 59.5), 3.0, [0.52, 0.42, 0.12]),
+    (v(84.5, 60.5), 2.0, [0.56, 0.42, 0.11]),
+];
+const PURPLE: [f32; 3] = [0.47, 0.38, 0.62];
+
+/// The row of big trees along the lawn, and the cypresses at the big hall.
+const ROW: [Vec2; 6] = [v(74.0, -26.4), v(83.5, -39.5), v(90.5, -56.5), v(101.5, -71.5), v(105.5, -86.5), v(115.5, -102.5)];
+const CYPRESS: [Vec2; 8] = [v(45.0, 47.6), v(43.1, 51.9), v(40.7, 55.6), v(38.4, 59.9), v(36.4, 64.4), v(35.0, 67.6), v(32.5, 72.5), v(30.4, 76.0)];
 
 pub struct Street {
     w: f32,
@@ -641,14 +663,16 @@ impl Shape for Campus {
             return Some(Turf { cover: (0.10 + 0.72 * some).max(0.75 * long), blade: 0.11 + 0.08 * some, uneven: 1.0, color });
         }
         let t = smooth(0.50, 0.98, dry);
-        let color = blend([0.19, 0.315, 0.080], [0.31, 0.345, 0.135], t);
+        // worn through to the earth in places
+        let bare = smooth(0.80, 0.86, nz(p * 0.027 + 0.6, 0));
+        let color = blend(blend([0.225, 0.315, 0.095], [0.34, 0.355, 0.150], t), [0.42, 0.33, 0.20], bare);
         let outfield = z > 60.0 && x < 108.0;
-        let (blade, cover, uneven) = if outfield { (0.035, 1.0 - 0.15 * t, 0.15) } else { (0.060, 1.0 - 0.25 * t, 0.25) };
+        let (blade, cover, uneven) = if outfield { (0.035, 1.0 - 0.15 * t, 0.15) } else { (0.060, (1.0 - 0.25 * t) * (1.0 - 0.8 * bare), 0.25) };
         Some(Turf { cover: cover.max(long), blade: mix(blade, 0.13, long), uneven: mix(uneven, 1.0, long), color })
     }
 
-    fn bloom(&self, x: f32, z: f32) -> bool {
-        BLOOM.iter().any(|b| b.0.distance(vec2(x, z)) < b.1)
+    fn bloom(&self, x: f32, z: f32) -> Option<[f32; 3]> {
+        BLOOM.iter().find(|b| b.0.distance(vec2(x, z)) < b.1).map(|b| b.2)
     }
 
     fn dust(&self, x: f32, z: f32) -> Option<f32> {
@@ -810,15 +834,26 @@ pub fn plan() -> Plan {
         let r = hash3(k as i32, 1, 5);
         // tall with a small crown: a palm; wide or low: a leafy tree
         let slim = kinds.get(k) == Some(&b'2');
-        // the row beside the big hall is of cypresses
-        let slim = slim || h > 11.0 && wide < 2.7 && (28.0..50.0).contains(&q.x) && (42.0..78.0).contains(&q.y);
+        // the cypresses beside the big hall are built, see `halls::cypresses`
+        if [v(44.5, 47.5), v(42.5, 51.5), v(38.5, 59.5), v(30.5, 75.5)].iter().any(|c| c.distance(q) < 0.8) {
+            continue;
+        }
         let sp = if slim { Species::Pine } else if h > 8.0 && wide < 1.9 { Species::Palm } else if h > 15.0 && r < 0.12 && q.length() > 260.0 { Species::Pine } else { Species::Broadleaf };
         let rad = (h / sp.height_k()).min(5.2);
         let p = Vec3::new(q.x, ground(q.x, q.y) - 0.15, q.y);
         if !off_course(COURSE, pad, p, rad, h) || q.abs().max_element() > half - 8.0 || oval(q) < 44.0 {
             continue;
         }
-        near.push((q.distance(vec2(40.0, -10.0)), (p, rad, sp)));
+        let far = q.distance(vec2(40.0, -10.0));
+        near.push((far, (p, rad, sp)));
+        // the big ones along the lawn fork low, into several stems
+        if let Some(t) = ROW.iter().find(|t| t.distance(q) < 1.8) {
+            for (a, s) in [(0.9, 0.80), (3.0, 0.72), (5.0, 0.66)] {
+                let q = *t + Vec2::from_angle(a + r) * 1.0;
+                near.push((far, (Vec3::new(q.x, ground(q.x, q.y) - 0.15, q.y), rad * s, sp)));
+            }
+            continue;
+        }
     }
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, (p, r, sp)) in near.split_off(near.len().min(900)) {
@@ -998,7 +1033,6 @@ fn college(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Valu
     }
 
     // ---- low houses around the lawn, and the smaller buildings ----
-    let low = |foot: f32, eave: f32, over: f32, style: f32| Hall { foot, eave, slab: 0.32, over, wall: CREAM, style, roof: [0.86, 0.82, 0.73] };
     // the two long ones have a flat roof with a dark edge
     for (name, foot) in [("row1", 9.4), ("row2", 9.2)] {
         let p = shape(name);
@@ -1046,13 +1080,17 @@ fn college(b: &mut Build, outlines: &serde_json::Value, units: &serde_json::Valu
     halls::gymnasium(b, ground);
     let tall = |foot: f32, top: f32| Hall { foot, eave: top - 0.35, slab: 0.35, over: 0.0, wall: [0.83, 0.81, 0.76], style: GLASS, roof: WHITE_ROOF };
     let tall2 = [v(91.9, 65.3), v(121.0, 80.2), v(115.6, 91.4), v(86.6, 78.8)];
-    Hall { foot: 6.6, eave: 10.3, slab: 0.5, over: 0.9, wall: CREAM, style: LOBBY, roof: WHITE_ROOF }.build(b, &tall2);
+    Hall { foot: 6.6, eave: 10.3, slab: 0.5, over: 0.9, wall: CREAM, style: SMOOTH, roof: WHITE_ROOF }.build(b, &tall2);
+    halls::lobby(b, &tall2, ground);
     let tall3 = [v(128.2, 66.2), v(143.5, 74.0), v(135.7, 89.2), v(120.7, 81.5)];
     tall(6.7, 9.9).build(b, &tall3);
     halls::tower(b, ground);
     halls::patio(b, ground);
     halls::mast(b, ground);
     halls::white_sign(b, ground);
+    halls::cypresses(b, ground);
+    halls::terrace(b, ground);
+    halls::lawn_things(b, ground);
     halls::eating_court(b, &tall2, &tall3, ground);
     boxed(b, at(v(130.8, 76.2), 9.85), v(-3.4, 7.2), 0.28, 0.20, [0.30, 0.31, 0.32]);
     let q = v(132.8, 92.2);
@@ -1299,12 +1337,11 @@ fn diamonds(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
     }
 }
 
-/// Basketball on the asphalt south of the lawn: courts side by side, painted
-/// as a grid, with their posts where the survey and the photograph show them.
+/// Basketball on the asphalt south of the lawn: four courts side by side and
+/// two across, their posts where the survey and the photograph show them.
 fn courts(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
     let y = |x: f32, z: f32| ground(x, z) + 0.04;
     let faint = [0.62, 0.62, 0.60];
-    let (row, long) = (vec2(-4.75, 9.95), 20.3);
     let arc = |b: &mut Build, m: Vec2, r: f32, a0: f32, a1: f32| {
         let p = |t: f32| m + Vec2::from_angle(mix(a0, a1, t)) * r;
         for i in 0..14 {
@@ -1330,46 +1367,61 @@ fn courts(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
                 b.tri(if out { t } else { [t[0], t[2], t[1]] }, [vec2(pack(col), 0.0); 3], Mat::Paint);
             }
         }
-        boxed(b, q + u * 1.47 + Vec3::Y * 3.03, d * 0.23, 0.23, 0.03, [0.80, 0.32, 0.08]);
+        // a dark ring and its net
+        halls::airy(b, |b| {
+            let on = |k: usize, r: f32, y: f32| {
+                let a = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * r;
+                q + u * (1.47 + a.x) + side * a.y + Vec3::Y * y
+            };
+            for k in 0..8 {
+                street::strut(b, on(k, 0.23, 3.05), on(k + 1, 0.23, 3.05), 0.012, [0.12, 0.12, 0.13]);
+                street::strut(b, on(k, 0.23, 3.04), on(k + 1, 0.11, 2.60), 0.006, [0.72, 0.72, 0.70]);
+                street::strut(b, on(k + 1, 0.23, 3.04), on(k, 0.11, 2.60), 0.006, [0.72, 0.72, 0.70]);
+            }
+        });
     };
-    for k in 0..4 {
-        let first = v(82.9, 4.6) + row * k as f32;
-        for side in 0..2 {
-            // the last court of the second row would reach over the edge
-            if side == 1 && k > 1 {
-                continue;
-            }
-            let o = first + EAST * long * side as f32;
-            let g = |x: f32, w: f32| o + EAST * x + row.normalize() * w;
-            let (l, w) = (long, 5.1);
-            for (p, q) in [(g(0.4, -w), g(l - 0.4, -w)), (g(l - 0.4, -w), g(l - 0.4, w)), (g(l - 0.4, w), g(0.4, w)), (g(0.4, w), g(0.4, -w)), (g(l * 0.5, -w), g(l * 0.5, w))] {
-                stripe(b, p, q, 0.08, &y, faint);
-            }
-            arc(b, g(l * 0.5, 0.0), 1.8, 0.0, std::f32::consts::TAU);
-            // another game in yellow over it
-            let yellow = [0.72, 0.55, 0.22];
-            for (p, q) in [(g(1.6, -4.2), g(l - 1.6, -4.2)), (g(l - 1.6, -4.2), g(l - 1.6, 4.2)), (g(l - 1.6, 4.2), g(1.6, 4.2)), (g(1.6, 4.2), g(1.6, -4.2))] {
-                stripe(b, p, q, 0.08, &y, yellow);
-            }
-            for (x, d) in [(0.0, 1.0), (l, -1.0)] {
-                for e in [-1.8, 1.8] {
-                    stripe(b, g(x + d * 0.4, e), g(x + d * 5.8, e), 0.08, &y, faint);
-                }
-                stripe(b, g(x + d * 5.8, -1.8), g(x + d * 5.8, 1.8), 0.08, &y, faint);
-                let a = (EAST * d).to_angle();
-                arc(b, g(x + d * 5.8, 0.0), 1.8, a - 1.57, a + 1.57);
-            }
+    let yellow = [0.68, 0.56, 0.34];
+    // one court: middle of its first end, way to the other, length, half width
+    let court = |b: &mut Build, o: Vec2, d: Vec2, l: f32, w: f32| {
+        let g = |x: f32, e: f32| o + d * x + d.perp() * e;
+        for (p, q) in [(g(0.4, -w), g(l - 0.4, -w)), (g(l - 0.4, -w), g(l - 0.4, w)), (g(l - 0.4, w), g(0.4, w)), (g(0.4, w), g(0.4, -w)), (g(l * 0.5, -w), g(l * 0.5, w))] {
+            stripe(b, p, q, 0.08, &y, faint);
         }
-        // posts with a board to either side, a single one at the far edge
-        for (n, dirs) in [(0.0, &[1.0, -1.0][..]), (1.0, &[1.0, -1.0][..]), (2.0, &[-1.0][..])] {
-            if n > 1.5 && k > 1 {
-                continue;
+        arc(b, g(l * 0.5, 0.0), 1.8, 0.0, std::f32::consts::TAU);
+        // another game in yellow over it
+        let e = w - 0.9;
+        for (p, q) in [(g(1.6, -e), g(l - 1.6, -e)), (g(l - 1.6, -e), g(l - 1.6, e)), (g(l - 1.6, e), g(1.6, e)), (g(1.6, e), g(1.6, -e))] {
+            stripe(b, p, q, 0.08, &y, yellow);
+        }
+        for (x, k) in [(0.0, 1.0), (l, -1.0)] {
+            for e in [-1.8, 1.8] {
+                stripe(b, g(x + k * 0.4, e), g(x + k * 5.8, e), 0.08, &y, faint);
             }
-            let p = first + EAST * long * n;
-            post(b, Vec3::new(p.x, ground(p.x, p.y), p.y), 0.08, 3.55, [0.80, 0.73, 0.52]);
-            for d in dirs {
-                hoop(b, p, EAST * *d, n > 0.5 && k == 1);
-            }
+            stripe(b, g(x + k * 5.8, -1.8), g(x + k * 5.8, 1.8), 0.08, &y, faint);
+            let a = (d * k).to_angle();
+            arc(b, g(x + k * 5.8, 0.0), 1.8, a - 1.57, a + 1.57);
+        }
+    };
+    let cream = [0.80, 0.73, 0.52];
+    let pole = |b: &mut Build, p: Vec2| post(b, Vec3::new(p.x, ground(p.x, p.y), p.y), 0.08, 3.55, cream);
+    // four side by side, as wide as the asphalt
+    let (row, long) = (vec2(-4.93, 9.93), 22.0);
+    for k in 0..4 {
+        let o = v(82.2, 4.2) + row * k as f32;
+        court(b, o, EAST, long, 5.1);
+        for (p, d) in [(o, EAST), (o + EAST * long, -EAST)] {
+            pole(b, p);
+            hoop(b, p, d, false);
+        }
+    }
+    // and two across them in the east
+    let (o, d) = (v(111.1, 14.0), v(-0.4617, 0.887));
+    court(b, o, d, 22.0, 4.4);
+    court(b, o + d * 22.0, d, 20.0, 4.4);
+    for (p, dirs, white) in [(o, &[1.0][..], false), (o + d * 22.0, &[1.0, -1.0][..], true)] {
+        pole(b, p);
+        for k in dirs {
+            hoop(b, p, d * *k, white);
         }
     }
 }
@@ -1440,16 +1492,16 @@ fn grounds(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
         }
     }
     // low walls around the beds by the low houses
-    for (p, q) in [(v(64.5, -16.5), v(73.0, -9.5)), (v(73.0, -9.5), v(61.0, 14.0))] {
+    for (p, q) in [(v(66.6, -11.2), v(71.4, -10.0)), (v(71.4, -10.0), v(73.2, -7.6)), (v(73.2, -7.6), v(72.7, -4.6)), (v(72.7, -4.6), v(66.0, 6.6)), (v(66.0, 6.6), v(60.6, 15.5)), (v(57.0, 24.6), v(54.6, 29.6))] {
         // a clipped hedge on a low wall of brick, its young leaves are red
-        boxed(b, on((p + q) * 0.5) - Vec3::Y * 0.3, (q - p) * 0.5, 0.32, 0.75, [0.52, 0.26, 0.20]);
-        let n = (p.distance(q) / 1.5) as usize;
+        boxed(b, on((p + q) * 0.5) - Vec3::Y * 0.3, (q - p) * 0.5, 0.32, 0.85, [0.80, 0.58, 0.42]);
+        let n = (p.distance(q) / 1.5).ceil() as usize;
         for k in 0..n {
             let r = |s: i32| hash3(k as i32, s, p.x as i32);
             let m = p.lerp(q, (k as f32 + 0.5) / n as f32);
             let d = (q - p) * (0.52 / n as f32);
             let side = (q - p).perp().normalize() * (0.36 + 0.05 * r(4));
-            let c = [0.17 + 0.16 * r(5) * r(6), 0.25 - 0.05 * r(5), 0.08];
+            let c = [0.24 + 0.26 * r(5) * r(6), 0.36 - 0.08 * r(5), 0.13];
             b.taper(on(m) + Vec3::Y * 0.42, flat(d), flat(side), flat(d) * 0.98, flat(side) * 0.88, 0.72 + 0.10 * r(7), Mat::Roof, paint(c));
         }
     }
@@ -1457,14 +1509,14 @@ fn grounds(b: &mut Build, ground: &dyn Fn(f32, f32) -> f32) {
         boxed(b, on((p + q) * 0.5) - Vec3::Y * 0.3, (q - p) * 0.5, 0.14, 1.15, CREAM);
     }
     // a light roof on posts over the tables
-    let (c, u, w) = (v(50.0, 25.0), EAST * 3.6, NORTH * 3.4);
+    let (c, u, w) = (v(50.6, 25.6), EAST * 3.1, NORTH * 3.0);
     let foot = on(c).y;
     for (i, k) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-        post(b, on(c + u * i + w * k), 0.09, foot + 3.3 - on(c + u * i + w * k).y, [0.44, 0.32, 0.24]);
+        post(b, on(c + u * i + w * k), 0.17, foot + 3.3 - on(c + u * i + w * k).y, [0.74, 0.60, 0.46]);
     }
     for k in 0..9 {
         let p = c + w * (k as f32 / 4.0 - 1.0);
-        boxed(b, Vec3::new(p.x, foot + 3.3, p.y), u * 1.12, 0.06, 0.18, [0.44, 0.32, 0.24]);
+        boxed(b, Vec3::new(p.x, foot + 3.3, p.y), u * 1.12, 0.06, 0.18, [0.30, 0.17, 0.14]);
     }
     for (x, z) in [(-1.4, 0.0), (1.4, 0.0)] {
         let p = on(c + EAST * x + NORTH * z);

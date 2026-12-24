@@ -708,9 +708,6 @@ const TREE_MID: [f32; 4] = [120.0, 220.0, 340.0, 520.0];
 /// soft shadows under the trees reach this far
 const SHADOW_DIST: [f32; 4] = [0.0, 110.0, 200.0, 320.0];
 
-/// a jacaranda in May
-const BLOOM: [f32; 3] = [0.47, 0.38, 0.62];
-
 /// Leaf colour of one tree: by species and world, varied per tree.
 fn leaf_color(sp: Species, pal: &Palette, h1: f32, h2: f32, age: f32) -> [f32; 3] {
     let base = match sp {
@@ -741,7 +738,7 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
     let h1 = vn_hash(p.x * 0.13, p.z * 0.17, 5.3);
     let h2 = vn_hash(p.x * 0.29, p.z * 0.11, 8.1);
     let mut rng = Rng::new((p.x * 91.7) as i32 as u32 ^ ((p.z * 57.3) as i32 as u32).rotate_left(16));
-    let leaf = if crate::places::bloom(p.x, p.z) { BLOOM } else { leaf_color(o.sp, pal, h1, h2, age) };
+    let leaf = crate::places::bloom(p.x, p.z).unwrap_or_else(|| leaf_color(o.sp, pal, h1, h2, age));
     let white = [0.95, 0.97, 1.0];
     let mix = |a: [f32; 3], b: [f32; 3], k: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k);
     let sides = if detail { 7 } else { 4 };
@@ -1020,7 +1017,7 @@ pub fn build_scatter(obstacles: &[Obstacle], pal: &Palette, terr: &Terrain, tier
             let far = track(&mut trees, &mut |g| {
                 let age = tree_age_at(o.p.x, o.p.z);
                 let (h1, h2) = (vn_hash(o.p.x * 0.13, o.p.z * 0.17, 5.3), vn_hash(o.p.x * 0.29, o.p.z * 0.11, 8.1));
-                let col = if o.sp == Species::DeadTree { [0.9, 0.9, 0.9] } else if crate::places::bloom(o.p.x, o.p.z) { BLOOM } else { leaf_color(o.sp, pal, h1, h2, age) };
+                let col = if o.sp == Species::DeadTree { [0.9, 0.9, 0.9] } else { crate::places::bloom(o.p.x, o.p.z).unwrap_or_else(|| leaf_color(o.sp, pal, h1, h2, age)) };
                 impostor(g, o.p, o.r, o.r * o.sp.height_k(), o.sp, col, h1 * 3.0);
             });
             if SHADOW_DIST[tier] > 0.0 {

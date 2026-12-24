@@ -708,7 +708,7 @@ enum Mat {
 
 fn pack(c: [f32; 3]) -> f32 {
     let b = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round());
-    b[0] * 65536.0 + b[1] * 256.0 + b[2]
+    b[0] * 65536.0 + b[1] * 256.0 + ((b[2] / 8.0).round() * 8.0).clamp(8.0, 240.0)
 }
 
 /// Everything that is built rather than grown.
@@ -1125,9 +1125,9 @@ trait Shape: Sync + Send {
     fn turf(&self, _x: f32, _z: f32) -> Option<Turf> {
         None
     }
-    /// does the tree here stand in purple bloom?
-    fn bloom(&self, _x: f32, _z: f32) -> bool {
-        false
+    /// the tree here has leaves or blossom of a colour of its own
+    fn bloom(&self, _x: f32, _z: f32) -> Option<[f32; 3]> {
+        None
     }
     /// how loose the ground is, if this place knows
     fn dust(&self, _x: f32, _z: f32) -> Option<f32> {
@@ -2049,9 +2049,9 @@ pub fn turf(x: f32, z: f32) -> Option<Turf> {
     with(|p| p.plan.shape.turf(x, z)).flatten()
 }
 
-/// Does the tree at a spot stand in purple bloom?
-pub fn bloom(x: f32, z: f32) -> bool {
-    with(|p| p.plan.shape.bloom(x, z)).unwrap_or(false)
+/// The colour of the tree at a spot, if it has one of its own.
+pub fn bloom(x: f32, z: f32) -> Option<[f32; 3]> {
+    with(|p| p.plan.shape.bloom(x, z)).flatten()
 }
 
 /// The wide grid for those who know no finer ground, such as the server: its
@@ -2306,8 +2306,10 @@ uniform vec4 Cfg;
 vec4 nz(vec2 p) { return texture2D(Texture, p); }
 
 vec3 unpack(float c) {
+    c = floor(c / 8.0 + 0.5) * 8.0;
     float r = floor(c / 65536.0 + 0.0002);
     float g = floor((c - r * 65536.0) / 256.0 + 0.002);
+    // (in steps of 8, for the last bits get lost on faces seen edge-on)
     return vec3(r, g, c - r * 65536.0 - g * 256.0) / 255.0;
 }
 
@@ -2475,7 +2477,7 @@ void main() {
                 c = mix(vec3(0.55, 0.47, 0.34), vec3(0.44, 0.40, 0.26), mid.x);
                 float dry = big.x * 0.35 + mid.z * 0.45 + nz(wpos.xz * 0.019).y * 0.30;
                 // (`turf` in campus.rs has the same sums for the blades)
-                vec3 lawn = mix(vec3(0.19, 0.315, 0.080), vec3(0.31, 0.345, 0.135), smoothstep(0.50, 0.98, dry));
+                vec3 lawn = mix(vec3(0.225, 0.315, 0.095), vec3(0.34, 0.355, 0.150), smoothstep(0.50, 0.98, dry));
                 vec3 wild = mix(vec3(0.24, 0.29, 0.11), vec3(0.47, 0.41, 0.24), smoothstep(0.30, 0.62, dry));
                 c = mix(c, wild, 0.80 * smoothstep(0.40, 0.58, mid.w * 0.55 + big.z * 0.45));
                 c *= 0.80 + 0.30 * fine.z;
@@ -2486,11 +2488,23 @@ void main() {
                     blades = mix(1.0, 0.36 + 1.42 * s, clamp(1.7 - d / 20.0, 0.0, 1.0));
                 }
                 c = mix(c, c * blades, 0.6);
+                // worn through to the earth in places, and a few dry leaves
+                lawn = mix(lawn, vec3(0.42, 0.33, 0.20), smoothstep(0.80, 0.86, nz(wpos.xz * 0.027 + 0.6).x));
+                if (d < 22.0 && m.a > 0.5) {
+                    vec2 cell = wpos.xz * 3.1;
+                    vec4 h = nz(floor(cell) * vec2(0.3713, 0.2977) + 0.11);
+                    vec2 q = fract(cell) - 0.5 + (h.yz - 0.5) * 0.6;
+                    float leaf = step(length(q * vec2(1.0, 1.9)), 0.11) * step(0.60, h.x) * clamp(2.0 - d / 11.0, 0.0, 1.0);
+                    lawn = mix(lawn, mix(vec3(0.44, 0.28, 0.13), vec3(0.62, 0.50, 0.30), h.w), leaf);
+                }
                 c = mix(c, lawn * (0.78 + 0.34 * fine.z) * (0.84 + 0.32 * grit.x) * blades, m.a);
-                c = mix(c, mix(vec3(0.62, 0.42, 0.29), vec3(0.70, 0.52, 0.38), mid.x) * (0.88 + 0.2 * grit.y), m.b);
-                vec3 slab = mix(vec3(0.62, 0.60, 0.55), vec3(0.72, 0.70, 0.65), mid.y) * (0.90 + 0.14 * fine.x);
-                vec2 j = abs(fract(vec2(dot(wpos.xz, vec2(0.887, 0.4617)), dot(wpos.xz, vec2(-0.4617, 0.887))) / 3.0) - 0.5);
-                slab *= 1.0 - 0.28 * smoothstep(0.487, 0.497, max(j.x, j.y)) * close;
+                // clay at the diamonds, plain earth around the lawn
+                vec3 clay = mix(vec3(0.62, 0.42, 0.29), vec3(0.70, 0.52, 0.38), mid.x);
+                if (wpos.x > 60.0 && wpos.z < 62.0) clay = mix(vec3(0.40, 0.33, 0.20), vec3(0.50, 0.42, 0.27), mid.x);
+                c = mix(c, clay * (0.88 + 0.2 * grit.y), m.b);
+                vec3 slab = mix(vec3(0.56, 0.52, 0.46), vec3(0.65, 0.61, 0.54), mid.y) * (0.90 + 0.14 * fine.x);
+                vec2 j = abs(fract(vec2(dot(wpos.xz, vec2(0.887, 0.4617)), dot(wpos.xz, vec2(-0.4617, 0.887))) / 1.5) - 0.5);
+                slab *= 1.0 - 0.26 * smoothstep(0.478, 0.492, max(j.x, j.y)) * close;
                 c = mix(c, slab, m.g);
                 vec3 tar = mix(vec3(0.21, 0.21, 0.22), vec3(0.31, 0.31, 0.31), mid.x * 0.7 + 0.3 * fine.y) * (0.92 + 0.16 * grit.z);
                 // cracks, sealed with fresh tar
@@ -2647,7 +2661,8 @@ void main() {
             // the emblem: its three colours and its outline lie side by side
             vec2 q = vec2(uv.x * 250.0 + 3.0, (uv.y - 2.0) * 252.0 + 2.0) / 1024.0;
             if (texture2D(Signs, q + vec2(0.75, 0.0)).b < 0.5) discard;
-            c = vec3(texture2D(Signs, q).b, texture2D(Signs, q + vec2(0.25, 0.0)).b, texture2D(Signs, q + vec2(0.5, 0.0)).b);
+            // (it hangs in the shade all day)
+            c = 1.4 * vec3(texture2D(Signs, q).b, texture2D(Signs, q + vec2(0.25, 0.0)).b, texture2D(Signs, q + vec2(0.5, 0.0)).b);
         } else if (N.y > 0.5) {
             if (ink < 0.5) discard;
             c = vec3(0.86, 0.87, 0.85);
@@ -2698,7 +2713,7 @@ void main() {
             // tall smooth panels, slim dark red joints between them
             float x = abs(fract(a / 5.4) - 0.5) * 5.4;
             c *= 1.0 - 0.10 * smoothstep(0.45, 0.75, nz(vec2(a * 0.11, y * 0.013)).x);
-            c = mix(c, vec3(0.36, 0.10, 0.10), smoothstep(2.56, 2.60, x));
+            c = mix(c, vec3(0.48, 0.13, 0.11), smoothstep(2.42, 2.46, x) * step(6.2, y));
         } else if (style > 7.5) {
             // plaster over a foot of brick, small square windows in threes
             float base = step(y, 0.95);
