@@ -17,7 +17,6 @@ view() {
     case $1 in
     DesertLostTemple) echo "1 1440,45,110,1582,34,20" ;;
     WinterMood) echo "1 -110,45,-110,0,8,0" ;;
-    SanCarlo) echo "1 -130,45,-130,0,5,0" ;;
     CoveTown) echo "1 12,30,72,-70,8,-30" ;;
     Forges) echo "1 -110,40,-110,0,5,0" ;;
     Alizol) echo "1 110,40,-110,0,5,0" ;;

@@ -1255,7 +1255,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
     box landmarks from `build_landmarks` (factory cluster is industrial
     only now). Screenshot check: Paris = building rows + brown tiered
     tower, tight chicane gates; Alpine = pines + chalet on rough green
-    hills; Desert = two step pyramids + obelisks; SanCarlo etc. = red
+    hills; Desert = two step pyramids + obelisks; the others = red
     barns, trees, a white wind turbine; QuarryValley = factory halls/silos/containers.
   * Controls: OPTIONS gained SENSITIVITY (50-150%, global multiplier on
     the rate profile) and PAD DEADZONE (0-15%, default 5%, applied after
@@ -1329,7 +1329,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | world | tile (m) | texels/m | texture shows |
   |---|---|---|---|
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
-  | Forges, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
+  | Forges, IronMine | 5 | 102 | cobbles, river stones, rubble |
   | MegaBando | 6 | 85 | grass / dirt fields |
   | CementFactory | 8 | 64 | asphalt, concrete slabs |
   | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
