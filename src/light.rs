@@ -340,7 +340,7 @@ fn sky(s: &Scene) -> Sky {
         crate::places::ETRETAT => 0.82,
         _ => 1.0,
     };
-    if s.pal.world == crate::places::QUARRY {
+    if matches!(s.pal.world.as_str(), crate::places::QUARRY | crate::places::ALPINE) {
         // its shade is deep and warm by day; at sunset it is that of all maps
         // (look.glsl does the rest)
         let day = (1.0 - low) * (1.0 - low);

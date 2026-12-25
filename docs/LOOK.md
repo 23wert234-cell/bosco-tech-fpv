@@ -61,9 +61,9 @@ only the open sky stays, and for leaves the sun, corner by corner; so nothing is
 shaded twice. Wear is `lt_wear`, by material (`WEAR` and the last number in
 `DRAWN`); streaks and dust of `fs.glsl` step back where it works.
 
-By day Quarry Valley has deeper shade, clearer air and slightly fuller colours than
+By day Quarry Valley and Alpine Ride have deeper shade, clearer air and slightly fuller colours than
 others (`sky` in `light.rs`; `noon` of its `Style`, `NOON` in the two endings); none
-of it is left at sunset. Alpine Ride has the light as it is.
+of it is left at sunset.
 
 Otherwise, in a browser too, the light is that of `fs.glsl`: direction and colour of
 the sun, haze and its distances come from `places::Light`; strength of the sun, the

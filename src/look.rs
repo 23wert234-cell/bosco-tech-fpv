@@ -63,7 +63,7 @@ pub const YARD: Style = Style {
 pub const ALPS: Style = Style {
     plants: "plants_alp",
     mats: &[Mat::Concrete, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
-    noon: false,
+    noon: true,
     ..YARD
 };
 
