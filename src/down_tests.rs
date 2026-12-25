@@ -291,8 +291,8 @@ fn races_online_are_real_for_everybody() {
         assert!(is_real(choice, Some(0), false));
         // alone, and in Freestyle online, as chosen
         assert_eq!((is_real(choice, None, false), is_real(choice, Some(1), false)), (choice == 0, choice == 0));
-        // fights and the demo never
-        assert!(!is_real(choice, Some(2), false) && !is_real(choice, Some(3), false) && !is_real(choice, None, true));
+        // fights, mini games and the demo never
+        assert!(!is_real(choice, Some(2), false) && !is_real(choice, Some(3), false) && !is_real(choice, Some(4), false) && !is_real(choice, None, true));
     }
     assert_eq!((row(0).as_str(), row(1).as_str()), ("AFTER A CRASH   REAL", "AFTER A CRASH   QUICK (REAL IN ONLINE RACES)"));
 }

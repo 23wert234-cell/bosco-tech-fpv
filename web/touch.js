@@ -300,7 +300,7 @@ const map_img = (map, cls = "") => { const src = map && picture(map); return src
 /** The maps to vote for in `e`. The buttons stay while the numbers change: one
  * that is replaced under a finger loses the tap. */
 function show_votes(e, v) {
-    const maps = v ? v.maps : [], key = JSON.stringify(maps.map(m => m.map));
+    const maps = v ? v.maps : [], key = JSON.stringify(maps.map(m => [m.map, m.t]));
     if (e.dataset.key !== key) {
         e.dataset.key = key;
         e.replaceChildren(...maps.map((m, i) => {
@@ -483,7 +483,7 @@ const SHEETS = {
     osd: p => h("div", null, forward_mouse(h("div.drag")), h("div.sheet.osd", null, h("p", null, "Drag a display to its place."), h("div.bar", null, key_btn(`${p.on ? "Hide" : "Show"} ${p.name}`, "Space"), key_btn("Reset all", "KeyR"), key_btn("Done", "Escape", ".main")))),
 };
 function draw_sheet() {
-    const list = scr.s === "fly" && scr.list, key = list ? "list" + JSON.stringify([list.solo, list.chat, !!scr.vote]) : JSON.stringify(scr);
+    const list = scr.s === "fly" && scr.list, key = list ? "list" + JSON.stringify([list.solo, list.chat, !!scr.vote, scr.vote && scr.vote.title]) : JSON.stringify(scr);
     if (page_key === key) {
         // the pings change all the time
         if (list) {
@@ -499,8 +499,8 @@ function draw_sheet() {
     const close = () => hold("Tab", false), top = ui.querySelector(".sheet.wide")?.scrollTop, votes = h("div.votes");
     show_votes(votes, scr.vote);
     ui.replaceChildren(h("div.sheet.wide", null, server_card(scr.list),
-        scr.vote && h("h2", null, "Vote for the next map"), scr.vote && votes,
-        !scr.list.solo && h("h2", null, "Say"), !scr.list.solo && h("div.bar", null, scr.list.chat.map((t, i) => key_btn(t, "Digit" + (i + 4)))),
+        scr.vote && h("h2", null, scr.vote.title || "Vote for the next map"), scr.vote && votes,
+        !scr.list.solo && h("h2", null, "Say"), !scr.list.solo && h("div.bar", null, scr.list.chat.map((t, i) => key_btn(t, "Digit" + (i + (scr.vote && scr.vote.title ? 6 : 4)) % 10))),
         btn("Close", close, ".main")));
     if (top) ui.querySelector(".sheet.wide").scrollTop = top;
 }

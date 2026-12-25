@@ -96,8 +96,10 @@ pub struct Loadouts {
     tracer: u8,
 }
 
-/// Whose aircraft: 0 the garage's, 1 Dogfight's, 2 Kamikaze's.
+/// Whose aircraft: 0 the garage's, 1 Dogfight's, 2 Kamikaze's, 3 a quad
+/// that is lent for a mini game without aeroplanes.
 type Place = usize;
+const LENT: Place = 3;
 
 impl Loadouts {
     pub fn clamped(mut self) -> Loadouts {
@@ -221,15 +223,23 @@ impl Hangar {
         let mut changed = false;
         if self.at == 0 {
             self.garage = now;
-        } else {
+        } else if self.at != LENT {
             changed = l.slot(self.at).craft.replace(now) != Some(now);
         }
         if to != self.at {
-            let c = if to == 0 { self.garage } else { l.slot(to).craft.unwrap_or(self.garage) };
+            let c = if to == 0 { self.garage } else if to == LENT { Airframe { class: default_drone_class(), build: DroneBuild::default(), tilt: default_cam_tilt() } } else { l.slot(to).craft.unwrap_or(self.garage) };
             (*v.0, *v.1, *v.2) = (c.class, c.build, c.tilt);
             self.at = to;
         }
         changed
+    }
+
+    /// The same place, or the lent quad where aeroplanes can't play and
+    /// `class` or the one in the garage is one. The garage's own page (10)
+    /// always shows what is in it.
+    pub fn instead(&self, to: Place, sub: usize, no_planes: bool, class: usize) -> Place {
+        let own = if self.at == 0 { class } else { self.garage.class };
+        if to == 0 && no_planes && sub != 10 && is_wing(own) { LENT } else { to }
     }
 
     /// The garage's aircraft; `now` is the one in hand.

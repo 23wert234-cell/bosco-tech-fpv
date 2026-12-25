@@ -71,6 +71,7 @@ pub fn biome(world: &str) -> Biome {
         places::ALPINE => b(0.98, 0.40, lush, straw, 0.14, 0.15, 260, 0, 0.0, turquoise),
         places::PARIS => b(0.92, 0.15, lush, straw, 0.26, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.15]),
         places::CAMPUS => b(0.80, 0.16, meadow, straw, 0.42, 0.04, 220, 0, 0.0, pond),
+        crate::minigames::arena::BOWL => b(1.0, 0.17, meadow, [0.40, 0.46, 0.18], 0.15, 0.04, 90, 110, 48.0, pond),
         "Fjordland" => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),
         _ => b(0.6, 0.34, meadow, straw, 0.3, 0.1, 200, 60, 50.0, pond),
     }
@@ -1612,7 +1613,7 @@ fn grow_chunk(ctx: &GroundCtx, s: &mut Sprouting, (cx, cz): (i32, i32), tier: us
             continue;
         }
         let cover = cover_at(&b, ctx.pal, ctx.terr, x, z);
-        if chance > cover || built_over(&boxes, p) {
+        if chance > cover || built_over(&boxes, p) || minigames::arena::bare(x, z) {
             continue;
         }
         let dry = (vnoise2(x * 0.06, z * 0.06, ctx.pal.seed + 21.0) * 0.9 + (tone - 0.5) * 0.35 + b.dryness - 0.45).clamp(0.0, 1.0);
@@ -1849,7 +1850,7 @@ pub fn build_bushes(ctx: &GroundCtx, gates: &[Gate]) -> Mesh {
         if pt_blocks_course(p, 7.0, gates, ctx.pad) || ctx.terr.normal(x, z).y < 0.74 || places::green(x, z) < 0.5 {
             continue;
         }
-        if water_surface(ctx.water, p).is_some_and(|t| p.y < t + 0.4) || built_over(&boxes, p) {
+        if water_surface(ctx.water, p).is_some_and(|t| p.y < t + 0.4) || built_over(&boxes, p) || minigames::arena::taken(p, 0.0) {
             continue;
         }
         let s = 0.7 + 1.1 * size * size;

@@ -779,6 +779,7 @@ unsafe fn software() -> bool {
 fn soil(world: &str) -> f32 {
     match world {
         "Alizol" | "MegaBando" | "ChinaRace" | "Fjordland" => 5.0,
+        crate::minigames::arena::BOWL => 4.0,
         "DesertLostTemple" => 8.0,
         "WinterMood" => -1.0,
         _ => 6.0,

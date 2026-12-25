@@ -315,6 +315,9 @@ pub fn file_came() -> Option<(String, Vec<u8>)> {
 
 /// Everything only `world` needs.
 pub async fn fetch_world(world: &str) {
+    // an arena needs what it borrows from a map, and perhaps its track
+    let arena = super::minigames::arena::files(world);
+    let (world, more) = arena.unwrap_or((world, Vec::new()));
     let mut files = vec![format!("data/maps/{world}_height.f32")];
     files.extend(super::GROUND_TEX.iter().filter(|(w, _)| *w == world).map(|(_, p)| p.to_string()));
     files.extend(match world {
@@ -339,6 +342,7 @@ pub async fn fetch_world(world: &str) {
     if [super::places::SANTA_MONICA, super::places::PALOS_VERDES].contains(&world) {
         files.extend(["_far.png", "_ground.png"].map(|e| format!("data/places/{world}{e}")));
     }
+    files.extend(more);
     fetch(&files, "LOADING WORLD").await;
 }
 

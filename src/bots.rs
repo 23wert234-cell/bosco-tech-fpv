@@ -11,6 +11,8 @@ use crate::pvp::{first_hit, hit_radius, ray, settle, Guns};
 use crate::wing::{Phase, Scene};
 use ::std::collections::VecDeque;
 
+pub mod mini;
+
 const SEND_DT: f32 = 1.0 / 30.0;
 /// decisions are made this often; flying and aiming happen every frame
 const THINK_DT: f32 = 0.1;
@@ -125,6 +127,8 @@ pub struct View<'a> {
     pub time: f32,
     pub wind: f32,
     pub exposure: f32,
+    /// a mini game instead of a fight
+    pub mini: Option<&'a mini::Play<'a>>,
 }
 
 // ---- what is in the way ----
@@ -179,6 +183,9 @@ impl Field {
     /// The ground and water need `low` of room below.
     fn hits(&self, v: &View, a: Vec3, b: Vec3, r: f32, low: f32) -> bool {
         let sc = &v.sc;
+        if v.mini.is_some_and(|p| p.site.blocks(b, r)) {
+            return true;
+        }
         if voxel::active() {
             // over the highest block of a column, except where it is under one
             let under = |p: Vec3| voxel::is_solid(p) || voxel::is_solid(p - Vec3::Y * low);
@@ -319,6 +326,9 @@ pub struct Bot {
     still: (Vec3, f32),
     free_t: f32,
     held: f32,
+    // --- mini games: and how far up its camera looks, degrees
+    mind: mini::Mind,
+    aim_up: f32,
     #[cfg(test)]
     pub tally: Tally,
 }
@@ -384,6 +394,8 @@ impl Bot {
             still: (Vec3::ZERO, 0.0),
             free_t: 0.0,
             held: 0.0,
+            mind: Default::default(),
+            aim_up: 0.0,
             #[cfg(test)]
             tally: Tally::default(),
         };
@@ -846,12 +858,12 @@ impl Bot {
     /// `want`, or the best way around what blocks it.
     fn find_way(&mut self, v: &View, f: &Field, want: Vec3) {
         let me = self.d.pos;
-        let (pad, _) = active_pad();
+        let (pad, area) = v.mini.map_or((active_pad().0, AREA_R), |p| (p.site.at.at.into(), p.site.at.r + 20.0));
         let (ox, oz, sx, sz) = active_map_bounds();
         let mut want = want;
         // back into the area, and neither into space nor into the ground
         let edge = 30.0;
-        let out = flat(me - pad).length() > AREA_R || me.x < ox + edge || me.x > ox + sx - edge || me.z < oz + edge || me.z > oz + sz - edge;
+        let out = flat(me - pad).length() > area || me.x < ox + edge || me.x > ox + sx - edge || me.z < oz + edge || me.z > oz + sz - edge;
         if out {
             want = flat(pad - me).normalize_or(Vec3::X) * want.length().max(6.0) + Vec3::Y * want.y.clamp(-2.0, 2.0);
         }
@@ -868,7 +880,8 @@ impl Bot {
                 want.y = want.y.max(0.3 * want.length());
             }
         }
-        let long = if self.wing() { 3.4 } else { 2.0 };
+        // in a mini game no further than it wants to go: nets are close
+        let long = if self.wing() { 3.4 } else if v.mini.is_some() { self.goal_t.clamp(0.4, 2.0) } else { 2.0 };
         let speed = want.length().max(3.0);
         let mut best = (f32::MIN, want, 0.0f32);
         let mut try_it = |b: &Bot, w: Vec3, cost: f32| {
@@ -1231,9 +1244,10 @@ pub struct Host {
 impl Host {
     /// One frame in the game: flies the bots if that is this game's job.
     #[allow(clippy::too_many_arguments)]
-    pub fn run(&mut self, mp: &NetClient, me: &Drone, tilt: usize, in_menu: bool, sc: Scene, water: &[WaterRect], air: (f32, f32), dt: f32) {
+    pub fn run(&mut self, mp: &NetClient, me: &Drone, tilt: usize, in_menu: bool, sc: Scene, water: &[WaterRect], air: (f32, f32), play: Option<&mini::Play>, dt: f32) {
         if !mp.hosting() {
             self.bots.clear();
+            self.out.clear();
             return;
         }
         let begin = crate::net::clock();
@@ -1256,9 +1270,12 @@ impl Host {
         }
         let (wind, exposure) = air;
         let time = now as f32 / 1000.0;
-        self.step(&View { sc, water, others: &others, jobs: &jobs, vitals: mp.all_vitals(), events: &mp.fight, now, epoch, round, phase, time, wind, exposure }, dt);
-        for (id, m) in self.out.drain(..) {
-            mp.send_bot(id, m);
+        self.step(&View { sc, water, others: &others, jobs: &jobs, vitals: mp.all_vitals(), events: &mp.fight, now, epoch, round, phase, time, wind, exposure, mini: play }, dt);
+        for (id, m) in &mut self.out {
+            if let C2S::Cut { victim, seen, .. } = m {
+                *seen = if *victim == mp.id { now } else { mp.seen(*victim) };
+            }
+            mp.send_bot(*id, m.clone());
         }
         // dev hook: what they cost
         self.cost = (self.cost.0 + crate::net::clock() - begin, self.cost.1 + 1);
@@ -1301,7 +1318,10 @@ impl Host {
                 // taken over with a wreck, or a new round
                 let start = b.round != v.round || v.phase != P_RUNNING;
                 b.round = v.round;
-                b.place(v, field, start, &spots);
+                match v.mini {
+                    Some(p) => b.place_mini(v, p, start),
+                    None => b.place(v, field, start, &spots),
+                }
             }
             let shot = v.events.iter().any(|e| matches!(e, S2C::Kill { victim, shot: true, .. } if *victim == b.id));
             if shot && b.d.crash_t <= 0.0 {
@@ -1322,7 +1342,10 @@ impl Host {
                 b.sticks = [0.0; 4];
             } else if up {
                 let (hp, _) = vital(b.id);
-                b.act(v, field, &all, hp, dt, &mut turns);
+                match v.mini {
+                    Some(p) => b.act_mini(v, field, p, dt, &mut turns),
+                    None => b.act(v, field, &all, hp, dt, &mut turns),
+                }
                 if b.unstick(dt) {
                     // as if it had pressed reset: it costs a life
                     b.d.crash(1.0, Vec3::Y);
@@ -1334,6 +1357,9 @@ impl Host {
             #[cfg(test)]
             let (crashes, was) = (b.d.crashes, b.d.vel);
             b.fly(v, field, &all, dt);
+            if let Some(p) = v.mini {
+                b.meet_mini(v, p, dt, &mut self.out);
+            }
             #[cfg(test)]
             if b.d.crashes > crashes {
                 b.tally.crashes += 1;
@@ -1343,7 +1369,10 @@ impl Host {
                 }
             }
             if std::mem::take(&mut b.d.ev_respawn) {
-                b.place(v, field, false, &spots);
+                match v.mini {
+                    Some(p) => b.place_mini(v, p, false),
+                    None => b.place(v, field, false, &spots),
+                }
             }
             (b.d.ev_bump, b.d.ev_crash) = (false, false);
             if b.guns.step(b.trigger && b.d.crash_t <= 0.0, dt) {
@@ -1625,6 +1654,7 @@ pub mod tests {
                 time: self.t,
                 wind: 1.0,
                 exposure: kind,
+                mini: None,
             };
             let t0 = std::time::Instant::now();
             self.host.step(&v, dt);
@@ -1787,7 +1817,7 @@ pub mod tests {
         let o = Other { id: 9, pos: home + at, vel: Vec3::ZERO, aim: Vec3::Y, class: 5, hp: 100, safe: false, seen: 1, wake: None };
         let mut host = Host::default();
         let (mut knows, mut fires) = (None, None);
-        let view = |now: u32| View { sc: Scene { gates: &[], ..sc }, water: &[], others: std::slice::from_ref(&o), jobs: &jobs, vitals: &[], events: &[], now, epoch: 1, round: 1, phase: P_RUNNING, time: 0.0, wind: 0.0, exposure: 0.0 };
+        let view = |now: u32| View { sc: Scene { gates: &[], ..sc }, water: &[], others: std::slice::from_ref(&o), jobs: &jobs, vitals: &[], events: &[], now, epoch: 1, round: 1, phase: P_RUNNING, time: 0.0, wind: 0.0, exposure: 0.0, mini: None };
         for i in 0..(secs / 0.016) as u32 {
             let t = i as f32 * 0.016;
             host.step(&view(1000 + i * 16 + seed), 0.016);
