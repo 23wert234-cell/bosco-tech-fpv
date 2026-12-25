@@ -113,6 +113,17 @@ pub const P_COUNTDOWN: u8 = 1;
 pub const P_RUNNING: u8 = 2;
 pub const P_RESULTS: u8 = 3;
 
+/// The room of the MINI GAMES: one of them at a time, for as long as its
+/// pilots like it. What they are is in room/mini/.
+pub const MINI: u8 = 4;
+/// modes there are, 0..
+pub const MODES: u8 = 5;
+/// `S2C::Event`: a ribbon was cut (`who` cut `whom`), a goal (`who` shot it,
+/// `whom` passed), a goat is home (`n`: whose)
+pub const E_CUT: u8 = 0;
+pub const E_GOAL: u8 = 1;
+pub const E_GOAT: u8 = 2;
+
 /// class, the nine DroneBuild indices in struct order, camera tilt index
 pub type Craft = [u8; 11];
 /// index in GUNS, colour of the tracers (only a matter of looks)
@@ -165,6 +176,58 @@ pub struct Shot {
     pub pellets: u8,
 }
 
+/// An aircraft against the ball, as its game saw it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Touch {
+    /// counts up; the server tells which ones are in its picture of the ball
+    pub n: u8,
+    pub t: u32,
+    /// of the aircraft
+    pub pos: [f32; 3],
+    pub vel: [f32; 3],
+    /// where the ball was
+    pub ball: [f32; 3],
+}
+
+/// The ball at a moment, and what has happened to it by then.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct BallMsg {
+    pub t: u32,
+    /// goes up when it is put back in the middle
+    pub serve: u8,
+    /// 1: just after a goal
+    pub pause: u8,
+    pub goals: [u32; 2],
+    pub pos: [f32; 3],
+    pub vel: [f32; 3],
+    pub spin: [f32; 3],
+    /// last touch of each pilot who hit it lately
+    pub acks: Vec<(u16, u8)>,
+}
+
+/// A pilot in a mini game.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tally {
+    pub id: u16,
+    /// team, or number of the pen
+    pub side: u8,
+    pub score: u32,
+    pub best: u32,
+    /// Ribbon: its length in dm; filming: points of this take
+    pub value: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GoatMsg {
+    /// cm from the middle
+    pub x: i16,
+    pub z: i16,
+    /// 256 to the full turn
+    pub yaw: u8,
+    /// 0 grazing, 1 running, 2 home
+    pub state: u8,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum C2S {
     Nop,
@@ -179,7 +242,11 @@ pub enum C2S {
     Chat(String),
     Ping { t: u32, rtt: u16 },
     Fire(Shot),
-    /// STATE or FIRE of a bot this client flies for the server
+    Touch(Touch),
+    /// flew through a ribbon: when, whose, the clock of the pose it hung
+    /// behind, and where
+    Cut { t: u32, victim: u16, seen: u32, at: [f32; 3] },
+    /// STATE, FIRE, TOUCH or CUT of a bot this client flies for the server
     Bot(u16, Box<C2S>),
 }
 
@@ -211,6 +278,13 @@ pub enum S2C {
     Rules { kills: u16, time: u32 },
     /// which players are bots, with their levels, and who flies them (0 nobody)
     Bots { host: u16, list: Vec<(u16, u8)> },
+    /// the mini game that is on, and the votes for each
+    Game { game: u8, votes: Vec<u8> },
+    /// best first
+    Scores(Vec<Tally>),
+    Ball(BallMsg),
+    Goats { t: u32, list: Vec<GoatMsg> },
+    Event { what: u8, who: u16, whom: u16, at: [f32; 3], n: u16 },
 }
 
 /// Visible text only: no control or invisible formatting characters, single
@@ -378,6 +452,8 @@ impl C2S {
             C2S::Chat(t) => w.u8(7).text(t),
             C2S::Ping { t, rtt } => w.u8(8).u32(*t).u16(*rtt),
             C2S::Fire(s) => w.u8(9).u32(s.t).vec3(&s.from).vec3(&s.to).u16(s.victim).u32(s.seen).u8(s.pellets),
+            C2S::Touch(t) => w.u8(11).u8(t.n).u32(t.t).vec3(&t.pos).vec3(&t.vel).vec3(&t.ball),
+            C2S::Cut { t, victim, seen, at } => w.u8(12).u32(*t).u16(*victim).u32(*seen).vec3(at),
             C2S::Bot(id, m) => w.u8(10).u16(*id).raw(&m.encode()),
         };
         w.0
@@ -407,11 +483,13 @@ impl C2S {
             10 => {
                 let id = r.u16()?;
                 // nothing else, and no bot of a bot
-                if !matches!(r.0.first(), Some(2 | 9)) {
+                if !matches!(r.0.first(), Some(2 | 9 | 11 | 12)) {
                     return None;
                 }
                 C2S::Bot(id, Box::new(C2S::decode(r.0)?))
             }
+            11 => C2S::Touch(Touch { n: r.u8()?, t: r.u32()?, pos: r.vec3()?, vel: r.vec3()?, ball: r.vec3()? }),
+            12 => C2S::Cut { t: r.u32()?, victim: r.u16()?, seen: r.u32()?, at: r.vec3()? },
             _ => return None,
         })
     }
@@ -500,6 +578,31 @@ impl S2C {
                     w.u16(*id).u8(*level);
                 }
             }
+            S2C::Game { game, votes } => {
+                w.u8(0x94).u8(*game).u8(votes.len() as u8).raw(votes);
+            }
+            S2C::Scores(list) => {
+                w.u8(0x95).u8(list.len() as u8);
+                for t in list.iter().take(255) {
+                    w.u16(t.id).u8(t.side).u32(t.score).u32(t.best).u16(t.value);
+                }
+            }
+            S2C::Ball(b) => {
+                w.u8(0x96).u32(b.t).u8(b.serve).u8(b.pause).u32(b.goals[0]).u32(b.goals[1]);
+                w.vec3(&b.pos).vec3(&b.vel).vec3(&b.spin).u8(b.acks.len() as u8);
+                for (id, n) in b.acks.iter().take(255) {
+                    w.u16(*id).u8(*n);
+                }
+            }
+            S2C::Goats { t, list } => {
+                w.u8(0x97).u32(*t).u8(list.len() as u8);
+                for g in list.iter().take(255) {
+                    w.u16(g.x as u16).u16(g.z as u16).u8(g.yaw).u8(g.state);
+                }
+            }
+            S2C::Event { what, who, whom, at, n } => {
+                w.u8(0x98).u8(*what).u16(*who).u16(*whom).vec3(at).u16(*n);
+            }
         }
         w.0
     }
@@ -556,6 +659,28 @@ impl S2C {
                 let n = r.u8()?;
                 S2C::Bots { host, list: (0..n).map(|_| Some((r.u16()?, r.u8()?))).collect::<Option<_>>()? }
             }
+            0x94 => {
+                let (game, n) = (r.u8()?, r.u8()?);
+                S2C::Game { game, votes: r.raw(n as usize)?.to_vec() }
+            }
+            0x95 => {
+                let n = r.u8()?;
+                let one = |r: &mut R| Some(Tally { id: r.u16()?, side: r.u8()?, score: r.u32()?, best: r.u32()?, value: r.u16()? });
+                S2C::Scores((0..n).map(|_| one(&mut r)).collect::<Option<_>>()?)
+            }
+            0x96 => {
+                let mut b = BallMsg { t: r.u32()?, serve: r.u8()?, pause: r.u8()?, goals: [r.u32()?, r.u32()?], ..Default::default() };
+                (b.pos, b.vel, b.spin) = (r.vec3()?, r.vec3()?, r.vec3()?);
+                let n = r.u8()?;
+                b.acks = (0..n).map(|_| Some((r.u16()?, r.u8()?))).collect::<Option<_>>()?;
+                S2C::Ball(b)
+            }
+            0x97 => {
+                let (t, n) = (r.u32()?, r.u8()?);
+                let one = |r: &mut R| Some(GoatMsg { x: r.u16()? as i16, z: r.u16()? as i16, yaw: r.u8()?, state: r.u8()? });
+                S2C::Goats { t, list: (0..n).map(|_| one(&mut r)).collect::<Option<_>>()? }
+            }
+            0x98 => S2C::Event { what: r.u8()?, who: r.u16()?, whom: r.u16()?, at: r.vec3()?, n: r.u16()? },
             _ => return None,
         })
     }
@@ -593,6 +718,8 @@ mod tests {
             C2S::Ping { t: u32::MAX, rtt: 40 },
             C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4, pellets: 6 }),
             C2S::Bot(61_441, Box::new(C2S::Fire(Shot { t: 5, from: [1.0; 3], to: [2.0; 3], victim: 7, seen: 4, pellets: 6 }))),
+            C2S::Touch(Touch { n: 250, t: 5, pos: [1.0; 3], vel: [2.0; 3], ball: [3.0; 3] }),
+            C2S::Cut { t: 5, victim: 7, seen: 4, at: [1.0; 3] },
         ]
     }
 
@@ -625,6 +752,11 @@ mod tests {
             S2C::Vitals(vec![(1, 100, V_SAFE), (2, 0, V_DOWN)]),
             S2C::Rules { kills: 15, time: 300_000 },
             S2C::Bots { host: 7, list: vec![(61_441, 0), (61_442, 3)] },
+            S2C::Game { game: 3, votes: vec![0, 1, 2, 0, 0] },
+            S2C::Scores(vec![Tally { id: 7, side: 1, score: 1 << 30, best: 9, value: 400 }]),
+            S2C::Ball(BallMsg { t: 9, serve: 3, pause: 1, goals: [70_000, 2], pos: [1.0; 3], vel: [2.0; 3], spin: [3.0; 3], acks: vec![(7, 250)] }),
+            S2C::Goats { t: 9, list: vec![GoatMsg { x: -9000, z: 9000, yaw: 200, state: 1 }] },
+            S2C::Event { what: E_GOAL, who: 1, whom: 2, at: [1.0; 3], n: 1 },
         ]
     }
 

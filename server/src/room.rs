@@ -12,6 +12,8 @@ mod dogfight;
 pub mod envelope;
 #[path = "room/legacy.rs"]
 mod legacy;
+#[path = "room/mini/mod.rs"]
+pub mod mini;
 
 use super::proto;
 use super::proto::*;
@@ -163,6 +165,7 @@ struct Score {
     /// Dogfight: kills
     points: u16,
     deaths: u16,
+    mini: mini::Points,
 }
 
 struct Player {
@@ -185,6 +188,7 @@ struct Player {
     b_all: Bucket,
     old: Option<legacy::Old>,
     fight: dogfight::Fight,
+    mine: mini::Mine,
     /// a bot, and its level
     bot: Option<u8>,
     caps: u8,
@@ -213,6 +217,7 @@ impl Player {
             b_all: b(400.0),
             old: None,
             fight: dogfight::Fight::new(now, 0),
+            mine: mini::Mine::new(now),
             bot: None,
             caps: 0,
             motion: envelope::Motion::default(),
@@ -259,6 +264,7 @@ pub struct Room {
     told_vitals: Vec<(u16, u8, u8)>,
     alone: Option<u32>,
     bots: bots::Bots,
+    pub mini: mini::Mini,
     checks: checks::Checks,
 }
 
@@ -284,6 +290,7 @@ impl Room {
             told_vitals: Vec::new(),
             alone: None,
             bots: bots::Bots::new(seed),
+            mini: mini::Mini::new(seed),
             checks: checks::Checks::default(),
         }
     }
@@ -429,6 +436,10 @@ impl Room {
             self.race(now);
         } else if self.mode == 3 {
             self.fight(now);
+        } else if self.mode == MINI {
+            self.mini_tick(now);
+            // it has standings of its own
+            return;
         }
         if self.dirty && since(now, self.standings_at) >= 200 {
             self.dirty = false;
@@ -528,6 +539,8 @@ impl Room {
         (p.state, p.fresh) = (Some(s), true);
         if self.mode == 3 {
             self.fight_state(id, s, now);
+        } else if self.mode == MINI {
+            self.mini_state(id, s, now);
         }
         let Some(p) = self.players.get(&id) else { return };
         if first {
@@ -619,13 +632,13 @@ impl Room {
 }
 
 pub struct World {
-    pub rooms: [Room; 4],
+    pub rooms: [Room; MODES as usize],
     next_id: u16,
 }
 
 impl World {
     pub fn new(seed: u64) -> World {
-        World { rooms: [0, 1, 2, 3].map(|m| Room::new(m, seed)), next_id: 0 }
+        World { rooms: [0, 1, 2, 3, MINI].map(|m| Room::new(m, seed)), next_id: 0 }.on_game(0)
     }
 
     pub fn players(&self) -> usize {
@@ -634,7 +647,7 @@ impl World {
 
     #[allow(clippy::too_many_arguments)]
     pub fn join(&mut self, mode: u8, key: u64, name: &str, craft: Craft, caps: u8, arms: Arms, out: Arc<Out>, now: u32) -> Result<u16, (u8, &'static str)> {
-        let r = &mut self.rooms[mode.min(3) as usize];
+        let r = &mut self.rooms[mode.min(MODES - 1) as usize];
         // the same program again: it lost its connection before we noticed
         if let Some((&id, _)) = r.players.iter().find(|(_, p)| key != 0 && p.key == key) {
             let old = r.players[&id].out.clone();
@@ -664,6 +677,9 @@ impl World {
             // an empty room starts over
             (r.phase, r.at, r.since) = (P_WAIT, now, now);
             r.target_dead = [None; TARGETS as usize];
+            if r.mode == MINI {
+                r.mini_open(now);
+            }
         }
         let score = seat.filter(|s| s.round == r.round && s.epoch == r.epoch).map_or(Score::default(), |s| s.score);
         let name = r.unique_name(id, name);
@@ -686,7 +702,9 @@ impl World {
                 out.send(&r.bots_msg());
             }
         }
-        if mode != 1 {
+        if r.mode == MINI {
+            r.mini_join(id, now);
+        } else if mode != 1 {
             out.send(&S2C::Standings { round: r.round, list: r.standings() });
         }
         for b in &r.blasts {
@@ -697,7 +715,7 @@ impl World {
 
     /// Only if `out` is still that player's connection.
     pub fn leave(&mut self, mode: u8, id: u16, out: &Arc<Out>, now: u32) {
-        let r = &mut self.rooms[mode.min(3) as usize];
+        let r = &mut self.rooms[mode.min(MODES - 1) as usize];
         if r.players.get(&id).is_some_and(|p| Arc::ptr_eq(&p.out, out)) {
             r.leave(id, now);
         }
@@ -705,7 +723,7 @@ impl World {
 
     /// false: this client floods the server
     pub fn message(&mut self, mode: u8, id: u16, m: C2S, now: u32) -> bool {
-        let r = &mut self.rooms[mode.min(3) as usize];
+        let r = &mut self.rooms[mode.min(MODES - 1) as usize];
         // a bot has limits of its own, like any pilot
         let (id, m) = match m {
             C2S::Bot(bot, m) if r.flies(id, bot, now) => (bot, *m),
@@ -716,7 +734,7 @@ impl World {
             return false;
         }
         // shots have a limit of their own
-        if !matches!(m, C2S::State(_) | C2S::Nop | C2S::Fire(_) | C2S::Bot(..)) && !p.b_msg.take(now, 10.0, 20.0) {
+        if !matches!(m, C2S::State(_) | C2S::Nop | C2S::Fire(_) | C2S::Touch(_) | C2S::Cut { .. } | C2S::Bot(..)) && !p.b_msg.take(now, 10.0, 20.0) {
             return true;
         }
         match m {
@@ -737,12 +755,16 @@ impl World {
                     r.tell_player(id);
                 }
             }
+            C2S::Vote(c) if r.mode == MINI => r.mini_vote(id, c, now),
             C2S::Vote(c) => {
                 r.on_vote(id, c as usize, now);
             }
             C2S::Gate { round, n, total, t, penalty } => r.on_gate(id, round, n, total, t, penalty, now),
             C2S::Blast { pos, mask, look } => r.on_blast(id, pos, mask, look, now),
             C2S::Fire(s) => r.on_fire(id, s, now),
+            C2S::Touch(t) if r.mode == MINI => r.on_touch(id, t, now),
+            C2S::Cut { t, victim, seen, at } if r.mode == MINI => r.on_cut(id, t, victim, seen, at, now),
+            C2S::Touch(_) | C2S::Cut { .. } => {}
             C2S::Chat(t) => {
                 let text = clean_text(&t, MAX_CHAT);
                 if !text.is_empty() && p.b_chat.take(now, 1.0, 3.0) {
@@ -778,6 +800,9 @@ impl Room {
         if self.people() == 0 {
             self.players.clear();
             self.bots.reset();
+        }
+        if self.mode == MINI {
+            self.mini_left(id, now);
         }
     }
 }

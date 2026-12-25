@@ -1,4 +1,4 @@
-# One server handles all four modes; MP_MODE is only the default for clients
+# One server handles all modes, the mini games too; MP_MODE is only the default for clients
 # that don't ask for one. MP_CHECK=log only notes impossible shots and movements. MP_WEB_DIR=/web plus a volume also serves the browser version.
 services:
   bosco-mp-racing:
@@ -14,6 +14,8 @@ services:
       - MP_MAX_PER_IP=${MP_MAX_PER_IP:-256}
       # bots for the dogfight room, see below
       - MP_BOTS=${MP_BOTS:-0}
+      # pilots in the mini games room, bots included; 0: no bots
+      - MP_MINI_BOTS=${MP_MINI_BOTS:-4}
       - MP_BOT_LEVEL=${MP_BOT_LEVEL:-MIXED}
     init: true
     read_only: true

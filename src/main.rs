@@ -42,6 +42,7 @@ mod look;
 mod solid_maps;
 mod local;
 mod maps;
+mod minigames;
 mod motors;
 mod nature;
 mod gpu;
@@ -489,7 +490,7 @@ fn world_kind(world: &str) -> WorldKind {
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
         places::ALPINE | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         "DesertLostTemple" | places::PETRA => WorldKind::Desert,
-        places::ARENA => WorldKind::Stadium,
+        places::ARENA | minigames::arena::BOWL => WorldKind::Stadium,
         _ => WorldKind::Rural,
     }
 }
@@ -691,6 +692,10 @@ fn load_real_map_uncached(world: &str) -> Option<std::sync::Arc<RealMap>> {
 }
 
 fn real_map_for(world: &str) -> Option<std::sync::Arc<RealMap>> {
+    // an arena only borrows the looks of a map
+    if minigames::arena::active() {
+        return None;
+    }
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static CACHE: OnceLock<Mutex<HashMap<String, Option<std::sync::Arc<RealMap>>>>> = OnceLock::new();
@@ -813,6 +818,7 @@ fn palette_for(world: &str) -> Palette {
         "SpecialBeef" => ([0.46, 0.58, 0.74], [0.66, 0.64, 0.60], [0.50, 0.50, 0.52]),
         // Fjordland: cold sea air, wet dark rock, deep green grass
         "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
+        minigames::arena::BOWL => ([0.34, 0.56, 0.82], [0.54, 0.68, 0.42], [0.66, 0.68, 0.70]),
         voxel::WORLD => ([0.30, 0.56, 0.95], [0.40, 0.62, 0.28], [0.52, 0.52, 0.54]),
         // dusty quarry floor
         _ => places::colors(world).unwrap_or(([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0])),
@@ -947,6 +953,7 @@ fn sun_dir(world: &str, kind: WorldKind) -> Vec3 {
 /// the desert goes dusty.
 fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
     let (k, tint) = match world {
+        minigames::arena::BOWL => (0.5, [0.84, 0.88, 0.94]),
         "DesertLostTemple" => (0.45, [0.95, 0.85, 0.68]),
         "Forges" => (0.45, [0.80, 0.64, 0.50]),
         "IronMine" => (0.4, [0.78, 0.66, 0.60]),
@@ -1004,6 +1011,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("SpecialBeef", "assets/ground_specialbeef.png"),
     ("Forges", "assets/ground_forges.png"),
     ("Fjordland", "assets/ground_alpine.png"),
+    (minigames::arena::BOWL, "assets/ground_alpine.png"),
     ("Landwasser", "assets/ground_alpine.png"),
     ("Etretat", "assets/ground_alpine.png"),
     ("Petra", "assets/ground_desert.png"),
@@ -1164,7 +1172,7 @@ fn ground_tile_m(world: &str) -> f32 {
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
         "Forges" | "IronMine" => 5.0,
         // grass and dirt fields: clumps of ~10-30 cm
-        "MegaBando" => 6.0,
+        "MegaBando" | minigames::arena::BOWL => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
         "CementFactory" => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
@@ -1611,7 +1619,7 @@ fn lod_coarse(i: usize, j: usize, out: impl Fn(usize, usize) -> bool) -> bool {
 /// (#229 seed 4: they were built at the flat-world height and sat up to
 /// 40 m under the island, so the course was unflyable).
 fn island_dome(world: &str, x: f32, z: f32) -> f32 {
-    if world != "Fjordland" {
+    if world != "Fjordland" || minigames::arena::active() {
         return 0.0;
     }
     let d2 = x * x + (z - Terrain::ZC) * (z - Terrain::ZC);
@@ -1665,7 +1673,9 @@ fn real_map_world_bounds(rm: &RealMap) -> (f32, f32, f32, f32) {
 fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh, Terrain) {
     const N: usize = 250;
     const HALF: f32 = 1000.0;
-    const ZC: f32 = -430.0;
+    // the middle; an arena has it at the origin
+    #[allow(non_snake_case)]
+    let ZC: f32 = -430.0 - minigames::arena::shift();
     let rm = real_map_for(&pal.world);
     let (ox, oz, sx, sz) = if let Some(ref rm) = rm {
         real_map_world_bounds(rm)
@@ -1703,6 +1713,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                             + 2.2 * (vnoise2(x * 0.022, z * 0.022, pal.seed + 5.1) - 0.5));
                     let rim_h = match pal.world.as_str() {
                         "Fjordland" | "DesertLostTemple" => 12.0,
+                        minigames::arena::BOWL => 18.0,
                         _ => 42.0,
                     };
                     let rim = ss((d_out - 460.0) / 540.0)
@@ -1749,6 +1760,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             // dunes, alpine/fjord worlds tall spires, stadium a smooth bowl
             let (wb, wv, pb, sp) = match pal.world.as_str() {
                 "Fjordland" => (150.0, 60.0, 40.0, 0.9),
+                minigames::arena::BOWL => (120.0, 8.0, 24.0, 0.08),
                 "WinterMood" => (150.0, 70.0, 90.0, 1.0),
                 "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
@@ -1770,7 +1782,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 und + pit
             };
             let y = 0.08 + relief + wall + plateau;
-            h[j * (N + 1) + i] = y;
+            h[j * (N + 1) + i] = minigames::arena::level(x, z, y);
         }
     }
     // Fjordland: raise an island dome so the sea slab (-9.9 m) surrounds
@@ -1910,7 +1922,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
     }
     sorted.extend_from_slice(&gi[tri * 6..]);
     gi.copy_from_slice(&sorted);
-    if rm.is_none() {
+    if rm.is_none() && !minigames::arena::active() {
         let (rv, ri) = course_ribbon(pal, &h, N, HALF, ZC, cell_avg, tile);
         let rbase = gv.len() as u16;
         gv.extend(rv);
@@ -7434,6 +7446,9 @@ fn obstacle_profile(kind: WorldKind) -> ObstacleProfile {
 /// slabs, ponds and buildings all reject it, while the Fjordland sea
 /// slab, which lies under the island, doesn't.
 fn scatter_blocked(p: Vec3, r: f32, landmarks: &[Landmark], structs: &[Prop]) -> bool {
+    if minigames::arena::taken(p, r) {
+        return true;
+    }
     let hit = |c: Vec3, half: Vec3, margin: f32| {
         (p.x - c.x).abs() < half.x + r && (p.z - c.z).abs() < half.z + r && p.y < c.y + half.y + margin
     };
@@ -10220,7 +10235,7 @@ enum Kit {
 }
 
 fn build_freestyle(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Prop> {
-    if solid::active() {
+    if solid::active() || minigames::arena::active() {
         return Vec::new();
     }
     let th = struct_theme(&pal.world);
@@ -11224,6 +11239,8 @@ enum Fog {
     Things,
     Ground,
     Wall,
+    /// what stands in an arena of the mini games, or the land around it
+    Arena { ground: bool },
 }
 
 fn load_fog_material(noise: &Texture2D, what: Fog, lit: bool) -> Option<Material> {
@@ -11231,7 +11248,7 @@ fn load_fog_material(noise: &Texture2D, what: Fog, lit: bool) -> Option<Material
     let params = MaterialParams {
         pipeline_params: PipelineParams {
             depth_write: true,
-            depth_test: if what == Fog::Ground { Comparison::Less } else { Comparison::LessOrEqual },
+            depth_test: if matches!(what, Fog::Ground | Fog::Arena { ground: true }) { Comparison::Less } else { Comparison::LessOrEqual },
             color_blend: Some(BlendState::new(
                 Equation::Add,
                 BlendFactor::Value(BlendValue::SourceAlpha),
@@ -11258,6 +11275,7 @@ fn load_fog_material(noise: &Texture2D, what: Fog, lit: bool) -> Option<Material
         Fog::Things => (FOG_VS.to_string(), FOG_FS.to_string()),
         Fog::Ground => (FOG_VS.to_string(), FOG_FS.replace("#version 100", "#version 100\n#define GROUND")),
         Fog::Wall => facade::wall_shaders(FOG_VS, FOG_FS),
+        Fog::Arena { ground } => minigames::arena::shaders(FOG_VS, FOG_FS, ground),
     };
     let fs = fs.replace("//NOISE", NOISE_GLSL);
     if lit {
@@ -13521,6 +13539,8 @@ async fn main() {
     let noise_tex = noise_texture();
     let old_looks = Looks::load(&noise_tex, false);
     let mut lit_looks: Option<Looks> = None;
+    // things and ground of an arena, for the light they were made for
+    let mut arena_looks: Option<(bool, [Option<Material>; 2])> = None;
     let mut lit = light::Lit::new();
     let depth_mat = load_depth_material();
     let mut blocks = voxel::look();
@@ -13750,8 +13770,9 @@ async fn main() {
     // the row being typed into: false the name, true the address
     let mut mp_edit: Option<(bool, String)> = None;
     let mut mp_client: Option<net::NetClient> = None;
-    let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE, 3 = DOGFIGHT
+    let mut mp_mode: u8 = 0; // 0 = RACING, 1 = FREESTYLE, 2 = KAMIKAZE, 3 = DOGFIGHT, 4 = MINI GAMES
     let mut pvp = pvp::Pvp::new().await;
+    let mut games = minigames::MiniGames::new().await;
     let mut sentries = sentry::Sentries::new();
     // the bots of a dogfight, where this game flies them
     let mut crew = bots::Host::default();
@@ -13761,16 +13782,23 @@ async fn main() {
     let mut mp_notice_txt = String::new();
     // dev hook: TRYP_MP=<mode> joins a server at once (TRYP_MP_HOST)
     if let Some(m) = std::env::var("TRYP_MP").ok().and_then(|v| v.parse::<u8>().ok()) {
-        mp_mode = m.min(3);
+        mp_mode = m.min(net::proto::MINI);
         mp_client = Some(net::NetClient::connect(&mp_profile.host_for(mp_mode), mp_mode, &mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt)));
     }
-    // dev hook: TRYP_SOLO=<bots>:<level>:<map> starts a dogfight against bots
+    // dev hook: TRYP_SOLO=<bots>:<level>:<map> starts a dogfight against bots,
+    // or a mini game with the name of an arena
     if let Ok(v) = std::env::var("TRYP_SOLO") {
         let v: Vec<&str> = v.split(':').collect();
         let level = v.get(1).and_then(|l| net::proto::LEVELS.iter().position(|x| x == l)).unwrap_or(4);
         let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
-        mp_mode = 3;
-        mp_client = Some(net::NetClient::solo(v.get(2).unwrap_or(&""), v[0].parse().unwrap_or(3), level as u8, &mp_profile.name, craft));
+        let bots = v[0].parse().unwrap_or(3);
+        mp_client = Some(if let Some(a) = v.get(2).and_then(|n| minigames::rules::arena::named(n)) {
+            mp_mode = net::proto::MINI;
+            net::NetClient::solo_mini(a, bots, level as u8, &mp_profile.name, craft)
+        } else {
+            mp_mode = 3;
+            net::NetClient::solo(v.get(2).unwrap_or(&""), bots, level as u8, &mp_profile.name, craft)
+        });
     }
     let mut explosions = boom::Fx::load().await;
     let mut cockpit = alarms::Alarms::load().await;
@@ -13980,7 +14008,7 @@ async fn main() {
         places::leave();
         let (mut g, c, mut t) = build_terrain(ground, if pal.snow { &cliff_snow } else { &cliff_tex }, pal);
         placement::settle_gates(gs, &t);
-        let (pad, pad_yaw) = pad_for_world(&pal.world, gs, &t);
+        let (pad, pad_yaw) = minigames::arena::pad_at().unwrap_or_else(|| pad_for_world(&pal.world, gs, &t));
         set_active_pad(pad, pad_yaw);
         eprintln!(
             "terrain gv={} gi={} cv={} ci={} pad={:?}",
@@ -13990,6 +14018,11 @@ async fn main() {
             c.indices.len(),
             pad
         );
+        if minigames::arena::active() {
+            nature::tint_ground(&mut g, pal, &t);
+            let rocks = build_rocks(&t, &[], &[]);
+            return (g, StaticMesh::new(&c), t, rocks, Vec::new());
+        }
         let mut marks = build_world_landmarks(pal, &mut t, gs, pad);
         placement::sync_relief(&mut g, &t);
         let spots = if pal.open { build_freestyle(pal.seed, pal, &t) } else { Vec::new() };
@@ -14141,6 +14174,7 @@ async fn main() {
             "QUICK RACE",
             "FREESTYLE",
             "DOGFIGHT",
+            "MINI GAMES",
             "CHALLENGE",
             "SELECT MAP",
             "CUSTOM GAMES",
@@ -14151,6 +14185,7 @@ async fn main() {
             "FREESTYLE SERVER",
             "KAMIKAZE SERVER",
             "DOGFIGHT SERVER",
+            "MINI GAMES SERVER",
             "LOADOUT",
             "PILOT NAME",
             "SERVER ADDRESS",
@@ -14362,7 +14397,10 @@ async fn main() {
     if std::env::var("TRYP_MENUNW").is_ok() {
         menu_sub = 2;
     }
-    let worlds = world_list();
+    let mut worlds = world_list();
+    // the arenas of the mini games follow; only those can be flown there
+    let maps_n = worlds.len();
+    worlds.extend(minigames::arena::entries());
     // Issue #2 (PI half): the packaged subLevels store no per-checkpoint
     // transforms, so the gate polyline is derived from the shipped course
     // family itself. TRYP_GATEEXPORT=<path> dumps every (world, course) line
@@ -14370,7 +14408,7 @@ async fn main() {
     if let Some(path) = std::env::var("TRYP_GATEEXPORT").ok() {
         let mut all: serde_json::Map<String, serde_json::Value> =
             serde_json::Map::new();
-        for w in &worlds {
+        for w in &worlds[..maps_n] {
             for course in w.races.iter().chain(w.challenges.iter()) {
                 let pal = palette_for(&w.world);
                 let seed = course_seed(&w.world, course);
@@ -14400,7 +14438,7 @@ async fn main() {
     let world_names: Vec<String> = worlds.iter().map(|w| pretty_world(&w.world)).collect();
     // map lists are filtered by side of the race/freestyle split
     let wl_of = |free: bool| -> Vec<usize> {
-        worlds
+        worlds[..maps_n]
             .iter()
             .enumerate()
             .filter(|(_, w)| is_free(&w.world) == free || !w.races.is_empty() && races_too(&w.world))
@@ -14416,7 +14454,7 @@ async fn main() {
                 .unwrap_or(0);
         }
     };
-    sel_world = sel_world.min(worlds.len() - 1);
+    sel_world = sel_world.min(maps_n - 1);
     let mut sel_course: usize = sel_course.take().unwrap_or(0);
     // map and course the player has picked, for SOLO > QUICK RACE
     let mut own_map = std::env::var("TRYP_WIDX").is_ok().then_some((sel_world, sel_course));
@@ -14755,16 +14793,17 @@ async fn main() {
         let v_wind = VOL_LEVELS[set_vol_wind];
         let v_crash = VOL_LEVELS[set_vol_crash];
         let v_music = VOL_LEVELS[set_vol_music];
+        let no_planes = mp_client.as_ref().is_some_and(|m| m.mini.game.is_some_and(minigames::no_planes));
         // a page about another aircraft than the one that is flown has it in
         // hand while it reads the keys and draws, the flight in between has not
         macro_rules! hangar_page {
             () => {
-                hangar_show!(mp_profile.loadouts.shown(menu_tab, menu_sub, mp_client.as_ref().map(|m| m.mode)))
+                hangar_show!(hangar.instead(mp_profile.loadouts.shown(menu_tab, menu_sub, mp_client.as_ref().map(|m| m.mode)), menu_sub, no_planes, set_drone_class))
             };
         }
         macro_rules! hangar_fly {
             () => {
-                hangar_show!(mp_profile.loadouts.flown(mp_client.as_ref().map(|m| m.mode)))
+                hangar_show!(hangar.instead(mp_profile.loadouts.flown(mp_client.as_ref().map(|m| m.mode)), 0, no_planes, set_drone_class))
             };
         }
         if menu {
@@ -14893,6 +14932,10 @@ async fn main() {
                     7..=12 => opt_rows[menu_sub - 7].clone(),
                     13 => pad_bind_rows(&pad_binds, pad_bind_sel),
                     15 => mp_profile.solo_rows(),
+                    minigames::MENU => match mp_client.as_ref().filter(|m| menu_tab == 2 && m.votes_in_menu()) {
+                        Some(mp) => minigames::vote_rows(mp),
+                        None => minigames::solo_rows(&mp_profile),
+                    },
                     loadout::MENU..=loadout::KAMIKAZE => mp_profile.loadouts.rows(menu_sub, &opt_rows[3]),
                     boom::MENU => boom::prefs().rows(),
                     shelf::MAPS..=shelf::LAST => shelf.rows(menu_sub),
@@ -14969,7 +15012,8 @@ async fn main() {
                 photo = false;
                 start_race = true;
                 mp_notice_txt = format!("MAP  {}", pretty_world(&worlds[wi].world));
-                mp_notice_t = 2.6;
+                // a mini game shows its own name
+                mp_notice_t = if mp_mode == net::proto::MINI { 0.0 } else { 2.6 };
                 eprintln!("mp: synced world to {}", worlds[wi].world);
             }
             mp_reset = mp.new_round();
@@ -15596,6 +15640,10 @@ async fn main() {
                     eprintln!("menu: back to race");
                 }
             }
+            if menu_sub == minigames::MENU && menu_tab == 2 && !mp_client.as_ref().is_some_and(|m| m.votes_in_menu()) {
+                // the server is gone
+                (menu_sub, menu_sel) = (0, 0);
+            }
             let items = menu_items!();
             if touch::row().is_some() {
                 menu_sel = menu_sel.min(items.len().saturating_sub(1));
@@ -15779,6 +15827,10 @@ async fn main() {
                     cycle_opt(menu_sub, menu_sel, -1);
                 } else if menu_sub == 15 {
                     mp_profile.solo_turn(menu_sel, -1);
+                } else if menu_sub == minigames::MENU && menu_tab == 2 {
+                    // the vote has nothing to adjust
+                } else if menu_sub == minigames::MENU {
+                    minigames::solo_turn(&mut mp_profile, menu_sel, -1);
                 } else if menu_sub >= shelf::MAPS {
                     shelf.turn(menu_sub, menu_sel, -1);
                 } else if menu_sub >= loadout::MENU {
@@ -15795,6 +15847,9 @@ async fn main() {
                     cycle_opt(menu_sub, menu_sel, 1);
                 } else if menu_sub == 15 {
                     mp_profile.solo_turn(menu_sel, 1);
+                } else if menu_sub == minigames::MENU && menu_tab == 2 {
+                } else if menu_sub == minigames::MENU {
+                    minigames::solo_turn(&mut mp_profile, menu_sel, 1);
                 } else if menu_sub >= shelf::MAPS {
                     shelf.turn(menu_sub, menu_sel, 1);
                 } else if menu_sub >= loadout::MENU {
@@ -15807,6 +15862,9 @@ async fn main() {
                 }
             }
             if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && is_key_pressed(KeyCode::Tab) {
+                if menu_sub == minigames::MENU {
+                    menu_sub = 0;
+                }
                 menu_tab = (menu_tab + 1) % MENU_TABS.len();
                 menu_sel = 0;
             }
@@ -15884,6 +15942,10 @@ async fn main() {
             } else if hov >= 0 {
                 hov as usize
             } else if hov_tab >= 0 {
+                // (the page of the mini games means another thing in each tab)
+                if menu_sub == minigames::MENU && menu_tab != hov_tab as usize {
+                    menu_sub = 0;
+                }
                 menu_tab = hov_tab as usize;
                 menu_sel = 0;
                 usize::MAX
@@ -15982,13 +16044,17 @@ async fn main() {
                                 menu_sub = 15;
                                 menu_sel = 0;
                             }
+                            "MINI GAMES" => {
+                                menu_sub = minigames::MENU;
+                                menu_sel = 0;
+                            }
                             "CHALLENGE" => {
                                 // random world + random course, straight in
                                 mp_client = None;
                                 let h = (tick as u64)
                                     .wrapping_mul(6364136223846793005)
                                     >> 33;
-                                sel_world = (h as usize) % worlds.len();
+                                sel_world = (h as usize) % maps_n;
                                 race_world(&mut sel_world);
                                 let cl = course_list(&worlds[sel_world]);
                                 sel_course = ((h >> 8) as usize % cl.len()).min(cl.len() - 1);
@@ -16016,7 +16082,11 @@ async fn main() {
                                 race_mode = 2;
                                 start_race = true;
                             }
-                            "RACING SERVER" | "FREESTYLE SERVER" | "KAMIKAZE SERVER" | "DOGFIGHT SERVER" => {
+                            "MINI GAMES SERVER" if mp_client.as_ref().is_some_and(|m| m.votes_in_menu()) => {
+                                menu_sub = minigames::MENU;
+                                menu_sel = 0;
+                            }
+                            "RACING SERVER" | "FREESTYLE SERVER" | "KAMIKAZE SERVER" | "DOGFIGHT SERVER" | "MINI GAMES SERVER" => {
                                 // the race starts when the server has told its map
                                 mp_mode = act as u8;
                                 mp_client = Some(net::NetClient::connect(
@@ -16110,6 +16180,25 @@ async fn main() {
                         menu_sel = 0;
                     } else {
                         mp_profile.solo_turn(act, 1);
+                    }
+                } else if menu_sub == minigames::MENU && menu_tab == 2 {
+                    if let Some(mp) = mp_client.as_mut().filter(|_| act > 0) {
+                        mp_notice_txt = mp.vote_said(act - 1);
+                        mp_notice_t = 1.6;
+                    }
+                    if menu_from_race {
+                        menu = false;
+                        menu_from_race = false;
+                    }
+                    menu_sub = 0;
+                    menu_sel = 0;
+                } else if menu_sub == minigames::MENU {
+                    if act == 0 {
+                        let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
+                        mp_mode = net::proto::MINI;
+                        mp_client = Some(net::NetClient::solo_mini(mp_profile.place(), mp_profile.bots, mp_profile.level, &mp_profile.name, craft));
+                    } else {
+                        minigames::solo_turn(&mut mp_profile, act, 1);
                     }
                 } else if menu_sub == loadout::MENU {
                     hangar.back = menu_sub;
@@ -16212,6 +16301,10 @@ async fn main() {
                 trick_dirty = false;
                 trick_pop = 0.0;
                 challenge_missed = false;
+                // an arena is only there for its game
+                if sel_world >= maps_n && !(mp_client.is_some() && mp_mode == net::proto::MINI) {
+                    sel_world = 0;
+                }
                 sel_world = sel_world.min(worlds.len() - 1);
                 // a map of the editor, or the one that was picked
                 let own = if shelf.starts() { shelf.entry() } else { None };
@@ -16259,8 +16352,10 @@ async fn main() {
                         voxel::prepare(&mut block_field).await;
                     }
                 }
-                ground = load_ground(&w.world, Some(ground)).await;
-                cur_pal = palette_for(&w.world);
+                // the map whose looks it has: its own, except for an arena
+                let looks = minigames::arena::enter(&w.world);
+                ground = load_ground(&looks, Some(ground)).await;
+                cur_pal = palette_for(&looks);
                 cur_pal.open = race_mode == 1;
                 apply_time_of_day(&mut cur_pal, set_tod);
                 cur_pal.seed = course_seed(&w.world, &course);
@@ -16292,6 +16387,9 @@ async fn main() {
                     next_frame().await;
                 }
                 (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
+                if let Some((pad, yaw)) = minigames::arena::pad_at() {
+                    set_active_pad(pad, yaw);
+                }
                 custom::set_lap(0, 0.0);
                 if let Some(f) = shelf.flight.as_ref() {
                     gates = f.gates(|x, z| terrain.height(x, z));
@@ -16325,6 +16423,7 @@ async fn main() {
                     mp.loaded(&w.world, &kami_targets);
                 }
                 crew = bots::Host::default();
+                games.enter().await;
                 furns = if race_mode == 1 {
                     Vec::new()
                 } else {
@@ -16374,6 +16473,9 @@ async fn main() {
                 );
                 if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
                     pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, true);
+                }
+                if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == net::proto::MINI) {
+                    games.place(&mut drone, mp, &terrain, true);
                 }
                 if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
                     drone.pos = at;
@@ -16425,6 +16527,9 @@ async fn main() {
             if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
                 pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, false);
             }
+            if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == net::proto::MINI) {
+                games.place(&mut drone, mp, &terrain, false);
+            }
             kbd_thr = 0.0;
             touch::rest();
             rth = Rth::Off;
@@ -16474,6 +16579,10 @@ async fn main() {
                 menu = true;
                 menu_sub = 0;
                 menu_sel = 0;
+                if mp_client.as_ref().is_some_and(|m| m.votes_in_menu()) {
+                    // the vote comes first
+                    (menu_tab, menu_sub) = (2, minigames::MENU);
+                }
                 menu_from_race = true;
                 eprintln!("mp: menu opened (pause disabled in multiplayer)");
             }
@@ -16604,6 +16713,9 @@ async fn main() {
                 if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
                     pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, true);
                 }
+                if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == net::proto::MINI) {
+                    games.place(&mut drone, mp, &terrain, true);
+                }
                 kbd_thr = 0.0;
                 touch::rest();
                 rth = Rth::Off;
@@ -16618,7 +16730,7 @@ async fn main() {
                 spectate = false;
             } else {
                 let solo = mp_client.as_ref().is_some_and(|m| m.is_solo());
-                mp_notice_txt = if solo { "NO RESTART IN A DOGFIGHT" } else { "RESTART DISABLED IN MULTIPLAYER" }.to_string();
+                mp_notice_txt = if solo && mp_mode == net::proto::MINI { "NO RESTART IN THE MINI GAMES" } else if solo { "NO RESTART IN A DOGFIGHT" } else { "RESTART DISABLED IN MULTIPLAYER" }.to_string();
                 mp_notice_t = 2.0;
                 eprintln!("mp: restart disabled in multiplayer");
             }
@@ -16866,10 +16978,20 @@ async fn main() {
                 if let Some(mp) = mp_client.as_ref().filter(|_| drone.ev_respawn && mp_mode == 3) {
                     pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, false);
                 }
+                if let Some(mp) = mp_client.as_ref().filter(|_| drone.ev_respawn && mp_mode == net::proto::MINI) {
+                    games.place(&mut drone, mp, &terrain, false);
+                }
             }
             if let Some(mp) = mp_client.as_mut() {
                 // Votes and quick messages while holding TAB.
-                if !menu && cal_phase == 0 && (is_key_down(KeyCode::Tab) || mp.voting()) {
+                if mp_mode == net::proto::MINI {
+                    if !menu && cal_phase == 0 && is_key_down(KeyCode::Tab) {
+                        if let Some(g) = mp.game_keys() {
+                            mp_notice_txt = g;
+                            mp_notice_t = 1.6;
+                        }
+                    }
+                } else if !menu && cal_phase == 0 && (is_key_down(KeyCode::Tab) || mp.voting()) {
                     for (i, k) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3].into_iter().enumerate() {
                         if is_key_pressed(k) {
                             let gone = mp.vote.as_ref().and_then(|v| maps::gone(&v.candidates[i]));
@@ -17049,7 +17171,7 @@ async fn main() {
             let held = is_key_down(key_from_code(binds.fire)) || touch::fire() || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
             let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
             let air = (WIND_PRESET_MULT[wind_preset], gust_exposure(cur_pal.kind));
-            crew.run(mp, &drone, set_cam_tilt, menu, wing::Scene { gates: &gates, ..sc }, &water, air, dt);
+            crew.run(mp, &drone, set_cam_tilt, menu, wing::Scene { gates: &gates, ..sc }, &water, air, None, dt);
             if let Some(by) = pvp.step(mp, &drone, set_cam_tilt, ready.then_some(held), &sc, dt, mv * v_crash) {
                 drone.crash(28.0, Vec3::Y);
                 drone.damaged = false;
@@ -17059,6 +17181,23 @@ async fn main() {
             for p in pvp.wrecks.drain(..) {
                 explosions.wreck(p, &|x, z| ground_or_water(&terrain, &water, x, z));
             }
+        }
+        if games.site().is_some() && (paused || menu && mp_client.is_none()) {
+            games.hush();
+        } else if games.site().is_some() {
+            let mut mp = mp_client.as_mut();
+            if let Some(mp) = &mut mp {
+                let air = (WIND_PRESET_MULT[wind_preset], gust_exposure(cur_pal.kind));
+                let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
+                let play = games.play(mp, &drone);
+                if play.is_some() {
+                    crew.run(mp, &drone, set_cam_tilt, menu, sc, &water, air, play.as_ref(), dt);
+                    games.heard(&crew.out);
+                }
+                games.demo(&mut drone, mp, set_cam_tilt, dt);
+            }
+            let live = !menu && cal_phase == 0 && !photo && !spectate;
+            games.step(mp, &mut drone, set_cam_tilt, live, dt, mv * v_crash);
         }
         if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 2 && !paused) {
             let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
@@ -17075,7 +17214,11 @@ async fn main() {
             let near_pad = drone.pos.distance(active_pad().0) < KAMIKAZE_RING_R + 4.0;
             let safe = mp_mode == 2 && (kami_safe_t > 0.0 || near_pad);
             let flags = if safe { net::proto::F_SAFE } else { 0 } | if menu { net::proto::F_MENU } else { 0 }
-                | if mp_mode == 3 { pvp.flags(&drone) } else { 0 };
+                | match mp_mode {
+                    3 => pvp.flags(&drone),
+                    net::proto::MINI => games.flags(&drone),
+                    _ => 0,
+                };
             mp.send_state(&drone, gates.len(), flags, [rol, pit, yw]);
         }
         // dev hook: TRYP_WASH_LOW=1 pins the quad 1.2 m above whatever is
@@ -18225,7 +18368,7 @@ async fn main() {
                 flyers.extend(mp.flyers(cam.position));
             }
             let broken = obstacles.iter().filter(|o| o.broken()).count() as u64;
-            let state = [obstacle_gen as u64, set_foliage as u64, landmarks.len() as u64, structs.len() as u64, broken, scatter.is_some() as u64, block_field.built() as u64 / 24, cur_pal.seed.to_bits() as u64]
+            let state = [obstacle_gen as u64, set_foliage as u64, landmarks.len() as u64, structs.len() as u64, broken, scatter.is_some() as u64, block_field.built() as u64 / 24, cur_pal.seed.to_bits() as u64, games.site().map_or(0, |s| s.meshes.len() as u64)]
                 .iter()
                 .fold(7u64, |h, v| h.wrapping_mul(1_099_511_628_211) ^ v);
             let jobs = lit.frame(
@@ -18256,6 +18399,9 @@ async fn main() {
                 cliffs.draw_visible(sees);
                 for m in &bldg_meshes {
                     m.draw_part(true, sees);
+                }
+                for m in games.site().iter().flat_map(|s| &s.meshes) {
+                    m.draw_visible(sees);
                 }
                 relief.draw_visible(sees);
                 place_field.cast(cam.position, vdist_mult, job.kind, &lit, sees);
@@ -18312,6 +18458,15 @@ async fn main() {
         let gate_mat = &old_looks.fog;
         let looks = if lit.active() { lit_looks.as_ref().unwrap_or(&old_looks) } else { &old_looks };
         let (fog_mat, wall_mat, ground_mat, water_mat, sky_mat, foliage_mat) = (&looks.fog, &looks.wall, &looks.ground, &looks.water, &looks.sky, &looks.foliage);
+        let of_arena = games.site().is_some().then_some(lit.active());
+        if arena_looks.as_ref().map(|l| l.0) != of_arena {
+            arena_looks = of_arena.map(|lit| (lit, [false, true].map(|ground| load_fog_material(&noise_tex, Fog::Arena { ground }, lit))));
+        }
+        let [arena_mat, arena_ground] = arena_looks.as_ref().map_or([None, None], |l| [l.1[0].as_ref(), l.1[1].as_ref()]);
+        if lit.active() {
+            arena_mat.into_iter().chain(arena_ground).for_each(|m| lit.apply(m));
+        }
+        let ground_mat = &arena_ground.filter(|_| minigames::arena::active()).or(ground_mat.as_ref());
         // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
         let sky_dome = build_sky(cam.position, &cur_pal);
         let draw_sky = || {
@@ -18353,7 +18508,7 @@ async fn main() {
             1.0 / ground_tile_m(&cur_pal.world).max(1.0)
         };
         let (boom_at, boom_col) = explosions.light(cam.position, set_night, boom::prefs().soft);
-        for (m, tag) in [(&old_looks.fog, 0.0), (fog_mat, 0.0), (wall_mat, 0.0), (ground_mat, terrain_tag)] {
+        for (m, tag) in [(old_looks.fog.as_ref(), 0.0), (fog_mat.as_ref(), 0.0), (wall_mat.as_ref(), 0.0), (*ground_mat, terrain_tag), (arena_mat, games.site().map_or(0.0, |s| s.at.at[1]))] {
             let Some(m) = m else { continue };
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
@@ -18376,7 +18531,7 @@ async fn main() {
         if lit.wants_mirror() && scatter.is_some() && obstacle_mesh.is_some() {
             let eye = active_pad().0 + Vec3::Y * 5.0;
             lit.start_mirror();
-            for m in [fog_mat, wall_mat, ground_mat, foliage_mat].into_iter().flatten() {
+            for m in [fog_mat.as_ref(), wall_mat.as_ref(), *ground_mat, foliage_mat.as_ref()].into_iter().flatten() {
                 m.set_uniform("CamPos", eye);
                 lit.apply(m);
             }
@@ -18428,10 +18583,10 @@ async fn main() {
             set_camera(&cam);
             lit.end_mirror();
             lit.bind();
-            for m in [fog_mat, wall_mat, ground_mat, foliage_mat].into_iter().flatten() {
+            for m in [fog_mat.as_ref(), wall_mat.as_ref(), *ground_mat, foliage_mat.as_ref()].into_iter().flatten() {
                 m.set_uniform("CamPos", cam.position);
             }
-            looks.all().for_each(|m| lit.apply(m));
+            looks.all().chain(arena_mat).chain(arena_ground).for_each(|m| lit.apply(m));
         }
 
         // ---- world ----
@@ -18457,6 +18612,9 @@ async fn main() {
             gl_use_material(m);
             for m in &scenery {
                 m.draw_part(true, sees);
+            }
+            if let Some(s) = games.site() {
+                s.draw(false, sees);
             }
             gl_use_default_material();
         }
@@ -18577,6 +18735,12 @@ async fn main() {
         }
         for m in &scenery {
             m.draw_part(true, sees);
+        }
+        if let Some(s) = games.site() {
+            if let Some(m) = arena_mat {
+                gl_use_material(m);
+            }
+            s.draw(true, sees);
         }
         let ground_ctx = nature::GroundCtx {
             pal: &cur_pal,
@@ -19084,6 +19248,7 @@ async fn main() {
                 pvp.draw(Some(mp), cam.position, |p, r| frustum.sees(p, r));
             }
         }
+        games.draw(&terrain, cam.position, |p, r| frustum.sees(p, r));
         // drone model (chase view / finish 3D side-view): one airframe mesh
         // built on config change + per-frame props, both under the drone's model matrix
         if is_wing(set_drone_class) {
@@ -19370,7 +19535,7 @@ async fn main() {
             photo_flash = 1.0;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(f) = map_pic.take_if(|_| frame == 20) {
+        if let Some(f) = map_pic.take_if(|_| frame == if games.site().is_some() { 900 } else { 20 }) {
             maps::shoot(f);
         }
         if photo {
@@ -19811,7 +19976,34 @@ async fn main() {
         }
         if let Some(mp) = &mp_client {
             if !menu {
-                mp.draw_tags(cam.matrix(), cam.position, drone.pos);
+                if games.site().is_some() {
+                    // tiers as in the `show_w` lines around here
+                    let tier = [2, 1, 1, 0, 0, 0, 2, 1, 2, 2];
+                    let osd = (0..10).filter(|&i| show_w(i, tier[i])).map(|i| {
+                        let (x, y, w, h) = osd_widget_box(i, sw, sh, &osd_layout);
+                        // an aeroplane has its climb rate below its speed
+                        let (left, more) = if i == 3 && is_wing(set_drone_class) { (40.0, 24.0) } else { (4.0, 0.0) };
+                        Rect::new(x - left, y - 24.0, w + left + 4.0, h + more)
+                    });
+                    let map = set_minimap.then(|| if touch::sticks() { (touch::map_at(), touch::map_size()) } else { (vec2(sw - 196.0, sh - 196.0), 180.0) });
+                    let osd = osd.chain(map.map(|(at, sz)| Rect::new(at.x - 4.0, at.y - 4.0, sz + 8.0, sz + 8.0)));
+                    let mut taken: Vec<Rect> = osd.collect();
+                    // the two sticks at the bottom, see below
+                    if set_sticks && !touch::sticks() {
+                        taken.push(Rect::new(sw * 0.5 - 89.0, sh - 124.0, 178.0, 82.0));
+                    }
+                    // DISARMED and how to take off
+                    if !armed {
+                        taken.push(Rect::new(sw * 0.5 - 220.0, sh * 0.42 - 28.0, 440.0, 68.0));
+                    }
+                    // countdown and notices
+                    if mp_notice_t > 0.0 || go_flash > 0.0 || countdown > 0.0 {
+                        taken.push(Rect::new(sw * 0.5 - 200.0, sh * 0.5 + 14.0, 400.0, 52.0));
+                    }
+                    games.draw_hud(mp, &cam, &drone, fpv_view, taken);
+                } else {
+                    mp.draw_tags(cam.matrix(), cam.position, drone.pos, None);
+                }
                 mp.draw_hud(gates.len());
                 if mp_mode == 3 {
                     pvp.draw_hud(mp, &cam, &drone, &key_name(key_from_code(binds.fire)));
@@ -19826,7 +20018,7 @@ async fn main() {
                 } else {
                     String::new()
                 };
-                let m_lbl = net::mode_name(mp_mode);
+                let m_lbl = net::mode_label(mp_mode);
                 let (txt, col) = if mp.online() {
                     let what = if mp.is_solo() { format!("SOLO [{m_lbl}]") } else { format!("MP [{m_lbl} · {} ms]", mp.ping_ms()) };
                     (
@@ -19852,7 +20044,7 @@ async fn main() {
                 hud_text(
                     note,
                     (sw - nw) * 0.5,
-                    sh * 0.34,
+                    if games.site().is_some() { sh * 0.5 + 40.0 } else { sh * 0.34 },
                     22.0,
                     Color::new(1.0, 0.45, 0.25, (mp_notice_t / 0.5).clamp(0.0, 1.0)),
                 );
@@ -19949,7 +20141,7 @@ async fn main() {
         }
 
         // Course / race status strip cleanly above bottom-left power block
-        if !in_osd_edit && set_osd_mode <= 1 && !(touch::sticks() && mp_client.is_some()) {
+        if !in_osd_edit && set_osd_mode <= 1 && !(touch::sticks() && mp_client.is_some()) && !(mp_client.is_some() && mp_mode == 4) {
             // the left thumb would hide it
             let base = if touch::sticks() { 196.0 } else { sh - 134.0 };
             hud_text(&race_label, 16.0, base, 16.0, Color::new(1.0, 1.0, 1.0, 0.65));
@@ -20026,7 +20218,10 @@ async fn main() {
             draw_line(cx, cy - 13.0, cx, cy - 6.5, 3.5, ol);
             draw_line(cx, cy - 13.0, cx, cy - 6.5, 2.0, WHITE);
         }
-        hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        let in_mini = mp_client.is_some() && mp_mode == 4;
+        if !in_mini {
+            hud_text(&format!("GATES {}", drone.gates), screen_width() - 150.0, 30.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
+        }
         // RTH status (issue #92), blinking amber under the compass
         if rth != Rth::Off && (get_time() * 2.0) as i64 % 2 == 0 {
             let to = drone.pos - active_pad().0;
@@ -20166,13 +20361,15 @@ async fn main() {
             }
         }
         // (the RPM readout lives in the top-left power stack now - issue #21)
-        hud_text(
-            &format!("TIME {:.1}", drone.race_t),
-            screen_width() - 150.0,
-            86.0,
-            18.0,
-            Color::new(0.45, 1.0, 0.6, 1.0),
-        );
+        if !in_mini {
+            hud_text(
+                &format!("TIME {:.1}", drone.race_t),
+                screen_width() - 150.0,
+                86.0,
+                18.0,
+                Color::new(0.45, 1.0, 0.6, 1.0),
+            );
+        }
         if !drone.racing && !drone.finished && !menu && countdown <= 0.0 && !gates.is_empty() {
             hud_text(
                 "CROSS THE START GATE",
@@ -20300,12 +20497,14 @@ async fn main() {
                 Color::new(0.95, 0.3, 0.25, 1.0),
             );
         }
+        // in the mini games below the middle, not over DISARMED
+        let count_y = screen_height() / 2.0 + if games.site().is_some() { 62.0 } else { -40.0 };
         if countdown > 0.0 && !mp_hold {
             let n = countdown.ceil() as i32;
             hud_text(
                 &format!("{}", n),
                 screen_width() / 2.0 - 12.0,
-                screen_height() / 2.0 - 40.0,
+                count_y,
                 64.0,
                 WHITE,
             );
@@ -20318,7 +20517,7 @@ async fn main() {
             hud_text(
                 "GO",
                 screen_width() / 2.0 - 26.0,
-                screen_height() / 2.0 - 40.0,
+                count_y,
                 64.0,
                 Color::new(0.45, 1.0, 0.6, 1.0),
             );
@@ -20408,7 +20607,7 @@ async fn main() {
                 );
             }
         }
-        if !touch::on() {
+        if !touch::on() && !in_mini {
         hud_text(
             "W/S thr · A/D yaw · arrows pitch/roll · pad · C cam · V acro · R reset · F repair · H home",
             16.0,
@@ -20576,7 +20775,7 @@ async fn main() {
                 }
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=shelf::LAST) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=minigames::MENU) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
@@ -20604,6 +20803,10 @@ async fn main() {
                 } else {
                     "PICK A SERVER TO JOIN  ·  ADDRESS IS HOST:PORT"
                 };
+                draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
+            if menu_sub == minigames::MENU {
+                let hint = if menu_tab == 2 { "PICK A GAME: MORE THAN HALF OF THE PILOTS DECIDE  ·  ESC MAIN MENU" } else { minigames::hint(&mp_profile) };
                 draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
             }
             if menu_sub == 15 {
@@ -20708,7 +20911,7 @@ async fn main() {
                 draw_text(&format!("{} · DRAG / SCROLL / R RESET", specs[1]), px + 14.0, spec_y + 34.0, 13.0, Color::new(0.55, 0.65, 0.72, 1.0));
             }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=shelf::LAST) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=minigames::MENU) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {}", course_shown(c)), board.top(&wing::record_key(&key, set_drone_class)), None);
@@ -20719,6 +20922,8 @@ async fn main() {
                 1 => wl_of(list_free).get(menu_sel).map(|&i| worlds[i].world.as_str()),
                 2 => Some(worlds[menu_world].world.as_str()),
                 15 => Some(mp_profile.arena()),
+                minigames::MENU if menu_tab == 2 => menu_sel.checked_sub(1).map(|g| minigames::of_game(g as u8, 0).name),
+                minigames::MENU => Some(mp_profile.place().name),
                 _ => None,
             };
             if let Some(map) = map {
@@ -21169,7 +21374,7 @@ async fn main() {
                         }
                         7..=12 | 15.. => {
                             let (t, v) = touch::split(t);
-                            let go = matches!((menu_sub, i), (9, 5..=7) | (11, 5) | (15, 0 | 4) | (loadout::MENU, _));
+                            let go = matches!((menu_sub, i), (9, 5..=7) | (11, 5) | (15, 0 | 4) | (loadout::MENU, _) | (minigames::MENU, 0)) || menu_sub == minigames::MENU && menu_tab == 2;
                             json!({ "t": t, "v": v, "k": if go { "go" } else { "set" } })
                         }
                         _ => json!({ "t": t, "k": "go" }),
@@ -21192,6 +21397,7 @@ async fn main() {
                     12 => "WORLD & WEATHER".into(),
                     13 => "PAD BINDINGS".into(),
                     15 => "SOLO DOGFIGHT".into(),
+                    minigames::MENU => if menu_tab == 2 { "VOTE" } else { "MINI GAMES" }.into(),
                     loadout::MENU => "LOADOUT".into(),
                     loadout::DOGFIGHT => "DOGFIGHT LOADOUT".into(),
                     loadout::KAMIKAZE => "KAMIKAZE LOADOUT".into(),

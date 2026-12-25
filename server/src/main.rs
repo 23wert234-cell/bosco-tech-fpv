@@ -32,8 +32,10 @@ struct Config {
     proxy: bool,
     hello_timeout: Duration,
     idle_timeout: Duration,
-    /// Dogfight: bots join until there are this many pilots, and their level
+    /// Dogfight and mini games: bots join until there are this many pilots, and their level
     bots: usize,
+    /// the same for the mini games
+    mini_bots: usize,
     bot_level: u8,
     check: Check,
 }
@@ -49,6 +51,7 @@ impl Default for Config {
             hello_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(30),
             bots: 0,
+            mini_bots: 4,
             bot_level: MIXED,
             check: Check::On,
         }
@@ -258,7 +261,7 @@ fn session(srv: &Server, input: &mut Input, ws: bool, out: &Arc<Out>) -> io::Res
         let who = if version < VERSION { "GAME" } else { "SERVER" };
         return reject(R_VERSION, &format!("PLEASE UPDATE THE {who} (PROTOCOL {version}, SERVER {VERSION})"));
     }
-    let mode = if mode < 4 { mode } else { srv.cfg.mode };
+    let mode = if mode < MODES { mode } else { srv.cfg.mode };
     let joined = srv.world.lock().unwrap().join(mode, key, &name, craft, caps, arms, out.clone(), srv.now());
     let id = match joined {
         Ok(id) => id,
@@ -401,7 +404,7 @@ fn start(bind: &str, cfg: Config) -> io::Result<SocketAddr> {
     let listener = TcpListener::bind(bind)?;
     let addr = listener.local_addr()?;
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-    let world = World::new(seed).with_bots(cfg.bots, cfg.bot_level).with_check(cfg.check, maps::data);
+    let world = World::new(seed).with_bots(cfg.bots, cfg.bot_level).with_mini_bots(cfg.mini_bots).with_check(cfg.check, maps::data);
     let srv = Arc::new(Server { cfg, start: Instant::now(), world: Mutex::new(world), conns: Mutex::default() });
     let ticker = srv.clone();
     std::thread::spawn(move || {
@@ -437,7 +440,7 @@ fn main() {
     let mode = match var("MP_MODE").unwrap_or_default().trim().to_ascii_uppercase().as_str() {
         "RACING" => 0,
         "KAMIKAZE" => 2,
-        // also on a DOGFIGHT server: its clients ask for that mode, those
+        // also on a DOGFIGHT or MINIGAMES server: its clients ask for that mode, those
         // that don't couldn't play it
         _ => 1,
     };
@@ -462,6 +465,7 @@ fn main() {
         max_per_ip: num("MP_MAX_PER_IP", d.max_per_ip),
         proxy: var("MP_TRUST_PROXY").is_some_and(|v| v == "1"),
         bots: num("MP_BOTS", d.bots),
+        mini_bots: num("MP_MINI_BOTS", d.mini_bots),
         bot_level: level,
         check,
         ..d

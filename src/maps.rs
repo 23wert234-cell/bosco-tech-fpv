@@ -174,29 +174,29 @@ fn place(sub: usize, rows: usize, wide: f32, sw: f32, sh: f32) -> Option<Rect> {
 /// The picture on a page of the menu, for the highlighted map.
 pub fn draw_menu(sub: usize, world: &str, items: &[String]) {
     let (sw, sh) = (screen_width(), screen_height());
-    let wide = if sub == 15 { items.iter().map(|t| measure_text(&format!("> {t}"), None, 26, 1.0).width).fold(0.0, f32::max) } else { 0.0 };
+    let wide = if matches!(sub, 15 | crate::minigames::MENU) { items.iter().map(|t| measure_text(&format!("> {t}"), None, 26, 1.0).width).fold(0.0, f32::max) } else { 0.0 };
     if let Some(r) = place(sub, items.len(), sw / 2.0 - 120.0 + wide, sw, sh) {
         draw(world, r, true);
     }
 }
 
-/// Height the three pictures of a vote take in a panel `w` wide, if `free`
+/// Height the `n` pictures of a vote take in a panel `w` wide, if `free`
 /// allows it.
-pub fn vote_height(w: f32, free: f32) -> f32 {
-    let h = vote_width(w) * H / W + 10.0;
+pub fn vote_height(w: f32, n: usize, free: f32) -> f32 {
+    let h = vote_width(w, n) * H / W + 10.0;
     if h <= free { h } else { 0.0 }
 }
 
-fn vote_width(w: f32) -> f32 {
-    ((w - 2.0 * 16.0 - 2.0 * 10.0) / 3.0).floor()
+fn vote_width(w: f32, n: usize) -> f32 {
+    ((w - 2.0 * 16.0 - (n as f32 - 1.0) * 10.0) / n as f32).floor()
 }
 
 /// What can be voted for, in one row across a panel.
-pub fn draw_vote(maps: &[String; 3], mine: Option<usize>, x: f32, y: f32, w: f32) {
-    let tw = vote_width(w);
+pub fn draw_vote<S: AsRef<str>>(maps: &[S], mine: Option<usize>, x: f32, y: f32, w: f32) {
+    let tw = vote_width(w, maps.len());
     for (i, m) in maps.iter().enumerate() {
         let r = Rect::new(x + 16.0 + i as f32 * (tw + 10.0), y, tw, (tw * H / W).round());
-        draw(m, r, false);
+        draw(m.as_ref(), r, false);
         draw_rectangle(r.x, r.y, 24.0, 20.0, Color::new(0.03, 0.04, 0.06, 0.8));
         draw_text(&format!("{}", i + 1), r.x + 8.0, r.y + 15.0, 17.0, WHITE);
         if mine == Some(i) {

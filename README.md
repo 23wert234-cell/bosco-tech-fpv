@@ -20,6 +20,8 @@ What you get:
 - Screenshots, video recording and instant replay, on any key or pad button
 - Race mode (gates, timer, medals) and freestyle mode (trick scoring)
 - Dogfights, online or against bots of four levels
+- Five mini games, online or against bots: ribbon cutting, drone ball, goat
+  herding, drift chase, dirt bikes
 - A map editor, and custom games to keep, export and import as files
 - First-person FPV camera plus chase camera; acro and angle flight
 - A calibration screen at first launch for gamepads and FPV radios
@@ -322,7 +324,7 @@ The first track in 6 steps, keys, file format, limits:
 ## Multiplayer
 
 MULTIPLAYER in the menu: set a pilot name and the server address
-(`host:port`), then pick racing, freestyle, kamikaze or dogfight. Everybody on a server
+(`host:port`), then pick racing, freestyle, kamikaze, dogfight or the mini games. Everybody on a server
 flies the same map; hold TAB for the pilots, to vote for the next map (1-3) or
 to say something (4-8). Name and address are kept in `multiplayer.json`.
 
@@ -339,6 +341,21 @@ touch controls have a FIRE button.
 - After a respawn you are protected for 3 seconds in the air, until your first
   shot. A crash within 6 seconds of a hit is the shooter's kill.
 - Hold TAB for the scores. Alone the guns work too.
+
+**Mini games.** MULTIPLAYER > MINI GAMES SERVER, or SOLO > MINI GAMES against bots. A
+game has no end: it goes on until the pilots vote for another one (hold TAB, then
+1-5; more than half of them decide, alone it is at once). Come and go at any time;
+scores belong to the pilot and run on. A crash only costs a moment.
+
+| | |
+|---|---|
+| `RIBBON CUTTING` | everybody trails a ribbon of 24 m; fly through those of the others. A cut is a point, and the ribbon grows again |
+| `DRONE BALL` | two teams push a ball as big as a car into the other goal, from hits as hard as you fly. A goal is 3 points, the pass before it 1. Multirotors only; an aeroplane is swapped for a loan. Two places: a cage and the turf of the campus |
+| `GOAT HERDING` | goats run from aircraft: drive them into the pen in your colour, a point each |
+| `DRIFT CHASE` | keep drifting cars in the picture, close, in the middle and steady: up to 10 points a second, more in a slide, and up to three times as much in a long take |
+| `DIRT BIKES` | the same with motocross riders: 2.5 times as much in a jump, 4 times for a trick |
+
+How they work and how to add a place: [docs/MINIGAMES.md](docs/MINIGAMES.md).
 
 **Loadout.** MULTIPLAYER > LOADOUT (or the last row of SOLO > DOGFIGHT) keeps an
 aircraft of its own for Dogfight and another for Kamikaze. USE GARAGE DRONE, the
@@ -388,11 +405,12 @@ docker compose up -d --build     # or one per mode, ports 7777 to 7780
 | Server variable | |
 |---|---|
 | `MP_BIND` | address and port, `0.0.0.0:7777` |
-| `MP_MODE` | mode of clients that don't ask for one (never `DOGFIGHT`) |
+| `MP_MODE` | mode of clients that don't ask for one (never `DOGFIGHT` or the mini games) |
 | `MP_WEB_DIR` | also serve these files, e.g. the browser version |
 | `MP_MAX_CONNS`, `MP_MAX_PER_IP` | 512 and 32 connections |
 | `MP_TRUST_PROXY=1` | take addresses from `X-Forwarded-For`; only behind a proxy |
 | `MP_BOTS` | Dogfight: bots join until there are this many pilots, 0 (none) to 8 |
+| `MP_MINI_BOTS` | the same for the mini games, 4 unless set |
 | `MP_BOT_LEVEL` | `EASY`, `MEDIUM`, `HARD`, `ACE` or `MIXED` (the default) |
 | `MP_CHECK` | `on` (the default): shots through walls and impossible movements don't count; `log`: they are only noted in the log; `off` |
 
@@ -412,8 +430,9 @@ cargo test --release make_server_maps -- --ignored
 The same port speaks plain TCP, WebSocket (`/ws`) and the HTTP calls of older
 games, see [docs/PROTOCOL.md](docs/PROTOCOL.md). In the game
 `TRYP_MP_HOST` (or `TRYP_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`,
-`_DOGFIGHT`) overrides the address and `TRYP_MP=0..3` joins at start.
-`TRYP_SOLO=3:HARD:Paris` starts a fight against bots.
+`_DOGFIGHT`, `_MINIGAMES`) overrides the address and `TRYP_MP=0..4` joins at start.
+`TRYP_SOLO=3:HARD:ParisSeine` starts a fight against bots, with the name of an arena
+(`TRYP_SOLO=5:HARD:TheCage`) a mini game.
 
 ## Developer notes
 
