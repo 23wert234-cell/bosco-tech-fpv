@@ -64,12 +64,12 @@ fn yard() -> Map {
     }
     // back under the bridge and through the hoops
     s.put(BRIDGE, 14.0, -62.0, 0, |o| (o.size, o.n, o.style) = ([50, 75, 360], 3, 2));
-    s.put(HOOP, -10.0, -66.0, 90, |o| (o.size, o.y, o.color) = ([60, 75, 4], 60, 5));
-    s.put(HOOP, -30.0, -57.0, 80, |o| (o.size, o.y, o.color, o.style) = ([60, 75, 4], 60, 12, 1));
+    s.put(HOOP, -4.0, -61.6, 90, |o| (o.size, o.y, o.color) = ([80, 95, 4], 0, 5));
+    s.put(HOOP, -37.0, -54.0, 125, |o| (o.size, o.y, o.color, o.style) = ([85, 100, 4], 0, 12, 1));
     // the middle of the yard
     s.put(CRANE, 3.0, 4.0, 215, |o| o.size = [420, 430, 16]);
     s.put(TANK, -14.0, -28.0, 0, |o| o.size = [110, 90, 110]);
-    s.put(TANK, -1.0, -33.0, 0, |o| (o.size, o.style) = ([70, 140, 70], 1));
+    s.put(TANK, -1.0, -34.0, 0, |o| (o.size, o.style) = ([70, 140, 70], 1));
     s.put(PIPE, 9.0, -24.0, 60, |o| (o.size, o.n) = ([8, 50, 260], 4));
     s.put(CABIN, -22.0, 22.0, 90, |_| ());
     s.put(CABIN, -22.0, 29.0, 90, |o| (o.style, o.color) = (1, 12));
@@ -77,7 +77,7 @@ fn yard() -> Map {
         s.put(kind, x, z, yaw, |o| o.color = if kind == CAR && yaw > 90 { 4 } else { o.color });
     }
     // corners of the course
-    for (x, z) in [(-46.0, 56.0), (-37.0, 50.0), (38.0, 55.0), (30.0, 50.0), (38.0, -54.0), (31.0, -51.0), (-37.0, -48.0)] {
+    for (x, z) in [(-46.0, 56.0), (-37.0, 50.0), (38.0, 55.0), (30.0, 50.0), (38.0, -54.0), (31.0, -51.0), (-32.0, -48.0)] {
         s.put(TYRES, x, z, (x * 7.0) as i32, |o| o.n = 5);
         s.put(TYRES, x + 1.1, z + 0.3, (z * 5.0) as i32, |o| o.n = 3);
     }
@@ -93,12 +93,12 @@ fn yard() -> Map {
     }
     s.put(FENCE, 0.0, 84.0, 0, |o| (o.size, o.style) = ([900, 14, 2], 0));
     s.put(FENCE, 0.0, -84.0, 0, |o| (o.size, o.style) = ([900, 14, 2], 0));
-    for (x, z, y, k) in [(-46.0, -36.0, 2.2, 0), (-46.0, 32.0, 3.0, 0), (-20.0, 62.0, 1.2, 0), (20.0, 62.0, 1.2, 0), (46.2, 45.0, 4.0, 4), (46.2, 1.0, 3.0, 0), (46.2, -45.0, 2.0, 0), (14.0, -65.5, 1.2, 0), (-20.0, -62.0, 2.5, 0)] {
+    for (x, z, y, k) in [(-46.0, -36.0, 2.2, 0), (-46.0, 32.0, 3.0, 0), (-27.0, 61.0, 1.6, 0), (20.0, 62.0, 1.6, 0), (46.2, 45.0, 3.0, 4), (46.2, 1.0, 2.5, 0), (46.2, -40.0, 2.0, 4), (35.0, -60.0, 1.6, 4), (-20.0, -62.0, 1.6, 4)] {
         s.gate(x, z, y, k);
     }
     super::edit::line_up(&mut s.m.gates);
     // the lap closes: the first gate looks along the hall, the last one to it
-    (s.m.gates[0].yaw, s.m.gates[8].yaw) = (0, 2850);
+    (s.m.gates[0].yaw, s.m.gates[2].yaw, s.m.gates[6].yaw, s.m.gates[7].yaw, s.m.gates[8].yaw) = (0, 850, 1850, 2500, 2750);
     s.m.pad = Some(Spot { x: -4600, z: -5000, yaw: 1800, ..Default::default() });
     s.m.name = "CONTAINER YARD".into();
     s.m.about = "THREE LAPS THROUGH A HALL, A PIPE AND A STREET OF CONTAINERS".into();
@@ -164,7 +164,11 @@ fn castle() -> Map {
 #[ignore]
 fn write_examples() {
     let dir = std::env::var("ED_EXAMPLES").unwrap_or("assets/maps".into());
-    for (file, m) in [("container_yard", yard()), ("castle_ruin", castle())] {
+    for (file, mut m) in [("container_yard", yard()), ("castle_ruin", castle())] {
+        // (the picture stays the one that was taken last)
+        if let Ok((old, _)) = std::fs::read(format!("{dir}/{file}.bosco")).map_err(|_| ()).and_then(|b| super::pack::read(&b).map_err(|_| ())) {
+            m.picture = old.picture;
+        }
         let b = super::pack::write(&m, false);
         println!("{file}: {} objects, {} triangles of {MAX_TRIS}, {} bytes", m.objects.len(), crate::places::custom::triangles(&m), b.len());
         std::fs::write(format!("{dir}/{file}.bosco"), b).unwrap();
