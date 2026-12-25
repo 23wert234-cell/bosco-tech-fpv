@@ -402,7 +402,7 @@ fn pilot(d: &Drone, k: usize) -> [f32; 4] {
     [0.0, 0.0, 0.0, 0.85]
 }
 
-/// Crashes into everything there is, on many maps: the wreck comes to rest,
+/// Crashes into everything there is, on all maps: the wreck comes to rest,
 /// above the ground, and lies still; then the pilot flies away, or is offered
 /// the way back, and that one works.
 #[test]
@@ -411,7 +411,9 @@ fn the_pilot_always_gets_away() {
     let set = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
     let n: usize = set("DOWN_N", "6").parse().unwrap();
     let mut bad = Vec::new();
-    for map in set("DOWN_MAPS", "QuarryValley,AlpineRide,WinterMood,ParisSeine,Forges,BlockWorld,Petra,Landwasser").split(',') {
+    let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    let all: Vec<String> = all.into_iter().map(|w| w.world).collect();
+    for map in set("DOWN_MAPS", &all.join(",")).split(',') {
         let mut r = Rnd(map.bytes().fold(7, |a, b| a * 31 + b as u32) | 1);
         for course in [false, true] {
             let ws: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
