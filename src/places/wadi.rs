@@ -57,12 +57,14 @@ fn cap(p: Vec2) -> f32 {
 
 /// Wind lays sand into hollows and lees; elsewhere it leaves the stones.
 fn kind(_: [f32; 3], steep: f32, p: Vec2) -> (u8, f32) {
-    if steep > 1.28 {
+    // (banks out on the plain are earth)
+    if steep > 1.28 && p.x < -140.0 {
         return (CLIFF, 1.0);
     }
     let v = 0.5 + 0.42 * noise2(p.x / 31.0, p.y / 19.0, 21.0) + 0.22 * noise2(p.x / 8.0, p.y / 5.0, 22.0);
     let near = LOW.off(p.x, p.y).min(HIGH.off(p.x, p.y));
-    (GRAVEL, smooth(0.42, 0.75, v + 0.35 * smooth(14.0, 2.0, near)))
+    // (never none at all: blocks of nothing but earth look different)
+    (GRAVEL, smooth(0.42, 0.75, v + 0.35 * smooth(14.0, 2.0, near)).max(0.05))
 }
 
 /// Thorn bush of a cell of the ground, if there is one: middle, half width.

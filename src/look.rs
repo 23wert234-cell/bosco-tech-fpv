@@ -825,7 +825,12 @@ fn ground(s: &Scene, low: bool) -> Vec<Pack> {
                     share[k.0 as usize] += k.1 as u32 * if k.0 == CLIFF { 3 } else { 1 };
                 }
             }
-            (0..4).max_by_key(|k| share[*k]).unwrap() as u8
+            // (a few steep spots don't make it rock, and where there is nothing
+            // but earth the last one must not win)
+            if share[CLIFF as usize] < 16_000 {
+                share[CLIFF as usize] = 0;
+            }
+            (0..4).rev().max_by_key(|k| share[*k]).unwrap() as u8
         });
         // where blocks of different ones meet, both fade into the first one
         let fade = |i: usize, j: usize, most: u8| {
