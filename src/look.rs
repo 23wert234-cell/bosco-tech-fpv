@@ -128,7 +128,7 @@ pub const SANDS: Style = Style {
         (Mat::Concrete, ("SOLID;RAIN 5.0;WEAR 1.0", "mud_c", "mud_n", [0.50, 0.588, 0.40, 0.80, 0.9, 0.55, 0.5, 1.0])),
         // cloth
         (Mat::Rubber, ("SOLID", "sand_c", "sand_n", [1.3, 0.35, 0.0, 1.0, 0.0, 0.10, 0.3, 0.0])),
-        (Mat::Stone, ("SOLID;WEAR 1.0", "blocks_c", "blocks_n", [0.30, 0.587, 0.6, 0.72, 0.9, 1.6, 0.4, 1.0])),
+        (Mat::Stone, ("SOLID;VARY;WEAR 1.0", "blocks_c", "blocks_n", [0.30, 0.587, 0.6, 0.72, 0.9, 1.6, 0.4, 1.0])),
         (Mat::Plaster, ("SOLID;RAIN 3.0;STUCCO;WEAR 2.0", "mud_c", "mud_n", [0.63, 0.588, 0.45, 0.72, 0.9, 0.7, 0.4, 1.5])),
     ],
     mats: &[Mat::Concrete, Mat::Metal, Mat::Rubber, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Plaster],

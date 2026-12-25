@@ -46,7 +46,18 @@ fn pool(p: Vec2) -> f32 {
     q.length() + 0.14 * noise2(p.x / 7.0, p.y / 7.0, 15.0) + 0.05 * noise2(p.x / 2.0, p.y / 2.0, 16.0)
 }
 
+/// Sand the wind left around the wreck.
+fn drift(p: Vec2) -> f32 {
+    let (s, c) = WRECK.2.sin_cos();
+    let q = p - vec2(WRECK.0, WRECK.1);
+    d::drift(q.x * c - q.y * s, q.x * s + q.y * c)
+}
+
 fn dig(p: Vec2) -> f32 {
+    below(p) - drift(p)
+}
+
+fn below(p: Vec2) -> f32 {
     1.9 * smooth(1.16, 0.45, pool(p))
 }
 
@@ -86,6 +97,10 @@ fn own(p: Vec2) -> Option<Own> {
     let q = pool(p);
     let far = q + 0.16 * noise2(p.x / 3.5, p.y / 3.5, 17.0);
     if far > 1.75 {
+        let sand = smooth(0.0, 0.22, drift(p) + 0.05 * noise2(p.x / 0.8, p.y / 0.8, 21.0));
+        if sand > 0.02 {
+            return Some(Own { kind: GRAVEL, share: 0.0, col: [204.0, 184.0, 150.0], much: 0.75 * sand, short: true });
+        }
         // stones dark from the sun, pale dust where rain ran together, thorn bushes
         let n = |a: f32, b: f32, k: f32| noise2(p.x / a, p.y / b, k);
         let v = n(37.0, 29.0, 25.0) + 0.5 * n(9.0, 9.0, 26.0) + 0.35 * n(2.3, 2.3, 27.0);
@@ -377,7 +392,7 @@ fn camp(k: &mut Kit, up: &dyn Fn(f32, f32) -> f32) {
     k.place(v3(BALLOON.0, up(BALLOON.0, BALLOON.1), BALLOON.1), 0.3);
     d::balloon(k);
     k.thing("wreck", Kind::Stands, &[]);
-    k.place(v3(WRECK.0, up(WRECK.0, WRECK.1), WRECK.1), WRECK.2);
+    k.place(v3(WRECK.0, up(WRECK.0, WRECK.1) - drift(vec2(WRECK.0, WRECK.1)), WRECK.1), WRECK.2);
     d::wreck(k);
 }
 

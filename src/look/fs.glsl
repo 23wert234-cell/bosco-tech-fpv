@@ -210,8 +210,24 @@ void main() {
 #else
 #define AT uv
 #endif
+#if defined(VARY) && !defined(LOW)
+    // built by many hands: from spot to spot another piece of the picture, so
+    // that a long wall seen from far shows no pattern
+    float spot = texture2D(Nrm, uv * SCALE * 0.061 + 0.13).b * 1.3 + texture2D(Nrm, uv.yx * SCALE * 0.093 + 0.57).b * 1.3;
+    spot *= 9.0;
+    vec2 s1 = sin(vec2(3.0, 7.0) * floor(spot)) * 3.7;
+    vec2 s2 = sin(vec2(3.0, 7.0) * (floor(spot) + 1.0)) * 3.7;
+    vec3 t = texture2D(Texture, uv * SCALE + s1).rgb;
+    vec3 t2 = texture2D(Texture, uv * SCALE + s2).rgb;
+    float over = smoothstep(0.35, 0.65, fract(spot) - 0.25 * dot(t - t2, vec3(1.0)));
+    t = mix(t, t2, over) * (0.90 + 0.20 * mix(fract(s1.x), fract(s2.x), over));
+    // (the joints stay dark although two pictures meet)
+    t *= mix(1.0, dot(t, vec3(0.333)) / MEAN, 0.6);
+    vec4 n = mix(texture2D(Nrm, uv * SCALE + s1), texture2D(Nrm, uv * SCALE + s2), over);
+#else
     vec4 n = texture2D(Nrm, AT * SCALE);
     vec3 t = texture2D(Texture, AT * SCALE).rgb;
+#endif
     // the same cloth in another size, so no spot comes back in rows
 #ifdef LOW
     vec4 big = vec4(0.6);

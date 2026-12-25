@@ -910,60 +910,270 @@ pub fn goods(k: &mut Kit, seed: i32) {
 
 const SKIN: [f32; 3] = [0.56, 0.545, 0.51];
 
+/// Old paint: blue below, white on top, most of it gone.
+const PRIMER: [f32; 3] = [0.35, 0.37, 0.25];
+
+/// `shell` in panels of its own colour each.
+fn panels(k: &mut Kit, rings: &[Vec<Vec3>], of: &dyn Fn(Vec3) -> [f32; 3]) {
+    let c = |r: &Vec<Vec3>| r.iter().sum::<Vec3>() / r.len() as f32;
+    let (a, b) = (c(&rings[0]), c(&rings[rings.len() - 1]));
+    let m = &rings[rings.len() / 2];
+    let n: Vec3 = (0..m.len()).map(|i| (m[i] - c(m)).cross(m[(i + 1) % m.len()] - c(m))).sum();
+    let r: Vec<Vec<Vec3>> = if n.dot(b - a) > 0.0 { rings.to_vec() } else { rings.iter().map(|r| r.iter().rev().copied().collect()).collect() };
+    let w = r[0].len();
+    hull(k, &r, true, |i, j| Some((Mat::Metal, of((r[i][j] + r[i][(j + 1) % w] + r[i + 1][j] + r[i + 1][(j + 1) % w]) * 0.25))));
+}
+
+/// What sun, sand and rain did to the skin of the aeroplane since corner `from`.
+fn faded(k: &mut Kit, from: usize) {
+    let noise = crate::places::noise2;
+    for v in &mut k.v[from..] {
+        let (p, n) = (v.position, v.normal);
+        let s = p.x * 0.9 + p.z * 0.7;
+        let blot = noise(s / 0.9, p.y / 0.7 + n.y, 51.0);
+        let run = noise(s / 0.16, p.y / 2.3, 52.0) * (1.0 - n.y.abs());
+        let t = (0.70 + 0.42 * blot) * (1.0 - 0.38 * run * run);
+        // dust lies on what looks up, and clings to the foot
+        let dust = (0.62 * n.y.max(0.0) * noise(s / 1.7, p.z / 1.3, 53.0) * 1.5 + 0.55 * (-n.y).max(0.0)).min(0.75);
+        let c = [0, 1, 2].map(|i| v.color[i] as f32 / 255.0);
+        let c = [0, 1, 2].map(|i| (c[i] * t) * (1.0 - dust) + [0.60, 0.52, 0.40][i] * dust);
+        v.color[..3].copy_from_slice(&c.map(|c| (c * 255.0) as u8));
+    }
+}
+
 /// Body of an old transport aeroplane between two places along x, open where
-/// it broke.
-fn body(k: &mut Kit, at: &[(f32, f32, f32)], open: [bool; 2]) {
-    const N: usize = 18;
-    let ring = |x: f32, r: f32, y: f32| -> Vec<Vec3> { (0..N).map(|i| { let (s, c) = (i as f32 * TAU / N as f32).sin_cos(); v3(x, y + r * s, r * c) }).collect() };
-    k.wear = 0.52;
-    shell(k, &at.iter().map(|a| ring(a.0, a.1, a.2)).collect::<Vec<_>>(), true, Mat::Metal, SKIN);
-    // inside
-    let inner: Vec<Vec<Vec3>> = at.iter().map(|a| ring(a.0, a.1 - 0.06, a.2)).collect();
-    let mut from: Vec<Vec<Vec3>> = inner.into_iter().rev().collect();
+/// it broke: dented, its panels faded each in its own way, some gone.
+fn body(k: &mut Kit, at: &[(f32, f32, f32)], open: [bool; 2], seed: i32) {
+    const N: usize = 24;
+    let (x0, x1) = (at[0].0, at[at.len() - 1].0);
+    // radius and height of the middle between the places
+    let way = |x: f32| {
+        let i = (1..at.len() - 1).find(|i| x < at[*i].0).unwrap_or(at.len() - 1);
+        let (a, b) = (at[i - 1], at[i]);
+        let t = ((x - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+        (a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t)
+    };
+    // (none where the windows are)
+    let dents: Vec<(f32, f32, f32, f32)> = (0..9).map(|i| {
+        let d = |c: i32| dice(seed * 41 + i, c);
+        (x0 + (x1 - x0) * (0.06 + 0.88 * d(1)), if d(2) < 0.6 { 0.9 + 1.3 * d(3) } else { -0.5 - 2.1 * d(3) }, 0.45 + 0.5 * d(4), 0.09 + 0.13 * d(5))
+    }).collect();
+    let skin = |x: f32, a: f32, out: f32| -> Vec3 {
+        let (r, y) = way(x);
+        let (s, c) = a.sin_cos();
+        let mut deep = 0.0f32;
+        for (dx, da, w, h) in &dents {
+            let turn = (a - da + PI).rem_euclid(TAU) - PI;
+            let q = (x - dx).hypot(turn * r) / w;
+            deep = deep.max(h * (1.0 - q * q).max(0.0) * r.min(1.0));
+        }
+        // sheet between the frames sags
+        deep += 0.016 * (x * TAU / 0.9).sin().abs() * r.min(1.0);
+        let r = (r - deep + out).max(0.01);
+        v3(x, y + r * s, r * c)
+    };
+    let turn = |j: usize| j as f32 * TAU / N as f32;
+    let mut xs: Vec<f32> = at.iter().map(|a| a.0).collect();
+    let n = ((x1 - x0) / 0.3) as usize;
+    xs.extend((1..n).map(|i| x0 + (x1 - x0) * i as f32 / n as f32));
+    xs.sort_by(f32::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 0.11);
+    let ring = |x: f32, out: f32| -> Vec<Vec3> { (0..N).map(|j| skin(x, turn(j), out)).collect() };
+    let gone = |x: f32, a: f32| {
+        let (i, j) = ((x / 0.9).floor() as i32, (a.rem_euclid(TAU) / TAU * 8.0) as i32);
+        // (the row of windows stays)
+        dice(seed * 77 + i * 13 + j, 6) < 0.07 && j != 0 && j != 3
+    };
+    let from = k.v.len();
+    k.wear = 0.36;
+    let of = |p: Vec3| {
+        let a = (p.y - way(p.x).1).atan2(p.z).rem_euclid(TAU);
+        if gone(p.x, a) {
+            return [0.045, 0.045, 0.04];
+        }
+        let (i, j) = ((p.x / 0.9).floor() as i32, (a / TAU * 8.0) as i32);
+        let d = dice(seed * 19 + i * 31 + j, 7);
+        let up = a.sin();
+        let c = if d > 0.95 { PRIMER } else if up > 0.45 { [0.66, 0.65, 0.60] } else if up > -0.02 && up < 0.2 && d < 0.72 { [0.33, 0.38, 0.43] } else { [0.50, 0.50, 0.48] };
+        tone(c, 0.93 + 0.11 * dice(seed * 23 + i * 7 + j, 8))
+    };
+    panels(k, &xs.iter().map(|x| ring(*x, 0.0)).collect::<Vec<_>>(), &of);
+    k.solid = false;
+    k.fine(0, |k| {
+        // seams along the frames, some sprung open; stringers where the skin is gone
+        let strip = |k: &mut Kit, p: [Vec3; 4], c: [f32; 3], mid: Vec3| {
+            let n = (p[2] - p[0]).cross(p[3] - p[1]);
+            k.paint(Mat::Metal, c);
+            k.quad(if n.dot(p[0] - mid) > 0.0 { p } else { [p[3], p[2], p[1], p[0]] });
+        };
+        let mut x = (x0 / 0.9).ceil() * 0.9;
+        while x < x1 - 0.1 {
+            for j in 0..N {
+                let (a, b) = (turn(j), turn(j + 1));
+                let sprung = dice(seed * 53 + (x * 10.0) as i32 + j as i32 / 3, 9) < 0.16;
+                let (w, o) = if sprung { (0.035, 0.022) } else { (0.009, 0.007) };
+                let bare = gone(x + 0.1, a + 0.05) || gone(x - 0.1, a + 0.05);
+                let (w, o, c) = if bare { (0.035, 0.03, PRIMER) } else { (w, o, [0.10, 0.10, 0.09]) };
+                strip(k, [skin(x - w, a, o), skin(x - w, b, o), skin(x + w, b, o), skin(x + w, a, o)], c, v3(x, way(x).1, 0.0));
+            }
+            x += 0.9;
+        }
+        for j in 0..N {
+            for e in xs.windows(2) {
+                let a = turn(j);
+                let m = (e[0] + e[1]) * 0.5;
+                let bare = gone(m, a + 0.05) || gone(m, a - 0.05);
+                if !bare && j % 3 != 0 {
+                    continue;
+                }
+                let w = if bare { 0.022 } else { 0.007 } / way(m).0.max(0.3);
+                strip(k, [skin(e[0], a - w, 0.012), skin(e[0], a + w, 0.012), skin(e[1], a + w, 0.012), skin(e[1], a - w, 0.012)], if bare { PRIMER } else { [0.14, 0.14, 0.13] }, v3(m, way(m).1, 0.0));
+            }
+        }
+    });
+    // torn sheet at the break, bent outwards or in
+    k.fine(1, |k| {
+        for (end, dir) in [(x0, -1.0f32), (x1, 1.0)] {
+            if !open[(dir > 0.0) as usize] {
+                continue;
+            }
+            for j in 0..N {
+                let d = |c: i32| dice(seed * 67 + j as i32, c);
+                let (a, b) = (turn(j), turn(j + 1));
+                let l = 0.10 + 0.62 * d(11) * d(12);
+                let bend = l * (1.1 * d(13) - 0.35);
+                let (p, q) = (skin(end, a, 0.0), skin(end, b, 0.0));
+                let m = a + (b - a) * (0.2 + 0.6 * d(14));
+                let mut tip = skin(end, m, bend);
+                tip.x += dir * l;
+                let mut half = skin(end, a + (b - a) * 0.9, bend * 0.4);
+                half.x += dir * l * (0.35 + 0.4 * d(15));
+                for (t, c) in [([p, q, half], [0.46, 0.46, 0.43]), ([p, half, tip], [0.40, 0.40, 0.38])] {
+                    k.paint(Mat::Metal, c);
+                    let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+                    let i = t.map(|p| k.vert(p, n));
+                    k.tri(i);
+                    let i = t.map(|p| k.vert(p - n * 0.004, -n));
+                    k.tri([i[0], i[2], i[1]]);
+                }
+            }
+        }
+    });
     if open[0] || open[1] {
-        k.solid = false;
-        // (the skin seen from the other side)
-        let turned: Vec<Vec<Vec3>> = from.drain(..).collect();
-        k.wear = 0.6;
-        let m = turned.len();
-        for i in 0..m - 1 {
+        // (the skin seen from the other side, with its frames)
+        k.wear = 0.5;
+        let turned: Vec<Vec<Vec3>> = xs.iter().rev().map(|x| ring(*x, -0.05)).collect();
+        for i in 0..turned.len() - 1 {
             for j in 0..N {
                 let q = [turned[i][j], turned[i][(j + 1) % N], turned[i + 1][(j + 1) % N], turned[i + 1][j]];
                 let c = (q[0] + q[1] + q[2] + q[3]) * 0.25;
                 let mid = v3(c.x, at[0].2, 0.0);
                 let n = (q[2] - q[0]).cross(q[3] - q[1]);
-                k.paint(Mat::Metal, [0.30, 0.34, 0.28]);
+                k.paint(Mat::Metal, tone([0.27, 0.30, 0.23], if i % 3 == 0 { 0.62 } else { 0.9 + 0.2 * dice(i as i32 * 29 + j as i32, 3) }));
                 k.quad(if n.dot(mid - c) > 0.0 { q } else { [q[3], q[2], q[1], q[0]] });
             }
         }
-        k.solid = true;
     }
+    k.solid = true;
+    faded(k, from);
 }
 
-/// Wing or fin: from `a` with depth ca to `b` with depth cb, `thick` as a share of the depth, lying along x.
-fn blade(k: &mut Kit, a: Vec3, ca: f32, b: Vec3, cb: f32, thick: f32) {
+/// Wing or fin: from `a` with depth ca to `b` with depth cb, `thick` as a share
+/// of the depth, lying along x; `torn` where it broke off at b.
+fn blade(k: &mut Kit, a: Vec3, ca: f32, b: Vec3, cb: f32, thick: f32, torn: bool, seed: i32) {
+    const SHAPE: [(f32, f32); 12] = [(0.0, 0.0), (0.06, 0.45), (0.30, 0.55), (0.52, 0.44), (0.76, 0.25), (0.78, 0.22), (1.0, 0.0), (0.78, -0.16), (0.76, -0.19), (0.52, -0.35), (0.30, -0.45), (0.06, -0.40)];
     let up = (b - a).cross(Vec3::X).normalize();
-    let ring = |p: Vec3, c: f32| -> Vec<Vec3> { [(0.0, 0.0), (0.06, 0.45), (0.30, 0.55), (1.0, 0.0), (0.30, -0.45), (0.06, -0.40)].iter().map(|(x, y)| p - Vec3::X * (x * c) + up * (y * c * thick)).collect() };
-    let r = [ring(a, ca), ring(b, cb)];
-    k.wear = 0.5;
-    shell(k, &r, true, Mat::Metal, SKIN);
-    k.paint(Mat::Metal, SKIN);
-    for (r, n) in [(&r[0], (a - b).normalize()), (&r[1], (b - a).normalize())] {
-        let i: Vec<u32> = r.iter().map(|p| k.vert(*p, n)).collect();
+    let out = (b - a).normalize();
+    let n = ((b - a).length() / 0.55).ceil() as usize;
+    let noise = crate::places::noise2;
+    let r: Vec<Vec<Vec3>> = (0..=n).map(|i| {
+        let t = i as f32 / n as f32;
+        let (p, c) = (a.lerp(b, t), ca + (cb - ca) * t);
+        SHAPE.iter().enumerate().map(|(j, (x, y))| {
+            let d = |c: i32| dice(seed * 91 + i as i32 * 17 + j as i32, c);
+            let edge = if j == 0 { 0.09 * d(1) * d(2) } else { 0.0 };
+            let bumps = 1.0 - 0.22 * noise(t * n as f32 / 1.6, *x * 3.0, seed as f32) * (j != 6) as i32 as f32;
+            // the hinge of the flap hangs
+            let hang = if *x > 0.9 { -0.05 * c * noise(t * 5.0, 1.0, seed as f32 + 0.5) } else { 0.0 };
+            let rip = if torn && i == n { out * (0.42 * d(3) - 0.12) + up * 0.09 * (d(4) - 0.3) } else { Vec3::ZERO };
+            p - Vec3::X * ((x + edge) * c) + up * ((y * bumps * thick + hang) * c) + rip
+        }).collect()
+    }).collect();
+    let from = k.v.len();
+    k.wear = 0.36;
+    let l = (b - a).length();
+    panels(k, &r, &|p| {
+        let u = (p - a).dot(out);
+        let c = ca + (cb - ca) * (u / l).clamp(0.0, 1.0);
+        let x = (a.lerp(b, (u / l).clamp(0.0, 1.0)).x - p.x) / c;
+        let i = (u / 1.1).floor() as i32;
+        let j = (x * 4.0) as i32;
+        if (0.755..0.785).contains(&x) {
+            return [0.06, 0.06, 0.055];
+        }
+        let d = dice(seed * 37 + i * 5 + j, 5);
+        // cloth on the flaps rotted off its ribs
+        if d < 0.035 && x > 0.2 || x > 0.78 && dice(seed * 11 + (u / 0.55) as i32, 6) < 0.22 {
+            return [0.07, 0.07, 0.055];
+        }
+        tone(if d > 0.96 { PRIMER } else { [0.56, 0.55, 0.51] }, 0.94 + 0.10 * dice(seed * 43 + i * 3 + j, 7))
+    });
+    k.paint(Mat::Metal, if torn { [0.10, 0.10, 0.09] } else { SKIN });
+    for (r, n) in [(&r[0], -out), (&r[n], out)] {
         let m = (r[1] - r[0]).cross(r[3] - r[0]).dot(n) > 0.0;
-        for j in 1..5 {
-            k.tri(if m { [i[0], i[j], i[j + 1]] } else { [i[0], i[j + 1], i[j]] });
+        for j in 1..r.len() - 1 {
+            let t = if m { [r[0], r[j], r[j + 1]] } else { [r[0], r[j + 1], r[j]] };
+            let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+            let i = t.map(|p| k.vert(p, n));
+            k.tri(i);
         }
     }
+    k.solid = false;
+    k.fine(0, |k| {
+        // rows of rivets over the ribs
+        for i in 1..n {
+            for j in 1..4 {
+                let (p, q) = (r[i][j], r[i][j + 1]);
+                k.paint(Mat::Metal, [0.17, 0.17, 0.16]);
+                let (w, o) = (out * 0.008, up * 0.006);
+                let f = [p - w + o, p + w + o, q + w + o, q - w + o];
+                let m = (f[2] - f[0]).cross(f[3] - f[1]).dot(up) > 0.0;
+                k.quad(if m { f } else { [f[3], f[2], f[1], f[0]] });
+            }
+        }
+        if torn {
+            // spars that stick out of the break
+            k.paint(Mat::Metal, PRIMER);
+            for j in [2, 4] {
+                let (p, q) = (r[n - 1][j], r[n - 1][12 - j]);
+                let m = (p + q) * 0.5;
+                k.bar(m, m + out * (1.0 + 0.5 * dice(seed, j as i32)) - up * 0.05, 0.05, 0.05);
+            }
+        }
+    });
+    k.solid = true;
+    faded(k, from);
+}
+
+/// Sand the wind left around the wreck: how high it lies at x, z of the wreck.
+pub fn drift(x: f32, z: f32) -> f32 {
+    if x.abs().max(z.abs()) > 19.0 {
+        return 0.0;
+    }
+    let noise = crate::places::noise2;
+    let hill = |cx: f32, cz: f32, rx: f32, rz: f32, h: f32| { let q = ((x - cx) / rx).powi(2) + ((z - cz) / rz).powi(2); h * (1.0 - q).max(0.0).powf(1.5) };
+    let h = hill(2.0, 1.8, 4.8, 2.4, 0.56).max(hill(1.2, 5.2, 2.6, 4.2, 0.55)).max(hill(-10.5, -0.6, 5.0, 2.0, 0.40)).max(hill(2.2, -3.0, 3.0, 2.6, 0.42)).max(hill(1.0, -13.0, 2.4, 3.4, 0.36)).max(hill(8.6, -0.4, 2.0, 1.6, 0.40));
+    h * (0.72 + 0.5 * noise(x / 1.4, z / 1.1, 61.0)) + 0.012 * (x * 5.2 + z * 1.3 + 2.0 * noise(x, z, 62.0)).sin() * (h * 6.0).min(1.0)
 }
 
 /// Wreck of a transport with two engines, 20 m long: its front and wings here,
 /// the tail behind a gap one can fly through, turned a little.
 pub fn wreck(k: &mut Kit) {
-    let front = Affine3A::from_rotation_translation(Quat::from_rotation_z(-0.06) * Quat::from_rotation_x(0.07), v3(3.0, 1.36, 0.0));
+    let front = Affine3A::from_rotation_translation(Quat::from_rotation_z(-0.06) * Quat::from_rotation_x(0.07), v3(3.0, 1.40, 0.0));
     k.within(front, |k| {
-        body(k, &[(-3.2, 1.28, 0.0), (0.0, 1.30, 0.0), (3.0, 1.28, 0.0), (4.6, 1.12, -0.06), (5.7, 0.80, -0.16), (6.3, 0.42, -0.24), (6.5, 0.06, -0.26)], [true, false]);
+        body(k, &[(-3.2, 1.28, 0.0), (0.0, 1.30, 0.0), (3.0, 1.28, 0.0), (4.6, 1.12, -0.06), (5.7, 0.80, -0.16), (6.3, 0.42, -0.24), (6.5, 0.06, -0.26)], [true, false], 1);
         k.fine(1, |k| {
+            k.wear = 0.0;
             k.paint(Mat::Metal, [0.05, 0.06, 0.07]);
             for i in 0..6 {
                 for s in [-1.0f32, 1.0] {
@@ -976,13 +1186,15 @@ pub fn wreck(k: &mut Kit) {
             }
         });
         // one wing still reaches out, the other broke behind its engine
-        blade(k, v3(2.0, -0.7, 0.9), 3.4, v3(1.3, -0.1, 11.8), 1.5, 0.15);
-        blade(k, v3(2.0, -0.7, -0.9), 3.4, v3(1.75, -0.55, -5.2), 2.7, 0.15);
+        blade(k, v3(2.0, -0.7, 0.9), 3.4, v3(1.3, -0.1, 11.8), 1.5, 0.15, false, 1);
+        blade(k, v3(2.0, -0.7, -0.9), 3.4, v3(1.75, -0.55, -5.2), 2.7, 0.15, true, 2);
         for (z, bent) in [(3.7f32, 0.25f32), (-3.7, 0.7)] {
             k.within(by(2.4, -0.62, z), |k| {
+                let from = k.v.len();
                 k.paint(Mat::Metal, tone(SKIN, 0.86));
                 k.wear = 0.5;
                 k.lathe(v3(-2.4, 0.0, 0.0), Vec3::X, &[(0.0, 0.0), (0.30, 0.3), (0.62, 1.4), (0.68, 2.6), (0.62, 3.1), (0.50, 3.2)], 14);
+                faded(k, from);
                 k.paint(Mat::Metal, [0.17, 0.17, 0.18]);
                 k.lathe(v3(0.55, 0.0, 0.0), Vec3::X, &[(0.52, 0.0), (0.20, 0.12), (0.16, 0.45), (0.0, 0.55)], 12);
                 for j in 0..3 {
@@ -1002,14 +1214,14 @@ pub fn wreck(k: &mut Kit) {
     });
     let tail = Affine3A::from_rotation_translation(Quat::from_rotation_y(0.24) * Quat::from_rotation_z(0.05) * Quat::from_rotation_x(-0.16), v3(-8.0, 1.15, -1.6));
     k.within(tail, |k| {
-        body(k, &[(-7.0, 0.16, 0.55), (-5.0, 0.55, 0.36), (-2.5, 1.02, 0.12), (0.0, 1.28, 0.0)], [false, true]);
-        blade(k, v3(-4.9, 0.8, 0.0), 2.3, v3(-6.1, 3.4, 0.0), 1.2, 0.09);
+        body(k, &[(-7.0, 0.16, 0.55), (-5.0, 0.55, 0.36), (-2.5, 1.02, 0.12), (0.0, 1.28, 0.0)], [false, true], 2);
+        blade(k, v3(-4.9, 0.8, 0.0), 2.3, v3(-6.1, 3.4, 0.0), 1.2, 0.09, false, 3);
         for s in [-1.0f32, 1.0] {
-            blade(k, v3(-5.0, 0.42, 0.2 * s), 1.9, v3(-5.6, 0.5, 3.6 * s), 1.0, 0.10);
+            blade(k, v3(-5.0, 0.42, 0.2 * s), 1.9, v3(-5.6, 0.5, 3.6 * s), 1.0, 0.10, false, 4 + s as i32);
         }
     });
     // the end of the other wing lies where it fell
-    k.within(Affine3A::from_rotation_translation(Quat::from_rotation_y(0.9), v3(1.5, 0.12, -10.5)), |k| blade(k, v3(0.0, 0.0, 0.0), 2.6, v3(-0.5, 0.25, -6.0), 1.5, 0.15));
+    k.within(Affine3A::from_rotation_translation(Quat::from_rotation_y(0.9), v3(1.5, 0.12, -10.5)), |k| blade(k, v3(0.0, 0.0, 0.0), 2.6, v3(-0.5, 0.25, -6.0), 1.5, 0.15, true, 6));
 }
 
 /// Ring of stones around a well with a beam to draw water.
