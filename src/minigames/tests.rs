@@ -129,6 +129,8 @@ fn what_client_and_server_have_in_common() {
         assert_eq!(tilt(FIRST_PLANE, i), wing::CAM_TILTS[i as usize]);
     }
     assert!(!is_wing(FIRST_PLANE as usize - 1) && is_wing(FIRST_PLANE as usize));
+    // no page of the menu has the number of another
+    assert!(![update_page::MENU, boom::MENU, loadout::MENU].contains(&MENU) && !(shelf::MAPS..=shelf::LAST).contains(&MENU));
     // the maps whose looks the arenas borrow are there
     let worlds: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
     for a in &ARENAS {

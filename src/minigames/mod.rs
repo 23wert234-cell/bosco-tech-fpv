@@ -138,7 +138,7 @@ pub fn no_planes(game: u8) -> bool {
 }
 
 /// `menu_sub` of SOLO > MINI GAMES
-pub const MENU: usize = update_page::MENU + 1;
+pub const MENU: usize = shelf::LAST + 1;
 
 /// Its rows; bots and their level are those of the dogfight.
 pub fn solo_rows(p: &net::Profile) -> Vec<String> {

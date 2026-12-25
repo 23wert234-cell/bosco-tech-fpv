@@ -513,7 +513,8 @@ function show_layers() {
     document.documentElement.classList.toggle("touching", on);
     box.hidden = !(glass || s === "osd");
     box.dataset.s = s;
-    ui.hidden = !on || fly && !scr.list;
+    // the editor is the game's own drawing: nothing may lie over it
+    ui.hidden = !on || s === "edit" || fly && !scr.list;
     ui.dataset.s = s;
     if (!ui.hidden) s === "menu" ? draw_menu() : s === "cal" ? draw_cal() : draw_sheet();
     else page_key = "";
