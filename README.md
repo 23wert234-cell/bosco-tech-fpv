@@ -43,7 +43,7 @@ or WAV for these clips. Check the mix by ear on both platforms.
 ![All aircraft](docs/drones/all.jpg)
 
 Map data of the real places: © OpenStreetMap contributors (ODbL); Source:
-Federal Office of Topography swisstopo; IGN – LiDAR HD and BD TOPO (Licence Ouverte 2.0);
+Federal Office of Topography swisstopo; IGN – LiDAR HD, BD TOPO and BD ORTHO (Licence Ouverte 2.0);
 © GeoBasis-DE / LGB, dl-de/by-2-0, data changed;
 Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
@@ -655,7 +655,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   each world's real static-mesh name table (AlpineRide alone names 545 SMs).
   Twelve worlds now place landmark kits built from those names - Alizol tank
   yard + warehouse, CementFactory silos + kiln stack, IronMine headframe + pit
-  rim, Rudersdorf village + church, Stadium floodlights + goal + wood fence,
+  rim, Rudersdorf village + church,
   Forges furnaces + vault,
   MegaBando cages + stalls, ChinaRace arch bridge.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
@@ -1255,9 +1255,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
     box landmarks from `build_landmarks` (factory cluster is industrial
     only now). Screenshot check: Paris = building rows + brown tiered
     tower, tight chicane gates; Alpine = pines + chalet on rough green
-    hills; Desert = two step pyramids + obelisks; Stadium = grey tiered
-    grandstands + floodlight masts; SanCarlo etc. = red barns, trees, a
-    white wind turbine; QuarryValley = factory halls/silos/containers.
+    hills; Desert = two step pyramids + obelisks; the others = red
+    barns, trees, a white wind turbine; QuarryValley = factory halls/silos/containers.
   * Controls: OPTIONS gained SENSITIVITY (50-150%, global multiplier on
     the rate profile) and PAD DEADZONE (0-15%, default 5%, applied after
     calibration, so flight still reads `c.ax`). Drift inside the deadzone
@@ -1330,8 +1329,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | world | tile (m) | texels/m | texture shows |
   |---|---|---|---|
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
-  | Forges, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
-  | Stadium, MegaBando | 6 | 85 | grass / dirt fields |
+  | Forges, IronMine | 5 | 102 | cobbles, river stones, rubble |
+  | MegaBando | 6 | 85 | grass / dirt fields |
   | CementFactory | 8 | 64 | asphalt, concrete slabs |
   | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |

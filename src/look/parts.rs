@@ -1526,6 +1526,57 @@ pub fn stone(k: &mut Kit, p: Vec3, size: f32, seed: i32, col: [f32; 3]) {
     k.grain = grain;
 }
 
+/// A herb, a low bush or dry grass seen from a few steps away: two cards
+/// across each other.
+pub fn herb(k: &mut Kit, p: Vec3, (wide, high): (f32, f32), cell: u32, seed: i32, n: Vec3, tint: [f32; 3]) {
+    k.lod = 6;
+    k.solid = false;
+    let a = dice(seed, 1) * 6.28;
+    let up = (n + Vec3::Y).normalize();
+    for i in 0..2 {
+        let (s, c) = (a + i as f32 * 1.57 + 0.5 * dice(seed, 11 + i)).sin_cos();
+        let u = v3(c, -(n.x * c + n.z * s) / n.y.max(0.4), s) * wide * 0.5;
+        let w = (Vec3::Y + v3(dice(seed, 5 + i) - 0.5, 0.0, dice(seed, 8 + i) - 0.5) * 0.35) * high * 0.5;
+        let t = 0.88 + 0.24 * dice(seed, 14 + i);
+        k.paint(Mat::Plants, tint.map(|c| (c * t).min(1.0)));
+        card(k, p + w - Vec3::Y * 0.03, u, w, cell, [up; 4], [0.45, 0.45, 1.0, 1.0], dice(seed, 17 + i) > 0.5);
+    }
+}
+
+/// Where the sheet of plants with firs is leaf and nothing else.
+const BLADE: (f32, f32) = (0.1348, 0.4502);
+
+/// A tussock of dry grass, blade by blade, `r` wide and `h` high; only close by.
+pub fn tussock(k: &mut Kit, p: Vec3, (r, h): (f32, f32), count: i32, seed: i32, n: Vec3, tint: [f32; 3]) {
+    k.lod = 2;
+    k.solid = false;
+    for i in 0..count {
+        let d = |q: i32| dice(seed.wrapping_mul(31) + i, 20 + q);
+        let (s, c) = (i as f32 * 2.399 + d(0)).sin_cos();
+        let o = v3(c, 0.0, s);
+        // the outer ones lie flatter
+        let e = d(1).sqrt();
+        let lie = 0.15 + 0.95 * e * e;
+        let l = h * (0.55 + 0.6 * d(2));
+        let foot = p + o * r * 0.35 * e - Vec3::Y * (0.03 + (n.x * c + n.z * s) * r * 0.35 * e / n.y.max(0.4));
+        let tip = foot + (o * lie + Vec3::Y + v3(d(3) - 0.5, 0.0, d(4) - 0.5) * 0.5).normalize() * l;
+        let w = v3(-s, 0.0, c) * (0.004 + 0.005 * d(5) + 0.008 * h);
+        let t = 0.70 + 0.55 * d(6);
+        let nrm = (n + Vec3::Y + o * 0.6).normalize().extend(0.0);
+        // a spot of the sheet that is one leaf all over
+        let at = vec2(BLADE.0, BLADE.1) + vec2(d(7) - 0.5, d(8) - 0.5) * 0.006;
+        let first = k.v.len() as u32;
+        for (q, dark) in [(foot - w, 0.42), (foot + w, 0.42), (tip, 1.0)] {
+            let c = tint.map(|c| (c * t).min(1.0));
+            let mut v = Vertex::new2(q, at, Color::new(c[0], c[1], c[2], dark));
+            v.normal = nrm;
+            k.v.push(v);
+        }
+        k.mat = Mat::Plants;
+        k.tri([first, first + 1, first + 2]);
+    }
+}
+
 /// Grass, weeds or a flower: two or three cards standing across each other.
 pub fn tuft(k: &mut Kit, p: Vec3, size: f32, cell: u32, seed: i32, n: Vec3, tint: [f32; 3]) {
     // every second one only close by

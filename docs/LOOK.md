@@ -1,8 +1,8 @@
 # The modern look
 
 How remade maps are drawn: scanned materials, light worked out from the real
-shapes, things built in detail. Quarry Valley (`QuarryWorks`) and Alpine Ride
-(`AlpineTarn`) are made this way; what they show and where that comes from is in
+shapes, things built in detail. Quarry Valley (`QuarryWorks`), Alpine Ride
+(`AlpineTarn`), Stadium (`ValleyStadium`) and San Carlo (`CoveTown`) are made this way; what they show and where that comes from is in
 [PLACES.md](PLACES.md).
 
 - `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
@@ -24,6 +24,17 @@ shapes, things built in detail. Quarry Valley (`QuarryWorks`) and Alpine Ride
   roofs, windows and balconies, fences, boats.
 - `src/places/scape.rs`: ground, crags, paths, puddles, woods, grass and boulders
   of maps made from survey data; `src/places/alpine.rs`: the first of them.
+- Meadows and dry slopes near the camera are drawn blade by blade (`tussock` in
+  `src/look/parts.rs`), further off as cards (`herb`). A style with `dry` grows
+  straw, low bushes, weeds along walls and stones instead of a meadow (`scrub` in
+  `src/places/scape.rs`); its bushes are in the colour of the ground too, so a
+  slope looks the same before they are drawn.
+- Old plaster (`STUCCO`) has a grain without any direction, spots, places mended
+  in another tone and a foot that crumbles; what runs off sills and eaves is in
+  `stains` of `src/look/town.rs`.
+- `src/look/town.rs`, `src/look/harbor.rs`: streets of a southern town (plaster fronts,
+  shops, balconies, tiled roofs, walls against the slope), and what stands at the
+  water (boats, pontoons, palms, the wall with its vaults, bridges).
 - `src/places/route.rs`: courses. `COURSES=<world> cargo test --release
   make_courses -- --ignored` writes the gates and the times.
 - `Style` in `src/look.rs` says which materials and plants a map has; only those are loaded.
@@ -31,7 +42,8 @@ shapes, things built in detail. Quarry Valley (`QuarryWorks`) and Alpine Ride
 - `tools/look_data.py`, `tools/look_assets.py`, `tools/look_env.py`: make the
   files in `data/places/Quarry_look*` and `assets/look/`. For later maps:
   `tools/look_fetch.py`, `tools/look_land.py` (ground), `tools/look_scans.py`,
-  `tools/look_more.py` (materials, firs).
+  `tools/look_more.py` (materials, firs). Places in France: `tools/look_fetch_fr.py`;
+  whole towns: `tools/look_town.py`.
 
 ## Quality
 
@@ -61,7 +73,7 @@ only the open sky stays, and for leaves the sun, corner by corner; so nothing is
 shaded twice. Wear is `lt_wear`, by material (`WEAR` and the last number in
 `DRAWN`); streaks and dust of `fs.glsl` step back where it works.
 
-By day Quarry Valley and Alpine Ride have deeper shade, clearer air and slightly fuller colours than
+By day Quarry Valley, Alpine Ride, Stadium and San Carlo have deeper shade, clearer air and slightly fuller colours than
 others (`sky` in `light.rs`; `noon` of its `Style`, `NOON` in the two endings); none
 of it is left at sunset.
 
@@ -85,7 +97,8 @@ not meant to be a likeness of the firm that runs it, and shows no names.
 
 | Data | Used for | Licence | Credit |
 | --- | --- | --- | --- |
-| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swisstopo | relief, places and sizes of what stands there, trees, colour of the ground; the same for Alpine Ride | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo, data changed |
+| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swisstopo | relief, places and sizes of what stands there, trees, colour of the ground; the same for Alpine Ride and, with houses out of swissBUILDINGS3D 3.0, for Stadium | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo, data changed |
+| LiDAR HD, BD TOPO, BD ORTHO, IGN | relief, houses, retaining walls, streets, rails, trees and colour of the ground of San Carlo | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | ©IGN, data changed |
 | Copernicus GLO-30 | the mountains around | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see [PLACES.md](PLACES.md) |
 
 Scans of [Poly Haven](https://polyhaven.com/license), changed:
@@ -96,7 +109,7 @@ Scans of [Poly Haven](https://polyhaven.com/license), changed:
 | streets | [Asphalt015](https://ambientcg.com/a/Asphalt015) of [ambientCG](https://docs.ambientcg.com/license/) | CC0 1.0 |
 | walls and steel | [concrete_wall_009](https://polyhaven.com/a/concrete_wall_009), [box_profile_metal_sheet](https://polyhaven.com/a/box_profile_metal_sheet), [rusty_metal_04](https://polyhaven.com/a/rusty_metal_04) | CC0 1.0 |
 | leaves, grass and weeds | [tree_small_02](https://polyhaven.com/a/tree_small_02), [island_tree_01](https://polyhaven.com/a/island_tree_01), [shrub_04](https://polyhaven.com/a/shrub_04), [shrub_03](https://polyhaven.com/a/shrub_03), [nettle_plant](https://polyhaven.com/a/nettle_plant), [weed_plant_02](https://polyhaven.com/a/weed_plant_02), [grass_medium_01](https://polyhaven.com/a/grass_medium_01), [grass_medium_02](https://polyhaven.com/a/grass_medium_02), [dandelion_01](https://polyhaven.com/a/dandelion_01) | CC0 1.0 |
-| masonry, wood, roofs, plaster | [old_stone_wall](https://polyhaven.com/a/old_stone_wall), [wood_planks_grey](https://polyhaven.com/a/wood_planks_grey), [roof_slates_02](https://polyhaven.com/a/roof_slates_02), [white_plaster_rough_01](https://polyhaven.com/a/white_plaster_rough_01) | CC0 1.0 |
+| masonry, wood, roofs, plaster | [old_stone_wall](https://polyhaven.com/a/old_stone_wall), [wood_planks_grey](https://polyhaven.com/a/wood_planks_grey), [roof_slates_02](https://polyhaven.com/a/roof_slates_02), [clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02), [white_plaster_rough_01](https://polyhaven.com/a/white_plaster_rough_01) | CC0 1.0 |
 | firs | [fir_tree_01](https://polyhaven.com/a/fir_tree_01) | CC0 1.0 |
 | things | [boulder_01](https://polyhaven.com/a/boulder_01), [namaqualand_boulder_03](https://polyhaven.com/a/namaqualand_boulder_03), [barrel_03](https://polyhaven.com/a/barrel_03), [old_tyre](https://polyhaven.com/a/old_tyre), [concrete_road_barrier_02](https://polyhaven.com/a/concrete_road_barrier_02), [concrete_road_barrier](https://polyhaven.com/a/concrete_road_barrier), [utility_box_02](https://polyhaven.com/a/utility_box_02), [small_lpg_tank](https://polyhaven.com/a/small_lpg_tank) | CC0 1.0 |
 

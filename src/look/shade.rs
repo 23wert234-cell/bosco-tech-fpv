@@ -362,20 +362,45 @@ impl Open {
         (k.wrapping_mul(0x9E37_79B1) >> 7) as usize & (n - 1)
     }
 
+    /// The key of a cube out of the order the files of large maps have: by
+    /// blocks of 16 cubes, then the way it looks, height, z and x in the block.
+    fn unblock(b: u32) -> u32 {
+        let (x, z) = ((b >> 20 & 63) << 4 | b & 15, (b >> 26) << 4 | b >> 4 & 15);
+        (b >> 17 & 7) << 29 | (b >> 8 & 511) << 20 | z << 10 | x
+    }
+
     /// Made by tools/look_light.py: how many, how many bytes the steps from
     /// key to key take (255: four bytes follow), those, and then the light,
     /// each as the difference from the one before; as a grey picture.
     pub fn load(name: &str, works: (Vec3, Vec3)) -> Open {
         let b: Vec<u8> = std::fs::read(format!("data/places/{name}.sky")).ok().and_then(|b| Image::from_file_with_format(&b, Some(ImageFormat::Png)).ok()).map_or_else(Vec::new, |i| i.bytes.into_iter().step_by(4).collect());
         let word = |i: usize| b.get(i..i + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
-        let (n, long) = (word(0) as usize, word(4) as usize);
-        if b.len() < 8 + long + n || n == 0 {
+        let (n, long) = ((word(0) & 0x7FFF_FFFF) as usize, word(4) as usize);
+        let blocks = word(0) >> 31 == 1;
+        if b.len() < 8 + long + n * (1 + blocks as usize) || n == 0 {
             eprintln!("look: no light {name}");
             return Open { table: vec![(u32::MAX, 0); 2], works };
         }
         let size = (n * 2).next_power_of_two();
         let mut table = vec![(u32::MAX, 0u8); size];
         let (mut at, mut k, mut light) = (8, 0u32, 0u8);
+        if blocks {
+            let mut far = 8 + n;
+            for i in 0..n {
+                let more = match b[8 + i] { 254 => 2, 255 => 4, _ => 0 };
+                let step = if more == 0 { b[8 + i] as u32 } else { b[far..(far + more).min(b.len())].iter().fold(0, |a, b| a << 8 | *b as u32) };
+                far += more;
+                k = k.wrapping_add(step);
+                light = light.wrapping_add(b[8 + n + long + i]);
+                let q = Self::unblock(k);
+                let mut s = Self::slot(q, size);
+                while table[s].0 != u32::MAX {
+                    s = (s + 1) & (size - 1);
+                }
+                table[s] = (q, light);
+            }
+            return Open { table, works };
+        }
         for i in 0..n {
             let step = b[at] as u32;
             at += 1;
@@ -474,4 +499,13 @@ pub fn bake(s: &Scene, to: &str) {
     out.extend(open.iter().map(|o| (18.0 + 237.0 * *o as f32 / COUNT as f32) as u8));
     std::fs::write(to, out).unwrap();
     eprintln!("{} corners in {} cubes, {} dots of ground", spots.len(), at.len(), ground.len());
+}
+
+/// A key comes back out of the block order as it went in (tools/look_light.py).
+#[test]
+fn keys_of_large_maps_come_back() {
+    for (way, y, z, x) in [(0u32, 0u32, 0u32, 0u32), (5, 511, 1023, 1023), (3, 129, 700, 37), (1, 384, 16, 1008)] {
+        let block = (z >> 4) << 26 | (x >> 4) << 20 | way << 17 | y << 8 | (z & 15) << 4 | x & 15;
+        assert_eq!(Open::unblock(block), ((way * 512 + y) * 1024 + z) * 1024 + x);
+    }
 }

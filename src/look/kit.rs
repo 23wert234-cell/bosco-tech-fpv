@@ -75,6 +75,8 @@ pub enum Kind {
     Held,
     /// a belt or pipe: may never cut a wall, joined or not
     Runs,
+    /// lies in the water
+    Floats,
     /// trees and grass: only looked at
     Grows,
 }
@@ -231,6 +233,35 @@ impl Kit {
         v.normal = n.extend(if self.mat == Mat::Metal { self.wear } else { p.y - self.foot });
         self.v.push(v);
         self.v.len() as u32 - 1
+    }
+
+    /// Weather on old masonry: what has been added since corner `from` gets
+    /// spots, streaks from its top down and a dark foot, seen from far as well.
+    pub fn weather(&mut self, from: usize, mat: Mat, foot: f32, top: f32) {
+        let mut mine = vec![false; self.v.len() - from];
+        let first = self.t.iter().rposition(|t| (t.i[0] as usize) < from).map_or(0, |i| i + 1);
+        for t in self.t[first..].iter().filter(|t| t.mat == mat) {
+            for i in t.i {
+                if i as usize >= from {
+                    mine[i as usize - from] = true;
+                }
+            }
+        }
+        for (v, _) in self.v[from..].iter_mut().zip(mine).filter(|v| v.1) {
+            let (p, n) = (v.position, v.normal);
+            let s = p.x * n.z - p.z * n.x;
+            let noise = crate::places::noise2;
+            let h = ((p.y - foot) / (top - foot).max(1.0)).clamp(0.0, 1.0);
+            let spots = 0.24 * noise(s / 6.5, p.y / 4.0, 71.0) + 0.20 * noise(s / 21.0, p.y / 11.0, 72.0);
+            let run = (noise(s / 1.9, p.y / 26.0, 73.0) - 0.05).max(0.0) * (0.25 + 0.75 * h);
+            let damp = (1.0 - (p.y - foot) / 2.2).clamp(0.0, 1.0) * (0.24 + 0.12 * noise(s / 3.0, 0.0, 74.0));
+            let k = (1.03 + spots - 0.60 * run - damp).clamp(0.42, 1.4);
+            // rust and lime by turns
+            let warm = 0.10 * noise(s / 9.0, p.y / 7.0, 75.0);
+            for (c, w) in [1.0 + warm, 1.0, 1.0 - warm].into_iter().enumerate() {
+                v.color[c] = (v.color[c] as f32 * k * w).clamp(0.0, 255.0) as u8;
+            }
+        }
     }
 
     pub fn tri(&mut self, i: [u32; 3]) {

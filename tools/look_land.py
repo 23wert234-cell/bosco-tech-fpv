@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Ground, colour and trees of a map of the modern look out of survey data
-(what tools/look_fetch.py fetched). Licences and sources: docs/LOOK.md.
+(what tools/look_fetch.py or tools/look_fetch_fr.py fetched). Licences and sources: docs/LOOK.md.
 
-Usage: python3 -I tools/look_land.py <folder of look_fetch.py> <repository>/data/places <name> <height that becomes 0> [lake=<x>,<z>,<deep> ...] [trees=<n>]
+Usage: python3 -I tools/look_land.py <folder of look_fetch.py> <repository>/data/places <name> <height that becomes 0> [lake=<x>,<z>,<deep> ...] [sea=<x>,<z>,<deep>] [trees=<n>]
 Writes <name>{,_land,_wide,_far}.hgt, <name>{,_land,_wide}.jpg and <name>.json.
 x points east, z south, y up. A lake is the level water around x, z; its bed is
-made up, as no survey from the air sees it.
+made up, as no survey from the air sees it. The sea is the same at height 0 and
+reaches to the horizon.
 """
 import io
 import json
@@ -69,16 +70,36 @@ alti, wide2, top = Tiles("alti", 0.5), Tiles("wide", 2.0), Tiles("top", 0.5)
 # ---- heights
 hx, hz = grid(-512, -512, 2049, 0.5)
 fine = alti.at(hx, hz) - Y0
+SEA = any(k == "sea" for k, _ in OPT)
+if SEA:
+    # (no echo comes back from open water)
+    fine = np.where(np.isfinite(fine), fine, -0.3)
 over = np.clip(np.nan_to_num(top.at(hx, hz) - Y0 - fine), 0, 45)
 lakes = np.zeros(fine.shape, bool)
 LAKES = []
 for k, v in OPT:
-    if k != "lake":
+    if k not in ("lake", "sea"):
         continue
     x, z, deep = (float(a) for a in v.split(","))
     i, j = int((x + 512) * 2), int((z + 512) * 2)
     y = float(np.median(fine[j - 4:j + 5, i - 4:i + 5]))
-    parts, _ = label(abs(fine - y) < 0.12)
+    if k == "sea":
+        y = 0.0
+    low = fine < 0.3 if k == "sea" else abs(fine - y) < 0.12
+    if k == "sea":
+        # where no echo came back the survey is stretched from shore to shore:
+        # what lies low and looks like water in the picture is water
+        pic = np.asarray(Image.open(SRC / "land.png").convert("RGB"), np.float32)
+        pic = np.stack([gaussian_filter(pic[..., c], 1.5) for c in range(3)], -1)
+        pic = pic[np.minimum(np.arange(2049), pic.shape[0] - 1)][:, np.minimum(np.arange(2049), pic.shape[1] - 1)]
+        blue = (pic[..., 2] > pic[..., 0] * 1.45) & (pic.mean(-1) < 85)
+        low |= (fine < 1.6) & (gaussian_filter(blue.astype(np.float32), 1.5) > 0.5)
+        # no crumbs of land in it
+        bits, n = label(~low)
+        size, high = np.bincount(bits.ravel()), np.zeros(n + 1)
+        np.maximum.at(high, bits.ravel(), np.where(low, 0, fine).ravel())
+        low |= ((size < 400) & (high < 1.2))[bits] & (bits > 0)
+    parts, _ = label(low)
     m = parts == parts[j, i]
     m = gaussian_filter(m.astype(float), 1.5) > 0.5
     lakes |= m
@@ -90,7 +111,7 @@ for k, v in OPT:
     near = distance_transform_edt(~m) * 0.5
     fine = np.where(~m & (near < 1.5), np.maximum(fine, y + 0.10 * near + 0.02), fine)
     c = np.nonzero(m)
-    LAKES.append([y, hx[0, c[1].min()], hz[c[0].min(), 0], hx[0, c[1].max()], hz[c[0].max(), 0]])
+    LAKES.append([y, -14400.0, -14400.0, 14400.0, 14400.0] if k == "sea" else [y, hx[0, c[1].min()], hz[c[0].min(), 0], hx[0, c[1].max()], hz[c[0].max(), 0]])
     print("lake", [round(float(a), 2) for a in LAKES[-1]], "m:", int(m.sum() / 4), "m2")
 over[lakes] = 0
 nx, nz = grid(X1, Z1, 513, 0.5)
@@ -102,19 +123,27 @@ land = gaussian_filter(fine, 0.8)[::2, ::2]
 gy, gx = np.gradient(gaussian_filter(land, 2.0))
 k = np.clip((np.hypot(gx, gy) - 0.05) / 0.12, 0, 1)
 land = land * k + gaussian_filter(land, 1.6) * (1 - k)
-write_hgt(f"{NAME}_land.hgt", land, -512.0, -512.0, 1.0, 0.03, 8)
+write_hgt(f"{NAME}_land.hgt", land, -512.0, -512.0, 1.0, *((0.05, 3) if SEA else (0.03, 8)))
 wx, wz = grid(-1280, -1280, 321, 8.0)
-write_hgt(f"{NAME}_wide.hgt", wide2.at(wx, wz) - Y0, -1280.0, -1280.0, 8.0, 0.1)
+wide = wide2.at(wx, wz) - Y0
+if SEA:
+    wide = np.where(wide > 0.3, wide, -9.0)
+write_hgt(f"{NAME}_wide.hgt", wide, -1280.0, -1280.0, 8.0, 0.1)
 fx, fz = grid(-14400, -14400, 241, 120.0)
 a, b = (fx + E0 - 2600000) / 1e6, (N0 - fz - 1200000) / 1e6
 lon = (2.6779094 + 4.728982 * a + 0.791484 * a * b + 0.1306 * a * b * b - 0.0436 * a**3) * 100 / 36
 lat = (16.9023892 + 3.238272 * b - 0.270978 * a * a - 0.002528 * b * b - 0.0447 * a * a * b - 0.0140 * b**3) * 100 / 36
+if "epsg" in P:
+    from pyproj import Transformer
+    lon, lat = Transformer.from_crs(P["epsg"], 4326, always_xy=True).transform(fx + E0, N0 - fz)
 far = np.zeros(fx.shape)
 for p in SRC.glob("glo_*.tif"):
     la, lo = (int(v) for v in p.stem.split("_")[1:])
     m = (np.floor(lat) == la) & (np.floor(lon) == lo)
     g = gaussian_filter(tifffile.imread(p).astype(np.float32), 1.2)
     far[m] = map_coordinates(g, [(la + 1 - lat[m]) * 3600, (lon[m] - lo) * 3600], order=1, mode="nearest")
+if SEA:
+    far = np.where(far > 1.0, far, Y0 - 12.0)
 write_hgt(f"{NAME}_far.hgt", far - Y0, -14400.0, -14400.0, 120.0, 1.0)
 
 
