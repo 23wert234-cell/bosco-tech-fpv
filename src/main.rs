@@ -24,6 +24,7 @@ mod capture;
 #[cfg(target_arch = "wasm32")]
 #[path = "capture_web.rs"]
 mod capture;
+mod down;
 mod downwash;
 mod facade;
 mod flee;
@@ -2612,6 +2613,9 @@ struct Opts {
     /// cracked-prop damage on hard crashes (issue #90)
     #[serde(default = "default_true")]
     prop_dmg: bool,
+    /// AFTER A CRASH, index into down::NAMES (0 = REAL)
+    #[serde(default)]
+    after_crash: usize,
     /// live battery voltage sag & pack drain
     #[serde(default = "default_true")]
     batt_sim: bool,
@@ -2971,6 +2975,7 @@ fn opts_defaults() -> Opts {
         cam_tilt: default_cam_tilt(),
         dyn_fov: true,
         prop_dmg: true,
+        after_crash: 0,
         batt_sim: true,
         goggle: true,
         drone_class: default_drone_class(),
@@ -3092,11 +3097,17 @@ struct PadBinds {
     replay: i8,
     #[serde(default = "pad_fire_def")]
     fire: i8,
+    #[serde(default = "pad_back_def")]
+    back: i8,
 }
 
-/// right shoulder button; the others have no factory button
+/// right shoulder button; most others have no factory button
 fn pad_fire_def() -> i8 {
     5
+}
+/// left shoulder button
+fn pad_back_def() -> i8 {
+    4
 }
 
 fn pad_binds_defaults() -> PadBinds {
@@ -3113,6 +3124,7 @@ fn pad_binds_defaults() -> PadBinds {
         record: -1,
         replay: -1,
         fire: pad_fire_def(),
+        back: pad_back_def(),
     }
 }
 
@@ -3120,7 +3132,7 @@ fn pad_binds_default() -> PadBinds {
     pad_binds_defaults()
 }
 
-const PAD_BIND_NAMES: [&str; 12] = [
+const PAD_BIND_NAMES: [&str; 13] = [
     "RESTART",
     "REPAIR PROPS",
     "PAUSE MENU",
@@ -3133,6 +3145,7 @@ const PAD_BIND_NAMES: [&str; 12] = [
     "RECORD VIDEO",
     "SAVE REPLAY",
     "FIRE GUNS",
+    "BACK TO START",
 ];
 
 fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
@@ -3149,6 +3162,7 @@ fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
         9 => b.record,
         10 => b.replay,
         11 => b.fire,
+        12 => b.back,
         _ => -1,
     }
 }
@@ -3167,6 +3181,7 @@ fn pad_bind_set(b: &mut PadBinds, row: usize, btn: i8) {
         9 => b.record = btn,
         10 => b.replay = btn,
         11 => b.fire = btn,
+        12 => b.back = btn,
         _ => {}
     }
 }
@@ -3223,6 +3238,8 @@ struct KeyBinds {
     replay: u32,
     #[serde(default = "fire_def")]
     fire: u32,
+    #[serde(default = "back_def")]
+    back: u32,
 }
 
 /// the factory keys the hard-coded flight input has always used
@@ -3243,6 +3260,7 @@ fn key_binds_defaults() -> KeyBinds {
         record: KeyCode::F9 as u32,
         replay: KeyCode::F10 as u32,
         fire: fire_def(),
+        back: back_def(),
     }
 }
 
@@ -3298,24 +3316,41 @@ fn replay_def() -> u32 {
 fn fire_def() -> u32 {
     KeyCode::Space as u32
 }
+fn back_def() -> u32 {
+    KeyCode::Backspace as u32
+}
 
-/// Options saved before there were guns may use the factory key or button of
-/// the trigger for something else: that keeps it, the trigger moves or is unset.
+/// Options saved before there were guns, or a way back to the start, may use the
+/// factory key or button of those for something else: that keeps it, the new one
+/// moves or is unset.
 fn settle_fire(k: &mut KeyBinds, p: &mut PadBinds) {
     let old = *k;
-    let used = |c: u32| (0..BIND_NAMES.len() - 1).any(|i| bind_get(&old, i) == c);
+    let used = |c: u32| (0..BIND_FIRE).any(|i| bind_get(&old, i) == c);
     if k.fire == fire_def() && used(k.fire) {
         // none the game uses, and not Ctrl: with W it closes a browser tab
         let free = [KeyCode::G, KeyCode::J, KeyCode::U, KeyCode::Y];
         k.fire = free.map(|c| c as u32).into_iter().find(|&c| !used(c)).unwrap_or(k.fire);
     }
-    if p.fire == pad_fire_def() && (0..PAD_BIND_NAMES.len() - 1).any(|i| pad_bind_get(p, i) == p.fire) {
+    if p.fire == pad_fire_def() && (0..PAD_BIND_FIRE).any(|i| pad_bind_get(p, i) == p.fire) {
         p.fire = -1;
+    }
+    let now = *k;
+    let used = |c: u32| (0..=BIND_FIRE).any(|i| bind_get(&now, i) == c);
+    if k.back == back_def() && used(k.back) {
+        let free = [KeyCode::Delete, KeyCode::End, KeyCode::Y, KeyCode::J];
+        k.back = free.map(|c| c as u32).into_iter().find(|&c| !used(c)).unwrap_or(k.back);
+    }
+    if p.back == pad_back_def() && (0..=PAD_BIND_FIRE).any(|i| pad_bind_get(p, i) == p.back) {
+        p.back = -1;
     }
 }
 
+/// rows of the trigger; the one after it is BACK TO START
+const BIND_FIRE: usize = 14;
+const PAD_BIND_FIRE: usize = 11;
+
 /// issue #124: the capturable rows, in capture-list order
-const BIND_NAMES: [&str; 15] = [
+const BIND_NAMES: [&str; 16] = [
     "PITCH UP",
     "PITCH DOWN",
     "ROLL LEFT",
@@ -3331,6 +3366,7 @@ const BIND_NAMES: [&str; 15] = [
     "RECORD VIDEO",
     "SAVE REPLAY",
     "FIRE GUNS",
+    "BACK TO START",
 ];
 
 fn bind_get(b: &KeyBinds, row: usize) -> u32 {
@@ -3350,6 +3386,7 @@ fn bind_get(b: &KeyBinds, row: usize) -> u32 {
         12 => b.record,
         13 => b.replay,
         14 => b.fire,
+        15 => b.back,
         _ => key_binds_defaults().pitch_up,
     }
 }
@@ -3372,6 +3409,7 @@ fn bind_set(b: &mut KeyBinds, row: usize, k: KeyCode) {
         12 => b.record = c,
         13 => b.replay = c,
         14 => b.fire = c,
+        15 => b.back = c,
         _ => {}
     }
 }
@@ -3543,7 +3581,7 @@ fn bind_rows(binds: &KeyBinds, cap: Option<usize>) -> Vec<String> {
             } else {
                 key_name(key_from_code(bind_get(binds, i)))
             };
-            format!("{n:<12} [{cur}]")
+            format!("{n:<13} [{cur}]")
         })
         .collect()
 }
@@ -4089,6 +4127,19 @@ impl CrashCam {
         let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).try_normalize();
         let dir = flat(travel).or(flat(vel)).unwrap_or(Vec3::NEG_Z);
         self.shot = Some((replay_offset(last.pos, dir, clear), lead));
+    }
+
+    /// The crash is over: back to the drone, wherever it is now.
+    fn end(&mut self, d: &Drone) {
+        if d.crash_t <= 0.0 {
+            self.shot = None;
+        }
+    }
+
+    /// The replay to show instead of the drone: camera offset and pose.
+    fn view(&self, on: bool) -> Option<(Vec3, ReplayPose)> {
+        let (off, lead) = self.shot.filter(|_| on)?;
+        Some((off, self.pose(lead)?))
     }
 
     /// The recorded pose `delay` seconds ago.
@@ -5070,6 +5121,15 @@ struct Drone {
     crash_t: f32,
     /// this crash was into water: the quad sinks
     drowned: bool,
+    /// AFTER A CRASH: REAL, and not in a fight (down.rs)
+    real: bool,
+    down: down::Down,
+    /// added to the clock for new starts, ms
+    fined: u32,
+    /// the clock of a race online runs, from GO on
+    timed: bool,
+    /// price of the last way back to the start, ms, and how long to show it
+    told: (u32, f32),
     /// body-frame tumble rates while crashed (rad/s)
     tumble: Vec3,
     /// body rates of a quad (rad/s)
@@ -5275,7 +5335,7 @@ impl Drone {
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
             prev: [0.0; 32], prop: 0.0,
-            crash_t: 0.0, drowned: false, tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
+            crash_t: 0.0, drowned: false, real: false, down: down::Down::default(), fined: 0, timed: false, told: (0, 0.0), tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, flown: 0.0, crash_speed: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
@@ -5332,7 +5392,9 @@ impl Drone {
             self.damaged = true;
             self.repair_t = 0.0;
         }
-        self.crashes += 1;
+        // falling over while it is down is still the same one
+        self.crashes += !(self.real && self.down.on) as u32;
+        self.go_down();
         self.ev_pan = self.pan_from_normal(n);
         // tumble about the axis the impact would roll it over
         let h = Vec3::new(self.vel.x, 0.0, self.vel.z);
@@ -5349,6 +5411,8 @@ impl Drone {
     /// any crash, but water doesn't crack the props.
     fn drown(&mut self) {
         if self.crash_t > 0.0 {
+            // rolled into it after the blow
+            self.drowned |= self.real && !self.ev_crash;
             return;
         }
         self.crash(self.vel.length().min(HARD_CRASH_V * 0.99), Vec3::Y);
@@ -5374,9 +5438,7 @@ impl Drone {
         self.thr_cmd = 0.0;
         self.crash_t = 0.0;
         self.on_pad = false;
-        if self.racing && !self.finished {
-            self.race_t += CRASH_PENALTY_S;
-        }
+        self.fine((CRASH_PENALTY_S * 1000.0) as u32);
         if is_wing(self.class) {
             wing::respawn(self, gates, terr);
         }
@@ -5765,6 +5827,7 @@ impl Drone {
         race_live: bool,
         spec: DroneSpec,
     ) {
+        self.look_deep(dt, terrain);
         self.from = Some((self.pos, dt));
         let n = if is_wing(self.class) || self.on_pad { 1.0 } else { (dt / wing::STEP).ceil().max(1.0) };
         // high above all ground around there is no need to know it exactly
@@ -5777,7 +5840,7 @@ impl Drone {
         for _ in 0..n as usize {
             let wreck = self.crash_t > 0.0;
             self.step(dt / n, pitch, roll, yaw, thr, wind_mult, rate, gates, terrain, over, by_gate, race_live, spec);
-            if wreck && self.crash_t <= 0.0 {
+            if wreck && self.crash_t <= 0.0 && (!self.real || self.ev_respawn) {
                 self.from = None;
                 break; // respawned: it starts with the next frame
             }
@@ -5821,7 +5884,8 @@ impl Drone {
         if is_wing(self.class) {
             // a tired pack (issue #89) can't reach full rpm and spools slower
             let (ceil, spool) = low_battery_limits(self.soc);
-            let target = if !self.armed || self.crash_t > 0.0 || self.soc <= 0.0 {
+            self.down.lock &= self.thr_cmd >= 0.08;
+            let target = if !self.armed || self.crash_t > 0.0 || self.soc <= 0.0 || self.down.lock {
                 0.0
             } else {
                 motor_rpm_target(self.thr_cmd, ceil)
@@ -5856,12 +5920,15 @@ impl Drone {
             }
             return;
         }
-        // crashed: motors cut, the airframe tumbles, then respawns
+        // crashed: motors cut, the airframe tumbles, then respawns or lies
         if self.crash_t > 0.0 {
             self.thr_cmd = 0.0;
             self.crash_t -= dt;
-            if self.crash_t <= 0.0 {
-                self.respawn(gates, terrain);
+            if self.crash_t <= 0.0 && self.crash_over(dt, gates, terrain) {
+                return;
+            }
+        } else if !is_wing(self.class) {
+            if self.lie(dt, terrain, &spec) {
                 return;
             }
         }
@@ -6040,6 +6107,12 @@ impl Drone {
             self.vel.z *= fr;
             if self.thr_cmd < 0.05 && self.vel.length() < 0.5 {
                 self.vel = Vec3::ZERO;
+            } else if self.real && self.thr_cmd < 0.05 && !self.mot.turtle {
+                // it lies as firmly as it stands
+                self.vel *= (-18.0 * dt).exp();
+                if self.vel.length() < 2.0 {
+                    self.vel = Vec3::ZERO;
+                }
             }
         }
         // no hard x/z walls: leaving the valley trips the DisqualifySphere
@@ -13798,6 +13871,8 @@ async fn main() {
     let mut set_cam_tilt = od.cam_tilt.min(CAM_TILTS.len() - 1);
     let mut set_dyn_fov = od.dyn_fov;
     let mut set_prop_dmg = od.prop_dmg;
+    let mut set_after_crash = od.after_crash.min(down::NAMES.len() - 1);
+    let mut back_hold = down::Back::default();
     let mut set_batt_sim = od.batt_sim;
     let mut set_goggle = od.goggle;
     let mut set_update_check = od.update_check;
@@ -13900,6 +13975,7 @@ async fn main() {
         set_cam_tilt = o.cam_tilt.min(CAM_TILTS.len() - 1);
         set_dyn_fov = o.dyn_fov;
         set_prop_dmg = o.prop_dmg;
+        set_after_crash = o.after_crash.min(down::NAMES.len() - 1);
         set_batt_sim = o.batt_sim;
         set_goggle = o.goggle;
         set_update_check = o.update_check;
@@ -13975,6 +14051,7 @@ async fn main() {
                 cam_tilt: tilt,
                 dyn_fov: set_dyn_fov,
                 prop_dmg: set_prop_dmg,
+                after_crash: set_after_crash,
                 batt_sim: set_batt_sim,
                 goggle: set_goggle,
                 drone_class: class,
@@ -14870,6 +14947,7 @@ async fn main() {
                 format!("DYNAMIC FOV     {}", onoff(set_dyn_fov)),
                 format!("PROP DAMAGE     {}", onoff(set_prop_dmg)),
                 format!("BATTERY SAG     {}", onoff(set_batt_sim)),
+                down::row(set_after_crash),
             ];
             let drone_rows = wing::menu_rows(set_drone_class, drone_rows, set_drone_build, set_cam_tilt);
             let hud_rows: Vec<String> = vec![
@@ -15136,7 +15214,7 @@ async fn main() {
             && (is_key_pressed(KeyCode::H) || pad_btn_pressed(pad_pressed_mask, pad_binds.rth))
         {
             if rth == Rth::Off {
-                if drone.crash_t <= 0.0 && !drone.on_pad {
+                if drone.crash_t <= 0.0 && !drone.on_pad && !(drone.down.lock || drone.on_its_back()) {
                     rth = Rth::Climb;
                     rth_acro = drone.acro;
                     eprintln!("rth: start");
@@ -15666,6 +15744,7 @@ async fn main() {
                     (10, 11) => set_dyn_fov = !set_dyn_fov,
                     (10, 12) => set_prop_dmg = !set_prop_dmg,
                     (10, 13) => set_batt_sim = !set_batt_sim,
+                    (10, 14) => set_after_crash = up(set_after_crash, down::NAMES.len(), dir),
                     (11, 0) => set_sticks = !set_sticks,
                     (11, 1) => set_minimap = !set_minimap,
                     (11, 2) => set_goggle = !set_goggle,
@@ -16772,6 +16851,13 @@ async fn main() {
                 let others = mp_client.iter().flat_map(|mp| mp.wakes());
                 drone.feel(dt, near.boxes.iter().copied(), &water, others);
                 drone.mot.airmode = true;
+                drone.real = down::is_real(set_after_crash, mp_client.as_ref().map(|_| mp_mode as u8), demo);
+                drone.timed = countdown <= 0.0 && !mp_hold && mp_client.as_ref().is_some_and(|mp| mp.racing());
+                let by_stick = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) && down::stick_sign([pit, rol, yw, thr]);
+                let button = is_key_down(key_from_code(binds.back)) || touch::back() || pad_btn_pressed(pad_btns_now, pad_binds.back);
+                if back_hold.step(!menu && cal_phase == 0 && drone.may_go_back(), button, by_stick, dt) {
+                    drone.back_to_start(&gates, &terrain);
+                }
                 drone.update(
                     dt,
                     f_pit,
@@ -16785,6 +16871,10 @@ async fn main() {
                     !menu,
                     active_spec,
                 );
+                if drone.ev_respawn && drone.real {
+                    kbd_thr = 0.0;
+                    touch::rest();
+                }
                 if drone.ev_respawn && mp_client.is_some() && mp_mode == 2 {
                     let pid = mp_client.as_ref().map_or(0, |m| m.seat());
                     place_on_pad_mp(&mut drone, &terrain, pid, mp_mode, true);
@@ -17095,9 +17185,7 @@ async fn main() {
         if !paused && !photo && !spectate {
             crash_cam.record(dt, &drone);
         }
-        if drone.crash_t <= 0.0 {
-            crash_cam.shot = None;
-        }
+        crash_cam.end(&drone);
         // crash feedback (issues #27/#28): shake + red flash scale with the
         // impact; a bump gives a small kick
         if drone.ev_crash {
@@ -17695,10 +17783,7 @@ async fn main() {
         let (d_pitch, d_roll, _) = drone.euler();
         let d_yaw = drone.yaw();
         // while crashed, everything drawn of the drone comes from the replay
-        let replay = crash_cam
-            .shot
-            .filter(|_| !menu && !spectate && !drone.finished)
-            .and_then(|(off, lead)| Some((off, crash_cam.pose(lead)?)));
+        let replay = crash_cam.view(!menu && !spectate && !drone.finished);
         let fpv_view = fpv && replay.is_none();
         let shown = replay.map(|(_, p)| p).unwrap_or(ReplayPose {
             t: 0.0,
@@ -19816,7 +19901,17 @@ async fn main() {
 
         // Center-screen Betaflight status & warning alerts (~150% larger, 34px)
         if !menu {
-            if !armed && drone.crash_t <= 0.0 {
+            let hands = if touch::sticks() {
+                down::Hands::Touch
+            } else if PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) {
+                let b = |b: i8| Some(b).filter(|b| *b >= 0);
+                down::Hands::Pad { arm: b(pad_binds.arm), back: b(pad_binds.back), fix: b(pad_binds.repair) }
+            } else {
+                let k = |c: u32| key_name(key_from_code(c));
+                down::Hands::Keys { flip: format!("{} OR {}", k(binds.pitch_up), k(binds.roll_left)), arm: k(binds.arm), back: k(binds.back), fix: "F".into() }
+            };
+            down::draw(&drone, &hands, back_hold.held, drone.price(&gates, &terrain));
+            if !armed && drone.crash_t <= 0.0 && !drone.down.on {
                 let msg = "D I S A R M E D";
                 let tw = measure_text(msg, None, 34, 1.0).width;
                 hud_text(msg, (sw - tw) / 2.0, sh * 0.42, 34.0, WHITE);
@@ -20211,6 +20306,11 @@ async fn main() {
                 64.0,
                 WHITE,
             );
+            if set_after_crash != 0 && mp_client.as_ref().is_some_and(|mp| mp.racing()) {
+                let t = "AFTER A CRASH: REAL IN ONLINE RACES";
+                let w = measure_text(t, None, 22, 1.0).width;
+                hud_text(t, (screen_width() - w) / 2.0, screen_height() / 2.0, 22.0, WHITE);
+            }
         } else if go_flash > 0.0 {
             hud_text(
                 "GO",
@@ -21143,7 +21243,7 @@ async fn main() {
             } else {
                 let open = is_key_down(KeyCode::Tab);
                 json!({
-                    "s": "fly", "guns": guns, "boom": mp_client.is_some() && mp_mode == 2, "armed": drone.armed, "acro": drone.acro,
+                    "s": "fly", "guns": guns, "boom": mp_client.is_some() && mp_mode == 2, "back": drone.may_go_back(), "armed": drone.armed, "acro": drone.acro,
                     "rth": rth != Rth::Off, "fix": drone.damaged || drone.soc < 0.12, "skip": training && !train_done, "blast": blast_cam.is_some(),
                     "mp": mp_client.is_some(), "solo": mp_client.as_ref().is_none_or(|m| m.is_solo()), "rec": recorder.time().is_some(),
                     "replay": set_replay > 0,
@@ -21248,6 +21348,8 @@ async fn main() {
 }
 #[cfg(test)]
 mod geometry_tests;
+#[cfg(test)]
+mod down_tests;
 #[cfg(test)]
 mod phys_tests;
 #[cfg(test)]
@@ -21452,6 +21554,14 @@ mod tests {
         assert!(migrated.contains(&"minimap".to_string()));
         assert!(migrated.contains(&"version".to_string()));
         assert!(!migrated.contains(&"wind".to_string()));
+    }
+
+    #[test]
+    fn older_options_get_real_after_a_crash_and_quick_stays_chosen() {
+        let (o, migrated) = migrate_opts(&mut serde_json::from_str(r#"{"wind":1}"#).unwrap()).unwrap();
+        assert_eq!((down::NAMES[o.after_crash], migrated.contains(&"after_crash".to_string())), ("REAL", true));
+        let (o, _) = migrate_opts(&mut serde_json::from_str(r#"{"after_crash":1}"#).unwrap()).unwrap();
+        assert_eq!(down::NAMES[o.after_crash], "QUICK");
     }
 
     #[test]
@@ -22796,6 +22906,13 @@ mod keybind_tests {
         settle_fire(&mut k, &mut p);
         assert_eq!((k.arm, k.fire), (KeyCode::Space as u32, KeyCode::G as u32));
         assert_eq!((p.arm, p.fire), (5, -1));
+        // the way back to the start moves out of the way like that, too
+        let mut k: KeyBinds = serde_json::from_value(serde_json::json!({ "arm": KeyCode::Backspace as u32 })).unwrap();
+        let mut p: PadBinds = serde_json::from_value(serde_json::json!({ "arm": 4 })).unwrap();
+        assert_eq!((k.back, p.back), (back_def(), 4));
+        settle_fire(&mut k, &mut p);
+        assert_eq!((k.arm, k.back), (back_def(), KeyCode::Delete as u32));
+        assert_eq!((p.arm, p.back), (4, -1));
     }
 
     #[test]
@@ -22851,7 +22968,7 @@ mod keybind_tests {
     #[test]
     fn capture_rows_show_the_current_keys() {
         let rows = bind_rows(&key_binds_defaults(), None);
-        assert_eq!(rows.len(), 15);
+        assert_eq!(rows.len(), 16);
         assert!(rows[14].starts_with("FIRE GUNS") && rows[14].contains("SPACE"), "{}", rows[14]);
         assert!(rows[9].starts_with("ARM / DISARM"), "{}", rows[9]);
         assert!(rows[0].starts_with("PITCH UP"), "{}", rows[0]);
@@ -24941,8 +25058,9 @@ mod realism_collision_rt_tests {
         assert_eq!(pb.restart, -1);
         assert_eq!(pb.repair, -1);
         let rows0 = pad_bind_rows(&pb, None);
-        assert_eq!(rows0.len(), 12);
+        assert_eq!(rows0.len(), 13);
         assert!(rows0[11].contains("BTN 5"), "{}", rows0[11]);
+        assert!(rows0[12].starts_with("BACK TO START") && rows0[12].contains("BTN 4"), "{}", rows0[12]);
         assert!(rows0[6].starts_with("ARM / DISARM"), "{}", rows0[6]);
         assert!(rows0[0].contains("NONE"));
 

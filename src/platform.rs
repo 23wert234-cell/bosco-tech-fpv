@@ -321,6 +321,7 @@ pub fn touch_poll(lost: bool) {
         device: bit(1),
         sticks: bit(2),
         fire: bit(4),
+        back: bit(6),
         glass: bit(5),
         lost,
         free: [v[0], v[1], v[2]],

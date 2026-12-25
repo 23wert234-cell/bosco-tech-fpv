@@ -55,6 +55,8 @@ pub struct State {
     pub glass: bool,
     /// a finger is on the trigger
     pub fire: bool,
+    /// a finger is on START, the way back after a crash
+    pub back: bool,
     /// the controller that was flying has gone
     pub lost: bool,
     /// what the sticks and buttons leave free at the bottom: left, right,
@@ -93,6 +95,10 @@ pub fn glass() -> bool {
 
 pub fn fire() -> bool {
     NOW.with_borrow(|s| s.fire)
+}
+
+pub fn back() -> bool {
+    NOW.with_borrow(|s| s.back)
 }
 
 pub fn lost_pad() -> bool {
