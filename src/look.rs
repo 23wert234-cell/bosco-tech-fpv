@@ -11,10 +11,12 @@ use crate::platform::std;
 #[cfg(test)]
 pub mod check;
 pub mod house;
+pub mod harbor;
 pub mod kit;
 pub mod parts;
 pub mod shade;
 pub mod sport;
+pub mod town;
 pub mod village;
 
 use kit::{Kit, Mat, MATS};
@@ -73,6 +75,17 @@ pub const ALPS: Style = Style {
 pub const VALLEY: Style = Style {
     plants: "plants_alp",
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Props, Mat::Plants, Mat::Rock, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
+    ..YARD
+};
+
+/// Towns by a warm sea: plaster, clay tiles, walls of field stone.
+pub const HARBOR: Style = Style {
+    plants: "plants_alp",
+    swap: &[
+        (Mat::Shingle, ("SOLID", "tiles_c", "tiles_n", [0.40, 0.31, 0.0, 1.0, 0.0, 1.8, 0.4, 0.0])),
+        (Mat::Plaster, ("SOLID;RAIN 4.5", "stucco_c", "plaster_n", [0.38, 0.586, 0.22, 0.90, 0.85, 0.5, 0.4, 0.0])),
+    ],
+    mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Props, Mat::Plants, Mat::Rock, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
     ..YARD
 };
 
@@ -313,6 +326,9 @@ pub fn files(name: &str, style: &Style) -> Vec<String> {
     let names = names(style);
     let mut f: Vec<String> = names.iter().map(|n| format!("{dir}/{n}.jpg")).collect();
     f.push("assets/look/props.dat".into());
+    if name == places::COVE {
+        f.push(format!("data/places/{name}_use.hgt"));
+    }
     f.extend([".hgt", "_wide.hgt", "_far.hgt", ".json", ".jpg", "_wide.jpg", "_land.hgt", "_land.jpg", ".sky", "_light.jpg"].map(|e| format!("data/places/{name}{e}")));
     f
 }

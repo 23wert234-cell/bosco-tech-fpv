@@ -19,6 +19,7 @@ SRC, OUT, WANT = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
 MATS = {
     "stone": ("old_stone_wall", 1024, 0.6, False),
     "shingle": ("roof_slates_02", 1024, 0.6, False),
+    "tiles": ("clay_roof_tiles_02", 1024, 0.6, False),
     "wood": ("wood_planks_grey", 1024, 0.6, True),
     "plaster": ("white_plaster_rough_01", 512, 0.4, True),
 }
@@ -58,6 +59,11 @@ for name in WANT:
         c, m = (np.asarray(Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).resize((size, size), Image.LANCZOS), float) for a in (c, m))
     save(name + "_c", c, 80, 2)
     save(name + "_n", m, 76, 2)
+    if name == "plaster":
+        # for the high fronts of a town: only the grain, no spots one could count
+        a = c[..., 0]
+        far, mid = gaussian_filter(a, 14, mode="wrap"), gaussian_filter(a, 5, mode="wrap")
+        save("stucco_c", np.repeat((a.mean() + (a - far) * 0.8 - (mid - far) * 0.35)[..., None], 3, -1), 86, 2)
     # (for the ground: mean of the squared brightness)
     l = (((c / 255) ** 2) * [0.30, 0.55, 0.15]).sum(-1)
     print(name, "mean", (c.mean((0, 1)) / 255).round(3).tolist(), "squared", round(float(l.mean()), 4), [(OUT / f"{name}_{s}.jpg").stat().st_size // 1000 for s in "cn"], "kB")

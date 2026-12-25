@@ -13,6 +13,7 @@ use std::sync::Arc;
 mod alpine;
 mod arena;
 mod campus;
+mod cove;
 mod etretat;
 mod landwasser;
 mod paris;
@@ -38,8 +39,9 @@ pub const SANTA_MONICA: &str = "SantaMonica";
 pub const PALOS_VERDES: &str = "PalosVerdes";
 pub const ALPINE: &str = "AlpineTarn";
 pub const ARENA: &str = "ValleyStadium";
+pub const COVE: &str = "CoveTown";
 pub const ODER: &str = "OderPowerhouse";
-pub const WORLDS: [&str; 12] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA];
+pub const WORLDS: [&str; 13] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA, COVE];
 
 /// Maps of the modern look: the name of their files, and what they are made of.
 pub fn modern(world: &str) -> Option<(&'static str, &'static look::Style)> {
@@ -47,6 +49,7 @@ pub fn modern(world: &str) -> Option<(&'static str, &'static look::Style)> {
         QUARRY => Some(("Quarry_look", &look::YARD)),
         ALPINE => Some((ALPINE, &look::ALPS)),
         ARENA => Some((ARENA, &look::VALLEY)),
+        COVE => Some((COVE, &look::HARBOR)),
         _ => None,
     }
 }
@@ -1304,7 +1307,8 @@ pub fn plan(world: &str) -> Plan {
         8 => santa_monica::plan(),
         9 => palos_verdes::plan(),
         10 => alpine::plan(),
-        _ => arena::plan(),
+        11 => arena::plan(),
+        _ => cove::plan(),
     }
 }
 
@@ -2259,7 +2263,7 @@ pub fn in_stream(at: Vec3) -> bool {
 /// Open sea around the map.
 pub fn outer_water() -> Vec<Mesh> {
     with(|p| {
-        let Some(l) = p.plan.water.first().filter(|_| matches!(WORLDS[p.kind], ETRETAT | PALOS_VERDES)) else { return Vec::new() };
+        let Some(l) = p.plan.water.first().filter(|_| matches!(WORLDS[p.kind], ETRETAT | PALOS_VERDES | COVE)) else { return Vec::new() };
         let (half, y) = (p.plan.half, l.0.y + l.1.y * 0.5);
         let far = 4950.0;
         let mut m = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
@@ -2422,6 +2426,7 @@ fn courses(world: &str) -> &'static [Course] {
         QUARRY => quarry::COURSES,
         ALPINE => alpine::COURSES,
         ARENA => arena::COURSES,
+        COVE => cove::COURSES,
         PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
         _ => &[],
     }
@@ -2434,6 +2439,7 @@ pub fn routes(world: &str, g: &dyn Fn(f32, f32) -> f32) -> Option<(Vec<route::Ro
     match world {
         ALPINE => Some(alpine::routes(g)),
         ARENA => Some(arena::routes(g)),
+        COVE => Some(cove::routes(g)),
         _ => None,
     }
 }
@@ -2471,6 +2477,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         QUARRY => ([0.33, 0.55, 0.84], [0.60, 0.60, 0.48], [0.66, 0.63, 0.58]),
         ALPINE => ([0.27, 0.50, 0.85], [0.46, 0.58, 0.36], [0.62, 0.61, 0.58]),
         ARENA => ([0.31, 0.54, 0.85], [0.46, 0.56, 0.34], [0.62, 0.61, 0.57]),
+        COVE => ([0.26, 0.52, 0.87], [0.62, 0.55, 0.42], [0.60, 0.54, 0.47]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         PALOS_VERDES => ([0.27, 0.51, 0.86], [0.44, 0.56, 0.32], [0.72, 0.62, 0.46]),
         SANTA_MONICA => ([0.28, 0.52, 0.86], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
@@ -2500,6 +2507,8 @@ pub fn sun(world: &str) -> Option<Vec3> {
         ALPINE => (40.0, -0.66, 0.60),
         // forenoon: light on the seats and the farms
         ARENA => (41.0, 0.78, 0.50),
+        // forenoon: it shines from the sea on the fronts and the great wall
+        COVE => (43.0, 0.80, 0.58),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
         _ => return None,
@@ -2522,6 +2531,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         SANTA_MONICA | PALOS_VERDES => Some((900.0, 13500.0)),
         ALPINE => Some((420.0, 7000.0)),
         ARENA => Some((400.0, 6200.0)),
+        COVE => Some((480.0, 7600.0)),
         _ => None,
     }
 }
@@ -4135,7 +4145,7 @@ mod tests {
             }
             let (_, t, marks, pad, yaw) = enter(w);
             set_active_pad(pad, yaw);
-            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
+            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE || w == COVE { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
             assert_eq!(water_rects(&marks).len(), marks.len(), "{w}: too little blue to count as water");
             assert!(t.h.iter().all(|h| h.is_finite()));
             let p = ACTIVE.with(|a| a.borrow().clone()).unwrap();
@@ -4371,6 +4381,7 @@ mod tests {
                 PALOS_VERDES => palos_verdes::probes(),
                 ALPINE => alpine::probes(),
                 ARENA => arena::probes(),
+                COVE => cove::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {
@@ -4412,7 +4423,7 @@ mod tests {
                     // not on the quays, on the road or between the feet of the tower
                     || (p.kind == 5 && (y < 0.3 || p.plan.shape.dust(a.x, a.y).is_none_or(|d| d < 0.08) || a.distance(vec2(0.0, -150.0)) < 95.0))
                     // (not through halls: only a few points of a round are looked at)
-                    || (p.kind == 3 && (y < 1.0 || p.tris.hit(q + Vec3::Y * 1.2, Vec3::new(b.x, z + 1.2, b.y)).is_some() || p.tris.below(a.x, a.y, 1e6, true).is_some_and(|t| t > y + 0.5)))
+                    || ((p.kind == 3 || WORLDS[p.kind] == COVE) && (y < 1.0 || p.tris.hit(q + Vec3::Y * 1.2, Vec3::new(b.x, z + 1.2, b.y)).is_some() || p.tris.below(a.x, a.y, 1e6, true).is_some_and(|t| t > y + 0.5)))
                     || trees && p.plan.trees.iter().any(|t| vec2(t.0.x, t.0.z).distance(a) < t.1 * 0.7 + 1.0)
             })
         })
@@ -4437,7 +4448,7 @@ mod tests {
                 let small = (12..18).contains(&i) || i >= 24;
                 let found = (0..60_000).find_map(|k| {
                     let k = k as f32 / 60_000.0;
-                    let r = if small { 7.0 + 5.0 * rnd() } else { mix(20.0, 14.0, k) + 22.0 * rnd() * (1.0 - k) };
+                    let r = if small { 7.0 + 5.0 * rnd() } else if w == COVE { mix(13.0, 9.0, k) + 14.0 * rnd() * (1.0 - k).powi(3) } else { mix(20.0, 14.0, k) + 22.0 * rnd() * (1.0 - k) };
                     let c = vec2(pad.x, pad.z) + Vec2::from_angle(rnd() * std::f32::consts::TAU) * (30.0 + (120.0 + 430.0 * k) * rnd());
                     let (c, r) = (c.round(), r.round());
                     let apart = done.iter().all(|d| d.0.distance(c) > if k < 0.5 { 0.8 * (d.1 + r) } else { 12.0 });
@@ -4465,7 +4476,7 @@ mod tests {
             }
             let mut terr = Terrain { h: p.ground.clone() };
             let mut l = spawn_kamikaze_targets(active_pad().0, &terr, 5);
-            let wet = |q: Vec3| p.streams(q) || p.kind == 1 && q.y < 1.0 || p.kind == 3 && q.y < -0.5 || p.kind == 5 && q.y < -5.0;
+            let wet = |q: Vec3| p.streams(q) || p.kind == 1 && q.y < 1.0 || p.kind == 3 && q.y < -0.5 || p.kind == 5 && q.y < -5.0 || w == COVE && q.y < 0.3;
             for _ in 0..600 {
                 step_kamikaze_targets(&mut l, &terr, 0.1);
                 for t in &l {

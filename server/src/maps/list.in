@@ -3,7 +3,7 @@
     ("AlpineTarn", include_bytes!("AlpineTarn.bin")),
     ("DesertLostTemple", include_bytes!("DesertLostTemple.bin")),
     ("WinterMood", include_bytes!("WinterMood.bin")),
-    ("SanCarlo", include_bytes!("SanCarlo.bin")),
+    ("CoveTown", include_bytes!("CoveTown.bin")),
     ("Forges", include_bytes!("Forges.bin")),
     ("ValleyStadium", include_bytes!("ValleyStadium.bin")),
     ("Alizol", include_bytes!("Alizol.bin")),

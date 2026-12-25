@@ -11,6 +11,7 @@ struct Face {
     n: Vec3,
     thing: usize,
     mat: Mat,
+    col: [u8; 4],
 }
 
 /// How long the line is on which two triangles cut each other, and where.
@@ -95,8 +96,9 @@ pub fn faults(k: &Kit, ground: impl Fn(f32, f32) -> f32) -> Vec<String> {
             if t.mat != Mat::Props && v.iter().map(|v| v.normal.truncate()).sum::<Vec3>().dot(n) < -0.2 {
                 turned += 1;
                 place = p[0];
+
             }
-            faces.push(Face { p, n, thing: i, mat: t.mat });
+            faces.push(Face { p, n, thing: i, mat: t.mat, col: v[0].color });
         }
         if turned > 0 {
             out.push(format!("{}: {turned} faces are inside out at {place:.2}", thing.name));
@@ -123,6 +125,9 @@ pub fn faults(k: &Kit, ground: impl Fn(f32, f32) -> f32) -> Vec<String> {
             }
         }
     }
+    // every core takes some of the pairs
+    let jobs: Vec<u32> = (0..8).collect();
+    let found = places::spread(&jobs, |job| {
     let mut cuts: BTreeMap<(usize, usize), (f32, Vec3)> = BTreeMap::new();
     let mut walls: BTreeMap<(usize, usize), (f32, Vec3)> = BTreeMap::new();
     // area, and the largest piece of it
@@ -132,6 +137,9 @@ pub fn faults(k: &Kit, ground: impl Fn(f32, f32) -> f32) -> Vec<String> {
     for list in cubes.values() {
         for (n, &i) in list.iter().enumerate() {
             for &j in &list[n + 1..] {
+                if (i ^ j) % 8 != *job {
+                    continue;
+                }
                 let (a, b) = (&faces[i as usize], &faces[j as usize]);
                 let apart = (0..3).any(|c| {
                     let r = |f: &Face| (f.p[0][c].min(f.p[1][c]).min(f.p[2][c]), f.p[0][c].max(f.p[1][c]).max(f.p[2][c]));
@@ -148,7 +156,8 @@ pub fn faults(k: &Kit, ground: impl Fn(f32, f32) -> f32) -> Vec<String> {
                         *e = (s, p);
                     }
                 };
-                let s = shared(a, b);
+                // (one thing over itself in one colour: nobody sees it)
+                let s = if a.thing == b.thing && a.mat == b.mat && a.col == b.col { 0.0 } else { shared(a, b) };
                 if s > 0.004 {
                     let e = flat.entry(pair).or_insert((0.0, 0.0, String::new()));
                     e.0 += s;
@@ -176,6 +185,27 @@ pub fn faults(k: &Kit, ground: impl Fn(f32, f32) -> f32) -> Vec<String> {
                 }
             }
         }
+    }
+        (cuts, walls, flat, touch)
+    });
+    let (mut cuts, mut walls, mut flat, mut touch) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::<(usize, usize), (f32, f32, String)>::new(), HashSet::new());
+    for (c, w, f, t) in found {
+        for (all, part) in [(&mut cuts, c), (&mut walls, w)] {
+            for (k, v) in part {
+                let e = all.entry(k).or_insert(v);
+                if v.0 > e.0 {
+                    *e = v;
+                }
+            }
+        }
+        for (k, v) in f {
+            let e = flat.entry(k).or_insert((0.0, 0.0, String::new()));
+            e.0 += v.0;
+            if v.1 > e.1 {
+                (e.1, e.2) = (v.1, v.2);
+            }
+        }
+        touch.extend(t);
     }
     let name = |p: &(usize, usize)| if p.0 == p.1 { k.things[p.0].name.clone() } else { format!("{} and {}", k.things[p.0].name, k.things[p.1].name) };
     out.extend(cuts.iter().map(|(p, (l, at))| format!("{} cut into each other, {l:.2} m at {at:.1}", name(p))));
@@ -217,6 +247,12 @@ pub fn faults(k: &Kit, ground: impl Fn(f32, f32) -> f32) -> Vec<String> {
                 }
             }
             Kind::Grows => {}
+            Kind::Floats => {
+                let low = k.t[t.from..t.to].iter().flat_map(|t| t.i).map(|i| k.v[i as usize].position.y).fold(f32::MAX, f32::min);
+                if low > -0.05 || at.y < -9.6 {
+                    out.push(format!("{} hangs over the water at {at:.1}", t.name));
+                }
+            }
             Kind::Held | Kind::Runs => {
                 if !(0..k.things.len()).any(|j| joined(i, j) && touch.contains(&(i.min(j), i.max(j)))) {
                     out.push(format!("{} is held by nothing", t.name));

@@ -37,7 +37,7 @@ const FRAME: [f32; 3] = [0.74, 0.73, 0.70];
 
 /// A wall from 0 to `len` along x that looks to z, with windows let in:
 /// left, right, bottom, top, whether it is a door.
-fn front(k: &mut Kit, len: f32, low: f32, top: &dyn Fn(f32) -> f32, bends: &[(f32, f32)], holes: &[(f32, f32, f32, f32, bool)], trim: [f32; 3], shutter: Option<[f32; 3]>, seed: i32) {
+pub(super) fn front(k: &mut Kit, len: f32, low: f32, top: &dyn Fn(f32) -> f32, bends: &[(f32, f32)], holes: &[(f32, f32, f32, f32, bool)], trim: [f32; 3], shutter: Option<[f32; 3]>, seed: i32) {
     const DEEP: f32 = 0.11;
     let mut xs = vec![0.0, len];
     let mut ys = vec![low];

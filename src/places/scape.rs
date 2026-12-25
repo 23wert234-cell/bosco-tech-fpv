@@ -80,6 +80,8 @@ pub struct Spec {
     pub ways: Vec<Way>,
     /// how far ledges stand out of rock faces, 1: metres
     pub crags: f32,
+    /// how much of that a place gets, 0..1
+    pub crag_at: fn(Vec2) -> f32,
     /// how much steep meadows are trodden into steps, 0..1
     pub treads: f32,
     /// puddles: middle, half sizes, turn
@@ -95,6 +97,8 @@ pub struct Spec {
     pub own: fn(Vec2) -> Option<Own>,
     /// how much lower the ground lies below something built, in metres
     pub dig: fn(Vec2) -> f32,
+    /// the ground is nowhere higher than this
+    pub cap: fn(Vec2) -> f32,
     /// what trees are firs, 0..1
     pub firs: f32,
     pub grass: bool,
@@ -226,6 +230,10 @@ fn crags(g: &mut Ground, s: &Spec) {
         if bare <= 0.0 {
             return h;
         }
+        let bare = bare * (s.crag_at)(vec2(x, z));
+        if bare <= 0.0 {
+            return h;
+        }
         let bed = h + 0.14 * x - 0.20 * z + 4.5 * noise2(x / 37.0, z / 37.0, 61.0) + 1.1 * noise2(x / 7.0, z / 7.0, 62.0);
         let ledge = |thick: f32| {
             let t = bed / thick;
@@ -325,7 +333,8 @@ fn shape(g: &mut Ground, s: &Spec) {
 fn dig(g: &mut Ground, s: &Spec) {
     let n = g.n;
     for k in 0..g.h.len() {
-        g.h[k] -= (s.dig)(vec2(g.lo.x + (k % (n + 1)) as f32 * g.cell, g.lo.y + (k / (n + 1)) as f32 * g.cell));
+        let p = vec2(g.lo.x + (k % (n + 1)) as f32 * g.cell, g.lo.y + (k / (n + 1)) as f32 * g.cell);
+        g.h[k] = (g.h[k] - (s.dig)(p)).min((s.cap)(p));
     }
 }
 
@@ -577,10 +586,10 @@ fn line(r: &Relief, x: f32, z: f32, half: f32, step: f32) -> f32 {
 
 // ---- what lies and grows ----
 
-type Boxes = std::collections::HashMap<(i32, i32), Vec<(Vec3, Vec3)>>;
+pub type Boxes = std::collections::HashMap<(i32, i32), Vec<(Vec3, Vec3)>>;
 
 /// Boxes around everything built, by squares of 8 m.
-fn boxes(k: &Kit) -> Boxes {
+pub fn boxes(k: &Kit) -> Boxes {
     let mut full = Boxes::default();
     let cell = |v: f32| (v / 8.0).floor() as i32;
     for t in k.things.iter().filter(|t| t.kind != Kind::Grows) {
@@ -607,7 +616,7 @@ fn boxes(k: &Kit) -> Boxes {
     full
 }
 
-fn free(full: &Boxes, p: Vec3, r: f32, h: f32) -> bool {
+pub fn free(full: &Boxes, p: Vec3, r: f32, h: f32) -> bool {
     let cell = |v: f32| (v / 8.0).floor() as i32;
     full.get(&(cell(p.x), cell(p.z))).is_none_or(|l| l.iter().all(|(a, b)| p.x < a.x - r || p.x > b.x + r || p.z < a.z - r || p.z > b.z + r || p.y + h < a.y - 0.5 || p.y > b.y + 0.5))
 }

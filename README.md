@@ -43,7 +43,7 @@ or WAV for these clips. Check the mix by ear on both platforms.
 ![All aircraft](docs/drones/all.jpg)
 
 Map data of the real places: © OpenStreetMap contributors (ODbL); Source:
-Federal Office of Topography swisstopo; IGN – LiDAR HD and BD TOPO (Licence Ouverte 2.0);
+Federal Office of Topography swisstopo; IGN – LiDAR HD, BD TOPO and BD ORTHO (Licence Ouverte 2.0);
 © GeoBasis-DE / LGB, dl-de/by-2-0, data changed;
 Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
