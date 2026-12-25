@@ -52,6 +52,10 @@ pub struct Style {
     pub mats: &'static [Mat],
     /// clearer air and fuller colours by day with the light of light.rs
     pub noon: bool,
+    /// slopes of straw, thorny scrub and bare earth, not meadows
+    pub dry: bool,
+    /// close by meadows are drawn blade by blade
+    pub blades: bool,
 }
 
 /// Stone, dirt and meadows, leaf trees.
@@ -62,6 +66,8 @@ pub const YARD: Style = Style {
     swap: &[],
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants],
     noon: true,
+    dry: false,
+    blades: false,
 };
 /// The same with firs.
 pub const ALPS: Style = Style {
@@ -71,10 +77,15 @@ pub const ALPS: Style = Style {
     ..YARD
 };
 
+/// Plaster that aged: spots, stains, mended places, crumbled at the foot.
+const STUCCO: (Mat, Drawn) = (Mat::Plaster, ("SOLID;RAIN 3.0;STUCCO;WEAR 2.0", "stucco_c", "stucco_n", [0.38, 0.586, 0.45, 0.72, 0.85, 0.55, 0.4, 1.5]));
+
 /// Farms and sports grounds: tiles, plaster and boards, ribbed sheets.
 pub const VALLEY: Style = Style {
     plants: "plants_alp",
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Props, Mat::Plants, Mat::Rock, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
+    swap: &[STUCCO],
+    blades: true,
     ..YARD
 };
 
@@ -82,9 +93,10 @@ pub const VALLEY: Style = Style {
 pub const HARBOR: Style = Style {
     plants: "plants_alp",
     swap: &[
-        (Mat::Shingle, ("SOLID", "tiles_c", "tiles_n", [0.40, 0.31, 0.0, 1.0, 0.0, 1.8, 0.4, 0.0])),
-        (Mat::Plaster, ("SOLID;RAIN 4.5", "stucco_c", "plaster_n", [0.38, 0.586, 0.22, 0.90, 0.85, 0.5, 0.4, 0.0])),
+        (Mat::Shingle, ("SOLID;MOSS;WEAR 11.0", "tiles_c", "tiles_n", [0.40, 0.31, 0.0, 1.0, 0.0, 1.8, 0.4, 0.8])),
+        STUCCO,
     ],
+    dry: true,
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Props, Mat::Plants, Mat::Rock, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
     ..YARD
 };
@@ -1003,7 +1015,7 @@ impl Mats {
                 textures: tex.iter().map(|t| t.0.to_string()).collect(),
                 ..Default::default()
             };
-            let set = shader(&format!("{}{}{}{set}", if lit { "LIT;" } else { "" }, if style.noon { "NOON;" } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
+            let set = shader(&format!("{}{}{}{set}", if lit { "LIT;" } else { "" }, if style.noon { if style.dry { "NOON;SCRUB;" } else { "NOON;" } } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
             let (kind, vertex, fragment) = if set.contains("PLANTS") { (crate::light::Kind::LookLeaf, &plants, &*leaf) } else { (crate::light::Kind::Look, &vs, &*set) };
             let new = lit.then(|| crate::light::patch(kind, vertex, fragment));
             let source = new.as_ref().map_or(ShaderSource::Glsl { vertex, fragment }, |n| ShaderSource::Glsl { vertex: &n.0, fragment: &n.1 });

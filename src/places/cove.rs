@@ -156,7 +156,24 @@ fn slopes(c: [f32; 3], steep: f32, p: Vec2) -> (u8, f32) {
 
 /// Nothing grows on what is paved.
 fn own(p: Vec2) -> Option<Own> {
-    (made_of(p) != 0).then_some(Own { kind: GRAVEL, share: 0.0, col: [0.0; 3], much: 0.0, short: true })
+    let kind = made_of(p);
+    let n = |s: f32, k: f32| noise2(p.x / s, p.y / s, k);
+    let own = |kind: u8, col: [f32; 3], much: f32| Some(Own { kind, share: 0.0, col, much, short: true });
+    match kind {
+        0 => None,
+        1 | 2 => {
+            // worn asphalt, mended with fresher one; dust gathers at the edges
+            let mid = [(0.9, 0.0), (-0.9, 0.0), (0.0, 0.9), (0.0, -0.9)].iter().filter(|o| made_of(p + vec2(o.0, o.1)) == kind).count() as f32 / 4.0;
+            let v = 1.0 + 0.10 * n(5.0, 61.0) + 0.07 * n(1.3, 62.0);
+            let fresh = n(6.5, 63.0) > 0.42;
+            let base = if kind == 1 { if fresh { [82.0, 82.0, 83.0] } else { [112.0, 110.0, 106.0] } } else { [142.0, 136.0, 125.0] };
+            let dust = (1.0 - mid) * (0.7 + 0.4 * n(1.1, 64.0));
+            own(ASPHALT, [0, 1, 2].map(|k| mix(base[k] * v, [160.0, 146.0, 122.0][k], dust.clamp(0.0, 1.0))), 0.5)
+        }
+        // lighter and darker stones in bands the storms left
+        3 => { let v = 1.0 + 0.10 * n(1.9, 65.0) + 0.12 * n(7.0, 66.0); own(GRAVEL, [158.0 * v, 148.0 * v, 130.0 * v], 0.4) }
+        _ => own(GRAVEL, [0.0; 3], 0.0),
+    }
 }
 
 /// Rock faces are rough only where nobody built.
@@ -228,6 +245,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
     kit.sheet = 1;
     kit.end();
     streets(&mut kit, &t, &g);
+    prints(&mut kit, &g);
     woods(&mut kit, &g, &d, &s);
     kit.end();
     scene(kit, g, &s)
@@ -471,6 +489,37 @@ fn railway(k: &mut Kit, t: &Town, up: &dyn Fn(f32, f32) -> f32) {
 }
 
 /// What stands in the streets and at the beach, where there is room for it.
+/// Tracks of people on the beach: dents in the small stones.
+fn prints(k: &mut Kit, g: &Ground) {
+    k.thing("prints", Kind::Stands, &["prints", "kayak", "palm", "bench"]);
+    k.solid = false;
+    let ways = [pts(&[(-83.5, -14.0), (-86.0, 10.0), (-86.5, 36.0), (-84.0, 66.0), (-78.0, 92.0)]), pts(&[(-97.0, 20.0), (-88.0, 24.0), (-82.0, 31.0)]), pts(&[(-97.0, 58.0), (-87.0, 55.0), (-80.5, 50.0)]), pts(&[(-94.0, 80.0), (-84.0, 74.0), (-79.0, 62.0)]), pts(&[(-96.0, 2.0), (-88.0, -2.0), (-82.0, 6.0)])];
+    k.fine(1, |k| for (w, way) in ways.iter().enumerate() {
+        for i in 0..if w == 0 { 3 } else { 2 } {
+            let line = resample(way, 0.71);
+            for (n, q) in line.windows(2).enumerate() {
+                let s = (w * 7 + i) as i32 * 1000 + n as i32;
+                let d = (q[1] - q[0]).normalize_or_zero();
+                let o = vec2(-d.y, d.x);
+                let p = q[0] + o * ((n % 2) as f32 * 0.24 - 0.12 + (i as f32 - 0.5) * 1.3 + 0.8 * noise2(n as f32 / 9.0, (w * 3 + i) as f32, 81.0)) + d * 0.1 * dice(s, 1);
+                if made_of(p) != 3 || g.at(p.x, p.y) < 0.25 || dice(s, 2) < 0.12 {
+                    continue;
+                }
+                let at = |a: f32, r: f32| { let (s, c) = a.sin_cos(); let e = p + d * c * 0.16 * r + o * s * 0.07 * r; v3(e.x, g.at(e.x, e.y) + 0.012, e.y) };
+                k.paint(M::Gravel, [0.40, 0.37, 0.32]);
+                let up = g.slope(p.x, p.y);
+                let rim: Vec<u32> = (0..7).map(|i| { let a = -TAU * i as f32 / 7.0; let v = at(a, 1.0); let m = at(a, 0.0); k.vert(v, (up * 1.2 + (m - v).normalize_or_zero()).normalize()) }).collect();
+                k.paint(M::Gravel, [0.23, 0.21, 0.18]);
+                let mid = k.vert(at(0.0, 0.0), up);
+                for i in 0..7 {
+                    k.tri([mid, rim[i], rim[(i + 1) % 7]]);
+                }
+            }
+        }
+    });
+    k.end();
+}
+
 fn streets(k: &mut Kit, t: &Town, g: &Ground) {
     let full = boxes(k);
     let level = |p: Vec2, r: f32| {

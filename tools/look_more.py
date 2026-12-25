@@ -57,13 +57,29 @@ for name in WANT:
         m[..., :2] = 127.5 + (m[..., :2] - m[..., :2].mean((0, 1))) * 3.2
     if size != 1024:
         c, m = (np.asarray(Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).resize((size, size), Image.LANCZOS), float) for a in (c, m))
-    save(name + "_c", c, 80, 2)
-    save(name + "_n", m, 76, 2)
+    # (roofs are never seen from a hand's breadth)
+    save(name + "_c", c, 56 if name == "tiles" else 80, 2)
+    save(name + "_n", m, 54 if name == "tiles" else 76, 2)
     if name == "plaster":
         # for the high fronts of a town: only the grain, no spots one could count
         a = c[..., 0]
         far, mid = gaussian_filter(a, 14, mode="wrap"), gaussian_filter(a, 5, mode="wrap")
-        save("stucco_c", np.repeat((a.mean() + (a - far) * 0.8 - (mid - far) * 0.35)[..., None], 3, -1), 86, 2)
+        grain = a - far
+        # trowel marks all run level and look like courses of bricks from afar:
+        # every direction gets the same share
+        f = np.fft.fft2(grain)
+        u, v = np.meshgrid(np.fft.fftfreq(size) * size, np.fft.fftfreq(size) * size)
+        ring = np.hypot(u, v).round().astype(int)
+        mean = np.sqrt(np.bincount(ring.ravel(), (abs(f) ** 2).ravel()) / np.bincount(ring.ravel()))
+        grain = np.fft.ifft2(f / np.maximum(abs(f), 1e-6) * mean[ring]).real
+        grain *= 9.0 / grain.std()
+        save("stucco_c", np.repeat((a.mean() + grain)[..., None], 3, -1), 72, 2)
+        # its relief, and spots of all sizes in the third channel
+        high = gaussian_filter(grain, 0.8, mode="wrap")
+        dx, dy = (np.roll(high, -1, k) - np.roll(high, 1, k) for k in (1, 0))
+        rng = np.random.default_rng(7)
+        spots = sum(w * (lambda q: q / q.std())(gaussian_filter(rng.standard_normal((size, size)), s, mode="wrap")) for s, w in ((42, 1.0), (19, 0.7), (8, 0.4), (3, 0.22)))
+        save("stucco_n", np.dstack([127.5 - dx * 3.0, 127.5 - dy * 3.0, 153 + 30 * spots / spots.std()]), 68, 2)
     # (for the ground: mean of the squared brightness)
     l = (((c / 255) ** 2) * [0.30, 0.55, 0.15]).sum(-1)
     print(name, "mean", (c.mean((0, 1)) / 255).round(3).tolist(), "squared", round(float(l.mean()), 4), [(OUT / f"{name}_{s}.jpg").stat().st_size // 1000 for s in "cn"], "kB")

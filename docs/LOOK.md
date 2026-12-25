@@ -24,6 +24,14 @@ shapes, things built in detail. Quarry Valley (`QuarryWorks`), Alpine Ride
   roofs, windows and balconies, fences, boats.
 - `src/places/scape.rs`: ground, crags, paths, puddles, woods, grass and boulders
   of maps made from survey data; `src/places/alpine.rs`: the first of them.
+- Meadows and dry slopes near the camera are drawn blade by blade (`tussock` in
+  `src/look/parts.rs`), further off as cards (`herb`). A style with `dry` grows
+  straw, low bushes, weeds along walls and stones instead of a meadow (`scrub` in
+  `src/places/scape.rs`); its bushes are in the colour of the ground too, so a
+  slope looks the same before they are drawn.
+- Old plaster (`STUCCO`) has a grain without any direction, spots, places mended
+  in another tone and a foot that crumbles; what runs off sills and eaves is in
+  `stains` of `src/look/town.rs`.
 - `src/look/town.rs`, `src/look/harbor.rs`: streets of a southern town (plaster fronts,
   shops, balconies, tiled roofs, walls against the slope), and what stands at the
   water (boats, pontoons, palms, the wall with its vaults, bridges).

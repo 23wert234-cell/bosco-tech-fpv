@@ -188,7 +188,7 @@ pub fn palm(k: &mut Kit, foot: Vec3, h: f32, seed: i32) {
     k.place(foot, r(1) * TAU);
     let lean = 0.05 * h * r(2);
     let mid = |y: f32| v3(lean * (y / h).powi(2), y, 0.0);
-    k.paint(Mat::Rock, [0.22, 0.28, 0.36]);
+    k.paint(Mat::Rock, [0.33, 0.36, 0.40]);
     let n = (h / 0.55) as i32;
     for i in 0..n {
         let (a, b) = (h * i as f32 / n as f32, h * (i + 1) as f32 / n as f32);

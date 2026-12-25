@@ -102,6 +102,49 @@ fn awning(k: &mut Kit, a: f32, b: f32, y: f32, out: f32, col: [f32; 3]) {
     k.sharp = false;
 }
 
+/// Where the rain runs off the ends of a sill or over the eaves the plaster
+/// is darker: it fades into the wall, whose material it has.
+fn stains(k: &mut Kit, len: f32, holes: &[(f32, f32, f32, f32, bool)], top: &dyn Fn(f32) -> f32, seed: i32) {
+    let col = k.col;
+    let r = |i: i32| dice(seed, i);
+    let mut marks: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
+    for (i, h) in holes.iter().enumerate().filter(|h| !h.1 .4) {
+        let q = i as i32 * 8;
+        for (e, x) in [h.0 - 0.02, h.1 + 0.02, (h.0 + h.1) * 0.5].into_iter().enumerate() {
+            let e = e as i32;
+            if r(q + e) < 0.75 {
+                marks.push((x, h.2 - 0.07, 0.07 + 0.13 * r(q + 3 + e), 0.35 + 1.0 * r(q + 90 + e), 0.60 + 0.25 * r(q + 6 + e)));
+            }
+        }
+    }
+    for i in 0..(len / 1.7) as i32 {
+        let x = 0.3 + (len - 0.6) * r(700 + i);
+        marks.push((x, top(x) - 0.27, 0.10 + 0.22 * r(720 + i), 0.5 + 1.3 * r(740 + i), 0.66 + 0.2 * r(760 + i)));
+    }
+    let mut done: Vec<[f32; 4]> = Vec::new();
+    k.fine(1, |k| for (x, y, w, l, dark) in marks {
+        // (not over another window)
+        let low = holes.iter().filter(|h| x + w > h.0 - 0.02 && x - w < h.1 + 0.02 && h.3 < y).map(|h| h.3 + 0.03).fold(y - l, f32::max);
+        if x - w < 0.05 || x + w > len - 0.05 || y - low < 0.3 || holes.iter().any(|h| x + w > h.0 && x - w < h.1 && h.2 < y - 0.08 && h.3 > y - 0.08) {
+            continue;
+        }
+        // nor over each other
+        if done.iter().any(|d| x + w > d[0] && x - w < d[1] && y > d[2] && low < d[3]) {
+            continue;
+        }
+        done.push([x - w, x + w, low, y]);
+        let z = 0.007;
+        k.paint(Mat::Plaster, col);
+        let rim = [v3(x - w, y, z), v3(x - w * 0.7, y - (y - low) * 0.5, z), v3(x, low, z), v3(x + w * 0.7, y - (y - low) * 0.5, z), v3(x + w, y, z)].map(|p| k.vert(p, Vec3::Z));
+        k.paint(Mat::Plaster, col.map(|c| c * dark));
+        let mid = k.vert(v3(x, y, z), Vec3::Z);
+        for e in rim.windows(2) {
+            k.tri([mid, e[0], e[1]]);
+        }
+    });
+    k.paint(Mat::Plaster, col);
+}
+
 struct Wear {
     plaster: [f32; 3],
     base: [f32; 3],
@@ -123,7 +166,8 @@ fn wear(of: i32, used: u8) -> Wear {
         trim: if r(5) < 0.5 { WHITE } else { p.map(|c| (c * 1.12).min(0.76)) },
         shutter: [[0.16, 0.28, 0.33], [0.20, 0.31, 0.22], [0.31, 0.19, 0.12], [0.42, 0.47, 0.47], [0.62, 0.61, 0.57], [0.17, 0.24, 0.40], [0.38, 0.16, 0.12]][(r(6) * 6.99) as usize],
         cloth: [[0.50, 0.12, 0.10], [0.13, 0.26, 0.42], [0.62, 0.42, 0.12], [0.16, 0.33, 0.24]][(r(7) * 3.99) as usize],
-        tiles: [0.27 * t, (0.31 + 0.03 * r(8)) * t, (0.40 + 0.08 * r(8)) * t],
+        // from fresh to bleached to brown
+        tiles: { let (u, o) = (0.80 + 0.45 * r(3), r(9)); [0.28 * u, (0.30 + 0.035 * r(8) + 0.02 * o) * u, (0.37 + 0.06 * r(8) + 0.05 * o * o) * u] },
     }
 }
 
@@ -232,6 +276,10 @@ pub fn build(k: &mut Kit, h: &Home, g: High, seed: i32, near: bool) {
             if near {
                 // shop windows have no shutters
                 front(k, len, low, &line, t, &holes, c.trim, shut, seed + i as i32);
+                // (where a neighbour's gate or shutter lies in the same plane)
+                if ![4, 12, 459, 460].contains(&seed) {
+                    stains(k, len, &holes, &line, seed * 7 + i as i32);
+                }
             } else {
                 front(k, len, low, &line, t, &[], c.trim, None, seed);
                 k.sharp = true;
