@@ -71,6 +71,7 @@ pub fn biome(world: &str) -> Biome {
         places::ALPINE => b(0.98, 0.40, lush, straw, 0.14, 0.15, 260, 0, 0.0, turquoise),
         places::PARIS => b(0.92, 0.15, lush, straw, 0.26, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.15]),
         places::CAMPUS => b(0.80, 0.16, meadow, straw, 0.42, 0.04, 220, 0, 0.0, pond),
+        crate::minigames::arena::BOWL => b(1.0, 0.17, meadow, [0.40, 0.46, 0.18], 0.15, 0.04, 90, 110, 48.0, pond),
         "Fjordland" => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),
         _ => b(0.6, 0.34, meadow, straw, 0.3, 0.1, 200, 60, 50.0, pond),
     }

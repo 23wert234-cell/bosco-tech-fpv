@@ -30,6 +30,7 @@ turns. Rules use the arena's own coordinates: middle at the origin, ground at 0,
   free; `AREAS` in `src/places/campus.rs` has five such places.
 - `on_map: false`: level land of its own with sky, soil and plants of `map`; what stands
   on it is built in `src/minigames/arena.rs` for each kind of `field`.
+  `map` can also be a land that is no map, like `BOWL`, so it stays when a map goes.
 - Clients draw what they have in this table, so a new place needs an update of game and
   server. An older game doesn't know its name, so update both together.
 - Then `cargo test --release minigames` (free starts, nets, whole games with bots) and a

@@ -88,6 +88,9 @@ const fn jump(s: f32, h: f32, top: f32) -> Jump {
     Jump { s, up: 3.4 * h, top, down: 5.0 * h, h }
 }
 
+/// Not a map to fly on: the green land around the cage.
+pub const BOWL: &str = "GreenBowl";
+
 /// To add a place: one more entry. A game with several of them takes the
 /// next one each time it is voted for.
 pub static ARENAS: [Arena; 6] = [
@@ -106,7 +109,7 @@ pub static ARENAS: [Arena; 6] = [
     Arena {
         name: "TheCage",
         game: BALL,
-        map: "Stadium",
+        map: BOWL,
         on_map: false,
         dress: true,
         at: [0.0; 3],

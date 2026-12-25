@@ -3,6 +3,7 @@
 use super::super::*;
 use super::geo::*;
 use super::rules::{arena::*, film};
+pub use super::rules::arena::BOWL;
 use ::std::cell::{Cell, RefCell};
 
 /// squares of 1 m where nothing grows
