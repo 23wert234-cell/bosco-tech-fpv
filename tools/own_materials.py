@@ -10,7 +10,7 @@ rng = np.random.default_rng(9701)
 # Palette targets in sRGB, relief contrast, base aggregate.
 materials = {
     'ironmine': ((78,80,69),21,'gravel'), 'cement': ((130,128,134),16,'concrete'),
-    'alpine': ((72,70,33),18,'turf'), 'luminy': ((126,89,52),22,'gravel'),
+    'alpine': ((72,70,33),18,'turf'),
     'megabando': ((49,72,15),16,'turf'), 'specialbeef': ((134,168,68),24,'turf'),
     'odertwins': ((110,110,105),20,'gravel'), 'desert': ((96,69,47),12,'rock'),
     'chinacourse': ((144,145,142),19,'concrete'), 'stadium': ((133,124,89),19,'turf'),

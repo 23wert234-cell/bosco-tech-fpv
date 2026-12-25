@@ -73,7 +73,7 @@ fn path(world: &str) -> Option<String> {
     plain.then(|| format!("assets/previews/{world}.jpg"))
 }
 
-fn read(path: &str) -> Option<Image> {
+pub fn read(path: &str) -> Option<Image> {
     let (w, h, bytes) = jpeg::decode(&std::fs::read(path).ok()?)?;
     Some(Image { width: w.try_into().ok()?, height: h.try_into().ok()?, bytes })
 }
@@ -266,10 +266,10 @@ mod tests {
     fn removed_maps_leave_a_gap() {
         let worlds: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
         let name = |n: usize| worlds[row(&n.to_string())].world.as_str();
-        let numbers = [(0, "QuarryValley"), (7, "Alizol"), (9, "CementFactory"), (14, "IronMine"), (16, "ParisSeine"), (19, "SpecialBeef"), (22, "BlockWorld"), (25, "Petra")];
+        let numbers = [(0, "QuarryWorks"), (7, "Alizol"), (9, "CementFactory"), (14, "IronMine"), (16, "ParisSeine"), (19, "SpecialBeef"), (22, "BlockWorld"), (25, "Petra")];
         assert!(numbers.iter().all(|&(n, w)| name(n) == w && worlds[row(w)].world == w));
         for (n, w) in REMOVED {
-            assert_eq!(name(n), "QuarryValley");
+            assert_eq!(name(n), "QuarryWorks");
             assert!(gone(w).is_some() && !crate::local::MAPS.contains(&w) && worlds.iter().all(|e| e.world != w));
             assert!(!std::path::Path::new(&path(w).unwrap()).exists());
         }

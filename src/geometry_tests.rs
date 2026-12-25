@@ -43,7 +43,9 @@ fn line(name: &str, course: &str) -> String {
 
 #[test]
 fn geometry_of_every_map_is_unchanged() {
-    let ws: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    // those that were made anew can still be flown, to compare
+    let mut ws = old_worlds();
+    ws.extend(world_list());
     // the map being built is a thread's own
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut now: Vec<(usize, String)> = std::thread::scope(|s| {

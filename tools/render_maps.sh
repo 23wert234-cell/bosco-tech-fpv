@@ -15,8 +15,6 @@ bin=${BIN:-$root/target/release/bosco-tech-fpv}
 # looks at x,height,z: metres from the start pad, heights above the ground there
 view() {
     case $1 in
-    QuarryValley) echo "1 100,42,-110,-10,8,0" ;;
-    AlpineRide) echo "1 -110,55,110,0,25,-20" ;;
     DesertLostTemple) echo "1 1440,45,110,1582,34,20" ;;
     WinterMood) echo "1 -110,45,-110,0,8,0" ;;
     SanCarlo) echo "1 -130,45,-130,0,5,0" ;;
@@ -24,7 +22,7 @@ view() {
     Stadium) echo "0 40,14,45,-40,3,-20" ;;
     Alizol) echo "1 110,40,-110,0,5,0" ;;
     CementFactory) echo "1 -85,32,-60,0,4,10" ;;
-    Luminy) echo "1 -70,30,80,0,4,0" ;;
+    PalosVerdes) echo "1 =-620,120,380,-250,50,-60" ;;
     MegaBando) echo "1 330,55,-90,150,5,80" ;;
     ChinaRace) echo "0 70,30,-60,-40,3,30" ;;
     IronMine) echo "1 -70,30,-70,0,8,10" ;;
@@ -36,8 +34,11 @@ view() {
     Etretat) echo "1 =-75,45,-600,20,22,-360" ;;
     RudersdorfWorks) echo "1 =-75,30,125,8,12,-10" ;;
     OderPowerhouse) echo "1 =78,34,92,0,24,-4" ;;
+    SantaMonica) echo "1 =-150,46,215,10,-4,20" ;;
     ParisSeine) echo "1 =-185,62,190,10,118,-150" ;;
     Petra) echo "1 =-264,52,119,-287,58.5,127.6" ;;
+    QuarryWorks) echo "1 =-30,46,60,190,-20,-60" ;;
+    AlpineTarn) echo "1 =-42,34,62,62,40,-120" ;;
     CollegeCampus) echo "1 =-95,34,-10,-10,6,-110" ;;
     *) echo "1 60,30,90,0,5,-20" ;;
     esac

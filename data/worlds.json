@@ -1,100 +1,107 @@
 [
  {
-  "world": "QuarryValley",
+  "world": "QuarryWorks",
   "races": [
-   "LittleCorridor",
-   "QuarryMaster",
-   "SimpleLine",
-   "TheTour",
-   "TurnFactory"
+   "WorksTour",
+   "PlantSprint",
+   "HillClimb",
+   "RailAndRoad",
+   "ValleyLoop"
   ],
   "challenges": [
-   "AroundAndDown",
-   "CloseToGround",
-   "EasyDiveFactory",
-   "LittleSewerVisit",
-   "MetalCorridor",
-   "QuarryCliffs",
-   "QuarryGap",
-   "QuarryTour",
-   "SharpTurn",
-   "SiloGap",
-   "StarterSlope",
-   "TowersOpenings",
-   "TyreCorridor",
-   "tightDrop"
+   "BeltLimbo",
+   "ConveyorClimb",
+   "FirstShift",
+   "GoodsYard",
+   "HallHopper",
+   "HeapHop",
+   "LorryRoad",
+   "ParkingLot",
+   "RailSlalom",
+   "RockFaceRun",
+   "RoundTrip",
+   "TowerSpin",
+   "TunnelRun",
+   "YardSlalom"
   ],
   "spots": [
-   "Spots_QV_QuarryFactory",
-   "Spots_QV_QuarryMountain",
-   "Spots_QV_QuarryStorage",
-   "Spots_QV_VillagesValley"
+   "Spots_QW_Plant",
+   "Spots_QW_Hillside",
+   "Spots_QW_RockFace",
+   "Spots_QW_Village"
   ],
   "challenge_targets": {
-   "AroundAndDown": 41.5,
-   "CloseToGround": 47.5,
-   "EasyDiveFactory": 51.5,
-   "LittleSewerVisit": 53,
-   "MetalCorridor": 50,
-   "QuarryCliffs": 52,
-   "QuarryGap": 36.5,
-   "QuarryTour": 38.5,
-   "SharpTurn": 41,
-   "SiloGap": 37,
-   "StarterSlope": 48.5,
-   "TowersOpenings": 54,
-   "TyreCorridor": 37.5,
-   "tightDrop": 54
+   "BeltLimbo": 52,
+   "ConveyorClimb": 79,
+   "FirstShift": 35.5,
+   "GoodsYard": 74.5,
+   "HallHopper": 72,
+   "HeapHop": 57.5,
+   "LorryRoad": 88,
+   "ParkingLot": 86,
+   "RailSlalom": 84,
+   "RockFaceRun": 121,
+   "RoundTrip": 85.5,
+   "TowerSpin": 62.5,
+   "TunnelRun": 77,
+   "YardSlalom": 70.5
+  },
+  "race_laps": {
+   "HillClimb": 157,
+   "PlantSprint": 68,
+   "RailAndRoad": 124,
+   "ValleyLoop": 148.5,
+   "WorksTour": 94
   }
  },
  {
-  "world": "AlpineRide",
+  "world": "AlpineTarn",
   "races": [
-   "EdgeWay",
-   "LakeScrapper",
-   "StartingLine",
-   "TopRun",
-   "castleDive",
-   "lakeRuins"
+   "TarnCircuit",
+   "RidgeAndShore",
+   "CastleKeys",
+   "MeadowSprint",
+   "HighTrail",
+   "FarShore"
   ],
   "challenges": [
-   "AlpineRuinsCrissCross",
-   "DiveIt",
-   "EagleTower",
-   "EagleWindows",
-   "EasyExplore",
-   "GroundHugging",
-   "RuinedCastleDrop",
-   "RuinsPowerLoop",
-   "RuinsSimple",
-   "SlalomValley",
-   "SpeedTest",
-   "ThroughRockAndTrees",
-   "castleTour",
-   "ruinsPlank"
+   "ArchHopper",
+   "BarnStorm",
+   "BoatLanding",
+   "OuterWard",
+   "ChapelRound",
+   "CliffHanger",
+   "FirstLight",
+   "ForestLane",
+   "HamletSlalom",
+   "KeepSpiral",
+   "LakeSkimmer",
+   "HighPasture",
+   "ShoreTower",
+   "YardLoop"
   ],
   "spots": [
-   "Spots_AR_CastleInTheClouds",
-   "Spots_AR_ChapelRuins",
-   "Spots_AR_LakeSideRuins",
-   "Spots_AR_RuinsCastle",
-   "Spots_AR_RuinsTopLake"
+   "Spots_AT_Castle",
+   "Spots_AT_Hamlet",
+   "Spots_AT_Chapel",
+   "Spots_AT_ShoreTower",
+   "Spots_AT_Scree"
   ],
   "challenge_targets": {
-   "AlpineRuinsCrissCross": 41.5,
-   "DiveIt": 57,
-   "EagleTower": 42,
-   "EagleWindows": 54,
-   "EasyExplore": 47,
-   "GroundHugging": 50.5,
-   "RuinedCastleDrop": 51.5,
-   "RuinsPowerLoop": 49.5,
-   "RuinsSimple": 43,
-   "SlalomValley": 44,
-   "SpeedTest": 42,
-   "ThroughRockAndTrees": 54.5,
-   "castleTour": 59.5,
-   "ruinsPlank": 42
+   "ArchHopper": 93.5,
+   "BarnStorm": 70.5,
+   "BoatLanding": 96,
+   "OuterWard": 75.5,
+   "ChapelRound": 77.5,
+   "CliffHanger": 66.5,
+   "FirstLight": 58,
+   "ForestLane": 64.5,
+   "HamletSlalom": 52,
+   "KeepSpiral": 142.5,
+   "LakeSkimmer": 112.5,
+   "HighPasture": 124,
+   "ShoreTower": 107,
+   "YardLoop": 86
   }
  },
  {
@@ -281,10 +288,12 @@
   "challenge_targets": {}
  },
  {
-  "world": "Luminy",
+  "world": "PalosVerdes",
   "races": [
-   "JustKeepFlying",
-   "Luminy"
+   "PalosVerdes_Fairways",
+   "PalosVerdes_CliffDive",
+   "PalosVerdes_Hillside",
+   "PalosVerdes_OceanSweep"
   ],
   "challenges": [],
   "spots": [],
@@ -411,6 +420,18 @@
   "world": "CollegeCampus",
   "races": [
    "CollegeCampus_Loop"
+  ],
+  "challenges": [],
+  "spots": [],
+  "challenge_targets": {}
+ },
+ {
+  "world": "SantaMonica",
+  "races": [
+   "SantaMonica_CampusRun",
+   "SantaMonica_DecksAndPools",
+   "SantaMonica_PalmStreets",
+   "SantaMonica_BigLoop"
   ],
   "challenges": [],
   "spots": [],

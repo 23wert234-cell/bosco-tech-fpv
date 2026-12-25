@@ -1,9 +1,11 @@
 # Real places
 
-Seven maps are real places, rebuilt from open survey data at true scale: one
-unit is one metre. They are ordinary worlds with race courses and freestyle.
-Three stand near the end of the map list; Rüdersdorf, Paris and OderTwins took the
-place of the old maps of those names, and Bosco Tech is the first map of quick
+Nine maps are real places, rebuilt from open survey data at true scale: one
+unit is one metre. Quarry Valley and Alpine Ride stand on real ground too, but
+what is built there is made up. They are ordinary worlds with race courses and freestyle.
+Santa Monica and three others stand near the end of the map list; Quarry Valley,
+Alpine Ride, Rüdersdorf, Paris and OderTwins took the place of the old maps of
+those names, Palos Verdes Cliffs that of Luminy, and Bosco Tech is the first map of quick
 races. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
 
@@ -103,6 +105,61 @@ its axes.
   and under the silos, for small and nimble craft; Quarry Dive goes round the chimneys and
   down into the quarry, and suits planes.
 
+## Quarry Valley
+
+![Quarry Valley](worlds/quarry.jpg)
+
+1 x 1 km of a stone quarry at the foot of a mountain, with the gravel works, the
+trading estate beside it and a motorway on pillars; around it 2.5 km of fields and
+hills and 29 km of mountains. The ground is that of a real place (quarry at Arvel
+near Villeneuve, Switzerland), but the works are made up: it is not meant to be a
+likeness of the firm there, and shows no names. 378 m above the sea is height 0.
+
+- From data: relief (swissALTI3D and laser points of swissSURFACE3D, 0.5 to 1 m;
+  Copernicus GLO-30 further off), colour of the ground (SWISSIMAGE, shadows and
+  what stands there taken out), houses with their roofs (swissBUILDINGS3D),
+  trees with their place and height (laser points), line of rails and motorway.
+- Made up: belts, screens, halls that can be flown through, wagons, lorries,
+  machines, the lorries' tunnel, fronts of the houses, parked cars, lamps.
+- The survey sees rock as a smooth slope; ledges and gullies up to 3 m deep are
+  added (`crags` in `src/places/quarry.rs`).
+- Simplified: leaves let machines through, only trunks are solid, and trees do not
+  break in KAMIKAZE. No people, brands or signs.
+- Courses: Works Tour (through two halls), Plant Sprint, Hill Climb (up the hill
+  and back through the tunnel), Rail And Road (along the rails and under the
+  motorway), Valley Loop (wide, suits planes), and 14 challenges. The
+  demo pilot flies them all in the test `the_quarry_can_be_flown`.
+- It took the place of an older Quarry Valley under the same name and number.
+  Records and ghosts of the two are kept apart.
+
+## Alpine Ride
+
+![Alpine Ride](worlds/alpine.jpg)
+
+1 x 1 km around a small mountain lake with a rock over its shore, 2.5 km of slopes
+and 29 km of mountains around it. The ground is that of a real place in the western
+Alps of Switzerland, looked up beforehand for reserves and flying limits; what is
+built there is made up, and the game does not say it is that place. 1837 m above
+the sea is height 0.
+
+- From data: relief (swissALTI3D, 0.5 m), trees with place and height (the surface
+  model of swissSURFACE3D), colour of the ground (SWISSIMAGE, shadows taken out),
+  shore of the lake; Copernicus GLO-30 further off.
+- Made up: the ruined castle on the rock with gate, keep and hall, the hamlet with
+  chalets and barns, the chapel, the jetty with its boats, the broken tower by the
+  shore, walls, fences, boulders. No people, brands or signs.
+- Added to the ground: ledges in the rock (`crags`), the steps cattle tread into
+  steep meadows (`treads`), washed stones along the lake (`src/places/scape.rs`).
+- Simplified: leaves let machines through, only trunks are solid; the lake is level.
+- Courses: Tarn Circuit (round the lake and through the tower), Ridge And Shore
+  (through the castle), Castle Keys (doors and windows of the castle), Meadow
+  Sprint (through a barn), High Trail and Far Shore (wide, suit planes), and 14
+  challenges. `src/places/route.rs` finds the way between the places a course
+  is to pass and sets the gates; the demo pilot flies them all in the test
+  `new_maps_can_be_flown`.
+- It took the place of an older Alpine Ride under the same name and number.
+  Records and ghosts of the two are kept apart.
+
 ## OderTwins: Vogelsang power station, Germany
 
 ![OderTwins](worlds/odertwins.jpg)
@@ -175,6 +232,90 @@ park runs along its axis; the tower stands at x 0, z -150.
   floor; Seine Bridges runs along the river and under three bridges; Champ De
   Mars is fast and wide and suits planes; Rooftops goes down the
   streets beside the park and back over the zinc roofs.
+
+## Santa Monica, California
+
+![Santa Monica](worlds/santamonica.jpg)
+
+1.7 x 1.7 km of Santa Monica around Santa Monica College, between Pico
+Boulevard and Pearl Street: the campus with its halls, sports field, pools and two
+parking decks, the low houses and avenues around it, and the freeway in its cut
+to the north. x runs along Pico Boulevard to the north-east; the sports field,
+45.6 m above the sea, is height 0. The map is not made, checked or endorsed by the college or
+the city.
+
+Flying drones there in reality is restricted: the area lies in the controlled
+airspace of Santa Monica Airport, and the college asks for written permission
+on its grounds.
+
+The map is for racing and freestyle: votes, menus and servers don't offer it
+for Kamikaze or Dogfight.
+
+- Measured in the laser survey of 2023: ground (1 m, sampled at 4 m); outline,
+  height and roof shape of every building; place, height and width of trees and
+  palms (crowns wider than high are drawn a little narrower); the levels, light
+  wells and solar roofs of the campus; stand and floodlight masts.
+- Measured in the aerial photo of 2024, in colour and infrared: colour of the roofs,
+  what the ground is covered with (lawns, beds, light paving, asphalt), place and width of
+  the streets, pools, lines of the sports field, waterline and beach. The shadows in
+  the photo were worked out from the heights and left out.
+- Measured in the survey of 2016: houses and trees outside of the map, down to
+  the beach.
+- Estimated: all fronts. No picture of them was used, so glass, clay tiles, concrete,
+  plaster, windows, entrances, sun shades, stair towers, porches and balconies are drawn to fit
+  the height and kind of a building and don't show the real ones. The
+  same goes for floors and columns of the parking decks, girders below the stand,
+  thickness and piers of the bridges, street lights, parked cars, road lines, the kinds of trees, and what stands on the pier.
+- Beside the curved house was a building site in 2024; the walks and beds there are made up.
+- Left out: names, lettering, logos, signs, people, house numbers, what is inside
+  of buildings.
+- The ocean lies 2.5 km to the south-west and 45 m lower. From the ground
+  houses and trees hide it; from about 30 m above the field it is a blue strip on
+  the horizon, with the beach and the pier before it at their true places. The haze over the water is
+  drawn thinner than over the land, so one can see it. The mountains in the north reach 2 to 3 degrees above the horizon. Beyond
+  4 km the country is drawn nearer and smaller by the same share, so from the middle
+  of the map it looks as high and as wide as it is.
+- Courses: Campus Run between the halls, Decks and Pools over the
+  upper parking deck and around the stadium, Palm Streets along Pico Boulevard and down into the
+  cut of the freeway, under one of its bridges, and Big Loop, a wide round that suits planes.
+
+## Palos Verdes Cliffs, California
+
+![Palos Verdes Cliffs](worlds/palosverdes.jpg)
+
+1.7 x 1.7 km of the coast at Rancho Palos Verdes: a public golf course on the
+terraces above the ocean, its clubhouse, ponds and trails, the cliffs and the
+beach below, and the streets on the hillside behind. x runs east, z south;
+height 0 is the water as the survey has it. The map is not made, checked or endorsed by the
+course, its owners or the city.
+
+Flying drones there in reality: the city allows it in only two places in its parks, with a
+permit, and on private land only if the owner agrees
+([City of Rancho Palos Verdes](https://www.rpvca.gov/1319/Drones)); neither place is on this map.
+
+The map is for racing and freestyle: votes, menus and servers don't offer it
+for Kamikaze or Dogfight. It took the place of Luminy, whose data is gone from the
+game; saved settings and links with the old name lead here, records are kept apart.
+
+- Measured in the laser survey of 2023: ground (1 m, sampled at 3 m); outline, height and
+  roof shape of the houses, taken apart into rectangles; the roofs of the clubhouse, read off by hand to
+  about half a metre; place, height and width of trees and palms.
+- Measured in the aerial photo of 2024, in colour and infrared: greens, fairways, rough,
+  bunkers, ponds, asphalt, bare earth, colour of the roofs. Told apart by a program, so a
+  small bunker can be missing. Cart paths and trails, the drive, car parks, terrace and lawns at
+  the clubhouse were traced by hand on the same photo.
+- Measured in the survey of 2016: houses and trees outside of the map.
+- Estimated: all fronts, arcades, windows and doors of the clubhouse, how far its roofs stand
+  out, chimneys, the paving, tables, lamps, hedges, palms and flowers around it, which windows are lit at night, the width of the paths
+  (2.7 m), the strips of semi-rough and the collars of the greens, cars on the car parks, where on a green the flag stands, the stripes the mowers leave, layers and colours of the
+  cliffs, depth of the ponds and the sea floor, the breakers, the kinds of plants.
+- Changed: the graded, empty land beside the drive is shown as meadow.
+- Left out: names, lettering, logos, big flags, signs, people, golf carts, nets, fences,
+  what is inside of buildings.
+- Beyond 4 km the country is drawn nearer and smaller by the same share.
+- Courses: Fairways from the first tee to the ponds and home, Cliff Dive over
+  the edge and along the beach, Hillside up through the streets, and Ocean Sweep, a wide
+  round over course and water that suits planes.
 
 ## Bosco Tech
 
@@ -258,7 +399,7 @@ used; the names of the places come from public news of the game they were in.
 | Rudersdorf (done) | former chemical works at Rüdersdorf near Berlin, 52.484 N 13.790 E | named in the news, photos | LGB Brandenburg: 1 m ground, surface model, laser points, LoD2, aerial photo (dl-de/by-2-0) | certain |
 | Paris (done) | Eiffel Tower and Champ de Mars, 48.858 N 2.295 E | named in the news; old courses "eiffelDive" and "roadToEiffel" | IGN LiDAR HD, BD TOPO | certain |
 | OderTwins (done) | Vogelsang power station near Eisenhüttenstadt, 52.168 N 14.701 E | two 100 m chimneys by the Oder; no source uses the name | LGB Brandenburg: as above | probable |
-| Luminy | Luminy in Marseille; the new map shows the Calanques beside it | named in the news | IGN LiDAR HD, BD TOPO | certain |
+| Luminy (replaced by Palos Verdes Cliffs) | Luminy in Marseille | named in the news | IGN LiDAR HD, BD TOPO | certain |
 | SanCarlo | announced as an invented town on a Mediterranean island | no evidence for one real place | - | none |
 
 ## Sources and licences
@@ -266,22 +407,27 @@ used; the names of the places come from public news of the game they were in.
 | Data | Used for | Licence | Credit |
 | --- | --- | --- | --- |
 | swissALTI3D, swisstopo | relief of Landwasser | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | Source: Federal Office of Topography swisstopo |
+| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swissBUILDINGS3D, swisstopo | relief, trees, colour of the ground, houses, rails and motorway of Quarry Valley; relief, trees and colour of the ground of Alpine Ride | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo |
 | LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat; relief, tower, roofs and trees of Paris | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
 | BD TOPO, IGN | houses and waters of Paris | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps (but not Paris), relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
-| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
-| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
+| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley and Alpine Ride | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs | public domain | Data courtesy of the U.S. Geological Survey |
+| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs | public domain | Data courtesy of the U.S. Geological Survey; USDA |
+| TIGER/Line, U.S. Census Bureau | course of the streets of Santa Monica and Palos Verdes Cliffs | public domain | U.S. Census Bureau, TIGER/Line |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 
 The `.json` files in `data/places/` are databases derived from OpenStreetMap
-and are available under the ODbL 1.0 as well. The tree list inside
+and are available under the ODbL 1.0 as well, except `SantaMonica.json` and `PalosVerdes.json`, which have
+nothing from OpenStreetMap in them: they and the other files of these two maps were made from public domain
+data only. The tree list inside
 `Etretat.json` comes from LiDAR HD, those in `RudersdorfWorks.json` and
 `OderPowerhouse.json` and most houses in the latter from the data of the LGB,
 tree heights and houses in `ParisSeine.json` from the IGN, the
 tree list inside `CollegeCampus.json` from the
 scan of the U.S. Geological Survey. The lettering of the signs is set in DejaVu Sans
-and DejaVu Serif. `tools/places_data.py` makes the data of the other six places.
+and DejaVu Serif. `tools/places_data.py` makes the data of the older places,
+`tools/santa_monica_data.py` and `tools/palos_verdes_data.py` that of the two in California.
 
 `CollegeCampus_emblem.png`, on the front of the big hall: school emblem used with
 permission; not covered by the project's licence.
