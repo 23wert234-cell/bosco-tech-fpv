@@ -60,7 +60,7 @@ fn real_the_quad_stays_where_it_fell_and_flies_off_from_there() {
         fly(&mut d, &mut gates, &t, 2.0, [0.0, 0.0, 0.0, 0.9]);
         assert!(d.pos.y > 2.0 && !d.down.on && !d.may_go_back(), "class {class}: {}", d.pos);
         // the clock only ran on
-        assert_eq!((d.crashes, d.fines, d.next), (1, 0, 2));
+        assert_eq!((d.crashes, d.fined, d.next), (1, 0, 2));
         let flown = 0.2 + 3.0 + 1.0 + 0.5 + 0.5 + 2.0;
         assert!((flown - 0.1..flown + 3.1).contains(&d.race_t), "{}", d.race_t);
     }
@@ -74,7 +74,7 @@ fn quick_is_what_it_always_was() {
     fly(&mut d, &mut gates, &t, 1.8, [0.0, 0.0, 0.0, 0.5]);
     assert!(d.ev_respawn && d.crash_t <= 0.0 && !d.down.on && !d.may_go_back());
     assert!(d.pos.distance(gates[1].c + gates[1].normal() * 2.5) < 3.0, "{}", d.pos);
-    assert_eq!((d.crashes, d.fines, d.next), (1, 1, 2));
+    assert_eq!((d.crashes, d.fined, d.next), (1, 2000, 2));
     assert!((d.race_t - 1.8 - CRASH_PENALTY_S).abs() < 0.05);
 }
 
@@ -88,7 +88,7 @@ fn back_at_the_start_the_race_goes_on() {
     let was = d.race_t;
     d.back_to_start(&gates, &t);
     assert!((d.race_t - was - CRASH_PENALTY_S).abs() < 1e-4);
-    assert_eq!((d.next, d.gates, d.fines, d.soc < 0.41, d.on_pad), (2, 2, 1, true, false));
+    assert_eq!((d.next, d.gates, d.fined, d.soc < 0.41, d.on_pad), (2, 2, 2000, true, false));
     assert!(d.pos.distance(Vec3::Y * 0.06) < 0.01 && !d.may_go_back());
     // the motors are off, and stay so with the throttle up
     fly(&mut d, &mut gates, &t, 1.0, [0.0, 0.0, 0.0, 0.9]);
@@ -102,7 +102,7 @@ fn back_at_the_start_the_race_goes_on() {
     let (mut d, gates) = racer(QUAD);
     (d.racing, d.next) = (false, 0);
     d.back_to_start(&gates, &t);
-    assert_eq!((d.race_t, d.fines), (0.0, 0));
+    assert_eq!((d.race_t, d.fined), (0.0, 0));
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn a_plane_goes_to_the_launcher() {
         let (mut d, mut gates) = racer(class);
         d.vel = Vec3::new(0.0, -20.0, -20.0);
         fly(&mut d, &mut gates, &t, 1.9, [0.0, 0.0, 0.0, 0.8]);
-        assert_eq!((d.crashes, d.fines, d.next, d.crash_t <= 0.0), (1, 1, 2, true), "class {class}");
+        assert_eq!((d.crashes, d.fined, d.next, d.crash_t <= 0.0), (1, 2000, 2, true), "class {class}");
         assert!(d.pos.distance(Vec3::ZERO) < 4.0, "class {class}: {}", d.pos);
         // not with the throttle that was still up
         fly(&mut d, &mut gates, &t, 0.5, [0.0, 0.0, 0.0, 0.8]);
@@ -131,9 +131,9 @@ fn water_and_the_void_give_it_back_by_themselves() {
     (d.pos.y, d.vel) = (20.0, Vec3::ZERO);
     d.drown();
     fly(&mut d, &mut gates, &t, 1.4, [0.0; 4]);
-    assert!(d.crash_t > 0.0 && d.fines == 0, "the crash view comes first");
+    assert!(d.crash_t > 0.0 && d.fined == 0, "the crash view comes first");
     fly(&mut d, &mut gates, &t, 0.2, [0.0; 4]);
-    assert!(d.pos.length() < 0.1 && d.fines == 1 && !d.drowned);
+    assert!(d.pos.length() < 0.1 && d.fined == 2000 && !d.drowned);
     // hit something, then rolled in
     let (mut d, mut gates) = racer(QUAD);
     d.crash(8.0, Vec3::Y);
@@ -172,11 +172,11 @@ fn the_help_says_what_applies_now() {
     let t = flat();
     let keys = Hands::Keys { flip: "UP OR LEFT".into(), arm: "X".into(), back: "BACKSPACE".into(), fix: "F".into() };
     let (pad, bare) = (Hands::Pad { arm: Some(0), back: Some(4), fix: None }, Hands::Pad { arm: None, back: None, fix: None });
-    let say = |d: &Drone, h: &Hands| help(d, h).unwrap();
+    let say = |d: &Drone, h: &Hands| help(d, h, d.price(&[], &t)).unwrap();
     let (mut d, mut gates) = racer(QUAD);
-    assert_eq!(help(&d, &keys), None, "in flight");
+    assert_eq!(help(&d, &keys, 0), None, "in flight");
     fly(&mut d, &mut gates, &t, 0.3, [0.0; 4]);
-    assert!(d.crash_t > 0.0 && help(&d, &keys).is_none(), "the crash view");
+    assert!(d.crash_t > 0.0 && help(&d, &keys, 0).is_none(), "the crash view");
     fly(&mut d, &mut gates, &t, 2.0, [0.0, 0.0, 0.0, 0.5]);
     assert_eq!(say(&d, &keys), ("THROTTLE DOWN".into(), "HOLD BACKSPACE: BACK TO START  +2 s".into()));
     assert_eq!(say(&d, &pad).1, "HOLD BTN 4: BACK TO START  +2 s");
@@ -201,7 +201,7 @@ fn the_help_says_what_applies_now() {
     d.back_to_start(&gates, &t);
     assert_eq!(say(&d, &keys), ("THROTTLE DOWN".into(), String::new()));
     d.real = false;
-    assert_eq!(help(&d, &keys), None);
+    assert_eq!(help(&d, &keys, 0), None);
 }
 
 #[test]
@@ -237,6 +237,105 @@ fn stuck_is_noticed_and_hovering_or_the_end_of_the_sky_is_not() {
     (d.pos.y, d.vel, d.acro) = (200.0, Vec3::ZERO, false);
     fly(&mut d, &mut gates, &t, 15.0, [0.0, 0.0, 0.0, 1.0]);
     assert!(d.pos.y > 215.0 && !d.is_stuck() && !d.down.on);
+}
+
+/// A way that is `d` m shorter from the pad.
+#[test]
+fn a_shorter_way_is_paid_for() {
+    let t = flat();
+    let gates = vec![gate(200.0), Gate { c: Vec3::new(0.0, 0.0, -20.0), ..gate(0.0) }, gate(100.0)];
+    let lying = |class: usize, x: f32| {
+        let mut d = Drone::new();
+        (d.class, d.real, d.racing, d.on_pad, d.next) = (class, true, true, false, 1);
+        (d.pos, d.race_t) = (Vec3::new(x, 0.0, -20.0), 10.0);
+        d.down.on = true;
+        d
+    };
+    let mut d = lying(QUAD, 63.2);
+    assert_eq!(d.price(&gates, &t), 7400); // 43.2 m
+    let keys = Hands::Keys { flip: String::new(), arm: String::new(), back: "BACKSPACE".into(), fix: String::new() };
+    assert_eq!(help(&d, &keys, d.price(&gates, &t)).unwrap().1, "HOLD BACKSPACE: BACK TO START  +7.4 s");
+    d.back_to_start(&gates, &t);
+    assert_eq!((d.fined, d.told.0, (d.race_t * 10.0).round()), (7400, 7400, 174.0));
+    // a plane goes there by itself, for the same price
+    let mut p = lying(FIRST_WING, 63.2);
+    p.crash_t = 1e-3;
+    assert!(p.crash_over(DT, &gates, &t) && p.fined == 7400 && p.told.0 == 7400);
+    // nearer to the gate than the pad is, or no gate left: the 2 s
+    assert_eq!(lying(QUAD, 15.0).price(&gates, &t), 2000);
+    assert_eq!(lying(QUAD, 63.2).price(&[], &t), 2000);
+    // fallen out of the world: not how deep; and nowhere at all is a number, too
+    let mut d = lying(QUAD, 63.2);
+    d.pos.y = -900.0;
+    assert_eq!(d.price(&gates, &t), 7400);
+    d.pos = Vec3::NAN;
+    d.down.fell = (Vec3::new(63.2, 0.0, -20.0), 1);
+    assert_eq!(d.price(&gates, &t), 7400);
+    // online the clock runs from GO on, here from the first gate on
+    let mut d = lying(QUAD, 63.2);
+    (d.racing, d.race_t) = (false, 0.0);
+    assert_eq!(d.price(&gates, &t), 0);
+    d.timed = true;
+    d.back_to_start(&gates, &t);
+    assert_eq!((d.fined, d.race_t), (7400, 0.0));
+    // never more than the server counts, so that the clocks agree
+    let mut d = lying(QUAD, 63.2);
+    d.fine(599_000);
+    d.back_to_start(&gates, &t);
+    assert_eq!((d.fined, d.race_t), (600_000, 610.0));
+}
+
+#[test]
+fn races_online_are_real_for_everybody() {
+    for choice in 0..NAMES.len() {
+        assert!(is_real(choice, Some(0), false));
+        // alone, and in Freestyle online, as chosen
+        assert_eq!((is_real(choice, None, false), is_real(choice, Some(1), false)), (choice == 0, choice == 0));
+        // fights and the demo never
+        assert!(!is_real(choice, Some(2), false) && !is_real(choice, Some(3), false) && !is_real(choice, None, true));
+    }
+    assert_eq!((row(0).as_str(), row(1).as_str()), ("AFTER A CRASH   REAL", "AFTER A CRASH   QUICK (REAL IN ONLINE RACES)"));
+}
+
+/// As in the main loop: the replay is shown until the wreck lies, then the
+/// view is the drone's, there where it lies.
+#[test]
+fn the_view_returns_from_the_replay_to_the_drone_where_it_lies() {
+    let t = flat();
+    for real in [true, false] {
+        let (mut d, mut gates) = racer(QUAD);
+        d.real = real;
+        (d.pos, d.vel) = (Vec3::new(330.0, 9.0, 150.0), Vec3::new(0.0, -14.0, -6.0));
+        let (mut cam, mut shown, mut hit) = (CrashCam::default(), 0, Vec3::ZERO);
+        for _ in 0..600 {
+            fly(&mut d, &mut gates, &t, DT * 1.01, [0.0, 0.0, 0.0, 0.5]);
+            cam.record(DT, &d);
+            cam.end(&d);
+            if std::mem::take(&mut d.ev_crash) {
+                cam.start(d.vel, &|_, _| true);
+                hit = d.pos;
+            }
+            let view = cam.view(true);
+            assert_eq!(view.is_some(), d.crash_t > 0.0, "the replay is there as long as the crash");
+            if let Some((_, p)) = view {
+                assert!(p.pos.distance(hit) < 14.0);
+                shown += 1;
+            } else if shown > 0 {
+                break;
+            }
+        }
+        assert!(shown as f32 * DT > CRASH_RESPAWN_S - 0.1, "{shown}");
+        // the place is where it fell, not the pad or a gate
+        assert_eq!((d.pos.distance(hit) < 8.0, d.down.on, d.ev_respawn), (real, real, !real), "{hit} {}", d.pos);
+        // and it stays the drone's view when it is turned over and flies off
+        for i in 0..240 {
+            let st = if i < 20 { [0.0; 4] } else { pilot(&d, i) };
+            fly(&mut d, &mut gates, &t, DT * 1.01, st);
+            cam.record(DT, &d);
+            cam.end(&d);
+            assert!(cam.view(true).is_none() || d.crash_t > 0.0);
+        }
+    }
 }
 
 // ---- on the maps ----
@@ -361,7 +460,7 @@ fn the_pilot_always_gets_away() {
                     say("never came to rest", &s.d);
                     continue;
                 }
-                if s.d.fines > 0 {
+                if s.d.fined > 0 {
                     c[1] += 1; // lost in water
                     let buried = s.left.is_some_and(|(p, _)| p.y < w.terr.floor(p) - 0.5);
                     c[4] += buried as u32;
@@ -375,7 +474,7 @@ fn the_pilot_always_gets_away() {
                     for _ in 0..3000 {
                         s.frame(&mut w, DT, [0.0, 0.0, 0.0, 0.5], 1.0, [1.0; 3]);
                         still = if s.d.vel.length() < 0.2 && s.d.crash_t <= 0.0 { still + 1 } else { 0 };
-                        if still > 100 || s.d.fines > 0 {
+                        if still > 100 || s.d.fined > 0 {
                             break;
                         }
                     }
@@ -388,12 +487,12 @@ fn the_pilot_always_gets_away() {
                         way = way.max(s.d.pos.distance(at));
                         turn = turn.max(s.d.rot.angle_between(rot));
                     }
-                    if (way > 0.05 || turn > 0.1) && s.d.crash_t <= 0.0 && s.d.fines == 0 {
+                    if (way > 0.05 || turn > 0.1) && s.d.crash_t <= 0.0 && s.d.fined == 0 {
                         say(&format!("moves by itself {way:.2} m {turn:.2} rad"), &s.d);
                     }
                 }
                 let mut k = 0;
-                while s.d.down.on && s.d.fines == 0 && k < 3600 {
+                while s.d.down.on && s.d.fined == 0 && k < 3600 {
                     let st = pilot(&s.d, k);
                     s.frame(&mut w, DT, st, 1.0, [1.0; 3]);
                     k += 1;
@@ -401,11 +500,11 @@ fn the_pilot_always_gets_away() {
                         break;
                     }
                 }
-                if s.d.fines == 0 && !s.d.down.on {
+                if s.d.fined == 0 && !s.d.down.on {
                     c[2] += 1;
                     continue;
                 }
-                if s.d.fines == 0 {
+                if s.d.fined == 0 {
                     c[3] += 1;
                     if !s.d.is_stuck() {
                         say("neither gets away nor is told to be stuck", &s.d);
@@ -451,6 +550,79 @@ fn short_cuts_over_the_pad() {
                 .filter(|s| s.1 > 0.0).collect();
             let best = saved.iter().copied().fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
             println!("S {c}: {} of {} gates, at most {:.0} m (gate {})", saved.len(), w.gates.len(), best.1, best.0);
+        }
+    }
+    voxel::leave();
+    places::leave();
+}
+
+/// On every course, at every gate: crashing on purpose and going back to the
+/// start is never faster than flying on, neither at a usual speed nor at that
+/// of a bronze medal there.
+#[test]
+fn a_crash_on_purpose_never_pays() {
+    let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+    let ws: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    let mut r = Rnd(77);
+    let (mut courses, mut places, mut closest, mut dearest) = (0, 0, (f32::MAX, String::new()), (0, String::new()));
+    for e in &ws {
+        for c in course_list(e).into_iter().filter(|c| c != "FREESTYLE") {
+            let w = load(&e.world, Some(&c));
+            let pad = active_pad().0;
+            let way: f32 = w.gates.windows(2).map(|g| g[0].c.distance(g[1].c)).sum();
+            let bronze = e.challenge_targets.get(&c).copied().or((c == "SimpleLine").then_some(MEDAL_T[5])).map(|t| way / t);
+            courses += 1;
+            for i in 0..w.gates.len() {
+                let g = &w.gates[i];
+                let from = if i > 0 { w.gates[i - 1].c } else { pad };
+                // at the gate before, on the way, and far off it
+                let mut at: Vec<(Vec3, bool)> = (0..5).map(|k| (from.lerp(g.c, k as f32 * 0.2), true)).collect();
+                at.extend((0..6).map(|_| (from + Vec3::new(r.s(), 0.0, r.s()) * 250.0, false)));
+                for (p, on_way) in at {
+                    let mut d = Drone::new();
+                    (d.real, d.on_pad, d.next, d.class) = (true, false, i, [QUAD, FIRST_WING][places % 2]);
+                    // (before the first gate only a race online has a clock)
+                    (d.racing, d.timed, d.pos) = (i > 0, i == 0, p.with_y(p.y.max(w.terr.floor(p))));
+                    let p = d.pos;
+                    let price = d.price(&w.gates, &w.terr);
+                    d.back_to_start(&w.gates, &w.terr);
+                    assert_eq!((d.fined, price % 100), (price, 0));
+                    if price > dearest.0 && on_way {
+                        dearest = (price, format!("{c} gate {i}"));
+                    }
+                    // no way is shorter than the crash view and the button
+                    let over = if d.class == QUAD { CRASH_RESPAWN_S + 0.8 } else { CRASH_RESPAWN_S };
+                    for v in [PACE, 10.0, 15.0, 25.0, 40.0].into_iter().chain(bronze.filter(|_| on_way)) {
+                        let on = p.distance(g.c) / v;
+                        let back = price as f32 / 1000.0 + over + pad.distance(g.c) / v;
+                        assert!(back > on + 1.0, "{c} gate {i} from {p} at {v:.1} m/s: on {on:.1} s, back {back:.1} s");
+                        if back - on < closest.0 {
+                            closest = (back - on, format!("{c} gate {i} at {v:.1} m/s"));
+                        }
+                    }
+                    places += 1;
+                }
+            }
+        }
+    }
+    voxel::leave();
+    places::leave();
+    println!("P {courses} courses, {places} places; closest {closest:?}; dearest {dearest:?}");
+    assert!(courses > 100);
+}
+
+/// What the medal times mean as average speeds: from gate to gate in straight
+/// lines over the time. `cargo test --release medal_speeds -- --ignored --nocapture`
+#[test]
+#[ignore = "a table"]
+fn medal_speeds() {
+    let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+    let ws: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    for w in &ws {
+        for c in course_list(w).into_iter().filter(|c| w.challenge_targets.contains_key(c) || c == "SimpleLine") {
+            let l: f32 = load(&w.world, Some(&c)).gates.windows(2).map(|g| g[0].c.distance(g[1].c)).sum();
+            let t: Vec<f32> = w.challenge_targets.get(&c).map_or(MEDAL_T.to_vec(), |t| vec![0.8 * t, 0.9 * t, *t]);
+            println!("V {c}: {l:.0} m, {:.1?} m/s", t.iter().map(|t| l / t).collect::<Vec<_>>());
         }
     }
     voxel::leave();

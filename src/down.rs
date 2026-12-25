@@ -1,9 +1,11 @@
 //! After a crash (OPTIONS > DRONE GARAGE > AFTER A CRASH). REAL: a quad stays
 //! where it came to rest. The motors are off until the throttle is down, then
 //! the pilot turns it over (turtle mode, motors.rs) and takes off again, or
-//! holds a button and starts anew at the pad for the usual 2 s. Aeroplanes
+//! holds a button and starts anew at the pad for the usual 2 s and the time
+//! for the way that saves, so that it never pays. Aeroplanes
 //! can't take off from a wreck and always go back to the launch. QUICK, and
-//! every fight: back in the air at the last gate (`Drone::respawn`).
+//! every fight: back in the air at the last gate (`Drone::respawn`). Races
+//! online are REAL for everybody.
 use super::*;
 
 pub const NAMES: [&str; 2] = ["REAL", "QUICK"];
@@ -19,10 +21,40 @@ const STUCK: f32 = 3.0;
 const HOPELESS: f32 = 8.0;
 /// under the ground for so long: it won't come out again, s
 const BURIED: f32 = 1.0;
+/// What the way back to the pad saves is added at this speed, m/s. The slower,
+/// the more: it has to be one that hardly any pilot stays below, or he gains by
+/// it. The bronze times of the challenges mean 10 m/s from gate to gate for the
+/// middle one of the courses (`medal_speeds`, down_tests.rs). Below that by a
+/// fifth, and the 2 s and the crash itself make up for the slower ones.
+pub const PACE: f32 = 8.0;
+/// more isn't counted by the server, ms (server/src/room.rs, `on_gate`)
+const MOST: u32 = 600_000;
+/// how long the price stands on the screen afterwards, s
+const TOLD: f32 = 4.0;
 /// having got this far from where it lay means it flies, m
 const AWAY: f32 = 1.0;
 /// closer to the pad than this it is there already, m
 const AT_PAD: f32 = 3.0;
+
+/// Does a crash in this game mean REAL? `online`: the mode of a server's game.
+/// A fight goes on at once, a race is the same for everybody, and the autopilot
+/// of the demo can't turn a quad over.
+pub fn is_real(choice: usize, online: Option<u8>, demo: bool) -> bool {
+    !demo && match online {
+        None | Some(1) => choice == 0,
+        Some(0) => true,
+        _ => false,
+    }
+}
+
+/// The row in the options.
+pub fn row(choice: usize) -> String {
+    format!("AFTER A CRASH   {}{}", NAMES[choice], if choice == 0 { "" } else { " (REAL IN ONLINE RACES)" })
+}
+
+pub fn secs(ms: u32) -> String {
+    if ms % 1000 == 0 { format!("+{} s", ms / 1000) } else { format!("+{:.1} s", ms as f32 / 1000.0) }
+}
 
 /// What a quad remembers of having crashed.
 #[derive(Clone, Copy, Debug, Default)]
@@ -44,7 +76,7 @@ pub struct Down {
     /// the same since it came down
     all: f32,
     /// where it crashed, how many times in a row
-    fell: (Vec3, u32),
+    pub fell: (Vec3, u32),
     /// how long it has been under the ground, pushed there by a building
     deep: f32,
     /// place and attitude it has kept with the motors off, for how long
@@ -89,6 +121,7 @@ impl Drone {
 
     /// Once a frame, after all the collisions of the one before.
     pub fn look_deep(&mut self, dt: f32, terr: &Terrain) {
+        self.told.1 = (self.told.1 - dt).max(0.0);
         if self.real && !self.on_pad {
             let under = self.pos.y < terr.floor(self.pos) - 0.5;
             self.down.deep = if under { self.down.deep + dt } else { (self.down.deep - dt).max(0.0) };
@@ -101,9 +134,10 @@ impl Drone {
     }
 
     /// To the start pad with the motors off, a plane on its launcher. The
-    /// gates passed stay passed, the clock runs on, +2 s.
+    /// gates passed stay passed, the clock runs on, and it has its price.
     pub fn back_to_start(&mut self, gates: &[Gate], terr: &Terrain) {
         eprintln!("left at {:.1},{:.1},{:.1}", self.pos.x, self.pos.y, self.pos.z);
+        let price = self.price(gates, terr);
         let vs = self.wing.vs;
         place_on_pad(self, terr);
         self.air.calm();
@@ -111,7 +145,8 @@ impl Drone {
         self.drowned = false;
         self.on_pad = false;
         self.rpm = 0.0;
-        self.fine();
+        self.fine(price);
+        self.told = (price, TOLD);
         self.down = Down::default();
         if is_wing(self.class) {
             // it waits for the throttle to come down first, too
@@ -125,15 +160,33 @@ impl Drone {
             self.prev[i] = g.side_of(self.pos);
         }
         self.ev_respawn = true;
-        eprintln!("back to the start, next gate {} (+{CRASH_PENALTY_S} s)", self.next);
+        eprintln!("back to the start, next gate {} ({})", self.next, secs(price));
     }
 
-    /// The seconds a new start costs in a race.
-    pub fn fine(&mut self) {
-        if self.racing && !self.finished {
-            self.race_t += CRASH_PENALTY_S;
-            self.fines += 1;
+    /// What a new start costs in a race.
+    pub fn fine(&mut self, ms: u32) {
+        if self.finished {
+            return;
         }
+        let ms = ms.min(MOST - self.fined.min(MOST));
+        if self.racing {
+            self.race_t += ms as f32 / 1000.0;
+        }
+        if self.racing || self.timed {
+            self.fined += ms;
+        }
+    }
+
+    /// Of the way back to the start from here, ms: the 2 s, and the time for
+    /// the metres the next gate is nearer from there. 0: no clock runs.
+    pub fn price(&self, gates: &[Gate], terr: &Terrain) -> u32 {
+        if !(self.racing || self.timed) || self.finished {
+            return 0;
+        }
+        // one that fell out of the world: where that was, not how deep
+        let at = if self.pos.is_finite() { self.pos.with_y(self.pos.y.max(terr.floor(self.pos))) } else { self.down.fell.0 };
+        let saved = gates.get(self.next).map_or(0.0, |g| at.distance(g.c) - active_pad().0.distance(g.c));
+        (CRASH_PENALTY_S * 1000.0) as u32 + (saved.max(0.0) / PACE * 10.0).round() as u32 * 100
     }
 
     /// Each step of a quad that isn't crashed: does it lie, does it get away?
@@ -274,8 +327,8 @@ pub enum Hands {
     Touch,
 }
 
-/// What to do now, and the way back. Nothing while there is nothing to do.
-pub fn help(d: &Drone, by: &Hands) -> Option<(String, String)> {
+/// What to do now, and the way back with its price. Nothing while there is nothing to do.
+pub fn help(d: &Drone, by: &Hands, price: u32) -> Option<(String, String)> {
     if !d.real || !d.down.on || is_wing(d.class) || d.crash_t > 0.0 || d.on_pad || d.finished {
         return None;
     }
@@ -311,14 +364,13 @@ pub fn help(d: &Drone, by: &Hands) -> Option<(String, String)> {
             Hands::Pad { .. } => "HOLD THROTTLE DOWN + FULL YAW".into(),
             Hands::Touch => "HOLD START".into(),
         };
-        format!("{how}: BACK TO START{}", if d.racing { "  +2 s" } else { "" })
+        format!("{how}: BACK TO START{}", if price > 0 { format!("  {}", secs(price)) } else { String::new() })
     };
     Some((first, back))
 }
 
 /// The help over the picture. `held`: share of the time the button is held.
-pub fn draw(d: &Drone, by: &Hands, held: f32) {
-    let Some((first, back)) = help(d, by) else { return };
+pub fn draw(d: &Drone, by: &Hands, held: f32, price: u32) {
     let (sw, sh) = (screen_width(), screen_height());
     let line = |t: &str, y: f32, size: f32, col: Color| {
         let k = (sw * 0.9 / measure_text(t, None, size as u16, 1.0).width.max(1.0)).min(1.0);
@@ -326,6 +378,10 @@ pub fn draw(d: &Drone, by: &Hands, held: f32) {
         hud_text(t, (sw - w) / 2.0, y, (size * k).floor(), col);
         w
     };
+    if d.told.1 > 0.0 && d.told.0 > 0 && d.crash_t <= 0.0 {
+        line(&format!("BACK AT THE START  {}", secs(d.told.0)), sh * 0.33, 26.0, Color::new(1.0, 0.4, 0.3, 1.0));
+    }
+    let Some((first, back)) = help(d, by, price) else { return };
     let (gold, white) = (Color::new(1.0, 0.85, 0.3, 1.0), WHITE);
     let stuck = d.is_stuck();
     line(&first, sh * 0.40, 34.0, if stuck { Color::new(1.0, 0.4, 0.3, 1.0) } else { gold });

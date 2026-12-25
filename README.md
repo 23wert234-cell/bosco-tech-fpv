@@ -217,14 +217,17 @@ A quad stays where it falls, as in reality, and the clock runs on:
 
 If it is stuck, or you don't want to, hold BACKSPACE (left shoulder button on a
 gamepad, START on a touch screen, or throttle down and full yaw on any
-controller or radio) to go back to the start pad. Gates you passed stay passed,
-the clock runs on, and in a race it costs 2 s. The key and the button can be
-changed in OPTIONS > CONTROLS. This happens by itself only if the quad is lost in
+controller or radio) to go back to the start pad. Gates you passed stay passed
+and the clock runs on. In a race it costs 2 s, and if the next gate is nearer to
+the pad than to you, also the time for the metres saved at 8 m/s, so that a crash
+is never a short cut. The price is on the screen: BACK TO START +7.4 s. The key
+and the button can be changed in OPTIONS > CONTROLS. This happens by itself only if the quad is lost in
 water or falls out of the world. Aeroplanes can't take off from a wreck and always go back to
-their launch, also for 2 s.
+their launch, for the same price.
 
 OPTIONS > DRONE GARAGE > AFTER A CRASH: QUICK puts you back into the air at the
-last gate for 2 s, as earlier versions did. Dogfight and Kamikaze always have
+last gate for 2 s, as earlier versions did. Races online are REAL for everybody,
+whatever is chosen; Freestyle online is as you choose. Dogfight and Kamikaze always have
 their own respawn.
 
 ### Graphics settings
