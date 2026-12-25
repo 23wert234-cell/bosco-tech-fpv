@@ -278,6 +278,8 @@ Object.assign(importObject.env, {
     },
     plat_remove(p, n) { store.removeItem(SAVE + text(p, n)); },
     plat_save_file(p, n, data, len) { save_blob(new Blob([heap(data, len).slice()], { type: "application/octet-stream" }), text(p, n)); },
+    /** The editor has buttons of its own at the top. */
+    plat_building(on) { document.documentElement.classList.toggle("building", !!on); },
     plat_pick_file() {
         if (!picker) {
             picker = document.createElement("input");

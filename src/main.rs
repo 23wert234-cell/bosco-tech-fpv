@@ -16672,6 +16672,8 @@ async fn main() {
             photo = false;
         }
         // the world stands still while a map is built
+        #[cfg(target_arch = "wasm32")]
+        platform::building(shelf.building() && !menu);
         if shelf.building() && !menu {
             if !photo {
                 drone.finished = false;

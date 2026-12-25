@@ -30,6 +30,7 @@ unsafe extern "C" {
     fn plat_remove(p: *const u8, n: usize);
     fn plat_save_file(p: *const u8, n: usize, data: *const u8, len: usize);
     fn plat_pick_file();
+    fn plat_building(on: i32);
     fn plat_file_came() -> i32;
     fn plat_file_name() -> i32;
     fn plat_fetch(p: *const u8, n: usize) -> f64;
@@ -284,6 +285,14 @@ pub fn save_file(name: &str, b: &[u8]) {
     unsafe { plat_save_file(name.as_ptr(), name.len(), b.as_ptr(), b.len()) };
 }
 
+/// Whether the editor is on the screen; the page's own buttons are not then.
+pub fn building(on: bool) {
+    thread_local!(static IS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if IS.replace(on) != on {
+        unsafe { plat_building(on as i32) };
+    }
+}
+
 /// Asks for a map; it comes by `file_came`.
 pub fn pick_file() {
     unsafe { plat_pick_file() };
@@ -307,6 +316,9 @@ pub async fn fetch_world(world: &str) {
     if let Some((name, style)) = super::places::modern(world) {
         // (a map of the player's has no files of its own)
         files.extend(super::look::files(name, style).into_iter().filter(|f| world != super::places::CUSTOM || f.starts_with("assets")));
+        if world == super::places::CUSTOM && !crate::touch::device() {
+            files.push("assets/look/catalogue.jpg".into());
+        }
     } else if super::places::is(world) {
         files.extend([".hgt", "_bare.hgt", "_far.hgt", ".json"].map(|e| format!("data/places/{world}{e}")));
     }
