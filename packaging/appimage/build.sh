@@ -22,10 +22,9 @@ chmod +x "$WORK/appimagetool"
 
 install -m755 target/release/bosco-tech-fpv "$DIR/usr/bin/"
 share="$DIR/usr/share/bosco-tech-fpv"
-mkdir -p "$share/assets"
-cp -r assets/alarms assets/audio assets/models assets/previews assets/surface \
-    assets/*.png assets/logo.svg "$share/assets/"
-cp -r data docs/ASSETS.md docs/PLACES.md "$DIR/usr/share/bosco-tech-fpv/"
+mkdir -p "$share"
+# all of it, so that a new folder can't be forgotten
+cp -r assets data docs/ASSETS.md docs/PLACES.md "$DIR/usr/share/bosco-tech-fpv/"
 rm -rf "$DIR/usr/share/bosco-tech-fpv/data/photos"
 install -m755 packaging/appimage/AppRun "$DIR/AppRun"
 install -m644 packaging/appimage/bosco-tech-fpv.desktop "$DIR/"
