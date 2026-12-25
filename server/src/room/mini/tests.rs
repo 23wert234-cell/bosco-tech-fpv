@@ -133,7 +133,7 @@ fn votes_choose_the_game_and_there_is_no_end() {
         let was = s.room().epoch;
         s.send(&a, C2S::Vote(g));
         assert_eq!((game(&s), s.room().epoch), (g, was.wrapping_add(1)));
-        assert_eq!(s.room().vote.current, ARENAS[g as usize].name);
+        assert_eq!(s.room().vote.current, of_game(g, 0).name);
         s.run(2_000);
     }
     // what each game is told comes before the map
@@ -301,7 +301,7 @@ fn impossible_touches_are_refused() {
         s.send(&a, C2S::Touch(good));
         s.run(50);
         let v = ball(&s).vel;
-        assert!((-16.0..-10.0).contains(&v[2]), "{v:?}");
+        assert!((-18.0..-14.0).contains(&v[2]), "{v:?}");
     }
     for n in 2..200 {
         s.send(&a, C2S::Touch(Touch { n, ..good }));
@@ -519,4 +519,103 @@ fn an_arena_can_be_anywhere() {
     };
     let (there, here) = (run(place), run(&ARENAS[BALL as usize]));
     assert!(dist(there.pos, here.pos) < 0.01, "{there:?} {here:?}");
+}
+
+/// An hour at the server's own pace with pilots who come, fly, vote and go,
+/// some without a word, and bots in the empty places.
+/// `cargo test --release an_hour -- --ignored --nocapture`
+#[test]
+#[ignore = "half a minute"]
+fn an_hour_of_joins_leaves_and_votes() {
+    let mut s = Sim::new(MINI);
+    s.w = World::new(1).with_bots(4, MIXED);
+    let mut rng = 77u32;
+    let mut rnd = move |n: u32| {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        rng % n
+    };
+    let mut here: Vec<(Client, u32)> = Vec::new();
+    let (mut joins, mut leaves, mut votes, mut changes, mut empty, mut most) = (0, 0, 0, 0, 0, 0);
+    let (mut key, mut epoch, mut slowest) = (1u64, s.room().epoch, std::time::Duration::ZERO);
+    let mut played = [0u32; GAMES];
+    for i in 0..3_600 * 30u32 {
+        s.now = s.now.wrapping_add(33);
+        if here.len() < 8 && rnd(30 * 40) == 0 {
+            key += 1;
+            let out = Arc::new(Out::default());
+            let id = s.w.join(MINI, key, "PILOT", [0; 11], CAN_HOST, [0; 2], out.clone(), s.now).unwrap();
+            here.push((Client { id, out }, s.now));
+            joins += 1;
+            // the late one is told all there is
+            let got = here.last().unwrap().0.got();
+            assert!(got.iter().any(|m| matches!(m, S2C::Map { .. })) && got.iter().any(|m| matches!(m, S2C::Game { .. })));
+        }
+        if !here.is_empty() && rnd(30 * 60) == 0 {
+            let (c, _) = here.swap_remove(rnd(here.len() as u32) as usize);
+            s.w.leave(MINI, c.id, &c.out, s.now);
+            leaves += 1;
+        }
+        // every now and then all of them go
+        if i % 27_000 == 26_999 {
+            for (c, _) in here.drain(..) {
+                s.w.leave(MINI, c.id, &c.out, s.now);
+            }
+        }
+        if !here.is_empty() && rnd(30 * 25) == 0 {
+            let g = rnd(GAMES as u32) as u8;
+            for (c, _) in &here {
+                if rnd(3) > 0 {
+                    s.send(c, C2S::Vote(g));
+                    votes += 1;
+                }
+            }
+        }
+        let S2C::Bots { host, .. } = s.room().bots_msg() else { panic!() };
+        let bots: Vec<u16> = s.room().players.iter().filter(|p| p.1.bot.is_some()).map(|p| *p.0).collect();
+        for k in 0..here.len() {
+            let c = &here[k].0;
+            let c = Client { id: c.id, out: c.out.clone() };
+            let n = s.now;
+            let at = |id: u16| {
+                let a = n as f32 * 0.0004 + id as f32 * 1.3;
+                ([a.sin() * 24.0, 3.0, a.cos() * 24.0], [a.cos() * 9.6, 0.0, -a.sin() * 9.6])
+            };
+            let (p, v) = at(c.id);
+            pose(&mut s, &c, p, v);
+            if c.id == host {
+                for b in &bots {
+                    let (pos, vel) = at(*b);
+                    let st = State { t: n, epoch: s.room().epoch, pos, vel, flags: F_ARMED, rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() };
+                    s.send(&c, C2S::Bot(*b, Box::new(C2S::State(st))));
+                }
+            }
+            if rnd(20) == 0 {
+                hit(&mut s, &c, (i / 7) as u8 | 1, AHEAD, 9.0, 0);
+                let victim = here[rnd(here.len() as u32) as usize].0.id;
+                s.send(&c, C2S::Cut { t: n, victim, seen: n, at: p });
+            }
+            if i % 15 == 0 {
+                assert!(c.got().iter().all(|m| m.encode().len() < 8_192));
+            }
+        }
+        let t = std::time::Instant::now();
+        s.w.tick(s.now, i);
+        slowest = slowest.max(t.elapsed());
+        let r = s.room();
+        if r.epoch != epoch {
+            (epoch, changes) = (r.epoch, changes + 1);
+        }
+        played[r.mini.here.game as usize] += 1;
+        assert!(here.is_empty() || r.phase == P_RUNNING);
+        most = most.max(r.players.len());
+        if here.is_empty() {
+            empty += 1;
+            assert_eq!(r.players.len(), 0, "bots stay for nobody");
+        }
+        assert!(r.players.len() <= 9 && r.seats.len() <= 64 && r.mini.touches.len() <= 256);
+    }
+    println!("{joins} joins, {leaves} leaves, {votes} votes, {changes} games, {} min empty, {most} at once, slowest tick {slowest:?}, min per game {:?}", empty / 1800, played.map(|p| p / 1800));
+    assert!(changes > 30 && joins > 40 && played.iter().all(|p| *p > 0));
 }

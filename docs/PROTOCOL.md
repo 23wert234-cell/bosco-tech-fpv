@@ -67,10 +67,12 @@ A receiver ignores message types it does not know and bytes after the known fiel
 | 0x07 | CHAT | `text`, up to 80 characters | |
 | 0x08 | PING | `u32` any number, `u16` last round trip in ms (0 = not known) | about once a second |
 | 0x09 | FIRE | `u32` time, `vec3` from, `vec3` to, `u16` victim (0 = nobody), `u32` time of the victim's pose on the screen, `u8` pellets that hit (may be missing = 1) | Dogfight, one per shot |
-| 0x0a | BOT | `u16` id of the bot, then a whole STATE or FIRE message | only from the player who flies the bots |
+| 0x0a | BOT | `u16` id of the bot, then a whole STATE, FIRE, TOUCH or CUT message | only from the player who flies the bots |
+| 0x0b | TOUCH | `u8` number, `u32` time, `vec3` own position, `vec3` own velocity, `vec3` ball as it was seen | Mini games, DRONE BALL: ran into the ball |
+| 0x0c | CUT | `u32` time, `u16` whose ribbon, `u32` time of its pilot's pose on the screen, `vec3` where | Mini games, RIBBON CUTTING |
 
-Mode: 0 racing, 1 freestyle, 2 kamikaze, 3 dogfight, 255 the server's default
-(never 3, whose rules a client must know). A server that doesn't know a mode uses
+Mode: 0 racing, 1 freestyle, 2 kamikaze, 3 dogfight, 4 mini games,
+255 the server's default (never 3 or 4, whose rules a client must know). A server that doesn't know a mode uses
 its default: check the mode in WELCOME. The key is
 a random number made at program start: a client that comes back with the key of
 a player still in the room takes that player over (same id and standing). It is
@@ -98,7 +100,12 @@ never shown to others.
 | 0x90 | KILL | `u16` victim, `u16` by (0 = nobody), `u8` shot | shot = 0: crashed; `by` is then who hit it last |
 | 0x91 | VITALS | `u8` n, n × (`u16` id, `u8` health, `u8` flags) | after every change. Flags: 1 protected, 2 down |
 | 0x92 | RULES | `u16` kills, `u32` ms | what ends a round; once after joining |
-| 0x93 | BOTS | `u16` who flies them (0 = nobody), `u8` n, n × (`u16` id, `u8` level) | Dogfight on a server with bots: after joining and after every change. Levels: 0 easy, 1 medium, 2 hard, 3 ace |
+| 0x93 | BOTS | `u16` who flies them (0 = nobody), `u8` n, n × (`u16` id, `u8` level) | Dogfight and mini games on a server with bots: after joining and after every change. Levels: 0 easy, 1 medium, 2 hard, 3 ace |
+| 0x94 | GAME | `u8` game, `u8` n, n × `u8` votes | Mini games: after joining and every vote. The arena is the current map in MAP |
+| 0x95 | SCORES | `u8` n, n × (`u16` id, `u8` team or pen, `u32` points, `u32` best, `u16` value: length of the ribbon in dm, otherwise the points of this series) | Mini games, sorted |
+| 0x96 | BALL | `u32` time, `u8` number of the serve, `u8` pause, 2 × `u32` goals, `vec3` position, velocity, spin, `u8` n, n × (`u16` id, `u8` last TOUCH that counted) | |
+| 0x97 | GOATS | `u32` time, `u8` n, n × (2 × `i16` x and z in cm, `u8` yaw, `u8` state) | |
+| 0x98 | EVENT | `u8` what, `u16` who, `u16` whom, `vec3` where, `u16` n | Mini games: 0 a cut (n: in a row), 1 a goal (n: the team, whom: the pass), 2 a goat is home (n: the pen) |
 
 Reject codes: 1 other version (update the game), 2 full, 3 bad message, 4 too many
 messages, 5 this key connected again. After 1 a client must not reconnect by itself.
@@ -136,6 +143,16 @@ while; each game works that out from the poses it knows, and a BLAST names what
 it hit. After a reconnect the old BLASTs come again: skip those
 already shown (same position). The last 512 of a map are kept until the map
 changes, with their `look`. Pilots start on a ring of 14 m around the pad, at `id % 12` × 30°.
+
+**Mini games.** Added without a new version number: mode 4, 0x0b, 0x0c and 0x94 to 0x98. A
+server from before them answers mode 4 with its default mode in WELCOME; then say so and
+leave. Older games never ask for mode 4. VOTE has the number of a game (0 ribbon cutting,
+1 drone ball, 2 goat herding, 3 drift chase, 4 dirt bikes); a vote for the one that is on
+takes the last one back. The arena is the map in MAP (names of `ARENAS` in
+`server/src/room/mini/arena.rs`), a new epoch starts it. What is told of a game is in the
+coordinates of its arena, poses in those of the map. Cars and bikes aren't sent: where they
+are follows from the time since `since`. Filming isn't reported either, the server works it
+out from poses and camera tilt. Rules and checks: [MINIGAMES.md](MINIGAMES.md).
 
 **Dogfight.** Added without a new version number: 0x09 and 0x8e to 0x92 are used
 in mode 3 only, and games that don't know mode 3 never get into it. RACE has the
@@ -176,9 +193,8 @@ and tells the server, which decides:
   `to` is within 4 m + 1 % of the distance + 0.05 s × speed of the victim's
   place at the given time. That time may be at most 1 s ago and not in an
   earlier life.
-- The server doesn't know the terrain: that nothing was in the way is up to the
-  shooter's game. A modified game can shoot through walls, but not faster,
-  further or at somebody who isn't there.
+- A shot through a wall, or from where the sender can't be, doesn't count
+  either: see [Checks](#checks).
 
 A STATE with the crashed flag is a death; if the pilot was hit within the last
 6 s (also when leaving) the shooter gets the kill. After KILL a game shows its
@@ -194,7 +210,7 @@ pilots. For every game they are players like others (PLAYER, STATES, SHOTS,
 KILL ...) with a name that begins with `BOT `; BOTS only adds who they are, and
 a game that doesn't know it plays on all the same.
 
-The server has neither the terrain nor the flight model, both are in the game. So
+The server has no flight model, that is in the game. So
 one game in the room, the *host*, flies them: it sends their STATE and FIRE
 inside of BOT, up to 30 states a second each. The server picks a player who said
 it can (HELLO), has loaded the map and has the best ping, and keeps it. If the
@@ -204,7 +220,7 @@ the server's and are not touched. If nobody can fly them, they leave.
 
 What a bot does is judged by the rules above, with limits of its own: rate and
 heat of the guns, range, place of the shooter, place of the victim,
-protection. In addition a bot's STATE is dropped if it is further from the last one
+protection, walls and movement. In addition a bot's STATE is dropped if it is further from the last one
 than 90 m/s allow, except from the pad or after a crash. The host gets no
 earlier or better picture of the bots than others: it draws them from STATES
 like everybody. BOT from anybody else, for an id that isn't a bot, or with
@@ -212,7 +228,7 @@ another message in it does nothing.
 
 What a modified host can do: fly the bots badly or well. It can hold them still to
 collect kills, let them hunt somebody with a perfect aim (within the rate, range
-and damage of the guns), shoot through walls with them, or crash them. Each of
+and damage of the guns), or crash them. Each of
 these it could do before with its own aircraft or a second connection, but here
 one game does it with up to 7 aircraft, and kills of willing bots come easier
 than any before. It can't change health, kills, the round or another
@@ -221,6 +237,63 @@ pilot, nor fake a hit where nobody is. Where scores have to mean something, leav
 
 Bots don't count for votes, for `players` in MAP, for the 32 places, in
 `/health`, or as a reason to keep a room open: when the last person leaves, they go.
+
+## Checks
+
+The server compares what games say with what is possible. Honest games never notice,
+whatever their line does: where something is unclear, it is allowed. No message is
+new or different. `MP_CHECK` is `on`, `log` (only noted) or `off`.
+
+**Maps.** `server/src/maps` has the ground, walls, roofs, blocks, rocks and
+unbreakable obstacles of each map, exported from the game's own worlds. All of it is
+rounded inwards, and what can be broken (trees, crates ...) is left out, so something
+that is free in the game is free here. The map in play is read in the background; until
+then, and for a map without a file, walls aren't checked.
+
+**Shots** (Dogfight) are ignored and not passed on
+
+- if the way from `from` to `to` is blocked, and also the ways from `from` to the
+  middle of the victim at the time it was seen, to 6 points 1 to 1.2 m around it,
+  and to its places 150 ms before and after. A line is blocked by 0.3 m
+  of a wall, a trunk or the ground, or 0.6 m of blocks or rock; its last 0.3 m don't
+  count;
+- if `from` is inside of something, or there is a wall between it and the sender;
+- from the third in a row whose direction is too far from the nose: 50° (that covers all tilts of the
+  camera) and 800° a second, more in a flip or after a blow, for the time to the
+  nearest pose.
+
+**Movements** (Dogfight, Kamikaze) are not simulated again. There are only limits
+that an honest game doesn't get near:
+
+- top speed and acceleration of each class (`LIMITS` in `server/src/envelope.rs`), at
+  least 20 % and 10 % above what the fastest build reaches in a full-throttle dive
+  with a gale behind it, and 12 m/s at once for collisions;
+- the way between two poses fits their speed and the time, by the clock of the game or
+  of the server, whichever is longer. 12 m and 0.12 s are free (the game pushes
+  aircraft out of walls), and forgotten at 6 m/s.
+  Falling is free above 145 m, where the end of the sky pushes down;
+- no way through walls or the ground. One that could have led around them is allowed,
+  so this finds less the rarer the poses are. On the real places (Landwasser, Étretat,
+  Petra, Rüdersdorf) it is only noted, because the game itself lets an aircraft slip into a rock now
+  and then; shots are checked there like everywhere. Kamikaze: not within 30 m of a blast,
+  there may be a hole;
+- a leap only to a place within 160 m of the pad, and only after a crash, from
+  the pad, once in the first 10 s of a round, or after 1.2 s of silence. Who starts
+  again at will (from the menu, or with another kind of aircraft) stands on the pad and
+  does no damage for 2 s. The first pose
+  after joining may be anywhere, because a game that lost its connection flies on;
+- Kamikaze: a BLAST is where the pilot can be by then.
+
+After an impossible movement nothing the pilot does counts for 2 s, or as long as
+the flight would have taken (10 s at most): no shots, no hits, no points. A BLAST is
+still passed on, so that all have the same holes, but hits nothing. Nobody is thrown
+out. The log gets a line per pilot with something new, every 10 s at most. In Racing
+movements are only noted, Freestyle and HTTP pilots aren't checked.
+
+**What is still possible** for a modified game: aim by itself, show pilots behind walls,
+fly as well as its class can or some way beyond, claim to be another class, claim a
+crash (that costs a death), hit somebody who is less than 4 m behind the edge of a
+wall, and pass through thin walls by leaving out poses.
 
 ## Older games (HTTP)
 

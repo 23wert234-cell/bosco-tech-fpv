@@ -1216,6 +1216,9 @@ where
         );
 
         super::gl::load_gl_funcs(|proc| display.get_proc_address(proc));
+        let dc = display.dc;
+        // (0 and 1 stand for "whatever the device does")
+        crate::pace::offer(wgl.interval_setter(), Box::new(move || Some(GetDeviceCaps(dc, VREFRESH)).filter(|&hz| hz > 1).map(|hz| hz as f32)));
 
         // IMPORTANT: Show window AFTER WGL context is created
         // This ensures IME initializes correctly when window gains focus

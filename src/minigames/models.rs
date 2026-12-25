@@ -207,23 +207,65 @@ fn leg() -> Geo {
     g
 }
 
+/// Twelve dark patches of five sides and twenty light ones of six, sewn
+/// together: an icosahedron with its corners cut off, blown up.
 fn big_ball() -> Geo {
     let mut g = Geo::default();
-    // twelve dark patches, as the corners of an icosahedron lie, and seams
     let p = 1.618_034f32;
-    let ico: Vec<Vec3> = [(0.0, 1.0, p), (1.0, p, 0.0), (p, 0.0, 1.0)]
+    let ico: Vec<Vec3> = [(1.0f32, p), (-1.0, p), (1.0, -p), (-1.0, -p)]
         .iter()
-        .flat_map(|&(x, y, z)| (0..4).map(move |k| {
-            let (a, b) = (if k & 1 == 0 { 1.0 } else { -1.0 }, if k & 2 == 0 { 1.0 } else { -1.0 });
-            if x == 0.0 { vec3(0.0, y * a, z * b) } else if y == 0.0 { vec3(x * a, 0.0, z * b) } else { vec3(x * a, y * b, 0.0) }
-        }))
-        .map(|v| v.normalize())
+        .flat_map(|&(a, b)| [vec3(0.0, a, b), vec3(a, b, 0.0), vec3(b, 0.0, a)])
         .collect();
-    g.ball(Vec3::ZERO, Vec3::ONE, 40, |n| {
-        let mut d: Vec<f32> = ico.iter().map(|c| c.dot(n)).collect();
-        d.sort_by(|a, b| b.total_cmp(a));
-        if d[0] > 0.935 { rgb(0.10, 0.11, 0.14) } else if d[0] - d[1] < 0.022 { rgb(0.45, 0.46, 0.48) } else { rgb(0.93, 0.93, 0.91) }
-    }, 0.45);
+    let beside = |a: Vec3, b: Vec3| (a.distance(b) - 2.0).abs() < 0.01;
+    // corners in order around the middle
+    let sorted = |mid: Vec3, mut v: Vec<Vec3>| {
+        let x = (v[0] - mid).normalize();
+        let y = mid.normalize().cross(x);
+        v.sort_by(|a, b| (*a - mid).dot(y).atan2((*a - mid).dot(x)).total_cmp(&(*b - mid).dot(y).atan2((*b - mid).dot(x))));
+        v
+    };
+    let mut patch = |pts: Vec<Vec3>, col: Color| {
+        let mid = pts.iter().sum::<Vec3>() / pts.len() as f32;
+        let n = pts.len();
+        const RINGS: usize = 5;
+        const PARTS: usize = 5;
+        let first = g.v.len() as u16;
+        let round = n * PARTS;
+        for r in 0..=RINGS + 1 {
+            // the last ring but one is the edge, the last the seam, sunk in
+            let out = if r <= RINGS { 0.955 * r as f32 / RINGS as f32 } else { 1.0 };
+            for k in 0..=round {
+                let (c, f) = (k / PARTS % n, (k % PARTS) as f32 / PARTS as f32);
+                let edge = pts[c].lerp(pts[(c + 1) % n], f);
+                let q = mid.lerp(edge, out).normalize();
+                let (deep, col) = if r <= RINGS { (1.0, col) } else { (0.982, rgb(0.20, 0.20, 0.21)) };
+                g.vert(q * deep, Vec2::ZERO, col, q, 0.42);
+            }
+        }
+        let w = round as u16 + 1;
+        for r in 0..RINGS as u16 + 1 {
+            for k in 0..round as u16 {
+                let i = first + r * w + k;
+                g.i.extend([i, i + w, i + w + 1, i, i + w + 1, i + 1]);
+            }
+        }
+    };
+    for a in &ico {
+        let pts: Vec<Vec3> = ico.iter().filter(|b| beside(*a, **b)).map(|b| a.lerp(*b, 1.0 / 3.0)).collect();
+        let mid = pts.iter().sum::<Vec3>() / 5.0;
+        patch(sorted(mid, pts), rgb(0.07, 0.08, 0.10));
+    }
+    for i in 0..12 {
+        for j in i + 1..12 {
+            for k in j + 1..12 {
+                let t = [ico[i], ico[j], ico[k]];
+                if beside(t[0], t[1]) && beside(t[1], t[2]) && beside(t[2], t[0]) {
+                    let pts = (0..3).flat_map(|n| [t[n].lerp(t[(n + 1) % 3], 1.0 / 3.0), t[n].lerp(t[(n + 1) % 3], 2.0 / 3.0)]).collect();
+                    patch(sorted((t[0] + t[1] + t[2]) / 3.0, pts), rgb(0.90, 0.90, 0.88));
+                }
+            }
+        }
+    }
     g
 }
 

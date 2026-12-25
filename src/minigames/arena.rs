@@ -15,13 +15,13 @@ thread_local! {
 
 /// Their entries behind those of data/worlds.json.
 pub fn entries() -> impl Iterator<Item = WorldEntry> {
-    ARENAS.iter().map(|a| WorldEntry { world: a.name.into(), races: vec!["FREESTYLE".into()], challenges: Vec::new(), challenge_targets: Default::default(), spots: Vec::new() })
+    ARENAS.iter().map(|a| WorldEntry { world: a.name.into(), races: vec!["FREESTYLE".into()], race_laps: Default::default(), challenges: Vec::new(), challenge_targets: Default::default(), spots: Vec::new() })
 }
 
 /// Texture of the track, or the first one again.
 fn track_texture(a: &Arena) -> Option<&'static str> {
     match a.game {
-        DRIFT if a.dress => Some("assets/ground_rudersdorf.png"),
+        DRIFT if a.dress => Some("assets/look/low/asphalt_c.jpg"),
         BIKES => Some("assets/ground_desert.png"),
         _ => None,
     }
@@ -29,9 +29,42 @@ fn track_texture(a: &Arena) -> Option<&'static str> {
 
 /// What a browser has to fetch for this arena besides the files of its map.
 #[cfg(target_arch = "wasm32")]
-pub fn files(world: &str) -> Option<(&'static str, Option<String>)> {
+pub fn files(world: &str) -> Option<(&'static str, Vec<String>)> {
     let a = named(world)?;
-    Some((a.map, track_texture(a).map(str::to_string)))
+    Some((a.map, MATS.iter().map(|m| m.0).chain(track_texture(a)).map(str::to_string).collect()))
+}
+
+/// What things are made of: only the grain and the wear of these scans are
+/// used, the colour is that of the thing. With repeats per metre and
+/// strength.
+const MATS: [(&str, f32, f32); 5] = [
+    ("assets/look/low/plaster_c.jpg", 0.40, 0.55),
+    ("assets/look/low/wood_c.jpg", 0.55, 1.0),
+    ("assets/look/low/concrete_c.jpg", 0.30, 1.0),
+    ("assets/look/low/grass_c.jpg", 0.36, 0.8),
+    ("assets/look/low/metal_c.jpg", 0.45, 0.7),
+];
+const PAINTED: usize = 0;
+const TIMBER: usize = 1;
+const CONCRETE: usize = 2;
+const TURF: usize = 3;
+const METAL: usize = 4;
+
+/// The lights and darks of a scan around white.
+async fn grain((path, _, strength): (&str, f32, f32)) -> Option<Texture2D> {
+    let mut img = maps::read(path)?;
+    let light = |p: &[u8]| p[0] as f32 * 0.3 + p[1] as f32 * 0.59 + p[2] as f32 * 0.11;
+    let mean = (img.bytes.chunks_exact(4).map(|p| light(p) as f64).sum::<f64>() / (img.bytes.len() / 4).max(1) as f64).max(1.0) as f32;
+    for p in img.bytes.chunks_exact_mut(4) {
+        let l = 0.90 * (1.0 + (light(p) / mean - 1.0) * strength);
+        p[..3].fill((l * 255.0).clamp(20.0, 255.0) as u8);
+        p[3] = 255;
+    }
+    let t = Texture2D::from_image(&img);
+    set_repeat(&t);
+    t.set_trilinear_mipmaps();
+    set_anisotropy(&t, 8);
+    Some(t)
 }
 
 /// Any world begins: is it one of ours? Returns the map to load.
@@ -147,8 +180,9 @@ pub const PEN_COL: [Color; 8] = [
 
 struct Build {
     a: &'static Arena,
-    /// what stands about, without a texture
-    g: Vec<Geo>,
+    /// what stands about, and what it is made of
+    g: Vec<(usize, Geo)>,
+    mat: usize,
     walls: Vec<Wall>,
     poles: Vec<Pole>,
 }
@@ -159,10 +193,11 @@ fn noise(a: i32, b: i32) -> f32 {
 
 impl Build {
     fn geo(&mut self) -> &mut Geo {
-        if self.g.last().is_none_or(|g| g.v.len() > 50_000) {
-            self.g.push(Geo::default());
-        }
-        self.g.last_mut().unwrap()
+        let i = self.g.iter().rposition(|g| g.0 == self.mat && g.1.v.len() < 50_000).unwrap_or_else(|| {
+            self.g.push((self.mat, Geo::default()));
+            self.g.len() - 1
+        });
+        &mut self.g[i].1
     }
 
     fn pole(&mut self, x: f32, z: f32, r: f32, top: f32) {
@@ -175,6 +210,7 @@ impl Build {
 
     /// Posts and three rails.
     fn fence(&mut self, a: Vec2, b: Vec2, col: Color) {
+        let was = ::std::mem::replace(&mut self.mat, TIMBER);
         let n = ((b - a).length() / 2.6).ceil().max(1.0) as i32;
         let at = |i: i32, y: f32| { let p = a.lerp(b, i as f32 / n as f32); vec3(p.x, y, p.y) };
         let yaw = (-(b - a).y).atan2((b - a).x);
@@ -187,10 +223,12 @@ impl Build {
             self.geo().block((p + q) * 0.5, vec3((q - p).length() * 0.5, 0.055, 0.022), yaw, mul(col, 0.95 + 0.1 * noise((y * 10.0) as i32, p.x as i32)));
         }
         self.wall(a, b, 1.2);
+        self.mat = was;
     }
 
     /// Straw bales in a row.
     fn bales(&mut self, a: Vec2, b: Vec2, high: i32) {
+        let was = ::std::mem::replace(&mut self.mat, TURF);
         let d = b - a;
         let n = (d.length() / 1.25).round().max(1.0) as i32;
         let yaw = (-d.y).atan2(d.x);
@@ -206,6 +244,7 @@ impl Build {
             }
         }
         self.wall(a, b, 0.6 * high as f32);
+        self.mat = was;
     }
 
     /// Stacks of tyres in two colours.
@@ -268,6 +307,7 @@ impl Build {
 
     /// A mast with floodlights that look at the middle.
     fn mast(&mut self, x: f32, z: f32, h: f32) {
+        let was = ::std::mem::replace(&mut self.mat, METAL);
         self.geo().tube(vec3(x, 0.0, z), vec3(x, h, z), 0.32, 0.16, 10, STEEL, 0.5);
         self.geo().block(vec3(x, 0.4, z), vec3(0.6, 0.4, 0.6), 0.0, rgb(0.55, 0.55, 0.53));
         let yaw = x.atan2(z);
@@ -278,6 +318,7 @@ impl Build {
             self.geo().cube(l, vec3(0.34, 0.28, 0.06), rgb(1.0, 0.99, 0.92), 0.25);
         }
         self.pole(x, z, 0.35, h);
+        self.mat = was;
     }
 
     /// Steps with seats, and people on some of them; they look along -Z.
@@ -286,7 +327,9 @@ impl Build {
         let p = |x: f32, y: f32, z: f32| at + q * vec3(x, y, z);
         for r in 0..rows {
             let (y, z) = (0.45 * (r + 1) as f32, 0.85 * r as f32);
+            self.mat = CONCRETE;
             self.geo().block(p(0.0, y * 0.5, z), vec3(wide, y * 0.5, 0.43), yaw, rgb(0.56, 0.57, 0.58));
+            self.mat = PAINTED;
             let n = (wide * 2.0 / 0.62) as i32;
             for i in 0..n {
                 let x = -wide + 0.35 + i as f32 * 0.62;
@@ -312,6 +355,7 @@ impl Build {
 
     /// A banner between two posts over a track or beside it.
     fn gantry(&mut self, a: Vec3, b: Vec3, y: f32, col: Color) {
+        let was = ::std::mem::replace(&mut self.mat, METAL);
         for p in [a, b] {
             self.geo().tube(p, p + Vec3::Y * (y + 1.3), 0.16, 0.16, 8, STEEL, 0.4);
             self.pole(p.x, p.z, 0.2, y + 1.3);
@@ -329,6 +373,7 @@ impl Build {
                 }
             }
         }
+        self.mat = was;
     }
 }
 
@@ -380,6 +425,7 @@ fn cage(b: &mut Build, pitch: &Pitch) -> Geo {
     let Pitch { half: [w, h, l], goal: [gw, gh, gd] } = *pitch;
     let dress = b.a.dress;
     // mown in stripes
+    b.mat = TURF;
     let n = 20;
     for i in 0..if dress { n } else { 0 } {
         let (z0, z1) = (-l + 2.0 * l * i as f32 / n as f32, -l + 2.0 * l * (i + 1) as f32 / n as f32);
@@ -390,7 +436,13 @@ fn cage(b: &mut Build, pitch: &Pitch) -> Geo {
         }
     }
     // a map's own pitch has its own lines
-    let line = |b: &mut Build, x0: f32, z0: f32, x1: f32, z1: f32, c: Color| if dress { b.geo().quad([vec3(x0, 0.05, z1), vec3(x1, 0.05, z1), vec3(x1, 0.05, z0), vec3(x0, 0.05, z0)], c, 0.8) };
+    let line = |b: &mut Build, x0: f32, z0: f32, x1: f32, z1: f32, c: Color| {
+        if dress {
+            b.mat = TURF;
+            b.geo().quad([vec3(x0, 0.05, z1), vec3(x1, 0.05, z1), vec3(x1, 0.05, z0), vec3(x0, 0.05, z0)], c, 0.8);
+            b.mat = METAL;
+        }
+    };
     line(b, -w, -0.10, w, 0.10, WHITE_LINE);
     for s in [-1.0f32, 1.0] {
         let t = TEAM[(s < 0.0) as usize];
@@ -441,6 +493,7 @@ fn cage(b: &mut Build, pitch: &Pitch) -> Geo {
         }
     }
     // boards at the foot of the net
+    b.mat = PAINTED;
     let boards = [rgb(0.12, 0.30, 0.55), rgb(0.88, 0.88, 0.86), rgb(0.80, 0.16, 0.12), rgb(0.10, 0.11, 0.13), rgb(0.93, 0.70, 0.12)];
     let bn = if dress { (l / 2.5) as usize } else { 0 };
     for i in 0..bn {
@@ -496,6 +549,7 @@ fn cage(b: &mut Build, pitch: &Pitch) -> Geo {
 }
 
 fn pasture(b: &mut Build, pens: &Pens) {
+    b.mat = TIMBER;
     let at = |pen: u8, ahead: f32, across: f32| {
         let (s, c) = pen_angle(pen).sin_cos();
         vec2(ahead * s + across * c, ahead * c - across * s)
@@ -548,10 +602,10 @@ fn pasture(b: &mut Build, pens: &Pens) {
             b.pole(v.x, v.z, 0.12, 6.0);
         }
     }
-    // a trough and some straw in the middle ring
+    // a trough and some straw, closer to the middle than anybody starts
     for i in 0..6 {
         let a = i as f32 * 1.047 + 0.2;
-        let r = 42.0 + 14.0 * noise(i, 1);
+        let r = 30.0 + 8.0 * noise(i, 1);
         let (p, d) = (vec2(a.sin() * r, a.cos() * r), vec2(a.cos(), -a.sin()));
         if i % 3 == 0 {
             let yaw = a + 0.4;
@@ -684,7 +738,7 @@ fn track(b: &mut Build, c: &film::Course, dirt: bool) -> Geo {
 /// All of it but the ground: without a texture, the track, and what one sees
 /// through.
 fn build(a: &'static Arena) -> (Build, Option<Geo>, Option<Geo>) {
-    let mut b = Build { a, g: Vec::new(), walls: Vec::new(), poles: Vec::new() };
+    let mut b = Build { a, g: Vec::new(), mat: PAINTED, walls: Vec::new(), poles: Vec::new() };
     let (mut road, mut net) = (None, None);
     match &a.field {
         Field::Air => meadow(&mut b),
@@ -728,12 +782,16 @@ impl Site {
         let a = HERE.get()?;
         let (b, road, net) = build(a);
         let m = matrix(a);
-        let mut meshes: Vec<StaticMesh> = b.g.into_iter().map(|g| StaticMesh::new(&g.moved(m).mesh())).collect();
+        let mut mats = Vec::new();
+        for i in 0..MATS.len() {
+            mats.push(if b.g.iter().any(|g| g.0 == i) { grain(MATS[i]).await } else { None });
+        }
+        let mut meshes: Vec<StaticMesh> = b.g.into_iter().map(|(i, g)| StaticMesh::new(&g.moved(m).mesh(mats[i].clone(), MATS[i].1))).collect();
         if let (Some(road), Some(t)) = (road, track_texture(a)) {
             let t = load_ground_texture(t).await;
-            meshes.push(StaticMesh::new(&Mesh { texture: Some(t), ..road.moved(m).mesh() }));
+            meshes.push(StaticMesh::new(&road.moved(m).mesh(Some(t), 1.0)));
         }
-        let net = net.map(|g| StaticMesh::new(&g.moved(m).mesh()));
+        let net = net.map(|g| StaticMesh::new(&g.moved(m).mesh(None, 1.0)));
         Some(Site { at: a, meshes, net, walls: b.walls, poles: b.poles })
     }
 
@@ -904,9 +962,9 @@ mod tests {
                 }
             }
             let (b, road, net) = build(at);
-            let n: usize = b.g.iter().map(|g| g.v.len()).sum();
+            let n: usize = b.g.iter().map(|g| g.1.v.len()).sum();
             println!("{}: {n} vertices, road {:?}, net {:?}, {} walls, {} poles", game, road.map(|g| g.v.len()), net.map(|g| g.v.len()), a.walls.len(), a.poles.len());
-            assert!(n < 160_000 && b.g.iter().all(|g| g.v.len() < 65_000));
+            assert!(n < 160_000 && b.g.iter().all(|g| g.1.v.len() < 65_000));
         }
         enter("Paris");
         assert!(!active() && level(0.0, 0.0, 7.0) == 7.0 && !taken(Vec3::ZERO, 1.0) && !bare(0.0, 0.0));

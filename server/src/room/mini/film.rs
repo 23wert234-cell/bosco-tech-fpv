@@ -28,6 +28,7 @@ pub struct Jump {
     pub h: f32,
 }
 
+#[allow(dead_code)]
 pub struct Course {
     /// every metre or so: x, z, heading (yaw), curvature (1/m, + is left)
     pub path: Vec<[f32; 4]>,
@@ -73,6 +74,7 @@ fn hash(a: u32, b: u32, c: u32) -> f32 {
     (h >> 8) as f32 / 16_777_216.0
 }
 
+#[allow(dead_code)] // the game needs more of it than the server
 impl Course {
     pub fn new(track: &Track) -> Course {
         let &Track { line, half, jumps, field, .. } = track;

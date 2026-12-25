@@ -77,7 +77,7 @@ impl TextureFormat {
             TextureFormat::RGB8 => GL_RGB8,
             TextureFormat::RGBA8 => GL_RGBA8,
             TextureFormat::RGBA16F => GL_RGBA16F,
-            TextureFormat::Depth => GL_DEPTH_COMPONENT16,
+            TextureFormat::Depth => GL_DEPTH_COMPONENT24,
             TextureFormat::Depth32 => GL_DEPTH_COMPONENT32,
             #[cfg(target_arch = "wasm32")]
             TextureFormat::Alpha => GL_ALPHA,
@@ -94,7 +94,8 @@ impl From<TextureFormat> for (GLenum, GLenum, GLenum) {
             TextureFormat::RGB8 => (GL_RGB, GL_RGB, GL_UNSIGNED_BYTE),
             TextureFormat::RGBA8 => (GL_RGBA, GL_RGBA, GL_UNSIGNED_BYTE),
             TextureFormat::RGBA16F => (GL_RGBA16F, GL_RGBA, GL_FLOAT),
-            TextureFormat::Depth => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT),
+            // bosco: 24 bits; with 16 walls some 100 m away show what is behind them
+            TextureFormat::Depth => (GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT),
             TextureFormat::Depth32 => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_FLOAT),
             #[cfg(target_arch = "wasm32")]
             TextureFormat::Alpha => (GL_ALPHA, GL_ALPHA, GL_UNSIGNED_BYTE),
@@ -1141,6 +1142,13 @@ impl RenderingBackend for GlContext {
                 attachments.push(GL_COLOR_ATTACHMENT0 + i as u32);
             }
 
+            // bosco: shadow pictures have depth only
+            #[cfg(not(target_arch = "wasm32"))]
+            if color_img.is_empty() {
+                glDrawBuffers(1, [0u32].as_ptr() as _);
+                glReadBuffer(0);
+            }
+
             if color_img.len() > 1 {
                 glDrawBuffers(color_img.len() as _, attachments.as_ptr() as _);
             }
@@ -1179,7 +1187,12 @@ impl RenderingBackend for GlContext {
         RenderPass(self.passes.add(pass))
     }
     fn render_pass_color_attachments(&self, render_pass: RenderPass) -> &[TextureId] {
-        &self.passes[render_pass.0].color_textures
+        let pass = &self.passes[render_pass.0];
+        // bosco: the size of a depth-only pass is that of its depth
+        if pass.color_textures.is_empty() {
+            return pass.depth_texture.as_slice();
+        }
+        &pass.color_textures
     }
     fn delete_render_pass(&mut self, render_pass: RenderPass) {
         let pass_id = render_pass.0;

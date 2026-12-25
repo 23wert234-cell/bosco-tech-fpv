@@ -27,15 +27,13 @@ fn loose(world: &str) -> f32 {
     match world {
         "DesertLostTemple" => 1.0,
         places::PETRA => 0.8,
-        "Luminy" => 0.9,
-        "Bardwell" => 0.8,
-        "QuarryValley" | "SanCarlo" | "IronMine" => 0.6,
-        "Forges" | "OderTwins" | "ChinaRace" => 0.4,
-        places::LANDWASSER => 0.3,
+        places::QUARRY | "SanCarlo" | "IronMine" => 0.6,
+        "Forges" | places::ODER | "ChinaRace" => 0.4,
+        places::LANDWASSER | places::ALPINE => 0.3,
         // pebbles
         places::ETRETAT => 0.1,
         // concrete and asphalt
-        "CementFactory" | "61RA" | "Paris" | "Rudersdorf" => 0.18,
+        "CementFactory" | places::RUDERSDORF | places::PARIS | places::SANTA_MONICA | places::PALOS_VERDES => 0.18,
         _ => 0.5,
     }
 }
@@ -80,8 +78,11 @@ impl Scene<'_> {
             Ground::Snow
         } else if nature::cover_at(&nature::biome(&self.pal.world), self.pal, self.terr, p.x, p.z) > 0.5 {
             Ground::Grass
+        } else if self.pal.world == places::RUDERSDORF && floor < 0.0 {
+            // limestone in the quarry
+            Ground::Dust(0.7)
         } else {
-            Ground::Dust(loose(&self.pal.world))
+            Ground::Dust(places::dust(p.x, p.z).unwrap_or_else(|| loose(&self.pal.world)))
         };
         (floor, kind, voxel::active())
     }
@@ -483,7 +484,7 @@ mod tests {
     #[test]
     fn it_spreads_outward_and_stays_within_its_budget() {
         let t = flat();
-        for (world, tier) in [("DesertLostTemple", 0), ("WinterMood", 2), ("WinterMood", 3), ("Bardwell", 3)] {
+        for (world, tier) in [("DesertLostTemple", 0), ("WinterMood", 2), ("WinterMood", 3), ("Alizol", 3)] {
             let pal = palette_for(world);
             let sc = Scene { terr: &t, water: &[], boxes: &[], pal: &pal };
             let mut w = Downwash::still();

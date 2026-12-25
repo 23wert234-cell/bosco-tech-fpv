@@ -22,6 +22,12 @@ pub fn fade(c: Color, a: f32) -> Color {
     Color { a: c.a * a, ..c }
 }
 
+/// Where points of a plane are on its texture, m.
+fn on_plane<const N: usize>(p: [Vec3; N], n: Vec3) -> [Vec2; N] {
+    let t = if n.y.abs() > 0.95 { Vec3::X } else { Vec3::Y.cross(n).normalize_or(Vec3::X) };
+    p.map(|q| vec2(q.dot(t), q.dot(t.cross(n))))
+}
+
 impl Geo {
     pub fn vert(&mut self, p: Vec3, uv: Vec2, c: Color, n: Vec3, rough: f32) -> u16 {
         let mut v = Vertex::new2(p, uv, c);
@@ -32,14 +38,25 @@ impl Geo {
 
     pub fn tri(&mut self, p: [Vec3; 3], c: Color, rough: f32) {
         let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Y);
-        let [a, b, d] = p.map(|p| self.vert(p, Vec2::ZERO, c, n, rough));
+        let uv = on_plane(p, n);
+        let [a, b, d] = ::std::array::from_fn(|i| self.vert(p[i], uv[i], c, n, rough));
         self.i.extend([a, b, d]);
     }
 
     /// Corners in order around it; the normal is on the side from which they
     /// run anticlockwise.
     pub fn quad(&mut self, p: [Vec3; 4], c: Color, rough: f32) {
-        self.quad_uv(p, [Vec2::ZERO; 4], c, rough);
+        let (e, f) = (p[1] - p[0], p[3] - p[0]);
+        let n = e.cross(f).normalize_or(Vec3::Y);
+        let uv = if n.y > 0.95 && e.length().min(f.length()) > 1.0 {
+            on_plane(p, n)
+        } else {
+            // the grain runs along the longer side
+            let long = if e.length_squared() > f.length_squared() { e } else { f }.normalize_or(Vec3::X);
+            let from = p[0].dot(vec3(0.37, 0.71, 0.53));
+            p.map(|q| vec2((q - p[0]).dot(long) + from, (q - p[0]).dot(n.cross(long)) + from * 1.7))
+        };
+        self.quad_uv(p, uv, c, rough);
     }
 
     pub fn quad_uv(&mut self, p: [Vec3; 4], uv: [Vec2; 4], c: Color, rough: f32) {
@@ -70,8 +87,9 @@ impl Geo {
         for k in 0..=sides {
             let (s, co) = (k as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
             let n = u * co + w * s;
-            self.vert(a + n * ra, Vec2::ZERO, c, n, rough);
-            self.vert(b + n * rb, Vec2::ZERO, c, n, rough);
+            let round = k as f32 / sides as f32 * std::f32::consts::TAU * ra.max(rb) + a.x;
+            self.vert(a + n * ra, vec2(a.y, round), c, n, rough);
+            self.vert(b + n * rb, vec2(a.y + a.distance(b), round), c, n, rough);
         }
         for k in 0..sides as u16 {
             let i = first + k * 2;
@@ -219,8 +237,12 @@ impl Geo {
         }
     }
 
-    pub fn mesh(self) -> Mesh {
-        Mesh { vertices: self.v, indices: self.i, texture: None }
+    /// `per_m`: how often the texture is repeated on a metre.
+    pub fn mesh(mut self, texture: Option<Texture2D>, per_m: f32) -> Mesh {
+        for v in &mut self.v {
+            v.uv *= per_m;
+        }
+        Mesh { vertices: self.v, indices: self.i, texture }
     }
 
     pub fn clear(&mut self) {

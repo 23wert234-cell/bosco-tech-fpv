@@ -3,6 +3,7 @@
 //! the ground at height 0 and -Z ahead of an aircraft with yaw 0. All that is
 //! told of a game (ball, goats, cuts, touches) is in them; only the poses of
 //! aircraft are in those of the map.
+#![allow(dead_code)] // the game needs more of it than the server
 use super::film::{Course, Jump};
 use super::State;
 use std::sync::OnceLock;
@@ -89,11 +90,11 @@ const fn jump(s: f32, h: f32, top: f32) -> Jump {
 
 /// To add a place: one more entry. A game with several of them takes the
 /// next one each time it is voted for.
-pub static ARENAS: [Arena; 5] = [
+pub static ARENAS: [Arena; 6] = [
     Arena {
         name: "WindyMeadow",
         game: RIBBON,
-        map: "AlpineRide",
+        map: "Fjordland",
         on_map: false,
         dress: true,
         at: [0.0; 3],
@@ -105,7 +106,7 @@ pub static ARENAS: [Arena; 5] = [
     Arena {
         name: "TheCage",
         game: BALL,
-        map: "Disney",
+        map: "Stadium",
         on_map: false,
         dress: true,
         at: [0.0; 3],
@@ -113,6 +114,19 @@ pub static ARENAS: [Arena; 5] = [
         r: 80.0,
         pad: (44.0, 0.0, 1.571),
         field: Field::Pitch(Pitch { half: [30.0, 20.0, 50.0], goal: [8.0, 7.0, 6.0] }),
+    },
+    // the football field of a real campus: `AREAS` in src/places/campus.rs
+    Arena {
+        name: "CampusTurf",
+        game: BALL,
+        map: "CollegeCampus",
+        on_map: true,
+        dress: false,
+        at: [-41.0, 9.2, -83.7],
+        heading: -0.4799,
+        r: 75.0,
+        pad: (31.0, 0.0, 1.571),
+        field: Field::Pitch(Pitch { half: [24.0, 16.0, 45.0], goal: [7.0, 6.5, 5.0] }),
     },
     Arena {
         name: "GoatPasture",
@@ -129,7 +143,7 @@ pub static ARENAS: [Arena; 5] = [
     Arena {
         name: "DriftYard",
         game: DRIFT,
-        map: "Bardwell",
+        map: "CementFactory",
         on_map: false,
         dress: true,
         at: [0.0; 3],

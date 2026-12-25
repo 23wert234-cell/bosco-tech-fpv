@@ -38,6 +38,7 @@ pub struct Mind {
     /// pleased with a cut for so long
     rest: f32,
     last: Option<Vec3>,
+    run: bool,
 }
 
 impl Play<'_> {
@@ -45,14 +46,16 @@ impl Play<'_> {
         self.sides.iter().find(|s| s.0 == id).map_or(0, |s| s.1)
     }
 
-    /// `top`: how fast it can fly; `up`: degrees its camera looks up now.
-    pub fn plan(&self, id: u16, pos: Vec3, vel: Vec3, top: f32, up: f32) -> Plan {
+    /// `top`: how fast it can fly; `up`: degrees its camera looks up now;
+    /// `run`: it is on its way to hit the ball.
+    pub fn plan(&self, id: u16, pos: Vec3, vel: Vec3, top: f32, up: f32, run: &mut bool) -> Plan {
         let a = self.site.at;
         match a.game {
             RIBBON => self.cut(pos, top, |i, r| i != id && r.up).unwrap_or_else(|| self.stroll(id, top)),
-            BALL => self.shoot(id, pos, top),
+            BALL => self.shoot(id, pos, vel, top, run),
             GOATS => self.drive(id, pos, top),
-            _ => self.film(id, pos, vel, top, up),
+            // they give all they have after a vehicle
+            _ => self.film(id, pos, top + 4.0, up),
         }
     }
 
@@ -87,7 +90,7 @@ impl Play<'_> {
 
     /// The nearest one of a team shoots, one stays back, the others wait
     /// for a pass.
-    fn shoot(&self, id: u16, pos: Vec3, top: f32) -> Plan {
+    fn shoot(&self, id: u16, pos: Vec3, vel: Vec3, top: f32, run: &mut bool) -> Plan {
         let p = self.site.at.pitch().unwrap();
         let side = self.side(id) % 2;
         let to_goal = if side == 0 { -1.0 } else { 1.0 };
@@ -121,23 +124,25 @@ impl Play<'_> {
         let fall = if b.y > ball::R + 0.4 { 3.5 * t * t } else { 0.0 };
         let b2 = free(b + v * t - Vec3::Y * fall, ball::R).max(Vec3::new(f32::MIN, ball::R, f32::MIN));
         let shot = (goal - b2).normalize();
-        let from = b2 - shot * (ball::R + 3.2);
-        let off = pos - b2;
+        // where it is itself in a moment, seen from the ball
+        let off = pos + vel * 0.2 - b2;
         let behind = off.dot(-shot);
         let aside = off + shot * behind;
-        if behind > 0.6 && aside.length() < 0.75 * behind.max(1.8) {
-            // at it: a little against the side it is off to, so that it goes straight
-            let at = b2 + aside * 0.45 - Vec3::Y * 0.25;
-            let at = at + (at - pos).normalize_or(shot) * 4.0;
-            return Plan { at: free(at, 0.6), speed: top, vel: Vec3::ZERO, look: b };
+        // it takes a run-up in line with ball and goal, and then goes for it
+        *run = if *run { behind > 0.0 && aside.length() < behind.max(2.2) } else { behind > 2.6 && aside.length() < 0.42 * behind };
+        if *run {
+            // a little against the side it is off to, so that the ball goes straight
+            let to = b2 + aside * 0.35 - Vec3::Y * 0.3 - pos;
+            let at = pos + to.normalize_or(shot) * 25.0;
+            return Plan { at: at.with_y(at.y.max(1.4)), speed: top, vel: Vec3::ZERO, look: b };
         }
-        // around it first
-        let mut at = from;
-        if behind < ball::R + 0.6 {
+        // around the ball first
+        let mut at = b2 - shot * 7.0;
+        if behind < 3.2 {
             let out = aside.with_y(aside.y.max(0.0)).normalize_or(Vec3::X);
-            at = b2 + out * (ball::R + 2.2) - shot * 2.5;
+            at = b2 + out * 3.6 - shot * (behind.max(-2.5) + 6.5);
         }
-        Plan { at: free(at, 0.9), speed: top, vel: v.with_y(0.0) * 0.5, look: b }
+        Plan { at: free(at, 0.9), speed: top, vel: v.with_y(0.0), look: b }
     }
 
     /// Behind a goat, as seen from the pen, and then after it.
@@ -162,7 +167,7 @@ impl Play<'_> {
             // the one that breaks away to a side is pushed back from there
             let stray = first - g - way * (first - g).dot(way);
             let at = g - way * 5.0 + stray * 0.6;
-            return Plan { at: at + Vec3::Y * 2.3, speed: top.min(9.0), vel: way * 3.0, look: g };
+            return Plan { at: at + Vec3::Y * 2.3, speed: (top * 0.55).min(9.0), vel: way * (top * 0.2).min(3.0), look: g };
         }
         // above their fear until it is there
         let at = g - way * 9.0;
@@ -172,7 +177,7 @@ impl Play<'_> {
 
     /// Beside and behind a vehicle, at the height where the camera has it.
     /// Who is too slow for that waits inside a bend and turns with it.
-    fn film(&self, id: u16, pos: Vec3, vel: Vec3, top: f32, up: f32) -> Plan {
+    fn film(&self, id: u16, pos: Vec3, top: f32, up: f32) -> Plan {
         let Some(mine) = self.rides.get(id as usize % self.rides.len().max(1)) else {
             return Plan { at: pos, speed: 1.0, vel: Vec3::ZERO, look: pos + Vec3::Z };
         };
@@ -184,12 +189,13 @@ impl Play<'_> {
         let right = go.cross(Vec3::Y);
         let look = mid + go * r.speed * 0.12;
         let k = 1.0 / (1.0 + near(&r) / 60.0);
-        let high = |d: f32| (mid.y - d * (up * DEG).tan() * k).clamp(2.0, 9.0);
+        // clear of the ramps
+        let low = if self.site.at.game == BIKES { 4.4 } else { 2.0 };
+        let high = |d: f32| (mid.y - d * (up * DEG).tan() * k).clamp(low, 9.0);
         if chase {
             let s = if id % 2 == 0 { 1.0 } else { -1.0 };
             let at = mid - go * 7.5 + right * s * 3.0;
             let v = go * r.speed;
-            let _ = vel;
             Plan { at: at.with_y(high(8.0)), speed: (top - r.speed).max(3.0), vel: v, look }
         } else {
             // a place of its own at the track
@@ -232,28 +238,37 @@ impl Bot {
             self.blunder -= THINK_DT;
             if self.blunder < -0.9 {
                 self.blunder = lv.blunder * (1.0 + 0.5 * self.rnd());
+                if a.game == GOATS {
+                    // it lets the goats out of its eyes
+                    self.mind.rest = [6.0, 3.0, 1.0, 0.0][self.level];
+                }
             }
             let (pos, vel) = (Vec3::from(a.local(self.d.pos.into())), Vec3::from(a.local_dir(self.d.vel.into())));
             let nose = self.d.rot * Quat::from_rotation_x(CAM_TILTS[self.tilt] * DEG) * Vec3::NEG_Z;
             let up = nose.y.clamp(-0.5, 0.5).asin() / DEG;
             self.aim_up += (up - self.aim_up) * 0.15;
-            let q = if self.mind.rest > 0.0 { p.stroll(self.id, lv.speed) } else { p.plan(self.id, pos, vel, lv.speed, self.aim_up) };
+            let q = if self.mind.rest > 0.0 { p.stroll(self.id, lv.speed) } else { p.plan(self.id, pos, vel, lv.speed, self.aim_up, &mut self.mind.run) };
             // nobody aims better than its level
             let (t, k) = (self.clock, self.id as f32);
-            let err = vec3((t * 1.1 + k).sin(), (t * 0.9 + k * 2.0).sin() * 0.5, (t * 1.3 + k * 3.0).cos()) * lv.aim * if a.game == GOATS { 0.4 } else { 0.22 };
+            let err = vec3((t * 1.1 + k).sin(), (t * 0.9 + k * 2.0).sin() * 0.5, (t * 1.3 + k * 3.0).cos()) * lv.aim * if a.game == GOATS { 0.8 } else { 0.22 };
             let at = q.at + err;
             if at.distance(pos) < 4.0 {
                 // it is where it wants to be
                 self.still = (self.d.pos, 0.0);
             }
             let to = ((at - pos) * 1.7).clamp_length_max(q.speed) + q.vel;
-            let mut want = Vec3::from(a.world_dir(to.clamp_length_max(lv.speed.max(q.vel.length() + 4.0)).into()));
+            let mut want = Vec3::from(a.world_dir(to.clamp_length_max(lv.speed.max(q.vel.length() + 5.0)).into()));
             if self.blunder < 0.0 {
                 want = self.way * 0.8;
             }
             self.goal = Vec3::from(a.world(q.look.into()));
             self.goal_t = at.distance(pos) / want.length().max(1.0);
-            self.find_way(v, f, want);
+            if a.game == BALL {
+                // nothing stands in the cage, and its nets are soft
+                (self.way, self.way_free) = (want, 2.0);
+            } else {
+                self.find_way(v, f, want);
+            }
         }
         let face = flat(self.goal - self.d.pos).normalize_or(Vec3::NEG_Z);
         self.sticks = self.hands_quad(v, Want::Go(self.way, face), dt);

@@ -129,6 +129,7 @@ pub struct MiniGames {
     solid: Geo,
     glow: Geo,
     demo: bool,
+    demo_run: bool,
 }
 
 /// The aeroplanes stay in the hangar: too fast for a cage.
@@ -137,7 +138,7 @@ pub fn no_planes(game: u8) -> bool {
 }
 
 /// `menu_sub` of SOLO > MINI GAMES
-pub const MENU: usize = 20;
+pub const MENU: usize = update_page::MENU + 1;
 
 /// Its rows; bots and their level are those of the dogfight.
 pub fn solo_rows(p: &net::Profile) -> Vec<String> {
@@ -156,6 +157,23 @@ pub fn solo_rows(p: &net::Profile) -> Vec<String> {
 
 fn places(game: u8) -> impl Iterator<Item = &'static Arena> {
     ARENAS.iter().filter(move |a| a.game == game)
+}
+
+/// The same page while on a server: the vote, for pads, radios and fingers.
+pub fn vote_rows(mp: &NetClient) -> Vec<String> {
+    let need = mp.votes_needed();
+    let row = |g: usize| {
+        let n = mp.mini.votes.get(g).copied().unwrap_or(0);
+        let now = if mp.mini.game == Some(g as u8) {
+            "ON NOW".to_string()
+        } else if n > 0 {
+            format!("{n} OF {need} VOTES{}", if mp.mini.my_vote == Some(g as u8) { "  (YOURS)" } else { "" })
+        } else {
+            String::new()
+        };
+        format!("{:<16}{now}", NAMES[g]).trim_end().to_string()
+    };
+    std::iter::once("BACK TO THE GAME".to_string()).chain((0..GAMES).map(row)).collect()
 }
 
 /// Another value for one of its rows.
@@ -203,6 +221,7 @@ impl MiniGames {
             solid: Geo::default(),
             glow: Geo::default(),
             demo: false,
+            demo_run: false,
         }
     }
 
@@ -310,13 +329,14 @@ impl MiniGames {
     }
 
     /// Dev hook TRYP_DEMO: plays by itself, like a bot without a flight model.
-    pub fn demo(&self, d: &mut Drone, mp: &NetClient, tilt: usize, dt: f32) {
+    pub fn demo(&mut self, d: &mut Drone, mp: &NetClient, tilt: usize, dt: f32) {
         let Some(site) = self.site.as_ref().filter(|_| self.demo && d.crash_t <= 0.0 && mp.mini_game().is_some()) else { return };
         d.on_pad = false;
+        let mut run = self.demo_run;
         let play = self.play(mp, d).unwrap();
         site.inside(d, |_, d| {
             let nose = d.rot * Quat::from_rotation_x(tilt_deg(d.class, tilt).to_radians()) * Vec3::NEG_Z;
-            let p = play.plan(mp.id, d.pos, d.vel, 19.0, nose.y.asin().to_degrees());
+            let p = play.plan(mp.id, d.pos, d.vel, 19.0, nose.y.asin().to_degrees(), &mut run);
             let want = ((p.at - d.pos) * 1.7).clamp_length_max(p.speed) + p.vel;
             d.vel += (want - d.vel).clamp_length_max(30.0 * dt);
             d.pos += d.vel * dt;
@@ -326,6 +346,7 @@ impl MiniGames {
             let q = orient((-v.x).atan2(-v.z), v.y.atan2(v.x.hypot(v.z)) - deg.to_radians(), 0.0);
             d.rot = d.rot.slerp(q, (8.0 * dt).min(1.0)).normalize();
         });
+        self.demo_run = run;
     }
 
     /// Where everything is, for those who play by themselves.
@@ -421,14 +442,14 @@ impl MiniGames {
         }
         if self.help > 0.0 {
             let k = self.help.min(1.0);
-            let y = h * 0.74;
+            let y = h * 0.175;
             hud.center(NAMES[a.game as usize], y, 26.0, geo::fade(GREEN, k));
             hud.center(HELP[a.game as usize][0], y + 26.0, 21.0, geo::fade(WHITE, k));
             hud.center(HELP[a.game as usize][1], y + 47.0, 16.0, geo::fade(GREY, k));
         }
         let (t, col, left) = &self.stage.note;
         if *left > 0.0 {
-            hud.center(t, h * 0.25, 30.0, geo::fade(*col, left.min(1.0)));
+            hud.center(t, h * 0.30, 30.0, geo::fade(*col, left.min(1.0)));
         }
     }
 

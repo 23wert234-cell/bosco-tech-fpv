@@ -733,7 +733,7 @@ mod tests {
             S2C::Map {
                 epoch: 4,
                 since: 99,
-                current: "Paris".into(),
+                current: "Petra".into(),
                 candidates: ["A".into(), "B".into(), "C".into()],
                 votes: [1, 0, 2],
                 online: 3,

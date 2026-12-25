@@ -309,6 +309,23 @@ pub fn draw_info(sub: usize, l: &Loadouts, x: f32, y: f32) {
     draw_text("IN A FIGHT IT COMES WITH THE NEXT RESPAWN", x, y + 262.0, 14.0, Color::new(0.55, 0.65, 0.72, 1.0));
 }
 
+/// The same as lines of text, for the page's menu on phones.
+pub fn info(sub: usize, l: &Loadouts) -> Vec<String> {
+    let (g, k) = (gun(l.gun), look(l.gun));
+    match sub {
+        KAMIKAZE => vec!["LOOKS AND HANDLING ONLY: EVERY BLAST IS THE SAME".into()],
+        DOGFIGHT => {
+            let dmg = if g.pellets > 1 { format!("{}x{:.0}", g.pellets, g.damage.0) } else { format!("{:.0}", g.damage.0) };
+            vec![
+                format!("{}: DAMAGE {dmg}   {:.1} SHOTS/s   REACH {:.0} m", g.name, 1.0 / g.dt, g.range),
+                format!("+ {}   - {}", k.good, k.bad),
+                "IN A FIGHT IT COMES WITH THE NEXT RESPAWN".into(),
+            ]
+        }
+        _ => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

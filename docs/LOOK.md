@@ -1,0 +1,104 @@
+# The modern look
+
+How remade maps are drawn: scanned materials, light worked out from the real
+shapes, things built in detail. Quarry Valley (`QuarryWorks`) and Alpine Ride
+(`AlpineTarn`) are made this way; what they show and where that comes from is in
+[PLACES.md](PLACES.md).
+
+- `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
+  from a picture taken from the air, the stones and blades from the scans, laid
+  twice in two sizes so that nothing comes back in rows.
+- `src/look/kit.rs`: parts to build with (bevelled boxes, steel sections, walls
+  with real openings). Every thing says what it touches.
+- `src/look/parts.rs`: belts, machines, wagons, small buildings, plants.
+- `src/look/shade.rs`: a picture of what the sun sees, made when the map loads,
+  and the share of open sky for every corner and every spot of the ground. That
+  is worked out beforehand: `LIGHT=/tmp/light cargo test --release bake_quarry --
+  --ignored`, then `tools/look_light.py`. Do it again after changing what is
+  built or the ground.
+- `src/look/check.rs`: `faults` finds things that cut into each other, belts
+  through closed walls, faces in one plane, things in the air, sunk into the
+  ground or inside out. It works for any map built with the kit; the test
+  `built_well` runs it on this one.
+- `src/look/house.rs`: masonry with arches, ruins and round towers, houses with
+  roofs, windows and balconies, fences, boats.
+- `src/places/scape.rs`: ground, crags, paths, puddles, woods, grass and boulders
+  of maps made from survey data; `src/places/alpine.rs`: the first of them.
+- `src/places/route.rs`: courses. `COURSES=<world> cargo test --release
+  make_courses -- --ignored` writes the gates and the times.
+- `Style` in `src/look.rs` says which materials and plants a map has; only those are loaded.
+- `src/places/quarry.rs`, `src/places/quarry/town.rs`: the works, the houses.
+- `tools/look_data.py`, `tools/look_assets.py`, `tools/look_env.py`: make the
+  files in `data/places/Quarry_look*` and `assets/look/`. For later maps:
+  `tools/look_fetch.py`, `tools/look_land.py` (ground), `tools/look_scans.py`,
+  `tools/look_more.py` (materials, firs).
+
+## Quality
+
+| GRAPHICS PRESET | what is different |
+| --- | --- |
+| LOW | pictures half as large, one shadow sample, no reliefs far off, thinner crowns, plants and small parts end sooner |
+| MEDIUM, HIGH | glass, painted steel and puddles mirror the works around (`assets/look/env.jpg`, or the picture of LIGHT.md) |
+| ULTRA, EPIC | without RT LIGHTING, shadows get softer the further what throws them is away |
+
+A browser gets the same shapes with the light between LOW and MEDIUM: no
+mirrors, no soft shadows. FOLIAGE QUALITY and VIEW DISTANCE work as on all maps.
+
+## Loading and drawing
+
+The map is made on other threads from the first moment on (`look::early`), the
+materials meanwhile on the one that draws; the menu does not wait for either.
+Everything of one material lies in few common buffers (`pack`), neighbours next to
+each other, a corner in 24 bytes (`small`): a driver minds the changes between
+buffers most. Whoever leaves the map frees it (`places::enter`, `places::leave`).
+
+## Light
+
+On the desktop with RT LIGHTING on MEDIUM or more it is the one of all maps, see
+[LIGHT.md](LIGHT.md): `src/light/look.glsl` and `look_leaf.glsl` end the shaders
+here, `look::cast` draws what throws shadows. Of what was worked out beforehand
+only the open sky stays, and for leaves the sun, corner by corner; so nothing is
+shaded twice. Wear is `lt_wear`, by material (`WEAR` and the last number in
+`DRAWN`); streaks and dust of `fs.glsl` step back where it works.
+
+By day Quarry Valley and Alpine Ride have deeper shade, clearer air and slightly fuller colours than
+others (`sky` in `light.rs`; `noon` of its `Style`, `NOON` in the two endings); none
+of it is left at sunset.
+
+Otherwise, in a browser too, the light is that of `fs.glsl`: direction and colour of
+the sun, haze and its distances come from `places::Light`; strength of the sun, the
+blue of the sky and light thrown back by the ground are worked out of them once a
+picture (`lights` in `look::draw`); light inside, film curve and haze towards the
+sun stand together at the end of `fs.glsl`. `plants_vs.glsl` has the same numbers
+for leaves. The materials for the other light are made when the setting changes.
+
+## Heights (`.hgt`, `PLH2`)
+
+A header in text, then a grey PNG: the difference of each height to what its
+neighbours let expect, zigzag coded (0, -1, 1, -2 ...), low and high bytes apart.
+`write_hgt` in `tools/look_data.py` writes it, `Relief::decode` reads it.
+
+The place is modelled on a real stone quarry at the foot of a mountain. It is
+not meant to be a likeness of the firm that runs it, and shows no names.
+
+## Sources and licences
+
+| Data | Used for | Licence | Credit |
+| --- | --- | --- | --- |
+| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swisstopo | relief, places and sizes of what stands there, trees, colour of the ground; the same for Alpine Ride | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo, data changed |
+| Copernicus GLO-30 | the mountains around | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see [PLACES.md](PLACES.md) |
+
+Scans of [Poly Haven](https://polyhaven.com/license), changed:
+
+| Used for | Scans | Licence |
+| --- | --- | --- |
+| ground | [gravel_stones](https://polyhaven.com/a/gravel_stones), [brown_mud_rocks_01](https://polyhaven.com/a/brown_mud_rocks_01), [leafy_grass](https://polyhaven.com/a/leafy_grass), [rock_face_03](https://polyhaven.com/a/rock_face_03) | CC0 1.0 |
+| streets | [Asphalt015](https://ambientcg.com/a/Asphalt015) of [ambientCG](https://docs.ambientcg.com/license/) | CC0 1.0 |
+| walls and steel | [concrete_wall_009](https://polyhaven.com/a/concrete_wall_009), [box_profile_metal_sheet](https://polyhaven.com/a/box_profile_metal_sheet), [rusty_metal_04](https://polyhaven.com/a/rusty_metal_04) | CC0 1.0 |
+| leaves, grass and weeds | [tree_small_02](https://polyhaven.com/a/tree_small_02), [island_tree_01](https://polyhaven.com/a/island_tree_01), [shrub_04](https://polyhaven.com/a/shrub_04), [shrub_03](https://polyhaven.com/a/shrub_03), [nettle_plant](https://polyhaven.com/a/nettle_plant), [weed_plant_02](https://polyhaven.com/a/weed_plant_02), [grass_medium_01](https://polyhaven.com/a/grass_medium_01), [grass_medium_02](https://polyhaven.com/a/grass_medium_02), [dandelion_01](https://polyhaven.com/a/dandelion_01) | CC0 1.0 |
+| masonry, wood, roofs, plaster | [old_stone_wall](https://polyhaven.com/a/old_stone_wall), [wood_planks_grey](https://polyhaven.com/a/wood_planks_grey), [roof_slates_02](https://polyhaven.com/a/roof_slates_02), [white_plaster_rough_01](https://polyhaven.com/a/white_plaster_rough_01) | CC0 1.0 |
+| firs | [fir_tree_01](https://polyhaven.com/a/fir_tree_01) | CC0 1.0 |
+| things | [boulder_01](https://polyhaven.com/a/boulder_01), [namaqualand_boulder_03](https://polyhaven.com/a/namaqualand_boulder_03), [barrel_03](https://polyhaven.com/a/barrel_03), [old_tyre](https://polyhaven.com/a/old_tyre), [concrete_road_barrier_02](https://polyhaven.com/a/concrete_road_barrier_02), [concrete_road_barrier](https://polyhaven.com/a/concrete_road_barrier), [utility_box_02](https://polyhaven.com/a/utility_box_02), [small_lpg_tank](https://polyhaven.com/a/small_lpg_tank) | CC0 1.0 |
+
+Buildings, belts, machines, cars and wagons are made in code for this game;
+`env.jpg` is a picture the game took of itself.

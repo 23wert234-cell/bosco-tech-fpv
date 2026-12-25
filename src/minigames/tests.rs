@@ -22,6 +22,7 @@ impl Session {
             (pal, terr, lm, st, obs)
         } else {
             // as in make_world
+            places::leave();
             let mut pal = palette_for(&looks);
             (pal.open, pal.seed) = (true, course_seed(a.name, "FREESTYLE"));
             let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
@@ -32,6 +33,14 @@ impl Session {
         let (pad, yaw) = arena::pad_at().unwrap();
         set_active_pad(pad, yaw);
         let terr = &land.1;
+        // the ground is where the rules have it
+        for k in 0..64 {
+            let (s, c) = (k as f32 * 2.4).sin_cos();
+            let r = a.pitch().map_or(130.0, |p| p.half[0]) * (k as f32 / 64.0);
+            let p = Vec3::from(a.world([s * r, 0.0, c * r]));
+            let off = terr.height(p.x, p.z) - p.y;
+            assert!(off.abs() < 0.3, "{} at {p}: {off}", a.name);
+        }
         let mut mp = NetClient::solo_mini(a, bots, level, "ME", [5; 11]);
         mp.poll(0.016);
         assert_eq!(mp.map_to_load(), Some(a.name));
@@ -77,6 +86,9 @@ fn bots_play_every_game() {
     let only = std::env::var("MG_ARENA").ok();
     for a in ARENAS.iter().filter(|a| only.as_ref().is_none_or(|o| o == a.name)) {
         let mut last = 0.0;
+        // a goal takes a minute or two
+        let secs = if a.game == BALL { secs * 4.0 } else { secs };
+        let mut goals = 0;
         for level in 0..4u8 {
             let mut s = Session::new(a, 6, level);
             for i in 0..(secs * 60.0) as u32 {
@@ -98,7 +110,10 @@ fn bots_play_every_game() {
             }
             println!("T {:<13} {}: {sum:>5} points, {:>3} events, {} goals, {crashes} crashes, {lost} lost, still {stuck:.0} s, {:.0} us a frame", a.name, LEVELS[level as usize], s.events, s.goals, s.cost / (secs as f64 * 60.0) * 1e6);
             assert_eq!((s.crew.bots.len(), lost), (6, 0));
-            if level == 3 {
+            goals += s.goals;
+            if a.game == BALL {
+                assert!(level < 3 || goals > 0, "{}", a.name);
+            } else if level == 3 {
                 assert!(sum as f32 > last * 0.8 && sum > 0, "{}", a.name);
             } else if level == 0 {
                 last = sum as f32;

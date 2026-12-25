@@ -1,4 +1,4 @@
-//! Bots that fill up a Dogfight or a mini game. This server knows no terrain, so one of the
+//! Bots that fill up a Dogfight or a mini game. This server has no flight model, so one of the
 //! games in the room flies them; for the rules they are pilots like all the
 //! others. Here they come and go, and find another game when theirs is gone.
 use super::*;
@@ -83,10 +83,17 @@ impl World {
         self
     }
 
-    /// Dogfight starts on this map.
+    /// Another number for the mini games.
+    #[allow(dead_code)]
+    pub fn with_mini_bots(mut self, fill: usize) -> World {
+        self.rooms[MINI as usize].bots.fill = fill.min(MAX_FILL);
+        self
+    }
+
+    /// Kamikaze and Dogfight start on this map.
     #[allow(dead_code)]
     pub fn on_map(mut self, map: &str) -> World {
-        self.rooms[3].vote.start_on(map);
+        self.rooms[2..].iter_mut().for_each(|r| r.vote.start_on(map));
         self
     }
 }

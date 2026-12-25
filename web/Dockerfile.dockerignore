@@ -1,6 +1,10 @@
 *
 !Cargo.toml
 !Cargo.lock
+!build.rs
+# for WHATS NEW: the list of changes comes out of the history
+!.gitignore
+!.git
 !vendor-mq
 !vendor-miniquad
 !vendor-qnds
@@ -13,3 +17,9 @@
 data/photos
 data/screenshots
 data/videos
+
+!docs/ASSETS.md
+!docs/PLACES.md
+assets/orig
+assets/ui
+assets/*.wav

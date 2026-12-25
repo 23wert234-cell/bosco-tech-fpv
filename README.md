@@ -7,26 +7,50 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 
 What you get:
 
-- 26 maps: racing circuits and freestyle spots based on real locations, plus
-  Block World, a map made of one-metre blocks, and three real places built from
-  open survey data: the Landwasser Viaduct, the cliffs of Étretat and Petra
+- 24 maps: racing circuits and freestyle spots based on real locations, plus
+  Block World, a map made of one-metre blocks, nine real places built from
+  open survey data: the Landwasser Viaduct, the cliffs of Étretat, Petra, the
+  ruined works of Rüdersdorf, a power station by the Oder, Paris around the
+  Eiffel Tower, Santa Monica around its college, the cliffs of Palos Verdes
+  with a golf course, and Bosco Tech, a high school campus; and two maps on
+  real ground in the Alps, a quarry and a mountain lake
   ([how they were made, and credits](docs/PLACES.md))
 - 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes
 - Screenshots, video recording and instant replay, on any key or pad button
 - Race mode (gates, timer, medals) and freestyle mode (trick scoring)
 - Dogfights, online or against bots of four levels
+- Five mini games, online or against bots: ribbon cutting, drone ball, goat
+  herding, drift chase, dirt bikes
 - First-person FPV camera plus chase camera; acro and angle flight
 - A calibration screen at first launch for gamepads and FPV radios
-- Sound from the original game: menu music, propeller, wind, impacts
+- Synthesized menu music, propeller, wind, impacts and race signals
+
+**Asset rights:** [Inventory and credits](docs/ASSETS.md). Legacy maps,
+placements, courses and some tuning values still come from TRYP FPV.
+Commercial redistribution is unresolved. Earlier development rounds below
+record historical extractions; the current tree replaces those sounds and
+textures and removes the unused UE interface exports. Rendered previews
+still depict their respective maps.
+
+From the repository root use `python3 -I tools/own_audio.py` and
+`python3 -I tools/own_materials.py` (NumPy, Pillow) to regenerate the audio,
+signs and materials. The latter uses the CC0 ambientCG sources credited below.
+Run `python3 -I tools/test_assets.py` to check inventory coverage.
+`python3 -I tools/check_audio.py OUTPUT` writes a local listening page,
+RMS and peak levels, spectral plots and loop checks for the new sounds.
+The native mixer reads PCM16; the website uses browser decoding of FLAC
+or WAV for these clips. Check the mix by ear on both platforms.
 
 ![All aircraft](docs/drones/all.jpg)
 
 Map data of the real places: © OpenStreetMap contributors (ODbL); Source:
-Federal Office of Topography swisstopo; IGN – LiDAR HD (Licence Ouverte 2.0);
+Federal Office of Topography swisstopo; IGN – LiDAR HD and BD TOPO (Licence Ouverte 2.0);
+© GeoBasis-DE / LGB, dl-de/by-2-0, data changed;
 Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
-reserved. Details in [docs/PLACES.md](docs/PLACES.md).
+reserved. Details in [docs/PLACES.md](docs/PLACES.md) and, for the scanned
+materials (CC0) of Quarry Valley, [docs/LOOK.md](docs/LOOK.md).
 
 ## Download (Linux x86_64)
 
@@ -42,7 +66,7 @@ chmod +x Bosco-Tech-FPV-x86_64.AppImage
 GitHub Actions rebuilds it on every push to `main`; a `v*` tag gets a release
 of its own. Settings, ghosts and leaderboards are kept in
 `~/.local/share/bosco-tech-fpv-appimage` (`BOSCO_SAVE_DIR` changes that). To
-update, download the file again.
+update, use HOME > UPDATE in the game.
 
 ## Install and run
 
@@ -155,28 +179,29 @@ cargo run --release
 ### In the browser
 
 `docker compose up -d --build bosco-web`, then open http://127.0.0.1:8090.
-More in [web/README.md](web/README.md).
+It also runs on phones and tablets, with sticks on the screen or a Bluetooth
+controller. More in [web/README.md](web/README.md).
 
 ### Updating the game
 
-The game updates itself with git — there is no installer and nothing else to
-clean up. In the folder where you cloned it, run:
+A green NEW at HOME > UPDATE means that there is a newer version. The page
+behind it shows what changed, downloads the version GitHub has already built
+(nothing is compiled), checks it and offers a restart; LATER uses it at the
+next start. It works for the AppImage and for a clone on Linux x86_64 that is
+on `main` without changes of its own; any other clone is left alone. The game
+looks for new versions every few hours; OPTIONS > UPDATE CHECK turns that off.
 
-```sh
-./update.sh
-```
-
-That pulls the newest version, rebuilds and starts it in one step. By hand it
-is just:
+After such an update start the game with `./target/release/bosco-tech-fpv`:
+`cargo run` would compile it again. To compile the newest version yourself,
+which takes many minutes, run `./update.sh`, or:
 
 ```sh
 git pull
 cargo run --release
 ```
 
-`git pull` fetches the newest maps and fixes, `cargo run --release` rebuilds
-and starts it. Your settings (`options.json`) and controller calibration
-(`controller.json`) live next to the game and survive updates.
+Your settings (`options.json`) and controller calibration (`controller.json`)
+survive updates.
 
 ### First launch
 
@@ -187,7 +212,52 @@ In OPTIONS you can change volume, expo, rate profile, wind, sticks overlay,
 pitch invert, field of view, sensitivity, deadzone, music and night mode;
 settings are saved to `options.json` next to the game.
 
+### After a crash
+
+A quad stays where it falls, as in reality, and the clock runs on:
+
+1. Throttle down. Until then the motors stay off.
+2. If it lies on its back, push the roll or pitch stick: the motors turn it over.
+3. Take off again. There is no other penalty than the time that took.
+
+If it is stuck, or you don't want to, hold BACKSPACE (left shoulder button on a
+gamepad, START on a touch screen, or throttle down and full yaw on any
+controller or radio) to go back to the start pad. Gates you passed stay passed
+and the clock runs on. In a race it costs 2 s, and if the next gate is nearer to
+the pad than to you, also the time for the metres saved at 8 m/s, so that a crash
+is never a short cut. The price is on the screen: BACK TO START +7.4 s. The key
+and the button can be changed in OPTIONS > CONTROLS. This happens by itself only if the quad is lost in
+water or falls out of the world. Aeroplanes can't take off from a wreck and always go back to
+their launch, for the same price.
+
+OPTIONS > DRONE GARAGE > AFTER A CRASH: QUICK puts you back into the air at the
+last gate for 2 s, as earlier versions did. Races online are REAL for everybody,
+whatever is chosen; Freestyle online is as you choose. Dogfight and Kamikaze always have
+their own respawn.
+
 ### Graphics settings
+
+On a Linux laptop with built-in graphics and an NVIDIA card (NVIDIA's own
+driver) the game uses the NVIDIA card. GRAPHICS CARD at the end of VIDEO
+SETTINGS switches to POWER SAVING, the built-in one, from the next start on,
+and shows the card in use. If you set `__NV_PRIME_RENDER_OFFLOAD`,
+`__GLX_VENDOR_LIBRARY_NAME` or `DRI_PRIME` yourself, nothing is changed.
+
+![The campus before and after](docs/pr/light-campus.jpg)
+
+**RT LIGHTING** sets light, shadows, reflections and surfaces: LOW is the old
+look, MEDIUM the default, HIGH and ULTRA are for strong cards. If the game runs
+too slowly it goes down a step and says so; LOWER IF SLOW turns that off.
+`cargo run --release -- --benchmark` measures every step on your machine in
+about a minute and writes `benchmark.txt`. The website keeps the old look.
+[More on the light](docs/LIGHT.md), [other maps](docs/pr/light-maps.jpg).
+
+**VSYNC** (ON by default) shows each frame with a refresh of the screen: no
+tearing, less heat, and never more frames than the screen has. OFF shows what
+your computer can really do, up to MAX FPS, and may tear. It works at once.
+Under Wayland the desktop may hold the screen's rate anyway, mainly in full
+screen with NVIDIA drivers before 545. On the website the browser decides.
+[Picture](docs/pr/vsync.jpg).
 
 VIDEO SETTINGS has presets and separate rows, so you can trade looks for frame
 rate one thing at a time. The nature rows are:
@@ -237,7 +307,7 @@ type costs:
 ## Multiplayer
 
 MULTIPLAYER in the menu: set a pilot name and the server address
-(`host:port`), then pick racing, freestyle, kamikaze or dogfight. Everybody on a server
+(`host:port`), then pick racing, freestyle, kamikaze, dogfight or the mini games. Everybody on a server
 flies the same map; hold TAB for the pilots, to vote for the next map (1-3) or
 to say something (4-8). Name and address are kept in `multiplayer.json`.
 
@@ -254,6 +324,21 @@ touch controls have a FIRE button.
 - After a respawn you are protected for 3 seconds in the air, until your first
   shot. A crash within 6 seconds of a hit is the shooter's kill.
 - Hold TAB for the scores. Alone the guns work too.
+
+**Mini games.** MULTIPLAYER > MINI GAMES SERVER, or SOLO > MINI GAMES against bots. A
+game has no end: it goes on until the pilots vote for another one (hold TAB, then
+1-5; more than half of them decide, alone it is at once). Come and go at any time;
+scores belong to the pilot and run on. A crash only costs a moment.
+
+| | |
+|---|---|
+| `RIBBON CUTTING` | everybody trails a ribbon of 24 m; fly through those of the others. A cut is a point, and the ribbon grows again |
+| `DRONE BALL` | two teams push a ball as big as a car into the other goal, from hits as hard as you fly. A goal is 3 points, the pass before it 1. Multirotors only; an aeroplane is swapped for a loan. Two places: a cage and the turf of the campus |
+| `GOAT HERDING` | goats run from aircraft: drive them into the pen in your colour, a point each |
+| `DRIFT CHASE` | keep drifting cars in the picture, close, in the middle and steady: up to 10 points a second, more in a slide, and up to three times as much in a long take |
+| `DIRT BIKES` | the same with motocross riders: 2.5 times as much in a jump, 4 times for a trick |
+
+How they work and how to add a place: [docs/MINIGAMES.md](docs/MINIGAMES.md).
 
 **Loadout.** MULTIPLAYER > LOADOUT (or the last row of SOLO > DOGFIGHT) keeps an
 aircraft of its own for Dogfight and another for Kamikaze. USE GARAGE DRONE, the
@@ -297,27 +382,40 @@ A server for all modes:
 
 ```sh
 MP_BIND=127.0.0.1:7777 cargo run --release --manifest-path server/Cargo.toml
-docker compose up -d --build     # or one per mode, ports 7777 to 7780
+docker compose up -d --build     # or one per mode, ports 7777 to 7781
 ```
 
 | Server variable | |
 |---|---|
 | `MP_BIND` | address and port, `0.0.0.0:7777` |
-| `MP_MODE` | mode of clients that don't ask for one (never `DOGFIGHT`) |
+| `MP_MODE` | mode of clients that don't ask for one (never `DOGFIGHT` or the mini games) |
 | `MP_WEB_DIR` | also serve these files, e.g. the browser version |
 | `MP_MAX_CONNS`, `MP_MAX_PER_IP` | 512 and 32 connections |
 | `MP_TRUST_PROXY=1` | take addresses from `X-Forwarded-For`; only behind a proxy |
 | `MP_BOTS` | Dogfight: bots join until there are this many pilots, 0 (none) to 8 |
+| `MP_MINI_BOTS` | the same for the mini games, 4 unless set |
 | `MP_BOT_LEVEL` | `EASY`, `MEDIUM`, `HARD`, `ACE` or `MIXED` (the default) |
+| `MP_CHECK` | `on` (the default): shots through walls and impossible movements don't count; `log`: they are only noted in the log; `off` |
 
-The server knows no terrain, so the game of one of the pilots flies the bots. While
+The server has no flight model, so the game of one of the pilots flies the bots. While
 all pilots have games from before the bots, there are none.
+
+In Dogfight and Kamikaze the server knows what is solid on each map and checks shots
+and movements, see [Checks](docs/PROTOCOL.md#checks). It can't tell who aims with the
+help of a program or sees through walls. Its maps are in `server/src/maps`. After a
+change to a world, or for a new one (add it to `MAPS` in `server/src/votes.rs`), make
+them again; a test fails if they no longer match, and maps without a file aren't checked:
+
+```sh
+cargo test --release make_server_maps -- --ignored
+```
 
 The same port speaks plain TCP, WebSocket (`/ws`) and the HTTP calls of older
 games, see [docs/PROTOCOL.md](docs/PROTOCOL.md). In the game
 `TRYP_MP_HOST` (or `TRYP_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`,
-`_DOGFIGHT`) overrides the address and `TRYP_MP=0..3` joins at start.
-`TRYP_SOLO=3:HARD:Paris` starts a fight against bots.
+`_DOGFIGHT`, `_MINIGAMES`) overrides the address and `TRYP_MP=0..4` joins at start.
+`TRYP_SOLO=3:HARD:ParisSeine` starts a fight against bots, with the name of an arena
+(`TRYP_SOLO=5:HARD:TheCage`) a mini game.
 
 ## Developer notes
 
@@ -338,6 +436,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - Gamepad or radio (standard Mode-2 layout: left stick throttle + yaw,
   right stick pitch + roll), or keyboard: W/S throttle, A/D yaw, arrow keys
   pitch and roll.
+- Phone or tablet (browser version): the left thumb has throttle and yaw, the
+  right one pitch and roll, and the throttle stays where you leave it. Stick
+  mode 1-4, size and visibility are in OPTIONS > CONTROLS > TOUCH STICKS.
+- Bluetooth controllers and radios work as well: pair them in the system's
+  settings, then press a button in the game.
 - `C` switches first-person / chase camera, `V` angle / acro mode, `R` puts
   the drone back on its feet.
 - `B` and `X` cycle the wind strength and the control rates in flight.
@@ -360,9 +463,43 @@ only stay up while air flows over the wing:
 - Too slow, or pulling too hard, and the wing stalls: STALL flashes and the
   picture shakes. Let go of the stick and add throttle.
 - The speed on the display is airspeed, with the climb rate below it.
+- The cockpit warns you, see below.
 - A slow, level belly landing is fine. Wing tips and noses break.
 - `H` (return to home) flies the plane back and circles over the pad.
 - Best times and ghosts are kept apart from the multirotors'.
+
+### Cockpit alarms
+
+The planes have warning sounds in two sets, in the style of Boeing and in the
+style of Airbus cockpits: OPTIONS > AUDIO > COCKPIT ALARMS (`BOEING`, `AIRBUS`
+or `OFF`), with an ALARM VOLUME of their own. Changing a row plays a sample.
+The multirotors have none. Only the most urgent one is heard, in this order:
+
+| Reason | Boeing | Airbus |
+|---|---|---|
+| the wing stalls | stick shaker | cricket, "stall, stall" |
+| hitting the ground in about half a second | whoop whoop, "pull up" | "pull up, pull up" |
+| a slope or cliff ahead | "terrain, terrain" | same |
+| sinking too fast for the height | "sink rate, sink rate" | same |
+| 12 % above the top speed in level flight | clacker | repeating chime |
+| battery empty; damaged by a crash (once) | fire bell | repeating chime |
+| steep bank, sinking, nobody turning or rolling | "bank angle, bank angle" | same |
+| height lost again right after a launch (not on a course) | "don't sink, don't sink" | same |
+| landing: 5, 4, 3, 2 and 1 m above the ground | "fifty" to "ten" | same, with "retard" |
+| return to home switched off | wailer | cavalry charge |
+| battery below 12 %, below 5 % | four beeps | single chime |
+
+The ground warnings look along the flight path, not at the height: fast and low
+between the gates is fine, too steep a dive is not. They know the ground, water
+and the blocks of Block World, but not buildings, trees or gates.
+
+Nothing in `assets/alarms` is a recording of a cockpit or comes from another
+program. `tools/alarm_sounds.py` computes the rattles, bells, chimes and tones
+and has the words spoken by two open [Piper](https://github.com/OHF-Voice/piper1-gpl)
+voices, then sent through a small loudspeaker: `en_US-norman-medium` (public
+domain; trained from scratch on public domain LibriVox readings) and
+`en_US-joe-medium` (CC0 data and a CC0 base voice). Boeing and Airbus are
+trademarks of their owners, who have nothing to do with this game.
 
 ### Screenshots, video and replay
 
@@ -384,9 +521,10 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_SHOT_ON_FINISH=<path>` — capture the finish frame.
 - `TRYP_WARP=<s>` — force finished with race_t = s (medal ladder checks).
 - `TRYP_GATESHOT=<i>` — park in front of gate i for shape verification.
-- `TRYP_NOVSYNC=1` — uncapped frame rate.
+- `TRYP_NOVSYNC=1` — never wait for the screen, whatever VSYNC says.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
+- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json` (none at present).
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
@@ -480,11 +618,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   7.35, only tiny index-like pockets at 0x0 / 0x640 / 0x4ba80).
 
 ## Done since parking
-- Disney castle banners (#114): cloth banners hang off the four castle
-  turrets (rod + three cloth segments in the castle palette) and stream
-  downwind with the same droop/flutter law as the windsocks, so they read
-  the WIND preset: limp in calm air, lifted and fluttering harder as the
-  wind rises. Identified headless via TRYP_BANNERDBG ("banner: turrets 4").
 - Analog VTX rework (user report): the glitch overlay was one thin rolling
   line; it is now a real 5.8 GHz analogue look - per-frame grain that
   thickens as the link degrades, a haze wash that lifts the blacks, rainbow
@@ -500,7 +633,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   spawn on open ground; the camera is clamped above the ground surface so
   the near plane can no longer clip through the floor and show the far side
   (the upside-down see-through). SanCarlo harbour rebuilt (dug basin, one
-  water body, terraced houses, quay, casino, yachts), Paris / Disney /
+  water body, terraced houses, quay, casino, yachts), Paris /
   Fjordland and the shared city kit rebuilt with detailed buildings
   (facades, mansard roofs, window bands, shopfronts) instead of plain
   blocks, Fjordland gets an island dome plus a painted village, and trees
@@ -542,9 +675,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   Twelve worlds now place landmark kits built from those names - Alizol tank
   yard + warehouse, CementFactory silos + kiln stack, IronMine headframe + pit
   rim, Rudersdorf village + church, Stadium floodlights + goal + wood fence,
-  61RA sport plots, Forges furnaces + vault, OderTwins twin stacks + bridge,
-  MegaBando cages + stalls, ChinaRace arch bridge, Luminy pool, Bardwell
-  hangar + grange + trees.
+  Forges furnaces + vault,
+  MegaBando cages + stalls, ChinaRace arch bridge.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
   alpha-blended billboards at altitude that drift with the WIND preset
   direction, wrap around the camera (parallax) and fade out between the
@@ -575,9 +707,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   RANKED, QUICK TRYP, row defaults) stay on the racing side.
 - Real-location signatures on the freestyle side: each freestyle world
   carries one recognisable landmark on top of its family kit - Paris
-  Eiffel Tower, Disney fairytale castle, SanCarlo harbour with yachts and
-  casino, WinterMood ski jump, AlpineRide rock castle, DesertLostTemple
-  ruined colonnade, QuarryValley crane.
+  Eiffel Tower, SanCarlo harbour with yachts and
+  casino, WinterMood ski jump, DesertLostTemple ruined colonnade.
 - Horizon rings are per-world now: every map used to end in the same
   96 m cliff step. build_terrain picks a ring profile per world family -
   cities a low haze rim, deserts smooth dunes, stadium a smooth bowl,
@@ -657,11 +788,10 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   test fly) persisted to custom_course.json. PR #47.
 - Map porting (per-world real terrain): the fp16-plane heightmap extractor
   (`tools/rar-extract/heightmap.mjs`, validated against the quarry plane) now
-  feeds ChinaRace (L_HuiyangSCE ubulk, 512x512 at offset 720896) and Luminy
-  (L_Luminy ubulk, 256x256 at offset 9132032) from `data/chinacourse_height.f32`
-  and `data/luminy_height.f32`; `real_height` generalised to
+  feeds ChinaRace (L_HuiyangSCE ubulk, 512x512 at offset 720896) from
+  `data/chinacourse_height.f32`; `real_height` generalised to
   `sample_height(grid, w, x, sz)` and `Palette.height` selects the plane.
-  IronMine / Bardwell / MegaBando / CementFactory / OderTwins ubulks scanned
+  IronMine / MegaBando / CementFactory ubulks scanned
   dead (no smooth fp16 plane: rowdiff 0.00, p8 = p80 = 0) and stay procedural. Both worlds verified in shotbox with their own hill
   silhouettes.
 - Per-world ground surfaces: every world now renders a real BaseColor
@@ -1219,11 +1349,10 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | world | tile (m) | texels/m | texture shows |
   |---|---|---|---|
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
-  | Forges, OderTwins, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
-  | AlpineRide, Stadium, Luminy, Disney, Bardwell, MegaBando, Festival | 6 | 85 | grass / dirt fields |
-  | Paris, Rudersdorf, CementFactory, 61RA | 8 | 64 | asphalt, concrete slabs |
+  | Forges, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
+  | Stadium, MegaBando | 6 | 85 | grass / dirt fields |
+  | CementFactory | 8 | 64 | asphalt, concrete slabs |
   | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
-  | QuarryValley | 12 | 43 | blasted rock floor, 1-3 m fractures |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
   | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |
   | fallback grass/snow | 8 | 32 (256 px) | |
@@ -1234,7 +1363,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Open: a screenshot-measured calibration needs original-game captures
   (3 distances per world). Drop them in the repo and the table can be
   refined. Texture problems seen while checking: `ground_alizol.png` is a
-  foliage card atlas, and forges / odertwins / 61ra / cement show
+  foliage card atlas, and forges / cement show
   smeared mirrored bands (2:1 sources squeezed to 512x512), which read as
   streaks at grazing angles.
 
@@ -1276,6 +1405,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   matrix only. Chase cam shows it; FPV hides it as before.
 
 ## Round 27 - gate and terrain collisions, crash + respawn (issue #14)
+
+(The respawn below is AFTER A CRASH: QUICK today, see [After a crash](#after-a-crash).)
 
 - `Gate::bars()` gives the solid frame as segments, matching what is
   drawn: two posts + top bar (or the triangle's three sides) plus the
@@ -1640,7 +1771,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Round 64: neon signs in Paris at night (#113)
 
-- With NIGHT MODE on in Paris, the ten building-sized landmarks closest to the race line each carry a vertical blade sign. Each sign sticks 1.3 m out of the facade that faces the course, a little above half way up, so you see it head-on when flying down the street. A sign has a dark frame, a bright neon panel on each side (pink, cyan, green, yellow, violet) and a soft glow halo. One sign buzzes on and off.
+- (Gone with the old Paris.) With NIGHT MODE on in Paris, the ten building-sized landmarks closest to the race line each carry a vertical blade sign. Each sign sticks 1.3 m out of the facade that faces the course, a little above half way up, so you see it head-on when flying down the street. A sign has a dark frame, a bright neon panel on each side (pink, cyan, green, yellow, violet) and a soft glow halo. One sign buzzes on and off.
 - They're drawn as frustum-culled boxes after the landmarks. Daytime and other worlds are unchanged.
 - No rain pass exists yet (#84), so the wet-ground reflection from the issue has nothing to hook into. It can follow once rain lands.
 - Test: `neon_signs_hang_on_paris_facades_facing_the_course`. cargo test 104/104. Checked with a Paris night chase shot.
@@ -1686,38 +1817,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Each boat trails a wake: a strip of quads along the last 5 s of its path, bright at the stern and widening and fading back into the water colour.
 - Purely decorative: there's no collision, and they're frustum-culled.
 - Test: boats stay inside the slab, move slowly and face their direction of travel. The wake fades from bright to water colour.
-
-## Round 70: level crossing with a passing train (#109)
-
-- In Rudersdorf and OderTwins, a railway crosses the race line at right angles. It sits halfway along the leg a third of the way through the course. The 720 m track follows the ground and has a ballast bed, sleepers and two rails, all in one mesh.
-- Every 40 s a train passes at 30 m/s. It has a red locomotive with a cab, a window and a yellow nose, plus three green freight wagons.
-- Warning first: about 6 s before the train reaches the crossing, red lamps flash at 1.5 Hz and the striped barrier arms swing down across the course over 3 s. They lift again over 3 s once the train has cleared.
-- Purely visual: there's no collision, and the drone can fly through the train.
-- Hook: TRYP_TRAIN_T=<s> pins the train clock for headless shots. The log line `rail: crossing at ...` gives the spot.
-- Test: one train per period, arms fully down when the train arrives, lamps flashing beforehand, the crossing open and dark otherwise, the track at right angles to the leg, and the track mesh fits u16.
-
-## Round 70: the Bardwell hangar opens up (#43)
-
-- The hangar used to be a solid steel box, so nothing you park inside could ever be seen. It is now an open-front shell - back wall, two sides, a lintel over the doorway and a roof slab - and inside it sit a green charging pad with a white landing mark and one parked quad with four rotor discs, astern of the pad.
-- Every box goes through the same landmark put() path, so terrain height and course meander apply exactly as they do to every other structure.
-- Hook: TRYP_HANGARDBG=1 prints the pad's world position.
-- Test: the pad and the quad sit inside the open shell, the shell has a back and two sides but an open front, and every box stays under u16 and above ground.
-
-## Round 71: detailed city facades and roof crowns (#216)
-
-- Near detail: city buildings within 150 m of the camera get real windows on the faces turned toward you.
-  - Each window has a frame standing 26 cm proud of the facade, shaded reveals down to the glass, and a sill slab with a lit top and a shaded nose.
-  - On blocks with glass window bands, each band becomes a framed ribbon row. Other buildings get one row per 3 m floor.
-  - The detail is rebuilt every 25 m of camera travel and capped at 240k vertices, in u16-safe batches (`MeshBatch`).
-- Day: the glass is non-emissive and dark, with a sky-coloured fresnel sheen at grazing angles.
-- Night, per window:
-  - warm lamps across a spread of colour temperatures, plus the odd cool TV-blue room
-  - about one lit room in five has its curtain half drawn
-  - some dark rooms show a figure against a dim lamp; the rest are dark glass
-- Near buildings drop the printed grid texture. Beyond 150 m the flat #107 grid (night) or the plain facade (day) stays, which is the LOD fallback.
-- Roof crowns: every open flat roof gets a parapet, one to three plant boxes, and on about a third of the wider roofs a timber water tank on legs. Roofs already capped by a mansard or tier are skipped.
-- Frame time: headless Paris at night, race to frame 600, took 32.4 s with the detail on and 31.7 s with it off (TRYP_FACADES=0), about +2 %.
-- Tests: near-only placement, frames proud of the facade, non-emissive day glass, mixed night states, parapets unless covered, rows following glass bands.
 
 ## Round 72: living forests (#215)
 
@@ -1901,6 +2000,8 @@ WinterMood, Rudersdorf and Fjordland now have the same treatment: the
 the "after" build is current main, and both states of a pair share one
 camera pose so the diff is honest.
 
+(Rudersdorf's pair went with the old map.)
+
 WinterMood and Rudersdorf ship top-pose pairs only: the low chase pose
 renders at ~5 min/frame under llvmpipe on those two worlds (foliage SSS
 and rail geometry), while the top pose completes in seconds.
@@ -1958,6 +2059,35 @@ address) opens it up. web/README.md documents it, plus how to put an HTTPS
 reverse proxy or a `cloudflared` tunnel in front so `/ws` multiplayer works
 over `wss://`. No game code changed.
 
+## Motors (src/motors.rs)
+
+A quad turns because its four motors pull unevenly, not by itself. The flight
+controller compares the turn rate with what the sticks (or the angle mode) ask
+for and shifts thrust from one side to the other; the motors need their time to
+follow and the body has to be sped up and stopped again. Yaw comes from the
+drag of the propellers and is weaker.
+
+![Turn rate against throttle, and the motors in a roll](docs/pr/motors.jpg)
+
+The green line is how the game flies; the orange one is the same quad without
+airmode, for comparison.
+
+- Turning needs throttle. From hover up a 5" rolls at 90 % of the full rate
+  after 45 ms, a tiny whoop after 25 ms, the X-class after 130 ms. With less
+  throttle the motors alone would take longer, and at none do next to nothing.
+- In the air the flight controller raises the motors for that, so all of the
+  steering is there without throttle too, as with Betaflight's airmode (on by
+  default there). It comes on with the first throttle after take-off and goes
+  off on the ground.
+- At full throttle steering takes a little of the climb. An empty pack or
+  cracked props weaken it. Disarmed, empty or crashed nothing steers.
+- On the ground it stands on its feet: the sticks do nothing without throttle,
+  and with enough of it the quad tips over an edge.
+- Upside down on the ground: hold pitch or roll, and the motors
+  flip it over in about a second ("turtle mode").
+
+`cargo test --release motor_table -- --ignored --nocapture` prints the numbers.
+
 ## Rotor air (src/aero.rs)
 
 What the air does to a quad acts on each propeller by itself, so whatever
@@ -2003,3 +2133,31 @@ about 4 m, tiny whoops hardly do anything.
 
 `TRYP_WASH_LOW=0.3` pins the quad 0.3 m above ground, water or roof (1 means
 1.2 m, 1.0 is 1 m), with `TRYP_AT=x,y,z` over that place.
+
+## Maps that were taken out
+
+Bardwell, 61RA, Disney and Festival are no longer in the game. The other maps
+keep their number (`TRYP_WIDX` takes a number or a name; the old numbers 8, 15,
+17 and 18 are the first map), the list is in `src/maps.rs`. On an older server
+that is still on one of them the game says so and stays connected, to vote for
+another map or to leave. Records and ghosts of these maps stay on the disk.
+
+## What the maps are made of (src/facade.rs, src/backdrop.rs)
+
+- **Buildings.** Every solid box gets a material by its colour and world and,
+  if it is a building, windows of a kind that suits the place (homes, works,
+  offices, ruins, castles, sheds, glass fronts, town houses). Frames, sills,
+  doors, panes that mirror the sky, broken and boarded ones, dirt, rain
+  streaks, rust and lit rooms at night are worked out in the shader and fade
+  into an even tone far away. The boxes are the ones that are hit.
+- **Backdrop.** Two ranges of hills or mountains with real relief, woods, rock
+  and snow by country, lit when they are built; heaped clouds with a flat foot.
+- **Trees.** Crowns of three builds, four tones of leaves, ragged side views
+  for far away.
+- `src/geometry_tests.rs` holds a hash of all solid shapes of every map and
+  course (`src/geometry.in`): the looks may change, these may not.
+
+`assets/surface/*.jpg` are cut from photo textures of ambientCG.com, licence
+CC0 1.0 (public domain): Concrete036, Bricks097, CorrugatedSteel005,
+Plaster007, Bricks112B (stone), Planks023A, Gravel041, Rock030. They were scaled
+to 512 px, evened out and set to a common brightness.

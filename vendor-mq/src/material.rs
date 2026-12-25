@@ -123,6 +123,23 @@ pub fn load_material(
     shader: crate::ShaderSource,
     params: MaterialParams,
 ) -> Result<Material, Error> {
+    load(shader, params, false)
+}
+
+/// A material that draws `SmallVertex`: the attribute `normal` is its last
+/// four bytes, 0 to 255 each.
+pub fn load_material_small(
+    shader: crate::ShaderSource,
+    params: MaterialParams,
+) -> Result<Material, Error> {
+    load(shader, params, true)
+}
+
+fn load(
+    shader: crate::ShaderSource,
+    params: MaterialParams,
+    small_vertices: bool,
+) -> Result<Material, Error> {
     let context = &mut get_context();
 
     let pipeline = context.gl.make_pipeline(
@@ -131,6 +148,7 @@ pub fn load_material(
         params.pipeline_params,
         params.uniforms,
         params.textures,
+        small_vertices,
     )?;
 
     Ok(Material {

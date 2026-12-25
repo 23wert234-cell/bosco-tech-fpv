@@ -84,7 +84,7 @@ impl Ball {
         let rel = sub(vel, self.vel);
         let into = dot(rel, n).max(0.0);
         let along = add(rel, n, -dot(rel, n));
-        self.vel = add(add(self.vel, n, into * 1.35 + 1.5), along, 0.12);
+        self.vel = add(add(self.vel, n, into * 1.5 + 2.5), along, 0.12);
         self.spin = add(self.spin, cross(n, along), -0.25 / R);
         let v = len(self.vel);
         if v > TOP {

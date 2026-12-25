@@ -118,9 +118,14 @@ impl Profile {
         p
     }
 
+    /// The maps one can have a dogfight on.
+    fn arenas() -> Vec<&'static str> {
+        crate::local::MAPS.into_iter().filter(|m| crate::local::allowed(m, 3)).collect()
+    }
+
     pub fn arena(&self) -> &'static str {
-        let maps = crate::local::MAPS;
-        maps.iter().find(|m| **m == self.map).unwrap_or(&maps[0])
+        let maps = Self::arenas();
+        maps.iter().find(|m| **m == crate::local::name_now(&self.map)).copied().unwrap_or(maps[0])
     }
 
     pub fn place(&self) -> &'static minigames::Arena {
@@ -141,7 +146,7 @@ impl Profile {
     /// Another value for one of its rows.
     pub fn solo_turn(&mut self, row: usize, dir: i32) {
         let step = |i: usize, n: usize| (i as i32 + dir).rem_euclid(n as i32) as usize;
-        let maps = crate::local::MAPS;
+        let maps = Self::arenas();
         match row {
             1 => self.bots = 1 + step(self.bots - 1, 7),
             2 => self.level = step(self.level as usize, LEVELS.len()) as u8,
@@ -152,6 +157,9 @@ impl Profile {
     }
 
     pub fn save(&self) {
+        if crate::light::benching() {
+            return;
+        }
         if let Ok(js) = serde_json::to_string(self) {
             let _ = data_paths("multiplayer.json").iter().any(|p| std::fs::write(p, &js).is_ok());
         }
@@ -163,11 +171,13 @@ impl Profile {
         std::env::var(format!("TRYP_MP_HOST_{}", mode_name(mode))).or_else(|_| std::env::var("TRYP_MP_HOST")).unwrap_or_else(|_| self.host.clone())
     }
 
-    /// the saved address (defaults to `DEFAULT_HOST`), or the page's server if cleared
+    /// the saved address (defaults to `DEFAULT_HOST`), or the page's server if
+    /// cleared, and also over HTTPS: port 80 has no secure connection, and no
+    /// other kind is allowed there
     #[cfg(target_arch = "wasm32")]
     pub fn host_for(&self, _mode: u8) -> String {
         let h = self.host.trim();
-        if h.is_empty() {
+        if h.is_empty() || h == DEFAULT_HOST && crate::platform::page_https() {
             crate::platform::page_host()
         } else {
             h.to_string()
@@ -777,6 +787,12 @@ pub struct RemoteBlast {
     mask: u32,
 }
 
+/// A gate was passed. The server adds the penalty to its own clock, and what it
+/// makes of it is what everybody sees.
+pub fn gate_of(d: &Drone, round: u8, gates: usize, t: u32) -> C2S {
+    C2S::Gate { round, n: d.next.min(255) as u8, total: gates.min(255) as u8, t, penalty: d.fined }
+}
+
 /// What is told about an aircraft.
 pub fn state_of(d: &Drone, t: u32, epoch: u8, flags: u8, jump: u8, ctl: [f32; 3]) -> State {
     let on = |b: bool, f: u8| if b { f } else { 0 };
@@ -821,7 +837,7 @@ pub struct NetClient {
     pub peers: BTreeMap<u16, Peer>,
     pub vote: Option<Vote>,
     pub my_vote: Option<usize>,
-    epoch: u8,
+    pub epoch: u8,
     since: u32,
     /// epoch and map this game has loaded
     loaded: Option<(u8, String)>,
@@ -867,6 +883,11 @@ pub struct Mini {
     pub news: Vec<S2C>,
     /// colour of everybody: that of the team, the pen or the ribbon
     pub tints: Vec<(u16, Color)>,
+}
+
+/// A map in the list of a vote.
+fn ballot(map: &str) -> String {
+    crate::local::name_shown(map).to_uppercase() + if crate::maps::gone(map).is_some() { " (NOT IN THE GAME)" } else { "" }
 }
 
 impl NetClient {
@@ -1353,6 +1374,11 @@ impl NetClient {
         self.send(C2S::Vote(game));
     }
 
+    /// On a server with the mini games: their menu page is the vote.
+    pub fn votes_in_menu(&self) -> bool {
+        self.mode == MINI && self.online() && !self.is_solo()
+    }
+
     /// TAB is held: 1 to 5 vote for a game, 6 to 0 say something. What to
     /// tell the pilot.
     pub fn game_keys(&mut self) -> Option<String> {
@@ -1363,11 +1389,16 @@ impl NetClient {
             }
         }
         let g = [Key1, Key2, Key3, Key4, Key5].into_iter().position(is_key_pressed)?;
+        Some(self.vote_said(g))
+    }
+
+    /// Votes, and what to tell the pilot.
+    pub fn vote_said(&mut self, g: usize) -> String {
         self.vote_game(g as u8);
-        Some(match self.mini.my_vote {
+        match self.mini.my_vote {
             Some(_) => format!("VOTED FOR {}", minigames::NAMES[g]),
             None => format!("STAYING WITH {}", minigames::NAMES[g]),
-        })
+        }
     }
 
     /// A cut or a touch.
@@ -1418,8 +1449,7 @@ impl NetClient {
         let (round, phase, _) = self.race;
         if self.mode == 0 && phase == P_RUNNING && self.my_round == Some(round) && d.next > self.sent_gate {
             self.sent_gate = d.next;
-            let penalty = (d.crashes as f32 * CRASH_PENALTY_S * 1000.0) as u32;
-            self.send(C2S::Gate { round, n: d.next.min(255) as u8, total: gates.min(255) as u8, t: s.t, penalty });
+            self.send(gate_of(d, round, gates, s.t));
         }
     }
 
@@ -1466,6 +1496,21 @@ impl NetClient {
 
     /// The other aircraft, larger than life and with a light above them, so
     /// that they can be seen from afar; inside the 3D pass.
+    /// The aircraft nearest to `eye` and their radius, for their shadows.
+    pub fn flyers(&self, eye: Vec3) -> Vec<(Vec3, f32)> {
+        let mut all: Vec<(Vec3, f32)> = self
+            .peers
+            .values()
+            .filter_map(|p| {
+                let wide = if is_wing(p.class) { crate::wing::wing(p.class).span * 0.30 } else { 0.17 };
+                p.now.map(|n| (n.pos, wide * DRONE_SPECS[p.class].vis_scale.max(1.0) * PEER_SCALE))
+            })
+            .collect();
+        all.sort_by(|a, b| a.0.distance_squared(eye).total_cmp(&b.0.distance_squared(eye)));
+        all.truncate(5);
+        all
+    }
+
     pub fn draw_peers(&mut self, eye: Vec3, me: Vec3, night: bool) {
         let mut fresh = 1;
         let pulse = 0.5 + 0.5 * (get_time() as f32 * 5.0).sin();
@@ -1579,7 +1624,12 @@ impl NetClient {
         for (i, (text, col, at)) in self.log.iter().rev().enumerate() {
             let a = (9.0 - (now - at) as f32).clamp(0.0, 1.0);
             if a > 0.0 {
-                hud_text(text, 16.0, sh - 218.0 - i as f32 * 20.0, 16.0, Color::new(col.r, col.g, col.b, a));
+                // not under the thumb
+                let at = if touch::sticks() { touch::block_top() } else { vec2(16.0, sh - 218.0) };
+                if touch::sticks() && i > 3 {
+                    break;
+                }
+                hud_text(text, at.x, at.y - i as f32 * 20.0, 16.0, Color::new(col.r, col.g, col.b, a));
             }
         }
         if !self.online() || self.mode == 1 || self.standings.is_empty() {
@@ -1597,7 +1647,7 @@ impl NetClient {
         let first = self.standings[0];
         for (i, s) in self.standings.iter().enumerate() {
             // the first six and always oneself
-            if i >= 6 && s.id != self.id {
+            if i >= if touch::sticks() { 3 } else { 6 } && s.id != self.id {
                 continue;
             }
             y += 19.0;
@@ -1674,11 +1724,11 @@ impl NetClient {
         if let Some(v) = vote {
             draw_text("KILLS / DEATHS", x + 270.0, y + 28.0, 14.0, GREY);
             let vy = y + h - pics - 82.0;
-            draw_text("NEXT MAP  -  PRESS [1] [2] [3], MOST VOTES WIN", x + 16.0, vy, 15.0, GREEN);
+            draw_text(touch::say("NEXT MAP  -  TAP ONE, MOST VOTES WIN", "NEXT MAP  -  PRESS [1] [2] [3], MOST VOTES WIN"), x + 16.0, vy, 15.0, GREEN);
             for i in 0..3 {
                 let ry = vy + 22.0 + i as f32 * 21.0;
                 let col = if self.my_vote == Some(i) { GREEN } else { WHITE };
-                draw_text(&format!("[{}]  {}", i + 1, v.candidates[i].to_uppercase()), x + 16.0, ry, 17.0, col);
+                draw_text(&format!("[{}]  {}", i + 1, ballot(&v.candidates[i])), x + 16.0, ry, 17.0, col);
                 draw_text(&v.votes[i].to_string(), x + 270.0, ry, 17.0, col);
             }
             if pics > 0.0 {
@@ -1688,6 +1738,9 @@ impl NetClient {
     }
 
     fn state_text(&self) -> (String, Color) {
+        if let Some(gone) = self.map_to_load().and_then(crate::maps::gone) {
+            return (gone, AMBER);
+        }
         if self.is_solo() {
             ("OFFLINE AGAINST BOTS".into(), GREEN)
         } else if self.online() {
@@ -1718,7 +1771,7 @@ impl NetClient {
         let (state, accent) = self.state_text();
         panel(px, py, pw, ph, accent);
         let title = if self.is_solo() { "SOLO" } else { "MULTIPLAYER" };
-        draw_text(&format!("{title}  ·  {}  ·  {}", mode_label(self.mode), if mini { minigames::NAMES[game].into() } else { world.to_uppercase() }), px + 18.0, py + 30.0, 22.0, WHITE);
+        draw_text(&format!("{title}  ·  {}  ·  {}", mode_label(self.mode), if mini { minigames::NAMES[game].into() } else { crate::local::name_shown(world).to_uppercase() }), px + 18.0, py + 30.0, 22.0, WHITE);
         let who = if self.is_solo() { state } else { format!("{}  ·  {}  ·  {state}", self.host, self.pilots()) };
         draw_text(&who, px + 18.0, py + 52.0, 15.0, accent);
         let cols = [px + 18.0, px + 190.0, px + 256.0, px + 318.0, px + 416.0, px + pw - 76.0];
@@ -1816,7 +1869,7 @@ impl NetClient {
                 draw_rectangle(bx, y - 12.0, bw, 13.0, Color::new(0.12, 0.16, 0.22, 1.0));
                 draw_rectangle(bx, y - 12.0, bw * frac, 13.0, if mine { Color::new(0.45, 1.0, 0.6, 0.9) } else { Color::new(0.35, 0.72, 0.95, 0.85) });
                 let col = if mine { GREEN } else { WHITE };
-                draw_text(&format!("[{}] {}", i + 1, v.candidates[i].to_uppercase()), px + 18.0, y, 16.0, col);
+                draw_text(&format!("[{}] {}", i + 1, ballot(&v.candidates[i])), px + 18.0, y, 16.0, col);
                 draw_text(&format!("{}/{}", v.votes[i], v.needed), bx + bw + 12.0, y, 15.0, col);
             }
             if pics > 0.0 {
@@ -1826,6 +1879,43 @@ impl NetClient {
         let chat: Vec<String> = QUICK_CHAT.iter().enumerate().map(|(i, t)| format!("[{}] {t}", (i + if mini { 6 } else { 4 }) % 10)).collect();
         draw_text(&format!("SAY  {}", chat.join("  ")), px + 18.0, py + ph - 28.0, 14.0, GREY);
         draw_text(if self.is_solo() { "HOLD [TAB] TO VIEW" } else { "HOLD [TAB] TO VIEW  ·  RESTART DISABLED IN MULTIPLAYER" }, px + 18.0, py + ph - 10.0, 13.0, Color::new(0.60, 0.68, 0.75, 0.85));
+    }
+
+    /// Status and pilots for the page's menu and list on phones; in flight
+    /// with what `draw_tab_list` tells about them.
+    pub fn for_page(&self, me: Option<&Drone>) -> serde_json::Value {
+        let fight = self.mode == 3;
+        let score = |id: u16| self.standings.iter().find(|s| s.id == id).map_or("0 / 0".into(), |s| format!("{} / {}", s.n, s.time));
+        let own = if self.online() && !self.is_solo() { format!("{} ms", self.ping_ms()) } else { String::new() };
+        let mut rows = vec![(self.id, format!("{} (YOU)", self.name), own, String::new())];
+        rows.extend(self.peers.iter().map(|(&id, p)| {
+            let ping = self.level_of(id).map_or_else(|| format!("{} ms", p.ping), str::to_string);
+            let state = match p.now {
+                Some(n) if p.lost(self.time()) || fight => if p.lost(self.time()) { "NO SIGNAL".into() } else { status(n.flags).to_string() },
+                Some(n) => me.map_or(String::new(), |d| format!("{:.0} m  {}", n.pos.distance(d.pos), status(n.flags))),
+                None => "LOADING".into(),
+            };
+            (id, p.name.clone(), ping, state)
+        }));
+        if fight {
+            rows.sort_by_key(|r| self.standings.iter().position(|s| s.id == r.0).unwrap_or(usize::MAX));
+        }
+        let rows: Vec<_> = rows.into_iter().map(|(id, name, ping, state)| [name, if fight && me.is_some() { score(id) } else { String::new() }, state, ping]).collect();
+        let title = if self.is_solo() { "SOLO DOGFIGHT".into() } else { format!("{} SERVER", mode_name(self.mode)) };
+        serde_json::json!({ "title": title, "host": if self.is_solo() { "" } else { &self.host }, "state": self.state_text().0, "ok": self.online(), "rows": if self.online() { rows } else { Vec::new() }, "chat": QUICK_CHAT, "solo": self.is_solo() })
+    }
+
+    /// The maps to vote for: name, picture, votes, votes needed, own choice.
+    pub fn vote_for_page(&self) -> Option<serde_json::Value> {
+        if self.mode == MINI {
+            let n = |g: usize| self.mini.votes.get(g).copied().unwrap_or(0);
+            let of = |g: usize| if self.mini.game == Some(g as u8) { self.vote.as_ref().map_or("", |v| &v.current) } else { minigames::of_game(g as u8, 0).name };
+            let games: Vec<_> = (0..minigames::NAMES.len()).map(|g| serde_json::json!({ "t": minigames::NAMES[g], "map": of(g), "n": n(g), "mine": self.mini.my_vote == Some(g as u8) })).collect();
+            return Some(serde_json::json!({ "maps": games, "needed": self.votes_needed(), "title": "Vote for another game" }));
+        }
+        let v = self.vote.as_ref()?;
+        let maps: Vec<_> = (0..3).map(|i| serde_json::json!({ "t": ballot(&v.candidates[i]), "map": v.candidates[i], "n": v.votes[i], "mine": self.my_vote == Some(i) })).collect();
+        Some(serde_json::json!({ "maps": maps, "needed": if self.mode == 3 { 0 } else { v.needed as u32 } }))
     }
 
     /// Status and pilots beside the menu's list.
@@ -1916,6 +2006,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dogfight_menu_leaves_out_the_peaceful_maps() {
+        let maps = Profile::arenas();
+        assert_eq!(maps.len(), crate::local::MAPS.len() - crate::local::PEACEFUL.len());
+        assert!(crate::local::PEACEFUL.iter().all(|m| !maps.contains(m) && crate::local::MAPS.contains(m)));
+    }
+
+    #[test]
     fn browser_addresses() {
         for (host, url) in [
             ("", "/ws?mode=race"),
@@ -1981,11 +2078,11 @@ mod tests {
 
     #[test]
     fn a_solo_dogfight_starts_and_can_be_paused() {
-        let mut c = NetClient::solo("Paris", 3, 1, "ACE", [5; 11]);
+        let mut c = NetClient::solo("ParisSeine", 3, 1, "ACE", [5; 11]);
         assert!(c.is_solo());
         c.poll(0.016);
-        assert_eq!((c.online(), c.map_to_load()), (true, Some("Paris")));
-        c.loaded("Paris", &[]);
+        assert_eq!((c.online(), c.map_to_load()), (true, Some("ParisSeine")));
+        c.loaded("ParisSeine", &[]);
         let mut d = Drone::new();
         d.pos = vec3(1.0, 2.0, 3.0);
         for _ in 0..300 {
@@ -2061,15 +2158,15 @@ mod tests {
             online: 1,
             needed: 1,
         };
-        c.message(1.0, m(1, "Paris"));
+        c.message(1.0, m(1, "ParisSeine"));
         c
     }
 
     #[test]
     fn everybody_flies_the_servers_map() {
         let mut c = joined(0);
-        assert_eq!(c.map_to_load(), Some("Paris"));
-        c.loaded("Paris", &[]);
+        assert_eq!(c.map_to_load(), Some("ParisSeine"));
+        c.loaded("ParisSeine", &[]);
         assert_eq!(c.map_to_load(), None);
         let vote = |epoch, current: &str| S2C::Map {
             epoch,
@@ -2081,12 +2178,12 @@ mod tests {
             needed: 1,
         };
         c.my_vote = Some(1);
-        c.message(2.0, vote(2, "Disney"));
-        assert_eq!((c.map_to_load(), c.my_vote), (Some("Disney"), None));
-        c.loaded("Disney", &[]);
+        c.message(2.0, vote(2, "Petra"));
+        assert_eq!((c.map_to_load(), c.my_vote), (Some("Petra"), None));
+        c.loaded("Petra", &[]);
         // the same map again after a server restart is loaded afresh
-        c.message(3.0, vote(1, "Disney"));
-        assert_eq!(c.map_to_load(), Some("Disney"));
+        c.message(3.0, vote(1, "Petra"));
+        assert_eq!(c.map_to_load(), Some("Petra"));
         c.id = 0;
         assert_eq!(c.map_to_load(), None, "offline the pilot flies on");
     }
@@ -2096,7 +2193,7 @@ mod tests {
         let mut c = joined(0);
         c.message(1.0, S2C::Race { round: 4, phase: P_WAIT, at: 0 });
         assert!(!c.new_round(), "not before the map is there");
-        c.loaded("Paris", &[]);
+        c.loaded("ParisSeine", &[]);
         assert!(!c.new_round() && c.start_in().is_none());
         c.message(1.0, S2C::Race { round: 5, phase: P_COUNTDOWN, at: c.sync.server(clock()) + 5000 });
         assert!(c.new_round() && !c.new_round());
@@ -2107,7 +2204,7 @@ mod tests {
         c.message(1.0, S2C::Player { id: 9, name: "ACE".into(), craft: [0; 11], arms: None });
         c.message(1.0, blast(9, true));
         assert!(c.next_blast().is_none(), "the map isn't loaded yet");
-        c.loaded("Paris", &[]);
+        c.loaded("ParisSeine", &[]);
         assert!(c.next_blast().is_some_and(|b| b.old && b.look == boom::Style { kind: boom::CONFETTI, size: 2 }));
         c.message(1.0, blast(7, false));
         assert!(c.next_blast().is_none(), "our own");
