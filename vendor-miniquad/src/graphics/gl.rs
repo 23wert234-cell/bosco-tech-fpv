@@ -638,7 +638,13 @@ fn load_shader_internal(
         #[rustfmt::skip]
         let images = meta.images.iter().map(|name| ShaderImage {
             gl_loc: get_uniform_location(program, name),
-        }).collect();
+        }).collect::<Vec<_>>();
+        // (which picture is where never changes)
+        for (n, image) in images.iter().enumerate() {
+            if let Some(gl_loc) = image.gl_loc {
+                glUniform1i(gl_loc, n as i32);
+            }
+        }
 
         #[rustfmt::skip]
         let uniforms = meta.uniforms.uniforms.iter().scan(0, |offset, uniform| {
@@ -1518,6 +1524,12 @@ impl RenderingBackend for GlContext {
                     TextureOrRenderbuffer::Texture(id) => id,
                     TextureOrRenderbuffer::Renderbuffer(id) => id,
                 };
+                // in a browser every call costs, also one that changes nothing
+                #[cfg(target_arch = "wasm32")]
+                if self.cache.textures[n].texture != raw {
+                    self.cache.bind_texture(n, texture.params.kind.into(), raw);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
                 unsafe {
                     self.cache.bind_texture(n, texture.params.kind.into(), raw);
                     glUniform1i(gl_loc, n as i32);
