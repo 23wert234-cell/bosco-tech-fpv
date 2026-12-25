@@ -6,7 +6,7 @@ use super::*;
 use crate::platform::std;
 use crate::look::kit::{v3, Kind, Kit};
 use crate::look::parts::{dice, fir, herb, prop, stone, tree, tuft, tussock};
-use crate::look::{Ground, Scene, Style, CLIFF, GRASS, GRAVEL};
+use crate::look::{Ground, Scene, Style, ASPHALT, CLIFF, GRASS, GRAVEL};
 
 pub const HALF: f32 = 512.0;
 
@@ -209,7 +209,7 @@ impl Track {
 }
 
 /// Ledges, gullies and beds in bare steep rock, which a survey sees smooth.
-fn crags(g: &mut Ground, s: &Spec) {
+pub(super) fn crags(g: &mut Ground, s: &Spec) {
     if s.crags <= 0.0 {
         return;
     }
@@ -730,7 +730,7 @@ const STRAW: ([f32; 3], [f32; 3]) = ([0.52, 0.50, 0.55], [1.0, 0.62, 1.0]);
 /// The same for dry slopes: straw, herbs, low bushes, earth and stones
 /// between them; weeds along walls and where paving ends.
 #[allow(clippy::too_many_arguments)]
-fn scrub(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes, own: fn(Vec2) -> Option<Own>, many: f32, grey: [f32; 3]) {
+fn scrub(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes, own: fn(Vec2) -> Option<Own>, many: f32, grey: [f32; 3], (shore, swept): (f32, bool)) {
     const E: f32 = 0.48;
     let n = (side / E).round() as i32;
     let e = side / n as f32;
@@ -743,7 +743,7 @@ fn scrub(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes, own: fn(Vec
                 continue;
             }
             let p = v3(q.x, g.at(q.x, q.y), q.y);
-            if p.y < 0.12 {
+            if p.y < shore {
                 continue;
             }
             let d = dice(s, 43);
@@ -751,6 +751,9 @@ fn scrub(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes, own: fn(Vec
             // patches of a few metres in larger ones
             let patch = 0.5 + 0.32 * noise2(q.x / 3.1, q.y / 3.1, 91.0) + 0.30 * noise2(q.x / 13.0, q.y / 13.0, 92.0);
             let (kind, share, _) = { let c = g.of(q.x, q.y); c.kind[c.index(q.x, q.y).0] };
+            if swept && kind == ASPHALT {
+                continue;
+            }
             let mut bush = 0.0;
             let (grass, stones) = match &laid {
                 Some(o) if o.kind == GRAVEL => (if p.y > 1.3 { 0.10 * patch } else { 0.0 }, 0.16),
@@ -760,7 +763,8 @@ fn scrub(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes, own: fn(Vec
                     let nook = !edge && d < 0.3 && !free(full, p, 0.38, 0.3);
                     (if edge { 0.45 * patch } else if nook { 0.30 * patch } else { 0.0 }, if edge { 0.05 } else { 0.0 })
                 }
-                None if kind == CLIFF => (0.10 * patch, 0.03),
+                // (sand and earth of the editor are none of the four)
+                None if kind == CLIFF && !(swept && share == 0) => (0.10 * patch, 0.03),
                 None => {
                     let lush = if kind == GRASS { share as f32 / 255.0 } else { 0.25 };
                     bush = brush(q);
@@ -814,9 +818,13 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
     let lakes = s.lakes.clone();
     let (many, grey) = s.stones;
     let rubble = s.rubble.clone();
+    // (roads of the editor are swept)
+    let swept = s.style.painted;
     let own = s.own;
     if s.style.dry {
-        return Box::new(move |k, g, lo, side| scrub(k, g, lo, side, &full, own, many, grey));
+        // nothing grows in the water; the editor has it at any height
+        let shore = if swept { s.lakes.first().map_or(f32::MIN, |l| l[0] + 0.12) } else { 0.12 };
+        return Box::new(move |k, g, lo, side| scrub(k, g, lo, side, &full, own, many, grey, (shore, swept)));
     }
     let blades = s.style.blades;
     Box::new(move |k, g, lo, side| {
@@ -844,7 +852,7 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
                     }
                     continue;
                 }
-                if dice(s, 47) < many * 0.25 * (1.0 - lush * 0.93) * (0.5 + noise2(x / 5.0, z / 5.0, 57.0)).max(0.1) && kind != CLIFF {
+                if dice(s, 47) < many * 0.25 * (1.0 - lush * 0.93) * (0.5 + noise2(x / 5.0, z / 5.0, 57.0)).max(0.1) && kind != CLIFF && !(swept && kind == crate::look::ASPHALT) {
                     let p = v3(x, g.at(x, z), z);
                     if free(&full, p, 0.05, 0.3) {
                         stone(k, p, 0.07 + 0.34 * dice(s, 48).powi(5), s, grey);
@@ -897,7 +905,7 @@ pub fn scene(kit: Kit, g: Ground, s: &Spec) -> (Vec<f32>, Scene) {
     (fine, Scene { kit, ground: g, sharp: s.sharp, light: s.name, style: s.style, grass })
 }
 
-struct Bare;
+pub(super) struct Bare;
 
 impl Shape for Bare {
     fn solid(&self, r: &Relief, p: Vec3) -> f32 {

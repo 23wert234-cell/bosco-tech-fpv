@@ -13,6 +13,7 @@ pub mod check;
 pub mod house;
 pub mod harbor;
 pub mod kit;
+pub mod live;
 pub mod parts;
 pub mod shade;
 pub mod sport;
@@ -53,6 +54,8 @@ pub struct Style {
     pub mats: &'static [Mat],
     /// clearer air and fuller colours by day with the light of light.rs
     pub noon: bool,
+    /// anybody paints its ground: much of one material may lie side by side
+    pub painted: bool,
     /// slopes of straw, thorny scrub and bare earth, not meadows
     pub dry: bool,
     /// close by meadows are drawn blade by blade
@@ -67,6 +70,7 @@ pub const YARD: Style = Style {
     swap: &[],
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants],
     noon: true,
+    painted: false,
     dry: false,
     blades: false,
 };
@@ -77,6 +81,18 @@ pub const ALPS: Style = Style {
     noon: true,
     ..YARD
 };
+
+/// Everything there is, for maps made with the editor.
+pub const ALL: Style = Style {
+    mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster, Mat::Brick],
+    swap: &[STUCCO],
+    painted: true,
+    blades: true,
+    ..ALPS
+};
+
+/// The same in a desert.
+pub const ALL_DRY: Style = Style { dry: true, ..ALL };
 
 /// Plaster that aged: spots, stains, mended places, crumbled at the foot.
 const STUCCO: (Mat, Drawn) = (Mat::Plaster, ("SOLID;RAIN 3.0;STUCCO;WEAR 2.0", "stucco_c", "stucco_n", [0.38, 0.586, 0.45, 0.72, 0.85, 0.55, 0.4, 1.5]));
@@ -243,6 +259,10 @@ struct Piece {
     mat: usize,
     /// which square of ground
     square: usize,
+    /// what stands in for it (see `Cut`)
+    cell: Option<(u8, i32, i32)>,
+    /// held by the pointer of the editor
+    live: bool,
     /// the box `near` and `far` go by
     by: (Vec3, Vec3),
 }
@@ -260,6 +280,8 @@ struct Look {
     /// old light needs it; the materials don't keep them alive
     named: Named,
     air: Texture2D,
+    /// the picture of each material, for what the editor adds
+    tex_of: Vec<Texture2D>,
     shade: Option<Texture2D>,
     style: &'static Style,
     /// draw what throws shadows for light.rs: solid things and leaves
@@ -272,6 +294,8 @@ struct Look {
     stock: Vec<[StaticRanges; 2]>,
     /// squares of woods, and every tree: where it goes, which it is, its sun
     woods: Vec<(Vec3, Vec3, Vec<(Mat4, usize, f32)>)>,
+    /// so many of them stand; the pointer of the editor holds the rest
+    stand: usize,
     leaves: Texture2D,
     stones: Texture2D,
     /// the sun worked out beforehand, for grass and the old light
@@ -762,7 +786,8 @@ fn kept(t: &[u32; 3]) -> bool {
 
 /// Trees for the woods, seen from close by.
 fn stock(s: &Scene, low: bool) -> Vec<[(Vec<Vertex>, Vec<u16>); 2]> {
-    let firs = if s.kit.woods.iter().any(|w| w.2 < 0) { FIRS } else { 0 };
+    // (the editor may plant some later)
+    let firs = if s.style.painted || s.kit.woods.iter().any(|w| w.2 < 0) { FIRS } else { 0 };
     (0..TREES + BUSHES + firs).map(|i| {
         let mut k = Kit::new();
         k.sheet = s.kit.sheet;
@@ -789,7 +814,8 @@ fn woods(s: &Scene, light: &shade::Lit) -> Woods {
 }
 
 /// The ground, block by block in three sizes, and the lids on it.
-fn ground(s: &Scene, low: bool) -> Vec<Pack> {
+/// `only`: nothing but the blocks in these columns and rows.
+fn ground(s: &Scene, low: bool, only: Option<&(dyn Fn(usize, usize) -> bool + Sync)>) -> Vec<Pack> {
     let mut out: Vec<Cut> = Vec::new();
     #[cfg(target_arch = "wasm32")]
     let mut packs = Vec::new();
@@ -805,7 +831,8 @@ fn ground(s: &Scene, low: bool) -> Vec<Pack> {
             for j in 0..=side {
                 for i in 0..=side {
                     let k = g.kind[(bj * side + j) * (g.n + 1) + bi * side + i];
-                    share[k.0 as usize] += k.1 as u32 * if k.0 == CLIFF { 3 } else { 1 };
+                    // (soil under a meadow is hardly seen, in the middle of a road it is)
+                    share[k.0 as usize] += k.1 as u32 * if k.0 == CLIFF { 3 } else if k.0 == ASPHALT && s.style.painted { 25 } else { 1 };
                 }
             }
             (0..4).max_by_key(|k| share[*k]).unwrap() as u8
@@ -829,7 +856,7 @@ fn ground(s: &Scene, low: bool) -> Vec<Pack> {
         let block = |&b: &usize| {
             let (bi, bj) = (b % blocks, b / blocks);
             let mut out = Vec::new();
-            {
+            if only.is_none_or(|f| f(bi, bj)) {
                 let most = kinds[bj * blocks + bi];
                 // covered by the finer one
                 let mid = g.lo + (vec2(bi as f32, bj as f32) + 0.5) * side as f32 * g.cell;
@@ -908,7 +935,7 @@ fn ground(s: &Scene, low: bool) -> Vec<Pack> {
         }
     }
     for (square, g) in s.ground.all().into_iter().enumerate() {
-        for l in &g.lids {
+        for l in g.lids.iter().filter(|_| only.is_none()) {
             let (w, d) = l.size;
             let v = (0..(w + 1) * (d + 1)).map(|k| {
                 let (i, j) = (k % (w + 1), k / (w + 1));
@@ -926,7 +953,9 @@ fn ground(s: &Scene, low: bool) -> Vec<Pack> {
             out.push(Cut { v, t, near: 0.0, far: f32::MAX, mat: MATS + GRASS as usize * 4 + 2 * low as usize, square, cell: None });
         }
     }
-    out.extend(wide(s));
+    if only.is_none() {
+        out.extend(wide(s));
+    }
     #[cfg(target_arch = "wasm32")]
     {
         packs.extend(pack(out));
@@ -948,7 +977,7 @@ fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Arc<Pict
         let pictures = t.spawn(pictures);
         let open = t.spawn(|| shade::Open::load(s.light, s.sharp));
         let air = t.spawn(|| air(s));
-        let ground = t.spawn(|| ground(s, want == Quality::Low));
+        let ground = t.spawn(|| ground(s, want == Quality::Low, None));
         let stock = t.spawn(|| stock(s, want == Quality::Low));
         let light = Sky::new(s).lit(sun, s.sharp, want == Quality::Low);
         let mut packs = built(s, &light, &open.join().unwrap(), want == Quality::Low);
@@ -969,7 +998,7 @@ async fn cook(s: &Scene, sun: Vec3, want: Quality, show: &mut Option<Bar>) -> Co
     step(show, 0.6).await;
     let mut packs = built(s, &light, &shade::Open::load(s.light, s.sharp), low);
     step(show, 0.75).await;
-    packs.extend(ground(s, low));
+    packs.extend(ground(s, low, None));
     let (air, woods) = (air(s), woods(s, &light));
     Cooked { light, pictures, air, packs, stock: stock(s, low), woods, sun, want }
 }
@@ -1100,6 +1129,7 @@ impl Mats {
         let dirt = format!("{}_all", style.dirt.0);
         // (set for each square while it is drawn)
         let area = Vec4::ONE;
+        let even = if style.painted && !low { "EVEN;" } else { "" };
         for (k, (b, scale, mean)) in style.pairs.iter().enumerate() {
             let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&format!("{b}_all")))];
             // (hue of the scan, turf; -, bumps, reflections)
@@ -1114,7 +1144,7 @@ impl Mats {
             // both materials; only the second; far off; with puddles
             for more in ["DRY;", "DRY;ONE;", "FLAT;", if low { "FLAT;WET;" } else { "" }] {
                 Stop(false).await;
-                mats.push(make(&format!("{more}{set}"), &tex, &mean));
+                mats.push(make(&format!("{even}{more}{set}"), &tex, &mean));
                 tex_of.push(get(&dirt));
             }
         }
@@ -1122,7 +1152,7 @@ impl Mats {
         let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&dirt))];
         for more in ["DRY;ONE;ONLYDIRT;", "FLAT;ONLYDIRT;"] {
             let [p1, p2] = nums([1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.6, 0.0]);
-            mats.push(make(&format!("{more}GROUND;WEAR 6.0"), &tex, &[("Area", area), ("Mean", Vec4::new(style.dirt.2, style.dirt.2, style.dirt.1, style.dirt.1)), p1, p2]));
+            mats.push(make(&format!("{even}{more}GROUND;WEAR 6.0"), &tex, &[("Area", area), ("Mean", Vec4::new(style.dirt.2, style.dirt.2, style.dirt.1, style.dirt.1)), p1, p2]));
             tex_of.push(get(&dirt));
         }
         let tex = [("Shade", shade.clone()), ("TexB", get(&format!("{}_all", style.pairs[CLIFF as usize].0)))];
@@ -1166,7 +1196,7 @@ impl Look {
         LOW.with(|l| l.set(want == Quality::Low));
         let (axes, size) = (c.light.axes, c.light.size);
         let air = upload(&c.air, false, 1);
-        let squares: Vec<Vec4> = s.ground.all().iter().enumerate().map(|(i, g)| Vec4::new(g.lo.x, g.lo.y, g.n as f32 * g.cell, i as f32)).collect();
+        let squares: Vec<Vec4> = s.ground.all().iter().enumerate().map(|(i, g)| Vec4::new(g.lo.x, g.lo.y, g.n as f32 * g.cell, if s.ground.under.is_none() { -1.0 } else { i as f32 })).collect();
         let (n, bytes) = &s.ground.wide_air;
         let wide = upload(&Image { bytes: bytes.clone(), width: *n as u16, height: *n as u16 }, false, 4);
         *tex_of.last_mut().unwrap() = wide;
@@ -1181,7 +1211,7 @@ impl Look {
                     let b = cells.entry(c).or_insert((lo, hi));
                     *b = (b.0.min(lo), b.1.max(hi));
                 }
-                parts.push((Piece { pack: packs.len(), runs, lo, hi, near, far, mat, square, by: (lo, hi) }, cell));
+                parts.push((Piece { pack: packs.len(), runs, lo, hi, near, far, mat, square, cell, live: false, by: (lo, hi) }, cell));
             }
             packs.push(up.unwrap_or_else(|| StaticRanges::small(&v, &t, None)).textured(tex_of[mat].clone()));
         }
@@ -1189,12 +1219,12 @@ impl Look {
             let mut tex = [Mat::Plants, Mat::Rubber].into_iter();
             k.map(|(vertices, indices)| StaticRanges::small(&vertices.iter().map(small).collect::<Vec<_>>(), &indices, Some(tex_of[tex.next().unwrap() as usize].clone())))
         }).collect();
-        let woods = c.woods.into_iter().filter_map(|((x, z), t)| cells.get(&(4, x, z)).map(|b| (b.0, b.1, t))).collect();
+        let woods: Vec<_> = c.woods.into_iter().filter_map(|((x, z), t)| cells.get(&(4, x, z)).map(|b| (b.0, b.1, t))).collect();
         let parts: Vec<Piece> = parts.into_iter().map(|(p, c)| Piece { by: c.map_or(p.by, |c| cells[&c]), ..p }).collect();
         eprintln!("look: {} parts in {}, {:.2} s", parts.len(), packs.len(), t0.elapsed().as_secs_f32());
         let of = |m: Mat| tex_of[m as usize].clone();
         let (leaves, stones) = (of(Mat::Plants), of(Mat::Rock));
-        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, woods, leaves, stones, light: c.light, turf: Default::default() };
+        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, stand: woods.len(), woods, leaves, stones, light: c.light, turf: Default::default() };
         look.put(lit, mats, reads);
         look
     }
