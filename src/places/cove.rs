@@ -214,6 +214,9 @@ pub(super) fn plan() -> Plan {
     super::scape::plan(make(), water, (vec2(PAD.0, PAD.1), HEADING))
 }
 
+/// Corners and triangles of all of it, a little more than there are.
+const ROOM: (usize, usize) = (3_920_000, 2_260_000);
+
 pub(super) fn make() -> (Vec<f32>, Scene) {
     let mut d = data(NAME);
     let mut s = spec();
@@ -221,7 +224,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
     let t = town::read(&d.j);
     let up = |x: f32, z: f32| g.at(x, z);
     let jobs: Vec<usize> = (0..16).collect();
-    let mut kit = Kit::join(spread(&jobs, |job| {
+    let mut kit = Kit::new().gather(ROOM, &jobs, |job| {
         let mut k = Kit::new();
         match job {
             0 => {
@@ -241,12 +244,12 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
             }
         }
         k
-    }));
+    });
     kit.sheet = 1;
     kit.end();
     streets(&mut kit, &t, &g);
     prints(&mut kit, &g);
-    woods(&mut kit, &g, &d, &s);
+    woods(&mut kit, ROOM, &g, &d, &s);
     kit.end();
     scene(kit, g, &s)
 }

@@ -151,20 +151,34 @@ impl Kit {
         Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, pass: 0, sharp: false, grain: 2.6, woods: Vec::new(), foot: 0.0, sheet: 0 }
     }
 
-    /// Put together what several cores have built.
-    pub fn join(parts: Vec<Kit>) -> Kit {
-        let mut parts = parts.into_iter();
-        let mut k = parts.next().unwrap_or_else(Kit::new);
-        k.end();
-        for mut p in parts {
-            p.end();
-            let (v, t) = (k.v.len() as u32, k.t.len());
-            k.v.append(&mut p.v);
-            k.t.extend(p.t.into_iter().map(|q| Tri { i: q.i.map(|i| i + v), ..q }));
-            k.things.extend(p.things.into_iter().map(|q| Thing { from: q.from + t, to: q.to + t, ..q }));
-            k.woods.append(&mut p.woods);
+    /// Puts what `f` builds for each of `jobs` behind this kit. `room` is about
+    /// how many corners and triangles there will be: a browser has one core and
+    /// little memory, so there every part goes in at once, without a second
+    /// copy of all of them.
+    pub fn gather<T: Sync>(mut self, _room: (usize, usize), jobs: &[T], f: impl Fn(&T) -> Kit + Sync) -> Kit {
+        self.end();
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.v.reserve_exact(_room.0.saturating_sub(self.v.len()));
+            self.t.reserve_exact(_room.1.saturating_sub(self.t.len()));
+            for j in jobs {
+                self.add(f(j));
+            }
         }
-        k
+        #[cfg(not(target_arch = "wasm32"))]
+        for p in places::spread(jobs, f) {
+            self.add(p);
+        }
+        self
+    }
+
+    fn add(&mut self, mut p: Kit) {
+        p.end();
+        let (v, t) = (self.v.len() as u32, self.t.len());
+        self.v.append(&mut p.v);
+        self.t.extend(p.t.into_iter().map(|q| Tri { i: q.i.map(|i| i + v), ..q }));
+        self.things.extend(p.things.into_iter().map(|q| Thing { from: q.from + t, to: q.to + t, ..q }));
+        self.woods.append(&mut p.woods);
     }
 
     /// Everything until the next one belongs to this thing.

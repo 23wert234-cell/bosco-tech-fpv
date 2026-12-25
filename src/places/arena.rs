@@ -220,13 +220,16 @@ fn sills(k: &mut Kit, g: &crate::look::Ground) {
     }
 }
 
+/// Corners and triangles of all of it, a little more than there are.
+const ROOM: (usize, usize) = (1_420_000, 815_000);
+
 pub(super) fn make() -> (Vec<f32>, Scene) {
     let mut d = data(NAME);
     let mut s = spec();
     let g = ground(&mut d, &mut s);
     let homes: Vec<(usize, village::Real)> = village::read(&d.j).into_iter().enumerate().filter(|(_, h)| F.off(h.at.x, h.at.z) > 12.0).collect();
     let parts: Vec<usize> = (0..8).collect();
-    let mut kit = Kit::join(spread(&parts, |part| {
+    let mut kit = Kit::new().gather(ROOM, &parts, |part| {
         let mut k = Kit::new();
         let up = |x: f32, z: f32| g.at(x, z);
         match part {
@@ -262,9 +265,9 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
             }
         }
         k
-    }));
+    });
     kit.sheet = 1;
-    woods(&mut kit, &g, &d, &s);
+    woods(&mut kit, ROOM, &g, &d, &s);
     // planted in rows
     kit.thing("avenue", Kind::Grows, &[]);
     for (i, (u, w)) in (0..11).map(|i| (-50.0 + i as f32 * 10.0, -61.5)).chain((0..5).map(|i| (-92.0, -48.0 + i as f32 * 13.0))).chain([(-24.0, 68.6), (-12.0, 68.6), (12.0, 68.6), (24.0, 68.6)]).chain((0..6).map(|i| (107.0 + i as f32 * 11.0, 42.2))).enumerate() {

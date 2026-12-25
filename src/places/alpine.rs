@@ -87,11 +87,14 @@ pub(super) fn plan() -> Plan {
     super::scape::plan(make(), water, (vec2(PAD.0, PAD.1), vec2(0.52, 0.85)))
 }
 
+/// Corners and triangles of all of it, a little more than there are.
+const ROOM: (usize, usize) = (1_130_000, 510_000);
+
 pub(super) fn make() -> (Vec<f32>, Scene) {
     let mut d = data(NAME);
     let mut s = spec(&d);
     let g = ground(&mut d, &mut s);
-    let mut kit = Kit::join(spread(&[0, 1, 2], |part| {
+    let mut kit = Kit::new().gather(ROOM, &[0, 1, 2], |part| {
         let mut k = Kit::new();
         match part {
             0 => castle(&mut k),
@@ -106,9 +109,9 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
             }
         }
         k
-    }));
+    });
     kit.sheet = 1;
-    woods(&mut kit, &g, &d, &s);
+    woods(&mut kit, ROOM, &g, &d, &s);
     scene(kit, g, &s)
 }
 
