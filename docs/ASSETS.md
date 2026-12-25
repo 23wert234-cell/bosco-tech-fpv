@@ -235,12 +235,12 @@ Path | Status | Evidence and use
 `assets/previews/CollegeCampus.jpg` | own render; check school permission and survey credits | maps.rs; tools/render_maps.sh
 `assets/previews/CoveTown.jpg` | own render; underlying rights: IGN, Licence Ouverte Etalab 2.0 | maps.rs; tools/render_maps.sh
 `assets/previews/DesertLostTemple.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
-`assets/previews/DirtPark.jpg` | own render of own arena; sky and soil of DesertLostTemple | maps.rs; tools/render_maps.sh
-`assets/previews/DriftYard.jpg` | own render of own arena; sky and soil of CementFactory | maps.rs; tools/render_maps.sh
+`assets/previews/DirtPark.jpg` | own render of own arena | maps.rs; tools/render_maps.sh
+`assets/previews/DriftYard.jpg` | own render of own arena | maps.rs; tools/render_maps.sh
 `assets/previews/Etretat.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Fjordland.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Forges.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
-`assets/previews/GoatPasture.jpg` | own render of own arena; sky and soil of Alizol | maps.rs; tools/render_maps.sh
+`assets/previews/GoatPasture.jpg` | own render of own arena | maps.rs; tools/render_maps.sh
 `assets/previews/IronMine.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/Landwasser.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/MegaBando.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh

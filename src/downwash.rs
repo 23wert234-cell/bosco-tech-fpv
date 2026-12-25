@@ -25,7 +25,7 @@ pub enum Ground {
 /// How much dust the bare ground of a world gives.
 fn loose(world: &str) -> f32 {
     match world {
-        "DesertLostTemple" | places::WADI => 1.0,
+        "DesertLostTemple" | crate::minigames::arena::DUNES | places::WADI => 1.0,
         places::PETRA => 0.8,
         places::QUARRY | places::COVE | "IronMine" => 0.6,
         "Forges" | places::ODER | "ChinaRace" => 0.4,
@@ -33,7 +33,7 @@ fn loose(world: &str) -> f32 {
         // pebbles
         places::ETRETAT => 0.1,
         // concrete and asphalt
-        "CementFactory" | places::RUDERSDORF | places::PARIS | places::SANTA_MONICA | places::PALOS_VERDES => 0.18,
+        "CementFactory" | crate::minigames::arena::YARD | places::RUDERSDORF | places::PARIS | places::SANTA_MONICA | places::PALOS_VERDES => 0.18,
         _ => 0.5,
     }
 }

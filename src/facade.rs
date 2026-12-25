@@ -65,10 +65,10 @@ enum Place {
 fn place_of(world: &str) -> Place {
     match world {
         "MegaBando" | "Forges" => Place::Ruin,
-        "Alizol" | "ChinaRace" => Place::City,
+        "Alizol" | crate::minigames::arena::LEA | "ChinaRace" => Place::City,
         "WinterMood" | "Bardwell" | "61RA" | "SpecialBeef" | "Fjordland" | crate::minigames::arena::BOWL => Place::Homes,
         "Disney" => Place::Castle,
-        "DesertLostTemple" => Place::Temple,
+        "DesertLostTemple" | crate::minigames::arena::DUNES => Place::Temple,
         _ => Place::Works,
     }
 }

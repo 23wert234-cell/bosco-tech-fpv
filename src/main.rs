@@ -484,12 +484,12 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF | places::ODER | places::QUARRY => {
+        "Forges" | "CementFactory" | minigames::arena::YARD | "IronMine" | "MegaBando" | places::RUDERSDORF | places::ODER | places::QUARRY => {
             WorldKind::Industrial
         }
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
         places::ALPINE | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
-        "DesertLostTemple" | places::PETRA | places::WADI => WorldKind::Desert,
+        "DesertLostTemple" | minigames::arena::DUNES | places::PETRA | places::WADI => WorldKind::Desert,
         places::ARENA | minigames::arena::BOWL => WorldKind::Stadium,
         _ => WorldKind::Rural,
     }
@@ -799,15 +799,15 @@ fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32
 fn palette_for(world: &str) -> Palette {
     let (sky, ground, cliff) = match world {
         // warm hazy desert sky, not overcast grey
-        "DesertLostTemple" => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
+        "DesertLostTemple" | minigames::arena::DUNES => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
         "WinterMood" => ([0.66, 0.76, 0.88], [1.0, 1.03, 1.1], [1.0, 1.02, 1.08]),
         // issue #217: Forges reads hot and sooty - smoky amber sky, cinder
         // and rust ground, dark slag rock
         "Forges" => ([0.58, 0.52, 0.48], [0.56, 0.47, 0.40], [0.44, 0.38, 0.34]),
-        "Alizol" => ([0.38, 0.68, 0.88], [0.58, 0.70, 0.44], [0.74, 0.70, 0.62]),
+        "Alizol" | minigames::arena::LEA => ([0.38, 0.68, 0.88], [0.58, 0.70, 0.44], [0.74, 0.70, 0.62]),
         // issue #217: CementFactory is chalk and dust - milky sky, pale
         // limestone ground, bright quarry faces
-        "CementFactory" => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
+        "CementFactory" | minigames::arena::YARD => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
         // issue #217: MegaBando is a derelict mega-site gone back to
         // nature - grey-green overcast, moss and weeds, stained concrete
         "MegaBando" => ([0.52, 0.58, 0.60], [0.44, 0.50, 0.32], [0.52, 0.54, 0.48]),
@@ -954,13 +954,13 @@ fn sun_dir(world: &str, kind: WorldKind) -> Vec3 {
 fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
     let (k, tint) = match world {
         minigames::arena::BOWL => (0.5, [0.84, 0.88, 0.94]),
-        "DesertLostTemple" => (0.45, [0.95, 0.85, 0.68]),
+        "DesertLostTemple" | minigames::arena::DUNES => (0.45, [0.95, 0.85, 0.68]),
         "Forges" => (0.45, [0.80, 0.64, 0.50]),
         "IronMine" => (0.4, [0.78, 0.66, 0.60]),
-        "CementFactory" => (0.55, [0.88, 0.88, 0.86]),
+        "CementFactory" | minigames::arena::YARD => (0.55, [0.88, 0.88, 0.86]),
         "MegaBando" => (0.5, [0.74, 0.78, 0.74]),
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
-        "Alizol" => (0.5, [0.86, 0.90, 0.92]),
+        "Alizol" | minigames::arena::LEA => (0.5, [0.86, 0.90, 0.92]),
         "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
         "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
         _ => (0.55, [0.88, 0.91, 0.95]),
@@ -1002,10 +1002,13 @@ const GROUND_TEX: &[(&str, &str)] = &[
     // (only for the colour of its dust; also what a world without one gets)
     ("QuarryWorks", "assets/look/low/gravel_c.jpg"),
     ("DesertLostTemple", "assets/ground_desert.png"),
+    (minigames::arena::DUNES, "assets/ground_desert.png"),
     ("WinterMood", "assets/snow_road.png"),
     ("CementFactory", "assets/ground_cement.png"),
+    (minigames::arena::YARD, "assets/ground_cement.png"),
     ("ChinaRace", "assets/ground_chinacourse.png"),
     ("Alizol", "assets/ground_alizol.png"),
+    (minigames::arena::LEA, "assets/ground_alizol.png"),
     ("MegaBando", "assets/ground_megabando.png"),
     ("IronMine", "assets/ground_ironmine.png"),
     ("SpecialBeef", "assets/ground_specialbeef.png"),
@@ -1174,14 +1177,14 @@ fn ground_tile_m(world: &str) -> f32 {
         // grass and dirt fields: clumps of ~10-30 cm
         "MegaBando" | minigames::arena::BOWL => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
-        "CementFactory" => 8.0,
+        "CementFactory" | minigames::arena::YARD => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
-        "DesertLostTemple" | "WinterMood" => 8.0,
+        "DesertLostTemple" | minigames::arena::DUNES | "WinterMood" => 8.0,
         // grass-card texture with a vertical gradient: small repeats band
         "SpecialBeef" => 24.0,
         // decodes as a foliage atlas, not a ground surface: keep it coarse
         // until the right texture is pulled from the paks
-        "Alizol" => 65.0,
+        "Alizol" | minigames::arena::LEA => 65.0,
         // shared fallback grass / snow
         _ => 8.0,
     }
@@ -1713,7 +1716,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                         * (5.5 * (vnoise2(x * 0.008, z * 0.008, pal.seed) - 0.5)
                             + 2.2 * (vnoise2(x * 0.022, z * 0.022, pal.seed + 5.1) - 0.5));
                     let rim_h = match pal.world.as_str() {
-                        "Fjordland" | "DesertLostTemple" => 12.0,
+                        "Fjordland" | "DesertLostTemple" | minigames::arena::DUNES => 12.0,
                         minigames::arena::BOWL => 18.0,
                         _ => 42.0,
                     };
@@ -1764,8 +1767,8 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 minigames::arena::BOWL => (120.0, 8.0, 24.0, 0.08),
                 "WinterMood" => (150.0, 70.0, 90.0, 1.0),
                 "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
-                "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
-                "IronMine" | "CementFactory" | "Forges" => (110.0, 30.0, 70.0, 0.9),
+                "DesertLostTemple" | minigames::arena::DUNES => (42.0, 12.0, 46.0, 0.12),
+                "IronMine" | "CementFactory" | minigames::arena::YARD | "Forges" => (110.0, 30.0, 70.0, 0.9),
                 _ => (96.0, 44.0, 60.0, 0.8),
             };
             let wall = ss((rr - 430.0) / 210.0)
@@ -9348,7 +9351,7 @@ fn original_world_dressing(
     let off = corridor * 0.5 + 10.0;
     let c = |r, g, b| Color::new(r, g, b, 1.0);
     match world {
-        "DesertLostTemple" => {
+        "DesertLostTemple" | minigames::arena::DUNES => {
             // desert camp tents + obelisk markers
             put(out, 78.0, -420.0, 0.0, 10.0, 4.0, 14.0, c(0.84, 0.76, 0.60));
             for i in 0..18 {
@@ -10018,7 +10021,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                 );
             }
         }
-        "DesertLostTemple" => {
+        "DesertLostTemple" | minigames::arena::DUNES => {
             // ruined temple colonnade flanking the course
             let sand = Color::new(0.80, 0.72, 0.55, 1.0);
             // oasis: water tongue + palm trunks beside the colonnade
@@ -10096,7 +10099,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
         // ---- real-content kits: SM_ names taken from each world's own
         // persistent umap name table (tools/rar-extract/mapinventory.mjs),
         // placed off the race line with the same ground-sink helper ----
-        "Alizol" => {
+        "Alizol" | minigames::arena::LEA => {
             let steel = Color::new(0.42, 0.44, 0.46, 1.0);
             let conc = Color::new(0.55, 0.54, 0.52, 1.0);
             let rust = Color::new(0.48, 0.30, 0.22, 1.0);
@@ -10111,7 +10114,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             }
             alizol_dressing(&mut out, &put, prof.corridor);
         }
-        "CementFactory" => {
+        "CementFactory" | minigames::arena::YARD => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
             let conc = Color::new(0.55, 0.54, 0.52, 1.0);
             let brick = Color::new(0.55, 0.35, 0.28, 1.0);
@@ -10217,7 +10220,7 @@ struct StructTheme {
 fn struct_theme(world: &str) -> StructTheme {
     let c = |r, g, b| Color::new(r, g, b, 1.0);
     match world {
-        "DesertLostTemple" => StructTheme { a: c(0.72, 0.60, 0.42), b: c(0.60, 0.50, 0.36), acc: c(0.85, 0.70, 0.30) },
+        "DesertLostTemple" | minigames::arena::DUNES => StructTheme { a: c(0.72, 0.60, 0.42), b: c(0.60, 0.50, 0.36), acc: c(0.85, 0.70, 0.30) },
         "WinterMood" => StructTheme { a: c(0.72, 0.80, 0.90), b: c(0.55, 0.62, 0.72), acc: c(0.35, 0.65, 0.90) },
         "Fjordland" => StructTheme { a: c(0.35, 0.38, 0.42), b: c(0.45, 0.20, 0.16), acc: c(0.70, 0.16, 0.14) },
         _ => StructTheme { a: c(0.45, 0.42, 0.38), b: c(0.55, 0.50, 0.44), acc: c(0.10, 0.75, 0.70) },
@@ -19675,7 +19678,7 @@ async fn main() {
             let rain = rain_world(&cur_pal.world);
             let wxn = if cur_pal.world == "WinterMood" {
                 240
-            } else if cur_pal.world == "DesertLostTemple" {
+            } else if matches!(cur_pal.world.as_str(), "DesertLostTemple" | minigames::arena::DUNES) {
                 160
             } else if rain {
                 320
@@ -19683,7 +19686,7 @@ async fn main() {
                 110
             } else if cur_pal.world == "IronMine" {
                 90
-            } else if cur_pal.world == "CementFactory" {
+            } else if matches!(cur_pal.world.as_str(), "CementFactory" | minigames::arena::YARD) {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
@@ -19734,7 +19737,7 @@ async fn main() {
                         if p[1] > sh {
                             p[1] -= sh;
                         }
-                    } else if cur_pal.world == "CementFactory" {
+                    } else if matches!(cur_pal.world.as_str(), "CementFactory" | minigames::arena::YARD) {
                         // big soft puffs of cement dust, barely moving
                         p[0] += (12.0 + p[2] * 16.0) * dt;
                         p[1] -= (3.0 + p[2] * 4.0) * dt;
@@ -19778,7 +19781,7 @@ async fn main() {
                         draw_rectangle(p[0], p[1], 1.0 + p[3] * 0.6, 1.0 + p[3] * 0.6, Color::new(1.0, 0.55 + 0.25 * fl, 0.15, 0.35 + 0.4 * fl));
                     } else if cur_pal.world == "MegaBando" {
                         draw_circle(p[0], p[1], 1.2 + p[3] * 0.5, Color::new(0.96, 0.96, 0.92, 0.45));
-                    } else if cur_pal.world == "CementFactory" {
+                    } else if matches!(cur_pal.world.as_str(), "CementFactory" | minigames::arena::YARD) {
                         draw_circle(p[0], p[1], 6.0 + p[3] * 7.0, Color::new(0.95, 0.94, 0.90, 0.025 + p[2] * 0.02));
                     } else if cur_pal.world == "IronMine" {
                         draw_rectangle(p[0], p[1], 2.0 + p[3], 2.0 + p[3], Color::new(0.62, 0.36, 0.26, 0.28));

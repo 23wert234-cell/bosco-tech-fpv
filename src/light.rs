@@ -576,7 +576,7 @@ impl Lit {
         let grey = Vec3::splat(l.amb.dot(Vec3::new(0.21, 0.72, 0.07)));
         let fill = match s.pal.world.as_str() {
             "Forges" => grey * 1.15,
-            "CementFactory" => grey * 0.55,
+            "CementFactory" | crate::minigames::arena::YARD => grey * 0.55,
             crate::places::RUDERSDORF | crate::places::ODER | crate::places::QUARRY => grey * 0.50,
             _ => l.amb * 0.20,
         };
@@ -778,9 +778,9 @@ unsafe fn software() -> bool {
 /// Which scan lies on the ground of the drawn worlds; -1 for none (snow).
 fn soil(world: &str) -> f32 {
     match world {
-        "Alizol" | "MegaBando" | "ChinaRace" | "Fjordland" => 5.0,
+        "Alizol" | crate::minigames::arena::LEA | "MegaBando" | "ChinaRace" | "Fjordland" => 5.0,
         crate::minigames::arena::BOWL => 4.0,
-        "DesertLostTemple" => 8.0,
+        "DesertLostTemple" | crate::minigames::arena::DUNES => 8.0,
         "WinterMood" => -1.0,
         _ => 6.0,
     }

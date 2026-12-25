@@ -88,8 +88,13 @@ const fn jump(s: f32, h: f32, top: f32) -> Jump {
     Jump { s, up: 3.4 * h, top, down: 5.0 * h, h }
 }
 
-/// Not a map to fly on: the green land around the cage.
+/// No maps to fly on, only the land around an arena: green around the cage,
+/// sand, a dry works yard, and a mild meadow.
 pub const BOWL: &str = "GreenBowl";
+pub const DUNES: &str = "SandPlain";
+pub const YARD: &str = "DryYard";
+pub const LEA: &str = "MildLea";
+pub const LANDS: [&str; 4] = [BOWL, DUNES, YARD, LEA];
 
 /// To add a place: one more entry. A game with several of them takes the
 /// next one each time it is voted for.
@@ -134,7 +139,7 @@ pub static ARENAS: [Arena; 6] = [
     Arena {
         name: "GoatPasture",
         game: GOATS,
-        map: "Alizol",
+        map: LEA,
         on_map: false,
         dress: true,
         at: [0.0; 3],
@@ -146,7 +151,7 @@ pub static ARENAS: [Arena; 6] = [
     Arena {
         name: "DriftYard",
         game: DRIFT,
-        map: "CementFactory",
+        map: YARD,
         on_map: false,
         dress: true,
         at: [0.0; 3],
@@ -169,7 +174,7 @@ pub static ARENAS: [Arena; 6] = [
     Arena {
         name: "DirtPark",
         game: BIKES,
-        map: "DesertLostTemple",
+        map: DUNES,
         on_map: false,
         dress: true,
         at: [0.0; 3],
