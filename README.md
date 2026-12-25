@@ -727,7 +727,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Real-location signatures on the freestyle side: each freestyle world
   carries one recognisable landmark on top of its family kit - Paris
   Eiffel Tower, SanCarlo harbour with yachts and
-  casino, WinterMood ski jump, DesertLostTemple ruined colonnade.
+  casino, WinterMood ski jump.
 - Horizon rings are per-world now: every map used to end in the same
   96 m cliff step. build_terrain picks a ring profile per world family -
   cities a low haze rim, deserts smooth dunes, stadium a smooth bowl,
@@ -1370,7 +1370,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | Forges, IronMine | 5 | 102 | cobbles, river stones, rubble |
   | MegaBando | 6 | 85 | grass / dirt fields |
   | CementFactory | 8 | 64 | asphalt, concrete slabs |
-  | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
+  | WinterMood | 8 | 64 | snow road tracks |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
   | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |
   | fallback grass/snow | 8 | 32 (256 px) | |
@@ -1777,7 +1777,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Below 3 m above the ground (or above the water surface) the downwash throws a ring of small grains out from under the quad. They spread along the ground, slow down, settle and fade in under a second. The rate goes up toward the ground and with throttle (`wash_rate`), and it's capped at 360 live grains. Nothing comes off while the quad sits on the pad.
 - The tint comes from the world (`wash_color`): its ground colour for dust, sand and gravel, white in snow worlds, and white-blue spray over water.
 - Snow worlds (#86): while the wash is strong, a pale scoured disc with a brighter swept arm is left on the snow every 0.25 s. Each mark fades over 2.5 s, and at most 16 are kept.
-- Headless hook: `TRYP_WASH_LOW=1` pins the quad 1.2 m above the ground once the race is live. Checked in WinterMood and DesertLostTemple.
+- Headless hook: `TRYP_WASH_LOW=1` pins the quad 1.2 m above the ground once the race is live. Checked in WinterMood and the old desert.
 - Test: `prop_wash_kicks_up_near_the_ground_only`. cargo test 102/102.
 
 ## Round 63: city windows light up at night (#107)
