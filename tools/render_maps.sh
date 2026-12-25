@@ -1,7 +1,8 @@
 #!/bin/sh
 # Takes the pictures of the maps in the menus, assets/previews/<world>.jpg,
 # with the game itself, without a display or a GPU (needs Xvfb and Mesa).
-# Usage: tools/render_maps.sh [world...]   default: all of data/worlds.json
+# Usage: tools/render_maps.sh [world...]   default: all of data/worlds.json,
+# and the arenas of the mini games
 # A new map gets a line with a good view below; without one it is seen from
 # above its start.
 set -e
@@ -40,6 +41,13 @@ view() {
     QuarryWorks) echo "1 =-30,46,60,190,-20,-60" ;;
     AlpineTarn) echo "1 =-42,34,62,62,40,-120" ;;
     CollegeCampus) echo "1 =-95,34,-10,-10,6,-110" ;;
+    # the arenas of the mini games
+    WindyMeadow) echo "1 =-60,13,60,0,8,0" ;;
+    TheCage) echo "1 =-24,13,46,6,1,-14" ;;
+    CampusTurf) echo "1 =-92,29,-28,-36,8,-95" ;;
+    GoatPasture) echo "1 =-30,14,-34,4,0,4" ;;
+    DriftYard) echo "1 =62,9,96,92,0,44" ;;
+    DirtPark) echo "1 =-8,7,96,40,1,80" ;;
     *) echo "1 60,30,90,0,5,-20" ;;
     esac
 }
@@ -59,11 +67,15 @@ Xvfb ":$n" -screen 0 1280x720x24 +extension GLX >/dev/null 2>&1 &
 xvfb=$!
 sleep 2
 
-for world in $(sed -n 's/.*"world": *"\([^"]*\)".*/\1/p' data/worlds.json); do
+arenas=$(sed -n 's/^        name: "\([A-Za-z]*\)",$/\1/p' server/src/room/mini/arena.rs)
+for world in $(sed -n 's/.*"world": *"\([^"]*\)".*/\1/p' data/worlds.json) $arenas; do
     case " ${*:-$world} " in
     *" $world "*)
         v=$(view "$world")
-        (cd "$tmp" && DISPLAY=":$n" LIBGL_ALWAYS_SOFTWARE=1 TRYP_NOVSYNC=1 TRYP_NOCAL=1 TRYP_NOMENU=1 TRYP_AUTOSTART=1 \
+        # an arena with a game going on in it
+        solo=
+        case " $(echo $arenas) " in *" $world "*) solo="5:HARD:$world" ;; esac
+        (cd "$tmp" && [ -z "$solo" ] || export TRYP_SOLO="$solo"; cd "$tmp" && DISPLAY=":$n" LIBGL_ALWAYS_SOFTWARE=1 TRYP_NOVSYNC=1 TRYP_NOCAL=1 TRYP_NOMENU=1 TRYP_AUTOSTART=1 \
             TRYP_MODE="${v%% *}" TRYP_PHOTO=1 TRYP_WIDX="$world" TRYP_CAM="${v#* }" TRYP_MAP_PIC="$out/$world.jpg" \
             timeout 300 "$bin" 2>&1 | grep '^map picture') || { echo "$world failed" >&2; exit 1; }
         ;;

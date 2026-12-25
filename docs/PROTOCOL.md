@@ -67,10 +67,12 @@ A receiver ignores message types it does not know and bytes after the known fiel
 | 0x07 | CHAT | `text`, up to 80 characters | |
 | 0x08 | PING | `u32` any number, `u16` last round trip in ms (0 = not known) | about once a second |
 | 0x09 | FIRE | `u32` time, `vec3` from, `vec3` to, `u16` victim (0 = nobody), `u32` time of the victim's pose on the screen, `u8` pellets that hit (may be missing = 1) | Dogfight, one per shot |
-| 0x0a | BOT | `u16` id of the bot, then a whole STATE or FIRE message | only from the player who flies the bots |
+| 0x0a | BOT | `u16` id of the bot, then a whole STATE, FIRE, TOUCH or CUT message | only from the player who flies the bots |
+| 0x0b | TOUCH | `u8` number, `u32` time, `vec3` own position, `vec3` own velocity, `vec3` ball as it was seen | Mini games, DRONE BALL: ran into the ball |
+| 0x0c | CUT | `u32` time, `u16` whose ribbon, `u32` time of its pilot's pose on the screen, `vec3` where | Mini games, RIBBON CUTTING |
 
-Mode: 0 racing, 1 freestyle, 2 kamikaze, 3 dogfight, 255 the server's default
-(never 3, whose rules a client must know). A server that doesn't know a mode uses
+Mode: 0 racing, 1 freestyle, 2 kamikaze, 3 dogfight, 4 mini games,
+255 the server's default (never 3 or 4, whose rules a client must know). A server that doesn't know a mode uses
 its default: check the mode in WELCOME. The key is
 a random number made at program start: a client that comes back with the key of
 a player still in the room takes that player over (same id and standing). It is
@@ -98,7 +100,12 @@ never shown to others.
 | 0x90 | KILL | `u16` victim, `u16` by (0 = nobody), `u8` shot | shot = 0: crashed; `by` is then who hit it last |
 | 0x91 | VITALS | `u8` n, n × (`u16` id, `u8` health, `u8` flags) | after every change. Flags: 1 protected, 2 down |
 | 0x92 | RULES | `u16` kills, `u32` ms | what ends a round; once after joining |
-| 0x93 | BOTS | `u16` who flies them (0 = nobody), `u8` n, n × (`u16` id, `u8` level) | Dogfight on a server with bots: after joining and after every change. Levels: 0 easy, 1 medium, 2 hard, 3 ace |
+| 0x93 | BOTS | `u16` who flies them (0 = nobody), `u8` n, n × (`u16` id, `u8` level) | Dogfight and mini games on a server with bots: after joining and after every change. Levels: 0 easy, 1 medium, 2 hard, 3 ace |
+| 0x94 | GAME | `u8` game, `u8` n, n × `u8` votes | Mini games: after joining and every vote. The arena is the current map in MAP |
+| 0x95 | SCORES | `u8` n, n × (`u16` id, `u8` team or pen, `u32` points, `u32` best, `u16` value: length of the ribbon in dm, otherwise the points of this series) | Mini games, sorted |
+| 0x96 | BALL | `u32` time, `u8` number of the serve, `u8` pause, 2 × `u32` goals, `vec3` position, velocity, spin, `u8` n, n × (`u16` id, `u8` last TOUCH that counted) | |
+| 0x97 | GOATS | `u32` time, `u8` n, n × (2 × `i16` x and z in cm, `u8` yaw, `u8` state) | |
+| 0x98 | EVENT | `u8` what, `u16` who, `u16` whom, `vec3` where, `u16` n | Mini games: 0 a cut (n: in a row), 1 a goal (n: the team, whom: the pass), 2 a goat is home (n: the pen) |
 
 Reject codes: 1 other version (update the game), 2 full, 3 bad message, 4 too many
 messages, 5 this key connected again. After 1 a client must not reconnect by itself.
@@ -136,6 +143,16 @@ while; each game works that out from the poses it knows, and a BLAST names what
 it hit. After a reconnect the old BLASTs come again: skip those
 already shown (same position). The last 512 of a map are kept until the map
 changes, with their `look`. Pilots start on a ring of 14 m around the pad, at `id % 12` × 30°.
+
+**Mini games.** Added without a new version number: mode 4, 0x0b, 0x0c and 0x94 to 0x98. A
+server from before them answers mode 4 with its default mode in WELCOME; then say so and
+leave. Older games never ask for mode 4. VOTE has the number of a game (0 ribbon cutting,
+1 drone ball, 2 goat herding, 3 drift chase, 4 dirt bikes); a vote for the one that is on
+takes the last one back. The arena is the map in MAP (names of `ARENAS` in
+`server/src/room/mini/arena.rs`), a new epoch starts it. What is told of a game is in the
+coordinates of its arena, poses in those of the map. Cars and bikes aren't sent: where they
+are follows from the time since `since`. Filming isn't reported either, the server works it
+out from poses and camera tilt. Rules and checks: [MINIGAMES.md](MINIGAMES.md).
 
 **Dogfight.** Added without a new version number: 0x09 and 0x8e to 0x92 are used
 in mode 3 only, and games that don't know mode 3 never get into it. RACE has the

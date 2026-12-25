@@ -54,6 +54,17 @@
         N = normalize(N + (a * t.y - (steep ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)) * t.z) * (1.1 * k));
         if (!steep) lt_wear(LtSoil, alb, N, rough, N0, wpos, d, 1.0);
     }
+#ifdef ARENA
+    // the walls around an arena are looked at from afar, where the finer scan
+    // has ended (minigames/arena.glsl)
+    if (ar_steep > 0.0 && d < 1100.0) {
+        if (LtHasMat > 0.5) {
+            vec3 t = lt_tex(LT_ROCK, ar_p, dFdx(ar_p), dFdy(ar_p), 21.0);
+            alb *= mix(1.0, t.x, 0.75 * ar_steep);
+        }
+        N = lt_bump(N, wpos, ar_h * 9.0 * ar_steep * (1.0 - smoothstep(500.0, 1100.0, d)));
+    }
+#endif
     // the colours of evening and night have the dusk painted in: the light
     // brings its own, so a meadow never starts out darker than one
     if (LtSoil == LT_WILD) alb = max(alb, vec3(0.020, 0.033, 0.011) * (0.7 + 0.6 * macro_n) * ((1.0 - lt_worn) * smoothstep(0.66, 0.82, N0.y) * (1.0 - smoothstep(0.65, 0.85, SunColor.b))));
@@ -70,6 +81,24 @@
         }
         // (runs and splashes are in the old wall already)
         if (kind < 8.5) lt_wear(which > -0.5 ? which : LT_BRICK, alb, N, rough, N0, wpos, d, 0.6);
+    }
+#elif defined(ARENA)
+    // the scans, by the kinds of minigames/arena.glsl
+    if (LtHasMat > 0.5 && d < 90.0 && !AR(0.0)) {
+        float which = AR(1.0) || AR(2.0) ? (ar_worn > 0.5 ? LT_SAND : LT_LAWN) : AR(3.0) ? LT_ASPHALT : AR(4.0) || AR(11.0) ? LT_GRAVEL : AR(5.0) ? LT_PLASTER : AR(6.0) ? LT_PLANKS : AR(8.0) || AR(9.0) ? LT_CONCRETE : -1.0;
+        vec3 tang = ar_flat ? vec3(1.0, 0.0, 0.0) : normalize(vec3(-ar_n.z, 0.0, ar_n.x) + vec3(1e-4, 0.0, 0.0));
+        float k = 1.0 - d / 90.0;
+        lt_soak = AR(1.0) || AR(2.0) || AR(4.0) || AR(11.0) ? 0.78 : 0.30;
+        if (which > -0.5) {
+            vec3 t = lt_tex(which, ar_p, dFdx(ar_p), dFdy(ar_p), AR(3.0) ? 3.2 : 2.0);
+            alb *= mix(1.0, t.x, 0.80 * k);
+            N = normalize(N + (tang * t.y - (ar_flat ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0)) * t.z) * (0.75 * k));
+        }
+        if (d < 45.0) N = lt_bump(N, wpos, ar_h * (1.0 - smoothstep(20.0, 45.0, d)));
+        // turf, tracks and straw have their wear already
+        float how = AR(3.0) ? 1.0 : AR(5.0) || AR(8.0) || AR(9.0) ? 1.2 : AR(6.0) ? 0.8 : AR(4.0) || AR(11.0) ? 0.7 : 0.0;
+        lt_foot = ar_flat ? -1.0 : ar_up;
+        if (how > 0.0) lt_wear(which, alb, N, rough, N0, wpos, d, how);
     }
 #endif
     if (RtCfg.x >= 0.5) {

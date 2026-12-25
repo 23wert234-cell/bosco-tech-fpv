@@ -71,7 +71,7 @@ impl Room {
     /// data, nobody is checked against it.
     pub(super) fn load_solid(&mut self) {
         let c = &mut self.checks;
-        let Some(source) = c.source.filter(|_| c.check != Check::Off && self.mode >= 2) else { return };
+        let Some(source) = c.source.filter(|_| c.check != Check::Off && matches!(self.mode, 2 | 3)) else { return };
         // one at a time, however fast the maps change
         if c.map.as_ref().is_some_and(|m| m.0 == self.vote.current || m.1.get().is_none()) {
             return;
@@ -109,7 +109,7 @@ impl Room {
 
     /// Every pose of a pilot, with the time its game gave it.
     pub(super) fn check_state(&mut self, id: u16, s: &State, now: u32) {
-        if self.checks.check == Check::Off || self.mode == 1 {
+        if self.checks.check == Check::Off || matches!(self.mode, 1 | MINI) {
             return;
         }
         if let Some(f) = self.around(id, now, |m, a| m.step(s, now, a)).flatten() {
