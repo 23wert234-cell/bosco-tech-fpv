@@ -245,6 +245,23 @@ void main() {
     float dirt = smoothstep(RUN, RUN + 0.16, run.b + (big.b - 0.6) * 0.5) * STREAK * wall;
 #endif
     c *= mix(vec3(1.0), vec3(0.36, 0.30, 0.23), dirt);
+#if defined(STUCCO) && !defined(LOW)
+    // mended places have another tone; at the foot it falls off
+    float old = texture2D(Nrm, uv * SCALE * 0.43 + vec2(0.71, 0.13)).b;
+    c *= 1.0 - 0.17 * smoothstep(0.68, 0.72, old + (n.b - 0.6) * 0.1) + 0.10 * smoothstep(0.47, 0.43, old);
+    float off = big.b * 0.6 + old * 0.5 + (n.b - 0.6) * 0.25 - max(foot, 0.0) * 0.17 - 0.64;
+    float soft = 0.012 + d * 0.0008;
+    float gone = smoothstep(-soft, soft, off) * wall * step(-5.0, foot);
+    c = mix(c, vec3(0.200, 0.165, 0.125) * (0.45 + 0.9 * n.b) * t.r / MEAN, gone);
+    // the broken edge throws a small shade
+    c *= 1.0 - 0.45 * gone * (1.0 - smoothstep(soft, soft + 0.035, off));
+#endif
+#if defined(MOSS) && !defined(LOW)
+    // soot and moss, most where the water stays
+    float moss = texture2D(Nrm, uv * SCALE * 0.083 + 0.17).b;
+    moss = smoothstep(0.02, 0.16, (moss - big.b * 0.4) - 0.40 + (n.b - 0.6) * 0.3);
+    c = mix(c, vec3(0.085, 0.080, 0.045) * (0.5 + t.r / MEAN * 0.5), 0.42 * moss);
+#endif
 #if defined(LIT) && defined(WEAR)
     // rain dries in large spots, most on roofs
     c *= 1.0 + (big.b - 0.6) * mix(0.30, 1.0, smoothstep(0.5, 0.9, N.y));
@@ -377,6 +394,14 @@ void main() {
     c *= mix(1.0, st, 0.9);
 #else
     c *= mix(1.0, st * (0.6 + texture2D(TexB, mix(wpos.zx * 0.0063, pa * 0.0083, steep)).r), 0.9);
+#ifdef SCRUB
+    // bushes one by one, closer together here and there
+    float b1 = texture2D(TexB, wpos.xz * 0.0043 + 0.2).r;
+    float b2 = texture2D(TexB, wpos.zx * 0.0011 + 0.6).r;
+    float bush = smoothstep(0.41, 0.46, b1 * 0.65 + b2 * 0.35) * (1.0 - steep);
+    c = mix(c, vec3(0.040, 0.048, 0.020), 0.60 * bush);
+    c = mix(c, vec3(0.150, 0.122, 0.062), 0.50 * smoothstep(0.41, 0.35, b2) * (1.0 - bush) * (1.0 - steep));
+#endif
 #endif
     // the picture is smeared where it was seen from the side
     c = mix(c, vec3(0.115, 0.11, 0.095) * st, 0.55 * smoothstep(0.80, 0.60, N.y));

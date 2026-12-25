@@ -11,7 +11,7 @@ use crate::editor::map::{self as em, Map, Obj};
 use crate::look::house::{self as built, *};
 use crate::look::kit::{v3, Fill, Hole, Kind, Kit, Mat as M};
 use crate::look::parts::{self, dice, prop};
-use crate::look::{live, Ground, Scene, ALL, ASPHALT, CLIFF, GRASS, GRAVEL};
+use crate::look::{live, Ground, Scene, Style, ALL, ALL_DRY, ASPHALT, CLIFF, GRASS, GRAVEL};
 use macroquad::math::Affine3A;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -24,6 +24,19 @@ const OLD: [f32; 3] = [0.44, 0.415, 0.39];
 // ---- which map ----
 
 static MAP: std::sync::Mutex<Option<Arc<Map>>> = std::sync::Mutex::new(None);
+
+// (statics: they are told apart by where they lie)
+static GREEN: Style = ALL;
+static DRY: Style = ALL_DRY;
+
+fn style_of(m: &Map) -> &'static Style {
+    if m.spec.land == generate::DESERT { &DRY } else { &GREEN }
+}
+
+/// What the map that is flown is made of.
+pub fn style() -> &'static Style {
+    MAP.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(&GREEN, |m| style_of(m))
+}
 
 /// The map that is flown when the world is `CUSTOM`.
 pub fn set(m: &Map) {
@@ -106,17 +119,21 @@ fn spec(m: &Map, crags: f32) -> super::scape::Spec {
     let half = m.half();
     super::scape::Spec {
         name: CUSTOM,
-        style: &ALL,
+        style: style_of(m),
         sheet: 1,
         flats,
         ways: Vec::new(),
         crags,
+        crag_at: |_| 1.0,
         treads: 0.0,
         pools: Vec::new(),
         rubble: Vec::new(),
         clear: Vec::new(),
         stones: (0.5, [0.62, 0.61, 0.58]),
         kind: |_, _, _| (GRASS, 0.0),
+        own: super::scape::wild,
+        dig: |_| 0.0,
+        cap: |_| f32::MAX,
         firs: 0.0,
         grass: true,
         sharp: (Vec3::ZERO, Vec3::ZERO),
@@ -1137,7 +1154,7 @@ fn grass(m: &Map, kit: &Kit) -> crate::look::Grow {
 pub fn scene(m: &Map, g: Ground, kit: Kit) -> Scene {
     let sharp = sharp(m, &g);
     let grass = grass(m, &kit);
-    Scene { kit, ground: g, sharp, light: CUSTOM, style: &ALL, grass: Some(grass) }
+    Scene { kit, ground: g, sharp, light: CUSTOM, style: style_of(m), grass: Some(grass) }
 }
 
 // ---- changes while it is shown ----
@@ -1278,8 +1295,8 @@ mod tests {
         let town: Vec<u8> = list::KINDS.iter().filter(|k| k.group == 0).map(|k| k.id).collect();
         let props: Vec<u8> = list::KINDS.iter().filter(|k| k.group == 5 || k.group == 2).map(|k| k.id).collect();
         let every: Vec<u8> = list::KINDS.iter().map(|k| k.id).collect();
-        for (name, kinds, green) in [("town", town, 0u8), ("props", props, 0), ("every", every, 50), ("woods", vec![list::TREE, list::FIR, list::HOUSE], 100)] {
-            let mut m = Map::new(0, Spec { land: 1, rough: 25, sea: 0, seed: 7, green });
+        for (name, kinds, green, land) in [("town", town.clone(), 0u8, 1u8), ("props", props, 0, 1), ("every", every, 50, 1), ("woods", vec![list::TREE, list::FIR, list::HOUSE], 100, 1), ("desert", town, 50, generate::DESERT)] {
+            let mut m = Map::new(0, Spec { land, rough: 25, sea: 0, seed: 7, green });
             m.name = name.to_uppercase();
             m.objects.retain(|o| (o.x as f32).hypot(o.z as f32) > 16000.0);
             m.gates = (0..8).map(|i| {

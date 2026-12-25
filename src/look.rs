@@ -11,10 +11,14 @@ use crate::platform::std;
 #[cfg(test)]
 pub mod check;
 pub mod house;
+pub mod harbor;
 pub mod kit;
 pub mod live;
 pub mod parts;
 pub mod shade;
+pub mod sport;
+pub mod town;
+pub mod village;
 
 use kit::{Kit, Mat, MATS};
 #[cfg(not(target_arch = "wasm32"))]
@@ -52,6 +56,10 @@ pub struct Style {
     pub noon: bool,
     /// anybody paints its ground: much of one material may lie side by side
     pub painted: bool,
+    /// slopes of straw, thorny scrub and bare earth, not meadows
+    pub dry: bool,
+    /// close by meadows are drawn blade by blade
+    pub blades: bool,
 }
 
 /// Stone, dirt and meadows, leaf trees.
@@ -63,6 +71,8 @@ pub const YARD: Style = Style {
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants],
     noon: true,
     painted: false,
+    dry: false,
+    blades: false,
 };
 /// The same with firs.
 pub const ALPS: Style = Style {
@@ -75,8 +85,37 @@ pub const ALPS: Style = Style {
 /// Everything there is, for maps made with the editor.
 pub const ALL: Style = Style {
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster, Mat::Brick],
+    swap: &[STUCCO],
     painted: true,
+    blades: true,
     ..ALPS
+};
+
+/// The same in a desert.
+pub const ALL_DRY: Style = Style { dry: true, ..ALL };
+
+/// Plaster that aged: spots, stains, mended places, crumbled at the foot.
+const STUCCO: (Mat, Drawn) = (Mat::Plaster, ("SOLID;RAIN 3.0;STUCCO;WEAR 2.0", "stucco_c", "stucco_n", [0.38, 0.586, 0.45, 0.72, 0.85, 0.55, 0.4, 1.5]));
+
+/// Farms and sports grounds: tiles, plaster and boards, ribbed sheets.
+pub const VALLEY: Style = Style {
+    plants: "plants_alp",
+    mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Props, Mat::Plants, Mat::Rock, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
+    swap: &[STUCCO],
+    blades: true,
+    ..YARD
+};
+
+/// Towns by a warm sea: plaster, clay tiles, walls of field stone.
+pub const HARBOR: Style = Style {
+    plants: "plants_alp",
+    swap: &[
+        (Mat::Shingle, ("SOLID;MOSS;WEAR 11.0", "tiles_c", "tiles_n", [0.40, 0.31, 0.0, 1.0, 0.0, 1.8, 0.4, 0.8])),
+        STUCCO,
+    ],
+    dry: true,
+    mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Props, Mat::Plants, Mat::Rock, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
+    ..YARD
 };
 
 /// First column and row, how many cells, and the heights of all corners.
@@ -324,6 +363,9 @@ pub fn files(name: &str, style: &Style) -> Vec<String> {
     let names = names(style);
     let mut f: Vec<String> = names.iter().map(|n| format!("{dir}/{n}.jpg")).collect();
     f.push("assets/look/props.dat".into());
+    if name == places::COVE {
+        f.push(format!("data/places/{name}_use.hgt"));
+    }
     f.extend([".hgt", "_wide.hgt", "_far.hgt", ".json", ".jpg", "_wide.jpg", "_land.hgt", "_land.jpg", ".sky", "_light.jpg"].map(|e| format!("data/places/{name}{e}")));
     f
 }
@@ -745,7 +787,7 @@ fn kept(t: &[u32; 3]) -> bool {
 /// Trees for the woods, seen from close by.
 fn stock(s: &Scene, low: bool) -> Vec<[(Vec<Vertex>, Vec<u16>); 2]> {
     // (the editor may plant some later)
-    let firs = if std::ptr::eq(s.style, &ALL) || s.kit.woods.iter().any(|w| w.2 < 0) { FIRS } else { 0 };
+    let firs = if s.style.painted || s.kit.woods.iter().any(|w| w.2 < 0) { FIRS } else { 0 };
     (0..TREES + BUSHES + firs).map(|i| {
         let mut k = Kit::new();
         k.sheet = s.kit.sheet;
@@ -1053,7 +1095,7 @@ impl Mats {
                 textures: tex.iter().map(|t| t.0.to_string()).collect(),
                 ..Default::default()
             };
-            let set = shader(&format!("{}{}{}{set}", if lit { "LIT;" } else { "" }, if style.noon { "NOON;" } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
+            let set = shader(&format!("{}{}{}{set}", if lit { "LIT;" } else { "" }, if style.noon { if style.dry { "NOON;SCRUB;" } else { "NOON;" } } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
             let (kind, vertex, fragment) = if set.contains("PLANTS") { (crate::light::Kind::LookLeaf, &plants, &*leaf) } else { (crate::light::Kind::Look, &vs, &*set) };
             let new = lit.then(|| crate::light::patch(kind, vertex, fragment));
             let source = new.as_ref().map_or(ShaderSource::Glsl { vertex, fragment }, |n| ShaderSource::Glsl { vertex: &n.0, fragment: &n.1 });

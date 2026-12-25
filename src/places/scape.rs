@@ -5,8 +5,8 @@ use super::*;
 #[cfg(target_arch = "wasm32")]
 use crate::platform::std;
 use crate::look::kit::{v3, Kind, Kit};
-use crate::look::parts::{dice, fir, prop, stone, tree, tuft};
-use crate::look::{Ground, Scene, Style, CLIFF, GRASS, GRAVEL};
+use crate::look::parts::{dice, fir, herb, prop, stone, tree, tuft, tussock};
+use crate::look::{Ground, Scene, Style, ASPHALT, CLIFF, GRASS, GRAVEL};
 
 pub const HALF: f32 = 512.0;
 
@@ -55,6 +55,21 @@ pub struct Way {
     pub col: [f32; 3],
 }
 
+/// Ground somebody made: second material and its share, colour (0..255) and
+/// how much of it covers the picture; `short`: mown or bare, nothing grows.
+pub struct Own {
+    pub kind: u8,
+    pub share: f32,
+    pub col: [f32; 3],
+    pub much: f32,
+    pub short: bool,
+}
+
+/// Nothing of that sort.
+pub fn wild(_: Vec2) -> Option<Own> {
+    None
+}
+
 pub struct Spec {
     /// its files in data/places
     pub name: &'static str,
@@ -65,6 +80,8 @@ pub struct Spec {
     pub ways: Vec<Way>,
     /// how far ledges stand out of rock faces, 1: metres
     pub crags: f32,
+    /// how much of that a place gets, 0..1
+    pub crag_at: fn(Vec2) -> f32,
     /// how much steep meadows are trodden into steps, 0..1
     pub treads: f32,
     /// puddles: middle, half sizes, turn
@@ -77,6 +94,11 @@ pub struct Spec {
     pub stones: (f32, [f32; 3]),
     /// second material by colour (0..255), slope (1: level) and place
     pub kind: fn([f32; 3], f32, Vec2) -> (u8, f32),
+    pub own: fn(Vec2) -> Option<Own>,
+    /// how much lower the ground lies below something built, in metres
+    pub dig: fn(Vec2) -> f32,
+    /// the ground is nowhere higher than this
+    pub cap: fn(Vec2) -> f32,
     /// what trees are firs, 0..1
     pub firs: f32,
     pub grass: bool,
@@ -208,6 +230,10 @@ pub(super) fn crags(g: &mut Ground, s: &Spec) {
         if bare <= 0.0 {
             return h;
         }
+        let bare = bare * (s.crag_at)(vec2(x, z));
+        if bare <= 0.0 {
+            return h;
+        }
         let bed = h + 0.14 * x - 0.20 * z + 4.5 * noise2(x / 37.0, z / 37.0, 61.0) + 1.1 * noise2(x / 7.0, z / 7.0, 62.0);
         let ledge = |thick: f32| {
             let t = bed / thick;
@@ -303,6 +329,15 @@ fn shape(g: &mut Ground, s: &Spec) {
     }
 }
 
+/// Room for floors that lie on the ground.
+fn dig(g: &mut Ground, s: &Spec) {
+    let n = g.n;
+    for k in 0..g.h.len() {
+        let p = vec2(g.lo.x + (k % (n + 1)) as f32 * g.cell, g.lo.y + (k / (n + 1)) as f32 * g.cell);
+        g.h[k] = (g.h[k] - (s.dig)(p)).min((s.cap)(p));
+    }
+}
+
 /// Below 1 inside a puddle.
 fn in_pool(l: &[f32; 5], p: Vec2) -> f32 {
     let (x, z) = (p.x - l[0], p.y - l[1]);
@@ -364,6 +399,39 @@ fn paint(g: &mut Ground, s: &Spec) {
             }
         }
     }
+    // what was laid out
+    let rows: Vec<usize> = (0..m).collect();
+    let q = &*g;
+    let made = spread(&rows, |&j| (0..m).filter_map(|i| {
+        let p = vec2(q.lo.x + (i as f32 + 0.5) * c, q.lo.y + (j as f32 + 0.5) * c);
+        let o = (s.own)(p)?;
+        let k = (j * m + i) * 4;
+        Some((k, [0, 1, 2].map(|n| mix(q.air[k + n] as f32, o.col[n], o.much).clamp(0.0, 255.0) as u8)))
+    }).collect::<Vec<_>>());
+    for (k, c) in made.into_iter().flatten() {
+        g.air[k..k + 3].copy_from_slice(&c);
+    }
+    if s.style.dry {
+        // earth, straw and dark bushes by turns; the bushes are those of `scrub`
+        let q = &*g;
+        let made = spread(&rows, |&j| (0..m).filter_map(|i| {
+            let p = vec2(q.lo.x + (i as f32 + 0.5) * c, q.lo.y + (j as f32 + 0.5) * c);
+            if (s.own)(p).is_some() {
+                return None;
+            }
+            let k = (j * m + i) * 4;
+            let v = noise2(p.x / 2.2, p.y / 2.2, 93.0) * 0.5 + noise2(p.x / 13.0, p.y / 13.0, 92.0) * 0.5;
+            let (earth, straw, bush) = (0.45 * smooth(-0.02, -0.35, v), 0.42 * smooth(0.0, 0.35, v), 0.62 * brush(p));
+            let of = |n: usize| {
+                let a = mix(q.air[k + n] as f32, [128.0, 106.0, 82.0][n], earth);
+                mix(mix(a, [140.0, 128.0, 84.0][n], straw), [70.0, 77.0, 46.0][n], bush) as u8
+            };
+            Some((k, [of(0), of(1), of(2)]))
+        }).collect::<Vec<_>>());
+        for (k, c) in made.into_iter().flatten() {
+            g.air[k..k + 3].copy_from_slice(&c);
+        }
+    }
     let n = g.n;
     let rows: Vec<usize> = (0..=n).collect();
     let q = &*g;
@@ -377,7 +445,12 @@ fn paint(g: &mut Ground, s: &Spec) {
         let known = ::core::cell::OnceCell::new();
         let rough = || *known.get_or_init(|| noise2(p.x / 1.7, p.y / 1.7, 54.0) + 0.6 * noise2(p.x / 0.7, p.y / 0.7, 55.0));
         let wet = s.pools.iter().map(|l| smooth(1.05, 0.72, in_pool(l, p))).fold(0.0, f32::max);
+        // where the waves reach
+        let wet = if s.style.dry && s.lakes.iter().any(|l| q.h[j * (n + 1) + i] < l[0] + 0.7) { wet.max(0.34 * smooth(0.55, 0.10, q.h[j * (n + 1) + i] + 0.16 * rough())) } else { wet };
         let wet = (wet * 255.0) as u8;
+        if let Some(o) = (s.own)(p).filter(|o| o.much > 0.5) {
+            return (o.kind, (o.share.clamp(0.0, 1.0) * 255.0) as u8, wet);
+        }
         // where grass ends there is bare earth before anything else begins
         let mut left = 1.0f32;
         for (w, t) in s.ways.iter().zip(&tracks) {
@@ -439,10 +512,12 @@ pub fn ground(d: &mut Data, s: &mut Spec) -> Ground {
     crags(&mut land, s);
     treads(&mut land, s);
     shape(&mut land, s);
+    dig(&mut land, s);
     paint(&mut land, s);
     crags(&mut near, s);
     treads(&mut near, s);
     shape(&mut near, s);
+    dig(&mut near, s);
     let n = near.n;
     for k in 0..near.h.len() {
         let (i, j) = (k % (n + 1), k / (n + 1));
@@ -534,10 +609,10 @@ fn line(r: &Relief, x: f32, z: f32, half: f32, step: f32) -> f32 {
 
 // ---- what lies and grows ----
 
-type Boxes = std::collections::HashMap<(i32, i32), Vec<(Vec3, Vec3)>>;
+pub type Boxes = std::collections::HashMap<(i32, i32), Vec<(Vec3, Vec3)>>;
 
 /// Boxes around everything built, by squares of 8 m.
-fn boxes(k: &Kit) -> Boxes {
+pub fn boxes(k: &Kit) -> Boxes {
     let mut full = Boxes::default();
     let cell = |v: f32| (v / 8.0).floor() as i32;
     for t in k.things.iter().filter(|t| t.kind != Kind::Grows) {
@@ -564,7 +639,7 @@ fn boxes(k: &Kit) -> Boxes {
     full
 }
 
-fn free(full: &Boxes, p: Vec3, r: f32, h: f32) -> bool {
+pub fn free(full: &Boxes, p: Vec3, r: f32, h: f32) -> bool {
     let cell = |v: f32| (v / 8.0).floor() as i32;
     full.get(&(cell(p.x), cell(p.z))).is_none_or(|l| l.iter().all(|(a, b)| p.x < a.x - r || p.x > b.x + r || p.z < a.z - r || p.z > b.z + r || p.y + h < a.y - 0.5 || p.y > b.y + 0.5))
 }
@@ -627,6 +702,116 @@ pub fn woods(k: &mut Kit, room: (usize, usize), g: &Ground, d: &Data, s: &Spec) 
     });
 }
 
+/// Low bushes of dry slopes, 1 in their middle: one in every few metres where
+/// they like to grow.
+fn brush(p: Vec2) -> f32 {
+    const E: f32 = 2.7;
+    let c = (p / E).floor();
+    let mut most = 0.0f32;
+    for z in -1..=1 {
+        for x in -1..=1 {
+            let (i, j) = (c.x as i32 + x, c.y as i32 + z);
+            let s = j.wrapping_mul(7919) + i;
+            let o = vec2(i as f32 + dice(s, 61), j as f32 + dice(s, 62)) * E;
+            let r = 0.5 + 0.9 * dice(s, 63);
+            let d = o.distance_squared(p);
+            if d < r * r && dice(s, 64) < 0.42 + 0.75 * noise2(o.x / 17.0, o.y / 17.0, 94.0) {
+                most = most.max(smooth(1.0, 0.55, d.sqrt() / r));
+            }
+        }
+    }
+    most
+}
+
+/// Blades in the shade of bushes, and dried up (times the colour of the leaf
+/// they are cut from).
+const STRAW: ([f32; 3], [f32; 3]) = ([0.52, 0.50, 0.55], [1.0, 0.62, 1.0]);
+
+/// The same for dry slopes: straw, herbs, low bushes, earth and stones
+/// between them; weeds along walls and where paving ends.
+#[allow(clippy::too_many_arguments)]
+fn scrub(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes, own: fn(Vec2) -> Option<Own>, many: f32, grey: [f32; 3], (shore, swept): (f32, bool)) {
+    const E: f32 = 0.48;
+    let n = (side / E).round() as i32;
+    let e = side / n as f32;
+    let (i0, j0) = ((lo.x / e).round() as i32, (lo.y / e).round() as i32);
+    for j in j0..j0 + n {
+        for i in i0..i0 + n {
+            let s = j.wrapping_mul(4099) + i;
+            let q = vec2((i as f32 + dice(s, 41)) * e, (j as f32 + dice(s, 42)) * e);
+            if q.x.abs().max(q.y.abs()) > HALF - 1.0 {
+                continue;
+            }
+            let p = v3(q.x, g.at(q.x, q.y), q.y);
+            if p.y < shore {
+                continue;
+            }
+            let d = dice(s, 43);
+            let laid = own(q).filter(|o| o.short);
+            // patches of a few metres in larger ones
+            let patch = 0.5 + 0.32 * noise2(q.x / 3.1, q.y / 3.1, 91.0) + 0.30 * noise2(q.x / 13.0, q.y / 13.0, 92.0);
+            let (kind, share, _) = { let c = g.of(q.x, q.y); c.kind[c.index(q.x, q.y).0] };
+            if swept && kind == ASPHALT {
+                continue;
+            }
+            let mut bush = 0.0;
+            let (grass, stones) = match &laid {
+                Some(o) if o.kind == GRAVEL => (if p.y > 1.3 { 0.10 * patch } else { 0.0 }, 0.16),
+                Some(_) => {
+                    // in the crack at the foot of a wall, and where the street ends
+                    let edge = [(0.7, 0.0), (-0.7, 0.0), (0.0, 0.7), (0.0, -0.7)].iter().any(|o| own(q + vec2(o.0, o.1)).is_none());
+                    let nook = !edge && d < 0.3 && !free(full, p, 0.38, 0.3);
+                    (if edge { 0.45 * patch } else if nook { 0.30 * patch } else { 0.0 }, if edge { 0.05 } else { 0.0 })
+                }
+                // (sand and earth of the editor are none of the four)
+                None if kind == CLIFF && !(swept && share == 0) => (0.10 * patch, 0.03),
+                None => {
+                    let lush = if kind == GRASS { share as f32 / 255.0 } else { 0.25 };
+                    bush = brush(q);
+                    ((0.30 + 0.60 * lush) * smooth(0.16, 0.55, patch + 0.25 * lush) * (1.0 - 0.3 * bush) + 0.3 * bush, many * (1.1 - patch).max(0.2))
+                }
+            };
+            if d > grass + stones {
+                continue;
+            }
+            if d > grass {
+                if free(full, p, 0.05, 0.3) {
+                    let small = laid.is_some();
+                    stone(k, p, if small { 0.05 + 0.13 * dice(s, 48).powi(3) } else { 0.07 + 0.36 * dice(s, 48).powi(4) }, s, grey);
+                }
+                continue;
+            }
+            if !free(full, p, 0.12, 0.4) {
+                continue;
+            }
+            let c = dice(s, 44);
+            let small = if laid.is_some() { 0.60 } else { 1.0 };
+            if k.v.len() > 65_000 {
+                return;
+            }
+            let z = small * (0.70 + 0.65 * dice(s, 45)) * (0.75 + 0.4 * patch);
+            // straw where it is dry, green where bushes keep the ground cool
+            let dry = (1.25 - patch + 0.7 * (dice(s, 49) - 0.5)).clamp(0.0, 1.0);
+            // little light comes down between walls
+            let walls = (0..6).filter(|i| { let (s, c) = (*i as f32 * 1.047).sin_cos(); !free(full, p + v3(c, 0.0, s) * 3.2, 0.5, 5.0) }).count();
+            let light = (0.80 + 0.3 * dice(s, 46)) * (1.0 - 0.11 * walls as f32);
+            let tone = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|n| mix(a[n], b[n], dry) * light);
+            let slope = g.slope(q.x, q.y);
+            if bush > 0.2 {
+                herb(k, p, (1.35 * z, (0.9 + 0.9 * bush) * z), 6, s, slope, tone([0.50, 0.60, 0.55], [0.64, 0.66, 0.62]));
+            } else if c < 0.20 {
+                herb(k, p, (0.66 * z, 0.66 * z), 12, s, slope, tone([0.72, 0.74, 0.62], [0.95, 0.76, 0.74]));
+            } else {
+                let tint = tone(STRAW.0, STRAW.1);
+                tussock(k, p, (0.34 * z, 0.36 * z), if laid.is_some() { 10 } else { 15 }, s, slope, tint);
+                if c < 0.60 {
+                    herb(k, p, (0.48 * z, 0.85 * z), [8, 9, 10, 15][(c * 97.0) as usize % 4], s, slope, tone([0.62, 0.62, 0.72], [0.94, 0.66, 0.94]));
+                }
+            }
+        }
+    }
+}
+
 /// Grass for one square after the other, where it is green and free.
 pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
     let full = boxes(k);
@@ -634,7 +819,14 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
     let (many, grey) = s.stones;
     let rubble = s.rubble.clone();
     // (roads of the editor are swept)
-    let swept = std::ptr::eq(s.style, &crate::look::ALL);
+    let swept = s.style.painted;
+    let own = s.own;
+    if s.style.dry {
+        // nothing grows in the water; the editor has it at any height
+        let shore = if swept { s.lakes.first().map_or(f32::MIN, |l| l[0] + 0.12) } else { 0.12 };
+        return Box::new(move |k, g, lo, side| scrub(k, g, lo, side, &full, own, many, grey, (shore, swept)));
+    }
+    let blades = s.style.blades;
     Box::new(move |k, g, lo, side| {
         let n = (side * 2.0) as i32;
         let (i0, j0) = ((lo.x * 2.0) as i32, (lo.y * 2.0) as i32);
@@ -643,6 +835,9 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
                 let s = j.wrapping_mul(4099) + i;
                 let (x, z) = ((i as f32 + dice(s, 41)) * 0.5, (j as f32 + dice(s, 42)) * 0.5);
                 if x.abs().max(z.abs()) > HALF - 1.0 {
+                    continue;
+                }
+                if own(vec2(x, z)).is_some_and(|o| o.short) {
                     continue;
                 }
                 let q = g.of(x, z);
@@ -664,7 +859,7 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
                     }
                     continue;
                 }
-                if dice(s, 43) > lush * lush * 0.92 {
+                if dice(s, 43) > lush * if blades { 1.0 } else { lush } * 0.92 {
                     continue;
                 }
                 let p = v3(x, g.at(x, z), z);
@@ -679,6 +874,23 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
                 let m = 0.72 * t / c[1].max(0.05);
                 let m = if cell == 7 || cell == 13 { m * 0.75 } else { m };
                 let tint = [(c[0] * m * 1.15).clamp(0.4, 0.95), 0.72 * t, (c[2] * m).clamp(0.25, 0.7)];
+                if blades {
+                    if k.v.len() > 65_000 {
+                        return;
+                    }
+                    let tall = (0.55 + 0.45 * lush) * (0.65 + 0.6 * dice(s, 45)) * (0.8 + 0.4 * patch);
+                    let slope = g.slope(x, z);
+                    // as green as the meadow, some of it dry
+                    let old = if dice(s, 49) < 0.16 { 0.7 } else { 0.0 };
+                    let leaf = [(c[0] / c[1].max(0.02) * 0.80).clamp(0.45, 0.80), 0.74, (c[2] / c[1].max(0.02) * 0.95).clamp(0.35, 0.80)];
+                    let leaf = [0, 1, 2].map(|n| mix(leaf[n], STRAW.1[n], old) * t);
+                    tussock(k, p, (0.40 * tall, 0.36 * tall), 13, s, slope, leaf);
+                    if dice(s, 50) < 0.65 {
+                        let cell = if patch > 0.80 && dice(s, 51) < 0.3 { 13 } else { [8, 9, 10, 15, 11][(dice(s, 52) * 4.4) as usize] };
+                        herb(k, p, (0.46 * tall, 0.80 * tall), cell, s, slope, tint);
+                    }
+                    continue;
+                }
                 tuft(k, p, size * (0.5 + 0.5 * lush) * (0.6 + 0.6 * dice(s, 45)), cell, s, g.slope(x, z), tint);
             }
         }

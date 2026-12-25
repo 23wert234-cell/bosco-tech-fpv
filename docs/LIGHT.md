@@ -57,8 +57,8 @@ clouds, wide darkening in corners, two sizes of each scan against repetition.
 
 What HIGH leaves to ULTRA: everything fine beyond `lt_far` metres (80 on the
 campus, 100 in Paris and Santa Monica, 60 in Rudersdorf, 160 to 220 where grown
-rock is what one looks at: Etretat, Petra, Palos Verdes Cliffs; Quarry Valley and
-Alpine Ride 80, their rock has its grain from shaders of their own), soft shadow edges beyond 40 m, on leaves beyond 20 m, and five of
+rock is what one looks at: Etretat, Petra, Palos Verdes Cliffs; Quarry Valley,
+Alpine Ride, Stadium and San Carlo 80, their rock has its grain from shaders of their own), soft shadow edges beyond 40 m, on leaves beyond 20 m, and five of
 the 13 looks at the sky per dot, more from 40 m on. Reads of textures are what
 a graphics chip without memory of its own is slowest at.
 

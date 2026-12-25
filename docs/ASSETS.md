@@ -103,9 +103,7 @@ Path | Status | Evidence and use
 `assets/ground_forges.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_ironmine.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_megabando.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
-`assets/ground_sancarlo.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_specialbeef.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
-`assets/ground_stadium.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/logo.svg` | own | launcher and website; 1c90c85
 `assets/look/asphalt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/asphalt_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
@@ -151,6 +149,10 @@ Path | Status | Evidence and use
 `assets/look/low/shingle_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/stone_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/stone_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/low/stucco_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/low/stucco_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/low/tiles_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/low/tiles_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/wood_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/wood_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/metal_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
@@ -172,6 +174,10 @@ Path | Status | Evidence and use
 `assets/look/shingle_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/stone_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/stone_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/stucco_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/stucco_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/tiles_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/tiles_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/wood_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/wood_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/maps/castle_ruin.bosco` | own | store.rs; example game, made by src/editor/examples.rs
@@ -210,6 +216,7 @@ Path | Status | Evidence and use
 `assets/previews/CementFactory.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/ChinaRace.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/CollegeCampus.jpg` | own render; check school permission and survey credits | maps.rs; tools/render_maps.sh
+`assets/previews/CoveTown.jpg` | own render; underlying rights: IGN, Licence Ouverte Etalab 2.0 | maps.rs; tools/render_maps.sh
 `assets/previews/DesertLostTemple.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/Etretat.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Fjordland.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
@@ -223,10 +230,9 @@ Path | Status | Evidence and use
 `assets/previews/Petra.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/QuarryWorks.jpg` | own render; underlying rights: swisstopo open data | maps.rs; tools/render_maps.sh
 `assets/previews/RudersdorfWorks.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
-`assets/previews/SanCarlo.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/SantaMonica.jpg` | own render of map from public domain survey data | maps.rs; tools/render_maps.sh
 `assets/previews/SpecialBeef.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
-`assets/previews/Stadium.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/ValleyStadium.jpg` | own render; underlying rights: swisstopo open government data | maps.rs; tools/render_maps.sh
 `assets/previews/WinterMood.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/scan/age.jpg` | own work | light.rs; tools/age_pack.py
 `assets/scan/asphalt_04.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/asphalt_04; authors in docs/LIGHT.md
@@ -259,9 +265,7 @@ Path | Status | Evidence and use
 `data/gates/DesertLostTemple.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/IronMine.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/MegaBando.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
-`data/gates/SanCarlo.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
-`data/gates/Stadium.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/WinterMood.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/maps/Alizol.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/Alizol_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
@@ -277,12 +281,8 @@ Path | Status | Evidence and use
 `data/maps/IronMine_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/MegaBando.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/MegaBando_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/SanCarlo.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/SanCarlo_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/SpecialBeef_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/Stadium.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/Stadium_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/WinterMood.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/WinterMood_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/places/AlpineTarn.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
@@ -301,6 +301,17 @@ Path | Status | Evidence and use
 `data/places/CollegeCampus_far.hgt` | unclear: check USGS vs Copernicus DEM for far field | places.rs scenery; PLACES.md
 `data/places/CollegeCampus_near.hgt` | free licence: USGS public domain / project artwork | places.rs scenery; PLACES.md
 `data/places/CollegeCampus_signs.png` | own artwork, DejaVu Sans and Serif lettering | places.rs scenery; PLACES.md
+`data/places/CoveTown.hgt` | free licence: IGN, Licence Ouverte Etalab 2.0 | places/; tools/look_land.py; PLACES.md
+`data/places/CoveTown.jpg` | free licence: IGN, Licence Ouverte Etalab 2.0 | places/; tools/look_land.py; PLACES.md
+`data/places/CoveTown.json` | free licence: IGN, Licence Ouverte Etalab 2.0 | places/; tools/look_land.py; PLACES.md
+`data/places/CoveTown.sky` | own, worked out from the map | places/; tools/look_light.py
+`data/places/CoveTown_far.hgt` | free licence: Copernicus DEM | places/; tools/look_land.py; PLACES.md
+`data/places/CoveTown_land.hgt` | free licence: IGN, Licence Ouverte Etalab 2.0 | places/; tools/look_land.py; PLACES.md
+`data/places/CoveTown_land.jpg` | free licence: IGN, Licence Ouverte Etalab 2.0 | places/; tools/look_land.py; PLACES.md
+`data/places/CoveTown_light.jpg` | own, worked out from the map | places/; tools/look_light.py
+`data/places/CoveTown_use.hgt` | free licence: IGN, Licence Ouverte Etalab 2.0 | places/; tools/look_land.py; PLACES.md
+`data/places/CoveTown_wide.hgt` | free licence: IGN, Licence Ouverte Etalab 2.0 | places/; tools/look_land.py; PLACES.md
+`data/places/CoveTown_wide.jpg` | free licence: IGN, Licence Ouverte Etalab 2.0 | places/; tools/look_land.py; PLACES.md
 `data/places/Etretat.hgt` | free licence: Etalab 2.0 | places.rs scenery; PLACES.md
 `data/places/Etretat.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/Etretat_far.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
@@ -342,5 +353,15 @@ Path | Status | Evidence and use
 `data/places/SantaMonica_far.hgt` | public domain: USGS 3DEP | places.rs scenery; PLACES.md
 `data/places/SantaMonica_far.png` | public domain: NAIP and USGS 3DEP, colours reduced | places.rs scenery; PLACES.md
 `data/places/SantaMonica_ground.png` | public domain: NAIP and USGS 3DEP lidar, own analysis (four classes, no photograph) | places.rs scenery; PLACES.md
+`data/places/ValleyStadium.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium.jpg` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium.json` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium.sky` | own, worked out from the map | places/; tools/look_light.py
+`data/places/ValleyStadium_far.hgt` | free licence: Copernicus DEM | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium_land.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium_land.jpg` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium_light.jpg` | own, worked out from the map | places/; tools/look_light.py
+`data/places/ValleyStadium_wide.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/ValleyStadium_wide.jpg` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
 `data/worlds.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: world catalogue; README map extraction notes
 `data/worlds_old.json` | own (empty list) | main.rs / map loaders: legacy index migration; README map extraction notes
