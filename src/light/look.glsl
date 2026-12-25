@@ -24,7 +24,9 @@
 #endif
 #ifdef GROUND
     // the picture from the air is a little too bright for a sun this strong
+#ifndef SNOWS
     c *= 0.86;
+#endif
 #ifdef DRY
     rough = 0.9;
 #else

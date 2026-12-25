@@ -381,7 +381,7 @@ pub fn obelisk(k: &mut Kit, h: f32, left: f32) {
 }
 
 /// A skin over rings of points, whichever way they run.
-fn shell(k: &mut Kit, rings: &[Vec<Vec3>], closed: bool, mat: Mat, col: [f32; 3]) {
+pub(super) fn shell(k: &mut Kit, rings: &[Vec<Vec3>], closed: bool, mat: Mat, col: [f32; 3]) {
     let c = |r: &Vec<Vec3>| r.iter().sum::<Vec3>() / r.len() as f32;
     let (a, b) = (c(&rings[0]), c(&rings[rings.len() - 1]));
     let m = &rings[rings.len() / 2];

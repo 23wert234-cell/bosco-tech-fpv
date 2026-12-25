@@ -339,9 +339,10 @@ fn sky(s: &Scene) -> Sky {
         "BlockWorld" => 0.58,
         crate::places::PETRA => 0.78,
         crate::places::ETRETAT => 0.82,
+        crate::places::FROST => 0.72,
         _ => 1.0,
     };
-    if matches!(s.pal.world.as_str(), crate::places::QUARRY | crate::places::ALPINE | crate::places::ARENA | crate::places::COVE | crate::places::WADI) {
+    if matches!(s.pal.world.as_str(), crate::places::QUARRY | crate::places::ALPINE | crate::places::ARENA | crate::places::COVE | crate::places::WADI | crate::places::FROST) {
         // its shade is deep and warm by day; at sunset it is that of all maps
         // (look.glsl does the rest)
         let day = (1.0 - low) * (1.0 - low);
@@ -781,7 +782,7 @@ fn soil(world: &str) -> f32 {
         "Alizol" | crate::minigames::arena::LEA | "MegaBando" | "ChinaRace" | "Fjordland" => 5.0,
         crate::minigames::arena::BOWL => 4.0,
         "DesertLostTemple" | crate::minigames::arena::DUNES => 8.0,
-        "WinterMood" => -1.0,
+        "WinterMood" | crate::places::FROST => -1.0,
         _ => 6.0,
     }
 }

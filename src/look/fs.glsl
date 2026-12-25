@@ -294,12 +294,35 @@ void main() {
 #endif
 #endif
 
+#if defined(SNOWS) && !defined(PURE) && (defined(SOLID) || defined(PROPS))
+    // snow on all that looks up and has the sky over it, blown against the foot
+#ifdef SOLID
+    float loose = big.b - 0.6 + (n.b - 0.6) * 0.5;
+    float drift = smoothstep(0.34, 0.10, foot + loose * 0.8) * step(-1.5, foot) * 0.85;
+#ifdef METAL
+    drift = 0.0;
+#endif
+#else
+    float loose = rough - 0.6;
+    float drift = 0.0;
+#endif
+    float snow = max(smoothstep(0.56, 0.74, N.y + loose * 0.35), drift) * smoothstep(0.22, 0.45, color.a);
+    c = mix(c, vec3(0.62, 0.655, 0.71) * (0.94 + 0.12 * loose), snow);
+    rough = mix(rough, 0.85, snow);
+    bend *= 1.0 - 0.7 * snow;
+    metal = snow;
+#endif
+
 #ifdef GROUND
     vec2 q = wpos.xz;
     vec2 at = clamp((q - Area.xy) / Area.z, 0.0005, 0.9995);
     // (below nought: there is only one square)
     vec4 g = texture2D(Map, vec2(Area.w < 0.0 ? at.x : (at.x + Area.w) * 0.5, at.y));
+#ifdef SNOWS
+    vec3 air = lin(g.rgb) * 0.73;
+#else
     vec3 air = lin(g.rgb) * 0.56;
+#endif
     sky = g.a;
     // large spots, worked out for every corner
     float far = color.r;
@@ -361,6 +384,10 @@ void main() {
 #endif
     float fade = 0.35 + 0.65 * close;
 #ifdef CLIFF
+#ifdef SNOWS
+    // bare rock between ledges full of snow
+    air = mix(air, vec3(0.235, 0.232, 0.235), w);
+#endif
 #ifndef LOW
     air *= mix(1.0, clamp(beds * beds / 0.150, 0.35, 1.9) * clamp(run / 0.387, 0.7, 1.3), 0.85 * w);
 #endif
@@ -369,16 +396,22 @@ void main() {
     float spots = texture2D(TexB, mat2(0.80, 0.60, -0.60, 0.80) * q * 0.061 + 0.37).r;
     air *= mix(1.0, spots * spots / Mean.y, 0.42);
 #endif
-#ifndef CLIFF
+#if !defined(CLIFF) && !defined(SNOWS)
     // blades of grass shade each other
     air *= mix(vec3(1.0), vec3(0.70, 0.66, 0.62), w * P1.w);
 #endif
     // the scan's brightness and some of its colour; what lies deep is browner
+#ifdef SNOWS
+    vec3 hue = mix(vec3(0.90, 0.97, 1.08), vec3(0.985, 1.0, 1.02), clamp(det, 0.0, 1.0));
+#define TINT hue
+#else
     vec3 hue = mix(vec3(1.142, 0.976, 0.803), vec3(1.071, 0.993, 0.884), clamp(det, 0.0, 1.0));
+#define TINT HUE
+#endif
 #ifdef ONLYDIRT
     c = air * mix(vec3(1.0), det * hue, fade) * (0.70 + 0.55 * far);
 #else
-    c = air * mix(vec3(1.0), det * mix(hue, HUE, w), fade) * (0.70 + 0.55 * far);
+    c = air * mix(vec3(1.0), det * mix(hue, TINT, w), fade) * (0.70 + 0.55 * far);
 #endif
 #ifndef CLIFF
     bend *= fade;
@@ -386,6 +419,19 @@ void main() {
 #ifndef DRY
     // puddles and wet ground where the yard dips
     float wet = color.b;
+#ifdef SNOWS
+    // ice the wind swept bare: dark, with white cracks and blown snow on it
+    float pool = smoothstep(0.30, 0.62, wet + (0.80 - m.r) * 0.25 + (far - 0.5) * 0.45) * step(0.01, wet);
+    // (soft: the picture seen from afar)
+    vec2 bow = texture2D(TexB, q * 0.021, 3.0).rg + texture2D(TexB, q.yx * 0.0083, 2.0).gr;
+    vec2 way = fract(vec2(q.x * 0.071 + q.y * 0.022 + bow.x * 2.6, q.y * 0.052 - q.x * 0.031 + bow.y * 2.8)) - 0.5;
+    vec2 thin = smoothstep(vec2(0.0045 + d * 0.00012), vec2(0.0), abs(way));
+    // hoar on the ice, white bubbles in it
+    float crack = clamp(max(thin.x, thin.y) * 0.75 * clamp(1.3 - d / 90.0, 0.0, 1.0) + smoothstep(0.42, 0.9, bow.x) * 0.22 + (far - 0.4) * 0.5, 0.0, 1.0);
+    rough = mix(rough, 0.12, pool);
+    bend *= 1.0 - pool * 0.9;
+    c = mix(c, mix(vec3(0.045, 0.090, 0.115), vec3(0.42, 0.50, 0.55), crack), pool * 0.93);
+#else
     c *= 1.0 - 0.5 * smoothstep(0.12, 0.50, wet + (0.45 - m.r) * 0.5 + (far - 0.5) * 0.4) * step(0.01, wet);
     float pool = smoothstep(0.42, 0.92, wet + (0.45 - m.r) * 0.6 + (far - 0.5) * 0.5);
     rough = mix(rough, 0.05, pool);
@@ -393,12 +439,21 @@ void main() {
     c = mix(c, vec3(0.055, 0.048, 0.038), pool * 0.7);
 #endif
 #endif
+#endif
 
 #ifdef FARGROUND
     vec4 g = texture2D(Texture, wpos.xz / 2560.0 + 0.5);
+#ifdef SNOWS
+    // dark is wood, frosted; all else lies under snow
+    float wood = smoothstep(0.40, 0.26, dot(g.rgb, vec3(0.3, 0.5, 0.2)));
+    c = mix(lin(color.rgb) * 0.73, mix(vec3(0.60, 0.635, 0.69), vec3(0.085, 0.098, 0.095), wood * 0.85), v_nrm.w);
+#else
     c = lin(mix(color.rgb, g.rgb, v_nrm.w)) * 0.50;
+#endif
+#ifndef SNOWS
     // meadows shade themselves
     c *= mix(vec3(1.0), vec3(0.80, 0.74, 0.70), clamp((g.g - (g.r + g.b) * 0.5) * 9.0, 0.0, 1.0) * v_nrm.w);
+#endif
     // beds of stone where it is steep, loose stones where it isn't
     vec3 A = abs(N);
     float steep = smoothstep(0.95, 0.82, N.y);
@@ -406,7 +461,9 @@ void main() {
     pa = vec2(pa.x + pa.y * 0.18, pa.y - pa.x * 0.18);
     vec4 n = texture2D(TexB, mix(wpos.xz * 0.23, pa * 0.043, steep));
     float st = n.r * n.r / 0.150;
-#ifdef LOW
+#ifdef SNOWS
+    c *= mix(1.0, st, 0.10 + 0.8 * steep);
+#elif defined(LOW)
     c *= mix(1.0, st, 0.9);
 #else
     c *= mix(1.0, st * (0.6 + texture2D(TexB, mix(wpos.zx * 0.0063, pa * 0.0083, steep)).r), 0.9);
@@ -420,7 +477,11 @@ void main() {
 #endif
 #endif
     // the picture is smeared where it was seen from the side
+#ifdef SNOWS
+    c = mix(c, vec3(0.20, 0.20, 0.205) * st, 0.85 * smoothstep(0.76, 0.56, N.y + (n.r - 0.4) * 0.35));
+#else
     c = mix(c, vec3(0.115, 0.11, 0.095) * st, 0.55 * smoothstep(0.80, 0.60, N.y));
+#endif
     bend = (n.gb - 0.5) * 1.4 * clamp(1.3 - d / 900.0, 0.0, 1.0);
     T = vec3(1.0, 0.0, 0.0);
 #endif

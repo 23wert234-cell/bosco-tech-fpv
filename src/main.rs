@@ -488,7 +488,7 @@ fn world_kind(world: &str) -> WorldKind {
             WorldKind::Industrial
         }
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
-        places::ALPINE | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
+        places::ALPINE | places::FROST | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         "DesertLostTemple" | minigames::arena::DUNES | places::PETRA | places::WADI => WorldKind::Desert,
         places::ARENA | minigames::arena::BOWL => WorldKind::Stadium,
         _ => WorldKind::Rural,
@@ -1193,7 +1193,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryWorks" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 17] = [
+const FREE_WORLDS: [&str; 18] = [
     "DesertLostTemple",
     "WinterMood",
     "Fjordland",
@@ -1211,6 +1211,7 @@ const FREE_WORLDS: [&str; 17] = [
     places::ALPINE,
     places::COVE,
     places::WADI,
+    places::FROST,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -19676,7 +19677,7 @@ async fn main() {
         if !menu {
             let (sw, sh) = (screen_width(), screen_height());
             let rain = rain_world(&cur_pal.world);
-            let wxn = if cur_pal.world == "WinterMood" {
+            let wxn = if matches!(cur_pal.world.as_str(), "WinterMood" | places::FROST) {
                 240
             } else if matches!(cur_pal.world.as_str(), "DesertLostTemple" | minigames::arena::DUNES) {
                 160
@@ -19754,7 +19755,7 @@ async fn main() {
                         if p[0] > sw {
                             p[0] -= sw;
                         }
-                    } else if cur_pal.world == "WinterMood" {
+                    } else if matches!(cur_pal.world.as_str(), "WinterMood" | places::FROST) {
                         p[1] += (26.0 + p[2] * 60.0) * dt;
                         p[0] += (gt * 1.7 + p[2] * 9.0).sin() * 14.0 * dt;
                         if p[1] > sh {
@@ -19795,7 +19796,7 @@ async fn main() {
                             1.0,
                             Color::new(0.78, 0.82, 0.88, 0.18 + p[2] * 0.12),
                         );
-                    } else if cur_pal.world == "WinterMood" {
+                    } else if matches!(cur_pal.world.as_str(), "WinterMood" | places::FROST) {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
                     } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
