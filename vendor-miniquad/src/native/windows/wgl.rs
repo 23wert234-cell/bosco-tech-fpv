@@ -374,6 +374,12 @@ impl Wgl {
         pixel_format
     }
 
+    /// Sets the interval, on the thread with the context.
+    pub(crate) fn interval_setter(&self) -> Box<dyn Fn(i32) -> bool> {
+        let f = self.SwapIntervalEXT.filter(|_| self.ext_swap_control);
+        Box::new(move |n| f.is_some_and(|f| f(n)))
+    }
+
     pub(crate) unsafe fn create_context(
         &mut self,
         display: &mut WindowsDisplay,

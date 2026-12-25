@@ -595,6 +595,75 @@ fn bots_pass_the_checks_like_pilots() {
     places::leave();
 }
 
+/// AFTER A CRASH: REAL in a race and in Freestyle, as the server of today sees
+/// it: a wreck that lies for long, a flight on from there, the way back to the
+/// start. It notes nothing, and takes the gates and the seconds.
+#[test]
+fn staying_down_after_a_crash_is_fine_for_the_server() {
+    let _g = lock();
+    let mut w = crate::phys_tests::load("QuarryValley", None);
+    let mut s = crate::phys_tests::Sim::new(5, &w);
+    let (mut tape, mut told, mut jump, mut t) = (Tape { rounds: vec![(0, 1)], ..Tape::default() }, None::<(f32, State)>, 0u8, 0.0f32);
+    tape.class.insert(1, 5);
+    (s.d.on_pad, s.d.real, s.d.racing, s.d.acro) = (false, true, true, false);
+    let mut fly = |s: &mut crate::phys_tests::Sim, w: &mut crate::phys_tests::World, secs: f32, st: [f32; 4]| {
+        for i in 0..(secs * 60.0) as usize {
+            t += 1.0 / 60.0;
+            s.frame(w, 1.0 / 60.0, st, 0.0, [1.0; 3]);
+            if i % 2 == 0 {
+                let d = &s.d;
+                jump += told.is_some_and(|(at, l)| d.pos.distance(l.pos.into()) > 2.0 + 2.0 * (t - at) * d.vel.length().max(Vec3::from(l.vel).length())) as u8;
+                let m = state_of(d, 1000 + (t * 1000.0) as u32, 1, 0, jump, [0.0; 3]);
+                told = Some((t, m));
+                tape.said.push((1000 + (t * 1000.0) as u32, 1, C2S::State(m)));
+            }
+        }
+    };
+    fly(&mut s, &mut w, 2.0, [0.0, 0.0, 0.0, 0.8]);
+    fly(&mut s, &mut w, 3.0, [-0.8, 0.0, 0.0, 0.7]);
+    s.d.crash(12.0, Vec3::Y);
+    fly(&mut s, &mut w, 30.0, [0.0; 4]);
+    assert!(s.d.down.on && s.d.fined == 0 && s.d.pos.distance(active_pad().0) > 13.0, "{}", s.d.pos);
+    s.d.back_to_start(&w.gates, &w.terr);
+    fly(&mut s, &mut w, 1.0, [0.0; 4]);
+    fly(&mut s, &mut w, 3.0, [-0.5, 0.0, 0.0, 0.8]);
+    assert!(!s.d.down.on && s.d.fined == 2000);
+    for (mode, net) in [0, 1].into_iter().flat_map(|m| NETS.iter().map(move |n| (m, n))) {
+        let (noted, _) = play("QuarryValley", mode, &tape, net, 5);
+        assert!(noted.iter().all(|n| n.1 == [0; FAULTS.len()]), "mode {mode}, {}: {noted:?}", net.name);
+    }
+}
+
+/// The time for a shorter way back goes to the server with the next gate; what
+/// it makes of it is the result, and all pilots get the same.
+#[test]
+fn the_price_of_a_way_back_counts_the_same_for_everybody() {
+    let mut w = World::new(5);
+    let outs: Vec<_> = (0..3u64).map(|i| {
+        let out = Arc::new(Out::default());
+        (w.join(0, i + 1, "P", [0; 11], 0, [0; 2], out.clone(), 900).unwrap(), out)
+    }).collect();
+    (w.rooms[0].round, w.rooms[0].phase, w.rooms[0].at) = (1, P_RUNNING, 1000);
+    // the first is the fastest, but went back twice; the third in an old
+    // version that is always 2 s
+    let fined = [[0, 36_300, 43_700], [0, 0, 0], [0, 2000, 2000]];
+    let mut d = Drone::new();
+    for gate in 1..=3usize {
+        for (i, (id, _)) in outs.iter().enumerate() {
+            let t = 1000 + gate as u32 * 10_000 + i as u32 * 1000;
+            (d.next, d.fined) = (gate, fined[i][gate - 1]);
+            let m = crate::net::gate_of(&d, 1, 3, t);
+            w.message(0, *id, C2S::decode(&m.encode()).unwrap(), t + 40);
+        }
+    }
+    w.tick(33_100, 1);
+    let want: Vec<(u16, u8, u32)> = vec![(outs[1].0, 1, 31_000), (outs[2].0, 1, 34_000), (outs[0].0, 1, 73_700)];
+    for (_, out) in &outs {
+        let last = out.now().iter().filter_map(|m| match S2C::decode(m) { Some(S2C::Standings { list, .. }) => Some(list), _ => None }).last().unwrap();
+        assert_eq!(last.iter().map(|s| (s.id, s.flags, s.time)).collect::<Vec<_>>(), want);
+    }
+}
+
 /// The limits are well above what each class reaches in its fastest build,
 /// whatever its attitude, in a storm.
 #[test]

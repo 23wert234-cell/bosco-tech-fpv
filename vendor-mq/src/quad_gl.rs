@@ -567,22 +567,90 @@ impl PipelinesStorage {
 }
 
 /// Batches on loan to the render thread. Their memory is reused as soon as
-/// the upload is done.
-struct StreamPool<T>(Vec<std::sync::Arc<Vec<T>>>);
+/// the upload is done. Small batches travel in small vectors, so that not
+/// every vector grows to the size of the largest batch there ever was.
+struct StreamPool<T> {
+    /// and how many batches ago it was last needed
+    lent: Vec<(std::sync::Arc<Vec<T>>, u32)>,
+    /// for so many batches the vector being filled has been far too large
+    roomy: u32,
+}
 
-impl<T> StreamPool<T> {
+/// After so many batches (a few seconds) unused memory is given back.
+const STREAM_IDLE: u32 = 2000;
+
+impl<T: Copy> StreamPool<T> {
+    const fn new() -> Self {
+        StreamPool { lent: Vec::new(), roomy: 0 }
+    }
+
+    fn too_large(room: usize, len: usize) -> bool {
+        room > len * 4 + 4096
+    }
+
     /// Hand out the contents of `batch` and leave an empty vector behind.
     fn share(&mut self, batch: &mut Vec<T>) -> std::sync::Arc<Vec<T>> {
-        let free = self.0.iter_mut().position(|a| std::sync::Arc::get_mut(a).is_some());
-        let mut shared = match free {
-            Some(i) => self.0.swap_remove(i),
-            None => Default::default(),
-        };
-        let data = std::sync::Arc::get_mut(&mut shared).unwrap();
+        use std::sync::Arc;
+        self.lent.retain_mut(|(a, idle)| {
+            *idle += 1;
+            *idle < STREAM_IDLE || Arc::get_mut(a).is_none()
+        });
+        let len = batch.len();
+        let small = Self::too_large(batch.capacity(), len);
+        // the tightest that holds a small one, the widest to go on with else
+        let free = self.lent.iter_mut().enumerate()
+            .filter_map(|(i, (a, _))| Arc::get_mut(a).map(|v| (i, v.capacity())))
+            .filter(|&(_, room)| !small || room >= len && !Self::too_large(room, len))
+            .min_by_key(|&(_, room)| if small { room } else { usize::MAX - room });
+        let mut shared = free.map_or_else(Default::default, |(i, _)| self.lent.swap_remove(i).0);
+        let data = Arc::get_mut(&mut shared).unwrap();
         data.clear();
-        std::mem::swap(data, batch);
-        self.0.push(shared.clone());
+        if small {
+            data.reserve(len.next_power_of_two());
+            data.extend_from_slice(batch);
+            batch.clear();
+            self.roomy += 1;
+            if self.roomy >= STREAM_IDLE {
+                *batch = Vec::new();
+                self.roomy = 0;
+            }
+        } else {
+            std::mem::swap(data, batch);
+            self.roomy = 0;
+        }
+        self.lent.push((shared.clone(), 0));
         shared
+    }
+}
+
+#[cfg(test)]
+mod stream_pool_tests {
+    use super::*;
+
+    /// Frames of one large batch and many small ones, two frames under way.
+    #[test]
+    fn only_large_batches_take_large_vectors_and_they_are_given_back() {
+        let (mut pool, mut batch) = (StreamPool::<u32>::new(), Vec::new());
+        let mut on_the_way = std::collections::VecDeque::new();
+        let mut frames = |n: usize, large: usize| {
+            for k in 0..n {
+                for i in 0..13 {
+                    let len = if i == k % 13 { large } else { 60 + i * 40 };
+                    batch.extend((0..len as u32).map(|x| x ^ i as u32));
+                    let a = pool.share(&mut batch);
+                    assert!(batch.is_empty() && a.len() == len && a.iter().enumerate().all(|(x, v)| *v == x as u32 ^ i as u32));
+                    on_the_way.push_back(a);
+                    if on_the_way.len() > 26 {
+                        on_the_way.pop_front();
+                    }
+                }
+            }
+            batch.capacity() + pool.lent.iter().map(|l| l.0.capacity()).sum::<usize>()
+        };
+        let held = frames(400, 100_000);
+        assert!(held < 100_000 * 2 * 5, "{held}");
+        let held = frames(400, 500);
+        assert!(held < 100_000, "{held}");
     }
 }
 
@@ -645,8 +713,8 @@ impl QuadGl {
             white_texture,
             batch_vertex_buffer: Vec::new(),
             batch_index_buffer: Vec::new(),
-            vertex_pool: StreamPool(Vec::new()),
-            index_pool: StreamPool(Vec::new()),
+            vertex_pool: StreamPool::new(),
+            index_pool: StreamPool::new(),
             max_vertices,
             max_indices,
         }

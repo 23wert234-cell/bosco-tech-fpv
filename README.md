@@ -210,6 +210,29 @@ In OPTIONS you can change volume, expo, rate profile, wind, sticks overlay,
 pitch invert, field of view, sensitivity, deadzone, music and night mode;
 settings are saved to `options.json` next to the game.
 
+### After a crash
+
+A quad stays where it falls, as in reality, and the clock runs on:
+
+1. Throttle down. Until then the motors stay off.
+2. If it lies on its back, push the roll or pitch stick: the motors turn it over.
+3. Take off again. There is no other penalty than the time that took.
+
+If it is stuck, or you don't want to, hold BACKSPACE (left shoulder button on a
+gamepad, START on a touch screen, or throttle down and full yaw on any
+controller or radio) to go back to the start pad. Gates you passed stay passed
+and the clock runs on. In a race it costs 2 s, and if the next gate is nearer to
+the pad than to you, also the time for the metres saved at 8 m/s, so that a crash
+is never a short cut. The price is on the screen: BACK TO START +7.4 s. The key
+and the button can be changed in OPTIONS > CONTROLS. This happens by itself only if the quad is lost in
+water or falls out of the world. Aeroplanes can't take off from a wreck and always go back to
+their launch, for the same price.
+
+OPTIONS > DRONE GARAGE > AFTER A CRASH: QUICK puts you back into the air at the
+last gate for 2 s, as earlier versions did. Races online are REAL for everybody,
+whatever is chosen; Freestyle online is as you choose. Dogfight and Kamikaze always have
+their own respawn.
+
 ### Graphics settings
 
 On a Linux laptop with built-in graphics and an NVIDIA card (NVIDIA's own
@@ -226,6 +249,13 @@ too slowly it goes down a step and says so; LOWER IF SLOW turns that off.
 `cargo run --release -- --benchmark` measures every step on your machine in
 about a minute and writes `benchmark.txt`. The website keeps the old look.
 [More on the light](docs/LIGHT.md), [other maps](docs/pr/light-maps.jpg).
+
+**VSYNC** (ON by default) shows each frame with a refresh of the screen: no
+tearing, less heat, and never more frames than the screen has. OFF shows what
+your computer can really do, up to MAX FPS, and may tear. It works at once.
+Under Wayland the desktop may hold the screen's rate anyway, mainly in full
+screen with NVIDIA drivers before 545. On the website the browser decides.
+[Picture](docs/pr/vsync.jpg).
 
 VIDEO SETTINGS has presets and separate rows, so you can trade looks for frame
 rate one thing at a time. The nature rows are:
@@ -472,7 +502,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_SHOT_ON_FINISH=<path>` — capture the finish frame.
 - `TRYP_WARP=<s>` — force finished with race_t = s (medal ladder checks).
 - `TRYP_GATESHOT=<i>` — park in front of gate i for shape verification.
-- `TRYP_NOVSYNC=1` — uncapped frame rate.
+- `TRYP_NOVSYNC=1` — never wait for the screen, whatever VSYNC says.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
 - `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json` (none at present).
@@ -1356,6 +1386,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   matrix only. Chase cam shows it; FPV hides it as before.
 
 ## Round 27 - gate and terrain collisions, crash + respawn (issue #14)
+
+(The respawn below is AFTER A CRASH: QUICK today, see [After a crash](#after-a-crash).)
 
 - `Gate::bars()` gives the solid frame as segments, matching what is
   drawn: two posts + top bar (or the triangle's three sides) plus the

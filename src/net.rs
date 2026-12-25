@@ -775,6 +775,12 @@ pub struct RemoteBlast {
     mask: u32,
 }
 
+/// A gate was passed. The server adds the penalty to its own clock, and what it
+/// makes of it is what everybody sees.
+pub fn gate_of(d: &Drone, round: u8, gates: usize, t: u32) -> C2S {
+    C2S::Gate { round, n: d.next.min(255) as u8, total: gates.min(255) as u8, t, penalty: d.fined }
+}
+
 /// What is told about an aircraft.
 pub fn state_of(d: &Drone, t: u32, epoch: u8, flags: u8, jump: u8, ctl: [f32; 3]) -> State {
     let on = |b: bool, f: u8| if b { f } else { 0 };
@@ -1320,8 +1326,7 @@ impl NetClient {
         let (round, phase, _) = self.race;
         if self.mode == 0 && phase == P_RUNNING && self.my_round == Some(round) && d.next > self.sent_gate {
             self.sent_gate = d.next;
-            let penalty = (d.crashes as f32 * CRASH_PENALTY_S * 1000.0) as u32;
-            self.send(C2S::Gate { round, n: d.next.min(255) as u8, total: gates.min(255) as u8, t: s.t, penalty });
+            self.send(gate_of(d, round, gates, s.t));
         }
     }
 
