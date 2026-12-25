@@ -119,6 +119,9 @@ millisecond in a fragment shader, a quarter of what is written on it.
   `src/light/`, a `Kind` and `lit.apply` before it draws.
 - Meshes that throw shadows have to be drawn in the loop over `jobs` in
   `main.rs`.
+- What a new map needs has to be there before that loop (`Field::ready`, the
+  plants): the picture of the whole map is drawn once and stays.
+- Quarry Valley and Alpine Ride have shaders of their own ([LOOK.md](LOOK.md)): `Kind::Look`.
 - `sky` in `light.rs` closes the eye a little over snow and pale rock
   (BlockWorld, Petra); the light under roofs is set beside `soil`.
 - `lt_reach` shortens the distances of MEDIUM where much is in view: 0.60 in

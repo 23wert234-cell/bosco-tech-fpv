@@ -258,7 +258,7 @@ pub async fn fetch(files: &[String], title: &str) {
         if done >= 1.0 {
             return;
         }
-        loading(title, done as f32);
+        super::look::loading(title, done as f32);
         next_frame().await;
     }
 }
@@ -268,29 +268,17 @@ pub fn fetched(path: &str) -> bool {
     unsafe { plat_fetch(path.as_ptr(), path.len()) >= 1.0 }
 }
 
-/// A frame with nothing but a progress bar, `done` 0..1.
-pub fn loading(title: &str, done: f32) {
-    set_default_camera();
-    clear_background(Color::new(0.03, 0.035, 0.05, 1.0));
-    let (w, h) = (screen_width(), screen_height());
-    let tw = measure_text(title, None, 32, 1.0).width;
-    draw_text(title, (w - tw) * 0.5, h * 0.5 - 24.0, 32.0, WHITE);
-    let bw = (w * 0.5).min(420.0);
-    draw_rectangle((w - bw) * 0.5, h * 0.5, bw, 6.0, Color::new(1.0, 1.0, 1.0, 0.15));
-    draw_rectangle((w - bw) * 0.5, h * 0.5, bw * done.min(1.0), 6.0, Color::new(0.95, 0.42, 0.10, 1.0));
-}
-
 /// Everything only `world` needs.
 pub async fn fetch_world(world: &str) {
     let mut files = vec![format!("data/maps/{world}_height.f32")];
     files.extend(super::GROUND_TEX.iter().filter(|(w, _)| *w == world).map(|(_, p)| p.to_string()));
     files.extend(match world {
-        "QuarryValley" => Some("data/quarry_height.f32".to_string()),
         "ChinaRace" => Some("data/chinacourse_height.f32".to_string()),
-        "Luminy" => Some("data/luminy_height.f32".to_string()),
         _ => None,
     });
-    if super::places::is(world) {
+    if let Some((name, style)) = super::places::modern(world) {
+        files.extend(super::look::files(name, style));
+    } else if super::places::is(world) {
         files.extend([".hgt", "_bare.hgt", "_far.hgt", ".json"].map(|e| format!("data/places/{world}{e}")));
     }
     if world == super::places::CAMPUS {
@@ -298,6 +286,9 @@ pub async fn fetch_world(world: &str) {
     }
     if world == super::places::PARIS {
         files.push(format!("data/places/{world}_far.png"));
+    }
+    if [super::places::SANTA_MONICA, super::places::PALOS_VERDES].contains(&world) {
+        files.extend(["_far.png", "_ground.png"].map(|e| format!("data/places/{world}{e}")));
     }
     fetch(&files, "LOADING WORLD").await;
 }

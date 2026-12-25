@@ -384,12 +384,11 @@ impl PipelineExt {
 }
 
 struct PipelinesStorage {
-    pipelines: [Option<PipelineExt>; Self::MAX_PIPELINES],
-    pipelines_amount: usize,
+    // (a deleted one leaves a gap for the next)
+    pipelines: Vec<Option<PipelineExt>>,
 }
 
 impl PipelinesStorage {
-    const MAX_PIPELINES: usize = 64;
     const TRIANGLES_PIPELINE: GlPipeline = GlPipeline(0);
     const LINES_PIPELINE: GlPipeline = GlPipeline(1);
     const TRIANGLES_DEPTH_PIPELINE: GlPipeline = GlPipeline(2);
@@ -421,8 +420,7 @@ impl PipelinesStorage {
         };
 
         let mut storage = PipelinesStorage {
-            pipelines: [const { None }; Self::MAX_PIPELINES],
-            pipelines_amount: 0,
+            pipelines: Vec::new(),
         };
 
         let triangles_pipeline = storage.make_pipeline(
@@ -435,6 +433,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(triangles_pipeline, Self::TRIANGLES_PIPELINE);
 
@@ -448,6 +447,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(lines_pipeline, Self::LINES_PIPELINE);
 
@@ -463,6 +463,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(triangles_depth_pipeline, Self::TRIANGLES_DEPTH_PIPELINE);
 
@@ -478,6 +479,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(lines_depth_pipeline, Self::LINES_DEPTH_PIPELINE);
 
@@ -492,6 +494,7 @@ impl PipelinesStorage {
         wants_screen_texture: bool,
         mut uniforms: Vec<UniformDesc>,
         textures: Vec<String>,
+        small_vertices: bool,
     ) -> GlPipeline {
         let pipeline = ctx.new_pipeline(
             &[BufferLayout::default()],
@@ -499,17 +502,16 @@ impl PipelinesStorage {
                 VertexAttribute::new("position", VertexFormat::Float3),
                 VertexAttribute::new("texcoord", VertexFormat::Float2),
                 VertexAttribute::new("color0", VertexFormat::Byte4),
-                VertexAttribute::new("normal", VertexFormat::Float4),
+                VertexAttribute::new("normal", if small_vertices { VertexFormat::Byte4 } else { VertexFormat::Float4 }),
             ],
             shader,
             params,
         );
 
-        let id = self
-            .pipelines
-            .iter()
-            .position(|p| p.is_none())
-            .unwrap_or_else(|| panic!("Pipelines amount exceeded"));
+        let id = self.pipelines.iter().position(|p| p.is_none()).unwrap_or_else(|| {
+            self.pipelines.push(None);
+            self.pipelines.len() - 1
+        });
 
         let mut max_offset = 0;
 
@@ -542,7 +544,6 @@ impl PipelinesStorage {
             textures,
             textures_data: BTreeMap::new(),
         });
-        self.pipelines_amount += 1;
 
         GlPipeline(id)
     }
@@ -587,6 +588,8 @@ impl<T> StreamPool<T> {
 
 pub struct QuadGl {
     pipelines: PipelinesStorage,
+    /// by their source and what they read
+    programs: std::collections::HashMap<String, miniquad::ShaderId>,
 
     draw_calls: Vec<DrawCall>,
     bindings: Option<Bindings>,
@@ -616,6 +619,7 @@ impl QuadGl {
         let white_texture = ctx.new_texture_from_rgba8(1, 1, &[255, 255, 255, 255]);
 
         QuadGl {
+            programs: Default::default(),
             pipelines: PipelinesStorage::new(ctx),
             state: GlState {
                 clip: None,
@@ -655,6 +659,7 @@ impl QuadGl {
         params: PipelineParams,
         uniforms: Vec<UniformDesc>,
         textures: Vec<String>,
+        small_vertices: bool,
     ) -> Result<GlPipeline, Error> {
         let mut shader_meta: ShaderMeta = shader::meta();
 
@@ -676,12 +681,25 @@ impl QuadGl {
             shader_meta.images.push(texture.clone());
         }
 
-        let source = match shader {
-            ShaderSource::Glsl { fragment, .. } => fragment,
-            ShaderSource::Msl { program } => program,
+        let (vertex, source) = match shader {
+            ShaderSource::Glsl { vertex, fragment } => (vertex, fragment),
+            ShaderSource::Msl { program } => ("", program),
         };
         let wants_screen_texture = source.contains("_ScreenTexture");
-        let shader = ctx.new_shader(shader, shader_meta)?;
+        // the same program is compiled once, however many materials use it
+        // (nothing here ever deletes one)
+        let mut key = format!("{vertex}\0{source}\0{textures:?}");
+        for u in &uniforms {
+            key += &format!("\0{} {:?} {}", u.name, u.uniform_type, u.array_count);
+        }
+        let shader = match self.programs.get(&key) {
+            Some(s) => *s,
+            None => {
+                let s = ctx.new_shader(shader, shader_meta)?;
+                self.programs.insert(key, s);
+                s
+            }
+        };
         Ok(self.pipelines.make_pipeline(
             ctx,
             shader,
@@ -689,6 +707,7 @@ impl QuadGl {
             wants_screen_texture,
             uniforms,
             textures,
+            small_vertices,
         ))
     }
 

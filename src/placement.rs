@@ -437,7 +437,7 @@ mod tests {
     fn crags_stay_inside_their_box() {
         let l: Landmark = (Vec3::new(5.0, 2.0, 9.0), Vec3::new(20.0, 12.0, 30.0), Color::new(0.52, 0.5, 0.46, 1.0));
         assert!(is_crag(&l));
-        let m = &build_crags(&[l], &palette_for("AlpineRide"))[0];
+        let m = &build_crags(&[l], &palette_for("Fjordland"))[0];
         let mut far = Vec3::ZERO;
         for v in &m.vertices {
             let d = (v.position - l.0).abs();

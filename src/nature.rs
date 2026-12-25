@@ -45,8 +45,6 @@ pub fn biome(world: &str) -> Biome {
     // mineral-rich quarry water
     let turquoise = [0.09, 0.36, 0.40];
     match world {
-        "QuarryValley" => b(0.34, 0.34, olive, straw, 0.60, 0.05, 220, 60, 62.0, turquoise),
-        "AlpineRide" => b(0.95, 0.40, meadow, straw, 0.18, 0.30, 260, 200, 70.0, [0.06, 0.24, 0.32]),
         "DesertLostTemple" => b(0.10, 0.36, olive, [0.66, 0.54, 0.30], 0.85, 0.0, 200, 30, 42.0, [0.07, 0.29, 0.33]),
         // straw poking through the snow; its lakes would be frozen over
         "WinterMood" => b(0.10, 0.34, [0.52, 0.47, 0.34], [0.62, 0.57, 0.44], 0.7, 0.0, 120, 200, 0.0, pond),
@@ -56,8 +54,6 @@ pub fn biome(world: &str) -> Biome {
         "Stadium" => b(1.0, 0.17, meadow, [0.40, 0.46, 0.18], 0.15, 0.04, 90, 110, 48.0, pond),
         "Alizol" => b(0.92, 0.34, meadow, straw, 0.25, 0.22, 240, 160, 60.0, pond),
         "CementFactory" => b(0.14, 0.32, olive, straw, 0.65, 0.02, 120, 50, 46.0, turquoise),
-        // Mediterranean garrigue
-        "Luminy" => b(0.42, 0.34, olive, straw, 0.60, 0.12, 380, 120, 40.0, [0.06, 0.27, 0.34]),
         // derelict and overgrown
         "MegaBando" => b(0.95, 0.55, lush, straw, 0.30, 0.15, 420, 160, 55.0, pond),
         "ChinaRace" => b(0.92, 0.28, lush, straw, 0.15, 0.10, 220, 100, 55.0, pond),
@@ -69,6 +65,10 @@ pub fn biome(world: &str) -> Biome {
         places::ODER => b(0.95, 0.36, lush, straw, 0.42, 0.12, 300, 0, 0.0, [0.09, 0.20, 0.18]),
         places::RUDERSDORF => b(0.94, 0.44, lush, straw, 0.42, 0.14, 300, 0, 0.0, [0.10, 0.20, 0.17]),
         places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
+        places::QUARRY => b(0.80, 0.40, olive, straw, 0.55, 0.14, 300, 0, 0.0, turquoise),
+        places::PALOS_VERDES => b(0.92, 0.26, [0.195, 0.225, 0.110], [0.46, 0.40, 0.24], 0.50, 0.03, 70, 0, 0.0, [0.05, 0.22, 0.30]),
+        places::SANTA_MONICA => b(0.90, 0.14, lush, straw, 0.44, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.20]),
+        places::ALPINE => b(0.98, 0.40, lush, straw, 0.14, 0.15, 260, 0, 0.0, turquoise),
         places::PARIS => b(0.92, 0.15, lush, straw, 0.26, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.15]),
         places::CAMPUS => b(0.80, 0.16, meadow, straw, 0.42, 0.04, 220, 0, 0.0, pond),
         "Fjordland" => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),
@@ -868,6 +868,67 @@ pub fn twigs(g: &mut Geo, q: [Vec3; 3], out: Vec3, area: f32, col: [f32; 3]) {
     }
 }
 
+/// A slender tree: one pale trunk, tufts of leaves up along it.
+fn slender_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: usize, detail: bool) {
+    let mut rng = Rng::new((p.x * 91.7) as i32 as u32 ^ ((p.z * 57.3) as i32 as u32).rotate_left(16));
+    let bark = [0.72, 0.66, 0.58];
+    let w = h * 0.014 + 0.05;
+    let lean = Vec3::new(rng.f() - 0.5, 0.0, rng.f() - 0.5) * wide * 0.7;
+    let at = |t: f32| p + lean * t * t + Vec3::Y * h * t;
+    g.tube(&[(at(0.0) - Vec3::Y * 0.5, w * 1.6), (at(0.12), w), (at(0.5), w * 0.65), (at(0.93), w * 0.15)], if detail { 6 } else { 3 }, CELL_BARK, bark, 0.06);
+    // the same number near and far
+    const TUFTS: usize = 11;
+    let low = rng.range(0.20, 0.36);
+    let tufts: Vec<(Vec3, f32)> = (0..TUFTS)
+        .map(|k| {
+            let t = k as f32 / (TUFTS - 1) as f32;
+            let a = k as f32 * 2.39996 + p.x;
+            let swell = (0.55 + 0.75 * t - 1.05 * t * t).max(0.20) * 1.35;
+            let c = at(low + (0.92 - low) * t) + Vec3::new(a.cos(), 0.0, a.sin()) * wide * 0.48 * swell * rng.range(0.7, 1.1);
+            (c, wide * 0.52 * swell * rng.range(0.85, 1.15))
+        })
+        .collect();
+    if detail {
+        for (k, (c, _)) in tufts.iter().enumerate() {
+            let t = low + (0.92 - low) * k as f32 / (TUFTS - 1) as f32 - 0.09;
+            g.tube(&[(at(t), w * 0.35), (*c, w * 0.08)], 3, CELL_BARK, bark, 0.10);
+        }
+    }
+    let size = wide * 0.40 * (92.0 / cards.max(1) as f32).powf(0.42).min(1.7);
+    for k in 0..cards {
+        let (c, lr) = tufts[k % TUFTS];
+        let dir = Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5).normalize_or(Vec3::Y);
+        let q = c + dir * Vec3::new(1.0, 1.5, 1.0) * lr * rng.range(0.35, 0.9);
+        let face = (dir + Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 1.3).normalize_or(Vec3::Y);
+        let u = face.cross(if face.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+        let v = u.cross(face);
+        let axis = at(((q.y - p.y) / h).clamp(0.0, 1.0));
+        let n = ((q - axis).normalize_or(Vec3::Y) + Vec3::Y * 0.4).normalize();
+        let up = ((q.y - p.y) / h).clamp(0.0, 1.0);
+        let col = leaf.map(|c| c * (0.58 + 0.42 * up) * rng.range(0.86, 1.14));
+        let sz = size * rng.range(0.75, 1.15);
+        g.card(q, u * sz, v * sz, if k % 2 == 0 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.45), n);
+    }
+}
+
+/// The head of a tall palm: green leaves all around, dead ones hang below.
+fn palm_crown(g: &mut Geo, p: Vec3, h: f32, wide: f32, leaf: [f32; 3]) {
+    let mut rng = Rng::new((p.x * 91.7) as i32 as u32 ^ ((p.z * 57.3) as i32 as u32).rotate_left(16));
+    let hub = p + Vec3::Y * (h - wide * 0.45);
+    for k in 0..15 {
+        let a = k as f32 * 2.39996;
+        let t = k as f32 / 15.0;
+        let dir = Vec3::new(a.cos(), 1.0 - 1.35 * t, a.sin()).normalize();
+        let shade = rng.range(0.85, 1.1) * (1.0 - 0.18 * t);
+        g.bough(hub, dir, wide * rng.range(1.05, 1.3), wide * 0.36, 0.35 + 0.25 * t, rng.range(-0.4, 0.4), 2, CELL_FROND, leaf.map(|c| c * shade * 0.75), leaf.map(|c| c * shade * 1.12), 0.5);
+    }
+    for k in 0..6 {
+        let a = k as f32 * 1.05 + p.x;
+        let dir = Vec3::new(a.cos() * 0.34, -0.94, a.sin() * 0.34);
+        g.bough(hub + Vec3::Y * wide * 0.05, dir, wide * 1.15, wide * 0.30, 0.1, 0.0, 1, CELL_FROND, [0.27, 0.20, 0.13], [0.36, 0.27, 0.17], 0.2);
+    }
+}
+
 /// Tree models span the collision shape in `Obstacle::effective_radius`:
 /// bare trunk below, crown of radius ~r up to `height_k * r`.
 fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: bool) {
@@ -950,6 +1011,10 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
                 let at = at - Vec3::new(pull.x, 0.0, pull.y);
                 g.spray(at, u * sz, v * sz, if h1 > 0.5 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.32 + 0.25 * depth), n, depth > 0.86);
             }
+        }
+        Species::Pine if crate::places::fan(p.x, p.z).is_some() => {
+            let (h, wide, _) = crate::places::fan(p.x, p.z).unwrap_or((r * 4.4, r, 1.0));
+            slender_tree(g, p, (h, wide), leaf, cards, detail);
         }
         Species::Pine => {
             let bark = [0.92, 0.76, 0.62].map(|c| c * (0.80 + 0.25 * h2));
@@ -1071,10 +1136,16 @@ fn impostor(g: &mut Geo, base: Vec3, r: f32, h: f32, sp: Species, col: [f32; 3],
 /// Outer-world scenery tree: the same side views the far LOD uses.
 pub fn outer_tree(g: &mut Geo, x: f32, y: f32, z: f32, r: f32, h: f32, sp: Species, pal: &Palette) {
     let h1 = vn_hash(x * 0.13, z * 0.17, 5.3);
+    if let (Species::Palm, Some((h, wide, _)), Some(leaf)) = (sp, crate::places::fan(x, z), crate::places::bloom(x, z)) {
+        return palm_crown(g, Vec3::new(x, y, z), h, wide, leaf);
+    }
+    if let (Species::Pine, Some((h, wide, _)), Some(col)) = (sp, crate::places::fan(x, z), crate::places::bloom(x, z)) {
+        return impostor(g, Vec3::new(x, y, z), wide, h, Species::Broadleaf, col, h1 * 3.0);
+    }
     if let (Some((h, wide, fill)), Some(leaf)) = (crate::places::fan(x, z), crate::places::bloom(x, z)) {
         return fan_tree(g, Vec3::new(x, y, z), (h, wide), leaf, (240.0 * fill) as usize, true);
     }
-    let col = leaf_color(sp, pal, h1, vn_hash(x * 0.29, z * 0.11, 8.1), h1);
+    let col = crate::places::bloom(x, z).unwrap_or_else(|| leaf_color(sp, pal, h1, vn_hash(x * 0.29, z * 0.11, 8.1), h1));
     impostor(g, Vec3::new(x, y, z), r, h, sp, col, h1 * 3.0);
 }
 
@@ -1163,7 +1234,11 @@ pub fn build_scatter(obstacles: &[Obstacle], pal: &Palette, terr: &Terrain, tier
                 let age = tree_age_at(o.p.x, o.p.z);
                 let (h1, h2) = (vn_hash(o.p.x * 0.13, o.p.z * 0.17, 5.3), vn_hash(o.p.x * 0.29, o.p.z * 0.11, 8.1));
                 let col = if o.sp == Species::DeadTree { [0.9, 0.9, 0.9] } else { crate::places::bloom(o.p.x, o.p.z).unwrap_or_else(|| leaf_color(o.sp, pal, h1, h2, age)) };
-                impostor(g, o.p, o.r, o.r * o.sp.height_k(), o.sp, col, h1 * 3.0);
+                // (slender ones are drawn narrower than they are wide to bump into)
+                match crate::places::fan(o.p.x, o.p.z).filter(|_| o.sp == Species::Pine) {
+                    Some((h, wide, _)) => impostor(g, o.p, wide, h, Species::Broadleaf, col, h1 * 3.0),
+                    None => impostor(g, o.p, o.r, o.r * o.sp.height_k(), o.sp, col, h1 * 3.0),
+                }
             });
             if SHADOW_DIST[tier] > 0.0 {
                 sh = track(&mut shadows, &mut |g| tree_shadow(g, o, pal, terr));
@@ -1990,6 +2065,20 @@ void main() {
         g += b.xy / (1.0 + d * 0.03);
         white = clamp(b.z, 0.0, 1.0);
     }
+    // the open sea at a beach: breakers roll in where it gets shallow, steep
+    // and white in front, foam in shreds behind them
+    if (color.a < 0.5 && depth < 3.6 && depth > -0.1 && CamPos.y > wpos.y) {
+        float run = depth + (noise(p * 0.021) - 0.5) * 1.5 + (warp - 0.5) * 0.35;
+        float at = run * 0.85 + WatCfg.x * 0.10;
+        float f = fract(at);
+        float some = smoothstep(0.30, 0.58, noise(p * 0.028 + floor(at) * 7.31));
+        float lace = noise(p * 0.55 + WatCfg.x * 0.05) * 0.55 + noise(p * 1.7 - WatCfg.x * 0.08) * 0.45;
+        float crest = smoothstep(0.0, 0.03, f) * exp(-f * 9.0) * 1.5;
+        float trail = exp(-f * 2.6) * smoothstep(0.42, 0.66, lace) * 0.9;
+        float surf = (crest + trail) * some * smoothstep(3.4, 1.8, depth);
+        surf = max(surf, smoothstep(0.42, 0.05, depth) * smoothstep(0.30, 0.55, lace));
+        white = max(white, clamp(surf, 0.0, 1.0) * 1.7);
+    }
     vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
 
     float night = (WatCfg.z > 0.5) ? 0.30 : 1.0;
@@ -2207,7 +2296,7 @@ mod tests {
     #[test]
     fn trees_fill_their_collision_shape_and_lods_get_cheaper() {
         let t = flat();
-        for w in ["AlpineRide", "WinterMood", "DesertLostTemple"] {
+        for w in ["Fjordland", "WinterMood", "DesertLostTemple"] {
             let pal = palette_for(w);
             for sp in [Species::Broadleaf, Species::Pine, Species::Palm, Species::DeadTree] {
                 for (x, z) in [(10.0, 20.0), (-55.0, 31.0), (140.0, -90.0)] {

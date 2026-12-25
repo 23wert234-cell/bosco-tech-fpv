@@ -27,14 +27,13 @@ fn loose(world: &str) -> f32 {
     match world {
         "DesertLostTemple" => 1.0,
         places::PETRA => 0.8,
-        "Luminy" => 0.9,
-        "QuarryValley" | "SanCarlo" | "IronMine" => 0.6,
+        places::QUARRY | "SanCarlo" | "IronMine" => 0.6,
         "Forges" | places::ODER | "ChinaRace" => 0.4,
-        places::LANDWASSER => 0.3,
+        places::LANDWASSER | places::ALPINE => 0.3,
         // pebbles
         places::ETRETAT => 0.1,
         // concrete and asphalt
-        "CementFactory" | places::RUDERSDORF | places::PARIS => 0.18,
+        "CementFactory" | places::RUDERSDORF | places::PARIS | places::SANTA_MONICA | places::PALOS_VERDES => 0.18,
         _ => 0.5,
     }
 }
