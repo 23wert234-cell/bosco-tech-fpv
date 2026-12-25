@@ -229,6 +229,19 @@ only: votes, menus and servers don't offer it for Kamikaze or Dogfight.
   overhead lines further away, fences of the gardens around, anything built or
   planted after the scan. Wires are drawn a little thicker than they are.
 - No people, no interiors, nothing about how the site is run.
+- The corner shop with pumps north-west of the school, around x -250, z -420,
+  `src/places/campus/store.rs`. Its name is invented: the real shop's name, logo and
+  colours are trademarks and are not in the game, nor are brands on pumps or prices.
+  Name and colours of the sign stand in one block at the top of that file.
+  From OpenStreetMap and the scan of 2023, within about 0.3 m: place, size and height
+  of the shop, its raised walls, the roof over the pumps and the tall sign, the level of the
+  lot, the billboard and the roofs of the chapel beside it. (Where the two differ, by up to
+  1.3 m, the scan counts.) After the aerial photo, only looked at, within about 1 m: drives,
+  bays, beds, hedge, walks and posts. Estimated: all fronts and colours, the entrance
+  (on the side of the bays), windows and what is behind them, number and place of the
+  pumps and of the posts of their roof, how thick that roof is, lamps and the light of the lot
+  at night, ice box, bins, the yard at the back, size of the machines on the roof, the front of the row
+  of shops across the side street and the cars. The billboard is empty.
 - Course: up the field, over the halls and along the front, down the lane behind
   the low houses, over the lawn, along the drive, behind the long hall, around
   the outfield and home. It stays away from the overhead lines.
@@ -270,7 +283,7 @@ used; the names of the places come from public news of the game they were in.
 | BD TOPO, IGN | houses and waters of Paris | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
 | Copernicus GLO-30 | country around the maps (but not Paris), relief of Petra | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
-| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
+| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees, poles and the corner shop of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
 | NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech | public domain | Data courtesy of the U.S. Geological Survey |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 
