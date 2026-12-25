@@ -8678,6 +8678,13 @@ impl Decal {
             ((DECAL_LIFE - age) / (DECAL_LIFE / 3.0)).min(1.0)
         }
     }
+    /// 0 for a camera that lies in it, as after a crash: from there it would
+    /// be a dark ceiling; 1 from half a metre above it on, or beside it.
+    fn seen_from(&self, eye: Vec3) -> f32 {
+        let to = eye - self.p;
+        let up = ((to.dot(self.n) - 0.15) / 0.35).clamp(0.0, 1.0);
+        up.max(((to.length() - self.size) / self.size).clamp(0.0, 1.0))
+    }
 }
 
 fn push_decal(list: &mut Vec<Decal>, d: Decal, now: f32) {
@@ -18800,7 +18807,7 @@ async fn main() {
         {
             let now = get_time() as f32;
             for d in &decals {
-                let a = d.alpha(now);
+                let a = d.alpha(now) * d.seen_from(cam.position);
                 if a <= 0.0 || !frustum.sees(d.p, d.size) {
                     continue;
                 }
@@ -22545,6 +22552,10 @@ mod collision_tests {
         assert_eq!(d.alpha(115.0), 1.0);
         assert!(d.alpha(125.0) > 0.0 && d.alpha(125.0) < 1.0);
         assert_eq!(d.alpha(130.0), 0.0);
+        // no ceiling over the wreck, but there for a replay and from beside
+        assert_eq!(d.seen_from(d.p + Vec3::new(0.3, 0.05, 0.4)), 0.0);
+        assert_eq!(d.seen_from(d.p + Vec3::new(1.0, 1.0, 1.0)), 1.0);
+        assert_eq!(d.seen_from(d.p + Vec3::new(9.0, 0.05, 0.0)), 1.0);
         let mut v = Vec::new();
         for k in 0..40 {
             push_decal(&mut v, Decal::at(Vec3::new(k as f32, 0.0, 0.0), 10.0, &t, true, 200.0 + k as f32 * 0.1), 200.0 + k as f32 * 0.1);
