@@ -145,6 +145,9 @@ impl Profile {
     }
 
     pub fn save(&self) {
+        if crate::light::benching() {
+            return;
+        }
         if let Ok(js) = serde_json::to_string(self) {
             let _ = data_paths("multiplayer.json").iter().any(|p| std::fs::write(p, &js).is_ok());
         }
@@ -772,6 +775,12 @@ pub struct RemoteBlast {
     mask: u32,
 }
 
+/// A gate was passed. The server adds the penalty to its own clock, and what it
+/// makes of it is what everybody sees.
+pub fn gate_of(d: &Drone, round: u8, gates: usize, t: u32) -> C2S {
+    C2S::Gate { round, n: d.next.min(255) as u8, total: gates.min(255) as u8, t, penalty: d.fined }
+}
+
 /// What is told about an aircraft.
 pub fn state_of(d: &Drone, t: u32, epoch: u8, flags: u8, jump: u8, ctl: [f32; 3]) -> State {
     let on = |b: bool, f: u8| if b { f } else { 0 };
@@ -1317,8 +1326,7 @@ impl NetClient {
         let (round, phase, _) = self.race;
         if self.mode == 0 && phase == P_RUNNING && self.my_round == Some(round) && d.next > self.sent_gate {
             self.sent_gate = d.next;
-            let penalty = (d.crashes as f32 * CRASH_PENALTY_S * 1000.0) as u32;
-            self.send(C2S::Gate { round, n: d.next.min(255) as u8, total: gates.min(255) as u8, t: s.t, penalty });
+            self.send(gate_of(d, round, gates, s.t));
         }
     }
 
@@ -1365,6 +1373,21 @@ impl NetClient {
 
     /// The other aircraft, larger than life and with a light above them, so
     /// that they can be seen from afar; inside the 3D pass.
+    /// The aircraft nearest to `eye` and their radius, for their shadows.
+    pub fn flyers(&self, eye: Vec3) -> Vec<(Vec3, f32)> {
+        let mut all: Vec<(Vec3, f32)> = self
+            .peers
+            .values()
+            .filter_map(|p| {
+                let wide = if is_wing(p.class) { crate::wing::wing(p.class).span * 0.30 } else { 0.17 };
+                p.now.map(|n| (n.pos, wide * DRONE_SPECS[p.class].vis_scale.max(1.0) * PEER_SCALE))
+            })
+            .collect();
+        all.sort_by(|a, b| a.0.distance_squared(eye).total_cmp(&b.0.distance_squared(eye)));
+        all.truncate(5);
+        all
+    }
+
     pub fn draw_peers(&mut self, eye: Vec3, me: Vec3, night: bool) {
         let mut fresh = 1;
         let pulse = 0.5 + 0.5 * (get_time() as f32 * 5.0).sin();
@@ -1820,10 +1843,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dogfight_menu_leaves_out_the_campus() {
+    fn dogfight_menu_leaves_out_the_peaceful_maps() {
         let maps = Profile::arenas();
-        assert_eq!(maps.len(), crate::local::MAPS.len() - 1);
-        assert!(!maps.contains(&"CollegeCampus") && crate::local::MAPS.contains(&"CollegeCampus"));
+        assert_eq!(maps.len(), crate::local::MAPS.len() - crate::local::PEACEFUL.len());
+        assert!(crate::local::PEACEFUL.iter().all(|m| !maps.contains(m) && crate::local::MAPS.contains(m)));
     }
 
     #[test]

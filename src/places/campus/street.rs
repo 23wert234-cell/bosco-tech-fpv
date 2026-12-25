@@ -34,6 +34,7 @@ fn wedge(b: &mut Build, tip: Vec2, d: Vec2, long: f32, half: f32, y: Height, col
 }
 
 /// An arrow of a lane: 1 left, 2 ahead, 4 right.
+#[inline(never)]
 pub fn arrow(b: &mut Build, p: Vec2, d: Vec2, kind: i32, y: Height) {
     let right = vec2(-d.y, d.x);
     let end = if kind & 2 > 0 { 1.4 } else { 0.5 };
@@ -219,6 +220,7 @@ fn masts(b: &mut Build, high: f32, line: &[Vec2], ground: Height) {
 }
 
 /// A thin bar between two points.
+#[inline(never)]
 pub fn strut(b: &mut Build, p: Vec3, q: Vec3, r: f32, col: [f32; 3]) {
     let d = (q - p).normalize_or(Vec3::Y);
     let side = if d.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };

@@ -20,12 +20,10 @@ struct Range {
 fn range_of(pal: &Palette) -> Range {
     let r = |high, jag, wood, snow| Range { high, jag, wood, snow };
     match (pal.kind, pal.world.as_str()) {
-        // its own mountains are the skyline
-        (_, "AlpineRide") => r([-200.0, -160.0], 1.0, 0.55, 0.62),
         (WorldKind::Alpine, _) if pal.snow => r([330.0, 620.0], 1.0, 0.30, 0.10),
         (WorldKind::Alpine, _) => r([330.0, 640.0], 1.0, 0.55, 0.62),
         (WorldKind::Desert, _) => r([150.0, 260.0], 0.75, -1.0, 2.0),
-        (_, "QuarryValley" | "IronMine") => r([210.0, 380.0], 0.75, 0.70, 2.0),
+        (_, "IronMine") => r([210.0, 380.0], 0.75, 0.70, 2.0),
         (WorldKind::City | WorldKind::Stadium, _) => r([120.0, 250.0], 0.25, 2.0, 2.0),
         _ => r([165.0, 330.0], 0.45, 1.1, 2.0),
     }
@@ -155,7 +153,9 @@ pub const HEAD: f32 = 0.66;
 const PUFF: usize = 256;
 
 /// Four heaped clouds: bright tops, a flat grey foot, frayed edges.
-pub fn cloud_image() -> Image {
+/// `soft`: frayed and thin at the edges, for the light of light.rs.
+pub fn cloud_image(soft: bool) -> Image {
+    let (tear, body, foot_w, dim) = if soft { (2.1, 1.35, 0.34, 0.08) } else { (1.0, 3.4, 0.10, 0.0) };
     let n = PUFF * KINDS;
     let mut img = Image::gen_image_color(n as u16, n as u16, Color::new(1.0, 1.0, 1.0, 0.0));
     for kind in 0..KINDS * KINDS {
@@ -179,7 +179,7 @@ pub fn cloud_image() -> Image {
                 let (u, v) = (x as f32 / PUFF as f32 * 2.0 - 1.0, 1.0 - y as f32 / PUFF as f32 * 2.0);
                 let fray = |k: f32, o: f32| vnoise2(u * k + s, v * k - s, s + o) - 0.5;
                 let (w1, w2) = (fray(5.0, 1.0), fray(12.0, 2.0) + 0.55 * fray(26.0, 3.0));
-                let (px, py) = (u + 0.09 * w1 + 0.06 * w2, v + 0.08 * fray(6.0, 4.0) + 0.06 * w2);
+                let (px, py) = (u + tear * (0.09 * w1 + 0.06 * w2), v + tear * (0.08 * fray(6.0, 4.0) + 0.06 * w2));
                 let (mut thick, mut lit) = (0.0f32, 0.0f32);
                 for &(cx, cy, cr) in &lumps {
                     let d = Vec2::new(px - cx, (py - cy) * 1.12).length() / cr;
@@ -189,11 +189,11 @@ pub fn cloud_image() -> Image {
                         lit += t * t * (0.5 + 0.5 * ((py - cy) / cr).clamp(-1.0, 1.0));
                     }
                 }
-                let foot = ((v + 0.44 + 0.05 * w1) / 0.10).clamp(0.0, 1.0);
+                let foot = ((v + 0.44 + 0.05 * tear * w1) / foot_w).clamp(0.0, 1.0);
                 let border = ((1.0 - u.abs().max(v.abs())) / 0.10).clamp(0.0, 1.0);
-                let a = (1.0 - (-3.4 * thick).exp()) * foot * border;
+                let a = (1.0 - (-body * thick).exp()) * foot * border;
                 let up = lit / thick.max(1e-4) * 0.55 + ((v + 0.40) / 0.75).clamp(0.0, 1.0) * 0.45;
-                let k = (0.72 + 0.32 * up + 0.10 * w2).clamp(0.0, 1.0);
+                let k = (0.72 + dim + (0.32 - dim) * up + 0.10 * w2).clamp(0.0, 1.0);
                 let o = ((kind / KINDS * PUFF + y) * n + kind % KINDS * PUFF + x) * 4;
                 let px = [k, k + 0.012 * (1.0 - up), k + 0.035 * (1.0 - up), a].map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
                 img.bytes[o..o + 4].copy_from_slice(&px);
@@ -224,14 +224,14 @@ mod tests {
             assert!(m.vertices.iter().all(|v| v.position.is_finite()));
             m.vertices.iter().map(|v| v.position.y).fold(f32::MIN, f32::max)
         };
-        assert!(high("WinterMood") > 350.0 && high("AlpineRide") < 70.0 && high("Stadium") < 270.0);
+        assert!(high("WinterMood") > 350.0 && high("Stadium") < 270.0);
         assert!((0..64).all(|k| crest(k as f32 * 0.1, 3.0, true, 1.0) > 0.1));
         assert!((0..64).any(|k| (crest(k as f32 * 0.1, 3.0, false, 1.0) - crest(k as f32 * 0.1, 9.0, false, 1.0)).abs() > 0.05));
     }
 
     #[test]
     fn clouds_have_soft_edges_and_a_body() {
-        let img = cloud_image();
+        let img = cloud_image(false);
         let n = PUFF * KINDS;
         let a = |x: usize, y: usize| img.bytes[(y * n + x) * 4 + 3];
         for k in 0..KINDS * KINDS {

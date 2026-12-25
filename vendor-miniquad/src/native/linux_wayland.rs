@@ -1171,6 +1171,8 @@ where
         if (libegl.eglSwapInterval)(egl_display, conf.platform.swap_interval.unwrap_or(1)) == 0 {
             eprintln!("eglSwapInterval failed");
         }
+        let interval = libegl.eglSwapInterval;
+        crate::pace::offer(Box::new(move |n| interval(egl_display, n) != 0), Box::new(|| None));
 
         crate::native::gl::load_gl_funcs(|proc| {
             let name = std::ffi::CString::new(proc).unwrap();

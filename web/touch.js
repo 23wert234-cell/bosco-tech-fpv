@@ -268,8 +268,8 @@ function flight_buttons() {
         b(f.acro ? "Acro" : "Angle", "", "KeyV"),
         b(f.armed ? "Disarm" : "Arm", "do arm", null, f.armed ? "" : ".hot"),
     ].filter(Boolean));
-    fire.hidden = !(f.guns || f.boom);
-    fire.textContent = f.boom ? "Blast" : "Fire";
+    fire.hidden = !(f.guns || f.boom || f.back);
+    fire.textContent = f.boom ? "Blast" : f.guns ? "Fire" : "Start";
     more();
     show_votes($("votes"), !f.list && f.vote);
 }
@@ -547,7 +547,7 @@ Object.assign(importObject.env, {
     plat_touch(out) {
         if (places.hole) hole_place(); // it scrolls
         getArray(out, Float32Array, 7).set([...places.free, ...(places.hole || [0, 0, 0, 0])]);
-        const bits = [touch_on(), is_device(), !box.hidden && scr.s !== "photo" || scr.s === "pause" && using === "touch" && places.free[1] > 0, places.hole, fire_id !== null && scr.guns, using === "touch"];
+        const bits = [touch_on(), is_device(), !box.hidden && scr.s !== "photo" || scr.s === "pause" && using === "touch" && places.free[1] > 0, places.hole, fire_id !== null && scr.guns, using === "touch", fire_id !== null && scr.back];
         return bits.reduce((a, b, i) => b ? a | 1 << i : a, 0);
     },
     plat_act() { const a = now_act; now_act = ""; return a ? give(a) : -1; },

@@ -7,11 +7,13 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 
 What you get:
 
-- 23 maps: racing circuits and freestyle spots based on real locations, plus
-  Block World, a map made of one-metre blocks, six real places built from
+- 24 maps: racing circuits and freestyle spots based on real locations, plus
+  Block World, a map made of one-metre blocks, nine real places built from
   open survey data: the Landwasser Viaduct, the cliffs of Étretat, Petra, the
-  ruined works of Rüdersdorf and Paris around the Eiffel Tower,
-  and Bosco Tech, a high school campus
+  ruined works of Rüdersdorf, a power station by the Oder, Paris around the
+  Eiffel Tower, Santa Monica around its college, the cliffs of Palos Verdes
+  with a golf course, and Bosco Tech, a high school campus; and two maps on
+  real ground in the Alps, a quarry and a mountain lake
   ([how they were made, and credits](docs/PLACES.md))
 - 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes
@@ -20,7 +22,23 @@ What you get:
 - Dogfights, online or against bots of four levels
 - First-person FPV camera plus chase camera; acro and angle flight
 - A calibration screen at first launch for gamepads and FPV radios
-- Sound from the original game: menu music, propeller, wind, impacts
+- Synthesized menu music, propeller, wind, impacts and race signals
+
+**Asset rights:** [Inventory and credits](docs/ASSETS.md). Legacy maps,
+placements, courses and some tuning values still come from TRYP FPV.
+Commercial redistribution is unresolved. Earlier development rounds below
+record historical extractions; the current tree replaces those sounds and
+textures and removes the unused UE interface exports. Rendered previews
+still depict their respective maps.
+
+From the repository root use `python3 -I tools/own_audio.py` and
+`python3 -I tools/own_materials.py` (NumPy, Pillow) to regenerate the audio,
+signs and materials. The latter uses the CC0 ambientCG sources credited below.
+Run `python3 -I tools/test_assets.py` to check inventory coverage.
+`python3 -I tools/check_audio.py OUTPUT` writes a local listening page,
+RMS and peak levels, spectral plots and loop checks for the new sounds.
+The native mixer reads PCM16; the website uses browser decoding of FLAC
+or WAV for these clips. Check the mix by ear on both platforms.
 
 ![All aircraft](docs/drones/all.jpg)
 
@@ -29,7 +47,8 @@ Federal Office of Topography swisstopo; IGN – LiDAR HD and BD TOPO (Licence Ou
 © GeoBasis-DE / LGB, dl-de/by-2-0, data changed;
 Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
-reserved. Details in [docs/PLACES.md](docs/PLACES.md).
+reserved. Details in [docs/PLACES.md](docs/PLACES.md) and, for the scanned
+materials (CC0) of Quarry Valley, [docs/LOOK.md](docs/LOOK.md).
 
 ## Download (Linux x86_64)
 
@@ -191,7 +210,52 @@ In OPTIONS you can change volume, expo, rate profile, wind, sticks overlay,
 pitch invert, field of view, sensitivity, deadzone, music and night mode;
 settings are saved to `options.json` next to the game.
 
+### After a crash
+
+A quad stays where it falls, as in reality, and the clock runs on:
+
+1. Throttle down. Until then the motors stay off.
+2. If it lies on its back, push the roll or pitch stick: the motors turn it over.
+3. Take off again. There is no other penalty than the time that took.
+
+If it is stuck, or you don't want to, hold BACKSPACE (left shoulder button on a
+gamepad, START on a touch screen, or throttle down and full yaw on any
+controller or radio) to go back to the start pad. Gates you passed stay passed
+and the clock runs on. In a race it costs 2 s, and if the next gate is nearer to
+the pad than to you, also the time for the metres saved at 8 m/s, so that a crash
+is never a short cut. The price is on the screen: BACK TO START +7.4 s. The key
+and the button can be changed in OPTIONS > CONTROLS. This happens by itself only if the quad is lost in
+water or falls out of the world. Aeroplanes can't take off from a wreck and always go back to
+their launch, for the same price.
+
+OPTIONS > DRONE GARAGE > AFTER A CRASH: QUICK puts you back into the air at the
+last gate for 2 s, as earlier versions did. Races online are REAL for everybody,
+whatever is chosen; Freestyle online is as you choose. Dogfight and Kamikaze always have
+their own respawn.
+
 ### Graphics settings
+
+On a Linux laptop with built-in graphics and an NVIDIA card (NVIDIA's own
+driver) the game uses the NVIDIA card. GRAPHICS CARD at the end of VIDEO
+SETTINGS switches to POWER SAVING, the built-in one, from the next start on,
+and shows the card in use. If you set `__NV_PRIME_RENDER_OFFLOAD`,
+`__GLX_VENDOR_LIBRARY_NAME` or `DRI_PRIME` yourself, nothing is changed.
+
+![The campus before and after](docs/pr/light-campus.jpg)
+
+**RT LIGHTING** sets light, shadows, reflections and surfaces: LOW is the old
+look, MEDIUM the default, HIGH and ULTRA are for strong cards. If the game runs
+too slowly it goes down a step and says so; LOWER IF SLOW turns that off.
+`cargo run --release -- --benchmark` measures every step on your machine in
+about a minute and writes `benchmark.txt`. The website keeps the old look.
+[More on the light](docs/LIGHT.md), [other maps](docs/pr/light-maps.jpg).
+
+**VSYNC** (ON by default) shows each frame with a refresh of the screen: no
+tearing, less heat, and never more frames than the screen has. OFF shows what
+your computer can really do, up to MAX FPS, and may tear. It works at once.
+Under Wayland the desktop may hold the screen's rate anyway, mainly in full
+screen with NVIDIA drivers before 545. On the website the browser decides.
+[Picture](docs/pr/vsync.jpg).
 
 VIDEO SETTINGS has presets and separate rows, so you can trade looks for frame
 rate one thing at a time. The nature rows are:
@@ -438,10 +502,10 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_SHOT_ON_FINISH=<path>` — capture the finish frame.
 - `TRYP_WARP=<s>` — force finished with race_t = s (medal ladder checks).
 - `TRYP_GATESHOT=<i>` — park in front of gate i for shape verification.
-- `TRYP_NOVSYNC=1` — uncapped frame rate.
+- `TRYP_NOVSYNC=1` — never wait for the screen, whatever VSYNC says.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
-- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json`.
+- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json` (none at present).
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
@@ -592,8 +656,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   Twelve worlds now place landmark kits built from those names - Alizol tank
   yard + warehouse, CementFactory silos + kiln stack, IronMine headframe + pit
   rim, Rudersdorf village + church, Stadium floodlights + goal + wood fence,
-  Forges furnaces + vault, OderTwins twin stacks + bridge,
-  MegaBando cages + stalls, ChinaRace arch bridge, Luminy pool.
+  Forges furnaces + vault,
+  MegaBando cages + stalls, ChinaRace arch bridge.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
   alpha-blended billboards at altitude that drift with the WIND preset
   direction, wrap around the camera (parallax) and fade out between the
@@ -625,8 +689,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Real-location signatures on the freestyle side: each freestyle world
   carries one recognisable landmark on top of its family kit - Paris
   Eiffel Tower, SanCarlo harbour with yachts and
-  casino, WinterMood ski jump, AlpineRide rock castle, DesertLostTemple
-  ruined colonnade, QuarryValley crane.
+  casino, WinterMood ski jump, DesertLostTemple ruined colonnade.
 - Horizon rings are per-world now: every map used to end in the same
   96 m cliff step. build_terrain picks a ring profile per world family -
   cities a low haze rim, deserts smooth dunes, stadium a smooth bowl,
@@ -706,11 +769,10 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   test fly) persisted to custom_course.json. PR #47.
 - Map porting (per-world real terrain): the fp16-plane heightmap extractor
   (`tools/rar-extract/heightmap.mjs`, validated against the quarry plane) now
-  feeds ChinaRace (L_HuiyangSCE ubulk, 512x512 at offset 720896) and Luminy
-  (L_Luminy ubulk, 256x256 at offset 9132032) from `data/chinacourse_height.f32`
-  and `data/luminy_height.f32`; `real_height` generalised to
+  feeds ChinaRace (L_HuiyangSCE ubulk, 512x512 at offset 720896) from
+  `data/chinacourse_height.f32`; `real_height` generalised to
   `sample_height(grid, w, x, sz)` and `Palette.height` selects the plane.
-  IronMine / MegaBando / CementFactory / OderTwins ubulks scanned
+  IronMine / MegaBando / CementFactory ubulks scanned
   dead (no smooth fp16 plane: rowdiff 0.00, p8 = p80 = 0) and stay procedural. Both worlds verified in shotbox with their own hill
   silhouettes.
 - Per-world ground surfaces: every world now renders a real BaseColor
@@ -1268,11 +1330,10 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | world | tile (m) | texels/m | texture shows |
   |---|---|---|---|
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
-  | Forges, OderTwins, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
-  | AlpineRide, Stadium, Luminy, MegaBando | 6 | 85 | grass / dirt fields |
+  | Forges, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
+  | Stadium, MegaBando | 6 | 85 | grass / dirt fields |
   | CementFactory | 8 | 64 | asphalt, concrete slabs |
   | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
-  | QuarryValley | 12 | 43 | blasted rock floor, 1-3 m fractures |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
   | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |
   | fallback grass/snow | 8 | 32 (256 px) | |
@@ -1283,7 +1344,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Open: a screenshot-measured calibration needs original-game captures
   (3 distances per world). Drop them in the repo and the table can be
   refined. Texture problems seen while checking: `ground_alizol.png` is a
-  foliage card atlas, and forges / odertwins / cement show
+  foliage card atlas, and forges / cement show
   smeared mirrored bands (2:1 sources squeezed to 512x512), which read as
   streaks at grazing angles.
 
@@ -1325,6 +1386,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   matrix only. Chase cam shows it; FPV hides it as before.
 
 ## Round 27 - gate and terrain collisions, crash + respawn (issue #14)
+
+(The respawn below is AFTER A CRASH: QUICK today, see [After a crash](#after-a-crash).)
 
 - `Gate::bars()` gives the solid frame as segments, matching what is
   drawn: two posts + top bar (or the triangle's three sides) plus the
@@ -1735,15 +1798,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Each boat trails a wake: a strip of quads along the last 5 s of its path, bright at the stern and widening and fading back into the water colour.
 - Purely decorative: there's no collision, and they're frustum-culled.
 - Test: boats stay inside the slab, move slowly and face their direction of travel. The wake fades from bright to water colour.
-
-## Round 70: level crossing with a passing train (#109)
-
-- In OderTwins (and the old Rudersdorf), a railway crosses the race line at right angles. It sits halfway along the leg a third of the way through the course. The 720 m track follows the ground and has a ballast bed, sleepers and two rails, all in one mesh.
-- Every 40 s a train passes at 30 m/s. It has a red locomotive with a cab, a window and a yellow nose, plus three green freight wagons.
-- Warning first: about 6 s before the train reaches the crossing, red lamps flash at 1.5 Hz and the striped barrier arms swing down across the course over 3 s. They lift again over 3 s once the train has cleared.
-- Purely visual: there's no collision, and the drone can fly through the train.
-- Hook: TRYP_TRAIN_T=<s> pins the train clock for headless shots. The log line `rail: crossing at ...` gives the spot.
-- Test: one train per period, arms fully down when the train arrives, lamps flashing beforehand, the crossing open and dark otherwise, the track at right angles to the leg, and the track mesh fits u16.
 
 ## Round 72: living forests (#215)
 

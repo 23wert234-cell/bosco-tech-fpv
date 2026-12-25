@@ -6,7 +6,11 @@ use macroquad::prelude::*;
 use std::cell::RefCell;
 
 /// What a tap asked for. Taps that only stand for a key arrive as that key.
+/// Only the wasm build constructs these (the page's messages arrive there
+/// and nowhere else), so the plain-bin compile the integration tests force
+/// calls them dead; they stay.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[allow(dead_code)]
 pub enum Act {
     #[default]
     None,
@@ -19,6 +23,9 @@ pub enum Act {
 }
 
 impl Act {
+    /// Wasm-only caller: the page's tap messages. Dead in the plain-bin
+    /// compile on purpose, see the enum above.
+    #[allow(dead_code)]
     pub fn read(s: &str) -> Act {
         let (what, rest) = s.split_once(' ').unwrap_or((s, ""));
         let (n, text) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -45,6 +52,8 @@ pub struct State {
     pub glass: bool,
     /// a finger is on the trigger
     pub fire: bool,
+    /// a finger is on START, the way back after a crash
+    pub back: bool,
     /// the controller that was flying has gone
     pub lost: bool,
     /// what the sticks and buttons leave free at the bottom: left, right,
@@ -82,6 +91,10 @@ pub fn glass() -> bool {
 
 pub fn fire() -> bool {
     NOW.with_borrow(|s| s.fire)
+}
+
+pub fn back() -> bool {
+    NOW.with_borrow(|s| s.back)
 }
 
 pub fn lost_pad() -> bool {

@@ -384,12 +384,11 @@ impl PipelineExt {
 }
 
 struct PipelinesStorage {
-    pipelines: [Option<PipelineExt>; Self::MAX_PIPELINES],
-    pipelines_amount: usize,
+    // (a deleted one leaves a gap for the next)
+    pipelines: Vec<Option<PipelineExt>>,
 }
 
 impl PipelinesStorage {
-    const MAX_PIPELINES: usize = 32;
     const TRIANGLES_PIPELINE: GlPipeline = GlPipeline(0);
     const LINES_PIPELINE: GlPipeline = GlPipeline(1);
     const TRIANGLES_DEPTH_PIPELINE: GlPipeline = GlPipeline(2);
@@ -421,8 +420,7 @@ impl PipelinesStorage {
         };
 
         let mut storage = PipelinesStorage {
-            pipelines: Default::default(),
-            pipelines_amount: 0,
+            pipelines: Vec::new(),
         };
 
         let triangles_pipeline = storage.make_pipeline(
@@ -435,6 +433,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(triangles_pipeline, Self::TRIANGLES_PIPELINE);
 
@@ -448,6 +447,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(lines_pipeline, Self::LINES_PIPELINE);
 
@@ -463,6 +463,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(triangles_depth_pipeline, Self::TRIANGLES_DEPTH_PIPELINE);
 
@@ -478,6 +479,7 @@ impl PipelinesStorage {
             false,
             vec![],
             vec![],
+            false,
         );
         assert_eq!(lines_depth_pipeline, Self::LINES_DEPTH_PIPELINE);
 
@@ -492,6 +494,7 @@ impl PipelinesStorage {
         wants_screen_texture: bool,
         mut uniforms: Vec<UniformDesc>,
         textures: Vec<String>,
+        small_vertices: bool,
     ) -> GlPipeline {
         let pipeline = ctx.new_pipeline(
             &[BufferLayout::default()],
@@ -499,17 +502,16 @@ impl PipelinesStorage {
                 VertexAttribute::new("position", VertexFormat::Float3),
                 VertexAttribute::new("texcoord", VertexFormat::Float2),
                 VertexAttribute::new("color0", VertexFormat::Byte4),
-                VertexAttribute::new("normal", VertexFormat::Float4),
+                VertexAttribute::new("normal", if small_vertices { VertexFormat::Byte4 } else { VertexFormat::Float4 }),
             ],
             shader,
             params,
         );
 
-        let id = self
-            .pipelines
-            .iter()
-            .position(|p| p.is_none())
-            .unwrap_or_else(|| panic!("Pipelines amount exceeded"));
+        let id = self.pipelines.iter().position(|p| p.is_none()).unwrap_or_else(|| {
+            self.pipelines.push(None);
+            self.pipelines.len() - 1
+        });
 
         let mut max_offset = 0;
 
@@ -542,7 +544,6 @@ impl PipelinesStorage {
             textures,
             textures_data: BTreeMap::new(),
         });
-        self.pipelines_amount += 1;
 
         GlPipeline(id)
     }
@@ -566,27 +567,97 @@ impl PipelinesStorage {
 }
 
 /// Batches on loan to the render thread. Their memory is reused as soon as
-/// the upload is done.
-struct StreamPool<T>(Vec<std::sync::Arc<Vec<T>>>);
+/// the upload is done. Small batches travel in small vectors, so that not
+/// every vector grows to the size of the largest batch there ever was.
+struct StreamPool<T> {
+    /// and how many batches ago it was last needed
+    lent: Vec<(std::sync::Arc<Vec<T>>, u32)>,
+    /// for so many batches the vector being filled has been far too large
+    roomy: u32,
+}
 
-impl<T> StreamPool<T> {
+/// After so many batches (a few seconds) unused memory is given back.
+const STREAM_IDLE: u32 = 2000;
+
+impl<T: Copy> StreamPool<T> {
+    const fn new() -> Self {
+        StreamPool { lent: Vec::new(), roomy: 0 }
+    }
+
+    fn too_large(room: usize, len: usize) -> bool {
+        room > len * 4 + 4096
+    }
+
     /// Hand out the contents of `batch` and leave an empty vector behind.
     fn share(&mut self, batch: &mut Vec<T>) -> std::sync::Arc<Vec<T>> {
-        let free = self.0.iter_mut().position(|a| std::sync::Arc::get_mut(a).is_some());
-        let mut shared = match free {
-            Some(i) => self.0.swap_remove(i),
-            None => Default::default(),
-        };
-        let data = std::sync::Arc::get_mut(&mut shared).unwrap();
+        use std::sync::Arc;
+        self.lent.retain_mut(|(a, idle)| {
+            *idle += 1;
+            *idle < STREAM_IDLE || Arc::get_mut(a).is_none()
+        });
+        let len = batch.len();
+        let small = Self::too_large(batch.capacity(), len);
+        // the tightest that holds a small one, the widest to go on with else
+        let free = self.lent.iter_mut().enumerate()
+            .filter_map(|(i, (a, _))| Arc::get_mut(a).map(|v| (i, v.capacity())))
+            .filter(|&(_, room)| !small || room >= len && !Self::too_large(room, len))
+            .min_by_key(|&(_, room)| if small { room } else { usize::MAX - room });
+        let mut shared = free.map_or_else(Default::default, |(i, _)| self.lent.swap_remove(i).0);
+        let data = Arc::get_mut(&mut shared).unwrap();
         data.clear();
-        std::mem::swap(data, batch);
-        self.0.push(shared.clone());
+        if small {
+            data.reserve(len.next_power_of_two());
+            data.extend_from_slice(batch);
+            batch.clear();
+            self.roomy += 1;
+            if self.roomy >= STREAM_IDLE {
+                *batch = Vec::new();
+                self.roomy = 0;
+            }
+        } else {
+            std::mem::swap(data, batch);
+            self.roomy = 0;
+        }
+        self.lent.push((shared.clone(), 0));
         shared
+    }
+}
+
+#[cfg(test)]
+mod stream_pool_tests {
+    use super::*;
+
+    /// Frames of one large batch and many small ones, two frames under way.
+    #[test]
+    fn only_large_batches_take_large_vectors_and_they_are_given_back() {
+        let (mut pool, mut batch) = (StreamPool::<u32>::new(), Vec::new());
+        let mut on_the_way = std::collections::VecDeque::new();
+        let mut frames = |n: usize, large: usize| {
+            for k in 0..n {
+                for i in 0..13 {
+                    let len = if i == k % 13 { large } else { 60 + i * 40 };
+                    batch.extend((0..len as u32).map(|x| x ^ i as u32));
+                    let a = pool.share(&mut batch);
+                    assert!(batch.is_empty() && a.len() == len && a.iter().enumerate().all(|(x, v)| *v == x as u32 ^ i as u32));
+                    on_the_way.push_back(a);
+                    if on_the_way.len() > 26 {
+                        on_the_way.pop_front();
+                    }
+                }
+            }
+            batch.capacity() + pool.lent.iter().map(|l| l.0.capacity()).sum::<usize>()
+        };
+        let held = frames(400, 100_000);
+        assert!(held < 100_000 * 2 * 5, "{held}");
+        let held = frames(400, 500);
+        assert!(held < 100_000, "{held}");
     }
 }
 
 pub struct QuadGl {
     pipelines: PipelinesStorage,
+    /// by their source and what they read
+    programs: std::collections::HashMap<String, miniquad::ShaderId>,
 
     draw_calls: Vec<DrawCall>,
     bindings: Option<Bindings>,
@@ -616,6 +687,7 @@ impl QuadGl {
         let white_texture = ctx.new_texture_from_rgba8(1, 1, &[255, 255, 255, 255]);
 
         QuadGl {
+            programs: Default::default(),
             pipelines: PipelinesStorage::new(ctx),
             state: GlState {
                 clip: None,
@@ -641,8 +713,8 @@ impl QuadGl {
             white_texture,
             batch_vertex_buffer: Vec::new(),
             batch_index_buffer: Vec::new(),
-            vertex_pool: StreamPool(Vec::new()),
-            index_pool: StreamPool(Vec::new()),
+            vertex_pool: StreamPool::new(),
+            index_pool: StreamPool::new(),
             max_vertices,
             max_indices,
         }
@@ -655,6 +727,7 @@ impl QuadGl {
         params: PipelineParams,
         uniforms: Vec<UniformDesc>,
         textures: Vec<String>,
+        small_vertices: bool,
     ) -> Result<GlPipeline, Error> {
         let mut shader_meta: ShaderMeta = shader::meta();
 
@@ -676,12 +749,25 @@ impl QuadGl {
             shader_meta.images.push(texture.clone());
         }
 
-        let source = match shader {
-            ShaderSource::Glsl { fragment, .. } => fragment,
-            ShaderSource::Msl { program } => program,
+        let (vertex, source) = match shader {
+            ShaderSource::Glsl { vertex, fragment } => (vertex, fragment),
+            ShaderSource::Msl { program } => ("", program),
         };
         let wants_screen_texture = source.contains("_ScreenTexture");
-        let shader = ctx.new_shader(shader, shader_meta)?;
+        // the same program is compiled once, however many materials use it
+        // (nothing here ever deletes one)
+        let mut key = format!("{vertex}\0{source}\0{textures:?}");
+        for u in &uniforms {
+            key += &format!("\0{} {:?} {}", u.name, u.uniform_type, u.array_count);
+        }
+        let shader = match self.programs.get(&key) {
+            Some(s) => *s,
+            None => {
+                let s = ctx.new_shader(shader, shader_meta)?;
+                self.programs.insert(key, s);
+                s
+            }
+        };
         Ok(self.pipelines.make_pipeline(
             ctx,
             shader,
@@ -689,6 +775,7 @@ impl QuadGl {
             wants_screen_texture,
             uniforms,
             textures,
+            small_vertices,
         ))
     }
 

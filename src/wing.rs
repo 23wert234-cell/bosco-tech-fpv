@@ -750,6 +750,8 @@ fn touch_ground(d: &mut Drone, s: &WingSpec, terr: &Terrain, h: f32) {
     {
         let q = d.pos + d.rot * p;
         let pen = terr.floor(q) - q.y;
+        // open ground rises towards the aircraft as steeply as it lies
+        let step = if pen >= step { step + (v * h + 0.05) * places::grade(q.x, q.z) } else { step };
         if pen > 0.0 && pen < step {
             hit[k] = true;
             up = up.max(pen);
@@ -829,6 +831,12 @@ fn wreck(d: &mut Drone, dt: f32, terr: &Terrain) {
     }
     d.wing.air = d.vel.length();
     d.wing.stall = 0.0;
+}
+
+/// Back on the launcher after a crash, until the throttle has been down.
+pub fn wait_for_launch(d: &mut Drone, vs: f32) {
+    d.wing = State { vs, wait: true, prev: d.pos, ..State::default() };
+    (d.ail, d.elev, d.rud) = (0.0, 0.0, 0.0);
 }
 
 /// After a crash: back in the air in the last gate at flying speed, turned
@@ -1324,8 +1332,9 @@ pub(crate) mod tests {
     /// A quad flight through gates, wind, ground and a wall, as numbers.
     fn quad_flight(class: usize, dt: f32) -> [f32; 10] {
         set_active_map_bounds(-1000.0, -1430.0, 2000.0, 2000.0);
-        let pal = palette_for("QuarryValley");
-        let mut gates = build_gates(pal.seed, true, &pal.course);
+        // (the course this was recorded on)
+        let course = CourseProfile { family: 1, amp: 34.0, freq: 0.32, spacing: 30.0, y_base: 4.0, y_var: 3.0, corridor: 80.0, rough: 1.0, pit: 1.0 };
+        let mut gates = build_gates(course_seed("QuarryValley", ""), &course);
         let t = Terrain { h: (0..161 * 161).map(|i| ((i % 161) as f32 * 0.7).sin() * 2.0 - 2.0).collect() };
         let mut d = Drone::new();
         d.on_pad = false;
@@ -1844,7 +1853,7 @@ pub(crate) mod tests {
         let mut gates = if pal.open {
             Vec::new()
         } else {
-            build_gates_for_course(name, course, pal.seed, course == "QuarryMaster", &pal.course)
+            build_gates_for_course(name, course, pal.seed, &pal.course)
         };
         for g in gates.iter_mut() {
             g.c.y += island_dome(name, g.c.x, g.c.z);
@@ -1947,7 +1956,7 @@ pub(crate) mod tests {
 
     #[test]
     fn autopilot_completes_open_courses() {
-        for (w, c) in [("QuarryValley", "StarterSlope"), ("DesertLostTemple", "EasySpeedTest"), ("WinterMood", "ArcticRun"), ("AlpineRide", "StartingLine")] {
+        for (w, c) in [("DesertLostTemple", "EasySpeedTest"), ("WinterMood", "ArcticRun")] {
             for r in fly_course(w, c, 200.0, demo) {
                 println!("{w}/{c} class {}: {:.1} s, {} crashes", r.d.class, r.d.race_t, r.d.crashes);
                 assert!(r.d.finished && r.d.crashes <= 1, "{w}/{c} class {}: gate {} after {:.0} s, {} crashes", r.d.class, r.d.next, r.time, r.d.crashes);
