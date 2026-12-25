@@ -16140,7 +16140,7 @@ async fn main() {
                         match row.as_str() {
                             "CUSTOM GAMES" => {
                                 shelf.open(1);
-                                (menu_sub, menu_sel) = (shelf::MAPS, 0);
+                                (menu_sub, menu_sel) = (shelf::MAPS, shelf.first());
                             }
                             "FREESTYLE" => {
                                 // freestyle side of the split: the spot

@@ -1381,7 +1381,16 @@ impl Edit {
 
     /// The picture of the map for the lists, from the frame just drawn.
     fn shoot(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
         let img = get_screen_data();
+        // (a browser gives nothing for a copy of the screen)
+        #[cfg(target_arch = "wasm32")]
+        let img = {
+            let got = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let to = got.clone();
+            crate::capture::read_window(move |i| *to.borrow_mut() = Some(i));
+            got.take().unwrap_or(Image::empty())
+        };
         let (w, h) = (img.width as usize, img.height as usize);
         let mut px = Vec::with_capacity(img.bytes.len());
         for row in img.bytes.chunks_exact(w * 4).rev() {

@@ -134,6 +134,11 @@ impl Shelf {
         }
     }
 
+    /// The row of the list that is picked first: a game to play, or NEW MAP.
+    pub fn first(&self) -> usize {
+        if self.tab == 1 { Self::head().len() } else { 0 }
+    }
+
     pub fn say(&mut self, s: impl Into<String>) {
         self.note = (s.into(), 7.0);
     }
@@ -408,11 +413,11 @@ impl Shelf {
                 match r {
                     Ok((name, b)) => {
                         let a = self.guest(pack::read(&b), Some(&name));
-                        if a == Act::None { Act::Page(MAPS, 0) } else { a }
+                        if a == Act::None { Act::Page(MAPS, Self::builds() as usize) } else { a }
                     }
                     Err(t) => {
                         self.say(t);
-                        Act::Page(MAPS, 0)
+                        Act::Page(MAPS, Self::builds() as usize)
                     }
                 }
             }
