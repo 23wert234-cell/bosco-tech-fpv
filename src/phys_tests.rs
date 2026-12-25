@@ -4,12 +4,12 @@
 use super::*;
 
 pub(crate) struct World {
-    gates: Vec<Gate>,
+    pub(crate) gates: Vec<Gate>,
     pub(crate) terr: Terrain,
     pub(crate) lm: Vec<Landmark>,
     pub(crate) structs: Vec<Prop>,
     pub(crate) obs: Vec<Obstacle>,
-    water: Vec<WaterRect>,
+    pub(crate) water: Vec<WaterRect>,
     kind: WorldKind,
 }
 
@@ -61,6 +61,8 @@ pub(crate) struct Sim {
     time: f32,
     was_wet: bool,
     pub(crate) block_from: Vec3,
+    /// where it was a frame before it was put somewhere else, and in water
+    pub(crate) left: Option<(Vec3, bool)>,
     near: near::Near,
     spent: std::time::Duration,
 }
@@ -70,7 +72,7 @@ impl Sim {
         let mut d = Drone::new();
         d.class = class;
         place_on_pad(&mut d, &w.terr);
-        Sim { block_from: d.pos, d, time: 0.0, was_wet: false, near: Default::default(), spent: Default::default() }
+        Sim { block_from: d.pos, d, time: 0.0, was_wet: false, left: None, near: Default::default(), spent: Default::default() }
     }
 
     /// The countdown.
@@ -93,7 +95,11 @@ impl Sim {
             wing::prepare(d, &wing::Scene { gates: &w.gates, terr: &w.terr, landmarks: &w.lm, structs: &w.structs, obstacles: &w.obs });
         }
         d.feel(dt, self.near.boxes.iter().copied(), &w.water, std::iter::empty());
+        let was = (d.pos, d.drowned);
         d.update(dt, p, r, y, t, wind, rate, &mut w.gates, &w.terr, true, spec);
+        if d.ev_respawn {
+            self.left = Some(was);
+        }
         d.racing |= d.next > 0;
         let wet = if self.was_wet {
             water_surface(&w.water, d.pos).is_some_and(|top| d.pos.y < top)
@@ -518,8 +524,39 @@ fn the_same_sticks_fly_the_same_way_at_every_frame_rate() {
             d.pos
         };
         let fine = run(1920.0);
-        for hz in RATES {
+        // (without VSYNC it can be many hundred)
+        for hz in RATES.into_iter().chain([500.0, 1000.0, 3000.0]) {
             assert!(run(hz).distance(fine) < 0.35, "class {c} at {hz} fps: {} m off", run(hz).distance(fine));
+        }
+    }
+}
+
+/// Without VSYNC no frame is as long as the one before.
+#[test]
+fn a_changing_frame_rate_flies_the_same_way() {
+    let t = flat();
+    for c in 0..FIRST_WING {
+        let run = |rates: &[f32]| {
+            let mut d = quad(c, 100.0, 0.5);
+            d.rpm = RPM_IDLE;
+            let (mut at, mut i) = (0.0f64, 0);
+            while at < 6.0 {
+                d.soc = 1.0;
+                d.batt_mah = 1e9;
+                // (the sticks move twice a second, always at the same moment)
+                let k = (at * 2.0 + 1e-6) as i32;
+                let dt = (1.0 / rates[i % rates.len()] as f64).min((k + 1) as f64 / 2.0 - at).max(1e-5);
+                d.acro = k < 6;
+                let [p, r, th] = [[-0.2, 0.0, 0.1][(k % 3) as usize], [0.3, -0.3][(k % 2) as usize], if k % 4 == 0 { 0.8 } else { 0.55 }];
+                d.update(dt as f32, p, r, 0.2, th, 1.0, [1.0; 3], &mut [], &t, true, DRONE_SPECS[c]);
+                (at, i) = (at + dt, i + 1);
+            }
+            d.pos
+        };
+        let fine = run(&[1920.0]);
+        for rates in [&[700.0f32, 90.0, 1500.0, 45.0, 300.0][..], &[60.0, 900.0], &[2500.0, 2500.0, 2500.0, 30.0]] {
+            let off = run(rates).distance(fine);
+            assert!(off < 0.35, "class {c} at {rates:?} fps: {off} m off");
         }
     }
 }

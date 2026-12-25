@@ -12,7 +12,7 @@
     // of the sun through
     float nl = dot(N, sdir);
     vec3 at = wpos + sdir * 0.55;
-    float sun = mix(0.22 - 0.14 * LtLow, 1.0 - 0.42 * LtLow, LtLevel < 1.5 ? lt_sun1(at) : lt_sun(at, sdir));
+    float sun = mix(0.22 - 0.14 * LtLow, 1.0 - 0.42 * LtLow, LtLevel < 1.5 || LtLevel < 2.5 && d > 20.0 ? lt_sun1(at) : lt_sun(at, sdir));
     float wrap = clamp(nl * 0.62 + 0.38, 0.0, 1.0);
     // blades shade each other: no brighter than the ground between them
     if (grass) wrap = 0.15 + 0.68 * max(nl, 0.0);

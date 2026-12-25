@@ -144,6 +144,8 @@ float lt_sun1(vec3 P) {
     }
     return lt_tap(vec3((q - c.yz) * c.x * 0.25 + 0.25 + tile, c.w - dot(P, LtDir) * LtV[8].w));
 }
+// how far HIGH draws the finest things, in metres; ULTRA goes on to the end
+float lt_far = 80.0;
 // how much of the sky a point sees, from heights seen from above
 float lt_open(vec3 P, vec3 N) {
     vec4 t = LtV[12];
@@ -161,6 +163,18 @@ float lt_open(vec3 P, vec3 N) {
         float one = LT_UP(0.9, 0.6, 0.8);
         if (distance(P, LtEye) < 25.0) one = 0.5 * (one + LT_UP(-0.9, -0.6, 0.8));
         return mix(one, 1.0, k);
+    }
+    if (LtLevel < 2.5) {
+        // two rings: what stands beside it, and what is around
+        float d = distance(P, LtEye);
+        k = max(k, smoothstep(lt_far * 0.6, lt_far, d));
+        if (k >= 1.0) return 1.0;
+        float o = LT_UP(2.1, 2.4, 2.6) + LT_UP(-2.4, 2.1, 2.6) + LT_UP(-2.1, -2.4, 2.6) + LT_UP(2.4, -2.1, 2.6);
+        // (from afar the closest ring is narrower than a dot of the heights)
+        float n = d < 40.0 ? LT_UP(0.9, 0.3, 0.7) + LT_UP(-0.3, 0.9, 0.7) + LT_UP(-0.9, -0.3, 0.7) + LT_UP(0.3, -0.9, 0.7) : o;
+        float w = d < 40.0 ? LT_UP(7.5, -1.5, 6.5) + LT_UP(-7.5, 1.5, 6.5) : o * 0.5;
+        o = (n * 1.2 + o + w * 2.0) / 12.8;
+        return mix(o, 1.0, k);
     }
     float o = LT_UP(0.0, 0.0, 0.4) * 0.8;
     o += LT_UP(0.9, 0.3, 0.7) + LT_UP(-0.3, 0.9, 0.7) + LT_UP(-0.9, -0.3, 0.7) + LT_UP(0.3, -0.9, 0.7);
@@ -185,7 +199,7 @@ vec3 lt_mirror(vec3 r, float rough, float open) {
         float f = a.x > a.y ? (r.x > 0.0 ? r.z / m * 0.5 + 0.5 : 2.5 - r.z / m * 0.5) : (r.z > 0.0 ? 1.5 - r.x / m * 0.5 : 3.5 + r.x / m * 0.5);
         if (abs(v) < 1.0) {
             vec4 e = textureLod(LtEnv, vec2(f * 0.25, v * 0.5 + 0.5), rough * 6.0);
-            c = mix(c, e.rgb * e.rgb * 4.0 / max(e.a, 0.05), e.a * smoothstep(1.0, 0.8, v) * smoothstep(-0.22, -0.04, v));
+            c = mix(c, e.rgb * e.rgb * 4.0 / max(e.a, 0.05), e.a * (1.0 - smoothstep(0.8, 1.0, v)) * smoothstep(-0.22, -0.04, v));
         }
     }
     return c * mix(0.25, 1.0, open);
@@ -247,7 +261,22 @@ vec4 lt_leaves(sampler2D old, vec2 uv) {
 
 // how smooth rain makes the ground: paving shines, grass and earth do not
 float lt_soak = 0.16;
+// where water stands on it, 0 to 1
+float lt_pool = 1.0;
 //WEAR
+// how much sun a surface throws to the eye
+float lt_lobe(vec3 N, vec3 V, float rough, float f0, float nl, float nv) {
+    float a = max(rough * rough, 0.012);
+    vec3 H = normalize(LtDir - V);
+    float nh = max(dot(N, H), 0.0);
+    float dd = nh * nh * (a * a - 1.0) + 1.0;
+    float D = a * a / (dd * dd);
+    float vh = 0.25 / (mix(nl, 1.0, a) * mix(nv, 1.0, a) + 0.05);
+    float g = 1.0 - max(dot(H, -V), 0.0);
+    float g2 = g * g;
+    float fh = f0 + (1.0 - f0) * (g2 * g2 * g);
+    return min(D * vh * fh, 60.0) * nl;
+}
 // N0 is the face, N the same with its relief; V runs from the eye
 vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, float ao) {
     float up = 0.5 + 0.5 * N.y;
@@ -255,18 +284,20 @@ vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, 
     float nl = clamp(dot(N, LtDir), 0.0, 1.0);
     float face = smoothstep(0.0, 0.10, dot(N0, LtDir));
     float sun = 0.0;
-    float d = LtLevel < 1.5 ? distance(P, LtEye) : 0.0;
+    float d = LtLevel < 2.5 ? distance(P, LtEye) : 0.0;
+    float soft = LtLevel < 1.5 ? 12.0 : 40.0;
     if (nl * face > 0.0) {
         // the default step: further off a soft edge is narrower than a dot
-        if (d < 12.0) sun = lt_sun(P, N0) * face;
+        if (d < soft) sun = lt_sun(P, N0) * face;
         else {
             sun = lt_sun1(P + (N0 + LtDir) * (0.10 + d * 0.005)) * face;
-            if (d < 60.0) sun *= lt_flyers(P);
+            if (d < 60.0 || LtLevel > 1.5) sun *= lt_flyers(P);
         }
     }
     if (LtWet > 0.0 && N0.y > 0.6) {
-        alb *= 1.0 - 0.42 * LtWet;
-        rough = mix(rough, lt_soak, LtWet * 0.8);
+        // (grass drinks it, stone turns dark)
+        alb *= 1.0 - (lt_soak > 0.5 ? 0.26 : 0.30 + 0.12 * lt_pool) * LtWet;
+        rough = mix(rough, lt_soak, LtWet * (0.45 + 0.35 * lt_pool));
     }
     // light from the sky, more from its brighter side, and what the ground
     // and the walls around throw back
@@ -278,19 +309,10 @@ vec3 lt_shade(vec3 alb, vec3 N0, vec3 N, vec3 P, vec3 V, float rough, float f0, 
     // the shine: sun as a lobe, the rest as a mirror
     float nv = clamp(-dot(N, V), 0.02, 1.0);
     if (sun > 0.0 && (LtLevel > 1.5 || rough < (d < 50.0 ? 0.8 : 0.5))) {
-        float a = max(rough * rough, 0.012);
-        vec3 H = normalize(LtDir - V);
-        float nh = max(dot(N, H), 0.0);
-        float dd = nh * nh * (a * a - 1.0) + 1.0;
-        float D = a * a / (dd * dd);
-        float vh = 0.25 / (mix(nl, 1.0, a) * mix(nv, 1.0, a) + 0.05);
-        float g = 1.0 - max(dot(H, -V), 0.0);
-        float g2 = g * g;
-        float fh = f0 + (1.0 - f0) * (g2 * g2 * g);
-        c += LtSun * (min(D * vh * fh, 60.0) * nl * sun);
+        c += LtSun * (lt_lobe(N, V, rough, f0, nl, nv) * sun);
     }
     if (rough < 0.73) {
-        float k = smoothstep(0.75, 0.45, rough);
+        float k = (1.0 - smoothstep(0.45, 0.75, rough));
         float g = 1.0 - nv;
         float g2 = g * g;
         float fr = f0 + (max(1.0 - rough, f0) - f0) * (g2 * g2 * g);

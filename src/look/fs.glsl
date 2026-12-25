@@ -9,8 +9,10 @@ uniform sampler2D Texture;
 #if !defined(GROUND) && !defined(FARGROUND)
 uniform sampler2D Nrm;
 #endif
+#ifndef LIT
 // depth of what the sun sees: two dots beside each other in rg and ba
 uniform sampler2D Shade;
+#endif
 uniform vec3 CamPos;
 uniform vec3 FogColor;
 uniform vec2 FogRange;
@@ -34,9 +36,12 @@ uniform vec4 Cfg;
 uniform vec4 P1;
 uniform vec4 P2;
 #define DUST P2.x
+#ifndef RAIN
+#define RAIN 0.0
+#endif
 #define BUMP P2.y
 #define REFL P2.z
-// P2.w: how soft the stripes of rain are
+// P2.w: how much lt_wear adds
 #ifdef GROUND
 #define HUE P1.rgb
 #else
@@ -59,7 +64,9 @@ uniform vec4 Area;
 uniform vec4 Mean;
 #endif
 
-#ifdef RICH
+// (with the light of light.rs, LIT, everything from `face` on is another, see
+// light/look.glsl)
+#if defined(RICH) && !defined(LIT)
 // what stands around the yard, four sides of a box beside each other, sharp
 // and below it soft (tools/look_env.py)
 uniform sampler2D Env;
@@ -76,6 +83,7 @@ vec3 around(vec3 R, float soft) {
 }
 #endif
 
+#ifndef LIT
 #if defined(SOFT) && !defined(FLAT)
 // how much of the sun's disc is seen: the higher above what throws the
 // shadow, the softer its edge
@@ -115,7 +123,7 @@ float sunlit(vec3 p, vec3 N) {
     vec2 px = vec2(1.0, 0.5) / Cfg.z;
     float low = 0.0;
     // (nor does it reach further along the light than its numbers do)
-    if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0 || z < 1.0) {
+    if (z < 1.0 || min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) {
         p += N * slant * (0.5 / SunF.x - 1.0);
         g = vec2(dot(p, SunS.xyz) + SunS.w, dot(p, SunT.xyz) + SunT.w);
         z = dot(p, SunD.xyz) + SunD.w;
@@ -158,6 +166,7 @@ float sunlit(vec3 p, vec3 N) {
     return hard;
 #endif
 }
+#endif
 
 vec3 lin(vec3 c) { return c * c; }
 
@@ -218,7 +227,7 @@ void main() {
     // rain runs down in stripes, dust of the yard splashes up
 #ifndef LOW
     vec4 run = vec4(0.0);
-    if (STREAK > 0.0) run = texture2D(Nrm, vec2(uv.x * 0.31, uv.y * 0.017 + 0.4), P2.w);
+    if (STREAK > 0.0) run = texture2D(Nrm, vec2(uv.x * 0.31, uv.y * 0.017 + 0.4), RAIN);
 #endif
     float wall = 1.0 - smoothstep(0.35, 0.7, abs(N.y));
 #ifdef LOW
@@ -227,7 +236,15 @@ void main() {
     float dirt = smoothstep(RUN, RUN + 0.16, run.b + (big.b - 0.6) * 0.5) * STREAK * wall;
 #endif
     c *= mix(vec3(1.0), vec3(0.36, 0.30, 0.23), dirt);
+#if defined(LIT) && defined(WEAR)
+    // rain dries in large spots, most on roofs
+    c *= 1.0 + (big.b - 0.6) * mix(0.30, 1.0, smoothstep(0.5, 0.9, N.y));
+#endif
     float dust = exp(-max(foot, 0.0) * 1.1) * (0.45 + 0.75 * big.b) * wall;
+#if defined(LIT) && defined(WEAR)
+    // near by lt_wear sees to it
+    dust *= mix(1.0, smoothstep(0.5, 1.0, d / (LtLevel < 1.5 ? 45.0 : 130.0)), min(P2.w, 1.0));
+#endif
     // what lies flat collects it
     dust = max(dust, smoothstep(0.7, 0.95, N.y) * (0.25 + 0.5 * big.b));
     c = mix(c, vec3(0.255, 0.215, 0.165) * (0.7 + 0.5 * n.b), clamp(dust * DUST, 0.0, 0.85));

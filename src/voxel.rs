@@ -887,6 +887,8 @@ pub async fn prepare(field: &mut Field) {
 /// Build the world for a course and make it the active one. The gates are
 /// set down on the land; returns the start pad and its yaw.
 pub fn enter(gates: &mut [Gate]) -> (Terrain, Vec3, f32) {
+    // two maps at once would be drawn into each other
+    crate::places::leave();
     let t0 = std::time::Instant::now();
     set_active_map_bounds(OX as f32, OZ as f32, W as f32, D as f32);
     #[cfg(target_arch = "wasm32")]

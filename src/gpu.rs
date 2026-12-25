@@ -9,12 +9,20 @@ use std::sync::OnceLock;
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 static CARD: OnceLock<String> = OnceLock::new();
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+static FULL: OnceLock<String> = OnceLock::new();
 
 /// The card (or software) that draws, for menus and reports: "NVIDIA GeForce
 /// GTX 1050". Empty before the window is up, and in a browser.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn card() -> &'static str {
     CARD.get().map_or("", |s| s)
+}
+
+/// The same with everything the driver says, for benchmark.txt.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub fn card_in_full() -> &'static str {
+    FULL.get().map_or("", |s| s)
 }
 
 /// First thing with a window: the choice was good. Asks for the name.
@@ -28,6 +36,7 @@ pub fn up() {
             if !s.is_null() {
                 let s = unsafe { std::ffi::CStr::from_ptr(s as *const _) }.to_string_lossy();
                 let _ = CARD.set(short(&s));
+                let _ = FULL.set(crate::version::clean(&s, 400));
             }
         }));
         gl.quad_context.finish_gl();

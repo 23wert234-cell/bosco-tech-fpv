@@ -5,6 +5,8 @@
 mod garden;
 #[path = "campus/halls.rs"]
 mod halls;
+#[path = "campus/store.rs"]
+mod store;
 #[path = "campus/street.rs"]
 mod street;
 
@@ -306,6 +308,7 @@ pub(super) fn triangles(p: &[Vec2]) -> Vec<[usize; 3]> {
 
 /// A closed body on an outline that `ring` turned. Walls get their colour in
 /// uv.x and the height above `foot` in uv.y, `style` hundreds added.
+#[inline(never)]
 fn prism(b: &mut Build, p: &[Vec2], (lo, hi): (f32, f32), wall: (Mat, [f32; 3], f32, f32), top: [f32; 3]) {
     if p.len() < 3 {
         return;
@@ -382,11 +385,13 @@ fn flat(d: Vec2) -> Vec3 {
 }
 
 /// A box: middle of the foot, half axes on the ground, height.
+#[inline(never)]
 fn boxed(b: &mut Build, c: Vec3, u: Vec2, w: f32, h: f32, col: [f32; 3]) {
     let side = vec2(-u.y, u.x).normalize_or_zero() * w;
     b.block(c, flat(u), flat(side), h, Mat::Paint, paint(col));
 }
 
+#[inline(never)]
 fn post(b: &mut Build, at: Vec3, r: f32, h: f32, col: [f32; 3]) {
     boxed(b, at - Vec3::Y * 0.4, vec2(r, 0.0), r, h + 0.4, col);
 }
@@ -434,6 +439,7 @@ fn fence(b: &mut Build, line: &[Vec2], ground: &dyn Fn(f32, f32) -> f32, h: f32,
 const CARS: [[f32; 3]; 9] = [[0.86, 0.87, 0.88], [0.86, 0.87, 0.88], [0.55, 0.57, 0.60], [0.10, 0.10, 0.12], [0.10, 0.10, 0.12], [0.30, 0.31, 0.34], [0.45, 0.07, 0.07], [0.09, 0.17, 0.36], [0.62, 0.56, 0.46]];
 
 /// A car on its wheels: it leans the way the ground under it does.
+#[inline(never)]
 fn car(b: &mut Build, at: Vec2, d: Vec2, seed: i32, ground: &dyn Fn(f32, f32) -> f32) {
     let r = |s: i32| hash3(seed, s, 77);
     let col = CARS[(r(1) * 8.99) as usize];
@@ -461,6 +467,7 @@ fn car(b: &mut Build, at: Vec2, d: Vec2, seed: i32, ground: &dyn Fn(f32, f32) ->
 }
 
 /// A flat strip on the ground: paint on asphalt.
+#[inline(never)]
 fn stripe(b: &mut Build, p: Vec2, q: Vec2, w: f32, y: &dyn Fn(f32, f32) -> f32, col: [f32; 3]) {
     let n = (p.distance(q) / 4.0).ceil().max(1.0) as usize;
     let d = (q - p).normalize_or_zero();
@@ -477,6 +484,7 @@ const LINE: [f32; 3] = [0.80, 0.80, 0.78];
 
 /// Parking bays: marks beside a line, `n` of them, `depth` long; returns the
 /// middle of every bay and which way a car stands in it.
+#[inline(never)]
 fn bays(b: &mut Build, from: Vec2, dir: Vec2, n: usize, depth: f32, y: &dyn Fn(f32, f32) -> f32) -> Vec<(Vec2, Vec2)> {
     let s = vec2(-dir.y, dir.x);
     for k in 0..=n {
@@ -726,11 +734,14 @@ pub fn plan() -> Plan {
         ground_paint.line(&[c - d, c + d], h[3] + 3.0, |_, c| c[0] = c[0].min(70));
     }
 
+    ground_paint.line(&[v(-254.0, -440.0), v(-254.0, -404.0)], 17.0, |_, c| *c = [0, 255]);
+
     let mut b = Build::default();
     let ground = |x: f32, z: f32| relief.drawn(x, z);
     let inner = |p: Vec2| p.abs().max_element() < REACH - 6.0;
     for s in &streets {
-        if s.p.iter().all(|p| inner(*p)) {
+        // (the drive over the lot of the corner shop is built with it)
+        if s.p.iter().all(|p| inner(*p)) || s.kind == 3 && s.p.iter().filter(|p| store::on_lot(**p)).count() > 2 {
             continue;
         }
         let c = match s.kind {
@@ -768,6 +779,9 @@ pub fn plan() -> Plan {
         lamp(&mut b, Vec3::new(q.x, ground(q.x, q.y), q.y), to - *q, 8.8, 2.2);
     }
     for (k, h) in houses.iter().enumerate() {
+        if store::on_lot(vec2(h[0], h[1])) {
+            continue;
+        }
         let r = |s: i32| hash3(k as i32, s, 23);
         let wall = [[0.86, 0.80, 0.68], [0.80, 0.71, 0.58], [0.88, 0.86, 0.80], [0.66, 0.68, 0.66], [0.78, 0.66, 0.56]][(r(1) * 4.99) as usize];
         let roof = seen(&roofs, k).unwrap_or(ROOFS[(r(2) * 4.99) as usize]);
@@ -784,6 +798,9 @@ pub fn plan() -> Plan {
     }
     for (k, h) in blocks.iter().enumerate() {
         let p: Vec<Vec2> = h[1..].chunks_exact(2).map(|c| vec2(c[0], c[1])).collect();
+        if store::chapel(p[0]) {
+            continue;
+        }
         let g: Vec<f32> = p.iter().map(|q| ground(q.x, q.y)).collect();
         let (lo, foot) = (g.iter().copied().fold(f32::MAX, f32::min), g.iter().sum::<f32>() / g.len() as f32);
         let r = hash3(k as i32, 4, 23);
@@ -802,6 +819,7 @@ pub fn plan() -> Plan {
         prism(&mut b, &p, (lo - 0.8, foot + h[0]), (if style == 0 { Mat::House } else { Mat::Front }, wall, foot, if style == 2 { PLAIN } else { GLASS }), roof);
     }
     school(&mut b, &j["campus"], &j["units"], &ground);
+    store::build(&mut b, &ground);
 
     // ---- cars along the streets, lamps ----
     let mut seed = 0;
@@ -838,6 +856,9 @@ pub fn plan() -> Plan {
         let (q, h, wide) = (vec2(t[0], t[1]), t[2].clamp(3.0, 28.0), t[3]);
         // the first of the big row leans: its trunk is where the photograph has it
         let q = if q.distance(ROW[0]) < 1.8 { ROW[0] } else if q.distance(FAR) < 2.0 { FAR } else { q };
+        if store::no_tree(q) {
+            continue;
+        }
         let r = hash3(k as i32, 1, 5);
         // tall with a small crown: a palm; wide or low: a leafy tree
         let slim = kinds.get(k) == Some(&b'2');
@@ -986,6 +1007,7 @@ fn bridge(b: &mut Build, p: &[Vec2], w: f32, ground: &dyn Fn(f32, f32) -> f32) {
 }
 
 /// A street lamp with its arm towards `to`.
+#[inline(never)]
 fn lamp(b: &mut Build, at: Vec3, to: Vec2, h: f32, arm: f32) {
     let grey = [0.46, 0.47, 0.48];
     post(b, at, 0.08, h, grey);
@@ -1609,7 +1631,10 @@ pub fn probes() -> (Vec<(Vec3, Vec3)>, Vec<Vec3>) {
             (p(47.4, 9.7, 31.8), p(53.8, 9.7, 19.4)),
             // under the bar of the north goal
             (p(-17.3, 10.8, -123.9), p(-11.3, 10.8, -135.4)),
+            // over the lot of the corner shop, and between the pumps
+            (p(-268.0, 17.6, -417.0), p(-237.0, 17.6, -417.0)),
+            (p(-256.0, 17.0, -415.0), p(-256.0, 17.0, -396.0)),
         ],
-        vec![p(20.0, 11.0, -15.0), p(85.0, 11.0, -140.0), p(130.0, 12.0, -131.0), p(188.0, 12.0, -100.0), p(56.0, 10.0, 66.0), p(98.0, 10.0, 98.0), p(98.0, 11.0, -92.0), p(160.0, 10.0, -21.0)],
+        vec![p(20.0, 11.0, -15.0), p(85.0, 11.0, -140.0), p(130.0, 12.0, -131.0), p(188.0, 12.0, -100.0), p(56.0, 10.0, 66.0), p(98.0, 10.0, 98.0), p(98.0, 11.0, -92.0), p(160.0, 10.0, -21.0), p(-244.0, 17.0, -435.0), p(-256.0, 19.6, -406.0)],
     )
 }

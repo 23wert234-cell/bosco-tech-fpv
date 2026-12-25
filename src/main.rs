@@ -5,6 +5,7 @@
 // battery sag, FPV camera, gates, HUD.
 use macroquad::prelude::*;
 use std::sync::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 #[cfg(target_arch = "wasm32")]
@@ -24,6 +25,7 @@ mod capture;
 #[cfg(target_arch = "wasm32")]
 #[path = "capture_web.rs"]
 mod capture;
+mod down;
 mod downwash;
 mod facade;
 mod flee;
@@ -31,8 +33,9 @@ mod flee;
 mod gallery;
 mod jpeg;
 mod light;
-mod look;
+mod meter;
 mod loadout;
+mod look;
 #[cfg(test)]
 mod solid_maps;
 mod local;
@@ -42,6 +45,7 @@ mod nature;
 mod gpu;
 mod near;
 mod net;
+mod pace;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod pads;
 mod placement;
@@ -49,6 +53,8 @@ mod places;
 mod pvp;
 mod sentry;
 mod touch;
+#[cfg(not(target_arch = "wasm32"))]
+mod tour;
 use places::solid;
 mod voxel;
 mod tuning;
@@ -467,11 +473,11 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF | places::QUARRY | places::ODER => {
+        "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF | places::ODER | places::QUARRY => {
             WorldKind::Industrial
         }
-        "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS => WorldKind::City,
-        "AlpineRide" | places::ALPINE | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
+        "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
+        places::ALPINE | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         "DesertLostTemple" | places::PETRA => WorldKind::Desert,
         places::ARENA => WorldKind::Stadium,
         _ => WorldKind::Rural,
@@ -498,12 +504,6 @@ fn course_profile(kind: WorldKind) -> CourseProfile {
 static CHINACOURSE_HEIGHT: &[u8] = include_bytes!("../data/chinacourse_height.f32");
 #[cfg(target_arch = "wasm32")]
 static CHINACOURSE_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("data/chinacourse_height.f32"));
-/// Luminy (L_Luminy) landscape: 256x256 f32 metres, fp16 plane at ubulk
-/// offset 9132032.
-#[cfg(not(target_arch = "wasm32"))]
-static LUMINY_HEIGHT: &[u8] = include_bytes!("../data/luminy_height.f32");
-#[cfg(target_arch = "wasm32")]
-static LUMINY_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("data/luminy_height.f32"));
 /// Bilinear sample of an f32 height grid over the same 2 km sheet; (x, sz)
 /// are world coords centred on the basin (sz = z - ZC).
 fn sample_height(grid: &[u8], w: usize, x: f32, sz: f32) -> f32 {
@@ -783,7 +783,6 @@ fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32
 }
 fn palette_for(world: &str) -> Palette {
     let (sky, ground, cliff) = match world {
-        "AlpineRide" => ([0.45, 0.65, 0.90], [0.50, 0.66, 0.40], [0.75, 0.78, 0.80]),
         // warm hazy desert sky, not overcast grey
         "DesertLostTemple" => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
         "WinterMood" => ([0.66, 0.76, 0.88], [1.0, 1.03, 1.1], [1.0, 1.02, 1.08]),
@@ -795,7 +794,6 @@ fn palette_for(world: &str) -> Palette {
         // issue #217: CementFactory is chalk and dust - milky sky, pale
         // limestone ground, bright quarry faces
         "CementFactory" => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
-        "Luminy" => ([0.36, 0.64, 0.90], [0.76, 0.74, 0.64], [0.82, 0.80, 0.74]),
         // issue #217: MegaBando is a derelict mega-site gone back to
         // nature - grey-green overcast, moss and weeds, stained concrete
         "MegaBando" => ([0.52, 0.58, 0.60], [0.44, 0.50, 0.32], [0.52, 0.54, 0.48]),
@@ -819,7 +817,6 @@ fn palette_for(world: &str) -> Palette {
         snow: world == "WinterMood",
         height: match world {
             "ChinaRace" => Some((&*CHINACOURSE_HEIGHT, 512)),
-            "Luminy" => Some((&*LUMINY_HEIGHT, 256)),
             _ => None,
         },
         kind,
@@ -949,7 +946,6 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
         "Alizol" => (0.5, [0.86, 0.90, 0.92]),
         "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
-        "Luminy" => (0.45, [0.88, 0.92, 0.96]),
         "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
         _ => (0.55, [0.88, 0.91, 0.95]),
     };
@@ -989,12 +985,10 @@ fn shade(c: [u8; 4], k: f32, tint: [f32; 3]) -> [u8; 4] {
 const GROUND_TEX: &[(&str, &str)] = &[
     // (only for the colour of its dust; also what a world without one gets)
     ("QuarryWorks", "assets/look/low/gravel_c.jpg"),
-    ("AlpineRide", "assets/ground_alpine.png"),
     ("DesertLostTemple", "assets/ground_desert.png"),
     ("WinterMood", "assets/snow_road.png"),
     ("SanCarlo", "assets/ground_sancarlo.png"),
     ("CementFactory", "assets/ground_cement.png"),
-    ("Luminy", "assets/ground_luminy.png"),
     ("ChinaRace", "assets/ground_chinacourse.png"),
     ("Alizol", "assets/ground_alizol.png"),
     ("MegaBando", "assets/ground_megabando.png"),
@@ -1009,6 +1003,8 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("OderPowerhouse", "assets/ground_alpine.png"),
     ("CollegeCampus", "assets/ground_alpine.png"),
     ("ParisSeine", "assets/ground_alpine.png"),
+    ("SantaMonica", "assets/ground_alpine.png"),
+    ("PalosVerdes", "assets/ground_alpine.png"),
 ];
 
 
@@ -1160,7 +1156,7 @@ fn ground_tile_m(world: &str) -> f32 {
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
         "Forges" | "IronMine" | "SanCarlo" => 5.0,
         // grass and dirt fields: clumps of ~10-30 cm
-        "AlpineRide" | "Luminy" | "MegaBando" => 6.0,
+        "MegaBando" => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
         "CementFactory" => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
@@ -1178,8 +1174,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryWorks" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 15] = [
-    "AlpineRide",
+const FREE_WORLDS: [&str; 16] = [
     "DesertLostTemple",
     "WinterMood",
     "SanCarlo",
@@ -1193,6 +1188,8 @@ const FREE_WORLDS: [&str; 15] = [
     places::CAMPUS,
     places::PARIS,
     places::QUARRY,
+    places::SANTA_MONICA,
+    places::PALOS_VERDES,
     places::ALPINE,
 ];
 fn is_free(world: &str) -> bool {
@@ -1514,11 +1511,14 @@ fn course_ribbon(
             vec2((cx - w) / tile, z / tile),
             Color::new(g[0], g[1], g[2], 1.0),
         ));
+        // for the light: how far across; too short to be a normal
+        rv.last_mut().unwrap().normal = Vec4::new(-0.25, 0.0, 0.0, 0.0);
         rv.push(Vertex::new2(
             Vec3::new(cx + w, y, z),
             vec2((cx + w) / tile, z / tile),
             Color::new(g[0], g[1], g[2], 1.0),
         ));
+        rv.last_mut().unwrap().normal = Vec4::new(0.25, 0.0, 0.0, 0.0);
         z -= 5.0;
     }
     let k = rv.len() / 2;
@@ -1739,7 +1739,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let (wb, wv, pb, sp) = match pal.world.as_str() {
                 "Fjordland" => (150.0, 60.0, 40.0, 0.9),
                 "WinterMood" => (150.0, 70.0, 90.0, 1.0),
-                "AlpineRide" => (130.0, 60.0, 80.0, 1.0),
                 "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
                 "SanCarlo" => (60.0, 20.0, 40.0, 0.3),
@@ -2602,6 +2601,9 @@ struct Opts {
     /// FPS cap index into FPS_CAPS (0=UNLIMITED)
     #[serde(default)]
     fps_cap: usize,
+    /// a frame waits for the screen, see pace.rs
+    #[serde(default = "default_true")]
+    vsync: bool,
     /// FPV camera uptilt angle index into CAM_TILTS (default 2 = 25 deg)
     #[serde(default = "default_cam_tilt")]
     cam_tilt: usize,
@@ -2611,6 +2613,9 @@ struct Opts {
     /// cracked-prop damage on hard crashes (issue #90)
     #[serde(default = "default_true")]
     prop_dmg: bool,
+    /// AFTER A CRASH, index into down::NAMES (0 = REAL)
+    #[serde(default)]
+    after_crash: usize,
     /// live battery voltage sag & pack drain
     #[serde(default = "default_true")]
     batt_sim: bool,
@@ -2967,9 +2972,11 @@ fn opts_defaults() -> Opts {
         post_fx: default_qual(),
         view_dist: default_qual(),
         fps_cap: 0,
+        vsync: true,
         cam_tilt: default_cam_tilt(),
         dyn_fov: true,
         prop_dmg: true,
+        after_crash: 0,
         batt_sim: true,
         goggle: true,
         drone_class: default_drone_class(),
@@ -3091,11 +3098,17 @@ struct PadBinds {
     replay: i8,
     #[serde(default = "pad_fire_def")]
     fire: i8,
+    #[serde(default = "pad_back_def")]
+    back: i8,
 }
 
-/// right shoulder button; the others have no factory button
+/// right shoulder button; most others have no factory button
 fn pad_fire_def() -> i8 {
     5
+}
+/// left shoulder button
+fn pad_back_def() -> i8 {
+    4
 }
 
 fn pad_binds_defaults() -> PadBinds {
@@ -3112,6 +3125,7 @@ fn pad_binds_defaults() -> PadBinds {
         record: -1,
         replay: -1,
         fire: pad_fire_def(),
+        back: pad_back_def(),
     }
 }
 
@@ -3119,7 +3133,7 @@ fn pad_binds_default() -> PadBinds {
     pad_binds_defaults()
 }
 
-const PAD_BIND_NAMES: [&str; 12] = [
+const PAD_BIND_NAMES: [&str; 13] = [
     "RESTART",
     "REPAIR PROPS",
     "PAUSE MENU",
@@ -3132,6 +3146,7 @@ const PAD_BIND_NAMES: [&str; 12] = [
     "RECORD VIDEO",
     "SAVE REPLAY",
     "FIRE GUNS",
+    "BACK TO START",
 ];
 
 fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
@@ -3148,6 +3163,7 @@ fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
         9 => b.record,
         10 => b.replay,
         11 => b.fire,
+        12 => b.back,
         _ => -1,
     }
 }
@@ -3166,6 +3182,7 @@ fn pad_bind_set(b: &mut PadBinds, row: usize, btn: i8) {
         9 => b.record = btn,
         10 => b.replay = btn,
         11 => b.fire = btn,
+        12 => b.back = btn,
         _ => {}
     }
 }
@@ -3222,6 +3239,8 @@ struct KeyBinds {
     replay: u32,
     #[serde(default = "fire_def")]
     fire: u32,
+    #[serde(default = "back_def")]
+    back: u32,
 }
 
 /// the factory keys the hard-coded flight input has always used
@@ -3242,6 +3261,7 @@ fn key_binds_defaults() -> KeyBinds {
         record: KeyCode::F9 as u32,
         replay: KeyCode::F10 as u32,
         fire: fire_def(),
+        back: back_def(),
     }
 }
 
@@ -3297,24 +3317,41 @@ fn replay_def() -> u32 {
 fn fire_def() -> u32 {
     KeyCode::Space as u32
 }
+fn back_def() -> u32 {
+    KeyCode::Backspace as u32
+}
 
-/// Options saved before there were guns may use the factory key or button of
-/// the trigger for something else: that keeps it, the trigger moves or is unset.
+/// Options saved before there were guns, or a way back to the start, may use the
+/// factory key or button of those for something else: that keeps it, the new one
+/// moves or is unset.
 fn settle_fire(k: &mut KeyBinds, p: &mut PadBinds) {
     let old = *k;
-    let used = |c: u32| (0..BIND_NAMES.len() - 1).any(|i| bind_get(&old, i) == c);
+    let used = |c: u32| (0..BIND_FIRE).any(|i| bind_get(&old, i) == c);
     if k.fire == fire_def() && used(k.fire) {
         // none the game uses, and not Ctrl: with W it closes a browser tab
         let free = [KeyCode::G, KeyCode::J, KeyCode::U, KeyCode::Y];
         k.fire = free.map(|c| c as u32).into_iter().find(|&c| !used(c)).unwrap_or(k.fire);
     }
-    if p.fire == pad_fire_def() && (0..PAD_BIND_NAMES.len() - 1).any(|i| pad_bind_get(p, i) == p.fire) {
+    if p.fire == pad_fire_def() && (0..PAD_BIND_FIRE).any(|i| pad_bind_get(p, i) == p.fire) {
         p.fire = -1;
+    }
+    let now = *k;
+    let used = |c: u32| (0..=BIND_FIRE).any(|i| bind_get(&now, i) == c);
+    if k.back == back_def() && used(k.back) {
+        let free = [KeyCode::Delete, KeyCode::End, KeyCode::Y, KeyCode::J];
+        k.back = free.map(|c| c as u32).into_iter().find(|&c| !used(c)).unwrap_or(k.back);
+    }
+    if p.back == pad_back_def() && (0..=PAD_BIND_FIRE).any(|i| pad_bind_get(p, i) == p.back) {
+        p.back = -1;
     }
 }
 
+/// rows of the trigger; the one after it is BACK TO START
+const BIND_FIRE: usize = 14;
+const PAD_BIND_FIRE: usize = 11;
+
 /// issue #124: the capturable rows, in capture-list order
-const BIND_NAMES: [&str; 15] = [
+const BIND_NAMES: [&str; 16] = [
     "PITCH UP",
     "PITCH DOWN",
     "ROLL LEFT",
@@ -3330,6 +3367,7 @@ const BIND_NAMES: [&str; 15] = [
     "RECORD VIDEO",
     "SAVE REPLAY",
     "FIRE GUNS",
+    "BACK TO START",
 ];
 
 fn bind_get(b: &KeyBinds, row: usize) -> u32 {
@@ -3349,6 +3387,7 @@ fn bind_get(b: &KeyBinds, row: usize) -> u32 {
         12 => b.record,
         13 => b.replay,
         14 => b.fire,
+        15 => b.back,
         _ => key_binds_defaults().pitch_up,
     }
 }
@@ -3371,6 +3410,7 @@ fn bind_set(b: &mut KeyBinds, row: usize, k: KeyCode) {
         12 => b.record = c,
         13 => b.replay = c,
         14 => b.fire = c,
+        15 => b.back = c,
         _ => {}
     }
 }
@@ -3542,7 +3582,7 @@ fn bind_rows(binds: &KeyBinds, cap: Option<usize>) -> Vec<String> {
             } else {
                 key_name(key_from_code(bind_get(binds, i)))
             };
-            format!("{n:<12} [{cur}]")
+            format!("{n:<13} [{cur}]")
         })
         .collect()
 }
@@ -4088,6 +4128,19 @@ impl CrashCam {
         let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).try_normalize();
         let dir = flat(travel).or(flat(vel)).unwrap_or(Vec3::NEG_Z);
         self.shot = Some((replay_offset(last.pos, dir, clear), lead));
+    }
+
+    /// The crash is over: back to the drone, wherever it is now.
+    fn end(&mut self, d: &Drone) {
+        if d.crash_t <= 0.0 {
+            self.shot = None;
+        }
+    }
+
+    /// The replay to show instead of the drone: camera offset and pose.
+    fn view(&self, on: bool) -> Option<(Vec3, ReplayPose)> {
+        let (off, lead) = self.shot.filter(|_| on)?;
+        Some((off, self.pose(lead)?))
     }
 
     /// The recorded pose `delay` seconds ago.
@@ -5069,6 +5122,15 @@ struct Drone {
     crash_t: f32,
     /// this crash was into water: the quad sinks
     drowned: bool,
+    /// AFTER A CRASH: REAL, and not in a fight (down.rs)
+    real: bool,
+    down: down::Down,
+    /// added to the clock for new starts, ms
+    fined: u32,
+    /// the clock of a race online runs, from GO on
+    timed: bool,
+    /// price of the last way back to the start, ms, and how long to show it
+    told: (u32, f32),
     /// body-frame tumble rates while crashed (rad/s)
     tumble: Vec3,
     /// body rates of a quad (rad/s)
@@ -5274,7 +5336,7 @@ impl Drone {
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
             prev: [0.0; 32], prop: 0.0,
-            crash_t: 0.0, drowned: false, tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
+            crash_t: 0.0, drowned: false, real: false, down: down::Down::default(), fined: 0, timed: false, told: (0, 0.0), tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, flown: 0.0, crash_speed: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
@@ -5331,7 +5393,9 @@ impl Drone {
             self.damaged = true;
             self.repair_t = 0.0;
         }
-        self.crashes += 1;
+        // falling over while it is down is still the same one
+        self.crashes += !(self.real && self.down.on) as u32;
+        self.go_down();
         self.ev_pan = self.pan_from_normal(n);
         // tumble about the axis the impact would roll it over
         let h = Vec3::new(self.vel.x, 0.0, self.vel.z);
@@ -5348,6 +5412,8 @@ impl Drone {
     /// any crash, but water doesn't crack the props.
     fn drown(&mut self) {
         if self.crash_t > 0.0 {
+            // rolled into it after the blow
+            self.drowned |= self.real && !self.ev_crash;
             return;
         }
         self.crash(self.vel.length().min(HARD_CRASH_V * 0.99), Vec3::Y);
@@ -5373,9 +5439,7 @@ impl Drone {
         self.thr_cmd = 0.0;
         self.crash_t = 0.0;
         self.on_pad = false;
-        if self.racing && !self.finished {
-            self.race_t += CRASH_PENALTY_S;
-        }
+        self.fine((CRASH_PENALTY_S * 1000.0) as u32);
         if is_wing(self.class) {
             wing::respawn(self, gates, terr);
         }
@@ -5764,6 +5828,7 @@ impl Drone {
         race_live: bool,
         spec: DroneSpec,
     ) {
+        self.look_deep(dt, terrain);
         self.from = Some((self.pos, dt));
         let n = if is_wing(self.class) || self.on_pad { 1.0 } else { (dt / wing::STEP).ceil().max(1.0) };
         // high above all ground around there is no need to know it exactly
@@ -5776,7 +5841,7 @@ impl Drone {
         for _ in 0..n as usize {
             let wreck = self.crash_t > 0.0;
             self.step(dt / n, pitch, roll, yaw, thr, wind_mult, rate, gates, terrain, over, by_gate, race_live, spec);
-            if wreck && self.crash_t <= 0.0 {
+            if wreck && self.crash_t <= 0.0 && (!self.real || self.ev_respawn) {
                 self.from = None;
                 break; // respawned: it starts with the next frame
             }
@@ -5820,7 +5885,8 @@ impl Drone {
         if is_wing(self.class) {
             // a tired pack (issue #89) can't reach full rpm and spools slower
             let (ceil, spool) = low_battery_limits(self.soc);
-            let target = if !self.armed || self.crash_t > 0.0 || self.soc <= 0.0 {
+            self.down.lock &= self.thr_cmd >= 0.08;
+            let target = if !self.armed || self.crash_t > 0.0 || self.soc <= 0.0 || self.down.lock {
                 0.0
             } else {
                 motor_rpm_target(self.thr_cmd, ceil)
@@ -5855,12 +5921,15 @@ impl Drone {
             }
             return;
         }
-        // crashed: motors cut, the airframe tumbles, then respawns
+        // crashed: motors cut, the airframe tumbles, then respawns or lies
         if self.crash_t > 0.0 {
             self.thr_cmd = 0.0;
             self.crash_t -= dt;
-            if self.crash_t <= 0.0 {
-                self.respawn(gates, terrain);
+            if self.crash_t <= 0.0 && self.crash_over(dt, gates, terrain) {
+                return;
+            }
+        } else if !is_wing(self.class) {
+            if self.lie(dt, terrain, &spec) {
                 return;
             }
         }
@@ -6039,6 +6108,12 @@ impl Drone {
             self.vel.z *= fr;
             if self.thr_cmd < 0.05 && self.vel.length() < 0.5 {
                 self.vel = Vec3::ZERO;
+            } else if self.real && self.thr_cmd < 0.05 && !self.mot.turtle {
+                // it lies as firmly as it stands
+                self.vel *= (-18.0 * dt).exp();
+                if self.vel.length() < 2.0 {
+                    self.vel = Vec3::ZERO;
+                }
             }
         }
         // no hard x/z walls: leaving the valley trips the DisqualifySphere
@@ -6602,7 +6677,7 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
 fn shaft_strength(world: &str, night: bool, sun: Vec3, cam_fwd: Vec3) -> f32 {
     let ok = matches!(
         world,
-        "AlpineRide" | "Fjordland" | "ChinaRace" | "Luminy"
+        "Fjordland" | "ChinaRace"
     );
     if !ok || night || sun.y >= 0.7 {
         return 0.0;
@@ -8598,6 +8673,13 @@ impl Decal {
             ((DECAL_LIFE - age) / (DECAL_LIFE / 3.0)).min(1.0)
         }
     }
+    /// 0 for a camera that lies in it, as after a crash: from there it would
+    /// be a dark ceiling; 1 from half a metre above it on, or beside it.
+    fn seen_from(&self, eye: Vec3) -> f32 {
+        let to = eye - self.p;
+        let up = ((to.dot(self.n) - 0.15) / 0.35).clamp(0.0, 1.0);
+        up.max(((to.length() - self.size) / self.size).clamp(0.0, 1.0))
+    }
 }
 
 fn push_decal(list: &mut Vec<Decal>, d: Decal, now: f32) {
@@ -9154,7 +9236,8 @@ fn window_conf() -> macroquad::conf::Conf {
     // TRYP_NOVSYNC: shotbox/Xvfb with software GL can stall forever inside
     // swap_buffers() waiting for a vsync tick that never comes (frame 1
     // draws, then next_frame() never returns); 0 drops the vsync wait
-    if std::env::var("TRYP_NOVSYNC").is_ok() {
+    // so does VSYNC OFF; where that works at run time it is set again there
+    if pace::never() || cfg!(not(target_arch = "wasm32")) && load_opts().is_some_and(|o| !o.vsync) {
         c.miniquad_conf.platform.swap_interval = Some(0);
     }
     // game logic on this thread, OpenGL and buffer swaps on a render thread;
@@ -9242,40 +9325,6 @@ fn chinarace_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, 
     }
 }
 
-/// Luminy identity: modernist Mediterranean campus blocks with sun-louvers,
-/// outdoor sports court, and course-side limestone walls, lamp standards
-/// and pine planters outside the keep-clear band.
-fn luminy_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let lime = Color::new(0.86, 0.84, 0.78, 1.0);
-    let louver = Color::new(0.46, 0.48, 0.52, 1.0);
-    let court = Color::new(0.68, 0.36, 0.26, 1.0);
-    let pine = Color::new(0.16, 0.36, 0.18, 1.0);
-    // modernist campus blocks + outdoor sports court
-    put(out, -84.0, -480.0, 0.0, 24.0, 12.0, 38.0, lime);
-    put(out, -84.0, -480.0, 12.0, 25.0, 1.2, 39.0, louver);
-    put(out, 74.0, -460.0, -0.3, 24.0, 0.4, 38.0, court);
-    // course-side dressing every 85 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 85.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 0.8, 1.4, 8.0, lime);
-            }
-            1 => {
-                put(out, dx, z, 0.0, 0.4, 6.5, 0.4, louver);
-                put(out, dx - sd * 0.5, z, 6.5, 1.2, 0.4, 0.6, lime);
-            }
-            _ => {
-                put(out, dx, z, 0.0, 2.4, 0.8, 2.4, lime);
-                put(out, dx, z, 0.8, 1.8, 2.6, 1.8, pine);
-            }
-        }
-    }
-}
-
 /// Alizol identity: tank farm with catwalk bridges, flare stack with
 /// glowing tip, pipe manifolds, and course-side valve stations and
 /// drum pallets outside the keep-clear band.
@@ -9328,23 +9377,6 @@ fn original_world_dressing(
     let off = corridor * 0.5 + 10.0;
     let c = |r, g, b| Color::new(r, g, b, 1.0);
     match world {
-        "AlpineRide" => {
-            // cable-car pylons + alpine refuge hut
-            for z in [-240.0f32, -460.0, -680.0] {
-                put(out, -76.0, z, 0.0, 2.0, 24.0, 2.0, c(0.34, 0.36, 0.38));
-                put(out, -76.0, z, 24.0, 8.0, 1.0, 1.4, c(0.34, 0.36, 0.38));
-            }
-            for i in 0..18 {
-                let z = -120.0 - i as f32 * 85.0;
-                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let dx = sd * off;
-                if i % 2 == 0 {
-                    put(out, dx, z, 0.0, 2.8, 1.8, 2.8, c(0.50, 0.50, 0.52));
-                } else {
-                    put(out, dx, z, 0.0, 0.6, 1.2, 6.0, c(0.45, 0.32, 0.20));
-                }
-            }
-        }
         "DesertLostTemple" => {
             // desert camp tents + obelisk markers
             put(out, 78.0, -420.0, 0.0, 10.0, 4.0, 14.0, c(0.84, 0.76, 0.60));
@@ -10073,34 +10105,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                 );
             }
         }
-        "AlpineRide" => {
-            // castle on a rock stack
-            let dx = edge + 65.0;
-            let z = -340.0;
-            // mountain lake in the valley below the castle
-            put(
-                &mut out,
-                -(edge + 40.0),
-                -300.0,
-                -2.0,
-                80.0,
-                0.5,
-                160.0,
-                Color::new(0.18, 0.38, 0.50, 1.0),
-            );
-            let rock = Color::new(0.50, 0.50, 0.52, 1.0);
-            let stone = Color::new(0.75, 0.72, 0.68, 1.0);
-            let mut lift = 0.0;
-            for (w, h) in [(40.0f32, 12.0f32), (28.0, 12.0), (18.0, 10.0)] {
-                put(&mut out, dx, z, lift, w, h, w, rock);
-                lift += h;
-            }
-            put(&mut out, dx, z, lift, 10.0, 14.0, 10.0, stone);
-            for ox in [-6.0f32, 6.0] {
-                put(&mut out, dx + ox, z, lift, 4.0, 20.0, 4.0, stone);
-                put(&mut out, dx + ox, z, lift + 20.0, 5.0, 6.0, 5.0, Color::new(0.35, 0.30, 0.45, 1.0));
-            }
-        }
         "DesertLostTemple" => {
             // ruined temple colonnade flanking the course
             let sand = Color::new(0.80, 0.72, 0.55, 1.0);
@@ -10270,21 +10274,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             }
             chinarace_dressing(&mut out, &put, prof.corridor);
         }
-        "Luminy" => {
-            let water = Color::new(0.20, 0.45, 0.55, 1.0);
-            let white = Color::new(0.85, 0.85, 0.83, 1.0);
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
-            put(&mut out, 60.0, -300.0, -0.4, 24.0, 0.3, 16.0, water); // SM_Luminy_Pool_Cylinder
-            put(&mut out, 60.0, -291.0, 0.0, 26.0, 1.0, 1.5, white);
-            put(&mut out, 60.0, -309.0, 0.0, 26.0, 1.0, 1.5, white);
-            put(&mut out, 47.5, -300.0, 0.0, 1.5, 1.0, 18.0, white);
-            put(&mut out, 72.5, -300.0, 0.0, 1.5, 1.0, 18.0, white);
-            put(&mut out, -60.0, -300.0, 0.0, 10.0, 6.0, 10.0, white); // SM_Cylinder_Wall_Pool
-            for i in 0..5 {
-                put(&mut out, -40.0 - i as f32 * 10.0, -360.0, 0.0, 0.4, 2.0, 8.0, conc); // SM_Fence_1
-            }
-            luminy_dressing(&mut out, &put, prof.corridor);
-        }
         "SpecialBeef" => {
             specialbeef_dressing(&mut out, &put, prof.corridor);
         }
@@ -10315,7 +10304,6 @@ struct StructTheme {
 fn struct_theme(world: &str) -> StructTheme {
     let c = |r, g, b| Color::new(r, g, b, 1.0);
     match world {
-        "AlpineRide" => StructTheme { a: c(0.42, 0.30, 0.20), b: c(0.45, 0.45, 0.47), acc: c(0.15, 0.65, 0.55) },
         "DesertLostTemple" => StructTheme { a: c(0.72, 0.60, 0.42), b: c(0.60, 0.50, 0.36), acc: c(0.85, 0.70, 0.30) },
         "WinterMood" => StructTheme { a: c(0.72, 0.80, 0.90), b: c(0.55, 0.62, 0.72), acc: c(0.35, 0.65, 0.90) },
         "SanCarlo" => StructTheme { a: c(0.85, 0.80, 0.72), b: c(0.60, 0.50, 0.45), acc: c(0.75, 0.35, 0.25) },
@@ -10591,6 +10579,18 @@ struct OuterLodsGpu {
     mid: [Vec<StaticMesh>; 4],
     far: [Vec<StaticMesh>; 4],
     trees: [Option<StaticRanges>; 4],
+}
+
+/// Memory of the map before goes back to the system: glibc keeps what is freed
+/// between other things, half a gigabyte after some maps.
+fn give_back_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(keep: usize) -> i32;
+        }
+        unsafe { malloc_trim(0) };
+    }
 }
 
 /// Upload mesh batches once for drawing every frame.
@@ -11718,7 +11718,7 @@ fn load_glare_material(lit: bool) -> Option<Material> {
 }
 
 /// Same additive blend, depth-tested against the world, for the
-/// AlpineRide sun shafts (issue #85) so hills and trunks hide them.
+/// sun shafts (issue #85) so hills and trunks hide them.
 fn load_shaft_material() -> Option<Material> {
     load_additive_material(macroquad::miniquad::Comparison::LessOrEqual, false)
 }
@@ -13572,17 +13572,18 @@ async fn main() {
         gallery::run(&dir).await;
         std::process::exit(0);
     }
+    gpu::up();
     let opts = load_opts();
     #[cfg(not(target_arch = "wasm32"))]
     {
         // the map behind the menu, while the sounds and the rest are read
         let (gfx, tod) = opts.as_ref().map_or((default_gfx_preset(), default_tod()), |o| (o.gfx_preset, if o.night && o.time_of_day == default_tod() { 5 } else { o.time_of_day }));
         look::set_quality(gfx.min(GFX_PRESET_NAMES.len() - 1));
+        look::set_light(light::level(opts.as_ref().map_or(default_rt(), |o| o.rt)) > 0);
         let mut pal = palette_for(places::QUARRY);
         apply_time_of_day(&mut pal, tod.min(TIME_OF_DAY_NAMES.len() - 1));
         look::early(places::QUARRY, pal.sun);
     }
-    gpu::up();
     gamepad_thread();
     // the UI draws its own pointer (the hardware cursor was reported
     // invisible on some setups), so the system one stays off
@@ -13809,6 +13810,7 @@ async fn main() {
     // what it lowered, and how long to say so
     let mut slow_note = (String::new(), 0.0f32);
     let mut bench = std::env::args().any(|a| a == "--benchmark").then(light::Bench::new).filter(|_| light::ON);
+    let mut bench_shadows = 0;
     let mut set_gfx = od.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
     look::set_quality(set_gfx);
     let mut set_foliage = od.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
@@ -13818,9 +13820,13 @@ async fn main() {
     let mut set_post = od.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
     let mut set_vdist = od.view_dist.min(VIEW_DIST_NAMES.len() - 1);
     let mut set_fps = od.fps_cap.min(FPS_CAPS.len() - 1);
+    let mut set_vsync = od.vsync;
+    let mut pace = pace::Pace::default();
     let mut set_cam_tilt = od.cam_tilt.min(CAM_TILTS.len() - 1);
     let mut set_dyn_fov = od.dyn_fov;
     let mut set_prop_dmg = od.prop_dmg;
+    let mut set_after_crash = od.after_crash.min(down::NAMES.len() - 1);
+    let mut back_hold = down::Back::default();
     let mut set_batt_sim = od.batt_sim;
     let mut set_goggle = od.goggle;
     let mut set_update_check = od.update_check;
@@ -13920,9 +13926,11 @@ async fn main() {
         set_post = o.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
         set_vdist = o.view_dist.min(VIEW_DIST_NAMES.len() - 1);
         set_fps = o.fps_cap.min(FPS_CAPS.len() - 1);
+        set_vsync = o.vsync;
         set_cam_tilt = o.cam_tilt.min(CAM_TILTS.len() - 1);
         set_dyn_fov = o.dyn_fov;
         set_prop_dmg = o.prop_dmg;
+        set_after_crash = o.after_crash.min(down::NAMES.len() - 1);
         set_batt_sim = o.batt_sim;
         set_goggle = o.goggle;
         set_update_check = o.update_check;
@@ -13995,9 +14003,11 @@ async fn main() {
                 post_fx: set_post,
                 view_dist: set_vdist,
                 fps_cap: set_fps,
+                vsync: set_vsync,
                 cam_tilt: tilt,
                 dyn_fov: set_dyn_fov,
                 prop_dmg: set_prop_dmg,
+                after_crash: set_after_crash,
                 batt_sim: set_batt_sim,
                 goggle: set_goggle,
                 drone_class: class,
@@ -14697,6 +14707,8 @@ async fn main() {
     let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
     #[cfg(not(target_arch = "wasm32"))]
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
+    #[cfg(not(target_arch = "wasm32"))]
+    let (mut tour, mut tour_built) = (tour::Tour::from_env(), 0);
     loop {
         #[cfg(not(target_arch = "wasm32"))]
         if to_come && frame > 2 && look::ready() {
@@ -14823,6 +14835,7 @@ async fn main() {
                 yw
             );
         }
+        #[cfg(target_arch = "wasm32")]
         let frame_start = std::time::Instant::now();
         let mv = AUDIO_LEVELS[set_audio];
         let v_props = VOL_LEVELS[set_vol_props];
@@ -14891,6 +14904,7 @@ async fn main() {
                 format!("DYNAMIC FOV     {}", onoff(set_dyn_fov)),
                 format!("PROP DAMAGE     {}", onoff(set_prop_dmg)),
                 format!("BATTERY SAG     {}", onoff(set_batt_sim)),
+                down::row(set_after_crash),
             ];
             let drone_rows = wing::menu_rows(set_drone_class, drone_rows, set_drone_build, set_cam_tilt);
             let hud_rows: Vec<String> = vec![
@@ -14909,11 +14923,6 @@ async fn main() {
                 format!("TIME OF DAY     {}", TIME_OF_DAY_NAMES[set_tod]),
             ];
             let video_rows: Vec<String> = {
-                let fps_lbl = if FPS_CAPS[set_fps] == 0 {
-                    "UNLIMITED".to_string()
-                } else {
-                    format!("{} FPS", FPS_CAPS[set_fps])
-                };
                 let mut rows = vec![
                     format!("GRAPHICS PRESET {}", GFX_PRESET_NAMES[set_gfx]),
                     format!("RENDER SCALE    {:.2}x", RENDER_SCALES[set_rscale]),
@@ -14923,7 +14932,8 @@ async fn main() {
                     format!("WATER QUALITY   {}", nature::WATER_NAMES[set_water]),
                     format!("POST EFFECTS    {}", QUALITY_TIER_NAMES[set_post]),
                     format!("VIEW DISTANCE   {}", VIEW_DIST_NAMES[set_vdist]),
-                    format!("MAX FPS         {fps_lbl}"),
+                    format!("MAX FPS         {}", pace.cap_row(FPS_CAPS[set_fps], set_vsync)),
+                    format!("VSYNC           {}", pace.row(set_vsync)),
                     format!("FIELD OF VIEW   {}", FOV_LEVELS[set_fov] as i32),
                     format!("ANALOG VTX      {}", onoff(set_vtx)),
                     format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
@@ -15157,7 +15167,7 @@ async fn main() {
             && (is_key_pressed(KeyCode::H) || pad_btn_pressed(pad_pressed_mask, pad_binds.rth))
         {
             if rth == Rth::Off {
-                if drone.crash_t <= 0.0 && !drone.on_pad {
+                if drone.crash_t <= 0.0 && !drone.on_pad && !(drone.down.lock || drone.on_its_back()) {
                     rth = Rth::Climb;
                     rth_acro = drone.acro;
                     eprintln!("rth: start");
@@ -15687,6 +15697,7 @@ async fn main() {
                     (10, 11) => set_dyn_fov = !set_dyn_fov,
                     (10, 12) => set_prop_dmg = !set_prop_dmg,
                     (10, 13) => set_batt_sim = !set_batt_sim,
+                    (10, 14) => set_after_crash = up(set_after_crash, down::NAMES.len(), dir),
                     (11, 0) => set_sticks = !set_sticks,
                     (11, 1) => set_minimap = !set_minimap,
                     (11, 2) => set_goggle = !set_goggle,
@@ -15738,16 +15749,17 @@ async fn main() {
                     (7, 6) => set_post = up(set_post, QUALITY_TIER_NAMES.len(), dir),
                     (7, 7) => set_vdist = up(set_vdist, VIEW_DIST_NAMES.len(), dir),
                     (7, 8) => set_fps = up(set_fps, FPS_CAPS.len(), dir),
-                    (7, 9) => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
-                    (7, 10) => set_vtx = !set_vtx,
-                    (7, 11) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
-                    (7, 12) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
-                    (7, 13) => set_replay = up(set_replay, capture::REPLAY_SECS.len(), dir),
-                    (7, 14) => {
+                    (7, 9) => set_vsync ^= pace::free(),
+                    (7, 10) => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
+                    (7, 11) => set_vtx = !set_vtx,
+                    (7, 12) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
+                    (7, 13) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
+                    (7, 14) => set_replay = up(set_replay, capture::REPLAY_SECS.len(), dir),
+                    (7, 15) => {
                         set_rt_auto = !set_rt_auto && light::ON;
                         watch = light::Watch::default();
                     }
-                    (7, 15) => gpu::cycle(),
+                    (7, 16) => gpu::cycle(),
                     _ => {}
                 }
                 save_now!();
@@ -16178,6 +16190,16 @@ async fn main() {
             }
         }
         hangar_fly!();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(s) = tour.as_mut().and_then(tour::Tour::next) {
+            (set_rt, set_foliage, set_grass, set_vdist) = (s.rt, s.foliage, s.grass, s.view);
+            set_rt_auto = false;
+            if let Some(map) = &s.map {
+                (set_tod, set_night, race_mode) = (s.time, s.time == 5, s.mode as u8);
+                (sel_world, sel_course) = (maps::row(map), 0);
+                start_race = true;
+            }
+        }
         // Run start_race outside `if menu` so in-game multiplayer map vote changes take effect immediately.
         if start_race {
                 start_race = false;
@@ -16381,6 +16403,7 @@ async fn main() {
                     course,
                     gates.len()
                 );
+                give_back_memory();
             }
         // between quad and wing the run starts over, against its own records
         if rec_key != wing::record_key(&course_key, set_drone_class) {
@@ -16783,6 +16806,13 @@ async fn main() {
                 let others = mp_client.iter().flat_map(|mp| mp.wakes());
                 drone.feel(dt, near.boxes.iter().copied(), &water, others);
                 drone.mot.airmode = true;
+                drone.real = down::is_real(set_after_crash, mp_client.as_ref().map(|_| mp_mode as u8), demo);
+                drone.timed = countdown <= 0.0 && !mp_hold && mp_client.as_ref().is_some_and(|mp| mp.racing());
+                let by_stick = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) && down::stick_sign([pit, rol, yw, thr]);
+                let button = is_key_down(key_from_code(binds.back)) || touch::back() || pad_btn_pressed(pad_btns_now, pad_binds.back);
+                if back_hold.step(!menu && cal_phase == 0 && drone.may_go_back(), button, by_stick, dt) {
+                    drone.back_to_start(&gates, &terrain);
+                }
                 drone.update(
                     dt,
                     f_pit,
@@ -16796,6 +16826,10 @@ async fn main() {
                     !menu,
                     active_spec,
                 );
+                if drone.ev_respawn && drone.real {
+                    kbd_thr = 0.0;
+                    touch::rest();
+                }
                 if drone.ev_respawn && mp_client.is_some() && mp_mode == 2 {
                     let pid = mp_client.as_ref().map_or(0, |m| m.seat());
                     place_on_pad_mp(&mut drone, &terrain, pid, mp_mode, true);
@@ -17106,9 +17140,7 @@ async fn main() {
         if !paused && !photo && !spectate {
             crash_cam.record(dt, &drone);
         }
-        if drone.crash_t <= 0.0 {
-            crash_cam.shot = None;
-        }
+        crash_cam.end(&drone);
         // crash feedback (issues #27/#28): shake + red flash scale with the
         // impact; a bump gives a small kick
         if drone.ev_crash {
@@ -17706,10 +17738,7 @@ async fn main() {
         let (d_pitch, d_roll, _) = drone.euler();
         let d_yaw = drone.yaw();
         // while crashed, everything drawn of the drone comes from the replay
-        let replay = crash_cam
-            .shot
-            .filter(|_| !menu && !spectate && !drone.finished)
-            .and_then(|(off, lead)| Some((off, crash_cam.pose(lead)?)));
+        let replay = crash_cam.view(!menu && !spectate && !drone.finished);
         let fpv_view = fpv && replay.is_none();
         let shown = replay.map(|(_, p)| p).unwrap_or(ReplayPose {
             t: 0.0,
@@ -18009,6 +18038,8 @@ async fn main() {
         let sees = |min: Vec3, max: Vec3| frustum.sees_box(min, max);
         let mut billboards: Vec<Mesh> = Vec::new();
         let sky_clock = get_time() as f32;
+        #[cfg(not(target_arch = "wasm32"))]
+        let sky_clock = tour.as_ref().map_or(sky_clock, tour::Tour::clock);
         // ---- clouds (issue #80): unlit alpha-blended billboards drifting
         // with the WIND preset and parallaxing with the camera, culled toward
         // the sun; before the world so terrain occludes them
@@ -18091,10 +18122,10 @@ async fn main() {
             set_rt = b.rt;
             let calls = macroquad::models::DRAW_CALLS.swap(0, std::sync::atomic::Ordering::Relaxed);
             let set = format!("render scale {:.2}x, analog VTX {}, foliage {}, grass {}, view distance {}", RENDER_SCALES[set_rscale], if set_vtx { "on" } else { "off" }, QUALITY_TIER_NAMES[set_foliage], nature::GRASS_NAMES[set_grass], VIEW_DIST_NAMES[set_vdist]);
-            if b.frame(get_frame_time(), calls, &cur_pal.world, &set) {
+            if b.frame(calls, std::mem::take(&mut bench_shadows), lit.loading() || countdown > 0.0, &cur_pal.world, &set) {
                 std::process::exit(0);
             }
-        } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt) + (set_rscale == 1) as usize, FPS_CAPS[set_fps]) {
+        } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt) + (set_rscale == 1) as usize, pace.most(FPS_CAPS[set_fps])) {
             // fewer dots only when there is no light left to save on
             if light::level(set_rt) > 0 {
                 set_rt -= 1;
@@ -18111,14 +18142,24 @@ async fn main() {
             set_rt -= 1;
             save_now!();
         }
-        // (maps of the modern look bring their own light)
-        let mut lights = if places::modern(&cur_pal.world).is_some() { 0 } else { light::level(set_rt) };
+        let mut lights = light::level(set_rt);
         if lights > 0 && lit_looks.is_none() {
             lit_looks = Some(Looks::load(&noise_tex, true));
             voxel::light_up(&mut blocks);
         }
         if lit_looks.as_ref().is_some_and(|l| l.all().count() < 7) {
             lights = 0;
+        }
+        // (a new map before anything asks for its shadows)
+        place_field.ready(cur_pal.sun);
+        let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
+        if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
+            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
+        }
+        if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
+            scatter = Some(nature::ScatterMesh::new(
+                &obstacles, &cur_pal, &terrain, obstacle_gen, set_foliage, &foliage_tex, &cliff_tex,
+            ));
         }
         if light::ON {
             let mut flyers: Vec<(Vec3, f32)> = Vec::new();
@@ -18149,6 +18190,7 @@ async fn main() {
                     flyers: &flyers,
                 },
             );
+            bench_shadows += jobs.len();
             for job in &jobs {
                 set_camera(&job.cam);
                 lit.wipe(job);
@@ -18162,7 +18204,7 @@ async fn main() {
                     m.draw_part(true, sees);
                 }
                 relief.draw_visible(sees);
-                place_field.cast(cam.position, vdist_mult, sees);
+                place_field.cast(cam.position, vdist_mult, job.kind, &lit, sees);
                 if voxel::active() {
                     block_field.draw(cam.position, vdist_mult, false, sees);
                 }
@@ -18402,15 +18444,6 @@ async fn main() {
         // flash, all with view-distance LODs (issues #29/#31/#32)
         let obs_max_d = 1550.0 * vdist_mult;
         let obs_max_sq = obs_max_d * obs_max_d;
-        let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
-        if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
-            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
-        }
-        if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
-            scatter = Some(nature::ScatterMesh::new(
-                &obstacles, &cur_pal, &terrain, obstacle_gen, set_foliage, &foliage_tex, &cliff_tex,
-            ));
-        }
         let omesh = obstacle_mesh.as_ref().unwrap();
         let plants = scatter.as_ref().unwrap();
         obstacle_idx.iter_mut().for_each(Vec::clear);
@@ -18700,7 +18733,7 @@ async fn main() {
         {
             let now = get_time() as f32;
             for d in &decals {
-                let a = d.alpha(now);
+                let a = d.alpha(now) * d.seen_from(cam.position);
                 if a <= 0.0 || !frustum.sees(d.p, d.size) {
                     continue;
                 }
@@ -19128,7 +19161,7 @@ async fn main() {
                 gl_use_material(m);
             }
         }
-        // sun shafts through the AlpineRide pines (issue #85), drawn last
+        // sun shafts through the pines (issue #85), drawn last
         // in the world pass so they add light over everything they cross
         if let Some(m) = &shaft_mat {
             let post_k = [0.25f32, 0.70, 1.0, 1.35][set_post];
@@ -19440,7 +19473,7 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | places::ALPINE | "SanCarlo" | "Luminy" | places::QUARRY) {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "SanCarlo" | places::ALPINE | places::QUARRY) {
                 25 * set_post
             } else {
                 0
@@ -19547,7 +19580,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == "WinterMood" {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | places::ALPINE | "SanCarlo" | "Luminy" | places::QUARRY) {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "SanCarlo" | places::ALPINE | places::QUARRY) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -19823,7 +19856,17 @@ async fn main() {
 
         // Center-screen Betaflight status & warning alerts (~150% larger, 34px)
         if !menu {
-            if !armed && drone.crash_t <= 0.0 {
+            let hands = if touch::sticks() {
+                down::Hands::Touch
+            } else if PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) {
+                let b = |b: i8| Some(b).filter(|b| *b >= 0);
+                down::Hands::Pad { arm: b(pad_binds.arm), back: b(pad_binds.back), fix: b(pad_binds.repair) }
+            } else {
+                let k = |c: u32| key_name(key_from_code(c));
+                down::Hands::Keys { flip: format!("{} OR {}", k(binds.pitch_up), k(binds.roll_left)), arm: k(binds.arm), back: k(binds.back), fix: "F".into() }
+            };
+            down::draw(&drone, &hands, back_hold.held, drone.price(&gates, &terrain));
+            if !armed && drone.crash_t <= 0.0 && !drone.down.on {
                 let msg = "D I S A R M E D";
                 let tw = measure_text(msg, None, 34, 1.0).width;
                 hud_text(msg, (sw - tw) / 2.0, sh * 0.42, 34.0, WHITE);
@@ -20218,6 +20261,11 @@ async fn main() {
                 64.0,
                 WHITE,
             );
+            if set_after_crash != 0 && mp_client.as_ref().is_some_and(|mp| mp.racing()) {
+                let t = "AFTER A CRASH: REAL IN ONLINE RACES";
+                let w = measure_text(t, None, 22, 1.0).width;
+                hud_text(t, (screen_width() - w) / 2.0, screen_height() / 2.0, 22.0, WHITE);
+            }
         } else if go_flash > 0.0 {
             hud_text(
                 "GO",
@@ -20622,7 +20670,10 @@ async fn main() {
             if let Some(map) = map {
                 maps::draw_menu(menu_sub, map, &items);
             }
-            if (menu_sub, menu_sel) == (7, 15) {
+            if (menu_sub, menu_sel) == (7, 9) {
+                draw_text(pace.note(set_vsync), 16.0, screen_height() - 54.0, 16.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
+            if (menu_sub, menu_sel) == (7, 16) {
                 draw_text(&gpu::note(), 16.0, screen_height() - 54.0, 16.0, Color::new(0.45, 1.0, 0.6, 0.9));
             }
             // info screen
@@ -21150,7 +21201,7 @@ async fn main() {
             } else {
                 let open = is_key_down(KeyCode::Tab);
                 json!({
-                    "s": "fly", "guns": guns, "boom": mp_client.is_some() && mp_mode == 2, "armed": drone.armed, "acro": drone.acro,
+                    "s": "fly", "guns": guns, "boom": mp_client.is_some() && mp_mode == 2, "back": drone.may_go_back(), "armed": drone.armed, "acro": drone.acro,
                     "rth": rth != Rth::Off, "fix": drone.damaged || drone.soc < 0.12, "skip": training && !train_done, "blast": blast_cam.is_some(),
                     "mp": mp_client.is_some(), "solo": mp_client.as_ref().is_none_or(|m| m.is_solo()), "rec": recorder.time().is_some(),
                     "replay": set_replay > 0,
@@ -21237,18 +21288,31 @@ async fn main() {
                 });
             }
         }
-        if FPS_CAPS[set_fps] > 0 {
-            let target = Duration::from_secs_f64(1.0 / FPS_CAPS[set_fps] as f64);
-            let elapsed = frame_start.elapsed();
-            if elapsed < target {
-                std::thread::sleep(target - elapsed);
-            }
+        pace.frame(set_vsync, menu);
+        #[cfg(not(target_arch = "wasm32"))]
+        let rest = pace.rest(std::time::Instant::now(), FPS_CAPS[set_fps], set_vsync);
+        // (sleeping in a browser means the first refresh after that time)
+        #[cfg(target_arch = "wasm32")]
+        let rest = match FPS_CAPS[set_fps] {
+            0 => std::time::Duration::ZERO,
+            cap => std::time::Duration::from_secs_f64(1.0 / cap as f64).saturating_sub(frame_start.elapsed()),
+        };
+        if !rest.is_zero() {
+            std::thread::sleep(rest);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(t) = &mut tour {
+            let built = block_field.built();
+            t.frame(&cur_pal.world, obstacles.len(), lit.loading() || built != tour_built);
+            tour_built = built;
         }
         next_frame().await;
     }
 }
 #[cfg(test)]
 mod geometry_tests;
+#[cfg(test)]
+mod down_tests;
 #[cfg(test)]
 mod phys_tests;
 #[cfg(test)]
@@ -21453,6 +21517,14 @@ mod tests {
         assert!(migrated.contains(&"minimap".to_string()));
         assert!(migrated.contains(&"version".to_string()));
         assert!(!migrated.contains(&"wind".to_string()));
+    }
+
+    #[test]
+    fn older_options_get_real_after_a_crash_and_quick_stays_chosen() {
+        let (o, migrated) = migrate_opts(&mut serde_json::from_str(r#"{"wind":1}"#).unwrap()).unwrap();
+        assert_eq!((down::NAMES[o.after_crash], migrated.contains(&"after_crash".to_string())), ("REAL", true));
+        let (o, _) = migrate_opts(&mut serde_json::from_str(r#"{"after_crash":1}"#).unwrap()).unwrap();
+        assert_eq!(down::NAMES[o.after_crash], "QUICK");
     }
 
     #[test]
@@ -22010,7 +22082,7 @@ mod collision_tests {
 
     #[test]
     fn freestyle_worlds_get_structures_with_gaps() {
-        for w in ["AlpineRide", "ChinaRace", "Fjordland", "WinterMood"] {
+        for w in ["ChinaRace", "Fjordland", "WinterMood"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -22406,6 +22478,10 @@ mod collision_tests {
         assert_eq!(d.alpha(115.0), 1.0);
         assert!(d.alpha(125.0) > 0.0 && d.alpha(125.0) < 1.0);
         assert_eq!(d.alpha(130.0), 0.0);
+        // no ceiling over the wreck, but there for a replay and from beside
+        assert_eq!(d.seen_from(d.p + Vec3::new(0.3, 0.05, 0.4)), 0.0);
+        assert_eq!(d.seen_from(d.p + Vec3::new(1.0, 1.0, 1.0)), 1.0);
+        assert_eq!(d.seen_from(d.p + Vec3::new(9.0, 0.05, 0.0)), 1.0);
         let mut v = Vec::new();
         for k in 0..40 {
             push_decal(&mut v, Decal::at(Vec3::new(k as f32, 0.0, 0.0), 10.0, &t, true, 200.0 + k as f32 * 0.1), 200.0 + k as f32 * 0.1);
@@ -22797,6 +22873,13 @@ mod keybind_tests {
         settle_fire(&mut k, &mut p);
         assert_eq!((k.arm, k.fire), (KeyCode::Space as u32, KeyCode::G as u32));
         assert_eq!((p.arm, p.fire), (5, -1));
+        // the way back to the start moves out of the way like that, too
+        let mut k: KeyBinds = serde_json::from_value(serde_json::json!({ "arm": KeyCode::Backspace as u32 })).unwrap();
+        let mut p: PadBinds = serde_json::from_value(serde_json::json!({ "arm": 4 })).unwrap();
+        assert_eq!((k.back, p.back), (back_def(), 4));
+        settle_fire(&mut k, &mut p);
+        assert_eq!((k.arm, k.back), (back_def(), KeyCode::Delete as u32));
+        assert_eq!((p.arm, p.back), (4, -1));
     }
 
     #[test]
@@ -22852,7 +22935,7 @@ mod keybind_tests {
     #[test]
     fn capture_rows_show_the_current_keys() {
         let rows = bind_rows(&key_binds_defaults(), None);
-        assert_eq!(rows.len(), 15);
+        assert_eq!(rows.len(), 16);
         assert!(rows[14].starts_with("FIRE GUNS") && rows[14].contains("SPACE"), "{}", rows[14]);
         assert!(rows[9].starts_with("ARM / DISARM"), "{}", rows[9]);
         assert!(rows[0].starts_with("PITCH UP"), "{}", rows[0]);
@@ -23332,7 +23415,7 @@ mod photo97_ceiling_tests {
         assert!(!scatter_blocked(Vec3::new(10.0, 2.0, 10.0), 1.0, &[sea], &[]));
         assert!(scatter_blocked(Vec3::new(10.0, -12.0, 10.0), 1.0, &[sea], &[]), "flooded pit");
         // real worlds: no obstacle overlaps a landmark it sits below the top of
-        for w in ["SanCarlo", "AlpineRide", "DesertLostTemple", "ChinaRace"] {
+        for w in ["SanCarlo", "DesertLostTemple", "ChinaRace"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23610,15 +23693,15 @@ mod banners114_tests {
     }
 
     #[test]
-    fn sun_shafts_only_in_alpine_daylight_toward_the_sun() {
-        let pal = palette_for("AlpineRide");
+    fn sun_shafts_only_in_daylight_toward_the_sun() {
+        let pal = palette_for("Fjordland");
         let sun = pal.sun;
-        assert!(sun.y < 0.7, "AlpineRide sun counts as low");
-        assert!(shaft_strength("AlpineRide", false, sun, sun) > 0.99);
-        assert_eq!(shaft_strength("AlpineRide", true, sun, sun), 0.0, "night palette stays clean");
+        assert!(sun.y < 0.7, "its sun counts as low");
+        assert!(shaft_strength("Fjordland", false, sun, sun) > 0.99);
+        assert_eq!(shaft_strength("Fjordland", true, sun, sun), 0.0, "night palette stays clean");
         assert_eq!(shaft_strength("WinterMood", false, sun, sun), 0.0);
-        assert_eq!(shaft_strength("AlpineRide", false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
-        assert_eq!(shaft_strength("AlpineRide", false, sun, -sun), 0.0, "sun behind the camera");
+        assert_eq!(shaft_strength("Fjordland", false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
+        assert_eq!(shaft_strength("Fjordland", false, sun, -sun), 0.0, "sun behind the camera");
         let mut ob = Obstacle { p: Vec3::new(0.0, 0.0, -40.0), r: 1.5, tree: true, flash: 0.0, sp: Species::Pine, hp: f32::INFINITY, fall: 0.0, fall_dir: Vec3::X };
         let m = build_shafts(std::slice::from_ref(&ob), &pal, Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0);
         assert_eq!(m.vertices.len(), 6);
@@ -23722,8 +23805,8 @@ mod trees215_tests {
         // the age scale spans sapling to overgrown and radii follow it
         assert_eq!(age_scale(0.05), 0.5);
         assert_eq!(age_scale(0.95), 1.3);
-        let mut pal = palette_for("AlpineRide");
-        pal.seed = course_seed("AlpineRide", "x");
+        let mut pal = palette_for("Fjordland");
+        pal.seed = course_seed("Fjordland", "x");
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
         let pines: Vec<&Obstacle> = obs.iter().filter(|o| o.sp == Species::Pine).collect();
@@ -23731,7 +23814,7 @@ mod trees215_tests {
         let big = pines.iter().filter(|o| o.r > 2.3).count();
         assert!(small > 5 && big > 5, "mixed ages: {small} small, {big} big");
         // no world is a monoculture, and snags stay sparse
-        for (w, k) in [("AlpineRide", WorldKind::Alpine), ("ChinaRace", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("IronMine", WorldKind::Industrial), ("SanCarlo", WorldKind::Rural)] {
+        for (w, k) in [("Fjordland", WorldKind::Alpine), ("ChinaRace", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("IronMine", WorldKind::Industrial), ("SanCarlo", WorldKind::Rural)] {
             let sp = obstacle_profile(w, k).tree_sp;
             let first = sp[0];
             assert!(sp.iter().any(|s| *s != first), "{w} monoculture");
@@ -23742,7 +23825,7 @@ mod trees215_tests {
 
     #[test]
     fn tree_shapes_vary_and_stay_inside_the_collision_height() {
-        let pal = palette_for("AlpineRide");
+        let pal = palette_for("Fjordland");
         for sp in [Species::Broadleaf, Species::Pine, Species::Palm, Species::DeadTree] {
             let mut shapes = std::collections::HashSet::new();
             for i in 0..40 {
@@ -23772,7 +23855,7 @@ mod forges217_tests {
     #[test]
     fn forges_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("Forges");
-        for w in ["CementFactory", "IronMine", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["CementFactory", "IronMine", "MegaBando", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "Forges shares a palette with {w}");
         }
@@ -23868,7 +23951,7 @@ mod ironmine217_tests {
     #[test]
     fn ironmine_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("IronMine");
-        for w in ["Forges", "CementFactory", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "CementFactory", "MegaBando", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "IronMine shares a palette with {w}");
         }
@@ -23950,7 +24033,7 @@ mod cement217_tests {
     #[test]
     fn cement_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("CementFactory");
-        for w in ["Forges", "IronMine", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "IronMine", "MegaBando", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "CementFactory shares a palette with {w}");
         }
@@ -24041,7 +24124,7 @@ mod megabando217_tests {
     #[test]
     fn megabando_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("MegaBando");
-        for w in ["Forges", "CementFactory", "IronMine", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "CementFactory", "IronMine", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "MegaBando shares a palette with {w}");
         }
@@ -24203,7 +24286,7 @@ mod all_worlds_identity_tests {
     #[test]
     fn all_worlds_have_unique_palettes_and_landmarks() {
         let ws = worlds();
-        assert_eq!(ws.len(), 23);
+        assert_eq!(ws.len(), 24);
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         for (i, w) in ws.iter().enumerate() {
             let p = palette_for(&w.world);
@@ -24231,7 +24314,6 @@ mod all_worlds_identity_tests {
             "SpecialBeef",
             "Alizol",
             "ChinaRace",
-            "Luminy",
         ];
         for w in upgraded {
             let mut pal = palette_for(w);
@@ -24248,7 +24330,6 @@ mod all_worlds_identity_tests {
                 "SpecialBeef" => specialbeef_dressing(&mut dressing, &put, pal.course.corridor),
                 "Alizol" => alizol_dressing(&mut dressing, &put, pal.course.corridor),
                 "ChinaRace" => chinarace_dressing(&mut dressing, &put, pal.course.corridor),
-                "Luminy" => luminy_dressing(&mut dressing, &put, pal.course.corridor),
                 _ => unreachable!(),
             }
             for l in &dressing {
@@ -24268,7 +24349,6 @@ mod all_worlds_identity_tests {
     #[test]
     fn original_worlds_dressing_keeps_race_line_clear() {
         for w in [
-            "AlpineRide",
             "DesertLostTemple",
             "WinterMood",
             "SanCarlo",
@@ -24307,7 +24387,7 @@ mod all_worlds_identity_tests {
     #[test]
     fn real_maps_load_terrain_landmarks_and_courses() {
         let ws = worlds();
-        assert_eq!(ws.len(), 23);
+        assert_eq!(ws.len(), 24);
         let mut real_count = 0usize;
         let mut real_ue5_gate_courses = 0usize;
         for w in &ws {
@@ -24378,8 +24458,8 @@ mod all_worlds_identity_tests {
             }
         }
         // (one less with every map that is made anew)
-        assert_eq!(real_count, 11);
-        assert!(real_ue5_gate_courses >= 15);
+        assert_eq!(real_count, 10);
+        assert!(real_ue5_gate_courses >= 5);
     }
 
     #[test]
@@ -24823,7 +24903,7 @@ mod fjordgates229_tests {
         }
         assert!(flat.iter().filter(|g| g.c.y < island_dome("Fjordland", g.c.x, g.c.z)).count() > flat.len() / 2);
         // every other world is untouched
-        for w in ["AlpineRide", "SanCarlo", "WinterMood"] {
+        for w in ["SanCarlo", "WinterMood"] {
             assert_eq!(island_dome(w, 0.0, -430.0), 0.0, "{w}");
         }
         // the dome peaks over the course centre and fades to the sea
@@ -24943,8 +25023,9 @@ mod realism_collision_rt_tests {
         assert_eq!(pb.restart, -1);
         assert_eq!(pb.repair, -1);
         let rows0 = pad_bind_rows(&pb, None);
-        assert_eq!(rows0.len(), 12);
+        assert_eq!(rows0.len(), 13);
         assert!(rows0[11].contains("BTN 5"), "{}", rows0[11]);
+        assert!(rows0[12].starts_with("BACK TO START") && rows0[12].contains("BTN 4"), "{}", rows0[12]);
         assert!(rows0[6].starts_with("ARM / DISARM"), "{}", rows0[6]);
         assert!(rows0[0].contains("NONE"));
 
@@ -25095,7 +25176,7 @@ mod realism_collision_rt_tests {
     fn outer_world_lods_populate_outside_core_and_stay_clear_of_gates() {
         set_active_map_bounds(-1200.0, -1630.0, 2400.0, 2400.0);
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["AlpineRide", "DesertLostTemple", "ChinaRace"] {
+        for world in ["DesertLostTemple", "ChinaRace"] {
             let pal = palette_for(world);
             let gates = vec![Gate { c: Vec3::new(0.0, 2.0, -60.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
             let ol = build_outer_world_lods(&t, &pal, &gates, &[], Vec3::ZERO);
@@ -25143,7 +25224,6 @@ mod landmark_sets217_tests {
             "CementFactory",
             "IronMine",
             "MegaBando",
-            "AlpineRide",
             "WinterMood",
             "Fjordland",
         ];

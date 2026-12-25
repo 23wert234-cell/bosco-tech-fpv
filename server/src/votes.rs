@@ -1,21 +1,24 @@
 //! The shared map of a room and the vote for the next one.
 use std::collections::HashMap;
 
-pub const MAPS: [&str; 23] = [
+pub const MAPS: [&str; 24] = [
     "QuarryWorks", "AlpineTarn", "DesertLostTemple", "WinterMood", "SanCarlo",
-    "Forges", "ValleyStadium", "Alizol", "CementFactory", "Luminy",
+    "Forges", "ValleyStadium", "Alizol", "CementFactory", "PalosVerdes",
     "MegaBando", "ParisSeine", "RudersdorfWorks", "ChinaRace", "IronMine",
     "OderPowerhouse", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
-    "Etretat", "Petra", "CollegeCampus",
+    "Etretat", "Petra", "CollegeCampus", "SantaMonica",
 ];
 
 /// Maps made anew: their old name inside the game and the new one. A new map
 /// has the old one's place and shown name, but as its ground is another one
 /// it is never the same map online, nor in records and ghosts.
-pub const REMADE: &[(&str, &str)] = &[("QuarryValley", "QuarryWorks"), ("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine"), ("OderTwins", "OderPowerhouse"), ("AlpineRide", "AlpineTarn"), ("Stadium", "ValleyStadium")];
+pub const REMADE: &[(&str, &str)] = &[
+    ("QuarryValley", "QuarryWorks"), ("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine"), ("OderTwins", "OderPowerhouse"),
+    ("Luminy", "PalosVerdes"), ("AlpineRide", "AlpineTarn"), ("Stadium", "ValleyStadium"),
+];
 
 /// Maps the menus call otherwise than files, servers and records do.
-const SHOWN: &[(&str, &str)] = &[("CollegeCampus", "Bosco Tech")];
+const SHOWN: &[(&str, &str)] = &[("CollegeCampus", "Bosco Tech"), ("PalosVerdes", "Palos Verdes Cliffs"), ("Luminy", "Palos Verdes Cliffs")];
 
 /// What a map is called today, for names in saved files and settings.
 pub fn name_now(map: &str) -> &str {
@@ -25,12 +28,12 @@ pub fn name_now(map: &str) -> &str {
 /// The name the menus show.
 #[allow(dead_code)]
 pub fn name_shown(map: &str) -> &str {
-    REMADE.iter().map(|r| (r.1, r.0)).chain(SHOWN.iter().copied()).find(|r| r.0 == map).map_or(map, |r| r.1)
+    SHOWN.iter().copied().chain(REMADE.iter().map(|r| (r.1, r.0))).find(|r| r.0 == map).map_or(map, |r| r.1)
 }
 
 /// Maps for racing and freestyle only, nobody shoots or bombs there: a
 /// campus, and a place where many people suffered and died in the war.
-pub const PEACEFUL: &[&str] = &["CollegeCampus", "OderPowerhouse"];
+pub const PEACEFUL: &[&str] = &["CollegeCampus", "OderPowerhouse", "SantaMonica", "PalosVerdes"];
 
 /// Is this map offered in this mode (0 racing, 1 freestyle, 2 Kamikaze,
 /// 3 Dogfight)?
@@ -153,7 +156,7 @@ mod tests {
     fn a_remade_map_takes_the_place_of_the_old_one() {
         for (old, new) in REMADE {
             assert!(MAPS.contains(new) && !MAPS.contains(old), "{old}");
-            assert_eq!((name_now(old), name_now(new), name_shown(new)), (*new, *new, *old));
+            assert_eq!((name_now(old), name_now(new), name_shown(new)), (*new, *new, name_shown(old)));
             let mut v = VoteState::new(7, 0);
             v.start_on(old);
             assert_eq!(v.current, *new);

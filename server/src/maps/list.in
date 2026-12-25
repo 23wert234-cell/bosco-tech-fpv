@@ -8,7 +8,7 @@
     ("ValleyStadium", include_bytes!("ValleyStadium.bin")),
     ("Alizol", include_bytes!("Alizol.bin")),
     ("CementFactory", include_bytes!("CementFactory.bin")),
-    ("Luminy", include_bytes!("Luminy.bin")),
+    ("PalosVerdes", include_bytes!("PalosVerdes.bin")),
     ("MegaBando", include_bytes!("MegaBando.bin")),
     ("ParisSeine", include_bytes!("ParisSeine.bin")),
     ("RudersdorfWorks", include_bytes!("RudersdorfWorks.bin")),
@@ -22,4 +22,5 @@
     ("Etretat", include_bytes!("Etretat.bin")),
     ("Petra", include_bytes!("Petra.bin")),
     ("CollegeCampus", include_bytes!("CollegeCampus.bin")),
+    ("SantaMonica", include_bytes!("SantaMonica.bin")),
 ]

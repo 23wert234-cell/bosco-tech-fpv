@@ -48,6 +48,8 @@ pub struct Style {
     pub swap: &'static [(Mat, Drawn)],
     /// what is built with; of the others nothing is loaded
     pub mats: &'static [Mat],
+    /// clearer air and fuller colours by day with the light of light.rs
+    pub noon: bool,
 }
 
 /// Stone, dirt and meadows, leaf trees.
@@ -57,11 +59,13 @@ pub const YARD: Style = Style {
     plants: "plants",
     swap: &[],
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants],
+    noon: true,
 };
 /// The same with firs.
 pub const ALPS: Style = Style {
     plants: "plants_alp",
     mats: &[Mat::Concrete, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
+    noon: true,
     ..YARD
 };
 
@@ -221,11 +225,19 @@ struct Piece {
 type Run = (i32, i32, Vec3, Vec3);
 
 struct Look {
-    mats: Vec<Option<Material>>,
+    /// with the light written in fs.glsl, and with that of light.rs; made when
+    /// they are asked for
+    sets: [Option<Vec<Option<Material>>>; 2],
     packs: Vec<StaticRanges>,
     parts: Vec<Piece>,
-    /// the pictures; the materials don't keep them alive
-    _keep: Vec<Texture2D>,
+    /// the pictures by name, the one from the air, and the shadows' until the
+    /// old light needs it; the materials don't keep them alive
+    named: Named,
+    air: Texture2D,
+    shade: Option<Texture2D>,
+    style: &'static Style,
+    /// draw what throws shadows for light.rs: solid things and leaves
+    cast: [Option<Material>; 2],
     sun: Vec3,
     want: Quality,
     axes: [Vec4; 4],
@@ -236,8 +248,8 @@ struct Look {
     woods: Vec<(Vec3, Vec3, Vec<(Mat4, usize, f32)>)>,
     leaves: Texture2D,
     stones: Texture2D,
-    /// the sun, for grass
-    light: Option<shade::Lit>,
+    /// the sun worked out beforehand, for grass and the old light
+    light: shade::Lit,
     /// grass by squares, made as one comes by: leaves seen from further off,
     /// those close by, stones
     turf: std::collections::HashMap<(i32, i32), Option<Turf>>,
@@ -260,6 +272,7 @@ thread_local! {
     static LOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// what the settings ask for
     static WANT: std::cell::Cell<usize> = const { std::cell::Cell::new(2) };
+    static LIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Light and materials for a graphics preset: 0 with small pictures, plain
@@ -268,6 +281,11 @@ thread_local! {
 /// browser keeps to the simple light.
 pub fn set_quality(preset: usize) {
     WANT.with(|w| w.set(preset));
+}
+
+/// Whether the light comes from light.rs, for the materials made ahead.
+pub fn set_light(on: bool) {
+    LIT.with(|l| l.set(on));
 }
 
 /// The three kinds there are.
@@ -327,11 +345,12 @@ fn shader(set: &str) -> String {
 
 /// How each material is drawn: switches of the shader, colour, normals, and
 /// its numbers (so few programs do for all): scale, mean, streaks, where they
-/// run; dust, bumps, reflections.
+/// run; dust, bumps, reflections, how much `lt_wear` adds.
+// (WEAR: what light/wear.glsl takes it for; RAIN: how soft the stripes of rain are)
 pub type Drawn = (&'static str, &'static str, &'static str, [f32; 8]);
 const DRAWN: [Drawn; MATS] = [
-    ("SOLID", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 1.0, 0.9, 0.6, 0.0]),
-    ("SOLID", "sheet_c", "sheet_n", [0.42, 0.667, 0.7, 0.355, 0.8, 1.0, 1.2, 0.0]),
+    ("SOLID;WEAR 1.0", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 1.0, 0.9, 0.6, 1.3]),
+    ("SOLID;WEAR 2.0", "sheet_c", "sheet_n", [0.42, 0.667, 0.7, 0.355, 0.8, 1.0, 1.2, 0.45]),
     ("SOLID;METAL", "metal_c", "metal_n", [0.7, 1.0, 0.0, 1.0, 0.0, 0.8, 1.2, 0.0]),
     ("SOLID", "dirt_c", "dirt_n", [0.9, 0.28, 0.0, 1.0, 0.7, 0.5, 0.7, 0.0]),
     ("GLASS", "metal_c", "metal_n", [1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 9.0, 0.0]),
@@ -343,7 +362,7 @@ const DRAWN: [Drawn; MATS] = [
     ("SOLID", "wood_c", "wood_n", [0.52, 0.588, 0.5, 0.70, 0.45, 1.5, 0.4, 0.0]),
     ("SOLID;TURN", "wood_c", "wood_n", [0.52, 0.588, 0.35, 0.70, 0.45, 1.5, 0.4, 0.0]),
     ("SOLID", "shingle_c", "shingle_n", [0.42, 0.44, 0.0, 1.0, 0.0, 1.8, 0.4, 0.0]),
-    ("SOLID", "plaster_c", "plaster_n", [0.45, 0.586, 0.22, 0.90, 0.85, 0.9, 0.4, 4.5]),
+    ("SOLID;RAIN 4.5", "plaster_c", "plaster_n", [0.45, 0.586, 0.22, 0.90, 0.85, 0.9, 0.4, 0.0]),
     ("SOLID", "brick_c", "brick_n", [0.45, 0.45, 0.5, 0.70, 0.35, 1.4, 0.4, 0.0]),
 ];
 
@@ -898,30 +917,34 @@ fn go_on<T>(f: &mut Making<T>) -> Option<T> {
 
 /// Materials and scans. They need nothing of a map: what the sun sees and the
 /// picture from the air are put in later.
+type Named = std::collections::HashMap<String, Texture2D>;
+
 struct Mats {
     want: Quality,
+    lit: bool,
     style: &'static Style,
     mats: Vec<Option<Material>>,
     tex_of: Vec<Texture2D>,
     /// which of the two each one reads
     reads: Vec<(bool, bool)>,
-    keep: Vec<Texture2D>,
+    named: Named,
 }
 
 impl Mats {
     /// Stops after every one of them, for a frame to be drawn or not.
-    async fn new(pictures: Arc<Pictures>, style: &'static Style, want: Quality) -> Mats {
+    /// `named` are pictures the graphics card has already.
+    async fn new(pictures: Option<Arc<Pictures>>, style: &'static Style, mut named: Named, want: Quality, lit: bool) -> Mats {
         use macroquad::miniquad::{Comparison, CullFace, PipelineParams, UniformType};
         let low = want == Quality::Low;
         LOW.with(|l| l.set(low));
-        let mut keep: Vec<Texture2D> = Vec::new();
-        let picture = |n: &str| &pictures[n];
-        let mut named: std::collections::HashMap<String, Texture2D> = Default::default();
-        let mut get = |n: &str, keep: &mut Vec<Texture2D>| {
+        let mut get = |n: &str| {
             named
                 .entry(n.to_string())
                 .or_insert_with(|| {
-                    let img = picture(n);
+                    let img = &pictures.as_ref().expect("all pictures are there")[n];
+                    if n == "env" {
+                        return Texture2D::from_image(img);
+                    }
                     let leaves = n.starts_with("plants");
                     let t = upload(img, !leaves && !n.starts_with("props"), if leaves { 1 } else { [2, 4, 4, 8][want as usize] });
                     if leaves || low {
@@ -929,7 +952,6 @@ impl Mats {
                         use macroquad::miniquad::MipmapFilterMode;
                         unsafe { get_internal_gl() }.quad_context.texture_set_filter(t.raw_miniquad_id(), FilterMode::Linear, MipmapFilterMode::Nearest);
                     }
-                    keep.push(t.clone());
                     t
                 })
                 .clone()
@@ -938,40 +960,46 @@ impl Mats {
         let blank = Image::gen_image_color(4, 4, GRAY);
         let (shade, air) = (Texture2D::from_image(&blank), upload(&blank, false, 1));
         shade.set_filter(FilterMode::Nearest);
-        keep.extend([shade.clone(), air.clone()]);
         let blank_tex = shade.clone();
         let unpacked = |s: &str| s.replacen("void main()", &format!("{UNPACK}void main()"), 1);
         let vs = unpacked(&FOG_VS.replace("varying lowp", "varying highp").replace("v_nrm = normal;", "v_nrm = unpack(normal);"));
         let plants = unpacked(include_str!("look/plants_vs.glsl"));
+        let on = format!("#version 100\n{}{}", if lit { "#define LIT\n" } else { "" }, if style.noon { "#define NOON\n" } else { "" });
+        let [plants, leaf] = [&*plants, include_str!("look/plants_fs.glsl")].map(|s| s.replacen("#version 100\n", &on, 1));
         // what glass and water mirror
         let rich = matches!(want, Quality::Rich | Quality::Best);
-        let env = rich.then(|| {
-            let t = Texture2D::from_image(picture("env"));
-            keep.push(t.clone());
-            t
-        });
+        let env = rich.then(|| get("env"));
         let make = |set: &str, tex: &[(&str, Texture2D)], extra: &[(&str, Vec4)]| {
             let mut tex = tex.to_vec();
-            tex.extend(env.iter().filter(|_| !set.contains("PLANTS")).map(|t| ("Env", t.clone())));
+            tex.retain(|t| !lit || t.0 != "Shade");
+            tex.extend(env.iter().filter(|_| !lit && !set.contains("PLANTS")).map(|t| ("Env", t.clone())));
             let names = ["CamPos", "SunDir", "SunColor", "FogColor", "SunLight", "SkyLight", "YardLight", "Haze"];
             let mut uniforms: Vec<UniformDesc> = names.iter().map(|n| UniformDesc::new(n, UniformType::Float3)).collect();
             uniforms.push(UniformDesc::new("FogRange", UniformType::Float2));
             uniforms.extend(["SunS", "SunT", "SunD", "SunF", "Cfg"].iter().map(|n| UniformDesc::new(n, UniformType::Float4)));
             uniforms.extend(extra.iter().map(|e| UniformDesc::new(e.0, UniformType::Float4)));
+            if lit {
+                uniforms.extend(crate::light::uniforms());
+            }
             let params = MaterialParams {
                 pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, cull_face: if set.starts_with("PLANTS") { CullFace::Nothing } else { CullFace::Back }, ..Default::default() },
                 uniforms,
                 textures: tex.iter().map(|t| t.0.to_string()).collect(),
                 ..Default::default()
             };
-            let set = shader(&format!("{}{set}", match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
-            let source = if set.contains("PLANTS") { ShaderSource::Glsl { vertex: &plants, fragment: include_str!("look/plants_fs.glsl") } } else { ShaderSource::Glsl { vertex: &vs, fragment: &set } };
+            let set = shader(&format!("{}{}{}{set}", if lit { "LIT;" } else { "" }, if style.noon { "NOON;" } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
+            let (kind, vertex, fragment) = if set.contains("PLANTS") { (crate::light::Kind::LookLeaf, &plants, &*leaf) } else { (crate::light::Kind::Look, &vs, &*set) };
+            let new = lit.then(|| crate::light::patch(kind, vertex, fragment));
+            let source = new.as_ref().map_or(ShaderSource::Glsl { vertex, fragment }, |n| ShaderSource::Glsl { vertex: &n.0, fragment: &n.1 });
             let m = load_material_small(source, params).map_err(|e| eprintln!("look: material failed ({e:?})")).ok()?;
             for (n, t) in &tex {
                 m.set_texture(n, t.clone());
             }
             for (n, v) in extra {
                 m.set_uniform(n, *v);
+            }
+            if lit {
+                crate::light::wire(&m);
             }
             Some(m)
         };
@@ -984,22 +1012,23 @@ impl Mats {
                 tex_of.push(blank_tex.clone());
                 continue;
             };
-            let tex = if n.is_empty() { Vec::new() } else { vec![("Shade", shade.clone()), ("Nrm", get(n, &mut keep))] };
+            let tex = if n.is_empty() { Vec::new() } else { vec![("Shade", shade.clone()), ("Nrm", get(n))] };
             let p = nums(p);
             Stop(false).await;
             mats.push(make(set, &tex, if n.is_empty() { &[("Wood", Vec4::ZERO)] } else { &p }));
-            tex_of.push(get(c, &mut keep));
+            tex_of.push(get(c));
         }
         let dirt = format!("{}_all", style.dirt.0);
         // (set for each square while it is drawn)
         let area = Vec4::ONE;
         for (k, (b, scale, mean)) in style.pairs.iter().enumerate() {
-            let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&format!("{b}_all"), &mut keep))];
+            let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&format!("{b}_all")))];
             // (hue of the scan, turf; -, bumps, reflections)
             let (set, p) = match k as u8 {
                 CLIFF => ("GROUND;CLIFF", [1.144, 0.967, 0.835, 0.0, 0.0, 1.1, 0.5, 0.0]),
-                GRASS => ("GROUND", [1.106, 0.994, 0.809, 1.0, 0.0, 1.0, 0.3, 0.0]),
-                _ => ("GROUND", [1.010, 1.002, 0.971, 0.0, 0.0, 1.0, 0.6, 0.0]),
+                GRASS => ("GROUND;WEAR 5.0", [1.106, 0.994, 0.809, 1.0, 0.0, 1.0, 0.3, 0.0]),
+                GRAVEL => ("GROUND;WEAR 6.0", [1.010, 1.002, 0.971, 0.0, 0.0, 1.0, 0.6, 0.0]),
+                _ => ("GROUND;WEAR 0.0", [1.010, 1.002, 0.971, 0.0, 0.0, 1.0, 0.6, 0.0]),
             };
             let [p1, p2] = nums(p);
             let mean = [("Area", area), ("Mean", Vec4::new(style.dirt.2, *mean, style.dirt.1, *scale)), p1, p2];
@@ -1007,21 +1036,21 @@ impl Mats {
             for more in ["DRY;", "DRY;ONE;", "FLAT;", if low { "FLAT;WET;" } else { "" }] {
                 Stop(false).await;
                 mats.push(make(&format!("{more}{set}"), &tex, &mean));
-                tex_of.push(get(&dirt, &mut keep));
+                tex_of.push(get(&dirt));
             }
         }
         // the first one alone
-        let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&dirt, &mut keep))];
+        let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&dirt))];
         for more in ["DRY;ONE;ONLYDIRT;", "FLAT;ONLYDIRT;"] {
             let [p1, p2] = nums([1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.6, 0.0]);
-            mats.push(make(&format!("{more}GROUND"), &tex, &[("Area", area), ("Mean", Vec4::new(style.dirt.2, style.dirt.2, style.dirt.1, style.dirt.1)), p1, p2]));
-            tex_of.push(get(&dirt, &mut keep));
+            mats.push(make(&format!("{more}GROUND;WEAR 6.0"), &tex, &[("Area", area), ("Mean", Vec4::new(style.dirt.2, style.dirt.2, style.dirt.1, style.dirt.1)), p1, p2]));
+            tex_of.push(get(&dirt));
         }
-        let tex = [("Shade", shade.clone()), ("TexB", get(&format!("{}_all", style.pairs[CLIFF as usize].0), &mut keep))];
+        let tex = [("Shade", shade.clone()), ("TexB", get(&format!("{}_all", style.pairs[CLIFF as usize].0)))];
         mats.push(make("FLAT;FARGROUND", &tex, &nums([1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0])));
         tex_of.push(air.clone());
         let reads = (0..mats.len()).map(|k| (k != Mat::Plants as usize, (MATS..MATS + 18).contains(&k))).collect();
-        Mats { want, style, mats, tex_of, reads, keep }
+        Mats { want, lit, style, mats, tex_of, reads, named }
     }
 
     /// Has the driver finish one program: many wait with that until something
@@ -1043,10 +1072,10 @@ impl Look {
     async fn new(s: &Scene, c: Cooked, ready: Option<Mats>, mut show: Option<Bar>) -> Look {
         let t0 = std::time::Instant::now();
         let (want, sun) = (c.want, c.sun);
-        let Mats { mats, mut tex_of, reads, mut keep, .. } = match ready.filter(|m| m.want == want && std::ptr::eq(m.style, s.style)) {
+        let Mats { lit, mats, mut tex_of, reads, named, .. } = match ready.filter(|m| m.want == want && std::ptr::eq(m.style, s.style)) {
             Some(m) => m,
             None => {
-                let mut f: Making<Mats> = Box::pin(Mats::new(c.pictures.clone(), s.style, want));
+                let mut f: Making<Mats> = Box::pin(Mats::new(Some(c.pictures.clone()), s.style, Named::new(), want, LIT.with(|l| l.get())));
                 loop {
                     if let Some(m) = go_on(&mut f) {
                         break m;
@@ -1057,22 +1086,11 @@ impl Look {
         };
         LOW.with(|l| l.set(want == Quality::Low));
         let (axes, size) = (c.light.axes, c.light.size);
-        let shade = Texture2D::from_image(&c.light.img);
-        shade.set_filter(FilterMode::Nearest);
         let air = upload(&c.air, false, 1);
-        for (m, (a, b)) in mats.iter().zip(reads).filter_map(|(m, r)| Some((m.as_ref()?, r))) {
-            if a {
-                m.set_texture("Shade", shade.clone());
-            }
-            if b {
-                m.set_texture("Map", air.clone());
-            }
-        }
         let squares: Vec<Vec4> = s.ground.all().iter().enumerate().map(|(i, g)| Vec4::new(g.lo.x, g.lo.y, g.n as f32 * g.cell, i as f32)).collect();
         let (n, bytes) = &s.ground.wide_air;
         let wide = upload(&Image { bytes: bytes.clone(), width: *n as u16, height: *n as u16 }, false, 4);
-        *tex_of.last_mut().unwrap() = wide.clone();
-        keep.extend([shade, air, wide]);
+        *tex_of.last_mut().unwrap() = wide;
         // what stands in for each other goes by the same box: kind, x, z
         let mut cells: std::collections::HashMap<(u8, i32, i32), (Vec3, Vec3)> = Default::default();
         step(&mut show, 0.9).await;
@@ -1096,7 +1114,53 @@ impl Look {
         let parts: Vec<Piece> = parts.into_iter().map(|(p, c)| Piece { by: c.map_or(p.by, |c| cells[&c]), ..p }).collect();
         eprintln!("look: {} parts in {}, {:.2} s", parts.len(), packs.len(), t0.elapsed().as_secs_f32());
         let of = |m: Mat| tex_of[m as usize].clone();
-        Look { packs, parts, _keep: keep, sun, want, axes, size, squares, stock, woods, leaves: of(Mat::Plants), stones: of(Mat::Rock), light: s.grass.is_some().then_some(c.light), turf: Default::default(), mats }
+        let (leaves, stones) = (of(Mat::Plants), of(Mat::Rock));
+        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, woods, leaves, stones, light: c.light, turf: Default::default() };
+        look.put(lit, mats, reads);
+        look
+    }
+
+    /// Takes in one of the two sets of materials.
+    fn put(&mut self, lit: bool, mats: Vec<Option<Material>>, reads: Vec<(bool, bool)>) {
+        for (m, (a, b)) in mats.iter().zip(reads).filter_map(|(m, r)| Some((m.as_ref()?, r))) {
+            if a && !lit {
+                let shade = self.shade.get_or_insert_with(|| {
+                    let t = Texture2D::from_image(&self.light.img);
+                    t.set_filter(FilterMode::Nearest);
+                    t
+                });
+                m.set_texture("Shade", shade.clone());
+            }
+            if b {
+                m.set_texture("Map", self.air.clone());
+            }
+        }
+        let wants = drawn(self.style);
+        if lit && mats.iter().enumerate().any(|(k, m)| m.is_none() && wants.get(k).is_none_or(|w| w.is_some())) {
+            eprintln!("look: the old light stays");
+            self.sets[1] = Some(Vec::new());
+            return;
+        }
+        self.sets[lit as usize] = Some(mats);
+    }
+
+    /// The set to draw with. The other one is made if the setting changed.
+    fn choose(&mut self, lit: bool) -> usize {
+        for lit in [lit, false] {
+            if self.sets[lit as usize].is_none() {
+                let mut f: Making<Mats> = Box::pin(Mats::new(None, self.style, self.named.clone(), self.want, lit));
+                let m = loop {
+                    if let Some(m) = go_on(&mut f) {
+                        break m;
+                    }
+                };
+                self.put(lit, m.mats, m.reads);
+            }
+            if self.sets[lit as usize].as_ref().is_some_and(|s| !s.is_empty()) {
+                return lit as usize;
+            }
+        }
+        0
     }
 }
 
@@ -1174,7 +1238,7 @@ impl Coming {
             Coming::Nothing => {
                 let scans = JOB.lock().unwrap().as_ref().and_then(|j| Some((j.scans.try_recv().ok()?, j.style, j.want)));
                 let Some((p, style, want)) = scans else { return true };
-                *self = Coming::Some(Box::pin(Mats::new(p, style, want)));
+                *self = Coming::Some(Box::pin(Mats::new(Some(p), style, Named::new(), want, LIT.with(|l| l.get()))));
             }
             Coming::Some(f) => {
                 if let Some(m) = go_on(f) {
@@ -1255,8 +1319,101 @@ pub fn arrived(_world: &str) -> Option<Arc<places::Place>> {
     None
 }
 
+/// What to draw of the pieces of one buffer, in few calls.
+fn join(of: &[(bool, f32, &Piece)], sees: impl Fn(Vec3, Vec3) -> bool, runs: &mut Vec<(i32, i32)>) {
+    runs.clear();
+    for (_, _, p) in of {
+        for r in p.runs.iter().filter(|r| p.runs.len() == 1 || sees(r.2, r.3)) {
+            match runs.last_mut() {
+                // (a few hidden ones cost less than one more call)
+                Some(l) if (0..=if p.runs[0].0 < l.0 + l.1 { RUN as i32 } else { 0 }).contains(&(r.0 - l.0 - l.1)) => l.1 = r.0 + r.1 - l.0,
+                _ => runs.push((r.0, r.1)),
+            }
+        }
+    }
+}
+
+const CAST_VS: &str = "#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+varying highp vec2 uv;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    // mountains further off than the picture is deep throw shadows too
+    gl_Position.z = clamp(gl_Position.z, -0.999, 0.999);
+    uv = texcoord + (color0.xy + normal.xy) * 0.0;
+}";
+const CAST_FS: &str = "#version 100
+precision highp float;
+varying highp vec2 uv;
+uniform sampler2D Texture;
+void main() {
+#ifdef LEAF
+    if (texture2D(Texture, uv).a < 0.4) discard;
+#endif
+    gl_FragColor = vec4(1.0);
+}";
+
+/// What throws shadows, for the picture `job` of light.rs.
+pub fn cast(cam: Vec3, reach: f32, job: usize, lit: &crate::light::Lit, sees: impl Fn(Vec3, Vec3) -> bool) {
+    use macroquad::miniquad::{Comparison, PipelineParams};
+    SCENE.with(|s| {
+        let mut s = s.borrow_mut();
+        let Some((_, Some(look))) = s.as_mut() else { return };
+        for (k, m) in look.cast.iter_mut().enumerate() {
+            m.get_or_insert_with(|| {
+                let params = MaterialParams { pipeline_params: PipelineParams { depth_write: true, depth_test: Comparison::LessOrEqual, ..Default::default() }, ..Default::default() };
+                let fs = if k == 1 { CAST_FS.replacen("\n", "\n#define LEAF\n", 1) } else { CAST_FS.into() };
+                load_material_small(ShaderSource::Glsl { vertex: CAST_VS, fragment: &fs }, params).expect("a plain shader")
+            });
+        }
+        let low = look.want == Quality::Low;
+        // the picture of the whole map stays: all of it as from the same distance
+        let far = |lo: Vec3, hi: Vec3| if job == 2 { 110.0 } else { cam.distance(cam.clamp(lo, hi)).max([0.0, 30.0, 0.0, 30.0][job]) };
+        let leaves = Mat::Plants as usize;
+        let mut seen: Vec<(bool, f32, &Piece)> = look
+            .parts
+            .iter()
+            .filter(|p| sees(p.lo, p.hi))
+            .map(|p| (p.mat == leaves, far(p.by.0, p.by.1) / if low { reach.min(1.0) * if p.mat == leaves { 0.3 } else { 0.6 } } else { reach.min(1.35) }, p))
+            .filter(|(_, d, p)| *d >= p.near && *d < p.far)
+            .collect();
+        seen.sort_by_key(|(holes, _, p)| (*holes, p.pack, p.runs[0].0));
+        let (mut on, mut runs) = (None, Vec::new());
+        for of in seen.chunk_by(|a, b| a.2.pack == b.2.pack) {
+            join(of, &sees, &mut runs);
+            if on != Some(of[0].0) && !runs.is_empty() {
+                on = Some(of[0].0);
+                gl_use_material(look.cast[of[0].0 as usize].as_ref().unwrap());
+            }
+            if !runs.is_empty() {
+                look.packs[of[0].2.pack].draw(&runs);
+            }
+        }
+        let k = if low { reach.min(1.0) * 0.3 } else { reach.min(1.35) };
+        for part in [1, 0] {
+            gl_use_material(look.cast[1 - part].as_ref().unwrap());
+            for (at, which, _) in look.woods.iter().filter(|w| far(w.0, w.1) < kit::WOOD_NEAR * k && sees(w.0, w.1)).flat_map(|w| &w.2) {
+                let (p, h) = (at.w_axis.truncate(), at.y_axis.y * TALL[kind_of(*which)]);
+                if sees(p - vec3(h, 0.5, h) * 0.45, p + vec3(h * 0.45, h * 1.1, h * 0.45)) {
+                    unsafe { get_internal_gl() }.quad_gl.push_model_matrix(*at);
+                    look.stock[*which][part].draw_all();
+                    unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
+                }
+            }
+        }
+        if let Some(m) = &lit.solid {
+            gl_use_material(m);
+        }
+    })
+}
+
 /// Draw the map; false if there is none.
-pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
+pub fn draw(cam: Vec3, reach: f32, l: &places::Light, lit: &crate::light::Lit, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
     let want = wanted();
     let low = want == Quality::Low;
     SCENE.with(|s| {
@@ -1275,7 +1432,10 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
             let ::core::task::Poll::Ready(made) = made else { return false };
             *look = Some(made);
         }
+        set_light(lit.active());
         let look = look.as_mut().unwrap();
+        let set = look.choose(lit.active());
+        let mats = look.sets[set].as_ref().unwrap();
         let day = if l.night { 0.07 } else { 1.0 };
         let haze = l.haze * l.haze;
         let lights = [
@@ -1284,11 +1444,14 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
             ("YardLight", vec3(0.20, 0.175, 0.145) * (0.1 + 0.9 * day)),
             ("Haze", haze),
         ];
-        for (k, m) in look.mats.iter().enumerate().filter_map(|(k, m)| Some((k, m.as_ref()?))) {
+        for (k, m) in mats.iter().enumerate().filter_map(|(k, m)| Some((k, m.as_ref()?))) {
             if k != Mat::Plants as usize {
                 for (n, v) in lights {
                     m.set_uniform(n, v);
                 }
+            }
+            if set == 1 {
+                lit.apply(m);
             }
             m.set_uniform("CamPos", cam);
             m.set_uniform("SunDir", l.sun.normalize());
@@ -1316,17 +1479,8 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
         let mut runs: Vec<(i32, i32)> = Vec::new();
         for of in seen.chunk_by(|a, b| a.2.pack == b.2.pack) {
             let p = of[0].2;
-            let Some(m) = &look.mats[p.mat] else { continue };
-            runs.clear();
-            for (_, _, p) in of {
-                for r in p.runs.iter().filter(|r| p.runs.len() == 1 || sees(r.2, r.3)) {
-                    match runs.last_mut() {
-                        // (a few hidden ones cost less than one more call)
-                        Some(l) if (0..=if p.runs[0].0 < l.0 + l.1 { RUN as i32 } else { 0 }).contains(&(r.0 - l.0 - l.1)) => l.1 = r.0 + r.1 - l.0,
-                        _ => runs.push((r.0, r.1)),
-                    }
-                }
-            }
+            let Some(m) = &mats[p.mat] else { continue };
+            join(of, &sees, &mut runs);
             if runs.is_empty() {
                 continue;
             }
@@ -1340,7 +1494,8 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
             look.packs[p.pack].draw(&runs);
         }
         // grass around the camera, one new square in a frame
-        if let (Some(grow), Some(light)) = (&scene.grass, &look.light) {
+        if let Some(grow) = &scene.grass {
+            let light = &look.light;
             const S: f32 = 20.0;
             let far = if low { 26.0 * reach.min(1.0) } else { 52.0 * reach.min(1.35) };
             let c = |v: f32| (v / S).floor() as i32;
@@ -1382,7 +1537,7 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
                 look.turf.retain(|q, _| near.iter().any(|n| n.1 == *q));
             }
             for mat in [Mat::Rock, Mat::Plants] {
-                let Some(m) = look.mats[mat as usize].as_ref() else { continue };
+                let Some(m) = mats[mat as usize].as_ref() else { continue };
                 gl_use_material(m);
                 for (d, q) in &near {
                     let Some(Some((leaves, stones, some, all, lo, hi))) = look.turf.get(q) else { continue };
@@ -1407,7 +1562,7 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
             sees(p - vec3(h, 0.5, h) * 0.45, p + vec3(h * 0.45, h * 1.1, h * 0.45))
         }).collect();
         for (part, mat) in [(1, Mat::Rubber), (0, Mat::Plants)] {
-            let Some(m) = look.mats[mat as usize].as_ref().filter(|_| !near.is_empty()) else { continue };
+            let Some(m) = mats[mat as usize].as_ref().filter(|_| !near.is_empty()) else { continue };
             for (at, which, sun) in &near {
                 if part == 0 {
                     m.set_uniform("Wood", Vec4::new(*sun, 1.0, 0.0, 0.0));
@@ -1424,4 +1579,23 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, sees: impl Fn(Vec3, Vec3) 
         gl_use_default_material();
         true
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::light::{Kind, patch};
+
+    /// The shared light finds the place where it takes over, and nothing asks
+    /// for the shadows worked out beforehand any more.
+    #[test]
+    fn the_shared_light_takes_over() {
+        for (set, ..) in DRAWN.iter().filter(|d| d.0 != "PLANTS") {
+            let old = shader(&format!("LIT;RICH;{set}"));
+            let (_, fs) = patch(Kind::Look, &FOG_VS, &old);
+            assert!(fs.contains("lt_shade(c") && fs.contains("#define LIT\n") && !fs.contains("sunlit(wpos"), "{set}");
+        }
+        let (_, fs) = patch(Kind::LookLeaf, include_str!("look/plants_vs.glsl"), include_str!("look/plants_fs.glsl"));
+        assert!(fs.contains("lt_view(mix(col"));
+    }
 }

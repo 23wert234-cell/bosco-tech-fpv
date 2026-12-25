@@ -35,8 +35,12 @@ impl Game {
         c.args(["-c", "exec 7<leaked; exec \"$0\" \"$@\""]).arg(self.bin());
         c.args(["--restart-after", &old.id().to_string(), "two words", "ü"]).current_dir(&self.0);
         // no message windows on the desktop of whoever runs this
-        c.env("PATH", g_path(&self.0)).env("DESKTOP_STARTUP_ID", "old");
-        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        // the copy of the program needs the same library path the build
+        // found its shared objects with (boxes without a system libasound)
+        c.env("PATH", g_path(&self.0))
+            .env("LD_LIBRARY_PATH", libpath())
+            .env("DESKTOP_STARTUP_ID", "old");
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         let mut child = c.spawn().unwrap();
         // or this test would show nothing
         let has = |c: &Child| std::fs::read_link(format!("/proc/{}/fd/7", c.id())).is_ok_and(|p| p.ends_with("leaked"));
@@ -64,13 +68,92 @@ impl Drop for Game {
     }
 }
 
+/// The fallback `kill` for boxes that ship none.
+const KILL_SHIM: &str = r#"#!/bin/sh
+# Stand-in for /bin/kill on boxes that ship none (the shell builtin is not
+# an executable). The real kill takes a "--" separator and reads a negative
+# pid as "the process group with that id"; dash builtin has neither, so
+# strip the separator and walk /proc for group members by hand.
+sig=""
+tgts=""
+for a in "$@"; do
+	case "$a" in
+	--)
+	;;
+	-[0-9]*) tgts="$tgts $a" ;;
+	-?*) sig="$a" ;;
+	*) tgts="$tgts $a" ;;
+	esac
+done
+extra=""
+for t in $tgts; do
+	case "$t" in
+	-*)
+		g="${t#-}"
+		for d in /proc/[0-9]*/stat; do
+			p=${d#/proc/}
+			p=${p%/stat}
+			rest=$(sed 's/.*) //' "$d" 2>/dev/null)
+			set -- $rest
+			[ "$3" = "$g" ] && extra="$extra $p"
+		done
+		;;
+	*) extra="$extra $t" ;;
+	esac
+done
+kill $sig $extra
+"#;
+
 /// Only the program `kill`.
 fn g_path(d: &Path) -> PathBuf {
     let p = d.join("path");
     std::fs::create_dir_all(&p).unwrap();
-    let kill = ["/usr/bin/kill", "/bin/kill"].into_iter().find(|k| Path::new(k).exists()).expect("no kill");
-    let _ = std::os::unix::fs::symlink(kill, p.join("kill"));
+    match ["/usr/bin/kill", "/bin/kill"].into_iter().find(|k| Path::new(k).exists()) {
+        Some(kill) => {
+            let _ = std::os::unix::fs::symlink(kill, p.join("kill"));
+        }
+        // Boxes with no kill binary at all (the program under test finds
+        // `kill` through PATH, and a shell builtin is not an executable):
+        // the shim hands the job to /bin/sh's builtin, which lacks the "--"
+        // separator and the negative-pid process-group form, so it strips
+        // the separator and walks /proc for group members by hand.
+        None => {
+            let shim = p.join("kill");
+            std::fs::write(&shim, KILL_SHIM).unwrap();
+            std::fs::set_permissions(&shim, PermissionsExt::from_mode(0o755)).unwrap();
+        }
+    }
     p
+}
+
+/// The library path the copied program needs: whatever the test run had,
+/// else a directory on this box that still carries the program's libasound
+/// (boxes whose shared objects live outside the system directories, like a
+/// toolchain sysroot; a plain system box finds it without any of this).
+fn has_asound(dir: &str) -> bool {
+    let p = Path::new(dir);
+    p.join("libasound.so").exists() || p.join("libasound.so.2").exists()
+}
+
+fn libpath() -> String {
+    let e = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+    // cargo hands the test a library path of its own; keep it when it also
+    // carries the program's libasound, else the copied binary dies at load
+    if !e.is_empty() && e.split(':').any(|d| has_asound(d)) {
+        return e;
+    }
+    for c in [
+        "/usr/lib/x86_64-linux-gnu",
+        "/usr/lib64",
+        "/lib/x86_64-linux-gnu",
+        "/usr/lib",
+        "/data/agent-home/toolchain-sysroot/lib",
+    ] {
+        if has_asound(c) {
+            return c.to_string();
+        }
+    }
+    String::new()
 }
 
 fn sleeper() -> Child {

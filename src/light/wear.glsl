@@ -8,6 +8,8 @@ float lt_foot = -1.0;
 float lt_edge = 0.0;
 // share of the usual distance on the default step, for places with much in view
 float lt_reach = 1.0;
+// 1 on grown rock: its faces turn all the time, so the picture may not
+float lt_grown = 0.0;
 // what lt_open said, so lt_shade does not ask again
 float lt_seen = -1.0;
 
@@ -33,7 +35,7 @@ float lt_clear(vec3 P) {
 
 void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 N0, vec3 P, float d, float how) {
     // the default step looks less far
-    float far = LtLevel < 1.5 ? (abs(N0.y) < 0.7 ? 45.0 : 34.0) * lt_reach : 130.0;
+    float far = LtLevel < 1.5 ? (abs(N0.y) < 0.7 ? 45.0 : 34.0) * lt_reach : LtLevel < 2.5 ? min(130.0, abs(N0.y) < 0.7 ? lt_far : lt_far * 0.756) : 130.0;
     if (LtHasMat < 0.5 || d > far || how <= 0.0) return;
     float k = min(how, 2.0) * (1.0 - smoothstep(far * 0.5, far, d));
     float dim = far * 0.55;
@@ -42,7 +44,7 @@ void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 
     vec3 dust = vec3(0.30, 0.25, 0.185);
     if (abs(N0.y) < 0.7) {
         vec3 along = normalize(vec3(-N0.z, 0.0, N0.x) + vec3(1e-5, 0.0, 0.0));
-        vec2 p = vec2(dot(P, along), P.y);
+        vec2 p = lt_grown > 0.5 ? (abs(N0.x) > abs(N0.z) ? P.zy : P.xy) : vec2(dot(P, along), P.y);
         vec2 dx = dFdx(p);
         vec2 dy = dFdy(p);
         vec3 b = lt_age(p, dx, dy, vec2(0.19));
@@ -109,7 +111,7 @@ void lt_wear(float which, inout vec3 alb, inout vec3 N, inout float rough, vec3 
     float tar = float(which == LT_ASPHALT);
     float lum = dot(alb, vec3(0.3, 0.6, 0.1));
     alb *= 1.0 + k * ((0.22 + 0.16 * tar) * (w.r - 0.5) + 0.16 * (s.r - 0.5));
-    float crack = smoothstep(0.42, 0.16, s.b) * smoothstep(0.46, 0.60, w.g) * near * (0.35 + 0.65 * tar);
+    float crack = (1.0 - smoothstep(0.16, 0.42, s.b)) * smoothstep(0.46, 0.60, w.g) * near * (0.35 + 0.65 * tar);
     float spot = smoothstep(0.66, 0.80, s.r * 0.45 + w.g * 0.60);
     alb *= 1.0 - k * (0.45 * crack + 0.20 * spot);
     if (tar > 0.5 && d < dim) {

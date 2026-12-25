@@ -15,6 +15,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
 use crate::Palette;
+use crate::meter::{Frame, Meter};
 
 /// The new light is for the desktop only; `None` and 0 let the rest fall away
 /// on the website.
@@ -35,6 +36,9 @@ pub enum Kind {
     /// a real place, compiled for it alone
     Place(usize),
     Glare,
+    /// what `look` draws, and its plants
+    Look,
+    LookLeaf,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -55,6 +59,8 @@ pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
         Kind::Water => ("    // reflected sky:", read("water", include_str!("light/water.glsl"))),
         Kind::Block => ("    float night = (Night", read("block", include_str!("light/block.glsl"))),
         Kind::Place(_) => ("    float night = (Cfg.y", read("place", include_str!("light/place.glsl"))),
+        Kind::Look => ("    float face = smoothstep(-0.02", read("look", include_str!("light/look.glsl"))),
+        Kind::LookLeaf => ("    vec3 col = t.rgb", read("look_leaf", include_str!("light/look_leaf.glsl"))),
         Kind::Glare => ("void main()", read("glare", include_str!("light/glare.glsl"))),
     };
     let mut fs = fs.to_string();
@@ -117,13 +123,19 @@ const BRICKS: [(&str, &str); 4] = [
 /// What the ending wants to know of the ruin and of Paris: where plaster has
 /// come off, what lies on the ground, and slabs laid in bond.
 #[cfg(not(target_arch = "wasm32"))]
-const GROUNDS: [(&str, &str); 6] = [
+const GROUNDS: [(&str, &str); 10] = [
+    ("c * (Cfg.x > 4.5 ? 0.70 : 0.42), b.y)", "c * (Cfg.x > 4.5 ? 0.70 : 0.66), b.y)"),
     ("    float lt_brick = 0.0;\n", "    float lt_brick = 0.0;\n    float lt_coat = 1.0;\n    vec2 lt_slab = vec2(0.0);\n"),
     ("        vec2 b = blocks(uv, vec2(0.25, 0.083), d * 2.0);\n        vec3 brick = mix(vec3(0.40, 0.23, 0.16), vec3(0.66, 0.44, 0.31), b.x * 0.6 + fine.w * 0.4);\n        brick = mix(brick, vec3(0.55, 0.51, 0.45), b.y * 0.8);\n", "        vec3 brick = mix(vec3(0.40, 0.23, 0.16), vec3(0.62, 0.40, 0.28), fine.w);\n"),
     ("        c = mix(brick, coat, smoothstep(0.40, 0.47, nz(uv * 0.037 + 0.2).x * 0.7 + nz(uv * 0.17).y * 0.3));\n", "        lt_coat = nz(uv * 0.037 + 0.2).x * 0.7 + nz(uv * 0.17).y * 0.3 + (nz(uv * 0.61).z - 0.5) * 0.07;\n        c = mix(brick, coat, smoothstep(0.430, 0.438, lt_coat));\n        lt_brick = step(lt_coat, 0.434);\n"),
     ("            vec2 j = abs(fract(wpos.xz / vec2(0.8, 0.5)) - 0.5);\n", "            lt_m = m;\n            lt_slab = wpos.xz / vec2(0.8, 0.5);\n            lt_slab.x += 0.5 * mod(floor(lt_slab.y), 2.0);\n            vec2 j = abs(fract(lt_slab) - 0.5);\n"),
     ("            slab *= 1.0 - 0.18 * smoothstep(0.46, 0.49, max(j.x, j.y)) * close;\n", "            slab *= 1.0 - 0.30 * smoothstep(0.46, 0.49, max(j.x, j.y)) * close;\n"),
     ("            vec3 tar = mix(vec3(0.22, 0.22, 0.23), vec3(0.32, 0.32, 0.32)", "            vec3 tar = mix(vec3(0.20, 0.20, 0.20), vec3(0.31, 0.305, 0.295)"),
+    // Palos Verdes: streets, paths, sand and brush, grass
+    ("            // (what lies here at Palos Verdes, for the light)\n", "            lt_m = m;\n            lt_slab = vec2(fall, shore);\n"),
+    // Santa Monica: ground, slabs, turf and track
+    ("            // what lies here, for the light\n", "            lt_m = m;\n            lt_slab = vec2(dot(wpos.xz, vec2(0.993, -0.116)), dot(wpos.xz, vec2(0.116, 0.993))) / 1.5;\n"),
+    ("                // (turf and track, for the light)\n", "                lt_round = edge > 0.0 ? 35.0 : 10.0;\n"),
 ];
 
 /// The finest painted noise, three reads on a wall: a scan has its place now.
@@ -326,8 +338,15 @@ fn sky(s: &Scene) -> Sky {
     let shut = match s.pal.world.as_str() {
         "BlockWorld" => 0.58,
         crate::places::PETRA => 0.78,
+        crate::places::ETRETAT => 0.82,
         _ => 1.0,
     };
+    if matches!(s.pal.world.as_str(), crate::places::QUARRY | crate::places::ALPINE | crate::places::ARENA) {
+        // its shade is deep and warm by day; at sunset it is that of all maps
+        // (look.glsl does the rest)
+        let day = (1.0 - low) * (1.0 - low);
+        amb *= Vec3::ONE.lerp(Vec3::new(0.42, 0.40, 0.385), day);
+    }
     Sky { sun, zen: zen / shut, haze: haze / shut, amb, expo: expo * shut, mie: 1.0 }
 }
 
@@ -463,6 +482,11 @@ impl Lit {
         let _ = size;
     }
 
+    /// Scans, or what is mirrored, are still on their way.
+    pub fn loading(&self) -> bool {
+        self.active() && (self.reading.is_some() || !self.env_ready)
+    }
+
     pub fn failed(&self) -> bool {
         self.failed
     }
@@ -553,11 +577,16 @@ impl Lit {
         let fill = match s.pal.world.as_str() {
             "Forges" => grey * 1.15,
             "CementFactory" => grey * 0.55,
-            crate::places::RUDERSDORF => grey * 0.50,
+            crate::places::RUDERSDORF | crate::places::ODER | crate::places::QUARRY => grey * 0.50,
             _ => l.amb * 0.20,
         };
-        // an open sea far from the start mirrors no trees
-        v[21] = fill.extend((s.pal.world == "BlockWorld") as u8 as f32);
+        // an open sea far from the start mirrors no trees; by the Oder all
+        // ground is soil, not only what lies above the quarry
+        v[21] = fill.extend(match s.pal.world.as_str() {
+            "BlockWorld" | crate::places::PALOS_VERDES => 1.0,
+            crate::places::ODER => -1.0,
+            _ => 0.0,
+        });
         for k in 0..6 {
             v[14 + k] = s.flyers.get(k).map_or(Vec4::ZERO, |f| f.0.extend(f.1));
         }
@@ -671,6 +700,8 @@ unsafe fn note_errors() {
         match unsafe { macroquad::miniquad::gl::glGetError() } {
             0 => return,
             0x0505 => FULL.store(true, Relaxed),
+            #[cfg(not(target_arch = "wasm32"))]
+            e if crate::tour::LOUD.load(Relaxed) => eprintln!("tour: GL error {e:#06x} put aside by light.rs"),
             _ => {}
         }
     }
@@ -747,7 +778,7 @@ unsafe fn software() -> bool {
 /// Which scan lies on the ground of the drawn worlds; -1 for none (snow).
 fn soil(world: &str) -> f32 {
     match world {
-        "AlpineRide" | "Alizol" | "MegaBando" | "ChinaRace" | "Fjordland" | "OderTwins" => 5.0,
+        "Alizol" | "MegaBando" | "ChinaRace" | "Fjordland" => 5.0,
         "DesertLostTemple" => 8.0,
         "WinterMood" => -1.0,
         _ => 6.0,
@@ -795,15 +826,24 @@ impl Watch {
 pub struct Bench {
     pub rt: usize,
     only: bool,
+    /// seconds since this step began, and since its measuring began
     t: f32,
-    times: Vec<f32>,
-    calls: u64,
+    on: Option<f32>,
+    /// seconds since something was loaded
+    quiet: f32,
+    frames: Vec<Frame>,
+    meter: Meter,
     lines: Vec<String>,
     card: Arc<std::sync::Mutex<String>>,
 }
 
 impl Bench {
-    const WARM: f32 = 3.0;
+    /// At least so long, and until nothing is loaded any more, the way is
+    /// flown fast and not measured. The driver finishes its shaders in there.
+    const WARM: f32 = 4.0;
+    const GIVE_UP: f32 = 40.0;
+    /// and then so long at the start of the way
+    const SETTLE: f32 = 1.0;
     const LONG: f32 = 12.0;
 
     /// Called before the window opens: puts the game on the map without menu.
@@ -830,7 +870,7 @@ impl Bench {
     pub fn new() -> Bench {
         // dev hook: TRYP_BRT=<step> measures only that one
         let only = std::env::var("TRYP_BRT").ok().and_then(|v| v.parse().ok());
-        Bench { rt: only.unwrap_or(1), only: only.is_some(), t: 0.0, times: Vec::new(), calls: 0, lines: Vec::new(), card: card() }
+        Bench { rt: only.unwrap_or(1), only: only.is_some(), t: 0.0, on: None, quiet: 0.0, frames: Vec::new(), meter: Meter::default(), lines: Vec::new(), card: card() }
     }
 
     /// Where the camera is and looks: along the gates, a little above them.
@@ -853,30 +893,44 @@ impl Bench {
                 }
             }
         };
-        let s = self.t * 18.0;
+        // the same stretch every time, however long loading took
+        let s = 54.0 + self.on.map_or(self.t / Self::WARM % 1.0 * Self::LONG, |on| on.max(0.0)) * 18.0;
         (along(s), along(s + 14.0))
     }
 
-    /// One frame took `dt` and `calls` draw calls; true when all is written.
-    /// `set` are the other settings that count.
-    pub fn frame(&mut self, dt: f32, calls: u64, world: &str, set: &str) -> bool {
-        self.t += dt.min(0.25);
-        if self.t > Self::WARM {
-            self.times.push(dt);
-            self.calls += calls;
-        }
-        if self.t < Self::WARM + Self::LONG {
+    /// Once a frame, `calls` draw calls and `shadows` new shadow pictures after
+    /// the last time; true when all is written. `loading`: this frame has work
+    /// that is done once. `set` are the other settings that count.
+    pub fn frame(&mut self, calls: u64, shadows: usize, loading: bool, world: &str, set: &str) -> bool {
+        let f = self.meter.next();
+        let dt = (f.ms / 1000.0).min(0.25);
+        self.t += dt;
+        self.quiet = if loading { 0.0 } else { self.quiet + dt };
+        let Some(on) = &mut self.on else {
+            if self.t > Self::WARM && self.quiet > 1.0 || self.t > Self::GIVE_UP {
+                self.on = Some(-Self::SETTLE);
+            }
+            return false;
+        };
+        let before = *on;
+        *on += dt;
+        let on = *on;
+        if before < 0.0 {
+            if on >= 0.0 {
+                self.meter.start();
+                self.on = Some(0.0);
+            }
             return false;
         }
-        let n = self.times.len().max(1);
-        let sum: f32 = self.times.iter().sum();
-        self.times.sort_by(|a, b| b.total_cmp(a));
-        let worst = &self.times[..(n / 100).max(1).min(self.times.len())];
-        let low = worst.len() as f32 / worst.iter().sum::<f32>().max(1e-6);
-        self.lines.push(format!("RT LIGHTING {:7} average {:6.1} FPS   1 % low {:6.1} FPS   {:5} draw calls", crate::RT_QUALITY_NAMES[self.rt], n as f32 / sum.max(1e-6), low, self.calls / n as u64));
+        self.frames.push(Frame { at: before, calls, shadows, ..f });
+        if on < Self::LONG {
+            return false;
+        }
+        self.meter.fill(&mut self.frames);
+        self.lines.push(crate::meter::report(crate::RT_QUALITY_NAMES[self.rt], &self.frames));
         eprintln!("{}", self.lines.last().unwrap());
-        (self.t, self.calls) = (0.0, 0);
-        self.times.clear();
+        (self.t, self.on) = (0.0, None);
+        self.frames.clear();
         self.rt += 1;
         if self.rt < crate::RT_QUALITY_NAMES.len() && !self.only {
             return false;
@@ -925,7 +979,7 @@ fn card() -> Arc<std::sync::Mutex<String>> {
             glGetIntegerv(0x9048, &mut kb);
             let known = glGetError() == 0 && kb > 0;
             let mem = if known { format!("{} MB", kb / 1024) } else { "memory not known".into() };
-            *out.lock().unwrap() = format!("{} | {mem}", crate::gpu::card());
+            *out.lock().unwrap() = format!("{} | {mem}", crate::gpu::card_in_full());
         }));
     }
     name

@@ -6,7 +6,7 @@ use super::campus::{ring, triangles};
 use super::*;
 
 const WATER: f32 = -7.05;
-const HALF: f32 = 864.0;
+pub(super) const HALF: f32 = 864.0;
 /// the middle of the tower
 const MID: Vec2 = vec2(0.0, -150.0);
 const PAD: (Vec2, Vec2) = (vec2(0.0, 268.0), vec2(0.0, -1.0));
@@ -15,17 +15,48 @@ const PAD: (Vec2, Vec2) = (vec2(0.0, 268.0), vec2(0.0, -1.0));
 
 const DOTS: usize = 2048;
 const PER_M: f32 = DOTS as f32 / (2.0 * HALF);
-const ASPHALT: usize = 0;
-const PAVING: usize = 1;
-const GRAVEL: usize = 2;
-const LAWN: usize = 3;
+pub(super) const ASPHALT: usize = 0;
+pub(super) const PAVING: usize = 1;
+pub(super) const GRAVEL: usize = 2;
+pub(super) const LAWN: usize = 3;
 
-struct Canvas {
+#[derive(Clone)]
+pub(super) struct Canvas {
     px: Vec<[u8; 4]>,
 }
 
 impl Canvas {
-    fn at(&self, x: f32, z: f32) -> [f32; 4] {
+    pub fn new(what: usize) -> Canvas {
+        let mut c = [0; 4];
+        c[what] = 255;
+        Canvas { px: vec![c; DOTS * DOTS] }
+    }
+
+    /// Every dot by what lies in its middle.
+    pub fn each(&mut self, what: impl Fn(f32, f32) -> usize) {
+        let m = |k: usize| (k as f32 + 0.5) / PER_M - HALF;
+        for (k, p) in self.px.iter_mut().enumerate() {
+            *p = [0; 4];
+            p[what(m(k % DOTS), m(k / DOTS))] = 255;
+        }
+    }
+
+    /// What another picture has within four corners.
+    pub fn copy(&mut self, from: &Canvas, p: &[Vec2; 4]) {
+        let mut mask = Canvas { px: vec![[0; 4]; DOTS * DOTS] };
+        mask.fill(p, ASPHALT);
+        for ((a, b), m) in self.px.iter_mut().zip(&from.px).zip(&mask.px) {
+            if m[ASPHALT] > 0 {
+                *a = *b;
+            }
+        }
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        self.px.concat()
+    }
+
+    pub fn at(&self, x: f32, z: f32) -> [f32; 4] {
         let k = |v: f32| ((v + HALF) * PER_M).clamp(0.0, DOTS as f32 - 1.0) as usize;
         self.px[k(z) * DOTS + k(x)].map(|b| b as f32 / 255.0)
     }
@@ -50,7 +81,7 @@ impl Canvas {
         }
     }
 
-    fn band(&mut self, line: &[Vec2], width: f32, what: usize) {
+    pub fn band(&mut self, line: &[Vec2], width: f32, what: usize) {
         for w in line.windows(2) {
             let d = (w[1] - w[0]).normalize_or_zero();
             // a little longer, so bends close
@@ -60,7 +91,7 @@ impl Canvas {
     }
 
     /// Softer edges, so the picture doesn't show its dots.
-    fn soften(&mut self) {
+    pub fn soften(&mut self) {
         let was = std::mem::take(&mut self.px);
         let rows: Vec<usize> = (0..DOTS).collect();
         self.px = spread(&rows, |&j| {
@@ -86,7 +117,7 @@ impl Canvas {
 }
 
 fn painted(j: &serde_json::Value) -> Canvas {
-    let mut c = Canvas { px: vec![[0, 255, 0, 0]; DOTS * DOTS] };
+    let mut c = Canvas::new(PAVING);
     for s in list(&j["shapes"]).iter().map(floats).filter(|s| s.len() > 6) {
         c.fill(&points(&s[1..]), s[0] as usize & 3);
     }
@@ -105,15 +136,15 @@ fn painted(j: &serde_json::Value) -> Canvas {
     c
 }
 
-fn points(f: &[f32]) -> Vec<Vec2> {
+pub(super) fn points(f: &[f32]) -> Vec<Vec2> {
     f.chunks_exact(2).map(|c| vec2(c[0], c[1])).collect()
 }
 
-fn v3(p: Vec2, y: f32) -> Vec3 {
+pub(super) fn v3(p: Vec2, y: f32) -> Vec3 {
     Vec3::new(p.x, y, p.y)
 }
 
-fn tint(c: [f32; 3]) -> Option<Vec2> {
+pub(super) fn tint(c: [f32; 3]) -> Option<Vec2> {
     Some(vec2(pack(c), 0.0))
 }
 
@@ -149,7 +180,7 @@ fn leg(y: f32) -> f32 {
 
 /// An iron beam between two points, `a` across `n` and `c` along it (half
 /// widths). `open` draws it as a lattice girder.
-fn beam(b: &mut Build, p: Vec3, q: Vec3, n: Vec3, (a, c): (f32, f32), open: bool, fine: bool) {
+pub(super) fn beam(b: &mut Build, p: Vec3, q: Vec3, n: Vec3, (a, c): (f32, f32), open: bool, fine: bool) {
     let d = (q - p).normalize_or(Vec3::Y);
     let s = d.cross(n).normalize_or(Vec3::X);
     let m = s.cross(d).normalize_or(Vec3::Z);
@@ -433,7 +464,7 @@ fn veil(o: Vec3, sun: Vec3) -> f32 {
 
 /// Tone, style and height of the eaves in one number, for the shader. The
 /// styles 2 and 4 are sheds in the yards and the museum by the river.
-fn code(tone: i32, style: i32, eave: f32) -> f32 {
+pub(super) fn code(tone: i32, style: i32, eave: f32) -> f32 {
     (tone + 8 * style) as f32 + 64.0 * (eave * 2.0).round().clamp(1.0, 250.0)
 }
 
@@ -613,23 +644,23 @@ impl Quay {
 
 /// A frame to build along a line: from, unit vectors along and across.
 #[derive(Clone, Copy)]
-struct Axis {
-    o: Vec2,
-    d: Vec2,
-    s: Vec2,
+pub(super) struct Axis {
+    pub o: Vec2,
+    pub d: Vec2,
+    pub s: Vec2,
 }
 
 impl Axis {
-    fn new(a: Vec2, b: Vec2) -> Axis {
+    pub fn new(a: Vec2, b: Vec2) -> Axis {
         let d = (b - a).normalize_or(Vec2::X);
         Axis { o: a, d, s: vec2(-d.y, d.x) }
     }
-    fn at(&self, s: f32, t: f32, y: f32) -> Vec3 {
+    pub fn at(&self, s: f32, t: f32, y: f32) -> Vec3 {
         v3(self.o + self.d * s + self.s * t, y)
     }
     /// box from s0 to s1 along and t0 to t1 across, y0 up to y1
     #[allow(clippy::too_many_arguments)]
-    fn block(&self, b: &mut Build, (s0, s1): (f32, f32), (t0, t1): (f32, f32), (y0, y1): (f32, f32), m: Mat, uv: Option<Vec2>) {
+    pub fn block(&self, b: &mut Build, (s0, s1): (f32, f32), (t0, t1): (f32, f32), (y0, y1): (f32, f32), m: Mat, uv: Option<Vec2>) {
         b.block(self.at((s0 + s1) * 0.5, (t0 + t1) * 0.5, y0), v3(self.d, 0.0) * ((s1 - s0) * 0.5), v3(self.s, 0.0) * ((t1 - t0) * 0.5), y1 - y0, m, uv);
     }
 }
@@ -804,7 +835,7 @@ fn bridges(b: &mut Build) {
 
 const CARS: [[f32; 3]; 7] = [[0.84, 0.85, 0.86], [0.84, 0.85, 0.86], [0.52, 0.54, 0.57], [0.08, 0.08, 0.10], [0.10, 0.10, 0.12], [0.30, 0.31, 0.34], [0.12, 0.20, 0.36]];
 
-fn car(b: &mut Build, c: Vec3, d: Vec2, seed: i32) {
+pub(super) fn car(b: &mut Build, c: Vec3, d: Vec2, seed: i32) {
     let r = |s: i32| hash3(seed, s, 77);
     let gloss = Some(vec2(pack(CARS[(r(1) * 6.99) as usize]), 0.5));
     let tall = if r(2) < 0.3 { 1.25 } else { 1.0 };
@@ -877,7 +908,7 @@ impl Shape for City {
 }
 
 /// The ground as it is drawn, on its coarse grid.
-fn ground_of(relief: &Relief, x: f32, z: f32) -> f32 {
+pub(super) fn ground_of(relief: &Relief, x: f32, z: f32) -> f32 {
     let (u, w) = ((x - relief.x0) / relief.cell, (z - relief.z0) / relief.cell);
     let (i, k) = ((u.max(0.0) as usize).min(relief.w - 2), (w.max(0.0) as usize).min(relief.d - 2));
     let (fu, fw) = ((u - i as f32).min(1.0), (w - k as f32).min(1.0));
@@ -1089,7 +1120,7 @@ pub fn plan() -> Plan {
             }
         }
     }
-    let map = canvas.px.concat();
+    let map = canvas.bytes();
     Plan {
         relief,
         far,

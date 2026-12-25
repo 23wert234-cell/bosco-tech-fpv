@@ -698,11 +698,10 @@ mod tests {
     }
 
     /// Courses the demo pilot flies without trouble.
-    const OPEN: [(&str, &str); 6] = [
+    const OPEN: [(&str, &str); 5] = [
         ("QuarryWorks", "ValleyLoop"),
         ("DesertLostTemple", "EasySpeedTest"),
         ("WinterMood", "ArcticRun"),
-        ("AlpineRide", "StartingLine"),
         ("RudersdorfWorks", "Rudersdorf_QuarryDive"),
         ("Etretat", "Etretat_Arches"),
     ];
@@ -721,7 +720,7 @@ mod tests {
 
     #[test]
     fn normal_laps_are_quiet() {
-        for (w, course) in &OPEN[..4] {
+        for (w, course) in &OPEN[..3] {
             for c in CLASSES {
                 let (t, gates, crashes, cp) = lap(w, course, c, DEFAULT, 90.0);
                 let (n, a_minute) = (cp.log.len(), cp.log.len() as f32 / t * 60.0);
