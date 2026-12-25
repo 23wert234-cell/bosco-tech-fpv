@@ -17949,7 +17949,7 @@ async fn main() {
                 billboards.push(build_clouds(
                     cam.position,
                     cfwd,
-                    get_time() as f32,
+                    sky_clock,
                     WIND_PRESET_MULT[wind_preset],
                     SUN.with(|s| s.get()),
                     backdrop::cloud_tint(&cur_pal),
@@ -17965,7 +17965,7 @@ async fn main() {
             billboards.push(build_dust(
                 cam.position,
                 cfwd,
-                get_time() as f32,
+                sky_clock,
                 WIND_PRESET_MULT[wind_preset],
                 &|x: f32, z: f32| terrain.height(x, z),
                 &puff_tex,
