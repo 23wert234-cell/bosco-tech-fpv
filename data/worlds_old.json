@@ -48,16 +48,5 @@
    "castleTour": 59.5,
    "ruinsPlank": 42
   }
- },
- {
-  "world": "Stadium",
-  "races": [
-   "AllSkills",
-   "SportsTrack",
-   "Stadium"
-  ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
  }
 ]

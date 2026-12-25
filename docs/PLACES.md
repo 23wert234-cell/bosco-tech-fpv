@@ -183,6 +183,8 @@ game does not say it is that place. 608.5 m above the sea is height 0.
   Chase (round the masts, high), Valley Mile (wide, suits planes), Road And Rail
   (through the stand and below the footbridge). The demo pilot flies them all in
   the test `new_maps_can_be_flown`.
+- The river behind the wood runs where it runs; its water stands level between
+  low sills of boulders, which are made up.
 - It took the place of an older Stadium under the same name and number. Records
   and ghosts of the two are kept apart.
 

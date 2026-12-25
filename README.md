@@ -623,7 +623,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   each world's real static-mesh name table (AlpineRide alone names 545 SMs).
   Twelve worlds now place landmark kits built from those names - Alizol tank
   yard + warehouse, CementFactory silos + kiln stack, IronMine headframe + pit
-  rim, Rudersdorf village + church, Stadium floodlights + goal + wood fence,
+  rim, Rudersdorf village + church,
   Forges furnaces + vault,
   MegaBando cages + stalls, ChinaRace arch bridge, Luminy pool.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
@@ -1225,9 +1225,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
     box landmarks from `build_landmarks` (factory cluster is industrial
     only now). Screenshot check: Paris = building rows + brown tiered
     tower, tight chicane gates; Alpine = pines + chalet on rough green
-    hills; Desert = two step pyramids + obelisks; Stadium = grey tiered
-    grandstands + floodlight masts; SanCarlo etc. = red barns, trees, a
-    white wind turbine; QuarryValley = factory halls/silos/containers.
+    hills; Desert = two step pyramids + obelisks; SanCarlo etc. = red
+    barns, trees, a white wind turbine; QuarryValley = factory halls/silos/containers.
   * Controls: OPTIONS gained SENSITIVITY (50-150%, global multiplier on
     the rate profile) and PAD DEADZONE (0-15%, default 5%, applied after
     calibration, so flight still reads `c.ax`). Drift inside the deadzone
@@ -1301,7 +1300,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   |---|---|---|---|
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
   | Forges, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
-  | AlpineRide, Stadium, Luminy, MegaBando | 6 | 85 | grass / dirt fields |
+  | AlpineRide, Luminy, MegaBando | 6 | 85 | grass / dirt fields |
   | CementFactory | 8 | 64 | asphalt, concrete slabs |
   | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
   | QuarryValley | 12 | 43 | blasted rock floor, 1-3 m fractures |

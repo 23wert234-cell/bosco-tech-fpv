@@ -473,7 +473,7 @@ fn world_kind(world: &str) -> WorldKind {
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS => WorldKind::City,
         "AlpineRide" | places::ALPINE | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         "DesertLostTemple" | places::PETRA => WorldKind::Desert,
-        "Stadium" | places::ARENA => WorldKind::Stadium,
+        places::ARENA => WorldKind::Stadium,
         _ => WorldKind::Rural,
     }
 }
@@ -791,7 +791,6 @@ fn palette_for(world: &str) -> Palette {
         // issue #217: Forges reads hot and sooty - smoky amber sky, cinder
         // and rust ground, dark slag rock
         "Forges" => ([0.58, 0.52, 0.48], [0.56, 0.47, 0.40], [0.44, 0.38, 0.34]),
-        "Stadium" => ([0.34, 0.56, 0.82], [0.54, 0.68, 0.42], [0.66, 0.68, 0.70]),
         "Alizol" => ([0.38, 0.68, 0.88], [0.58, 0.70, 0.44], [0.74, 0.70, 0.62]),
         // issue #217: CementFactory is chalk and dust - milky sky, pale
         // limestone ground, bright quarry faces
@@ -949,7 +948,6 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "MegaBando" => (0.5, [0.74, 0.78, 0.74]),
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
         "Alizol" => (0.5, [0.86, 0.90, 0.92]),
-        "Stadium" => (0.5, [0.84, 0.88, 0.94]),
         "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
         "Luminy" => (0.45, [0.88, 0.92, 0.96]),
         "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
@@ -995,7 +993,6 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("DesertLostTemple", "assets/ground_desert.png"),
     ("WinterMood", "assets/snow_road.png"),
     ("SanCarlo", "assets/ground_sancarlo.png"),
-    ("Stadium", "assets/ground_stadium.png"),
     ("CementFactory", "assets/ground_cement.png"),
     ("Luminy", "assets/ground_luminy.png"),
     ("ChinaRace", "assets/ground_chinacourse.png"),
@@ -1163,7 +1160,7 @@ fn ground_tile_m(world: &str) -> f32 {
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
         "Forges" | "IronMine" | "SanCarlo" => 5.0,
         // grass and dirt fields: clumps of ~10-30 cm
-        "AlpineRide" | "Stadium" | "Luminy" | "MegaBando" => 6.0,
+        "AlpineRide" | "Luminy" | "MegaBando" => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
         "CementFactory" => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
@@ -1695,7 +1692,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                             + 2.2 * (vnoise2(x * 0.022, z * 0.022, pal.seed + 5.1) - 0.5));
                     let rim_h = match pal.world.as_str() {
                         "SanCarlo" | "Fjordland" | "DesertLostTemple" => 12.0,
-                        "Stadium" => 18.0,
                         _ => 42.0,
                     };
                     let rim = ss((d_out - 460.0) / 540.0)
@@ -1747,7 +1743,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
                 "SanCarlo" => (60.0, 20.0, 40.0, 0.3),
-                "Stadium" => (120.0, 8.0, 24.0, 0.08),
                 "IronMine" | "CementFactory" | "Forges" => (110.0, 30.0, 70.0, 0.9),
                 _ => (96.0, 44.0, 60.0, 0.8),
             };
@@ -9207,44 +9202,6 @@ impl Frustum {
 /// Per-family static landmarks, built once per race start off the racing
 /// line (relative to the course centre at that z) and sat on the terrain.
 /// Only boxes: no new mesh formats, drawn with draw_cube.
-/// Stadium identity: race-control timing tower, pit-lane canopy tents,
-/// winners' podium, and course-side red/white trackside barriers and
-/// sponsor hoardings outside the keep-clear band.
-fn stadium_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let steel = Color::new(0.42, 0.44, 0.48, 1.0);
-    let red = Color::new(0.84, 0.20, 0.18, 1.0);
-    let white = Color::new(0.92, 0.92, 0.90, 1.0);
-    let blue = Color::new(0.18, 0.42, 0.78, 1.0);
-    // timing tower + pit-lane tents
-    put(out, 72.0, -340.0, 0.0, 8.0, 18.0, 8.0, steel);
-    put(out, 72.0, -340.0, 18.0, 10.0, 4.0, 10.0, Color::new(0.18, 0.22, 0.28, 1.0));
-    for i in 0..3 {
-        let pz = -460.0 - i as f32 * 24.0;
-        put(out, -76.0, pz, 0.0, 6.0, 3.0, 8.0, white);
-        put(out, -76.0, pz, 3.0, 6.6, 1.0, 8.6, if i % 2 == 0 { red } else { blue });
-    }
-    // course-side dressing every 75 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 75.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 1.0, 1.1, 6.0, red);
-                put(out, dx, z + 6.0, 0.0, 1.0, 1.1, 6.0, white);
-            }
-            1 => {
-                put(out, dx, z, 0.0, 0.4, 2.2, 8.0, blue);
-            }
-            _ => {
-                put(out, dx, z, 0.0, 2.6, 1.4, 1.6, white);
-                put(out, dx, z + 1.2, 0.0, 0.2, 5.0, 0.2, steel);
-            }
-        }
-    }
-}
-
 /// ChinaRace identity: tiered Chinese pavilion with upturned eaves,
 /// red-and-gold park gateway, and course-side red lanterns, stone
 /// balustrades and planters outside the keep-clear band.
@@ -10009,22 +9966,8 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                 put(&mut out, dx, z, 2.0, 1.8, 14.0, 1.8, sand(0.04));
             }
         }
-        WorldKind::Stadium => {
-            // tiered grandstands on both sides + floodlight masts
-            let stand = Color::new(0.50, 0.52, 0.58, 1.0);
-            for sgn in [-1.0f32, 1.0] {
-                for seg in 0..4 {
-                    let z = -150.0 - seg as f32 * 140.0;
-                    for tier in 0..4 {
-                        let dx = sgn * (edge + 10.0 + tier as f32 * 6.0);
-                        put(&mut out, dx, z, 0.0, 6.0, 3.0 + tier as f32 * 3.0, 110.0, stand);
-                    }
-                    let dx = sgn * (edge + 40.0);
-                    put(&mut out, dx, z + 60.0, 0.0, 1.2, 36.0, 1.2, Color::new(0.3, 0.3, 0.32, 1.0));
-                    put(&mut out, dx, z + 60.0, 36.0, 5.0, 2.5, 1.0, Color::new(0.95, 0.95, 0.85, 1.0));
-                }
-            }
-        }
+        // its only map is built in places/
+        WorldKind::Stadium => {}
         WorldKind::Rural => {
             let leaf = Color::new(0.20, 0.38, 0.16, 1.0);
             let trunk = Color::new(0.32, 0.22, 0.14, 1.0);
@@ -10276,24 +10219,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, -45.0, -340.0, 0.0, 2.0, 4.0, 30.0, conc);
             put(&mut out, -60.0, -340.0, 0.0, 8.0, 6.0, 8.0, rust); // SM_Annexe_Funnel
             ironmine_dressing(&mut out, &put, prof.corridor);
-        }
-        "Stadium" => {
-            let white = Color::new(0.85, 0.85, 0.83, 1.0);
-            let steel = Color::new(0.42, 0.44, 0.46, 1.0);
-            let wood = Color::new(0.45, 0.34, 0.24, 1.0);
-            for sx in [-90.0f32, 90.0] {
-                for sz in [-260.0f32, -420.0] {
-                    put(&mut out, sx, sz, 0.0, 2.0, 32.0, 2.0, steel); // floodlights
-                }
-            }
-            put(&mut out, -6.0, -400.0, 0.0, 1.0, 5.0, 1.0, white); // goal posts
-            put(&mut out, 6.0, -400.0, 0.0, 1.0, 5.0, 1.0, white);
-            put(&mut out, 0.0, -400.0, 5.0, 13.0, 0.6, 0.6, white);
-            for i in 0..4 {
-                put(&mut out, 95.0, -250.0 - i as f32 * 50.0, 0.0, 0.5, 3.0, 40.0, wood); // SM_StadiumWoodFence
-                put(&mut out, -95.0, -250.0 - i as f32 * 50.0, 0.0, 0.5, 3.0, 40.0, wood);
-            }
-            stadium_dressing(&mut out, &put, prof.corridor);
         }
         "Forges" => {
             let dark = Color::new(0.25, 0.26, 0.27, 1.0);
@@ -22037,7 +21962,7 @@ mod collision_tests {
 
     #[test]
     fn every_world_scatters_its_own_species_off_the_race_line() {
-        for w in ["WinterMood", "DesertLostTemple", "ChinaRace", "Stadium", "SanCarlo"] {
+        for w in ["WinterMood", "DesertLostTemple", "ChinaRace", "SanCarlo"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23986,7 +23911,7 @@ mod amb105_tests {
         assert_eq!(amb_family(places::PARIS), AmbFamily::City);
         assert_eq!(amb_family("WinterMood"), AmbFamily::Alpine);
         assert_eq!(amb_family("DesertLostTemple"), AmbFamily::Desert);
-        assert_eq!(amb_family("Stadium"), AmbFamily::Stadium);
+        assert_eq!(amb_family(places::ARENA), AmbFamily::Stadium);
         assert_eq!(amb_family("Alizol"), AmbFamily::Rural);
         assert_eq!(amb_family(places::QUARRY), AmbFamily::Plant);
     }
@@ -24295,7 +24220,7 @@ mod all_worlds_identity_tests {
                 );
             }
             let lm = build_landmarks(&p, &terr);
-            assert!(!lm.is_empty(), "{} has no landmarks", w.world);
+            assert!(places::is(&w.world) || !lm.is_empty(), "{} has no landmarks", w.world);
         }
     }
 
@@ -24305,7 +24230,6 @@ mod all_worlds_identity_tests {
         let upgraded = [
             "SpecialBeef",
             "Alizol",
-            "Stadium",
             "ChinaRace",
             "Luminy",
         ];
@@ -24323,7 +24247,6 @@ mod all_worlds_identity_tests {
             match w {
                 "SpecialBeef" => specialbeef_dressing(&mut dressing, &put, pal.course.corridor),
                 "Alizol" => alizol_dressing(&mut dressing, &put, pal.course.corridor),
-                "Stadium" => stadium_dressing(&mut dressing, &put, pal.course.corridor),
                 "ChinaRace" => chinarace_dressing(&mut dressing, &put, pal.course.corridor),
                 "Luminy" => luminy_dressing(&mut dressing, &put, pal.course.corridor),
                 _ => unreachable!(),

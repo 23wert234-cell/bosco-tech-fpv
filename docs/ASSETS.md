@@ -106,7 +106,6 @@ Path | Status | Evidence and use
 `assets/ground_megabando.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_sancarlo.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_specialbeef.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
-`assets/ground_stadium.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/logo.svg` | own | launcher and website; 1c90c85
 `assets/look/asphalt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/asphalt_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
@@ -220,7 +219,6 @@ Path | Status | Evidence and use
 `assets/previews/RudersdorfWorks.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/SanCarlo.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/SpecialBeef.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
-`assets/previews/Stadium.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/ValleyStadium.jpg` | own render; underlying rights: swisstopo open government data | maps.rs; tools/render_maps.sh
 `assets/previews/WinterMood.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/scan/age.jpg` | own work | light.rs; tools/age_pack.py
@@ -258,7 +256,6 @@ Path | Status | Evidence and use
 `data/gates/MegaBando.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/SanCarlo.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
-`data/gates/Stadium.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/WinterMood.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/luminy_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: height grid; README map extraction notes
 `data/maps/Alizol.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
@@ -283,8 +280,6 @@ Path | Status | Evidence and use
 `data/maps/SanCarlo_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/SpecialBeef_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/Stadium.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/Stadium_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/WinterMood.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/WinterMood_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/places/AlpineTarn.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md

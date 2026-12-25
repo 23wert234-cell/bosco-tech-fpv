@@ -748,7 +748,6 @@ unsafe fn software() -> bool {
 fn soil(world: &str) -> f32 {
     match world {
         "AlpineRide" | "Alizol" | "MegaBando" | "ChinaRace" | "Fjordland" | "OderTwins" => 5.0,
-        "Stadium" => 4.0,
         "DesertLostTemple" => 8.0,
         "WinterMood" => -1.0,
         _ => 6.0,

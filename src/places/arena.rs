@@ -29,6 +29,29 @@ const BLUE: [f32; 3] = [0.11, 0.24, 0.44];
 const ROAD: [(f32, f32); 17] = [(-513.2, -478.1), (-431.9, -372.7), (-326.4, -244.1), (-262.4, -187.2), (-193.2, -107.2), (-127.4, -37.1), (-48.0, 51.2), (4.4, 108.7), (64.3, 166.2), (121.7, 211.0), (158.6, 250.5), (193.6, 300.0), (220.1, 354.4), (244.8, 409.7), (268.8, 468.8), (277.3, 491.2), (287.3, 513.2)];
 const RAIL: [(f32, f32); 12] = [(-509.2, -423.3), (-478.1, -349.9), (-451.7, -270.0), (-419.7, -181.8), (-387.3, -72.1), (-348.6, 44.3), (-307.2, 182.8), (-273.1, 278.9), (-223.0, 396.7), (-193.1, 452.5), (-178.3, 483.0), (-163.9, 511.4)];
 
+/// The river behind the wood: its middle, and how high the survey saw it.
+const RIVER: [[f32; 3]; 17] = [[-535.0, -330.0, -3.6], [-504.0, -170.0, -3.4], [-496.0, -128.0, -3.32], [-484.0, -64.0, -3.13], [-470.0, 0.0, -2.92], [-451.0, 64.0, -2.65], [-429.0, 128.0, -2.41], [-407.0, 192.0, -2.14], [-397.0, 226.0, -1.99], [-394.0, 230.0, -1.63], [-385.0, 256.0, -1.60], [-369.0, 306.0, -1.51], [-365.0, 311.0, -1.06], [-340.0, 384.0, -0.82], [-314.0, 459.0, -0.58], [-311.0, 463.0, 0.38], [-284.0, 530.0, 0.38]];
+/// Low sills of boulders part it: up to which z the water stands how high.
+const REACHES: [(f32, f32); 9] = [(-60.0, -3.24), (30.0, -3.00), (100.0, -2.76), (165.0, -2.50), (228.0, -2.22), (308.5, -1.66), (385.0, -1.06), (461.0, -0.78), (512.0, 0.32)];
+
+/// Middle and height of the river at z.
+fn river(z: f32) -> (f32, f32) {
+    let i = RIVER.iter().position(|r| r[1] > z).unwrap_or(RIVER.len() - 1).max(1);
+    let (a, b) = (RIVER[i - 1], RIVER[i]);
+    let t = ((z - a[1]) / (b[1] - a[1])).clamp(0.0, 1.0);
+    (a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t)
+}
+
+/// Its water: height, x and z from and to.
+fn waters() -> Vec<[f32; 5]> {
+    let mut z0 = -240.0;
+    REACHES.iter().map(|&(z1, y)| {
+        let w = [y, (river(z0).0 - 21.0).max(-512.0), z0, river(z1).0 + 21.0, z1];
+        z0 = z1;
+        w
+    }).collect()
+}
+
 fn pts(l: &[(f32, f32)]) -> Vec<Vec2> {
     l.iter().map(|p| vec2(p.0, p.1)).collect()
 }
@@ -51,6 +74,14 @@ fn dig(p: Vec2) -> f32 {
     let o = round(q);
     let track = smooth(TRACK.1 - 0.45, TRACK.1 + 0.05, o) * smooth(TRACK.2 + 0.95, TRACK.2 + 0.45, o);
     let hall = smooth(0.2, 0.8, (HALL.0 - (q.x - GYM.0).abs()).min(HALL.1 - (q.y - GYM.1).abs()));
+    if p.x < -260.0 && p.y > -260.0 {
+        let (x, seen) = river(p.y);
+        let y = REACHES.iter().find(|r| p.y < r.0).unwrap_or(&REACHES[8]).1;
+        // banks of stones, a bed that is not even
+        let off = (p.x - x).abs() * 0.95 + 1.6 * noise2(p.x / 9.0, p.y / 9.0, 91.0);
+        let deep = 0.62 + 0.3 * noise2(p.x / 6.0, p.y / 11.0, 92.0);
+        return smooth(17.0, 12.0, off) * (seen - y + deep).max(0.0);
+    }
     0.35 * track.max(hall)
 }
 
@@ -158,14 +189,33 @@ fn spec() -> Spec {
         sharp: (v3(-70.0, -6.0, -190.0), v3(200.0, 45.0, 90.0)),
         around: [[0.20, 0.26, 0.19], [0.36, 0.43, 0.24], [0.44, 0.45, 0.40]],
         bare: 1500.0,
-        lakes: vec![],
+        lakes: waters(),
     }
 }
 
 pub(super) fn plan() -> Plan {
     let p = F.at(PAD.0, PAD.1);
     let (s, c) = F.yaw.sin_cos();
-    super::scape::plan(make(), Vec::new(), (p, vec2(c, -s)))
+    let water = waters().iter().map(|w| (v3((w[1] + w[3]) * 0.5, w[0] - 0.5, (w[2] + w[4]) * 0.5), v3(w[3] - w[1], 1.0, w[4] - w[2]), Color::new(0.10, 0.24, 0.23, 1.0))).collect();
+    super::scape::plan(make(), water, (p, vec2(c, -s)))
+}
+
+/// Boulders across the river where its water drops.
+fn sills(k: &mut Kit, g: &crate::look::Ground) {
+    for (n, r) in REACHES[..8].iter().enumerate() {
+        for i in 0..15 {
+            let d = |c: i32| dice(7000 + n as i32 * 40 + i, c);
+            let (x, z) = (river(r.0).0 + (i as f32 - 7.0) * 2.05 + d(1) * 0.7 - 0.35, r.0 + d(2) * 0.9 - 0.35);
+            if x < -505.0 {
+                continue;
+            }
+            let e = 1.05 + 0.45 * d(3);
+            k.thing(format!("boulder sill {n}"), Kind::Stands, &["boulder sill"]);
+            let t = 0.84 + 0.22 * d(4);
+            let at = Affine3A::from_scale_rotation_translation(v3(1.1, 0.8 + 0.2 * d(5), 1.0) * e, Quat::from_rotation_y(d(6) * 6.28), v3(x, g.at(x, z) - 0.25 * e, z));
+            parts::prop(k, if d(9) < 0.5 { "boulder_a" } else { "boulder_b" }, at, [0.70 * t, 0.71 * t, 0.68 * t]);
+        }
+    }
 }
 
 pub(super) fn make() -> (Vec<f32>, Scene) {
@@ -182,7 +232,10 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 thing(&mut k, "stand", &["dugout", "roof"]);
                 sport::stand(&mut k, BLUE);
             }
-            1 => field(&mut k),
+            1 => {
+                field(&mut k);
+                sills(&mut k, &g);
+            }
             2 => around(&mut k, &up),
             3 => {
                 thing(&mut k, "hall", &[]);

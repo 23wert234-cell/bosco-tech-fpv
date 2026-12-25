@@ -226,7 +226,7 @@ mod tests {
             assert!(m.vertices.iter().all(|v| v.position.is_finite()));
             m.vertices.iter().map(|v| v.position.y).fold(f32::MIN, f32::max)
         };
-        assert!(high("WinterMood") > 350.0 && high("AlpineRide") < 70.0 && high("Stadium") < 270.0);
+        assert!(high("WinterMood") > 350.0 && high("AlpineRide") < 70.0);
         assert!((0..64).all(|k| crest(k as f32 * 0.1, 3.0, true, 1.0) > 0.1));
         assert!((0..64).any(|k| (crest(k as f32 * 0.1, 3.0, false, 1.0) - crest(k as f32 * 0.1, 9.0, false, 1.0)).abs() > 0.05));
     }

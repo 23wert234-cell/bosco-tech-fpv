@@ -52,7 +52,6 @@ pub fn biome(world: &str) -> Biome {
         "SanCarlo" => b(0.55, 0.36, olive, straw, 0.60, 0.10, 380, 140, 85.0, [0.06, 0.27, 0.34]),
         "Forges" => b(0.24, 0.38, olive, straw, 0.55, 0.02, 160, 40, 40.0, pond),
         // mown turf
-        "Stadium" => b(1.0, 0.17, meadow, [0.40, 0.46, 0.18], 0.15, 0.04, 90, 110, 48.0, pond),
         "Alizol" => b(0.92, 0.34, meadow, straw, 0.25, 0.22, 240, 160, 60.0, pond),
         "CementFactory" => b(0.14, 0.32, olive, straw, 0.65, 0.02, 120, 50, 46.0, turquoise),
         // Mediterranean garrigue

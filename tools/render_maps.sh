@@ -20,7 +20,6 @@ view() {
     WinterMood) echo "1 -110,45,-110,0,8,0" ;;
     SanCarlo) echo "1 -130,45,-130,0,5,0" ;;
     Forges) echo "1 -110,40,-110,0,5,0" ;;
-    Stadium) echo "0 40,14,45,-40,3,-20" ;;
     Alizol) echo "1 110,40,-110,0,5,0" ;;
     CementFactory) echo "1 -85,32,-60,0,4,10" ;;
     Luminy) echo "1 -70,30,80,0,4,0" ;;
