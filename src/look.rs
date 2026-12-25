@@ -12,6 +12,7 @@ use crate::platform::std;
 pub mod check;
 pub mod house;
 pub mod kit;
+pub mod live;
 pub mod parts;
 pub mod shade;
 
@@ -214,6 +215,10 @@ struct Piece {
     mat: usize,
     /// which square of ground
     square: usize,
+    /// what stands in for it (see `Cut`)
+    cell: Option<(u8, i32, i32)>,
+    /// held by the pointer of the editor
+    live: bool,
     /// the box `near` and `far` go by
     by: (Vec3, Vec3),
 }
@@ -231,6 +236,8 @@ struct Look {
     /// old light needs it; the materials don't keep them alive
     named: Named,
     air: Texture2D,
+    /// the picture of each material, for what the editor adds
+    tex_of: Vec<Texture2D>,
     shade: Option<Texture2D>,
     style: &'static Style,
     /// draw what throws shadows for light.rs: solid things and leaves
@@ -689,7 +696,8 @@ fn kept(t: &[u32; 3]) -> bool {
 
 /// Trees for the woods, seen from close by.
 fn stock(s: &Scene, low: bool) -> Vec<[(Vec<Vertex>, Vec<u16>); 2]> {
-    let firs = if s.kit.woods.iter().any(|w| w.2 < 0) { FIRS } else { 0 };
+    // (the editor may plant some later)
+    let firs = if std::ptr::eq(s.style, &ALL) || s.kit.woods.iter().any(|w| w.2 < 0) { FIRS } else { 0 };
     (0..TREES + BUSHES + firs).map(|i| {
         let mut k = Kit::new();
         k.sheet = s.kit.sheet;
@@ -716,7 +724,8 @@ fn woods(s: &Scene, light: &shade::Lit) -> Woods {
 }
 
 /// The ground, block by block in three sizes, and the lids on it.
-fn ground(s: &Scene, low: bool) -> Vec<Cut> {
+/// `some`: only the blocks in this column and row.
+fn ground(s: &Scene, low: bool, some: &(dyn Fn(usize, usize) -> bool + Sync)) -> Vec<Cut> {
     let mut out: Vec<Cut> = Vec::new();
     for (square, g) in s.ground.all().into_iter().enumerate() {
         // side of a block
@@ -754,7 +763,7 @@ fn ground(s: &Scene, low: bool) -> Vec<Cut> {
         let made = places::spread(&all, |&b| {
             let (bi, bj) = (b % blocks, b / blocks);
             let mut out = Vec::new();
-            {
+            if some(bi, bj) {
                 let most = kinds[bj * blocks + bi];
                 // covered by the finer one
                 let mid = g.lo + (vec2(bi as f32, bj as f32) + 0.5) * side as f32 * g.cell;
@@ -861,7 +870,7 @@ fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Arc<Pict
         let pictures = t.spawn(pictures);
         let open = t.spawn(|| shade::Open::load(s.light, s.sharp));
         let air = t.spawn(|| air(s));
-        let ground = t.spawn(|| ground(s, want == Quality::Low));
+        let ground = t.spawn(|| ground(s, want == Quality::Low, &|_, _| true));
         let stock = t.spawn(|| stock(s, want == Quality::Low));
         let light = Sky::new(s).lit(sun, s.sharp, want == Quality::Low);
         let mut cuts = built(s, &light, &open.join().unwrap(), want == Quality::Low);
@@ -884,7 +893,7 @@ async fn cook(s: &Scene, sun: Vec3, want: Quality, show: &mut Option<Bar>) -> Co
     step(show, 0.6).await;
     let mut cuts = built(s, &light, &shade::Open::load(s.light, s.sharp), low);
     step(show, 0.68).await;
-    cuts.extend(ground(s, low));
+    cuts.extend(ground(s, low, &|_, _| true));
     cuts.extend(wide(s));
     step(show, 0.75).await;
     let packs = pack(cuts);
@@ -1099,7 +1108,7 @@ impl Look {
                     let b = cells.entry(c).or_insert((lo, hi));
                     *b = (b.0.min(lo), b.1.max(hi));
                 }
-                parts.push((Piece { pack: packs.len(), runs, lo, hi, near, far, mat, square, by: (lo, hi) }, cell));
+                parts.push((Piece { pack: packs.len(), runs, lo, hi, near, far, mat, square, cell, live: false, by: (lo, hi) }, cell));
             }
             packs.push(StaticRanges::small(&v, &t, Some(tex_of[mat].clone())));
         }
@@ -1112,7 +1121,7 @@ impl Look {
         eprintln!("look: {} parts in {}, {:.2} s", parts.len(), packs.len(), t0.elapsed().as_secs_f32());
         let of = |m: Mat| tex_of[m as usize].clone();
         let (leaves, stones) = (of(Mat::Plants), of(Mat::Rock));
-        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, woods, leaves, stones, light: c.light, turf: Default::default() };
+        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, woods, leaves, stones, light: c.light, turf: Default::default() };
         look.put(lit, mats, reads);
         look
     }

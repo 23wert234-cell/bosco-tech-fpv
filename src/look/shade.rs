@@ -307,10 +307,18 @@ impl Open {
         (k.wrapping_mul(0x9E37_79B1) >> 7) as usize & (n - 1)
     }
 
+    /// Nothing was worked out: maps of the editor.
+    pub fn none(works: (Vec3, Vec3)) -> Open {
+        Open { table: vec![(u32::MAX, 0); 2], works }
+    }
+
     /// Made by tools/look_light.py: how many, how many bytes the steps from
     /// key to key take (255: four bytes follow), those, and then the light,
     /// each as the difference from the one before; as a grey picture.
     pub fn load(name: &str, works: (Vec3, Vec3)) -> Open {
+        if name == places::CUSTOM {
+            return Open::none(works);
+        }
         let b: Vec<u8> = std::fs::read(format!("data/places/{name}.sky")).ok().and_then(|b| Image::from_file_with_format(&b, Some(ImageFormat::Png)).ok()).map_or_else(Vec::new, |i| i.bytes.into_iter().step_by(4).collect());
         let word = |i: usize| b.get(i..i + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
         let (n, long) = (word(0) as usize, word(4) as usize);
