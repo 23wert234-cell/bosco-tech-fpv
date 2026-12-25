@@ -174,6 +174,8 @@ Path | Status | Evidence and use
 `assets/look/stone_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/wood_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/wood_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/maps/castle_ruin.bosco` | own | store.rs; example game, made by src/editor/examples.rs
+`assets/maps/container_yard.bosco` | own | store.rs; example game, made by src/editor/examples.rs
 `assets/models/cinewhoop25.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/cinewhoop25_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/explorer_glider.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160

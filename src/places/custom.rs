@@ -1083,6 +1083,15 @@ pub fn triangles(m: &Map) -> usize {
     m.objects.iter().map(cost).sum()
 }
 
+/// Whether a map costs more than `most`, without building all of it to know.
+pub fn more_than(m: &Map, most: usize) -> bool {
+    let mut sum = 0;
+    m.objects.iter().any(|o| {
+        sum += cost(o);
+        sum > most
+    })
+}
+
 /// Everything that stands on a map, but `leave` (numbers of objects).
 pub fn kit(m: &Map, g: &Ground, leave: &[usize]) -> Kit {
     let parts: Vec<usize> = (0..m.objects.len().div_ceil(24)).collect();
@@ -1258,6 +1267,60 @@ mod tests {
             }
         }
         v
+    }
+
+    /// Maps full to the brim for measuring: `ED_FULL=<folder> ED_TRIS=<number>`.
+    #[test]
+    #[ignore]
+    fn full_maps() {
+        use crate::editor::map::{Spot, MAX_OBJECTS, MAX_PLANTS, MAX_TRIS};
+        let Ok(dir) = std::env::var("ED_FULL") else { return };
+        let most = std::env::var("ED_TRIS").ok().and_then(|t| t.parse().ok()).unwrap_or(MAX_TRIS);
+        let town: Vec<u8> = list::KINDS.iter().filter(|k| k.group == 0).map(|k| k.id).collect();
+        let props: Vec<u8> = list::KINDS.iter().filter(|k| k.group == 5 || k.group == 2).map(|k| k.id).collect();
+        let every: Vec<u8> = list::KINDS.iter().map(|k| k.id).collect();
+        for (name, kinds, green) in [("town", town, 0u8), ("props", props, 0), ("every", every, 50), ("woods", vec![list::TREE, list::FIR, list::HOUSE], 100)] {
+            let mut m = Map::new(0, Spec { land: 1, rough: 25, sea: 0, seed: 7, green });
+            m.name = name.to_uppercase();
+            m.objects.retain(|o| (o.x as f32).hypot(o.z as f32) > 16000.0);
+            m.gates = (0..8).map(|i| {
+                let a = i as f32 * std::f32::consts::TAU / 8.0;
+                Spot { x: (a.cos() * 7000.0) as i32, z: (a.sin() * 7000.0) as i32, y: 150, yaw: ((-a.to_degrees() + 360.0) * 10.0) as u16 % 3600, kind: 0 }
+            }).collect();
+            m.rules.tod = 1;
+            let mut r = 77u32;
+            let mut dice = |n: u32| {
+                r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (r >> 8) % n
+            };
+            let (mut tris, mut miss) = (triangles(&m), 0);
+            for i in 0.. {
+                let o = list::fresh(kinds[i % kinds.len()]);
+                let (x, z) = (dice(30000) as i32 - 15000, dice(30000) as i32 - 15000);
+                let wide = o.size[0].max(o.size[2]) as f32 * 5.0;
+                if ((x as f32).hypot(z as f32) - 7000.0).abs() < 500.0 + wide {
+                    continue;
+                }
+                let o = Obj { x, z, yaw: dice(3600) as u16, style: dice(list::kind(o.kind).unwrap().styles.len().max(1) as u32) as u8, color: dice(16) as u8, ..o };
+                let c = cost(&o);
+                if tris + c > most || list::is_plant(o.kind) && m.plants() >= MAX_PLANTS {
+                    miss += 1;
+                    if miss > 200 {
+                        break;
+                    }
+                    continue;
+                }
+                tris += c;
+                m.objects.push(o);
+                if m.objects.len() >= MAX_OBJECTS {
+                    break;
+                }
+            }
+            m.tidy();
+            let b = crate::editor::pack::write(&m, false);
+            println!("{name}: {} objects, {} plants, {tris} triangles, {} KB", m.objects.len(), m.plants(), b.len() / 1000);
+            std::fs::write(format!("{dir}/{name}.bosco"), b).unwrap();
+        }
     }
 
     #[test]

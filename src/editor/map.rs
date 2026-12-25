@@ -17,7 +17,7 @@ pub const HIGH: f32 = 700.0;
 pub const MAX_OBJECTS: usize = 2500;
 pub const MAX_PLANTS: usize = 1200;
 /// triangles of all objects together
-pub const MAX_TRIS: usize = 220_000;
+pub const MAX_TRIS: usize = 800_000;
 pub const MAX_GATES: usize = 64;
 /// gates of all laps together (`Drone::prev`)
 pub const MAX_CROSSINGS: usize = 128;

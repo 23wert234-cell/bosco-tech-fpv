@@ -30,7 +30,11 @@ impl Entry {
 }
 
 /// Games that come with this one, to play and to learn from.
-const EXAMPLES: [&[u8]; 0] = [];
+const EXAMPLES: [&[u8]; 2] = [include_bytes!("../../assets/maps/container_yard.bosco"), include_bytes!("../../assets/maps/castle_ruin.bosco")];
+
+pub fn examples() -> Vec<Entry> {
+    EXAMPLES.iter().filter_map(|b| pack::read(b).ok()).map(|m| Entry::new(String::new(), m.0)).collect()
+}
 
 fn load(p: &std::path::Path) -> Option<Map> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -62,7 +66,7 @@ pub fn list() -> (Vec<Entry>, usize) {
         }
     }
     out.sort_by(|a, b| (&a.map.name, &a.file).cmp(&(&b.map.name, &b.file)));
-    out.extend(EXAMPLES.iter().filter_map(|b| pack::read(b).ok()).map(|m| Entry::new(String::new(), m.0)));
+    out.extend(examples());
     (out, bad)
 }
 
@@ -169,6 +173,9 @@ mod way {
         if cfg!(target_os = "windows") {
             let mut c = Command::new("powershell");
             c.args(["-NoProfile", "-STA", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.OpenFileDialog;$d.Filter='Bosco maps (*.bosco)|*.bosco';if($d.ShowDialog() -eq 'OK'){$d.FileName}"]);
+            // (no black window for the shell)
+            #[cfg(target_os = "windows")]
+            std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
             ways.push(c);
         } else {
             let mut c = Command::new("zenity");

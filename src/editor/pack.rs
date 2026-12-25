@@ -19,6 +19,7 @@ pub enum Error {
     Newer,
     Damaged,
     TooBig,
+    TooMuch,
 }
 
 impl Error {
@@ -28,6 +29,7 @@ impl Error {
             Error::Newer => "MADE WITH A NEWER VERSION OF THE GAME - PLEASE UPDATE",
             Error::Damaged => "THE FILE IS DAMAGED OR INCOMPLETE",
             Error::TooBig => "THE FILE IS TOO BIG FOR A MAP",
+            Error::TooMuch => "MORE IS BUILT ON THIS MAP THAN THE GAME ALLOWS",
         }
     }
 }
@@ -479,6 +481,16 @@ fn read_spots(m: &mut Map, b: &[u8]) -> Option<()> {
 /// Reads a file and puts every number in it into its range. With the map come
 /// notes on what had to be left out.
 pub fn read(b: &[u8]) -> Result<(Map, Vec<String>), Error> {
+    let (m, notes) = parse(b)?;
+    // (some room, for things may get finer in a later version)
+    if crate::places::custom::more_than(&m, MAX_TRIS + MAX_TRIS / 4) {
+        return Err(Error::TooMuch);
+    }
+    Ok((m, notes))
+}
+
+/// The same without a look at what it costs to draw.
+fn parse(b: &[u8]) -> Result<(Map, Vec<String>), Error> {
     if b.len() < 6 || &b[..5] != MAGIC {
         return Err(Error::NotOurs);
     }
@@ -646,18 +658,40 @@ pub fn code(m: &Map) -> Option<String> {
 }
 
 pub fn read_code(s: &str) -> Result<(Map, Vec<String>), Error> {
+    read(&bytes_of(s)?)
+}
+
+fn bytes_of(s: &str) -> Result<Vec<u8>, Error> {
     let s = s.trim().trim_matches(['"', '`', '\'']);
     let s = s.strip_prefix(CODE).ok_or(Error::NotOurs)?;
     if s.len() > MAX_CODE {
         return Err(Error::TooBig);
     }
-    read(&from_text(s).ok_or(Error::Damaged)?)
+    from_text(s).ok_or(Error::Damaged)
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::super::kit;
     use super::*;
+
+    // (maps thrown together at random have more on them than is allowed)
+    fn read(b: &[u8]) -> Result<(Map, Vec<String>), Error> {
+        parse(b)
+    }
+
+    fn read_code(s: &str) -> Result<(Map, Vec<String>), Error> {
+        parse(&bytes_of(s)?)
+    }
+
+    #[test]
+    fn nobody_sends_more_than_can_be_drawn() {
+        let mut m = Map::new(0, Spec { land: 0, rough: 0, sea: 0, seed: 1, green: 0 });
+        m.objects = (0..MAX_OBJECTS).map(|i| Obj { size: [200, 90, 360 + i as u16 / 4], ..kit::fresh(kit::HALL) }).collect();
+        let t = std::time::Instant::now();
+        assert_eq!(super::read(&write(&m, false)).err(), Some(Error::TooMuch));
+        assert!(t.elapsed().as_secs_f32() < 2.0);
+    }
 
     pub struct Dice(pub u64);
     impl Dice {

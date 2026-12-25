@@ -1,5 +1,7 @@
 //! The map editor: custom maps and the games played on them.
 pub mod edit;
+#[cfg(test)]
+mod examples;
 pub mod generate;
 pub mod kit;
 pub mod map;

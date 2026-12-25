@@ -636,6 +636,8 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
     let lakes = s.lakes.clone();
     let (many, grey) = s.stones;
     let rubble = s.rubble.clone();
+    // (roads of the editor are swept)
+    let swept = std::ptr::eq(s.style, &crate::look::ALL);
     Box::new(move |k, g, lo, side| {
         let n = (side * 2.0) as i32;
         let (i0, j0) = ((lo.x * 2.0) as i32, (lo.y * 2.0) as i32);
@@ -658,7 +660,7 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
                     }
                     continue;
                 }
-                if dice(s, 47) < many * 0.25 * (1.0 - lush * 0.93) * (0.5 + noise2(x / 5.0, z / 5.0, 57.0)).max(0.1) && kind != CLIFF {
+                if dice(s, 47) < many * 0.25 * (1.0 - lush * 0.93) * (0.5 + noise2(x / 5.0, z / 5.0, 57.0)).max(0.1) && kind != CLIFF && !(swept && kind == crate::look::ASPHALT) {
                     let p = v3(x, g.at(x, z), z);
                     if free(&full, p, 0.05, 0.3) {
                         stone(k, p, 0.07 + 0.34 * dice(s, 48).powi(5), s, grey);
