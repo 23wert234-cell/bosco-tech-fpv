@@ -5,6 +5,7 @@
 // battery sag, FPV camera, gates, HUD.
 use macroquad::prelude::*;
 use std::sync::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 #[cfg(target_arch = "wasm32")]
@@ -44,6 +45,7 @@ mod nature;
 mod gpu;
 mod near;
 mod net;
+mod pace;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod pads;
 mod placement;
@@ -2604,6 +2606,9 @@ struct Opts {
     /// FPS cap index into FPS_CAPS (0=UNLIMITED)
     #[serde(default)]
     fps_cap: usize,
+    /// a frame waits for the screen, see pace.rs
+    #[serde(default = "default_true")]
+    vsync: bool,
     /// FPV camera uptilt angle index into CAM_TILTS (default 2 = 25 deg)
     #[serde(default = "default_cam_tilt")]
     cam_tilt: usize,
@@ -2972,6 +2977,7 @@ fn opts_defaults() -> Opts {
         post_fx: default_qual(),
         view_dist: default_qual(),
         fps_cap: 0,
+        vsync: true,
         cam_tilt: default_cam_tilt(),
         dyn_fov: true,
         prop_dmg: true,
@@ -9227,7 +9233,8 @@ fn window_conf() -> macroquad::conf::Conf {
     // TRYP_NOVSYNC: shotbox/Xvfb with software GL can stall forever inside
     // swap_buffers() waiting for a vsync tick that never comes (frame 1
     // draws, then next_frame() never returns); 0 drops the vsync wait
-    if std::env::var("TRYP_NOVSYNC").is_ok() {
+    // so does VSYNC OFF; where that works at run time it is set again there
+    if pace::never() || cfg!(not(target_arch = "wasm32")) && load_opts().is_some_and(|o| !o.vsync) {
         c.miniquad_conf.platform.swap_interval = Some(0);
     }
     // game logic on this thread, OpenGL and buffer swaps on a render thread;
@@ -13880,6 +13887,8 @@ async fn main() {
     let mut set_post = od.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
     let mut set_vdist = od.view_dist.min(VIEW_DIST_NAMES.len() - 1);
     let mut set_fps = od.fps_cap.min(FPS_CAPS.len() - 1);
+    let mut set_vsync = od.vsync;
+    let mut pace = pace::Pace::default();
     let mut set_cam_tilt = od.cam_tilt.min(CAM_TILTS.len() - 1);
     let mut set_dyn_fov = od.dyn_fov;
     let mut set_prop_dmg = od.prop_dmg;
@@ -13984,6 +13993,7 @@ async fn main() {
         set_post = o.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
         set_vdist = o.view_dist.min(VIEW_DIST_NAMES.len() - 1);
         set_fps = o.fps_cap.min(FPS_CAPS.len() - 1);
+        set_vsync = o.vsync;
         set_cam_tilt = o.cam_tilt.min(CAM_TILTS.len() - 1);
         set_dyn_fov = o.dyn_fov;
         set_prop_dmg = o.prop_dmg;
@@ -14060,6 +14070,7 @@ async fn main() {
                 post_fx: set_post,
                 view_dist: set_vdist,
                 fps_cap: set_fps,
+                vsync: set_vsync,
                 cam_tilt: tilt,
                 dyn_fov: set_dyn_fov,
                 prop_dmg: set_prop_dmg,
@@ -14891,6 +14902,7 @@ async fn main() {
                 yw
             );
         }
+        #[cfg(target_arch = "wasm32")]
         let frame_start = std::time::Instant::now();
         let mv = AUDIO_LEVELS[set_audio];
         let v_props = VOL_LEVELS[set_vol_props];
@@ -14978,11 +14990,6 @@ async fn main() {
                 format!("TIME OF DAY     {}", TIME_OF_DAY_NAMES[set_tod]),
             ];
             let video_rows: Vec<String> = {
-                let fps_lbl = if FPS_CAPS[set_fps] == 0 {
-                    "UNLIMITED".to_string()
-                } else {
-                    format!("{} FPS", FPS_CAPS[set_fps])
-                };
                 let mut rows = vec![
                     format!("GRAPHICS PRESET {}", GFX_PRESET_NAMES[set_gfx]),
                     format!("RENDER SCALE    {:.2}x", RENDER_SCALES[set_rscale]),
@@ -14992,7 +14999,8 @@ async fn main() {
                     format!("WATER QUALITY   {}", nature::WATER_NAMES[set_water]),
                     format!("POST EFFECTS    {}", QUALITY_TIER_NAMES[set_post]),
                     format!("VIEW DISTANCE   {}", VIEW_DIST_NAMES[set_vdist]),
-                    format!("MAX FPS         {fps_lbl}"),
+                    format!("MAX FPS         {}", pace.cap_row(FPS_CAPS[set_fps], set_vsync)),
+                    format!("VSYNC           {}", pace.row(set_vsync)),
                     format!("FIELD OF VIEW   {}", FOV_LEVELS[set_fov] as i32),
                     format!("ANALOG VTX      {}", onoff(set_vtx)),
                     format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
@@ -15808,16 +15816,17 @@ async fn main() {
                     (7, 6) => set_post = up(set_post, QUALITY_TIER_NAMES.len(), dir),
                     (7, 7) => set_vdist = up(set_vdist, VIEW_DIST_NAMES.len(), dir),
                     (7, 8) => set_fps = up(set_fps, FPS_CAPS.len(), dir),
-                    (7, 9) => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
-                    (7, 10) => set_vtx = !set_vtx,
-                    (7, 11) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
-                    (7, 12) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
-                    (7, 13) => set_replay = up(set_replay, capture::REPLAY_SECS.len(), dir),
-                    (7, 14) => {
+                    (7, 9) => set_vsync ^= pace::free(),
+                    (7, 10) => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
+                    (7, 11) => set_vtx = !set_vtx,
+                    (7, 12) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
+                    (7, 13) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
+                    (7, 14) => set_replay = up(set_replay, capture::REPLAY_SECS.len(), dir),
+                    (7, 15) => {
                         set_rt_auto = !set_rt_auto && light::ON;
                         watch = light::Watch::default();
                     }
-                    (7, 15) => gpu::cycle(),
+                    (7, 16) => gpu::cycle(),
                     _ => {}
                 }
                 save_now!();
@@ -18183,7 +18192,7 @@ async fn main() {
             if b.frame(calls, std::mem::take(&mut bench_shadows), lit.loading() || countdown > 0.0, &cur_pal.world, &set) {
                 std::process::exit(0);
             }
-        } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt) + (set_rscale == 1) as usize, FPS_CAPS[set_fps]) {
+        } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt) + (set_rscale == 1) as usize, pace.most(FPS_CAPS[set_fps])) {
             // fewer dots only when there is no light left to save on
             if light::level(set_rt) > 0 {
                 set_rt -= 1;
@@ -20728,7 +20737,10 @@ async fn main() {
             if let Some(map) = map {
                 maps::draw_menu(menu_sub, map, &items);
             }
-            if (menu_sub, menu_sel) == (7, 15) {
+            if (menu_sub, menu_sel) == (7, 9) {
+                draw_text(pace.note(set_vsync), 16.0, screen_height() - 54.0, 16.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
+            if (menu_sub, menu_sel) == (7, 16) {
                 draw_text(&gpu::note(), 16.0, screen_height() - 54.0, 16.0, Color::new(0.45, 1.0, 0.6, 0.9));
             }
             // info screen
@@ -21343,12 +21355,17 @@ async fn main() {
                 });
             }
         }
-        if FPS_CAPS[set_fps] > 0 {
-            let target = Duration::from_secs_f64(1.0 / FPS_CAPS[set_fps] as f64);
-            let elapsed = frame_start.elapsed();
-            if elapsed < target {
-                std::thread::sleep(target - elapsed);
-            }
+        pace.frame(set_vsync, menu);
+        #[cfg(not(target_arch = "wasm32"))]
+        let rest = pace.rest(std::time::Instant::now(), FPS_CAPS[set_fps], set_vsync);
+        // (sleeping in a browser means the first refresh after that time)
+        #[cfg(target_arch = "wasm32")]
+        let rest = match FPS_CAPS[set_fps] {
+            0 => std::time::Duration::ZERO,
+            cap => std::time::Duration::from_secs_f64(1.0 / cap as f64).saturating_sub(frame_start.elapsed()),
+        };
+        if !rest.is_zero() {
+            std::thread::sleep(rest);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(t) = &mut tour {
