@@ -130,15 +130,25 @@ fn spec(m: &Map, crags: f32) -> super::scape::Spec {
 pub fn paint(g: &mut Ground, m: &Map, part: Option<[usize; 4]>) {
     let (n, half, w) = (g.n, m.half(), 2 * m.n() + 1);
     let at = |i: isize, j: isize| m.paint[j.clamp(0, w as isize - 1) as usize * w + i.clamp(0, w as isize - 1) as usize] as usize;
-    // share of each material at a place: that of the four corners around it,
-    // on a ragged line
+    // share of each material at a place: that of the nine points around it,
+    // which rounds the steps of the grid, on a ragged line
     let shares = |x: f32, z: f32| {
-        let r = |k: f32| 0.75 * noise2(x / 2.3, z / 2.3, k) + 0.45 * noise2(x / 0.8, z / 0.8, k + 1.0);
-        let (u, v) = ((x + half + r(41.0)) * 0.5, (z + half + r(43.0)) * 0.5);
+        let r = |k: f32| 0.55 * noise2(x / 3.1, z / 3.1, k) + 0.35 * noise2(x / 0.9, z / 0.9, k + 1.0);
+        let (u, v) = ((x + half + r(41.0)) * 0.5 + 0.5, (z + half + r(43.0)) * 0.5 + 0.5);
         let (i, j) = (u.floor(), v.floor());
-        let s = |t: f32| smooth(0.22, 0.78, t);
-        let (u, v, i, j) = (s(u - i), s(v - j), i as isize, j as isize);
-        [(at(i, j), (1.0 - u) * (1.0 - v)), (at(i + 1, j), u * (1.0 - v)), (at(i, j + 1), (1.0 - u) * v), (at(i + 1, j + 1), u * v)]
+        let w = |t: f32| [0.5 * (1.0 - t) * (1.0 - t), 0.5 + t * (1.0 - t), 0.5 * t * t];
+        let (a, b, i, j) = (w(u - i), w(v - j), i as isize - 1, j as isize - 1);
+        let mut s = [0.0f32; 7];
+        for (q, b) in b.iter().enumerate() {
+            for (p, a) in a.iter().enumerate() {
+                s[at(i + p as isize, j + q as isize)] += a * b;
+            }
+        }
+        // (a clear edge, not one of metres)
+        let mut out = [0, 1, 2, 3, 4, 5, 6].map(|k| (k, s[k] * s[k] * s[k] * s[k]));
+        let sum: f32 = out.iter().map(|o| o.1).sum();
+        out.iter_mut().for_each(|o| o.1 /= sum);
+        out
     };
     let whole = part.is_none();
     let [i0, j0, i1, j1] = part.unwrap_or([0, 0, n, n]);
@@ -1130,6 +1140,11 @@ pub fn show_objects(m: &Map, leave: &[usize]) {
         let grass = grass(m, &k);
         (k, Some(grass))
     });
+}
+
+/// The shadows of the sun after changes.
+pub fn show_shadows(m: &Map) {
+    live::shadows(|g| sharp(m, g));
 }
 
 /// What the pointer holds.

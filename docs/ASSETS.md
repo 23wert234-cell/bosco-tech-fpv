@@ -111,6 +111,7 @@ Path | Status | Evidence and use
 `assets/look/asphalt_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/brick_c.jpg` | CC0 1.0, from assets/scan/red_brick_03.jpg | look.rs; tools/look_brick.py; https://polyhaven.com/a/red_brick_03
 `assets/look/brick_n.jpg` | CC0 1.0, from assets/scan/red_brick_03.jpg | look.rs; tools/look_brick.py; https://polyhaven.com/a/red_brick_03
+`assets/look/catalogue.jpg` | own | edit.rs; pictures of the game's own objects, made with `TRYP_MAP=cards:<file.png>`
 `assets/look/concrete_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/concrete_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/dirt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md

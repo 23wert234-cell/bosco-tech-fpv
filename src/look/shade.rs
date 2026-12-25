@@ -49,7 +49,7 @@ pub struct Lit {
 
 impl Lit {
     /// All strips below each other.
-    fn new(s: Vec<Strip>, n: usize) -> Lit {
+    pub fn new(s: Vec<Strip>, n: usize) -> Lit {
         let (a, b) = (&s[0], &s[s.len() / 2]);
         let f = Vec4::new(b.u.truncate().length() / a.u.truncate().length(), b.u.w, b.v.w, b.w.w * DEEP);
         let axes = [a.u, a.v, a.w, f];

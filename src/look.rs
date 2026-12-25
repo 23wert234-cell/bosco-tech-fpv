@@ -1095,7 +1095,7 @@ impl Look {
         LOW.with(|l| l.set(want == Quality::Low));
         let (axes, size) = (c.light.axes, c.light.size);
         let air = upload(&c.air, false, 1);
-        let squares: Vec<Vec4> = s.ground.all().iter().enumerate().map(|(i, g)| Vec4::new(g.lo.x, g.lo.y, g.n as f32 * g.cell, i as f32)).collect();
+        let squares: Vec<Vec4> = s.ground.all().iter().enumerate().map(|(i, g)| Vec4::new(g.lo.x, g.lo.y, g.n as f32 * g.cell, if s.ground.under.is_none() { -1.0 } else { i as f32 })).collect();
         let (n, bytes) = &s.ground.wide_air;
         let wide = upload(&Image { bytes: bytes.clone(), width: *n as u16, height: *n as u16 }, false, 4);
         *tex_of.last_mut().unwrap() = wide;

@@ -58,7 +58,7 @@ uniform sampler2D TexB;
 // first one: brightness, normal, roughness)
 uniform sampler2D Map;
 uniform sampler2D TexB;
-// low corner and size of the square, which half of the map is its own;
+// low corner and size of the square, which half of the map is its own (-1: all);
 // mean brightness of both materials
 uniform vec4 Area;
 uniform vec4 Mean;
@@ -255,7 +255,8 @@ void main() {
 #ifdef GROUND
     vec2 q = wpos.xz;
     vec2 at = clamp((q - Area.xy) / Area.z, 0.0005, 0.9995);
-    vec4 g = texture2D(Map, vec2((at.x + Area.w) * 0.5, at.y));
+    // (below nought: there is only one square)
+    vec4 g = texture2D(Map, vec2(Area.w < 0.0 ? at.x : (at.x + Area.w) * 0.5, at.y));
     vec3 air = lin(g.rgb) * 0.56;
     sky = g.a;
     // large spots, worked out for every corner

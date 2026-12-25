@@ -18984,7 +18984,7 @@ async fn main() {
         }
         // next-gate ground chevrons (issue #78): V marks pointing through
         // the upcoming gates, fading in inside 150 m
-        if !menu && drone.racing && !drone.finished {
+        if !menu && drone.racing && !drone.finished && !shelf.building() {
             let base = next_marker_color(set_cb);
             for g in gates.iter().skip(drone.next).take(3) {
                 for (p, yaw, a) in gate_chevrons(g, &terrain, drone.pos) {
@@ -20723,7 +20723,7 @@ async fn main() {
             // in a small window a page covers what is above the list
             let page_y = if matches!(menu_sub, 3 | update_page::MENU) { version::frame(update_page::HEIGHT).0.y } else { f32::MAX };
             draw_text(
-                if page_y > 220.0 { sub } else { "" },
+                if page_y > 220.0 && !shelf::is_page(menu_sub) { sub } else { "" },
                 cw / 2.0 - sub.len() as f32 * 6.0,
                 215.0,
                 22.0,

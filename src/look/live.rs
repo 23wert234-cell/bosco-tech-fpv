@@ -1,6 +1,6 @@
 //! Changes to the map that is drawn, for the editor: what is built, or some
-//! of the ground, is made anew and the rest stays on the graphics card. Shadows
-//! worked out beforehand stay as they were until the map is entered again.
+//! of the ground, is made anew and the rest stays on the graphics card. The
+//! shadows of the sun follow a moment later (`shadows`), a part in each frame.
 use super::*;
 
 /// Kind, place in x and z: what stands in for each other (`Piece::by`).
@@ -120,6 +120,50 @@ pub fn dig(part: [usize; 4], f: impl FnOnce(&mut Ground)) {
             lo.x > b.x || lo.y > b.y || lo.x + 20.0 < a.x || lo.y + 20.0 < a.y
         });
     });
+}
+
+thread_local! {
+    /// The picture of what the sun sees that is being made.
+    static DARK: std::cell::RefCell<Option<(shade::Sky, (Vec3, Vec3), Vec<shade::Strip>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Begins with new shadows; `sharp` is where they are the finest.
+pub fn shadows(sharp: impl FnOnce(&Ground) -> (Vec3, Vec3)) {
+    with(|s, _| {
+        s.sharp = sharp(&s.ground);
+        DARK.set(Some((shade::Sky::new(s), s.sharp, Vec::new())));
+    });
+}
+
+/// Goes on with them, once in each frame.
+pub fn shadows_step() {
+    let Some((sky, sharp, mut done)) = DARK.take() else { return };
+    let new = with(|_, look| {
+        let (side, cut) = (if look.want == Quality::Low { 1024 } else { 2048 }, 8);
+        let some: Vec<usize> = (done.len()..2 * cut).take(if cfg!(target_arch = "wasm32") { 1 } else { cut }).collect();
+        done.extend(places::spread(&some, |k| sky.strip(look.sun, sharp, side, (*k, cut))));
+        if done.len() < 2 * cut {
+            return Some((sky, sharp, done));
+        }
+        look.light = shade::Lit::new(done, side);
+        (look.axes, look.size) = (look.light.axes, look.light.size);
+        if let Some(t) = &look.shade {
+            t.update(&look.light.img);
+        }
+        // trees are lit one by one
+        for (at, which, sun) in look.woods.iter_mut().flat_map(|w| &mut w.2) {
+            let up = |k: f32| at.w_axis.truncate() + Vec3::Y * (at.y_axis.y * TALL[kind_of(*which)] * k);
+            *sun = 0.25 + 0.375 * (look.light.lit(up(0.9)) + look.light.lit(up(0.6)));
+        }
+        look.turf.clear();
+        None
+    });
+    DARK.set(new.flatten());
+}
+
+/// The map is another one: what was begun is of no use.
+pub fn shadows_stop() {
+    DARK.take();
 }
 
 /// The ground as it is drawn.

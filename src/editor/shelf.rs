@@ -19,6 +19,11 @@ pub const ARRIVED: usize = MAPS + 2;
 pub const DELETE: usize = MAPS + 3;
 pub const LAST: usize = DELETE;
 
+/// Whether the menu shows one of these pages.
+pub fn is_page(sub: usize) -> bool {
+    (MAPS..=LAST).contains(&sub)
+}
+
 const GREEN: Color = Color::new(0.45, 1.0, 0.6, 1.0);
 const PLAIN: Color = Color::new(0.75, 0.78, 0.82, 1.0);
 const AMBER: Color = Color::new(1.0, 0.80, 0.42, 1.0);

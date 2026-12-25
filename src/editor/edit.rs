@@ -105,6 +105,8 @@ pub struct Edit {
     soft: f32,
     dig: Dig,
     paint: u8,
+    /// how ragged the edge of a paint is, 0..1
+    ragged: f32,
     step: usize,
     drag: Drag,
     clip: Vec<Obj>,
@@ -132,6 +134,8 @@ pub struct Edit {
     cards: Option<Texture2D>,
     /// a stroke of the brush began
     stroke: Option<[usize; 4]>,
+    /// the shadows are older than the last change, made then
+    dark: Option<f64>,
     /// the pictures of the catalogue are being made: where to, and so far
     #[cfg(not(target_arch = "wasm32"))]
     shots: Option<(String, usize, Vec<u8>)>,
@@ -291,6 +295,7 @@ impl Edit {
             soft: 0.8,
             dig: Dig::Raise,
             paint: ASPHALT,
+            ragged: 0.25,
             step: 1,
             drag: Drag::None,
             clip: Vec::new(),
@@ -312,6 +317,7 @@ impl Edit {
             faults_old: true,
             cards: None,
             stroke: None,
+            dark: None,
             #[cfg(not(target_arch = "wasm32"))]
             shots: None,
         }
@@ -364,6 +370,7 @@ impl Edit {
     fn touched(&mut self) {
         (self.unsaved, self.faults_old) = (true, true);
         self.changed = Some(get_time());
+        self.dark = self.changed;
     }
 
     fn redraw(&mut self, t: Touched) {
@@ -508,7 +515,13 @@ impl Edit {
         (cam.position, cam.target, cam.up, cam.fovy) = (self.pos, self.pos + f, Vec3::Y, FOV);
         self.eye = Mat4::perspective_rh_gl(FOV, screen_width() / screen_height(), 0.1, 6500.0) * Mat4::look_at_rh(self.pos, self.pos + f, Vec3::Y);
         if self.leaving.is_some() || self.making {
+            live::shadows_stop();
             return;
+        }
+        live::shadows_step();
+        if self.dark.is_some_and(|t| get_time() > t + 0.35) && matches!(self.drag, Drag::None) {
+            self.dark = None;
+            world::show_shadows(&self.map);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.shots.is_some() {
@@ -1198,7 +1211,7 @@ impl Edit {
         let seed = (self.hist.left().0 as u32).wrapping_mul(97);
         let m = &mut self.map;
         let area = match self.tool {
-            Tool::Paint => ops::paint(m, &Brush { r: b.r, ..b }, self.paint, 11),
+            Tool::Paint => ops::paint(m, &Brush { soft: self.ragged, ..b }, self.paint, 11),
             Tool::Build => {
                 if last.x < f32::MAX && (q - last).length() < self.radius * 0.35 {
                     return last;
@@ -1785,8 +1798,8 @@ impl Edit {
         }
         y += 138.0 * k;
         self.size_row(x, &mut y, w);
-        if let Some(v) = self.ui.slider(32, Rect::new(x, y, w, 0.0), "RAGGED EDGE", &format!("{:.0}%", self.soft * 100.0), self.soft, 0.0, 1.0, 0.05) {
-            self.soft = v;
+        if let Some(v) = self.ui.slider(32, Rect::new(x, y, w, 0.0), "RAGGED EDGE", &format!("{:.0}%", self.ragged * 100.0), self.ragged, 0.0, 1.0, 0.05) {
+            self.ragged = v;
         }
     }
 
