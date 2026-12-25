@@ -13,7 +13,7 @@ pub struct Models {
     goat: [Geo; 2],
     leg: Geo,
     head: [Geo; 2],
-    ball: Geo,
+    ball: [Geo; 2],
 }
 
 const BLACK: Color = Color::new(0.05, 0.05, 0.055, 1.0);
@@ -209,7 +209,7 @@ fn leg() -> Geo {
 
 /// Twelve dark patches of five sides and twenty light ones of six, sewn
 /// together: an icosahedron with its corners cut off, blown up.
-fn big_ball() -> Geo {
+fn big_ball(far: bool) -> Geo {
     let mut g = Geo::default();
     let p = 1.618_034f32;
     let ico: Vec<Vec3> = [(1.0f32, p), (-1.0, p), (1.0, -p), (-1.0, -p)]
@@ -227,23 +227,22 @@ fn big_ball() -> Geo {
     let mut patch = |pts: Vec<Vec3>, col: Color| {
         let mid = pts.iter().sum::<Vec3>() / pts.len() as f32;
         let n = pts.len();
-        const RINGS: usize = 5;
-        const PARTS: usize = 5;
+        let (rings, parts) = if far { (2, 2) } else { (5, 5) };
         let first = g.v.len() as u16;
-        let round = n * PARTS;
-        for r in 0..=RINGS + 1 {
+        let round = n * parts;
+        for r in 0..=rings + 1 {
             // the last ring but one is the edge, the last the seam, sunk in
-            let out = if r <= RINGS { 0.955 * r as f32 / RINGS as f32 } else { 1.0 };
+            let out = if r <= rings { 0.955 * r as f32 / rings as f32 } else { 1.0 };
             for k in 0..=round {
-                let (c, f) = (k / PARTS % n, (k % PARTS) as f32 / PARTS as f32);
+                let (c, f) = (k / parts % n, (k % parts) as f32 / parts as f32);
                 let edge = pts[c].lerp(pts[(c + 1) % n], f);
                 let q = mid.lerp(edge, out).normalize();
-                let (deep, col) = if r <= RINGS { (1.0, col) } else { (0.982, rgb(0.20, 0.20, 0.21)) };
+                let (deep, col) = if r <= rings { (1.0, col) } else { (0.982, rgb(0.20, 0.20, 0.21)) };
                 g.vert(q * deep, Vec2::ZERO, col, q, 0.42);
             }
         }
         let w = round as u16 + 1;
-        for r in 0..RINGS as u16 + 1 {
+        for r in 0..rings as u16 + 1 {
             for k in 0..round as u16 {
                 let i = first + r * w + k;
                 g.i.extend([i, i + w, i + w + 1, i, i + w + 1, i + 1]);
@@ -297,12 +296,12 @@ impl Models {
             goat: [goat(false), goat(true)],
             leg: leg(),
             head: [head(false), head(true)],
-            ball: big_ball(),
+            ball: [big_ball(false), big_ball(true)],
         }
     }
 
-    pub fn put_ball(&self, out: &mut Geo, at: Vec3, rot: Quat, r: f32) {
-        out.stamp(&self.ball, Mat4::from_scale_rotation_translation(Vec3::splat(r), rot, at), None);
+    pub fn put_ball(&self, out: &mut Geo, at: Vec3, rot: Quat, r: f32, far: bool) {
+        out.stamp(&self.ball[far as usize], Mat4::from_scale_rotation_translation(Vec3::splat(r), rot, at), None);
     }
 
     /// `far`: from where nobody sees the details.

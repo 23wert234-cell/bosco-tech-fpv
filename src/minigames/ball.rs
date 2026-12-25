@@ -182,10 +182,10 @@ impl View {
         }
     }
 
-    pub fn draw(&self, m: &Models, s: &mut Geo, g: &mut Geo, sees: &impl Fn(Vec3, f32) -> bool) {
+    pub fn draw(&self, m: &Models, s: &mut Geo, g: &mut Geo, eye: Vec3, sees: &impl Fn(Vec3, f32) -> bool) {
         let at = Vec3::from(self.now.pos);
         if sees(at, R) {
-            m.put_ball(s, at, self.rot, R);
+            m.put_ball(s, at, self.rot, R, at.distance(eye) > 30.0);
         }
         // its shadow, and how high it is above it
         let high = (at.y - R).max(0.0);

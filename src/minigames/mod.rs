@@ -394,7 +394,7 @@ impl MiniGames {
         let (s, g) = (&mut self.solid, &mut self.glow);
         match a.game {
             RIBBON => self.ribbons.draw(s, g, eye, &sees),
-            BALL => self.ball.draw(&self.models, s, g, &sees),
+            BALL => self.ball.draw(&self.models, s, g, eye, &sees),
             GOATS => self.herd.draw(&self.models, s, g, eye, &ground, &sees),
             _ => self.film.draw(&self.models, a, s, g, eye, &ground, &sees),
         }
@@ -414,8 +414,10 @@ impl MiniGames {
             }
         }
         for g in [&mut self.solid, &mut self.glow] {
-            g.turn(m);
-            draw_triangles(&g.v, &g.i, None);
+            if !g.i.is_empty() {
+                g.turn(m);
+                draw_triangles(&g.v, &g.i, None);
+            }
         }
         if let Some(net) = &site.net {
             net.draw();
