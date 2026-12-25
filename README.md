@@ -250,6 +250,13 @@ too slowly it goes down a step and says so; LOWER IF SLOW turns that off.
 about a minute and writes `benchmark.txt`. The website keeps the old look.
 [More on the light](docs/LIGHT.md), [other maps](docs/pr/light-maps.jpg).
 
+**VSYNC** (ON by default) shows each frame with a refresh of the screen: no
+tearing, less heat, and never more frames than the screen has. OFF shows what
+your computer can really do, up to MAX FPS, and may tear. It works at once.
+Under Wayland the desktop may hold the screen's rate anyway, mainly in full
+screen with NVIDIA drivers before 545. On the website the browser decides.
+[Picture](docs/pr/vsync.jpg).
+
 VIDEO SETTINGS has presets and separate rows, so you can trade looks for frame
 rate one thing at a time. The nature rows are:
 
@@ -495,7 +502,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_SHOT_ON_FINISH=<path>` — capture the finish frame.
 - `TRYP_WARP=<s>` — force finished with race_t = s (medal ladder checks).
 - `TRYP_GATESHOT=<i>` — park in front of gate i for shape verification.
-- `TRYP_NOVSYNC=1` — uncapped frame rate.
+- `TRYP_NOVSYNC=1` — never wait for the screen, whatever VSYNC says.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
 - `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json` (none at present).

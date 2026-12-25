@@ -3,6 +3,7 @@
 mod clipboard;
 mod drag_n_drop;
 mod glx;
+mod randr;
 mod keycodes;
 pub mod libx11;
 mod libx11_ex;
@@ -440,6 +441,20 @@ impl X11Display {
     }
 }
 
+/// How often the screen under the window refreshes.
+fn screen_rate(dpy: *mut Display, root: Window) -> Box<dyn Fn() -> Option<f32>> {
+    let randr = randr::Randr::load(dpy);
+    Box::new(move || {
+        let at = {
+            let d = crate::native_display().lock().unwrap();
+            // (left of or above the first screen it is a negative number)
+            let (x, y) = d.screen_position;
+            (x as i32 as i64, y as i32 as i64, d.screen_width as i64, d.screen_height as i64)
+        };
+        randr.as_ref()?.hz(dpy, root, at)
+    })
+}
+
 unsafe fn glx_main_loop<F>(
     mut display: X11Display,
     conf: &crate::conf::Conf,
@@ -494,6 +509,7 @@ where
         display.set_fullscreen(display.window, true);
     }
 
+    crate::pace::offer(glx.interval_setter(display.display, glx_window), screen_rate(display.display, display.root));
     let threaded = conf.platform.render_thread;
     if threaded {
         let (dpy, bind, swap) = (display.display, glx.libgl.glxMakeCurrent.unwrap(), glx.libgl.glxSwapBuffers.unwrap());
@@ -629,6 +645,8 @@ where
 
     (display.libx11.XFlush)(display.display);
 
+    let interval = egl_lib.eglSwapInterval;
+    crate::pace::offer(Box::new(move |n| interval(egl_display, n) != 0), screen_rate(display.display, display.root));
     let threaded = conf.platform.render_thread;
     let (bind, swap) = (egl_lib.eglMakeCurrent, egl_lib.eglSwapBuffers);
     if threaded {
