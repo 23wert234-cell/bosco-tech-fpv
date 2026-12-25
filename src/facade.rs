@@ -66,7 +66,7 @@ fn place_of(world: &str) -> Place {
     match world {
         "MegaBando" | "Forges" => Place::Ruin,
         "Alizol" | "ChinaRace" => Place::City,
-        "SanCarlo" | "WinterMood" | "Bardwell" | "61RA" | "SpecialBeef" | "Fjordland" | "Stadium" => Place::Homes,
+        "WinterMood" | "Bardwell" | "61RA" | "SpecialBeef" | "Fjordland" => Place::Homes,
         "Disney" => Place::Castle,
         "DesertLostTemple" => Place::Temple,
         _ => Place::Works,

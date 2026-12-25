@@ -48,10 +48,8 @@ pub fn biome(world: &str) -> Biome {
         "DesertLostTemple" => b(0.10, 0.36, olive, [0.66, 0.54, 0.30], 0.85, 0.0, 200, 30, 42.0, [0.07, 0.29, 0.33]),
         // straw poking through the snow; its lakes would be frozen over
         "WinterMood" => b(0.10, 0.34, [0.52, 0.47, 0.34], [0.62, 0.57, 0.44], 0.7, 0.0, 120, 200, 0.0, pond),
-        "SanCarlo" => b(0.55, 0.36, olive, straw, 0.60, 0.10, 380, 140, 85.0, [0.06, 0.27, 0.34]),
         "Forges" => b(0.24, 0.38, olive, straw, 0.55, 0.02, 160, 40, 40.0, pond),
         // mown turf
-        "Stadium" => b(1.0, 0.17, meadow, [0.40, 0.46, 0.18], 0.15, 0.04, 90, 110, 48.0, pond),
         "Alizol" => b(0.92, 0.34, meadow, straw, 0.25, 0.22, 240, 160, 60.0, pond),
         "CementFactory" => b(0.14, 0.32, olive, straw, 0.65, 0.02, 120, 50, 46.0, turquoise),
         // derelict and overgrown
@@ -66,6 +64,8 @@ pub fn biome(world: &str) -> Biome {
         places::RUDERSDORF => b(0.94, 0.44, lush, straw, 0.42, 0.14, 300, 0, 0.0, [0.10, 0.20, 0.17]),
         places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
         places::QUARRY => b(0.80, 0.40, olive, straw, 0.55, 0.14, 300, 0, 0.0, turquoise),
+        places::COVE => b(0.60, 0.34, olive, straw, 0.55, 0.10, 320, 0, 0.0, [0.05, 0.27, 0.36]),
+        places::ARENA => b(0.98, 0.30, meadow, straw, 0.12, 0.10, 200, 0, 0.0, pond),
         places::PALOS_VERDES => b(0.92, 0.26, [0.195, 0.225, 0.110], [0.46, 0.40, 0.24], 0.50, 0.03, 70, 0, 0.0, [0.05, 0.22, 0.30]),
         places::SANTA_MONICA => b(0.90, 0.14, lush, straw, 0.44, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.20]),
         places::ALPINE => b(0.98, 0.40, lush, straw, 0.14, 0.15, 260, 0, 0.0, turquoise),
@@ -1876,7 +1876,7 @@ pub fn build_bushes(ctx: &GroundCtx, gates: &[Gate]) -> Mesh {
 /// Extra trees in clumps, clear of the course, buildings and water.
 pub fn plant_woods(out: &mut Vec<Obstacle>, pal: &Palette, terr: &Terrain, landmarks: &[Landmark], structs: &[Prop], gates: &[Gate], pad: Vec3) {
     let b = biome(&pal.world);
-    let list = obstacle_profile(&pal.world, pal.kind).tree_sp;
+    let list = obstacle_profile(pal.kind).tree_sp;
     let (ox, oz, sx, sz) = active_map_bounds();
     let mut r = Rng::new((pal.seed * 577.0) as i32 as u32 ^ 0x700D);
     let want = out.len() + b.woods;

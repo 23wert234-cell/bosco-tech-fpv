@@ -480,7 +480,7 @@ fn world_kind(world: &str) -> WorldKind {
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
         places::ALPINE | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         "DesertLostTemple" | places::PETRA => WorldKind::Desert,
-        "Stadium" => WorldKind::Stadium,
+        places::ARENA => WorldKind::Stadium,
         _ => WorldKind::Rural,
     }
 }
@@ -791,11 +791,9 @@ fn palette_for(world: &str) -> Palette {
         // warm hazy desert sky, not overcast grey
         "DesertLostTemple" => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
         "WinterMood" => ([0.66, 0.76, 0.88], [1.0, 1.03, 1.1], [1.0, 1.02, 1.08]),
-        "SanCarlo" => ([0.35, 0.62, 0.86], [0.80, 0.78, 0.72], [0.72, 0.72, 0.70]),
         // issue #217: Forges reads hot and sooty - smoky amber sky, cinder
         // and rust ground, dark slag rock
         "Forges" => ([0.58, 0.52, 0.48], [0.56, 0.47, 0.40], [0.44, 0.38, 0.34]),
-        "Stadium" => ([0.34, 0.56, 0.82], [0.54, 0.68, 0.42], [0.66, 0.68, 0.70]),
         "Alizol" => ([0.38, 0.68, 0.88], [0.58, 0.70, 0.44], [0.74, 0.70, 0.62]),
         // issue #217: CementFactory is chalk and dust - milky sky, pale
         // limestone ground, bright quarry faces
@@ -951,7 +949,6 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "MegaBando" => (0.5, [0.74, 0.78, 0.74]),
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
         "Alizol" => (0.5, [0.86, 0.90, 0.92]),
-        "Stadium" => (0.5, [0.84, 0.88, 0.94]),
         "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
         "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
         _ => (0.55, [0.88, 0.91, 0.95]),
@@ -994,8 +991,6 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("QuarryWorks", "assets/look/low/gravel_c.jpg"),
     ("DesertLostTemple", "assets/ground_desert.png"),
     ("WinterMood", "assets/snow_road.png"),
-    ("SanCarlo", "assets/ground_sancarlo.png"),
-    ("Stadium", "assets/ground_stadium.png"),
     ("CementFactory", "assets/ground_cement.png"),
     ("ChinaRace", "assets/ground_chinacourse.png"),
     ("Alizol", "assets/ground_alizol.png"),
@@ -1162,9 +1157,9 @@ fn ground_tile_m(world: &str) -> f32 {
         // fine gravel / terrazzo, ~1-3 cm grains
         "ChinaRace" => 4.0,
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
-        "Forges" | "IronMine" | "SanCarlo" => 5.0,
+        "Forges" | "IronMine" => 5.0,
         // grass and dirt fields: clumps of ~10-30 cm
-        "Stadium" | "MegaBando" => 6.0,
+        "MegaBando" => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
         "CementFactory" => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
@@ -1185,7 +1180,6 @@ fn ground_tile_m(world: &str) -> f32 {
 const FREE_WORLDS: [&str; 16] = [
     "DesertLostTemple",
     "WinterMood",
-    "SanCarlo",
     "Fjordland",
     voxel::WORLD,
     places::LANDWASSER,
@@ -1199,6 +1193,7 @@ const FREE_WORLDS: [&str; 16] = [
     places::SANTA_MONICA,
     places::PALOS_VERDES,
     places::ALPINE,
+    places::COVE,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -1701,8 +1696,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                         * (5.5 * (vnoise2(x * 0.008, z * 0.008, pal.seed) - 0.5)
                             + 2.2 * (vnoise2(x * 0.022, z * 0.022, pal.seed + 5.1) - 0.5));
                     let rim_h = match pal.world.as_str() {
-                        "SanCarlo" | "Fjordland" | "DesertLostTemple" => 12.0,
-                        "Stadium" => 18.0,
+                        "Fjordland" | "DesertLostTemple" => 12.0,
                         _ => 42.0,
                     };
                     let rim = ss((d_out - 460.0) / 540.0)
@@ -1752,8 +1746,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 "WinterMood" => (150.0, 70.0, 90.0, 1.0),
                 "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
-                "SanCarlo" => (60.0, 20.0, 40.0, 0.3),
-                "Stadium" => (120.0, 8.0, 24.0, 0.08),
                 "IronMine" | "CementFactory" | "Forges" => (110.0, 30.0, 70.0, 0.9),
                 _ => (96.0, 44.0, 60.0, 0.8),
             };
@@ -1771,13 +1763,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             } else {
                 und + pit
             };
-            let mut y = 0.08 + relief + wall + plateau;
-            // SanCarlo: dig the harbour basin the quay and the water sit in,
-            // so the harbour reads as one inlet instead of floating slabs
-            if pal.world == "SanCarlo" {
-                let hd2 = (x - 70.0) * (x - 70.0) + (z + 350.0) * (z + 350.0);
-                y -= 10.0 * (-hd2 / (2.0 * 80.0 * 80.0)).exp();
-            }
+            let y = 0.08 + relief + wall + plateau;
             h[j * (N + 1) + i] = minigames::arena::level(x, z, y);
         }
     }
@@ -6588,72 +6574,6 @@ fn water_rects(landmarks: &[Landmark]) -> Vec<WaterRect> {
         .collect()
 }
 
-/// boats on the SanCarlo harbour (issue #108)
-const BOAT_N: usize = 3;
-/// boat cruising speed, m/s: slow harbour traffic
-const BOAT_SPEED: f32 = 3.5;
-/// boats are modelled 5 m long and drawn 1.6x so they read from the course
-const BOAT_SCALE: f32 = 1.6;
-
-/// boat `i`'s position on the water top and its heading (unit xz) at
-/// time t: each boat runs its own elliptical loop inside the slab, well
-/// clear of the edges, some clockwise and some not
-fn boat_pose(w: &WaterRect, i: usize, t: f32) -> (Vec3, Vec3) {
-    let k = 0.55 + 0.15 * i as f32;
-    let (rx, rz) = ((w.hx * k - 6.0).max(2.0), (w.hz * k - 6.0).max(2.0));
-    let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
-    // angular speed so the boat moves at about BOAT_SPEED along the loop
-    let circ = std::f32::consts::PI * (rx + rz);
-    let a = dir * (t * BOAT_SPEED / circ * std::f32::consts::TAU) + i as f32 * 2.1;
-    let (sa, ca) = a.sin_cos();
-    let p = Vec3::new(w.x + ca * rx, w.top, w.z + sa * rz);
-    let h = Vec3::new(-sa * rx * dir, 0.0, ca * rz * dir).normalize_or_zero();
-    (p, h)
-}
-
-/// the boat's wake: a strip of bright quads along the path it just ran,
-/// widening and fading back into the water colour behind it
-fn boat_wake(w: &WaterRect, i: usize, t: f32, water: Color) -> Mesh {
-    const SEG: usize = 14;
-    let mut v = Vec::with_capacity((SEG + 1) * 2);
-    for s in 0..=SEG {
-        let f = s as f32 / SEG as f32;
-        let (p, h) = boat_pose(w, i, t - f * 5.0);
-        let side = Vec3::new(-h.z, 0.0, h.x);
-        let half = (0.9 + f * 3.0) * BOAT_SCALE;
-        let k = (1.0 - f).powi(2) * 0.85;
-        let c = Color::new(
-            water.r + (1.0 - water.r) * k,
-            water.g + (1.0 - water.g) * k,
-            water.b + (1.0 - water.b) * k,
-            1.0,
-        );
-        let y = p.y + 0.06;
-        // the wake starts at the stern, 2.5 m behind the boat centre
-        let p = p - h * 2.5 * BOAT_SCALE * (1.0 - f);
-        v.push(Vertex::new2(Vec3::new(p.x, y, p.z) - side * half, Vec2::ZERO, c));
-        v.push(Vertex::new2(Vec3::new(p.x, y, p.z) + side * half, Vec2::ZERO, c));
-    }
-    let mut ix = Vec::with_capacity(SEG * 6);
-    for s in 0..SEG as u16 {
-        let q = s * 2;
-        ix.extend_from_slice(&[q, q + 1, q + 3, q, q + 3, q + 2]);
-    }
-    Mesh { vertices: v, indices: ix, texture: None }
-}
-
-/// a small blocky boat: hull, deck cabin and a mast, drawn around the
-/// origin facing +z (the caller rotates it onto its heading)
-fn draw_boat(i: usize) {
-    let hull = [Color::new(0.85, 0.22, 0.18, 1.0), Color::new(0.95, 0.95, 0.92, 1.0), Color::new(0.20, 0.38, 0.70, 1.0)][i % 3];
-    draw_cube(vec3(0.0, 0.35, 0.0), vec3(2.2, 0.9, 5.2), None, hull);
-    draw_cube(vec3(0.0, 0.35, 2.7), vec3(1.4, 0.7, 0.6), None, hull);
-    draw_cube(vec3(0.0, 0.85, 0.0), vec3(2.0, 0.12, 4.8), None, Color::new(0.62, 0.48, 0.32, 1.0));
-    draw_cube(vec3(0.0, 1.45, -0.6), vec3(1.4, 1.1, 1.8), None, Color::new(0.96, 0.96, 0.94, 1.0));
-    draw_cube(vec3(0.0, 1.5, 0.1), vec3(1.3, 0.5, 0.05), None, Color::new(0.25, 0.35, 0.45, 1.0));
-    draw_cube(vec3(0.0, 3.0, 0.9), vec3(0.12, 3.0, 0.12), None, Color::new(0.9, 0.9, 0.9, 1.0));
-}
-
 /// the water surface height above `p`, if `p` is over a water slab
 fn water_surface(rects: &[WaterRect], p: Vec3) -> Option<f32> {
     rects
@@ -6941,10 +6861,10 @@ enum AmbFamily {
     Plant,
 }
 
-/// Which bed a world gets. SanCarlo is a Rural world in kind but its
+/// Which bed a world gets. The harbour town is a Rural world in kind but its
 /// harbour owns the bed; industrial worlds get a distant plant hum.
 fn amb_family(world: &str) -> AmbFamily {
-    if world == "SanCarlo" {
+    if world == places::COVE {
         return AmbFamily::Harbour;
     }
     match world_kind(world) {
@@ -7464,7 +7384,7 @@ struct ObstacleProfile {
     clear: f32,
 }
 
-fn obstacle_profile(world: &str, kind: WorldKind) -> ObstacleProfile {
+fn obstacle_profile(kind: WorldKind) -> ObstacleProfile {
     use Species::*;
     let p = |count, trees, tree_sp, rock_sp, clear| ObstacleProfile { count, trees, tree_sp, rock_sp, clear };
     match kind {
@@ -7475,8 +7395,7 @@ fn obstacle_profile(world: &str, kind: WorldKind) -> ObstacleProfile {
             p(340, 0.2, &[Broadleaf, Broadleaf, Broadleaf, Pine, Pine, DeadTree], &[Crate, Barrier, Boulder], 18.0)
         }
         // city worlds: street furniture and site barriers, park trees with
-        // the odd conifer; the warm city (SanCarlo) plants palms
-        WorldKind::City if world == "SanCarlo" => p(320, 0.25, &[Palm, Palm, Broadleaf, Broadleaf, Pine], &[Barrier, Crate], 14.0),
+        // the odd conifer
         WorldKind::City => p(320, 0.25, &[Broadleaf, Broadleaf, Broadleaf, Pine], &[Barrier, Crate], 14.0),
         // forest worlds: dense conifers, a few broadleaves low down, snags
         WorldKind::Alpine => p(
@@ -7528,7 +7447,7 @@ fn build_obstacles(seed: f32, pal: &Palette, terr: &Terrain, landmarks: &[Landma
         // 0..512 and threw the scatter hundreds of km off the map
         (s >> 8) as f32 / 16_777_216.0
     };
-    let prof = obstacle_profile(&pal.world, pal.kind);
+    let prof = obstacle_profile(pal.kind);
     let mut out = Vec::new();
     for _ in 0..prof.count {
         let z = -40.0 - rnd() * 1910.0;
@@ -8079,7 +7998,7 @@ fn build_world_obstacles(
     }
     if let Some(rm) = real_map_for(&pal.world) {
         let (ax, az, asx, asz) = active_map_bounds();
-        let prof = obstacle_profile(&pal.world, pal.kind);
+        let prof = obstacle_profile(pal.kind);
         let mut out: Vec<Obstacle> = Vec::new();
         for t in &rm.trees {
             if t.p.x < ax || t.p.x > ax + asx || t.p.z < az || t.p.z > az + asz {
@@ -9142,7 +9061,7 @@ fn build_furniture(gates: &[Gate], pal: &Palette, terr: &Terrain, landmarks: &[L
     if gates.len() < 2 || places::active() {
         return out;
     }
-    let clear = obstacle_profile(&pal.world, pal.kind).clear;
+    let clear = obstacle_profile(pal.kind).clear;
     for i in 0..gates.len() - 1 {
         if i % 2 != 1 {
             continue;
@@ -9212,6 +9131,7 @@ fn train_steps(world: &str) -> Vec<(TrainKind, &'static str)> {
     let (hover, ring) = match world {
         places::QUARRY => ((-66.0, 4.0), (-66.0, -9.0)),
         places::ALPINE => ((-16.0, -84.0), (-1.0, -69.0)),
+        places::ARENA => ((85.5, -91.3), (91.6, -72.3)),
         _ => ((0.0, -30.0), (0.0, -90.0)),
     };
     vec![
@@ -9316,44 +9236,6 @@ impl Frustum {
 /// Per-family static landmarks, built once per race start off the racing
 /// line (relative to the course centre at that z) and sat on the terrain.
 /// Only boxes: no new mesh formats, drawn with draw_cube.
-/// Stadium identity: race-control timing tower, pit-lane canopy tents,
-/// winners' podium, and course-side red/white trackside barriers and
-/// sponsor hoardings outside the keep-clear band.
-fn stadium_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let steel = Color::new(0.42, 0.44, 0.48, 1.0);
-    let red = Color::new(0.84, 0.20, 0.18, 1.0);
-    let white = Color::new(0.92, 0.92, 0.90, 1.0);
-    let blue = Color::new(0.18, 0.42, 0.78, 1.0);
-    // timing tower + pit-lane tents
-    put(out, 72.0, -340.0, 0.0, 8.0, 18.0, 8.0, steel);
-    put(out, 72.0, -340.0, 18.0, 10.0, 4.0, 10.0, Color::new(0.18, 0.22, 0.28, 1.0));
-    for i in 0..3 {
-        let pz = -460.0 - i as f32 * 24.0;
-        put(out, -76.0, pz, 0.0, 6.0, 3.0, 8.0, white);
-        put(out, -76.0, pz, 3.0, 6.6, 1.0, 8.6, if i % 2 == 0 { red } else { blue });
-    }
-    // course-side dressing every 75 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 75.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 1.0, 1.1, 6.0, red);
-                put(out, dx, z + 6.0, 0.0, 1.0, 1.1, 6.0, white);
-            }
-            1 => {
-                put(out, dx, z, 0.0, 0.4, 2.2, 8.0, blue);
-            }
-            _ => {
-                put(out, dx, z, 0.0, 2.6, 1.4, 1.6, white);
-                put(out, dx, z + 1.2, 0.0, 0.2, 5.0, 0.2, steel);
-            }
-        }
-    }
-}
-
 /// ChinaRace identity: tiered Chinese pavilion with upturned eaves,
 /// red-and-gold park gateway, and course-side red lanterns, stone
 /// balustrades and planters outside the keep-clear band.
@@ -9474,22 +9356,6 @@ fn original_world_dressing(
                     put(out, dx, z, 0.0, 0.4, 3.2, 0.4, c(0.90, 0.30, 0.16));
                 } else {
                     put(out, dx, z, 0.0, 2.2, 1.2, 4.0, c(0.88, 0.92, 0.96));
-                }
-            }
-        }
-        "SanCarlo" => {
-            // coastal lighthouse + promenade palms/planters
-            put(out, 96.0, -480.0, 0.0, 5.0, 26.0, 5.0, c(0.94, 0.94, 0.92));
-            put(out, 96.0, -480.0, 26.0, 5.6, 3.0, 5.6, c(0.82, 0.18, 0.16));
-            put(out, 96.0, -480.0, 29.0, 3.6, 2.4, 3.6, c(1.0, 0.94, 0.60));
-            for i in 0..18 {
-                let z = -120.0 - i as f32 * 85.0;
-                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let dx = sd * off;
-                put(out, dx, z, 0.0, 2.0, 1.0, 4.0, c(0.82, 0.78, 0.72));
-                if i % 3 == 0 {
-                    put(out, dx, z, 1.0, 0.5, 4.5, 0.5, c(0.42, 0.30, 0.20));
-                    put(out, dx, z, 5.5, 3.2, 1.2, 3.2, c(0.22, 0.48, 0.22));
                 }
             }
         }
@@ -10067,22 +9933,8 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                 put(&mut out, dx, z, 2.0, 1.8, 14.0, 1.8, sand(0.04));
             }
         }
-        WorldKind::Stadium => {
-            // tiered grandstands on both sides + floodlight masts
-            let stand = Color::new(0.50, 0.52, 0.58, 1.0);
-            for sgn in [-1.0f32, 1.0] {
-                for seg in 0..4 {
-                    let z = -150.0 - seg as f32 * 140.0;
-                    for tier in 0..4 {
-                        let dx = sgn * (edge + 10.0 + tier as f32 * 6.0);
-                        put(&mut out, dx, z, 0.0, 6.0, 3.0 + tier as f32 * 3.0, 110.0, stand);
-                    }
-                    let dx = sgn * (edge + 40.0);
-                    put(&mut out, dx, z + 60.0, 0.0, 1.2, 36.0, 1.2, Color::new(0.3, 0.3, 0.32, 1.0));
-                    put(&mut out, dx, z + 60.0, 36.0, 5.0, 2.5, 1.0, Color::new(0.95, 0.95, 0.85, 1.0));
-                }
-            }
-        }
+        // its only map is built in places/
+        WorldKind::Stadium => {}
         WorldKind::Rural => {
             let leaf = Color::new(0.20, 0.38, 0.16, 1.0);
             let trunk = Color::new(0.32, 0.22, 0.14, 1.0);
@@ -10116,48 +9968,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
     // real-location signatures for the freestyle side of the split: each
     // freestyle world gets one recognisable landmark on top of its family
     match pal.world.as_str() {
-        "SanCarlo" => {
-            // harbour: water slab, moored yachts, casino with a red roof
-            let dx = edge + 55.0;
-            let z = -300.0;
-            put(&mut out, dx, z, -2.0, 90.0, 0.6, 240.0, Color::new(0.15, 0.35, 0.50, 1.0));
-            let hull = Color::new(0.92, 0.92, 0.92, 1.0);
-            let mast = Color::new(0.6, 0.6, 0.62, 1.0);
-            for i in 0..3 {
-                put(&mut out, dx - 20.0, z - 60.0 + i as f32 * 60.0, 0.0, 5.0, 2.0, 14.0, hull);
-                put(&mut out, dx - 20.0, z - 60.0 + i as f32 * 60.0, 2.0, 0.6, 16.0, 0.6, mast);
-            }
-            put(&mut out, dx + 10.0, z, 0.0, 18.0, 10.0, 14.0, Color::new(0.85, 0.80, 0.75, 1.0));
-            put(&mut out, dx + 10.0, z, 10.0, 19.0, 2.0, 15.0, Color::new(0.65, 0.16, 0.14, 1.0));
-            // terraced houses with terracotta roofs and window bands line
-            // the quay (the old floating second tongue is gone)
-            let cxh = pal.course.center_x(-350.0, pal.seed);
-            let wallc = [
-                Color::new(0.92, 0.88, 0.80, 1.0),
-                Color::new(0.90, 0.82, 0.70, 1.0),
-                Color::new(0.88, 0.85, 0.82, 1.0),
-            ];
-            let terra = Color::new(0.62, 0.28, 0.18, 1.0);
-            let glass = Color::new(0.18, 0.22, 0.28, 1.0);
-            for i in 0..6 {
-                let hz = -410.0 + i as f32 * 24.0;
-                let hc = 8.0 + (i as f32 * 7.0) % 6.0;
-                put(&mut out, 34.0 - cxh, hz, 0.0, 8.0, hc, 9.0, wallc[i % 3]);
-                put(&mut out, 34.0 - cxh, hz, hc, 8.6, 1.6, 9.6, terra);
-                for f in 0..2 {
-                    put(
-                        &mut out,
-                        38.4 - cxh,
-                        hz,
-                        3.0 + f as f32 * 3.0,
-                        0.4,
-                        1.2,
-                        7.0,
-                        glass,
-                    );
-                }
-            }
-        }
         "WinterMood" => {
             // ski jump: tower plus a stepped ramp melting into the course
             let dx = -(edge + 50.0);
@@ -10307,24 +10117,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, -60.0, -340.0, 0.0, 8.0, 6.0, 8.0, rust); // SM_Annexe_Funnel
             ironmine_dressing(&mut out, &put, prof.corridor);
         }
-        "Stadium" => {
-            let white = Color::new(0.85, 0.85, 0.83, 1.0);
-            let steel = Color::new(0.42, 0.44, 0.46, 1.0);
-            let wood = Color::new(0.45, 0.34, 0.24, 1.0);
-            for sx in [-90.0f32, 90.0] {
-                for sz in [-260.0f32, -420.0] {
-                    put(&mut out, sx, sz, 0.0, 2.0, 32.0, 2.0, steel); // floodlights
-                }
-            }
-            put(&mut out, -6.0, -400.0, 0.0, 1.0, 5.0, 1.0, white); // goal posts
-            put(&mut out, 6.0, -400.0, 0.0, 1.0, 5.0, 1.0, white);
-            put(&mut out, 0.0, -400.0, 5.0, 13.0, 0.6, 0.6, white);
-            for i in 0..4 {
-                put(&mut out, 95.0, -250.0 - i as f32 * 50.0, 0.0, 0.5, 3.0, 40.0, wood); // SM_StadiumWoodFence
-                put(&mut out, -95.0, -250.0 - i as f32 * 50.0, 0.0, 0.5, 3.0, 40.0, wood);
-            }
-            stadium_dressing(&mut out, &put, prof.corridor);
-        }
         "Forges" => {
             let dark = Color::new(0.25, 0.26, 0.27, 1.0);
             let brick = Color::new(0.55, 0.35, 0.28, 1.0);
@@ -10407,7 +10199,6 @@ fn struct_theme(world: &str) -> StructTheme {
     match world {
         "DesertLostTemple" => StructTheme { a: c(0.72, 0.60, 0.42), b: c(0.60, 0.50, 0.36), acc: c(0.85, 0.70, 0.30) },
         "WinterMood" => StructTheme { a: c(0.72, 0.80, 0.90), b: c(0.55, 0.62, 0.72), acc: c(0.35, 0.65, 0.90) },
-        "SanCarlo" => StructTheme { a: c(0.85, 0.80, 0.72), b: c(0.60, 0.50, 0.45), acc: c(0.75, 0.35, 0.25) },
         "Fjordland" => StructTheme { a: c(0.35, 0.38, 0.42), b: c(0.45, 0.20, 0.16), acc: c(0.70, 0.16, 0.14) },
         _ => StructTheme { a: c(0.45, 0.42, 0.38), b: c(0.55, 0.50, 0.44), acc: c(0.10, 0.75, 0.70) },
     }
@@ -10715,7 +10506,7 @@ fn build_outer_world_lods(
     let (ox, oz, sx, sz) = active_map_bounds();
     let cx = ox + sx * 0.5;
     let cz = oz + sz * 0.5;
-    let prof = obstacle_profile(&pal.world, pal.kind);
+    let prof = obstacle_profile(pal.kind);
     let pine_dom = prof.tree_sp.first().copied() == Some(Species::Pine);
     let palm_dom = prof.tree_sp.first().copied() == Some(Species::Palm);
 
@@ -18878,37 +18669,6 @@ async fn main() {
         } else {
             gl_use_default_material();
         }
-        {
-            let t = get_time() as f32;
-            // slow harbour traffic (issue #108): a few boats loop the
-            // biggest SanCarlo slab, each trailing a bright wake. Decorative,
-            // no collision
-            if cur_pal.world == "SanCarlo" {
-                let harbour = landmarks
-                    .iter()
-                    .filter(|l| is_water(l))
-                    .max_by(|a, b| (a.1.x * a.1.z).total_cmp(&(b.1.x * b.1.z)));
-                if let Some(l) = harbour {
-                    let w = &water_rects(std::slice::from_ref(l))[0];
-                    for i in 0..BOAT_N {
-                        let (p, h) = boat_pose(w, i, t);
-                        if !frustum.sees(p, 30.0) {
-                            continue;
-                        }
-                        draw_mesh(&boat_wake(w, i, t, l.2));
-                        // bob gently on the swell
-                        let bob = 0.08 * (t * 1.3 + i as f32).sin();
-                        let m = Mat4::from_translation(p + Vec3::Y * bob)
-                            * Mat4::from_rotation_y(h.x.atan2(h.z))
-                            * Mat4::from_rotation_x(0.03 * (t * 0.9 + i as f32).sin())
-                            * Mat4::from_scale(Vec3::splat(BOAT_SCALE));
-                        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
-                        draw_boat(i);
-                        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
-                    }
-                }
-            }
-        }
         if cur_pal.snow {
             if !menu && !paused {
                 drift_t = (drift_t + dt).min(DRIFT_GROW_S);
@@ -19734,7 +19494,7 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "SanCarlo" | places::ALPINE | places::QUARRY) {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY) {
                 25 * set_post
             } else {
                 0
@@ -19841,7 +19601,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == "WinterMood" {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "SanCarlo" | places::ALPINE | places::QUARRY) {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -22336,11 +22096,11 @@ mod collision_tests {
 
     #[test]
     fn every_world_scatters_its_own_species_off_the_race_line() {
-        for w in ["WinterMood", "DesertLostTemple", "ChinaRace", "Stadium", "SanCarlo"] {
+        for w in ["WinterMood", "DesertLostTemple", "ChinaRace"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
-            let prof = obstacle_profile(w, pal.kind);
+            let prof = obstacle_profile(pal.kind);
             let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
             assert!(obs.len() > prof.count / 2, "{w}: only {}", obs.len());
             for o in &obs {
@@ -22356,9 +22116,9 @@ mod collision_tests {
             assert!(obs.iter().zip(&again).all(|(a, b)| a.p == b.p && a.sp == b.sp));
         }
         // issue #215: alpine is pine-dominated with sparse snags
-        let alp = obstacle_profile("WinterMood", WorldKind::Alpine).tree_sp;
+        let alp = obstacle_profile(WorldKind::Alpine).tree_sp;
         assert!(alp.iter().filter(|s| **s == Species::Pine).count() * 10 >= alp.len() * 7);
-        assert!(obstacle_profile("ChinaRace", WorldKind::City).rock_sp.contains(&Species::Barrier));
+        assert!(obstacle_profile(WorldKind::City).rock_sp.contains(&Species::Barrier));
     }
 
     #[test]
@@ -23717,7 +23477,7 @@ mod photo97_ceiling_tests {
         assert!(!scatter_blocked(Vec3::new(10.0, 2.0, 10.0), 1.0, &[sea], &[]));
         assert!(scatter_blocked(Vec3::new(10.0, -12.0, 10.0), 1.0, &[sea], &[]), "flooded pit");
         // real worlds: no obstacle overlaps a landmark it sits below the top of
-        for w in ["SanCarlo", "DesertLostTemple", "ChinaRace"] {
+        for w in ["DesertLostTemple", "ChinaRace"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -24070,35 +23830,6 @@ mod lod119_tests {
 }
 
 #[cfg(test)]
-mod boats108_tests {
-    use super::*;
-
-    #[test]
-    fn harbour_boats_loop_slowly_inside_the_slab() {
-        let w = WaterRect { x: 100.0, z: -200.0, hx: 120.0, hz: 60.0, top: 0.5 };
-        for i in 0..BOAT_N {
-            let mut prev = boat_pose(&w, i, 0.0).0;
-            for s in 1..400 {
-                let t = s as f32 * 0.25;
-                let (p, h) = boat_pose(&w, i, t);
-                assert!((p.x - w.x).abs() < w.hx - 4.0 && (p.z - w.z).abs() < w.hz - 4.0, "boat {i} left the water");
-                assert_eq!(p.y, w.top);
-                let v = (p - prev).length() / 0.25;
-                assert!(v < BOAT_SPEED * 2.0, "boat {i} too fast: {v}");
-                // the heading points along the motion
-                assert!(h.dot((p - prev).normalize_or_zero()) > 0.9);
-                prev = p;
-            }
-        }
-        let wake = boat_wake(&w, 0, 3.0, Color::new(0.2, 0.4, 0.6, 1.0));
-        assert_eq!(wake.vertices.len(), 30);
-        // bright at the stern, back to the water colour at the tail
-        assert!(wake.vertices[0].color[0] > 200);
-        assert!(wake.vertices[29].color[0] < 60);
-    }
-}
-
-#[cfg(test)]
 mod trees215_tests {
     use super::*;
 
@@ -24116,13 +23847,13 @@ mod trees215_tests {
         let big = pines.iter().filter(|o| o.r > 2.3).count();
         assert!(small > 5 && big > 5, "mixed ages: {small} small, {big} big");
         // no world is a monoculture, and snags stay sparse
-        for (w, k) in [("Fjordland", WorldKind::Alpine), ("ChinaRace", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("IronMine", WorldKind::Industrial), ("SanCarlo", WorldKind::Rural)] {
-            let sp = obstacle_profile(w, k).tree_sp;
+        for (w, k) in [("Fjordland", WorldKind::Alpine), ("ChinaRace", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("IronMine", WorldKind::Industrial)] {
+            let sp = obstacle_profile(k).tree_sp;
             let first = sp[0];
             assert!(sp.iter().any(|s| *s != first), "{w} monoculture");
             assert!(sp.iter().filter(|s| **s == Species::DeadTree).count() * 5 <= sp.len(), "{w} too many snags");
         }
-        assert!(obstacle_profile("DesertLostTemple", WorldKind::Desert).tree_sp.contains(&Species::Palm));
+        assert!(obstacle_profile(WorldKind::Desert).tree_sp.contains(&Species::Palm));
     }
 
     #[test]
@@ -24169,7 +23900,7 @@ mod forges217_tests {
         assert!(lm.iter().filter(|l| l.1.y > 35.0 && l.1.x < 6.0).count() >= 2, "chimney stacks");
         assert!(lm.iter().filter(|l| l.2 == MOLTEN).count() >= 8, "molten glow");
         // nothing new inside the obstacle keep-clear band of the race line
-        let clear = obstacle_profile("Forges", pal.kind).clear;
+        let clear = obstacle_profile(pal.kind).clear;
         let mut dressing = Vec::new();
         forges_dressing(&mut dressing, &|o: &mut Vec<Landmark>, dx, z, lift, w, h, d, col| {
             let x = pal.course.center_x(z, pal.seed) + dx;
@@ -24264,7 +23995,7 @@ mod ironmine217_tests {
         // headframe legs tower over the pit, spoil tips are wide
         assert!(lm.iter().filter(|l| l.1.y > 34.0 && l.1.x < 1.0).count() >= 4, "headframe legs");
         assert!(lm.iter().filter(|l| l.1.x >= 30.0 && l.1.z >= 30.0).count() >= 2, "spoil tips");
-        let clear = obstacle_profile("IronMine", pal.kind).clear;
+        let clear = obstacle_profile(pal.kind).clear;
         let mut dressing = Vec::new();
         ironmine_dressing(&mut dressing, &|o: &mut Vec<Landmark>, dx, z, lift, w, h, d, col| {
             let x = pal.course.center_x(z, pal.seed) + dx;
@@ -24292,11 +24023,11 @@ mod amb105_tests {
 
     #[test]
     fn amb_family_maps_every_world_to_its_own_bed() {
-        assert_eq!(amb_family("SanCarlo"), AmbFamily::Harbour);
+        assert_eq!(amb_family(places::COVE), AmbFamily::Harbour);
         assert_eq!(amb_family(places::PARIS), AmbFamily::City);
         assert_eq!(amb_family("WinterMood"), AmbFamily::Alpine);
         assert_eq!(amb_family("DesertLostTemple"), AmbFamily::Desert);
-        assert_eq!(amb_family("Stadium"), AmbFamily::Stadium);
+        assert_eq!(amb_family(places::ARENA), AmbFamily::Stadium);
         assert_eq!(amb_family("Alizol"), AmbFamily::Rural);
         assert_eq!(amb_family(places::QUARRY), AmbFamily::Plant);
     }
@@ -24345,7 +24076,7 @@ mod cement217_tests {
         let lm = build_landmarks(&pal, &terr);
         assert!(lm.iter().filter(|l| l.1.y > 50.0 && l.1.x < 2.0).count() >= 4, "preheater tower legs");
         assert!(lm.iter().filter(|l| l.1.z >= 89.0).count() >= 8, "limestone benches");
-        let clear = obstacle_profile("CementFactory", pal.kind).clear;
+        let clear = obstacle_profile(pal.kind).clear;
         let mut dressing = Vec::new();
         cement_dressing(&mut dressing, &|o: &mut Vec<Landmark>, dx, z, lift, w, h, d, col| {
             let x = pal.course.center_x(z, pal.seed) + dx;
@@ -24407,7 +24138,7 @@ mod furn41_tests {
         let gates = build_gates(pal.seed, &pal.course);
         let furns = build_furniture(&gates, &pal, &terr, &[]);
         assert!(furns.len() >= 3, "every other gate carries a piece");
-        let clear = obstacle_profile(&pal.world, pal.kind).clear;
+        let clear = obstacle_profile(pal.kind).clear;
         for (i, f) in furns.iter().enumerate() {
             let d = gates
                 .iter()
@@ -24437,7 +24168,7 @@ mod megabando217_tests {
         // the skeleton's columns and its floor slabs
         assert!(lm.iter().filter(|l| l.1.x < 1.5 && l.1.y > 16.0).count() >= 12, "skeleton columns");
         assert!(lm.iter().filter(|l| l.1.y < 1.5 && l.1.z > 28.0).count() >= 10, "floor slabs");
-        let clear = obstacle_profile("MegaBando", pal.kind).clear;
+        let clear = obstacle_profile(pal.kind).clear;
         let mut dressing = Vec::new();
         megabando_dressing(&mut dressing, &|o: &mut Vec<Landmark>, dx, z, lift, w, h, d, col| {
             let x = pal.course.center_x(z, pal.seed) + dx;
@@ -24605,7 +24336,7 @@ mod all_worlds_identity_tests {
                 );
             }
             let lm = build_landmarks(&p, &terr);
-            assert!(!lm.is_empty(), "{} has no landmarks", w.world);
+            assert!(places::is(&w.world) || !lm.is_empty(), "{} has no landmarks", w.world);
         }
     }
 
@@ -24615,7 +24346,6 @@ mod all_worlds_identity_tests {
         let upgraded = [
             "SpecialBeef",
             "Alizol",
-            "Stadium",
             "ChinaRace",
         ];
         for w in upgraded {
@@ -24623,7 +24353,7 @@ mod all_worlds_identity_tests {
             pal.seed = course_seed(w, "x");
             let lm = build_landmarks(&pal, &terr);
             assert!(lm.len() >= 25, "{w} has too few landmarks: {}", lm.len());
-            let clear = obstacle_profile(w, pal.kind).clear;
+            let clear = obstacle_profile(pal.kind).clear;
             let mut dressing = Vec::new();
             let put = |o: &mut Vec<Landmark>, dx: f32, z: f32, lift: f32, bw: f32, h: f32, d: f32, col: Color| {
                 let x = pal.course.center_x(z, pal.seed) + dx;
@@ -24632,7 +24362,6 @@ mod all_worlds_identity_tests {
             match w {
                 "SpecialBeef" => specialbeef_dressing(&mut dressing, &put, pal.course.corridor),
                 "Alizol" => alizol_dressing(&mut dressing, &put, pal.course.corridor),
-                "Stadium" => stadium_dressing(&mut dressing, &put, pal.course.corridor),
                 "ChinaRace" => chinarace_dressing(&mut dressing, &put, pal.course.corridor),
                 _ => unreachable!(),
             }
@@ -24655,12 +24384,11 @@ mod all_worlds_identity_tests {
         for w in [
             "DesertLostTemple",
             "WinterMood",
-            "SanCarlo",
             "Fjordland",
         ] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
-            let clear = obstacle_profile(w, pal.kind).clear;
+            let clear = obstacle_profile(pal.kind).clear;
             let mut dressing = Vec::new();
             let put = |o: &mut Vec<Landmark>, dx: f32, z: f32, lift: f32, bw: f32, h: f32, d: f32, col: Color| {
                 let x = pal.course.center_x(z, pal.seed) + dx;
@@ -24683,8 +24411,8 @@ mod all_worlds_identity_tests {
 
     #[test]
     fn gate_polylines_load_from_data_files() {
-        let sc = load_gates_from_file("SanCarlo", "BeachSlalom");
-        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "SanCarlo BeachSlalom gates");
+        let sc = load_gates_from_file("DesertLostTemple", &worlds().iter().find(|w| w.world == "DesertLostTemple").unwrap().races[0]);
+        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "DesertLostTemple gates");
         assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse").is_none());
     }
 
@@ -24762,7 +24490,7 @@ mod all_worlds_identity_tests {
             }
         }
         // (one less with every map that is made anew)
-        assert_eq!(real_count, 11);
+        assert_eq!(real_count, 9);
         assert!(real_ue5_gate_courses >= 5);
     }
 
@@ -25207,7 +24935,7 @@ mod fjordgates229_tests {
         }
         assert!(flat.iter().filter(|g| g.c.y < island_dome("Fjordland", g.c.x, g.c.z)).count() > flat.len() / 2);
         // every other world is untouched
-        for w in ["SanCarlo", "WinterMood"] {
+        for w in ["DesertLostTemple", "WinterMood"] {
             assert_eq!(island_dome(w, 0.0, -430.0), 0.0, "{w}");
         }
         // the dome peaks over the course centre and fades to the sea
