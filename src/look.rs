@@ -50,6 +50,8 @@ pub struct Style {
     pub mats: &'static [Mat],
     /// clearer air and fuller colours by day with the light of light.rs
     pub noon: bool,
+    /// anybody paints its ground: much of one material may lie side by side
+    pub painted: bool,
 }
 
 /// Stone, dirt and meadows, leaf trees.
@@ -60,6 +62,7 @@ pub const YARD: Style = Style {
     swap: &[],
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants],
     noon: true,
+    painted: false,
 };
 /// The same with firs.
 pub const ALPS: Style = Style {
@@ -72,6 +75,7 @@ pub const ALPS: Style = Style {
 /// Everything there is, for maps made with the editor.
 pub const ALL: Style = Style {
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster, Mat::Brick],
+    painted: true,
     ..ALPS
 };
 
@@ -785,7 +789,8 @@ fn ground(s: &Scene, low: bool, only: Option<&(dyn Fn(usize, usize) -> bool + Sy
             for j in 0..=side {
                 for i in 0..=side {
                     let k = g.kind[(bj * side + j) * (g.n + 1) + bi * side + i];
-                    share[k.0 as usize] += k.1 as u32 * if k.0 == CLIFF { 3 } else { 1 };
+                    // (soil under a meadow is hardly seen, in the middle of a road it is)
+                    share[k.0 as usize] += k.1 as u32 * if k.0 == CLIFF { 3 } else if k.0 == ASPHALT && s.style.painted { 25 } else { 1 };
                 }
             }
             (0..4).max_by_key(|k| share[*k]).unwrap() as u8
@@ -1082,6 +1087,7 @@ impl Mats {
         let dirt = format!("{}_all", style.dirt.0);
         // (set for each square while it is drawn)
         let area = Vec4::ONE;
+        let even = if style.painted && !low { "EVEN;" } else { "" };
         for (k, (b, scale, mean)) in style.pairs.iter().enumerate() {
             let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&format!("{b}_all")))];
             // (hue of the scan, turf; -, bumps, reflections)
@@ -1096,7 +1102,7 @@ impl Mats {
             // both materials; only the second; far off; with puddles
             for more in ["DRY;", "DRY;ONE;", "FLAT;", if low { "FLAT;WET;" } else { "" }] {
                 Stop(false).await;
-                mats.push(make(&format!("{more}{set}"), &tex, &mean));
+                mats.push(make(&format!("{even}{more}{set}"), &tex, &mean));
                 tex_of.push(get(&dirt));
             }
         }
@@ -1104,7 +1110,7 @@ impl Mats {
         let tex = [("Shade", shade.clone()), ("Map", air.clone()), ("TexB", get(&dirt))];
         for more in ["DRY;ONE;ONLYDIRT;", "FLAT;ONLYDIRT;"] {
             let [p1, p2] = nums([1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.6, 0.0]);
-            mats.push(make(&format!("{more}GROUND;WEAR 6.0"), &tex, &[("Area", area), ("Mean", Vec4::new(style.dirt.2, style.dirt.2, style.dirt.1, style.dirt.1)), p1, p2]));
+            mats.push(make(&format!("{even}{more}GROUND;WEAR 6.0"), &tex, &[("Area", area), ("Mean", Vec4::new(style.dirt.2, style.dirt.2, style.dirt.1, style.dirt.1)), p1, p2]));
             tex_of.push(get(&dirt));
         }
         let tex = [("Shade", shade.clone()), ("TexB", get(&format!("{}_all", style.pairs[CLIFF as usize].0)))];

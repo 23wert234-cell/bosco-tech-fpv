@@ -316,7 +316,8 @@ SOLO > CUSTOM GAMES flies them, with records and a ghost of their own. EXPORT AS
 A FILE writes a `.bosco` file to pass on, COPY SHARE CODE a text for a chat; open
 one with OPEN A .BOSCO FILE or drop it on the window. It works the same on the
 desktop and in the browser. On phones custom maps can be flown, not built.
-Keys, file format, limits: [docs/CUSTOM_MAPS.md](docs/CUSTOM_MAPS.md).
+The first track in 6 steps, keys, file format, limits:
+[docs/CUSTOM_MAPS.md](docs/CUSTOM_MAPS.md).
 
 ## Multiplayer
 

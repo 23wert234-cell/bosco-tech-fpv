@@ -4,15 +4,23 @@ CREATION > MAP EDITOR makes maps, SOLO > CUSTOM GAMES plays them. The game
 comes with two, CONTAINER YARD (a race of three laps) and CASTLE RUIN
 (freestyle); EDIT A COPY shows how they are built.
 
-## A track in five minutes
+## Your first track in 6 steps
 
-1. NEW MAP: pick a landscape, START BUILDING.
-2. COURSE is open: click on the ground for every gate, in the order they are
-   flown. Gates turn into the way of the course by themselves, the start stands
-   in front of gate 1.
-3. BUILD: pick a picture, click where it goes. Right click: done.
-4. TEST FLIGHT (F5). Esc or F5 leads back to where the editor was left.
-5. GAME: name, laps, time of day, wind, drone. EXIT. The map saves itself.
+![Course, objects, ground, and the map in flight](pr/editor.jpg)
+
+1. **New map.** CREATION > MAP EDITOR > NEW MAP. Click a landscape (PLAIN is
+   the easiest), then START BUILDING.
+2. **Gates.** COURSE is open already: click onto the ground five times, in a
+   wide circle, in the order they are flown. The gates turn by themselves and
+   the start stands in front of gate 1. Right click when done. The panel says
+   if something is missing.
+3. **Things.** BUILD: click a picture, then where it goes. Right click: done.
+4. **Fly.** TEST FLIGHT or F5. Esc leads back to where you were.
+5. **Improve.** SELECT: drag what is in the way, R turns it, Del deletes it,
+   Ctrl+Z takes anything back. GROUND raises hills, PAINT makes a road.
+6. **Finish.** GAME: a name, laps, time of day, wind. EXIT; the map saves
+   itself. It is now in SOLO > CUSTOM GAMES, and EXPORT AS A FILE makes a file
+   for friends.
 
 | | |
 |---|---|

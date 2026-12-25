@@ -108,15 +108,17 @@ pub fn hold(f: impl FnOnce(&Ground) -> Kit) {
     });
 }
 
-/// Changes the ground from and to these cells (x, z, x, z).
-pub fn dig(part: [usize; 4], f: impl FnOnce(&mut Ground)) {
+/// Changes the ground from and to these cells (x, z, x, z). `rough`: there is
+/// more to come at once.
+pub fn dig(part: [usize; 4], rough: bool, f: impl FnOnce(&mut Ground)) {
     with(|s, look| {
         f(&mut s.ground);
         let g = &s.ground;
         let side = 64;
         // (the blocks around it blend into it)
-        let lo = [part[0] / side, part[1] / side].map(|b| b.saturating_sub(1));
-        let hi = [part[2] / side + 1, part[3] / side + 1].map(|b| b.min(g.n / side - 1));
+        let more = !rough as usize;
+        let lo = [part[0], part[1]].map(|c| (c.saturating_sub(1) / side).saturating_sub(more));
+        let hi = [part[2], part[3]].map(|c| ((c + 1) / side + more).min(g.n / side - 1));
         let some = |i: usize, j: usize| i >= lo[0] && j >= lo[1] && i <= hi[0] && j <= hi[1];
         let packs = ground(s, look.want == Quality::Low, Some(&some));
         look.drop(|p| p.cell.is_some_and(|c| c.0 == 2 && some(c.1 as usize, c.2 as usize)));

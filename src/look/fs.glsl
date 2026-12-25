@@ -64,6 +64,15 @@ uniform vec4 Area;
 uniform vec4 Mean;
 #endif
 
+#if defined(GROUND) && defined(EVEN)
+// two sizes of a picture, one turned, as strong as one of them: seen from
+// above nothing comes back in rows
+vec4 even(sampler2D s, vec4 a, vec2 q, float mean) {
+    vec4 mid = vec4(sqrt(mean), 0.5, 0.5, a.a);
+    return mid + (a + texture2D(s, mat2(0.80, 0.60, -0.60, 0.80) * q * 0.43 + 0.37) - 2.0 * mid) * vec4(0.72, 0.72, 0.72, 0.0);
+}
+#endif
+
 // (with the light of light.rs, LIT, everything from `face` on is another, see
 // light/look.glsl)
 #if defined(RICH) && !defined(LIT)
@@ -288,6 +297,9 @@ void main() {
     w = smoothstep(0.16, 0.40, 1.0 - N.y + (m.r - 0.4) * 0.5) * w;
 #else
     vec4 m = texture2D(TexB, q * Mean.w);
+#ifdef EVEN
+    m = even(TexB, m, q * Mean.w, Mean.y);
+#endif
     vec2 nb = (m.gb - 0.5) * 2.0;
 #endif
     float det = m.r * m.r / Mean.y;
@@ -302,6 +314,9 @@ void main() {
     rough = m.a;
 #ifndef ONE
     vec4 k = texture2D(Texture, q * Mean.z);
+#ifdef EVEN
+    k = even(Texture, k, q * Mean.z, Mean.x);
+#endif
     float da = k.r * k.r / Mean.x;
 #ifndef CLIFF
     w = smoothstep(0.30, 0.70, w + (det - da) * 0.10 + (far - 0.5) * 0.5);

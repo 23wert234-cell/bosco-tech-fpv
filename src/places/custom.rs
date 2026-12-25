@@ -1177,7 +1177,7 @@ pub fn show_ground(m: &Map, area: [usize; 4], rough: bool) {
     let lo = [area[0], area[1]].map(|v| v.saturating_sub(2) * 4);
     let hi = [area[2], area[3]].map(|v| (v + 2).min(n) * 4);
     let whole = (!rough).then(|| ground(m));
-    live::dig([lo[0], lo[1], hi[0], hi[1]], |g| {
+    live::dig([lo[0], lo[1], hi[0], hi[1]], rough, |g| {
         let w = g.n + 1;
         if let Some(new) = whole {
             for j in lo[1]..=hi[1] {
