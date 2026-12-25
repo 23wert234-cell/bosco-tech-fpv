@@ -1320,7 +1320,7 @@ impl NetClient {
         let (round, phase, _) = self.race;
         if self.mode == 0 && phase == P_RUNNING && self.my_round == Some(round) && d.next > self.sent_gate {
             self.sent_gate = d.next;
-            let penalty = (d.crashes as f32 * CRASH_PENALTY_S * 1000.0) as u32;
+            let penalty = (d.fines as f32 * CRASH_PENALTY_S * 1000.0) as u32;
             self.send(C2S::Gate { round, n: d.next.min(255) as u8, total: gates.min(255) as u8, t: s.t, penalty });
         }
     }

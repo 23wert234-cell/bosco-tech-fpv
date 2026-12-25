@@ -595,6 +595,45 @@ fn bots_pass_the_checks_like_pilots() {
     places::leave();
 }
 
+/// AFTER A CRASH: REAL in a race and in Freestyle, as the server of today sees
+/// it: a wreck that lies for long, a flight on from there, the way back to the
+/// start. It notes nothing, and takes the gates and the seconds.
+#[test]
+fn staying_down_after_a_crash_is_fine_for_the_server() {
+    let _g = lock();
+    let mut w = crate::phys_tests::load("QuarryValley", None);
+    let mut s = crate::phys_tests::Sim::new(5, &w);
+    let (mut tape, mut told, mut jump, mut t) = (Tape { rounds: vec![(0, 1)], ..Tape::default() }, None::<(f32, State)>, 0u8, 0.0f32);
+    tape.class.insert(1, 5);
+    (s.d.on_pad, s.d.real, s.d.racing, s.d.acro) = (false, true, true, false);
+    let mut fly = |s: &mut crate::phys_tests::Sim, w: &mut crate::phys_tests::World, secs: f32, st: [f32; 4]| {
+        for i in 0..(secs * 60.0) as usize {
+            t += 1.0 / 60.0;
+            s.frame(w, 1.0 / 60.0, st, 0.0, [1.0; 3]);
+            if i % 2 == 0 {
+                let d = &s.d;
+                jump += told.is_some_and(|(at, l)| d.pos.distance(l.pos.into()) > 2.0 + 2.0 * (t - at) * d.vel.length().max(Vec3::from(l.vel).length())) as u8;
+                let m = state_of(d, 1000 + (t * 1000.0) as u32, 1, 0, jump, [0.0; 3]);
+                told = Some((t, m));
+                tape.said.push((1000 + (t * 1000.0) as u32, 1, C2S::State(m)));
+            }
+        }
+    };
+    fly(&mut s, &mut w, 2.0, [0.0, 0.0, 0.0, 0.8]);
+    fly(&mut s, &mut w, 3.0, [-0.8, 0.0, 0.0, 0.7]);
+    s.d.crash(12.0, Vec3::Y);
+    fly(&mut s, &mut w, 30.0, [0.0; 4]);
+    assert!(s.d.down.on && s.d.fines == 0 && s.d.pos.distance(active_pad().0) > 13.0, "{}", s.d.pos);
+    s.d.back_to_start(&w.gates, &w.terr);
+    fly(&mut s, &mut w, 1.0, [0.0; 4]);
+    fly(&mut s, &mut w, 3.0, [-0.5, 0.0, 0.0, 0.8]);
+    assert!(!s.d.down.on && s.d.fines == 1);
+    for (mode, net) in [0, 1].into_iter().flat_map(|m| NETS.iter().map(move |n| (m, n))) {
+        let (noted, _) = play("QuarryValley", mode, &tape, net, 5);
+        assert!(noted.iter().all(|n| n.1 == [0; FAULTS.len()]), "mode {mode}, {}: {noted:?}", net.name);
+    }
+}
+
 /// The limits are well above what each class reaches in its fastest build,
 /// whatever its attitude, in a storm.
 #[test]

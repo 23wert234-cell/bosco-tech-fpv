@@ -831,6 +831,12 @@ fn wreck(d: &mut Drone, dt: f32, terr: &Terrain) {
     d.wing.stall = 0.0;
 }
 
+/// Back on the launcher after a crash, until the throttle has been down.
+pub fn wait_for_launch(d: &mut Drone, vs: f32) {
+    d.wing = State { vs, wait: true, prev: d.pos, ..State::default() };
+    (d.ail, d.elev, d.rud) = (0.0, 0.0, 0.0);
+}
+
 /// After a crash: back in the air in the last gate at flying speed, turned
 /// towards the next one. Before the first gate it starts from the launcher.
 pub fn respawn(d: &mut Drone, gates: &[Gate], terr: &Terrain) {

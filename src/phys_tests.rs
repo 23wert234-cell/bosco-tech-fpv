@@ -4,12 +4,12 @@
 use super::*;
 
 pub(crate) struct World {
-    gates: Vec<Gate>,
+    pub(crate) gates: Vec<Gate>,
     pub(crate) terr: Terrain,
     pub(crate) lm: Vec<Landmark>,
     pub(crate) structs: Vec<Prop>,
     pub(crate) obs: Vec<Obstacle>,
-    water: Vec<WaterRect>,
+    pub(crate) water: Vec<WaterRect>,
     kind: WorldKind,
 }
 
@@ -61,6 +61,8 @@ pub(crate) struct Sim {
     time: f32,
     was_wet: bool,
     pub(crate) block_from: Vec3,
+    /// where it was a frame before it was put somewhere else, and in water
+    pub(crate) left: Option<(Vec3, bool)>,
     near: near::Near,
     spent: std::time::Duration,
 }
@@ -70,7 +72,7 @@ impl Sim {
         let mut d = Drone::new();
         d.class = class;
         place_on_pad(&mut d, &w.terr);
-        Sim { block_from: d.pos, d, time: 0.0, was_wet: false, near: Default::default(), spent: Default::default() }
+        Sim { block_from: d.pos, d, time: 0.0, was_wet: false, left: None, near: Default::default(), spent: Default::default() }
     }
 
     /// The countdown.
@@ -93,7 +95,11 @@ impl Sim {
             wing::prepare(d, &wing::Scene { gates: &w.gates, terr: &w.terr, landmarks: &w.lm, structs: &w.structs, obstacles: &w.obs });
         }
         d.feel(dt, self.near.boxes.iter().copied(), &w.water, std::iter::empty());
+        let was = (d.pos, d.drowned);
         d.update(dt, p, r, y, t, wind, rate, &mut w.gates, &w.terr, true, spec);
+        if d.ev_respawn {
+            self.left = Some(was);
+        }
         d.racing |= d.next > 0;
         let wet = if self.was_wet {
             water_surface(&w.water, d.pos).is_some_and(|top| d.pos.y < top)

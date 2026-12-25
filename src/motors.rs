@@ -150,7 +150,7 @@ impl Drone {
         if self.rpm != self.mot.seen {
             self.mot.u = [self.rpm / RPM_FULL; 4];
         }
-        let live = self.armed && self.crash_t <= 0.0 && self.soc > 0.0;
+        let live = self.armed && self.crash_t <= 0.0 && self.soc > 0.0 && !self.down.lock;
         let thr = self.thr_cmd;
         let on = self.mot.ground.or(self.mot.roof);
         let m = &mut self.mot;
