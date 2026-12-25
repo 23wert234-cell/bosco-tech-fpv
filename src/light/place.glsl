@@ -275,6 +275,8 @@
     if (Cfg.x > 1.5 && Cfg.x < 2.5) lamp += vec3(0.060, 0.022, 0.006) * (Cfg.y * (1.0 - smoothstep(0.25, 0.62, color.r)));
     if (Cfg.x < 0.5 && mat > 0.5 && mat < 1.5) lamp += vec3(0.30, 0.20, 0.10) * ((1.0 - smoothstep(0.18, 0.32, sky)) * 0.8 / LtExpo);
     if (Cfg.x > 2.5 && Cfg.x < 3.5) lamp += vec3(0.020, 0.013, 0.006) * (Cfg.y * (1.0 - smoothstep(0.35, 0.75, color.r)));
+    // the lot of the corner shop
+    if (Cfg.x > 3.5 && Cfg.x < 4.5 && Cfg.y > 0.5) lamp += vec3(1.0, 0.72, 0.42) * (lot_light(wpos, N) * 1.1 / LtExpo);
     if (Cfg.x > 4.5 && Cfg.y > 0.5) {
         // street lamps from below, and warm floodlight on the tower
         float street = exp(-max(wpos.y - 1.0, 0.0) * 0.10) * step(d, 1e4);

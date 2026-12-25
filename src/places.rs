@@ -2559,6 +2559,28 @@ vec3 unpack(float c) {
     return vec3(r, g, c - r * 65536.0 - g * 256.0) / 255.0;
 }
 
+// lamps of the corner shop at night (campus/store.rs): under the roof over the
+// pumps, before the windows, below the lamps of the lot; 0 beyond it
+float lot_light(vec3 p, vec3 n) {
+    vec2 q = p.xz - vec2(-250.0, -416.0);
+    if (max(abs(q.x), abs(q.y)) > 36.0) return 0.0;
+    // the pumps: bright below the roof, brighter under each lamp of it
+    vec2 e = max(abs(p.xz - vec2(-256.55, -405.7)) - vec2(7.2, 5.4), 0.0);
+    vec2 w = cos((p.xz - vec2(-264.6, -411.9)) * vec2(1.5611, 1.5201));
+    float s = (0.92 + 0.10 * w.x * w.y) * exp(-dot(e, e) * 0.040) * smoothstep(19.45, 19.0, p.y);
+    // both fronts with windows, the light falls out of them
+    float low = smoothstep(21.0, 17.8, p.y);
+    e = vec2(max(abs(p.x + 243.95) - 7.4, 0.0), p.z + 427.0);
+    s += 0.62 * exp(-dot(e, e) * 0.045) * step(-0.4, e.y) * low;
+    e = vec2(p.x + 253.0, max(abs(p.z + 433.4) - 4.6, 0.0));
+    s += 0.62 * exp(-dot(e, e) * 0.045) * step(e.x, 0.4) * low;
+    // four lamps on posts
+    vec4 x = p.x - vec4(-269.9, -235.7, -235.7, -259.8);
+    vec4 z = p.z - vec4(-414.5, -406.3, -396.8, -425.8);
+    s += 0.50 * dot(exp((x * x + z * z) * -0.040), vec4(smoothstep(21.7, 20.6, p.y)));
+    return min(s, 1.05) * (0.70 + 0.30 * abs(n.y)) * smoothstep(36.0, 31.0, max(abs(q.x), abs(q.y)));
+}
+
 // masonry in rows; returns shade of the block, and joint 0..1 in y
 vec2 blocks(vec2 p, vec2 s, float d) {
     float row = floor(p.y / s.y);
@@ -3673,6 +3695,7 @@ void main() {
     if (Cfg.x > 1.5 && Cfg.x < 2.5) amb += vec3(0.42, 0.22, 0.10) * (Cfg.y * smoothstep(0.62, 0.25, color.r));
     if (Cfg.x < 0.5 && mat > 0.5 && mat < 1.5) amb += vec3(0.30, 0.25, 0.18) * smoothstep(0.32, 0.18, sky);
     if (Cfg.x > 2.5 && Cfg.x < 3.5) amb += vec3(0.20, 0.16, 0.10) * (Cfg.y * smoothstep(0.75, 0.35, color.r));
+    if (Cfg.x > 3.5 && Cfg.x < 4.5 && Cfg.y > 0.5) amb += vec3(1.0, 0.86, 0.62) * lot_light(wpos, N);
     if (Cfg.x > 4.5 && Cfg.y > 0.5) {
         // street lamps from below, and warm floodlight on the tower
         float street = exp(-max(wpos.y - 1.0, 0.0) * 0.10) * step(d, 1e4);
