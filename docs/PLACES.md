@@ -221,6 +221,34 @@ leave); the game does not say it is that place. The sea is height 0.
 - It took the place of an older San Carlo under the same name and number. Records
   and ghosts of the two are kept apart.
 
+## Desert Lost Temple
+
+![Desert Lost Temple](worlds/desert.jpg)
+
+1 x 1 km of dry country below a line of cliffs. Only the ground is real:
+badlands in the USA, chosen for the wall of rock behind them and looked up
+beforehand for reserves and old sites; the game does not say it is that place.
+Temple, village, pyramids and oasis are made up, put together from what such
+buildings have in common, and stand for no real ones. No writing, gods or
+symbols of a faith are shown.
+
+- From data (USGS, public domain): relief (3DEP, 1 m), colour of the ground (NAIP,
+  shadows of the cliffs and bushes taken out, made warmer); `tools/look_fetch_us.py`,
+  `tools/look_land.py`. Copernicus GLO-30 further off.
+- Made up: all that is built and grows (`src/look/desert.rs`, `src/places/wadi.rs`).
+  The ground was levelled under the temple and below the pyramids and dug out for
+  the pool.
+- Simplified: leaves and cloth of palms and bushes let machines through, only trunks
+  are solid; the water is level.
+- Courses: 23, through the gate, the hall and the sanctuary of the temple (Pharaohs
+  Mile, Sanctum Key, Pillar Walk), along the covered market and through the fort
+  (Bazaar Dash, Market Rush), through the great pyramid and the broken aircraft
+  (Three Tombs, Tomb Raid, Broken Wing), below the cliffs (Cliff Shadow) and over the
+  oasis (Oasis Skim, Date Grove). The demo pilot flies them all in the test
+  `new_maps_can_be_flown`.
+- It took the place of an older map under the same name and number. Records and
+  ghosts of the two are kept apart.
+
 ## OderTwins: Vogelsang power station, Germany
 
 ![OderTwins](worlds/odertwins.jpg)
@@ -486,9 +514,9 @@ used; the names of the places come from public news of the game they were in.
 | BD TOPO, IGN | houses and waters of Paris; houses, streets, bridges and rails of San Carlo | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | BD ORTHO, IGN | colour of the ground of San Carlo | Licence Ouverte / Etalab 2.0 | IGN – BD ORTHO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley, Alpine Ride, Stadium and San Carlo | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
-| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees, poles and the corner shop of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs | public domain | Data courtesy of the U.S. Geological Survey |
-| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs | public domain | Data courtesy of the U.S. Geological Survey; USDA |
+| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley, Alpine Ride, Stadium, San Carlo and Desert Lost Temple | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees, poles and the corner shop of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs; relief of Desert Lost Temple | public domain | Data courtesy of the U.S. Geological Survey |
+| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs; colour of the ground of Desert Lost Temple | public domain | Data courtesy of the U.S. Geological Survey; USDA |
 | TIGER/Line, U.S. Census Bureau | course of the streets of Santa Monica and Palos Verdes Cliffs | public domain | U.S. Census Bureau, TIGER/Line |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 

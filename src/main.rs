@@ -478,7 +478,7 @@ fn world_kind(world: &str) -> WorldKind {
         }
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
         places::ALPINE | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
-        "DesertLostTemple" | places::PETRA => WorldKind::Desert,
+        "DesertLostTemple" | places::PETRA | places::WADI => WorldKind::Desert,
         places::ARENA => WorldKind::Stadium,
         _ => WorldKind::Rural,
     }
@@ -1172,7 +1172,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryWorks" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 16] = [
+const FREE_WORLDS: [&str; 17] = [
     "DesertLostTemple",
     "WinterMood",
     "Fjordland",
@@ -1189,6 +1189,7 @@ const FREE_WORLDS: [&str; 16] = [
     places::PALOS_VERDES,
     places::ALPINE,
     places::COVE,
+    places::WADI,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -19342,7 +19343,7 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY) {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI) {
                 25 * set_post
             } else {
                 0
@@ -19449,7 +19450,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == "WinterMood" {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY) {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -24218,8 +24219,8 @@ mod all_worlds_identity_tests {
 
     #[test]
     fn gate_polylines_load_from_data_files() {
-        let sc = load_gates_from_file("DesertLostTemple", &worlds().iter().find(|w| w.world == "DesertLostTemple").unwrap().races[0]);
-        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "DesertLostTemple gates");
+        let sc = load_gates_from_file("WinterMood", &worlds().iter().find(|w| w.world == "WinterMood").unwrap().races[0]);
+        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "WinterMood gates");
         assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse").is_none());
     }
 
@@ -24297,7 +24298,7 @@ mod all_worlds_identity_tests {
             }
         }
         // (one less with every map that is made anew)
-        assert_eq!(real_count, 9);
+        assert_eq!(real_count, 8);
         assert!(real_ue5_gate_courses >= 5);
     }
 

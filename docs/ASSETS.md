@@ -107,6 +107,8 @@ Path | Status | Evidence and use
 `assets/logo.svg` | own | launcher and website; 1c90c85
 `assets/look/asphalt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/asphalt_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/blocks_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/blocks_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/concrete_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/concrete_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/dirt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
@@ -116,8 +118,12 @@ Path | Status | Evidence and use
 `assets/look/grass_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/gravel_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/gravel_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/grit_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/grit_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/asphalt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/asphalt_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/blocks_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/low/blocks_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/concrete_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/concrete_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/dirt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
@@ -126,8 +132,12 @@ Path | Status | Evidence and use
 `assets/look/low/grass_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/gravel_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/gravel_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/grit_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/low/grit_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/metal_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/metal_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/mud_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/low/mud_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/plants_a.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/plants_alp_a.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/plants_alp_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
@@ -138,6 +148,8 @@ Path | Status | Evidence and use
 `assets/look/low/props_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/rock_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/rock_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/low/sand_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/low/sand_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/sheet_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/sheet_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/shingle_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
@@ -152,6 +164,8 @@ Path | Status | Evidence and use
 `assets/look/low/wood_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/metal_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/metal_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/mud_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/mud_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/plants_a.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/plants_alp_a.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/plants_alp_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
@@ -163,6 +177,8 @@ Path | Status | Evidence and use
 `assets/look/props_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/rock_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/rock_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
+`assets/look/sand_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/sand_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/sheet_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/sheet_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/shingle_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
@@ -226,6 +242,7 @@ Path | Status | Evidence and use
 `assets/previews/SantaMonica.jpg` | own render of map from public domain survey data | maps.rs; tools/render_maps.sh
 `assets/previews/SpecialBeef.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/ValleyStadium.jpg` | own render; underlying rights: swisstopo open government data | maps.rs; tools/render_maps.sh
+`assets/previews/WadiTemple.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
 `assets/previews/WinterMood.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/scan/age.jpg` | own work | light.rs; tools/age_pack.py
 `assets/scan/asphalt_04.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/asphalt_04; authors in docs/LIGHT.md
@@ -356,5 +373,15 @@ Path | Status | Evidence and use
 `data/places/ValleyStadium_light.jpg` | own, worked out from the map | places/; tools/look_light.py
 `data/places/ValleyStadium_wide.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
 `data/places/ValleyStadium_wide.jpg` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
+`data/places/WadiTemple.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/WadiTemple.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/WadiTemple.json` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/WadiTemple.sky` | own, worked out from the map | places/; tools/look_light.py
+`data/places/WadiTemple_far.hgt` | free licence: Copernicus DEM | places/; tools/look_land.py; PLACES.md
+`data/places/WadiTemple_land.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/WadiTemple_land.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/WadiTemple_light.jpg` | own, worked out from the map | places/; tools/look_light.py
+`data/places/WadiTemple_wide.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/WadiTemple_wide.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/worlds.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: world catalogue; README map extraction notes
 `data/worlds_old.json` | own (empty list) | main.rs / map loaders: legacy index migration; README map extraction notes

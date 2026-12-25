@@ -25,7 +25,7 @@ pub enum Ground {
 /// How much dust the bare ground of a world gives.
 fn loose(world: &str) -> f32 {
     match world {
-        "DesertLostTemple" => 1.0,
+        "DesertLostTemple" | places::WADI => 1.0,
         places::PETRA => 0.8,
         places::QUARRY | places::COVE | "IronMine" => 0.6,
         "Forges" | places::ODER | "ChinaRace" => 0.4,

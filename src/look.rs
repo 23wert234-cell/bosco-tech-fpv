@@ -10,6 +10,7 @@ use crate::platform::std;
 
 #[cfg(test)]
 pub mod check;
+pub mod desert;
 pub mod house;
 pub mod harbor;
 pub mod kit;
@@ -99,6 +100,22 @@ pub const HARBOR: Style = Style {
     ],
     dry: true,
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Props, Mat::Plants, Mat::Rock, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
+    ..YARD
+};
+
+/// Deserts: sand and stony ground, sandstone, walls of mud.
+pub const SANDS: Style = Style {
+    dirt: ("grit", 0.40, 0.1907),
+    pairs: [("sand", 0.46, 0.126), ("sand", 0.46, 0.126), ("sand", 0.46, 0.126), ("rock", 0.0, 0.150)],
+    plants: "plants_alp",
+    swap: &[
+        (Mat::Concrete, ("SOLID;RAIN 5.0;WEAR 1.0", "mud_c", "mud_n", [0.50, 0.588, 0.40, 0.80, 0.9, 0.55, 0.5, 1.0])),
+        // cloth
+        (Mat::Rubber, ("SOLID", "sand_c", "sand_n", [1.3, 0.35, 0.0, 1.0, 0.0, 0.10, 0.3, 0.0])),
+        (Mat::Stone, ("SOLID;WEAR 1.0", "blocks_c", "blocks_n", [0.30, 0.587, 0.6, 0.72, 0.9, 1.6, 0.4, 1.0])),
+        (Mat::Plaster, ("SOLID;RAIN 3.0;STUCCO;WEAR 2.0", "mud_c", "mud_n", [0.63, 0.588, 0.45, 0.72, 0.9, 0.7, 0.4, 1.5])),
+    ],
+    mats: &[Mat::Concrete, Mat::Metal, Mat::Rubber, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Plaster],
     ..YARD
 };
 

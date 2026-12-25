@@ -65,6 +65,7 @@ pub fn biome(world: &str) -> Biome {
         places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
         places::QUARRY => b(0.80, 0.40, olive, straw, 0.55, 0.14, 300, 0, 0.0, turquoise),
         places::COVE => b(0.60, 0.34, olive, straw, 0.55, 0.10, 320, 0, 0.0, [0.05, 0.27, 0.36]),
+        places::WADI => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, [0.07, 0.25, 0.24]),
         places::ARENA => b(0.98, 0.30, meadow, straw, 0.12, 0.10, 200, 0, 0.0, pond),
         places::PALOS_VERDES => b(0.92, 0.26, [0.195, 0.225, 0.110], [0.46, 0.40, 0.24], 0.50, 0.03, 70, 0, 0.0, [0.05, 0.22, 0.30]),
         places::SANTA_MONICA => b(0.90, 0.14, lush, straw, 0.44, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.20]),

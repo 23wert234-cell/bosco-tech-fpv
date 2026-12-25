@@ -2,7 +2,8 @@
 
 How remade maps are drawn: scanned materials, light worked out from the real
 shapes, things built in detail. Quarry Valley (`QuarryWorks`), Alpine Ride
-(`AlpineTarn`), Stadium (`ValleyStadium`) and San Carlo (`CoveTown`) are made this way; what they show and where that comes from is in
+(`AlpineTarn`), Stadium (`ValleyStadium`), San Carlo (`CoveTown`) and Desert Lost Temple
+(`WadiTemple`) are made this way; what they show and where that comes from is in
 [PLACES.md](PLACES.md).
 
 - `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
@@ -73,7 +74,7 @@ only the open sky stays, and for leaves the sun, corner by corner; so nothing is
 shaded twice. Wear is `lt_wear`, by material (`WEAR` and the last number in
 `DRAWN`); streaks and dust of `fs.glsl` step back where it works.
 
-By day Quarry Valley, Alpine Ride, Stadium and San Carlo have deeper shade, clearer air and slightly fuller colours than
+By day Quarry Valley, Alpine Ride, Stadium, San Carlo and Desert Lost Temple have deeper shade, clearer air and slightly fuller colours than
 others (`sky` in `light.rs`; `noon` of its `Style`, `NOON` in the two endings); none
 of it is left at sunset.
 
@@ -99,6 +100,7 @@ not meant to be a likeness of the firm that runs it, and shows no names.
 | --- | --- | --- | --- |
 | swissALTI3D, swissSURFACE3D, SWISSIMAGE, swisstopo | relief, places and sizes of what stands there, trees, colour of the ground; the same for Alpine Ride and, with houses out of swissBUILDINGS3D 3.0, for Stadium | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo, data changed |
 | LiDAR HD, BD TOPO, BD ORTHO, IGN | relief, houses, retaining walls, streets, rails, trees and colour of the ground of San Carlo | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | ©IGN, data changed |
+| 3D Elevation Program and NAIP, U.S. Geological Survey / USDA | relief and colour of the ground of Desert Lost Temple | public domain | Data courtesy of the U.S. Geological Survey; USDA; data changed |
 | Copernicus GLO-30 | the mountains around | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see [PLACES.md](PLACES.md) |
 
 Scans of [Poly Haven](https://polyhaven.com/license), changed:
@@ -110,6 +112,7 @@ Scans of [Poly Haven](https://polyhaven.com/license), changed:
 | walls and steel | [concrete_wall_009](https://polyhaven.com/a/concrete_wall_009), [box_profile_metal_sheet](https://polyhaven.com/a/box_profile_metal_sheet), [rusty_metal_04](https://polyhaven.com/a/rusty_metal_04) | CC0 1.0 |
 | leaves, grass and weeds | [tree_small_02](https://polyhaven.com/a/tree_small_02), [island_tree_01](https://polyhaven.com/a/island_tree_01), [shrub_04](https://polyhaven.com/a/shrub_04), [shrub_03](https://polyhaven.com/a/shrub_03), [nettle_plant](https://polyhaven.com/a/nettle_plant), [weed_plant_02](https://polyhaven.com/a/weed_plant_02), [grass_medium_01](https://polyhaven.com/a/grass_medium_01), [grass_medium_02](https://polyhaven.com/a/grass_medium_02), [dandelion_01](https://polyhaven.com/a/dandelion_01) | CC0 1.0 |
 | masonry, wood, roofs, plaster | [old_stone_wall](https://polyhaven.com/a/old_stone_wall), [wood_planks_grey](https://polyhaven.com/a/wood_planks_grey), [roof_slates_02](https://polyhaven.com/a/roof_slates_02), [clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02), [white_plaster_rough_01](https://polyhaven.com/a/white_plaster_rough_01) | CC0 1.0 |
+| desert: sand, stony ground, courses of stone, mud | [sand_03](https://polyhaven.com/a/sand_03), [gravelly_sand](https://polyhaven.com/a/gravelly_sand), [large_sandstone_blocks_01](https://polyhaven.com/a/large_sandstone_blocks_01), [sandstone_cracks](https://polyhaven.com/a/sandstone_cracks) | CC0 1.0 |
 | firs | [fir_tree_01](https://polyhaven.com/a/fir_tree_01) | CC0 1.0 |
 | things | [boulder_01](https://polyhaven.com/a/boulder_01), [namaqualand_boulder_03](https://polyhaven.com/a/namaqualand_boulder_03), [barrel_03](https://polyhaven.com/a/barrel_03), [old_tyre](https://polyhaven.com/a/old_tyre), [concrete_road_barrier_02](https://polyhaven.com/a/concrete_road_barrier_02), [concrete_road_barrier](https://polyhaven.com/a/concrete_road_barrier), [utility_box_02](https://polyhaven.com/a/utility_box_02), [small_lpg_tank](https://polyhaven.com/a/small_lpg_tank) | CC0 1.0 |
 

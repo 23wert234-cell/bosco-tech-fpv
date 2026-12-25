@@ -1,7 +1,7 @@
 &[
     ("QuarryWorks", include_bytes!("QuarryWorks.bin")),
     ("AlpineTarn", include_bytes!("AlpineTarn.bin")),
-    ("DesertLostTemple", include_bytes!("DesertLostTemple.bin")),
+    ("WadiTemple", include_bytes!("WadiTemple.bin")),
     ("WinterMood", include_bytes!("WinterMood.bin")),
     ("CoveTown", include_bytes!("CoveTown.bin")),
     ("Forges", include_bytes!("Forges.bin")),

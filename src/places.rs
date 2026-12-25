@@ -14,6 +14,7 @@ mod alpine;
 mod arena;
 mod campus;
 mod cove;
+mod wadi;
 mod etretat;
 mod landwasser;
 mod paris;
@@ -40,8 +41,9 @@ pub const PALOS_VERDES: &str = "PalosVerdes";
 pub const ALPINE: &str = "AlpineTarn";
 pub const ARENA: &str = "ValleyStadium";
 pub const COVE: &str = "CoveTown";
+pub const WADI: &str = "WadiTemple";
 pub const ODER: &str = "OderPowerhouse";
-pub const WORLDS: [&str; 13] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA, COVE];
+pub const WORLDS: [&str; 14] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA, COVE, WADI];
 
 /// Maps of the modern look: the name of their files, and what they are made of.
 pub fn modern(world: &str) -> Option<(&'static str, &'static look::Style)> {
@@ -50,6 +52,7 @@ pub fn modern(world: &str) -> Option<(&'static str, &'static look::Style)> {
         ALPINE => Some((ALPINE, &look::ALPS)),
         ARENA => Some((ARENA, &look::VALLEY)),
         COVE => Some((COVE, &look::HARBOR)),
+        WADI => Some((WADI, &look::SANDS)),
         _ => None,
     }
 }
@@ -1308,7 +1311,8 @@ pub fn plan(world: &str) -> Plan {
         9 => palos_verdes::plan(),
         10 => alpine::plan(),
         11 => arena::plan(),
-        _ => cove::plan(),
+        12 => cove::plan(),
+        _ => wadi::plan(),
     }
 }
 
@@ -2430,6 +2434,7 @@ fn courses(world: &str) -> &'static [Course] {
         ALPINE => alpine::COURSES,
         ARENA => arena::COURSES,
         COVE => cove::COURSES,
+        WADI => wadi::COURSES,
         PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
         _ => &[],
     }
@@ -2443,6 +2448,7 @@ pub fn routes(world: &str, g: &dyn Fn(f32, f32) -> f32) -> Option<(Vec<route::Ro
         ALPINE => Some(alpine::routes(g)),
         ARENA => Some(arena::routes(g)),
         COVE => Some(cove::routes(g)),
+        WADI => Some(wadi::routes(g)),
         _ => None,
     }
 }
@@ -2481,6 +2487,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         ALPINE => ([0.27, 0.50, 0.85], [0.46, 0.58, 0.36], [0.62, 0.61, 0.58]),
         ARENA => ([0.31, 0.54, 0.85], [0.46, 0.56, 0.34], [0.62, 0.61, 0.57]),
         COVE => ([0.26, 0.52, 0.87], [0.62, 0.55, 0.42], [0.60, 0.54, 0.47]),
+        WADI => ([0.30, 0.54, 0.84], [0.82, 0.73, 0.57], [0.80, 0.70, 0.54]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         PALOS_VERDES => ([0.27, 0.51, 0.86], [0.44, 0.56, 0.32], [0.72, 0.62, 0.46]),
         SANTA_MONICA => ([0.28, 0.52, 0.86], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
@@ -2512,6 +2519,8 @@ pub fn sun(world: &str) -> Option<Vec3> {
         ARENA => (41.0, 0.78, 0.50),
         // forenoon: it shines from the sea on the fronts and the great wall
         COVE => (43.0, 0.80, 0.58),
+        // forenoon: on the gate of the temple and the cliffs
+        WADI => (44.0, 0.74, 0.60),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
         _ => return None,
@@ -2535,6 +2544,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         ALPINE => Some((420.0, 7000.0)),
         ARENA => Some((400.0, 6200.0)),
         COVE => Some((480.0, 7600.0)),
+        WADI => Some((420.0, 7000.0)),
         _ => None,
     }
 }
@@ -4148,7 +4158,7 @@ mod tests {
             }
             let (_, t, marks, pad, yaw) = enter(w);
             set_active_pad(pad, yaw);
-            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE || w == COVE { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
+            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE || w == COVE || w == WADI { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
             assert_eq!(water_rects(&marks).len(), marks.len(), "{w}: too little blue to count as water");
             assert!(t.h.iter().all(|h| h.is_finite()));
             let p = ACTIVE.with(|a| a.borrow().clone()).unwrap();
@@ -4385,6 +4395,7 @@ mod tests {
                 ALPINE => alpine::probes(),
                 ARENA => arena::probes(),
                 COVE => cove::probes(),
+                WADI => wadi::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {

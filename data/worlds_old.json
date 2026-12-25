@@ -1,1 +1,54 @@
-[]
+[
+ {
+  "world": "DesertLostTemple",
+  "races": [
+   "CrashRace",
+   "DesertVillage",
+   "LongRoad",
+   "PyramidTour",
+   "TempleRun"
+  ],
+  "challenges": [
+   "ArchPowerLoop",
+   "EasyPowerLoops",
+   "EasySpeedTest",
+   "FullinPalm",
+   "GetSomePrecision",
+   "HotAirBallonPowerLoop",
+   "PyramidYawRoll",
+   "Slalom",
+   "TempleRun",
+   "WarmingUp",
+   "WaterSkipping",
+   "crashedPlaned",
+   "soukEntrance_hard",
+   "soukEntrance_hard_medium",
+   "soukGap",
+   "soukTour"
+  ],
+  "spots": [
+   "Spots_DLT_AncientCity",
+   "Spots_DLT_LostTemple",
+   "Spots_DLT_OldRuinsInTheDesert",
+   "Spots_DLT_Pyramids"
+  ],
+  "challenge_targets": {
+   "ArchPowerLoop": 53,
+   "EasyPowerLoops": 46.5,
+   "EasySpeedTest": 64,
+   "FullinPalm": 46.5,
+   "GetSomePrecision": 47.5,
+   "HotAirBallonPowerLoop": 56.5,
+   "PyramidYawRoll": 51.5,
+   "Slalom": 56.5,
+   "TempleRun": 57.5,
+   "WarmingUp": 59.5,
+   "WaterSkipping": 58.5,
+   "crashedPlaned": 52.5,
+   "soukEntrance_hard": 56.5,
+   "soukEntrance_hard_medium": 56.5,
+   "soukGap": 45.5,
+   "soukTour": 55.5
+  }
+ }
+]

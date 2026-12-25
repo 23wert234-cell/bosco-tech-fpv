@@ -2,11 +2,12 @@
 """Ground, colour and trees of a map of the modern look out of survey data
 (what tools/look_fetch.py or tools/look_fetch_fr.py fetched). Licences and sources: docs/LOOK.md.
 
-Usage: python3 -I tools/look_land.py <folder of look_fetch.py> <repository>/data/places <name> <height that becomes 0> [lake=<x>,<z>,<deep> ...] [sea=<x>,<z>,<deep>] [trees=<n>]
+Usage: python3 -I tools/look_land.py <folder of look_fetch.py> <repository>/data/places <name> <height that becomes 0> [lake=<x>,<z>,<deep> ...] [sea=<x>,<z>,<deep>] [trees=<n>] [bare=1]
 Writes <name>{,_land,_wide,_far}.hgt, <name>{,_land,_wide}.jpg and <name>.json.
 x points east, z south, y up. A lake is the level water around x, z; its bed is
 made up, as no survey from the air sees it. The sea is the same at height 0 and
-reaches to the horizon.
+reaches to the horizon. `bare`: a desert, where every dark spot in the picture is
+the shadow of a rock.
 """
 import io
 import json
@@ -70,7 +71,7 @@ alti, wide2, top = Tiles("alti", 0.5), Tiles("wide", 2.0), Tiles("top", 0.5)
 # ---- heights
 hx, hz = grid(-512, -512, 2049, 0.5)
 fine = alti.at(hx, hz) - Y0
-SEA = any(k == "sea" for k, _ in OPT)
+SEA, BARE = (any(k == w for k, _ in OPT) for w in ("sea", "bare"))
 if SEA:
     # (no echo comes back from open water)
     fine = np.where(np.isfinite(fine), fine, -0.3)
@@ -177,13 +178,16 @@ def ground(im, x0, z0, side):
     free = (ov < 0.5) & ~wet
     around = gaussian_filter(lum * free, 14 * dots) / np.maximum(gaussian_filter(free.astype(np.float32), 14 * dots), 1e-3)
     dark = lum < 0.42 * around
-    bad = maximum_filter((ov > 0.5) | (dark & tall) | wet, int(1.2 * dots) | 1)
+    if BARE:
+        # (whole valleys lie in the shade)
+        dark |= gaussian_filter(lum, 0.5 * dots) < 0.36 * np.median(lum)
+    bad = maximum_filter((ov > 0.5) | (dark & (tall | BARE)) | wet, int((3 if BARE else 1.2) * dots) | 1)
     # light falls on slopes in its own way: how bright grass is by how it lies
     s = gaussian_filter(fine, 5.0)
     gy, gx2 = np.gradient(s, 0.5)
     q = np.sqrt(gx2 ** 2 + gy ** 2 + 1)
     nr = [map_coordinates(v, at, order=1, mode="nearest") for v in (-gx2 / q, 1 / q, -gy / q)]
-    use = ~bad & (green > 6)
+    use = ~bad & ((green > 6) | BARE)
     if use.sum() > 5000:
         pick = np.random.default_rng(3).choice(np.flatnonzero(use), 60000)
         M = np.stack([v.ravel()[pick] for v in nr], -1)
@@ -207,7 +211,7 @@ def ground(im, x0, z0, side):
     extra = np.maximum(out[..., 1] - out[..., [0, 2]].mean(-1) - 17, 0)[..., None]
     out = out - extra * np.array([0.0, 0.75, 0.0])
     # no parasols, cars and tarpaulins
-    red = np.maximum(out[..., 0] - out[..., 1] - 12, 0)
+    red = np.maximum(out[..., 0] - out[..., 1] - (30 if BARE else 12), 0)
     out[..., 0] -= red
     out[..., 2] += np.maximum(out[..., 1] - out[..., 2] - 45, 0)
     out[..., 2] -= np.maximum(out[..., 2] - out[..., 1] - 2, 0)
@@ -234,6 +238,9 @@ near = ground(read("land.png"), -512.0, -512.0, 1024.0)
 jpg(f"{NAME}_land.jpg", near, 78)
 a = read("around.png")
 a = np.stack([gaussian_filter(a[..., k], 0.8)[::2, ::2] for k in range(3)], -1)
+if BARE:
+    m = a.mean(-1)
+    a = fill(a, maximum_filter(m < 0.55 * np.median(m), 5), [4, 12, 40, 120])
 # as bright as the land inside
 u = (np.arange(768) + 0.5) / 0.3 - 1280
 m = (abs(u)[:, None] < 512) & (abs(u)[None] < 512)
@@ -265,5 +272,5 @@ if len(trees) > most:
     trees = sorted(trees, key=lambda t: -t[2])[:most]
 trees.sort(key=lambda t: (t[1] // 32, t[0]))
 H = np.array([t[2] for t in trees]) / 6
-print(len(trees), "trees,", (H > 8).sum(), "over 8 m, highest", H.max())
+print(len(trees), "trees,", (H > 8).sum(), "over 8 m, highest", H.max(initial=0))
 (OUT / f"{NAME}.json").write_text(json.dumps({"trees": [w for t in trees for w in t], "lakes": [round(float(v), 2) for l in LAKES for v in l]}, separators=(",", ":")))
