@@ -523,6 +523,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
 - `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json` (none at present).
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
+- `TRYP_MAP=<file.bosco>` — fly this map, with `TRYP_EDIT=1` in the editor;
+  `TRYP_MAP=create` — the page for a new map.
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
 - `TRYP_BOOM=<type>[,<count>[,<x>,<z>]]` — a full Kamikaze explosion at tick

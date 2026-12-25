@@ -20721,7 +20721,10 @@ async fn main() {
             let chh = screen_height();
             draw_rectangle(0.0, 0.0, cw, chh, Color::new(0.05, 0.06, 0.08, 0.92));
             draw_text("BOSCO TECH FPV", cw / 2.0 - 260.0, 130.0, 64.0, Color::new(0.95, 0.35, 0.15, 1.0));
-            let sub = &world_names[if menu_sub == 1 { menu_world } else { sel_world }];
+            let sub = match &shelf.flight {
+                Some(f) if menu_sub != 1 => &f.map.name,
+                _ => &world_names[if menu_sub == 1 { menu_world } else { sel_world }],
+            };
             // in a small window a page covers what is above the list
             let page_y = if matches!(menu_sub, 3 | update_page::MENU) { version::frame(update_page::HEIGHT).0.y } else { f32::MAX };
             draw_text(

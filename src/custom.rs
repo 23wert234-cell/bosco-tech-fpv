@@ -2,11 +2,10 @@
 
 pub const RACE: u8 = 0;
 pub const FREESTYLE: u8 = 1;
-pub const DOGFIGHT: u8 = 2;
-pub const KAMIKAZE: u8 = 3;
 
 /// A way to play a custom map. A new one is a row here and what `main` does
 /// when a world of that kind begins; its number goes into files.
+#[allow(dead_code)] // (what only the modes with a room will ask for)
 pub struct Mode {
     pub name: &'static str,
     pub about: &'static str,

@@ -52,11 +52,6 @@ impl Ui {
         self.typing.is_some()
     }
 
-    /// Lets go of a text field without its text.
-    pub fn stop_typing(&mut self) {
-        self.typing = None;
-    }
-
     pub fn panel(&mut self, r: Rect) {
         self.panels.push(r);
         draw_rectangle(r.x, r.y, r.w, r.h, PANEL);

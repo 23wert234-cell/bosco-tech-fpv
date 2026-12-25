@@ -21,6 +21,17 @@ fn weight(b: &Brush, d: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+thread_local! {
+    /// What the rounding to a sixteenth of a metre left over in this stroke:
+    /// without it the soft edge does nothing at a high frame rate.
+    static REST: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A new stroke begins.
+pub fn begin() {
+    REST.with_borrow_mut(|r| r.clear());
+}
+
 /// Changes the heights under a brush; `f` gets a height in metres with its
 /// place in the grid, and how much of the brush is there.
 fn each(m: &mut Map, b: &Brush, mut f: impl FnMut(usize, usize, f32, f32) -> f32) -> Area {
@@ -29,18 +40,22 @@ fn each(m: &mut Map, b: &Brush, mut f: impl FnMut(usize, usize, f32, f32) -> f32
     let (i0, i1) = (g(b.x - b.r).ceil() as usize, g(b.x + b.r) as usize);
     let (j0, j1) = (g(b.z - b.r).ceil() as usize, g(b.z + b.r) as usize);
     let mut any = false;
+    let mut rest = REST.take();
+    rest.resize(m.h.len(), 0.0);
     for j in j0..=j1 {
         for i in i0..=i1 {
             let d = (i as f32 * 4.0 - half - b.x).hypot(j as f32 * 4.0 - half - b.z);
             let w = weight(b, d);
             if w > 0.0 {
-                let h = &mut m.h[j * (n + 1) + i];
-                let to = f(i, j, *h as f32 * UNIT, w).clamp(LOW, HIGH);
-                *h = (to / UNIT).round() as i16;
+                let (h, rest) = (&mut m.h[j * (n + 1) + i], &mut rest[j * (n + 1) + i]);
+                let to = f(i, j, (*h as f32 + *rest) * UNIT, w).clamp(LOW, HIGH) / UNIT;
+                *h = to.round() as i16;
+                *rest = to - to.round();
                 any = true;
             }
         }
     }
+    REST.set(rest);
     any.then(|| [i0.saturating_sub(1), j0.saturating_sub(1), (i1 + 1).min(n), (j1 + 1).min(n)])
 }
 
@@ -75,6 +90,7 @@ pub fn noise(m: &mut Map, b: &Brush, seed: u32) -> Area {
 
 /// An even slope from one point to another, `width` wide.
 pub fn ramp(m: &mut Map, a: (f32, f32), z: (f32, f32), width: f32) -> Area {
+    begin();
     let len = (z.0 - a.0).hypot(z.1 - a.1);
     if len < 2.0 {
         return None;
@@ -118,6 +134,7 @@ pub fn paint(m: &mut Map, b: &Brush, with: u8, seed: u32) -> Area {
 /// Level ground under a building, a little wider than it is.
 pub fn level(m: &mut Map, o: &Obj) -> Area {
     let (x, z) = (o.x as f32 * 0.01, o.z as f32 * 0.01);
+    begin();
     let to = m.ground(x, z);
     let (hw, hd) = (o.size[0] as f32 * 0.05 + 3.0, o.size[2] as f32 * 0.05 + 3.0);
     let b = Brush { x, z, r: hw.hypot(hd) + 14.0, soft: 0.02, power: 1.0 };
@@ -135,6 +152,20 @@ pub fn level(m: &mut Map, o: &Obj) -> Area {
 mod tests {
     use super::super::generate::Spec;
     use super::*;
+
+    #[test]
+    fn a_stroke_is_the_same_at_every_frame_rate() {
+        let dig = |fps: usize| {
+            let mut m = Map::new(0, Spec { rough: 40, seed: 3, ..Default::default() });
+            begin();
+            for _ in 0..fps {
+                raise(&mut m, &Brush { x: 20.0, z: 60.0, r: 20.0, soft: 0.8, power: 0.5 / fps as f32 }, -9.0);
+            }
+            m.h
+        };
+        let slow = dig(20);
+        assert!(slow.iter().zip(dig(400)).all(|(a, b)| (a - b).abs() <= 1));
+    }
 
     #[test]
     fn tools_do_what_they_say() {

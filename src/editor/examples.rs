@@ -21,6 +21,7 @@ impl Site {
 
     fn level(&mut self, x: f32, z: f32, r: f32, soft: f32, to: f32) {
         for _ in 0..12 {
+            ops::begin();
             ops::flatten(&mut self.m, &Brush { x, z, r, soft, power: 1.0 }, to);
         }
     }

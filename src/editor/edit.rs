@@ -1128,6 +1128,7 @@ impl Edit {
             Tool::Ground | Tool::Paint => {
                 self.hold(Vec::new());
                 if let (true, Some(p)) = (press, at) {
+                    ops::begin();
                     self.drag = if self.tool == Tool::Ground && self.dig == Dig::Slope { Drag::Slope(vec2(p.x, p.z)) } else { Drag::Brush { height: p.y, last: vec2(p.x, p.z) } };
                 }
             }
@@ -1220,8 +1221,8 @@ impl Edit {
                 return q;
             }
             _ => match self.dig {
-                Dig::Raise => ops::raise(m, &b, 9.0),
-                Dig::Lower => ops::raise(m, &b, -9.0),
+                Dig::Raise => ops::raise(m, &b, 2.4),
+                Dig::Lower => ops::raise(m, &b, -2.4),
                 Dig::Smooth => ops::smooth(m, &Brush { power: (dt * 14.0 * self.power).min(1.0), ..b }),
                 Dig::Level => ops::flatten(m, &b, height),
                 Dig::Rough => ops::noise(m, &b, seed),
@@ -1501,6 +1502,7 @@ impl Edit {
         self.ui.panel(r);
         let look = "RIGHT BUTTON: LOOK  ·  WHEEL: CLOSER  ·  WHEEL BUTTON OR WASD: MOVE  ·  Q/E: DOWN/UP";
         let what = match self.tool {
+            _ if self.making => "CHOOSE A LANDSCAPE, THEN START BUILDING",
             Tool::Select if self.sel.is_empty() => "CLICK A THING TO PICK IT, DRAG A FRAME FOR MANY",
             Tool::Select => "DRAG TO MOVE  ·  R: TURN  ·  PAGE UP/DOWN: LIFT  ·  CTRL+D: COPY  ·  DEL: DELETE",
             Tool::Build if self.held.is_none() => "PICK SOMETHING ON THE RIGHT",
@@ -1961,9 +1963,12 @@ impl Edit {
         let b = (w - 6.0 * k) * 0.5;
         for (i, name) in generate::LANDS.iter().enumerate() {
             if self.ui.button(Rect::new(x + (i % 2) as f32 * (b + 6.0 * k), y + (i / 2) as f32 * 32.0 * k, b, 27.0 * k), name, s.land == i as u8, "") {
+                // an island needs a sea around it, which goes with it again
+                let was = s.land;
                 s.land = i as u8;
-                // an island needs a sea around it
-                s.sea = if s.land == generate::ISLAND { 8 } else { s.sea };
+                if s.land != was && (s.land == generate::ISLAND || was == generate::ISLAND && s.sea == 8) {
+                    s.sea = if s.land == generate::ISLAND { 8 } else { 0 };
+                }
             }
         }
         y += 102.0 * k;

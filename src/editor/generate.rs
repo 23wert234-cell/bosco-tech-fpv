@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 pub const LANDS: [&str; 6] = ["PLAIN", "HILLS", "MOUNTAINS", "ISLAND", "DESERT", "SNOW"];
-pub const PLAIN: u8 = 0;
+/// (0 is the plain, the case of everything else)
 pub const HILLS: u8 = 1;
 pub const MOUNTAINS: u8 = 2;
 pub const ISLAND: u8 = 3;

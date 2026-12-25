@@ -59,14 +59,6 @@ pub struct Touched {
     pub things: bool,
 }
 
-impl Touched {
-    pub fn add(&mut self, o: Touched) {
-        self.ground = join(self.ground, o.ground);
-        self.objects |= o.objects;
-        self.things |= o.things;
-    }
-}
-
 pub fn join(a: Option<[usize; 4]>, b: Option<[usize; 4]>) -> Option<[usize; 4]> {
     match (a, b) {
         (Some(a), Some(b)) => Some([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),

@@ -46,11 +46,10 @@ pub struct Flight {
 /// Settings of the player that a game has its own of meanwhile: what the
 /// player had, and what the game set. Whatever the player changes on the way stays.
 #[derive(Default)]
-pub struct Lent([Option<(usize, usize)>; 4]);
+pub struct Lent([Option<(usize, usize)>; 3]);
 pub const TOD: usize = 0;
 pub const WIND: usize = 1;
 pub const CLASS: usize = 2;
-pub const BOOM: usize = 3;
 
 impl Lent {
     pub fn lend(&mut self, which: usize, now: &mut usize, to: usize) {
@@ -198,7 +197,7 @@ impl Shelf {
                     Row::Export => "EXPORT AS A FILE".into(),
                     Row::Code => "COPY SHARE CODE".into(),
                     Row::Name => match &self.name {
-                        Some(t) => format!("RENAME          {t}_"),
+                        Some(t) => format!("RENAME {t}_"),
                         None => "RENAME".into(),
                     },
                     Row::Copy => "DUPLICATE".into(),
