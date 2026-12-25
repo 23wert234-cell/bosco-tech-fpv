@@ -250,6 +250,8 @@ struct Look {
     stock: Vec<[StaticRanges; 2]>,
     /// squares of woods, and every tree: where it goes, which it is, its sun
     woods: Vec<(Vec3, Vec3, Vec<(Mat4, usize, f32)>)>,
+    /// so many of them stand; the pointer of the editor holds the rest
+    stand: usize,
     leaves: Texture2D,
     stones: Texture2D,
     /// the sun worked out beforehand, for grass and the old light
@@ -1116,12 +1118,12 @@ impl Look {
             let mut tex = [Mat::Plants, Mat::Rubber].into_iter();
             k.map(|(vertices, indices)| StaticRanges::small(&vertices.iter().map(small).collect::<Vec<_>>(), &indices, Some(tex_of[tex.next().unwrap() as usize].clone())))
         }).collect();
-        let woods = c.woods.into_iter().filter_map(|((x, z), t)| cells.get(&(4, x, z)).map(|b| (b.0, b.1, t))).collect();
+        let woods: Vec<_> = c.woods.into_iter().filter_map(|((x, z), t)| cells.get(&(4, x, z)).map(|b| (b.0, b.1, t))).collect();
         let parts: Vec<Piece> = parts.into_iter().map(|(p, c)| Piece { by: c.map_or(p.by, |c| cells[&c]), ..p }).collect();
         eprintln!("look: {} parts in {}, {:.2} s", parts.len(), packs.len(), t0.elapsed().as_secs_f32());
         let of = |m: Mat| tex_of[m as usize].clone();
         let (leaves, stones) = (of(Mat::Plants), of(Mat::Rock));
-        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, woods, leaves, stones, light: c.light, turf: Default::default() };
+        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, stand: woods.len(), woods, leaves, stones, light: c.light, turf: Default::default() };
         look.put(lit, mats, reads);
         look
     }

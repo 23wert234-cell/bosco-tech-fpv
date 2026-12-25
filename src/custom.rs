@@ -25,3 +25,47 @@ pub const MODES: &[Mode] = &[
     Mode { name: "DOGFIGHT", about: "SHOOT DOWN THE BOTS", race: 1, room: Some(3), gates: false, targets: false, guns: true, bots: true },
     Mode { name: "KAMIKAZE", about: "HIT THE MOVING TARGETS", race: 1, room: Some(2), gates: false, targets: true, guns: false, bots: false },
 ];
+
+/// The next mode a player can pick.
+pub fn next(mode: u8, dir: i32) -> u8 {
+    let n = MODES.len() as i32;
+    (1..=n).map(|k| (mode as i32 + dir * k).rem_euclid(n) as u8).find(|m| MODES[*m as usize].room.is_none()).unwrap_or(RACE)
+}
+
+thread_local! {
+    static LAP: std::cell::Cell<(usize, f32)> = const { std::cell::Cell::new((0, 0.0)) };
+}
+
+/// Gates of one lap, 0 on a course that is flown once, and the seconds a
+/// clean run takes on a map of the editor.
+pub fn set_lap(gates: usize, time: f32) {
+    LAP.set((gates, time));
+}
+
+pub fn lap_time() -> f32 {
+    LAP.get().1
+}
+
+/// Of a gate that comes again in every lap only one is there: the next one
+/// to fly through, or the last.
+pub fn is_there(i: usize, next: usize, all: usize) -> bool {
+    let n = LAP.get().0;
+    n == 0 || n >= all || i >= next && i < next + n || i < next && i + n >= all
+}
+
+#[cfg(test)]
+#[test]
+fn every_gate_is_there_once() {
+    set_lap(5, 1.0);
+    for next in 0..=15 {
+        let mut seen: Vec<usize> = (0..15).filter(|&i| is_there(i, next, 15)).map(|i| i % 5).collect();
+        seen.sort();
+        assert_eq!(seen, [0, 1, 2, 3, 4], "{next}");
+        assert!(next == 15 || is_there(next, next, 15));
+    }
+    set_lap(0, 0.0);
+    assert!((0..15).all(|i| is_there(i, 7, 15)));
+    for (m, d) in [(RACE, 1), (FREESTYLE, 1), (RACE, -1)] {
+        assert!(MODES[next(m, d) as usize].room.is_none() && next(m, d) != m);
+    }
+}

@@ -11,7 +11,7 @@ use crate::editor::map::{self as em, Map, Obj};
 use crate::look::house::{self as built, *};
 use crate::look::kit::{v3, Fill, Hole, Kind, Kit, Mat as M};
 use crate::look::parts::{self, dice, prop};
-use crate::look::{Ground, Scene, ALL, ASPHALT, CLIFF, GRASS, GRAVEL};
+use crate::look::{live, Ground, Scene, ALL, ASPHALT, CLIFF, GRASS, GRAVEL};
 use macroquad::math::Affine3A;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -1104,17 +1104,92 @@ fn sharp(m: &Map, g: &Ground) -> (Vec3, Vec3) {
     (v3(x - 110.0, y - 25.0, z - 110.0), v3(x + 110.0, y + 60.0, z + 110.0))
 }
 
-pub fn scene(m: &Map, g: Ground, kit: Kit) -> Scene {
+fn grass(m: &Map, kit: &Kit) -> crate::look::Grow {
     let half = m.half();
-    let grow = turf(&kit, &spec(m, 0.0));
-    let grass: crate::look::Grow = Box::new(move |k, g, lo, side| {
+    let grow = turf(kit, &spec(m, 0.0));
+    Box::new(move |k, g, lo, side| {
         // (nothing grows beyond the rim)
         if lo.x >= -half && lo.y >= -half && lo.x + side <= half && lo.y + side <= half {
             grow(k, g, lo, side);
         }
-    });
+    })
+}
+
+pub fn scene(m: &Map, g: Ground, kit: Kit) -> Scene {
     let sharp = sharp(m, &g);
+    let grass = grass(m, &kit);
     Scene { kit, ground: g, sharp, light: CUSTOM, style: &ALL, grass: Some(grass) }
+}
+
+// ---- changes while it is shown ----
+
+/// Everything that stands on the map anew, but `leave`.
+pub fn show_objects(m: &Map, leave: &[usize]) {
+    live::build(|g| {
+        let k = kit(m, g, leave);
+        let grass = grass(m, &k);
+        (k, Some(grass))
+    });
+}
+
+/// What the pointer holds.
+pub fn show_held(held: &[Obj]) {
+    live::hold(|g| {
+        let mut k = Kit::new();
+        k.sheet = 1;
+        for (i, o) in held.iter().enumerate() {
+            build(&mut k, o, g, i);
+        }
+        let mut k = Kit::join(vec![k]);
+        k.sheet = 1;
+        k
+    });
+}
+
+/// The ground after a change to these cells of the map. While a brush still
+/// works on it, it is `rough`: without the ledges of steep rock.
+pub fn show_ground(m: &Map, area: [usize; 4], rough: bool) {
+    let n = m.n();
+    // (a point of the map bends the ground two cells around it)
+    let lo = [area[0], area[1]].map(|v| v.saturating_sub(2) * 4);
+    let hi = [area[2], area[3]].map(|v| (v + 2).min(n) * 4);
+    let whole = (!rough).then(|| ground(m));
+    live::dig([lo[0], lo[1], hi[0], hi[1]], |g| {
+        let w = g.n + 1;
+        if let Some(new) = whole {
+            for j in lo[1]..=hi[1] {
+                let row = j * w + lo[0]..j * w + hi[0] + 1;
+                g.h[row.clone()].copy_from_slice(&new.h[row]);
+            }
+            (g.kind, g.air) = (new.kind, new.air);
+        } else {
+            let at = between(m);
+            for j in lo[1]..=hi[1] {
+                for i in lo[0]..=hi[0] {
+                    g.h[j * w + i] = at(i, j);
+                }
+            }
+            paint(g, m, Some([lo[0], lo[1], hi[0], hi[1]]));
+        }
+    });
+}
+
+/// Heights every metre one by one, as `heights` has them.
+fn between(m: &Map) -> impl Fn(usize, usize) -> f32 + '_ {
+    let (c, n) = (m.n(), m.n() * 4);
+    let w = [0.0f32, 0.25, 0.5, 0.75].map(|t| [((-0.5 * t + 1.0) * t - 0.5) * t, (1.5 * t - 2.5) * t * t + 1.0, ((-1.5 * t + 2.0) * t + 0.5) * t, (0.5 * t - 0.5) * t * t]);
+    move |i, j| {
+        // (the rim itself is made with the country around)
+        let (i, j) = (i.min(n), j.min(n));
+        let mut y = 0.0;
+        for (b, q) in w[j % 4].iter().enumerate() {
+            for (a, p) in w[i % 4].iter().enumerate() {
+                let (u, v) = ((i / 4 + a).saturating_sub(1).min(c), (j / 4 + b).saturating_sub(1).min(c));
+                y += p * q * m.h[v * (c + 1) + u] as f32 * em::UNIT;
+            }
+        }
+        y
+    }
 }
 
 pub(super) fn make(m: &Map) -> Scene {
@@ -1168,6 +1243,16 @@ mod tests {
             }
         }
         v
+    }
+
+    #[test]
+    fn single_heights_are_those_of_the_whole() {
+        let m = Map::new(0, Spec { land: 2, rough: 80, sea: 0, seed: 5, green: 0 });
+        let (n, h) = heights(&m);
+        let at = between(&m);
+        for (i, j) in [(100, 203), (77, 78), (300, 15), (256, 499), (401, 122)] {
+            assert!((at(i, j) - h[j * (n + 1) + i]).abs() < 1e-3);
+        }
     }
 
     /// Nothing is inside out, floats or lies in one plane with something else.

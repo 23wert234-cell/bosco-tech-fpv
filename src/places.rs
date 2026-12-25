@@ -13,6 +13,7 @@ use std::sync::Arc;
 mod alpine;
 mod campus;
 pub mod custom;
+pub use custom::set as set_custom;
 mod etretat;
 mod landwasser;
 mod paris;

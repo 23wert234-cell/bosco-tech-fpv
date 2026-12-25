@@ -57,30 +57,37 @@ fn with<R>(f: impl FnOnce(&mut Scene, &mut Look) -> R) -> Option<R> {
 }
 
 /// What is built and grows on the map that is drawn; none before it was.
-pub fn build(kit: Kit, grass: Option<Grow>) {
+pub fn build(f: impl FnOnce(&Ground) -> (Kit, Option<Grow>)) {
     with(|s, look| {
-        s.kit = kit;
-        s.grass = grass;
+        (s.kit, s.grass) = f(&s.ground);
         let low = look.want == Quality::Low;
         look.drop(|p| p.mat < MATS && !p.live);
         let cells = look.take(pack(built(s, &look.light, &shade::Open::none(s.sharp), low)), false);
+        // (those the pointer holds are the last ones)
+        let held = look.woods.split_off(look.stand.min(look.woods.len()));
         look.woods = woods(s, &look.light).into_iter().filter_map(|((x, z), t)| cells.get(&(4, x, z)).map(|b| (b.0, b.1, t))).collect();
+        look.stand = look.woods.len();
+        look.woods.extend(held);
         look.turf.clear();
     });
 }
 
 /// What the pointer holds: drawn with the rest until the next call.
-pub fn hold(kit: Kit) {
+pub fn hold(f: impl FnOnce(&Ground) -> Kit) {
     with(|s, look| {
+        let kit = f(&s.ground);
         look.drop(|p| p.live);
+        look.woods.truncate(look.stand);
         if kit.t.is_empty() {
             return;
         }
         let low = look.want == Quality::Low;
         let was = std::mem::replace(&mut s.kit, kit);
         let cuts = built(s, &look.light, &shade::Open::none(s.sharp), low);
+        let trees = woods(s, &look.light);
         s.kit = was;
-        look.take(pack(cuts), true);
+        let cells = look.take(pack(cuts), true);
+        look.woods.extend(trees.into_iter().filter_map(|((x, z), t)| cells.get(&(4, x, z)).map(|b| (b.0, b.1, t))));
     });
 }
 

@@ -2,7 +2,6 @@
 //! have it from anywhere: nothing in here trusts a byte of it. The size of
 //! everything is known before it is read, and no count makes it larger.
 use super::generate::{self, Spec};
-use super::kit;
 use super::map::*;
 use super::picture;
 
@@ -657,6 +656,7 @@ pub fn read_code(s: &str) -> Result<(Map, Vec<String>), Error> {
 
 #[cfg(test)]
 pub mod tests {
+    use super::super::kit;
     use super::*;
 
     pub struct Dice(pub u64);

@@ -27,6 +27,11 @@ unsafe extern "C" {
     fn plat_read(p: *const u8, n: usize) -> i32;
     fn plat_store(p: *const u8, n: usize, data: *const u8, len: usize) -> bool;
     fn plat_list() -> i32;
+    fn plat_remove(p: *const u8, n: usize);
+    fn plat_save_file(p: *const u8, n: usize, data: *const u8, len: usize);
+    fn plat_pick_file();
+    fn plat_file_came() -> i32;
+    fn plat_file_name() -> i32;
     fn plat_fetch(p: *const u8, n: usize) -> f64;
     fn plat_ready();
     fn plat_was_hidden() -> bool;
@@ -225,6 +230,12 @@ pub mod std {
             if unsafe { plat_store(n.as_ptr(), n.len(), d.as_ptr(), d.len()) } { Ok(()) } else { Err(ErrorKind::PermissionDenied.into()) }
         }
 
+        pub fn remove_file(p: impl AsRef<Path>) -> Result<()> {
+            let n = name(p.as_ref());
+            unsafe { plat_remove(n.as_ptr(), n.len()) };
+            Ok(())
+        }
+
         pub struct DirEntry(PathBuf);
         impl DirEntry {
             pub fn path(&self) -> PathBuf {
@@ -268,6 +279,23 @@ pub fn fetched(path: &str) -> bool {
     unsafe { plat_fetch(path.as_ptr(), path.len()) >= 1.0 }
 }
 
+/// Gives the player a file to keep.
+pub fn save_file(name: &str, b: &[u8]) {
+    unsafe { plat_save_file(name.as_ptr(), name.len(), b.as_ptr(), b.len()) };
+}
+
+/// Asks for a map; it comes by `file_came`.
+pub fn pick_file() {
+    unsafe { plat_pick_file() };
+}
+
+/// A map that was picked or dropped: its name, and its bytes or none if it
+/// is far too big for one.
+pub fn file_came() -> Option<(String, Vec<u8>)> {
+    let name = taken_text(unsafe { plat_file_name() })?;
+    Some((name, taken(unsafe { plat_file_came() }).unwrap_or_default()))
+}
+
 /// Everything only `world` needs.
 pub async fn fetch_world(world: &str) {
     let mut files = vec![format!("data/maps/{world}_height.f32")];
@@ -277,7 +305,8 @@ pub async fn fetch_world(world: &str) {
         _ => None,
     });
     if let Some((name, style)) = super::places::modern(world) {
-        files.extend(super::look::files(name, style));
+        // (a map of the player's has no files of its own)
+        files.extend(super::look::files(name, style).into_iter().filter(|f| world != super::places::CUSTOM || f.starts_with("assets")));
     } else if super::places::is(world) {
         files.extend([".hgt", "_bare.hgt", "_far.hgt", ".json"].map(|e| format!("data/places/{world}{e}")));
     }
