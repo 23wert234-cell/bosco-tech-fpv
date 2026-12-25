@@ -60,6 +60,33 @@ FLAC/MP3) and wasm-opt make the download smaller.
 - Fullscreen: a button in the menu where the browser can do it. An iPhone
   has the whole screen after Share > Add to Home Screen.
 
+### Try it without a phone
+
+The page looks like on a phone when the **screen** of the browser is as small as
+one, when it says it is one, or when it is told so. Keyboard and mouse go on
+working, and the mouse can drag the sticks and press the buttons.
+
+- **Firefox**: open the page, press Ctrl+Shift+M (Responsive Design Mode) and
+  pick a phone, or type a size such as 844 x 390. The touch button in its bar
+  is not needed. The button beside the size turns the phone.
+- **Chrome, Edge**: F12, then Ctrl+Shift+M (device toolbar), and pick a phone.
+- **Any browser**: add `?phone=1` to the address (`&phone=1` if there is a `?`
+  already). It holds until the tab is closed; `?phone=0` is the opposite.
+- **For good**: OPTIONS > CONTROLS > PHONE CONTROLS: AUTO, ON or OFF.
+
+All of this also works while the page is open, without loading it again. A small
+window on a normal screen stays the desktop version. Such a try shows menus,
+sizes and controls. It doesn't show how fast a phone is, whether two thumbs
+feel right, or what Safari on an iPhone does; Chrome can slow the page down
+(F12 > Performance > CPU: 4x slowdown), but not its graphics.
+
+### On a phone it starts lighter
+
+- The menu comes without a map behind it; the first map is loaded when a flight
+  starts.
+- Graphics start on LOW. OPTIONS > VIDEO SETTINGS offers every level, but the
+  higher ones need more memory than many phones give to a page.
+
 ### Bluetooth controllers
 
 Pair it in the Bluetooth settings of the phone or computer, come back to the

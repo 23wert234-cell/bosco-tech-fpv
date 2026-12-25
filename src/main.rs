@@ -8463,7 +8463,8 @@ impl ObstacleMesh {
     fn push(&self, i: usize, lod: usize, out: &mut Vec<u32>) {
         let (first, n) = self.spans[i][lod];
         for c in first..first + n {
-            out.extend((0..6).flat_map(|f| [0, 1, 2, 0, 2, 3].map(|k| c * 24 + f * 4 + k)));
+            let corner = c * facade::THING_FACES * 4;
+            out.extend((0..facade::THING_FACES).flat_map(|f| [0, 1, 2, 0, 2, 3].map(|k| corner + f * 4 + k)));
         }
     }
 }
