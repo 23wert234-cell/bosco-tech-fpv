@@ -197,28 +197,34 @@ impl View {
         }
     }
 
-    pub fn hud(&self, hud: &Hud, on: &Pitch, side: usize) {
-        // the score, large in the middle
-        let (x, y) = (hud.w * 0.5, 78.0);
+    /// Returns the place of the score.
+    pub fn hud(&self, hud: &Hud, on: &Pitch, side: usize) -> Rect {
+        // the score, large in the middle, but clear of the speed beside it
+        let k = ((hud.w * 0.125 - 14.0) / 160.0).clamp(0.6, 1.0);
+        let (x, y) = (hud.w * 0.5, 74.0);
         let nums = format!("{} : {}", self.goals[0], self.goals[1]);
-        hud.center(&nums, y, 40.0, WHITE);
-        let half = measure_text(&nums, None, 40, 1.0).width * 0.5 + 18.0;
+        hud.center(&nums, y, 40.0 * k, WHITE);
+        let half = measure_text(&nums, None, (40.0 * k) as u16, 1.0).width * 0.5 + 16.0 * k;
+        let small = (24.0 * k).round();
         for t in 0..2 {
-            let tw = measure_text(TEAMS[t], None, 24, 1.0).width;
-            hud_text(TEAMS[t], if t == 0 { x - half - tw } else { x + half }, y - 6.0, 24.0, TEAM[t]);
+            let tw = measure_text(TEAMS[t], None, small as u16, 1.0).width;
+            hud_text(TEAMS[t], if t == 0 { x - half - tw } else { x + half }, y - 6.0 * k, small, TEAM[t]);
         }
-        hud.center(&format!("YOU PLAY FOR {}", TEAMS[side]), y + 20.0, 15.0, TEAM[side]);
+        hud.center(&format!("YOU PLAY FOR {}", TEAMS[side]), y + 19.0, 16.0, TEAM[side]);
         let z = if side == 0 { -on.half[2] } else { on.half[2] };
         let col = fade(TEAM[1 - side], 0.9);
         if let Some(p) = hud.spot(vec3(0.0, on.goal[1] + 1.0, z)) {
             let t = "SHOOT HERE";
             let tw = measure_text(t, None, 16, 1.0).width;
-            hud_text(t, p.x - tw * 0.5, p.y - 8.0, 16.0, col);
+            if hud.free(Rect::new(p.x - tw * 0.5, p.y - 20.0, tw, 13.0)) {
+                hud_text(t, p.x - tw * 0.5, p.y - 8.0, 16.0, col);
+            }
         }
         let at = Vec3::from(self.now.pos);
         if at.distance(hud.me) > 7.0 {
             hud.pointer(at + Vec3::Y * (R + 0.3), "BALL", WHITE);
         }
+        Rect::new(x - 165.0 * k, 34.0, 330.0 * k, 64.0)
     }
 }
 

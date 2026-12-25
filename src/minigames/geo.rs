@@ -7,6 +7,9 @@ use super::super::*;
 pub struct Geo {
     pub v: Vec<Vertex>,
     pub i: Vec<u16>,
+    /// what the next corners are made of, for the shader of the arenas:
+    /// 0, or a `Mat` + 2. Added to the roughness.
+    pub kind: f32,
 }
 
 pub fn rgb(r: f32, g: f32, b: f32) -> Color {
@@ -31,7 +34,7 @@ fn on_plane<const N: usize>(p: [Vec3; N], n: Vec3) -> [Vec2; N] {
 impl Geo {
     pub fn vert(&mut self, p: Vec3, uv: Vec2, c: Color, n: Vec3, rough: f32) -> u16 {
         let mut v = Vertex::new2(p, uv, c);
-        v.normal = n.extend(rough);
+        v.normal = n.extend(rough + self.kind);
         self.v.push(v);
         (self.v.len() - 1) as u16
     }
@@ -175,10 +178,13 @@ impl Geo {
             return;
         }
         let first = self.v.len() as u16;
+        // all models are only turned and scaled evenly, so one factor does
+        // for all normals
+        let even = 1.0 / m.x_axis.truncate().length().max(1e-6);
         self.v.extend(g.v.iter().map(|v| {
             let mut v = *v;
             v.position = m.transform_point3(v.position);
-            v.normal = m.transform_vector3(v.normal.truncate()).normalize_or(Vec3::Y).extend(v.normal.w);
+            v.normal = (m.transform_vector3(v.normal.truncate()) * even).extend(v.normal.w);
             // white with an alpha of 254 stands for the colour of the owner
             if let Some(t) = tint.filter(|_| v.color[3] == PAINT) {
                 let k = v.color[0] as f32;

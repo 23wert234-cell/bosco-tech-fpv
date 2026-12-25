@@ -1559,10 +1559,15 @@ impl NetClient {
 
     /// Name and distance above every aircraft, an arrow at the screen's edge
     /// for near ones out of view.
-    pub fn draw_tags(&self, view: Mat4, from: Vec3, me: Vec3) {
+    /// With `taken` no name is written over these places or another name; the
+    /// nearest pilots come first and the names get added to it.
+    pub fn draw_tags(&self, view: Mat4, from: Vec3, me: Vec3, mut taken: Option<&mut Vec<Rect>>) {
         let (w, h) = (screen_width(), screen_height());
-        for (&id, p) in &self.peers {
-            let Some(pose) = p.beside(me) else { continue };
+        let mut all: Vec<_> = self.peers.iter().filter_map(|(&id, p)| Some((id, p, p.beside(me)?))).collect();
+        if taken.is_some() {
+            all.sort_by(|a, b| a.2.pos.distance_squared(from).total_cmp(&b.2.pos.distance_squared(from)));
+        }
+        for (id, p, pose) in all {
             let dist = pose.pos.distance(from);
             let a = (1.15 - dist / 700.0).clamp(0.0, 0.9);
             if a <= 0.0 {
@@ -1577,7 +1582,13 @@ impl NetClient {
                 let name = self.level_of(id).map_or(p.name.clone(), |l| format!("{} [{l}]", p.name));
                 let text = if dist < 15.0 { name } else { format!("{name} {dist:.0}m") };
                 let tw = measure_text(&text, None, size as u16, 1.0).width;
-                hud_text(&text, sx - tw * 0.5, sy - 6.0, size, col);
+                let place = Rect::new(sx - tw * 0.5, sy - 6.0 - size * 0.75, tw, size * 0.8);
+                if taken.as_ref().is_none_or(|t| !t.iter().any(|t| t.overlaps(&place))) {
+                    hud_text(&text, sx - tw * 0.5, sy - 6.0, size, col);
+                    if let Some(t) = &mut taken {
+                        t.push(place);
+                    }
+                }
                 draw_triangle(vec2(sx - 4.0, sy - 3.0), vec2(sx + 4.0, sy - 3.0), vec2(sx, sy + 2.0), col);
             } else if dist < 120.0 {
                 let d = vec2(x * w, y * h).normalize_or(vec2(0.0, 1.0));

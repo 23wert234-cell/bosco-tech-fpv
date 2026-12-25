@@ -140,8 +140,12 @@ impl View {
             let col = fade(if self.got.is_some() { GREEN } else { WHITE }, 0.75);
             for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 let p = mid + half * vec2(x, y);
-                draw_line(p.x, p.y, p.x - x * 34.0, p.y, 3.0, col);
-                draw_line(p.x, p.y, p.x, p.y - y * 34.0, 3.0, col);
+                for leg in [vec2(x * 34.0, 0.0), vec2(0.0, y * 34.0)] {
+                    let q = p - leg;
+                    if hud.free(Rect::new(p.x.min(q.x) - 2.0, p.y.min(q.y) - 2.0, leg.x.abs() + 4.0, leg.y.abs() + 4.0)) {
+                        draw_line(p.x, p.y, q.x, q.y, 3.0, col);
+                    }
+                }
             }
         }
         let y = hud.h * 0.655;

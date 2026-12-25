@@ -143,3 +143,36 @@ fn a_lone_pilot_changes_the_game_at_once() {
     assert_eq!((s.mp.mini.game, s.mp.map_to_load()), (Some(GOATS), Some(of_game(GOATS, 0).name)));
     assert!(s.mp.mini_game().is_none(), "not before its arena is there");
 }
+
+#[test]
+fn rules_leave_the_flight_display_alone() {
+    // the font is a little narrower than this
+    let wide = |t: &str, size: f32| t.chars().count() as f32 * size * 0.44;
+    // a phone of 667 x 375 points has 1120 x 630 units, see platform.js
+    for (w, h, phone) in [(1120.0f32, 630.0f32, true), (1364.0, 630.0, true), (1120.0, 630.0, false), (1280.0, 720.0, false), (1920.0, 1080.0, false), (2560.0, 1080.0, false)] {
+        touch::set(touch::State { on: phone, device: phone, sticks: phone, free: [w * 0.25, w * 0.75, h - 10.0], ..Default::default() });
+        for disarmed in [true, false] {
+            for game in 0..GAMES {
+                let osd: Vec<Rect> = (0..10).map(|i| {
+                    let (x, y, bw, bh) = osd_widget_box(i, w, h, &osd_layout_defaults());
+                    Rect::new(x - 4.0, y - 24.0, bw + 8.0, bh)
+                }).collect();
+                let mut room = Room::new(w, h, osd, Rect::new(10.0, 108.0, 345.0, 150.0), disarmed);
+                if game == BALL as usize {
+                    room.taken.push(Rect::new(w * 0.5 - 165.0, 34.0, 330.0, 64.0));
+                }
+                let before = room.taken.clone();
+                let lines = room.rules(game, phone, wide);
+                assert!(lines.iter().filter(|l| l.kind > 0).count() >= 2, "{w}x{h} {phone} {disarmed} {game}: {lines:?}");
+                for l in &lines {
+                    // letters have no tails, all are capitals
+                    let r = Rect::new(l.at.x, l.at.y - l.size * 0.75, wide(&l.text, l.size), l.size * 0.8);
+                    assert!(!before.iter().any(|t| t.overlaps(&r)) && r.bottom() < h * 0.42 - 26.0, "{w}x{h} {phone} {disarmed}: {l:?}");
+                    // 11 points on that phone
+                    assert!(!phone || l.size * 667.0 / 1120.0 > 9.0, "{l:?}");
+                }
+            }
+        }
+    }
+    touch::set(Default::default());
+}

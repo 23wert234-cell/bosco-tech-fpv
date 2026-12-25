@@ -38,5 +38,28 @@ turns. Rules use the arena's own coordinates: middle at the origin, ground at 0,
 `MG_ARENA=TheCage MG_SECS=300 cargo test --release bots_play -- --nocapture` lets six bots of
 each level play and prints the scores.
 
-Surfaces are the scans of [LOOK.md](LOOK.md) in half size: only their grain is used, the
-colour is that of the thing (`MATS`). Models, sounds and names were made for this game.
+## Surfaces
+
+`src/minigames/arena.glsl` is put into the shaders of the world (`arena::shaders`) and is
+loaded only while in an arena, so other maps draw as ever. It has two parts:
+
+- `//ROCK`: the walls of rock around an arena and its ground, for those with land of their
+  own (beds, gullies, cracks; bare soil between the grass).
+- `//THINGS`: what stands in it. `normal.w` holds the kind (turf, chalk, tarmac, track,
+  boards, wood, steel, concrete, kerb, straw, earth: `MATS` and `Mat` in `arena.rs`) and the
+  roughness; the alpha of a corner says how new the surface is there, 1 new to 0 worn. So
+  `trampled()` wears the grass at the goals, and tight corners get more rubber.
+
+That much needs nothing but noise and is there on LOW and in the browser too. The desktop
+light adds the scans of [LOOK.md](LOOK.md) and the ageing of [LIGHT.md](LIGHT.md)
+(`#ifdef ARENA` in `src/light/fog.glsl`). Trodden earth (`trail`, `spot`) is a mesh of its
+own over the ground whose alpha is how much earth there is; no grass grows on it.
+
+`TRYP_GLSL=<folder>` with a copy of `arena.glsl` tries changes without a build.
+Models, sounds and names were made for this game.
+
+## Texts in the picture
+
+Rules, scores, pointers and names keep off the flight display: `Room` in
+`src/minigames/mod.rs` gets the places it takes and looks for a free one, down to 1120 x 630,
+which is what a phone of 667 x 375 points has.

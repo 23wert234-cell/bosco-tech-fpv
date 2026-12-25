@@ -382,7 +382,7 @@ A server for all modes:
 
 ```sh
 MP_BIND=127.0.0.1:7777 cargo run --release --manifest-path server/Cargo.toml
-docker compose up -d --build     # or one per mode, ports 7777 to 7781
+docker compose up -d --build     # or one per mode, ports 7777 to 7780
 ```
 
 | Server variable | |

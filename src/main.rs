@@ -11429,6 +11429,8 @@ enum Fog {
     Things,
     Ground,
     Wall,
+    /// what stands in an arena of the mini games, or the land around it
+    Arena { ground: bool },
 }
 
 fn load_fog_material(noise: &Texture2D, what: Fog, lit: bool) -> Option<Material> {
@@ -11436,7 +11438,7 @@ fn load_fog_material(noise: &Texture2D, what: Fog, lit: bool) -> Option<Material
     let params = MaterialParams {
         pipeline_params: PipelineParams {
             depth_write: true,
-            depth_test: if what == Fog::Ground { Comparison::Less } else { Comparison::LessOrEqual },
+            depth_test: if matches!(what, Fog::Ground | Fog::Arena { ground: true }) { Comparison::Less } else { Comparison::LessOrEqual },
             color_blend: Some(BlendState::new(
                 Equation::Add,
                 BlendFactor::Value(BlendValue::SourceAlpha),
@@ -11463,6 +11465,7 @@ fn load_fog_material(noise: &Texture2D, what: Fog, lit: bool) -> Option<Material
         Fog::Things => (FOG_VS.to_string(), FOG_FS.to_string()),
         Fog::Ground => (FOG_VS.to_string(), FOG_FS.replace("#version 100", "#version 100\n#define GROUND")),
         Fog::Wall => facade::wall_shaders(FOG_VS, FOG_FS),
+        Fog::Arena { ground } => minigames::arena::shaders(FOG_VS, FOG_FS, ground),
     };
     let fs = fs.replace("//NOISE", NOISE_GLSL);
     if lit {
@@ -13728,6 +13731,8 @@ async fn main() {
     let noise_tex = noise_texture();
     let old_looks = Looks::load(&noise_tex, false);
     let mut lit_looks: Option<Looks> = None;
+    // things and ground of an arena, for the light they were made for
+    let mut arena_looks: Option<(bool, [Option<Material>; 2])> = None;
     let mut lit = light::Lit::new();
     let depth_mat = load_depth_material();
     let mut blocks = voxel::look();
@@ -15174,7 +15179,8 @@ async fn main() {
                 photo = false;
                 start_race = true;
                 mp_notice_txt = format!("MAP  {}", pretty_world(&worlds[wi].world));
-                mp_notice_t = 2.6;
+                // a mini game shows its own name
+                mp_notice_t = if mp_mode == net::proto::MINI { 0.0 } else { 2.6 };
                 eprintln!("mp: synced world to {}", worlds[wi].world);
             }
             mp_reset = mp.new_round();
@@ -18404,7 +18410,7 @@ async fn main() {
                 flyers.extend(mp.flyers(cam.position));
             }
             let broken = obstacles.iter().filter(|o| o.broken()).count() as u64;
-            let state = [obstacle_gen as u64, set_foliage as u64, landmarks.len() as u64, structs.len() as u64, broken, scatter.is_some() as u64, block_field.built() as u64 / 24, cur_pal.seed.to_bits() as u64]
+            let state = [obstacle_gen as u64, set_foliage as u64, landmarks.len() as u64, structs.len() as u64, broken, scatter.is_some() as u64, block_field.built() as u64 / 24, cur_pal.seed.to_bits() as u64, games.site().map_or(0, |s| s.meshes.len() as u64)]
                 .iter()
                 .fold(7u64, |h, v| h.wrapping_mul(1_099_511_628_211) ^ v);
             let jobs = lit.frame(
@@ -18435,6 +18441,9 @@ async fn main() {
                 cliffs.draw_visible(sees);
                 for m in &bldg_meshes {
                     m.draw_part(true, sees);
+                }
+                for m in games.site().iter().flat_map(|s| &s.meshes) {
+                    m.draw_visible(sees);
                 }
                 relief.draw_visible(sees);
                 place_field.cast(cam.position, vdist_mult, job.kind, &lit, sees);
@@ -18491,6 +18500,15 @@ async fn main() {
         let gate_mat = &old_looks.fog;
         let looks = if lit.active() { lit_looks.as_ref().unwrap_or(&old_looks) } else { &old_looks };
         let (fog_mat, wall_mat, ground_mat, water_mat, sky_mat, foliage_mat) = (&looks.fog, &looks.wall, &looks.ground, &looks.water, &looks.sky, &looks.foliage);
+        let of_arena = games.site().is_some().then_some(lit.active());
+        if arena_looks.as_ref().map(|l| l.0) != of_arena {
+            arena_looks = of_arena.map(|lit| (lit, [false, true].map(|ground| load_fog_material(&noise_tex, Fog::Arena { ground }, lit))));
+        }
+        let [arena_mat, arena_ground] = arena_looks.as_ref().map_or([None, None], |l| [l.1[0].as_ref(), l.1[1].as_ref()]);
+        if lit.active() {
+            arena_mat.into_iter().chain(arena_ground).for_each(|m| lit.apply(m));
+        }
+        let ground_mat = &arena_ground.filter(|_| minigames::arena::active()).or(ground_mat.as_ref());
         // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
         let sky_dome = build_sky(cam.position, &cur_pal);
         let draw_sky = || {
@@ -18532,7 +18550,7 @@ async fn main() {
             1.0 / ground_tile_m(&cur_pal.world).max(1.0)
         };
         let (boom_at, boom_col) = explosions.light(cam.position, set_night, boom::prefs().soft);
-        for (m, tag) in [(&old_looks.fog, 0.0), (fog_mat, 0.0), (wall_mat, 0.0), (ground_mat, terrain_tag)] {
+        for (m, tag) in [(old_looks.fog.as_ref(), 0.0), (fog_mat.as_ref(), 0.0), (wall_mat.as_ref(), 0.0), (*ground_mat, terrain_tag), (arena_mat, games.site().map_or(0.0, |s| s.at.at[1]))] {
             let Some(m) = m else { continue };
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
@@ -18555,7 +18573,7 @@ async fn main() {
         if lit.wants_mirror() && scatter.is_some() && obstacle_mesh.is_some() {
             let eye = active_pad().0 + Vec3::Y * 5.0;
             lit.start_mirror();
-            for m in [fog_mat, wall_mat, ground_mat, foliage_mat].into_iter().flatten() {
+            for m in [fog_mat.as_ref(), wall_mat.as_ref(), *ground_mat, foliage_mat.as_ref()].into_iter().flatten() {
                 m.set_uniform("CamPos", eye);
                 lit.apply(m);
             }
@@ -18607,10 +18625,10 @@ async fn main() {
             set_camera(&cam);
             lit.end_mirror();
             lit.bind();
-            for m in [fog_mat, wall_mat, ground_mat, foliage_mat].into_iter().flatten() {
+            for m in [fog_mat.as_ref(), wall_mat.as_ref(), *ground_mat, foliage_mat.as_ref()].into_iter().flatten() {
                 m.set_uniform("CamPos", cam.position);
             }
-            looks.all().for_each(|m| lit.apply(m));
+            looks.all().chain(arena_mat).chain(arena_ground).for_each(|m| lit.apply(m));
         }
 
         // ---- world ----
@@ -18622,7 +18640,6 @@ async fn main() {
         rocks.draw_visible(sees);
         cliffs.draw_visible(sees);
         let mut scenery: Vec<&StaticMesh> = bldg_meshes.iter().collect();
-        scenery.extend(games.site().iter().flat_map(|s| &s.meshes));
         if let Some(ol) = &outer_lods {
             for q in (0..4).filter(|&q| frustum.sees(ol.quad_centers[q], 3200.0)) {
                 if ol.quad_centers[q].distance(cam.position) < 3400.0 * vdist_mult {
@@ -18637,6 +18654,9 @@ async fn main() {
             gl_use_material(m);
             for m in &scenery {
                 m.draw_part(true, sees);
+            }
+            if let Some(s) = games.site() {
+                s.draw(false, sees);
             }
             gl_use_default_material();
         }
@@ -18757,6 +18777,12 @@ async fn main() {
         }
         for m in &scenery {
             m.draw_part(true, sees);
+        }
+        if let Some(s) = games.site() {
+            if let Some(m) = arena_mat {
+                gl_use_material(m);
+            }
+            s.draw(true, sees);
         }
         let ground_ctx = nature::GroundCtx {
             pal: &cur_pal,
@@ -19998,12 +20024,38 @@ async fn main() {
         }
         if let Some(mp) = &mp_client {
             if !menu {
-                mp.draw_tags(cam.matrix(), cam.position, drone.pos);
+                if games.site().is_some() {
+                    // tiers as in the `show_w` lines around here
+                    let tier = [2, 1, 1, 0, 0, 0, 2, 1, 2, 2];
+                    let osd = (0..10).filter(|&i| show_w(i, tier[i])).map(|i| {
+                        let (x, y, w, h) = osd_widget_box(i, sw, sh, &osd_layout);
+                        // an aeroplane has its climb rate below its speed
+                        let (left, more) = if i == 3 && is_wing(set_drone_class) { (40.0, 24.0) } else { (4.0, 0.0) };
+                        Rect::new(x - left, y - 24.0, w + left + 4.0, h + more)
+                    });
+                    let map = set_minimap.then(|| if touch::sticks() { (touch::map_at(), touch::map_size()) } else { (vec2(sw - 196.0, sh - 196.0), 180.0) });
+                    let osd = osd.chain(map.map(|(at, sz)| Rect::new(at.x - 4.0, at.y - 4.0, sz + 8.0, sz + 8.0)));
+                    let mut taken: Vec<Rect> = osd.collect();
+                    // the two sticks at the bottom, see below
+                    if set_sticks && !touch::sticks() {
+                        taken.push(Rect::new(sw * 0.5 - 89.0, sh - 124.0, 178.0, 82.0));
+                    }
+                    // DISARMED and how to take off
+                    if !armed {
+                        taken.push(Rect::new(sw * 0.5 - 220.0, sh * 0.42 - 28.0, 440.0, 68.0));
+                    }
+                    // countdown and notices
+                    if mp_notice_t > 0.0 || go_flash > 0.0 || countdown > 0.0 {
+                        taken.push(Rect::new(sw * 0.5 - 200.0, sh * 0.5 + 14.0, 400.0, 52.0));
+                    }
+                    games.draw_hud(mp, &cam, &drone, fpv_view, taken);
+                } else {
+                    mp.draw_tags(cam.matrix(), cam.position, drone.pos, None);
+                }
                 mp.draw_hud(gates.len());
                 if mp_mode == 3 {
                     pvp.draw_hud(mp, &cam, &drone, &key_name(key_from_code(binds.fire)));
                 }
-                games.draw_hud(mp, &cam, &drone, fpv_view);
                 if mp_mode == 2 {
                     sentries.draw_hud(&pvp, &cam, &drone);
                 }
@@ -20040,7 +20092,7 @@ async fn main() {
                 hud_text(
                     note,
                     (sw - nw) * 0.5,
-                    sh * 0.34,
+                    if games.site().is_some() { sh * 0.5 + 40.0 } else { sh * 0.34 },
                     22.0,
                     Color::new(1.0, 0.45, 0.25, (mp_notice_t / 0.5).clamp(0.0, 1.0)),
                 );
@@ -20493,12 +20545,14 @@ async fn main() {
                 Color::new(0.95, 0.3, 0.25, 1.0),
             );
         }
+        // in the mini games below the middle, not over DISARMED
+        let count_y = screen_height() / 2.0 + if games.site().is_some() { 62.0 } else { -40.0 };
         if countdown > 0.0 && !mp_hold {
             let n = countdown.ceil() as i32;
             hud_text(
                 &format!("{}", n),
                 screen_width() / 2.0 - 12.0,
-                screen_height() / 2.0 - 40.0,
+                count_y,
                 64.0,
                 WHITE,
             );
@@ -20511,7 +20565,7 @@ async fn main() {
             hud_text(
                 "GO",
                 screen_width() / 2.0 - 26.0,
-                screen_height() / 2.0 - 40.0,
+                count_y,
                 64.0,
                 Color::new(0.45, 1.0, 0.6, 1.0),
             );

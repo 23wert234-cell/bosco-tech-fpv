@@ -424,44 +424,54 @@ impl MiniGames {
 
     // ---- HUD ----
 
-    pub fn draw_hud(&self, mp: &NetClient, cam: &Camera3D, d: &Drone, fpv: bool) {
-        let Some(a) = self.site.as_ref().map(|s| s.at).filter(|a| mp.mini_game() == Some(a.game)) else { return };
+    /// Names of the pilots, scores and rules. `osd`: what the flight display
+    /// takes, which stays free.
+    pub fn draw_hud(&self, mp: &NetClient, cam: &Camera3D, d: &Drone, fpv: bool, osd: Vec<Rect>) {
+        let Some(a) = self.site.as_ref().map(|s| s.at).filter(|a| mp.mini_game() == Some(a.game)) else {
+            return mp.draw_tags(cam.matrix(), cam.position, d.pos, None);
+        };
         let (w, h) = (screen_width(), screen_height());
         let side = self.side.unwrap_or(0) as usize;
         let me: Vec3 = a.local(d.pos.into()).into();
-        let hud = Hud { view: cam.matrix() * self.stage.m, w, h, me };
-        self.scoreboard(mp, a.game);
+        let mut room = Room::new(w, h, osd, self.scoreboard(mp, a.game), !d.armed);
+        let mut taken = room.taken.clone();
+        mp.draw_tags(cam.matrix(), cam.position, d.pos, Some(&mut taken));
+        let hud = Hud { view: cam.matrix() * self.stage.m, w, h, me, taken };
         match a.game {
             RIBBON => self.ribbons.hud(&hud, mp.id),
-            BALL => self.ball.hud(&hud, a.pitch().unwrap(), side % 2),
+            BALL => room.taken.push(self.ball.hud(&hud, a.pitch().unwrap(), side % 2)),
             GOATS => self.herd.hud(&hud, a.pens().unwrap(), side as u8 % PENS),
             _ => self.film.hud(&hud, a, d, cam, fpv),
         }
         if a.game != BALL && me.with_y(0.0).length() > a.r + 8.0 {
             hud.pointer(vec3(0.0, 4.0, 0.0), "BACK TO THE GAME", AMBER);
         }
+        let wide = |t: &str, size: f32| measure_text(t, None, size as u16, 1.0).width;
         if self.help > 0.0 {
-            let k = self.help.min(1.0);
-            let y = (h * 0.175).max(80.0);
-            hud.center(NAMES[a.game as usize], y, 26.0, geo::fade(GREEN, k));
-            hud.center(HELP[a.game as usize][0], y + 26.0, 21.0, geo::fade(WHITE, k));
-            hud.center(HELP[a.game as usize][1], y + 47.0, 16.0, geo::fade(GREY, k));
+            for l in room.rules(a.game as usize, touch::device(), wide) {
+                hud_text(&l.text, l.at.x, l.at.y, l.size, geo::fade([GREEN, WHITE, GREY][l.kind], self.help.min(1.0)));
+            }
         }
         let (t, col, left) = &self.stage.note;
         if *left > 0.0 {
-            hud.center(t, h * 0.30, 30.0, geo::fade(*col, left.min(1.0)));
+            for l in room.place(&[(t.clone(), 30.0, 0)], h * 0.24, wide).unwrap_or_default() {
+                hud_text(&l.text, l.at.x, l.at.y, l.size, geo::fade(*col, left.min(1.0)));
+            }
         }
     }
 
-    fn scoreboard(&self, mp: &NetClient, game: u8) {
+    /// Returns the place it takes.
+    fn scoreboard(&self, mp: &NetClient, game: u8) -> Rect {
         let mut y = 152.0;
+        // over the buttons of a phone there is less room
+        let shown = if touch::sticks() { 3 } else { 6 };
         hud_text(NAMES[game as usize], 16.0, y, 20.0, GREEN);
         let best = ["BEST SERIES", "GOALS", "BEST DRIVE", "BEST TAKE", "BEST TAKE"][game as usize];
         y += 17.0;
         hud_text(&format!("POINTS  ·  {best}"), 16.0, y, 13.0, GREY);
         for (i, t) in mp.mini.scores.iter().enumerate() {
-            // the first six and always oneself
-            if i >= 6 && t.id != mp.id {
+            // the first ones and always oneself
+            if i >= shown && t.id != mp.id {
                 continue;
             }
             y += 19.0;
@@ -475,8 +485,10 @@ impl MiniGames {
         let need = mp.votes_needed();
         for (g, n) in mp.mini.votes.iter().enumerate().filter(|v| *v.1 > 0 && v.0 < GAMES) {
             y += 21.0;
-            hud_text(&format!("VOTE: {}  {n}/{need}  ·  [TAB] + [{}]", NAMES[g], g + 1), 16.0, y, 15.0, AMBER);
+            hud_text(&format!("VOTE: {}  {n}/{need}{}", NAMES[g], if touch::on() { "  ·  LIST".into() } else { format!("  ·  [TAB] + [{}]", g + 1) }), 16.0, y, 15.0, AMBER);
         }
+        // with the line of the server above it
+        Rect::new(10.0, 108.0, 345.0, y - 100.0)
     }
 }
 
@@ -507,14 +519,107 @@ pub fn put(d: &mut Drone, a: &Arena, side: u8, first: u32, others: &[Vec3], terr
 }
 
 /// For drawing over the picture; points are in the arena's coordinates.
+/// What is free in the upper middle of the picture.
+struct Room {
+    w: f32,
+    h: f32,
+    taken: Vec<Rect>,
+}
+
+/// A line of text with its place.
+#[derive(Clone, Debug)]
+struct Line {
+    text: String,
+    size: f32,
+    kind: usize,
+    at: Vec2,
+}
+
+impl Room {
+    fn new(w: f32, h: f32, mut taken: Vec<Rect>, scores: Rect, disarmed: bool) -> Room {
+        taken.push(scores);
+        // the compass
+        taken.push(Rect::new(w * 0.5 - 210.0, 0.0, 420.0, 34.0));
+        // how to arm
+        if disarmed {
+            taken.push(Rect::new(w * 0.5 - 220.0, h * 0.29 - 24.0, 440.0, 32.0));
+        }
+        Room { w, h, taken }
+    }
+
+    /// Lines under each other in the middle, as high up as there is room
+    /// from `top` on, a little smaller if need be. The place is taken then.
+    fn place(&mut self, lines: &[(String, f32, usize)], top: f32, wide: impl Fn(&str, f32) -> f32) -> Option<Vec<Line>> {
+        for k in [1.0f32, 0.92, 0.85, 0.78] {
+            let sizes: Vec<f32> = lines.iter().map(|l| (l.1 * k).round()).collect();
+            let w = lines.iter().zip(&sizes).map(|(l, s)| wide(&l.0, *s)).fold(0.0, f32::max) + 14.0;
+            let high = sizes.iter().sum::<f32>() * 1.12 + 6.0;
+            let mut y = top;
+            // DISARMED stands at 0.42
+            while y + high < self.h * 0.42 - 30.0 {
+                let r = Rect::new((self.w - w) * 0.5, y, w, high);
+                if !self.taken.iter().any(|t| t.overlaps(&r)) {
+                    self.taken.push(r);
+                    let mut base = y;
+                    return Some(lines.iter().zip(sizes).map(|(l, size)| {
+                        base += size * 1.12;
+                        Line { text: l.0.clone(), size, kind: l.2, at: vec2((self.w - wide(&l.0, size)) * 0.5, base) }
+                    }).collect());
+                }
+                y += 3.0;
+            }
+        }
+        None
+    }
+
+    /// The name of the game and what to do in it. `large` for a phone, whose
+    /// screen is small and shows all of it smaller.
+    fn rules(&mut self, game: usize, large: bool, wide: impl Fn(&str, f32) -> f32 + Copy) -> Vec<Line> {
+        let [a, b] = HELP[game];
+        let (sa, sb) = if large { (23.0, 20.0) } else { (21.0, 16.0) };
+        let name = vec![(NAMES[game].to_string(), 26.0, 0)];
+        let whole = |t: &str, size: f32, kind: usize| vec![(t.to_string(), size, kind)];
+        let first = whole(a, sa, 1);
+        let second = whole(b, sb, 2);
+        let halves: Vec<_> = b.split("  ·  ").map(|t| (t.to_string(), sb, 2)).collect();
+        // in two lines, about as long as each other
+        let mid = a.match_indices(' ').map(|m| m.0).min_by_key(|m| m.abs_diff(a.len() / 2)).unwrap_or(0);
+        let broken = [whole(&a[..mid], sa, 1), whole(a[mid..].trim(), sa, 1)].concat();
+        for lines in [
+            [&name[..], &first, &second].concat(),
+            [&name[..], &first, &halves].concat(),
+            [&name[..], &broken, &halves].concat(),
+            [&first[..], &second].concat(),
+            [&first[..], &halves].concat(),
+            [&broken[..], &halves].concat(),
+        ] {
+            if let Some(l) = self.place(&lines, 36.0, wide) {
+                return l;
+            }
+        }
+        // each where there is a gap for it
+        let mut all = Vec::new();
+        for ways in [[first, broken], [second, halves]] {
+            all.extend(ways.iter().find_map(|w| self.place(w, 36.0, wide)).unwrap_or_default());
+        }
+        all
+    }
+}
+
 pub struct Hud {
     view: Mat4,
     w: f32,
     h: f32,
     me: Vec3,
+    /// the flight display and the scores
+    taken: Vec<Rect>,
 }
 
 impl Hud {
+    fn free(&self, r: Rect) -> bool {
+        !self.taken.iter().any(|t| t.overlaps(&r))
+    }
+
     fn center(&self, t: &str, y: f32, size: f32, col: Color) {
         let tw = measure_text(t, None, size as u16, 1.0).width;
         hud_text(t, (self.w - tw) * 0.5, y, size, col);
@@ -533,7 +638,10 @@ impl Hud {
         let tw = measure_text(&text, None, 15, 1.0).width;
         if let Some(s) = self.spot(p) {
             draw_triangle(s + vec2(-7.0, -16.0), s + vec2(7.0, -16.0), s + vec2(0.0, -5.0), col);
-            hud_text(&text, (s.x - tw * 0.5).clamp(6.0, self.w - tw - 6.0), s.y - 22.0, 15.0, col);
+            let x = (s.x - tw * 0.5).clamp(6.0, self.w - tw - 6.0);
+            if self.free(Rect::new(x, s.y - 35.0, tw, 15.0)) {
+                hud_text(&text, x, s.y - 22.0, 15.0, col);
+            }
             return;
         }
         let c = self.view * p.extend(1.0);
@@ -541,7 +649,15 @@ impl Hud {
         let v = vec2(c.x / k * self.w, -c.y / k * self.h).normalize_or(Vec2::Y);
         // inside the texts at the edges
         let half = vec2(self.w * 0.5 - 70.0, self.h * 0.5 - 96.0);
-        let at = vec2(self.w, self.h) * 0.5 + v * (half.x / v.x.abs().max(1e-4)).min(half.y / v.y.abs().max(1e-4));
+        let mut at = vec2(self.w, self.h) * 0.5 + v * (half.x / v.x.abs().max(1e-4)).min(half.y / v.y.abs().max(1e-4));
+        // further in where the flight display is
+        for _ in 0..24 {
+            let t = at - v * 18.0;
+            if self.free(Rect::new(t.x - tw * 0.5, t.y - 8.0, tw, 15.0)) && self.free(Rect::new(at.x - 14.0, at.y - 14.0, 28.0, 28.0)) {
+                break;
+            }
+            at -= v * 10.0;
+        }
         draw_triangle(at + v * 18.0, at + v.perp() * 11.0, at - v.perp() * 11.0, col);
         let t = at - v * 18.0;
         hud_text(&text, (t.x - tw * 0.5).clamp(6.0, self.w - tw - 6.0), t.y + 5.0, 15.0, col);
