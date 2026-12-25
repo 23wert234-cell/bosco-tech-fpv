@@ -1,6 +1,8 @@
 /target
 /server/target
 /controller.json
+/graphics_card.json
+/update-state.json
 ghost_*.json
 leaderboard.json
 /data/photos/
@@ -10,3 +12,4 @@ leaderboard.json
 /dist
 /server/target/
 __pycache__/
+/benchmark.txt

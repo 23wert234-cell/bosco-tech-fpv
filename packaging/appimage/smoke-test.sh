@@ -15,3 +15,7 @@ if [ "$status" -ne 124 ] || [ "$frames" -lt 5 ]; then
     grep -v '^stats frame' "$LOG" | tail -40
     exit 1
 fi
+if grep 'look: no prop' "$LOG" | sort -u | grep .; then
+    echo "files are missing in the package"
+    exit 1
+fi

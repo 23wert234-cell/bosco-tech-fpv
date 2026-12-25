@@ -45,8 +45,6 @@ pub fn biome(world: &str) -> Biome {
     // mineral-rich quarry water
     let turquoise = [0.09, 0.36, 0.40];
     match world {
-        "QuarryValley" => b(0.34, 0.34, olive, straw, 0.60, 0.05, 220, 60, 62.0, turquoise),
-        "AlpineRide" => b(0.95, 0.40, meadow, straw, 0.18, 0.30, 260, 200, 70.0, [0.06, 0.24, 0.32]),
         "DesertLostTemple" => b(0.10, 0.36, olive, [0.66, 0.54, 0.30], 0.85, 0.0, 200, 30, 42.0, [0.07, 0.29, 0.33]),
         // straw poking through the snow; its lakes would be frozen over
         "WinterMood" => b(0.10, 0.34, [0.52, 0.47, 0.34], [0.62, 0.57, 0.44], 0.7, 0.0, 120, 200, 0.0, pond),
@@ -55,25 +53,24 @@ pub fn biome(world: &str) -> Biome {
         // mown turf
         "Stadium" => b(1.0, 0.17, meadow, [0.40, 0.46, 0.18], 0.15, 0.04, 90, 110, 48.0, pond),
         "Alizol" => b(0.92, 0.34, meadow, straw, 0.25, 0.22, 240, 160, 60.0, pond),
-        "Bardwell" => b(0.98, 0.44, meadow, straw, 0.28, 0.25, 320, 120, 55.0, pond),
         "CementFactory" => b(0.14, 0.32, olive, straw, 0.65, 0.02, 120, 50, 46.0, turquoise),
-        // Mediterranean garrigue
-        "Luminy" => b(0.42, 0.34, olive, straw, 0.60, 0.12, 380, 120, 40.0, [0.06, 0.27, 0.34]),
         // derelict and overgrown
         "MegaBando" => b(0.95, 0.55, lush, straw, 0.30, 0.15, 420, 160, 55.0, pond),
-        "Rudersdorf" => b(0.40, 0.38, olive, straw, 0.50, 0.08, 240, 110, 55.0, turquoise),
         "ChinaRace" => b(0.92, 0.28, lush, straw, 0.15, 0.10, 220, 100, 55.0, pond),
         "IronMine" => b(0.20, 0.38, olive, straw, 0.60, 0.02, 200, 80, 50.0, [0.20, 0.20, 0.33]),
-        "61RA" => b(0.92, 0.36, meadow, straw, 0.25, 0.15, 220, 160, 50.0, pond),
-        "Paris" => b(0.16, 0.24, meadow, straw, 0.30, 0.05, 160, 90, 55.0, pond),
-        "Disney" => b(0.70, 0.24, meadow, straw, 0.15, 0.20, 180, 110, 42.0, pond),
-        "Festival" => b(0.92, 0.36, meadow, straw, 0.30, 0.20, 220, 140, 50.0, pond),
         "SpecialBeef" => b(0.96, 0.44, meadow, straw, 0.25, 0.18, 240, 120, 60.0, pond),
-        "OderTwins" => b(0.45, 0.40, meadow, straw, 0.45, 0.10, 260, 150, 75.0, pond),
         // the sea and the rivers are already there
         places::LANDWASSER => b(0.96, 0.44, lush, straw, 0.16, 0.30, 380, 0, 0.0, pond),
         places::ETRETAT => b(0.97, 0.42, meadow, straw, 0.34, 0.16, 260, 0, 0.0, [0.07, 0.27, 0.31]),
+        places::ODER => b(0.95, 0.36, lush, straw, 0.42, 0.12, 300, 0, 0.0, [0.09, 0.20, 0.18]),
+        places::RUDERSDORF => b(0.94, 0.44, lush, straw, 0.42, 0.14, 300, 0, 0.0, [0.10, 0.20, 0.17]),
         places::PETRA => b(0.12, 0.34, olive, [0.66, 0.54, 0.30], 0.85, 0.02, 200, 0, 0.0, pond),
+        places::QUARRY => b(0.80, 0.40, olive, straw, 0.55, 0.14, 300, 0, 0.0, turquoise),
+        places::PALOS_VERDES => b(0.92, 0.26, [0.195, 0.225, 0.110], [0.46, 0.40, 0.24], 0.50, 0.03, 70, 0, 0.0, [0.05, 0.22, 0.30]),
+        places::SANTA_MONICA => b(0.90, 0.14, lush, straw, 0.44, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.20]),
+        places::ALPINE => b(0.98, 0.40, lush, straw, 0.14, 0.15, 260, 0, 0.0, turquoise),
+        places::PARIS => b(0.92, 0.15, lush, straw, 0.26, 0.05, 160, 0, 0.0, [0.09, 0.23, 0.15]),
+        places::CAMPUS => b(0.80, 0.16, meadow, straw, 0.42, 0.04, 220, 0, 0.0, pond),
         "Fjordland" => b(0.98, 0.42, lush, straw, 0.12, 0.15, 260, 110, 0.0, [0.05, 0.21, 0.28]),
         _ => b(0.6, 0.34, meadow, straw, 0.3, 0.1, 200, 60, 50.0, pond),
     }
@@ -518,21 +515,42 @@ fn paint_impostor(sp: Species) -> Vec<[f32; 4]> {
             for s in [-1.0f32, 1.0] {
                 c.stroke(vec2(128.0, 176.0), vec2(128.0 + s * 52.0, 104.0), 8.0, 3.0, bark);
             }
-            let lobes = [(128.0, 78.0, 66.0), (76.0, 106.0, 50.0), (180.0, 104.0, 52.0), (104.0, 58.0, 46.0), (158.0, 60.0, 46.0), (128.0, 122.0, 58.0)];
+            // ragged clumps, each bright on top and dark below
+            let lobes = [(150.0, 150.0, 34.0), (92.0, 148.0, 32.0), (52.0, 124.0, 32.0), (204.0, 120.0, 34.0), (126.0, 118.0, 44.0), (84.0, 88.0, 40.0), (176.0, 80.0, 40.0), (120.0, 46.0, 34.0), (150.0, 54.0, 28.0)];
             let mut spots = Vec::new();
-            for i in 0..1700 {
-                let (lx, ly, lr) = lobes[i % lobes.len()];
-                let (a, d) = (r.f() * std::f32::consts::TAU, r.f().sqrt());
-                spots.push((vec2(lx + a.cos() * d * lr, ly + a.sin() * d * lr), a, (ly + a.sin() * d * lr - ly) / lr));
+            for i in 0..1900 {
+                let (lx, ly, lr) = lobes[i * lobes.len() / 1900];
+                let (a, d) = (r.f() * std::f32::consts::TAU, r.f().sqrt() * r.range(0.8, 1.12));
+                spots.push((vec2(lx + a.cos() * d * lr, ly + a.sin() * d * lr * 0.86), a, a.sin() * d));
             }
             for (p, a, lift) in spots {
-                let k = (0.62 - 0.22 * lift + 0.16 * (1.0 - p.y / 180.0)) * r.range(0.72, 1.18);
+                let k = (0.60 - 0.27 * lift + 0.14 * (1.0 - p.y / 180.0)) * r.range(0.70, 1.18);
                 let tone = leaf_tone(&mut r, k);
                 c.leaf(p.x, p.y, a, r.range(7.0, 12.0), 6.0, tone);
             }
         }
     }
     c.finish()
+}
+
+/// Short grass, in cards of any width: the upper half is mown, the lower one
+/// left alone. It repeats sideways, twice as wide as high.
+pub fn lawn_image() -> Image {
+    let mut c = Canvas::new();
+    let mut r = Rng::new(59);
+    for (foot, blades) in [(123.0, 46), (251.0, 34)] {
+        let mown = foot < 200.0;
+        for i in 0..blades {
+            let x = 8.0 + 240.0 * (i as f32 * 0.618).fract();
+            let h = if mown { r.range(84.0, 114.0) } else { r.range(38.0, 116.0) };
+            let lean = if mown { r.range(-20.0, 20.0) } else { r.range(-52.0, 52.0) };
+            let k = r.range(0.74, 1.12);
+            let tip = vec2((x + lean).clamp(7.0, 249.0), foot - h);
+            c.blade(vec2(x, foot), tip, r.range(-7.0, 7.0), r.range(5.5, 8.0), [0.44 * k, 0.48 * k, 0.40 * k], [0.98 * k, 1.0 * k, 0.86 * k]);
+        }
+    }
+    let bytes = c.finish().iter().flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)).collect();
+    Image { bytes, width: CELL as u16, height: CELL as u16 }
 }
 
 /// The whole atlas as RGBA8.
@@ -584,6 +602,14 @@ pub struct Geo {
 impl Geo {
     pub fn upload(&self, tex: &Texture2D) -> Option<StaticRanges> {
         (!self.i.is_empty()).then(|| StaticRanges::new(&self.v, &self.i, Some(tex.clone())))
+    }
+
+    /// Cards only, in meshes small enough for 16 bits.
+    pub fn meshes(&self) -> Vec<Mesh> {
+        self.v
+            .chunks(60_000)
+            .map(|v| Mesh { vertices: v.to_vec(), indices: self.i[..v.len() / 4 * 6].iter().map(|&i| i as u16).collect(), texture: None })
+            .collect()
     }
 }
 
@@ -657,6 +683,54 @@ impl Geo {
         }
     }
 
+    /// A trunk or branch through `path`: grown, so it wavers a little, and with
+    /// `foot` it spreads into roots there. As it was drawn, unless `fine`.
+    fn limb(&mut self, path: &[(Vec3, f32)], sides: usize, tint: [f32; 3], sway: f32, foot: Option<f32>, detail: bool) {
+        if !fine() || !detail {
+            return self.tube(path, sides, CELL_BARK, tint, sway);
+        }
+        let s = path[0].0;
+        let mut line: Vec<(Vec3, f32)> = Vec::new();
+        for k in 0..path.len() - 1 {
+            let at = |i: isize| path[(k as isize + i).clamp(0, path.len() as isize - 1) as usize];
+            let (a, b, c, d) = (at(-1), at(0), at(1), at(2));
+            let n = if b.0.distance(c.0) > 6.0 * b.1 { 3 } else { 1 };
+            for i in 0..n {
+                let t = i as f32 / n as f32;
+                let q = (b.0 * 2.0 + (c.0 - a.0) * t + (a.0 * 2.0 - b.0 * 5.0 + c.0 * 4.0 - d.0) * t * t + (b.0 * 3.0 - a.0 - c.0 * 3.0 + d.0) * t * t * t) * 0.5;
+                let r = b.1 + (c.1 - b.1) * t;
+                let j = (k * 3 + i) as f32;
+                let off = Vec3::new(vn_hash(s.x + j, s.z, 1.7) - 0.5, 0.0, vn_hash(s.x, s.z + j, 4.1) - 0.5);
+                line.push((q + if i > 0 { off * b.1.max(0.04) * 1.3 } else { Vec3::ZERO }, r * (0.94 + 0.12 * vn_hash(s.z, j, s.x))));
+            }
+        }
+        line.push(path[path.len() - 1]);
+        let first = self.v.len();
+        let sides = if foot.is_some() { sides + 3 } else { sides };
+        self.tube(&line, sides, CELL_BARK, tint, sway);
+        if let Some(y) = foot {
+            let w = path[1].1;
+            for (i, v) in self.v[first..].iter_mut().enumerate() {
+                let c = line[i / (sides + 1)].0;
+                let low = (1.0 - (v.position.y - y) / (w * 3.2)).clamp(0.0, 1.0);
+                let a = (i % (sides + 1)) as f32 / sides as f32 * std::f32::consts::TAU;
+                let k = 1.0 + low * low * low * (0.16 + 0.26 * (a * 4.0 + s.x).cos());
+                v.position = c + (v.position - c) * k;
+            }
+        }
+    }
+
+    /// A card of leaves; at the edge of a crown two small ones that cross, for
+    /// one large one looks like a sheet of paper there.
+    fn spray(&mut self, c: Vec3, u: Vec3, v: Vec3, cell: (u32, u32), col: Color, n: Vec3, edge: bool) {
+        if !fine() || !edge {
+            return self.card(c, u, v, cell, col, n);
+        }
+        let out = u.cross(v).normalize_or(Vec3::Y) * u.length();
+        self.card(c, u * 0.62, v * 0.62, cell, col, n);
+        self.card(c, out * 0.60, v * 0.60, cell, col, n);
+    }
+
     /// leaf or bough that starts at `root` and bends down along its length
     fn bough(&mut self, root: Vec3, dir: Vec3, len: f32, half_w: f32, droop: f32, roll: f32, segs: usize, cell: (u32, u32), lo: [f32; 3], hi: [f32; 3], sway: f32) {
         let (u0, v0, u1, v1) = cell_uv(cell);
@@ -682,6 +756,14 @@ impl Geo {
 
 // ---- trees ----
 
+/// Trees with bent, flared limbs and smaller leaves at the edge of the crown,
+/// for the light of light.rs. What stops a drone is the same either way.
+pub static FINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn fine() -> bool {
+    FINE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Leaf cards per tree and how far the modelled trees reach, per quality tier.
 const TREE_CARDS: [usize; 4] = [34, 58, 92, 150];
 const TREE_NEAR: [f32; 4] = [45.0, 85.0, 130.0, 200.0];
@@ -693,18 +775,158 @@ const SHADOW_DIST: [f32; 4] = [0.0, 110.0, 200.0, 320.0];
 fn leaf_color(sp: Species, pal: &Palette, h1: f32, h2: f32, age: f32) -> [f32; 3] {
     let base = match sp {
         Species::Pine if pal.snow => [0.30, 0.42, 0.34],
-        Species::Pine => [0.20, 0.33, 0.17],
+        Species::Pine => [0.165, 0.255, 0.150],
         Species::Palm => [0.36, 0.47, 0.18],
         _ if pal.snow => [0.80, 0.84, 0.86],
         _ => match pal.kind {
             WorldKind::Desert => [0.46, 0.48, 0.24],
-            _ => [0.34, 0.46, 0.17],
+            _ => {
+                // oak, beech, ash, birch
+                let kinds = [[0.235, 0.315, 0.125], [0.27, 0.375, 0.145], [0.255, 0.33, 0.175], [0.345, 0.41, 0.175]];
+                kinds[(h2 * 3.99) as usize]
+            }
         },
     };
     // young trees are fresher, old ones deeper; a few lean toward yellow
     let k = 1.14 - 0.26 * age + (h1 - 0.5) * 0.18;
-    let warm = if h2 > 0.86 && !pal.snow { 0.12 } else { (h2 - 0.5) * 0.06 };
+    let warm = if h2 > 0.95 && !pal.snow { 0.10 } else { (h2 - 0.5) * 0.06 };
     [base[0] * k + warm, base[1] * k + warm * 0.4, base[2] * k]
+}
+
+/// -0.5..0.5 beside the crown's own dice, which must keep their order.
+fn rng_free(p: Vec3, k: usize, i: usize) -> f32 {
+    vn_hash(p.x + k as f32 * 1.7, p.z + i as f32 * 3.3, 2.9) - 0.5
+}
+
+/// A high crown like a fan on many stems that part near the ground, with gaps
+/// one sees the sky through: `h` high, `wide` from the middle to the edge.
+fn fan_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: usize, detail: bool) {
+    let mut rng = Rng::new((p.x * 91.7) as i32 as u32 ^ ((p.z * 57.3) as i32 as u32).rotate_left(16));
+    let bark = [0.62, 0.55, 0.48];
+    // the same number near and far, or the leaves of the missing ones would float
+    let stems = 11;
+    let w = h * 0.012;
+    let mut lobes = Vec::new();
+    for k in 0..stems {
+        let a = k as f32 * 2.39996;
+        // the ones in the middle go up, the outer ones lean out and stay lower
+        let out = ((k as f32 + 0.6) / stems as f32).sqrt();
+        let d = Vec3::new(a.cos(), 0.0, a.sin());
+        let tip = p + d * wide * 0.80 * out + Vec3::Y * h * (0.93 - 0.36 * out.powi(3)) * rng.range(0.95, 1.0);
+        let low = p + d * h * 0.02 + Vec3::Y * h * 0.10;
+        let mid = p + d * wide * 0.42 * out + Vec3::Y * h * 0.42;
+        let way = Vec3::new(rng_free(p, k, 1), 0.0, rng_free(p, k, 2)) * wide * 0.10;
+        let bent = |q: Vec3, s: f32| if fine() { q + way * s } else { q };
+        g.limb(&[(p - Vec3::Y * 0.5, w * 1.5), (low, w), (bent(mid, 1.0), w * 0.62), (bent(mid.lerp(tip, 0.55), -0.5), w * 0.34), (tip, w * 0.08)], if detail { 5 } else { 3 }, bark, 0.06, None, true);
+        for t in [0.30, 0.62, 0.95] {
+            let side = Vec3::new(rng.f() - 0.5, 0.25 * (rng.f() - 0.5), rng.f() - 0.5) * wide * 0.32;
+            let c = mid.lerp(tip, t) + side + d * wide * 0.10 * out;
+            if detail {
+                g.tube(&[(mid.lerp(tip, t * 0.7), w * 0.26), (c, w * 0.06)], 3, CELL_BARK, bark, 0.10);
+            }
+            lobes.push((c, wide * rng.range(0.19, 0.30)));
+        }
+    }
+    if fine() {
+        // the stems part above one short foot
+        g.limb(&[(p - Vec3::Y * 0.5, w * 3.6), (p + Vec3::Y * h * 0.03, w * 3.0), (p + Vec3::Y * h * 0.10, w * 2.7), (p + Vec3::Y * h * 0.17, w * 1.6)], 7, bark, 0.0, Some(p.y), true);
+    }
+    let heart = p + Vec3::Y * h * 0.58;
+    let size = wide * 0.150 * (240.0 / cards.max(1) as f32).powf(0.42).min(1.7);
+    for k in 0..cards {
+        let (c, lr) = lobes[k % lobes.len()];
+        let dir = Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5).normalize_or(Vec3::Y);
+        let at = c + dir * lr * rng.range(0.25, 0.80);
+        let face = (dir + Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 1.3).normalize_or(Vec3::Y);
+        let u = face.cross(if face.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+        let v = u.cross(face);
+        let n = ((at - heart).normalize_or(Vec3::Y) + Vec3::Y * 0.35).normalize();
+        let up = ((at.y - p.y) / h).clamp(0.0, 1.0);
+        let col = leaf.map(|c| c * (0.52 + 0.52 * up) * rng.range(0.86, 1.16));
+        let sz = size * rng.range(0.75, 1.2);
+        let edge = ((at - heart) / Vec3::new(wide * 0.9, h * 0.40, wide * 0.9)).length() > 0.72;
+        g.spray(at, u * sz, v * sz, if k % 2 == 0 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.50), n, edge);
+    }
+}
+
+/// Twigs over one face of a clipped hedge, close enough to hide it.
+pub fn twigs(g: &mut Geo, q: [Vec3; 3], out: Vec3, area: f32, col: [f32; 3]) {
+    const EACH: f32 = 0.040;
+    let mut r = Rng::new((q[0].x * 331.7) as i32 as u32 ^ ((q[1].z * 157.3) as i32 as u32).rotate_left(11) ^ ((q[2].y * 911.0) as i32 as u32).rotate_left(21));
+    let n = (area / EACH + r.f()) as usize;
+    for _ in 0..n {
+        let (a, b) = (r.f().sqrt(), r.f());
+        let at = q[0] * (1.0 - a) + (q[1] * (1.0 - b) + q[2] * b) * a;
+        let dir = (out + Vec3::new(r.f() - 0.5, r.f() - 0.5, r.f() - 0.5) * 1.1).normalize_or(Vec3::Y);
+        let u = dir.cross(Vec3::new(r.f() - 0.5, 1.0, r.f() - 0.5)).normalize_or(Vec3::X);
+        let (s, c) = (r.f() * std::f32::consts::TAU).sin_cos();
+        let w = u.cross(dir);
+        let (u, w) = (u * c + w * s, w * c - u * s);
+        let size = r.range(0.16, 0.27);
+        let tone = r.range(0.95, 1.5);
+        g.card(at + out * r.range(-0.03, 0.05), u * size, w * size, if r.f() < 0.7 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col.map(|c| c * tone), 0.06), (out + dir * 0.6 + Vec3::Y * 0.2).normalize());
+    }
+}
+
+/// A slender tree: one pale trunk, tufts of leaves up along it.
+fn slender_tree(g: &mut Geo, p: Vec3, (h, wide): (f32, f32), leaf: [f32; 3], cards: usize, detail: bool) {
+    let mut rng = Rng::new((p.x * 91.7) as i32 as u32 ^ ((p.z * 57.3) as i32 as u32).rotate_left(16));
+    let bark = [0.72, 0.66, 0.58];
+    let w = h * 0.014 + 0.05;
+    let lean = Vec3::new(rng.f() - 0.5, 0.0, rng.f() - 0.5) * wide * 0.7;
+    let at = |t: f32| p + lean * t * t + Vec3::Y * h * t;
+    g.tube(&[(at(0.0) - Vec3::Y * 0.5, w * 1.6), (at(0.12), w), (at(0.5), w * 0.65), (at(0.93), w * 0.15)], if detail { 6 } else { 3 }, CELL_BARK, bark, 0.06);
+    // the same number near and far
+    const TUFTS: usize = 11;
+    let low = rng.range(0.20, 0.36);
+    let tufts: Vec<(Vec3, f32)> = (0..TUFTS)
+        .map(|k| {
+            let t = k as f32 / (TUFTS - 1) as f32;
+            let a = k as f32 * 2.39996 + p.x;
+            let swell = (0.55 + 0.75 * t - 1.05 * t * t).max(0.20) * 1.35;
+            let c = at(low + (0.92 - low) * t) + Vec3::new(a.cos(), 0.0, a.sin()) * wide * 0.48 * swell * rng.range(0.7, 1.1);
+            (c, wide * 0.52 * swell * rng.range(0.85, 1.15))
+        })
+        .collect();
+    if detail {
+        for (k, (c, _)) in tufts.iter().enumerate() {
+            let t = low + (0.92 - low) * k as f32 / (TUFTS - 1) as f32 - 0.09;
+            g.tube(&[(at(t), w * 0.35), (*c, w * 0.08)], 3, CELL_BARK, bark, 0.10);
+        }
+    }
+    let size = wide * 0.40 * (92.0 / cards.max(1) as f32).powf(0.42).min(1.7);
+    for k in 0..cards {
+        let (c, lr) = tufts[k % TUFTS];
+        let dir = Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5).normalize_or(Vec3::Y);
+        let q = c + dir * Vec3::new(1.0, 1.5, 1.0) * lr * rng.range(0.35, 0.9);
+        let face = (dir + Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 1.3).normalize_or(Vec3::Y);
+        let u = face.cross(if face.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+        let v = u.cross(face);
+        let axis = at(((q.y - p.y) / h).clamp(0.0, 1.0));
+        let n = ((q - axis).normalize_or(Vec3::Y) + Vec3::Y * 0.4).normalize();
+        let up = ((q.y - p.y) / h).clamp(0.0, 1.0);
+        let col = leaf.map(|c| c * (0.58 + 0.42 * up) * rng.range(0.86, 1.14));
+        let sz = size * rng.range(0.75, 1.15);
+        g.card(q, u * sz, v * sz, if k % 2 == 0 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.45), n);
+    }
+}
+
+/// The head of a tall palm: green leaves all around, dead ones hang below.
+fn palm_crown(g: &mut Geo, p: Vec3, h: f32, wide: f32, leaf: [f32; 3]) {
+    let mut rng = Rng::new((p.x * 91.7) as i32 as u32 ^ ((p.z * 57.3) as i32 as u32).rotate_left(16));
+    let hub = p + Vec3::Y * (h - wide * 0.45);
+    for k in 0..15 {
+        let a = k as f32 * 2.39996;
+        let t = k as f32 / 15.0;
+        let dir = Vec3::new(a.cos(), 1.0 - 1.35 * t, a.sin()).normalize();
+        let shade = rng.range(0.85, 1.1) * (1.0 - 0.18 * t);
+        g.bough(hub, dir, wide * rng.range(1.05, 1.3), wide * 0.36, 0.35 + 0.25 * t, rng.range(-0.4, 0.4), 2, CELL_FROND, leaf.map(|c| c * shade * 0.75), leaf.map(|c| c * shade * 1.12), 0.5);
+    }
+    for k in 0..6 {
+        let a = k as f32 * 1.05 + p.x;
+        let dir = Vec3::new(a.cos() * 0.34, -0.94, a.sin() * 0.34);
+        g.bough(hub + Vec3::Y * wide * 0.05, dir, wide * 1.15, wide * 0.30, 0.1, 0.0, 1, CELL_FROND, [0.27, 0.20, 0.13], [0.36, 0.27, 0.17], 0.2);
+    }
 }
 
 /// Tree models span the collision shape in `Obstacle::effective_radius`:
@@ -715,37 +937,44 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
     let h1 = vn_hash(p.x * 0.13, p.z * 0.17, 5.3);
     let h2 = vn_hash(p.x * 0.29, p.z * 0.11, 8.1);
     let mut rng = Rng::new((p.x * 91.7) as i32 as u32 ^ ((p.z * 57.3) as i32 as u32).rotate_left(16));
-    let leaf = leaf_color(o.sp, pal, h1, h2, age);
+    let leaf = crate::places::bloom(p.x, p.z).unwrap_or_else(|| leaf_color(o.sp, pal, h1, h2, age));
     let white = [0.95, 0.97, 1.0];
     let mix = |a: [f32; 3], b: [f32; 3], k: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k);
     let sides = if detail { 7 } else { 4 };
     let tau = std::f32::consts::TAU;
     match o.sp {
+        Species::Broadleaf if crate::places::fan(p.x, p.z).is_some() => {
+            let (h, wide, fill) = crate::places::fan(p.x, p.z).unwrap_or((r * 3.6, r, 1.0));
+            fan_tree(g, p, (h, wide), leaf, (cards as f32 * 2.6 * fill) as usize, detail);
+        }
         Species::Broadleaf => {
             let bark = [0.95, 0.92, 0.88].map(|c| c * (0.80 + 0.3 * h2));
             let bend = Vec3::new((h1 - 0.5) * r * 0.35, 0.0, (h2 - 0.5) * r * 0.35);
             let w = r * (0.13 + 0.05 * age);
             let fork = p + bend * 0.6 + Vec3::Y * r * 1.45;
-            let mut trunk = vec![(p - Vec3::Y * 0.8, w * 1.9), (p + Vec3::Y * r * 0.12, w * 1.35)];
+            let mut trunk = vec![(p - Vec3::Y * 0.8, w * if fine() { 1.45 } else { 1.9 }), (p + Vec3::Y * r * 0.12, w * if fine() { 1.2 } else { 1.35 })];
             if detail {
                 trunk.push((p + bend * 0.15 + Vec3::Y * r * 0.6, w));
             }
             trunk.push((fork, w * 0.80));
             trunk.push((p + bend + Vec3::Y * r * 2.7, w * 0.30));
-            g.tube(&trunk, sides, CELL_BARK, bark, 0.06);
+            g.limb(&trunk, sides, bark, 0.06, Some(p.y), detail);
             // crown: overlapping lobes, each on its own branch
-            let n = 5 + (age * 3.0) as usize;
-            let mut lobes = vec![(p + bend + Vec3::Y * r * 2.75, r * 0.80)];
+            // tall and narrow, round, or wide and open
+            let (tall, wide) = [(1.10, 0.74), (1.0, 0.95), (0.86, 1.04)][(h1 * 2.99) as usize];
+            let n = 7 + (age * 4.0) as usize;
+            let mut lobes = vec![(p + bend + Vec3::Y * r * (2.50 + 0.28 * tall), r * 0.52)];
             for k in 0..n {
                 let a = k as f32 * 2.39 + h2 * tau;
-                let up = 1.95 + 1.0 * ((k as f32 * 0.618 + h1).fract());
-                let out = r * (0.62 - 0.16 * (up - 1.95)) * rng.range(0.85, 1.1);
+                let f = (k as f32 * 0.618 + h1).fract();
+                let up = 1.50 + 1.22 * f * tall;
+                let out = r * wide * (0.42 + 0.46 * (f * 2.6 + 0.35).sin().max(0.0)) * rng.range(0.76, 1.0);
                 let c = p + bend + Vec3::new(a.cos() * out, r * up, a.sin() * out);
-                lobes.push((c, r * rng.range(0.44, 0.60)));
+                lobes.push((c, r * rng.range(0.32, 0.50)));
                 if detail || k < 3 {
                     let mid = fork.lerp(c, 0.55) - Vec3::Y * r * 0.08;
                     let from = fork - Vec3::Y * r * 0.25 * rng.f();
-                    g.tube(&[(from, w * 0.46), (mid, w * 0.28), (c, w * 0.10)], if detail { 5 } else { 3 }, CELL_BARK, bark, 0.10);
+                    g.limb(&[(from, w * 0.46), (mid, w * 0.28), (c, w * 0.10)], if detail { 5 } else { 3 }, bark, 0.10, None, detail);
                 }
             }
             let heart = p + bend + Vec3::Y * r * 2.35;
@@ -768,14 +997,24 @@ fn grow_tree(g: &mut Geo, o: &Obstacle, pal: &Palette, cards: usize, detail: boo
                 let n = ((at - heart).normalize_or(Vec3::Y) + Vec3::Y * 0.25).normalize();
                 // darker inside and underneath
                 let depth = (at.distance(heart) / (r * 1.25)).clamp(0.0, 1.0);
-                let ao = 0.52 + 0.34 * depth + 0.20 * (0.5 + 0.5 * n.y);
+                let under = ((at.y - c.y) / lr).clamp(-1.0, 1.0);
+                let ao = 0.44 + 0.32 * depth + 0.18 * (0.5 + 0.5 * n.y) + 0.16 * under;
                 let mut col = leaf.map(|c| c * ao * rng.range(0.90, 1.12));
                 if pal.snow {
                     col = mix(col.map(|c| c * 0.8), white, (n.y * 0.9).clamp(0.0, 0.85));
                 }
                 let sz = size * rng.range(0.82, 1.18);
-                g.card(at, u * sz, v * sz, if h1 > 0.5 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.32 + 0.25 * depth), n);
+                // no leaf hangs out further than the crown's share of the tree
+                let flat = |q: Vec3| Vec2::new(q.x - p.x, q.z - p.z);
+                let reach = [u + v, u - v, v - u, -u - v].map(|k| flat(at + k * sz).length()).into_iter().fold(0.0, f32::max);
+                let pull = flat(at).normalize_or_zero() * (reach - r * 2.2).clamp(0.0, flat(at).length());
+                let at = at - Vec3::new(pull.x, 0.0, pull.y);
+                g.spray(at, u * sz, v * sz, if h1 > 0.5 { CELL_LEAF } else { CELL_LEAF2 }, rgba(col, 0.32 + 0.25 * depth), n, depth > 0.86);
             }
+        }
+        Species::Pine if crate::places::fan(p.x, p.z).is_some() => {
+            let (h, wide, _) = crate::places::fan(p.x, p.z).unwrap_or((r * 4.4, r, 1.0));
+            slender_tree(g, p, (h, wide), leaf, cards, detail);
         }
         Species::Pine => {
             let bark = [0.92, 0.76, 0.62].map(|c| c * (0.80 + 0.25 * h2));
@@ -897,7 +1136,16 @@ fn impostor(g: &mut Geo, base: Vec3, r: f32, h: f32, sp: Species, col: [f32; 3],
 /// Outer-world scenery tree: the same side views the far LOD uses.
 pub fn outer_tree(g: &mut Geo, x: f32, y: f32, z: f32, r: f32, h: f32, sp: Species, pal: &Palette) {
     let h1 = vn_hash(x * 0.13, z * 0.17, 5.3);
-    let col = leaf_color(sp, pal, h1, vn_hash(x * 0.29, z * 0.11, 8.1), h1);
+    if let (Species::Palm, Some((h, wide, _)), Some(leaf)) = (sp, crate::places::fan(x, z), crate::places::bloom(x, z)) {
+        return palm_crown(g, Vec3::new(x, y, z), h, wide, leaf);
+    }
+    if let (Species::Pine, Some((h, wide, _)), Some(col)) = (sp, crate::places::fan(x, z), crate::places::bloom(x, z)) {
+        return impostor(g, Vec3::new(x, y, z), wide, h, Species::Broadleaf, col, h1 * 3.0);
+    }
+    if let (Some((h, wide, fill)), Some(leaf)) = (crate::places::fan(x, z), crate::places::bloom(x, z)) {
+        return fan_tree(g, Vec3::new(x, y, z), (h, wide), leaf, (240.0 * fill) as usize, true);
+    }
+    let col = crate::places::bloom(x, z).unwrap_or_else(|| leaf_color(sp, pal, h1, vn_hash(x * 0.29, z * 0.11, 8.1), h1));
     impostor(g, Vec3::new(x, y, z), r, h, sp, col, h1 * 3.0);
 }
 
@@ -951,7 +1199,11 @@ impl Plants {
     }
 
     fn draw(&self, spans: impl Iterator<Item = Span>) {
-        let picked: Vec<u32> = spans.flat_map(|(a, n)| &self.index[a as usize..(a + n) as usize]).copied().collect();
+        // (up to a million a frame: copied in one piece per plant)
+        let mut picked: Vec<u32> = Vec::new();
+        for (a, n) in spans {
+            picked.extend_from_slice(&self.index[a as usize..(a + n) as usize]);
+        }
         self.verts.draw(&picked);
     }
 }
@@ -964,7 +1216,7 @@ pub struct ScatterMesh {
     /// per obstacle: near, mid and far model (boulders use one)
     spans: Vec<[Span; 3]>,
     shade: Vec<Span>,
-    key: (u32, usize, Vec3),
+    key: (u32, usize, Vec3, bool),
 }
 
 pub fn build_scatter(obstacles: &[Obstacle], pal: &Palette, terr: &Terrain, tier: usize) -> (Geo, Geo, Geo, Vec<[Span; 3]>, Vec<Span>) {
@@ -985,8 +1237,12 @@ pub fn build_scatter(obstacles: &[Obstacle], pal: &Palette, terr: &Terrain, tier
             let far = track(&mut trees, &mut |g| {
                 let age = tree_age_at(o.p.x, o.p.z);
                 let (h1, h2) = (vn_hash(o.p.x * 0.13, o.p.z * 0.17, 5.3), vn_hash(o.p.x * 0.29, o.p.z * 0.11, 8.1));
-                let col = if o.sp == Species::DeadTree { [0.9, 0.9, 0.9] } else { leaf_color(o.sp, pal, h1, h2, age) };
-                impostor(g, o.p, o.r, o.r * o.sp.height_k(), o.sp, col, h1 * 3.0);
+                let col = if o.sp == Species::DeadTree { [0.9, 0.9, 0.9] } else { crate::places::bloom(o.p.x, o.p.z).unwrap_or_else(|| leaf_color(o.sp, pal, h1, h2, age)) };
+                // (slender ones are drawn narrower than they are wide to bump into)
+                match crate::places::fan(o.p.x, o.p.z).filter(|_| o.sp == Species::Pine) {
+                    Some((h, wide, _)) => impostor(g, o.p, wide, h, Species::Broadleaf, col, h1 * 3.0),
+                    None => impostor(g, o.p, o.r, o.r * o.sp.height_k(), o.sp, col, h1 * 3.0),
+                }
             });
             if SHADOW_DIST[tier] > 0.0 {
                 sh = track(&mut shadows, &mut |g| tree_shadow(g, o, pal, terr));
@@ -1063,11 +1319,11 @@ pub struct ScatterPick {
 impl ScatterMesh {
     pub fn new(obstacles: &[Obstacle], pal: &Palette, terr: &Terrain, world_id: u32, tier: usize, tex: &Texture2D, rock: &Texture2D) -> Self {
         let (t, b, s, spans, shade) = build_scatter(obstacles, pal, terr, tier);
-        ScatterMesh { trees: Plants::new(t, tex), boulders: Plants::new(b, rock), shadows: Plants::new(s, tex), spans, shade, key: (world_id, tier, pal.sun) }
+        ScatterMesh { trees: Plants::new(t, tex), boulders: Plants::new(b, rock), shadows: Plants::new(s, tex), spans, shade, key: (world_id, tier, pal.sun, fine()) }
     }
 
     pub fn is_for(&self, world_id: u32, tier: usize, pal: &Palette) -> bool {
-        self.key == (world_id, tier, pal.sun)
+        self.key == (world_id, tier, pal.sun, fine())
     }
 
     pub fn has(&self, o: &Obstacle) -> bool {
@@ -1118,6 +1374,21 @@ const CHUNK: f32 = 16.0;
 /// tufts per square metre on full cover, and how far they reach
 const GRASS_DENSITY: [f32; 5] = [0.0, 0.8, 1.4, 2.2, 3.2];
 pub const GRASS_DIST: [f32; 5] = [0.0, 34.0, 52.0, 76.0, 115.0];
+
+/// On kept lawns two more layers of short blades stand around the camera, the
+/// closer the denser and in the smaller chunks.
+pub struct LawnRing {
+    side: f32,
+    /// tufts per square metre, by quality as above
+    density: [f32; 5],
+    pub reach: [f32; 5],
+    /// half the width of a card of mown grass
+    card: f32,
+}
+pub const LAWN: [LawnRing; 2] = [
+    LawnRing { side: 8.0, density: [0.0, 4.0, 10.0, 15.0, 22.0], reach: [0.0, 16.0, 25.0, 34.0, 52.0], card: 0.11 },
+    LawnRing { side: 4.0, density: [0.0, 36.0, 75.0, 115.0, 160.0], reach: [0.0, 6.5, 8.2, 10.0, 14.0], card: 0.05 },
+];
 
 /// What the ground scatter has to respect.
 pub struct GroundCtx<'a> {
@@ -1198,15 +1469,97 @@ fn built_over(boxes: &[(Vec3, Vec3)], p: Vec3) -> bool {
     })
 }
 
+/// Tufts of a place that says how its grass is kept; `size` is the side of the
+/// chunk and `n` how many are tried. Short grass is lit as the ground it hides:
+/// its colour and shadow are the ones of the ground.
+fn build_turf(ctx: &GroundCtx, s: &mut Sprouting, (x0, z0): (f32, f32), size: f32, n: usize, card: f32, until: Until) -> bool {
+    const S: usize = 9;
+    s.sun.resize(S * S, f32::NAN);
+    let Sprouting { g, r, sun, i: done } = s;
+    let step = size / (S - 1) as f32;
+    let mut lit = |x: f32, z: f32| {
+        let (u, v) = ((x - x0) / step, (z - z0) / step);
+        let (i, j) = ((u as usize).min(S - 2), (v as usize).min(S - 2));
+        let mut at = |i: usize, j: usize| {
+            let k = j * S + i;
+            if sun[k].is_nan() {
+                let (x, z) = (x0 + i as f32 * step, z0 + j as f32 * step);
+                sun[k] = places::sunlit(Vec3::new(x, ctx.terr.height(x, z), z), ctx.pal.sun);
+            }
+            sun[k]
+        };
+        let (fu, fv) = (u - i as f32, v - j as f32);
+        (at(i, j) * (1.0 - fu) + at(i + 1, j) * fu) * (1.0 - fv) + (at(i, j + 1) * (1.0 - fu) + at(i + 1, j + 1) * fu) * fv
+    };
+    let from = *done;
+    while *done < n {
+        if *done > from && *done % 8 == 0 && over(until) {
+            return false;
+        }
+        *done += 1;
+        let (x, z) = (x0 + r.f() * size, z0 + r.f() * size);
+        let (chance, turn, tall, tone) = (r.f(), r.f() * std::f32::consts::TAU, r.f(), r.f());
+        // the wide layer is there for long grass: short blades don't show from afar
+        let share = |t: &places::Turf| if size < CHUNK || t.uneven > 0.6 { t.cover } else { t.cover * (t.blade * 5.0 - 0.12).max(0.0) };
+        let Some(t) = places::turf(x, z).filter(|t| chance < share(t)) else { continue };
+        if (x - ctx.pad.x).hypot(z - ctx.pad.z) < 1.6 {
+            continue;
+        }
+        let p = Vec3::new(x, ctx.terr.height(x, z), z);
+        if places::stands_at(p, 0.10) {
+            continue;
+        }
+        let up = ctx.terr.normal(x, z);
+        let h = t.blade * (1.0 + t.uneven * (1.3 * tall - 0.55));
+        let w = card * (0.7 + 0.6 * tone) * if t.blade < 0.02 { 0.45 } else if t.uneven < 0.6 { 1.0 } else { 1.7 };
+        let shade = (0.42 + 0.58 * lit(x, z)) * (0.94 + 0.12 * tone);
+        // (a nap shows more of its feet)
+        let k = if t.blade < 0.02 { 1.25 } else { 1.0 };
+        let hi = t.color.map(|c| c * 1.95 * k * shade);
+        // the feet of mown grass are the ground, or each card would stand out
+        let mown = t.uneven < 0.6 && t.blade >= 0.02;
+        let lo = t.color.map(|c| c * if mown { 1.62 } else { 1.15 } * k * shade);
+        // and its blades spread from there
+        let (narrow, wide) = if mown { (0.55, 1.10) } else { (1.0, 1.0) };
+        // which half of the picture, and how much of its width
+        let (v0, v1) = if t.uneven < 0.6 { (6.0, 123.0) } else { (134.0, 251.0) };
+        let long = w / h.max(0.01) * 0.5 * (v1 - v0) / 117.0;
+        // the dense layers have single cards, turned anyhow
+        for k in 0..if size < CHUNK { 1 } else { 2 } {
+            let a = turn + k as f32 * (1.1 + tall);
+            let u = Vec3::new(a.cos(), 0.0, a.sin()) * w;
+            // side by side, not a cross
+            let p = p + Vec3::new(a.sin(), 0.0, -a.cos()) * (w * (k as f32 * 1.6 - 0.8));
+            // the root line follows a slope
+            let u = u - Vec3::Y * (u.dot(up) / up.y.max(0.3));
+            let lean = Vec3::new(-a.sin(), 0.0, a.cos()) * h * (if size < CHUNK { 0.5 * (tone - 0.5) } else if k == 0 { 0.65 } else { -0.70 } - 0.4 * (tone - 0.5));
+            // short blades hardly give way to the wind
+            let sway = (h * 2.4).min(0.55);
+            let (foot, top) = (p - Vec3::Y * 0.004, Vec3::Y * h + lean);
+            let b = g.v.len() as u32;
+            for (at, u, v, c, s) in [(foot - u * narrow, 0.0, v1, lo, 0.0), (foot + u * narrow, long, v1, lo, 0.0), (foot + u * wide + top, long, v0, hi, sway), (foot - u * wide + top, 0.0, v0, hi, sway)] {
+                g.vert(at, vec2(u + (tone + k as f32 * 0.37) * 7.0, v / CELL as f32), rgba(c, s), up);
+            }
+            g.i.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+    }
+    true
+}
+
+/// A chunk of one of the dense layers close to the camera.
+fn grow_lawn(ctx: &GroundCtx, s: &mut Sprouting, (cx, cz): (i32, i32), tier: usize, ring: usize, until: Until) -> bool {
+    let l = &LAWN[ring];
+    build_turf(ctx, s, (cx as f32 * l.side, cz as f32 * l.side), l.side, (l.density[tier] * l.side * l.side) as usize, l.card, until)
+}
+
 /// Plants of one chunk. Tufts come in random order, so drawing only the
 /// first half of the indices thins the chunk evenly.
-pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
-    let mut g = Geo::default();
+fn grow_chunk(ctx: &GroundCtx, s: &mut Sprouting, (cx, cz): (i32, i32), tier: usize, until: Until) -> bool {
     let b = biome(&ctx.pal.world);
     let (x0, z0) = (cx as f32 * CHUNK, cz as f32 * CHUNK);
     let (ox, oz, sx, sz) = active_map_bounds();
     if x0 < ox || z0 < oz || x0 + CHUNK > ox + sx || z0 + CHUNK > oz + sz {
-        return g;
+        return true;
     }
     let boxes = boxes_near(ctx, x0, z0, CHUNK);
     let wet: Vec<&WaterRect> = ctx
@@ -1214,10 +1567,18 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
         .iter()
         .filter(|w| (x0 + CHUNK * 0.5 - w.x).abs() < w.hx + CHUNK && (z0 + CHUNK * 0.5 - w.z).abs() < w.hz + CHUNK)
         .collect();
-    let mut r = Rng::new((cx as u32).wrapping_mul(0x1f1f_1f1f) ^ (cz as u32).wrapping_mul(0x5f35_6495) ^ (ctx.pal.seed * 97.0) as i32 as u32);
     let n = (GRASS_DENSITY[tier] * CHUNK * CHUNK) as usize;
+    if places::turf(x0 + 0.5 * CHUNK, z0 + 0.5 * CHUNK).is_some() {
+        return build_turf(ctx, s, (x0, z0), CHUNK, n, 0.15, until);
+    }
+    let Sprouting { g, r, i: done, .. } = s;
     let tau = std::f32::consts::TAU;
-    for _ in 0..n {
+    let from = *done;
+    while *done < n {
+        if *done > from && *done % 8 == 0 && over(until) {
+            return false;
+        }
+        *done += 1;
         let (x, z) = (x0 + r.f() * CHUNK, z0 + r.f() * CHUNK);
         let (chance, turn, size, kind, tone) = (r.f(), r.f() * tau, r.f(), r.f(), r.f());
         if Vec2::new(x - ctx.pad.x, z - ctx.pad.z).length() < 5.0 {
@@ -1288,7 +1649,57 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
             g.standing(p - Vec3::Y * 0.03, u, Vec3::Y * h + lean, cell, lo, hi, up, 0.55);
         }
     }
-    g
+    true
+}
+
+/// A chunk on its way. Some take 20 ms, so they grow over several frames, and
+/// look as if done at once.
+struct Sprouting {
+    g: Geo,
+    r: Rng,
+    /// places tried so far
+    i: usize,
+    /// sunlight on a grid, where it was asked for
+    sun: Vec<f32>,
+}
+
+type Until = Option<std::time::Instant>;
+
+fn over(until: Until) -> bool {
+    until.is_some_and(|t| std::time::Instant::now() > t)
+}
+
+impl Sprouting {
+    fn new(ctx: &GroundCtx, (cx, cz): (i32, i32), ring: Option<usize>) -> Sprouting {
+        let (cx, cz) = (cx as u32, cz as u32);
+        let r = match ring {
+            Some(_) => Rng::new(cx.wrapping_mul(0x2f0b_4c47) ^ cz.wrapping_mul(0x4cf5_ad43) ^ 0x51ed),
+            None => Rng::new(cx.wrapping_mul(0x1f1f_1f1f) ^ cz.wrapping_mul(0x5f35_6495) ^ (ctx.pal.seed * 97.0) as i32 as u32),
+        };
+        Sprouting { g: Geo::default(), r, i: 0, sun: Vec::new() }
+    }
+
+    /// True when all of it is there.
+    fn grow(&mut self, ctx: &GroundCtx, k: (i32, i32), tier: usize, ring: Option<usize>, until: Until) -> bool {
+        match ring {
+            Some(ring) => grow_lawn(ctx, self, k, tier, ring, until),
+            None => grow_chunk(ctx, self, k, tier, until),
+        }
+    }
+}
+
+#[cfg(test)]
+pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
+    let mut s = Sprouting::new(ctx, (cx, cz), None);
+    s.grow(ctx, (cx, cz), tier, None, None);
+    s.g
+}
+
+#[cfg(test)]
+fn build_lawn(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize, ring: usize) -> Geo {
+    let mut s = Sprouting::new(ctx, (cx, cz), Some(ring));
+    s.grow(ctx, (cx, cz), tier, Some(ring), None);
+    s.g
 }
 
 struct Chunk {
@@ -1302,28 +1713,53 @@ struct Chunk {
 #[derive(Default)]
 pub struct Grass {
     chunks: std::collections::HashMap<(i32, i32), Chunk>,
-    key: (u32, usize),
+    key: (u32, usize, u32),
+    /// one of the dense layers on kept lawns
+    ring: Option<usize>,
+    /// the one being built
+    next: Option<((i32, i32), Sprouting)>,
+    /// not a fresh world any more
+    grown: bool,
 }
 
 impl Grass {
+    pub fn lawn(ring: usize) -> Grass {
+        Grass { ring: Some(ring), ..Default::default() }
+    }
+
+    /// how far it is drawn, 0 = not at all
+    pub fn reach(&self, tier: usize) -> f32 {
+        match self.ring {
+            Some(_) if !places::has_turf() => 0.0,
+            Some(k) => LAWN[k].reach[tier],
+            None => GRASS_DIST[tier],
+        }
+    }
+
     /// forget everything: the ground or what stands on it has changed
     pub fn clear(&mut self) {
         self.chunks.clear();
+        self.next = None;
+        self.grown = false;
     }
 
     /// Build missing chunks, nearest first, for at most `budget` seconds.
-    pub fn update(&mut self, ctx: &GroundCtx, cam: Vec3, world_id: u32, tier: usize, tex: &Texture2D, budget: f64) {
-        if self.key != (world_id, tier) {
-            self.chunks.clear();
-            self.key = (world_id, tier);
+    pub fn update(&mut self, ctx: &GroundCtx, cam: Vec3, world_id: u32, tier: usize, tex: [&Texture2D; 2], budget: f64) {
+        let kept = places::has_turf();
+        // the shadows are in the blades there
+        let sun = if kept { ctx.pal.sun.x.to_bits() ^ ctx.pal.sun.y.to_bits().rotate_left(9) } else { 0 };
+        if self.key != (world_id, tier, sun) {
+            self.clear();
+            self.key = (world_id, tier, sun);
         }
-        let far = GRASS_DIST[tier];
+        let far = self.reach(tier);
+        let side = self.ring.map_or(CHUNK, |k| LAWN[k].side);
         let height = cam.y - ctx.terr.height(cam.x, cam.z);
-        if tier == 0 || height > far {
+        if far <= 0.0 || height > far {
             return;
         }
-        let (cx, cz) = ((cam.x / CHUNK).floor() as i32, (cam.z / CHUNK).floor() as i32);
-        let reach = (far / CHUNK).ceil() as i32;
+        let (cx, cz) = ((cam.x / side).floor() as i32, (cam.z / side).floor() as i32);
+        let reach = (far / side).ceil() as i32;
         self.chunks.retain(|k, _| (k.0 - cx).abs() <= reach + 2 && (k.1 - cz).abs() <= reach + 2);
         let mut want: Vec<(i32, (i32, i32))> = Vec::new();
         for z in -reach..=reach {
@@ -1335,26 +1771,39 @@ impl Grass {
             }
         }
         want.sort_unstable();
-        // a fresh world fills in at once, flight only tops up
-        let budget = if self.chunks.is_empty() { 0.15 } else { budget };
-        let start = std::time::Instant::now();
+        // a fresh world fills in at once, flight only tops up; a little faster
+        // where next to nothing grows yet, as after a dive
+        let budget = if !self.grown { 0.15 } else if self.chunks.len() < 9 { budget * 3.0 } else { budget };
+        self.grown = true;
+        let until = Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(budget));
+        // first what was begun, unless it is out of reach by now
+        self.next.take_if(|n| !want.iter().any(|w| w.1 == n.0));
+        if let Some(n) = &self.next {
+            want.retain(|w| w.1 != n.0);
+            want.insert(0, (0, n.0));
+        }
         for (_, k) in want {
-            let g = build_chunk(ctx, k.0, k.1, tier);
+            let (_, mut s) = self.next.take().unwrap_or_else(|| (k, Sprouting::new(ctx, k, self.ring)));
+            if !s.grow(ctx, k, tier, self.ring, until) {
+                self.next = Some((k, s));
+                break;
+            }
+            let g = s.g;
             let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
             for v in &g.v {
                 min = min.min(v.position);
                 max = max.max(v.position);
             }
             let n = g.i.len() as i32;
-            self.chunks.insert(k, Chunk { mesh: g.upload(tex), n, min, max });
-            if start.elapsed().as_secs_f64() > budget {
+            self.chunks.insert(k, Chunk { mesh: g.upload(tex[places::turf((k.0 as f32 + 0.5) * side, (k.1 as f32 + 0.5) * side).is_some() as usize]), n, min, max });
+            if over(until) {
                 break;
             }
         }
     }
 
     pub fn draw(&self, cam: Vec3, tier: usize, sees: impl Fn(Vec3, Vec3) -> bool) {
-        let far = GRASS_DIST[tier];
+        let far = self.reach(tier);
         let mut near: Vec<(f32, &Chunk)> = self
             .chunks
             .values()
@@ -1365,7 +1814,7 @@ impl Grass {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (d, c) in near {
             // thin out with distance: a full field reads the same from afar
-            let keep = (1.15 - 0.85 * d / far).clamp(0.3, 1.0);
+            let keep = if self.ring.is_some() { (1.15 - d / far).clamp(0.25, 1.0) } else { (1.15 - 0.85 * d / far).clamp(0.3, 1.0) };
             // whole plants only: every one is made of 6-index cards, in
             // pairs or triples, so a multiple of 36 ends between plants
             let n = ((c.n as f32 * keep) as i32 / 36 * 36).max(36).min(c.n);
@@ -1697,6 +2146,20 @@ void main() {
         g += b.xy / (1.0 + d * 0.03);
         white = clamp(b.z, 0.0, 1.0);
     }
+    // the open sea at a beach: breakers roll in where it gets shallow, steep
+    // and white in front, foam in shreds behind them
+    if (color.a < 0.5 && depth < 3.6 && depth > -0.1 && CamPos.y > wpos.y) {
+        float run = depth + (noise(p * 0.021) - 0.5) * 1.5 + (warp - 0.5) * 0.35;
+        float at = run * 0.85 + WatCfg.x * 0.10;
+        float f = fract(at);
+        float some = smoothstep(0.30, 0.58, noise(p * 0.028 + floor(at) * 7.31));
+        float lace = noise(p * 0.55 + WatCfg.x * 0.05) * 0.55 + noise(p * 1.7 - WatCfg.x * 0.08) * 0.45;
+        float crest = smoothstep(0.0, 0.03, f) * exp(-f * 9.0) * 1.5;
+        float trail = exp(-f * 2.6) * smoothstep(0.42, 0.66, lace) * 0.9;
+        float surf = (crest + trail) * some * smoothstep(3.4, 1.8, depth);
+        surf = max(surf, smoothstep(0.42, 0.05, depth) * smoothstep(0.30, 0.55, lace));
+        white = max(white, clamp(surf, 0.0, 1.0) * 1.7);
+    }
     vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
 
     float night = (WatCfg.z > 0.5) ? 0.30 : 1.0;
@@ -1743,7 +2206,7 @@ void main() {
 }
 "#;
 
-pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
+pub fn load_water_material(noise: &Texture2D, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -1754,6 +2217,8 @@ pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
                 BlendFactor::Value(BlendValue::SourceAlpha),
                 BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
             )),
+            // (the picture stays opaque, as with the leaves)
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
             ..Default::default()
         },
         uniforms: vec![
@@ -1769,6 +2234,9 @@ pub fn load_water_material(noise: &Texture2D) -> Option<Material> {
         textures: vec!["Noise".to_string()],
     };
     let vs = FOG_VS.replace("varying lowp vec2 uv", "varying highp vec2 uv");
+    if lit {
+        return crate::light::load(crate::light::Kind::Water, &vs, &WATER_FS.replace("//NOISE", NOISE_GLSL), params).inspect(|m| m.set_texture("Noise", noise.clone()));
+    }
     load_material(ShaderSource::Glsl { vertex: &vs, fragment: &WATER_FS.replace("//NOISE", NOISE_GLSL) }, params)
         .inspect(|m| m.set_texture("Noise", noise.clone()))
         .map_err(|e| eprintln!("water: material failed ({e:?})"))
@@ -1782,12 +2250,16 @@ pub fn load_shadow_material() -> Option<Material> {
     let params = MaterialParams {
         pipeline_params: PipelineParams {
             depth_write: false,
+            // without this they would show through walls
+            depth_read_only: true,
             depth_test: Comparison::LessOrEqual,
             color_blend: Some(BlendState::new(
                 Equation::Add,
                 BlendFactor::Value(BlendValue::SourceAlpha),
                 BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
             )),
+            // (the picture stays opaque, as with the leaves)
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
             ..Default::default()
         },
         uniforms: vec![UniformDesc::new("CamPos", UniformType::Float3), UniformDesc::new("Shade", UniformType::Float2)],
@@ -1905,7 +2377,7 @@ mod tests {
     #[test]
     fn trees_fill_their_collision_shape_and_lods_get_cheaper() {
         let t = flat();
-        for w in ["AlpineRide", "WinterMood", "DesertLostTemple"] {
+        for w in ["Fjordland", "WinterMood", "DesertLostTemple"] {
             let pal = palette_for(w);
             for sp in [Species::Broadleaf, Species::Pine, Species::Palm, Species::DeadTree] {
                 for (x, z) in [(10.0, 20.0), (-55.0, 31.0), (140.0, -90.0)] {
@@ -1929,7 +2401,7 @@ mod tests {
     #[test]
     fn grass_stays_off_buildings_pad_and_water() {
         let t = flat();
-        let pal = palette_for("Bardwell");
+        let pal = palette_for("Alizol");
         let hall: Landmark = (Vec3::new(8.0, 3.0, 8.0), Vec3::new(8.0, 8.0, 16.0), GRAY);
         let deck: Landmark = (Vec3::new(24.0, 9.0, 8.0), Vec3::new(16.0, 1.0, 16.0), GRAY);
         let lake = WaterRect { x: 40.0, z: 8.0, hx: 8.0, hz: 8.0, top: 2.0 };
@@ -1944,9 +2416,59 @@ mod tests {
         for v in build_chunk(&ctx, 3, 0, 3).v {
             assert!(Vec2::new(v.position.x - 56.0, v.position.z - 8.0).length() > 4.0);
         }
+        // grown a few tufts a frame it comes out the same
+        let k = (1, 0);
+        let (mut s, mut frames) = (Sprouting::new(&ctx, k, None), 1);
+        let now = std::time::Instant::now();
+        while !s.grow(&ctx, k, 3, None, Some(now)) {
+            frames += 1;
+        }
+        let g = build_chunk(&ctx, 1, 0, 3);
+        assert!(frames > 9 && s.g.i == g.i, "{frames}");
+        assert!(s.g.v.iter().zip(&g.v).all(|(a, b)| a.position == b.position && a.color == b.color));
         // more quality, more grass
         let n: Vec<usize> = (0..5).map(|q| build_chunk(&ctx, 0, 1, q).v.len()).collect();
         assert!(n[0] == 0 && n.windows(2).all(|w| w[0] < w[1]), "{n:?}");
+    }
+
+    /// Kept lawns: short blades where grass is, nothing on hard ground, on the
+    /// track, on the lines of the field or in walls; none of it elsewhere.
+    #[test]
+    fn lawns_of_the_campus_are_grass_only() {
+        let pal = palette_for(places::CAMPUS);
+        let (_, t, _, pad, _) = places::enter(places::CAMPUS);
+        let ctx = GroundCtx { pal: &pal, terr: &t, landmarks: &[], structs: &[], water: &[], pad, relief: &[], soil: [0.5; 3] };
+        let at = |x: f32, z: f32, ring: usize, q: usize| {
+            let s = LAWN[ring].side;
+            build_lawn(&ctx, (x / s).floor() as i32, (z / s).floor() as i32, q, ring)
+        };
+        for ring in [0, 1] {
+            // lawn, outfield and football field are green, more so with quality
+            for (x, z) in [(113.0, -46.0), (-20.0, 130.0), (-41.0, -80.0)] {
+                let n: Vec<usize> = (0..5).map(|q| at(x, z, ring, q).v.len()).collect();
+                assert!(n[0] == 0 && n.windows(2).all(|w| w[0] < w[1]), "{x} {z}: {n:?}");
+            }
+            // car park, track, infield, a roof
+            for (x, z) in [(6.0, -199.5), (-8.0, -66.0), (30.0, -30.0), (90.0, 28.0)] {
+                let near = at(x, z, ring, 4).v.iter().filter(|v| (v.position.x - x).hypot(v.position.z - z) < 2.5).count();
+                assert_eq!(near, 0, "grass at {x} {z}");
+            }
+        }
+        let mut n = 0;
+        for i in -20..20 {
+            for j in -20..20 {
+                for v in build_lawn(&ctx, i, j, 3, 0).v.chunks_exact(4) {
+                    let p = (v[0].position + v[1].position) * 0.5;
+                    let h = t.height(p.x, p.z);
+                    n += 1;
+                    assert!((p.y - h).abs() < 0.25, "tuft {:.2} m off the ground at {p}", p.y - h);
+                    assert!((v[2].position.y - v[1].position.y) < 0.40, "too long at {p}");
+                }
+            }
+        }
+        assert!(n > 100_000, "{n}");
+        places::leave();
+        assert!(Grass::lawn(0).reach(3) == 0.0 && Grass::default().reach(3) == GRASS_DIST[3]);
     }
 
     #[test]

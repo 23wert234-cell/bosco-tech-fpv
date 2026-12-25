@@ -1,10 +1,11 @@
 // BOSCO TECH FPV — a spinoff of TRYP FPV, rebuilt from scratch in Rust
-// (original game assets extracted from TRYP_FPV.rar).
+// (legacy map data extracted from TRYP_FPV.rar).
 // No engine framework: macroquad renders, everything else is hand-rolled:
 // Mode 2 radio (keyboard + gamepad), Acro/Angle flight with motor spool and
 // battery sag, FPV camera, gates, HUD.
 use macroquad::prelude::*;
 use std::sync::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 #[cfg(target_arch = "wasm32")]
@@ -15,6 +16,8 @@ use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 
 mod aero;
 mod airframe;
+mod alarms;
+mod backdrop;
 mod boom;
 mod bots;
 #[cfg(not(target_arch = "wasm32"))]
@@ -23,25 +26,45 @@ mod capture;
 #[path = "capture_web.rs"]
 mod capture;
 mod custom;
+mod down;
 mod downwash;
 mod editor;
+mod facade;
 mod flee;
 #[cfg(not(target_arch = "wasm32"))]
 mod gallery;
 mod jpeg;
+mod light;
+mod meter;
 mod loadout;
+mod look;
+#[cfg(test)]
+mod solid_maps;
 mod local;
 mod maps;
+mod motors;
 mod nature;
+mod gpu;
 mod near;
 mod net;
+mod pace;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod pads;
 mod placement;
 mod places;
 mod pvp;
 mod sentry;
+mod touch;
+#[cfg(not(target_arch = "wasm32"))]
+mod tour;
 use places::solid;
 mod voxel;
 mod tuning;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
+#[cfg_attr(target_arch = "wasm32", path = "update_page_web.rs")]
+mod update_page;
+mod version;
 mod wing;
 mod wing_model;
 
@@ -244,9 +267,10 @@ fn effective_drone_spec(base: DroneSpec, b: DroneBuild) -> DroneSpec {
         batt_mah: (base.batt_mah * batt_scale).round(),
     }
 }
-// medal rank thresholds + names from DA_QuarryValley_SimpleLine offsets
-// 1124-1144 (six EQuestRaceLevel ranks, MASTER..BRONZE ascending)
+// medal times of courses without a lap of their own, MASTER..BRONZE
 const MEDAL_T: [f32; 6] = [6.9, 7.5, 8.7, 10.0, 16.7, 21.2];
+/// the same as shares of an easy, clean lap
+const MEDAL_LAP: [f32; 6] = [0.7, 0.75, 0.8, 0.87, 1.0, 1.15];
 const MEDAL_N: [&str; 6] = ["MASTER", "TITANE", "PLATINUM", "GOLD", "SILVER", "BRONZE"];
 // Quarry wind (the original HUD has a TrypWindIndicator widget, so wind is
 // real in the sim). Direction anchored to Wind/DA_DefaultWIndPreset off335
@@ -296,16 +320,39 @@ struct WorldEntry {
     /// worlds without the key load with an empty map
     #[serde(default)]
     challenge_targets: std::collections::BTreeMap<String, f32>,
+    /// what an easy, clean lap takes; the medals of the race go by it
+    #[serde(default)]
+    race_laps: std::collections::BTreeMap<String, f32>,
     #[serde(default)]
     #[allow(dead_code)]
     spots: Vec<String>,
 }
 const WORLDS_JSON: &str = include_str!("../data/worlds.json");
 
+/// All maps, in the order of their numbers. `TRYP_OLD_MAPS=1` puts those that
+/// were made anew back to what they were, to compare; not for online flights.
+fn world_list() -> Vec<WorldEntry> {
+    #[allow(unused_mut)]
+    let mut l: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
+    #[cfg(not(target_arch = "wasm32"))]
+    if maps::old_wanted() {
+        for e in old_worlds() {
+            if let Some(w) = l.iter_mut().find(|w| w.world == local::name_now(&e.world)) {
+                *w = e;
+            }
+        }
+    }
+    l
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn old_worlds() -> Vec<WorldEntry> {
+    serde_json::from_str(include_str!("../data/worlds_old.json")).expect("data/worlds_old.json")
+}
+
 /// Per-world look: sky, ground tint, cliff tint, terrain noise phase. The
 /// asset packs ship no colour table we could anchor to, so these are
-/// inferred from the world names and promo shots; QuarryValley's dusty
-/// floor tint is the one anchored by the extracted textures.
+/// inferred from the world names and promo shots.
 struct Palette {
     sky: [f32; 3],
     ground: [f32; 3],
@@ -313,8 +360,6 @@ struct Palette {
     seed: f32,
     /// snow worlds swap in brightened texture variants (vertex colors clamp to 1.0)
     snow: bool,
-    /// QuarryValley only: use the real extracted landscape heightmap
-    real: bool,
     /// worlds whose own landscape heightmap was extracted from their ubulk:
     /// (f32 LE grid, grid width in samples)
     height: Option<(&'static [u8], usize)>,
@@ -430,25 +475,22 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        "QuarryValley" | "Forges" | "CementFactory" | "IronMine" | "MegaBando" | "Rudersdorf" => {
+        "Forges" | "CementFactory" | "IronMine" | "MegaBando" | places::RUDERSDORF | places::ODER | places::QUARRY => {
             WorldKind::Industrial
         }
-        "Paris" | "ChinaRace" | "Disney" | "Festival" | "61RA" | "SpecialBeef" => WorldKind::City,
-        "AlpineRide" | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
+        "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
+        places::ALPINE | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         "DesertLostTemple" | places::PETRA => WorldKind::Desert,
         "Stadium" => WorldKind::Stadium,
         _ => WorldKind::Rural,
     }
 }
 
-fn course_profile(world: &str, kind: WorldKind) -> CourseProfile {
+fn course_profile(kind: WorldKind) -> CourseProfile {
     let p = |family, amp, freq, spacing, y_base, y_var, corridor, rough, pit| CourseProfile {
         family, amp, freq, spacing, y_base, y_var, corridor, rough, pit,
     };
     match kind {
-        // QuarryValley keeps 30 m spacing: QuarryMaster's 26 real gates
-        // must fit the basin. Long sweeps across the pit floor.
-        WorldKind::Industrial if world == "QuarryValley" => p(1, 34.0, 0.32, 30.0, 4.0, 3.0, 80.0, 1.0, 1.0),
         WorldKind::Industrial => p(0, 24.0, 0.9, 30.0, 4.0, 3.0, 65.0, 0.8, 0.8),
         WorldKind::City => p(2, 7.0, 1.55, 22.0, 3.0, 1.2, 40.0, 0.35, 0.0),
         WorldKind::Alpine => p(3, 26.0, 0.55, 30.0, 3.0, 9.0, 55.0, 1.6, 0.6),
@@ -458,26 +500,12 @@ fn course_profile(world: &str, kind: WorldKind) -> CourseProfile {
     }
 }
 
-/// Real QuarryValley landscape relief: 1024x1024 f32 metres, extracted from
-/// QuarryValley.ubulk (fp16 plane at offset 0, 3x3 median filter to drop
-/// garbage specks, p8..p80 clamped to -30..+80 m). Sampling is bilinear;
-/// (x, sz) are world coords with the map centred on the basin (sz = z - ZC).
-#[cfg(not(target_arch = "wasm32"))]
-static QUARRY_HEIGHT: &[u8] = include_bytes!("../data/quarry_height.f32");
-#[cfg(target_arch = "wasm32")]
-static QUARRY_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("data/quarry_height.f32"));
 /// ChinaRace (L_HuiyangSCE) landscape: 512x512 f32 metres, fp16 plane at
-/// ubulk offset 720896, 3x3 median, clamped like the quarry plane.
+/// ubulk offset 720896, 3x3 median, clamped p8..p80.
 #[cfg(not(target_arch = "wasm32"))]
 static CHINACOURSE_HEIGHT: &[u8] = include_bytes!("../data/chinacourse_height.f32");
 #[cfg(target_arch = "wasm32")]
 static CHINACOURSE_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("data/chinacourse_height.f32"));
-/// Luminy (L_Luminy) landscape: 256x256 f32 metres, fp16 plane at ubulk
-/// offset 9132032.
-#[cfg(not(target_arch = "wasm32"))]
-static LUMINY_HEIGHT: &[u8] = include_bytes!("../data/luminy_height.f32");
-#[cfg(target_arch = "wasm32")]
-static LUMINY_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("data/luminy_height.f32"));
 /// Bilinear sample of an f32 height grid over the same 2 km sheet; (x, sz)
 /// are world coords centred on the basin (sz = z - ZC).
 fn sample_height(grid: &[u8], w: usize, x: f32, sz: f32) -> f32 {
@@ -499,10 +527,6 @@ fn sample_height(grid: &[u8], w: usize, x: f32, sz: f32) -> f32 {
     let d = at(i1, j1);
     (a * (1.0 - fu) + b * fu) * (1.0 - fv) + (c * (1.0 - fu) + d * fu) * fv
 }
-fn real_height(x: f32, sz: f32) -> f32 {
-    sample_height(&*QUARRY_HEIGHT, 1024, x, sz)
-}
-
 #[derive(Clone)]
 struct RealBox {
     c: Vec3,
@@ -761,7 +785,6 @@ fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32
 }
 fn palette_for(world: &str) -> Palette {
     let (sky, ground, cliff) = match world {
-        "AlpineRide" => ([0.45, 0.65, 0.90], [0.50, 0.66, 0.40], [0.75, 0.78, 0.80]),
         // warm hazy desert sky, not overcast grey
         "DesertLostTemple" => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
         "WinterMood" => ([0.66, 0.76, 0.88], [1.0, 1.03, 1.1], [1.0, 1.02, 1.08]),
@@ -771,29 +794,21 @@ fn palette_for(world: &str) -> Palette {
         "Forges" => ([0.58, 0.52, 0.48], [0.56, 0.47, 0.40], [0.44, 0.38, 0.34]),
         "Stadium" => ([0.34, 0.56, 0.82], [0.54, 0.68, 0.42], [0.66, 0.68, 0.70]),
         "Alizol" => ([0.38, 0.68, 0.88], [0.58, 0.70, 0.44], [0.74, 0.70, 0.62]),
-        "Bardwell" => ([0.42, 0.64, 0.86], [0.56, 0.68, 0.44], [0.62, 0.60, 0.56]),
         // issue #217: CementFactory is chalk and dust - milky sky, pale
         // limestone ground, bright quarry faces
         "CementFactory" => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
-        "Luminy" => ([0.36, 0.64, 0.90], [0.76, 0.74, 0.64], [0.82, 0.80, 0.74]),
         // issue #217: MegaBando is a derelict mega-site gone back to
         // nature - grey-green overcast, moss and weeds, stained concrete
         "MegaBando" => ([0.52, 0.58, 0.60], [0.44, 0.50, 0.32], [0.52, 0.54, 0.48]),
-        "Rudersdorf" => ([0.48, 0.58, 0.70], [0.68, 0.62, 0.54], [0.56, 0.52, 0.48]),
         "ChinaRace" => ([0.44, 0.64, 0.84], [0.54, 0.68, 0.46], [0.60, 0.62, 0.64]),
         // issue #217: IronMine is iron-oxide country - pale overcast sky,
         // red ochre spoil, dark hematite rock
         "IronMine" => ([0.50, 0.54, 0.60], [0.64, 0.43, 0.31], [0.46, 0.34, 0.30]),
-        "61RA" => ([0.40, 0.62, 0.84], [0.52, 0.68, 0.46], [0.76, 0.74, 0.70]),
-        "Paris" => ([0.45, 0.60, 0.78], [0.80, 0.79, 0.76], [0.70, 0.70, 0.68]),
-        "Disney" => ([0.42, 0.60, 0.80], [0.50, 0.66, 0.40], [0.70, 0.70, 0.68]),
-        "Festival" => ([0.48, 0.66, 0.88], [0.56, 0.68, 0.36], [0.62, 0.58, 0.52]),
         "SpecialBeef" => ([0.46, 0.58, 0.74], [0.66, 0.64, 0.60], [0.50, 0.50, 0.52]),
-        "OderTwins" => ([0.46, 0.60, 0.74], [0.62, 0.66, 0.56], [0.54, 0.56, 0.58]),
         // Fjordland: cold sea air, wet dark rock, deep green grass
         "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
         voxel::WORLD => ([0.30, 0.56, 0.95], [0.40, 0.62, 0.28], [0.52, 0.52, 0.54]),
-        // QuarryValley: dusty quarry floor, anchored by extracted textures
+        // dusty quarry floor
         _ => places::colors(world).unwrap_or(([0.30, 0.50, 0.80], [0.88, 0.84, 0.72], [1.0, 1.0, 1.0])),
     };
     let kind = world_kind(world);
@@ -803,14 +818,12 @@ fn palette_for(world: &str) -> Palette {
         cliff,
         seed: course_seed(world, ""),
         snow: world == "WinterMood",
-        real: world == "QuarryValley",
         height: match world {
             "ChinaRace" => Some((&*CHINACOURSE_HEIGHT, 512)),
-            "Luminy" => Some((&*LUMINY_HEIGHT, 256)),
             _ => None,
         },
         kind,
-        course: course_profile(world, kind),
+        course: course_profile(kind),
         world: world.to_string(),
         open: false,
         sun: sun_dir(world, kind),
@@ -834,391 +847,24 @@ fn palette_for(world: &str) -> Palette {
 /// seed so each world is lit from its own side.
 /// Night variant (issue #40): dark sky, cold dim ground and cliff tints and
 /// a moonlit sun colour; applied at race build so baked vertex colours match
-/// Neon signage in Paris at night (issue #113): up to ten emissive signs,
-/// one each on the building-sized landmarks closest to the race line,
-/// mounted on the face that looks at the course, a little above half way up.
-/// Returns (mount point on the facade, outward normal, size, neon colour).
-fn neon_signs(landmarks: &[Landmark], pal: &Palette) -> Vec<(Vec3, Vec3, f32, Color)> {
-    const NEON: [Color; 5] = [
-        Color::new(1.0, 0.25, 0.65, 1.0),
-        Color::new(0.2, 0.95, 1.0, 1.0),
-        Color::new(0.45, 1.0, 0.35, 1.0),
-        Color::new(1.0, 0.85, 0.2, 1.0),
-        Color::new(0.75, 0.4, 1.0, 1.0),
-    ];
-    let mut cand: Vec<(f32, &Landmark)> = landmarks
-        .iter()
-        .filter(|l| l.1.y >= 8.0 && l.1.x >= 5.0 && l.1.z >= 5.0)
-        .map(|l| ((l.0.x - pal.course.center_x(l.0.z, pal.seed)).abs(), l))
-        .collect();
-    cand.sort_by(|a, b| a.0.total_cmp(&b.0));
-    cand.into_iter()
-        .take(10)
-        .enumerate()
-        .map(|(i, (_, (c, sz, _)))| {
-            let toward = if pal.course.center_x(c.z, pal.seed) >= c.x { 1.0 } else { -1.0 };
-            let n = Vec3::X * toward;
-            let y = c.y - sz.y * 0.5 + 1.0 + (sz.y - 1.0) * 0.55;
-            let w = (sz.y * 0.35).min(sz.z * 0.7).min(6.0);
-            (Vec3::new(c.x + toward * (sz.x * 0.5 + 0.12), y, c.z), n, w, NEON[i % NEON.len()])
-        })
-        .collect()
-}
-
-/// Lit windows for city worlds at night (issue #107): every building-sized
-/// landmark box (at least 6 m tall and 4 m wide each way) gets a grid of
-/// windows on its four faces, one row per 3 m floor and one column per
-/// 2.6 m. About a third are lit, in warm tungsten shades with the odd
-/// cool TV-blue one; unlit windows are left out so the facade shows.
-/// The quads are batched into a few meshes (u16 indices: a new mesh every
-/// 16k vertices).
-fn build_city_windows(landmarks: &[Landmark], seed: f32) -> Vec<Mesh> {
-    let mut out: Vec<Mesh> = Vec::new();
-    let mut quad = |c: Vec3, a: Vec3, b: Vec3, col: Color| {
-        if out.last().is_none_or(|m| m.vertices.len() + 4 > 16_000) {
-            out.push(Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None });
-        }
-        let m = out.last_mut().unwrap();
-        let k = m.vertices.len() as u16;
-        for p in [c - a - b, c + a - b, c + a + b, c - a + b] {
-            m.vertices.push(Vertex::new2(p, Vec2::ZERO, col));
-        }
-        m.indices.extend_from_slice(&[k, k + 1, k + 2, k, k + 2, k + 3]);
-    };
-    for (n, (c, sz, _)) in landmarks.iter().enumerate() {
-        if sz.y < 6.0 || sz.x < 4.0 || sz.z < 4.0 {
-            continue;
-        }
-        let base = c.y - sz.y * 0.5 + 1.0; // landmarks are sunk 1 m
-        let top = c.y + sz.y * 0.5 - 1.5;
-        let floors = ((top - base - 2.0) / 3.0).floor().max(0.0) as i32 + 1;
-        // faces: (outward normal, along-face axis, face half-width)
-        let faces = [
-            (Vec3::X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
-            (Vec3::NEG_X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
-            (Vec3::Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
-            (Vec3::NEG_Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
-        ];
-        for (f, (nrm, along, half_w, depth)) in faces.iter().enumerate() {
-            let cols = (((half_w * 2.0 - 2.0) / 2.6).floor() as i32).max(1);
-            let span = (cols - 1) as f32 * 2.6;
-            for fl in 0..floors {
-                let y = base + 2.0 + fl as f32 * 3.0;
-                if y > top {
-                    break;
-                }
-                for k in 0..cols {
-                    let h = vn_hash(n as f32 * 3.7 + f as f32, (fl * 131 + k) as f32 * 0.37, seed + 3.1);
-                    if h > 0.32 {
-                        continue;
-                    }
-                    let col = if h < 0.03 {
-                        Color::new(0.65, 0.80, 1.0, 1.0)
-                    } else if h < 0.17 {
-                        Color::new(1.0, 0.82, 0.48, 1.0)
-                    } else {
-                        Color::new(1.0, 0.66, 0.30, 1.0)
-                    };
-                    let off = -span * 0.5 + k as f32 * 2.6;
-                    let p = Vec3::new(c.x, y, c.z) + *nrm * (depth + 0.06) + *along * off;
-                    quad(p, *along * 0.55, Vec3::Y * 0.7, col);
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Detailed city facades (issue #216): buildings within this distance of
-/// the camera get framed, recessed windows with per-window life; beyond it
-/// the flat #107 grid (night) or the plain facade (day) stays
-const FACADE_NEAR: f32 = 150.0;
-/// rebuild the near facades once the camera has moved this far
-const FACADE_REBUILD: f32 = 25.0;
-/// vertex budget for the near facades
-const FACADE_MAX_VERTS: usize = 240_000;
-
 /// u16-safe mesh batcher: starts a new mesh before one passes 16k vertices
+#[derive(Default)]
 struct MeshBatch {
     out: Vec<Mesh>,
 }
 
 impl MeshBatch {
-    fn new() -> Self {
-        MeshBatch { out: Vec::new() }
-    }
-    fn verts(&self) -> usize {
-        self.out.iter().map(|m| m.vertices.len()).sum()
-    }
     fn mesh(&mut self, n: usize) -> &mut Mesh {
         if self.out.last().is_none_or(|m| m.vertices.len() + n > 16_000) {
             self.out.push(Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None });
         }
         self.out.last_mut().unwrap()
     }
-    /// quad from four corners in winding order
-    fn quad(&mut self, p: [Vec3; 4], col: Color) {
-        let m = self.mesh(4);
-        let k = m.vertices.len() as u16;
-        for q in p {
-            m.vertices.push(Vertex::new2(q, Vec2::ZERO, col));
-        }
-        m.indices.extend_from_slice(&[k, k + 1, k + 2, k, k + 2, k + 3]);
-    }
-    /// flat rectangle centred at c spanning +-a and +-b
-    fn rect(&mut self, c: Vec3, a: Vec3, b: Vec3, col: Color) {
-        self.quad([c - a - b, c + a - b, c + a + b, c - a + b], col);
-    }
-    /// axis-aligned box without its bottom face, shaded per face so it
-    /// reads as a volume without lighting
-    fn cube(&mut self, c: Vec3, h: Vec3, col: Color) {
-        let sh = |k: f32| Color::new(col.r * k, col.g * k, col.b * k, col.a);
-        let (x, y, z) = (Vec3::X * h.x, Vec3::Y * h.y, Vec3::Z * h.z);
-        self.rect(c + y, x, z, sh(1.0));
-        self.rect(c + x, z, y, sh(0.82));
-        self.rect(c - x, z, y, sh(0.70));
-        self.rect(c + z, x, y, sh(0.76));
-        self.rect(c - z, x, y, sh(0.64));
-    }
 }
 
 /// a building-sized landmark box: what carries windows and roof detail
 fn is_building(l: &Landmark) -> bool {
     l.1.y >= 6.0 && l.1.x >= 4.0 && l.1.z >= 4.0
-}
-
-/// window rows on a building: the centre heights and the glass
-/// half-height. City blocks with glass window bands (thin glass slabs
-/// wrapped round the body) put a framed row on each band; others get one
-/// row per 3 m floor
-fn window_rows(l: &Landmark, landmarks: &[Landmark]) -> (Vec<f32>, f32) {
-    let (c, sz, _) = l;
-    let mut bands: Vec<f32> = landmarks
-        .iter()
-        .filter(|b| {
-            b.1.y < 1.5
-                && (b.0.x - c.x).abs() < 0.5
-                && (b.0.z - c.z).abs() < 0.5
-                && b.0.y > c.y - sz.y * 0.5 + 3.0
-                && b.0.y < c.y + sz.y * 0.5
-                && b.2.b > b.2.r
-        })
-        .map(|b| b.0.y)
-        .collect();
-    if !bands.is_empty() {
-        bands.sort_by(|a, b| a.total_cmp(b));
-        return (bands, 0.5);
-    }
-    let base = c.y - sz.y * 0.5 + 1.0; // landmarks are sunk 1 m
-    let top = c.y + sz.y * 0.5 - 1.5;
-    let mut rows = Vec::new();
-    let mut y = base + 2.0;
-    while y <= top {
-        rows.push(y);
-        y += 3.0;
-    }
-    (rows, 0.7)
-}
-
-/// framed windows with depth and per-window life on the buildings near
-/// the camera (issue #216). Only faces turned toward the camera are built.
-/// Day: non-emissive dark glass with a sky-coloured fresnel sheen. Night:
-/// warm and cool lit rooms, half-drawn curtains, dark rooms with a figure
-/// against a dim lamp, and plain dark glass.
-fn build_facades(landmarks: &[Landmark], seed: f32, cam: Vec3, night: bool, sky: [f32; 3]) -> Vec<Mesh> {
-    let mut mb = MeshBatch::new();
-    let mut near: Vec<(f32, usize)> = landmarks
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| is_building(l))
-        .map(|(n, l)| (Vec2::new(l.0.x - cam.x, l.0.z - cam.z).length(), n))
-        .filter(|(d, n)| *d < FACADE_NEAR + landmarks[*n].1.xz().length() * 0.5)
-        .collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, n) in near {
-        if mb.verts() > FACADE_MAX_VERTS {
-            break;
-        }
-        let l = &landmarks[n];
-        let (c, sz, col) = (l.0, l.1, l.2);
-        let (rows, gh) = window_rows(l, landmarks);
-        let dim = if night { 0.42 } else { 1.0 };
-        let frame = Color::new(
-            (col.r + (1.0 - col.r) * 0.35) * dim,
-            (col.g + (1.0 - col.g) * 0.35) * dim,
-            (col.b + (1.0 - col.b) * 0.35) * dim,
-            1.0,
-        );
-        let sh = |k: f32| Color::new(frame.r * k, frame.g * k, frame.b * k, 1.0);
-        let faces = [
-            (Vec3::X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
-            (Vec3::NEG_X, Vec3::Z, sz.z * 0.5, sz.x * 0.5),
-            (Vec3::Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
-            (Vec3::NEG_Z, Vec3::X, sz.x * 0.5, sz.z * 0.5),
-        ];
-        for (f, (nrm, along, half_w, depth)) in faces.iter().enumerate() {
-            let face_c = c + *nrm * *depth;
-            if (cam - face_c).dot(*nrm) <= 0.0 {
-                continue; // facing away from the camera
-            }
-            let cols = (((half_w * 2.0 - 2.0) / 2.6).floor() as i32).max(1);
-            let span = (cols - 1) as f32 * 2.6;
-            let gw = 0.55;
-            for (fl, &y) in rows.iter().enumerate() {
-                for k in 0..cols {
-                    let off = -span * 0.5 + k as f32 * 2.6;
-                    let at = Vec3::new(c.x, y, c.z) + *nrm * *depth + *along * off;
-                    let (g0, f0, s0) = (0.12, 0.26, 0.45); // glass, frame face, sill nose
-                    let (a, b) = (*along, Vec3::Y);
-                    // frame: four bars standing proud of the facade
-                    let fw = 0.12;
-                    mb.rect(at + *nrm * f0 + b * (gh + fw), a * (gw + 2.0 * fw), b * fw, sh(1.05));
-                    mb.rect(at + *nrm * f0 - b * (gh + fw), a * (gw + 2.0 * fw), b * fw, sh(1.05));
-                    mb.rect(at + *nrm * f0 + a * (gw + fw), a * fw, b * gh, sh(0.98));
-                    mb.rect(at + *nrm * f0 - a * (gw + fw), a * fw, b * gh, sh(0.98));
-                    // reveals: the inner faces of the frame from glass to front
-                    let rd = (f0 - g0) * 0.5;
-                    let mid = at + *nrm * (g0 + rd);
-                    mb.rect(mid + b * gh, a * gw, *nrm * rd, sh(0.50));
-                    mb.rect(mid - b * gh, a * gw, *nrm * rd, sh(0.80));
-                    mb.rect(mid + a * gw, *nrm * rd, b * gh, sh(0.62));
-                    mb.rect(mid - a * gw, *nrm * rd, b * gh, sh(0.70));
-                    // sill: a slab under the window, top lit, nose shaded
-                    let sy = -(gh + 2.0 * fw);
-                    mb.rect(at + *nrm * (s0 * 0.5) + b * sy, a * (gw + 0.3), *nrm * (s0 * 0.5), sh(1.12));
-                    mb.rect(at + *nrm * s0 + b * (sy - 0.07), a * (gw + 0.3), b * 0.07, sh(0.75));
-                    // glass and what is behind it
-                    let g = at + *nrm * g0;
-                    let h = vn_hash(n as f32 * 3.7 + f as f32, (fl as i32 * 131 + k) as f32 * 0.37, seed + 3.1);
-                    let h2 = vn_hash(n as f32 * 1.3 + k as f32, fl as f32 * 0.71 + f as f32, seed + 9.7);
-                    if !night {
-                        // fresnel: grazing views mirror the sky, head-on
-                        // views see into the dark room
-                        let v = (cam - g).normalize_or_zero();
-                        let fr = (1.0 - v.dot(*nrm).abs()).powi(2) * 0.55 + 0.08 + h2 * 0.06;
-                        let base = [0.07, 0.09, 0.12];
-                        let gc = Color::new(
-                            base[0] + (sky[0] - base[0]) * fr,
-                            base[1] + (sky[1] - base[1]) * fr,
-                            base[2] + (sky[2] - base[2]) * fr,
-                            1.0,
-                        );
-                        mb.rect(g, a * gw, b * gh, gc);
-                        continue;
-                    }
-                    if h <= 0.32 {
-                        // lit room: cool TV blue or a spread of warm lamps
-                        let lit = if h < 0.03 {
-                            Color::new(0.62, 0.78, 1.0, 1.0)
-                        } else {
-                            let w = h2;
-                            Color::new(1.0, 0.62 + 0.22 * w, 0.28 + 0.24 * w, 1.0)
-                        };
-                        if h2 < 0.22 {
-                            // half-drawn curtain over the top of the window
-                            let ch = gh * 0.8;
-                            mb.rect(g - b * (ch * 0.5), a * gw, b * (gh - ch * 0.5), lit);
-                            let cur = Color::new(lit.r * 0.38, lit.g * 0.26, lit.b * 0.18, 1.0);
-                            mb.rect(g + b * (gh - ch * 0.5), a * gw, b * (ch * 0.5), cur);
-                        } else {
-                            mb.rect(g, a * gw, b * gh, lit);
-                        }
-                    } else if h2 < 0.12 {
-                        // dim lamp at the back, a figure standing in front
-                        mb.rect(g, a * gw, b * gh, Color::new(0.30, 0.20, 0.12, 1.0));
-                        let fx = a * ((h2 * 8.0 - 0.5) * gw * 0.8);
-                        let fig = Color::new(0.03, 0.03, 0.04, 1.0);
-                        mb.rect(g + *nrm * 0.01 + fx - b * (gh * 0.35), a * (gw * 0.22), b * (gh * 0.65), fig);
-                        mb.rect(g + *nrm * 0.01 + fx + b * (gh * 0.45), a * (gw * 0.12), b * (gh * 0.14), fig);
-                    } else {
-                        mb.rect(g, a * gw, b * gh, Color::new(0.04, 0.05, 0.08, 1.0));
-                    }
-                }
-            }
-        }
-    }
-    mb.out
-}
-
-/// is the top of this building covered by another box (a mansard, a
-/// stepped tier) so roof clutter would clip into it
-fn roof_covered(l: &Landmark, landmarks: &[Landmark]) -> bool {
-    let top = l.0.y + l.1.y * 0.5;
-    landmarks.iter().any(|o| {
-        !std::ptr::eq(o, l)
-            && (o.0.x - l.0.x).abs() < l.1.x * 0.5
-            && (o.0.z - l.0.z).abs() < l.1.z * 0.5
-            && (o.0.y - o.1.y * 0.5 - top).abs() < 0.6
-            && o.1.x * o.1.z > l.1.x * l.1.z * 0.3
-    })
-}
-
-/// Roof crowns for city skylines (issue #216): a parapet round every open
-/// flat roof, plant boxes and, on some, a timber water tank on legs, so
-/// buildings stop ending in a flat edge. One static batch per world.
-fn build_roofs(landmarks: &[Landmark], seed: f32, night: bool) -> Vec<Mesh> {
-    let mut mb = MeshBatch::new();
-    let dim = if night { 0.4 } else { 1.0 };
-    for (n, l) in landmarks.iter().enumerate() {
-        if !is_building(l) || roof_covered(l, landmarks) {
-            continue;
-        }
-        let (c, sz, col) = (l.0, l.1, l.2);
-        let top = c.y + sz.y * 0.5;
-        let pc = Color::new(col.r * 0.9 * dim, col.g * 0.9 * dim, col.b * 0.9 * dim, 1.0);
-        let (hx, hz, t, ph) = (sz.x * 0.5, sz.z * 0.5, 0.15, 0.45);
-        mb.cube(Vec3::new(c.x, top + ph, c.z + hz - t), Vec3::new(hx, ph, t), pc);
-        mb.cube(Vec3::new(c.x, top + ph, c.z - hz + t), Vec3::new(hx, ph, t), pc);
-        mb.cube(Vec3::new(c.x + hx - t, top + ph, c.z), Vec3::new(t, ph, hz - 2.0 * t), pc);
-        mb.cube(Vec3::new(c.x - hx + t, top + ph, c.z), Vec3::new(t, ph, hz - 2.0 * t), pc);
-        let h = vn_hash(n as f32 * 2.9, 0.37, seed + 21.0);
-        let grey = Color::new(0.58 * dim, 0.59 * dim, 0.60 * dim, 1.0);
-        // plant boxes: one to three, kept inside the parapet
-        let boxes = 1 + (h * 3.0) as usize;
-        for k in 0..boxes.min(3) {
-            let u = vn_hash(k as f32 * 1.7, n as f32, seed + 4.0) - 0.5;
-            let v = vn_hash(n as f32, k as f32 * 2.3, seed + 5.0) - 0.5;
-            let p = Vec3::new(c.x + u * (hx - 2.0).max(0.0), top + 0.55, c.z + v * (hz - 2.0).max(0.0));
-            mb.cube(p, Vec3::new(0.8, 0.55, 0.6), grey);
-            mb.cube(p + Vec3::new(0.0, 0.62, 0.0), Vec3::new(0.35, 0.07, 0.35), Color::new(0.25 * dim, 0.25 * dim, 0.27 * dim, 1.0));
-        }
-        // timber water tank on legs, on roughly a third of the wider roofs
-        if h < 0.35 && sz.x >= 8.0 && sz.z >= 8.0 {
-            let tc = Vec3::new(c.x - hx * 0.35, top, c.z + hz * 0.3);
-            let wood = Color::new(0.45 * dim, 0.32 * dim, 0.22 * dim, 1.0);
-            for (dx, dz) in [(-0.9, -0.9), (0.9, -0.9), (-0.9, 0.9), (0.9, 0.9)] {
-                mb.cube(tc + Vec3::new(dx, 0.9, dz), Vec3::new(0.1, 0.9, 0.1), Color::new(0.2 * dim, 0.2 * dim, 0.22 * dim, 1.0));
-            }
-            // octagonal barrel with a low conical cap
-            let (r, y0, y1) = (1.3, tc.y + 1.8, tc.y + 4.0);
-            let ring = |k: usize, rr: f32, y: f32| {
-                let a = k as f32 / 8.0 * std::f32::consts::TAU;
-                Vec3::new(tc.x + a.cos() * rr, y, tc.z + a.sin() * rr)
-            };
-            for k in 0..8 {
-                let k1 = (k + 1) % 8;
-                let shade = 0.65 + 0.35 * ((k as f32 / 8.0 * std::f32::consts::TAU).cos() * 0.5 + 0.5);
-                let wc = Color::new(wood.r * shade, wood.g * shade, wood.b * shade, 1.0);
-                mb.quad([ring(k, r, y0), ring(k1, r, y0), ring(k1, r, y1), ring(k, r, y1)], wc);
-                let apex = Vec3::new(tc.x, y1 + 0.7, tc.z);
-                mb.quad([ring(k, r + 0.1, y1), ring(k1, r + 0.1, y1), apex, apex], Color::new(wc.r * 0.8, wc.g * 0.8, wc.b * 0.8, 1.0));
-            }
-        }
-        // mechanical penthouse / stairwell bulkhead + antenna mast on larger buildings
-        if sz.x >= 10.0 && sz.z >= 10.0 && h > 0.42 {
-            let ph_col = Color::new(col.r * 0.78 * dim, col.g * 0.78 * dim, col.b * 0.80 * dim, 1.0);
-            let pc_pos = Vec3::new(c.x + hx * 0.25, top + 1.1, c.z - hz * 0.22);
-            mb.cube(pc_pos, Vec3::new(1.8, 1.1, 1.5), ph_col);
-            // louvered door / vent strip on the bulkhead
-            mb.cube(pc_pos + Vec3::new(0.0, -0.1, 1.52), Vec3::new(0.55, 0.75, 0.05), Color::new(0.22 * dim, 0.24 * dim, 0.26 * dim, 1.0));
-            if sz.y >= 18.0 {
-                let mast_x = pc_pos.x + 1.1;
-                let mast_z = pc_pos.z - 0.8;
-                mb.cube(Vec3::new(mast_x, top + 4.2, mast_z), Vec3::new(0.07, 2.2, 0.07), Color::new(0.55 * dim, 0.57 * dim, 0.60 * dim, 1.0));
-            }
-        }
-    }
-    mb.out
 }
 
 const TIME_OF_DAY_NAMES: [&str; 6] = ["DAWN", "MORNING", "NOON", "GOLDEN HOUR", "SUNSET", "NIGHT"];
@@ -1300,16 +946,10 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "IronMine" => (0.4, [0.78, 0.66, 0.60]),
         "CementFactory" => (0.55, [0.88, 0.88, 0.86]),
         "MegaBando" => (0.5, [0.74, 0.78, 0.74]),
-        "Festival" => (0.5, [0.94, 0.86, 0.72]),
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
         "Alizol" => (0.5, [0.86, 0.90, 0.92]),
-        "Rudersdorf" => (0.55, [0.82, 0.84, 0.86]),
-        "OderTwins" => (0.55, [0.80, 0.85, 0.88]),
-        "61RA" => (0.5, [0.86, 0.90, 0.94]),
         "Stadium" => (0.5, [0.84, 0.88, 0.94]),
-        "Bardwell" => (0.5, [0.88, 0.90, 0.86]),
         "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
-        "Luminy" => (0.45, [0.88, 0.92, 0.96]),
         "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
         _ => (0.55, [0.88, 0.91, 0.95]),
     };
@@ -1343,35 +983,33 @@ fn shade(c: [u8; 4], k: f32, tint: [f32; 3]) -> [u8; 4] {
     [f(c[0], tint[0]), f(c[1], tint[1]), f(c[2], tint[2]), c[3]]
 }
 
-/// Real ground surface per world, decoded out of the original paks (see
+/// Generated surfaces per world (see
 /// README). Worlds without their own pack share the nearest biome surface;
 /// Block World has none.
 const GROUND_TEX: &[(&str, &str)] = &[
-    ("QuarryValley", "assets/ground_quarry.png"),
-    ("AlpineRide", "assets/ground_alpine.png"),
+    // (only for the colour of its dust; also what a world without one gets)
+    ("QuarryWorks", "assets/look/low/gravel_c.jpg"),
     ("DesertLostTemple", "assets/ground_desert.png"),
     ("WinterMood", "assets/snow_road.png"),
     ("SanCarlo", "assets/ground_sancarlo.png"),
     ("Stadium", "assets/ground_stadium.png"),
     ("CementFactory", "assets/ground_cement.png"),
-    ("Luminy", "assets/ground_luminy.png"),
-    ("Rudersdorf", "assets/ground_rudersdorf.png"),
     ("ChinaRace", "assets/ground_chinacourse.png"),
-    ("61RA", "assets/ground_61ra.png"),
-    ("Paris", "assets/ground_paris.png"),
-    ("Disney", "assets/ground_disney.png"),
     ("Alizol", "assets/ground_alizol.png"),
-    ("Bardwell", "assets/ground_bardwell.png"),
     ("MegaBando", "assets/ground_megabando.png"),
     ("IronMine", "assets/ground_ironmine.png"),
-    ("Festival", "assets/ground_festival.png"),
     ("SpecialBeef", "assets/ground_specialbeef.png"),
     ("Forges", "assets/ground_forges.png"),
-    ("OderTwins", "assets/ground_odertwins.png"),
     ("Fjordland", "assets/ground_alpine.png"),
     ("Landwasser", "assets/ground_alpine.png"),
     ("Etretat", "assets/ground_alpine.png"),
     ("Petra", "assets/ground_desert.png"),
+    ("RudersdorfWorks", "assets/ground_alpine.png"),
+    ("OderPowerhouse", "assets/ground_alpine.png"),
+    ("CollegeCampus", "assets/ground_alpine.png"),
+    ("ParisSeine", "assets/ground_alpine.png"),
+    ("SantaMonica", "assets/ground_alpine.png"),
+    ("PalosVerdes", "assets/ground_alpine.png"),
 ];
 
 
@@ -1402,7 +1040,10 @@ fn soil_color(world: &str) -> [f32; 3] {
 /// (a height/opacity mask, mean ~50%), and drawn as-is the ground was
 /// half transparent: the sky colour showed through as blue streaks.
 async fn load_ground_texture(path: &str) -> Texture2D {
-    let mut img = load_image(path).await.unwrap();
+    let mut img = match path.ends_with(".jpg") {
+        true => maps::read(path).unwrap(),
+        false => load_image(path).await.unwrap(),
+    };
     for px in img.bytes.chunks_exact_mut(4) {
         px[3] = 255;
     }
@@ -1518,16 +1159,13 @@ fn ground_tile_m(world: &str) -> f32 {
         // fine gravel / terrazzo, ~1-3 cm grains
         "ChinaRace" => 4.0,
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
-        "Forges" | "OderTwins" | "IronMine" | "SanCarlo" => 5.0,
+        "Forges" | "IronMine" | "SanCarlo" => 5.0,
         // grass and dirt fields: clumps of ~10-30 cm
-        "AlpineRide" | "Stadium" | "Luminy" | "Disney" | "Bardwell" | "MegaBando"
-        | "Festival" => 6.0,
+        "Stadium" | "MegaBando" => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
-        "Paris" | "Rudersdorf" | "CementFactory" | "61RA" => 8.0,
+        "CementFactory" => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
         "DesertLostTemple" | "WinterMood" => 8.0,
-        // quarry floor: blasted rock with 1-3 m fracture lines
-        "QuarryValley" => 12.0,
         // grass-card texture with a vertical gradient: small repeats band
         "SpecialBeef" => 24.0,
         // decodes as a foliage atlas, not a ground surface: keep it coarse
@@ -1538,22 +1176,26 @@ fn ground_tile_m(world: &str) -> f32 {
     }
 }
 
-/// "QuarryValley" -> "QUARRY VALLEY" for menu display
+/// "QuarryWorks" -> "QUARRY VALLEY" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 12] = [
-    "QuarryValley",
-    "AlpineRide",
+const FREE_WORLDS: [&str; 16] = [
     "DesertLostTemple",
     "WinterMood",
     "SanCarlo",
-    "Paris",
-    "Disney",
     "Fjordland",
     voxel::WORLD,
     places::LANDWASSER,
     places::ETRETAT,
     places::PETRA,
+    places::RUDERSDORF,
+    places::ODER,
+    places::CAMPUS,
+    places::PARIS,
+    places::QUARRY,
+    places::SANTA_MONICA,
+    places::PALOS_VERDES,
+    places::ALPINE,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -1565,6 +1207,7 @@ fn races_too(world: &str) -> bool {
 }
 
 fn pretty_world(s: &str) -> String {
+    let s = local::name_shown(s);
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if c.is_ascii_uppercase() && i > 0 && !out.ends_with(' ') {
@@ -1573,6 +1216,11 @@ fn pretty_world(s: &str) -> String {
         out.extend(c.to_uppercase());
     }
     out
+}
+
+/// A course as the menus and the HUD name it.
+fn course_shown(course: &str) -> String {
+    course.replace(places::CAMPUS, "BoscoTech")
 }
 
 /// deterministic per (world, course) phase so every course flies a different
@@ -1593,6 +1241,40 @@ fn course_list(w: &WorldEntry) -> Vec<String> {
     v.extend(w.races.clone());
     v.extend(w.challenges.clone());
     v
+}
+
+/// Map and course of QUICK RACE and RANKED: the ones picked, if one can race
+/// there, or else the campus. It is always a real race course, never
+/// FREESTYLE or a challenge.
+fn race_pick(worlds: &[WorldEntry], picked: Option<(usize, usize)>) -> (usize, usize) {
+    let (world, course) = picked.filter(|&(w, _)| worlds.get(w).is_some_and(|w| !w.races.is_empty())).unwrap_or_else(|| {
+        (worlds.iter().position(|w| w.world == places::CAMPUS).unwrap_or(0), 0)
+    });
+    let races = &worlds[world].races;
+    // row 0 of `course_list` is FREESTYLE
+    (world, if (1..=races.len()).contains(&course) { course } else { 1 })
+}
+
+#[cfg(test)]
+#[test]
+fn quick_race_always_starts_a_race_course() {
+    let worlds: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    let at = |name: &str| worlds.iter().position(|w| w.world == name).unwrap();
+    let campus = (at(places::CAMPUS), 1);
+    assert_eq!(race_pick(&worlds, None), campus);
+    // nothing to race there
+    assert_eq!(race_pick(&worlds, Some((at("Forges"), 1))), campus);
+    assert_eq!(race_pick(&worlds, Some((999, 0))), campus);
+    for w in 0..worlds.len() {
+        for c in 0..40 {
+            let (to, course) = race_pick(&worlds, Some((w, c)));
+            assert!(to == w || worlds[w].races.is_empty() && to == campus.0);
+            let name = &course_list(&worlds[to])[course];
+            assert!(worlds[to].races.contains(name), "{name}");
+            assert!(to != w || !(1..=worlds[w].races.len()).contains(&c) || course == c);
+        }
+    }
+    assert_eq!(course_list(&worlds[0])[race_pick(&worlds, Some((0, 0))).1], "WorksTour");
 }
 
 /// issue #99: medal tier for a finished challenge run against its
@@ -1623,6 +1305,16 @@ fn target_for(key: &str, worlds: &[WorldEntry]) -> Option<f32> {
         .challenge_targets
         .get(c)
         .copied()
+}
+
+/// The six medal times of a course: from its own lap where there is one, a
+/// challenge's from its target.
+fn medal_times(key: &str, worlds: &[WorldEntry]) -> [f32; 6] {
+    let lap = key.split_once('/').and_then(|(w, c)| {
+        let e = worlds.iter().find(|e| e.world == w).filter(|e| !e.race_laps.is_empty())?;
+        e.race_laps.get(c).copied().or_else(|| e.challenge_targets.get(c).map(|t| t / MEDAL_LAP[5]))
+    });
+    lap.map_or(MEDAL_T, |lap| MEDAL_LAP.map(|k| (lap * k * 2.0).round() / 2.0))
 }
 
 /// HUD text with a 1.5 px dark drop shadow, so telemetry stays legible
@@ -1709,7 +1401,7 @@ const ANGLE_MAX: f32 = 55f32.to_radians();
 #[cfg(test)]
 const DEADZONE: f32 = 0.05;
 const EXPO_LEVELS: [f32; 5] = [0.1, 0.2, 0.3, 0.4, 0.5];
-// six steps down to 10%: the ported original recordings are much hotter
+// six steps down to 10%: the generated flight loops are much hotter
 // than the synths they replaced, so the bottom of the range had to move
 const AUDIO_LEVELS: [f32; 6] = [0.1, 0.2, 0.35, 0.55, 0.8, 1.0];
 const VOL_LEVELS: [f32; 7] = [0.0, 0.1, 0.2, 0.35, 0.55, 0.8, 1.0];
@@ -1727,7 +1419,7 @@ const KBD_SENS: f32 = 0.3;
 const BATT_R: f32 = 0.013 * 6.0 / 6.0; // per-cell ohms, sag applied per pack
 
 /// Quarry heightfield at real-world scale. The foliage-instance table in
-/// QuarryValley.umap spans ~2000 x 2000 m and -133..+182 m of relief, so the
+/// the first world spanned ~2000 x 2000 m and -133..+182 m of relief, so the
 /// world is a 2 km basin: flat race corridor, undulating pit floor, a
 /// per-angle cliff step out to ~140 m, then plateau hills toward +180 m.
 /// Steep triangles go to the cliff mesh, gentle ones to grass.
@@ -1824,11 +1516,14 @@ fn course_ribbon(
             vec2((cx - w) / tile, z / tile),
             Color::new(g[0], g[1], g[2], 1.0),
         ));
+        // for the light: how far across; too short to be a normal
+        rv.last_mut().unwrap().normal = Vec4::new(-0.25, 0.0, 0.0, 0.0);
         rv.push(Vertex::new2(
             Vec3::new(cx + w, y, z),
             vec2((cx + w) / tile, z / tile),
             Color::new(g[0], g[1], g[2], 1.0),
         ));
+        rv.last_mut().unwrap().normal = Vec4::new(0.25, 0.0, 0.0, 0.0);
         z -= 5.0;
     }
     let k = rv.len() / 2;
@@ -2002,7 +1697,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                             + 2.2 * (vnoise2(x * 0.022, z * 0.022, pal.seed + 5.1) - 0.5));
                     let rim_h = match pal.world.as_str() {
                         "SanCarlo" | "Fjordland" | "DesertLostTemple" => 12.0,
-                        "Paris" | "Disney" | "Festival" | "Stadium" | "61RA" => 18.0,
+                        "Stadium" => 18.0,
                         _ => 42.0,
                     };
                     let rim = ss((d_out - 460.0) / 540.0)
@@ -2050,8 +1745,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let (wb, wv, pb, sp) = match pal.world.as_str() {
                 "Fjordland" => (150.0, 60.0, 40.0, 0.9),
                 "WinterMood" => (150.0, 70.0, 90.0, 1.0),
-                "AlpineRide" => (130.0, 60.0, 80.0, 1.0),
-                "Paris" | "Rudersdorf" | "ChinaRace" | "61RA" => (26.0, 10.0, 30.0, 0.25),
+                "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
                 "SanCarlo" => (60.0, 20.0, 40.0, 0.3),
                 "Stadium" => (120.0, 8.0, 24.0, 0.08),
@@ -2065,12 +1759,10 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let plateau =
                 ss((rr - 640.0) / 360.0)
                     * (pb + 40.0 * (x * 0.004 + 1.3 + pal.seed).sin() * (z * 0.0037 - 0.7 + pal.seed * 0.8).cos());
-            // real QuarryValley relief when available, else the procedural
+            // a real relief when there is one, else the procedural
             // undulation + pit; the cliff step and plateau ring stay either way
             let relief = if let Some((g, w)) = pal.height {
                 sample_height(g, w, x, z - ZC) * f
-            } else if pal.real {
-                real_height(x, z - ZC) * f
             } else {
                 und + pit
             };
@@ -2329,15 +2021,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
 /// long on purpose: every ALSA/device resampler leaves a one-sample phase
 /// jump at each buffer rewind, and on a 0.5 s loop that tick was audible
 /// twice a second; at 4 s it is a non-event.
-/// The original's propeller recordings (SoundWaves/Propellers/*.ubulk) live
-/// in UE5 FAudioSeekFreeData chunks we cannot decode - "SEEK" magic, 178
-/// chunks, no Ogg/Opus/RIFF magic anywhere, and the payload reads as iid
-/// noise at every offset - so this is a synthesized propeller loop instead:
-/// band-shaped noise for the blade wash plus whole-cycle-quantized
-/// blade-pass tones and a rumble, all integer cycles in 4 s so the loop
-/// closes seamlessly. A single noise-based loop replaces the old
-/// four-sine-bin crossfade, whose beating read as "ringing" whenever the
-/// throttle moved.
 /// Wind layer (issue #5, item 3): a 6 s seamless loop of low, gusty air
 /// noise, mixed under the prop loop with its volume driven by airspeed.
 /// Fully synthesized. Two lowpasses band it to ~60-700 Hz; the gust swell
@@ -2519,9 +2202,14 @@ fn decode_wav_mono(bytes: &[u8]) -> Option<(u32, Vec<f32>)> {
     Some((sr, out))
 }
 
-/// Continuous MetaSound-style pitch and fader gains for the original game's
-/// `Prop_5p_4k` (`prop_5p4k.wav`) and `Prop_iFlight_Engine_2207_1800kv_6s_1800RPM`
-/// (`prop_iflight_1800rpm.wav`) loops. Returns `(prop_pitch, prop_gain, eng_pitch, eng_gain)`.
+/// Which propeller and motor loops an aircraft has: 0 up to 5 inch, 1 the
+/// bigger quads and the planes.
+fn motor_set(class: usize) -> usize {
+    (is_wing(class) || DRONE_SPECS[class].vis_scale > 1.1) as usize
+}
+
+/// Continuous pitch and gain for the synthesized rotor and motor layers.
+/// Returns (prop_pitch, prop_gain, eng_pitch, eng_gain).
 fn prop_rpm_pitch_and_gains(rpm_frac: f32, vis_scale: f32, damaged: bool, t: f32) -> (f32, f32, f32, f32) {
     let rf = rpm_frac.clamp(0.0, 1.15);
     let size_pitch = (1.0 / vis_scale.powf(0.28)).clamp(0.80, 1.22);
@@ -2803,6 +2491,14 @@ fn cal_now() -> Option<PadCal> {
     *CAL.lock().unwrap()
 }
 
+/// Did the player calibrate the controller?
+fn calibrated() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return platform::calibrated();
+    #[cfg(not(target_arch = "wasm32"))]
+    cal_now().is_some()
+}
+
 fn pad_kind() -> u8 {
     cal_now().map(|c| c.kind).unwrap_or(0)
 }
@@ -2849,6 +2545,11 @@ struct Opts {
     vol_crash: usize,
     #[serde(default = "default_vol_full")]
     vol_music: usize,
+    /// cockpit alarms of the planes: index into alarms::SETS, and their volume
+    #[serde(default = "alarms::default_set")]
+    alarms: usize,
+    #[serde(default = "default_vol_full")]
+    vol_alarms: usize,
     /// added with issue #16; older options.json files load with it on
     #[serde(default = "default_true")]
     minimap: bool,
@@ -2879,6 +2580,10 @@ struct Opts {
     /// files migrate to MEDIUM (2)
     #[serde(default = "default_rt")]
     rt: usize,
+    /// the game may lower `rt` once if the first seconds are slow; a choice in
+    /// the menu ends that (none: a file from before)
+    #[serde(default)]
+    rt_auto: Option<bool>,
     /// graphics scalability preset (0=LOW .. 4=EPIC)
     #[serde(default = "default_gfx_preset")]
     gfx_preset: usize,
@@ -2903,6 +2608,9 @@ struct Opts {
     /// FPS cap index into FPS_CAPS (0=UNLIMITED)
     #[serde(default)]
     fps_cap: usize,
+    /// a frame waits for the screen, see pace.rs
+    #[serde(default = "default_true")]
+    vsync: bool,
     /// FPV camera uptilt angle index into CAM_TILTS (default 2 = 25 deg)
     #[serde(default = "default_cam_tilt")]
     cam_tilt: usize,
@@ -2912,6 +2620,9 @@ struct Opts {
     /// cracked-prop damage on hard crashes (issue #90)
     #[serde(default = "default_true")]
     prop_dmg: bool,
+    /// AFTER A CRASH, index into down::NAMES (0 = REAL)
+    #[serde(default)]
+    after_crash: usize,
     /// live battery voltage sag & pack drain
     #[serde(default = "default_true")]
     batt_sim: bool,
@@ -2945,6 +2656,9 @@ struct Opts {
     /// EXPLOSION, EXPLOSION EFFECTS and REDUCED FLASHES
     #[serde(default)]
     boom: boom::Prefs,
+    /// look for a new version now and then while the menu is open
+    #[serde(default = "default_true")]
+    update_check: bool,
 }
 
 pub const RT_QUALITY_NAMES: [&str; 5] = ["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"];
@@ -3069,7 +2783,7 @@ fn draw_results_card(
         hud_text("BEST   first run", x + 20.0, y + 126.0, 20.0, gold);
     }
     hud_text(&format!("MEDAL  {medal}"), x + 20.0, y + 178.0, 20.0, gold);
-    hud_text("R retry  ·  Q menu", x + 20.0, y + 218.0, 18.0, Color::new(1.0, 1.0, 1.0, 0.7));
+    hud_text(touch::say("", "R retry  ·  Q menu"), x + 20.0, y + 218.0, 18.0, Color::new(1.0, 1.0, 1.0, 0.7));
     // gate-by-gate split tables (issue #42 vs best, issue #93 vs the
     // course target profile): 8 rows per column, stacked below the card
     // and below each other. Worst case (26 gates, both panels) ends at
@@ -3077,7 +2791,8 @@ fn draw_results_card(
     const PER_COL: usize = 8;
     const ROW_H: f32 = 15.0;
     let px = 16.0;
-    let mut py = 300.0;
+    // on an upright phone the card reaches over the left edge's panels
+    let mut py = if touch::on() && screen_height() > screen_width() { y + h + 90.0 } else { 300.0 };
     let draw_panel = |py: f32, title: &str, rows: usize, delta: &dyn Fn(usize) -> f32| {
         let cols = rows.div_ceil(PER_COL);
         let h = 30.0 + PER_COL.min(rows) as f32 * ROW_H;
@@ -3244,6 +2959,8 @@ fn opts_defaults() -> Opts {
         vol_wind: default_vol_full(),
         vol_crash: default_vol_full(),
         vol_music: default_vol_full(),
+        alarms: alarms::DEFAULT,
+        vol_alarms: default_vol_full(),
         minimap: true,
         vtx: true,
         vtx_preset: 1,
@@ -3253,6 +2970,7 @@ fn opts_defaults() -> Opts {
         cb_gates: false,
         rscale: default_rscale(),
         rt: default_rt(),
+        rt_auto: Some(true),
         gfx_preset: default_gfx_preset(),
         foliage_q: default_qual(),
         grass_q: default_grass(),
@@ -3261,9 +2979,11 @@ fn opts_defaults() -> Opts {
         post_fx: default_qual(),
         view_dist: default_qual(),
         fps_cap: 0,
+        vsync: true,
         cam_tilt: default_cam_tilt(),
         dyn_fov: true,
         prop_dmg: true,
+        after_crash: 0,
         batt_sim: true,
         goggle: true,
         drone_class: default_drone_class(),
@@ -3274,6 +2994,7 @@ fn opts_defaults() -> Opts {
         pad_binds: pad_binds_defaults(),
         osd_layout: osd_layout_defaults(),
         boom: boom::Prefs::default(),
+        update_check: true,
     }
 }
 
@@ -3333,6 +3054,7 @@ fn osd_layout_default() -> OsdLayout {
 /// Screen bounding rectangle `(x, y_baseline, w, h)` for HUD widget `idx`.
 fn osd_widget_box(idx: usize, sw: f32, sh: f32, l: &OsdLayout) -> (f32, f32, f32, f32) {
     let [nx, ny] = l.pos[idx.min(9)];
+    let moved = [nx, ny] != osd_pos_def()[idx.min(9)];
     let (w, h) = match idx {
         0 => (230.0, 58.0),
         1 => (235.0, 30.0),
@@ -3345,6 +3067,10 @@ fn osd_widget_box(idx: usize, sw: f32, sh: f32, l: &OsdLayout) -> (f32, f32, f32
         8 => (190.0, 32.0),
         _ => (340.0, 34.0),
     };
+    // between the touch sticks, unless the pilot has put it elsewhere
+    if let Some((x, y)) = touch::osd(idx, sw, w).filter(|_| !moved) {
+        return (x, y, w, h);
+    }
     let x = (nx * sw).clamp(8.0, (sw - w - 8.0).max(8.0));
     let y = (ny * sh).clamp(28.0, (sh - 12.0).max(28.0));
     (x, y, w, h)
@@ -3379,11 +3105,17 @@ struct PadBinds {
     replay: i8,
     #[serde(default = "pad_fire_def")]
     fire: i8,
+    #[serde(default = "pad_back_def")]
+    back: i8,
 }
 
-/// right shoulder button; the others have no factory button
+/// right shoulder button; most others have no factory button
 fn pad_fire_def() -> i8 {
     5
+}
+/// left shoulder button
+fn pad_back_def() -> i8 {
+    4
 }
 
 fn pad_binds_defaults() -> PadBinds {
@@ -3400,6 +3132,7 @@ fn pad_binds_defaults() -> PadBinds {
         record: -1,
         replay: -1,
         fire: pad_fire_def(),
+        back: pad_back_def(),
     }
 }
 
@@ -3407,7 +3140,7 @@ fn pad_binds_default() -> PadBinds {
     pad_binds_defaults()
 }
 
-const PAD_BIND_NAMES: [&str; 12] = [
+const PAD_BIND_NAMES: [&str; 13] = [
     "RESTART",
     "REPAIR PROPS",
     "PAUSE MENU",
@@ -3420,6 +3153,7 @@ const PAD_BIND_NAMES: [&str; 12] = [
     "RECORD VIDEO",
     "SAVE REPLAY",
     "FIRE GUNS",
+    "BACK TO START",
 ];
 
 fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
@@ -3436,6 +3170,7 @@ fn pad_bind_get(b: &PadBinds, row: usize) -> i8 {
         9 => b.record,
         10 => b.replay,
         11 => b.fire,
+        12 => b.back,
         _ => -1,
     }
 }
@@ -3454,6 +3189,7 @@ fn pad_bind_set(b: &mut PadBinds, row: usize, btn: i8) {
         9 => b.record = btn,
         10 => b.replay = btn,
         11 => b.fire = btn,
+        12 => b.back = btn,
         _ => {}
     }
 }
@@ -3510,6 +3246,8 @@ struct KeyBinds {
     replay: u32,
     #[serde(default = "fire_def")]
     fire: u32,
+    #[serde(default = "back_def")]
+    back: u32,
 }
 
 /// the factory keys the hard-coded flight input has always used
@@ -3530,6 +3268,7 @@ fn key_binds_defaults() -> KeyBinds {
         record: KeyCode::F9 as u32,
         replay: KeyCode::F10 as u32,
         fire: fire_def(),
+        back: back_def(),
     }
 }
 
@@ -3585,24 +3324,41 @@ fn replay_def() -> u32 {
 fn fire_def() -> u32 {
     KeyCode::Space as u32
 }
+fn back_def() -> u32 {
+    KeyCode::Backspace as u32
+}
 
-/// Options saved before there were guns may use the factory key or button of
-/// the trigger for something else: that keeps it, the trigger moves or is unset.
+/// Options saved before there were guns, or a way back to the start, may use the
+/// factory key or button of those for something else: that keeps it, the new one
+/// moves or is unset.
 fn settle_fire(k: &mut KeyBinds, p: &mut PadBinds) {
     let old = *k;
-    let used = |c: u32| (0..BIND_NAMES.len() - 1).any(|i| bind_get(&old, i) == c);
+    let used = |c: u32| (0..BIND_FIRE).any(|i| bind_get(&old, i) == c);
     if k.fire == fire_def() && used(k.fire) {
         // none the game uses, and not Ctrl: with W it closes a browser tab
         let free = [KeyCode::G, KeyCode::J, KeyCode::U, KeyCode::Y];
         k.fire = free.map(|c| c as u32).into_iter().find(|&c| !used(c)).unwrap_or(k.fire);
     }
-    if p.fire == pad_fire_def() && (0..PAD_BIND_NAMES.len() - 1).any(|i| pad_bind_get(p, i) == p.fire) {
+    if p.fire == pad_fire_def() && (0..PAD_BIND_FIRE).any(|i| pad_bind_get(p, i) == p.fire) {
         p.fire = -1;
+    }
+    let now = *k;
+    let used = |c: u32| (0..=BIND_FIRE).any(|i| bind_get(&now, i) == c);
+    if k.back == back_def() && used(k.back) {
+        let free = [KeyCode::Delete, KeyCode::End, KeyCode::Y, KeyCode::J];
+        k.back = free.map(|c| c as u32).into_iter().find(|&c| !used(c)).unwrap_or(k.back);
+    }
+    if p.back == pad_back_def() && (0..=PAD_BIND_FIRE).any(|i| pad_bind_get(p, i) == p.back) {
+        p.back = -1;
     }
 }
 
+/// rows of the trigger; the one after it is BACK TO START
+const BIND_FIRE: usize = 14;
+const PAD_BIND_FIRE: usize = 11;
+
 /// issue #124: the capturable rows, in capture-list order
-const BIND_NAMES: [&str; 15] = [
+const BIND_NAMES: [&str; 16] = [
     "PITCH UP",
     "PITCH DOWN",
     "ROLL LEFT",
@@ -3618,6 +3374,7 @@ const BIND_NAMES: [&str; 15] = [
     "RECORD VIDEO",
     "SAVE REPLAY",
     "FIRE GUNS",
+    "BACK TO START",
 ];
 
 fn bind_get(b: &KeyBinds, row: usize) -> u32 {
@@ -3637,6 +3394,7 @@ fn bind_get(b: &KeyBinds, row: usize) -> u32 {
         12 => b.record,
         13 => b.replay,
         14 => b.fire,
+        15 => b.back,
         _ => key_binds_defaults().pitch_up,
     }
 }
@@ -3659,6 +3417,7 @@ fn bind_set(b: &mut KeyBinds, row: usize, k: KeyCode) {
         12 => b.record = c,
         13 => b.replay = c,
         14 => b.fire = c,
+        15 => b.back = c,
         _ => {}
     }
 }
@@ -3830,7 +3589,7 @@ fn bind_rows(binds: &KeyBinds, cap: Option<usize>) -> Vec<String> {
             } else {
                 key_name(key_from_code(bind_get(binds, i)))
             };
-            format!("{n:<12} [{cur}]")
+            format!("{n:<13} [{cur}]")
         })
         .collect()
 }
@@ -3846,7 +3605,9 @@ fn migrate_opts(v: &mut serde_json::Value) -> Option<(Opts, Vec<String>)> {
     if let (Some(obj), Some(dobj)) = (v.as_object_mut(), def.as_object()) {
         for (k, dv) in dobj {
             if !matches!(obj.get(k), Some(x) if !x.is_null()) {
-                obj.insert(k.clone(), dv.clone());
+                // a light somebody chose before this key existed stays chosen
+                let chosen = k == "rt_auto" && obj.get("rt").is_some_and(|rt| *rt != dobj["rt"]);
+                obj.insert(k.clone(), if chosen { false.into() } else { dv.clone() });
                 migrated.push(k.clone());
             }
         }
@@ -3871,7 +3632,7 @@ fn load_opts() -> Option<Opts> {
                 "options: migrated missing key(s) {} -> schema v{OPTIONS_VERSION}",
                 migrated.join(", ")
             );
-            if let Ok(js) = serde_json::to_string(&o) {
+            if let Some(js) = serde_json::to_string(&o).ok().filter(|_| !light::benching()) {
                 let _ = std::fs::write(&p, js);
             }
         }
@@ -3881,6 +3642,9 @@ fn load_opts() -> Option<Opts> {
 }
 
 fn save_opts(o: &Opts) {
+    if light::benching() {
+        return;
+    }
     if let Ok(js) = serde_json::to_string(o) {
         for p in data_paths("options.json") {
             if std::fs::write(&p, &js).is_ok() {
@@ -4373,6 +4137,19 @@ impl CrashCam {
         self.shot = Some((replay_offset(last.pos, dir, clear), lead));
     }
 
+    /// The crash is over: back to the drone, wherever it is now.
+    fn end(&mut self, d: &Drone) {
+        if d.crash_t <= 0.0 {
+            self.shot = None;
+        }
+    }
+
+    /// The replay to show instead of the drone: camera offset and pose.
+    fn view(&self, on: bool) -> Option<(Vec3, ReplayPose)> {
+        let (off, lead) = self.shot.filter(|_| on)?;
+        Some((off, self.pose(lead)?))
+    }
+
     /// The recorded pose `delay` seconds ago.
     fn pose(&self, delay: f32) -> Option<ReplayPose> {
         let t = self.clock - delay;
@@ -4502,6 +4279,9 @@ fn load_ghost(course: &str) -> Option<Ghost> {
 }
 
 fn save_ghost(g: &Ghost) {
+    if light::benching() {
+        return;
+    }
     if let Ok(js) = serde_json::to_string(g) {
         for p in data_paths(&ghost_name(&g.course)) {
             if std::fs::write(&p, &js).is_ok() {
@@ -4697,6 +4477,9 @@ fn load_board() -> Leaderboard {
 }
 
 fn save_board(b: &Leaderboard) {
+    if light::benching() {
+        return;
+    }
     if let Ok(js) = serde_json::to_string_pretty(b) {
         for p in data_paths("leaderboard.json") {
             if std::fs::write(&p, &js).is_ok() {
@@ -4795,6 +4578,30 @@ fn today() -> String {
 
 /// TOP 5 panel (issue #96): under the course list and on the finish
 /// screen; `hi` marks the run that just made the board
+/// A picture `aspect` wide in the middle of `r`, as large as fits.
+fn draw_picture(t: &Texture2D, aspect: f32, r: Rect) {
+    let w = r.w.min(r.h * aspect);
+    let size = vec2(w, w / aspect);
+    let at = r.point() + (r.size() - size) * 0.5;
+    draw_texture_ex(t, at.x, at.y, WHITE, DrawTextureParams { dest_size: Some(size), flip_y: true, ..Default::default() });
+}
+
+/// Two lines about an aircraft, for the garage.
+fn drone_specs(class: usize, build: DroneBuild) -> [String; 2] {
+    let eff = effective_drone_spec(DRONE_SPECS[class], wing::build_for(class, build));
+    if is_wing(class) {
+        let f = wing::figures(class, &eff);
+        return [
+            format!("STALL {:.0}   CRUISE {:.0}   TOP {:.0} km/h   GLIDE {:.0}:1   {:.0}g", f.stall * 3.6, f.cruise * 3.6, f.top * 3.6, f.glide, eff.mass * 1000.0),
+            format!("TURN {:.0} m · {} MOTOR · {}", f.turn, wing::KV_NAMES[build.motor_kv], PROP_STYLE_NAMES[build.prop_style]),
+        ];
+    }
+    [
+        format!("MASS {:.0}g   THRUST {:.1}N   TWR {:.1}:1   BATT {:.0}mAh", eff.mass * 1000.0, eff.max_thrust, eff.max_thrust / (eff.mass * G), eff.batt_mah),
+        format!("{} · {} · {}", FRAME_STYLE_NAMES[build.frame_style], MOTOR_KV_NAMES[build.motor_kv], PROP_STYLE_NAMES[build.prop_style]),
+    ]
+}
+
 fn draw_top5(x: f32, y: f32, title: &str, rows: &[LbEntry], hi: Option<usize>) {
     let h = 34.0 + LB_KEEP as f32 * 20.0;
     draw_rectangle(x - 10.0, y - 22.0, 250.0, h, Color::new(0.04, 0.05, 0.07, 0.78));
@@ -4833,7 +4640,9 @@ fn list_ghosts(wings: bool) -> Vec<(String, f32)> {
             }
             if let Ok(txt) = std::fs::read_to_string(e.path()) {
                 if let Ok(g) = serde_json::from_str::<Ghost>(&txt) {
-                    if wing::record_course(&g.course).1 == wings && seen.insert(g.course.clone()) {
+                    // (files of maps that are gone stay where they are)
+                    let gone = g.course.split('/').next().is_some_and(|w| maps::gone(w).is_some());
+                    if !gone && wing::record_course(&g.course).1 == wings && seen.insert(g.course.clone()) {
                         out.push((g.course.clone(), g.time));
                     }
                 }
@@ -4890,7 +4699,10 @@ fn norm_ch(slot: usize, raw: i16) -> f32 {
         // instead of clamping every stick input to +-1.
     }
     let ax = chan_axes(pad_kind())[slot];
-    let m = PAD_MAX.lock().unwrap()[ax].max(0.25);
+    // every backend delivers +-32767. What the axis has shown so far only
+    // helps sticks that stop a little short of it: taken alone, a stick
+    // that has done nothing but drift yet read as fully deflected
+    let m = PAD_MAX.lock().unwrap()[ax].max(0.7 * 32767.0);
     (raw as f32 / m * chan_sign(slot)).clamp(-1.0, 1.0)
 }
 
@@ -5317,11 +5129,20 @@ struct Drone {
     crash_t: f32,
     /// this crash was into water: the quad sinks
     drowned: bool,
+    /// AFTER A CRASH: REAL, and not in a fight (down.rs)
+    real: bool,
+    down: down::Down,
+    /// added to the clock for new starts, ms
+    fined: u32,
+    /// the clock of a race online runs, from GO on
+    timed: bool,
+    /// price of the last way back to the start, ms, and how long to show it
+    told: (u32, f32),
     /// body-frame tumble rates while crashed (rad/s)
     tumble: Vec3,
-    /// body rates (rad/s) from being hit off centre; the flight controller
-    /// stops them again
+    /// body rates of a quad (rad/s)
     spin: Vec3,
+    mot: motors::Motors,
     /// where this frame's flight began and how long it took, for collisions
     /// on the way
     from: Option<(Vec3, f32)>,
@@ -5332,8 +5153,13 @@ struct Drone {
     /// signed lateral direction of the last impact, -1 (hard left) to
     /// +1 (hard right) relative to the nose (issue #115)
     ev_pan: f32,
-    /// impact speed of the last crash (m/s) and crashes this run (issue #27)
+    /// how hard the last crash hit (m/s into the surface) and crashes this run
+    /// (issue #27)
     crash_v: f32,
+    /// speed at the start of this step, before any collision slows it, and the
+    /// one it crashed with: what the pilot is told
+    flown: f32,
+    crash_speed: f32,
     crashes: u32,
     /// gust acceleration (m/s^2, world) set by the main loop each frame
     /// from `gust_accel` (issue #36); zero in tests unless set
@@ -5396,9 +5222,12 @@ const BAR_R: f32 = 0.1; // gate planks are 0.2 m thick
 const CRASH_GATE_V: f32 = 7.0; // m/s into a gate bar
 const CRASH_GROUND_V: f32 = 5.0; // m/s into the terrain
 const CRASH_RESPAWN_S: f32 = 1.5;
-/// radius of gyration of a quad of size 1, a little less than its arms are
-/// long: the mass sits in the stack, the battery and the motors
+/// what uneven air turns a quad of size 1 by (aero.rs): tuned with this, the
+/// real radii are motors::GYRATION
 const GYRATION: f32 = 0.10;
+/// The same against a blow on an arm. More than the real one: arms and props
+/// give way, and the pilot shall be able to fly on.
+const GYRATION_BLOW: f32 = 0.14;
 /// impact speed that cracks the props (issue #90)
 const HARD_CRASH_V: f32 = 10.0;
 /// thrust left with cracked props
@@ -5473,6 +5302,7 @@ fn place_on_pad(d: &mut Drone, terr: &Terrain) {
     d.vel = Vec3::ZERO;
     d.tumble = Vec3::ZERO;
     d.spin = Vec3::ZERO;
+    (d.mot.ground, d.mot.roof) = (None, None);
     d.rpm = RPM_IDLE;
     d.thr_cmd = 0.0;
     d.wing = wing::State::default();
@@ -5513,9 +5343,9 @@ impl Drone {
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
             prev: [0.0; 32], prop: 0.0,
-            crash_t: 0.0, drowned: false, tumble: Vec3::ZERO, spin: Vec3::ZERO, from: None,
+            crash_t: 0.0, drowned: false, real: false, down: down::Down::default(), fined: 0, timed: false, told: (0, 0.0), tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
-            crash_v: 0.0, crashes: 0,
+            crash_v: 0.0, flown: 0.0, crash_speed: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
             class: 0, wing: wing::State::default(), air: aero::Air::default(), ail: 0.0, elev: 0.0, rud: 0.0,
         }
@@ -5563,13 +5393,16 @@ impl Drone {
         self.crash_t = CRASH_RESPAWN_S;
         self.drowned = false;
         self.crash_v = impact;
+        self.crash_speed = self.flown.max(self.vel.length());
         // a hard hit cracks the props (issue #90); they stay cracked through
         // the respawn until the pilot repairs them
         if impact >= HARD_CRASH_V {
             self.damaged = true;
             self.repair_t = 0.0;
         }
-        self.crashes += 1;
+        // falling over while it is down is still the same one
+        self.crashes += !(self.real && self.down.on) as u32;
+        self.go_down();
         self.ev_pan = self.pan_from_normal(n);
         // tumble about the axis the impact would roll it over
         let h = Vec3::new(self.vel.x, 0.0, self.vel.z);
@@ -5586,6 +5419,8 @@ impl Drone {
     /// any crash, but water doesn't crack the props.
     fn drown(&mut self) {
         if self.crash_t > 0.0 {
+            // rolled into it after the blow
+            self.drowned |= self.real && !self.ev_crash;
             return;
         }
         self.crash(self.vel.length().min(HARD_CRASH_V * 0.99), Vec3::Y);
@@ -5605,14 +5440,13 @@ impl Drone {
         self.vel = Vec3::ZERO;
         self.tumble = Vec3::ZERO;
         self.spin = Vec3::ZERO;
+        (self.mot.ground, self.mot.roof) = (None, None);
         self.air.calm();
         self.rpm = RPM_IDLE;
         self.thr_cmd = 0.0;
         self.crash_t = 0.0;
         self.on_pad = false;
-        if self.racing && !self.finished {
-            self.race_t += CRASH_PENALTY_S;
-        }
+        self.fine((CRASH_PENALTY_S * 1000.0) as u32);
         if is_wing(self.class) {
             wing::respawn(self, gates, terr);
         }
@@ -5671,8 +5505,8 @@ impl Drone {
     /// The end of an arm (motor hub, `lever` from the centre) runs into
     /// something with outward normal `n`: the impulse of a rigid body hit off
     /// its centre, which stops the arm and lets the rest swing round it. `bounce` is 1 + restitution.
-    /// Returns how fast that point was going in, or 0 while the quad still
-    /// spins from the last blow: that is one bump, not one per frame.
+    /// Returns how fast that point was going in, or 0 right after the last
+    /// blow: that is one bump, not one per frame.
     fn strike_arm(&mut self, lever: Vec3, n: Vec3, bounce: f32, vis_scale: f32) -> f32 {
         let into = -(self.vel + (self.rot * self.spin).cross(lever)).dot(n);
         if into <= 0.0 {
@@ -5682,34 +5516,16 @@ impl Drone {
         if self.rpm > 0.25 * RPM_FULL && -self.vel.dot(n) > 2.4 {
             self.damaged = true;
         }
-        let heard = if self.spin.length() < 3.0 { into } else { 0.0 };
+        let heard = if self.mot.jolt <= 0.0 { into } else { 0.0 };
+        self.mot.jolt = 0.1;
         let turn = lever.cross(n);
-        let k2 = (GYRATION * vis_scale).powi(2);
+        let k2 = (GYRATION_BLOW * vis_scale).powi(2);
         let j = into * bounce / (1.0 + turn.length_squared() / k2);
         self.vel += n * j;
         if self.crash_t <= 0.0 {
             self.spin += self.rot.conjugate() * turn * (j / k2);
         }
         heard
-    }
-
-    /// Turn on from a blow while the flight controller stops the spin. That
-    /// takes about as long as the motors need to answer, for yaw longer: only
-    /// the props' drag turns that. Without motors the air alone slows it.
-    fn unwind(&mut self, dt: f32) {
-        if self.spin == Vec3::ZERO {
-            return;
-        }
-        let stop = if self.armed && self.soc > 0.0 {
-            Vec3::new(1.0, 0.5, 1.0) / DRONE_SPECS[self.class].motor_spool.clamp(0.02, 0.06)
-        } else {
-            Vec3::splat(2.0)
-        };
-        self.rot = (self.rot * Quat::from_scaled_axis(self.spin * dt)).normalize();
-        self.spin *= (stop * -dt).exp();
-        if self.spin.length_squared() < 1e-4 {
-            self.spin = Vec3::ZERO;
-        }
     }
 
     /// Apply Coulomb-like tangential friction along surface normal `n`.
@@ -5779,7 +5595,7 @@ impl Drone {
         // a restart is not a flight path
         let n = if way.length() < 6.0 { (way.length() / (0.1 * vis_scale)).ceil().max(1.0) } else { 1.0 };
         let mut step = way / n;
-        let start = self.vel;
+        let (start, spin) = (self.vel, self.spin);
         self.pos = to - step * (n - 1.0);
         for k in 1..=n as usize {
             let was = self.vel;
@@ -5790,7 +5606,7 @@ impl Drone {
             if k < n as usize {
                 self.pos += step;
                 if self.vel != start {
-                    self.unwind(dt / n);
+                    self.rot = (self.rot * Quat::from_scaled_axis((self.spin - spin) * (dt / n))).normalize();
                 }
             }
         }
@@ -5842,6 +5658,9 @@ impl Drone {
                 let impact = -vn;
                 self.vel -= delta * vn * 1.35;
                 Self::apply_surface_friction(&mut self.vel, delta, impact, 0.62);
+                if delta.y > 0.65 {
+                    self.mot.roof = Some(delta);
+                }
                 if delta.y > 0.65 && self.thr_cmd < 0.08 && self.vel.length() < 0.6 {
                     self.vel = Vec3::ZERO;
                 }
@@ -5912,6 +5731,9 @@ impl Drone {
     /// Bounce off a wall or a block, with the body or with an arm.
     fn hit_block(&mut self, n: Vec3, bounce: f32, arm: Option<Vec3>, vis_scale: f32) {
         let impact = -self.vel.dot(n);
+        if n.y > 0.65 && impact > 0.0 {
+            self.mot.roof = Some(n);
+        }
         let into = if let Some(lever) = arm {
             self.strike_arm(lever, n, bounce, vis_scale)
         } else {
@@ -6013,6 +5835,7 @@ impl Drone {
         race_live: bool,
         spec: DroneSpec,
     ) {
+        self.look_deep(dt, terrain);
         self.from = Some((self.pos, dt));
         let n = if is_wing(self.class) || self.on_pad { 1.0 } else { (dt / wing::STEP).ceil().max(1.0) };
         // high above all ground around there is no need to know it exactly
@@ -6025,11 +5848,13 @@ impl Drone {
         for _ in 0..n as usize {
             let wreck = self.crash_t > 0.0;
             self.step(dt / n, pitch, roll, yaw, thr, wind_mult, rate, gates, terrain, over, by_gate, race_live, spec);
-            if wreck && self.crash_t <= 0.0 {
+            if wreck && self.crash_t <= 0.0 && (!self.real || self.ev_respawn) {
                 self.from = None;
                 break; // respawned: it starts with the next frame
             }
         }
+        // the collisions of this frame tell anew
+        self.mot.roof = None;
     }
 
     fn step(
@@ -6050,6 +5875,7 @@ impl Drone {
         race_live: bool,
         spec: DroneSpec,
     ) {
+        self.flown = self.vel.length();
         // throttle is absolute on a real radio; 0..1 (a negative value made
         // powf(1.6) NaN and froze the whole sim)
         self.thr_cmd = thr.clamp(0.0, 1.0);
@@ -6063,14 +5889,29 @@ impl Drone {
         // stop (issue #28); after the respawn they spool up from zero
         // an empty pack also cuts the motors (issue #39): the quad drops
         // and lands, or crashes if it comes down fast
-        // a tired pack (issue #89) can't reach full rpm and spools slower
-        let (ceil, spool) = low_battery_limits(self.soc);
-        let target = if !self.armed || self.crash_t > 0.0 || self.soc <= 0.0 {
-            0.0
+        if is_wing(self.class) {
+            // a tired pack (issue #89) can't reach full rpm and spools slower
+            let (ceil, spool) = low_battery_limits(self.soc);
+            self.down.lock &= self.thr_cmd >= 0.08;
+            let target = if !self.armed || self.crash_t > 0.0 || self.soc <= 0.0 || self.down.lock {
+                0.0
+            } else {
+                motor_rpm_target(self.thr_cmd, ceil)
+            };
+            self.rpm += (target - self.rpm) * (dt / (spec.motor_spool * spool)).min(1.0);
         } else {
-            motor_rpm_target(self.thr_cmd, ceil)
-        };
-        self.rpm += (target - self.rpm) * (dt / (spec.motor_spool * spool)).min(1.0);
+            if !self.on_pad {
+                // motor torque (issue #87): speeding up one diagonal pair to
+                // yaw left kicks the frame into a short right roll (and vice
+                // versa) until the props settle. Driven by the change of
+                // commanded yaw rate, so it follows the RATE profile and a
+                // steady yaw doesn't drift. It decays within ~0.2 s.
+                let yaw_rate = if self.acro { yaw * RATE_YAW * rate[2] } else { yaw * 220f32.to_radians() };
+                self.torque_roll = torque_kick(self.torque_roll, yaw_rate - self.yaw_rate_prev, dt);
+                self.yaw_rate_prev = yaw_rate;
+            }
+            self.drive(dt, [pitch, roll, yaw], rate, &spec);
+        }
         // pre-start hold: motors spool and telemetry runs, but the drone
         // stays pinned to the pad until StartMatch (isStarting in the exe).
         // The gate crossing detectors are seeded here with the true side of
@@ -6087,12 +5928,15 @@ impl Drone {
             }
             return;
         }
-        // crashed: motors cut, the airframe tumbles, then respawns
+        // crashed: motors cut, the airframe tumbles, then respawns or lies
         if self.crash_t > 0.0 {
             self.thr_cmd = 0.0;
             self.crash_t -= dt;
-            if self.crash_t <= 0.0 {
-                self.respawn(gates, terrain);
+            if self.crash_t <= 0.0 && self.crash_over(dt, gates, terrain) {
+                return;
+            }
+        } else if !is_wing(self.class) {
+            if self.lie(dt, terrain, &spec) {
                 return;
             }
         }
@@ -6100,7 +5944,7 @@ impl Drone {
         // battery: sag under load, capacity drain
         // pack current (issue #39): motors draw ~ throttle^1.5 (as rpm
         // fraction), plus drag work rising with airspeed
-        let load = (self.rpm / RPM_FULL).powf(1.5);
+        let load = if is_wing(self.class) { (self.rpm / RPM_FULL).powf(1.5) } else { self.mot.load() };
         let amps = (load * 45.0 + 0.25 * self.vel.length()) * (spec.max_thrust / MAX_THRUST).clamp(0.18, 2.5);
         let ocv = 19.2 + (25.2 - 19.2) * self.soc;
         // the loaded voltage follows the current with a short lag, so it
@@ -6120,42 +5964,13 @@ impl Drone {
             return;
         }
 
-        // motor torque (issue #87): speeding up one diagonal pair to yaw
-        // left kicks the frame into a short right roll (and vice versa)
-        // until the props settle. Driven by the change of commanded yaw
-        // rate, so it follows the RATE profile and a steady yaw doesn't
-        // drift. The kick decays with a ~0.2 s time constant.
-        let yaw_rate = if self.acro { yaw * RATE_YAW * rate[2] } else { yaw * 220f32.to_radians() };
-        self.torque_roll = torque_kick(self.torque_roll, yaw_rate - self.yaw_rate_prev, dt);
-        self.yaw_rate_prev = yaw_rate;
-
+        let dmg = if self.damaged { DAMAGED_THRUST } else { 1.0 };
         if self.crash_t > 0.0 {
             self.rot = (self.rot * Quat::from_scaled_axis(self.tumble * dt)).normalize();
             self.tumble *= (-1.2 * dt).exp();
-        } else if self.acro {
-            // expo/deadzone already applied upstream by shape(). Body-frame
-            // rotation vector: x = pitch (nose up), y = yaw (left),
-            // z = -roll (right bank)
-            let stall = self.fwd().y; // issue #91: sin of the attitude pitch
-            let w = Vec3::new(
-                stall_pitch_rate(pitch * rate[1], stall),
-                yaw * RATE_YAW * rate[2],
-                -roll * RATE_ROLL * rate[0] - self.torque_roll,
-            ) * dt;
-            if w.length_squared() > 0.0 {
-                self.rot = (self.rot * Quat::from_scaled_axis(w)).normalize();
-            }
         } else {
-            let (p0, r0, y0) = self.euler();
-            let k = (10.0 * dt).min(1.0);
-            let p = p0 + (pitch * ANGLE_MAX - p0) * k;
-            // the torque kick leans the frame; angle mode then levels it
-            let r = r0 + (roll * ANGLE_MAX - r0) * k + self.torque_roll * dt;
-            let y = y0 + yaw * 220f32.to_radians() * dt;
-            self.rot = orient(y, p, r);
+            self.turn(dt, [pitch, roll, yaw], volts * volts * dmg, &spec);
         }
-
-        self.unwind(dt);
 
         // thrust along body up, rotated into world; the air changes it close
         // to the ground, in one's own wash and in that of others (aero.rs)
@@ -6163,8 +5978,8 @@ impl Drone {
         // floor at spawn height wherever the map dips below zero (pits,
         // ravines, valleys)
         let (clear, high) = (over > 0.0, over > aero::ge_height(spec.vis_scale));
-        let dmg = if self.damaged { DAMAGED_THRUST } else { 1.0 };
-        let thrust = spec.max_thrust * (self.rpm / RPM_FULL).powi(2) * volts * volts * dmg;
+        // (backwards they only turn it over)
+        let thrust = if self.mot.turtle { 0.0 } else { spec.max_thrust * (self.rpm / RPM_FULL).powi(2) * volts * volts * dmg };
         let (lift, ge_damp) = self.rotor_air(dt, thrust, high, terrain, &spec);
         let thrust = thrust * lift;
         // cracked props shake the frame (issue #90)
@@ -6200,7 +6015,7 @@ impl Drone {
             self.vel -= v_plane.normalize() * (d_pl * dt).min(sp_pl);
         }
         // When disarmed on the ground, hold position completely (no wind/slope drift)
-        let gy = if high && self.pos.y < 149.0 { f32::MIN } else { terrain.floor(self.pos) + 0.06 * spec.vis_scale };
+        let gy = if high && self.pos.y < 149.0 { f32::MIN } else { terrain.floor(self.pos) + motors::stand_height(self.up().y) * spec.vis_scale };
         // (only once it is down: a falling quad with idle motors has to hit)
         if self.crash_t <= 0.0 && self.rpm <= 2000.0 && self.pos.y <= gy + 0.02 && self.vel.length() < 2.0 {
             self.vel = Vec3::ZERO;
@@ -6213,6 +6028,7 @@ impl Drone {
         // checked against the airframe bottom, inverted top battery/camera,
         // and all 4 oriented prop rims so steep banks/prop strikes register.
         let mut wreck_down = false;
+        self.mot.ground = None;
         // (within a centimetre counts as down, but not on the way up)
         if self.pos.y <= gy || self.pos.y <= gy + 0.01 && self.vel.y <= 0.0 {
             // impact speed into the slope decides land vs crash
@@ -6227,11 +6043,7 @@ impl Drone {
             if vn < 0.0 {
                 self.vel -= n * vn;
             }
-            // Gently level the quad toward the terrain normal when resting at low throttle
-            if self.crash_t <= 0.0 && self.thr_cmd < 0.15 {
-                let align = Quat::from_rotation_arc(self.up(), n);
-                self.rot = self.rot.slerp((align * self.rot).normalize(), (6.0 * dt).min(1.0));
-            }
+            self.mot.ground = Some(n);
             // ground friction, frame-rate independent (0.9/frame at 60 fps
             // made the slide shorter on 144 Hz screens)
             if !wreck_down {
@@ -6260,6 +6072,7 @@ impl Drone {
                 self.crash(impact, n);
             }
             self.pos.y += top_gy - top_pt.y;
+            self.mot.ground = Some(n);
             wreck_down |= self.crash_t > 0.0;
             let vn = self.vel.dot(n);
             if vn < 0.0 {
@@ -6281,6 +6094,7 @@ impl Drone {
         for (lever, rn, deep) in blows(hits).into_iter().flatten() {
             let impact = -self.vel.dot(rn);
             self.pos.y += deep;
+            self.mot.ground = self.mot.ground.or(Some(rn));
             wreck_down |= self.crash_t > 0.0;
             self.strike_arm(lever, rn, 1.15, spec.vis_scale);
             if impact > CRASH_GROUND_V {
@@ -6293,6 +6107,21 @@ impl Drone {
             self.vel.x *= fr;
             self.vel.z *= fr;
             self.tumble *= (-30.0 * dt).exp();
+        }
+        // and so does a quad on its side or back
+        if !wreck_down && self.on_its_back() {
+            let fr = (-6.0 * dt).exp();
+            self.vel.x *= fr;
+            self.vel.z *= fr;
+            if self.thr_cmd < 0.05 && self.vel.length() < 0.5 {
+                self.vel = Vec3::ZERO;
+            } else if self.real && self.thr_cmd < 0.05 && !self.mot.turtle {
+                // it lies as firmly as it stands
+                self.vel *= (-18.0 * dt).exp();
+                if self.vel.length() < 2.0 {
+                    self.vel = Vec3::ZERO;
+                }
+            }
         }
         // no hard x/z walls: leaving the valley trips the DisqualifySphere
         // check in the main loop (the old +-240 m clamp made its |x| > 430
@@ -6431,6 +6260,56 @@ impl Gate {
 /// mid-stick throttle dropped to 0% as soon as the pilot let go of pitch/roll
 static PAD_LATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// the quad stands on its pad or a menu is open: nobody is steering, so a
+/// stick that lies still shows where its centre is
+static PAD_IDLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PAD_REST: Mutex<StickRest> = Mutex::new(StickRest::NEW);
+
+/// Where pitch, roll and yaw rest. Worn sticks do not come back to zero, and
+/// some devices that are no controller at all report an axis at its end for
+/// ever: neither may turn the quad.
+struct StickRest {
+    /// controllers connected when this was learned
+    pads: usize,
+    /// seen near the centre since then; until that an axis does not count
+    seen: [bool; 3],
+    off: [f32; 3],
+    /// where it lies still and for how long, s
+    still: [(f32, f32); 3],
+}
+
+impl StickRest {
+    const NEW: Self = Self { pads: 0, seen: [false; 3], off: [0.0; 3], still: [(0.0, 0.0); 3] };
+    /// furthest from zero that is taken for a worn stick: 15%, as large as
+    /// `norm_ch` makes it before the stick has shown its whole travel
+    const REACH: f32 = 0.15 / 0.7;
+
+    fn apply(&mut self, pads: usize, v: [f32; 3], idle: bool, dt: f32) -> [f32; 3] {
+        if pads != self.pads {
+            *self = Self { pads, ..Self::NEW };
+        }
+        std::array::from_fn(|i| {
+            let v = v[i];
+            self.seen[i] |= v.abs() < 0.25;
+            if !self.seen[i] {
+                return 0.0;
+            }
+            let (at, t) = &mut self.still[i];
+            if !idle || v.abs() > Self::REACH || (v - *at).abs() > 0.01 {
+                (*at, *t) = (v, 0.0);
+            } else {
+                *t += dt;
+                if *t >= 1.0 {
+                    self.off[i] = *at;
+                }
+            }
+            // full travel stays full to both sides
+            let d = v - self.off[i];
+            (d / (1.0 - self.off[i] * d.signum())).clamp(-1.0, 1.0)
+        })
+    }
+}
+
 /// keyboard throttle rate (full travel in ~1.25 s while W/S is held)
 const KBD_THR_RATE: f32 = 0.8;
 
@@ -6513,10 +6392,16 @@ fn sticks(
             };
             norm_ch(slot, raw[ax])
         };
+        let [o_pit, o_rol, o_yaw] = PAD_REST.lock().unwrap().apply(
+            PAD_OPEN.load(Ordering::Relaxed),
+            [o(0), o(1), o(2)],
+            PAD_IDLE.load(Ordering::Relaxed),
+            dt,
+        );
         // a stick resting inside the deadzone (analog drift) must not grab
         // control from the keyboard
         let wake = pad_dz.max(0.02);
-        let moved = (0..3).any(|s| o(s).abs() > wake)
+        let moved = [o_pit, o_rol, o_yaw].iter().any(|v| v.abs() > wake)
             || o(3).abs() > 0.02;
         if moved && !kbd_used {
             PAD_LATCH.store(true, Ordering::Relaxed);
@@ -6541,9 +6426,9 @@ fn sticks(
             } else {
                 ((o(3) + 1.0) * 0.5).clamp(0.0, 1.0)
             };
-            pit = shape_dz(o(0), expo, pad_dz);
-            rol = shape_dz(o(1), expo, pad_dz);
-            yw = shape_dz(o(2), expo, pad_dz);
+            pit = shape_dz(o_pit, expo, pad_dz);
+            rol = shape_dz(o_rol, expo, pad_dz);
+            yw = shape_dz(o_yaw, expo, pad_dz);
         }
     }
     // rate limiting: keyboard steps ease in/out, the pad only de-jitters.
@@ -6682,143 +6567,6 @@ fn water_rects(landmarks: &[Landmark]) -> Vec<WaterRect> {
         .collect()
 }
 
-/// level crossing with a passing train (issue #109): worlds that get one
-fn has_rail_crossing(world: &str) -> bool {
-    matches!(world, "Rudersdorf" | "OderTwins")
-}
-
-/// seconds between trains, train speed (m/s), half length of the track (m)
-const TRAIN_PERIOD: f32 = 40.0;
-const TRAIN_SPEED: f32 = 30.0;
-const TRACK_HALF: f32 = 360.0;
-/// locomotive + wagons, each this long (m), with this gap
-const TRAIN_CARS: usize = 4;
-const CAR_LEN: f32 = 14.0;
-const CAR_GAP: f32 = 1.2;
-/// the barriers come down while the train is within this distance
-const CROSSING_WARN: f32 = 170.0;
-
-fn train_len() -> f32 {
-    TRAIN_CARS as f32 * (CAR_LEN + CAR_GAP)
-}
-
-/// the crossing: where the track meets the race line, and the track's unit
-/// direction. It crosses the leg between two gates a third of the way in,
-/// at right angles to it, so the train cuts across the course.
-fn rail_crossing(gates: &[Gate]) -> Option<(Vec3, Vec3)> {
-    if gates.len() < 4 {
-        return None;
-    }
-    let i = gates.len() / 3;
-    let (a, b) = (gates[i].c, gates[i + 1].c);
-    let leg = Vec3::new(b.x - a.x, 0.0, b.z - a.z).normalize_or_zero();
-    if leg == Vec3::ZERO {
-        return None;
-    }
-    let m = (a + b) * 0.5;
-    Some((Vec3::new(m.x, 0.0, m.z), Vec3::new(-leg.z, 0.0, leg.x)))
-}
-
-/// distance along the track of the train's front at time t (0 = the
-/// crossing), or None while no train is on the track
-fn train_front(t: f32) -> Option<f32> {
-    let run = (2.0 * TRACK_HALF + train_len()) / TRAIN_SPEED;
-    let ph = t.rem_euclid(TRAIN_PERIOD);
-    (ph < run).then(|| -TRACK_HALF + ph * TRAIN_SPEED)
-}
-
-/// how far the barrier arms are down (0 up .. 1 down) and whether the
-/// warning lights are lit this instant. The lights start flashing and the
-/// arms start falling before the train arrives, and lift once it is clear.
-fn crossing_state(t: f32) -> (f32, bool) {
-    let near = |tt: f32| {
-        train_front(tt).is_some_and(|f| f > -CROSSING_WARN && f - train_len() < 25.0)
-    };
-    if !near(t) {
-        // arms rise over 3 s after the train clears
-        let up = (0..=6).find(|k| near(t - *k as f32 * 0.5)).map(|k| k as f32 * 0.5);
-        return (up.map_or(0.0, |u| 1.0 - u / 3.0), false);
-    }
-    // arms fall over 3 s, lights flash at 1.5 Hz from the first moment
-    let mut since = 0.0;
-    while since < 3.0 && near(t - since - 0.1) {
-        since += 0.1;
-    }
-    ((since / 3.0).min(1.0), (t * 3.0).rem_euclid(2.0) < 1.0)
-}
-
-/// ballast bed, sleepers and two rails following the ground along the
-/// track, as one mesh
-fn build_track(c: Vec3, dir: Vec3, terr: &Terrain) -> Mesh {
-    let side = Vec3::new(-dir.z, 0.0, dir.x);
-    let mut v: Vec<Vertex> = Vec::new();
-    let mut ix: Vec<u16> = Vec::new();
-    let at = |s: f32, w: f32, lift: f32| {
-        let p = c + dir * s + side * w;
-        Vec3::new(p.x, terr.height(p.x, p.z) + lift, p.z)
-    };
-    let mut quad = |v: &mut Vec<Vertex>, p: [Vec3; 4], col: Color| {
-        let b = v.len() as u16;
-        for q in p {
-            v.push(Vertex::new2(q, Vec2::ZERO, col));
-        }
-        ix.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
-    };
-    let ballast = Color::new(0.50, 0.47, 0.43, 1.0);
-    let sleeper = Color::new(0.36, 0.27, 0.20, 1.0);
-    let rail = Color::new(0.62, 0.63, 0.66, 1.0);
-    let step = 4.0;
-    let n = (2.0 * TRACK_HALF / step) as i32;
-    for k in 0..n {
-        let (s0, s1) = (-TRACK_HALF + k as f32 * step, -TRACK_HALF + (k + 1) as f32 * step);
-        quad(&mut v, [at(s0, -1.9, 0.08), at(s0, 1.9, 0.08), at(s1, 1.9, 0.08), at(s1, -1.9, 0.08)], ballast);
-        for g in [-0.75f32, 0.75] {
-            quad(&mut v, [at(s0, g - 0.06, 0.32), at(s0, g + 0.06, 0.32), at(s1, g + 0.06, 0.32), at(s1, g - 0.06, 0.32)], rail);
-        }
-        for h in [0.0f32, 2.0] {
-            let s = s0 + h;
-            quad(&mut v, [at(s - 0.25, -1.3, 0.16), at(s - 0.25, 1.3, 0.16), at(s + 0.25, 1.3, 0.16), at(s + 0.25, -1.3, 0.16)], sleeper);
-        }
-    }
-    Mesh { vertices: v, indices: ix, texture: None }
-}
-
-/// one train car centred at the origin, facing +z: the locomotive gets a
-/// cab and a yellow nose, wagons are plain freight boxes
-fn draw_train_car(k: usize) {
-    let body = if k == 0 { Color::new(0.78, 0.15, 0.12, 1.0) } else { Color::new(0.30, 0.36, 0.30, 1.0) };
-    draw_cube(vec3(0.0, 0.7, 0.0), vec3(2.6, 0.5, CAR_LEN), None, Color::new(0.15, 0.15, 0.16, 1.0));
-    for z in [-CAR_LEN * 0.33, CAR_LEN * 0.33] {
-        draw_cube(vec3(0.0, 0.45, z), vec3(2.2, 0.9, 2.2), None, Color::new(0.10, 0.10, 0.10, 1.0));
-    }
-    if k == 0 {
-        draw_cube(vec3(0.0, 2.2, -1.5), vec3(2.8, 2.6, CAR_LEN - 3.0), None, body);
-        draw_cube(vec3(0.0, 2.4, CAR_LEN * 0.5 - 1.6), vec3(2.8, 3.0, 2.8), None, body);
-        draw_cube(vec3(0.0, 3.0, CAR_LEN * 0.5 - 0.15), vec3(2.4, 0.9, 0.06), None, Color::new(0.20, 0.30, 0.40, 1.0));
-        draw_cube(vec3(0.0, 1.4, CAR_LEN * 0.5), vec3(2.8, 0.8, 0.2), None, Color::new(0.95, 0.80, 0.10, 1.0));
-    } else {
-        draw_cube(vec3(0.0, 2.3, 0.0), vec3(2.9, 2.8, CAR_LEN - 0.4), None, body);
-    }
-}
-
-/// barrier post with its striped arm, on the side `side` of the road, arm
-/// swinging down over the course as `down` goes 0..1, red lamp when lit
-fn draw_barrier(base: Vec3, along: Vec3, down: f32, lit: bool) {
-    draw_cube(base + Vec3::Y * 1.2, vec3(0.3, 2.4, 0.3), None, Color::new(0.85, 0.85, 0.85, 1.0));
-    let lamp = if lit { Color::new(1.0, 0.12, 0.08, 1.0) } else { Color::new(0.35, 0.08, 0.06, 1.0) };
-    draw_cube(base + Vec3::Y * 2.6, vec3(0.45, 0.45, 0.45), None, lamp);
-    // the arm pivots at the post top: raised it points up, lowered it
-    // reaches 9 m across the course along `along`
-    let ang = down * std::f32::consts::FRAC_PI_2;
-    let pivot = base + Vec3::Y * 2.0;
-    let dir = (Vec3::Y * ang.cos() + along * ang.sin()).normalize();
-    for k in 0..6 {
-        let p = pivot + dir * (0.75 + k as f32 * 1.5);
-        let c = if k % 2 == 0 { Color::new(0.95, 0.12, 0.10, 1.0) } else { Color::new(0.96, 0.96, 0.96, 1.0) };
-        draw_cube(p, vec3(0.22, 0.22, 0.22) + dir.abs() * 1.3, None, c);
-    }
-}
-
 /// boats on the SanCarlo harbour (issue #108)
 const BOAT_N: usize = 3;
 /// boat cruising speed, m/s: slow harbour traffic
@@ -6936,7 +6684,7 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
 fn shaft_strength(world: &str, night: bool, sun: Vec3, cam_fwd: Vec3) -> f32 {
     let ok = matches!(
         world,
-        "AlpineRide" | "Fjordland" | "Festival" | "Bardwell" | "ChinaRace" | "Luminy"
+        "Fjordland" | "ChinaRace"
     );
     if !ok || night || sun.y >= 0.7 {
         return 0.0;
@@ -7084,7 +6832,7 @@ fn build_drifts(spots: &[Drift], terr: &Terrain, grow: f32) -> Mesh {
 /// rainy worlds (issue #84): the weather hook (#35) picks per world; rain
 /// falls in the Paris streets and over the Fjordland sea cliffs
 fn rain_world(world: &str) -> bool {
-    matches!(world, "Paris" | "Fjordland")
+    matches!(world, places::PARIS | "Fjordland")
 }
 
 /// ground tint multiplier while the weather is wet: ~20 % darker
@@ -7422,9 +7170,6 @@ fn synth_hit(crash: bool) -> Vec<u8> {
     wav
 }
 
-/// gate chain along the course meander; qv_master reproduces the real
-/// QuarryMaster shape order (square checkpoints, door, 5x5, tower, end),
-/// other courses get a seeded shape pattern
 #[derive(Clone)]
 struct Obstacle {
     p: Vec3,
@@ -7705,9 +7450,6 @@ fn obstacle_profile(world: &str, kind: WorldKind) -> ObstacleProfile {
         // the quarry pit is bare rock: few scraggly trees, many boulders
         // issue #215: every world a plausible mix, snags (DeadTree) sparse
         // everywhere - one pick in six to ten at most
-        WorldKind::Industrial if world == "QuarryValley" => {
-            p(420, 0.25, &[Pine, Pine, Pine, Broadleaf, Broadleaf, DeadTree], &[Boulder], 18.0)
-        }
         WorldKind::Industrial => {
             p(340, 0.2, &[Broadleaf, Broadleaf, Broadleaf, Pine, Pine, DeadTree], &[Crate, Barrier, Boulder], 18.0)
         }
@@ -8651,7 +8393,8 @@ fn draw_obstacle_lod(o: &Obstacle, pal: &Palette, dist_sq: f32, cube: &mut dyn F
 /// of cubes; the cubes, their colours and their order are the ones
 /// `draw_obstacle_lod` emits.
 struct ObstacleMesh {
-    verts: StaticVertices,
+    /// crates in planks, barriers in concrete
+    verts: [StaticVertices; 2],
     /// per obstacle and LOD: first cube, cube count
     spans: Vec<[(u32, u32); 3]>,
     key: ObstacleKey,
@@ -8694,16 +8437,19 @@ fn bake_obstacles(obstacles: &[Obstacle], pal: &Palette) -> (Vec<(Vec3, Vec3, Co
 }
 
 impl ObstacleMesh {
-    fn new(obstacles: &[Obstacle], pal: &Palette, key: ObstacleKey) -> Self {
+    fn new(obstacles: &[Obstacle], pal: &Palette, key: ObstacleKey, tex: &facade::Surfaces) -> Self {
         let (cubes, spans) = bake_obstacles(obstacles, pal);
-        let verts: Vec<Vertex> = cubes.iter().flat_map(|&(c, sz, col)| cube_vertices(c, sz, col)).collect();
-        ObstacleMesh { verts: StaticVertices::new(&verts, None), spans, key }
+        let verts = [true, false].map(|crates| {
+            let verts: Vec<Vertex> = cubes.iter().flat_map(|&(c, sz, col)| facade::thing(c, sz, col, crates)).collect();
+            StaticVertices::new(&verts, Some(tex.of(crates).clone()))
+        });
+        ObstacleMesh { verts, spans, key }
     }
     /// append the indices of one obstacle at one LOD
     fn push(&self, i: usize, lod: usize, out: &mut Vec<u32>) {
         let (first, n) = self.spans[i][lod];
         for c in first..first + n {
-            out.extend(CUBE_INDICES.iter().map(|&k| c * 24 + k as u32));
+            out.extend((0..6).flat_map(|f| [0, 1, 2, 0, 2, 3].map(|k| c * 24 + f * 4 + k)));
         }
     }
 }
@@ -8865,8 +8611,7 @@ fn banner_pose(wind_ms: f32, t: f32, phase: f32) -> (f32, f32) {
 
 /// Hang a cloth banner from `tip` streaming along `out` (issue #114):
 /// a rod plus three cloth segments (two triangles each) that flutter on
-/// the wind preset like the windsocks. Colours follow the Disney castle
-/// palette - roof blue and wall pale.
+/// the wind preset like the windsocks. Roof blue and wall pale.
 fn draw_banner(tip: Vec3, out: Vec3, wind_ms: f32, t: f32, phase: f32) {
     // yaw so local -Z maps onto `out`: R_y(yaw) * (0,0,-1) = (-sin,-0,-cos)
     let yaw = (-out.x).atan2(-out.z);
@@ -8934,6 +8679,13 @@ impl Decal {
         } else {
             ((DECAL_LIFE - age) / (DECAL_LIFE / 3.0)).min(1.0)
         }
+    }
+    /// 0 for a camera that lies in it, as after a crash: from there it would
+    /// be a dark ceiling; 1 from half a metre above it on, or beside it.
+    fn seen_from(&self, eye: Vec3) -> f32 {
+        let to = eye - self.p;
+        let up = ((to.dot(self.n) - 0.15) / 0.35).clamp(0.0, 1.0);
+        up.max(((to.length() - self.size) / self.size).clamp(0.0, 1.0))
     }
 }
 
@@ -9146,27 +8898,18 @@ fn start_arch_frame() -> Vec<(Vec3, Vec3)> {
     ]
 }
 
-fn build_gates(seed: f32, qv_master: bool, prof: &CourseProfile) -> Vec<Gate> {
-    const SHAPES: [u8; 26] = [
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 5,
-    ];
+/// Gates along the course meander.
+fn build_gates(seed: f32, prof: &CourseProfile) -> Vec<Gate> {
     // the gate count fits the basin (last gate z >= -810) and the 32-slot
     // crossing detector array
     let n_max = (prof.t_max() as usize + 1).min(32);
-    let n = if qv_master {
-        26
-    } else {
-        14 + ((seed * 977.0).floor() as usize % 12)
-    }
-    .min(n_max);
+    let n = (14 + ((seed * 977.0).floor() as usize % 12)).min(n_max);
     let mut gates = Vec::new();
     for i in 0..n {
         let t = i as f32;
         let (x, y) = prof.at(t, seed);
         let c = Vec3::new(x, y.max(1.0), -60.0 - t * prof.spacing);
-        let shape = if qv_master {
-            SHAPES[i]
-        } else if i + 1 == n {
+        let shape = if i + 1 == n {
             5
         } else if i == 12 && n > 20 {
             4
@@ -9220,10 +8963,7 @@ fn fit_gates_to_real_map(gates: &mut [Gate], rm: &RealMap) {
 /// polyline directly; for `real_ue5` courses keep true UE5 world coordinates
 /// (including lower beach/valley elevations), otherwise drape synthetic
 /// replica polylines cleanly onto the real world terrain when present.
-fn load_gates_from_file(world: &str, course: &str, qv_master: bool) -> Option<Vec<Gate>> {
-    const SHAPES: [u8; 26] = [
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 5,
-    ];
+fn load_gates_from_file(world: &str, course: &str) -> Option<Vec<Gate>> {
     let path = format!("data/gates/{world}.json");
     let txt = std::fs::read_to_string(&path).ok()?;
     let root: serde_json::Value = serde_json::from_str(&txt).ok()?;
@@ -9254,9 +8994,7 @@ fn load_gates_from_file(world: &str, course: &str, qv_master: bool) -> Option<Ve
         };
         let z = vals[2].as_f64()? as f32;
         let yaw = vals[3].as_f64()? as f32;
-        let shape = if qv_master && i < SHAPES.len() {
-            SHAPES[i]
-        } else if i + 1 == n {
+        let shape = if i + 1 == n {
             5
         } else if i == 12 && n > 20 {
             4
@@ -9277,13 +9015,12 @@ fn build_gates_for_course(
     world: &str,
     course: &str,
     seed: f32,
-    qv_master: bool,
     prof: &CourseProfile,
 ) -> Vec<Gate> {
-    if let Some(g) = places::course(world).or_else(|| load_gates_from_file(world, course, qv_master)) {
+    if let Some(g) = places::course(world, course).or_else(|| load_gates_from_file(world, course)) {
         return g;
     }
-    let mut g = build_gates(seed, qv_master, prof);
+    let mut g = build_gates(seed, prof);
     if let Some(ref rm) = real_map_for(world) {
         fit_gates_to_real_map(&mut g, rm);
     }
@@ -9445,10 +9182,16 @@ pub enum TrainKind {
 }
 
 /// The quarry guided course: hover, gate, flip.
-fn train_steps() -> Vec<(TrainKind, &'static str)> {
+fn train_steps(world: &str) -> Vec<(TrainKind, &'static str)> {
+    // straight ahead of the start, the ring between two gates of the race
+    let (hover, ring) = match world {
+        places::QUARRY => ((-66.0, 4.0), (-66.0, -9.0)),
+        places::ALPINE => ((-16.0, -84.0), (-1.0, -69.0)),
+        _ => ((0.0, -30.0), (0.0, -90.0)),
+    };
     vec![
-        (TrainKind::Hover(0.0, -30.0), "HOVER OVER THE PAD AHEAD"),
-        (TrainKind::Gate(0.0, -90.0), "FLY THROUGH THE RING AHEAD"),
+        (TrainKind::Hover(hover.0, hover.1), "HOVER OVER THE PAD AHEAD"),
+        (TrainKind::Gate(ring.0, ring.1), "FLY THROUGH THE RING AHEAD"),
         (TrainKind::Trick, "COMPLETE ONE FLIP"),
     ]
 }
@@ -9473,10 +9216,22 @@ fn train_advance(step: usize, total: usize) -> usize {
 }
 
 fn conf() -> macroquad::conf::Conf {
+    light::Bench::arrange();
+    #[cfg(not(target_arch = "wasm32"))]
+    update::begin();
+    #[cfg(target_os = "linux")]
+    gpu::choose();
+    window_conf()
+}
+
+fn window_conf() -> macroquad::conf::Conf {
     let mut c = macroquad::conf::Conf::default();
     c.miniquad_conf.window_title = "BOSCO TECH FPV".into();
     c.miniquad_conf.window_width = 1280;
     c.miniquad_conf.window_height = 720;
+    if let Some((w, h)) = light::bench_size() {
+        (c.miniquad_conf.window_width, c.miniquad_conf.window_height) = (w, h);
+    }
     c.miniquad_conf.high_dpi = cfg!(target_arch = "wasm32");
     c.miniquad_conf.platform.webgl_version = macroquad::miniquad::conf::WebGLVersion::WebGL2;
     // default drawcall caps (10000 verts / 5000 indices) and even 524k
@@ -9487,7 +9242,8 @@ fn conf() -> macroquad::conf::Conf {
     // TRYP_NOVSYNC: shotbox/Xvfb with software GL can stall forever inside
     // swap_buffers() waiting for a vsync tick that never comes (frame 1
     // draws, then next_frame() never returns); 0 drops the vsync wait
-    if std::env::var("TRYP_NOVSYNC").is_ok() {
+    // so does VSYNC OFF; where that works at run time it is set again there
+    if pace::never() || cfg!(not(target_arch = "wasm32")) && load_opts().is_some_and(|o| !o.vsync) {
         c.miniquad_conf.platform.swap_interval = Some(0);
     }
     // game logic on this thread, OpenGL and buffer swaps on a render thread;
@@ -9573,47 +9329,6 @@ fn stadium_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f3
     }
 }
 
-/// Bardwell identity: wooden pilot launch deck, gate-storage shed,
-/// windsock mast, and course-side practice hoop gates, safety cones and
-/// charging tables outside the keep-clear band.
-fn bardwell_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let wood = Color::new(0.46, 0.34, 0.22, 1.0);
-    let orange = Color::new(0.95, 0.42, 0.10, 1.0);
-    let blue = Color::new(0.20, 0.50, 0.82, 1.0);
-    let white = Color::new(0.92, 0.92, 0.90, 1.0);
-    // wooden pilot launch deck + gate-storage shed + windsock mast
-    put(out, 52.0, -355.0, 0.0, 10.0, 0.6, 14.0, wood);
-    put(out, -68.0, -440.0, 0.0, 12.0, 5.0, 16.0, Color::new(0.50, 0.38, 0.26, 1.0));
-    put(out, -68.0, -440.0, 5.0, 13.0, 1.2, 17.0, Color::new(0.32, 0.34, 0.36, 1.0));
-    put(out, 62.0, -390.0, 0.0, 0.4, 12.0, 0.4, white);
-    put(out, 64.0, -390.0, 11.0, 3.6, 0.8, 0.8, orange);
-    // course-side dressing every 85 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 85.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                // practice hoop gate
-                put(out, dx - 1.5, z, 0.0, 0.4, 3.2, 0.4, blue);
-                put(out, dx + 1.5, z, 0.0, 0.4, 3.2, 0.4, blue);
-                put(out, dx, z, 3.2, 3.4, 0.4, 0.4, orange);
-            }
-            1 => {
-                // safety cones
-                for k in 0..3 {
-                    put(out, dx, z + (k as f32 - 1.0) * 2.2, 0.0, 0.7, 1.0, 0.7, orange);
-                }
-            }
-            _ => {
-                // wooden charging table
-                put(out, dx, z, 0.0, 2.2, 1.0, 3.6, wood);
-            }
-        }
-    }
-}
-
 /// ChinaRace identity: tiered Chinese pavilion with upturned eaves,
 /// red-and-gold park gateway, and course-side red lanterns, stone
 /// balustrades and planters outside the keep-clear band.
@@ -9649,40 +9364,6 @@ fn chinarace_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, 
             _ => {
                 put(out, dx, z, 0.0, 2.6, 1.0, 2.6, stone);
                 put(out, dx, z, 1.0, 2.0, 1.4, 2.0, Color::new(0.20, 0.46, 0.22, 1.0));
-            }
-        }
-    }
-}
-
-/// Luminy identity: modernist Mediterranean campus blocks with sun-louvers,
-/// outdoor sports court, and course-side limestone walls, lamp standards
-/// and pine planters outside the keep-clear band.
-fn luminy_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let lime = Color::new(0.86, 0.84, 0.78, 1.0);
-    let louver = Color::new(0.46, 0.48, 0.52, 1.0);
-    let court = Color::new(0.68, 0.36, 0.26, 1.0);
-    let pine = Color::new(0.16, 0.36, 0.18, 1.0);
-    // modernist campus blocks + outdoor sports court
-    put(out, -84.0, -480.0, 0.0, 24.0, 12.0, 38.0, lime);
-    put(out, -84.0, -480.0, 12.0, 25.0, 1.2, 39.0, louver);
-    put(out, 74.0, -460.0, -0.3, 24.0, 0.4, 38.0, court);
-    // course-side dressing every 85 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 85.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 0.8, 1.4, 8.0, lime);
-            }
-            1 => {
-                put(out, dx, z, 0.0, 0.4, 6.5, 0.4, louver);
-                put(out, dx - sd * 0.5, z, 6.5, 1.2, 0.4, 0.6, lime);
-            }
-            _ => {
-                put(out, dx, z, 0.0, 2.4, 0.8, 2.4, lime);
-                put(out, dx, z, 0.8, 1.8, 2.6, 1.8, pine);
             }
         }
     }
@@ -9728,116 +9409,6 @@ fn alizol_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32
     }
 }
 
-/// Rudersdorf identity: Hoffmann brickworks kiln hall, water tower,
-/// brick cottages, and course-side brick pallets, sleepers and clay
-/// mounds outside the keep-clear band.
-fn rudersdorf_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let brick = Color::new(0.60, 0.34, 0.24, 1.0);
-    let dark = Color::new(0.28, 0.28, 0.30, 1.0);
-    let conc = Color::new(0.56, 0.55, 0.52, 1.0);
-    let wood = Color::new(0.42, 0.30, 0.18, 1.0);
-    // Hoffmann kiln hall + water tower
-    put(out, -84.0, -480.0, 0.0, 26.0, 9.0, 40.0, brick);
-    put(out, -84.0, -480.0, 9.0, 27.0, 2.4, 41.0, dark);
-    put(out, 90.0, -540.0, 0.0, 5.0, 22.0, 5.0, conc);
-    put(out, 90.0, -540.0, 22.0, 8.5, 5.0, 8.5, brick);
-    // course-side dressing every 85 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 85.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 2.6, 1.8, 2.6, brick);
-                put(out, dx + sd * 2.8, z, 0.0, 2.6, 1.4, 2.6, brick);
-            }
-            1 => {
-                for k in 0..3 {
-                    put(out, dx, z + (k as f32 - 1.0) * 1.4, 0.0, 3.0, 0.6, 0.8, wood);
-                }
-            }
-            _ => {
-                put(out, dx, z, 0.0, 5.0, 1.6, 5.0, Color::new(0.56, 0.44, 0.34, 1.0));
-                put(out, dx, z, 1.6, 3.0, 1.0, 3.0, Color::new(0.50, 0.40, 0.30, 1.0));
-            }
-        }
-    }
-}
-
-/// OderTwins identity: river slab under the bridge, turbine hall, coal
-/// bunker, and course-side transformers, cable reels and pipe trestles
-/// outside the keep-clear band.
-fn odertwins_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let steel = Color::new(0.38, 0.42, 0.46, 1.0);
-    let conc = Color::new(0.56, 0.56, 0.54, 1.0);
-    let coal = Color::new(0.16, 0.17, 0.18, 1.0);
-    let band = Color::new(0.84, 0.22, 0.18, 1.0);
-    // river under the bridge + red aviation bands on twin stacks
-    put(out, -80.0, -300.0, -1.6, 38.0, 0.5, 160.0, Color::new(0.18, 0.36, 0.46, 1.0));
-    put(out, 60.0, -320.0, 28.0, 6.4, 3.0, 6.4, band);
-    put(out, 72.0, -320.0, 28.0, 6.4, 3.0, 6.4, band);
-    // turbine hall + coal bunker
-    put(out, 92.0, -440.0, 0.0, 24.0, 14.0, 38.0, conc);
-    put(out, 92.0, -440.0, 14.0, 25.0, 1.8, 39.0, steel);
-    put(out, -82.0, -520.0, 0.0, 18.0, 4.0, 18.0, coal);
-    // course-side dressing every 85 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 85.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 3.2, 2.8, 3.2, steel);
-                put(out, dx, z, 2.8, 0.6, 1.2, 0.6, conc);
-            }
-            1 => {
-                put(out, dx, z, 0.0, 2.2, 2.2, 1.4, Color::new(0.55, 0.42, 0.26, 1.0));
-            }
-            _ => {
-                put(out, dx, z, 0.0, 4.8, 1.8, 4.8, coal);
-            }
-        }
-    }
-}
-
-/// 61RA identity: French urban sports complex with gymnasium hall,
-/// bleachers, apartment blocks, and course-side benches, streetlamps
-/// and bollards outside the keep-clear band.
-fn s61ra_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let conc = Color::new(0.76, 0.74, 0.70, 1.0);
-    let roof = Color::new(0.32, 0.36, 0.42, 1.0);
-    let turf = Color::new(0.22, 0.52, 0.26, 1.0);
-    let wood = Color::new(0.45, 0.34, 0.24, 1.0);
-    let lamp = Color::new(0.28, 0.30, 0.34, 1.0);
-    // gymnasium hall + sports pitch
-    put(out, -76.0, -480.0, 0.0, 26.0, 10.0, 36.0, conc);
-    put(out, -76.0, -480.0, 10.0, 27.0, 1.6, 37.0, roof);
-    put(out, 74.0, -420.0, -0.3, 30.0, 0.4, 52.0, turf);
-    // course-side dressing every 80 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 80.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 3.6, 0.8, 1.0, wood);
-            }
-            1 => {
-                put(out, dx, z, 0.0, 0.4, 7.0, 0.4, lamp);
-                put(out, dx - sd * 0.6, z, 7.0, 1.4, 0.4, 0.6, Color::new(0.95, 0.92, 0.75, 1.0));
-            }
-            _ => {
-                for k in 0..3 {
-                    put(out, dx, z + (k as f32 - 1.0) * 2.4, 0.0, 0.5, 1.1, 0.5, conc);
-                }
-            }
-        }
-    }
-}
-
 /// Course-side dressing and signature landmarks for the 8 original /
 /// freestyle worlds so all 22 maps have rich, recognisable trackside
 /// detail outside the obstacle keep-clear band.
@@ -9850,41 +9421,6 @@ fn original_world_dressing(
     let off = corridor * 0.5 + 10.0;
     let c = |r, g, b| Color::new(r, g, b, 1.0);
     match world {
-        "QuarryValley" => {
-            // haul trucks, crusher hopper & conveyor spine
-            put(out, -78.0, -420.0, 0.0, 18.0, 11.0, 22.0, c(0.46, 0.44, 0.40));
-            put(out, -78.0, -455.0, 6.0, 4.0, 2.0, 48.0, c(0.55, 0.54, 0.50));
-            for i in 0..18 {
-                let z = -120.0 - i as f32 * 85.0;
-                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let dx = sd * off;
-                match i % 3 {
-                    0 => {
-                        put(out, dx, z, 0.0, 4.2, 2.2, 6.4, c(0.84, 0.66, 0.14));
-                        put(out, dx, z + 1.0, 2.2, 3.6, 1.4, 2.6, c(0.28, 0.28, 0.30));
-                    }
-                    1 => put(out, dx, z, 0.0, 4.8, 2.0, 4.8, c(0.60, 0.56, 0.48)),
-                    _ => put(out, dx, z, 0.0, 1.4, 1.2, 5.0, c(0.76, 0.72, 0.64)),
-                }
-            }
-        }
-        "AlpineRide" => {
-            // cable-car pylons + alpine refuge hut
-            for z in [-240.0f32, -460.0, -680.0] {
-                put(out, -76.0, z, 0.0, 2.0, 24.0, 2.0, c(0.34, 0.36, 0.38));
-                put(out, -76.0, z, 24.0, 8.0, 1.0, 1.4, c(0.34, 0.36, 0.38));
-            }
-            for i in 0..18 {
-                let z = -120.0 - i as f32 * 85.0;
-                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let dx = sd * off;
-                if i % 2 == 0 {
-                    put(out, dx, z, 0.0, 2.8, 1.8, 2.8, c(0.50, 0.50, 0.52));
-                } else {
-                    put(out, dx, z, 0.0, 0.6, 1.2, 6.0, c(0.45, 0.32, 0.20));
-                }
-            }
-        }
         "DesertLostTemple" => {
             // desert camp tents + obelisk markers
             put(out, 78.0, -420.0, 0.0, 10.0, 4.0, 14.0, c(0.84, 0.76, 0.60));
@@ -9932,47 +9468,6 @@ fn original_world_dressing(
                 }
             }
         }
-        "Paris" => {
-            // Arc de Triomphe silhouette + boulevard streetlamps & kiosks
-            let (ax, az) = (-74.0f32, -520.0f32);
-            put(out, ax - 7.0, az, 0.0, 6.0, 18.0, 10.0, c(0.82, 0.78, 0.70));
-            put(out, ax + 7.0, az, 0.0, 6.0, 18.0, 10.0, c(0.82, 0.78, 0.70));
-            put(out, ax, az, 12.0, 20.0, 8.0, 10.0, c(0.82, 0.78, 0.70));
-            for i in 0..18 {
-                let z = -120.0 - i as f32 * 85.0;
-                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let dx = sd * off;
-                if i % 2 == 0 {
-                    put(out, dx, z, 0.0, 0.35, 6.0, 0.35, c(0.18, 0.22, 0.20));
-                    put(out, dx - sd * 0.5, z, 6.0, 1.0, 0.5, 0.6, c(1.0, 0.90, 0.60));
-                } else {
-                    put(out, dx, z, 0.0, 2.4, 2.8, 3.2, c(0.22, 0.30, 0.24));
-                }
-            }
-        }
-        "Disney" => {
-            // Theme park castle + twin turrets + carousel pavilion near spawn
-            let (px, pz) = (42.81f32, -37.1f32);
-            let (cx, cz) = (px + 28.0, pz - 58.0);
-            put(out, cx, cz, 0.0, 24.0, 14.0, 18.0, c(0.86, 0.82, 0.84));
-            put(out, cx, cz, 14.0, 10.0, 18.0, 10.0, c(0.90, 0.86, 0.88));
-            put(out, cx, cz, 32.0, 7.0, 10.0, 7.0, c(0.28, 0.44, 0.82)); // central spire
-            for &(tx, tz, h) in &[(-11.0f32, -8.0f32, 22.0f32), (11.0, -8.0, 22.0), (-11.0, 8.0, 18.0), (11.0, 8.0, 18.0)] {
-                put(out, cx + tx, cz + tz, 0.0, 4.5, h, 4.5, c(0.84, 0.80, 0.82));
-                put(out, cx + tx, cz + tz, h, 5.2, 4.5, 5.2, c(0.28, 0.44, 0.82));
-            }
-            // Carousel pavilion + park kiosks along the promenade
-            put(out, px - 24.0, pz - 34.0, 0.0, 12.0, 2.0, 12.0, c(0.88, 0.84, 0.80));
-            put(out, px - 24.0, pz - 34.0, 2.0, 1.4, 7.0, 1.4, c(0.90, 0.74, 0.22));
-            put(out, px - 24.0, pz - 34.0, 9.0, 13.0, 3.0, 13.0, c(0.82, 0.26, 0.34));
-            for i in 0..18 {
-                let z = -120.0 - i as f32 * 85.0;
-                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let dx = sd * off;
-                put(out, dx, z, 0.0, 2.2, 0.8, 2.2, c(0.84, 0.80, 0.76));
-                put(out, dx, z, 0.8, 1.8, 2.2, 1.8, c(0.20, 0.50, 0.24));
-            }
-        }
         "Fjordland" => {
             // Nordic lighthouse + timber dock & boathouse + weathered sea stacks + moored boat hull
             put(out, -86.0, -520.0, 0.0, 4.5, 22.0, 4.5, c(0.90, 0.90, 0.88));
@@ -9998,77 +9493,6 @@ fn original_world_dressing(
             }
         }
         _ => {}
-    }
-}
-
-/// Festival identity: main festival stage with truss towers and glowing
-/// rig, DJ tent, observation wheel tower, and course-side vendor tents,
-/// speaker stacks, generators and flagpoles outside the keep-clear band.
-fn festival_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let truss = Color::new(0.24, 0.25, 0.28, 1.0);
-    let stage = Color::new(0.16, 0.16, 0.18, 1.0);
-    let spk = Color::new(0.12, 0.12, 0.14, 1.0);
-    let tents = [
-        Color::new(0.88, 0.24, 0.32, 1.0),
-        Color::new(0.20, 0.65, 0.85, 1.0),
-        Color::new(0.92, 0.72, 0.16, 1.0),
-        Color::new(0.30, 0.75, 0.42, 1.0),
-    ];
-    let lights = [
-        Color::new(0.20, 0.90, 1.00, 1.0),
-        Color::new(0.98, 0.25, 0.70, 1.0),
-        Color::new(1.00, 0.82, 0.20, 1.0),
-    ];
-    // main stage on the right of the course
-    let (sx, sz) = (88.0f32, -340.0f32);
-    put(out, sx, sz, 0.0, 22.0, 2.4, 34.0, stage);
-    put(out, sx + 9.0, sz, 2.4, 2.0, 14.0, 30.0, truss);
-    for oz in [-16.0f32, 16.0] {
-        put(out, sx - 8.0, sz + oz, 2.4, 1.4, 14.0, 1.4, truss);
-        put(out, sx - 9.0, sz + oz * 1.15, 0.0, 4.0, 10.0, 4.0, spk);
-    }
-    put(out, sx, sz, 16.4, 18.0, 1.4, 34.0, truss);
-    for k in 0..5 {
-        put(out, sx - 8.2, sz - 12.0 + k as f32 * 6.0, 15.2, 0.8, 1.0, 2.2, lights[k % 3]);
-    }
-    // DJ tent on the opposite side
-    put(out, -85.0, -520.0, 0.0, 16.0, 6.0, 18.0, tents[1]);
-    put(out, -85.0, -520.0, 6.0, 17.0, 2.0, 19.0, tents[2]);
-    // observation wheel tower further downrange
-    put(out, 110.0, -680.0, 0.0, 3.0, 38.0, 3.0, truss);
-    put(out, 118.0, -680.0, 0.0, 3.0, 38.0, 3.0, truss);
-    for k in 0..6 {
-        let ang = k as f32 * std::f32::consts::TAU / 6.0;
-        put(out, 114.0 + ang.cos() * 11.0, -680.0 + ang.sin() * 11.0, 24.0 + ang.sin() * 11.0, 2.4, 2.4, 2.4, tents[k % 4]);
-    }
-    // course-side dressing every 80 m, alternating sides
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..22 {
-        let z = -120.0 - i as f32 * 80.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 4 {
-            0 => {
-                // vendor / pit pop-up tent
-                put(out, dx, z, 0.0, 4.4, 2.6, 4.4, Color::new(0.88, 0.86, 0.82, 1.0));
-                put(out, dx, z, 2.6, 5.0, 1.0, 5.0, tents[i % 4]);
-            }
-            1 => {
-                // speaker stack
-                put(out, dx, z, 0.0, 2.2, 4.2, 2.2, spk);
-                put(out, dx, z, 4.2, 2.0, 1.2, 2.0, truss);
-            }
-            2 => {
-                // festival flagpole with bright pennant
-                put(out, dx, z, 0.0, 0.3, 9.0, 0.3, truss);
-                put(out, dx + sd * 0.9, z, 7.2, 1.6, 1.2, 0.2, tents[(i + 1) % 4]);
-            }
-            _ => {
-                // generator + cable box
-                put(out, dx, z, 0.0, 2.6, 1.6, 3.6, Color::new(0.28, 0.42, 0.52, 1.0));
-                put(out, dx + sd * 1.8, z, 0.0, 1.0, 0.8, 1.4, lights[2]);
-            }
-        }
     }
 }
 
@@ -10667,72 +10091,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
     // real-location signatures for the freestyle side of the split: each
     // freestyle world gets one recognisable landmark on top of its family
     match pal.world.as_str() {
-        "Paris" => {
-            // Eiffel Tower: splayed legs, two decks, a spire
-            let dx = edge + 55.0;
-            let z = -260.0;
-            // the Seine: a long green-blue band well clear of the building
-            // rows, so no house stands in the water
-            put(
-                &mut out,
-                -(edge + 90.0),
-                -420.0,
-                -1.8,
-                50.0,
-                0.5,
-                320.0,
-                Color::new(0.24, 0.36, 0.42, 1.0),
-            );
-            let iron = Color::new(0.44, 0.35, 0.27, 1.0);
-            for &(ox, oz) in &[(9.0f32, 9.0f32), (-9.0, 9.0), (9.0, -9.0), (-9.0, -9.0)] {
-                put(&mut out, dx + ox, z + oz, 0.0, 3.0, 22.0, 3.0, iron);
-            }
-            let mut lift = 22.0;
-            for (w, h) in [(16.0f32, 26.0f32), (10.0, 26.0), (6.0, 30.0), (2.5, 24.0)] {
-                put(&mut out, dx, z, lift, w, h, w, iron);
-                lift += h;
-            }
-        }
-        "Disney" => {
-            // fairytale castle: pale keep, four turrets, blue cone roofs
-            let dx = -(edge + 45.0);
-            let z = -420.0;
-            let wall = Color::new(0.92, 0.88, 0.86, 1.0);
-            let roof = Color::new(0.25, 0.30, 0.55, 1.0);
-            put(&mut out, dx, z, 0.0, 16.0, 26.0, 16.0, wall);
-            put(&mut out, dx, z, 26.0, 10.0, 10.0, 10.0, wall);
-            for &(ox, oz) in &[(10.0f32, 10.0f32), (-10.0, 10.0), (10.0, -10.0), (-10.0, -10.0)] {
-                put(&mut out, dx + ox, z + oz, 0.0, 5.0, 32.0, 5.0, wall);
-                let mut lift = 32.0;
-                for (w, h) in [(7.0f32, 4.0f32), (5.0, 4.0), (3.0, 4.0)] {
-                    put(&mut out, dx + ox, z + oz, lift, w, h, w, roof);
-                    lift += h * 0.8;
-                }
-            }
-            // main street: two-storey shops with awnings around the castle
-            let shopc = [
-                Color::new(0.75, 0.62, 0.50, 1.0),
-                Color::new(0.70, 0.55, 0.55, 1.0),
-                Color::new(0.65, 0.62, 0.55, 1.0),
-            ];
-            let roofc = Color::new(0.35, 0.30, 0.35, 1.0);
-            for i in 0..5 {
-                let hz = z + 44.0 + i as f32 * 22.0;
-                let hc = 6.0 + (i as f32 * 3.0) % 4.0;
-                put(&mut out, dx + 34.0, hz, 0.0, 7.0, hc, 8.0, shopc[i % 3]);
-                put(&mut out, dx + 34.0, hz, hc, 7.6, 1.4, 8.6, roofc);
-                put(
-                    &mut out,
-                    dx + 30.0,
-                    hz,
-                    2.5,
-                    0.4,
-                    1.6,
-                    6.0,
-                    Color::new(0.9, 0.9, 0.85, 1.0),
-                );
-            }
-        }
         "SanCarlo" => {
             // harbour: water slab, moored yachts, casino with a red roof
             let dx = edge + 55.0;
@@ -10805,34 +10163,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                 );
             }
         }
-        "AlpineRide" => {
-            // castle on a rock stack
-            let dx = edge + 65.0;
-            let z = -340.0;
-            // mountain lake in the valley below the castle
-            put(
-                &mut out,
-                -(edge + 40.0),
-                -300.0,
-                -2.0,
-                80.0,
-                0.5,
-                160.0,
-                Color::new(0.18, 0.38, 0.50, 1.0),
-            );
-            let rock = Color::new(0.50, 0.50, 0.52, 1.0);
-            let stone = Color::new(0.75, 0.72, 0.68, 1.0);
-            let mut lift = 0.0;
-            for (w, h) in [(40.0f32, 12.0f32), (28.0, 12.0), (18.0, 10.0)] {
-                put(&mut out, dx, z, lift, w, h, w, rock);
-                lift += h;
-            }
-            put(&mut out, dx, z, lift, 10.0, 14.0, 10.0, stone);
-            for ox in [-6.0f32, 6.0] {
-                put(&mut out, dx + ox, z, lift, 4.0, 20.0, 4.0, stone);
-                put(&mut out, dx + ox, z, lift + 20.0, 5.0, 6.0, 5.0, Color::new(0.35, 0.30, 0.45, 1.0));
-            }
-        }
         "DesertLostTemple" => {
             // ruined temple colonnade flanking the course
             let sand = Color::new(0.80, 0.72, 0.55, 1.0);
@@ -10867,15 +10197,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                 }
                 put(&mut out, 0.0, z, 12.0, 20.0, 2.0, 2.5, sand);
             }
-        }
-        "QuarryValley" => {
-            // quarry crane: mast, jib and counterweight
-            let dx = -(edge + 50.0);
-            let z = -260.0;
-            let yel = Color::new(0.80, 0.65, 0.15, 1.0);
-            put(&mut out, dx, z, 0.0, 2.0, 40.0, 2.0, yel);
-            put(&mut out, dx + 12.0, z, 40.0, 26.0, 1.5, 1.5, yel);
-            put(&mut out, dx - 6.0, z, 40.0, 10.0, 3.0, 3.0, Color::new(0.3, 0.3, 0.32, 1.0));
         }
         "Fjordland" => {
             // sea all around: one huge water slab under the island; the deep
@@ -10961,19 +10282,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, -60.0, -340.0, 0.0, 8.0, 6.0, 8.0, rust); // SM_Annexe_Funnel
             ironmine_dressing(&mut out, &put, prof.corridor);
         }
-        "Rudersdorf" => {
-            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
-            let white = Color::new(0.85, 0.85, 0.83, 1.0);
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
-            for i in 0..3 {
-                put(&mut out, 60.0 + (i % 2) as f32 * 12.0, -260.0 - i as f32 * 20.0, 0.0, 10.0, 6.0, 8.0, brick);
-            }
-            put(&mut out, -70.0, -320.0, 0.0, 3.0, 26.0, 3.0, white); // church spire
-            put(&mut out, 80.0, -320.0, 0.0, 3.0, 20.0, 3.0, brick); // SM_Chimney_01
-            put(&mut out, 86.0, -326.0, 0.0, 3.0, 20.0, 3.0, brick);
-            put(&mut out, -60.0, -280.0, 0.0, 8.0, 14.0, 8.0, conc); // SM_Cylinder_Facade
-            rudersdorf_dressing(&mut out, &put, prof.corridor);
-        }
         "Stadium" => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
             let steel = Color::new(0.42, 0.44, 0.46, 1.0);
@@ -10992,18 +10300,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             }
             stadium_dressing(&mut out, &put, prof.corridor);
         }
-        "61RA" => {
-            let white = Color::new(0.85, 0.85, 0.83, 1.0);
-            let wood = Color::new(0.45, 0.34, 0.24, 1.0);
-            for gx in [-40.0f32, 40.0] {
-                put(&mut out, gx - 5.0, -380.0, 0.0, 0.8, 4.0, 0.8, white); // SM_SportPlot goals
-                put(&mut out, gx + 5.0, -380.0, 0.0, 0.8, 4.0, 0.8, white);
-                put(&mut out, gx, -380.0, 4.0, 11.0, 0.5, 0.5, white);
-            }
-            put(&mut out, 50.0, -300.0, 0.0, 6.0, 1.0, 0.6, wood); // SM_Banc
-            put(&mut out, -50.0, -300.0, 0.0, 6.0, 1.0, 0.6, wood);
-            s61ra_dressing(&mut out, &put, prof.corridor);
-        }
         "Forges" => {
             let dark = Color::new(0.25, 0.26, 0.27, 1.0);
             let brick = Color::new(0.55, 0.35, 0.28, 1.0);
@@ -11015,16 +10311,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, -70.0, -320.0, 0.0, 30.0, 8.0, 14.0, conc); // SM_Vault_Roof
             put(&mut out, -70.0, -320.0, 8.0, 31.0, 1.5, 15.0, dark);
             forges_dressing(&mut out, &put, prof.corridor);
-        }
-        "OderTwins" => {
-            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
-            put(&mut out, 60.0, -320.0, 0.0, 6.0, 36.0, 6.0, brick); // SM_OderTwins_Chimney
-            put(&mut out, 72.0, -320.0, 0.0, 6.0, 36.0, 6.0, brick);
-            put(&mut out, -40.0, -300.0, 6.0, 40.0, 2.0, 8.0, conc); // bridge deck
-            put(&mut out, -55.0, -300.0, 0.0, 3.0, 8.0, 3.0, conc);
-            put(&mut out, -25.0, -300.0, 0.0, 3.0, 8.0, 3.0, conc);
-            odertwins_dressing(&mut out, &put, prof.corridor);
         }
         "MegaBando" => {
             let steel = Color::new(0.42, 0.44, 0.46, 1.0);
@@ -11064,60 +10350,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             }
             chinarace_dressing(&mut out, &put, prof.corridor);
         }
-        "Luminy" => {
-            let water = Color::new(0.20, 0.45, 0.55, 1.0);
-            let white = Color::new(0.85, 0.85, 0.83, 1.0);
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
-            put(&mut out, 60.0, -300.0, -0.4, 24.0, 0.3, 16.0, water); // SM_Luminy_Pool_Cylinder
-            put(&mut out, 60.0, -291.0, 0.0, 26.0, 1.0, 1.5, white);
-            put(&mut out, 60.0, -309.0, 0.0, 26.0, 1.0, 1.5, white);
-            put(&mut out, 47.5, -300.0, 0.0, 1.5, 1.0, 18.0, white);
-            put(&mut out, 72.5, -300.0, 0.0, 1.5, 1.0, 18.0, white);
-            put(&mut out, -60.0, -300.0, 0.0, 10.0, 6.0, 10.0, white); // SM_Cylinder_Wall_Pool
-            for i in 0..5 {
-                put(&mut out, -40.0 - i as f32 * 10.0, -360.0, 0.0, 0.4, 2.0, 8.0, conc); // SM_Fence_1
-            }
-            luminy_dressing(&mut out, &put, prof.corridor);
-        }
-        "Bardwell" => {
-            let wood = Color::new(0.45, 0.34, 0.24, 1.0);
-            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
-            let canopy = Color::new(0.22, 0.35, 0.20, 1.0);
-            let trunk = Color::new(0.35, 0.26, 0.18, 1.0);
-            // issue #43: the hangar is a shell with its door open to the
-            // course, so the parked quad and its charging pad read from
-            // outside instead of hiding inside a solid box
-            for &(dx, z, lift, w, h, d, r, g, b) in bardwell_hangar_boxes() {
-                put(
-                    &mut out,
-                    dx,
-                    z,
-                    lift,
-                    w,
-                    h,
-                    d,
-                    Color::new(r, g, b, 1.0),
-                );
-            }
-            if let Ok(v) = std::env::var("TRYP_HANGARDBG") {
-                if v == "1" {
-                    eprintln!(
-                        "hangar: pad world {:?}",
-                        Vec3::new(prof.center_x(-320.0, pal.seed) + 70.0, 0.0, -320.0)
-                    );
-                }
-            }
-            put(&mut out, -70.0, -300.0, 0.0, 14.0, 7.0, 10.0, wood); // SM_Grange_Door
-            put(&mut out, -60.0, -330.0, 0.0, 3.0, 16.0, 3.0, brick);
-            for &(tx, tz) in &[(50.0f32, -260.0f32), (58.0, -275.0), (45.0, -285.0)] {
-                put(&mut out, tx, tz, 0.0, 0.8, 3.0, 0.8, trunk); // SM_Ash_Tree / Beech
-                put(&mut out, tx, tz, 3.0, 3.0, 3.0, 3.0, canopy);
-            }
-            bardwell_dressing(&mut out, &put, prof.corridor);
-        }
-        "Festival" => {
-            festival_dressing(&mut out, &put, prof.corridor);
-        }
         "SpecialBeef" => {
             specialbeef_dressing(&mut out, &put, prof.corridor);
         }
@@ -11125,36 +10357,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
     }
     original_world_dressing(&pal.world, &mut out, &put, prof.corridor);
     out
-}
-
-/// issue #43: Bardwell hangar as an open-front shell plus its set
-/// dressing - a charging pad on the floor and one parked quad inside.
-/// Returns (dx, z, lift, w, h, d, r, g, b) in course-local coordinates;
-/// the caller runs them through `put` so terrain and meander apply.
-fn bardwell_hangar_boxes() -> &'static [(f32, f32, f32, f32, f32, f32, f32, f32, f32)] {
-    const STEEL: (f32, f32, f32) = (0.42, 0.44, 0.46);
-    const CONC: (f32, f32, f32) = (0.55, 0.54, 0.52);
-    const DARK: (f32, f32, f32) = (0.16, 0.17, 0.19);
-    const ROTOR: (f32, f32, f32) = (0.55, 0.56, 0.58);
-    const PAD: (f32, f32, f32) = (0.25, 0.90, 0.45);
-    const MARK: (f32, f32, f32) = (0.92, 0.92, 0.90);
-    &[
-        // shell: back wall, two sides, lintel over the open front, roof
-        (84.0, -320.0, 0.0, 2.0, 10.0, 20.0, STEEL.0, STEEL.1, STEEL.2),
-        (70.0, -310.0, 0.0, 30.0, 10.0, 2.0, STEEL.0, STEEL.1, STEEL.2),
-        (70.0, -330.0, 0.0, 30.0, 10.0, 2.0, STEEL.0, STEEL.1, STEEL.2),
-        (56.0, -320.0, 8.0, 2.0, 2.0, 20.0, STEEL.0, STEEL.1, STEEL.2),
-        (70.0, -320.0, 10.0, 31.0, 2.0, 21.0, CONC.0, CONC.1, CONC.2),
-        // charging pad with a white landing mark, on the floor inside
-        (70.0, -320.0, 0.02, 5.0, 0.12, 5.0, PAD.0, PAD.1, PAD.2),
-        (70.0, -320.0, 0.16, 1.2, 0.06, 1.2, MARK.0, MARK.1, MARK.2),
-        // parked quad: body plus four rotor discs, astern of the pad
-        (78.0, -326.0, 0.5, 2.2, 0.7, 2.2, DARK.0, DARK.1, DARK.2),
-        (76.7, -327.3, 0.95, 1.1, 0.08, 1.1, ROTOR.0, ROTOR.1, ROTOR.2),
-        (79.3, -327.3, 0.95, 1.1, 0.08, 1.1, ROTOR.0, ROTOR.1, ROTOR.2),
-        (76.7, -324.7, 0.95, 1.1, 0.08, 1.1, ROTOR.0, ROTOR.1, ROTOR.2),
-        (79.3, -324.7, 0.95, 1.1, 0.08, 1.1, ROTOR.0, ROTOR.1, ROTOR.2),
-    ]
 }
 
 /// Freestyle structures: the original freestyle maps were filled with
@@ -11178,12 +10380,9 @@ struct StructTheme {
 fn struct_theme(world: &str) -> StructTheme {
     let c = |r, g, b| Color::new(r, g, b, 1.0);
     match world {
-        "AlpineRide" => StructTheme { a: c(0.42, 0.30, 0.20), b: c(0.45, 0.45, 0.47), acc: c(0.15, 0.65, 0.55) },
         "DesertLostTemple" => StructTheme { a: c(0.72, 0.60, 0.42), b: c(0.60, 0.50, 0.36), acc: c(0.85, 0.70, 0.30) },
         "WinterMood" => StructTheme { a: c(0.72, 0.80, 0.90), b: c(0.55, 0.62, 0.72), acc: c(0.35, 0.65, 0.90) },
         "SanCarlo" => StructTheme { a: c(0.85, 0.80, 0.72), b: c(0.60, 0.50, 0.45), acc: c(0.75, 0.35, 0.25) },
-        "Paris" => StructTheme { a: c(0.62, 0.62, 0.64), b: c(0.50, 0.52, 0.56), acc: c(0.35, 0.50, 0.75) },
-        "Disney" => StructTheme { a: c(0.85, 0.78, 0.80), b: c(0.60, 0.55, 0.60), acc: c(0.35, 0.50, 0.80) },
         "Fjordland" => StructTheme { a: c(0.35, 0.38, 0.42), b: c(0.45, 0.20, 0.16), acc: c(0.70, 0.16, 0.14) },
         _ => StructTheme { a: c(0.45, 0.42, 0.38), b: c(0.55, 0.50, 0.44), acc: c(0.10, 0.75, 0.70) },
     }
@@ -11445,8 +10644,8 @@ fn outer_ground_height(x: f32, z: f32, terr: &Terrain) -> f32 {
 /// outside the play area so every map looks seamlessly surrounded.
 struct OuterLods {
     quad_centers: [Vec3; 4],
-    mid: [Vec<Mesh>; 4],
-    far: [Vec<Mesh>; 4],
+    mid: [facade::Batches; 4],
+    far: [facade::Batches; 4],
     trees: [nature::Geo; 4],
 }
 
@@ -11458,35 +10657,21 @@ struct OuterLodsGpu {
     trees: [Option<StaticRanges>; 4],
 }
 
+/// Memory of the map before goes back to the system: glibc keeps what is freed
+/// between other things, half a gigabyte after some maps.
+fn give_back_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(keep: usize) -> i32;
+        }
+        unsafe { malloc_trim(0) };
+    }
+}
+
 /// Upload mesh batches once for drawing every frame.
 fn retain(meshes: &[Mesh]) -> Vec<StaticMesh> {
     meshes.iter().map(StaticMesh::new).collect()
-}
-
-fn push_lod_box(mb: &mut MeshBatch, c: Vec3, half: Vec3, col: Color, rough: f32) {
-    let sh = |k: f32| Color::new((col.r * k).min(1.0), (col.g * k).min(1.0), (col.b * k).min(1.0), col.a);
-    let faces = [
-        (Vec3::Y, Vec3::X, Vec3::Z, 1.00f32),
-        (Vec3::X, Vec3::Z, Vec3::Y, 0.84),
-        (Vec3::NEG_X, Vec3::Z, Vec3::Y, 0.72),
-        (Vec3::Z, Vec3::X, Vec3::Y, 0.78),
-        (Vec3::NEG_Z, Vec3::X, Vec3::Y, 0.66),
-    ];
-    for (n, au, av, k) in faces {
-        let m = mb.mesh(4);
-        let base = m.vertices.len() as u16;
-        let fc = sh(k);
-        let n4 = Vec4::new(n.x, n.y, n.z, rough);
-        for (sa, sb) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            let q = c + n * half + au * (half * sa) + av * (half * sb);
-            let mut v = Vertex::new2(q, vec2(0.5, 0.5), fc);
-            v.normal = n4;
-            m.vertices.push(v);
-        }
-        m.indices.extend_from_slice(&[
-            base, base + 1, base + 2, base, base + 2, base + 3,
-        ]);
-    }
 }
 
 fn build_outer_world_lods(
@@ -11495,7 +10680,6 @@ fn build_outer_world_lods(
     gates: &[Gate],
     landmarks: &[Landmark],
     pad: Vec3,
-    night: bool,
 ) -> OuterLods {
     if voxel::active() {
         return OuterLods { quad_centers: [Vec3::ZERO; 4], mid: Default::default(), far: Default::default(), trees: Default::default() };
@@ -11528,8 +10712,8 @@ fn build_outer_world_lods(
     }
 
     let water = water_rects(landmarks);
-    let mut mid_b = [MeshBatch::new(), MeshBatch::new(), MeshBatch::new(), MeshBatch::new()];
-    let mut far_b = [MeshBatch::new(), MeshBatch::new(), MeshBatch::new(), MeshBatch::new()];
+    let mut mid_b: [facade::Batches; 4] = Default::default();
+    let mut far_b: [facade::Batches; 4] = Default::default();
 
     let mut s = ((pal.seed * 1337.0).abs() as u32 | 1) ^ 0x9e37_79b9;
     let mut rnd = move || {
@@ -11576,13 +10760,10 @@ fn build_outer_world_lods(
         (pal.cliff[2] * 0.62).max(0.16),
         1.0,
     );
-    let bldg_col = |r1: f32| -> Color {
-        match pal.kind {
-            WorldKind::City => Color::new(0.48 + 0.24 * r1, 0.48 + 0.22 * r1, 0.50 + 0.22 * r1, 1.0),
-            WorldKind::Industrial => Color::new(0.40 + 0.18 * r1, 0.39 + 0.16 * r1, 0.38 + 0.14 * r1, 1.0),
-            WorldKind::Desert => Color::new(0.68 + 0.12 * r1, 0.54 + 0.10 * r1, 0.38, 1.0),
-            _ => Color::new(0.58 + 0.16 * r1, 0.52 + 0.14 * r1, 0.46 + 0.12 * r1, 1.0),
-        }
+    let sand = Color::new((pal.cliff[0] * 1.2).min(1.0), (pal.cliff[1] * 1.12).min(1.0), pal.cliff[2], 1.0);
+    let building = |b: &mut facade::Batches, x: f32, y: f32, z: f32, (w, h, d): (f32, f32, f32), sunk: f32, r: f32| {
+        let (skin, look) = facade::outer_skin(&pal.world, r);
+        b.block(Vec3::new(x, y + h * 0.5 - sunk * 0.5, z), Vec3::new(w, h + sunk, d) * 0.5, &skin, look, 1.0, &|_, _| y);
     };
 
     // Tier 1 (Mid LOD): species-matched multi-tier tree LODs, suburban buildings,
@@ -11615,12 +10796,7 @@ fn build_outer_world_lods(
                         continue;
                     }
                     let h = (8.0 + r3 * 26.0) * (1.15 - 0.35 * ((rad - mid_r0) / (mid_r1 - mid_r0).max(1.0)));
-                    let bc = bldg_col(r1);
-                    push_lod_box(mb, Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), bc, 0.78);
-                    push_lod_box(mb, Vec3::new(x, y + h + 0.45, z), Vec3::new(w * 0.48, 0.55, d * 0.48), Color::new(0.26, 0.28, 0.32, 1.0), 0.72);
-                    if night && k % 3 == 0 {
-                        push_lod_box(mb, Vec3::new(x, y + h * 0.65, z), Vec3::new(w * 0.51, 1.1, d * 0.51), Color::new(1.0, 0.78, 0.38, 1.0), 0.4);
-                    }
+                    building(mb, x, y, z, (w, h, d), 4.0, r1);
                 }
             }
             WorldKind::Industrial => {
@@ -11632,16 +10808,15 @@ fn build_outer_world_lods(
                         continue;
                     }
                     let h = 7.0 + r3 * 12.0;
-                    push_lod_box(mb, Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), bldg_col(r1), 0.76);
-                    push_lod_box(mb, Vec3::new(x, y + h + 0.6, z), Vec3::new(w * 0.52, 0.6, d * 0.52), Color::new(0.25, 0.27, 0.30, 1.0), 0.55);
+                    building(mb, x, y, z, (w, h, d), 4.0, r1);
                     if k % 12 == 0 {
                         let sh = 18.0 + r2 * 14.0;
-                        push_lod_box(mb, Vec3::new(x + w * 0.45, y + sh * 0.5 - 2.0, z), Vec3::new(1.3, sh * 0.5 + 2.0, 1.3), Color::new(0.45, 0.30, 0.24, 1.0), 0.80);
+                        mb.chimney(Vec3::new(x + w * 0.5 + 2.0, y - 2.0, z), 1.3, sh + 2.0);
                     }
                 } else if k % 6 == 1 {
                     let rw = 4.0 + r1 * 9.0;
                     let rh = 2.5 + r2 * 5.0;
-                    push_lod_box(mb, Vec3::new(x, y + rh * 0.4 - 1.5, z), Vec3::new(rw, rh + 1.5, rw * (0.7 + 0.5 * r3)), rock_col, 0.90);
+                    mb.lump(Vec3::new(x, y - 0.4, z), Vec3::new(rw, rh, rw * (0.7 + 0.5 * r3)), rock_col);
                 } else {
                     let th = 7.5 + r2 * 7.5;
                     nature::outer_tree(&mut trees[q], x, y, z, 2.4 + r1 * 1.5, th, tree_species(pine_dom && r3 > 0.35, false), pal);
@@ -11655,8 +10830,7 @@ fn build_outer_world_lods(
                     let mw = 9.0 + r1 * 22.0;
                     let md = 9.0 + r2 * 22.0;
                     let mh = 5.0 + r3 * 16.0;
-                    push_lod_box(mb, Vec3::new(x, y + mh * 0.5 - 2.5, z), Vec3::new(mw * 0.5, mh * 0.5 + 2.5, md * 0.5), bldg_col(r1), 0.90);
-                    push_lod_box(mb, Vec3::new(x, y + mh + 1.5, z), Vec3::new(mw * 0.32, 2.0, md * 0.32), rock_col, 0.92);
+                    mb.lump(Vec3::new(x, y - 1.0, z), Vec3::new(mw * 0.6, mh, md * 0.6), sand);
                 }
             }
             WorldKind::Alpine | WorldKind::Rural | WorldKind::Stadium => {
@@ -11668,12 +10842,13 @@ fn build_outer_world_lods(
                         continue;
                     }
                     let h = 4.5 + r3 * 4.5;
-                    push_lod_box(mb, Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), bldg_col(r1), 0.82);
-                    push_lod_box(mb, Vec3::new(x, y + h + 0.6, z), Vec3::new(w * 0.55, 0.8, d * 0.55), Color::new(0.42, 0.24, 0.20, 1.0), 0.84);
+                    let (skin, look) = facade::outer_skin(&pal.world, r1);
+                    let roof = if pal.snow { [0.95, 0.97, 1.0] } else if r2 > 0.6 { [0.42, 0.42, 0.45] } else { [0.72, 0.46, 0.38] };
+                    mb.house(Vec3::new(x, y + h * 0.5 - 2.0, z), Vec3::new(w * 0.5, h * 0.5 + 2.0, d * 0.5), &skin, look, roof);
                 } else if k % 9 == 1 {
                     let rw = 3.5 + r1 * 8.0;
                     let rh = 2.5 + r2 * 5.5;
-                    push_lod_box(mb, Vec3::new(x, y + rh * 0.4 - 1.5, z), Vec3::new(rw, rh + 1.5, rw * 0.85), rock_col, 0.90);
+                    mb.lump(Vec3::new(x, y - 0.4, z), Vec3::new(rw, rh, rw * 0.85), rock_col);
                 } else {
                     let th = 8.5 + r2 * 9.0;
                     nature::outer_tree(&mut trees[q], x, y, z, 2.5 + r1 * 1.6, th, tree_species(pine_dom || r3 > 0.45, palm_dom), pal);
@@ -11703,19 +10878,19 @@ fn build_outer_world_lods(
                     continue;
                 }
                 let h = 12.0 + r2 * 36.0;
-                push_lod_box(fb, Vec3::new(x, y + h * 0.5 - 3.0, z), Vec3::new(w * 0.5, h * 0.5 + 3.0, w * 0.5), bldg_col(r1), 0.82);
+                building(fb, x, y, z, (w, h, w), 6.0, r1);
             }
             WorldKind::Desert => {
                 let w = 18.0 + r1 * 36.0;
                 let h = 10.0 + r2 * 28.0;
-                push_lod_box(fb, Vec3::new(x, y + h * 0.5 - 3.0, z), Vec3::new(w * 0.5, h * 0.5 + 3.0, w * 0.45), bldg_col(r1), 0.92);
+                fb.lump(Vec3::new(x, y - 2.0, z), Vec3::new(w * 0.7, h, w * 0.6), sand);
             }
             _ => {
                 if k % 3 == 0 {
                     // Distant hillside rock outcrop
                     let w = 12.0 + r1 * 24.0;
                     let h = 7.0 + r2 * 16.0;
-                    push_lod_box(fb, Vec3::new(x, y + h * 0.5 - 3.0, z), Vec3::new(w * 0.5, h * 0.5 + 3.0, w * 0.5), rock_col, 0.92);
+                    fb.lump(Vec3::new(x, y - 2.0, z), Vec3::new(w * 0.7, h, w * 0.6), rock_col);
                 } else {
                     // Distant tree grove
                     for t in 0..4 {
@@ -11739,8 +10914,8 @@ fn build_outer_world_lods(
     ];
     OuterLods {
         quad_centers: qc,
-        mid: mid_b.map(|b| b.out),
-        far: far_b.map(|b| b.out),
+        mid: mid_b,
+        far: far_b,
         trees,
     }
 }
@@ -11859,7 +11034,7 @@ void main() {
     gl_FragColor = vec4(mix(lit, fog_lit, clamp(f * 0.94, 0.0, 0.96)), fade_edge);
 }"#;
 
-fn load_foliage_material() -> Option<Material> {
+fn load_foliage_material(lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -11870,6 +11045,9 @@ fn load_foliage_material() -> Option<Material> {
                 BlendFactor::Value(BlendValue::SourceAlpha),
                 BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
             )),
+            // the picture stays opaque where leaves fade out, or the sky shows
+            // through when it is scaled to the screen
+            alpha_blend: Some(BlendState::new(Equation::Add, BlendFactor::One, BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
             ..Default::default()
         },
         uniforms: vec![
@@ -11889,6 +11067,9 @@ fn load_foliage_material() -> Option<Material> {
         ],
         textures: vec!["RtMap".to_string()],
     };
+    if lit {
+        return light::load(light::Kind::Leaf, FOLIAGE_VS, FOLIAGE_FS, params);
+    }
     match load_material(ShaderSource::Glsl { vertex: FOLIAGE_VS, fragment: FOLIAGE_FS }, params) {
         Ok(m) => Some(m),
         Err(e) => {
@@ -12014,8 +11195,15 @@ void main() {
             + vec2(macro_n, mid_n) * 0.42;
         vec2 pB = vec2(wpos.x * 0.391 + wpos.z * 0.920, -wpos.x * 0.920 + wpos.z * 0.391) * (ts * 0.41)
             + vec2(mid_n, -macro_n) * 0.38;
-        vec4 tA = texture2D(Texture, pA);
-        vec4 tB = texture2D(Texture, pB);
+        // far away the photo once more, much larger: its repeats don't show
+        float wide = RtCfg.x < 0.5 ? smoothstep(150.0, 200.0, d) : smoothstep(140.0, 420.0, d);
+        vec4 tA = texture2D(Texture, wide < 1.0 ? pA : pB * 0.21);
+        vec4 tB = wide < 1.0 ? texture2D(Texture, pB) : tA;
+        if (wide > 0.0 && wide < 1.0) {
+            vec4 tW = texture2D(Texture, pB * 0.21);
+            tA = mix(tA, tW, wide);
+            tB = mix(tB, tW, wide);
+        }
         float lA = dot(tA.rgb, vec3(0.299, 0.587, 0.114));
         float lB = dot(tB.rgb, vec3(0.299, 0.587, 0.114));
         float w = clamp(macro_n * 0.65 + mid_n * 0.35 + (lA - lB) * 0.28, 0.0, 1.0);
@@ -12042,18 +11230,31 @@ void main() {
         tex_c.rgb *= 0.93 + 0.14 * macro_n;
         bump_l = dot(tA.rgb, vec3(0.299, 0.587, 0.114));
     }
+#elif defined(WALL)
+    // walls, see facade.rs
+    vec3 N0 = N;
+    float glass = 0.0;
+    vec3 glow = vec3(0.0);
+//WALL
 #else
     tex_c = texture2D(Texture, uv);
     bump_l = dot(tex_c.rgb, vec3(0.299, 0.587, 0.114));
 #endif
 
     // Distance-gated micro-bump normal relief (saves 2 texture taps beyond 68 m)
+#ifdef WALL
+    if (d < 68.0 && RtCfg.x >= 0.5) {
+#else
     if (d < 68.0) {
+#endif
         float bump_x = dot(texture2D(Texture, bump_uv + vec2(bump_step, 0.0)).rgb, vec3(0.299, 0.587, 0.114));
         float bump_y = dot(texture2D(Texture, bump_uv + vec2(0.0, bump_step)).rgb, vec3(0.299, 0.587, 0.114));
         float bfade = (1.0 - d / 68.0);
 #ifdef GROUND
         N = normalize(N + vec3((bump_l - bump_x) * (bfade * 1.25), 0.0, (bump_l - bump_y) * (bfade * 1.25)));
+#elif defined(WALL)
+        vec3 bitang = up > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0);
+        N = normalize(N + (along * (bump_l - bump_x) + bitang * (bump_l - bump_y)) * (bfade * 1.5 * (1.0 - glass)));
 #else
         vec3 tang = (abs(N.y) > 0.5) ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N));
         vec3 bitang = normalize(cross(N, tang));
@@ -12062,7 +11263,11 @@ void main() {
 #endif
     }
 
+#ifdef WALL
+    vec4 c = vec4(tex_c.rgb, color.a);
+#else
     vec4 c = color * tex_c;
+#endif
     float night_k = (RtCfg.z > 0.5) ? 0.28 : 1.0;
     float sky_hemi = 0.5 + 0.5 * N.y;
     float ndotl = max(dot(N, sdir) * 0.86 + 0.14, 0.0);
@@ -12117,6 +11322,9 @@ void main() {
         lit = c.rgb * (amb + dir_l + vec3(0.14 * night_k));
         lit = mix(lit, aces_tonemap(lit * 1.08), 0.38);
     }
+#ifdef WALL
+//LIT
+#endif
     // an explosion close by
     if (BoomCol.r > 0.0) {
         vec3 bl = BoomAt.xyz - wpos;
@@ -12157,40 +11365,53 @@ fn load_depth_material() -> Option<Material> {
         .ok()
 }
 
-const DEPTH_FS: &str = "#version 100\nvoid main() { gl_FragColor = vec4(1.0); }";
-
-/// Framebuffer rects (x, y, w, h; origin bottom left) covering each quad of a
-/// billboard mesh. A quad that reaches behind the camera takes the whole view.
-fn quad_rects(m: &Mesh, clip: Mat4, w: f32, h: f32) -> Vec<(i32, i32, i32, i32)> {
-    const PAD: f32 = 2.0;
-    m.vertices
-        .chunks(4)
-        .filter_map(|q| {
-            let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
-            for v in q {
-                let p = clip * v.position.extend(1.0);
-                if p.w < 1e-3 {
-                    (lo, hi) = (Vec2::ZERO, vec2(w, h));
-                    break;
-                }
-                let s = vec2((p.x / p.w * 0.5 + 0.5) * w, (p.y / p.w * 0.5 + 0.5) * h);
-                (lo, hi) = (lo.min(s), hi.max(s));
-            }
-            let lo = (lo - Vec2::splat(PAD)).floor().max(Vec2::ZERO);
-            let hi = (hi + Vec2::splat(PAD)).ceil().min(vec2(w, h));
-            (hi.x > lo.x && hi.y > lo.y).then(|| (lo.x as i32, lo.y as i32, (hi.x - lo.x) as i32, (hi.y - lo.y) as i32))
-        })
-        .collect()
+/// The materials of the world, once with the light written in the shaders and
+/// once with that of light.rs.
+struct Looks {
+    fog: Option<Material>,
+    wall: Option<Material>,
+    ground: Option<Material>,
+    water: Option<Material>,
+    sky: Option<Material>,
+    foliage: Option<Material>,
+    glare: Option<Material>,
 }
 
-/// `ground`: the variant for terrain. It is drawn after what stands on it, so
-/// it has to be nearer to win a pixel.
-fn load_fog_material(noise: &Texture2D, ground: bool) -> Option<Material> {
+impl Looks {
+    fn load(noise: &Texture2D, lit: bool) -> Looks {
+        Looks {
+            fog: load_fog_material(noise, Fog::Things, lit),
+            wall: load_fog_material(noise, Fog::Wall, lit),
+            ground: load_fog_material(noise, Fog::Ground, lit),
+            water: nature::load_water_material(noise, lit),
+            sky: load_sky_material(noise, lit),
+            foliage: load_foliage_material(lit),
+            glare: load_glare_material(lit),
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Material> {
+        [&self.fog, &self.wall, &self.ground, &self.water, &self.sky, &self.foliage, &self.glare].into_iter().flatten()
+    }
+}
+
+const DEPTH_FS: &str = "#version 100\nvoid main() { gl_FragColor = vec4(1.0); }";
+
+/// What the world material is for. Terrain is drawn after what stands on it,
+/// so it has to be nearer to win a pixel; walls are in facade.rs.
+#[derive(Clone, Copy, PartialEq)]
+enum Fog {
+    Things,
+    Ground,
+    Wall,
+}
+
+fn load_fog_material(noise: &Texture2D, what: Fog, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
             depth_write: true,
-            depth_test: if ground { Comparison::Less } else { Comparison::LessOrEqual },
+            depth_test: if what == Fog::Ground { Comparison::Less } else { Comparison::LessOrEqual },
             color_blend: Some(BlendState::new(
                 Equation::Add,
                 BlendFactor::Value(BlendValue::SourceAlpha),
@@ -12213,9 +11434,16 @@ fn load_fog_material(noise: &Texture2D, ground: bool) -> Option<Material> {
         ],
         textures: vec!["RtMap".to_string(), "Noise".to_string()],
     };
-    let head = if ground { "#version 100\n#define GROUND" } else { "#version 100" };
-    let fs = FOG_FS.replace("#version 100", head).replace("//NOISE", NOISE_GLSL);
-    match load_material(ShaderSource::Glsl { vertex: FOG_VS, fragment: &fs }, params) {
+    let (vs, fs) = match what {
+        Fog::Things => (FOG_VS.to_string(), FOG_FS.to_string()),
+        Fog::Ground => (FOG_VS.to_string(), FOG_FS.replace("#version 100", "#version 100\n#define GROUND")),
+        Fog::Wall => facade::wall_shaders(FOG_VS, FOG_FS),
+    };
+    let fs = fs.replace("//NOISE", NOISE_GLSL);
+    if lit {
+        return light::load(light::Kind::Fog, &vs, &fs, params).inspect(|m| m.set_texture("Noise", noise.clone()));
+    }
+    match load_material(ShaderSource::Glsl { vertex: &vs, fragment: &fs }, params) {
         Ok(m) => {
             m.set_texture("Noise", noise.clone());
             Some(m)
@@ -12345,7 +11573,7 @@ void main() {
     gl_FragColor = vec4(col, 1.0);
 }"#;
 
-fn load_sky_material(noise: &Texture2D) -> Option<Material> {
+fn load_sky_material(noise: &Texture2D, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{Comparison, PipelineParams, UniformType};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -12365,6 +11593,9 @@ fn load_sky_material(noise: &Texture2D) -> Option<Material> {
         ],
         textures: vec!["Noise".to_string()],
     };
+    if lit {
+        return light::load(light::Kind::Sky, SKY_VS, &SKY_FS.replace("//NOISE", NOISE_GLSL), params).inspect(|m| m.set_texture("Noise", noise.clone()));
+    }
     match load_material(ShaderSource::Glsl { vertex: SKY_VS, fragment: &SKY_FS.replace("//NOISE", NOISE_GLSL) }, params) {
         Ok(m) => {
             m.set_texture("Noise", noise.clone());
@@ -12558,17 +11789,17 @@ void main() {
 
 /// Additive, always-passing depth state so the glare sits on top of the
 /// world like a lens effect (issue #81).
-fn load_glare_material() -> Option<Material> {
-    load_additive_material(macroquad::miniquad::Comparison::Always)
+fn load_glare_material(lit: bool) -> Option<Material> {
+    load_additive_material(macroquad::miniquad::Comparison::Always, lit)
 }
 
 /// Same additive blend, depth-tested against the world, for the
-/// AlpineRide sun shafts (issue #85) so hills and trunks hide them.
+/// sun shafts (issue #85) so hills and trunks hide them.
 fn load_shaft_material() -> Option<Material> {
-    load_additive_material(macroquad::miniquad::Comparison::LessOrEqual)
+    load_additive_material(macroquad::miniquad::Comparison::LessOrEqual, false)
 }
 
-fn load_additive_material(depth_test: macroquad::miniquad::Comparison) -> Option<Material> {
+fn load_additive_material(depth_test: macroquad::miniquad::Comparison, lit: bool) -> Option<Material> {
     use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation, PipelineParams};
     let params = MaterialParams {
         pipeline_params: PipelineParams {
@@ -12583,6 +11814,9 @@ fn load_additive_material(depth_test: macroquad::miniquad::Comparison) -> Option
         },
         ..Default::default()
     };
+    if lit {
+        return light::load(light::Kind::Glare, GLARE_VS, GLARE_FS, params);
+    }
     match load_material(ShaderSource::Glsl { vertex: GLARE_VS, fragment: GLARE_FS }, params) {
         Ok(m) => Some(m),
         Err(e) => {
@@ -12602,7 +11836,7 @@ fn load_additive_material(depth_test: macroquad::miniquad::Comparison) -> Option
 
 /// Cloud billboards per frame. Sparse on purpose: the original sky reads
 /// open, not overcast.
-const CLOUD_N: u32 = 26;
+const CLOUD_N: u32 = 15;
 /// Half-width of the wrap box the billboards live in, metres.
 const CLOUD_R: f32 = 2600.0;
 /// Drift speed multiplier on top of WIND_MS * preset: clouds at 12 m/s
@@ -12629,7 +11863,7 @@ fn cloud_base(i: u32) -> (Vec3, f32) {
     let a = i as f32 * 2.3999632;
     let rad = 500.0 + 1900.0 * cloud_hash(i, 1);
     let y = 300.0 + 340.0 * cloud_hash(i, 2);
-    let size = 150.0 + 230.0 * cloud_hash(i, 3);
+    let size = 260.0 + 330.0 * cloud_hash(i, 3);
     (Vec3::new(a.cos() * rad, y, a.sin() * rad), size)
 }
 
@@ -12655,10 +11889,9 @@ fn cloud_sun_fade(dir: Vec3, sun: Vec3) -> f32 {
     ((0.97 - dir.dot(sun)) / 0.11).clamp(0.0, 1.0)
 }
 
-/// Soft unlit cloud puff, generated at boot: smooth radial falloff modulated
-/// by two sine octaves so silhouettes read lumpy, not circular. White RGB,
-/// alpha in the falloff.
-fn cloud_image() -> Image {
+/// Soft round puff for dust, spray and smoke: white, alpha falling off to the
+/// rim, a little lumpy.
+fn puff_image() -> Image {
     const N: u32 = 128;
     let mut img = Image::gen_image_color(N as u16, N as u16, Color::new(1.0, 1.0, 1.0, 1.0));
     for y in 0..N {
@@ -12683,8 +11916,14 @@ fn cloud_image() -> Image {
     img
 }
 
-fn make_cloud_texture() -> Texture2D {
-    let t = Texture2D::from_image(&cloud_image());
+fn make_puff_texture() -> Texture2D {
+    let t = Texture2D::from_image(&puff_image());
+    t.set_trilinear_mipmaps();
+    t
+}
+
+fn make_cloud_texture(soft: bool) -> Texture2D {
+    let t = Texture2D::from_image(&backdrop::cloud_image(soft));
     t.set_trilinear_mipmaps();
     t
 }
@@ -12784,285 +12023,6 @@ fn make_teardrop_texture() -> Texture2D {
     let t = Texture2D::from_image(&teardrop_image());
     t.set_trilinear_mipmaps();
     t
-}
-
-// ---- issue #107: city window lights at night ----
-// A sparse warm window grid on a dark facade: unlit cells stay opaque dark
-// so the building face never reads as a hole, lit cells glow warm. Only
-// City-kind landmarks at night carry it; day palettes draw plain stucco.
-const WIN_CELLS_X: u32 = 6;
-const WIN_CELLS_Y: u32 = 10;
-const WIN_LIT_P: f32 = 0.34;
-const WIN_DIM_P: f32 = 0.12;
-
-fn window_mask(i: u32, j: u32, seed: u32) -> u8 {
-    // 0 dark, 1 warm lit, 2 dim lit
-    let mut h = (seed ^ i.wrapping_mul(0x9e3779b1) ^ j.wrapping_mul(0x85ebca6b)).wrapping_mul(0xc2b2ae35);
-    h ^= h >> 15;
-    h = h.wrapping_mul(0x2545f491);
-    h ^= h >> 13;
-    let v = (h % 1000) as f32 / 1000.0;
-    if v < WIN_LIT_P {
-        1
-    } else if v < WIN_LIT_P + WIN_DIM_P {
-        2
-    } else {
-        0
-    }
-}
-
-fn city_windows_on(night: bool, kind: WorldKind) -> bool {
-    night && kind == WorldKind::City
-}
-
-fn window_light_image() -> Image {
-    let w = 64u32;
-    let h = 64u32;
-    let mut img = Image::gen_image_color(w as u16, h as u16, Color::new(0.09, 0.10, 0.13, 1.0));
-    let cw = w as f32 / WIN_CELLS_X as f32;
-    let ch = h as f32 / WIN_CELLS_Y as f32;
-    for j in 0..WIN_CELLS_Y {
-        for i in 0..WIN_CELLS_X {
-            let m = window_mask(i, j, 107);
-            if m == 0 {
-                continue;
-            }
-            let (r, g, b) = if m == 1 { (1.0, 0.72, 0.36) } else { (0.85, 0.6, 0.28) };
-            let x0 = (i as f32 * cw + cw * 0.24) as u32;
-            let y0 = (j as f32 * ch + ch * 0.22) as u32;
-            let x1 = (i as f32 * cw + cw * 0.76) as u32;
-            let y1 = (j as f32 * ch + ch * 0.74) as u32;
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    img.set_pixel(x, y, Color::new(r, g, b, 1.0));
-                }
-            }
-        }
-    }
-    img
-}
-
-fn make_window_texture() -> Texture2D {
-    let t = Texture2D::from_image(&window_light_image());
-    t.set_trilinear_mipmaps();
-    t
-}
-
-/// Generate four procedural 256x256 tileable architectural textures:
-/// 0 = poured formwork concrete, 1 = running-bond brickwork,
-/// 2 = corrugated/ribbed steel cladding, 3 = architectural stone/glass facade.
-fn make_arch_textures() -> [Texture2D; 4] {
-    const N: u32 = 256;
-    let hash = |x: u32, y: u32, s: u32| -> f32 {
-        let mut h = x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263) ^ s.wrapping_mul(1442695041);
-        h = (h ^ (h >> 13)).wrapping_mul(1274126177);
-        ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
-    };
-    let mk = |fill: &dyn Fn(u32, u32) -> Color| -> Texture2D {
-        let mut img = Image::gen_image_color(N as u16, N as u16, WHITE);
-        for y in 0..N {
-            for x in 0..N {
-                img.set_pixel(x, y, fill(x, y));
-            }
-        }
-        let t = Texture2D::from_image(&img);
-        t.set_trilinear_mipmaps();
-        set_anisotropy(&t, 8);
-        set_repeat(&t);
-        t
-    };
-
-    // 0: Poured architectural concrete (formwork panels, tie bolts, water streaks, speckle)
-    let concrete = mk(&|x, y| {
-        let panel_x = x % 64;
-        let panel_y = y % 128;
-        let seam = if panel_x < 2 || panel_y < 2 { 0.80 } else { 1.0 };
-        let bolt = if (panel_x == 12 || panel_x == 52) && (panel_y == 20 || panel_y == 108) {
-            0.68
-        } else {
-            1.0
-        };
-        let coarse = hash(x / 4, y / 4, 11) * 0.08;
-        let fine = hash(x, y, 17) * 0.08;
-        let streak = ((x as f32 * 0.19).sin() * 0.5 + 0.5) * 0.04;
-        let v = (0.86 + coarse + fine - streak) * seam * bolt;
-        Color::new(v.clamp(0.0, 1.0), (v * 0.99).clamp(0.0, 1.0), (v * 0.96).clamp(0.0, 1.0), 1.0)
-    });
-
-    // 1: Running-bond brick masonry (mortar joints + per-brick kiln tint)
-    let brick = mk(&|x, y| {
-        let row = y / 16;
-        let ry = y % 16;
-        let x_off = if row % 2 == 1 { 16 } else { 0 };
-        let bx = (x + x_off) / 32;
-        let rx = (x + x_off) % 32;
-        if ry < 2 || rx < 2 {
-            let m = 0.72 + hash(x, y, 23) * 0.08;
-            return Color::new(m, m * 0.97, m * 0.92, 1.0);
-        }
-        let bt = hash(bx, row, 29);
-        let grain = hash(x, y, 31) * 0.10;
-        let edge = if ry == 2 || ry == 15 { 0.90 } else { 1.0 };
-        let r = ((0.84 + bt * 0.16 + grain) * edge).clamp(0.0, 1.0);
-        let g = ((0.76 + bt * 0.12 + grain) * edge).clamp(0.0, 1.0);
-        let b = ((0.70 + bt * 0.10 + grain) * edge).clamp(0.0, 1.0);
-        Color::new(r, g, b, 1.0)
-    });
-
-    // 2: Corrugated / ribbed industrial steel cladding with horizontal panel lap seams
-    let metal = mk(&|x, y| {
-        let rib = ((x as f32 / 16.0) * std::f32::consts::TAU).sin() * 0.12;
-        let seam = if y % 64 < 2 { 0.76 } else { 1.0 };
-        let rivet = if y % 64 == 5 && x % 16 == 8 { 1.08 } else { 1.0 };
-        let wear = hash(x / 2, y / 8, 41) * 0.06;
-        let v = ((0.88 + rib + wear) * seam * rivet).clamp(0.0, 1.0);
-        Color::new(v * 0.97, v * 0.99, v, 1.0)
-    });
-
-    // 3: Architectural daylight stone & recessed glass bay facade
-    let facade = mk(&|x, y| {
-        let cx = x % 32;
-        let cy = y % 48;
-        let in_win = cx >= 6 && cx < 26 && cy >= 10 && cy < 38;
-        if in_win {
-            // Glass pane with mullion + sky reflection gradient
-            if cx == 16 {
-                return Color::new(0.45, 0.47, 0.50, 1.0);
-            }
-            let sky_ref = (1.0 - (cy - 10) as f32 / 28.0) * 0.16;
-            let room = hash(x / 32, y / 48, 53) * 0.10;
-            return Color::new(0.24 + room + sky_ref * 0.7, 0.30 + room + sky_ref * 0.9, 0.38 + room + sky_ref, 1.0);
-        }
-        // Sill / lintel accent
-        if cy == 8 || cy == 9 || cy == 38 {
-            return Color::new(0.75, 0.75, 0.73, 1.0);
-        }
-        let g = 0.88 + hash(x, y, 59) * 0.08 - if cy == 0 { 0.08 } else { 0.0 };
-        Color::new(g, g * 0.98, g * 0.95, 1.0)
-    });
-
-    [concrete, brick, metal, facade]
-}
-
-fn classify_building_mat(sz: Vec3, col: Color, world: &str) -> usize {
-    if sz.y < 1.8 || (sz.x > 14.0 && sz.z > 14.0 && sz.y < 3.5) {
-        return 0; // concrete path, floor slab, foundation, bridge
-    }
-    let sat = (col.r.max(col.g).max(col.b) - col.r.min(col.g).min(col.b)).max(0.0);
-    let dark_steel = col.r < 0.36 && col.g < 0.38 && col.b < 0.42;
-    let painted_panel = sat > 0.42 || (sat > 0.16 && col.b > col.r * 0.85);
-    if painted_panel || dark_steel || (sz.x < 1.5 && sz.z < 1.5 && sz.y >= 4.0) {
-        return 2; // painted shipping container, steel truss, column, silo
-    }
-    let warm_brick = col.r > col.b * 1.25 && col.r > 0.38 && col.g < col.r * 0.85;
-    if warm_brick || (world == "Rudersdorf" && sz.y >= 4.0 && col.r > 0.35) {
-        return 1; // brick masonry
-    }
-    if sz.y >= 7.0 && sz.x >= 5.0 && sz.z >= 5.0 {
-        return 3; // urban multi-story facade
-    }
-    0 // concrete
-}
-
-fn push_textured_box(
-    batches: &mut [MeshBatch; 5],
-    bucket: usize,
-    c: Vec3,
-    h: Vec3,
-    col: Color,
-    tile_m: f32,
-) {
-    let sh = |k: f32| Color::new((col.r * k).min(1.0), (col.g * k).min(1.0), (col.b * k).min(1.0), col.a);
-    let faces = [
-        (Vec3::Y, Vec3::X, Vec3::Z, 1.00f32, 0.98f32),
-        (Vec3::NEG_Y, Vec3::X, Vec3::Z, 0.46, 0.46),
-        (Vec3::X, Vec3::Z, Vec3::Y, 0.86, 0.72),
-        (Vec3::NEG_X, Vec3::Z, Vec3::Y, 0.74, 0.62),
-        (Vec3::Z, Vec3::X, Vec3::Y, 0.80, 0.67),
-        (Vec3::NEG_Z, Vec3::X, Vec3::Y, 0.68, 0.56),
-    ];
-    let mb = &mut batches[bucket];
-    for (n, au, av, k_top, k_bot) in faces {
-        let p0 = c + n * h - au * h - av * h;
-        let p1 = c + n * h + au * h - av * h;
-        let p2 = c + n * h + au * h + av * h;
-        let p3 = c + n * h - au * h + av * h;
-        let uv_for = |p: Vec3| -> Vec2 {
-            if n.y.abs() > 0.5 {
-                vec2(p.x / tile_m, p.z / tile_m)
-            } else if n.x.abs() > 0.5 {
-                vec2(p.z / tile_m, -p.y / tile_m)
-            } else {
-                vec2(p.x / tile_m, -p.y / tile_m)
-            }
-        };
-        let (ct, cb) = (sh(k_top), sh(k_bot));
-        let cols = if n.y.abs() > 0.5 { [ct, ct, ct, ct] } else { [cb, cb, ct, ct] };
-        let rough = if bucket >= 2 { 0.32f32 } else { 0.80f32 };
-        let nrm4 = Vec4::new(n.x, n.y, n.z, rough);
-        let m = mb.mesh(4);
-        let base = m.vertices.len() as u16;
-        for (idx, q) in [p0, p1, p2, p3].into_iter().enumerate() {
-            let mut v = Vertex::new2(q, uv_for(q), cols[idx]);
-            v.normal = nrm4;
-            m.vertices.push(v);
-        }
-        m.indices.extend_from_slice(&[
-            base, base + 1, base + 2, base, base + 2, base + 3,
-        ]);
-    }
-}
-
-/// Batched world-space UV building & freestyle structure meshes so every
-/// wall, pillar, container, bridge, path and tower carries crisp surface
-/// textures with ground/face AO instead of untextured flat cubes.
-fn build_building_batches(
-    landmarks: &[Landmark],
-    structs: &[Prop],
-    pal: &Palette,
-    city_night: bool,
-    arch_texs: &[Texture2D; 4],
-    win_tex: &Texture2D,
-    rock_tex: &Texture2D,
-) -> Vec<Mesh> {
-    let mut batches = [
-        MeshBatch::new(),
-        MeshBatch::new(),
-        MeshBatch::new(),
-        MeshBatch::new(),
-        MeshBatch::new(),
-    ];
-    let tile_of = [5.0f32, 3.6, 4.0, 9.0, 14.0];
-    for l in landmarks {
-        if is_water(l) || placement::is_crag(l) {
-            continue;
-        }
-        let (c, sz, col) = *l;
-        let bucket = if city_night && sz.y >= 6.0 && sz.x >= 6.0 && sz.z >= 4.0 {
-            4
-        } else {
-            classify_building_mat(sz, col, &pal.world)
-        };
-        let draw_col = if bucket == 4 { WHITE } else { col };
-        push_textured_box(&mut batches, bucket, c, sz * 0.5, draw_col, tile_of[bucket]);
-    }
-    for s in structs {
-        let bucket = classify_building_mat(s.h * 2.0, s.col, &pal.world);
-        push_textured_box(&mut batches, bucket, s.c, s.h, s.col, tile_of[bucket]);
-    }
-    let mut out = Vec::new();
-    for (idx, b) in batches.into_iter().enumerate() {
-        let tex = if idx < 4 { arch_texs[idx].clone() } else { win_tex.clone() };
-        for mut m in b.out {
-            m.texture = Some(tex.clone());
-            out.push(m);
-        }
-    }
-    for mut m in placement::build_crags(landmarks, pal) {
-        m.texture = Some(rock_tex.clone());
-        out.push(m);
-    }
-    out
 }
 
 /// Ray vs AABB slab hit test returning nearest hit distance t in (t_min, t_max].
@@ -13295,6 +12255,7 @@ fn build_clouds(
     t: f32,
     wind_mult: f32,
     sun: Vec3,
+    tint: Vec3,
     tex: &Texture2D,
     frustum: &Frustum,
 ) -> Mesh {
@@ -13313,7 +12274,7 @@ fn build_clouds(
     order.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (_, i, c) in order {
         let (_base, size) = cloud_base(i);
-        let h = size * 0.55;
+        let h = size * 0.60;
         let d = c - cam_pos;
         let dist = d.length();
         if !frustum.sees(c, size) {
@@ -13324,18 +12285,21 @@ fn build_clouds(
             continue; // culled behind the sun direction
         }
         // near fade so billboards do not pop as the camera crosses them
-        let alpha = 0.55 * fade * ((dist - 150.0) / 300.0).clamp(0.0, 1.0);
+        let alpha = 0.92 * fade * ((dist - 150.0) / 300.0).clamp(0.0, 1.0);
         if alpha <= 0.003 {
             continue;
         }
         let r2 = right0 * (size * 0.5);
         let u2 = up0 * (h * 0.5);
-        let col = Color::new(1.0, 1.0, 1.0, alpha);
+        let col = Color::new(tint.x, tint.y, tint.z, alpha);
         let b = vs.len() as u16;
-        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        let k = backdrop::KINDS as f32;
+        let cell = vec2((i % 2) as f32, (i / 2 % 2) as f32) / k;
+        let flip = if i % 3 == 0 { -1.0 } else { 1.0 };
+        for (du, dv) in [(-1.0, backdrop::FOOT), (1.0, backdrop::FOOT), (1.0, backdrop::HEAD), (-1.0, backdrop::HEAD)] {
             vs.push(Vertex::new2(
                 c + r2 * du + u2 * dv,
-                vec2((du + 1.0) * 0.5, (dv + 1.0) * 0.5),
+                cell + vec2((du * flip + 1.0) * 0.5, (1.0 - dv) * 0.5) / k,
                 col,
             ));
         }
@@ -13482,64 +12446,6 @@ fn build_dust(
         indices: is,
         texture: Some(tex.clone()),
     }
-}
-
-/// Far horizon silhouettes (issue #79): two ridge rings around the basin
-/// centre at 1.5x and 2.2x the 1 km world radius, so every world has a
-/// skyline past its cliffs. Heights are a seeded sum of sines (stable per
-/// world), colours are the haze pulled toward the cliff tone, the far ring
-/// paler for aerial perspective. Drawn with the sky, before the fog
-/// material, so distance fog doesn't wash it into the sky.
-fn horizon_ridge_h(a: f32, seed: f32, far: bool) -> f32 {
-    let s = seed * 0.37;
-    // tall enough to rise over the basin's own cliff rim (~6 deg from the
-    // centre) by a few degrees
-    let base = if far { 420.0 } else { 260.0 };
-    let amp = if far { 200.0 } else { 140.0 };
-    let n = 0.45 * (a * 3.0 + s).sin()
-        + 0.3 * (a * 7.0 + s * 1.7).sin()
-        + 0.15 * (a * 13.0 + s * 2.3).sin()
-        + 0.1 * (a * 29.0 + s * 3.1).sin();
-    (base + amp * n).max(25.0)
-}
-
-fn build_horizon(pal: &Palette) -> Mesh {
-    const SEG: u16 = 180;
-    let (ox, oz, sx, sz) = active_map_bounds();
-    let centre = Vec3::new(ox + sx * 0.5, 0.0, oz + sz * 0.5);
-    let span = sx.max(sz);
-    let r_near = (span * 0.56).clamp(1500.0, 3800.0);
-    let r_far = (span * 0.78).clamp(2200.0, 4200.0);
-    let mut vs = Vec::new();
-    let mut is: Vec<u16> = Vec::new();
-    let mix = |a: [f32; 3], b: [f32; 3], t: f32, k: f32| {
-        Color::new(
-            (a[0] + (b[0] - a[0]) * t) * k,
-            (a[1] + (b[1] - a[1]) * t) * k,
-            (a[2] + (b[2] - a[2]) * t) * k,
-            1.0,
-        )
-    };
-    // far ring first so the near one draws over it
-    for (r, far, t, k) in [(r_far, true, 0.25, 0.92), (r_near, false, 0.5, 0.78)] {
-        let base = vs.len() as u16;
-        for i in 0..=SEG {
-            let a = i as f32 / SEG as f32 * std::f32::consts::TAU;
-            let (sn, cs) = a.sin_cos();
-            let p = centre + Vec3::new(sn * r, 0.0, cs * r);
-            let h = horizon_ridge_h(a, pal.seed, far);
-            let top = mix(pal.haze, pal.cliff, t, k);
-            let foot = mix(pal.haze, pal.cliff, t * 0.6, k * 0.9);
-            vs.push(Vertex::new2(p + Vec3::Y * -950.0, vec2(0.0, 0.0), foot));
-            vs.push(Vertex::new2(p + Vec3::Y * (h + 140.0), vec2(0.0, 0.0), top));
-        }
-        for i in 0..SEG {
-            let (b0, t0, b1, t1) = (base + 2 * i, base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 3);
-            // both windings: seen from inside, never culled
-            is.extend_from_slice(&[b0, b1, t1, b0, t1, t0, b0, t1, b1, b0, t0, t1]);
-        }
-    }
-    Mesh { vertices: vs, indices: is, texture: None }
 }
 
 /// Procedural 5" quad airframe in body space (+x right, +y up, -z nose),
@@ -13861,202 +12767,6 @@ fn build_props_custom(spin: f32, rpm_frac: f32, build: DroneBuild) -> Mesh {
         }
     }
     Mesh { vertices: vs, indices: is, texture: None }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum UpdatePhase {
-    Idle,
-    Checking,
-    Pulling,
-    Building,
-    UpToDate,
-    Restarting,
-    Failed,
-}
-
-#[derive(Clone, Debug)]
-struct UpdateState {
-    phase: UpdatePhase,
-    progress: f32,
-    msg: String,
-    started: Option<std::time::Instant>,
-}
-
-impl Default for UpdateState {
-    fn default() -> Self {
-        Self {
-            phase: UpdatePhase::Idle,
-            progress: 0.0,
-            msg: String::new(),
-            started: None,
-        }
-    }
-}
-
-impl UpdateState {
-    fn is_busy(&self) -> bool {
-        matches!(
-            self.phase,
-            UpdatePhase::Checking | UpdatePhase::Pulling | UpdatePhase::Building | UpdatePhase::Restarting
-        )
-    }
-    fn elapsed_s(&self) -> f32 {
-        self.started.map_or(0.0, |t| t.elapsed().as_secs_f32())
-    }
-}
-
-fn update_cargo_path() -> String {
-    let base = std::env::var("PATH").unwrap_or_default();
-    if let Ok(home) = std::env::var("HOME") {
-        format!("{home}/.cargo/bin:{base}")
-    } else {
-        base
-    }
-}
-
-fn build_progress_from_crates(compiled: usize) -> f32 {
-    let c = compiled as f32;
-    (0.38 + (c / (c + 10.0)) * 0.56).clamp(0.38, 0.94)
-}
-
-fn start_self_update(state: std::sync::Arc<Mutex<UpdateState>>) {
-    {
-        let mut s = state.lock().unwrap();
-        if s.is_busy() {
-            return;
-        }
-        // an AppImage has no checkout to pull; `git` would act on whatever
-        // repository its save folder happens to be in
-        if std::env::var_os("APPIMAGE").is_some() {
-            s.phase = UpdatePhase::Failed;
-            s.msg = "APPIMAGE: GET THE NEW VERSION FROM GITHUB RELEASES".to_string();
-            return;
-        }
-        s.phase = UpdatePhase::Checking;
-        s.progress = 0.12;
-        s.msg = "CHECKING FOR UPDATES...".to_string();
-        s.started = Some(std::time::Instant::now());
-    }
-    std::thread::spawn(move || {
-        use std::io::{BufRead, BufReader};
-        use std::process::{Command, Stdio};
-
-        let set_err = |msg: &str| {
-            let mut s = state.lock().unwrap();
-            s.phase = UpdatePhase::Failed;
-            s.msg = msg.to_string();
-        };
-
-        let fetch = Command::new("git").args(["fetch", "--quiet", "origin"]).status();
-        if !fetch.map_or(false, |st| st.success()) {
-            set_err("UPDATE FAILED: GIT FETCH ERROR");
-            return;
-        }
-        let local = Command::new("git").args(["rev-parse", "HEAD"]).output();
-        let remote = Command::new("git")
-            .args(["rev-parse", "@{u}"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .or_else(|| Command::new("git").args(["rev-parse", "origin/main"]).output().ok());
-
-        if let (Ok(l), Some(r)) = (local, remote) {
-            if l.status.success() && r.status.success() && l.stdout == r.stdout {
-                let mut s = state.lock().unwrap();
-                s.phase = UpdatePhase::UpToDate;
-                s.progress = 1.0;
-                s.msg = "ALREADY UP TO DATE".to_string();
-                eprintln!("update: already up to date");
-                return;
-            }
-        }
-
-        {
-            let mut s = state.lock().unwrap();
-            s.phase = UpdatePhase::Pulling;
-            s.progress = 0.28;
-            s.msg = "DOWNLOADING UPDATE...".to_string();
-        }
-        let pull = Command::new("git").args(["pull", "--ff-only"]).status();
-        if !pull.map_or(false, |st| st.success()) {
-            set_err("UPDATE FAILED: GIT PULL ERROR");
-            return;
-        }
-
-        {
-            let mut s = state.lock().unwrap();
-            s.phase = UpdatePhase::Building;
-            s.progress = 0.38;
-            s.msg = "BUILDING RELEASE...".to_string();
-        }
-        let path_env = update_cargo_path();
-        let mut child = match Command::new("cargo")
-            .args(["build", "--release"])
-            .env("PATH", path_env)
-            .stderr(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(_) => {
-                set_err("UPDATE FAILED: CARGO NOT FOUND");
-                return;
-            }
-        };
-
-        if let Some(stderr) = child.stderr.take() {
-            let mut compiled = 0usize;
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let trimmed = line.trim();
-                if let Some(rest) = trimmed.strip_prefix("Compiling ") {
-                    compiled += 1;
-                    let krate = rest.split_whitespace().next().unwrap_or("crate");
-                    let mut s = state.lock().unwrap();
-                    s.progress = build_progress_from_crates(compiled);
-                    s.msg = format!("BUILDING: {krate}");
-                }
-            }
-        }
-
-        match child.wait() {
-            Ok(st) if st.success() => {
-                let mut s = state.lock().unwrap();
-                s.phase = UpdatePhase::Restarting;
-                s.progress = 1.0;
-                s.msg = "UPDATE COMPLETE - RESTARTING...".to_string();
-                eprintln!("update: build complete, restarting");
-            }
-            _ => set_err("UPDATE FAILED: BUILD ERROR"),
-        }
-    });
-}
-
-fn restart_fresh_exe() -> ! {
-    let mut exe = std::env::current_exe()
-        .unwrap_or_else(|_| std::path::PathBuf::from("./target/release/bosco-tech-fpv"));
-    // On Linux, `cargo build --release` unlinks the running binary so
-    // `current_exe()` ends with " (deleted)" and `Command::new` would fail.
-    if let Some(s) = exe.to_str() {
-        if let Some(stripped) = s.strip_suffix(" (deleted)") {
-            exe = std::path::PathBuf::from(stripped);
-        }
-    }
-    if !exe.exists() {
-        let fallback = std::path::PathBuf::from("./target/release/bosco-tech-fpv");
-        if fallback.exists() {
-            exe = fallback;
-        }
-    }
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.args(std::env::args_os().skip(1));
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let err = cmd.exec();
-        eprintln!("update: exec({:?}) failed: {err}", exe);
-    }
-    let _ = cmd.spawn();
-    std::process::exit(0);
 }
 
 fn pilot_station(pad: Vec3, pad_yaw: f32, terr: &Terrain) -> (Vec3, f32) {
@@ -14886,6 +13596,36 @@ fn world_hash_u32(name: &str) -> u32 {
 /// both sides of a quad
 const TWO_SIDED: [u16; 12] = [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2];
 
+/// The frame of a gate as it stands in the light: posts, bar and legs.
+fn gate_shadow(g: &Gate, ground: impl Fn(Vec3) -> f32) {
+    let (side, up) = (g.side(), Vec3::Y);
+    let (hw, ht) = (g.half_width(), g.height());
+    let bar = |a: Vec3, b: Vec3| {
+        // crossed planks, so it is as wide from every side
+        let d = (b - a).normalize_or_zero();
+        let n = d.cross(if d.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize_or_zero();
+        bar3d(a, b, n, 0.2, WHITE, None);
+        bar3d(a, b, d.cross(n), 0.2, WHITE, None);
+    };
+    for s in [-1.0f32, 1.0] {
+        let p = g.c + side * (s * hw);
+        let leg = p.y - ground(p);
+        if leg > 0.1 && leg < 14.0 {
+            bar(p, p - up * leg);
+        }
+        if g.shape != 6 {
+            bar(p, p + up * ht);
+        } else {
+            bar(p, g.c + up * (ht + 1.0));
+        }
+    }
+    if g.shape != 6 {
+        let h = up * (ht + 1.0);
+        let vs = [g.c - side * hw + h - up, g.c + side * hw + h - up, g.c + side * hw + h + up, g.c - side * hw + h + up].map(|p| Vertex::new2(p, vec2(0.0, 0.0), WHITE));
+        draw_triangles(&vs, &TWO_SIDED, None);
+    }
+}
+
 fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<&Texture2D>) {
     let dir = (p2 - p1).normalize();
     let perp = n.cross(dir).normalize() * (t * 0.5);
@@ -14908,6 +13648,18 @@ async fn main() {
         gallery::run(&dir).await;
         std::process::exit(0);
     }
+    gpu::up();
+    let opts = load_opts();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // the map behind the menu, while the sounds and the rest are read
+        let (gfx, tod) = opts.as_ref().map_or((default_gfx_preset(), default_tod()), |o| (o.gfx_preset, if o.night && o.time_of_day == default_tod() { 5 } else { o.time_of_day }));
+        look::set_quality(gfx.min(GFX_PRESET_NAMES.len() - 1));
+        look::set_light(light::level(opts.as_ref().map_or(default_rt(), |o| o.rt)) > 0);
+        let mut pal = palette_for(places::QUARRY);
+        apply_time_of_day(&mut pal, tod.min(TIME_OF_DAY_NAMES.len() - 1));
+        look::early(places::QUARRY, pal.sun);
+    }
     gamepad_thread();
     // the UI draws its own pointer (the hardware cursor was reported
     // invisible on some setups), so the system one stays off
@@ -14915,8 +13667,9 @@ async fn main() {
     let foliage_img = later(nature::atlas_image);
     let [end_tex, big_tex, cliff_tex, cliff_snow] =
         ["assets/end_gate.png", "assets/big_gate.png", "assets/cliff_wall.png", "assets/cliff_snow.png"].map(texture_later);
-    let music = later(|| std::fs::read("assets/orig/music_menu.wav").unwrap_or_else(|_| make_music()));
+    let music = later(|| std::fs::read("assets/audio/music_menu.wav").unwrap_or_else(|_| make_music()));
     let rain = later(make_rain);
+    let wall_tex = facade::Surfaces::load();
     let ambience = [
         AmbFamily::Rural,
         AmbFamily::City,
@@ -14929,32 +13682,36 @@ async fn main() {
     .map(|fam| later(move || make_amb(fam)));
     let (end_tex, big_tex, cliff_tex, cliff_snow) = (end_tex(), big_tex(), cliff_tex(), cliff_snow());
     // soft cloud puffs for the drifting billboard layer (issue #80)
-    let cloud_tex = make_cloud_texture();
+    let puff_tex = make_puff_texture();
+    let cloud_tex = make_cloud_texture(false);
+    let mut soft_cloud_tex: Option<Texture2D> = None;
+    let range_tex = Texture2D::from_image(&backdrop::detail_image());
+    range_tex.set_trilinear_mipmaps();
+    set_repeat(&range_tex);
     let foliage_tex = Texture2D::from_image(&foliage_img());
     foliage_tex.set_trilinear_mipmaps();
+    let lawn_tex = Texture2D::from_image(&nature::lawn_image());
+    set_repeat(&lawn_tex);
+    lawn_tex.set_trilinear_mipmaps();
     let glare_tex = make_glare_texture();
     // issue #77: the original's teal/white ring bands + teardrop flags
     let ring_tex = make_gate_ring_texture();
     let tear_tex = make_teardrop_texture();
-    let win_tex = make_window_texture();
-    let arch_texs = make_arch_textures();
-    let glare_mat = load_glare_material();
+    let wall_tex = wall_tex();
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
     let noise_tex = noise_texture();
-    let fog_mat = load_fog_material(&noise_tex, false);
+    let old_looks = Looks::load(&noise_tex, false);
+    let mut lit_looks: Option<Looks> = None;
+    let mut lit = light::Lit::new();
     let depth_mat = load_depth_material();
-    let ground_mat = load_fog_material(&noise_tex, true);
-    let water_mat = nature::load_water_material(&noise_tex);
-    let blocks = voxel::look();
+    let mut blocks = voxel::look();
     let mut block_field = voxel::Field::default();
     let mut place_field = places::Field::default();
     let block_clouds = [const { std::cell::OnceCell::new() }; 2];
     let shadow_mat = nature::load_shadow_material();
-    let sky_mat = load_sky_material(&noise_tex);
-    let foliage_mat = load_foliage_material();
     let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
-    let mut wash = downwash::Downwash::new(&cloud_tex);
+    let mut wash = downwash::Downwash::new(&puff_tex);
     let cam_hook = std::env::var("TRYP_CAM").ok();
     let mut cam_hook_frame = 0usize;
     let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
@@ -14985,7 +13742,7 @@ async fn main() {
     let mut preview_drag: Option<(f32, f32)> = None;
     let mut gun_range = pvp::range::Range::new();
     // the ground of the current world (path, texture)
-    let mut ground = load_ground("QuarryValley", None).await;
+    let mut ground = load_ground(places::QUARRY, None).await;
     // mip chains for the world textures: kills distance aliasing like UE's
     // default LODBias/forced-lod texture streaming
     for t in [&end_tex, &big_tex, &cliff_tex, &cliff_snow] {
@@ -14996,29 +13753,24 @@ async fn main() {
     for t in [&cliff_tex, &cliff_snow] {
         set_repeat(t);
     }
-    // motor audio: directly load the original game's decoded 5" prop loop
-    // (prop_5p4k.wav) and iFlight 2207 1800kV motor loop (prop_iflight_1800rpm.wav)
-    // and drive them with real-time continuous pitch shifting in quad-snd,
-    // matching UE5's MSS_Propeller_5p1 MetaSound without comb-filtering or synth buzz.
-    let prop = match macroquad::audio::load_sound("assets/orig/prop_5p4k.wav").await {
+    // motor audio: directly load the synthesized rotor loop
+    // and drive both layers with continuous pitch shifting.
+    let prop = match macroquad::audio::load_sound("assets/audio/rotor.wav").await {
         Ok(s) => Some(s),
         Err(_) => {
-            eprintln!("audio: orig prop_5p4k.wav missing, falling back to synth");
+            eprintln!("audio: rotor.wav missing, falling back to synth");
             macroquad::audio::load_sound_from_bytes(&make_prop()).await.ok()
         }
     };
-    let prop_engine = macroquad::audio::load_sound("assets/orig/prop_iflight_1800rpm.wav")
+    let prop_engine = macroquad::audio::load_sound("assets/audio/motor.wav")
         .await
         .ok();
-    if prop.is_some() {
-        eprintln!(
-            "prop: original TRYP FPV continuous-pitch audio loaded (engine={})",
-            prop_engine.is_some()
-        );
-    }
-    // the original's own wind: five speed-band loops (5-30 ... 110+ km/h)
-    // decoded from the game's audio paks; crossfaded by airspeed below.
-    // A synth layer is the fallback when they are missing.
+    // [0] up to 5 inch, sharp; [1] the big quads and the planes, deeper
+    let prop_big = macroquad::audio::load_sound("assets/audio/rotor_big.wav").await.ok();
+    let engine_big = macroquad::audio::load_sound("assets/audio/motor_big.wav").await.ok();
+    let motor_sets = [(prop, prop_engine), (prop_big, engine_big)];
+    eprintln!("prop: loops loaded (small={} big={})", motor_sets[0].1.is_some(), motor_sets[1].1.is_some());
+    // Five synthesized bands crossfade with airspeed.
     let mut wind_bands: Vec<(f32, macroquad::audio::Sound)> = Vec::new();
     for (name, centre) in [
         ("wind_5to30", 17.5f32),
@@ -15027,7 +13779,7 @@ async fn main() {
         ("wind_70to110", 90.0),
         ("wind_110toEnd", 150.0),
     ] {
-        if let Some(s) = macroquad::audio::load_sound(&format!("assets/orig/{name}.wav"))
+        if let Some(s) = macroquad::audio::load_sound(&format!("assets/audio/{name}.wav"))
             .await
             .ok()
         {
@@ -15035,7 +13787,7 @@ async fn main() {
         }
     }
     if !wind_bands.is_empty() {
-        eprintln!("wind: {} original speed-band loops", wind_bands.len());
+        eprintln!("wind: {} synthesized speed-band loops", wind_bands.len());
     }
     let wind_snd = if wind_bands.is_empty() { macroquad::audio::load_sound_from_bytes(&make_wind()).await.ok() } else { None };
     let mut wind_sm = 0.0f32;
@@ -15045,13 +13797,7 @@ async fn main() {
     let mut motor_sm = 0.0f32;
     // background music: synthesized pad, looped at volume 0 and raised by
     // the per-frame music volume (MUSIC row in OPTIONS silences it)
-    // the original's own menu music when present (decoded from the game's
-    // SEEK/IMA container), the synth pad only as fallback
     let music_bytes = music();
-    eprintln!(
-        "music: {}",
-        if music_bytes.len() > 3_000_000 { "original menu track" } else { "synth pad" }
-    );
     let music_snd = macroquad::audio::load_sound_from_bytes(&music_bytes).await.ok();
     if let Some(m) = &music_snd {
         macroquad::audio::play_sound(
@@ -15082,8 +13828,7 @@ async fn main() {
         }
     }
     let mut amb_sm = 0.0f32;
-    // real new-medal wave from the original pak (TRYP_FPV_RaceSounds_NewMedal)
-    let medal_snd = match macroquad::audio::load_sound("assets/medal.wav").await {
+    let medal_snd = match macroquad::audio::load_sound("assets/audio/medal.wav").await {
         Ok(s) => Some(s),
         Err(e) => {
             eprintln!("medal sound unavailable: {e}");
@@ -15093,20 +13838,14 @@ async fn main() {
     end_tex.set_filter(FilterMode::Linear);
     big_tex.set_filter(FilterMode::Linear);
 
-    // course following the real QuarryValley gameplay sublevel sequence:
-    // race start -> checkpoints (squares/circles) -> big door -> gate 5x5 -> tower -> end
-
-    // the real QuarryMaster route (DA_QuarryValley_QuarryMaster actor order):
-    // Square19..26, 31, Checkpoint9, 32, Tower_7x6_TRYP, 27, 4x
-    // NewCheckpointSquare, Gate5x5, NewCheckpointSquare, 29 x2,
-    // NewCheckpointTriangle, 3x NewCheckpointSquare, End (26 gates).
-    // Positions are a procedural meander in the basin: the real per-checkpoint
-    // transforms are still locked behind the sublevel name map.
     // issue #123: one defaults table shared by a fresh boot and the
     // migration of an older options.json
     let od = opts_defaults();
     #[cfg(target_arch = "wasm32")]
-    let od = platform::first_run(od);
+    let od = {
+        platform::touch_poll(false);
+        platform::first_run(od)
+    };
     let mut wind_preset = od.wind; // DA_DefaultWIndPreset unless cycled
     let mut rate_profile = od.rate; // MEDIUM default
     // OPTIONS-tab settings: the menu rows below cycle these live
@@ -15120,6 +13859,8 @@ async fn main() {
     let mut set_vol_wind = od.vol_wind.min(VOL_LEVELS.len() - 1);
     let mut set_vol_crash = od.vol_crash.min(VOL_LEVELS.len() - 1);
     let mut set_vol_music = od.vol_music.min(VOL_LEVELS.len() - 1);
+    let mut set_alarms = od.alarms.min(alarms::SETS.len() - 1);
+    let mut set_vol_alarms = od.vol_alarms.min(VOL_LEVELS.len() - 1);
     let mut set_sens = od.sens; // SENS_LEVELS index -> 100%
     let mut set_dz = od.dz; // DEADZONE_LEVELS index -> 5%
     let mut set_minimap = od.minimap;
@@ -15134,20 +13875,20 @@ async fn main() {
     let mut set_night = od.night || od.time_of_day == 5;
     let mut set_tod = if od.night { 5 } else { od.time_of_day.min(TIME_OF_DAY_NAMES.len() - 1) };
     // lit city windows (issue #107), rebuilt when the world changes
-    let mut city_windows: Vec<StaticMesh> = Vec::new();
-    let mut window_key = (String::new(), f32::NAN, usize::MAX);
     // detailed near facades and roof crowns (issue #216)
-    let mut facades: Vec<StaticMesh> = Vec::new();
-    let mut facade_at = Vec3::splat(f32::MAX);
-    let mut facade_key = (String::new(), f32::NAN, usize::MAX, false);
-    let mut roofs: Vec<StaticMesh> = Vec::new();
-    let mut roof_key = (String::new(), f32::NAN, usize::MAX, false);
     let mut set_cb = std::env::var("TRYP_CB").is_ok();
     // issue #121: render scale; TRYP_RSCALE=<index> forces it headless
     let mut set_rscale = default_rscale();
     let rscale_env: Option<usize> = std::env::var("TRYP_RSCALE").ok().and_then(|v| v.parse().ok());
     let mut set_rt = od.rt;
+    let mut set_rt_auto = true;
+    let mut watch = light::Watch::default();
+    // what it lowered, and how long to say so
+    let mut slow_note = (String::new(), 0.0f32);
+    let mut bench = std::env::args().any(|a| a == "--benchmark").then(light::Bench::new).filter(|_| light::ON);
+    let mut bench_shadows = 0;
     let mut set_gfx = od.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
+    look::set_quality(set_gfx);
     let mut set_foliage = od.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
     let mut set_grass = od.grass_q.min(nature::GRASS_NAMES.len() - 1);
     let mut set_water = od.water_q.min(nature::WATER_NAMES.len() - 1);
@@ -15155,18 +13896,23 @@ async fn main() {
     let mut set_post = od.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
     let mut set_vdist = od.view_dist.min(VIEW_DIST_NAMES.len() - 1);
     let mut set_fps = od.fps_cap.min(FPS_CAPS.len() - 1);
+    let mut set_vsync = od.vsync;
+    let mut pace = pace::Pace::default();
     let mut set_cam_tilt = od.cam_tilt.min(CAM_TILTS.len() - 1);
     let mut set_dyn_fov = od.dyn_fov;
     let mut set_prop_dmg = od.prop_dmg;
+    let mut set_after_crash = od.after_crash.min(down::NAMES.len() - 1);
+    let mut back_hold = down::Back::default();
     let mut set_batt_sim = od.batt_sim;
     let mut set_goggle = od.goggle;
+    let mut set_update_check = od.update_check;
     let mut set_drone_class = od.drone_class.min(DRONE_SPECS.len() - 1);
     let mut set_drone_build = od.drone_build.clamped();
     let mut set_osd_mode = od.osd_mode.min(OSD_MODE_NAMES.len() - 1);
     let mut rt_map_state: Option<(Texture2D, [f32; 4], [f32; 2])> = None;
-    let mut rt_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
+    let mut rt_key: (String, f32, usize, usize, bool, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false, false);
     let mut bldg_meshes: Vec<StaticMesh> = Vec::new();
-    let mut bldg_key: (String, f32, usize, usize, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false);
+    let mut bldg_key: (String, f32, usize, usize, bool, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false, false);
     let mut outer_lods: Option<OuterLodsGpu> = None;
     let mut scene_rt: Option<(RenderTarget, u32, u32)> = None;
     // issue #22 v2: analog VTX post-process pass state
@@ -15192,6 +13938,8 @@ async fn main() {
     // the bots of a dogfight, where this game flies them
     let mut crew = bots::Host::default();
     let mut mp_notice_t = 0.0f32;
+    // the last stay of the server on a map that is no longer in the game
+    let mut mp_gone = None;
     let mut mp_notice_txt = String::new();
     // dev hook: TRYP_MP=<mode> joins a server at once (TRYP_MP_HOST)
     if let Some(m) = std::env::var("TRYP_MP").ok().and_then(|v| v.parse::<u8>().ok()) {
@@ -15207,6 +13955,7 @@ async fn main() {
         mp_client = Some(net::NetClient::solo(v.get(2).unwrap_or(&""), v[0].parse().unwrap_or(3), level as u8, &mp_profile.name, craft));
     }
     let mut explosions = boom::Fx::load().await;
+    let mut cockpit = alarms::Alarms::load().await;
     let mut blast_cam: Option<BlastCam> = None;
     let mut chase_yaw = 0.0f32;
     let mut chase_init = false;
@@ -15217,7 +13966,7 @@ async fn main() {
     let mut kami_bldg_dirty = false;
     // weather particles (issue #35), seeded on first race frame
     let mut wx: Vec<[f32; 4]> = Vec::new();
-    if let Some(o) = load_opts() {
+    if let Some(o) = opts {
         wind_preset = o.wind.min(WIND_PRESET_NAMES.len() - 1);
         rate_profile = o.rate.min(RATE_PROFILE_NAMES.len() - 1);
         set_audio = o.audio.min(AUDIO_LEVELS.len() - 1);
@@ -15232,6 +13981,8 @@ async fn main() {
         set_vol_wind = o.vol_wind.min(VOL_LEVELS.len() - 1);
         set_vol_crash = o.vol_crash.min(VOL_LEVELS.len() - 1);
         set_vol_music = o.vol_music.min(VOL_LEVELS.len() - 1);
+        set_alarms = o.alarms.min(alarms::SETS.len() - 1);
+        set_vol_alarms = o.vol_alarms.min(VOL_LEVELS.len() - 1);
         set_minimap = o.minimap;
         set_vtx = o.vtx || std::env::var("TRYP_VTX").is_ok();
         set_vtx_preset = (o.vtx_preset as usize).min(VTX_PRESET_NAMES.len() - 1);
@@ -15241,7 +13992,9 @@ async fn main() {
         set_cb = set_cb || o.cb_gates;
         set_rscale = o.rscale.min(RENDER_SCALES.len() - 1);
         set_rt = o.rt.min(RT_QUALITY_NAMES.len() - 1);
+        set_rt_auto = o.rt_auto.unwrap_or(o.rt == default_rt());
         set_gfx = o.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
+        look::set_quality(set_gfx);
         set_foliage = o.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
         set_grass = o.grass_q.min(nature::GRASS_NAMES.len() - 1);
         set_water = o.water_q.min(nature::WATER_NAMES.len() - 1);
@@ -15249,11 +14002,14 @@ async fn main() {
         set_post = o.post_fx.min(QUALITY_TIER_NAMES.len() - 1);
         set_vdist = o.view_dist.min(VIEW_DIST_NAMES.len() - 1);
         set_fps = o.fps_cap.min(FPS_CAPS.len() - 1);
+        set_vsync = o.vsync;
         set_cam_tilt = o.cam_tilt.min(CAM_TILTS.len() - 1);
         set_dyn_fov = o.dyn_fov;
         set_prop_dmg = o.prop_dmg;
+        set_after_crash = o.after_crash.min(down::NAMES.len() - 1);
         set_batt_sim = o.batt_sim;
         set_goggle = o.goggle;
+        set_update_check = o.update_check;
         set_drone_class = o.drone_class.min(DRONE_SPECS.len() - 1);
         set_drone_build = o.drone_build.clamped();
         set_osd_mode = o.osd_mode.min(OSD_MODE_NAMES.len() - 1);
@@ -15303,6 +14059,8 @@ async fn main() {
                 vol_wind: set_vol_wind,
                 vol_crash: set_vol_crash,
                 vol_music: set_vol_music,
+                alarms: set_alarms,
+                vol_alarms: set_vol_alarms,
                 minimap: set_minimap,
                 vtx: set_vtx,
                 vtx_preset: set_vtx_preset as u8,
@@ -15312,6 +14070,7 @@ async fn main() {
                 cb_gates: set_cb,
                 rscale: set_rscale,
                 rt: set_rt,
+                rt_auto: Some(set_rt_auto),
                 gfx_preset: set_gfx,
                 foliage_q: set_foliage,
                 grass_q: set_grass,
@@ -15320,9 +14079,11 @@ async fn main() {
                 post_fx: set_post,
                 view_dist: set_vdist,
                 fps_cap: set_fps,
+                vsync: set_vsync,
                 cam_tilt: tilt,
                 dyn_fov: set_dyn_fov,
                 prop_dmg: set_prop_dmg,
+                after_crash: set_after_crash,
                 batt_sim: set_batt_sim,
                 goggle: set_goggle,
                 drone_class: class,
@@ -15332,6 +14093,7 @@ async fn main() {
                 pad_binds,
                 osd_layout,
                 boom: boom::prefs(),
+                update_check: set_update_check,
                 version: OPTIONS_VERSION,
             })
         }};
@@ -15364,15 +14126,15 @@ async fn main() {
     let (mut quad_mesh, mut quad_fit) = drone_meshes(set_drone_class, set_drone_build, CAM_TILTS[set_cam_tilt]);
     let mut surfaces = wing_model::Surfaces::new(set_drone_class, set_drone_build);
     let pilot_mesh = StaticMesh::new(&build_pilot_mesh());
-    let mut cur_pal = palette_for("QuarryValley");
+    let mut cur_pal = palette_for(places::QUARRY);
     apply_time_of_day(&mut cur_pal, set_tod);
     // one seed per (world, course): gates and the terrain corridor share it,
     // and different courses of one world fly different meanders
-    cur_pal.seed = course_seed("QuarryValley", "QuarryMaster");
+    cur_pal.seed = course_seed(places::QUARRY, "WorksTour");
     // gates and the terrain corridor must share ONE seed or the flat ribbon
     // misses the gate line and the map looks unlevel
-    let mut gates = build_gates_for_course("QuarryValley", "QuarryMaster", cur_pal.seed, true, &cur_pal.course);
-    let mut race_label = String::from("QUARRY VALLEY / QUARRYMASTER");
+    let mut gates = build_gates_for_course(places::QUARRY, "WorksTour", cur_pal.seed, &cur_pal.course);
+    let mut race_label = String::from("QUARRY VALLEY / WORKSTOUR");
     // the terrain meshes, height sampler and boulder scatter only change with
     // the world/course, so they are built once per race start - they used to
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
@@ -15415,7 +14177,22 @@ async fn main() {
         (g, StaticMesh::new(&c), t, rocks, marks)
     };
     // relief and boulders keep a CPU copy: Kamikaze blasts carve into them
-    let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
+    // the menu, which covers nearly all of it, does not wait for the world
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut to_come = std::env::var_os("TRYP_NOMENU").is_none() && !look::finished();
+    #[cfg(target_arch = "wasm32")]
+    let to_come = false;
+    let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = if to_come {
+        set_active_map_bounds(-512.0, -512.0, 1024.0, 1024.0);
+        set_active_pad(Vec3::new(-66.0, 0.0, 14.0), 0.0);
+        let bare = || Mesh { vertices: vec![Vertex::new2(Vec3::ZERO, Vec2::ZERO, WHITE)], indices: vec![0, 0, 0], texture: None };
+        (bare(), StaticMesh::new(&bare()), Terrain { h: vec![0.0; 9] }, bare(), Vec::new())
+    } else {
+        #[cfg(not(target_arch = "wasm32"))]
+        look::arrive(places::QUARRY).await;
+        make_world(&cur_pal, &mut gates, &ground.1)
+    };
+    look::prepare(cur_pal.sun).await;
     let mut base_terrain_h: Vec<f32> = terrain.h.clone();
     let mut relief = StaticMesh::new(&relief_src);
     let mut rocks = StaticMesh::new(&rocks_src);
@@ -15460,14 +14237,17 @@ async fn main() {
         &gates,
     );
     let mut grass_field = nature::Grass::default();
+    // twigs on the hedges of a place, for the light of light.rs
+    let mut hedges: Vec<StaticMesh> = Vec::new();
+    let mut hedges_key = String::new();
+    let mut lawns = [0, 1].map(nature::Grass::lawn);
     let mut scatter: Option<nature::ScatterMesh> = None;
     // baked obstacle cubes; the generation goes up whenever the scatter is rebuilt
     let mut obstacle_gen = 0u32;
     let mut obstacle_mesh: Option<ObstacleMesh> = None;
-    let mut obstacle_idx: Vec<u32> = Vec::new();
+    let mut obstacle_idx: [Vec<u32>; 2] = Default::default();
     let mut foliage_dirty = false;
     // level crossing (issue #109): track mesh keyed by world and course
-    let mut rail: Option<(String, Vec3, Vec3, StaticMesh)> = None;
     // snow drifts (issue #111): grow over the first minute of each race
     let mut drift_t = 0.0f32;
     let mut drift_step = -1i32;
@@ -15477,7 +14257,7 @@ async fn main() {
     // maps were); racing maps keep the valley clear. Filled at start_race.
     let mut structs: Vec<Prop> = Vec::new();
     // ghost / best time / best medal belong to one course
-    let mut course_key = String::from("QuarryValley/QuarryMaster");
+    let mut course_key = String::from("QuarryWorks/WorksTour");
     let mut kbd_thr = 0.0f32;
     // hotplug state (issue #122): open pad count last frame, the notice
     // timer (+ connected, - disconnected) and the last throttle flown
@@ -15559,6 +14339,7 @@ async fn main() {
             "WORLD & WEATHER",
             "VIDEO SETTINGS",
             "EXPLOSIONS",
+            "UPDATE CHECK",
         ],
     ];
     let mut menu = std::env::var("TRYP_NOMENU").is_err();
@@ -15591,11 +14372,12 @@ async fn main() {
     let mut challenge_t = 0.0f32;
     let mut challenge_missed = false;
     let mut info_scroll = 0usize;
+    // medals and best times of the courses on show, for the page's menu
+    let mut touch_courses: Option<Vec<String>> = None;
     // a page is always the newest version, closing it is up to the player, and
     // it plays on the server it came from
-    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "QUIT");
-    let upd_state = std::sync::Arc::new(Mutex::new(UpdateState::default()));
-    let mut upd_restart_t = 0.0f32;
+    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "UPDATE CHECK" | "QUIT");
+    let mut updates = update_page::Page::new();
     // CREATION tab track editor
     let mut ed_shapes: Vec<u8> = load_custom_shapes();
     let mut ed_cur = 0usize;
@@ -15666,6 +14448,8 @@ async fn main() {
                         break;
                     }
                 }
+                #[cfg(target_arch = "wasm32")]
+                platform::cal_saved(&js);
                 match wrote {
                     Some(p) => eprintln!("controller: calibration saved to {}", p.display()),
                     None => eprintln!("controller: calibration save FAILED - no writable controller.json location"),
@@ -15708,7 +14492,12 @@ async fn main() {
     // issue #229: with no controller plugged in, SKIP is pre-selected so
     // ENTER (or ESC) gets straight into the game
     let mut cal_nodev_t = 0.0f32;
-    if !pad_cal_loaded && std::env::var("TRYP_NOCAL").is_err() {
+    #[cfg(target_arch = "wasm32")]
+    if pad_cal_loaded {
+        platform::cal_saved("");
+    }
+    // (a phone has its touch sticks and knows the common controllers)
+    if !pad_cal_loaded && std::env::var("TRYP_NOCAL").is_err() && !touch::device() {
         cal_phase = 1; // first run: ask gamepad vs radio, like the original
         if (0..4).filter(|&i| pad_dev_exists(i)).count() == 0 {
             cal_sel = 2;
@@ -15737,9 +14526,7 @@ async fn main() {
     let mut osd_drag: Option<(usize, f32, f32)> = None;
     let mut menu_world = 0usize;
     let mut sel_world: usize = std::env::var("TRYP_WIDX")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0usize);
+        .map_or(0, |v| maps::row(&v));
     let mut sel_course: Option<usize> = std::env::var("TRYP_CIDX")
         .ok()
         .and_then(|v| v.parse().ok());
@@ -15747,8 +14534,7 @@ async fn main() {
     if std::env::var("TRYP_MENUNW").is_ok() {
         menu_sub = 2;
     }
-    let worlds: Vec<WorldEntry> =
-        serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
+    let worlds = world_list();
     // Issue #2 (PI half): the packaged subLevels store no per-checkpoint
     // transforms, so the gate polyline is derived from the shipped course
     // family itself. TRYP_GATEEXPORT=<path> dumps every (world, course) line
@@ -15760,8 +14546,7 @@ async fn main() {
             for course in w.races.iter().chain(w.challenges.iter()) {
                 let pal = palette_for(&w.world);
                 let seed = course_seed(&w.world, course);
-                let qv = w.world == "QuarryValley" && course == "QuarryMaster";
-                let gs = build_gates(seed, qv, &pal.course);
+                let gs = build_gates(seed, &pal.course);
                 let rows: Vec<serde_json::Value> = gs
                     .iter()
                     .map(|g| {
@@ -15804,20 +14589,15 @@ async fn main() {
         }
     };
     sel_world = sel_world.min(worlds.len() - 1);
-    // QUICK RACE flies the real QuarryMaster route by default, like the
-    // TRYP_NOMENU boot; index 0 of QuarryValley's list is LittleCorridor
-    let mut sel_course: usize = sel_course.take().unwrap_or_else(|| {
-        course_list(&worlds[sel_world])
-            .iter()
-            .position(|c| c == "QuarryMaster")
-            .unwrap_or(0)
-    });
-    let ui_click = macroquad::audio::load_sound("assets/ui_click.wav").await.ok();
+    let mut sel_course: usize = sel_course.take().unwrap_or(0);
+    // map and course the player has picked, for SOLO > QUICK RACE
+    let mut own_map = std::env::var("TRYP_WIDX").is_ok().then_some((sel_world, sel_course));
+    let ui_click = macroquad::audio::load_sound("assets/audio/ui_click.wav").await.ok();
     // issue #117: two more short click variants so hover and confirm do not
     // repeat one identical sample on every event; each event picks uniformly
     // at random among its own pool (the original plus the variants).
-    let click_var_b = macroquad::audio::load_sound("assets/ui_click_b.wav").await.ok();
-    let click_var_c = macroquad::audio::load_sound("assets/ui_click_c.wav").await.ok();
+    let click_var_b = macroquad::audio::load_sound("assets/audio/ui_click_b.wav").await.ok();
+    let click_var_c = macroquad::audio::load_sound("assets/audio/ui_click_c.wav").await.ok();
     let click_variants =
         click_var_b.is_some() as usize + click_var_c.is_some() as usize;
     eprintln!("ui click: {click_variants}/2 variants loaded (issue #117)");
@@ -15825,52 +14605,47 @@ async fn main() {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0x9E3779B97F4A7C15, |d| d.as_nanos() as u64)
         | 1;
-    // the original's own UI ratchet click; synth blip as fallback
-    let hover_snd = match macroquad::audio::load_sound("assets/orig/ui_ratchet01.wav")
+    let hover_snd = match macroquad::audio::load_sound("assets/audio/ui_ratchet01.wav")
         .await
         .ok()
     {
         Some(s) => Some(s),
         None => macroquad::audio::load_sound_from_bytes(&synth_blip()).await.ok(),
     };
-    // race stings: TRYP_FPV_RaceSounds_* from pakchunk100 (PCM16 stereo)
-    let race_ready = macroquad::audio::load_sound("assets/race_Start_Ready_3.wav").await.ok();
-    let race_go = macroquad::audio::load_sound("assets/race_Start_Go_3.wav").await.ok();
-    let race_finish = macroquad::audio::load_sound("assets/race_Finish.wav").await.ok();
+    let race_ready = macroquad::audio::load_sound("assets/audio/race_Start_Ready_3.wav").await.ok();
+    let race_go = macroquad::audio::load_sound("assets/audio/race_Start_Go_3.wav").await.ok();
+    let race_finish = macroquad::audio::load_sound("assets/audio/race_Finish.wav").await.ok();
     // gate-pass blip: issue #118 raises the pitch with the combo streak.
     // macroquad has no pitch API, so the streak picks among three
-    // pre-generated pitch variants (base, +2, +4 semitones) resampled
-    // offline from the base blip; a missing raised slot falls back to
+    // pre-generated pitch variants (base, +2, +4 semitones) synthesized
+    // offline; a missing raised slot falls back to
     // the base blip.
     let gate_blips: [Option<macroquad::audio::Sound>; 3] = [
-        macroquad::audio::load_sound("assets/gate_blip.wav").await.ok(),
-        macroquad::audio::load_sound("assets/gate_blip_s2.wav").await.ok(),
-        macroquad::audio::load_sound("assets/gate_blip_s4.wav").await.ok(),
+        macroquad::audio::load_sound("assets/audio/gate_blip.wav").await.ok(),
+        macroquad::audio::load_sound("assets/audio/gate_blip_s2.wav").await.ok(),
+        macroquad::audio::load_sound("assets/audio/gate_blip_s4.wav").await.ok(),
     ];
     let blip_slots = gate_blips.iter().filter(|s| s.is_some()).count();
     eprintln!("gate blip: {blip_slots}/3 pitch variants loaded (issue #118)");
-    // original race/challenge/arm SFX, BINKA-decoded from the game's audio
-    // paks and RMS-normalised; the synth blips stay as fallback
-    let orig_gate_chime = macroquad::audio::load_sound("assets/orig/gate_chime.wav").await.ok();
-    let orig_gate_best = macroquad::audio::load_sound("assets/orig/gate_best.wav").await.ok();
-    let orig_arm_up = macroquad::audio::load_sound("assets/orig/arm_up.wav").await.ok();
-    let orig_arm_dn = macroquad::audio::load_sound("assets/orig/arm_dn.wav").await.ok();
-    let orig_chal_start = macroquad::audio::load_sound("assets/orig/challenge_start.wav").await.ok();
-    let orig_chal_win = macroquad::audio::load_sound("assets/orig/challenge_win.wav").await.ok();
-    let orig_chal_lose = macroquad::audio::load_sound("assets/orig/challenge_lose.wav").await.ok();
+    let orig_gate_chime = macroquad::audio::load_sound("assets/audio/gate_chime.wav").await.ok();
+    let orig_gate_best = macroquad::audio::load_sound("assets/audio/gate_best.wav").await.ok();
+    let orig_arm_up = macroquad::audio::load_sound("assets/audio/arm_up.wav").await.ok();
+    let orig_arm_dn = macroquad::audio::load_sound("assets/audio/arm_dn.wav").await.ok();
+    let orig_chal_start = macroquad::audio::load_sound("assets/audio/challenge_start.wav").await.ok();
+    let orig_chal_win = macroquad::audio::load_sound("assets/audio/challenge_win.wav").await.ok();
+    let orig_chal_lose = macroquad::audio::load_sound("assets/audio/challenge_lose.wav").await.ok();
     eprintln!(
-        "orig sfx: chime={} best={} arm={} chal={}",
+        "synth sfx: chime={} best={} arm={} chal={}",
         orig_gate_chime.is_some(),
         orig_gate_best.is_some(),
         orig_arm_up.is_some(),
         orig_chal_start.is_some()
     );
-    let race_fail = macroquad::audio::load_sound("assets/race_Fail_03.wav").await.ok();
-    // the original's own impact SFX (decoded from the game's audio paks);
+    let race_fail = macroquad::audio::load_sound("assets/audio/race_Fail_03.wav").await.ok();
     // issue #115: each impact loads as a set of five pre-panned stereo
     // variants, picked at play time by the hit side relative to the nose;
     // the synth thud/crash stay as fallback when the wavs are absent
-    let snd_thud = load_pan_set("assets/orig/Impact_Dirt_F1_1").await;
+    let snd_thud = load_pan_set("assets/audio/dirt").await;
     // count the real variant slots before the synth fallback can pad them
     let mut impact_slots = snd_thud.iter().filter(|s| s.is_some()).count();
     let snd_thud = if snd_thud.iter().all(|s| s.is_none()) {
@@ -15879,7 +14654,7 @@ async fn main() {
     } else {
         snd_thud
     };
-    let snd_crash = load_pan_set("assets/orig/Impact_Metal_F3_1").await;
+    let snd_crash = load_pan_set("assets/audio/metal").await;
     impact_slots += snd_crash.iter().filter(|s| s.is_some()).count();
     let snd_crash = if snd_crash.iter().all(|s| s.is_none()) {
         let s = macroquad::audio::load_sound_from_bytes(&synth_hit(true)).await.ok();
@@ -15887,10 +14662,10 @@ async fn main() {
     } else {
         snd_crash
     };
-    let snd_cam = load_pan_set("assets/orig/TrypFPV_Damaged_CameraBreaking_Transient_01").await;
+    let snd_cam = load_pan_set("assets/audio/glass").await;
     impact_slots += snd_cam.iter().filter(|s| s.is_some()).count();
     eprintln!("impact: {impact_slots}/15 pre-panned variants loaded (issue #115)");
-    let snd_stop = macroquad::audio::load_sound("assets/orig/props_stopNgo.wav")
+    let snd_stop = macroquad::audio::load_sound("assets/audio/stop.wav")
         .await
         .ok();
     let start = std::time::Instant::now();
@@ -15971,8 +14746,8 @@ async fn main() {
     let mut ghost_best = load_ghost(&rec_key).unwrap_or_default();
     let mut board = load_board();
     // far silhouette rings (issue #79), rebuilt when the world changes
-    let mut horizon = StaticMesh::new(&build_horizon(&cur_pal));
-    let mut horizon_key = (cur_pal.world.clone(), cur_pal.seed);
+    let mut horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal, &terrain) });
+    let mut horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
     // bird flocks (issue #110), rebuilt with the course
     let mut flocks: Vec<Flock> = Vec::new();
     let mut flock_key = (String::new(), f32::NAN, usize::MAX);
@@ -16004,14 +14779,40 @@ async fn main() {
     let has = |k| std::env::var_os(k).is_some();
     let num = |k| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
     let (ft_hook, stats_hook, top_hook) = (has("TRYP_FT"), has("TRYP_STATS"), has("TRYP_TOP"));
-    let (train_t_hook, drift_t_hook) = (num("TRYP_TRAIN_T"), num("TRYP_DRIFT_T"));
+    let drift_t_hook = num("TRYP_DRIFT_T");
     let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
     #[cfg(not(target_arch = "wasm32"))]
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
-    let facades_hook = std::env::var("TRYP_FACADES").map_or(true, |v| v != "0");
+    #[cfg(not(target_arch = "wasm32"))]
+    let (mut tour, mut tour_built) = (tour::Tour::from_env(), 0);
     loop {
+        #[cfg(not(target_arch = "wasm32"))]
+        if to_come && frame > 2 && look::ready() {
+            to_come = false;
+            (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
+            look::prepare(cur_pal.sun).await;
+            base_terrain_h = terrain.h.clone();
+            relief = StaticMesh::new(&relief_src);
+            rocks = StaticMesh::new(&rocks_src);
+            water = water_rects(&landmarks);
+            water_meshes = retain(&nature::build_water(&landmarks, &terrain));
+            water_meshes.extend(retain(&places::outer_water()));
+            flag_spots = flag_landmarks(&landmarks);
+            sock_spots = None;
+            furns = build_furniture(&gates, &cur_pal, &terrain, &landmarks);
+            obstacles = build_world_obstacles(cur_pal.seed, &cur_pal, &terrain, &landmarks, &[], &gates, active_pad().0);
+            obstacle_gen += 1;
+            bushes = make_bushes(
+                &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &[], water: &water, pad: active_pad().0, relief: &relief_src.vertices, soil: soil_color(&cur_pal.world) },
+                &gates,
+            );
+            horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal, &terrain) });
+            place_on_pad(&mut drone, &terrain);
+            last = std::time::Instant::now();
+            eprintln!("boot: the world is there");
+        }
         #[cfg(target_arch = "wasm32")]
-        if platform::frame(!menu && !paused && cal_phase == 0, mp_client.is_some() && mp_mode == 3) && !menu && cal_phase == 0 {
+        if platform::frame(cal_phase > 0) && !menu && cal_phase == 0 {
             paused = true; // the page was in the background
         }
         if frame <= 8 {
@@ -16061,10 +14862,18 @@ async fn main() {
             }
             eprintln!("hotplug: {}", if up { "connected" } else { "disconnected" });
         }
+        // without a finger on the glass nobody flies on a phone now
+        if touch::lost_pad() && touch::device() && !menu && cal_phase == 0 && !drone.finished {
+            kbd_thr = last_thr;
+            paused = true;
+        }
+        // the page has the menus and the buttons: a tap is no click as well
+        simulate_mouse_with_touch(!touch::on());
         pads_prev = pads_now;
         let pad_btns_now = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
         let pad_pressed_mask = pad_btns_now & !pad_btns_prev;
         pad_btns_prev = pad_btns_now;
+        PAD_IDLE.store(in_ui || drone.on_pad, std::sync::atomic::Ordering::Relaxed);
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
             &flight_keys,
             &binds,
@@ -16102,6 +14911,7 @@ async fn main() {
                 yw
             );
         }
+        #[cfg(target_arch = "wasm32")]
         let frame_start = std::time::Instant::now();
         let mv = AUDIO_LEVELS[set_audio];
         let v_props = VOL_LEVELS[set_vol_props];
@@ -16133,6 +14943,8 @@ async fn main() {
                 format!("CRASHING        {}%", (v_crash * 100.0).round() as i32),
                 format!("MUSIC VOLUME    {}%", (v_music * 100.0).round() as i32),
                 format!("MUSIC           {}", onoff(set_music)),
+                format!("COCKPIT ALARMS  {}", alarms::SETS[set_alarms]),
+                format!("ALARM VOLUME    {}%", (VOL_LEVELS[set_vol_alarms] * 100.0).round() as i32),
             ];
             let ctrl_rows: Vec<String> = vec![
                 format!("RATE PROFILE    {}", RATE_PROFILE_NAMES[rate_profile]),
@@ -16150,7 +14962,7 @@ async fn main() {
                 ),
                 format!(
                     "RECALIBRATE     {}",
-                    if CAL.lock().unwrap().is_some() { "SAVED" } else { "NOT SET" }
+                    if calibrated() { "SAVED" } else { "NOT SET" }
                 ),
             ];
             let drone_rows: Vec<String> = vec![
@@ -16168,6 +14980,7 @@ async fn main() {
                 format!("DYNAMIC FOV     {}", onoff(set_dyn_fov)),
                 format!("PROP DAMAGE     {}", onoff(set_prop_dmg)),
                 format!("BATTERY SAG     {}", onoff(set_batt_sim)),
+                down::row(set_after_crash),
             ];
             let drone_rows = wing::menu_rows(set_drone_class, drone_rows, set_drone_build, set_cam_tilt);
             let hud_rows: Vec<String> = vec![
@@ -16186,12 +14999,7 @@ async fn main() {
                 format!("TIME OF DAY     {}", TIME_OF_DAY_NAMES[set_tod]),
             ];
             let video_rows: Vec<String> = {
-                let fps_lbl = if FPS_CAPS[set_fps] == 0 {
-                    "UNLIMITED".to_string()
-                } else {
-                    format!("{} FPS", FPS_CAPS[set_fps])
-                };
-                vec![
+                let mut rows = vec![
                     format!("GRAPHICS PRESET {}", GFX_PRESET_NAMES[set_gfx]),
                     format!("RENDER SCALE    {:.2}x", RENDER_SCALES[set_rscale]),
                     format!("RT LIGHTING     {}", RT_QUALITY_NAMES[set_rt]),
@@ -16200,13 +15008,17 @@ async fn main() {
                     format!("WATER QUALITY   {}", nature::WATER_NAMES[set_water]),
                     format!("POST EFFECTS    {}", QUALITY_TIER_NAMES[set_post]),
                     format!("VIEW DISTANCE   {}", VIEW_DIST_NAMES[set_vdist]),
-                    format!("MAX FPS         {fps_lbl}"),
+                    format!("MAX FPS         {}", pace.cap_row(FPS_CAPS[set_fps], set_vsync)),
+                    format!("VSYNC           {}", pace.row(set_vsync)),
                     format!("FIELD OF VIEW   {}", FOV_LEVELS[set_fov] as i32),
                     format!("ANALOG VTX      {}", onoff(set_vtx)),
                     format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
                     format!("VTX INTENSITY   {}%", (VTX_INTENSITY_LEVELS[set_vtx_intensity] * 100.0).round() as i32),
                     format!("INSTANT REPLAY  {}", capture::replay_label(set_replay)),
-                ]
+                    format!("LOWER IF SLOW   {}", if light::ON { onoff(set_rt_auto).to_string() } else { "OFF".into() }),
+                ];
+                rows.extend(gpu::row().map(|c| format!("GRAPHICS CARD   {c}")));
+                rows
             };
             [video_rows, audio_rows, ctrl_rows, drone_rows, hud_rows, world_rows]
         } else {
@@ -16223,11 +15035,12 @@ async fn main() {
                             ("PILOT NAME", Some((false, t))) | ("SERVER ADDRESS", Some((true, t))) => format!("{s:<16}{t}_"),
                             ("PILOT NAME", _) => format!("{s:<16}{}", mp_profile.name),
                             ("SERVER ADDRESS", _) => format!("{s:<16}{}", mp_profile.shown_host()),
+                            ("UPDATE CHECK", _) => format!("{s:<16}{}", if set_update_check { "ON" } else { "OFF" }),
                             _ => s.to_string(),
                         })
                         .collect(),
                     1 => wl_of(list_free).iter().map(|&i| world_names[i].clone()).collect(),
-                    3 => Vec::new(),
+                    3 | update_page::MENU => Vec::new(),
                     4 => {
                         let gh = list_ghosts(is_wing(set_drone_class));
                         if gh.is_empty() {
@@ -16276,8 +15089,18 @@ async fn main() {
             mp.poll(if paused && mp.is_solo() { 0.0 } else { dt });
             let wanted = mp.map_to_load().map(|m| worlds.iter().position(|w| w.world == m).ok_or(m));
             if let Some(Err(m)) = wanted {
-                mp_notice_txt = format!("UPDATE THE GAME TO FLY ON {}", m.to_uppercase());
+                mp_notice_txt = maps::gone(m).map(|t| t + touch::say("  -  TAP LIST TO VOTE FOR ANOTHER MAP", "  -  HOLD [TAB] TO VOTE FOR ANOTHER MAP")).unwrap_or_else(|| format!("UPDATE THE GAME TO FLY ON {}", m.to_uppercase()));
                 mp_notice_t = 1.0;
+                // an older server on a map this game no longer has: off the
+                // menu once, over the own map, to read that and to vote
+                if menu && maps::gone(m).is_some() && mp_gone != Some(mp.epoch) {
+                    race_mode = if mp_mode == 0 { 0 } else { 1 };
+                    training = false;
+                    use_custom = false;
+                    start_race = true;
+                    eprintln!("mp: {m} is no longer in the game");
+                }
+                mp_gone = Some(mp.epoch);
             }
             if let Some(Ok(wi)) = wanted {
                 sel_world = wi;
@@ -16288,7 +15111,7 @@ async fn main() {
                 spectate = false;
                 photo = false;
                 start_race = true;
-                mp_notice_txt = format!("MAP  {}", worlds[wi].world.to_uppercase());
+                mp_notice_txt = format!("MAP  {}", pretty_world(&worlds[wi].world));
                 mp_notice_t = 2.6;
                 eprintln!("mp: synced world to {}", worlds[wi].world);
             }
@@ -16420,7 +15243,7 @@ async fn main() {
             && (is_key_pressed(KeyCode::H) || pad_btn_pressed(pad_pressed_mask, pad_binds.rth))
         {
             if rth == Rth::Off {
-                if drone.crash_t <= 0.0 && !drone.on_pad {
+                if drone.crash_t <= 0.0 && !drone.on_pad && !(drone.down.lock || drone.on_its_back()) {
                     rth = Rth::Climb;
                     rth_acro = drone.acro;
                     eprintln!("rth: start");
@@ -16504,6 +15327,7 @@ async fn main() {
         if cal_phase > 0 {
             let confirm =
                 is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
+            cal_sel = touch::row().filter(|_| cal_phase == 1).unwrap_or(cal_sel);
             // every axis is recorded for the whole calibration walk so
             // nothing the user moves is ever lost
             if cal_phase == 2 || cal_phase == 3 {
@@ -16621,7 +15445,7 @@ async fn main() {
                 }
             }
             // ESC on the first screen is SKIP: never a dead end (#229)
-            if cal_phase == 1 && is_key_pressed(KeyCode::Escape) {
+            if cal_phase == 1 && is_key_pressed(KeyCode::Escape) || touch::did("cancel") {
                 cal_phase = 0;
             }
             cal_nodev_t = (cal_nodev_t - get_frame_time()).max(0.0);
@@ -16638,6 +15462,10 @@ async fn main() {
                             cal_sel = 2;
                         } else {
                             cal_kind = cal_sel;
+                            if touch::on() {
+                                // the throttle of a radio does not spring back
+                                cal_limit_thr = cal_kind == 0;
+                            }
                             *PAD_DEV.lock().unwrap() = Some(cal_dev);
                             cal_phase = 2;
                             cal_lo = [f32::MAX; 8];
@@ -16671,6 +15499,7 @@ async fn main() {
                 if is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right) {
                     cal_sel = (cal_sel + 1) % 3;
                 }
+                cal_dev = touch::tab().map_or(cal_dev, |i| i.min(n - 1));
             }
         }
         // typing a name or an address keeps every key to itself
@@ -16694,11 +15523,65 @@ async fn main() {
             // keys pressed until now are no part of the text
             while get_char_pressed().is_some() {}
         }
+        updates.frame();
+        if menu {
+            updates.quiet_check(set_update_check && !light::benching());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if updates.leaving() {
+            recorder.close();
+            updates.quit();
+            std::process::exit(0);
+        }
+        // what a restart of the game would end
+        let upd_ends = if mp_client.as_ref().is_some_and(|m| !m.is_solo()) {
+            Some("Restarting now leaves the server.")
+        } else if menu_from_race && !paused && !drone.on_pad && !drone.finished {
+            Some("Restarting now ends your flight.")
+        } else {
+            None
+        };
+        // the page of the update has buttons of its own instead of a list
+        let on_update = menu && menu_sub == update_page::MENU;
+        if on_update && cal_phase == 0 && !cal_was {
+            let act = updates.input(pad_pressed_mask, upd_ends.is_some());
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if let (Some(s), true) = (&ui_click, act != update_page::Act::None) {
+                    macroquad::audio::play_sound(s, macroquad::audio::PlaySoundParams { looped: false, volume: 0.8 * mv });
+                }
+                if act == update_page::Act::Close {
+                    menu_sub = 0;
+                    menu_sel = MENU_TAB_ITEMS[0].iter().position(|s| *s == "UPDATE").unwrap_or(0);
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = act;
+        }
         // main-menu input: arrows/W-S to pick, Enter/Space/click to launch.
         // cal_was: the frame calibration ends (save/skip) must not leak its
         // ENTER/click into the menu, or saving calibration launches a race
-        if menu && cal_phase == 0 && !cal_was && !typing {
+        if menu && cal_phase == 0 && !cal_was && !typing && !on_update {
             hangar_page!();
+            if let Some(t) = touch::tab() {
+                (menu_tab, menu_sub, menu_sel) = (t.min(MENU_TABS.len() - 1), 0, 0);
+            }
+            if touch::did("ghosts") {
+                (menu_sub, menu_sel) = (4, 0);
+            }
+            if let Some(i) = touch::row() {
+                (menu_sel, ed_cur) = if menu_sub == 5 { (0, i.min(ed_shapes.len().saturating_sub(1))) } else { (i, ed_cur) };
+            }
+            if let Some((i, t)) = touch::text().filter(|_| menu_sub == 0) {
+                let row = MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).nth(i).copied();
+                let t = net::proto::clean_text(&t, if row == Some("PILOT NAME") { net::proto::MAX_NAME } else { 80 });
+                match row {
+                    Some("PILOT NAME") if !t.is_empty() => mp_profile.name = t,
+                    Some("SERVER ADDRESS") => mp_profile.set_host(t),
+                    _ => {}
+                }
+                mp_profile.save();
+            }
             // issue #124: while a bind row is armed the next key press
             // becomes the new binding (Escape cancels); the key press is
             // consumed so it does not also navigate the list
@@ -16823,7 +15706,7 @@ async fn main() {
                     menu_sel = 6;
                 } else if (loadout::MENU..=loadout::KAMIKAZE).contains(&menu_sub) {
                     (menu_sub, menu_sel) = hangar.leave(menu_sub);
-                } else if menu_sub >= 7 {
+                } else if menu_sub >= 7 || menu_sub == 3 || touch::on() && matches!(menu_sub, 4 | 5) {
                     menu_sub = 0;
                     menu_sel = 0;
                 } else if menu_sub > 0 {
@@ -16837,6 +15720,9 @@ async fn main() {
                 }
             }
             let items = menu_items!();
+            if touch::row().is_some() {
+                menu_sel = menu_sel.min(items.len().saturating_sub(1));
+            }
             let in_opt_cat = menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU);
             let garage = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt);
             // cycle the value on the selected OPTIONS category row
@@ -16860,6 +15746,14 @@ async fn main() {
                             set_vol_music = default_vol_full();
                         }
                     }
+                    (8, 6 | 7) => {
+                        if row == 6 {
+                            set_alarms = up(set_alarms, alarms::SETS.len(), dir);
+                        } else {
+                            set_vol_alarms = up(set_vol_alarms, VOL_LEVELS.len(), dir);
+                        }
+                        cockpit.preview(set_alarms, mv * VOL_LEVELS[set_vol_alarms]);
+                    }
                     (9, 0) => rate_profile = up(rate_profile, RATE_PROFILE_NAMES.len(), dir),
                     (9, 1) => set_expo = up(set_expo, EXPO_LEVELS.len(), dir),
                     (9, 2) => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
@@ -16879,6 +15773,7 @@ async fn main() {
                     (10, 11) => set_dyn_fov = !set_dyn_fov,
                     (10, 12) => set_prop_dmg = !set_prop_dmg,
                     (10, 13) => set_batt_sim = !set_batt_sim,
+                    (10, 14) => set_after_crash = up(set_after_crash, down::NAMES.len(), dir),
                     (11, 0) => set_sticks = !set_sticks,
                     (11, 1) => set_minimap = !set_minimap,
                     (11, 2) => set_goggle = !set_goggle,
@@ -16910,30 +15805,44 @@ async fn main() {
                         set_water = wq;
                         set_rscale = rs;
                         set_rt = rt;
+                        set_rt_auto = false;
                         set_foliage = fq;
                         set_post = px;
                         set_vdist = vd;
                         boom::edit_prefs(|p| p.parts = set_gfx.min(3) as u8);
                     }
-                    (7, 1) => set_rscale = up(set_rscale, RENDER_SCALES.len(), dir),
-                    (7, 2) => set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir),
+                    (7, 1) => {
+                        set_rscale = up(set_rscale, RENDER_SCALES.len(), dir);
+                        set_rt_auto = false;
+                    }
+                    (7, 2) => {
+                        set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir);
+                        set_rt_auto = false;
+                    }
                     (7, 3) => set_foliage = up(set_foliage, QUALITY_TIER_NAMES.len(), dir),
                     (7, 4) => set_grass = up(set_grass, nature::GRASS_NAMES.len(), dir),
                     (7, 5) => set_water = up(set_water, nature::WATER_NAMES.len(), dir),
                     (7, 6) => set_post = up(set_post, QUALITY_TIER_NAMES.len(), dir),
                     (7, 7) => set_vdist = up(set_vdist, VIEW_DIST_NAMES.len(), dir),
                     (7, 8) => set_fps = up(set_fps, FPS_CAPS.len(), dir),
-                    (7, 9) => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
-                    (7, 10) => set_vtx = !set_vtx,
-                    (7, 11) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
-                    (7, 12) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
-                    (7, 13) => set_replay = up(set_replay, capture::REPLAY_SECS.len(), dir),
+                    (7, 9) => set_vsync ^= pace::free(),
+                    (7, 10) => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
+                    (7, 11) => set_vtx = !set_vtx,
+                    (7, 12) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
+                    (7, 13) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
+                    (7, 14) => set_replay = up(set_replay, capture::REPLAY_SECS.len(), dir),
+                    (7, 15) => {
+                        set_rt_auto = !set_rt_auto && light::ON;
+                        watch = light::Watch::default();
+                    }
+                    (7, 16) => gpu::cycle(),
                     _ => {}
                 }
                 save_now!();
             };
             let wstart = menu_window(menu_sel, items.len());
-            let (mx, my) = mouse_position();
+            // (the page draws its own rows)
+            let (mx, my) = if touch::on() { (-1e4, -1e4) } else { mouse_position() };
             let cw = screen_width();
             let mut hov = -1isize;
             let row_x0 = if loadout::turntable(menu_tab, menu_sub) { cw / 2.0 - 460.0 } else { cw / 2.0 - 210.0 };
@@ -16993,7 +15902,7 @@ async fn main() {
                     if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, -1, garage) {
                         cycle_opt(10, row, -1);
                     }
-                } else {
+                } else if menu_sub != 5 {
                     menu_tab = (menu_tab + MENU_TABS.len() - 1) % MENU_TABS.len();
                     menu_sel = 0;
                 }
@@ -17007,7 +15916,7 @@ async fn main() {
                     if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, 1, garage) {
                         cycle_opt(10, row, 1);
                     }
-                } else {
+                } else if menu_sub != 5 {
                     menu_tab = (menu_tab + 1) % MENU_TABS.len();
                     menu_sel = 0;
                 }
@@ -17038,6 +15947,9 @@ async fn main() {
             }
             // the wheel reaches what is outside of a long list's window
             let wheel = mouse_wheel().1;
+            if menu_sub == 3 && wheel.abs() > 0.01 {
+                info_scroll = if wheel < 0.0 { info_scroll + 1 } else { info_scroll.saturating_sub(1) };
+            }
             if items.len() > 9 && wheel.abs() > 0.01 && mx < row_x0 + row_w && bind_sel.is_none() && pad_bind_sel.is_none() {
                 menu_sel = if wheel < 0.0 { (menu_sel.max(4) + 1).min(items.len() - 1) } else { menu_sel.min(items.len() - 5).saturating_sub(1) };
             }
@@ -17117,10 +16029,14 @@ async fn main() {
                     let row = MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).nth(act).unwrap().to_string();
                     if row == "QUIT" {
                         recorder.close();
+                        updates.quit();
                         std::process::exit(0);
                     } else if row == "UPDATE" {
-                        start_self_update(upd_state.clone());
-                        eprintln!("update: started background check/update");
+                        updates.open();
+                        menu_sub = update_page::MENU;
+                    } else if row == "UPDATE CHECK" {
+                        set_update_check = !set_update_check;
+                        save_now!();
                     } else if menu_tab == 4 {
                         menu_sub = match act {
                             0 => 8,
@@ -17192,13 +16108,13 @@ async fn main() {
                             }
                             "RANKED" => {
                                 mp_client = None;
-                                race_world(&mut sel_world);
+                                (sel_world, sel_course) = race_pick(&worlds, Some((sel_world, sel_course)));
                                 race_mode = 2;
                                 start_race = true;
                             }
                             _ => {
                                 mp_client = None;
-                                race_world(&mut sel_world);
+                                (sel_world, sel_course) = race_pick(&worlds, own_map);
                                 race_mode = 0;
                                 start_race = true;
                             }
@@ -17207,6 +16123,7 @@ async fn main() {
                         match row.as_str() {
                             "RANKED" => {
                                 mp_client = None;
+                                (sel_world, sel_course) = race_pick(&worlds, Some((sel_world, sel_course)));
                                 race_mode = 2;
                                 start_race = true;
                             }
@@ -17252,6 +16169,7 @@ async fn main() {
                             // freestyle worlds fly straight into freestyle
                             mp_client = None;
                             sel_world = wi;
+                            own_map = Some((wi, 0));
                             race_mode = 1;
                             start_race = true;
                         } else {
@@ -17271,6 +16189,7 @@ async fn main() {
                                 sel_world = wi;
                                 let cl = course_list(&worlds[wi]);
                                 sel_course = cl.iter().position(|x| x == wing::record_course(c).0).unwrap_or(0);
+                                own_map = Some((wi, sel_course));
                                 race_mode = 2;
                                 start_race = true;
                             }
@@ -17341,14 +16260,27 @@ async fn main() {
                         sel_course = act.min(cl.len() - 1);
                         race_mode = 0;
                     }
+                    own_map = Some((sel_world, act));
                     start_race = true;
                 }
             }
         }
         hangar_fly!();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(s) = tour.as_mut().and_then(tour::Tour::next) {
+            (set_rt, set_foliage, set_grass, set_vdist) = (s.rt, s.foliage, s.grass, s.view);
+            set_rt_auto = false;
+            if let Some(map) = &s.map {
+                (set_tod, set_night, race_mode) = (s.time, s.time == 5, s.mode as u8);
+                (sel_world, sel_course) = (maps::row(map), 0);
+                start_race = true;
+            }
+        }
         // Run start_race outside `if menu` so in-game multiplayer map vote changes take effect immediately.
         if start_race {
                 start_race = false;
+                // before the world loads, which may take a while
+                cockpit.stop();
                 menu = false;
                 paused = false;
                 menu_from_race = false;
@@ -17373,6 +16305,7 @@ async fn main() {
                     o.restore();
                 }
                 kbd_thr = 0.0;
+                touch::rest();
                 started = false;
                 trick_track = TrickTrack::new();
                 trick_score = 0.0;
@@ -17419,7 +16352,6 @@ async fn main() {
                         &w.world,
                         &course,
                         cur_pal.seed,
-                        w.world == "QuarryValley" && course == "QuarryMaster",
                         &cur_pal.course,
                     )
                 };
@@ -17427,7 +16359,19 @@ async fn main() {
                 for g in gates.iter_mut() {
                     g.c.y += island_dome(&cur_pal.world, g.c.x, g.c.z);
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    to_come = false;
+                    look::early(&w.world, cur_pal.sun);
+                    look::arrive(&w.world).await;
+                }
+                #[cfg(target_arch = "wasm32")]
+                if places::modern(&w.world).is_some() {
+                    look::loading("LOADING WORLD", 0.1);
+                    next_frame().await;
+                }
                 (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
+                look::prepare(cur_pal.sun).await;
                 #[cfg(target_arch = "wasm32")]
                 {
                     block_field.load(&blocks.atlas, active_pad().0, cur_pal.sun, [0.68f32, 1.0, 1.35, 1.75][set_vdist]).await;
@@ -17524,9 +16468,9 @@ async fn main() {
                     2 => format!(
                         "RANKED / {} / {}",
                         pretty_world(&w.world),
-                        course.to_uppercase()
+                        course_shown(&course).to_uppercase()
                     ),
-                    _ => format!("{} / {}", pretty_world(&w.world), course.to_uppercase()),
+                    _ => format!("{} / {}", pretty_world(&w.world), course_shown(&course).to_uppercase()),
                 };
 
                 eprintln!(
@@ -17535,6 +16479,7 @@ async fn main() {
                     course,
                     gates.len()
                 );
+                give_back_memory();
             }
         // between quad and wing the run starts over, against its own records
         if rec_key != wing::record_key(&course_key, set_drone_class) {
@@ -17551,6 +16496,7 @@ async fn main() {
                 pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, false);
             }
             kbd_thr = 0.0;
+            touch::rest();
             rth = Rth::Off;
             started = false;
             countdown = if race_mode == 1 { 0.0 } else { 3.0 };
@@ -17580,7 +16526,7 @@ async fn main() {
                     let pb = key_from_code(binds.pause);
                     pb != KeyCode::Escape && is_key_pressed(pb)
                 }
-                || pad_btn_pressed(pad_pressed_mask, pad_binds.pause))
+                || pad_btn_pressed(pad_pressed_mask, if touch::device() && pad_binds.pause < 0 { pads::PAUSE } else { pad_binds.pause }))
         {
             if photo {
                 photo = false; // ESC leaves photo mode first
@@ -17693,7 +16639,7 @@ async fn main() {
             mp_notice_t = (mp_notice_t - dt).max(0.0);
         }
         if mp_reset
-            || (is_key_pressed(KeyCode::R) || pad_btn_pressed(pad_pressed_mask, pad_binds.restart))
+            || (is_key_pressed(KeyCode::R) || pad_btn_pressed(pad_pressed_mask, pad_binds.restart) && !(paused && touch::device()))
                 && !menu
                 && cal_phase == 0
         {
@@ -17708,6 +16654,7 @@ async fn main() {
                     pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, true);
                 }
                 kbd_thr = 0.0;
+                touch::rest();
                 rth = Rth::Off;
                 disq_t = -1.0;
                 started = false;
@@ -17740,6 +16687,7 @@ async fn main() {
         // quad mid-air with its motor droning at the last throttle.
         if !menu && !paused
             && (is_key_pressed(key_from_code(binds.arm))
+                || touch::did("arm")
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.arm)))
         {
             if drone.armed {
@@ -17752,6 +16700,7 @@ async fn main() {
         let mut kami_blasted_this_frame = false;
         if !menu && !paused && mp_client.is_some() && mp_mode == 2 && drone.crash_t <= 0.0
             && (is_key_pressed(key_from_code(binds.detonate))
+                || touch::did("boom")
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.detonate)))
         {
             let bpos = drone.pos;
@@ -17932,6 +16881,14 @@ async fn main() {
                 }
                 let others = mp_client.iter().flat_map(|mp| mp.wakes());
                 drone.feel(dt, near.boxes.iter().copied(), &water, others);
+                drone.mot.airmode = true;
+                drone.real = down::is_real(set_after_crash, mp_client.as_ref().map(|_| mp_mode as u8), demo);
+                drone.timed = countdown <= 0.0 && !mp_hold && mp_client.as_ref().is_some_and(|mp| mp.racing());
+                let by_stick = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) && down::stick_sign([pit, rol, yw, thr]);
+                let button = is_key_down(key_from_code(binds.back)) || touch::back() || pad_btn_pressed(pad_btns_now, pad_binds.back);
+                if back_hold.step(!menu && cal_phase == 0 && drone.may_go_back(), button, by_stick, dt) {
+                    drone.back_to_start(&gates, &terrain);
+                }
                 drone.update(
                     dt,
                     f_pit,
@@ -17945,9 +16902,14 @@ async fn main() {
                     !menu,
                     active_spec,
                 );
+                if drone.ev_respawn && drone.real {
+                    kbd_thr = 0.0;
+                    touch::rest();
+                }
                 if drone.ev_respawn && mp_client.is_some() && mp_mode == 2 {
                     let pid = mp_client.as_ref().map_or(0, |m| m.seat());
                     place_on_pad_mp(&mut drone, &terrain, pid, mp_mode, true);
+                    touch::rest();
                     kami_safe_t = 0.6;
                 }
                 if let Some(mp) = mp_client.as_ref().filter(|_| drone.ev_respawn && mp_mode == 3) {
@@ -17959,8 +16921,11 @@ async fn main() {
                 if !menu && cal_phase == 0 && (is_key_down(KeyCode::Tab) || mp.voting()) {
                     for (i, k) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3].into_iter().enumerate() {
                         if is_key_pressed(k) {
-                            mp.cast_vote(i);
-                            mp_notice_txt = format!("VOTED FOR MAP #{}", i + 1);
+                            let gone = mp.vote.as_ref().and_then(|v| maps::gone(&v.candidates[i]));
+                            if gone.is_none() {
+                                mp.cast_vote(i);
+                            }
+                            mp_notice_txt = gone.unwrap_or_else(|| format!("VOTED FOR MAP #{}", i + 1));
                             mp_notice_t = 1.6;
                         }
                     }
@@ -18130,7 +17095,7 @@ async fn main() {
         }
         if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 3 && !paused) {
             let ready = !menu && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
-            let held = is_key_down(key_from_code(binds.fire)) || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
+            let held = is_key_down(key_from_code(binds.fire)) || touch::fire() || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
             let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
             let air = (WIND_PRESET_MULT[wind_preset], gust_exposure(cur_pal.kind));
             crew.run(mp, &drone, set_cam_tilt, menu, wing::Scene { gates: &gates, ..sc }, &water, air, dt);
@@ -18251,9 +17216,7 @@ async fn main() {
         if !paused && !photo && !spectate {
             crash_cam.record(dt, &drone);
         }
-        if drone.crash_t <= 0.0 {
-            crash_cam.shot = None;
-        }
+        crash_cam.end(&drone);
         // crash feedback (issues #27/#28): shake + red flash scale with the
         // impact; a bump gives a small kick
         if drone.ev_crash {
@@ -18321,7 +17284,7 @@ async fn main() {
         let hit_slot = pan_slot(drone.ev_pan);
         if std::mem::take(&mut drone.ev_bump) {
             if let Some(sn) = pick(&snd_thud, hit_slot) {
-                // issue #76: the BINKA decodes are RMS-0.5 hits - the old
+                // issue #76: keep headroom for simultaneous hits - the old
                 // 0.8/0.9/0.7 stack read as a burst of static, not a hit
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.45 * mv * v_crash });
             }
@@ -18336,7 +17299,7 @@ async fn main() {
             if let Some(sn) = pick(&snd_crash, hit_slot) {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.5 * mv * v_crash * explosions.loud() });
             }
-            // the original layers a camera-break transient and the prop
+            // layer a camera-break transient and the prop
             // spool-down on a hard hit
             if let Some(sn) = pick(&snd_cam, hit_slot) {
                 macroquad::audio::play_sound(sn, macroquad::audio::PlaySoundParams { looped: false, volume: 0.4 * mv * v_crash });
@@ -18373,8 +17336,8 @@ async fn main() {
             } else {
                 format!("GATE {}/{}   +{:.1} s{vs}", drone.next, gates.len(), split)
             };
-            // the original gate chime takes priority; the "better time"
-            // sting plays over it when the split beats the ghost best
+            // the best-time chime takes priority; this
+            // sting replaces the normal one when the split beats the ghost best
             let better = live_delta.map_or(false, |d| d < 0.0);
             let chime = if better {
                 orig_gate_best.as_ref().or(orig_gate_chime.as_ref())
@@ -18428,7 +17391,7 @@ async fn main() {
                         macroquad::audio::PlaySoundParams { looped: false, volume: 0.9 * mv },
                     );
                 }
-                // the original disarm sound rides along with the DQ
+                // the disarm sound rides along with the DQ
                 if let Some(s) = &orig_arm_dn {
                     macroquad::audio::play_sound(
                         s,
@@ -18561,7 +17524,7 @@ async fn main() {
         }
         // issue #38: guided training steps - hint, complete on action, skip
         if training && !menu && drone.racing {
-            let steps = train_steps();
+            let steps = train_steps(&cur_pal.world);
             if is_key_pressed(KeyCode::K) {
                 train_step = train_advance(train_step, steps.len());
                 train_hold = 0.0;
@@ -18671,7 +17634,7 @@ async fn main() {
                 }
             }
             finish_wall = Some(std::time::Instant::now());
-            let mi = MEDAL_T.iter().position(|t| drone.race_t < *t).unwrap_or(5);
+            let mi = medal_times(&course_key, &worlds).iter().position(|t| drone.race_t < *t).unwrap_or(5);
             let record = best_medal.map_or(true, |b| mi < b);
             best_medal = Some(best_medal.map_or(mi, |b| b.min(mi)));
             if record {
@@ -18695,17 +17658,8 @@ async fn main() {
         if !motors_started && (drone.racing || drone.thr_cmd > 0.05) {
             // first arm/spool: start the seamless loop once, at volume 0,
             // and let the per-frame fade bring it up
-            if let Some(m) = &prop {
-                macroquad::audio::play_sound(
-                    m,
-                    macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
-                );
-            }
-            if let Some(e) = &prop_engine {
-                macroquad::audio::play_sound(
-                    e,
-                    macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 },
-                );
+            for s in motor_sets.iter().flat_map(|(p, e)| [p, e]).flatten() {
+                macroquad::audio::play_sound(s, macroquad::audio::PlaySoundParams { looped: true, volume: 0.0 });
             }
             if let Some(w) = &wind_snd {
                 macroquad::audio::play_sound(
@@ -18753,20 +17707,18 @@ async fn main() {
             let (pp, pg, ep, eg) = if is_wing(set_drone_class) {
                 wing::sound(set_drone_class, drone.rpm / RPM_FULL, drone.damaged, get_time() as f32)
             } else {
-                prop_rpm_pitch_and_gains(
-                    drone.rpm / RPM_FULL,
-                    vis_scale,
-                    drone.damaged,
-                    get_time() as f32,
-                )
+                let of = |rpm: f32| prop_rpm_pitch_and_gains(rpm, vis_scale, drone.damaged, get_time() as f32);
+                let ((pp, pg, ..), (.., ep, eg)) = (of(drone.rpm / RPM_FULL), of(drone.mot.fastest()));
+                // the props sound like all four, the engines like the fastest
+                (pp, pg, ep, eg)
             };
-            if let Some(m) = &prop {
-                macroquad::audio::set_sound_pitch(m, pp);
-                macroquad::audio::set_sound_volume(m, (motor_sm * pg).clamp(0.0, 1.0));
-            }
-            if let Some(e) = &prop_engine {
-                macroquad::audio::set_sound_pitch(e, ep);
-                macroquad::audio::set_sound_volume(e, (motor_sm * eg).clamp(0.0, 1.0));
+            let used = motor_set(set_drone_class);
+            for (i, (p, e)) in motor_sets.iter().enumerate() {
+                for (snd, pitch, gain) in [(p, pp, pg), (e, ep, eg)] {
+                    let Some(snd) = snd else { continue };
+                    macroquad::audio::set_sound_pitch(snd, pitch);
+                    macroquad::audio::set_sound_volume(snd, if i == used { (motor_sm * gain).clamp(0.0, 1.0) } else { 0.0 });
+                }
             }
             // wind layer: airspeed = ground velocity minus the wind preset's
             // air movement; ducks with the ESC pause like the motors
@@ -18805,6 +17757,12 @@ async fn main() {
                     macroquad::audio::set_sound_volume(s, (wind_sm * v).clamp(0.0, 1.0));
                 }
             }
+        }
+        {
+            let live = !menu && !paused && !photo && !spectate && cal_phase == 0 && countdown <= 0.0;
+            let spec = effective_drone_spec(DRONE_SPECS[set_drone_class], wing::build_for(set_drone_class, set_drone_build));
+            let around = alarms::Around { live, course: drone.next < gates.len(), autopilot: rth != Rth::Off, terr: &terrain, water: &water };
+            cockpit.step(&drone, &spec, &around, set_alarms, mv * VOL_LEVELS[set_vol_alarms], menu, dt);
         }
         if let Some(m) = &music_snd {
             // issue #116: duck envelope - 0.08 s attack down to -6 dB,
@@ -18856,10 +17814,7 @@ async fn main() {
         let (d_pitch, d_roll, _) = drone.euler();
         let d_yaw = drone.yaw();
         // while crashed, everything drawn of the drone comes from the replay
-        let replay = crash_cam
-            .shot
-            .filter(|_| !menu && !spectate && !drone.finished)
-            .and_then(|(off, lead)| Some((off, crash_cam.pose(lead)?)));
+        let replay = crash_cam.view(!menu && !spectate && !drone.finished);
         let fpv_view = fpv && replay.is_none();
         let shown = replay.map(|(_, p)| p).unwrap_or(ReplayPose {
             t: 0.0,
@@ -19148,10 +18103,19 @@ async fn main() {
             cam.fovy = 75f32.to_radians();
             set_camera(&cam);
         }
+        if let Some(b) = &bench {
+            let line: Vec<Vec3> = gates.iter().map(|g| g.c).collect();
+            (cam.position, cam.target) = b.camera(&line, active_pad().0, |x, z| terrain.height(x, z));
+            cam.up = Vec3::Y;
+            cam.fovy = 90f32.to_radians();
+            set_camera(&cam);
+        }
         let frustum = Frustum::from_matrix(cam.matrix());
         let sees = |min: Vec3, max: Vec3| frustum.sees_box(min, max);
         let mut billboards: Vec<Mesh> = Vec::new();
         let sky_clock = get_time() as f32;
+        #[cfg(not(target_arch = "wasm32"))]
+        let sky_clock = tour.as_ref().map_or(sky_clock, tour::Tour::clock);
         // ---- clouds (issue #80): unlit alpha-blended billboards drifting
         // with the WIND preset and parallaxing with the camera, culled toward
         // the sun; before the world so terrain occludes them
@@ -19164,7 +18128,8 @@ async fn main() {
                     get_time() as f32,
                     WIND_PRESET_MULT[wind_preset],
                     SUN.with(|s| s.get()),
-                    &cloud_tex,
+                    backdrop::cloud_tint(&cur_pal),
+                    if light::ON && light::level(set_rt) > 0 { soft_cloud_tex.get_or_insert_with(|| make_cloud_texture(true)) } else { &cloud_tex },
                     &frustum,
                 ));
             }
@@ -19179,7 +18144,7 @@ async fn main() {
                 get_time() as f32,
                 WIND_PRESET_MULT[wind_preset],
                 &|x: f32, z: f32| terrain.height(x, z),
-                &cloud_tex,
+                &puff_tex,
                 &frustum,
             ));
         }
@@ -19193,12 +18158,13 @@ async fn main() {
             foliage_dirty = true;
             kami_world_dirty = false;
         }
-        let rkey = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), structs.len(), set_night);
-        let city_night = city_windows_on(set_night, world_kind(&cur_pal.world));
+        let finer = light::ON && !lit.failed() && light::level(set_rt) > 0;
+        nature::FINE.store(finer, std::sync::atomic::Ordering::Relaxed);
+        let rkey = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), structs.len(), set_night, finer);
         if kami_bldg_dirty {
             // Fast mid-game Kamikaze destruction: rebuild building batches immediately
             // without stalling on full-map RT lightmap / outer LOD rebaking.
-            bldg_meshes = retain(&build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex, &cliff_tex));
+            bldg_meshes = retain(&facade::build(&landmarks, &structs, &cur_pal, &terrain).finish(&wall_tex));
             rt_key = rkey.clone();
             bldg_key = rkey.clone();
             kami_bldg_dirty = false;
@@ -19208,20 +18174,166 @@ async fn main() {
             rt_key = rkey.clone();
         }
         if rkey != bldg_key {
-            bldg_meshes = retain(&build_building_batches(&landmarks, &structs, &cur_pal, city_night, &arch_texs, &win_tex, &cliff_tex));
-            let ol = build_outer_world_lods(&terrain, &cur_pal, &gates, &landmarks, active_pad().0, set_night);
+            bldg_meshes = retain(&facade::build(&landmarks, &structs, &cur_pal, &terrain).finish(&wall_tex));
+            let ol = build_outer_world_lods(&terrain, &cur_pal, &gates, &landmarks, active_pad().0);
             outer_lods = Some(OuterLodsGpu {
                 quad_centers: ol.quad_centers,
-                mid: ol.mid.map(|b| retain(&b)),
-                far: ol.far.map(|b| retain(&b)),
+                mid: ol.mid.map(|b| retain(&b.finish(&wall_tex))),
+                far: ol.far.map(|b| retain(&b.finish(&wall_tex))),
                 trees: ol.trees.map(|g| g.upload(&foliage_tex)),
             });
             bldg_key = rkey;
         }
-        if horizon_key.0 != cur_pal.world || horizon_key.1 != cur_pal.seed {
-            horizon = StaticMesh::new(&build_horizon(&cur_pal));
-            horizon_key = (cur_pal.world.clone(), cur_pal.seed);
+        if horizon_key != (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze) {
+            horizon = StaticMesh::new(&Mesh { texture: Some(range_tex.clone()), ..backdrop::ranges(&cur_pal, &terrain) });
+            horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
         }
+        // ---- light.rs: the pictures the light needs, then this frame's values ----
+        let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist];
+        let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
+        // under water you see a few metres of murk
+        let murky = nature::in_water(&water, cam.position);
+        let (haze, fog_range) = if murky { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
+        if let Some(b) = &mut bench {
+            set_rt = b.rt;
+            let calls = macroquad::models::DRAW_CALLS.swap(0, std::sync::atomic::Ordering::Relaxed);
+            let set = format!("render scale {:.2}x, analog VTX {}, foliage {}, grass {}, view distance {}", RENDER_SCALES[set_rscale], if set_vtx { "on" } else { "off" }, QUALITY_TIER_NAMES[set_foliage], nature::GRASS_NAMES[set_grass], VIEW_DIST_NAMES[set_vdist]);
+            if b.frame(calls, std::mem::take(&mut bench_shadows), lit.loading() || countdown > 0.0, &cur_pal.world, &set) {
+                std::process::exit(0);
+            }
+        } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt) + (set_rscale == 1) as usize, pace.most(FPS_CAPS[set_fps])) {
+            // fewer dots only when there is no light left to save on
+            if light::level(set_rt) > 0 {
+                set_rt -= 1;
+                slow_note.0 = format!("SLOW: RT LIGHTING NOW {}  -  OPTIONS, VIDEO", RT_QUALITY_NAMES[set_rt]);
+            } else {
+                set_rscale = 0;
+                slow_note.0 = format!("SLOW: RENDER SCALE NOW {:.2}x  -  OPTIONS, VIDEO", RENDER_SCALES[set_rscale]);
+            }
+            slow_note.1 = 5.0;
+            save_now!();
+        }
+        if light::FULL.swap(false, std::sync::atomic::Ordering::Relaxed) && set_rt > 1 && bench.is_none() {
+            eprintln!("light: no memory left on the card, one step down");
+            set_rt -= 1;
+            save_now!();
+        }
+        let mut lights = light::level(set_rt);
+        if lights > 0 && lit_looks.is_none() {
+            lit_looks = Some(Looks::load(&noise_tex, true));
+            voxel::light_up(&mut blocks);
+        }
+        if lit_looks.as_ref().is_some_and(|l| l.all().count() < 7) {
+            lights = 0;
+        }
+        // (a new map before anything asks for its shadows)
+        place_field.ready(cur_pal.sun);
+        let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
+        if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
+            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey, &wall_tex));
+        }
+        if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
+            scatter = Some(nature::ScatterMesh::new(
+                &obstacles, &cur_pal, &terrain, obstacle_gen, set_foliage, &foliage_tex, &cliff_tex,
+            ));
+        }
+        if light::ON {
+            let mut flyers: Vec<(Vec3, f32)> = Vec::new();
+            if !menu {
+                let r = if is_wing(set_drone_class) { wing::wing(set_drone_class).span * 0.30 } else { 0.17 * DRONE_SPECS[set_drone_class].vis_scale };
+                flyers.push((shown.pos, r));
+            }
+            if let Some(mp) = &mp_client {
+                flyers.extend(mp.flyers(cam.position));
+            }
+            let broken = obstacles.iter().filter(|o| o.broken()).count() as u64;
+            let state = [obstacle_gen as u64, set_foliage as u64, landmarks.len() as u64, structs.len() as u64, broken, scatter.is_some() as u64, block_field.built() as u64 / 24, cur_pal.seed.to_bits() as u64]
+                .iter()
+                .fold(7u64, |h, v| h.wrapping_mul(1_099_511_628_211) ^ v);
+            let jobs = lit.frame(
+                lights,
+                &light::Scene {
+                    pal: &cur_pal,
+                    tod: set_tod,
+                    night: set_night,
+                    haze,
+                    under_water: murky,
+                    eye: cam.position,
+                    time: sky_clock,
+                    wet: if rain_world(&cur_pal.world) { 1.0 } else { 0.0 },
+                    state,
+                    bounds: active_map_bounds(),
+                    flyers: &flyers,
+                },
+            );
+            bench_shadows += jobs.len();
+            for job in &jobs {
+                set_camera(&job.cam);
+                lit.wipe(job);
+                let sees = |min: Vec3, max: Vec3| job.sees(min, max);
+                if let Some(m) = &lit.solid {
+                    gl_use_material(m);
+                }
+                rocks.draw_visible(sees);
+                cliffs.draw_visible(sees);
+                for m in &bldg_meshes {
+                    m.draw_part(true, sees);
+                }
+                relief.draw_visible(sees);
+                place_field.cast(cam.position, vdist_mult, job.kind, &lit, sees);
+                if voxel::active() {
+                    block_field.draw(cam.position, vdist_mult, false, sees);
+                }
+                if let Some(om) = &obstacle_mesh {
+                    let mut idx: [Vec<u32>; 2] = Default::default();
+                    for (oi, o) in obstacles.iter().enumerate() {
+                        if !o.tree && o.sp != Species::Boulder && !o.broken() && job.sees(o.p - Vec3::splat(o.r * 3.0), o.p + Vec3::splat(o.r * 3.0)) {
+                            om.push(oi, 0, &mut idx[(o.sp != Species::Crate) as usize]);
+                        }
+                    }
+                    for (v, idx) in om.verts.iter().zip(&idx) {
+                        if !idx.is_empty() {
+                            v.draw(idx);
+                        }
+                    }
+                }
+                if job.kind < 3 {
+                    for g in &gates {
+                        if job.sees(g.c - Vec3::splat(8.0), g.c + Vec3::splat(12.0)) {
+                            gate_shadow(g, |p| if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) });
+                        }
+                    }
+                }
+                if let Some(plants) = &scatter {
+                    let mut pick = nature::ScatterPick::default();
+                    for (oi, o) in obstacles.iter().enumerate() {
+                        let h = o.r * o.sp.height_k();
+                        let r = Vec3::splat(h.max(o.r * 3.0));
+                        if plants.has(o) && !o.broken() && job.sees(o.p - r, o.p + r) {
+                            plants.pick(oi, o, [0.0, 90.0, 90.0, 90.0][job.kind], &mut pick);
+                        }
+                    }
+                    plants.draw_boulders(&pick);
+                    if let Some(m) = &lit.leaf {
+                        gl_use_material(m);
+                    }
+                    plants.draw_trees(&mut pick);
+                }
+                gl_use_default_material();
+            }
+            if !jobs.is_empty() {
+                set_camera(&cam);
+            }
+            if lit.active() {
+                lit.bind();
+                if let Some(l) = &lit_looks {
+                    l.all().for_each(|m| lit.apply(m));
+                }
+            }
+        }
+        let gate_mat = &old_looks.fog;
+        let looks = if lit.active() { lit_looks.as_ref().unwrap_or(&old_looks) } else { &old_looks };
+        let (fog_mat, wall_mat, ground_mat, water_mat, sky_mat, foliage_mat) = (&looks.fog, &looks.wall, &looks.ground, &looks.water, &looks.sky, &looks.foliage);
         // ---- sky (issue #15): atmospheric Rayleigh/Mie sky + optical solar corona ----
         let sky_dome = build_sky(cam.position, &cur_pal);
         let draw_sky = || {
@@ -19250,42 +18362,20 @@ async fn main() {
                 horizon.draw_visible(sees);
             }
         };
-        // The sky comes after the opaque world, which hides most of it. The
-        // billboards are the exception: they blend over the sky and write
-        // depth, so a cloud in front of a hill shows sky, not hill. The sky
-        // under their rects is drawn up front.
-        let (vw, vh) = match &cam.render_target {
-            Some(rt) => (rt.texture.width(), rt.texture.height()),
-            None => (screen_width() * screen_dpi_scale(), screen_height() * screen_dpi_scale()),
-        };
+        // The sky comes after the opaque world, which hides most of it, and
+        // the billboards after the sky they blend over.
         // from above, the block clouds lie over the ground and hide it
         let sky_first = voxel::active() && cam.position.y > voxel::CLOUD_Y;
         if sky_first {
             draw_sky();
-        }
-        // mountains of a real place reach into the clouds: those come last
-        let high_clouds = places::active().then(|| billboards.remove(0));
-        for m in &billboards {
-            for (x, y, w, h) in quad_rects(m, cam.matrix(), vw, vh) {
-                unsafe { get_internal_gl() }.quad_gl.scissor(Some((x, vh as i32 - y - h, w, h)));
-                draw_sky();
-            }
-        }
-        unsafe { get_internal_gl() }.quad_gl.scissor(None);
-        for m in &billboards {
-            draw_mesh(m);
         }
         let terrain_tag = if cur_pal.snow {
             -1.0f32
         } else {
             1.0 / ground_tile_m(&cur_pal.world).max(1.0)
         };
-        let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist];
-        let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
-        // under water you see a few metres of murk
-        let (haze, fog_range) = if nature::in_water(&water, cam.position) { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
         let (boom_at, boom_col) = explosions.light(cam.position, set_night, boom::prefs().soft);
-        for (m, tag) in [(&fog_mat, 0.0), (&ground_mat, terrain_tag)] {
+        for (m, tag) in [(&old_looks.fog, 0.0), (fog_mat, 0.0), (wall_mat, 0.0), (ground_mat, terrain_tag)] {
             let Some(m) = m else { continue };
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
@@ -19301,6 +18391,69 @@ async fn main() {
             m.set_uniform("DronePos", drone.pos);
             m.set_uniform("BoomAt", boom_at);
             m.set_uniform("BoomCol", boom_col);
+        }
+
+        // what windows and water mirror: the scenery once around, taken from
+        // over the start when a map or its light is new
+        if lit.wants_mirror() && scatter.is_some() && obstacle_mesh.is_some() {
+            let eye = active_pad().0 + Vec3::Y * 5.0;
+            lit.start_mirror();
+            for m in [fog_mat, wall_mat, ground_mat, foliage_mat].into_iter().flatten() {
+                m.set_uniform("CamPos", eye);
+                lit.apply(m);
+            }
+            let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: 0.0 };
+            for k in 0..4 {
+                let Some(c) = lit.mirror_cam(k, eye) else { break };
+                set_camera(&c);
+                let f = Frustum::from_matrix(c.matrix());
+                let sees = |min: Vec3, max: Vec3| f.sees_box(min, max);
+                if let Some(m) = ground_mat {
+                    gl_use_material(m);
+                }
+                relief.draw_visible(sees);
+                if let Some(m) = fog_mat {
+                    gl_use_material(m);
+                }
+                rocks.draw_visible(sees);
+                cliffs.draw_visible(sees);
+                if let Some(m) = wall_mat {
+                    gl_use_material(m);
+                }
+                for m in &bldg_meshes {
+                    m.draw_visible(sees);
+                }
+                place_field.draw(eye, vdist_mult, &light, &lit, None, sees);
+                if let Some(m) = blocks.of(true).filter(|_| voxel::active()) {
+                    lit.apply(m);
+                    m.set_uniform("CamPos", eye);
+                    m.set_uniform("FogRange", fog_range);
+                    gl_use_material(m);
+                    block_field.draw(eye, vdist_mult, false, sees);
+                }
+                if let (Some(plants), Some(fm)) = (&scatter, foliage_mat) {
+                    let mut pick = nature::ScatterPick::default();
+                    for (oi, o) in obstacles.iter().enumerate() {
+                        if o.tree && !o.broken() && f.sees(o.p + Vec3::Y * (o.r * o.sp.height_k() * 0.5), o.r * o.sp.height_k()) {
+                            plants.pick(oi, o, 90.0f32.max(o.p.distance(eye)), &mut pick);
+                        }
+                    }
+                    fm.set_uniform("FogRange", fog_range);
+                    fm.set_uniform("SunDir", cur_pal.sun);
+                    fm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
+                    fm.set_uniform("FolCfg", Vec4::new(0.0, 0.0, 3000.0, 1.0));
+                    gl_use_material(fm);
+                    plants.draw_trees(&mut pick);
+                }
+                gl_use_default_material();
+            }
+            set_camera(&cam);
+            lit.end_mirror();
+            lit.bind();
+            for m in [fog_mat, wall_mat, ground_mat, foliage_mat].into_iter().flatten() {
+                m.set_uniform("CamPos", cam.position);
+            }
+            looks.all().for_each(|m| lit.apply(m));
         }
 
         // ---- world ----
@@ -19322,7 +18475,7 @@ async fn main() {
         }
         // only the depth of solid buildings yet: their colour goes over the
         // tree shadows, but the ground behind them needs no shading
-        if let (Some(m), Some(_)) = (&depth_mat, &fog_mat) {
+        if let (Some(m), Some(_)) = (&depth_mat, &wall_mat) {
             gl_use_material(m);
             for m in &scenery {
                 m.draw_part(true, sees);
@@ -19335,9 +18488,13 @@ async fn main() {
         }
         relief.draw_near_first(cam.position, sees);
         let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: get_time() as f32 };
-        place_field.draw(cam.position, vdist_mult, &light, sees);
+        look::set_quality(set_gfx);
+        place_field.draw(cam.position, vdist_mult, &light, &lit, depth_mat.as_ref(), sees);
         block_field.update(&blocks.atlas, cam.position, cur_pal.sun, vdist_mult);
-        if let Some(m) = blocks.mat.as_ref().filter(|_| voxel::active()) {
+        if let Some(m) = blocks.of(lit.active()).filter(|_| voxel::active()) {
+            if lit.active() {
+                lit.apply(m);
+            }
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("FogColor", haze);
             m.set_uniform("FogRange", fog_range);
@@ -19353,7 +18510,7 @@ async fn main() {
         if !sky_first {
             draw_sky();
         }
-        if let Some(m) = &high_clouds {
+        for m in &billboards {
             draw_mesh(m);
         }
         if let Some(m) = &fog_mat {
@@ -19363,18 +18520,9 @@ async fn main() {
         // flash, all with view-distance LODs (issues #29/#31/#32)
         let obs_max_d = 1550.0 * vdist_mult;
         let obs_max_sq = obs_max_d * obs_max_d;
-        let okey: ObstacleKey = (obstacle_gen, cur_pal.sun, cur_pal.cliff, cur_pal.snow);
-        if obstacle_mesh.as_ref().is_none_or(|m| m.key != okey) {
-            obstacle_mesh = Some(ObstacleMesh::new(&obstacles, &cur_pal, okey));
-        }
-        if scatter.as_ref().is_none_or(|m| !m.is_for(obstacle_gen, set_foliage, &cur_pal)) {
-            scatter = Some(nature::ScatterMesh::new(
-                &obstacles, &cur_pal, &terrain, obstacle_gen, set_foliage, &foliage_tex, &cliff_tex,
-            ));
-        }
         let omesh = obstacle_mesh.as_ref().unwrap();
         let plants = scatter.as_ref().unwrap();
-        obstacle_idx.clear();
+        obstacle_idx.iter_mut().for_each(Vec::clear);
         let mut pick = nature::ScatterPick::default();
         // hit or felled trees and boulders, each with its own transform
         let mut moving: Vec<(usize, Mat4)> = Vec::new();
@@ -19398,7 +18546,7 @@ async fn main() {
             }
             let lod_d2 = dist_sq / (vdist_mult * vdist_mult);
             if !o.broken() && o.flash <= 0.0 {
-                omesh.push(oi, obstacle_lod(lod_d2), &mut obstacle_idx);
+                omesh.push(oi, obstacle_lod(lod_d2), &mut obstacle_idx[(o.sp != Species::Crate) as usize]);
                 continue;
             }
             // toppled or flashing: drawn live
@@ -19412,7 +18560,17 @@ async fn main() {
                 draw_obstacle_lod(o, &cur_pal, lod_d2, &mut cube);
             }
         }
-        omesh.verts.draw(&obstacle_idx);
+        if let Some(m) = &wall_mat {
+            gl_use_material(m);
+        }
+        for (v, idx) in omesh.verts.iter().zip(&obstacle_idx) {
+            if !idx.is_empty() {
+                v.draw(idx);
+            }
+        }
+        if let Some(m) = &fog_mat {
+            gl_use_material(m);
+        }
         plants.draw_boulders(&pick);
         for (oi, m) in moving.iter().filter(|(oi, _)| !obstacles[*oi].tree) {
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(*m);
@@ -19428,13 +18586,13 @@ async fn main() {
         }
         // vegetation (issue #184): shadows on the ground first, then trees,
         // bushes and the grass around the camera
-        if let Some(m) = &shadow_mat {
+        if let Some(m) = shadow_mat.as_ref().filter(|_| !lit.active()) {
             m.set_uniform("CamPos", cam.position);
             m.set_uniform("Shade", vec2(if set_night { 0.25 } else { 0.55 }, nature::shadow_reach(set_foliage) * vdist_mult));
             gl_use_material(m);
             plants.draw_shadows(&pick);
         }
-        if let Some(m) = &fog_mat {
+        if let Some(m) = &wall_mat {
             gl_use_material(m);
         } else {
             gl_use_default_material();
@@ -19452,14 +18610,22 @@ async fn main() {
             relief: &relief_src.vertices,
             soil: soil_color(&cur_pal.world),
         };
+        if lit.active() && hedges_key != cur_pal.world {
+            hedges_key = cur_pal.world.clone();
+            hedges = places::hedges().into_iter().map(|m| StaticMesh::new(&Mesh { texture: Some(foliage_tex.clone()), ..m })).collect();
+        }
         if foliage_dirty {
             // a blast tore up the ground
             grass_field.clear();
+            lawns.iter_mut().for_each(nature::Grass::clear);
             bushes = make_bushes(&ground_ctx, &gates);
             foliage_dirty = false;
         }
         // topping up while flying may cost at most a millisecond or so
-        grass_field.update(&ground_ctx, cam.position, obstacle_gen, if voxel::active() { 0 } else { set_grass }, &foliage_tex, 0.0008);
+        grass_field.update(&ground_ctx, cam.position, obstacle_gen, if voxel::active() { 0 } else { set_grass }, [&foliage_tex, &lawn_tex], 0.0008);
+        for l in &mut lawns {
+            l.update(&ground_ctx, cam.position, obstacle_gen, set_grass, [&foliage_tex, &lawn_tex], 0.0005);
+        }
         // the vertex shader sways plants by up to 0.14 * 2.4 m, rotor wash by 0.55
         let sees_swaying = |min: Vec3, max: Vec3| frustum.sees_box(min - Vec3::splat(0.8), max + Vec3::splat(0.8));
         if let Some(fm) = &foliage_mat {
@@ -19498,9 +18664,21 @@ async fn main() {
             bushes.draw_visible(|min, max| {
                 sees_swaying(min, max) && cam.position.distance(cam.position.clamp(min, max)) < bush_range
             });
+            if lit.active() && places::active() {
+                let far = [90.0f32, 140.0, 200.0, 300.0][set_foliage] * vdist_mult;
+                reach(far);
+                for m in hedges.iter() {
+                    m.draw_visible(|min, max| sees_swaying(min, max) && cam.position.distance(cam.position.clamp(min, max)) < far);
+                }
+            }
             if set_grass > 0 {
                 reach(nature::GRASS_DIST[set_grass]);
                 grass_field.draw(cam.position, set_grass, sees_swaying);
+                for l in lawns.iter().filter(|l| l.reach(set_grass) > 0.0) {
+                    reach(l.reach(set_grass));
+                    // (short blades hardly sway)
+                    l.draw(cam.position, set_grass, |min, max| frustum.sees_box(min - Vec3::splat(0.1), max + Vec3::splat(0.1)));
+                }
             }
             if let Some(ol) = &outer_lods {
                 reach(6500.0);
@@ -19518,52 +18696,6 @@ async fn main() {
         }
         {
             let t = get_time() as f32;
-            // level crossing with a passing train (issue #109)
-            if has_rail_crossing(&cur_pal.world) {
-                if let Some((c, dir)) = rail_crossing(&gates) {
-                    let key = format!("{}{:?}", cur_pal.world, c);
-                    if rail.as_ref().is_none_or(|r| r.0 != key) {
-                        eprintln!("rail: crossing at {c:?} track dir {dir:?}");
-                        rail = Some((key, c, dir, StaticMesh::new(&build_track(c, dir, &terrain))));
-                    }
-                }
-            } else {
-                rail = None;
-            }
-            if let Some((_, c, dir, mesh)) = &rail {
-                mesh.draw_visible(sees);
-                let (c, dir) = (*c, *dir);
-                let side = Vec3::new(-dir.z, 0.0, dir.x);
-                // dev hook: TRYP_TRAIN_T=<s> pins the train clock for headless shots
-                let t = train_t_hook.unwrap_or(t);
-                let (down, lit) = crossing_state(t);
-                for sgn in [-1.0f32, 1.0] {
-                    // a post on each side of the track, 10 m along the course
-                    // on either side, arms reaching across the course
-                    let p = c + side * (sgn * 4.0) + dir * (sgn * 9.5);
-                    let base = Vec3::new(p.x, terrain.height(p.x, p.z), p.z);
-                    if frustum.sees(base, 12.0) {
-                        draw_barrier(base, -dir * sgn, down, lit);
-                    }
-                }
-                if let Some(front) = train_front(t) {
-                    for k in 0..TRAIN_CARS {
-                        let s = front - CAR_LEN * 0.5 - k as f32 * (CAR_LEN + CAR_GAP);
-                        if s.abs() > TRACK_HALF {
-                            continue;
-                        }
-                        let p = c + dir * s;
-                        let p = Vec3::new(p.x, terrain.height(p.x, p.z) + 0.32, p.z);
-                        if !frustum.sees(p + Vec3::Y * 2.0, CAR_LEN) {
-                            continue;
-                        }
-                        let m = Mat4::from_translation(p) * Mat4::from_rotation_y(dir.x.atan2(dir.z));
-                        unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m);
-                        draw_train_car(k);
-                        unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
-                    }
-                }
-            }
             // slow harbour traffic (issue #108): a few boats loop the
             // biggest SanCarlo slab, each trailing a bright wake. Decorative,
             // no collision
@@ -19634,36 +18766,6 @@ async fn main() {
                     draw_wind_marker(p, true, ws, t, 0.6 + k as f32 * 2.3);
                 }
             }
-            // issue #114: cloth banners on the Disney castle turrets -
-            // the four 5x32x5 turret boxes identify the castle, the
-            // banners hang off their outer faces and react to the wind
-            if cur_pal.world == "Disney" {
-                let turrets: Vec<Landmark> = landmarks
-                    .iter()
-                    .filter(|l| {
-                        // put() stores h + 1.0 as the size y (see its doc)
-                        (l.1.x - 5.0).abs() < 0.6 && (l.1.y - 33.0).abs() < 0.6 && (l.1.z - 5.0).abs() < 0.6
-                    })
-                    .cloned()
-                    .collect();
-                if std::env::var("TRYP_BANNERDBG").is_ok() {
-                    static BANNER_DBG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                    if !BANNER_DBG.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                        eprintln!("banner: turrets {}", turrets.len());
-                    }
-                }
-                if turrets.len() == 4 {
-                    let cx = turrets.iter().map(|l| l.0.x).sum::<f32>() / 4.0;
-                    let cz = turrets.iter().map(|l| l.0.z).sum::<f32>() / 4.0;
-                    for (k, l) in turrets.into_iter().enumerate() {
-                        let out = Vec3::new(l.0.x - cx, 0.0, l.0.z - cz).normalize();
-                        let tip = Vec3::new(l.0.x + out.x * 2.6, 30.0, l.0.z + out.z * 2.6);
-                        if frustum.sees(tip, 6.0) {
-                            draw_banner(tip, out, ws, t, k as f32 * 1.3);
-                        }
-                    }
-                }
-            }
         }
         // bird flocks (issue #110): scatter when the drone comes near,
         // regroup into their V after a few seconds
@@ -19707,7 +18809,7 @@ async fn main() {
         {
             let now = get_time() as f32;
             for d in &decals {
-                let a = d.alpha(now);
+                let a = d.alpha(now) * d.seen_from(cam.position);
                 if a <= 0.0 || !frustum.sees(d.p, d.size) {
                     continue;
                 }
@@ -19806,8 +18908,9 @@ async fn main() {
         // issue #107: at night the city skyline reads inhabited - big
         // landmark bodies carry the warm window grid, mansards / bands /
         // shopfronts keep their plain colours
-        // Textured architectural building & freestyle structure batches
-        // (concrete, brick, metal, daylight facades, or night window grid)
+        if let Some(m) = &wall_mat {
+            gl_use_material(m);
+        }
         for m in &scenery {
             m.draw_part(false, sees);
         }
@@ -19833,66 +18936,10 @@ async fn main() {
         for m in &water_meshes {
             m.draw_visible(sees);
         }
-        if let Some(m) = &fog_mat {
+        if let Some(m) = gate_mat {
             gl_use_material(m);
         } else {
             gl_use_default_material();
-        }
-        // lit windows in city worlds at night (issue #107)
-        if set_night && cur_pal.kind == WorldKind::City {
-            let key = (cur_pal.world.clone(), cur_pal.seed, landmarks.len());
-            if key != window_key {
-                city_windows = retain(&build_city_windows(&landmarks, cur_pal.seed));
-                eprintln!("city windows: {} lit", city_windows.iter().map(|m| m.vertex_count() / 4).sum::<usize>());
-                window_key = key;
-            }
-            for m in &city_windows {
-                m.draw_visible(sees);
-            }
-        }
-        // city facades and skylines (issue #216): framed windows with
-        // per-window life near the camera, roof crowns everywhere
-        // TRYP_FACADES=0 turns the #216 detail off for A/B frame-time checks
-        if cur_pal.kind == WorldKind::City && facades_hook {
-            let rk = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), set_night);
-            if rk != roof_key {
-                roofs = retain(&build_roofs(&landmarks, cur_pal.seed, set_night));
-                roof_key = rk;
-            }
-            for m in &roofs {
-                m.draw_visible(sees);
-            }
-            let fk = (cur_pal.world.clone(), cur_pal.seed, landmarks.len(), set_night);
-            if fk != facade_key || cam.position.distance(facade_at) > FACADE_REBUILD {
-                facades = retain(&build_facades(&landmarks, cur_pal.seed, cam.position, set_night, cur_pal.sky));
-                facade_at = cam.position;
-                facade_key = fk;
-            }
-            for m in &facades {
-                m.draw_visible(sees);
-            }
-        }
-        // neon signs in Paris at night (issue #113): blade signs with a dark
-        // frame, bright tube panels each side and a soft glow halo; one
-        // sign buzzes on and off
-        if set_night && cur_pal.world == "Paris" {
-            let t = get_time() as f32;
-            for (i, (c, n, w, col)) in neon_signs(&landmarks, &cur_pal).into_iter().enumerate() {
-                if !frustum.sees(c, w + 3.0) {
-                    continue;
-                }
-                let buzz = if i == 3 && (t * 7.3).sin() + (t * 2.1).sin() > 1.4 { 0.25 } else { 1.0 };
-                // a vertical blade sign sticking out of the facade, so it
-                // faces drones flying along the street; w sets its height
-                let h = w.clamp(3.0, 6.0);
-                let blade = c + n * 1.3;
-                draw_cube(blade, n.abs() * 2.4 + Vec3::Y * (h + 0.4) + Vec3::Z * 0.2, None, Color::new(0.04, 0.03, 0.05, 1.0));
-                for side in [-1.0f32, 1.0] {
-                    let face = blade + Vec3::Z * (0.12 * side);
-                    draw_cube(face, n.abs() * 1.9 + Vec3::Y * h + Vec3::Z * 0.03, None, Color::new(col.r * buzz, col.g * buzz, col.b * buzz, 1.0));
-                    draw_cube(face + Vec3::Z * (0.15 * side), n.abs() * 3.0 + Vec3::Y * (h + 1.4) + Vec3::Z * 0.02, None, Color::new(col.r, col.g, col.b, 0.28 * buzz));
-                }
-            }
         }
         // freestyle structures now render as textured BuildingBatches above
         // gates
@@ -20015,6 +19062,27 @@ async fn main() {
                         cc,
                     );
                 }
+            }
+        }
+        // the training's zone on the ground, and its ring
+        if training && !menu && !train_done {
+            let steps = train_steps(&cur_pal.world);
+            let col = Color::new(0.9, 0.8, 0.2, 1.0);
+            match steps[train_step.min(steps.len() - 1)].0 {
+                TrainKind::Hover(x, z) => {
+                    for k in 0..24 {
+                        let (s, c) = (k as f32 * std::f32::consts::TAU / 24.0).sin_cos();
+                        let (x, z) = (x + s * 6.0, z + c * 6.0);
+                        draw_cube(Vec3::new(x, terrain.height(x, z) + 0.05, z), vec3(0.5, 0.1, 0.5), None, col);
+                    }
+                }
+                TrainKind::Gate(x, z) => {
+                    let gy = terrain.height(x, z);
+                    draw_cube(Vec3::new(x - 3.0, gy + 2.0, z), vec3(0.3, 4.0, 0.3), None, col);
+                    draw_cube(Vec3::new(x + 3.0, gy + 2.0, z), vec3(0.3, 4.0, 0.3), None, col);
+                    draw_cube(Vec3::new(x, gy + 4.2, z), vec3(6.6, 0.3, 0.3), None, col);
+                }
+                TrainKind::Trick => {}
             }
         }
         // ghost replay (AC_GhostRecorder): the best run flies the course
@@ -20169,7 +19237,7 @@ async fn main() {
                 gl_use_material(m);
             }
         }
-        // sun shafts through the AlpineRide pines (issue #85), drawn last
+        // sun shafts through the pines (issue #85), drawn last
         // in the world pass so they add light over everything they cross
         if let Some(m) = &shaft_mat {
             let post_k = [0.25f32, 0.70, 1.0, 1.35][set_post];
@@ -20198,7 +19266,10 @@ async fn main() {
             let cw = screen_width();
             let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
             let (mx, my) = mouse_position();
-            let in_box = mx >= px && mx <= px + pw && my >= py + 34.0 && my <= py + ph;
+            let in_box = match touch::hole() {
+                Some(r) => r.contains(vec2(mx, my)),
+                None => mx >= px && mx <= px + pw && my >= py + 34.0 && my <= py + ph,
+            };
             if is_mouse_button_pressed(MouseButton::Left) && in_box {
                 preview_drag = Some((mx, my));
             }
@@ -20237,7 +19308,7 @@ async fn main() {
             let firing = menu_sub == loadout::DOGFIGHT;
             if firing {
                 let arms = mp_profile.loadouts.arms();
-                if gun_range.step(arms, set_drone_class, set_cam_tilt, dt) || is_key_pressed(KeyCode::G) || loadout::gun_button(cw, true) {
+                if gun_range.step(arms, set_drone_class, set_cam_tilt, dt) || is_key_pressed(KeyCode::G) || !touch::on() && loadout::gun_button(cw, true) {
                     pvp.sample(arms[0], 0.25 * mv * v_crash);
                 }
                 (p_cam_pos, p_cam_tgt) = gun_range.camera(preview_yaw, preview_pitch, preview_zoom);
@@ -20361,7 +19432,7 @@ async fn main() {
                 photo_flash = (photo_flash - dt * 3.0).max(0.0);
             }
             draw_text(
-                "PHOTO  WASD move  Q/E down/up  arrows/right-drag look  ENTER snap  F2 exit",
+                if touch::on() { "" } else { "PHOTO  WASD move  Q/E down/up  arrows/right-drag look  ENTER snap  F2 exit" },
                 16.0,
                 screen_height() - 14.0,
                 18.0,
@@ -20375,7 +19446,7 @@ async fn main() {
             let cam_fwd = (cam.target - cam.position).normalize();
             let align = glare_align(cam_fwd, cur_pal.sun);
             if align > 0.0 {
-                if let Some(mat) = &glare_mat {
+                if let Some(mat) = &looks.glare {
                     let sw = screen_width();
                     let sh = screen_height();
                     if let Some(sun_px) =
@@ -20478,9 +19549,7 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
-            } else if cur_pal.world == "Festival" {
-                65
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Bardwell" | "Rudersdorf" | "Disney" | "QuarryValley") {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "SanCarlo" | places::ALPINE | places::QUARRY) {
                 25 * set_post
             } else {
                 0
@@ -20521,16 +19590,6 @@ async fn main() {
                         // thistle seeds floating on the breeze
                         p[0] += (18.0 + p[2] * 22.0) * dt;
                         p[1] += (gt * 0.8 + p[2] * 9.0).sin() * 10.0 * dt + 3.0 * dt;
-                        if p[0] > sw {
-                            p[0] -= sw;
-                        }
-                        if p[1] > sh {
-                            p[1] -= sh;
-                        }
-                    } else if cur_pal.world == "Festival" {
-                        // warm summer confetti / dust motes drifting across the festival
-                        p[0] += (14.0 + p[2] * 18.0) * dt;
-                        p[1] += (gt * 1.1 + p[2] * 8.0).sin() * 12.0 * dt + 8.0 * dt;
                         if p[0] > sw {
                             p[0] -= sw;
                         }
@@ -20581,13 +19640,6 @@ async fn main() {
                         draw_rectangle(p[0], p[1], 1.0 + p[3] * 0.6, 1.0 + p[3] * 0.6, Color::new(1.0, 0.55 + 0.25 * fl, 0.15, 0.35 + 0.4 * fl));
                     } else if cur_pal.world == "MegaBando" {
                         draw_circle(p[0], p[1], 1.2 + p[3] * 0.5, Color::new(0.96, 0.96, 0.92, 0.45));
-                    } else if cur_pal.world == "Festival" {
-                        let c = match (p[2] * 10.0) as usize % 3 {
-                            0 => Color::new(1.0, 0.84, 0.25, 0.45),
-                            1 => Color::new(0.98, 0.32, 0.62, 0.40),
-                            _ => Color::new(0.30, 0.88, 0.96, 0.40),
-                        };
-                        draw_rectangle(p[0], p[1], 2.2, 2.2, c);
                     } else if cur_pal.world == "CementFactory" {
                         draw_circle(p[0], p[1], 6.0 + p[3] * 7.0, Color::new(0.95, 0.94, 0.90, 0.025 + p[2] * 0.02));
                     } else if cur_pal.world == "IronMine" {
@@ -20604,7 +19656,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == "WinterMood" {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "AlpineRide" | "SanCarlo" | "Paris" | "Luminy" | "Bardwell" | "Rudersdorf" | "Disney" | "QuarryValley") {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), "SanCarlo" | places::ALPINE | places::QUARRY) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -20772,8 +19824,16 @@ async fn main() {
             let rpm_k = if is_wing(set_drone_class) { wing::wing(set_drone_class).rpm_k } else { 1.0 };
             hud_text(&format!("{mode_lbl}  RPM {}", (drone.rpm * rpm_k) as u32), wx, wy, 24.0, c);
         }
+        if menu {
+            slow_note.1 = 0.0;
+        }
+        if slow_note.1 > 0.0 {
+            slow_note.1 -= dt;
+            let nw = measure_text(&slow_note.0, None, 22, 1.0).width;
+            hud_text(&slow_note.0, (sw - nw) * 0.5, sh * 0.26, 22.0, Color::new(1.0, 0.72, 0.25, (slow_note.1 / 0.5).clamp(0.0, 1.0)));
+        }
         if !drone.armed && !menu && !drone.finished {
-            let warn = format!("DISARMED · PRESS [{}] TO ARM", key_name(key_from_code(binds.arm)));
+            let warn = if touch::on() { "THROTTLE DOWN, THEN TAP ARM".to_string() } else { format!("DISARMED · PRESS [{}] TO ARM", key_name(key_from_code(binds.arm))) };
             let ww = measure_text(&warn, None, 26, 1.0).width;
             hud_text(&warn, (sw - ww) * 0.5, sh * 0.29, 26.0, Color::new(1.0, 0.72, 0.20, 1.0));
         }
@@ -20798,7 +19858,7 @@ async fn main() {
                 let (txt, col) = if mp.online() {
                     let what = if mp.is_solo() { format!("SOLO [{m_lbl}]") } else { format!("MP [{m_lbl} · {} ms]", mp.ping_ms()) };
                     (
-                        format!("{what}: {}{extra_txt} · HOLD [TAB] LIST", mp.pilots()),
+                        format!("{what}: {}{extra_txt}{}", mp.pilots(), touch::say("", " · HOLD [TAB] LIST")),
                         Color::new(0.45, 1.0, 0.6, 0.92),
                     )
                 } else {
@@ -20838,10 +19898,10 @@ async fn main() {
         // 8: FLY TIMER (bottom-center default)
         if show_w(8, 2) {
             let (mut wx, mut wy, _, _) = osd_widget_box(8, sw, sh, &osd_layout);
-            if !in_osd_edit && set_sticks && (osd_layout.pos[8][1] - 0.955).abs() < 0.04 {
+            if !in_osd_edit && set_sticks && !touch::sticks() && (osd_layout.pos[8][1] - 0.955).abs() < 0.04 {
                 wy = sh - 134.0;
             }
-            if !in_osd_edit && osd_layout == osd_layout_defaults() {
+            if !in_osd_edit && !touch::sticks() && osd_layout == osd_layout_defaults() {
                 let ttxt = {
                     let fly_s = if drone.racing { drone.race_t.max(0.0) } else { get_time() as f32 };
                     format!("FLY {:02}:{:02}", (fly_s as u32) / 60, (fly_s as u32) % 60)
@@ -20856,7 +19916,7 @@ async fn main() {
         // 9: ALT / GOGGLES (bottom-right default, balanced with bottom-left)
         if show_w(9, 2) {
             let (mut wx, wy, _, _) = osd_widget_box(9, sw, sh, &osd_layout);
-            if !in_osd_edit && set_minimap && !menu && cal_phase == 0 && osd_layout == osd_layout_defaults() {
+            if !in_osd_edit && set_minimap && !menu && cal_phase == 0 && !touch::sticks() && osd_layout == osd_layout_defaults() {
                 wx = (sw - 565.0).max(sw * 0.55);
             }
             let a = w_alpha(9);
@@ -20872,21 +19932,38 @@ async fn main() {
 
         // Center-screen Betaflight status & warning alerts (~150% larger, 34px)
         if !menu {
-            if !armed && drone.crash_t <= 0.0 {
+            let hands = if touch::sticks() {
+                down::Hands::Touch
+            } else if PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) {
+                let b = |b: i8| Some(b).filter(|b| *b >= 0);
+                down::Hands::Pad { arm: b(pad_binds.arm), back: b(pad_binds.back), fix: b(pad_binds.repair) }
+            } else {
+                let k = |c: u32| key_name(key_from_code(c));
+                down::Hands::Keys { flip: format!("{} OR {}", k(binds.pitch_up), k(binds.roll_left)), arm: k(binds.arm), back: k(binds.back), fix: "F".into() }
+            };
+            down::draw(&drone, &hands, back_hold.held, drone.price(&gates, &terrain));
+            if !armed && drone.crash_t <= 0.0 && !drone.down.on {
                 let msg = "D I S A R M E D";
                 let tw = measure_text(msg, None, 34, 1.0).width;
                 hud_text(msg, (sw - tw) / 2.0, sh * 0.42, 34.0, WHITE);
+                if touch::sticks() && drone.armed && !is_wing(set_drone_class) && countdown <= 0.0 {
+                    let msg = "PUSH THE THROTTLE UP TO TAKE OFF";
+                    let tw = measure_text(msg, None, 24, 1.0).width;
+                    hud_text(msg, (sw - tw) / 2.0, sh * 0.42 + 32.0, 24.0, Color::new(1.0, 0.85, 0.3, 1.0));
+                }
             }
             if is_wing(set_drone_class) && !drone.finished {
                 let msg = if drone.wing.phase == wing::Phase::Held && drone.armed && drone.crash_t <= 0.0 && countdown <= 0.0 {
                     "T H R O T T L E  T O  L A U N C H"
                 } else if wing::stall_warning(&drone) && (get_time() * 8.0) as i64 % 2 == 0 {
                     "S T A L L"
+                } else if (get_time() * 4.0) as i64 % 2 == 0 {
+                    cockpit.text()
                 } else {
                     ""
                 };
                 let tw = measure_text(msg, None, 34, 1.0).width;
-                hud_text(msg, (sw - tw) / 2.0, sh * 0.42, 34.0, if msg.starts_with('S') { Color::new(1.0, 0.30, 0.25, 1.0) } else { WHITE });
+                hud_text(msg, (sw - tw) / 2.0, sh * 0.42, 34.0, if !msg.starts_with("T H R") { Color::new(1.0, 0.30, 0.25, 1.0) } else { WHITE });
             }
             if low_batt && blink {
                 let msg = if drone.soc <= 0.0 { "B A T T E R Y  E M P T Y" } else { "L O W  V O L T A G E" };
@@ -20900,10 +19977,12 @@ async fn main() {
         }
 
         // Course / race status strip cleanly above bottom-left power block
-        if !in_osd_edit && set_osd_mode <= 1 {
-            hud_text(&race_label, 16.0, sh - 134.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.65));
+        if !in_osd_edit && set_osd_mode <= 1 && !(touch::sticks() && mp_client.is_some()) {
+            // the left thumb would hide it
+            let base = if touch::sticks() { 196.0 } else { sh - 134.0 };
+            hud_text(&race_label, 16.0, base, 16.0, Color::new(1.0, 1.0, 1.0, 0.65));
             if race_mode == 1 {
-                hud_text(&format!("TRICK SCORE {}", trick_score), 16.0, sh - 156.0, 16.0, Color::new(0.55, 1.0, 0.65, 0.9));
+                hud_text(&format!("TRICK SCORE {}", trick_score), 16.0, base - 22.0, 16.0, Color::new(0.55, 1.0, 0.65, 0.9));
             }
             if challenge_t > 0.0 {
                 let col = if challenge_missed {
@@ -20914,7 +19993,7 @@ async fn main() {
                 hud_text(
                     &format!("TARGET {:.0}s{}", challenge_t, if challenge_missed { " MISSED" } else { "" }),
                     16.0,
-                    sh - 178.0,
+                    base - 44.0,
                     16.0,
                     col,
                 );
@@ -20993,7 +20072,9 @@ async fn main() {
         // cracked props (issue #90): warning + repair prompt with progress
         if drone.damaged && !menu {
             let red = Color::new(1.0, 0.45, 0.3, 1.0);
-            let msg = if is_wing(set_drone_class) {
+            let msg = if touch::on() {
+                "PROPS DAMAGED - LAND, THEN TAP REPAIR"
+            } else if is_wing(set_drone_class) {
                 "PROP DAMAGED - LAND & PRESS F TO REPAIR"
             } else {
                 "PROPS DAMAGED - LAND & HOLD THR+YAW (OR F) TO REPAIR"
@@ -21007,16 +20088,27 @@ async fn main() {
                 draw_rectangle(x, y + 8.0, tw * (drone.repair_t / REPAIR_HOLD_S).min(1.0), 4.0, Color::new(0.45, 1.0, 0.6, 1.0));
             }
         }
+        if drone.on_its_back() && !menu {
+            let msg = "UPSIDE DOWN - PITCH OR ROLL TO FLIP OVER";
+            let tw = measure_text(msg, None, 20, 1.0).width;
+            hud_text(msg, (screen_width() - tw) / 2.0, screen_height() * 0.72 + 28.0, 20.0, Color::new(1.0, 0.75, 0.2, 1.0));
+        }
         // controller hotplug notice (issue #122)
         if pad_notice != 0.0 {
             let up = pad_notice > 0.0;
             let left = pad_notice.abs();
             let a = left.min(1.0);
             let (msg, col) = if up {
-                let cal = if cal_now().is_some() { "CALIBRATION KEPT" } else { "NOT CALIBRATED" };
+                let cal = if calibrated() {
+                    "CALIBRATION KEPT"
+                } else if cal_now().is_some() || touch::device() {
+                    "READY TO FLY"
+                } else {
+                    "NOT CALIBRATED"
+                };
                 (format!("CONTROLLER CONNECTED - {cal}"), Color::new(0.45, 1.0, 0.6, a))
             } else {
-                ("CONTROLLER DISCONNECTED - KEYBOARD".to_string(), Color::new(1.0, 0.6, 0.3, a))
+                (if touch::device() { "CONTROLLER DISCONNECTED" } else { "CONTROLLER DISCONNECTED - KEYBOARD" }.to_string(), Color::new(1.0, 0.6, 0.3, a))
             };
             let tw = measure_text(&msg, None, 22, 1.0).width;
             hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * 0.2, 22.0, col);
@@ -21081,17 +20173,18 @@ async fn main() {
                 format!("IMPACT  ·  {}", if places::active() { "SCORCHED" } else { "CRATERED" })
             };
             let tw = measure_text(&msg, None, 28, 1.0).width;
-            hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() - 78.0, 28.0, Color::new(1.0, 0.62, 0.22, 1.0));
-            let sub = "[MOVE / SPACE / CLICK] RESPAWN";
+            let y = if touch::sticks() { screen_height() * 0.66 } else { screen_height() - 78.0 };
+            hud_text(&msg, (screen_width() - tw) / 2.0, y, 28.0, Color::new(1.0, 0.62, 0.22, 1.0));
+            let sub = touch::say("MOVE A STICK TO RESPAWN", "[MOVE / SPACE / CLICK] RESPAWN");
             let sw = measure_text(sub, None, 16, 1.0).width;
-            hud_text(sub, (screen_width() - sw) / 2.0, screen_height() - 48.0, 16.0, Color::new(0.9, 0.9, 0.9, 0.85));
+            hud_text(sub, (screen_width() - sw) / 2.0, y + 30.0, 16.0, Color::new(0.9, 0.9, 0.9, 0.85));
         } else if drone.crash_t > 0.0 {
             // clear of the drone in the middle of the replay
             let msg_y = if replay.is_some() { 0.24 } else { 0.36 };
             let msg = if drone.drowned {
                 "LOST IN WATER".to_string()
             } else {
-                format!("CRASHED  {:.0} km/h", drone.crash_v * 3.6)
+                format!("CRASHED  {:.0} km/h", drone.crash_speed * 3.6)
             };
             let tw = measure_text(&msg, None, 48, 1.0).width;
             hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * msg_y, 48.0, Color::new(1.0, 0.25, 0.2, 1.0));
@@ -21150,18 +20243,19 @@ async fn main() {
                 Color::new(0.5, 1.0, 0.75, a),
             );
         }
-        // issue #38: training hint line, step flash and the target ring
+        // issue #38: training hint line and step flash
         if training && !menu {
-            let steps = train_steps();
+            let steps = train_steps(&cur_pal.world);
             let cur = train_step.min(steps.len() - 1);
             let msg = if train_done {
-                "TRAINING COMPLETE - free fly, K or ESC back".to_string()
+                touch::say("TRAINING COMPLETE - free flight, PAUSE leads back", "TRAINING COMPLETE - free fly, K or ESC back").to_string()
             } else {
                 format!(
-                    "TRAINING {}/{} · {} - K SKIP",
+                    "TRAINING {}/{} · {}{}",
                     cur + 1,
                     steps.len(),
-                    if is_wing(set_drone_class) { steps[cur].1.replace("HOVER OVER", "FLY OVER") } else { steps[cur].1.to_string() }
+                    if is_wing(set_drone_class) { steps[cur].1.replace("HOVER OVER", "FLY OVER") } else { steps[cur].1.to_string() },
+                    touch::say("", " - K SKIP"),
                 )
             };
             let w = measure_text(&msg, None, 22, 1.0).width;
@@ -21172,15 +20266,6 @@ async fn main() {
                 22.0,
                 Color::new(0.55, 0.9, 1.0, 0.9),
             );
-            if !train_done {
-                if let TrainKind::Gate(x, z) = steps[cur].0 {
-                    let gy = terrain.height(x, z);
-                    let col = Color::new(0.9, 0.8, 0.2, 1.0);
-                    draw_cube(Vec3::new(x - 3.0, gy + 2.0, z), vec3(0.3, 4.0, 0.3), None, col);
-                    draw_cube(Vec3::new(x + 3.0, gy + 2.0, z), vec3(0.3, 4.0, 0.3), None, col);
-                    draw_cube(Vec3::new(x, gy + 4.2, z), vec3(6.6, 0.3, 0.3), None, col);
-                }
-            }
             if train_pop > 0.0 {
                 let fa = train_pop.min(0.4) / 0.4;
                 let w2 = measure_text(&train_pop_txt, None, 26, 1.0).width;
@@ -21252,6 +20337,11 @@ async fn main() {
                 64.0,
                 WHITE,
             );
+            if set_after_crash != 0 && mp_client.as_ref().is_some_and(|mp| mp.racing()) {
+                let t = "AFTER A CRASH: REAL IN ONLINE RACES";
+                let w = measure_text(t, None, 22, 1.0).width;
+                hud_text(t, (screen_width() - w) / 2.0, screen_height() / 2.0, 22.0, WHITE);
+            }
         } else if go_flash > 0.0 {
             hud_text(
                 "GO",
@@ -21262,8 +20352,8 @@ async fn main() {
             );
         }
         if drone.finished {
-            // medal ladder anchored to DA_QuarryValley_SimpleLine floats
-            let mi = MEDAL_T
+            let ladder = medal_times(&course_key, &worlds);
+            let mi = ladder
                 .iter()
                 .position(|t| drone.race_t < *t)
                 .unwrap_or(5);
@@ -21299,7 +20389,13 @@ async fn main() {
                 board.top(&rec_key),
                 lb_rank,
             );
-            if spectate {
+            if touch::on() {
+                // the page has buttons for it
+                if let Some(note) = mp_client.as_ref().and_then(|mp| mp.race_note(true)) {
+                    let w = measure_text(&note, None, 20, 1.0).width;
+                    hud_text(&note, (screen_width() - w) * 0.5, 84.0, 20.0, Color::new(0.45, 1.0, 0.6, 0.95));
+                }
+            } else if spectate {
                 hud_text(
                     "SPECTATE  -  C chase/orbit  arrows orbit  ESC menu",
                     16.0,
@@ -21323,7 +20419,7 @@ async fn main() {
             let px = screen_width() - 262.0;
             draw_rectangle(px - 12.0, 110.0, 250.0, 196.0, Color::new(0.04, 0.05, 0.07, 0.75));
             hud_text("RACE RESULTS", px, 118.0, 18.0, Color::new(0.8, 0.8, 0.85, 1.0));
-            for (i, (n, t)) in MEDAL_N.iter().zip(MEDAL_T.iter()).enumerate() {
+            for (i, (n, t)) in MEDAL_N.iter().zip(ladder.iter()).enumerate() {
                 let earned = i == mi;
                 let col = if earned {
                     Color::new(0.95, 0.85, 0.3, 1.0)
@@ -21340,6 +20436,7 @@ async fn main() {
                 );
             }
         }
+        if !touch::on() {
         hud_text(
             "W/S thr · A/D yaw · arrows pitch/roll · pad · C cam · V acro · R reset · F repair · H home",
             16.0,
@@ -21347,6 +20444,7 @@ async fn main() {
             14.0,
             Color::new(1.0, 1.0, 1.0, 0.45),
         );
+        }
 
         // Sticks element: both radio sticks as live crosshairs, centred at
         // the bottom of the screen (mode 2: left = throttle+yaw, right =
@@ -21354,9 +20452,11 @@ async fn main() {
         if set_minimap && !menu && cal_phase == 0 {
             let sz = 180.0;
             let others = mp_client.as_ref().map_or(Vec::new(), |mp| mp.positions());
-            draw_minimap(screen_width() - sz - 16.0, screen_height() - sz - 16.0, sz, &gates, drone.next, drone.pos, drone.fwd(), &others);
+            let at = vec2(screen_width() - sz - 16.0, screen_height() - sz - 16.0);
+            let (at, sz) = if touch::sticks() { (touch::map_at(), touch::map_size()) } else { (at, sz) };
+            draw_minimap(at.x, at.y, sz, &gates, drone.next, drone.pos, drone.fwd(), &others);
         }
-        if set_sticks {
+        if set_sticks && !touch::sticks() {
             let sw = 74.0;
             let gap = 22.0;
             let x0 = (screen_width() - sw * 2.0 - gap) / 2.0;
@@ -21391,18 +20491,9 @@ async fn main() {
         }
         // over the rest of the HUD
         if let Some(mp) = &mp_client {
-            if tab_list_open(true, menu, cal_phase, is_key_down(KeyCode::Tab)) {
+            if tab_list_open(true, menu, cal_phase, is_key_down(KeyCode::Tab)) && !touch::on() {
                 mp.draw_tab_list(&cur_pal.world, &drone, &terrain);
             }
-        }
-        let upd_snap = upd_state.lock().unwrap().clone();
-        if upd_snap.phase == UpdatePhase::Restarting {
-            upd_restart_t += dt;
-            if upd_restart_t >= 0.45 {
-                restart_fresh_exe();
-            }
-        } else {
-            upd_restart_t = 0.0;
         }
         if menu && menu_sub == 14 {
             // Betaflight-style live full-screen OSD Layout Editor
@@ -21429,11 +20520,23 @@ async fn main() {
                 let tag = format!("{} [{}]", OSD_WIDGET_NAMES[idx], if on { "ON" } else { "OFF" });
                 hud_text(&tag, wx, wy - 28.0, 13.0, box_col);
             }
+            if !touch::on() {
             draw_rectangle(cw * 0.12, 6.0, cw * 0.76, 36.0, Color::new(0.05, 0.07, 0.10, 0.88));
             draw_rectangle_lines(cw * 0.12, 6.0, cw * 0.76, 36.0, 1.5, Color::new(0.45, 1.0, 0.6, 0.75));
             let bar = "OSD LAYOUT EDITOR · DRAG WIDGETS · R-CLICK/SPACE TOGGLE · ARROWS NUDGE · R RESET · ESC SAVE";
             let bw = measure_text(bar, None, 16, 1.0).width;
             hud_text(bar, (cw - bw) * 0.5, 29.0, 16.0, Color::new(0.45, 1.0, 0.6, 1.0));
+            }
+        } else if menu && touch::on() {
+            // the page's menu lies on this, with a gap for the model
+            draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.05, 0.06, 0.08, 0.92));
+            if let Some(r) = touch::hole() {
+                if menu_sub == boom::MENU {
+                    explosions.draw_preview_in(r);
+                } else if let Some(rt) = &preview_rt {
+                    draw_picture(&rt.texture, 560.0 / 420.0, r);
+                }
+            }
         } else if menu {
             // WB_MainMenu_NEW_FRESH: dark full-screen menu over the live scene
             let cw = screen_width();
@@ -21441,8 +20544,10 @@ async fn main() {
             draw_rectangle(0.0, 0.0, cw, chh, Color::new(0.05, 0.06, 0.08, 0.92));
             draw_text("BOSCO TECH FPV", cw / 2.0 - 260.0, 130.0, 64.0, Color::new(0.95, 0.35, 0.15, 1.0));
             let sub = &world_names[if menu_sub == 1 { menu_world } else { sel_world }];
+            // in a small window a page covers what is above the list
+            let page_y = if matches!(menu_sub, 3 | update_page::MENU) { version::frame(update_page::HEIGHT).0.y } else { f32::MAX };
             draw_text(
-                sub,
+                if page_y > 220.0 { sub } else { "" },
                 cw / 2.0 - sub.len() as f32 * 6.0,
                 215.0,
                 22.0,
@@ -21451,7 +20556,7 @@ async fn main() {
             // tab row (A/D or arrows switch tabs)
             let tw = 150.0;
             let tx0 = cw / 2.0 - tw * 2.5;
-            for (t, tab) in MENU_TABS.iter().enumerate() {
+            for (t, tab) in MENU_TABS.iter().enumerate().filter(|_| page_y > 286.0) {
                 let sel = t == menu_tab;
                 let col = if sel {
                     Color::new(0.45, 1.0, 0.6, 1.0)
@@ -21480,7 +20585,7 @@ async fn main() {
             let in_drone_gar = loadout::turntable(menu_tab, menu_sub);
             let list_x = if in_drone_gar { cw / 2.0 - 440.0 } else { cw / 2.0 - 120.0 };
             let list_fs = if in_drone_gar { 22.0 } else { 26.0 };
-            if menu_sub != 3 && menu_sub != 5 {
+            if !matches!(menu_sub, 3 | 5 | update_page::MENU) {
                 for i in wstart..(wstart + 9).min(items.len()) {
                 let sel = i == menu_sel;
                 let col = if sel {
@@ -21490,10 +20595,13 @@ async fn main() {
                 };
                 let prefix = if sel { "> " } else { "  " };
                 let ry = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
-                draw_text(&format!("{prefix}{}", items[i]), list_x, ry, list_fs, col);
+                draw_text(&format!("{prefix}{}", course_shown(&items[i])), list_x, ry, list_fs, col);
+                if menu_sub == 0 && items[i] == "UPDATE" {
+                    updates.draw_mark(list_x + 112.0, ry);
+                }
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=boom::MENU) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=update_page::MENU) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
@@ -21615,82 +20723,17 @@ async fn main() {
                 {
                     preview_spin = !preview_spin;
                 }
-                let eff = effective_drone_spec(DRONE_SPECS[set_drone_class], wing::build_for(set_drone_class, set_drone_build));
-                let twr = eff.max_thrust / (eff.mass * G);
-                let fig = is_wing(set_drone_class).then(|| wing::figures(set_drone_class, &eff));
+                let specs = drone_specs(set_drone_class, set_drone_build);
                 let spec_y = py + ph + 16.0;
                 draw_line(px + 10.0, spec_y - 12.0, px + pw - 10.0, spec_y - 12.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
-                draw_text(
-                    &match fig {
-                        Some(f) => format!(
-                            "STALL {:.0}   CRUISE {:.0}   TOP {:.0} km/h   GLIDE {:.0}:1   {:.0}g",
-                            f.stall * 3.6,
-                            f.cruise * 3.6,
-                            f.top * 3.6,
-                            f.glide,
-                            eff.mass * 1000.0,
-                        ),
-                        None => format!(
-                            "MASS {:.0}g   THRUST {:.1}N   TWR {:.1}:1   BATT {:.0}mAh",
-                            eff.mass * 1000.0,
-                            eff.max_thrust,
-                            twr,
-                            eff.batt_mah,
-                        ),
-                    },
-                    px + 14.0,
-                    spec_y + 10.0,
-                    16.0,
-                    Color::new(0.86, 0.90, 0.94, 1.0),
-                );
-                draw_text(
-                    &match fig {
-                        Some(f) => format!(
-                            "TURN {:.0} m · {} MOTOR · {} · DRAG / SCROLL / R RESET",
-                            f.turn,
-                            wing::KV_NAMES[set_drone_build.motor_kv],
-                            PROP_STYLE_NAMES[set_drone_build.prop_style],
-                        ),
-                        None => format!(
-                            "{} · {} · {} · DRAG / SCROLL / R RESET",
-                            FRAME_STYLE_NAMES[set_drone_build.frame_style],
-                            MOTOR_KV_NAMES[set_drone_build.motor_kv],
-                            PROP_STYLE_NAMES[set_drone_build.prop_style],
-                        ),
-                    },
-                    px + 14.0,
-                    spec_y + 34.0,
-                    13.0,
-                    Color::new(0.55, 0.65, 0.72, 1.0),
-                );
-            }
-            if upd_snap.phase != UpdatePhase::Idle && menu_sub == 0 {
-                let (ux, uy, uw, uh) = (cw / 2.0 - 210.0, 330.0 + 5.6 * MENU_ROW_H, 420.0, 56.0);
-                let accent = match upd_snap.phase {
-                    UpdatePhase::UpToDate | UpdatePhase::Restarting => Color::new(0.45, 1.0, 0.6, 1.0),
-                    UpdatePhase::Failed => Color::new(1.0, 0.32, 0.28, 1.0),
-                    _ => Color::new(0.35, 0.85, 1.0, 1.0),
-                };
-                draw_rectangle(ux, uy, uw, uh, Color::new(0.06, 0.08, 0.11, 0.94));
-                draw_rectangle_lines(ux, uy, uw, uh, 1.5, accent);
-                let pct = (upd_snap.progress * 100.0).round() as i32;
-                let lbl = if upd_snap.is_busy() {
-                    format!("{}  ({pct}% · {:.0}s)", upd_snap.msg, upd_snap.elapsed_s())
-                } else {
-                    upd_snap.msg.clone()
-                };
-                draw_text(&lbl, ux + 12.0, uy + 23.0, 17.0, accent);
-                // Loading bar track + animated fill
-                let (bx, by, bw, bh) = (ux + 12.0, uy + 34.0, uw - 24.0, 12.0);
-                draw_rectangle(bx, by, bw, bh, Color::new(0.12, 0.15, 0.20, 1.0));
-                let fill = if upd_snap.phase == UpdatePhase::Failed { 1.0 } else { upd_snap.progress.clamp(0.0, 1.0) };
-                draw_rectangle(bx, by, bw * fill, bh, accent);
+                draw_text(&specs[0], px + 14.0, spec_y + 10.0, 16.0, Color::new(0.86, 0.90, 0.94, 1.0));
+                draw_text(&format!("{} · DRAG / SCROLL / R RESET", specs[1]), px + 14.0, spec_y + 34.0, 13.0, Color::new(0.55, 0.65, 0.72, 1.0));
             }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=boom::MENU) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=update_page::MENU) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
-                    draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {c}"), board.top(&wing::record_key(&key, set_drone_class)), None);
+                    draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {}", course_shown(c)), board.top(&wing::record_key(&key, set_drone_class)), None);
                 }
             }
             // the highlighted map
@@ -21703,33 +20746,18 @@ async fn main() {
             if let Some(map) = map {
                 maps::draw_menu(menu_sub, map, &items);
             }
+            if (menu_sub, menu_sel) == (7, 9) {
+                draw_text(pace.note(set_vsync), 16.0, screen_height() - 54.0, 16.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
+            if (menu_sub, menu_sel) == (7, 16) {
+                draw_text(&gpu::note(), 16.0, screen_height() - 54.0, 16.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
             // info screen
             if menu_sub == 3 {
-                const TITLE: &str = "WHATS NEW";
-                let lines = [
-                    "freestyle mode on every map",
-                    "real ground textures + heightmaps",
-                    "ghost duels and ranked times",
-                    "track editor in CREATION",
-                ];
-                draw_text(TITLE, cw / 2.0 - TITLE.len() as f32 * 7.0, 300.0, 24.0, Color::new(0.45, 1.0, 0.6, 1.0));
-                let ws = info_scroll.min(lines.len().saturating_sub(9));
-                for (i, l) in lines.iter().enumerate().skip(ws).take(9) {
-                    draw_text(
-                        l,
-                        cw / 2.0 - 300.0,
-                        340.0 + (i - ws) as f32 * MENU_ROW_H,
-                        19.0,
-                        Color::new(0.82, 0.84, 0.88, 1.0),
-                    );
-                }
-                draw_text(
-                    "W/S scroll · ESC back",
-                    16.0,
-                    chh - 52.0,
-                    14.0,
-                    Color::new(1.0, 1.0, 1.0, 0.6),
-                );
+                version::draw_news(&mut info_scroll);
+            }
+            if menu_sub == update_page::MENU {
+                updates.draw(upd_ends);
             }
             // CREATION tab track editor
             if menu_sub == 5 {
@@ -21786,7 +20814,7 @@ async fn main() {
             } else if menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU) {
                 draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
                     16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            } else if !loadout::page(menu_sub) {
+            } else if !loadout::page(menu_sub) && !matches!(menu_sub, 3 | update_page::MENU) {
                 let hint = if menu_from_race {
                     "W/S or arrows · Enter flies · ESC back to race · QUIT exits"
                 } else {
@@ -21802,6 +20830,9 @@ async fn main() {
         if cal_phase > 0 {
             let (sw, sh) = (screen_width(), screen_height());
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.88));
+        }
+        if cal_phase > 0 && !touch::on() {
+            let (sw, sh) = (screen_width(), screen_height());
             let title = match cal_phase {
                 1 => "CONNECT CONTROLLER",
                 2 => "AXIS CHECK",
@@ -22063,6 +21094,10 @@ async fn main() {
         if paused && !menu {
             let (sw, sh) = (screen_width(), screen_height());
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.55));
+        }
+        if touch::on() {
+        } else if paused && !menu {
+            let (sw, sh) = (screen_width(), screen_height());
             let msg = "PAUSED";
             let w = measure_text(msg, None, 56, 1.0).width;
             draw_text(msg, (sw - w) / 2.0, sh / 2.0 - 20.0, 56.0, WHITE);
@@ -22100,7 +21135,7 @@ async fn main() {
 
         // drawn mouse pointer for every screen the mouse is used on: the
         // hardware cursor was reported invisible on the user's setup
-        if menu || cal_phase > 0 || paused {
+        if (menu || cal_phase > 0 || paused) && !touch::on() {
             let (mx, my) = mouse_position();
             draw_triangle(
                 Vec2::new(mx, my),
@@ -22122,6 +21157,136 @@ async fn main() {
             );
         }
         } // !photo (issue #97)
+
+        if touch::on() {
+            use serde_json::json;
+            let guns = mp_client.is_some() && mp_mode == 3;
+            let screen = if cal_phase > 0 {
+                let raw = PAD_RAW.lock().unwrap().unwrap_or([0; 8]);
+                let (axes, sgn) = cal_axes_sgn(cal_kind as u8, &chk_ax, &chk_sgn);
+                // pitch, roll, yaw, throttle: where it is and how far it was
+                let at: Vec<i32> = (0..4).map(|i| (raw[axes[i]] as f32 / 327.67 * sgn[i] * if i == 2 { -1.0 } else { 1.0 }) as i32).collect();
+                let full: Vec<i32> = axes.iter().map(|&a| ((cal_hi[a] - cal_rest[a]).max(cal_rest[a] - cal_lo[a]) / 327.67).clamp(0.0, 100.0) as i32).collect();
+                let devices: Vec<String> = (0..4).filter(|&i| pad_dev_exists(i)).map(pad_dev_name).collect();
+                json!({ "s": "cal", "phase": cal_phase, "devices": devices, "dev": cal_dev, "step": chk_step.min(3), "at": at, "full": full, "limit": cal_limit_thr, "none": cal_nodev_t > 0.0 })
+            } else if menu && menu_sub == 14 {
+                json!({ "s": "osd", "name": OSD_WIDGET_NAMES[osd_ed_sel], "on": osd_layout.on[osd_ed_sel] })
+            } else if menu {
+                let items = menu_items!();
+                if menu_sub != 2 {
+                    touch_courses = None;
+                }
+                let courses = |i: usize| -> String {
+                    let key = format!("{}/{}", worlds[menu_world].world, items[i]);
+                    let rec = wing::record_key(&key, set_drone_class);
+                    let medal = target_for(&key, &worlds).and_then(|tgt| load_ghost(&rec).and_then(|g| chal_medal(g.time, tgt)));
+                    let best = board.top(&rec).first().map(|e| format!("{:.2} s", e.time));
+                    [medal.map(str::to_string), best].into_iter().flatten().collect::<Vec<_>>().join("  ")
+                };
+                if menu_sub == 2 && touch_courses.is_none() {
+                    touch_courses = Some((0..items.len()).map(courses).collect());
+                }
+                let rows: Vec<serde_json::Value> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| match menu_sub {
+                        0 if t.starts_with("PILOT NAME") => json!({ "t": "PILOT NAME", "v": mp_profile.name, "k": "text", "max": net::proto::MAX_NAME }),
+                        0 if t.starts_with("SERVER ADDRESS") => json!({ "t": "SERVER ADDRESS", "v": mp_profile.shown_host(), "k": "text", "max": 80 }),
+                        1 => json!({ "t": t, "k": "map", "map": worlds[wl_of(list_free)[i]].world }),
+                        2 => json!({ "t": course_shown(t), "v": touch_courses.as_ref().and_then(|c| c.get(i)), "k": "go" }),
+                        6 | 13 => {
+                            let (t, v) = touch::split(t);
+                            json!({ "t": t, "v": v, "k": "go" })
+                        }
+                        7..=12 | 15.. => {
+                            let (t, v) = touch::split(t);
+                            let go = matches!((menu_sub, i), (9, 5..=7) | (11, 5) | (15, 0 | 4) | (loadout::MENU, _));
+                            json!({ "t": t, "v": v, "k": if go { "go" } else { "set" } })
+                        }
+                        _ => json!({ "t": t, "k": "go" }),
+                    })
+                    .collect();
+                let title = match menu_sub {
+                    0 => MENU_TABS[menu_tab].to_string(),
+                    1 if list_free => "FREESTYLE MAPS".into(),
+                    1 => "SELECT MAP".into(),
+                    2 => world_names[menu_world].clone(),
+                    3 => "WHATS NEW".into(),
+                    4 => "GHOSTS".into(),
+                    5 => "TRACK EDITOR".into(),
+                    6 => "KEY BINDINGS".into(),
+                    7 => "VIDEO".into(),
+                    8 => "AUDIO".into(),
+                    9 => "CONTROLS".into(),
+                    10 => "DRONE GARAGE".into(),
+                    11 => "HUD SETTINGS".into(),
+                    12 => "WORLD & WEATHER".into(),
+                    13 => "PAD BINDINGS".into(),
+                    15 => "SOLO DOGFIGHT".into(),
+                    loadout::MENU => "LOADOUT".into(),
+                    loadout::DOGFIGHT => "DOGFIGHT LOADOUT".into(),
+                    loadout::KAMIKAZE => "KAMIKAZE LOADOUT".into(),
+                    _ => "EXPLOSIONS".into(),
+                };
+                let table = loadout::turntable(menu_tab, menu_sub);
+                let mut v = json!({ "s": "menu", "id": menu_tab * 100 + menu_sub, "sub": menu_sub, "title": title, "rows": rows, "sel": menu_sel, "live": menu_from_race, "paused": paused });
+                if menu_sub == 0 {
+                    v["tabs"] = json!(MENU_TABS);
+                    v["tab"] = json!(menu_tab);
+                    if menu_tab == 2 {
+                        v["mp"] = json!(mp_client.as_ref().map(|m| m.for_page(None)));
+                    }
+                }
+                match menu_sub {
+                    2 => v["map"] = json!(worlds[menu_world].world),
+                    15 => v["map"] = json!(mp_profile.arena()),
+                    3 => {
+                        let news: Vec<_> = version::CHANGES.iter().filter(|c| !c.text.is_empty()).map(|c| [version::day(c.date), c.text.clone()]).collect();
+                        v["news"] = json!(news);
+                        v["own"] = json!(version::own_label());
+                    }
+                    5 => {
+                        let shape = |s: &u8| GATE_SHAPE_NAMES[GATE_SHAPES.iter().position(|x| x == s).unwrap_or(0)];
+                        v["rows"] = json!(ed_shapes.iter().enumerate().map(|(i, s)| json!({ "t": format!("GATE {:02}", i + 1), "v": shape(s), "k": "set" })).collect::<Vec<_>>());
+                        v["sel"] = json!(ed_cur);
+                        v["target"] = json!(TARGET_TIMES[ed_target_idx]);
+                    }
+                    6 if bind_sel.is_some() => v["cap"] = json!("key"),
+                    13 if pad_bind_sel.is_some() => v["cap"] = json!("pad"),
+                    _ => {}
+                }
+                if table {
+                    let mut info = loadout::info(menu_sub, &mp_profile.loadouts);
+                    hangar_page!();
+                    info.extend(drone_specs(set_drone_class, set_drone_build));
+                    hangar_fly!();
+                    v["info"] = json!(info);
+                    v["spin"] = json!(preview_spin);
+                }
+                v["hole"] = json!(if table { 4.0 / 3.0 } else if menu_sub == boom::MENU { 1.35 } else { 0.0 });
+                v
+            } else if photo {
+                json!({ "s": "photo" })
+            } else if spectate {
+                json!({ "s": "spec" })
+            } else if paused {
+                json!({ "s": "pause", "mp": mp_client.is_some() })
+            } else if drone.finished {
+                let gh = if !ghost_best.s.is_empty() { &ghost_best } else { &ghost_rec };
+                json!({ "s": "done", "go": !mp_client.as_ref().is_some_and(|mp| mp.racing()), "ghost": !gh.s.is_empty(), "mp": mp_client.is_some() })
+            } else {
+                let open = is_key_down(KeyCode::Tab);
+                json!({
+                    "s": "fly", "guns": guns, "boom": mp_client.is_some() && mp_mode == 2, "back": drone.may_go_back(), "armed": drone.armed, "acro": drone.acro,
+                    "rth": rth != Rth::Off, "fix": drone.damaged || drone.soc < 0.12, "skip": training && !train_done, "blast": blast_cam.is_some(),
+                    "mp": mp_client.is_some(), "solo": mp_client.as_ref().is_none_or(|m| m.is_solo()), "rec": recorder.time().is_some(),
+                    "replay": set_replay > 0,
+                    "vote": mp_client.as_ref().filter(|m| open || m.voting()).and_then(|m| m.vote_for_page()),
+                    "list": mp_client.as_ref().filter(|_| open).map(|m| m.for_page(Some(&drone))),
+                })
+            };
+            touch::show(&screen);
+        }
 
         // screenshots and recording, from every screen: taken here, so the
         // notes drawn below stay out of the pictures. A key being captured
@@ -22199,16 +21364,31 @@ async fn main() {
                 });
             }
         }
-        if FPS_CAPS[set_fps] > 0 {
-            let target = Duration::from_secs_f64(1.0 / FPS_CAPS[set_fps] as f64);
-            let elapsed = frame_start.elapsed();
-            if elapsed < target {
-                std::thread::sleep(target - elapsed);
-            }
+        pace.frame(set_vsync, menu);
+        #[cfg(not(target_arch = "wasm32"))]
+        let rest = pace.rest(std::time::Instant::now(), FPS_CAPS[set_fps], set_vsync);
+        // (sleeping in a browser means the first refresh after that time)
+        #[cfg(target_arch = "wasm32")]
+        let rest = match FPS_CAPS[set_fps] {
+            0 => std::time::Duration::ZERO,
+            cap => std::time::Duration::from_secs_f64(1.0 / cap as f64).saturating_sub(frame_start.elapsed()),
+        };
+        if !rest.is_zero() {
+            std::thread::sleep(rest);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(t) = &mut tour {
+            let built = block_field.built();
+            t.frame(&cur_pal.world, obstacles.len(), lit.loading() || built != tour_built);
+            tour_built = built;
         }
         next_frame().await;
     }
 }
+#[cfg(test)]
+mod geometry_tests;
+#[cfg(test)]
+mod down_tests;
 #[cfg(test)]
 mod phys_tests;
 #[cfg(test)]
@@ -22263,7 +21443,8 @@ mod tests {
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         d.pos.y = 50.0;
         let mut gates: Vec<Gate> = Vec::new();
-        for _ in 0..10 {
+        d.rpm = motor_rpm_target(0.5, 1.0);
+        for _ in 0..16 {
             d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let f = d.fwd();
@@ -22315,21 +21496,20 @@ mod tests {
 
     #[test]
     fn level_pitch_rate_is_untouched_by_stall() {
-        // issue #91 regression pin: level full stick must climb at the
-        // raw-curve rate (sim: 0.991 rad over 10 frames with the rebalanced
-        // STALL_AUTH/STALL_BLEED) - the stall term only bites once the
-        // nose is up
+        // issue #91 regression pin: level full stick must reach the raw-curve
+        // rate - the stall term only bites once the nose is up
         let mut d = Drone::new();
         d.racing = true;
         d.on_pad = false;
         d.pos.y = 50.0;
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         let mut gates: Vec<Gate> = Vec::new();
-        for _ in 0..10 {
+        d.rpm = motor_rpm_target(0.5, 1.0);
+        for _ in 0..30 {
+            d.rot = Quat::IDENTITY;
             d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
-        let (p, _, _) = d.euler();
-        assert!((p - 0.991).abs() < 0.02, "level pitch {p:?}");
+        assert!((d.spin.x / RATE_PITCH - 1.0).abs() < 0.03, "{} rad/s", d.spin.x);
     }
 
     #[test]
@@ -22347,8 +21527,8 @@ mod tests {
 
     #[test]
     fn gates_face_the_course_and_count_forward_only() {
-        let pal = palette_for("QuarryValley");
-        let mut gates = build_gates(1.234, true, &pal.course);
+        let pal = palette_for("CementFactory");
+        let mut gates = build_gates(1.234, &pal.course);
         for w in gates.windows(2) {
             let dir = (w[1].c - w[0].c).normalize();
             assert!(w[0].normal().dot(dir) > 0.99);
@@ -22378,8 +21558,8 @@ mod tests {
 
     #[test]
     fn start_gate_holds_clock_until_crossed() {
-        let pal = palette_for("QuarryValley");
-        let mut gates = build_gates(1.234, true, &pal.course);
+        let pal = palette_for("CementFactory");
+        let mut gates = build_gates(1.234, &pal.course);
         let t = Terrain { h: vec![0.0; 161 * 161] };
         let mut d = Drone::new();
         // GO fired (on_pad false) but the match is still held: racing false
@@ -22413,6 +21593,22 @@ mod tests {
         assert!(migrated.contains(&"minimap".to_string()));
         assert!(migrated.contains(&"version".to_string()));
         assert!(!migrated.contains(&"wind".to_string()));
+    }
+
+    #[test]
+    fn older_options_get_real_after_a_crash_and_quick_stays_chosen() {
+        let (o, migrated) = migrate_opts(&mut serde_json::from_str(r#"{"wind":1}"#).unwrap()).unwrap();
+        assert_eq!((down::NAMES[o.after_crash], migrated.contains(&"after_crash".to_string())), ("REAL", true));
+        let (o, _) = migrate_opts(&mut serde_json::from_str(r#"{"after_crash":1}"#).unwrap()).unwrap();
+        assert_eq!(down::NAMES[o.after_crash], "QUICK");
+    }
+
+    #[test]
+    fn a_light_chosen_in_an_older_file_is_not_lowered() {
+        for (js, auto) in [(r#"{"rt":3}"#, false), (r#"{"rt":2}"#, true), (r#"{"wind":1}"#, true), (r#"{"rt":3,"rt_auto":true}"#, true)] {
+            let (o, _) = migrate_opts(&mut serde_json::from_str(js).unwrap()).unwrap();
+            assert_eq!(o.rt_auto, Some(auto), "{js}");
+        }
     }
 
     #[test]
@@ -22720,8 +21916,8 @@ mod collision_tests {
     use super::*;
 
     fn setup() -> (Vec<Gate>, Terrain, Drone) {
-        let pal = palette_for("QuarryValley");
-        let gates = build_gates(pal.seed, true, &pal.course);
+        let pal = palette_for("CementFactory");
+        let gates = build_gates(pal.seed, &pal.course);
         let t = Terrain { h: vec![-50.0; 161 * 161] };
         let mut d = Drone::new();
         d.racing = true;
@@ -22829,6 +22025,42 @@ mod collision_tests {
     }
 
     #[test]
+    fn the_crash_speed_told_is_the_speed_flown() {
+        let t = Terrain { h: vec![0.0; 161 * 161] };
+        for (class, hz) in [(0, 60.0), (6, 30.0), (6, 144.0), (8, 60.0), (FIRST_WING, 60.0)] {
+            // flat into the ground, and along a wall: fast, but not head-on
+            for (vel, wall) in [(Vec3::new(0.0, -7.0, -27.0), false), (Vec3::new(8.0, 0.0, -26.0), true)] {
+                let (mut gates, _, mut d) = setup();
+                (d.class, d.on_pad) = (class, false);
+                (d.pos, d.vel) = (Vec3::new(300.0, if wall { 50.0 } else { 1.5 }, 300.0), vel);
+                if is_wing(class) && !wall {
+                    // (it would flare and land)
+                    d.vel.y = -15.0;
+                }
+                let mut before = 0.0;
+                for _ in 0..hz as usize {
+                    before = d.vel.length();
+                    d.update(1.0 / hz, 0.0, 0.0, 0.0, 0.3, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[class]);
+                    if wall && d.crash_t <= 0.0 {
+                        d.collide_aabb_drone(Vec3::new(305.0, 50.0, 280.0), Vec3::new(2.0, 30.0, 60.0), DRONE_SPECS[class].vis_scale);
+                    }
+                    if d.crash_t > 0.0 {
+                        break;
+                    }
+                }
+                assert!(d.crash_t > 0.0, "class {class}, wall {wall}");
+                assert!((d.crash_speed - before).abs() < 1.0, "class {class}, wall {wall}: {} told, {before} flown", d.crash_speed);
+                assert!(d.crash_speed > 20.0);
+            }
+        }
+        // shot down: no made-up speed either
+        let (_, _, mut d) = setup();
+        d.vel = Vec3::new(0.0, 0.0, -10.0);
+        d.crash(28.0, Vec3::Y);
+        assert_eq!((d.crash_v, d.crash_speed), (28.0, 10.0));
+    }
+
+    #[test]
     fn nose_dive_into_terrain_crashes_but_soft_landing_does_not() {
         let (mut gates, _, mut d) = setup();
         let t = Terrain { h: vec![0.0; 161 * 161] };
@@ -22878,7 +22110,7 @@ mod collision_tests {
 
     #[test]
     fn every_world_scatters_its_own_species_off_the_race_line() {
-        for w in ["QuarryValley", "WinterMood", "DesertLostTemple", "Paris", "Stadium", "SanCarlo"] {
+        for w in ["WinterMood", "DesertLostTemple", "ChinaRace", "Stadium", "SanCarlo"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -22900,13 +22132,13 @@ mod collision_tests {
         // issue #215: alpine is pine-dominated with sparse snags
         let alp = obstacle_profile("WinterMood", WorldKind::Alpine).tree_sp;
         assert!(alp.iter().filter(|s| **s == Species::Pine).count() * 10 >= alp.len() * 7);
-        assert!(obstacle_profile("Paris", WorldKind::City).rock_sp.contains(&Species::Barrier));
+        assert!(obstacle_profile("ChinaRace", WorldKind::City).rock_sp.contains(&Species::Barrier));
     }
 
     #[test]
     fn course_ribbon_follows_the_race_line() {
-        let mut pal = palette_for("QuarryValley");
-        pal.seed = course_seed("QuarryValley", "");
+        let mut pal = palette_for("CementFactory");
+        pal.seed = course_seed("CementFactory", "");
         let n = 160;
         let h = vec![0.08f32; (n + 1) * (n + 1)];
         let (rv, ri) = course_ribbon(&pal, &h, n, 1000.0, -430.0, 12.5, 64.0);
@@ -22926,7 +22158,7 @@ mod collision_tests {
 
     #[test]
     fn freestyle_worlds_get_structures_with_gaps() {
-        for w in ["QuarryValley", "AlpineRide", "Paris", "Fjordland", "WinterMood"] {
+        for w in ["ChinaRace", "Fjordland", "WinterMood"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23214,7 +22446,8 @@ mod collision_tests {
         d.on_pad = false;
         d.acro = true;
         d.pos = Vec3::new(300.0, 20.0, 300.0);
-        for _ in 0..10 {
+        d.rpm = motor_rpm_target(0.5, 1.0);
+        for _ in 0..30 {
             d.update(1.0 / 120.0, 0.0, 0.0, 1.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         let kicked = d.euler().1;
@@ -23223,7 +22456,8 @@ mod collision_tests {
         d.on_pad = false;
         d.acro = true;
         d.pos = Vec3::new(300.0, 20.0, 300.0);
-        for _ in 0..10 {
+        d.rpm = motor_rpm_target(0.5, 1.0);
+        for _ in 0..30 {
             d.update(1.0 / 120.0, 0.0, 0.2, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         assert!(kicked * d.euler().1 > 0.0, "left yaw rolls right ({kicked} vs {})", d.euler().1);
@@ -23298,8 +22532,8 @@ mod collision_tests {
         let fwd = Quat::from_rotation_y(-WIND_DIR_DEG.to_radians()) * Vec3::NEG_Z;
         let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
         assert!(fwd.dot(Vec3::new(wr, 0.0, -wc)) > 0.999, "{fwd:?}");
-        let pal = palette_for("QuarryValley");
-        let gates = build_gates(pal.seed, true, &pal.course);
+        let pal = palette_for("CementFactory");
+        let gates = build_gates(pal.seed, &pal.course);
         let t = Terrain { h: vec![0.0; 161 * 161] };
         let spots = windsock_spots(&gates, &t);
         assert!(spots.len() >= 4);
@@ -23307,25 +22541,6 @@ mod collision_tests {
             let g = &gates[2 + 6 * k];
             assert!((*p - g.c).dot(g.side()).abs() > 11.0, "clear of the opening");
         }
-    }
-
-    #[test]
-    fn horizon_rings_are_closed_seeded_and_u16_safe() {
-        let pal = palette_for("AlpineRide");
-        let m = build_horizon(&pal);
-        assert!(m.vertices.len() < u16::MAX as usize);
-        assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
-        // ring closes: the last column sits on the first
-        let a = m.vertices[0].position;
-        let b = m.vertices[2 * 180].position;
-        assert!((a - b).length() < 1e-2);
-        // stable per seed, different across seeds, always above the floor
-        for k in 0..64 {
-            let x = k as f32 * 0.1;
-            assert_eq!(horizon_ridge_h(x, 3.0, false), horizon_ridge_h(x, 3.0, false));
-            assert!(horizon_ridge_h(x, 3.0, true) >= 25.0);
-        }
-        assert!((0..64).any(|k| (horizon_ridge_h(k as f32 * 0.1, 3.0, false) - horizon_ridge_h(k as f32 * 0.1, 9.0, false)).abs() > 5.0));
     }
 
     #[test]
@@ -23339,6 +22554,10 @@ mod collision_tests {
         assert_eq!(d.alpha(115.0), 1.0);
         assert!(d.alpha(125.0) > 0.0 && d.alpha(125.0) < 1.0);
         assert_eq!(d.alpha(130.0), 0.0);
+        // no ceiling over the wreck, but there for a replay and from beside
+        assert_eq!(d.seen_from(d.p + Vec3::new(0.3, 0.05, 0.4)), 0.0);
+        assert_eq!(d.seen_from(d.p + Vec3::new(1.0, 1.0, 1.0)), 1.0);
+        assert_eq!(d.seen_from(d.p + Vec3::new(9.0, 0.05, 0.0)), 1.0);
         let mut v = Vec::new();
         for k in 0..40 {
             push_decal(&mut v, Decal::at(Vec3::new(k as f32, 0.0, 0.0), 10.0, &t, true, 200.0 + k as f32 * 0.1), 200.0 + k as f32 * 0.1);
@@ -23492,6 +22711,40 @@ mod input_tests {
     }
 
     #[test]
+    fn a_drifting_stick_does_not_turn_the_quad() {
+        let mut r = StickRest::NEW;
+        let mut run = |v: f32, idle, n| (0..n).map(|_| r.apply(1, [0.0, 0.0, v], idle, 0.016)[2]).last().unwrap();
+        // a worn stick on the pad: its place becomes the centre
+        assert!(run(0.12, true, 1) > 0.1);
+        assert_eq!(run(0.12, true, 80), 0.0);
+        // in flight both ends still give everything, and a small steady
+        // turn stays a turn
+        assert!((run(1.0, false, 1) - 1.0).abs() < 1e-6 && (run(-1.0, false, 1) + 1.0).abs() < 1e-6);
+        assert!(run(0.05, false, 500) < -0.05);
+        // held far over on the pad is steering, not wear
+        assert!(run(0.5, true, 500) > 0.4);
+    }
+
+    #[test]
+    fn an_axis_stuck_at_its_end_does_not_count_until_it_was_centred() {
+        let mut r = StickRest::NEW;
+        assert_eq!(r.apply(1, [0.0, 0.0, 1.0], false, 0.016)[2], 0.0);
+        r.apply(1, [0.0; 3], false, 0.016);
+        assert_eq!(r.apply(1, [0.0, 0.0, 1.0], false, 0.016)[2], 1.0);
+        // another device joins: the same again
+        assert_eq!(r.apply(2, [0.0, 0.0, 1.0], false, 0.016)[2], 0.0);
+    }
+
+    #[test]
+    fn little_travel_seen_so_far_is_not_full_deflection() {
+        let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        *CAL.lock().unwrap() = None;
+        *PAD_MAX.lock().unwrap() = [0.25; 8];
+        assert!(norm_ch(2, -300).abs() < 0.02);
+        assert_eq!(norm_ch(2, -32767), 1.0);
+    }
+
+    #[test]
     fn keyboard_steps_are_rate_limited() {
         // one 16 ms frame of a held key reaches only part of the step,
         // then converges; releasing eases back to zero
@@ -23566,8 +22819,8 @@ mod cloud_tests {
     }
 
     #[test]
-    fn cloud_image_is_a_soft_white_puff() {
-        let img = cloud_image();
+    fn puff_image_is_soft_and_white() {
+        let img = puff_image();
         let n = 128usize;
         let a = |x: usize, y: usize| img.bytes[(y * n + x) * 4 + 3];
         assert_eq!(a(0, 0), 0);
@@ -23696,6 +22949,13 @@ mod keybind_tests {
         settle_fire(&mut k, &mut p);
         assert_eq!((k.arm, k.fire), (KeyCode::Space as u32, KeyCode::G as u32));
         assert_eq!((p.arm, p.fire), (5, -1));
+        // the way back to the start moves out of the way like that, too
+        let mut k: KeyBinds = serde_json::from_value(serde_json::json!({ "arm": KeyCode::Backspace as u32 })).unwrap();
+        let mut p: PadBinds = serde_json::from_value(serde_json::json!({ "arm": 4 })).unwrap();
+        assert_eq!((k.back, p.back), (back_def(), 4));
+        settle_fire(&mut k, &mut p);
+        assert_eq!((k.arm, k.back), (back_def(), KeyCode::Delete as u32));
+        assert_eq!((p.arm, p.back), (4, -1));
     }
 
     #[test]
@@ -23751,7 +23011,7 @@ mod keybind_tests {
     #[test]
     fn capture_rows_show_the_current_keys() {
         let rows = bind_rows(&key_binds_defaults(), None);
-        assert_eq!(rows.len(), 15);
+        assert_eq!(rows.len(), 16);
         assert!(rows[14].starts_with("FIRE GUNS") && rows[14].contains("SPACE"), "{}", rows[14]);
         assert!(rows[9].starts_with("ARM / DISARM"), "{}", rows[9]);
         assert!(rows[0].starts_with("PITCH UP"), "{}", rows[0]);
@@ -24037,6 +23297,62 @@ mod challenge99_tests {
     }
 
     #[test]
+    fn remade_maps_keep_their_number_and_name() {
+        let (now, old) = (worlds(), old_worlds());
+        assert!(old.iter().all(|o| local::REMADE.iter().any(|r| r.0 == o.world)));
+        assert!(now.iter().all(|w| local::name_now(&w.world) == w.world));
+        assert_eq!((local::name_now("QuarryValley"), pretty_world(places::QUARRY).as_str(), now[0].world.as_str()), (places::QUARRY, "QUARRY VALLEY", places::QUARRY));
+        for o in old {
+            let w = now.iter().find(|w| w.world == local::name_now(&o.world)).expect("in the list");
+            assert_eq!(pretty_world(&w.world), pretty_world(&o.world));
+            assert!(w.world != o.world && w.races.len() >= o.races.len(), "{}: fewer courses", w.world);
+            // their records must not meet either
+            assert!(!course_list(w).iter().any(|c| c != "FREESTYLE" && course_list(&o).contains(c)), "{}: a course kept its name", w.world);
+        }
+    }
+
+    /// The school got another name on the screen, not in files: what is saved
+    /// or linked as CollegeCampus still opens it, and its times stay.
+    #[test]
+    fn the_school_keeps_its_place_under_its_new_name() {
+        let now = worlds();
+        let row = maps::row("CollegeCampus");
+        assert_eq!((row, now[row].world.as_str()), (22, places::CAMPUS));
+        assert_eq!(pretty_world(places::CAMPUS), "BOSCO TECH");
+        assert_eq!(course_list(&now[row]), ["FREESTYLE", "CollegeCampus_Loop"]);
+        assert_eq!(course_shown("CollegeCampus_Loop"), "BoscoTech_Loop");
+        assert_eq!(wing::record_key("CollegeCampus/CollegeCampus_Loop", 0), "CollegeCampus/CollegeCampus_Loop");
+        assert_eq!(race_pick(&now, None), (row, 1));
+        // nothing on the screen says college, and the name is no wider than others
+        let longest = now.iter().filter(|w| w.world != places::CAMPUS).map(|w| pretty_world(&w.world).len()).max().unwrap();
+        for w in &now {
+            assert!(!pretty_world(&w.world).contains("COLLEGE") && course_list(w).iter().all(|c| !course_shown(c).contains("College")));
+        }
+        assert!(pretty_world(places::CAMPUS).len() <= longest);
+    }
+
+    /// Saved files and links may name a map as it was before it was made anew.
+    #[test]
+    fn old_names_lead_to_the_new_maps() {
+        let now = worlds();
+        let courses: Vec<String> = now.iter().flat_map(course_list).collect();
+        for (old, new) in local::REMADE {
+            assert_eq!(now[maps::row(old)].world, *new);
+            assert_eq!(pretty_world(old), pretty_world(new));
+            // the menu of a dogfight, as an older version saved it; another
+            // map where there are none
+            let p: net::Profile = serde_json::from_str(&format!("{{\"map\":\"{old}\"}}")).unwrap();
+            assert_eq!(p.arena() == *new, local::allowed(new, 3), "{old}");
+            assert!(local::allowed(p.arena(), 3));
+            // an older server is told apart, and so are records and ghosts
+            assert!(maps::gone(old).is_some() && maps::gone(new).is_none());
+        }
+        for c in ["Rudersdorf", "RudersrofEndurance", "Freefalling", "MarsRampage", "eiffelDive", "roadToEiffel"] {
+            assert!(!courses.iter().any(|n| n == c), "{c}: old times would show up on the new map");
+        }
+    }
+
+    #[test]
     fn chal_medal_tiers_are_bronze_silver_gold() {
         // 50 s target: gold <= 40, silver <= 45, bronze <= 50
         assert_eq!(chal_medal(39.99, 50.0), Some("GOLD"));
@@ -24053,12 +23369,25 @@ mod challenge99_tests {
     #[test]
     fn target_for_resolves_challenge_keys_only() {
         let w = worlds();
-        assert!(target_for("QuarryValley/AroundAndDown", &w).is_some());
+        assert!(target_for("QuarryWorks/FirstShift", &w).is_some());
         // races and freestyle carry no target
-        assert!(target_for("QuarryValley/QuarryMaster", &w).is_none());
-        assert!(target_for("QuarryValley/FREESTYLE", &w).is_none());
+        assert!(target_for("QuarryWorks/WorksTour", &w).is_none());
+        assert!(target_for("QuarryWorks/FREESTYLE", &w).is_none());
         assert!(target_for("Nowherehere/X", &w).is_none());
         assert!(target_for("no-slash", &w).is_none());
+    }
+
+    #[test]
+    fn medals_go_by_the_course() {
+        let w = worlds();
+        assert_eq!(medal_times("Nowherehere/X", &w), MEDAL_T);
+        for e in w.iter().filter(|e| !e.race_laps.is_empty()) {
+            for c in e.races.iter().chain(&e.challenges) {
+                let t = medal_times(&format!("{}/{c}", e.world), &w);
+                assert!(t != MEDAL_T && t.windows(2).all(|t| t[0] < t[1]), "{c}: {t:?}");
+                assert_eq!(e.races.contains(c), e.race_laps.contains_key(c), "{c}");
+            }
+        }
     }
 
     #[test]
@@ -24162,7 +23491,7 @@ mod photo97_ceiling_tests {
         assert!(!scatter_blocked(Vec3::new(10.0, 2.0, 10.0), 1.0, &[sea], &[]));
         assert!(scatter_blocked(Vec3::new(10.0, -12.0, 10.0), 1.0, &[sea], &[]), "flooded pit");
         // real worlds: no obstacle overlaps a landmark it sits below the top of
-        for w in ["SanCarlo", "AlpineRide", "DesertLostTemple", "Paris", "ChinaRace", "QuarryValley"] {
+        for w in ["SanCarlo", "DesertLostTemple", "ChinaRace"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -24343,49 +23672,6 @@ mod foliage184_tests {
     use super::*;
 
     #[test]
-    fn city_windows_light_a_share_of_each_facade() {
-        let tower: Landmark = (Vec3::new(0.0, 15.0, -200.0), Vec3::new(12.0, 31.0, 10.0), WHITE);
-        let shed: Landmark = (Vec3::new(50.0, 2.0, -200.0), Vec3::new(8.0, 5.0, 8.0), WHITE);
-        let pole: Landmark = (Vec3::new(80.0, 10.0, -200.0), Vec3::new(1.0, 21.0, 1.0), WHITE);
-        assert!(build_city_windows(&[shed, pole], 0.5).is_empty(), "no windows on sheds or poles");
-        let m = build_city_windows(&[tower], 0.5);
-        let lit: usize = m.iter().map(|x| x.vertices.len() / 4).sum();
-        // 9 floors x (4 + 3 + 4 + 3) columns = 126 slots, about a third lit
-        assert!((20..=70).contains(&lit), "lit {lit}");
-        for v in m.iter().flat_map(|x| x.vertices.iter()) {
-            let p = v.position;
-            // on the faces (just outside), inside the facade's height
-            let on_x = (p.x.abs() - 6.06).abs() < 0.6;
-            let on_z = ((p.z + 200.0).abs() - 5.06).abs() < 0.6;
-            assert!(on_x || on_z, "window off the facade at {p}");
-            assert!(p.y > 0.0 && p.y < 30.5, "{p}");
-        }
-        // deterministic
-        assert_eq!(build_city_windows(&[tower], 0.5)[0].vertices.len(), m[0].vertices.len());
-    }
-
-    #[test]
-    fn neon_signs_hang_on_paris_facades_facing_the_course() {
-        let mut pal = palette_for("Paris");
-        pal.seed = course_seed("Paris", "Freefalling");
-        let terr = Terrain { h: vec![0.0; 161 * 161] };
-        let marks = build_landmarks(&pal, &terr);
-        let signs = neon_signs(&marks, &pal);
-        assert!(!signs.is_empty() && signs.len() <= 10);
-        for (c, n, w, col) in &signs {
-            // the normal points from the facade toward the race line
-            let cx = pal.course.center_x(c.z, pal.seed);
-            assert!((cx - c.x) * n.x >= 0.0, "faces the course");
-            assert!((3.0..=6.0).contains(&w.clamp(3.0, 6.0)) && *w > 0.0);
-            assert!(c.y > 2.0, "above street level");
-            assert!(col.r.max(col.g).max(col.b) >= 0.95, "saturated neon");
-        }
-        // only building-sized boxes get one
-        let shed: Landmark = (Vec3::new(0.0, 2.0, -100.0), Vec3::new(6.0, 4.0, 6.0), WHITE);
-        assert!(neon_signs(&[shed], &pal).is_empty());
-    }
-
-    #[test]
     fn rain_loop_is_long_seamless_and_well_formed() {
         let w = make_rain();
         let sr = u32::from_le_bytes(w[24..28].try_into().unwrap());
@@ -24405,9 +23691,9 @@ mod foliage184_tests {
 
     #[test]
     fn rain_darkens_only_rainy_worlds() {
-        assert!(rain_world("Paris") && rain_world("Fjordland"));
-        assert!(!rain_world("WinterMood") && !rain_world("QuarryValley"));
-        assert!((wet_ground("Paris") - 0.8).abs() < 1e-6);
+        assert!(rain_world(places::PARIS) && rain_world("Fjordland"));
+        assert!(!rain_world("WinterMood") && !rain_world(places::QUARRY));
+        assert!((wet_ground(places::PARIS) - 0.8).abs() < 1e-6);
         assert_eq!(wet_ground("DesertLostTemple"), 1.0);
     }
 
@@ -24483,15 +23769,15 @@ mod banners114_tests {
     }
 
     #[test]
-    fn sun_shafts_only_in_alpine_daylight_toward_the_sun() {
-        let pal = palette_for("AlpineRide");
+    fn sun_shafts_only_in_daylight_toward_the_sun() {
+        let pal = palette_for("Fjordland");
         let sun = pal.sun;
-        assert!(sun.y < 0.7, "AlpineRide sun counts as low");
-        assert!(shaft_strength("AlpineRide", false, sun, sun) > 0.99);
-        assert_eq!(shaft_strength("AlpineRide", true, sun, sun), 0.0, "night palette stays clean");
+        assert!(sun.y < 0.7, "its sun counts as low");
+        assert!(shaft_strength("Fjordland", false, sun, sun) > 0.99);
+        assert_eq!(shaft_strength("Fjordland", true, sun, sun), 0.0, "night palette stays clean");
         assert_eq!(shaft_strength("WinterMood", false, sun, sun), 0.0);
-        assert_eq!(shaft_strength("AlpineRide", false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
-        assert_eq!(shaft_strength("AlpineRide", false, sun, -sun), 0.0, "sun behind the camera");
+        assert_eq!(shaft_strength("Fjordland", false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
+        assert_eq!(shaft_strength("Fjordland", false, sun, -sun), 0.0, "sun behind the camera");
         let mut ob = Obstacle { p: Vec3::new(0.0, 0.0, -40.0), r: 1.5, tree: true, flash: 0.0, sp: Species::Pine, hp: f32::INFINITY, fall: 0.0, fall_dir: Vec3::X };
         let m = build_shafts(std::slice::from_ref(&ob), &pal, Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0);
         assert_eq!(m.vertices.len(), 6);
@@ -24504,68 +23790,6 @@ mod banners114_tests {
         assert!(build_shafts(std::slice::from_ref(&ob), &pal, Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0).vertices.is_empty());
     }
 }
-
-#[cfg(test)]
-mod windows107_tests {
-    use super::*;
-
-    #[test]
-    fn window_mask_is_deterministic_and_sparse() {
-        // same cell, same seed -> same verdict
-        for &(i, j) in &[(0u32, 0u32), (3, 7), (5, 9)] {
-            assert_eq!(window_mask(i, j, 107), window_mask(i, j, 107));
-        }
-        // lit fraction stays near the 34% + 12% law across cells and seeds
-        let mut lit = 0usize;
-        let mut n = 0usize;
-        for seed in 0..40u32 {
-            for j in 0..WIN_CELLS_Y {
-                for i in 0..WIN_CELLS_X {
-                    let m = window_mask(i, j, seed.wrapping_mul(977) + 13);
-                    assert!(m <= 2);
-                    if m > 0 {
-                        lit += 1;
-                    }
-                    n += 1;
-                }
-            }
-        }
-        let frac = lit as f32 / n as f32;
-        assert!(
-            (0.25..0.60).contains(&frac),
-            "lit fraction {frac} outside the sparse-window law"
-        );
-    }
-
-    #[test]
-    fn window_lights_are_night_city_only() {
-        assert!(city_windows_on(true, WorldKind::City));
-        assert!(!city_windows_on(false, WorldKind::City));
-        assert!(!city_windows_on(true, WorldKind::Alpine));
-        assert!(!city_windows_on(true, WorldKind::Desert));
-    }
-
-    #[test]
-    fn window_light_image_is_opaque_and_warm() {
-        let img = window_light_image();
-        assert_eq!((img.width, img.height), (64u16, 64u16));
-        let mut warm = 0usize;
-        for px in img.bytes.chunks(4) {
-            assert_eq!(px[3], 255, "facade must stay opaque");
-            let (r, _, b) = (px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
-            if r > 0.5 && r > b {
-                warm += 1;
-            }
-        }
-        let total = (img.width * img.height) as usize;
-        assert!(
-            warm > 0 && (warm as f32 / total as f32) < 0.5,
-            "sparse warm cells expected, got {warm}/{total}"
-        );
-    }
-
-}
-
 
 #[cfg(test)]
 mod lod119_tests {
@@ -24597,7 +23821,7 @@ mod lod119_tests {
             (x * x + z * z).sqrt() > 12.0
         };
         let in_block = |i: usize, j: usize| -> bool {
-            (0..2).any(|dj| (0..2).any(|di| lod_coarse(i - di, j - dj, out)))
+            (0..2).any(|dj| (0..2).any(|di| i >= di && j >= dj && lod_coarse(i - di, j - dj, out)))
         };
         let mut count = vec![0u8; n * n];
         for j in 0..n {
@@ -24649,156 +23873,6 @@ mod boats108_tests {
 }
 
 #[cfg(test)]
-mod train109_tests {
-    use super::*;
-
-    #[test]
-    fn train_passes_every_period_and_the_barriers_warn_first() {
-        assert!(has_rail_crossing("Rudersdorf") && has_rail_crossing("OderTwins"));
-        assert!(!has_rail_crossing("Paris"));
-        // one run per period, then an empty track
-        let run = (2.0 * TRACK_HALF + train_len()) / TRAIN_SPEED;
-        assert!(run < TRAIN_PERIOD);
-        assert!(train_front(0.0).is_some() && train_front(run + 1.0).is_none());
-        assert_eq!(train_front(TRAIN_PERIOD + 2.0), train_front(2.0));
-        // when the front reaches the crossing the arms are fully down and
-        // the lights have been flashing for a while
-        let arrive = TRACK_HALF / TRAIN_SPEED;
-        assert!((crossing_state(arrive).0 - 1.0).abs() < 1e-3);
-        assert!((0..20).any(|k| crossing_state(arrive - 3.0 + k as f32 * 0.1).1));
-        // long before and long after, the road is open and dark
-        assert_eq!(crossing_state(1.0), (0.0, false));
-        assert_eq!(crossing_state(TRAIN_PERIOD - 1.0), (0.0, false));
-        // the track crosses the race leg at right angles
-        let gates: Vec<Gate> = (0..9).map(|i| Gate { c: Vec3::new(0.0, 3.0, -30.0 * i as f32), yaw: 0.0, flash: 0.0, shape: 0 }).collect();
-        let (c, dir) = rail_crossing(&gates).unwrap();
-        assert!((c.z + 105.0).abs() < 1e-3 && dir.z.abs() < 1e-6);
-        let terr = Terrain { h: vec![0.0; 161 * 161] };
-        assert!(build_track(c, dir, &terr).vertices.len() <= u16::MAX as usize + 1);
-    }
-}
-
-#[cfg(test)]
-mod hangar43_tests {
-    use super::*;
-
-    /// interior of the shell: between the walls, under the roof
-    fn inside(b: &(f32, f32, f32, f32, f32, f32, f32, f32, f32)) -> bool {
-        let (dx, z, lift, w, _h, d, _, _, _) = *b;
-        dx - w * 0.5 >= 55.0 - 1e-3 && dx + w * 0.5 <= 85.0 + 1e-3
-            && z - d * 0.5 >= -331.0 - 1e-3 && z + d * 0.5 <= -309.0 + 1e-3
-            && lift >= -0.01
-    }
-
-    #[test]
-    fn pad_and_quad_sit_inside_the_open_shell() {
-        let boxes = bardwell_hangar_boxes();
-        // the green pad and the dark quad body must both be interior set
-        // dressing, not wall or roof
-        let pad = boxes.iter().find(|b| b.6 < 0.4 && b.7 > 0.8 && b.8 < 0.6).unwrap();
-        let quad = boxes.iter().find(|b| b.0 == 78.0 && b.1 == -326.0).unwrap();
-        assert!(inside(pad), "charging pad outside the shell: {pad:?}");
-        assert!(inside(quad), "parked quad outside the shell: {quad:?}");
-    }
-
-    #[test]
-    fn shell_has_back_and_sides_but_an_open_front() {
-        let boxes = bardwell_hangar_boxes();
-        let steel = |b: &(f32, f32, f32, f32, f32, f32, f32, f32, f32)| {
-            (b.6, b.7, b.8) == (0.42, 0.44, 0.46)
-        };
-        // a wall across the full interior depth on the back (+x) side...
-        assert!(boxes.iter().any(|b| steel(b) && b.0 == 84.0 && b.5 >= 20.0));
-        // ...and on both sides, so the -x face is the only opening
-        assert!(boxes.iter().filter(|b| steel(b) && b.4 >= 10.0).count() >= 3);
-        // the lintel leaves the doorway open below y=8
-        let lintel = boxes.iter().find(|b| steel(b) && b.0 == 56.0).unwrap();
-        assert!(lintel.2 >= 8.0, "lintel blocks the doorway: {lintel:?}");
-        // no steel wall spans the front face at floor level
-        assert!(!boxes
-            .iter()
-            .any(|b| steel(b) && b.0 < 60.0 && b.2 < 4.0 && b.5 >= 10.0));
-    }
-
-    #[test]
-    fn every_box_fits_under_u16_and_above_ground() {
-        for b in bardwell_hangar_boxes() {
-            let (_, _, lift, w, h, d, _, _, _) = *b;
-            assert!(lift >= -0.01 && w > 0.0 && h > 0.0 && d > 0.0, "bad box {b:?}");
-            assert!(lift + h < 100.0, "box too tall: {b:?}");
-        }
-    }
-}
-
-#[cfg(test)]
-mod facades216_tests {
-    use super::*;
-
-    fn block() -> Vec<Landmark> {
-        let stucco = Color::new(0.82, 0.78, 0.70, 1.0);
-        vec![
-            (Vec3::new(30.0, 9.0, -100.0), Vec3::new(16.0, 20.0, 12.0), stucco),
-            (Vec3::new(30.0, 9.0, -900.0), Vec3::new(16.0, 20.0, 12.0), stucco),
-        ]
-    }
-
-    #[test]
-    fn near_buildings_get_framed_windows_far_ones_do_not() {
-        let lm = block();
-        let cam = Vec3::new(0.0, 5.0, -100.0);
-        let day = build_facades(&lm, 1.0, cam, false, [0.4, 0.6, 0.8]);
-        let n: usize = day.iter().map(|m| m.vertices.len()).sum();
-        assert!(n > 0);
-        assert!(day.iter().all(|m| m.vertices.len() <= 16_000));
-        // nothing lands on the far block
-        assert!(day.iter().flat_map(|m| &m.vertices).all(|v| v.position.z > -500.0));
-        // frames stand proud of the facade facing the camera (-x face)
-        let face = 30.0 - 8.0;
-        assert!(day.iter().flat_map(|m| &m.vertices).any(|v| v.position.x < face - 0.2));
-        assert!(day.iter().flat_map(|m| &m.vertices).all(|v| v.position.x <= face + 0.01));
-        // day glass is not emissive: nothing brighter than the frame tint
-        assert!(day.iter().flat_map(|m| &m.vertices).all(|v| v.color[0] < 255 || v.color[1] < 255));
-    }
-
-    #[test]
-    fn night_windows_have_mixed_life() {
-        let lm = block();
-        let cam = Vec3::new(0.0, 5.0, -100.0);
-        let night = build_facades(&lm, 2.0, cam, true, [0.02, 0.03, 0.08]);
-        let cols: Vec<[u8; 4]> = night.iter().flat_map(|m| m.vertices.iter().map(|v| v.color)).collect();
-        assert!(cols.iter().any(|c| c[0] == 255 && c[2] < 200), "warm lit rooms");
-        assert!(cols.iter().any(|c| c[0] < 15 && c[1] < 15 && c[2] < 25), "dark glass or figures");
-    }
-
-    #[test]
-    fn roofs_get_parapets_unless_covered() {
-        let lm = block();
-        let r = build_roofs(&lm, 1.0, false);
-        let top = 19.0;
-        assert!(r.iter().flat_map(|m| &m.vertices).any(|v| (v.position.y - (top + 0.9)).abs() < 0.01));
-        let mut covered = lm.clone();
-        covered.push((Vec3::new(30.0, 20.5, -100.0), Vec3::new(14.4, 3.0, 10.8), Color::new(0.3, 0.33, 0.4, 1.0)));
-        covered.push((Vec3::new(30.0, 20.5, -900.0), Vec3::new(14.4, 3.0, 10.8), Color::new(0.3, 0.33, 0.4, 1.0)));
-        assert!(roof_covered(&covered[0], &covered));
-        assert!(build_roofs(&covered, 1.0, false).iter().all(|m| m.vertices.is_empty()));
-    }
-
-    #[test]
-    fn window_rows_follow_glass_bands() {
-        let mut lm = block();
-        let glass = Color::new(0.16, 0.20, 0.26, 1.0);
-        for k in 0..3 {
-            lm.push((Vec3::new(30.0, 4.0 + k as f32 * 3.4, -100.0), Vec3::new(16.2, 1.1, 6.6), glass));
-        }
-        let (rows, gh) = window_rows(&lm[0], &lm);
-        assert_eq!(rows.len(), 3);
-        assert!((rows[1] - 7.4).abs() < 1e-4 && gh < 0.6);
-        let (rows, _) = window_rows(&lm[1], &lm);
-        assert!(rows.len() >= 5);
-    }
-}
-
-#[cfg(test)]
 mod trees215_tests {
     use super::*;
 
@@ -24807,8 +23881,8 @@ mod trees215_tests {
         // the age scale spans sapling to overgrown and radii follow it
         assert_eq!(age_scale(0.05), 0.5);
         assert_eq!(age_scale(0.95), 1.3);
-        let mut pal = palette_for("AlpineRide");
-        pal.seed = course_seed("AlpineRide", "x");
+        let mut pal = palette_for("Fjordland");
+        pal.seed = course_seed("Fjordland", "x");
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
         let pines: Vec<&Obstacle> = obs.iter().filter(|o| o.sp == Species::Pine).collect();
@@ -24816,7 +23890,7 @@ mod trees215_tests {
         let big = pines.iter().filter(|o| o.r > 2.3).count();
         assert!(small > 5 && big > 5, "mixed ages: {small} small, {big} big");
         // no world is a monoculture, and snags stay sparse
-        for (w, k) in [("AlpineRide", WorldKind::Alpine), ("Paris", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("QuarryValley", WorldKind::Industrial), ("Bardwell", WorldKind::Rural)] {
+        for (w, k) in [("Fjordland", WorldKind::Alpine), ("ChinaRace", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("IronMine", WorldKind::Industrial), ("SanCarlo", WorldKind::Rural)] {
             let sp = obstacle_profile(w, k).tree_sp;
             let first = sp[0];
             assert!(sp.iter().any(|s| *s != first), "{w} monoculture");
@@ -24827,7 +23901,7 @@ mod trees215_tests {
 
     #[test]
     fn tree_shapes_vary_and_stay_inside_the_collision_height() {
-        let pal = palette_for("AlpineRide");
+        let pal = palette_for("Fjordland");
         for sp in [Species::Broadleaf, Species::Pine, Species::Palm, Species::DeadTree] {
             let mut shapes = std::collections::HashSet::new();
             for i in 0..40 {
@@ -24857,7 +23931,7 @@ mod forges217_tests {
     #[test]
     fn forges_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("Forges");
-        for w in ["QuarryValley", "CementFactory", "IronMine", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["CementFactory", "IronMine", "MegaBando", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "Forges shares a palette with {w}");
         }
@@ -24953,7 +24027,7 @@ mod ironmine217_tests {
     #[test]
     fn ironmine_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("IronMine");
-        for w in ["QuarryValley", "Forges", "CementFactory", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "CementFactory", "MegaBando", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "IronMine shares a palette with {w}");
         }
@@ -24993,12 +24067,12 @@ mod amb105_tests {
     #[test]
     fn amb_family_maps_every_world_to_its_own_bed() {
         assert_eq!(amb_family("SanCarlo"), AmbFamily::Harbour);
-        assert_eq!(amb_family("Paris"), AmbFamily::City);
+        assert_eq!(amb_family(places::PARIS), AmbFamily::City);
         assert_eq!(amb_family("WinterMood"), AmbFamily::Alpine);
         assert_eq!(amb_family("DesertLostTemple"), AmbFamily::Desert);
         assert_eq!(amb_family("Stadium"), AmbFamily::Stadium);
-        assert_eq!(amb_family("Bardwell"), AmbFamily::Rural);
-        assert_eq!(amb_family("QuarryValley"), AmbFamily::Plant);
+        assert_eq!(amb_family("Alizol"), AmbFamily::Rural);
+        assert_eq!(amb_family(places::QUARRY), AmbFamily::Plant);
     }
 
     #[test]
@@ -25035,7 +24109,7 @@ mod cement217_tests {
     #[test]
     fn cement_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("CementFactory");
-        for w in ["QuarryValley", "Forges", "IronMine", "MegaBando", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "IronMine", "MegaBando", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "CementFactory shares a palette with {w}");
         }
@@ -25102,9 +24176,9 @@ mod furn41_tests {
 
     #[test]
     fn furniture_sits_outside_the_keep_clear_band() {
-        let pal = palette_for("QuarryValley");
+        let pal = palette_for("CementFactory");
         let terr = Terrain { h: vec![0.0; 161 * 161] };
-        let gates = build_gates(pal.seed, true, &pal.course);
+        let gates = build_gates(pal.seed, &pal.course);
         let furns = build_furniture(&gates, &pal, &terr, &[]);
         assert!(furns.len() >= 3, "every other gate carries a piece");
         let clear = obstacle_profile(&pal.world, pal.kind).clear;
@@ -25126,7 +24200,7 @@ mod megabando217_tests {
     #[test]
     fn megabando_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("MegaBando");
-        for w in ["QuarryValley", "Forges", "CementFactory", "IronMine", "Rudersdorf", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "CementFactory", "IronMine", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "MegaBando shares a palette with {w}");
         }
@@ -25286,9 +24360,9 @@ mod all_worlds_identity_tests {
     }
 
     #[test]
-    fn all_22_worlds_have_unique_palettes_and_landmarks() {
+    fn all_worlds_have_unique_palettes_and_landmarks() {
         let ws = worlds();
-        assert_eq!(ws.len(), 26);
+        assert_eq!(ws.len(), 24);
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         for (i, w) in ws.iter().enumerate() {
             let p = palette_for(&w.world);
@@ -25313,16 +24387,10 @@ mod all_worlds_identity_tests {
     fn upgraded_world_dressings_keep_race_line_clear() {
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         let upgraded = [
-            "Festival",
             "SpecialBeef",
             "Alizol",
-            "Rudersdorf",
-            "OderTwins",
-            "61RA",
             "Stadium",
-            "Bardwell",
             "ChinaRace",
-            "Luminy",
         ];
         for w in upgraded {
             let mut pal = palette_for(w);
@@ -25336,16 +24404,10 @@ mod all_worlds_identity_tests {
                 o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(bw, h, d), col));
             };
             match w {
-                "Festival" => festival_dressing(&mut dressing, &put, pal.course.corridor),
                 "SpecialBeef" => specialbeef_dressing(&mut dressing, &put, pal.course.corridor),
                 "Alizol" => alizol_dressing(&mut dressing, &put, pal.course.corridor),
-                "Rudersdorf" => rudersdorf_dressing(&mut dressing, &put, pal.course.corridor),
-                "OderTwins" => odertwins_dressing(&mut dressing, &put, pal.course.corridor),
-                "61RA" => s61ra_dressing(&mut dressing, &put, pal.course.corridor),
                 "Stadium" => stadium_dressing(&mut dressing, &put, pal.course.corridor),
-                "Bardwell" => bardwell_dressing(&mut dressing, &put, pal.course.corridor),
                 "ChinaRace" => chinarace_dressing(&mut dressing, &put, pal.course.corridor),
-                "Luminy" => luminy_dressing(&mut dressing, &put, pal.course.corridor),
                 _ => unreachable!(),
             }
             for l in &dressing {
@@ -25363,15 +24425,11 @@ mod all_worlds_identity_tests {
     }
 
     #[test]
-    fn original_8_worlds_dressing_keeps_race_line_clear() {
+    fn original_worlds_dressing_keeps_race_line_clear() {
         for w in [
-            "QuarryValley",
-            "AlpineRide",
             "DesertLostTemple",
             "WinterMood",
             "SanCarlo",
-            "Paris",
-            "Disney",
             "Fjordland",
         ] {
             let mut pal = palette_for(w);
@@ -25399,17 +24457,15 @@ mod all_worlds_identity_tests {
 
     #[test]
     fn gate_polylines_load_from_data_files() {
-        let qv = load_gates_from_file("QuarryValley", "QuarryMaster", true);
-        assert!(qv.as_ref().is_some_and(|g| g.len() >= 26), "QuarryMaster >= 26 gates");
-        let paris = load_gates_from_file("Paris", "eiffelDive", false);
-        assert!(paris.as_ref().is_some_and(|g| !g.is_empty()), "Paris eiffelDive gates");
-        assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse", false).is_none());
+        let sc = load_gates_from_file("SanCarlo", "BeachSlalom");
+        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "SanCarlo BeachSlalom gates");
+        assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse").is_none());
     }
 
     #[test]
-    fn real_maps_all_21_tryp_worlds_load_terrain_landmarks_and_courses() {
+    fn real_maps_load_terrain_landmarks_and_courses() {
         let ws = worlds();
-        assert_eq!(ws.len(), 26);
+        assert_eq!(ws.len(), 24);
         let mut real_count = 0usize;
         let mut real_ue5_gate_courses = 0usize;
         for w in &ws {
@@ -25446,7 +24502,6 @@ mod all_worlds_identity_tests {
                     &w.world,
                     &c,
                     course_seed(&w.world, &c),
-                    w.world == "QuarryValley" && c == "QuarryMaster",
                     &pal.course,
                 );
                 assert!(!gs.is_empty(), "{}/{} empty gates", w.world, c);
@@ -25480,8 +24535,9 @@ mod all_worlds_identity_tests {
                 real_ue5_gate_courses += 1;
             }
         }
-        assert_eq!(real_count, 21);
-        assert!(real_ue5_gate_courses >= 15);
+        // (one less with every map that is made anew)
+        assert_eq!(real_count, 11);
+        assert!(real_ue5_gate_courses >= 5);
     }
 
     #[test]
@@ -25823,12 +24879,12 @@ mod all_worlds_identity_tests {
 
     #[test]
     fn time_of_day_presets_adjust_sun_and_atmosphere() {
-        let noon = palette_for("QuarryValley");
-        let mut sunset = palette_for("QuarryValley");
+        let noon = palette_for("CementFactory");
+        let mut sunset = palette_for("CementFactory");
         apply_time_of_day(&mut sunset, 4);
         assert!(sunset.sun.y < noon.sun.y, "sunset sun should be lower than noon");
         assert!(sunset.sun_col[0] > sunset.sun_col[2], "sunset sun should be warm orange-red");
-        let mut night = palette_for("QuarryValley");
+        let mut night = palette_for("CementFactory");
         apply_time_of_day(&mut night, 5);
         assert!(night.sky[2] < 0.15, "night sky should be dark");
     }
@@ -25876,18 +24932,6 @@ mod all_worlds_identity_tests {
     }
 
     #[test]
-    fn update_progress_scales_monotonically_and_bounds_cleanly() {
-        let p0 = build_progress_from_crates(0);
-        let p5 = build_progress_from_crates(5);
-        let p50 = build_progress_from_crates(50);
-        assert!(p0 < p5 && p5 < p50 && p50 <= 0.94);
-        let st = UpdateState::default();
-        assert!(!st.is_busy());
-        let busy = UpdateState { phase: UpdatePhase::Building, ..Default::default() };
-        assert!(busy.is_busy());
-    }
-
-    #[test]
     fn all_real_maps_pad_sits_on_ground_inside_bounds_with_full_signal() {
         let ws = worlds();
         assert!(!ws.is_empty());
@@ -25928,7 +24972,7 @@ mod fjordgates229_tests {
     fn fjordland_gates_ride_the_island_dome() {
         let mut pal = palette_for("Fjordland");
         pal.seed = course_seed("Fjordland", "FREESTYLE");
-        let flat = build_gates(pal.seed, false, &pal.course);
+        let flat = build_gates(pal.seed, &pal.course);
         for g in &flat {
             let lift = island_dome("Fjordland", g.c.x, g.c.z);
             // the dome is what buried them: tens of metres along the course,
@@ -25937,7 +24981,7 @@ mod fjordgates229_tests {
         }
         assert!(flat.iter().filter(|g| g.c.y < island_dome("Fjordland", g.c.x, g.c.z)).count() > flat.len() / 2);
         // every other world is untouched
-        for w in ["QuarryValley", "AlpineRide", "SanCarlo", "WinterMood"] {
+        for w in ["SanCarlo", "WinterMood"] {
             assert_eq!(island_dome(w, 0.0, -430.0), 0.0, "{w}");
         }
         // the dome peaks over the course centre and fades to the sea
@@ -26031,11 +25075,16 @@ mod realism_collision_rt_tests {
     }
 
     #[test]
-    fn orig_prop_wav_decode_and_continuous_rpm_pitch() {
-        let prop_bytes = std::fs::read("assets/orig/prop_5p4k.wav").expect("orig prop_5p4k.wav");
-        let (sr, mono) = decode_wav_mono(&prop_bytes).expect("valid orig prop_5p4k.wav");
-        assert_eq!(sr, 44100);
-        assert!(mono.len() > 100_000 && mono.iter().all(|s| s.is_finite()));
+    fn rotor_wav_decode_and_continuous_rpm_pitch() {
+        for name in ["rotor", "motor", "rotor_big", "motor_big"] {
+            let bytes = std::fs::read(format!("assets/audio/{name}.wav")).expect(name);
+            let (sr, mono) = decode_wav_mono(&bytes).expect(name);
+            assert_eq!(sr, 44100);
+            assert!(mono.len() > 100_000 && mono.iter().all(|s| s.is_finite()));
+        }
+        // whoops to 5 inch, 7 inch and X-class, planes
+        let sets: Vec<usize> = (0..DRONE_SPECS.len()).map(motor_set).collect();
+        assert_eq!(sets, [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1]);
 
         let (p_idle, g_idle, e_idle, eg_idle) = prop_rpm_pitch_and_gains(0.07, 1.0, false, 0.0);
         let (p_full, g_full, e_full, eg_full) = prop_rpm_pitch_and_gains(1.0, 1.0, false, 0.0);
@@ -26052,8 +25101,9 @@ mod realism_collision_rt_tests {
         assert_eq!(pb.restart, -1);
         assert_eq!(pb.repair, -1);
         let rows0 = pad_bind_rows(&pb, None);
-        assert_eq!(rows0.len(), 12);
+        assert_eq!(rows0.len(), 13);
         assert!(rows0[11].contains("BTN 5"), "{}", rows0[11]);
+        assert!(rows0[12].starts_with("BACK TO START") && rows0[12].contains("BTN 4"), "{}", rows0[12]);
         assert!(rows0[6].starts_with("ARM / DISARM"), "{}", rows0[6]);
         assert!(rows0[0].contains("NONE"));
 
@@ -26106,11 +25156,6 @@ mod realism_collision_rt_tests {
             50.0,
         );
         assert!(hit.is_some_and(|t| (t - 8.0).abs() < 1e-3), "hit={hit:?}");
-
-        assert_eq!(classify_building_mat(Vec3::new(10.0, 0.5, 10.0), Color::new(0.4, 0.4, 0.4, 1.0), "Paris"), 0);
-        assert_eq!(classify_building_mat(Vec3::new(8.0, 12.0, 8.0), Color::new(0.62, 0.32, 0.22, 1.0), "Rudersdorf"), 1);
-        assert_eq!(classify_building_mat(Vec3::new(3.0, 3.0, 12.0), Color::new(0.8, 0.2, 0.2, 1.0), "Forges"), 2);
-        assert_eq!(classify_building_mat(Vec3::new(12.0, 20.0, 12.0), Color::new(0.75, 0.74, 0.72, 1.0), "Paris"), 3);
 
         // Migrate v2 options.json missing `rt` field -> defaults to MEDIUM (2)
         let mut v = serde_json::json!({
@@ -26196,7 +25241,7 @@ mod realism_collision_rt_tests {
 
     #[test]
     fn expanded_real_map_bounds_cover_small_chunks_and_nearby_props() {
-        for world in ["Disney", "Forges", "Paris", "OderTwins", "Bardwell", "QuarryValley", "WinterMood"] {
+        for world in ["Forges", "ChinaRace", "WinterMood"] {
             let rm = real_map_for(world).unwrap();
             let (ox, oz, sx, sz) = real_map_world_bounds(&rm);
             assert!(sx >= 2400.0 && sz >= 2400.0, "{world}: {sx}x{sz} too small");
@@ -26209,14 +25254,14 @@ mod realism_collision_rt_tests {
     fn outer_world_lods_populate_outside_core_and_stay_clear_of_gates() {
         set_active_map_bounds(-1200.0, -1630.0, 2400.0, 2400.0);
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["QuarryValley", "Disney", "AlpineRide", "DesertLostTemple", "Paris"] {
+        for world in ["DesertLostTemple", "ChinaRace"] {
             let pal = palette_for(world);
             let gates = vec![Gate { c: Vec3::new(0.0, 2.0, -60.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
-            let ol = build_outer_world_lods(&t, &pal, &gates, &[], Vec3::ZERO, false);
-            let mid_v: usize = ol.mid.iter().flatten().map(|m| m.vertices.len()).sum();
-            let far_v: usize = ol.far.iter().flatten().map(|m| m.vertices.len()).sum();
+            let ol = build_outer_world_lods(&t, &pal, &gates, &[], Vec3::ZERO);
+            let mid_v: usize = ol.mid.iter().flat_map(|b| b.meshes()).map(|m| m.vertices.len()).sum();
+            let far_v: usize = ol.far.iter().flat_map(|b| b.meshes()).map(|m| m.vertices.len()).sum();
             assert!(mid_v > 100 && far_v > 100, "{world}: expected populated outer LODs, got mid={mid_v} far={far_v}");
-            for m in ol.mid.iter().chain(ol.far.iter()).flatten() {
+            for m in ol.mid.iter().chain(ol.far.iter()).flat_map(|b| b.meshes()) {
                 for v in &m.vertices {
                     let near_gate = (v.position.x - 0.0).abs() < 60.0 && (v.position.z + 60.0).abs() < 60.0;
                     assert!(!near_gate, "{world}: outer LOD leaked near gate at {:?}", v.position);
@@ -26248,18 +25293,15 @@ mod realism_collision_rt_tests {
 mod landmark_sets217_tests {
     use super::*;
 
-    /// The nine worlds #217 revamps must not share a landmark set:
+    /// The worlds #217 revamps must not share a landmark set:
     /// same recipe would show up as identical geometry lists.
     #[test]
-    fn the_nine_217_worlds_do_not_share_a_landmark_set() {
+    fn the_217_worlds_do_not_share_a_landmark_set() {
         let names = [
-            "QuarryValley",
             "Forges",
             "CementFactory",
             "IronMine",
             "MegaBando",
-            "Rudersdorf",
-            "AlpineRide",
             "WinterMood",
             "Fjordland",
         ];

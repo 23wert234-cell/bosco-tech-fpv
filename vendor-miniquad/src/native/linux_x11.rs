@@ -3,6 +3,7 @@
 mod clipboard;
 mod drag_n_drop;
 mod glx;
+mod randr;
 mod keycodes;
 pub mod libx11;
 mod libx11_ex;
@@ -440,6 +441,20 @@ impl X11Display {
     }
 }
 
+/// How often the screen under the window refreshes.
+fn screen_rate(dpy: *mut Display, root: Window) -> Box<dyn Fn() -> Option<f32>> {
+    let randr = randr::Randr::load(dpy);
+    Box::new(move || {
+        let at = {
+            let d = crate::native_display().lock().unwrap();
+            // (left of or above the first screen it is a negative number)
+            let (x, y) = d.screen_position;
+            (x as i32 as i64, y as i32 as i64, d.screen_width as i64, d.screen_height as i64)
+        };
+        randr.as_ref()?.hz(dpy, root, at)
+    })
+}
+
 unsafe fn glx_main_loop<F>(
     mut display: X11Display,
     conf: &crate::conf::Conf,
@@ -494,6 +509,7 @@ where
         display.set_fullscreen(display.window, true);
     }
 
+    crate::pace::offer(glx.interval_setter(display.display, glx_window), screen_rate(display.display, display.root));
     let threaded = conf.platform.render_thread;
     if threaded {
         let (dpy, bind, swap) = (display.display, glx.libgl.glxMakeCurrent.unwrap(), glx.libgl.glxSwapBuffers.unwrap());
@@ -629,6 +645,8 @@ where
 
     (display.libx11.XFlush)(display.display);
 
+    let interval = egl_lib.eglSwapInterval;
+    crate::pace::offer(Box::new(move |n| interval(egl_display, n) != 0), screen_rate(display.display, display.root));
     let threaded = conf.platform.render_thread;
     let (bind, swap) = (egl_lib.eglMakeCurrent, egl_lib.eglSwapBuffers);
     if threaded {
@@ -687,6 +705,35 @@ where
     (display.libx11.XCloseDisplay)(display.display);
 
     Ok(())
+}
+
+/// Does everything `run` does with GLX up to a current context, without
+/// showing a window, and returns GL_VENDOR and GL_RENDERER. `opened` is called
+/// when there is an X server. May panic or be ended by Xlib where `run` would,
+/// so it is meant for a process of its own.
+pub fn probe(conf: &crate::conf::Conf, opened: impl FnOnce()) -> Option<(String, String)> {
+    unsafe {
+        let mut libx11 = LibX11::try_load().ok()?;
+        (libx11.XInitThreads)();
+        let dpy = (libx11.XOpenDisplay)(std::ptr::null());
+        if dpy.is_null() {
+            return None;
+        }
+        opened();
+        let screen = (*(dpy as _XPrivDisplay)).default_screen;
+        let root = (*(*(dpy as _XPrivDisplay)).screens.offset(screen as isize)).root;
+        libx11.load_extensions(dpy);
+        let mut glx = glx::Glx::init(&mut libx11, dpy, screen, conf).ok()?;
+        let window = libx11.create_window(root, dpy, glx.visual, glx.depth, conf);
+        let (context, glx_window) = glx.create_context(dpy, window);
+        glx.make_current(dpy, glx_window, context);
+        gl::load_gl_funcs(|proc| glx.libgl.get_procaddr(proc));
+        let text = |name| {
+            let s = gl::glGetString(name);
+            (!s.is_null()).then(|| std::ffi::CStr::from_ptr(s as *const _).to_string_lossy().into_owned())
+        };
+        Some((text(gl::GL_VENDOR)?, text(gl::GL_RENDERER)?))
+    }
 }
 
 pub fn run<F>(conf: &crate::conf::Conf, f: &mut Option<F>) -> Result<(), X11Error>

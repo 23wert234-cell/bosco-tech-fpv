@@ -5,13 +5,21 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+#[cfg(test)]
+#[path = "../server/src/maps.rs"]
+pub mod maps;
 #[allow(dead_code)]
 #[path = "../server/src/room.rs"]
 pub mod room;
 #[allow(dead_code)]
+#[path = "../server/src/solid.rs"]
+pub mod solid;
+#[allow(dead_code)]
 #[path = "../server/src/votes.rs"]
 mod votes;
-pub use votes::MAPS;
+pub use votes::{allowed, name_now, name_shown, MAPS};
+#[cfg(test)]
+pub use votes::{PEACEFUL, REMADE};
 use room::{Out, World};
 
 const MODE: u8 = 3;

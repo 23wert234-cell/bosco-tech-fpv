@@ -4,12 +4,18 @@
 //! The game includes this file too, for its offline Dogfight: hence the paths.
 #[path = "room/bots.rs"]
 mod bots;
+#[path = "room/checks.rs"]
+pub mod checks;
 #[path = "room/dogfight.rs"]
 mod dogfight;
+#[path = "envelope.rs"]
+pub mod envelope;
 #[path = "room/legacy.rs"]
 mod legacy;
 
+use super::proto;
 use super::proto::*;
+use super::solid::{self, Solid};
 use super::votes::{needed_votes, VoteState};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{Shutdown, TcpStream};
@@ -182,6 +188,8 @@ struct Player {
     /// a bot, and its level
     bot: Option<u8>,
     caps: u8,
+    motion: envelope::Motion,
+    told_faults: [u32; envelope::FAULTS.len()],
 }
 
 impl Player {
@@ -207,6 +215,8 @@ impl Player {
             fight: dogfight::Fight::new(now, 0),
             bot: None,
             caps: 0,
+            motion: envelope::Motion::default(),
+            told_faults: Default::default(),
         }
     }
 }
@@ -249,6 +259,7 @@ pub struct Room {
     told_vitals: Vec<(u16, u8, u8)>,
     alone: Option<u32>,
     bots: bots::Bots,
+    checks: checks::Checks,
 }
 
 impl Room {
@@ -257,7 +268,7 @@ impl Room {
             mode,
             epoch: 1,
             since: 0,
-            vote: VoteState::new(seed.wrapping_add(mode as u64 * 7919)),
+            vote: VoteState::new(seed.wrapping_add(mode as u64 * 7919), mode),
             players: BTreeMap::new(),
             seats: Vec::new(),
             round: 0,
@@ -273,6 +284,7 @@ impl Room {
             told_vitals: Vec::new(),
             alone: None,
             bots: bots::Bots::new(seed),
+            checks: checks::Checks::default(),
         }
     }
 
@@ -362,6 +374,7 @@ impl Room {
         for p in self.players.values_mut() {
             (p.state, p.fresh, p.down, p.score) = (None, false, None, Score::default());
             p.fight = dogfight::Fight::new(now, p.fight.gun);
+            p.motion.forget();
         }
         self.equip_all();
         self.all(&self.map_msg());
@@ -389,8 +402,11 @@ impl Room {
     fn tick(&mut self, now: u32, tick: u32) {
         self.drop_old(now);
         if self.players.is_empty() {
+            self.forget_solid();
             return;
         }
+        self.load_solid();
+        self.log_checks(now);
         let list: Vec<(u16, State)> = self
             .players
             .iter_mut()
@@ -493,6 +509,10 @@ impl Room {
         if !p.b_state.take(now, 60.0, 30.0) || s.epoch != self.epoch {
             return;
         }
+        p.motion.note(s);
+        // also those that are too late for the others: one may tell of a crash
+        self.check_state(id, &s, now);
+        let Some(p) = self.players.get_mut(&id) else { return };
         let late = since(now, s.t);
         if !(-100..=1000).contains(&late) {
             s.t = now;
@@ -549,6 +569,10 @@ impl Room {
         if self.mode != 2 || !near || !p.b_blast.take(now, 1.0, 2.0) {
             return;
         }
+        // everybody shall see the same holes, but it hits nothing
+        let is_dud = self.is_dud(id, pos, now);
+        let mask = if is_dud && mask != MASK_UNKNOWN { 0 } else { mask };
+        let Some(p) = self.players.get_mut(&id) else { return };
         p.down = Some(now);
         let old_id = legacy::old_id(id, p);
         let mut points = 0;
@@ -567,7 +591,7 @@ impl Room {
             o.out.push(DATA, m.clone());
         }
         let mut victims = Vec::new();
-        for (&vid, v) in self.players.iter_mut().filter(|p| *p.0 != id) {
+        for (&vid, v) in self.players.iter_mut().filter(|p| *p.0 != id && !is_dud) {
             let Some(s) = v.state else { continue };
             // where it is by now
             let dt = since(now, s.t).clamp(0, 250) as f32 / 1000.0;
@@ -739,7 +763,8 @@ impl World {
 impl Room {
     fn leave(&mut self, id: u16, now: u32) {
         self.fight_left(id, now);
-        let Some(p) = self.players.remove(&id) else { return };
+        let Some(mut p) = self.players.remove(&id) else { return };
+        Self::log_one(self.mode, id, &mut p);
         self.vote.votes.remove(&id);
         if p.key != 0 {
             self.seats.push(Seat { key: p.key, id, score: p.score, left: now, round: self.round, epoch: self.epoch });

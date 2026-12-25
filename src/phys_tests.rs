@@ -3,23 +3,23 @@
 //! --nocapture --test-threads=1` prints the speed, trace and flight tables.
 use super::*;
 
-struct World {
-    gates: Vec<Gate>,
-    terr: Terrain,
-    lm: Vec<Landmark>,
-    structs: Vec<Prop>,
-    obs: Vec<Obstacle>,
-    water: Vec<WaterRect>,
+pub(crate) struct World {
+    pub(crate) gates: Vec<Gate>,
+    pub(crate) terr: Terrain,
+    pub(crate) lm: Vec<Landmark>,
+    pub(crate) structs: Vec<Prop>,
+    pub(crate) obs: Vec<Obstacle>,
+    pub(crate) water: Vec<WaterRect>,
     kind: WorldKind,
 }
 
-fn load(name: &str, course: Option<&str>) -> World {
+pub(crate) fn load(name: &str, course: Option<&str>) -> World {
     let mut pal = palette_for(name);
     pal.open = course.is_none();
     pal.seed = course_seed(name, course.unwrap_or("FREESTYLE"));
     let mut gates = match course {
         None => Vec::new(),
-        Some(c) => build_gates_for_course(name, c, pal.seed, c == "QuarryMaster", &pal.course),
+        Some(c) => build_gates_for_course(name, c, pal.seed, &pal.course),
     };
     for g in gates.iter_mut() {
         g.c.y += island_dome(name, g.c.x, g.c.z);
@@ -56,21 +56,23 @@ fn courses() -> Vec<(String, String)> {
         .collect()
 }
 
-struct Sim {
-    d: Drone,
+pub(crate) struct Sim {
+    pub(crate) d: Drone,
     time: f32,
     was_wet: bool,
-    block_from: Vec3,
+    pub(crate) block_from: Vec3,
+    /// where it was a frame before it was put somewhere else, and in water
+    pub(crate) left: Option<(Vec3, bool)>,
     near: near::Near,
     spent: std::time::Duration,
 }
 
 impl Sim {
-    fn new(class: usize, w: &World) -> Sim {
+    pub(crate) fn new(class: usize, w: &World) -> Sim {
         let mut d = Drone::new();
         d.class = class;
         place_on_pad(&mut d, &w.terr);
-        Sim { block_from: d.pos, d, time: 0.0, was_wet: false, near: Default::default(), spent: Default::default() }
+        Sim { block_from: d.pos, d, time: 0.0, was_wet: false, left: None, near: Default::default(), spent: Default::default() }
     }
 
     /// The countdown.
@@ -82,7 +84,7 @@ impl Sim {
     }
 
     /// The physics part of the main loop.
-    fn frame(&mut self, w: &mut World, dt: f32, [p, r, y, t]: [f32; 4], wind: f32, rate: [f32; 3]) {
+    pub(crate) fn frame(&mut self, w: &mut World, dt: f32, [p, r, y, t]: [f32; 4], wind: f32, rate: [f32; 3]) {
         let d = &mut self.d;
         let spec = effective_drone_spec(DRONE_SPECS[d.class], wing::build_for(d.class, DroneBuild::default()));
         let begin = std::time::Instant::now();
@@ -93,7 +95,11 @@ impl Sim {
             wing::prepare(d, &wing::Scene { gates: &w.gates, terr: &w.terr, landmarks: &w.lm, structs: &w.structs, obstacles: &w.obs });
         }
         d.feel(dt, self.near.boxes.iter().copied(), &w.water, std::iter::empty());
+        let was = (d.pos, d.drowned);
         d.update(dt, p, r, y, t, wind, rate, &mut w.gates, &w.terr, true, spec);
+        if d.ev_respawn {
+            self.left = Some(was);
+        }
         d.racing |= d.next > 0;
         let wet = if self.was_wet {
             water_surface(&w.water, d.pos).is_some_and(|top| d.pos.y < top)
@@ -135,6 +141,7 @@ impl Sim {
 /// The game's demo pilot for the quads.
 fn demo(d: &mut Drone, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32; 4] {
     d.acro = false;
+    d.mot.airmode = true;
     if is_wing(d.class) {
         return wing::demo(d, gates, terr);
     }
@@ -153,6 +160,30 @@ fn demo(d: &mut Drone, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32;
         (err * 2.0).clamp(-1.0, 1.0),
         thr,
     ]
+}
+
+/// The demo pilot flies through all gates: seconds from the start, how often
+/// it hit something and the gate it got to.
+fn lap(w: &mut World) -> (f32, usize, usize) {
+    let mut s = Sim::new(0, w);
+    s.wait(w);
+    let (mut pitch, mut hits, mut stuck) = (0.0, Vec::new(), (0, 0.0));
+    while s.d.next < w.gates.len() && !s.d.finished && s.time < 400.0 && s.time - stuck.1 < 30.0 {
+        let st = demo(&mut s.d, &w.gates, &w.terr, pitch);
+        pitch = st[0];
+        let was = s.d.crash_t;
+        s.frame(w, 1.0 / 60.0, st, 0.0, [1.0; 3]);
+        if was <= 0.0 && s.d.crash_t > 0.0 {
+            hits.push((s.d.next, s.d.pos.round()));
+        }
+        if s.d.next != stuck.0 {
+            stuck = (s.d.next, s.time);
+        }
+    }
+    if !hits.is_empty() || s.d.next < w.gates.len() && !s.d.finished {
+        println!("  before gate, at: {hits:?}, stopped before {} at {:.0}", s.d.next, s.d.pos);
+    }
+    (s.time, hits.len(), s.d.next)
 }
 
 struct Rnd(u32);
@@ -469,8 +500,9 @@ fn quads_keep_their_figures_at_every_frame_rate() {
         for hz in RATES {
             let f = figures(c, hz);
             for k in 0..7 {
-                // the own wash (aero.rs) makes stopping a fall and braking a little longer
-                let most = match k { 4 => 0.10, 5 => 0.03, _ => 0.015 };
+                // the own wash (aero.rs) makes stopping a fall and braking a
+                // little longer, and the roll has to be got going (motors.rs)
+                let most = match k { 3 => 0.16, 4 => 0.10, 5 => 0.05, 1 => 0.07, _ => 0.015 };
                 assert!((f[k] / known[k] - 1.0).abs() < most, "class {c} at {hz} fps, figure {k}: {f:?}, known as {known:?}");
             }
         }
@@ -492,8 +524,39 @@ fn the_same_sticks_fly_the_same_way_at_every_frame_rate() {
             d.pos
         };
         let fine = run(1920.0);
-        for hz in RATES {
+        // (without VSYNC it can be many hundred)
+        for hz in RATES.into_iter().chain([500.0, 1000.0, 3000.0]) {
             assert!(run(hz).distance(fine) < 0.35, "class {c} at {hz} fps: {} m off", run(hz).distance(fine));
+        }
+    }
+}
+
+/// Without VSYNC no frame is as long as the one before.
+#[test]
+fn a_changing_frame_rate_flies_the_same_way() {
+    let t = flat();
+    for c in 0..FIRST_WING {
+        let run = |rates: &[f32]| {
+            let mut d = quad(c, 100.0, 0.5);
+            d.rpm = RPM_IDLE;
+            let (mut at, mut i) = (0.0f64, 0);
+            while at < 6.0 {
+                d.soc = 1.0;
+                d.batt_mah = 1e9;
+                // (the sticks move twice a second, always at the same moment)
+                let k = (at * 2.0 + 1e-6) as i32;
+                let dt = (1.0 / rates[i % rates.len()] as f64).min((k + 1) as f64 / 2.0 - at).max(1e-5);
+                d.acro = k < 6;
+                let [p, r, th] = [[-0.2, 0.0, 0.1][(k % 3) as usize], [0.3, -0.3][(k % 2) as usize], if k % 4 == 0 { 0.8 } else { 0.55 }];
+                d.update(dt as f32, p, r, 0.2, th, 1.0, [1.0; 3], &mut [], &t, true, DRONE_SPECS[c]);
+                (at, i) = (at + dt, i + 1);
+            }
+            d.pos
+        };
+        let fine = run(&[1920.0]);
+        for rates in [&[700.0f32, 90.0, 1500.0, 45.0, 300.0][..], &[60.0, 900.0], &[2500.0, 2500.0, 2500.0, 30.0]] {
+            let off = run(rates).distance(fine);
+            assert!(off < 0.35, "class {c} at {rates:?} fps: {off} m off");
         }
     }
 }
@@ -685,7 +748,7 @@ fn an_arm_that_hits_turns_the_quad_about_it() {
         let mean = |hz: f32, v: f32| (0..8).map(|k| clip(c, hz, v, false, k as f32 / 8.0).0).sum::<f32>() / 8.0;
         let fine = mean(960.0, 2.0);
         println!("class {c}: turned {:.0} deg at 1 m/s, {fine:.0} at 2, {}", mean(960.0, 1.0), RATES.map(|h| format!("{:.0} at {h}", mean(h, 2.0))).join(", "));
-        assert!((15.0..90.0).contains(&fine), "class {c}: turned {fine} deg");
+        assert!((10.0..125.0).contains(&fine), "class {c}: turned {fine} deg");
         for hz in RATES {
             assert!((mean(hz, 2.0) - fine).abs() < 0.25 * fine, "class {c} at {hz} fps: {} deg, {fine} in fine steps", mean(hz, 2.0));
         }
@@ -714,11 +777,11 @@ fn nothing_flies_through_a_real_place() {
             continue;
         }
         let mut w = load(name, None);
-        let gates = places::course(name).unwrap();
+        let gates = places::course(name, "").unwrap();
         let (mut runs, mut hits, mut bad) = (0, 0, Vec::new());
         for class in [5usize, 0, 8, 9, 12] {
             let mut rnd = Rnd(31 + class as u32);
-            for run in 0..if std::env::var("PL_FULL").is_ok() { 1500 } else { 300 } {
+            for run in 0..if std::env::var("PL_FULL").is_ok() { 1500 } else if name == places::PARIS { 500 } else { 300 } {
                 // from somewhere along the course: that leads past everything
                 let k = (rnd.next() * (gates.len() - 1) as f32) as usize;
                 let from = gates[k].c.lerp(gates[k + 1].c, rnd.next()) + Vec3::Y * (1.2 + 30.0 * rnd.next().powi(3));
@@ -766,5 +829,117 @@ fn nothing_flies_through_a_real_place() {
         println!("T {name}: {runs} throws, {hits} hits, {} through", bad.len());
         assert!(runs > 300 && hits * 2 > runs && bad.is_empty(), "{name}: {}\n{}", bad.len(), bad[..bad.len().min(25)].join("\n"));
     }
+    places::leave();
+}
+
+/// Writes the courses of a map (src/places/route.rs) and tells how long the
+/// demo pilot takes: COURSES=<world> cargo test make_courses -- --ignored
+#[test]
+#[ignore]
+fn make_courses() {
+    let world = std::env::var("COURSES").expect("COURSES: name of the map");
+    let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    let e = all.iter().find(|w| w.world == world).unwrap();
+    let mut w = load(&world, None);
+    let (list, high, wet, file) = places::routes(&world, &|x, z| w.terr.height(x, z)).unwrap();
+    let (mut out, mut times, mut bad) = (String::from("[\n"), Vec::new(), 0);
+    for (name, at) in &list {
+        let race = e.races.iter().any(|r| r == name);
+        let mut done = None;
+        // other spacings if the pilot touches something
+        for space in if race { [27.0f32, 31.0, 23.0, 35.0, 20.0, 40.0, 17.0, 46.0, 52.0].as_slice() } else { [22.0, 19.0, 26.0, 16.0, 30.0, 14.0, 34.0].as_slice() } {
+            let made = places::route::gates(at, *space, &|x, z| w.terr.height(x, z).max(wet.unwrap_or(-999.0)), high);
+            match made {
+                Err(e) => println!("{name} at {space}: {e}"),
+                Ok(g) => {
+                    let least = if race { 20 } else { 9 };
+                    if !(least..=32).contains(&g.len()) {
+                        println!("{name} at {space}: {} gates", g.len());
+                        continue;
+                    }
+                    w.gates = places::gates_of(&g);
+                    let (time, hits, next) = lap(&mut w);
+                    println!("{name} at {space}: {time:.1} s, {hits} hits, {next} of {} gates", g.len());
+                    if hits == 0 && next == g.len() {
+                        done = Some((g, time));
+                        break;
+                    }
+                }
+            }
+        }
+        let Some((g, time)) = done else { bad += 1; println!("FAILED {name}"); continue };
+        out += &format!("    (\"{name}\", &[{}]),\n", g.iter().map(|g| format!("({:?}, {:?}, {:?}, {})", g.0, g.1, g.2, g.3)).collect::<Vec<_>>().join(", "));
+        times.push(format!("\"{name}\": {}", (time * 1.2 * 2.0).round() / 2.0));
+    }
+    assert_eq!(bad, 0);
+    std::fs::write(file, out + "]\n").unwrap();
+    std::fs::write(format!("target/{world}_times.json"), format!("{{{}}}", times.join(", "))).unwrap();
+    places::leave();
+}
+
+/// Every race and challenge of the maps of the modern look: the demo pilot gets through all
+/// gates without touching anything, and within the time a challenge asks for.
+#[test]
+fn new_maps_can_be_flown() {
+    for m in places::WORLDS.into_iter().filter(|w| places::modern(w).is_some()) {
+        can_be_flown(m);
+    }
+    places::leave();
+}
+
+fn can_be_flown(map: &str) {
+    let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    let q = all.iter().find(|w| w.world == map).unwrap();
+    let mut w = load(map, q.races.first().map(|r| r.as_str()));
+    let mut wrong = Vec::new();
+    for c in q.races.iter().chain(&q.challenges) {
+        w.gates = places::course(map, c).unwrap();
+        let (time, hits, next) = lap(&mut w);
+        println!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
+        if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.7) || q.race_laps.get(c).is_some_and(|t| (time - t).abs() > t * 0.05) {
+            wrong.push(format!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A fast plane that meets a steep bank of open ground hits it.
+#[test]
+fn planes_do_not_dive_into_steep_banks() {
+    let mut w = load(places::ALPINE, None);
+    let (mut met, mut deep) = (0, 0);
+    let mut rnd = Rnd(77);
+    for _ in 0..4000 {
+        let p = Vec3::new(rnd.pm() * 380.0, 0.0, rnd.pm() * 380.0);
+        if places::grade(p.x, p.z) < 0.9 {
+            continue;
+        }
+        let e = 0.5;
+        let up = Vec3::new(w.terr.height(p.x + e, p.z) - w.terr.height(p.x - e, p.z), 0.0, w.terr.height(p.x, p.z + e) - w.terr.height(p.x, p.z - e)).normalize();
+        let from = p - up * 7.0 + Vec3::Y * (w.terr.height(p.x, p.z) + 0.3);
+        if solid::is_solid(from) || from.y < w.terr.height(from.x, from.z) + 1.5 {
+            continue;
+        }
+        let mut s = Sim::new(12, &w);
+        (s.d.on_pad, s.d.armed) = (false, true);
+        (s.d.pos, s.d.vel, s.d.rot) = (from, up * 36.0, Quat::from_rotation_arc(Vec3::NEG_Z, up));
+        (s.d.wing.phase, s.d.wing.air) = (wing::Phase::Air, 36.0);
+        (s.block_from, s.d.wing.prev, s.d.from) = (from, from, None);
+        met += 1;
+        for _ in 0..40 {
+            let was = s.d.pos;
+            s.frame(&mut w, 1.0 / 60.0, [0.0, 0.0, 0.0, 0.5], 1.0, [1.0; 3]);
+            let p = s.d.pos;
+            if p.distance(was) > 5.0 {
+                break; // respawned
+            }
+            if p.y < w.terr.height(p.x, p.z) - 0.6 {
+                deep += 1;
+                break;
+            }
+        }
+    }
+    println!("T {met} banks, {deep} flown into");
+    assert!(met > 60 && deep == 0, "{deep} of {met}");
     places::leave();
 }

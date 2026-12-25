@@ -377,6 +377,21 @@ impl Glx {
         self.libgl.glxSwapBuffers.unwrap()(display, window);
     }
 
+    /// Sets the interval of the window, on the thread with the context.
+    pub fn interval_setter(&self, display: *mut Display, window: GLXWindow) -> Box<dyn Fn(i32) -> bool> {
+        let (ext, mesa) = (self.extensions.glxSwapIntervalExt, self.extensions.glxSwapIntervalMesa);
+        Box::new(move |n| unsafe {
+            match (ext, mesa) {
+                (Some(f), _) => {
+                    f(display, window, n);
+                    true
+                }
+                (_, Some(f)) => f(n) == 0,
+                _ => false,
+            }
+        })
+    }
+
     pub unsafe fn swap_interval(
         &mut self,
         display: *mut Display,

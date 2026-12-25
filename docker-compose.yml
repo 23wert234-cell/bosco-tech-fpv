@@ -1,5 +1,5 @@
 # One server handles all four modes; MP_MODE is only the default for clients
-# that don't ask for one. MP_WEB_DIR=/web plus a volume also serves the browser version.
+# that don't ask for one. MP_CHECK=log only notes impossible shots and movements. MP_WEB_DIR=/web plus a volume also serves the browser version.
 services:
   bosco-mp-racing:
     build: ./server
@@ -9,6 +9,12 @@ services:
     environment:
       - MP_BIND=0.0.0.0:7777
       - MP_MODE=RACING
+      - MP_CHECK=${MP_CHECK:-on}
+      # everybody from the website or a tunnel arrives from one address
+      - MP_MAX_PER_IP=${MP_MAX_PER_IP:-256}
+      # bots for the dogfight room, see below
+      - MP_BOTS=${MP_BOTS:-0}
+      - MP_BOT_LEVEL=${MP_BOT_LEVEL:-MIXED}
     init: true
     read_only: true
     cap_drop: [ALL]
@@ -23,6 +29,7 @@ services:
     environment:
       - MP_BIND=0.0.0.0:7777
       - MP_MODE=FREESTYLE
+      - MP_CHECK=${MP_CHECK:-on}
     init: true
     read_only: true
     cap_drop: [ALL]
@@ -37,6 +44,7 @@ services:
     environment:
       - MP_BIND=0.0.0.0:7777
       - MP_MODE=KAMIKAZE
+      - MP_CHECK=${MP_CHECK:-on}
     init: true
     read_only: true
     cap_drop: [ALL]
@@ -51,6 +59,7 @@ services:
     environment:
       - MP_BIND=0.0.0.0:7777
       - MP_MODE=DOGFIGHT
+      - MP_CHECK=${MP_CHECK:-on}
       # bots join until there are so many pilots, e.g. MP_BOTS=4
       - MP_BOTS=${MP_BOTS:-0}
       - MP_BOT_LEVEL=${MP_BOT_LEVEL:-MIXED}
