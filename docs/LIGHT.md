@@ -55,6 +55,12 @@ What MEDIUM leaves to HIGH and ULTRA: scans and `lt_wear` beyond 45 m on walls
 and 34 m on the ground, relief of dirt beyond 18 m, soft shadow edges beyond 12 m, the finest octave of the
 clouds, wide darkening in corners, two sizes of each scan against repetition.
 
+What HIGH leaves to ULTRA: everything fine beyond `lt_far` metres (80 on the
+campus, 100 in Paris, 60 in Rudersdorf, 160 to 220 where grown rock is what one
+looks at), soft shadow edges beyond 40 m, on leaves beyond 20 m, and five of
+the 13 looks at the sky per dot, more from 40 m on. Reads of textures are what
+a graphics chip without memory of its own is slowest at.
+
 ## Relief and age
 
 `lt_wear(material, alb, N, rough, N0, P, d, how)` changes the linear colour,
@@ -62,7 +68,7 @@ the relief and the roughness of a surface: blotches, runs of rain under eaves,
 earth at the foot of walls, bare spots and stones in lawns, cracks, mended
 places and dust on asphalt. Call it before `lt_shade`; every patched shader has
 it. Everything goes by world position, so nothing repeats in step with the
-mesh, and fades out before it could shimmer (34 to 45 m on MEDIUM, 130 m above that).
+mesh, and fades out before it could shimmer (34 to 45 m on MEDIUM, `lt_far` but at most 130 m on HIGH, 130 m on ULTRA).
 
 | | |
 |---|---|
@@ -82,6 +88,14 @@ no size is given) flies the same line once for every step without vsync, about a
 minute, and writes the card, its memory if the driver tells, the size, the other
 settings that count, average and 1 % low FPS to `benchmark.txt` in the folder it
 is started from. It reads the settings but changes none, and no records.
+Loading and the first seconds of every step, in which the driver finishes its
+shaders, are flown but not counted.
+
+Below each step stands who had how much work in a frame: the card, the game and
+the thread that talks to the driver (both Linux only), then the longest frames
+with the same numbers and the second they came at. A `?` is what the system does
+not tell. Some drivers count the time a card waits as work, so near 100 % for
+the card means little if the processor is near it as well.
 
 In the git folder: `git pull && cargo run --release -- --benchmark`.
 
@@ -96,9 +110,9 @@ cores, 24 December 2026:
 
 | | LOW | MEDIUM | HIGH | ULTRA |
 |---|---|---|---|---|
-| campus | 2.76 | 3.49 | 5.25 | 5.47 |
-| Rudersdorf | 2.93 | 3.69 | 5.23 | |
-| Paris | 3.23 | 3.77 | 5.79 | |
+| campus | 2.76 | 3.49 | 4.42 | 5.6 |
+| Rudersdorf | 2.93 | 3.69 | | |
+| Paris | 3.23 | 3.77 | | |
 | Landwasser | 3.17 | 3.71 | | |
 | Petra | 2.56 | 2.97 | | |
 | OderPowerhouse | 2.90 | 3.75 | | |
@@ -107,6 +121,10 @@ cores, 24 December 2026:
 | Stadium | 2.20 | 2.77 | | |
 | Alizol | 2.08 | 2.58 | | |
 | CementFactory | 1.92 | 2.36 | | |
+
+HIGH was made cheaper on 25 December. At 2560x1440 it went from 9.46 to 7.41 ms
+in Paris, 8.22 to 7.43 in Landwasser, 7.97 to 7.41 in Rudersdorf; Petra stayed
+at 5.3.
 
 (The real places and Fjordland were measured on a busy machine: give or take
 a tenth.) These say how the steps compare, not what another card reaches. In a plain test
@@ -124,6 +142,7 @@ millisecond in a fragment shader, a quarter of what is written on it.
 - Quarry Valley and Alpine Ride have shaders of their own ([LOOK.md](LOOK.md)): `Kind::Look`.
 - `sky` in `light.rs` closes the eye a little over snow and pale rock
   (BlockWorld, Petra); the light under roofs is set beside `soil`.
+- `lt_far` in `place.glsl` says how far HIGH goes.
 - `lt_reach` shortens the distances of MEDIUM where much is in view: 0.60 in
   Rudersdorf, so walls there end their wear at 27 m and the ground at 20 m;
   0.42 by the Oder, 0.75 in Petra.

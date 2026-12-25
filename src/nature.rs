@@ -1199,7 +1199,11 @@ impl Plants {
     }
 
     fn draw(&self, spans: impl Iterator<Item = Span>) {
-        let picked: Vec<u32> = spans.flat_map(|(a, n)| &self.index[a as usize..(a + n) as usize]).copied().collect();
+        // (up to a million a frame: copied in one piece per plant)
+        let mut picked: Vec<u32> = Vec::new();
+        for (a, n) in spans {
+            picked.extend_from_slice(&self.index[a as usize..(a + n) as usize]);
+        }
         self.verts.draw(&picked);
     }
 }
@@ -1468,10 +1472,10 @@ fn built_over(boxes: &[(Vec3, Vec3)], p: Vec3) -> bool {
 /// Tufts of a place that says how its grass is kept; `size` is the side of the
 /// chunk and `n` how many are tried. Short grass is lit as the ground it hides:
 /// its colour and shadow are the ones of the ground.
-fn build_turf(ctx: &GroundCtx, r: &mut Rng, (x0, z0): (f32, f32), size: f32, n: usize, card: f32) -> Geo {
-    let mut g = Geo::default();
+fn build_turf(ctx: &GroundCtx, s: &mut Sprouting, (x0, z0): (f32, f32), size: f32, n: usize, card: f32, until: Until) -> bool {
     const S: usize = 9;
-    let mut sun = [f32::NAN; S * S];
+    s.sun.resize(S * S, f32::NAN);
+    let Sprouting { g, r, sun, i: done } = s;
     let step = size / (S - 1) as f32;
     let mut lit = |x: f32, z: f32| {
         let (u, v) = ((x - x0) / step, (z - z0) / step);
@@ -1487,7 +1491,12 @@ fn build_turf(ctx: &GroundCtx, r: &mut Rng, (x0, z0): (f32, f32), size: f32, n: 
         let (fu, fv) = (u - i as f32, v - j as f32);
         (at(i, j) * (1.0 - fu) + at(i + 1, j) * fu) * (1.0 - fv) + (at(i, j + 1) * (1.0 - fu) + at(i + 1, j + 1) * fu) * fv
     };
-    for _ in 0..n {
+    let from = *done;
+    while *done < n {
+        if *done > from && *done % 8 == 0 && over(until) {
+            return false;
+        }
+        *done += 1;
         let (x, z) = (x0 + r.f() * size, z0 + r.f() * size);
         let (chance, turn, tall, tone) = (r.f(), r.f() * std::f32::consts::TAU, r.f(), r.f());
         // the wide layer is there for long grass: short blades don't show from afar
@@ -1534,25 +1543,23 @@ fn build_turf(ctx: &GroundCtx, r: &mut Rng, (x0, z0): (f32, f32), size: f32, n: 
             g.i.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
         }
     }
-    g
+    true
 }
 
 /// A chunk of one of the dense layers close to the camera.
-fn build_lawn(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize, ring: usize) -> Geo {
-    let mut r = Rng::new((cx as u32).wrapping_mul(0x2f0b_4c47) ^ (cz as u32).wrapping_mul(0x4cf5_ad43) ^ 0x51ed);
+fn grow_lawn(ctx: &GroundCtx, s: &mut Sprouting, (cx, cz): (i32, i32), tier: usize, ring: usize, until: Until) -> bool {
     let l = &LAWN[ring];
-    build_turf(ctx, &mut r, (cx as f32 * l.side, cz as f32 * l.side), l.side, (l.density[tier] * l.side * l.side) as usize, l.card)
+    build_turf(ctx, s, (cx as f32 * l.side, cz as f32 * l.side), l.side, (l.density[tier] * l.side * l.side) as usize, l.card, until)
 }
 
 /// Plants of one chunk. Tufts come in random order, so drawing only the
 /// first half of the indices thins the chunk evenly.
-pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
-    let mut g = Geo::default();
+fn grow_chunk(ctx: &GroundCtx, s: &mut Sprouting, (cx, cz): (i32, i32), tier: usize, until: Until) -> bool {
     let b = biome(&ctx.pal.world);
     let (x0, z0) = (cx as f32 * CHUNK, cz as f32 * CHUNK);
     let (ox, oz, sx, sz) = active_map_bounds();
     if x0 < ox || z0 < oz || x0 + CHUNK > ox + sx || z0 + CHUNK > oz + sz {
-        return g;
+        return true;
     }
     let boxes = boxes_near(ctx, x0, z0, CHUNK);
     let wet: Vec<&WaterRect> = ctx
@@ -1560,13 +1567,18 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
         .iter()
         .filter(|w| (x0 + CHUNK * 0.5 - w.x).abs() < w.hx + CHUNK && (z0 + CHUNK * 0.5 - w.z).abs() < w.hz + CHUNK)
         .collect();
-    let mut r = Rng::new((cx as u32).wrapping_mul(0x1f1f_1f1f) ^ (cz as u32).wrapping_mul(0x5f35_6495) ^ (ctx.pal.seed * 97.0) as i32 as u32);
     let n = (GRASS_DENSITY[tier] * CHUNK * CHUNK) as usize;
     if places::turf(x0 + 0.5 * CHUNK, z0 + 0.5 * CHUNK).is_some() {
-        return build_turf(ctx, &mut r, (x0, z0), CHUNK, n, 0.15);
+        return build_turf(ctx, s, (x0, z0), CHUNK, n, 0.15, until);
     }
+    let Sprouting { g, r, i: done, .. } = s;
     let tau = std::f32::consts::TAU;
-    for _ in 0..n {
+    let from = *done;
+    while *done < n {
+        if *done > from && *done % 8 == 0 && over(until) {
+            return false;
+        }
+        *done += 1;
         let (x, z) = (x0 + r.f() * CHUNK, z0 + r.f() * CHUNK);
         let (chance, turn, size, kind, tone) = (r.f(), r.f() * tau, r.f(), r.f(), r.f());
         if Vec2::new(x - ctx.pad.x, z - ctx.pad.z).length() < 5.0 {
@@ -1637,7 +1649,57 @@ pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
             g.standing(p - Vec3::Y * 0.03, u, Vec3::Y * h + lean, cell, lo, hi, up, 0.55);
         }
     }
-    g
+    true
+}
+
+/// A chunk on its way. Some take 20 ms, so they grow over several frames, and
+/// look as if done at once.
+struct Sprouting {
+    g: Geo,
+    r: Rng,
+    /// places tried so far
+    i: usize,
+    /// sunlight on a grid, where it was asked for
+    sun: Vec<f32>,
+}
+
+type Until = Option<std::time::Instant>;
+
+fn over(until: Until) -> bool {
+    until.is_some_and(|t| std::time::Instant::now() > t)
+}
+
+impl Sprouting {
+    fn new(ctx: &GroundCtx, (cx, cz): (i32, i32), ring: Option<usize>) -> Sprouting {
+        let (cx, cz) = (cx as u32, cz as u32);
+        let r = match ring {
+            Some(_) => Rng::new(cx.wrapping_mul(0x2f0b_4c47) ^ cz.wrapping_mul(0x4cf5_ad43) ^ 0x51ed),
+            None => Rng::new(cx.wrapping_mul(0x1f1f_1f1f) ^ cz.wrapping_mul(0x5f35_6495) ^ (ctx.pal.seed * 97.0) as i32 as u32),
+        };
+        Sprouting { g: Geo::default(), r, i: 0, sun: Vec::new() }
+    }
+
+    /// True when all of it is there.
+    fn grow(&mut self, ctx: &GroundCtx, k: (i32, i32), tier: usize, ring: Option<usize>, until: Until) -> bool {
+        match ring {
+            Some(ring) => grow_lawn(ctx, self, k, tier, ring, until),
+            None => grow_chunk(ctx, self, k, tier, until),
+        }
+    }
+}
+
+#[cfg(test)]
+pub fn build_chunk(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize) -> Geo {
+    let mut s = Sprouting::new(ctx, (cx, cz), None);
+    s.grow(ctx, (cx, cz), tier, None, None);
+    s.g
+}
+
+#[cfg(test)]
+fn build_lawn(ctx: &GroundCtx, cx: i32, cz: i32, tier: usize, ring: usize) -> Geo {
+    let mut s = Sprouting::new(ctx, (cx, cz), Some(ring));
+    s.grow(ctx, (cx, cz), tier, Some(ring), None);
+    s.g
 }
 
 struct Chunk {
@@ -1654,6 +1716,10 @@ pub struct Grass {
     key: (u32, usize, u32),
     /// one of the dense layers on kept lawns
     ring: Option<usize>,
+    /// the one being built
+    next: Option<((i32, i32), Sprouting)>,
+    /// not a fresh world any more
+    grown: bool,
 }
 
 impl Grass {
@@ -1673,6 +1739,8 @@ impl Grass {
     /// forget everything: the ground or what stands on it has changed
     pub fn clear(&mut self) {
         self.chunks.clear();
+        self.next = None;
+        self.grown = false;
     }
 
     /// Build missing chunks, nearest first, for at most `budget` seconds.
@@ -1681,7 +1749,7 @@ impl Grass {
         // the shadows are in the blades there
         let sun = if kept { ctx.pal.sun.x.to_bits() ^ ctx.pal.sun.y.to_bits().rotate_left(9) } else { 0 };
         if self.key != (world_id, tier, sun) {
-            self.chunks.clear();
+            self.clear();
             self.key = (world_id, tier, sun);
         }
         let far = self.reach(tier);
@@ -1703,11 +1771,24 @@ impl Grass {
             }
         }
         want.sort_unstable();
-        // a fresh world fills in at once, flight only tops up
-        let budget = if self.chunks.is_empty() { 0.15 } else { budget };
-        let start = std::time::Instant::now();
+        // a fresh world fills in at once, flight only tops up; a little faster
+        // where next to nothing grows yet, as after a dive
+        let budget = if !self.grown { 0.15 } else if self.chunks.len() < 9 { budget * 3.0 } else { budget };
+        self.grown = true;
+        let until = Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(budget));
+        // first what was begun, unless it is out of reach by now
+        self.next.take_if(|n| !want.iter().any(|w| w.1 == n.0));
+        if let Some(n) = &self.next {
+            want.retain(|w| w.1 != n.0);
+            want.insert(0, (0, n.0));
+        }
         for (_, k) in want {
-            let g = self.ring.map_or_else(|| build_chunk(ctx, k.0, k.1, tier), |r| build_lawn(ctx, k.0, k.1, tier, r));
+            let (_, mut s) = self.next.take().unwrap_or_else(|| (k, Sprouting::new(ctx, k, self.ring)));
+            if !s.grow(ctx, k, tier, self.ring, until) {
+                self.next = Some((k, s));
+                break;
+            }
+            let g = s.g;
             let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
             for v in &g.v {
                 min = min.min(v.position);
@@ -1715,7 +1796,7 @@ impl Grass {
             }
             let n = g.i.len() as i32;
             self.chunks.insert(k, Chunk { mesh: g.upload(tex[places::turf((k.0 as f32 + 0.5) * side, (k.1 as f32 + 0.5) * side).is_some() as usize]), n, min, max });
-            if start.elapsed().as_secs_f64() > budget {
+            if over(until) {
                 break;
             }
         }
@@ -2335,6 +2416,16 @@ mod tests {
         for v in build_chunk(&ctx, 3, 0, 3).v {
             assert!(Vec2::new(v.position.x - 56.0, v.position.z - 8.0).length() > 4.0);
         }
+        // grown a few tufts a frame it comes out the same
+        let k = (1, 0);
+        let (mut s, mut frames) = (Sprouting::new(&ctx, k, None), 1);
+        let now = std::time::Instant::now();
+        while !s.grow(&ctx, k, 3, None, Some(now)) {
+            frames += 1;
+        }
+        let g = build_chunk(&ctx, 1, 0, 3);
+        assert!(frames > 9 && s.g.i == g.i, "{frames}");
+        assert!(s.g.v.iter().zip(&g.v).all(|(a, b)| a.position == b.position && a.color == b.color));
         // more quality, more grass
         let n: Vec<usize> = (0..5).map(|q| build_chunk(&ctx, 0, 1, q).v.len()).collect();
         assert!(n[0] == 0 && n.windows(2).all(|w| w[0] < w[1]), "{n:?}");

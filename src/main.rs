@@ -31,6 +31,7 @@ mod flee;
 mod gallery;
 mod jpeg;
 mod light;
+mod meter;
 mod loadout;
 mod look;
 #[cfg(test)]
@@ -13784,6 +13785,7 @@ async fn main() {
     // what it lowered, and how long to say so
     let mut slow_note = (String::new(), 0.0f32);
     let mut bench = std::env::args().any(|a| a == "--benchmark").then(light::Bench::new).filter(|_| light::ON);
+    let mut bench_shadows = 0;
     let mut set_gfx = od.gfx_preset.min(GFX_PRESET_NAMES.len() - 1);
     look::set_quality(set_gfx);
     let mut set_foliage = od.foliage_q.min(QUALITY_TIER_NAMES.len() - 1);
@@ -18080,7 +18082,7 @@ async fn main() {
             set_rt = b.rt;
             let calls = macroquad::models::DRAW_CALLS.swap(0, std::sync::atomic::Ordering::Relaxed);
             let set = format!("render scale {:.2}x, analog VTX {}, foliage {}, grass {}, view distance {}", RENDER_SCALES[set_rscale], if set_vtx { "on" } else { "off" }, QUALITY_TIER_NAMES[set_foliage], nature::GRASS_NAMES[set_grass], VIEW_DIST_NAMES[set_vdist]);
-            if b.frame(get_frame_time(), calls, &cur_pal.world, &set) {
+            if b.frame(calls, std::mem::take(&mut bench_shadows), lit.loading() || countdown > 0.0, &cur_pal.world, &set) {
                 std::process::exit(0);
             }
         } else if set_rt_auto && !menu && !paused && !photo && cam_hook.is_none() && watch.slow(get_frame_time(), light::level(set_rt) + (set_rscale == 1) as usize, FPS_CAPS[set_fps]) {
@@ -18148,6 +18150,7 @@ async fn main() {
                     flyers: &flyers,
                 },
             );
+            bench_shadows += jobs.len();
             for job in &jobs {
                 set_camera(&job.cam);
                 lit.wipe(job);

@@ -504,7 +504,13 @@ impl Tris {
     /// Distance to the nearest triangle, at most `r`.
     fn gap(&self, p: Vec3, r: f32) -> f32 {
         let mut d = r;
-        self.near(p, r, |i| d = d.min(p.distance(closest_on_triangle(p, self.corners(i)))));
+        self.near(p, r, |i| {
+            let c = self.corners(i);
+            // most are far off, and that shows from the box around them
+            if (c[0].min(c[1]).min(c[2]) - p).max_element() < d && (p - c[0].max(c[1]).max(c[2])).max_element() < d {
+                d = d.min(p.distance(closest_on_triangle(p, c)));
+            }
+        });
         d
     }
 

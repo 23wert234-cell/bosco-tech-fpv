@@ -3,6 +3,8 @@
     vec3 alb = lt_lin(clamp(c, 0.0, 1.0));
     if (Cfg.x > 2.5 && Cfg.x < 3.5) lt_reach = LtV[21].w < -0.5 ? 0.42 : 0.60;
     else if (Cfg.x > 1.5 && Cfg.x < 2.5) lt_reach = 0.75;
+    // grown rock lives from its grain, and there is little else to draw
+    lt_far = Cfg.x < 1.5 ? 160.0 : Cfg.x < 2.5 ? 220.0 : Cfg.x < 3.5 ? 60.0 : Cfg.x < 4.5 ? 80.0 : 100.0;
     // ---- soil: where grass ends, at the edge of roads and paths
     float lt_floor = 0.0;
     float lt_side = 0.0;
@@ -73,7 +75,9 @@
     if (lt_sm && mat < 0.5 && veil < 0.3) alb *= vec3(1.3, 1.8, 2.1);
     // the default step far away: thousands of small triangles, so no more than
     // sun, shade and air. Nothing else of it can be made out from here
-    if (LtLevel < 1.5 && d > (mat < 0.5 && A.y > 0.7 ? 34.0 : 45.0) * lt_reach && gloss < 0.2 && glow <= 0.0 && Cfg.y < 0.5) {
+    // (HIGH goes on longer)
+    float lt_end = LtLevel > 2.5 ? 1e5 : (mat < 0.5 && A.y > 0.7 ? 34.0 : 45.0) * (LtLevel < 1.5 ? lt_reach : lt_far / 45.0);
+    if (d > lt_end && gloss < (LtLevel < 1.5 ? 0.2 : 0.001) && glow <= 0.0 && Cfg.y < 0.5) {
         // (the same colours as below)
         if (mat < 0.5 && Cfg.x < 4.5 && lt_m.r + lt_m.g < 0.5) {
             if (c.g > c.r * 0.98) alb *= LtLawn;
@@ -83,6 +87,7 @@
         float nl = max(dot(N, LtDir), 0.0);
         float sun = nl > 0.0 ? nl * smoothstep(0.0, 0.10, nl) * lt_sun1(wpos + (N + LtDir) * (0.10 + d * 0.005)) : 0.0;
         vec3 lit = alb * (LtAmb * (0.5 + 0.5 * N.y) * (0.2 + 0.8 * sky) + LtGnd * (0.5 - 0.5 * N.y) + LtSun * (sun + 0.02));
+        if (LtLevel > 1.5 && sun > 0.0) lit += LtSun * (lt_lobe(N, vdir, 0.85, 0.03, nl, clamp(-dot(N, vdir), 0.02, 1.0)) * sun / max(nl, 1e-3));
         if (Cfg.x < 3.5) lit += alb * LtV[21].rgb * (1.0 - sky);
         // sunlit rock and sand around, as below
         if (Cfg.x < 2.5) lit += alb * LtSun * ((Cfg.x < 0.5 ? vec3(0.07, 0.07, 0.06) : Cfg.x < 1.5 ? vec3(0.13, 0.12, 0.10) : vec3(0.62, 0.26, 0.13)) * (0.26 * (0.35 + 0.65 * sky) * (1.0 - 0.5 * N.y)));
@@ -99,7 +104,7 @@
     if (LtHasMat > 0.5 && gloss < 0.2 && (flat_ < 0.5 || lt_sm && flat_ < 0.95)) {
         float wide = 2.0;
         // far away a scan is one colour; the default step stops asking there
-        float seen = LtLevel < 1.5 ? (mat < 0.5 && A.y > 0.7 ? 1.0 - smoothstep(34.0 * 0.55, 34.0, d / lt_reach) : 1.0 - smoothstep(26.0, 45.0, d / lt_reach)) : 1.0;
+        float seen = LtLevel < 2.5 ? (mat < 0.5 && A.y > 0.7 ? 1.0 - smoothstep(lt_end * 0.55, lt_end, d) : 1.0 - smoothstep(lt_end * 0.578, lt_end, d)) : 1.0;
         // how much of its brightness and of its relief
         vec2 k = vec2(1.0, 1.0);
         bool lies = A.y > 0.7;
