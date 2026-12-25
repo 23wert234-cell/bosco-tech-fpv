@@ -442,7 +442,7 @@ impl MiniGames {
         }
         if self.help > 0.0 {
             let k = self.help.min(1.0);
-            let y = h * 0.175;
+            let y = (h * 0.175).max(80.0);
             hud.center(NAMES[a.game as usize], y, 26.0, geo::fade(GREEN, k));
             hud.center(HELP[a.game as usize][0], y + 26.0, 21.0, geo::fade(WHITE, k));
             hud.center(HELP[a.game as usize][1], y + 47.0, 16.0, geo::fade(GREY, k));

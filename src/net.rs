@@ -1760,7 +1760,8 @@ impl NetClient {
         let game = self.mini.game.unwrap_or(0) as usize % minigames::GAMES;
         // the mini games are always voted for, and the same way
         let maps_vote = self.vote.as_ref().filter(|_| !mini);
-        let places: [&str; minigames::GAMES] = std::array::from_fn(|g| if g == game { world } else { minigames::of_game(g as u8, 0).name });
+        let on = self.vote.as_ref().map_or(world, |v| &v.current);
+        let places: [&str; minigames::GAMES] = std::array::from_fn(|g| if g == game { on } else { minigames::of_game(g as u8, 0).name });
         let (n, vote_h) = if mini { (minigames::GAMES, 156.0) } else { (3, if maps_vote.is_some() { 112.0 } else { 0.0 }) };
         let (pw, row_h) = (620.0f32.min(sw - 32.0), if shown > 8 { 22.0 } else { 27.0 });
         let ph = 130.0 + (1 + shown + usize::from(extra > 0)) as f32 * row_h + vote_h;

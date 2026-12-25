@@ -421,13 +421,30 @@ function draw_sheet() {
     page_key = key;
     if (drag) return drag.replaceWith(SHEETS.osd(scr).querySelector(".osd")); // a finger may be dragging
     if (!list) return ui.replaceChildren(...(SHEETS[scr.s] ? [SHEETS[scr.s](scr)] : []));
-    const close = () => hold("Tab", false), top = ui.querySelector(".sheet.wide")?.scrollTop;
-    ui.replaceChildren(h("div.sheet.wide", null, server_card(scr.list),
-        scr.vote && h("h2", null, scr.vote.title || "Vote for the next map"), scr.vote && h("div.votes", null, vote_buttons(scr.vote)),
-        !scr.list.solo && h("h2", null, "Say"), !scr.list.solo && h("div.bar", null, scr.list.chat.map((t, i) => key_btn(t, "Digit" + (i + (scr.vote && scr.vote.title ? 6 : 4)) % 10))),
-        btn("Close", close, ".main")));
-    if (top) ui.querySelector(".sheet.wide").scrollTop = top;
+    // distances and pings change all the time: only what is new is replaced,
+    // so that scrolling goes on and a button stays under the finger
+    const { chat, solo } = scr.list, v = scr.vote, parts = [
+        [scr.list, () => server_card(scr.list)],
+        [v, () => h("div", null, v && h("h2", null, v.title || "Vote for the next map"), v && h("div.votes", null, vote_buttons(v)))],
+        [[chat, solo, !!(v && v.title)], () => h("div", null, !solo && h("h2", null, "Say"), !solo && h("div.bar", null, chat.map((t, i) => key_btn(t, "Digit" + (i + (v && v.title ? 6 : 4)) % 10))))],
+    ].map(([data, make]) => [JSON.stringify(data) || "", make]);
+    let sheet = ui.querySelector(".sheet.list");
+    if (!sheet) {
+        sheet = h("div.sheet.wide.list", null, ...parts.map(() => h("div")), btn("Close", () => hold("Tab", false), ".main"));
+        ui.replaceChildren(sheet);
+        list_keys = [];
+    }
+    parts.forEach(([k, make], i) => {
+        if (list_keys[i] === k) return;
+        if (sheet.children[i].contains(pressed)) return void (page_key = ""); // when the finger is gone
+        list_keys[i] = k;
+        sheet.children[i].replaceWith(make());
+    });
 }
+let list_keys = [], pressed = null;
+ui.addEventListener("pointerdown", e => pressed = e.target);
+// the click comes after pointerup
+for (const t of ["pointerup", "pointercancel"]) addEventListener(t, () => setTimeout(() => pressed = null, 60));
 
 // ---- what is on the screen ----
 
