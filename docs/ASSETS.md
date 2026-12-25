@@ -99,7 +99,6 @@ Path | Status | Evidence and use
 `assets/ground_alpine.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_cement.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_chinacourse.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
-`assets/ground_desert.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_forges.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_ironmine.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_megabando.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
@@ -234,7 +233,6 @@ Path | Status | Evidence and use
 `assets/previews/ChinaRace.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/CollegeCampus.jpg` | own render; check school permission and survey credits | maps.rs; tools/render_maps.sh
 `assets/previews/CoveTown.jpg` | own render; underlying rights: IGN, Licence Ouverte Etalab 2.0 | maps.rs; tools/render_maps.sh
-`assets/previews/DesertLostTemple.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/DirtPark.jpg` | own render of own arena | maps.rs; tools/render_maps.sh
 `assets/previews/DriftYard.jpg` | own render of own arena | maps.rs; tools/render_maps.sh
 `assets/previews/Etretat.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
@@ -285,7 +283,6 @@ Path | Status | Evidence and use
 `data/gates/Alizol.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/CementFactory.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/ChinaRace.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
-`data/gates/DesertLostTemple.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/IronMine.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/MegaBando.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
@@ -296,8 +293,6 @@ Path | Status | Evidence and use
 `data/maps/CementFactory_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/ChinaRace.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/ChinaRace_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/DesertLostTemple.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/DesertLostTemple_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/Forges.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/Forges_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/IronMine.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes

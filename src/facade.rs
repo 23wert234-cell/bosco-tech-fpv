@@ -59,7 +59,6 @@ enum Place {
     Homes,
     City,
     Castle,
-    Temple,
 }
 
 fn place_of(world: &str) -> Place {
@@ -68,7 +67,6 @@ fn place_of(world: &str) -> Place {
         "Alizol" | crate::minigames::arena::LEA | "ChinaRace" => Place::City,
         "WinterMood" | "Bardwell" | "61RA" | "SpecialBeef" | "Fjordland" | crate::minigames::arena::BOWL => Place::Homes,
         "Disney" => Place::Castle,
-        "DesertLostTemple" | crate::minigames::arena::DUNES => Place::Temple,
         _ => Place::Works,
     }
 }
@@ -101,14 +99,12 @@ fn skin(c: Vec3, sz: Vec3, col: Color, world: &str) -> Skin {
     }
     if rb > 2.45 {
         return match place {
-            Place::Temple => of(STONE, [1.0, 0.78, 0.64], 0.40),
             _ if col.r < 0.55 && lum > 0.30 => of(STEEL, [0.80, 0.52, 0.38], 0.33),
             _ => of(BRICK, [1.0, 0.96, 0.92], 0.40),
         };
     }
     if rb > 1.85 {
         return match place {
-            Place::Temple => of(STONE, [0.95, 0.80, 0.66], 0.37),
             _ => of(PLANKS, pick(&[[1.0, 0.94, 0.86], [0.86, 0.78, 0.70], [0.98, 0.86, 0.72]]), 0.37),
         };
     }
@@ -121,7 +117,6 @@ fn skin(c: Vec3, sz: Vec3, col: Color, world: &str) -> Skin {
             return of(CONCRETE, if dark { [0.62, 0.63, 0.65] } else { grey }, if dark { 0.30 } else { 0.46 });
         }
         return match place {
-            Place::Temple => of(STONE, [0.88, 0.78, 0.68], 0.42),
             Place::Castle => of(STONE, [0.72, 0.80, 0.98], 0.46),
             Place::City if !dark => of(CONCRETE, pick(&[grey, [1.0, 0.97, 0.90], [0.88, 0.91, 0.94]]), 0.46),
             Place::Homes if !dark => of(PLASTER, pick(&[[0.96, 0.94, 0.88], [0.92, 0.86, 0.74], [0.88, 0.89, 0.90]]), 0.46),
@@ -139,7 +134,6 @@ fn skin(c: Vec3, sz: Vec3, col: Color, world: &str) -> Skin {
         return of(CONCRETE, grey, full);
     }
     match place {
-        Place::Temple => of(STONE, [1.0, 0.95, 0.88], full),
         Place::Castle => of(STONE, [0.80, 0.86, 1.0], full),
         Place::Ruin if world == "Forges" && h > 0.45 => of(BRICK, [0.94, 0.88, 0.84], full),
         Place::Ruin => of(CONCRETE, pick(&[[0.96, 0.95, 0.90], [0.86, 0.87, 0.84], [1.0, 0.96, 0.88]]), full),
@@ -170,7 +164,7 @@ fn look(c: Vec3, sz: Vec3, s: &Skin, world: &str) -> Look {
         (_, PLANKS) => if sz.y > 6.0 { Look::Home } else { Look::Bare },
         (_, STEEL) if place == Place::City => Look::Glass,
         (_, STEEL) => if h > 0.35 && sz.y > 6.5 { Look::Shed } else { Look::Bare },
-        (Place::Temple | Place::Castle, _) => Look::Slit,
+        (Place::Castle, _) => Look::Slit,
         (Place::Ruin, _) => if h > 0.7 { Look::Works } else { Look::Ruin },
         (Place::Works, _) => Look::Works,
         (Place::City, _) => if h > 0.4 { Look::Office } else { Look::Home },
@@ -381,7 +375,6 @@ pub fn outer_skin(world: &str, r: f32) -> (Skin, Look) {
         Place::City => (Skin { mat: PLASTER, tint: pale }, Look::Office),
         Place::Works | Place::Ruin if r > 0.5 => (Skin { mat: STEEL, tint: pick(&[[0.80, 0.82, 0.80], [0.56, 0.66, 0.74], [0.86, 0.80, 0.70]]) }, Look::Shed),
         Place::Works | Place::Ruin => (Skin { mat: CONCRETE, tint: [0.92, 0.91, 0.87] }, Look::Works),
-        Place::Temple => (Skin { mat: STONE, tint: [1.0, 0.92, 0.82] }, Look::Slit),
         _ => (Skin { mat: PLASTER, tint: pale }, Look::Home),
     }
 }
@@ -745,7 +738,7 @@ mod tests {
     #[test]
     fn what_is_seen_is_what_is_hit() {
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["CementFactory", "WinterMood", "DesertLostTemple", "Fjordland"] {
+        for world in ["CementFactory", "WinterMood", "Fjordland"] {
             let b = build(&[HOUSE], &[], &palette_for(world), &t);
             assert!(b.meshes().all(|m| m.vertices.len() <= 16_000 && m.indices.iter().all(|&i| (i as usize) < m.vertices.len())));
             let v = all(&b);
@@ -761,7 +754,7 @@ mod tests {
     #[test]
     fn windows_fit_the_wall_and_survive_the_packing() {
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["CementFactory", "WinterMood", "MegaBando", "ChinaRace", "DesertLostTemple"] {
+        for world in ["CementFactory", "WinterMood", "MegaBando", "ChinaRace"] {
             let v = all(&build(&[HOUSE], &[], &palette_for(world), &t));
             let walls: Vec<_> = v.iter().filter(|v| v.normal.y.abs() < 0.1).map(unpack).filter(|w| (1..=7).contains(&w.0)).collect();
             assert!(!walls.is_empty(), "{world}: a blind building");
