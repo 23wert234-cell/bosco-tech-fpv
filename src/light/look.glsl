@@ -54,10 +54,12 @@
 #endif
 #endif
     float mist = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
-    float day = (1.0 - LtLow) * (1.0 - LtLow) * (1.0 - LtNight);
     mist = max((1.0 - (1.0 - mist) * (1.0 - mist)) * 0.95, 0.03 * min(d / 420.0, 1.0));
+#ifdef NOON
     // by day the air is clearer and colours are fuller than on other maps
+    float day = (1.0 - LtLow) * (1.0 - LtLow) * (1.0 - LtNight);
     mist = pow(mist, 1.0 + 0.45 * day);
     lit = max(mix(vec3(dot(lit, vec3(0.21, 0.72, 0.07))), lit, 1.0 + 0.06 * day), 0.0);
+#endif
     gl_FragColor = vec4(lt_view(lt_air(lit, E, mist)), 1.0);
 }

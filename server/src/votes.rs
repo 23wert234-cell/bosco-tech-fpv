@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 
 pub const MAPS: [&str; 24] = [
-    "QuarryWorks", "AlpineRide", "DesertLostTemple", "WinterMood", "SanCarlo",
+    "QuarryWorks", "AlpineTarn", "DesertLostTemple", "WinterMood", "SanCarlo",
     "Forges", "Stadium", "Alizol", "CementFactory", "PalosVerdes",
     "MegaBando", "ParisSeine", "RudersdorfWorks", "ChinaRace", "IronMine",
     "OderPowerhouse", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
@@ -12,7 +12,10 @@ pub const MAPS: [&str; 24] = [
 /// Maps made anew: their old name inside the game and the new one. A new map
 /// has the old one's place and shown name, but as its ground is another one
 /// it is never the same map online, nor in records and ghosts.
-pub const REMADE: &[(&str, &str)] = &[("QuarryValley", "QuarryWorks"), ("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine"), ("OderTwins", "OderPowerhouse"), ("Luminy", "PalosVerdes")];
+pub const REMADE: &[(&str, &str)] = &[
+    ("QuarryValley", "QuarryWorks"), ("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine"), ("OderTwins", "OderPowerhouse"),
+    ("Luminy", "PalosVerdes"), ("AlpineRide", "AlpineTarn"),
+];
 
 /// Maps the menus call otherwise than files, servers and records do.
 const SHOWN: &[(&str, &str)] = &[("CollegeCampus", "Bosco Tech"), ("PalosVerdes", "Palos Verdes Cliffs"), ("Luminy", "Palos Verdes Cliffs")];
@@ -59,7 +62,7 @@ impl VoteState {
     pub fn new(seed: u64, mode: u8) -> Self {
         let mut s = Self {
             current: "QuarryWorks".to_string(),
-            candidates: ["AlpineRide".to_string(), "SanCarlo".to_string(), "ParisSeine".to_string()],
+            candidates: ["AlpineTarn".to_string(), "SanCarlo".to_string(), "ParisSeine".to_string()],
             votes: HashMap::new(),
             rng: seed | 1,
             mode,

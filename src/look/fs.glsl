@@ -36,8 +36,12 @@ uniform vec4 Cfg;
 uniform vec4 P1;
 uniform vec4 P2;
 #define DUST P2.x
+#ifndef RAIN
+#define RAIN 0.0
+#endif
 #define BUMP P2.y
 #define REFL P2.z
+// P2.w: how much lt_wear adds
 #ifdef GROUND
 #define HUE P1.rgb
 #else
@@ -108,13 +112,21 @@ float disc(vec2 g, float z, vec2 px, float hard) {
 }
 #endif
 
-float sunlit(vec3 p) {
+float sunlit(vec3 p, vec3 N) {
+    // a wall the light runs along would shade itself (`disc` looks three dots around)
+    float slant = 1.0 - dot(N, SunDir) * dot(N, SunDir);
+    slant *= slant;
+    slant *= slant * 4.2 * inversesqrt(dot(SunS.xyz, SunS.xyz));
+    p += N * slant;
     vec2 g = vec2(dot(p, SunS.xyz) + SunS.w, dot(p, SunT.xyz) + SunT.w);
     float z = dot(p, SunD.xyz) + SunD.w;
     vec2 px = vec2(1.0, 0.5) / Cfg.z;
     float low = 0.0;
     // (also what lies behind the sharp one)
     if (z < 0.0 || min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) {
+        p += N * slant * (0.5 / SunF.x - 1.0);
+        g = vec2(dot(p, SunS.xyz) + SunS.w, dot(p, SunT.xyz) + SunT.w);
+        z = dot(p, SunD.xyz) + SunD.w;
         g = (g - vec2(SunS.w, SunT.w)) * SunF.x + SunF.yz;
         if (min(g.x, g.y) < 2.0 || max(g.x, g.y) > Cfg.z - 3.0) return -1.0;
         z = (z - SunD.w) * 0.25 + SunF.w + 0.30;
@@ -183,8 +195,14 @@ void main() {
 #endif
 
 #ifdef SOLID
-    vec4 n = texture2D(Nrm, uv * SCALE);
-    vec3 t = texture2D(Texture, uv * SCALE).rgb;
+#ifdef TURN
+    // boards that lie: their grain runs level
+#define AT uv.yx
+#else
+#define AT uv
+#endif
+    vec4 n = texture2D(Nrm, AT * SCALE);
+    vec3 t = texture2D(Texture, AT * SCALE).rgb;
     // the same cloth in another size, so no spot comes back in rows
 #ifdef LOW
     vec4 big = vec4(0.6);
@@ -192,6 +210,9 @@ void main() {
     vec4 big = texture2D(Nrm, uv * SCALE * 0.137 + 0.31);
 #endif
     bend = (n.xy - 0.5) * 2.0;
+#ifdef TURN
+    bend = bend.yx;
+#endif
     rough = n.b;
     float foot = v_nrm.w;
 #ifdef METAL
@@ -206,7 +227,7 @@ void main() {
     // rain runs down in stripes, dust of the yard splashes up
 #ifndef LOW
     vec4 run = vec4(0.0);
-    if (STREAK > 0.0) run = texture2D(Nrm, vec2(uv.x * 0.31, uv.y * 0.017 + 0.4));
+    if (STREAK > 0.0) run = texture2D(Nrm, vec2(uv.x * 0.31, uv.y * 0.017 + 0.4), RAIN);
 #endif
     float wall = 1.0 - smoothstep(0.35, 0.7, abs(N.y));
 #ifdef LOW
@@ -358,7 +379,7 @@ void main() {
     float open = 1.0;
 #else
     // (what faces away has no need to ask)
-    float open = face > 0.0 ? sunlit(wpos + N * (0.05 + d * 0.0006)) : 1.0;
+    float open = face > 0.0 ? sunlit(wpos + N * (0.05 + d * 0.0006), N) : 1.0;
     if (open < 0.0) open = 1.0;
 #endif
     float day = 1.0 - Cfg.x * 0.93;

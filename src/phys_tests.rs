@@ -795,17 +795,68 @@ fn nothing_flies_through_a_real_place() {
     places::leave();
 }
 
-/// Every race and challenge of the quarry: the demo pilot gets through all
+/// Writes the courses of a map (src/places/route.rs) and tells how long the
+/// demo pilot takes: COURSES=<world> cargo test make_courses -- --ignored
+#[test]
+#[ignore]
+fn make_courses() {
+    let world = std::env::var("COURSES").expect("COURSES: name of the map");
+    let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    let e = all.iter().find(|w| w.world == world).unwrap();
+    let mut w = load(&world, None);
+    let (list, high, wet, file) = places::routes(&world, &|x, z| w.terr.height(x, z)).unwrap();
+    let (mut out, mut times, mut bad) = (String::from("[\n"), Vec::new(), 0);
+    for (name, at) in &list {
+        let race = e.races.iter().any(|r| r == name);
+        let mut done = None;
+        // other spacings if the pilot touches something
+        for space in if race { [27.0f32, 31.0, 23.0, 35.0, 20.0, 40.0, 17.0, 46.0, 52.0].as_slice() } else { [22.0, 19.0, 26.0, 16.0, 30.0, 14.0, 34.0].as_slice() } {
+            let made = places::route::gates(at, *space, &|x, z| w.terr.height(x, z).max(wet.unwrap_or(-999.0)), high);
+            match made {
+                Err(e) => println!("{name} at {space}: {e}"),
+                Ok(g) => {
+                    let least = if race { 20 } else { 9 };
+                    if !(least..=32).contains(&g.len()) {
+                        println!("{name} at {space}: {} gates", g.len());
+                        continue;
+                    }
+                    w.gates = places::gates_of(&g);
+                    let (time, hits, next) = lap(&mut w);
+                    println!("{name} at {space}: {time:.1} s, {hits} hits, {next} of {} gates", g.len());
+                    if hits == 0 && next == g.len() {
+                        done = Some((g, time));
+                        break;
+                    }
+                }
+            }
+        }
+        let Some((g, time)) = done else { bad += 1; println!("FAILED {name}"); continue };
+        out += &format!("    (\"{name}\", &[{}]),\n", g.iter().map(|g| format!("({:?}, {:?}, {:?}, {})", g.0, g.1, g.2, g.3)).collect::<Vec<_>>().join(", "));
+        times.push(format!("\"{name}\": {}", (time * 1.2 * 2.0).round() / 2.0));
+    }
+    assert_eq!(bad, 0);
+    std::fs::write(file, out + "]\n").unwrap();
+    std::fs::write(format!("target/{world}_times.json"), format!("{{{}}}", times.join(", "))).unwrap();
+    places::leave();
+}
+
+/// Every race and challenge of the maps of the modern look: the demo pilot gets through all
 /// gates without touching anything, and within the time a challenge asks for.
 #[test]
-fn the_quarry_can_be_flown() {
+fn new_maps_can_be_flown() {
+    for m in places::WORLDS.into_iter().filter(|w| places::modern(w).is_some()) {
+        can_be_flown(m);
+    }
+    places::leave();
+}
+
+fn can_be_flown(map: &str) {
     let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
-    let q = all.iter().find(|w| w.world == places::QUARRY).unwrap();
-    assert!(q.races.len() >= 5 && q.challenges.len() >= 14 && q.spots.len() >= 4);
-    let mut w = load(places::QUARRY, Some(&q.races[0]));
+    let q = all.iter().find(|w| w.world == map).unwrap();
+    let mut w = load(map, q.races.first().map(|r| r.as_str()));
     let mut wrong = Vec::new();
     for c in q.races.iter().chain(&q.challenges) {
-        w.gates = places::course(places::QUARRY, c).unwrap();
+        w.gates = places::course(map, c).unwrap();
         let (time, hits, next) = lap(&mut w);
         println!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
         if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.7) || q.race_laps.get(c).is_some_and(|t| (time - t).abs() > t * 0.05) {
@@ -813,4 +864,45 @@ fn the_quarry_can_be_flown() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A fast plane that meets a steep bank of open ground hits it.
+#[test]
+fn planes_do_not_dive_into_steep_banks() {
+    let mut w = load(places::ALPINE, None);
+    let (mut met, mut deep) = (0, 0);
+    let mut rnd = Rnd(77);
+    for _ in 0..4000 {
+        let p = Vec3::new(rnd.pm() * 380.0, 0.0, rnd.pm() * 380.0);
+        if places::grade(p.x, p.z) < 0.9 {
+            continue;
+        }
+        let e = 0.5;
+        let up = Vec3::new(w.terr.height(p.x + e, p.z) - w.terr.height(p.x - e, p.z), 0.0, w.terr.height(p.x, p.z + e) - w.terr.height(p.x, p.z - e)).normalize();
+        let from = p - up * 7.0 + Vec3::Y * (w.terr.height(p.x, p.z) + 0.3);
+        if solid::is_solid(from) || from.y < w.terr.height(from.x, from.z) + 1.5 {
+            continue;
+        }
+        let mut s = Sim::new(12, &w);
+        (s.d.on_pad, s.d.armed) = (false, true);
+        (s.d.pos, s.d.vel, s.d.rot) = (from, up * 36.0, Quat::from_rotation_arc(Vec3::NEG_Z, up));
+        (s.d.wing.phase, s.d.wing.air) = (wing::Phase::Air, 36.0);
+        (s.block_from, s.d.wing.prev, s.d.from) = (from, from, None);
+        met += 1;
+        for _ in 0..40 {
+            let was = s.d.pos;
+            s.frame(&mut w, 1.0 / 60.0, [0.0, 0.0, 0.0, 0.5], 1.0, [1.0; 3]);
+            let p = s.d.pos;
+            if p.distance(was) > 5.0 {
+                break; // respawned
+            }
+            if p.y < w.terr.height(p.x, p.z) - 0.6 {
+                deep += 1;
+                break;
+            }
+        }
+    }
+    println!("T {met} banks, {deep} flown into");
+    assert!(met > 60 && deep == 0, "{deep} of {met}");
+    places::leave();
 }

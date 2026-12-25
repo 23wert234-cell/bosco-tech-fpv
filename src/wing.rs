@@ -750,6 +750,8 @@ fn touch_ground(d: &mut Drone, s: &WingSpec, terr: &Terrain, h: f32) {
     {
         let q = d.pos + d.rot * p;
         let pen = terr.floor(q) - q.y;
+        // open ground rises towards the aircraft as steeply as it lies
+        let step = if pen >= step { step + (v * h + 0.05) * places::grade(q.x, q.z) } else { step };
         if pen > 0.0 && pen < step {
             hit[k] = true;
             up = up.max(pen);

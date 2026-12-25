@@ -130,6 +130,34 @@ likeness of the firm there, and shows no names. 378 m above the sea is height 0.
 - It took the place of an older Quarry Valley under the same name and number.
   Records and ghosts of the two are kept apart.
 
+## Alpine Ride
+
+![Alpine Ride](worlds/alpine.jpg)
+
+1 x 1 km around a small mountain lake with a rock over its shore, 2.5 km of slopes
+and 29 km of mountains around it. The ground is that of a real place in the western
+Alps of Switzerland, looked up beforehand for reserves and flying limits; what is
+built there is made up, and the game does not say it is that place. 1837 m above
+the sea is height 0.
+
+- From data: relief (swissALTI3D, 0.5 m), trees with place and height (the surface
+  model of swissSURFACE3D), colour of the ground (SWISSIMAGE, shadows taken out),
+  shore of the lake; Copernicus GLO-30 further off.
+- Made up: the ruined castle on the rock with gate, keep and hall, the hamlet with
+  chalets and barns, the chapel, the jetty with its boats, the broken tower by the
+  shore, walls, fences, boulders. No people, brands or signs.
+- Added to the ground: ledges in the rock (`crags`), the steps cattle tread into
+  steep meadows (`treads`), washed stones along the lake (`src/places/scape.rs`).
+- Simplified: leaves let machines through, only trunks are solid; the lake is level.
+- Courses: Tarn Circuit (round the lake and through the tower), Ridge And Shore
+  (through the castle), Castle Keys (doors and windows of the castle), Meadow
+  Sprint (through a barn), High Trail and Far Shore (wide, suit planes), and 14
+  challenges. `src/places/route.rs` finds the way between the places a course
+  is to pass and sets the gates; the demo pilot flies them all in the test
+  `new_maps_can_be_flown`.
+- It took the place of an older Alpine Ride under the same name and number.
+  Records and ghosts of the two are kept apart.
+
 ## OderTwins: Vogelsang power station, Germany
 
 ![OderTwins](worlds/odertwins.jpg)
@@ -377,11 +405,11 @@ used; the names of the places come from public news of the game they were in.
 | Data | Used for | Licence | Credit |
 | --- | --- | --- | --- |
 | swissALTI3D, swisstopo | relief of Landwasser | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | Source: Federal Office of Topography swisstopo |
-| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swissBUILDINGS3D, swisstopo | relief, trees, colour of the ground, houses, rails and motorway of Quarry Valley | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo |
+| swissALTI3D, swissSURFACE3D, SWISSIMAGE, swissBUILDINGS3D, swisstopo | relief, trees, colour of the ground, houses, rails and motorway of Quarry Valley; relief, trees and colour of the ground of Alpine Ride | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo |
 | LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat; relief, tower, roofs and trees of Paris | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
 | BD TOPO, IGN | houses and waters of Paris | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley and Alpine Ride | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
 | 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees and poles of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs | public domain | Data courtesy of the U.S. Geological Survey |
 | NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs | public domain | Data courtesy of the U.S. Geological Survey; USDA |
 | TIGER/Line, U.S. Census Bureau | course of the streets of Santa Monica and Palos Verdes Cliffs | public domain | U.S. Census Bureau, TIGER/Line |

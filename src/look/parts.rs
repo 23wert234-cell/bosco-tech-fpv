@@ -1287,7 +1287,6 @@ pub fn prop(k: &mut Kit, name: &str, at: Affine3A, col: [f32; 3]) {
 
 // ---- plants ----
 
-/// A card of the plant sheet around c, half as wide as `u`, half as high as `w`.
 /// Where on each card of `plants_a.jpg` something is: left, right, top, bottom.
 const LEAF: [[f32; 4]; 16] = [
     [0.178, 0.998, 0.18, 0.977],
@@ -1308,10 +1307,20 @@ const LEAF: [[f32; 4]; 16] = [
     [0.0, 0.998, 0.438, 0.998],
 ];
 
-/// Only the part of the card that is not empty.
+/// The same for `plants_alp_a.jpg`: sprays of a fir from above and from the
+/// side, two whole firs.
+const LEAF_ALP: [[f32; 4]; 4] = [
+    [0.049, 0.998, 0.18, 0.816],
+    [0.047, 0.961, 0.113, 0.867],
+    [0.28, 0.72, 0.016, 0.998],
+    [0.30, 0.70, 0.018, 0.998],
+];
+
+/// A card of the plant sheet around c, half as wide as `u`, half as high as
+/// `w`; only the part of it that is not empty.
 fn card(k: &mut Kit, c: Vec3, u: Vec3, w: Vec3, cell: u32, n: [Vec3; 4], dark: [f32; 4], flip: bool) {
     let first = k.v.len() as u32;
-    let [x0, x1, y0, y1] = LEAF[cell as usize].map(|v| v.clamp(0.02, 0.98));
+    let [x0, x1, y0, y1] = (if k.sheet == 1 && (2..6).contains(&cell) { LEAF_ALP[cell as usize - 2] } else { LEAF[cell as usize] }).map(|v| v.clamp(0.02, 0.98));
     let (x, y) = ((cell % 4) as f32 * 0.25, (cell / 4) as f32 * 0.25);
     let (a, b) = if flip { (x1, x0) } else { (x0, x1) };
     for (s, t) in [(a, y1), (b, y1), (b, y0), (a, y0)] {
@@ -1344,13 +1353,18 @@ pub fn tree(k: &mut Kit, foot: Vec3, h: f32, seed: i32, near: bool) {
     }).collect();
     let mid = foot + Vec3::Y * h * if bush { 0.2 } else { 0.5 };
     let hue = r(4);
-    let kind = if r(7) < 0.8 { 0 } else { 4 };
+    let kind = if r(7) < 0.8 || k.sheet == 1 { 0 } else { 4 };
+    let kinds = if k.sheet == 1 || kind == 4 { 2.0 } else { 4.0 };
     let tint = if kind == 0 { [0.84 + 0.3 * hue, 0.95 + 0.1 * r(5), 0.70 + 0.2 * r(6)] } else { [0.50 + 0.12 * hue, 0.72 + 0.1 * r(5), 0.62] };
     k.solid = false;
     if near && !bush {
         k.lod = 3;
         k.solid = true;
-        k.paint(Mat::Rubber, [0.36, 0.33, 0.29]);
+        if k.sheet == 1 {
+            k.paint(Mat::Wood, [0.33, 0.29, 0.24]);
+        } else {
+            k.paint(Mat::Rubber, [0.36, 0.33, 0.29]);
+        }
         k.foot = -999.0;
         let r0 = 0.045 + h * 0.014;
         let lean = v3(r(8) - 0.5, 0.0, r(9) - 0.5) * h * 0.06;
@@ -1393,7 +1407,7 @@ pub fn tree(k: &mut Kit, foot: Vec3, h: f32, seed: i32, near: bool) {
                     ((0.30 + 0.66 * o.length()) * (0.72 + 0.35 * o.y)).clamp(0.12, 1.0)
                 };
                 let dark = [dk(p - u - w), dk(p + u - w), dk(p + u + w), dk(p - u + w)];
-                card(k, p, u, w, kind + (r(800 + s) * if kind == 0 { 4.0 } else { 2.0 }) as u32, ns, dark, r(900 + s) > 0.5);
+                card(k, p, u, w, kind + (r(800 + s) * kinds) as u32, ns, dark, r(900 + s) > 0.5);
             }
         }
     };
@@ -1407,6 +1421,111 @@ pub fn tree(k: &mut Kit, foot: Vec3, h: f32, seed: i32, near: bool) {
     }
 }
 
+/// A fir `h` high. Close, tiers of boughs around a trunk; further off cards
+/// with a whole tree. `k.sheet` is 1.
+pub fn fir(k: &mut Kit, foot: Vec3, h: f32, seed: i32, near: bool) {
+    let r = |i: i32| dice(seed, i);
+    let wide = h * (0.155 + 0.035 * r(1)) + 0.3;
+    let hue = 0.86 + 0.22 * r(2);
+    let tint = [0.50 * hue + 0.10 * r(3), 0.60 * hue, 0.50 * hue];
+    k.solid = false;
+    if near {
+        k.lod = 3;
+        k.solid = true;
+        k.paint(Mat::Wood, [0.27, 0.20, 0.15]);
+        k.foot = -999.0;
+        let r0 = 0.04 + h * 0.011;
+        k.cone(foot - Vec3::Y * 0.4, foot + Vec3::Y * 0.3, r0 * 1.5, r0 * 1.05, 8, false);
+        k.cone(foot + Vec3::Y * 0.3, foot + Vec3::Y * h * 0.97, r0 * 1.05, r0 * 0.08, 7, false);
+        k.solid = false;
+        // tiers that begin a little over the ground
+        let from = 0.02 + 0.05 * r(4);
+        let n = 19;
+        for i in 0..n {
+            let t = i as f32 / (n - 1) as f32;
+            // closer together towards the top
+            let y = h * (from + (0.965 - from) * (1.0 - (1.0 - t).powf(1.25)));
+            let reach = wide * (1.0 - t).powf(0.80) * (0.62 + 0.38 * (t * 9.0).min(1.0)) + 0.10 * wide;
+            let count = if t < 0.6 { 7 } else { 5 };
+            for j in 0..count {
+                let s = i * 16 + j;
+                let a = (j as f32 + 0.35 * r(100 + s)) / count as f32 * std::f32::consts::TAU + i as f32 * 1.1;
+                let l = reach * (0.80 + 0.38 * r(200 + s));
+                // low boughs hang, high ones rise
+                let drop = -0.42 + 0.97 * t * t + 0.2 * (r(300 + s) - 0.5);
+                let d = v3(a.cos(), drop, a.sin()).normalize();
+                let side = v3(-a.sin(), 0.0, a.cos());
+                let face = side.cross(d).normalize();
+                let root = foot + Vec3::Y * y;
+                let shade = 0.80 + 0.36 * r(400 + s);
+                k.paint(Mat::Plants, tint.map(|c| (c * shade).min(1.0)));
+                let nr = |o: f32| (d * o + Vec3::Y * 0.75).normalize();
+                let u = d * l * 0.5;
+                let (n0, n1) = (nr(0.2), nr(0.9));
+                let dark = [0.22, 0.86, 0.95, 0.30];
+                // one spray lies, one hangs from its middle
+                let twist = 0.5 * (r(500 + s) - 0.5);
+                let w = (side * twist.cos() + face * twist.sin()) * l * 0.56;
+                card(k, root + u, u, w, 2, [n0, n1, n1, n0], dark, false);
+                card(k, root + u - face * l * 0.03, u, (face + side * 0.9 * (r(600 + s) - 0.5)).normalize() * l * 0.46, 3, [n0, n1, n1, n0], dark, false);
+            }
+        }
+    }
+    let whole = |k: &mut Kit, lod: u8, count: usize, cell: u32| {
+        k.lod = lod;
+        let a0 = r(9) * 6.28;
+        for i in 0..count {
+            let a = a0 + i as f32 * std::f32::consts::PI / count as f32;
+            let u = v3(a.cos(), 0.0, a.sin()) * h * 0.5 * (wide / h / 0.185).min(1.6);
+            let n = v3(-a.sin(), 0.35, a.cos());
+            let side = v3(a.cos(), 0.0, a.sin());
+            // round, not flat: its normals turn from side to side
+            let m = [(n - side * 0.9).normalize(), (n + side * 0.9).normalize(), (Vec3::Y + side * 0.3).normalize(), (Vec3::Y - side * 0.3).normalize()];
+            card(k, foot + Vec3::Y * h * 0.49, u, Vec3::Y * h * 0.5, cell, m, [0.42, 0.42, 1.0, 1.0], r(20 + i as i32) > 0.5);
+        }
+    };
+    let cell = 4 + (r(5) < 0.45) as u32;
+    k.paint(Mat::Plants, tint);
+    if near {
+        whole(k, 4, 3, cell);
+        whole(k, 5, 2, cell);
+    } else {
+        whole(k, WOOD, 2, cell);
+        k.woods.push((foot, h, -1 - seed.abs()));
+    }
+}
+
+/// A loose stone `size` large, half in the ground.
+pub fn stone(k: &mut Kit, p: Vec3, size: f32, seed: i32, col: [f32; 3]) {
+    k.lod = 2;
+    k.solid = false;
+    let r = |i: i32| dice(seed, i);
+    let t = 0.80 + 0.35 * r(50);
+    k.paint(Mat::Rock, col.map(|c| c * t));
+    k.foot = -999.0;
+    let a0 = r(51) * 6.28;
+    let (l, w, h) = (size * (0.45 + 0.2 * r(52)), size * (0.32 + 0.14 * r(53)), size * (0.22 + 0.2 * r(54)));
+    let ring = |y: f32, e: f32, q: i32| -> Vec<Vec3> {
+        (0..6).map(|i| {
+            let a = -(i as f32 + 0.5 * r(60 + i + q)) * 1.047;
+            let o = e * (0.8 + 0.35 * r(70 + i + q));
+            let (s, c) = (a.sin() * w * o, a.cos() * l * o);
+            p + v3(c * a0.cos() - s * a0.sin(), y, c * a0.sin() + s * a0.cos())
+        }).collect()
+    };
+    let (low, top) = (ring(-0.25 * h, 1.0, 0), ring(h * 0.8, 0.62, 10));
+    let mid = p + Vec3::Y * h;
+    let grain = std::mem::replace(&mut k.grain, 1000.0);
+    for i in 0..6 {
+        let j = (i + 1) % 6;
+        k.quad([low[i], low[j], top[j], top[i]]);
+        let n = (top[i] - mid).cross(top[j] - mid).normalize_or_zero();
+        let q = [mid, top[i], top[j]].map(|p| k.vert(p, n));
+        k.tri(q);
+    }
+    k.grain = grain;
+}
+
 /// Grass, weeds or a flower: two or three cards standing across each other.
 pub fn tuft(k: &mut Kit, p: Vec3, size: f32, cell: u32, seed: i32, n: Vec3, tint: [f32; 3]) {
     // every second one only close by
@@ -1414,13 +1533,14 @@ pub fn tuft(k: &mut Kit, p: Vec3, size: f32, cell: u32, seed: i32, n: Vec3, tint
     k.solid = false;
     k.paint(Mat::Plants, tint);
     let a = dice(seed, 1) * 6.28;
-    for i in 0..2 {
-        let b = a + i as f32 * 1.65;
+    let (n_cards, turn, wide) = if k.sheet == 1 { (3, 1.05, 0.34) } else { (2, 1.65, 0.5) };
+    for i in 0..n_cards {
+        let b = a + i as f32 * turn;
         // its foot follows the slope
-        let u = v3(b.cos(), -(n.x * b.cos() + n.z * b.sin()) / n.y.max(0.4), b.sin()) * size * 0.5;
+        let u = v3(b.cos(), -(n.x * b.cos() + n.z * b.sin()) / n.y.max(0.4), b.sin()) * size * wide;
         let lean = v3(dice(seed, 5 + i) - 0.5, 0.0, dice(seed, 8 + i) - 0.5) * size * 0.3;
         let w = (Vec3::Y * size + lean) * 0.5;
         let up = (n + Vec3::Y).normalize();
-        card(k, p + w - Vec3::Y * 0.03, u, w, cell, [up; 4], [0.4, 0.4, 1.0, 1.0], dice(seed, 3 + i) > 0.5);
+        card(k, p + w - Vec3::Y * 0.03, u, w, cell, [up; 4], if k.sheet == 1 { [0.62, 0.62, 1.0, 1.0] } else { [0.4, 0.4, 1.0, 1.0] }, dice(seed, 3 + i) > 0.5);
     }
 }

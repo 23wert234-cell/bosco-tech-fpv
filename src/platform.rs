@@ -276,8 +276,8 @@ pub async fn fetch_world(world: &str) {
         "ChinaRace" => Some("data/chinacourse_height.f32".to_string()),
         _ => None,
     });
-    if world == super::places::QUARRY {
-        files.extend(super::look::files());
+    if let Some((name, style)) = super::places::modern(world) {
+        files.extend(super::look::files(name, style));
     } else if super::places::is(world) {
         files.extend([".hgt", "_bare.hgt", "_far.hgt", ".json"].map(|e| format!("data/places/{world}{e}")));
     }

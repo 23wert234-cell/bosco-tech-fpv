@@ -3,7 +3,7 @@
 //! `check.rs` can find what clips, floats or flickers.
 use super::*;
 
-pub const MATS: usize = 9;
+pub const MATS: usize = 15;
 
 /// In the order of `DRAWN`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -20,6 +20,14 @@ pub enum Mat {
     Rock,
     Props,
     Plants,
+    /// walls of field stone
+    Stone,
+    /// boards and beams with their grain upright, and level
+    Wood,
+    Plank,
+    Shingle,
+    Plaster,
+    Brick,
 }
 
 /// From, to, side of the squares it is drawn in.
@@ -126,6 +134,8 @@ pub struct Kit {
     pub woods: Vec<(Vec3, f32, i32)>,
     /// height the dust of the yard splashes up from
     pub foot: f32,
+    /// which sheet of plants is used: 0 leaf trees, 1 firs, too
+    pub sheet: u8,
 }
 
 use macroquad::math::Affine3A;
@@ -136,7 +146,7 @@ pub fn v3(x: f32, y: f32, z: f32) -> Vec3 {
 
 impl Kit {
     pub fn new() -> Kit {
-        Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, pass: 0, sharp: false, grain: 2.6, woods: Vec::new(), foot: 0.0 }
+        Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, pass: 0, sharp: false, grain: 2.6, woods: Vec::new(), foot: 0.0, sheet: 0 }
     }
 
     /// Put together what several cores have built.
@@ -371,6 +381,7 @@ impl Kit {
     pub fn cone(&mut self, a: Vec3, b: Vec3, r0: f32, r1: f32, n: usize, caps: bool) {
         let n = self.around(n);
         let (f, l) = Self::frame(a, b);
+        let upright = self.at.transform_vector3(b - a).normalize_or_zero().y.abs() > 0.8;
         self.within(f, |k| {
             let cuts = if k.lod == 0 && k.pass == 0 { Self::cuts(l, k.grain) } else { vec![0.0, 1.0] };
             let first = k.v.len() as u32;
@@ -380,6 +391,12 @@ impl Kit {
                     let (s, c) = (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
                     let r = r0 + (r1 - r0) * y;
                     k.vert(v3(c * r, l * y, -s * r), v3(c, (r0 - r1) / l.max(0.001), -s));
+                    if upright {
+                        // laid around it, not each side for itself
+                        if let Some(v) = k.v.last_mut() {
+                            v.uv.x = i as f32 / n as f32 * std::f32::consts::TAU * r0.max(r1);
+                        }
+                    }
                 }
             }
             for j in 0..cuts.len() as u32 - 1 {
