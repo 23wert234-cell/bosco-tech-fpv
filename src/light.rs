@@ -15,6 +15,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
 use crate::Palette;
+use crate::meter::{Frame, Meter};
 
 /// The new light is for the desktop only; `None` and 0 let the rest fall away
 /// on the website.
@@ -466,7 +467,6 @@ impl Lit {
     }
 
     /// Scans, or what is mirrored, are still on their way.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn loading(&self) -> bool {
         self.active() && (self.reading.is_some() || !self.env_ready)
     }
@@ -811,15 +811,24 @@ impl Watch {
 pub struct Bench {
     pub rt: usize,
     only: bool,
+    /// seconds since this step began, and since its measuring began
     t: f32,
-    times: Vec<f32>,
-    calls: u64,
+    on: Option<f32>,
+    /// seconds since something was loaded
+    quiet: f32,
+    frames: Vec<Frame>,
+    meter: Meter,
     lines: Vec<String>,
     card: Arc<std::sync::Mutex<String>>,
 }
 
 impl Bench {
-    const WARM: f32 = 3.0;
+    /// At least so long, and until nothing is loaded any more, the way is
+    /// flown fast and not measured. The driver finishes its shaders in there.
+    const WARM: f32 = 4.0;
+    const GIVE_UP: f32 = 40.0;
+    /// and then so long at the start of the way
+    const SETTLE: f32 = 1.0;
     const LONG: f32 = 12.0;
 
     /// Called before the window opens: puts the game on the map without menu.
@@ -846,7 +855,7 @@ impl Bench {
     pub fn new() -> Bench {
         // dev hook: TRYP_BRT=<step> measures only that one
         let only = std::env::var("TRYP_BRT").ok().and_then(|v| v.parse().ok());
-        Bench { rt: only.unwrap_or(1), only: only.is_some(), t: 0.0, times: Vec::new(), calls: 0, lines: Vec::new(), card: card() }
+        Bench { rt: only.unwrap_or(1), only: only.is_some(), t: 0.0, on: None, quiet: 0.0, frames: Vec::new(), meter: Meter::default(), lines: Vec::new(), card: card() }
     }
 
     /// Where the camera is and looks: along the gates, a little above them.
@@ -869,30 +878,44 @@ impl Bench {
                 }
             }
         };
-        let s = self.t * 18.0;
+        // the same stretch every time, however long loading took
+        let s = 54.0 + self.on.map_or(self.t / Self::WARM % 1.0 * Self::LONG, |on| on.max(0.0)) * 18.0;
         (along(s), along(s + 14.0))
     }
 
-    /// One frame took `dt` and `calls` draw calls; true when all is written.
-    /// `set` are the other settings that count.
-    pub fn frame(&mut self, dt: f32, calls: u64, world: &str, set: &str) -> bool {
-        self.t += dt.min(0.25);
-        if self.t > Self::WARM {
-            self.times.push(dt);
-            self.calls += calls;
-        }
-        if self.t < Self::WARM + Self::LONG {
+    /// Once a frame, `calls` draw calls and `shadows` new shadow pictures after
+    /// the last time; true when all is written. `loading`: this frame has work
+    /// that is done once. `set` are the other settings that count.
+    pub fn frame(&mut self, calls: u64, shadows: usize, loading: bool, world: &str, set: &str) -> bool {
+        let f = self.meter.next();
+        let dt = (f.ms / 1000.0).min(0.25);
+        self.t += dt;
+        self.quiet = if loading { 0.0 } else { self.quiet + dt };
+        let Some(on) = &mut self.on else {
+            if self.t > Self::WARM && self.quiet > 1.0 || self.t > Self::GIVE_UP {
+                self.on = Some(-Self::SETTLE);
+            }
+            return false;
+        };
+        let before = *on;
+        *on += dt;
+        let on = *on;
+        if before < 0.0 {
+            if on >= 0.0 {
+                self.meter.start();
+                self.on = Some(0.0);
+            }
             return false;
         }
-        let n = self.times.len().max(1);
-        let sum: f32 = self.times.iter().sum();
-        self.times.sort_by(|a, b| b.total_cmp(a));
-        let worst = &self.times[..(n / 100).max(1).min(self.times.len())];
-        let low = worst.len() as f32 / worst.iter().sum::<f32>().max(1e-6);
-        self.lines.push(format!("RT LIGHTING {:7} average {:6.1} FPS   1 % low {:6.1} FPS   {:5} draw calls", crate::RT_QUALITY_NAMES[self.rt], n as f32 / sum.max(1e-6), low, self.calls / n as u64));
+        self.frames.push(Frame { at: before, calls, shadows, ..f });
+        if on < Self::LONG {
+            return false;
+        }
+        self.meter.fill(&mut self.frames);
+        self.lines.push(crate::meter::report(crate::RT_QUALITY_NAMES[self.rt], &self.frames));
         eprintln!("{}", self.lines.last().unwrap());
-        (self.t, self.calls) = (0.0, 0);
-        self.times.clear();
+        (self.t, self.on) = (0.0, None);
+        self.frames.clear();
         self.rt += 1;
         if self.rt < crate::RT_QUALITY_NAMES.len() && !self.only {
             return false;
@@ -941,7 +964,7 @@ fn card() -> Arc<std::sync::Mutex<String>> {
             glGetIntegerv(0x9048, &mut kb);
             let known = glGetError() == 0 && kb > 0;
             let mem = if known { format!("{} MB", kb / 1024) } else { "memory not known".into() };
-            *out.lock().unwrap() = format!("{} | {mem}", crate::gpu::card());
+            *out.lock().unwrap() = format!("{} | {mem}", crate::gpu::card_in_full());
         }));
     }
     name
