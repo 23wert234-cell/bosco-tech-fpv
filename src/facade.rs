@@ -809,10 +809,12 @@ mod tests {
     /// `ObstacleMesh::push` counts on it.
     #[test]
     fn things_have_the_corners_they_are_drawn_with() {
-        for crates in [true, false] {
-            for sz in [Vec3::splat(1.4), Vec3::new(3.0, 0.7, 0.6), Vec3::new(9.0, 4.0, 9.0)] {
-                let v = thing(Vec3::new(5.0, 30.0, -7.0), sz, WHITE, crates);
-                assert_eq!(v.len() as u32, THING_FACES * 4);
+        // (the smallest and the largest there are)
+        for (sp, r) in [(Species::Crate, 1.0), (Species::Crate, 1.8), (Species::Barrier, 1.2), (Species::Barrier, 1.8)] {
+            let (cubes, _) = bake_obstacles(&[Obstacle::new(Vec3::new(5.0, 30.0, -7.0), r, sp)], &palette_for("Forges"));
+            assert!(!cubes.is_empty());
+            for (c, sz, col) in cubes {
+                assert_eq!([true, false].map(|crates| thing(c, sz, col, crates).len() as u32), [THING_FACES * 4; 2], "{sp:?} {r}");
             }
         }
     }
