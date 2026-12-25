@@ -4,7 +4,7 @@
     if (Cfg.x > 2.5 && Cfg.x < 3.5) lt_reach = LtV[21].w < -0.5 ? 0.42 : 0.60;
     else if (Cfg.x > 1.5 && Cfg.x < 2.5) lt_reach = 0.75;
     // grown rock lives from its grain, and there is little else to draw
-    lt_far = Cfg.x < 1.5 ? 160.0 : Cfg.x < 2.5 ? 220.0 : Cfg.x < 3.5 ? 60.0 : Cfg.x < 4.5 ? 80.0 : 100.0;
+    lt_far = Cfg.x < 1.5 ? 160.0 : Cfg.x < 2.5 ? 220.0 : Cfg.x < 3.5 ? 60.0 : Cfg.x < 4.5 ? 80.0 : Cfg.x < 6.5 ? 100.0 : 160.0;
     // ---- soil: where grass ends, at the edge of roads and paths
     float lt_floor = 0.0;
     float lt_side = 0.0;
