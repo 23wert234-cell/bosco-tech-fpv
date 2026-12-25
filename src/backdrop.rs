@@ -20,8 +20,6 @@ struct Range {
 fn range_of(pal: &Palette) -> Range {
     let r = |high, jag, wood, snow| Range { high, jag, wood, snow };
     match (pal.kind, pal.world.as_str()) {
-        // its own mountains are the skyline
-        (_, "AlpineRide") => r([-200.0, -160.0], 1.0, 0.55, 0.62),
         (WorldKind::Alpine, _) if pal.snow => r([330.0, 620.0], 1.0, 0.30, 0.10),
         (WorldKind::Alpine, _) => r([330.0, 640.0], 1.0, 0.55, 0.62),
         (WorldKind::Desert, _) => r([150.0, 260.0], 0.75, -1.0, 2.0),
@@ -226,7 +224,7 @@ mod tests {
             assert!(m.vertices.iter().all(|v| v.position.is_finite()));
             m.vertices.iter().map(|v| v.position.y).fold(f32::MIN, f32::max)
         };
-        assert!(high("WinterMood") > 350.0 && high("AlpineRide") < 70.0 && high("Stadium") < 270.0);
+        assert!(high("WinterMood") > 350.0 && high("Stadium") < 270.0);
         assert!((0..64).all(|k| crest(k as f32 * 0.1, 3.0, true, 1.0) > 0.1));
         assert!((0..64).any(|k| (crest(k as f32 * 0.1, 3.0, false, 1.0) - crest(k as f32 * 0.1, 9.0, false, 1.0)).abs() > 0.05));
     }

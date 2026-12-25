@@ -779,7 +779,6 @@ fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32
 }
 fn palette_for(world: &str) -> Palette {
     let (sky, ground, cliff) = match world {
-        "AlpineRide" => ([0.45, 0.65, 0.90], [0.50, 0.66, 0.40], [0.75, 0.78, 0.80]),
         // warm hazy desert sky, not overcast grey
         "DesertLostTemple" => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
         "WinterMood" => ([0.66, 0.76, 0.88], [1.0, 1.03, 1.1], [1.0, 1.02, 1.08]),
@@ -984,7 +983,6 @@ fn shade(c: [u8; 4], k: f32, tint: [f32; 3]) -> [u8; 4] {
 const GROUND_TEX: &[(&str, &str)] = &[
     // (only for the colour of its dust; also what a world without one gets)
     ("QuarryWorks", "assets/look/low/gravel_c.jpg"),
-    ("AlpineRide", "assets/ground_alpine.png"),
     ("DesertLostTemple", "assets/ground_desert.png"),
     ("WinterMood", "assets/snow_road.png"),
     ("SanCarlo", "assets/ground_sancarlo.png"),
@@ -1157,7 +1155,7 @@ fn ground_tile_m(world: &str) -> f32 {
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
         "Forges" | "IronMine" | "SanCarlo" => 5.0,
         // grass and dirt fields: clumps of ~10-30 cm
-        "AlpineRide" | "Stadium" | "MegaBando" => 6.0,
+        "Stadium" | "MegaBando" => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
         "CementFactory" => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
@@ -1741,7 +1739,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let (wb, wv, pb, sp) = match pal.world.as_str() {
                 "Fjordland" => (150.0, 60.0, 40.0, 0.9),
                 "WinterMood" => (150.0, 70.0, 90.0, 1.0),
-                "AlpineRide" => (130.0, 60.0, 80.0, 1.0),
                 "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 "DesertLostTemple" => (42.0, 12.0, 46.0, 0.12),
                 "SanCarlo" => (60.0, 20.0, 40.0, 0.3),
@@ -6605,7 +6602,7 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
 fn shaft_strength(world: &str, night: bool, sun: Vec3, cam_fwd: Vec3) -> f32 {
     let ok = matches!(
         world,
-        "AlpineRide" | "Fjordland" | "ChinaRace"
+        "Fjordland" | "ChinaRace"
     );
     if !ok || night || sun.y >= 0.7 {
         return 0.0;
@@ -9334,23 +9331,6 @@ fn original_world_dressing(
     let off = corridor * 0.5 + 10.0;
     let c = |r, g, b| Color::new(r, g, b, 1.0);
     match world {
-        "AlpineRide" => {
-            // cable-car pylons + alpine refuge hut
-            for z in [-240.0f32, -460.0, -680.0] {
-                put(out, -76.0, z, 0.0, 2.0, 24.0, 2.0, c(0.34, 0.36, 0.38));
-                put(out, -76.0, z, 24.0, 8.0, 1.0, 1.4, c(0.34, 0.36, 0.38));
-            }
-            for i in 0..18 {
-                let z = -120.0 - i as f32 * 85.0;
-                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let dx = sd * off;
-                if i % 2 == 0 {
-                    put(out, dx, z, 0.0, 2.8, 1.8, 2.8, c(0.50, 0.50, 0.52));
-                } else {
-                    put(out, dx, z, 0.0, 0.6, 1.2, 6.0, c(0.45, 0.32, 0.20));
-                }
-            }
-        }
         "DesertLostTemple" => {
             // desert camp tents + obelisk markers
             put(out, 78.0, -420.0, 0.0, 10.0, 4.0, 14.0, c(0.84, 0.76, 0.60));
@@ -10093,34 +10073,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                 );
             }
         }
-        "AlpineRide" => {
-            // castle on a rock stack
-            let dx = edge + 65.0;
-            let z = -340.0;
-            // mountain lake in the valley below the castle
-            put(
-                &mut out,
-                -(edge + 40.0),
-                -300.0,
-                -2.0,
-                80.0,
-                0.5,
-                160.0,
-                Color::new(0.18, 0.38, 0.50, 1.0),
-            );
-            let rock = Color::new(0.50, 0.50, 0.52, 1.0);
-            let stone = Color::new(0.75, 0.72, 0.68, 1.0);
-            let mut lift = 0.0;
-            for (w, h) in [(40.0f32, 12.0f32), (28.0, 12.0), (18.0, 10.0)] {
-                put(&mut out, dx, z, lift, w, h, w, rock);
-                lift += h;
-            }
-            put(&mut out, dx, z, lift, 10.0, 14.0, 10.0, stone);
-            for ox in [-6.0f32, 6.0] {
-                put(&mut out, dx + ox, z, lift, 4.0, 20.0, 4.0, stone);
-                put(&mut out, dx + ox, z, lift + 20.0, 5.0, 6.0, 5.0, Color::new(0.35, 0.30, 0.45, 1.0));
-            }
-        }
         "DesertLostTemple" => {
             // ruined temple colonnade flanking the course
             let sand = Color::new(0.80, 0.72, 0.55, 1.0);
@@ -10338,7 +10290,6 @@ struct StructTheme {
 fn struct_theme(world: &str) -> StructTheme {
     let c = |r, g, b| Color::new(r, g, b, 1.0);
     match world {
-        "AlpineRide" => StructTheme { a: c(0.42, 0.30, 0.20), b: c(0.45, 0.45, 0.47), acc: c(0.15, 0.65, 0.55) },
         "DesertLostTemple" => StructTheme { a: c(0.72, 0.60, 0.42), b: c(0.60, 0.50, 0.36), acc: c(0.85, 0.70, 0.30) },
         "WinterMood" => StructTheme { a: c(0.72, 0.80, 0.90), b: c(0.55, 0.62, 0.72), acc: c(0.35, 0.65, 0.90) },
         "SanCarlo" => StructTheme { a: c(0.85, 0.80, 0.72), b: c(0.60, 0.50, 0.45), acc: c(0.75, 0.35, 0.25) },
@@ -11741,7 +11692,7 @@ fn load_glare_material(lit: bool) -> Option<Material> {
 }
 
 /// Same additive blend, depth-tested against the world, for the
-/// AlpineRide sun shafts (issue #85) so hills and trunks hide them.
+/// sun shafts (issue #85) so hills and trunks hide them.
 fn load_shaft_material() -> Option<Material> {
     load_additive_material(macroquad::miniquad::Comparison::LessOrEqual, false)
 }
@@ -19167,7 +19118,7 @@ async fn main() {
                 gl_use_material(m);
             }
         }
-        // sun shafts through the AlpineRide pines (issue #85), drawn last
+        // sun shafts through the pines (issue #85), drawn last
         // in the world pass so they add light over everything they cross
         if let Some(m) = &shaft_mat {
             let post_k = [0.25f32, 0.70, 1.0, 1.35][set_post];
@@ -22055,7 +22006,7 @@ mod collision_tests {
 
     #[test]
     fn freestyle_worlds_get_structures_with_gaps() {
-        for w in ["AlpineRide", "ChinaRace", "Fjordland", "WinterMood"] {
+        for w in ["ChinaRace", "Fjordland", "WinterMood"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23377,7 +23328,7 @@ mod photo97_ceiling_tests {
         assert!(!scatter_blocked(Vec3::new(10.0, 2.0, 10.0), 1.0, &[sea], &[]));
         assert!(scatter_blocked(Vec3::new(10.0, -12.0, 10.0), 1.0, &[sea], &[]), "flooded pit");
         // real worlds: no obstacle overlaps a landmark it sits below the top of
-        for w in ["SanCarlo", "AlpineRide", "DesertLostTemple", "ChinaRace"] {
+        for w in ["SanCarlo", "DesertLostTemple", "ChinaRace"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23655,15 +23606,15 @@ mod banners114_tests {
     }
 
     #[test]
-    fn sun_shafts_only_in_alpine_daylight_toward_the_sun() {
-        let pal = palette_for("AlpineRide");
+    fn sun_shafts_only_in_daylight_toward_the_sun() {
+        let pal = palette_for("Fjordland");
         let sun = pal.sun;
-        assert!(sun.y < 0.7, "AlpineRide sun counts as low");
-        assert!(shaft_strength("AlpineRide", false, sun, sun) > 0.99);
-        assert_eq!(shaft_strength("AlpineRide", true, sun, sun), 0.0, "night palette stays clean");
+        assert!(sun.y < 0.7, "its sun counts as low");
+        assert!(shaft_strength("Fjordland", false, sun, sun) > 0.99);
+        assert_eq!(shaft_strength("Fjordland", true, sun, sun), 0.0, "night palette stays clean");
         assert_eq!(shaft_strength("WinterMood", false, sun, sun), 0.0);
-        assert_eq!(shaft_strength("AlpineRide", false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
-        assert_eq!(shaft_strength("AlpineRide", false, sun, -sun), 0.0, "sun behind the camera");
+        assert_eq!(shaft_strength("Fjordland", false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
+        assert_eq!(shaft_strength("Fjordland", false, sun, -sun), 0.0, "sun behind the camera");
         let mut ob = Obstacle { p: Vec3::new(0.0, 0.0, -40.0), r: 1.5, tree: true, flash: 0.0, sp: Species::Pine, hp: f32::INFINITY, fall: 0.0, fall_dir: Vec3::X };
         let m = build_shafts(std::slice::from_ref(&ob), &pal, Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0);
         assert_eq!(m.vertices.len(), 6);
@@ -23767,8 +23718,8 @@ mod trees215_tests {
         // the age scale spans sapling to overgrown and radii follow it
         assert_eq!(age_scale(0.05), 0.5);
         assert_eq!(age_scale(0.95), 1.3);
-        let mut pal = palette_for("AlpineRide");
-        pal.seed = course_seed("AlpineRide", "x");
+        let mut pal = palette_for("Fjordland");
+        pal.seed = course_seed("Fjordland", "x");
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
         let pines: Vec<&Obstacle> = obs.iter().filter(|o| o.sp == Species::Pine).collect();
@@ -23776,7 +23727,7 @@ mod trees215_tests {
         let big = pines.iter().filter(|o| o.r > 2.3).count();
         assert!(small > 5 && big > 5, "mixed ages: {small} small, {big} big");
         // no world is a monoculture, and snags stay sparse
-        for (w, k) in [("AlpineRide", WorldKind::Alpine), ("ChinaRace", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("IronMine", WorldKind::Industrial), ("SanCarlo", WorldKind::Rural)] {
+        for (w, k) in [("Fjordland", WorldKind::Alpine), ("ChinaRace", WorldKind::City), ("DesertLostTemple", WorldKind::Desert), ("IronMine", WorldKind::Industrial), ("SanCarlo", WorldKind::Rural)] {
             let sp = obstacle_profile(w, k).tree_sp;
             let first = sp[0];
             assert!(sp.iter().any(|s| *s != first), "{w} monoculture");
@@ -23787,7 +23738,7 @@ mod trees215_tests {
 
     #[test]
     fn tree_shapes_vary_and_stay_inside_the_collision_height() {
-        let pal = palette_for("AlpineRide");
+        let pal = palette_for("Fjordland");
         for sp in [Species::Broadleaf, Species::Pine, Species::Palm, Species::DeadTree] {
             let mut shapes = std::collections::HashSet::new();
             for i in 0..40 {
@@ -23817,7 +23768,7 @@ mod forges217_tests {
     #[test]
     fn forges_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("Forges");
-        for w in ["CementFactory", "IronMine", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["CementFactory", "IronMine", "MegaBando", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "Forges shares a palette with {w}");
         }
@@ -23913,7 +23864,7 @@ mod ironmine217_tests {
     #[test]
     fn ironmine_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("IronMine");
-        for w in ["Forges", "CementFactory", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "CementFactory", "MegaBando", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "IronMine shares a palette with {w}");
         }
@@ -23995,7 +23946,7 @@ mod cement217_tests {
     #[test]
     fn cement_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("CementFactory");
-        for w in ["Forges", "IronMine", "MegaBando", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "IronMine", "MegaBando", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "CementFactory shares a palette with {w}");
         }
@@ -24086,7 +24037,7 @@ mod megabando217_tests {
     #[test]
     fn megabando_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("MegaBando");
-        for w in ["Forges", "CementFactory", "IronMine", "AlpineRide", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "CementFactory", "IronMine", "WinterMood", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "MegaBando shares a palette with {w}");
         }
@@ -24313,7 +24264,6 @@ mod all_worlds_identity_tests {
     #[test]
     fn original_worlds_dressing_keeps_race_line_clear() {
         for w in [
-            "AlpineRide",
             "DesertLostTemple",
             "WinterMood",
             "SanCarlo",
@@ -24868,7 +24818,7 @@ mod fjordgates229_tests {
         }
         assert!(flat.iter().filter(|g| g.c.y < island_dome("Fjordland", g.c.x, g.c.z)).count() > flat.len() / 2);
         // every other world is untouched
-        for w in ["AlpineRide", "SanCarlo", "WinterMood"] {
+        for w in ["SanCarlo", "WinterMood"] {
             assert_eq!(island_dome(w, 0.0, -430.0), 0.0, "{w}");
         }
         // the dome peaks over the course centre and fades to the sea
@@ -25140,7 +25090,7 @@ mod realism_collision_rt_tests {
     fn outer_world_lods_populate_outside_core_and_stay_clear_of_gates() {
         set_active_map_bounds(-1200.0, -1630.0, 2400.0, 2400.0);
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["AlpineRide", "DesertLostTemple", "ChinaRace"] {
+        for world in ["DesertLostTemple", "ChinaRace"] {
             let pal = palette_for(world);
             let gates = vec![Gate { c: Vec3::new(0.0, 2.0, -60.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
             let ol = build_outer_world_lods(&t, &pal, &gates, &[], Vec3::ZERO);
@@ -25188,7 +25138,6 @@ mod landmark_sets217_tests {
             "CementFactory",
             "IronMine",
             "MegaBando",
-            "AlpineRide",
             "WinterMood",
             "Fjordland",
         ];

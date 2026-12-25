@@ -1,9 +1,11 @@
 # Real places
 
 Nine maps are real places, rebuilt from open survey data at true scale: one
-unit is one metre. They are ordinary worlds with race courses and freestyle.
-Santa Monica and three others stand near the end of the map list; Rüdersdorf, Paris and OderTwins took the
-place of the old maps of those names, Palos Verdes Cliffs that of Luminy, and Bosco Tech is the first map of quick
+unit is one metre. Quarry Valley and Alpine Ride stand on real ground too, but
+what is built there is made up. They are ordinary worlds with race courses and freestyle.
+Santa Monica and three others stand near the end of the map list; Quarry Valley,
+Alpine Ride, Rüdersdorf, Paris and OderTwins took the place of the old maps of
+those names, Palos Verdes Cliffs that of Luminy, and Bosco Tech is the first map of quick
 races. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
 

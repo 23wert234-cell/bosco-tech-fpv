@@ -15,7 +15,6 @@ bin=${BIN:-$root/target/release/bosco-tech-fpv}
 # looks at x,height,z: metres from the start pad, heights above the ground there
 view() {
     case $1 in
-    AlpineRide) echo "1 -110,55,110,0,25,-20" ;;
     DesertLostTemple) echo "1 1440,45,110,1582,34,20" ;;
     WinterMood) echo "1 -110,45,-110,0,8,0" ;;
     SanCarlo) echo "1 -130,45,-130,0,5,0" ;;

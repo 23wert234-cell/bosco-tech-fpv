@@ -67,7 +67,7 @@ fn place_of(world: &str) -> Place {
         "MegaBando" | "Forges" => Place::Ruin,
         "Alizol" | "ChinaRace" => Place::City,
         "SanCarlo" | "WinterMood" | "Bardwell" | "61RA" | "SpecialBeef" | "Fjordland" | "Stadium" => Place::Homes,
-        "AlpineRide" | "Disney" => Place::Castle,
+        "Disney" => Place::Castle,
         "DesertLostTemple" => Place::Temple,
         _ => Place::Works,
     }
@@ -742,7 +742,7 @@ mod tests {
     #[test]
     fn what_is_seen_is_what_is_hit() {
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["CementFactory", "WinterMood", "DesertLostTemple", "AlpineRide"] {
+        for world in ["CementFactory", "WinterMood", "DesertLostTemple", "Fjordland"] {
             let b = build(&[HOUSE], &[], &palette_for(world), &t);
             assert!(b.meshes().all(|m| m.vertices.len() <= 16_000 && m.indices.iter().all(|&i| (i as usize) < m.vertices.len())));
             let v = all(&b);

@@ -45,7 +45,6 @@ pub fn biome(world: &str) -> Biome {
     // mineral-rich quarry water
     let turquoise = [0.09, 0.36, 0.40];
     match world {
-        "AlpineRide" => b(0.95, 0.40, meadow, straw, 0.18, 0.30, 260, 200, 70.0, [0.06, 0.24, 0.32]),
         "DesertLostTemple" => b(0.10, 0.36, olive, [0.66, 0.54, 0.30], 0.85, 0.0, 200, 30, 42.0, [0.07, 0.29, 0.33]),
         // straw poking through the snow; its lakes would be frozen over
         "WinterMood" => b(0.10, 0.34, [0.52, 0.47, 0.34], [0.62, 0.57, 0.44], 0.7, 0.0, 120, 200, 0.0, pond),
@@ -2297,7 +2296,7 @@ mod tests {
     #[test]
     fn trees_fill_their_collision_shape_and_lods_get_cheaper() {
         let t = flat();
-        for w in ["AlpineRide", "WinterMood", "DesertLostTemple"] {
+        for w in ["Fjordland", "WinterMood", "DesertLostTemple"] {
             let pal = palette_for(w);
             for sp in [Species::Broadleaf, Species::Pine, Species::Palm, Species::DeadTree] {
                 for (x, z) in [(10.0, 20.0), (-55.0, 31.0), (140.0, -90.0)] {

@@ -778,7 +778,7 @@ unsafe fn software() -> bool {
 /// Which scan lies on the ground of the drawn worlds; -1 for none (snow).
 fn soil(world: &str) -> f32 {
     match world {
-        "AlpineRide" | "Alizol" | "MegaBando" | "ChinaRace" | "Fjordland" | "OderTwins" => 5.0,
+        "Alizol" | "MegaBando" | "ChinaRace" | "Fjordland" => 5.0,
         "Stadium" => 4.0,
         "DesertLostTemple" => 8.0,
         "WinterMood" => -1.0,

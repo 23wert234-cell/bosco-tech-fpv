@@ -8,11 +8,12 @@ modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 What you get:
 
 - 24 maps: racing circuits and freestyle spots based on real locations, plus
-  Block World, a map made of one-metre blocks, eight real places built from
+  Block World, a map made of one-metre blocks, nine real places built from
   open survey data: the Landwasser Viaduct, the cliffs of Étretat, Petra, the
   ruined works of Rüdersdorf, a power station by the Oder, Paris around the
-  Eiffel Tower, Santa Monica around its college, the cliffs of Palos Verdes with a golf course, and Bosco Tech, a high school
-  campus
+  Eiffel Tower, Santa Monica around its college, the cliffs of Palos Verdes
+  with a golf course, and Bosco Tech, a high school campus; and two maps on
+  real ground in the Alps, a quarry and a mountain lake
   ([how they were made, and credits](docs/PLACES.md))
 - 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
   fixed-wing planes
@@ -658,8 +659,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Real-location signatures on the freestyle side: each freestyle world
   carries one recognisable landmark on top of its family kit - Paris
   Eiffel Tower, SanCarlo harbour with yachts and
-  casino, WinterMood ski jump, AlpineRide rock castle, DesertLostTemple
-  ruined colonnade, QuarryValley crane.
+  casino, WinterMood ski jump, DesertLostTemple ruined colonnade.
 - Horizon rings are per-world now: every map used to end in the same
   96 m cliff step. build_terrain picks a ring profile per world family -
   cities a low haze rim, deserts smooth dunes, stadium a smooth bowl,
@@ -1301,10 +1301,9 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   |---|---|---|---|
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
   | Forges, IronMine, SanCarlo | 5 | 102 | cobbles, river stones, rubble |
-  | AlpineRide, Stadium, MegaBando | 6 | 85 | grass / dirt fields |
+  | Stadium, MegaBando | 6 | 85 | grass / dirt fields |
   | CementFactory | 8 | 64 | asphalt, concrete slabs |
   | DesertLostTemple, WinterMood | 8 | 64 | sand ripples, snow road tracks |
-  | QuarryValley | 12 | 43 | blasted rock floor, 1-3 m fractures |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
   | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |
   | fallback grass/snow | 8 | 32 (256 px) | |
