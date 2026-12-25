@@ -1,7 +1,7 @@
 // The parts of touch.js that need no page: node --test web/
 const test = require("node:test"), assert = require("node:assert"), fs = require("node:fs"), vm = require("node:vm");
 const src = fs.readFileSync(__dirname + "/touch.js", "utf8").split("// ---- what is in use ----")[0];
-const t = vm.runInNewContext(src + "; ({ stick_axes, throttle_side, stick_move, stick_size, sharpness, is_radio, menu_keys, STICK_MODES })");
+const t = vm.runInNewContext(src + "; ({ stick_axes, throttle_side, stick_move, stick_size, sharpness, is_radio, menu_keys, phone_like, STICK_MODES })");
 const list = a => Array.from(a);
 
 test("stick modes 1 to 4", () => {
@@ -34,6 +34,18 @@ test("sharpness is limited", () => {
     assert.equal(t.sharpness(3, 2), 2);
     assert.equal(t.sharpness(1, 2), 1);
     assert.equal(t.sharpness(undefined, 2), 1);
+});
+
+test("phones and browsers that play one, but no small windows", () => {
+    const is = o => t.phone_like({ force: "", coarse: false, agent: "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0", points: 0, w: 1920, h: 1080, ...o });
+    assert.ok(!is({}));
+    assert.ok(!is({ points: 10, w: 1366, h: 768 }), "a laptop with a touch screen");
+    assert.ok(!is({ w: 1024, h: 600 }), "a small laptop");
+    assert.ok(is({ coarse: true }));
+    assert.ok(is({ agent: "Mozilla/5.0 (Android 14; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0" }));
+    assert.ok(is({ agent: "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X)", w: 1024, h: 1366 }));
+    for (const [w, h] of [[390, 844], [844, 390], [360, 640], [430, 932]]) assert.ok(is({ w, h }), "only the size of a phone");
+    assert.ok(is({ force: "1" }) && !is({ force: "0", coarse: true, w: 390, h: 844 }), "a choice counts more");
 });
 
 const pad = (id, mapping, axes, ...on) => ({ id, mapping, axes, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: on.includes(i) })) });

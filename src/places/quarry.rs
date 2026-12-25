@@ -80,12 +80,15 @@ pub(super) fn plan() -> Plan {
     Plan { relief, far: Relief { w: 2, d: 2, x0: -9.0, z0: -9.0, cell: 1.0, h: vec![0.0; 4], near: None }, half: HALF, shape: Box::new(Bare), voxel: 1.0, steep: f32::MAX, build: b, caves: Vec::new(), trees: Vec::new(), woods: Vec::new(), sights: Vec::new(), water: Vec::new(), stream: Vec::new(), stream_w: 0.0, pad: (vec2(-66.0, 14.0), vec2(0.0, -1.0)), map: Vec::new(), roofs: None }
 }
 
+/// Corners and triangles of all of it, a little more than there are.
+const ROOM: (usize, usize) = (3_250_000, 1_950_000);
+
 /// Everything, and the ground every metre for what flies into it.
 pub(super) fn make() -> (Vec<f32>, Scene) {
     let mut d = data();
     let g = ground(&mut d);
     // (each core builds a part of it)
-    let mut kit = Kit::join(spread(&[0, 1, 2, 3], |part| {
+    let mut kit = Kit::new().gather(ROOM, &[0, 1, 2, 3], |part| {
         let mut k = Kit::new();
         match part {
             0 => works(&mut k, &g),
@@ -98,7 +101,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
             }
         }
         k
-    }));
+    });
     plants(&mut kit, &g, &d);
     let rows: Vec<usize> = (0..1025).collect();
     let fine = spread(&rows, |j| (0..1025).map(|i| g.at(i as f32 - HALF, *j as f32 - HALF)).collect::<Vec<f32>>()).concat();
@@ -1408,14 +1411,12 @@ fn plants(k: &mut Kit, g: &Ground, d: &Data) {
         }
     };
     let jobs: Vec<(bool, usize)> = (0..list.len().div_ceil(3 * SOME)).map(|i| (true, i)).chain((0..n.div_ceil(32)).map(|i| (false, i))).collect();
-    let made = spread(&jobs, |(tall, part)| {
+    *k = std::mem::replace(k, Kit::new()).gather(ROOM, &jobs, |(tall, part)| {
         let mut k = Kit::new();
         k.thing(if *tall { "trees" } else { "tufts" }, Kind::Grows, &[]);
         if *tall { trees(&mut k, *part) } else { tufts(&mut k, *part) }
         k
     });
-    let built = std::mem::replace(k, Kit::new());
-    *k = Kit::join(std::iter::once(built).chain(made).collect());
 }
 
 /// Ways that are open, and points in something solid.
