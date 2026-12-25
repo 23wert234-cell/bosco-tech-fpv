@@ -52,7 +52,7 @@ pub struct Lit {
 
 impl Lit {
     /// All strips below each other.
-    fn new(s: Vec<Strip>, n: usize) -> Lit {
+    pub fn new(s: Vec<Strip>, n: usize) -> Lit {
         let (a, b) = (&s[0], &s[s.len() / 2]);
         let f = Vec4::new(b.u.truncate().length() / a.u.truncate().length(), b.u.w, b.v.w, b.w.w * DEEP);
         let axes = [a.u, a.v, a.w, f];
@@ -234,29 +234,68 @@ fn leaf(alpha: &[u8], w: usize, uv: &[Vec2; 3], i: f32, j: f32) -> bool {
 }
 
 /// The same as `Sky::lit` without keeping the triangles, for one core and
-/// little memory.
+/// little memory; some jobs at a time.
 #[cfg(target_arch = "wasm32")]
-pub fn lit(s: &Scene, sun: Vec3, (lo, hi): (Vec3, Vec3), low: bool) -> Lit {
-    let (squares, side) = (s.ground.all(), if low { 1024 } else { 2048 });
-    let jobs = jobs(s, &squares);
-    let mut all = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    for j in &jobs {
-        each(*j, s, &squares, |on, t, uv| if on[1] && uv.is_none() {
-            all = t.iter().fold(all, |b, p| (b.0.min(*p), b.1.max(*p)));
-        });
+pub struct Slow {
+    jobs: Vec<(usize, usize)>,
+    /// the next one, and whether they are drawn already or only measured
+    at: (usize, bool),
+    all: (Vec3, Vec3),
+    seen: Vec<Seen>,
+    leaves: (Vec<u8>, usize),
+    sun: Vec3,
+    sharp: (Vec3, Vec3),
+    side: usize,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Slow {
+    pub fn new(s: &Scene, sun: Vec3, sharp: (Vec3, Vec3), low: bool) -> Slow {
+        Slow { jobs: jobs(s, &s.ground.all()), at: (0, false), all: (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), seen: Vec::new(), leaves: leaves(s), sun, sharp, side: if low { 1024 } else { 2048 } }
     }
-    let (alpha, w) = leaves(s);
-    let mut seen = [(lo, hi), all].map(|(lo, hi)| Seen::new(sun.normalize(), lo, hi, side, (0, side)));
-    for j in &jobs {
-        each(*j, s, &squares, |on, t, uv| for (seen, _) in seen.iter_mut().zip(on).filter(|s| s.1) {
-            match &uv {
-                Some(uv) => seen.fill(t, |i, j| leaf(&alpha, w, uv, i, j)),
-                None => seen.fill(t, |_, _| true),
+
+    /// Goes on by so many jobs; `true` when there are no more.
+    pub fn step(&mut self, s: &Scene, count: usize) -> bool {
+        let squares = s.ground.all();
+        for _ in 0..count {
+            let Some(j) = self.jobs.get(self.at.0) else {
+                if self.at.1 {
+                    return true;
+                }
+                self.at = (0, true);
+                self.seen = [self.sharp, self.all].map(|(lo, hi)| Seen::new(self.sun.normalize(), lo, hi, self.side, (0, self.side))).into();
+                continue;
+            };
+            self.at.0 += 1;
+            if !self.at.1 {
+                let all = &mut self.all;
+                each(*j, s, &squares, |on, t, uv| if on[1] && uv.is_none() {
+                    *all = t.iter().fold(*all, |b, p| (b.0.min(*p), b.1.max(*p)));
+                });
+                continue;
             }
-        });
+            let (seen, (alpha, w)) = (&mut self.seen, &self.leaves);
+            each(*j, s, &squares, |on, t, uv| for (seen, _) in seen.iter_mut().zip(on).filter(|s| s.1) {
+                match &uv {
+                    Some(uv) => seen.fill(t, |i, j| leaf(alpha, *w, uv, i, j)),
+                    None => seen.fill(t, |_, _| true),
+                }
+            });
+        }
+        false
     }
-    let [near, far] = seen;
-    Lit::new(vec![near.strip(1.0), far.strip(DEEP)], side)
+
+    pub fn lit(self) -> Lit {
+        let strips = self.seen.into_iter().zip([1.0, DEEP]).map(|(s, k)| s.strip(k)).collect();
+        Lit::new(strips, self.side)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn lit(s: &Scene, sun: Vec3, sharp: (Vec3, Vec3), low: bool) -> Lit {
+    let mut q = Slow::new(s, sun, sharp, low);
+    while !q.step(s, 100) {}
+    q.lit()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -362,6 +401,11 @@ impl Open {
         (k.wrapping_mul(0x9E37_79B1) >> 7) as usize & (n - 1)
     }
 
+    /// Nothing was worked out: maps of the editor.
+    pub fn none(works: (Vec3, Vec3)) -> Open {
+        Open { table: vec![(u32::MAX, 0); 2], works }
+    }
+
     /// The key of a cube out of the order the files of large maps have: by
     /// blocks of 16 cubes, then the way it looks, height, z and x in the block.
     fn unblock(b: u32) -> u32 {
@@ -373,6 +417,9 @@ impl Open {
     /// key to key take (255: four bytes follow), those, and then the light,
     /// each as the difference from the one before; as a grey picture.
     pub fn load(name: &str, works: (Vec3, Vec3)) -> Open {
+        if name == places::CUSTOM {
+            return Open::none(works);
+        }
         let b: Vec<u8> = std::fs::read(format!("data/places/{name}.sky")).ok().and_then(|b| Image::from_file_with_format(&b, Some(ImageFormat::Png)).ok()).map_or_else(Vec::new, |i| i.bytes.into_iter().step_by(4).collect());
         let word = |i: usize| b.get(i..i + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
         let (n, long) = ((word(0) & 0x7FFF_FFFF) as usize, word(4) as usize);

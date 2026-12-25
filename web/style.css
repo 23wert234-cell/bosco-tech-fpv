@@ -44,7 +44,7 @@ dialog form { text-align: right; }
 .as_phone input { user-select: text; -webkit-user-select: text; }
 .as_phone button { min-height: 44px; }
 #load ul { margin: 1.2rem 0 0; padding: 0 1rem 0 2rem; max-width: 30rem; text-align: left; color: #c3c8d4; }
-.touching #tools { display: none; }
+.touching #tools, .building #tools { display: none; }
 .touching button { min-height: 44px; touch-action: manipulation; }
 .main { background: #c2500d; border-color: #f26b1a; color: #fff; font-weight: 600; }
 .dim { color: #9aa0ae; font-size: .9rem; margin: .3rem 0; }
