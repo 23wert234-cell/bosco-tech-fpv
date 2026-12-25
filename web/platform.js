@@ -93,8 +93,29 @@ try {
     store = localStorage;
 } catch (e) {
     const m = new Map();
-    store = { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), key: i => [...m.keys()][i], get length() { return m.size; } };
+    store = { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k), key: i => [...m.keys()][i], get length() { return m.size; } };
 }
+
+// ---- maps from outside ----
+
+const MAX_MAP = 1.5e6; // like MAX_FILE in src/editor/pack.rs
+const came = []; // name and bytes
+/** The pointers of src/pointer.rs: none, an arrow, the same over a button.
+ * Light with a dark edge, to be seen on grass, sky and panels. */
+const POINTERS = ["none", ...[["#fff", "default"], ["#73ff99", "pointer"]].map(([c, or]) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="32" viewBox="0 0 24 32"><path d="M3 3v21.2l5-4.5 3.5 7.8 3.5-1.5-3.4-7.6 6.6-.4z" fill="${c}" stroke="#05080d" stroke-width="2.6" stroke-linejoin="round" paint-order="stroke"/></svg>`)}") 3 3, ${or}`)];
+let picker = null;
+
+async function take_file(f) {
+    if (!f || came.length > 3) return;
+    came.push([f.name.slice(0, 200), f.size > MAX_MAP ? new Uint8Array(0) : new Uint8Array(await f.arrayBuffer())]);
+}
+// before the handler of gl.js, which would copy a file of any size
+window.addEventListener("dragover", e => e.preventDefault(), true);
+window.addEventListener("drop", e => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.dataTransfer) take_file(e.dataTransfer.files[0]);
+}, true);
 
 // ---- controllers ----
 
@@ -258,6 +279,26 @@ Object.assign(importObject.env, {
         for (let i = 0; i < store.length; i++) all.push(store.key(i));
         return give(all.filter(k => k.startsWith(SAVE)).map(k => k.slice(SAVE.length)).join("\n"));
     },
+    plat_remove(p, n) { store.removeItem(SAVE + text(p, n)); },
+    plat_save_file(p, n, data, len) { save_blob(new Blob([heap(data, len).slice()], { type: "application/octet-stream" }), text(p, n)); },
+    /** The editor has buttons of its own at the top. */
+    plat_building(on) { document.documentElement.classList.toggle("building", !!on); },
+    plat_pointer(kind) {
+        if (canvas.dataset.pointer === String(kind)) return;
+        canvas.dataset.pointer = kind;
+        canvas.style.cursor = POINTERS[kind];
+    },
+    plat_pick_file() {
+        if (!picker) {
+            picker = document.createElement("input");
+            picker.type = "file";
+            picker.accept = ".bosco";
+            picker.onchange = () => { take_file(picker.files[0]); picker.value = ""; };
+        }
+        picker.click();
+    },
+    plat_file_name: () => give(came.length ? came[0][0] : null),
+    plat_file_came: () => give((came.shift() || [])[1]),
     plat_fetch(p, n) {
         const path = text(p, n), f = assets.files[path];
         if (!f || files.has(path)) return 1;

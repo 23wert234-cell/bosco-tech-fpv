@@ -109,6 +109,9 @@ Path | Status | Evidence and use
 `assets/look/asphalt_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/blocks_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/blocks_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/brick_c.jpg` | CC0 1.0, from assets/scan/red_brick_03.jpg | look.rs; tools/look_brick.py; https://polyhaven.com/a/red_brick_03
+`assets/look/brick_n.jpg` | CC0 1.0, from assets/scan/red_brick_03.jpg | look.rs; tools/look_brick.py; https://polyhaven.com/a/red_brick_03
+`assets/look/catalogue.jpg` | own | edit.rs; pictures of the game's own objects, made with `TRYP_MAP=cards:<file.png>`
 `assets/look/concrete_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/concrete_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/dirt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
@@ -124,6 +127,8 @@ Path | Status | Evidence and use
 `assets/look/low/asphalt_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/blocks_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/blocks_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/low/brick_c.jpg` | CC0 1.0, from assets/scan/red_brick_03.jpg | look.rs; tools/look_brick.py; https://polyhaven.com/a/red_brick_03
+`assets/look/low/brick_n.jpg` | CC0 1.0, from assets/scan/red_brick_03.jpg | look.rs; tools/look_brick.py; https://polyhaven.com/a/red_brick_03
 `assets/look/low/concrete_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/concrete_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/dirt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
@@ -191,6 +196,8 @@ Path | Status | Evidence and use
 `assets/look/tiles_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/wood_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/wood_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/maps/castle_ruin.bosco` | own | store.rs; example game, made by src/editor/examples.rs
+`assets/maps/container_yard.bosco` | own | store.rs; example game, made by src/editor/examples.rs
 `assets/models/cinewhoop25.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/cinewhoop25_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/explorer_glider.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160

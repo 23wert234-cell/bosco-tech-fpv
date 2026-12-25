@@ -25,8 +25,10 @@ mod capture;
 #[cfg(target_arch = "wasm32")]
 #[path = "capture_web.rs"]
 mod capture;
+mod custom;
 mod down;
 mod downwash;
+mod editor;
 mod facade;
 mod flee;
 #[cfg(not(target_arch = "wasm32"))]
@@ -50,11 +52,13 @@ mod pace;
 mod pads;
 mod placement;
 mod places;
+mod pointer;
 mod pvp;
 mod sentry;
 mod touch;
 #[cfg(not(target_arch = "wasm32"))]
 mod tour;
+use editor::shelf;
 use places::solid;
 mod voxel;
 mod tuning;
@@ -324,6 +328,12 @@ struct WorldEntry {
     #[serde(default)]
     #[allow(dead_code)]
     spots: Vec<String>,
+}
+impl WorldEntry {
+    /// A map of the editor; its course is named by what is on it.
+    fn custom(course: String) -> WorldEntry {
+        WorldEntry { world: places::CUSTOM.into(), races: vec![course], challenges: Vec::new(), challenge_targets: Default::default(), race_laps: Default::default(), spots: Vec::new() }
+    }
 }
 const WORLDS_JSON: &str = include_str!("../data/worlds.json");
 
@@ -1305,6 +1315,9 @@ fn target_for(key: &str, worlds: &[WorldEntry]) -> Option<f32> {
 /// challenge's from its target.
 fn medal_times(key: &str, worlds: &[WorldEntry]) -> [f32; 6] {
     let lap = key.split_once('/').and_then(|(w, c)| {
+        if w == places::CUSTOM {
+            return Some(custom::lap_time());
+        }
         let e = worlds.iter().find(|e| e.world == w).filter(|e| !e.race_laps.is_empty())?;
         e.race_laps.get(c).copied().or_else(|| e.challenge_targets.get(c).map(|t| t / MEDAL_LAP[5]))
     });
@@ -2871,7 +2884,7 @@ fn draw_minimap(x0: f32, y0: f32, size: f32, gates: &[Gate], next: usize, pos: V
         draw_line(prev.x, prev.y, p.x, p.y, 2.0, col);
         prev = p;
     }
-    for (i, g) in gates.iter().enumerate() {
+    for (i, g) in gates.iter().enumerate().filter(|(i, _)| custom::is_there(*i, next, gates.len())) {
         let p = to(g.c.x, g.c.z);
         if i + 1 == gates.len() {
             // finish: a small checker
@@ -4626,7 +4639,7 @@ fn list_ghosts(wings: bool) -> Vec<(String, f32)> {
             if let Ok(txt) = std::fs::read_to_string(e.path()) {
                 if let Ok(g) = serde_json::from_str::<Ghost>(&txt) {
                     // (files of maps that are gone stay where they are)
-                    let gone = g.course.split('/').next().is_some_and(|w| maps::gone(w).is_some());
+                    let gone = g.course.split('/').next().is_some_and(|w| w == places::CUSTOM || maps::gone(w).is_some());
                     if !gone && wing::record_course(&g.course).1 == wings && seen.insert(g.course.clone()) {
                         out.push((g.course.clone(), g.time));
                     }
@@ -5108,7 +5121,7 @@ struct Drone {
     racing: bool,
     armed: bool,
     acro: bool,
-    prev: [f32; 32],
+    prev: [f32; editor::map::MAX_CROSSINGS],
     prop: f32,
     /// > 0 while crashed (issue #14): seconds until the respawn
     crash_t: f32,
@@ -5327,7 +5340,7 @@ impl Drone {
             // the original ships in acro by default; angle is the opt-in
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
-            prev: [0.0; 32], prop: 0.0,
+            prev: [0.0; editor::map::MAX_CROSSINGS], prop: 0.0,
             crash_t: 0.0, drowned: false, real: false, down: down::Down::default(), fined: 0, timed: false, told: (0, 0.0), tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
             ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, flown: 0.0, crash_speed: 0.0, crashes: 0,
@@ -5747,7 +5760,8 @@ impl Drone {
         let core_hit_r = core_r + BAR_R;
         let blade_hit_r = blade_r + BAR_R;
         let reach = (QUAD_ARM + PROP_R + 0.08) * vis_scale + BAR_R;
-        for g in gates.iter_mut() {
+        let (next, all) = (self.next, gates.len());
+        for (_, g) in gates.iter_mut().enumerate().filter(|(i, _)| custom::is_there(*i, next, all)) {
             if (g.c - self.pos).length_squared() > 15.0 * 15.0 || g.side_of(self.pos).abs() > reach {
                 continue;
             }
@@ -13468,9 +13482,7 @@ async fn main() {
         look::early(places::QUARRY, pal.sun);
     }
     gamepad_thread();
-    // the UI draws its own pointer (the hardware cursor was reported
-    // invisible on some setups), so the system one stays off
-    show_mouse(false);
+    pointer::begin();
     let foliage_img = later(nature::atlas_image);
     let [end_tex, big_tex, cliff_tex, cliff_snow] =
         ["assets/end_gate.png", "assets/big_gate.png", "assets/cliff_wall.png", "assets/cliff_snow.png"].map(texture_later);
@@ -13847,12 +13859,17 @@ async fn main() {
             }
         };
     }
+    // the player's own maps, and the one that is built or flown
+    let mut shelf = shelf::Shelf::new();
+    let mut lent = shelf::Lent::default();
     // write every current setting to options.json
     macro_rules! save_now {
         () => {{
             let (class, build, tilt) = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt).parts();
+            // (what a custom game set for itself is not the player's choice)
+            let (tod, class) = (lent.own(shelf::TOD, set_tod), lent.own(shelf::CLASS, class));
             save_opts(&Opts {
-                wind: wind_preset,
+                wind: lent.own(shelf::WIND, wind_preset),
                 rate: rate_profile,
                 audio: set_audio,
                 expo: set_expo,
@@ -13872,8 +13889,8 @@ async fn main() {
                 vtx: set_vtx,
                 vtx_preset: set_vtx_preset as u8,
                 vtx_intensity: set_vtx_intensity,
-                night: set_night,
-                time_of_day: set_tod,
+                night: tod == 5,
+                time_of_day: tod,
                 cb_gates: set_cb,
                 rscale: set_rscale,
                 rt: set_rt,
@@ -14101,6 +14118,8 @@ async fn main() {
     let mut frame: u32 = 0;
     let shot_frame: u32 = std::env::var("TRYP_SHOT_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(90);
     let demo = std::env::var("TRYP_DEMO").is_ok();
+    // dev hook: TRYP_MAP=<file.bosco> flies it, with TRYP_EDIT in the editor
+    let mut map_hook = std::env::var("TRYP_MAP").ok();
     let pause_env = std::env::var("TRYP_PAUSE").is_ok();
     // TRYP_DBGAXES=1 prints raw + normalised stick readings once a second
     let dbg_axes = std::env::var("TRYP_DBGAXES").is_ok();
@@ -14125,6 +14144,7 @@ async fn main() {
             "DOGFIGHT",
             "CHALLENGE",
             "SELECT MAP",
+            "CUSTOM GAMES",
             "QUIT",
         ],
         &[
@@ -14139,7 +14159,7 @@ async fn main() {
             "RANKED",
             "QUIT",
         ],
-        &["TRACK EDITOR", "CHALLENGE EDITOR", "QUIT"],
+        &["MAP EDITOR", "TRACK EDITOR", "CHALLENGE EDITOR", "QUIT"],
         &[
             "AUDIO",
             "CONTROLS",
@@ -14876,10 +14896,27 @@ async fn main() {
                     15 => mp_profile.solo_rows(),
                     loadout::MENU..=loadout::KAMIKAZE => mp_profile.loadouts.rows(menu_sub, &opt_rows[3]),
                     boom::MENU => boom::prefs().rows(),
+                    shelf::MAPS..=shelf::LAST => shelf.rows(menu_sub),
                     _ => course_list(&worlds[menu_world]),
                 };
                 items
             }};
+        }
+        // a map of the player's is flown or built from now on
+        macro_rules! start_custom {
+            () => {{
+                mp_client = None;
+                training = false;
+                use_custom = false;
+                photo = false;
+                start_race = true;
+            }};
+        }
+        if let Some(f) = map_hook.take_if(|_| tick == 2) {
+            if shelf.hook(&f, std::env::var_os("TRYP_EDIT").is_some()) {
+                start_custom!();
+                menu = false;
+            }
         }
         // set while OPTIONS is capturing a key or button this frame
         let mut bind_captured = false;
@@ -15324,7 +15361,7 @@ async fn main() {
             }
         }
         // typing a name or an address keeps every key to itself
-        let typing = mp_edit.is_some();
+        let typing = mp_edit.is_some() || shelf.name.is_some() || shelf.building();
         if let Some((addr, text)) = mp_edit.as_mut() {
             let done = net::edit_text(text, if *addr { 80 } else { net::proto::MAX_NAME });
             if done == Some(true) {
@@ -15339,6 +15376,19 @@ async fn main() {
             if done.is_some() || !menu {
                 mp_edit = None;
             }
+            bind_captured = true;
+        } else if let Some(text) = shelf.name.as_mut() {
+            match net::edit_text(text, editor::map::MAX_NAME) {
+                Some(true) => {
+                    let t = text.clone();
+                    shelf.name = None;
+                    shelf.rename(&t);
+                }
+                Some(false) => shelf.name = None,
+                None => {}
+            }
+            bind_captured = true;
+        } else if shelf.building() {
             bind_captured = true;
         } else {
             // keys pressed until now are no part of the text
@@ -15382,6 +15432,11 @@ async fn main() {
         // main-menu input: arrows/W-S to pick, Enter/Space/click to launch.
         // cal_was: the frame calibration ends (save/skip) must not leak its
         // ENTER/click into the menu, or saving calibration launches a race
+        if menu && !typing && mp_client.is_none() {
+            if let shelf::Act::Page(p, row) = shelf.wait(menu_sub) {
+                (menu_tab, menu_sub, menu_sel) = (shelf.tab, p, row);
+            }
+        }
         if menu && cal_phase == 0 && !cal_was && !typing && !on_update {
             hangar_page!();
             if let Some(t) = touch::tab() {
@@ -15519,7 +15574,9 @@ async fn main() {
                 }
             }
             if is_key_pressed(KeyCode::Escape) && !cap_used && menu_sub != 14 {
-                if menu_sub == 6 {
+                if (shelf::MAPS..=shelf::LAST).contains(&menu_sub) {
+                    (menu_sub, menu_sel) = (shelf.back(menu_sub), 0);
+                } else if menu_sub == 6 {
                     menu_sub = 9;
                     menu_sel = 5;
                 } else if menu_sub == 13 {
@@ -15723,6 +15780,8 @@ async fn main() {
                     cycle_opt(menu_sub, menu_sel, -1);
                 } else if menu_sub == 15 {
                     mp_profile.solo_turn(menu_sel, -1);
+                } else if menu_sub >= shelf::MAPS {
+                    shelf.turn(menu_sub, menu_sel, -1);
                 } else if menu_sub >= loadout::MENU {
                     if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, -1, garage) {
                         cycle_opt(10, row, -1);
@@ -15737,6 +15796,8 @@ async fn main() {
                     cycle_opt(menu_sub, menu_sel, 1);
                 } else if menu_sub == 15 {
                     mp_profile.solo_turn(menu_sel, 1);
+                } else if menu_sub >= shelf::MAPS {
+                    shelf.turn(menu_sub, menu_sel, 1);
                 } else if menu_sub >= loadout::MENU {
                     if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, 1, garage) {
                         cycle_opt(10, row, 1);
@@ -15903,6 +15964,10 @@ async fn main() {
                         }
                     } else if menu_tab == 1 {
                         match row.as_str() {
+                            "CUSTOM GAMES" => {
+                                shelf.open(1);
+                                (menu_sub, menu_sel) = (shelf::MAPS, shelf.first());
+                            }
                             "FREESTYLE" => {
                                 // freestyle side of the split: the spot
                                 // maps and real locations only
@@ -15976,6 +16041,10 @@ async fn main() {
                         }
                     } else if menu_tab == 3 {
                         match row.as_str() {
+                            "MAP EDITOR" => {
+                                shelf.open(3);
+                                (menu_sub, menu_sel) = (shelf::MAPS, 0);
+                            }
                             "TRACK EDITOR" | "CHALLENGE EDITOR" => {
                                 menu_sub = 5;
                                 menu_sel = 0;
@@ -16073,6 +16142,12 @@ async fn main() {
                     } else {
                         cycle_opt(menu_sub, act, 1);
                     }
+                } else if (shelf::MAPS..=shelf::LAST).contains(&menu_sub) {
+                    match shelf.act(menu_sub, act) {
+                        shelf::Act::Page(p, row) => (menu_sub, menu_sel) = (p, row),
+                        shelf::Act::Start => start_custom!(),
+                        _ => {}
+                    }
                 } else if menu_sub == 5 {
                     // the editor handles its own keys (see above)
                 } else {
@@ -16139,12 +16214,34 @@ async fn main() {
                 trick_pop = 0.0;
                 challenge_missed = false;
                 sel_world = sel_world.min(worlds.len() - 1);
-                let w = &worlds[sel_world];
+                // a map of the editor, or the one that was picked
+                let own = if shelf.starts() { shelf.entry() } else { None };
+                lent.back(shelf::TOD, &mut set_tod);
+                lent.back(shelf::WIND, &mut wind_preset);
+                lent.back(shelf::CLASS, &mut set_drone_class);
+                if let Some(f) = shelf.flight.as_ref() {
+                    let r = &f.map.rules;
+                    if (r.tod as usize) < TIME_OF_DAY_NAMES.len() {
+                        lent.lend(shelf::TOD, &mut set_tod, r.tod as usize);
+                    }
+                    if (r.wind as usize) < WIND_PRESET_NAMES.len() {
+                        lent.lend(shelf::WIND, &mut wind_preset, r.wind as usize);
+                    }
+                    let craft = f.craft(set_drone_class);
+                    if craft != set_drone_class {
+                        lent.lend(shelf::CLASS, &mut set_drone_class, craft);
+                    }
+                    race_mode = if f.race() { 0 } else { 1 };
+                }
+                set_night = set_tod == 5;
+                let w = own.as_ref().unwrap_or(&worlds[sel_world]);
                 let cl = course_list(w);
-                let mut course = cl[sel_course.min(cl.len() - 1)].clone();
+                let mut course = cl[if own.is_some() { 1 } else { sel_course.min(cl.len() - 1) }].clone();
                 if race_mode == 1 {
                     // free flight has no course name of its own
-                    course = "FREESTYLE".to_string();
+                    if own.is_none() {
+                        course = "FREESTYLE".to_string();
+                    }
                     ghost_rec.clear();
                     go_flash = 0.7;
                 } else if race_mode == 0 && course == "FREESTYLE" {
@@ -16196,6 +16293,11 @@ async fn main() {
                     next_frame().await;
                 }
                 (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
+                custom::set_lap(0, 0.0);
+                if let Some(f) = shelf.flight.as_ref() {
+                    gates = f.gates(|x, z| terrain.height(x, z));
+                    custom::set_lap(if f.race() { f.map.gates.len() } else { 0 }, f.lap());
+                }
                 look::prepare(cur_pal.sun).await;
                 #[cfg(target_arch = "wasm32")]
                 {
@@ -16288,7 +16390,11 @@ async fn main() {
                     best_t = if ghost_best.s.is_empty() { f32::MAX } else { ghost_best.time };
                     best_medal = None;
                 }
+                if let Some(e) = shelf.edit.as_mut().filter(|_| own.is_some()) {
+                    e.remade();
+                }
                 race_label = match race_mode {
+                    _ if own.is_some() => shelf.flight.as_ref().map_or(String::new(), |f| f.map.name.clone()),
                     1 => format!("FREESTYLE / {}", pretty_world(&w.world)),
                     2 => format!(
                         "RANKED / {} / {}",
@@ -16353,7 +16459,11 @@ async fn main() {
                 }
                 || pad_btn_pressed(pad_pressed_mask, if touch::device() && pad_binds.pause < 0 { pads::PAUSE } else { pad_binds.pause }))
         {
-            if photo {
+            if shelf.building() {
+                // (the editor has keys of its own)
+            } else if shelf.testing() {
+                shelf.resume();
+            } else if photo {
                 photo = false; // ESC leaves photo mode first
                 kbd_thr = photo_thr;
                 eprintln!("photo: off");
@@ -16372,7 +16482,10 @@ async fn main() {
         if mp_client.as_ref().is_some_and(|m| !m.is_solo()) && paused {
             paused = false;
         }
-        if !menu && !paused && is_key_pressed(KeyCode::F2) {
+        if shelf.testing() && !menu && (is_key_pressed(KeyCode::F5) || drone.finished && is_key_pressed(KeyCode::Q)) {
+            shelf.resume();
+        }
+        if !menu && !paused && !shelf.building() && is_key_pressed(KeyCode::F2) {
             photo = !photo;
             if photo {
                 photo_init = true;
@@ -16383,6 +16496,20 @@ async fn main() {
         }
         if menu || paused {
             photo = false;
+        }
+        // the world stands still while a map is built
+        #[cfg(target_arch = "wasm32")]
+        platform::building(shelf.building() && !menu);
+        if shelf.building() && !menu {
+            if !photo {
+                drone.finished = false;
+                finish_wall = None;
+                spectate = false;
+                photo = true;
+                photo_init = true;
+                (countdown, disq_t) = (0.0, -1.0);
+            }
+            paused = false;
         }
         // results card: Q goes to the menu (R retry is the usual reset)
         if drone.finished && !paused && !menu && !photo && is_key_pressed(KeyCode::Q) {
@@ -16464,7 +16591,7 @@ async fn main() {
             mp_notice_t = (mp_notice_t - dt).max(0.0);
         }
         if mp_reset
-            || (is_key_pressed(KeyCode::R) || pad_btn_pressed(pad_pressed_mask, pad_binds.restart) && !(paused && touch::device()))
+            || (is_key_pressed(KeyCode::R) && !typing || pad_btn_pressed(pad_pressed_mask, pad_binds.restart) && !(paused && touch::device()))
                 && !menu
                 && cal_phase == 0
         {
@@ -17810,7 +17937,34 @@ async fn main() {
             cam.target = photo_pos + photo_dir(photo_yaw, photo_pitch);
             cam.up = Vec3::Y;
             cam.fovy = FOV_LEVELS[set_fov].to_radians();
-            if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::F12) || photo_snap_at == Some(frame) {
+            if let Some(e) = shelf.edit.as_mut().filter(|_| shelf.flight.as_ref().is_some_and(|f| f.purpose == shelf::Purpose::Edit)) {
+                e.step(&mut cam, dt);
+                if std::mem::take(&mut e.gates_new) {
+                    gates = shelf::gates_of(&e.map, |x, z| look::live::ground_at(x, z).unwrap_or(0.0));
+                }
+                if std::mem::take(&mut e.pad_new) {
+                    let (x, z, yaw) = e.map.start();
+                    drone.pos = Vec3::new(x, look::live::ground_at(x, z).unwrap_or(0.0) + 0.06, z);
+                    drone.rot = orient(yaw, 0.0, 0.0);
+                    set_active_pad(drone.pos, yaw);
+                }
+                if std::mem::take(&mut e.water_new) {
+                    landmarks = places::custom::water(&e.map);
+                    water = water_rects(&landmarks);
+                    water_meshes = retain(&nature::build_water(&landmarks, &terrain));
+                    water_meshes.extend(retain(&places::outer_water()));
+                }
+                let tod = shelf.flight.as_ref().map_or(set_tod, |_| if (e.map.rules.tod as usize) < TIME_OF_DAY_NAMES.len() { e.map.rules.tod as usize } else { lent.own(shelf::TOD, set_tod) });
+                if tod != set_tod {
+                    lent.lend(shelf::TOD, &mut set_tod, tod);
+                    set_night = set_tod == 5;
+                    let (open, seed) = (cur_pal.open, cur_pal.seed);
+                    cur_pal = palette_for(&cur_pal.world);
+                    (cur_pal.open, cur_pal.seed) = (open, seed);
+                    apply_time_of_day(&mut cur_pal, set_tod);
+                    SUN.with(|c| c.set(cur_pal.sun));
+                }
+            } else if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::F12) || photo_snap_at == Some(frame) {
                 photo_snap = true;
             }
         }
@@ -17863,7 +18017,7 @@ async fn main() {
             None => {
                 // the VTX post-process needs an offscreen scene even at
                 // native scale, so build one here when it is on
-                if set_vtx && !menu {
+                if set_vtx && !menu && !shelf.building() {
                     let (w, h) = (screen_width() as u32, screen_height() as u32);
                     if scene_rt.as_ref().map(|r| (r.1, r.2)) != Some((w, h)) {
                         let rt = render_target_ex(
@@ -18123,7 +18277,7 @@ async fn main() {
                     }
                 }
                 if job.kind < 3 {
-                    for g in &gates {
+                    for (_, g) in gates.iter().enumerate().filter(|(i, _)| custom::is_there(*i, drone.next, gates.len())) {
                         if job.sees(g.c - Vec3::splat(8.0), g.c + Vec3::splat(12.0)) {
                             gate_shadow(g, |p| if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) });
                         }
@@ -18627,7 +18781,7 @@ async fn main() {
         }
         // next-gate ground chevrons (issue #78): V marks pointing through
         // the upcoming gates, fading in inside 150 m
-        if !menu && drone.racing && !drone.finished {
+        if !menu && drone.racing && !drone.finished && !shelf.building() {
             let base = next_marker_color(set_cb);
             for g in gates.iter().skip(drone.next).take(3) {
                 for (p, yaw, a) in gate_chevrons(g, &terrain, drone.pos) {
@@ -18737,7 +18891,7 @@ async fn main() {
         }
         // freestyle structures now render as textured BuildingBatches above
         // gates
-        for (i, g) in gates.iter().enumerate() {
+        for (i, g) in gates.iter().enumerate().filter(|(i, _)| custom::is_there(*i, drone.next, gates.len())) {
             let side = g.side(); // lateral
             let nrm = g.normal(); // gate plane normal = direction of travel
             let up = Vec3::new(0.0, 1.0, 0.0);
@@ -19144,7 +19298,7 @@ async fn main() {
         // ---- analog VTX post-process (issue #22 v2): must draw BEFORE any
         // deferred 2D HUD/overlay quads so macroquad's 2D batcher never
         // overwrites the VTX blit with an unfiltered rt.texture draw ----
-        if set_vtx && !menu {
+        if set_vtx && !menu && !shelf.building() {
             if let Some((rt, w, h)) = scene_rt.as_ref() {
                 let (w, h) = (*w, *h);
                 let scene_id = rt.texture.raw_miniquad_id();
@@ -19225,6 +19379,30 @@ async fn main() {
                 draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(1.0, 1.0, 1.0, photo_flash * 0.8));
                 photo_flash = (photo_flash - dt * 3.0).max(0.0);
             }
+            if shelf.building() {
+                let act = shelf.edit.as_mut().map_or(editor::edit::Act::Close, |e| e.draw());
+                if let (Some(s), true) = (&ui_click, shelf.edit.as_mut().is_some_and(|e| e.clicked())) {
+                    macroquad::audio::play_sound(s, macroquad::audio::PlaySoundParams { looped: false, volume: 0.6 * mv });
+                }
+                match act {
+                    editor::edit::Act::None => {}
+                    editor::edit::Act::Test => {
+                        shelf.test();
+                        photo = false;
+                        start_race = true;
+                    }
+                    editor::edit::Act::Remake => {
+                        shelf.remake();
+                        start_race = true;
+                    }
+                    editor::edit::Act::Close => {
+                        shelf.close();
+                        photo = false;
+                        menu = true;
+                        (menu_tab, menu_sub, menu_sel, menu_from_race) = (3, shelf::GAME, 0, false);
+                    }
+                }
+            } else {
             draw_text(
                 if touch::on() { "" } else { "PHOTO  WASD move  Q/E down/up  arrows/right-drag look  ENTER snap  F2 exit" },
                 16.0,
@@ -19232,6 +19410,7 @@ async fn main() {
                 18.0,
                 Color::new(1.0, 1.0, 1.0, 0.55),
             );
+            }
         }
         if !photo {
 
@@ -20337,11 +20516,14 @@ async fn main() {
             let chh = screen_height();
             draw_rectangle(0.0, 0.0, cw, chh, Color::new(0.05, 0.06, 0.08, 0.92));
             draw_text("BOSCO TECH FPV", cw / 2.0 - 260.0, 130.0, 64.0, Color::new(0.95, 0.35, 0.15, 1.0));
-            let sub = &world_names[if menu_sub == 1 { menu_world } else { sel_world }];
+            let sub = match &shelf.flight {
+                Some(f) if menu_sub != 1 => &f.map.name,
+                _ => &world_names[if menu_sub == 1 { menu_world } else { sel_world }],
+            };
             // in a small window a page covers what is above the list
             let page_y = if matches!(menu_sub, 3 | update_page::MENU) { version::frame(update_page::HEIGHT).0.y } else { f32::MAX };
             draw_text(
-                if page_y > 220.0 { sub } else { "" },
+                if page_y > 220.0 && !shelf::is_page(menu_sub) { sub } else { "" },
                 cw / 2.0 - sub.len() as f32 * 6.0,
                 215.0,
                 22.0,
@@ -20395,7 +20577,7 @@ async fn main() {
                 }
                 // issue #99: medal tag beside challenge names, earned from
                 // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=update_page::MENU) {
+                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=shelf::LAST) {
                     let key = format!("{}/{}", worlds[menu_world].world, items[i]);
                     if let Some(m) = target_for(&key, &worlds)
                         .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
@@ -20428,6 +20610,9 @@ async fn main() {
             if menu_sub == 15 {
                 let hint = "DOGFIGHT AGAINST BOTS, OFFLINE  ·  A/D OR CLICK ADJUSTS  ·  ESC BACK";
                 draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            }
+            if (shelf::MAPS..=shelf::LAST).contains(&menu_sub) {
+                shelf.draw(menu_sub, menu_sel);
             }
             if let Some(hint) = loadout::hint(menu_sub) {
                 let x = if in_drone_gar { list_x } else { cw / 2.0 - 120.0 };
@@ -20524,7 +20709,7 @@ async fn main() {
                 draw_text(&format!("{} · DRAG / SCROLL / R RESET", specs[1]), px + 14.0, spec_y + 34.0, 13.0, Color::new(0.55, 0.65, 0.72, 1.0));
             }
             // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=update_page::MENU) {
+            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=shelf::LAST) {
                 if let Some(c) = items.get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
                     draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {}", course_shown(c)), board.top(&wing::record_key(&key, set_drone_class)), None);
@@ -20926,31 +21111,17 @@ async fn main() {
             draw_text(msg, (sw - w) / 2.0, 30.0, 18.0, Color::new(1.0, 1.0, 1.0, 0.9));
             let _ = sh;
         }
-
-        // drawn mouse pointer for every screen the mouse is used on: the
-        // hardware cursor was reported invisible on the user's setup
-        if (menu || cal_phase > 0 || paused) && !touch::on() {
-            let (mx, my) = mouse_position();
-            draw_triangle(
-                Vec2::new(mx, my),
-                Vec2::new(mx, my + 17.0),
-                Vec2::new(mx + 5.5, my + 12.0),
-                WHITE,
-            );
-            draw_triangle(
-                Vec2::new(mx, my + 17.0),
-                Vec2::new(mx + 5.5, my + 12.0),
-                Vec2::new(mx + 9.5, my + 21.0),
-                WHITE,
-            );
-            draw_triangle(
-                Vec2::new(mx, my),
-                Vec2::new(mx + 5.5, my + 12.0),
-                Vec2::new(mx + 9.5, my + 21.0),
-                Color::new(0.0, 0.0, 0.0, 0.6),
-            );
-        }
         } // !photo (issue #97)
+
+        // (the editor is a kind of photo mode)
+        pointer::show(if let Some(e) = shelf.edit.as_ref().filter(|_| shelf.building() && !menu) {
+            e.pointer()
+        } else if menu || cal_phase > 0 || paused && !photo || touch::on() {
+            // (with the buttons of a phone on the screen a mouse may press them)
+            pointer::Pointer::Arrow
+        } else {
+            pointer::Pointer::None
+        });
 
         if touch::on() {
             use serde_json::json;
@@ -20988,6 +21159,11 @@ async fn main() {
                         0 if t.starts_with("SERVER ADDRESS") => json!({ "t": "SERVER ADDRESS", "v": mp_profile.shown_host(), "k": "text", "max": 80 }),
                         1 => json!({ "t": t, "k": "map", "map": worlds[wl_of(list_free)[i]].world }),
                         2 => json!({ "t": course_shown(t), "v": touch_courses.as_ref().and_then(|c| c.get(i)), "k": "go" }),
+                        shelf::MAPS..=shelf::LAST => {
+                            let turns = shelf.turns(menu_sub, i);
+                            let (t, v) = if turns { touch::split(t) } else { (t.as_str(), None) };
+                            json!({ "t": t, "v": v, "k": if turns { "set" } else { "go" } })
+                        }
                         6 | 13 => {
                             let (t, v) = touch::split(t);
                             json!({ "t": t, "v": v, "k": "go" })
@@ -21020,6 +21196,7 @@ async fn main() {
                     loadout::MENU => "LOADOUT".into(),
                     loadout::DOGFIGHT => "DOGFIGHT LOADOUT".into(),
                     loadout::KAMIKAZE => "KAMIKAZE LOADOUT".into(),
+                    shelf::MAPS..=shelf::LAST => shelf.title(menu_sub),
                     _ => "EXPLOSIONS".into(),
                 };
                 let table = loadout::turntable(menu_tab, menu_sub);
@@ -21059,6 +21236,9 @@ async fn main() {
                 }
                 v["hole"] = json!(if table { 4.0 / 3.0 } else if menu_sub == boom::MENU { 1.35 } else { 0.0 });
                 v
+            } else if shelf.building() {
+                // (all its buttons are on the canvas)
+                json!({ "s": "edit" })
             } else if photo {
                 json!({ "s": "photo" })
             } else if spectate {

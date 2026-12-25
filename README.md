@@ -20,6 +20,7 @@ What you get:
 - Screenshots, video recording and instant replay, on any key or pad button
 - Race mode (gates, timer, medals) and freestyle mode (trick scoring)
 - Dogfights, online or against bots of four levels
+- A map editor, and custom games to keep, export and import as files
 - First-person FPV camera plus chase camera; acro and angle flight
 - A calibration screen at first launch for gamepads and FPV radios
 - Synthesized menu music, propeller, wind, impacts and race signals
@@ -302,6 +303,22 @@ cover the picture more than 17 times (ULTRA; 3500 and 11 on HIGH). What each
 type costs:
 `cargo test --release cost_table -- --ignored --nocapture`.
 
+## Map editor and custom games
+
+![The map editor](docs/pr/editor.jpg)
+
+CREATION > MAP EDITOR > NEW MAP: choose a landscape, click gates onto the
+ground, put buildings, containers, ramps, trees and vehicles around them, press
+F5 to fly it and Esc to go on building. Everything can be undone, the map saves
+itself. GAME sets race or freestyle, laps, time of day, wind and drone.
+
+SOLO > CUSTOM GAMES flies them, with records and a ghost of their own. EXPORT AS
+A FILE writes a `.bosco` file to pass on, COPY SHARE CODE a text for a chat; open
+one with OPEN A .BOSCO FILE or drop it on the window. It works the same on the
+desktop and in the browser. On phones custom maps can be flown, not built.
+The first track in 6 steps, keys, file format, limits:
+[docs/CUSTOM_MAPS.md](docs/CUSTOM_MAPS.md).
+
 ## Multiplayer
 
 MULTIPLAYER in the menu: set a pilot name and the server address
@@ -507,6 +524,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
 - `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json` (none at present).
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
+- `TRYP_MAP=<file.bosco>` — fly this map, with `TRYP_EDIT=1` in the editor;
+  `TRYP_MAP=create` — the page for a new map.
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
 - `TRYP_BOOM=<type>[,<count>[,<x>,<z>]]` — a full Kamikaze explosion at tick
