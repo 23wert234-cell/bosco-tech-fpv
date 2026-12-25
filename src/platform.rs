@@ -33,6 +33,7 @@ unsafe extern "C" {
     fn plat_save_file(p: *const u8, n: usize, data: *const u8, len: usize);
     fn plat_pick_file();
     fn plat_building(on: i32);
+    fn plat_pointer(kind: i32);
     fn plat_file_came() -> i32;
     fn plat_file_name() -> i32;
     fn plat_fetch(p: *const u8, n: usize) -> f64;
@@ -293,6 +294,11 @@ pub fn building(on: bool) {
     if IS.replace(on) != on {
         unsafe { plat_building(on as i32) };
     }
+}
+
+/// The pointer over the game, see `pointer::Pointer`.
+pub fn pointer(kind: i32) {
+    unsafe { plat_pointer(kind) };
 }
 
 /// Asks for a map; it comes by `file_came`.

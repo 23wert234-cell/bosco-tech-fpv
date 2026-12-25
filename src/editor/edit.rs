@@ -9,6 +9,7 @@ use super::undo::{History, Touched};
 use super::{generate, picture, store};
 use crate::custom::MODES;
 use crate::look::live;
+use crate::pointer::Pointer;
 use crate::places::custom as world;
 use macroquad::prelude::*;
 use std::f32::consts::{PI, TAU};
@@ -1288,12 +1289,53 @@ impl Edit {
         }
     }
 
+    /// None only while the right button looks around.
+    pub fn pointer(&self) -> Pointer {
+        match self.drag {
+            Drag::Look(_) => Pointer::None,
+            _ if self.ui.hot => Pointer::Press,
+            _ => Pointer::Arrow,
+        }
+    }
+
+    /// The place on the ground that is meant, with every tool: a ring, a cross
+    /// and a pin, light on dark, as large from far away as from close by.
+    fn aim(&self) {
+        if self.tool == Tool::Game || matches!(self.drag, Drag::Look(_) | Drag::Frame(_)) || self.ui.over() && matches!(self.drag, Drag::None) {
+            return;
+        }
+        let Some(p) = self.on_ground(self.ray()) else { return };
+        let puts = match self.tool {
+            Tool::Build => self.held.is_some() && !self.scatter,
+            Tool::Course => self.adding || self.placing_pad,
+            _ => false,
+        };
+        let q = if puts { self.snap(vec2(p.x, p.z)) } else { vec2(p.x, p.z) };
+        let up = |x: f32, z: f32, y: f32| vec3(x, ground_at(x, z) + 0.05 + y, z);
+        let r = (up(q.x, q.y, 0.0) - self.pos).length() * 0.022;
+        let c = if puts { AMBER } else { WHITE };
+        for (w, c) in [(5.0, Color::new(0.02, 0.03, 0.05, 0.75)), (2.0, c)] {
+            let w = w * self.ui.k.max(1.0);
+            let at = |i: usize| {
+                let (s, k) = (i as f32 / 20.0 * TAU).sin_cos();
+                up(q.x + s * r, q.y + k * r, 0.0)
+            };
+            (0..20).for_each(|i| self.line(at(i), at(i + 1), w, c));
+            for d in [vec2(r * 0.6, 0.0), vec2(0.0, r * 0.6)] {
+                self.line(up(q.x - d.x, q.y - d.y, 0.0), up(q.x + d.x, q.y + d.y, 0.0), w, c);
+            }
+            self.line(up(q.x, q.y, 0.0), up(q.x, q.y, r * 1.6), w, c);
+        }
+    }
+
     fn ring(&self, at: Vec2, r: f32, c: Color) {
         let p = |i: usize| {
             let (s, k) = (i as f32 / 48.0 * TAU).sin_cos();
             let q = at + vec2(s, k) * r;
             vec3(q.x, ground_at(q.x, q.y) + 0.15, q.y)
         };
+        // (dark below, to be seen on snow and sand)
+        (0..48).for_each(|i| self.line(p(i), p(i + 1), 4.5, Color::new(0.02, 0.03, 0.05, 0.6 * c.a)));
         (0..48).for_each(|i| self.line(p(i), p(i + 1), 2.0, c));
     }
 
@@ -1336,6 +1378,7 @@ impl Edit {
                 }
             }
         }
+        self.aim();
         // the course: always there, brighter with its tool
         let on = self.tool == Tool::Course;
         let c = Color { a: if on { 0.9 } else { 0.35 }, ..GREEN };
@@ -1584,6 +1627,7 @@ impl Edit {
                 draw_rectangle(r.x, r.y, r.w, r.h, Color::new(c[0], c[1], c[2], 1.0));
                 let on = o.color as usize == i;
                 draw_rectangle_lines(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0, if on { 4.0 } else { 1.0 }, if on { WHITE } else { Color::new(1.0, 1.0, 1.0, 0.2) });
+                self.ui.hot |= self.ui.hit(r);
                 if self.ui.hit(r) && is_mouse_button_pressed(MouseButton::Left) {
                     o.color = i as u8;
                     self.ui.clicked = true;
@@ -1705,6 +1749,7 @@ impl Edit {
             }
             let tw = self.ui.width(q.name, size);
             self.ui.text(q.name, r.x + (bw - tw) * 0.5, r.y + r.h - 4.0 * k, size, if on { WHITE } else { TEXT });
+            self.ui.hot |= over;
             if over && is_mouse_button_pressed(MouseButton::Left) {
                 self.ui.clicked = true;
                 self.held = if on { None } else { Some(Obj { yaw: tenths(self.yaw), ..kit::fresh(q.id) }) };

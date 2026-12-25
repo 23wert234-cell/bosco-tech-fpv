@@ -52,6 +52,7 @@ mod pace;
 mod pads;
 mod placement;
 mod places;
+mod pointer;
 mod pvp;
 mod sentry;
 mod touch;
@@ -13480,9 +13481,7 @@ async fn main() {
         look::early(places::QUARRY, pal.sun);
     }
     gamepad_thread();
-    // the UI draws its own pointer (the hardware cursor was reported
-    // invisible on some setups), so the system one stays off
-    show_mouse(false);
+    pointer::begin();
     let foliage_img = later(nature::atlas_image);
     let [end_tex, big_tex, cliff_tex, cliff_snow] =
         ["assets/end_gate.png", "assets/big_gate.png", "assets/cliff_wall.png", "assets/cliff_snow.png"].map(texture_later);
@@ -21111,31 +21110,17 @@ async fn main() {
             draw_text(msg, (sw - w) / 2.0, 30.0, 18.0, Color::new(1.0, 1.0, 1.0, 0.9));
             let _ = sh;
         }
-
-        // drawn mouse pointer for every screen the mouse is used on: the
-        // hardware cursor was reported invisible on the user's setup
-        if (menu || cal_phase > 0 || paused || shelf.building()) && !touch::on() {
-            let (mx, my) = mouse_position();
-            draw_triangle(
-                Vec2::new(mx, my),
-                Vec2::new(mx, my + 17.0),
-                Vec2::new(mx + 5.5, my + 12.0),
-                WHITE,
-            );
-            draw_triangle(
-                Vec2::new(mx, my + 17.0),
-                Vec2::new(mx + 5.5, my + 12.0),
-                Vec2::new(mx + 9.5, my + 21.0),
-                WHITE,
-            );
-            draw_triangle(
-                Vec2::new(mx, my),
-                Vec2::new(mx + 5.5, my + 12.0),
-                Vec2::new(mx + 9.5, my + 21.0),
-                Color::new(0.0, 0.0, 0.0, 0.6),
-            );
-        }
         } // !photo (issue #97)
+
+        // (the editor is a kind of photo mode)
+        pointer::show(if let Some(e) = shelf.edit.as_ref().filter(|_| shelf.building() && !menu) {
+            e.pointer()
+        } else if menu || cal_phase > 0 || paused && !photo || touch::on() {
+            // (with the buttons of a phone on the screen a mouse may press them)
+            pointer::Pointer::Arrow
+        } else {
+            pointer::Pointer::None
+        });
 
         if touch::on() {
             use serde_json::json;
@@ -21250,6 +21235,9 @@ async fn main() {
                 }
                 v["hole"] = json!(if table { 4.0 / 3.0 } else if menu_sub == boom::MENU { 1.35 } else { 0.0 });
                 v
+            } else if shelf.building() {
+                // (all its buttons are on the canvas)
+                json!({ "s": "edit" })
             } else if photo {
                 json!({ "s": "photo" })
             } else if spectate {

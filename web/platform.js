@@ -100,6 +100,9 @@ try {
 
 const MAX_MAP = 1.5e6; // like MAX_FILE in src/editor/pack.rs
 const came = []; // name and bytes
+/** The pointers of src/pointer.rs: none, an arrow, the same over a button.
+ * Light with a dark edge, to be seen on grass, sky and panels. */
+const POINTERS = ["none", ...[["#fff", "default"], ["#73ff99", "pointer"]].map(([c, or]) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="32" viewBox="0 0 24 32"><path d="M3 3v21.2l5-4.5 3.5 7.8 3.5-1.5-3.4-7.6 6.6-.4z" fill="${c}" stroke="#05080d" stroke-width="2.6" stroke-linejoin="round" paint-order="stroke"/></svg>`)}") 3 3, ${or}`)];
 let picker = null;
 
 async function take_file(f) {
@@ -280,6 +283,11 @@ Object.assign(importObject.env, {
     plat_save_file(p, n, data, len) { save_blob(new Blob([heap(data, len).slice()], { type: "application/octet-stream" }), text(p, n)); },
     /** The editor has buttons of its own at the top. */
     plat_building(on) { document.documentElement.classList.toggle("building", !!on); },
+    plat_pointer(kind) {
+        if (canvas.dataset.pointer === String(kind)) return;
+        canvas.dataset.pointer = kind;
+        canvas.style.cursor = POINTERS[kind];
+    },
     plat_pick_file() {
         if (!picker) {
             picker = document.createElement("input");

@@ -25,6 +25,8 @@ pub struct Ui {
     typing: Option<(u32, String)>,
     /// something was clicked
     pub clicked: bool,
+    /// the pointer is over something to click
+    pub hot: bool,
     /// what the thing under the pointer does
     pub tip: &'static str,
 }
@@ -37,6 +39,7 @@ impl Ui {
         self.down = is_mouse_button_down(MouseButton::Left);
         self.last = std::mem::take(&mut self.panels);
         self.tip = "";
+        self.hot = false;
         if !self.down {
             self.held = None;
         }
@@ -76,6 +79,7 @@ impl Ui {
 
     pub fn button_if(&mut self, r: Rect, t: &str, on: bool, tip: &'static str, can: bool) -> bool {
         let over = self.hit(r) && can;
+        self.hot |= over;
         let bg = if on { Color::new(0.45, 1.0, 0.6, 0.24) } else if over { Color::new(1.0, 1.0, 1.0, 0.16) } else { Color::new(1.0, 1.0, 1.0, 0.07) };
         draw_rectangle(r.x, r.y, r.w, r.h, bg);
         draw_rectangle_lines(r.x, r.y, r.w, r.h, if on { 2.0 } else { 1.0 }, if on { GREEN } else { Color::new(1.0, 1.0, 1.0, 0.22) });
@@ -106,6 +110,7 @@ impl Ui {
         let t = ((v - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0);
         let on = self.held == Some(id);
         let over = self.hit(Rect::new(r.x - 4.0, r.y + 13.0 * k, r.w + 8.0, 20.0 * k));
+        self.hot |= on || over;
         draw_rectangle(bar.x, bar.y + 3.0 * k, bar.w, 4.0 * k, Color::new(1.0, 1.0, 1.0, 0.14));
         draw_rectangle(bar.x, bar.y + 3.0 * k, bar.w * t, 4.0 * k, Color { a: 0.75, ..GREEN });
         draw_circle(bar.x + bar.w * t, bar.y + 5.0 * k, if on || over { 7.0 } else { 5.5 } * k, if on || over { WHITE } else { GREEN });
@@ -147,6 +152,7 @@ impl Ui {
         let b = Rect::new(r.x, r.y + 17.0 * k, r.w, 24.0 * k);
         let mine = self.typing.as_ref().is_some_and(|t| t.0 == id);
         let over = self.hit(b);
+        self.hot |= over;
         let mut done = None;
         if mine {
             let (_, t) = self.typing.as_mut().unwrap();
