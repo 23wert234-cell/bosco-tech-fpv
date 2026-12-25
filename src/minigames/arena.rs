@@ -3,7 +3,7 @@
 use super::super::*;
 use super::geo::*;
 use super::rules::{arena::*, film};
-pub use super::rules::arena::BOWL;
+pub use super::rules::arena::{BOWL, DUNES, LEA, YARD};
 use ::std::cell::{Cell, RefCell};
 
 /// squares of 1 m where nothing grows
@@ -23,7 +23,7 @@ pub fn entries() -> impl Iterator<Item = WorldEntry> {
 fn track_texture(a: &Arena) -> Option<&'static str> {
     match a.game {
         DRIFT if a.dress => Some("assets/look/low/asphalt_c.jpg"),
-        BIKES => Some("assets/ground_desert.png"),
+        BIKES => Some("assets/look/low/grit_c.jpg"),
         _ => None,
     }
 }

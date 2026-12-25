@@ -25,7 +25,7 @@ pub enum Ground {
 /// How much dust the bare ground of a world gives.
 fn loose(world: &str) -> f32 {
     match world {
-        "DesertLostTemple" => 1.0,
+        crate::minigames::arena::DUNES | places::WADI => 1.0,
         places::PETRA => 0.8,
         places::QUARRY | places::COVE | "IronMine" => 0.6,
         "Forges" | places::ODER | "ChinaRace" => 0.4,
@@ -33,7 +33,7 @@ fn loose(world: &str) -> f32 {
         // pebbles
         places::ETRETAT => 0.1,
         // concrete and asphalt
-        "CementFactory" | places::RUDERSDORF | places::PARIS | places::SANTA_MONICA | places::PALOS_VERDES => 0.18,
+        "CementFactory" | crate::minigames::arena::YARD | places::RUDERSDORF | places::PARIS | places::SANTA_MONICA | places::PALOS_VERDES => 0.18,
         _ => 0.5,
     }
 }
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn more_thrust_and_less_height_stir_up_more() {
-        let (t, pal) = (flat(), palette_for("DesertLostTemple"));
+        let (t, pal) = (flat(), palette_for(crate::minigames::arena::DUNES));
         let sc = Scene { terr: &t, water: &[], boxes: &[], pal: &pal };
         let at = |y: f32| force(hovering(5, y), &sc);
         assert!(at(0.3) > at(2.0) && at(2.0) > at(4.0) && at(12.0) == 0.0, "{} {} {}", at(0.3), at(2.0), at(4.0));
@@ -484,7 +484,7 @@ mod tests {
     #[test]
     fn it_spreads_outward_and_stays_within_its_budget() {
         let t = flat();
-        for (world, tier) in [("DesertLostTemple", 0), ("WinterMood", 2), ("WinterMood", 3), ("Alizol", 3)] {
+        for (world, tier) in [(crate::minigames::arena::DUNES, 0), ("WinterMood", 2), ("WinterMood", 3), ("Alizol", 3)] {
             let pal = palette_for(world);
             let sc = Scene { terr: &t, water: &[], boxes: &[], pal: &pal };
             let mut w = Downwash::still();
@@ -509,7 +509,7 @@ mod tests {
 
     #[test]
     fn as_much_at_every_frame_rate() {
-        let (t, pal) = (flat(), palette_for("DesertLostTemple"));
+        let (t, pal) = (flat(), palette_for(crate::minigames::arena::DUNES));
         let sc = Scene { terr: &t, water: &[], boxes: &[], pal: &pal };
         let count = |hz: f32| {
             let mut w = Downwash::still();

@@ -22,6 +22,11 @@ MATS = {
     "tiles": ("clay_roof_tiles_02", 1024, 0.6, False),
     "wood": ("wood_planks_grey", 1024, 0.6, True),
     "plaster": ("white_plaster_rough_01", 512, 0.4, True),
+    # deserts: courses of large stones, wind-blown sand, stony ground, walls of mud
+    "blocks": ("large_sandstone_blocks_01", 1024, 0.7, True),
+    "sand": ("sand_03", 512, 0.4, False),
+    "grit": ("gravelly_sand", 1024, 0.6, False),
+    "mud": ("sandstone_cracks", 1024, 0.7, True),
 }
 if SRC.joinpath("mats.json").exists():
     import json
@@ -57,9 +62,15 @@ for name in WANT:
         m[..., :2] = 127.5 + (m[..., :2] - m[..., :2].mean((0, 1))) * 3.2
     if size != 1024:
         c, m = (np.asarray(Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).resize((size, size), Image.LANCZOS), float) for a in (c, m))
+    if name == "mud":
+        # (what `STUCCO` in fs.glsl asks for: spots of all sizes)
+        rng = np.random.default_rng(8)
+        spots = sum(w * (lambda q: q / q.std())(gaussian_filter(rng.standard_normal((size, size)), s, mode="wrap")) for s, w in ((84, 1.0), (38, 0.7), (16, 0.4), (6, 0.22)))
+        m[..., 2] = 153 + 26 * spots / spots.std() + (m[..., 2] - m[..., 2].mean()) * 0.3
     # (roofs are never seen from a hand's breadth)
-    save(name + "_c", c, 56 if name == "tiles" else 80, 2)
-    save(name + "_n", m, 54 if name == "tiles" else 76, 2)
+    q, r = {"tiles": (56, 54), "blocks": (62, 56), "grit": (52, 47), "mud": (50, 46), "sand": (70, 70)}.get(name, (80, 76))
+    save(name + "_c", c, q, 2)
+    save(name + "_n", m, r, 2)
     if name == "plaster":
         # for the high fronts of a town: only the grain, no spots one could count
         a = c[..., 0]

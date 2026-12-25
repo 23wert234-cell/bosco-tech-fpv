@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 
 pub const MAPS: [&str; 24] = [
-    "QuarryWorks", "AlpineTarn", "DesertLostTemple", "WinterMood", "CoveTown",
+    "QuarryWorks", "AlpineTarn", "WadiTemple", "WinterMood", "CoveTown",
     "Forges", "ValleyStadium", "Alizol", "CementFactory", "PalosVerdes",
     "MegaBando", "ParisSeine", "RudersdorfWorks", "ChinaRace", "IronMine",
     "OderPowerhouse", "SpecialBeef", "Fjordland", "BlockWorld", "Landwasser",
@@ -14,7 +14,7 @@ pub const MAPS: [&str; 24] = [
 /// it is never the same map online, nor in records and ghosts.
 pub const REMADE: &[(&str, &str)] = &[
     ("QuarryValley", "QuarryWorks"), ("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine"), ("OderTwins", "OderPowerhouse"),
-    ("Luminy", "PalosVerdes"), ("AlpineRide", "AlpineTarn"), ("SanCarlo", "CoveTown"), ("Stadium", "ValleyStadium"),
+    ("Luminy", "PalosVerdes"), ("AlpineRide", "AlpineTarn"), ("SanCarlo", "CoveTown"), ("DesertLostTemple", "WadiTemple"), ("Stadium", "ValleyStadium"),
 ];
 
 /// Maps the menus call otherwise than files, servers and records do.

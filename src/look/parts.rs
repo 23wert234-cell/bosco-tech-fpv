@@ -1577,6 +1577,48 @@ pub fn tussock(k: &mut Kit, p: Vec3, (r, h): (f32, f32), count: i32, seed: i32, 
     }
 }
 
+/// A thorny bush of the desert, `r` its half width and `h` its height: twigs,
+/// and small leaves over them, thinner here and there.
+pub fn thorn(k: &mut Kit, p: Vec3, (r, h): (f32, f32), seed: i32, n: Vec3, tint: [f32; 3]) {
+    k.solid = false;
+    let put = |k: &mut Kit, q: [Vec3; 3], nrm: Vec3, c: [f32; 3], sky: f32, d: f32, lod: u8| {
+        let at = vec2(BLADE.0, BLADE.1) + vec2(d - 0.5, 0.5 - d) * 0.006;
+        let first = k.v.len() as u32;
+        for q in q {
+            let mut v = Vertex::new2(q, at, Color::new(c[0].min(1.0), c[1].min(1.0), c[2].min(1.0), sky));
+            v.normal = nrm.extend(0.0);
+            k.v.push(v);
+        }
+        (k.mat, k.lod) = (Mat::Plants, lod);
+        k.tri([first, first + 1, first + 2]);
+    };
+    let count = (150.0 + 210.0 * r) as i32;
+    for i in 0..count {
+        let d = |q: i32| dice(seed.wrapping_mul(131) + i, 20 + q);
+        let (s, c) = (i as f32 * 2.399 + d(0)).sin_cos();
+        // evenly over a dome, uneven in its outline
+        let up = d(1);
+        let side = (1.0 - up * up).sqrt();
+        let bulge = 0.72 + 0.40 * dice(seed + (s * 1.9).round() as i32 * 7 + (c * 1.9).round() as i32, 90 + (up * 2.0) as i32);
+        let out = v3(c * side, up, s * side);
+        let deep = if i % 3 == 0 { 0.62 } else { 0.86 + 0.2 * d(2) };
+        let q = p + v3(out.x * r, 0.12 * h + out.y * h * 1.15, out.z * r) * bulge * deep - Vec3::Y * ((n.x * out.x + n.z * out.z) * r * side / n.y.max(0.4));
+        let nrm = (out + n * 0.5 + Vec3::Y * 0.2).normalize();
+        let t = (0.60 + 0.5 * d(3)) * if i % 3 == 0 { 0.55 } else { 1.0 };
+        if i % 5 == 0 {
+            // a twig from the middle outwards
+            let w = v3(-s, 0.0, c) * 0.010;
+            let foot = p - Vec3::Y * 0.05 + v3(c, 0.0, s) * 0.06;
+            put(k, [foot - w, foot + w, foot + (q - foot) * 1.14], nrm, [0.72 * t, 0.42 * t, 0.62 * t], 0.6, d(4), 6);
+            continue;
+        }
+        let l = (0.020 + 0.022 * d(5)) * (0.8 + 0.6 * r);
+        let u = v3(d(6) - 0.5, d(7) - 0.5, d(8) - 0.5).normalize_or_zero() * l;
+        let w = nrm.cross(u).normalize_or_zero() * l * 0.8;
+        put(k, [q - u - w * 0.6, q + u - w * 0.4, q + w], nrm, tint.map(|c| c * t), 0.45 + 0.55 * up.max(0.3 * deep), d(4), 6);
+    }
+}
+
 /// Grass, weeds or a flower: two or three cards standing across each other.
 pub fn tuft(k: &mut Kit, p: Vec3, size: f32, cell: u32, seed: i32, n: Vec3, tint: [f32; 3]) {
     // every second one only close by

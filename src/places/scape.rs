@@ -513,7 +513,6 @@ pub fn ground(d: &mut Data, s: &mut Spec) -> Ground {
     treads(&mut land, s);
     shape(&mut land, s);
     dig(&mut land, s);
-    paint(&mut land, s);
     crags(&mut near, s);
     treads(&mut near, s);
     shape(&mut near, s);
@@ -539,6 +538,8 @@ pub fn ground(d: &mut Data, s: &mut Spec) -> Ground {
             }
         }
     }
+    // (only now: the rim would be painted twice)
+    paint(&mut land, s);
     paint(&mut near, s);
     around(&mut near, &d.wide, &d.far, s);
     near.wide_air = std::mem::take(&mut d.pics[2]);
