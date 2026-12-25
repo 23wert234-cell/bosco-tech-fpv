@@ -10641,6 +10641,18 @@ struct OuterLodsGpu {
     trees: [Option<StaticRanges>; 4],
 }
 
+/// Memory of the map before goes back to the system: glibc keeps what is freed
+/// between other things, half a gigabyte after some maps.
+fn give_back_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(keep: usize) -> i32;
+        }
+        unsafe { malloc_trim(0) };
+    }
+}
+
 /// Upload mesh batches once for drawing every frame.
 fn retain(meshes: &[Mesh]) -> Vec<StaticMesh> {
     meshes.iter().map(StaticMesh::new).collect()
@@ -16449,6 +16461,7 @@ async fn main() {
                     course,
                     gates.len()
                 );
+                give_back_memory();
             }
         // between quad and wing the run starts over, against its own records
         if rec_key != wing::record_key(&course_key, set_drone_class) {
