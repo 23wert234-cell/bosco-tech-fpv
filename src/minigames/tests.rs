@@ -131,7 +131,11 @@ fn what_client_and_server_have_in_common() {
     assert!(!is_wing(FIRST_PLANE as usize - 1) && is_wing(FIRST_PLANE as usize));
     // the maps whose looks the arenas borrow are there
     let worlds: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
-    assert!(ARENAS.iter().all(|a| worlds.iter().any(|w| w.world == a.map)));
+    for a in &ARENAS {
+        // or a land of its own that is known here, not the grey one for unknown names
+        let own = a.map == arena::BOWL && !a.on_map && GROUND_TEX.iter().any(|g| g.0 == a.map);
+        assert!(own || worlds.iter().any(|w| w.world == a.map), "{}", a.name);
+    }
 }
 
 #[test]
