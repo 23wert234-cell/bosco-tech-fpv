@@ -7,6 +7,7 @@ use super::*;
 pub const DEEP: f32 = 0.25;
 
 /// What throws shadows.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Shape {
     tris: Vec<[Vec3; 3]>,
@@ -17,6 +18,7 @@ struct Shape {
     hi: Vec3,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Shape {
     fn bound(mut self) -> Shape {
         (self.lo, self.hi) = self.tris.iter().chain(self.leaves.iter().map(|l| &l.0)).flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, p| (b.0.min(*p), b.1.max(*p)));
@@ -24,6 +26,7 @@ impl Shape {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Sky {
     /// as it is from close by, and from far off for the wide picture
     shape: Vec<[Shape; 2]>,
@@ -105,6 +108,25 @@ impl Seen {
         v3(q.dot(self.u), q.dot(self.v), q.dot(self.w))
     }
 
+    /// Its depths, `k` steps for a metre, as the shader reads them.
+    fn strip(self, k: f32) -> Strip {
+        let (s, n) = (&self, self.n);
+        let two = |z: f32| {
+            let z = z.clamp(0.0, 254.99);
+            [z as u8, (z.fract() * 255.0) as u8]
+        };
+        let mut bytes = Vec::with_capacity(s.z.len() * 4);
+        for row in s.z.chunks_exact(n) {
+            let mut a = two(row[0] * k);
+            for x in 1..=n {
+                let b = two(row[x.min(n - 1)] * k);
+                bytes.extend([a[0], a[1], b[0], b[1]]);
+                a = b;
+            }
+        }
+        Strip { bytes, u: s.u, v: s.v, w: s.w }
+    }
+
     fn fill(&mut self, t: [Vec3; 3], open: impl Fn(f32, f32) -> bool) {
         let [a, b, c] = t.map(|p| self.on(p));
         let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
@@ -153,56 +175,146 @@ impl Seen {
     }
 }
 
+/// Says of every triangle that throws shadows in which of the two shapes of
+/// `Sky` it is, and the uv of leaves. A job is `usize::MAX` and which triangles
+/// of the kit, or a square of ground and a strip of it.
+fn each((q, part): (usize, usize), s: &Scene, squares: &[&Ground], mut put: impl FnMut([bool; 2], [Vec3; 3], Option<[Vec2; 3]>)) {
+    let k = &s.kit;
+    if q == usize::MAX {
+        for t in k.t.iter().skip(part * SOME).take(SOME) {
+            let r = k.reach[t.reach as usize];
+            // (woods stand close by only as single trees)
+            let on = [r.1 > 55.0 && (r.0 == 0.0 || t.reach == kit::WOOD), r.1 == f32::MAX];
+            if t.mat == Mat::Glass || on == [false; 2] {
+                continue;
+            }
+            put(on, t.i.map(|i| k.v[i as usize].position), (t.mat == Mat::Plants).then(|| t.i.map(|i| k.v[i as usize].uv)));
+        }
+        return;
+    }
+    let g = squares[q];
+    for j in (part * 64..g.n.min(part * 64 + 64)).step_by(2) {
+        for i in (0..g.n).step_by(2) {
+            let p = g.corner(i + 1, j + 1);
+            if q > 0 && !std::ptr::eq(s.ground.of(p.x, p.z), g) {
+                continue;
+            }
+            let c = [g.corner(i, j), g.corner(i, j + 2), g.corner(i + 2, j), g.corner(i + 2, j + 2)];
+            put([true; 2], [c[0], c[1], c[2]], None);
+            put([true; 2], [c[2], c[1], c[3]], None);
+        }
+    }
+    if part == 0 {
+        g.lids.iter().flat_map(|l| l.tris(g)).for_each(|t| put([true; 2], t, None));
+    }
+}
+
+/// Triangles of the kit in one job.
+const SOME: usize = 10000;
+
+/// What is built in pieces, then the squares of ground in strips.
+fn jobs(s: &Scene, squares: &[&Ground]) -> Vec<(usize, usize)> {
+    let mut jobs: Vec<(usize, usize)> = (0..s.kit.t.len().div_ceil(SOME)).map(|i| (usize::MAX, i)).collect();
+    jobs.extend(squares.iter().enumerate().flat_map(|(q, g)| (0..g.n.div_ceil(64)).map(move |i| (q, i))));
+    jobs
+}
+
+/// Where the leaves of its sheet are, and how wide that picture is.
+fn leaves(s: &Scene) -> (Vec<u8>, usize) {
+    // (the small one tells well enough where a leaf is)
+    let a = picture("assets/look/low", &format!("{}_a", s.style.plants));
+    (a.bytes.iter().step_by(4).copied().collect(), a.width as usize)
+}
+
+/// Is there a leaf at this place in its triangle?
+fn leaf(alpha: &[u8], w: usize, uv: &[Vec2; 3], i: f32, j: f32) -> bool {
+    let q = uv[0] * i + uv[1] * j + uv[2] * (1.0 - i - j);
+    let (x, y) = ((q.x * w as f32) as usize, (q.y * w as f32) as usize);
+    alpha.get(y.min(w - 1) * w + x.min(w - 1)).is_some_and(|a| *a > 100)
+}
+
+/// The same as `Sky::lit` without keeping the triangles, for one core and
+/// little memory; some jobs at a time.
+#[cfg(target_arch = "wasm32")]
+pub struct Slow {
+    jobs: Vec<(usize, usize)>,
+    /// the next one, and whether they are drawn already or only measured
+    at: (usize, bool),
+    all: (Vec3, Vec3),
+    seen: Vec<Seen>,
+    leaves: (Vec<u8>, usize),
+    sun: Vec3,
+    sharp: (Vec3, Vec3),
+    side: usize,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Slow {
+    pub fn new(s: &Scene, sun: Vec3, sharp: (Vec3, Vec3), low: bool) -> Slow {
+        Slow { jobs: jobs(s, &s.ground.all()), at: (0, false), all: (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), seen: Vec::new(), leaves: leaves(s), sun, sharp, side: if low { 1024 } else { 2048 } }
+    }
+
+    /// Goes on by so many jobs; `true` when there are no more.
+    pub fn step(&mut self, s: &Scene, count: usize) -> bool {
+        let squares = s.ground.all();
+        for _ in 0..count {
+            let Some(j) = self.jobs.get(self.at.0) else {
+                if self.at.1 {
+                    return true;
+                }
+                self.at = (0, true);
+                self.seen = [self.sharp, self.all].map(|(lo, hi)| Seen::new(self.sun.normalize(), lo, hi, self.side, (0, self.side))).into();
+                continue;
+            };
+            self.at.0 += 1;
+            if !self.at.1 {
+                let all = &mut self.all;
+                each(*j, s, &squares, |on, t, uv| if on[1] && uv.is_none() {
+                    *all = t.iter().fold(*all, |b, p| (b.0.min(*p), b.1.max(*p)));
+                });
+                continue;
+            }
+            let (seen, (alpha, w)) = (&mut self.seen, &self.leaves);
+            each(*j, s, &squares, |on, t, uv| for (seen, _) in seen.iter_mut().zip(on).filter(|s| s.1) {
+                match &uv {
+                    Some(uv) => seen.fill(t, |i, j| leaf(alpha, *w, uv, i, j)),
+                    None => seen.fill(t, |_, _| true),
+                }
+            });
+        }
+        false
+    }
+
+    pub fn lit(self) -> Lit {
+        let strips = self.seen.into_iter().zip([1.0, DEEP]).map(|(s, k)| s.strip(k)).collect();
+        Lit::new(strips, self.side)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn lit(s: &Scene, sun: Vec3, sharp: (Vec3, Vec3), low: bool) -> Lit {
+    let mut q = Slow::new(s, sun, sharp, low);
+    while !q.step(s, 100) {}
+    q.lit()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl Sky {
     pub fn new(s: &Scene) -> Sky {
-        let k = &s.kit;
         let squares = s.ground.all();
-        const SOME: usize = 10000;
-        // what is built in pieces, then the squares of ground in strips
-        let mut jobs: Vec<(usize, usize)> = (0..k.t.len().div_ceil(SOME)).map(|i| (usize::MAX, i)).collect();
-        jobs.extend(squares.iter().enumerate().flat_map(|(q, g)| (0..g.n.div_ceil(64)).map(move |i| (q, i))));
-        let shape = places::spread(&jobs, |&(q, part)| {
+        let shape = places::spread(&jobs(s, &squares), |job| {
             let mut shape: [Shape; 2] = Default::default();
-            if q == usize::MAX {
-                for t in k.t.iter().skip(part * SOME).take(SOME) {
-                    let r = k.reach[t.reach as usize];
-                    // (woods stand close by only as single trees)
-                    let on = [r.1 > 55.0 && (r.0 == 0.0 || t.reach == kit::WOOD), r.1 == f32::MAX];
-                    if t.mat == Mat::Glass || on == [false; 2] {
-                        continue;
-                    }
-                    let p = t.i.map(|i| k.v[i as usize].position);
-                    for (shape, _) in shape.iter_mut().zip(on).filter(|s| s.1) {
-                        if t.mat == Mat::Plants {
-                            shape.leaves.push((p, t.i.map(|i| k.v[i as usize].uv)));
-                        } else {
-                            shape.tris.push(p);
-                        }
-                    }
+            each(*job, s, &squares, |on, t, uv| for (shape, _) in shape.iter_mut().zip(on).filter(|s| s.1) {
+                match uv {
+                    Some(uv) => shape.leaves.push((t, uv)),
+                    None => shape.tris.push(t),
                 }
-                return shape.map(Shape::bound);
-            }
-            let g = squares[q];
-            for j in (part * 64..g.n.min(part * 64 + 64)).step_by(2) {
-                for i in (0..g.n).step_by(2) {
-                    let p = g.corner(i + 1, j + 1);
-                    if q > 0 && !std::ptr::eq(s.ground.of(p.x, p.z), g) {
-                        continue;
-                    }
-                    let c = [g.corner(i, j), g.corner(i, j + 2), g.corner(i + 2, j), g.corner(i + 2, j + 2)];
-                    shape[1].tris.extend([[c[0], c[1], c[2]], [c[2], c[1], c[3]]]);
-                }
-            }
-            if part == 0 {
-                shape[1].tris.extend(g.lids.iter().flat_map(|l| l.tris(g)));
-            }
-            shape[0].tris = shape[1].tris.clone();
+            });
             shape.map(Shape::bound)
         });
         let all = shape.iter().flat_map(|s| &s[1].tris).flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, p| (b.0.min(*p), b.1.max(*p)));
-        // (the small one tells well enough where a leaf is)
-        let a = picture("assets/look/low", &format!("{}_a", s.style.plants));
-        Sky { shape, alpha: a.bytes.iter().step_by(4).copied().collect(), alpha_w: a.width as usize, all }
+        let (alpha, alpha_w) = leaves(s);
+        Sky { shape, alpha, alpha_w, all }
     }
 
     /// Some rows of the picture with `n` dots along a side.
@@ -218,11 +330,7 @@ impl Sky {
         }
         let w = self.alpha_w;
         for (t, uv) in parts.iter().flat_map(|p| &p.leaves) {
-            s.fill(*t, |i, j| {
-                let q = uv[0] * i + uv[1] * j + uv[2] * (1.0 - i - j);
-                let (x, y) = ((q.x * w as f32) as usize, (q.y * w as f32) as usize);
-                self.alpha.get(y.min(w - 1) * w + x.min(w - 1)).is_some_and(|a| *a > 100)
-            });
+            s.fill(*t, |i, j| leaf(&self.alpha, w, uv, i, j));
         }
         s
     }
@@ -233,21 +341,7 @@ impl Sky {
         let far = k >= cut;
         let (lo, hi) = if far { self.all } else { (lo, hi) };
         let s = self.look(sun.normalize(), lo, hi, n, (k % cut * n / cut, (k % cut + 1) * n / cut), far);
-        let k = if far { DEEP } else { 1.0 };
-        let two = |z: f32| {
-            let z = z.clamp(0.0, 254.99);
-            [z as u8, (z.fract() * 255.0) as u8]
-        };
-        let mut bytes = Vec::with_capacity(s.z.len() * 4);
-        for row in s.z.chunks_exact(n) {
-            let mut a = two(row[0] * k);
-            for x in 1..=n {
-                let b = two(row[x.min(n - 1)] * k);
-                bytes.extend([a[0], a[1], b[0], b[1]]);
-                a = b;
-            }
-        }
-        Strip { bytes, u: s.u, v: s.v, w: s.w }
+        s.strip(if far { DEEP } else { 1.0 })
     }
 
     /// All of it, in strips on all cores.

@@ -17,6 +17,7 @@ pub mod parts;
 pub mod shade;
 
 use kit::{Kit, Mat, MATS};
+#[cfg(not(target_arch = "wasm32"))]
 use shade::Sky;
 
 /// What a map hands over to be drawn.
@@ -481,6 +482,8 @@ struct Pack {
     mat: usize,
     square: usize,
     pieces: Vec<Packed>,
+    /// a browser gives them to the graphics card at once, and `v` and `t` are empty
+    up: Option<StaticRanges>,
 }
 
 /// What is left of a `Cut`.
@@ -517,40 +520,56 @@ vec4 unpack(vec4 b) {
 }
 ";
 
+/// Of one kind and distance together, neighbours next to each other; `p` is
+/// the first corner.
+fn rank(mat: usize, square: usize, near: f32, p: Vec3) -> (usize, usize, u32, u32) {
+    let at = |v: f32| (v / 24.0 + 512.0).clamp(0.0, 1023.0) as u32;
+    let z = (0..10).fold(0, |z, b| z | (at(p.x) >> b & 1) << (2 * b) | (at(p.z) >> b & 1) << (2 * b + 1));
+    (mat, square, near as u32, z)
+}
+
+/// Whether a cut of this kind still goes to the others.
+fn fits(g: &[Cut], c: &Cut) -> bool {
+    (g[0].mat, g[0].square) == (c.mat, c.square) && g.iter().map(|c| c.v.len()).sum::<usize>() + c.v.len() <= 65536
+}
+
 fn pack(cuts: Vec<Cut>) -> Vec<Pack> {
-    // of one kind and distance together, neighbours next to each other
-    let mut order: Vec<((usize, usize, u32, u32), Cut)> = cuts.into_iter().filter(|c| !c.t.is_empty()).map(|c| {
-        let p = c.v[0].position;
-        let at = |v: f32| (v / 24.0 + 512.0).clamp(0.0, 1023.0) as u32;
-        let z = (0..10).fold(0, |z, b| z | (at(p.x) >> b & 1) << (2 * b) | (at(p.z) >> b & 1) << (2 * b + 1));
-        ((c.mat, c.square, c.near as u32, z), c)
-    }).collect();
-    order.sort_by_key(|c| c.0);
+    let mut order: Vec<Cut> = cuts.into_iter().filter(|c| !c.t.is_empty()).collect();
+    order.sort_by_cached_key(|c| rank(c.mat, c.square, c.near, c.v[0].position));
     let mut groups: Vec<Vec<Cut>> = Vec::new();
-    let mut corners = usize::MAX / 2;
-    for (_, c) in order {
-        if corners + c.v.len() > 65536 || groups.last().is_none_or(|g| (g[0].mat, g[0].square) != (c.mat, c.square)) {
-            groups.push(Vec::new());
-            corners = 0;
+    for c in order {
+        match groups.last_mut().filter(|g| fits(g, &c)) {
+            Some(g) => g.push(c),
+            None => groups.push(vec![c]),
         }
-        corners += c.v.len();
-        groups.last_mut().unwrap().push(c);
     }
-    places::spread(&groups, |g| {
-        let mut p = Pack { v: Vec::with_capacity(g.iter().map(|c| c.v.len()).sum()), t: Vec::with_capacity(g.iter().map(|c| c.t.len()).sum()), mat: g[0].mat, square: g[0].square, pieces: Vec::new() };
-        for c in g {
-            let (corner, mut from) = (p.v.len() as u32, p.t.len() as i32);
-            let runs = c.t.chunks(RUN).map(|t| {
-                let (lo, hi) = t.iter().map(|i| c.v[*i as usize].position).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, v| (b.0.min(v), b.1.max(v)));
-                from += t.len() as i32;
-                (from - t.len() as i32, t.len() as i32, lo, hi)
-            }).collect();
-            p.t.extend(c.t.iter().map(|i| (*i as u32 + corner) as u16));
-            p.v.extend(c.v.iter().map(small));
-            p.pieces.push(Packed { runs, near: c.near, far: c.far, cell: c.cell });
-        }
-        p
-    })
+    #[cfg(target_arch = "wasm32")]
+    return groups.into_iter().map(|g| stow(&g).load()).collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    places::spread(&groups, |g| stow(g))
+}
+
+fn stow(g: &[Cut]) -> Pack {
+    let mut p = Pack { v: Vec::with_capacity(g.iter().map(|c| c.v.len()).sum()), t: Vec::with_capacity(g.iter().map(|c| c.t.len()).sum()), mat: g[0].mat, square: g[0].square, pieces: Vec::new(), up: None };
+    for c in g {
+        let (corner, mut from) = (p.v.len() as u32, p.t.len() as i32);
+        let runs = c.t.chunks(RUN).map(|t| {
+            let (lo, hi) = t.iter().map(|i| c.v[*i as usize].position).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, v| (b.0.min(v), b.1.max(v)));
+            from += t.len() as i32;
+            (from - t.len() as i32, t.len() as i32, lo, hi)
+        }).collect();
+        p.t.extend(c.t.iter().map(|i| (*i as u32 + corner) as u16));
+        p.v.extend(c.v.iter().map(small));
+        p.pieces.push(Packed { runs, near: c.near, far: c.far, cell: c.cell });
+    }
+    p
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Pack {
+    fn load(self) -> Pack {
+        Pack { up: Some(StaticRanges::small(&self.v, &self.t, None)), v: Vec::new(), t: Vec::new(), ..self }
+    }
 }
 
 /// Indices that are drawn or left out together.
@@ -634,7 +653,7 @@ fn air(s: &Scene) -> Image {
 }
 
 /// What is built and grows, by material, distance and place.
-fn built(s: &Scene, light: &shade::Lit, open: &shade::Open, low: bool) -> Vec<Cut> {
+fn built(s: &Scene, light: &shade::Lit, open: &shade::Open, low: bool) -> Vec<Pack> {
     let kit = &s.kit;
     let some: Vec<usize> = (0..kit.t.len().div_ceil(40000)).collect();
     let mut order: Vec<u64> = places::spread(&some, |k| {
@@ -658,7 +677,15 @@ fn built(s: &Scene, light: &shade::Lit, open: &shade::Open, low: bool) -> Vec<Cu
             _ => pieces.push((k, k + 1)),
         }
     }
-    let made = places::spread(&pieces, |&(from, to)| {
+    let kind = |from: usize| {
+        let o = order[from];
+        ((o >> 60) as usize, (o >> 56) as u8 & 15)
+    };
+    pieces.sort_by_cached_key(|p| {
+        let (mat, reach) = kind(p.0);
+        rank(mat, 0, kit.reach[reach as usize].0, kit.v[kit.t[order[p.0] as u32 as usize].i[0] as usize].position)
+    });
+    let cut = |&(from, to): &(usize, usize)| {
         // (where each corner went, plus one; a piece has its corners close together)
         let (lo, hi) = order[from..to].iter().flat_map(|o| kit.t[*o as u32 as usize].i).fold((u32::MAX, 0), |r, i| (r.0.min(i), r.1.max(i)));
         let mut of = vec![0u16; (hi - lo) as usize + 1];
@@ -680,15 +707,30 @@ fn built(s: &Scene, light: &shade::Lit, open: &shade::Open, low: bool) -> Vec<Cu
                 t.push(*at - 1);
             }
         }
-        (v, t)
-    });
-    pieces.into_iter().zip(made).map(|((from, _), (v, t))| {
         let o = order[from];
-        let (mat, reach) = ((o >> 60) as usize, (o >> 56) as u8 & 15);
+        let (mat, reach) = kind(from);
         let (x, z) = (((o >> 44) as i32 & 4095) - 2048, ((o >> 32) as i32 & 4095) - 2048);
         let r = kit.reach[reach as usize];
         Cut { v, t, near: r.0, far: r.1, mat, square: 0, cell: match reach { 3..=5 => Some((0, x, z)), 7..=9 => Some((1, x, z)), 10..=12 => Some((3, x, z)), kit::WOOD => Some((4, x, z)), _ => None } }
-    }).collect()
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    return pack(places::spread(&pieces, cut));
+    // (a browser never has more of them than go into one buffer)
+    #[cfg(target_arch = "wasm32")]
+    {
+        let (mut packs, mut group) = (Vec::new(), Vec::<Cut>::new());
+        for c in pieces.iter().map(cut) {
+            if !group.is_empty() && !fits(&group, &c) {
+                packs.push(stow(&group).load());
+                group.clear();
+            }
+            group.push(c);
+        }
+        if !group.is_empty() {
+            packs.push(stow(&group).load());
+        }
+        packs
+    }
 }
 
 /// Whether a leaf stays in the thinner crowns of LOW, by its first corner.
@@ -726,9 +768,11 @@ fn woods(s: &Scene, light: &shade::Lit) -> Woods {
 }
 
 /// The ground, block by block in three sizes, and the lids on it.
-/// `some`: only the blocks in this column and row.
-fn ground(s: &Scene, low: bool, some: &(dyn Fn(usize, usize) -> bool + Sync)) -> Vec<Cut> {
+/// `only`: nothing but the blocks in these columns and rows.
+fn ground(s: &Scene, low: bool, only: Option<&(dyn Fn(usize, usize) -> bool + Sync)>) -> Vec<Pack> {
     let mut out: Vec<Cut> = Vec::new();
+    #[cfg(target_arch = "wasm32")]
+    let mut packs = Vec::new();
     for (square, g) in s.ground.all().into_iter().enumerate() {
         // side of a block
         let side = if g.cell < 1.0 { 32 } else { 64 };
@@ -762,10 +806,10 @@ fn ground(s: &Scene, low: bool, some: &(dyn Fn(usize, usize) -> bool + Sync)) ->
             let r = |s: f32, k: f32| places::noise2(i as f32 * g.cell / s, j as f32 * g.cell / s, k);
             (d * g.cell / (6.5 + 7.0 * r(7.0, 29.0) + 2.0 * r(2.1, 30.0)).clamp(0.6, 11.0)).min(1.0)
         };
-        let made = places::spread(&all, |&b| {
+        let block = |&b: &usize| {
             let (bi, bj) = (b % blocks, b / blocks);
             let mut out = Vec::new();
-            if some(bi, bj) {
+            if only.is_none_or(|f| f(bi, bj)) {
                 let most = kinds[bj * blocks + bi];
                 // covered by the finer one
                 let mid = g.lo + (vec2(bi as f32, bj as f32) + 0.5) * side as f32 * g.cell;
@@ -833,13 +877,18 @@ fn ground(s: &Scene, low: bool, some: &(dyn Fn(usize, usize) -> bool + Sync)) ->
                 }
             }
             out
-        });
-        for (v, t, near, far, mat, cell) in made.into_iter().flatten() {
-            out.push(Cut { v, t, near, far, mat, square, cell });
+        };
+        // (all of them at once is a lot of memory for a browser)
+        for some in all.chunks(if cfg!(target_arch = "wasm32") { all.len().div_ceil(4) } else { all.len() }) {
+            for (v, t, near, far, mat, cell) in places::spread(some, block).into_iter().flatten() {
+                out.push(Cut { v, t, near, far, mat, square, cell });
+            }
+            #[cfg(target_arch = "wasm32")]
+            packs.extend(pack(::core::mem::take(&mut out)));
         }
     }
     for (square, g) in s.ground.all().into_iter().enumerate() {
-        for l in &g.lids {
+        for l in g.lids.iter().filter(|_| only.is_none()) {
             let (w, d) = l.size;
             let v = (0..(w + 1) * (d + 1)).map(|k| {
                 let (i, j) = (k % (w + 1), k / (w + 1));
@@ -857,7 +906,16 @@ fn ground(s: &Scene, low: bool, some: &(dyn Fn(usize, usize) -> bool + Sync)) ->
             out.push(Cut { v, t, near: 0.0, far: f32::MAX, mat: MATS + GRASS as usize * 4 + 2 * low as usize, square, cell: None });
         }
     }
-    out
+    if only.is_none() {
+        out.extend(wide(s));
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        packs.extend(pack(out));
+        packs
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pack(out)
 }
 
 /// The land around.
@@ -872,15 +930,13 @@ fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Arc<Pict
         let pictures = t.spawn(pictures);
         let open = t.spawn(|| shade::Open::load(s.light, s.sharp));
         let air = t.spawn(|| air(s));
-        let ground = t.spawn(|| ground(s, want == Quality::Low, &|_, _| true));
+        let ground = t.spawn(|| ground(s, want == Quality::Low, None));
         let stock = t.spawn(|| stock(s, want == Quality::Low));
         let light = Sky::new(s).lit(sun, s.sharp, want == Quality::Low);
-        let mut cuts = built(s, &light, &open.join().unwrap(), want == Quality::Low);
-        cuts.extend(ground.join().unwrap());
-        cuts.extend(wide(s));
-        let packs = t.spawn(|| pack(cuts));
+        let mut packs = built(s, &light, &open.join().unwrap(), want == Quality::Low);
         let woods = woods(s, &light);
-        Cooked { light, pictures: pictures.join().unwrap(), air: air.join().unwrap(), packs: packs.join().unwrap(), stock: stock.join().unwrap(), woods, sun, want }
+        packs.extend(ground.join().unwrap());
+        Cooked { light, pictures: pictures.join().unwrap(), air: air.join().unwrap(), packs, stock: stock.join().unwrap(), woods, sun, want }
     })
 }
 
@@ -891,14 +947,11 @@ async fn cook(s: &Scene, sun: Vec3, want: Quality, show: &mut Option<Bar>) -> Co
     step(show, 0.35).await;
     let pictures = Arc::new(pictures(s.style, want));
     step(show, 0.5).await;
-    let light = Sky::new(s).lit(sun, s.sharp, low);
+    let light = shade::lit(s, sun, s.sharp, low);
     step(show, 0.6).await;
-    let mut cuts = built(s, &light, &shade::Open::load(s.light, s.sharp), low);
-    step(show, 0.68).await;
-    cuts.extend(ground(s, low, &|_, _| true));
-    cuts.extend(wide(s));
+    let mut packs = built(s, &light, &shade::Open::load(s.light, s.sharp), low);
     step(show, 0.75).await;
-    let packs = pack(cuts);
+    packs.extend(ground(s, low, None));
     let (air, woods) = (air(s), woods(s, &light));
     Cooked { light, pictures, air, packs, stock: stock(s, low), woods, sun, want }
 }
@@ -1103,7 +1156,7 @@ impl Look {
         let mut cells: std::collections::HashMap<(u8, i32, i32), (Vec3, Vec3)> = Default::default();
         step(&mut show, 0.9).await;
         let (mut packs, mut parts) = (Vec::new(), Vec::new());
-        for Pack { v, t, mat, square, pieces } in c.packs {
+        for Pack { v, t, mat, square, pieces, up } in c.packs {
             for Packed { runs, near, far, cell } in pieces {
                 let (lo, hi) = runs.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, r| (b.0.min(r.2), b.1.max(r.3)));
                 if let Some(c) = cell {
@@ -1112,7 +1165,7 @@ impl Look {
                 }
                 parts.push((Piece { pack: packs.len(), runs, lo, hi, near, far, mat, square, cell, live: false, by: (lo, hi) }, cell));
             }
-            packs.push(StaticRanges::small(&v, &t, Some(tex_of[mat].clone())));
+            packs.push(up.unwrap_or_else(|| StaticRanges::small(&v, &t, None)).textured(tex_of[mat].clone()));
         }
         let stock = c.stock.into_iter().map(|k| {
             let mut tex = [Mat::Plants, Mat::Rubber].into_iter();

@@ -1095,7 +1095,8 @@ pub fn more_than(m: &Map, most: usize) -> bool {
 /// Everything that stands on a map, but `leave` (numbers of objects).
 pub fn kit(m: &Map, g: &Ground, leave: &[usize]) -> Kit {
     let parts: Vec<usize> = (0..m.objects.len().div_ceil(24)).collect();
-    let made = spread(&parts, |p| {
+    let tris = triangles(m) + 1000;
+    let mut k = Kit::new().gather((tris * 8 / 5, tris), &parts, |p| {
         let mut k = Kit::new();
         k.sheet = 1;
         for (i, o) in m.objects.iter().enumerate().skip(p * 24).take(24) {
@@ -1105,7 +1106,6 @@ pub fn kit(m: &Map, g: &Ground, leave: &[usize]) -> Kit {
         }
         k
     });
-    let mut k = Kit::join(made);
     k.sheet = 1;
     k
 }
@@ -1164,8 +1164,7 @@ pub fn show_held(held: &[Obj]) {
         for (i, o) in held.iter().enumerate() {
             build(&mut k, o, g, i);
         }
-        let mut k = Kit::join(vec![k]);
-        k.sheet = 1;
+        k.end();
         k
     });
 }

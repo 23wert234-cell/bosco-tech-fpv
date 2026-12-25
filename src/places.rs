@@ -2391,6 +2391,9 @@ pub fn enter(world: &str) -> (Mesh, Terrain, Vec<Landmark>, Vec3, f32) {
         // free the old one first
         *last = None;
         ACTIVE.with(|a| *a.borrow_mut() = None);
+        // (elsewhere the new one may be there already, made on other cores)
+        #[cfg(target_arch = "wasm32")]
+        crate::look::leave();
         let t = std::time::Instant::now();
         let p = crate::look::arrived(world).unwrap_or_else(|| Arc::new(Place::load(world)));
         eprintln!("place {world}: {} rock squares, {} triangles to hit, {:.2} s", p.rock.iter().filter(|r| **r).count(), p.tris.t.len(), t.elapsed().as_secs_f32());

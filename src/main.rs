@@ -6381,9 +6381,18 @@ fn sticks(
     ]
     .iter()
     .any(|&k| keys_down(k));
-    if kbd_used {
+    // sticks on the glass and keys work together: a mouse can hold only one
+    // stick, and a tablet may have a keyboard
+    let glass = touch::glass();
+    if glass {
+        PAD_LATCH.store(true, Ordering::Relaxed);
+        if thr_in != 0.0 && thr_dt > 0.0 {
+            touch::throttle(thr_in * KBD_THR_RATE * thr_dt, false);
+        }
+    } else if kbd_used {
         PAD_LATCH.store(false, Ordering::Relaxed);
     }
+    let keys = [pit, rol, yw];
     // gamepad overrides when active; axes come raw from jsdev and are
     // normalized through the saved calibration (or observed-max fallback)
     // copy out first so the PAD_RAW guard is not held across the block
@@ -6440,6 +6449,13 @@ fn sticks(
             pit = shape_dz(o_pit, expo, pad_dz);
             rol = shape_dz(o_rol, expo, pad_dz);
             yw = shape_dz(o_yaw, expo, pad_dz);
+            if glass {
+                for (v, key) in [&mut pit, &mut rol, &mut yw].into_iter().zip(keys) {
+                    if key != 0.0 {
+                        *v = key;
+                    }
+                }
+            }
         }
     }
     // rate limiting: keyboard steps ease in/out, the pad only de-jitters.
@@ -8460,7 +8476,8 @@ impl ObstacleMesh {
     fn push(&self, i: usize, lod: usize, out: &mut Vec<u32>) {
         let (first, n) = self.spans[i][lod];
         for c in first..first + n {
-            out.extend((0..6).flat_map(|f| [0, 1, 2, 0, 2, 3].map(|k| c * 24 + f * 4 + k)));
+            let corner = c * facade::THING_FACES * 4;
+            out.extend((0..facade::THING_FACES).flat_map(|f| [0, 1, 2, 0, 2, 3].map(|k| corner + f * 4 + k)));
         }
     }
 }
@@ -14196,8 +14213,9 @@ async fn main() {
     // the menu, which covers nearly all of it, does not wait for the world
     #[cfg(not(target_arch = "wasm32"))]
     let mut to_come = std::env::var_os("TRYP_NOMENU").is_none() && !look::finished();
+    // on a phone no map is made for it at all: that takes long and a lot of memory
     #[cfg(target_arch = "wasm32")]
-    let to_come = false;
+    let to_come = touch::device();
     let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = if to_come {
         set_active_map_bounds(-512.0, -512.0, 1024.0, 1024.0);
         set_active_pad(Vec3::new(-66.0, 0.0, 14.0), 0.0);
@@ -14281,6 +14299,7 @@ async fn main() {
     let mut pad_btns_prev = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
     let mut pad_notice = 0.0f32;
     let mut last_thr = 0.0f32;
+    let mut glass_was = false;
     let mut rth = Rth::Off;
     // the pilot's own mode, restored when RTH hands back control
     let mut rth_acro = false;
@@ -14886,6 +14905,15 @@ async fn main() {
             kbd_thr = last_thr;
             paused = true;
         }
+        // keys and glass take the throttle over from each other
+        if touch::glass() != glass_was {
+            glass_was = !glass_was;
+            if glass_was {
+                touch::throttle(last_thr, true);
+            } else {
+                kbd_thr = last_thr;
+            }
+        }
         // the page has the menus and the buttons: a tap is no click as well
         simulate_mouse_with_touch(!touch::on());
         pads_prev = pads_now;
@@ -14965,7 +14993,8 @@ async fn main() {
                 format!("COCKPIT ALARMS  {}", alarms::SETS[set_alarms]),
                 format!("ALARM VOLUME    {}%", (VOL_LEVELS[set_vol_alarms] * 100.0).round() as i32),
             ];
-            let ctrl_rows: Vec<String> = vec![
+            #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
+            let mut ctrl_rows: Vec<String> = vec![
                 format!("RATE PROFILE    {}", RATE_PROFILE_NAMES[rate_profile]),
                 format!("EXPO            {:.2}", EXPO_LEVELS[set_expo]),
                 format!("SENSITIVITY     {}%", (SENS_LEVELS[set_sens] * 100.0).round() as i32),
@@ -14984,6 +15013,8 @@ async fn main() {
                     if calibrated() { "SAVED" } else { "NOT SET" }
                 ),
             ];
+            #[cfg(target_arch = "wasm32")]
+            ctrl_rows.push(format!("PHONE CONTROLS  {}", platform::phone_controls(0)));
             let drone_rows: Vec<String> = vec![
                 format!("DRONE SIZE/WT   {}", DRONE_SPECS[set_drone_class].name),
                 format!("FRAME STYLE     {}", FRAME_STYLE_NAMES[set_drone_build.frame_style]),
@@ -15815,6 +15846,10 @@ async fn main() {
                     (9, 2) => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
                     (9, 3) => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
                     (9, 4) => set_invert = !set_invert,
+                    #[cfg(target_arch = "wasm32")]
+                    (9, 8) => {
+                        platform::phone_controls(dir);
+                    }
                     (10, 0) => set_drone_class = up(set_drone_class, DRONE_SPECS.len(), dir),
                     (10, 1) => set_drone_build.frame_style = up(set_drone_build.frame_style, FRAME_STYLE_NAMES.len(), dir),
                     (10, 2) => set_drone_build.frame_col = up(set_drone_build.frame_col, FRAME_COL_NAMES.len(), dir),

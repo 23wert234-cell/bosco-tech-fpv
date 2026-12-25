@@ -420,7 +420,10 @@ impl Surfaces {
     }
 }
 
-/// A crate, or a part of a concrete barrier: six faces of four corners.
+/// Faces of a `thing`, four corners each: nobody sees it from below.
+pub const THING_FACES: u32 = 5;
+
+/// A crate, or a part of a concrete barrier: `THING_FACES`.
 pub fn thing(c: Vec3, sz: Vec3, col: Color, crates: bool) -> Vec<Vertex> {
     let mut b = Batches::default();
     let k = if crates { 2.0 } else { 1.4 };
@@ -800,6 +803,19 @@ mod tests {
             let b = std::fs::read(format!("assets/surface/{name}.jpg")).unwrap();
             let (w, h, _) = jpeg::decode(&b).expect(name);
             assert!((w, h) == (512, 512) && b.len() < 110_000, "{name}");
+        }
+    }
+
+    /// `ObstacleMesh::push` counts on it.
+    #[test]
+    fn things_have_the_corners_they_are_drawn_with() {
+        // (the smallest and the largest there are)
+        for (sp, r) in [(Species::Crate, 1.0), (Species::Crate, 1.8), (Species::Barrier, 1.2), (Species::Barrier, 1.8)] {
+            let (cubes, _) = bake_obstacles(&[Obstacle::new(Vec3::new(5.0, 30.0, -7.0), r, sp)], &palette_for("Forges"));
+            assert!(!cubes.is_empty());
+            for (c, sz, col) in cubes {
+                assert_eq!([true, false].map(|crates| thing(c, sz, col, crates).len() as u32), [THING_FACES * 4; 2], "{sp:?} {r}");
+            }
         }
     }
 }
