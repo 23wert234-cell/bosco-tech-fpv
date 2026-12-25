@@ -38,9 +38,9 @@ impl Game {
         // the copy of the program needs the same library path the build
         // found its shared objects with (boxes without a system libasound)
         c.env("PATH", g_path(&self.0))
-            .env("LD_LIBRARY_PATH", std::env::var("LD_LIBRARY_PATH").unwrap_or_default())
+            .env("LD_LIBRARY_PATH", libpath())
             .env("DESKTOP_STARTUP_ID", "old");
-        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         let mut child = c.spawn().unwrap();
         // or this test would show nothing
         let has = |c: &Child| std::fs::read_link(format!("/proc/{}/fd/7", c.id())).is_ok_and(|p| p.ends_with("leaked"));
@@ -124,6 +124,36 @@ fn g_path(d: &Path) -> PathBuf {
         }
     }
     p
+}
+
+/// The library path the copied program needs: whatever the test run had,
+/// else a directory on this box that still carries the program's libasound
+/// (boxes whose shared objects live outside the system directories, like a
+/// toolchain sysroot; a plain system box finds it without any of this).
+fn has_asound(dir: &str) -> bool {
+    let p = Path::new(dir);
+    p.join("libasound.so").exists() || p.join("libasound.so.2").exists()
+}
+
+fn libpath() -> String {
+    let e = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+    // cargo hands the test a library path of its own; keep it when it also
+    // carries the program's libasound, else the copied binary dies at load
+    if !e.is_empty() && e.split(':').any(|d| has_asound(d)) {
+        return e;
+    }
+    for c in [
+        "/usr/lib/x86_64-linux-gnu",
+        "/usr/lib64",
+        "/lib/x86_64-linux-gnu",
+        "/usr/lib",
+        "/data/agent-home/toolchain-sysroot/lib",
+    ] {
+        if has_asound(c) {
+            return c.to_string();
+        }
+    }
+    String::new()
 }
 
 fn sleeper() -> Child {
