@@ -18,13 +18,14 @@ pub struct Kind {
     pub color: u8,
 }
 
-pub const GROUPS: [&str; 6] = ["BUILDINGS", "WALLS", "OBSTACLES", "INDUSTRY", "NATURE", "VEHICLES"];
+pub const GROUPS: [&str; 6] = ["BUILDINGS", "WALLS", "OBSTACLES", "INDUSTRY", "NATURE", "VEHICLES AND PROPS"];
 
 pub const HALL: u8 = 1;
 pub const HOUSE: u8 = 2;
 pub const TOWER: u8 = 3;
 pub const RUIN: u8 = 4;
-pub const WAREHOUSE: u8 = 5;
+pub const BARN: u8 = 5;
+pub const CABIN: u8 = 6;
 pub const WALL: u8 = 10;
 pub const FENCE: u8 = 11;
 pub const GATEWAY: u8 = 12;
@@ -40,53 +41,69 @@ pub const CRANE: u8 = 32;
 pub const LAMP: u8 = 33;
 pub const MAST: u8 = 34;
 pub const TANK: u8 = 35;
-pub const BROADLEAF: u8 = 40;
-pub const PINE: u8 = 41;
-pub const PALM: u8 = 42;
-pub const DEAD_TREE: u8 = 43;
+pub const TREE: u8 = 40;
+pub const FIR: u8 = 41;
+pub const BUSH: u8 = 42;
 pub const BOULDER: u8 = 44;
 pub const CAR: u8 = 50;
-pub const VAN: u8 = 51;
-pub const TRUCK: u8 = 52;
-pub const BUS: u8 = 53;
+pub const TIPPER: u8 = 51;
+pub const DUMPER: u8 = 52;
+pub const LOADER: u8 = 53;
+pub const DIGGER: u8 = 54;
+pub const WAGON: u8 = 55;
+pub const BOAT: u8 = 56;
+pub const BARREL: u8 = 60;
+pub const TYRES: u8 = 61;
+pub const BARRIER: u8 = 62;
 
 #[allow(clippy::too_many_arguments)]
 const fn k(id: u8, name: &'static str, group: usize, size: [u16; 3], min: [u16; 3], max: [u16; 3], styles: &'static [&'static str], count: (u8, u8, u8), counts: &'static str, color: u8) -> Kind {
     Kind { id, name, group, size, min, max, styles, count, counts, color }
 }
 
+/// Something there is in one size only.
+const fn one(id: u8, name: &'static str, group: usize, size: [u16; 3], styles: &'static [&'static str], color: u8) -> Kind {
+    k(id, name, group, size, size, size, styles, NONE, "", color)
+}
+
 const NONE: (u8, u8, u8) = (0, 0, 0);
 
 pub const KINDS: &[Kind] = &[
-    k(HALL, "HALL", 0, [240, 100, 420], [80, 40, 80], [800, 300, 1600], &["OPEN ENDS", "CLOSED", "OPEN SIDES"], (6, 2, 20), "BAYS", 0),
-    k(HOUSE, "HOUSE", 0, [100, 80, 130], [50, 40, 50], [300, 200, 500], &["PITCHED ROOF", "FLAT ROOF"], NONE, "", 8),
-    k(TOWER, "TOWER", 0, [220, 480, 220], [80, 90, 80], [600, 2200, 600], &["GLASS", "PLASTER", "BRICK"], NONE, "", 9),
-    k(RUIN, "RUIN", 0, [240, 160, 180], [80, 60, 80], [700, 700, 700], &["BARE FRAME", "HALF WALLED", "WALLED"], (4, 1, 14), "FLOORS", 0),
-    k(WAREHOUSE, "WAREHOUSE", 0, [300, 90, 500], [100, 40, 100], [900, 260, 1600], &["DOORS OPEN", "DOORS SHUT"], (4, 1, 12), "DOORS", 4),
-    k(WALL, "WALL", 1, [120, 40, 4], [10, 5, 2], [1000, 300, 60], &["CONCRETE", "BRICK", "STONE"], (0, 0, 12), "OPENINGS", 0),
-    k(FENCE, "FENCE", 1, [160, 20, 2], [20, 6, 1], [1000, 60, 6], &["WOOD", "RAILS", "CONCRETE"], NONE, "", 7),
-    k(GATEWAY, "GATEWAY", 1, [80, 60, 12], [30, 25, 5], [400, 400, 200], &["CONCRETE", "BRICK", "STEEL"], NONE, "", 0),
+    k(HALL, "HALL", 0, [200, 90, 360], [80, 45, 80], [500, 250, 1200], &["OPEN ENDS", "CLOSED", "OPEN SIDES"], (6, 2, 20), "BAYS", 1),
+    k(HOUSE, "HOUSE", 0, [90, 75, 110], [60, 45, 60], [180, 160, 300], &["TIMBER", "PLASTER", "BRICK"], NONE, "", 8),
+    k(TOWER, "STONE TOWER", 0, [100, 180, 100], [60, 60, 60], [240, 500, 240], &["ROUND", "SQUARE", "RUINED"], NONE, "", 0),
+    k(RUIN, "BARE BUILDING", 0, [180, 140, 240], [80, 35, 80], [600, 600, 800], &["FRAME", "HALF WALLED", "WALLED"], (4, 1, 12), "FLOORS", 0),
+    k(BARN, "BARN", 0, [70, 65, 90], [55, 50, 50], [160, 120, 300], &["TIMBER", "STONE"], NONE, "", 7),
+    one(CABIN, "SITE CABIN", 0, [61, 28, 25], &["OFFICE", "STORE"], 6),
+    k(WALL, "WALL", 1, [120, 40, 5], [10, 5, 2], [600, 250, 30], &["CONCRETE", "BRICK", "STONE"], (0, 0, 12), "OPENINGS", 0),
+    k(FENCE, "FENCE", 1, [160, 11, 2], [20, 8, 1], [1000, 25, 6], &["WOOD", "DRY STONE"], NONE, "", 7),
+    k(GATEWAY, "ARCHWAY", 1, [80, 70, 12], [30, 28, 5], [300, 300, 150], &["CONCRETE", "BRICK", "STONE"], NONE, "", 0),
     k(CONTAINER, "CONTAINER", 2, [24, 26, 122], [24, 26, 61], [24, 26, 122], &["SHUT", "OPEN BOTH ENDS", "OPEN ONE END"], (1, 1, 5), "STACKED", 4),
     k(BLOCK, "BLOCK", 2, [40, 40, 40], [3, 3, 3], [600, 600, 600], &["CONCRETE", "WOOD", "STEEL", "BRICK"], NONE, "", 0),
     k(RAMP, "RAMP", 2, [60, 30, 120], [10, 3, 10], [400, 300, 800], &["CONCRETE", "WOOD", "STEEL"], NONE, "", 0),
-    k(TUNNEL, "TUNNEL", 2, [70, 60, 300], [25, 25, 20], [300, 300, 1600], &["ROUND", "SQUARE", "CORRUGATED"], NONE, "", 0),
-    k(BRIDGE, "BRIDGE", 2, [70, 90, 600], [20, 20, 80], [300, 900, 2400], &["BEAMS", "ARCHES", "TRUSS"], (4, 1, 20), "SPANS", 0),
-    k(HOOP, "HOOP", 2, [50, 70, 4], [20, 20, 2], [300, 600, 20], &["ROUND", "HEXAGON"], NONE, "", 5),
-    k(PIPE, "PIPE", 3, [12, 45, 300], [3, 3, 20], [60, 300, 1600], &["ON POSTS", "HOLLOW"], (5, 2, 24), "POSTS", 1),
-    k(POLE, "POLE", 3, [3, 90, 3], [1, 10, 1], [20, 600, 20], &["STEEL", "WOOD", "STRIPED"], (0, 0, 4), "CROSS ARMS", 1),
-    k(CRANE, "CRANE", 3, [500, 480, 20], [200, 150, 12], [900, 1200, 40], &["TOWER CRANE"], NONE, "", 5),
-    k(LAMP, "LAMP", 3, [25, 80, 3], [8, 30, 1], [60, 200, 6], &["ONE ARM", "TWO ARMS", "FLOODLIGHT"], NONE, "", 2),
-    k(MAST, "MAST", 3, [30, 420, 30], [10, 60, 10], [120, 1500, 120], &["LATTICE", "PYLON"], NONE, "", 1),
-    k(TANK, "TANK", 3, [120, 110, 120], [20, 20, 20], [500, 500, 500], &["TANK", "SILO", "COOLING TOWER"], NONE, "", 3),
-    k(BROADLEAF, "TREE", 4, [22, 22, 22], [10, 10, 10], [45, 45, 45], &[], NONE, "", 0),
-    k(PINE, "PINE", 4, [22, 22, 22], [10, 10, 10], [45, 45, 45], &[], NONE, "", 0),
-    k(PALM, "PALM", 4, [20, 20, 20], [10, 10, 10], [40, 40, 40], &[], NONE, "", 0),
-    k(DEAD_TREE, "DEAD TREE", 4, [18, 18, 18], [10, 10, 10], [40, 40, 40], &[], NONE, "", 0),
-    k(BOULDER, "ROCK", 4, [20, 20, 20], [6, 6, 6], [70, 70, 70], &[], NONE, "", 0),
-    k(CAR, "CAR", 5, [18, 15, 44], [16, 13, 38], [20, 18, 50], &["SALOON", "ESTATE", "WRECK"], NONE, "", 4),
-    k(VAN, "VAN", 5, [20, 24, 56], [18, 20, 48], [23, 28, 70], &["VAN"], NONE, "", 3),
-    k(TRUCK, "TRUCK", 5, [25, 38, 120], [23, 32, 80], [26, 42, 165], &["BOX", "FLATBED"], NONE, "", 6),
-    k(BUS, "BUS", 5, [25, 31, 120], [24, 29, 90], [26, 44, 185], &["BUS"], NONE, "", 5),
+    k(TUNNEL, "TUNNEL", 2, [60, 60, 240], [25, 25, 20], [200, 200, 1200], &["ROUND", "SQUARE", "CORRUGATED"], NONE, "", 0),
+    k(BRIDGE, "BRIDGE", 2, [60, 80, 500], [20, 25, 80], [200, 500, 2000], &["BEAMS", "ARCHES", "TRUSS"], (4, 1, 16), "SPANS", 0),
+    k(HOOP, "HOOP", 2, [50, 65, 4], [20, 24, 2], [300, 400, 10], &["ROUND", "HEXAGON"], NONE, "", 5),
+    k(PIPE, "PIPE", 3, [12, 45, 300], [3, 6, 20], [50, 250, 1200], &["ON POSTS", "HOLLOW"], (5, 2, 24), "POSTS", 1),
+    k(POLE, "POLE", 3, [3, 90, 3], [1, 10, 1], [15, 400, 15], &["STEEL", "WOOD", "STRIPED"], (0, 0, 4), "CROSS ARMS", 1),
+    k(CRANE, "CRANE", 3, [400, 420, 16], [200, 150, 12], [700, 900, 30], &["TOWER CRANE"], NONE, "", 5),
+    k(LAMP, "LAMP", 3, [16, 100, 4], [16, 40, 4], [16, 250, 4], &[], NONE, "", 1),
+    k(MAST, "MAST", 3, [30, 350, 30], [10, 60, 10], [100, 1000, 100], &["LATTICE", "PYLON"], NONE, "", 1),
+    k(TANK, "TANK", 3, [100, 100, 100], [20, 20, 20], [500, 500, 500], &["TANK", "SILO", "COOLING TOWER"], NONE, "", 3),
+    k(TREE, "TREE", 4, [60, 110, 60], [20, 46, 20], [140, 260, 140], &[], NONE, "", 0),
+    k(FIR, "FIR", 4, [50, 140, 50], [10, 25, 10], [110, 300, 110], &[], NONE, "", 0),
+    k(BUSH, "BUSH", 4, [18, 20, 18], [8, 8, 8], [40, 44, 40], &[], NONE, "", 0),
+    k(BOULDER, "ROCK", 4, [24, 15, 24], [6, 4, 6], [140, 90, 140], &[], NONE, "", 0),
+    one(CAR, "CAR", 5, [18, 15, 41], &["SHORT", "LONG", "VAN"], 6),
+    one(TIPPER, "TIPPER", 5, [25, 34, 90], &["LOADED", "EMPTY"], 12),
+    one(DUMPER, "DUMPER", 5, [40, 42, 95], &["LOADED", "EMPTY"], 5),
+    one(LOADER, "WHEEL LOADER", 5, [29, 34, 84], &[], 5),
+    one(DIGGER, "DIGGER", 5, [29, 50, 95], &[], 5),
+    one(WAGON, "HOPPER WAGON", 5, [28, 34, 122], &["FULL", "EMPTY"], 13),
+    one(BOAT, "ROWING BOAT", 5, [16, 6, 44], &[], 6),
+    one(BARREL, "BARREL", 5, [7, 9, 7], &[], 6),
+    k(TYRES, "TYRES", 5, [9, 3, 9], [9, 3, 9], [9, 3, 9], &[], (4, 1, 12), "STACKED", 2),
+    one(BARRIER, "BARRIER", 5, [16, 11, 5], &["CONCRETE", "STRIPED"], 3),
 ];
 
 pub const COLORS: [(&str, [f32; 3]); 16] = [
@@ -112,10 +129,14 @@ pub fn kind(id: u8) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.id == id)
 }
 
-/// Trees and boulders are obstacles as in every other world: they sway, and
-/// some of them break.
+/// Trees and boulders: many of them, placed by the brush and by the landscape.
 pub fn is_plant(id: u8) -> bool {
-    (BROADLEAF..=BOULDER).contains(&id)
+    (TREE..=BOULDER).contains(&id)
+}
+
+/// Keeps its proportions: only as a whole smaller or larger.
+pub fn whole(id: u8) -> bool {
+    is_plant(id) || kind(id).is_some_and(|k| k.group == 5) || id == CABIN
 }
 
 /// A new thing of a kind as the catalogue has it.
@@ -136,6 +157,5 @@ mod tests {
             assert!(a.count.1 <= a.count.0 && a.count.0 <= a.count.2, "{}", a.name);
             assert!(a.group < GROUPS.len() && (a.color as usize) < COLORS.len());
         }
-        assert_eq!(crate::Species::Broadleaf.height_k(), 3.6);
     }
 }

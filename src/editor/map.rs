@@ -6,8 +6,8 @@ use super::kit;
 use crate::net::proto::clean_text;
 
 /// ground cells of 4 m along a side, by `Map::size`
-pub const SIDES: [usize; 3] = [128, 256, 512];
-pub const SIZE_NAMES: [&str; 3] = ["SMALL  512 m", "MEDIUM  1 km", "LARGE  2 km"];
+pub const SIDES: [usize; 2] = [128, 256];
+pub const SIZE_NAMES: [&str; 2] = ["SMALL  512 m", "LARGE  1 km"];
 /// heights are kept in sixteenths of a metre
 pub const UNIT: f32 = 1.0 / 16.0;
 /// lowest and highest ground, metres

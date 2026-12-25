@@ -187,7 +187,7 @@ impl Track {
 }
 
 /// Ledges, gullies and beds in bare steep rock, which a survey sees smooth.
-fn crags(g: &mut Ground, s: &Spec) {
+pub(super) fn crags(g: &mut Ground, s: &Spec) {
     if s.crags <= 0.0 {
         return;
     }
@@ -694,7 +694,7 @@ pub fn scene(kit: Kit, g: Ground, s: &Spec) -> (Vec<f32>, Scene) {
     (fine, Scene { kit, ground: g, sharp: s.sharp, light: s.name, style: s.style, grass })
 }
 
-struct Bare;
+pub(super) struct Bare;
 
 impl Shape for Bare {
     fn solid(&self, r: &Relief, p: Vec3) -> f32 {

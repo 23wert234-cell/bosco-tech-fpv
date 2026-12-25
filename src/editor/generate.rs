@@ -132,7 +132,7 @@ pub fn height(p: &Spec, half: f32, x: f32, z: f32) -> f32 {
     mid + (y - mid) * ease(28.0, 90.0, d)
 }
 
-fn cover(p: &Spec, x: f32, z: f32, y: f32, steep: f32) -> u8 {
+pub fn cover(p: &Spec, x: f32, z: f32, y: f32, steep: f32) -> u8 {
     let s = p.seed;
     let fine = noise(x / 9.0, z / 9.0, s ^ 200);
     let wide = waves(x / 60.0, z / 60.0, s ^ 300);
@@ -230,26 +230,28 @@ pub fn plants(m: &Map) -> Vec<Obj> {
             let wood = ease(-0.35, 0.45, waves(x / 130.0, z / 130.0, p.seed ^ 900));
             let on = m.paint_at(x, z);
             let (chance, kind) = match (p.land, on) {
-                (DESERT, _) => (0.05, if r(3) < 0.45 { kit::DEAD_TREE } else if r(3) < 0.6 { kit::PALM } else { kit::BOULDER }),
-                (ISLAND, SAND) => (0.16, kit::PALM),
-                (ISLAND, _) => (0.5 * wood, if r(3) < 0.55 { kit::PALM } else { kit::BROADLEAF }),
+                (DESERT, _) => (0.05, if r(3) < 0.55 { kit::BUSH } else { kit::BOULDER }),
+                (ISLAND, SAND) => (0.06, if r(3) < 0.6 { kit::BUSH } else { kit::BOULDER }),
+                (ISLAND, _) => (0.5 * wood, if r(3) < 0.25 { kit::BUSH } else { kit::TREE }),
                 (_, ROCK | GRAVEL | SAND) => (0.05, kit::BOULDER),
-                (MOUNTAINS | SNOWY, _) => (0.75 * wood, if r(3) < 0.93 { kit::PINE } else { kit::DEAD_TREE }),
-                (HILLS, _) => (0.6 * wood, if r(3) < 0.35 { kit::PINE } else { kit::BROADLEAF }),
-                _ => (0.42 * wood, if r(3) < 0.12 { kit::PINE } else { kit::BROADLEAF }),
+                (MOUNTAINS | SNOWY, _) => (0.75 * wood, if r(3) < 0.93 { kit::FIR } else { kit::BUSH }),
+                (HILLS, _) => (0.6 * wood, if r(3) < 0.35 { kit::FIR } else if r(3) < 0.5 { kit::BUSH } else { kit::TREE }),
+                _ => (0.42 * wood, if r(3) < 0.12 { kit::FIR } else if r(3) < 0.3 { kit::BUSH } else { kit::TREE }),
             };
             let chance = chance * p.green as f32 / 50.0;
             if r(4) >= chance {
                 continue;
             }
-            let big = (if kind == kit::BOULDER { 11.0 + 18.0 * r(5) } else { 13.0 + 17.0 * r(5) }) as u16;
+            // as a whole from 6 to 15 tenths of the usual size
+            let usual = kit::kind(kind).unwrap().size;
+            let big = (6.0 + 9.0 * r(5)) as u16;
             let o = Obj {
                 kind,
                 x: (x * 100.0) as i32,
                 z: (z * 100.0) as i32,
                 ground: true,
                 yaw: (r(6) * 3599.0) as u16,
-                size: [big; 3],
+                size: usual.map(|s| s * big / 10),
                 ..Default::default()
             };
             found.push((r(7), o));

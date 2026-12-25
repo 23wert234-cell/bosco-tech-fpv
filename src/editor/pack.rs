@@ -721,7 +721,7 @@ pub mod tests {
     fn files_come_back_the_same() {
         let mut d = Dice(7);
         for k in 0..36 {
-            let m = any(&mut d, (k % 3) as u8);
+            let m = any(&mut d, (k % 2) as u8);
             let b = write(&m, false);
             let (r, notes) = read(&b).unwrap();
             assert!(r == m && notes.is_empty(), "map {k}: {notes:?}");
@@ -738,7 +738,7 @@ pub mod tests {
 
     #[test]
     fn a_new_map_is_a_small_file() {
-        for size in 0..3 {
+        for size in 0..2 {
             for land in 0..6 {
                 let m = Map::new(size, Spec { land, rough: 50, sea: 8 * (land == 3) as u8, seed: 5, green: 50 });
                 let b = write(&m, true);

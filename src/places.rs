@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 mod alpine;
 mod campus;
+pub mod custom;
 mod etretat;
 mod landwasser;
 mod paris;
@@ -39,18 +40,27 @@ pub const ALPINE: &str = "AlpineTarn";
 pub const ODER: &str = "OderPowerhouse";
 pub const WORLDS: [&str; 11] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE];
 
+/// The map somebody made with the editor (`custom::set`).
+pub const CUSTOM: &str = "Custom";
+
+/// The name of a `Place::kind`.
+fn name_of(kind: usize) -> &'static str {
+    WORLDS.get(kind).copied().unwrap_or(CUSTOM)
+}
+
 /// Maps of the modern look: the name of their files, and what they are made of.
 pub fn modern(world: &str) -> Option<(&'static str, &'static look::Style)> {
     match world {
         QUARRY => Some(("Quarry_look", &look::YARD)),
         ALPINE => Some((ALPINE, &look::ALPS)),
+        CUSTOM => Some((CUSTOM, &look::ALL)),
         _ => None,
     }
 }
 
 /// This world is one of the real places.
 pub fn is(world: &str) -> bool {
-    WORLDS.contains(&world)
+    WORLDS.contains(&world) || world == CUSTOM
 }
 
 /// spacing of the ground grid, and the squares that may be rock
@@ -1284,7 +1294,7 @@ pub fn leave() {
 }
 
 fn kind_of(world: &str) -> usize {
-    WORLDS.iter().position(|w| *w == world).unwrap_or(0)
+    WORLDS.iter().position(|w| *w == world).unwrap_or(if world == CUSTOM { WORLDS.len() } else { 0 })
 }
 
 /// What a place is made of; one that is drawn by `look` leaves its scene there.
@@ -1300,7 +1310,17 @@ pub fn plan(world: &str) -> Plan {
         7 => quarry::plan(),
         8 => santa_monica::plan(),
         9 => palos_verdes::plan(),
-        _ => alpine::plan(),
+        10 => alpine::plan(),
+        _ => custom::plan(),
+    }
+}
+
+/// Another custom map is to be built.
+fn forget_custom() {
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref().is_some_and(|p| p.kind == WORLDS.len()) {
+        *last = None;
+        crate::look::leave();
     }
 }
 
@@ -1318,7 +1338,7 @@ pub fn build(world: &str, plan: Plan) -> Arc<Place> {
 /// Whether `look::early` can and has to make it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn to_make(world: &str) -> bool {
-    modern(world).is_some() && (!crate::look::here() || LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|p| WORLDS[p.kind] != world))
+    modern(world).is_some() && (!crate::look::here() || LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|p| name_of(p.kind) != world))
 }
 
 impl Place {
@@ -1358,7 +1378,7 @@ impl Place {
             cliffs > 4
         });
         let mut p = Place { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), kind, plan, ground, n, rock, side, tris: Tris::default(), top: 0.0, parts: Vec::new() };
-        if modern(WORLDS[kind]).is_some() {
+        if modern(name_of(kind)).is_some() {
             // (look.rs draws it; here it is only to be hit)
             let b = std::mem::take(&mut p.plan.build);
             p.tris.v = b.v.iter().map(|v| v.position).collect();
@@ -1809,7 +1829,7 @@ impl Place {
                 }
                 let mut v = self.vertex(p, n);
                 v.color[0] = 215;
-                if WORLDS[self.kind] == ODER {
+                if name_of(self.kind) == ODER {
                     // the valley lies below the map's edge, but is no rock
                     v.color[2] = (self.plan.shape.paint(&self.plan.relief, x, z)[0] * 255.0) as u8;
                 }
@@ -2255,7 +2275,7 @@ pub fn in_stream(at: Vec3) -> bool {
 /// Open sea around the map.
 pub fn outer_water() -> Vec<Mesh> {
     with(|p| {
-        let Some(l) = p.plan.water.first().filter(|_| matches!(WORLDS[p.kind], ETRETAT | PALOS_VERDES)) else { return Vec::new() };
+        let Some(l) = p.plan.water.first().filter(|_| matches!(name_of(p.kind), ETRETAT | PALOS_VERDES | CUSTOM)) else { return Vec::new() };
         let (half, y) = (p.plan.half, l.0.y + l.1.y * 0.5);
         let far = 4950.0;
         let mut m = Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None };
@@ -2322,7 +2342,7 @@ pub fn hedges() -> Vec<Mesh> {
     };
     with(|p| {
         let mut g = nature::Geo::default();
-        if WORLDS[p.kind] != CAMPUS {
+        if name_of(p.kind) != CAMPUS {
             return Vec::new();
         }
         for m in p.parts.iter().map(|p| &p.mesh) {
@@ -2365,7 +2385,7 @@ pub fn enter(world: &str) -> (Mesh, Terrain, Vec<Landmark>, Vec3, f32) {
     if modern(world).is_none() {
         crate::look::leave();
     }
-    let kept = last.as_ref().filter(|p| WORLDS[p.kind] == world && (modern(world).is_none() || cfg!(test) || crate::look::here())).cloned();
+    let kept = last.as_ref().filter(|p| name_of(p.kind) == world && (modern(world).is_none() || cfg!(test) || crate::look::here())).cloned();
     let p = kept.unwrap_or_else(|| {
         // free the old one first
         *last = None;
@@ -2457,6 +2477,9 @@ pub fn gates_of(list: &[(f32, f32, f32, u8)]) -> Vec<Gate> {
 
 /// sky, ground tint, cliff tint
 pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
+    if world == CUSTOM {
+        return Some(custom::colors());
+    }
     Some(match world {
         LANDWASSER => ([0.30, 0.52, 0.84], [0.44, 0.60, 0.36], [0.60, 0.60, 0.58]),
         ETRETAT => ([0.34, 0.60, 0.90], [0.56, 0.66, 0.38], [0.88, 0.86, 0.80]),
@@ -2493,6 +2516,7 @@ pub fn sun(world: &str) -> Option<Vec3> {
         ALPINE => (40.0, -0.66, 0.60),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
+        CUSTOM => (42.0, -0.66, 0.60),
         _ => return None,
     };
     let (s, c) = up.to_radians().sin_cos();
@@ -2511,7 +2535,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         PARIS => Some((460.0, 6400.0)),
         QUARRY => Some((340.0, 5200.0)),
         SANTA_MONICA | PALOS_VERDES => Some((900.0, 13500.0)),
-        ALPINE => Some((420.0, 7000.0)),
+        ALPINE | CUSTOM => Some((420.0, 7000.0)),
         _ => None,
     }
 }
@@ -2519,7 +2543,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
 /// Which place's branches of the shader draw a place: the two ruins share
 /// theirs. With the light and without.
 fn look(kind: usize) -> usize {
-    match WORLDS[kind] {
+    match name_of(kind) {
         ODER => 3,
         SANTA_MONICA => 6,
         PALOS_VERDES => 7,
@@ -3767,7 +3791,7 @@ fn nz(p: Vec2, c: usize) -> f32 {
 
 /// The lettering of the campus, or the country around Paris.
 fn signs_image(kind: usize) -> Image {
-    let name = match WORLDS[kind] {
+    let name = match name_of(kind) {
         PARIS => "data/places/ParisSeine_far.png",
         SANTA_MONICA => "data/places/SantaMonica_far.png",
         PALOS_VERDES => "data/places/PalosVerdes_far.png",
@@ -3776,7 +3800,7 @@ fn signs_image(kind: usize) -> Image {
     let sheet = std::fs::read(name).ok().and_then(|b| Image::from_file_with_format(&b, None).ok());
     let mut sheet = sheet.unwrap_or_else(|| Image::gen_image_color(1024, 1024, BLACK));
     // the letters are in red; green has the blades of a lawn from above
-    if WORLDS[kind] == CAMPUS && sheet.width == 1024 && sheet.height == 1024 {
+    if name_of(kind) == CAMPUS && sheet.width == 1024 && sheet.height == 1024 {
         for (p, g) in sheet.bytes.chunks_exact_mut(4).zip(blades_image()) {
             p[1] = g;
             p[2] = 0;
@@ -3870,7 +3894,7 @@ impl Field {
     /// Has the place that is flown now, and no other, on the graphics card.
     /// Before anything is drawn of it: its shadows come first, and stay.
     pub fn ready(&mut self, sun: Vec3) {
-        let place = ACTIVE.with(|a| a.borrow().clone()).filter(|p| modern(WORLDS[p.kind]).is_none());
+        let place = ACTIVE.with(|a| a.borrow().clone()).filter(|p| modern(name_of(p.kind)).is_none());
         let Some(p) = place else {
             if self.key.take().is_some() {
                 self.parts.clear();
@@ -3944,7 +3968,7 @@ impl Field {
     pub fn draw(&mut self, cam: Vec3, reach: f32, l: &Light, lit: &crate::light::Lit, depth: Option<&Material>, sees: impl Fn(Vec3, Vec3) -> bool) -> bool {
         self.ready(l.sun);
         // (maps in the modern look draw themselves)
-        if with(|p| modern(WORLDS[p.kind]).is_some()) == Some(true) {
+        if with(|p| modern(name_of(p.kind)).is_some()) == Some(true) {
             return look::draw(cam, reach, l, lit, &sees);
         }
         look::leave();

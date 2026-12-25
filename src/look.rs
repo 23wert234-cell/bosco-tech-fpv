@@ -67,6 +67,12 @@ pub const ALPS: Style = Style {
     ..YARD
 };
 
+/// Everything there is, for maps made with the editor.
+pub const ALL: Style = Style {
+    mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster, Mat::Brick],
+    ..ALPS
+};
+
 /// First column and row, how many cells, and the heights of all corners.
 pub struct Lid {
     pub from: (usize, usize),
