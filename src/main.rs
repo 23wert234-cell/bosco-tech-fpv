@@ -14194,8 +14194,9 @@ async fn main() {
     // the menu, which covers nearly all of it, does not wait for the world
     #[cfg(not(target_arch = "wasm32"))]
     let mut to_come = std::env::var_os("TRYP_NOMENU").is_none() && !look::finished();
+    // on a phone no map is made for it at all: that takes long and a lot of memory
     #[cfg(target_arch = "wasm32")]
-    let to_come = false;
+    let to_come = touch::device();
     let (mut relief_src, mut cliffs, mut terrain, mut rocks_src, mut landmarks) = if to_come {
         set_active_map_bounds(-512.0, -512.0, 1024.0, 1024.0);
         set_active_pad(Vec3::new(-66.0, 0.0, 14.0), 0.0);

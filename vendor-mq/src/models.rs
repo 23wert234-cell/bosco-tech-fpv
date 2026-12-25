@@ -300,6 +300,12 @@ impl StaticRanges {
         }
     }
 
+    /// The same with this texture.
+    pub fn textured(mut self, texture: Texture2D) -> StaticRanges {
+        self.texture = Some(texture);
+        self
+    }
+
     pub fn draw_all(&self) {
         self.draw(&[(0, self.count)]);
     }

@@ -596,13 +596,14 @@ pub fn boulders(k: &mut Kit, g: &Ground, s: &Spec, count: usize, (x, z, r): (f32
 use macroquad::math::Affine3A;
 
 /// Trees of the survey, where nothing else stands.
-pub fn woods(k: &mut Kit, g: &Ground, d: &Data, s: &Spec) {
+pub fn woods(k: &mut Kit, room: (usize, usize), g: &Ground, d: &Data, s: &Spec) {
     k.end();
     let full = boxes(k);
     let list = floats(&d.j["trees"]);
     const SOME: usize = 700;
     let jobs: Vec<usize> = (0..list.len().div_ceil(3 * SOME)).collect();
-    let made = spread(&jobs, |part| {
+    // (the parts say nothing of the sheet, the kit keeps its own)
+    *k = std::mem::replace(k, Kit::new()).gather(room, &jobs, |part| {
         let mut k = Kit::new();
         k.sheet = s.sheet;
         k.thing("trees", Kind::Grows, &[]);
@@ -624,10 +625,6 @@ pub fn woods(k: &mut Kit, g: &Ground, d: &Data, s: &Spec) {
         }
         k
     });
-    let built = std::mem::replace(k, Kit::new());
-    let sheet = built.sheet;
-    *k = Kit::join(std::iter::once(built).chain(made).collect());
-    k.sheet = sheet;
 }
 
 /// Grass for one square after the other, where it is green and free.
