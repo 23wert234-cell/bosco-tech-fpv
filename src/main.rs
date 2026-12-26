@@ -4482,6 +4482,8 @@ fn photo_dir(yaw: f32, pitch: f32) -> Vec3 {
     Vec3::new(-yaw.sin() * p.cos(), p.sin(), -yaw.cos() * p.cos())
 }
 
+const NO_PHOTO: &str = "NO PHOTO MODE DURING A RACE";
+
 /// photo-mode flight ceiling: above the cloud layer there is nothing to
 /// look at, and the world geometry stops making sense past it
 const PHOTO_CEIL_M: f32 = 600.0;
@@ -14598,6 +14600,12 @@ async fn main() {
                 eprintln!("mp: synced world to {}", worlds[wi].world);
             }
             mp_reset = mp.new_round();
+            if photo && mp.in_race(drone.finished) {
+                photo = false;
+                kbd_thr = photo_thr;
+                slow_note = (NO_PHOTO.into(), 4.0);
+                eprintln!("photo: off, a race is on");
+            }
             if mp.racing() && countdown > 0.0 {
                 // the start is the same moment for everybody
                 match mp.start_in() {
@@ -16194,7 +16202,11 @@ async fn main() {
         if shelf.testing() && !menu && (is_key_pressed(KeyCode::F5) || drone.finished && is_key_pressed(KeyCode::Q)) {
             shelf.resume();
         }
-        if !menu && !paused && !shelf.building() && is_key_pressed(KeyCode::F2) {
+        let no_photo = !photo && mp_client.as_ref().is_some_and(|m| m.in_race(drone.finished));
+        if !menu && !paused && no_photo && is_key_pressed(KeyCode::F2) {
+            slow_note = (NO_PHOTO.into(), 4.0);
+            eprintln!("photo: not in a race");
+        } else if !menu && !paused && !shelf.building() && is_key_pressed(KeyCode::F2) {
             photo = !photo;
             if photo {
                 photo_init = true;

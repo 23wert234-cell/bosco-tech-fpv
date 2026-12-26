@@ -1695,6 +1695,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 - F2 in flight toggles photo mode. The sim freezes (no race clock, no gates, no scoring, motor and wind sound muted), the HUD disappears, and a free camera starts where the view was.
 - Controls: WASD move level, Q/E sink/rise, Shift moves fast, arrows or right-mouse drag look. The camera stays above the ground. ESC or F2 leaves, and the throttle is restored to what it was.
+- In a race on a server there is no photo mode from the countdown until you have finished or the race is over; it ends by itself when a race starts.
 - Enter or F12 saves the clean frame (no HUD, no hint) to `data/photos/YYYY-MM-DD_HHMMSS.png` (UTC), followed by a white shutter flash. data/photos/ is gitignored.
 - Headless hooks: `TRYP_PHOTO=1` starts in photo mode, `TRYP_PHOTO_SNAP=<frame>` takes a photo on that frame.
 - Test: `photo_camera_moves_level_and_names_files_by_time` (81/81 pass).
