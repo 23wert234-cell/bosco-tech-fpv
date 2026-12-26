@@ -65,7 +65,7 @@ fn place_of(world: &str) -> Place {
     match world {
         "MegaBando" | "Forges" => Place::Ruin,
         "Alizol" | crate::minigames::arena::LEA | "ChinaRace" => Place::City,
-        "WinterMood" | "Bardwell" | "61RA" | "SpecialBeef" | "Fjordland" | crate::minigames::arena::BOWL => Place::Homes,
+        "Bardwell" | "61RA" | "SpecialBeef" | "Fjordland" | crate::minigames::arena::BOWL => Place::Homes,
         "Disney" => Place::Castle,
         _ => Place::Works,
     }
@@ -738,7 +738,7 @@ mod tests {
     #[test]
     fn what_is_seen_is_what_is_hit() {
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["CementFactory", "WinterMood", "Fjordland"] {
+        for world in ["CementFactory", "Fjordland"] {
             let b = build(&[HOUSE], &[], &palette_for(world), &t);
             assert!(b.meshes().all(|m| m.vertices.len() <= 16_000 && m.indices.iter().all(|&i| (i as usize) < m.vertices.len())));
             let v = all(&b);
@@ -754,7 +754,7 @@ mod tests {
     #[test]
     fn windows_fit_the_wall_and_survive_the_packing() {
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["CementFactory", "WinterMood", "MegaBando", "ChinaRace"] {
+        for world in ["CementFactory", "SpecialBeef", "MegaBando", "ChinaRace"] {
             let v = all(&build(&[HOUSE], &[], &palette_for(world), &t));
             let walls: Vec<_> = v.iter().filter(|v| v.normal.y.abs() < 0.1).map(unpack).filter(|w| (1..=7).contains(&w.0)).collect();
             assert!(!walls.is_empty(), "{world}: a blind building");

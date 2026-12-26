@@ -92,7 +92,6 @@ Path | Status | Evidence and use
 `assets/audio/wind_5to30.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/wind_70to110.wav` | own | main.rs; tools/own_audio.py
 `assets/big_gate.png` | own | main.rs; tools/own_materials.py
-`assets/cliff_snow.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/cliff_wall.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/end_gate.png` | own | main.rs; tools/own_materials.py
 `assets/ground_alizol.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
@@ -267,7 +266,6 @@ Path | Status | Evidence and use
 `assets/previews/ValleyStadium.jpg` | own render; underlying rights: swisstopo open government data | maps.rs; tools/render_maps.sh
 `assets/previews/WadiTemple.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
 `assets/previews/WindyMeadow.jpg` | own render of own arena; sky and soil of Fjordland | maps.rs; tools/render_maps.sh
-`assets/previews/WinterMood.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/scan/age.jpg` | own work | light.rs; tools/age_pack.py
 `assets/scan/asphalt_04.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/asphalt_04; authors in docs/LIGHT.md
 `assets/scan/bark_brown_02.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/bark_brown_02; authors in docs/LIGHT.md
@@ -283,7 +281,6 @@ Path | Status | Evidence and use
 `assets/scan/red_brick_03.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/red_brick_03; authors in docs/LIGHT.md
 `assets/scan/rock_face_03.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/rock_face_03; authors in docs/LIGHT.md
 `assets/scan/weathered_brown_planks.jpg` | free licence: CC0 1.0 | light.rs; https://polyhaven.com/a/weathered_brown_planks; authors in docs/LIGHT.md
-`assets/snow_road.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/surface/brick.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Bricks097
 `assets/surface/concrete.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Concrete036
 `assets/surface/gravel.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Gravel041
@@ -299,7 +296,6 @@ Path | Status | Evidence and use
 `data/gates/IronMine.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/MegaBando.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
-`data/gates/WinterMood.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/maps/Alizol.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/Alizol_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/CementFactory.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
@@ -314,8 +310,6 @@ Path | Status | Evidence and use
 `data/maps/MegaBando_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/SpecialBeef_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/WinterMood.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/WinterMood_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/places/AlpineTarn.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
 `data/places/AlpineTarn.jpg` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
 `data/places/AlpineTarn.json` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
@@ -415,4 +409,4 @@ Path | Status | Evidence and use
 `data/places/WadiTemple_wide.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/WadiTemple_wide.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/worlds.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: world catalogue; README map extraction notes
-`data/worlds_old.json` | from TRYP FPV (names of the old WinterMood, goes with it) | main.rs / map loaders: legacy index migration; README map extraction notes
+`data/worlds_old.json` | own (empty list) | main.rs / map loaders: legacy index migration; README map extraction notes

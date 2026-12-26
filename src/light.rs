@@ -782,7 +782,7 @@ fn soil(world: &str) -> f32 {
         "Alizol" | crate::minigames::arena::LEA | "MegaBando" | "ChinaRace" | "Fjordland" => 5.0,
         crate::minigames::arena::BOWL => 4.0,
         crate::minigames::arena::DUNES => 8.0,
-        "WinterMood" | crate::places::FROST => -1.0,
+        crate::places::FROST => -1.0,
         _ => 6.0,
     }
 }
