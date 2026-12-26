@@ -3,7 +3,7 @@
 How remade maps are drawn: scanned materials, light worked out from the real
 shapes, things built in detail. Quarry Valley (`QuarryWorks`), Alpine Ride
 (`AlpineTarn`), Stadium (`ValleyStadium`), San Carlo (`CoveTown`), Desert Lost Temple
-(`WadiTemple`), Winter Mood (`FrostDam`), Forges (`OldForge`), CementFactory (`DryKiln`) and MegaBando (`RidgeShell`) are made this way; what they show and where that comes from is in
+(`WadiTemple`), Winter Mood (`FrostDam`), Forges (`OldForge`), CementFactory (`DryKiln`), MegaBando (`RidgeShell`) and IronMine (`RedLode`) are made this way; what they show and where that comes from is in
 [PLACES.md](PLACES.md).
 
 - `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
@@ -100,7 +100,7 @@ not meant to be a likeness of the firm that runs it, and shows no names.
 | --- | --- | --- | --- |
 | swissALTI3D, swissSURFACE3D, SWISSIMAGE, swisstopo | relief, places and sizes of what stands there, trees, colour of the ground; the same for Alpine Ride and, with houses out of swissBUILDINGS3D 3.0, for Stadium | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo, data changed |
 | LiDAR HD, BD TOPO, BD ORTHO, IGN | relief, houses, retaining walls, streets, rails, trees and colour of the ground of San Carlo | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | ©IGN, data changed |
-| 3D Elevation Program and NAIP, U.S. Geological Survey / USDA | relief and colour of the ground of Desert Lost Temple, CementFactory and MegaBando | public domain | Data courtesy of the U.S. Geological Survey; USDA; data changed |
+| 3D Elevation Program and NAIP, U.S. Geological Survey / USDA | relief and colour of the ground of Desert Lost Temple, CementFactory, MegaBando and IronMine | public domain | Data courtesy of the U.S. Geological Survey; USDA; data changed |
 | Copernicus GLO-30 | the mountains around | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see [PLACES.md](PLACES.md) |
 
 Scans of [Poly Haven](https://polyhaven.com/license), changed:

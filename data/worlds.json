@@ -489,18 +489,18 @@
    "Spots_RL_Trestle"
   ],
   "challenge_targets": {
-   "OreRoad": 60,
-   "BinRunner": 60,
-   "WindersWindow": 60,
-   "ChangeOfShift": 60,
-   "CrusherCrawl": 60,
-   "RakesAndRust": 60,
-   "UpTheTower": 60,
-   "LakesideLoop": 60,
-   "ThreadTheTimber": 60,
-   "ShovelShuffle": 60,
-   "UnderTheWheels": 60,
-   "NightShift": 60
+   "OreRoad": 41,
+   "BinRunner": 44,
+   "WindersWindow": 52.5,
+   "ChangeOfShift": 46.5,
+   "CrusherCrawl": 57.5,
+   "RakesAndRust": 50.5,
+   "UpTheTower": 92.5,
+   "LakesideLoop": 118,
+   "ThreadTheTimber": 65,
+   "ShovelShuffle": 58.5,
+   "UnderTheWheels": 52.5,
+   "NightShift": 64.5
   }
  },
  {
