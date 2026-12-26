@@ -69,6 +69,16 @@ of its own. Settings, ghosts and leaderboards are kept in
 `~/.local/share/bosco-tech-fpv-appimage` (`BOSCO_SAVE_DIR` changes that). To
 update, use HOME > UPDATE in the game.
 
+## Uninstall
+
+For an installation by `install.sh`, run `uninstall.sh`. It asks before it
+deletes your own files (options, records, ghosts, profile, own maps, photos and
+videos). By default, and where nobody can answer, they stay in
+`~/.local/share/bosco-tech-fpv`, where a later install finds them again.
+`--keep-saves` and `--delete-saves` answer beforehand, `--help` tells more.
+
+For the AppImage, delete the file; your files stay in the folder named above.
+
 ## Install and run
 
 You need a 64-bit Linux with a desktop (X11 or Wayland), a Rust compiler and

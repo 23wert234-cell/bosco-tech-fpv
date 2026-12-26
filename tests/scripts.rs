@@ -1,10 +1,11 @@
 //! The shell scripts around the game, in throwaway folders: AppRun with more
-//! than one game at a time. Nothing of the real home folder is touched, no network.
+//! than one game at a time, and what uninstall.sh and install.sh do to the
+//! player's files. Nothing of the real home folder is touched, no network.
 #![cfg(target_os = "linux")]
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const REPO: &str = env!("CARGO_MANIFEST_DIR");
@@ -68,6 +69,10 @@ fn wait(what: &str, f: impl Fn() -> bool) {
     }
 }
 
+fn text(o: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+}
+
 // ---- AppRun ----
 
 /// An unpacked AppImage of version `v` with a game that says that it runs,
@@ -119,4 +124,161 @@ fn closing_one_appimage_takes_nothing_from_another() {
         let left = d.files("saves");
         assert_eq!(left, ["assets", "data/maps", "one.got", "one.up", "options.json", "records", "two.got", "two.up"]);
     }
+}
+
+// ---- uninstall.sh and install.sh ----
+
+fn git(at: &Path, args: &[&str]) {
+    let o = Command::new("git").current_dir(at).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]).args(args).output().unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", text(&o));
+}
+
+const SAVES: [&str; 11] = [
+    "controller.json", "custom_maps/my hill.bosco", "data/photos/a.png", "exported_maps/b.bosco", "ghost_Alp-Lap.json", "leaderboard.json",
+    "multiplayer.json", "notes of mine.txt", "options.json", "options.json.bad", "target/release/options.json",
+];
+
+/// A home folder with the game installed and played.
+fn home(name: &str, saves: &[&str]) -> Dir {
+    let d = Dir::new(name);
+    d.put("hub/Cargo.toml", "name = \"bosco-tech-fpv\"");
+    d.put("hub/data/maps/hill", "hill");
+    d.put("hub/assets/audio/music_menu.wav", "la");
+    d.put("hub/docs/ASSETS.md", "all of them");
+    std::fs::copy(Path::new(REPO).join(".gitignore"), d.at("hub/.gitignore")).unwrap();
+    git(&d.0, &["init", "-q", "hub"]);
+    git(&d.at("hub"), &["add", "."]);
+    git(&d.at("hub"), &["commit", "-qm", "one"]);
+    git(&d.0, &["clone", "-q", "hub", "game"]);
+    for f in ["game/target/release/bosco-tech-fpv", "game/target/release/deps/x", "game/target/release/update-state.json", "bin/bosco-tech-fpv", "apps/bosco-tech-fpv.desktop"] {
+        d.put(f, "built");
+    }
+    for f in saves {
+        d.put(&format!("game/{f}"), "mine");
+    }
+    d
+}
+
+fn un(d: &Dir, c: &mut Command) -> Output {
+    c.env("BOSCO_INSTALL_DIR", d.at("game")).env("BOSCO_BIN_DIR", d.at("bin")).env("BOSCO_APP_DIR", d.at("apps")).env("HOME", &d.0).output().unwrap()
+}
+
+fn uninstall(d: &Dir, args: &[&str]) -> Output {
+    un(d, Command::new("sh").arg(Path::new(REPO).join("uninstall.sh")).args(args).stdin(Stdio::null()))
+}
+
+/// With a terminal, where `answer` is typed.
+fn uninstall_asked(d: &Dir, answer: &str) -> Output {
+    let ask = format!("printf '{answer}\\n' | script -qec 'sh \"{REPO}/uninstall.sh\"' /dev/null");
+    un(d, Command::new("sh").args(["-c", &ask]))
+}
+
+fn kept(d: &Dir) {
+    let mut v = SAVES.map(String::from).to_vec();
+    v.push(".kept-by-uninstall".into());
+    v.sort();
+    assert_eq!(d.files("game"), v);
+    assert!(SAVES.iter().all(|f| d.read(&format!("game/{f}")) == "mine"));
+    assert_eq!((d.files("bin"), d.files("apps")), (vec![], vec![]));
+}
+
+#[test]
+fn uninstall_keeps_the_players_files_unless_told() {
+    // nobody to ask, and the flag that says so
+    for args in [&[][..], &["--keep-saves"]] {
+        let d = home("keep", &SAVES);
+        let o = uninstall(&d, args);
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(text(&o).contains(d.at("game").to_str().unwrap()), "says where: {}", text(&o));
+        kept(&d);
+        // again: still there, until told
+        assert!(uninstall(&d, &[]).status.success());
+        kept(&d);
+        assert!(uninstall(&d, &["--delete-saves"]).status.success());
+        assert!(!d.at("game").exists());
+    }
+    let d = home("delete", &SAVES);
+    assert!(uninstall(&d, &["--delete-saves"]).status.success());
+    assert!(!d.at("game").exists() && d.files("bin").is_empty());
+    // never played: nothing to keep
+    let d = home("fresh", &[]);
+    let o = uninstall(&d, &[]);
+    assert!(!d.at("game").exists() && !text(&o).contains("kept"), "{}", text(&o));
+}
+
+#[test]
+fn uninstall_asks_and_no_is_the_default() {
+    if !Command::new("script").arg("--version").output().is_ok_and(|o| text(&o).contains("util-linux")) {
+        return;
+    }
+    for answer in ["", "n", "what"] {
+        let d = home("ask", &SAVES);
+        let o = uninstall_asked(&d, answer);
+        assert!(text(&o).contains("leaderboard.json") && text(&o).contains("[y/N]"), "{}", text(&o));
+        kept(&d);
+    }
+    let d = home("yes", &SAVES);
+    uninstall_asked(&d, "y");
+    assert!(!d.at("game").exists());
+}
+
+#[test]
+fn uninstall_does_nothing_at_a_wrong_word_or_for_help() {
+    let d = home("words", &SAVES);
+    let all = d.files("game");
+    let o = uninstall(&d, &["--purge"]);
+    assert_eq!((o.status.code(), d.files("game")), (Some(2), all.clone()));
+    let o = uninstall(&d, &["--help"]);
+    assert!(o.status.success() && text(&o).contains("--delete-saves") && d.files("game") == all);
+    // no checkout: nobody knows what is whose
+    std::fs::remove_dir_all(d.at("game/.git")).unwrap();
+    let all = d.files("game");
+    assert!(uninstall(&d, &[]).status.success());
+    assert_eq!((d.files("game"), d.files("bin")), (all, vec![]));
+}
+
+/// install.sh with stand-ins for the package manager and the compiler.
+fn install(d: &Dir) -> Output {
+    for p in ["pacman", "sudo"] {
+        d.script(&format!("fake/{p}"), "exit 0");
+    }
+    d.script("fake/rustc", "echo 'rustc 1.99.0'");
+    d.script("fake/cargo", "mkdir -p target/release; echo built > target/release/bosco-tech-fpv");
+    Command::new("sh")
+        .arg(Path::new(REPO).join("install.sh"))
+        .current_dir(&d.0)
+        .env("PATH", format!("{}:{}", d.at("fake").display(), std::env::var("PATH").unwrap()))
+        .env("HOME", &d.0)
+        .env("BOSCO_INSTALL_DIR", d.at("game"))
+        .envs([("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_VALUE_0", "https://github.com/23wert234-cell/bosco-tech-fpv.git")])
+        .env("GIT_CONFIG_KEY_0", format!("url.{}.insteadOf", d.at("hub").display()))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_new_install_finds_the_files_that_were_kept() {
+    let d = home("again", &SAVES);
+    uninstall(&d, &[]);
+    kept(&d);
+    let o = install(&d);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(SAVES.iter().all(|f| d.read(&format!("game/{f}")) == "mine"));
+    assert_eq!((d.read("game/data/maps/hill"), d.read("game/target/release/bosco-tech-fpv")), ("hill".into(), "built\n".into()));
+    assert!(!d.at("game/.kept-by-uninstall").exists());
+    let o = Command::new("git").current_dir(d.at("game")).args(["diff", "HEAD", "--stat"]).output().unwrap();
+    assert_eq!(text(&o), "", "a clean checkout, for the updater");
+    assert!(install(&d).status.success(), "and it can be updated");
+    // a file in the way is not written over
+    uninstall(&d, &["--keep-saves"]);
+    d.put("game/data/maps/hill", "mine");
+    assert!(!install(&d).status.success());
+    assert_eq!((d.read("game/data/maps/hill"), d.at("game/.git").exists()), ("mine".into(), false));
+    // nor does it go into any other folder that is not empty
+    let d = home("other", &[]);
+    std::fs::remove_dir_all(d.at("game")).unwrap();
+    d.put("game/letter", "mine");
+    assert!(!install(&d).status.success());
+    assert_eq!(d.files("game"), ["letter"]);
 }
