@@ -169,6 +169,18 @@ fn votes_choose_the_game_and_there_is_no_end() {
 }
 
 #[test]
+fn a_reconnect_does_not_decide_the_vote() {
+    let mut s = Sim::new(MINI);
+    let (a, b) = (s.join(1), s.join(2));
+    s.send(&a, C2S::Vote(2));
+    assert_eq!(game(&s), 0);
+    let b2 = s.join(2);
+    assert_eq!((b2.id, game(&s)), (b.id, 0));
+    s.w.leave(MINI, b2.id, &b2.out, s.now);
+    assert_eq!(game(&s), 2);
+}
+
+#[test]
 fn a_seat_is_kept_for_a_moment_and_an_empty_room_starts_over() {
     let (mut s, a, b) = ribbon();
     let m = C2S::Cut { t: s.now, victim: a.id, seen: s.now, at: [52.0, 10.0, 0.0] };

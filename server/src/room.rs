@@ -660,7 +660,8 @@ impl World {
             if let Some(s) = &old.sock {
                 let _ = s.shutdown(Shutdown::Read);
             }
-            r.leave(id, now);
+            // (it never left: the others don't decide a vote in between)
+            r.remove(id, now);
         }
         if r.people() >= MAX_PLAYERS {
             return Err((R_FULL, "SERVER FULL"));
@@ -790,6 +791,14 @@ impl World {
 
 impl Room {
     fn leave(&mut self, id: u16, now: u32) {
+        self.remove(id, now);
+        // the others may be a majority now
+        if self.mode == MINI && self.people() > 0 {
+            self.count_votes(now);
+        }
+    }
+
+    fn remove(&mut self, id: u16, now: u32) {
         self.fight_left(id, now);
         let Some(mut p) = self.players.remove(&id) else { return };
         Self::log_one(self.mode, id, &mut p);
@@ -808,7 +817,7 @@ impl Room {
             self.bots.reset();
         }
         if self.mode == MINI {
-            self.mini_left(id, now);
+            self.mini_left(id);
         }
     }
 }
