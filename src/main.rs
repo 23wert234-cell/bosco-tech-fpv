@@ -829,7 +829,7 @@ fn palette_for(world: &str) -> Palette {
         ground,
         cliff,
         seed: course_seed(world, ""),
-        snow: world == "WinterMood",
+        snow: matches!(world, "WinterMood" | places::FROST),
         height: match world {
             "ChinaRace" => Some((&*CHINACOURSE_HEIGHT, 512)),
             _ => None,
@@ -19639,7 +19639,7 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI) {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST) {
                 25 * set_post
             } else {
                 0
@@ -19746,7 +19746,7 @@ async fn main() {
                         );
                     } else if matches!(cur_pal.world.as_str(), "WinterMood" | places::FROST) {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI) {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -24556,8 +24556,8 @@ mod all_worlds_identity_tests {
 
     #[test]
     fn gate_polylines_load_from_data_files() {
-        let sc = load_gates_from_file("WinterMood", &worlds().iter().find(|w| w.world == "WinterMood").unwrap().races[0]);
-        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "WinterMood gates");
+        let sc = load_gates_from_file("CementFactory", &worlds().iter().find(|w| w.world == "CementFactory").unwrap().races[0]);
+        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "CementFactory gates");
         assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse").is_none());
     }
 
@@ -24635,7 +24635,7 @@ mod all_worlds_identity_tests {
             }
         }
         // (one less with every map that is made anew)
-        assert_eq!(real_count, 8);
+        assert_eq!(real_count, 7);
         assert!(real_ue5_gate_courses >= 5);
     }
 

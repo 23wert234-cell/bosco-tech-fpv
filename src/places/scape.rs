@@ -683,7 +683,7 @@ pub fn boulders(k: &mut Kit, g: &Ground, s: &Spec, count: usize, (x, z, r): (f32
         let p = vec2(x + a.cos() * l, z + a.sin() * l);
         let e = mix(size.0, size.1, d(3).powi(3));
         let f = v3(p.x, g.at(p.x, p.y), p.y);
-        if p.abs().max_element() > HALF - 8.0 || g.slope(p.x, p.y).y < 0.72 || s.lakes.iter().any(|l| f.y < l[0] - 0.4) || s.flats.iter().any(|q| q.off(p.x, p.y) < 3.0 + e) || s.ways.iter().any(|w| off_line(&w.line, p) < w.w + 1.5 * e + 0.5) || done.iter().any(|q| q.distance(f) < (q.y - f.y).abs() + 5.0 * e) {
+        if p.abs().max_element() > HALF - 8.0 || g.slope(p.x, p.y).y < 0.72 || s.lakes.iter().any(|l| f.y < l[0] + if s.style.snow { 0.4 } else { -0.4 }) || s.flats.iter().any(|q| q.off(p.x, p.y) < 3.0 + e) || s.ways.iter().any(|w| off_line(&w.line, p) < w.w + 1.5 * e + 0.5) || done.iter().any(|q| q.distance(f) < (q.y - f.y).abs() + 5.0 * e) {
             continue;
         }
         done.push(f);

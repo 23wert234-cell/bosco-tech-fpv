@@ -359,7 +359,7 @@ pub fn dam(k: &mut Kit, low: f32) {
         sector(k, (a, b), (gy0, gy1), (face(gy0), r1), (face(gy1), r1));
     }
     sector(k, (g0, g1), (gy0, gy1), (r1 - 2.0, r1), (r1 - 2.0, r1));
-    let n = 7;
+    let n = 5;
     for i in 1..n {
         let a = g0 + (g1 - g0) * i as f32 / n as f32;
         let w = 0.55 / RADIUS;
@@ -411,7 +411,7 @@ pub fn dam(k: &mut Kit, low: f32) {
     // parapets, their snow and that of the road
     k.paint(Mat::Concrete, grey(1.06));
     for r in [RADIUS - 2.95, RADIUS + 2.6] {
-        sector(k, (e0, e1), (CREST - 0.05, CREST + 1.0), (r, r + 0.35), (r, r + 0.35));
+        sector(k, (e0 + 0.002, e1 - 0.002), (CREST - 0.05, CREST + 1.0), (r, r + 0.35), (r, r + 0.35));
     }
     let line = |r: f32, y: f32| -> Vec<Vec3> { (0..=40).map(|i| arc(r, e0 + 0.004 + (e1 - e0 - 0.008) * i as f32 / 40.0, y)).collect() };
     for r in [RADIUS - 2.775, RADIUS + 2.775] {
@@ -1033,10 +1033,13 @@ pub fn groomer(k: &mut Kit, seed: i32) {
 
 // ---- building site ----
 
+/// Height of its storeys.
+pub const STOREY: f32 = 4.4;
+
 /// House of concrete in the making: slabs on columns, a core with stairs,
 /// walls begun, scaffolds: half sizes, storeys.
 pub fn shell_house(k: &mut Kit, a: f32, b: f32, floors: usize, low: f32, seed: i32) {
-    const H: f32 = 3.4;
+    const H: f32 = STOREY;
     let from = k.v.len();
     k.paint(Mat::Concrete, tone(CONCRETE, 1.05));
     k.block(v3(-a, low, -b), v3(a, 0.12, b), 0.03);

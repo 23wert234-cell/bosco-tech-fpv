@@ -2,7 +2,7 @@
     ("QuarryWorks", include_bytes!("QuarryWorks.bin")),
     ("AlpineTarn", include_bytes!("AlpineTarn.bin")),
     ("WadiTemple", include_bytes!("WadiTemple.bin")),
-    ("WinterMood", include_bytes!("WinterMood.bin")),
+    ("FrostDam", include_bytes!("FrostDam.bin")),
     ("CoveTown", include_bytes!("CoveTown.bin")),
     ("Forges", include_bytes!("Forges.bin")),
     ("ValleyStadium", include_bytes!("ValleyStadium.bin")),

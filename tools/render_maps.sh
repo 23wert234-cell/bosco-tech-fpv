@@ -18,6 +18,7 @@ view() {
     case $1 in
     WinterMood) echo "1 -110,45,-110,0,8,0" ;;
     WadiTemple) echo "1 -36,22,8,-105,10,-58" ;;
+    FrostDam) echo "1 =-75,40,330,-30,4,420" ;;
     CoveTown) echo "1 12,30,72,-70,8,-30" ;;
     Forges) echo "1 -110,40,-110,0,5,0" ;;
     Alizol) echo "1 110,40,-110,0,5,0" ;;

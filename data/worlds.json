@@ -163,11 +163,63 @@
  {
   "world": "FrostDam",
   "races": [
-   "IceRound"
+   "WhiteoutMile",
+   "AvalancheAlley",
+   "CrestLine",
+   "HighWire",
+   "TimberlineTour",
+   "FrostbiteRun"
   ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
+  "challenges": [
+   "ArcadeThread",
+   "SpillwaySplit",
+   "IcefallClimb",
+   "TableTop",
+   "PipeDream",
+   "KickerLine",
+   "SteeplePass",
+   "HayloftHop",
+   "CraneSwing",
+   "DepotDoors",
+   "RopewayRide",
+   "GorgeSpan",
+   "RinkRush",
+   "ChaletSlalom",
+   "ColdStart",
+   "MastCircle"
+  ],
+  "spots": [
+   "Spots_FD_Dam",
+   "Spots_FD_Village",
+   "Spots_FD_SkiJump",
+   "Spots_FD_CableCar",
+   "Spots_FD_Gallery",
+   "Spots_FD_BuildingSite",
+   "Spots_FD_BusStation",
+   "Spots_FD_Gorge",
+   "Spots_FD_SnowPark",
+   "Spots_FD_IceRink",
+   "Spots_FD_Barns",
+   "Spots_FD_Mast"
+  ],
+  "challenge_targets": {
+   "ArcadeThread": 88.5,
+   "SpillwaySplit": 72.5,
+   "IcefallClimb": 96.5,
+   "TableTop": 136,
+   "PipeDream": 112.5,
+   "KickerLine": 119,
+   "SteeplePass": 153,
+   "HayloftHop": 126,
+   "CraneSwing": 88,
+   "DepotDoors": 95,
+   "RopewayRide": 129,
+   "GorgeSpan": 103,
+   "RinkRush": 62.5,
+   "ChaletSlalom": 147.5,
+   "ColdStart": 84.5,
+   "MastCircle": 145
+  }
  },
  {
   "world": "CoveTown",

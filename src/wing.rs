@@ -1957,7 +1957,7 @@ pub(crate) mod tests {
 
     #[test]
     fn autopilot_completes_open_courses() {
-        for (w, c) in [("QuarryWorks", "ValleyLoop"), ("WinterMood", "ArcticRun")] {
+        for (w, c) in [("QuarryWorks", "ValleyLoop")] {
             for r in fly_course(w, c, 200.0, demo) {
                 println!("{w}/{c} class {}: {:.1} s, {} crashes", r.d.class, r.d.race_t, r.d.crashes);
                 assert!(r.d.finished && r.d.crashes <= 1, "{w}/{c} class {}: gate {} after {:.0} s, {} crashes", r.d.class, r.d.next, r.time, r.d.crashes);

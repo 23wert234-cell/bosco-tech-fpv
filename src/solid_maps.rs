@@ -553,7 +553,7 @@ fn honest_pilots_never_notice_the_checks() {
     let _g = lock();
     let secs: f32 = setting("SM_SECS", "45").parse().unwrap();
     let runs: u32 = setting("SM_RUNS", "1").parse().unwrap();
-    for map in setting("SM_MAPS", "ParisSeine,Forges,WinterMood,BlockWorld,Petra").split(',') {
+    for map in setting("SM_MAPS", "ParisSeine,Forges,FrostDam,BlockWorld,Petra").split(',') {
         for run in 0..runs {
             for fps in [60.0, 15.0, 144.0] {
                 let (tape, top) = wild(map, secs, fps, 11 + run * 1000 + fps as u32);

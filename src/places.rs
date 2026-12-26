@@ -4582,7 +4582,9 @@ mod tests {
                 let q = vec2(at(x), at(z));
                 let h = p.height(q.x, q.y);
                 let r = p.plan.relief.at(q.x, q.y);
-                assert!(h > r - 14.0 || p.is_rock(q.x, q.y), "{w}: ground at {q} is {h}, data say {r}");
+                // (the valley below the dam of FROST is dug out of the lake)
+                let deep = if w == FROST && q.y > 380.0 { 40.0 } else { 14.0 };
+                assert!(h > r - deep || p.is_rock(q.x, q.y), "{w}: ground at {q} is {h}, data say {r}");
                 assert!(h > -160.0 && h < 750.0, "{w}: hole at {q}: {h}");
             }
         });
