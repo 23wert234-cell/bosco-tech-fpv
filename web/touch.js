@@ -528,7 +528,6 @@ function show_layers() {
     else page_key = "";
     if (fly) flight_buttons(); else { more_open = false; $("more").hidden = true; show_votes($("votes")); hold("Tab", false); }
     turn_hint();
-    stay_awake(fly || s === "photo" || s === "spec");
     place_layers();
 }
 /** Sizes and places for the game's own drawing, in its units. */
@@ -553,6 +552,7 @@ function hole_place() {
 }
 
 Object.assign(importObject.env, {
+    plat_awake(on) { want_awake = !!on; stay_awake(); },
     plat_touch(out) {
         if (places.hole) hole_place(); // it scrolls
         getArray(out, Float32Array, 7).set([...places.free, ...(places.hole || [0, 0, 0, 0])]);
@@ -759,20 +759,24 @@ $("turn_ok").onclick = () => { upright_ok = true; turn_hint(); };
 $("turn_full").hidden = !can_fullscreen() || !window.screen.orientation?.lock;
 $("turn_full").onclick = go_fullscreen;
 
-let awake = null, want_awake = false;
-async function stay_awake(on) {
-    if (on === want_awake) return;
-    want_awake = on;
-    if (!on) { awake?.release().catch(() => { }); awake = null; return; }
+// The game says when the screen has to stay on (src/awake.rs). The browser takes
+// the lock away with a hidden page, or as it likes.
+let awake = null, want_awake = false, asking = false;
+async function stay_awake() {
+    if (!want_awake) { awake?.release().catch(() => { }); awake = null; return; }
+    if (awake || asking || document.hidden) return;
+    asking = true;
     try {
         const lock = await navigator.wakeLock?.request("screen");
-        if (want_awake) awake = lock; else lock?.release();
+        awake = lock || null;
+        lock?.addEventListener("release", () => { if (awake === lock) awake = null; });
     } catch (e) { /* low battery, or no https */ }
+    asking = false;
+    if (!want_awake) stay_awake();
 }
 document.addEventListener("visibilitychange", () => {
     if (document.hidden) { release_all(); return; }
-    // the browser took the lock away with the page
-    if (want_awake) { want_awake = false; stay_awake(true); }
+    stay_awake();
 });
 
 // no zoom by pinching or tapping twice, no menu or selection by a long press

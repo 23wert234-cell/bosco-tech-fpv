@@ -69,6 +69,11 @@ of its own. Settings, ghosts and leaderboards are kept in
 `~/.local/share/bosco-tech-fpv-appimage` (`BOSCO_SAVE_DIR` changes that). To
 update, use HOME > UPDATE in the game.
 
+While you fly or watch a ghost, and for three minutes after that or after using a
+controller in the menus, the game keeps the screen from dimming and locking
+(`org.freedesktop.ScreenSaver` on Linux, which KDE Plasma, GNOME and hypridle
+have; a wake lock in the browser). Minimised or closed it lets go at once.
+
 ## Uninstall
 
 For an installation by `install.sh`, run `uninstall.sh`. It asks before it

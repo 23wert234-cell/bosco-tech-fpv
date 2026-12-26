@@ -17,6 +17,7 @@ use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 mod aero;
 mod airframe;
 mod alarms;
+mod awake;
 mod backdrop;
 mod boom;
 mod bots;
@@ -13706,6 +13707,7 @@ async fn main() {
     // hotplug state (issue #122): open pad count last frame, the notice
     // timer (+ connected, - disconnected) and the last throttle flown
     let mut pads_prev = PAD_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+    let (mut in_use, mut awake) = (awake::Use::default(), awake::Awake::default());
     let mut pad_btns_prev = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
     let mut pad_notice = 0.0f32;
     let mut last_thr = 0.0f32;
@@ -14330,6 +14332,9 @@ async fn main() {
         pads_prev = pads_now;
         let pad_btns_now = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
         let pad_pressed_mask = pad_btns_now & !pad_btns_prev;
+        // the desktop doesn't see who flies with a radio
+        let flies = !menu && !paused && cal_phase == 0 && !shelf.building() && (!drone.finished || spectate || mp_client.is_some());
+        awake.set(in_use.step(get_time(), flies, *PAD_RAW.lock().unwrap(), pad_btns_now, miniquad::window::minimized()));
         pad_btns_prev = pad_btns_now;
         PAD_IDLE.store(in_ui || drone.on_pad, std::sync::atomic::Ordering::Relaxed);
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
