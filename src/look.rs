@@ -20,6 +20,7 @@ pub mod shade;
 pub mod sport;
 pub mod town;
 pub mod village;
+pub mod winter;
 
 use kit::{Kit, Mat, MATS};
 #[cfg(not(target_arch = "wasm32"))]
@@ -61,6 +62,8 @@ pub struct Style {
     pub dry: bool,
     /// close by meadows are drawn blade by blade
     pub blades: bool,
+    /// everything open to the sky lies under snow
+    pub snow: bool,
 }
 
 /// Stone, dirt and meadows, leaf trees.
@@ -74,6 +77,7 @@ pub const YARD: Style = Style {
     painted: false,
     dry: false,
     blades: false,
+    snow: false,
 };
 /// The same with firs.
 pub const ALPS: Style = Style {
@@ -132,6 +136,22 @@ pub const SANDS: Style = Style {
         (Mat::Plaster, ("SOLID;RAIN 3.0;STUCCO;WEAR 2.0", "mud_c", "mud_n", [0.63, 0.588, 0.45, 0.72, 0.9, 0.7, 0.4, 1.5])),
     ],
     mats: &[Mat::Concrete, Mat::Metal, Mat::Rubber, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Plaster],
+    ..YARD
+};
+
+/// Deep winter: snow over all that lies open, ice, cleared roads.
+pub const SNOWS: Style = Style {
+    dirt: ("snow", 0.45, 0.6476),
+    pairs: [("groom", 0.20, 0.6166), ("crust", 0.42, 0.6047), ("asphalt", 0.40, 0.206), ("rock", 0.0, 0.150)],
+    plants: "plants_alp",
+    swap: &[
+        STUCCO,
+        // snow and ice on what is built
+        (Mat::Shingle, ("SOLID;THAWED", "shingle_c", "shingle_n", [0.42, 0.44, 0.0, 1.0, 0.0, 1.8, 0.4, 0.0])),
+        (Mat::Gravel, ("SOLID;PURE", "snow_c", "snow_n", [0.38, 0.80, 0.0, 1.0, 0.0, 2.4, 0.3, 0.0])),
+    ],
+    mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster, Mat::Brick],
+    snow: true,
     ..YARD
 };
 
@@ -1094,7 +1114,7 @@ impl Mats {
         let unpacked = |s: &str| s.replacen("void main()", &format!("{UNPACK}void main()"), 1);
         let vs = unpacked(&FOG_VS.replace("varying lowp", "varying highp").replace("v_nrm = normal;", "v_nrm = unpack(normal);"));
         let plants = unpacked(include_str!("look/plants_vs.glsl"));
-        let on = format!("#version 100\n{}{}", if lit { "#define LIT\n" } else { "" }, if style.noon { "#define NOON\n" } else { "" });
+        let on = format!("#version 100\n{}{}{}", if lit { "#define LIT\n" } else { "" }, if style.snow { "#define SNOWS\n" } else { "" }, if style.noon { "#define NOON\n" } else { "" });
         let [plants, leaf] = [&*plants, include_str!("look/plants_fs.glsl")].map(|s| s.replacen("#version 100\n", &on, 1));
         // what glass and water mirror
         let rich = matches!(want, Quality::Rich | Quality::Best);
@@ -1117,7 +1137,9 @@ impl Mats {
                 textures: tex.iter().map(|t| t.0.to_string()).collect(),
                 ..Default::default()
             };
-            let set = shader(&format!("{}{}{}{set}", if lit { "LIT;" } else { "" }, if style.noon { if style.dry { "NOON;SCRUB;" } else { "NOON;" } } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
+            // (what the shared light knows of dirt on the ground is not for snow)
+            let set = if style.snow && set.contains("GROUND") && !set.contains("WEAR 0.0") { set.split(';').filter(|s| !s.starts_with("WEAR")).collect::<Vec<_>>().join(";") } else { set.to_string() };
+            let set = shader(&format!("{}{}{}{}{set}", if lit { "LIT;" } else { "" }, if style.snow { "SNOWS;" } else { "" }, if style.noon { if style.dry { "NOON;SCRUB;" } else { "NOON;" } } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
             let (kind, vertex, fragment) = if set.contains("PLANTS") { (crate::light::Kind::LookLeaf, &plants, &*leaf) } else { (crate::light::Kind::Look, &vs, &*set) };
             let new = lit.then(|| crate::light::patch(kind, vertex, fragment));
             let source = new.as_ref().map_or(ShaderSource::Glsl { vertex, fragment }, |n| ShaderSource::Glsl { vertex: &n.0, fragment: &n.1 });

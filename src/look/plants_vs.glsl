@@ -7,6 +7,9 @@ attribute vec4 normal;
 varying highp vec2 uv;
 varying highp vec4 light;
 varying highp vec4 fog;
+#ifdef SNOWS
+varying highp vec4 frost;
+#endif
 uniform mat4 Model;
 uniform mat4 Projection;
 uniform vec3 CamPos;
@@ -57,10 +60,17 @@ void main() {
     float mist = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     mist = 0.95 * (1.0 - (1.0 - mist) * (1.0 - mist));
     light = vec4(c.rgb * l * 3.13, mist);
+#ifdef SNOWS
+    frost = vec4(l * vec3(0.62, 0.655, 0.71), (0.35 + 0.65 * smoothstep(0.05, 0.75, n.y)) * smoothstep(0.15, 0.6, c.a));
+#endif
 #ifdef LIT
     amb = LtV[5].rgb * ((0.5 + 0.5 * N.y) * c.a) + LtV[4].rgb * (0.5 - 0.5 * N.y) + LtV[21].rgb * (1.0 - c.a);
     l = LtV[1].rgb * open * (lit + vec3(0.85, 1.1, 0.4) * 0.20 * toward * toward * toward) + amb;
     light = vec4(c.rgb * l * 2.85, max(mist, 0.03 * min(d / 420.0, 1.0)));
+#ifdef SNOWS
+    // snow lies where the sky is open and the leaf looks up
+    frost = vec4(l * vec3(0.62, 0.655, 0.71), (0.35 + 0.65 * smoothstep(0.05, 0.75, n.y)) * smoothstep(0.15, 0.6, c.a));
+#endif
     fog = vec4(air(-V), mix(0.42, 0.24, clamp(d / 120.0, 0.0, 1.0)));
     return;
 #endif

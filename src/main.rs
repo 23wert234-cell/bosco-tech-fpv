@@ -488,7 +488,7 @@ fn world_kind(world: &str) -> WorldKind {
             WorldKind::Industrial
         }
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
-        places::ALPINE | "WinterMood" | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
+        places::ALPINE | places::FROST | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         minigames::arena::DUNES | places::PETRA | places::WADI => WorldKind::Desert,
         places::ARENA | minigames::arena::BOWL => WorldKind::Stadium,
         _ => WorldKind::Rural,
@@ -800,7 +800,6 @@ fn palette_for(world: &str) -> Palette {
     let (sky, ground, cliff) = match world {
         // warm hazy desert sky, not overcast grey
         minigames::arena::DUNES => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
-        "WinterMood" => ([0.66, 0.76, 0.88], [1.0, 1.03, 1.1], [1.0, 1.02, 1.08]),
         // issue #217: Forges reads hot and sooty - smoky amber sky, cinder
         // and rust ground, dark slag rock
         "Forges" => ([0.58, 0.52, 0.48], [0.56, 0.47, 0.40], [0.44, 0.38, 0.34]),
@@ -829,7 +828,7 @@ fn palette_for(world: &str) -> Palette {
         ground,
         cliff,
         seed: course_seed(world, ""),
-        snow: world == "WinterMood",
+        snow: world == places::FROST,
         height: match world {
             "ChinaRace" => Some((&*CHINACOURSE_HEIGHT, 512)),
             _ => None,
@@ -841,7 +840,6 @@ fn palette_for(world: &str) -> Palette {
         sun: sun_dir(world, kind),
         sun_col: match kind {
             WorldKind::Desert => [1.0, 0.93, 0.80],
-            WorldKind::Alpine if world == "WinterMood" => [0.96, 0.97, 1.0],
             _ => [1.0, 0.97, 0.90],
         },
         haze: haze_for(world, sky),
@@ -937,7 +935,6 @@ fn sun_dir(world: &str, kind: WorldKind) -> Vec3 {
     }
     let elev: f32 = match kind {
         WorldKind::Desert => 62.0,
-        WorldKind::Alpine if world == "WinterMood" => 22.0,
         WorldKind::Alpine => 40.0,
         WorldKind::City => 46.0,
         WorldKind::Stadium => 52.0,
@@ -962,7 +959,6 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
         "Alizol" | minigames::arena::LEA => (0.5, [0.86, 0.90, 0.92]),
         "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
-        "WinterMood" => (0.6, [0.92, 0.94, 0.98]),
         _ => (0.55, [0.88, 0.91, 0.95]),
     };
     [
@@ -1002,7 +998,6 @@ const GROUND_TEX: &[(&str, &str)] = &[
     // (only for the colour of its dust; also what a world without one gets)
     ("QuarryWorks", "assets/look/low/gravel_c.jpg"),
     (minigames::arena::DUNES, "assets/look/low/grit_c.jpg"),
-    ("WinterMood", "assets/snow_road.png"),
     ("CementFactory", "assets/ground_cement.png"),
     (minigames::arena::YARD, "assets/ground_cement.png"),
     ("ChinaRace", "assets/ground_chinacourse.png"),
@@ -1178,7 +1173,7 @@ fn ground_tile_m(world: &str) -> f32 {
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
         "CementFactory" | minigames::arena::YARD => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
-        minigames::arena::DUNES | "WinterMood" => 8.0,
+        minigames::arena::DUNES => 8.0,
         // grass-card texture with a vertical gradient: small repeats band
         "SpecialBeef" => 24.0,
         // decodes as a foliage atlas, not a ground surface: keep it coarse
@@ -1193,7 +1188,6 @@ fn ground_tile_m(world: &str) -> f32 {
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
 const FREE_WORLDS: [&str; 16] = [
-    "WinterMood",
     "Fjordland",
     voxel::WORLD,
     places::LANDWASSER,
@@ -1209,6 +1203,7 @@ const FREE_WORLDS: [&str; 16] = [
     places::ALPINE,
     places::COVE,
     places::WADI,
+    places::FROST,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -1554,48 +1549,25 @@ fn course_ribbon(
 }
 
 /// Ground UV with the tiling read broken up (issue #180): the texture is
-/// turned off the grid axes (35 deg in snow worlds, whose road-derived
-/// texture has parallel strips; 17 deg elsewhere), then domain-warped by
+/// turned off the grid axes (17 deg), then domain-warped by
 /// low-frequency value noise, up to about 1.2 tiles over ~70 m, so rows
 /// of repeats bend instead of lining up across the basin.
-fn ground_uv(x: f32, z: f32, tile: f32, seed: f32, snow: bool) -> Vec2 {
-    let a: f32 = if snow { 0.61 } else { 0.30 };
-    let (sa, ca) = a.sin_cos();
+fn ground_uv(x: f32, z: f32, tile: f32, seed: f32) -> Vec2 {
+    let (sa, ca) = 0.30f32.sin_cos();
     let (rx, rz) = (x * ca - z * sa, x * sa + z * ca);
     // two octaves: broad bends plus a finer wobble so no row stays straight
     let wx = vnoise2(x / 70.0, z / 70.0, seed + 11.0) - 0.5 + 0.35 * (vnoise2(x / 28.0, z / 28.0, seed + 13.0) - 0.5);
     let wz = vnoise2(x / 70.0 + 31.7, z / 70.0 - 12.3, seed + 23.0) - 0.5
         + 0.35 * (vnoise2(x / 28.0 - 7.1, z / 28.0 + 4.4, seed + 29.0) - 0.5);
-    let warp = if snow { 3.0 } else { 2.4 };
-    let (u, v) = (rx / tile + wx * warp, rz / tile + wz * warp);
-    if snow {
-        // the snow texture (decoded from a road) carries its tyre strips
-        // along v at u = 0.19..0.34 and 0.69..0.84; fold u with a
-        // continuous triangle wave into the clean band 0.37..0.63, so only
-        // plain snow grain is ever sampled
-        let tri = ((u * 0.6).rem_euclid(2.0) - 1.0).abs();
-        return vec2(SNOW_CLEAN_U.0 + (SNOW_CLEAN_U.1 - SNOW_CLEAN_U.0) * tri, v);
-    }
-    vec2(u, v)
+    let warp = 2.4;
+    vec2(rx / tile + wx * warp, rz / tile + wz * warp)
 }
 
-/// the strip-free u band of assets/snow_road.png (issue #180)
-const SNOW_CLEAN_U: (f32, f32) = (0.37, 0.63);
-
 /// Ground colour multiplier (issue #180), 0.82..1.0: broad light/dark
-/// patches (~80 m) everywhere, plus long wind-drift bands in snow worlds,
-/// stretched along the wind, that mask the texture's strips. Vertex
-/// colours clamp to 1.0, so this only darkens.
-fn ground_shade(x: f32, z: f32, seed: f32, snow: bool) -> f32 {
+/// patches (~80 m). Vertex colours clamp to 1.0, so this only darkens.
+fn ground_shade(x: f32, z: f32, seed: f32) -> f32 {
     let patch = vnoise2(x / 80.0, z / 80.0, seed + 41.0);
-    let mut k = 0.90 + 0.10 * patch;
-    if snow {
-        let (sa, ca) = WIND_DIR_DEG.to_radians().sin_cos();
-        let along = x * sa - z * ca;
-        let across = x * ca + z * sa;
-        let drift = vnoise2(along / 60.0, across / 9.0, seed + 57.0);
-        k -= 0.08 * drift;
-    }
+    let k = 0.90 + 0.10 * patch;
     k.clamp(0.82, 1.0)
 }
 
@@ -1763,7 +1735,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let (wb, wv, pb, sp) = match pal.world.as_str() {
                 "Fjordland" => (150.0, 60.0, 40.0, 0.9),
                 minigames::arena::BOWL => (120.0, 8.0, 24.0, 0.08),
-                "WinterMood" => (150.0, 70.0, 90.0, 1.0),
                 "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 minigames::arena::DUNES => (42.0, 12.0, 46.0, 0.12),
                 "IronMine" | "CementFactory" | minigames::arena::YARD | "Forges" => (110.0, 30.0, 70.0, 0.9),
@@ -1839,11 +1810,11 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let y = h[j * (N + 1) + i];
             let ang = (z - (oz + sz * 0.5)).atan2(x - (ox + sx * 0.5));
             let jt = (0.94 + 0.12 * vnoise2(x * 0.05, z * 0.05, pal.seed + 5.0))
-                * ground_shade(x, z, pal.seed, pal.snow)
+                * ground_shade(x, z, pal.seed)
                 * wet_ground(&pal.world);
             gv.push(Vertex::new2(
                 Vec3::new(x, y, z),
-                ground_uv(x, z, tile, pal.seed, pal.snow),
+                ground_uv(x, z, tile, pal.seed),
                 Color::new(
                     pal.ground[0] * jt,
                     pal.ground[1] * jt,
@@ -1997,7 +1968,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
         let fy = p.y - 6.0;
         let mut out_v = Vertex::new2(
             Vec3::new(fx, fy, fz),
-            ground_uv(fx, fz, tile, pal.seed, pal.snow),
+            ground_uv(fx, fz, tile, pal.seed),
             Color::from_rgba(pv.color[0], pv.color[1], pv.color[2], 255),
         );
         out_v.normal = Vec4::new(0.0, 1.0, 0.0, 0.88);
@@ -6709,88 +6680,6 @@ fn build_shafts(obstacles: &[Obstacle], pal: &Palette, cam: Vec3, fwd: Vec3, sun
     Mesh { vertices: v, indices: ix, texture: None }
 }
 
-/// seconds for snow drifts to build to full size (issue #111)
-const DRIFT_GROW_S: f32 = 60.0;
-
-/// one snow drift mound: centre on the ground, the unit direction pointing
-/// upwind (away from the obstacle), length along the wind, width across,
-/// full-grown height
-type Drift = (Vec3, Vec3, f32, f32, f32);
-
-/// unit vector pointing into the wind: the windward side of anything
-fn upwind() -> Vec3 {
-    let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
-    Vec3::new(-wr, 0.0, wc)
-}
-
-/// where drifts sit in WinterMood (issue #111): a low mound at the windward
-/// base of every standing obstacle and landmark, sized to what it leans on
-fn drift_spots(obstacles: &[Obstacle], landmarks: &[Landmark]) -> Vec<Drift> {
-    let up = upwind();
-    let mut out = Vec::new();
-    for o in obstacles.iter().filter(|o| !o.broken()) {
-        let len = (o.r * 2.6).clamp(1.2, 9.0);
-        let wid = (o.r * 2.4).clamp(1.2, 8.0);
-        let h = (o.r * 0.55).clamp(0.25, 1.6);
-        out.push((o.p + up * (o.r * 0.7 + len * 0.4), up, len, wid, h));
-    }
-    for l in landmarks {
-        let (hx, hz) = (l.1.x * 0.5, l.1.z * 0.5);
-        // half-depth of the box along the wind, half-width across it
-        let along = (up.x * hx).abs() + (up.z * hz).abs();
-        let across = (up.z * hx).abs() + (up.x * hz).abs();
-        let len = (along * 0.5).clamp(2.0, 10.0);
-        let h = (l.1.y * 0.25).clamp(0.4, 2.2);
-        let base = Vec3::new(l.0.x, 0.0, l.0.z);
-        out.push((base + up * (along + len * 0.35), up, len, (across * 2.0).min(60.0), h));
-    }
-    // 21 vertices each: stay well inside u16 indices
-    out.truncate(3000);
-    out
-}
-
-/// the drift mesh at growth `grow` (0..1): each drift is an elliptical
-/// mound whose crest leans against the obstacle and tapers out upwind
-fn build_drifts(spots: &[Drift], terr: &Terrain, grow: f32) -> Mesh {
-    const R: usize = 10;
-    let g = grow.clamp(0.0, 1.0);
-    let mut v: Vec<Vertex> = Vec::with_capacity(spots.len() * (1 + 2 * R));
-    let mut ix: Vec<u16> = Vec::with_capacity(spots.len() * R * 9);
-    for &(c, up, len, wid, h) in spots {
-        let side = Vec3::new(-up.z, 0.0, up.x);
-        let at = |u: f32, w: f32, y: f32| {
-            let p = c + up * u + side * w;
-            Vec3::new(p.x, terr.height(p.x, p.z) - 0.08 + y, p.z)
-        };
-        let b = v.len() as u16;
-        let top = Color::new(0.97, 0.98, 1.0, 1.0);
-        let mid = Color::new(0.90, 0.92, 0.97, 1.0);
-        let rim = Color::new(0.82, 0.85, 0.92, 1.0);
-        // crest sits toward the obstacle (negative u)
-        v.push(Vertex::new2(at(-len * 0.25, 0.0, h * g), Vec2::ZERO, top));
-        for k in 0..R {
-            let a = k as f32 / R as f32 * std::f32::consts::TAU;
-            let (sa, ca) = a.sin_cos();
-            // steeper on the obstacle side, long tail upwind
-            let hu = if ca < 0.0 { 0.35 } else { 0.5 };
-            v.push(Vertex::new2(at(-len * 0.25 + ca * len * hu * 0.55, sa * wid * 0.3, h * g * 0.7), Vec2::ZERO, mid));
-        }
-        for k in 0..R {
-            let a = k as f32 / R as f32 * std::f32::consts::TAU;
-            let (sa, ca) = a.sin_cos();
-            let hu = if ca < 0.0 { 0.35 } else { 0.75 };
-            v.push(Vertex::new2(at(-len * 0.25 + ca * len * hu, sa * wid * 0.5, 0.0), Vec2::ZERO, rim));
-        }
-        for k in 0..R {
-            let k1 = (k + 1) % R;
-            let (i0, i1) = (b + 1 + k as u16, b + 1 + k1 as u16);
-            let (o0, o1) = (b + 1 + (R + k) as u16, b + 1 + (R + k1) as u16);
-            ix.extend_from_slice(&[b, i0, i1, i0, o0, o1, i0, o1, i1]);
-        }
-    }
-    Mesh { vertices: v, indices: ix, texture: None }
-}
-
 /// rainy worlds (issue #84): the weather hook (#35) picks per world; rain
 /// falls in the Paris streets and over the Fjordland sea cliffs
 fn rain_world(world: &str) -> bool {
@@ -9349,23 +9238,6 @@ fn original_world_dressing(
     let off = corridor * 0.5 + 10.0;
     let c = |r, g, b| Color::new(r, g, b, 1.0);
     match world {
-        "WinterMood" => {
-            // ski-lift towers + snow-cannon posts
-            for z in [-220.0f32, -420.0, -620.0] {
-                put(out, 74.0, z, 0.0, 1.6, 18.0, 1.6, c(0.35, 0.38, 0.44));
-                put(out, 74.0, z, 18.0, 6.0, 0.8, 1.2, c(0.86, 0.24, 0.20));
-            }
-            for i in 0..18 {
-                let z = -120.0 - i as f32 * 85.0;
-                let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-                let dx = sd * off;
-                if i % 2 == 0 {
-                    put(out, dx, z, 0.0, 0.4, 3.2, 0.4, c(0.90, 0.30, 0.16));
-                } else {
-                    put(out, dx, z, 0.0, 2.2, 1.2, 4.0, c(0.88, 0.92, 0.96));
-                }
-            }
-        }
         "Fjordland" => {
             // Nordic lighthouse + timber dock & boathouse + weathered sea stacks + moored boat hull
             put(out, -86.0, -520.0, 0.0, 4.5, 22.0, 4.5, c(0.90, 0.90, 0.88));
@@ -9975,36 +9847,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
     // real-location signatures for the freestyle side of the split: each
     // freestyle world gets one recognisable landmark on top of its family
     match pal.world.as_str() {
-        "WinterMood" => {
-            // ski jump: tower plus a stepped ramp melting into the course
-            let dx = -(edge + 50.0);
-            let z = -240.0;
-            // frozen pond off to the side: pale ice slab in a hollow
-            put(
-                &mut out,
-                edge + 60.0,
-                -380.0,
-                -1.5,
-                70.0,
-                0.5,
-                90.0,
-                Color::new(0.72, 0.82, 0.90, 1.0),
-            );
-            let ice = Color::new(0.88, 0.92, 0.97, 1.0);
-            put(&mut out, dx, z, 0.0, 8.0, 34.0, 8.0, Color::new(0.55, 0.60, 0.68, 1.0));
-            for k in 0..10 {
-                put(
-                    &mut out,
-                    dx + 14.0 + k as f32 * 5.0,
-                    z - 40.0 - k as f32 * 12.0,
-                    (30.0 - k as f32 * 3.0).max(2.0),
-                    9.0,
-                    3.0,
-                    12.0,
-                    ice,
-                );
-            }
-        }
         "Fjordland" => {
             // sea all around: one huge water slab under the island; the deep
             // pits flood into fjord inlets. Boats + red boathouse shore-side.
@@ -10169,7 +10011,6 @@ struct StructTheme {
 fn struct_theme(world: &str) -> StructTheme {
     let c = |r, g, b| Color::new(r, g, b, 1.0);
     match world {
-        "WinterMood" => StructTheme { a: c(0.72, 0.80, 0.90), b: c(0.55, 0.62, 0.72), acc: c(0.35, 0.65, 0.90) },
         "Fjordland" => StructTheme { a: c(0.35, 0.38, 0.42), b: c(0.45, 0.20, 0.16), acc: c(0.70, 0.16, 0.14) },
         _ => StructTheme { a: c(0.45, 0.42, 0.38), b: c(0.55, 0.50, 0.44), acc: c(0.10, 0.75, 0.70) },
     }
@@ -10971,8 +10812,8 @@ void main() {
     float bump_l;
 #ifdef GROUND
     float macro_n;
-    if (RtCfg.y > 0.001) {
-        // Normal terrain: two rotated world-space projections blended by
+    {
+        // two rotated world-space projections blended by
         // organic noise + surface luminance so straight fracture/grid repeats
         // disappear while saving texture taps on distant surfaces.
         float ts = RtCfg.y;
@@ -11005,17 +10846,6 @@ void main() {
         tex_c.rgb *= (0.86 + 0.24 * macro_n) * (0.93 + 0.14 * mid_n) * (0.92 + 0.16 * micro_n);
         bump_uv = pA;
         bump_step = 0.028;
-    } else {
-        // Snow terrain: stay inside tyre-track-free snow band (0.37..0.63)
-        // while breaking up large-scale snow drift repetition.
-        macro_n = noise(wpos.xz * 0.025);
-        float fold_u = abs(fract((wpos.x * 0.032 + wpos.z * 0.058) * 0.5) * 2.0 - 1.0);
-        vec2 suv2 = vec2(0.38 + 0.24 * fold_u, wpos.z * 0.075 - wpos.x * 0.045);
-        vec4 tA = texture2D(Texture, uv);
-        vec4 tB = texture2D(Texture, suv2);
-        tex_c = mix(tA, tB, smoothstep(0.20, 0.80, macro_n) * 0.55);
-        tex_c.rgb *= 0.93 + 0.14 * macro_n;
-        bump_l = dot(tA.rgb, vec3(0.299, 0.587, 0.114));
     }
 #elif defined(WALL)
     // walls, see facade.rs
@@ -13453,8 +13283,7 @@ async fn main() {
     gamepad_thread();
     pointer::begin();
     let foliage_img = later(nature::atlas_image);
-    let [end_tex, big_tex, cliff_tex, cliff_snow] =
-        ["assets/end_gate.png", "assets/big_gate.png", "assets/cliff_wall.png", "assets/cliff_snow.png"].map(texture_later);
+    let [end_tex, big_tex, cliff_tex] = ["assets/end_gate.png", "assets/big_gate.png", "assets/cliff_wall.png"].map(texture_later);
     let music = later(|| std::fs::read("assets/audio/music_menu.wav").unwrap_or_else(|_| make_music()));
     let rain = later(make_rain);
     let wall_tex = facade::Surfaces::load();
@@ -13468,7 +13297,7 @@ async fn main() {
         AmbFamily::Plant,
     ]
     .map(|fam| later(move || make_amb(fam)));
-    let (end_tex, big_tex, cliff_tex, cliff_snow) = (end_tex(), big_tex(), cliff_tex(), cliff_snow());
+    let (end_tex, big_tex, cliff_tex) = (end_tex(), big_tex(), cliff_tex());
     // soft cloud puffs for the drifting billboard layer (issue #80)
     let puff_tex = make_puff_texture();
     let cloud_tex = make_cloud_texture(false);
@@ -13535,14 +13364,12 @@ async fn main() {
     let mut ground = load_ground(places::QUARRY, None).await;
     // mip chains for the world textures: kills distance aliasing like UE's
     // default LODBias/forced-lod texture streaming
-    for t in [&end_tex, &big_tex, &cliff_tex, &cliff_snow] {
+    for t in [&end_tex, &big_tex, &cliff_tex] {
         t.set_trilinear_mipmaps();
         set_anisotropy(t, 8);
     }
-    // the tiled cliff textures repeat (the gate atlases stay clamped)
-    for t in [&cliff_tex, &cliff_snow] {
-        set_repeat(t);
-    }
+    // the tiled cliff texture repeats (the gate atlases stay clamped)
+    set_repeat(&cliff_tex);
     // motor audio: directly load the synthesized rotor loop
     // and drive both layers with continuous pitch shifting.
     let prop = match macroquad::audio::load_sound("assets/audio/rotor.wav").await {
@@ -13958,7 +13785,7 @@ async fn main() {
             return (g, StaticMesh::new(&bare()), t, bare(), marks);
         }
         places::leave();
-        let (mut g, c, mut t) = build_terrain(ground, if pal.snow { &cliff_snow } else { &cliff_tex }, pal);
+        let (mut g, c, mut t) = build_terrain(ground, &cliff_tex, pal);
         placement::settle_gates(gs, &t);
         let (pad, pad_yaw) = minigames::arena::pad_at().unwrap_or_else(|| pad_for_world(&pal.world, gs, &t));
         set_active_pad(pad, pad_yaw);
@@ -14057,11 +13884,6 @@ async fn main() {
     let mut obstacle_idx: [Vec<u32>; 2] = Default::default();
     let mut foliage_dirty = false;
     // level crossing (issue #109): track mesh keyed by world and course
-    // snow drifts (issue #111): grow over the first minute of each race
-    let mut drift_t = 0.0f32;
-    let mut drift_step = -1i32;
-    let mut drift_spots_v: Vec<Drift> = Vec::new();
-    let mut drift_mesh: Option<StaticMesh> = None;
     // freestyle worlds are filled with fly-through structures (the original
     // maps were); racing maps keep the valley clear. Filled at start_race.
     let mut structs: Vec<Prop> = Vec::new();
@@ -14595,9 +14417,7 @@ async fn main() {
         platform::ready();
     }
     let has = |k| std::env::var_os(k).is_some();
-    let num = |k| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
     let (ft_hook, stats_hook, top_hook) = (has("TRYP_FT"), has("TRYP_STATS"), has("TRYP_TOP"));
-    let drift_t_hook = num("TRYP_DRIFT_T");
     let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
     #[cfg(not(target_arch = "wasm32"))]
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
@@ -16236,7 +16056,6 @@ async fn main() {
                 debris.clear();
                 disq_t = -1.0;
                 drone = Drone::new();
-                drift_t = 0.0;
                 place_on_pad(&mut drone, &terrain);
                 if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
                     drone.pos = at;
@@ -16657,7 +16476,6 @@ async fn main() {
         {
             if mp_reset || mp_restart_allowed(mp_client.is_some()) {
                 drone = Drone::new();
-                drift_t = 0.0;
                 place_on_pad(&mut drone, &terrain);
                 for o in obstacles.iter_mut() {
                     o.restore();
@@ -17470,7 +17288,6 @@ async fn main() {
                 finish_wall = None;
             } else {
                 drone = Drone::new();
-                drift_t = 0.0;
                 place_on_pad(&mut drone, &terrain);
                 for o in obstacles.iter_mut() {
                     o.restore();
@@ -17488,7 +17305,6 @@ async fn main() {
             drone.racing = false;
             if disq_t <= 0.0 {
                 drone = Drone::new();
-                drift_t = 0.0;
                 place_on_pad(&mut drone, &terrain);
                 if mp_client.is_none() {
                     for o in obstacles.iter_mut() {
@@ -18454,11 +18270,7 @@ async fn main() {
         if sky_first {
             draw_sky();
         }
-        let terrain_tag = if cur_pal.snow {
-            -1.0f32
-        } else {
-            1.0 / ground_tile_m(&cur_pal.world).max(1.0)
-        };
+        let terrain_tag = 1.0 / ground_tile_m(&cur_pal.world).max(1.0);
         let (boom_at, boom_col) = explosions.light(cam.position, set_night, boom::prefs().soft);
         for (m, tag) in [(old_looks.fog.as_ref(), 0.0), (fog_mat.as_ref(), 0.0), (wall_mat.as_ref(), 0.0), (*ground_mat, terrain_tag), (arena_mat, games.site().map_or(0.0, |s| s.at.at[1]))] {
             let Some(m) = m else { continue };
@@ -18787,27 +18599,6 @@ async fn main() {
             gl_use_material(m);
         } else {
             gl_use_default_material();
-        }
-        if cur_pal.snow {
-            if !menu && !paused {
-                drift_t = (drift_t + dt).min(DRIFT_GROW_S);
-            }
-            drift_t = drift_t_hook.unwrap_or(drift_t);
-            // rebuild in 1/30 steps of growth: smooth enough, ~30 rebuilds
-            let step = (drift_t / DRIFT_GROW_S * 30.0) as i32;
-            if step != drift_step || drift_spots_v.is_empty() {
-                if drift_spots_v.is_empty() || foliage_dirty {
-                    drift_spots_v = drift_spots(&obstacles, &landmarks);
-                }
-                drift_mesh = Some(StaticMesh::new(&build_drifts(&drift_spots_v, &terrain, step as f32 / 30.0)));
-                drift_step = step;
-            }
-            if let (true, Some(m)) = (drift_step > 0, &drift_mesh) {
-                m.draw_visible(sees);
-            }
-        } else if !drift_spots_v.is_empty() {
-            drift_spots_v.clear();
-            drift_step = -1;
         }
         // windsocks beside the course and flags on the tallest landmarks
         // (issue #106): they stream downwind, droop in calm air and flutter
@@ -19619,12 +19410,12 @@ async fn main() {
         }
 
         // ---- weather (issue #35): screen-space precipitation / dust ----
-        // snow falls and sways in WinterMood, sand blows sideways over the
+        // snow falls and sways over the frozen dam, sand blows sideways over the
         // sand plain; other worlds stay clear
         if !menu {
             let (sw, sh) = (screen_width(), screen_height());
             let rain = rain_world(&cur_pal.world);
-            let wxn = if cur_pal.world == "WinterMood" {
+            let wxn = if cur_pal.world == places::FROST {
                 240
             } else if cur_pal.world == minigames::arena::DUNES {
                 160
@@ -19638,7 +19429,7 @@ async fn main() {
                 60
             } else if cur_pal.world == "MegaBando" {
                 70
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI) {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST) {
                 25 * set_post
             } else {
                 0
@@ -19702,7 +19493,7 @@ async fn main() {
                         if p[0] > sw {
                             p[0] -= sw;
                         }
-                    } else if cur_pal.world == "WinterMood" {
+                    } else if cur_pal.world == places::FROST {
                         p[1] += (26.0 + p[2] * 60.0) * dt;
                         p[0] += (gt * 1.7 + p[2] * 9.0).sin() * 14.0 * dt;
                         if p[1] > sh {
@@ -19743,9 +19534,9 @@ async fn main() {
                             1.0,
                             Color::new(0.78, 0.82, 0.88, 0.18 + p[2] * 0.12),
                         );
-                    } else if cur_pal.world == "WinterMood" {
+                    } else if cur_pal.world == places::FROST {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI) {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -22241,7 +22032,7 @@ mod collision_tests {
 
     #[test]
     fn every_world_scatters_its_own_species_off_the_race_line() {
-        for w in ["WinterMood", minigames::arena::DUNES, "ChinaRace"] {
+        for w in ["Fjordland", minigames::arena::DUNES, "ChinaRace"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -22289,7 +22080,7 @@ mod collision_tests {
 
     #[test]
     fn freestyle_worlds_get_structures_with_gaps() {
-        for w in ["ChinaRace", "Fjordland", "WinterMood"] {
+        for w in ["ChinaRace", "Fjordland"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23715,27 +23506,21 @@ mod start_gate181_tests {
     }
 
     #[test]
-    fn ground_uv_breaks_the_grid_and_snow_avoids_the_strips() {
+    fn ground_uv_breaks_the_grid() {
         // a straight row of tiles along x no longer keeps one v value
-        let vs: Vec<f32> = (0..40).map(|i| ground_uv(i as f32 * 12.5, -300.0, 8.0, 0.7, false).y).collect();
+        let vs: Vec<f32> = (0..40).map(|i| ground_uv(i as f32 * 12.5, -300.0, 8.0, 0.7).y).collect();
         let spread = vs.iter().cloned().fold(f32::MIN, f32::max) - vs.iter().cloned().fold(f32::MAX, f32::min);
         assert!(spread > 5.0, "rows bend and turn: {spread}");
         // neighbouring vertices stay close (no tearing between cells)
         for i in 0..200 {
             let x = i as f32 * 12.5 - 1000.0;
-            let a = ground_uv(x, -400.0, 6.0, 0.3, false);
-            let b = ground_uv(x + 12.5, -400.0, 6.0, 0.3, false);
+            let a = ground_uv(x, -400.0, 6.0, 0.3);
+            let b = ground_uv(x + 12.5, -400.0, 6.0, 0.3);
             assert!((a - b).length() < 4.5, "{a} {b}");
-        }
-        // snow: u always inside the strip-free band
-        for i in 0..400 {
-            let (x, z) = (i as f32 * 7.3 - 900.0, -i as f32 * 3.1);
-            let u = ground_uv(x, z, 8.0, 1.1, true).x;
-            assert!(u >= SNOW_CLEAN_U.0 - 1e-4 && u <= SNOW_CLEAN_U.1 + 1e-4, "u {u}");
         }
         // shade only darkens, within 0.82..1
         for i in 0..400 {
-            let k = ground_shade(i as f32 * 9.7, -(i as f32) * 4.3, 0.5, i % 2 == 0);
+            let k = ground_shade(i as f32 * 9.7, -(i as f32) * 4.3, 0.5);
             assert!((0.82..=1.0).contains(&k));
         }
     }
@@ -23823,31 +23608,9 @@ mod foliage184_tests {
     #[test]
     fn rain_darkens_only_rainy_worlds() {
         assert!(rain_world(places::PARIS) && rain_world("Fjordland"));
-        assert!(!rain_world("WinterMood") && !rain_world(places::QUARRY));
+        assert!(!rain_world(places::FROST) && !rain_world(places::QUARRY));
         assert!((wet_ground(places::PARIS) - 0.8).abs() < 1e-6);
         assert_eq!(wet_ground(minigames::arena::DUNES), 1.0);
-    }
-
-    #[test]
-    fn snow_drifts_grow_on_the_windward_side_and_fit_u16() {
-        let mut pal = palette_for("WinterMood");
-        pal.seed = course_seed("WinterMood", "x");
-        let terr = Terrain { h: vec![0.0; 161 * 161] };
-        let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
-        let lm: Landmark = (Vec3::new(0.0, 5.0, -300.0), Vec3::new(20.0, 10.0, 12.0), WHITE);
-        let spots = drift_spots(&obs, &[lm]);
-        assert_eq!(spots.len(), obs.len() + 1);
-        // every drift sits upwind of what it leans on
-        for (o, d) in obs.iter().zip(&spots) {
-            assert!((d.0 - o.p).dot(upwind()) > 0.0);
-        }
-        let flat = build_drifts(&spots, &terr, 0.0);
-        let full = build_drifts(&spots, &terr, 1.0);
-        assert!(full.vertices.len() <= u16::MAX as usize + 1);
-        assert!(flat.vertices.iter().all(|v| v.position.y < 0.0), "no drift before the snow builds");
-        let top = |m: &Mesh| m.vertices.iter().map(|v| v.position.y).fold(f32::MIN, f32::max);
-        assert!(top(&build_drifts(&spots, &terr, 0.5)) > 0.0 && top(&full) > top(&build_drifts(&spots, &terr, 0.5)));
-        assert!((*full.indices.iter().max().unwrap() as usize) < full.vertices.len());
     }
 }
 
@@ -23906,7 +23669,7 @@ mod banners114_tests {
         assert!(sun.y < 0.7, "its sun counts as low");
         assert!(shaft_strength("Fjordland", false, sun, sun) > 0.99);
         assert_eq!(shaft_strength("Fjordland", true, sun, sun), 0.0, "night palette stays clean");
-        assert_eq!(shaft_strength("WinterMood", false, sun, sun), 0.0);
+        assert_eq!(shaft_strength("SpecialBeef", false, sun, sun), 0.0);
         assert_eq!(shaft_strength("Fjordland", false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
         assert_eq!(shaft_strength("Fjordland", false, sun, -sun), 0.0, "sun behind the camera");
         let mut ob = Obstacle { p: Vec3::new(0.0, 0.0, -40.0), r: 1.5, tree: true, flash: 0.0, sp: Species::Pine, hp: f32::INFINITY, fall: 0.0, fall_dir: Vec3::X };
@@ -24033,7 +23796,7 @@ mod forges217_tests {
     #[test]
     fn forges_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("Forges");
-        for w in ["CementFactory", "IronMine", "MegaBando", "WinterMood", "Fjordland"] {
+        for w in ["CementFactory", "IronMine", "MegaBando", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "Forges shares a palette with {w}");
         }
@@ -24129,7 +23892,7 @@ mod ironmine217_tests {
     #[test]
     fn ironmine_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("IronMine");
-        for w in ["Forges", "CementFactory", "MegaBando", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "CementFactory", "MegaBando", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "IronMine shares a palette with {w}");
         }
@@ -24170,7 +23933,7 @@ mod amb105_tests {
     fn amb_family_maps_every_world_to_its_own_bed() {
         assert_eq!(amb_family(places::COVE), AmbFamily::Harbour);
         assert_eq!(amb_family(places::PARIS), AmbFamily::City);
-        assert_eq!(amb_family("WinterMood"), AmbFamily::Alpine);
+        assert_eq!(amb_family(places::FROST), AmbFamily::Alpine);
         assert_eq!(amb_family(minigames::arena::DUNES), AmbFamily::Desert);
         assert_eq!(amb_family(places::ARENA), AmbFamily::Stadium);
         assert_eq!(amb_family("Alizol"), AmbFamily::Rural);
@@ -24211,7 +23974,7 @@ mod cement217_tests {
     #[test]
     fn cement_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("CementFactory");
-        for w in ["Forges", "IronMine", "MegaBando", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "IronMine", "MegaBando", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "CementFactory shares a palette with {w}");
         }
@@ -24302,7 +24065,7 @@ mod megabando217_tests {
     #[test]
     fn megabando_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for("MegaBando");
-        for w in ["Forges", "CementFactory", "IronMine", "WinterMood", "Fjordland"] {
+        for w in ["Forges", "CementFactory", "IronMine", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "MegaBando shares a palette with {w}");
         }
@@ -24527,7 +24290,6 @@ mod all_worlds_identity_tests {
     #[test]
     fn original_worlds_dressing_keeps_race_line_clear() {
         for w in [
-            "WinterMood",
             "Fjordland",
         ] {
             let mut pal = palette_for(w);
@@ -24555,8 +24317,8 @@ mod all_worlds_identity_tests {
 
     #[test]
     fn gate_polylines_load_from_data_files() {
-        let sc = load_gates_from_file("WinterMood", &worlds().iter().find(|w| w.world == "WinterMood").unwrap().races[0]);
-        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "WinterMood gates");
+        let sc = load_gates_from_file("CementFactory", &worlds().iter().find(|w| w.world == "CementFactory").unwrap().races[0]);
+        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "CementFactory gates");
         assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse").is_none());
     }
 
@@ -24634,7 +24396,7 @@ mod all_worlds_identity_tests {
             }
         }
         // (one less with every map that is made anew)
-        assert_eq!(real_count, 8);
+        assert_eq!(real_count, 7);
         assert!(real_ue5_gate_courses >= 5);
     }
 
@@ -25079,7 +24841,7 @@ mod fjordgates229_tests {
         }
         assert!(flat.iter().filter(|g| g.c.y < island_dome("Fjordland", g.c.x, g.c.z)).count() > flat.len() / 2);
         // every other world is untouched
-        for w in [minigames::arena::DUNES, "WinterMood"] {
+        for w in [minigames::arena::DUNES, "SpecialBeef"] {
             assert_eq!(island_dome(w, 0.0, -430.0), 0.0, "{w}");
         }
         // the dome peaks over the course centre and fades to the sea
@@ -25315,7 +25077,7 @@ mod realism_collision_rt_tests {
     #[test]
     fn shader_sources_use_atmospheric_sun_and_bounded_rt_march() {
         assert!(SKY_FS.contains("exp(-energy)"));
-        assert!(FOG_FS.contains("RtCfg.y > 0.001") && FOG_FS.contains("#ifdef GROUND"));
+        assert!(FOG_FS.contains("float ts = RtCfg.y;") && FOG_FS.contains("#ifdef GROUND"));
         assert!(!FOG_FS.contains("k < 16"));
     }
 
@@ -25339,7 +25101,7 @@ mod realism_collision_rt_tests {
 
     #[test]
     fn expanded_real_map_bounds_cover_small_chunks_and_nearby_props() {
-        for world in ["Forges", "ChinaRace", "WinterMood"] {
+        for world in ["Forges", "ChinaRace"] {
             let rm = real_map_for(world).unwrap();
             let (ox, oz, sx, sz) = real_map_world_bounds(&rm);
             assert!(sx >= 2400.0 && sz >= 2400.0, "{world}: {sx}x{sz} too small");
@@ -25400,7 +25162,6 @@ mod landmark_sets217_tests {
             "CementFactory",
             "IronMine",
             "MegaBando",
-            "WinterMood",
             "Fjordland",
         ];
         let terr = Terrain { h: vec![0.0; 161 * 161] };

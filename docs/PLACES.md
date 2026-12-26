@@ -249,6 +249,38 @@ symbols of a faith are shown.
 - It took the place of an older map under the same name and number. Records and
   ghosts of the two are kept apart.
 
+## Winter Mood
+
+![Winter Mood](worlds/winter.jpg)
+
+1 x 1 km of a deep valley in the Alps with a frozen lake behind a dam. Only the
+ground is real: a valley in Switzerland, chosen because its lake has been there
+for fifty years and the slopes lie open; the game does not say which it is, and
+what is built is not what stands there. (Part of that valley is a reserve for
+wild animals where real drones may not fly, and part of a landscape under
+protection.)
+
+- From data (swisstopo, open government data): relief (swissALTI3D, 0.5 m and 2 m),
+  where the wood is (SWISSIMAGE); `tools/look_fetch.py`, `tools/look_land.py`.
+  Copernicus GLO-30 further off.
+- Made up: the arched dam with its gallery and the ice below its openings, the
+  village, the ski jump with its hill, the cable car, the roof against avalanches,
+  the hanging bridge, the bus station, the building site, half pipe and kickers
+  (`src/look/winter.rs`, `src/places/frost.rs`). All snow: how deep it lies on
+  roofs, where the wind keeps the ice bare, what the plough left beside the road.
+- Simplified: the ice is level and holds; cabins and buses stand still; branches
+  let machines through, only trunks are solid.
+- Courses: 22, through the openings of the dam and past its gallery (Crest Line,
+  Spillway Split, Arcade Thread, Icefall Climb), under the roof against avalanches
+  (Avalanche Alley), through both stations of the cable car (High Wire, Ropeway
+  Ride), under the hanging bridge and through the village (Whiteout Mile, Gorge
+  Span, Chalet Slalom, Steeple Pass), along the jump, the half pipe and the kickers
+  (Table Top, Pipe Dream, Kicker Line), through barns (Timberline Tour, Hayloft
+  Hop), the bus depot and the unfinished house (Frostbite Run, Depot Doors, Crane
+  Swing). The demo pilot flies them all in the test `new_maps_can_be_flown`.
+- It took the place of an older map under the same name and number. Records and
+  ghosts of the two are kept apart.
+
 ## OderTwins: Vogelsang power station, Germany
 
 ![OderTwins](worlds/odertwins.jpg)

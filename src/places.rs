@@ -17,6 +17,7 @@ pub mod custom;
 pub use custom::set as set_custom;
 mod cove;
 mod wadi;
+mod frost;
 mod etretat;
 mod landwasser;
 mod paris;
@@ -44,8 +45,9 @@ pub const ALPINE: &str = "AlpineTarn";
 pub const ARENA: &str = "ValleyStadium";
 pub const COVE: &str = "CoveTown";
 pub const WADI: &str = "WadiTemple";
+pub const FROST: &str = "FrostDam";
 pub const ODER: &str = "OderPowerhouse";
-pub const WORLDS: [&str; 14] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA, COVE, WADI];
+pub const WORLDS: [&str; 15] = [LANDWASSER, ETRETAT, PETRA, RUDERSDORF, CAMPUS, PARIS, ODER, QUARRY, SANTA_MONICA, PALOS_VERDES, ALPINE, ARENA, COVE, WADI, FROST];
 
 /// The map somebody made with the editor (`custom::set`).
 pub const CUSTOM: &str = "Custom";
@@ -64,6 +66,7 @@ pub fn modern(world: &str) -> Option<(&'static str, &'static look::Style)> {
         ARENA => Some((ARENA, &look::VALLEY)),
         COVE => Some((COVE, &look::HARBOR)),
         WADI => Some((WADI, &look::SANDS)),
+        FROST => Some((FROST, &look::SNOWS)),
         _ => None,
     }
 }
@@ -1324,6 +1327,7 @@ pub fn plan(world: &str) -> Plan {
         11 => arena::plan(),
         12 => cove::plan(),
         13 => wadi::plan(),
+        14 => frost::plan(),
         _ => custom::plan(),
     }
 }
@@ -2456,6 +2460,7 @@ fn courses(world: &str) -> &'static [Course] {
         ARENA => arena::COURSES,
         COVE => cove::COURSES,
         WADI => wadi::COURSES,
+        FROST => frost::COURSES,
         PARIS => &[("Paris_TowerDive", paris::DIVE), ("Paris_SeineBridges", paris::SEINE), ("Paris_ChampDeMars", paris::MARS), ("Paris_Rooftops", paris::ROOFS)],
         _ => &[],
     }
@@ -2470,6 +2475,7 @@ pub fn routes(world: &str, g: &dyn Fn(f32, f32) -> f32) -> Option<(Vec<route::Ro
         ARENA => Some(arena::routes(g)),
         COVE => Some(cove::routes(g)),
         WADI => Some(wadi::routes(g)),
+        FROST => Some(frost::routes(g)),
         _ => None,
     }
 }
@@ -2512,6 +2518,7 @@ pub fn colors(world: &str) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         ARENA => ([0.31, 0.54, 0.85], [0.46, 0.56, 0.34], [0.62, 0.61, 0.57]),
         COVE => ([0.26, 0.52, 0.87], [0.62, 0.55, 0.42], [0.60, 0.54, 0.47]),
         WADI => ([0.30, 0.54, 0.84], [0.82, 0.73, 0.57], [0.80, 0.70, 0.54]),
+        FROST => ([0.26, 0.49, 0.84], [0.86, 0.89, 0.94], [0.56, 0.57, 0.60]),
         PARIS => ([0.34, 0.54, 0.84], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
         PALOS_VERDES => ([0.27, 0.51, 0.86], [0.44, 0.56, 0.32], [0.72, 0.62, 0.46]),
         SANTA_MONICA => ([0.28, 0.52, 0.86], [0.50, 0.58, 0.36], [0.72, 0.69, 0.62]),
@@ -2545,6 +2552,8 @@ pub fn sun(world: &str) -> Option<Vec3> {
         COVE => (43.0, 0.80, 0.58),
         // forenoon: on the gate of the temple and the cliffs
         WADI => (44.0, 0.74, 0.60),
+        // early afternoon in winter: low over the left side of the valley
+        FROST => (31.0, -0.62, 0.78),
         // afternoon, from beyond the left bank
         PARIS => (42.0, -0.74, 0.62),
         CUSTOM => (42.0, -0.66, 0.60),
@@ -2570,6 +2579,7 @@ pub fn fog(world: &str) -> Option<(f32, f32)> {
         ARENA => Some((400.0, 6200.0)),
         COVE => Some((480.0, 7600.0)),
         WADI => Some((420.0, 7000.0)),
+        FROST => Some((380.0, 6600.0)),
         _ => None,
     }
 }
@@ -4421,6 +4431,7 @@ mod tests {
                 ARENA => arena::probes(),
                 COVE => cove::probes(),
                 WADI => wadi::probes(),
+                FROST => frost::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {
@@ -4571,7 +4582,9 @@ mod tests {
                 let q = vec2(at(x), at(z));
                 let h = p.height(q.x, q.y);
                 let r = p.plan.relief.at(q.x, q.y);
-                assert!(h > r - 14.0 || p.is_rock(q.x, q.y), "{w}: ground at {q} is {h}, data say {r}");
+                // (the valley below the dam of FROST is dug out of the lake)
+                let deep = if w == FROST && q.y > 380.0 { 40.0 } else { 14.0 };
+                assert!(h > r - deep || p.is_rock(q.x, q.y), "{w}: ground at {q} is {h}, data say {r}");
                 assert!(h > -160.0 && h < 750.0, "{w}: hole at {q}: {h}");
             }
         });

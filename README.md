@@ -815,8 +815,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   silhouettes.
 - Per-world ground surfaces: every world now renders a real BaseColor
   surface decoded from the game's own bulks (toRGBA bc3/bc1 → 512² PNGs in
-  `assets/ground_<world>.png`, mapped by `GROUND_TEX` in main.rs; WinterMood
-  keeps `snow_road`). `load_ground` loads the one of the current world.
+  `assets/ground_<world>.png`, mapped by `GROUND_TEX` in main.rs).
+  `load_ground` loads the one of the current world.
 - INVERT PITCH is on by default and flips the AIRFRAME response only: the
   stick overlay keeps drawing the physical stick direction, so the overlay
   never shows a stick moving opposite to the hands.
@@ -904,12 +904,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   PCM-scale floats (~+-32768), so do NOT renormalise by 32767. Wind bands are
   96 kHz stereo (decimated to 24 kHz mono, 20 s, RMS 0.35); impacts 48 kHz;
   music 44.1 kHz stereo 64 s. Levels re-normalised by RMS per family.
-- Real winter ground: `T_Snow_road_1_BaseColor.ubulk` (2048x1024 BC3 chain,
-  `Assets/Snow_set_1/Textures/Snow_road_1/`, pakchunk103-Windows.ucas pulled
-  out of TRYP_FPV.rar with node-unrar-js) decoded with the fixed toRGBA and
-  shipped as `assets/snow_road.png`; the snow world's ground now uses it
-  (snow with tire tracks, verified in shotbox). The old brightened-quarry
-  `grass_snow.png` remains as cliff fallback source.
 - Real quarry door texture: `T_SM_Obstacles2_BaseColor.ubulk`
   (1024x512 BC3, `Maps/QuarryValley/Meshes/MultiGP_Door/`) decodes to blue
   barrier panels on white — matches the door-gate look already in the
@@ -1370,7 +1364,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | Forges, IronMine | 5 | 102 | cobbles, river stones, rubble |
   | MegaBando | 6 | 85 | grass / dirt fields |
   | CementFactory | 8 | 64 | asphalt, concrete slabs |
-  | WinterMood | 8 | 64 | snow road tracks |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
   | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |
   | fallback grass/snow | 8 | 32 (256 px) | |
@@ -1801,13 +1794,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Wet ground: the ground tint is 20 % darker in rainy worlds (`RAIN_WET`).
 - Soft rain bed: a synthesised 6 s loop (hiss, low rumble, droplet ticks) whose tail is cross-faded into its head so the seam is silent. It plays only in rainy worlds, fades in and out, and goes quiet in the menu and on pause.
 - Tests: the loop is ≥ 4 s, the byte-rate is sample_rate × block_align, and the loop seam is smooth. Wet tint applies only to rainy worlds.
-
-## Round 66: snow drifts in WinterMood (#111)
-
-- In WinterMood, a white drift mound builds at the windward base of every standing obstacle and landmark. It grows over the first 60 s of each race and resets whenever the race restarts.
-- Each drift is a 21-vertex elliptical mound. Its crest leans against the obstacle and its tail runs out upwind, sized to what it sits against. All drifts share one batched mesh, which is rebuilt in 30 growth steps and then stays static.
-- Hook: TRYP_DRIFT_T=<seconds> pins the growth for headless shots.
-- Test: drifts sit on the windward side, stay flat at t=0, grow with time, and fit u16 indices.
 
 ## Round 67: sun shafts through the AlpineRide pines (#85)
 

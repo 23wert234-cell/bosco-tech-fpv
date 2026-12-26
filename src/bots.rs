@@ -1719,7 +1719,7 @@ pub mod tests {
         }
     }
 
-    pub const OPEN: &str = "WinterMood";
+    pub const OPEN: &str = "Fjordland";
     pub const TOWN: &str = places::PARIS;
 
     fn lock() -> std::sync::MutexGuard<'static, ()> {
@@ -1864,7 +1864,7 @@ pub mod tests {
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
         let secs: f32 = env("BT_SECS", "120").parse().unwrap();
         let runs: u64 = env("BT_RUNS", "4").parse().unwrap();
-        for world in env("BT_WORLDS", "WinterMood,ParisSeine,BlockWorld").split(',') {
+        for world in env("BT_WORLDS", "Fjordland,ParisSeine,BlockWorld").split(',') {
             for (kind, class) in [("quads", [5usize, 5]), ("planes", [9, 9])] {
                 if !env("BT_KIND", "quadsplanes").contains(kind) {
                     continue;
@@ -1927,7 +1927,7 @@ pub mod tests {
         let _g = lock();
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
         let runs: u64 = env("BT_RUNS", "4").parse().unwrap();
-        for world in env("BT_WORLDS", "WinterMood,ParisSeine,BlockWorld").split(',') {
+        for world in env("BT_WORLDS", "Fjordland,ParisSeine,BlockWorld").split(',') {
             for class in [5usize, 9] {
                 for level in 0..4u8 {
                     let (mut won, mut lost, mut own, mut bot_own, mut t, mut first, mut n) = (0, 0, 0, 0, 0.0f32, 0.0f32, 0);
@@ -1996,7 +1996,7 @@ pub mod tests {
     fn seven() {
         let _g = lock();
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
-        for world in env("BT_WORLDS", "WinterMood,ParisSeine,BlockWorld,Island,Tokyo").split(',') {
+        for world in env("BT_WORLDS", "Fjordland,ParisSeine,BlockWorld,Island,Tokyo").split(',') {
             let all = [(0, 5), (1, 9), (2, 6), (3, 5), (0, 10), (2, 12), (3, 9)];
             let mut a = Arena::new(Land::new(world), &all, 5);
             while a.race.1 != P_RUNNING {

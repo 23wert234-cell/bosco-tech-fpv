@@ -334,8 +334,19 @@ fn dig(g: &mut Ground, s: &Spec) {
     let n = g.n;
     for k in 0..g.h.len() {
         let p = vec2(g.lo.x + (k % (n + 1)) as f32 * g.cell, g.lo.y + (k / (n + 1)) as f32 * g.cell);
-        g.h[k] = (g.h[k] - (s.dig)(p)).min((s.cap)(p));
+        let h = (g.h[k] - (s.dig)(p)).min((s.cap)(p));
+        // a frozen lake is a plain, not its bed; snow was blown over it
+        g.h[k] = match s.lakes.iter().find(|l| s.style.snow && h < l[0] && p.x > l[1] && p.x < l[3] && p.y > l[2] && p.y < l[4]) {
+            Some(l) if (s.cap)(p) > l[0] - 0.1 => l[0] + 0.02 + 0.10 * (1.0 - swept(p)) * (0.6 + 0.4 * noise2(p.x / 5.0, p.y / 3.0, 57.0)),
+            _ => h,
+        };
     }
+}
+
+/// Where the wind keeps the ice of a lake bare, 0..1: long patches across.
+fn swept(p: Vec2) -> f32 {
+    let q = vec2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
+    smooth(0.02, 0.42, noise2(q.x / 34.0, q.y / 15.0, 59.0) + 0.45 * noise2(q.x / 9.0, q.y / 4.0, 60.0))
 }
 
 /// Below 1 inside a puddle.
@@ -432,6 +443,22 @@ fn paint(g: &mut Ground, s: &Spec) {
             g.air[k..k + 3].copy_from_slice(&c);
         }
     }
+    if s.style.snow {
+        // a frozen lake: here the wind left snow, there bare ice
+        let q = &*g;
+        let made = spread(&rows, |&j| (0..m).filter_map(|i| {
+            let p = vec2(q.lo.x + (i as f32 + 0.5) * c, q.lo.y + (j as f32 + 0.5) * c);
+            let h = q.h[((j as f32 + 0.5) * c / q.cell) as usize * (q.n + 1) + ((i as f32 + 0.5) * c / q.cell) as usize];
+            if !s.lakes.iter().any(|l| h < l[0] + 0.14 && p.x > l[1] && p.x < l[3] && p.y > l[2] && p.y < l[4]) {
+                return None;
+            }
+            let v = 1.0 + 0.05 * noise2(p.x / 9.0, p.y / 5.0, 58.0);
+            Some(((j * m + i) * 4, [232.0 * v, 238.0 * v, 247.0 * v].map(|c| c.min(255.0) as u8)))
+        }).collect::<Vec<_>>());
+        for (k, c) in made.into_iter().flatten() {
+            g.air[k..k + 3].copy_from_slice(&c);
+        }
+    }
     let n = g.n;
     let rows: Vec<usize> = (0..=n).collect();
     let q = &*g;
@@ -447,8 +474,9 @@ fn paint(g: &mut Ground, s: &Spec) {
         let wet = s.pools.iter().map(|l| smooth(1.05, 0.72, in_pool(l, p))).fold(0.0, f32::max);
         // where the waves reach
         let wet = if s.style.dry && s.lakes.iter().any(|l| q.h[j * (n + 1) + i] < l[0] + 0.7) { wet.max(0.34 * smooth(0.55, 0.10, q.h[j * (n + 1) + i] + 0.16 * rough())) } else { wet };
+        let wet = if s.style.snow && s.lakes.iter().any(|l| q.h[j * (n + 1) + i] < l[0] + 0.14 && p.x > l[1] && p.x < l[3] && p.y > l[2] && p.y < l[4]) { wet.max(0.9 * swept(p)).max(0.02) } else { wet };
         let wet = (wet * 255.0) as u8;
-        if let Some(o) = (s.own)(p).filter(|o| o.much > 0.5) {
+        if let Some(o) = (s.own)(p).filter(|o| o.much > 0.5 && (o.short || !s.style.snow || steep < 1.42)) {
             return (o.kind, (o.share.clamp(0.0, 1.0) * 255.0) as u8, wet);
         }
         // where grass ends there is bare earth before anything else begins
@@ -655,7 +683,7 @@ pub fn boulders(k: &mut Kit, g: &Ground, s: &Spec, count: usize, (x, z, r): (f32
         let p = vec2(x + a.cos() * l, z + a.sin() * l);
         let e = mix(size.0, size.1, d(3).powi(3));
         let f = v3(p.x, g.at(p.x, p.y), p.y);
-        if p.abs().max_element() > HALF - 8.0 || g.slope(p.x, p.y).y < 0.72 || s.lakes.iter().any(|l| f.y < l[0] - 0.4) || s.flats.iter().any(|q| q.off(p.x, p.y) < 3.0 + e) || s.ways.iter().any(|w| off_line(&w.line, p) < w.w + 1.5 * e + 0.5) || done.iter().any(|q| q.distance(f) < (q.y - f.y).abs() + 5.0 * e) {
+        if p.abs().max_element() > HALF - 8.0 || g.slope(p.x, p.y).y < 0.72 || s.lakes.iter().any(|l| f.y < l[0] + if s.style.snow { 0.4 } else { -0.4 }) || s.flats.iter().any(|q| q.off(p.x, p.y) < 3.0 + e) || s.ways.iter().any(|w| off_line(&w.line, p) < w.w + 1.5 * e + 0.5) || done.iter().any(|q| q.distance(f) < (q.y - f.y).abs() + 5.0 * e) {
             continue;
         }
         done.push(f);

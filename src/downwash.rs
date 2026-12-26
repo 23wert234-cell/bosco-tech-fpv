@@ -484,7 +484,7 @@ mod tests {
     #[test]
     fn it_spreads_outward_and_stays_within_its_budget() {
         let t = flat();
-        for (world, tier) in [(crate::minigames::arena::DUNES, 0), ("WinterMood", 2), ("WinterMood", 3), ("Alizol", 3)] {
+        for (world, tier) in [(crate::minigames::arena::DUNES, 0), (crate::places::FROST, 2), (crate::places::FROST, 3), ("Alizol", 3)] {
             let pal = palette_for(world);
             let sc = Scene { terr: &t, water: &[], boxes: &[], pal: &pal };
             let mut w = Downwash::still();

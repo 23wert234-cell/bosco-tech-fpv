@@ -2,8 +2,8 @@
 
 How remade maps are drawn: scanned materials, light worked out from the real
 shapes, things built in detail. Quarry Valley (`QuarryWorks`), Alpine Ride
-(`AlpineTarn`), Stadium (`ValleyStadium`), San Carlo (`CoveTown`) and Desert Lost Temple
-(`WadiTemple`) are made this way; what they show and where that comes from is in
+(`AlpineTarn`), Stadium (`ValleyStadium`), San Carlo (`CoveTown`), Desert Lost Temple
+(`WadiTemple`) and Winter Mood (`FrostDam`) are made this way; what they show and where that comes from is in
 [PLACES.md](PLACES.md).
 
 - `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
@@ -113,6 +113,7 @@ Scans of [Poly Haven](https://polyhaven.com/license), changed:
 | leaves, grass and weeds | [tree_small_02](https://polyhaven.com/a/tree_small_02), [island_tree_01](https://polyhaven.com/a/island_tree_01), [shrub_04](https://polyhaven.com/a/shrub_04), [shrub_03](https://polyhaven.com/a/shrub_03), [nettle_plant](https://polyhaven.com/a/nettle_plant), [weed_plant_02](https://polyhaven.com/a/weed_plant_02), [grass_medium_01](https://polyhaven.com/a/grass_medium_01), [grass_medium_02](https://polyhaven.com/a/grass_medium_02), [dandelion_01](https://polyhaven.com/a/dandelion_01) | CC0 1.0 |
 | masonry, wood, roofs, plaster | [old_stone_wall](https://polyhaven.com/a/old_stone_wall), [wood_planks_grey](https://polyhaven.com/a/wood_planks_grey), [roof_slates_02](https://polyhaven.com/a/roof_slates_02), [clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02), [white_plaster_rough_01](https://polyhaven.com/a/white_plaster_rough_01) | CC0 1.0 |
 | desert: sand, stony ground, courses of stone, mud | [sand_03](https://polyhaven.com/a/sand_03), [gravelly_sand](https://polyhaven.com/a/gravelly_sand), [large_sandstone_blocks_01](https://polyhaven.com/a/large_sandstone_blocks_01), [sandstone_cracks](https://polyhaven.com/a/sandstone_cracks) | CC0 1.0 |
+| snow: soft, crusted, piste (`tools/look_snow.py`) | [snow_02](https://polyhaven.com/a/snow_02), [snow_03](https://polyhaven.com/a/snow_03) | CC0 1.0 |
 | firs | [fir_tree_01](https://polyhaven.com/a/fir_tree_01) | CC0 1.0 |
 | things | [boulder_01](https://polyhaven.com/a/boulder_01), [namaqualand_boulder_03](https://polyhaven.com/a/namaqualand_boulder_03), [barrel_03](https://polyhaven.com/a/barrel_03), [old_tyre](https://polyhaven.com/a/old_tyre), [concrete_road_barrier_02](https://polyhaven.com/a/concrete_road_barrier_02), [concrete_road_barrier](https://polyhaven.com/a/concrete_road_barrier), [utility_box_02](https://polyhaven.com/a/utility_box_02), [small_lpg_tank](https://polyhaven.com/a/small_lpg_tank) | CC0 1.0 |
 
