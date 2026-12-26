@@ -27,7 +27,7 @@ fn loose(world: &str) -> f32 {
     match world {
         crate::minigames::arena::DUNES | places::WADI => 1.0,
         places::PETRA => 0.8,
-        places::QUARRY | places::COVE | places::KILN | "IronMine" => 0.6,
+        places::QUARRY | places::COVE | places::KILN | places::LODE | "IronMine" => 0.6,
         places::FORGE | places::RIDGE | places::ODER | "ChinaRace" => 0.4,
         places::LANDWASSER | places::ALPINE => 0.3,
         // pebbles

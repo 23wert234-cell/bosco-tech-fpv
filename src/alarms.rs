@@ -1104,7 +1104,7 @@ mod tests {
     #[test]
     #[ignore]
     fn alarm_cost() {
-        for name in ["IronMine", "BlockWorld", "Petra"] {
+        for name in [crate::places::LODE, "BlockWorld", "Petra"] {
             let (_, _, t, lm, _, _) = world(name, "FREESTYLE");
             let wt = water_rects(&lm);
             let mut d = flying(FIRST_WING, 15.0);

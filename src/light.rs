@@ -342,7 +342,7 @@ fn sky(s: &Scene) -> Sky {
         crate::places::FROST => 0.72,
         _ => 1.0,
     };
-    if matches!(s.pal.world.as_str(), crate::places::QUARRY | crate::places::ALPINE | crate::places::ARENA | crate::places::COVE | crate::places::WADI | crate::places::FROST | crate::places::FORGE | crate::places::KILN | crate::places::RIDGE) {
+    if matches!(s.pal.world.as_str(), crate::places::QUARRY | crate::places::ALPINE | crate::places::ARENA | crate::places::COVE | crate::places::WADI | crate::places::FROST | crate::places::FORGE | crate::places::KILN | crate::places::RIDGE | crate::places::LODE) {
         // its shade is deep and warm by day; at sunset it is that of all maps
         // (look.glsl does the rest)
         let day = (1.0 - low) * (1.0 - low);

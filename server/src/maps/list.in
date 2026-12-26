@@ -13,7 +13,7 @@
     ("ParisSeine", include_bytes!("ParisSeine.bin")),
     ("RudersdorfWorks", include_bytes!("RudersdorfWorks.bin")),
     ("ChinaRace", include_bytes!("ChinaRace.bin")),
-    ("IronMine", include_bytes!("IronMine.bin")),
+    ("RedLode", include_bytes!("RedLode.bin")),
     ("OderPowerhouse", include_bytes!("OderPowerhouse.bin")),
     ("SpecialBeef", include_bytes!("SpecialBeef.bin")),
     ("Fjordland", include_bytes!("Fjordland.bin")),
