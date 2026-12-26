@@ -294,6 +294,10 @@ void main() {
 #endif
 #endif
 
+#if defined(SNOWS) && defined(PURE) && defined(SOLID)
+    // wind and thaw leave no snow of one tone
+    c *= 1.0 + (big.b - 0.74) * 1.4 + (n.b - 0.74) * 1.0;
+#endif
 #if defined(SNOWS) && !defined(PURE) && (defined(SOLID) || defined(PROPS))
     // snow on all that looks up and has the sky over it, blown against the foot
 #ifdef SOLID
@@ -307,6 +311,10 @@ void main() {
     float drift = 0.0;
 #endif
     float snow = max(smoothstep(0.56, 0.74, N.y + loose * 0.35), drift) * smoothstep(0.22, 0.45, color.a);
+#ifdef THAWED
+    // where it slid off a rest sticks to the shingles
+    snow *= smoothstep(0.50, 0.62, loose) * 0.75;
+#endif
     c = mix(c, vec3(0.62, 0.655, 0.71) * (0.94 + 0.12 * loose), snow);
     rough = mix(rough, 0.85, snow);
     bend *= 1.0 - 0.7 * snow;

@@ -147,7 +147,8 @@ pub const SNOWS: Style = Style {
     swap: &[
         STUCCO,
         // snow and ice on what is built
-        (Mat::Gravel, ("SOLID;PURE", "snow_c", "snow_n", [0.45, 0.80, 0.0, 1.0, 0.0, 1.1, 0.3, 0.0])),
+        (Mat::Shingle, ("SOLID;THAWED", "shingle_c", "shingle_n", [0.42, 0.44, 0.0, 1.0, 0.0, 1.8, 0.4, 0.0])),
+        (Mat::Gravel, ("SOLID;PURE", "snow_c", "snow_n", [0.38, 0.80, 0.0, 1.0, 0.0, 2.4, 0.3, 0.0])),
     ],
     mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Gravel, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster, Mat::Brick],
     snow: true,

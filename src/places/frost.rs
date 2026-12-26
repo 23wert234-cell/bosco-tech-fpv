@@ -34,6 +34,15 @@ const HALT: Flat = Flat { x: -243.0, z: 265.0, yaw: 0.0, a: 27.0, b: 47.0, y: 43
 const SITE: Flat = Flat { x: -285.0, z: 345.0, yaw: 0.0, a: 21.0, b: 26.0, y: 58.5, rim: 10.0, worn: 0.0 };
 const PARK: Flat = Flat { x: -226.0, z: 163.0, yaw: 0.0, a: 13.0, b: 17.0, y: 44.6, rim: 7.0, worn: 0.0 };
 
+/// Where wheels go in the yard: round the platform, to the hall and to the bus
+/// that waits; at the inn between the cars.
+const WHEELS: [&[(f32, f32)]; 4] = [
+    &[(-206.0, 265.5), (-221.0, 264.0), (-230.5, 257.0), (-236.5, 263.0), (-238.7, 276.0), (-239.0, 291.0), (-243.5, 297.5), (-247.6, 290.0), (-247.4, 268.0), (-247.0, 252.0), (-240.0, 246.0), (-229.0, 249.5), (-218.0, 262.0), (-206.0, 266.5)],
+    &[(-220.0, 262.0), (-222.5, 250.0), (-223.0, 238.0), (-226.0, 229.5), (-231.5, 227.6)],
+    &[(-222.0, 266.0), (-226.0, 276.0), (-227.0, 288.0), (-228.0, 297.0)],
+    &[(-203.0, 160.0), (-213.0, 160.5), (-226.0, 162.0), (-226.3, 173.0)],
+];
+
 /// Edge of the ski jump, one flies to -x from it.
 const JUMP: (f32, f32) = (385.0, -215.0);
 /// Middle line of the half pipe, from where to where.
@@ -79,6 +88,15 @@ fn roofed(p: Vec2) -> bool {
         let d = b - a;
         p.distance(a + d * ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0)) < 6.5
     })
+}
+
+/// Metres to where wheels go.
+fn wheels(l: &[(f32, f32)], p: Vec2) -> f32 {
+    l.windows(2).map(|l| {
+        let (a, b) = (vec2(l[0].0, l[0].1), vec2(l[1].0, l[1].1));
+        let d = b - a;
+        p.distance(a + d * ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0))
+    }).fold(f32::MAX, f32::min)
 }
 
 /// From the centre of the arch: how far, and the angle from north to east.
@@ -152,7 +170,10 @@ fn own(p: Vec2) -> Option<Own> {
         return Some(Own { kind: ASPHALT, share: 1.0 - left, col, much: 1.0, short: true });
     }
     if yard < 1.2 + rough * 2.0 {
+        // ploughed where the buses go, else trodden snow with grit on it
+        let go = WHEELS.iter().map(|l| wheels(l, p)).fold(f32::MAX, f32::min) + 1.3 * n(2.9, 2.9, 24.0) + 0.6 * rough;
         let worn = smooth(-0.35, 0.45, n(9.0, 9.0, 17.0) + 0.5 * n(2.6, 2.6, 18.0));
+        let worn = if SITE.off(p.x, p.y) < 3.0 { worn } else { (smooth(4.6, 2.2, go) * (0.80 + 0.35 * n(1.7, 1.7, 25.0))).max(0.55 * worn * smooth(8.0, 4.0, go)).clamp(0.0, 1.0) };
         let col = blend([212.0, 212.0, 212.0], if SITE.off(p.x, p.y) < 3.0 { [150.0, 136.0, 118.0] } else { [128.0, 129.0, 132.0] }, worn * 0.85);
         return Some(Own { kind: if worn > 0.62 { ASPHALT } else { GRAVEL }, share: 0.35 + 0.6 * worn, col, much: 1.0, short: true });
     }
@@ -384,6 +405,39 @@ fn hall(k: &mut Kit, up: &dyn Fn(f32, f32) -> f32) {
     k.thing("depot", Kind::Stands, &[]);
     k.place(v3(x - 3.0, y, 231.5), 0.0);
     w::depot(k, 13.0, 8.4, 6.4, -1.0, [0.40, 0.46, 0.49], 50);
+    // heaps of the plough along the edges of both yards, grit and poles
+    let on = |l: &[(f32, f32)]| -> Vec<Vec3> { l.iter().map(|p| v3(p.0, up(p.0, p.1), p.1)).collect() };
+    let grey = |t: f32| [0.70 * t, 0.715 * t, 0.745 * t];
+    let heaps: [(&[(f32, f32)], f32, f32, f32); 11] = [
+        (&[(-265.5, 249.0), (-266.0, 262.0), (-265.0, 274.0)], 2.3, 1.7, 1.0), (&[(-266.0, 277.5), (-265.0, 288.0), (-266.0, 299.0)], 2.7, 2.2, 0.96),
+        (&[(-259.0, 308.5), (-250.0, 309.5), (-241.0, 308.0)], 2.2, 1.5, 0.98), (&[(-237.5, 309.0), (-232.0, 308.5)], 1.7, 1.0, 0.9),
+        (&[(-219.0, 274.0), (-218.6, 283.0), (-219.2, 291.0)], 1.4, 0.95, 0.88), (&[(-219.0, 294.5), (-218.8, 305.0)], 1.7, 1.25, 0.94),
+        (&[(-254.5, 251.0), (-255.0, 262.0), (-254.0, 270.0)], 0.9, 0.45, 0.84), (&[(-233.0, 281.0), (-233.6, 290.0)], 0.8, 0.40, 0.80),
+        (&[(-236.0, 178.4), (-228.0, 179.0), (-219.0, 178.2)], 1.4, 1.0, 0.95), (&[(-237.8, 153.0), (-238.2, 163.0), (-237.8, 174.0)], 1.1, 0.8, 0.98),
+        (&[(-232.0, 147.6), (-222.0, 147.4)], 1.1, 0.75, 0.92),
+    ];
+    for (i, (l, w_, h, t)) in heaps.into_iter().enumerate() {
+        k.thing(format!("heap {i}"), Kind::Stands, &[]);
+        k.place(Vec3::ZERO, 0.0);
+        k.foot = -999.0;
+        w::heap(k, &on(l), w_, h, 0.5, grey(t), 720 + i as i32);
+    }
+    k.thing("ruts", Kind::Stands, &["bus", "car", "grit"]);
+    k.place(Vec3::ZERO, 0.0);
+    k.foot = -999.0;
+    for (i, l) in WHEELS.iter().enumerate() {
+        w::ruts(k, &on(l), 0.012 + 0.004 * i as f32, 30 + i as i32);
+    }
+    for (i, (px, pz, yaw)) in [(-221.0f32, 243.5f32, 1.4f32), (-232.0, 243.8, 0.2), (-215.0, 178.0, 2.9)].into_iter().enumerate() {
+        k.thing(format!("grit {i}"), Kind::Stands, &[]);
+        k.place(v3(px, up(px, pz), pz), yaw);
+        w::grit_box(k, 60 + i as i32);
+    }
+    for (i, (px, pz)) in [(-217.2f32, 271.0f32), (-217.2, 292.6), (-217.2, 308.0), (-238.6, 311.2), (-262.0, 311.0), (-268.8, 275.8), (-268.8, 247.0)].into_iter().enumerate() {
+        k.thing(format!("pole {i}"), Kind::Stands, &[]);
+        k.place(v3(px, up(px, pz), pz), 0.0);
+        w::pole(k);
+    }
     for (i, (u, w_)) in [(-7.5f32, -11.0f32), (-7.5, -7.6), (-7.5, 3.0), (-7.5, 9.8), (7.0, -9.4), (7.0, -2.0), (7.0, 5.2)].into_iter().enumerate() {
         let p = vec2(PARK.x + u, PARK.z + w_);
         k.thing(format!("car {i}"), Kind::Stands, &[]);
@@ -500,7 +554,7 @@ fn cable(k: &mut Kit, up: &dyn Fn(f32, f32) -> f32) {
     let (x, z) = (-212.0, 128.0);
     k.thing("house kiosk", Kind::Stands, &[]);
     k.place(v3(x, up(x, z), z), 1.6);
-    w::kiosk(k, [0.50, 0.36, 0.24], 66);
+    w::kiosk(k, [0.50, 0.36, 0.24], 71);
 }
 
 fn covered(k: &mut Kit, up: &dyn Fn(f32, f32) -> f32) {

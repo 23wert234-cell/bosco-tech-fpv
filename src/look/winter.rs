@@ -12,7 +12,7 @@ use crate::platform::std;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// (`Mat::Gravel` is snow in the style of this land)
-pub const SNOW: [f32; 3] = [0.80, 0.83, 0.88];
+pub const SNOW: [f32; 3] = [0.665, 0.69, 0.735];
 const ICE: [f32; 3] = [0.62, 0.77, 0.86];
 const CONCRETE: [f32; 3] = [0.425, 0.445, 0.465];
 const STEEL: [f32; 3] = [0.42, 0.45, 0.47];
@@ -25,6 +25,11 @@ fn by(x: f32, y: f32, z: f32) -> Affine3A {
 
 fn turned(p: Vec3, yaw: f32) -> Affine3A {
     Affine3A::from_rotation_translation(Quat::from_rotation_y(yaw), p)
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn tone(c: [f32; 3], t: f32) -> [f32; 3] {
@@ -155,16 +160,206 @@ pub fn icicles(k: &mut Kit, a: Vec3, b: Vec3, l: f32, seed: i32) {
     k.solid = was;
 }
 
-/// Snow on the roof of a house (see `roof` in house.rs), icicles under its eaves.
-pub fn cap(k: &mut Kit, h: &House, t: f32) {
+/// Snow on the roof of a house (see `roof` in house.rs): thicker towards the
+/// eaves, its edge ragged; here and there a piece has slid off and lies below
+/// (`fallen`), icicles where it still hangs over; it melts around a chimney.
+pub fn cap(k: &mut Kit, h: &House, t: f32, flue: Option<(f32, f32)>, fallen: bool) {
     let slope = (h.ridge - h.eaves) / h.a;
     let l = (1.0 + slope * slope).sqrt();
     let (e, z) = (h.a + h.over.0 - 0.02, h.b + h.over.1 + 0.02);
-    let top = |x: f32| h.ridge - slope * x.abs() + 0.12 * l + 0.03 - 0.10 * (1.0 - (x.abs() / 0.5).min(1.0));
-    lay(k, &[v3(0.0, 0.0, z), v3(0.0, 0.0, -z)], (-e, e), &|x| top(x).min(h.ridge + 0.12 * l + 0.03), t, h.seed + 50);
+    let top = |x: f32| (h.ridge - slope * x.abs() + 0.12 * l + 0.03 - 0.10 * (1.0 - (x.abs() / 0.5).min(1.0))).min(h.ridge + 0.12 * l + 0.03);
+    let d = |c: i32| dice(h.seed * 37 + 11, c);
+    let noise = |x: f32, y: f32| places::noise2(x, y, h.seed as f32 * 0.37 + 3.0);
+    // side, middle, half as wide, from how far down
+    let slid: Vec<(f32, f32, f32, f32)> = (0..3).filter(|i| d(10 + i) < [0.92, 0.72, 0.35][*i as usize]).map(|i| {
+        let w = 0.9 + 1.7 * d(20 + i);
+        (if (d(30) < 0.5) == (i != 1) { 1.0 } else { -1.0 }, (z - 1.0) * (2.0 * d(40 + i) - 1.0), w, e * (0.18 + 0.55 * d(50 + i)))
+    }).collect();
+    let bare = |x: f32, c: f32| slid.iter().filter(|s| s.0 * x > 0.0).map(|s| {
+        let m = (s.2 - (c - s.1).abs()).min(x.abs() - s.3) + 0.45 * noise(x / 1.1, c / 1.1) + 0.2 * noise(x / 0.45, c / 0.45);
+        (m / 0.28).clamp(0.0, 1.0)
+    }).fold(0.0, f32::max);
+    let (n, m) = ((2.0 * e / 0.46).ceil() as usize, (2.0 * z / 0.5).ceil() as usize);
+    let mut us: Vec<f32> = vec![0.0, 0.07 / e, 0.2 / e];
+    us.extend((1..n).map(|i| 2.0 * i as f32 / n as f32).filter(|u| *u > 0.38 / e && *u < 2.0 - 0.38 / e));
+    us.extend([2.0 - 0.2 / e, 2.0 - 0.07 / e, 2.0]);
+    let mut vs: Vec<f32> = vec![0.0, 0.0, 0.14 / z];
+    vs.extend((1..m).map(|i| 2.0 * i as f32 / m as f32).filter(|v| *v > 0.34 / z && *v < 2.0 - 0.34 / z));
+    vs.extend([2.0 - 0.14 / z, 2.0, 2.0]);
+    let last = vs.len() - 1;
+    const LOW: f32 = -0.075;
+    let rings: Vec<Vec<Vec3>> = vs.iter().enumerate().map(|(i, v)| {
+        let c = z * (1.0 - v);
+        let end = [0.0f32, 0.55, 0.86][i.min(last - i).min(2)];
+        let end = if i.min(last - i) > 2 { 1.0 } else { end };
+        // (x, how far out of the slope)
+        let at = |u: f32, up: f32| {
+            let s = u - 1.0;
+            let out = s.signum() * (0.16 * noise(c / 1.5, s.signum() * 9.0) + 0.07 * noise(c / 0.5, s.signum() * 5.0)) * smooth(0.90, 1.0, s.abs());
+            let x = e * s + out;
+            let gable = -c.signum() * (0.13 + 0.13 * noise(x / 1.2, c.signum() * 4.0)).max(0.035) * smooth(z - 0.5, z, c.abs());
+            v3(x, top(x) - 0.03 + up, c + gable)
+        };
+        let mut r: Vec<Vec3> = us.iter().enumerate().map(|(j, u)| {
+            let q = j.min(us.len() - 1 - j);
+            let edge = if q > 2 { 1.0 } else { [0.42f32, 0.80, 0.96][q] };
+            let x = e * (u - 1.0);
+            let mut y = t * edge * (0.78 + 0.34 * (x / e).powi(2) + 0.60 * noise(x / 2.6, c / 3.1) + 0.34 * noise(x / 1.0, c / 1.15));
+            if let Some((a, b)) = flue {
+                y *= 0.12 + 0.88 * smooth(0.55, 1.15, vec2(x - a, (c - b) * 0.85).length() + 0.15 * noise(x / 0.4, c / 0.4));
+            }
+            // (where it is gone the skin runs below the shingles)
+            let gone = bare(x, c);
+            let y = 0.012 + y.max(0.0);
+            at(*u, if i == 0 || i == last { LOW } else { (y * end) * (1.0 - gone) + (LOW + 0.03) * gone })
+        }).collect();
+        r.extend(us.iter().rev().step_by(2).filter(|u| **u > 0.0).map(|u| at(*u, LOW)));
+        r.push(at(0.0, LOW));
+        r
+    }).collect();
+    shell(k, &rings, true, Mat::Gravel, SNOW);
     for s in [-1.0f32, 1.0] {
         let y = top(e) - 0.17;
-        icicles(k, v3(s * (e + 0.02), y, -z), v3(s * (e + 0.02), y, z), 0.75, h.seed * 2 + s as i32 + 300);
+        let n = (2.0 * z / 0.9) as i32;
+        for i in 0..n {
+            let (a, b) = (-z + 2.0 * z * i as f32 / n as f32, -z + 2.0 * z * (i + 1) as f32 / n as f32);
+            // more of them in some places
+            let much = noise((a + b) * 0.2, 20.0 + s) + 0.35;
+            if bare(s * (e - 0.1), (a + b) * 0.5) < 0.3 && much > 0.0 {
+                icicles(k, v3(s * (e + 0.02), y, a), v3(s * (e + 0.02), y, b), 0.45 + 0.75 * much.min(1.0), h.seed * 40 + i * 2 + s as i32 + 300);
+            }
+        }
+    }
+    if fallen {
+        for (i, s) in slid.iter().enumerate() {
+            let x = s.0 * (h.a + h.over.0 + 0.35);
+            let (a, b) = ((s.1 - s.2).max(-z), (s.1 + s.2).min(z));
+            heap(k, &[v3(x, 0.0, a), v3(x + 0.1, 0.0, (a + b) * 0.5), v3(x, 0.0, b)], 0.95, 0.55 + 0.3 * d(60 + i as i32), 0.53, SNOW, h.seed * 5 + i as i32);
+        }
+    }
+}
+
+/// What a plough or a roof left: a ridge along a way on the ground, `w` half as
+/// wide, `h` high, rough with clods; its foot lies `deep` below the way.
+pub fn heap(k: &mut Kit, path: &[Vec3], w: f32, h: f32, deep: f32, col: [f32; 3], seed: i32) {
+    let noise = |x: f32, y: f32| places::noise2(x, y, seed as f32 * 0.61 + 40.0);
+    let mut p: Vec<Vec3> = Vec::new();
+    for q in path.windows(2) {
+        let n = (q[0].distance(q[1]) / 0.4).ceil().max(2.0) as usize;
+        p.extend((0..n).map(|i| q[0].lerp(q[1], i as f32 / n as f32)));
+    }
+    p.push(path[path.len() - 1]);
+    let s = sides(&p);
+    let m = p.len() - 1;
+    // (on a high one the same clods are less of its height)
+    let rough = (1.1 / h).min(1.0);
+    const N: usize = 14;
+    let long = m as f32 * 0.4;
+    let rings: Vec<Vec<Vec3>> = (0..=m).map(|i| {
+        let run = i as f32 * 0.4;
+        // round ends
+        let e = ((run.min(long - run) + 0.02) / (1.6 * w)).clamp(0.0, 1.0);
+        let e = (e * (2.0 - e)).sqrt().max(0.03);
+        let (w, h) = (w * e * (1.0 + 0.22 * noise(run / 1.7, 1.0)), h * e * (0.86 + 0.40 * noise(run / 2.3, 2.0)));
+        let mut r: Vec<Vec3> = (0..=N).map(|j| {
+            let u = 2.0 * j as f32 / N as f32 - 1.0;
+            let y = (1.0 - u * u).powf(0.85) * h * (1.0 + rough * (0.42 * noise(run / 0.85, u * w / 0.7) + 0.26 * noise(run / 0.42, u * w / 0.4 + 9.0)));
+            p[i] + s[i] * (u * w) + Vec3::Y * (y - 0.02)
+        }).collect();
+        r.push(p[i] + s[i] * (w * 1.02) - Vec3::Y * deep);
+        r.push(p[i] - s[i] * (w * 1.02) - Vec3::Y * deep);
+        r
+    }).collect();
+    shell(k, &rings, true, Mat::Gravel, col);
+    // clods that rolled down
+    let was = k.solid;
+    k.solid = false;
+    k.fine(1, |k| {
+        for i in 0..(long * 4.0 * w) as i32 {
+            let d = |c: i32| dice(seed * 311 + i, c);
+            let j = (d(1) * m as f32) as usize;
+            let r = 0.05 + 0.15 * d(2).powi(2);
+            let c = p[j] + s[j] * ((d(3) - 0.5).signum() * w * (0.95 + 0.55 * d(4) * d(4))) + Vec3::Y * r * 0.45;
+            clod(k, c, r, col, seed * 311 + i);
+        }
+    });
+    k.solid = was;
+}
+
+/// A lump of snow.
+fn clod(k: &mut Kit, c: Vec3, r: f32, col: [f32; 3], seed: i32) {
+    let d = |c: i32| 0.75 + 0.5 * dice(seed, 20 + c);
+    let ring = |y: f32, w: f32, n: i32| -> Vec<Vec3> { (0..6).map(|i| { let a = TAU * i as f32 / 6.0; c + v3(a.cos() * w * d(n + i), y, -a.sin() * w * d(n + i)) * r }).collect() };
+    shell(k, &[ring(-0.8, 0.5, 0), ring(-0.1, 1.0, 7), ring(0.6, 0.62, 14), ring(0.85, 0.05, 21)], true, Mat::Gravel, col);
+}
+
+/// Two wheels went along here: dark wet ruts, and slush they pressed aside.
+/// `y`: how high the ruts lie over the ground.
+pub fn ruts(k: &mut Kit, path: &[Vec3], y: f32, seed: i32) {
+    let noise = |x: f32, y: f32| places::noise2(x, y, seed as f32 * 0.43 + 60.0);
+    let mut p: Vec<Vec3> = Vec::new();
+    for i in 0..path.len() - 1 {
+        // round bends
+        let q = |j: i32| path[(i as i32 + j).clamp(0, path.len() as i32 - 1) as usize];
+        let n = (q(0).distance(q(1)) / 0.7).ceil().max(2.0) as usize;
+        p.extend((0..n).map(|j| {
+            let t = j as f32 / n as f32;
+            0.5 * (2.0 * q(0) + (q(1) - q(-1)) * t + (2.0 * q(-1) - 5.0 * q(0) + 4.0 * q(1) - q(2)) * t * t + (3.0 * q(0) - q(-1) - 3.0 * q(1) + q(2)) * t * t * t)
+        }));
+    }
+    p.push(path[path.len() - 1]);
+    let s = sides(&p);
+    let was = k.solid;
+    k.solid = false;
+    for e in [-1.0f32, 1.0] {
+        let at = |i: usize, u: f32| p[i] + s[i] * (e * 1.02 + u + 0.05 * noise(i as f32 / 5.0, e));
+        // it breaks off where the ground was dry
+        let there = |i: usize| noise(i as f32 / 7.0, e * 3.0 + 7.0) > -0.32;
+        for i in 0..p.len() - 1 {
+            if !there(i) || !there(i + 1) {
+                continue;
+            }
+            let w = |i: usize, c: f32| 0.17 + 0.07 * noise(i as f32 * 0.9, c);
+            let col = tone([0.36, 0.37, 0.39], 0.9 + 0.35 * noise(i as f32 / 3.0, 4.0 + e));
+            k.paint(Mat::Gravel, col);
+            let q = [at(i, w(i, 1.0)), at(i + 1, w(i + 1, 1.0)), at(i + 1, -w(i + 1, 2.0)), at(i, -w(i, 2.0))].map(|q| q + Vec3::Y * y);
+            let up = (q[1] - q[0]).cross(q[3] - q[0]).y > 0.0;
+            k.quad(if up { q } else { [q[3], q[2], q[1], q[0]] });
+        }
+        // slush in crumbs beside them
+        k.fine(1, |k| {
+            for i in 0..(p.len() as f32 * 1.1) as i32 {
+                let d = |c: i32| dice(seed * 1711 + i * 2 + (e > 0.0) as i32, c);
+                let j = (d(1) * (p.len() - 1) as f32) as usize;
+                if there(j) && noise(j as f32 / 4.0, 11.0 + e) > -0.1 {
+                    let r = 0.035 + 0.075 * d(2) * d(2);
+                    let o = (d(3) - 0.5).signum() * (0.24 + 0.22 * d(4) * d(4));
+                    clod(k, at(j, o) + p[(j + 1).min(p.len() - 1)] * 0.5 * d(5) - p[j] * 0.5 * d(5) + Vec3::Y * r * 0.3, r, tone([0.56, 0.57, 0.59], 0.75 + 0.45 * d(6)), seed * 1711 + i);
+                }
+            }
+        });
+    }
+    k.solid = was;
+}
+
+/// Box with grit for the winter service, its lid under snow; a shovel leans on it.
+pub fn grit_box(k: &mut Kit, seed: i32) {
+    k.paint(Mat::Plaster, [0.70, 0.52, 0.08]);
+    k.block(v3(-0.62, -0.05, -0.40), v3(0.62, 0.62, 0.40), 0.03);
+    k.paint(Mat::Rubber, [0.10, 0.10, 0.11]);
+    k.block(v3(-0.66, 0.62, -0.44), v3(0.66, 0.70, 0.44), 0.02);
+    pillow(k, (-0.62, 0.62), (-0.40, 0.40), 0.70, 0.20, seed);
+    k.paint(Mat::Wood, BEAM);
+    k.bar(v3(0.80, 0.0, 0.30), v3(0.69, 1.35, 0.12), 0.035, 0.035);
+    k.paint(Mat::Metal, STEEL);
+    k.bar(v3(0.83, -0.02, 0.35), v3(0.79, 0.34, 0.285), 0.24, 0.02);
+}
+
+/// Pole that shows the plough where the yard ends.
+pub fn pole(k: &mut Kit) {
+    for (a, b, c) in [(-0.4, 0.9, [0.62, 0.20, 0.05]), (0.9, 1.2, [0.10, 0.10, 0.11]), (1.2, 1.9, [0.62, 0.20, 0.05])] {
+        k.paint(Mat::Plank, c);
+        k.cone(v3(0.0, a, 0.0), v3(0.0, b, 0.0), 0.035, 0.035, 7, b > 1.5);
     }
 }
 
@@ -210,7 +405,7 @@ pub fn chalet(k: &mut Kit, a: f32, b: f32, kind: u8, seed: i32, low: f32) {
         gaps: [&gaps[0], &gaps[1], &gaps[2], &gaps[3]], seed,
     };
     house(k, &h, low);
-    cap(k, &h, 0.36 + 0.16 * d(5));
+    cap(k, &h, 0.36 + 0.16 * d(5), Some((a * 0.42, -b * 0.35)), true);
     for f in 1..floors {
         let y = base + 2.62 * f as f32 + 0.02;
         balcony(k, 0.4 - a, a - 0.4, y, b, 1.15, tone(dark, 1.1));
@@ -243,7 +438,7 @@ pub fn barn(k: &mut Kit, a: f32, b: f32, high: f32, col: [f32; 3], seed: i32, lo
     let door = [gap(a, 2.0 * a - 1.5, 0.03, high - 0.5, 0.0)];
     let h = House { a, b, base: 0.4, eaves: high, ridge: high + a * 0.42, over: (0.9, 1.0), wall: (Mat::Wood, col), stone: (Mat::Stone, [0.5, 0.5, 0.5]), roof: (Mat::Shingle, [0.3; 3]), wood: tone(col, 0.85), shutter: None, logs: false, open: true, gaps: [&door, &[], &door, &[]], seed };
     house(k, &h, low);
-    cap(k, &h, 0.42);
+    cap(k, &h, 0.42, None, true);
 }
 
 /// Church with a tower to z, its spire under snow.
@@ -253,7 +448,7 @@ pub fn church(k: &mut Kit, low: f32) {
     let g = [w(2.6), w(6.0), w(9.4), w(12.8)];
     let h = House { a: 4.6, b: 7.8, base: 0.5, eaves: 6.2, ridge: 11.0, over: (0.5, 0.35), wall: (Mat::Plaster, white), stone: (Mat::Stone, [0.5, 0.51, 0.53]), roof: (Mat::Shingle, [0.30, 0.31, 0.325]), wood: DARK, shutter: None, logs: false, open: false, gaps: [&[], &g, &[], &g], seed: 3 };
     house(k, &h, low);
-    cap(k, &h, 0.30);
+    cap(k, &h, 0.30, None, false);
     k.within(by(0.0, 0.0, 10.2), |k| {
         k.paint(Mat::Plaster, white);
         let bell = [gap(2.2, 1.7, 14.2, 3.0, 0.8)];
@@ -1254,7 +1449,7 @@ pub fn kiosk(k: &mut Kit, col: [f32; 3], seed: i32) {
     let front = [gap(1.6, 1.8, 1.05, 1.15, 0.0)];
     let h = House { a: 1.6, b: 1.6, base: 0.2, eaves: 2.6, ridge: 3.2, over: (0.6, 0.7), wall: (Mat::Plank, col), stone: (Mat::Stone, [0.5; 3]), roof: (Mat::Shingle, [0.3; 3]), wood: tone(col, 0.8), shutter: None, logs: true, open: false, gaps: [&front, &[], &[], &[]], seed };
     house(k, &h, -0.8);
-    cap(k, &h, 0.35);
+    cap(k, &h, 0.35, None, false);
     k.paint(Mat::Wood, tone(col, 1.1));
     for x in [3.2f32, 6.4] {
         k.block(v3(x - 0.06, -0.4, -0.3), v3(x + 0.06, 1.1, -0.18), 0.01);
