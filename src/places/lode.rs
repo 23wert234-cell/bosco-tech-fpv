@@ -9,8 +9,8 @@ use crate::look::cement::{self as c, Storeys};
 use crate::look::iron::{self, Hall, Side};
 use crate::look::kit::{v3, Kind, Kit, Mat as M};
 use crate::look::mine::{self as h, tone};
-use crate::look::parts::{self, dice, tree};
-use crate::look::{Ground, Scene, GRASS, GRAVEL, LODES};
+use crate::look::parts::{self, dice, fir, tree};
+use crate::look::{Ground, Scene, GRASS, GRAVEL, LODES, CLIFF};
 #[cfg(target_arch = "wasm32")]
 use crate::platform::std;
 use std::f32::consts::FRAC_PI_2;
@@ -125,16 +125,41 @@ fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| mix(a[i], b[i], t.clamp(0.0, 1.0)))
 }
 
+/// Bare ground, red gravel; grass only where the picture is green, and in thin
+/// patches else.
+fn soil(c: [f32; 3], steep: f32, p: Vec2) -> (u8, f32) {
+    let n = |a: f32, k: f32| noise2(p.x / a, p.y / a, k);
+    let green = smooth(-16.0, 10.0, c[1] - c[0] + 13.0 * n(15.0, 71.0) + 9.0 * n(3.3, 72.0));
+    if steep > 1.42 || steep > 1.24 && green < 0.5 {
+        (CLIFF, 1.0)
+    } else if green > 0.5 {
+        (GRASS, 0.35 + 0.6 * smooth(0.5, 1.0, green))
+    } else {
+        (GRAVEL, 0.08 + 0.80 * smooth(-0.35, 0.45, n(5.0, 73.0) + 0.5 * n(1.3, 74.0)))
+    }
+}
+
+/// Where the shovel worked, and along the rails: churned, no grass.
+fn churned(p: Vec2) -> Option<Own> {
+    let n = |a: f32, k: f32| noise2(p.x / a, p.y / a, k);
+    let d = (off_line(&[vec2(SHOVEL.0 - 8.0, SHOVEL.1 - 14.0), vec2(SHOVEL.0, SHOVEL.1), vec2(SHOVEL.0 + 18.0, SHOVEL.1)], p) - 11.0).min(off_line(&[vec2(JETTY.0, 24.0), vec2(JETTY.0, JETTY.1)], p) - 2.6) + 4.0 * n(7.0, 75.0) + 1.5 * n(1.7, 76.0);
+    if d > 0.0 {
+        return None;
+    }
+    let col = blend([134.0, 88.0, 70.0], [104.0, 66.0, 53.0], 0.5 + 0.9 * n(4.0, 77.0) + 0.4 * n(1.1, 78.0));
+    Some(Own { kind: GRAVEL, share: 0.10 + 0.8 * smooth(-0.3, 0.4, n(2.4, 79.0)), col, much: smooth(0.0, -3.0, d), short: true })
+}
+
 fn own(p: Vec2) -> Option<Own> {
     let q = uw(p);
     if yard(q) > 9.0 {
-        return None;
+        return churned(p);
     }
     let n = |a: f32, k: f32| noise2(p.x / a, p.y / a, k);
     let rough = 0.6 * n(1.8, 31.0) + 0.3 * n(0.6, 32.0);
     let side = yard(q) + 2.2 * rough + 4.0 * n(9.0, 36.0);
     if side > 2.0 {
-        return None;
+        return churned(p);
     }
     let much = smooth(2.0, -4.0, side);
     // ore, clay and grey rock by turns, all of it red with dust
@@ -185,6 +210,7 @@ fn spec() -> Spec {
             // the bank with the rails to the trestle
             Flat { x: jx, z: jz - 38.0, yaw: 0.0, a: 2.4, b: 38.4, y: JETTY.3 - 0.33, rim: 7.0, worn: 0.0 },
             Flat { x: SHOVEL.0 + 4.0, z: SHOVEL.1, yaw: 0.0, a: 14.0, b: 7.0, y: 36.2, rim: 9.0, worn: 0.0 },
+            Flat { x: SHOVEL.0 - 3.0, z: SHOVEL.1 - 16.0, yaw: 0.5, a: 6.5, b: 4.0, y: 36.2, rim: 7.0, worn: 0.0 },
             flat((PAD.0 - 4.0, PAD.1), 9.0, 6.0, FLAT, 8.0),
         ],
         // the haul road over the flat, one to the shovel
@@ -193,14 +219,14 @@ fn spec() -> Spec {
             way(vec![at(18.0, -76.0), vec2(-100.0, -190.0), vec2(20.0, -218.0), vec2(80.0, -214.0), vec2(180.0, -190.0), vec2(300.0, -265.0), vec2(470.0, -430.0)], 3.2),
             way(vec![at(-62.0, 72.0), vec2(-176.0, 40.0), vec2(-172.0, 90.0), vec2(-152.0, 116.0)], 3.0),
         ],
-        crags: 0.0,
-        crag_at: |_| 0.0,
+        crags: 0.75,
+        crag_at: |_| 1.0,
         treads: 0.0,
         pools: PUDDLES.iter().map(|(u, w, a, b)| { let p = at(*u, *w); [p.x, p.y, *a, *b, -TURN] }).collect(),
         rubble: vec![[SHOVEL.0 + 14.0, SHOVEL.1, 12.0], { let p = at(HEAP.0, HEAP.1); [p.x, p.y, 26.0] }, { let p = at(BINS.0, BINS.1); [p.x, p.y, 16.0] }],
         clear: std::iter::once([p.x, p.y, 14.0]).chain((0..14).map(|i| [jx, 26.0 + 12.0 * i as f32, 9.0])).chain([[SHOVEL.0, SHOVEL.1, 17.0], [SHOVEL.0 + 14.0, SHOVEL.1, 12.0]]).collect(),
         stones: (0.12, [0.50, 0.35, 0.29]),
-        kind: meadow,
+        kind: soil,
         own,
         dig,
         cap,
@@ -240,6 +266,9 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 k.thing("headframe", Kind::Stands, &["rope", "belt"]);
                 put(&mut k, SHAFT, FLAT, 0.0);
                 h::headframe(&mut k);
+                // hopper: the skip tipped into it, the belt starts below
+                k.paint(M::Sheet, [0.30, 0.20, 0.16]);
+                k.block(v3(-6.7, 10.9, -2.0), v3(-4.2, 13.6, 0.0), 0.04);
                 // the shaft was capped
                 k.paint(M::Concrete, [0.52, 0.45, 0.40]);
                 k.block(v3(0.0, -0.4, -1.9), v3(3.5, 0.12, 1.9), 0.05);
@@ -253,6 +282,11 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 k.thing("winder", Kind::Stands, &["rope"]);
                 put(&mut k, WIND, FLAT, 0.0);
                 iron::hall(&mut k, &WINDER);
+                // a box of sheets where the ropes go in
+                k.thing("hatch", Kind::Held, &["rope", "winder"]);
+                put(&mut k, WIND, FLAT, 0.0);
+                k.paint(M::Sheet, [0.30, 0.20, 0.16]);
+                k.block(v3(-1.75, 5.6, -12.35), v3(1.75, 8.9, -11.0), 0.03);
                 k.thing("drum", Kind::Stands, &["rope"]);
                 put(&mut k, (WIND.0, WIND.1 - 6.0), FLAT, 0.0);
                 h::drum(&mut k);
@@ -291,24 +325,24 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 k.place(v3(x, y, z), 0.0);
                 h::trestle(&mut k, l, &|a, b| g.at(x + a, z + b) - y);
                 for (i, dz) in [18.0f32, 21.4, 24.8, 62.0].into_iter().enumerate() {
-                    k.thing(format!("tub {i}"), Kind::Stands, &["trestle"]);
+                    k.thing(format!("tub {i}"), Kind::Held, &["trestle"]);
                     k.place(v3(x, y + 0.05, z + dz), FRAC_PI_2);
                     h::tub(&mut k, i % 2 == 0, i as i32);
                 }
             }
             8 => {
                 for (i, (a, b)) in BELTS.into_iter().enumerate() {
-                    k.thing(format!("belt {i}"), Kind::Stands, &["headframe", "crusher", "heap", "bins"]);
+                    k.thing(format!("belt {i}"), if i < 2 { Kind::Stands } else { Kind::Held }, &["headframe", "crusher", "heap", "bins"]);
                     k.place(Vec3::ZERO, 0.0);
                     let (p, q) = (v(a.0, a.1, FLAT + a.2), v(b.0, b.1, FLAT + b.2));
                     parts::belt(&mut k, p, q, 1.0, h::OXIDE, i < 2, i == 1);
-                    for t in [&[0.5f32][..], &[0.42], &[0.03, 0.97]][i] {
+                    for t in [&[0.5f32][..], &[0.42], &[0.0658, 0.5395, 0.855]][i] {
                         let m = p.lerp(q, *t) - Vec3::Y * 0.9;
                         if i < 2 {
                             parts::trestle(&mut k, m, q - p, 1.5, 1.6, &|x, z| g.at(x, z), h::OXIDE);
                         } else {
                             // on the walls of the bins
-                            parts::trestle(&mut k, m, q - p, 1.5, 0.0, &|_, _| FLAT + 9.6, h::OXIDE);
+                            parts::trestle(&mut k, m, q - p, 1.5, 0.0, &|_, _| FLAT + 9.9, h::OXIDE);
                         }
                     }
                 }
@@ -321,7 +355,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 let (x, z, _, y) = JETTY;
                 parts::track(&mut k, &[v3(x, y + 0.02, z - 74.0), v3(x, y + 0.02, z - 38.0), v3(x, y + 0.02, z - 0.3)]);
                 for (i, u) in [-26.0f32, -39.6].into_iter().enumerate() {
-                    k.thing(format!("wagon {i}"), Kind::Stands, &["rails"]);
+                    k.thing(format!("wagon {i}"), Kind::Held, &["rails"]);
                     let p = v(u, BINS.1, FLAT + 0.2);
                     parts::wagon(&mut k, p, TURN, tone(h::OXIDE, 0.9 + 0.2 * i as f32), 0.4 * i as f32);
                 }
@@ -333,7 +367,14 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 k.thing("lorry", Kind::Stands, &[]);
                 let p = vec2(SHOVEL.0 - 3.0, SHOVEL.1 - 16.0);
                 k.place(v3(p.x, g.at(p.x, p.y), p.y), 0.5);
+                let from = k.v.len();
                 k.twice(|k| parts::dumper(k, false));
+                // years in the sun: the yellow went dull and brown
+                for v in k.v[from..].iter_mut().filter(|v| v.color[0] > 90 && v.color[2] < v.color[0] / 2) {
+                    let t = 0.42 + 0.30 * noise2(v.position.y * 0.9 + v.position.x * 0.4, v.position.z * 0.5, 71.0);
+                    let c = [v.color[0] as f32 * (0.52 + 0.3 * t), v.color[1] as f32 * (0.36 + 0.42 * t), v.color[2] as f32 * 0.9 + 14.0];
+                    (v.color[0], v.color[1], v.color[2]) = (c[0] as u8, c[1] as u8, c[2] as u8);
+                }
                 for (i, (u, w, what, yaw)) in SCRAP.into_iter().enumerate() {
                     k.thing(format!("scrap {i}"), Kind::Stands, &[]);
                     let p = at(u, w);
@@ -449,13 +490,31 @@ fn pioneers(k: &mut Kit, g: &Ground) {
         if lane(q) || rails(q, p) < 1.2 || d(3) > smooth(0.42, 0.85, grove) * 0.7 {
             continue;
         }
-        let h = 0.9 + 8.0 * d(4).powi(2) * smooth(0.45, 0.95, grove);
+        let h = 0.6 + 12.5 * d(4).powf(1.7) * smooth(0.40, 0.90, grove);
         let foot = v3(p.x, g.at(p.x, p.y), p.y);
         if (q - vec2(PAD.0, PAD.1)).length() < 15.0 || done.iter().any(|o| o.distance(p) < 1.2 + 0.28 * h) || g.slope(p.x, p.y).y < 0.72 || !free(&full, foot, 0.35 + h * 0.16, h) {
             continue;
         }
         done.push(p);
-        tree(k, foot, h, 9000 + i, false);
+        if d(5) < 0.22 && h > 1.4 { fir(k, foot, h * 0.9, 9000 + i, false) } else { tree(k, foot, h, 9000 + i, false) }
+    }
+    // scrub on the flat around the works, away from where one races
+    let (jx, jz, l, _) = JETTY;
+    let routes = [vec![vec2(-112.0, 40.0), vec2(-116.0, 130.0), vec2(-104.0, 175.0)], vec![vec2(-66.0, 26.0), vec2(-50.0, 130.0), vec2(-30.0, 170.0)], vec![vec2(-118.0, 40.0), vec2(-152.0, 40.0), vec2(-168.0, 80.0), vec2(-164.0, 114.0), vec2(-154.0, 140.0), vec2(-130.0, 146.0), vec2(-108.0, 134.0), vec2(-102.0, 106.0), vec2(-116.0, 70.0)], vec![vec2(jx, jz - 80.0), vec2(jx, jz + l)]];
+    for i in 0..9000 {
+        let d = |c: i32| dice(i, 500 + c);
+        let p = vec2(mix(-350.0, 75.0, d(1)), mix(-250.0, 190.0, d(2)));
+        let grove = 0.5 + 0.5 * noise2(p.x / 29.0, p.y / 29.0, 64.0) + 0.3 * noise2(p.x / 8.0, p.y / 8.0, 65.0);
+        if yard(uw(p)) < 14.0 || d(3) > 0.04 + 0.8 * smooth(0.55, 0.95, grove) || routes.iter().any(|l| off_line(l, p) < 8.0) {
+            continue;
+        }
+        let h = 0.5 + 9.0 * d(4).powi(3);
+        let foot = v3(p.x, g.at(p.x, p.y), p.y);
+        if foot.y < 1.0 || g.slope(p.x, p.y).y < 0.72 || done.iter().any(|o| o.distance(p) < 1.4 + 0.3 * h) || !free(&full, foot, 0.6 + h * 0.2, h) {
+            continue;
+        }
+        done.push(p);
+        if d(5) < 0.3 && h > 1.4 { fir(k, foot, h, 24000 + i, false) } else { tree(k, foot, h, 24000 + i, false) }
     }
     for i in 0..9000 {
         let d = |c: i32| dice(i, 400 + c);

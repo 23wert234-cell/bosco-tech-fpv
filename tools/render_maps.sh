@@ -28,7 +28,7 @@ view() {
     ChinaRace) echo "0 70,30,-60,-40,3,30" ;;
     IronMine) echo "1 -70,30,-70,0,8,10" ;;
     SpecialBeef) echo "0 110,40,-110,0,5,0" ;;
-    Fjordland) echo "1 -60,80,160,20,0,-80" ;;
+    Fjordland) echo "1 0,30,70,0,8,-60" ;;
     BlockWorld) echo "1 110,40,-110,0,5,0" ;;
     # with a = in front: map coordinates instead
     Landwasser) echo "1 =-95,98,95,12,78,-4" ;;

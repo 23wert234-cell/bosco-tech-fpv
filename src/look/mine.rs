@@ -16,7 +16,7 @@ const DARK: [f32; 3] = [0.24, 0.21, 0.20];
 const CEMENT: [f32; 3] = [0.54, 0.49, 0.45];
 const TIMBER: [f32; 3] = [0.40, 0.35, 0.31];
 /// Crushed ore.
-pub const ORE: [f32; 3] = [0.52, 0.33, 0.27];
+pub const ORE: [f32; 3] = [0.31, 0.185, 0.15];
 
 pub fn tone(c: [f32; 3], t: f32) -> [f32; 3] {
     c.map(|c| c * t)
@@ -90,7 +90,7 @@ pub fn headframe(k: &mut Kit) {
             k.rail(&[v3(-0.62, y + 0.24, -e), v3(-0.62, y + 0.24, e)]);
         }
         let y0 = storeys[l - 1] + if l > 1 { 0.24 } else { 0.0 };
-        k.ladder(v3(-a + 0.9, y0, if l % 2 == 0 { -a + 0.55 } else { a - 0.95 }), y - y0);
+        k.ladder(v3(-a + 0.9, y0, if l % 2 == 0 { -a + 0.55 } else { a - 1.05 }), y - y0);
     }
     // rails for the cage
     steel(k, DARK, 0.7);
@@ -192,7 +192,7 @@ fn heap_at(x: f32, z: f32) -> f32 {
     let n = |a: f32, k: f32| crate::places::noise2(x / a, z / a, k);
     // (rounded ridge, and runs where it slid)
     let r = (d * d + 1.2).sqrt() - 0.3;
-    HEAP.1 - HEAP.2 * r + 0.34 * n(4.1, 201.0) + 0.16 * n(1.4, 202.0) + 0.5 * n(9.0, 203.0)
+    HEAP.1 - HEAP.2 * r + 0.40 * n(4.1, 201.0) + 0.26 * n(1.5, 202.0) + 0.7 * n(9.0, 203.0) - 0.75 * (1.0 - 2.4 * crate::places::noise2(z / 2.6 + 0.4 * n(5.0, 205.0), x.signum() * 3.0 + d / 19.0, 204.0).abs()).max(0.0) * (d / 5.0).min(1.0)
 }
 
 /// Ore in a long heap; `ground` lies at 0, the tunnel stays free below it.
@@ -200,6 +200,7 @@ pub fn heap(k: &mut Kit) {
     let (w, h, t, _) = TUNNEL;
     let (side, roof) = (w + t * 0.5, h + t * 0.5);
     k.paint(Mat::Gravel, ORE);
+    let from = k.v.len();
     let grid = |k: &mut Kit, xs: &[f32], zs: &[f32], at: &dyn Fn(f32, f32) -> Vec3| {
         for x in xs.windows(2) {
             for z in zs.windows(2) {
@@ -230,6 +231,28 @@ pub fn heap(k: &mut Kit) {
         let (c, d) = (at(1.0, z[1]), at(0.0, z[1]));
         k.quad([a, b, c, d]);
     }
+    // (by its slope the picture would jump from piece to piece: laid on from above)
+    for v in &mut k.v[from..] {
+        v.uv = vec2(v.position.x, v.position.z * 1.1);
+        let t = 0.86 + 0.34 * crate::places::noise2(v.position.x / 2.3, v.position.z / 2.3, 206.0) + 0.25 * crate::places::noise2(v.position.x / 6.7, v.position.z / 6.7, 207.0);
+        for c in 0..3 {
+            v.color[c] = (v.color[c] as f32 * t) as u8;
+        }
+    }
+    // the coarse pieces rolled down the furthest
+    for i in 0..620 {
+        let q = |c: i32| dice(i, 240 + c);
+        let d = 1.0 + 15.0 * q(1).powf(0.6);
+        let a = q(2) * TAU;
+        let p = vec2(a.cos() * d, a.sin() * d + (a.sin()).signum() * HEAP.0 * q(3));
+        let y = heap_at(p.x, p.y);
+        if y < -0.1 || p.y.abs() < side + 0.9 && y < roof + 0.8 {
+            continue;
+        }
+        let size = 0.12 + 0.75 * q(4).powi(4) * (d / 12.0).min(1.0) + 0.1 * q(5);
+        super::parts::stone(k, v3(p.x, y - 0.02, p.y), size, 6000 + i, tone([0.27, 0.165, 0.135], 0.7 + 0.7 * q(6)));
+    }
+    (k.lod, k.solid) = (0, true);
 }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
@@ -530,7 +553,7 @@ pub fn shovel(k: &mut Kit, turn: f32) {
         });
     }
     steel(k, tone(paint, 0.7), 0.65);
-    k.block(v3(-2.2, 0.75, -1.9), v3(2.2, 1.55, 1.9), 0.08);
+    k.block(v3(-2.14, 0.75, -1.9), v3(2.14, 1.55, 1.9), 0.08);
     k.lathe(v3(0.0, 1.5, 0.0), Vec3::Y, &[(0.0, 0.0), (1.9, 0.0), (1.9, 0.42), (0.0, 0.42)], 28);
     k.within(Affine3A::from_rotation_y(turn), |k| {
         steel(k, paint, 0.6);
