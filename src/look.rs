@@ -949,7 +949,7 @@ fn ground(s: &Scene, low: bool, only: Option<&(dyn Fn(usize, usize) -> bool + Sy
                 for i in 0..=side {
                     let k = g.kind[(bj * side + j) * (g.n + 1) + bi * side + i];
                     // (soil under a meadow is hardly seen, in the middle of a road it is)
-                    share[k.0 as usize] += k.1 as u32 * if k.0 == CLIFF { 3 } else if k.0 == ASPHALT && s.style.painted { 25 } else { 1 };
+                    share[k.0 as usize] += k.1 as u32 * if k.0 == CLIFF { 3 } else if k.0 == ASPHALT && s.style.painted { 25 } else if k.0 == ASPHALT && s.style.pairs[2].0 == "blocks" { 3 } else { 1 };
                 }
             }
             // (a few steep spots don't make it rock, and where there is nothing

@@ -642,7 +642,8 @@ impl Tris {
             let t = self.corners(i);
             let q = closest_on_triangle(p, t);
             let d = p.distance(q);
-            if d > far {
+            // (a triangle without area has no distance, and would hide all others)
+            if !(d <= far) {
                 return;
             }
             let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();

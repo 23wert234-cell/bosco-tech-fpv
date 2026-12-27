@@ -417,6 +417,45 @@ airspace lie over it.
 - It took the place of an older map under the same name and number. Records and
   ghosts of the two are kept apart.
 
+## ChinaRace
+
+![ChinaRace](worlds/chinarace.jpg)
+
+1 x 1 km of a canal town, a lake and rice fields between steep cones of limestone.
+**The ground is not in China:** no survey of such country there is open to all, so it
+is a valley among the mogotes, the limestone cones of northern Puerto Rico, made by
+the same kind of weathering. The game does not say which one; no park and no
+special airspace lie over it. No such town stands there or, as it is built here,
+anywhere else.
+
+- From data (USGS, public domain): relief (3DEP, 1 m) and colour of the ground (NAIP,
+  0.6 m); `tools/look_fetch_us.py`, `tools/look_land.py`. Copernicus GLO-30 further
+  off. Changed: the cones are drawn out upwards, 1.85 times as high over the floor of
+  the valley (`tools/look_cones.py`), and trees stand where the picture shows woods,
+  smaller and sparser on steep rock.
+- Made up: town, canal, lake, garden and pagoda (`src/look/lotus.rs`,
+  `src/places/karst.rs`), in the manner of old canal towns south of the lower
+  Yangtze: white plaster under grey tiles, stepped gables, shop fronts of boards, a
+  roofed walk along the quay, three humped bridges, a roofed bridge of timber, a market
+  square with its gate and hall, a walled garden with round openings, a pavilion in the
+  lake, a pagoda of seven storeys. It is no likeness of a certain town or temple, and
+  carries no writing.
+- Measured like the real thing: lanes, storeys and bays of the houses, steps, roofs
+  that curl up at the corners, boats of 6 to 9 m.
+- What time did: damp and moss at the foot of the walls, patches of plaster that came
+  off, puddles between the slabs, weeds along the walls, lotus in still water.
+- Simplified: boats and lanterns hang and lie still; bamboo does not grow out of
+  single canes further off.
+- Courses: 16, below the bridges (Under The Arches, Three Arches, Over And Under),
+  through the roofed bridge (Gallery Gallop), hall and gate of the market (Hall Of Red
+  Posts, Close Of Market), the walk along the quay (Arcade Dash, Lantern Lane), the back
+  lanes (Back Lane Blues), the garden (Three Moons, Garden Visit, Lake And Moons), the
+  pavilion (Pavilion Private), the ground floor of the pagoda (Through The Pagoda, Pagoda
+  Spiral) and over the fields (Paddy Patrol).
+  The demo pilot flies them all in the test `new_maps_can_be_flown`.
+- It took the place of an older map under the same name and number. Records and
+  ghosts of the two are kept apart.
+
 ## OderTwins: Vogelsang power station, Germany
 
 ![OderTwins](worlds/odertwins.jpg)
@@ -682,9 +721,9 @@ used; the names of the places come from public news of the game they were in.
 | BD TOPO, IGN | houses and waters of Paris; houses, streets, bridges and rails of San Carlo | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | BD ORTHO, IGN | colour of the ground of San Carlo and Forges | Licence Ouverte / Etalab 2.0 | IGN – BD ORTHO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley, Alpine Ride, Stadium, San Carlo, Desert Lost Temple, Winter Mood, Forges, CementFactory, MegaBando and IronMine | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
-| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees, poles and the corner shop of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs; relief of Desert Lost Temple, CementFactory, MegaBando and IronMine | public domain | Data courtesy of the U.S. Geological Survey |
-| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs; colour of the ground of Desert Lost Temple, CementFactory, MegaBando and IronMine, trees of the latter three | public domain | Data courtesy of the U.S. Geological Survey; USDA |
+| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley, Alpine Ride, Stadium, San Carlo, Desert Lost Temple, Winter Mood, Forges, CementFactory, MegaBando, IronMine and ChinaRace | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees, poles and the corner shop of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs; relief of Desert Lost Temple, CementFactory, MegaBando, IronMine and ChinaRace | public domain | Data courtesy of the U.S. Geological Survey |
+| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs; colour of the ground of Desert Lost Temple, CementFactory, MegaBando, IronMine and ChinaRace, trees of the latter four | public domain | Data courtesy of the U.S. Geological Survey; USDA |
 | TIGER/Line, U.S. Census Bureau | course of the streets of Santa Monica and Palos Verdes Cliffs | public domain | U.S. Census Bureau, TIGER/Line |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 

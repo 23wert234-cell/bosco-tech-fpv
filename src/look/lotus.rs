@@ -666,6 +666,10 @@ pub fn pagoda(k: &mut Kit, low: f32) {
                 let g = if i == 0 && door { Some(gap(len * 0.5, wide, -1.0, 5.35, 1.4)) } else if i == 0 { None } else if door { Some(gap(len * 0.5, wide, 0.12, 2.35, 0.5)) } else { Some(gap(len * 0.5, wide, 0.95, 1.2, 0.0)) };
                 k.paint(Mat::Plaster, brick);
                 house::wall(k, Wall { len, thick: 0.42, gaps: g.as_slice(), broken: 0.0, round: 0.0 }, &|_| 0.0, &|_| h - 0.2);
+                if i > 0 {
+                    // closed from below, in the boards
+                    k.quad([v3(0.0, -0.05, -0.42), v3(len, -0.05, -0.42), v3(len, -0.05, 0.0), v3(0.0, -0.05, 0.0)]);
+                }
                 if let Some(g) = g.filter(|_| i > 0) {
                     lattice(k, &g, RED, door, i as i32 * 8 + s);
                 }
@@ -737,7 +741,7 @@ pub fn gallery(k: &mut Kit, l: f32, piers: &[f32], low: f32) {
     }
     k.paint(Mat::Plank, tone(TIMBER, 1.5));
     k.within(turn(FRAC_PI_2), |k| k.block(v3(-w - 0.25, -0.28, -l * 0.5), v3(w + 0.25, 0.0, l * 0.5), 0.0));
-    let h = 3.95;
+    let h = 4.5;
     for i in 0..=n {
         for s in [-1.0f32, 1.0] {
             k.paint(Mat::Wood, tone(TIMBER, 1.2));
@@ -979,7 +983,7 @@ pub fn hall(k: &mut Kit, low: f32) {
 /// A roof on posts along a quay, along x from 0 to `l`, its middle at z = 0:
 /// 5 m between the posts, 3.6 m high.
 pub fn arcade(k: &mut Kit, l: f32) {
-    let (w, h) = (2.68, 3.6);
+    let (w, h) = (2.85, 4.25);
     let n = (l / 3.4).round() as usize;
     for i in 0..=n {
         let x = 0.2 + (l - 0.4) * i as f32 / n as f32;

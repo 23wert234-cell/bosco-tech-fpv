@@ -31,9 +31,9 @@ const DECK: f32 = 4.4;
 /// How wide the quays are, to the west and to the east; houses behind them, a lane.
 const FRONT: [f32; 2] = [6.2, 4.7];
 const DEEP: f32 = 9.0;
-const LANE: f32 = 6.0;
+const LANE: f32 = 7.6;
 /// The roof over the western quay: from, to.
-const ARCADE: (f32, f32) = (27.5, 50.5);
+const ARCADE: (f32, f32) = (33.0, 48.6);
 
 const LAKE: (f32, f32, f32, f32) = (134.0, 54.0, 50.0, 42.0);
 const PAD: (f32, f32) = (6.0, -127.0);
@@ -55,7 +55,7 @@ const PADDIES: [(f32, f32, f32, f32, f32, bool); 13] = [
     (-13.0, -166.0, 16.0, 10.0, 0.25, true), (22.0, -167.0, 16.5, 11.0, 0.25, false), (58.0, -168.0, 17.0, 11.0, 0.3, true),
 ];
 /// Farm houses: place, turn, width, depth, floors.
-const FARMS: [(f32, f32, f32, f32, f32, u8); 4] = [(-73.0, 47.0, 1.45, 9.0, 7.4, 1), (-74.5, 70.0, 1.62, 8.0, 7.0, 2), (-8.0, 118.0, -1.2, 9.4, 7.6, 1), (150.0, 118.0, 0.35, 9.0, 7.6, 2)];
+const FARMS: [(f32, f32, f32, f32, f32, u8); 4] = [(-73.0, 47.0, 1.45, 9.0, 7.4, 1), (-74.5, 70.0, 1.62, 8.0, 7.0, 2), (-8.0, 118.0, -1.2, 9.4, 7.6, 1), (153.0, 139.0, 0.35, 9.0, 7.6, 2)];
 
 fn canal() -> &'static [Vec2] {
     static C: OnceLock<Vec<Vec2>> = OnceLock::new();
@@ -146,6 +146,16 @@ impl Lot {
     }
 }
 
+/// Does it stand in the lane between the rows?
+fn row_in_lane(lot: &Lot, side: usize) -> bool {
+    let mid = HALF_W + FRONT[side] + DEEP + LANE * 0.5;
+    let c = lot.corners(0.0);
+    (0..4).flat_map(|i| (0..6).map(move |j| (i, j as f32 / 6.0))).any(|(i, t)| {
+        let (s, o) = along(c[i].lerp(c[(i + 1) % 4], t));
+        s < 128.0 && (o > 0.0) == (side == 1) && (o.abs() - mid).abs() < LANE * 0.5 - 0.1
+    })
+}
+
 /// The houses: a row on each quay, another one behind the lane.
 fn lots() -> &'static [Lot] {
     static L: OnceLock<Vec<Lot>> = OnceLock::new();
@@ -161,24 +171,30 @@ fn lots() -> &'static [Lot] {
                 let d = |c: i32| dice(4000 + i, c);
                 // the seventh of its row stands open
                 let kind = if (row, side, n) == (0, 1, 3) || (row, side, n) == (1, 0, 5) { 2 } else if row == 0 && d(1) < 0.62 { 1 } else { 0 };
-                let w = if kind == 2 { 7.6 } else { 6.6 + 4.0 * d(2) };
+                let wish = if kind == 2 { 7.6 } else { 6.6 + 4.0 * d(2) };
                 let deep = if row == 0 { DEEP - 0.9 * d(3) } else { 7.0 + 1.5 * d(3) };
                 let from = HALF_W + FRONT[side] + [0.0, DEEP + LANE, DEEP + LANE + 13.0][row as usize];
-                let m = s + w * 0.5;
-                let (at, way) = on(m, sign * (from + deep * 0.5));
-                let to = vec2(way.y, -way.x) * -sign;
-                let lot = Lot { at, to, home: Home { w, d: deep, floors: if kind == 2 || d(4) < 0.42 { 1 } else { 2 }, kind, seed: 700 + i } };
-                // cross lanes run on from the bridges
-                let lane = BRIDGES.iter().any(|b| (b - m).abs() < w * 0.5 + 2.9);
-                let out = lot.corners(0.5).iter().any(|c| c.x < -3.0 || c.x > 93.0 || c.y > 14.0 || c.y < -99.0 || edge(*c) < FRONT[side] - 0.9 || shore(*c) < 6.0)
-                    || lot.off(vec2(GATE.0, GATE.1)) < 7.5
-                    || [0.0f32, 10.0, 21.0].iter().any(|o| lot.off(on(GALLERY, *o).0) < 5.5);
-                let shut = v.iter().any(|o| o.meets(&lot, 0.55));
-                if lane || out || shut {
+                // a narrower one where that has no room
+                let fit = [wish, 7.0, 5.7].into_iter().filter(|w| *w <= wish).find_map(|w| {
+                    let m = s + w * 0.5;
+                    let (at, way) = on(m, sign * (from + deep * 0.5));
+                    let to = vec2(way.y, -way.x) * -sign;
+                    let lot = Lot { at, to, home: Home { w, d: deep, floors: if kind == 2 || d(4) < 0.42 { 1 } else { 2 }, kind, seed: 700 + i } };
+                    // cross lanes run on from the bridges
+                    let lane = BRIDGES.iter().any(|b| (b - m).abs() < w * 0.5 + 2.9);
+                    let out = lot.corners(0.5).iter().any(|c| c.x < -3.0 || c.x > 93.0 || c.y > 14.0 || c.y < -99.0 || edge(*c) < FRONT[side] - 0.9 || shore(*c) < 6.0)
+                        // nor in the lanes where the canal bends
+                        || row_in_lane(&lot, side)
+                        || lot.off(vec2(GATE.0, GATE.1)) < 7.5
+                        || [0.0f32, 10.0, 21.0].iter().any(|o| lot.off(on(GALLERY, *o).0) < 5.5);
+                    let shut = v.iter().any(|o| o.meets(&lot, 0.55));
+                    (!(lane || out || shut)).then_some((lot, m, w))
+                });
+                let Some((lot, m, w)) = fit else {
                     s += 0.8;
                     n -= 1;
                     continue;
-                }
+                };
                 let yard = row > 0 && d(5) < [0.0, 0.10, 0.30][row as usize];
                 if !yard {
                     v.push(lot);
@@ -192,7 +208,7 @@ fn lots() -> &'static [Lot] {
 
 /// Metres outside of what is paved.
 fn paved(p: Vec2) -> f32 {
-    if p.y > 24.0 || p.x < -5.0 || p.x > 97.0 || p.y < -141.0 {
+    if p.y > 24.0 || p.x < -5.0 || p.x > 97.0 || p.y < -127.4 + 0.5 * noise2(p.x / 5.0, 0.5, 48.0) {
         return 99.0;
     }
     let (s, o) = along(p);
@@ -203,7 +219,7 @@ fn paved(p: Vec2) -> f32 {
         d = d.min(e - FRONT[side] - 0.4);
         if s < 128.0 {
             let mid = HALF_W + FRONT[side] + DEEP + LANE * 0.5;
-            d = d.min((o.abs() - mid).abs() - 2.3);
+            d = d.min((o.abs() - mid).abs() - 3.0);
         }
         d = d.min(BRIDGES.iter().map(|b| (s - b).abs() - 2.6).fold(99.0, f32::min).max(o.abs() - 27.0));
     }
@@ -318,6 +334,7 @@ fn own(p: Vec2) -> Option<Own> {
             let worn = smooth(-0.2, -1.6, d) * (0.55 + 0.5 * n(5.0, 41.0));
             let c = blend([128.0, 124.0, 110.0], [160.0, 154.0, 141.0], worn + 0.25 * n(1.6, 42.0));
             let c = blend(c, [98.0, 102.0, 74.0], 0.75 * smooth(0.12, 0.55, n(3.7, 43.0) + 0.4 * n(1.1, 44.0)) * (1.0 - 0.6 * worn));
+            // (the market ends in trodden earth)
             return make(ASPHALT, 0.72 + 0.35 * worn + 0.25 * n(2.2, 45.0), c, much, true);
         }
         let lush = 0.5 + 0.7 * n(8.0, 46.0) + 0.35 * n(2.1, 47.0) + 0.05 * d.min(6.0);
@@ -351,6 +368,8 @@ fn spec() -> Spec {
         flat(PAGODA.0, PAGODA.1, 0.0, 11.0, 11.0, PAGODA.2 - 0.8, 7.0),
         flat((GARDEN[0] + GARDEN[1]) * 0.5, (GARDEN[2] + GARDEN[3]) * 0.5, 0.0, (GARDEN[1] - GARDEN[0]) * 0.5 + 1.5, (GARDEN[3] - GARDEN[2]) * 0.5 + 1.5, GARDEN[4], 8.0),
     ];
+    // before the garden
+    flats.push(flat(74.0, MOONS, 0.0, 7.0, 4.0, GARDEN[4], 5.0));
     flats.extend(PADDIES.map(|f| flat(f.0, f.1, 0.0, f.2 + 0.9, f.3 + 0.9, f.4, 2.4)));
     flats.extend(FARMS.map(|f| flat(f.0, f.1, f.2, f.3 * 0.5 + 1.5, f.4 * 0.5 + 2.5, f32::NAN, 5.0)));
     let mut lakes = vec![[0.0, 20.0, -122.0, 62.0, 14.0], [0.0, 62.0, -4.0, 192.0, 106.0]];
@@ -527,9 +546,11 @@ fn lakeside(k: &mut Kit, g: &Ground) {
     for (i, w) in line.windows(2).enumerate() {
         let d = (w[1] - w[0]).normalize_or_zero();
         let (p, r) = (w[0], |c: i32| dice(i as i32, 900 + c));
-        k.place(v3(p.x, g.at(p.x, p.y), p.y), running(d) + 0.08 * (r(1) - 0.5));
+        // (no two that touch lie at the same height)
+        let up = (g.at(p.x, p.y) / 0.105).round() * 0.105 + 0.015 * (i % 7) as f32;
+        k.place(v3(p.x, up, p.y), running(d) + 0.08 * (r(1) - 0.5));
         k.paint(M::Stone, tone(l::STONE, 0.85 + 0.3 * r(2)));
-        k.block(v3(-0.29, -0.40 - 0.1 * r(5), -0.85 - 0.12 * r(3)), v3(0.29, 0.05 + 0.02 * (i % 4) as f32, 0.85 + 0.12 * r(4)), 0.02);
+        k.block(v3(-0.29, -0.40 - 0.1 * r(5), -0.85 - 0.12 * r(3)), v3(0.29, 0.04, 0.85 + 0.12 * r(4)), 0.02);
     }
 }
 
@@ -565,7 +586,7 @@ fn walled(k: &mut Kit) {
     }
 }
 
-const BOOTHS: [(f32, f32, f32); 11] = [(65.5, -133.4, 0.05), (39.0, -134.5, -0.08), (80.0, -101.5, 3.2), (3.0, -110.0, 1.5), (54.5, -133.0, 0.1), (60.0, -132.6, -0.1), (45.0, -134.0, 0.05), (24.0, -133.5, 0.15), (18.0, -134.0, -0.05), (57.5, -105.0, 3.0), (12.0, -115.0, 1.7)];
+const BOOTHS: [(f32, f32, f32); 11] = [(65.5, -133.4, 0.05), (39.0, -134.5, -0.08), (80.0, -101.5, 3.2), (3.0, -110.0, 1.5), (54.5, -133.0, 0.1), (60.0, -132.6, -0.1), (45.0, -134.0, 0.05), (24.0, -133.5, 0.15), (18.0, -134.0, -0.05), (57.5, -105.0, 3.0), (-1.5, -118.0, 1.6)];
 
 fn square(k: &mut Kit, g: &Ground) {
     k.thing("hall", Kind::Stands, &[]);
@@ -799,35 +820,38 @@ pub fn routes(g: &dyn Fn(f32, f32) -> f32) -> (Vec<super::route::Route>, f32, Op
     let (west, east) = (-(HALF_W + FRONT[0] + DEEP + LANE * 0.5), HALF_W + FRONT[1] + DEEP + LANE * 0.5);
     let gate = [m(GATE.0, GATE.1 - 1.0, 2.7), c(18.0, west, 4.2)];
     let lane_w = [c(34.0, west, 4.4), c(56.0, west, 4.6), c(74.0, west, 4.6)];
-    let lane_e = [c(96.0, east, 4.6), c(74.0, east, 4.6), c(54.0, east, 4.6), c(34.0, east, 4.6), c(14.0, east, 4.6)];
-    let quay_w = [c(14.0, -8.3, 3.8), c(29.5, -8.35, 3.3), c(48.0, -8.35, 3.3), c(62.0, -8.3, 4.6)];
+    let lane_e = [a(82.5, -10.6, 5.0), a(71.0, -21.6, 5.0), c(74.0, east, 4.8), c(54.0, east, 4.8), c(34.0, east, 4.8), c(14.0, east, 4.8)];
+    let quay_w = [c(22.0, 0.0, 7.8), c(28.5, -5.0, 4.8), c(34.6, -8.35, 3.75), c(47.0, -8.35, 3.75), c(51.5, -4.0, 6.2), c(58.0, 0.0, 8.2)];
     let water = [c(3.0, 0.0, 2.4), c(22.0, 0.0, 2.1), c(40.0, 0.0, 2.3), c(56.0, 0.0, 2.2), c(71.0, 0.0, 2.3), c(84.0, 0.0, 2.1), c(98.0, 0.0, 2.3), c(116.0, 0.0, 2.2), c(130.0, 0.0, 1.9)];
-    let gal = [c(GALLERY, 25.0, 5.6), c(GALLERY, 12.0, DECK + 2.0), c(GALLERY, 0.0, DECK + 2.0), c(GALLERY, -12.0, DECK + 2.0), c(GALLERY, -24.0, DECK + 3.6)];
+    // (a little beside the ridge: right below it the sides of the roof can't be told)
+    let mid = GALLERY + 0.17;
+    let gal = [c(mid, 25.0, 5.6), c(mid, 12.0, DECK + 2.25), c(mid, -12.0, DECK + 2.25), a(68.5, 36.5, DECK + 5.4)];
     let hall = [m(56.0, HALL.1, 3.6), m(HALL.0 - 5.4, HALL.1, 3.0), m(HALL.0 + 5.4, HALL.1, 3.0), m(92.0, HALL.1, 3.8)];
     let y = GARDEN[4] + crate::look::lotus::MOON.1;
-    let moons = [a(70.0, MOONS + 0.5, y + 1.4), a(82.0, MOONS, y), a(94.0, MOONS, y + 0.1), a(106.0, MOONS, y), a(118.0, MOONS, y + 0.2), a(130.0, MOONS, y), a(143.0, MOONS + 1.0, y + 1.4)];
-    let island = [a(104.0, 51.0, 3.0), a(114.0, ISLAND.1, 2.9), a(124.0, ISLAND.1, 2.9), a(138.0, 60.0, 3.2)];
+    // (either side of the walls: a frame doesn't fit in a round opening)
+    let moons = [a(74.0, MOONS, y), a(94.0, MOONS, y), a(118.0, MOONS, y), a(142.0, MOONS, y + 0.2)];
+    let island = [a(104.0, 51.0, 3.0), a(110.3, ISLAND.1, 3.5), a(127.7, ISLAND.1, 3.5), a(138.0, 60.0, 3.2)];
     let (px, pz, py) = PAGODA;
-    let through = [a(px + 24.0, pz, py + 4.6), a(px + 7.4, pz, py + 2.3), a(px - 7.4, pz, py + 2.3), a(px - 22.0, pz, py + 4.6)];
-    let ring = |r: f32, from: f32, n: usize, y0: f32, y1: f32| (0..=n).map(|i| { let t = from + FRAC_PI_2 * i as f32; a(px + r * t.cos(), pz + r * t.sin(), mix(y0, y1, i as f32 / n as f32)) }).collect::<Vec<_>>();
+    let through = [a(px + 24.0, pz, py + 4.6), a(px + 9.6, pz, py + 2.5), a(px - 9.6, pz, py + 2.5), a(px - 22.0, pz, py + 4.6)];
+    let ring = |r: f32, from: f32, n: usize, y0: f32, y1: f32| (0..=n).map(|i| { let t = from - FRAC_PI_2 * i as f32; a(px + r * t.cos(), pz + r * t.sin(), mix(y0, y1, i as f32 / n as f32)) }).collect::<Vec<_>>();
     let square = [m(60.0, -104.0, 4.4), m(38.0, -100.0, 5.0), m(20.0, -112.0, 4.4)];
     let home = [c(104.0, west + 4.0, 9.0), c(84.0, west, 5.0), c(60.0, west, 4.6), c(36.0, west, 4.4), m(GATE.0, GATE.1 - 1.0, 2.7), m(GATE.0 - 1.0, -115.0, 3.8)];
     let list: Vec<(&str, Vec<Vec3>)> = vec![
-        ("LanternLane", run(&[&gate, &lane_w, &[c(84.0, -13.0, 5.4), c(84.0, 2.0, 7.4), c(88.0, 18.0, 5.0)], &lane_e[1..], &[m(56.0, -106.0, 4.4)], &[m(50.0, HALL.1, 4.0)], &hall[1..], &[m(92.0, -96.0, 5.0), c(24.0, east + 12.0, 9.0), c(22.0, 10.0, 6.0), c(20.0, -9.0, 4.4)], &quay_w[1..], &[c(74.0, -8.0, 4.4)]])),
-        ("LakeAndMoons", run(&[&[m(22.0, -122.0, 4.0), m(28.0, -112.0, 3.4)], &water, &island, &[a(152.0, 84.0, 5.0), a(154.0, 108.0, 8.6)], &back(&moons)[..], &[m(66.0, 100.0, 5.0), m(72.0, 74.0, 5.0)], &[c(GALLERY, -26.0, DECK + 4.0)], &back(&gal)[1..], &[m(92.0, -26.0, 5.0), c(70.0, east, 4.6), c(34.0, east, 4.6)], &square])),
-        ("UnderTheArches", run(&[&[m(22.0, -122.0, 4.0), m(28.0, -112.0, 3.4)], &water, &[a(100.0, 34.0, 3.4), a(92.0, 48.0, 5.0), m(76.0, 48.0, 5.0)], &back(&gal)[..], &back(&water[5..7])[..0], &[m(90.0, -14.0, 5.0), c(100.0, east, 4.8)], &lane_e[1..], &square])),
-        ("PagodaSpiral", run(&[&gate, &lane_w, &[m(14.0, -2.0, 9.0), a(4.0, 30.0, 16.0)], &ring(19.0, PI, 7, py + 1.0, py + 27.0), &[a(px + 34.0, pz + 14.0, py + 14.0), a(px + 40.0, pz + 2.0, py + 6.0)], &through[1..], &[a(-14.0, 62.0, 22.0), a(-4.0, 34.0, 15.0), m(12.0, 4.0, 8.0)], &home])),
+        ("LanternLane", run(&[&gate, &lane_w, &[c(84.0, west, 5.2), c(84.0, -12.0, 5.4), c(84.0, 2.0, 7.4), a(63.5, -29.0, 5.4)], &lane_e[2..], &[m(56.0, -106.0, 4.4)], &[m(50.0, HALL.1, 4.0)], &hall[1..], &[m(90.0, -103.0, 5.0), m(70.0, -101.5, 5.0), m(50.0, -101.0, 5.0), c(12.0, 1.0, 5.6)], &quay_w, &[c(74.0, 0.0, 4.4)]])),
+        ("LakeAndMoons", run(&[&[m(22.0, -122.0, 4.0), m(28.0, -112.0, 3.4)], &[water[0], water[1], water[3], water[5], water[7], water[8]], &island, &[a(152.0, 84.0, 5.0), a(158.0, 103.0, 8.6), a(151.0, 118.5, 8.4)], &back(&moons)[..], &[m(66.0, 100.0, 5.0), m(72.0, 74.0, 5.0)], &back(&gal), &[a(93.5, -8.0, 5.3)], &lane_e[..2]])),
+        ("UnderTheArches", run(&[&[m(22.0, -122.0, 4.0), m(28.0, -112.0, 3.4)], &water, &[a(103.0, 33.5, 2.5), a(97.0, 47.0, 4.6), m(76.0, 48.0, 5.0)], &back(&gal)[..], &[a(93.5, -8.0, 5.3)], &lane_e, &square])),
+        ("PagodaSpiral", run(&[&gate, &lane_w, &[m(14.0, -2.0, 9.0), a(1.0, 34.0, 18.0)], &ring(23.0, PI, 3, py + 2.0, py + 15.0), &[a(4.0, 48.0, py + 12.0), a(-9.0, 60.0, py + 8.0), a(2.0, pz, py + 4.6)], &back(&through)[1..], &[a(62.0, 56.0, 24.0), a(52.0, 28.0, 17.0), a(27.0, -2.0, 7.0)], &home[1..]])),
         ("ThreeMoons", run(&[&[c(20.0, west, 14.0), c(70.0, west, 18.0), a(20.0, 8.0, 22.0), a(52.0, 40.0, 22.0), a(66.0, 80.0, 14.0), a(62.0, 108.0, 9.4)], &moons])),
-        ("GalleryGallop", run(&[&[m(30.0, -124.0, 6.0), m(60.0, -100.0, 8.0), c(40.0, east, 5.0), c(70.0, east, 4.8), c(98.0, east, 5.0), m(94.0, -14.0, 5.0)], &gal])),
+        ("GalleryGallop", run(&[&[m(30.0, -124.0, 6.0), m(58.0, -103.0, 6.0)], &back(&lane_e)[..], &[a(94.0, -9.0, 5.4)], &gal])),
         ("ThroughThePagoda", run(&[&[c(20.0, west, 14.0), c(60.0, west, 16.0), a(14.0, -10.0, 20.0), a(50.0, 20.0, 28.0), a(64.0, 50.0, 33.0), a(62.0, 70.0, 33.0)], &through])),
         ("ThreeArches", run(&[&[m(22.0, -122.0, 4.0), m(28.0, -112.0, 3.4)], &water[..7]])),
-        ("ArcadeDash", run(&[&[m(20.0, -108.0, 4.0)], &quay_w, &[c(76.0, -8.2, 4.4), c(100.0, -8.0, 4.4)]])),
+        ("ArcadeDash", run(&[&[m(22.0, -114.0, 5.0), c(4.0, -2.0, 5.0)], &quay_w, &[c(74.0, 0.0, 4.4), c(84.0, 0.0, 8.0), c(100.0, 0.0, 4.4)]])),
         ("HallOfRedPosts", run(&[&[m(24.0, -124.0, 4.0), m(40.0, -126.0, 4.4)], &hall, &[m(92.0, -100.0, 5.0), m(80.0, -98.0, 5.0), m(60.0, -101.0, 4.6), m(40.0, -98.0, 5.0)]])),
-        ("PaddyPatrol", run(&[&[m(-8.0, -140.0, 5.0), m(-16.0, -162.0, 3.2), m(20.0, -168.0, 3.2), m(56.0, -168.0, 3.2), m(80.0, -152.0, 4.0), m(70.0, -136.0, 5.0), m(40.0, -130.0, 5.0), m(22.0, -128.0, 4.0)]])),
+        ("PaddyPatrol", run(&[&[m(-4.0, -111.0, 6.0), m(-13.0, -126.0, 5.6), m(-14.0, -148.0, 4.4), m(-4.0, -164.0, 3.4), m(20.0, -168.0, 3.2), m(56.0, -168.0, 3.2), m(80.0, -152.0, 4.0), m(70.0, -136.0, 5.0), m(40.0, -130.0, 5.0), m(22.0, -128.0, 4.0)]])),
         ("PavilionPrivate", run(&[&[c(20.0, east, 12.0), c(70.0, east, 14.0), a(98.0, -4.0, 14.0), a(104.0, 24.0, 6.0), a(98.0, 44.0, 3.4)], &island[1..], &[a(150.0, 74.0, 4.0), a(130.0, 84.0, 3.4), a(108.0, 80.0, 3.4)]])),
         ("OverAndUnder", run(&[&[m(22.0, -122.0, 4.0), m(28.0, -112.0, 3.4), c(3.0, 0.0, 2.4), c(22.0, 0.0, 2.1), c(40.0, 0.0, 6.4), c(56.0, 0.0, 8.2), c(72.0, 0.0, 4.0), c(84.0, 0.0, 2.1), c(98.0, 0.0, 2.3), c(114.0, 0.0, 6.0)]])),
-        ("BackLaneBlues", run(&[&gate, &lane_w, &[c(84.0, west, 4.8), c(100.0, -18.0, 7.0), c(112.0, 0.0, 7.0), c(104.0, 18.0, 6.0)], &lane_e[1..3]])),
-        ("GardenVisit", run(&[&[c(20.0, west, 14.0), c(70.0, west, 18.0), a(20.0, 8.0, 22.0), a(60.0, 34.0, 16.0), a(92.0, 62.0, 8.0), a(94.0, 92.0, 7.4), a(94.0, GARDEN[2], y), a(94.0, 116.0, y + 0.2), a(100.0, MOONS, y + 0.2), a(106.0, MOONS, y), a(118.0, MOONS, y + 0.2), a(130.0, MOONS, y), a(144.0, 122.0, y + 1.4)]])),
+        ("BackLaneBlues", run(&[&gate, &lane_w, &[c(84.0, west, 4.8), a(25.0, -3.0, 5.2), a(33.0, 11.0, 11.0), a(52.0, 6.0, 13.0), c(94.0, 1.0, 8.2), a(63.5, -29.0, 5.4)], &lane_e[2..5]])),
+        ("GardenVisit", run(&[&[c(20.0, west, 14.0), c(70.0, west, 18.0), a(20.0, 8.0, 22.0), a(60.0, 34.0, 18.0), a(110.0, 60.0, 11.0), a(152.0, 84.0, 9.0), a(158.0, 103.0, 8.8), a(151.0, 118.5, 8.4), a(139.0, MOONS, y + 0.1), a(118.0, MOONS, y), a(97.0, MOONS, y), a(94.0, 97.0, y), a(90.0, 76.0, 6.6)]])),
         ("CloseOfMarket", run(&[&[m(22.0, -127.0, 3.8), m(42.0, -128.5, 3.8), m(62.0, -122.0, 4.0), m(58.0, -110.0, 4.0), m(44.0, -95.0, 4.8), m(24.0, -103.0, 4.4), m(18.0, -116.0, 4.0), m(30.0, -127.0, 4.2)]])),
     ];
     (list, 13.0, None, "src/places/karst_courses.in")
@@ -859,7 +883,7 @@ pub fn probes() -> (Vec<(Vec3, Vec3)>, Vec<Vec3>) {
         (c(15.0, 0.0, 2.1), c(30.0, 0.0, 2.1)),
         (c(49.0, 0.0, 2.1), c(63.0, 0.0, 2.1)),
         (c(GALLERY, 15.0, DECK + 2.0), c(GALLERY, -15.0, DECK + 2.0)),
-        (c(29.0, -8.35, QUAY + 1.9), c(37.0, -8.35, QUAY + 1.9)),
+        (c(31.0, -8.35, QUAY + 2.2), c(37.0, -8.35, QUAY + 2.2)),
         (v3(HALL.0 - 9.0, QUAY + 3.0, HALL.1), v3(HALL.0 + 9.0, QUAY + 3.0, HALL.1)),
         (v3(GATE.0, QUAY + 2.6, GATE.1 - 5.0), v3(GATE.0, QUAY + 2.6, GATE.1 + 5.0)),
         (v3(78.0, y, MOONS), v3(134.0, y, MOONS)),

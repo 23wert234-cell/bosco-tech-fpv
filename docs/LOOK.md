@@ -3,7 +3,8 @@
 How remade maps are drawn: scanned materials, light worked out from the real
 shapes, things built in detail. Quarry Valley (`QuarryWorks`), Alpine Ride
 (`AlpineTarn`), Stadium (`ValleyStadium`), San Carlo (`CoveTown`), Desert Lost Temple
-(`WadiTemple`), Winter Mood (`FrostDam`), Forges (`OldForge`), CementFactory (`DryKiln`), MegaBando (`RidgeShell`) and IronMine (`RedLode`) are made this way; what they show and where that comes from is in
+(`WadiTemple`), Winter Mood (`FrostDam`), Forges (`OldForge`), CementFactory (`DryKiln`), MegaBando (`RidgeShell`),
+IronMine (`RedLode`) and ChinaRace (`KarstTown`) are made this way; what they show and where that comes from is in
 [PLACES.md](PLACES.md).
 
 - `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
@@ -100,7 +101,7 @@ not meant to be a likeness of the firm that runs it, and shows no names.
 | --- | --- | --- | --- |
 | swissALTI3D, swissSURFACE3D, SWISSIMAGE, swisstopo | relief, places and sizes of what stands there, trees, colour of the ground; the same for Alpine Ride and, with houses out of swissBUILDINGS3D 3.0, for Stadium | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo, data changed |
 | LiDAR HD, BD TOPO, BD ORTHO, IGN | relief, houses, retaining walls, streets, rails, trees and colour of the ground of San Carlo | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | ©IGN, data changed |
-| 3D Elevation Program and NAIP, U.S. Geological Survey / USDA | relief and colour of the ground of Desert Lost Temple, CementFactory, MegaBando and IronMine | public domain | Data courtesy of the U.S. Geological Survey; USDA; data changed |
+| 3D Elevation Program and NAIP, U.S. Geological Survey / USDA | relief and colour of the ground of Desert Lost Temple, CementFactory, MegaBando, IronMine and ChinaRace | public domain | Data courtesy of the U.S. Geological Survey; USDA; data changed |
 | Copernicus GLO-30 | the mountains around | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see [PLACES.md](PLACES.md) |
 
 Scans of [Poly Haven](https://polyhaven.com/license), changed:
@@ -111,7 +112,7 @@ Scans of [Poly Haven](https://polyhaven.com/license), changed:
 | streets | [Asphalt015](https://ambientcg.com/a/Asphalt015) of [ambientCG](https://docs.ambientcg.com/license/) | CC0 1.0 |
 | walls and steel | [concrete_wall_009](https://polyhaven.com/a/concrete_wall_009), [box_profile_metal_sheet](https://polyhaven.com/a/box_profile_metal_sheet), [rusty_metal_04](https://polyhaven.com/a/rusty_metal_04) | CC0 1.0 |
 | leaves, grass and weeds | [tree_small_02](https://polyhaven.com/a/tree_small_02), [island_tree_01](https://polyhaven.com/a/island_tree_01), [shrub_04](https://polyhaven.com/a/shrub_04), [shrub_03](https://polyhaven.com/a/shrub_03), [nettle_plant](https://polyhaven.com/a/nettle_plant), [weed_plant_02](https://polyhaven.com/a/weed_plant_02), [grass_medium_01](https://polyhaven.com/a/grass_medium_01), [grass_medium_02](https://polyhaven.com/a/grass_medium_02), [dandelion_01](https://polyhaven.com/a/dandelion_01) | CC0 1.0 |
-| masonry, wood, roofs, plaster | [old_stone_wall](https://polyhaven.com/a/old_stone_wall), [wood_planks_grey](https://polyhaven.com/a/wood_planks_grey), [roof_slates_02](https://polyhaven.com/a/roof_slates_02), [clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02), [white_plaster_rough_01](https://polyhaven.com/a/white_plaster_rough_01) | CC0 1.0 |
+| masonry, wood, roofs, plaster | [old_stone_wall](https://polyhaven.com/a/old_stone_wall), [wood_planks_grey](https://polyhaven.com/a/wood_planks_grey), [roof_slates_02](https://polyhaven.com/a/roof_slates_02), [clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02), [white_plaster_rough_01](https://polyhaven.com/a/white_plaster_rough_01); the grey tiles of ChinaRace are the clay ones (`tools/look_grey.py`) | CC0 1.0 |
 | desert: sand, stony ground, courses of stone, mud | [sand_03](https://polyhaven.com/a/sand_03), [gravelly_sand](https://polyhaven.com/a/gravelly_sand), [large_sandstone_blocks_01](https://polyhaven.com/a/large_sandstone_blocks_01), [sandstone_cracks](https://polyhaven.com/a/sandstone_cracks) | CC0 1.0 |
 | straw on dry hills (`tools/look_straw.py`) | [withered_grass](https://polyhaven.com/a/withered_grass), by Charlotte Baglioni | CC0 1.0 |
 | snow: soft, crusted, piste (`tools/look_snow.py`) | [snow_02](https://polyhaven.com/a/snow_02), [snow_03](https://polyhaven.com/a/snow_03) | CC0 1.0 |
