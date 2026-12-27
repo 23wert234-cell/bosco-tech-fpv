@@ -102,7 +102,8 @@ pub fn lost_pad() -> bool {
 }
 
 pub fn hole() -> Option<Rect> {
-    NOW.with_borrow(|s| s.hole.filter(|_| s.on))
+    let u = crate::scale::from_window;
+    NOW.with_borrow(|s| s.hole.filter(|_| s.on)).map(|r| Rect::new(u(r.x), u(r.y), u(r.w), u(r.h)))
 }
 
 pub fn row() -> Option<usize> {
@@ -168,30 +169,35 @@ pub fn map_size() -> f32 {
     if narrow() { 116.0 } else { 140.0 }
 }
 
+/// `State::free` in the units that are drawn in now.
+fn free() -> [f32; 3] {
+    NOW.with_borrow(|s| s.free).map(crate::scale::from_window)
+}
+
 /// Is there no room for the texts beside the minimap?
 fn narrow() -> bool {
-    let [l, r, _] = NOW.with_borrow(|s| s.free);
+    let [l, r, _] = free();
     r - l < 500.0
 }
 
 /// Corner of the minimap: at the right end of the free part, or over the
 /// texts.
 pub fn map_at() -> Vec2 {
-    let [l, r, b] = NOW.with_borrow(|s| s.free);
+    let [l, r, b] = free();
     let m = map_size();
     if narrow() { vec2((l + r - m) * 0.5, b - 136.0 - m) } else { vec2(r - 8.0 - m, b - 8.0 - m) }
 }
 
 /// Where the lines above the block at the bottom begin.
 pub fn block_top() -> Vec2 {
-    let [l, _, b] = NOW.with_borrow(|s| s.free);
+    let [l, _, b] = free();
     vec2(l + 8.0, b - 128.0 - if narrow() { 8.0 + map_size() } else { 24.0 })
 }
 
 /// Place of an OSD element that is still where it was at first: the thumbs
 /// would hide the corners. As in `osd_widget_box`: left end and base line.
 pub fn osd(idx: usize, sw: f32, w: f32) -> Option<(f32, f32)> {
-    let [l, r, b] = NOW.with_borrow(|s| s.sticks.then_some(s.free))?;
+    let [l, r, b] = sticks().then(free)?;
     let x = if narrow() { ((l + r - 340.0) * 0.5).max(l + 4.0) } else { l + 8.0 };
     Some(match idx {
         // beside the compass, over the outer edge of the picture's middle

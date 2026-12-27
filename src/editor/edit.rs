@@ -645,7 +645,7 @@ impl Edit {
         match self.drag {
             Drag::Look(from) => {
                 if is_mouse_button_down(MouseButton::Right) {
-                    let d = mouse_delta_position() * vec2(screen_width(), screen_height()) * 0.5;
+                    let d = mouse_delta_position() * crate::scale::window_size() * 0.5;
                     self.yaw += d.x * 0.0045;
                     self.pitch += d.y * 0.0045;
                 } else {

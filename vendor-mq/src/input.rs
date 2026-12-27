@@ -52,8 +52,8 @@ pub fn mouse_position() -> (f32, f32) {
     let context = get_context();
 
     (
-        context.mouse_position.x / miniquad::window::dpi_scale(),
-        context.mouse_position.y / miniquad::window::dpi_scale(),
+        context.mouse_position.x / crate::window::unit(),
+        context.mouse_position.y / crate::window::unit(),
     )
 }
 

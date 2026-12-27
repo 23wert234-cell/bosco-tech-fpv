@@ -937,7 +937,7 @@ impl Bench {
             return false;
         }
         let name = self.card.lock().unwrap().clone();
-        let (w, h) = (screen_width(), screen_height());
+        let Vec2 { x: w, y: h } = crate::scale::window_size();
         let text = format!("BOSCO TECH FPV {}, map {world}, {w:.0}x{h:.0}\n{name}\n{set}\n\n{}\n", env!("CARGO_PKG_VERSION"), self.lines.join("\n"));
         match std::fs::write("benchmark.txt", &text) {
             Ok(()) => println!("{text}\nwritten to {}", std::env::current_dir().map(|d| d.join("benchmark.txt").display().to_string()).unwrap_or_default()),

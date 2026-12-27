@@ -55,19 +55,39 @@ pub unsafe fn get_internal_gl<'a>() -> InternalGlContext<'a> {
     }
 }
 
+/// Window pixels per unit of everything that is drawn flat; 0 is the dpi scale.
+static UNIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn unit() -> f32 {
+    match f32::from_bits(UNIT.load(std::sync::atomic::Ordering::Relaxed)) {
+        k if k > 0.0 => k,
+        _ => miniquad::window::dpi_scale(),
+    }
+}
+
+/// From now on one unit is `k` pixels of the window: `screen_width`, the mouse,
+/// shapes and texts go by it, and texts are made at the size they are seen at.
+/// What is drawn already stays as it is, so it may change within a frame.
+pub fn set_screen_scale(k: f32) {
+    if k != unit() {
+        get_context().perform_render_passes();
+        UNIT.store(k.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub fn screen_width() -> f32 {
     let context = get_context();
-    context.screen_width / miniquad::window::dpi_scale()
+    context.screen_width / unit()
 }
 
 pub fn screen_height() -> f32 {
     let context = get_context();
 
-    context.screen_height / miniquad::window::dpi_scale()
+    context.screen_height / unit()
 }
 
 pub fn screen_dpi_scale() -> f32 {
-    miniquad::window::dpi_scale()
+    unit()
 }
 
 /// Request the window size to be the given value. This takes DPI into account.

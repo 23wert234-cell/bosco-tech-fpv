@@ -1669,7 +1669,7 @@ impl NetClient {
             let a = (9.0 - (now - at) as f32).clamp(0.0, 1.0);
             if a > 0.0 {
                 // not under the thumb
-                let at = if touch::sticks() { touch::block_top() } else { vec2(16.0, sh - 218.0) };
+                let at = if touch::sticks() { touch::block_top() } else { vec2(16.0, sh - crate::scale::osd_to_ui(210.0) - 8.0) };
                 if touch::sticks() && i > 3 {
                     break;
                 }
@@ -1686,7 +1686,8 @@ impl NetClient {
             (3, _) => "KILLS / DEATHS".into(),
             _ => "POINTS".into(),
         };
-        let mut y = 152.0;
+        // below the line of the server
+        let mut y = crate::scale::list_top();
         hud_text(&title, 16.0, y, 20.0, GREEN);
         let first = self.standings[0];
         for (i, s) in self.standings.iter().enumerate() {

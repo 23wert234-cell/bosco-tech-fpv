@@ -50,6 +50,17 @@ struct Crtc {
     possible: *mut c_ulong,
 }
 
+/// The first fields of XRROutputInfo.
+#[repr(C)]
+struct Output {
+    timestamp: c_ulong,
+    crtc: c_ulong,
+    name: *mut c_char,
+    nameLen: c_int,
+    mm_width: c_ulong,
+    mm_height: c_ulong,
+}
+
 fn rate(m: &Mode) -> Option<f32> {
     let lines = m.vTotal as f64 * if m.modeFlags & 0x20 != 0 { 2.0 } else { 1.0 };
     let dots = m.hTotal as f64 * lines;
@@ -70,6 +81,8 @@ pub struct Randr {
     crtc: unsafe extern "C" fn(*mut Display, *mut Resources, c_ulong) -> *mut Crtc,
     free_resources: unsafe extern "C" fn(*mut Resources),
     free_crtc: unsafe extern "C" fn(*mut Crtc),
+    output: unsafe extern "C" fn(*mut Display, *mut Resources, c_ulong) -> *mut Output,
+    free_output: unsafe extern "C" fn(*mut Output),
 }
 
 impl Randr {
@@ -87,29 +100,56 @@ impl Randr {
             crtc: lib.get_symbol("XRRGetCrtcInfo").ok()?,
             free_resources: lib.get_symbol("XRRFreeScreenResources").ok()?,
             free_crtc: lib.get_symbol("XRRFreeCrtcInfo").ok()?,
+            output: lib.get_symbol("XRRGetOutputInfo").ok()?,
+            free_output: lib.get_symbol("XRRFreeOutputInfo").ok()?,
             _lib: lib,
         })
     }
 
     /// `at`: the window's x, y, width and height on the desktop.
     pub fn hz(&self, dpy: *mut Display, root: Window, at: (i64, i64, i64, i64)) -> Option<f32> {
+        self.under(dpy, root, at, |r, c| {
+            let modes = if r.modes.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(r.modes, r.nmode.max(0) as usize) } };
+            modes.iter().find(|m| m.id == c.mode).and_then(rate)
+        })
+    }
+
+    /// Name and size of the screen the window is on.
+    pub fn monitor(&self, dpy: *mut Display, root: Window, at: (i64, i64, i64, i64)) -> Option<crate::pace::Monitor> {
+        self.under(dpy, root, at, |r, c| unsafe {
+            if c.mode == 0 || c.noutput < 1 || c.outputs.is_null() {
+                return None;
+            }
+            let o = (self.output)(dpy, r as *const Resources as *mut Resources, *c.outputs);
+            if o.is_null() {
+                return None;
+            }
+            let name = if (*o).name.is_null() { String::new() } else { std::ffi::CStr::from_ptr((*o).name).to_string_lossy().into_owned() };
+            let m = crate::pace::Monitor { name, size: (c.width, c.height), mm: ((*o).mm_width as u32, (*o).mm_height as u32) };
+            (self.free_output)(o);
+            Some(m)
+        })
+    }
+
+    /// What `of` says about the screen most of the window is on, of those it
+    /// says something about.
+    fn under<T>(&self, dpy: *mut Display, root: Window, at: (i64, i64, i64, i64), of: impl Fn(&Resources, &Crtc) -> Option<T>) -> Option<T> {
         unsafe {
             let r = (self.resources)(dpy, root);
             if r.is_null() {
                 return None;
             }
-            let list = |p: *mut c_ulong, n: c_int| if p.is_null() { &[][..] } else { std::slice::from_raw_parts(p, n.max(0) as usize) };
-            let modes = if (*r).modes.is_null() { &[][..] } else { std::slice::from_raw_parts((*r).modes, (*r).nmode.max(0) as usize) };
-            let mut best: Option<(i64, f32)> = None;
-            for &id in list((*r).crtcs, (*r).ncrtc) {
+            let list = if (*r).crtcs.is_null() { &[][..] } else { std::slice::from_raw_parts((*r).crtcs, (*r).ncrtc.max(0) as usize) };
+            let mut best: Option<(i64, T)> = None;
+            for &id in list {
                 let c = (self.crtc)(dpy, r, id);
                 if c.is_null() {
                     continue;
                 }
                 let on = shared(at, ((*c).x as i64, (*c).y as i64, (*c).width as i64, (*c).height as i64));
-                if let Some(hz) = modes.iter().find(|m| m.id == (*c).mode).and_then(rate) {
-                    if best.map_or(true, |b| on > b.0) {
-                        best = Some((on, hz));
+                if let Some(t) = of(&*r, &*c) {
+                    if best.as_ref().map_or(true, |b| on > b.0) {
+                        best = Some((on, t));
                     }
                 }
                 (self.free_crtc)(c);
