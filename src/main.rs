@@ -114,7 +114,7 @@ const DRONE_SPECS: [DroneSpec; 14] = [
     DroneSpec { name: "2.5\" CINEWHOOP (155g)", mass: 0.155, max_thrust: 7.4, motor_spool: 0.022, drag: 0.018, vis_scale: 0.52, batt_mah: 550.0 },
     DroneSpec { name: "3\" MICRO (250g)", mass: 0.25, max_thrust: 14.0, motor_spool: 0.025, drag: 0.016, vis_scale: 0.62, batt_mah: 650.0 },
     DroneSpec { name: "5\" REALISTIC (720g)", mass: 0.72, max_thrust: 42.0, motor_spool: 0.038, drag: 0.013, vis_scale: 0.92, batt_mah: 1300.0 },
-    DroneSpec { name: "5\" TRYP OG (1.25kg)", mass: MASS, max_thrust: MAX_THRUST, motor_spool: MOTOR_SPOOL, drag: DRAG, vis_scale: 1.00, batt_mah: 1500.0 },
+    DroneSpec { name: "5\" CLASSIC (1.25kg)", mass: MASS, max_thrust: MAX_THRUST, motor_spool: MOTOR_SPOOL, drag: DRAG, vis_scale: 1.00, batt_mah: 1500.0 },
     DroneSpec { name: "7\" LONG RANGE (1.65kg)", mass: 1.65, max_thrust: 62.0, motor_spool: 0.070, drag: 0.010, vis_scale: 1.35, batt_mah: 3300.0 },
     DroneSpec { name: "X-CLASS (3.20kg)", mass: 3.20, max_thrust: 125.0, motor_spool: 0.120, drag: 0.008, vis_scale: 1.85, batt_mah: 4500.0 },
     DroneSpec { name: "FLYING WING 900mm (650g)", mass: 0.65, max_thrust: 11.0, motor_spool: 0.05, drag: 0.004, vis_scale: 1.0, batt_mah: 2200.0 },
@@ -1176,7 +1176,7 @@ fn ground_tile_m(world: &str) -> f32 {
     }
 }
 
-/// "QuarryWorks" -> "QUARRY VALLEY" for menu display
+/// "QuarryWorks" -> "GRAVEL CANYON" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
 const FREE_WORLDS: [&str; 20] = [
@@ -1225,6 +1225,11 @@ fn pretty_world(s: &str) -> String {
 /// A course as the menus and the HUD name it.
 fn course_shown(course: &str) -> String {
     course.replace(places::CAMPUS, "BoscoTech")
+}
+
+/// "world/course" of a record or a ghost, for the screen.
+fn key_shown(key: &str) -> String {
+    key.split_once('/').map_or_else(|| pretty_world(key), |(w, c)| format!("{} / {}", pretty_world(w), course_shown(c)))
 }
 
 /// deterministic per (world, course) phase so every course flies a different
@@ -2613,7 +2618,7 @@ struct Opts {
     /// optical rounded FPV goggle bezel & vignette
     #[serde(default = "default_true")]
     goggle: bool,
-    /// drone size & weight class index into DRONE_SPECS (default 2 = 5" TRYP OG)
+    /// drone size & weight class index into DRONE_SPECS (default 5 = 5" REALISTIC)
     #[serde(default = "default_drone_class")]
     drone_class: usize,
     /// custom drone airframe, motor, prop, battery, cam, and LED configuration
@@ -13460,7 +13465,7 @@ async fn main() {
     // gates and the terrain corridor must share ONE seed or the flat ribbon
     // misses the gate line and the map looks unlevel
     let mut gates = build_gates_for_course(places::QUARRY, "WorksTour", cur_pal.seed, &cur_pal.course);
-    let mut race_label = String::from("QUARRY VALLEY / WORKSTOUR");
+    let mut race_label = String::from("GRAVEL CANYON / WORKSTOUR");
     // the terrain meshes, height sampler and boulder scatter only change with
     // the world/course, so they are built once per race start - they used to
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
@@ -14407,7 +14412,7 @@ async fn main() {
                         if gh.is_empty() {
                             vec!["NO GHOSTS YET - SET ONE IN RANKED".to_string()]
                         } else {
-                            gh.iter().map(|(c, t)| format!("{c}  {t:.1}s")).collect()
+                            gh.iter().map(|(c, t)| format!("{}  {t:.1}s", key_shown(c))).collect()
                         }
                     }
                     6 => bind_rows(&binds, bind_sel),
@@ -22978,7 +22983,7 @@ mod challenge99_tests {
         let (now, old) = (worlds(), old_worlds());
         assert!(old.iter().all(|o| local::REMADE.iter().any(|r| r.0 == o.world)));
         assert!(now.iter().all(|w| local::name_now(&w.world) == w.world));
-        assert_eq!((local::name_now("QuarryValley"), pretty_world(places::QUARRY).as_str(), now[0].world.as_str()), (places::QUARRY, "QUARRY VALLEY", places::QUARRY));
+        assert_eq!((local::name_now("QuarryValley"), pretty_world(places::QUARRY).as_str(), now[0].world.as_str()), (places::QUARRY, "GRAVEL CANYON", places::QUARRY));
         for o in old {
             let w = now.iter().find(|w| w.world == local::name_now(&o.world)).expect("in the list");
             assert_eq!(pretty_world(&w.world), pretty_world(&o.world));

@@ -18,17 +18,34 @@ pub const REMADE: &[(&str, &str)] = &[
 ];
 
 /// Maps the menus call otherwise than files, servers and records do.
-const SHOWN: &[(&str, &str)] = &[("CollegeCampus", "Bosco Tech"), ("PalosVerdes", "Palos Verdes Cliffs"), ("Luminy", "Palos Verdes Cliffs")];
+/// The only list of these names: menus, votes, the phone's pages and the
+/// server's texts all ask `name_shown`.
+const SHOWN: &[(&str, &str)] = &[
+    ("CollegeCampus", "Bosco Tech"), ("PalosVerdes", "Palos Verdes Cliffs"), ("QuarryWorks", "Gravel Canyon"), ("AlpineTarn", "Summit Lake"),
+    ("CoveTown", "Harbor Town"), ("WadiTemple", "Sunken Sands"), ("FrostDam", "Frozen Dam"), ("OldForge", "Rust Works"),
+    ("DryKiln", "Silo Valley"), ("RidgeShell", "Ghost Hotel"), ("ChinaRace", "Lantern Lake"), ("Fjordland", "Stormfjord"),
+];
 
 /// What a map is called today, for names in saved files and settings.
 pub fn name_now(map: &str) -> &str {
     REMADE.iter().find(|r| r.0 == map).map_or(map, |r| r.1)
 }
 
+/// The map somebody has typed: any name it has or had, as files spell it or
+/// as the menus show it.
+#[allow(dead_code)]
+pub fn name_typed(typed: &str) -> &str {
+    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let want = plain(typed);
+    let old = REMADE.iter().find(|r| plain(r.0) == want).map(|r| r.1);
+    old.or_else(|| MAPS.into_iter().find(|m| plain(m) == want || plain(name_shown(m)) == want)).unwrap_or(typed)
+}
+
 /// The name the menus show.
 #[allow(dead_code)]
 pub fn name_shown(map: &str) -> &str {
-    SHOWN.iter().copied().chain(REMADE.iter().map(|r| (r.1, r.0))).find(|r| r.0 == map).map_or(map, |r| r.1)
+    let now = name_now(map);
+    SHOWN.iter().copied().chain(REMADE.iter().map(|r| (r.1, r.0))).find(|r| name_now(r.0) == now).map_or(map, |r| r.1)
 }
 
 /// Maps for racing and freestyle only, nobody shoots or bombs there: a
@@ -73,7 +90,7 @@ impl VoteState {
 
     /// Another first map; one that is unknown or not for this mode is ignored.
     pub fn start_on(&mut self, map: &str) {
-        let map = name_now(map);
+        let map = name_typed(map);
         if allowed(map, self.mode) {
             self.current = map.to_string();
             self.pick_three();
@@ -167,11 +184,31 @@ mod tests {
         for (old, new) in REMADE {
             assert!(MAPS.contains(new) && !MAPS.contains(old), "{old}");
             assert_eq!((name_now(old), name_now(new), name_shown(new)), (*new, *new, name_shown(old)));
+            assert_eq!(name_typed(old), *new);
             let mut v = VoteState::new(7, 0);
             v.start_on(old);
             assert_eq!(v.current, *new);
         }
         assert_eq!((name_now("Nowhere"), name_shown("Nowhere")), ("Nowhere", "Nowhere"));
+    }
+
+    #[test]
+    fn maps_have_names_of_their_own_and_the_old_ones_still_lead_there() {
+        for (key, old, shown) in [
+            ("QuarryWorks", "Quarry Valley", "Gravel Canyon"), ("AlpineTarn", "Alpine Ride", "Summit Lake"), ("CoveTown", "San Carlo", "Harbor Town"),
+            ("WadiTemple", "Desert Lost Temple", "Sunken Sands"), ("FrostDam", "WinterMood", "Frozen Dam"), ("OldForge", "Forges", "Rust Works"),
+            ("DryKiln", "CementFactory", "Silo Valley"), ("RidgeShell", "MegaBando", "Ghost Hotel"), ("ChinaRace", "ChinaRace", "Lantern Lake"), ("Fjordland", "Fjordland", "Stormfjord"),
+        ] {
+            // (a map made anew has a new key)
+            let key = name_now(key);
+            assert!(MAPS.contains(&key), "the key is on the line and in files");
+            assert_eq!(name_shown(key), shown);
+            for typed in [key, old, shown, &shown.to_uppercase()] {
+                assert_eq!(name_typed(typed), key, "{typed}");
+            }
+        }
+        let shown: std::collections::HashSet<_> = MAPS.iter().map(|m| name_shown(m)).collect();
+        assert_eq!(shown.len(), MAPS.len(), "no name twice");
     }
 
     #[test]

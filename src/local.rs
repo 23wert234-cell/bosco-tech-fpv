@@ -17,7 +17,7 @@ pub mod solid;
 #[allow(dead_code)]
 #[path = "../server/src/votes.rs"]
 mod votes;
-pub use votes::{allowed, name_now, name_shown, needed_votes, MAPS};
+pub use votes::{allowed, name_now, name_shown, name_typed, needed_votes, MAPS};
 #[cfg(test)]
 pub use votes::{PEACEFUL, REMADE};
 use room::{Out, World};
