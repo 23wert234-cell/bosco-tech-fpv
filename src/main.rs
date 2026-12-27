@@ -17,6 +17,7 @@ use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 mod aero;
 mod airframe;
 mod alarms;
+mod awake;
 mod backdrop;
 mod boom;
 mod bots;
@@ -51,6 +52,7 @@ mod net;
 mod pace;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod pads;
+mod pause;
 mod placement;
 mod places;
 mod pointer;
@@ -4481,6 +4483,8 @@ fn photo_dir(yaw: f32, pitch: f32) -> Vec3 {
     let p = pitch.clamp(-1.5, 1.5);
     Vec3::new(-yaw.sin() * p.cos(), p.sin(), -yaw.cos() * p.cos())
 }
+
+const NO_PHOTO: &str = "NO PHOTO MODE DURING A RACE";
 
 /// photo-mode flight ceiling: above the cloud layer there is nothing to
 /// look at, and the world geometry stops making sense past it
@@ -12328,11 +12332,6 @@ fn mp_restart_allowed(in_mp: bool) -> bool {
     !in_mp
 }
 
-/// A dogfight against bots stops with the game, a server doesn't.
-fn mp_pause_allowed(in_mp: bool) -> bool {
-    !in_mp
-}
-
 fn tab_list_open(in_mp: bool, in_menu: bool, cal_phase: usize, tab_down: bool) -> bool {
     in_mp && !in_menu && cal_phase == 0 && tab_down
 }
@@ -13704,6 +13703,7 @@ async fn main() {
     // hotplug state (issue #122): open pad count last frame, the notice
     // timer (+ connected, - disconnected) and the last throttle flown
     let mut pads_prev = PAD_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+    let (mut in_use, mut awake) = (awake::Use::default(), awake::Awake::default());
     let mut pad_btns_prev = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
     let mut pad_notice = 0.0f32;
     let mut last_thr = 0.0f32;
@@ -14135,7 +14135,10 @@ async fn main() {
         // headless shots: skip the 3 s hold so the post-GO state shows at frame ~5
         countdown = 0.0;
     }
+    // everything stands still; never on a server
     let mut paused = false;
+    // the pause screen on a server (src/pause.rs): it lies over the flight, which goes on
+    let mut overlay = false;
     // photo mode (issue #97): F2 freezes the sim, hides the HUD and frees
     // the camera; Enter / F12 saves a clean frame to data/photos/
     let mut photo = std::env::var("TRYP_PHOTO").is_ok();
@@ -14260,12 +14263,20 @@ async fn main() {
         }
         #[cfg(target_arch = "wasm32")]
         if platform::frame(cal_phase > 0) && !menu && cal_phase == 0 {
-            paused = true; // the page was in the background
+            // the page was in the background; a server doesn't wait for it
+            paused |= !mp_client.as_ref().is_some_and(|m| !m.is_solo());
         }
         if frame <= 8 {
             eprintln!("tick {tick} frame {frame} top");
         }
-        let dt = last.elapsed().as_secs_f32().min(0.05);
+        let since_last = last.elapsed().as_secs_f32();
+        let dt = since_last.min(0.05);
+        let online = mp_client.as_ref().is_some_and(|m| !m.is_solo());
+        #[cfg(target_arch = "wasm32")]
+        platform::goes_on(online);
+        if online && drone.timed && drone.racing && !drone.finished {
+            drone.race_t += pause::missed(since_last, dt);
+        }
         last = std::time::Instant::now();
         if ft_hook && frame > 60 && frame % 60 == 0 {
             let now = std::time::Instant::now();
@@ -14292,7 +14303,7 @@ async fn main() {
         // keyboard throttle stays where it was and the rates centre (the
         // pilot let go). A gamepad is not used by the menus and keeps
         // flying the quad behind the overlay.
-        let in_ui = menu || cal_phase > 0;
+        let in_ui = menu || cal_phase > 0 || overlay;
         let flight_keys = move |k: KeyCode| !in_ui && is_key_down(k);
         let thr_dt = if in_ui { 0.0 } else { dt };
         // menu state at the top of the frame: ESC that closes the menu
@@ -14312,7 +14323,7 @@ async fn main() {
         // without a finger on the glass nobody flies on a phone now
         if touch::lost_pad() && touch::device() && !menu && cal_phase == 0 && !drone.finished {
             kbd_thr = last_thr;
-            paused = true;
+            paused |= !online;
         }
         // keys and glass take the throttle over from each other
         if touch::glass() != glass_was {
@@ -14328,8 +14339,12 @@ async fn main() {
         pads_prev = pads_now;
         let pad_btns_now = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
         let pad_pressed_mask = pad_btns_now & !pad_btns_prev;
+        // the desktop doesn't see who flies with a radio
+        let flies = !menu && !paused && cal_phase == 0 && !shelf.building() && (!drone.finished || spectate || mp_client.is_some());
+        awake.set(in_use.step(get_time(), flies, *PAD_RAW.lock().unwrap(), pad_btns_now, miniquad::window::minimized()));
         pad_btns_prev = pad_btns_now;
-        PAD_IDLE.store(in_ui || drone.on_pad, std::sync::atomic::Ordering::Relaxed);
+        // (on a server a radio flies on behind a menu: that is no rest)
+        PAD_IDLE.store(in_ui && !online || drone.on_pad, std::sync::atomic::Ordering::Relaxed);
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
             &flight_keys,
             &binds,
@@ -14438,8 +14453,8 @@ async fn main() {
                 format!("LED COLOR       {}", LED_COL_NAMES[set_drone_build.led_col]),
                 format!("CAMERA TILT     {} deg", CAM_TILTS[set_cam_tilt] as i32),
                 format!("DYNAMIC FOV     {}", onoff(set_dyn_fov)),
-                format!("PROP DAMAGE     {}", onoff(set_prop_dmg)),
-                format!("BATTERY SAG     {}", onoff(set_batt_sim)),
+                format!("PROP DAMAGE     {}", pause::always_row(set_prop_dmg, online)),
+                format!("BATTERY SAG     {}", pause::always_row(set_batt_sim, online)),
                 down::row(set_after_crash),
             ];
             let drone_rows = wing::menu_rows(set_drone_class, drone_rows, set_drone_build, set_cam_tilt);
@@ -14598,6 +14613,12 @@ async fn main() {
                 eprintln!("mp: synced world to {}", worlds[wi].world);
             }
             mp_reset = mp.new_round();
+            if photo && mp.in_race(drone.finished) {
+                photo = false;
+                kbd_thr = photo_thr;
+                slow_note = (NO_PHOTO.into(), 4.0);
+                eprintln!("photo: off, a race is on");
+            }
             if mp.racing() && countdown > 0.0 {
                 // the start is the same moment for everybody
                 match mp.start_in() {
@@ -14606,7 +14627,7 @@ async fn main() {
                 }
             }
         }
-        if countdown > 0.0 && !menu && !paused && !photo && !mp_hold {
+        if countdown > 0.0 && (!menu || online && menu_from_race) && !paused && !photo && !mp_hold {
             countdown -= dt;
             drone.racing = false;
             let c = countdown.ceil() as i32;
@@ -14642,7 +14663,7 @@ async fn main() {
                 eprintln!("snd: GO");
                 eprintln!("*** START MATCH ***");
             }
-        } else if !menu {
+        } else if !menu || online && menu_from_race {
             // countdown finished and no menu in the way: the race is live once
             // the start gate has been crossed
             // freestyle has no gates: nothing to cross, so it goes live at GO
@@ -15291,6 +15312,7 @@ async fn main() {
                     (10, 9) => set_drone_build.led_col = up(set_drone_build.led_col, LED_COL_NAMES.len(), dir),
                     (10, 10) => set_cam_tilt = up(set_cam_tilt, CAM_TILTS.len(), dir),
                     (10, 11) => set_dyn_fov = !set_dyn_fov,
+                    (10, 12 | 13) if online => {}
                     (10, 12) => set_prop_dmg = !set_prop_dmg,
                     (10, 13) => set_batt_sim = !set_batt_sim,
                     (10, 14) => set_after_crash = up(set_after_crash, down::NAMES.len(), dir),
@@ -15866,7 +15888,7 @@ async fn main() {
                 // before the world loads, which may take a while
                 cockpit.stop();
                 menu = false;
-                paused = false;
+                (paused, overlay) = (false, false);
                 menu_from_race = false;
                 countdown = if race_mode == 1 || std::env::var("TRYP_COUNT0").is_ok() {
                     0.0
@@ -16172,29 +16194,50 @@ async fn main() {
                 photo = false; // ESC leaves photo mode first
                 kbd_thr = photo_thr;
                 eprintln!("photo: off");
-            } else if mp_pause_allowed(mp_client.as_ref().is_some_and(|m| !m.is_solo())) {
+            } else if online {
+                overlay = !overlay;
+                eprintln!("pause: {} on a server, the game goes on", if overlay { "screen open" } else { "screen closed" });
+            } else {
                 paused = !paused;
                 eprintln!("pause: {paused}");
-            } else {
-                paused = false;
-                menu = true;
-                menu_sub = 0;
-                menu_sel = 0;
-                if mp_client.as_ref().is_some_and(|m| m.votes_in_menu()) {
-                    // the vote comes first
-                    (menu_tab, menu_sub) = (2, minigames::MENU);
-                }
-                menu_from_race = true;
-                eprintln!("mp: menu opened (pause disabled in multiplayer)");
             }
         }
-        if mp_client.as_ref().is_some_and(|m| !m.is_solo()) && paused {
-            paused = false;
+        (paused, overlay) = pause::settle(paused, overlay, mp_client.as_ref().is_some_and(|m| !m.is_solo()));
+        let mut vote_click = None;
+        if overlay && !menu && cal_phase == 0 && !is_key_down(KeyCode::Tab) {
+            let n = pause::ballots(&mp_client.as_ref().and_then(|m| m.vote_for_page()));
+            let click = is_mouse_button_pressed(MouseButton::Left) && !touch::on();
+            let hit = pause::place(screen_width(), screen_height(), n).at(mouse_position().into()).filter(|_| click);
+            let leave_row = MENU_TAB_ITEMS[2].iter().filter(|s| shown_row(s)).position(|s| *s == "LEAVE SERVER").unwrap_or(0);
+            let page = match hit {
+                Some(pause::Hit::Resume) => {
+                    overlay = false;
+                    None
+                }
+                Some(pause::Hit::Vote(i)) => {
+                    vote_click = Some(i);
+                    None
+                }
+                Some(pause::Hit::Options) => Some((4, 0)),
+                Some(pause::Hit::Leave) => Some((2, leave_row)),
+                None if is_key_pressed(KeyCode::O) => Some((4, 0)),
+                None if is_key_pressed(KeyCode::Q) => Some((2, leave_row)),
+                None => None,
+            };
+            if let Some((tab, sel)) = page {
+                (menu, menu_from_race) = (true, true);
+                (menu_tab, menu_sub, menu_sel) = (tab, 0, sel);
+                eprintln!("menu: opened from the pause screen");
+            }
         }
         if shelf.testing() && !menu && (is_key_pressed(KeyCode::F5) || drone.finished && is_key_pressed(KeyCode::Q)) {
             shelf.resume();
         }
-        if !menu && !paused && !shelf.building() && is_key_pressed(KeyCode::F2) {
+        let no_photo = !photo && mp_client.as_ref().is_some_and(|m| m.in_race(drone.finished));
+        if !menu && !paused && !overlay && no_photo && is_key_pressed(KeyCode::F2) {
+            slow_note = (NO_PHOTO.into(), 4.0);
+            eprintln!("photo: not in a race");
+        } else if !menu && !paused && !overlay && !shelf.building() && is_key_pressed(KeyCode::F2) {
             photo = !photo;
             if photo {
                 photo_init = true;
@@ -16203,7 +16246,7 @@ async fn main() {
             }
             eprintln!("photo: {}", if photo { "on" } else { "off" });
         }
-        if menu || paused {
+        if menu || paused || overlay {
             photo = false;
         }
         // the world stands still while a map is built
@@ -16221,7 +16264,7 @@ async fn main() {
             paused = false;
         }
         // results card: Q goes to the menu (R retry is the usual reset)
-        if drone.finished && !paused && !menu && !photo && is_key_pressed(KeyCode::Q) {
+        if drone.finished && !paused && !overlay && !menu && !photo && is_key_pressed(KeyCode::Q) {
             menu = true;
             menu_sub = 0;
             menu_sel = 0;
@@ -16234,6 +16277,7 @@ async fn main() {
         if drone.finished
             && !spectate
             && !menu
+            && !overlay
             && !photo
             && (is_key_pressed(KeyCode::S)
                 || spectate_hook.map(|(f, _)| f == frame as u64).unwrap_or(false))
@@ -16302,6 +16346,7 @@ async fn main() {
         if mp_reset
             || (is_key_pressed(KeyCode::R) && !typing || pad_btn_pressed(pad_pressed_mask, pad_binds.restart) && !(paused && touch::device()))
                 && !menu
+                && (mp_reset || !overlay)
                 && cal_phase == 0
         {
             if mp_reset || mp_restart_allowed(mp_client.is_some()) {
@@ -16348,7 +16393,7 @@ async fn main() {
         // drone and its motors keep living behind it. Only the ESC pause
         // (PAUSED overlay) stops the sim. The old `!menu` gate froze the
         // quad mid-air with its motor droning at the last throttle.
-        if !menu && !paused
+        if !menu && !paused && !overlay
             && (is_key_pressed(key_from_code(binds.arm))
                 || touch::did("arm")
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.arm)))
@@ -16361,7 +16406,7 @@ async fn main() {
         }
         // Kamikaze server: manual self-destruct / detonate trigger (destroys everything in blast radius!)
         let mut kami_blasted_this_frame = false;
-        if !menu && !paused && mp_client.is_some() && mp_mode == 2 && drone.crash_t <= 0.0
+        if !menu && !paused && !overlay && mp_client.is_some() && mp_mode == 2 && drone.crash_t <= 0.0
             && (is_key_pressed(key_from_code(binds.detonate))
                 || touch::did("boom")
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.detonate)))
@@ -16489,6 +16534,7 @@ async fn main() {
                 || is_key_pressed(KeyCode::Enter)
                 || is_mouse_button_pressed(MouseButton::Left);
             if !menu
+                && !overlay
                 && blast_cam.as_ref().is_some_and(|bc| {
                     blast_cam_cancel_input(bc.t, btn_cancel, pit, rol, yw, thr, bc.thr0)
                 })
@@ -16549,7 +16595,7 @@ async fn main() {
                 drone.timed = countdown <= 0.0 && !mp_hold && mp_client.as_ref().is_some_and(|mp| mp.racing());
                 let by_stick = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) && down::stick_sign([pit, rol, yw, thr]);
                 let button = is_key_down(key_from_code(binds.back)) || touch::back() || pad_btn_pressed(pad_btns_now, pad_binds.back);
-                if back_hold.step(!menu && cal_phase == 0 && drone.may_go_back(), button, by_stick, dt) {
+                if back_hold.step(!menu && !overlay && cal_phase == 0 && drone.may_go_back(), button, by_stick, dt) {
                     drone.back_to_start(&gates, &terrain);
                 }
                 drone.update(
@@ -16586,15 +16632,15 @@ async fn main() {
             if let Some(mp) = mp_client.as_mut() {
                 // Votes and quick messages while holding TAB.
                 if mp_mode == net::proto::MINI {
-                    if !menu && cal_phase == 0 && is_key_down(KeyCode::Tab) {
-                        if let Some(g) = mp.game_keys() {
+                    if !menu && cal_phase == 0 && (is_key_down(KeyCode::Tab) || overlay) {
+                        if let Some(g) = vote_click.map(|g| mp.vote_said(g)).or_else(|| mp.game_keys()) {
                             mp_notice_txt = g;
                             mp_notice_t = 1.6;
                         }
                     }
-                } else if !menu && cal_phase == 0 && (is_key_down(KeyCode::Tab) || mp.voting()) {
+                } else if !menu && cal_phase == 0 && (is_key_down(KeyCode::Tab) || mp.voting() || overlay) {
                     for (i, k) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3].into_iter().enumerate() {
-                        if is_key_pressed(k) {
+                        if is_key_pressed(k) || vote_click == Some(i) {
                             let gone = mp.vote.as_ref().and_then(|v| maps::gone(&v.candidates[i]));
                             if gone.is_none() {
                                 mp.cast_vote(i);
@@ -16671,10 +16717,10 @@ async fn main() {
                     }
                 }
             }
-            if !set_prop_dmg {
+            if !pause::always(set_prop_dmg, online) {
                 drone.damaged = false;
             }
-            if !set_batt_sim {
+            if !pause::always(set_batt_sim, online) {
                 drone.soc = 1.0;
                 drone.pack_v = 25.2;
             }
@@ -16768,7 +16814,7 @@ async fn main() {
             wash.step(dt, flies.then_some(own), others, cam.position, &sc, set_post, soil_color(&cur_pal.world));
         }
         if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 3 && !paused) {
-            let ready = !menu && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
+            let ready = !menu && !overlay && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
             let held = is_key_down(key_from_code(binds.fire)) || touch::fire() || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
             let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
             let air = (WIND_PRESET_MULT[wind_preset], gust_exposure(cur_pal.kind));
@@ -17102,6 +17148,7 @@ async fn main() {
             && !spectate
             && !menu
             && !paused
+            && !overlay
             && !mp_client.as_ref().is_some_and(|mp| mp.racing())
             && finish_wall.map_or(true, |w| w.elapsed().as_secs_f32() > 0.35)
             && (is_mouse_button_pressed(MouseButton::Left)
@@ -19557,7 +19604,9 @@ async fn main() {
                 if mp_mode == 2 {
                     sentries.draw_hud(&pvp, &cam, &drone);
                 }
-                mp.draw_results();
+                if !overlay || menu || is_key_down(KeyCode::Tab) {
+                    mp.draw_results();
+                }
                 let extra_txt = if mp_mode == 2 && !kami_targets.is_empty() {
                     let alive = kami_targets.iter().filter(|t| t.alive).count();
                     format!(" · TARGETS {alive}/{}", kami_targets.len())
@@ -20825,6 +20874,11 @@ async fn main() {
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.55));
         }
         if touch::on() {
+        } else if overlay && !menu {
+            // (TAB shows the pilots instead)
+            if !is_key_down(KeyCode::Tab) {
+                pause::draw(&mp_client.as_ref().and_then(|m| m.vote_for_page()));
+            }
         } else if paused && !menu {
             let (sw, sh) = (screen_width(), screen_height());
             let msg = "PAUSED";
@@ -20866,7 +20920,7 @@ async fn main() {
         // (the editor is a kind of photo mode)
         pointer::show(if let Some(e) = shelf.edit.as_ref().filter(|_| shelf.building() && !menu) {
             e.pointer()
-        } else if menu || cal_phase > 0 || paused && !photo || touch::on() {
+        } else if menu || cal_phase > 0 || (paused || overlay) && !photo || touch::on() {
             // (with the buttons of a phone on the screen a mouse may press them)
             pointer::Pointer::Arrow
         } else {
@@ -20951,7 +21005,7 @@ async fn main() {
                     _ => "EXPLOSIONS".into(),
                 };
                 let table = loadout::turntable(menu_tab, menu_sub);
-                let mut v = json!({ "s": "menu", "id": menu_tab * 100 + menu_sub, "sub": menu_sub, "title": title, "rows": rows, "sel": menu_sel, "live": menu_from_race, "paused": paused });
+                let mut v = json!({ "s": "menu", "id": menu_tab * 100 + menu_sub, "sub": menu_sub, "title": title, "rows": rows, "sel": menu_sel, "live": menu_from_race, "paused": paused || overlay });
                 if menu_sub == 0 {
                     v["tabs"] = json!(MENU_TABS);
                     v["tab"] = json!(menu_tab);
@@ -20996,6 +21050,8 @@ async fn main() {
                 json!({ "s": "spec" })
             } else if paused {
                 json!({ "s": "pause", "mp": mp_client.is_some() })
+            } else if overlay {
+                json!({ "s": "pause", "mp": true, "live": true, "vote": mp_client.as_ref().and_then(|m| m.vote_for_page()) })
             } else if drone.finished {
                 let gh = if !ghost_best.s.is_empty() { &ghost_best } else { &ghost_rec };
                 json!({ "s": "done", "go": !mp_client.as_ref().is_some_and(|mp| mp.racing()), "ghost": !gh.s.is_empty(), "mp": mp_client.is_some() })
@@ -21089,9 +21145,12 @@ async fn main() {
                 });
             }
         }
-        pace.frame(set_vsync, menu);
+        let unseen = pace.unseen(online, since_last);
+        pace.frame(set_vsync && !unseen, menu);
         #[cfg(not(target_arch = "wasm32"))]
-        let rest = pace.rest(std::time::Instant::now(), FPS_CAPS[set_fps], set_vsync);
+        let cap = pace.cap(FPS_CAPS[set_fps]);
+        #[cfg(not(target_arch = "wasm32"))]
+        let rest = pace.rest(std::time::Instant::now(), cap, set_vsync);
         // (sleeping in a browser means the first refresh after that time)
         #[cfg(target_arch = "wasm32")]
         let rest = match FPS_CAPS[set_fps] {
@@ -24486,8 +24545,6 @@ mod all_worlds_identity_tests {
     fn mp_blocks_restart_and_formats_tab_list_entries() {
         assert!(mp_restart_allowed(false));
         assert!(!mp_restart_allowed(true));
-        assert!(mp_pause_allowed(false));
-        assert!(!mp_pause_allowed(true));
         assert!(tab_list_open(true, false, 0, true));
         assert!(!tab_list_open(false, false, 0, true));
         assert!(!tab_list_open(true, true, 0, true));

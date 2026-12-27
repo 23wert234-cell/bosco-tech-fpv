@@ -69,6 +69,21 @@ of its own. Settings, ghosts and leaderboards are kept in
 `~/.local/share/bosco-tech-fpv-appimage` (`BOSCO_SAVE_DIR` changes that). To
 update, use HOME > UPDATE in the game.
 
+While you fly or watch a ghost, and for three minutes after that or after using a
+controller in the menus, the game keeps the screen from dimming and locking
+(`org.freedesktop.ScreenSaver` on Linux, which KDE Plasma, GNOME and hypridle
+have; a wake lock in the browser). Minimised or closed it lets go at once.
+
+## Uninstall
+
+For an installation by `install.sh`, run `uninstall.sh`. It asks before it
+deletes your own files (options, records, ghosts, profile, own maps, photos and
+videos). By default, and where nobody can answer, they stay in
+`~/.local/share/bosco-tech-fpv`, where a later install finds them again.
+`--keep-saves` and `--delete-saves` answer beforehand, `--help` tells more.
+
+For the AppImage, delete the file; your files stay in the folder named above.
+
 ## Install and run
 
 You need a 64-bit Linux with a desktop (X11 or Wayland), a Rust compiler and
@@ -1695,6 +1710,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 - F2 in flight toggles photo mode. The sim freezes (no race clock, no gates, no scoring, motor and wind sound muted), the HUD disappears, and a free camera starts where the view was.
 - Controls: WASD move level, Q/E sink/rise, Shift moves fast, arrows or right-mouse drag look. The camera stays above the ground. ESC or F2 leaves, and the throttle is restored to what it was.
+- In a race on a server there is no photo mode from the countdown until you have finished or the race is over; it ends by itself when a race starts.
 - Enter or F12 saves the clean frame (no HUD, no hint) to `data/photos/YYYY-MM-DD_HHMMSS.png` (UTC), followed by a white shutter flash. data/photos/ is gitignored.
 - Headless hooks: `TRYP_PHOTO=1` starts in photo mode, `TRYP_PHOTO_SNAP=<frame>` takes a photo on that frame.
 - Test: `photo_camera_moves_level_and_names_files_by_time` (81/81 pass).

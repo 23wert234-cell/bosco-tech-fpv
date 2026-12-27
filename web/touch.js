@@ -476,9 +476,14 @@ function draw_cal() {
 
 /** Screens with a few buttons over the picture. */
 const SHEETS = {
-    pause: p => h("div.sheet", null, h("h1", null, "Paused"),
-        key_btn("Resume", "Escape", ".main"), !p.mp && key_btn("Restart", "KeyR"), key_btn("Options", "KeyO"),
-        btn("Touch sticks", touch_settings), btn("Bluetooth controller", pad_help), key_btn("Quit to menu", "KeyQ")),
+    pause: p => {
+        const votes = p.vote && h("div.votes");
+        if (votes) show_votes(votes, p.vote);
+        return h("div.sheet", null, h("h1", null, p.live ? "Pause" : "Paused"), p.live && h("p.goes_on", null, "THE GAME GOES ON"),
+            key_btn("Resume", "Escape", ".main"), !p.mp && key_btn("Restart", "KeyR"), key_btn("Options", "KeyO"),
+            btn("Touch sticks", touch_settings), btn("Bluetooth controller", pad_help), key_btn(p.live ? "Leave" : "Quit to menu", "KeyQ"),
+            votes && h("h2", null, p.vote.title || "Vote for the next map"), votes);
+    },
     done: p => h("div.strip", null, p.go && key_btn(p.mp ? "Back to the servers" : "Fly again", "Enter", ".main"), p.ghost && key_btn("Watch the best run", "KeyS"), key_btn("Menu", "KeyQ")),
     spec: () => {
         const turn = (t, k) => { const e = h("button", { type: "button" }, t); e.onpointerdown = ev => { e.setPointerCapture(ev.pointerId); hold(k, true); }; e.onpointerup = e.onpointercancel = () => hold(k, false); return e; };
@@ -491,8 +496,9 @@ const SHEETS = {
     osd: p => h("div", null, forward_mouse(h("div.drag")), h("div.sheet.osd", null, h("p", null, "Drag a display to its place."), h("div.bar", null, key_btn(`${p.on ? "Hide" : "Show"} ${p.name}`, "Space"), key_btn("Reset all", "KeyR"), key_btn("Done", "Escape", ".main")))),
 };
 function draw_sheet() {
-    const list = scr.s === "fly" && scr.list, key = list ? "list" + JSON.stringify([list.solo, list.chat, !!scr.vote, scr.vote && scr.vote.title]) : JSON.stringify(scr);
+    const list = scr.s === "fly" && scr.list, key = list ? "list" + JSON.stringify([list.solo, list.chat, !!scr.vote, scr.vote && scr.vote.title]) : JSON.stringify(scr, (k, v) => scr.s === "pause" && (k === "n" || k === "mine" || k === "needed") ? undefined : v);
     if (page_key === key) {
+        if (scr.s === "pause" && scr.vote) show_votes(ui.querySelector(".votes"), scr.vote);
         // the pings change all the time
         if (list) {
             ui.querySelector(".server").replaceWith(server_card(list));
@@ -528,7 +534,6 @@ function show_layers() {
     else page_key = "";
     if (fly) flight_buttons(); else { more_open = false; $("more").hidden = true; show_votes($("votes")); hold("Tab", false); }
     turn_hint();
-    stay_awake(fly || s === "photo" || s === "spec");
     place_layers();
 }
 /** Sizes and places for the game's own drawing, in its units. */
@@ -553,6 +558,7 @@ function hole_place() {
 }
 
 Object.assign(importObject.env, {
+    plat_awake(on) { want_awake = !!on; stay_awake(); },
     plat_touch(out) {
         if (places.hole) hole_place(); // it scrolls
         getArray(out, Float32Array, 7).set([...places.free, ...(places.hole || [0, 0, 0, 0])]);
@@ -599,6 +605,8 @@ function new_screen(old) {
     if (old.s === "photo" && scr.s !== "photo" && photo_throttle !== null) { t.nudge(photo_throttle - t.at[1]); photo_throttle = null; }
     show_layers();
     if (old.s !== scr.s || old.id !== scr.id) focus_first();
+    // LEAVE goes to its row far down the page
+    if (old.s === "pause" && scr.s === "menu" && scr.sel) ui.querySelectorAll(".row")[scr.sel]?.scrollIntoView({ block: "center" });
 }
 
 // ---- controllers in the menus ----
@@ -759,20 +767,24 @@ $("turn_ok").onclick = () => { upright_ok = true; turn_hint(); };
 $("turn_full").hidden = !can_fullscreen() || !window.screen.orientation?.lock;
 $("turn_full").onclick = go_fullscreen;
 
-let awake = null, want_awake = false;
-async function stay_awake(on) {
-    if (on === want_awake) return;
-    want_awake = on;
-    if (!on) { awake?.release().catch(() => { }); awake = null; return; }
+// The game says when the screen has to stay on (src/awake.rs). The browser takes
+// the lock away with a hidden page, or as it likes.
+let awake = null, want_awake = false, asking = false;
+async function stay_awake() {
+    if (!want_awake) { awake?.release().catch(() => { }); awake = null; return; }
+    if (awake || asking || document.hidden) return;
+    asking = true;
     try {
         const lock = await navigator.wakeLock?.request("screen");
-        if (want_awake) awake = lock; else lock?.release();
+        awake = lock || null;
+        lock?.addEventListener("release", () => { if (awake === lock) awake = null; });
     } catch (e) { /* low battery, or no https */ }
+    asking = false;
+    if (!want_awake) stay_awake();
 }
 document.addEventListener("visibilitychange", () => {
     if (document.hidden) { release_all(); return; }
-    // the browser took the lock away with the page
-    if (want_awake) { want_awake = false; stay_awake(true); }
+    stay_awake();
 });
 
 // no zoom by pinching or tapping twice, no menu or selection by a long press

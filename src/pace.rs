@@ -30,6 +30,9 @@ pub struct Pace {
     looked: Option<Instant>,
     /// when the last frame was let go
     last: Option<Instant>,
+    /// slow frames in a row, and since when nobody waits for the screen
+    slow: u8,
+    unseen: Option<Instant>,
 }
 
 impl Pace {
@@ -52,6 +55,32 @@ impl Pace {
             self.looked = Some(Instant::now());
             self.hz = macroquad::miniquad::pace::screen_hz();
         }
+    }
+
+    /// Whether the desktop holds back a window that is covered, minimised or on
+    /// another desktop: waiting for the screen then takes a second a frame or
+    /// longer, and on a server the flight goes on. `real`: seconds since the
+    /// last frame. Now and then it is tried again.
+    pub fn unseen(&mut self, online: bool, real: f32) -> bool {
+        self.unseen_at(Instant::now(), online, real)
+    }
+
+    fn unseen_at(&mut self, now: Instant, online: bool, real: f32) -> bool {
+        self.slow = if real > 0.4 { self.slow.saturating_add(1) } else { 0 };
+        if !online || self.unseen.is_some_and(|t| now - t > Duration::from_secs(10)) {
+            // the first slow frame of the next try is enough
+            self.slow = if online { 2 } else { 0 };
+            self.unseen = None;
+        } else if self.slow >= 3 && self.unseen.is_none() {
+            self.unseen = Some(now);
+        }
+        self.unseen.is_some()
+    }
+
+    /// MAX FPS, and a limit for a window that waits for nothing.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn cap(&self, cap: u32) -> u32 {
+        if self.unseen.is_some() && !(1..60).contains(&cap) { 60 } else { cap }
     }
 
     pub fn row(&self, vsync: bool) -> String {
@@ -129,6 +158,26 @@ fn cap_label(cap: u32, vsync: bool, hz: Option<f32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_nobody_sees_flies_on_on_a_server() {
+        let (t, s) = (Instant::now(), Duration::from_secs);
+        // one slow frame is a map that loads
+        let mut p = Pace::default();
+        assert!(!p.unseen_at(t, true, 3.0) && !p.unseen_at(t, true, 0.016));
+        assert_eq!(p.cap(0), 0);
+        // one a second
+        assert!(!p.unseen_at(t, true, 1.0) && !p.unseen_at(t, true, 1.0) && p.unseen_at(t, true, 1.0));
+        assert_eq!((p.cap(0), p.cap(240), p.cap(30)), (60, 60, 30));
+        assert!(p.unseen_at(t + s(5), true, 0.016));
+        // tried again: still hidden, or back
+        assert!(!p.unseen_at(t + s(11), true, 0.016) && p.unseen_at(t + s(12), true, 1.0));
+        assert!(!p.unseen_at(t + s(23), true, 0.016) && !p.unseen_at(t + s(24), true, 0.016));
+        // alone it is as it was
+        for _ in 0..9 {
+            assert!(!p.unseen_at(t + s(30), false, 1.0));
+        }
+    }
 
     #[test]
     fn the_cap_promises_no_more_than_the_screen_gives() {

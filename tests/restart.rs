@@ -18,7 +18,9 @@ impl Game {
         std::fs::create_dir(d.join(".git")).unwrap();
         std::fs::write(d.join("Cargo.toml"), "").unwrap();
         let g = Game(d.canonicalize().unwrap());
-        std::fs::copy(env!("CARGO_BIN_EXE_bosco-tech-fpv"), g.bin()).unwrap();
+        // not by this process: another test that starts something meanwhile
+        // passes the open file on, and the copy is "busy" and does not run
+        assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_bosco-tech-fpv")).arg(g.bin()).status().unwrap().success());
         g
     }
 

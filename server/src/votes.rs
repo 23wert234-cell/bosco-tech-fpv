@@ -125,6 +125,16 @@ impl VoteState {
         false
     }
 
+    /// Somebody left: the same votes may be a majority now. True if the map changed.
+    pub fn recount(&mut self, online: usize) -> bool {
+        let need = needed_votes(online);
+        let most = self.counts().iter().position(|&v| v as usize >= need);
+        if let Some(i) = most {
+            self.change(i);
+        }
+        most.is_some()
+    }
+
     fn change(&mut self, choice: usize) {
         self.current = self.candidates[choice].clone();
         self.pick_three();

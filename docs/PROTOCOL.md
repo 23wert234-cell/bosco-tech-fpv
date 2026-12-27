@@ -120,6 +120,9 @@ version understands the answer.
    server and other clients drop states of another epoch. The first one tells
    the server that this pilot is ready.
 3. A MAP with a new epoch: load that map. Maps only change by vote.
+   In racing, freestyle and kamikaze the votes are counted again when a pilot
+   leaves or is given up after a silence, as in the mini games: the others may
+   be a majority now. A pilot who comes back over a new connection has not left.
 
 There is one room per mode, and all its pilots are on the same map.
 

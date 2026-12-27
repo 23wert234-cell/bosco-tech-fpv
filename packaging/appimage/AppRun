@@ -2,7 +2,7 @@
 # The game reads assets/ and data/ from its working directory and saves
 # options, ghosts, leaderboards and photos there too. An AppImage is
 # read-only, so run from a folder in the user's home that links to the
-# packed files.
+# packed files (tests: tests/scripts.rs).
 set -eu
 APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
 SHARE="$APPDIR/usr/share/bosco-tech-fpv"
@@ -28,9 +28,18 @@ cd "$SAVES"
 if [ "${1:-}" = --restart-after ]; then
     exec "$APPDIR/usr/bin/bosco-tech-fpv" "$@"
 fi
-# the mount point changes on every start
-ln -sfn "$SHARE/assets" assets
+# The mount point changes on every start, and the links are shared by all games
+# that run from here. So they lead to a folder that every process has open for
+# itself: closing one game takes nothing away from another.
+A="$SHARE/assets" D="$SHARE/data"
+exec 8<"$D" 9<"$A"
+if [ -d /proc/self/fd/8/. ] && [ -d /proc/self/fd/9/. ]; then
+    A=/proc/self/fd/9 D=/proc/self/fd/8
+fi
+to() { [ "$(readlink "$2")" = "$1" ] || ln -sfn "$1" "$2"; }
+to "$A" assets
 for f in "$SHARE"/data/*; do
-    ln -sfn "$f" "data/$(basename "$f")"
+    f="$(basename "$f")"
+    to "$D/$f" "data/$f"
 done
 exec "$APPDIR/usr/bin/bosco-tech-fpv" "$@"

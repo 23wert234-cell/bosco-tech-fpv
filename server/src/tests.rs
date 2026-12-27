@@ -273,6 +273,33 @@ fn hostile_clients_are_dropped_and_the_server_lives() {
 }
 
 #[test]
+fn a_pilot_who_falls_silent_no_longer_counts_for_the_vote() {
+    let cfg = Config { idle_timeout: Duration::from_millis(700), ..Config::default() };
+    let addr = start("127.0.0.1:0", cfg).unwrap();
+    for mode in 0..3 {
+        let mut a = Client::join(addr, false, mode, "ACE");
+        let _silent = Client::join(addr, true, mode, "GONE");
+        a.send(&C2S::Vote(1).encode());
+        let want = a.until(|m| if let S2C::Map { epoch: 1, votes: [0, 1, 0], online: 2, candidates, .. } = m { Some(candidates[1].clone()) } else { None });
+        // this one goes on talking
+        let (mut s, m) = (a.input.s.try_clone().unwrap(), C2S::Nop.encode());
+        std::thread::spawn(move || {
+            while s.write_all(&[&(m.len() as u16).to_le_bytes(), &m[..]].concat()).is_ok() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let end = soon();
+        loop {
+            assert!(Instant::now() < end, "mode {mode}: the vote was not counted again");
+            if let S2C::Map { epoch: 2, online: 1, current, .. } = a.recv().unwrap() {
+                assert_eq!(current, want);
+                break;
+            }
+        }
+    }
+}
+
+#[test]
 fn connections_per_address_are_limited() {
     let addr = start("127.0.0.1:0", Config { max_per_ip: 3, ..Config::default() }).unwrap();
     let mut three: Vec<Client> = (0..3).map(|i| Client::join(addr, false, 1, &format!("N{i}"))).collect();

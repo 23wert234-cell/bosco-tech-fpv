@@ -248,6 +248,25 @@ let next_frame_at = 0;
 let was_hidden = false;
 document.addEventListener("visibilitychange", () => { if (document.hidden) was_hidden = true; });
 
+// A hidden page gets no animation frames and its own timers are slowed down.
+// On a server the flight goes on, so a worker keeps the time then.
+let goes_on = false, ticker = null;
+function tick_hidden() {
+    const on = goes_on && document.hidden;
+    if (on && !ticker) {
+        try { ticker = new Worker("@ticker@"); } catch (e) { return; }
+        let last = 0;
+        ticker.onmessage = () => {
+            // (what has piled up behind a slow frame is not made up for)
+            if (!document.hidden || game_dead || !wasm_exports || performance.now() - last < 8) return;
+            one_frame(performance.now());
+            last = performance.now();
+        };
+    }
+    ticker?.postMessage(on ? 25 : 0);
+}
+document.addEventListener("visibilitychange", tick_hidden);
+
 const run_loop = importObject.env.run_animation_loop;
 const seconds = () => performance.now() / 1000;
 
@@ -323,6 +342,7 @@ Object.assign(importObject.env, {
         document.documentElement.dataset.game = "ready";
         show_layers();
     },
+    plat_goes_on(on) { if (goes_on !== !!on) { goes_on = !!on; tick_hidden(); } },
     plat_was_hidden() { const h = was_hidden; was_hidden = false; return h; },
     plat_slow_gpu() {
         const e = gl.getExtension("WEBGL_debug_renderer_info");
@@ -554,6 +574,10 @@ function animation(now) {
     window.requestAnimationFrame(animation);
     // the FPS CAP option; half a frame of slack so 60 does not become 30
     if (now + 2 < next_frame_at) return;
+    one_frame(now);
+}
+
+function one_frame(now) {
     try {
         const t = performance.now();
         if (touch_on()) before_frame();

@@ -1271,6 +1271,18 @@ impl NetClient {
         self.mode == 0 && self.online()
     }
 
+    /// Racing against others, from the countdown until this pilot has
+    /// `finished` or the race is over: no time to stand still for a photo.
+    pub fn in_race(&self, finished: bool) -> bool {
+        let (round, phase, _) = self.race;
+        self.racing() && !self.is_solo() && self.on_map() && match phase {
+            P_COUNTDOWN => true,
+            // (finished in the race before counts for nothing)
+            P_RUNNING => !finished || self.my_round != Some(round),
+            _ => false,
+        }
+    }
+
     /// Health (0..100) and flags in Dogfight.
     pub fn vital(&self, id: u16) -> (u8, u8) {
         self.vitals.iter().find(|v| v.0 == id).map_or((100, 0), |v| (v.1, v.2))
@@ -2209,6 +2221,31 @@ mod tests {
         assert_eq!(c.gate_to_tell(&d, 5, 10600, 11.6), None);
         c.message(12.0, me(5));
         assert_eq!(c.gate_to_tell(&d, 5, 12000, 13.0), None);
+    }
+
+    #[test]
+    fn no_photo_mode_from_the_countdown_to_the_finish() {
+        let race = |c: &mut NetClient, round, phase| c.message(2.0, S2C::Race { round, phase, at: 5000 });
+        let mut c = joined(0);
+        race(&mut c, 1, P_COUNTDOWN);
+        assert!(!c.in_race(false), "still loading the map");
+        c.loaded("ParisSeine", &[]);
+        for (phase, before, after) in [(P_WAIT, false, false), (P_COUNTDOWN, true, true), (P_RUNNING, true, false), (P_RESULTS, false, false)] {
+            race(&mut c, 1, phase);
+            assert_eq!((c.in_race(false), c.in_race(true)), (before, after), "phase {phase}");
+        }
+        // the next race runs already, while the last finish is still shown
+        race(&mut c, 2, P_RUNNING);
+        assert!(c.in_race(true));
+        assert!(c.new_round() && !c.in_race(true) && c.in_race(false));
+        for mode in [1, 2, 3, MINI] {
+            let mut c = joined(mode);
+            c.loaded("ParisSeine", &[]);
+            for phase in [P_WAIT, P_COUNTDOWN, P_RUNNING, P_RESULTS] {
+                race(&mut c, 1, phase);
+                assert!(!c.in_race(false), "mode {mode}");
+            }
+        }
     }
 
     #[test]
