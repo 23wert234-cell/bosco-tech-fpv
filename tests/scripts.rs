@@ -188,7 +188,9 @@ fn kept(d: &Dir) {
     v.sort();
     assert_eq!(d.files("game"), v);
     assert!(SAVES.iter().all(|f| d.read(&format!("game/{f}")) == "mine"));
-    assert_eq!((d.files("bin"), d.files("apps")), (vec![], vec![]));
+    // (the desktop writes a list of what is there, if its tool is installed)
+    let apps: Vec<String> = d.files("apps").into_iter().filter(|f| f != "mimeinfo.cache").collect();
+    assert_eq!((d.files("bin"), apps), (vec![], vec![]));
 }
 
 #[test]
