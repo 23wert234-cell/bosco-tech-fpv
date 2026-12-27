@@ -163,7 +163,7 @@ Path | Status | Evidence and use
 `assets/look/low/sheet_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/low/shingle_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/low/shingle_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
-`assets/look/low/slate_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/low/slate_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_grey.py, from assets/look/tiles_c.jpg; list with authors in docs/LOOK.md
 `assets/look/low/snow_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_snow.py; list with authors in docs/LOOK.md
 `assets/look/low/snow_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_snow.py; list with authors in docs/LOOK.md
 `assets/look/low/stone_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
@@ -197,7 +197,7 @@ Path | Status | Evidence and use
 `assets/look/sheet_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/shingle_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/shingle_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
-`assets/look/slate_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
+`assets/look/slate_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_grey.py, from assets/look/tiles_c.jpg; list with authors in docs/LOOK.md
 `assets/look/snow_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_snow.py; list with authors in docs/LOOK.md
 `assets/look/snow_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_snow.py; list with authors in docs/LOOK.md
 `assets/look/stone_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
@@ -255,6 +255,7 @@ Path | Status | Evidence and use
 `assets/previews/FrostDam.jpg` | own render; underlying rights: swisstopo open government data | maps.rs; tools/render_maps.sh
 `assets/previews/GoatPasture.jpg` | own render of own arena | maps.rs; tools/render_maps.sh
 `assets/previews/IronMine.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
+`assets/previews/KarstTown.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
 `assets/previews/Landwasser.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/OderPowerhouse.jpg` | own render of map from survey data (dl-de/by-2-0, ODbL 1.0, Copernicus) | maps.rs; tools/render_maps.sh
 `assets/previews/OldForge.jpg` | own render; underlying rights: IGN, Licence Ouverte Etalab 2.0 | maps.rs; tools/render_maps.sh
