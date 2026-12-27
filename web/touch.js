@@ -300,7 +300,7 @@ function more() {
         b("Photo mode", "F2"),
         b("Screenshot", "F12"),
         b(scr.rec ? "Stop video" : "Record video", "F9"),
-        scr.replay ? b("Save replay", "F10") : "",
+        scr.replay ? b("Save clip", "F10") : "",
         btn("Touch sticks", () => { more_open = false; more(); touch_settings(); }));
 }
 

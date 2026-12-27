@@ -6,7 +6,7 @@
 //! that stays playable even if the game dies. With ffmpeg installed the
 //! finished recording is turned into an MP4.
 //!
-//! With INSTANT REPLAY on, the same frames also go through a buffer in
+//! With SAVE CLIP on, the same frames also go through a buffer in
 //! memory that holds the last seconds, to be saved after something happened.
 #![allow(unsafe_op_in_unsafe_fn)]
 use macroquad::miniquad::gl;
@@ -25,7 +25,7 @@ const MAX_H: u32 = 1080;
 const JPEG_QUALITY: u8 = 88;
 /// a new file starts before players choke on the size
 const MAX_FILE: u64 = 1_900_000_000;
-/// choices for INSTANT REPLAY, seconds; 0 is off
+/// choices for SAVE CLIP, seconds; 0 is off
 pub const REPLAY_SECS: [u32; 5] = [0, 15, 30, 60, 120];
 /// memory the replay buffer may take; a busy 1080p picture shortens it
 const REPLAY_BYTES: usize = 768 << 20;
@@ -305,7 +305,7 @@ struct Sink {
     next: u64,
     waiting: BTreeMap<u64, (u64, Vec<u8>)>,
     clip: Option<Clip>,
-    /// the last seconds, for INSTANT REPLAY
+    /// the last seconds, for SAVE CLIP
     ring: VecDeque<(u64, Jpeg)>,
     ring_bytes: usize,
     ring_slots: u64,

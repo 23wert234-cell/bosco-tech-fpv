@@ -317,6 +317,7 @@ fn the_view_returns_from_the_replay_to_the_drone_where_it_lies() {
             }
             let view = cam.view(true);
             assert_eq!(view.is_some(), d.crash_t > 0.0, "the replay is there as long as the crash");
+            assert!(cam.view(false).is_none(), "CRASH REPLAY OFF: never");
             if let Some((_, p)) = view {
                 assert!(p.pos.distance(hit) < 14.0);
                 shown += 1;
