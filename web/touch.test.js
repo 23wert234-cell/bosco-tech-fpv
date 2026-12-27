@@ -1,7 +1,7 @@
 // The parts of touch.js that need no page: node --test web/
 const test = require("node:test"), assert = require("node:assert"), fs = require("node:fs"), vm = require("node:vm");
 const src = fs.readFileSync(__dirname + "/touch.js", "utf8").split("// ---- what is in use ----")[0];
-const t = vm.runInNewContext(src + "; ({ stick_axes, throttle_side, stick_move, stick_size, sharpness, is_radio, info_look, menu_keys, phone_like, STICK_MODES })");
+const t = vm.runInNewContext(src + "; ({ stick_axes, throttle_side, stick_move, stick_size, sharpness, is_radio, info_look, info_split, menu_keys, phone_like, STICK_MODES })");
 const list = a => Array.from(a);
 
 test("stick modes 1 to 4", () => {
@@ -76,4 +76,6 @@ test("the page and the game know the same radios", () => {
 
 test("the weight tag of a drone stands out", () => {
     assert.deepEqual(["UNDER 250 g", "250 g OR MORE", "MASS 249g   THRUST 14.0N"].map(t.info_look), ["p.good", "p.warn", "p.dim"]);
+    const info = ["MASS 249g", "FREESTYLE X", "UNDER 250 g"];
+    assert.deepEqual([true, false, null].map(tag => list(t.info_split(info, tag))), [["UNDER 250 g"], ["MASS 249g", "FREESTYLE X"], info]);
 });
