@@ -16,6 +16,12 @@ class Inventory(unittest.TestCase):
         for path in files:
             self.assertNotIn(Path(path).suffix, {'.ubulk', '.uasset', '.bin'})
 
+    def test_lettering(self):
+        """No names of brands or of the old game on the models."""
+        said = [w for p in (ROOT/'tools/cad').glob('*.py')
+                for w in re.findall(r'\b(?:text|lettering)\("([^"]*)"', p.read_text())]
+        self.assertEqual({'BOSCO', 'TECH', 'BT', 'FPV 900', '07', 'TWIN', 'TRAINER'}, set(said))
+
 
 if __name__ == '__main__':
     unittest.main()

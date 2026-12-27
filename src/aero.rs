@@ -390,7 +390,6 @@ pub fn wing_near_ground(h: f32) -> f32 {
 mod tests {
     use super::*;
 
-    const QUADS: std::ops::Range<usize> = 0..FIRST_WING;
 
     fn flat() -> Terrain {
         voxel::leave();

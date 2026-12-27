@@ -211,16 +211,26 @@ Path | Status | Evidence and use
 `assets/look/wood_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/maps/castle_ruin.bosco` | own | store.rs; example game, made by src/editor/examples.rs
 `assets/maps/container_yard.bosco` | own | store.rs; example game, made by src/editor/examples.rs
+`assets/models/cinelifter10.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/cinelifter10_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
 `assets/models/cinewhoop25.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/cinewhoop25_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
+`assets/models/cinewhoop35.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/cinewhoop35_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
 `assets/models/explorer_glider.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/explorer_glider_far.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/flying_wing.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/flying_wing_far.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
+`assets/models/freestyle4.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/freestyle4_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
 `assets/models/freestyle5.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/freestyle5_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
+`assets/models/longrange6.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/longrange6_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
 `assets/models/longrange7.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/longrange7_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
+`assets/models/longrange8.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/longrange8_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
 `assets/models/micro3.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/micro3_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/pylon_racer.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
@@ -233,10 +243,20 @@ Path | Status | Evidence and use
 `assets/models/tryp5_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/twin_bush.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/twin_bush_far.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
+`assets/models/ultra3.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra35.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra35_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra3_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra4.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra4_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra5.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra5_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
 `assets/models/whoop65.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/whoop65_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/whoop75.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/whoop75_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
+`assets/models/whoop85.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/whoop85_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
 `assets/models/xclass.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/xclass_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/previews/Alizol.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh

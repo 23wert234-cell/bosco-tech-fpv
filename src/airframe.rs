@@ -154,6 +154,16 @@ static FILES: [[&[u8]; 2]; DRONE_SPECS.len()] = baf![
     "explorer_glider" "explorer_glider_far",
     "twin_bush" "twin_bush_far",
     "trainer" "trainer_far",
+    "whoop85" "whoop85_lo",
+    "cinewhoop35" "cinewhoop35_lo",
+    "freestyle4" "freestyle4_lo",
+    "longrange6" "longrange6_lo",
+    "longrange8" "longrange8_lo",
+    "cinelifter10" "cinelifter10_lo",
+    "ultra3" "ultra3_lo",
+    "ultra35" "ultra35_lo",
+    "ultra4" "ultra4_lo",
+    "ultra5" "ultra5_lo",
 ];
 
 /// Parsed the first time an aircraft is seen.
@@ -408,7 +418,7 @@ mod tests {
     use super::*;
 
     fn multirotors() -> impl Iterator<Item = (usize, &'static Model, &'static Model)> {
-        (0..FIRST_WING).map(|c| (c, model(c).expect("model parses"), coarse_model(c).expect("coarse model parses")))
+        QUADS.into_iter().map(|c| (c, model(c).expect("model parses"), coarse_model(c).expect("coarse model parses")))
     }
 
     #[test]

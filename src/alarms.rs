@@ -608,7 +608,7 @@ mod tests {
     use crate::wing::tests::{bump_world, eff, flat, flying, step, world};
 
     const DT: f32 = 1.0 / 60.0;
-    const CLASSES: std::ops::Range<usize> = FIRST_WING..DRONE_SPECS.len();
+    const CLASSES: std::ops::Range<usize> = FIRST_WING..WING_END;
 
     /// The game's part around the decisions, without a loudspeaker.
     #[derive(Default)]

@@ -36,7 +36,7 @@ const START_R: f32 = 160.0;
 
 /// Top speed in m/s and acceleration in m/s² of each class in DRONE_SPECS.
 /// Margins: see the test in src/solid_maps.rs.
-pub const LIMITS: [(f32, f32); 14] = [
+pub const LIMITS: [(f32, f32); 24] = [
     (75.0, 90.0),
     (80.0, 90.0),
     (95.0, 110.0),
@@ -51,12 +51,48 @@ pub const LIMITS: [(f32, f32); 14] = [
     (110.0, 100.0),
     (110.0, 100.0),
     (110.0, 100.0),
+    (85.0, 95.0),
+    (95.0, 110.0),
+    (120.0, 130.0),
+    (115.0, 115.0),
+    (115.0, 100.0),
+    (130.0, 100.0),
+    (95.0, 115.0),
+    (95.0, 110.0),
+    (95.0, 110.0),
+    (100.0, 115.0),
 ];
 /// a class of a later game
 const ANY: (f32, f32) = (130.0, 130.0);
 
 pub fn limits(class: u8) -> (f32, f32) {
     LIMITS.get(class as usize).copied().unwrap_or(ANY)
+}
+
+/// Classes from here on are unknown to games and servers before them, which
+/// would take them for a plane. They travel as a quad all of them know, the
+/// nearest in size and speed; which one it really is stands above the colour of
+/// the LEDs, where an older game reads OFF. See "Encoding" in docs/PROTOCOL.md.
+pub const FIRST_NEW: u8 = 14;
+pub const STANDS_FOR: [u8; 10] = [1, 3, 5, 5, 7, 8, 4, 4, 5, 5];
+const LED: usize = 6;
+
+/// The craft of a message, from one with the class in it.
+pub fn craft_out(mut c: [u8; 11]) -> [u8; 11] {
+    if let Some(&old) = c[0].checked_sub(FIRST_NEW).and_then(|k| STANDS_FOR.get(k as usize)) {
+        c[LED] = (c[0] - FIRST_NEW + 1) << 4 | c[LED] & 15;
+        c[0] = old;
+    }
+    c
+}
+
+/// And back. What is made up, or of a later game, stays the quad it travels as.
+pub fn craft_in(mut c: [u8; 11]) -> [u8; 11] {
+    let k = (c[LED] >> 4).wrapping_sub(1);
+    if STANDS_FOR.get(k as usize) == Some(&c[0]) {
+        (c[0], c[LED]) = (FIRST_NEW + k, c[LED] & 15);
+    }
+    c
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -308,6 +344,28 @@ fn turned(a: &State, b: &State) -> f32 {
 mod tests {
     use super::*;
     use super::super::proto::F_ARMED;
+
+    #[test]
+    fn new_sizes_travel_as_quads_that_everybody_knows() {
+        for class in 0..LIMITS.len() as u8 {
+            for led in 0..6 {
+                let mut c = [1; 11];
+                (c[0], c[LED]) = (class, led);
+                let w = craft_out(c);
+                assert_eq!(craft_in(w), c);
+                assert!(w[0] < FIRST_NEW, "an old game knows it");
+                assert_eq!(w == c, class < FIRST_NEW, "the old ones as ever");
+                if class >= FIRST_NEW {
+                    // never a plane, and the LEDs off there
+                    assert!(w[0] < 9 && w[LED] >= 5);
+                }
+            }
+        }
+        // made up, or of a game after this one
+        for c in [[255; 11], [9, 0, 0, 0, 0, 0, 0x10, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0x7f, 0, 0, 0, 0], [5, 0, 0, 0, 0, 0, 0x10, 0, 0, 0, 0]] {
+            assert_eq!(craft_in(c), c);
+        }
+    }
 
     fn at(t: u32, pos: V3, vel: V3) -> State {
         State { t, epoch: 1, flags: F_ARMED, pos, vel, rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() }

@@ -34,7 +34,7 @@ fn fly(d: &mut Drone, gates: &mut [Gate], t: &Terrain, secs: f32, st: [f32; 4]) 
 #[test]
 fn real_the_quad_stays_where_it_fell_and_flies_off_from_there() {
     let t = flat();
-    for class in 0..FIRST_WING {
+    for class in QUADS {
         let (mut d, mut gates) = racer(class);
         fly(&mut d, &mut gates, &t, 0.2, [0.0, 0.0, 0.0, 0.6]);
         assert!(d.crash_t > 0.0 && d.crashes == 1);
@@ -108,7 +108,7 @@ fn back_at_the_start_the_race_goes_on() {
 #[test]
 fn a_plane_goes_to_the_launcher() {
     let t = flat();
-    for class in FIRST_WING..DRONE_SPECS.len() {
+    for class in FIRST_WING..WING_END {
         let (mut d, mut gates) = racer(class);
         d.vel = Vec3::new(0.0, -20.0, -20.0);
         fly(&mut d, &mut gates, &t, 1.9, [0.0, 0.0, 0.0, 0.8]);

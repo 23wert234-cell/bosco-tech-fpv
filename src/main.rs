@@ -101,20 +101,69 @@ struct DroneSpec {
     batt_mah: f32,
 }
 
-/// Classes from here on are fixed-wing aircraft.
+/// The classes from here to `WING_END` are fixed-wing aircraft, all others
+/// quads. The numbers are in saved files and online: only append.
 const FIRST_WING: usize = 9;
+const WING_END: usize = 14;
 fn is_wing(class: usize) -> bool {
-    class >= FIRST_WING
+    (FIRST_WING..WING_END).contains(&class)
 }
 
-const DRONE_SPECS: [DroneSpec; 14] = [
-    DroneSpec { name: "65mm TINYWHOOP (24g)", mass: 0.024, max_thrust: 0.95, motor_spool: 0.012, drag: 0.028, vis_scale: 0.30, batt_mah: 300.0 },
+/// The quads from the smallest to the largest, then the planes: the order of
+/// the menus.
+const CLASS_ORDER: [usize; DRONE_SPECS.len()] = [0, 1, 14, 2, 3, 20, 4, 21, 15, 22, 16, 23, 5, 6, 17, 7, 18, 8, 19, 9, 10, 11, 12, 13];
+const QUADS: [usize; 19] = *CLASS_ORDER.first_chunk().unwrap();
+
+/// The next aircraft in a menu, or the next one whose weight with these parts
+/// is under 250 g.
+fn turn_class(class: usize, dir: i32, light: Option<DroneBuild>) -> usize {
+    let n = CLASS_ORDER.len();
+    let at = CLASS_ORDER.iter().position(|&c| c == class).unwrap_or(0);
+    (1..=n as i32)
+        .map(|k| CLASS_ORDER[(at as i32 + dir * k).rem_euclid(n as i32) as usize])
+        .find(|&c| light.is_none_or(|b| under_250(c, b)))
+        .unwrap_or(class)
+}
+
+/// How much more than the others the wind moves this one: an ultralight has a
+/// third of the weight behind some two thirds of the area.
+fn wind_give(class: usize) -> f32 {
+    if (20..=23).contains(&class) { 1.4 } else { 1.0 }
+}
+
+/// Weight ready to fly with these parts, battery and camera included, in
+/// whole grams as the garage shows it.
+fn grams(class: usize, build: DroneBuild) -> u32 {
+    (effective_drone_spec(DRONE_SPECS[class], wing::build_for(class, build)).mass * 1000.0).round_ties_even() as u32
+}
+fn under_250(class: usize, build: DroneBuild) -> bool {
+    grams(class, build) < 250
+}
+fn weight_tag(class: usize, build: DroneBuild) -> &'static str {
+    if under_250(class, build) { "UNDER 250 g" } else { "250 g OR MORE" }
+}
+/// Row of the garage page that limits its list; the others keep their numbers.
+const LIGHT_ROW: usize = 1;
+/// and its number among the options
+const ONLY_LIGHT: usize = 100;
+
+/// Number of the option in a visible row of an OPTIONS page.
+fn option_row(sub: usize, row: usize) -> usize {
+    match row {
+        LIGHT_ROW if sub == 10 => ONLY_LIGHT,
+        _ if sub == 10 && row > LIGHT_ROW => row - 1,
+        _ => row,
+    }
+}
+
+const DRONE_SPECS: [DroneSpec; 24] = [
+    DroneSpec { name: "65mm WHOOP (24g)", mass: 0.024, max_thrust: 0.95, motor_spool: 0.012, drag: 0.028, vis_scale: 0.30, batt_mah: 300.0 },
     DroneSpec { name: "75mm WHOOP (38g)", mass: 0.038, max_thrust: 1.55, motor_spool: 0.015, drag: 0.025, vis_scale: 0.36, batt_mah: 450.0 },
     DroneSpec { name: "2\" TOOTHPICK (85g)", mass: 0.085, max_thrust: 4.2, motor_spool: 0.018, drag: 0.020, vis_scale: 0.44, batt_mah: 450.0 },
     DroneSpec { name: "2.5\" CINEWHOOP (155g)", mass: 0.155, max_thrust: 7.4, motor_spool: 0.022, drag: 0.018, vis_scale: 0.52, batt_mah: 550.0 },
-    DroneSpec { name: "3\" MICRO (250g)", mass: 0.25, max_thrust: 14.0, motor_spool: 0.025, drag: 0.016, vis_scale: 0.62, batt_mah: 650.0 },
+    DroneSpec { name: "3\" MICRO (249g)", mass: 0.249, max_thrust: 14.0, motor_spool: 0.025, drag: 0.016, vis_scale: 0.62, batt_mah: 650.0 },
     DroneSpec { name: "5\" REALISTIC (720g)", mass: 0.72, max_thrust: 42.0, motor_spool: 0.038, drag: 0.013, vis_scale: 0.92, batt_mah: 1300.0 },
-    DroneSpec { name: "5\" TRYP OG (1.25kg)", mass: MASS, max_thrust: MAX_THRUST, motor_spool: MOTOR_SPOOL, drag: DRAG, vis_scale: 1.00, batt_mah: 1500.0 },
+    DroneSpec { name: "5\" CLASSIC (1.25kg)", mass: MASS, max_thrust: MAX_THRUST, motor_spool: MOTOR_SPOOL, drag: DRAG, vis_scale: 1.00, batt_mah: 1500.0 },
     DroneSpec { name: "7\" LONG RANGE (1.65kg)", mass: 1.65, max_thrust: 62.0, motor_spool: 0.070, drag: 0.010, vis_scale: 1.35, batt_mah: 3300.0 },
     DroneSpec { name: "X-CLASS (3.20kg)", mass: 3.20, max_thrust: 125.0, motor_spool: 0.120, drag: 0.008, vis_scale: 1.85, batt_mah: 4500.0 },
     DroneSpec { name: "FLYING WING 900mm (650g)", mass: 0.65, max_thrust: 11.0, motor_spool: 0.05, drag: 0.004, vis_scale: 1.0, batt_mah: 2200.0 },
@@ -122,6 +171,19 @@ const DRONE_SPECS: [DroneSpec; 14] = [
     DroneSpec { name: "EXPLORER GLIDER 1600mm (1.4kg)", mass: 1.40, max_thrust: 13.0, motor_spool: 0.08, drag: 0.004, vis_scale: 1.0, batt_mah: 5200.0 },
     DroneSpec { name: "TWIN BUSH PLANE 1200mm (1.8kg)", mass: 1.80, max_thrust: 24.0, motor_spool: 0.08, drag: 0.008, vis_scale: 1.0, batt_mah: 4000.0 },
     DroneSpec { name: "TRAINER 1400mm (1.5kg)", mass: 1.50, max_thrust: 18.5, motor_spool: 0.08, drag: 0.006, vis_scale: 1.0, batt_mah: 3000.0 },
+    // more quads; where the figures come from is in docs/DRONES.md
+    DroneSpec { name: "85mm WHOOP (70g)", mass: 0.070, max_thrust: 3.05, motor_spool: 0.0165, drag: 0.0225, vis_scale: 0.40, batt_mah: 500.0 },
+    DroneSpec { name: "3.5\" CINEWHOOP (520g)", mass: 0.52, max_thrust: 24.5, motor_spool: 0.031, drag: 0.0170, vis_scale: 0.70, batt_mah: 1100.0 },
+    DroneSpec { name: "4\" FREESTYLE (420g)", mass: 0.42, max_thrust: 24.0, motor_spool: 0.031, drag: 0.0145, vis_scale: 0.80, batt_mah: 950.0 },
+    DroneSpec { name: "6\" LONG RANGE (950g)", mass: 0.95, max_thrust: 50.0, motor_spool: 0.054, drag: 0.0115, vis_scale: 1.16, batt_mah: 2000.0 },
+    DroneSpec { name: "8\" LONG RANGE (2.10kg)", mass: 2.10, max_thrust: 78.0, motor_spool: 0.090, drag: 0.0092, vis_scale: 1.58, batt_mah: 5000.0 },
+    DroneSpec { name: "10\" CINELIFTER (4.60kg)", mass: 4.60, max_thrust: 180.0, motor_spool: 0.135, drag: 0.0080, vis_scale: 2.00, batt_mah: 8000.0 },
+    // under 250 g ready to fly: the name has the weight with the parts of
+    // `DroneBuild::default`, the camera among them, `mass` is without it
+    DroneSpec { name: "3\" ULTRALIGHT (135g)", mass: 0.1223, max_thrust: 6.3, motor_spool: 0.0205, drag: 0.0205, vis_scale: 0.60, batt_mah: 450.0 },
+    DroneSpec { name: "3.5\" ULTRALIGHT (210g)", mass: 0.1902, max_thrust: 9.4, motor_spool: 0.0250, drag: 0.0192, vis_scale: 0.69, batt_mah: 650.0 },
+    DroneSpec { name: "4\" ULTRALIGHT (240g)", mass: 0.2174, max_thrust: 10.6, motor_spool: 0.0275, drag: 0.0182, vis_scale: 0.78, batt_mah: 850.0 },
+    DroneSpec { name: "5\" ULTRALIGHT (245g)", mass: 0.2219, max_thrust: 11.4, motor_spool: 0.0340, drag: 0.0170, vis_scale: 0.90, batt_mah: 850.0 },
 ];
 
 fn default_drone_class() -> usize { 5 }
@@ -164,7 +226,7 @@ const LED_COLORS: [[f32; 3]; 6] = [
     [0.74, 0.28, 1.00],
     [0.08, 0.08, 0.09],
 ];
-const CAM_MOUNT_NAMES: [&str; 3] = ["GOPRO ACTION", "NAKED CAM", "CLEAN FPV"];
+const CAM_MOUNT_NAMES: [&str; 3] = ["ACTION CAM", "NAKED CAM", "CLEAN FPV"];
 const MOTOR_KV_NAMES: [&str; 3] = ["1750KV SMOOTH", "1950KV FREESTYLE", "2250KV RACE"];
 const BATT_SPEC_NAMES: [&str; 4] = ["6S 1100mAh", "6S 1300mAh", "6S 1800mAh", "6S 2600mAh"];
 
@@ -1176,7 +1238,7 @@ fn ground_tile_m(world: &str) -> f32 {
     }
 }
 
-/// "QuarryWorks" -> "QUARRY VALLEY" for menu display
+/// "QuarryWorks" -> "GRAVEL CANYON" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
 const FREE_WORLDS: [&str; 21] = [
@@ -1226,6 +1288,11 @@ fn pretty_world(s: &str) -> String {
 /// A course as the menus and the HUD name it.
 fn course_shown(course: &str) -> String {
     course.replace(places::CAMPUS, "BoscoTech")
+}
+
+/// "world/course" of a record or a ghost, for the screen.
+fn key_shown(key: &str) -> String {
+    key.split_once('/').map_or_else(|| pretty_world(key), |(w, c)| format!("{} / {}", pretty_world(w), course_shown(c)))
 }
 
 /// deterministic per (world, course) phase so every course flies a different
@@ -2614,12 +2681,15 @@ struct Opts {
     /// optical rounded FPV goggle bezel & vignette
     #[serde(default = "default_true")]
     goggle: bool,
-    /// drone size & weight class index into DRONE_SPECS (default 2 = 5" TRYP OG)
+    /// drone size & weight class index into DRONE_SPECS (default 5 = 5" REALISTIC)
     #[serde(default = "default_drone_class")]
     drone_class: usize,
     /// custom drone airframe, motor, prop, battery, cam, and LED configuration
     #[serde(default)]
     drone_build: DroneBuild,
+    /// the garage lists only what weighs less than 250 g
+    #[serde(default)]
+    only_light: bool,
     /// OSD telemetry density tier (0=FULL, 1=COMPACT, 2=MINIMAL)
     #[serde(default)]
     osd_mode: usize,
@@ -2973,6 +3043,7 @@ fn opts_defaults() -> Opts {
         goggle: true,
         drone_class: default_drone_class(),
         drone_build: DroneBuild::default(),
+        only_light: false,
         osd_mode: 0,
         version: OPTIONS_VERSION,
         keys: key_binds_defaults(),
@@ -4556,19 +4627,21 @@ fn draw_picture(t: &Texture2D, aspect: f32, r: Rect) {
     draw_texture_ex(t, at.x, at.y, WHITE, DrawTextureParams { dest_size: Some(size), flip_y: true, ..Default::default() });
 }
 
-/// Two lines about an aircraft, for the garage.
-fn drone_specs(class: usize, build: DroneBuild) -> [String; 2] {
+/// Two lines about an aircraft and its tag, for the garage.
+fn drone_specs(class: usize, build: DroneBuild) -> [String; 3] {
     let eff = effective_drone_spec(DRONE_SPECS[class], wing::build_for(class, build));
     if is_wing(class) {
         let f = wing::figures(class, &eff);
         return [
             format!("STALL {:.0}   CRUISE {:.0}   TOP {:.0} km/h   GLIDE {:.0}:1   {:.0}g", f.stall * 3.6, f.cruise * 3.6, f.top * 3.6, f.glide, eff.mass * 1000.0),
             format!("TURN {:.0} m · {} MOTOR · {}", f.turn, wing::KV_NAMES[build.motor_kv], PROP_STYLE_NAMES[build.prop_style]),
+            weight_tag(class, build).into(),
         ];
     }
     [
         format!("MASS {:.0}g   THRUST {:.1}N   TWR {:.1}:1   BATT {:.0}mAh", eff.mass * 1000.0, eff.max_thrust, eff.max_thrust / (eff.mass * G), eff.batt_mah),
         format!("{} · {} · {}", FRAME_STYLE_NAMES[build.frame_style], MOTOR_KV_NAMES[build.motor_kv], PROP_STYLE_NAMES[build.prop_style]),
+        weight_tag(class, build).into(),
     ]
 }
 
@@ -5991,8 +6064,8 @@ impl Drone {
             self.vel.y *= 1.0 / (1.0 + ge_damp * dt);
         }
         let (wr, wc) = WIND_DIR_DEG.to_radians().sin_cos();
-        self.vel += Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_K * wind_mult * dt);
-        self.vel += self.gust * dt;
+        self.vel += Vec3::new(wr, 0.0, -wc) * (WIND_MS * WIND_K * wind_mult * wind_give(self.class) * dt);
+        self.vel += self.gust * wind_give(self.class) * dt;
 
         // Anisotropic airframe drag (#242): flat-plate drag normal to the rotor
         // disc is higher than edge-on drag along the arms/frame.
@@ -11800,7 +11873,7 @@ fn build_quad_mesh() -> Mesh {
 
 /// High-detail procedural airframe mesh driven by `DroneBuild` and camera tilt:
 /// frame geometry (Freestyle X, Deadcat, Cinewhoop ducts, Race Pod canopy),
-/// cylindrical CNC motor bells & copper stators, tilted FPV lens + optional GoPro,
+/// cylindrical CNC motor bells & copper stators, tilted FPV lens + optional action cam,
 /// scaled LiPo pack + XT60 lead, VTX lollipop, and custom arm/tail LEDs.
 fn build_quad_mesh_custom(build: DroneBuild, cam_tilt_deg: f32) -> Mesh {
     let b = build.clamped();
@@ -11972,7 +12045,7 @@ fn build_quad_mesh_custom(build: DroneBuild, cam_tilt_deg: f32) -> Mesh {
         let nose_y = if b.frame_style == 2 { 0.032 } else { 0.037 };
         match b.cam_mount {
             0 => {
-                // Full GoPro Action Cam on angled TPU mount
+                // Full action cam on angled TPU mount
                 let gp_rot = Quat::from_rotation_x((cam_tilt_deg * 0.85).to_radians());
                 let gp_c = Vec3::new(0.0, nose_y + 0.011, -plate_len * 0.62);
                 g.add_box_rot(gp_c - Vec3::Y * 0.006, Vec3::new(0.014, 0.006, 0.011), Quat::from_rotation_x((cam_tilt_deg * 0.42).to_radians()), accent);
@@ -13222,6 +13295,7 @@ async fn main() {
     let mut set_update_check = od.update_check;
     let mut set_drone_class = od.drone_class.min(DRONE_SPECS.len() - 1);
     let mut set_drone_build = od.drone_build.clamped();
+    let mut set_only_light = od.only_light;
     let mut set_osd_mode = od.osd_mode.min(OSD_MODE_NAMES.len() - 1);
     let mut rt_map_state: Option<(Texture2D, [f32; 4], [f32; 2])> = None;
     let mut rt_key: (String, f32, usize, usize, bool, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false, false);
@@ -13334,6 +13408,7 @@ async fn main() {
         set_update_check = o.update_check;
         set_drone_class = o.drone_class.min(DRONE_SPECS.len() - 1);
         set_drone_build = o.drone_build.clamped();
+        set_only_light = o.only_light;
         set_osd_mode = o.osd_mode.min(OSD_MODE_NAMES.len() - 1);
         binds = o.keys;
         pad_binds = o.pad_binds;
@@ -13415,6 +13490,7 @@ async fn main() {
                 goggle: set_goggle,
                 drone_class: class,
                 drone_build: build,
+                only_light: set_only_light,
                 osd_mode: set_osd_mode,
                 keys: binds,
                 pad_binds,
@@ -13461,7 +13537,7 @@ async fn main() {
     // gates and the terrain corridor must share ONE seed or the flat ribbon
     // misses the gate line and the map looks unlevel
     let mut gates = build_gates_for_course(places::QUARRY, "WorksTour", cur_pal.seed, &cur_pal.course);
-    let mut race_label = String::from("QUARRY VALLEY / WORKSTOUR");
+    let mut race_label = String::from("GRAVEL CANYON / WORKSTOUR");
     // the terrain meshes, height sampler and boulder scatter only change with
     // the world/course, so they are built once per race start - they used to
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
@@ -14408,10 +14484,15 @@ async fn main() {
                         if gh.is_empty() {
                             vec!["NO GHOSTS YET - SET ONE IN RANKED".to_string()]
                         } else {
-                            gh.iter().map(|(c, t)| format!("{c}  {t:.1}s")).collect()
+                            gh.iter().map(|(c, t)| format!("{}  {t:.1}s", key_shown(c))).collect()
                         }
                     }
                     6 => bind_rows(&binds, bind_sel),
+                    10 => {
+                        let mut rows = opt_rows[3].clone();
+                        rows.insert(LIGHT_ROW, format!("LIST            {}", if set_only_light { "ONLY UNDER 250 g" } else { "ALL DRONES" }));
+                        rows
+                    }
                     7..=12 => opt_rows[menu_sub - 7].clone(),
                     13 => pad_bind_rows(&pad_binds, pad_bind_sel),
                     15 => mp_profile.solo_rows(),
@@ -15151,7 +15232,7 @@ async fn main() {
             let garage = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt);
             // cycle the value on the selected OPTIONS category row
             let mut cycle_opt = |sub: usize, row: usize, dir: i32| {
-                let row = if sub == 10 { wing::menu_row(set_drone_class, row) } else { row };
+                let row = if sub == 10 && row != ONLY_LIGHT { wing::menu_row(set_drone_class, row) } else { row };
                 let up = |i: usize, n: usize, d: i32| -> usize {
                     ((i as i32 + d).rem_euclid(n as i32)) as usize
                 };
@@ -15187,7 +15268,8 @@ async fn main() {
                     (9, 8) => {
                         platform::phone_controls(dir);
                     }
-                    (10, 0) => set_drone_class = up(set_drone_class, DRONE_SPECS.len(), dir),
+                    (10, 0) => set_drone_class = turn_class(set_drone_class, dir, set_only_light.then_some(set_drone_build)),
+                    (10, ONLY_LIGHT) => set_only_light = !set_only_light,
                     (10, 1) => set_drone_build.frame_style = up(set_drone_build.frame_style, FRAME_STYLE_NAMES.len(), dir),
                     (10, 2) => set_drone_build.frame_col = up(set_drone_build.frame_col, FRAME_COL_NAMES.len(), dir),
                     (10, 3) => set_drone_build.accent_col = up(set_drone_build.accent_col, ACCENT_COL_NAMES.len(), dir),
@@ -15327,7 +15409,7 @@ async fn main() {
             let keys = bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && !cap_used;
             if keys && (is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left)) {
                 if in_opt_cat {
-                    cycle_opt(menu_sub, menu_sel, -1);
+                    cycle_opt(menu_sub, option_row(menu_sub, menu_sel), -1);
                 } else if menu_sub == 15 {
                     mp_profile.solo_turn(menu_sel, -1);
                 } else if menu_sub == minigames::MENU && menu_tab == 2 {
@@ -15347,7 +15429,7 @@ async fn main() {
             }
             if keys && (is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right)) {
                 if in_opt_cat {
-                    cycle_opt(menu_sub, menu_sel, 1);
+                    cycle_opt(menu_sub, option_row(menu_sub, menu_sel), 1);
                 } else if menu_sub == 15 {
                     mp_profile.solo_turn(menu_sel, 1);
                 } else if menu_sub == minigames::MENU && menu_tab == 2 {
@@ -15730,7 +15812,7 @@ async fn main() {
                         osd_drag = None;
                         eprintln!("osd: layout editor opened");
                     } else {
-                        cycle_opt(menu_sub, act, 1);
+                        cycle_opt(menu_sub, option_row(menu_sub, act), 1);
                     }
                 } else if (shelf::MAPS..=shelf::LAST).contains(&menu_sub) {
                     match shelf.act(menu_sub, act) {
@@ -20376,6 +20458,12 @@ async fn main() {
                     preview_spin = !preview_spin;
                 }
                 let specs = drone_specs(set_drone_class, set_drone_build);
+                let tag_col = if under_250(set_drone_class, set_drone_build) { Color::new(0.45, 1.0, 0.6, 1.0) } else { Color::new(1.0, 0.78, 0.25, 1.0) };
+                let (tx, ty) = (sx, sy + sh + 6.0);
+                draw_rectangle(tx, ty, sw, sh, Color::new(0.06, 0.08, 0.11, 0.9));
+                draw_rectangle_lines(tx, ty, sw, sh, 1.5, tag_col);
+                let tw = measure_text(&specs[2], None, 16, 1.0).width;
+                draw_text(&specs[2], tx + (sw - tw) * 0.5, ty + 16.0, 16.0, tag_col);
                 let spec_y = py + ph + 16.0;
                 draw_line(px + 10.0, spec_y - 12.0, px + pw - 10.0, spec_y - 12.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
                 draw_text(&specs[0], px + 14.0, spec_y + 10.0, 16.0, Color::new(0.86, 0.90, 0.94, 1.0));
@@ -22979,7 +23067,7 @@ mod challenge99_tests {
         let (now, old) = (worlds(), old_worlds());
         assert!(old.iter().all(|o| local::REMADE.iter().any(|r| r.0 == o.world)));
         assert!(now.iter().all(|w| local::name_now(&w.world) == w.world));
-        assert_eq!((local::name_now("QuarryValley"), pretty_world(places::QUARRY).as_str(), now[0].world.as_str()), (places::QUARRY, "QUARRY VALLEY", places::QUARRY));
+        assert_eq!((local::name_now("QuarryValley"), pretty_world(places::QUARRY).as_str(), now[0].world.as_str()), (places::QUARRY, "GRAVEL CANYON", places::QUARRY));
         for o in old {
             let w = now.iter().find(|w| w.world == local::name_now(&o.world)).expect("in the list");
             assert_eq!(pretty_world(&w.world), pretty_world(&o.world));
@@ -24092,7 +24180,7 @@ mod all_worlds_identity_tests {
         assert!(spec_cine.batt_mah > spec_def.batt_mah, "2600mAh pack has higher capacity");
         assert!(spec_cine.max_thrust > spec_def.max_thrust, "2250KV produces higher max thrust");
 
-        // Smaller drone classes scale cleanly from 65mm tinywhoop up to 5"
+        // Smaller drone classes scale cleanly from 65mm whoop up to 5"
         for i in 0..5 {
             let s = effective_drone_spec(DRONE_SPECS[i], DroneBuild::default());
             let twr = s.max_thrust / (s.mass * G);
@@ -24594,6 +24682,95 @@ mod realism_collision_rt_tests {
         assert!(!pine.collide_drone(&mut d3, 1.0), "should fly past pine trunk without ghost hit");
     }
 
+    /// No trademarks and nothing of the old game in what the garage shows. The
+    /// settings keep the numbers, so a name can change.
+    #[test]
+    fn the_garage_names_no_brands() {
+        let shown = DRONE_SPECS.iter().map(|s| s.name).chain(CAM_MOUNT_NAMES).chain(FRAME_STYLE_NAMES).chain(MOTOR_KV_NAMES).chain(BATT_SPEC_NAMES).chain(PROP_STYLE_NAMES);
+        for name in shown {
+            let n = name.to_uppercase();
+            assert!(!["GOPRO", "TRYP", "TINYWHOOP", "TINY WHOOP", " OG", "DJI"].iter().any(|b| n.contains(b)), "{name}");
+        }
+        let o: DroneBuild = serde_json::from_str(r#"{"cam_mount":0}"#).unwrap();
+        assert_eq!(CAM_MOUNT_NAMES[o.cam_mount], "ACTION CAM");
+    }
+
+    /// What weighs under 250 g with the parts everybody starts with, and which
+    /// single other part takes it over.
+    #[test]
+    fn under_250_grams_with_battery_and_camera() {
+        let std = DroneBuild::default();
+        let light: Vec<usize> = QUADS.into_iter().filter(|&c| under_250(c, std)).collect();
+        // (the 3" MICRO is it without the action cam)
+        assert_eq!(light, [0, 1, 14, 2, 3, 20, 21, 22, 23]);
+        assert_eq!([20, 21, 22, 23].map(|c| grams(c, std)), [135, 210, 240, 245]);
+        assert_eq!((grams(4, std), grams(4, DroneBuild { cam_mount: 2, ..std })), (275, 249));
+        assert!((FIRST_WING..WING_END).all(|c| !under_250(c, std)));
+        let mut over = Vec::new();
+        for c in [0, 1, 14, 2, 3, 20, 21, 22, 23] {
+            for (what, b) in [
+                ("DEADCAT", DroneBuild { frame_style: 1, ..std }),
+                ("CINEWHOOP", DroneBuild { frame_style: 2, ..std }),
+                ("1800", DroneBuild { batt_spec: 2, ..std }),
+                ("2600", DroneBuild { batt_spec: 3, ..std }),
+            ] {
+                println!("T {} {what}: {} g", DRONE_SPECS[c].name, grams(c, b));
+                if !under_250(c, b) {
+                    over.push((c, what));
+                }
+            }
+        }
+        // docs/DRONES.md
+        assert_eq!(over, [(21, "2600"), (22, "CINEWHOOP"), (22, "1800"), (22, "2600"), (23, "DEADCAT"), (23, "CINEWHOOP"), (23, "1800"), (23, "2600")]);
+        // the tag goes by the figure beside it, for every build
+        for c in 0..DRONE_SPECS.len() {
+            for i in 0..4 * 4 * 3 {
+                let b = DroneBuild { frame_style: i % 4, batt_spec: i / 4 % 4, cam_mount: i / 16, ..std };
+                let s = drone_specs(c, b);
+                let g = grams(c, b);
+                assert!(s[0].contains(&format!("{g}g")), "{} {g}", s[0]);
+                assert_eq!(s[2], if g < 250 { "UNDER 250 g" } else { "250 g OR MORE" });
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_can_be_limited_to_light_drones() {
+        let std = DroneBuild::default();
+        let round = |from: usize, dir: i32, b: DroneBuild| {
+            let mut v = vec![turn_class(from, dir, Some(b))];
+            while v.len() < 40 && (v.len() < 2 || v[v.len() - 1] != v[0]) {
+                v.push(turn_class(v[v.len() - 1], dir, Some(b)));
+            }
+            v.pop();
+            v
+        };
+        // from a heavy one to the next light one and round the light ones
+        assert_eq!(round(8, 1, std), [0, 1, 14, 2, 3, 20, 21, 22, 23]);
+        assert_eq!(round(5, -1, std), [23, 22, 21, 20, 3, 2, 14, 1, 0]);
+        assert!(round(8, 1, DroneBuild { cam_mount: 2, ..std }).contains(&4), "the parts count");
+        // its row stands second, all others keep their numbers
+        assert_eq!([0, 1, 2, 11].map(|r| option_row(10, r)), [0, ONLY_LIGHT, 1, 10]);
+        assert_eq!([0, 1, 2].map(|r| option_row(9, r)), [0, 1, 2]);
+    }
+
+    #[test]
+    fn the_garage_goes_by_size_and_misses_no_aircraft() {
+        let mut all = CLASS_ORDER;
+        all.sort();
+        assert!(all.iter().enumerate().all(|(i, c)| i == *c));
+        let (quads, planes) = CLASS_ORDER.split_at(QUADS.len());
+        assert!(quads.iter().all(|c| !is_wing(*c)) && planes.iter().all(|c| is_wing(*c)));
+        assert!(quads.windows(2).all(|w| DRONE_SPECS[w[0]].vis_scale < DRONE_SPECS[w[1]].vis_scale));
+        for (i, c) in CLASS_ORDER.into_iter().enumerate() {
+            let next = CLASS_ORDER[(i + 1) % CLASS_ORDER.len()];
+            assert_eq!((turn_class(c, 1, None), turn_class(next, -1, None)), (next, c));
+        }
+        // the numbers are in saved files and online: only append
+        assert_eq!((14..24).map(|c| DRONE_SPECS[c].name.split(' ').next().unwrap()).collect::<Vec<_>>(), ["85mm", "3.5\"", "4\"", "6\"", "8\"", "10\"", "3\"", "3.5\"", "4\"", "5\""]);
+        assert_eq!(DRONE_SPECS[6].name, "5\" CLASSIC (1.25kg)");
+    }
+
     #[test]
     fn rotor_wav_decode_and_continuous_rpm_pitch() {
         for name in ["rotor", "motor", "rotor_big", "motor_big"] {
@@ -24604,7 +24781,7 @@ mod realism_collision_rt_tests {
         }
         // whoops to 5 inch, 7 inch and X-class, planes
         let sets: Vec<usize> = (0..DRONE_SPECS.len()).map(motor_set).collect();
-        assert_eq!(sets, [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1]);
+        assert_eq!(sets, [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0]);
 
         let (p_idle, g_idle, e_idle, eg_idle) = prop_rpm_pitch_and_gains(0.07, 1.0, false, 0.0);
         let (p_full, g_full, e_full, eg_full) = prop_rpm_pitch_and_gains(1.0, 1.0, false, 0.0);

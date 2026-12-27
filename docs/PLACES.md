@@ -1,11 +1,11 @@
 # Real places
 
 Nine maps are real places, rebuilt from open survey data at true scale: one
-unit is one metre. Quarry Valley and Alpine Ride stand on real ground too, but
+unit is one metre. Gravel Canyon and Summit Lake stand on real ground too, but
 what is built there is made up. They are ordinary worlds with race courses and freestyle.
-Santa Monica and three others stand near the end of the map list; Quarry Valley,
-Alpine Ride, Rüdersdorf, Paris and OderTwins took the place of the old maps of
-those names, Palos Verdes Cliffs that of Luminy, and Bosco Tech is the first map of quick
+Santa Monica and three others stand near the end of the map list; Gravel Canyon,
+Summit Lake, Rüdersdorf, Paris and OderTwins took the place of old maps
+([names](#names)), Palos Verdes Cliffs that of Luminy, and Bosco Tech is the first map of quick
 races. Code: `src/places.rs` and `src/places/`; data:
 `data/places/`; converter: `tools/places_data.py`.
 
@@ -105,9 +105,9 @@ its axes.
   and under the silos, for small and nimble craft; Quarry Dive goes round the chimneys and
   down into the quarry, and suits planes.
 
-## Quarry Valley
+## Gravel Canyon
 
-![Quarry Valley](worlds/quarry.jpg)
+![Gravel Canyon](worlds/quarry.jpg)
 
 1 x 1 km of a stone quarry at the foot of a mountain, with the gravel works, the
 trading estate beside it and a motorway on pillars; around it 2.5 km of fields and
@@ -129,12 +129,12 @@ likeness of the firm there, and shows no names. 378 m above the sea is height 0.
   and back through the tunnel), Rail And Road (along the rails and under the
   motorway), Valley Loop (wide, suits planes), and 14 challenges. The
   demo pilot flies them all in the test `the_quarry_can_be_flown`.
-- It took the place of an older Quarry Valley under the same name and number.
+- It took the place of an older Quarry Valley under the same number.
   Records and ghosts of the two are kept apart.
 
-## Alpine Ride
+## Summit Lake
 
-![Alpine Ride](worlds/alpine.jpg)
+![Summit Lake](worlds/alpine.jpg)
 
 1 x 1 km around a small mountain lake with a rock over its shore, 2.5 km of slopes
 and 29 km of mountains around it. The ground is that of a real place in the western
@@ -157,7 +157,7 @@ the sea is height 0.
   challenges. `src/places/route.rs` finds the way between the places a course
   is to pass and sets the gates; the demo pilot flies them all in the test
   `new_maps_can_be_flown`.
-- It took the place of an older Alpine Ride under the same name and number.
+- It took the place of an older Alpine Ride under the same number.
   Records and ghosts of the two are kept apart.
 
 ## Stadium
@@ -190,9 +190,9 @@ game does not say it is that place. 608.5 m above the sea is height 0.
 - It took the place of an older Stadium under the same name and number. Records
   and ghosts of the two are kept apart.
 
-## San Carlo
+## Harbor Town
 
-![San Carlo](worlds/sancarlo.jpg)
+![Harbor Town](worlds/sancarlo.jpg)
 
 1 x 1 km of a small harbour town in a cove, below dry hills of slate; a railway
 yard lies above the roofs behind a wall 20 m high. The country, the houses and
@@ -218,12 +218,12 @@ leave); the game does not say it is that place. The sea is height 0.
   the streets and over the roofs (Old Town Lanes, Roof Skimmer), up the hills and
   out to sea (Bay Crossing, Last Ferry). The demo pilot flies them all in the test
   `new_maps_can_be_flown`.
-- It took the place of an older San Carlo under the same name and number. Records
+- It took the place of an older San Carlo under the same number. Records
   and ghosts of the two are kept apart.
 
-## Desert Lost Temple
+## Sunken Sands
 
-![Desert Lost Temple](worlds/desert.jpg)
+![Sunken Sands](worlds/desert.jpg)
 
 1 x 1 km of dry country below a line of cliffs. Only the ground is real:
 badlands in the USA, chosen for the wall of rock behind them and looked up
@@ -246,12 +246,12 @@ symbols of a faith are shown.
   (Three Tombs, Tomb Raid, Broken Wing), below the cliffs (Cliff Shadow) and over the
   oasis (Oasis Skim, Date Grove). The demo pilot flies them all in the test
   `new_maps_can_be_flown`.
-- It took the place of an older map under the same name and number. Records and
+- It took the place of an older map under the same number. Records and
   ghosts of the two are kept apart.
 
-## Winter Mood
+## Frozen Dam
 
-![Winter Mood](worlds/winter.jpg)
+![Frozen Dam](worlds/winter.jpg)
 
 1 x 1 km of a deep valley in the Alps with a frozen lake behind a dam. Only the
 ground is real: a valley in Switzerland, chosen because its lake has been there
@@ -278,12 +278,12 @@ protection.)
   (Table Top, Pipe Dream, Kicker Line), through barns (Timberline Tour, Hayloft
   Hop), the bus depot and the unfinished house (Frostbite Run, Depot Doors, Crane
   Swing). The demo pilot flies them all in the test `new_maps_can_be_flown`.
-- It took the place of an older map under the same name and number. Records and
+- It took the place of an older map under the same number. Records and
   ghosts of the two are kept apart.
 
-## Forges
+## Rust Works
 
-![Forges](worlds/forges.jpg)
+![Rust Works](worlds/forges.jpg)
 
 1 x 1 km of a side valley between low, wooded hills, with ironworks that were left
 to themselves decades ago. Only the ground is real: a valley in the Haute-Marne in
@@ -313,12 +313,12 @@ in no zone closed to drones.
   Crown Of The Furnace), over slag heap and pond (Slag Peak, Pond Skimmer), along
   the gas main and the terraces (Gas Main Weave, Apprentice Lap, Night Watch). The
   demo pilot flies them all in the test `new_maps_can_be_flown`.
-- It took the place of an older map under the same name and number. Records and
+- It took the place of an older map under the same number. Records and
   ghosts of the two are kept apart.
 
-## CementFactory
+## Silo Valley
 
-![CementFactory](worlds/cement.jpg)
+![Silo Valley](worlds/cement.jpg)
 
 1 x 1 km of a dry valley between golden hills, with a cement works in use and its
 quarry. Only the ground is real: a valley in the inner Coast Ranges of California;
@@ -346,12 +346,12 @@ land with rules of its own.
   (Cooler Thread), around the stack (Stack Spiral), along kiln and belts (Kiln
   Shadow, Belt Line, Day Shift, Night Watchman). The demo pilot flies them all in
   the test `new_maps_can_be_flown`.
-- It took the place of an older map under the same name and number. Records and
+- It took the place of an older map under the same number. Records and
   ghosts of the two are kept apart.
 
-## MegaBando
+## Ghost Hotel
 
-![MegaBando](worlds/megabando.jpg)
+![Ghost Hotel](worlds/megabando.jpg)
 
 1 x 1 km of a flat mountain top between wooded ravines, with a large hotel on it
 that nobody finished. Only the ground is real: a ridge in the coal country of eastern
@@ -380,7 +380,7 @@ site, so part of the woods one sees from afar has rules of its own.
   Deck), on two levels of the parking deck (Parking Fine, Level Two Please), around
   crane, water tower and site (Crane Operator, Water Tower Waltz, Inspection Round).
   The demo pilot flies them all in the test `new_maps_can_be_flown`.
-- It took the place of an older map under the same name and number. Records and
+- It took the place of an older map under the same number. Records and
   ghosts of the two are kept apart.
 
 ## IronMine
@@ -417,9 +417,9 @@ airspace lie over it.
 - It took the place of an older map under the same name and number. Records and
   ghosts of the two are kept apart.
 
-## ChinaRace
+## Lantern Lake
 
-![ChinaRace](worlds/chinarace.jpg)
+![Lantern Lake](worlds/chinarace.jpg)
 
 1 x 1 km of a canal town, a lake and rice fields between steep cones of limestone.
 **The ground is not in China:** no survey of such country there is open to all, so it
@@ -713,6 +713,24 @@ used; the names of the places come from public news of the game they were in.
 | OderTwins (done) | Vogelsang power station near Eisenhüttenstadt, 52.168 N 14.701 E | two 100 m chimneys by the Oder; no source uses the name | LGB Brandenburg: as above | probable |
 | Luminy (replaced by Palos Verdes Cliffs) | Luminy in Marseille | named in the news | IGN LiDAR HD, BD TOPO | certain |
 | SanCarlo | announced as an invented town on a Mediterranean island | no evidence for one real place | - | none |
+
+## Names
+
+Ten maps were renamed. Files, records, the server and `data/` keep their keys, the
+credits below their earlier names; typed in, every name of a map finds it.
+
+| Shown | Earlier name | Key |
+| --- | --- | --- |
+| Gravel Canyon | Quarry Valley | `QuarryWorks` |
+| Summit Lake | Alpine Ride | `AlpineTarn` |
+| Harbor Town | San Carlo | `CoveTown` |
+| Sunken Sands | Desert Lost Temple | `WadiTemple` |
+| Frozen Dam | Winter Mood | `FrostDam` |
+| Rust Works | Forges | `OldForge` |
+| Silo Valley | CementFactory | `DryKiln` |
+| Ghost Hotel | MegaBando | `RidgeShell` |
+| Lantern Lake | ChinaRace | `KarstTown` |
+| Stormfjord | Fjordland | `Fjordland` |
 
 ## Sources and licences
 

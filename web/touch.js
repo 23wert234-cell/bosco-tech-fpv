@@ -46,6 +46,11 @@ function phone_like({ force, coarse, agent, points, w, h }) {
 }
 
 /** Is this the name of an FPV radio? See src/pads.rs. */
+// a line about the aircraft; its weight tag stands out
+const info_look = t => t === "UNDER 250 g" ? "p.good" : t === "250 g OR MORE" ? "p.warn" : "p.dim";
+// the tag stands beside the buttons, where it is seen without scrolling
+const info_split = (info, tag) => info.filter(t => tag === null || (info_look(t) !== "p.dim") === tag);
+const info_lines = (info, tag) => info_split(info, tag).map(t => h(info_look(t), null, t));
 const is_radio = id => /radiomaster|jumper|edgetx|opentx|expresslrs|elrs|frsky|taranis|horus|flysky|betafpv|literadio|iflight|commando|tbs|tango|mambo|tx1[256]|boxer|zorro|t-lite|t-pro/i.test(id);
 
 /** What a controller wants in a menu: a set of up, down, left, right, ok,
@@ -412,10 +417,10 @@ function draw_menu() {
             const e = hole || forward_mouse(h("div.hole"));
             e.style.aspectRatio = m.hole;
             parts.push(e);
-            if (m.info) parts.push(h("div.bar", null, m.sub === 16 + 1 && key_btn("Hear the gun", "KeyG"), key_btn(m.spin ? "Stop props" : "Spin props", "KeyP"), key_btn("Reset view", "KeyR")));
+            if (m.info) parts.push(h("div.bar", null, m.sub === 16 + 1 && key_btn("Hear the gun", "KeyG"), key_btn(m.spin ? "Stop props" : "Spin props", "KeyP"), key_btn("Reset view", "KeyR"), ...info_lines(m.info, true)));
         }
         if (m.map) parts.push(map_img(m.map, ".big"));
-        if (m.info) parts.push(...m.info.map(t => h("p.dim", null, t)));
+        if (m.info) parts.push(...info_lines(m.info, !m.hole && null));
         if (m.mp) parts.push(server_card(m.mp));
         if (hole && m.hole) { [...aside.children].forEach(c => c !== hole && c.remove()); aside.append(...parts.slice(1)); }
         else aside.replaceChildren(...parts);
