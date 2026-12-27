@@ -660,7 +660,8 @@ impl World {
             if let Some(s) = &old.sock {
                 let _ = s.shutdown(Shutdown::Read);
             }
-            r.leave(id, now);
+            // (it never left: the others don't decide a vote in between)
+            r.remove(id, now);
         }
         if r.people() >= MAX_PLAYERS {
             return Err((R_FULL, "SERVER FULL"));
@@ -790,6 +791,17 @@ impl World {
 
 impl Room {
     fn leave(&mut self, id: u16, now: u32) {
+        self.remove(id, now);
+        // the others may be a majority now
+        match self.mode {
+            _ if self.people() == 0 => {}
+            MINI => self.count_votes(now),
+            0..=2 if self.vote.recount(self.people()) => self.change_map(now),
+            _ => {}
+        }
+    }
+
+    fn remove(&mut self, id: u16, now: u32) {
         self.fight_left(id, now);
         let Some(mut p) = self.players.remove(&id) else { return };
         Self::log_one(self.mode, id, &mut p);
@@ -808,7 +820,7 @@ impl Room {
             self.bots.reset();
         }
         if self.mode == MINI {
-            self.mini_left(id, now);
+            self.mini_left(id);
         }
     }
 }
@@ -955,6 +967,78 @@ mod tests {
         let a3 = s.join(1);
         assert_eq!((a3.id, s.w.players()), (a.id, 2));
         assert!(a2.got().iter().any(|m| matches!(m, S2C::Reject { code: R_REPLACED, .. })));
+    }
+
+    /// (epoch, votes) of the room
+    fn vote(s: &Sim) -> (u8, [u8; 3]) {
+        (s.room().epoch, s.room().vote.counts())
+    }
+
+    #[test]
+    fn votes_are_counted_again_when_somebody_leaves() {
+        for mode in 0..3 {
+            let mut s = Sim::new(mode);
+            let c = [1, 2, 3, 4].map(|k| s.join(k));
+            let want = s.room().vote.candidates[1].clone();
+            s.send(&c[0], C2S::Vote(1));
+            s.send(&c[1], C2S::Vote(1));
+            assert_eq!(vote(&s), (1, [0, 2, 0]), "three of four are needed");
+            c[0].got();
+            s.w.leave(mode, c[3].id, &c[3].out, s.now);
+            assert_eq!((vote(&s), &s.room().vote.current), ((2, [0; 3]), &want), "two of three are enough");
+            assert!(c[0].got().iter().any(|m| matches!(m, S2C::Map { epoch: 2, current, online: 3, .. } if *current == want)));
+            // who leaves takes the own vote along
+            s.send(&c[2], C2S::Vote(0));
+            s.w.leave(mode, c[2].id, &c[2].out, s.now);
+            assert_eq!(vote(&s), (2, [0; 3]));
+        }
+    }
+
+    #[test]
+    fn a_vote_for_something_else_or_none_decides_nothing_when_somebody_leaves() {
+        for mode in 0..3 {
+            let mut s = Sim::new(mode);
+            let c = [1, 2, 3, 4].map(|k| s.join(k));
+            s.send(&c[0], C2S::Vote(1));
+            s.send(&c[1], C2S::Vote(2));
+            s.w.leave(mode, c[3].id, &c[3].out, s.now);
+            s.w.leave(mode, c[2].id, &c[2].out, s.now);
+            assert_eq!(vote(&s), (1, [0, 1, 1]));
+            // the last one's own vote is a majority
+            let want = s.room().vote.candidates[2].clone();
+            s.w.leave(mode, c[0].id, &c[0].out, s.now);
+            assert_eq!((vote(&s), &s.room().vote.current), ((2, [0; 3]), &want));
+            // without one nothing changes, nor when the room gets empty
+            let d = s.join(5);
+            s.w.leave(mode, d.id, &d.out, s.now);
+            assert_eq!(vote(&s), (2, [0; 3]));
+            s.w.leave(mode, c[1].id, &c[1].out, s.now);
+            assert_eq!((vote(&s), s.w.players()), ((2, [0; 3]), 0));
+        }
+    }
+
+    /// Whoever comes back over a new connection before the old one was given
+    /// up has never left: the others' votes decide nothing in between.
+    #[test]
+    fn a_reconnect_is_no_leaving_for_the_vote() {
+        for mode in 0..3 {
+            let mut s = Sim::new(mode);
+            let (a, b) = (s.join(1), s.join(2));
+            s.send(&a, C2S::Vote(1));
+            let b2 = s.join(2);
+            assert_eq!((b2.id, vote(&s)), (b.id, (1, [0, 1, 0])));
+            // the end of the old connection comes later and is nobody's leaving
+            s.w.leave(mode, b.id, &b.out, s.now);
+            assert_eq!((vote(&s), s.w.players()), ((1, [0, 1, 0]), 2));
+            // given up first: that counts, and the one who is back has its
+            // seat in the room of the new map
+            s.w.leave(mode, b.id, &b2.out, s.now);
+            assert_eq!(vote(&s), (2, [0; 3]));
+            s.run(1000);
+            let b3 = s.join(2);
+            s.send(&b3, C2S::Vote(0));
+            assert_eq!(vote(&s), (2, [1, 0, 0]));
+        }
     }
 
     #[test]

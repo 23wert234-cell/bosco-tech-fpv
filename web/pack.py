@@ -91,6 +91,7 @@ manifest = {
 (dist / "assets.json").write_text(json.dumps(manifest, separators=(",", ":")))
 
 js = "\n".join((repo / f).read_text() for f in ("vendor-miniquad/js/gl.js", "vendor-qnds/js/audio.js", "web/platform.js", "web/touch.js"))
+js = js.replace("@ticker@", put("ticker.js", (web / "ticker.js").read_bytes(), True))
 keys = "\n".join(f"    <tr><th>{html.escape(what)}</th><td>" + re.sub(r"[^\s,]+", lambda k: f"<kbd>{k[0]}</kbd>", key) + "</td></tr>" for what, key in KEYS)
 page = (web / "index.html").read_text()
 # for the home screen of phones; addresses in it are relative to it, in /a/

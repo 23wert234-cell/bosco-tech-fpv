@@ -115,7 +115,21 @@ elif [ -d "$INSTALL_DIR/.git" ]; then
 else
     log "Cloning Bosco Tech FPV into $INSTALL_DIR..."
     mkdir -p "$(dirname "$INSTALL_DIR")"
-    git clone "$REPO_URL" "$INSTALL_DIR"
+    if [ -e "$INSTALL_DIR/.kept-by-uninstall" ]; then
+        # only the player's files are there: the game comes to them
+        new="$(mktemp -d "$INSTALL_DIR.XXXXXX")"
+        git clone --no-checkout "$REPO_URL" "$new"
+        mv "$new/.git" "$INSTALL_DIR/.git"
+        rmdir "$new"
+        # (writes over no file that is there)
+        if ! git -C "$INSTALL_DIR" read-tree -m -u HEAD; then
+            rm -rf "$INSTALL_DIR/.git"
+            err "Files in $INSTALL_DIR are in the way, move them and try again."
+        fi
+        rm -f "$INSTALL_DIR/.kept-by-uninstall"
+    else
+        git clone "$REPO_URL" "$INSTALL_DIR"
+    fi
 fi
 
 log "Building Bosco Tech FPV (release)..."

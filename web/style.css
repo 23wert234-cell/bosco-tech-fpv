@@ -124,6 +124,7 @@ aside .big { width: 100%; max-height: 26vh; aspect-ratio: 16 / 9; object-fit: co
 .over { position: fixed; inset: 0; display: grid; place-items: center; background: #000b; }
 .sheet { margin: auto; width: min(24rem, 92vw); max-height: 96%; overflow-y: auto; display: grid; gap: .5rem; padding: .9rem; border: 1px solid #3a3f4c; border-radius: 12px; background: #101218e8; }
 .sheet h1 { text-align: center; }
+.sheet .goes_on { margin: 0; text-align: center; color: #ffb840; font-weight: 700; }
 .sheet.wide { width: min(44rem, 94vw); }
 .sheet .main { min-height: 50px; }
 .sheet.cal { width: min(38rem, 94vw); }
@@ -164,5 +165,5 @@ aside .big { width: 100%; max-height: 26vh; aspect-ratio: 16 / 9; object-fit: co
   .rows:not(.maps):only-child { grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }
   aside .hole, aside .big { max-height: 58vh; }
   .sheet:not(.wide):not(.cal):not(.osd) { grid-template-columns: 1fr 1fr; width: min(32rem, 90vw); }
-  .sheet:not(.wide):not(.cal):not(.osd) h1 { grid-column: 1 / -1; }
+  .sheet:not(.wide):not(.cal):not(.osd) :is(h1, h2, .goes_on, .votes) { grid-column: 1 / -1; }
 }
