@@ -267,8 +267,10 @@ fn own(p: Vec2) -> Option<Own> {
     Some(Own { kind: GRAVEL, share: 0.05 + 0.85 * gravel.max(ore), col: blend(c, meadow, 0.25 * smooth(0.20, 0.5, lush)), much, short: true })
 }
 
+/// The water in the pit, as in RedLode.json (reading that takes a quarter of the load).
+const LAKES: [[f32; 5]; 2] = [[-0.14, -312.0, -314.0, 512.0, 512.0], [18.93, -16.5, -512.0, 512.0, -287.5]];
+
 fn spec() -> Spec {
-    let d = data(NAME);
     let flat = |(u, w): (f32, f32), a: f32, b: f32, y: f32, rim: f32| { let p = at(u, w); Flat { x: p.x, z: p.y, yaw: TURN, a, b, y, rim, worn: 0.0 } };
     let way = |line: Vec<Vec2>, w: f32| Way { line, w, kind: GRAVEL, col: [158.0, 124.0, 104.0] };
     let p = at(PAD.0, PAD.1);
@@ -307,7 +309,7 @@ fn spec() -> Spec {
         sharp: (v3(-208.0, 4.0, -150.0), v3(-56.0, 74.0, 182.0)),
         around: [[0.13, 0.19, 0.08], [0.27, 0.31, 0.15], [0.42, 0.32, 0.26]],
         bare: 2000.0,
-        lakes: d.j["lakes"].as_array().map_or(Vec::new(), |a| a.chunks(5).filter_map(|c| <[f32; 5]>::try_from(floats(&serde_json::Value::Array(c.to_vec()))).ok()).collect()),
+        lakes: LAKES.to_vec(),
     }
 }
 
@@ -711,7 +713,7 @@ pub fn routes(g: &dyn Fn(f32, f32) -> f32) -> (Vec<super::route::Route>, f32, Op
     let shaft = [p(0.0, -44.0, 4.4), p(0.0, -26.0, 3.0), p(0.0, -18.0, 3.0), p(0.0, -2.0, 4.0), p(0.0, 14.0, 4.6)];
     let cross = [p(22.0, -22.0, 4.2), p(4.0, -22.0, 3.0), p(-4.0, -22.0, 3.0), p(-11.5, -25.5, 4.2), p(-18.0, -37.0, 4.6)];
     // between the frames of the trestle: below its second and third storey
-    let (jx, jz, _, jy) = JETTY;
+    let (jx, jz, ..) = JETTY;
     let bay = |i: f32| jz + h::SPAN * (i + 0.5);
     let under = |i: f32, y: f32, e: f32| [a(jx - 20.0 * e, bay(i), y), a(jx, bay(i), y), a(jx + 20.0 * e, bay(i), y)];
     let ring = |c: Vec2, r: f32, from: f32, n: usize, y0: f32, y1: f32| (0..=n).map(|i| { let t = from + FRAC_PI_2 * i as f32; a(c.x + r * t.cos(), c.y + r * t.sin(), mix(y0, y1, i as f32 / n as f32)) }).collect::<Vec<_>>();
@@ -743,6 +745,11 @@ pub fn routes(g: &dyn Fn(f32, f32) -> f32) -> (Vec<super::route::Route>, f32, Op
 #[ignore]
 fn bake_lode() {
     crate::look::shade::bake(&make().1, &std::env::var("LIGHT").expect("LIGHT: where to write"));
+}
+
+#[test]
+fn the_lake_is_the_one_of_the_data() {
+    assert_eq!(floats(&data(NAME).j["lakes"]), LAKES.concat());
 }
 
 /// Nothing clips, floats or flickers.
