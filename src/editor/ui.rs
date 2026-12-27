@@ -10,7 +10,8 @@ const PANEL: Color = Color::new(0.05, 0.065, 0.085, 0.93);
 
 #[derive(Default)]
 pub struct Ui {
-    /// size of everything: 1 on a screen 720 high
+    /// size of everything: 1 on a screen 720 high, larger ones are up to
+    /// UI SIZE
     pub k: f32,
     mouse: Vec2,
     pressed: bool,
@@ -33,7 +34,7 @@ pub struct Ui {
 
 impl Ui {
     pub fn begin(&mut self) {
-        self.k = (screen_height() / 720.0).min(screen_width() / 1180.0).clamp(0.7, 3.0);
+        self.k = (screen_height() / 720.0).min(screen_width() / 1180.0).clamp(0.7, 1.5);
         self.mouse = Vec2::from(mouse_position());
         self.pressed = is_mouse_button_pressed(MouseButton::Left);
         self.down = is_mouse_button_down(MouseButton::Left);

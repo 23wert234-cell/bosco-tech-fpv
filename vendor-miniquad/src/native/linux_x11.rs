@@ -456,18 +456,18 @@ impl X11Display {
     }
 }
 
+/// Where the window is on the desktop.
+fn window_at() -> (i64, i64, i64, i64) {
+    let d = crate::native_display().lock().unwrap();
+    // (left of or above the first screen it is a negative number)
+    let (x, y) = d.screen_position;
+    (x as i32 as i64, y as i32 as i64, d.screen_width as i64, d.screen_height as i64)
+}
+
 /// How often the screen under the window refreshes.
 fn screen_rate(dpy: *mut Display, root: Window) -> Box<dyn Fn() -> Option<f32>> {
     let randr = randr::Randr::load(dpy);
-    Box::new(move || {
-        let at = {
-            let d = crate::native_display().lock().unwrap();
-            // (left of or above the first screen it is a negative number)
-            let (x, y) = d.screen_position;
-            (x as i32 as i64, y as i32 as i64, d.screen_width as i64, d.screen_height as i64)
-        };
-        randr.as_ref()?.hz(dpy, root, at)
-    })
+    Box::new(move || randr.as_ref()?.hz(dpy, root, window_at()))
 }
 
 unsafe fn glx_main_loop<F>(
@@ -525,6 +525,8 @@ where
     }
 
     crate::pace::offer(glx.interval_setter(display.display, glx_window), screen_rate(display.display, display.root));
+    let (dpy, root, randr) = (display.display, display.root, randr::Randr::load(display.display));
+    crate::pace::offer_screen(Box::new(move || randr.as_ref()?.monitor(dpy, root, window_at())));
     let threaded = conf.platform.render_thread;
     if threaded {
         let (dpy, bind, swap) = (display.display, glx.libgl.glxMakeCurrent.unwrap(), glx.libgl.glxSwapBuffers.unwrap());

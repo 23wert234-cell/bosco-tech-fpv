@@ -30,7 +30,7 @@ pub fn show(p: Pointer) {
     if p == Pointer::None {
         return;
     }
-    let k = (screen_height() / 720.0).clamp(1.0, 3.0) * 1.25;
+    let k = (crate::scale::window_size().y / 720.0).clamp(1.0, 1.5) * 1.25;
     let at = Vec2::from(mouse_position());
     let shape = [(0.0, 0.0), (0.0, 17.0), (4.0, 13.4), (6.8, 19.6), (9.6, 18.4), (6.9, 12.3), (12.2, 12.0)].map(|(x, y)| at + vec2(x, y) * k);
     let dark = Color::new(0.02, 0.03, 0.05, 1.0);

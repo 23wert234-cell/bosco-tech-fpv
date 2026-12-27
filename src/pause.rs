@@ -6,6 +6,9 @@ use macroquad::prelude::*;
 /// Under the title, so that nobody takes it for a real pause.
 pub const GOES_ON: &str = "THE GAME GOES ON";
 
+/// Below both kinds of pause.
+pub const SIZE: &str = "TEXT TOO SMALL OR TOO LARGE?  CTRL + / -   OR   OPTIONS > UI SIZE";
+
 /// `paused` (everything stands) and `open` (only this screen lies over the
 /// flight), as they may be with or without a server. A server waits for nobody,
 /// and whoever loses it with the screen open finds the game paused.
@@ -89,6 +92,9 @@ pub fn draw(vote: &Option<serde_json::Value>) {
     draw_rectangle((sw - 320.0) * 0.5, p.top - 2.0, 320.0, p.rows[2].bottom() - p.top + 12.0, Color::new(0.03, 0.04, 0.06, 0.82));
     mid("PAUSE", p.top + 44.0, 56.0, WHITE);
     mid(GOES_ON, p.top + 74.0, 24.0, Color::new(1.0, 0.72, 0.25, 1.0));
+    if p.votes.last().is_none_or(|r| r.bottom() + 50.0 < sh) {
+        mid(SIZE, sh - 14.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.7));
+    }
     for (r, (_, t)) in p.rows.iter().zip(ROWS) {
         let blue = |a| Color::new(0.4, 0.9, 1.0, a);
         draw_rectangle(r.x, r.y, r.w, r.h, blue(if r.contains(mouse) { 0.34 } else { 0.18 }));

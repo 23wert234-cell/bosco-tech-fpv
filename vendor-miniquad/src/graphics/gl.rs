@@ -939,6 +939,9 @@ impl RenderingBackend for GlContext {
         match &t.raw {
             TextureOrRenderbuffer::Texture(raw) => unsafe {
                 glDeleteTextures(1, raw as *const _);
+                // GL gives the name to the next texture, which would count as
+                // bound already and never get its pixels
+                self.cache.forget_texture(*raw);
             },
             TextureOrRenderbuffer::Renderbuffer(raw) => unsafe {
                 glDeleteRenderbuffers(1, raw as *const _);

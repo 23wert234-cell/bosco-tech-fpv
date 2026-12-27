@@ -124,7 +124,8 @@ pub unsafe fn translate_key(libx11: &mut LibX11, display: *mut Display, scancode
         48 => KeyCode::Key0,
         32 => KeyCode::Space,
         45 => KeyCode::Minus,
-        61 => KeyCode::Equal,
+        // (+ has a key of its own on German and other keyboards)
+        61 | 43 => KeyCode::Equal,
         91 => KeyCode::LeftBracket,
         93 => KeyCode::RightBracket,
         92 => KeyCode::Backslash,

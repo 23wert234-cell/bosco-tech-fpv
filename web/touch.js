@@ -51,6 +51,7 @@ const info_look = t => t === "UNDER 250 g" ? "p.good" : t === "250 g OR MORE" ? 
 // the tag stands beside the buttons, where it is seen without scrolling
 const info_split = (info, tag) => info.filter(t => tag === null || (info_look(t) !== "p.dim") === tag);
 const info_lines = (info, tag) => info_split(info, tag).map(t => h(info_look(t), null, t));
+const page_font = percent => percent && percent !== 100 ? Math.round(Math.min(160, Math.max(70, percent)) * 1.6) / 10 + "px" : "";
 const is_radio = id => /radiomaster|jumper|edgetx|opentx|expresslrs|elrs|frsky|taranis|horus|flysky|betafpv|literadio|iflight|commando|tbs|tango|mambo|tx1[256]|boxer|zorro|t-lite|t-pro/i.test(id);
 
 /** What a controller wants in a menu: a set of up, down, left, right, ok,
@@ -535,6 +536,8 @@ function show_layers() {
     // the editor is the game's own drawing: nothing may lie over it
     ui.hidden = !on || s === "edit" || fly && !scr.list;
     ui.dataset.s = s;
+    // UI SIZE: everything here is in rem
+    document.documentElement.style.fontSize = page_font(scr.size);
     if (!ui.hidden) s === "menu" ? draw_menu() : s === "cal" ? draw_cal() : draw_sheet();
     else page_key = "";
     if (fly) flight_buttons(); else { more_open = false; $("more").hidden = true; show_votes($("votes")); hold("Tab", false); }
