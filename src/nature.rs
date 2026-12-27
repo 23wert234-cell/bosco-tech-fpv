@@ -2160,7 +2160,7 @@ void main() {
     }
     vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
 
-    float night = (WatCfg.z > 0.5) ? 0.30 : 1.0;
+    float night = (mod(WatCfg.z, 2.0) > 0.5) ? 0.30 : 1.0;
     float ndv = max(dot(N, V), 0.0);
     float fres = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
 
@@ -2178,7 +2178,7 @@ void main() {
     col += SunColor * (spec * night);
 
     float alpha = mix(0.35 + 0.60 * deep, 1.0, fres);
-    if (WatCfg.y > 0.5) {
+    if (WatCfg.y > 0.5 && WatCfg.z < 1.5) {
         // foam lapping at the shore
         float lap = 0.16 + 0.07 * sin(WatCfg.x * 0.9 + warp * 12.0);
         float foam = (1.0 - smoothstep(lap * 0.4, lap * 1.9, depth)) * smoothstep(0.30, 0.65, noise(p * 2.3 + WatCfg.x * 0.12));
@@ -2188,7 +2188,7 @@ void main() {
     col = mix(col, vec3(0.88, 0.94, 0.97) * (0.35 + 0.65 * night), white * 0.5);
     alpha = max(alpha, white * 0.6);
     // the sheet melts into the bank instead of cutting it
-    alpha *= smoothstep(-0.04, 0.10, depth);
+    alpha *= WatCfg.z < 1.5 ? smoothstep(-0.04, 0.10, depth) : smoothstep(0.0, 0.42, depth);
 
     if (CamPos.y < wpos.y) {
         // from below: daylight only comes through the window overhead

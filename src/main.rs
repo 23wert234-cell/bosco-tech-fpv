@@ -18629,7 +18629,8 @@ async fn main() {
                 Vec4::new(
                     (get_time() % 3600.0) as f32,
                     set_water as f32,
-                    if set_night { 1.0 } else { 0.0 },
+                    // (2 and 3: a pond, no surf at its edge)
+                    if set_night { 1.0 } else { 0.0 } + if cur_pal.world == places::RANCH { 2.0 } else { 0.0 },
                     WIND_PRESET_MULT[wind_preset].clamp(0.5, 2.2),
                 ),
             );
@@ -24068,8 +24069,8 @@ mod all_worlds_identity_tests {
 
     #[test]
     fn gate_polylines_load_from_data_files() {
-        let sc = load_gates_from_file("SpecialBeef", &worlds().iter().find(|w| w.world == "SpecialBeef").unwrap().races[0]);
-        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "SpecialBeef gates");
+        let sc = load_gates_from_file("Alizol", &worlds().iter().find(|w| w.world == "Alizol").unwrap().races[0]);
+        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "Alizol gates");
         assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse").is_none());
     }
 
@@ -24148,7 +24149,7 @@ mod all_worlds_identity_tests {
         }
         // (one less with every map that is made anew)
         assert_eq!(real_count, 1);
-        assert_eq!(real_ue5_gate_courses, 2);
+        assert_eq!(real_ue5_gate_courses, 1);
     }
 
     #[test]

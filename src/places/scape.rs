@@ -524,7 +524,7 @@ fn paint(g: &mut Ground, s: &Spec) {
         // (asked for only where it counts)
         let known = ::core::cell::OnceCell::new();
         let rough = || *known.get_or_init(|| noise2(p.x / 1.7, p.y / 1.7, 54.0) + 0.6 * noise2(p.x / 0.7, p.y / 0.7, 55.0));
-        let wet = s.pools.iter().map(|l| smooth(1.05, 0.72, in_pool(l, p))).fold(0.0, f32::max);
+        let wet = s.pools.iter().map(|l| if s.style.mud { 0.60 * smooth(1.25, 0.20, in_pool(l, p)) } else { smooth(1.05, 0.72, in_pool(l, p)) }).fold(0.0, f32::max);
         // where the waves reach
         let wet = if s.style.dry && s.lakes.iter().any(|l| q.h[j * (n + 1) + i] < l[0] + 0.7) { wet.max(0.34 * smooth(0.55, 0.10, q.h[j * (n + 1) + i] + 0.16 * rough())) } else { wet };
         let wet = if s.style.snow && s.lakes.iter().any(|l| q.h[j * (n + 1) + i] < l[0] + 0.14 && p.x > l[1] && p.x < l[3] && p.y > l[2] && p.y < l[4]) { wet.max(0.9 * swept(p)).max(0.02) } else { wet };
@@ -817,9 +817,8 @@ const STRAW: ([f32; 3], [f32; 3]) = ([0.52, 0.50, 0.55], [1.0, 0.62, 1.0]);
 /// The same for dry slopes: straw, herbs, low bushes, earth and stones
 /// between them; weeds along walls and where paving ends.
 #[allow(clippy::too_many_arguments)]
-fn scrub(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes, own: fn(Vec2) -> Option<Own>, many: f32, grey: [f32; 3], (shore, swept, gold): (f32, bool, bool)) {
-    const E: f32 = 0.48;
-    let n = (side / E).round() as i32;
+fn scrub(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes, own: fn(Vec2) -> Option<Own>, many: f32, grey: [f32; 3], (shore, swept, gold, mud): (f32, bool, bool, bool)) {
+    let n = (side / if mud { 0.40 } else { 0.48 }).round() as i32;
     let e = side / n as f32;
     let (i0, j0) = ((lo.x / e).round() as i32, (lo.y / e).round() as i32);
     for j in j0..j0 + n {
@@ -870,7 +869,7 @@ fn scrub(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes, own: fn(Vec
             if d > grass {
                 if free(full, p, 0.05, 0.3) {
                     let small = laid.is_some();
-                    stone(k, p, if small { 0.05 + 0.13 * dice(s, 48).powi(3) } else { 0.07 + 0.36 * dice(s, 48).powi(4) }, s, grey);
+                    stone(k, p, if small || mud { 0.04 + 0.13 * dice(s, 48).powi(3) } else { 0.07 + 0.36 * dice(s, 48).powi(4) }, s, grey);
                 }
                 continue;
             }
@@ -887,14 +886,20 @@ fn scrub(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes, own: fn(Vec
                 let old = dice(s, 49);
                 let slope = g.slope(q.x, q.y);
                 let from = k.t.len();
-                tussock(k, p, (0.46 * z, 0.40 * z), 10, s, slope, [mix(1.0, 1.12, old) * t, mix(0.58, 0.64, old) * t, mix(1.0, 1.15, old) * t]);
+                if mud {
+                    // stubble and dry grass, last year's grey, a little of it green
+                    let c = if old < 0.14 { [0.62, 0.56, 0.52] } else { [mix(0.72, 1.05, old), mix(0.46, 0.60, old), mix(0.72, 1.0, old)] };
+                    tussock(k, p, (0.50 * z, 0.27 * z), 10, s, slope, c.map(|c| c * t));
+                } else {
+                    tussock(k, p, (0.46 * z, 0.40 * z), 10, s, slope, [mix(1.0, 1.12, old) * t, mix(0.58, 0.64, old) * t, mix(1.0, 1.15, old) * t]);
+                }
                 if dice(s, 50) < 0.45 {
                     // these are seen from further off too
                     for t in &mut k.t[from..] {
                         t.reach = 6;
                     }
                 }
-                if dice(s, 44) < 0.05 {
+                if dice(s, 44) < if mud { 0.012 } else { 0.05 } {
                     herb(k, p, (0.44 * z, 0.80 * z), [8, 9, 10, 15][(old * 3.99) as usize], s, slope, [1.05 * t, 0.62 * t, 1.0 * t]);
                 }
                 continue;
@@ -939,8 +944,8 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
     if s.style.dry {
         // nothing grows in the water; the editor has it at any height
         let shore = if swept { s.lakes.first().map_or(f32::MIN, |l| l[0] + 0.12) } else { 0.12 };
-        let gold = s.style.gold;
-        return Box::new(move |k, g, lo, side| scrub(k, g, lo, side, &full, own, many, grey, (shore, swept, gold)));
+        let (gold, mud) = (s.style.gold, s.style.mud);
+        return Box::new(move |k, g, lo, side| scrub(k, g, lo, side, &full, own, many, grey, (shore, swept, gold, mud)));
     }
     let blades = s.style.blades;
     let wild = s.style.wild;

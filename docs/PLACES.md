@@ -461,6 +461,41 @@ anywhere else.
 - It took the place of an older map under the same name and number. Records and
   ghosts of the two are kept apart.
 
+## Dust Creek
+
+![Dust Creek](worlds/dustcreek.jpg)
+
+1 x 1 km of dry grassland with a cattle ranch at a creek. **The ranch does not stand
+there:** the ground is that of a basin below low bluffs in western Montana, private
+land without a building where the game puts them. No park and no special airspace lie
+over it. The ranch is no likeness of a certain one and carries no name or brand.
+
+- From data (USGS, public domain): relief (3DEP, 1 m), colour of the ground (NAIP,
+  0.6 m), trees where the picture shows thickets; `tools/look_fetch_us.py`,
+  `tools/look_land.py`. Copernicus GLO-30 further off.
+- Made up (`src/look/ranch.rs`, `src/places/ranch.rs`), in the manner of ranches of the
+  northern plains: a red barn with a broken roof, open below and in the loft; a hay
+  shed; two silos; an elevator for grain that wagons drive through, bins of steel and
+  their lifting leg; pens, a loading ramp and a trailer; a ring for riders with chutes
+  and stands; the house with its porch, a wind pump; a truss bridge over the creek and
+  a gateway of logs before it; a pond behind a low dam. The creek is cut deeper than it
+  is, the yards are levelled.
+- Measured like the real thing: boards, beams and stalls, bales of 0.9 m and round ones
+  of 1.6 m, rails and wire at the height they have, bridge panels of 4.2 m.
+- What time did: ruts, puddles, trodden pens, straw blown out of the shed, weeds along
+  walls and fences, scrap in corners, rust on the bridge.
+- Simplified: no cattle and no riders; the wind pump stands still.
+- Lamps in the barn, the shed, the elevator, on the porch and at the ring light their
+  surroundings at night.
+- Courses: 16, through the hay shed (Haymaker Mile, Hay Tunnel), the barn (Through The
+  Aisle) and its loft (Loft And Found, Silver Silos), the elevator (Grain Run), the
+  chutes (Rodeo Roundup, Eight Seconds), the bridge (Creek And Truss, Bridge Toll,
+  Pond And Back), along the creek (Down The Draw), over the pens (Corral Crawl), round
+  the wind pump, the bins and the house (Wind Pump Waltz, Bin Slalom, Supper Bell).
+  The demo pilot flies them all in the test `new_maps_can_be_flown`.
+- It took the place of an older map under the same number. Records and ghosts of the two
+  are kept apart.
+
 ## OderTwins: Vogelsang power station, Germany
 
 ![OderTwins](worlds/odertwins.jpg)
@@ -745,9 +780,9 @@ credits below their earlier names; typed in, every name of a map finds it.
 | BD TOPO, IGN | houses and waters of Paris; houses, streets, bridges and rails of San Carlo | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | BD ORTHO, IGN | colour of the ground of San Carlo and Forges | Licence Ouverte / Etalab 2.0 | IGN – BD ORTHO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley, Alpine Ride, Stadium, San Carlo, Desert Lost Temple, Winter Mood, Forges, CementFactory, MegaBando, IronMine and ChinaRace | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
-| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees, poles and the corner shop of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs; relief of Desert Lost Temple, CementFactory, MegaBando, IronMine and ChinaRace | public domain | Data courtesy of the U.S. Geological Survey |
-| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs; colour of the ground of Desert Lost Temple, CementFactory, MegaBando, IronMine and ChinaRace, trees of the latter four | public domain | Data courtesy of the U.S. Geological Survey; USDA |
+| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley, Alpine Ride, Stadium, San Carlo, Desert Lost Temple, Winter Mood, Forges, CementFactory, MegaBando, IronMine, ChinaRace and Dust Creek | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees, poles and the corner shop of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs; relief of Desert Lost Temple, CementFactory, MegaBando, IronMine, ChinaRace and Dust Creek | public domain | Data courtesy of the U.S. Geological Survey |
+| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs; colour of the ground of Desert Lost Temple, CementFactory, MegaBando, IronMine, ChinaRace and Dust Creek, trees of the latter five | public domain | Data courtesy of the U.S. Geological Survey; USDA |
 | TIGER/Line, U.S. Census Bureau | course of the streets of Santa Monica and Palos Verdes Cliffs | public domain | U.S. Census Bureau, TIGER/Line |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 

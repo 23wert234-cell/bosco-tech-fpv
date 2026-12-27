@@ -37,7 +37,9 @@ const OVAL: (f32, f32, f32, f32) = (-24.0, 58.0, 22.0, 15.0);
 const CHUTES: (f32, f32) = (-24.0, 41.4);
 const PENS: (f32, f32, f32, f32) = (-29.0, -11.5, -17.0, 17.0);
 const PUMP: (f32, f32) = (-10.0, -36.0);
-const PAD: (f32, f32) = (27.0, 50.0);
+const PAD: (f32, f32) = (27.0, 75.0);
+/// Every course begins here.
+const START: (f32, f32) = (27.0, 40.0);
 /// The bridge, on the map: where it starts, z, how long, its deck.
 const BRIDGE: (f32, f32, f32, f32) = (11.6, 36.0, 16.8, 2.15);
 const PORTAL: (f32, f32) = (3.0, 36.0);
@@ -134,10 +136,7 @@ fn ways() -> Vec<Vec<Vec2>> {
 }
 
 /// Where water stands: middle, half sizes.
-const PUDDLES: [(f32, f32, f32, f32); 11] = [
-    (-20.0, -9.5, 3.4, 1.5), (-24.0, 12.5, 1.5, 2.6), (-33.6, 6.0, 1.3, 3.4), (36.2, 13.0, 1.2, 3.8), (15.0, 24.0, 2.8, 1.4), (-46.0, 29.6, 4.0, 1.2),
-    (30.0, 31.0, 3.0, 1.1), (-68.4, 20.5, 1.1, 2.4), (-37.0, 48.0, 2.4, 1.6), (10.0, 21.0, 1.8, 1.0), (-5.0, -36.0, 2.2, 1.5),
-];
+const PUDDLES: [(f32, f32, f32, f32); 4] = [(-20.0, -9.5, 2.3, 1.1), (-24.0, 12.5, 1.1, 1.8), (-33.6, 6.0, 0.9, 2.2), (-37.0, 48.0, 1.7, 1.1)];
 
 /// The bank stays below the steel of the bridge.
 fn cap(p: Vec2) -> f32 {
@@ -148,7 +147,7 @@ fn cap(p: Vec2) -> f32 {
 fn dig(p: Vec2) -> f32 {
     let w = pond(p);
     if w < 1.25 {
-        return 1.75 * smooth(1.05, 0.78, w);
+        return 1.75 * smooth(1.10, 0.50, w);
     }
     let c = creek(p);
     if c < 6.0 {
@@ -167,7 +166,7 @@ fn dig(p: Vec2) -> f32 {
     let hump = 0.22 * n2(q, 13.0, 24.0) + 0.08 * n2(q, 3.7, 25.0);
     // hooves
     let hoof = if pens(q) < 0.0 { 0.05 * n2(p, 0.8, 26.0) } else { 0.0 };
-    0.12 * smooth(1.25, 0.35, pool) + (rut + hoof + hump * smooth(0.0, 1.5, out) * smooth(1.0, 2.4, pool)) * smooth(0.3, 4.0, built(q)) * smooth(5.0, -4.0, yard(q))
+    0.07 * smooth(1.5, 0.3, pool) + (rut + hoof + hump * smooth(0.0, 1.5, out) * smooth(1.0, 2.4, pool)) * smooth(0.3, 4.0, built(q)) * smooth(5.0, -4.0, yard(q))
 }
 
 fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -176,13 +175,13 @@ fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 
 /// Straw nearly everywhere, bare soil in washes, rock at the bluffs.
 fn soil(c: [f32; 3], steep: f32, p: Vec2) -> (u8, f32) {
-    let bare = smooth(150.0, 190.0, (c[0] + c[1]) * 0.5 + 24.0 * n2(p, 14.0, 71.0) + 12.0 * n2(p, 3.1, 72.0));
+    let bare = smooth(168.0, 212.0, (c[0] + c[1]) * 0.5 + 24.0 * n2(p, 14.0, 71.0) + 12.0 * n2(p, 3.1, 72.0));
     if steep > 1.40 + 0.2 * n2(p, 8.0, 73.0) {
         (CLIFF, 1.0)
     } else if bare < 0.5 {
-        (GRASS, 0.95 - 0.7 * bare)
+        (GRASS, 0.96 - 0.5 * bare)
     } else {
-        (GRAVEL, 0.10 + 0.6 * smooth(-0.3, 0.4, n2(p, 4.0, 74.0)))
+        (GRAVEL, 0.06 + 0.22 * smooth(-0.1, 0.5, n2(p, 4.0, 74.0)))
     }
 }
 
@@ -193,7 +192,7 @@ fn own(p: Vec2) -> Option<Own> {
     let w = pond(p) + 0.05 * rough;
     if w < 1.22 {
         // mud the cattle trod, green behind it
-        let c = blend([104.0, 88.0, 66.0], [66.0, 60.0, 46.0], smooth(1.06, 0.92, w));
+        let c = blend([104.0, 88.0, 66.0], [66.0, 60.0, 46.0], smooth(1.16, 0.90, w));
         return if w > 1.10 && n(2.3, 33.0) > -0.1 { make(GRASS, 0.8, [102.0, 112.0, 62.0], 0.85, false) } else { make(GRAVEL, 0.12, c, 0.95, true) };
     }
     let c = creek(p) + 0.9 * rough;
@@ -271,7 +270,7 @@ fn spec() -> Spec {
             flat(PUMP, 4.6, 3.6, 5.6, 5.0),
             flat((-70.0, 2.0), 19.0, 26.0, BINS, 9.0),
             flat((-24.0, 60.0), 30.0, 28.0, RING, 9.0),
-            flat(PAD, 7.0, 6.0, 1.7, 8.0),
+            flat(PAD, 7.0, 6.0, 1.0, 8.0),
             Flat { x: bx - 4.0, z: bz, yaw: 0.0, a: 3.4, b: 3.0, y: by - 0.03, rim: 6.0, worn: 0.0 },
             Flat { x: bx + bl + 4.0, z: bz, yaw: 0.0, a: 3.4, b: 3.0, y: by - 0.03, rim: 6.0, worn: 0.0 },
             // the dam holds it
@@ -284,7 +283,7 @@ fn spec() -> Spec {
         pools,
         rubble: vec![[18.0, -70.0, 9.0], [21.0, -20.0, 7.0], [20.0, 20.0, 7.0]],
         clear: std::iter::once([p.x, p.y, 14.0]).chain((0..6).map(|i| [-104.0 + 22.0 * i as f32, 10.0, 34.0])).collect(),
-        stones: (0.06, [0.56, 0.52, 0.45]),
+        stones: (0.03, [0.56, 0.52, 0.45]),
         kind: soil,
         own,
         dig,
@@ -526,7 +525,7 @@ fn planted(k: &mut Kit, g: &Ground) {
     k.thing("trees of the ranch", Kind::Grows, &[]);
     let mut done: Vec<(Vec2, f32)> = Vec::new();
     let ways = ways();
-    let bad = |p: Vec2, h: f32| lines().iter().any(|l| off_line(l, p) < 3.2 + 0.16 * h) || road(uw(p)).0 < 0.8 + 0.08 * h || ways.iter().any(|l| off_line(l, p) < 3.4 + 0.1 * h) || uw(p).distance(vec2(PAD.0, PAD.1)) < 15.0;
+    let bad = |p: Vec2, h: f32| lines().iter().any(|l| off_line(l, p) < 3.2 + 0.16 * h) || road(uw(p)).0 < 0.8 + 0.08 * h || ways.iter().any(|l| off_line(l, p) < 3.4 + 0.1 * h) || uw(p).distance(vec2(PAD.0, PAD.1)) < 15.0 || off_line(&[vec2(PAD.0, PAD.1), vec2(PAD.0, 10.0)], uw(p)) < 6.8 + 0.2 * h;
     let mut one = |k: &mut Kit, p: Vec2, h: f32, seed: i32, evergreen: bool| {
         let foot = v3(p.x, g.at(p.x, p.y), p.y);
         if p.x.abs().max(p.y.abs()) > 500.0 || pond(p) < 1.08 || pond(p) < 1.6 && foot.y < POOL + 0.2 || bad(p, h) || !free(&full, foot, 0.5 + h * 0.20, h) || done.iter().any(|q| q.0.distance(p) < 0.6 + 0.17 * (h + q.1)) || g.slope(p.x, p.y).y < 0.62 {
@@ -629,7 +628,7 @@ fn weeds(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes) {
                     let dry = d(68) * smooth(1.0, 6.0, c);
                     parts::tussock(k, foot, (0.28 * z, 0.52 * z), 11, s, slope, [mix(0.50, 0.95, dry) * t, mix(0.58, 0.72, dry) * t, 0.46 * t]);
                 } else if c < 1.8 && d(65) < 0.10 && free(full, foot, 0.05, 0.3) {
-                    parts::stone(k, foot, 0.06 + 0.34 * d(67).powi(3), s, [0.54, 0.51, 0.45]);
+                    parts::stone(k, foot, 0.05 + 0.15 * d(67).powi(3), s, [0.54, 0.51, 0.45]);
                 }
                 continue;
             }
@@ -669,7 +668,7 @@ pub fn routes(g: &dyn Fn(f32, f32) -> f32) -> (Vec<super::route::Route>, f32, Op
     let f = |u: f32, w: f32, y: f32| v(u, w, y);
     let m = |x: f32, z: f32, h: f32| v3(x, g(x, z).max(0.0) + h, z);
     let a = |x: f32, z: f32, y: f32| v3(x, y, z);
-    let run = |l: &[&[Vec3]]| std::iter::once(p(PAD.0, PAD.1 - 10.0, 3.0)).chain(l.iter().flat_map(|l| l.iter().copied())).collect::<Vec<_>>();
+    let run = |l: &[&[Vec3]]| std::iter::once(p(START.0, START.1, 3.0)).chain(l.iter().flat_map(|l| l.iter().copied())).collect::<Vec<_>>();
     let back = |l: &[Vec3]| l.iter().rev().copied().collect::<Vec<_>>();
     let hay = [f(24.0, 22.0, YARD + 3.4), f(24.0, 12.0, YARD + 2.7), f(24.0, -4.0, YARD + 2.8), f(24.0, -20.6, YARD + 2.7), f(23.0, -33.0, YARD + 4.4)];
     // northwards
@@ -728,8 +727,8 @@ pub fn probes() -> (Vec<(Vec3, Vec3)>, Vec<Vec3>) {
     let (bx, bz, bl, by) = BRIDGE;
     let open = vec![
         // through the barn below and above, the shed, the elevator, the chutes, the bridge, the gate
-        (v(0.0, 20.0, YARD + 2.6), v(0.0, -20.0, YARD + 2.6)),
-        (v(0.0, 20.0, YARD + 7.5), v(0.0, -20.0, YARD + 7.5)),
+        (v(0.2, 20.0, YARD + 2.6), v(0.2, -20.0, YARD + 2.6)),
+        (v(0.2, 20.0, YARD + 7.5), v(0.2, -20.0, YARD + 7.5)),
         (v(24.0, 14.0, YARD + 2.8), v(24.0, -22.0, YARD + 2.8)),
         (v(DRIVE, 18.0, BINS + 2.6), v(DRIVE, -8.0, BINS + 2.6)),
         (v(-24.0, 37.0, RING + 2.6), v(-24.0, 46.0, RING + 2.6)),
