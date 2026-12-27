@@ -99,6 +99,13 @@ fn bots_play_every_game() {
                     println!("T b {:.0?} v {:.0?} mine {} {}", b.pos, b.vel, s.games.ball.mine.len(), v.join(" "));
                 }
             }
+            // chance decides when they score: the last ones play on until they do
+            for _ in 0..(secs * 180.0) as u32 {
+                if a.game != BALL || level < 3 || goals + s.goals > 0 {
+                    break;
+                }
+                s.step(1.0 / 60.0);
+            }
             let sum: u32 = s.mp.mini.scores.iter().map(|t| t.score).sum();
             let crashes: u32 = s.crew.bots.iter().map(|b| b.tally.crashes).sum();
             let lost = s.crew.bots.iter().filter(|b| Vec3::from(a.local(b.d.pos.into())).with_y(0.0).length() > a.r + 25.0).count();
