@@ -1,4 +1,4 @@
-"""The nine multirotor classes: assets/models/<id>.baf and <id>_lo.baf.
+"""The multirotor classes: assets/models/<id>.baf and <id>_lo.baf.
 
     python tools/cad/multirotors.py [id ...]
 
@@ -223,9 +223,9 @@ def sym(right):
     return right + [(-x, z) for x, z in right[::-1]]
 
 
-def text(s, size, at, flat=False, ry=90, rz=0):
+def text(s, size, at, flat=False, ry=90, rz=0, turn=1.2):
     """Lettering as faces only: on a side wall turned by ry, or flat, read from behind."""
-    v, t = Text(s, font_size=size).tessellate(0.5, 1.2)
+    v, t = Text(s, font_size=size).tessellate(0.5, turn)
     v = np.array([(p.X, p.Y, p.Z) for p in v])
     t = np.array(t)
     a, b, c = v[t[0]]
@@ -276,6 +276,36 @@ CLASSES = {
     "xclass": dict(s=1.85, mah=4500, kind="open", tubes=True, legs=True, motor=(26, 16, 12, 12), arm=(11, 11), chord=0.85,
                    ends=[(-76, 68), (-94, 42), (-74, 68), (-76, 68)],
                    batt=[(42, 25, 78), (44, 29, 84), (47, 33, 89), (46, 41, 94)], lead=96),
+    "whoop85": dict(s=0.40, mah=500, kind="whoop", motor=(29, 20, 9, 12), arm=(10, 4.2), chord=1.05,
+                    batt=[(32, 25, 86), (34, 29, 97), (37, 33, 106), (40, 37, 113)], lead=116),
+    "cinewhoop35": dict(s=0.70, mah=1100, kind="open", ducts=True, motor=(29, 17, 9, 12), arm=(12.5, 4.8), chord=1.1,
+                        ends=[(-70, 62), (-88, 40), (-68, 62), (-70, 62)],
+                        batt=[(33, 28, 62), (35, 33, 70), (38, 38, 76), (42, 43, 81)], lead=84),
+    "freestyle4": dict(s=0.80, mah=950, kind="open", motor=(27, 17, 7, 9), arm=(12, 4.6), chord=0.92,
+                       ends=[(-65, 58), (-83, 37), (-64, 57), (-65, 58)],
+                       batt=[(31, 25, 55), (33, 30, 62), (36, 35, 68), (40, 40, 74)], lead=77),
+    "longrange6": dict(s=1.16, mah=2000, kind="open", gps=True, motor=(26, 16, 9, 12), arm=(12.5, 4.6), chord=0.9,
+                       ends=[(-78, 70), (-104, 42), (-78, 70), (-78, 70)],
+                       batt=[(34, 27, 74), (36, 32, 82), (39, 37, 88), (43, 42, 94)], lead=96),
+    "longrange8": dict(s=1.58, mah=5000, kind="open", gps=True, legs=True, motor=(25, 15, 11, 12), arm=(12, 4.8), chord=0.78,
+                       ends=[(-86, 78), (-114, 42), (-86, 78), (-86, 78)],
+                       batt=[(38, 28, 96), (40, 33, 102), (42, 37, 108), (45, 42, 113)], lead=114),
+    "cinelifter10": dict(s=2.00, mah=8000, kind="open", tubes=True, legs=True, motor=(27, 17, 14, 12), arm=(13, 13), chord=0.95,
+                         ends=[(-82, 74), (-98, 42), (-80, 74), (-82, 74)],
+                         batt=[(43, 28, 84), (45, 33, 90), (47, 37, 95), (47, 44, 100)], lead=102, cam=0.95),
+    # the light ones: thin arms, small motors and packs
+    "ultra3": dict(s=0.60, mah=450, kind="open", skeleton=True, motor=(23, 14, 6, 9), arm=(7.5, 3.0), chord=0.82, cam=0.66,
+                   ends=[(-56, 48), (-74, 32), (-56, 48), (-56, 48)],
+                   batt=[(25, 20, 47), (27, 23, 53), (29, 27, 59), (32, 31, 65)], lead=69),
+    "ultra35": dict(s=0.69, mah=650, kind="open", skeleton=True, motor=(23, 13.5, 7, 9), arm=(7.8, 3.0), chord=0.8, cam=0.64,
+                    ends=[(-58, 50), (-76, 33), (-58, 50), (-58, 50)],
+                    batt=[(26, 21, 49), (28, 24, 55), (31, 28, 61), (34, 32, 67)], lead=71),
+    "ultra4": dict(s=0.78, mah=850, kind="open", skeleton=True, motor=(22, 13.5, 8, 9), arm=(7.6, 3.0), chord=0.78, cam=0.61,
+                   ends=[(-57, 49), (-75, 33), (-57, 49), (-57, 49)],
+                   batt=[(26, 20, 48), (28, 23, 54), (30, 27, 60), (33, 31, 66)], lead=70),
+    "ultra5": dict(s=0.90, mah=850, kind="open", skeleton=True, motor=(21, 13.5, 9, 9), arm=(7.0, 3.0), chord=0.74, cam=0.56,
+                   ends=[(-55, 47), (-73, 32), (-55, 47), (-55, 47)],
+                   batt=[(23, 18, 44), (25, 21, 50), (27, 24, 55), (30, 28, 61)], lead=65),
 }
 MAH = [1100 / 1300, 1, 1800 / 1300, 2]
 
@@ -613,7 +643,7 @@ def batteries(k, white=False, slung=False):
             size = min(h * 0.5, L * 0.32 / len(s) * 1.45)
             for sx in (-1, 1):
                 add("rubber", text(s, size, (sx * (w / 2 + 0.55), y, L * 0.2), ry=90 * sx, rz=180 * slung))
-                add("white", text("TRYP", min(h * 0.55, L * 0.11), (sx * (w / 2 + 0.5), y, L * 0.8), ry=90 * sx, rz=180 * slung))
+                add("white", text("BOSCO", min(h * 0.55, L * 0.092), (sx * (w / 2 + 0.5), y, L * 0.8), ry=90 * sx, rz=180 * slung, turn=2.0))
         # straps go round the pack and the deck under it
         for z in ([0.5] if L < 70 or LO else [0.42, 0.62]):
             o, e = w / 2 + 1.5, h + 3
@@ -757,14 +787,14 @@ def open_frame(k, st):
         if not up:
             for y in (ya + 2, ytop - 3):
                 k.add(f, "accent", tube([(-wn + 1, y, zn + 12), (-wn + 1.6, y, zn), (-7, y, zn - 7), (7, y, zn - 7), (wn - 1.6, y, zn), (wn - 1, y, zn + 12)], 2.1, 7))
-        # the OG's vented side armour and its name on the nose deck
+        # the classic's vented side armour and letters on the nose deck
         for sx in (-1, 1):
             za, zc = -34 if st != 1 else -52, 30
             m = plate(outline([(za, yb + 4), (zc - 4, yb + 4), (zc, yb + 9), (zc - 5, ytop - 0.5), (za + 6, ytop - 0.5), (za - 3, yb + 10)], 1.4), 1.8, -0.9, 0.4,
                       [outline([(q, yb + 7), (q + 4.5, yb + 7), (q + 9, ytop - 4), (q + 4.5, ytop - 4)]) for q in range(za + 5, zc - 12, 8)])
             k.add(f, "accent", fix(m[0][:, [1, 2, 0]] + (sx * (wm + 0.9 if st != 1 else wm + 0.9), 0, 0), m[1]))
         if not LO:
-            k.add(f, "accent", text("OG", 9, (0, ytop + 2.65, zt - 14), True))
+            k.add(f, "accent", text("BT", 9, (0, ytop + 2.65, zt - 14), True))
     # flight camera
     zc = zn + 10
     if up:
@@ -1050,7 +1080,7 @@ def build(id):
         k.fine("body", "glass", *[box(4, 1.2, 4, (x, k.yb + 5.4, z)) for x in (-8, 0, 8) for z in (-7, 5)])
         k.fine("body", "accent", *[cyl(2, 4, 8, (x, k.yb, z)) for x in (-11, 11) for z in (-11, 11)])
     fpv_camera(k)
-    action_cams(k, {"whoop": 0.72, "pod": 0.66}.get(c["kind"], 0.72 if c.get("skeleton") else 0.8 if small else 0.92) if not c.get("tubes") else 0.7)
+    action_cams(k, c.get("cam") or {"whoop": 0.72, "pod": 0.66}.get(c["kind"], 0.72 if c.get("skeleton") else 0.8 if small else 0.92) if not c.get("tubes") else 0.7)
     batteries(k, c["kind"] == "whoop", c["kind"] != "open")
     for n in (2, 3, 4):
         prop(k, n)

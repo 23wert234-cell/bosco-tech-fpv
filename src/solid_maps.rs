@@ -709,6 +709,9 @@ fn limits_leave_room_for_every_aircraft() {
         println!("T class {class:>2}: {v:.0} m/s of {top}, {a:.0} m/s2 of {acc}");
         assert!(v * 1.2 < top, "class {class}: {v} m/s, limit {top}. Adjust LIMITS in server/src/envelope.rs");
         assert!(a * 1.1 < acc, "class {class}: {a} m/s2, limit {acc}. Adjust LIMITS in server/src/envelope.rs");
+        // a server that does not know the class measures it by the one it travels as
+        let (top, acc) = limits(craft_out([class as u8; 11])[0]);
+        assert!(v * 1.15 < top && a * 1.1 < acc, "class {class}: {v} m/s, {a} m/s2, on an older server {top} and {acc}");
     }
     assert_eq!(LIMITS.len(), DRONE_SPECS.len(), "a new class needs its limits");
 }

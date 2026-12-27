@@ -1,9 +1,9 @@
 # The modern look
 
 How remade maps are drawn: scanned materials, light worked out from the real
-shapes, things built in detail. Quarry Valley (`QuarryWorks`), Alpine Ride
-(`AlpineTarn`), Stadium (`ValleyStadium`), San Carlo (`CoveTown`), Desert Lost Temple
-(`WadiTemple`), Winter Mood (`FrostDam`), Forges (`OldForge`), CementFactory (`DryKiln`), MegaBando (`RidgeShell`) and IronMine (`RedLode`) are made this way; what they show and where that comes from is in
+shapes, things built in detail. Gravel Canyon (`QuarryWorks`), Summit Lake
+(`AlpineTarn`), Stadium (`ValleyStadium`), Harbor Town (`CoveTown`), Sunken Sands
+(`WadiTemple`), Frozen Dam (`FrostDam`), Rust Works (`OldForge`), Silo Valley (`DryKiln`), Ghost Hotel (`RidgeShell`) and IronMine (`RedLode`) are made this way; what they show and where that comes from is in
 [PLACES.md](PLACES.md).
 
 - `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
@@ -74,7 +74,7 @@ only the open sky stays, and for leaves the sun, corner by corner; so nothing is
 shaded twice. Wear is `lt_wear`, by material (`WEAR` and the last number in
 `DRAWN`); streaks and dust of `fs.glsl` step back where it works.
 
-By day Quarry Valley, Alpine Ride, Stadium, San Carlo and Desert Lost Temple have deeper shade, clearer air and slightly fuller colours than
+By day Gravel Canyon, Summit Lake, Stadium, Harbor Town and Sunken Sands have deeper shade, clearer air and slightly fuller colours than
 others (`sky` in `light.rs`; `noon` of its `Style`, `NOON` in the two endings); none
 of it is left at sunset.
 

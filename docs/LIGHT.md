@@ -57,8 +57,8 @@ clouds, wide darkening in corners, two sizes of each scan against repetition.
 
 What HIGH leaves to ULTRA: everything fine beyond `lt_far` metres (80 on the
 campus, 100 in Paris and Santa Monica, 60 in Rudersdorf, 160 to 220 where grown
-rock is what one looks at: Etretat, Petra, Palos Verdes Cliffs; Quarry Valley,
-Alpine Ride, Stadium, San Carlo and Desert Lost Temple 80, their rock has its grain from shaders of their own), soft shadow edges beyond 40 m, on leaves beyond 20 m, and five of
+rock is what one looks at: Etretat, Petra, Palos Verdes Cliffs; Gravel Canyon,
+Summit Lake, Stadium, Harbor Town and Sunken Sands 80, their rock has its grain from shaders of their own), soft shadow edges beyond 40 m, on leaves beyond 20 m, and five of
 the 13 looks at the sky per dot, more from 40 m on. Reads of textures are what
 a graphics chip without memory of its own is slowest at.
 
@@ -118,16 +118,16 @@ cores, 24 December 2026:
 | Petra | 2.56 | 2.97 | | |
 | OderPowerhouse | 2.90 | 3.75 | | |
 | Etretat | 2.36 | 2.80 | | |
-| Fjordland | 2.25 | 2.78 | | |
+| Stormfjord | 2.25 | 2.78 | | |
 | Stadium | 2.20 | 2.77 | | |
 | Alizol | 2.08 | 2.58 | | |
-| CementFactory | 1.92 | 2.36 | | |
+| Silo Valley | 1.92 | 2.36 | | |
 
 HIGH was made cheaper on 25 December. At 2560x1440 it went from 9.46 to 7.41 ms
 in Paris, 8.22 to 7.43 in Landwasser, 7.97 to 7.41 in Rudersdorf; Petra stayed
 at 5.3.
 
-(The real places and Fjordland were measured on a busy machine: give or take
+(The real places and Stormfjord were measured on a busy machine: give or take
 a tenth.) These say how the steps compare, not what another card reaches. In a plain test
 that V100 did 1.8 billion multiply-adds and 90 million texture reads per
 millisecond in a fragment shader, a quarter of what is written on it.
@@ -140,7 +140,7 @@ millisecond in a fragment shader, a quarter of what is written on it.
   `main.rs`.
 - What a new map needs has to be there before that loop (`Field::ready`, the
   plants): the picture of the whole map is drawn once and stays.
-- Quarry Valley and Alpine Ride have shaders of their own ([LOOK.md](LOOK.md)): `Kind::Look`.
+- Gravel Canyon and Summit Lake have shaders of their own ([LOOK.md](LOOK.md)): `Kind::Look`.
 - `sky` in `light.rs` closes the eye a little over snow and pale rock
   (BlockWorld, Petra); the light under roofs is set beside `soil`.
 - `lt_far` in `place.glsl` says how far HIGH goes.

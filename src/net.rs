@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 #[path = "../server/src/proto.rs"]
 pub mod proto;
+use crate::local::room::envelope::{craft_in, craft_out};
 use proto::*;
 
 pub const DEFAULT_HOST: &str = "drones.timslinuxlab.com:80";
@@ -677,7 +678,7 @@ impl Peer {
 
     fn set(&mut self, name: String, craft: Craft, arms: Arms) {
         self.arms = arms;
-        let c = craft.map(usize::from);
+        let c = craft_in(craft).map(usize::from);
         self.name = clean_text(&name, MAX_NAME);
         self.class = c[0].min(DRONE_SPECS.len() - 1);
         self.build = DroneBuild {
@@ -719,7 +720,7 @@ impl Peer {
 }
 
 pub fn craft_of(class: usize, b: &DroneBuild, tilt: usize) -> Craft {
-    [class, b.frame_style, b.frame_col, b.accent_col, b.prop_style, b.prop_col, b.led_col, b.cam_mount, b.motor_kv, b.batt_spec, tilt].map(|v| v as u8)
+    craft_out([class, b.frame_style, b.frame_col, b.accent_col, b.prop_style, b.prop_col, b.led_col, b.cam_mount, b.motor_kv, b.batt_spec, tilt].map(|v| v as u8))
 }
 
 /// The two meshes of another pilot's aircraft, in body space. The only place
@@ -887,7 +888,7 @@ pub struct Mini {
 
 /// A map in the list of a vote.
 fn ballot(map: &str) -> String {
-    crate::local::name_shown(map).to_uppercase() + if crate::maps::gone(map).is_some() { " (NOT IN THE GAME)" } else { "" }
+    crate::pretty_world(map) + if crate::maps::gone(map).is_some() { " (NOT IN THE GAME)" } else { "" }
 }
 
 impl NetClient {
@@ -1814,7 +1815,7 @@ impl NetClient {
         let (state, accent) = self.state_text();
         panel(px, py, pw, ph, accent);
         let title = if self.is_solo() { "SOLO" } else { "MULTIPLAYER" };
-        draw_text(&format!("{title}  ·  {}  ·  {}", mode_label(self.mode), if mini { minigames::NAMES[game].into() } else { crate::local::name_shown(world).to_uppercase() }), px + 18.0, py + 30.0, 22.0, WHITE);
+        draw_text(&format!("{title}  ·  {}  ·  {}", mode_label(self.mode), if mini { minigames::NAMES[game].into() } else { crate::pretty_world(world) }), px + 18.0, py + 30.0, 22.0, WHITE);
         let who = if self.is_solo() { state } else { format!("{}  ·  {}  ·  {state}", self.host, self.pilots()) };
         draw_text(&who, px + 18.0, py + 52.0, 15.0, accent);
         let cols = [px + 18.0, px + 190.0, px + 256.0, px + 318.0, px + 416.0, px + pw - 76.0];
@@ -1861,7 +1862,7 @@ impl NetClient {
                     | if d.on_pad { F_ON_PAD } else { 0 };
                 let ping = if self.online() && !self.is_solo() { format!("{} ms", self.ping_ms()) } else { "-".into() };
                 let (a, b) = if fight { score(self.id) } else { ("-".into(), alt(d.pos)) };
-                row(y, 16.0, GREEN, [&format!("{} (YOU)", self.name), &a, &b, status(flags), short_class(self.craft[0] as usize), &ping]);
+                row(y, 16.0, GREEN, [&format!("{} (YOU)", self.name), &a, &b, status(flags), short_class(craft_in(self.craft)[0] as usize), &ping]);
                 continue;
             };
             let (dist, alt, state) = match p.now {
@@ -2185,6 +2186,21 @@ mod tests {
         assert_eq!((p.class, p.build, p.tilt), (10, b, 4));
         // the numbers are in saved files and in every game online: only append
         assert_eq!([9, 10, 11, 12, 13].map(|c| short_class(c).split(' ').next().unwrap()), ["FLYING", "PYLON", "EXPLORER", "TWIN", "TRAINER"]);
+    }
+
+    #[test]
+    fn a_new_size_arrives_as_itself() {
+        let b = DroneBuild { led_col: 5, prop_col: 5, ..Default::default() };
+        for class in 0..DRONE_SPECS.len() {
+            let c = craft_of(class, &b, 4);
+            let p = Peer::new("A".into(), c, [0; 2]);
+            assert_eq!((p.class, p.build, p.tilt), (class, b, 4));
+            // what a game before the new sizes makes of the same bytes
+            let old = (c[0] as usize).min(13);
+            assert_eq!(is_wing(old), is_wing(class), "a quad is no plane there");
+            let (new, old) = (DRONE_SPECS[class], DRONE_SPECS[old]);
+            assert!((new.vis_scale / old.vis_scale).ln().abs() < 0.35, "{} drawn as {}", new.name, old.name);
+        }
     }
 
     /// a client without a connection that was just let in

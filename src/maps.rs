@@ -23,7 +23,7 @@ pub fn row(which: &str) -> usize {
         Ok(n) if REMOVED.iter().any(|r| r.0 == n) => 0,
         Ok(n) => n - REMOVED.iter().filter(|r| r.0 < n).count(),
         Err(_) => {
-            let which = if old_here(which) { which } else { local::name_now(which) };
+            let which = if old_here(which) { which } else { local::name_typed(which) };
             world_list().iter().position(|w| w.world == which).unwrap_or(0)
         }
     }
