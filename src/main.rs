@@ -24073,7 +24073,7 @@ mod all_worlds_identity_tests {
 
     #[test]
     fn gate_polylines_load_from_data_files() {
-        let sc = load_gates_from_file("Alizol", &worlds().iter().find(|w| w.world == "Alizol").unwrap().races[0]);
+        let sc = load_gates_from_file("Alizol", &old_worlds().iter().find(|w| w.world == "Alizol").unwrap().races[0]);
         assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "Alizol gates");
         assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse").is_none());
     }
