@@ -122,7 +122,7 @@ fn turn_class(class: usize, dir: i32) -> usize {
 }
 
 const DRONE_SPECS: [DroneSpec; 20] = [
-    DroneSpec { name: "65mm TINYWHOOP (24g)", mass: 0.024, max_thrust: 0.95, motor_spool: 0.012, drag: 0.028, vis_scale: 0.30, batt_mah: 300.0 },
+    DroneSpec { name: "65mm WHOOP (24g)", mass: 0.024, max_thrust: 0.95, motor_spool: 0.012, drag: 0.028, vis_scale: 0.30, batt_mah: 300.0 },
     DroneSpec { name: "75mm WHOOP (38g)", mass: 0.038, max_thrust: 1.55, motor_spool: 0.015, drag: 0.025, vis_scale: 0.36, batt_mah: 450.0 },
     DroneSpec { name: "2\" TOOTHPICK (85g)", mass: 0.085, max_thrust: 4.2, motor_spool: 0.018, drag: 0.020, vis_scale: 0.44, batt_mah: 450.0 },
     DroneSpec { name: "2.5\" CINEWHOOP (155g)", mass: 0.155, max_thrust: 7.4, motor_spool: 0.022, drag: 0.018, vis_scale: 0.52, batt_mah: 550.0 },
@@ -185,7 +185,7 @@ const LED_COLORS: [[f32; 3]; 6] = [
     [0.74, 0.28, 1.00],
     [0.08, 0.08, 0.09],
 ];
-const CAM_MOUNT_NAMES: [&str; 3] = ["GOPRO ACTION", "NAKED CAM", "CLEAN FPV"];
+const CAM_MOUNT_NAMES: [&str; 3] = ["ACTION CAM", "NAKED CAM", "CLEAN FPV"];
 const MOTOR_KV_NAMES: [&str; 3] = ["1750KV SMOOTH", "1950KV FREESTYLE", "2250KV RACE"];
 const BATT_SPEC_NAMES: [&str; 4] = ["6S 1100mAh", "6S 1300mAh", "6S 1800mAh", "6S 2600mAh"];
 
@@ -11825,7 +11825,7 @@ fn build_quad_mesh() -> Mesh {
 
 /// High-detail procedural airframe mesh driven by `DroneBuild` and camera tilt:
 /// frame geometry (Freestyle X, Deadcat, Cinewhoop ducts, Race Pod canopy),
-/// cylindrical CNC motor bells & copper stators, tilted FPV lens + optional GoPro,
+/// cylindrical CNC motor bells & copper stators, tilted FPV lens + optional action cam,
 /// scaled LiPo pack + XT60 lead, VTX lollipop, and custom arm/tail LEDs.
 fn build_quad_mesh_custom(build: DroneBuild, cam_tilt_deg: f32) -> Mesh {
     let b = build.clamped();
@@ -11997,7 +11997,7 @@ fn build_quad_mesh_custom(build: DroneBuild, cam_tilt_deg: f32) -> Mesh {
         let nose_y = if b.frame_style == 2 { 0.032 } else { 0.037 };
         match b.cam_mount {
             0 => {
-                // Full GoPro Action Cam on angled TPU mount
+                // Full action cam on angled TPU mount
                 let gp_rot = Quat::from_rotation_x((cam_tilt_deg * 0.85).to_radians());
                 let gp_c = Vec3::new(0.0, nose_y + 0.011, -plate_len * 0.62);
                 g.add_box_rot(gp_c - Vec3::Y * 0.006, Vec3::new(0.014, 0.006, 0.011), Quat::from_rotation_x((cam_tilt_deg * 0.42).to_radians()), accent);
@@ -24117,7 +24117,7 @@ mod all_worlds_identity_tests {
         assert!(spec_cine.batt_mah > spec_def.batt_mah, "2600mAh pack has higher capacity");
         assert!(spec_cine.max_thrust > spec_def.max_thrust, "2250KV produces higher max thrust");
 
-        // Smaller drone classes scale cleanly from 65mm tinywhoop up to 5"
+        // Smaller drone classes scale cleanly from 65mm whoop up to 5"
         for i in 0..5 {
             let s = effective_drone_spec(DRONE_SPECS[i], DroneBuild::default());
             let twr = s.max_thrust / (s.mass * G);
@@ -24617,6 +24617,19 @@ mod realism_collision_rt_tests {
         d3.pos = Vec3::new(0.85, 1.0, 0.0);
         d3.vel = Vec3::new(-5.0, 0.0, 0.0);
         assert!(!pine.collide_drone(&mut d3, 1.0), "should fly past pine trunk without ghost hit");
+    }
+
+    /// No trademarks and nothing of the old game in what the garage shows. The
+    /// settings keep the numbers, so a name can change.
+    #[test]
+    fn the_garage_names_no_brands() {
+        let shown = DRONE_SPECS.iter().map(|s| s.name).chain(CAM_MOUNT_NAMES).chain(FRAME_STYLE_NAMES).chain(MOTOR_KV_NAMES).chain(BATT_SPEC_NAMES).chain(PROP_STYLE_NAMES);
+        for name in shown {
+            let n = name.to_uppercase();
+            assert!(!["GOPRO", "TRYP", "TINYWHOOP", "TINY WHOOP", " OG", "DJI"].iter().any(|b| n.contains(b)), "{name}");
+        }
+        let o: DroneBuild = serde_json::from_str(r#"{"cam_mount":0}"#).unwrap();
+        assert_eq!(CAM_MOUNT_NAMES[o.cam_mount], "ACTION CAM");
     }
 
     #[test]

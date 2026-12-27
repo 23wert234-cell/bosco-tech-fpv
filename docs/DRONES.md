@@ -15,7 +15,7 @@ in still air. Hovering and cruising (28 degrees of lean) go from a full pack to 
 
 | No. | Name | Weight | Thrust to weight | Top speed | Climb | Hovers | Cruises |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | 65 mm tinywhoop | 24 g | 4.0 | 44 km/h | 31 m/s | 7.6 min | 5.8 min |
+| 0 | 65 mm whoop | 24 g | 4.0 | 44 km/h | 31 m/s | 7.6 min | 5.8 min |
 | 1 | 75 mm whoop | 38 g | 4.2 | 47 km/h | 33 m/s | 11.7 min | 8.9 min |
 | **14** | **85 mm whoop** | 70 g | 4.4 | 52 km/h | 36 m/s | 13.5 min | 10.2 min |
 | 2 | 2" toothpick | 85 g | 5.0 | 59 km/h | 41 m/s | 13.5 min | 10.0 min |

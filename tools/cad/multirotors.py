@@ -223,9 +223,9 @@ def sym(right):
     return right + [(-x, z) for x, z in right[::-1]]
 
 
-def text(s, size, at, flat=False, ry=90, rz=0):
+def text(s, size, at, flat=False, ry=90, rz=0, turn=1.2):
     """Lettering as faces only: on a side wall turned by ry, or flat, read from behind."""
-    v, t = Text(s, font_size=size).tessellate(0.5, 1.2)
+    v, t = Text(s, font_size=size).tessellate(0.5, turn)
     v = np.array([(p.X, p.Y, p.Z) for p in v])
     t = np.array(t)
     a, b, c = v[t[0]]
@@ -630,7 +630,7 @@ def batteries(k, white=False, slung=False):
             size = min(h * 0.5, L * 0.32 / len(s) * 1.45)
             for sx in (-1, 1):
                 add("rubber", text(s, size, (sx * (w / 2 + 0.55), y, L * 0.2), ry=90 * sx, rz=180 * slung))
-                add("white", text("TRYP", min(h * 0.55, L * 0.11), (sx * (w / 2 + 0.5), y, L * 0.8), ry=90 * sx, rz=180 * slung))
+                add("white", text("BOSCO", min(h * 0.55, L * 0.092), (sx * (w / 2 + 0.5), y, L * 0.8), ry=90 * sx, rz=180 * slung, turn=2.0))
         # straps go round the pack and the deck under it
         for z in ([0.5] if L < 70 or LO else [0.42, 0.62]):
             o, e = w / 2 + 1.5, h + 3
@@ -774,14 +774,14 @@ def open_frame(k, st):
         if not up:
             for y in (ya + 2, ytop - 3):
                 k.add(f, "accent", tube([(-wn + 1, y, zn + 12), (-wn + 1.6, y, zn), (-7, y, zn - 7), (7, y, zn - 7), (wn - 1.6, y, zn), (wn - 1, y, zn + 12)], 2.1, 7))
-        # the OG's vented side armour and its name on the nose deck
+        # the classic's vented side armour and letters on the nose deck
         for sx in (-1, 1):
             za, zc = -34 if st != 1 else -52, 30
             m = plate(outline([(za, yb + 4), (zc - 4, yb + 4), (zc, yb + 9), (zc - 5, ytop - 0.5), (za + 6, ytop - 0.5), (za - 3, yb + 10)], 1.4), 1.8, -0.9, 0.4,
                       [outline([(q, yb + 7), (q + 4.5, yb + 7), (q + 9, ytop - 4), (q + 4.5, ytop - 4)]) for q in range(za + 5, zc - 12, 8)])
             k.add(f, "accent", fix(m[0][:, [1, 2, 0]] + (sx * (wm + 0.9 if st != 1 else wm + 0.9), 0, 0), m[1]))
         if not LO:
-            k.add(f, "accent", text("OG", 9, (0, ytop + 2.65, zt - 14), True))
+            k.add(f, "accent", text("BT", 9, (0, ytop + 2.65, zt - 14), True))
     # flight camera
     zc = zn + 10
     if up:
