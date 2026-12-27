@@ -160,6 +160,10 @@ static FILES: [[&[u8]; 2]; DRONE_SPECS.len()] = baf![
     "longrange6" "longrange6_lo",
     "longrange8" "longrange8_lo",
     "cinelifter10" "cinelifter10_lo",
+    "ultra3" "ultra3_lo",
+    "ultra35" "ultra35_lo",
+    "ultra4" "ultra4_lo",
+    "ultra5" "ultra5_lo",
 ];
 
 /// Parsed the first time an aircraft is seen.

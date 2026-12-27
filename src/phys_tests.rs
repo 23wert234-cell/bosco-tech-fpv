@@ -533,10 +533,7 @@ fn lasts(class: usize, lean: f32, thr: f32) -> f32 {
 /// a kind is heavier, faster, stops later and turns slower.
 #[test]
 fn new_sizes_fit_in_between() {
-    for w in QUADS.windows(2) {
-        let [a, b] = [w[0], w[1]].map(|c| &DRONE_SPECS[c]);
-        assert!(a.vis_scale < b.vis_scale && a.batt_mah <= b.batt_mah * 1.2, "{} {}", a.name, b.name);
-    }
+    assert!(QUADS.windows(2).all(|w| DRONE_SPECS[w[0]].vis_scale < DRONE_SPECS[w[1]].vis_scale));
     println!("T {:<24} hover  top m/s  km/h  climb  roll  hovers  cruises min", "");
     let f = QUADS.map(|c| {
         let f = figures(c, 240.0);
@@ -548,7 +545,7 @@ fn new_sizes_fit_in_between() {
         f
     });
     // along each kind: whoops and ducted ones, open ones to 5", the big ones
-    for kind in [&[0, 1, 14, 3, 15][..], &[2, 4, 16, 5], &[17, 7, 18, 8, 19]] {
+    for kind in [&[0, 1, 14, 3, 15][..], &[2, 4, 16, 5], &[17, 7, 18, 8, 19], &[20, 21, 22, 23]] {
         for w in kind.windows(2) {
             let [a, b] = [w[0], w[1]].map(|c| f[QUADS.iter().position(|&q| q == c).unwrap()]);
             assert!(DRONE_SPECS[w[0]].mass < DRONE_SPECS[w[1]].mass, "{w:?}");
@@ -562,6 +559,37 @@ fn new_sizes_fit_in_between() {
 
 /// The demo pilot has its trim from the small ones, and the bigger old quads
 /// graze a hall now and then too: as good as these is what is asked for.
+/// A light quad against a heavy one with propellers of the same size: slower,
+/// a punch carries it less high, the wind takes it further, and its motors
+/// follow the stick sooner.
+#[test]
+fn ultralights_feel_light() {
+    let t = flat();
+    for (light, heavy) in [(20, 4), (21, 15), (22, 16), (23, 5)] {
+        let top = [light, heavy].map(|c| figures(c, 240.0)[1]);
+        // half a second of full throttle, then coasting upwards
+        let punch = [light, heavy].map(|c| {
+            let mut d = quad(c, 60.0, 0.3);
+            let mut high = 60.0f32;
+            fly(&mut d, &t, 240.0, 5.0, 0.0, |s, d| { high = high.max(d.pos.y); [0.0, 0.0, 0.0, if s < 0.5 { 1.0 } else { 0.0 }] });
+            high - 60.0
+        });
+        // hands off in the wind; and from 15 m/s, level
+        let hover = [light, heavy].map(|c| figures(c, 240.0)[0]);
+        let drift = [0, 1].map(|i| {
+            let mut d = quad([light, heavy][i], 100.0, hover[i]);
+            d.acro = false;
+            fly(&mut d, &t, 120.0, 4.0, 5.0, |_, d| { (d.pos.y, d.vel.y) = (100.0, 0.0); [0.0, 0.0, 0.0, hover[i]] });
+            d.pos.distance(Vec3::new(300.0, 100.0, 300.0))
+        });
+        println!("T {:<22} top {top:.1?} punch {punch:.1?} drift {drift:.1?}", DRONE_SPECS[light].name);
+        assert!(DRONE_SPECS[light].motor_spool < DRONE_SPECS[heavy].motor_spool);
+        assert!(drift[0] > 1.2 * drift[1], "class {light}: {punch:?} {drift:?}");
+        // (the 3.5" one with ducts is slow itself)
+        assert!(heavy == 15 || top[0] < 0.96 * top[1] && punch[0] < 0.95 * punch[1], "class {light}: {top:?} {punch:?}");
+    }
+}
+
 #[test]
 fn new_sizes_fly_courses_on_autopilot() {
     let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());

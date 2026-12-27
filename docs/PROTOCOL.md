@@ -29,9 +29,9 @@ Little endian. The first byte is the message type.
 - `craft`: 11 × `u8`: class (index in `DRONE_SPECS`), then `frame_style
   frame_col accent_col prop_style prop_col led_col cam_mount motor_kv
   batt_spec`, then the camera tilt index. Clamp to the known range when drawing.
-  Classes 14 to 19 (quads that came later) never go over the line as such, because
+  Classes 14 to 23 (quads that came later) never go over the line as such, because
   older games and servers take every class from 9 on for a plane. They travel
-  as the nearest older quad, 1 3 5 5 7 8 in this order, and `led_col` carries
+  as the nearest older quad, 1 3 5 5 7 8 4 4 5 5 in this order, and `led_col` carries
   `(class - 13) << 4` on top of its value. An older game reads that as LEDs off
   and shows the older quad, an older server judges it as that quad; `craft_in`
   and `craft_out` in `server/src/envelope.rs` do both ways. The server passes

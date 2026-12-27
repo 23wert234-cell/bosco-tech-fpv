@@ -35,7 +35,7 @@ fn aircraft(class: usize, b: DroneBuild) -> Vec<Mesh> {
 /// behind, the small ones in front, each row from left to right.
 fn side_by_side(b: DroneBuild) -> Vec<Mesh> {
     let (mut all, mut z) = (Vec::new(), 0.0f32);
-    for row in [&QUADS[12..], &QUADS[7..12], &QUADS[..7]] {
+    for row in [&QUADS[16..], &QUADS[12..16], &QUADS[7..12], &QUADS[..7]] {
         let models: Vec<_> = row.iter().map(|&c| aircraft(c, b)).collect();
         let ends = |m: &[Mesh]| m.iter().flat_map(|m| &m.vertices).fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(v.position), b.max(v.position)));
         let size: Vec<_> = models.iter().map(|m| ends(m)).collect();

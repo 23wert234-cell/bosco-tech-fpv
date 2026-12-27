@@ -36,7 +36,7 @@ const START_R: f32 = 160.0;
 
 /// Top speed in m/s and acceleration in m/s² of each class in DRONE_SPECS.
 /// Margins: see the test in src/solid_maps.rs.
-pub const LIMITS: [(f32, f32); 20] = [
+pub const LIMITS: [(f32, f32); 24] = [
     (75.0, 90.0),
     (80.0, 90.0),
     (95.0, 110.0),
@@ -57,6 +57,10 @@ pub const LIMITS: [(f32, f32); 20] = [
     (115.0, 115.0),
     (115.0, 100.0),
     (130.0, 100.0),
+    (95.0, 115.0),
+    (95.0, 110.0),
+    (95.0, 110.0),
+    (100.0, 115.0),
 ];
 /// a class of a later game
 const ANY: (f32, f32) = (130.0, 130.0);
@@ -70,7 +74,7 @@ pub fn limits(class: u8) -> (f32, f32) {
 /// nearest in size and speed; which one it really is stands above the colour of
 /// the LEDs, where an older game reads OFF. See "Encoding" in docs/PROTOCOL.md.
 pub const FIRST_NEW: u8 = 14;
-pub const STANDS_FOR: [u8; 6] = [1, 3, 5, 5, 7, 8];
+pub const STANDS_FOR: [u8; 10] = [1, 3, 5, 5, 7, 8, 4, 4, 5, 5];
 const LED: usize = 6;
 
 /// The craft of a message, from one with the class in it.

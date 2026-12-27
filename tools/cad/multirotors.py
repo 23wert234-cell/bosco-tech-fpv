@@ -293,6 +293,19 @@ CLASSES = {
     "cinelifter10": dict(s=2.00, mah=8000, kind="open", tubes=True, legs=True, motor=(27, 17, 14, 12), arm=(13, 13), chord=0.95,
                          ends=[(-82, 74), (-98, 42), (-80, 74), (-82, 74)],
                          batt=[(43, 28, 84), (45, 33, 90), (47, 37, 95), (47, 44, 100)], lead=102, cam=0.95),
+    # the light ones: thin arms, small motors and packs
+    "ultra3": dict(s=0.60, mah=450, kind="open", skeleton=True, motor=(23, 14, 6, 9), arm=(7.5, 3.0), chord=0.82, cam=0.66,
+                   ends=[(-56, 48), (-74, 32), (-56, 48), (-56, 48)],
+                   batt=[(25, 20, 47), (27, 23, 53), (29, 27, 59), (32, 31, 65)], lead=69),
+    "ultra35": dict(s=0.69, mah=650, kind="open", skeleton=True, motor=(23, 13.5, 7, 9), arm=(7.8, 3.0), chord=0.8, cam=0.64,
+                    ends=[(-58, 50), (-76, 33), (-58, 50), (-58, 50)],
+                    batt=[(26, 21, 49), (28, 24, 55), (31, 28, 61), (34, 32, 67)], lead=71),
+    "ultra4": dict(s=0.78, mah=850, kind="open", skeleton=True, motor=(22, 13.5, 8, 9), arm=(7.6, 3.0), chord=0.78, cam=0.61,
+                   ends=[(-57, 49), (-75, 33), (-57, 49), (-57, 49)],
+                   batt=[(26, 20, 48), (28, 23, 54), (30, 27, 60), (33, 31, 66)], lead=70),
+    "ultra5": dict(s=0.90, mah=850, kind="open", skeleton=True, motor=(21, 13.5, 9, 9), arm=(7.0, 3.0), chord=0.74, cam=0.56,
+                   ends=[(-55, 47), (-73, 32), (-55, 47), (-55, 47)],
+                   batt=[(23, 18, 44), (25, 21, 50), (27, 24, 55), (30, 28, 61)], lead=65),
 }
 MAH = [1100 / 1300, 1, 1800 / 1300, 2]
 
@@ -1067,7 +1080,7 @@ def build(id):
         k.fine("body", "glass", *[box(4, 1.2, 4, (x, k.yb + 5.4, z)) for x in (-8, 0, 8) for z in (-7, 5)])
         k.fine("body", "accent", *[cyl(2, 4, 8, (x, k.yb, z)) for x in (-11, 11) for z in (-11, 11)])
     fpv_camera(k)
-    action_cams(k, {"whoop": 0.72, "pod": 0.66}.get(c["kind"], 0.72 if c.get("skeleton") else 0.8 if small else 0.92) if not c.get("tubes") else c.get("cam", 0.7))
+    action_cams(k, c.get("cam") or {"whoop": 0.72, "pod": 0.66}.get(c["kind"], 0.72 if c.get("skeleton") else 0.8 if small else 0.92) if not c.get("tubes") else 0.7)
     batteries(k, c["kind"] == "whoop", c["kind"] != "open")
     for n in (2, 3, 4):
         prop(k, n)

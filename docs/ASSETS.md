@@ -241,6 +241,14 @@ Path | Status | Evidence and use
 `assets/models/tryp5_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/twin_bush.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/twin_bush_far.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
+`assets/models/ultra3.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra35.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra35_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra3_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra4.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra4_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra5.baf` | own | airframe.rs; tools/cad/multirotors.py
+`assets/models/ultra5_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
 `assets/models/whoop65.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/whoop65_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/whoop75.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160

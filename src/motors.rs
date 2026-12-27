@@ -376,8 +376,8 @@ mod tests {
                 }
                 let (h, w) = (respond(c, axis, hover(c), false), respond(c, axis, 1.0, false));
                 let slow = [1.0, 4.5, 1.0][axis] * match c {
-                    // the sizes that came later, 85 mm to 10"
-                    WING_END.. => [40.0, 65.0, 65.0, 115.0, 170.0, 225.0][c - WING_END],
+                    // the sizes that came later, 85 mm to 10", and the ultralights
+                    WING_END.. => [40.0, 65.0, 65.0, 115.0, 170.0, 225.0, 45.0, 55.0, 60.0, 75.0][c - WING_END],
                     _ => [35.0, 35.0, 40.0, 45.0, 50.0, 80.0, 130.0, 140.0, 200.0][c],
                 };
                 assert!(h.0 < slow && w.0 < slow, "class {c} axis {axis}: {} ms in hover, {} ms at full throttle", h.0, w.0);
