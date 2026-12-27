@@ -1797,7 +1797,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let plateau =
                 ss((rr - 640.0) / 360.0)
                     * (pb + 40.0 * (x * 0.004 + 1.3 + pal.seed).sin() * (z * 0.0037 - 0.7 + pal.seed * 0.8).cos());
-            let y = 0.08 + und + pit + wall + plateau;
+            let y = 0.08 + (und + pit) + wall + plateau;
             h[j * (N + 1) + i] = minigames::arena::level(x, z, y);
         }
     }
