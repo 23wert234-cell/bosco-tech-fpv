@@ -631,3 +631,183 @@ fn medal_speeds() {
     voxel::leave();
     places::leave();
 }
+
+// ---- light crashes ----
+
+fn light(class: usize, real: bool) -> (Drone, Vec<Gate>) {
+    let (mut d, gates) = racer(class);
+    (d.real, d.light.on, d.armed, d.acro) = (real, true, true, false);
+    (d.pos, d.vel) = (Vec3::new(330.0, 20.0, 150.0), Vec3::ZERO);
+    (d, gates)
+}
+
+#[test]
+fn a_light_crash_ends_where_the_props_crack() {
+    for class in QUADS {
+        for real in [true, false] {
+            let hit = |v: f32| {
+                let (mut d, _) = light(class, real);
+                d.crash(v, Vec3::Y);
+                d
+            };
+            let d = hit(HARD_CRASH_V - 0.01);
+            assert!(d.ev_light && !d.ev_crash && !d.damaged && !d.down.lock && d.crashes == 1);
+            assert!(if real { d.crash_t <= 0.0 } else { d.crash_t < 0.01 && d.light.back });
+            let d = hit(HARD_CRASH_V);
+            assert!(!d.ev_light && d.ev_crash && d.damaged && d.crash_t == CRASH_RESPAWN_S && d.crashes == 1);
+        }
+    }
+    // as ever: aeroplanes, water, no power, and where they are not allowed
+    let normal = |f: &dyn Fn(&mut Drone)| {
+        let (mut d, _) = light(QUAD, true);
+        f(&mut d);
+        d.crash(7.0, Vec3::Y);
+        assert!(d.ev_crash && !d.ev_light && d.crash_t == CRASH_RESPAWN_S);
+    };
+    normal(&|d| d.class = FIRST_WING);
+    normal(&|d| d.soc = 0.0);
+    normal(&|d| d.light.on = false);
+    normal(&|d| d.down.deep = 0.1);
+    normal(&|d| d.drown());
+    let on: Vec<bool> = [None, Some(0), Some(1), Some(2), Some(3), Some(4)].into_iter().map(|m| may_be_light(m, false)).collect();
+    assert_eq!(on, [true, true, true, false, false, false]);
+    assert!(!may_be_light(None, true));
+}
+
+/// Falls at 7 m/s, the throttle up all the time: it hits and is under way again
+/// at once, or, on its back, turned over right away.
+#[test]
+fn real_the_pilot_keeps_the_drone() {
+    let t = flat();
+    for class in QUADS {
+        let (mut d, mut gates) = light(class, true);
+        (d.pos.y, d.vel) = (0.25, Vec3::new(3.0, -8.0, 0.0));
+        let mut hit = None;
+        for i in 0..240 {
+            fly(&mut d, &mut gates, &t, DT * 1.01, [0.0, 0.0, 0.0, 0.8]);
+            hit = hit.or(d.light.all.gt(&0).then_some(i));
+            assert!(d.crash_t <= 0.0 && !d.down.lock && !d.ev_respawn, "class {class}");
+        }
+        assert!(hit.is_some_and(|i| i < 20) && d.pos.y > 3.0 && d.pos.x > 330.0 && d.fined == 0, "class {class}: {hit:?} {}", d.pos);
+        // onto its back
+        let (mut d, mut gates) = light(class, true);
+        (d.pos.y, d.vel, d.rot) = (0.25, Vec3::new(0.0, -8.0, 0.0), Quat::from_rotation_z(3.0));
+        d.acro = true;
+        fly(&mut d, &mut gates, &t, 0.4, [0.0; 4]);
+        assert!(d.light.all == 1 && d.lies_over() && !d.down.lock && d.crash_t <= 0.0, "class {class}");
+        let turned = (0..300).position(|i| {
+            let st = pilot(&d, i);
+            fly(&mut d, &mut gates, &t, DT * 1.01, st);
+            !d.lies_over()
+        });
+        assert!(turned.is_some(), "class {class}: turtle mode turns it over");
+    }
+}
+
+/// QUICK: no waiting, but on the clock it is what a crash always cost, with
+/// the same pose and no speed.
+#[test]
+fn quick_a_light_crash_is_no_short_cut() {
+    let t = flat();
+    let run = |on: bool| {
+        let (mut d, mut gates) = light(QUAD, false);
+        d.light.on = on;
+        let was = d.race_t;
+        d.crash(7.0, Vec3::Y);
+        let mut frames = 0;
+        while !d.ev_respawn {
+            fly(&mut d, &mut gates, &t, DT * 1.01, [0.0, 0.0, 0.0, 0.8]);
+            frames += 1;
+        }
+        (frames, d.race_t - was, d.fined, d.pos, d.vel, d.next, d.crashes)
+    };
+    let (a, b) = (run(true), run(false));
+    assert!(a.0 == 1 && b.0 > 80, "{} {}", a.0, b.0);
+    assert!((a.1 - b.1).abs() < 0.03 && a.1 > 3.49, "{} s, was {} s", a.1, b.1);
+    assert_eq!((a.2, b.2), (3500, 2000));
+    assert_eq!((a.3, a.4, a.5, a.6), (b.3, b.4, b.5, b.6));
+    // and the price is paid once
+    let (mut d, mut gates) = light(QUAD, false);
+    d.crash(7.0, Vec3::Y);
+    fly(&mut d, &mut gates, &t, 0.1, [0.0; 4]);
+    d.crash(20.0, Vec3::Y);
+    fly(&mut d, &mut gates, &t, 1.6, [0.0; 4]);
+    assert_eq!(d.fined, 5500);
+}
+
+/// Full throttle into a wall and under a roof: the third within a moment is a
+/// crash like any other.
+#[test]
+fn light_crashes_in_a_row_become_a_real_one() {
+    let t = flat();
+    for real in [true, false] {
+        let (mut d, mut gates) = light(QUAD, real);
+        for want in [true, true, false] {
+            fly(&mut d, &mut gates, &t, 0.5, [0.0, 0.0, 0.0, 0.5]);
+            d.crash(7.0, Vec3::Y);
+            assert_eq!((std::mem::take(&mut d.ev_light), std::mem::take(&mut d.ev_crash)), (want, !want));
+        }
+        assert_eq!((d.crash_t, d.crashes), (CRASH_RESPAWN_S, 3));
+        // with time between them each is a light one
+        let (mut d, mut gates) = light(QUAD, real);
+        for _ in 0..4 {
+            d.pos.y = 60.0;
+            fly(&mut d, &mut gates, &t, 4.2, [0.0, 0.0, 0.0, 0.5]);
+            d.crash(7.0, Vec3::Y);
+            assert!(std::mem::take(&mut d.ev_light) && !d.ev_crash);
+        }
+    }
+    // the same blow, felt by several parts, is one
+    let (mut d, _) = light(QUAD, true);
+    (0..5).for_each(|_| d.crash(7.0, Vec3::Y));
+    assert_eq!((d.crashes, d.light.all, d.crash_t), (1, 1, 0.0));
+    // a pilot who only pushes on
+    let mut times = vec![];
+    let (mut d, mut gates) = light(QUAD, true);
+    d.pos.y = 5.0;
+    let (c, h) = (Vec3::new(330.0, 10.0, 120.0), Vec3::new(40.0, 40.0, 5.0));
+    for i in 0..60 * 40 {
+        let st = if d.down.on { pilot(&d, i) } else { [-1.0, 0.0, 0.0, 1.0] };
+        fly(&mut d, &mut gates, &t, DT * 1.01, st);
+        d.collide_aabb_drone(c, h, DRONE_SPECS[QUAD].vis_scale);
+        if std::mem::take(&mut d.ev_light) {
+            times.push(i as f32 * DT);
+        }
+        d.ev_crash = false;
+        assert!(d.pos.is_finite());
+    }
+    assert!(times.windows(3).all(|w| w[2] - w[0] > 1.0), "{times:?}");
+}
+
+/// The server looks for impossible flights (server/src/envelope.rs, the same
+/// for years): neither the bounce nor the way back to the gate is one.
+#[test]
+fn servers_take_light_crashes() {
+    use crate::local::room::envelope::{Around, Motion};
+    let t = flat();
+    let holes = |_: [f32; 3]| false;
+    let watch = |real: bool, tell: bool, late: u32| {
+        let (mut d, mut gates) = light(QUAD, real);
+        (d.pos, d.vel) = (Vec3::new(330.0, 1.2, 60.0), Vec3::new(9.0, -9.0, 0.0));
+        let (mut m, mut jump, mut seen, mut last, mut bad) = (Motion::default(), 0, 0, d.pos, vec![]);
+        for i in 0..240u32 {
+            fly(&mut d, &mut gates, &t, DT * 1.01, [0.0, 0.0, 0.0, 0.7]);
+            if i % 2 == late {
+                jump += (d.pos.distance(last) > 5.0) as u8;
+                last = d.pos;
+                let fell = tell && !real && d.light.all != std::mem::replace(&mut seen, d.light.all);
+                let s = net::state_of(&d, i * 1000 / 60, 1, if fell { net::proto::F_CRASHED } else { 0 }, jump, [0.0; 3]);
+                let s = net::proto::State { flags: if tell { s.flags } else { s.flags & !net::proto::F_CRASHED }, ..s };
+                let a = Around { class: QUAD as u8, round: 1, is_new: false, solid: None, holes: &holes, starts: true };
+                bad.extend(m.step(&s, i * 1000 / 60, &a).map(|f| f as usize));
+            }
+        }
+        assert!(d.light.all > 0 && d.ev_respawn != real, "{real}");
+        bad
+    };
+    // told in the frame of the crash, or only after the way back
+    for late in [0, 1] {
+        assert_eq!((watch(true, true, late), watch(false, true, late)), (vec![], vec![]));
+        assert!(!watch(false, false, late).is_empty(), "it has to be told");
+    }
+}

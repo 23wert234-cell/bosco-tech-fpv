@@ -5310,6 +5310,7 @@ struct Drone {
     /// AFTER A CRASH: REAL, and not in a fight (down.rs)
     real: bool,
     down: down::Down,
+    light: down::Light,
     /// added to the clock for new starts, ms
     fined: u32,
     /// the clock of a race online runs, from GO on
@@ -5327,6 +5328,8 @@ struct Drone {
     /// one-frame events for the main loop's sounds
     ev_bump: bool,
     ev_crash: bool,
+    /// a light one, down.rs
+    ev_light: bool,
     ev_respawn: bool,
     /// signed lateral direction of the last impact, -1 (hard left) to
     /// +1 (hard right) relative to the nose (issue #115)
@@ -5521,8 +5524,8 @@ impl Drone {
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
             prev: [0.0; editor::map::MAX_CROSSINGS], prop: 0.0,
-            crash_t: 0.0, drowned: false, real: false, down: down::Down::default(), fined: 0, timed: false, told: (0, 0.0), tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
-            ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
+            crash_t: 0.0, drowned: false, real: false, down: down::Down::default(), light: down::Light::default(), fined: 0, timed: false, told: (0, 0.0), tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
+            ev_bump: false, ev_crash: false, ev_light: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, flown: 0.0, crash_speed: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
             class: 0, wing: wing::State::default(), air: aero::Air::default(), ail: 0.0, elev: 0.0, rud: 0.0,
@@ -5565,9 +5568,12 @@ impl Drone {
     }
 
     fn crash(&mut self, impact: f32, n: Vec3) {
-        if self.crash_t > 0.0 {
-            return;
+        if self.crash_t <= 0.0 && !self.is_light(impact, n) {
+            self.wreck(impact, n);
         }
+    }
+
+    fn wreck(&mut self, impact: f32, n: Vec3) {
         self.crash_t = CRASH_RESPAWN_S;
         self.drowned = false;
         self.crash_v = impact;
@@ -5601,7 +5607,7 @@ impl Drone {
             self.drowned |= self.real && !self.ev_crash;
             return;
         }
-        self.crash(self.vel.length().min(HARD_CRASH_V * 0.99), Vec3::Y);
+        self.wreck(self.vel.length().min(HARD_CRASH_V * 0.99), Vec3::Y);
         self.drowned = true;
     }
 
@@ -5624,7 +5630,9 @@ impl Drone {
         self.thr_cmd = 0.0;
         self.crash_t = 0.0;
         self.on_pad = false;
-        self.fine((CRASH_PENALTY_S * 1000.0) as u32);
+        // (a light crash didn't wait, but costs the same)
+        let price = CRASH_PENALTY_S + if std::mem::take(&mut self.light.back) { CRASH_RESPAWN_S } else { 0.0 };
+        self.fine((price * 1000.0) as u32);
         if is_wing(self.class) {
             wing::respawn(self, gates, terr);
         }
@@ -5632,7 +5640,7 @@ impl Drone {
             self.prev[i] = g.side_of(self.pos);
         }
         self.ev_respawn = true;
-        eprintln!("respawn at gate {} (+{CRASH_PENALTY_S} s)", self.next);
+        eprintln!("respawn at gate {} (+{price} s)", self.next);
     }
 
     /// repair cracked props and refill the battery pack to full charge
@@ -13813,7 +13821,9 @@ async fn main() {
     // flash/vignette level, both 0..1 and decaying
     let mut shake = 0.0f32;
     let mut hit_flash = 0.0f32;
-    let crash_at: Option<u32> = std::env::var("TRYP_CRASH_AT").ok().and_then(|v| v.parse().ok());
+    let crash_hook = std::env::var("TRYP_CRASH_AT").unwrap_or_default();
+    let (crash_at, crash_hook_v) = crash_hook.split_once(',').unwrap_or((&crash_hook, "14"));
+    let (crash_at, crash_hook_v) = (crash_at.parse::<u32>().ok(), crash_hook_v.parse().unwrap_or(14.0f32));
 
     let mut drone = Drone::new();
     place_on_pad(&mut drone, &terrain);
@@ -14248,6 +14258,8 @@ async fn main() {
     let mut photo_mouse: Option<(f32, f32)> = None;
     // outside replay of the last moments whenever the drone crashes
     let mut crash_cam = CrashCam::default();
+    // the short word about a light crash: how long still, and with its price
+    let (mut light_note, mut light_back) = (0.0f32, false);
     // spectate (issue #44): S on the results card replays the best-run
     // ghost under a free orbit/chase camera; ESC or click returns to menu
     let mut spectate = false;
@@ -16743,6 +16755,7 @@ async fn main() {
                 drone.feel(dt, near.boxes.iter().copied(), &water, others);
                 drone.mot.airmode = true;
                 drone.real = down::is_real(set_after_crash, mp_client.as_ref().map(|_| mp_mode as u8), demo);
+                drone.light.on = down::may_be_light(mp_client.as_ref().map(|_| mp_mode as u8), demo);
                 drone.timed = countdown <= 0.0 && !mp_hold && mp_client.as_ref().is_some_and(|mp| mp.racing());
                 let by_stick = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) && down::stick_sign([pit, rol, yw, thr]);
                 let button = is_key_down(key_from_code(binds.back)) || touch::back() || pad_btn_pressed(pad_btns_now, pad_binds.back);
@@ -17100,10 +17113,10 @@ async fn main() {
             let p = drone.pos + drone.fwd() * 12.0;
             voxel::blast(Vec3::new(p.x, terrain.height(p.x, p.z), p.z), KAMIKAZE_CRATER_R * 0.6, None);
         }
-        // dev hook: TRYP_CRASH_AT=<tick> slams the drone into the ground
+        // dev hook: TRYP_CRASH_AT=<tick>[,<m/s>] slams the drone into the ground
         if crash_at == Some(tick) {
             drone.pos.y = terrain.floor(drone.pos) + 0.4;
-            drone.vel = Vec3::new(4.0, -14.0, -6.0);
+            drone.vel = Vec3::new(4.0, -crash_hook_v, -6.0);
         }
         if !paused && !photo && !spectate {
             crash_cam.record(dt, &drone);
@@ -17168,6 +17181,15 @@ async fn main() {
         } else if drone.ev_bump {
             shake = shake.max(0.12);
             hit_flash = hit_flash.max(0.15);
+        }
+        light_note = (light_note - dt).max(0.0);
+        if std::mem::take(&mut drone.ev_light) && !drone.ev_crash {
+            light_note = 1.2;
+            light_back = !drone.real && drone.racing;
+            // for the scores it is a crash
+            gate_streak = 0;
+            combo.break_chain();
+            (trick_dirty, trick_pending) = (true, false);
         }
         shake *= (-5.0 * dt).exp();
         hit_flash = (hit_flash - dt).max(0.0);
@@ -20117,6 +20139,10 @@ async fn main() {
             let sub = touch::say("MOVE A STICK TO RESPAWN", "[MOVE / SPACE / CLICK] RESPAWN");
             let sw = measure_text(sub, None, 16, 1.0).width;
             hud_text(sub, (screen_width() - sw) / 2.0, y + 30.0, 16.0, Color::new(0.9, 0.9, 0.9, 0.85));
+        } else if light_note > 0.0 && (drone.crash_t <= 0.0 || drone.light.back) {
+            let msg = if light_back { format!("LIGHT CRASH  +{:.1} s", CRASH_PENALTY_S + CRASH_RESPAWN_S) } else { "LIGHT CRASH".into() };
+            let tw = measure_text(&msg, None, 22, 1.0).width;
+            hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * 0.36, 22.0, Color::new(1.0, 0.62, 0.22, (light_note / 0.4).min(1.0)));
         } else if drone.crash_t > 0.0 {
             // clear of the drone in the middle of the replay
             let msg_y = if replay.is_some() { 0.24 } else { 0.36 };

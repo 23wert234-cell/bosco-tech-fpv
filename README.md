@@ -248,7 +248,11 @@ their launch, for the same price.
 
 OPTIONS > DRONE GARAGE > AFTER A CRASH: QUICK puts you back into the air at the
 last gate for 2 s, as earlier versions did. Races online are REAL for everybody,
-whatever is chosen; Freestyle online is as you choose. Dogfight and Kamikaze always have
+whatever is chosen; Freestyle online is as you choose. A light crash (below 10 m/s into
+what is hit, where no prop cracks) holds you up in neither: REAL lets you fly on or turn over at
+once, QUICK puts you back at the gate at once and adds the 1.5 s of a crash to its 2 s on the clock, so a race
+takes as long as before. The third within a few seconds is a normal crash, and so is
+every one of an aeroplane. Dogfight and Kamikaze always have
 their own respawn.
 
 CRASH REPLAY, the row below it, shows a crash from outside. OFF keeps your own view, FPV or
@@ -1501,7 +1505,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   edge vignette fading over ~1 s, plus a brief full-frame tint on hard
   hits. "CRASHED  NN km/h" in red while down, and "CRASHES n" under the
   HUD's GATES/TIME block. Gate bumps give a small shake and flash.
-- `TRYP_CRASH_AT=<tick>` slams the drone into the ground for headless
+- `TRYP_CRASH_AT=<tick>[,<m/s>]` slams the drone into the ground for headless
   checks: the shot shows the red vignette, CRASHED 49 km/h, CRASHES 1 and
   the tumbling quad.
 - Not done: controller rumble (Linux joydev has no force feedback; that

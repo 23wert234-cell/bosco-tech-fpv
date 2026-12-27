@@ -5,7 +5,7 @@
 //! for the way that saves, so that it never pays. Aeroplanes
 //! can't take off from a wreck and always go back to the launch. QUICK, and
 //! every fight: back in the air at the last gate (`Drone::respawn`). Races
-//! online are REAL for everybody.
+//! online are REAL for everybody. A light crash holds nobody up (`is_light`).
 use super::*;
 
 pub const NAMES: [&str; 2] = ["REAL", "QUICK"];
@@ -56,6 +56,32 @@ pub fn secs(ms: u32) -> String {
     if ms % 1000 == 0 { format!("+{} s", ms / 1000) } else { format!("+{:.1} s", ms as f32 / 1000.0) }
 }
 
+/// After so many light crashes, each less than this after the one before, s,
+/// the next is one like any other: it hangs somewhere.
+const LIGHT_ROW: u32 = 2;
+const LIGHT_GAP: f32 = 4.0;
+/// what hits again within this time is still the same one, s
+const SAME: f32 = 0.3;
+
+/// Light crashes hold nobody up: below HARD_CRASH_V, where the props crack. Not
+/// in fights and mini games, which count them, nor for the demo.
+pub fn may_be_light(online: Option<u8>, demo: bool) -> bool {
+    !demo && matches!(online, None | Some(0) | Some(1))
+}
+
+/// The light crashes of late.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Light {
+    /// they are allowed (`may_be_light`)
+    pub on: bool,
+    /// how many in all, for who has to tell of them
+    pub all: u32,
+    /// one with QUICK, which is put back at the gate in this very moment
+    pub back: bool,
+    row: u32,
+    ago: f32,
+}
+
 /// What a quad remembers of having crashed.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Down {
@@ -78,12 +104,42 @@ pub struct Down {
     /// where it crashed, how many times in a row
     pub fell: (Vec3, u32),
     /// how long it has been under the ground, pushed there by a building
-    deep: f32,
+    pub deep: f32,
     /// place and attitude it has kept with the motors off, for how long
     still: (Vec3, Quat, f32),
 }
 
 impl Drone {
+    /// Is this crash only a light one? REAL: a harder bump, the pilot keeps
+    /// the drone. QUICK: at once back at the last gate; the time the crash
+    /// would have taken goes onto the clock (`respawn`), so it costs the same.
+    pub fn is_light(&mut self, impact: f32, n: Vec3) -> bool {
+        if !self.light.on || impact >= HARD_CRASH_V || is_wing(self.class) || !self.armed || self.soc <= 0.0 || self.on_pad || self.finished || self.down.deep > 0.0 {
+            return false;
+        }
+        let l = &mut self.light;
+        self.ev_bump = true;
+        if l.row > 0 && l.ago < SAME {
+            return true;
+        }
+        if l.ago > LIGHT_GAP {
+            l.row = 0;
+        }
+        if l.row >= LIGHT_ROW {
+            (l.row, self.ev_bump) = (0, false);
+            return false;
+        }
+        (l.row, l.ago, l.all) = (l.row + 1, 0.0, l.all + 1);
+        self.crashes += !(self.real && self.down.on) as u32;
+        self.ev_pan = self.pan_from_normal(n);
+        self.ev_light = true;
+        if !self.real {
+            (self.light.back, self.crash_t) = (true, 1e-3);
+        }
+        eprintln!("light crash at {:.1},{:.1},{:.1}: {impact:.1} m/s", self.pos.x, self.pos.y, self.pos.z);
+        true
+    }
+
     /// A crash has just begun.
     pub fn go_down(&mut self) {
         if self.real {
@@ -122,6 +178,7 @@ impl Drone {
     /// Once a frame, after all the collisions of the one before.
     pub fn look_deep(&mut self, dt: f32, terr: &Terrain) {
         self.told.1 = (self.told.1 - dt).max(0.0);
+        self.light.ago += dt;
         if self.real && !self.on_pad {
             let under = self.pos.y < terr.floor(self.pos) - 0.5;
             self.down.deep = if under { self.down.deep + dt } else { (self.down.deep - dt).max(0.0) };
