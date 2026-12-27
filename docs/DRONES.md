@@ -88,7 +88,8 @@ less weight behind it, and 1.4 times the push from the wind (`wind_give`).
 
 The garage shows `UNDER 250 g` or `250 g OR MORE` beside the weight. It goes by the drone as
 built: frame, motors, battery and camera as chosen, the figure after MASS. With the parts
-everybody starts with (action cam, 1300 mAh class pack):
+everybody starts with (action cam, 1300 mAh class pack; the 3" micro starts without the
+camera, `CLEAN FPV`, and keeps a camera choice of its own):
 
 | Drone | As it starts | Parts that take it to 250 g or more, one at a time |
 | --- | --- | --- |
@@ -96,7 +97,7 @@ everybody starts with (action cam, 1300 mAh class pack):
 | 2" toothpick | 94 g | none |
 | 2.5" cinewhoop | 171 g | none |
 | 3" ultralight | 135 g | none |
-| 3" micro | **275 g** | the action cam does; `CLEAN FPV` is 249 g |
+| 3" micro | 249 g | either camera (275 g with the action cam), deadcat or cinewhoop frame, 1800 or 2600 mAh pack |
 | 3.5" ultralight | 210 g | 2600 mAh pack |
 | 4" ultralight | 240 g | cinewhoop frame, 1800 or 2600 mAh pack |
 | 5" ultralight | 245 g | deadcat or cinewhoop frame, 1800 or 2600 mAh pack |

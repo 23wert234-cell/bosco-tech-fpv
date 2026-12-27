@@ -778,7 +778,7 @@ unsafe fn software() -> bool {
 /// Which scan lies on the ground of the drawn worlds; -1 for none (snow).
 fn soil(world: &str) -> f32 {
     match world {
-        "Alizol" | crate::minigames::arena::LEA | "ChinaRace" | "Fjordland" => 5.0,
+        "Alizol" | crate::minigames::arena::LEA | "Fjordland" => 5.0,
         crate::minigames::arena::BOWL => 4.0,
         crate::minigames::arena::DUNES => 8.0,
         crate::places::FROST => -1.0,
@@ -937,7 +937,7 @@ impl Bench {
             return false;
         }
         let name = self.card.lock().unwrap().clone();
-        let (w, h) = (screen_width(), screen_height());
+        let Vec2 { x: w, y: h } = crate::scale::window_size();
         let text = format!("BOSCO TECH FPV {}, map {world}, {w:.0}x{h:.0}\n{name}\n{set}\n\n{}\n", env!("CARGO_PKG_VERSION"), self.lines.join("\n"));
         match std::fs::write("benchmark.txt", &text) {
             Ok(()) => println!("{text}\nwritten to {}", std::env::current_dir().map(|d| d.join("benchmark.txt").display().to_string()).unwrap_or_default()),

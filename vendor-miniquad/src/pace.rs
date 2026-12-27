@@ -4,6 +4,18 @@ use std::sync::Mutex;
 
 type Set = Box<dyn Fn(i32) -> bool>;
 type Hz = Box<dyn Fn() -> Option<f32>>;
+type Screen = Box<dyn Fn() -> Option<Monitor>>;
+
+/// The screen most of the window is on, as the system describes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Monitor {
+    /// of its connector, like eDP-1
+    pub name: String,
+    /// pixels, as windows count them
+    pub size: (u32, u32),
+    /// 0 if it isn't known; not always true
+    pub mm: (u32, u32),
+}
 
 struct How(Set, Hz);
 // `Set` is only called with the context current, by whichever thread owns it;
@@ -18,6 +30,21 @@ static SET: Mutex<Option<How>> = Mutex::new(None);
 pub(crate) fn offer(set: Set, hz: Hz) {
     *SET.lock().unwrap() = Some(How(set, Box::new(|| None)));
     *HOW.lock().unwrap() = Some(How(Box::new(|_| false), hz));
+}
+
+static SCREEN: Mutex<Option<Asked>> = Mutex::new(None);
+struct Asked(Screen);
+// only called by the main thread
+unsafe impl Send for Asked {}
+
+#[allow(dead_code)]
+pub(crate) fn offer_screen(f: Screen) {
+    *SCREEN.lock().unwrap() = Some(Asked(f));
+}
+
+/// Only for the thread of the game, and not for every frame.
+pub fn monitor() -> Option<Monitor> {
+    SCREEN.lock().unwrap().as_ref().and_then(|s| (s.0)())
 }
 
 /// 1 waits for the screen with every frame, 0 does not. To be called where

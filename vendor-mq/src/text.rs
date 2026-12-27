@@ -59,6 +59,17 @@ impl std::fmt::Debug for Font {
     }
 }
 
+/// Glyphs are kept by their size in 32nds of a pixel: at any scale a text is as
+/// wide as its size says, not a rounded up one.
+fn exact(px: f32) -> u16 {
+    (px * 32.0).round().clamp(1.0, 65535.0) as u16
+}
+
+/// With a scale a text would begin between two pixels and be blurred.
+fn on_pixels(x: f32, y: f32, k: f32) -> (f32, f32) {
+    if k == 1.0 { (x, y) } else { ((x * k).round() / k, (y * k).round() / k) }
+}
+
 impl Font {
     pub(crate) fn load_from_bytes(atlas: Arc<Mutex<Atlas>>, bytes: &[u8]) -> Result<Font, Error> {
         Ok(Font {
@@ -94,11 +105,16 @@ impl Font {
     }
 
     pub(crate) fn cache_glyph(&self, character: char, size: u16) {
-        if self.contains(character, size) {
+        self.cache_exact(character, exact(size as f32));
+    }
+
+    /// `size` in 32nds of a pixel, see `exact`.
+    fn cache_exact(&self, character: char, size: u16) {
+        if self.characters.lock().unwrap().contains_key(&(character, size)) {
             return;
         }
 
-        let (metrics, bitmap) = self.font.rasterize(character, size as f32);
+        let (metrics, bitmap) = self.font.rasterize(character, size as f32 / 32.0);
 
         let (width, height) = (metrics.width as u16, metrics.height as u16);
 
@@ -139,7 +155,7 @@ impl Font {
             text.chars().filter(|c| !characters.contains_key(&(*c, size))).collect()
         };
         for character in missing {
-            self.cache_glyph(character, size);
+            self.cache_exact(character, size);
         }
     }
 
@@ -147,7 +163,7 @@ impl Font {
         self.characters
             .lock()
             .unwrap()
-            .get(&(character, size))
+            .get(&(character, exact(size as f32)))
             .cloned()
     }
     /// Returns whether the character has been cached
@@ -155,7 +171,7 @@ impl Font {
         self.characters
             .lock()
             .unwrap()
-            .contains_key(&(character, size))
+            .contains_key(&(character, exact(size as f32)))
     }
 
     pub(crate) fn measure_text(
@@ -168,8 +184,8 @@ impl Font {
     ) -> TextDimensions {
         let text = text.as_ref();
 
-        let dpi_scaling = miniquad::window::dpi_scale();
-        let font_size = (font_size as f32 * dpi_scaling).ceil() as u16;
+        let dpi_scaling = crate::window::unit();
+        let font_size = exact(font_size as f32 * dpi_scaling);
 
         let mut width = 0.0;
         let mut min_y = f32::MAX;
@@ -339,8 +355,9 @@ pub fn draw_text_copies(text: &str, x: f32, y: f32, font_size: f32, copies: &[(f
 
     let context = get_context();
     let font = &context.fonts_storage.default_font;
-    let dpi_scaling = miniquad::window::dpi_scale();
-    let size = (font_size as u16 as f32 * dpi_scaling).ceil() as u16;
+    let dpi_scaling = crate::window::unit();
+    let size = exact(font_size as u16 as f32 * dpi_scaling);
+    let (x, y) = on_pixels(x, y, dpi_scaling);
 
     // long strings overflow the indices: leave them to the plain path
     if text.len() * copies.len() > 8000 {
@@ -373,7 +390,7 @@ pub fn draw_text_copies(text: &str, x: f32, y: f32, font_size: f32, copies: &[(f
         .map(|character| {
             let char_data = &characters[&(character, size)];
             let kerning_offset = last_character
-                .and_then(|left| font.font.horizontal_kern(left, character, size as f32))
+                .and_then(|left| font.font.horizontal_kern(left, character, size as f32 / 32.0))
                 .unwrap_or(0.0);
             last_character = Some(character);
             let rect = atlas.get(char_data.sprite).unwrap().rect;
@@ -433,13 +450,14 @@ pub fn draw_text_ex(text: impl AsRef<str>, x: f32, y: f32, params: TextParams) -
         .font
         .unwrap_or(&get_context().fonts_storage.default_font);
 
-    let dpi_scaling = miniquad::window::dpi_scale();
+    let dpi_scaling = crate::window::unit();
 
     let rot = params.rotation;
     let font_scale_x = params.font_scale * params.font_scale_aspect;
     let font_scale_y = params.font_scale;
-    let font_size = (params.font_size as f32 * dpi_scaling).ceil() as u16;
-    let font_size_f32 = font_size as f32;
+    let font_size = exact(params.font_size as f32 * dpi_scaling);
+    let font_size_f32 = font_size as f32 / 32.0;
+    let (x, y) = if rot == 0.0 { on_pixels(x, y, dpi_scaling) } else { (x, y) };
 
     let mut total_width = 0.0;
     let mut max_offset_y = f32::MIN;
@@ -452,7 +470,7 @@ pub fn draw_text_ex(text: impl AsRef<str>, x: f32, y: f32, params: TextParams) -
 
     font.cache_text(text, font_size);
     for character in text.chars() {
-        let char_data = &font.get(character, font_size).unwrap();
+        let char_data = font.characters.lock().unwrap()[&(character, font_size)].clone();
 
         let kerning_offset = last_character
             .and_then(|left| font.font.horizontal_kern(left, character, font_size_f32))

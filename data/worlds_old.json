@@ -1,15 +1,5 @@
 [
  {
-  "world": "ChinaRace",
-  "races": [
-   "Huiyang",
-   "WalkInThePark"
-  ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
- },
- {
   "world": "SpecialBeef",
   "races": [
    "SpecialBeef"

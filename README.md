@@ -14,7 +14,7 @@ What you get:
   with a golf course, and Bosco Tech, a high school campus; and two maps on
   real ground in the Alps, a quarry and a mountain lake
   ([how they were made, and credits](docs/PLACES.md))
-- 24 aircraft: nineteen multirotors, from a 65 mm whoop to a 10" cinelifter, nine of
+- 24 aircraft: nineteen multirotors, from a 65 mm whoop to a 10" cinelifter, ten of
   them under 250 g ready to fly ([sizes and figures](docs/DRONES.md)), and five
   fixed-wing planes
 - Screenshots, video recording and instant replay, on any key or pad button
@@ -560,6 +560,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
 - `TRYP_MAP=<file.bosco>` — fly this map, with `TRYP_EDIT=1` in the editor;
   `TRYP_MAP=create` — the page for a new map.
+- `TRYP_SIZE=<ui>,<osd>` — UI SIZE and OSD SIZE in percent, 0 is AUTO
+  ([docs/UI_SIZE.md](docs/UI_SIZE.md))
 - `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings, 14 to 23 the
   quads that came later; numbers in [docs/DRONES.md](docs/DRONES.md)).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
@@ -708,7 +710,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   lists every `Maps/<World>/` entry in all 51 paks; the persistent umaps hold
   each world's real static-mesh name table (AlpineRide alone names 545 SMs).
   Twelve worlds now place landmark kits built from those names - Alizol tank
-  yard + warehouse, ChinaRace arch bridge.
+  yard + warehouse.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
   alpha-blended billboards at altitude that drift with the WIND preset
   direction, wrap around the camera (parallax) and fade out between the
@@ -818,14 +820,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   info screens and a JOIN SESSION ghost-duel list replaced rows that only
   launched races; CREATION tab is a track editor (gate shapes, target time,
   test fly) persisted to custom_course.json. PR #47.
-- Map porting (per-world real terrain): the fp16-plane heightmap extractor
-  (`tools/rar-extract/heightmap.mjs`, validated against the quarry plane) now
-  feeds ChinaRace (L_HuiyangSCE ubulk, 512x512 at offset 720896) from
-  `data/chinacourse_height.f32`; `real_height` generalised to
-  `sample_height(grid, w, x, sz)` and `Palette.height` selects the plane.
-  IronMine / MegaBando / CementFactory ubulks scanned
-  dead (no smooth fp16 plane: rowdiff 0.00, p8 = p80 = 0) and stay procedural. Both worlds verified in shotbox with their own hill
-  silhouettes.
 - Per-world ground surfaces: every world now renders a real BaseColor
   surface decoded from the game's own bulks (toRGBA bc3/bc1 → 512² PNGs in
   `assets/ground_<world>.png`, mapped by `GROUND_TEX` in main.rs).
@@ -1373,7 +1367,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
   | world | tile (m) | texels/m | texture shows |
   |---|---|---|---|
-  | ChinaRace | 4 | 128 | fine gravel / terrazzo |
   | DriftYard | 8 | 64 | asphalt, concrete slabs |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
   | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |

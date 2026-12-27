@@ -126,6 +126,9 @@ impl Atlas {
         if !rows.is_empty() {
             let (width, height) = (self.image.width, self.image.height);
             if ctx.texture_size(self.texture) != (width as u32, height as u32) {
+                // (what waits to be drawn has places in the old one: without
+                // this all texts so far are black blocks for a frame)
+                get_context().perform_render_passes();
                 ctx.delete_texture(self.texture);
                 self.texture = ctx.new_texture_from_rgba8(width, height, &self.image.bytes);
                 ctx.texture_set_filter(self.texture, self.filter, miniquad::MipmapFilterMode::None);
