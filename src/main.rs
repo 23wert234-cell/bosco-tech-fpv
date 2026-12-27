@@ -148,6 +148,13 @@ const LIGHT_ROW: usize = 1;
 /// and its number among the options
 const ONLY_LIGHT: usize = 100;
 
+/// The row of the clip that a key saves (capture.rs). Not called a replay: that
+/// is what is seen after a crash.
+fn clip_row(key: u32, touch: bool, secs: usize) -> String {
+    let name = if touch { "SAVE CLIP".into() } else { format!("SAVE CLIP ({})", key_name(key_from_code(key))) };
+    format!("{name:<15} {}", capture::replay_label(secs))
+}
+
 /// Number of the option in a visible row of an OPTIONS page.
 fn option_row(sub: usize, row: usize) -> usize {
     match row {
@@ -2623,7 +2630,7 @@ struct Opts {
     #[serde(default = "default_qual")]
     water_q: usize,
     #[serde(default)]
-    /// INSTANT REPLAY, index into capture::REPLAY_SECS
+    /// SAVE CLIP, index into capture::REPLAY_SECS
     replay_buf: usize,
     /// post-processing effects: optical bloom, foliage SSS, wind leaves (0=LOW .. 3=ULTRA)
     #[serde(default = "default_qual")]
@@ -2649,6 +2656,9 @@ struct Opts {
     /// AFTER A CRASH, index into down::NAMES (0 = REAL)
     #[serde(default)]
     after_crash: usize,
+    /// CRASH REPLAY: a crash is shown from outside
+    #[serde(default = "default_true")]
+    crash_replay: bool,
     /// live battery voltage sag & pack drain
     #[serde(default = "default_true")]
     batt_sim: bool,
@@ -3021,6 +3031,7 @@ fn opts_defaults() -> Opts {
         dyn_fov: true,
         prop_dmg: true,
         after_crash: 0,
+        crash_replay: true,
         batt_sim: true,
         goggle: true,
         drone_class: default_drone_class(),
@@ -3244,7 +3255,7 @@ const PAD_BIND_NAMES: [&str; 13] = [
     "DETONATE",
     "SCREENSHOT",
     "RECORD VIDEO",
-    "SAVE REPLAY",
+    "SAVE CLIP",
     "FIRE GUNS",
     "BACK TO START",
 ];
@@ -3465,7 +3476,7 @@ const BIND_NAMES: [&str; 16] = [
     "DETONATE",
     "SCREENSHOT",
     "RECORD VIDEO",
-    "SAVE REPLAY",
+    "SAVE CLIP",
     "FIRE GUNS",
     "BACK TO START",
 ];
@@ -4278,21 +4289,35 @@ fn replay_eye(p: Vec3, off: Vec3, clear: &dyn Fn(Vec3, Vec3) -> bool) -> Vec3 {
 /// Nothing solid between a drone at `a` and a camera at `b`. The first few
 /// decimetres are skipped: a crashed drone touches what it hit.
 fn view_clear(a: Vec3, b: Vec3, terrain: &Terrain, landmarks: &[Landmark], structs: &[Prop], obstacles: &[Obstacle]) -> bool {
-    const PAD: f32 = 0.2;
     let len = a.distance(b);
     let steps = (len / 0.15).ceil().max(1.0) as usize;
-    (1..=steps).map(|i| a.lerp(b, i as f32 / steps as f32)).filter(|q| q.distance(a) > 0.3).all(|q| {
-        let inside = |c: Vec3, h: Vec3| {
-            let d = (q - c).abs();
-            d.x < h.x + PAD && d.y < h.y + PAD && d.z < h.z + PAD
-        };
-        (if solid::active() { !solid::is_solid(q) && !solid::is_solid(q - Vec3::Y * 0.15) } else { q.y > terrain.height(q.x, q.z) + 0.15 })
-            && !landmarks.iter().any(|l| !is_water(l) && inside(l.0, l.1 * 0.5))
-            && !structs.iter().any(|s| inside(s.c, s.h))
-            && !obstacles.iter().any(|o| {
-                !o.broken() && q.y < o.top() + PAD && vec2(q.x - o.p.x, q.z - o.p.z).length() < o.r + PAD
-            })
-    })
+    (1..=steps).map(|i| a.lerp(b, i as f32 / steps as f32)).filter(|q| q.distance(a) > 0.3).all(|q| view_free(q, terrain, landmarks, structs, obstacles))
+}
+
+/// Room for a camera at `q`.
+fn view_free(q: Vec3, terrain: &Terrain, landmarks: &[Landmark], structs: &[Prop], obstacles: &[Obstacle]) -> bool {
+    const PAD: f32 = 0.2;
+    let inside = |c: Vec3, h: Vec3| {
+        let d = (q - c).abs();
+        d.x < h.x + PAD && d.y < h.y + PAD && d.z < h.z + PAD
+    };
+    (if solid::active() { !solid::is_solid(q) && !solid::is_solid(q - Vec3::Y * 0.15) } else { q.y > terrain.height(q.x, q.z) + 0.15 })
+        && !landmarks.iter().any(|l| !is_water(l) && inside(l.0, l.1 * 0.5))
+        && !structs.iter().any(|s| inside(s.c, s.h))
+        && !obstacles.iter().any(|o| {
+            !o.broken() && q.y < o.top() + PAD && vec2(q.x - o.p.x, q.z - o.p.z).length() < o.r + PAD
+        })
+}
+
+/// Where the pilot's own camera, FPV or chase, really is while the drone at
+/// `p` crashes: in front of what is between them, and a little beside the
+/// drone if that lies too close to something.
+fn crash_eye(p: Vec3, eye: Vec3, free: &dyn Fn(Vec3) -> bool, clear: &dyn Fn(Vec3, Vec3) -> bool) -> Vec3 {
+    let line = (0..=10).rev().map(|i| p.lerp(eye, i as f32 * 0.1));
+    let beside = [0.25f32, 0.45].into_iter().flat_map(|r| {
+        [Vec3::Y, Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z, vec3(1.0, 1.0, 0.0), vec3(-1.0, 1.0, 0.0), vec3(0.0, 1.0, 1.0), vec3(0.0, 1.0, -1.0), Vec3::NEG_Y].map(|d| p + d * r)
+    });
+    line.chain(beside).find(|&q| free(q) && clear(p, q)).unwrap_or(p)
 }
 
 /// AC_GhostRecorder: the replica records its own best run per course (the
@@ -5236,6 +5261,7 @@ struct Drone {
     /// AFTER A CRASH: REAL, and not in a fight (down.rs)
     real: bool,
     down: down::Down,
+    light: down::Light,
     /// added to the clock for new starts, ms
     fined: u32,
     /// the clock of a race online runs, from GO on
@@ -5253,6 +5279,8 @@ struct Drone {
     /// one-frame events for the main loop's sounds
     ev_bump: bool,
     ev_crash: bool,
+    /// a light one, down.rs
+    ev_light: bool,
     ev_respawn: bool,
     /// signed lateral direction of the last impact, -1 (hard left) to
     /// +1 (hard right) relative to the nose (issue #115)
@@ -5447,8 +5475,8 @@ impl Drone {
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
             prev: [0.0; editor::map::MAX_CROSSINGS], prop: 0.0,
-            crash_t: 0.0, drowned: false, real: false, down: down::Down::default(), fined: 0, timed: false, told: (0, 0.0), tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
-            ev_bump: false, ev_crash: false, ev_respawn: false, ev_pan: 0.0,
+            crash_t: 0.0, drowned: false, real: false, down: down::Down::default(), light: down::Light::default(), fined: 0, timed: false, told: (0, 0.0), tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
+            ev_bump: false, ev_crash: false, ev_light: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, flown: 0.0, crash_speed: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
             class: 0, wing: wing::State::default(), air: aero::Air::default(), ail: 0.0, elev: 0.0, rud: 0.0,
@@ -5491,9 +5519,12 @@ impl Drone {
     }
 
     fn crash(&mut self, impact: f32, n: Vec3) {
-        if self.crash_t > 0.0 {
-            return;
+        if self.crash_t <= 0.0 && !self.is_light(impact, n) {
+            self.wreck(impact, n);
         }
+    }
+
+    fn wreck(&mut self, impact: f32, n: Vec3) {
         self.crash_t = CRASH_RESPAWN_S;
         self.drowned = false;
         self.crash_v = impact;
@@ -5527,7 +5558,7 @@ impl Drone {
             self.drowned |= self.real && !self.ev_crash;
             return;
         }
-        self.crash(self.vel.length().min(HARD_CRASH_V * 0.99), Vec3::Y);
+        self.wreck(self.vel.length().min(HARD_CRASH_V * 0.99), Vec3::Y);
         self.drowned = true;
     }
 
@@ -5550,7 +5581,9 @@ impl Drone {
         self.thr_cmd = 0.0;
         self.crash_t = 0.0;
         self.on_pad = false;
-        self.fine((CRASH_PENALTY_S * 1000.0) as u32);
+        // (a light crash didn't wait, but costs the same)
+        let price = CRASH_PENALTY_S + if std::mem::take(&mut self.light.back) { CRASH_RESPAWN_S } else { 0.0 };
+        self.fine((price * 1000.0) as u32);
         if is_wing(self.class) {
             wing::respawn(self, gates, terr);
         }
@@ -5558,7 +5591,7 @@ impl Drone {
             self.prev[i] = g.side_of(self.pos);
         }
         self.ev_respawn = true;
-        eprintln!("respawn at gate {} (+{CRASH_PENALTY_S} s)", self.next);
+        eprintln!("respawn at gate {} (+{price} s)", self.next);
     }
 
     /// repair cracked props and refill the battery pack to full charge
@@ -13200,6 +13233,7 @@ async fn main() {
     let mut set_dyn_fov = od.dyn_fov;
     let mut set_prop_dmg = od.prop_dmg;
     let mut set_after_crash = od.after_crash.min(down::NAMES.len() - 1);
+    let mut set_crash_replay = od.crash_replay;
     let mut back_hold = down::Back::default();
     let mut set_batt_sim = od.batt_sim;
     let mut set_goggle = od.goggle;
@@ -13319,6 +13353,7 @@ async fn main() {
         set_dyn_fov = o.dyn_fov;
         set_prop_dmg = o.prop_dmg;
         set_after_crash = o.after_crash.min(down::NAMES.len() - 1);
+        set_crash_replay = o.crash_replay;
         set_batt_sim = o.batt_sim;
         set_goggle = o.goggle;
         set_update_check = o.update_check;
@@ -13409,6 +13444,7 @@ async fn main() {
                 dyn_fov: set_dyn_fov,
                 prop_dmg: set_prop_dmg,
                 after_crash: set_after_crash,
+                crash_replay: set_crash_replay,
                 batt_sim: set_batt_sim,
                 goggle: set_goggle,
                 drone_class: class,
@@ -13610,7 +13646,9 @@ async fn main() {
     // flash/vignette level, both 0..1 and decaying
     let mut shake = 0.0f32;
     let mut hit_flash = 0.0f32;
-    let crash_at: Option<u32> = std::env::var("TRYP_CRASH_AT").ok().and_then(|v| v.parse().ok());
+    let crash_hook = std::env::var("TRYP_CRASH_AT").unwrap_or_default();
+    let (crash_at, crash_hook_v) = crash_hook.split_once(',').unwrap_or((&crash_hook, "14"));
+    let (crash_at, crash_hook_v) = (crash_at.parse::<u32>().ok(), crash_hook_v.parse().unwrap_or(14.0f32));
 
     let mut drone = Drone::new();
     place_on_pad(&mut drone, &terrain);
@@ -14045,6 +14083,8 @@ async fn main() {
     let mut photo_mouse: Option<(f32, f32)> = None;
     // outside replay of the last moments whenever the drone crashes
     let mut crash_cam = CrashCam::default();
+    // the short word about a light crash: how long still, and with its price
+    let (mut light_note, mut light_back) = (0.0f32, false);
     // spectate (issue #44): S on the results card replays the best-run
     // ghost under a free orbit/chase camera; ESC or click returns to menu
     let mut spectate = false;
@@ -14373,6 +14413,7 @@ async fn main() {
                 format!("PROP DAMAGE     {}", pause::always_row(set_prop_dmg, online)),
                 format!("BATTERY SAG     {}", pause::always_row(set_batt_sim, online)),
                 down::row(set_after_crash),
+                format!("CRASH REPLAY    {}", onoff(set_crash_replay)),
             ];
             let drone_rows = wing::menu_rows(set_drone_class, drone_rows, set_drone_build, set_cam_tilt);
             let hud_rows: Vec<String> = vec![
@@ -14408,7 +14449,7 @@ async fn main() {
                     format!("ANALOG VTX      {}", onoff(set_vtx)),
                     format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
                     format!("VTX INTENSITY   {}%", (VTX_INTENSITY_LEVELS[set_vtx_intensity] * 100.0).round() as i32),
-                    format!("INSTANT REPLAY  {}", capture::replay_label(set_replay)),
+                    clip_row(binds.replay, touch::on(), set_replay),
                     format!("LOWER IF SLOW   {}", if light::ON { onoff(set_rt_auto).to_string() } else { "OFF".into() }),
                 ];
                 rows.extend(gpu::row().map(|c| format!("GRAPHICS CARD   {c}")));
@@ -15247,6 +15288,7 @@ async fn main() {
                     (10, 12) => set_prop_dmg = !set_prop_dmg,
                     (10, 13) => set_batt_sim = !set_batt_sim,
                     (10, 14) => set_after_crash = up(set_after_crash, down::NAMES.len(), dir),
+                    (10, 15) => set_crash_replay = !set_crash_replay,
                     (11, 0) => set_sticks = !set_sticks,
                     (11, 1) => set_minimap = !set_minimap,
                     (11, 2) => set_goggle = !set_goggle,
@@ -16538,6 +16580,7 @@ async fn main() {
                 drone.feel(dt, near.boxes.iter().copied(), &water, others);
                 drone.mot.airmode = true;
                 drone.real = down::is_real(set_after_crash, mp_client.as_ref().map(|_| mp_mode as u8), demo);
+                drone.light.on = down::may_be_light(mp_client.as_ref().map(|_| mp_mode as u8), demo);
                 drone.timed = countdown <= 0.0 && !mp_hold && mp_client.as_ref().is_some_and(|mp| mp.racing());
                 let by_stick = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) && down::stick_sign([pit, rol, yw, thr]);
                 let button = is_key_down(key_from_code(binds.back)) || touch::back() || pad_btn_pressed(pad_btns_now, pad_binds.back);
@@ -16895,10 +16938,10 @@ async fn main() {
             let p = drone.pos + drone.fwd() * 12.0;
             voxel::blast(Vec3::new(p.x, terrain.height(p.x, p.z), p.z), KAMIKAZE_CRATER_R * 0.6, None);
         }
-        // dev hook: TRYP_CRASH_AT=<tick> slams the drone into the ground
+        // dev hook: TRYP_CRASH_AT=<tick>[,<m/s>] slams the drone into the ground
         if crash_at == Some(tick) {
             drone.pos.y = terrain.floor(drone.pos) + 0.4;
-            drone.vel = Vec3::new(4.0, -14.0, -6.0);
+            drone.vel = Vec3::new(4.0, -crash_hook_v, -6.0);
         }
         if !paused && !photo && !spectate {
             crash_cam.record(dt, &drone);
@@ -16963,6 +17006,15 @@ async fn main() {
         } else if drone.ev_bump {
             shake = shake.max(0.12);
             hit_flash = hit_flash.max(0.15);
+        }
+        light_note = (light_note - dt).max(0.0);
+        if std::mem::take(&mut drone.ev_light) && !drone.ev_crash {
+            light_note = 1.2;
+            light_back = !drone.real && drone.racing;
+            // for the scores it is a crash
+            gate_streak = 0;
+            combo.break_chain();
+            (trick_dirty, trick_pending) = (true, false);
         }
         shake *= (-5.0 * dt).exp();
         hit_flash = (hit_flash - dt).max(0.0);
@@ -17499,8 +17551,9 @@ async fn main() {
         let up = drone.up();
         let (d_pitch, d_roll, _) = drone.euler();
         let d_yaw = drone.yaw();
-        // while crashed, everything drawn of the drone comes from the replay
-        let replay = crash_cam.view(!menu && !spectate && !drone.finished);
+        // while crashed, everything drawn of the drone comes from the replay,
+        // if there is one
+        let replay = crash_cam.view(set_crash_replay && !menu && !spectate && !drone.finished);
         let fpv_view = fpv && replay.is_none();
         let shown = replay.map(|(_, p)| p).unwrap_or(ReplayPose {
             t: 0.0,
@@ -17534,7 +17587,8 @@ async fn main() {
             // drone's horizontal heading at a constant radius (never stretches,
             // never flips in front on pitch/roll).
             let fwd_h = Vec3::new(fwd.x, 0.0, fwd.z);
-            let target_yaw = if fwd_h.length_squared() > 0.06 {
+            // (it doesn't swing around with a drone that tumbles)
+            let target_yaw = if fwd_h.length_squared() > 0.06 && drone.crash_t <= 0.0 {
                 fwd_h.x.atan2(fwd_h.z)
             } else {
                 chase_yaw
@@ -17598,6 +17652,21 @@ async fn main() {
             ) * (0.09 * shake);
             cam.position += j;
             cam.target += j * 1.6;
+        }
+        // the pilot's own view of a crash: what was hit is close
+        if drone.crash_t > 0.0 && replay.is_none() && blast_cam.is_none() && !drone.finished {
+            let dir = cam.target - cam.position;
+            let free = |q: Vec3| view_free(q, &terrain, &landmarks, &structs, &obstacles);
+            let clear = |a: Vec3, b: Vec3| view_clear(a, b, &terrain, &landmarks, &structs, &obstacles);
+            cam.position = crash_eye(drone.pos, cam.position, &free, &clear);
+            // (nor under the water it sinks in)
+            for _ in 0..30 {
+                if !drone.drowned || !nature::in_water(&water, cam.position - Vec3::Y * 0.2) {
+                    break;
+                }
+                cam.position.y += 0.1;
+            }
+            cam.target = cam.position + dir;
         }
         // keep the camera above the ground surface: when the view sinks
         // below the sheet (inverted flight, hills, floors) the near plane
@@ -19896,6 +19965,10 @@ async fn main() {
             let sub = touch::say("MOVE A STICK TO RESPAWN", "[MOVE / SPACE / CLICK] RESPAWN");
             let sw = measure_text(sub, None, 16, 1.0).width;
             hud_text(sub, (screen_width() - sw) / 2.0, y + 30.0, 16.0, Color::new(0.9, 0.9, 0.9, 0.85));
+        } else if light_note > 0.0 && (drone.crash_t <= 0.0 || drone.light.back) {
+            let msg = if light_back { format!("LIGHT CRASH  +{:.1} s", CRASH_PENALTY_S + CRASH_RESPAWN_S) } else { "LIGHT CRASH".into() };
+            let tw = measure_text(&msg, None, 22, 1.0).width;
+            hud_text(&msg, (screen_width() - tw) / 2.0, screen_height() * 0.36, 22.0, Color::new(1.0, 0.62, 0.22, (light_note / 0.4).min(1.0)));
         } else if drone.crash_t > 0.0 {
             // clear of the drone in the middle of the replay
             let msg_y = if replay.is_some() { 0.24 } else { 0.36 };
@@ -21062,7 +21135,7 @@ async fn main() {
             recorder.set_replay(capture::REPLAY_SECS[set_replay]);
             if hit(binds.replay, pad_binds.replay) {
                 if set_replay == 0 {
-                    capture_notes.push(("INSTANT REPLAY IS OFF - TURN IT ON IN OPTIONS > VIDEO".to_string(), 4.0));
+                    capture_notes.push(("SAVE CLIP IS OFF - TURN IT ON IN OPTIONS > VIDEO SETTINGS".to_string(), 4.0));
                 } else {
                     recorder.save_replay();
                 }
@@ -22847,6 +22920,51 @@ mod crash_cam_tests {
         // something halfway along pulls the camera in front of it
         let near = replay_eye(p, right, &|a, b| a.distance(b) < right.length() * 0.55);
         assert!((near.distance(p) - right.length() * 0.5).abs() < 0.01);
+    }
+
+    /// CRASH REPLAY OFF: the pilot's own camera, FPV and chase, has room for
+    /// the whole crash, however the wreck lies.
+    #[test]
+    fn the_own_view_of_a_crash_is_not_inside_anything() {
+        set_active_map_bounds(-100.0, -100.0, 200.0, 200.0);
+        let t = Terrain { h: vec![0.0; 11 * 11] };
+        let wall: Vec<Landmark> = vec![(Vec3::new(1.5, 5.0, 0.0), Vec3::new(1.0, 10.0, 10.0), GRAY)];
+        let free = |q: Vec3| view_free(q, &t, &wall, &[], &[]);
+        let clear = |a: Vec3, b: Vec3| view_clear(a, b, &t, &wall, &[], &[]);
+        // in the open it stays where it is
+        let (p, up) = (Vec3::new(-4.0, 5.0, 0.0), Vec3::new(0.05, 0.08, 0.0));
+        assert_eq!(crash_eye(p, p + up, &free, &clear), p + up);
+        // at the wall, on the ground, and in the corner of both
+        for p in [Vec3::new(0.95, 5.0, 0.0), Vec3::new(-4.0, 0.05, 0.0), Vec3::new(0.95, 0.05, 0.0)] {
+            for i in 0..200 {
+                let a = i as f32 * 0.7;
+                let d = Quat::from_euler(EulerRot::YXZ, a, a * 1.3, a * 0.4) * Vec3::Z;
+                for off in [d * 0.1, d * 0.24, Vec3::new(d.x, 0.0, d.z).normalize_or(Vec3::X) * 2.0 + Vec3::Y * 0.62] {
+                    let e = crash_eye(p, p + off, &free, &clear);
+                    assert!(free(e) && e.distance(p) <= off.length().max(0.65) + 1e-3, "{p} {off}: {e}");
+                    assert!(e.x < 0.81, "behind the wall: {e}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_clip_is_not_called_a_replay() {
+        assert_eq!(clip_row(KeyCode::F10 as u32, false, 0), "SAVE CLIP (F10) OFF");
+        assert_eq!(clip_row(KeyCode::K as u32, false, 2), "SAVE CLIP (K)   LAST 30 S");
+        assert_eq!(touch::split(&clip_row(KeyCode::F10 as u32, true, 1)), ("SAVE CLIP", Some("LAST 15 S")));
+        assert!(!PAD_BIND_NAMES.iter().chain(BIND_NAMES.iter()).any(|n| n.contains("REPLAY")));
+    }
+
+    /// Options from before CRASH REPLAY: ON, as it was.
+    #[test]
+    fn crash_replay_in_the_options_file() {
+        let mut v = serde_json::to_value(opts_defaults()).unwrap();
+        assert_eq!(v.as_object_mut().unwrap().remove("crash_replay"), Some(true.into()));
+        let mut o: Opts = serde_json::from_value(v).unwrap();
+        assert!(o.crash_replay);
+        o.crash_replay = false;
+        assert!(!serde_json::from_str::<Opts>(&serde_json::to_string(&o).unwrap()).unwrap().crash_replay);
     }
 
     #[test]

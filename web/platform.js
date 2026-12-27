@@ -136,7 +136,7 @@ const shot = { canvas: document.createElement("canvas") };
 // One small canvas and its stream feed every running recorder.
 let feed = null;
 let rec = null;
-// INSTANT REPLAY: a MediaRecorder cannot forget its beginning, so two run half
+// SAVE CLIP: a MediaRecorder cannot forget its beginning, so two run half
 // a period apart and the older one always holds at least the last `secs`.
 const replay = { secs: 0, runs: [] };
 const rec_notes = [];
