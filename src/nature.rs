@@ -51,7 +51,6 @@ pub fn biome(world: &str) -> Biome {
         // mown turf
         "Alizol" | crate::minigames::arena::LEA => b(0.92, 0.34, meadow, straw, 0.25, 0.22, 240, 160, 60.0, pond),
         crate::minigames::arena::YARD => b(0.14, 0.32, olive, straw, 0.65, 0.02, 120, 50, 46.0, turquoise),
-        "SpecialBeef" => b(0.96, 0.44, meadow, straw, 0.25, 0.18, 240, 120, 60.0, pond),
         // the sea and the rivers are already there
         places::LANDWASSER => b(0.96, 0.44, lush, straw, 0.16, 0.30, 380, 0, 0.0, pond),
         places::ETRETAT => b(0.97, 0.42, meadow, straw, 0.34, 0.16, 260, 0, 0.0, [0.07, 0.27, 0.31]),

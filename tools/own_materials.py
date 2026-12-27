@@ -11,7 +11,7 @@ rng = np.random.default_rng(9701)
 materials = {
     'cement': ((130,128,134),16,'concrete'),
     'alpine': ((72,70,33),18,'turf'),
-    'megabando': ((49,72,15),16,'turf'), 'specialbeef': ((134,168,68),24,'turf'),
+    'megabando': ((49,72,15),16,'turf'),
     'odertwins': ((110,110,105),20,'gravel'), 'desert': ((96,69,47),12,'rock'),
     'stadium': ((133,124,89),19,'turf'),
     'forges': ((108,101,95),21,'gravel'), 'sancarlo': ((98,78,62),20,'rock'),
