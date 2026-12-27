@@ -13,7 +13,7 @@ materials = {
     'alpine': ((72,70,33),18,'turf'),
     'megabando': ((49,72,15),16,'turf'), 'specialbeef': ((134,168,68),24,'turf'),
     'odertwins': ((110,110,105),20,'gravel'), 'desert': ((96,69,47),12,'rock'),
-    'chinacourse': ((144,145,142),19,'concrete'), 'stadium': ((133,124,89),19,'turf'),
+    'stadium': ((133,124,89),19,'turf'),
     'forges': ((108,101,95),21,'gravel'), 'sancarlo': ((98,78,62),20,'rock'),
     'quarry': ((185,185,185),19,'gravel'), 'alizol': ((73,75,45),17,'turf'),
     'snow_road': ((178,177,175),12,'concrete'), 'cliff_wall': ((75,74,60),28,'rock'),

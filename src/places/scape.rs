@@ -84,7 +84,7 @@ pub struct Spec {
     pub crag_at: fn(Vec2) -> f32,
     /// how much steep meadows are trodden into steps, 0..1
     pub treads: f32,
-    /// puddles: middle, half sizes, turn
+    /// puddles: middle, half sizes, turn (or `SQUARE`)
     pub pools: Vec<[f32; 5]>,
     /// where walls came down more stones lie: middle, radius
     pub rubble: Vec<[f32; 3]>,
@@ -349,11 +349,17 @@ fn swept(p: Vec2) -> f32 {
     smooth(0.02, 0.42, noise2(q.x / 34.0, q.y / 15.0, 59.0) + 0.45 * noise2(q.x / 9.0, q.y / 4.0, 60.0))
 }
 
+/// Turn of a pool with corners: a field under water.
+pub const SQUARE: f32 = 100.0;
+
 /// Below 1 inside a puddle.
 fn in_pool(l: &[f32; 5], p: Vec2) -> f32 {
     let (x, z) = (p.x - l[0], p.y - l[1]);
     if x.abs().max(z.abs()) > 2.0 * l[2].max(l[3]) {
         return 9.0;
+    }
+    if l[4] == SQUARE {
+        return 0.85 * (x.abs() / l[2]).max(z.abs() / l[3]) + 0.05 * noise2(p.x / 1.7, p.y / 1.7, 5.0);
     }
     let (s, c) = l[4].sin_cos();
     ((x * c + z * s) / l[2]).hypot((z * c - x * s) / l[3]) + 0.35 * noise2(p.x / 1.7, p.y / 1.7, 5.0)
@@ -1077,5 +1083,17 @@ fn where_grass_grows() {
         grow(&mut k, &s.ground, vec2(x, z), 20.0);
         let q = s.ground.of(x + 9.0, z + 9.0);
         println!("{x} {z}: {} triangles, {:?} {:?}", k.t.len(), q.kind[q.index(x + 9.0, z + 9.0).0], s.ground.colour(x + 9.0, z + 9.0));
+    }
+}
+
+/// How long the maps on surveyed ground take to build.
+#[test]
+#[ignore]
+fn how_long_it_takes() {
+    let maps: [(&str, fn() -> (Vec<f32>, Scene)); 5] = [("forge", super::forge::make), ("kiln", super::kiln::make), ("ridge", super::ridge::make), ("lode", super::lode::make), ("karst", super::karst::make)];
+    for (n, f) in maps.iter().chain(&maps) {
+        let t = std::time::Instant::now();
+        let s = f();
+        println!("{n}: {:.2} s, {} corners, {} triangles", t.elapsed().as_secs_f32(), s.1.kit.v.len(), s.1.kit.t.len());
     }
 }

@@ -24,6 +24,7 @@ pub mod winter;
 pub mod cement;
 pub mod shell;
 pub mod iron;
+pub mod lotus;
 pub mod mine;
 
 use kit::{Kit, Mat, MATS};
@@ -72,6 +73,8 @@ pub struct Style {
     pub wild: bool,
     /// (dry) hills of grass gone to straw, bushes only here and there
     pub gold: bool,
+    /// lanterns that are lit from dusk to dawn, see `Lamps`
+    pub lamps: bool,
 }
 
 /// Stone, dirt and meadows, leaf trees.
@@ -87,6 +90,7 @@ pub const YARD: Style = Style {
     blades: false,
     snow: false,
     wild: false,
+    lamps: false,
     gold: false,
 };
 /// The same with firs.
@@ -198,6 +202,25 @@ pub const LODES: Style = Style {
         (Mat::Metal, ("SOLID;METAL;VARY", "metal_c", "metal_n", [0.7, 0.37, 0.0, 1.0, 0.1, 0.8, 1.2, 0.0])),
     ],
     ..SHELLS
+};
+
+/// A town in a green country: plaster under grey tiles, cut stone, slabs in
+/// the streets.
+pub const KARSTS: Style = Style {
+    pairs: [("grass", 0.45, 0.193), ("gravel", 0.62, 0.0584), ("blocks", 0.42, 0.318), ("rock", 0.0, 0.150)],
+    plants: "plants_alp",
+    swap: &[
+        STUCCO,
+        (Mat::Shingle, ("SOLID;MOSS;WEAR 11.0", "slate_c", "tiles_n", [0.40, 0.50, 0.0, 1.0, 0.0, 1.8, 0.4, 0.8])),
+        (Mat::Stone, ("SOLID;VARY;WEAR 1.0", "blocks_c", "blocks_n", [0.42, 0.587, 0.6, 0.72, 0.35, 1.6, 0.4, 1.0])),
+        // cloth
+        (Mat::Rubber, ("SOLID;LANTERN", "sand_c", "sand_n", [1.3, 0.35, 0.0, 1.0, 0.0, 0.10, 0.3, 0.0])),
+    ],
+    lamps: true,
+    mats: &[Mat::Metal, Mat::Rubber, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
+    blades: true,
+    wild: true,
+    ..YARD
 };
 
 /// Deep winter: snow over all that lies open, ice, cleared roads.
@@ -378,6 +401,8 @@ struct Look {
     /// old light needs it; the materials don't keep them alive
     named: Named,
     air: Texture2D,
+    /// light of the lanterns and where it lies
+    lamps: Option<(Texture2D, Vec4)>,
     /// the picture of each material, for what the editor adds
     tex_of: Vec<Texture2D>,
     shade: Option<Texture2D>,
@@ -796,6 +821,48 @@ fn air(s: &Scene) -> Image {
     Image { bytes, width: (side * count) as u16, height: side as u16 }
 }
 
+/// The light of all lanterns seen from above, as a picture: how bright, which
+/// way and how high up they hang. Only looked at when they are lit.
+fn lamps(l: &[(Vec3, f32)]) -> (Image, Vec4) {
+    const N: usize = 512;
+    const FAR: f32 = 9.0;
+    let (lo, hi) = l.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, l| (b.0.min(l.0), b.1.max(l.0)));
+    let side = (hi - lo).x.max((hi - lo).z) + 2.0 * FAR + 2.0;
+    let from = vec2(lo.x + hi.x - side, lo.z + hi.z - side) * 0.5;
+    let cell = side / N as f32;
+    // brightness, way, height and what they are weighed with
+    let mut sum = vec![([0.0f32; 4], 0.0f32); N * N];
+    for (p, much) in l {
+        let c = (vec2(p.x, p.z) - from) / cell;
+        let r = FAR / cell;
+        for j in (c.y - r).max(0.0) as usize..=((c.y + r) as usize).min(N - 1) {
+            for i in (c.x - r).max(0.0) as usize..=((c.x + r) as usize).min(N - 1) {
+                let to = (c - vec2(i as f32 + 0.5, j as f32 + 0.5)) * cell;
+                let d = to.length() / FAR;
+                if d < 1.0 {
+                    let w = much * (1.0 - d * d).powi(2) / (1.0 + 22.0 * d * d);
+                    let s = &mut sum[j * N + i];
+                    for (a, b) in s.0.iter_mut().zip([w, w * to.x, w * to.y, w * p.y]) {
+                        *a += b;
+                    }
+                    s.1 += w;
+                }
+            }
+        }
+    }
+    let bytes = sum.iter().flat_map(|(s, w)| {
+        let w = w.max(1e-6);
+        let b = |x: f32| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        [b((s[0] * 0.5).sqrt()), b(0.5 + s[1] / w / FAR * 0.5), b(0.5 + s[2] / w / FAR * 0.5), b((s[3] / w + 4.0) / 51.0)]
+    }).collect();
+    (Image { bytes, width: N as u16, height: N as u16 }, Vec4::new(from.x, from.y, 1.0 / side, 0.0))
+}
+
+/// How bright they are: not at all by day.
+fn lit_lamps(sun: Vec3, night: bool) -> f32 {
+    if night { 1.0 } else { ((0.34 - sun.normalize().y) / 0.18).clamp(0.0, 1.0) * 0.8 }
+}
+
 /// What is built and grows, by material, distance and place.
 fn built(s: &Scene, light: &shade::Lit, open: &shade::Open, low: bool) -> Vec<Pack> {
     let kit = &s.kit;
@@ -930,7 +997,7 @@ fn ground(s: &Scene, low: bool, only: Option<&(dyn Fn(usize, usize) -> bool + Sy
                 for i in 0..=side {
                     let k = g.kind[(bj * side + j) * (g.n + 1) + bi * side + i];
                     // (soil under a meadow is hardly seen, in the middle of a road it is)
-                    share[k.0 as usize] += k.1 as u32 * if k.0 == CLIFF { 3 } else if k.0 == ASPHALT && s.style.painted { 25 } else { 1 };
+                    share[k.0 as usize] += k.1 as u32 * if k.0 == CLIFF { 3 } else if k.0 == ASPHALT && s.style.painted { 25 } else if k.0 == ASPHALT && s.style.pairs[2].0 == "blocks" { 3 } else { 1 };
                 }
             }
             // (a few steep spots don't make it rock, and where there is nothing
@@ -1183,12 +1250,18 @@ impl Mats {
         let make = |set: &str, tex: &[(&str, Texture2D)], extra: &[(&str, Vec4)]| {
             let mut tex = tex.to_vec();
             tex.retain(|t| !lit || t.0 != "Shade");
+            if style.lamps && !set.contains("PLANTS") {
+                tex.push(("Lamps", air.clone()));
+            }
             tex.extend(env.iter().filter(|_| !lit && !set.contains("PLANTS")).map(|t| ("Env", t.clone())));
             let names = ["CamPos", "SunDir", "SunColor", "FogColor", "SunLight", "SkyLight", "YardLight", "Haze"];
             let mut uniforms: Vec<UniformDesc> = names.iter().map(|n| UniformDesc::new(n, UniformType::Float3)).collect();
             uniforms.push(UniformDesc::new("FogRange", UniformType::Float2));
             uniforms.extend(["SunS", "SunT", "SunD", "SunF", "Cfg"].iter().map(|n| UniformDesc::new(n, UniformType::Float4)));
             uniforms.extend(extra.iter().map(|e| UniformDesc::new(e.0, UniformType::Float4)));
+            if style.lamps {
+                uniforms.push(UniformDesc::new("LampsAt", UniformType::Float4));
+            }
             if lit {
                 uniforms.extend(crate::light::uniforms());
             }
@@ -1200,7 +1273,7 @@ impl Mats {
             };
             // (what the shared light knows of dirt on the ground is not for snow)
             let set = if style.snow && set.contains("GROUND") && !set.contains("WEAR 0.0") { set.split(';').filter(|s| !s.starts_with("WEAR")).collect::<Vec<_>>().join(";") } else { set.to_string() };
-            let set = shader(&format!("{}{}{}{}{set}", if lit { "LIT;" } else { "" }, if style.snow { "SNOWS;" } else { "" }, if style.noon { if style.dry { "NOON;SCRUB;" } else { "NOON;" } } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
+            let set = shader(&format!("{}{}{}{}{set}", if lit { "LIT;" } else { "" }, if style.snow { "SNOWS;" } else if style.lamps { "LAMPS;" } else { "" }, if style.noon { if style.dry { "NOON;SCRUB;" } else { "NOON;" } } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" }));
             let (kind, vertex, fragment) = if set.contains("PLANTS") { (crate::light::Kind::LookLeaf, &plants, &*leaf) } else { (crate::light::Kind::Look, &vs, &*set) };
             let new = lit.then(|| crate::light::patch(kind, vertex, fragment));
             let source = new.as_ref().map_or(ShaderSource::Glsl { vertex, fragment }, |n| ShaderSource::Glsl { vertex: &n.0, fragment: &n.1 });
@@ -1330,7 +1403,13 @@ impl Look {
         eprintln!("look: {} parts in {}, {:.2} s", parts.len(), packs.len(), t0.elapsed().as_secs_f32());
         let of = |m: Mat| tex_of[m as usize].clone();
         let (leaves, stones) = (of(Mat::Plants), of(Mat::Rock));
-        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, stand: woods.len(), woods, leaves, stones, light: c.light, turf: Default::default() };
+        let lamps = (s.style.lamps && !s.kit.lamps.is_empty()).then(|| {
+            let (img, at) = lamps(&s.kit.lamps);
+            let t = Texture2D::from_image(&img);
+            t.set_filter(FilterMode::Linear);
+            (t, at)
+        });
+        let mut look = Look { sets: [None, None], style: s.style, packs, parts, named, air, lamps, tex_of, shade: None, cast: [None, None], sun, want, axes, size, squares, stock, stand: woods.len(), woods, leaves, stones, light: c.light, turf: Default::default() };
         look.put(lit, mats, reads);
         look
     }
@@ -1348,6 +1427,9 @@ impl Look {
             }
             if b {
                 m.set_texture("Map", self.air.clone());
+            }
+            if let (true, Some(l)) = (a, &self.lamps) {
+                m.set_texture("Lamps", l.0.clone());
             }
         }
         let wants = drawn(self.style);
@@ -1667,6 +1749,9 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, lit: &crate::light::Lit, s
             } else {
                 // (what was drawn last leaves its uniforms behind: the sun of one tree)
                 m.set_uniform("Wood", Vec4::ZERO);
+            }
+            if let (true, Some(at)) = (k != Mat::Plants as usize, look.lamps.as_ref().map(|t| t.1)) {
+                m.set_uniform("LampsAt", at.truncate().extend(lit_lamps(l.sun, l.night)));
             }
             if set == 1 {
                 lit.apply(m);

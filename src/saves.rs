@@ -204,7 +204,7 @@ mod tests {
     fn the_list_finds_ghosts_in_the_working_directory() {
         test_dir("ghosts");
         HERE.set(Some(std::path::PathBuf::new()));
-        let g = Ghost { course: "ChinaRace/Test of the list".into(), time: 9.0, s: vec![[0.0; 8]], ..Default::default() };
+        let g = Ghost { course: format!("{}/Test of the list", crate::places::KARST), time: 9.0, s: vec![[0.0; 8]], ..Default::default() };
         save_ghost(&g);
         let got = list_ghosts(false);
         std::fs::remove_file(ghost_name(&g.course)).unwrap();

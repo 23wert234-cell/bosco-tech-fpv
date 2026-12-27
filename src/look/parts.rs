@@ -1637,3 +1637,86 @@ pub fn tuft(k: &mut Kit, p: Vec3, size: f32, cell: u32, seed: i32, n: Vec3, tint
         card(k, p + w - Vec3::Y * 0.03, u, w, cell, [up; 4], if k.sheet == 1 { [0.62, 0.62, 1.0, 1.0] } else { [0.4, 0.4, 1.0, 1.0] }, dice(seed, 3 + i) > 0.5);
     }
 }
+
+/// A clump of bamboo, `r` wide at its foot and `h` high: culms that lean out
+/// and hang over, leaves in sprays along their upper part.
+pub fn bamboo(k: &mut Kit, foot: Vec3, r: f32, h: f32, seed: i32) {
+    k.solid = false;
+    let n = 7 + (r * 5.0) as i32;
+    let mid = foot + Vec3::Y * h * 0.55;
+    for i in 0..n {
+        let d = |c: i32| dice(seed * 53 + i, c);
+        let (s, c) = (i as f32 * 2.399 + d(1)).sin_cos();
+        let e = ((i as f32 + 0.5) / n as f32).sqrt();
+        let (o, l) = (v3(c, 0.0, s), h * (0.72 + 0.38 * d(2)));
+        let root = foot + o * r * e;
+        let hang = 0.10 + 0.20 * e + 0.12 * d(3);
+        let at = |t: f32| root + o * l * hang * t.powf(2.3) + Vec3::Y * l * (t - 0.10 * t * t * t);
+        let hue = d(4);
+        let culm = [0.33 + 0.16 * hue, 0.40 + 0.08 * hue, 0.15 + 0.04 * hue];
+        k.foot = -999.0;
+        k.paint(Mat::Wood, culm);
+        let g = 0.030 + 0.016 * d(5);
+        k.lod = 3;
+        for (a, b) in [(0.0f32, 0.4f32), (0.4, 0.72), (0.72, 0.98)] {
+            k.cone(at(a) - Vec3::Y * if a == 0.0 { 0.3 } else { 0.0 }, at(b), g * (1.05 - 0.75 * a), g * (1.05 - 0.75 * b), 5, false);
+        }
+        k.lod = 4;
+        k.cone(at(0.0) - Vec3::Y * 0.3, at(0.55), g, g * 0.7, 3, false);
+        for (lod, count, size) in [(3u8, 9, 0.62f32), (4, 5, 0.86), (5, 2, 1.5)] {
+            k.lod = lod;
+            for j in 0..count {
+                let q = |c: i32| dice(seed * 53 + i, 20 + lod as i32 * 97 + j * 11 + c);
+                let t = 0.26 + 0.74 * (j as f32 + q(0)) / count as f32;
+                let a = j as f32 * 2.4 + 6.28 * q(1);
+                let w = v3(a.cos(), 0.0, a.sin());
+                let p = at(t.min(1.0)) + w * (0.55 - 0.30 * t) * size * 1.2 - Vec3::Y * 0.08;
+                // sprays hang outwards
+                let u = (w - Vec3::Y * (0.25 + 0.5 * q(2))).normalize();
+                let v = (Vec3::Y * 0.7 + v3(-a.sin(), 0.0, a.cos()) * (q(3) - 0.5) * 1.6).normalize();
+                let z = size * (0.75 + 0.5 * q(4));
+                let nrm = ((p - mid).normalize_or_zero() + Vec3::Y * 0.5).normalize();
+                let m = 0.62 + 0.5 * q(5);
+                k.paint(Mat::Plants, [1.0 * m, 0.98 * m, 0.52 * m].map(|c| c.min(1.0)));
+                let dark = 0.45 + 0.5 * t;
+                card(k, p, u * z, v * z * 0.72, (q(6) * 2.0) as u32, [nrm; 4], [dark * 0.7, dark, 1.0, dark], q(7) > 0.5);
+            }
+        }
+    }
+}
+
+/// A leaf of lotus, `r` its radius: on the water, or on its stalk over it.
+pub fn lotus(k: &mut Kit, p: Vec3, r: f32, seed: i32, tint: [f32; 3]) {
+    k.lod = 6;
+    k.solid = false;
+    let d = |c: i32| dice(seed, c);
+    let lean = v3(d(1) - 0.5, 0.0, d(2) - 0.5) * 0.4;
+    let n = (Vec3::Y + lean).normalize();
+    let cup = if p.y > 0.12 { 0.22 * r } else { 0.0 };
+    let t = 0.75 + 0.45 * d(3);
+    let mut put = |q: Vec3, sky: f32, e: f32| {
+        let at = vec2(BLADE.0, BLADE.1) + vec2(d(4) - 0.5, e - 0.5) * 0.006;
+        let c = tint.map(|c| (c * t * (0.85 + 0.3 * e)).min(1.0));
+        let mut v = Vertex::new2(q, at, Color::new(c[0], c[1], c[2], sky));
+        v.normal = n.extend(0.0);
+        k.v.push(v);
+        k.v.len() as u32 - 1
+    };
+    let mid = put(p, 0.7, 0.9);
+    const N: u32 = 9;
+    let rim: Vec<u32> = (0..=N).map(|i| {
+        // (cut in at one place)
+        let a = d(5) * 6.28 + 0.12 + 6.04 * i as f32 / N as f32;
+        let e = r * (0.92 + 0.16 * dice(seed + i as i32, 6));
+        let o = v3(a.cos(), 0.0, a.sin()) * e;
+        put(p + o + Vec3::Y * (cup - o.dot(lean)), 1.0, (i % 2) as f32)
+    }).collect();
+    let stalk = (p.y > 0.12).then(|| [p - v3(0.012, p.y + 0.3, 0.0), p + v3(0.012, -p.y - 0.3, 0.0), p].map(|q| put(q, 0.6, 0.2)));
+    k.mat = Mat::Plants;
+    for w in rim.windows(2) {
+        k.tri([mid, w[1], w[0]]);
+    }
+    if let Some(s) = stalk {
+        k.tri(s);
+    }
+}
