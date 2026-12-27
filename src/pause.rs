@@ -13,6 +13,19 @@ pub fn settle(paused: bool, open: bool, online: bool) -> (bool, bool) {
     if online { (false, paused || open) } else { (paused || open, false) }
 }
 
+/// What the player has set, unless it is fixed on a server.
+pub fn always(own: bool, online: bool) -> bool {
+    own || online
+}
+
+pub fn always_row(own: bool, online: bool) -> &'static str {
+    match (online, own) {
+        (true, _) => "ON (ALWAYS ON ONLINE)",
+        (_, true) => "ON",
+        _ => "OFF",
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
     Resume,
@@ -108,6 +121,16 @@ mod tests {
         assert_eq!(settle(false, true, false), (true, false));
         for online in [false, true] {
             assert_eq!(settle(false, false, online), (false, false));
+        }
+    }
+
+    #[test]
+    fn damage_and_sag_are_always_on_on_a_server() {
+        for own in [false, true] {
+            assert!(always(own, true) && always_row(own, true).starts_with("ON"));
+            // and offline as it was set
+            assert_eq!(always(own, false), own);
+            assert_eq!(always_row(own, false), if own { "ON" } else { "OFF" });
         }
     }
 

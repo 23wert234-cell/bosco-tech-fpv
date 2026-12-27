@@ -14446,8 +14446,8 @@ async fn main() {
                 format!("LED COLOR       {}", LED_COL_NAMES[set_drone_build.led_col]),
                 format!("CAMERA TILT     {} deg", CAM_TILTS[set_cam_tilt] as i32),
                 format!("DYNAMIC FOV     {}", onoff(set_dyn_fov)),
-                format!("PROP DAMAGE     {}", onoff(set_prop_dmg)),
-                format!("BATTERY SAG     {}", onoff(set_batt_sim)),
+                format!("PROP DAMAGE     {}", pause::always_row(set_prop_dmg, online)),
+                format!("BATTERY SAG     {}", pause::always_row(set_batt_sim, online)),
                 down::row(set_after_crash),
             ];
             let drone_rows = wing::menu_rows(set_drone_class, drone_rows, set_drone_build, set_cam_tilt);
@@ -15305,6 +15305,7 @@ async fn main() {
                     (10, 9) => set_drone_build.led_col = up(set_drone_build.led_col, LED_COL_NAMES.len(), dir),
                     (10, 10) => set_cam_tilt = up(set_cam_tilt, CAM_TILTS.len(), dir),
                     (10, 11) => set_dyn_fov = !set_dyn_fov,
+                    (10, 12 | 13) if online => {}
                     (10, 12) => set_prop_dmg = !set_prop_dmg,
                     (10, 13) => set_batt_sim = !set_batt_sim,
                     (10, 14) => set_after_crash = up(set_after_crash, down::NAMES.len(), dir),
@@ -16709,10 +16710,10 @@ async fn main() {
                     }
                 }
             }
-            if !set_prop_dmg {
+            if !pause::always(set_prop_dmg, online) {
                 drone.damaged = false;
             }
-            if !set_batt_sim {
+            if !pause::always(set_batt_sim, online) {
                 drone.soc = 1.0;
                 drone.pack_v = 25.2;
             }
