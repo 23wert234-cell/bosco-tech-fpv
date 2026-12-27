@@ -70,14 +70,26 @@ pub fn list() -> (Vec<Entry>, usize) {
     (out, bad)
 }
 
-/// A name for a new file, made of letters and digits only.
+/// A name for a new file, made of letters and digits only. (A file that could
+/// not be read or was one too many for the list is there all the same.)
 pub fn free(name: &str, taken: &[Entry]) -> String {
+    let there = |f: &str| crate::data_paths(DIR).iter().any(|d| {
+        let p = d.join(format!("{f}.{EXT}"));
+        #[cfg(target_arch = "wasm32")]
+        return std::fs::read(p).is_ok();
+        #[cfg(not(target_arch = "wasm32"))]
+        p.exists()
+    });
+    unused(name, |f| taken.iter().any(|e| e.file == f) || there(f))
+}
+
+fn unused(name: &str, taken: impl Fn(&str) -> bool) -> String {
     let mut stem: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).take(MAX_NAME).collect();
     stem = stem.trim_matches('_').to_string();
     if stem.is_empty() {
         stem = "map".into();
     }
-    (1..).map(|n| if n == 1 { stem.clone() } else { format!("{stem}_{n}") }).find(|f| !taken.iter().any(|e| e.file == *f)).unwrap()
+    (1..).map(|n| if n == 1 { stem.clone() } else { format!("{stem}_{n}") }).find(|f| !taken(f)).unwrap()
 }
 
 /// `NAME 2` and so on, if there is a map of this name already.
@@ -127,7 +139,7 @@ pub fn remove(file: &str) {
 
 /// Gives the map out as a file. Says where it is.
 pub fn export(m: &Map) -> Result<String, String> {
-    let name = format!("{}.{EXT}", free(&m.name, &[]));
+    let name = format!("{}.{EXT}", unused(&m.name, |_| false));
     let b = pack::write(m, false);
     #[cfg(target_arch = "wasm32")]
     {
@@ -248,5 +260,21 @@ mod tests {
         assert_eq!(free_name("NEW", &have), "NEW");
         let long = "ABCDEFGHIJKLMNOPQRSTUVWX";
         assert_eq!(free_name(long, &[e("l", long)]).len(), MAX_NAME);
+    }
+
+    /// A map that cannot be read (damaged, or of a newer game) is not listed
+    /// and must not be written over by a new one of its name.
+    #[test]
+    fn a_new_map_never_replaces_a_file_that_cannot_be_read() {
+        let dir = crate::saves::test_dir("store");
+        let there = dir.join(DIR).join("my_map.bosco");
+        std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+        std::fs::write(&there, b"from a newer game").unwrap();
+        let (have, bad) = list();
+        assert_eq!(bad, 1);
+        let file = free("MY MAP", &have);
+        save(&file, &Map { name: "MY MAP".into(), ..Map::new(0, Default::default()) }).unwrap();
+        assert_eq!(std::fs::read(&there).unwrap(), b"from a newer game");
+        assert_eq!(list().0.iter().filter(|e| e.map.name == "MY MAP").count(), 1);
     }
 }

@@ -143,7 +143,14 @@ window.addEventListener("keydown", e => {
 const taps = [];
 let now_act = "", held_key = null;
 const tap = (act, key) => taps.push([act, key]);
-const key_event = (type, code) => canvas.dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: false }));
+// The game cannot take a key while it draws, when it tells its page: those wait
+// for the next frame.
+let drawing = false;
+const late = [];
+function key_event(type, code) {
+    if (drawing) late.push([type, code]);
+    else canvas.dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: false }));
+}
 const keys_down = new Set();
 function hold(code, on) {
     if (on === keys_down.has(code)) return;
@@ -151,6 +158,7 @@ function hold(code, on) {
     key_event(on ? "keydown" : "keyup", code);
 }
 function before_frame() {
+    late.splice(0).forEach(k => key_event(...k));
     if (held_key) { key_event("keyup", held_key); held_key = null; }
     pad_frame();
     if (scr.s === "photo") photo_keys();
@@ -576,13 +584,22 @@ Object.assign(importObject.env, {
         screen_text = t;
         const old = scr;
         scr = JSON.parse(t);
-        // taps that were meant for another page
-        if (old.s !== scr.s || old.id !== scr.id) taps.length = 0;
-        if (old.s !== scr.s && scr.s !== "fly" && scr.s !== "photo") release_all();
-        show_layers();
-        if (old.s !== scr.s || old.id !== scr.id) focus_first();
+        drawing = true;
+        try { new_screen(old); } finally { drawing = false; }
     },
 });
+// the throttle before the stick moved the camera of the photo mode
+let photo_throttle = null;
+function new_screen(old) {
+    // taps that were meant for another page
+    if (old.s !== scr.s || old.id !== scr.id) taps.length = 0;
+    if (old.s !== scr.s && scr.s !== "photo" && (scr.s !== "fly" || old.s === "photo")) release_all();
+    const t = sticks[throttle_side(touch_opts.mode)];
+    if (scr.s === "photo" && old.s !== "photo") photo_throttle = t.at[1];
+    if (old.s === "photo" && scr.s !== "photo" && photo_throttle !== null) { t.nudge(photo_throttle - t.at[1]); photo_throttle = null; }
+    show_layers();
+    if (old.s !== scr.s || old.id !== scr.id) focus_first();
+}
 
 // ---- controllers in the menus ----
 

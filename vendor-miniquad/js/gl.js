@@ -1309,19 +1309,22 @@ var importObject = {
                 resize(canvas, wasm_exports.resize);
             };
             window.addEventListener("copy", function (e) {
-                if (clipboard != null) {
+                // (a text field of the page has a clipboard of its own)
+                if (clipboard != null && !(e.target instanceof HTMLInputElement)) {
                     event.clipboardData.setData('text/plain', clipboard);
                     event.preventDefault();
                 }
             });
             window.addEventListener("cut", function (e) {
-                if (clipboard != null) {
+                // (a text field of the page has a clipboard of its own)
+                if (clipboard != null && !(e.target instanceof HTMLInputElement)) {
                     event.clipboardData.setData('text/plain', clipboard);
                     event.preventDefault();
                 }
             });
 
             window.addEventListener("paste", function (e) {
+                if (e.target instanceof HTMLInputElement) return;
                 e.stopPropagation();
                 e.preventDefault();
                 var clipboardData = e.clipboardData || window.clipboardData;

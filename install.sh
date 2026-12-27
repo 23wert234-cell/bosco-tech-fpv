@@ -21,8 +21,13 @@ run_root() {
 
 log "Installing system dependencies..."
 if command -v pacman >/dev/null 2>&1; then
+    # Arch does not install rustup beside its own rust package; what to do with
+    # that one is asked below
+    rustup=rustup
+    if pacman -Qq rust >/dev/null 2>&1; then rustup=; fi
+    # shellcheck disable=SC2086
     run_root pacman -S --needed --noconfirm \
-        git curl base-devel rustup alsa-lib libx11 mesa libxkbcommon \
+        git curl base-devel $rustup alsa-lib libx11 mesa libxkbcommon \
         libxi libxcursor libxinerama libxrandr libxss
 elif command -v apt-get >/dev/null 2>&1; then
     run_root apt-get update

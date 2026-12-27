@@ -215,6 +215,11 @@ pub fn prevent_quit() {
     get_context().prevent_quit_event = true;
 }
 
+/// The window closes at once again, see `prevent_quit`.
+pub fn allow_quit() {
+    get_context().prevent_quit_event = false;
+}
+
 /// Detect if quit has been requested
 pub fn is_quit_requested() -> bool {
     get_context().quit_requested

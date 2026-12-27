@@ -55,6 +55,7 @@ mod placement;
 mod places;
 mod pointer;
 mod pvp;
+mod saves;
 mod sentry;
 mod touch;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1037,10 +1038,16 @@ fn soil_color(world: &str) -> [f32; 3] {
 /// (a height/opacity mask, mean ~50%), and drawn as-is the ground was
 /// half transparent: the sky colour showed through as blue streaks.
 async fn load_ground_texture(path: &str) -> Texture2D {
-    let mut img = match path.ends_with(".jpg") {
-        true => maps::read(path).unwrap(),
-        false => load_image(path).await.unwrap(),
+    let img = match path.ends_with(".jpg") {
+        true => maps::read(path),
+        false => load_image(path).await.ok(),
     };
+    // (a file that is gone, or a download that failed, costs the ground its
+    // pattern, not the player the game)
+    let mut img = img.unwrap_or_else(|| {
+        eprintln!("{path} is missing");
+        Image::gen_image_color(4, 4, Color::new(0.45, 0.42, 0.36, 1.0))
+    });
     for px in img.bytes.chunks_exact_mut(4) {
         px[3] = 255;
     }
@@ -1301,7 +1308,7 @@ fn chal_medal(t: f32, target: f32) -> Option<&'static str> {
 /// issue #99: the target in seconds for a "<World>/<Course>" key, when
 /// that course is a challenge carrying a target in worlds.json
 fn target_for(key: &str, worlds: &[WorldEntry]) -> Option<f32> {
-    let (w, c) = key.split_once('/')?;
+    let (w, c) = key.trim_end_matches(TRACK).split_once('/')?;
     worlds
         .iter()
         .find(|e| e.world == w)?
@@ -1313,7 +1320,7 @@ fn target_for(key: &str, worlds: &[WorldEntry]) -> Option<f32> {
 /// The six medal times of a course: from its own lap where there is one, a
 /// challenge's from its target.
 fn medal_times(key: &str, worlds: &[WorldEntry]) -> [f32; 6] {
-    let lap = key.split_once('/').and_then(|(w, c)| {
+    let lap = key.trim_end_matches(TRACK).split_once('/').and_then(|(w, c)| {
         if w == places::CUSTOM {
             return Some(custom::lap_time());
         }
@@ -2485,6 +2492,10 @@ fn pad_kind() -> u8 {
 /// another folder) used to silently lose the calibration and fall back to
 /// the fixed axis table, which inverts sticks whose wiring differs.
 fn data_paths(name: &str) -> Vec<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(d) = saves::HERE.with_borrow(|d| d.clone()) {
+        return vec![d.join(name)];
+    }
     let mut v = vec![std::path::PathBuf::from(name)];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -3597,25 +3608,23 @@ fn migrate_opts(v: &mut serde_json::Value) -> Option<(Opts, Vec<String>)> {
 }
 
 fn load_opts() -> Option<Opts> {
-    for p in data_paths("options.json") {
-        let Ok(js) = std::fs::read(&p) else { continue };
-        let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&js) else { continue };
-        // issue #123: an older schema must not silently lose the whole
-        // file - fill the missing keys, say which, and write it back on
-        // the current schema
-        let Some((o, migrated)) = migrate_opts(&mut v) else { continue };
-        if !migrated.is_empty() {
-            eprintln!(
-                "options: migrated missing key(s) {} -> schema v{OPTIONS_VERSION}",
-                migrated.join(", ")
-            );
-            if let Some(js) = serde_json::to_string(&o).ok().filter(|_| !light::benching()) {
-                let _ = std::fs::write(&p, js);
-            }
-        }
-        return Some(o);
+    let migrated = std::cell::RefCell::new(Vec::new());
+    // issue #123: an older schema must not silently lose the whole
+    // file - fill the missing keys, say which, and write it back on
+    // the current schema
+    let mut o = saves::settings("options.json", &opts_defaults(), |v| {
+        *migrated.borrow_mut() = migrate_opts(v).map_or(Vec::new(), |m| m.1);
+    })?;
+    settle_fire(&mut o.keys, &mut o.pad_binds);
+    let migrated = migrated.into_inner();
+    if !migrated.is_empty() {
+        eprintln!(
+            "options: migrated missing key(s) {} -> schema v{OPTIONS_VERSION}",
+            migrated.join(", ")
+        );
+        save_opts(&o);
     }
-    None
+    Some(o)
 }
 
 fn save_opts(o: &Opts) {
@@ -3623,11 +3632,7 @@ fn save_opts(o: &Opts) {
         return;
     }
     if let Ok(js) = serde_json::to_string(o) {
-        for p in data_paths("options.json") {
-            if std::fs::write(&p, &js).is_ok() {
-                return;
-            }
-        }
+        saves::write("options.json", js);
     }
 }
 
@@ -4260,11 +4265,9 @@ fn save_ghost(g: &Ghost) {
         return;
     }
     if let Ok(js) = serde_json::to_string(g) {
-        for p in data_paths(&ghost_name(&g.course)) {
-            if std::fs::write(&p, &js).is_ok() {
-                eprintln!("ghost: saved {} samples ({:.2} s) to {}", g.s.len(), g.time, p.display());
-                return;
-            }
+        if let Some(p) = saves::write(&ghost_name(&g.course), js) {
+            eprintln!("ghost: saved {} samples ({:.2} s) to {}", g.s.len(), g.time, p.display());
+            return;
         }
     }
     eprintln!("ghost: save FAILED - no writable location for {}", ghost_name(&g.course));
@@ -4443,14 +4446,7 @@ impl Leaderboard {
 }
 
 fn load_board() -> Leaderboard {
-    for p in data_paths("leaderboard.json") {
-        if let Ok(js) = std::fs::read(&p) {
-            if let Ok(b) = serde_json::from_slice::<Leaderboard>(&js) {
-                return b;
-            }
-        }
-    }
-    Leaderboard::default()
+    saves::read("leaderboard.json", |b| serde_json::from_slice(b).ok()).unwrap_or_default()
 }
 
 fn save_board(b: &Leaderboard) {
@@ -4458,10 +4454,8 @@ fn save_board(b: &Leaderboard) {
         return;
     }
     if let Ok(js) = serde_json::to_string_pretty(b) {
-        for p in data_paths("leaderboard.json") {
-            if std::fs::write(&p, &js).is_ok() {
-                return;
-            }
+        if saves::write("leaderboard.json", js).is_some() {
+            return;
         }
     }
     eprintln!("leaderboard: save FAILED - no writable location");
@@ -4603,6 +4597,8 @@ fn list_ghosts(wings: bool) -> Vec<(String, f32)> {
     let mut seen = std::collections::HashSet::new();
     for p in data_paths("options.json") {
         let dir = match p.parent() {
+            // (the shim of the web version knows its files without a folder)
+            Some(d) if d.as_os_str().is_empty() && !cfg!(target_arch = "wasm32") => std::path::Path::new("."),
             Some(d) => d,
             None => continue,
         };
@@ -4642,13 +4638,15 @@ fn load_custom_shapes() -> Vec<u8> {
     vec![0; 14]
 }
 
+/// added to the name of a course when the gates of the track editor are flown on
+/// its map, whose times and ghost are no part of the course's
+const TRACK: &str = " (TRACK EDITOR)";
+
 fn save_custom_shapes(v: &[u8]) {
     if let Ok(js) = serde_json::to_string(v) {
-        for p in data_paths("custom_course.json") {
-            if std::fs::write(&p, &js).is_ok() {
-                eprintln!("editor: saved {} gates to {}", v.len(), p.display());
-                return;
-            }
+        if let Some(p) = saves::write("custom_course.json", js) {
+            eprintln!("editor: saved {} gates to {}", v.len(), p.display());
+            return;
         }
     }
     eprintln!("editor: save FAILED for custom_course.json");
@@ -4662,6 +4660,26 @@ fn chan_sign(slot: usize) -> f32 {
         1 => 1.0,  // roll
         _ => -1.0, // pitch, yaw, throttle
     }
+}
+
+/// The range of an axis that went from `lo` to `hi` and rested at `rest`; None
+/// if it did not move. A stick that springs back and was only pushed to one
+/// side (as the arrows ask for) goes as far to the other: taken as it is, the
+/// middle of what was seen would be the centre, and the stick at rest full on.
+fn swept(lo: f32, hi: f32, rest: f32) -> Option<AxisCal> {
+    if hi - lo <= 1.0 {
+        return None;
+    }
+    let (down, up) = (rest - lo, hi - rest);
+    let one_side = down.min(up) < 0.25 * down.max(up);
+    // (a throttle that stays where it is put rests far from the middle)
+    let springs = rest.abs() < 0.15 * (hi - lo);
+    Some(if one_side && springs {
+        let far = down.max(up);
+        AxisCal { min: rest - far, max: rest + far }
+    } else {
+        AxisCal { min: lo, max: hi }
+    })
 }
 
 fn norm_ch(slot: usize, raw: i16) -> f32 {
@@ -13786,6 +13804,7 @@ async fn main() {
         .unwrap_or(1usize); // SOLO as the landing tab
     let mut menu_sel = 0usize;
     let mut menu_hover = -1isize;
+    let mut tab_hover = -1isize;
     // race mode: 0 = race, 1 = freestyle (free flight, trick score, no
     // gates/timer), 2 = ranked (ghost duel)
     let mut race_mode: u8 = std::env::var("TRYP_MODE")
@@ -13814,6 +13833,9 @@ async fn main() {
     let mut ed_cur = 0usize;
     let mut ed_target_idx = 0usize;
     let mut use_custom = false;
+    // the gates of the track editor are flown: no times and ghosts of the
+    // course that is usually there
+    let mut custom_run = false;
     const GATE_SHAPES: [u8; 5] = [0, 3, 4, 5, 6];
     const GATE_SHAPE_NAMES: [&str; 5] = ["RING", "LOW", "NARROW", "FINISH", "PLAIN"];
     const TARGET_TIMES: [f32; 5] = [0.0, 45.0, 60.0, 90.0, 120.0];
@@ -13853,8 +13875,8 @@ async fn main() {
             let mut ch = [AxisCal { min: 0.0, max: 0.0 }; 4];
             for (i, &a) in axes.iter().enumerate() {
                 let pr = PAD_RANGE.lock().unwrap()[a];
-                ch[i] = if cal_hi[a] - cal_lo[a] > 1.0 {
-                    AxisCal { min: cal_lo[a], max: cal_hi[a] }
+                ch[i] = if let Some(c) = swept(cal_lo[a], cal_hi[a], cal_rest[a]) {
+                    c
                 } else if pr > 1.0 {
                     // joydev axes are centred: -range..+range (min 0 put
                     // the centre of a never-walked axis at half travel)
@@ -13872,13 +13894,7 @@ async fn main() {
                 limit_thr: cal_limit_thr,
             };
             if let Ok(js) = serde_json::to_string_pretty(&cal) {
-                let mut wrote = None;
-                for p in cal_paths() {
-                    if std::fs::write(&p, &js).is_ok() {
-                        wrote = Some(p);
-                        break;
-                    }
-                }
+                let wrote = saves::write("controller.json", &js);
                 #[cfg(target_arch = "wasm32")]
                 platform::cal_saved(&js);
                 match wrote {
@@ -14795,6 +14811,9 @@ async fn main() {
             let confirm =
                 is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
             cal_sel = touch::row().filter(|_| cal_phase == 1).unwrap_or(cal_sel);
+            // a click belongs to the page it was made on: CONFIRM lies where
+            // DONE was
+            let bars = cal_phase == 3;
             // every axis is recorded for the whole calibration walk so
             // nothing the user moves is ever lost
             if cal_phase == 2 || cal_phase == 3 {
@@ -14860,7 +14879,7 @@ async fn main() {
                     cal_phase = 3;
                 }
             }
-            if cal_phase == 3 {
+            if bars {
                 // the original dialog: live bars, no prompts, no timer.
                 // L toggles the LIMIT THROTTLE checkbox like the original.
                 if is_key_pressed(KeyCode::L) {
@@ -14907,9 +14926,8 @@ async fn main() {
                 cal_phase -= 1;
                 cal_lo = [f32::MAX; 8];
                 cal_hi = [f32::MIN; 8];
-                if cal_phase < 2 {
-                    chk_reset!();
-                }
+                // (the arrows start over too)
+                chk_reset!();
             }
             // ESC on the first screen is SKIP: never a dead end (#229)
             if cal_phase == 1 && is_key_pressed(KeyCode::Escape) || touch::did("cancel") {
@@ -15004,6 +15022,14 @@ async fn main() {
             while get_char_pressed().is_some() {}
         }
         updates.frame();
+        // when the window is closed, the map that is built in it is saved first
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if shelf.edit.is_some() { prevent_quit() } else { allow_quit() }
+            if is_quit_requested() && shelf.may_go() {
+                miniquad::window::order_quit();
+            }
+        }
         if menu {
             updates.quiet_check(set_update_check && !light::benching());
         }
@@ -15388,7 +15414,10 @@ async fn main() {
                     }
                 }
             }
-            if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && (is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left)) {
+            // a key that was just bound, or that closed the page before, is not
+            // for the menu too
+            let keys = bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && !cap_used;
+            if keys && (is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left)) {
                 if in_opt_cat {
                     cycle_opt(menu_sub, menu_sel, -1);
                 } else if menu_sub == 15 {
@@ -15403,12 +15432,12 @@ async fn main() {
                     if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, -1, garage) {
                         cycle_opt(10, row, -1);
                     }
-                } else if menu_sub != 5 {
+                } else if menu_sub == 0 {
                     menu_tab = (menu_tab + MENU_TABS.len() - 1) % MENU_TABS.len();
                     menu_sel = 0;
                 }
             }
-            if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && (is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right)) {
+            if keys && (is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right)) {
                 if in_opt_cat {
                     cycle_opt(menu_sub, menu_sel, 1);
                 } else if menu_sub == 15 {
@@ -15422,20 +15451,17 @@ async fn main() {
                     if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, 1, garage) {
                         cycle_opt(10, row, 1);
                     }
-                } else if menu_sub != 5 {
+                } else if menu_sub == 0 {
                     menu_tab = (menu_tab + 1) % MENU_TABS.len();
                     menu_sel = 0;
                 }
             }
-            if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && is_key_pressed(KeyCode::Tab) {
-                if menu_sub == minigames::MENU {
-                    menu_sub = 0;
-                }
+            if keys && is_key_pressed(KeyCode::Tab) {
+                menu_sub = 0;
                 menu_tab = (menu_tab + 1) % MENU_TABS.len();
                 menu_sel = 0;
             }
-            if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14
-                && (is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up))
+            if keys && (is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up))
             {
                 if !items.is_empty() {
                     menu_sel = (menu_sel + items.len() - 1) % items.len();
@@ -15444,8 +15470,7 @@ async fn main() {
                     info_scroll = info_scroll.saturating_sub(1);
                 }
             }
-            if bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14
-                && (is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down))
+            if keys && (is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down))
             {
                 if !items.is_empty() {
                     menu_sel = (menu_sel + 1) % items.len();
@@ -15498,26 +15523,27 @@ async fn main() {
             if menu_sub == 5 && is_key_pressed(KeyCode::R) {
                 save_custom_shapes(&ed_shapes);
                 use_custom = true;
+                (race_mode, training, mp_client) = (0, false, None);
                 challenge_t = TARGET_TIMES[ed_target_idx];
                 start_race = true;
             }
-            let kb = is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
+            let kb = !cap_used && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space));
             let clicked = kb || is_mouse_button_pressed(MouseButton::Left);
             let act = if kb {
                 menu_sel
             } else if hov >= 0 {
                 hov as usize
-            } else if hov_tab >= 0 {
-                // (the page of the mini games means another thing in each tab)
-                if menu_sub == minigames::MENU && menu_tab != hov_tab as usize {
-                    menu_sub = 0;
-                }
-                menu_tab = hov_tab as usize;
-                menu_sel = 0;
+            } else if hov_tab >= 0 && keys && (tab_hover != hov_tab && menu_sub == 0 || clicked) {
+                // the tabs change when the pointer comes onto one. A page is
+                // only left by a click, and a pointer that rests there leaves
+                // the rows to the keys
+                (menu_tab, menu_sub, menu_sel) = (hov_tab as usize, 0, 0);
                 usize::MAX
             } else {
                 usize::MAX
             };
+            tab_hover = hov_tab;
+            let mut to_train = false;
             if act != usize::MAX && clicked && bind_sel.is_none() {
                 // issue #117: vary the confirm click among the original
                 // and the two synth variants
@@ -15539,8 +15565,10 @@ async fn main() {
                     );
                 }
                 if menu_sub == 0 {
-                    let row = MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).nth(act).unwrap().to_string();
-                    if row == "QUIT" {
+                    // (none if the tab changed in this very frame)
+                    let row = MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).nth(act).map_or(String::new(), |s| s.to_string());
+                    if row.is_empty() {
+                    } else if row == "QUIT" {
                         recorder.close();
                         updates.quit();
                         std::process::exit(0);
@@ -15573,7 +15601,7 @@ async fn main() {
                                 // plain freestyle run
                                 mp_client = None;
                                 sel_world = 0;
-                                training = true;
+                                to_train = true;
                                 race_mode = 1;
                                 start_race = true;
                             }
@@ -15817,6 +15845,9 @@ async fn main() {
                     own_map = Some((sel_world, act));
                     start_race = true;
                 }
+                if start_race {
+                    training = to_train;
+                }
             }
         }
         hangar_fly!();
@@ -15936,7 +15967,11 @@ async fn main() {
                         &cur_pal.course,
                     )
                 };
+                custom_run = use_custom;
                 use_custom = false;
+                if !custom_run {
+                    challenge_t = 0.0;
+                }
                 for g in gates.iter_mut() {
                     g.c.y += island_dome(&cur_pal.world, g.c.x, g.c.z);
                 }
@@ -16048,8 +16083,8 @@ async fn main() {
                 eprintln!("freestyle: {} structure boxes", structs.len());
                 // (the gate crossing detectors are seeded by Drone::update
                 // during the countdown hold, for every restart path)
-                let key = format!("{}/{}", w.world, course);
-                if key != course_key {
+                let key = format!("{}/{}{}", w.world, course, if custom_run { TRACK } else { "" });
+                if key != course_key || custom_run {
                     course_key = key;
                     rec_key = wing::record_key(&course_key, set_drone_class);
                     ghost_best = load_ghost(&rec_key).unwrap_or_default();
@@ -16105,6 +16140,8 @@ async fn main() {
             finish_wall = None;
         }
         drone.class = set_drone_class;
+        // (nor is a key that was just bound to something)
+        let typing = typing || bind_captured;
         if (!typing && is_key_pressed(KeyCode::C)) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.camera)) { fpv = !fpv; }
         if (!typing && is_key_pressed(KeyCode::V)) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.acro_mode)) { drone.acro = !drone.acro; }
         if !typing && is_key_pressed(KeyCode::B) {
@@ -16526,7 +16563,8 @@ async fn main() {
                     RATE_PROFILE_MULT[rate_profile].map(|r| r * SENS_LEVELS[set_sens]),
                     &mut gates,
                     &terrain,
-                    !menu,
+                    // (the clock of a race against others does not wait for a menu)
+                    !menu || drone.timed,
                     active_spec,
                 );
                 if drone.ev_respawn && drone.real {
@@ -17066,7 +17104,7 @@ async fn main() {
             && !menu
             && !paused
             && !mp_client.as_ref().is_some_and(|mp| mp.racing())
-            && finish_wall.map_or(false, |w| w.elapsed().as_secs_f32() > 0.35)
+            && finish_wall.map_or(true, |w| w.elapsed().as_secs_f32() > 0.35)
             && (is_mouse_button_pressed(MouseButton::Left)
                 || is_key_pressed(KeyCode::Enter)
                 || is_key_pressed(KeyCode::Space))
@@ -17262,7 +17300,7 @@ async fn main() {
             finish_tgt = gate_targets(&gates);
             // local top 5 (issue #96); warped test runs don't count
             lb_rank = None;
-            if warp_t.is_none() {
+            if warp_t.is_none() && !custom_run {
                 let ctrl = if PAD_RAW.lock().unwrap().is_some() { "PAD" } else { "KBD" };
                 lb_rank = board.insert(
                     &rec_key,
@@ -17285,7 +17323,7 @@ async fn main() {
                         let t = i as f32;
                         ghost_best.record(t, Vec3::new(0.0, 5.0, -t * 11.0), Quat::IDENTITY);
                     }
-                } else if !ghost_best.s.is_empty() {
+                } else if !ghost_best.s.is_empty() && !custom_run {
                     save_ghost(&ghost_best);
                 }
             }
@@ -17301,7 +17339,7 @@ async fn main() {
                     );
                 }
             }
-            if challenge_t > 0.0 {
+            if challenge_t > 0.0 && !challenge_missed {
                 if let Some(s) = &orig_chal_win {
                     macroquad::audio::play_sound(
                         s,
@@ -19096,8 +19134,7 @@ async fn main() {
                         shelf.remake();
                         start_race = true;
                     }
-                    editor::edit::Act::Close => {
-                        shelf.close();
+                    editor::edit::Act::Close => if shelf.close() {
                         photo = false;
                         menu = true;
                         (menu_tab, menu_sub, menu_sel, menu_from_race) = (3, shelf::GAME, 0, false);
@@ -22397,6 +22434,24 @@ mod input_tests {
         assert!(shape_dz(0.07, 0.3, 0.03) > 0.0);
         assert!((shape_dz(1.0, 0.3, 0.15) - 1.0).abs() < 1e-6);
         assert!((shape_dz(-1.0, 0.0, 0.0) + 1.0).abs() < 1e-6);
+    }
+
+    /// Whoever follows the arrows (up, right) and goes on without circling
+    /// the sticks has shown one side of each only.
+    #[test]
+    fn a_stick_seen_on_one_side_only_still_rests_in_the_middle() {
+        let at_rest = |c: AxisCal, rest: f32| (rest - (c.max + c.min) / 2.0) / ((c.max - c.min) / 2.0);
+        let c = swept(-300.0, 32_767.0, 200.0).unwrap();
+        assert!(at_rest(c, 200.0).abs() < 1e-3 && c.max == 32_767.0, "{:?}", (c.min, c.max));
+        let c = swept(-32_767.0, 0.0, 0.0).unwrap();
+        assert!(at_rest(c, 0.0).abs() < 1e-3 && c.min == -32_767.0);
+        // a real sweep is taken as it is, also of a radio of little travel
+        // whose throttle rests at the bottom
+        for (lo, hi, rest) in [(-30_000.0, 32_000.0, 500.0), (-8191.0, 8191.0, -8191.0), (-32_767.0, 32_767.0, -32_000.0)] {
+            let c = swept(lo, hi, rest).unwrap();
+            assert_eq!((c.min, c.max), (lo, hi));
+        }
+        assert!(swept(f32::MAX, f32::MIN, 0.0).is_none() && swept(5.0, 5.5, 5.0).is_none());
     }
 
     #[test]

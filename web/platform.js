@@ -304,9 +304,14 @@ Object.assign(importObject.env, {
         if (!f || files.has(path)) return 1;
         if (!fetching.has(path)) {
             fetching.set(path, 0);
-            download(f[0], f[1], k => fetching.set(path, Math.min(k, 0.99)))
+            // a line that is gone for a minute is no reason to do without
+            const get = left => download(f[0], f[1], k => fetching.set(path, Math.min(k, 0.99)))
                 .then(b => files.set(path, b))
-                .catch(e => { console.warn(e); fetching.set(path, 1); });
+                .catch(e => {
+                    console.warn(e);
+                    if (left) setTimeout(get, 1500, left - 1); else fetching.set(path, 1);
+                });
+            get(40);
         }
         return fetching.get(path);
     },

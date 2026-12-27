@@ -99,10 +99,8 @@ fn three() -> usize {
 
 impl Profile {
     pub fn load() -> Profile {
-        let mut p = data_paths("multiplayer.json")
-            .iter()
-            .find_map(|p| serde_json::from_slice::<Profile>(&std::fs::read(p).ok()?).ok())
-            .unwrap_or(Profile { name: String::new(), host: String::new(), bots: 3, level: 0, map: String::new(), mini: String::new(), loadouts: Default::default() });
+        let new = Profile { name: String::new(), host: String::new(), bots: 3, level: 0, map: String::new(), mini: String::new(), loadouts: Default::default() };
+        let mut p = crate::saves::settings("multiplayer.json", &new, |_| ()).unwrap_or(new);
         (p.bots, p.level) = (p.bots.clamp(1, 7), p.level.min(MIXED));
         p.map = p.arena().into();
         p.loadouts = p.loadouts.clamped();
@@ -161,7 +159,7 @@ impl Profile {
             return;
         }
         if let Ok(js) = serde_json::to_string(self) {
-            let _ = data_paths("multiplayer.json").iter().any(|p| std::fs::write(p, &js).is_ok());
+            crate::saves::write("multiplayer.json", js);
         }
     }
 
@@ -849,6 +847,8 @@ pub struct NetClient {
     race: (u8, u8, u32),
     my_round: Option<u8>,
     sent_gate: usize,
+    /// what was told of it and when
+    gate_told: Option<(f64, C2S)>,
     pub standings: Vec<Standing>,
     blasts: VecDeque<RemoteBlast>,
     hit_by: Option<u16>,
@@ -950,6 +950,7 @@ impl NetClient {
             race: (0, P_WAIT, 0),
             my_round: None,
             sent_gate: 0,
+            gate_told: None,
             standings: Vec::new(),
             blasts: VecDeque::new(),
             hit_by: None,
@@ -1057,7 +1058,9 @@ impl NetClient {
                 self.status = "ONLINE".into();
                 self.sync = Sync { offset: now as f64 - t * 1000.0, ..Sync::default() };
                 (self.pings, self.ping_at) = (0, 0.0);
-                (self.last, self.sent_gate) = (None, 0);
+                (self.last, self.sent_gate, self.gate_told) = (None, 0, None);
+                // the server has forgotten it too
+                self.my_vote = None;
                 self.peers.clear();
                 self.standings.clear();
                 self.blasts.clear();
@@ -1239,7 +1242,7 @@ impl NetClient {
         self.shown.clear();
         // back on the pad anyway
         self.my_round = Some(self.race.0);
-        self.sent_gate = 0;
+        (self.sent_gate, self.gate_told) = (0, None);
     }
 
     /// true once when a new race begins: back to the pad
@@ -1247,7 +1250,7 @@ impl NetClient {
         let new = matches!(self.mode, 0 | 3) && self.online() && self.on_map() && self.my_round != Some(self.race.0);
         if new {
             self.my_round = Some(self.race.0);
-            self.sent_gate = 0;
+            (self.sent_gate, self.gate_told) = (0, None);
             self.standings.clear();
         }
         new
@@ -1446,11 +1449,27 @@ impl NetClient {
         }
         self.last = Some((now, s));
         self.send(C2S::State(s));
-        let (round, phase, _) = self.race;
-        if self.mode == 0 && phase == P_RUNNING && self.my_round == Some(round) && d.next > self.sent_gate {
-            self.sent_gate = d.next;
-            self.send(gate_of(d, round, gates, s.t));
+        if let Some(m) = self.gate_to_tell(d, gates, s.t, now) {
+            self.send(m);
         }
+    }
+
+    /// What the server has to know of the race: a gate just flown through.
+    fn gate_to_tell(&mut self, d: &Drone, gates: usize, t: u32, now: f64) -> Option<C2S> {
+        let (round, phase, _) = self.race;
+        if self.mode != 0 || phase != P_RUNNING || self.my_round != Some(round) {
+            return None;
+        }
+        if d.next > self.sent_gate {
+            self.sent_gate = d.next;
+            self.gate_told = Some((now, gate_of(d, round, gates, t)));
+        } else {
+            // the server drops one that came too close after another, as they
+            // do when the line stood still: say it again until it counts
+            let n = self.standings.iter().find(|s| s.id == self.id)?.n as usize;
+            self.gate_told.as_mut().filter(|g| n < self.sent_gate && now - g.0 > 1.0)?.0 = now;
+        }
+        self.gate_told.as_ref().map(|g| g.1.clone())
     }
 
     /// Kamikaze: our own explosion. Vehicles it destroyed have just started
@@ -2172,6 +2191,35 @@ mod tests {
         };
         c.message(1.0, m(1, "ParisSeine"));
         c
+    }
+
+    /// Gates that arrive together after a stall come too close to each other
+    /// for the server, which then ignores the later one.
+    #[test]
+    fn a_gate_the_server_did_not_take_is_told_again() {
+        let mut c = joined(0);
+        (c.race, c.my_round) = ((3, P_RUNNING, 0), Some(3));
+        let mut d = Drone::new();
+        d.next = 5;
+        let first = c.gate_to_tell(&d, 5, 9000, 10.0).unwrap();
+        assert_eq!(c.gate_to_tell(&d, 5, 9500, 10.5), None);
+        let me = |n| S2C::Standings { round: 3, list: vec![Standing { id: 7, n, flags: 0, time: 0 }] };
+        c.message(11.0, me(4));
+        assert_eq!(c.gate_to_tell(&d, 5, 10500, 11.5), Some(first), "it is told only once");
+        assert_eq!(c.gate_to_tell(&d, 5, 10600, 11.6), None);
+        c.message(12.0, me(5));
+        assert_eq!(c.gate_to_tell(&d, 5, 12000, 13.0), None);
+    }
+
+    #[test]
+    fn a_vote_is_gone_with_the_connection() {
+        let mut c = joined(1);
+        c.my_vote = Some(2);
+        let v = c.vote.take().unwrap();
+        c.vote = Some(Vote { candidates: v.candidates.clone(), current: v.current.clone(), votes: v.votes, online: v.online, needed: v.needed });
+        c.message(5.0, S2C::Welcome { version: VERSION, id: 7, mode: 1, now: 5000 });
+        c.message(5.0, S2C::Map { epoch: 1, since: 0, current: v.current, candidates: v.candidates, votes: [0; 3], online: 2, needed: 2 });
+        assert_eq!(c.my_vote, None);
     }
 
     #[test]

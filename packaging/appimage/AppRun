@@ -12,9 +12,14 @@ case "${1:-}" in
     --version | --build-info) exec "$APPDIR/usr/bin/bosco-tech-fpv" "$1" ;;
 esac
 
-SAVES="${BOSCO_SAVE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bosco-tech-fpv-appimage}"
+SAVES="${BOSCO_SAVE_DIR:-${XDG_DATA_HOME:-${HOME:-/nonexistent}/.local/share}/bosco-tech-fpv-appimage}"
 
-mkdir -p "$SAVES/data"
+# better a game that forgets than one that does not start
+if ! mkdir -p "$SAVES/data" 2>/dev/null || [ ! -w "$SAVES" ] || [ ! -w "$SAVES/data" ]; then
+    echo "Bosco Tech FPV: cannot write to $SAVES, options and records of this run will be lost" >&2
+    SAVES="$(mktemp -d "${TMPDIR:-/tmp}/bosco-tech-fpv.XXXXXX")"
+    mkdir -p "$SAVES/data"
+fi
 # for RESTART NOW: the paths of the player count from here. Not set when the
 # AppImage was unpacked instead of mounted
 export OWD="${OWD:-$PWD}"

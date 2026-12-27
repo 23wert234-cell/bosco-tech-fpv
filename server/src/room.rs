@@ -178,6 +178,8 @@ struct Player {
     state: Option<State>,
     fresh: bool,
     score: Score,
+    /// was in this very race before its connection was lost
+    back: bool,
     ping: u16,
     /// caught by a blast or blown up at
     down: Option<u32>,
@@ -208,6 +210,7 @@ impl Player {
             state: None,
             fresh: false,
             score: Score::default(),
+            back: false,
             ping: 0,
             down: None,
             b_state: b(30.0),
@@ -512,7 +515,8 @@ impl Room {
     }
 
     fn on_state(&mut self, id: u16, mut s: State, now: u32) {
-        let alone = self.racers().filter(|p| p.state.is_some()).count() == 1;
+        // (nobody, if the last one left while this one was loading)
+        let alone = self.racers().filter(|p| p.state.is_some()).count() <= 1;
         if self.bot_leaps(id, &s) {
             return;
         }
@@ -546,7 +550,7 @@ impl Room {
         if first {
             self.dirty = true;
             // don't leave the second pilot waiting for a lone one to finish
-            if self.mode == 0 && self.phase == P_RUNNING && alone && p.old.is_none() && self.first_finish.is_none() {
+            if self.mode == 0 && self.phase == P_RUNNING && alone && p.old.is_none() && !p.back && self.first_finish.is_none() {
                 self.new_round(now);
             }
         }
@@ -676,16 +680,18 @@ impl World {
         if r.players.is_empty() && seat.is_none() {
             // an empty room starts over
             (r.phase, r.at, r.since) = (P_WAIT, now, now);
+            // (after weeks its clock would seem to be in the future)
+            r.standings_at = now.wrapping_sub(1000);
             r.target_dead = [None; TARGETS as usize];
             if r.mode == MINI {
                 r.mini_open(now);
             }
         }
-        let score = seat.filter(|s| s.round == r.round && s.epoch == r.epoch).map_or(Score::default(), |s| s.score);
+        let score = seat.filter(|s| s.round == r.round && s.epoch == r.epoch).map(|s| s.score);
         let name = r.unique_name(id, name);
         out.send(&S2C::Welcome { version: VERSION, id, mode: r.mode, now });
         let fight = dogfight::Fight::new(now, dogfight::known(arms[0]));
-        let me = Player { score, caps, arms, fight, ..Player::new(key, name, craft, out.clone(), now) };
+        let me = Player { score: score.unwrap_or_default(), back: score.is_some(), caps, arms, fight, ..Player::new(key, name, craft, out.clone(), now) };
         r.all(&Room::player_msg(id, &me));
         r.players.insert(id, me);
         for (&id, p) in &r.players {
@@ -949,6 +955,82 @@ mod tests {
         let a3 = s.join(1);
         assert_eq!((a3.id, s.w.players()), (a.id, 2));
         assert!(a2.got().iter().any(|m| matches!(m, S2C::Reject { code: R_REPLACED, .. })));
+    }
+
+    #[test]
+    fn a_short_connection_loss_does_not_restart_the_race() {
+        let mut s = Sim::new(0);
+        let (a, b) = (s.join(1), s.join(2));
+        s.pose(&a, [0.0; 3], 0);
+        s.pose(&b, [0.0; 3], 0);
+        s.run(8000);
+        s.gate(&a, 1, 5);
+        s.gate(&b, 1, 5);
+        let now = s.now;
+        s.w.leave(0, a.id, &a.out, now);
+        s.run(3000);
+        let a2 = s.join(1);
+        s.pose(&a2, [0.0; 3], 0);
+        assert_eq!((s.room().phase, s.room().round), (P_RUNNING, 1));
+        assert!(s.order().contains(&(a.id, 1, 0)));
+    }
+
+    #[test]
+    fn who_is_still_loading_does_not_land_in_a_race_everybody_left() {
+        let mut s = Sim::new(0);
+        let a = s.join(1);
+        s.pose(&a, [0.0; 3], 0);
+        s.run(60_000);
+        let b = s.join(2);
+        let now = s.now;
+        s.w.leave(0, a.id, &a.out, now);
+        s.run(3000);
+        s.pose(&b, [0.0; 3], 0);
+        s.run(100);
+        assert_eq!((s.room().phase, s.room().round), (P_COUNTDOWN, 2));
+    }
+
+    #[test]
+    fn standings_come_after_weeks_without_anybody() {
+        let mut s = Sim::new(2);
+        let a = s.join(1);
+        s.pose(&a, [0.0; 3], 0);
+        s.run(1000);
+        let now = s.now;
+        s.w.leave(2, a.id, &a.out, now);
+        // 30 days
+        s.now = s.now.wrapping_add(30 * 86_400_000);
+        let b = s.join(2);
+        b.got();
+        s.pose(&b, [0.0; 3], 0);
+        s.run(1000);
+        assert!(b.got().iter().any(|m| matches!(m, S2C::Standings { .. })), "no standings");
+    }
+
+    /// Two gates in one go after the line stood still: the first counts from
+    /// its arrival, so the last one seems to come before it.
+    #[test]
+    fn a_finish_after_a_stall_counts_when_it_is_told_again() {
+        let mut s = Sim::new(0);
+        let a = s.join(1);
+        s.pose(&a, [0.0; 3], 0);
+        s.run(8000);
+        s.gate(&a, 1, 3);
+        s.run(4000);
+        let t = |ago| s.now.wrapping_sub(ago);
+        let m = |n, t| C2S::Gate { round: 1, n, total: 3, t, penalty: 0 };
+        let (two, three) = (m(2, t(2500)), m(3, t(500)));
+        s.send(&a, two);
+        s.send(&a, three.clone());
+        assert_eq!(s.order(), [(a.id, 2, 0)]);
+        // once a second, as the game does. The first still names a time before
+        // gate 2; the next is so old that its arrival counts
+        s.run(1000);
+        s.send(&a, three.clone());
+        assert_eq!(s.order(), [(a.id, 2, 0)]);
+        s.run(1000);
+        s.send(&a, three);
+        assert_eq!(s.order(), [(a.id, 3, 1)]);
     }
 
     #[test]

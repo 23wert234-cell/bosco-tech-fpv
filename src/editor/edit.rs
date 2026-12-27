@@ -116,6 +116,8 @@ pub struct Edit {
     /// numbers of the objects left out of the world meanwhile
     hidden: bool,
     changed: Option<f64>,
+    /// the player was told that it cannot be saved
+    lost: bool,
     unsaved: bool,
     /// a new map whose landscape is still being chosen
     making: bool,
@@ -303,6 +305,7 @@ impl Edit {
             shown: Vec::new(),
             hidden: false,
             changed: None,
+            lost: false,
             unsaved: false,
             making: false,
             remake: None,
@@ -338,19 +341,32 @@ impl Edit {
         self.note = (s.into(), get_time() + 5.0, c);
     }
 
-    /// Saves it if anything changed.
-    pub fn keep(&mut self) {
+    /// Saves it if anything changed. False if that did not work.
+    pub fn keep(&mut self) -> bool {
         self.changed = None;
-        if !self.unsaved {
-            return;
+        if !self.unsaved || self.making {
+            return true;
         }
         if self.file.is_empty() {
             self.file = store::free(&self.map.name, &store::list().0);
         }
         match store::save(&self.file, &self.map) {
-            Ok(()) => self.unsaved = false,
-            Err(t) => self.say(t, RED),
+            Ok(()) => (self.unsaved, self.lost) = (false, false),
+            // (it stays until something else is said)
+            Err(t) => self.note = (t, f64::INFINITY, RED),
         }
+        !self.unsaved
+    }
+
+    /// Before the editor is left: may it go? Not at once if the map could not
+    /// be saved, but if the player asks a second time.
+    pub fn may_go(&mut self) -> bool {
+        let go = self.keep() || self.lost;
+        if !go {
+            self.lost = true;
+            self.note.0 += "  -  EXIT AGAIN TO LEAVE WITHOUT SAVING";
+        }
+        go
     }
 
     /// Back on the screen after a test flight.
@@ -369,9 +385,12 @@ impl Edit {
     }
 
     fn touched(&mut self) {
-        (self.unsaved, self.faults_old) = (true, true);
-        self.changed = Some(get_time());
-        self.dark = self.changed;
+        (self.unsaved, self.faults_old, self.lost) = (true, true, false);
+        let now = get_time();
+        // (the first change not yet saved, or somebody who builds without a
+        // break would have nothing on the disk)
+        self.changed.get_or_insert(now);
+        self.dark = Some(now);
     }
 
     fn redraw(&mut self, t: Touched) {
@@ -795,9 +814,15 @@ impl Edit {
         self.sel.iter().map(|&i| self.map.objects[i]).collect()
     }
 
+    fn drop_gate(&mut self, i: usize) {
+        self.map.gates.remove(i);
+        // (still held, the next one would jump to the pointer)
+        self.drag = Drag::None;
+    }
+
     fn delete(&mut self) {
         if let Some(i) = self.gate.take() {
-            self.map.gates.remove(i);
+            self.drop_gate(i);
             self.gates_new = true;
             self.done("DELETE A GATE");
         } else if !self.sel.is_empty() {
@@ -1658,7 +1683,12 @@ impl Edit {
         if one {
             let i = self.sel[0];
             let mut o = self.map.objects[i];
-            if self.traits(&mut o, x, &mut y, w) {
+            let turned = self.traits(&mut o, x, &mut y, w);
+            let full = turned && too_much(&self.map, i, &o);
+            if full {
+                self.say("THE BUDGET IS USED UP: DELETE SOMETHING TO KEEP THE MAP FAST", RED);
+            }
+            if turned && !full {
                 self.map.objects[i] = o;
                 self.map.tidy();
                 let sel = self.sel.clone();
@@ -2090,6 +2120,13 @@ impl Edit {
     }
 }
 
+/// Would the map cost more than it may if object `i` became `o`? A smaller one
+/// is always welcome.
+fn too_much(m: &Map, i: usize, o: &Obj) -> bool {
+    let (was, new) = (world::cost(&m.objects[i]), world::cost(o));
+    new > was && world::triangles(m) - was + new > MAX_TRIS
+}
+
 const FOV: f32 = 62.0 * PI / 180.0;
 
 /// Pictures of the catalogue: so many in a row, and the size of one.
@@ -2112,6 +2149,49 @@ mod tests {
 
     fn flat(_: f32, _: f32) -> f32 {
         0.0
+    }
+
+    /// A map above the limit cannot be opened again, so none may grow there.
+    #[test]
+    fn nothing_grows_beyond_the_budget() {
+        let mut m = Map::new(0, Default::default());
+        let one = kit::KINDS.iter().find(|k| k.name == "BARE BUILDING").unwrap();
+        let (small, big) = (kit::fresh(one.id), Obj { size: one.max, n: one.count.2, ..kit::fresh(one.id) });
+        m.objects = vec![small; 6];
+        for i in 0..6 {
+            if !too_much(&m, i, &big) {
+                m.objects[i] = big;
+            }
+        }
+        assert!(world::triangles(&m) <= MAX_TRIS && m.objects[0] == big && m.objects[5] == small);
+        assert!(super::super::pack::read(&super::super::pack::write(&m, false)).is_ok());
+        // over it already (an older map): it may still shrink
+        m.objects = vec![big; 6];
+        assert!(!too_much(&m, 0, &small));
+        // without the check
+        assert!(super::super::pack::read(&super::super::pack::write(&m, false)).is_err());
+    }
+
+    #[test]
+    fn a_map_that_cannot_be_saved_is_not_thrown_away_at_once() {
+        let dir = crate::saves::test_dir("editor");
+        let mut e = Edit::open(String::new(), Map::new(0, Default::default()));
+        e.unsaved = true;
+        // a file where the folder of the maps should be
+        std::fs::write(dir.join("custom_maps"), b"").unwrap();
+        assert!(!e.may_go());
+        assert!(e.may_go(), "nobody is kept in the editor");
+        std::fs::remove_file(dir.join("custom_maps")).unwrap();
+        assert!(e.may_go() && !e.unsaved);
+    }
+
+    #[test]
+    fn a_gate_deleted_in_the_hand_leaves_the_next_one_alone() {
+        let mut e = Edit::open(String::new(), Map::new(0, Default::default()));
+        e.map.gates = vec![gate(0, 0), gate(0, 40)];
+        e.drag = Drag::Gate(0);
+        e.drop_gate(0);
+        assert!(e.map.gates.len() == 1 && !matches!(e.drag, Drag::Gate(_)));
     }
 
     fn gate(x: i32, z: i32) -> Spot {

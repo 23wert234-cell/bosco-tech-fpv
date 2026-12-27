@@ -148,6 +148,9 @@ impl X11Display {
                 event_handler.window_restored_event();
             }
             10 => {
+                // a key let go in another window tells nobody: without this
+                // its next press here was taken for a repeated one
+                self.repeated_keycodes = [false; 256];
                 event_handler.window_minimized_event();
             }
             22 => {
@@ -232,7 +235,7 @@ impl X11Display {
             30 => {
                 // // some other app is waiting for clibpoard content
                 // // need to make appropriate XSelectionEvent - response for this request
-                // // only UTF8_STRING request is actually supported
+                // // TARGETS and UTF8_STRING are supported
                 clipboard::respond_to_clipboard_request(&mut self.libx11, self.display, event);
             }
             // SelectionClear

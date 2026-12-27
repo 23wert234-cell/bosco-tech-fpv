@@ -113,7 +113,7 @@ mod choice {
     /// False if the note can't be kept.
     fn save(s: &Saved) -> bool {
         let js = serde_json::to_vec(s).unwrap_or_default();
-        crate::data_paths(FILE).iter().any(|p| std::fs::write(p, &js).is_ok())
+        crate::saves::write(FILE, js).is_some()
     }
 
     #[derive(Clone, PartialEq, Debug)]

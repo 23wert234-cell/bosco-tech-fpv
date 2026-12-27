@@ -175,8 +175,29 @@ pub(crate) unsafe fn respond_to_clipboard_request(
         time: xselectionrequest.time,
     };
 
-    // only UTF8 requests are supported
-    if xselectionrequest.target == utf8_string {
+    let targets = (libx11.XInternAtom)(display, b"TARGETS\0" as *const u8 as *const _, false as _);
+    if xselectionrequest.target == targets {
+        // most programs ask first what there is, and paste nothing without an answer
+        let list = [targets, utf8_string];
+        (libx11.XChangeProperty)(
+            xselectionrequest.display,
+            xselectionrequest.requestor,
+            xselectionrequest.property,
+            4 as Atom, // XA_ATOM
+            32 as libc::c_int,
+            PropModeReplace,
+            list.as_ptr() as *const _,
+            list.len() as _,
+        );
+
+        (libx11.XSendEvent)(
+            display,
+            ev.requestor,
+            false as _,
+            NoEventMask,
+            &mut ev as *mut XSelectionEvent as *mut XEvent,
+        );
+    } else if xselectionrequest.target == utf8_string {
         (libx11.XChangeProperty)(
             xselectionrequest.display,
             xselectionrequest.requestor,

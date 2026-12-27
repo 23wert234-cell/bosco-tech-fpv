@@ -324,8 +324,11 @@ impl Shelf {
             }
             ARRIVED => {
                 let g = self.guest.take();
-                if let (Some((m, _)), 0) = (g, row) {
-                    self.add(m);
+                if let (Some((m, notes)), 0) = (g, row) {
+                    if !self.add(m.clone()) {
+                        self.guest = Some((m, notes));
+                        return Act::None;
+                    }
                     return Act::Page(GAME, 0);
                 }
                 Act::Page(MAPS, 0)
@@ -357,17 +360,18 @@ impl Shelf {
     }
 
     /// Puts a map on the shelf, never over another one.
-    fn add(&mut self, mut m: Map) {
+    fn add(&mut self, mut m: Map) -> bool {
         m.name = store::free_name(&m.name, &self.maps);
         let file = store::free(&m.name, &self.maps);
         match store::save(&file, &m) {
             Ok(()) => self.load(),
             Err(t) => {
                 self.say(t);
-                return;
+                return false;
             }
         }
         self.at = self.maps.iter().position(|e| e.file == file).unwrap_or(0);
+        true
     }
 
     fn paste(&mut self) -> Act {
@@ -524,12 +528,21 @@ impl Shelf {
         }
     }
 
-    /// The editor is closed: its map is saved and on the page.
-    pub fn close(&mut self) {
+    /// The editor is closed: its map is saved and on the page. False if it could not be saved: the player is told and decides.
+    pub fn close(&mut self) -> bool {
+        if !self.may_go() {
+            return false;
+        }
         let file = self.edit.as_ref().map(|e| e.file.clone()).unwrap_or_default();
         self.leave();
         self.load();
         self.at = self.maps.iter().position(|e| e.file == file).unwrap_or(0);
+        true
+    }
+
+    /// Nothing is lost if the program ends now, or the player knows.
+    pub fn may_go(&mut self) -> bool {
+        self.edit.as_mut().is_none_or(|e| e.may_go())
     }
 
     pub fn entry(&self) -> Option<WorldEntry> {
@@ -713,6 +726,17 @@ pub fn gates_of(m: &Map, ground: impl Fn(f32, f32) -> f32) -> Vec<Gate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_map_that_came_waits_until_it_can_be_saved() {
+        let dir = crate::saves::test_dir("shelf");
+        std::fs::write(dir.join("custom_maps"), b"").unwrap();
+        let mut s = Shelf::new();
+        s.guest = Some((Map::new(0, Default::default()), Vec::new()));
+        assert!(matches!(s.act(ARRIVED, 0), Act::None) && s.guest.is_some());
+        std::fs::remove_file(dir.join("custom_maps")).unwrap();
+        assert!(matches!(s.act(ARRIVED, 0), Act::Page(GAME, 0)) && s.guest.is_none());
+    }
 
     #[test]
     fn what_is_lent_comes_back() {
