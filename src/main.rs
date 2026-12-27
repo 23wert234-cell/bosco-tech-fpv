@@ -19859,7 +19859,7 @@ async fn main() {
             );
         }
         // gate-pass popup with the split since the previous gate
-        if gate_pop > 0.0 && !menu && !drone.finished {
+        if gate_pop > 0.0 && !menu && !paused && !overlay && !drone.finished {
             let a = gate_pop.min(0.4) / 0.4;
             let w = measure_text(&gate_pop_txt, None, 30, 1.0).width;
             hud_text(
