@@ -19,7 +19,7 @@ pub const TIN: [f32; 3] = [0.62, 0.63, 0.62];
 const STONE: [f32; 3] = [0.56, 0.53, 0.46];
 /// Shines at night (no blue in it, see fs.glsl).
 const SHINE: [f32; 3] = [0.80, 0.66, 0.0];
-const STRAW: [f32; 3] = [0.25, 0.195, 0.115];
+const STRAW: [f32; 3] = [0.22, 0.17, 0.10];
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -291,7 +291,7 @@ pub fn barn(k: &mut Kit, low: f32) {
     }
     // cupola
     k.paint(Mat::Plank, WHITE);
-    k.block(v3(-0.85, 11.4, -0.85), v3(0.85, 13.75, 0.85), 0.02);
+    k.block(v3(-0.85, 11.88, -0.85), v3(0.85, 13.75, 0.85), 0.02);
     k.fine(1, |k| for s in 0..4 {
         k.within(turn(FRAC_PI_2 * s as f32), |k| for j in 0..6 {
             k.paint(Mat::Plank, tone(GREY, 0.6));
