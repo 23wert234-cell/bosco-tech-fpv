@@ -605,6 +605,8 @@ function new_screen(old) {
     if (old.s === "photo" && scr.s !== "photo" && photo_throttle !== null) { t.nudge(photo_throttle - t.at[1]); photo_throttle = null; }
     show_layers();
     if (old.s !== scr.s || old.id !== scr.id) focus_first();
+    // LEAVE goes to its row far down the page
+    if (old.s === "pause" && scr.s === "menu" && scr.sel) ui.querySelectorAll(".row")[scr.sel]?.scrollIntoView({ block: "center" });
 }
 
 // ---- controllers in the menus ----
