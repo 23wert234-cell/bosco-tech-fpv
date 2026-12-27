@@ -444,6 +444,9 @@ anywhere else.
   that curl up at the corners, boats of 6 to 9 m.
 - What time did: damp and moss at the foot of the walls, patches of plaster that came
   off, puddles between the slabs, weeds along the walls, lotus in still water.
+- Lanterns of cloth and paper hang along both quays, stand on poles around the lake
+  and the causeway and float on the water. They shine from late afternoon until morning
+  and light walls, slabs and water around them (`Style::lamps`, docs/LOOK.md).
 - Simplified: boats and lanterns hang and lie still; bamboo does not grow out of
   single canes further off.
 - Courses: 16, below the bridges (Under The Arches, Three Arches, Over And Under),

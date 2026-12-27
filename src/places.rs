@@ -636,7 +636,8 @@ impl Tris {
     fn push_out(&self, p: Vec3, r: f32) -> Option<(Vec3, f32)> {
         const DEEP: f32 = 1.2;
         let far = r.max(DEEP);
-        // the closest triangle; at a shared edge the one facing the point most
+        // the closest triangle; at a shared edge the one facing the point most,
+        // of cloth with two sides the one towards the point
         let mut best: Option<(f32, f32, Vec3, Vec3)> = None;
         self.near(p, far, |i| {
             let t = self.corners(i);
@@ -648,7 +649,8 @@ impl Tris {
             }
             let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
             let face = if d > 1e-5 { ((p - q) / d).dot(n) } else { 0.0 };
-            if best.is_none_or(|b| d < b.0 - 1e-4 || (d < b.0 + 1e-4 && face.abs() > b.1.abs())) {
+            let more = |b: f32| face.abs() > b.abs() + 1e-4 || (face > b && face.abs() > b.abs() - 1e-4);
+            if best.is_none_or(|b| d < b.0 - 1e-4 || (d < b.0 + 1e-4 && more(b.1))) {
                 best = Some((d, face, q, n));
             }
         });

@@ -36,7 +36,9 @@ const LANE: f32 = 7.6;
 const ARCADE: (f32, f32) = (33.0, 48.6);
 
 const LAKE: (f32, f32, f32, f32) = (134.0, 54.0, 50.0, 42.0);
-const PAD: (f32, f32) = (6.0, -127.0);
+const PAD: (f32, f32) = (-0.6, -151.4);
+/// Every course begins here, before the market.
+const START: (f32, f32) = (9.0, -116.0);
 const GATE: (f32, f32) = (13.5, -101.0);
 const HALL: (f32, f32) = (76.0, -119.0);
 /// On the hill west of the lake.
@@ -223,7 +225,7 @@ fn paved(p: Vec2) -> f32 {
         }
         d = d.min(BRIDGES.iter().map(|b| (s - b).abs() - 2.6).fold(99.0, f32::min).max(o.abs() - 27.0));
     }
-    d.min(((p.x - 40.0).abs() - 41.0).max((p.y + 118.0).abs() - 17.5)).min(((p.x - PAD.0).abs() - 7.0).max((p.y - PAD.1).abs() - 7.0))
+    d.min(((p.x - 40.0).abs() - 41.0).max((p.y + 118.0).abs() - 17.5)).min(((p.x - PAD.0).abs() - 7.0).max((p.y - PAD.1).abs() - 7.0)).min(((p.x - 4.0).abs() - 2.4).max((p.y + 134.0).abs() - 9.0))
 }
 
 fn garden(p: Vec2) -> f32 {
@@ -368,6 +370,7 @@ fn spec() -> Spec {
         flat(PAGODA.0, PAGODA.1, 0.0, 11.0, 11.0, PAGODA.2 - 0.8, 7.0),
         flat((GARDEN[0] + GARDEN[1]) * 0.5, (GARDEN[2] + GARDEN[3]) * 0.5, 0.0, (GARDEN[1] - GARDEN[0]) * 0.5 + 1.5, (GARDEN[3] - GARDEN[2]) * 0.5 + 1.5, GARDEN[4], 8.0),
     ];
+    flats.push(flat(PAD.0, PAD.1, 0.0, 8.0, 8.0, QUAY, 9.0));
     // before the garden
     flats.push(flat(74.0, MOONS, 0.0, 7.0, 4.0, GARDEN[4], 5.0));
     flats.extend(PADDIES.map(|f| flat(f.0, f.1, 0.0, f.2 + 0.9, f.3 + 0.9, f.4, 2.4)));
@@ -418,7 +421,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
     let mut d = data(NAME);
     let mut s = spec();
     let g = ground(&mut d, &mut s);
-    let jobs: Vec<usize> = (0..20).collect();
+    let jobs: Vec<usize> = (0..21).collect();
     let mut kit = Kit::new().gather(ROOM, &jobs, |job| {
         let mut k = Kit::new();
         match job {
@@ -434,6 +437,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
             5 => square(&mut k, &g),
             6 => small(&mut k, &g),
             7 => afloat(&mut k),
+            20 => lanterns(&mut k, &g),
             8 => {
                 for (i, f) in FARMS.iter().enumerate() {
                     k.thing(format!("house farm {i}"), Kind::Stands, &[]);
@@ -538,8 +542,16 @@ fn lakeside(k: &mut Kit, g: &Ground) {
     l::pavilion(k, 6, 5.1, 4.1, -3.2, &[1, 4], true);
     k.thing("causeway", Kind::Stands, &["pavilion"]);
     k.place(Vec3::ZERO, 0.0);
-    let line = [(84.5, 73.0), (95.0, 72.0), (95.0, 64.0), (104.5, 64.0), (104.5, 57.0), (113.4, 57.0)].map(|p: (f32, f32)| vec2(p.0, p.1));
+    let line = CAUSEWAY.map(|p| vec2(p.0, p.1));
     l::zigzag(k, &line, 0.82, -2.4);
+    // a pole with a lantern at every bend
+    for (i, w) in line.windows(3).enumerate() {
+        let out = ((w[1] - w[0]).normalize() - (w[2] - w[1]).normalize()).normalize();
+        k.thing(format!("lantern at the bend {i}"), Kind::Held, &["causeway"]);
+        let p = w[1] + out * 0.55;
+        k.place(v3(p.x, 0.80, p.y), running(out));
+        l::lamp_pole(k, 2.5, 40 + i as i32);
+    }
     // stones up the hill
     k.thing("way up", Kind::Stands, &[]);
     let line = resample(&STAIR.map(|p| vec2(p.0, p.1)), 0.52);
@@ -637,6 +649,80 @@ fn small(k: &mut Kit, g: &Ground) {
     }
 }
 
+/// Lanterns: on lines along the quays, on poles around the lake and at the
+/// causeway, and some set out on the water.
+fn lanterns(k: &mut Kit, g: &Ground) {
+    let mut n = 0;
+    for side in [-1.0f32, 1.0] {
+        let mut row: Vec<Vec3> = Vec::new();
+        let mut put = |row: &mut Vec<Vec3>, n: &mut i32| {
+            if row.len() > 1 {
+                k.thing(format!("lanterns {n}"), Kind::Held, &["quay"]);
+                k.place(Vec3::ZERO, 0.0);
+                l::lamp_line(k, row, 3.1, 0.2, 400 + 20 * *n);
+            }
+            row.clear();
+            *n += 1;
+        };
+        for i in 0..23 {
+            let s = 12.0 + 5.4 * i as f32;
+            let shut = BRIDGES.iter().any(|b| (s - b).abs() < 3.6)
+                || [(33.0f32, 1.0f32), (68.0, -1.0), (99.0, 1.0), (116.0, -1.0)].iter().any(|q| q.1 == side && (s - q.0).abs() < 2.6)
+                // the arcade has its own, and one flies in and out there
+                || side < 0.0 && s > 23.0 && s < 55.0;
+            let p = on(s, side * (HALF_W + 0.45)).0;
+            if shut {
+                put(&mut row, &mut n);
+                continue;
+            }
+            if row.last().is_some_and(|q| q.distance(v3(p.x, QUAY + 0.05, p.y)) > 8.0) {
+                put(&mut row, &mut n);
+            }
+            row.push(v3(p.x, QUAY + 0.05, p.y));
+        }
+        put(&mut row, &mut n);
+    }
+    // around the lake, a pace from the water
+    let mid = vec2(LAKE.0, LAKE.1);
+    let mut last = vec2(-999.0, 0.0);
+    for i in 0..720 {
+        let a = TAU * i as f32 / 720.0;
+        let Some(p) = (0..240).map(|j| mid + vec2(a.cos(), a.sin()) * (20.0 + 0.25 * j as f32)).find(|p| shore(*p) > 1.7) else { continue };
+        let y = g.at(p.x, p.y);
+        if p.distance(last) < 7.5 || y < 0.12 || y > 3.0 || edge(p) < 3.0 || lane(p) || shore(p) > 3.0 {
+            continue;
+        }
+        last = p;
+        k.thing(format!("lantern {i}"), Kind::Stands, &[]);
+        k.place(v3(p.x, y, p.y), running(mid - p) + 0.3 * (dice(i, 971) - 0.5));
+        l::lamp_pole(k, 2.5 + 0.3 * dice(i, 972), i);
+    }
+    // around the basin, where nobody flies in or out
+    for (i, a) in [-0.55f32, -0.05, 0.45, 0.95, 2.25, 2.70].into_iter().enumerate() {
+        let p = canal()[0] + (BASIN + 1.7) * vec2(a.cos(), a.sin());
+        k.thing(format!("lantern at the basin {i}"), Kind::Stands, &[]);
+        k.place(v3(p.x, g.at(p.x, p.y), p.y), running(vec2(a.cos(), a.sin()) * -1.0));
+        l::lamp_pole(k, 2.9, 60 + i as i32);
+    }
+    // set out on the water, most of them together
+    let mut set: Vec<Vec2> = Vec::new();
+    for i in 0..90 {
+        let d = |c: i32| dice(i, 980 + c);
+        let c = [(108.0, 40.0), (139.0, 45.0), (131.0, 70.0), (101.0, 78.0), (157.0, 58.0), (119.0, 36.0)][i as usize % 6];
+        let far = 13.0 * d(1).powf(0.7);
+        let p = vec2(c.0, c.1) + far * vec2((TAU * d(2)).cos(), (TAU * d(2)).sin());
+        if shore(p) > -2.2 || p.distance(vec2(ISLAND.0, ISLAND.1)) < 7.6 || off_line(&CAUSEWAY.map(|p| vec2(p.0, p.1)), p) < 1.7 || set.iter().any(|q| q.distance(p) < 1.1) {
+            continue;
+        }
+        set.push(p);
+        k.thing(format!("light {i}"), Kind::Floats, &["light", "raft"]);
+        k.place(v3(p.x, 0.0, p.y), TAU * d(3));
+        l::afloat(k, i);
+    }
+}
+
+const CAUSEWAY: [(f32, f32); 6] = [(84.5, 73.0), (95.0, 72.0), (95.0, 64.0), (104.5, 64.0), (104.5, 57.0), (113.4, 57.0)];
+
 fn afloat(k: &mut Kit) {
     for (i, (s, o, roof)) in [(14.0f32, 3.6f32, true), (30.5, -3.6, false), (44.0, 3.7, true), (63.0, 3.6, true), (74.0, -3.7, true), (93.0, -3.6, false), (106.0, 3.7, true), (122.0, 3.6, false), (127.0, -3.6, true)].into_iter().enumerate() {
         let (p, d) = on(s, o);
@@ -679,10 +765,10 @@ fn planted(k: &mut Kit, g: &Ground) {
     k.thing("trees of the town", Kind::Grows, &[]);
     k.place(Vec3::ZERO, 0.0);
     let ways = ways();
-    let bad = |p: Vec2| lane(p) || edge(p) < 0.8 || paddy(p).0 < 1.2 || ways.iter().any(|w| off_line(w, p) < 3.2) || p.distance(vec2(PAD.0, PAD.1)) < 15.0 || off_line(&STAIR.map(|p| vec2(p.0, p.1)), p) < 3.0;
+    let bad = |p: Vec2| lane(p) || edge(p) < 0.8 || paddy(p).0 < 1.2 || ways.iter().any(|w| off_line(w, p) < 3.2) || p.distance(vec2(PAD.0, PAD.1)) < 15.0 || off_line(&[vec2(PAD.0, PAD.1), vec2(START.0, START.1)], p) < 9.0 || off_line(&[vec2(18.0, -127.0), vec2(42.0, -128.5), vec2(62.0, -122.0)], p) < 3.4 || off_line(&STAIR.map(|p| vec2(p.0, p.1)), p) < 3.0;
     let mut done: Vec<(Vec2, f32)> = Vec::new();
     // groves: middle, radius
-    for (n, (x, z, r)) in [(88.0f32, -84.0f32, 7.0f32), (86.0, -44.0, 8.0), (84.0, -22.0, 5.0), (3.0, -88.0, 5.0), (-1.0, -46.0, 5.0), (12.0, -4.0, 8.0), (28.0, 8.0, 6.0), (78.0, 60.0, 6.0), (84.6, 131.8, 1.6), (104.0, 111.0, 1.8), (126.0, 131.0, 3.0), (72.0, 100.0, 6.0), (-14.0, 46.0, 6.0), (-12.0, 104.0, 7.0), (-80.0, 90.0, 7.0), (150.0, 104.0, 7.0), (178.0, 40.0, 8.0), (-10.0, -150.0, 5.0), (70.0, -90.0, 5.0)].into_iter().enumerate() {
+    for (n, (x, z, r)) in [(88.0f32, -84.0f32, 7.0f32), (86.0, -44.0, 8.0), (84.0, -22.0, 5.0), (3.0, -88.0, 5.0), (-1.0, -46.0, 5.0), (12.0, -4.0, 8.0), (28.0, 8.0, 6.0), (78.0, 60.0, 6.0), (84.6, 131.8, 1.6), (104.0, 111.0, 1.8), (126.0, 131.0, 3.0), (72.0, 100.0, 6.0), (-14.0, 46.0, 6.0), (-12.0, 104.0, 7.0), (-80.0, 90.0, 7.0), (150.0, 104.0, 7.0), (178.0, 40.0, 8.0), (-15.0, -146.0, 5.0), (70.0, -90.0, 5.0)].into_iter().enumerate() {
         for i in 0..(r * r * 0.5) as i32 + 4 {
             let d = |c: i32| dice(n as i32 * 71 + i, 300 + c);
             let (a, e) = (TAU * d(1), r * d(2).sqrt());
@@ -815,7 +901,7 @@ pub fn routes(g: &dyn Fn(f32, f32) -> f32) -> (Vec<super::route::Route>, f32, Op
     let a = |x: f32, z: f32, y: f32| v3(x, y, z);
     // along the canal: metres along it, east of its middle, height over the water
     let c = |s: f32, o: f32, y: f32| { let p = on(s, o).0; v3(p.x, y, p.y) };
-    let run = |l: &[&[Vec3]]| std::iter::once(m(PAD.0 + 3.0, PAD.1 + 11.0, 3.2)).chain(l.iter().flat_map(|l| l.iter().copied())).collect::<Vec<_>>();
+    let run = |l: &[&[Vec3]]| std::iter::once(m(START.0, START.1, 3.2)).chain(l.iter().flat_map(|l| l.iter().copied())).collect::<Vec<_>>();
     let back = |l: &[Vec3]| l.iter().rev().copied().collect::<Vec<_>>();
     let (west, east) = (-(HALF_W + FRONT[0] + DEEP + LANE * 0.5), HALF_W + FRONT[1] + DEEP + LANE * 0.5);
     let gate = [m(GATE.0, GATE.1 - 1.0, 2.7), c(18.0, west, 4.2)];
@@ -882,7 +968,7 @@ pub fn probes() -> (Vec<(Vec3, Vec3)>, Vec<Vec3>) {
         // under the bridges, through the gallery, the arcade, the hall, the gates, the garden, the pagoda, the pavilion
         (c(15.0, 0.0, 2.1), c(30.0, 0.0, 2.1)),
         (c(49.0, 0.0, 2.1), c(63.0, 0.0, 2.1)),
-        (c(GALLERY, 15.0, DECK + 2.0), c(GALLERY, -15.0, DECK + 2.0)),
+        (c(GALLERY + 0.1, 15.0, DECK + 2.0), c(GALLERY + 0.1, -15.0, DECK + 2.0)),
         (c(31.0, -8.35, QUAY + 2.2), c(37.0, -8.35, QUAY + 2.2)),
         (v3(HALL.0 - 9.0, QUAY + 3.0, HALL.1), v3(HALL.0 + 9.0, QUAY + 3.0, HALL.1)),
         (v3(GATE.0, QUAY + 2.6, GATE.1 - 5.0), v3(GATE.0, QUAY + 2.6, GATE.1 + 5.0)),

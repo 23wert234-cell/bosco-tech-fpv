@@ -24,6 +24,11 @@ IronMine (`RedLode`) and ChinaRace (`KarstTown`) are made this way; what they sh
   `built_well` runs it on this one.
 - `src/look/house.rs`: masonry with arches, ruins and round towers, houses with
   roofs, windows and balconies, fences, boats.
+- Lamps: a part pushes place and strength into `Kit::lamps`; for a style with `lamps`
+  `src/look.rs` adds them up in one picture of 512 x 512 spots as seen from above, with
+  the height they hang at, so any number of them costs one look-up. It is used at
+  night and when the sun is low, never by day. What itself shines is `Rubber` without
+  blue in its colour (`LANTERN` in `src/look/fs.glsl`).
 - `src/places/scape.rs`: ground, crags, paths, puddles, woods, grass and boulders
   of maps made from survey data; `src/places/alpine.rs`: the first of them.
 - Meadows and dry slopes near the camera are drawn blade by blade (`tussock` in

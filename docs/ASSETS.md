@@ -452,4 +452,4 @@ Path | Status | Evidence and use
 `data/places/WadiTemple_wide.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/WadiTemple_wide.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/worlds.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: world catalogue; README map extraction notes
-`data/worlds_old.json` | own (empty list) | main.rs / map loaders: legacy index migration; README map extraction notes
+`data/worlds_old.json` | own list of names; the old maps it names come from TRYP FPV | main.rs / map loaders: legacy index migration; README map extraction notes

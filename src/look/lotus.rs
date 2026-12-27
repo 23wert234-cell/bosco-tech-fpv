@@ -158,7 +158,13 @@ pub fn lattice(k: &mut Kit, g: &Gap, wood: [f32; 3], door: bool, seed: i32) {
     let was = (k.mat, k.col);
     let (a, b, c, d) = (g.x0, g.x1, g.y0, g.y1 + g.arch);
     let z = -0.17;
-    k.paint(Mat::Plank, if dice(seed, 3) < 0.35 { [0.40, 0.35, 0.27] } else { [0.075, 0.06, 0.05] });
+    // paper with a light behind it, or nobody at home
+    if dice(seed, 3) < 0.45 {
+        k.paint(CLOTH, PAPER);
+        shine(k, v3((a + b) * 0.5, (c + d) * 0.5, 0.35), 0.4);
+    } else {
+        k.paint(Mat::Plank, [0.075, 0.06, 0.05]);
+    }
     k.block(v3(a - 0.02, c - 0.02, z - 0.05), v3(b + 0.02, d + 0.02, z), 0.0);
     k.paint(Mat::Wood, wood);
     for (lo, hi) in [((a, c), (a + 0.09, d)), ((b - 0.09, c), (b, d)), ((a + 0.09, d - 0.09), (b - 0.09, d)), ((a + 0.09, c), (b - 0.09, c + 0.09))] {
@@ -196,15 +202,87 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// Cloth and paper that shine when lanterns are lit: no blue in them.
+const LIT: [f32; 3] = [0.58, 0.07, 0.0];
+const PAPER: [f32; 3] = [0.46, 0.40, 0.0];
+
+/// A light here, as strong as the one of a lantern 0.2 m across its half.
+fn shine(k: &mut Kit, p: Vec3, much: f32) {
+    let p = k.at.transform_point3(p);
+    k.lamps.push((p, much));
+}
+
+/// The body of a lantern: seen from any distance, nothing to hit.
+fn globe(k: &mut Kit, c: Vec3, r: f32) {
+    let was = (k.solid, k.foot);
+    (k.solid, k.foot) = (false, -999.0);
+    k.paint(CLOTH, LIT);
+    k.lathe(c, Vec3::Y, &[(0.0, 0.0), (r * 0.5, 0.02), (r * 0.92, r * 0.4), (r, r * 0.8), (r * 0.92, r * 1.2), (r * 0.5, r * 1.6), (0.0, r * 1.62)], 10);
+    (k.solid, k.foot) = was;
+}
+
+/// Pole of bamboo, its foot at 0, with an arm along x that holds a lantern.
+pub fn lamp_pole(k: &mut Kit, h: f32, seed: i32) {
+    k.paint(Mat::Wood, tone([0.40, 0.33, 0.20], 0.85 + 0.3 * dice(seed, 1)));
+    let lean = 0.05 * (dice(seed, 2) - 0.5);
+    k.cone(v3(0.0, -0.45, 0.0), v3(lean, h, 0.0), 0.055, 0.04, 8, true);
+    k.fine(1, |k| {
+        k.bar(v3(lean - 0.12, h - 0.10, 0.0), v3(lean + 0.62, h + 0.03, 0.0), 0.035, 0.035);
+        k.bar(v3(lean + 0.01, h - 0.42, 0.0), v3(lean + 0.38, h - 0.02, 0.0), 0.022, 0.022);
+    });
+    lantern(k, v3(lean + 0.56, h, 0.0), 0.25);
+}
+
+/// Poles in a row with lanterns on a slack line between them; feet as given.
+pub fn lamp_line(k: &mut Kit, feet: &[Vec3], h: f32, r: f32, seed: i32) {
+    for (i, p) in feet.iter().enumerate() {
+        k.paint(Mat::Wood, tone([0.40, 0.33, 0.20], 0.85 + 0.3 * dice(seed + i as i32, 1)));
+        k.foot = p.y;
+        k.cone(*p - Vec3::Y * 0.02, *p + Vec3::Y * (h + 0.1), 0.055, 0.04, 8, true);
+    }
+    for w in feet.windows(2) {
+        let (a, b) = (w[0] + Vec3::Y * h, w[1] + Vec3::Y * h);
+        let long = a.distance(b);
+        let at = |t: f32| a.lerp(b, t) - Vec3::Y * long * 0.09 * 4.0 * t * (1.0 - t);
+        k.paint(Mat::Metal, [0.10, 0.08, 0.07]);
+        k.fine(1, |k| for i in 0..8 {
+            k.cone(at(i as f32 / 8.0), at((i + 1) as f32 / 8.0), 0.007, 0.007, 3, false);
+        });
+        let n = (long / 1.9).round().max(1.0) as usize;
+        for i in 0..n {
+            lantern(k, at((i as f32 + 0.5) / n as f32), r);
+        }
+    }
+}
+
+/// Lantern of paper set out on the water, on a leaf.
+pub fn afloat(k: &mut Kit, seed: i32) {
+    k.foot = -999.0;
+    let r = 0.15 + 0.06 * dice(seed, 1);
+    k.solid = false;
+    k.paint(Mat::Wood, [0.10, 0.17, 0.07]);
+    k.lathe(v3(0.0, -0.06, 0.0), Vec3::Y, &[(0.0, 0.0), (r * 1.9, 0.0), (r * 2.1, 0.09), (0.0, 0.085)], 10);
+    // petals around a light
+    for (i, a) in ring(6, r * 1.15).into_iter().enumerate() {
+        k.paint(CLOTH, if i % 2 == 0 { LIT } else { PAPER });
+        let p = v3(a.x, 0.02, a.y);
+        k.cone(p, p * 1.22 + Vec3::Y * r * 1.5, r * 0.42, 0.012, 4, true);
+    }
+    k.paint(CLOTH, PAPER);
+    k.cone(v3(0.0, 0.02, 0.0), v3(0.0, r * 1.7, 0.0), r * 0.55, r * 0.42, 6, true);
+    k.solid = true;
+    shine(k, v3(0.0, 0.35, 0.0), 0.45);
+}
+
 /// A lantern of red cloth hung up at `p`.
 pub fn lantern(k: &mut Kit, p: Vec3, r: f32) {
+    globe(k, p - Vec3::Y * r * 2.45, r);
+    shine(k, p - Vec3::Y * r * 1.6, r / 0.2);
     k.fine(1, |k| {
         k.paint(Mat::Metal, [0.12, 0.10, 0.08]);
         k.cone(p, p - Vec3::Y * r * 0.9, 0.008, 0.008, 4, false);
         let c = p - Vec3::Y * r * 2.45;
         k.foot = -999.0;
-        k.paint(CLOTH, [0.58, 0.07, 0.04]);
-        k.lathe(c, Vec3::Y, &[(0.0, 0.0), (r * 0.5, 0.02), (r * 0.92, r * 0.4), (r, r * 0.8), (r * 0.92, r * 1.2), (r * 0.5, r * 1.6), (0.0, r * 1.62)], 12);
         k.paint(Mat::Metal, [0.62, 0.46, 0.16]);
         for y in [-0.05, r * 1.57] {
             k.lathe(c + Vec3::Y * y, Vec3::Y, &[(0.0, 0.0), (r * 0.52, 0.0), (r * 0.52, 0.08), (0.0, 0.08)], 10);
@@ -359,7 +437,7 @@ pub fn home(k: &mut Kit, h: &Home) {
     if h.kind != 2 {
         let m = if h.kind == 1 { 3 } else { 2 };
         for i in 0..m {
-            if d(60 + i) < 0.62 {
+            if d(60 + i) < 0.85 {
                 // (under the small roof, or under the eaves)
                 let y = if h.floors > 1 { low - 0.12 } else { eaves - 0.42 };
                 k.paint(Mat::Wood, wood);
@@ -554,6 +632,12 @@ pub fn street_gate(k: &mut Kit) {
         k.within(by(s * 4.55, 0.0, 0.0), |k| small_roof(k, 1.95, 1.05, 4.88));
     }
     small_roof(k, 3.9, 1.35, 6.86);
+    for x in [-2.35, 2.35] {
+        lantern(k, v3(x, 4.95, 0.0), 0.3);
+    }
+    for x in [-4.55, 4.55] {
+        lantern(k, v3(x, 3.35, 0.0), 0.24);
+    }
 }
 
 /// Four slopes with raised corners over a beam at y.
@@ -605,6 +689,9 @@ pub fn pavilion(k: &mut Kit, n: usize, r: f32, h: f32, low: f32, open: &[usize],
             }
         });
         arms(k, up(a, h), a.normalize(), tone(TIMBER, 1.2));
+        if two || i % 2 == 0 {
+            lantern(k, up(a.lerp(b, 0.5), h - 0.36), 0.24);
+        }
         if !open.contains(&i) {
             k.paint(Mat::Plank, tone(TIMBER, 1.3));
             let (q, t) = (a.lerp(b, 0.05) * 0.965, a.lerp(b, 0.95) * 0.965);
@@ -695,6 +782,13 @@ pub fn pagoda(k: &mut Kit, low: f32) {
             k.paint(Mat::Plank, tone(TIMBER, 1.25));
             prism(k, &ring(8, q + 1.0), y0 + h - 0.11, y0 + h);
             let p = ring(8, q + 0.92);
+            for (s, e) in ring(8, r0 + out - 0.25).into_iter().enumerate() {
+                if (s + i) % 2 == 0 {
+                    // (under the corner of the roof, it turns up there)
+                    k.fine(1, |k| k.bar(v3(e.x, y0 + h - 0.42, e.y), v3(e.x, y0 + h - 0.10, e.y), 0.02, 0.02));
+                    lantern(k, v3(e.x, y0 + h - 0.40, e.y), 0.26);
+                }
+            }
             for s in 0..8 {
                 balusters(k, v3(p[s].x, y0 + h, p[s].y), v3(p[(s + 1) % 8].x, y0 + h, p[(s + 1) % 8].y), 0.86, RED);
             }
@@ -1091,6 +1185,7 @@ pub fn booth(k: &mut Kit, seed: i32) {
     for (x, z) in [(-1.2f32, -0.25f32), (1.2, -0.25), (-1.2, 0.45), (1.2, 0.45)] {
         k.block(v3(x - 0.04, -0.15, z - 0.04), v3(x + 0.04, 0.70, z + 0.04), 0.0);
     }
+    lantern(k, v3(-1.32, 2.22, 0.93), 0.17);
     k.fine(1, |k| for i in 0..8 {
         // baskets with fruit and greens
         let p = v3(-1.0 + 0.66 * (i % 4) as f32, 0.76, -0.12 + 0.42 * (i / 4) as f32);
