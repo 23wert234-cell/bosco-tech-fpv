@@ -1,7 +1,6 @@
 # BOSCO TECH FPV
 
-A free drone-flying game for Linux, written in Rust. It is a fan-made remake
-of TRYP FPV: pick a map, sit on the start pad, and race through the glowing
+A free drone-flying game for Linux, written in Rust. Pick a map, sit on the start pad, and race through the glowing
 gates as fast as you can — or switch to freestyle and do tricks over maps
 modelled on real places. Fly with a keyboard, a gamepad, or an FPV radio.
 
