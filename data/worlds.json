@@ -462,13 +462,46 @@
   "challenge_targets": {}
  },
  {
-  "world": "IronMine",
+  "world": "RedLode",
   "races": [
-   "MineLoop"
+   "RedDustRun",
+   "HeadframeHustle",
+   "TrestleTangle",
+   "CageDrop"
   ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
+  "challenges": [
+   "OreRoad",
+   "BinRunner",
+   "WindersWindow",
+   "ChangeOfShift",
+   "CrusherCrawl",
+   "RakesAndRust",
+   "UpTheTower",
+   "LakesideLoop",
+   "ThreadTheTimber",
+   "ShovelShuffle",
+   "UnderTheWheels",
+   "NightShift"
+  ],
+  "spots": [
+   "Spots_RL_Headframe",
+   "Spots_RL_Heap",
+   "Spots_RL_Trestle"
+  ],
+  "challenge_targets": {
+   "OreRoad": 41,
+   "BinRunner": 44,
+   "WindersWindow": 52.5,
+   "ChangeOfShift": 46.5,
+   "CrusherCrawl": 57.5,
+   "RakesAndRust": 50.5,
+   "UpTheTower": 92.5,
+   "LakesideLoop": 117.5,
+   "ThreadTheTimber": 65,
+   "ShovelShuffle": 58.5,
+   "UnderTheWheels": 52.5,
+   "NightShift": 57.5
+  }
  },
  {
   "world": "ParisSeine",

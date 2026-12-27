@@ -17,6 +17,7 @@ bin=${BIN:-$root/target/release/bosco-tech-fpv}
 view() {
     case $1 in
     WadiTemple) echo "1 -36,22,8,-105,10,-58" ;;
+    RedLode) echo "1 =-62,62,-20,-140,42,-90" ;;
     RidgeShell) echo "1 =44,34,166,-50,14,56" ;;
     DryKiln) echo "1 =-32,34,46,40,14,-70" ;;
     OldForge) echo "1 =106,30,-20,40,1,-3" ;;
@@ -25,9 +26,8 @@ view() {
     Alizol) echo "1 110,40,-110,0,5,0" ;;
     PalosVerdes) echo "1 =-620,120,380,-250,50,-60" ;;
     ChinaRace) echo "0 70,30,-60,-40,3,30" ;;
-    IronMine) echo "1 -70,30,-70,0,8,10" ;;
     SpecialBeef) echo "0 110,40,-110,0,5,0" ;;
-    Fjordland) echo "1 -60,80,160,20,0,-80" ;;
+    Fjordland) echo "1 0,30,70,0,8,-60" ;;
     BlockWorld) echo "1 110,40,-110,0,5,0" ;;
     # with a = in front: map coordinates instead
     Landwasser) echo "1 =-95,98,95,12,78,-4" ;;

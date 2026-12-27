@@ -24,6 +24,7 @@ pub mod winter;
 pub mod cement;
 pub mod shell;
 pub mod iron;
+pub mod mine;
 
 use kit::{Kit, Mat, MATS};
 #[cfg(not(target_arch = "wasm32"))]
@@ -186,6 +187,17 @@ pub const SHELLS: Style = Style {
         (Mat::Metal, ("SOLID;METAL;VARY", "metal_c", "metal_n", [0.7, 0.37, 0.0, 1.0, 0.0, 0.8, 1.2, 0.0])),
     ],
     ..WORKS
+};
+
+/// A mine given up: red with dust, sheets gone to rust.
+pub const LODES: Style = Style {
+    swap: &[
+        STUCCO,
+        (Mat::Sheet, ("SOLID;RUSTY;WEAR 2.0", "sheet_c", "sheet_n", [0.42, 0.667, 0.7, 0.355, 0.12, 1.0, 0.4, 0.45])),
+        (Mat::Concrete, ("SOLID;WEAR 1.6", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 0.35, 0.9, 0.6, 1.3])),
+        (Mat::Metal, ("SOLID;METAL;VARY", "metal_c", "metal_n", [0.7, 0.37, 0.0, 1.0, 0.1, 0.8, 1.2, 0.0])),
+    ],
+    ..SHELLS
 };
 
 /// Deep winter: snow over all that lies open, ice, cleared roads.

@@ -383,6 +383,40 @@ site, so part of the woods one sees from afar has rules of its own.
 - It took the place of an older map under the same name and number. Records and
   ghosts of the two are kept apart.
 
+## IronMine
+
+![IronMine](worlds/ironmine.jpg)
+
+1 x 1 km above the lake that filled an open iron pit, with the works of a mine that
+was given up. Only the ground is real: the edge of a flooded pit on an iron range
+in northern Minnesota; the game does not say which it is, and no such works stood
+there. It is mineral land of the state, not a park; no drone ban and no special
+airspace lie over it.
+
+- From data (USGS, public domain): relief (3DEP, 1 m), colour of the ground and
+  where the woods stand (NAIP, 0.6 m); `tools/look_fetch_us.py`, `tools/look_land.py`.
+  Copernicus GLO-30 further off. Changed: bare soil is redder than in the picture,
+  steep slopes show beds of ore and clay, and rain has cut gullies where water
+  gathers on the relief (`tools/look_rust.py`).
+- Made up: all that was built (`src/look/mine.rs`, `src/places/lode.rs`): a headframe
+  of 41 m with its ropes, the winder house with its drum, a crusher house on
+  pillars, a heap of ore over the tunnel it was drawn from, bins over a railway, a
+  thickener with its rakes, the changing house, a trestle of timber that runs out
+  over the edge, a rope shovel and its lorry. There are no names on it.
+- Measured like the real thing: frames of the trestle every 7.6 m, storeys of
+  6.4 m, wheels of 4.6 m, a tank 26 m across, tubs and rails to fit each other.
+- What time did: rust and red dust on all of it, puddles in the ruts, sleepers and
+  rails of wood that are missing, panes that are broken, birches, firs and scrub.
+- Simplified: nothing turns or moves; the ropes of the shovel hang still.
+- Courses: 16, through the tunnel (Red Dust Run, Ore Road), the winder house
+  (Headframe Hustle, Winders Window), the changing house (Change Of Shift), below the
+  tower (Under The Wheels) and round it (Up The Tower, Cage Drop), below the bins
+  (Bin Runner) and the crusher (Crusher Crawl), and between the frames of the trestle
+  (Trestle Tangle, Thread The Timber).
+  The demo pilot flies them all in the test `new_maps_can_be_flown`.
+- It took the place of an older map under the same name and number. Records and
+  ghosts of the two are kept apart.
+
 ## OderTwins: Vogelsang power station, Germany
 
 ![OderTwins](worlds/odertwins.jpg)
@@ -648,9 +682,9 @@ used; the names of the places come from public news of the game they were in.
 | BD TOPO, IGN | houses and waters of Paris; houses, streets, bridges and rails of San Carlo | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | BD ORTHO, IGN | colour of the ground of San Carlo and Forges | Licence Ouverte / Etalab 2.0 | IGN – BD ORTHO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley, Alpine Ride, Stadium, San Carlo, Desert Lost Temple, Winter Mood, Forges, CementFactory and MegaBando | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
-| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees, poles and the corner shop of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs; relief of Desert Lost Temple, CementFactory and MegaBando | public domain | Data courtesy of the U.S. Geological Survey |
-| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs; colour of the ground of Desert Lost Temple, CementFactory and MegaBando, trees of the latter two | public domain | Data courtesy of the U.S. Geological Survey; USDA |
+| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley, Alpine Ride, Stadium, San Carlo, Desert Lost Temple, Winter Mood, Forges, CementFactory, MegaBando and IronMine | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees, poles and the corner shop of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs; relief of Desert Lost Temple, CementFactory, MegaBando and IronMine | public domain | Data courtesy of the U.S. Geological Survey |
+| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs; colour of the ground of Desert Lost Temple, CementFactory, MegaBando and IronMine, trees of the latter three | public domain | Data courtesy of the U.S. Geological Survey; USDA |
 | TIGER/Line, U.S. Census Bureau | course of the streets of Santa Monica and Palos Verdes Cliffs | public domain | U.S. Census Bureau, TIGER/Line |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 

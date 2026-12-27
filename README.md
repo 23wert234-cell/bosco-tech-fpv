@@ -707,7 +707,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   lists every `Maps/<World>/` entry in all 51 paks; the persistent umaps hold
   each world's real static-mesh name table (AlpineRide alone names 545 SMs).
   Twelve worlds now place landmark kits built from those names - Alizol tank
-  yard + warehouse, IronMine headframe + pit rim, ChinaRace arch bridge.
+  yard + warehouse, ChinaRace arch bridge.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
   alpha-blended billboards at altitude that drift with the WIND preset
   direction, wrap around the camera (parallax) and fade out between the
@@ -1373,7 +1373,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | world | tile (m) | texels/m | texture shows |
   |---|---|---|---|
   | ChinaRace | 4 | 128 | fine gravel / terrazzo |
-  | IronMine | 5 | 102 | cobbles, river stones, rubble |
   | DriftYard | 8 | 64 | asphalt, concrete slabs |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
   | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |
@@ -1852,18 +1851,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Frame time in AlpineRide, race start to frame 600 on the headless box: 32.5 / 34.4 s against main's 29.8 / 32.3 s, about +7 %.
 - Tests: mixed ages in the scatter, no monocultures, sparse snags, several silhouettes per species, layered canopies, parts inside the collider height. The WinterMood pine-only assertion became "pine-dominated".
 
-## Round 74: IronMine gets its own identity (#217, 2 of 9)
-
-- Palette: iron-oxide country, with a pale overcast sky, red ochre spoil ground, dark hematite rock and a dusty red haze of its own.
-- Landmarks:
-  - A 36 m braced lattice headframe in oxide red, with cross braces every 6 m, a raking back-leg, a sheave deck with two wheels, and a brick winder house beside it.
-  - An ore bin on stilts, fed by a stepped conveyor gantry climbing from the pit.
-  - Three stepped red spoil tips.
-- Course-side dressing every 90 m on alternating sides, outside the keep-clear band: ore tubs on rail spurs, ore piles beside lamp-topped pit props, and timber drift sets.
-- Mood: slow red ore dust drifts downwind through the weather hook.
-- Before/after shots are in `docs/worlds/ironmine_*`. Race start to frame 400 took 21.0 s, against 21.1 s on main.
-- Test: the palette is unique among the nine worlds, the headframe legs and spoil tips are present, and the race line stays clear.
-
 ## Round 75: spectate your best run (#44)
 
 - S on the results card replays the saved best ghost under a free camera: orbit by default (arrows steer yaw and elevation, C swaps to a chase cam trailing the ghost), ESC or a click bails back to the menu.
@@ -1972,8 +1959,8 @@ by the VTX pass on llvmpipe, not render faults.
 
 ## Round 83: #217 shot pairs completed for the last five worlds
 
-The #217 revamp had before/after pairs in `docs/worlds/` for
-IronMine only of the maps still here. QuarryValley, AlpineRide,
+The #217 revamp had before/after pairs in `docs/worlds/`
+for maps that were made anew since. QuarryValley, AlpineRide,
 WinterMood, Rudersdorf and Fjordland now have the same treatment: the
 "before" build is `658f1f4~1` (before the all-worlds dressing upgrade),
 the "after" build is current main, and both states of a pair share one
