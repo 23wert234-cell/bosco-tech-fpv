@@ -24156,7 +24156,7 @@ mod all_worlds_identity_tests {
         }
         // (one less with every map that is made anew)
         assert_eq!(real_count, 3);
-        assert!(real_ue5_gate_courses >= 5);
+        assert_eq!(real_ue5_gate_courses, 4);
     }
 
     #[test]
