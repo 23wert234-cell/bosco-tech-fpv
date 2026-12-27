@@ -7,5 +7,15 @@
   "challenges": [],
   "spots": [],
   "challenge_targets": {}
+ },
+ {
+  "world": "ChinaRace",
+  "races": [
+   "Huiyang",
+   "WalkInThePark"
+  ],
+  "challenges": [],
+  "spots": [],
+  "challenge_targets": {}
  }
 ]

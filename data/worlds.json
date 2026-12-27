@@ -452,14 +452,46 @@
   "challenge_targets": {}
  },
  {
-  "world": "ChinaRace",
+  "world": "KarstTown",
   "races": [
-   "Huiyang",
-   "WalkInThePark"
+   "LanternLane",
+   "LakeAndMoons",
+   "UnderTheArches",
+   "PagodaSpiral"
   ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
+  "challenges": [
+   "ThreeMoons",
+   "GalleryGallop",
+   "ThroughThePagoda",
+   "ThreeArches",
+   "ArcadeDash",
+   "HallOfRedPosts",
+   "PaddyPatrol",
+   "PavilionPrivate",
+   "OverAndUnder",
+   "BackLaneBlues",
+   "GardenVisit",
+   "CloseOfMarket"
+  ],
+  "spots": [
+   "Spots_KT_Bridge",
+   "Spots_KT_Pagoda",
+   "Spots_KT_Garden"
+  ],
+  "challenge_targets": {
+   "ThreeMoons": 60,
+   "GalleryGallop": 60,
+   "ThroughThePagoda": 60,
+   "ThreeArches": 60,
+   "ArcadeDash": 60,
+   "HallOfRedPosts": 60,
+   "PaddyPatrol": 60,
+   "PavilionPrivate": 60,
+   "OverAndUnder": 60,
+   "BackLaneBlues": 60,
+   "GardenVisit": 60,
+   "CloseOfMarket": 60
+  }
  },
  {
   "world": "RedLode",

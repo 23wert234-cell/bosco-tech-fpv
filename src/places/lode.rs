@@ -711,7 +711,7 @@ pub fn routes(g: &dyn Fn(f32, f32) -> f32) -> (Vec<super::route::Route>, f32, Op
     let shaft = [p(0.0, -44.0, 4.4), p(0.0, -26.0, 3.0), p(0.0, -18.0, 3.0), p(0.0, -2.0, 4.0), p(0.0, 14.0, 4.6)];
     let cross = [p(22.0, -22.0, 4.2), p(4.0, -22.0, 3.0), p(-4.0, -22.0, 3.0), p(-11.5, -25.5, 4.2), p(-18.0, -37.0, 4.6)];
     // between the frames of the trestle: below its second and third storey
-    let (jx, jz, _, jy) = JETTY;
+    let (jx, jz, ..) = JETTY;
     let bay = |i: f32| jz + h::SPAN * (i + 0.5);
     let under = |i: f32, y: f32, e: f32| [a(jx - 20.0 * e, bay(i), y), a(jx, bay(i), y), a(jx + 20.0 * e, bay(i), y)];
     let ring = |c: Vec2, r: f32, from: f32, n: usize, y0: f32, y1: f32| (0..=n).map(|i| { let t = from + FRAC_PI_2 * i as f32; a(c.x + r * t.cos(), c.y + r * t.sin(), mix(y0, y1, i as f32 / n as f32)) }).collect::<Vec<_>>();

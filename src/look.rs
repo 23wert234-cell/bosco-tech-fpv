@@ -24,6 +24,7 @@ pub mod winter;
 pub mod cement;
 pub mod shell;
 pub mod iron;
+pub mod lotus;
 pub mod mine;
 
 use kit::{Kit, Mat, MATS};
@@ -198,6 +199,24 @@ pub const LODES: Style = Style {
         (Mat::Metal, ("SOLID;METAL;VARY", "metal_c", "metal_n", [0.7, 0.37, 0.0, 1.0, 0.1, 0.8, 1.2, 0.0])),
     ],
     ..SHELLS
+};
+
+/// A town in a green country: plaster under grey tiles, cut stone, slabs in
+/// the streets.
+pub const KARSTS: Style = Style {
+    pairs: [("grass", 0.45, 0.193), ("gravel", 0.62, 0.0584), ("blocks", 0.42, 0.318), ("rock", 0.0, 0.150)],
+    plants: "plants_alp",
+    swap: &[
+        STUCCO,
+        (Mat::Shingle, ("SOLID;MOSS;WEAR 11.0", "slate_c", "tiles_n", [0.40, 0.50, 0.0, 1.0, 0.0, 1.8, 0.4, 0.8])),
+        (Mat::Stone, ("SOLID;VARY;WEAR 1.0", "blocks_c", "blocks_n", [0.42, 0.587, 0.6, 0.72, 0.35, 1.6, 0.4, 1.0])),
+        // cloth
+        (Mat::Rubber, ("SOLID", "sand_c", "sand_n", [1.3, 0.35, 0.0, 1.0, 0.0, 0.10, 0.3, 0.0])),
+    ],
+    mats: &[Mat::Metal, Mat::Rubber, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
+    blades: true,
+    wild: true,
+    ..YARD
 };
 
 /// Deep winter: snow over all that lies open, ice, cleared roads.
