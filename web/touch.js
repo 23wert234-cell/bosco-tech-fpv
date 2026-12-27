@@ -476,9 +476,14 @@ function draw_cal() {
 
 /** Screens with a few buttons over the picture. */
 const SHEETS = {
-    pause: p => h("div.sheet", null, h("h1", null, "Paused"),
-        key_btn("Resume", "Escape", ".main"), !p.mp && key_btn("Restart", "KeyR"), key_btn("Options", "KeyO"),
-        btn("Touch sticks", touch_settings), btn("Bluetooth controller", pad_help), key_btn("Quit to menu", "KeyQ")),
+    pause: p => {
+        const votes = p.vote && h("div.votes");
+        if (votes) show_votes(votes, p.vote);
+        return h("div.sheet", null, h("h1", null, p.live ? "Pause" : "Paused"), p.live && h("p.goes_on", null, "THE GAME GOES ON"),
+            key_btn("Resume", "Escape", ".main"), !p.mp && key_btn("Restart", "KeyR"), key_btn("Options", "KeyO"),
+            btn("Touch sticks", touch_settings), btn("Bluetooth controller", pad_help), key_btn(p.live ? "Leave" : "Quit to menu", "KeyQ"),
+            votes && h("h2", null, p.vote.title || "Vote for the next map"), votes);
+    },
     done: p => h("div.strip", null, p.go && key_btn(p.mp ? "Back to the servers" : "Fly again", "Enter", ".main"), p.ghost && key_btn("Watch the best run", "KeyS"), key_btn("Menu", "KeyQ")),
     spec: () => {
         const turn = (t, k) => { const e = h("button", { type: "button" }, t); e.onpointerdown = ev => { e.setPointerCapture(ev.pointerId); hold(k, true); }; e.onpointerup = e.onpointercancel = () => hold(k, false); return e; };
@@ -491,8 +496,9 @@ const SHEETS = {
     osd: p => h("div", null, forward_mouse(h("div.drag")), h("div.sheet.osd", null, h("p", null, "Drag a display to its place."), h("div.bar", null, key_btn(`${p.on ? "Hide" : "Show"} ${p.name}`, "Space"), key_btn("Reset all", "KeyR"), key_btn("Done", "Escape", ".main")))),
 };
 function draw_sheet() {
-    const list = scr.s === "fly" && scr.list, key = list ? "list" + JSON.stringify([list.solo, list.chat, !!scr.vote, scr.vote && scr.vote.title]) : JSON.stringify(scr);
+    const list = scr.s === "fly" && scr.list, key = list ? "list" + JSON.stringify([list.solo, list.chat, !!scr.vote, scr.vote && scr.vote.title]) : JSON.stringify(scr, (k, v) => scr.s === "pause" && (k === "n" || k === "mine" || k === "needed") ? undefined : v);
     if (page_key === key) {
+        if (scr.s === "pause" && scr.vote) show_votes(ui.querySelector(".votes"), scr.vote);
         // the pings change all the time
         if (list) {
             ui.querySelector(".server").replaceWith(server_card(list));

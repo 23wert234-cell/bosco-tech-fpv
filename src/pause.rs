@@ -1,0 +1,131 @@
+//! The pause screen on a server. It lies over the flight and stops nothing:
+//! aircraft, clock, damage and the others go on behind it. Alone the game
+//! really stands still, that is `paused` in main.rs.
+use macroquad::prelude::*;
+
+/// Under the title, so that nobody takes it for a real pause.
+pub const GOES_ON: &str = "THE GAME GOES ON";
+
+/// `paused` (everything stands) and `open` (only this screen lies over the
+/// flight), as they may be with or without a server. A server waits for nobody,
+/// and whoever loses it with the screen open finds the game paused.
+pub fn settle(paused: bool, open: bool, online: bool) -> (bool, bool) {
+    if online { (false, paused || open) } else { (paused || open, false) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    Resume,
+    Options,
+    Leave,
+    Vote(usize),
+}
+
+pub const ROWS: [(Hit, &str); 3] = [(Hit::Resume, "RESUME  [ESC]"), (Hit::Options, "OPTIONS  [O]"), (Hit::Leave, "LEAVE  [Q]")];
+
+/// Where everything is, for `votes` things to vote for.
+pub struct Place {
+    pub top: f32,
+    pub rows: [Rect; 3],
+    pub votes: Vec<Rect>,
+}
+
+pub fn place(sw: f32, sh: f32, votes: usize) -> Place {
+    let (w, h, gap) = (260.0, 42.0, 10.0);
+    let pw = (sw - 32.0).min(if votes > 3 { 900.0 } else { 620.0 });
+    let pics: Vec<Rect> = (0..votes).map(|i| crate::maps::vote_rect(i, votes, (sw - pw) * 0.5, 0.0, pw)).collect();
+    let vote_h = pics.first().map_or(0.0, |r| r.h + 62.0);
+    let head = 92.0;
+    let top = ((sh - head - 3.0 * (h + gap) - vote_h) * 0.5).max(4.0);
+    let rows = std::array::from_fn(|i| Rect::new((sw - w) * 0.5, top + head + i as f32 * (h + gap), w, h));
+    let y = top + head + 3.0 * (h + gap) + 38.0;
+    Place { top, rows, votes: pics.into_iter().map(|r| Rect { y, ..r }).collect() }
+}
+
+impl Place {
+    pub fn at(&self, p: Vec2) -> Option<Hit> {
+        let row = self.rows.iter().position(|r| r.contains(p)).map(|i| ROWS[i].0);
+        row.or_else(|| self.votes.iter().position(|r| r.contains(p)).map(Hit::Vote))
+    }
+}
+
+/// How many things there are to vote for in what `NetClient::vote_for_page` says.
+pub fn ballots(vote: &Option<serde_json::Value>) -> usize {
+    vote.as_ref().and_then(|v| v["maps"].as_array()).map_or(0, Vec::len)
+}
+
+pub fn draw(vote: &Option<serde_json::Value>) {
+    let (sw, sh) = (screen_width(), screen_height());
+    let mouse = Vec2::from(mouse_position());
+    let mid = |t: &str, y: f32, size: f32, col: Color| {
+        draw_text(t, (sw - measure_text(t, None, size as u16, 1.0).width) * 0.5, y, size, col);
+    };
+    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.55));
+    let p = place(sw, sh, ballots(vote));
+    // (nothing of the flight between the words)
+    draw_rectangle((sw - 320.0) * 0.5, p.top - 2.0, 320.0, p.rows[2].bottom() - p.top + 12.0, Color::new(0.03, 0.04, 0.06, 0.82));
+    mid("PAUSE", p.top + 44.0, 56.0, WHITE);
+    mid(GOES_ON, p.top + 74.0, 24.0, Color::new(1.0, 0.72, 0.25, 1.0));
+    for (r, (_, t)) in p.rows.iter().zip(ROWS) {
+        let blue = |a| Color::new(0.4, 0.9, 1.0, a);
+        draw_rectangle(r.x, r.y, r.w, r.h, blue(if r.contains(mouse) { 0.34 } else { 0.18 }));
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, blue(0.9));
+        mid(t, r.y + 28.0, 24.0, WHITE);
+    }
+    let Some(v) = vote.as_ref().filter(|_| !p.votes.is_empty()) else { return };
+    let (maps, needed) = (v["maps"].as_array().unwrap(), v["needed"].as_u64().unwrap_or(0));
+    let first = p.votes[0];
+    let pw = (sw - 32.0).min(if maps.len() > 3 { 900.0 } else { 620.0 });
+    mid(&format!("{}  -  PRESS [1] TO [{}]", v["title"].as_str().unwrap_or("Vote for the next map").to_uppercase(), maps.len()), first.y - 12.0, 18.0, WHITE);
+    let names: Vec<&str> = maps.iter().map(|m| m["map"].as_str().unwrap_or("")).collect();
+    let mine = maps.iter().position(|m| m["mine"] == true);
+    crate::maps::draw_vote(&names, mine, (sw - pw) * 0.5, first.y, pw);
+    for (r, m) in p.votes.iter().zip(maps) {
+        let n = &m["n"];
+        let mut t = format!("{}  {n}{}", m["t"].as_str().unwrap_or(""), if needed > 0 { format!("/{needed}") } else { String::new() });
+        let mut size = 16.0;
+        while measure_text(&t, None, size as u16, 1.0).width > r.w && size > 11.0 {
+            size -= 1.0;
+        }
+        while measure_text(&t, None, size as u16, 1.0).width > r.w && !t.is_empty() {
+            t.pop();
+        }
+        draw_text(&t, r.x, r.y + r.h + 17.0, size, WHITE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_waits_for_nobody() {
+        // alone the pause is one, on a server only the screen
+        assert_eq!(settle(true, false, false), (true, false));
+        assert_eq!(settle(true, false, true), (false, true));
+        assert_eq!(settle(false, true, true), (false, true));
+        // the server is gone, or left through the menu
+        assert_eq!(settle(false, true, false), (true, false));
+        for online in [false, true] {
+            assert_eq!(settle(false, false, online), (false, false));
+        }
+    }
+
+    #[test]
+    fn everything_on_the_screen_can_be_seen_and_hit() {
+        for (sw, sh) in [(1280.0, 720.0), (1920.0, 1080.0), (800.0, 480.0), (640.0, 480.0)] {
+            for n in [0, 3, 5] {
+                let p = place(sw, sh, n);
+                let all: Vec<Rect> = p.rows.iter().chain(&p.votes).copied().collect();
+                assert_eq!(all.len(), 3 + n);
+                for (i, r) in all.iter().enumerate() {
+                    assert!(r.x >= 0.0 && r.right() <= sw && r.y >= p.top + 80.0 && r.bottom() + 17.0 <= sh, "{sw}x{sh}, {n}: {r:?}");
+                    let hit = p.at(r.center());
+                    assert_eq!(hit, Some(if i < 3 { ROWS[i].0 } else { Hit::Vote(i - 3) }));
+                    assert!(all[..i].iter().all(|o| !o.overlaps(r)));
+                }
+                assert_eq!(p.at(vec2(1.0, 1.0)), None);
+            }
+        }
+    }
+}
