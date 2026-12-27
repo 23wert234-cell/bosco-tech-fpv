@@ -114,7 +114,7 @@ fn wrap_by(s: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
 /// it, 1 at 1280x720.
 pub fn frame(h: f32) -> (Rect, f32) {
     let (cw, ch) = (screen_width(), screen_height());
-    let s = (cw / 1280.0).min(ch / 720.0).clamp(0.8, 2.5);
+    let s = (cw / 1280.0).min(ch / 720.0).clamp(0.8, 1.5);
     let (w, h) = ((760.0 * s).min(cw - 16.0), (h * s).min(ch - 48.0));
     let y = ((ch - h) / 2.0).max(298.0).min(ch - h - 40.0).max(4.0);
     (Rect::new(((cw - w) / 2.0).round(), y.round(), w, h), s)

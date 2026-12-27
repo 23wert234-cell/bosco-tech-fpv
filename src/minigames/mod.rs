@@ -464,7 +464,8 @@ impl MiniGames {
 
     /// Returns the place it takes.
     fn scoreboard(&self, mp: &NetClient, game: u8) -> Rect {
-        let mut y = 152.0;
+        let top = crate::scale::list_top();
+        let mut y = top;
         // over the buttons of a phone there is less room
         let shown = if touch::sticks() { 3 } else { 6 };
         hud_text(NAMES[game as usize], 16.0, y, 20.0, GREEN);
@@ -490,7 +491,7 @@ impl MiniGames {
             hud_text(&format!("VOTE: {}  {n}/{need}{}", NAMES[g], if touch::on() { "  ·  LIST".into() } else { format!("  ·  [TAB] + [{}]", g + 1) }), 16.0, y, 15.0, AMBER);
         }
         // with the line of the server above it
-        Rect::new(10.0, 108.0, 345.0, y - 100.0)
+        Rect::new(10.0, top - 44.0, 345.0, y - top + 52.0)
     }
 }
 
@@ -541,10 +542,11 @@ impl Room {
     fn new(w: f32, h: f32, mut taken: Vec<Rect>, scores: Rect, disarmed: bool) -> Room {
         taken.push(scores);
         // the compass
-        taken.push(Rect::new(w * 0.5 - 210.0, 0.0, 420.0, 34.0));
+        let k = crate::scale::osd_to_ui(1.0);
+        taken.push(Rect::new(w * 0.5 - 210.0 * k, 0.0, 420.0 * k, 34.0 * k));
         // how to arm
         if disarmed {
-            taken.push(Rect::new(w * 0.5 - 220.0, h * 0.29 - 24.0, 440.0, 32.0));
+            taken.push(Rect::new(w * 0.5 - 220.0 * k, h * 0.29 - 24.0 * k, 440.0 * k, 32.0 * k));
         }
         Room { w, h, taken }
     }
@@ -558,7 +560,7 @@ impl Room {
             let high = sizes.iter().sum::<f32>() * 1.12 + 6.0;
             let mut y = top;
             // DISARMED stands at 0.42
-            while y + high < self.h * 0.42 - 30.0 {
+            while y + high < self.h * 0.42 - crate::scale::osd_to_ui(30.0) {
                 let r = Rect::new((self.w - w) * 0.5, y, w, high);
                 if !self.taken.iter().any(|t| t.overlaps(&r)) {
                     self.taken.push(r);

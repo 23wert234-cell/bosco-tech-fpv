@@ -108,6 +108,13 @@ impl GlCache {
         self.bind_texture(slot_index, self.stored_target, self.stored_texture);
     }
 
+    /// Deleting a texture unbinds it.
+    pub fn forget_texture(&mut self, texture: GLuint) {
+        for t in self.textures.iter_mut().filter(|t| t.texture == texture) {
+            *t = CachedTexture { target: 0, texture: 0 };
+        }
+    }
+
     pub fn clear_buffer_bindings(&mut self) {
         self.bind_buffer(GL_ARRAY_BUFFER, 0, None);
         self.vertex_buffer = 0;

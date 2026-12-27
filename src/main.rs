@@ -58,6 +58,7 @@ mod places;
 mod pointer;
 mod pvp;
 mod saves;
+mod scale;
 mod sentry;
 mod touch;
 #[cfg(not(target_arch = "wasm32"))]
@@ -121,7 +122,7 @@ fn turn_class(class: usize, dir: i32, light: Option<DroneBuild>) -> usize {
     let at = CLASS_ORDER.iter().position(|&c| c == class).unwrap_or(0);
     (1..=n as i32)
         .map(|k| CLASS_ORDER[(at as i32 + dir * k).rem_euclid(n as i32) as usize])
-        .find(|&c| light.is_none_or(|b| under_250(c, b)))
+        .find(|&c| light.is_none_or(|b| under_250(c, b.moved(class, c))))
         .unwrap_or(class)
 }
 
@@ -250,7 +251,16 @@ struct DroneBuild {
     motor_kv: usize,
     #[serde(default = "default_one")]
     batt_spec: usize,
+    /// The 3" MICRO has a camera choice of its own, as the action cam alone
+    /// takes it over 250 g: with it in hand that of the others, else its own.
+    /// Not there before it was first turned to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    other_cam: Option<usize>,
 }
+
+const MICRO: usize = 4;
+/// place of CLEAN FPV in CAM_MOUNT_NAMES
+const NO_CAM: usize = 2;
 
 fn default_one() -> usize { 1 }
 
@@ -266,6 +276,7 @@ impl Default for DroneBuild {
             cam_mount: 0,
             motor_kv: 1,
             batt_spec: 1,
+            other_cam: None,
         }
     }
 }
@@ -282,7 +293,17 @@ impl DroneBuild {
             cam_mount: self.cam_mount.min(CAM_MOUNT_NAMES.len() - 1),
             motor_kv: self.motor_kv.min(MOTOR_KV_NAMES.len() - 1),
             batt_spec: self.batt_spec.min(BATT_SPEC_NAMES.len() - 1),
+            other_cam: self.other_cam.map(|c| c.min(CAM_MOUNT_NAMES.len() - 1)),
         }
+    }
+
+    /// The same parts when another aircraft is taken in hand.
+    fn moved(self, from: usize, to: usize) -> Self {
+        if (from == MICRO) == (to == MICRO) {
+            return self;
+        }
+        let first = if to == MICRO { NO_CAM } else { self.cam_mount };
+        Self { cam_mount: self.other_cam.unwrap_or(first), other_cam: Some(self.cam_mount), ..self }
     }
 }
 
@@ -1466,6 +1487,9 @@ fn osd_goggle_glyph(x: f32, y_top: f32, col: Color) {
 
 /// menu row pitch: 9 rows from y 330 end above the hint line at 720 px
 const MENU_ROW_H: f32 = 38.0;
+/// rows of HUD SETTINGS
+const UI_SIZE: usize = 6;
+const OSD_SIZE: usize = 7;
 
 /// keep the selected row on screen in long submenu lists
 fn menu_window(sel: usize, len: usize) -> usize {
@@ -2686,6 +2710,14 @@ struct Opts {
     /// custom drone airframe, motor, prop, battery, cam, and LED configuration
     #[serde(default)]
     drone_build: DroneBuild,
+    /// UI SIZE and OSD SIZE in percent, 0 is AUTO (scale.rs)
+    #[serde(default)]
+    ui_size: u16,
+    #[serde(default)]
+    osd_size: u16,
+    /// the hint about them was shown
+    #[serde(default)]
+    size_hint: bool,
     /// the garage lists only what weighs less than 250 g
     #[serde(default)]
     only_light: bool,
@@ -3043,6 +3075,9 @@ fn opts_defaults() -> Opts {
         drone_class: default_drone_class(),
         drone_build: DroneBuild::default(),
         only_light: false,
+        ui_size: 0,
+        osd_size: 0,
+        size_hint: false,
         osd_mode: 0,
         version: OPTIONS_VERSION,
         keys: key_binds_defaults(),
@@ -3129,6 +3164,58 @@ fn osd_widget_box(idx: usize, sw: f32, sh: f32, l: &OsdLayout) -> (f32, f32, f32
     let x = (nx * sw).clamp(8.0, (sw - w - 8.0).max(8.0));
     let y = (ny * sh).clamp(28.0, (sh - 12.0).max(28.0));
     (x, y, w, h)
+}
+
+/// The rows of the elements that are shown, with their letters' height.
+fn osd_boxes(l: &OsdLayout, sw: f32, sh: f32) -> impl Iterator<Item = Rect> + '_ {
+    (0..10).filter(|&i| l.on[i]).map(move |i| osd_widget_box(i, sw, sh, l)).map(|(x, y, w, h)| Rect::new(x - 4.0, y - 24.0, w + 8.0, h))
+}
+
+/// The same without the air above and below the letters.
+fn osd_letters(l: &OsdLayout, sw: f32, sh: f32) -> impl Iterator<Item = Rect> + '_ {
+    osd_boxes(l, sw, sh).map(|r| Rect::new(r.x, r.y + 6.0, r.w, r.h - 14.0))
+}
+
+/// Degrees the compass shows to either side: fewer where the window is so
+/// small that elements reach up beside it.
+fn compass_half(l: &OsdLayout, sw: f32, sh: f32) -> f32 {
+    let cx = sw / 2.0;
+    osd_letters(l, sw, sh).filter(|r| r.y < 28.0 && (r.x > cx + 80.0 || r.right() < cx - 80.0)).map(|r| ((r.x - cx).max(cx - r.right()) - 14.0) / 4.0).fold(62.0, f32::min)
+}
+
+/// Where the scores may begin at the left: below the line about the server,
+/// and below elements that would be behind the first lines.
+fn list_top(l: &OsdLayout, sw: f32, sh: f32) -> f32 {
+    let mut y = 134.0;
+    let mut boxes: Vec<Rect> = osd_letters(l, sw, sh).collect();
+    boxes.sort_by(|a, b| a.y.total_cmp(&b.y));
+    for r in boxes {
+        if r.overlaps(&Rect::new(16.0, y, 330.0, 40.0)) {
+            y = r.bottom() + 0.5;
+        }
+    }
+    y
+}
+
+/// Line of the course's name at the bottom left, above what is in its way.
+fn course_line(l: &OsdLayout, sw: f32, sh: f32, width: f32) -> f32 {
+    let mut y = sh - 134.0;
+    let mut boxes: Vec<Rect> = osd_letters(l, sw, sh).collect();
+    boxes.sort_by(|a, b| b.y.total_cmp(&a.y));
+    for r in boxes {
+        if r.overlaps(&Rect::new(16.0, y - 11.0, width, 14.0)) {
+            y = r.y - 4.0;
+        }
+    }
+    y
+}
+
+/// Do the elements keep apart in a flight display of this size, as far as
+/// they do in a window of 1920x1080?
+fn osd_has_room(l: &OsdLayout, room: Vec2) -> bool {
+    let at = |v: Vec2| -> Vec<Rect> { osd_boxes(l, v.x, v.y).collect() };
+    let (now, was) = (at(room), at(vec2(1920.0, 1080.0).max(room)));
+    (0..now.len()).all(|i| (0..i).all(|k| !now[i].overlaps(&now[k]) || was[i].overlaps(&was[k])))
 }
 
 fn pad_none() -> i8 { -1 }
@@ -13295,6 +13382,11 @@ async fn main() {
     let mut set_drone_class = od.drone_class.min(DRONE_SPECS.len() - 1);
     let mut set_drone_build = od.drone_build.clamped();
     let mut set_only_light = od.only_light;
+    let (mut set_ui_size, mut set_osd_size, mut set_size_hint) = (od.ui_size, od.osd_size, od.size_hint);
+    let mut watch_size = scale::Watch::default();
+    // where the pointer was when it last changed a size: the row moves away
+    // from under it, but goes on listening until it is moved
+    let mut size_click: Option<(Vec2, usize)> = None;
     let mut set_osd_mode = od.osd_mode.min(OSD_MODE_NAMES.len() - 1);
     let mut rt_map_state: Option<(Texture2D, [f32; 4], [f32; 2])> = None;
     let mut rt_key: (String, f32, usize, usize, bool, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false, false);
@@ -13408,6 +13500,7 @@ async fn main() {
         set_drone_class = o.drone_class.min(DRONE_SPECS.len() - 1);
         set_drone_build = o.drone_build.clamped();
         set_only_light = o.only_light;
+        (set_ui_size, set_osd_size, set_size_hint) = (o.ui_size, o.osd_size, o.size_hint);
         set_osd_mode = o.osd_mode.min(OSD_MODE_NAMES.len() - 1);
         binds = o.keys;
         pad_binds = o.pad_binds;
@@ -13424,9 +13517,15 @@ async fn main() {
             (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32
         );
     }
+    // dev hook: TRYP_SIZE=<UI percent>,<OSD percent>, 0 is AUTO
+    if let Some((u, o)) = std::env::var("TRYP_SIZE").ok().and_then(|v| v.split_once(',').map(|(u, o)| (u.parse().unwrap_or(0), o.parse().unwrap_or(0)))) {
+        (set_ui_size, set_osd_size) = (u, o);
+    }
     // dev hook: TRYP_CLASS=<index> picks the aircraft
     if let Some(c) = std::env::var("TRYP_CLASS").ok().and_then(|v| v.parse::<usize>().ok()) {
-        set_drone_class = c.min(DRONE_SPECS.len() - 1);
+        let c = c.min(DRONE_SPECS.len() - 1);
+        set_drone_build = set_drone_build.moved(set_drone_class, c);
+        set_drone_class = c;
     }
     // takes out the aircraft of a loadout, or the garage's again
     macro_rules! hangar_show {
@@ -13490,6 +13589,9 @@ async fn main() {
                 drone_class: class,
                 drone_build: build,
                 only_light: set_only_light,
+                ui_size: set_ui_size,
+                osd_size: set_osd_size,
+                size_hint: set_size_hint,
                 osd_mode: set_osd_mode,
                 keys: binds,
                 pad_binds,
@@ -13749,6 +13851,7 @@ async fn main() {
             "WORLD & WEATHER",
             "VIDEO SETTINGS",
             "EXPLOSIONS",
+            "UI SIZE",
             "UPDATE CHECK",
         ],
     ];
@@ -14231,6 +14334,33 @@ async fn main() {
         if frame <= 8 {
             eprintln!("tick {tick} frame {frame} top");
         }
+        watch_size.step(set_ui_size, set_osd_size, |_, room| osd_has_room(&osd_layout, room));
+        // UI SIZE from everywhere, also when the menu can't be used. (A
+        // browser zooms with these keys, and the game goes with it.)
+        #[cfg(not(target_arch = "wasm32"))]
+        if is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl) {
+            let hit = |k: [KeyCode; 2]| k.into_iter().any(is_key_pressed);
+            let to = if hit([KeyCode::Equal, KeyCode::KpAdd]) {
+                Some(scale::nudge(&scale::now(), true))
+            } else if hit([KeyCode::Minus, KeyCode::KpSubtract]) {
+                Some(scale::nudge(&scale::now(), false))
+            } else {
+                hit([KeyCode::Key0, KeyCode::Kp0]).then_some(0)
+            };
+            if let Some(to) = to {
+                set_ui_size = to;
+                watch_size.step(set_ui_size, set_osd_size, |_, room| osd_has_room(&osd_layout, room));
+                capture_notes.retain(|n| !n.0.starts_with("UI SIZE"));
+                capture_notes.push((format!("UI SIZE  {}", scale::rows(to, 0)[0]), 2.5));
+                (set_size_hint, size_click) = (true, None);
+                save_now!();
+            }
+        }
+        if menu && cal_phase == 0 && !set_size_hint && frame > 30 && !touch::device() {
+            capture_notes.push(("TEXT TOO SMALL?  CTRL + / -   OR   OPTIONS > UI SIZE".to_string(), 12.0));
+            set_size_hint = true;
+            save_now!();
+        }
         let since_last = last.elapsed().as_secs_f32();
         let dt = since_last.min(0.05);
         let online = mp_client.as_ref().is_some_and(|m| !m.is_solo());
@@ -14430,6 +14560,8 @@ async fn main() {
                     "EDIT OSD LAYOUT {}",
                     if osd_layout == osd_layout_defaults() { "DEFAULT" } else { "CUSTOM" }
                 ),
+                format!("UI SIZE         {}", scale::rows(set_ui_size, set_osd_size)[0]),
+                format!("OSD SIZE        {}", scale::rows(set_ui_size, set_osd_size)[1]),
             ];
             let world_rows: Vec<String> = vec![
                 format!("WIND            {}", WIND_PRESET_NAMES[wind_preset]),
@@ -15123,6 +15255,7 @@ async fn main() {
             }
             bind_captured |= was_binding;
             if menu_sub == 14 {
+                scale::osd();
                 let (sw, sh) = (screen_width(), screen_height());
                 let (mx, my) = mouse_position();
                 let mut changed = false;
@@ -15194,6 +15327,7 @@ async fn main() {
                     menu_sel = 5;
                     cap_used = true;
                 }
+                scale::ui();
             }
             if is_key_pressed(KeyCode::Escape) && !cap_used && menu_sub != 14 {
                 if (shelf::MAPS..=shelf::LAST).contains(&menu_sub) {
@@ -15267,7 +15401,11 @@ async fn main() {
                     (9, 8) => {
                         platform::phone_controls(dir);
                     }
-                    (10, 0) => set_drone_class = turn_class(set_drone_class, dir, set_only_light.then_some(set_drone_build)),
+                    (10, 0) => {
+                        let to = turn_class(set_drone_class, dir, set_only_light.then_some(set_drone_build));
+                        set_drone_build = set_drone_build.moved(set_drone_class, to);
+                        set_drone_class = to;
+                    }
                     (10, ONLY_LIGHT) => set_only_light = !set_only_light,
                     (10, 1) => set_drone_build.frame_style = up(set_drone_build.frame_style, FRAME_STYLE_NAMES.len(), dir),
                     (10, 2) => set_drone_build.frame_col = up(set_drone_build.frame_col, FRAME_COL_NAMES.len(), dir),
@@ -15289,6 +15427,8 @@ async fn main() {
                     (11, 2) => set_goggle = !set_goggle,
                     (11, 3) => set_osd_mode = up(set_osd_mode, OSD_MODE_NAMES.len(), dir),
                     (11, 4) => set_cb = !set_cb,
+                    (11, UI_SIZE) => set_ui_size = scale::turn(scale::now().base, scale::now().most, set_ui_size, dir),
+                    (11, OSD_SIZE) => set_osd_size = scale::turn(scale::now().base, scale::now().osd_most, set_osd_size, dir),
                     (12, 0) => wind_preset = up(wind_preset, WIND_PRESET_NAMES.len(), dir),
                     (12, 1) => {
                         set_tod = up(set_tod, TIME_OF_DAY_NAMES.len(), dir);
@@ -15371,6 +15511,15 @@ async fn main() {
                 let x0 = tx0 + t as f32 * tw;
                 if mx >= x0 && mx <= x0 + tw && my >= 252.0 && my <= 282.0 {
                     hov_tab = t as isize;
+                }
+            }
+            if let Some((at, row)) = size_click {
+                let m = macroquad::miniquad::window::screen_size();
+                let here = vec2(mx / cw * m.0, my / cw * m.0);
+                if menu_sub == 11 && here.distance(at) < 6.0 {
+                    (hov, hov_tab) = (row as isize, -1);
+                } else {
+                    size_click = None;
                 }
             }
             if hover_cd > 0.0 {
@@ -15572,12 +15721,12 @@ async fn main() {
                             0 => 8,
                             1 => 9,
                             2 => 10,
-                            3 => 11,
+                            3 | 7 => 11,
                             4 => 12,
                             6 => boom::MENU,
                             _ => 7,
                         };
-                        menu_sel = 0;
+                        menu_sel = if row == "UI SIZE" { UI_SIZE } else { 0 };
                     } else if row == "SELECT MAP" {
                         list_free = false;
                         menu_sub = 1;
@@ -15812,6 +15961,10 @@ async fn main() {
                         eprintln!("osd: layout editor opened");
                     } else {
                         cycle_opt(menu_sub, option_row(menu_sub, act), 1);
+                        if menu_sub == 11 && matches!(act, UI_SIZE | OSD_SIZE) && !kb && !touch::on() {
+                            let m = macroquad::miniquad::window::screen_size();
+                            size_click = Some((vec2(mx / cw * m.0, my / cw * m.0), act));
+                        }
                     }
                 } else if (shelf::MAPS..=shelf::LAST).contains(&menu_sub) {
                     match shelf.act(menu_sub, act) {
@@ -17681,8 +17834,9 @@ async fn main() {
             let mp = mouse_position();
             if is_mouse_button_down(MouseButton::Right) {
                 if let Some((px, py)) = photo_mouse {
-                    photo_yaw -= (mp.0 - px) * 0.004;
-                    photo_pitch -= (mp.1 - py) * 0.004;
+                    let k = 0.004 * scale::window_size().x / screen_width();
+                    photo_yaw -= (mp.0 - px) * k;
+                    photo_pitch -= (mp.1 - py) * k;
                 }
                 photo_mouse = Some(mp);
             } else {
@@ -17760,7 +17914,8 @@ async fn main() {
         }
         // issue #121: render the 3D scene offscreen at the chosen scale
         let rs_idx = rscale_env.unwrap_or(set_rscale).min(RENDER_SCALES.len() - 1);
-        match scene_target_size(screen_width(), screen_height(), RENDER_SCALES[rs_idx]) {
+        let win = scale::window_size();
+        match scene_target_size(win.x, win.y, RENDER_SCALES[rs_idx]) {
             Some((w, h)) => {
                 if scene_rt.as_ref().map(|r| (r.1, r.2)) != Some((w, h)) {
                     let rt = render_target_ex(w, h, RenderTargetParams { sample_count: 1, depth: true });
@@ -17774,7 +17929,7 @@ async fn main() {
                 // the VTX post-process needs an offscreen scene even at
                 // native scale, so build one here when it is on
                 if set_vtx && !menu && !shelf.building() {
-                    let (w, h) = (screen_width() as u32, screen_height() as u32);
+                    let (w, h) = (win.x.round() as u32, win.y.round() as u32);
                     if scene_rt.as_ref().map(|r| (r.1, r.2)) != Some((w, h)) {
                         let rt = render_target_ex(
                             w,
@@ -19048,6 +19203,7 @@ async fn main() {
             }
         }
         set_default_camera();
+        scale::window();
         // ---- analog VTX post-process (issue #22 v2): must draw BEFORE any
         // deferred 2D HUD/overlay quads so macroquad's 2D batcher never
         // overwrites the VTX blit with an unfiltered rt.texture draw ----
@@ -19132,6 +19288,7 @@ async fn main() {
                 draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(1.0, 1.0, 1.0, photo_flash * 0.8));
                 photo_flash = (photo_flash - dt * 3.0).max(0.0);
             }
+            scale::ui();
             if shelf.building() {
                 let act = shelf.edit.as_mut().map_or(editor::edit::Act::Close, |e| e.draw());
                 if let (Some(s), true) = (&ui_click, shelf.edit.as_mut().is_some_and(|e| e.clicked())) {
@@ -19165,6 +19322,7 @@ async fn main() {
             }
         }
         if !photo {
+        // (what is part of the picture has its own size)
 
         // ---- sun glare (issue #81): screen-space halo + ghost dots ----
         {
@@ -19213,14 +19371,17 @@ async fn main() {
 
         // ---- compass tape (Compass element + WBP_Base_CompassBar in the
         // original UMG overlay): horizontal heading tape, top centre ----
+        scale::osd();
         {
             let cx = screen_width() / 2.0;
             let hdg = ((-d_yaw.to_degrees()) % 360.0 + 360.0) % 360.0;
             let px_per_deg = 4.0;
-            draw_rectangle(cx - 260.0, 8.0, 520.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.35));
+            let half = if touch::sticks() { 62.0 } else { compass_half(&osd_layout, screen_width(), screen_height()) };
+            let tape = half * px_per_deg + 12.0;
+            draw_rectangle(cx - tape, 8.0, tape * 2.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.35));
             for d in 0..360 {
                 let rel = ((d as f32 - hdg + 540.0) % 360.0) - 180.0;
-                if rel.abs() > 62.0 {
+                if rel.abs() > half {
                     continue;
                 }
                 let x = cx + rel * px_per_deg;
@@ -19242,8 +19403,8 @@ async fn main() {
                 let b = compass_deg(g.c - drone.pos);
                 let rel = ((b - hdg + 540.0) % 360.0) - 180.0;
                 let amber = Color::new(1.0, 0.75, 0.2, 1.0);
-                let x = cx + rel.clamp(-62.0, 62.0) * px_per_deg;
-                if rel.abs() <= 62.0 {
+                let x = cx + rel.clamp(-half, half) * px_per_deg;
+                if rel.abs() <= half {
                     draw_triangle(vec2(x, 26.0), vec2(x - 6.0, 36.0), vec2(x + 6.0, 36.0), amber);
                 } else {
                     let s = rel.signum();
@@ -19257,6 +19418,7 @@ async fn main() {
         // ---- weather (issue #35): screen-space precipitation / dust ----
         // snow falls and sways over the frozen dam, sand blows sideways over the
         // sand plain; other worlds stay clear
+        scale::window();
         if !menu {
             let (sw, sh) = (screen_width(), screen_height());
             let rain = rain_world(&cur_pal.world);
@@ -19393,6 +19555,7 @@ async fn main() {
         }
 
         // ---- HUD (Betaflight / DJI Goggles real-OSD layout, ~150% scale, balanced L/R) ----
+        scale::osd();
         let (sw, sh) = (screen_width(), screen_height());
         let in_osd_edit = menu && menu_sub == 14;
         let (pad_home, pad_home_yaw) = active_pad();
@@ -19550,11 +19713,19 @@ async fn main() {
                     if mp_notice_t > 0.0 || go_flash > 0.0 || countdown > 0.0 {
                         taken.push(Rect::new(sw * 0.5 - 200.0, sh * 0.5 + 14.0, 400.0, 52.0));
                     }
+                    // (in the units of the texts that shall keep off them)
+                    let k = scale::osd_to_ui(1.0);
+                    let taken = taken.into_iter().map(|r| Rect::new(r.x * k, r.y * k, r.w * k, r.h * k)).collect();
+                    scale::ui();
+                    scale::set_list_top(if touch::sticks() { 134.0 } else { list_top(&osd_layout, sw, sh) });
                     games.draw_hud(mp, &cam, &drone, fpv_view, taken);
                 } else {
+                    scale::ui();
+                    scale::set_list_top(if touch::sticks() { 134.0 } else { list_top(&osd_layout, sw, sh) });
                     mp.draw_tags(cam.matrix(), cam.position, drone.pos, None);
                 }
                 mp.draw_hud(gates.len());
+                scale::osd();
                 if mp_mode == 3 {
                     pvp.draw_hud(mp, &cam, &drone, &key_name(key_from_code(binds.fire)));
                 }
@@ -19562,7 +19733,9 @@ async fn main() {
                     sentries.draw_hud(&pvp, &cam, &drone);
                 }
                 if !overlay || menu || is_key_down(KeyCode::Tab) {
+                    scale::ui();
                     mp.draw_results();
+                    scale::osd();
                 }
                 let extra_txt = if mp_mode == 2 && !kami_targets.is_empty() {
                     let alive = kami_targets.iter().filter(|t| t.alive).count();
@@ -19695,7 +19868,7 @@ async fn main() {
         // Course / race status strip cleanly above bottom-left power block
         if !in_osd_edit && set_osd_mode <= 1 && !(touch::sticks() && mp_client.is_some()) && !(mp_client.is_some() && mp_mode == 4) {
             // the left thumb would hide it
-            let base = if touch::sticks() { 196.0 } else { sh - 134.0 };
+            let base = if touch::sticks() { 196.0 } else { course_line(&osd_layout, sw, sh, measure_text(&race_label, None, 16, 1.0).width) };
             hud_text(&race_label, 16.0, base, 16.0, Color::new(1.0, 1.0, 1.0, 0.65));
             if race_mode == 1 {
                 hud_text(&format!("TRICK SCORE {}", trick_score), 16.0, base - 22.0, 16.0, Color::new(0.55, 1.0, 0.65, 0.9));
@@ -20075,6 +20248,7 @@ async fn main() {
             );
         }
         if drone.finished {
+            scale::ui();
             let ladder = medal_times(&course_key, &worlds);
             let mi = ladder
                 .iter()
@@ -20159,11 +20333,12 @@ async fn main() {
                 );
             }
         }
+        scale::osd();
         if !touch::on() && !in_mini {
         hud_text(
             "W/S thr · A/D yaw · arrows pitch/roll · pad · C cam · V acro · R reset · F repair · H home",
             16.0,
-            screen_height() - 196.0,
+            screen_height() - 134.0 - 62.0 + (course_line(&osd_layout, screen_width(), screen_height(), 340.0) - (screen_height() - 134.0)).min(0.0),
             14.0,
             Color::new(1.0, 1.0, 1.0, 0.45),
         );
@@ -20215,7 +20390,9 @@ async fn main() {
         // over the rest of the HUD
         if let Some(mp) = &mp_client {
             if tab_list_open(true, menu, cal_phase, is_key_down(KeyCode::Tab)) && !touch::on() {
+                scale::ui();
                 mp.draw_tab_list(&cur_pal.world, &drone, &terrain);
+                scale::osd();
             }
         }
         if menu && menu_sub == 14 {
@@ -20251,6 +20428,7 @@ async fn main() {
             hud_text(bar, (cw - bw) * 0.5, 29.0, 16.0, Color::new(0.45, 1.0, 0.6, 1.0));
             }
         } else if menu && touch::on() {
+            scale::ui();
             // the page's menu lies on this, with a gap for the model
             draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.05, 0.06, 0.08, 0.92));
             if let Some(r) = touch::hole() {
@@ -20261,6 +20439,7 @@ async fn main() {
                 }
             }
         } else if menu {
+            scale::ui();
             // WB_MainMenu_NEW_FRESH: dark full-screen menu over the live scene
             let cw = screen_width();
             let chh = screen_height();
@@ -20568,6 +20747,7 @@ async fn main() {
         }
 
         hangar_fly!();
+        scale::ui();
         if cal_phase > 0 {
             let (sw, sh) = (screen_width(), screen_height());
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.88));
@@ -20854,6 +21034,8 @@ async fn main() {
             };
             let w2 = measure_text(msg2, None, 20, 1.0).width;
             draw_text(msg2, (sw - w2) / 2.0, sh / 2.0 + 24.0, 20.0, Color::new(1.0, 1.0, 1.0, 0.8));
+            let w3 = measure_text(pause::SIZE, None, 16, 1.0).width;
+            draw_text(pause::SIZE, (sw - w3) / 2.0, sh - 24.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.7));
             // issue #104: a real row, not just a key hint - clicking it or
             // pressing O opens the OPTIONS tab with the pause held
             let (rx, ry, rw, rh) = pause_options_rect(sw, sh);
@@ -20880,6 +21062,7 @@ async fn main() {
         }
         } // !photo (issue #97)
 
+        scale::ui();
         // (the editor is a kind of photo mode)
         pointer::show(if let Some(e) = shelf.edit.as_ref().filter(|_| shelf.building() && !menu) {
             e.pointer()
@@ -21029,6 +21212,8 @@ async fn main() {
                     "list": mp_client.as_ref().filter(|_| open).map(|m| m.for_page(Some(&drone))),
                 })
             };
+            let mut screen = screen;
+            screen["size"] = json!(if set_ui_size == 0 { 100 } else { set_ui_size });
             touch::show(&screen);
         }
 
@@ -21088,7 +21273,7 @@ async fn main() {
                     countdown, drone.race_t, drone.racing,
                     d_pitch.to_degrees(), d_roll.to_degrees()
                 );
-                eprintln!("screen {}x{}", screen_width(), screen_height());
+                eprintln!("screen {}x{}", scale::window_size().x, scale::window_size().y);
                 eprintln!("shot ghost: {:?} drone {:?} cam {:?} -> {:?} menu {}", ghost_best.at(drone.race_t).map(|g| g.0), drone.pos, cam.position, cam.target, menu);
                 let path = path.clone();
                 capture::read_window(move |img| {
@@ -24699,9 +24884,9 @@ mod realism_collision_rt_tests {
     #[test]
     fn under_250_grams_with_battery_and_camera() {
         let std = DroneBuild::default();
-        let light: Vec<usize> = QUADS.into_iter().filter(|&c| under_250(c, std)).collect();
-        // (the 3" MICRO is it without the action cam)
-        assert_eq!(light, [0, 1, 14, 2, 3, 20, 21, 22, 23]);
+        // the 3" MICRO starts without the action cam
+        let light: Vec<usize> = QUADS.into_iter().filter(|&c| under_250(c, std.moved(5, c))).collect();
+        assert_eq!(light, [0, 1, 14, 2, 3, 20, 4, 21, 22, 23]);
         assert_eq!([20, 21, 22, 23].map(|c| grams(c, std)), [135, 210, 240, 245]);
         assert_eq!((grams(4, std), grams(4, DroneBuild { cam_mount: 2, ..std })), (275, 249));
         assert!((FIRST_WING..WING_END).all(|c| !under_250(c, std)));
@@ -24745,12 +24930,84 @@ mod realism_collision_rt_tests {
             v
         };
         // from a heavy one to the next light one and round the light ones
-        assert_eq!(round(8, 1, std), [0, 1, 14, 2, 3, 20, 21, 22, 23]);
-        assert_eq!(round(5, -1, std), [23, 22, 21, 20, 3, 2, 14, 1, 0]);
-        assert!(round(8, 1, DroneBuild { cam_mount: 2, ..std }).contains(&4), "the parts count");
+        assert_eq!(round(8, 1, std), [0, 1, 14, 2, 3, 20, 4, 21, 22, 23]);
+        assert_eq!(round(5, -1, std), [23, 22, 21, 4, 20, 3, 2, 14, 1, 0]);
+        assert!(!round(8, 1, DroneBuild { other_cam: Some(0), ..std }).contains(&4), "the parts count");
         // its row stands second, all others keep their numbers
         assert_eq!([0, 1, 2, 11].map(|r| option_row(10, r)), [0, ONLY_LIGHT, 1, 10]);
         assert_eq!([0, 1, 2].map(|r| option_row(9, r)), [0, 1, 2]);
+    }
+
+    /// The MICRO starts without the action cam; nobody loses a choice.
+    #[test]
+    fn the_micro_has_a_camera_of_its_own() {
+        assert_eq!((DRONE_SPECS[MICRO].name.starts_with("3\" MICRO"), CAM_MOUNT_NAMES[NO_CAM]), (true, "CLEAN FPV"));
+        let std = DroneBuild::default();
+        let m = std.moved(5, MICRO);
+        assert_eq!((m.cam_mount, grams(MICRO, m)), (NO_CAM, 249));
+        assert_eq!(m.moved(MICRO, 20).cam_mount, 0, "the others keep theirs");
+        // chosen on purpose it stays, there and back
+        let own = DroneBuild { cam_mount: 1, ..m };
+        let away = own.moved(MICRO, 21).moved(21, 5);
+        assert_eq!((away.cam_mount, away.moved(5, MICRO).cam_mount), (0, 1));
+        assert_eq!(away.moved(5, 5), away);
+        // as saved before: in hand it stays as it was, and so do the others
+        let old: DroneBuild = serde_json::from_str(r#"{"cam_mount":0}"#).unwrap();
+        assert_eq!((old, old.moved(MICRO, 5).cam_mount), (std, 0));
+        assert!(!serde_json::to_string(&std).unwrap().contains("other_cam"));
+        let back: DroneBuild = serde_json::from_str(&serde_json::to_string(&own).unwrap()).unwrap();
+        assert_eq!(back, own);
+    }
+
+    /// Whatever is drawn is asked for in the same units, at every size.
+    #[test]
+    fn the_flight_display_keeps_apart_at_any_size() {
+        let d = osd_layout_defaults();
+        for (w, h, auto) in [(1280.0, 720.0, 1.0), (1366.0, 768.0, 1.0), (1920.0, 1080.0, 1.38), (1920.0, 1080.0, 1.0), (2560.0, 1440.0, 1.33), (2560.0, 1600.0, 1.9), (3840.0, 2160.0, 2.0), (900.0, 600.0, 1.0)] {
+            let px = vec2(w, h);
+            for pct in std::iter::once(0).chain(scale::STEPS) {
+                let s = scale::work_out(px, 1.0, auto, false, pct, pct, |k| osd_has_room(&d, px / k));
+                let r = px / s.osd;
+                assert!(osd_has_room(&d, r), "{w}x{h} {pct}: {r}");
+                for i in 0..10 {
+                    let (x, y, bw, _) = osd_widget_box(i, r.x, r.y, &d);
+                    assert!(x >= 0.0 && x + bw <= r.x + 1.0 && y >= 20.0 && y <= r.y, "{w}x{h} {pct}: {i}");
+                }
+                if pct == 0 {
+                    println!("T {w}x{h} auto {auto}: menus {:.2}, flight display {:.2}", s.ui, s.osd);
+                }
+            }
+        }
+        // the compass and the course's name keep off the elements, and are
+        // where they were in a window of 1920x1080
+        assert_eq!((compass_half(&d, 1920.0, 1080.0), course_line(&d, 1920.0, 1080.0, 300.0)), (62.0, 946.0));
+        for h in (600..1200).step_by(10).map(|h| h as f32) {
+            let w = (h * 16.0 / 9.0).max(1180.0);
+            let (half, y) = (compass_half(&d, w, h), course_line(&d, w, h, 300.0));
+            let mine = [Rect::new(w / 2.0 - half * 4.0 - 12.0, 0.0, half * 8.0 + 24.0, 27.0), Rect::new(16.0, y - 11.0, 300.0, 14.0)];
+            let top = list_top(&d, w, h);
+            assert!((top == 134.0 || osd_letters(&d, w, h).any(|b| (0.0..=1.0).contains(&(top - b.bottom())))) && osd_letters(&d, w, h).all(|b| !b.overlaps(&Rect::new(16.0, top, 330.0, 40.0))), "{w}x{h}: {top}");
+            assert!(half > 25.0 && osd_letters(&d, w, h).all(|b| mine.iter().all(|m| !m.overlaps(&b))), "{w}x{h}: {half} {y}");
+        }
+        // a layout of the player's that is tight at 1920x1080 stays as it is
+        let mut own = d;
+        own.pos[1] = [0.015, 0.105];
+        own.pos[2] = [0.145, 0.048];
+        let px = vec2(1920.0, 1080.0);
+        let s = scale::work_out(px, 1.0, 1.38, false, 0, 0, |k| osd_has_room(&own, px / k));
+        assert!(s.osd < 1.1 && s.ui == 1.38, "{s:?}");
+    }
+
+    /// Settings from before UI SIZE load, and it starts as AUTO.
+    #[test]
+    fn sizes_in_the_options_file() {
+        let mut v = serde_json::to_value(opts_defaults()).unwrap();
+        for k in ["ui_size", "osd_size", "size_hint"] {
+            assert!(v.as_object_mut().unwrap().remove(k).is_some(), "{k}");
+        }
+        let o: Opts = serde_json::from_value(v).unwrap();
+        assert_eq!((o.ui_size, o.osd_size, o.size_hint), (0, 0, false));
+        assert_eq!(o, opts_defaults());
     }
 
     #[test]
