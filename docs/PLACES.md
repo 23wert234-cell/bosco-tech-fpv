@@ -456,6 +456,8 @@ anywhere else.
   pavilion (Pavilion Private), the ground floor of the pagoda (Through The Pagoda, Pagoda
   Spiral) and over the fields (Paddy Patrol).
   The demo pilot flies them all in the test `new_maps_can_be_flown`.
+  All are for drones: lanes, bridges and gates are too tight for planes, which have the
+  valley, the lake and the hills to fly over in freestyle.
 - It took the place of an older map under the same name and number. Records and
   ghosts of the two are kept apart.
 

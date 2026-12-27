@@ -575,18 +575,18 @@
    "Spots_PR_CreekBridge"
   ],
   "challenge_targets": {
-   "HayTunnel": 60,
-   "LoftAndFound": 60,
-   "ThroughTheAisle": 60,
-   "GrainRun": 60,
-   "EightSeconds": 60,
-   "BridgeToll": 60,
-   "DownTheDraw": 60,
-   "WindPumpWaltz": 60,
-   "CorralCrawl": 60,
-   "BinSlalom": 60,
-   "SupperBell": 60,
-   "PondAndBack": 60
+   "HayTunnel": 43.5,
+   "LoftAndFound": 44,
+   "ThroughTheAisle": 45,
+   "GrainRun": 41.5,
+   "EightSeconds": 33.5,
+   "BridgeToll": 38,
+   "DownTheDraw": 44,
+   "WindPumpWaltz": 41.5,
+   "CorralCrawl": 50,
+   "BinSlalom": 84.5,
+   "SupperBell": 34.5,
+   "PondAndBack": 50
   }
  },
  {

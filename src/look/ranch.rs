@@ -12,14 +12,14 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// In this look shingles are hay (see `RANCHES`).
 pub const HAY: Mat = Mat::Shingle;
-pub const RED: [f32; 3] = [0.40, 0.115, 0.075];
+pub const RED: [f32; 3] = [0.29, 0.092, 0.066];
 pub const WHITE: [f32; 3] = [0.80, 0.78, 0.72];
 pub const GREY: [f32; 3] = [0.50, 0.46, 0.41];
 pub const TIN: [f32; 3] = [0.62, 0.63, 0.62];
 const STONE: [f32; 3] = [0.56, 0.53, 0.46];
 /// Shines at night (no blue in it, see fs.glsl).
 const SHINE: [f32; 3] = [0.80, 0.66, 0.0];
-const STRAW: [f32; 3] = [0.78, 0.66, 0.42];
+const STRAW: [f32; 3] = [0.25, 0.195, 0.115];
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -135,7 +135,7 @@ pub fn poles(k: &mut Kit, feet: &[Vec3]) {
             let (a, b) = (w[0] + Vec3::Y * (H - 0.28) + o * e, w[1] + Vec3::Y * (H - 0.28) + o * e);
             let at = |t: f32| a.lerp(b, t) - Vec3::Y * a.distance(b) * 0.022 * 4.0 * t * (1.0 - t);
             for i in 0..10 {
-                k.cone(at(i as f32 / 10.0), at((i + 1) as f32 / 10.0), 0.010, 0.010, 3, false);
+                k.cone(at(i as f32 / 10.0), at((i + 1) as f32 / 10.0), 0.016, 0.016, 3, false);
             }
         });
     }
@@ -407,7 +407,7 @@ pub fn elevator(k: &mut Kit, low: f32) {
     let foot = k.at.translation.y;
     k.paint(Mat::Concrete, [0.52, 0.50, 0.46]);
     k.block(v3(-a - 0.25, low, -b - 0.25), v3(a + 0.25, 0.45, b + 0.25), 0.04);
-    let paint = [0.47, 0.17, 0.12];
+    let paint = [0.31, 0.112, 0.082];
     k.paint(Mat::Plank, paint);
     k.block(v3(-a, 0.40, -b), v3(a, h, b), 0.03);
     k.block(v3(-2.2, h - 0.5, -b + 0.4), v3(2.2, h + 6.4, b - 0.4), 0.03);
@@ -446,7 +446,7 @@ pub fn elevator(k: &mut Kit, low: f32) {
     for s in [-1.0f32, 1.0] {
         // boards over the gates
         let z = s * (l - 0.1);
-        k.slab(&[(x0 - 0.16, 5.05), (x1 - 0.01, 5.05), (x1 - 0.01, e + 1.95), (x0 - 0.16, e + 0.08)], z - 0.07, z + 0.07);
+        k.slab(&[(x0 - 0.13, 5.05), (x1 - 0.01, 5.05), (x1 - 0.01, e + 1.95), (x0 - 0.13, e + 0.08)], z - 0.07, z + 0.07);
         k.block(v3(x0 + 0.01, 0.04, z - 0.09), v3(x0 + 0.42, 5.02, z + 0.09), 0.01);
         k.block(v3(x1 - 0.42, 0.04, z - 0.09), v3(x1 - 0.02, 5.02, z + 0.09), 0.01);
     }
@@ -663,7 +663,7 @@ pub fn windpump(k: &mut Kit, h: f32, turned: f32) {
     k.paint(Mat::Metal, tone(TIN, 0.7));
     k.wear = 0.6;
     for (x, z) in c {
-        k.bar(v3(x * w(-0.4), -0.4, z * w(-0.4)), v3(x * w(h), h, z * w(h)), 0.075, 0.075);
+        k.bar(v3(x * w(-0.3), -0.3, z * w(-0.3)), v3(x * w(h), h, z * w(h)), 0.075, 0.075);
     }
     let n = 5;
     for i in 0..n {
@@ -1026,7 +1026,7 @@ pub fn homestead(k: &mut Kit, low: f32) {
     k.paint(Mat::Sheet, [0.34, 0.38, 0.36]);
     plate(k, [v3(-a - 0.3, 2.95, z + 0.3), v3(a + 0.3, 2.95, z + 0.3), v3(a + 0.3, 3.52, b + 0.01), v3(-a - 0.3, 3.52, b + 0.01)], 0.07, (Mat::Plank, WHITE));
     k.paint(Mat::Stone, tone(STONE, 0.95));
-    k.block(v3(a + 0.02, low, -1.0), v3(a + 0.95, e + b * 0.72 + 1.5, 0.35), 0.03);
+    k.block(v3(a + 0.02, low - 0.12, -1.0), v3(a + 0.95, e + b * 0.72 + 1.5, 0.35), 0.03);
 }
 
 /// Loading ramp for cattle: up along x to 1.2 m, boards on both sides.
