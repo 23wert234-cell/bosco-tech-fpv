@@ -487,7 +487,7 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        minigames::arena::YARD | "IronMine" | places::RUDERSDORF | places::ODER | places::QUARRY | places::FORGE | places::KILN => {
+        minigames::arena::YARD | places::RUDERSDORF | places::ODER | places::QUARRY | places::FORGE | places::KILN => {
             WorldKind::Industrial
         }
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
@@ -808,9 +808,6 @@ fn palette_for(world: &str) -> Palette {
         // limestone ground, bright quarry faces
         minigames::arena::YARD => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
         "ChinaRace" => ([0.44, 0.64, 0.84], [0.54, 0.68, 0.46], [0.60, 0.62, 0.64]),
-        // issue #217: IronMine is iron-oxide country - pale overcast sky,
-        // red ochre spoil, dark hematite rock
-        "IronMine" => ([0.50, 0.54, 0.60], [0.64, 0.43, 0.31], [0.46, 0.34, 0.30]),
         "SpecialBeef" => ([0.46, 0.58, 0.74], [0.66, 0.64, 0.60], [0.50, 0.50, 0.52]),
         // Fjordland: cold sea air, wet dark rock, deep green grass
         "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
@@ -949,7 +946,6 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
     let (k, tint) = match world {
         minigames::arena::BOWL => (0.5, [0.84, 0.88, 0.94]),
         minigames::arena::DUNES => (0.45, [0.95, 0.85, 0.68]),
-        "IronMine" => (0.4, [0.78, 0.66, 0.60]),
         minigames::arena::YARD => (0.55, [0.88, 0.88, 0.86]),
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
         "Alizol" | minigames::arena::LEA => (0.5, [0.86, 0.90, 0.92]),
@@ -997,7 +993,6 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("ChinaRace", "assets/ground_chinacourse.png"),
     ("Alizol", "assets/ground_alizol.png"),
     (minigames::arena::LEA, "assets/ground_alizol.png"),
-    ("IronMine", "assets/ground_ironmine.png"),
     ("SpecialBeef", "assets/ground_specialbeef.png"),
     ("Fjordland", "assets/ground_alpine.png"),
     (minigames::arena::BOWL, "assets/ground_alpine.png"),
@@ -1165,7 +1160,6 @@ fn ground_tile_m(world: &str) -> f32 {
         // fine gravel / terrazzo, ~1-3 cm grains
         "ChinaRace" => 4.0,
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
-        "IronMine" => 5.0,
         // grass and dirt fields: clumps of ~10-30 cm
         minigames::arena::BOWL => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
@@ -1741,7 +1735,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 minigames::arena::BOWL => (120.0, 8.0, 24.0, 0.08),
                 "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 minigames::arena::DUNES => (42.0, 12.0, 46.0, 0.12),
-                "IronMine" | minigames::arena::YARD => (110.0, 30.0, 70.0, 0.9),
+                minigames::arena::YARD => (110.0, 30.0, 70.0, 0.9),
                 _ => (96.0, 44.0, 60.0, 0.8),
             };
             let wall = ss((rr - 430.0) / 210.0)
@@ -9417,101 +9411,6 @@ fn cement_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32
     }
 }
 
-/// IronMine identity (issue #217): a braced lattice headframe with sheave
-/// wheels and its winder house, an ore bin on stilts fed by a conveyor
-/// gantry, red spoil tips, and course-side ore tubs on rail spurs, ore
-/// piles and pit-prop lamp posts every 90 m outside the keep-clear band.
-fn ironmine_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let steel = Color::new(0.30, 0.31, 0.33, 1.0);
-    let red = Color::new(0.62, 0.20, 0.14, 1.0);
-    let brick = Color::new(0.52, 0.32, 0.26, 1.0);
-    let spoil = Color::new(0.52, 0.30, 0.20, 1.0);
-    let ore = Color::new(0.30, 0.20, 0.18, 1.0);
-    let timber = Color::new(0.42, 0.30, 0.20, 1.0);
-    // lattice headframe: four corner legs, cross braces every 6 m, a
-    // raking back-leg, sheave wheels at the top
-    let (hx, hz, h) = (-120.0f32, -560.0f32, 36.0f32);
-    for (dx, dz) in [(-3.0f32, -3.0f32), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
-        put(out, hx + dx, hz + dz, 0.0, 0.7, h, 0.7, red);
-    }
-    let mut y = 6.0;
-    while y < h {
-        put(out, hx, hz - 3.0, y, 6.6, 0.4, 0.4, red);
-        put(out, hx, hz + 3.0, y, 6.6, 0.4, 0.4, red);
-        put(out, hx - 3.0, hz, y, 0.4, 0.4, 6.6, red);
-        put(out, hx + 3.0, hz, y, 0.4, 0.4, 6.6, red);
-        y += 6.0;
-    }
-    for k in 0..6 {
-        let t = k as f32;
-        put(out, hx + 5.0 + t * 2.6, hz, h - 4.0 - t * 5.4, 1.0, 1.2, 1.0, red);
-    }
-    put(out, hx, hz, h, 7.0, 1.0, 7.0, steel);
-    for dz in [-1.6f32, 1.6] {
-        put(out, hx, hz + dz, h + 1.0, 5.0, 5.0, 0.4, steel);
-        put(out, hx, hz + dz, h + 3.2, 1.0, 1.0, 0.6, Color::new(0.75, 0.66, 0.20, 1.0));
-    }
-    put(out, hx + 28.0, hz, 0.0, 14.0, 9.0, 10.0, brick); // winder house
-    put(out, hx + 28.0, hz, 9.0, 15.0, 1.2, 11.0, steel);
-    // ore bin on stilts fed by a conveyor gantry climbing from the pit
-    let (bx, bz) = (110.0f32, -820.0f32);
-    for (dx, dz) in [(-4.0f32, -4.0f32), (4.0, -4.0), (-4.0, 4.0), (4.0, 4.0)] {
-        put(out, bx + dx, bz + dz, 0.0, 0.8, 10.0, 0.8, steel);
-    }
-    put(out, bx, bz, 10.0, 10.0, 8.0, 10.0, red);
-    put(out, bx, bz, 7.0, 4.0, 3.0, 4.0, steel);
-    for k in 0..9 {
-        let t = k as f32;
-        put(out, bx - 8.0 - t * 4.5, bz, 17.0 - t * 1.9, 4.8, 1.0, 2.2, steel);
-        if k % 3 == 0 {
-            put(out, bx - 8.0 - t * 4.5, bz, 0.0, 0.6, (17.0 - t * 1.9).max(1.0), 0.6, steel);
-        }
-    }
-    // spoil tips: stepped red cones
-    for (dx, z, w) in [(-110.0f32, -980.0f32, 40.0f32), (-150.0, -1040.0, 30.0), (130.0, -1120.0, 34.0)] {
-        let mut l = 0.0;
-        let mut ww = w;
-        for k in 0..5 {
-            let c = Color::new(spoil.r * (1.0 - 0.04 * k as f32), spoil.g * (1.0 - 0.05 * k as f32), spoil.b, 1.0);
-            put(out, dx, z, l, ww, 3.2, ww, c);
-            l += 3.2;
-            ww *= 0.72;
-        }
-    }
-    // course-side dressing every 90 m, alternating sides
-    let off = corridor * 0.5 + 8.0;
-    for i in 0..20 {
-        let z = -140.0 - i as f32 * 90.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                // ore tubs on a rail spur
-                put(out, dx - 0.7, z, 0.0, 0.25, 0.25, 16.0, steel);
-                put(out, dx + 0.7, z, 0.0, 0.25, 0.25, 16.0, steel);
-                for k in 0..3 {
-                    let tz = z - 4.5 + k as f32 * 4.5;
-                    put(out, dx, tz, 0.25, 1.9, 1.3, 2.6, red);
-                    put(out, dx, tz, 1.55, 1.6, 0.45, 2.2, ore);
-                }
-            }
-            1 => {
-                // ore pile beside a timber pit prop with a lamp
-                put(out, dx, z, 0.0, 6.0, 1.4, 5.0, ore);
-                put(out, dx, z, 1.4, 3.6, 1.2, 3.0, ore);
-                put(out, dx + sd * 4.5, z, 0.0, 0.5, 5.5, 0.5, timber);
-                put(out, dx + sd * 4.5, z, 5.5, 0.6, 0.5, 0.6, Color::new(1.0, 0.86, 0.48, 1.0));
-            }
-            _ => {
-                // timber set: two props and a cap, like a drift entrance
-                put(out, dx, z - 2.2, 0.0, 0.6, 3.6, 0.6, timber);
-                put(out, dx, z + 2.2, 0.0, 0.6, 3.6, 0.6, timber);
-                put(out, dx, z, 3.6, 0.8, 0.6, 5.4, timber);
-            }
-        }
-    }
-}
-
 /// What ENTER does on the CONNECT CONTROLLER screen (issue #229): with no
 /// js device present, GAME/RADIO can't calibrate anything, so they stay on
 /// the screen with a hint instead of walking an empty axis check; SKIP
@@ -9755,20 +9654,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, 95.0, -360.0, 0.0, 5.0, 34.0, 5.0, brick); // kiln stack
             put(&mut out, 60.0, -260.0, 0.0, 18.0, 8.0, 12.0, conc);
             cement_dressing(&mut out, &put, prof.corridor);
-        }
-        "IronMine" => {
-            let steel = Color::new(0.42, 0.44, 0.46, 1.0);
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
-            let rust = Color::new(0.48, 0.30, 0.22, 1.0);
-            put(&mut out, 70.0, -300.0, 0.0, 3.0, 30.0, 3.0, steel); // headframe
-            put(&mut out, 76.0, -300.0, 0.0, 3.0, 26.0, 3.0, steel);
-            put(&mut out, 73.0, -300.0, 26.0, 10.0, 2.0, 2.0, steel);
-            put(&mut out, -60.0, -310.0, 0.0, 30.0, 4.0, 2.0, conc); // pit rim
-            put(&mut out, -60.0, -370.0, 0.0, 30.0, 4.0, 2.0, conc);
-            put(&mut out, -75.0, -340.0, 0.0, 2.0, 4.0, 30.0, conc);
-            put(&mut out, -45.0, -340.0, 0.0, 2.0, 4.0, 30.0, conc);
-            put(&mut out, -60.0, -340.0, 0.0, 8.0, 6.0, 8.0, rust); // SM_Annexe_Funnel
-            ironmine_dressing(&mut out, &put, prof.corridor);
         }
         "ChinaRace" => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
@@ -19299,8 +19184,6 @@ async fn main() {
                 160
             } else if rain {
                 320
-            } else if cur_pal.world == "IronMine" {
-                90
             } else if cur_pal.world == minigames::arena::YARD {
                 60
             } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE) {
@@ -19342,13 +19225,6 @@ async fn main() {
                         if p[1] < 0.0 {
                             p[1] += sh;
                         }
-                    } else if cur_pal.world == "IronMine" {
-                        // slow red ore dust, drifting downwind
-                        p[0] += (40.0 + p[2] * 50.0) * dt;
-                        p[1] += (gt * 0.6 + p[2] * 4.0).sin() * 8.0 * dt;
-                        if p[0] > sw {
-                            p[0] -= sw;
-                        }
                     } else if cur_pal.world == places::FROST {
                         p[1] += (26.0 + p[2] * 60.0) * dt;
                         p[0] += (gt * 1.7 + p[2] * 9.0).sin() * 14.0 * dt;
@@ -19373,8 +19249,6 @@ async fn main() {
                 for p in &wx {
                     if cur_pal.world == minigames::arena::YARD {
                         draw_circle(p[0], p[1], 6.0 + p[3] * 7.0, Color::new(0.95, 0.94, 0.90, 0.025 + p[2] * 0.02));
-                    } else if cur_pal.world == "IronMine" {
-                        draw_rectangle(p[0], p[1], 2.0 + p[3], 2.0 + p[3], Color::new(0.62, 0.36, 0.26, 0.28));
                     } else if rain {
                         let len = 14.0 + p[3] * 8.0;
                         draw_line(
@@ -23636,7 +23510,7 @@ mod trees215_tests {
         let big = pines.iter().filter(|o| o.r > 2.3).count();
         assert!(small > 5 && big > 5, "mixed ages: {small} small, {big} big");
         // no world is a monoculture, and snags stay sparse
-        for (w, k) in [("Fjordland", WorldKind::Alpine), ("ChinaRace", WorldKind::City), (minigames::arena::DUNES, WorldKind::Desert), ("IronMine", WorldKind::Industrial)] {
+        for (w, k) in [("Fjordland", WorldKind::Alpine), ("ChinaRace", WorldKind::City), (minigames::arena::DUNES, WorldKind::Desert), (minigames::arena::YARD, WorldKind::Industrial)] {
             let sp = obstacle_profile(k).tree_sp;
             let first = sp[0];
             assert!(sp.iter().any(|s| *s != first), "{w} monoculture");
@@ -23735,37 +23609,6 @@ mod spec44_tests {
 }
 
 #[cfg(test)]
-mod ironmine217_tests {
-    use super::*;
-
-    #[test]
-    fn ironmine_has_its_own_palette_landmarks_and_clear_race_line() {
-        let f = palette_for("IronMine");
-        for w in [minigames::arena::YARD, "SpecialBeef", "Fjordland"] {
-            let o = palette_for(w);
-            assert!(o.ground != f.ground && o.sky != f.sky, "IronMine shares a palette with {w}");
-        }
-        let mut pal = palette_for("IronMine");
-        pal.seed = course_seed("IronMine", "x");
-        let terr = Terrain { h: vec![0.0; 161 * 161] };
-        let lm = build_landmarks(&pal, &terr);
-        // headframe legs tower over the pit, spoil tips are wide
-        assert!(lm.iter().filter(|l| l.1.y > 34.0 && l.1.x < 1.0).count() >= 4, "headframe legs");
-        assert!(lm.iter().filter(|l| l.1.x >= 30.0 && l.1.z >= 30.0).count() >= 2, "spoil tips");
-        let clear = obstacle_profile(pal.kind).clear;
-        let mut dressing = Vec::new();
-        ironmine_dressing(&mut dressing, &|o: &mut Vec<Landmark>, dx, z, lift, w, h, d, col| {
-            let x = pal.course.center_x(z, pal.seed) + dx;
-            o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(w, h, d), col));
-        }, pal.course.corridor);
-        for l in &dressing {
-            let cx = pal.course.center_x(l.0.z, pal.seed);
-            assert!((l.0.x - cx).abs() - l.1.x * 0.5 >= clear, "dressing on the race line at {:?}", l.0);
-        }
-    }
-}
-
-#[cfg(test)]
 mod amb105_tests {
     use super::*;
 
@@ -23823,7 +23666,7 @@ mod yard217_tests {
     #[test]
     fn the_yard_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for(minigames::arena::YARD);
-        for w in ["IronMine", "SpecialBeef", "Fjordland"] {
+        for w in ["SpecialBeef", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "the yard shares a palette with {w}");
         }
@@ -24917,7 +24760,7 @@ mod realism_collision_rt_tests {
 
     #[test]
     fn expanded_real_map_bounds_cover_small_chunks_and_nearby_props() {
-        for world in ["IronMine", "ChinaRace"] {
+        for world in ["SpecialBeef", "ChinaRace"] {
             let rm = real_map_for(world).unwrap();
             let (ox, oz, sx, sz) = real_map_world_bounds(&rm);
             assert!(sx >= 2400.0 && sz >= 2400.0, "{world}: {sx}x{sz} too small");
@@ -24975,7 +24818,7 @@ mod landmark_sets217_tests {
     fn the_217_worlds_do_not_share_a_landmark_set() {
         let names = [
             minigames::arena::YARD,
-            "IronMine",
+            "SpecialBeef",
             "Fjordland",
         ];
         let terr = Terrain { h: vec![0.0; 161 * 161] };
