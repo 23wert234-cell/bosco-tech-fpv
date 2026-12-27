@@ -98,7 +98,6 @@ Path | Status | Evidence and use
 `assets/ground_alpine.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_cement.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_chinacourse.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
-`assets/ground_ironmine.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_specialbeef.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/logo.svg` | own | launcher and website; 1c90c85
 `assets/look/asphalt_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
@@ -254,7 +253,6 @@ Path | Status | Evidence and use
 `assets/previews/Fjordland.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/FrostDam.jpg` | own render; underlying rights: swisstopo open government data | maps.rs; tools/render_maps.sh
 `assets/previews/GoatPasture.jpg` | own render of own arena | maps.rs; tools/render_maps.sh
-`assets/previews/IronMine.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/KarstTown.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
 `assets/previews/Landwasser.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/OderPowerhouse.jpg` | own render of map from survey data (dl-de/by-2-0, ODbL 1.0, Copernicus) | maps.rs; tools/render_maps.sh
@@ -298,14 +296,11 @@ Path | Status | Evidence and use
 `data/chinacourse_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: height grid; README map extraction notes
 `data/gates/Alizol.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/ChinaRace.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
-`data/gates/IronMine.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/gates/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
 `data/maps/Alizol.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/Alizol_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/ChinaRace.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/ChinaRace_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/IronMine.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/IronMine_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/SpecialBeef.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/maps/SpecialBeef_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/places/AlpineTarn.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md

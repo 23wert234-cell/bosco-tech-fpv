@@ -147,6 +147,14 @@ fn native_display() -> &'static Mutex<native::NativeDisplayData> {
 pub mod window {
     use super::*;
 
+    /// Whether the window manager has put the window away. Only known on X11.
+    pub fn minimized() -> bool {
+        #[cfg(target_os = "linux")]
+        return crate::native::linux_x11::MINIMIZED.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
+
     /// The same as
     /// ```ignore
     /// if metal {

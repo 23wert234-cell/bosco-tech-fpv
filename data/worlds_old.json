@@ -1,14 +1,5 @@
 [
  {
-  "world": "IronMine",
-  "races": [
-   "MineLoop"
-  ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
- },
- {
   "world": "ChinaRace",
   "races": [
    "Huiyang",

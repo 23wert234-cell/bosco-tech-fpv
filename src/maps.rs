@@ -191,11 +191,16 @@ fn vote_width(w: f32, n: usize) -> f32 {
     ((w - 2.0 * 16.0 - (n as f32 - 1.0) * 10.0) / n as f32).floor()
 }
 
+/// One of `n` pictures in a row across a panel.
+pub fn vote_rect(i: usize, n: usize, x: f32, y: f32, w: f32) -> Rect {
+    let tw = vote_width(w, n);
+    Rect::new(x + 16.0 + i as f32 * (tw + 10.0), y, tw, (tw * H / W).round())
+}
+
 /// What can be voted for, in one row across a panel.
 pub fn draw_vote<S: AsRef<str>>(maps: &[S], mine: Option<usize>, x: f32, y: f32, w: f32) {
-    let tw = vote_width(w, maps.len());
     for (i, m) in maps.iter().enumerate() {
-        let r = Rect::new(x + 16.0 + i as f32 * (tw + 10.0), y, tw, (tw * H / W).round());
+        let r = vote_rect(i, maps.len(), x, y, w);
         draw(m.as_ref(), r, false);
         draw_rectangle(r.x, r.y, 24.0, 20.0, Color::new(0.03, 0.04, 0.06, 0.8));
         draw_text(&format!("{}", i + 1), r.x + 8.0, r.y + 15.0, 17.0, WHITE);

@@ -782,3 +782,22 @@ fn a_restart_starts_the_new_version_and_waits_for_its_answer() {
     std::fs::remove_file(&target).unwrap();
     assert_eq!(site.relaunch(), Err(Fail::NoRestart));
 }
+
+/// A disk without hard links is full in the middle of the copy: half a file
+/// must not be taken for the version that is known to run.
+#[test]
+fn a_backup_that_was_cut_off_is_none() {
+    let d = Dir::new("halfbackup");
+    let (target, backup) = (d.0.join("Bosco"), d.0.join("Bosco.old"));
+    std::fs::write(&target, "the whole game").unwrap();
+    let no: By<()> = |_, _| Err(std::io::ErrorKind::PermissionDenied.into());
+    let full: By<u64> = |_, to| {
+        std::fs::write(to, "the wh").unwrap();
+        Err(std::io::ErrorKind::StorageFull.into())
+    };
+    assert_eq!(keep_old(&target, &backup, no, full).unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+    assert_eq!(d.list(""), ["Bosco"], "swap() would keep it");
+    keep_old(&target, &backup, no, |a, b| std::fs::copy(a, b)).unwrap();
+    assert_eq!(std::fs::read(&backup).unwrap(), b"the whole game");
+    assert_eq!(d.list(""), ["Bosco", "Bosco.old"]);
+}

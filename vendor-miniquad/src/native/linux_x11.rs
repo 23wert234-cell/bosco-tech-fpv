@@ -56,6 +56,8 @@ pub struct X11Display {
     drag_n_drop: drag_n_drop::X11DnD,
 }
 
+pub static MINIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl X11Display {
     unsafe fn process_event(&mut self, event: &mut XEvent, event_handler: &mut dyn EventHandler) {
         match event.type_0 {
@@ -152,6 +154,16 @@ impl X11Display {
                 // its next press here was taken for a repeated one
                 self.repeated_keycodes = [false; 256];
                 event_handler.window_minimized_event();
+            }
+            28 => {
+                // (a window on the taskbar still draws, and is told in no other way)
+                let mut atom = |name: &[u8]| (self.libx11.XInternAtom)(self.display, name.as_ptr() as *const _, false as _);
+                let (state, hidden) = (atom(b"_NET_WM_STATE\0"), atom(b"_NET_WM_STATE_HIDDEN\0"));
+                if event.xproperty.atom == state {
+                    let list = clipboard::get_property_bytes(&mut self.libx11, self.display, self.window, state);
+                    let has = list.chunks_exact(size_of::<Atom>()).any(|a| a == hidden.to_ne_bytes());
+                    MINIMIZED.store(has, std::sync::atomic::Ordering::Relaxed);
+                }
             }
             22 => {
                 let mut d = crate::native_display().try_lock().unwrap();

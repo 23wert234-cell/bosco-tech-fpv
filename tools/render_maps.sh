@@ -27,7 +27,6 @@ view() {
     Alizol) echo "1 110,40,-110,0,5,0" ;;
     PalosVerdes) echo "1 =-620,120,380,-250,50,-60" ;;
     ChinaRace) echo "0 70,30,-60,-40,3,30" ;;
-    IronMine) echo "1 -70,30,-70,0,8,10" ;;
     SpecialBeef) echo "0 110,40,-110,0,5,0" ;;
     Fjordland) echo "1 0,30,70,0,8,-60" ;;
     BlockWorld) echo "1 110,40,-110,0,5,0" ;;

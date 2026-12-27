@@ -17,6 +17,7 @@ use platform::{gamepad_thread, pad_dev_exists, pad_dev_name, std};
 mod aero;
 mod airframe;
 mod alarms;
+mod awake;
 mod backdrop;
 mod boom;
 mod bots;
@@ -51,6 +52,7 @@ mod net;
 mod pace;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod pads;
+mod pause;
 mod placement;
 mod places;
 mod pointer;
@@ -485,7 +487,7 @@ impl CourseProfile {
 
 fn world_kind(world: &str) -> WorldKind {
     match world {
-        minigames::arena::YARD | "IronMine" | places::RUDERSDORF | places::ODER | places::QUARRY | places::FORGE | places::KILN => {
+        minigames::arena::YARD | places::RUDERSDORF | places::ODER | places::QUARRY | places::FORGE | places::KILN => {
             WorldKind::Industrial
         }
         "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
@@ -806,9 +808,6 @@ fn palette_for(world: &str) -> Palette {
         // limestone ground, bright quarry faces
         minigames::arena::YARD => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
         "ChinaRace" => ([0.44, 0.64, 0.84], [0.54, 0.68, 0.46], [0.60, 0.62, 0.64]),
-        // issue #217: IronMine is iron-oxide country - pale overcast sky,
-        // red ochre spoil, dark hematite rock
-        "IronMine" => ([0.50, 0.54, 0.60], [0.64, 0.43, 0.31], [0.46, 0.34, 0.30]),
         "SpecialBeef" => ([0.46, 0.58, 0.74], [0.66, 0.64, 0.60], [0.50, 0.50, 0.52]),
         // Fjordland: cold sea air, wet dark rock, deep green grass
         "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
@@ -947,7 +946,6 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
     let (k, tint) = match world {
         minigames::arena::BOWL => (0.5, [0.84, 0.88, 0.94]),
         minigames::arena::DUNES => (0.45, [0.95, 0.85, 0.68]),
-        "IronMine" => (0.4, [0.78, 0.66, 0.60]),
         minigames::arena::YARD => (0.55, [0.88, 0.88, 0.86]),
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
         "Alizol" | minigames::arena::LEA => (0.5, [0.86, 0.90, 0.92]),
@@ -995,7 +993,6 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("ChinaRace", "assets/ground_chinacourse.png"),
     ("Alizol", "assets/ground_alizol.png"),
     (minigames::arena::LEA, "assets/ground_alizol.png"),
-    ("IronMine", "assets/ground_ironmine.png"),
     ("SpecialBeef", "assets/ground_specialbeef.png"),
     ("Fjordland", "assets/ground_alpine.png"),
     (minigames::arena::BOWL, "assets/ground_alpine.png"),
@@ -1163,7 +1160,6 @@ fn ground_tile_m(world: &str) -> f32 {
         // fine gravel / terrazzo, ~1-3 cm grains
         "ChinaRace" => 4.0,
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
-        "IronMine" => 5.0,
         // grass and dirt fields: clumps of ~10-30 cm
         minigames::arena::BOWL => 6.0,
         // asphalt / concrete slabs with cracks, joints 1-2 m apart
@@ -1740,7 +1736,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 minigames::arena::BOWL => (120.0, 8.0, 24.0, 0.08),
                 "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 minigames::arena::DUNES => (42.0, 12.0, 46.0, 0.12),
-                "IronMine" | minigames::arena::YARD => (110.0, 30.0, 70.0, 0.9),
+                minigames::arena::YARD => (110.0, 30.0, 70.0, 0.9),
                 _ => (96.0, 44.0, 60.0, 0.8),
             };
             let wall = ss((rr - 430.0) / 210.0)
@@ -4483,6 +4479,8 @@ fn photo_dir(yaw: f32, pitch: f32) -> Vec3 {
     let p = pitch.clamp(-1.5, 1.5);
     Vec3::new(-yaw.sin() * p.cos(), p.sin(), -yaw.cos() * p.cos())
 }
+
+const NO_PHOTO: &str = "NO PHOTO MODE DURING A RACE";
 
 /// photo-mode flight ceiling: above the cloud layer there is nothing to
 /// look at, and the world geometry stops making sense past it
@@ -9414,101 +9412,6 @@ fn cement_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32
     }
 }
 
-/// IronMine identity (issue #217): a braced lattice headframe with sheave
-/// wheels and its winder house, an ore bin on stilts fed by a conveyor
-/// gantry, red spoil tips, and course-side ore tubs on rail spurs, ore
-/// piles and pit-prop lamp posts every 90 m outside the keep-clear band.
-fn ironmine_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let steel = Color::new(0.30, 0.31, 0.33, 1.0);
-    let red = Color::new(0.62, 0.20, 0.14, 1.0);
-    let brick = Color::new(0.52, 0.32, 0.26, 1.0);
-    let spoil = Color::new(0.52, 0.30, 0.20, 1.0);
-    let ore = Color::new(0.30, 0.20, 0.18, 1.0);
-    let timber = Color::new(0.42, 0.30, 0.20, 1.0);
-    // lattice headframe: four corner legs, cross braces every 6 m, a
-    // raking back-leg, sheave wheels at the top
-    let (hx, hz, h) = (-120.0f32, -560.0f32, 36.0f32);
-    for (dx, dz) in [(-3.0f32, -3.0f32), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
-        put(out, hx + dx, hz + dz, 0.0, 0.7, h, 0.7, red);
-    }
-    let mut y = 6.0;
-    while y < h {
-        put(out, hx, hz - 3.0, y, 6.6, 0.4, 0.4, red);
-        put(out, hx, hz + 3.0, y, 6.6, 0.4, 0.4, red);
-        put(out, hx - 3.0, hz, y, 0.4, 0.4, 6.6, red);
-        put(out, hx + 3.0, hz, y, 0.4, 0.4, 6.6, red);
-        y += 6.0;
-    }
-    for k in 0..6 {
-        let t = k as f32;
-        put(out, hx + 5.0 + t * 2.6, hz, h - 4.0 - t * 5.4, 1.0, 1.2, 1.0, red);
-    }
-    put(out, hx, hz, h, 7.0, 1.0, 7.0, steel);
-    for dz in [-1.6f32, 1.6] {
-        put(out, hx, hz + dz, h + 1.0, 5.0, 5.0, 0.4, steel);
-        put(out, hx, hz + dz, h + 3.2, 1.0, 1.0, 0.6, Color::new(0.75, 0.66, 0.20, 1.0));
-    }
-    put(out, hx + 28.0, hz, 0.0, 14.0, 9.0, 10.0, brick); // winder house
-    put(out, hx + 28.0, hz, 9.0, 15.0, 1.2, 11.0, steel);
-    // ore bin on stilts fed by a conveyor gantry climbing from the pit
-    let (bx, bz) = (110.0f32, -820.0f32);
-    for (dx, dz) in [(-4.0f32, -4.0f32), (4.0, -4.0), (-4.0, 4.0), (4.0, 4.0)] {
-        put(out, bx + dx, bz + dz, 0.0, 0.8, 10.0, 0.8, steel);
-    }
-    put(out, bx, bz, 10.0, 10.0, 8.0, 10.0, red);
-    put(out, bx, bz, 7.0, 4.0, 3.0, 4.0, steel);
-    for k in 0..9 {
-        let t = k as f32;
-        put(out, bx - 8.0 - t * 4.5, bz, 17.0 - t * 1.9, 4.8, 1.0, 2.2, steel);
-        if k % 3 == 0 {
-            put(out, bx - 8.0 - t * 4.5, bz, 0.0, 0.6, (17.0 - t * 1.9).max(1.0), 0.6, steel);
-        }
-    }
-    // spoil tips: stepped red cones
-    for (dx, z, w) in [(-110.0f32, -980.0f32, 40.0f32), (-150.0, -1040.0, 30.0), (130.0, -1120.0, 34.0)] {
-        let mut l = 0.0;
-        let mut ww = w;
-        for k in 0..5 {
-            let c = Color::new(spoil.r * (1.0 - 0.04 * k as f32), spoil.g * (1.0 - 0.05 * k as f32), spoil.b, 1.0);
-            put(out, dx, z, l, ww, 3.2, ww, c);
-            l += 3.2;
-            ww *= 0.72;
-        }
-    }
-    // course-side dressing every 90 m, alternating sides
-    let off = corridor * 0.5 + 8.0;
-    for i in 0..20 {
-        let z = -140.0 - i as f32 * 90.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                // ore tubs on a rail spur
-                put(out, dx - 0.7, z, 0.0, 0.25, 0.25, 16.0, steel);
-                put(out, dx + 0.7, z, 0.0, 0.25, 0.25, 16.0, steel);
-                for k in 0..3 {
-                    let tz = z - 4.5 + k as f32 * 4.5;
-                    put(out, dx, tz, 0.25, 1.9, 1.3, 2.6, red);
-                    put(out, dx, tz, 1.55, 1.6, 0.45, 2.2, ore);
-                }
-            }
-            1 => {
-                // ore pile beside a timber pit prop with a lamp
-                put(out, dx, z, 0.0, 6.0, 1.4, 5.0, ore);
-                put(out, dx, z, 1.4, 3.6, 1.2, 3.0, ore);
-                put(out, dx + sd * 4.5, z, 0.0, 0.5, 5.5, 0.5, timber);
-                put(out, dx + sd * 4.5, z, 5.5, 0.6, 0.5, 0.6, Color::new(1.0, 0.86, 0.48, 1.0));
-            }
-            _ => {
-                // timber set: two props and a cap, like a drift entrance
-                put(out, dx, z - 2.2, 0.0, 0.6, 3.6, 0.6, timber);
-                put(out, dx, z + 2.2, 0.0, 0.6, 3.6, 0.6, timber);
-                put(out, dx, z, 3.6, 0.8, 0.6, 5.4, timber);
-            }
-        }
-    }
-}
-
 /// What ENTER does on the CONNECT CONTROLLER screen (issue #229): with no
 /// js device present, GAME/RADIO can't calibrate anything, so they stay on
 /// the screen with a hint instead of walking an empty axis check; SKIP
@@ -9752,20 +9655,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, 95.0, -360.0, 0.0, 5.0, 34.0, 5.0, brick); // kiln stack
             put(&mut out, 60.0, -260.0, 0.0, 18.0, 8.0, 12.0, conc);
             cement_dressing(&mut out, &put, prof.corridor);
-        }
-        "IronMine" => {
-            let steel = Color::new(0.42, 0.44, 0.46, 1.0);
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
-            let rust = Color::new(0.48, 0.30, 0.22, 1.0);
-            put(&mut out, 70.0, -300.0, 0.0, 3.0, 30.0, 3.0, steel); // headframe
-            put(&mut out, 76.0, -300.0, 0.0, 3.0, 26.0, 3.0, steel);
-            put(&mut out, 73.0, -300.0, 26.0, 10.0, 2.0, 2.0, steel);
-            put(&mut out, -60.0, -310.0, 0.0, 30.0, 4.0, 2.0, conc); // pit rim
-            put(&mut out, -60.0, -370.0, 0.0, 30.0, 4.0, 2.0, conc);
-            put(&mut out, -75.0, -340.0, 0.0, 2.0, 4.0, 30.0, conc);
-            put(&mut out, -45.0, -340.0, 0.0, 2.0, 4.0, 30.0, conc);
-            put(&mut out, -60.0, -340.0, 0.0, 8.0, 6.0, 8.0, rust); // SM_Annexe_Funnel
-            ironmine_dressing(&mut out, &put, prof.corridor);
         }
         "ChinaRace" => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
@@ -12330,11 +12219,6 @@ fn mp_restart_allowed(in_mp: bool) -> bool {
     !in_mp
 }
 
-/// A dogfight against bots stops with the game, a server doesn't.
-fn mp_pause_allowed(in_mp: bool) -> bool {
-    !in_mp
-}
-
 fn tab_list_open(in_mp: bool, in_menu: bool, cal_phase: usize, tab_down: bool) -> bool {
     in_mp && !in_menu && cal_phase == 0 && tab_down
 }
@@ -13706,6 +13590,7 @@ async fn main() {
     // hotplug state (issue #122): open pad count last frame, the notice
     // timer (+ connected, - disconnected) and the last throttle flown
     let mut pads_prev = PAD_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+    let (mut in_use, mut awake) = (awake::Use::default(), awake::Awake::default());
     let mut pad_btns_prev = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
     let mut pad_notice = 0.0f32;
     let mut last_thr = 0.0f32;
@@ -14137,7 +14022,10 @@ async fn main() {
         // headless shots: skip the 3 s hold so the post-GO state shows at frame ~5
         countdown = 0.0;
     }
+    // everything stands still; never on a server
     let mut paused = false;
+    // the pause screen on a server (src/pause.rs): it lies over the flight, which goes on
+    let mut overlay = false;
     // photo mode (issue #97): F2 freezes the sim, hides the HUD and frees
     // the camera; Enter / F12 saves a clean frame to data/photos/
     let mut photo = std::env::var("TRYP_PHOTO").is_ok();
@@ -14262,12 +14150,20 @@ async fn main() {
         }
         #[cfg(target_arch = "wasm32")]
         if platform::frame(cal_phase > 0) && !menu && cal_phase == 0 {
-            paused = true; // the page was in the background
+            // the page was in the background; a server doesn't wait for it
+            paused |= !mp_client.as_ref().is_some_and(|m| !m.is_solo());
         }
         if frame <= 8 {
             eprintln!("tick {tick} frame {frame} top");
         }
-        let dt = last.elapsed().as_secs_f32().min(0.05);
+        let since_last = last.elapsed().as_secs_f32();
+        let dt = since_last.min(0.05);
+        let online = mp_client.as_ref().is_some_and(|m| !m.is_solo());
+        #[cfg(target_arch = "wasm32")]
+        platform::goes_on(online);
+        if online && drone.timed && drone.racing && !drone.finished {
+            drone.race_t += pause::missed(since_last, dt);
+        }
         last = std::time::Instant::now();
         if ft_hook && frame > 60 && frame % 60 == 0 {
             let now = std::time::Instant::now();
@@ -14294,7 +14190,7 @@ async fn main() {
         // keyboard throttle stays where it was and the rates centre (the
         // pilot let go). A gamepad is not used by the menus and keeps
         // flying the quad behind the overlay.
-        let in_ui = menu || cal_phase > 0;
+        let in_ui = menu || cal_phase > 0 || overlay;
         let flight_keys = move |k: KeyCode| !in_ui && is_key_down(k);
         let thr_dt = if in_ui { 0.0 } else { dt };
         // menu state at the top of the frame: ESC that closes the menu
@@ -14314,7 +14210,7 @@ async fn main() {
         // without a finger on the glass nobody flies on a phone now
         if touch::lost_pad() && touch::device() && !menu && cal_phase == 0 && !drone.finished {
             kbd_thr = last_thr;
-            paused = true;
+            paused |= !online;
         }
         // keys and glass take the throttle over from each other
         if touch::glass() != glass_was {
@@ -14330,8 +14226,12 @@ async fn main() {
         pads_prev = pads_now;
         let pad_btns_now = PAD_BTNS.load(std::sync::atomic::Ordering::Relaxed);
         let pad_pressed_mask = pad_btns_now & !pad_btns_prev;
+        // the desktop doesn't see who flies with a radio
+        let flies = !menu && !paused && cal_phase == 0 && !shelf.building() && (!drone.finished || spectate || mp_client.is_some());
+        awake.set(in_use.step(get_time(), flies, *PAD_RAW.lock().unwrap(), pad_btns_now, miniquad::window::minimized()));
         pad_btns_prev = pad_btns_now;
-        PAD_IDLE.store(in_ui || drone.on_pad, std::sync::atomic::Ordering::Relaxed);
+        // (on a server a radio flies on behind a menu: that is no rest)
+        PAD_IDLE.store(in_ui && !online || drone.on_pad, std::sync::atomic::Ordering::Relaxed);
         let (mut thr, mut pit, mut rol, mut yw) = sticks(
             &flight_keys,
             &binds,
@@ -14440,8 +14340,8 @@ async fn main() {
                 format!("LED COLOR       {}", LED_COL_NAMES[set_drone_build.led_col]),
                 format!("CAMERA TILT     {} deg", CAM_TILTS[set_cam_tilt] as i32),
                 format!("DYNAMIC FOV     {}", onoff(set_dyn_fov)),
-                format!("PROP DAMAGE     {}", onoff(set_prop_dmg)),
-                format!("BATTERY SAG     {}", onoff(set_batt_sim)),
+                format!("PROP DAMAGE     {}", pause::always_row(set_prop_dmg, online)),
+                format!("BATTERY SAG     {}", pause::always_row(set_batt_sim, online)),
                 down::row(set_after_crash),
             ];
             let drone_rows = wing::menu_rows(set_drone_class, drone_rows, set_drone_build, set_cam_tilt);
@@ -14600,6 +14500,12 @@ async fn main() {
                 eprintln!("mp: synced world to {}", worlds[wi].world);
             }
             mp_reset = mp.new_round();
+            if photo && mp.in_race(drone.finished) {
+                photo = false;
+                kbd_thr = photo_thr;
+                slow_note = (NO_PHOTO.into(), 4.0);
+                eprintln!("photo: off, a race is on");
+            }
             if mp.racing() && countdown > 0.0 {
                 // the start is the same moment for everybody
                 match mp.start_in() {
@@ -14608,7 +14514,7 @@ async fn main() {
                 }
             }
         }
-        if countdown > 0.0 && !menu && !paused && !photo && !mp_hold {
+        if countdown > 0.0 && (!menu || online && menu_from_race) && !paused && !photo && !mp_hold {
             countdown -= dt;
             drone.racing = false;
             let c = countdown.ceil() as i32;
@@ -14644,7 +14550,7 @@ async fn main() {
                 eprintln!("snd: GO");
                 eprintln!("*** START MATCH ***");
             }
-        } else if !menu {
+        } else if !menu || online && menu_from_race {
             // countdown finished and no menu in the way: the race is live once
             // the start gate has been crossed
             // freestyle has no gates: nothing to cross, so it goes live at GO
@@ -15293,6 +15199,7 @@ async fn main() {
                     (10, 9) => set_drone_build.led_col = up(set_drone_build.led_col, LED_COL_NAMES.len(), dir),
                     (10, 10) => set_cam_tilt = up(set_cam_tilt, CAM_TILTS.len(), dir),
                     (10, 11) => set_dyn_fov = !set_dyn_fov,
+                    (10, 12 | 13) if online => {}
                     (10, 12) => set_prop_dmg = !set_prop_dmg,
                     (10, 13) => set_batt_sim = !set_batt_sim,
                     (10, 14) => set_after_crash = up(set_after_crash, down::NAMES.len(), dir),
@@ -15868,7 +15775,7 @@ async fn main() {
                 // before the world loads, which may take a while
                 cockpit.stop();
                 menu = false;
-                paused = false;
+                (paused, overlay) = (false, false);
                 menu_from_race = false;
                 countdown = if race_mode == 1 || std::env::var("TRYP_COUNT0").is_ok() {
                     0.0
@@ -16174,29 +16081,50 @@ async fn main() {
                 photo = false; // ESC leaves photo mode first
                 kbd_thr = photo_thr;
                 eprintln!("photo: off");
-            } else if mp_pause_allowed(mp_client.as_ref().is_some_and(|m| !m.is_solo())) {
+            } else if online {
+                overlay = !overlay;
+                eprintln!("pause: {} on a server, the game goes on", if overlay { "screen open" } else { "screen closed" });
+            } else {
                 paused = !paused;
                 eprintln!("pause: {paused}");
-            } else {
-                paused = false;
-                menu = true;
-                menu_sub = 0;
-                menu_sel = 0;
-                if mp_client.as_ref().is_some_and(|m| m.votes_in_menu()) {
-                    // the vote comes first
-                    (menu_tab, menu_sub) = (2, minigames::MENU);
-                }
-                menu_from_race = true;
-                eprintln!("mp: menu opened (pause disabled in multiplayer)");
             }
         }
-        if mp_client.as_ref().is_some_and(|m| !m.is_solo()) && paused {
-            paused = false;
+        (paused, overlay) = pause::settle(paused, overlay, mp_client.as_ref().is_some_and(|m| !m.is_solo()));
+        let mut vote_click = None;
+        if overlay && !menu && cal_phase == 0 && !is_key_down(KeyCode::Tab) {
+            let n = pause::ballots(&mp_client.as_ref().and_then(|m| m.vote_for_page()));
+            let click = is_mouse_button_pressed(MouseButton::Left) && !touch::on();
+            let hit = pause::place(screen_width(), screen_height(), n).at(mouse_position().into()).filter(|_| click);
+            let leave_row = MENU_TAB_ITEMS[2].iter().filter(|s| shown_row(s)).position(|s| *s == "LEAVE SERVER").unwrap_or(0);
+            let page = match hit {
+                Some(pause::Hit::Resume) => {
+                    overlay = false;
+                    None
+                }
+                Some(pause::Hit::Vote(i)) => {
+                    vote_click = Some(i);
+                    None
+                }
+                Some(pause::Hit::Options) => Some((4, 0)),
+                Some(pause::Hit::Leave) => Some((2, leave_row)),
+                None if is_key_pressed(KeyCode::O) => Some((4, 0)),
+                None if is_key_pressed(KeyCode::Q) => Some((2, leave_row)),
+                None => None,
+            };
+            if let Some((tab, sel)) = page {
+                (menu, menu_from_race) = (true, true);
+                (menu_tab, menu_sub, menu_sel) = (tab, 0, sel);
+                eprintln!("menu: opened from the pause screen");
+            }
         }
         if shelf.testing() && !menu && (is_key_pressed(KeyCode::F5) || drone.finished && is_key_pressed(KeyCode::Q)) {
             shelf.resume();
         }
-        if !menu && !paused && !shelf.building() && is_key_pressed(KeyCode::F2) {
+        let no_photo = !photo && mp_client.as_ref().is_some_and(|m| m.in_race(drone.finished));
+        if !menu && !paused && !overlay && no_photo && is_key_pressed(KeyCode::F2) {
+            slow_note = (NO_PHOTO.into(), 4.0);
+            eprintln!("photo: not in a race");
+        } else if !menu && !paused && !overlay && !shelf.building() && is_key_pressed(KeyCode::F2) {
             photo = !photo;
             if photo {
                 photo_init = true;
@@ -16205,7 +16133,7 @@ async fn main() {
             }
             eprintln!("photo: {}", if photo { "on" } else { "off" });
         }
-        if menu || paused {
+        if menu || paused || overlay {
             photo = false;
         }
         // the world stands still while a map is built
@@ -16223,7 +16151,7 @@ async fn main() {
             paused = false;
         }
         // results card: Q goes to the menu (R retry is the usual reset)
-        if drone.finished && !paused && !menu && !photo && is_key_pressed(KeyCode::Q) {
+        if drone.finished && !paused && !overlay && !menu && !photo && is_key_pressed(KeyCode::Q) {
             menu = true;
             menu_sub = 0;
             menu_sel = 0;
@@ -16236,6 +16164,7 @@ async fn main() {
         if drone.finished
             && !spectate
             && !menu
+            && !overlay
             && !photo
             && (is_key_pressed(KeyCode::S)
                 || spectate_hook.map(|(f, _)| f == frame as u64).unwrap_or(false))
@@ -16304,6 +16233,7 @@ async fn main() {
         if mp_reset
             || (is_key_pressed(KeyCode::R) && !typing || pad_btn_pressed(pad_pressed_mask, pad_binds.restart) && !(paused && touch::device()))
                 && !menu
+                && (mp_reset || !overlay)
                 && cal_phase == 0
         {
             if mp_reset || mp_restart_allowed(mp_client.is_some()) {
@@ -16350,7 +16280,7 @@ async fn main() {
         // drone and its motors keep living behind it. Only the ESC pause
         // (PAUSED overlay) stops the sim. The old `!menu` gate froze the
         // quad mid-air with its motor droning at the last throttle.
-        if !menu && !paused
+        if !menu && !paused && !overlay
             && (is_key_pressed(key_from_code(binds.arm))
                 || touch::did("arm")
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.arm)))
@@ -16363,7 +16293,7 @@ async fn main() {
         }
         // Kamikaze server: manual self-destruct / detonate trigger (destroys everything in blast radius!)
         let mut kami_blasted_this_frame = false;
-        if !menu && !paused && mp_client.is_some() && mp_mode == 2 && drone.crash_t <= 0.0
+        if !menu && !paused && !overlay && mp_client.is_some() && mp_mode == 2 && drone.crash_t <= 0.0
             && (is_key_pressed(key_from_code(binds.detonate))
                 || touch::did("boom")
                 || (cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.detonate)))
@@ -16491,6 +16421,7 @@ async fn main() {
                 || is_key_pressed(KeyCode::Enter)
                 || is_mouse_button_pressed(MouseButton::Left);
             if !menu
+                && !overlay
                 && blast_cam.as_ref().is_some_and(|bc| {
                     blast_cam_cancel_input(bc.t, btn_cancel, pit, rol, yw, thr, bc.thr0)
                 })
@@ -16551,7 +16482,7 @@ async fn main() {
                 drone.timed = countdown <= 0.0 && !mp_hold && mp_client.as_ref().is_some_and(|mp| mp.racing());
                 let by_stick = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) && down::stick_sign([pit, rol, yw, thr]);
                 let button = is_key_down(key_from_code(binds.back)) || touch::back() || pad_btn_pressed(pad_btns_now, pad_binds.back);
-                if back_hold.step(!menu && cal_phase == 0 && drone.may_go_back(), button, by_stick, dt) {
+                if back_hold.step(!menu && !overlay && cal_phase == 0 && drone.may_go_back(), button, by_stick, dt) {
                     drone.back_to_start(&gates, &terrain);
                 }
                 drone.update(
@@ -16588,15 +16519,15 @@ async fn main() {
             if let Some(mp) = mp_client.as_mut() {
                 // Votes and quick messages while holding TAB.
                 if mp_mode == net::proto::MINI {
-                    if !menu && cal_phase == 0 && is_key_down(KeyCode::Tab) {
-                        if let Some(g) = mp.game_keys() {
+                    if !menu && cal_phase == 0 && (is_key_down(KeyCode::Tab) || overlay) {
+                        if let Some(g) = vote_click.map(|g| mp.vote_said(g)).or_else(|| mp.game_keys()) {
                             mp_notice_txt = g;
                             mp_notice_t = 1.6;
                         }
                     }
-                } else if !menu && cal_phase == 0 && (is_key_down(KeyCode::Tab) || mp.voting()) {
+                } else if !menu && cal_phase == 0 && (is_key_down(KeyCode::Tab) || mp.voting() || overlay) {
                     for (i, k) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3].into_iter().enumerate() {
-                        if is_key_pressed(k) {
+                        if is_key_pressed(k) || vote_click == Some(i) {
                             let gone = mp.vote.as_ref().and_then(|v| maps::gone(&v.candidates[i]));
                             if gone.is_none() {
                                 mp.cast_vote(i);
@@ -16673,10 +16604,10 @@ async fn main() {
                     }
                 }
             }
-            if !set_prop_dmg {
+            if !pause::always(set_prop_dmg, online) {
                 drone.damaged = false;
             }
-            if !set_batt_sim {
+            if !pause::always(set_batt_sim, online) {
                 drone.soc = 1.0;
                 drone.pack_v = 25.2;
             }
@@ -16770,7 +16701,7 @@ async fn main() {
             wash.step(dt, flies.then_some(own), others, cam.position, &sc, set_post, soil_color(&cur_pal.world));
         }
         if let Some(mp) = mp_client.as_mut().filter(|_| mp_mode == 3 && !paused) {
-            let ready = !menu && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
+            let ready = !menu && !overlay && cal_phase == 0 && !photo && !spectate && drone.crash_t <= 0.0;
             let held = is_key_down(key_from_code(binds.fire)) || touch::fire() || pad_btn_pressed(pad_btns_now, pad_binds.fire) || pvp.demo(&mut drone, mp, set_cam_tilt, dt);
             let sc = wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles };
             let air = (WIND_PRESET_MULT[wind_preset], gust_exposure(cur_pal.kind));
@@ -17104,6 +17035,7 @@ async fn main() {
             && !spectate
             && !menu
             && !paused
+            && !overlay
             && !mp_client.as_ref().is_some_and(|mp| mp.racing())
             && finish_wall.map_or(true, |w| w.elapsed().as_secs_f32() > 0.35)
             && (is_mouse_button_pressed(MouseButton::Left)
@@ -19253,8 +19185,6 @@ async fn main() {
                 160
             } else if rain {
                 320
-            } else if cur_pal.world == "IronMine" {
-                90
             } else if cur_pal.world == minigames::arena::YARD {
                 60
             } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE | places::KARST) {
@@ -19296,13 +19226,6 @@ async fn main() {
                         if p[1] < 0.0 {
                             p[1] += sh;
                         }
-                    } else if cur_pal.world == "IronMine" {
-                        // slow red ore dust, drifting downwind
-                        p[0] += (40.0 + p[2] * 50.0) * dt;
-                        p[1] += (gt * 0.6 + p[2] * 4.0).sin() * 8.0 * dt;
-                        if p[0] > sw {
-                            p[0] -= sw;
-                        }
                     } else if cur_pal.world == places::FROST {
                         p[1] += (26.0 + p[2] * 60.0) * dt;
                         p[0] += (gt * 1.7 + p[2] * 9.0).sin() * 14.0 * dt;
@@ -19327,8 +19250,6 @@ async fn main() {
                 for p in &wx {
                     if cur_pal.world == minigames::arena::YARD {
                         draw_circle(p[0], p[1], 6.0 + p[3] * 7.0, Color::new(0.95, 0.94, 0.90, 0.025 + p[2] * 0.02));
-                    } else if cur_pal.world == "IronMine" {
-                        draw_rectangle(p[0], p[1], 2.0 + p[3], 2.0 + p[3], Color::new(0.62, 0.36, 0.26, 0.28));
                     } else if rain {
                         let len = 14.0 + p[3] * 8.0;
                         draw_line(
@@ -19559,7 +19480,9 @@ async fn main() {
                 if mp_mode == 2 {
                     sentries.draw_hud(&pvp, &cam, &drone);
                 }
-                mp.draw_results();
+                if !overlay || menu || is_key_down(KeyCode::Tab) {
+                    mp.draw_results();
+                }
                 let extra_txt = if mp_mode == 2 && !kami_targets.is_empty() {
                     let alive = kami_targets.iter().filter(|t| t.alive).count();
                     format!(" · TARGETS {alive}/{}", kami_targets.len())
@@ -19937,7 +19860,7 @@ async fn main() {
             );
         }
         // gate-pass popup with the split since the previous gate
-        if gate_pop > 0.0 && !menu && !drone.finished {
+        if gate_pop > 0.0 && !menu && !paused && !overlay && !drone.finished {
             let a = gate_pop.min(0.4) / 0.4;
             let w = measure_text(&gate_pop_txt, None, 30, 1.0).width;
             hud_text(
@@ -20827,6 +20750,11 @@ async fn main() {
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.55));
         }
         if touch::on() {
+        } else if overlay && !menu {
+            // (TAB shows the pilots instead)
+            if !is_key_down(KeyCode::Tab) {
+                pause::draw(&mp_client.as_ref().and_then(|m| m.vote_for_page()));
+            }
         } else if paused && !menu {
             let (sw, sh) = (screen_width(), screen_height());
             let msg = "PAUSED";
@@ -20868,7 +20796,7 @@ async fn main() {
         // (the editor is a kind of photo mode)
         pointer::show(if let Some(e) = shelf.edit.as_ref().filter(|_| shelf.building() && !menu) {
             e.pointer()
-        } else if menu || cal_phase > 0 || paused && !photo || touch::on() {
+        } else if menu || cal_phase > 0 || (paused || overlay) && !photo || touch::on() {
             // (with the buttons of a phone on the screen a mouse may press them)
             pointer::Pointer::Arrow
         } else {
@@ -20953,7 +20881,7 @@ async fn main() {
                     _ => "EXPLOSIONS".into(),
                 };
                 let table = loadout::turntable(menu_tab, menu_sub);
-                let mut v = json!({ "s": "menu", "id": menu_tab * 100 + menu_sub, "sub": menu_sub, "title": title, "rows": rows, "sel": menu_sel, "live": menu_from_race, "paused": paused });
+                let mut v = json!({ "s": "menu", "id": menu_tab * 100 + menu_sub, "sub": menu_sub, "title": title, "rows": rows, "sel": menu_sel, "live": menu_from_race, "paused": paused || overlay });
                 if menu_sub == 0 {
                     v["tabs"] = json!(MENU_TABS);
                     v["tab"] = json!(menu_tab);
@@ -20998,6 +20926,8 @@ async fn main() {
                 json!({ "s": "spec" })
             } else if paused {
                 json!({ "s": "pause", "mp": mp_client.is_some() })
+            } else if overlay {
+                json!({ "s": "pause", "mp": true, "live": true, "vote": mp_client.as_ref().and_then(|m| m.vote_for_page()) })
             } else if drone.finished {
                 let gh = if !ghost_best.s.is_empty() { &ghost_best } else { &ghost_rec };
                 json!({ "s": "done", "go": !mp_client.as_ref().is_some_and(|mp| mp.racing()), "ghost": !gh.s.is_empty(), "mp": mp_client.is_some() })
@@ -21091,9 +21021,12 @@ async fn main() {
                 });
             }
         }
-        pace.frame(set_vsync, menu);
+        let unseen = pace.unseen(online, since_last);
+        pace.frame(set_vsync && !unseen, menu);
         #[cfg(not(target_arch = "wasm32"))]
-        let rest = pace.rest(std::time::Instant::now(), FPS_CAPS[set_fps], set_vsync);
+        let cap = pace.cap(FPS_CAPS[set_fps]);
+        #[cfg(not(target_arch = "wasm32"))]
+        let rest = pace.rest(std::time::Instant::now(), cap, set_vsync);
         // (sleeping in a browser means the first refresh after that time)
         #[cfg(target_arch = "wasm32")]
         let rest = match FPS_CAPS[set_fps] {
@@ -23578,7 +23511,7 @@ mod trees215_tests {
         let big = pines.iter().filter(|o| o.r > 2.3).count();
         assert!(small > 5 && big > 5, "mixed ages: {small} small, {big} big");
         // no world is a monoculture, and snags stay sparse
-        for (w, k) in [("Fjordland", WorldKind::Alpine), ("ChinaRace", WorldKind::City), (minigames::arena::DUNES, WorldKind::Desert), ("IronMine", WorldKind::Industrial)] {
+        for (w, k) in [("Fjordland", WorldKind::Alpine), ("ChinaRace", WorldKind::City), (minigames::arena::DUNES, WorldKind::Desert), (minigames::arena::YARD, WorldKind::Industrial)] {
             let sp = obstacle_profile(k).tree_sp;
             let first = sp[0];
             assert!(sp.iter().any(|s| *s != first), "{w} monoculture");
@@ -23677,37 +23610,6 @@ mod spec44_tests {
 }
 
 #[cfg(test)]
-mod ironmine217_tests {
-    use super::*;
-
-    #[test]
-    fn ironmine_has_its_own_palette_landmarks_and_clear_race_line() {
-        let f = palette_for("IronMine");
-        for w in [minigames::arena::YARD, "SpecialBeef", "Fjordland"] {
-            let o = palette_for(w);
-            assert!(o.ground != f.ground && o.sky != f.sky, "IronMine shares a palette with {w}");
-        }
-        let mut pal = palette_for("IronMine");
-        pal.seed = course_seed("IronMine", "x");
-        let terr = Terrain { h: vec![0.0; 161 * 161] };
-        let lm = build_landmarks(&pal, &terr);
-        // headframe legs tower over the pit, spoil tips are wide
-        assert!(lm.iter().filter(|l| l.1.y > 34.0 && l.1.x < 1.0).count() >= 4, "headframe legs");
-        assert!(lm.iter().filter(|l| l.1.x >= 30.0 && l.1.z >= 30.0).count() >= 2, "spoil tips");
-        let clear = obstacle_profile(pal.kind).clear;
-        let mut dressing = Vec::new();
-        ironmine_dressing(&mut dressing, &|o: &mut Vec<Landmark>, dx, z, lift, w, h, d, col| {
-            let x = pal.course.center_x(z, pal.seed) + dx;
-            o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(w, h, d), col));
-        }, pal.course.corridor);
-        for l in &dressing {
-            let cx = pal.course.center_x(l.0.z, pal.seed);
-            assert!((l.0.x - cx).abs() - l.1.x * 0.5 >= clear, "dressing on the race line at {:?}", l.0);
-        }
-    }
-}
-
-#[cfg(test)]
 mod amb105_tests {
     use super::*;
 
@@ -23765,7 +23667,7 @@ mod yard217_tests {
     #[test]
     fn the_yard_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for(minigames::arena::YARD);
-        for w in ["IronMine", "SpecialBeef", "Fjordland"] {
+        for w in ["SpecialBeef", "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "the yard shares a palette with {w}");
         }
@@ -24488,8 +24390,6 @@ mod all_worlds_identity_tests {
     fn mp_blocks_restart_and_formats_tab_list_entries() {
         assert!(mp_restart_allowed(false));
         assert!(!mp_restart_allowed(true));
-        assert!(mp_pause_allowed(false));
-        assert!(!mp_pause_allowed(true));
         assert!(tab_list_open(true, false, 0, true));
         assert!(!tab_list_open(false, false, 0, true));
         assert!(!tab_list_open(true, true, 0, true));
@@ -24861,7 +24761,7 @@ mod realism_collision_rt_tests {
 
     #[test]
     fn expanded_real_map_bounds_cover_small_chunks_and_nearby_props() {
-        for world in ["IronMine", "ChinaRace"] {
+        for world in ["SpecialBeef", "ChinaRace"] {
             let rm = real_map_for(world).unwrap();
             let (ox, oz, sx, sz) = real_map_world_bounds(&rm);
             assert!(sx >= 2400.0 && sz >= 2400.0, "{world}: {sx}x{sz} too small");
@@ -24919,7 +24819,7 @@ mod landmark_sets217_tests {
     fn the_217_worlds_do_not_share_a_landmark_set() {
         let names = [
             minigames::arena::YARD,
-            "IronMine",
+            "SpecialBeef",
             "Fjordland",
         ];
         let terr = Terrain { h: vec![0.0; 161 * 161] };

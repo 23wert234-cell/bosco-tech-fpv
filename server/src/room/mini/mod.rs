@@ -304,13 +304,9 @@ impl Room {
         self.players.get_mut(&id).unwrap().mine.side = side.unwrap_or(0);
     }
 
-    pub(super) fn mini_left(&mut self, id: u16, now: u32) {
+    pub(super) fn mini_left(&mut self, id: u16) {
         self.mini.votes.remove(&id);
         self.mini.had.retain(|h| h.0 != id);
-        // the others may be a majority now
-        if self.people() > 0 {
-            self.count_votes(now);
-        }
     }
 
     pub(super) fn mini_vote(&mut self, id: u16, game: u8, now: u32) {
@@ -326,7 +322,7 @@ impl Room {
         self.count_votes(now);
     }
 
-    fn count_votes(&mut self, now: u32) {
+    pub(super) fn count_votes(&mut self, now: u32) {
         let S2C::Game { votes, .. } = self.game_msg() else { return };
         let need = needed_votes(self.people());
         match votes.iter().position(|&v| v as usize >= need) {

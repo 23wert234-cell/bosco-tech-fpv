@@ -721,7 +721,7 @@ mod tests {
     #[test]
     fn what_is_seen_is_what_is_hit() {
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["IronMine", "Fjordland"] {
+        for world in [crate::minigames::arena::YARD, "Fjordland"] {
             let b = build(&[HOUSE], &[], &palette_for(world), &t);
             assert!(b.meshes().all(|m| m.vertices.len() <= 16_000 && m.indices.iter().all(|&i| (i as usize) < m.vertices.len())));
             let v = all(&b);
@@ -737,7 +737,7 @@ mod tests {
     #[test]
     fn windows_fit_the_wall_and_survive_the_packing() {
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in ["IronMine", "SpecialBeef", "ChinaRace"] {
+        for world in [crate::minigames::arena::YARD, "SpecialBeef", "ChinaRace"] {
             let v = all(&build(&[HOUSE], &[], &palette_for(world), &t));
             let walls: Vec<_> = v.iter().filter(|v| v.normal.y.abs() < 0.1).map(unpack).filter(|w| (1..=7).contains(&w.0)).collect();
             assert!(!walls.is_empty(), "{world}: a blind building");
@@ -751,7 +751,7 @@ mod tests {
         // no windows on sheds and poles
         let pole = (Vec3::new(0.0, 10.0, 0.0), Vec3::new(1.0, 21.0, 1.0), HOUSE.2);
         let low = (Vec3::new(50.0, 1.0, 0.0), Vec3::new(8.0, 4.0, 8.0), HOUSE.2);
-        assert!(all(&build(&[pole, low], &[], &palette_for("IronMine"), &t)).iter().map(unpack).all(|w| !(1..=7).contains(&w.0)));
+        assert!(all(&build(&[pole, low], &[], &palette_for(crate::minigames::arena::YARD), &t)).iter().map(unpack).all(|w| !(1..=7).contains(&w.0)));
     }
 
     #[test]
@@ -787,7 +787,7 @@ mod tests {
     fn things_have_the_corners_they_are_drawn_with() {
         // (the smallest and the largest there are)
         for (sp, r) in [(Species::Crate, 1.0), (Species::Crate, 1.8), (Species::Barrier, 1.2), (Species::Barrier, 1.8)] {
-            let (cubes, _) = bake_obstacles(&[Obstacle::new(Vec3::new(5.0, 30.0, -7.0), r, sp)], &palette_for("IronMine"));
+            let (cubes, _) = bake_obstacles(&[Obstacle::new(Vec3::new(5.0, 30.0, -7.0), r, sp)], &palette_for(crate::minigames::arena::YARD));
             assert!(!cubes.is_empty());
             for (c, sz, col) in cubes {
                 assert_eq!([true, false].map(|crates| thing(c, sz, col, crates).len() as u32), [THING_FACES * 4; 2], "{sp:?} {r}");

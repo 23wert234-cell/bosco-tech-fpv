@@ -834,8 +834,7 @@ impl Site {
     pub fn get(&self, m: &Manifest, job: &Job) -> Result<(), Fail> {
         let Some(target) = self.target() else { return Err(Fail::Tree(Tree::Foreign)) };
         // may this folder be written to? Before the whole download, not after
-        static N: AtomicU64 = AtomicU64::new(0);
-        let part = beside(&target, format!(".{}.{}-{}.part", name_of(&target), std::process::id(), N.fetch_add(1, Relaxed)));
+        let part = part_of(&target);
         std::fs::File::create(&part).map_err(|e| disk(e, &part))?;
         let r = self.get_to(m, job, &target, &part);
         let _ = std::fs::remove_file(&part);
@@ -886,7 +885,7 @@ impl Site {
         self.save(&s)?;
         if !keep {
             let _ = std::fs::remove_file(&backup);
-            std::fs::hard_link(target, &backup).or_else(|_| std::fs::copy(target, &backup).map(drop)).map_err(|e| disk(e, target))?;
+            keep_old(target, &backup, |a, b| std::fs::hard_link(a, b), |a, b| std::fs::copy(a, b)).map_err(|e| disk(e, target))?;
         }
         std::fs::rename(new, target).map_err(|e| disk(e, target))?;
         // only now: an interrupted replacement is done again
@@ -1203,6 +1202,28 @@ fn keep_files() {
 
 fn kill(signal: &str, who: &str) {
     let _ = Command::new("kill").args([signal, "--", who]).stderr(Stdio::null()).status();
+}
+
+/// A name for a file on its way. Those of a game that crashed are swept away.
+fn part_of(target: &Path) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    beside(target, format!(".{}.{}-{}.part", name_of(target), std::process::id(), N.fetch_add(1, Relaxed)))
+}
+
+type By<T> = fn(&Path, &Path) -> std::io::Result<T>;
+
+/// Keeps `target` as `backup` too, by a second name or, where the disk knows
+/// none (exFAT), by a copy.
+fn keep_old(target: &Path, backup: &Path, link: By<()>, copy: By<u64>) -> std::io::Result<()> {
+    link(target, backup).or_else(|_| {
+        // whole or not at all: the next try keeps a backup that is there
+        let part = part_of(target);
+        let r = copy(target, &part).and_then(|_| std::fs::rename(&part, backup));
+        if r.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        r
+    })
 }
 
 /// A process that has ended but was not collected by its parent is gone too.
