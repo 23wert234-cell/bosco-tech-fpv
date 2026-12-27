@@ -710,7 +710,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   lists every `Maps/<World>/` entry in all 51 paks; the persistent umaps hold
   each world's real static-mesh name table (AlpineRide alone names 545 SMs).
   Twelve worlds now place landmark kits built from those names - Alizol tank
-  yard + warehouse, ChinaRace arch bridge.
+  yard + warehouse.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
   alpha-blended billboards at altitude that drift with the WIND preset
   direction, wrap around the camera (parallax) and fade out between the
@@ -820,14 +820,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   info screens and a JOIN SESSION ghost-duel list replaced rows that only
   launched races; CREATION tab is a track editor (gate shapes, target time,
   test fly) persisted to custom_course.json. PR #47.
-- Map porting (per-world real terrain): the fp16-plane heightmap extractor
-  (`tools/rar-extract/heightmap.mjs`, validated against the quarry plane) now
-  feeds ChinaRace (L_HuiyangSCE ubulk, 512x512 at offset 720896) from
-  `data/chinacourse_height.f32`; `real_height` generalised to
-  `sample_height(grid, w, x, sz)` and `Palette.height` selects the plane.
-  IronMine / MegaBando / CementFactory ubulks scanned
-  dead (no smooth fp16 plane: rowdiff 0.00, p8 = p80 = 0) and stay procedural. Both worlds verified in shotbox with their own hill
-  silhouettes.
 - Per-world ground surfaces: every world now renders a real BaseColor
   surface decoded from the game's own bulks (toRGBA bc3/bc1 → 512² PNGs in
   `assets/ground_<world>.png`, mapped by `GROUND_TEX` in main.rs).
@@ -1375,7 +1367,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
   | world | tile (m) | texels/m | texture shows |
   |---|---|---|---|
-  | ChinaRace | 4 | 128 | fine gravel / terrazzo |
   | DriftYard | 8 | 64 | asphalt, concrete slabs |
   | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
   | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |

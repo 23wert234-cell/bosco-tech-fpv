@@ -260,13 +260,6 @@ pub mod std {
     }
 }
 
-/// A file that is part of the native binary but a download here.
-pub type Blob = ::std::sync::LazyLock<Vec<u8>>;
-
-pub fn blob(path: &str) -> Vec<u8> {
-    std::fs::read(path).unwrap_or_else(|_| panic!("{path} is missing on the server"))
-}
-
 /// Download `files` if they are not here yet, behind a progress bar.
 pub async fn fetch(files: &[String], title: &str) {
     loop {
@@ -332,10 +325,6 @@ pub async fn fetch_world(world: &str) {
     let (world, more) = arena.unwrap_or((world, Vec::new()));
     let mut files = vec![format!("data/maps/{world}_height.f32")];
     files.extend(super::GROUND_TEX.iter().filter(|(w, _)| *w == world).map(|(_, p)| p.to_string()));
-    files.extend(match world {
-        "ChinaRace" => Some("data/chinacourse_height.f32".to_string()),
-        _ => None,
-    });
     if let Some((name, style)) = super::places::modern(world) {
         // (a map of the player's has no files of its own)
         files.extend(super::look::files(name, style).into_iter().filter(|f| world != super::places::CUSTOM || f.starts_with("assets")));
