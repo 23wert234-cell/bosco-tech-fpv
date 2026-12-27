@@ -260,6 +260,7 @@ Path | Status | Evidence and use
 `assets/previews/ParisSeine.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Petra.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/QuarryWorks.jpg` | own render; underlying rights: swisstopo open data | maps.rs; tools/render_maps.sh
+`assets/previews/RedLode.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
 `assets/previews/RidgeShell.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
 `assets/previews/RudersdorfWorks.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/SantaMonica.jpg` | own render of map from public domain survey data | maps.rs; tools/render_maps.sh
@@ -393,6 +394,16 @@ Path | Status | Evidence and use
 `data/places/Quarry_look_light.jpg` | own, worked out from the map | places/quarry.rs; tools/look_light.py
 `data/places/Quarry_look_wide.hgt` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
 `data/places/Quarry_look_wide.jpg` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
+`data/places/RedLode.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/RedLode.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/RedLode.json` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/RedLode.sky` | own, worked out from the map | places/; tools/look_light.py
+`data/places/RedLode_far.hgt` | free licence: Copernicus DEM | places/; tools/look_land.py; PLACES.md
+`data/places/RedLode_land.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/RedLode_land.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/RedLode_light.jpg` | own, worked out from the map | places/; tools/look_light.py
+`data/places/RedLode_wide.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/RedLode_wide.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/RidgeShell.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/RidgeShell.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/RidgeShell.json` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md

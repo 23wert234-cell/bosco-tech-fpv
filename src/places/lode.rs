@@ -245,6 +245,15 @@ pub(super) fn plan() -> Plan {
     super::scape::plan(make(), water, (at(PAD.0, PAD.1), at(PAD.0 - 1.0, PAD.1) - at(PAD.0, PAD.1)))
 }
 
+/// Years in the sun: what was yellow went dull and brown.
+fn dull(k: &mut Kit) {
+    for v in k.v.iter_mut().filter(|v| v.color[0] > 90 && (v.color[2] as f32) < v.color[0] as f32 * 0.3) {
+        let t = 0.42 + 0.30 * noise2(v.position.y * 0.9 + v.position.x * 0.4, v.position.z * 0.5, 71.0);
+        let c = [v.color[0] as f32 * (0.52 + 0.3 * t), v.color[1] as f32 * (0.36 + 0.42 * t), v.color[2] as f32 * 0.9 + 14.0];
+        (v.color[0], v.color[1], v.color[2]) = (c[0] as u8, c[1] as u8, c[2] as u8);
+    }
+}
+
 /// Corners and triangles of all of it, a little more than there are.
 const ROOM: (usize, usize) = (3_000_000, 1_800_000);
 
@@ -367,14 +376,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 k.thing("lorry", Kind::Stands, &[]);
                 let p = vec2(SHOVEL.0 - 3.0, SHOVEL.1 - 16.0);
                 k.place(v3(p.x, g.at(p.x, p.y), p.y), 0.5);
-                let from = k.v.len();
                 k.twice(|k| parts::dumper(k, false));
-                // years in the sun: the yellow went dull and brown
-                for v in k.v[from..].iter_mut().filter(|v| v.color[0] > 90 && v.color[2] < v.color[0] / 2) {
-                    let t = 0.42 + 0.30 * noise2(v.position.y * 0.9 + v.position.x * 0.4, v.position.z * 0.5, 71.0);
-                    let c = [v.color[0] as f32 * (0.52 + 0.3 * t), v.color[1] as f32 * (0.36 + 0.42 * t), v.color[2] as f32 * 0.9 + 14.0];
-                    (v.color[0], v.color[1], v.color[2]) = (c[0] as u8, c[1] as u8, c[2] as u8);
-                }
                 for (i, (u, w, what, yaw)) in SCRAP.into_iter().enumerate() {
                     k.thing(format!("scrap {i}"), Kind::Stands, &[]);
                     let p = at(u, w);
@@ -389,6 +391,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 }
             }
         }
+        dull(&mut k);
         k
     });
     kit.sheet = 1;
