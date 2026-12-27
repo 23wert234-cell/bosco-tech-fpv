@@ -396,7 +396,8 @@ airspace lie over it.
 - From data (USGS, public domain): relief (3DEP, 1 m), colour of the ground and
   where the woods stand (NAIP, 0.6 m); `tools/look_fetch_us.py`, `tools/look_land.py`.
   Copernicus GLO-30 further off. Changed: bare soil is redder than in the picture,
-  and steep slopes show beds of ore and clay (`tools/look_rust.py`).
+  steep slopes show beds of ore and clay, and rain has cut gullies where water
+  gathers on the relief (`tools/look_rust.py`).
 - Made up: all that was built (`src/look/mine.rs`, `src/places/lode.rs`): a headframe
   of 41 m with its ropes, the winder house with its drum, a crusher house on
   pillars, a heap of ore over the tunnel it was drawn from, bins over a railway, a

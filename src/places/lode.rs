@@ -104,6 +104,34 @@ fn rails(q: Vec2, p: Vec2) -> f32 {
     ((q.y - BINS.1).abs() - 1.5).max(q.x.abs() - 70.0).min(((p.x - JETTY.0).abs() - 1.5).max(24.0 - p.y).max(p.y - JETTY.1 - 1.0))
 }
 
+/// Middle lines of the haul roads.
+fn ways() -> &'static [Vec<Vec2>] {
+    static WAYS: std::sync::OnceLock<Vec<Vec<Vec2>>> = std::sync::OnceLock::new();
+    WAYS.get_or_init(|| vec![
+        vec![vec2(-470.0, 60.0), vec2(-380.0, 20.0), vec2(-300.0, -30.0), at(-78.0, -44.0), at(-66.0, -42.0)],
+        vec![at(18.0, -76.0), vec2(-100.0, -190.0), vec2(20.0, -218.0), vec2(80.0, -214.0), vec2(180.0, -190.0), vec2(300.0, -265.0), vec2(470.0, -430.0)],
+        vec![at(-62.0, 72.0), vec2(-176.0, 40.0), vec2(-172.0, 90.0), vec2(-152.0, 116.0)],
+    ])
+}
+
+/// Where rain ran off: 1 in the middle of a gully, side runs join it.
+fn gully(p: Vec2) -> f32 {
+    let n = |q: Vec2, a: f32, k: f32| noise2(q.x / a, q.y / a, k);
+    let much = smooth(-0.35, 0.20, n(p, 61.0, 83.0));
+    if much <= 0.0 {
+        return 0.0;
+    }
+    let b = p + 8.0 * vec2(n(p, 21.0, 84.0), n(p, 21.0, 85.0)) + 1.6 * vec2(n(p, 5.0, 86.0), n(p, 5.0, 87.0));
+    let (main, side) = (n(b, 36.0, 81.0).abs(), n(b, 15.0, 82.0).abs());
+    let run = smooth(0.085, 0.0, main).max(0.65 * smooth(0.13, 0.0, side) * smooth(0.34, 0.12, main));
+    if run <= 0.0 {
+        return 0.0;
+    }
+    let q = uw(p);
+    let off = (built(q) - 0.8).min(rails(q, p)).min(road(q).0 - 0.3).min((q - vec2(PAD.0, PAD.1)).length() - 13.0).min(p.distance(vec2(SHOVEL.0, SHOVEL.1)) - 13.0).min(p.distance(vec2(SHOVEL.0 - 3.0, SHOVEL.1 - 16.0)) - 9.0).min(ways().iter().map(|l| off_line(l, p)).fold(f32::MAX, f32::min) - 4.2);
+    run * much * smooth(0.0, 3.0, off)
+}
+
 fn cap(_: Vec2) -> f32 {
     f32::MAX
 }
@@ -113,12 +141,13 @@ fn dig(p: Vec2) -> f32 {
     if yard(q) > 4.0 {
         return 0.0;
     }
+    let wash = 0.40 * gully(p);
     let (out, o) = road(q);
     let rut = if out < 0.0 { 0.08 * smooth(0.6, 0.15, (o.abs() - 1.05).abs()) * smooth(0.0, -0.8, out) } else { 0.0 };
     let near = |l: &(f32, f32, f32, f32)| ((q - vec2(l.0, l.1)) / vec2(l.2, l.3)).length();
     let pool = PUDDLES.iter().map(near).fold(9.0, f32::min);
     let hump = 0.30 * noise2(q.x / 13.0, q.y / 13.0, 24.0) + 0.10 * noise2(q.x / 3.7, q.y / 3.7, 25.0);
-    0.13 * smooth(1.25, 0.35, pool) + (rut + hump * smooth(0.0, 1.5, out) * smooth(1.0, 2.4, pool)) * smooth(0.2, 4.0, built(q).min(rails(q, p))) * smooth(4.0, -4.0, yard(q))
+    0.13 * smooth(1.25, 0.35, pool) + wash * 0.8 * smooth(1.0, 2.0, pool) + (rut + hump * smooth(0.0, 1.5, out) * smooth(1.0, 2.4, pool)) * smooth(0.2, 4.0, built(q).min(rails(q, p))) * smooth(4.0, -4.0, yard(q))
 }
 
 fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -139,6 +168,46 @@ fn soil(c: [f32; 3], steep: f32, p: Vec2) -> (u8, f32) {
     }
 }
 
+/// The bed of a gully in the yard: washed out, dark where it cuts.
+fn washed(p: Vec2) -> Option<Own> {
+    let g = gully(p) + 0.16 * noise2(p.x / 1.3, p.y / 1.3, 88.0);
+    if g < 0.22 {
+        return None;
+    }
+    let t = noise2(p.x / 3.1, p.y / 3.1, 89.0);
+    let c = blend([116.0, 74.0, 58.0], [168.0, 126.0, 102.0], smooth(0.45, 1.0, g + 0.3 * t));
+    Some(Own { kind: GRAVEL, share: 0.08 + 0.75 * smooth(0.0, 0.5, t + 0.2), col: c, much: 0.75 * smooth(0.22, 0.5, g), short: true })
+}
+
+/// Clumps of grass on the open ground, a few metres across, 0..1.
+fn clump(p: Vec2) -> f32 {
+    smooth(0.10, 0.40, noise2(p.x / 4.6, p.y / 4.6, 93.0) + 0.55 * noise2(p.x / 23.0, p.y / 23.0, 94.0) + 0.16 * noise2(p.x / 1.4, p.y / 1.4, 96.0))
+}
+
+/// How dry they are.
+fn straw(p: Vec2) -> f32 {
+    0.55 + 0.6 * noise2(p.x / 11.0, p.y / 11.0, 95.0)
+}
+
+/// Open ground around the works: fields of rock, clumps of grass.
+fn open(p: Vec2) -> Option<Own> {
+    let far = p.distance(MID);
+    if far > 300.0 || ways().iter().any(|l| off_line(l, p) < 4.0) {
+        return None;
+    }
+    let fade = smooth(300.0, 230.0, far);
+    let (r, c) = (rocky(p), clump(p));
+    if c > 0.35 && r < 0.6 {
+        let green = blend([98.0, 100.0, 58.0], [150.0, 130.0, 82.0], straw(p));
+        return Some(Own { kind: GRASS, share: 0.45 + 0.5 * c, col: green, much: fade * 0.62 * smooth(0.35, 0.75, c), short: false });
+    }
+    if r > 0.3 {
+        let t = noise2(p.x / 1.7, p.y / 1.7, 97.0);
+        return Some(Own { kind: GRAVEL, share: 0.55 + 0.4 * smooth(-0.3, 0.3, t), col: blend([104.0, 70.0, 57.0], [134.0, 104.0, 90.0], 0.5 + t), much: fade * 0.6 * smooth(0.3, 0.7, r), short: false });
+    }
+    None
+}
+
 /// Where the shovel worked, and along the rails: churned, no grass.
 fn churned(p: Vec2) -> Option<Own> {
     let n = |a: f32, k: f32| noise2(p.x / a, p.y / a, k);
@@ -153,13 +222,13 @@ fn churned(p: Vec2) -> Option<Own> {
 fn own(p: Vec2) -> Option<Own> {
     let q = uw(p);
     if yard(q) > 9.0 {
-        return churned(p);
+        return churned(p).or_else(|| open(p));
     }
     let n = |a: f32, k: f32| noise2(p.x / a, p.y / a, k);
     let rough = 0.6 * n(1.8, 31.0) + 0.3 * n(0.6, 32.0);
     let side = yard(q) + 2.2 * rough + 4.0 * n(9.0, 36.0);
     if side > 2.0 {
-        return churned(p);
+        return churned(p).or_else(|| open(p));
     }
     let much = smooth(2.0, -4.0, side);
     // ore, clay and grey rock by turns, all of it red with dust
@@ -172,9 +241,12 @@ fn own(p: Vec2) -> Option<Own> {
         let dirt = smooth(-0.15, 0.45, n(5.0, 41.0) + 0.5 * n(1.5, 42.0));
         return Some(Own { kind: crate::look::ASPHALT, share: 0.9 - 0.75 * dirt, col: blend([164.0, 150.0, 138.0], [138.0, 108.0, 92.0], dirt), much: 1.0, short: true });
     }
+    if let Some(o) = washed(p).filter(|o| o.much > 0.6) {
+        return Some(o);
+    }
     let tank = (q - vec2(TANK.0, TANK.1)).length() < TANK.2;
     let wet = PUDDLES.iter().map(|l| (q - vec2(l.0, l.1)).length() / l.2.max(l.3)).fold(9.0, f32::min);
-    let lush = 0.40 + 0.50 * n(12.0, 45.0) + 0.30 * n(3.7, 46.0) + 0.20 * n(1.1, 51.0) + if tank { 0.25 } else { 0.0 };
+    let lush = 0.40 + 0.50 * n(12.0, 45.0) + 0.30 * n(3.7, 46.0) + 0.20 * n(1.1, 51.0) - 0.06 + 0.30 * clump(p) + if tank { 0.25 } else { 0.0 };
     let lush = lush * smooth(0.9, 1.7, wet) * (1.0 - 0.9 * ore) * smooth(0.0, 1.6, rails(q, p) + 0.8 * rough);
     let meadow = blend([124.0, 112.0, 74.0], [88.0, 96.0, 56.0], 0.5 + 0.9 * n(2.3, 52.0));
     let (out, o) = road(q);
@@ -215,9 +287,9 @@ fn spec() -> Spec {
         ],
         // the haul road over the flat, one to the shovel
         ways: vec![
-            way(vec![vec2(-470.0, 60.0), vec2(-380.0, 20.0), vec2(-300.0, -30.0), at(-78.0, -44.0), at(-66.0, -42.0)], 3.2),
-            way(vec![at(18.0, -76.0), vec2(-100.0, -190.0), vec2(20.0, -218.0), vec2(80.0, -214.0), vec2(180.0, -190.0), vec2(300.0, -265.0), vec2(470.0, -430.0)], 3.2),
-            way(vec![at(-62.0, 72.0), vec2(-176.0, 40.0), vec2(-172.0, 90.0), vec2(-152.0, 116.0)], 3.0),
+            way(ways()[0].clone(), 3.2),
+            way(ways()[1].clone(), 3.2),
+            way(ways()[2].clone(), 3.0),
         ],
         crags: 0.75,
         crag_at: |_| 1.0,
@@ -225,7 +297,7 @@ fn spec() -> Spec {
         pools: PUDDLES.iter().map(|(u, w, a, b)| { let p = at(*u, *w); [p.x, p.y, *a, *b, -TURN] }).collect(),
         rubble: vec![[SHOVEL.0 + 14.0, SHOVEL.1, 12.0], { let p = at(HEAP.0, HEAP.1); [p.x, p.y, 26.0] }, { let p = at(BINS.0, BINS.1); [p.x, p.y, 16.0] }],
         clear: std::iter::once([p.x, p.y, 14.0]).chain((0..14).map(|i| [jx, 26.0 + 12.0 * i as f32, 9.0])).chain([[SHOVEL.0, SHOVEL.1, 17.0], [SHOVEL.0 + 14.0, SHOVEL.1, 12.0]]).collect(),
-        stones: (0.12, [0.50, 0.35, 0.29]),
+        stones: (0.20, [0.50, 0.35, 0.29]),
         kind: soil,
         own,
         dig,
@@ -410,12 +482,78 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
     (fine, scene)
 }
 
+/// What loose rock there is of: ore, dark ore, grey waste.
+const LOOSE: [[f32; 3]; 3] = [[0.43, 0.28, 0.22], [0.34, 0.21, 0.17], [0.47, 0.41, 0.37]];
+
+/// How thick loose rock lies: in fields, and along the gullies, 0..1.
+fn rocky(p: Vec2) -> f32 {
+    let field = smooth(0.18, 0.62, noise2(p.x / 14.0, p.y / 14.0, 91.0) + 0.4 * noise2(p.x / 4.0, p.y / 4.0, 92.0));
+    field.max(if yard(uw(p)) < 4.0 { let g = gully(p); 0.9 * smooth(0.05, 0.3, g) * smooth(1.0, 0.7, g) } else { 0.0 })
+}
+
+/// The same outside of the works: rock in fields, grass in clumps between.
+fn open_ground(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes) {
+    const E: f32 = 0.75;
+    let c = lo + side * 0.5;
+    if c.distance(MID) > 260.0 {
+        return;
+    }
+    let n = (side / E).round() as i32;
+    let e = side / n as f32;
+    let (i0, j0) = ((lo.x / e).round() as i32, (lo.y / e).round() as i32);
+    for j in j0..j0 + n {
+        for i in i0..i0 + n {
+            let s = j.wrapping_mul(4099) + i;
+            let d = |c: i32| dice(s, 100 + c);
+            let p = vec2((i as f32 + d(61)) * e, (j as f32 + d(62)) * e);
+            if k.v.len() > 62_000 {
+                return;
+            }
+            if yard(uw(p)) < 0.0 || ways().iter().any(|l| off_line(l, p) < 3.4) {
+                continue;
+            }
+            let foot = v3(p.x, g.at(p.x, p.y), p.y);
+            if foot.y < 0.3 {
+                continue;
+            }
+            let rock = rocky(p);
+            if d(65) < 0.02 + 0.42 * rock * rock {
+                if free(full, foot, 0.05, 0.3) {
+                    parts::stone(k, foot, 0.07 + (0.22 + 0.80 * rock) * d(67).powi(4), s, LOOSE[(d(66) * 2.99) as usize]);
+                }
+                continue;
+            }
+            // clumps, a few metres across, dry ones and green ones
+            let clump = clump(p);
+            if d(64) > 0.75 * clump + 0.015 || !free(full, foot, 0.10, 0.4) {
+                continue;
+            }
+            let dry = (straw(p) + 0.3 * (d(68) - 0.5)).clamp(0.0, 1.0);
+            let t = 0.80 + 0.35 * d(69);
+            let tint = [mix(0.50, 0.92, dry) * t, mix(0.54, 0.62, dry) * t, mix(0.50, 0.86, dry) * t];
+            let z = (0.65 + 0.8 * d(70)) * (0.75 + 0.45 * clump);
+            let slope = g.slope(p.x, p.y);
+            let from = k.t.len();
+            parts::tussock(k, foot, (0.40 * z, 0.42 * z), if dry > 0.5 { 10 } else { 13 }, s, slope, tint);
+            if d(71) < 0.4 {
+                // these are seen from further off too
+                for t in &mut k.t[from..] {
+                    t.reach = 6;
+                }
+            }
+            if d(72) < 0.22 {
+                parts::herb(k, foot, (0.46 * z, 0.70 * z), [8, 9, 10, 15, 12][(d(73) * 4.99) as usize], s, slope, tint);
+            }
+        }
+    }
+}
+
 /// Weeds on bare soil, thickest along walls, brambles between them, crumbs of
 /// stone.
 fn weeds(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes) {
     const E: f32 = 0.62;
     if yard(uw(lo + side * 0.5)) > side {
-        return;
+        return open_ground(k, g, lo, side, full);
     }
     let n = (side / E).round() as i32;
     let e = side / n as f32;
@@ -438,9 +576,9 @@ fn weeds(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes) {
             let wall = d(63) < 0.8 && !free(full, foot, 0.75, 0.4);
             let many = if wall { 0.55 } else if track { 0.02 } else if grass { 0.20 } else { 0.05 + 0.42 * smooth(0.45, 0.95, patch) };
             if d(64) > many {
-                if !grass && d(65) < 0.20 * patch && free(full, foot, 0.04, 0.2) {
-                    let col = [[0.46, 0.31, 0.25], [0.40, 0.25, 0.20], [0.50, 0.44, 0.40]][(d(66) * 2.99) as usize];
-                    parts::stone(k, foot, 0.05 + 0.22 * d(67).powi(4), s, col);
+                let rocky = rocky(p);
+                if !grass && d(65) < 0.14 * patch + 0.34 * rocky && free(full, foot, 0.04, 0.2) {
+                    parts::stone(k, foot, 0.05 + (0.20 + 0.45 * rocky * smooth(0.6, 2.5, out)) * d(67).powi(4), s, LOOSE[(d(66) * 2.99) as usize]);
                 }
                 continue;
             }
@@ -496,39 +634,50 @@ fn pioneers(k: &mut Kit, g: &Ground) {
     let full = boxes(k);
     k.thing("trees of the site", Kind::Grows, &[]);
     let mut done: Vec<Vec2> = Vec::new();
-    for i in 0..5200 {
-        let d = |c: i32| dice(i, 300 + c);
-        let q = vec2(mix(-95.0, 95.0, d(1)), mix(-95.0, 105.0, d(2)));
-        let p = at(q.x, q.y);
-        let grove = 0.5 + 0.5 * noise2(p.x / 17.0, p.y / 17.0, 61.0) + 0.25 * noise2(p.x / 6.0, p.y / 6.0, 62.0);
-        if lane(q) || rails(q, p) < 1.2 || d(3) > smooth(0.42, 0.85, grove) * 0.7 {
-            continue;
-        }
-        let h = 0.6 + 12.5 * d(4).powf(1.7) * smooth(0.40, 0.90, grove);
-        let foot = v3(p.x, g.at(p.x, p.y), p.y);
-        if (q - vec2(PAD.0, PAD.1)).length() < 15.0 || done.iter().any(|o| o.distance(p) < 1.2 + 0.28 * h) || g.slope(p.x, p.y).y < 0.72 || !free(&full, foot, 0.35 + h * 0.16, h) {
-            continue;
-        }
-        done.push(p);
-        if d(5) < 0.22 && h > 1.4 { fir(k, foot, h * 0.9, 9000 + i, false) } else { tree(k, foot, h, 9000 + i, false) }
-    }
-    // scrub on the flat around the works, away from where one races
     let (jx, jz, l, _) = JETTY;
-    let routes = [vec![vec2(-112.0, 40.0), vec2(-116.0, 130.0), vec2(-104.0, 175.0)], vec![vec2(-66.0, 26.0), vec2(-56.0, 96.0), vec2(-26.0, 132.0), vec2(-20.0, 170.0)], vec![vec2(-56.0, 96.0), vec2(-46.0, 120.0), vec2(-46.0, 155.0)], vec![vec2(-118.0, 40.0), vec2(-152.0, 40.0), vec2(-168.0, 80.0), vec2(-164.0, 114.0), vec2(-154.0, 140.0), vec2(-130.0, 146.0), vec2(-108.0, 134.0), vec2(-102.0, 106.0), vec2(-116.0, 70.0)], vec![vec2(jx, jz - 80.0), vec2(jx, jz + l)]];
-    for i in 0..9000 {
+    let routes = [vec![vec2(-147.0, 14.0), vec2(-139.0, 34.0), vec2(-116.0, 62.0), vec2(-114.0, 130.0), vec2(-104.0, 175.0)], vec![vec2(-66.0, 26.0), vec2(-56.0, 96.0), vec2(-26.0, 132.0), vec2(-20.0, 170.0)], vec![vec2(-56.0, 96.0), vec2(-46.0, 120.0), vec2(-46.0, 155.0)], vec![vec2(-118.0, 40.0), vec2(-152.0, 40.0), vec2(-168.0, 80.0), vec2(-164.0, 114.0), vec2(-154.0, 140.0), vec2(-130.0, 146.0), vec2(-108.0, 134.0), vec2(-102.0, 106.0), vec2(-116.0, 70.0)], vec![vec2(jx, jz - 80.0), vec2(jx, jz + l)]];
+    // they stand in groups, the oldest in the middle: many where the ground
+    // breaks off and along the water, few on the open flat, hardly one alone
+    let y = |p: Vec2| g.at(p.x, p.y);
+    let edge = |p: Vec2| {
+        let h = y(p);
+        h < 6.0 || (0..8).any(|i| { let (s, c) = (i as f32 * 0.785).sin_cos(); h - y(p + 13.0 * vec2(c, s)) > 4.5 })
+    };
+    let bad = |p: Vec2| {
+        let q = uw(p);
+        if yard(q) < 14.0 { lane(q) || rails(q, p) < 1.2 || (q - vec2(PAD.0, PAD.1)).length() < 15.0 || road(q).0 < 0.4 } else { routes.iter().any(|l| off_line(l, p) < 8.0) || ways().iter().any(|l| off_line(l, p) < 4.0) }
+    };
+    let mut mids: Vec<(Vec2, f32)> = Vec::new();
+    for i in 0..6000 {
         let d = |c: i32| dice(i, 500 + c);
-        let p = vec2(mix(-350.0, 75.0, d(1)), mix(-250.0, 190.0, d(2)));
-        let grove = 0.5 + 0.5 * noise2(p.x / 29.0, p.y / 29.0, 64.0) + 0.3 * noise2(p.x / 8.0, p.y / 8.0, 65.0);
-        if yard(uw(p)) < 14.0 || d(3) > 0.04 + 0.8 * smooth(0.55, 0.95, grove) || routes.iter().any(|l| off_line(l, p) < 8.0) {
+        let p = vec2(mix(-360.0, 80.0, d(1)), mix(-265.0, 200.0, d(2)));
+        if y(p) < 0.7 || bad(p) {
             continue;
         }
-        let h = 0.5 + 9.0 * d(4).powi(3);
-        let foot = v3(p.x, g.at(p.x, p.y), p.y);
-        if foot.y < 1.0 || g.slope(p.x, p.y).y < 0.72 || done.iter().any(|o| o.distance(p) < 1.4 + 0.3 * h) || !free(&full, foot, 0.6 + h * 0.2, h) {
+        let rim = edge(p);
+        let r = if rim { mix(4.0, 9.0, d(3)) } else { mix(3.0, 11.0, d(3) * d(4)) };
+        let apart = if rim { 4.0 } else { 24.0 + 22.0 * noise2(p.x / 60.0, p.y / 60.0, 66.0) };
+        if d(5) > if rim { 0.55 } else { 0.30 } || mids.iter().any(|m| m.0.distance(p) < m.1 + r + apart) {
             continue;
         }
-        done.push(p);
-        if d(5) < 0.3 && h > 1.4 { fir(k, foot, h, 24000 + i, false) } else { tree(k, foot, h, 24000 + i, false) }
+        mids.push((p, r));
+        // mostly of one kind
+        let firs = if d(6) < 0.30 { 0.85 } else { 0.06 };
+        let old = mix(3.0, 10.5, d(7).powi(2)) * if rim { 0.8 } else { 1.0 };
+        let n = (r * r * mix(0.22, 0.42, d(8))) as i32 + 3;
+        for j in 0..n * 2 {
+            let e = |c: i32| dice(i * 97 + j, 520 + c);
+            let (l, a) = (e(1).powf(0.65), e(2) * std::f32::consts::TAU);
+            let o = p + l * r * vec2(a.cos() * 1.25, a.sin() * 0.85);
+            let h = (old * (1.0 - 0.75 * l) * mix(0.55, 1.15, e(3))).max(0.5);
+            let foot = v3(o.x, y(o), o.y);
+            let steep = g.slope(o.x, o.y).y;
+            if foot.y < 0.6 || steep < if h < 3.0 { 0.60 } else { 0.74 } || bad(o) || done.iter().any(|q| q.distance(o) < 0.55 + 0.21 * h) || !free(&full, foot, 0.5 + h * 0.18, h) {
+                continue;
+            }
+            done.push(o);
+            if e(4) < firs && h > 1.2 { fir(k, foot, h, 24000 + i * 97 + j, false) } else { tree(k, foot, h, 24000 + i * 97 + j, false) }
+        }
     }
     for i in 0..9000 {
         let d = |c: i32| dice(i, 400 + c);
@@ -537,7 +686,7 @@ fn pioneers(k: &mut Kit, g: &Ground) {
         let foot = v3(p.x, g.at(p.x, p.y), p.y);
         let h = 0.8 + 1.5 * d(3).powi(2);
         let near = !free(&full, foot, 1.9, 0.6) && free(&full, foot, 0.25 + 0.30 * h, h);
-        if !near || lane(q) || rails(q, p) < 0.8 || PUDDLES.iter().any(|l| ((q - vec2(l.0, l.1)) / vec2(l.2, l.3)).length() < 1.2) || d(4) > 0.25 + 0.7 * noise2(p.x / 7.0, p.y / 7.0, 63.0) || g.slope(p.x, p.y).y < 0.8 || done.iter().any(|o| o.distance(p) < 0.9 + 0.3 * h) {
+        if !near || lane(q) || rails(q, p) < 0.8 || PUDDLES.iter().any(|l| ((q - vec2(l.0, l.1)) / vec2(l.2, l.3)).length() < 1.2) || d(4) > 0.85 * smooth(0.0, 0.45, noise2(p.x / 7.0, p.y / 7.0, 63.0)) || g.slope(p.x, p.y).y < 0.8 || done.iter().any(|o| o.distance(p) < 0.9 + 0.3 * h) {
             continue;
         }
         done.push(p);
