@@ -753,7 +753,7 @@ used; the names of the places come from public news of the game they were in.
 
 ## Names
 
-Eleven maps were renamed. Files, records, the server and `data/` keep their keys, the
+Twelve maps were renamed. Files, records, the server and `data/` keep their keys, the
 credits below their earlier names; typed in, every name of a map finds it.
 
 | Shown | Earlier name | Key |
@@ -769,6 +769,7 @@ credits below their earlier names; typed in, every name of a map finds it.
 | Lantern Lake | ChinaRace | `KarstTown` |
 | Stormfjord | Fjordland | `Fjordland` |
 | Dust Creek | SpecialBeef | `PrairieRanch` |
+| Drydock Bay | Alizol | `DryDock` |
 
 ## Sources and licences
 

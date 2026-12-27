@@ -26,6 +26,7 @@ pub mod shell;
 pub mod iron;
 pub mod lotus;
 pub mod ranch;
+pub mod dock;
 pub mod mine;
 
 use kit::{Kit, Mat, MATS};
@@ -247,6 +248,19 @@ pub const RANCHES: Style = Style {
     gold: true,
     blades: true,
     ..YARD
+};
+
+/// A shipyard: rusty sheets, wet concrete, painted steel, work lights.
+pub const DOCKS: Style = Style {
+    swap: &[
+        STUCCO,
+        (Mat::Sheet, ("SOLID;RUSTY;WEAR 2.0", "sheet_c", "sheet_n", [0.42, 0.667, 0.7, 0.355, 0.12, 1.0, 0.4, 0.45])),
+        (Mat::Concrete, ("SOLID;WEAR 1.6", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 0.35, 0.9, 0.6, 1.3])),
+        (Mat::Metal, ("SOLID;METAL;VARY", "metal_c", "metal_n", [0.7, 0.37, 0.0, 1.0, 0.1, 0.8, 1.2, 0.0])),
+        (Mat::Rubber, ("SOLID;LANTERN", "sand_c", "sand_n", [1.3, 0.35, 0.0, 1.0, 0.0, 0.10, 0.3, 0.0])),
+    ],
+    lamps: true,
+    ..WORKS
 };
 
 /// Deep winter: snow over all that lies open, ice, cleared roads.
