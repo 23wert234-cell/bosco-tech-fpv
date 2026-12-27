@@ -16,7 +16,7 @@
     float wide = 1.0 + d * 0.01;
     col += LtSun * (sun * (pow(rs, 420.0 / wide) * 9.0 / wide + pow(rs, 40.0) * 0.05));
     float alpha = mix(0.35 + 0.60 * deep, 1.0, fres);
-    if (WatCfg.y > 0.5) {
+    if (WatCfg.y > 0.5 && WatCfg.z < 1.5) {
         float lap = 0.16 + 0.07 * sin(WatCfg.x * 0.9 + warp * 12.0);
         float foam = (1.0 - smoothstep(lap * 0.4, lap * 1.9, depth)) * smoothstep(0.30, 0.65, noise(p * 2.3 + WatCfg.x * 0.12));
         col = mix(col, light * 0.72, foam * 0.65);
@@ -24,7 +24,8 @@
     }
     col = mix(col, light * 0.78, white * 0.5);
     alpha = max(alpha, white * 0.6);
-    alpha *= smoothstep(-0.04, 0.10, depth);
+    // (a pond ends in wet mud)
+    alpha *= WatCfg.z < 1.5 ? smoothstep(-0.04, 0.10, depth) : smoothstep(0.0, 0.42, depth);
     if (CamPos.y < wpos.y) {
         vec3 B = normalize(vec3(g.x * 3.0, 1.0, g.y * 3.0));
         float window = smoothstep(0.58, 0.80, -dot(B, V));

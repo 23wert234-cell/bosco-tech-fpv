@@ -51,7 +51,6 @@ pub fn biome(world: &str) -> Biome {
         // mown turf
         "Alizol" | crate::minigames::arena::LEA => b(0.92, 0.34, meadow, straw, 0.25, 0.22, 240, 160, 60.0, pond),
         crate::minigames::arena::YARD => b(0.14, 0.32, olive, straw, 0.65, 0.02, 120, 50, 46.0, turquoise),
-        "SpecialBeef" => b(0.96, 0.44, meadow, straw, 0.25, 0.18, 240, 120, 60.0, pond),
         // the sea and the rivers are already there
         places::LANDWASSER => b(0.96, 0.44, lush, straw, 0.16, 0.30, 380, 0, 0.0, pond),
         places::ETRETAT => b(0.97, 0.42, meadow, straw, 0.34, 0.16, 260, 0, 0.0, [0.07, 0.27, 0.31]),
@@ -2159,7 +2158,7 @@ void main() {
     }
     vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
 
-    float night = (WatCfg.z > 0.5) ? 0.30 : 1.0;
+    float night = (mod(WatCfg.z, 2.0) > 0.5) ? 0.30 : 1.0;
     float ndv = max(dot(N, V), 0.0);
     float fres = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
 
@@ -2177,7 +2176,7 @@ void main() {
     col += SunColor * (spec * night);
 
     float alpha = mix(0.35 + 0.60 * deep, 1.0, fres);
-    if (WatCfg.y > 0.5) {
+    if (WatCfg.y > 0.5 && WatCfg.z < 1.5) {
         // foam lapping at the shore
         float lap = 0.16 + 0.07 * sin(WatCfg.x * 0.9 + warp * 12.0);
         float foam = (1.0 - smoothstep(lap * 0.4, lap * 1.9, depth)) * smoothstep(0.30, 0.65, noise(p * 2.3 + WatCfg.x * 0.12));
@@ -2187,7 +2186,7 @@ void main() {
     col = mix(col, vec3(0.88, 0.94, 0.97) * (0.35 + 0.65 * night), white * 0.5);
     alpha = max(alpha, white * 0.6);
     // the sheet melts into the bank instead of cutting it
-    alpha *= smoothstep(-0.04, 0.10, depth);
+    alpha *= WatCfg.z < 1.5 ? smoothstep(-0.04, 0.10, depth) : smoothstep(0.0, 0.42, depth);
 
     if (CamPos.y < wpos.y) {
         // from below: daylight only comes through the window overhead
