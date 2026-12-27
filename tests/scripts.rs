@@ -30,8 +30,11 @@ impl Dir {
     }
 
     fn script(&self, f: &str, text: &str) {
-        self.put(f, &format!("#!/bin/sh\n{text}\n"));
-        std::fs::set_permissions(self.at(f), PermissionsExt::from_mode(0o755)).unwrap();
+        let raw = format!("{f}.raw");
+        self.put(&raw, &format!("#!/bin/sh\n{text}\n"));
+        std::fs::set_permissions(self.at(&raw), PermissionsExt::from_mode(0o755)).unwrap();
+        copy(&self.at(&raw), &self.at(f));
+        std::fs::remove_file(self.at(&raw)).unwrap();
     }
 
     fn read(&self, f: &str) -> String {
@@ -61,6 +64,12 @@ impl Drop for Dir {
     }
 }
 
+/// Not by this process: another test that starts something meanwhile passes the
+/// open file on, and the copy is "busy" and does not run.
+fn copy(from: &Path, to: &Path) {
+    assert!(Command::new("cp").arg(from).arg(to).status().unwrap().success());
+}
+
 fn wait(what: &str, f: impl Fn() -> bool) {
     let end = Instant::now() + Duration::from_secs(10);
     while !f() {
@@ -81,7 +90,7 @@ fn package(d: &Dir, v: &str) {
     d.put(&format!("{v}/usr/share/bosco-tech-fpv/assets/look/sky"), &format!("sky {v}\n"));
     d.put(&format!("{v}/usr/share/bosco-tech-fpv/data/maps/hill"), &format!("hill {v}\n"));
     d.script(&format!("{v}/usr/bin/bosco-tech-fpv"), "cat options.json > \"$1.up\"; echo \"$1\" >> records\nread _\ncat assets/look/sky data/maps/hill > \"$1.got\" 2>&1");
-    std::fs::copy(Path::new(REPO).join("packaging/appimage/AppRun"), d.at(&format!("{v}/AppRun"))).unwrap();
+    copy(&Path::new(REPO).join("packaging/appimage/AppRun"), &d.at(&format!("{v}/AppRun")));
 }
 
 fn start(d: &Dir, v: &str) -> Child {
