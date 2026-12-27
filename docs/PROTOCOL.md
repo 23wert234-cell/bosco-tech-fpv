@@ -206,8 +206,8 @@ and tells the server, which decides:
 - A shot through a wall, or from where the sender can't be, doesn't count
   either: see [Checks](#checks).
 
-A STATE with the crashed flag is a death; if the pilot was hit within the last
-6 s (also when leaving) the shooter gets the kill. After KILL a game shows its
+A STATE with the crashed flag is a death; if the pilot was hit in this life (also
+when leaving) whoever hit it last gets the kill. After KILL a game shows its
 crash and the crashed flag; the first state without it, 0.8 s later at the
 earliest, is the next life with full health. It is protected until 3 s after
 taking off (flag 8 gone), 10 s at most, or until its first shot. A pilot who has

@@ -13,8 +13,6 @@ pub const SAFE_MS: i32 = 3_000;
 const PAD_MS: i32 = 10_000;
 /// a pilot who sits in the menu can't be shot, but it is no way out of a fight
 const MENU_MS: i32 = 5_000;
-/// a crash this long after a hit is the shooter's kill
-pub const CREDIT_MS: i32 = 6_000;
 const DOWN_MS: i32 = 800;
 /// ... if the game never showed the crash
 const DOWN_MAX_MS: i32 = 4_000;
@@ -48,6 +46,7 @@ pub struct Fight {
     took_off: Option<u32>,
     protected: bool,
     fired: u32,
+    /// who hit it last in this life, and when: gets the kill if it crashes
     hit: Option<(u16, u32)>,
     /// poses of the last second or so
     trail: VecDeque<State>,
@@ -167,7 +166,7 @@ impl Room {
     pub(super) fn fight_down(&mut self, id: u16, by: Option<u16>, now: u32) {
         let on = self.fight_on();
         let Some(p) = self.players.get_mut(&id).filter(|p| p.fight.down.is_none()) else { return };
-        let credit = p.fight.hit.filter(|h| since(now, h.1) <= CREDIT_MS).map(|h| h.0);
+        let credit = p.fight.hit.map(|h| h.0);
         (p.fight.down, p.fight.hp, p.fight.hit) = (Some((now, by.is_none())), 0, None);
         p.score.deaths += on as u16;
         let killer = by.or(credit).filter(|k| self.players.contains_key(k));
@@ -180,9 +179,9 @@ impl Room {
         self.dirty |= on;
     }
 
-    /// Leaving within seconds of a hit doesn't cheat the shooter.
+    /// Leaving with damage doesn't cheat the shooter.
     pub(super) fn fight_left(&mut self, id: u16, now: u32) {
-        let hurt = self.players.get(&id).is_some_and(|p| p.fight.hit.is_some_and(|h| since(now, h.1) <= CREDIT_MS));
+        let hurt = self.players.get(&id).is_some_and(|p| p.fight.hit.is_some());
         if self.mode == 3 && self.fight_on() && hurt {
             self.fight_down(id, None, now);
         }
@@ -632,14 +631,14 @@ mod tests {
     }
 
     #[test]
-    fn a_crash_is_a_kill_only_soon_after_a_hit() {
-        let (mut s, c) = fight(2);
+    fn a_crash_is_the_kill_of_who_hit_last_in_this_life() {
+        let (mut s, c) = fight(3);
         s.pose(&c[1], FAR, F_ARMED | F_CRASHED);
         assert!(c[0].got().contains(&S2C::Kill { victim: c[1].id, by: 0, shot: false }));
         assert_eq!((score(&s, &c[0]), score(&s, &c[1])), ((0, 0), (0, 1)));
         s.run(1_000);
         hover(&mut s, &c, 4_000);
-        for (wait, kills) in [(5_000, 1), (7_000, 1)] {
+        for (wait, kills) in [(5_000, 1), (40_000, 2)] {
             let m = shot(&s, c[1].id, FAR);
             s.send(&c[0], C2S::Fire(m));
             hover(&mut s, &c, wait);
@@ -648,11 +647,21 @@ mod tests {
             s.run(1_000);
             hover(&mut s, &c, 4_000);
         }
-        // pulling the plug doesn't help either
-        let m = shot(&s, c[1].id, FAR);
-        s.send(&c[0], C2S::Fire(m));
-        s.w.leave(3, c[1].id, &c[1].out, s.now);
+        // the next life owes nobody anything
+        s.pose(&c[1], FAR, F_ARMED | F_CRASHED);
         assert_eq!(score(&s, &c[0]).0, 2);
+        s.run(1_000);
+        hover(&mut s, &c, 4_000);
+        // of two the last one, and pulling the plug doesn't help either
+        for (who, from) in [(0, Z), (1, FAR)] {
+            let was = hp(&s, &c[2]);
+            let m = Shot { from, ..shot(&s, c[2].id, [0.0, 0.0, -100.0]) };
+            s.send(&c[who], C2S::Fire(m));
+            assert!(hp(&s, &c[2]) < was, "{who}");
+        }
+        hover(&mut s, &c, 20_000);
+        s.w.leave(3, c[2].id, &c[2].out, s.now);
+        assert_eq!((score(&s, &c[0]).0, score(&s, &c[1]).0), (2, 1));
     }
 
     #[test]
