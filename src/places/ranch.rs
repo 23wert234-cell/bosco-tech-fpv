@@ -4,9 +4,9 @@
 //! tools/look_land.py, docs/PLACES.md); what stands on it is made up.
 use super::scape::*;
 use super::*;
-use crate::look::kit::{v3, Kind, Kit, Mat as M};
+use crate::look::kit::{v3, Kind, Kit};
 use crate::look::parts::{self, dice, fir, tree};
-use crate::look::ranch::{self as r, tone};
+use crate::look::ranch as r;
 use crate::look::{iron, Ground, Scene, ASPHALT, CLIFF, GRASS, GRAVEL, RANCHES};
 #[cfg(target_arch = "wasm32")]
 use crate::platform::std;
@@ -543,11 +543,10 @@ fn planted(k: &mut Kit, g: &Ground) {
     for i in 0..900 {
         let d = |c: i32| dice(i, 820 + c);
         let z = mix(-300.0, 200.0, d(1));
-        let x = if z < 100.0 { 0.0 } else { 0.0 };
         let mid = (0..200).map(|j| 0.4 * j as f32).min_by(|a, b| creek(vec2(*a, z.min(94.0))).total_cmp(&creek(vec2(*b, z.min(94.0))))).unwrap();
         let thick = n2(vec2(0.0, z), 26.0, 65.0);
         let far = 3.2 + 9.0 * d(2) * d(3);
-        let p = vec2(mid + x + if d(4) < 0.5 { -far } else { far }, z);
+        let p = vec2(mid + if d(4) < 0.5 { -far } else { far }, z);
         if d(5) > 0.25 + 0.9 * smooth(-0.2, 0.4, thick) {
             continue;
         }

@@ -548,13 +548,46 @@
   "challenge_targets": {}
  },
  {
-  "world": "SpecialBeef",
+  "world": "PrairieRanch",
   "races": [
-   "SpecialBeef"
+   "HaymakerMile",
+   "CreekAndTruss",
+   "SilverSilos",
+   "RodeoRoundup"
   ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
+  "challenges": [
+   "HayTunnel",
+   "LoftAndFound",
+   "ThroughTheAisle",
+   "GrainRun",
+   "EightSeconds",
+   "BridgeToll",
+   "DownTheDraw",
+   "WindPumpWaltz",
+   "CorralCrawl",
+   "BinSlalom",
+   "SupperBell",
+   "PondAndBack"
+  ],
+  "spots": [
+   "Spots_PR_BigRedBarn",
+   "Spots_PR_GrainElevator",
+   "Spots_PR_CreekBridge"
+  ],
+  "challenge_targets": {
+   "HayTunnel": 60,
+   "LoftAndFound": 60,
+   "ThroughTheAisle": 60,
+   "GrainRun": 60,
+   "EightSeconds": 60,
+   "BridgeToll": 60,
+   "DownTheDraw": 60,
+   "WindPumpWaltz": 60,
+   "CorralCrawl": 60,
+   "BinSlalom": 60,
+   "SupperBell": 60,
+   "PondAndBack": 60
+  }
  },
  {
   "world": "OderPowerhouse",

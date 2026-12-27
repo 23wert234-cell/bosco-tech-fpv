@@ -21,6 +21,10 @@ const STONE: [f32; 3] = [0.56, 0.53, 0.46];
 const SHINE: [f32; 3] = [0.80, 0.66, 0.0];
 const STRAW: [f32; 3] = [0.78, 0.66, 0.42];
 
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
 fn by(x: f32, y: f32, z: f32) -> Affine3A {
     Affine3A::from_translation(v3(x, y, z))
 }
@@ -158,8 +162,6 @@ pub fn landing(k: &mut Kit, l: f32, bed: &dyn Fn(f32) -> f32) {
 }
 
 pub const BARN: (f32, f32) = (7.0, 14.0);
-/// The aisle: half its width, its height; the loft: its floor.
-pub const AISLE: (f32, f32) = (3.2, 4.8);
 pub const LOFT: f32 = 5.35;
 
 /// Height of the barn's roof over a place this far from its middle.
@@ -456,7 +458,7 @@ pub fn elevator(k: &mut Kit, low: f32) {
     k.paint(Mat::Sheet, tone(TIN, 0.86));
     plate(k, [v3(x0 - 0.7, e + 0.02, -l - 0.4), v3(x0 - 0.7, e + 0.02, l + 0.4), v3(x1 - 0.01, e + 2.16, l + 0.4), v3(x1 - 0.01, e + 2.16, -l - 0.4)].map(|p| p), 0.08, (Mat::Plank, GREY));
     for z in [-6.0f32, 2.0] {
-        bulb(k, v3((x0 + x1) * 0.5, 5.09 + if z > 0.0 { 0.0 } else { 0.0 }, z), 1.2);
+        bulb(k, v3((x0 + x1) * 0.5, 5.09, z), 1.2);
     }
     // a spout for lorries on the far side, a chute of tin
     k.paint(Mat::Metal, TIN);
