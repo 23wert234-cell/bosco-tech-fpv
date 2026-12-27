@@ -1,7 +1,7 @@
 //! The server's own look at what games tell: free ways for shots, possible
 //! movements (../envelope.rs, ../solid.rs). What can't be is not counted;
 //! nobody is thrown out for it.
-use super::envelope::{can_aim, limits, Around, Fault, FAULTS};
+use super::envelope::{can_aim, craft_in, limits, Around, Fault, FAULTS};
 use super::*;
 use std::sync::OnceLock;
 
@@ -132,7 +132,7 @@ impl Room {
         if let Some(d) = p.down.or(p.fight.down_at()) {
             p.motion.down(d);
         }
-        let a = Around { class: p.craft[0], round: self.round, is_new: since(now, self.at) < NEW_MS, solid, holes: &holes, starts: self.mode >= 2 };
+        let a = Around { class: craft_in(p.craft)[0], round: self.round, is_new: since(now, self.at) < NEW_MS, solid, holes: &holes, starts: self.mode >= 2 };
         Some(ask(&mut p.motion, &a))
     }
 
@@ -182,7 +182,7 @@ impl Room {
         // the muzzle is on this pilot's side of the wall
         let behind = |l: &State| {
             let gap = (since(t, l.t).abs() as f32 / 1000.0).min(0.3);
-            m.is_through(l.pos, from, 1.0 + 0.3 * limits(p.craft[0]).0 * gap)
+            m.is_through(l.pos, from, 1.0 + 0.3 * limits(craft_in(p.craft)[0]).0 * gap)
         };
         let mut near = p.motion.poses.iter().rev().filter(|l| since(t, l.t).abs() < 250).peekable();
         if near.peek().is_some() && near.all(behind) {

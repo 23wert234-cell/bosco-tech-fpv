@@ -1,4 +1,4 @@
-"""The nine multirotor classes: assets/models/<id>.baf and <id>_lo.baf.
+"""The multirotor classes: assets/models/<id>.baf and <id>_lo.baf.
 
     python tools/cad/multirotors.py [id ...]
 
@@ -276,6 +276,23 @@ CLASSES = {
     "xclass": dict(s=1.85, mah=4500, kind="open", tubes=True, legs=True, motor=(26, 16, 12, 12), arm=(11, 11), chord=0.85,
                    ends=[(-76, 68), (-94, 42), (-74, 68), (-76, 68)],
                    batt=[(42, 25, 78), (44, 29, 84), (47, 33, 89), (46, 41, 94)], lead=96),
+    "whoop85": dict(s=0.40, mah=500, kind="whoop", motor=(29, 20, 9, 12), arm=(10, 4.2), chord=1.05,
+                    batt=[(32, 25, 86), (34, 29, 97), (37, 33, 106), (40, 37, 113)], lead=116),
+    "cinewhoop35": dict(s=0.70, mah=1100, kind="open", ducts=True, motor=(29, 17, 9, 12), arm=(12.5, 4.8), chord=1.1,
+                        ends=[(-70, 62), (-88, 40), (-68, 62), (-70, 62)],
+                        batt=[(33, 28, 62), (35, 33, 70), (38, 38, 76), (42, 43, 81)], lead=84),
+    "freestyle4": dict(s=0.80, mah=950, kind="open", motor=(27, 17, 7, 9), arm=(12, 4.6), chord=0.92,
+                       ends=[(-65, 58), (-83, 37), (-64, 57), (-65, 58)],
+                       batt=[(31, 25, 55), (33, 30, 62), (36, 35, 68), (40, 40, 74)], lead=77),
+    "longrange6": dict(s=1.16, mah=2000, kind="open", gps=True, motor=(26, 16, 9, 12), arm=(12.5, 4.6), chord=0.9,
+                       ends=[(-78, 70), (-104, 42), (-78, 70), (-78, 70)],
+                       batt=[(34, 27, 74), (36, 32, 82), (39, 37, 88), (43, 42, 94)], lead=96),
+    "longrange8": dict(s=1.58, mah=5000, kind="open", gps=True, legs=True, motor=(25, 15, 11, 12), arm=(12, 4.8), chord=0.78,
+                       ends=[(-86, 78), (-114, 42), (-86, 78), (-86, 78)],
+                       batt=[(38, 28, 96), (40, 33, 102), (42, 37, 108), (45, 42, 113)], lead=114),
+    "cinelifter10": dict(s=2.00, mah=8000, kind="open", tubes=True, legs=True, motor=(27, 17, 14, 12), arm=(13, 13), chord=0.95,
+                         ends=[(-82, 74), (-98, 42), (-80, 74), (-82, 74)],
+                         batt=[(43, 28, 84), (45, 33, 90), (47, 37, 95), (47, 44, 100)], lead=102, cam=0.95),
 }
 MAH = [1100 / 1300, 1, 1800 / 1300, 2]
 
@@ -1050,7 +1067,7 @@ def build(id):
         k.fine("body", "glass", *[box(4, 1.2, 4, (x, k.yb + 5.4, z)) for x in (-8, 0, 8) for z in (-7, 5)])
         k.fine("body", "accent", *[cyl(2, 4, 8, (x, k.yb, z)) for x in (-11, 11) for z in (-11, 11)])
     fpv_camera(k)
-    action_cams(k, {"whoop": 0.72, "pod": 0.66}.get(c["kind"], 0.72 if c.get("skeleton") else 0.8 if small else 0.92) if not c.get("tubes") else 0.7)
+    action_cams(k, {"whoop": 0.72, "pod": 0.66}.get(c["kind"], 0.72 if c.get("skeleton") else 0.8 if small else 0.92) if not c.get("tubes") else c.get("cam", 0.7))
     batteries(k, c["kind"] == "whoop", c["kind"] != "open")
     for n in (2, 3, 4):
         prop(k, n)

@@ -1388,7 +1388,7 @@ pub(crate) mod tests {
         }
     }
 
-    const CLASSES: std::ops::Range<usize> = FIRST_WING..DRONE_SPECS.len();
+    const CLASSES: std::ops::Range<usize> = FIRST_WING..WING_END;
 
     pub(crate) fn eff(c: usize) -> DroneSpec {
         effective_drone_spec(DRONE_SPECS[c], build_for(c, DroneBuild::default()))

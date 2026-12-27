@@ -15,8 +15,8 @@ What you get:
   with a golf course, and Bosco Tech, a high school campus; and two maps on
   real ground in the Alps, a quarry and a mountain lake
   ([how they were made, and credits](docs/PLACES.md))
-- 14 aircraft: nine multirotors, from a 65 mm whoop to an X-class, and five
-  fixed-wing planes
+- 20 aircraft: fifteen multirotors, from a 65 mm whoop to a 10" cinelifter
+  ([sizes and figures](docs/DRONES.md)), and five fixed-wing planes
 - Screenshots, video recording and instant replay, on any key or pad button
 - Race mode (gates, timer, medals) and freestyle mode (trick scoring)
 - Dogfights, online or against bots of four levels
@@ -560,7 +560,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
 - `TRYP_MAP=<file.bosco>` — fly this map, with `TRYP_EDIT=1` in the editor;
   `TRYP_MAP=create` — the page for a new map.
-- `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings).
+- `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings, 14 to 19 the
+  quads that came later; numbers in [docs/DRONES.md](docs/DRONES.md)).
 - `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
 - `TRYP_BOOM=<type>[,<count>[,<x>,<z>]]` — a full Kamikaze explosion at tick
   `TRYP_BLAST_AT=<tick>`, `x` and `z` metres from the pad (0,-40), several of

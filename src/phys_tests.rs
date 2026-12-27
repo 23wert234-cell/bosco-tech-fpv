@@ -165,7 +165,11 @@ fn demo(d: &mut Drone, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32;
 /// The demo pilot flies through all gates: seconds from the start, how often
 /// it hit something and the gate it got to.
 fn lap(w: &mut World) -> (f32, usize, usize) {
-    let mut s = Sim::new(0, w);
+    lap_of(0, w)
+}
+
+fn lap_of(class: usize, w: &mut World) -> (f32, usize, usize) {
+    let mut s = Sim::new(class, w);
     s.wait(w);
     let (mut pitch, mut hits, mut stuck) = (0.0, Vec::new(), (0, 0.0));
     while s.d.next < w.gates.len() && !s.d.finished && s.time < 400.0 && s.time - stuck.1 < 30.0 {
@@ -365,7 +369,7 @@ fn figures(class: usize, hz: f32) -> [f32; 7] {
 #[ignore = "table"]
 fn phys_figures() {
     println!("FIG class   hz    hover     top   climb  roll360    drop    stop    fall");
-    for c in 0..FIRST_WING {
+    for c in QUADS {
         for hz in RATES {
             println!("FIG {c:5} {hz:4} {}", figures(c, hz).map(|v| format!("{v:8.3}")).join(""));
         }
@@ -509,10 +513,97 @@ fn quads_keep_their_figures_at_every_frame_rate() {
     }
 }
 
+/// Seconds a full battery lasts at a throttle, level at the speed that makes
+/// at a lean.
+fn lasts(class: usize, lean: f32, thr: f32) -> f32 {
+    let t = flat();
+    let mut d = quad(class, 100.0, thr);
+    d.rot = orient(0.0, -lean, 0.0);
+    fly(&mut d, &t, 120.0, 8.0, 0.0, |_, d| { (d.pos.y, d.vel.y) = (100.0, 0.0); [0.0, 0.0, 0.0, thr] });
+    (d.soc, d.batt_mah) = (1.0, DRONE_SPECS[class].batt_mah);
+    let secs = 10.0;
+    for _ in 0..(secs * 120.0) as usize {
+        (d.pos.y, d.vel.y) = (100.0, 0.0);
+        d.update(1.0 / 120.0, 0.0, 0.0, 0.0, thr, 0.0, [1.0; 3], &mut [], &t, true, DRONE_SPECS[class]);
+    }
+    secs / (1.0 - d.soc)
+}
+
+/// The sizes that came later lie between their neighbours: a bigger one of
+/// a kind is heavier, faster, stops later and turns slower.
+#[test]
+fn new_sizes_fit_in_between() {
+    for w in QUADS.windows(2) {
+        let [a, b] = [w[0], w[1]].map(|c| &DRONE_SPECS[c]);
+        assert!(a.vis_scale < b.vis_scale && a.batt_mah <= b.batt_mah * 1.2, "{} {}", a.name, b.name);
+    }
+    println!("T {:<24} hover  top m/s  km/h  climb  roll  hovers  cruises min", "");
+    let f = QUADS.map(|c| {
+        let f = figures(c, 240.0);
+        let (hover, cruise) = (lasts(c, 0.0, f[0]) / 60.0, lasts(c, 0.5, (f[0] * 1.15).min(1.0)) / 60.0);
+        println!("T {:<24} {:.2} {:7.1} {:6.0} {:6.1} {:.3} {hover:6.1} {cruise:6.1}", DRONE_SPECS[c].name, f[0], f[1], f[1] * 3.6, f[2], f[3]);
+        // docs/DRONES.md: what such builds really do
+        assert!((0.25..0.5).contains(&f[0]) && (11.0..24.0).contains(&f[1]) && (22.0..52.0).contains(&f[2]), "class {c}: {f:?}");
+        assert!((2.0..32.0).contains(&hover), "class {c} hovers {hover} min");
+        f
+    });
+    // along each kind: whoops and ducted ones, open ones to 5", the big ones
+    for kind in [&[0, 1, 14, 3, 15][..], &[2, 4, 16, 5], &[17, 7, 18, 8, 19]] {
+        for w in kind.windows(2) {
+            let [a, b] = [w[0], w[1]].map(|c| f[QUADS.iter().position(|&q| q == c).unwrap()]);
+            assert!(DRONE_SPECS[w[0]].mass < DRONE_SPECS[w[1]].mass, "{w:?}");
+            assert!(b[3] >= a[3] - 0.003 && b[5] > a[5] && b[6] >= a[6] - 0.05, "{w:?}: {a:?} {b:?}");
+            // small ones pull away better the bigger they are, big ones worse
+            let up = if w[1] == 15 || kind[0] == 17 { b[2] <= a[2] + 0.3 } else { b[2] > a[2] || w[1] == 5 };
+            assert!(up, "{w:?} climb: {} {}", a[2], b[2]);
+        }
+    }
+}
+
+/// The demo pilot has its trim from the small ones, and the bigger old quads
+/// graze a hall now and then too: as good as these is what is asked for.
+#[test]
+fn new_sizes_fly_courses_on_autopilot() {
+    let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+    // a short one through halls, and a wide one
+    for (course, most) in [("PlantSprint", 5), ("ValleyLoop", 2)] {
+        let mut w = load(places::QUARRY, Some(course));
+        for c in WING_END..DRONE_SPECS.len() {
+            w.gates = places::course(places::QUARRY, course).unwrap();
+            let (time, hits, next) = lap_of(c, &mut w);
+            println!("T class {c} {course}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
+            assert!(next == w.gates.len() && hits <= most && time < 180.0, "class {c} on {course}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
+        }
+    }
+    places::leave();
+}
+
+#[test]
+fn wild_sticks_never_blow_a_quad_up() {
+    let t = flat();
+    for c in QUADS {
+        for hz in [25.0, 60.0, 400.0] {
+            let mut r = Rnd(77 + c as u32);
+            let mut d = quad(c, 40.0, 0.5);
+            let mut st = [0.0; 4];
+            for i in 0..(40.0 * hz) as usize {
+                if i % (hz * 0.3) as usize == 0 {
+                    st = [r.pm(), r.pm(), r.pm(), r.next()].map(|v| (v * 1.5).clamp(-1.0, 1.0));
+                    (st[3], d.acro) = (st[3].max(0.0), r.next() < 0.6);
+                }
+                (d.soc, d.pos.x, d.pos.z) = (1.0, 300.0, 300.0);
+                d.update(1.0 / hz, st[0], st[1], st[2], st[3], 3.0, [1.4; 3], &mut [], &t, true, DRONE_SPECS[c]);
+                d.collide_aabb_drone(Vec3::new(301.0, 6.0, 300.0), Vec3::new(0.6, 6.0, 4.0), DRONE_SPECS[c].vis_scale);
+                assert!(d.pos.is_finite() && d.rot.is_finite() && d.vel.length() < 75.0 && (-1.0..700.0).contains(&d.pos.y), "class {c} at {hz} fps: {} {}", d.pos, d.vel);
+            }
+        }
+    }
+}
+
 #[test]
 fn the_same_sticks_fly_the_same_way_at_every_frame_rate() {
     let t = flat();
-    for c in 0..FIRST_WING {
+    for c in QUADS {
         let run = |hz: f32| {
             let mut d = quad(c, 100.0, 0.5);
             d.rpm = RPM_IDLE;
@@ -535,7 +626,7 @@ fn the_same_sticks_fly_the_same_way_at_every_frame_rate() {
 #[test]
 fn a_changing_frame_rate_flies_the_same_way() {
     let t = flat();
-    for c in 0..FIRST_WING {
+    for c in QUADS {
         let run = |rates: &[f32]| {
             let mut d = quad(c, 100.0, 0.5);
             d.rpm = RPM_IDLE;
@@ -594,7 +685,7 @@ fn a_wreck_comes_to_rest_the_same_way_at_every_frame_rate() {
 #[test]
 fn takes_off_as_soon_at_every_frame_rate() {
     let t = flat();
-    for c in 0..FIRST_WING {
+    for c in QUADS {
         let height = |hz: f32| {
             let mut d = quad(c, 0.06 * DRONE_SPECS[c].vis_scale, 0.0);
             fly(&mut d, &t, hz, 1.0, 0.0, |_, _| [0.0, 0.0, 0.0, 0.6]);

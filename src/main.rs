@@ -101,13 +101,27 @@ struct DroneSpec {
     batt_mah: f32,
 }
 
-/// Classes from here on are fixed-wing aircraft.
+/// The classes from here to `WING_END` are fixed-wing aircraft, all others
+/// quads. The numbers are in saved files and online: only append.
 const FIRST_WING: usize = 9;
+const WING_END: usize = 14;
 fn is_wing(class: usize) -> bool {
-    class >= FIRST_WING
+    (FIRST_WING..WING_END).contains(&class)
 }
 
-const DRONE_SPECS: [DroneSpec; 14] = [
+/// The quads from the smallest to the largest, then the planes: the order of
+/// the menus.
+const CLASS_ORDER: [usize; DRONE_SPECS.len()] = [0, 1, 14, 2, 3, 4, 15, 16, 5, 6, 17, 7, 18, 8, 19, 9, 10, 11, 12, 13];
+const QUADS: [usize; 15] = *CLASS_ORDER.first_chunk().unwrap();
+
+/// The next aircraft in a menu.
+fn turn_class(class: usize, dir: i32) -> usize {
+    let n = CLASS_ORDER.len();
+    let at = CLASS_ORDER.iter().position(|&c| c == class).unwrap_or(0);
+    CLASS_ORDER[(at as i32 + dir).rem_euclid(n as i32) as usize]
+}
+
+const DRONE_SPECS: [DroneSpec; 20] = [
     DroneSpec { name: "65mm TINYWHOOP (24g)", mass: 0.024, max_thrust: 0.95, motor_spool: 0.012, drag: 0.028, vis_scale: 0.30, batt_mah: 300.0 },
     DroneSpec { name: "75mm WHOOP (38g)", mass: 0.038, max_thrust: 1.55, motor_spool: 0.015, drag: 0.025, vis_scale: 0.36, batt_mah: 450.0 },
     DroneSpec { name: "2\" TOOTHPICK (85g)", mass: 0.085, max_thrust: 4.2, motor_spool: 0.018, drag: 0.020, vis_scale: 0.44, batt_mah: 450.0 },
@@ -122,6 +136,13 @@ const DRONE_SPECS: [DroneSpec; 14] = [
     DroneSpec { name: "EXPLORER GLIDER 1600mm (1.4kg)", mass: 1.40, max_thrust: 13.0, motor_spool: 0.08, drag: 0.004, vis_scale: 1.0, batt_mah: 5200.0 },
     DroneSpec { name: "TWIN BUSH PLANE 1200mm (1.8kg)", mass: 1.80, max_thrust: 24.0, motor_spool: 0.08, drag: 0.008, vis_scale: 1.0, batt_mah: 4000.0 },
     DroneSpec { name: "TRAINER 1400mm (1.5kg)", mass: 1.50, max_thrust: 18.5, motor_spool: 0.08, drag: 0.006, vis_scale: 1.0, batt_mah: 3000.0 },
+    // more quads; where the figures come from is in docs/DRONES.md
+    DroneSpec { name: "85mm WHOOP (70g)", mass: 0.070, max_thrust: 3.05, motor_spool: 0.0165, drag: 0.0225, vis_scale: 0.40, batt_mah: 500.0 },
+    DroneSpec { name: "3.5\" CINEWHOOP (520g)", mass: 0.52, max_thrust: 24.5, motor_spool: 0.031, drag: 0.0170, vis_scale: 0.70, batt_mah: 1100.0 },
+    DroneSpec { name: "4\" FREESTYLE (420g)", mass: 0.42, max_thrust: 24.0, motor_spool: 0.031, drag: 0.0145, vis_scale: 0.80, batt_mah: 950.0 },
+    DroneSpec { name: "6\" LONG RANGE (950g)", mass: 0.95, max_thrust: 50.0, motor_spool: 0.054, drag: 0.0115, vis_scale: 1.16, batt_mah: 2000.0 },
+    DroneSpec { name: "8\" LONG RANGE (2.10kg)", mass: 2.10, max_thrust: 78.0, motor_spool: 0.090, drag: 0.0092, vis_scale: 1.58, batt_mah: 5000.0 },
+    DroneSpec { name: "10\" CINELIFTER (4.60kg)", mass: 4.60, max_thrust: 180.0, motor_spool: 0.135, drag: 0.0080, vis_scale: 2.00, batt_mah: 8000.0 },
 ];
 
 fn default_drone_class() -> usize { 5 }
@@ -15191,7 +15212,7 @@ async fn main() {
                     (9, 8) => {
                         platform::phone_controls(dir);
                     }
-                    (10, 0) => set_drone_class = up(set_drone_class, DRONE_SPECS.len(), dir),
+                    (10, 0) => set_drone_class = turn_class(set_drone_class, dir),
                     (10, 1) => set_drone_build.frame_style = up(set_drone_build.frame_style, FRAME_STYLE_NAMES.len(), dir),
                     (10, 2) => set_drone_build.frame_col = up(set_drone_build.frame_col, FRAME_COL_NAMES.len(), dir),
                     (10, 3) => set_drone_build.accent_col = up(set_drone_build.accent_col, ACCENT_COL_NAMES.len(), dir),
@@ -24599,6 +24620,23 @@ mod realism_collision_rt_tests {
     }
 
     #[test]
+    fn the_garage_goes_by_size_and_misses_no_aircraft() {
+        let mut all = CLASS_ORDER;
+        all.sort();
+        assert!(all.iter().enumerate().all(|(i, c)| i == *c));
+        let (quads, planes) = CLASS_ORDER.split_at(QUADS.len());
+        assert!(quads.iter().all(|c| !is_wing(*c)) && planes.iter().all(|c| is_wing(*c)));
+        assert!(quads.windows(2).all(|w| DRONE_SPECS[w[0]].vis_scale < DRONE_SPECS[w[1]].vis_scale));
+        for (i, c) in CLASS_ORDER.into_iter().enumerate() {
+            let next = CLASS_ORDER[(i + 1) % CLASS_ORDER.len()];
+            assert_eq!((turn_class(c, 1), turn_class(next, -1)), (next, c));
+        }
+        // the numbers are in saved files and online: only append
+        assert_eq!((14..20).map(|c| DRONE_SPECS[c].name.split(' ').next().unwrap()).collect::<Vec<_>>(), ["85mm", "3.5\"", "4\"", "6\"", "8\"", "10\""]);
+        assert_eq!(DRONE_SPECS[6].name, "5\" CLASSIC (1.25kg)");
+    }
+
+    #[test]
     fn rotor_wav_decode_and_continuous_rpm_pitch() {
         for name in ["rotor", "motor", "rotor_big", "motor_big"] {
             let bytes = std::fs::read(format!("assets/audio/{name}.wav")).expect(name);
@@ -24608,7 +24646,7 @@ mod realism_collision_rt_tests {
         }
         // whoops to 5 inch, 7 inch and X-class, planes
         let sets: Vec<usize> = (0..DRONE_SPECS.len()).map(motor_set).collect();
-        assert_eq!(sets, [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1]);
+        assert_eq!(sets, [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1]);
 
         let (p_idle, g_idle, e_idle, eg_idle) = prop_rpm_pitch_and_gains(0.07, 1.0, false, 0.0);
         let (p_full, g_full, e_full, eg_full) = prop_rpm_pitch_and_gains(1.0, 1.0, false, 0.0);

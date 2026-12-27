@@ -317,11 +317,12 @@ pub fn pen_angle(side: u8) -> f32 {
 /// First class of the aeroplanes, and the camera tilts of quads and planes in
 /// degrees; the game has a test that they are its own.
 pub const FIRST_PLANE: u8 = 9;
+const LAST_PLANE: u8 = 13;
 pub const TILTS: [[f32; 6]; 2] = [[15.0, 20.0, 25.0, 30.0, 35.0, 45.0], PLANE_TILTS];
 const PLANE_TILTS: [f32; 6] = [0.0, 3.0, 6.0, 9.0, 12.0, 18.0];
 
 pub fn tilt(class: u8, i: u8) -> f32 {
-    TILTS[(class >= FIRST_PLANE) as usize][(i as usize).min(5)]
+    TILTS[(FIRST_PLANE..=LAST_PLANE).contains(&class) as usize][(i as usize).min(5)]
 }
 
 /// `v` turned by a quaternion x y z w.

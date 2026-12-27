@@ -20,7 +20,7 @@ const NAMES: [&str; 14] =
     ["RAVEN", "COBRA", "HORNET", "GHOST", "JACKAL", "FALCON", "WASP", "LYNX", "MAKO", "ORYX", "TALON", "VULTURE", "BADGER", "KESTREL"];
 
 /// class, frame, colours ..., camera tilt: what bots fly, planes among them
-const CRAFTS: [Craft; 10] = [
+const CRAFTS: [Craft; 13] = [
     [5, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1],
     [6, 1, 4, 3, 0, 1, 3, 0, 1, 1, 1],
     [9, 0, 3, 2, 0, 0, 2, 2, 1, 1, 0],
@@ -31,6 +31,10 @@ const CRAFTS: [Craft; 10] = [
     [5, 1, 5, 2, 2, 5, 0, 0, 1, 1, 0],
     [12, 0, 2, 0, 0, 0, 1, 2, 1, 1, 0],
     [6, 0, 1, 1, 0, 3, 1, 1, 2, 1, 2],
+    // a 4", a 6" and an 8" (`craft_out`)
+    [5, 0, 1, 2, 0, 2, 0x31, 2, 1, 1, 1],
+    [5, 1, 4, 0, 1, 0, 0x42, 1, 1, 1, 1],
+    [7, 0, 3, 4, 0, 1, 0x50, 1, 1, 1, 1],
 ];
 
 pub struct Bots {

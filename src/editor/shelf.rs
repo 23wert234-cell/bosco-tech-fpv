@@ -672,10 +672,10 @@ pub fn turn_rule(m: &mut Map, which: Rule, dir: i32) {
         Rule::Tod => r.tod = own(r.tod, crate::TIME_OF_DAY_NAMES.len()),
         Rule::Wind => r.wind = own(r.wind, crate::WIND_PRESET_NAMES.len()),
         Rule::Craft => {
-            let n = crate::DRONE_SPECS.len() as i32;
-            let i = if r.aircraft == 0 { 0 } else { r.aircraft.trailing_zeros() as i32 + 1 };
-            let i = up(i, n + 1);
-            r.aircraft = if i == 0 { 0 } else { 1 << (i - 1) };
+            let order = crate::CLASS_ORDER;
+            let i = order.iter().position(|c| r.aircraft >> c & 1 != 0).map_or(0, |i| i as i32 + 1);
+            let i = up(i, order.len() as i32 + 1);
+            r.aircraft = if i == 0 { 0 } else { 1 << order[i as usize - 1] };
         }
     }
 }

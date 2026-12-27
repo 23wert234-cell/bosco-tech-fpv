@@ -31,6 +31,30 @@ fn aircraft(class: usize, b: DroneBuild) -> Vec<Mesh> {
     all.into_iter().map(with_normals).collect()
 }
 
+/// All quads on one floor at true scale, seen from the nose: the big ones
+/// behind, the small ones in front, each row from left to right.
+fn side_by_side(b: DroneBuild) -> Vec<Mesh> {
+    let (mut all, mut z) = (Vec::new(), 0.0f32);
+    for row in [&QUADS[12..], &QUADS[7..12], &QUADS[..7]] {
+        let models: Vec<_> = row.iter().map(|&c| aircraft(c, b)).collect();
+        let ends = |m: &[Mesh]| m.iter().flat_map(|m| &m.vertices).fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(v.position), b.max(v.position)));
+        let size: Vec<_> = models.iter().map(|m| ends(m)).collect();
+        let deep = size.iter().map(|(a, b)| b.z - a.z).fold(0.0, f32::max);
+        let wide: f32 = size.iter().map(|(a, b)| b.x - a.x).sum();
+        // rows of the same width; the camera looks along +Z, its right is -X
+        let gap = (1.75f32 - wide).max(0.0) / row.len() as f32;
+        let mut x = (wide + gap * (row.len() - 1) as f32) * 0.5;
+        for (mut m, (lo, hi)) in models.into_iter().zip(size) {
+            let to = vec3(x - hi.x, -lo.y, z - deep * 0.5 - (lo.z + hi.z) * 0.5);
+            m.iter_mut().flat_map(|m| &mut m.vertices).for_each(|v| v.position += to);
+            x -= hi.x - lo.x + gap;
+            all.append(&mut m);
+        }
+        z -= deep + 0.07;
+    }
+    all
+}
+
 /// The game's meshes come without normals. Models share vertices exactly
 /// where they are smooth, so the faces around a vertex give its normal;
 /// the procedural meshes list every face once per side and get flat ones.
@@ -376,19 +400,20 @@ pub async fn run(dir: &str) {
     let Some(studio) = Studio::new() else { return };
     let base = DroneBuild::default();
     let mut tiles = Vec::new();
-    for (class, spec) in DRONE_SPECS.iter().enumerate() {
+    for (class, spec) in CLASS_ORDER.map(|c| (c, &DRONE_SPECS[c])) {
         let img = studio.shoot(&aircraft(class, base), 38.0, 24.0, W, H).await;
         save(dir, &file_name(class), &img);
         tiles.push((small(&img, 4), spec.name.to_string()));
     }
     save(dir, "all", &sheet("BOSCO TECH FPV  -  AIRCRAFT", &tiles, 4).await);
+    save(dir, "sizes", &studio.shoot(&side_by_side(base), 0.0, 58.0, 1920, 1080).await);
     // frame styles, then colour schemes on both kinds of aircraft
     let look = |f: usize, a: usize, p: usize, l: usize| DroneBuild { frame_col: f, accent_col: a, prop_col: p, led_col: l, ..base };
     let schemes = [look(1, 1, 3, 1), look(2, 3, 0, 3), look(3, 4, 1, 2), look(5, 2, 2, 0)];
     let mut shots: Vec<(usize, DroneBuild, String)> = (0..FRAME_STYLE_NAMES.len()).map(|s| (5, DroneBuild { frame_style: s, ..base }, FRAME_STYLE_NAMES[s].to_string())).collect();
     for wing in [false, true] {
         for (i, b) in schemes.into_iter().enumerate() {
-            let class = if wing { (FIRST_WING + i).min(DRONE_SPECS.len() - 1) } else { 5 };
+            let class = if wing { (FIRST_WING + i).min(WING_END - 1) } else { 5 };
             shots.push((class, b, format!("{} / {}", FRAME_COL_NAMES[b.frame_col], ACCENT_COL_NAMES[b.accent_col])));
         }
     }
