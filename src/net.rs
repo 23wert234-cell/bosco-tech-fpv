@@ -858,6 +858,8 @@ pub struct NetClient {
     next_send: f64,
     last: Option<(f64, State)>,
     jump: u8,
+    /// light crashes told of
+    light_seen: u32,
     targets: Vec<f32>,
     meshes: Vec<((usize, DroneBuild, usize), StaticMesh)>,
     // Dogfight: health and flags of everybody, the round's limits, and what
@@ -960,6 +962,7 @@ impl NetClient {
             next_send: 0.0,
             last: None,
             jump: 0,
+            light_seen: 0,
             targets: Vec::new(),
             meshes: Vec::new(),
             vitals: Vec::new(),
@@ -1448,7 +1451,10 @@ impl NetClient {
             return;
         }
         self.next_send = (self.next_send + SEND_DT).max(now);
-        let mut s = state_of(d, self.sync.server(now), self.epoch, flags, self.jump, ctl);
+        // a light crash with QUICK is over within a frame, but the server has to
+        // know why it is somewhere else now
+        let fell = if d.light.all != std::mem::replace(&mut self.light_seen, d.light.all) && !d.real { F_CRASHED } else { 0 };
+        let mut s = state_of(d, self.sync.server(now), self.epoch, flags | fell, self.jump, ctl);
         if let Some((at, l)) = &self.last {
             let dt = (now - at) as f32;
             let moved = d.pos.distance(l.pos.into());

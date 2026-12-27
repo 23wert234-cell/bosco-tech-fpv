@@ -17,7 +17,7 @@ What you get:
 - 24 aircraft: nineteen multirotors, from a 65 mm whoop to a 10" cinelifter, ten of
   them under 250 g ready to fly ([sizes and figures](docs/DRONES.md)), and five
   fixed-wing planes
-- Screenshots, video recording and instant replay, on any key or pad button
+- Screenshots, video recording and clips of the last moments, on any key or pad button
 - Race mode (gates, timer, medals) and freestyle mode (trick scoring)
 - Dogfights, online or against bots of four levels
 - Five mini games, online or against bots: ribbon cutting, drone ball, goat
@@ -248,8 +248,16 @@ their launch, for the same price.
 
 OPTIONS > DRONE GARAGE > AFTER A CRASH: QUICK puts you back into the air at the
 last gate for 2 s, as earlier versions did. Races online are REAL for everybody,
-whatever is chosen; Freestyle online is as you choose. Dogfight and Kamikaze always have
+whatever is chosen; Freestyle online is as you choose. A light crash (below 10 m/s into
+what is hit, where no prop cracks) holds you up in neither: REAL lets you fly on or turn over at
+once, QUICK puts you back at the gate at once and adds the 1.5 s of a crash to its 2 s on the clock, so a race
+takes as long as before. The third within a few seconds is a normal crash, and so is
+every one of an aeroplane. Dogfight and Kamikaze always have
 their own respawn.
+
+CRASH REPLAY, the row below it, shows a crash from outside. OFF keeps your own view, FPV or
+chase; everything else, the time it takes too, is the same. It has nothing to do with
+SAVE CLIP, the key that saves the last moments as a video.
 
 ### Graphics settings
 
@@ -542,7 +550,7 @@ trademarks of their owners, who have nothing to do with this game.
 | Save the last moments | `F10` | `data/replays` |
 
 Set your own keys or pad buttons in the key binding settings; only the
-guns have a pad button at first. `F10` needs INSTANT REPLAY switched on in VIDEO SETTINGS. It is
+guns have a pad button at first. `F10` needs SAVE CLIP switched on in VIDEO SETTINGS. It is
 off by default because it keeps recording while you fly. Videos are AVI files,
 or MP4 if `ffmpeg` is installed, and have no sound.
 
@@ -1497,7 +1505,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   edge vignette fading over ~1 s, plus a brief full-frame tint on hard
   hits. "CRASHED  NN km/h" in red while down, and "CRASHES n" under the
   HUD's GATES/TIME block. Gate bumps give a small shake and flash.
-- `TRYP_CRASH_AT=<tick>` slams the drone into the ground for headless
+- `TRYP_CRASH_AT=<tick>[,<m/s>]` slams the drone into the ground for headless
   checks: the shot shows the red vignette, CRASHED 49 km/h, CRASHES 1 and
   the tumbling quad.
 - Not done: controller rumble (Linux joydev has no force feedback; that

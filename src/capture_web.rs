@@ -18,7 +18,7 @@ unsafe extern "C" {
     fn plat_rec_note() -> i32;
 }
 
-/// choices for INSTANT REPLAY, seconds; 0 is off
+/// choices for SAVE CLIP, seconds; 0 is off
 pub const REPLAY_SECS: [u32; 5] = [0, 15, 30, 60, 120];
 
 pub fn replay_label(i: usize) -> String {
