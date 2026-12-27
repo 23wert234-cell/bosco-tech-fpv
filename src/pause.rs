@@ -26,6 +26,16 @@ pub fn always_row(own: bool, online: bool) -> &'static str {
     }
 }
 
+/// A longer gap between two frames than this is a window that was not drawn
+/// (another desktop, a sleeping tab), not a slow computer.
+const GAP: f32 = 0.25;
+
+/// What the clock of a race has missed when the last frame was `real` seconds
+/// ago and the flight goes on by `dt`: standing still may not make a record.
+pub fn missed(real: f32, dt: f32) -> f32 {
+    if real > GAP { real - dt } else { 0.0 }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
     Resume,
@@ -131,6 +141,16 @@ mod tests {
             // and offline as it was set
             assert_eq!(always(own, false), own);
             assert_eq!(always_row(own, false), if own { "ON" } else { "OFF" });
+        }
+    }
+
+    #[test]
+    fn a_window_that_is_not_drawn_wins_no_time() {
+        assert!((missed(20.0, 0.05) - 19.95).abs() < 1e-4);
+        assert!((missed(1.0, 0.05) - 0.95).abs() < 1e-4, "once a second, as some desktops do");
+        // a slow computer flies as it did
+        for real in [0.004, 0.016, 0.05, 0.12, 0.2] {
+            assert_eq!(missed(real, f32::min(real, 0.05)), 0.0);
         }
     }
 

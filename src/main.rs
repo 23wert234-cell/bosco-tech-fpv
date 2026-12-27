@@ -14263,13 +14263,20 @@ async fn main() {
         }
         #[cfg(target_arch = "wasm32")]
         if platform::frame(cal_phase > 0) && !menu && cal_phase == 0 {
-            paused = true; // the page was in the background
+            // the page was in the background; a server doesn't wait for it
+            paused |= !mp_client.as_ref().is_some_and(|m| !m.is_solo());
         }
         if frame <= 8 {
             eprintln!("tick {tick} frame {frame} top");
         }
-        let dt = last.elapsed().as_secs_f32().min(0.05);
+        let since_last = last.elapsed().as_secs_f32();
+        let dt = since_last.min(0.05);
         let online = mp_client.as_ref().is_some_and(|m| !m.is_solo());
+        #[cfg(target_arch = "wasm32")]
+        platform::goes_on(online);
+        if online && drone.timed && drone.racing && !drone.finished {
+            drone.race_t += pause::missed(since_last, dt);
+        }
         last = std::time::Instant::now();
         if ft_hook && frame > 60 && frame % 60 == 0 {
             let now = std::time::Instant::now();
@@ -14316,7 +14323,7 @@ async fn main() {
         // without a finger on the glass nobody flies on a phone now
         if touch::lost_pad() && touch::device() && !menu && cal_phase == 0 && !drone.finished {
             kbd_thr = last_thr;
-            paused = true;
+            paused |= !online;
         }
         // keys and glass take the throttle over from each other
         if touch::glass() != glass_was {
@@ -21138,9 +21145,12 @@ async fn main() {
                 });
             }
         }
-        pace.frame(set_vsync, menu);
+        let unseen = pace.unseen(online, since_last);
+        pace.frame(set_vsync && !unseen, menu);
         #[cfg(not(target_arch = "wasm32"))]
-        let rest = pace.rest(std::time::Instant::now(), FPS_CAPS[set_fps], set_vsync);
+        let cap = pace.cap(FPS_CAPS[set_fps]);
+        #[cfg(not(target_arch = "wasm32"))]
+        let rest = pace.rest(std::time::Instant::now(), cap, set_vsync);
         // (sleeping in a browser means the first refresh after that time)
         #[cfg(target_arch = "wasm32")]
         let rest = match FPS_CAPS[set_fps] {
