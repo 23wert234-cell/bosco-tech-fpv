@@ -342,7 +342,7 @@ fn sky(s: &Scene) -> Sky {
         crate::places::FROST => 0.72,
         _ => 1.0,
     };
-    if matches!(s.pal.world.as_str(), crate::places::QUARRY | crate::places::ALPINE | crate::places::ARENA | crate::places::COVE | crate::places::WADI | crate::places::FROST | crate::places::FORGE | crate::places::KILN | crate::places::RIDGE | crate::places::LODE) {
+    if matches!(s.pal.world.as_str(), crate::places::QUARRY | crate::places::ALPINE | crate::places::ARENA | crate::places::COVE | crate::places::WADI | crate::places::FROST | crate::places::FORGE | crate::places::KILN | crate::places::RIDGE | crate::places::LODE | crate::places::KARST) {
         // its shade is deep and warm by day; at sunset it is that of all maps
         // (look.glsl does the rest)
         let day = (1.0 - low) * (1.0 - low);
@@ -778,7 +778,7 @@ unsafe fn software() -> bool {
 /// Which scan lies on the ground of the drawn worlds; -1 for none (snow).
 fn soil(world: &str) -> f32 {
     match world {
-        "Alizol" | crate::minigames::arena::LEA | "ChinaRace" | "Fjordland" => 5.0,
+        "Alizol" | crate::minigames::arena::LEA | "Fjordland" => 5.0,
         crate::minigames::arena::BOWL => 4.0,
         crate::minigames::arena::DUNES => 8.0,
         crate::places::FROST => -1.0,

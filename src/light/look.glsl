@@ -55,6 +55,12 @@
 #endif
 #endif
 #endif
+#ifdef LAMPS
+    lit += c * lamp_light(wpos, M) * (3.4 / LtExpo);
+#ifdef LANTERN
+    lit = mix(lit, max(lit * 0.3, lantern(paper, max(dot(N, V), 0.0)) * (1.9 / LtExpo)), shines * min(LampsAt.w * 2.0, 1.0));
+#endif
+#endif
     float mist = clamp((d - FogRange.x) / (FogRange.y - FogRange.x), 0.0, 1.0);
     mist = max((1.0 - (1.0 - mist) * (1.0 - mist)) * 0.95, 0.03 * min(d / 420.0, 1.0));
 #ifdef NOON

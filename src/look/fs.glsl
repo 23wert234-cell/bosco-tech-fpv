@@ -53,6 +53,28 @@ uniform vec4 P2;
 #ifdef FARGROUND
 uniform sampler2D TexB;
 #endif
+#ifdef LAMPS
+// lanterns, see lamps() in look.rs; where the picture begins, 1 / its side, how
+// bright they are now
+uniform sampler2D Lamps;
+uniform vec4 LampsAt;
+vec3 lamp_light(vec3 p, vec3 n) {
+    vec2 at = (p.xz - LampsAt.xy) * LampsAt.z;
+    if (LampsAt.w <= 0.0 || max(abs(at.x - 0.5), abs(at.y - 0.5)) > 0.499) return vec3(0.0);
+    vec4 l = texture2D(Lamps, at);
+    vec3 to = vec3((l.g - 0.502) * 18.0, l.a * 51.0 - 4.0 - p.y, (l.b - 0.502) * 18.0);
+    // (on the tower they hang at every floor; what lies behind a wall sees nothing of them)
+    float turned = dot(n, to) / (length(to) + 0.35);
+    float high = max(abs(to.y) - 1.5, 0.0);
+    return vec3(1.0, 0.42, 0.13) * (l.r * l.r * 2.0 * smoothstep(-0.25, 0.75, turned) / (1.0 + high * high * (l.a > 0.55 ? 0.006 : 0.22)) * LampsAt.w);
+}
+#ifdef LANTERN
+// cloth and paper with a light in it: brightest where one looks through to it
+vec3 lantern(float paper, float facing) {
+    return mix(mix(vec3(0.70, 0.020, 0.004), vec3(1.0, 0.125, 0.014), facing * facing * facing), vec3(0.80, 0.40, 0.13) * 0.6, paper) * LampsAt.w;
+}
+#endif
+#endif
 #ifdef GROUND
 // colour from the air with the open sky in a; the second material (as the
 // first one: brightness, normal, roughness)
@@ -257,6 +279,12 @@ void main() {
     bend *= 0.35 + 0.65 * rust;
 #else
     c = lin(t / MEAN) * lin(color.rgb);
+#ifdef LANTERN
+    // (no blue at all: something with a light in it)
+    float shines = step(color.b, 0.003);
+    float paper = shines * step(0.2, color.g);
+    c = mix(c, lin(t / MEAN) * vec3(0.46, 0.38, 0.26), paper);
+#endif
     // rain runs down in stripes, dust of the yard splashes up
 #ifndef LOW
     vec4 run = vec4(0.0);
@@ -586,6 +614,12 @@ void main() {
 #ifdef GLASS
     // somebody works late
     col += vec3(1.0, 0.62, 0.26) * Cfg.x * step(0.5, color.b) * 0.8;
+#endif
+#ifdef LAMPS
+    col += c * lamp_light(wpos, M) * 1.6;
+#ifdef LANTERN
+    col = mix(col, max(col * 0.3, lantern(paper, max(dot(N, V), 0.0)) * 1.5), shines * min(LampsAt.w * 2.0, 1.0));
+#endif
 #endif
     // film curve, then to the screen's scale
     col *= 0.92;

@@ -462,9 +462,6 @@ struct Palette {
     seed: f32,
     /// snow worlds swap in brightened texture variants (vertex colors clamp to 1.0)
     snow: bool,
-    /// worlds whose own landscape heightmap was extracted from their ubulk:
-    /// (f32 LE grid, grid width in samples)
-    height: Option<(&'static [u8], usize)>,
     /// world family: picks the course shape, terrain profile and landmarks
     kind: WorldKind,
     course: CourseProfile,
@@ -580,7 +577,7 @@ fn world_kind(world: &str) -> WorldKind {
         minigames::arena::YARD | places::RUDERSDORF | places::ODER | places::QUARRY | places::FORGE | places::KILN => {
             WorldKind::Industrial
         }
-        "ChinaRace" | "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
+        "SpecialBeef" | places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
         places::ALPINE | places::FROST | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         minigames::arena::DUNES | places::PETRA | places::WADI => WorldKind::Desert,
         places::ARENA | minigames::arena::BOWL => WorldKind::Stadium,
@@ -602,33 +599,6 @@ fn course_profile(kind: WorldKind) -> CourseProfile {
     }
 }
 
-/// ChinaRace (L_HuiyangSCE) landscape: 512x512 f32 metres, fp16 plane at
-/// ubulk offset 720896, 3x3 median, clamped p8..p80.
-#[cfg(not(target_arch = "wasm32"))]
-static CHINACOURSE_HEIGHT: &[u8] = include_bytes!("../data/chinacourse_height.f32");
-#[cfg(target_arch = "wasm32")]
-static CHINACOURSE_HEIGHT: platform::Blob = platform::Blob::new(|| platform::blob("data/chinacourse_height.f32"));
-/// Bilinear sample of an f32 height grid over the same 2 km sheet; (x, sz)
-/// are world coords centred on the basin (sz = z - ZC).
-fn sample_height(grid: &[u8], w: usize, x: f32, sz: f32) -> f32 {
-    let m = (w as f32) - 1.0;
-    let u = ((x + 1000.0) / 2000.0 * m).clamp(0.0, m);
-    let v = ((sz + 1000.0) / 2000.0 * m).clamp(0.0, m);
-    let i0 = u as usize;
-    let j0 = v as usize;
-    let i1 = (i0 + 1).min(w - 1);
-    let j1 = (j0 + 1).min(w - 1);
-    let fu = u - i0 as f32;
-    let fv = v - j0 as f32;
-    let at = |i: usize, j: usize| -> f32 {
-        f32::from_le_bytes(grid[(j * w + i) * 4..][..4].try_into().unwrap())
-    };
-    let a = at(i0, j0);
-    let b = at(i1, j0);
-    let c = at(i0, j1);
-    let d = at(i1, j1);
-    (a * (1.0 - fu) + b * fu) * (1.0 - fv) + (c * (1.0 - fu) + d * fu) * fv
-}
 #[derive(Clone)]
 struct RealBox {
     c: Vec3,
@@ -897,7 +867,6 @@ fn palette_for(world: &str) -> Palette {
         // the drift yard is chalk and dust - milky sky, pale
         // limestone ground, bright quarry faces
         minigames::arena::YARD => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
-        "ChinaRace" => ([0.44, 0.64, 0.84], [0.54, 0.68, 0.46], [0.60, 0.62, 0.64]),
         "SpecialBeef" => ([0.46, 0.58, 0.74], [0.66, 0.64, 0.60], [0.50, 0.50, 0.52]),
         // Fjordland: cold sea air, wet dark rock, deep green grass
         "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
@@ -913,10 +882,6 @@ fn palette_for(world: &str) -> Palette {
         cliff,
         seed: course_seed(world, ""),
         snow: world == places::FROST,
-        height: match world {
-            "ChinaRace" => Some((&*CHINACOURSE_HEIGHT, 512)),
-            _ => None,
-        },
         kind,
         course: course_profile(kind),
         world: world.to_string(),
@@ -1039,7 +1004,6 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         minigames::arena::YARD => (0.55, [0.88, 0.88, 0.86]),
         "SpecialBeef" => (0.5, [0.80, 0.82, 0.84]),
         "Alizol" | minigames::arena::LEA => (0.5, [0.86, 0.90, 0.92]),
-        "ChinaRace" => (0.55, [0.86, 0.90, 0.90]),
         _ => (0.55, [0.88, 0.91, 0.95]),
     };
     [
@@ -1080,7 +1044,6 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("QuarryWorks", "assets/look/low/gravel_c.jpg"),
     (minigames::arena::DUNES, "assets/look/low/grit_c.jpg"),
     (minigames::arena::YARD, "assets/ground_cement.png"),
-    ("ChinaRace", "assets/ground_chinacourse.png"),
     ("Alizol", "assets/ground_alizol.png"),
     (minigames::arena::LEA, "assets/ground_alizol.png"),
     ("SpecialBeef", "assets/ground_specialbeef.png"),
@@ -1247,8 +1210,6 @@ fn set_anisotropy(t: &Texture2D, amount: i32) {
 /// table rather than a screenshot-measured one (see README round 24).
 fn ground_tile_m(world: &str) -> f32 {
     match world {
-        // fine gravel / terrazzo, ~1-3 cm grains
-        "ChinaRace" => 4.0,
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
         // grass and dirt fields: clumps of ~10-30 cm
         minigames::arena::BOWL => 6.0,
@@ -1269,7 +1230,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryWorks" -> "GRAVEL CANYON" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 20] = [
+const FREE_WORLDS: [&str; 21] = [
     "Fjordland",
     voxel::WORLD,
     places::LANDWASSER,
@@ -1290,6 +1251,7 @@ const FREE_WORLDS: [&str; 20] = [
     places::KILN,
     places::RIDGE,
     places::LODE,
+    places::KARST,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -1831,7 +1793,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let (wb, wv, pb, sp) = match pal.world.as_str() {
                 "Fjordland" => (150.0, 60.0, 40.0, 0.9),
                 minigames::arena::BOWL => (120.0, 8.0, 24.0, 0.08),
-                "ChinaRace" => (26.0, 10.0, 30.0, 0.25),
                 minigames::arena::DUNES => (42.0, 12.0, 46.0, 0.12),
                 minigames::arena::YARD => (110.0, 30.0, 70.0, 0.9),
                 _ => (96.0, 44.0, 60.0, 0.8),
@@ -1843,14 +1804,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             let plateau =
                 ss((rr - 640.0) / 360.0)
                     * (pb + 40.0 * (x * 0.004 + 1.3 + pal.seed).sin() * (z * 0.0037 - 0.7 + pal.seed * 0.8).cos());
-            // a real relief when there is one, else the procedural
-            // undulation + pit; the cliff step and plateau ring stay either way
-            let relief = if let Some((g, w)) = pal.height {
-                sample_height(g, w, x, z - ZC) * f
-            } else {
-                und + pit
-            };
-            let y = 0.08 + relief + wall + plateau;
+            let y = 0.08 + (und + pit) + wall + plateau;
             h[j * (N + 1) + i] = minigames::arena::level(x, z, y);
         }
     }
@@ -6819,11 +6773,7 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
 /// Active in forested and golden-hour worlds by day with the sun below
 /// ~45 degrees, and only while looking roughly toward the sun.
 fn shaft_strength(world: &str, night: bool, sun: Vec3, cam_fwd: Vec3) -> f32 {
-    let ok = matches!(
-        world,
-        "Fjordland" | "ChinaRace"
-    );
-    if !ok || night || sun.y >= 0.7 {
+    if world != "Fjordland" || night || sun.y >= 0.7 {
         return 0.0;
     }
     let d = cam_fwd.normalize_or_zero().dot(sun);
@@ -9350,46 +9300,6 @@ impl Frustum {
 /// Per-family static landmarks, built once per race start off the racing
 /// line (relative to the course centre at that z) and sat on the terrain.
 /// Only boxes: no new mesh formats, drawn with draw_cube.
-/// ChinaRace identity: tiered Chinese pavilion with upturned eaves,
-/// red-and-gold park gateway, and course-side red lanterns, stone
-/// balustrades and planters outside the keep-clear band.
-fn chinarace_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
-    let red = Color::new(0.76, 0.16, 0.14, 1.0);
-    let gold = Color::new(0.88, 0.70, 0.22, 1.0);
-    let stone = Color::new(0.72, 0.71, 0.68, 1.0);
-    let slate = Color::new(0.24, 0.26, 0.30, 1.0);
-    // tiered pavilion overlooking the river
-    let (px, pz) = (78.0f32, -440.0f32);
-    put(out, px, pz, 0.0, 16.0, 1.4, 16.0, stone);
-    for &(ox, oz) in &[(-5.0f32, -5.0f32), (5.0, -5.0), (-5.0, 5.0), (5.0, 5.0)] {
-        put(out, px + ox, pz + oz, 1.4, 0.9, 6.0, 0.9, red);
-    }
-    put(out, px, pz, 7.4, 18.0, 1.4, 18.0, slate);
-    put(out, px, pz, 8.8, 12.0, 4.0, 12.0, red);
-    put(out, px, pz, 12.8, 14.0, 1.4, 14.0, slate);
-    put(out, px, pz, 14.2, 1.2, 3.0, 1.2, gold);
-    // course-side dressing every 80 m
-    let off = corridor * 0.5 + 10.0;
-    for i in 0..20 {
-        let z = -120.0 - i as f32 * 80.0;
-        let sd = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let dx = sd * off;
-        match i % 3 {
-            0 => {
-                put(out, dx, z, 0.0, 0.4, 4.4, 0.4, slate);
-                put(out, dx - sd * 0.7, z, 3.6, 0.9, 1.2, 0.9, red);
-            }
-            1 => {
-                put(out, dx, z, 0.0, 0.6, 1.2, 8.0, stone);
-            }
-            _ => {
-                put(out, dx, z, 0.0, 2.6, 1.0, 2.6, stone);
-                put(out, dx, z, 1.0, 2.0, 1.4, 2.0, Color::new(0.20, 0.46, 0.22, 1.0));
-            }
-        }
-    }
-}
-
 /// Alizol identity: tank farm with catwalk bridges, flare stack with
 /// glowing tip, pipe manifolds, and course-side valve stations and
 /// drum pallets outside the keep-clear band.
@@ -9847,33 +9757,6 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             put(&mut out, 95.0, -360.0, 0.0, 5.0, 34.0, 5.0, brick); // kiln stack
             put(&mut out, 60.0, -260.0, 0.0, 18.0, 8.0, 12.0, conc);
             cement_dressing(&mut out, &put, prof.corridor);
-        }
-        "ChinaRace" => {
-            let white = Color::new(0.85, 0.85, 0.83, 1.0);
-            // river under the bridge arches
-            put(
-                &mut out,
-                -80.0,
-                -300.0,
-                -1.6,
-                34.0,
-                0.5,
-                140.0,
-                Color::new(0.28, 0.40, 0.44, 1.0),
-            );
-            let conc = Color::new(0.55, 0.54, 0.52, 1.0);
-            let brick = Color::new(0.55, 0.35, 0.28, 1.0);
-            let wood = Color::new(0.45, 0.34, 0.24, 1.0);
-            put(&mut out, -90.0, -300.0, 0.0, 4.0, 10.0, 10.0, conc); // SM_Bridge_Arches piers
-            put(&mut out, -70.0, -300.0, 0.0, 4.0, 10.0, 10.0, conc);
-            put(&mut out, -80.0, -300.0, 10.0, 26.0, 2.0, 10.0, white); // deck
-            for i in 0..3 {
-                put(&mut out, 50.0 + i as f32 * 8.0, -260.0, 0.0, 6.0, 0.8, 0.6, wood);
-            }
-            for i in 0..4 {
-                put(&mut out, -50.0 - i as f32 * 6.0, -260.0, 0.0, 1.2, 7.0, 1.2, brick);
-            }
-            chinarace_dressing(&mut out, &put, prof.corridor);
         }
         "SpecialBeef" => {
             specialbeef_dressing(&mut out, &put, prof.corridor);
@@ -19499,7 +19382,7 @@ async fn main() {
                 320
             } else if cur_pal.world == minigames::arena::YARD {
                 60
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE) {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE | places::KARST) {
                 25 * set_post
             } else {
                 0
@@ -19574,7 +19457,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == places::FROST {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE) {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE | places::KARST) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -22115,7 +21998,7 @@ mod collision_tests {
 
     #[test]
     fn every_world_scatters_its_own_species_off_the_race_line() {
-        for w in ["Fjordland", minigames::arena::DUNES, "ChinaRace"] {
+        for w in ["Fjordland", minigames::arena::DUNES, "SpecialBeef"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -22163,7 +22046,7 @@ mod collision_tests {
 
     #[test]
     fn freestyle_worlds_get_structures_with_gaps() {
-        for w in ["ChinaRace", "Fjordland"] {
+        for w in ["SpecialBeef", "Fjordland"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23559,7 +23442,7 @@ mod photo97_ceiling_tests {
         assert!(!scatter_blocked(Vec3::new(10.0, 2.0, 10.0), 1.0, &[sea], &[]));
         assert!(scatter_blocked(Vec3::new(10.0, -12.0, 10.0), 1.0, &[sea], &[]), "flooded pit");
         // real worlds: no obstacle overlaps a landmark it sits below the top of
-        for w in [minigames::arena::DUNES, "ChinaRace"] {
+        for w in [minigames::arena::DUNES, "SpecialBeef"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23901,7 +23784,7 @@ mod trees215_tests {
         let big = pines.iter().filter(|o| o.r > 2.3).count();
         assert!(small > 5 && big > 5, "mixed ages: {small} small, {big} big");
         // no world is a monoculture, and snags stay sparse
-        for (w, k) in [("Fjordland", WorldKind::Alpine), ("ChinaRace", WorldKind::City), (minigames::arena::DUNES, WorldKind::Desert), (minigames::arena::YARD, WorldKind::Industrial)] {
+        for (w, k) in [("Fjordland", WorldKind::Alpine), ("SpecialBeef", WorldKind::City), (minigames::arena::DUNES, WorldKind::Desert), (minigames::arena::YARD, WorldKind::Industrial)] {
             let sp = obstacle_profile(k).tree_sp;
             let first = sp[0];
             assert!(sp.iter().any(|s| *s != first), "{w} monoculture");
@@ -24306,7 +24189,6 @@ mod all_worlds_identity_tests {
         let upgraded = [
             "SpecialBeef",
             "Alizol",
-            "ChinaRace",
         ];
         for w in upgraded {
             let mut pal = palette_for(w);
@@ -24322,7 +24204,6 @@ mod all_worlds_identity_tests {
             match w {
                 "SpecialBeef" => specialbeef_dressing(&mut dressing, &put, pal.course.corridor),
                 "Alizol" => alizol_dressing(&mut dressing, &put, pal.course.corridor),
-                "ChinaRace" => chinarace_dressing(&mut dressing, &put, pal.course.corridor),
                 _ => unreachable!(),
             }
             for l in &dressing {
@@ -24448,8 +24329,8 @@ mod all_worlds_identity_tests {
             }
         }
         // (one less with every map that is made anew)
-        assert_eq!(real_count, 3);
-        assert_eq!(real_ue5_gate_courses, 4);
+        assert_eq!(real_count, 2);
+        assert_eq!(real_ue5_gate_courses, 2);
     }
 
     #[test]
@@ -25312,7 +25193,7 @@ mod realism_collision_rt_tests {
 
     #[test]
     fn expanded_real_map_bounds_cover_small_chunks_and_nearby_props() {
-        for world in ["SpecialBeef", "ChinaRace"] {
+        for world in ["SpecialBeef", "Alizol"] {
             let rm = real_map_for(world).unwrap();
             let (ox, oz, sx, sz) = real_map_world_bounds(&rm);
             assert!(sx >= 2400.0 && sz >= 2400.0, "{world}: {sx}x{sz} too small");
@@ -25325,7 +25206,7 @@ mod realism_collision_rt_tests {
     fn outer_world_lods_populate_outside_core_and_stay_clear_of_gates() {
         set_active_map_bounds(-1200.0, -1630.0, 2400.0, 2400.0);
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in [minigames::arena::DUNES, "ChinaRace"] {
+        for world in [minigames::arena::DUNES, "SpecialBeef"] {
             let pal = palette_for(world);
             let gates = vec![Gate { c: Vec3::new(0.0, 2.0, -60.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
             let ol = build_outer_world_lods(&t, &pal, &gates, &[], Vec3::ZERO);

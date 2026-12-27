@@ -138,6 +138,8 @@ pub struct Kit {
     pub foot: f32,
     /// which sheet of plants is used: 0 leaf trees, 1 firs, too
     pub sheet: u8,
+    /// where lanterns hang (`Style::lamps`), and how bright
+    pub lamps: Vec<(Vec3, f32)>,
 }
 
 use macroquad::math::Affine3A;
@@ -148,7 +150,7 @@ pub fn v3(x: f32, y: f32, z: f32) -> Vec3 {
 
 impl Kit {
     pub fn new() -> Kit {
-        Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, pass: 0, sharp: false, grain: 2.6, woods: Vec::new(), foot: 0.0, sheet: 0 }
+        Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, pass: 0, sharp: false, grain: 2.6, woods: Vec::new(), foot: 0.0, sheet: 0, lamps: Vec::new() }
     }
 
     /// Puts what `f` builds for each of `jobs` behind this kit. `room` is about
@@ -179,6 +181,7 @@ impl Kit {
         self.t.extend(p.t.into_iter().map(|q| Tri { i: q.i.map(|i| i + v), ..q }));
         self.things.extend(p.things.into_iter().map(|q| Thing { from: q.from + t, to: q.to + t, ..q }));
         self.woods.append(&mut p.woods);
+        self.lamps.append(&mut p.lamps);
     }
 
     /// Everything until the next one belongs to this thing.

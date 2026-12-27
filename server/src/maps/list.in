@@ -12,7 +12,7 @@
     ("RidgeShell", include_bytes!("RidgeShell.bin")),
     ("ParisSeine", include_bytes!("ParisSeine.bin")),
     ("RudersdorfWorks", include_bytes!("RudersdorfWorks.bin")),
-    ("ChinaRace", include_bytes!("ChinaRace.bin")),
+    ("KarstTown", include_bytes!("KarstTown.bin")),
     ("RedLode", include_bytes!("RedLode.bin")),
     ("OderPowerhouse", include_bytes!("OderPowerhouse.bin")),
     ("SpecialBeef", include_bytes!("SpecialBeef.bin")),
