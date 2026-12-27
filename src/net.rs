@@ -691,6 +691,7 @@ impl Peer {
             cam_mount: c[7],
             motor_kv: c[8],
             batt_spec: c[9],
+            other_cam: None,
         }
         .clamped();
         self.tilt = c[10].min(CAM_TILTS.len() - 1);

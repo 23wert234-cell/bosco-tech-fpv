@@ -121,7 +121,7 @@ fn turn_class(class: usize, dir: i32, light: Option<DroneBuild>) -> usize {
     let at = CLASS_ORDER.iter().position(|&c| c == class).unwrap_or(0);
     (1..=n as i32)
         .map(|k| CLASS_ORDER[(at as i32 + dir * k).rem_euclid(n as i32) as usize])
-        .find(|&c| light.is_none_or(|b| under_250(c, b)))
+        .find(|&c| light.is_none_or(|b| under_250(c, b.moved(class, c))))
         .unwrap_or(class)
 }
 
@@ -250,7 +250,16 @@ struct DroneBuild {
     motor_kv: usize,
     #[serde(default = "default_one")]
     batt_spec: usize,
+    /// The 3" MICRO has a camera choice of its own, as the action cam alone
+    /// takes it over 250 g: with it in hand that of the others, else its own.
+    /// Not there before it was first turned to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    other_cam: Option<usize>,
 }
+
+const MICRO: usize = 4;
+/// place of CLEAN FPV in CAM_MOUNT_NAMES
+const NO_CAM: usize = 2;
 
 fn default_one() -> usize { 1 }
 
@@ -266,6 +275,7 @@ impl Default for DroneBuild {
             cam_mount: 0,
             motor_kv: 1,
             batt_spec: 1,
+            other_cam: None,
         }
     }
 }
@@ -282,7 +292,17 @@ impl DroneBuild {
             cam_mount: self.cam_mount.min(CAM_MOUNT_NAMES.len() - 1),
             motor_kv: self.motor_kv.min(MOTOR_KV_NAMES.len() - 1),
             batt_spec: self.batt_spec.min(BATT_SPEC_NAMES.len() - 1),
+            other_cam: self.other_cam.map(|c| c.min(CAM_MOUNT_NAMES.len() - 1)),
         }
+    }
+
+    /// The same parts when another aircraft is taken in hand.
+    fn moved(self, from: usize, to: usize) -> Self {
+        if (from == MICRO) == (to == MICRO) {
+            return self;
+        }
+        let first = if to == MICRO { NO_CAM } else { self.cam_mount };
+        Self { cam_mount: self.other_cam.unwrap_or(first), other_cam: Some(self.cam_mount), ..self }
     }
 }
 
@@ -13426,7 +13446,9 @@ async fn main() {
     }
     // dev hook: TRYP_CLASS=<index> picks the aircraft
     if let Some(c) = std::env::var("TRYP_CLASS").ok().and_then(|v| v.parse::<usize>().ok()) {
-        set_drone_class = c.min(DRONE_SPECS.len() - 1);
+        let c = c.min(DRONE_SPECS.len() - 1);
+        set_drone_build = set_drone_build.moved(set_drone_class, c);
+        set_drone_class = c;
     }
     // takes out the aircraft of a loadout, or the garage's again
     macro_rules! hangar_show {
@@ -15267,7 +15289,11 @@ async fn main() {
                     (9, 8) => {
                         platform::phone_controls(dir);
                     }
-                    (10, 0) => set_drone_class = turn_class(set_drone_class, dir, set_only_light.then_some(set_drone_build)),
+                    (10, 0) => {
+                        let to = turn_class(set_drone_class, dir, set_only_light.then_some(set_drone_build));
+                        set_drone_build = set_drone_build.moved(set_drone_class, to);
+                        set_drone_class = to;
+                    }
                     (10, ONLY_LIGHT) => set_only_light = !set_only_light,
                     (10, 1) => set_drone_build.frame_style = up(set_drone_build.frame_style, FRAME_STYLE_NAMES.len(), dir),
                     (10, 2) => set_drone_build.frame_col = up(set_drone_build.frame_col, FRAME_COL_NAMES.len(), dir),
@@ -24699,9 +24725,9 @@ mod realism_collision_rt_tests {
     #[test]
     fn under_250_grams_with_battery_and_camera() {
         let std = DroneBuild::default();
-        let light: Vec<usize> = QUADS.into_iter().filter(|&c| under_250(c, std)).collect();
-        // (the 3" MICRO is it without the action cam)
-        assert_eq!(light, [0, 1, 14, 2, 3, 20, 21, 22, 23]);
+        // the 3" MICRO starts without the action cam
+        let light: Vec<usize> = QUADS.into_iter().filter(|&c| under_250(c, std.moved(5, c))).collect();
+        assert_eq!(light, [0, 1, 14, 2, 3, 20, 4, 21, 22, 23]);
         assert_eq!([20, 21, 22, 23].map(|c| grams(c, std)), [135, 210, 240, 245]);
         assert_eq!((grams(4, std), grams(4, DroneBuild { cam_mount: 2, ..std })), (275, 249));
         assert!((FIRST_WING..WING_END).all(|c| !under_250(c, std)));
@@ -24745,12 +24771,33 @@ mod realism_collision_rt_tests {
             v
         };
         // from a heavy one to the next light one and round the light ones
-        assert_eq!(round(8, 1, std), [0, 1, 14, 2, 3, 20, 21, 22, 23]);
-        assert_eq!(round(5, -1, std), [23, 22, 21, 20, 3, 2, 14, 1, 0]);
-        assert!(round(8, 1, DroneBuild { cam_mount: 2, ..std }).contains(&4), "the parts count");
+        assert_eq!(round(8, 1, std), [0, 1, 14, 2, 3, 20, 4, 21, 22, 23]);
+        assert_eq!(round(5, -1, std), [23, 22, 21, 4, 20, 3, 2, 14, 1, 0]);
+        assert!(!round(8, 1, DroneBuild { other_cam: Some(0), ..std }).contains(&4), "the parts count");
         // its row stands second, all others keep their numbers
         assert_eq!([0, 1, 2, 11].map(|r| option_row(10, r)), [0, ONLY_LIGHT, 1, 10]);
         assert_eq!([0, 1, 2].map(|r| option_row(9, r)), [0, 1, 2]);
+    }
+
+    /// The MICRO starts without the action cam; nobody loses a choice.
+    #[test]
+    fn the_micro_has_a_camera_of_its_own() {
+        assert_eq!((DRONE_SPECS[MICRO].name.starts_with("3\" MICRO"), CAM_MOUNT_NAMES[NO_CAM]), (true, "CLEAN FPV"));
+        let std = DroneBuild::default();
+        let m = std.moved(5, MICRO);
+        assert_eq!((m.cam_mount, grams(MICRO, m)), (NO_CAM, 249));
+        assert_eq!(m.moved(MICRO, 20).cam_mount, 0, "the others keep theirs");
+        // chosen on purpose it stays, there and back
+        let own = DroneBuild { cam_mount: 1, ..m };
+        let away = own.moved(MICRO, 21).moved(21, 5);
+        assert_eq!((away.cam_mount, away.moved(5, MICRO).cam_mount), (0, 1));
+        assert_eq!(away.moved(5, 5), away);
+        // as saved before: in hand it stays as it was, and so do the others
+        let old: DroneBuild = serde_json::from_str(r#"{"cam_mount":0}"#).unwrap();
+        assert_eq!((old, old.moved(MICRO, 5).cam_mount), (std, 0));
+        assert!(!serde_json::to_string(&std).unwrap().contains("other_cam"));
+        let back: DroneBuild = serde_json::from_str(&serde_json::to_string(&own).unwrap()).unwrap();
+        assert_eq!(back, own);
     }
 
     #[test]
