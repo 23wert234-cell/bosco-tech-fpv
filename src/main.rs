@@ -30,6 +30,7 @@ mod custom;
 mod down;
 mod downwash;
 mod editor;
+mod feet;
 mod facade;
 mod flee;
 #[cfg(not(target_arch = "wasm32"))]
@@ -5259,6 +5260,8 @@ struct Drone {
     drowned: bool,
     /// AFTER A CRASH: REAL, and not in a fight (down.rs)
     real: bool,
+    /// what it would land on (feet.rs)
+    soil: feet::Soil,
     down: down::Down,
     light: down::Light,
     /// added to the clock for new starts, ms
@@ -5474,7 +5477,7 @@ impl Drone {
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
             prev: [0.0; editor::map::MAX_CROSSINGS], prop: 0.0,
-            crash_t: 0.0, drowned: false, real: false, down: down::Down::default(), light: down::Light::default(), fined: 0, timed: false, told: (0, 0.0), tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
+            crash_t: 0.0, drowned: false, real: false, soil: feet::Soil::HARD, down: down::Down::default(), light: down::Light::default(), fined: 0, timed: false, told: (0, 0.0), tumble: Vec3::ZERO, spin: Vec3::ZERO, mot: motors::Motors::default(), from: None,
             ev_bump: false, ev_crash: false, ev_light: false, ev_respawn: false, ev_pan: 0.0,
             crash_v: 0.0, flown: 0.0, crash_speed: 0.0, crashes: 0,
             gust: Vec3::ZERO, damaged: false, wobble_t: 0.0, repair_t: 0.0, amps_avg: 0.0, torque_roll: 0.0, yaw_rate_prev: 0.0,
@@ -5843,9 +5846,11 @@ impl Drone {
         if let Some(p) = solid::stop_at(from + lift, self.pos + lift) {
             self.pos = p - lift;
         }
+        let mut hit = false;
         for _ in 0..3 {
             let (c, r) = self.core_sphere(vis_scale);
             let Some((n, pen)) = solid::push_out(c, r) else { break };
+            hit = true;
             self.pos += n * pen;
             self.hit_block(n, 1.35, None, vis_scale);
         }
@@ -5858,10 +5863,16 @@ impl Drone {
             rims.max_by(|a, b| a.1.total_cmp(&b.1)).map(|(n, pen)| (hub - self.pos, n, pen))
         });
         for (lever, n, pen) in blows(hits).into_iter().flatten() {
+            hit = true;
             self.pos += n * pen;
             self.hit_block(n, 1.25, Some(lever), vis_scale);
         }
         self.pos = places::held(from + lift, self.pos + lift) - lift;
+        // out of one wall can be into the next: rather back where it was (only
+        // then: `is_solid` is also true in some free places)
+        if hit && solid::is_solid(self.pos + lift) && !solid::is_solid(from + lift) {
+            self.pos = from;
+        }
     }
 
     /// Bounce off a wall or a block, with the body or with an arm.
@@ -6154,7 +6165,8 @@ impl Drone {
         // When disarmed on the ground, hold position completely (no wind/slope drift)
         let gy = if high && self.pos.y < 149.0 { f32::MIN } else { terrain.floor(self.pos) + motors::stand_height(self.up().y) * spec.vis_scale };
         // (only once it is down: a falling quad with idle motors has to hit)
-        if self.crash_t <= 0.0 && self.rpm <= 2000.0 && self.pos.y <= gy + 0.02 && self.vel.length() < 2.0 {
+        let feet = self.is_upright();
+        if !feet && self.crash_t <= 0.0 && self.rpm <= 2000.0 && self.pos.y <= gy + 0.02 && self.vel.length() < 2.0 {
             self.vel = Vec3::ZERO;
             self.pos.y = gy;
         } else {
@@ -6166,8 +6178,13 @@ impl Drone {
         // and all 4 oriented prop rims so steep banks/prop strikes register.
         let mut wreck_down = false;
         self.mot.ground = None;
+        self.mot.feet = false;
+        if feet {
+            self.stand_on_feet(dt, clear, terrain, spec.vis_scale);
+            wreck_down = self.crash_t > 0.0 && self.mot.feet;
+        }
         // (within a centimetre counts as down, but not on the way up)
-        if self.pos.y <= gy || self.pos.y <= gy + 0.01 && self.vel.y <= 0.0 {
+        if !feet && (self.pos.y <= gy || self.pos.y <= gy + 0.01 && self.vel.y <= 0.0) {
             // impact speed into the slope decides land vs crash
             let n = terrain.normal(self.pos.x, self.pos.z);
             if -self.vel.dot(n) > CRASH_GROUND_V {
@@ -6315,6 +6332,64 @@ impl Drone {
 
 #[derive(Clone)]
 struct Gate { c: Vec3, yaw: f32, flash: f32, shape: u8 }
+
+/// How the demo pilot flies to one gate of one course.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DemoHint {
+    /// so much higher (or lower) for every metre there is to go: along the
+    /// slope, not at the height of the gate from the start
+    slope: f32,
+    /// not faster (m/s)
+    fast: f32,
+}
+
+/// Where its usual way takes it into a slope: course, gate it flies to.
+const DEMO_HINTS: [(&str, usize, DemoHint); 3] = [
+    ("FrostDam/HighWire", 28, DemoHint { slope: 0.42, fast: 8.0 }),
+    ("FrostDam/FrostbiteRun", 5, DemoHint { slope: -0.25, fast: 10.0 }),
+    ("FrostDam/FrostbiteRun", 8, DemoHint { slope: 0.0, fast: 5.0 }),
+];
+
+fn demo_hint(course: &str, gate: usize) -> DemoHint {
+    let usual = DemoHint { slope: 0.0, fast: 16.0 };
+    DEMO_HINTS.iter().find(|h| h.0 == course && h.1 == gate).map_or(usual, |h| h.2)
+}
+
+impl DemoHint {
+    /// how far above the middle of the gate
+    fn lift(&self, d: &Drone, g: &Gate) -> f32 {
+        self.slope * ((g.c - d.pos).with_y(0.0).length() - 5.0).max(0.0)
+    }
+}
+
+/// Speed the demo pilot adds to keep off a post or leg it would crash into, of
+/// a gate that isn't its next one: some courses pass close by an earlier gate.
+fn demo_dodge(d: &Drone, gates: &[Gate], terr: &Terrain) -> Vec3 {
+    let v = d.vel.with_y(0.0);
+    let (Some(dir), fast) = (v.try_normalize(), v.length()) else { return Vec3::ZERO };
+    let mut away = Vec3::ZERO;
+    // (its own comes first)
+    if gates.get(d.next).is_none_or(|g| (g.c - d.pos).with_y(0.0).length() < 8.0) {
+        return away;
+    }
+    for (_, g) in gates.iter().enumerate().filter(|(i, _)| *i != d.next && *i + 1 != d.next) {
+        if (g.c - d.pos).with_y(0.0).length_squared() > 400.0 || d.pos.y > g.c.y + g.height() + 0.6 {
+            continue;
+        }
+        for s in [-1.0f32, 1.0] {
+            let post = g.c + g.side() * (s * g.half_width());
+            let to = (post - d.pos).with_y(0.0);
+            let ahead = to.dot(dir);
+            let off = to - dir * ahead;
+            let into = fast * (1.0 - (off.length() / 0.25).powi(2)).max(0.0).sqrt();
+            // under the deck it stands on there is no leg
+            if (0.0..fast * 0.7).contains(&ahead) && into > CRASH_GATE_V && d.pos.y > terr.floor(post) - 0.2 {
+                away -= off.normalize_or(dir.cross(Vec3::Y)) * 3.0;
+            }
+        }
+    }
+    away
+}
 
 const DEMO_LEAD: f32 = 4.0;
 const DEMO_BACK: f32 = 10.0;
@@ -14650,9 +14725,10 @@ async fn main() {
             drone.acro = false;
             // dev-only autopilot: steer at the next gate so a full course can be verified
             // aim at the middle of the opening (c is the bottom bar)
+            let hint = demo_hint(&course_key, drone.next);
             let gy = gates
                 .get(drone.next)
-                .map(|g| g.c.y + g.height() * 0.5)
+                .map(|g| g.c.y + g.height() * 0.5 + hint.lift(&drone, g))
                 .unwrap_or(3.0);
             thr = (HOVER_TRM + (gy - drone.pos.y) * 0.25 - drone.vel.y * 0.12 + pit.abs() * 0.25)
                 .clamp(0.3, 1.0);
@@ -14682,8 +14758,9 @@ async fn main() {
                 let rz = -sy;
                 let vf = drone.vel.x * fx + drone.vel.z * fz;
                 let vr = drone.vel.x * rx + drone.vel.z * rz;
-                let vf_des = (dist * 0.8).clamp(2.0, 16.0);
-                let vr_des = ((dx * rx + dz * rz) * 0.8).clamp(-8.0, 8.0);
+                let vf_des = (dist * 0.8).clamp(2.0, hint.fast);
+                let dodge = demo_dodge(&drone, &gates, &terrain);
+                let vr_des = ((dx * rx + dz * rz) * 0.8).clamp(-8.0, 8.0) + dodge.x * rx + dodge.z * rz;
                 pit = ((vf - vf_des) * 0.06).clamp(-0.9, 0.5);
                 rol = ((vr_des - vr) * 0.06).clamp(-0.8, 0.8);
                 if tick % 60 == 0 {
@@ -16577,6 +16654,8 @@ async fn main() {
                 }
                 let others = mp_client.iter().flat_map(|mp| mp.wakes());
                 drone.feel(dt, near.boxes.iter().copied(), &water, others);
+                let sc = downwash::Scene { terr: &terrain, water: &water, boxes: &near.boxes, pal: &cur_pal };
+                drone.soil = sc.soil(drone.pos).unwrap_or(drone.soil);
                 drone.mot.airmode = true;
                 drone.real = down::is_real(set_after_crash, mp_client.as_ref().map(|_| mp_mode as u8), demo);
                 drone.light.on = down::may_be_light(mp_client.as_ref().map(|_| mp_mode as u8), demo);
@@ -21219,6 +21298,8 @@ async fn main() {
 mod geometry_tests;
 #[cfg(test)]
 mod down_tests;
+#[cfg(test)]
+mod landing_tests;
 #[cfg(test)]
 mod phys_tests;
 #[cfg(test)]
