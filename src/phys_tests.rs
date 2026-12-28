@@ -4,6 +4,8 @@
 use super::*;
 
 pub(crate) struct World {
+    /// like the game's: "FrostDam/HighWire"
+    key: String,
     pub(crate) gates: Vec<Gate>,
     pub(crate) terr: Terrain,
     pub(crate) lm: Vec<Landmark>,
@@ -14,6 +16,7 @@ pub(crate) struct World {
 }
 
 pub(crate) fn load(name: &str, course: Option<&str>) -> World {
+    let key = format!("{name}/{}", course.unwrap_or("FREESTYLE"));
     let mut pal = palette_for(name);
     pal.open = course.is_none();
     pal.seed = course_seed(name, course.unwrap_or("FREESTYLE"));
@@ -28,13 +31,13 @@ pub(crate) fn load(name: &str, course: Option<&str>) -> World {
         let (terr, pad, yaw) = voxel::enter(&mut gates);
         set_active_pad(pad, yaw);
         let lm = vec![voxel::sea()];
-        return World { gates, terr, water: water_rects(&lm), lm, structs: Vec::new(), obs: Vec::new(), kind: pal.kind };
+        return World { key, gates, terr, water: water_rects(&lm), lm, structs: Vec::new(), obs: Vec::new(), kind: pal.kind };
     }
     voxel::leave();
     if places::is(name) {
         let (_, terr, lm, pad, yaw) = places::enter(name);
         set_active_pad(pad, yaw);
-        return World { gates, terr, water: water_rects(&lm), lm, structs: Vec::new(), obs: places::obstacles().unwrap_or_default(), kind: pal.kind };
+        return World { key, gates, terr, water: water_rects(&lm), lm, structs: Vec::new(), obs: places::obstacles().unwrap_or_default(), kind: pal.kind };
     }
     places::leave();
     let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
@@ -46,7 +49,7 @@ pub(crate) fn load(name: &str, course: Option<&str>) -> World {
     let structs = if pal.open { build_freestyle(pal.seed, &pal, &terr) } else { Vec::new() };
     nature::carve_lake(&mut terr, &mut g, &mut lm, &structs, &pal, &gates, pad);
     let obs = build_world_obstacles(pal.seed, &pal, &terr, &lm, &structs, &gates, pad);
-    World { gates, water: water_rects(&lm), terr, lm, structs, obs, kind: pal.kind }
+    World { key, gates, water: water_rects(&lm), terr, lm, structs, obs, kind: pal.kind }
 }
 
 fn courses() -> Vec<(String, String)> {
@@ -139,13 +142,14 @@ impl Sim {
 }
 
 /// The game's demo pilot for the quads.
-fn demo(d: &mut Drone, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32; 4] {
+fn demo(d: &mut Drone, key: &str, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32; 4] {
     d.acro = false;
     d.mot.airmode = true;
     if is_wing(d.class) {
         return wing::demo(d, gates, terr);
     }
-    let gy = gates.get(d.next).map_or(3.0, |g| g.c.y + g.height() * 0.5);
+    let hint = demo_hint(key, d.next);
+    let gy = gates.get(d.next).map_or(3.0, |g| g.c.y + g.height() * 0.5 + hint.lift(d, g));
     let thr = (HOVER_TRM + (gy - d.pos.y) * 0.25 - d.vel.y * 0.12 + last_pitch.abs() * 0.25).clamp(0.3, 1.0);
     let Some(g) = gates.get(d.next) else { return [0.0, 0.0, 0.0, thr] };
     let to = g.demo_aim(d.pos) - d.pos;
@@ -153,9 +157,9 @@ fn demo(d: &mut Drone, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32;
     let yaw = d.yaw();
     let err = ((-to.x).atan2(-to.z) - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     let (f, r) = (Vec3::new(-yaw.sin(), 0.0, -yaw.cos()), Vec3::new(yaw.cos(), 0.0, -yaw.sin()));
-    let want = (to.dot(r) * 0.8).clamp(-8.0, 8.0);
+    let want = (to.dot(r) * 0.8).clamp(-8.0, 8.0) + demo_dodge(d, gates, terr).dot(r);
     [
-        ((d.vel.dot(f) - (dist * 0.8).clamp(2.0, 16.0)) * 0.06).clamp(-0.9, 0.5),
+        ((d.vel.dot(f) - (dist * 0.8).clamp(2.0, hint.fast)) * 0.06).clamp(-0.9, 0.5),
         ((want - d.vel.dot(r)) * 0.06).clamp(-0.8, 0.8),
         (err * 2.0).clamp(-1.0, 1.0),
         thr,
@@ -173,7 +177,7 @@ fn lap_of(class: usize, w: &mut World) -> (f32, usize, usize) {
     s.wait(w);
     let (mut pitch, mut hits, mut stuck) = (0.0, Vec::new(), (0, 0.0));
     while s.d.next < w.gates.len() && !s.d.finished && s.time < 400.0 && s.time - stuck.1 < 30.0 {
-        let st = demo(&mut s.d, &w.gates, &w.terr, pitch);
+        let st = demo(&mut s.d, &w.key, &w.gates, &w.terr, pitch);
         pitch = st[0];
         let was = s.d.crash_t;
         s.frame(w, 1.0 / 60.0, st, 0.0, [1.0; 3]);
@@ -240,7 +244,7 @@ fn phys_bench() {
                     for sec in 0..secs {
                         for _ in 0..60 {
                             if !free {
-                                st = demo(&mut s.d, &w.gates, &w.terr, st[0]);
+                                st = demo(&mut s.d, &w.key, &w.gates, &w.terr, st[0]);
                             } else {
                                 if frame % 20 == 0 {
                                     st = [rnd.pm() * 0.4, rnd.pm() * 0.4, rnd.pm(), 0.3 + 0.5 * rnd.next()];
@@ -1006,6 +1010,29 @@ fn new_maps_can_be_flown() {
     places::leave();
 }
 
+/// The hints are for gates that are there, and for nobody else.
+#[test]
+fn demo_hints_are_for_their_own_gates() {
+    let usual = demo_hint("", 0);
+    assert_eq!(usual, DemoHint { slope: 0.0, fast: 16.0 });
+    let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    let mut found = 0;
+    for w in &all {
+        for c in w.races.iter().chain(&w.challenges) {
+            let key = format!("{}/{c}", w.world);
+            let gates: Vec<usize> = (0..64).filter(|g| demo_hint(&key, *g) != usual).collect();
+            if !gates.is_empty() {
+                let course = places::course(&w.world, c).unwrap();
+                assert!(gates.iter().all(|g| *g < course.len()), "{key}: {gates:?}");
+                found += gates.len();
+            }
+            // a track of one's own there is another course
+            assert!((0..64).all(|g| demo_hint(&format!("{key}{TRACK}"), g) == usual), "{key}");
+        }
+    }
+    assert_eq!(found, DEMO_HINTS.len());
+}
+
 fn can_be_flown(map: &str) {
     let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
     let q = all.iter().find(|w| w.world == map).unwrap();
@@ -1013,6 +1040,7 @@ fn can_be_flown(map: &str) {
     let mut wrong = Vec::new();
     for c in q.races.iter().chain(&q.challenges) {
         w.gates = places::course(map, c).unwrap();
+        w.key = format!("{map}/{c}");
         let (time, hits, next) = lap(&mut w);
         println!("{c}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
         if hits > 0 || next < w.gates.len() || q.challenge_targets.get(c).is_some_and(|t| time >= *t || time < t * 0.7) || q.race_laps.get(c).is_some_and(|t| (time - t).abs() > t * 0.05) {
