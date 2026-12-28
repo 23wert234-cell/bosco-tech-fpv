@@ -362,7 +362,8 @@ touch controls have a FIRE button.
   100 m. Hot guns spread, and lock for 3 seconds after 2 seconds of steady fire:
   shoot in bursts.
 - After a respawn you are protected for 3 seconds in the air, until your first
-  shot. A crash within 6 seconds of a hit is the shooter's kill.
+  shot. If you crash or leave with damage, the pilot who hit you
+  last gets the kill, however long ago that was.
 - Hold TAB for the scores. Alone the guns work too.
 
 **Mini games.** MULTIPLAYER > MINI GAMES SERVER, or SOLO > MINI GAMES against bots. A
