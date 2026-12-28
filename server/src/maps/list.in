@@ -15,7 +15,7 @@
     ("KarstTown", include_bytes!("KarstTown.bin")),
     ("RedLode", include_bytes!("RedLode.bin")),
     ("OderPowerhouse", include_bytes!("OderPowerhouse.bin")),
-    ("SpecialBeef", include_bytes!("SpecialBeef.bin")),
+    ("PrairieRanch", include_bytes!("PrairieRanch.bin")),
     ("Fjordland", include_bytes!("Fjordland.bin")),
     ("BlockWorld", include_bytes!("BlockWorld.bin")),
     ("Landwasser", include_bytes!("Landwasser.bin")),

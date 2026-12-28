@@ -25,6 +25,7 @@ pub mod cement;
 pub mod shell;
 pub mod iron;
 pub mod lotus;
+pub mod ranch;
 pub mod mine;
 
 use kit::{Kit, Mat, MATS};
@@ -75,6 +76,9 @@ pub struct Style {
     pub gold: bool,
     /// lanterns that are lit from dusk to dawn, see `Lamps`
     pub lamps: bool,
+    /// puddles are shallow and muddy, straw stands short and close, no big
+    /// stones lie about
+    pub mud: bool,
 }
 
 /// Stone, dirt and meadows, leaf trees.
@@ -91,6 +95,7 @@ pub const YARD: Style = Style {
     snow: false,
     wild: false,
     lamps: false,
+    mud: false,
     gold: false,
 };
 /// The same with firs.
@@ -220,6 +225,27 @@ pub const KARSTS: Style = Style {
     mats: &[Mat::Metal, Mat::Rubber, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
     blades: true,
     wild: true,
+    ..YARD
+};
+
+/// A ranch in dry grass: grey boards, tin, hay (it stands in for shingles).
+pub const RANCHES: Style = Style {
+    // (dried earth, no pebbles)
+    dirt: ("mud", 0.40, 0.350),
+    mud: true,
+    pairs: [("straw", 0.46, 0.2777), ("gravel", 0.62, 0.0584), ("asphalt", 0.40, 0.206), ("rock", 0.0, 0.150)],
+    plants: "plants_alp",
+    swap: &[
+        STUCCO,
+        (Mat::Shingle, ("SOLID;VARY", "straw_c", "straw_n", [0.46, 0.2777, 0.0, 1.0, 0.0, 1.6, 0.3, 0.0])),
+        (Mat::Metal, ("SOLID;METAL;VARY", "metal_c", "metal_n", [0.7, 0.37, 0.0, 1.0, 0.25, 0.8, 1.2, 0.0])),
+        (Mat::Rubber, ("SOLID;LANTERN", "sand_c", "sand_n", [1.3, 0.35, 0.0, 1.0, 0.0, 0.10, 0.3, 0.0])),
+    ],
+    lamps: true,
+    mats: &[Mat::Concrete, Mat::Sheet, Mat::Metal, Mat::Rubber, Mat::Glass, Mat::Rock, Mat::Props, Mat::Plants, Mat::Stone, Mat::Wood, Mat::Plank, Mat::Shingle, Mat::Plaster],
+    dry: true,
+    gold: true,
+    blades: true,
     ..YARD
 };
 

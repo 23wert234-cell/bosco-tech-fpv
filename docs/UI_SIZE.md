@@ -4,7 +4,8 @@ OPTIONS > UI SIZE leads to both (they are rows of HUD SETTINGS). Ctrl with + and
 up or down from anywhere, Ctrl+0 back to AUTO; in a browser these keys zoom the page and the
 game goes with it. `src/scale.rs` works it out, macroquad (`set_screen_scale`) applies it: one
 factor for the size of the screen, the mouse and all flat drawing. Letters are made at
-the size they are seen at. The 3D picture has nothing to do with it.
+the size they are seen at. The 3D picture has nothing to do with it, nor has the drawn mouse
+pointer (`src/pointer.rs`): it goes with the window only.
 
 100 % is a pixel per unit times what the desktop asks for (`Xft.dpi`; `devicePixelRatio` in a
 browser). Steps go from 70 to 200 %, as far as they fit: the menus need 1180 x 720 units, and a

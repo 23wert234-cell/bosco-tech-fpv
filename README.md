@@ -1376,7 +1376,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | world | tile (m) | texels/m | texture shows |
   |---|---|---|---|
   | DriftYard | 8 | 64 | asphalt, concrete slabs |
-  | SpecialBeef | 24 | 21 | grass-card gradient (bands if tiled small) |
   | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |
   | fallback grass/snow | 8 | 32 (256 px) | |
 
