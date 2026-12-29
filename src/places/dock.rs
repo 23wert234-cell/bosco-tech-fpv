@@ -662,14 +662,22 @@ pub fn probes() -> (Vec<(Vec3, Vec3)>, Vec<Vec3>) {
 /// Sweep through each cut and just outside it. The lake must stop at the caisson.
 #[test]
 fn ship_openings() {
-    let (_, _, marks, _, _) = enter(NAME);
+    let (_, _, marks, pad, _) = enter(NAME);
+    assert!(solid::stop_at(pad, pad + Vec3::Y * 12.0).is_none());
+    for side in [-2.0, 0.0, 2.0] {
+        let a = pad + Vec3::Y * 0.8 + Vec3::Z * side;
+        let b = v(START.0, START.1 + side, TOP + 3.0);
+        assert!(solid::stop_at(a, b).is_none(), "blocked climb from {a}");
+    }
     let lake = water_rects(&marks);
     assert_eq!(lake.len(), 3);
     assert!(crate::water_surface(&lake, v(r::GATE - 0.1, 0.0, r::FLOOR)).is_none());
     assert_eq!(crate::water_surface(&lake, v(r::GATE + 4.0, 0.0, -0.1)), Some(0.0));
-    for z in [-8.0, 0.0, 8.0] {
+    // Between the vertical stiffeners, so only the floor can stop the sweep.
+    for z in [-8.0, 0.6, 8.0] {
         let p = v(r::GATE + 0.68, z, r::FLOOR + 0.3);
-        assert!(solid::stop_at(p, p - Vec3::Y * 0.5).is_some(), "gap at gate {p}");
+        let hit = solid::stop_at(p, p - Vec3::Y * 0.5).expect("gap at the gate sill");
+        assert!((hit.y - r::FLOOR).abs() < 0.05, "uneven sill at {hit}");
     }
     let (open, shut) = probes();
     for (a, b) in open {
