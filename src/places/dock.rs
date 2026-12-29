@@ -181,11 +181,11 @@ fn own(p: Vec2) -> Option<Own> {
         let worn = smooth(-0.1, 0.5, n(6.0, 46.0) + 0.6 * n(1.4, 47.0) + 0.4 * smooth(-1.6, 0.0, pave));
         let base = blend([134.0, 130.0, 121.0], [112.0, 109.0, 102.0], slab);
         let c = blend(blend(base, [104.0, 92.0, 76.0], 0.75 * worn), [126.0, 88.0, 62.0], 0.38 * rust);
-        let c = blend(c, [52.0, 49.0, 46.0], (0.75 * oil).max(0.7 * joint).max(0.55 * smooth(1.7, 0.8, wet)));
+        let c = blend(c, [52.0, 49.0, 46.0], (0.16 * oil).max(0.7 * joint).max(0.55 * smooth(1.7, 0.8, wet)));
         return make(ASPHALT, 0.99 - 0.24 * worn * (1.0 - oil), c, much, true);
     }
     let c = blend(blend([124.0, 110.0, 90.0], [96.0, 86.0, 72.0], 0.5 + 0.9 * n(10.0, 48.0) + 0.3 * n(1.3, 49.0)), [122.0, 82.0, 58.0], 0.45 * rust);
-    let c = blend(c, [58.0, 53.0, 47.0], (0.65 * oil).max(0.6 * smooth(1.7, 0.8, wet)));
+    let c = blend(c, [58.0, 53.0, 47.0], (0.30 * oil).max(0.6 * smooth(1.7, 0.8, wet)));
     let lush = 0.10 + 0.5 * n(9.0, 51.0) + 0.3 * n(2.9, 52.0) + 0.45 * smooth(-60.0, -100.0, q.x) + 0.35 * smooth(6.0, 1.0, built(q));
     if lush > 0.5 && oil < 0.3 && wet > 1.6 {
         return make(GRASS, smooth(0.45, 0.85, lush), blend(c, [100.0, 104.0, 60.0], 0.4 + 0.5 * smooth(0.5, 0.9, lush)), much, false);
@@ -410,6 +410,11 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                     on(&mut k, u, w, -s * FRAC_PI_2);
                     r::lights(&mut k, 13.0);
                 }
+                for (i, u) in [-66.0f32, -40.0, -14.0, 12.0, 39.0, 58.0].into_iter().enumerate() {
+                    k.thing(format!("quay lamp {i}"), Kind::Stands, &["quay"]);
+                    on(&mut k, u, 74.2, FRAC_PI_2);
+                    r::quay_lamp(&mut k);
+                }
                 for (i, &(what, u, w, yaw)) in GEAR.iter().enumerate() {
                     k.thing(format!("gear {i}"), Kind::Stands, &[]);
                     on(&mut k, u, w, yaw);
@@ -477,7 +482,7 @@ fn breakwater(k: &mut Kit, g: &Ground) {
     };
     let mut bank = Vec::new();
     for (i, w) in line.windows(2).enumerate() {
-        let n = (w[0].distance(w[1]) / if i == 3 { 1.25 } else { 2.5 }).round() as usize;
+        let n = (w[0].distance(w[1]) / if i == 3 { 1.3 } else { 1.7 }).round() as usize;
         for j in 0..n {
             if i == 0 && j < 4 { continue; }
             let t = j as f32 / n as f32;
@@ -496,7 +501,9 @@ fn breakwater(k: &mut Kit, g: &Ground) {
             let rand = |n| dice(i as i32 * 7 + j, 830 + n) - 0.5;
             let foot = smooth(7.0, 0.0, p.distance(line[4]));
             let r = mix(1.31 + 1.3 * j as f32, 2.60 + 1.06 * j as f32, foot);
-            let q = p + d * (r + if j == 0 { 0.0 } else { 0.51 * rand(1) }) + d.perp() * (0.48 * rand(2));
+            // (laid in bond: every other course half a stone on)
+            let along = if j % 2 == 1 { 0.62 } else { 0.0 } + 0.85 * rand(2);
+            let q = p + d * (r + if j == 0 { 0.0 } else { 0.62 * rand(1) }) + d.perp() * along;
             let y = g.at(q.x, q.y).max(0.83 - 0.40 * j as f32) - 0.08;
             v3(q.x, y, q.y)
         });

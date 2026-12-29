@@ -356,17 +356,26 @@ void main() {
     // The high-water stain, and patchy wet slabs down by the drains.
     float soaked = 1.0 - smoothstep(-0.28, 0.14, wpos.y + (n.b - 0.5) * 0.38);
     float damp = soaked * smoothstep(0.4, 0.72, big.b + (n.b - 0.6) * 0.5);
-    c *= mix(vec3(1.08, 0.98, 0.84), vec3(0.88, 0.63, 0.44), 0.40 * soaked + 0.58 * damp);
-    rough = mix(rough, 0.65, damp);
+    c *= mix(vec3(1.0, 0.97, 0.91), vec3(0.46, 0.43, 0.38), 0.45 * soaked + 0.55 * damp);
+    rough = mix(rough, 0.60, damp);
+    // (mud of the lake in the pores: grey-brown in the shade as well)
+    float bottom = (1.0 - step(-5.45, wpos.y)) * smoothstep(0.9, 0.99, N.y);
+    c *= mix(vec3(1.0), vec3(1.10, 0.96, 0.80), bottom);
 #ifndef LOW
     float silt = smoothstep(0.52, 0.81, big.b + 0.29 * (n.r - 0.5));
-    c = mix(c, vec3(0.18, 0.087, 0.034) * (0.4 + n.b), wall * dirt * 0.74);
+    c = mix(c, vec3(0.18, 0.087, 0.034) * (0.4 + n.b), wall * dirt * 0.5);
+    // Wet where it runs to the drains, in broken patches with a tide mark of silt.
+    float lies = texture2D(Nrm, wpos.xz * vec2(0.013, 0.027), 3.0).b * 0.72 + texture2D(Nrm, wpos.zx * 0.19 + 0.3).b * 0.18 + n.b * 0.10
+        + 0.05 * smoothstep(5.0, 10.0, abs(wpos.z)) * 0.25 - 0.805;
+    float wets = smoothstep(-0.004, 0.010, lies) * bottom;
+    c *= 1.0 - 0.52 * wets;
+    c = mix(c, vec3(0.150, 0.112, 0.070) * (0.5 + n.b), 0.5 * bottom * smoothstep(-0.022, -0.004, lies) * (1.0 - wets));
+    rough = mix(rough, 0.48, wets);
     // Pockets of still water in the recessed drains, silt on the flats.
-    float bottom = (1.0 - step(-5.45, wpos.y)) * smoothstep(0.997, 0.999, N.y);
     float standing = bottom * (1.0 - step(-5.6, wpos.y)) * smoothstep(0.34, 0.72, silt);
-    c = mix(c, vec3(0.135, 0.086, 0.048) * (0.5 + n.b), silt * bottom * 0.52);
-    rough = mix(rough, 0.32, standing);
-    bend *= 1.0 - 0.85 * standing;
+    c = mix(c, vec3(0.082, 0.070, 0.052) * (0.5 + n.b), silt * bottom * 0.6);
+    rough = mix(rough, 0.55, standing);
+    bend *= 1.0 - 0.5 * max(standing, wets);
 #endif
 #endif
 #endif
@@ -618,6 +627,10 @@ void main() {
     // light from above, and thrown back by the pale yard
     vec3 amb = mix(YardLight, blue * 1.12, M.y * 0.5 + 0.5);
     amb *= 0.05 + 0.95 * sky * (0.45 + 0.55 * sky);
+#ifdef DOCK_WALL
+    // down in the dock hull and walls throw back the light, little of the sky does
+    amb = mix(amb, dot(amb, vec3(0.3, 0.5, 0.2)) * vec3(1.12, 0.99, 0.82), 0.85 * soaked);
+#endif
     // the light that finds its way in through gates and leaves
     amb += vec3(0.052, 0.050, 0.045) * (1.0 - sky) * (0.05 + 0.95 * day);
     vec3 col = c * (sunc * lit * open * face + amb);
@@ -631,6 +644,9 @@ void main() {
     col += sunc * lit * open * face * min(a2 / (den * den) * 0.045, 6.0);
     vec3 R = reflect(-V, M);
     vec3 env = mix(vec3(0.20, 0.18, 0.15), mix(Haze, blue * 1.3, clamp(R.y * 1.6, 0.0, 1.0)), smoothstep(-0.12, 0.10, R.y)) * day;
+#ifdef DOCK_WALL
+    env = mix(env, vec3(0.19, 0.165, 0.13) * day, 0.88 * soaked);
+#endif
 #ifdef RICH
 #if defined(GLASS) || defined(METAL) || defined(GROUND)
     // no pane is quite even

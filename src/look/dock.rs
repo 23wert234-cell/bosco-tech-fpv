@@ -55,38 +55,41 @@ pub fn bulb(k: &mut Kit, p: Vec3, much: f32) {
     super::ranch::bulb(k, p, much);
 }
 
-/// Broken stone with a rounded shoulder. The four bottom edges are shared
-/// with the neighbours; just three rings of vertices per stone.
+/// Quarried stone of a closed bank: its foot is shared with the neighbours,
+/// above it breaks into uneven faces; no two are as high or lean the same way.
 pub fn riprap(k: &mut Kit, mut base: [Vec3; 4], seed: i32) {
     if (base[1] - base[0]).cross(base[3] - base[0]).y < 0.0 {
         base.reverse();
     }
     let centre = base.iter().copied().sum::<Vec3>() * 0.25;
     let d = |i| dice(seed, i);
-    let h = 0.38 + d(2) * 0.46;
-    let top = centre + v3((d(3) - 0.5) * 0.22, h, (d(4) - 0.5) * 0.22);
-    let tint = tone([0.45, 0.43, 0.40], (0.65 + d(5) * 0.56) * if centre.y < 0.1 { 0.68 } else { 1.0 });
-    let mut prev = [0; 4];
-    for (i, (width, up)) in [(1.0, 0.0), (0.86, 0.57), (0.52, 0.92)].into_iter().enumerate() {
-        k.paint(Mat::Rock, tone(tint, [0.43, 0.92, 1.0][i]));
-        let ring = [0, 1, 2, 3].map(|j| {
-            let r = base[j] - centre;
-            let p = if i == 0 { base[j] } else {
-                centre.lerp(top, up + 0.22 * (d(10 * i as i32 + j as i32) - 0.5)) + r * width
-            };
-            k.vert(p, (r * vec3(1.0, 0.0, 1.0) + Vec3::Y * [0.12, 0.6, 1.7][i]).normalize())
-        });
-        if i > 0 {
-            for j in 0..4 {
-                let n = (j + 1) % 4;
-                k.tri([prev[j], prev[n], ring[n]]);
-                k.tri([prev[j], ring[n], ring[j]]);
-            }
+    let h = 0.24 + 0.85 * d(2) * d(2);
+    let lean = v3(d(3) - 0.5, 0.0, d(4) - 0.5) * 0.9;
+    let wet = if centre.y < 0.1 { 0.55 } else { 1.0 };
+    let warm = 0.05 * (d(6) - 0.4);
+    let tint = [0.315 + warm, 0.34 + 0.3 * warm, 0.355 - 0.3 * warm].map(|c| c * (0.62 + 0.62 * d(5)) * wet);
+    let ring = |i: i32, width: f32, up: f32| [0, 1, 2, 3].map(|j| {
+        let r = base[j as usize] - centre;
+        let q = |c: i32| d(10 * i + 4 * c + j + 20) - 0.5;
+        base[j as usize].lerp(centre, 1.0 - width * (1.0 + 0.34 * q(0))) + Vec3::Y * (h * (up + 0.36 * q(1)) + lean.dot(r) * 0.42 * up)
+    });
+    let rings = [base, ring(1, 0.90, 0.52), ring(2, 0.60, 1.0)];
+    let mut face = |k: &mut Kit, p: [Vec3; 4], shade: f32| {
+        k.paint(Mat::Rock, tone(tint, shade));
+        for t in [[p[0], p[1], p[2]], [p[0], p[2], p[3]]] {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+            // (worn edges)
+            let i = t.map(|q| k.vert(q, (n + (q - centre).normalize_or_zero() * 0.22).normalize_or_zero()));
+            k.tri(i);
         }
-        prev = ring;
+    };
+    for (i, w) in rings.windows(2).enumerate() {
+        for j in 0..4 {
+            let n = (j + 1) % 4;
+            face(k, [w[0][j], w[0][n], w[1][n], w[1][j]], [0.60, 0.94][i]);
+        }
     }
-    k.tri([prev[0], prev[1], prev[2]]);
-    k.tri([prev[0], prev[2], prev[3]]);
+    face(k, rings[2], 1.0);
 }
 
 /// Mast of lattice with four lamps that shine to x.
@@ -118,9 +121,27 @@ pub fn lights(k: &mut Kit, h: f32) {
             k.block(v3(0.082, -0.22, -0.26), v3(0.10, 0.22, 0.26), 0.0);
         });
     }
-    for (x, m) in [(4.0f32, 3.0f32), (10.0, 4.0), (17.0, 3.0)] {
-        let q = k.at.transform_point3(v3(x, 3.6, 0.0));
-        k.lamps.push((q, m));
+    // a wide field before it, a little falls behind
+    for (x, m) in [(-10.0f32, 0.9f32), (-4.0, 1.2), (3.0, 2.2), (9.5, 2.8), (16.0, 2.6), (22.5, 1.8)] {
+        for z in [-6.5f32, 0.0, 6.5] {
+            let q = k.at.transform_point3(v3(x, 3.6, z));
+            k.lamps.push((q, m * if z == 0.0 { 1.0 } else { 0.75 }));
+        }
+    }
+}
+
+/// Post at the edge of the quay with a lamp that hangs out to x.
+pub fn quay_lamp(k: &mut Kit) {
+    steel(k, tone(RUST, 0.9), 0.7);
+    k.block(v3(-0.2, -0.3, -0.2), v3(0.2, 0.06, 0.2), 0.01);
+    k.cone(v3(0.0, 0.0, 0.0), v3(0.0, 4.7, 0.0), 0.075, 0.055, 8, true);
+    k.bar(v3(0.0, 4.6, 0.0), v3(0.95, 4.72, 0.0), 0.05, 0.05);
+    bulb(k, v3(0.88, 4.70, 0.0), 1.5);
+    for (x, m) in [(4.5f32, 2.0f32), (9.5, 1.8)] {
+        for z in [-8.0f32, 0.0, 8.0] {
+            let q = k.at.transform_point3(v3(x, 3.6, z));
+            k.lamps.push((q, m));
+        }
     }
 }
 
