@@ -252,11 +252,13 @@ pub const RANCHES: Style = Style {
 
 /// A shipyard: rusty sheets, wet concrete, painted steel, work lights.
 pub const DOCKS: Style = Style {
+    painted: true,
+    pairs: [YARD.pairs[0], YARD.pairs[1], ("concrete", 0.3333, 0.358), YARD.pairs[3]],
     swap: &[
         STUCCO,
         (Mat::Sheet, ("SOLID;RUSTY;WEAR 2.0", "sheet_c", "sheet_n", [0.42, 0.667, 0.7, 0.355, 0.12, 1.0, 0.4, 0.45])),
-        (Mat::Concrete, ("SOLID;WEAR 1.6", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 0.35, 0.9, 0.6, 1.3])),
-        (Mat::Metal, ("SOLID;METAL;VARY", "metal_c", "metal_n", [0.7, 0.37, 0.0, 1.0, 0.1, 0.8, 1.2, 0.0])),
+        (Mat::Concrete, ("SOLID;DOCK_WALL;WEAR 1.6", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 0.16, 0.9, 0.6, 1.3])),
+        (Mat::Metal, ("SOLID;METAL;VARY;DOCK_STEEL", "metal_c", "metal_n", [0.50, 0.37, 0.0, 1.0, 0.1, 0.8, 1.2, 0.0])),
         (Mat::Rubber, ("SOLID;LANTERN", "sand_c", "sand_n", [1.3, 0.35, 0.0, 1.0, 0.0, 0.10, 0.3, 0.0])),
     ],
     lamps: true,
@@ -1356,6 +1358,7 @@ impl Mats {
                 GRASS if style.gold => ("GROUND;WEAR 5.0", [1.03, 1.0, 0.90, 1.0, 0.0, 1.0, 0.3, 0.0]),
                 GRASS => ("GROUND;WEAR 5.0", [1.106, 0.994, 0.809, 1.0, 0.0, 1.0, 0.3, 0.0]),
                 GRAVEL => ("GROUND;WEAR 6.0", [1.010, 1.002, 0.971, 0.0, 0.0, 1.0, 0.6, 0.0]),
+                _ if *b == "concrete" => ("GROUND;WEAR 1.0;SLABS", [1.010, 1.002, 0.971, 0.0, 0.0, 0.65, 0.6, 0.0]),
                 _ => ("GROUND;WEAR 0.0", [1.010, 1.002, 0.971, 0.0, 0.0, 1.0, 0.6, 0.0]),
             };
             let [p1, p2] = nums(p);

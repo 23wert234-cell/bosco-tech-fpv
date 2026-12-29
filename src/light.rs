@@ -583,7 +583,7 @@ impl Lit {
         // an open sea far from the start mirrors no trees; by the Oder all
         // ground is soil, not only what lies above the quarry
         v[21] = fill.extend(match s.pal.world.as_str() {
-            "BlockWorld" | crate::places::PALOS_VERDES | crate::places::COVE => 1.0,
+            "BlockWorld" | crate::places::PALOS_VERDES | crate::places::COVE | crate::places::DOCK => 1.0,
             crate::places::ODER => -1.0,
             _ => 0.0,
         });

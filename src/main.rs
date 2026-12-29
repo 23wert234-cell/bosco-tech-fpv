@@ -18755,8 +18755,8 @@ async fn main() {
                 Vec4::new(
                     (get_time() % 3600.0) as f32,
                     set_water as f32,
-                    // (2 and 3: a pond, no surf at its edge)
-                    if set_night { 1.0 } else { 0.0 } + if cur_pal.world == places::RANCH { 2.0 } else { 0.0 },
+                    // (2 and 3: sheltered water, no surf at its edge)
+                    if set_night { 1.0 } else { 0.0 } + if matches!(cur_pal.world.as_str(), places::RANCH | places::DOCK) { 2.0 } else { 0.0 },
                     WIND_PRESET_MULT[wind_preset].clamp(0.5, 2.2),
                 ),
             );

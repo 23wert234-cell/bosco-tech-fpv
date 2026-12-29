@@ -277,6 +277,13 @@ void main() {
     c = mix(paint, lin(t) * vec3(1.35, 1.15, 1.05), rust);
     rough = mix(0.42 + 0.25 * big.b, 0.9, rust);
     bend *= 0.35 + 0.65 * rust;
+#if defined(DOCK_STEEL) && !defined(LOW)
+    // Narrow trails of oxide on vertical plates.
+    float leak = texture2D(Nrm, uv * vec2(0.34, 0.021) + big.r * 0.014).b;
+    float oxide = smoothstep(0.68, 0.83, leak + (big.b - 0.65) * 0.52 + (n.b - 0.6) * 0.21);
+    oxide *= (1.0 - abs(N.y)) * smoothstep(0.30, 0.7, foot) * close;
+    c = mix(c, vec3(0.18, 0.056, 0.016) * (0.5 + t.r), oxide * 0.76);
+#endif
 #else
     c = lin(t / MEAN) * lin(color.rgb);
 #ifdef LANTERN
@@ -338,6 +345,13 @@ void main() {
     dust = max(dust, smoothstep(0.7, 0.95, N.y) * (0.25 + 0.5 * big.b));
     c = mix(c, vec3(0.255, 0.215, 0.165) * (0.7 + 0.5 * n.b), clamp(dust * DUST, 0.0, 0.85));
     rough = mix(rough, 0.95, clamp(dust, 0.0, 1.0));
+#ifdef DOCK_WALL
+    // The high-water stain, and patchy wet slabs down by the drains.
+    float soaked = 1.0 - smoothstep(-0.28, 0.14, wpos.y + (n.b - 0.5) * 0.38);
+    float damp = soaked * smoothstep(0.4, 0.72, big.b + (n.b - 0.6) * 0.5);
+    c *= mix(vec3(1.0), vec3(0.40, 0.49, 0.46), 0.40 * soaked + 0.58 * damp);
+    rough = mix(rough, 0.24, damp);
+#endif
 #endif
 #endif
 
@@ -468,6 +482,19 @@ void main() {
 #else
     c = air * mix(vec3(1.0), det * mix(hue, TINT, w), fade) * (0.70 + 0.55 * far);
 #endif
+#ifdef SLABS
+    // Tar in the seams of the six-metre concrete apron.
+    vec2 edge = abs(fract((q + vec2(50.0, 0.0)) / 6.0 + 0.5) - 0.5) * 6.0;
+    float seam = 1.0 - smoothstep(0.01, 0.038 + d * 0.001, min(edge.x, edge.y) + (m.r - 0.6) * 0.10);
+    c *= 1.0 - seam * w * 0.7 * close;
+    // Faded safety lines beside the crane rails and along the launch lane.
+    float rail = abs(abs(q.y) - 20.2) + max(abs(q.x + 42.5) - 51.0, 0.0);
+    vec2 pad = abs(q - vec2(-16.0, 66.0));
+    float lane = abs(pad.y - 3.5) + max(abs(q.x + 49.0) - 42.0, 0.0);
+    float mark = abs(max(pad.x, pad.y) - 1.75) + max(1.0 - min(pad.x, pad.y), 0.0);
+    float stripe = 1.0 - smoothstep(0.049, 0.08 + 0.001 * d, min(mark, min(rail, lane)));
+    c = mix(c, vec3(0.58, 0.35, 0.045) * det, stripe * w * close * smoothstep(0.47, 0.70, m.r + (far - 0.45) * 0.32) * (1.0 - seam));
+#endif
 #ifndef CLIFF
     bend *= fade;
 #endif
@@ -489,6 +516,9 @@ void main() {
 #else
     c *= 1.0 - 0.5 * smoothstep(0.12, 0.50, wet + (0.45 - m.r) * 0.5 + (far - 0.5) * 0.4) * step(0.01, wet);
     float pool = smoothstep(0.42, 0.92, wet + (0.45 - m.r) * 0.6 + (far - 0.5) * 0.5);
+#ifdef SLABS
+    pool *= 0.68 * smoothstep(0.997, 0.999, N.y);
+#endif
     rough = mix(rough, 0.05, pool);
     bend *= 1.0 - pool;
     c = mix(c, vec3(0.055, 0.048, 0.038), pool * 0.7);
