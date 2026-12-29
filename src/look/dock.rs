@@ -55,6 +55,40 @@ pub fn bulb(k: &mut Kit, p: Vec3, much: f32) {
     super::ranch::bulb(k, p, much);
 }
 
+/// Broken stone with a rounded shoulder. The four bottom edges are shared
+/// with the neighbours; just three rings of vertices per stone.
+pub fn riprap(k: &mut Kit, mut base: [Vec3; 4], seed: i32) {
+    if (base[1] - base[0]).cross(base[3] - base[0]).y < 0.0 {
+        base.reverse();
+    }
+    let centre = base.iter().copied().sum::<Vec3>() * 0.25;
+    let d = |i| dice(seed, i);
+    let h = 0.38 + d(2) * 0.46;
+    let top = centre + v3((d(3) - 0.5) * 0.22, h, (d(4) - 0.5) * 0.22);
+    let tint = tone([0.45, 0.43, 0.40], (0.65 + d(5) * 0.56) * if centre.y < 0.1 { 0.68 } else { 1.0 });
+    let mut prev = [0; 4];
+    for (i, (width, up)) in [(1.0, 0.0), (0.86, 0.57), (0.52, 0.92)].into_iter().enumerate() {
+        k.paint(Mat::Rock, tone(tint, [0.43, 0.92, 1.0][i]));
+        let ring = [0, 1, 2, 3].map(|j| {
+            let r = base[j] - centre;
+            let p = if i == 0 { base[j] } else {
+                centre.lerp(top, up + 0.22 * (d(10 * i as i32 + j as i32) - 0.5)) + r * width
+            };
+            k.vert(p, (r * vec3(1.0, 0.0, 1.0) + Vec3::Y * [0.12, 0.6, 1.7][i]).normalize())
+        });
+        if i > 0 {
+            for j in 0..4 {
+                let n = (j + 1) % 4;
+                k.tri([prev[j], prev[n], ring[n]]);
+                k.tri([prev[j], ring[n], ring[j]]);
+            }
+        }
+        prev = ring;
+    }
+    k.tri([prev[0], prev[1], prev[2]]);
+    k.tri([prev[0], prev[2], prev[3]]);
+}
+
 /// Mast of lattice with four lamps that shine to x.
 pub fn lights(k: &mut Kit, h: f32) {
     k.paint(Mat::Concrete, CEMENT);
@@ -353,8 +387,12 @@ fn shell(k: &mut Kit, rings: &[Vec<Vec3>], back: bool, seed: i32) {
     let r: Vec<Vec<Vec3>> = rings.iter().map(|r| if back { r.iter().rev().copied().collect() } else { r.clone() }).collect();
     parts::hull(k, &r, false, |i, j| {
         let y = (r[i][j].y + r[i][j + 1].y) * 0.5;
-        let t = 0.80 + 0.36 * dice(seed + i as i32 * 17 + j as i32, 5);
-        Some((Mat::Metal, tone(if dice(seed + i as i32, j as i32 + 60) < 0.09 { PRIMER } else if y < -0.1 { RED } else { BLACK }, t)))
+        // A plate spans several ribs. Stagger the butts between strakes.
+        let plate = (i + j % 3) / (2 + j % 3);
+        let t = 0.94 + 0.13 * dice(seed + plate as i32, j as i32 + 5);
+        let old = if y < -0.1 { RED } else { BLACK };
+        let patch = dice(seed + plate as i32, j as i32 + 60).powi(5) * 0.34;
+        Some((Mat::Metal, tone([0, 1, 2].map(|c| mix(old[c], PRIMER[c], patch)), t)))
     });
     // what lies on top of it
     steel(k, [0.27, 0.18, 0.14], 0.72);
@@ -929,6 +967,49 @@ pub fn shed(k: &mut Kit, low: f32) {
     }
 }
 
+/// Travelling bridge and a pair of plate rolls along the brick shop's walls.
+pub fn machine_shop(k: &mut Kit) {
+    steel(k, RUST, 0.7);
+    for x in [-8.5, 8.5] {
+        for z in [-12.0, -6.0, 0.0, 6.0, 12.0] {
+            k.bar(v3(x, -0.1, z), v3(x, 5.7, z), 0.22, 0.24);
+        }
+        k.girder(v3(x, 5.85, -16.0), v3(x, 5.85, 16.0), 0.35, 0.30);
+    }
+    steel(k, CRANE, 0.55);
+    for z in [3.7, 5.1] {
+        k.girder(v3(-8.7, 6.33, z), v3(8.7, 6.33, z), 0.38, 0.66);
+    }
+    k.block(v3(-6.3, 6.66, 3.45), v3(-4.3, 7.25, 5.35), 0.05);
+    for x in [-5.6, -5.0] {
+        steel(k, BLACK, 0.45);
+        k.tube(v3(x, 3.5, 4.4), v3(x, 6.66, 4.4), 0.035, 6);
+    }
+    steel(k, CRANE, 0.55);
+    k.block(v3(-5.8, 3.15, 4.2), v3(-4.8, 3.6, 4.6), 0.06);
+    k.bar(v3(-5.3, 3.15, 4.4), v3(-5.3, 2.8, 4.4), 0.10, 0.10);
+    k.bar(v3(-5.3, 2.8, 4.4), v3(-4.95, 2.93, 4.4), 0.10, 0.10);
+    for (x, z) in [(6.3, -4.0), (-6.3, 4.4)] {
+        k.within(by(x, 0.0, z), |k| {
+            steel(k, [0.18, 0.32, 0.29], 0.54);
+            k.block(v3(-0.95, -0.1, -2.1), v3(0.95, 0.68, 2.1), 0.06);
+            for s in [-1.0, 1.0] {
+                k.block(v3(-0.84, 0.68, s * 1.8 - 0.18), v3(0.84, 1.94, s * 1.8 + 0.18), 0.08);
+            }
+            steel(k, [0.56, 0.53, 0.48], 0.24);
+            for (a, b) in [(-0.38, 1.04), (0.38, 1.04), (0.0, 1.63)] {
+                k.tube(v3(a, b, -1.62), v3(a, b, 1.62), 0.31, 12);
+                for s in [-1.0, 1.0] {
+                    k.tube(v3(a, b, 1.98 * s), v3(a, b, 2.13 * s), 0.16, 8);
+                }
+            }
+        });
+    }
+    for (x, z, what) in [(-6.6, -12.0, 5), (-6.6, -8.0, 4), (6.6, 1.0, 5), (6.6, 13.0, 10)] {
+        k.within(by(x, 0.0, z) * Affine3A::from_rotation_y(FRAC_PI_2), |k| gear(k, what, 139));
+    }
+}
+
 /// Things that lie about in a shipyard.
 pub fn gear(k: &mut Kit, what: usize, seed: i32) {
     let d = |c: i32| dice(seed * 31, c);
@@ -1028,6 +1109,58 @@ pub fn gear(k: &mut Kit, what: usize, seed: i32) {
         }
         // beams
         6 => iron::scrap(k, 0, seed),
+        // Corrugated stores with paired locking bars.
+        8 => {
+            let col = [[0.23, 0.32, 0.32], PRIMER, [0.43, 0.38, 0.28]][seed as usize % 3];
+            k.paint(Mat::Sheet, col);
+            k.block(v3(-3.0, -0.08, -1.2), v3(3.0, 2.55, 1.2), 0.04);
+            k.fine(1, |k| {
+                steel(k, tone(col, 0.75), 0.65);
+                for s in [-1.0, 1.0] {
+                    for y in [0.12, 2.50] {
+                        k.bar(v3(-3.0, y, s * 1.22), v3(3.0, y, s * 1.22), 0.06, 0.12);
+                    }
+                    for z in [0.22, 0.91] {
+                        k.bar(v3(3.04, 0.08, s * z), v3(3.04, 2.51, s * z), 0.08, 0.08);
+                    }
+                }
+            });
+        }
+        // Counterbalanced fork truck, forks parked on the ground.
+        9 => {
+            steel(k, CRANE, 0.62);
+            k.block(v3(-1.47, 0.32, -0.65), v3(1.1, 0.69, 0.65), 0.08);
+            k.block(v3(-1.47, 0.69, -0.65), v3(-0.48, 1.32, 0.65), 0.09);
+            k.block(v3(-0.85, 2.28, -0.72), v3(0.84, 2.38, 0.72), 0.025);
+            steel(k, BLACK, 0.35);
+            k.block(v3(-0.45, 0.69, -0.32), v3(0.16, 1.07, 0.32), 0.04);
+            k.block(v3(-0.45, 1.07, -0.32), v3(-0.33, 1.55, 0.32), 0.04);
+            for s in [-1.0, 1.0] {
+                for x in [-1.0, 0.81] {
+                    k.paint(Mat::Rubber, BLACK);
+                    k.tube(v3(x, 0.38, s * 0.65), v3(x, 0.38, s * 0.93), 0.42, 12);
+                    steel(k, CRANE, 0.45);
+                    k.tube(v3(x, 0.38, s * 0.93), v3(x, 0.38, s * 0.97), 0.21, 10);
+                    steel(k, BLACK, 0.45);
+                    k.bar(v3(x, 0.69, s * 0.59), v3(x * 0.78, 2.28, s * 0.59), 0.10, 0.10);
+                }
+                k.girder(v3(1.16, 0.16, s * 0.45), v3(1.16, 3.0, s * 0.45), 0.17, 0.2);
+                k.bar(v3(1.26, 0.11, s * 0.45), v3(1.26, 0.92, s * 0.45), 0.12, 0.12);
+                k.bar(v3(1.26, 0.11, s * 0.45), v3(2.66, 0.11, s * 0.45), 0.16, 0.08);
+            }
+            k.bar(v3(1.16, 2.92, -0.45), v3(1.16, 2.92, 0.45), 0.12, 0.15);
+        }
+        10 => {
+            steel(k, CRANE, 0.72);
+            for x in [-1.35, 1.35] {
+                for z in [-0.72, 0.72] {
+                    k.bar(v3(x, -0.12, z), v3(x, 1.02, z * 0.58), 0.12, 0.12);
+                }
+                k.bar(v3(x, 1.06, -0.85), v3(x, 1.06, 0.85), 0.18, 0.12);
+            }
+            steel(k, PRIMER, 0.67);
+            k.girder(v3(-2.1, 1.32, 0.0), v3(2.1, 1.32, 0.0), 0.26, 0.40);
+        }
         // frames of a ship, leaning on each other
         _ => for i in 0..4 {
             let x = 0.5 * i as f32;

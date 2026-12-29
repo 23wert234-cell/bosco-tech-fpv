@@ -281,7 +281,14 @@ void main() {
     // Narrow trails of oxide on vertical plates.
     float leak = texture2D(Nrm, uv * vec2(0.34, 0.021) + big.r * 0.014).b;
     float oxide = smoothstep(0.68, 0.83, leak + (big.b - 0.65) * 0.52 + (n.b - 0.6) * 0.21);
-    oxide *= (1.0 - abs(N.y)) * smoothstep(0.30, 0.7, foot) * close;
+    // On the bow water collects on the welds and under the hawse.
+    float bow = step(-82.0, wpos.x) * step(wpos.x, -68.0) * step(abs(wpos.z), 7.1);
+    float anchor = (1.0 - smoothstep(0.06, 0.82, abs(wpos.x + 76.68 + 0.12 * (leak - 0.5))))
+        * smoothstep(-3.5, 0.6, wpos.y) * step(wpos.y, 1.65);
+    float weld = fract((2.6 - wpos.y) / 1.38);
+    float run = smoothstep(0.53, 0.73, leak + 0.4 * (big.b - 0.65)) * (1.0 - weld);
+    oxide = max(oxide * smoothstep(0.30, 0.7, foot), bow * max(anchor * (0.48 + leak), run * 0.68));
+    oxide *= (1.0 - abs(N.y)) * close;
     c = mix(c, vec3(0.18, 0.056, 0.016) * (0.5 + t.r), oxide * 0.76);
 #endif
 #else
@@ -349,8 +356,18 @@ void main() {
     // The high-water stain, and patchy wet slabs down by the drains.
     float soaked = 1.0 - smoothstep(-0.28, 0.14, wpos.y + (n.b - 0.5) * 0.38);
     float damp = soaked * smoothstep(0.4, 0.72, big.b + (n.b - 0.6) * 0.5);
-    c *= mix(vec3(1.0), vec3(0.40, 0.49, 0.46), 0.40 * soaked + 0.58 * damp);
-    rough = mix(rough, 0.24, damp);
+    c *= mix(vec3(1.08, 0.98, 0.84), vec3(0.88, 0.63, 0.44), 0.40 * soaked + 0.58 * damp);
+    rough = mix(rough, 0.65, damp);
+#ifndef LOW
+    float silt = smoothstep(0.52, 0.81, big.b + 0.29 * (n.r - 0.5));
+    c = mix(c, vec3(0.18, 0.087, 0.034) * (0.4 + n.b), wall * dirt * 0.74);
+    // Pockets of still water in the recessed drains, silt on the flats.
+    float bottom = (1.0 - step(-5.45, wpos.y)) * smoothstep(0.997, 0.999, N.y);
+    float standing = bottom * (1.0 - step(-5.6, wpos.y)) * smoothstep(0.34, 0.72, silt);
+    c = mix(c, vec3(0.135, 0.086, 0.048) * (0.5 + n.b), silt * bottom * 0.52);
+    rough = mix(rough, 0.32, standing);
+    bend *= 1.0 - 0.85 * standing;
+#endif
 #endif
 #endif
 #endif
@@ -494,6 +511,14 @@ void main() {
     float mark = abs(max(pad.x, pad.y) - 1.75) + max(1.0 - min(pad.x, pad.y), 0.0);
     float stripe = 1.0 - smoothstep(0.049, 0.08 + 0.001 * d, min(mark, min(rail, lane)));
     c = mix(c, vec3(0.58, 0.35, 0.045) * det, stripe * w * close * smoothstep(0.47, 0.70, m.r + (far - 0.45) * 0.32) * (1.0 - seam));
+#ifndef LOW
+    // Parallel tyre scuffs turning towards the quay; scattered oil drops.
+    float tread = abs(abs(length(q - vec2(-28.0, 43.0)) - 21.8) - 0.82);
+    float rub = (1.0 - smoothstep(0.065, 0.16, tread)) * smoothstep(39.0, 57.0, q.y);
+    vec2 drip = fract(q * vec2(1.7, 2.2) + m.r * 0.21) - 0.5;
+    float drops = (1.0 - smoothstep(0.03, 0.14, length(drip))) * smoothstep(0.73, 0.86, far) * step(pad.y, 3.0);
+    c *= 1.0 - w * close * (0.35 * rub * smoothstep(0.36, 0.70, m.r) + 0.56 * drops);
+#endif
 #endif
 #ifndef CLIFF
     bend *= fade;

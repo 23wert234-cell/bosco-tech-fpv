@@ -168,7 +168,9 @@ fn own(p: Vec2) -> Option<Own> {
     let wet = pool(q);
     // rust that ran off the plates, and oil
     let rust = smooth(0.1, 0.7, n(9.0, 41.0) + 0.5 * n(2.3, 42.0) + 0.5 * smooth(14.0, 2.0, off(q, (20.0, 28.0), 22.0, 6.0)));
-    let oil = smooth(0.30, 0.52, n(2.9, 43.0) + 0.25 * n(0.8, 44.0)) * smooth(-0.1, 0.3, n(17.0, 45.0) + 0.1);
+    // Spills near machinery, broken up by the aggregate. The launch lane is swept.
+    let shop = smooth(8.0, 1.0, built(q)) * smooth(3.0, 8.0, (q.y - PAD.1).abs());
+    let oil = shop * smooth(0.46, 0.64, n(1.4, 43.0) + 0.46 * n(0.51, 44.0) + 0.32 * rough);
     let pave = paved(q) + 0.7 * rough;
     if pave < 0.0 {
         // slabs of 6 m, their joints dark, some mended
@@ -234,18 +236,34 @@ pub(super) fn plan() -> Plan {
 }
 
 /// Corners and triangles of all of it, a little more than there are.
-const ROOM: (usize, usize) = (2_600_000, 1_600_000);
+const ROOM: (usize, usize) = (1_420_000, 850_000);
 
 /// Masts with lamps: place, and where they shine.
-const MASTS: [(f32, f32, f32); 7] = [(-28.0, -23.6, 1.0), (36.0, -23.6, 1.0), (-28.0, 23.6, -1.0), (36.0, 23.6, -1.0), (-14.0, 56.5, -1.0), (40.0, 56.5, -1.0), (-46.5, 12.0, -1.0)];
+const MASTS: [(f32, f32, f32); 12] = [
+    (-22.0, -17.0, 1.0), (39.0, -23.6, 1.0), (-19.0, 17.0, -1.0), (37.0, 23.6, -1.0),
+    (-8.0, 51.5, -1.0), (55.5, 57.0, -1.0), (-56.0, 12.0, -1.0), (-78.0, 42.0, 1.0),
+    (-58.0, -46.0, 1.0), (-12.0, -56.0, 1.0), (31.0, -57.0, 1.0), (57.0, -39.5, 1.0),
+];
 
 /// Gear in the yard: what, u, w, turn.
-const GEAR: [(usize, f32, f32, f32); 30] = [
+const GEAR: &[(usize, f32, f32, f32)] = &[
     (0, 20.0, 27.5, 0.0), (0, 27.5, 27.8, 0.06), (0, 21.0, 32.4, 1.62), (6, 28.5, 32.0, 1.5), (7, -10.0, 27.0, 0.2), (7, -2.0, 27.2, 0.1),
     (1, -21.0, 29.5, 1.6), (1, -21.5, 33.8, 1.55), (2, -36.0, 26.0, 0.5), (2, -33.2, 27.0, 1.2), (2, -35.0, 29.0, 2.1), (3, 46.0, -27.0, 0.6),
     (4, -44.5, 36.5, 0.2), (5, 17.0, 50.5, 0.1), (5, -5.0, 34.0, 2.9), (4, 16.5, 36.0, 1.4), (0, -30.0, -44.0, 0.1), (0, -22.0, -43.5, 0.0),
     (6, -13.0, -44.0, 1.4), (1, -4.0, -36.5, 1.5), (0, 8.0, -28.5, 1.6), (6, 2.0, -28.0, 0.1), (3, -14.0, -28.5, 2.0), (2, 14.5, -29.0, 0.3),
     (6, -96.0, 50.0, 0.4), (0, -84.0, 48.0, 0.3), (1, -74.0, 50.0, 0.1), (6, -98.0, -48.0, 1.0), (7, 42.0, 34.0, 1.7), (4, -46.0, -24.0, 1.5),
+    // Stores and cutting stations along the back of the slip.
+    (8, -39.0, -53.0, 0.0), (8, -31.8, -53.0, 0.0), (1, -24.0, -53.0, 1.57), (1, -23.8, -57.0, 1.57),
+    (9, -40.0, -46.0, -0.28), (2, -34.0, -47.0, 1.43), (2, -31.4, -47.0, 1.44), (7, -17.0, -51.0, 0.0),
+    (8, 2.0, -56.5, 0.02), (8, 9.0, -56.5, 0.0), (0, 18.0, -57.0, 0.0), (4, 22.5, -56.0, 0.1),
+    (7, 36.0, -57.0, 1.57), (7, 40.5, -57.0, 1.57), (1, 49.0, -56.5, 1.57), (2, 54.0, -56.0, 1.3),
+    (10, 5.0, -45.5, 0.1), (4, 8.0, -46.0, 0.1), (9, 19.0, -34.0, 0.25), (0, 22.0, -39.5, 0.0),
+    (5, 37.0, -32.0, 0.0), (4, 40.5, -32.0, 0.0), (2, 36.0, -29.5, 0.4), (10, 51.5, -39.0, 0.0),
+    // Finished sections, stock and pallets; leave the southern strip clear.
+    (8, -68.0, 43.0, 0.0), (8, -61.0, 43.0, 0.0), (9, -61.5, 48.0, 2.9), (2, -55.0, 43.0, 0.2),
+    (8, -82.0, 60.0, 0.0), (7, -76.5, 60.0, 0.0), (0, -69.0, 60.0, 0.0), (1, -69.0, 56.0, 1.54),
+    (10, -28.0, 48.0, 0.0), (4, -31.0, 48.0, 0.0), (2, -25.0, 49.0, 1.2), (9, 29.0, 51.0, 2.8),
+    (8, 56.0, 32.0, 1.57), (8, 56.0, 39.0, 1.57), (1, 56.0, 47.0, 0.0), (4, 53.0, 38.0, 0.0),
 ];
 
 pub(super) fn make() -> (Vec<f32>, Scene) {
@@ -352,6 +370,10 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 k.thing("shed", Kind::Stands, &[]);
                 k.place(v(SHED.0, SHED.1, TOP), 0.0);
                 r::shed(&mut k, -0.7);
+                for (i, (x, z, what)) in [(-16.0, 7.6, 1), (-10.0, 7.7, 5), (1.0, 7.5, 10), (13.0, 7.3, 9),
+                    (-14.0, -7.6, 8), (-7.0, -7.5, 4), (4.0, -7.6, 5), (12.0, -7.5, 0)].into_iter().enumerate() {
+                    k.within(Affine3A::from_translation(v3(x, 0.0, z)), |k| r::gear(k, what, 121 + i as i32));
+                }
                 k.thing("hall", Kind::Stands, &[]);
                 k.place(v(HALL.0, HALL.1, TOP), FRAC_PI_2);
                 iron::hall(&mut k, &iron::Hall { a: 9.0, bays: 6, bay: 6.0, eaves: 7.4, ridge: 11.2, sides: [iron::Side::Wall, iron::Side::Wall], torn: 0.12, cross: false, seed: 31 });
@@ -365,6 +387,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 for (i, z) in [-13.0, -3.0, 8.0, 13.0].into_iter().enumerate() {
                     k.within(Affine3A::from_translation(v3(if i % 2 == 0 { 6.5 } else { -6.5 }, 0.0, z)), |k| r::gear(k, [1, 5, 2, 4][i], 81 + i as i32));
                 }
+                r::machine_shop(&mut k);
                 for (i, (u, w, yaw)) in [(-34.0f32, -31.0f32, 0.0f32), (-27.4, -31.0, 0.0)].into_iter().enumerate() {
                     k.thing(format!("office {i}"), Kind::Stands, &["office"]);
                     let p = v(u, w, g.at(u - OUT, w));
@@ -387,7 +410,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                     on(&mut k, u, w, -s * FRAC_PI_2);
                     r::lights(&mut k, 13.0);
                 }
-                for (i, (what, u, w, yaw)) in GEAR.into_iter().enumerate() {
+                for (i, &(what, u, w, yaw)) in GEAR.iter().enumerate() {
                     k.thing(format!("gear {i}"), Kind::Stands, &[]);
                     on(&mut k, u, w, yaw);
                     r::gear(&mut k, what, 60 + i as i32);
@@ -442,41 +465,47 @@ fn breakwater(k: &mut Kit, g: &Ground) {
             k.block(v3(a + 0.02, 0.1, -1.3), v3(b - 0.02 - if i < 3 && j == n - 1 { 0.75 } else { 0.0 }, 1.30 + 0.07 * q(2), 1.3), 0.05);
         }
     }
-    let ends: Vec<f32> = line.windows(2).map(|w| w[0].distance(w[1])).collect();
-    let all: f32 = ends.iter().sum();
-    // Scanned, irregular blocks set into the bank. Allow for the two scans'
-    // different sizes; keep the crest clear to walk on.
-    let tip = *line.last().unwrap();
-    let mut laid: Vec<(Vec2, f32)> = Vec::new();
-    for i in 0..1300 {
-        let c = |c: i32| dice(i, 820 + c);
-        let mut t = all * c(1);
-        let mut s = 0;
-        while t > ends[s] && s + 1 < ends.len() {
-            t -= ends[s];
-            s += 1;
+    // The two shoulders share the mitre at each bend. Carry the same courses
+    // around the foot of the light with finer stones on the last reach.
+    k.thing("armour", Kind::Stands, &[]);
+    k.place(Vec3::ZERO, 0.0);
+    let dir = |i: usize| (line[i + 1] - line[i]).normalize();
+    let normal = |i: usize| {
+        let a = dir(i.saturating_sub(1)).perp();
+        let b = dir(i.min(line.len() - 2)).perp();
+        (a + b) / (1.0 + a.dot(b))
+    };
+    let mut bank = Vec::new();
+    for (i, w) in line.windows(2).enumerate() {
+        let n = (w[0].distance(w[1]) / if i == 3 { 1.25 } else { 2.5 }).round() as usize;
+        for j in 0..n {
+            if i == 0 && j < 4 { continue; }
+            let t = j as f32 / n as f32;
+            bank.push((w[0].lerp(w[1], t), normal(i).lerp(normal(i + 1), t)));
         }
-        let d = (line[s + 1] - line[s]).normalize();
-        let side = if c(2) < 0.5 { -1.0 } else { 1.0 };
-        let o = 2.9 + 2.4 * c(3);
-        let p = if i < 14 {
-            tip + Vec2::from_angle(TAU * i as f32 / 14.0) * (4.4 + 0.4 * c(3))
-        } else {
-            line[s] + d * t + d.perp() * side * o
-        };
-        let y = g.at(p.x, p.y);
-        let r = 0.86 + 0.8 * c(4);
-        if y < -1.2 || p.distance(tip) < 3.5 + r * 0.7 || line.windows(2).any(|w| off_line(w, p) < 1.45 + r)
-            || laid.iter().any(|(q, other)| p.distance(*q) < 1.07 * (r + other)) {
-            continue;
+    }
+    let mut edge = bank.clone();
+    for i in 0..=10 {
+        let t = PI * i as f32 / 10.0;
+        edge.push((line[4], normal(4) * t.cos() + dir(3) * t.sin()));
+    }
+    edge.extend(bank.iter().rev().map(|&(p, d)| (p, -d)));
+    let mut prev: Option<[Vec3; 4]> = None;
+    for (i, (p, d)) in edge.into_iter().enumerate() {
+        let row = [0, 1, 2, 3].map(|j| {
+            let rand = |n| dice(i as i32 * 7 + j, 830 + n) - 0.5;
+            let foot = smooth(7.0, 0.0, p.distance(line[4]));
+            let r = mix(1.31 + 1.3 * j as f32, 2.60 + 1.06 * j as f32, foot);
+            let q = p + d * (r + if j == 0 { 0.0 } else { 0.51 * rand(1) }) + d.perp() * (0.48 * rand(2));
+            let y = g.at(q.x, q.y).max(0.83 - 0.40 * j as f32) - 0.08;
+            v3(q.x, y, q.y)
+        });
+        if let Some(last) = prev {
+            for j in 0..3 {
+                r::riprap(k, [last[j], row[j], row[j + 1], last[j + 1]], (i * 3 + j) as i32);
+            }
         }
-        laid.push((p, r));
-        let (name, scale) = if c(8) < 0.45 { ("boulder_a", 1.10) } else { ("boulder_b", 0.65) };
-        let up = Quat::from_rotation_y(TAU * c(5)) * Quat::from_rotation_x(0.62 * (c(6) - 0.5));
-        k.thing(format!("armour {i}"), Kind::Stands, &[]);
-        let t = if y < 0.1 { 0.60 } else { 0.9 } * (0.72 + 0.40 * c(7));
-        let pose = Affine3A::from_scale_rotation_translation(Vec3::splat(r * scale), up, v3(p.x, y - 0.37 * r, p.y));
-        parts::prop(k, name, pose, [0.58 * t, 0.62 * t, 0.68 * t]);
+        prev = Some(row);
     }
 }
 
@@ -590,7 +619,7 @@ pub fn routes(_: &dyn Fn(f32, f32) -> f32) -> (Vec<super::route::Route>, f32, Op
     let west = [p(-107.0, 14.0, 4.4), p(-107.0, -18.0, 4.4)];
     let hall = [p(-93.0, -32.0, 2.8), p(-72.0, -32.0, 2.8), p(-51.0, -32.0, 2.8)];
     // through the ship: into the gap, the fore hold, up out of its hatch
-    let hatch = [p(CRANE, 25.0, 5.0), a(12.0, 9.0, 2.6), a(3.0, 0.4, 0.4), a(-20.0, 0.0, 7.8), a(-33.0, -9.0, 9.4)];
+    let hatch = [p(CRANE, 25.0, 5.0), a(13.0, 6.0, 2.4), a(-3.5, 0.0, 1.1), a(-13.0, 0.0, 7.4), a(-33.0, -9.0, 9.4)];
     // across the ship from the south
     let across = [p(30.5, 26.0, 5.4), a(30.5, 8.0, 1.5), a(30.5, -8.0, 1.5), p(30.5, -26.0, 5.4)];
     let ring = [p(26.0, 42.0, 5.0), p(13.4, 42.0, 5.0), p(-1.4, 42.0, 5.0), p(-14.0, 42.0, 5.0)];
@@ -599,7 +628,7 @@ pub fn routes(_: &dyn Fn(f32, f32) -> f32) -> (Vec<super::route::Route>, f32, Op
     let out = [a(76.0, 10.0, 4.0), a(100.0, 0.0, 4.4)];
     let home = [a(122.0, -70.0, 5.0), a(98.0, -58.0, 4.6), a(76.0, -48.0, 4.4)];
     let list: Vec<(&str, Vec<Vec3>)> = vec![
-        ("SplitHull", run(&[&[p(-20.0, 62.0, 4.0), p(-40.0, 50.0, 4.0), p(-44.0, 36.0, 3.8)], &shed[1..], &west, &hall, &[p(-34.0, -21.0, 4.4), p(-8.0, -24.0, 5.0), p(18.0, -36.0, 6.0)], &back(&across), &[p(26.0, 34.0, 5.4), p(16.0, 32.0, 5.6)], &hatch[1..], &[p(-46.0, -4.0, 6.0), p(-46.0, 16.0, 5.0), p(-30.0, 36.0, 5.0)], &back(&ring)])),
+        ("SplitHull", run(&[&[p(-20.0, 62.0, 4.0), p(-40.0, 50.0, 4.0), p(-44.0, 36.0, 3.8)], &shed[1..], &west, &hall, &[p(-34.0, -21.0, 4.4), p(-8.0, -24.0, 5.0), p(18.0, -36.0, 6.0)], &back(&across), &[p(24.0, 34.0, 5.4), p(14.0, 30.0, 5.6)], &hatch[1..], &[p(-46.0, -4.0, 6.0), p(-46.0, 16.0, 5.0), p(-30.0, 36.0, 5.0)], &back(&ring)[..3]])),
         ("OutToTheLight", run(&[&[p(-14.0, 54.0, 4.4)], &back(&ring), &[p(44.0, 38.0, 4.6), a(68.0, 24.0, 4.4)], &out[1..], &light(15.0, 6.0, 4), &home[1..], &[p(48.0, -36.0, 5.0)], &back(&across)[1..], &[p(44.0, 40.0, 5.0), p(48.0, 58.0, 4.6)]])),
         ("PlateShopTour", run(&[&[p(-20.0, 60.0, 4.0), p(-50.0, 52.0, 4.6), p(-84.0, 50.0, 4.8), p(-104.0, 40.0, 4.6)], &back(&shed), &[p(-28.0, 38.0, 4.6), p(-14.0, 42.0, 5.0)], &back(&ring)[1..], &[p(40.0, 32.0, 5.0)], &gap, &[p(-6.0, -30.0, 5.4), p(-30.0, -23.0, 5.4)], &back(&hall), &west[1..], &[p(-106.0, 30.0, 4.6), p(-94.0, 50.0, 4.8), p(-60.0, 52.0, 4.6), p(-26.0, 56.0, 4.2)]])),
         ("GraveyardShift", run(&[&[p(-26.0, 58.0, 4.4), p(-36.0, 40.0, 5.0), p(-30.0, 24.0, 6.6), a(-20.0, 12.0, 9.0), a(4.0, 12.0, 12.4), a(24.0, 12.0, 12.4), a(48.0, 13.0, 9.0), a(72.0, 4.0, 5.0), a(76.0, -26.0, 4.6)], &[p(52.0, -34.0, 5.0)], &back(&across), &[p(24.0, 34.0, 5.2)], &ring[1..], &[p(-34.0, 40.0, 4.6)], &shed[1..], &west, &hall, &[p(-34.0, -22.0, 5.0), p(-46.0, 0.0, 5.0), p(-40.0, 30.0, 5.0), p(-22.0, 54.0, 4.4)]])),
