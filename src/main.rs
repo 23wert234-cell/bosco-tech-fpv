@@ -579,7 +579,7 @@ fn world_kind(world: &str) -> WorldKind {
             WorldKind::Industrial
         }
         places::CAMPUS | places::PARIS | places::SANTA_MONICA => WorldKind::City,
-        places::ALPINE | places::FROST | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
+        places::ALPINE | places::FROST | minigames::arena::HEATH | "Fjordland" | places::LANDWASSER => WorldKind::Alpine,
         minigames::arena::DUNES | places::PETRA | places::WADI => WorldKind::Desert,
         places::ARENA | minigames::arena::BOWL => WorldKind::Stadium,
         _ => WorldKind::Rural,
@@ -868,8 +868,8 @@ fn palette_for(world: &str) -> Palette {
         // the drift yard is chalk and dust - milky sky, pale
         // limestone ground, bright quarry faces
         minigames::arena::YARD => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
-        // Fjordland: cold sea air, wet dark rock, deep green grass
-        "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
+        // cold sea air, wet dark rock, deep green grass
+        minigames::arena::HEATH | "Fjordland" => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
         minigames::arena::BOWL => ([0.34, 0.56, 0.82], [0.54, 0.68, 0.42], [0.66, 0.68, 0.70]),
         voxel::WORLD => ([0.30, 0.56, 0.95], [0.40, 0.62, 0.28], [0.52, 0.52, 0.54]),
         // dusty quarry floor
@@ -990,7 +990,8 @@ fn sun_dir(world: &str, kind: WorldKind) -> Vec3 {
         WorldKind::Industrial => 36.0,
         WorldKind::Rural => 38.0,
     };
-    let az = course_seed(world, "sun"); // 0..TAU
+    // (it comes from where it stood on the map that had this land before)
+    let az = course_seed(if world == minigames::arena::HEATH { "Fjordland" } else { world }, "sun"); // 0..TAU
     let (se, ce) = elev.to_radians().sin_cos();
     Vec3::new(az.sin() * ce, se, az.cos() * ce).normalize()
 }
@@ -1046,6 +1047,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("Alizol", "assets/ground_alizol.png"),
     (minigames::arena::LEA, "assets/ground_alizol.png"),
     ("Fjordland", "assets/ground_alpine.png"),
+    (minigames::arena::HEATH, "assets/ground_alpine.png"),
     (minigames::arena::BOWL, "assets/ground_alpine.png"),
     ("Landwasser", "assets/ground_alpine.png"),
     ("Etretat", "assets/ground_alpine.png"),
@@ -1741,7 +1743,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                         * (5.5 * (vnoise2(x * 0.008, z * 0.008, pal.seed) - 0.5)
                             + 2.2 * (vnoise2(x * 0.022, z * 0.022, pal.seed + 5.1) - 0.5));
                     let rim_h = match pal.world.as_str() {
-                        "Fjordland" | minigames::arena::DUNES => 12.0,
+                        "Fjordland" | minigames::arena::HEATH | minigames::arena::DUNES => 12.0,
                         minigames::arena::BOWL => 18.0,
                         _ => 42.0,
                     };
@@ -1788,7 +1790,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             // same 96 m cliff step; cities get a low haze rim, deserts smooth
             // dunes, alpine/fjord worlds tall spires, stadium a smooth bowl
             let (wb, wv, pb, sp) = match pal.world.as_str() {
-                "Fjordland" => (150.0, 60.0, 40.0, 0.9),
+                minigames::arena::HEATH | "Fjordland" => (150.0, 60.0, 40.0, 0.9),
                 minigames::arena::BOWL => (120.0, 8.0, 24.0, 0.08),
                 minigames::arena::DUNES => (42.0, 12.0, 46.0, 0.12),
                 minigames::arena::YARD => (110.0, 30.0, 70.0, 0.9),
@@ -6844,7 +6846,7 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
 /// Active in forested and golden-hour worlds by day with the sun below
 /// ~45 degrees, and only while looking roughly toward the sun.
 fn shaft_strength(world: &str, night: bool, sun: Vec3, cam_fwd: Vec3) -> f32 {
-    if world != "Fjordland" || night || sun.y >= 0.7 {
+    if !matches!(world, minigames::arena::HEATH | "Fjordland") || night || sun.y >= 0.7 {
         return 0.0;
     }
     let d = cam_fwd.normalize_or_zero().dot(sun);
@@ -6908,7 +6910,7 @@ fn build_shafts(obstacles: &[Obstacle], pal: &Palette, cam: Vec3, fwd: Vec3, sun
 /// rainy worlds (issue #84): the weather hook (#35) picks per world; rain
 /// falls in the Paris streets and over the Fjordland sea cliffs
 fn rain_world(world: &str) -> bool {
-    matches!(world, places::PARIS | "Fjordland")
+    matches!(world, places::PARIS | minigames::arena::HEATH | "Fjordland")
 }
 
 /// ground tint multiplier while the weather is wet: ~20 % darker
@@ -10163,7 +10165,7 @@ fn build_outer_world_lods(
         if x >= core_x0 && x <= core_x1 && z >= core_z0 && z <= core_z1 {
             return true;
         }
-        if pal.world == "Fjordland" && y < -8.0 {
+        if matches!(pal.world.as_str(), minigames::arena::HEATH | "Fjordland") && y < -8.0 {
             return true;
         }
         water.iter().any(|w| (x - w.x).abs() <= w.hx + 8.0 && (z - w.z).abs() <= w.hz + 8.0)

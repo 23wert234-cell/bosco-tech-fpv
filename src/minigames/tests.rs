@@ -147,6 +147,42 @@ fn what_client_and_server_have_in_common() {
     }
 }
 
+/// The land around RIBBON CUTTING was that of a map which has been rebuilt since. It
+/// is still the same: ground, plants, colours, light, weather and sounds.
+#[test]
+fn the_windy_meadow_keeps_its_land() {
+    let a = ARENAS.iter().find(|a| a.name == "WindyMeadow").unwrap();
+    let looks = arena::enter(a.name);
+    assert!(arena::active());
+    places::leave();
+    let mut pal = palette_for(&looks);
+    (pal.open, pal.seed) = (true, course_seed(a.name, "FREESTYLE"));
+    let hash = |v: &mut dyn Iterator<Item = f32>| v.flat_map(|f| f.to_bits().to_le_bytes()).fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
+    let (ground, cliffs, terr) = build_terrain(&tex, &tex, &pal);
+    let obs = build_world_obstacles(pal.seed, &pal, &terr, &[], &[], &[], Vec3::ZERO);
+    let drawn = |m: &Mesh| hash(&mut m.vertices.iter().flat_map(|v| [v.position.x, v.position.y, v.position.z, v.uv.x, v.uv.y, v.normal.x, v.normal.y, v.normal.z, v.normal.w]).chain(m.vertices.iter().flat_map(|v| v.color.map(|c| c as f32))));
+    let b = nature::biome(&looks);
+    let light = [pal.sky, pal.ground, pal.cliff, pal.sun_col, pal.haze, pal.sun.to_array(), [pal.fog.0, pal.fog.1, pal.snow as u8 as f32], haze_for(&looks, pal.sky)];
+    let rest = [ground_tile_m(&looks), light::soil(&looks), downwash::loose(&looks), wet_ground(&looks), gust_exposure(pal.kind), shaft_strength(&looks, false, pal.sun, pal.sun), rain_world(&looks) as u8 as f32, facade::homes(&looks) as u8 as f32];
+    let now = format!(
+        "{:016x} {:016x} {:016x} {} {:016x} {:016x} {rest:?} {:?} {:?} {:?} {}",
+        hash(&mut terr.h.iter().copied()),
+        drawn(&ground),
+        drawn(&cliffs),
+        obs.len(),
+        hash(&mut obs.iter().flat_map(|o| [o.p.x, o.p.y, o.p.z, o.r, o.hp, o.sp as u8 as f32])),
+        hash(&mut light.into_iter().flatten()),
+        pal.kind,
+        amb_family(&looks),
+        (b.grass, b.blade, b.fresh, b.dry, b.dryness, b.flowers, b.bushes, b.woods, b.lake, b.water),
+        GROUND_TEX.iter().find(|g| g.0 == looks).unwrap().1,
+    );
+    arena::enter("");
+    println!("{now}");
+    assert_eq!(now, include_str!("meadow.in").trim_end());
+}
+
 #[test]
 fn a_lone_pilot_changes_the_game_at_once() {
     let mut s = Session::new(of_game(RIBBON, 0), 3, 1);

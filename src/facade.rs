@@ -58,10 +58,14 @@ enum Place {
     Castle,
 }
 
+pub fn homes(world: &str) -> bool {
+    matches!(place_of(world), Place::Homes)
+}
+
 fn place_of(world: &str) -> Place {
     match world {
         "Alizol" | crate::minigames::arena::LEA => Place::City,
-        "Bardwell" | "61RA" | "Fjordland" | crate::minigames::arena::BOWL => Place::Homes,
+        "Bardwell" | "61RA" | "Fjordland" | crate::minigames::arena::HEATH | crate::minigames::arena::BOWL => Place::Homes,
         "Disney" => Place::Castle,
         _ => Place::Works,
     }

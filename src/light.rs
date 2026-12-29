@@ -776,9 +776,9 @@ unsafe fn software() -> bool {
 }
 
 /// Which scan lies on the ground of the drawn worlds; -1 for none (snow).
-fn soil(world: &str) -> f32 {
+pub fn soil(world: &str) -> f32 {
     match world {
-        "Alizol" | crate::minigames::arena::LEA | "Fjordland" => 5.0,
+        "Alizol" | crate::minigames::arena::LEA | crate::minigames::arena::HEATH | "Fjordland" => 5.0,
         crate::minigames::arena::BOWL => 4.0,
         crate::minigames::arena::DUNES => 8.0,
         crate::places::FROST => -1.0,

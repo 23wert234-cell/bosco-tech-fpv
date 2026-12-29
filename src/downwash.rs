@@ -23,7 +23,7 @@ pub enum Ground {
 }
 
 /// How much dust the bare ground of a world gives.
-fn loose(world: &str) -> f32 {
+pub fn loose(world: &str) -> f32 {
     match world {
         crate::minigames::arena::DUNES | places::WADI => 1.0,
         places::PETRA => 0.8,
