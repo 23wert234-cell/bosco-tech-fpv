@@ -147,7 +147,7 @@ fn paved(q: Vec2) -> f32 {
     let around = (-50.0 - q.x).max(q.y.abs() - 22.5);
     let quay = (50.0 - q.x).max(q.y - 74.0).max(-60.0 - q.y);
     let lane = (q.y + 3.0).abs().max(0.0) - 5.0;
-    let pads = off(q, (PAD.0, PAD.1), 6.0, 5.0).min(off(q, SHED, 23.0, 12.4)).min(off(q, HALL, 20.0, 11.0));
+    let pads = off(q, (0.0, PAD.1), 54.0, 6.0).min(off(q, SHED, 23.0, 12.4)).min(off(q, HALL, 20.0, 11.0));
     around.min(quay).min(lane.max(q.x + 45.0)).min(pads)
 }
 
@@ -180,7 +180,7 @@ fn own(p: Vec2) -> Option<Own> {
         let base = blend([134.0, 130.0, 121.0], [112.0, 109.0, 102.0], slab);
         let c = blend(blend(base, [104.0, 92.0, 76.0], 0.75 * worn), [126.0, 88.0, 62.0], 0.38 * rust);
         let c = blend(c, [52.0, 49.0, 46.0], (0.75 * oil).max(0.7 * joint).max(0.55 * smooth(1.7, 0.8, wet)));
-        return make(ASPHALT, 0.95 - 0.55 * worn * (1.0 - oil), c, much, true);
+        return make(ASPHALT, 0.99 - 0.24 * worn * (1.0 - oil), c, much, true);
     }
     let c = blend(blend([124.0, 110.0, 90.0], [96.0, 86.0, 72.0], 0.5 + 0.9 * n(10.0, 48.0) + 0.3 * n(1.3, 49.0)), [122.0, 82.0, 58.0], 0.45 * rust);
     let c = blend(c, [58.0, 53.0, 47.0], (0.65 * oil).max(0.6 * smooth(1.7, 0.8, wet)));
@@ -274,7 +274,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 r::hold(&mut k, -18.0, 6.0, &r::Cut { hatches: &[(-15.0, -3.0)], doors: &[], walls: &[], fresh: false, seed: 11 });
                 r::bow(&mut k, -18.0, -32.0);
                 for (x, z) in [(3.0f32, 4.4f32), (3.0, -4.4), (-14.0, 4.4), (-14.0, -4.4)] {
-                    r::bulb(&mut k, v3(x, r::DECK - 0.45, z), 1.6);
+                    r::bulb(&mut k, v3(x, r::DECK - 0.1, z), 2.1);
                 }
             }
             2 => {
@@ -283,7 +283,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 r::hold(&mut k, 20.0, 41.0, &r::Cut { hatches: &[], doors: &[(26.0, 35.0)], walls: &[], fresh: false, seed: 47 });
                 r::stern(&mut k, 41.0, 52.5);
                 for (x, z) in [(23.0f32, 4.4f32), (23.0, -4.4), (30.5, 0.0), (38.5, 3.0), (38.5, -3.0)] {
-                    r::bulb(&mut k, v3(x, r::DECK - 0.45, z), 1.6);
+                    r::bulb(&mut k, v3(x, r::DECK - 0.1, z), 2.1);
                 }
             }
             3 => {
@@ -307,7 +307,7 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 k.place(v(u, w, LIFT), 0.0);
                 r::hold(&mut k, -6.0, 6.0, &r::Cut { hatches: &[], doors: &[], walls: &[], fresh: true, seed: 83 });
                 for x in [-3.0f32, 3.0] {
-                    r::bulb(&mut k, v3(x, r::DECK - 0.45, 0.0), 1.8);
+                    r::bulb(&mut k, v3(x, r::DECK - 0.1, 0.0), 1.8);
                 }
                 k.thing("blocks of the new hull", Kind::Stands, &["new hull"]);
                 k.place(v(u, w, 0.0), 0.0);
@@ -355,6 +355,16 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
                 k.thing("hall", Kind::Stands, &[]);
                 k.place(v(HALL.0, HALL.1, TOP), FRAC_PI_2);
                 iron::hall(&mut k, &iron::Hall { a: 9.0, bays: 6, bay: 6.0, eaves: 7.4, ridge: 11.2, sides: [iron::Side::Wall, iron::Side::Wall], torn: 0.12, cross: false, seed: 31 });
+                for z in [-12.0, 0.0, 12.0] {
+                    k.paint(crate::look::kit::Mat::Metal, r::RUST);
+                    k.bar(v3(-8.88, 6.7, z), v3(8.88, 6.7, z), 0.11, 0.17);
+                    for x in [-4.5, 4.5] {
+                        r::bulb(&mut k, v3(x, 6.62, z), 2.3);
+                    }
+                }
+                for (i, z) in [-13.0, -3.0, 8.0, 13.0].into_iter().enumerate() {
+                    k.within(Affine3A::from_translation(v3(if i % 2 == 0 { 6.5 } else { -6.5 }, 0.0, z)), |k| r::gear(k, [1, 5, 2, 4][i], 81 + i as i32));
+                }
                 for (i, (u, w, yaw)) in [(-34.0f32, -31.0f32, 0.0f32), (-27.4, -31.0, 0.0)].into_iter().enumerate() {
                     k.thing(format!("office {i}"), Kind::Stands, &["office"]);
                     let p = v(u, w, g.at(u - OUT, w));
@@ -434,8 +444,11 @@ fn breakwater(k: &mut Kit, g: &Ground) {
     }
     let ends: Vec<f32> = line.windows(2).map(|w| w[0].distance(w[1])).collect();
     let all: f32 = ends.iter().sum();
-    let mut n = 0;
-    for i in 0..1500 {
+    // Scanned, irregular blocks set into the bank. Allow for the two scans'
+    // different sizes; keep the crest clear to walk on.
+    let tip = *line.last().unwrap();
+    let mut laid: Vec<(Vec2, f32)> = Vec::new();
+    for i in 0..1300 {
         let c = |c: i32| dice(i, 820 + c);
         let mut t = all * c(1);
         let mut s = 0;
@@ -445,18 +458,25 @@ fn breakwater(k: &mut Kit, g: &Ground) {
         }
         let d = (line[s + 1] - line[s]).normalize();
         let side = if c(2) < 0.5 { -1.0 } else { 1.0 };
-        let o = 1.75 + 4.6 * c(3);
-        let p = line[s] + d * t + d.perp() * side * o;
+        let o = 2.9 + 2.4 * c(3);
+        let p = if i < 14 {
+            tip + Vec2::from_angle(TAU * i as f32 / 14.0) * (4.4 + 0.4 * c(3))
+        } else {
+            line[s] + d * t + d.perp() * side * o
+        };
         let y = g.at(p.x, p.y);
-        if y < -1.9 || p.distance(line[line.len() - 1]) < 4.0 || line.windows(2).any(|w| off_line(w, p) < 1.7) {
+        let r = 0.86 + 0.8 * c(4);
+        if y < -1.2 || p.distance(tip) < 3.5 + r * 0.7 || line.windows(2).any(|w| off_line(w, p) < 1.45 + r)
+            || laid.iter().any(|(q, other)| p.distance(*q) < 1.07 * (r + other)) {
             continue;
         }
-        let z = 0.9 + 1.3 * c(4) * c(4);
-        let up = Quat::from_rotation_y(TAU * c(5)) * Quat::from_rotation_x(0.5 * (c(6) - 0.5));
-        n += 1;
-        k.thing(format!("armour {n}"), Kind::Stands, &["armour", "mole", "light"]);
-        let t = if y < 0.1 { 0.62 } else { 0.95 } * (0.8 + 0.35 * c(7));
-        parts::rock(k, Affine3A::from_scale_rotation_translation(v3(1.25, 0.95, 1.0) * z, up, v3(p.x, y + 0.10, p.y)), 9000 + i, [0.52 * t, 0.51 * t, 0.47 * t]);
+        laid.push((p, r));
+        let (name, scale) = if c(8) < 0.45 { ("boulder_a", 1.10) } else { ("boulder_b", 0.65) };
+        let up = Quat::from_rotation_y(TAU * c(5)) * Quat::from_rotation_x(0.62 * (c(6) - 0.5));
+        k.thing(format!("armour {i}"), Kind::Stands, &[]);
+        let t = if y < 0.1 { 0.60 } else { 0.9 } * (0.72 + 0.40 * c(7));
+        let pose = Affine3A::from_scale_rotation_translation(Vec3::splat(r * scale), up, v3(p.x, y - 0.37 * r, p.y));
+        parts::prop(k, name, pose, [0.58 * t, 0.62 * t, 0.68 * t]);
     }
 }
 
@@ -513,7 +533,7 @@ fn weeds(k: &mut Kit, g: &Ground, lo: Vec2, side: f32, full: &Boxes) {
                 return;
             }
             let mut q = uw(p);
-            if fill(q) > -1.5 || dock(q) < 0.1 || slip(q) < 0.1 || pool(q) < 1.3 {
+            if fill(q) > -1.5 || dock(q) < 0.1 || slip(q) < 0.1 || pool(q) < 1.3 || off(q, PAD, 6.0, 4.0) < 0.0 {
                 continue;
             }
             let hard = paved(q) < -0.6;
@@ -647,6 +667,10 @@ fn ship_openings() {
     assert_eq!(lake.len(), 3);
     assert!(crate::water_surface(&lake, v(r::GATE - 0.1, 0.0, r::FLOOR)).is_none());
     assert_eq!(crate::water_surface(&lake, v(r::GATE + 4.0, 0.0, -0.1)), Some(0.0));
+    for z in [-8.0, 0.0, 8.0] {
+        let p = v(r::GATE + 0.68, z, r::FLOOR + 0.3);
+        assert!(solid::stop_at(p, p - Vec3::Y * 0.5).is_some(), "gap at gate {p}");
+    }
     let (open, shut) = probes();
     for (a, b) in open {
         assert!(solid::stop_at(a, b).is_none(), "{a} to {b}");

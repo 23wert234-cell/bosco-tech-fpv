@@ -101,7 +101,7 @@ pub fn dock(k: &mut Kit) {
     // floor in slabs, with a gutter on both sides
     let n = 12;
     for i in 0..n {
-        let (a, b) = (mix(HEAD, GATE + 0.6, i as f32 / n as f32), mix(HEAD, GATE + 0.6, (i + 1) as f32 / n as f32));
+        let (a, b) = (mix(HEAD, GATE + 0.75, i as f32 / n as f32), mix(HEAD, GATE + 0.75, (i + 1) as f32 / n as f32));
         for (j, (z0, z1)) in [(-HALF + 0.6, -3.6), (-3.6, 3.6), (3.6, HALF - 0.6)].into_iter().enumerate() {
             wet(k, i * 3 + j as i32, 0.78);
             k.block(v3(a, FLOOR - 0.6, z0), v3(b, FLOOR, z1), 0.012);
@@ -151,7 +151,7 @@ pub fn dock(k: &mut Kit) {
         k.rail(&[v3(HEAD - 2.65, TOP + 0.05, s * 9.0), v3(HEAD - 2.65, TOP + 0.05, s * 4.0)]);
     }
     // the gate: a box of steel with ribs, water marks and a way over it
-    let z = HALF + 0.98;
+    let z = HALF + 1.0;
     for (y0, y1, c) in [(-6.0, -2.0, tone(RED, 0.8)), (-2.0, 0.3, tone(RED, 0.65)), (0.3, TOP + 0.1, tone(BLACK, 1.7))] {
         steel(k, c, 0.85);
         k.block(v3(GATE + 0.75, y0, -z), v3(GATE + 2.9, y1, z), 0.02);
@@ -170,6 +170,18 @@ pub fn dock(k: &mut Kit) {
     for x in [GATE + 0.85, GATE + 2.8] {
         k.rail(&[v3(x, TOP + 0.36, -z + 0.2), v3(x, TOP + 0.36, z - 0.2)]);
     }
+    // Drain grates in short lengths, spaced along the foot of each wall.
+    k.fine(1, |k| for s in [-1.0, 1.0] {
+        steel(k, tone(RUST, 0.7), 0.76);
+        for i in 0..13 {
+            let x = HEAD + 3.5 + 7.2 * i as f32;
+            let z = s * (HALF - 0.3);
+            for j in 0..12 {
+                let x = x + 0.09 * j as f32;
+                k.block(v3(x, FLOOR - 0.14, z - 0.3), v3(x + 0.045, FLOOR + 0.004, z + 0.3), 0.0);
+            }
+        }
+    });
     // green slime runs along the foot
     k.fine(1, |k| for i in 0..60 {
         let d = |c: i32| dice(i, 500 + c);
@@ -184,7 +196,7 @@ pub fn dock(k: &mut Kit) {
             steel(k, [0.30, 0.30, 0.29], 0.6);
             k.bar(v3(x, -1.3, s * (HALF + 1.35)), v3(x, 1.0, s * (HALF + 1.35)), 0.06, 0.06);
             k.bar(v3(x, 0.95, s * (HALF + 1.35)), v3(x, 1.05, s * (HALF + 0.2)), 0.05, 0.05);
-            bulb(k, v3(x, 1.02, s * (HALF + 0.2)), 1.3);
+            bulb(k, v3(x, 1.02, s * (HALF + 0.2)), 2.4);
         }
     }
 }
@@ -217,7 +229,7 @@ pub fn hold(k: &mut Kit, x0: f32, x1: f32, c: &Cut) {
     for i in 0..n {
         steel(k, hue(i, -4.0), 0.62);
         along(k, &[(-5.5, KEEL), (5.5, KEEL), (BEAM, KEEL + 1.15), (BEAM, HOLD - 0.02), (-BEAM, HOLD - 0.02), (-BEAM, KEEL + 1.15)], x(i), x(i + 1));
-        steel(k, inside(i), 0.8);
+        steel(k, inside(i), 0.55);
         k.block(v3(x(i), HOLD - 0.02, -BEAM + 0.11), v3(x(i + 1), HOLD + 0.02, BEAM - 0.11), 0.0);
     }
     let gone = |a: f32, b: f32| c.doors.iter().any(|d| a > d.0 - 0.1 && b < d.1 + 0.1);
@@ -225,7 +237,7 @@ pub fn hold(k: &mut Kit, x0: f32, x1: f32, c: &Cut) {
         if gone(x(i), x(i + 1)) {
             continue;
         }
-        for (y0, y1) in [(HOLD, -0.1), (-0.1, 2.05), (2.05, DECK - 0.1)] {
+        for (y0, y1) in [(HOLD - 0.02, -0.1), (-0.1, 2.05), (2.05, DECK - 0.1)] {
             for s in [-1.0f32, 1.0] {
                 steel(k, hue(i + if s > 0.0 { 50 } else { 0 }, y0), 0.6);
                 k.block(v3(x(i), y0, (s * (BEAM - 0.11)).min(s * BEAM)), v3(x(i + 1), y1, (s * (BEAM - 0.11)).max(s * BEAM)), 0.011);
@@ -291,9 +303,35 @@ pub fn hold(k: &mut Kit, x0: f32, x1: f32, c: &Cut) {
         for s in [-1.0f32, 1.0] {
             steel(k, tone(CRANE, 1.1), 0.5);
             for e in [d.0 - 0.10, d.1 + 0.10] {
-                k.block(v3(e - 0.13, HOLD, s * (BEAM + 0.02) - 0.16), v3(e + 0.13, DECK - 0.12, s * (BEAM + 0.02) + 0.16), 0.012);
+                k.block(v3(e - 0.13, HOLD + 0.02, s * (BEAM + 0.02) - 0.16), v3(e + 0.13, DECK - 0.12, s * (BEAM + 0.02) + 0.16), 0.012);
             }
-            k.block(v3(d.0 - 0.2, DECK - 0.42, s * (BEAM + 0.02) - 0.17), v3(d.1 + 0.2, DECK - 0.11, s * (BEAM + 0.02) + 0.17), 0.012);
+            k.block(v3(d.0 + 0.03, DECK - 0.42, s * (BEAM + 0.02) - 0.17), v3(d.1 - 0.03, DECK - 0.1, s * (BEAM + 0.02) + 0.17), 0.012);
+        }
+    }
+    // Inside corners of the frames are stiffened with triangular knees.
+    // Leave the side cuts and the full width of the open hatch free.
+    for i in 0..=n {
+        let e = x(i).clamp(x0 + 0.12, x1 - 0.12);
+        if c.doors.iter().any(|d| e > d.0 && e < d.1) { continue; }
+        for s in [-1.0, 1.0] {
+            steel(k, inside(i + 3), 0.56);
+            along(k, &[(s * 6.62, 3.84), (s * 6.62, 2.32), (s * 5.1, 3.84)], e - 0.032, e + 0.032);
+            k.bar(v3(e, 2.32, s * 6.62), v3(e, 3.84, s * 5.1), 0.16, 0.075);
+        }
+    }
+    if !c.fresh {
+        for s in [-1.0, 1.0] {
+            k.rail(&[v3(x0 + 0.22, DECK, s * 6.8), v3(x1 - 0.22, DECK, s * 6.8)]);
+            // Faded draft marks, every two decimetres.
+            k.fine(1, |k| {
+                steel(k, CREAM, 0.38);
+                let x = if x0 < 0.0 { x0 + 0.6 } else { x1 - 1.0 };
+                for j in 0..26 {
+                    let y = -2.75 + 0.2 * j as f32;
+                    let w = if j % 5 == 0 { 0.44 } else { 0.18 };
+                    k.block(v3(x, y, s * (BEAM + 0.005) - 0.005), v3(x + w, y + 0.06, s * (BEAM + 0.005) + 0.005), 0.0);
+                }
+            });
         }
     }
     for w in c.walls {
@@ -325,13 +363,24 @@ fn shell(k: &mut Kit, rings: &[Vec<Vec3>], back: bool, seed: i32) {
         let (a, b, c, d) = (w[0][0], w[0][n], w[1][n], w[1][0]);
         k.quad(if back { [a, b, c, d] } else { [a, d, c, b] });
     }
+    let end = rings.last().unwrap();
+    let n = end.len() - 1;
+    for j in 0..n / 2 {
+        let [a, b, c, d] = [end[j], end[j + 1], end[n - j - 1], end[n - j]];
+        k.quad(if back { [a, d, c, b] } else { [a, b, c, d] });
+    }
+}
+
+/// The keel ends before the deck, leaving room under the counter for the screw.
+fn reach(y: f32, bow: bool) -> f32 {
+    let up = ((y - KEEL) / (DECK - KEEL)).clamp(0.0, 1.0);
+    if bow { mix(0.86, 1.0, up) } else { mix(0.58, 1.0, up.powf(0.85)) }
 }
 
 /// Half as wide as the ship is at a height, `t` of the way to its end.
 fn wide(t: f32, y: f32, bow: bool) -> f32 {
     let up = ((y - KEEL) / (DECK - KEEL)).clamp(0.0, 1.0);
-    let end = if bow { mix(0.86, 1.0, up) } else { mix(0.62, 1.0, up.powf(0.6)) };
-    let u = (t / end).min(1.0);
+    let u = (t / reach(y, bow)).min(1.0);
     let full = if bow { (1.0 - u.powf(mix(1.7, 2.6, up))).max(0.0) } else { (1.0 - u.powf(mix(1.5, 4.0, up))).max(0.0) };
     // its bilge is round
     let y = y - KEEL;
@@ -344,9 +393,11 @@ fn rings(x0: f32, x1: f32, n: usize, bow: bool) -> Vec<Vec<Vec3>> {
     (0..=n)
         .map(|i| {
             let t = i as f32 / n as f32;
-            let x = mix(x0, x1, t);
-            let up = if bow { 1.0 * t * t } else { 0.3 * t * t };
-            let half: Vec<Vec3> = LEVELS.iter().map(|y| v3(x, y + if *y >= DECK { up } else { 0.0 }, wide(t, *y, bow).max(0.05))).collect();
+            let up = if bow { t * t } else { 0.3 * t * t };
+            let half: Vec<Vec3> = LEVELS.iter().map(|&y| {
+                let u = t * reach(y, bow);
+                v3(mix(x0, x1, u), y + if y >= DECK { up } else { 0.0 }, wide(u, y, bow).max(0.05))
+            }).collect();
             half.iter().rev().map(|p| v3(p.x, p.y, -p.z)).chain(half.iter().copied()).collect()
         })
         .collect()
@@ -415,13 +466,14 @@ pub fn stern(k: &mut Kit, x0: f32, x1: f32) {
     let e = mix(x0, x1, 0.80);
     steel(k, tone(RUST, 0.9), 0.85);
     k.tube(v3(e - 2.5, -2.35, 0.0), v3(e + 0.5, -2.35, 0.0), 0.28, 10);
-    k.bar(v3(e + 1.55, KEEL + 0.1, 0.0), v3(e + 1.55, 0.6, 0.0), 0.16, 1.25);
+    k.block(v3(e + 0.95, KEEL + 0.1, -0.08), v3(e + 2.15, -0.5, 0.08), 0.04);
+    k.tube(v3(e + 1.25, -0.5, 0.0), v3(e + 1.25, 2.4, 0.0), 0.09, 10);
     k.within(by(e + 0.35, -2.35, 0.0) * Affine3A::from_rotation_y(FRAC_PI_2), |k| screw(k, 1.55));
     // house: three floors, each a little smaller
     let l = x1 - x0;
     let tier = [(x0 + 0.7, x0 + l * 0.80, 5.4, DECK - 0.02, DECK + 2.5), (x0 + 0.7, x0 + l * 0.66, 4.6, DECK + 2.62, DECK + 5.0), (x0 + 0.9, x0 + 4.6, 3.9, DECK + 5.12, DECK + 7.6)];
     for (i, (a, b, w, y0, y1)) in tier.into_iter().enumerate() {
-        steel(k, tone(CREAM, 0.95 + 0.05 * i as f32), 0.66);
+        steel(k, tone(CREAM, 0.95 + 0.05 * i as f32), 0.43);
         k.block(v3(a, y0, -w), v3(b, y1, w), 0.04);
         steel(k, tone([0.34, 0.25, 0.20], 1.0), 0.66);
         k.block(v3(a - 0.5, y1, -w - if i < 2 { 0.9 } else { 0.3 }), v3(b + 0.5, y1 + 0.12, w + if i < 2 { 0.9 } else { 0.3 }), 0.01);
@@ -464,8 +516,8 @@ pub fn stern(k: &mut Kit, x0: f32, x1: f32) {
     steel(k, CREAM, 0.55);
     k.cone(v3(x0 + 2.4, DECK + 7.7, 0.0), v3(x0 + 2.4, DECK + 12.6, 0.0), 0.12, 0.05, 8, true);
     k.bar(v3(x0 + 2.4, DECK + 10.4, -1.2), v3(x0 + 2.4, DECK + 10.4, 1.2), 0.06, 0.06);
-    bulb(k, v3(x0 + 0.1, DECK + 2.45, 3.0), 1.2);
-    bulb(k, v3(x0 + 0.1, DECK + 2.45, -3.0), 1.2);
+    bulb(k, v3(x0 + 0.35, DECK + 2.5, 3.0), 1.2);
+    bulb(k, v3(x0 + 0.35, DECK + 2.5, -3.0), 1.2);
 }
 
 /// Ship's screw of bronze, looking to z, four blades.
@@ -493,7 +545,7 @@ pub fn blocks(k: &mut Kit, x0: f32, x1: f32, z: &[f32], floor: f32, keel: f32, s
             k.block(v3(x - 0.45, floor - 0.02, z - 0.62), v3(x + 0.45, keel - 0.5, z + 0.62), 0.03);
             for l in 0..2 {
                 k.paint(Mat::Plank, tone([0.42, 0.34, 0.26], 0.7 + 0.5 * d(3 + l)));
-                k.block(v3(x - 0.36, keel - 0.5 + 0.25 * l as f32, z - 0.6 + 0.1 * d(6)), v3(x + 0.36, keel - 0.255 + 0.255 * l as f32, z + 0.55), 0.012);
+                k.block(v3(x - 0.36, keel - 0.5 + 0.25 * l as f32, z - 0.6 + 0.1 * d(6)), v3(x + 0.36, keel - 0.25 + 0.25 * l as f32, z + 0.55), 0.012);
             }
         }
     }
@@ -513,7 +565,7 @@ pub fn gantry(k: &mut Kit, w: f32, h: f32) {
         // two legs on bogies, spread along the rail
         for e in [-1.0f32, 1.0] {
             steel(k, tone(CRANE, 0.95 + 0.05 * e), 0.62);
-            k.bar(v3(e * 5.2, 1.5, z), v3(e * 1.9, h, z), 0.75, 0.62);
+            k.bar(v3(e * 5.2, 1.38, z), v3(e * 1.9, h + 0.08, z), 0.75, 0.62);
             steel(k, [0.22, 0.23, 0.24], 0.7);
             k.block(v3(e * 5.2 - 1.5, 0.45, z - 0.33), v3(e * 5.2 + 1.5, 1.45, z + 0.33), 0.03);
             for o in [-0.85f32, 0.85] {
@@ -527,9 +579,11 @@ pub fn gantry(k: &mut Kit, w: f32, h: f32) {
             k.bar(v3(-3.6, h * 0.53, z), v3(2.1, h - 0.4, z), 0.16, 0.16);
             k.bar(v3(3.6, h * 0.53, z), v3(-2.1, h - 0.4, z), 0.16, 0.161);
         });
-        k.ladder(v3(-2.8, 2.1, z + 0.6), h - 3.0);
-        for y in [1.95, h * 0.52, h + 0.12] {
-            k.bar(v3(if y > h { -2.2 } else { -2.8 }, y, z), v3(-2.8, y, z + 0.6), 0.12, 0.1);
+        k.ladder(v3(-3.48, 1.95, z + 0.6), h - 0.55);
+        for y in [2.25, h * 0.52, h + 0.9] {
+            let x = if y > h { -2.2 } else if y < 3.0 { -5.0 } else { -3.55 };
+            k.bar(v3(x, y, z), v3(-3.48, y, z + 0.6), 0.10, 0.09);
+            k.bar(v3(-3.76, y, z + 0.6), v3(-3.2, y, z + 0.6), 0.09, 0.08);
         }
         let q = k.at.transform_point3(v3(0.0, 4.0, z * 0.9));
         k.lamps.push((q, 2.2));
@@ -550,7 +604,22 @@ pub fn gantry(k: &mut Kit, w: f32, h: f32) {
         k.bar(v3(x, h + 1.76, -out + 0.4), v3(x, h + 1.76, out - 0.4), 0.10, 0.13);
         let s = x.signum();
         k.deck(v3(x + s * 0.44 - if s < 0.0 { 0.8 } else { 0.0 }, h + 1.4, -out + 0.2), v3(x + s * 0.44 + if s > 0.0 { 0.8 } else { 0.0 }, 0.0, out - 0.2));
-        k.rail(&[v3(x + s * 1.2, h + 1.4, -out + 0.3), v3(x + s * 1.2, h + 1.4, out - 0.3)]);
+        for i in -6..=6 {
+            let z = i as f32 * 4.0;
+            k.bar(v3(x + s * 0.40, h + 0.3, z), v3(x + s * 1.2, h + 1.2, z), 0.09, 0.1);
+        }
+        let ends = (-out + 0.3, out - 0.3);
+        let rail = |k: &mut Kit, a, b| k.rail(&[v3(x + s * 1.2, h + 1.4, a), v3(x + s * 1.2, h + 1.4, b)]);
+        if s < 0.0 {
+            rail(k, ends.0, -w + 0.1);
+            rail(k, -w + 1.1, w + 0.1);
+            rail(k, w + 1.1, ends.1);
+        } else {
+            rail(k, ends.0, ends.1);
+        }
+        for z in [-w, 0.0, w] {
+            bulb(k, v3(x, h, z), 2.5);
+        }
     }
     for z in [-out + 0.4, out - 0.4] {
         steel(k, CRANE, 0.6);
@@ -677,7 +746,6 @@ pub fn tug(k: &mut Kit) {
         k.girder(v3(-5.6, 0.62, s * 1.7), v3(5.6, 0.62, s * 1.7), 0.24, 0.34);
         for x in [-4.6f32, 0.0, 4.6] {
             k.tube(v3(x, 0.25, s * 1.7 - 0.09), v3(x, 0.25, s * 1.7 + 0.09), 0.26, 12);
-            k.bar(v3(x, 0.75, s * 1.7), v3(x, 2.3, s * 2.35), 0.16, 0.16);
         }
     }
     for x in [-4.6f32, 0.0, 4.6] {
@@ -699,10 +767,11 @@ pub fn tug(k: &mut Kit) {
     k.wear = 0.5;
     parts::hull(k, &flip, false, |i, j| Some((Mat::Metal, if (2..=6).contains(&j) { tone(RED, 0.9 + 0.2 * dice(i as i32, j as i32)) } else { tone([0.10, 0.17, 0.15], 0.9 + 0.3 * dice(i as i32, j as i32)) })));
     steel(k, tone(RED, 0.8), 0.6);
-    let (a, z) = (&r[0], r[0].len() - 1);
-    // (a flat stern)
-    for j in 0..5 - 1 {
+    let (a, b, z) = (&r[0], &r[n], r[0].len() - 1);
+    // Flat stern and the narrow stem.
+    for j in 0..z / 2 {
         k.quad([a[j], a[j + 1], a[z - j - 1], a[z - j]]);
+        k.quad([b[j], b[z - j], b[z - j - 1], b[j + 1]]);
     }
     steel(k, [0.33, 0.24, 0.18], 0.6);
     for w in r.windows(2) {
@@ -710,6 +779,36 @@ pub fn tug(k: &mut Kit) {
         k.quad([w[0][0] - y, w[0][z] - y, w[1][z] - y, w[1][0] - y]);
         k.quad([w[0][0], w[1][0], w[1][0] - y, w[0][0] - y]);
         k.quad([w[1][z], w[0][z], w[0][z] - y, w[1][z] - y]);
+    }
+    // The cradle meets the bilge at the actual frames, narrower near the bow.
+    for s in [-1.0f32, 1.0] {
+        let side = |p: Vec3| v3(p.x, p.y, s * p.z);
+        for (x, i) in [(-4.6, 2), (0.0, 6), (4.6, 10)] {
+            let p = side(r[i][z - 2]);
+            let shoe = p + Vec3::Z * (s * 0.08);
+            steel(k, RUST, 0.76);
+            k.bar(v3(x, 0.75, s * 1.7), shoe, 0.16, 0.16);
+            k.paint(Mat::Plank, [0.36, 0.29, 0.22]);
+            k.cube(shoe, v3(0.36, 0.24, 0.19), 0.018);
+        }
+        // Rubbing strake, tyre fenders and their hangers.
+        steel(k, BLACK, 0.36);
+        for w in r.windows(2) {
+            k.bar(side(w[0][z]), side(w[1][z]), 0.13, 0.12);
+        }
+        for i in [1, 4, 7, 9] {
+            let p = side(r[i][z]);
+            let hub = p + v3(0.0, -0.66, s * 0.09);
+            steel(k, BLACK, 0.18);
+            k.lathe(hub, Vec3::Z * s, &[(0.24, -0.08), (0.40, -0.08), (0.46, -0.03), (0.46, 0.13), (0.40, 0.18), (0.24, 0.18), (0.24, -0.08)], 16);
+            for dx in [-0.15, 0.15] {
+                k.tube(p + Vec3::X * dx, hub + v3(dx, 0.32, s * 0.045), 0.027, 6);
+            }
+        }
+        steel(k, CREAM, 0.39);
+        k.bar(v3(-2.8, 5.45, s * 1.42), v3(2.82, 5.45, s * 1.42), 0.22, 0.10);
+        k.rail(&[v3(-3.1, 5.5, s * 1.35), v3(0.15, 5.5, s * 1.35)]);
+        bulb(k, v3(1.3, 7.5, s * 1.36), 1.3);
     }
     steel(k, CREAM, 0.55);
     k.block(v3(-3.2, 3.3, -1.45), v3(2.8, 5.5, 1.45), 0.05);
@@ -729,6 +828,9 @@ pub fn tug(k: &mut Kit) {
     k.lathe(v3(-1.6, 5.45, 0.0), v3(-0.12, 1.0, 0.0).normalize(), &[(0.62, 0.0), (0.56, 2.3), (0.62, 2.32), (0.62, 2.5), (0.48, 2.5), (0.48, 2.1), (0.0, 2.1)], 14);
     steel(k, CREAM, 0.5);
     k.cone(v3(0.6, 7.55, 0.0), v3(0.6, 10.6, 0.0), 0.07, 0.04, 7, true);
+    k.bar(v3(0.6, 9.5, -0.9), v3(0.6, 9.5, 0.9), 0.07, 0.08);
+    k.paint(Mat::Rubber, SHINE);
+    k.tube(v3(0.6, 10.6, 0.0), v3(0.6, 10.78, 0.0), 0.08, 10);
 }
 
 /// Half a shed: width, length, eaves, ridge.
@@ -818,10 +920,10 @@ pub fn shed(k: &mut Kit, low: f32) {
     }
     steel(k, [0.36, 0.34, 0.31], 0.6);
     k.bar(v3(-l - 0.4, r + 0.17, 0.0), v3(l + 0.4, r + 0.17, 0.0), 0.5, 0.07);
-    for x in [-15.0f32, -5.0, 5.0, 15.0] {
+    for x in [-15.0f32, -3.0, 3.0, 15.0] {
         for z in [-4.5f32, 4.5] {
             steel(k, [0.3, 0.3, 0.3], 0.5);
-            k.cone(v3(x, 7.6, z), v3(x, slope(z) - 0.1, z), 0.012, 0.012, 4, false);
+            k.cone(v3(x, 7.6, z), v3(x, slope(z) - 0.28, z), 0.012, 0.012, 4, false);
             bulb(k, v3(x, 7.6, z), 1.7);
         }
     }
@@ -952,6 +1054,10 @@ pub fn scaffold(k: &mut Kit, bays: usize, floors: usize) {
     }
     for f in 1..=floors {
         let y = h * f as f32;
+        steel(k, [0.45, 0.45, 0.42], 0.6);
+        for z in [0.14, 0.96] {
+            k.bar(v3(0.0, y - 0.067, z), v3(l, y - 0.067, z), 0.055, 0.074);
+        }
         for i in 0..bays * 2 {
             k.paint(Mat::Plank, tone([0.50, 0.42, 0.31], 0.7 + 0.5 * dice(i as i32, f as i32)));
             let x = i as f32 * b * 0.5;
@@ -987,12 +1093,15 @@ pub fn beacon(k: &mut Kit, low: f32) {
     k.lathe(v3(0.0, 8.06, 0.0), Vec3::Y, &[(1.15, 0.0), (1.85, 0.28), (1.85, 0.40), (0.0, 0.40)], 20);
     let r: Vec<Vec3> = (0..=10).map(|i| { let (s, c) = (TAU * i as f32 / 10.0).sin_cos(); v3(1.72 * c, 8.46, 1.72 * s) }).collect();
     k.rail(&r);
-    k.paint(Mat::Glass, [0.5, 0.6, 0.2]);
+    k.paint(Mat::Rubber, SHINE);
     k.lathe(v3(0.0, 8.46, 0.0), Vec3::Y, &[(0.82, 0.0), (0.82, 1.55)], 10);
+    steel(k, BLACK, 0.32);
+    for i in 0..10 {
+        let (s, c) = (i as f32 * TAU / 10.0).sin_cos();
+        k.bar(v3(0.82 * c, 8.46, 0.82 * s), v3(0.82 * c, 10.0, 0.82 * s), 0.065, 0.065);
+    }
     steel(k, [0.40, 0.11, 0.08], 0.55);
     k.lathe(v3(0.0, 10.0, 0.0), Vec3::Y, &[(0.0, 0.0), (1.02, 0.0), (0.98, 0.1), (0.35, 0.75), (0.16, 0.8), (0.16, 1.05), (0.0, 1.12)], 14);
-    k.paint(Mat::Rubber, SHINE);
-    k.lathe(v3(0.0, 8.8, 0.0), Vec3::Y, &[(0.0, 0.0), (0.30, 0.05), (0.34, 0.45), (0.30, 0.85), (0.0, 0.9)], 10);
     let q = k.at.transform_point3(v3(0.0, 9.2, 0.0));
     k.lamps.push((q, 6.0));
     // a door towards the land
