@@ -42,35 +42,40 @@ pub fn missed(real: f32, dt: f32) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
     Resume,
+    /// another place to start, see spawn.rs
+    Start,
     Options,
     Leave,
     Vote(usize),
 }
 
-pub const ROWS: [(Hit, &str); 3] = [(Hit::Resume, "RESUME  [ESC]"), (Hit::Options, "OPTIONS  [O]"), (Hit::Leave, "LEAVE  [Q]")];
+const ROWS: [(Hit, &str); 4] = [(Hit::Resume, "RESUME  [ESC]"), (Hit::Start, "PLACE TO START  [P]"), (Hit::Options, "OPTIONS  [O]"), (Hit::Leave, "LEAVE  [Q]")];
 
-/// Where everything is, for `votes` things to vote for.
+/// Where everything is, for `votes` things to vote for. `start`: this flight
+/// may begin anywhere.
 pub struct Place {
     pub top: f32,
-    pub rows: [Rect; 3],
+    pub rows: Vec<(Rect, Hit, &'static str)>,
     pub votes: Vec<Rect>,
 }
 
-pub fn place(sw: f32, sh: f32, votes: usize) -> Place {
+pub fn place(sw: f32, sh: f32, votes: usize, start: bool) -> Place {
     let (w, h, gap) = (260.0, 42.0, 10.0);
     let pw = (sw - 32.0).min(if votes > 3 { 900.0 } else { 620.0 });
     let pics: Vec<Rect> = (0..votes).map(|i| crate::maps::vote_rect(i, votes, (sw - pw) * 0.5, 0.0, pw)).collect();
     let vote_h = pics.first().map_or(0.0, |r| r.h + 62.0);
     let head = 92.0;
-    let top = ((sh - head - 3.0 * (h + gap) - vote_h) * 0.5).max(4.0);
-    let rows = std::array::from_fn(|i| Rect::new((sw - w) * 0.5, top + head + i as f32 * (h + gap), w, h));
-    let y = top + head + 3.0 * (h + gap) + 38.0;
+    let which = ROWS.into_iter().filter(|r| start || r.0 != Hit::Start);
+    let n = which.clone().count() as f32;
+    let top = ((sh - head - n * (h + gap) - vote_h) * 0.5).max(4.0);
+    let rows = which.enumerate().map(|(i, (hit, t))| (Rect::new((sw - w) * 0.5, top + head + i as f32 * (h + gap), w, h), hit, t)).collect();
+    let y = top + head + n * (h + gap) + 38.0;
     Place { top, rows, votes: pics.into_iter().map(|r| Rect { y, ..r }).collect() }
 }
 
 impl Place {
     pub fn at(&self, p: Vec2) -> Option<Hit> {
-        let row = self.rows.iter().position(|r| r.contains(p)).map(|i| ROWS[i].0);
+        let row = self.rows.iter().find(|r| r.0.contains(p)).map(|r| r.1);
         row.or_else(|| self.votes.iter().position(|r| r.contains(p)).map(Hit::Vote))
     }
 }
@@ -80,22 +85,22 @@ pub fn ballots(vote: &Option<serde_json::Value>) -> usize {
     vote.as_ref().and_then(|v| v["maps"].as_array()).map_or(0, Vec::len)
 }
 
-pub fn draw(vote: &Option<serde_json::Value>) {
+pub fn draw(vote: &Option<serde_json::Value>, start: bool) {
     let (sw, sh) = (screen_width(), screen_height());
     let mouse = Vec2::from(mouse_position());
     let mid = |t: &str, y: f32, size: f32, col: Color| {
         draw_text(t, (sw - measure_text(t, None, size as u16, 1.0).width) * 0.5, y, size, col);
     };
     draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.55));
-    let p = place(sw, sh, ballots(vote));
+    let p = place(sw, sh, ballots(vote), start);
     // (nothing of the flight between the words)
-    draw_rectangle((sw - 320.0) * 0.5, p.top - 2.0, 320.0, p.rows[2].bottom() - p.top + 12.0, Color::new(0.03, 0.04, 0.06, 0.82));
+    draw_rectangle((sw - 320.0) * 0.5, p.top - 2.0, 320.0, p.rows[p.rows.len() - 1].0.bottom() - p.top + 12.0, Color::new(0.03, 0.04, 0.06, 0.82));
     mid("PAUSE", p.top + 44.0, 56.0, WHITE);
     mid(GOES_ON, p.top + 74.0, 24.0, Color::new(1.0, 0.72, 0.25, 1.0));
     if p.votes.last().is_none_or(|r| r.bottom() + 50.0 < sh) {
         mid(SIZE, sh - 14.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.7));
     }
-    for (r, (_, t)) in p.rows.iter().zip(ROWS) {
+    for (r, _, t) in &p.rows {
         let blue = |a| Color::new(0.4, 0.9, 1.0, a);
         draw_rectangle(r.x, r.y, r.w, r.h, blue(if r.contains(mouse) { 0.34 } else { 0.18 }));
         draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, blue(0.9));
@@ -163,14 +168,16 @@ mod tests {
     #[test]
     fn everything_on_the_screen_can_be_seen_and_hit() {
         for (sw, sh) in [(1280.0, 720.0), (1920.0, 1080.0), (800.0, 480.0), (640.0, 480.0)] {
-            for n in [0, 3, 5] {
-                let p = place(sw, sh, n);
-                let all: Vec<Rect> = p.rows.iter().chain(&p.votes).copied().collect();
-                assert_eq!(all.len(), 3 + n);
+            for (n, start) in [0, 3, 5].into_iter().flat_map(|n| [(n, false), (n, true)]) {
+                let p = place(sw, sh, n, start);
+                let rows = 3 + start as usize;
+                assert_eq!(p.rows.iter().any(|r| r.1 == Hit::Start), start);
+                let all: Vec<Rect> = p.rows.iter().map(|r| r.0).chain(p.votes.iter().copied()).collect();
+                assert_eq!(all.len(), rows + n);
                 for (i, r) in all.iter().enumerate() {
                     assert!(r.x >= 0.0 && r.right() <= sw && r.y >= p.top + 80.0 && r.bottom() + 17.0 <= sh, "{sw}x{sh}, {n}: {r:?}");
                     let hit = p.at(r.center());
-                    assert_eq!(hit, Some(if i < 3 { ROWS[i].0 } else { Hit::Vote(i - 3) }));
+                    assert_eq!(hit, Some(if i < rows { p.rows[i].1 } else { Hit::Vote(i - rows) }));
                     assert!(all[..i].iter().all(|o| !o.overlaps(r)));
                 }
                 assert_eq!(p.at(vec2(1.0, 1.0)), None);

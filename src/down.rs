@@ -332,7 +332,7 @@ impl Drone {
 
     /// The way back to the start is open.
     pub fn may_go_back(&self) -> bool {
-        let pad = active_pad().0;
+        let pad = spawn::home().0;
         self.real && !is_wing(self.class) && self.down.on && self.crash_t <= 0.0 && !self.on_pad && !self.finished
             && (self.pos.x - pad.x).hypot(self.pos.z - pad.z) > AT_PAD
     }

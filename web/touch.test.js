@@ -83,3 +83,14 @@ test("the weight tag of a drone stands out", () => {
 test("UI SIZE is the size of the page's letters", () => {
     assert.deepEqual([undefined, 100, 140, 70, 200].map(t.page_font), ["", "", "22.4px", "11.2px", "25.6px"]);
 });
+
+test("the pause screen offers PLACE TO START where a flight may start anywhere", () => {
+    const all = fs.readFileSync(__dirname + "/touch.js", "utf8");
+    const pause = "({ " + all.slice(all.indexOf("    pause: p => {"), all.indexOf("    done: p =>")) + "}).pause";
+    const flat = e => Array.isArray(e) ? e.flatMap(flat) : [e];
+    const none = () => {};
+    const page = p => flat(vm.runInNewContext(pause, { h: (what, props, ...kids) => kids, key_btn: (t, key) => key, btn: none, touch_settings: none, pad_help: none, show_votes: none })(p));
+    assert.ok(page({ start: true }).includes("KeyP"));
+    assert.ok(page({ start: true, mp: true, live: true }).includes("KeyP"), "on a freestyle server too");
+    assert.ok(!page({ start: false }).includes("KeyP"));
+});

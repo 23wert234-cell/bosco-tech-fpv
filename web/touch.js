@@ -486,7 +486,7 @@ const SHEETS = {
         const votes = p.vote && h("div.votes");
         if (votes) show_votes(votes, p.vote);
         return h("div.sheet", null, h("h1", null, p.live ? "Pause" : "Paused"), p.live && h("p.goes_on", null, "THE GAME GOES ON"),
-            key_btn("Resume", "Escape", ".main"), !p.mp && key_btn("Restart", "KeyR"), key_btn("Options", "KeyO"),
+            key_btn("Resume", "Escape", ".main"), !p.mp && key_btn("Restart", "KeyR"), p.start && key_btn("Place to start", "KeyP"), key_btn("Options", "KeyO"),
             btn("Touch sticks", touch_settings), btn("Bluetooth controller", pad_help), key_btn(p.live ? "Leave" : "Quit to menu", "KeyQ"),
             votes && h("h2", null, p.vote.title || "Vote for the next map"), votes);
     },
