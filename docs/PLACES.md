@@ -496,6 +496,41 @@ over it. The ranch is no likeness of a certain one and carries no name or brand.
 - It took the place of an older map under the same number. Records and ghosts of the two
   are kept apart.
 
+## Drydock Bay
+
+![Drydock Bay](worlds/drydockbay.jpg)
+
+1 x 1 km of wooded shore on a great lake with a small old shipyard. **The yard does not
+stand there:** the ground is that of a stretch of low limestone shore on Lake Michigan in
+Wisconsin, without a building where the game puts it. The yard, the ship and the tug are
+no likeness of certain ones and carry no name, number or brand.
+
+- From data (USGS, public domain): relief (3DEP, 1 m), colour of the ground (NAIP,
+  0.6 m), trees where the picture shows wood; `tools/look_fetch_us.py`,
+  `tools/look_land.py`. Copernicus GLO-30 further off. The bed of the lake is made up.
+- Made up (`src/look/dock.rs`, `src/places/dock.rs`): a filled yard behind walls of sheet
+  piles; a drained dry dock with stepped sides, drains and a gate of steel; in it a
+  freighter cut in two for a longer middle, and that new piece on blocks on the quay; a
+  gantry crane on rails; a shed of steel frames and an old workshop of brick with its
+  machines; a slipway with a tug on its cradle; stores, plates, pipes and frames; a
+  breakwater of stones with a light at its end.
+- Ways through the ship: the gap between its halves, the hold and its open hatch, and a
+  cut from side to side framed in yellow. What one sees is what one hits (test
+  `ship_openings`).
+- What time did: rust in runs below welds and hawse, high-water marks and silt in the
+  dock, tar in the joints, oil by the machines, worn safety lines, weeds in seams.
+- Lamps on masts, on the crane, in the ship, the shed and the workshop light their
+  surroundings at night.
+- Simplified: nobody works there; crane and light stand still.
+- Courses: 16, through the ship (Split Hull, Keel Haul, Hatch Hopper), the new piece
+  (Through The Ring), shed and workshop (Plate Shop Tour, Shed Light, Brick And Iron),
+  below the crane (Under The Crane), out to the light (Out To The Light, Beacon Bound),
+  along the quay (Leeward Line, Caisson Hop), over the yard (Graveyard Shift, Riveter
+  Row, Tugboat Twist, Bow And Stern). The demo pilot flies them all in the test
+  `new_maps_can_be_flown`.
+- It took the place of an older map under the same number. Records and ghosts of the two
+  are kept apart.
+
 ## OderTwins: Vogelsang power station, Germany
 
 ![OderTwins](worlds/odertwins.jpg)
@@ -781,9 +816,9 @@ credits below their earlier names; typed in, every name of a map finds it.
 | BD TOPO, IGN | houses and waters of Paris; houses, streets, bridges and rails of San Carlo | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | BD ORTHO, IGN | colour of the ground of San Carlo and Forges | Licence Ouverte / Etalab 2.0 | IGN – BD ORTHO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
-| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley, Alpine Ride, Stadium, San Carlo, Desert Lost Temple, Winter Mood, Forges, CementFactory, MegaBando, IronMine, Lantern Lake and Dust Creek | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
-| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees, poles and the corner shop of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs; relief of Desert Lost Temple, CementFactory, MegaBando, IronMine, Lantern Lake and Dust Creek | public domain | Data courtesy of the U.S. Geological Survey |
-| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs; colour of the ground of Desert Lost Temple, CementFactory, MegaBando, IronMine, Lantern Lake and Dust Creek, trees of the latter five | public domain | Data courtesy of the U.S. Geological Survey; USDA |
+| Copernicus GLO-30 | country around the maps (but not Paris, Santa Monica and Palos Verdes Cliffs), relief of Petra, mountains of Quarry Valley, Alpine Ride, Stadium, San Carlo, Desert Lost Temple, Winter Mood, Forges, CementFactory, MegaBando, IronMine, Lantern Lake, Dust Creek and Drydock Bay | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see below |
+| 3D Elevation Program (ground and laser scan), U.S. Geological Survey | relief, heights, trees, poles and the corner shop of Bosco Tech; relief, buildings and trees of Santa Monica and Palos Verdes Cliffs; relief of Desert Lost Temple, CementFactory, MegaBando, IronMine, Lantern Lake, Dust Creek and Drydock Bay | public domain | Data courtesy of the U.S. Geological Survey |
+| NAIP aerial photo, U.S. Geological Survey / USDA | only looked at: ground cover, lines and colours of Bosco Tech; measured: ground cover, streets and colours of Santa Monica and Palos Verdes Cliffs; colour of the ground of Desert Lost Temple, CementFactory, MegaBando, IronMine, Lantern Lake, Dust Creek and Drydock Bay, trees of the latter six | public domain | Data courtesy of the U.S. Geological Survey; USDA |
 | TIGER/Line, U.S. Census Bureau | course of the streets of Santa Monica and Palos Verdes Cliffs | public domain | U.S. Census Bureau, TIGER/Line |
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 

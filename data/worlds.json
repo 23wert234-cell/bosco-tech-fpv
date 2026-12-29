@@ -350,18 +350,18 @@
    "Spots_DD_PlateShop"
   ],
   "challenge_targets": {
-   "KeelHaul": 60,
-   "HatchHopper": 60,
-   "ThroughTheRing": 60,
-   "ShedLight": 60,
-   "BrickAndIron": 60,
-   "UnderTheCrane": 60,
-   "BeaconBound": 60,
-   "LeewardLine": 60,
-   "RiveterRow": 60,
-   "TugboatTwist": 60,
-   "BowAndStern": 60,
-   "CaissonHop": 60
+   "KeelHaul": 68,
+   "HatchHopper": 65.5,
+   "ThroughTheRing": 46,
+   "ShedLight": 39.5,
+   "BrickAndIron": 66,
+   "UnderTheCrane": 66,
+   "BeaconBound": 69.5,
+   "LeewardLine": 50.5,
+   "RiveterRow": 33,
+   "TugboatTwist": 53.5,
+   "BowAndStern": 54,
+   "CaissonHop": 48
   }
  },
  {

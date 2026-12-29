@@ -402,15 +402,25 @@ Path | Status | Evidence and use
 `data/places/Petra.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
 `data/places/Petra.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/Petra_far.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
+`data/places/DryDock.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock.json` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch.json` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock.sky` | own, worked out from the map | places/; tools/look_light.py
 `data/places/PrairieRanch.sky` | own, worked out from the map | places/; tools/look_light.py
+`data/places/DryDock_far.hgt` | free licence: Copernicus DEM | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch_far.hgt` | free licence: Copernicus DEM | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock_land.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch_land.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock_land.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch_land.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock_light.jpg` | own, worked out from the map | places/; tools/look_light.py
 `data/places/PrairieRanch_light.jpg` | own, worked out from the map | places/; tools/look_light.py
+`data/places/DryDock_wide.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch_wide.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock_wide.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch_wide.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/Quarry_look.hgt` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
 `data/places/Quarry_look.jpg` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
