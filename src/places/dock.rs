@@ -122,7 +122,8 @@ fn dig(p: Vec2) -> f32 {
         return 0.0;
     }
     let calm = smooth(0.3, 3.5, built(q)) * smooth(-1.6, -4.0, fill(q)) * smooth(1.0, 3.0, (q.y.abs() - RAILS).abs());
-    0.07 * smooth(1.5, 0.3, pool(q)) + calm * smooth(1.0, 2.2, pool(q)) * (0.10 * n2(q, 11.0, 24.0) + 0.05 * n2(q, 3.1, 25.0)) * if paved(q) < 0.0 { 0.35 } else { 1.0 }
+    let wet = pool(q);
+    0.045 * smooth(1.55, 1.05, wet) + calm * smooth(1.35, 2.2, wet) * (0.10 * n2(q, 11.0, 24.0) + 0.05 * n2(q, 3.1, 25.0)) * if paved(q) < 0.0 { 0.35 } else { 1.0 }
 }
 
 fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -240,7 +241,7 @@ const MASTS: [(f32, f32, f32); 7] = [(-28.0, -23.6, 1.0), (36.0, -23.6, 1.0), (-
 
 /// Gear in the yard: what, u, w, turn.
 const GEAR: [(usize, f32, f32, f32); 30] = [
-    (0, 20.0, 27.5, 0.0), (0, 27.5, 27.8, 0.06), (0, 21.0, 31.6, 1.62), (6, 28.5, 32.0, 1.5), (7, -10.0, 27.0, 0.2), (7, -2.0, 27.2, 0.1),
+    (0, 20.0, 27.5, 0.0), (0, 27.5, 27.8, 0.06), (0, 21.0, 32.4, 1.62), (6, 28.5, 32.0, 1.5), (7, -10.0, 27.0, 0.2), (7, -2.0, 27.2, 0.1),
     (1, -21.0, 29.5, 1.6), (1, -21.5, 33.8, 1.55), (2, -36.0, 26.0, 0.5), (2, -33.2, 27.0, 1.2), (2, -35.0, 29.0, 2.1), (3, 46.0, -27.0, 0.6),
     (4, -44.5, 36.5, 0.2), (5, 17.0, 50.5, 0.1), (5, -5.0, 34.0, 2.9), (4, 16.5, 36.0, 1.4), (0, -30.0, -44.0, 0.1), (0, -22.0, -43.5, 0.0),
     (6, -13.0, -44.0, 1.4), (1, -4.0, -36.5, 1.5), (0, 8.0, -28.5, 1.6), (6, 2.0, -28.0, 0.1), (3, -14.0, -28.5, 2.0), (2, 14.5, -29.0, 0.3),
@@ -325,23 +326,22 @@ pub(super) fn make() -> (Vec<f32>, Scene) {
             }
             6 => {
                 // walls of the filled ground: to the lake, north, south
-                let low = -6.4;
                 for (i, (u, w, l, yaw)) in [
                     (FILL[1], FILL[3], FILL[3] - 17.4, FRAC_PI_2),
                     (FILL[1], -17.4, -17.4 - SLIP.1 - 5.4, FRAC_PI_2),
                     (FILL[1], SLIP.1 - 5.4, SLIP.1 - 5.4 - FILL[2], FRAC_PI_2),
-                    (FILL[1], FILL[2], FILL[1] + 96.0, PI),
-                    (-96.0, FILL[3], FILL[1] + 96.0, 0.0),
+                    (FILL[1], FILL[2], FILL[1] + 91.0, PI),
+                    (-91.0, FILL[3], FILL[1] + 91.0, 0.0),
                 ].into_iter().enumerate() {
                     k.thing(format!("quay {i}"), Kind::Stands, &["quay", "dock", "slip"]);
                     k.place(v(u, w, 0.0), yaw);
-                    r::piling(&mut k, l, low, TOP, 1000 * i as i32);
+                    r::piling(&mut k, l, &g, TOP, i as i32);
                 }
                 k.thing("slip", Kind::Stands, &["quay"]);
                 k.place(v(SLIP.0, SLIP.1, 0.0), 0.0);
                 r::slip(&mut k, 62.0, (slope(SLIP.0), slope(SLIP.0 + 62.0)), 4.5, TOP, 48.0);
                 k.thing("tug", Kind::Held, &["slip"]);
-                k.at = Affine3A::from_translation(v(SLIP.0 + 20.0, SLIP.1, slope(SLIP.0 + 20.0) + 0.13)) * Affine3A::from_rotation_z(-0.0775);
+                k.at = Affine3A::from_translation(v(SLIP.0 + 20.0, SLIP.1, slope(SLIP.0 + 20.0) + 0.14)) * Affine3A::from_rotation_z(-0.0775f32.atan());
                 k.foot = TOP - 1.5;
                 r::tug(&mut k);
                 k.thing("pontoon", Kind::Floats, &[]);
@@ -429,7 +429,7 @@ fn breakwater(k: &mut Kit, g: &Ground) {
             }
             k.paint(crate::look::kit::Mat::Concrete, iron::tone([0.50, 0.485, 0.455], 0.85 + 0.25 * q(1)));
             let (a, b) = (l * j as f32 / n as f32, l * (j + 1) as f32 / n as f32);
-            k.block(v3(a + 0.02, 0.1, -1.3), v3(b - 0.02 - if i < 3 && j == n - 1 { 0.5 } else { 0.0 }, 1.30 + 0.07 * q(2), 1.3), 0.05);
+            k.block(v3(a + 0.02, 0.1, -1.3), v3(b - 0.02 - if i < 3 && j == n - 1 { 0.75 } else { 0.0 }, 1.30 + 0.07 * q(2), 1.3), 0.05);
         }
     }
     let ends: Vec<f32> = line.windows(2).map(|w| w[0].distance(w[1])).collect();
@@ -621,13 +621,57 @@ pub fn probes() -> (Vec<(Vec3, Vec3)>, Vec<Vec3>) {
     let open = vec![
         // along the fore hold, across the aft one, the new piece, shed, hall, below the crane
         (v(10.0, 0.0, 0.4), v(-16.0, 0.0, 0.4)),
-        (v(30.5, 12.0, 1.2), v(30.5, -12.0, 1.2)),
+        (v(30.5, 12.0, 1.8), v(30.5, -12.0, 1.8)),
         (v(16.0, 0.0, 0.4), v(39.0, 0.0, 0.4)),
         (v(20.0, RING.1, TOP + 5.0), v(-8.0, RING.1, TOP + 5.0)),
         (v(-46.0, SHED.1, TOP + 3.0), v(-94.0, SHED.1, TOP + 3.0)),
         (v(-50.0, HALL.1, TOP + 2.8), v(-94.0, HALL.1, TOP + 2.8)),
         (v(CRANE, 26.0, TOP + 5.0), v(CRANE, 12.0, TOP + 5.0)),
         (v(-9.0, 0.0, 1.0), v(-9.0, 0.0, 12.0)),
+        // Down alongside the ship, below the timber shores, then across the dry floor.
+        (v(-23.0, 9.3, -3.8), v(44.0, 9.3, -3.8)),
+        (v(-23.0, -9.3, -3.8), v(44.0, -9.3, -3.8)),
+        (v(CRANE, -10.0, -3.8), v(CRANE, 10.0, -3.8)),
+        (v(PAD.0, PAD.1, TOP + 0.9), v(START.0, START.1, TOP + 3.0)),
     ];
-    (open, vec![v(-25.0, 0.0, 0.0), v(47.0, 0.0, 1.0), v(-20.0, 26.0, TOP - 3.0)])
+    (open, vec![v(-25.0, 0.0, 0.0), v(47.0, 0.0, 1.0), v(-20.0, 26.0, TOP - 3.0),
+        v(25.0, 6.95, 1.3), v(36.0, -6.95, 1.3), v(-8.0, 5.0, r::DECK - 0.05),
+        v(CRANE, 0.0, r::FLOOR - 0.2), v(r::GATE + 1.6, 2.0, -1.0)])
+}
+
+/// Sweep through each cut and just outside it. The lake must stop at the caisson.
+#[test]
+fn ship_openings() {
+    let (_, _, marks, _, _) = enter(NAME);
+    let lake = water_rects(&marks);
+    assert_eq!(lake.len(), 3);
+    assert!(crate::water_surface(&lake, v(r::GATE - 0.1, 0.0, r::FLOOR)).is_none());
+    assert_eq!(crate::water_surface(&lake, v(r::GATE + 4.0, 0.0, -0.1)), Some(0.0));
+    let (open, shut) = probes();
+    for (a, b) in open {
+        assert!(solid::stop_at(a, b).is_none(), "{a} to {b}");
+        let n = (a.distance(b) * 4.0).ceil() as usize;
+        for i in 0..=n {
+            let p = a.lerp(b, i as f32 / n as f32);
+            assert!(!solid::is_solid(p) && solid::push_out(p, 0.6).is_none(), "blocked at {p}");
+        }
+    }
+    for p in shut {
+        assert!(solid::is_solid(p), "hole at {p}");
+    }
+    for z in [-1.0, 1.0] {
+        for x in [25.5, 26.5, 30.5, 34.5, 35.5] {
+            for y in [-2.0, 0.5, 3.0] {
+                let hit = solid::stop_at(v(x, z * 9.0, y), v(x, 0.0, y));
+                assert_eq!(hit.is_none(), x > 26.0 && x < 35.0, "door {x}, {y}, {z}");
+            }
+        }
+        for x in [-15.5, -14.5, -9.0, -3.5, -2.5] {
+            for w in [3.8, 4.6] {
+                let hit = solid::stop_at(v(x, z * w, 6.0), v(x, z * w, 1.0));
+                assert_eq!(hit.is_none(), x > -15.0 && x < -3.0 && w < 4.2, "hatch {x}, {z}, {w}");
+            }
+        }
+    }
+    leave();
 }

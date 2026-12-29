@@ -75,7 +75,9 @@ pub fn lights(k: &mut Kit, h: f32) {
     });
     k.block(v3(-0.5, h + 0.30, -1.5), v3(0.5, h + 0.38, 1.5), 0.0);
     for i in 0..4 {
-        k.within(by(0.35, h + 0.75, -1.14 + 0.76 * i as f32) * Affine3A::from_rotation_z(-0.62), |k| {
+        let z = -1.14 + 0.76 * i as f32;
+        k.bar(v3(0.25, h + 0.38, z), v3(0.25, h + 0.75, z), 0.08, 0.08);
+        k.within(by(0.35, h + 0.75, z) * Affine3A::from_rotation_z(-0.62), |k| {
             steel(k, [0.22, 0.23, 0.24], 0.5);
             k.block(v3(-0.14, -0.26, -0.30), v3(0.08, 0.26, 0.30), 0.02);
             k.paint(Mat::Rubber, SHINE);
@@ -145,7 +147,8 @@ pub fn dock(k: &mut Kit) {
         // steps of steel down to the floor
         let z = s * 9.7;
         k.stairs(v3(HEAD + 9.4 + i as f32, FLOOR, z), v3(HEAD - 2.0 + i as f32, TOP + 0.10, z), 0.95);
-        k.rail(&[v3(HEAD - 2.2, TOP + 0.05, s * 9.0), v3(HEAD - 2.2, TOP + 0.05, s * 4.0)]);
+        k.deck(v3(HEAD - 2.55, TOP + 0.1, z - 0.6), v3(HEAD - 2.0 + i as f32, 0.0, z + 0.6));
+        k.rail(&[v3(HEAD - 2.65, TOP + 0.05, s * 9.0), v3(HEAD - 2.65, TOP + 0.05, s * 4.0)]);
     }
     // the gate: a box of steel with ribs, water marks and a way over it
     let z = HALF + 0.98;
@@ -163,15 +166,15 @@ pub fn dock(k: &mut Kit) {
     for y in [-3.6f32, -1.6, 0.6] {
         k.bar(v3(GATE + 0.58, y, -z), v3(GATE + 0.58, y, z), 0.2, 0.12);
     }
-    k.deck(v3(GATE + 0.8, TOP + 0.42, -z + 0.1), v3(GATE + 2.85, 0.0, z - 0.1));
+    k.deck(v3(GATE + 0.8, TOP + 0.36, -z + 0.1), v3(GATE + 2.85, 0.0, z - 0.1));
     for x in [GATE + 0.85, GATE + 2.8] {
-        k.rail(&[v3(x, TOP + 0.42, -z + 0.2), v3(x, TOP + 0.42, z - 0.2)]);
+        k.rail(&[v3(x, TOP + 0.36, -z + 0.2), v3(x, TOP + 0.36, z - 0.2)]);
     }
     // green slime runs along the foot
     k.fine(1, |k| for i in 0..60 {
         let d = |c: i32| dice(i, 500 + c);
-        let s = if d(1) < 0.5 { -1.0 } else { 1.0 };
-        let (x, l) = (mix(HEAD + 1.0, GATE - 4.0, d(2)), 0.5 + 2.5 * d(3));
+        let s = if i % 2 == 0 { -1.0 } else { 1.0 };
+        let (x, l) = (HEAD + 3.1 * (i / 2) as f32 + 0.3 * d(2), 0.5 + 2.2 * d(3));
         k.paint(Mat::Concrete, tone([0.24, 0.25, 0.17], 0.7 + 0.5 * d(4)));
         k.block(v3(x, FLOOR - 0.01, s * (HALF - 0.75) - 0.12), v3(x + l, FLOOR + 0.012, s * (HALF - 0.75) + 0.12), 0.0);
     });
@@ -250,7 +253,7 @@ pub fn hold(k: &mut Kit, x0: f32, x1: f32, c: &Cut) {
                 k.block(v3(a - 0.12, DECK, s * (HATCH + 0.06) - 0.06), v3(b + 0.12, DECK + 0.62, s * (HATCH + 0.06) + 0.06), 0.01);
             }
             for e in [a - 0.06, b + 0.06] {
-                k.block(v3(e - 0.06, DECK - 0.35, -HATCH), v3(e + 0.06, DECK + 0.62, HATCH), 0.01);
+                k.block(v3(e - 0.06, DECK, -HATCH), v3(e + 0.06, DECK + 0.62, HATCH), 0.01);
             }
         } else {
             k.block(v3(a, DECK - 0.1, -BEAM), v3(b, DECK, BEAM), 0.0);
@@ -278,7 +281,7 @@ pub fn hold(k: &mut Kit, x0: f32, x1: f32, c: &Cut) {
             let mut run = x0 + 0.2;
             for d in c.doors.iter().map(|d| (d.0, d.1)).chain([(x1 - 0.2, x1)]) {
                 steel(k, inside((y * 4.0) as i32), 0.8);
-                k.block(v3(run, y - 0.04, s * (BEAM - 0.2) - 0.09), v3(d.0, y + 0.04, s * (BEAM - 0.2) + 0.09), 0.0);
+                k.block(v3(run, y - 0.04, s * (BEAM - 0.2) - 0.10), v3(d.0, y + 0.04, s * (BEAM - 0.2) + 0.10), 0.0);
                 run = d.1;
             }
         }
@@ -355,7 +358,7 @@ pub fn bow(k: &mut Kit, x0: f32, x1: f32) {
     let r = rings(x0, x1, 11, true);
     shell(k, &r, false, 700);
     steel(k, [0.34, 0.27, 0.22], 0.8);
-    k.block(v3(x0 + 0.02, HOLD + 0.02, -BEAM + 0.11), v3(x0 + 0.10, DECK - 0.1, BEAM - 0.11), 0.0);
+    k.block(v3(x0, HOLD + 0.02, -BEAM + 0.11), v3(x0 + 0.055, DECK - 0.1, BEAM - 0.11), 0.0);
     // bulwark
     for s in [-1.0f32, 1.0] {
         for (i, w) in r.windows(2).enumerate() {
@@ -407,7 +410,7 @@ pub fn stern(k: &mut Kit, x0: f32, x1: f32) {
     k.wear = 0.55;
     shell(k, &rings(x0, x1, 9, false), true, 760);
     steel(k, [0.34, 0.27, 0.22], 0.8);
-    k.block(v3(x0 - 0.10, HOLD + 0.02, -BEAM + 0.11), v3(x0 - 0.02, DECK - 0.1, BEAM - 0.11), 0.0);
+    k.block(v3(x0 - 0.055, HOLD + 0.02, -BEAM + 0.11), v3(x0, DECK - 0.1, BEAM - 0.11), 0.0);
     // screw and rudder below the counter
     let e = mix(x0, x1, 0.80);
     steel(k, tone(RUST, 0.9), 0.85);
@@ -524,7 +527,10 @@ pub fn gantry(k: &mut Kit, w: f32, h: f32) {
             k.bar(v3(-3.6, h * 0.53, z), v3(2.1, h - 0.4, z), 0.16, 0.16);
             k.bar(v3(3.6, h * 0.53, z), v3(-2.1, h - 0.4, z), 0.16, 0.161);
         });
-        k.ladder(v3(-4.4, 2.1, z + 0.6), h - 3.0);
+        k.ladder(v3(-2.8, 2.1, z + 0.6), h - 3.0);
+        for y in [1.95, h * 0.52, h + 0.12] {
+            k.bar(v3(if y > h { -2.2 } else { -2.8 }, y, z), v3(-2.8, y, z + 0.6), 0.12, 0.1);
+        }
         let q = k.at.transform_point3(v3(0.0, 4.0, z * 0.9));
         k.lamps.push((q, 2.2));
     }
@@ -553,6 +559,11 @@ pub fn gantry(k: &mut Kit, w: f32, h: f32) {
     // the crab, its ropes and the block
     let z = 6.0;
     steel(k, [0.28, 0.34, 0.33], 0.6);
+    for x in [-1.9, 1.9] {
+        for dz in [-1.4, 1.4] {
+            k.tube(v3(x - 0.12, h + 1.98, z + dz), v3(x + 0.12, h + 1.98, z + dz), 0.16, 12);
+        }
+    }
     k.block(v3(-2.3, h + 1.9, z - 1.8), v3(2.3, h + 2.2, z + 1.8), 0.03);
     k.block(v3(-1.5, h + 2.2, z - 1.4), v3(1.5, h + 4.0, z + 1.2), 0.05);
     k.tube(v3(-1.7, h + 2.7, z + 1.5), v3(1.7, h + 2.7, z + 1.5), 0.36, 14);
@@ -590,7 +601,13 @@ pub fn runway(k: &mut Kit, x0: f32, x1: f32) {
 }
 
 /// Wall of sheet piles along x that looks to z, its cap at `top`.
-pub fn piling(k: &mut Kit, l: f32, low: f32, top: f32, seed: i32) {
+pub fn piling(k: &mut Kit, l: f32, g: &super::Ground, top: f32, side: i32) {
+    let seed = 1000 * side;
+    let at = k.at;
+    let bed = |x, z| {
+        let p = at.transform_point3(v3(x, 0.0, z));
+        g.at(p.x, p.z) - 0.08
+    };
     let n = (l / 1.2).round() as i32;
     let e = l / n as f32;
     for i in 0..n {
@@ -599,9 +616,10 @@ pub fn piling(k: &mut Kit, l: f32, low: f32, top: f32, seed: i32) {
         let t = 0.75 + 0.4 * dice(seed + i, 31);
         for w in p.windows(2) {
             // dark where the waves reach
-            for (y0, y1, c) in [(low, 0.5, tone([0.20, 0.17, 0.13], t)), (0.5, top - 0.6, tone(RUST, t))] {
+            let [a, b] = [w[0], w[1]].map(|(x, z)| bed(x, z).min(0.49));
+            for (lo, hi, y1, c) in [(a, b, 0.5, tone([0.20, 0.17, 0.13], t)), (0.5, 0.5, top - 0.6, tone(RUST, t))] {
                 steel(k, c, 0.85);
-                k.quad([v3(w[0].0, y0, w[0].1), v3(w[1].0, y0, w[1].1), v3(w[1].0, y1, w[1].1), v3(w[0].0, y1, w[0].1)]);
+                k.quad([v3(w[0].0, lo, w[0].1), v3(w[1].0, hi, w[1].1), v3(w[1].0, y1, w[1].1), v3(w[0].0, y1, w[0].1)]);
             }
         }
     }
@@ -609,14 +627,16 @@ pub fn piling(k: &mut Kit, l: f32, low: f32, top: f32, seed: i32) {
     let from = k.v.len();
     for i in 0..m {
         k.paint(Mat::Concrete, tone(CEMENT, 0.88 + 0.24 * dice(seed + i, 32)));
-        k.block(v3(l * i as f32 / m as f32, top - 0.62, -1.3), v3(l * (i + 1) as f32 / m as f32, top + 0.06, 0.16), 0.03);
+        let a = if i == 0 && side == 3 { 1.3 } else { l * i as f32 / m as f32 };
+        let b = if i == m - 1 && side == 4 { l - 1.3 } else { l * (i + 1) as f32 / m as f32 };
+        k.block(v3(a, top - 0.62, -1.3), v3(b, top + 0.06, 0.16), 0.03);
     }
     k.weather(from, Mat::Concrete, top - 0.7, top + 0.1);
     // fenders of old timber, bollards
     for i in 0..(l / 8.0) as i32 {
         let x = 4.0 + 8.0 * i as f32;
         k.paint(Mat::Wood, tone([0.30, 0.25, 0.20], 0.7 + 0.5 * dice(seed + i, 33)));
-        k.block(v3(x - 0.16, -1.6, 0.17), v3(x + 0.16, top - 0.05 + 0.2 * dice(seed + i, 34), 0.47), 0.02);
+        k.block(v3(x - 0.16, bed(x, 0.3).max(-1.6), 0.15), v3(x + 0.16, top - 0.05 + 0.2 * dice(seed + i, 34), 0.47), 0.02);
         if i % 2 == 0 {
             steel(k, [0.16, 0.16, 0.16], 0.55);
             k.lathe(v3(x + 3.0, top + 0.05, -0.6), Vec3::Y, &[(0.36, 0.0), (0.36, 0.05), (0.19, 0.08), (0.19, 0.42), (0.30, 0.50), (0.28, 0.58), (0.0, 0.62)], 12);
@@ -656,7 +676,7 @@ pub fn tug(k: &mut Kit) {
     for s in [-1.0f32, 1.0] {
         k.girder(v3(-5.6, 0.62, s * 1.7), v3(5.6, 0.62, s * 1.7), 0.24, 0.34);
         for x in [-4.6f32, 0.0, 4.6] {
-            k.tube(v3(x, 0.30, s * 1.7 - 0.09), v3(x, 0.30, s * 1.7 + 0.09), 0.26, 12);
+            k.tube(v3(x, 0.25, s * 1.7 - 0.09), v3(x, 0.25, s * 1.7 + 0.09), 0.26, 12);
             k.bar(v3(x, 0.75, s * 1.7), v3(x, 2.3, s * 2.35), 0.16, 0.16);
         }
     }
@@ -725,7 +745,7 @@ pub fn shed(k: &mut Kit, low: f32) {
         let x = x(i).clamp(-l + 0.2, l - 0.2);
         for s in [-1.0f32, 1.0] {
             k.paint(Mat::Concrete, CEMENT);
-            k.block(v3(x - 0.45, low, s * w - 0.45), v3(x + 0.45, 0.25, s * w + 0.45), 0.03);
+            k.block(v3(x - 0.45, low + 0.05, s * w - 0.22), v3(x + 0.45, 0.25, s * w + 0.22), 0.03);
             steel(k, [0.30, 0.36, 0.33], 0.66);
             k.girder(v3(x, 0.25, s * w), v3(x, e - 0.05, s * w), 0.24, 0.42);
             k.girder(v3(x, e - 0.28, s * (w + 0.1)), v3(x, r - 0.28, 0.0), 0.20, 0.40);
@@ -751,7 +771,7 @@ pub fn shed(k: &mut Kit, low: f32) {
     for o in [-0.8f32, 0.8] {
         k.bar(v3(9.0 + o, 7.95, -w + 0.4), v3(9.0 + o, 7.95, w - 0.4), 0.3, 0.6);
     }
-    k.block(v3(8.0, 8.27, -5.6), v3(10.0, 8.9, -4.0), 0.04);
+    k.block(v3(8.0, 8.25, -5.6), v3(10.0, 8.9, -4.0), 0.04);
     // sheets: walls and roof in panels
     let p = |a: Vec3, b: Vec3, up: Vec3, n: Vec3, k: &mut Kit| {
         let (q, t) = ([a, b, b + up, a + up], n * 0.03);
@@ -822,7 +842,7 @@ pub fn gear(k: &mut Kit, what: usize, seed: i32) {
                 let q = |c: i32| dice(seed * 13 + i, c);
                 steel(k, tone(if q(1) < 0.4 { PRIMER } else { RUST }, 0.75 + 0.5 * q(2)), 0.8);
                 let (x, z) = (0.25 * (q(3) - 0.5), 0.16 * (q(4) - 0.5));
-                k.block(v3(x - 2.9, 0.12 + 0.05 * i as f32, z - 1.2), v3(x + 2.9, 0.162 + 0.05 * i as f32, z + 1.2), 0.004);
+                k.block(v3(x - 2.9, 0.12 + 0.05 * i as f32, z - 1.2), v3(x + 2.9, 0.17 + 0.05 * i as f32, z + 1.2), 0.004);
             }
         }
         // pipes in a rack

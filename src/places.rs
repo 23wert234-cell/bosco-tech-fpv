@@ -4262,7 +4262,7 @@ mod tests {
             }
             let (_, t, marks, pad, yaw) = enter(w);
             set_active_pad(pad, yaw);
-            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE || w == COVE || w == WADI || w == FORGE { 1 } else if w == LODE { 2 } else if w == KARST { 3 } else if w == RANCH || w == DOCK { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
+            assert_eq!(marks.len(), if w == ETRETAT || w == PARIS || w == PALOS_VERDES || w == ALPINE || w == COVE || w == WADI || w == FORGE { 1 } else if w == LODE { 2 } else if w == KARST || w == DOCK { 3 } else if w == RANCH { 1 } else if w == RUDERSDORF { 3 } else if w == ODER { 8 } else if w == ARENA { 9 } else { 0 });
             assert_eq!(water_rects(&marks).len(), marks.len(), "{w}: too little blue to count as water");
             assert!(t.h.iter().all(|h| h.is_finite()));
             let p = ACTIVE.with(|a| a.borrow().clone()).unwrap();
