@@ -139,6 +139,20 @@ impl Air {
         (self.ring, self.dirty, self.tilt) = (0.0, 0.0, Vec3::ZERO);
     }
 
+    /// How many roofs a quad at `p` could touch within `near` below it.
+    pub fn roofs(&self, p: Vec3, near: f32) -> usize {
+        self.boxes[..self.n].iter().filter(|(c, h)| {
+            let d = (p - *c).abs();
+            d.x < h.x + near && d.z < h.z + near && (-near..near).contains(&(p.y - c.y - h.y))
+        }).count()
+    }
+
+    /// Top of the highest roof under a point, or at most `step` above it.
+    pub fn roof(&self, p: Vec3, step: f32) -> Option<f32> {
+        let under = |&&(c, h): &&(Vec3, Vec3)| (p.x - c.x).abs() < h.x && (p.z - c.z).abs() < h.z && c.y + h.y < p.y + step;
+        self.boxes[..self.n].iter().filter(under).map(|(c, h)| c.y + h.y).max_by(f32::total_cmp)
+    }
+
     /// Call `f` with the height of `hub` over everything below a propeller of
     /// radius `r` and the share of it that is over that.
     fn below(&self, terr: &Terrain, hub: Vec3, r: f32, mut f: impl FnMut(f32, f32)) {

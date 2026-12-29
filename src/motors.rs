@@ -32,12 +32,17 @@ const AIRMODE_FROM: f32 = 0.2;
 /// Where it stands: from the middle to the edge it tips over, and the height
 /// of its weight above that, at size 1.
 const FEET: f32 = 0.07;
-const WEIGHT_H: f32 = 0.035;
+pub const WEIGHT_H: f32 = 0.035;
 /// lies flat within this (rad)
 const FLAT: f32 = 0.035;
 const GRIP: f32 = 0.5;
 /// lying further over than this (cosine), the motors run backwards and flip it
-const OVER: f32 = 0.35;
+pub const OVER: f32 = 0.35;
+/// rad/s
+const WHIRL: f32 = 30.0;
+/// No somersault is faster than ten turns a second (flips in flight stay far
+/// below): so 30 poses a second show the others and the server which way it turns.
+const TUMBLE: f32 = 60.0;
 const TURTLE_RATE: f32 = 5.0;
 
 const IDLE: f32 = RPM_IDLE / RPM_FULL;
@@ -59,6 +64,8 @@ pub struct Motors {
     /// what it stands or lies on (normal), the ground and anything else
     pub ground: Option<Vec3>,
     pub roof: Option<Vec3>,
+    /// it stands on its feet, which do the rest (feet.rs)
+    pub feet: bool,
     /// the motors run backwards to flip it over
     pub turtle: bool,
     /// a blow was heard just now: seconds until the next one is
@@ -210,13 +217,24 @@ impl Drone {
         // Euler: a body that isn't a ball swings its other axes along
         let k = GYRATION * GYRATION;
         acc -= self.spin.cross(k * self.spin) / k;
+        let had = (k * self.spin).dot(self.spin);
         self.spin += acc * dt;
+        // Steps this long give a wreck that whirls faster than any pilot turns
+        // energy it hasn't got, more each time, without end.
+        let has = (k * self.spin).dot(self.spin);
+        if self.spin.length_squared() > WHIRL * WHIRL && has > had {
+            self.spin *= (had / has).sqrt();
+        }
+        // (rocking down onto the feet may be quicker, that is over at once)
+        if !self.is_upright() && self.spin.length_squared() > TUMBLE * TUMBLE {
+            self.spin = self.spin.normalize() * TUMBLE;
+        }
         self.spin *= (air_drag(self.rpm / RPM_FULL) * -dt).exp();
 
         let up = self.rot * Vec3::Y;
         if let Some(n) = self.mot.ground.or(self.mot.roof) {
             let weight = G * n.y - thrust * up.dot(n);
-            if weight > 0.0 {
+            if weight > 0.0 && !(self.mot.feet && self.is_upright()) {
                 self.stand(dt, n, weight, spec);
             }
         }

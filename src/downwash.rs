@@ -59,6 +59,12 @@ pub struct Scene<'a> {
 }
 
 impl Scene<'_> {
+    /// What an aircraft would land on, if that is close.
+    pub fn soil(&self, p: Vec3) -> Option<feet::Soil> {
+        let (y, kind, _) = (p.y - self.terr.floor(p) < 2.0 || self.boxes.iter().any(|(c, h)| (0.0..2.0).contains(&(p.y - c.y - h.y)))).then(|| self.below(p))?;
+        (p.y - y < 2.0).then(|| feet::Soil::of(kind))
+    }
+
     /// Height and kind of what is below a point. Roofs and water are level.
     fn below(&self, p: Vec3) -> (f32, Ground, bool) {
         let floor = self.terr.floor(p);
