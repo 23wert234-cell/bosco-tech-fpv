@@ -1280,7 +1280,7 @@ impl Host {
         // dev hook: what they cost
         self.cost = (self.cost.0 + crate::net::clock() - begin, self.cost.1 + 1);
         if self.cost.1 == 600 {
-            if std::env::var("TRYP_BOTLOG").is_ok() {
+            if crate::hook::var("BOSCO_BOTLOG").is_ok() {
                 eprintln!("bots: {} flown, {:.0} us a frame", self.bots.len(), self.cost.0 / 600.0 * 1e6);
             }
             self.cost = (0.0, 0);

@@ -453,7 +453,7 @@ impl Shelf {
         self.fly(m, Purpose::Edit);
     }
 
-    /// Straight into a file, for tests (`TRYP_MAP=file`, with `TRYP_EDIT` to edit it).
+    /// Straight into a file, for tests (`BOSCO_MAP=file`, with `BOSCO_EDIT` to edit it).
     pub fn hook(&mut self, file: &str, edit: bool) -> bool {
         if file == "create" {
             self.begin(Edit::create("MY MAP".into()));

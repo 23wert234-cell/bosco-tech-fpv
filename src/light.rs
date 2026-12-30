@@ -48,8 +48,8 @@ pub fn patch(_: Kind, vs: &str, fs: &str) -> (String, String) {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn patch(kind: Kind, vs: &str, fs: &str) -> (String, String) {
-    // dev hook: TRYP_GLSL=<folder> takes the endings from there, to try things
-    let own = std::env::var("TRYP_GLSL").ok();
+    // dev hook: BOSCO_GLSL=<folder> takes the endings from there, to try things
+    let own = crate::hook::var("BOSCO_GLSL").ok();
     let read = |name: &str, built: &'static str| own.as_ref().and_then(|d| std::fs::read_to_string(format!("{d}/{name}.glsl")).ok()).unwrap_or_else(|| built.into());
     let chunk = read("chunk", include_str!("light/chunk.glsl")).replace("//WEAR\n", &read("wear", include_str!("light/wear.glsl")));
     let (from, tail) = match kind {
@@ -177,8 +177,8 @@ pub fn load(kind: Kind, vs: &str, fs: &str, mut params: MaterialParams) -> Optio
         return None;
     }
     let (vs, fs) = patch(kind, vs, fs);
-    // dev hook: TRYP_SHADERS=<folder> keeps them for other compilers
-    if let Ok(dir) = std::env::var("TRYP_SHADERS") {
+    // dev hook: BOSCO_SHADERS=<folder> keeps them for other compilers
+    if let Ok(dir) = crate::hook::var("BOSCO_SHADERS") {
         for (n, ending, text) in [(vs.len(), "vert", &vs), (fs.len(), "frag", &fs)] {
             let _ = std::fs::write(format!("{dir}/{kind:?}_{n}.{ending}"), text);
         }
@@ -861,7 +861,7 @@ impl Bench {
             }
         }
         let _ = SIZE.set(size.unwrap_or((1920, 1080)));
-        for (k, v) in [("TRYP_NOVSYNC", "1"), ("TRYP_NOMENU", "1"), ("TRYP_AUTOSTART", "1"), ("TRYP_NOCAL", "1"), ("TRYP_MP_HOST", "127.0.0.1:1"), ("TRYP_WIDX", &world)] {
+        for (k, v) in [("BOSCO_NOVSYNC", "1"), ("BOSCO_NOMENU", "1"), ("BOSCO_AUTOSTART", "1"), ("BOSCO_NOCAL", "1"), ("BOSCO_MP_HOST", "127.0.0.1:1"), ("BOSCO_WIDX", &world)] {
             // Safety: nothing else runs yet
             unsafe { std::env::set_var(k, v) };
         }
@@ -869,8 +869,8 @@ impl Bench {
     }
 
     pub fn new() -> Bench {
-        // dev hook: TRYP_BRT=<step> measures only that one
-        let only = std::env::var("TRYP_BRT").ok().and_then(|v| v.parse().ok());
+        // dev hook: BOSCO_BRT=<step> measures only that one
+        let only = crate::hook::var("BOSCO_BRT").ok().and_then(|v| v.parse().ok());
         Bench { rt: only.unwrap_or(1), only: only.is_some(), t: 0.0, on: None, quiet: 0.0, frames: Vec::new(), meter: Meter::default(), lines: Vec::new(), card: card() }
     }
 

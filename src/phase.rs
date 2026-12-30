@@ -1,4 +1,4 @@
-//! `TRYP_LOAD=1`: says where the time and the memory of loading go. One line
+//! `BOSCO_LOAD=1`: says where the time and the memory of loading go. One line
 //! for every phase that ends: seconds since the start, how long it took,
 //! processor seconds of the whole program so far, memory now and its peak
 //! since the line before. Phases of several threads overlap.
@@ -8,7 +8,7 @@ use std::time::Instant;
 static BEGAN: OnceLock<Option<Instant>> = OnceLock::new();
 
 fn began() -> Option<Instant> {
-    *BEGAN.get_or_init(|| (cfg!(target_os = "linux") && std::env::var_os("TRYP_LOAD").is_some()).then(Instant::now))
+    *BEGAN.get_or_init(|| (cfg!(target_os = "linux") && crate::hook::var_os("BOSCO_LOAD").is_some()).then(Instant::now))
 }
 
 pub fn on() -> bool {

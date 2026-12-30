@@ -27,13 +27,8 @@ What you get:
 - A calibration screen at first launch for gamepads and FPV radios
 - Synthesized menu music, propeller, wind, impacts and race signals
 
-**Asset rights:** [Inventory and credits](docs/ASSETS.md). The maps,
-placements and gate files of TRYP FPV are gone; the list of maps and some
-tuning values still come from it.
-Commercial redistribution is unresolved. Earlier development rounds below
-record historical extractions; the current tree replaces those sounds and
-textures and removes the unused UE interface exports. Rendered previews
-still depict their respective maps.
+**Asset rights:** [Inventory and credits](docs/ASSETS.md), and [where the
+game began](#where-the-game-began).
 
 From the repository root use `python3 -I tools/own_audio.py` and
 `python3 -I tools/own_materials.py` (NumPy, Pillow) to regenerate the audio,
@@ -346,7 +341,7 @@ look, MEDIUM the default, HIGH and ULTRA are for strong cards. If the game runs
 too slowly it goes down a step and says so; LOWER IF SLOW turns that off.
 `cargo run --release -- --benchmark` measures every step on your machine in
 about a minute and writes `benchmark.txt`. The website keeps the old look.
-[More on the light](docs/LIGHT.md), [other maps](docs/pr/light-maps.jpg).
+[More on the light](docs/LIGHT.md).
 
 **VSYNC** (ON by default) shows each frame with a refresh of the screen: no
 tearing, less heat, and never more frames than the screen has. OFF shows what
@@ -525,10 +520,10 @@ cargo test --release make_server_maps -- --ignored
 
 The same port speaks plain TCP, WebSocket (`/ws`) and the HTTP calls of older
 games, see [docs/PROTOCOL.md](docs/PROTOCOL.md). In the game
-`TRYP_MP_HOST` (or `TRYP_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`,
-`_DOGFIGHT`, `_MINIGAMES`) overrides the address and `TRYP_MP=0..4` joins at start.
-`TRYP_SOLO=3:HARD:ParisSeine` starts a fight against bots, with the name of an arena
-(`TRYP_SOLO=5:HARD:TheCage`) a mini game.
+`BOSCO_MP_HOST` (or `BOSCO_MP_HOST_RACING`, `_FREESTYLE`, `_KAMIKAZE`,
+`_DOGFIGHT`, `_MINIGAMES`) overrides the address and `BOSCO_MP=0..4` joins at start.
+`BOSCO_SOLO=3:HARD:ParisSeine` starts a fight against bots, with the name of an arena
+(`BOSCO_SOLO=5:HARD:TheCage`) a mini game.
 
 ## Developer notes
 
@@ -541,7 +536,7 @@ libxrandr2 libxss1`; with only the first four you get
 
 Headless verification runs the game in a throwaway debian:bookworm container
 (`/data/agent-home/shotbox/ctx/`, docker compose) with Xvfb on `:99`; the game
-writes a png via `TRYP_SHOT=<path>` + `TRYP_SHOT_FRAME=<n>`. Headless has no
+writes a png via `BOSCO_SHOT=<path>` + `BOSCO_SHOT_FRAME=<n>`. Headless has no
 PCM device — quad-snd panics harmlessly on its own thread.
 
 ## Controls
@@ -628,30 +623,32 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Dev hooks (env)
 
-- `TRYP_DEMO=1` — gate-steering autopilot flies the whole course.
-- `TRYP_SHOT=<path>` + `TRYP_SHOT_FRAME=<n>` — capture frame n to png.
-- `TRYP_SHOT_ON_FINISH=<path>` — capture the finish frame.
-- `TRYP_WARP=<s>` — force finished with race_t = s (medal ladder checks).
-- `TRYP_GATESHOT=<i>` — park in front of gate i for shape verification.
-- `TRYP_PICK=1` — with `TRYP_AUTOSTART=1 TRYP_MODE=1`: PLACE TO START before the flight.
-- `TRYP_NOVSYNC=1` — never wait for the screen, whatever VSYNC says.
-- `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
-- `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
-- `TRYP_OLD_MAPS=1` — maps that were made anew as they were before, to compare; those still kept are in `data/worlds_old.json` (none at present).
-- `TRYP_WIDX=<n>` — start on world n. `TRYP_AUTOSTART=1` — skip the menu.
-- `TRYP_MAP=<file.bosco>` — fly this map, with `TRYP_EDIT=1` in the editor;
-  `TRYP_MAP=create` — the page for a new map.
-- `TRYP_SIZE=<ui>,<osd>` — UI SIZE and OSD SIZE in percent, 0 is AUTO
+Environment variables, on the website also in the address (`?BOSCO_WIDX=3`).
+Until the end of 2026 they began with `TRYP_`; the old names still work.
+
+- `BOSCO_DEMO=1` — gate-steering autopilot flies the whole course.
+- `BOSCO_SHOT=<path>` + `BOSCO_SHOT_FRAME=<n>` — capture frame n to png.
+- `BOSCO_SHOT_ON_FINISH=<path>` — capture the finish frame.
+- `BOSCO_WARP=<s>` — force finished with race_t = s (medal ladder checks).
+- `BOSCO_GATESHOT=<i>` — park in front of gate i for shape verification.
+- `BOSCO_PICK=1` — with `BOSCO_AUTOSTART=1 BOSCO_MODE=1`: PLACE TO START before the flight.
+- `BOSCO_NOVSYNC=1` — never wait for the screen, whatever VSYNC says.
+- `BOSCO_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
+- `BOSCO_CHASE=1` — chase cam.
+- `BOSCO_WIDX=<n>` — start on world n. `BOSCO_AUTOSTART=1` — skip the menu.
+- `BOSCO_MAP=<file.bosco>` — fly this map, with `BOSCO_EDIT=1` in the editor;
+  `BOSCO_MAP=create` — the page for a new map.
+- `BOSCO_SIZE=<ui>,<osd>` — UI SIZE and OSD SIZE in percent, 0 is AUTO
   ([docs/UI_SIZE.md](docs/UI_SIZE.md))
-- `TRYP_CLASS=<n>` — fly aircraft n (9 to 13 are the wings, 14 to 23 the
+- `BOSCO_CLASS=<n>` — fly aircraft n (9 to 13 are the wings, 14 to 23 the
   quads that came later; numbers in [docs/DRONES.md](docs/DRONES.md)).
-- `TRYP_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
-- `TRYP_BOOM=<type>[,<count>[,<x>,<z>]]` — a full Kamikaze explosion at tick
-  `TRYP_BLAST_AT=<tick>`, `x` and `z` metres from the pad (0,-40), several of
+- `BOSCO_WATER_DROP=<tick>` — drop the drone into the deepest water of the map.
+- `BOSCO_BOOM=<type>[,<count>[,<x>,<z>]]` — a full Kamikaze explosion at tick
+  `BOSCO_BLAST_AT=<tick>`, `x` and `z` metres from the pad (0,-40), several of
   them 14 m apart. Types are 0 to 8 in the order of the table above, 255 is
-  RANDOM. `TRYP_BOOM_SIZE=<0..3>` and `TRYP_BOOM_PARTS=<0..3>` replace the
-  size and particle settings. Their rows are `TRYP_MENUSUB=12`.
-- `TRYP_TAB=<n>`, `TRYP_MENUSUB=<n>` — the tab and the page the menu begins
+  RANDOM. `BOSCO_BOOM_SIZE=<0..3>` and `BOSCO_BOOM_PARTS=<0..3>` replace the
+  size and particle settings. Their rows are `BOSCO_MENUSUB=12`.
+- `BOSCO_TAB=<n>`, `BOSCO_MENUSUB=<n>` — the tab and the page the menu begins
   with. Tabs have the numbers they always had: 0 HOME, 1 SOLO, 2 MULTIPLAYER,
   3 CREATE, 4 OPTIONS, and 5 is DRONE. The pages are in `src/pages.rs`.
 - `tools/render_maps.sh [world...]` — take the pictures of the maps in the menus,
@@ -660,123 +657,28 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   and an up-to-date release build). The models come from the build123d scripts
   in `tools/cad`.
 
-## Fidelity sources
+## Development notes
 
-- Course = the real QuarryMaster route (26 gates: Square19..26,31,
-  Checkpoint9,32,Tower_7x6_TRYP,27,4×NewCheckpointSquare,Gate5x5,NCS,29×2,
-  NewCheckpointTriangle,3×NCS,End) from `DA_QuarryValley_QuarryMaster.uasset`.
-  Gate shapes (square/circle/triangle/tower/door/end) per BP type.
-- HUD element set from `WB_DefaultGameOverlay` / `WB_AnalogGameOverlay`:
-  telemetry (ALT/SPD/BAT/WIND/ANG/V-per-cell/A/RPM/ARMED), compass tape,
-  horizon + pitch ladder, stick preview, MODE/PROFILE lines, results ladder
-  (six EQuestRaceLevel ranks; thresholds 6.9/7.5/8.7/10.0/16.7/21.2 s from
-  `DA_QuarryValley_SimpleLine` offsets 1124-1144).
-- Sounds: real PCM16 waves from pakchunk100 (`RaceSounds/*`, `SFX_UI_*`,
-  `TRYP_FPV_RaceSounds_NewMedal`), decoded stereo→mono. NOTE: several of
-  these say MS-ADPCM in the fmt tag but are really PCM16 — ADPCM decode pins
-  at -32768, that's the tell.
-- Terrain/cliff/grass/banner art: real Megascans + TRYP textures through the
-  BC3/DXT5 decoder in `/data/agent-home/tools/tex/toRGBA.mjs`.
-- Battery icon = `T_BatteryIcon.uasset` (2579 B): 64x64 BC4 in the last 2048
-  bytes, F[531..2579); decoded to `assets/battery_icon.png` and drawn beside
-  the BAT telemetry line. (Offset matters: the pixel data does not start at
-  the texture-header t-offsets; F[531] is exact — anything earlier straddles
-  block boundaries and renders as combs.)
-- Race layer mirrors GM_Race: 3-2-1-GO countdown with real blips, ordered
-  gate crossings, DisqualifySphere bounds, ghost recorder + best-time replay,
-  4 s auto-restart, medal award on record only.
+From the first days of the game, newest first. Much has changed since; what came later is in the rounds below and in `docs/`.
 
-## Parked (with dead ends recorded in project memory)
-
-- Exact per-checkpoint RelativeLocation/Rotation: name map of
-  `subLevel_QuarryValley_Gameplay.umap` decoded far enough to identify
-  records but not transforms. Package layout is UE5 "magic-at-EOF": the
-  `C1 83 2A 9E` magic sits at end-4, names are packed NUL-less strings
-  (blob at ~0x8c0..0x16bc) referenced by dictionary index — no (offset,len)
-  table exists anywhere (u16/u32 offset probes all negative). Actor records
-  are fixed 96 B: [u32 nlen][name+NUL][16 B guid][zeros][01 0c 41 03]
-  [u32 pair 2k,2k+1][u32 id][u32 n][u32 n+1][u32 n+2][u32 m][zeros]
-  (first record ~0x3892d, 105+ "Checkpoint" names). Only 3 real transforms
-  exist in the file, as f64 pos/rot-deg/scale units at 0x3ff76
-  (22.64,-24.23,-71.42 | 21.9,10.8,-62.9), 0x4004c (5.60,3.02,-61.09 |
-  87.6,67.5,-85.1), 0x40122 (6.57,-6.57,-71.01 | 87.6,67.5,-85.1); the
-  other ~116 actors' placement data is not plain f32/f64 (scanned: f32
-  pos+quat+scale, f32 euler, f64 euler, f64 scale==1, u64/u32 export-offset
-  runs, nested zlib and Oodle streams — all zero hits). A final f32 scan of
-  the sublevel with bound 1e5 returns 196 records but they are all zero-pos
-  stride-68 B units from 0x30698..0x32148 (per-component defaults), i.e.
-  placement data is not in the static package at all. Course order IS
-  real: `race301/DA_QuarryValley_*.uasset` hold ordered
-  "PersistentLevel.<Class>_<n>" lists (QuarryMaster/TheTour/SimpleLine/
-  LittleCorridor/TurnFactory). Course coords in the replica stay synthetic
-  but follow the real sequence and basin extents.
-- `QuarryValley.ubulk` (41.8 MB): PARTIALLY CRACKED — first 2 MB = 1024x1024
-  fp16 landscape heightmap, now extracted and used (see Done since parking).
-  Remainder is still a bundle of map texture bulks: smooth fp16 pockets at
-  ~4.2, 6.2–6.7, 8.3–8.5, 15.9–21.8, 29.1–33.4, 41.4 MB with zero-filled
-  pockets between; individual textures not yet identified. Parked beyond the
-  heightmap. Pocket byte-survey (issue #3): ~15 MB = clean BC1 blocks,
-  ~23.3 MB = BC4/BC5-like 8 B blocks, ~26 MB = mixed-magnitude floats (not a
-  heightmap), ~39.3 MB = u16 pairs, head/5.8 MB = noise; no zlib signatures.
-  Heterogeneous landscape/VT bundle, not a single texture.
-- Real gate/frame/prop meshes from bulk data (vertex factory is opaque).
-  `SM_Tryp_door_square_V2.ubulk` (371 852 B) has two data regions,
-  0xa8c+307 200 and 0x4bc8c+61 440; neither decodes as f32, fp16, byte-swapped
-  f32, or Oodle (oodle-wasm at every guessed size x 4 header skips), and the
-  704 972 B uasset carries only name strings + `NavCollision_ChaosBodySetup`.
-  `SG_RaceGhost.uasset` (1 489 B) has an empty GhostData array — no recorded
-  route ships in the package either.
-- Gate LOOKS closed via the material graph (not the vertex bulk):
-  `MI_Shapes_Gates_V1.uasset` → `M_Master_FPV_Gate` references
-  `T_Forme_Gates_V1_BC/E/N/ORM` plus the animated arrow overlay
-  `T_ArrowsDoorSquareOuter/Inner` (MF_ArrowsAnim + BoundingBoxBased_0-1_UVW).
-  Decoding `T_Forme_Gates_V1_BC.ubulk` (2048x1024 BC3, from a pakchunk98/99
-  copy — the pakchunk100_s1 copy's blocks live in a missing segment ucas and
-  oodle-throw, now skipped) shows the real gate atlas on a mustard ground:
-  teal+white oval rings, teal teardrops, white/teal rounded rectangles, each
-  with checkered flags and the TRYF logo. The replica's teal/checker gate
-  textures match that palette; the raw vertex bulk stays opaque (entropy
-  7.35, only tiny index-like pockets at 0x0 / 0x640 / 0x4ba80).
-
-## Done since parking
 - Analog VTX rework (user report): the glitch overlay was one thin rolling
   line; it is now a real 5.8 GHz analogue look - per-frame grain that
   thickens as the link degrades, a haze wash that lifts the blacks, rainbow
   fringed horizontal tear bands and a rolling sync stripe, plus momentary
   dropouts. Signal falls with distance from the pad, so the picture degrades
   towards the far end of the course and snaps back on the way home.
-
-
-- Map fixes (user playtest): every world now spawns the drone on the ground
-  (was y = 0.06, which sat inside hills on some maps and in mid-air over
-  dips on others) at race start, on every restart and on crash-respawn;
-  freestyle maps get a flattened spawn pad at the local high point so you
-  spawn on open ground; the camera is clamped above the ground surface so
-  the near plane can no longer clip through the floor and show the far side
-  (the upside-down see-through). SanCarlo harbour rebuilt (dug basin, one
-  water body, terraced houses, quay, casino, yachts), Paris /
-  Fjordland and the shared city kit rebuilt with detailed buildings
-  (facades, mansard roofs, window bands, shopfronts) instead of plain
-  blocks, Fjordland gets an island dome plus a painted village, and trees
-  no longer spawn underwater.
 - Flight feel pass: static thrust-to-weight 2.8:1 -> 3.8:1 (WOT punch ~2.2 g
   net instead of ~1.5 g, hover still ~64% throttle), the pitch stall cue
   rebalanced so inverted flight holds like a real rate-mode quad, and ground
   friction made frame-rate independent so the landing slide is the same on
   60 Hz and 144 Hz screens. Probe tests pin all three.
-- Original race/challenge/arm SFX: the game's own gate chime, better-time
-  sting, arm/disarm and challenge start/win/lose stings, BINKA-decoded and
-  RMS-normalised, now wired to gate crossings (with a better-time variant
-  when you beat the ghost best), arming, DQ, challenge timer expiry and
-  challenge finishes; the synth blips remain as fallback.
-
 - Terrain realism (PR #165): every map heightfield now sums three value-noise octaves (167/71/33 m) on top of the old sine base, steep faces blend the ground tint into the cliff rock colour using the baked normals, and a per-vertex speckle breaks up the flat floor tint. Maps stopped reading as one big sine wave under a flat colour.
 - Trick naming (issue #95): full rotations are tracked as world-frame
   quaternion deltas (Drone::euler clamps pitch to +-90 deg, so euler
   samples cannot see a loop past halfway). 360 about pitch names
   BACKFLIP/FRONTFLIP by sign, about roll AILERON ROLL, about yaw HATY;
   the name flashes at completion, the trick adds to the trick score, and
-  a clean touchdown banks a 0.5 style bonus. TRYP_TRICK=1 ramps pitch
+  a clean touchdown banks a 0.5 style bonus. BOSCO_TRICK=1 ramps pitch
   for headless verification.
 - Rebindable flight keys (issue #124): pitch/roll/yaw/throttle (both
   directions) and pause can be rebound from a KEY BINDINGS row in OPTIONS -
@@ -790,11 +692,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   a radial halo is drawn at the sun's projected screen position plus ghost
   dots along the sun-to-centre line; unlit and additive, sized by FOV, faded
   off-axis, dimmed to a moon glare at night.
-- Real-content map conversion (PR #154): `tools/rar-extract/mapinventory.mjs`
-  lists every `Maps/<World>/` entry in all 51 paks; the persistent umaps hold
-  each world's real static-mesh name table (AlpineRide alone names 545 SMs).
-  Twelve worlds placed landmark kits built from those names; one is left, the
-  tank yard + warehouse round the meadow of the mini games.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
   alpha-blended billboards at altitude that drift with the WIND preset
   direction, wrap around the camera (parallax) and fade out between the
@@ -818,21 +715,11 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   past roughly 70 deg of nose-up the airspeed feel bleeds off (authority
   bled, nose drops with the stick centred) unless the pilot keeps feeding
   pitch, so loops have to be flown, not spun. Level flight is unchanged.
-- Race/freestyle map split: the FREESTYLE row and SELECT TRYP MAP now open
+- Race/freestyle map split: the FREESTYLE row and SELECT MAP now open
   two separate map lists (FREE_WORLDS = the four spot maps plus the
   real-location worlds; everything else races). Picking a freestyle world
   flies straight into a freestyle session; race entry points (QUICK RACE,
-  RANKED, QUICK TRYP, row defaults) stay on the racing side.
-- Real-location signatures on the freestyle side: each freestyle world
-  carries one recognisable landmark on top of its family kit - Paris
-  Eiffel Tower, SanCarlo harbour with yachts and
-  casino, WinterMood ski jump.
-- Horizon rings are per-world now: every map used to end in the same
-  96 m cliff step. build_terrain picks a ring profile per world family -
-  cities a low haze rim, deserts smooth dunes, stadium a smooth bowl,
-  pits/mesa worlds stepped plateaus, alpine and Fjordland tall spires -
-  and freestyle sessions set Palette.open so the terrain is an open
-  playground instead of a flat race-corridor ribbon (PR #145).
+  RANKED, row defaults) stay on the racing side.
 - Fjordland: new freestyle-only map. Sea slab around the island (deep
   pits flood into inlets), steep dark-rock fjord walls, green grass,
   shore-side boathouse and boats; listed on the freestyle side only.
@@ -840,39 +727,17 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   ground-effect code used to clamp terrain height at 0.0, so pits, ravines
   and valley floors had an invisible floor at spawn height. All four
   sites now use the raw heightfield height (PR #146).
-- Freestyle maps are built out like the original: a winding line of 12
-  fly-through structures (walls with door holes, arches, square rings,
-  tunnels, slalom pylons, ruined window walls) plus scattered clusters
-  per world, all collidable AABBs with 2.5-5 m gaps sized for the drone
-  (PR #150).
 - Freestyle is timer- and DQ-free: the 3-2-1 countdown, the race-clock hold
-  and the DisqualifySphere valley box only apply to racing sessions.
+  and the box around the map only apply to racing sessions.
   Freestyle restarts (R, auto-restart, post-DQ) go live immediately and
   flying anywhere over the open terrain is legal (PR #148).
-- Crash stack rebalanced (issue #76): the BINKA-decoded impacts are
-  RMS-0.5 hits, so the one-shot volumes dropped (thud 0.8->0.45, crash
-  0.9->0.5, camera transient 0.8->0.4, spool-down 0.7->0.35).
-- Noise-floor audit, second half of #76: the PR #75 BINKA re-decode had
-  wiped the earlier offline wav shaping (#60's prop band-shaping,
-  #73's music de-hiss). Both restored, and the five speed-band wind
-  loops (never shaped; 8-12 kHz fizz), the four crash-stack impacts and
-  the UI ratchet click got gentle lowpasses (LP 6.5 kHz x2 music/wind,
-  LP 10 kHz x2 impacts; prop keeps its HP180 + LP5k x2 + LP8k recipe).
-  Every file keeps its pre-shape RMS level; peaks stay under 0 dBFS.
-  Measured on the decodes: the static is mostly the camera-break
-  transient (4-8 kHz + 8-24 kHz dominant) and the wind bands' HF fizz;
-  the prop wash and music decodes are already dark. Synth layers
-  audited clean: make_prop's noise is band-limited 300 Hz-4 kHz under a
-  tone-dominant stack, make_wind is a 60-700 Hz band and only runs as
-  the fallback when the original bands are missing.
 - Music ducking (issue #116): the music bed dips ~6 dB for 1.5 s after a
   crash or the finish flag so the one-shot stack and the finish sting read
   clearly, then ramps back up over 0.35 s (0.08 s attack). Triggered at
   the crash-stack and the finish-transition sites; PR #130.
 - Impact panning (issue #115): the crash stack now localises - the thud,
   crash and camera-break one-shots load as five pre-panned stereo variants
-  each (L80/L40/C/R40/R80, equal-power), generated offline from the
-  original decodes, and the game picks the slot by the hit normal
+  each (L80/L40/C/R40/R80, equal-power), generated offline, and the game picks the slot by the hit normal
   projected on the drone's right axis. macroquad has no pan parameter, so
   the variants are the only way; a missing set falls back to the synth
   hit as before. PR #132.
@@ -886,56 +751,22 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   identical sample - two more short synth variants (ui_click_b/c.wav, 44.1
   kHz mono, sine-envelope blips at different partials) join each event's
   pool and a small clock-seeded LCG picks a slot uniformly at random per
-  event; the originals (ui_ratchet01, ui_click) stay in the pools. PR #136.
-
+  event; `ui_hover` and `ui_click` stay in the pools. PR #136.
 - Start-gate trigger (#23): the match is held until the drone crosses gate 0
   (the only gate checked while held; crossing latches the clock, HUD shows
   CROSS THE START GATE). `on_pad` pins the drone to the pad until GO. Course
   lines now start at x 0 so the start gate sits straight ahead of the spawn on
-  every world. `TRYP_COUNT0=1` skips the hold for headless shots. PR #53.
-- Asset provenance neutralised: the UI dig artifacts were raw UE exports with
-  UE names and `/Game/...` path dictionaries; renamed to `assets/ui/*.bin` and
-  the embedded path strings scrubbed in place (same length, binaries stay
-  byte-valid). PR #48.
+  every world. `BOSCO_COUNT0=1` skips the hold for headless shots. PR #53.
 - Freestyle + real menu rows: every world's course list leads with
   FREESTYLE (free flight, no gates/countdown, trick score from attitude
   change, 0-gate finish guard); SOLO tab gained FREESTYLE; RANKED is the
-  ghost-duel label; QUICK TRYP randomises; LAST TRYP replays; HOME/MULTI
+  ghost-duel label; HOME/MULTI
   info screens and a JOIN SESSION ghost-duel list replaced rows that only
   launched races; CREATION tab is a track editor (gate shapes, target time,
   test fly) persisted to custom_course.json. PR #47.
-- Per-world ground surfaces: every world now renders a real BaseColor
-  surface decoded from the game's own bulks (toRGBA bc3/bc1 → 512² PNGs in
-  `assets/ground_<world>.png`, mapped by `GROUND_TEX` in main.rs).
-  `load_ground` loads the one of the current world.
 - INVERT PITCH is on by default and flips the AIRFRAME response only: the
   stick overlay keeps drawing the physical stick direction, so the overlay
   never shows a stick moving opposite to the hands.
-- Round-18: the AXIS CHECK (up/right) phase is back, as the original's
-  `GUI__Common_NewScreens_W_InputsCalibration` shuffle (`Input_ShuffleRound`,
-  `Input_ToUP`, arrow-pointer widget): connect → an arrow points UP then
-  RIGHT on each stick in turn, follow it; the check watches all 8 axes, the
-  first movement past 20% of full scale from rest latches that axis + sign
-  for the prompt, re-arms at rest (a held stick cannot race through the
-  remaining prompts), and it advances on its own like the original. DONE /
-  ENTER skips the rest. The discovery is saved (`PadCal` ver 3: `ax`/`sgn`
-  per channel via `cal_axes_sgn`) so a mis-wired pad flies with its REAL
-  axes; undetected sticks fall back to the fixed per-kind table. The bars
-  screen (W_Calibration port) is unchanged and now phase 3.
-- Round-17: calibration system deleted and rebuilt from the original's
-  ground-truth assets (GUI__Common_Dialogs_W_Calibration + IMC_Player in
-  pakchunk100). The user's symptoms (right stick half-dead, left stick Y
-  inverted) came from the assignment machinery, so it is gone: channels are
-  bound to physical axes by ONE fixed table per controller kind
-  (`chan_axes`: gamepad pitch/roll/yaw/thr = axes 3/2/0/1, radio 3/0/1/2),
-  exactly like the original's getLeft/RightHorizontal/VerticalStickValue
-  getters; per-channel signs (`chan_sign`: roll +1, the rest -1 for Linux
-  js_event Y-up and the replica's yaw convention) are folded in at
-  normalisation. Saved files are ver 2 - `controller.json` from older
-  builds is discarded and the user recalibrates. Phases are now just
-  1=CONNECT and 2=the bar screen; CONFIRM/ENTER writes
-  `controller.json` with per-channel min/max (the original's
-  PitchMin/Max…TrottleMin/Max fields) and returns to the menu.
 - Round-16 playtest residuals, three fixes: (a) the calibration bar panels
   now rewire mis-wired sticks - per-axis travel from rest (`cal_act`) is
   tracked and if either of a panel's default axes stays silent the panel
@@ -944,174 +775,16 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   right stick sits on unexpected axes calibrates and flies correctly;
   (b) the propeller loop mix went noise-forward (hiss 0.55→0.80, blade-pass
   tones 0.34→0.16, AM depth 0.15→0.06) because the tonal partials were the
-  "ringing" heard whenever the throttle moved; (c) `TRYP_DBGAXES=1` prints
+  "ringing" heard whenever the throttle moved; (c) `BOSCO_DBGAXES=1` prints
   raw + normalised stick readings once a second so a misbehaving pad can be
   reported with exact numbers. Verified: headless render byte-identical to
   the round-15 shot (no pad in the sandbox, so the default pair path).
-- Original calibration ported exactly: `GUI__Common_Dialogs_W_Calibration`
-  (pakchunk100) is one dialog - "Move your axes in the corners until all the
-  bars are full.", a LEFT/RIGHT stick panel each with horizontal + vertical
-  coverage bars, a LIMIT THROTTLE checkbox ("* THROTTLE 0 AT MIDDLE is
-  activated"), CANCEL and SB_Button_Confirm. The replica's phases 2-5 (axis
-  check prompts, per-stick sweeps, other-controls walk, timers/DONE buttons)
-  are replaced by that single screen; CONFIRM/ENTER goes to the channel-mapping
-  screen, which saves `controller.json`. No prompts, no time limit.
-- Motor audio rebuilt as one noise-based propeller loop (`make_prop`):
-  band-shaped noise (300 Hz-4 kHz one-poles, run twice over periodic noise so
-  the seam has no click) plus whole-cycle-quantized blade-pass tones
-  (360/720/1080 Hz), 6 Hz blade AM and a 128 Hz rumble in a 4 s loop. The old
-  four-sine-bin crossfade beat audibly whenever the throttle moved - the
-  "ringing" report. The original's propeller recordings
-  (`SoundWaves/Propellers/Prop_5p_4k.ubulk`, UE5 "SEEK" magic container:
-  u32 BE block count at offset 8, u16 BE size table at 16, audio bytes from
-  180) are decoded: the payload is plain IMA-ADPCM, 48 kHz mono, decoded
-  continuously with a 100 ms equal-power loop-seam crossfade because the
-  first (IMA) decode was static; the real BINKA decode is a 4000 RPM prop
-  recording whose blade-pass fundamental sits near 333 Hz (measured zero-
-  crossing 336/s) - the old "94% of energy above 6 kHz" reading was a decode
-  artifact. Result `assets/orig/prop_5p4k.wav` (29.5 s);
-  `main.rs` loads it for the motor loop and falls back to `make_prop` when
-  the file is missing.
-- Motor synth is tone-dominant (PR #62): a real quad is not white noise, so
-  `make_prop` now builds a blade-pass fundamental + 6-harmonic stack with
-  detune pairs (slow beating), blade-rate chop, 3.1k/5.2k motor whine and a
-  105 Hz rumble, with the noise wash demoted to 0.22 and soft saturation
-  (`m/(1+0.25m^2)`) instead of a hard clamp - clipping the old mix added
-  buzzy near-Nyquist harmonics that read as "choppy". Measured spectrum:
-  67% of energy in 150-800 Hz. The decoded recording sits under it at 0.35x
-  as an air layer only.
-- **Every original wav is a UE5 BINKA decode, not IMA-ADPCM** (PR #74): the
-  first pass assumed IMA and produced static for everything (the "static not
-  music" report). The real container is Bink Audio: the `.uasset` carries a
-  28-byte `ABEU` header (version/channels/rate/samples at +4/+5/+8/+12,
-  flags=1, seek_entries u16 at +24 = 0 here), and the `.ubulk` is a standalone
-  `SEEK` chunk (`0x4B454553`, s32 entries at +0x0b, 2-byte-per-entry seek
-  table at +0x0f) followed by `0x9999`-synced packets (u16 size in the high
-  half of the sync word; size 0xFFFF = trimmed block with u16 size + u16
-  sample count). Decoder: vgmstream's reverse-engineered `binka_dec.c` +
-  `binka_transform.c` compiled standalone (`/data/agent-home/tools/binkadec`,
-  built in a debian gcc container because the sandbox `cc` is a link-only
-  rust-lld driver) behind a small `driver.c` CLI; `binka_decode` outputs
-  PCM-scale floats (~+-32768), so do NOT renormalise by 32767. Wind bands are
-  96 kHz stereo (decimated to 24 kHz mono, 20 s, RMS 0.35); impacts 48 kHz;
-  music 44.1 kHz stereo 64 s. Levels re-normalised by RMS per family.
-- Real quarry door texture: `T_SM_Obstacles2_BaseColor.ubulk`
-  (1024x512 BC3, `Maps/QuarryValley/Meshes/MultiGP_Door/`) decodes to blue
-  barrier panels on white — matches the door-gate look already in the
-  replica; left as reference only.
-- WinterMood world bundles: `WinterMood.umap` (425 MB) is the packed-name
-  dictionary (PAINT_Snow1..4_LayerInfo, AUTOLAYER, M_LandMatWinterMood_Inst,
-  Megascans Snow_Road_uexmcaer 8K); `WinterMood.ubulk` (915 MB, 14641 oodle
-  blocks) is a high-entropy texture/weight bundle — 1 MB-window scan shows
-  2-24% zero bytes and 256 distinct bytes nearly everywhere, no contiguous
-  smooth heightmap region (same verdict as QuarryValley.ubulk).
-- Extraction toolchain: node-unrar-js `createExtractorFromFile({filepath,
-  targetPath})` + `extract({files:[member]})` writes members to disk (no
-  in-memory buffer — that API is createExtractorFromData only);
-  tools/rar-extract/extract-pat.mjs now preallocates block output (V8 spread
-  limit kills `push(...65536)`).
-
-- Rate profiles: `DT_RatesProfiless.uasset` stores two numeric rows
-  `[1.0, 0.3, a, b, c] x3` (expo 0.3 + rate triple; the replica already
-  applied expo 0.3 in `shape()`). The 1.75/1.7625/1.45 and 1.875/1.825/1.45
-  triples are now the per-axis MEDIUM/FAST multipliers in
-  `RATE_PROFILE_MULT` (axis order [roll, pitch, yaw] assumed; row-to-name
-  assignment chosen so FAST >= MEDIUM). Profile names were already anchored
-  from the same asset.
-
-- Mipmaps: upstream macroquad 0.4.16 hardcodes `MipmapFilterMode::None`, so no
-  texture ever got a mip chain. Vendored it at `vendor-mq/` (Cargo.toml path
-  dep) with one added method, `Texture2D::set_trilinear_mipmaps()` (sets min
-  filter LINEAR_MIPMAP_LINEAR + glGenerateMipmap via the private
-  `get_quad_context()`), applied to grass/end/door/big/cliff (+ the snow
-  variants below) at load. Verified in shotbox: distance aliasing gone,
-  HUD icon still crisp.
-
-- World scale: the replica world was a ~700 m synthetic basin; the real
-  QuarryValley foliage table spans ~2000 x 2000 m and -133..+182 m.
-  `build_terrain()` now bakes a 2 km heightfield (flat race corridor ribbon
-  following the gate polyline, undulating pit floor, per-angle cliff step at
-  r 430-640, plateau hills to +180 m) and splits triangles into grass/cliff
-  meshes by slope. The old flat tile planes and 32-quad cliff ring are gone.
-
-- Worlds + courses: `data/worlds.json` (generated by
-  `/data/agent-home/tools/rar-extract/gen-worlds.mjs` from every pak utoc:
-  `Datas/(Race|Cinematic)/<World>/DA_*` names) feeds a "SELECT TRYP MAP" menu:
-  21 worlds, per-world course lists from the real DA names, per-world
-  palette + FNV course seed, procedural gate polyline per world. Verified
-  headless via TRYP_MENUSUB/TRYP_WIDX/TRYP_AUTOSTART shotbox env hooks.
-
-- Snow worlds (WinterMood): macroquad clamps mesh vertex colors to 1.0
-  (u8-normalized attribute), so tints >1.0 are wasted — a pale sky-grey floor
-  at best. Fix is texture-side: `assets/grass_snow.png` / `cliff_snow.png`
-  (darkness-compressed copies of grass/cliff_wall, `/tmp/snowtex.mjs`),
-  selected via `Palette::snow`. Verified in shotbox: reads as a snowfield.
-
-- Real QuarryValley terrain: `QuarryValley.ubulk` offset 0 is a 1024x1024
-  fp16 landscape heightmap (width proven by a row-difference test: 1024 scores
-  35.7 vs 51+ for every other candidate width; 3x3 median filter drops
-  garbage specks; p8..p80 clamped into -30..+80 m). Extracted to
-  `data/quarry_height.f32` (4 MB, include_bytes!) and sampled bilinearly in
-  `build_terrain()` for the QuarryValley world (`Palette::real`); the cliff
-  step and plateau ring still come from the procedural terms. Verified in
-  shotbox: eroded spurs/gullies on the basin sides, flat corridor intact.
-
-- Shotbox hardening: compose sources `/out/env.sh` (TRYP_* dev hooks), waits
-  for the X socket, removes a stale `/tmp/.X99-lock`, and retries the game up
-  to 5x on `XOpenDisplay() failed!` (flaky miniquad 0.4.11 linux_x11 race);
-  game log at `/out/game.log`. Compose `command:` shell vars need `$$` —
-  docker-compose interpolates bare `$i`/`$n` to empty and dash then chokes
-  (`[: -ge: unexpected operator`). `TRYP_SHOT` is the OUTPUT PATH (no
-  extension => image-rs `Format(Unknown)` panic at vendor-mq/src/texture.rs:336).
-
 - Drawcall capacity (the long-standing "heightfield invisible from above"
   bug): macroquad clamps every `geometry()` call to `draw_call_vertex_capacity`
   (default 10000) and `draw_call_index_capacity` (default 5000) and only warns
   on the clamp (vendor-mq/src/quad_gl.rs geometry()). The 25921-vertex /
   283056-index terrain silently lost everything past index 5000. `conf()` now
   sets 65536 / 524288. Any future big mesh needs this in mind.
-
-- DT_DronesConfig dig (8 preset blocks, ~5007 B each): the physics floats are
-  byte-identical across all 8 presets (aligned by the 22.2 V anchor, 111/111
-  values equal); only the preset name strings differ: Freestyle 5" (x4),
-  CineFree 5", Long range 7", Racer 5". Confirmed anchor: 22.2 = 6S pack
-  nominal, matching the replica's `volts = (...)/22.2` divisor and the
-  19.2..25.2 V OCV range (6S). Everything else (141.05, 1500, 1350, 2000,
-  0.065/0.035/0.04, 1.9, 89090/89210, 32.25/47.22 ...) has no offset->property
-  table in the package (FNames are dictionary-indexed, names[] empty), so no
-  further mapping is provable; candidate list kept in tuning.json.
-
-- Desert sky: `palette_for("DesertLostTemple")` sky was overcast grey
-  [0.62,0.62,0.62]; now warm haze [0.80,0.72,0.58] to match the tan floor.
-- Final world-verification sweep (shotbox, TRYP_AUTOSTART): QuarryValley
-  (dusty basin + real heightmap), AlpineRide (green), DesertLostTemple (tan
-  + hazy sky), WinterMood (snow_road ground), SanCarlo, IronMine, Paris all
-  render correct palette, HUD, gates and course subtitle. No crashes.
-
-- Flight/terrain/audio fixes after first real playtest (user report):
-  - Default flight mode is ACRO now (the original ships in acro; V still
-    toggles angle). HUD `MODE ACRO` at boot.
-  - Gate line and terrain corridor shared different seeds (gates
-    `build_gates(0.0, true)` / `course_seed(world, course)` vs terrain
-    `pal.seed = course_seed(world, "")`), so the flat corridor ribbon missed
-    the gate meander and the map read as unlevel. One seed everywhere
-    (`cur_pal.seed`) plus a 60 m blend from the spawn pad into the first
-    gate's meander.
-  - Motor audio: the four seamless loops used to start at boot; starting
-    them on first arm/spool (racing or throttle > 0.05) removes the loop
-    stutter at device open and keeps the menu silent like the original.
-  - Radio overlay: both sticks now drawn as two crosshair boxes centred at
-    the bottom (left = throttle+yaw, right = pitch+roll); previously a single
-    pitch/roll box plus a throttle bar sat bottom-right.
-  - Motor loop WAVs lengthened 0.5 s -> 4 s: device resamplers leave a
-    one-sample phase jump at each loop rewind; on a 0.5 s loop that tick was
-    audible ~2x/s.
-  - quad-snd vendored at `vendor-qnds/` (`[patch.crates-io]` in Cargo.toml):
-    the ALSA audio thread dropped the pending 4096-frame buffer on EPIPE,
-    so every underrun became a ~90 ms silence gap — heard as the motor
-    cutting out or restarting mid-flight. The write loop now retries until
-    the buffer is accepted (EPIPE/EAGAIN recover + re-write, other errors
-    logged once).
 - OPTIONS tab is now live: seven cycle-able rows (AUDIO VOLUME, EXPO, RATE
   PROFILE, WIND, STICKS OVERLAY, INVERT PITCH, FIELD OF VIEW). A/D or click
   cycles the selected row, W/S picks, Tab switches tabs. Rates/wind share
@@ -1128,12 +801,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   is unaffected. Keyboard axes are scaled by KBD_SENS = 0.3 because binary
   keys at rate-profile speeds are uncontrollable; gamepads keep full rate.
   Motor bank fades in over ~0.3 s on arm (motor_fade) so spool is not a click.
-- ESC pause menu: ESC in flight pauses (dim overlay + PAUSED + hint line);
-  the countdown and the sim step (drone.update) are gated on !paused, R does
-  a clean restart (countdown/cd_prev/was_finished reset), Q bails to the main
-  menu. Shotbox gotcha learned while verifying it: get_screen_data() must run
-  after every draw call of the frame - the first pause screenshot came out
-  without the overlay because the capture sat above the overlay block.
 - Background music stand-in: 12 s synthesized ambient pad loop (Am-F-C-G,
   chords crossfaded, all partials whole-cycle-quantized so the loop closes
   seamlessly - same trick as the motor wavs). Looped at volume 0 at boot and
@@ -1166,37 +833,13 @@ or MP4 if `ffmpeg` is installed, and have no sound.
     and the Mode-2 signs are corrected: throttle = -stickY (stick up =
     throttle), pitch = -stickY (stick up = nose-up). Roll/yaw signs were
     already right.
-- Controller calibration (playtest round 4): first run (no controller.json)
-  opens a CONNECT CONTROLLER screen - GAME CONTROLLER / FPV RADIO CONTROLLER /
-  SKIP, like the original - then a 6 s "move both sticks in full circles"
-  sweep, a 4 s "move throttle stick and triggers" sweep collecting per-axis
-  min/max from the raw jsdev stream, then a channel-mapping screen
-  (PITCH/ROLL/YAW/THROTTLE rows: W/S row, A/D axis, T invert, ENTER saves
-  controller.json and loads it live). The js thread now publishes RAW i16
-  units (PAD_RAW) instead of pre-normalized floats; norm_axis() divides by
-  the saved center/half-span, falling back to observed-max before any
-  calibration. OPTIONS gained a CALIBRATE row to re-run the flow. Hover
-  sound no longer uses the shipped ui_swap.wav (reads as a whoosh) - it is a
-  synthesized 90 ms two-partial blip (synth_blip).
 - Calibration UX round 5: the sweeps now show a controller glyph - two stick
   circles with live dots (gamepad: L=axes 0/1, R=2/3; radio Mode 2: R=0/1,
   L=2/3) plus trigger slots - so it is visible which stick moves which axis,
   and a per-axis coverage checklist (travel from the sweep-start rest point
   relative to the group's largest travel) showing what is left to cover; a
   step auto-advances once every axis in it is >=95% covered, or ENTER skips.
-  TRYP_CALPH / TRYP_CALKIND env hooks jump into a phase for headless shots.
-- Calibration copied from the original game's W_Calibration dialog
-  (extracted from pakchunk100 as w_calib.bin): one stick at a time, exactly
-  like the original — phase 2 sweeps the LEFT stick to all corners (big live
-  stick circle + per-axis coverage bars), phase 3 the RIGHT stick, phase 4
-  the mapping screen; axes per step are gamepad 0/1 then 2/3, radio Mode 2
-  3/2 then 0/1. LIMIT THROTTLE checkbox (L; pins stick middle to zero instead
-  of mapping whole travel, stored as PadCal.limit_thr with #[serde(default)]).
-  A connected pad with no events yet reads as "move the sticks - no input
-  yet" instead of "no controller detected" (the old gate on PAD_RAW.is_some()
-  hid it until the first event). Source of truth: /data/agent-home/tryp-fpv/
-  extracted/assets/w_calib.bin + imc_default.bin (extract-entry2.mjs, UTOC
-  env var).
+  BOSCO_CALPH / BOSCO_CALKIND env hooks jump into a phase for headless shots.
 - Mouse: the hardware cursor was reported invisible on some setups, so the
   game hides it (show_mouse(false) at boot) and draws its own white arrow at
   mouse_position() on every screen the mouse is used on (menu, calibration,
@@ -1237,7 +880,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   and swaps the two map entries when the UP/RIGHT prompts hit the wrong
   pair; slots fed by a stick that never answered the check keep the old
   invert defaults. Phases renumbered: 1 connect, 2 check, 3/4 corners,
-  5 mapping; TRYP_CALPH clamps to 5.
+  5 mapping; BOSCO_CALPH clamps to 5.
 - Round 12 ("not recording all axes / inaccurate calibration / thrown into
   a race when calibration ends"):
   * the frame calibration ends no longer leaks its ENTER/click into the
@@ -1252,7 +895,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
     (triggers) are known to exist, show in the axis list, are required by
     the walk, and save with the kernel range when never walked. Phases
     are now 1 connect, 2 check, 3/4 corners, 5 other controls, 6 mapping;
-    TRYP_CALPH clamps to 6; TRYP_CALHOLD=1 pins phase 5 for screenshots.
+    BOSCO_CALPH clamps to 6; BOSCO_CALHOLD=1 pins phase 5 for screenshots.
   * sweep coverage is per-axis (deviation vs that axis' largest-ever /
     kernel-reported deflection) instead of relative to the stick's
     dominant axis, so pads with unequal stick ranges can reach the 95%
@@ -1275,77 +918,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   A step only trusts movement that starts from rest (chk_armed: all-axis
   deviation under 30% of the threshold re-arms it), so a stick held over
   from the previous prompt cannot record the wrong axis.
-- Round 18 (full audit of src/main.rs, on top of rounds 16/17): verified headless with the
-  TRYP_DEMO autopilot, which now flies all 26 QuarryMaster gates (finish
-  109.5 s); before this round it crossed 0.
-  * Gates stood edge-on to the course: `build_gates` computed the gate yaw
-    as `atan2(n.z, n.x)` (arguments swapped) while everything else reads the
-    normal as (sin yaw, cos yaw). Gate faces, banners and the crossing test
-    all pointed sideways; TRYP_GATESHOT used the same wrong normal, so the
-    shape shots still looked right. Now `atan2(n.x, n.z)`, with
-    `Gate::{normal, side, side_of, half_width, height}` shared by the sim and
-    the renderer.
-  * Gate crossing: forward-only (flying back through no longer counts) and
-    the window is the real opening (posts +-half width, bottom bar to top
-    bar, +0.3/0.4 m margin) instead of a +-2.4 m box around the BOTTOM bar,
-    which missed the upper half of tall gates. The detectors are seeded
-    inside `Drone::update` during the countdown hold, so R, auto-restart
-    and DQ restarts no longer risk a false crossing on the first frame.
-  * Banners sit above the top bar (they covered the opening; the opaque
-    END banner was a wall across the finish), gates get legs down to the
-    terrain, pylons stand beside the gate instead of on the racing line,
-    and the triangle gate is drawn as a triangle only.
-  * Acro is now real body-rate acro: attitude is a quaternion and stick
-    rates rotate about the BODY axes. The old Euler integration pitched
-    about the horizon, so bank-and-pull could not turn the quad. The old
-    "self-consistent" sign audit also missed that the camera built its up
-    vector with +roll while the thrust used -roll: the view banked left
-    while the quad slid right. Camera, thrust and chase model now share one
-    attitude (`orient()`, `Drone::{fwd, up, euler, yaw}`). Angle mode
-    extracts YXZ Euler, levels, and rebuilds the quaternion.
-  * Keyboard throttle: S alone sent -1 into `powf(1.6)` = NaN, which froze
-    the whole sim until R. Throttle is clamped to 0..1 in the sim, and W/S
-    now move a held throttle position (0.8/s) like a non-centring radio
-    stick; it resets to 0 on race start / R. (W = 100% / release = 0% made
-    hovering impossible.)
-  * `shape()` deadzone: `(a - DZ) / (1 - DZ).min(a)` divided by the
-    deflection itself, so half stick read as ~90%. Now
-    `(a - DZ) / (1 - DZ)`.
-  * Gamepad: a spring-centred pad handed control back to the keyboard the
-    moment every stick sat in the deadzone, dropping mid-stick throttle to
-    0%. `PAD_LATCH` keeps the pad in control until a flight key is pressed.
-    js nodes are opened O_NONBLOCK (the blocking drain loop parked the
-    thread in read() after each batch, stalling other nodes, rescans and
-    unplug detection). PAD_RANGE is now filled via JSIOCGAXES (joydev
-    rescales every axis to +-32767); the old evdev EVIOCGABS ioctl is
-    rejected by joydev, so it never filled.
-  * Calibration (round 17 code kept as-is): only the save default changed -
-    a never-walked channel saves as -range..+range (joydev axes are
-    centred) instead of 0..range.
-  * Performance: the 2 km terrain (26k vertices, 307k indices) and the
-    boulder scatter were rebuilt and logged EVERY frame, plus per-frame
-    `cam` and per-gate `dbg` log lines. Built once per race start now.
-  * Terrain collision: the sim floor was a flat y = 0 under +80 m relief and
-    +180 m cliffs, so the quad flew through hills. `Terrain::height()`
-    samples the drawn heightfield (same triangle split); rocks, factory
-    halls, silos and containers sit on it. draw_cube takes FULL extents:
-    the halls were drawn half-size centred at h/2, floating.
-  * No invisible x/z walls: the +-240 m clamp made the DisqualifySphere
-    |x| > 430 test unreachable. The DQ timer also pauses with ESC.
-  * Per-course seeds again (`course_seed(world, course)`): every course in a
-    world had flown the identical meander. Ghost, best time and best medal
-    reset when the course changes. QUICK RACE defaults to QuarryMaster
-    (index 0 of QuarryValley's list is LittleCorridor). Gate chime no
-    longer rings on every restart (only on forward progress).
-  * Demo autopilot runs in angle mode (it commands attitudes; in the acro
-    default it tumbled, ANG -5962) and aims at the middle of each opening.
-  * HUD: V/A telemetry shows the sim's loaded pack voltage and draw (was an
-    unloaded OCV and thr x 45), wind arrow bearing sign fixed, chase cam
-    follows the heading level instead of diving under the quad, label typo
-    QUARRYMSTER.
-  * `cargo test` (link with the same libasound setup) runs 5 unit tests:
-    deadzone curve, attitude sign conventions, body-relative acro, gate
-    facing + forward-only crossing, and the NaN throttle case.
 - Round 19 (startup hang, Arch/Wayland, real gamepad): no window ever
   appeared because the first frame self-deadlocked on the `CAL` mutex.
   In `sticks()` the channel closure ran
@@ -1360,43 +932,10 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   before the stick block. Regression test:
   `pad_lock_tests::sticks_with_pad_and_no_calibration_does_not_deadlock`
   (times out at 3 s on the old code).
-- Polish pass (rounds 20-22):
-  * Menu overlay (8618942): pause -> Q opened the main menu with the sim
-    gated off, so the quad froze mid-air with its motor droning. The menu
-    is now an overlay like the original's: physics, wind and motor keep
-    running; race clock, gate scoring, countdown and DQ are suspended
-    (`Drone::update(.., race_live)`); keyboard flight keys are ignored
-    while a menu is up (a gamepad keeps flying); ESC on the menu's top
-    level returns to the live race. The ESC pause is the only real pause
-    and ducks the motor smoothly. Motors are silent until armed (racing or
-    throttle > 5%), so race starts begin quiet. `TRYP_MENU_AT=<tick>` opens
-    the menu over a live race for headless checks.
-  * Maps (925ec6c): `WorldKind` + `CourseProfile` per world - course
-    family (classic sine / long sweep / chicane / climbing S), amplitude,
-    gate spacing, gate height, corridor half-width, roughness, pit depth.
-    Terrain corridor and gates share `CourseProfile::center_x`. Per-family
-    box landmarks from `build_landmarks` (factory cluster is industrial
-    only now). Screenshot check: Paris = building rows + brown tiered
-    tower, tight chicane gates; Alpine = pines + chalet on rough green
-    hills; Desert = two step pyramids + obelisks; the others = red
-    barns, trees, a white wind turbine; QuarryValley = factory halls/silos/containers.
-  * Controls: OPTIONS gained SENSITIVITY (50-150%, global multiplier on
-    the rate profile) and PAD DEADZONE (0-15%, default 5%, applied after
-    calibration, so flight still reads `c.ax`). Drift inside the deadzone
-    no longer grabs control from the keyboard. Stick deflections are
-    slew-limited (keyboard tau 90 ms, pad 20 ms); attitude integration is
-    untouched, so flips still spin past 360. Menu rows are 38 px apart so
-    the 11 OPTIONS rows scroll inside the screen.
-  * HUD / race flow: next-gate marker (yellow diamond on the opening with
-    its distance; an edge arrow when the gate is off-screen or behind),
-    gate-pass popup "GATE n/N  +split s" for 1.3 s, BEST time line under
-    TIME once a run finishes, NEW RECORD on the finish screen, and every
-    HUD string drawn with a dark drop shadow (`hud_text`) so it reads over
-    snow, sand and bright sky.
 - Dust devils (issue #112): two or three rotating, tapering columns of
   stacked alpha quads wander the far desert floor, drifting with the WIND
   preset and wrapping inside the basin. The visibility law took two rounds
-  of headless screenshots to get right: a `TRYP_DUSTPROBE=1` red column at
+  of headless screenshots to get right: a `BOSCO_DUSTPROBE=1` red column at
   80 m bisects the billboard pipeline from the fade law, the anchor band
   sits at 200-500 m with 14-34 m quads, and the near fade is
   `(dist-60)/120` so the band renders at full alpha. PR #169.
@@ -1412,7 +951,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   controller.json/options.json (cwd first, then the exe dir, via
   `data_paths`). It is loaded at boot and on every course switch, so BEST
   and the ghost survive a restart. `ghost_*.json` is git-ignored.
-  TRYP_WARP runs never write a file.
+  BOSCO_WARP runs never write a file.
 - The ghost is a translucent cyan quad (body, arms, motor pods, prop
   discs, alpha 0.55/0.35) oriented with the recorded attitude.
 - `ghost_tests::ghost_replay_is_deterministic_over_60s`: 60 s of scripted
@@ -1445,8 +984,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   main.rs; vendor-mq untouched; the previous texture binding is restored
   so miniquad's binding cache stays valid; no-op if the driver lacks it).
 - `ground_tile_m(world)` replaces the flat `x / 65` UV with a per-world
-  repeat size in metres. No original-game captures are in the repo, so
-  the table is set from the physical size of what each texture shows
+  repeat size in metres. The table is set from the physical size of what each texture shows
   (512 px per repeat, texels/m = 512 / tile):
 
   | world | tile (m) | texels/m | texture shows |
@@ -1458,12 +996,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Before/after sheet (Alpine, Paris, Forges, on the pad and in flight):
   grass, asphalt and cobbles now read at their real scale instead of
   streaks.
-- Open: a screenshot-measured calibration needs original-game captures
-  (3 distances per world). Drop them in the repo and the table can be
-  refined. Texture problems seen while checking: `ground_alizol.png` is a
-  foliage card atlas, and forges / cement show
-  smeared mirrored bands (2:1 sources squeezed to 512x512), which read as
-  streaks at grazing angles.
 
 ## Round 25 - sun shading, shadow, sky, haze (issues #13, #15)
 
@@ -1483,7 +1015,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Sky: a gradient dome (radius 4.5 km, inside the 10 km far plane) around
   the camera: haze at the horizon to the palette sky at 30 deg to a deeper
   zenith, haze below the horizon. Sun disc + wide soft glow billboard at
-  `pal.sun`. `TRYP_LOOKSUN=1` aims the camera at the sun for checks.
+  `pal.sun`. `BOSCO_LOOKSUN=1` aims the camera at the sun for checks.
 - Distance fog: a world material (default 3D shader + per-fragment fog
   toward `pal.haze` by distance from the camera, smoothstep between the
   fog range, max 92%). All world geometry draws with it; the HUD goes
@@ -1524,7 +1056,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   12 m/s nose dive crashes, a 2 m/s touchdown lands). The ghost test now
   flies a scripted altitude hold in angle mode with no gates, so it stays
   airborne for the whole minute instead of sliding on the ground.
-- The demo autopilot still flies all 26 QuarryMaster gates with no crash
+- The demo autopilot still flies all 26 gates with no crash
   (86.8 s).
 
 ## Round 28 - course minimap (issue #16)
@@ -1552,10 +1084,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   wind preset's air movement and `wind_gain` is a smoothstep from 2 to
   32 m/s. Smoothed at ~6 Hz, ducked by the ESC pause, scaled by AUDIO
   VOLUME. The prop loop and its arm/spool behaviour are unchanged.
-- Not done: items 1, 2 and 4 of issue #5 (loading decoded loops from the
-  original game's sound files). Those files are another studio's
-  copyrighted assets and this repo is public, so the replica keeps
-  synthesizing its motor sound.
 - Test: the WAV header byte-rate = sample_rate * block_align, the loop is
   >= 4 s, the seam step is no bigger than a normal sample step, and the
   gain curve endpoints hold.
@@ -1571,7 +1099,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   edge vignette fading over ~1 s, plus a brief full-frame tint on hard
   hits. "CRASHED  NN km/h" in red while down, and "CRASHES n" under the
   HUD's GATES/TIME block. Gate bumps give a small shake and flash.
-- `TRYP_CRASH_AT=<tick>[,<m/s>]` slams the drone into the ground for headless
+- `BOSCO_CRASH_AT=<tick>[,<m/s>]` slams the drone into the ground for headless
   checks: the shot shows the red vignette, CRASHED 49 km/h, CRASHES 1 and
   the tumbling quad.
 - Not done: controller rumble (Linux joydev has no force feedback; that
@@ -1594,32 +1122,15 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   it blinks red with a LOW BATTERY banner; at 0% the motors cut (target
   rpm 0), the quad drops and lands or crashes (the round 27 ground rule),
   and the banner reads BATTERY EMPTY.
-- Demo: still finishes all 26 QuarryMaster gates, but in 117.8 s instead
+- Demo: still finishes all 26 gates, but in 117.8 s instead
   of 86.8 s. The autopilot does not correct for gusts and sometimes
   grinds along a post before it gets through.
 - Tests: gusts are zero with WIND off, a ridge gusts >2x a street, gusts
   are weaker near the ground and stay under 6 m/s^2; an empty pack cuts
   the motors at full stick and the quad comes down; draw grows with
   throttle.
-- Music: the game's own menu track (Chill/valley_by_lolek from
-  TrypFPV/Content/Audio/Music/playlist) decoded from its SEEK/IMA-ADPCM
-  container and played as the menu music; the synth pad stays as fallback
-  when assets/orig/music_menu.wav is absent (tools/rar-extract/musdec.mjs
-  is the decoder, windtrim.mjs resamples/trims).
-- Wind: the original's five speed-band wind loops (wind_5to30 ... wind_
-  110toEnd) decoded the same way and crossfaded linearly between band
-  centres by airspeed; the synth wind layer remains the fallback.
-- Impacts: Impact_Dirt_F1_1 (thud), Impact_Metal_F3_1 + CameraBreaking_
-  Transient_01 + props_stopNgo layered on a crash, all from the game's
-  SoundWaves/SFX/Surfaces/Impacts paks; the synth hit stays as fallback.
-- UI: TrypFPV_SFX_UI_RatchetClicking_01 is the menu hover/confirm click;
-  the synth blip stays as fallback.
-- Levels: the ported originals are much hotter than the synths, so
-  AUDIO_LEVELS gained six steps down to 10% (default 80%) and the music
-  bed drops 0.22 -> 0.16. Every decoded file is normalized by RMS
-  target (music 0.28, wind 0.35, impacts 0.5, camera/UI 0.4-0.45):
-  peak-normalizing crushed source material left RMS ~0.7, a wall of
-  sound ~5x the synth bed, which is what made the menu music loud.
+- `AUDIO_LEVELS` has six steps down to 10% (default 80%); every sound is
+  normalized by its RMS, not its peak.
 
 ## Round 32 - finish sequence (issue #37) and ghost duel splits (issue #42)
 
@@ -1668,7 +1179,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Tests `g_meter_reads_hover_freefall_and_turns` and `compass_bearing_matches_the_heading_tape`.
 ## Round 37: colour-blind safe gates (#125)
 
-- OPTIONS row 13 COLOURBLIND (RECALIBRATE moves to row 14). Saved as `Opts.cb_gates` with `#[serde(default)]`, so old options.json files load with it off. TRYP_CB=1 forces it on for headless shots.
+- OPTIONS row 13 COLOURBLIND (RECALIBRATE moves to row 14). Saved as `Opts.cb_gates` with `#[serde(default)]`, so old options.json files load with it off. BOSCO_CB=1 forces it on for headless shots.
 - `gate_colors(i, next, n, cb)` returns (frame, corners). The default palette is unchanged: rainbow frames, a green next gate and yellow next corners. Colour-blind mode codes by brightness instead of hue: the next gate is orange with black corners, upcoming gates are white and gates already flown are dim grey. `next_marker_color` turns the next-gate diamond and edge arrow orange to match.
 - Test `colourblind_gates_are_luminance_coded_and_old_options_load` checks the luminance steps, corner contrast, the unchanged default and an old options file.
 ## Round 38: ground-effect cushion (#88)
@@ -1697,7 +1208,6 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 - `gate_chevrons(gate, terrain, from)`: three V marks on the ground 4, 7 and 10 m before a gate, pointing through it along the direction of travel (+normal, the same side as the crossing test). They fade in from 150 m to 110 m.
 - Drawn for the next three gates while racing. Each mark is two flat arms under a model matrix (gate heading, then ±0.65 rad per arm), in the next-gate marker colour, so colour-blind mode turns them orange too. Frustum-culled.
-- Original geometry, no texture from the original game.
 - Test `ground_chevrons_point_through_the_gate_and_fade_in`. Headless FPV shot confirms the marks point at the gate ahead.
 
 ## Round 42: windsocks and flags (#106)
@@ -1734,7 +1244,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `Decal { p, n, size, born, snow }` is placed on the ground under each crash: terrain height + 4 cm, tilted to the terrain normal, 1.2 m + 0.08 × impact speed (max 4 m).
 - Scorch (dark rim + darker core) normally, or a disturbed-snow patch (pale blue-grey) in snow worlds. Each mark gets a per-spot twist and an offset second rim so they don't read as identical squares.
 - Full opacity for 20 s, then a linear fade to nothing at 30 s. Session only: the newest 24 are kept and faded ones are dropped. Frustum-culled.
-- Checked with a red/blue debug tint that the mark lands where the drone hit (TRYP_CRASH_AT=150, shot at 162).
+- Checked with a red/blue debug tint that the mark lands where the drone hit (BOSCO_CRASH_AT=150, shot at 162).
 - Test `crash_marks_sit_on_the_ground_fade_and_cap`.
 
 ## Round 47: return-to-home (#92)
@@ -1772,7 +1282,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 - New OPTIONS row RENDER SCALE (0.75x / 1.00x / 1.25x), saved in options.json as `rscale`. Older files load at 1.00x. KEY BINDINGS moved to row 15 and RECALIBRATE to row 16.
 - At 0.75x or 1.25x the 3D scene renders into an offscreen target (with depth) at that multiple of the window size, then is stretched over the window with linear filtering. The HUD, menus and glare still draw at native resolution, so the text stays sharp. At 1.00x nothing changes: the scene draws straight to the window.
-- The target is rebuilt when the window size or the scale changes. Headless hook: `TRYP_RSCALE=<0|1|2>`.
+- The target is rebuilt when the window size or the scale changes. Headless hook: `BOSCO_RSCALE=<0|1|2>`.
 - Test: `render_scale_sizes_and_old_options_default_to_native` (76/76 pass).
 
 ## Round 52: challenge medals (#99)
@@ -1788,7 +1298,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Controls: WASD move level, Q/E sink/rise, Shift moves fast, arrows or right-mouse drag look. The camera stays above the ground. ESC or F2 leaves, and the throttle is restored to what it was.
 - In a race on a server there is no photo mode from the countdown until you have finished or the race is over; it ends by itself when a race starts.
 - Enter or F12 saves the clean frame (no HUD, no hint) to `data/photos/YYYY-MM-DD_HHMMSS.png` (UTC), followed by a white shutter flash. data/photos/ is gitignored.
-- Headless hooks: `TRYP_PHOTO=1` starts in photo mode, `TRYP_PHOTO_SNAP=<frame>` takes a photo on that frame.
+- Headless hooks: `BOSCO_PHOTO=1` starts in photo mode, `BOSCO_PHOTO_SNAP=<frame>` takes a photo on that frame.
 - Test: `photo_camera_moves_level_and_names_files_by_time` (81/81 pass).
 
 ## Round 54: photo ceiling clamp (#97)
@@ -1798,7 +1308,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Round 55: screen readback without get_screen_data (#177)
 
-- The photo snap and the TRYP_SHOT / TRYP_SHOT_ON_FINISH hooks now read the window with `read_screen()`, a plain `glReadPixels` call. They no longer use macroquad's `get_screen_data()`.
+- The photo snap and the BOSCO_SHOT / BOSCO_SHOT_ON_FINISH hooks now read the window with `read_screen()`, a plain `glReadPixels` call. They no longer use macroquad's `get_screen_data()`.
 - `get_screen_data()` creates a new render texture on every call and never frees it. It also binds that texture with a raw `glBindTexture` that miniquad's texture cache doesn't see, so the next frame can draw with the wrong texture bound. That fits the three-band frame that #177 reports right after a snap.
 - vendor-mq is untouched.
 - The #177 artifact doesn't reproduce on this machine's Xvfb/Mesa, before or after the change, at render scales 0.75x, 1x and 1.25x. The saved photo and the following frame's shot are both clean here. Please confirm on the setup that showed it.
@@ -1820,13 +1330,13 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 - The start arch's top bar used to stop 1.6 m short of each post (and float 2.5 cm above them), so the frame read as three pieces. `start_arch_frame()` now overlaps bar and posts in both axes; two unit tests pin the overlaps and the beacon seating.
 - The runway, arch and beacon draw only on race courses: freestyle (an open playground) keeps no start gate or pad.
-- `TRYP_CAMPOS`/`TRYP_CAMTGT` park the camera for close-up geometry checks; the verification shots are `out/gate181{a,b,c,f}.png`.
+- `BOSCO_CAMPOS`/`BOSCO_CAMTGT` park the camera for close-up geometry checks; the verification shots are `out/gate181{a,b,c,f}.png`.
 ## Round 58: water you can splash through (#183)
 
 - A landmark counts as water when it's a flat slab (at most 2 m tall, at least 10 m wide) and clearly blue. That covers the harbour, inlet, lake, oasis, Seine, river and pool. The frozen pond is pale, so it stays ice. The surface height is the slab's exact top.
-- Crossing the surface in either direction throws a crown of droplets (more and faster for a faster crossing; they fall under gravity and fade) and plays a synthesised splash: a hiss, a falling plunk and a short bubbly tail, since the original game ships no water sound. The splash is louder at speed.
+- Crossing the surface in either direction throws a crown of droplets (more and faster for a faster crossing; they fall under gravity and fade) and plays a synthesised splash: a hiss, a falling plunk and a short bubbly tail. The splash is louder at speed.
 - While under the surface the quad gets exponential drag, 1.6/s horizontal and 2.4/s vertical, so it slows visibly on the HUD speed. Water is never solid. A restart teleport out of the water doesn't count as a crossing.
-- Headless hook: `TRYP_WATER_DROP=<tick>` drops the quad into the deepest visible water. In the AlpineRide lake the log shows entry at 14 m/s and exit at 11 m/s.
+- Headless hook: `BOSCO_WATER_DROP=<tick>` drops the quad into the deepest visible water. In the AlpineRide lake the log shows entry at 14 m/s and exit at 11 m/s.
 - Test: `water_slabs_splash_and_drag_but_are_not_solid`. cargo test 92/92.
 
 ## Round 59: ground stops reading as one repeating pattern (#180)
@@ -1837,13 +1347,11 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Per-world textures, tile sizes and the course ribbon are unchanged. Checked with a WinterMood FPV shot (no strips), a WinterMood top-down before/after and a QuarryValley top-down.
 - Test: `ground_uv_breaks_the_grid_and_snow_avoids_the_strips`. cargo test 93/93.
 
-## Round 60: gates wear the original's palette (#77)
+## Round 60: gate bands and flags (#77)
 
-- The replica's start/race gates were flat-colour bars; the original's look is proven from its material graph (`MI_Shapes_Gates_V1` -> `M_Master_FPV_Gate` -> `T_Forme_Gates_V1_BC`): teal+white ring bands on a mustard ground, with teardrop flags on the posts.
-- New procedural textures bake that in: a 128x16 gate-ring strip (teal 14 px / white 14 px / mustard 4 px, four periods per bar) painted onto the frame bars through `bar3d`'s texture slot, and a mustard teardrop with a white rim on the post tops, facing the direction of travel.
-- The fog shader multiplies vertex colour x texture, so the colour-blind flown/next feedback survives as a tint on top of the palette (`frame_tint`).
-- `TRYP_GATECAM=n[,dist]` parks the camera in front of gate n (default 14 m) so the palette can be checked at distance and up close.
-- Tests: band period law, teardrop mask law, ring strip opacity, frame_tint feedback law. cargo test 96/96.
+- A 128x16 strip of coloured bands on the frame bars through `bar3d`'s texture slot, and a flag on each post, facing the direction of travel.
+- The fog shader multiplies vertex colour x texture, so the colour-blind flown/next feedback survives as a tint on top (`frame_tint`).
+- `BOSCO_GATECAM=n[,dist]` parks the camera in front of gate n (default 14 m) so the colours can be checked at distance and up close.
 
 ## Round 61: scatter lands on the map (follow-up to #184)
 
@@ -1858,14 +1366,14 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Below 3 m above the ground (or above the water surface) the downwash throws a ring of small grains out from under the quad. They spread along the ground, slow down, settle and fade in under a second. The rate goes up toward the ground and with throttle (`wash_rate`), and it's capped at 360 live grains. Nothing comes off while the quad sits on the pad.
 - The tint comes from the world (`wash_color`): its ground colour for dust, sand and gravel, white in snow worlds, and white-blue spray over water.
 - Snow worlds (#86): while the wash is strong, a pale scoured disc with a brighter swept arm is left on the snow every 0.25 s. Each mark fades over 2.5 s, and at most 16 are kept.
-- Headless hook: `TRYP_WASH_LOW=1` pins the quad 1.2 m above the ground once the race is live. Checked in WinterMood and the old desert.
+- Headless hook: `BOSCO_WASH_LOW=1` pins the quad 1.2 m above the ground once the race is live. Checked in WinterMood and the old desert.
 - Test: `prop_wash_kicks_up_near_the_ground_only`. cargo test 102/102.
 
 ## Round 63: city windows light up at night (#107)
 
 - In City-kind worlds with NIGHT MODE on, every building-sized landmark box (at least 6 m tall and 4 m wide each way) gets lit windows on all four faces. There is one row per 3 m floor and one column per 2.6 m. About a third of the windows are lit: two tungsten shades plus the odd cool TV-blue one. Unlit windows are left out so the facade shows. Sheds, poles and day palettes get nothing.
 - The windows are generated quads (no texture), batched into a few meshes (16k-vertex chunks for u16 indices). They're built once per world/seed and drawn after the landmarks, under the fog material.
-- Checked headless with Paris at night (`TRYP_WIDX=16 TRYP_NIGHT=1`): 810 lit windows.
+- Checked headless with Paris at night (`BOSCO_WIDX=16 BOSCO_NIGHT=1`): 810 lit windows.
 - Test: `city_windows_light_a_share_of_each_facade`. cargo test 103/103.
 
 ## Round 64: neon signs in Paris at night (#113)
@@ -1932,14 +1440,14 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 - S on the results card replays the saved best ghost under a free camera: orbit by default (arrows steer yaw and elevation, C swaps to a chase cam trailing the ghost), ESC or a click bails back to the menu.
 - The replay loops: playback time wraps into the ghost's recorded range instead of freezing on the last frame, and the 6 s auto-restart holds while spectating.
-- Headless hooks: TRYP_SPECTATE=frame enters spectate at that frame, TRYP_SPECTATE=frame:chase starts on the chase cam.
+- Headless hooks: BOSCO_SPECTATE=frame enters spectate at that frame, BOSCO_SPECTATE=frame:chase starts on the chase cam.
 - Test: wrap law, chase trails behind and aims ahead, orbit radius/height/aim, None outside the recording. 135/135 release tests.
 
 ## Round 76: course-side furniture (#41)
 
 - Sponsor banner poles and three-tyre stacks stand between every second gate, alternating sides and kinds, just outside the obstacle keep-clear band and seated on the terrain.
 - Purely cosmetic: brushing a banner whips its cloth (the whip impulse feeds the banner wind law); brushing a tyre stack topples it one tyre at a time, each tyre starting 0.12 s after the one below and taking 0.5 s, rotating about the stack base toward the impact. No push-out, no damage; nothing spawns in freestyle.
-- TRYP_FURNDBUG logs the placed pieces.
+- BOSCO_FURNDBUG logs the placed pieces.
 - Test: whip decay + topple stagger law, tyre offsets fall over toward the impact, placement law. 143/143 release tests.
 
 ## Round 77: guided training course (#38)
@@ -1947,24 +1455,24 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - The HOME tab TRAINING row starts a guided quarry course: hover over the pad ahead, fly through the ring, complete one flip.
 - Each step shows a cyan hint line with a step counter and completes on action; K skips; no timer; collisions are forgiving (obstacle hp set to infinity so nothing breaks); a mustard target ring marks the gate step; STEP DONE / TRAINING COMPLETE flash on completion.
 - The hover zone+speed+hold law, the gate plane-crossing law and the clamped step advance are pure functions and unit-tested.
-- TRYP_TRAIN reproduces the run headless. 147/147 release tests.
+- BOSCO_TRAIN reproduces the run headless. 147/147 release tests.
 
 ## Round 78: the CONNECT CONTROLLER screen is never a dead end (#229, seed item 3)
 
-- Repro: start with no calibration file and no `TRYP_NOCAL`, on a machine with no `/dev/input/js*` node. The first-run screen selected GAME CONTROLLER, and ENTER walked into an axis check on a device that doesn't exist.
+- Repro: start with no calibration file and no `BOSCO_NOCAL`, on a machine with no `/dev/input/js*` node. The first-run screen selected GAME CONTROLLER, and ENTER walked into an axis check on a device that doesn't exist.
 - Fix:
   - With no device present, SKIP is pre-selected, so ENTER goes straight into the game.
   - ESC on that screen also skips.
   - GAME or RADIO with no device now stays put, moves the cursor to SKIP and shows a hint instead of starting an empty axis check.
   - The screen says "or press ENTER on SKIP / ESC to fly with the keyboard".
 - With a controller plugged in, the calibration walk is unchanged.
-- Proof: the headless shot `docs/cal_no_device.jpg`, and the `cal229_tests` choice table (`cal_phase1_pick`).
+- Test: the `cal229_tests` choice table (`cal_phase1_pick`).
 
 ## Round 78: VTX pass leaves the GL state in peace (#229 seed 1)
 
 - With the analog VTX post pass on, the raw-GL pass used to leave unit 0 bound to a VTX texture with blend disabled, so the first 2D draw after the blit sampled the wrong texture unblended: the HUD rendered as solid white blocks under llvmpipe.
 - The pass call site now saves the real unit-0 texture binding and the blend state before the pass and restores both after the blit. Depth test and cull stay as the pass left them on purpose: re-enabling them made the whole 2D HUD vanish, and the residual mismatch is harmless because the next 3D draw re-syncs those caches.
-- Proof: TRYP_VTX=1 TRYP_VTXP=2 renders the HUD crisp with the pass active; the same shot before the fix showed white-block glyphs.
+- Proof: BOSCO_VTX=1 BOSCO_VTXP=2 renders the HUD crisp with the pass active; the same shot before the fix showed white-block glyphs.
 
 ## Round 79: one prop-wash system per surface (#229, seed item 2)
 
@@ -1976,7 +1484,7 @@ spray bursts with their own swirl marks. `wash_kind(snow, over_water)` now
 makes the choice explicit: dry snow runs the spray (and its swirl marks),
 every other surface, including open water in a snow world, runs the puffs.
 The older duplicate swirl marks were removed because the spray system draws
-its own. `TRYP_WASH` still forces the spray anywhere for headless checks.
+its own. `BOSCO_WASH` still forces the spray anywhere for headless checks.
 Tests: `washsel229_tests` (every world in worlds.json gets exactly one
 system, chosen by its palette). 150/150 tests pass.
 
@@ -1993,15 +1501,6 @@ live) in a bottom-left corner stack on a fixed 22 px pitch via
 duplicate top-right RPM row deleted. Centre crosshair, horizon ladder, race
 stack and minimap untouched. Tests: `osd21_tests`. 152/152 tests pass.
 
-## Round 81: gate polylines as data (#2, PI half)
-
-The packaged subLevels keep no per-checkpoint transforms, so the gate
-line is derived from the shipped course family and posted as data:
-`TRYP_GATEEXPORT=<path>` dumps every (world, course) at boot and
-`data/gates/<World>.json` is committed (row = [x, y, z, yaw], gate 0 =
-start gate, plus the ordered checkpoint-actor count parsed from each
-packaged `DA_<World>_<Course>.uasset`). The consumer half swaps the
-procedural line for the file when one exists.
 ## Round 80: demo autopilot no longer stalls at a gate (#229, seed item 4)
 
 The seed-4 shot matrix (22 worlds x VTX presets 0-4 x day/night, 220
@@ -2025,7 +1524,7 @@ only, so the gates, built at flat-world height, sat up to 40 m inside the
 island and the course could not be flown. `island_dome(world, x, z)` is now
 shared by the terrain and the race setup, which raises each gate by the
 dome height under it. The demo now clears all 19 Fjordland gates.
-Shot: docs/fjordland_gates_229.jpg. Tests: `fjordgates229_tests`.
+Tests: `fjordgates229_tests`.
 
 Seed-4 matrix summary (22 worlds x VTX presets 0-4 x day/night, frame 300):
 no black or white frames, no NaN geometry, no panics besides the expected
@@ -2053,9 +1552,9 @@ The landmark-set half of the acceptance criterion is machine-checked by
 `landmark_sets217_tests`: the nine #217 worlds must not produce identical
 `build_landmarks` geometry lists, pairwise.
 
-## Round 84: TRYP_FT frame-time probe (#217 acceptance harness)
+## Round 84: BOSCO_FT frame-time probe (#217 acceptance harness)
 
-`TRYP_FT=1` makes the main loop print the mean per-frame milliseconds over
+`BOSCO_FT=1` makes the main loop print the mean per-frame milliseconds over
 the last 60 frames (`ft frame N ms X.X`). Added because the #217
 pre/post-revamp frame-time acceptance check could not be resolved with
 heartbeat frame counts on this box: same-binary variance spanned 1.7x (new)
@@ -2065,11 +1564,11 @@ samples (new 80-81 frames/180 s vs old 81/180 s) agree within 1%, which is
 consistent with the 10% claim but too noisy to prove it here. #217 stays open
 for the human eyeball pass and a quiet-machine rerun with this probe.
 
-## Round 85: TRYP_STATS structural frame-cost hook (#217 acceptance harness, round 2)
+## Round 85: BOSCO_STATS structural frame-cost hook (#217 acceptance harness, round 2)
 
 Wall-clock frame time on this box varies 1.7x-26x between runs of the same
 binary (llvmpipe), which swamps the geometry effect of the map fixes, so
-#217's acceptance check got a deterministic proxy instead: `TRYP_STATS=1`
+#217's acceptance check got a deterministic proxy instead: `BOSCO_STATS=1`
 prints draw calls / vertices / indices per frame after boot, counted in the
 single post-frustum-cull funnel (`draw_mesh` in vendor-mq).
 
@@ -2174,13 +1673,13 @@ about 4 m, tiny whoops hardly do anything.
 - POST EFFECTS sets the most particles: 90 on LOW, then 220, 360 and 420, all
   in one draw call.
 
-`TRYP_WASH_LOW=0.3` pins the quad 0.3 m above ground, water or roof (1 means
-1.2 m, 1.0 is 1 m), with `TRYP_AT=x,y,z` over that place.
+`BOSCO_WASH_LOW=0.3` pins the quad 0.3 m above ground, water or roof (1 means
+1.2 m, 1.0 is 1 m), with `BOSCO_AT=x,y,z` over that place.
 
 ## Maps that were taken out
 
 Bardwell, 61RA, Disney and Festival are no longer in the game. The other maps
-keep their number (`TRYP_WIDX` takes a number or a name; the old numbers 8, 15,
+keep their number (`BOSCO_WIDX` takes a number or a name; the old numbers 8, 15,
 17 and 18 are the first map), the list is in `src/maps.rs`. On an older server
 that is still on one of them the game says so and stays connected, to vote for
 another map or to leave. Records and ghosts of these maps stay on the disk.
@@ -2204,3 +1703,11 @@ another map or to leave. Records and ghosts of these maps stay on the disk.
 CC0 1.0 (public domain): Concrete036, Bricks097, CorrugatedSteel005,
 Plaster007, Bricks112B (stone), Planks023A, Gravel041, Rock030. They were scaled
 to 512 px, evened out and set to a common brightness.
+
+## Where the game began
+
+The project began in December 2026 as a fan-made remake of another game,
+TRYP FPV, and at first used files taken from it: sounds, textures, terrain and
+placements. All of those files have been replaced by work of our own or open
+data since. What each file is and where it comes from, and the few values that
+are still the same, is in [docs/ASSETS.md](docs/ASSETS.md).

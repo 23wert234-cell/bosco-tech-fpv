@@ -9,9 +9,9 @@ const WEB: bool = cfg!(target_arch = "wasm32");
 /// A cap this close to the screen's rate is the screen's rate (59.94 Hz).
 const NEAR: f32 = 1.5;
 
-/// TRYP_NOVSYNC, which --benchmark sets as well: never wait for the screen.
+/// BOSCO_NOVSYNC, which --benchmark sets as well: never wait for the screen.
 pub fn never() -> bool {
-    !WEB && std::env::var("TRYP_NOVSYNC").is_ok()
+    !WEB && crate::hook::var("BOSCO_NOVSYNC").is_ok()
 }
 
 /// Whether the row has anything to choose.
@@ -87,7 +87,7 @@ impl Pace {
         let stuck = self.answer.load(Relaxed) == 2 && self.opened != Some(vsync);
         match vsync {
             _ if WEB => "SET BY THE BROWSER",
-            _ if never() => "OFF (TRYP_NOVSYNC)",
+            _ if never() => "OFF (BOSCO_NOVSYNC)",
             true if stuck => "ON - RESTART THE GAME",
             false if stuck => "OFF - RESTART THE GAME",
             true => "ON",

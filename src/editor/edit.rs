@@ -560,7 +560,7 @@ impl Edit {
         }
     }
 
-    /// For `TRYP_MAP=cards:<file.png>`: takes the pictures of the catalogue,
+    /// For `BOSCO_MAP=cards:<file.png>`: takes the pictures of the catalogue,
     /// everything on a meadow, and ends the game.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn cards_to(file: String) -> Edit {

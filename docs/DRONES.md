@@ -9,7 +9,7 @@ Pictures of each and of the planes: [drones/](drones/all.jpg).
 
 ## Quadcopters
 
-The garage lists them by size. The number is the class, `TRYP_CLASS=<n>`; it is in
+The garage lists them by size. The number is the class, `BOSCO_CLASS=<n>`; it is in
 saved files and online and never changes, new ones go to the end of the list.
 Top speed is level at 45 degrees of lean, climb after 3 s of full throttle, both
 in still air. Hovering and cruising (28 degrees of lean) go from a full pack to an empty one.

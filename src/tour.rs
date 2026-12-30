@@ -2,8 +2,8 @@
 //! `tools/map_tour.py`: every stop is started the way the menu does it, with
 //! its own picture settings, and leaves a picture and a line about the card.
 //!
-//! `TRYP_TOUR=map/rt/foliage/grass/view/time/mode,...` (`-` as map: stay, only
-//! the picture settings change), `TRYP_TOUR_OUT=folder` for the pictures. Nothing of
+//! `BOSCO_TOUR=map/rt/foliage/grass/view/time/mode,...` (`-` as map: stay, only
+//! the picture settings change), `BOSCO_TOUR_OUT=folder` for the pictures. Nothing of
 //! this happens without the variable.
 use macroquad::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -51,12 +51,12 @@ pub fn parse(s: &str) -> Option<Vec<Stop>> {
 
 impl Tour {
     pub fn from_env() -> Option<Tour> {
-        let stops = parse(&std::env::var("TRYP_TOUR").ok()?).or_else(|| {
-            eprintln!("tour: TRYP_TOUR is not understood");
+        let stops = parse(&crate::hook::var("BOSCO_TOUR").ok()?).or_else(|| {
+            eprintln!("tour: BOSCO_TOUR is not understood");
             std::process::exit(2)
         })?;
         LOUD.store(true, Relaxed);
-        Some(Tour { stops, at: 0, frames: 0, still: 0, out: std::env::var("TRYP_TOUR_OUT").ok() })
+        Some(Tour { stops, at: 0, frames: 0, still: 0, out: crate::hook::var("BOSCO_TOUR_OUT").ok() })
     }
 
     /// The stop that begins with this frame, if one does.

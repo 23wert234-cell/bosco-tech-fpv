@@ -1000,6 +1000,26 @@ fn make_courses() {
     places::leave();
 }
 
+/// How long the demo pilot takes for the races: `race_laps` in data/worlds.json,
+/// to half a second. `cargo test --release demo_laps -- --ignored --nocapture`,
+/// LAPS=<world> only for that one.
+#[test]
+#[ignore = "a table"]
+fn demo_laps() {
+    let only = std::env::var("LAPS").ok();
+    let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    for e in all.iter().filter(|e| only.as_ref().is_none_or(|o| *o == e.world)) {
+        for c in &e.races {
+            let mut w = load(&e.world, Some(c));
+            let way: f32 = w.gates.windows(2).map(|g| g[0].c.distance(g[1].c)).sum();
+            let (time, hits, next) = lap(&mut w);
+            println!("L {}/{c}: {time:.1} s, {hits} hits, {next} of {} gates, {way:.0} m", e.world, w.gates.len());
+        }
+    }
+    voxel::leave();
+    places::leave();
+}
+
 /// Every race and challenge of the maps of the modern look: the demo pilot gets through all
 /// gates without touching anything, and within the time a challenge asks for.
 #[test]

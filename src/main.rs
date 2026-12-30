@@ -1,5 +1,5 @@
-// BOSCO TECH FPV — a spinoff of TRYP FPV, rebuilt from scratch in Rust
-// (legacy map data extracted from TRYP_FPV.rar).
+// BOSCO TECH FPV, a drone game in Rust. Where it began and what is left of
+// that: docs/ASSETS.md.
 // No engine framework: macroquad renders, everything else is hand-rolled:
 // Mode 2 radio (keyboard + gamepad), Acro/Angle flight with motor spool and
 // battery sag, FPV camera, gates, HUD.
@@ -49,6 +49,7 @@ mod minigames;
 mod motors;
 mod nature;
 mod gpu;
+mod hook;
 mod near;
 mod net;
 mod pages;
@@ -71,7 +72,6 @@ mod tour;
 use editor::shelf;
 use places::solid;
 mod voxel;
-mod tuning;
 #[cfg(not(target_arch = "wasm32"))]
 mod update;
 #[cfg_attr(target_arch = "wasm32", path = "update_page_web.rs")]
@@ -80,7 +80,7 @@ mod version;
 mod wing;
 mod wing_model;
 
-// ---- real-game-derived constants (see tryp-fpv/tuning.json) ----
+// ---- the aircraft and the world ----
 const G: f32 = 9.81;
 const MASS: f32 = 1.25;
 // static thrust-to-weight ~3.8:1: a 5" freestyle quad punches at 3-5 g,
@@ -352,15 +352,11 @@ const MEDAL_T: [f32; 6] = [6.9, 7.5, 8.7, 10.0, 16.7, 21.2];
 /// the same as shares of an easy, clean lap
 const MEDAL_LAP: [f32; 6] = [0.7, 0.75, 0.8, 0.87, 1.0, 1.15];
 const MEDAL_N: [&str; 6] = ["MASTER", "TITANE", "PLATINUM", "GOLD", "SILVER", "BRONZE"];
-// Quarry wind (the original HUD has a TrypWindIndicator widget, so wind is
-// real in the sim). Direction anchored to Wind/DA_DefaultWIndPreset off335
-// = 45.57 deg; strength multiplier anchored to off387/391 = 1.0 (Weak 0.1 at
-// off371, Mid 0.5 at off369, Strong 5 at off381). Base 2.0 m/s unanchored.
+// wind: where it blows to, its speed in m/s and how much it pushes
 const WIND_DIR_DEG: f32 = 45.57;
 const WIND_MS: f32 = 2.0;
 const WIND_K: f32 = 0.25;
-// wind strength presets: DA_WeakWIndPreset 0.1, DA_MidWIndPreset 0.5,
-// DA_DefaultWIndPreset 1.0, DA_StrongWIndPreset 5.0 multipliers
+// wind strength: shares of WIND_MS
 const WIND_PRESET_NAMES: [&str; 4] = ["WEAK", "MID", "DEFAULT", "STRONG"];
 const WIND_PRESET_MULT: [f32; 4] = [0.1, 0.5, 1.0, 5.0];
 const RATE_PITCH: f32 = 720f32.to_radians();
@@ -373,12 +369,9 @@ const RATE_YAW: f32 = 320f32.to_radians();
 // untouched and a loop has to be flown, not spun.
 const STALL_AUTH: f32 = 0.45;
 const STALL_BLEED: f32 = 0.25;
-// rate profiles: names anchored from DT_RatesProfiless; the two numeric
-// rows in that asset read [1.0, 0.3, r, r2, y] x3 (expo 0.3 + rate triple).
-// Row order in the file is not provably the name order; assigning the
-// 1.875/1.825/1.45 row to FAST keeps fast >= medium, which the 1.75 row
-// assigned to MEDIUM satisfies. None/Smooth/Super* have no row: kept as
-// before. Axis order within a triple assumed [roll, pitch, yaw].
+// rate profiles: shares of the full rates above for roll, pitch and yaw. They
+// come from the game this one began with (docs/ASSETS.md) and stay as they are,
+// so that nobody's drone flies differently.
 const RATE_PROFILE_NAMES: [&str; 6] = ["FAST", "MEDIUM", "NONE", "SMOOTH", "SUPER SMOOTH", "SUPER_SMOOTH"];
 const RATE_PROFILE_MULT: [[f32; 3]; 6] = [
     [1.875, 1.825, 1.45], // FAST
@@ -388,9 +381,7 @@ const RATE_PROFILE_MULT: [[f32; 3]; 6] = [
     [0.65, 0.65, 0.65],   // SUPER SMOOTH
     [0.55, 0.55, 0.55],   // SUPER_SMOOTH
 ];
-/// One row per real world, extracted from the paks' Datas/Race and
-/// Datas/Cinematic folders (data/worlds.json); course names are verbatim
-/// asset names from the package directories.
+/// One row of data/worlds.json: a map and the names of its courses.
 #[derive(serde::Deserialize)]
 struct WorldEntry {
     world: String,
@@ -415,30 +406,12 @@ impl WorldEntry {
 }
 const WORLDS_JSON: &str = include_str!("../data/worlds.json");
 
-/// All maps, in the order of their numbers. `TRYP_OLD_MAPS=1` puts those that
-/// were made anew back to what they were, to compare; not for online flights.
+/// All maps, in the order of their numbers.
 fn world_list() -> Vec<WorldEntry> {
-    #[allow(unused_mut)]
-    let mut l: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).expect("data/worlds.json");
-    #[cfg(not(target_arch = "wasm32"))]
-    if maps::old_wanted() {
-        for e in old_worlds() {
-            if let Some(w) = l.iter_mut().find(|w| w.world == local::name_now(&e.world)) {
-                *w = e;
-            }
-        }
-    }
-    l
+    serde_json::from_str(WORLDS_JSON).expect("data/worlds.json")
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn old_worlds() -> Vec<WorldEntry> {
-    serde_json::from_str(include_str!("../data/worlds_old.json")).expect("data/worlds_old.json")
-}
-
-/// Per-world look: sky, ground tint, cliff tint, terrain noise phase. The
-/// asset packs ship no colour table we could anchor to, so these are
-/// inferred from the world names and promo shots.
+/// Per-world look: sky, ground tint, cliff tint, terrain noise phase.
 struct Palette {
     sky: [f32; 3],
     ground: [f32; 3],
@@ -465,10 +438,8 @@ struct Palette {
     fog: (f32, f32),
 }
 
-/// World families. The real gate transforms are not in the paks (scanned
-/// negative, see Parked), so courses stay ours: each family flies a
-/// different polyline shape and gets its own landmark set, so worlds stop
-/// looking like palette swaps of one map.
+/// World families: each flies a different polyline shape and gets its own
+/// landmark set, so worlds don't look like palette swaps of one map.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum WorldKind {
     /// quarries / plants / mines: factory halls, silos, container yards
@@ -843,7 +814,7 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("QuarryWorks", "assets/look/low/gravel_c.jpg"),
     (minigames::arena::DUNES, "assets/look/low/grit_c.jpg"),
     (minigames::arena::YARD, "assets/ground_cement.png"),
-    (minigames::arena::LEA, "assets/ground_alizol.png"),
+    (minigames::arena::LEA, "assets/ground_lea.png"),
     ("Fjordland", "assets/ground_alpine.png"),
     (minigames::arena::BOWL, "assets/ground_alpine.png"),
     ("Landwasser", "assets/ground_alpine.png"),
@@ -1003,8 +974,7 @@ fn set_anisotropy(t: &Texture2D, amount: i32) {
 /// blew 2-4 m Megascans surfaces up 15-30x (pebbles read as boulders,
 /// cracks as canyons). Values are set from the physical size of what each
 /// texture shows: a 512 px repeat over T metres is 512/T texels per metre.
-/// No original-game captures are in the repo yet, so this is a documented
-/// table rather than a screenshot-measured one (see README round 24).
+/// See README round 24.
 fn ground_tile_m(world: &str) -> f32 {
     match world {
         // cobbles and river stones, ~10-20 cm across, 20-30 per repeat
@@ -1014,8 +984,7 @@ fn ground_tile_m(world: &str) -> f32 {
         minigames::arena::YARD => 8.0,
         // sand ripples; snow road with tyre tracks (2048x1024 source)
         minigames::arena::DUNES => 8.0,
-        // decodes as a foliage atlas, not a ground surface: keep it coarse
-        // until the right texture is pulled from the paks
+        // coarse: seen from above as large fields
         minigames::arena::LEA => 65.0,
         // shared fallback grass / snow
         _ => 8.0,
@@ -1093,8 +1062,7 @@ fn course_seed(world: &str, course: &str) -> f32 {
 }
 
 fn course_list(w: &WorldEntry) -> Vec<String> {
-    // every world also offers a free-flight run: the original game is not
-    // all racing, some maps exist for freestyle flying
+    // every world also offers a free-flight run
     let mut v = vec!["FREESTYLE".to_string()];
     v.extend(w.races.clone());
     v.extend(w.challenges.clone());
@@ -1968,9 +1936,8 @@ fn prop_rpm_pitch_and_gains(rpm_frac: f32, vis_scale: f32, damaged: bool, t: f32
     (prop_pitch, prop_gain, eng_pitch, eng_gain)
 }
 
-/// Background music stand-in: the original's soundtrack lives in music banks
-/// we cannot pull, so this is a synthesized ambient pad - a slow minor chord
-/// bed (Am - F - C - G, one chord per 3 s of a 12 s loop) with a gentle
+/// Background music when there is no file: a synthesized ambient pad - a slow
+/// minor chord bed (Am - F - C - G, one chord per 3 s of a 12 s loop) with a gentle
 /// amplitude LFO and whole-cycle-quantized partials so the loop closes
 /// seamlessly, same trick as make_wav.
 fn make_music() -> Vec<u8> {
@@ -2188,13 +2155,10 @@ fn winmm_joy_state(id: u32) -> Option<([i16; 8], u32)> {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
 struct AxisCal { min: f32, max: f32 }
 
-/// saved calibration, a copy of the original W_Calibration dialog: per
-/// channel MIN/MAX (the original's PitchMin/PitchMax/RollMin/RollMax/
-/// YawMin/YawMax/TrottleMin/TrottleMax) plus its LimitThrottle checkbox.
-/// Channel-to-physical-axis assignment is FIXED per controller kind, like
-/// the original's getLeft/Right Horizontal/VerticalStickValue getters;
-/// the AXIS CHECK step (the original's InputsCalibration shuffle) can
-/// override the table for mis-wired pads. `ver` gates older file formats:
+/// The saved calibration: how far each channel goes, and whether the middle
+/// of the throttle stick is no thrust. Which axis a channel has is fixed for
+/// each kind of controller, unless the step with the arrows has found
+/// another one. `ver` gates older file formats:
 /// anything not ver 3 is discarded and the user is recalibrated.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
 struct PadCal {
@@ -2711,7 +2675,7 @@ fn scene_target_size(w: f32, h: f32, scale: f32) -> Option<(u32, u32)> {
 /// a fresh install cannot disagree (issue #123)
 fn opts_defaults() -> Opts {
     Opts {
-        wind: 2,      // DA_DefaultWIndPreset
+        wind: 2,
         rate: 1,      // MEDIUM
         audio: 4,     // AUDIO_LEVELS index -> 80%
         expo: 2,      // EXPO_LEVELS index -> 0.30
@@ -3473,7 +3437,7 @@ fn save_opts(o: &Opts) {
 
 /// issue #124: one place that assembles the live OPTIONS state into an
 /// Opts for saving - the menu's row-cycle handler, the key-capture save
-/// and the TRYP_BIND headless hook all need the same field list
+/// and the BOSCO_BIND headless hook all need the same field list
 #[allow(clippy::too_many_arguments)]
 // ---- analog FPV video simulation (issue #22, v2) ----
 // The scene is rendered offscreen (scene_rt); this pass re-samples it with a
@@ -4039,8 +4003,7 @@ fn crash_eye(p: Vec3, eye: Vec3, free: &dyn Fn(Vec3) -> bool, clear: &dyn Fn(Vec
     line.chain(beside).find(|&q| free(q) && clear(p, q)).unwrap_or(p)
 }
 
-/// AC_GhostRecorder: the replica records its own best run per course (the
-/// shipped SG_RaceGhost.uasset has an empty GhostData array). One sample per
+/// The best run of a course, to fly against. One sample per
 /// GHOST_DT of race time, [t, px, py, pz, qx, qy, qz, qw], so the replay is
 /// indexed by race time and independent of the frame rate it was flown at.
 const GHOST_DT: f32 = 1.0 / 30.0;
@@ -4554,8 +4517,8 @@ fn norm_ch(slot: usize, raw: i16) -> f32 {
     (raw as f32 / m * chan_sign(slot)).clamp(-1.0, 1.0)
 }
 
-/// channel axes + signs from the AXIS CHECK (the original's
-/// InputsCalibration shuffle) when both prompts of a stick were detected,
+/// channel axes + signs from the axis check when both prompts of a stick
+/// were detected,
 /// else the fixed per-kind table. Signs make up/right read +1 on every
 /// channel; yaw right reads -1 because +yaw turns left in the flight model.
 fn cal_axes_sgn(
@@ -4632,7 +4595,7 @@ fn gamepad_thread() {
         const POLLHUP: i16 = 0x010;
         // every live js node is read at once and merged into PAD_RAW: a pad
         // whose events arrive on a node other than the first one, or that is
-        // plugged in after boot, still works - like in the original game
+        // plugged in after boot, still works
         let mut open: Vec<(std::fs::File, usize)> = Vec::new();
         let mut buf = [0u8; 512];
         let mut last_scan: Option<Instant> = None;
@@ -5194,9 +5157,9 @@ impl Drone {
             vel: Vec3::ZERO,
             rot: Quat::IDENTITY,
             rpm: RPM_IDLE, thr_cmd: 0.0, soc: 1.0,
-            batt_mah: tuning::val("battery/DA_battery_6s_1300", 633, 1300.0),
+            batt_mah: 1300.0,
             amps: 0.0, pack_v: 25.2,
-            // the original ships in acro by default; angle is the opt-in
+            // acro is what an FPV quad is flown in; angle is the opt-in
             gates: 0, acro: true,
             next: 0, race_t: 0.0, finished: false, racing: false, on_pad: true, armed: true,
             prev: [0.0; editor::map::MAX_CROSSINGS], prop: 0.0,
@@ -5784,7 +5747,7 @@ impl Drone {
             self.drive(dt, [pitch, roll, yaw], rate, &spec);
         }
         // pre-start hold: motors spool and telemetry runs, but the drone
-        // stays pinned to the pad until StartMatch (isStarting in the exe).
+        // stays pinned to the pad until GO.
         // The gate crossing detectors are seeded here with the true side of
         // every gate, so no restart path can fire a false crossing on the
         // first live frame.
@@ -6326,8 +6289,7 @@ fn sticks(
         // slots: 0 pitch, 1 roll, 2 yaw, 3 throttle. The physical axis +
         // sign come from the saved calibration's AXIS CHECK discovery
         // (c.ax/c.sgn) when present - that is what makes a mis-wired pad
-        // fly with its real axes - else the fixed per-kind table (which is
-        // what the original's stick getters use).
+        // fly with its real axes - else the fixed per-kind table.
         let cal = cal_now();
         let o = |slot: usize| {
             let ax = match cal {
@@ -6351,15 +6313,13 @@ fn sticks(
             PAD_LATCH.store(true, Ordering::Relaxed);
         }
         if PAD_LATCH.load(Ordering::Relaxed) {
-            // throttle is a 0..1 channel: LIMIT THROTTLE (copied from the
-            // original's checkbox) pins the stick's middle to zero instead
+            // throttle is a 0..1 channel: `limit_thr` pins the stick's middle to zero instead
             // of mapping the whole travel
             let lim = cal.map(|c| c.limit_thr).unwrap_or(true);
             // a centring game-controller stick rests at zero, so the
             // throttle channel must snap to the bottom of the overlay
-            // (the radio slider keeps its (x+1)/2 mapping); LIMIT
-            // THROTTLE forces the same snap on a radio as the original's
-            // "* THROTTLE 0 AT MIDDLE" checkbox does
+            // (the radio slider keeps its (x+1)/2 mapping); `limit_thr`
+            // forces the same on a radio
             let centring = pad_kind() == 0;
             thr = if lim || centring {
                 if o(3) < 0.02 {
@@ -6706,8 +6666,7 @@ fn make_rain() -> Vec<u8> {
 }
 
 /// Ambience beds (issue #105): one quiet looping bed per world family.
-/// The original game's paks carry no separable ambience, so each bed is
-/// synthesised in the same style as the rain bed.
+/// Each is synthesised in the same style as the rain bed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum AmbFamily {
     Rural,
@@ -6880,8 +6839,7 @@ fn make_amb(f: AmbFamily) -> Vec<u8> {
     wav
 }
 
-/// Splash one-shot (issue #183): synthesised, since the original game has
-/// no water sound to use. A bright noise burst for the slap, a low
+/// Splash one-shot (issue #183): synthesised. A bright noise burst for the slap, a low
 /// falling "plunk" body, and a short bubbly tail. 0.7 s, 16-bit mono
 /// 22050 Hz, byte-rate = sample_rate * block_align.
 fn make_splash() -> Vec<u8> {
@@ -8851,7 +8809,7 @@ fn window_conf() -> macroquad::conf::Conf {
     // size above 65k u16 verts and 750k+ indices so distant terrain never clips
     c.draw_call_vertex_capacity = 70000;
     c.draw_call_index_capacity = 1_048_576;
-    // TRYP_NOVSYNC: shotbox/Xvfb with software GL can stall forever inside
+    // BOSCO_NOVSYNC: shotbox/Xvfb with software GL can stall forever inside
     // swap_buffers() waiting for a vsync tick that never comes (frame 1
     // draws, then next_frame() never returns); 0 drops the vsync wait
     // so does VSYNC OFF; where that works at run time it is set again there
@@ -8859,8 +8817,8 @@ fn window_conf() -> macroquad::conf::Conf {
         c.miniquad_conf.platform.swap_interval = Some(0);
     }
     // game logic on this thread, OpenGL and buffer swaps on a render thread;
-    // TRYP_SINGLE_THREAD puts both back on one
-    c.miniquad_conf.platform.render_thread = std::env::var_os("TRYP_SINGLE_THREAD").is_none();
+    // BOSCO_SINGLE_THREAD puts both back on one
+    c.miniquad_conf.platform.render_thread = hook::var_os("BOSCO_SINGLE_THREAD").is_none();
     c
 }
 
@@ -8943,10 +8901,9 @@ fn tank_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, 
     }
 }
 
-/// Course-side dressing and signature landmarks for the 8 original /
-/// freestyle worlds so all 22 maps have rich, recognisable trackside
-/// detail outside the obstacle keep-clear band.
-fn original_world_dressing(
+/// Course-side dressing and signature landmarks, outside the obstacle
+/// keep-clear band.
+fn world_dressing(
     world: &str,
     out: &mut Vec<Landmark>,
     put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color),
@@ -9279,21 +9236,20 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
                 put(&mut out, 74.0, -462.0 - k as f32 * 5.0, -2.0, 0.4, 2.0, 0.4, plank);
             }
         }
-        // ---- real-content kits: SM_ names taken from each world's own
-        // persistent umap name table (tools/rar-extract/mapinventory.mjs),
-        // placed off the race line with the same ground-sink helper ----
+        // ---- works beside the mini games' grounds, placed off the race line
+        // with the same ground-sink helper ----
         minigames::arena::LEA => {
             let steel = Color::new(0.42, 0.44, 0.46, 1.0);
             let conc = Color::new(0.55, 0.54, 0.52, 1.0);
             let rust = Color::new(0.48, 0.30, 0.22, 1.0);
-            put(&mut out, 64.0, -260.0, 0.0, 6.0, 12.0, 6.0, steel); // SM_Big_Tank_01
-            put(&mut out, 74.0, -275.0, 0.0, 6.0, 10.0, 6.0, steel); // SM_Tank_04
-            put(&mut out, -70.0, -300.0, 0.0, 26.0, 9.0, 16.0, conc); // SM_Ground_Warehouse
-            put(&mut out, -70.0, -300.0, 9.0, 27.0, 1.2, 17.0, rust); // SM_RoofFlat_03
-            put(&mut out, 50.0, -320.0, 3.0, 24.0, 1.6, 1.6, steel); // SM_Pipe_02a_8m
+            put(&mut out, 64.0, -260.0, 0.0, 6.0, 12.0, 6.0, steel); // tanks
+            put(&mut out, 74.0, -275.0, 0.0, 6.0, 10.0, 6.0, steel);
+            put(&mut out, -70.0, -300.0, 0.0, 26.0, 9.0, 16.0, conc); // a store
+            put(&mut out, -70.0, -300.0, 9.0, 27.0, 1.2, 17.0, rust); // its roof
+            put(&mut out, 50.0, -320.0, 3.0, 24.0, 1.6, 1.6, steel); // pipes
             put(&mut out, 50.0, -326.0, 3.0, 24.0, 1.6, 1.6, steel);
             for i in 0..3 {
-                put(&mut out, -45.0 + i as f32 * 10.0, -250.0, 0.0, 8.0, 4.0, 0.6, conc); // SM_Wall_*
+                put(&mut out, -45.0 + i as f32 * 10.0, -250.0, 0.0, 8.0, 4.0, 0.6, conc); // walls
             }
             tank_dressing(&mut out, &put, prof.corridor);
         }
@@ -9304,21 +9260,19 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             for i in 0..3 {
                 put(&mut out, 80.0 + i as f32 * 8.0, -300.0, 0.0, 6.0, 26.0, 6.0, white); // silos
             }
-            put(&mut out, -80.0, -320.0, 0.0, 36.0, 12.0, 16.0, conc); // SM_Annexe_* hall
+            put(&mut out, -80.0, -320.0, 0.0, 36.0, 12.0, 16.0, conc); // hall
             put(&mut out, 95.0, -360.0, 0.0, 5.0, 34.0, 5.0, brick); // kiln stack
             put(&mut out, 60.0, -260.0, 0.0, 18.0, 8.0, 12.0, conc);
             cement_dressing(&mut out, &put, prof.corridor);
         }
         _ => {}
     }
-    original_world_dressing(&pal.world, &mut out, &put, prof.corridor);
+    world_dressing(&pal.world, &mut out, &put, prof.corridor);
     out
 }
 
-/// Freestyle structures: the original freestyle maps were filled with
-/// detailed structures the drone had to fly through — walls with tight
-/// fly-through holes, arches, rings, tunnels, crate stacks, slalom pylons.
-/// This recreates that in box form: a flat list of axis-aligned boxes
+/// Freestyle structures: walls with tight fly-through holes, arches,
+/// rings, tunnels, crate stacks, slalom pylons. A flat list of axis-aligned boxes
 /// (Prop), collidable like obstacles and drawn like landmarks.
 #[derive(Clone, Copy)]
 struct Prop {
@@ -9416,7 +9370,7 @@ fn build_freestyle(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Prop> {
             place(out, x, z, rot, 0.0, 0.0, 10.6, 2.6, 1.0, 1.6, th.acc);
         }
         Kit::Ring => {
-            // homage to the original race rings: square hoops on the ground,
+            // square hoops on the ground,
             // accent-coloured, 4 x 4 m opening floating just above the floor
             place(out, x, z, rot, 0.0, 0.0, 0.0, 5.6, 1.4, 1.2, th.acc);
             place(out, x, z, rot, 0.0, 0.0, 5.6, 5.6, 1.4, 1.2, th.acc);
@@ -9453,8 +9407,7 @@ fn build_freestyle(seed: f32, pal: &Palette, terr: &Terrain) -> Vec<Prop> {
             place(out, x, z, rot, 3.5, 0.0, 5.0, 3.0, 1.4, 1.2, th.b);
         }
     };
-    // the winding structure line: 12 fly-through gaps in a row, the freestyle
-    // ladder the original maps asked you to thread
+    // the winding structure line: 12 fly-through gaps in a row
     let (ox, oz, sx, sz) = active_map_bounds();
     let is_default = (ox + 1000.0).abs() < 0.1 && (oz + 1430.0).abs() < 0.1;
     let (pad, _) = active_pad();
@@ -10789,7 +10742,7 @@ fn load_additive_material(depth_test: macroquad::miniquad::Comparison, lit: bool
 // camera and the sun so the sun disc stays clean.
 // ---------------------------------------------------------------------------
 
-/// Cloud billboards per frame. Sparse on purpose: the original sky reads
+/// Cloud billboards per frame. Sparse on purpose: the sky is to read
 /// open, not overcast.
 const CLOUD_N: u32 = 15;
 /// Half-width of the wrap box the billboards live in, metres.
@@ -10927,7 +10880,7 @@ fn make_gate_ring_texture() -> Texture2D {
     t
 }
 
-/// issue #77: the teardrop flags the original gates carry on their posts.
+/// issue #77: the teardrop flags on the posts of the gates.
 /// A mustard drop with a white rim: circle head plus a tapered tail.
 fn teardrop_mask(x: i32, y: i32) -> bool {
     let dx = x - 16;
@@ -11180,7 +11133,7 @@ fn build_rt_lightmap(
     (tex, [ox, oz, inv_sx, inv_sz], [min_h, inv_span])
 }
 
-/// issue #77 + #125 together: the ring now carries the original's teal/white
+/// issue #77 + #125 together: the ring now carries the teal/white
 /// stripe texture, and this tint keeps the flown/next feedback on top of it.
 /// Colour-blind mode keeps its orange-next / grey-flown / white-upcoming set;
 /// the default mode dims flown gates and leaves upcoming ones at full
@@ -11342,9 +11295,9 @@ fn build_dust(
     let mut vs: Vec<Vertex> = Vec::new();
     let mut is: Vec<u16> = Vec::new();
     let right0 = cam_fwd.cross(Vec3::Y).normalize();
-    // TRYP_DUSTPROBE: one opaque red column 80 m ahead - bisects the
+    // BOSCO_DUSTPROBE: one opaque red column 80 m ahead - bisects the
     // billboard pipeline (blend/depth/orientation) from the visibility law
-    let probe = std::env::var_os("TRYP_DUSTPROBE").is_some();
+    let probe = hook::var_os("BOSCO_DUSTPROBE").is_some();
     for i in 0..DUST_N {
         if probe && i > 0 {
             continue;
@@ -12594,7 +12547,7 @@ fn bar3d(p1: Vec3, p2: Vec3, n: Vec3, t: f32, col: Color, tex: Option<&Texture2D
 #[macroquad::main(conf)]
 async fn main() {
     #[cfg(not(target_arch = "wasm32"))]
-    if let Ok(dir) = std::env::var("TRYP_RENDER_DRONES") {
+    if let Ok(dir) = hook::var("BOSCO_RENDER_DRONES") {
         gallery::run(&dir).await;
         std::process::exit(0);
     }
@@ -12643,7 +12596,7 @@ async fn main() {
     set_repeat(&lawn_tex);
     lawn_tex.set_trilinear_mipmaps();
     let glare_tex = make_glare_texture();
-    // issue #77: the original's teal/white ring bands + teardrop flags
+    // issue #77: teal/white ring bands + teardrop flags
     let ring_tex = make_gate_ring_texture();
     let tear_tex = make_teardrop_texture();
     let wall_tex = wall_tex();
@@ -12661,29 +12614,29 @@ async fn main() {
     let mut place_field = places::Field::default();
     let block_clouds = [const { std::cell::OnceCell::new() }; 2];
     let shadow_mat = nature::load_shadow_material();
-    let look_sun = std::env::var("TRYP_LOOKSUN").is_ok();
+    let look_sun = hook::var("BOSCO_LOOKSUN").is_ok();
     let mut wash = downwash::Downwash::new(&puff_tex);
-    let cam_hook = std::env::var("TRYP_CAM").ok();
+    let cam_hook = hook::var("BOSCO_CAM").ok();
     let mut cam_hook_frame = 0usize;
-    let cam_pos = env_vec3(&std::env::var("TRYP_CAMPOS").unwrap_or_default());
-    // TRYP_SPECTATE=frame[:chase] enters spectate at that frame so the
+    let cam_pos = env_vec3(&hook::var("BOSCO_CAMPOS").unwrap_or_default());
+    // BOSCO_SPECTATE=frame[:chase] enters spectate at that frame so the
     // replay camera can be checked headless
-    let spectate_hook = std::env::var("TRYP_SPECTATE").ok().and_then(|v| {
+    let spectate_hook = hook::var("BOSCO_SPECTATE").ok().and_then(|v| {
         let (num, chase) = match v.split_once(':') {
             Some((n, c)) => (n, c == "chase"),
             None => (v.as_str(), false),
         };
         num.parse::<u64>().ok().map(|f| (f, chase))
     });
-    // TRYP_GATECAM=n or n,dist parks in front of gate n at dist m (14 default)
-    let gate_cam = std::env::var("TRYP_GATECAM").ok().and_then(|s| {
+    // BOSCO_GATECAM=n or n,dist parks in front of gate n at dist m (14 default)
+    let gate_cam = hook::var("BOSCO_GATECAM").ok().and_then(|s| {
         let mut it = s.split(',');
         let n = it.next()?.parse::<usize>().ok()?;
         let d = it.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(14.0);
         Some((n, d))
     });
-    let cam_tgt = env_vec3(&std::env::var("TRYP_CAMTGT").unwrap_or_default());
-    let tryp_rth = std::env::var("TRYP_RTH").is_ok();
+    let cam_tgt = env_vec3(&hook::var("BOSCO_CAMTGT").unwrap_or_default());
+    let rth_hook = hook::var("BOSCO_RTH").is_ok();
     let mut preview_rt: Option<RenderTarget> = None;
     let mut preview_yaw = 0.65f32;
     let mut preview_pitch = 0.42f32;
@@ -12722,11 +12675,11 @@ async fn main() {
     // Five synthesized bands crossfade with airspeed.
     let mut wind_bands: Vec<(f32, macroquad::audio::Sound)> = Vec::new();
     for (name, centre) in [
-        ("wind_5to30", 17.5f32),
-        ("wind_30to50", 40.0),
-        ("wind_50to70", 60.0),
-        ("wind_70to110", 90.0),
-        ("wind_110toEnd", 150.0),
+        ("wind_1", 17.5f32),
+        ("wind_2", 40.0),
+        ("wind_3", 60.0),
+        ("wind_4", 90.0),
+        ("wind_5", 150.0),
     ] {
         if let Some(s) = macroquad::audio::load_sound(&format!("assets/audio/{name}.wav"))
             .await
@@ -12795,7 +12748,7 @@ async fn main() {
         platform::touch_poll(false);
         platform::first_run(od)
     };
-    let mut wind_preset = od.wind; // DA_DefaultWIndPreset unless cycled
+    let mut wind_preset = od.wind;
     let mut rate_profile = od.rate; // MEDIUM default
     // OPTIONS-tab settings: the menu rows below cycle these live
     let mut set_audio = od.audio; // AUDIO_LEVELS index -> 80%
@@ -12813,10 +12766,10 @@ async fn main() {
     let mut set_sens = od.sens; // SENS_LEVELS index -> 100%
     let mut set_dz = od.dz; // DEADZONE_LEVELS index -> 5%
     let mut set_minimap = od.minimap;
-    let mut set_vtx = od.vtx || std::env::var("TRYP_VTX").is_ok();
+    let mut set_vtx = od.vtx || hook::var("BOSCO_VTX").is_ok();
     let mut set_vtx_preset = (od.vtx_preset as usize).min(VTX_PRESET_NAMES.len() - 1);
     let mut set_vtx_intensity = od.vtx_intensity.min(VTX_INTENSITY_LEVELS.len() - 1);
-    if let Ok(v) = std::env::var("TRYP_VTXP") {
+    if let Ok(v) = hook::var("BOSCO_VTXP") {
         if let Ok(p) = v.parse::<usize>() {
             set_vtx_preset = p.min(VTX_PRESET_NAMES.len() - 1);
         }
@@ -12825,10 +12778,10 @@ async fn main() {
     let mut set_tod = if od.night { 5 } else { od.time_of_day.min(TIME_OF_DAY_NAMES.len() - 1) };
     // lit city windows (issue #107), rebuilt when the world changes
     // detailed near facades and roof crowns (issue #216)
-    let mut set_cb = std::env::var("TRYP_CB").is_ok();
-    // issue #121: render scale; TRYP_RSCALE=<index> forces it headless
+    let mut set_cb = hook::var("BOSCO_CB").is_ok();
+    // issue #121: render scale; BOSCO_RSCALE=<index> forces it headless
     let mut set_rscale = default_rscale();
-    let rscale_env: Option<usize> = std::env::var("TRYP_RSCALE").ok().and_then(|v| v.parse().ok());
+    let rscale_env: Option<usize> = hook::var("BOSCO_RSCALE").ok().and_then(|v| v.parse().ok());
     let mut set_rt = od.rt;
     let mut set_rt_auto = true;
     let mut watch = light::Watch::default();
@@ -12898,14 +12851,14 @@ async fn main() {
     // the last stay of the server on a map that is no longer in the game
     let mut mp_gone = None;
     let mut mp_notice_txt = String::new();
-    // dev hook: TRYP_MP=<mode> joins a server at once (TRYP_MP_HOST)
-    if let Some(m) = std::env::var("TRYP_MP").ok().and_then(|v| v.parse::<u8>().ok()) {
+    // dev hook: BOSCO_MP=<mode> joins a server at once (BOSCO_MP_HOST)
+    if let Some(m) = hook::var("BOSCO_MP").ok().and_then(|v| v.parse::<u8>().ok()) {
         mp_mode = m.min(net::proto::MINI);
         mp_client = Some(net::NetClient::connect(&mp_profile.host_for(mp_mode), mp_mode, &mp_profile.name, net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt)));
     }
-    // dev hook: TRYP_SOLO=<bots>:<level>:<map> starts a dogfight against bots,
+    // dev hook: BOSCO_SOLO=<bots>:<level>:<map> starts a dogfight against bots,
     // or a mini game with the name of an arena
-    if let Ok(v) = std::env::var("TRYP_SOLO") {
+    if let Ok(v) = hook::var("BOSCO_SOLO") {
         let v: Vec<&str> = v.split(':').collect();
         let level = v.get(1).and_then(|l| net::proto::LEVELS.iter().position(|x| x == l)).unwrap_or(4);
         let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
@@ -12948,7 +12901,7 @@ async fn main() {
         set_alarms = o.alarms.min(alarms::SETS.len() - 1);
         set_vol_alarms = o.vol_alarms.min(VOL_LEVELS.len() - 1);
         set_minimap = o.minimap;
-        set_vtx = o.vtx || std::env::var("TRYP_VTX").is_ok();
+        set_vtx = o.vtx || hook::var("BOSCO_VTX").is_ok();
         set_vtx_preset = (o.vtx_preset as usize).min(VTX_PRESET_NAMES.len() - 1);
         set_vtx_intensity = o.vtx_intensity.min(VTX_INTENSITY_LEVELS.len() - 1);
         set_tod = if o.night && o.time_of_day == default_tod() { 5 } else { o.time_of_day.min(TIME_OF_DAY_NAMES.len() - 1) };
@@ -12995,12 +12948,12 @@ async fn main() {
             (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32
         );
     }
-    // dev hook: TRYP_SIZE=<UI percent>,<OSD percent>, 0 is AUTO
-    if let Some((u, o)) = std::env::var("TRYP_SIZE").ok().and_then(|v| v.split_once(',').map(|(u, o)| (u.parse().unwrap_or(0), o.parse().unwrap_or(0)))) {
+    // dev hook: BOSCO_SIZE=<UI percent>,<OSD percent>, 0 is AUTO
+    if let Some((u, o)) = hook::var("BOSCO_SIZE").ok().and_then(|v| v.split_once(',').map(|(u, o)| (u.parse().unwrap_or(0), o.parse().unwrap_or(0)))) {
         (set_ui_size, set_osd_size) = (u, o);
     }
-    // dev hook: TRYP_CLASS=<index> picks the aircraft
-    if let Some(c) = std::env::var("TRYP_CLASS").ok().and_then(|v| v.parse::<usize>().ok()) {
+    // dev hook: BOSCO_CLASS=<index> picks the aircraft
+    if let Some(c) = hook::var("BOSCO_CLASS").ok().and_then(|v| v.parse::<usize>().ok()) {
         let c = c.min(DRONE_SPECS.len() - 1);
         set_drone_build = set_drone_build.moved(set_drone_class, c);
         set_drone_class = c;
@@ -13106,10 +13059,10 @@ async fn main() {
             save_opts(&Opts { wind: lent.own(shelf::WIND, wind_preset), night: tod == 5, time_of_day: tod, cam_tilt: tilt, drone_class: class, drone_build: build, ..live!() })
         }};
     }
-    // issue #124 headless hook: TRYP_BIND="row:code" rebinds one capture
+    // issue #124 headless hook: BOSCO_BIND="row:code" rebinds one capture
     // row and persists it, so the capture -> options.json path can be
     // verified without a keyboard in the loop
-    if let Ok(spec) = std::env::var("TRYP_BIND") {
+    if let Ok(spec) = hook::var("BOSCO_BIND") {
         if let Some((rs, cs)) = spec.split_once(':') {
             if let (Ok(row), Ok(code)) = (rs.trim().parse::<usize>(), cs.trim().parse::<u32>()) {
                 if row < BIND_NAMES.len() {
@@ -13126,7 +13079,7 @@ async fn main() {
         }
     }
     // headless shots: force night mode without an options.json
-    if std::env::var("TRYP_NIGHT").is_ok() {
+    if hook::var("BOSCO_NIGHT").is_ok() {
         set_night = true;
         set_tod = 5;
     }
@@ -13192,7 +13145,7 @@ async fn main() {
     // relief and boulders keep a CPU copy: Kamikaze blasts carve into them
     // the menu, which covers nearly all of it, does not wait for the world
     #[cfg(not(target_arch = "wasm32"))]
-    let mut to_come = std::env::var_os("TRYP_NOMENU").is_none() && !look::finished();
+    let mut to_come = hook::var_os("BOSCO_NOMENU").is_none() && !look::finished();
     // on a phone no map is made for it at all: that takes long and a lot of memory
     #[cfg(target_arch = "wasm32")]
     let to_come = touch::device();
@@ -13226,13 +13179,13 @@ async fn main() {
     let mut sock_spots: Option<Vec<(usize, Vec3)>> = None;
     // issue #41: cosmetic course-side furniture along the gate line
     let mut furns: Vec<Furn> = build_furniture(&gates, &cur_pal, &terrain, &landmarks);
-    if std::env::var("TRYP_FURNDBUG").is_ok() {
+    if hook::var("BOSCO_FURNDBUG").is_ok() {
         for f in &furns {
             eprintln!("furn: {:?} sign={}", f.p, f.sign);
         }
     }
     // issue #38: guided training run state
-    let mut training = std::env::var("TRYP_TRAIN").is_ok();
+    let mut training = hook::var("BOSCO_TRAIN").is_ok();
     let mut train_step = 0usize;
     let mut train_hold = 0.0f32;
     let mut train_prev = Vec3::ZERO;
@@ -13268,8 +13221,7 @@ async fn main() {
     let mut obstacle_idx: [Vec<u32>; 2] = Default::default();
     let mut foliage_dirty = false;
     // level crossing (issue #109): track mesh keyed by world and course
-    // freestyle worlds are filled with fly-through structures (the original
-    // maps were); racing maps keep the valley clear. Filled at start_race.
+    // freestyle worlds are filled with fly-through structures; racing maps keep the valley clear. Filled at start_race.
     let mut structs: Vec<Prop> = Vec::new();
     // ghost / best time / best medal belong to one course
     let mut course_key = String::from("QuarryWorks/WorksTour");
@@ -13295,45 +13247,45 @@ async fn main() {
     // flash/vignette level, both 0..1 and decaying
     let mut shake = 0.0f32;
     let mut hit_flash = 0.0f32;
-    let crash_hook = std::env::var("TRYP_CRASH_AT").unwrap_or_default();
+    let crash_hook = hook::var("BOSCO_CRASH_AT").unwrap_or_default();
     let (crash_at, crash_hook_v) = crash_hook.split_once(',').unwrap_or((&crash_hook, "14"));
     let (crash_at, crash_hook_v) = (crash_at.parse::<u32>().ok(), crash_hook_v.parse().unwrap_or(14.0f32));
 
     let mut drone = Drone::new();
     place_on_pad(&mut drone, &terrain);
-    let mut fpv = std::env::var("TRYP_CHASE").is_err();
+    let mut fpv = hook::var("BOSCO_CHASE").is_err();
     let mut cam = Camera3D {
         z_near: 0.15,
         z_far: 6500.0,
         ..Camera3D::default()
     };
-    let shot = std::env::var("TRYP_SHOT").ok();
+    let shot = hook::var("BOSCO_SHOT").ok();
     let mut frame: u32 = 0;
-    let shot_frame: u32 = std::env::var("TRYP_SHOT_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(90);
-    let demo = std::env::var("TRYP_DEMO").is_ok();
-    // dev hook: TRYP_MAP=<file.bosco> flies it, with TRYP_EDIT in the editor
-    let mut map_hook = std::env::var("TRYP_MAP").ok();
-    let pause_env = std::env::var("TRYP_PAUSE").is_ok();
-    // TRYP_DBGAXES=1 prints raw + normalised stick readings once a second
-    let dbg_axes = std::env::var("TRYP_DBGAXES").is_ok();
+    let shot_frame: u32 = hook::var("BOSCO_SHOT_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(90);
+    let demo = hook::var("BOSCO_DEMO").is_ok();
+    // dev hook: BOSCO_MAP=<file.bosco> flies it, with BOSCO_EDIT in the editor
+    let mut map_hook = hook::var("BOSCO_MAP").ok();
+    let pause_env = hook::var("BOSCO_PAUSE").is_ok();
+    // BOSCO_DBGAXES=1 prints raw + normalised stick readings once a second
+    let dbg_axes = hook::var("BOSCO_DBGAXES").is_ok();
     eprintln!("env: pause={pause_env}");
     // dev hook: force a finished race so the finish/medal HUD can be verified
-    let warp_t: Option<f32> = std::env::var("TRYP_WARP").ok().and_then(|v| v.parse().ok());
+    let warp_t: Option<f32> = hook::var("BOSCO_WARP").ok().and_then(|v| v.parse().ok());
     // dev hook: park the drone in front of gate N to inspect gate shapes
-    let gate_shot: Option<usize> = std::env::var("TRYP_GATESHOT").ok().and_then(|v| v.parse().ok());
+    let gate_shot: Option<usize> = hook::var("BOSCO_GATESHOT").ok().and_then(|v| v.parse().ok());
     // dev hook: dump a screenshot at the moment of finishing
-    let finish_shot: Option<String> = std::env::var("TRYP_SHOT_ON_FINISH").ok();
-    let mut menu = std::env::var("TRYP_NOMENU").is_err();
+    let finish_shot: Option<String> = hook::var("BOSCO_SHOT_ON_FINISH").ok();
+    let mut menu = hook::var("BOSCO_NOMENU").is_err();
     // true while the menu was opened from a live race (pause -> Q): ESC on
     // its top level goes back to that race instead of doing nothing
     let mut menu_from_race = false;
     // dev hook: open the menu over the live race at tick N (same as
     // pause -> Q), to verify the world keeps running behind it headless
-    let menu_at: Option<u32> = std::env::var("TRYP_MENU_AT").ok().and_then(|v| v.parse().ok());
+    let menu_at: Option<u32> = hook::var("BOSCO_MENU_AT").ok().and_then(|v| v.parse().ok());
     // SOLO is where the menu begins
-    let hook = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
+    let hook = |name: &str| hook::var(name).ok().and_then(|v| v.parse::<usize>().ok());
     // 0 is the tab itself, see pages.rs for the others
-    let (mut menu_tab, mut menu_sub) = pages::hook(hook("TRYP_TAB").unwrap_or(pages::SOLO), hook("TRYP_MENUSUB").unwrap_or(0));
+    let (mut menu_tab, mut menu_sub) = pages::hook(hook("BOSCO_TAB").unwrap_or(pages::SOLO), hook("BOSCO_MENUSUB").unwrap_or(0));
     let mut menu_sel = 0usize;
     // the first row shown of a list that is longer than its page
     let mut menu_top = 0usize;
@@ -13343,7 +13295,7 @@ async fn main() {
     let mut steps = pages::Steps::default();
     // race mode: 0 = race, 1 = freestyle (free flight, trick score, no
     // gates/timer), 2 = ranked (ghost duel)
-    let mut race_mode: u8 = std::env::var("TRYP_MODE")
+    let mut race_mode: u8 = hook::var("BOSCO_MODE")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
@@ -13354,7 +13306,7 @@ async fn main() {
     let mut trick_dirty = false;
     let mut trick_pop = 0.0f32;
     let mut trick_pop_txt = String::new();
-    let trick_dev = std::env::var("TRYP_TRICK").is_ok();
+    let trick_dev = hook::var("BOSCO_TRICK").is_ok();
     let mut challenge_t = 0.0f32;
     let mut challenge_missed = false;
     let mut info_scroll = 0usize;
@@ -13374,11 +13326,9 @@ async fn main() {
     const TARGET_TIMES: [f32; 5] = [0.0, 45.0, 60.0, 90.0, 120.0];
     let mut hover_cd = 0.0f32;
     let mut gmeter = GMeter::default();
-    // controller calibration state, ported from the original game's
-    // GUI__Common_Dialogs_W_Calibration + GUI__Common_NewScreens_
-    // W_InputsCalibration (phases: 0 off, 1 device choice, 2 the AXIS
-    // CHECK shuffle that discovers each stick's real axes, 3 the bars
-    // screen that records the per-channel min/max)
+    // controller calibration state, by phases: 0 off, 1 device choice, 2 the
+    // arrows that find each stick's real axes, 3 the sticks all round, for
+    // how far each channel goes
     let mut cal_phase = 0usize;
     let mut cal_sel = 0usize;
     let mut cal_dev = 0usize;
@@ -13388,19 +13338,16 @@ async fn main() {
     // stick position when the calibration started: coverage and the axis
     // check both measure travel from this rest point
     let mut cal_rest = [0f32; 8];
-    // LIMIT THROTTLE checkbox from the original dialog
+    // no thrust at the middle of the throttle stick
     let mut cal_limit_thr = true;
-    // AXIS CHECK state (the original's Input_ShuffleRound / Input_ToUP):
-    // per stick, per prompt (UP then RIGHT), the axis that moved and the
+    // axis check: per stick, per prompt (UP then RIGHT), the axis that moved and the
     // sign of its delta. usize::MAX = not yet discovered.
     let mut chk_step = 0usize;
     let mut chk_ax = [[usize::MAX; 2]; 2];
     let mut chk_sgn = [[0f32; 2]; 2];
     let mut chk_armed = false;
-    // save the sweep as per-channel min/max - exactly the fields the
-    // original dialog records (PitchMin/Max, RollMin/Max, YawMin/Max,
-    // TrottleMin/Max, incl. its spelling) plus its LimitThrottle checkbox;
-    // axes/signs come from the AXIS CHECK when it ran, else the fixed table
+    // save the sweep as per-channel min/max;
+    // axes/signs come from the axis check when it ran, else the fixed table
     macro_rules! save_cal {
         () => {{
             let (axes, sgs) =
@@ -13477,18 +13424,18 @@ async fn main() {
         platform::cal_saved("");
     }
     // (a phone has its touch sticks and knows the common controllers)
-    if !pad_cal_loaded && std::env::var("TRYP_NOCAL").is_err() && !touch::device() {
-        cal_phase = 1; // first run: ask gamepad vs radio, like the original
+    if !pad_cal_loaded && hook::var("BOSCO_NOCAL").is_err() && !touch::device() {
+        cal_phase = 1; // first run: ask gamepad vs radio
         if (0..4).filter(|&i| pad_dev_exists(i)).count() == 0 {
             cal_sel = 2;
         }
     }
     // dev hook: jump straight into a calibration phase for headless shots
-    if let Ok(v) = std::env::var("TRYP_CALPH") {
+    if let Ok(v) = hook::var("BOSCO_CALPH") {
         if let Ok(p) = v.parse::<usize>() {
             cal_phase = p.min(3);
             if cal_phase > 0 {
-                cal_kind = std::env::var("TRYP_CALKIND")
+                cal_kind = hook::var("BOSCO_CALKIND")
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
@@ -13501,13 +13448,13 @@ async fn main() {
     let mut osd_ed_sel: usize = 0;
     let mut osd_drag: Option<(usize, f32, f32)> = None;
     let mut menu_world = 0usize;
-    let mut sel_world: usize = std::env::var("TRYP_WIDX")
+    let mut sel_world: usize = hook::var("BOSCO_WIDX")
         .map_or(0, |v| maps::row(&v));
-    let mut sel_course: Option<usize> = std::env::var("TRYP_CIDX")
+    let mut sel_course: Option<usize> = hook::var("BOSCO_CIDX")
         .ok()
         .and_then(|v| v.parse().ok());
-    let mut start_race = std::env::var("TRYP_AUTOSTART").is_ok();
-    if std::env::var("TRYP_MENUNW").is_ok() {
+    let mut start_race = hook::var("BOSCO_AUTOSTART").is_ok();
+    if hook::var("BOSCO_MENUNW").is_ok() {
         menu_sub = 2;
     }
     let mut worlds = world_list();
@@ -13516,9 +13463,9 @@ async fn main() {
     worlds.extend(minigames::arena::entries());
     // Issue #2 (PI half): the packaged subLevels store no per-checkpoint
     // transforms, so the gate polyline is derived from the shipped course
-    // family itself. TRYP_GATEEXPORT=<path> dumps every (world, course) line
+    // family itself. BOSCO_GATEEXPORT=<path> dumps every (world, course) line
     // as JSON once at boot for the dig; the file is data, not behaviour.
-    if let Some(path) = std::env::var("TRYP_GATEEXPORT").ok() {
+    if let Some(path) = hook::var("BOSCO_GATEEXPORT").ok() {
         let mut all: serde_json::Map<String, serde_json::Value> =
             serde_json::Map::new();
         for w in &worlds[..maps_n] {
@@ -13558,13 +13505,13 @@ async fn main() {
             .map(|(i, _)| i)
             .collect()
     };
-    let mut list_free = std::env::var("TRYP_FREE").is_ok();
+    let mut list_free = hook::var("BOSCO_FREE").is_ok();
     // the map is picked for its place to start; and that page itself
     let mut list_pick = false;
     let mut picker: Option<spawn::Pick> = None;
     // PLACE TO START in the options, over a flight
     let mut pick_now = false;
-    let mut pick_next = std::env::var("TRYP_PICK").is_ok();
+    let mut pick_next = hook::var("BOSCO_PICK").is_ok();
     let mut from_pick = false;
     // under which name the place to start is kept; None: it is the pad
     let mut start_key: Option<String> = None;
@@ -13579,11 +13526,11 @@ async fn main() {
     sel_world = sel_world.min(maps_n - 1);
     let mut sel_course: usize = sel_course.take().unwrap_or(0);
     // map and course the player has picked, for SOLO > QUICK RACE
-    let mut own_map = std::env::var("TRYP_WIDX").is_ok().then_some((sel_world, sel_course));
+    let mut own_map = hook::var("BOSCO_WIDX").is_ok().then_some((sel_world, sel_course));
     let ui_click = macroquad::audio::load_sound("assets/audio/ui_click.wav").await.ok();
     // issue #117: two more short click variants so hover and confirm do not
     // repeat one identical sample on every event; each event picks uniformly
-    // at random among its own pool (the original plus the variants).
+    // at random among its own pool (the click plus the variants).
     let click_var_b = macroquad::audio::load_sound("assets/audio/ui_click_b.wav").await.ok();
     let click_var_c = macroquad::audio::load_sound("assets/audio/ui_click_c.wav").await.ok();
     let click_variants =
@@ -13593,16 +13540,16 @@ async fn main() {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0x9E3779B97F4A7C15, |d| d.as_nanos() as u64)
         | 1;
-    let hover_snd = match macroquad::audio::load_sound("assets/audio/ui_ratchet01.wav")
+    let hover_snd = match macroquad::audio::load_sound("assets/audio/ui_hover.wav")
         .await
         .ok()
     {
         Some(s) => Some(s),
         None => macroquad::audio::load_sound_from_bytes(&synth_blip()).await.ok(),
     };
-    let race_ready = macroquad::audio::load_sound("assets/audio/race_Start_Ready_3.wav").await.ok();
-    let race_go = macroquad::audio::load_sound("assets/audio/race_Start_Go_3.wav").await.ok();
-    let race_finish = macroquad::audio::load_sound("assets/audio/race_Finish.wav").await.ok();
+    let race_ready = macroquad::audio::load_sound("assets/audio/race_count.wav").await.ok();
+    let race_go = macroquad::audio::load_sound("assets/audio/race_go.wav").await.ok();
+    let race_finish = macroquad::audio::load_sound("assets/audio/race_done.wav").await.ok();
     // gate-pass blip: issue #118 raises the pitch with the combo streak.
     // macroquad has no pitch API, so the streak picks among three
     // pre-generated pitch variants (base, +2, +4 semitones) synthesized
@@ -13629,7 +13576,7 @@ async fn main() {
         orig_arm_up.is_some(),
         orig_chal_start.is_some()
     );
-    let race_fail = macroquad::audio::load_sound("assets/audio/race_Fail_03.wav").await.ok();
+    let race_fail = macroquad::audio::load_sound("assets/audio/race_out.wav").await.ok();
     // issue #115: each impact loads as a set of five pre-panned stereo
     // variants, picked at play time by the hit side relative to the nose;
     // the synth thud/crash stay as fallback when the wavs are absent
@@ -13668,9 +13615,9 @@ async fn main() {
     const DUCK_RELEASE: f32 = 0.35;
     const DUCK_ATTACK: f32 = 0.08;
     let mut music_duck = 0.0f32;
-    // pre-race countdown, mirroring ReadyToStartMatch -> StartMatch in the exe
+    // pre-race countdown
     let mut countdown = 3.0f32;
-    if std::env::var("TRYP_COUNT0").is_ok() {
+    if hook::var("BOSCO_COUNT0").is_ok() {
         // headless shots: skip the 3 s hold so the post-GO state shows at frame ~5
         countdown = 0.0;
     }
@@ -13680,7 +13627,7 @@ async fn main() {
     let mut overlay = false;
     // photo mode (issue #97): F2 freezes the sim, hides the HUD and frees
     // the camera; Enter / F12 saves a clean frame to data/photos/
-    let mut photo = std::env::var("TRYP_PHOTO").is_ok();
+    let mut photo = hook::var("BOSCO_PHOTO").is_ok();
     let mut photo_pos = Vec3::ZERO;
     let mut photo_yaw = 0.0f32;
     let mut photo_pitch = 0.0f32;
@@ -13717,22 +13664,22 @@ async fn main() {
     // water interaction (issue #183)
     let snd_splash = macroquad::audio::load_sound_from_bytes(&make_splash()).await.ok();
     let mut droplets: Vec<Droplet> = Vec::new();
-    let wash_low: Option<f32> = std::env::var("TRYP_WASH_LOW").ok().map(|v| v.parse().ok().filter(|_| v != "1").unwrap_or(1.2));
+    let wash_low: Option<f32> = hook::var("BOSCO_WASH_LOW").ok().map(|v| v.parse().ok().filter(|_| v != "1").unwrap_or(1.2));
     let mut was_wet = false;
     // where the drone was last frame, for the block collision
     let mut block_from = Vec3::ZERO;
     let mut near = near::Near::default();
     let mut splash_n = 0u32;
-    let blast_at: Option<u32> = std::env::var("TRYP_BLAST_AT").ok().and_then(|v| v.parse().ok());
-    let boom_hook: Option<(usize, f32, f32)> = std::env::var("TRYP_BOOM").ok().map(|v| {
+    let blast_at: Option<u32> = hook::var("BOSCO_BLAST_AT").ok().and_then(|v| v.parse().ok());
+    let boom_hook: Option<(usize, f32, f32)> = hook::var("BOSCO_BOOM").ok().map(|v| {
         let mut it = v.split(',').skip(1).map(|x| x.trim().parse::<f32>().ok());
         let mut num = |or: f32| it.next().flatten().unwrap_or(or);
         (num(1.0).clamp(1.0, 64.0) as usize, num(0.0), num(-40.0))
     });
-    let water_drop: Option<u32> = std::env::var("TRYP_WATER_DROP").ok().and_then(|v| v.parse().ok());
-    // DisqualifySphere: >0 runs the DQ pause before the restart
+    let water_drop: Option<u32> = hook::var("BOSCO_WATER_DROP").ok().and_then(|v| v.parse().ok());
+    // out of bounds: >0 runs the DQ pause before the restart
     let mut disq_t = -1.0f32;
-    // AC_GhostRecorder: current-run trace and the best run for replay
+    // ghost: current-run trace and the best run for replay
     let mut ghost_rec = Ghost::default();
     // the best run of the current course, persisted across restarts
     let mut rec_key = wing::record_key(&course_key, set_drone_class);
@@ -13771,12 +13718,12 @@ async fn main() {
         platform::socket_test().await;
         platform::ready();
     }
-    let has = |k| std::env::var_os(k).is_some();
-    let (ft_hook, stats_hook, top_hook) = (has("TRYP_FT"), has("TRYP_STATS"), has("TRYP_TOP"));
+    let has = |k| hook::var_os(k).is_some();
+    let (ft_hook, stats_hook, top_hook) = (has("BOSCO_FT"), has("BOSCO_STATS"), has("BOSCO_TOP"));
     let mut leg_floor = LegFloor::default();
-    let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
+    let photo_snap_at: Option<u32> = hook::var("BOSCO_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
     #[cfg(not(target_arch = "wasm32"))]
-    let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
+    let mut map_pic = hook::var("BOSCO_MAP_PIC").ok();
     #[cfg(not(target_arch = "wasm32"))]
     let (mut tour, mut tour_built) = (tour::Tour::from_env(), 0);
     loop {
@@ -14075,7 +14022,7 @@ async fn main() {
             }};
         }
         if let Some(f) = map_hook.take_if(|_| tick == 2) {
-            if shelf.hook(&f, std::env::var_os("TRYP_EDIT").is_some()) {
+            if shelf.hook(&f, hook::var_os("BOSCO_EDIT").is_some()) {
                 start_custom!();
                 menu = false;
             }
@@ -14286,10 +14233,10 @@ async fn main() {
         // headless harness: engage as soon as the quad is off the pad;
         // racing worlds only go live at the start gate (#23), but RTH must
         // work from takeoff
-        if tryp_rth && rth == Rth::Off && !drone.on_pad && drone.crash_t <= 0.0 && !drone.finished {
+        if rth_hook && rth == Rth::Off && !drone.on_pad && drone.crash_t <= 0.0 && !drone.finished {
             rth = Rth::Climb;
             rth_acro = drone.acro;
-            eprintln!("rth: engaged (TRYP_RTH)");
+            eprintln!("rth: engaged (BOSCO_RTH)");
         }
         if rth != Rth::Off {
             let pilot = pit.abs().max(rol.abs()).max(yw.abs());
@@ -14350,8 +14297,8 @@ async fn main() {
                 }
             }
         }
-        // controller calibration overlay: the original game asks gamepad vs
-        // FPV radio on first run, then walks every axis through full travel
+        // controller calibration overlay: gamepad or FPV radio, then every
+        // axis through full travel
         let cal_was = cal_phase > 0;
         if cal_phase > 0 {
             let confirm =
@@ -14375,7 +14322,7 @@ async fn main() {
                     }
                 }
             }
-            // the original's InputsCalibration shuffle: follow the arrow
+            // follow the arrow
             // (UP then RIGHT, left stick then right stick). The check
             // watches every axis and records which one each prompt really
             // moves, plus the sign of its delta - a mis-wired pad ends up
@@ -14404,7 +14351,7 @@ async fn main() {
                         chk_ax[st][slot] = best.0;
                         chk_sgn[st][slot] =
                             if best.2 >= 0.0 { 1.0 } else { -1.0 };
-                        // the original's shuffle advances on its own once a
+                        // the step advances on its own once a
                         // round is followed; arming keeps a held stick from
                         // racing through the remaining prompts
                         chk_step += 1;
@@ -14849,8 +14796,8 @@ async fn main() {
                 // rows used to machine-gun ui_swap once per row boundary
                 if hov.is_some() && hover_cd <= 0.0 {
                     hover_cd = 0.25;
-                    // issue #117: vary the hover blip among the original
-                    // ratchet and the two synth variants
+                    // issue #117: vary the hover blip among the ratchet
+                    // and the two synth variants
                     let mut pool: Vec<&macroquad::audio::Sound> = Vec::new();
                     if let Some(s) = &hover_snd {
                         pool.push(s);
@@ -15010,8 +14957,8 @@ async fn main() {
             }
             let mut to_train = false;
             if let Some(act) = act {
-                // issue #117: vary the confirm click among the original
-                // and the two synth variants
+                // issue #117: vary the confirm click among the three
+                // variants
                 let mut pool: Vec<&macroquad::audio::Sound> = Vec::new();
                 if let Some(s) = &ui_click {
                     pool.push(s);
@@ -15263,7 +15210,7 @@ async fn main() {
                 menu = false;
                 (paused, overlay) = (false, false);
                 menu_from_race = false;
-                countdown = if race_mode == 1 || std::env::var("TRYP_COUNT0").is_ok() {
+                countdown = if race_mode == 1 || hook::var("BOSCO_COUNT0").is_ok() {
                     0.0
                 } else {
                     3.0
@@ -15276,7 +15223,7 @@ async fn main() {
                 disq_t = -1.0;
                 drone = Drone::new();
                 place_on_pad(&mut drone, &terrain);
-                if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
+                if let Some(at) = env_vec3(&hook::var("BOSCO_AT").unwrap_or_default()) {
                     drone.pos = at;
                 }
                 for o in obstacles.iter_mut() {
@@ -15463,7 +15410,7 @@ async fn main() {
                     &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &structs, water: &water, pad: active_pad().0, relief: &relief_src.vertices, soil: soil_color(&cur_pal.world) },
                     &gates,
                 );
-                if std::env::var_os("TRYP_AUDIT").is_some() {
+                if hook::var_os("BOSCO_AUDIT").is_some() {
                     nature::audit(
                         &nature::GroundCtx { pal: &cur_pal, terr: &terrain, landmarks: &landmarks, structs: &structs, water: &water, pad: active_pad().0, relief: &relief_src.vertices, soil: soil_color(&cur_pal.world) },
                         &obstacles,
@@ -15495,7 +15442,7 @@ async fn main() {
                 if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == net::proto::MINI) {
                     games.place(&mut drone, mp, &terrain, true);
                 }
-                if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
+                if let Some(at) = env_vec3(&hook::var("BOSCO_AT").unwrap_or_default()) {
                     drone.pos = at;
                 }
                 eprintln!("freestyle: {} structure boxes", structs.len());
@@ -15819,7 +15766,7 @@ async fn main() {
                 o.fall = (o.fall + dt / 0.7).min(1.0);
             }
         }
-        // the main menu is an overlay, like the original's: the world, the
+        // the main menu is an overlay: the world, the
         // drone and its motors keep living behind it. Only the ESC pause
         // (PAUSED overlay) stops the sim. The old `!menu` gate froze the
         // quad mid-air with its motor droning at the last throttle.
@@ -16301,10 +16248,10 @@ async fn main() {
                 };
             mp.send_state(&drone, gates.len(), flags, [rol, pit, yw]);
         }
-        // dev hook: TRYP_WASH_LOW=1 pins the quad 1.2 m above whatever is
-        // below it (another number: that many metres), at TRYP_AT if given
+        // dev hook: BOSCO_WASH_LOW=1 pins the quad 1.2 m above whatever is
+        // below it (another number: that many metres), at BOSCO_AT if given
         if let Some(h) = wash_low.filter(|_| !drone.on_pad && drone.crash_t <= 0.0) {
-            if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
+            if let Some(at) = env_vec3(&hook::var("BOSCO_AT").unwrap_or_default()) {
                 drone.pos = at;
                 drone.vel = Vec3::ZERO;
             }
@@ -16313,7 +16260,7 @@ async fn main() {
             drone.pos.y = gy + h;
             drone.vel.y = 0.0;
         }
-        // dev hook: TRYP_WATER_DROP=<tick> drops the quad into the deepest
+        // dev hook: BOSCO_WATER_DROP=<tick> drops the quad into the deepest
         // visible water of the world (issue #183 verification)
         if water_drop == Some(tick) {
             let mut best: Option<(f32, Vec3)> = None;
@@ -16343,9 +16290,9 @@ async fn main() {
                 eprintln!("water drop: depth {depth:.1} m at {p:?}");
             }
         }
-        // dev hook: TRYP_BLAST_AT=<tick> blows a hole into Block World 12 m
+        // dev hook: BOSCO_BLAST_AT=<tick> blows a hole into Block World 12 m
         // ahead of the drone
-        // TRYP_BOOM=<type>[,<how many>[,<x>,<z>]] makes it the whole Kamikaze
+        // BOSCO_BOOM=<type>[,<how many>[,<x>,<z>]] makes it the whole Kamikaze
         // explosion of that type, x and z metres from the pad
         if let Some((n, x, z)) = boom_hook.filter(|_| blast_at == Some(tick)) {
             for i in 0..n {
@@ -16382,7 +16329,7 @@ async fn main() {
             let p = drone.pos + drone.fwd() * 12.0;
             voxel::blast(Vec3::new(p.x, terrain.height(p.x, p.z), p.z), KAMIKAZE_CRATER_R * 0.6, None);
         }
-        // dev hook: TRYP_CRASH_AT=<tick>[,<m/s>] slams the drone into the ground
+        // dev hook: BOSCO_CRASH_AT=<tick>[,<m/s>] slams the drone into the ground
         if crash_at == Some(tick) {
             drone.pos.y = terrain.floor(drone.pos) + 0.4;
             drone.vel = Vec3::new(4.0, -crash_hook_v, -6.0);
@@ -16559,8 +16506,7 @@ async fn main() {
         if !menu && drone.racing && !drone.finished {
             ghost_rec.record(drone.race_t, drone.pos, drone.rot);
         }
-        // leaving the valley volume trips DisqualifySphere (AC_GateManager
-        // spawns one per course); DQ plays the fail sting then restarts.
+        // leaving the bounds of the map is a DQ: it plays the fail sting then restarts.
         // Freestyle is an open playground: the valley box does not apply.
         if race_mode != 1 && !menu && !drone.finished && disq_t < 0.0 {
             let p = drone.pos;
@@ -17127,7 +17073,7 @@ async fn main() {
             cam.up = Vec3::new(0.0, 0.0, -1.0);
             cam.fovy = 70f32.to_radians();
         }
-        // dev hook (#181): TRYP_CAMPOS / TRYP_CAMTGT park the camera for
+        // dev hook (#181): BOSCO_CAMPOS / BOSCO_CAMTGT park the camera for
         // close-up geometry checks; defaults to looking at the start arch
         if let Some(p) = cam_pos {
             cam.position = p;
@@ -17299,14 +17245,14 @@ async fn main() {
             clear_background(Color::new(cur_pal.sky[0], cur_pal.sky[1], cur_pal.sky[2], 1.0));
         }
 
-        // dev hook: TRYP_LOOKSUN aims the camera at the sun (sky checks)
+        // dev hook: BOSCO_LOOKSUN aims the camera at the sun (sky checks)
         if look_sun {
             cam.target = cam.position + cur_pal.sun * 10.0;
             cam.up = Vec3::Y;
             set_camera(&cam);
         }
-        // dev hook: TRYP_CAM=x,y,z,tx,ty,tz puts the camera there; y and ty
-        // are heights above the ground. TRYP_CAM=water looks at the biggest water.
+        // dev hook: BOSCO_CAM=x,y,z,tx,ty,tz puts the camera there; y and ty
+        // are heights above the ground. BOSCO_CAM=water looks at the biggest water.
         if let Some(v) = &cam_hook {
             let g = |x: f32, z: f32| terrain.height(x, z);
             let (p, t) = if v == "water" {
@@ -18058,7 +18004,7 @@ async fn main() {
                 }
             }
         }
-        // runway + start arch at the race line (BP_RaceStart): race courses
+        // runway + start arch at the race line: race courses
         // only - freestyle is an open playground and has no start gate or pad
         // (#181). Posts + top bar are one continuous frame; the beacon on
         // top is amber while the countdown runs, green at GO.
@@ -18253,9 +18199,7 @@ async fn main() {
                     );
                 }
             }
-            // corner trigger markers: the original gates carry T_Corner_*
-            // corner textures / M_BannerDirection arrows; approximated with
-            // bright corner cubes on the pass-through opening
+            // bright cubes at the corners of the opening
             if !seen {
                 continue;
             }
@@ -18292,7 +18236,7 @@ async fn main() {
                 TrainKind::Trick => {}
             }
         }
-        // ghost replay (AC_GhostRecorder): the best run flies the course
+        // ghost replay: the best run flies the course
         // again as a translucent quad while the current run is live
         if !menu && drone.racing && !drone.finished {
             if let Some((gp, gq)) = ghost_best.at(drone.race_t).filter(|_| is_wing(set_drone_class)) {
@@ -18738,8 +18682,7 @@ async fn main() {
             }
         }
 
-        // ---- compass tape (Compass element + WBP_Base_CompassBar in the
-        // original UMG overlay): horizontal heading tape, top centre ----
+        // ---- compass: horizontal heading tape, top centre ----
         scale::osd();
         {
             let cx = screen_width() / 2.0;
@@ -19683,7 +19626,7 @@ async fn main() {
                     Color::new(0.45, 1.0, 0.6, 0.95),
                 );
             }
-            // results ladder mirroring W_MedalsTimesRace: every rank with
+            // results ladder: every rank with
             // its threshold, the earned one highlighted
             let px = screen_width() - 262.0;
             draw_rectangle(px - 12.0, 110.0, 250.0, 196.0, Color::new(0.04, 0.05, 0.07, 0.75));
@@ -19718,7 +19661,7 @@ async fn main() {
 
         // Sticks element: both radio sticks as live crosshairs, centred at
         // the bottom of the screen (mode 2: left = throttle+yaw, right =
-        // pitch+roll), matching the original's radio overlay
+        // pitch+roll)
         if set_minimap && !menu && cal_phase == 0 {
             let sz = 180.0;
             let others = mp_client.as_ref().map_or(Vec::new(), |mp| mp.positions());
@@ -20049,7 +19992,7 @@ async fn main() {
                 draw_text("W/S device · A/D type · ENTER connect",
                     16.0, sh - 40.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
             } else if cal_phase == 2 {
-                // the original's InputsCalibration shuffle: an arrow points
+                // an arrow points
                 // UP then RIGHT on each stick in turn; follow it and the
                 // check records which physical axis that direction really
                 // is, so mis-wired pads still end up correctly assigned
@@ -20874,7 +20817,7 @@ mod tests {
 
     #[test]
     fn old_ghost_files_load_without_splits() {
-        let js = r#"{"course":"QuarryValley/QuarryMaster","time":86.8,"s":[[0.05,0,0,0,0,0,0,1]]}"#;
+        let js = r#"{"course":"QuarryWorks/WorksTour","time":86.8,"s":[[0.05,0,0,0,0,0,0,1]]}"#;
         let g: Ghost = serde_json::from_str(js).unwrap();
         assert!(g.splits.is_empty() && g.s.len() == 1);
         let mut g2 = g.clone();
@@ -20952,7 +20895,7 @@ mod ghost_tests {
         d.racing = true;
         d.pos.y = 20.0;
         d.acro = false;
-        let mut g = Ghost { course: "QuarryValley/QuarryMaster".into(), ..Default::default() };
+        let mut g = Ghost { course: "QuarryWorks/WorksTour".into(), ..Default::default() };
         let mut truth = Vec::new();
         let dt = 1.0 / 120.0;
         let mut t = 0.0f32;
@@ -20983,7 +20926,7 @@ mod ghost_tests {
         let (g2, _) = fly_60s();
         assert_eq!(g, g2);
         // save -> load round trip through the real file path
-        let dir = std::env::temp_dir().join(format!("tryp_ghost_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bosco_ghost_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join(ghost_name(&g.course));
         std::fs::write(&f, serde_json::to_string(&g).unwrap()).unwrap();
@@ -22509,17 +22452,9 @@ mod challenge99_tests {
 
     #[test]
     fn remade_maps_keep_their_number_and_name() {
-        let (now, old) = (worlds(), old_worlds());
-        assert!(old.iter().all(|o| local::REMADE.iter().any(|r| r.0 == o.world)));
+        let now = worlds();
         assert!(now.iter().all(|w| local::name_now(&w.world) == w.world));
         assert_eq!((local::name_now("QuarryValley"), pretty_world(places::QUARRY).as_str(), now[0].world.as_str()), (places::QUARRY, "GRAVEL CANYON", places::QUARRY));
-        for o in old {
-            let w = now.iter().find(|w| w.world == local::name_now(&o.world)).expect("in the list");
-            assert_eq!(pretty_world(&w.world), pretty_world(&o.world));
-            assert!(w.world != o.world && w.races.len() >= o.races.len(), "{}: fewer courses", w.world);
-            // their records must not meet either
-            assert!(!course_list(w).iter().any(|c| c != "FREESTYLE" && course_list(&o).contains(c)), "{}: a course kept its name", w.world);
-        }
     }
 
     /// The school got another name on the screen, not in files: what is saved
@@ -23488,7 +23423,7 @@ mod all_worlds_identity_tests {
     }
 
     #[test]
-    fn original_worlds_dressing_keeps_race_line_clear() {
+    fn world_dressing_keeps_race_line_clear() {
         for w in [
             "Fjordland",
         ] {
@@ -23500,14 +23435,14 @@ mod all_worlds_identity_tests {
                 let x = pal.course.center_x(z, pal.seed) + dx;
                 o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(bw, h, d), col));
             };
-            original_world_dressing(w, &mut dressing, &put, pal.course.corridor);
-            assert!(dressing.len() >= 18, "{w} original dressing too sparse: {}", dressing.len());
+            world_dressing(w, &mut dressing, &put, pal.course.corridor);
+            assert!(dressing.len() >= 18, "{w} dressing too sparse: {}", dressing.len());
             for l in &dressing {
                 let cx = pal.course.center_x(l.0.z, pal.seed);
                 if l.0.z <= -110.0 && (l.0.x - cx).abs() < pal.course.corridor * 0.5 + 20.0 {
                     assert!(
                         (l.0.x - cx).abs() - l.1.x * 0.5 >= clear,
-                        "{w} original dressing on the race line at {:?}",
+                        "{w} dressing on the race line at {:?}",
                         l.0
                     );
                 }

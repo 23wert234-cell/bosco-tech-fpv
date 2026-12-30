@@ -34,8 +34,8 @@ def stop(world, kind, tod=2, mode=1):
 
 def play(game, stops, out, limit):
     os.makedirs(out, exist_ok=True)
-    env = dict(os.environ, TRYP_TOUR=','.join(stops), TRYP_TOUR_OUT=out, TRYP_CAM='0,3,14,0,3,-40', TRYP_NOVSYNC='1', TRYP_NOCAL='1',
-               TRYP_NOMENU='1', TRYP_AUTOSTART='1', TRYP_COUNT0='1', TRYP_MODE='1', TRYP_MP_HOST='127.0.0.1:1', RUST_BACKTRACE='1',
+    env = dict(os.environ, BOSCO_TOUR=','.join(stops), BOSCO_TOUR_OUT=out, BOSCO_CAM='0,3,14,0,3,-40', BOSCO_NOVSYNC='1', BOSCO_NOCAL='1',
+               BOSCO_NOMENU='1', BOSCO_AUTOSTART='1', BOSCO_COUNT0='1', BOSCO_MODE='1', BOSCO_MP_HOST='127.0.0.1:1', RUST_BACKTRACE='1',
                # free memory goes back at once: what still grows is held
                MALLOC_ARENA_MAX='1', MALLOC_MMAP_THRESHOLD_='65536', MALLOC_TRIM_THRESHOLD_='65536')
     # options and records of the player stay as they are

@@ -74,8 +74,8 @@ for world in $(sed -n 's/.*"world": *"\([^"]*\)".*/\1/p' data/worlds.json) $aren
         # an arena with a game going on in it
         solo=
         case " $(echo $arenas) " in *" $world "*) solo="5:HARD:$world" ;; esac
-        (cd "$tmp" && [ -z "$solo" ] || export TRYP_SOLO="$solo"; cd "$tmp" && DISPLAY=":$n" LIBGL_ALWAYS_SOFTWARE=1 TRYP_NOVSYNC=1 TRYP_NOCAL=1 TRYP_NOMENU=1 TRYP_AUTOSTART=1 \
-            TRYP_MODE="${v%% *}" TRYP_PHOTO=1 TRYP_WIDX="$world" TRYP_CAM="${v#* }" TRYP_MAP_PIC="$out/$world.jpg" \
+        (cd "$tmp" && [ -z "$solo" ] || export BOSCO_SOLO="$solo"; cd "$tmp" && DISPLAY=":$n" LIBGL_ALWAYS_SOFTWARE=1 BOSCO_NOVSYNC=1 BOSCO_NOCAL=1 BOSCO_NOMENU=1 BOSCO_AUTOSTART=1 \
+            BOSCO_MODE="${v%% *}" BOSCO_PHOTO=1 BOSCO_WIDX="$world" BOSCO_CAM="${v#* }" BOSCO_MAP_PIC="$out/$world.jpg" \
             timeout 300 "$bin" 2>&1 | grep '^map picture') || { echo "$world failed" >&2; exit 1; }
         ;;
     esac

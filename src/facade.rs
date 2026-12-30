@@ -20,14 +20,13 @@ const PLANKS: usize = 5;
 const GRAVEL: usize = 6;
 pub const ROCK: usize = 7;
 
-/// Kinds of windows; the shader has the same numbers (4 is free).
+/// Kinds of windows; the shader has the same numbers (4 and 5 are free).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Look {
     Bare = 0,
     Home = 1,
     Works = 2,
     Office = 3,
-    Slit = 5,
     Shed = 6,
     Glass = 7,
     Crate = 9,
@@ -41,7 +40,6 @@ impl Look {
             Look::Home => (2.8, 3.0),
             Look::Works => (4.2, 4.5),
             Look::Office => (1.6, 3.4),
-            Look::Slit => (4.4, 4.6),
             Look::Shed => (3.0, 4.8),
             Look::Glass => (1.4, 3.2),
             _ => (1.0, 1.0),
@@ -55,14 +53,12 @@ enum Place {
     Works,
     Homes,
     City,
-    Castle,
 }
 
 fn place_of(world: &str) -> Place {
     match world {
         crate::minigames::arena::LEA => Place::City,
-        "Bardwell" | "61RA" | "Fjordland" | crate::minigames::arena::BOWL => Place::Homes,
-        "Disney" => Place::Castle,
+        "Fjordland" | crate::minigames::arena::BOWL => Place::Homes,
         _ => Place::Works,
     }
 }
@@ -113,7 +109,6 @@ fn skin(c: Vec3, sz: Vec3, col: Color, world: &str) -> Skin {
             return of(CONCRETE, if dark { [0.62, 0.63, 0.65] } else { grey }, if dark { 0.30 } else { 0.46 });
         }
         return match place {
-            Place::Castle => of(STONE, [0.72, 0.80, 0.98], 0.46),
             Place::City if !dark => of(CONCRETE, pick(&[grey, [1.0, 0.97, 0.90], [0.88, 0.91, 0.94]]), 0.46),
             Place::Homes if !dark => of(PLASTER, pick(&[[0.96, 0.94, 0.88], [0.92, 0.86, 0.74], [0.88, 0.89, 0.90]]), 0.46),
             _ if br > 1.5 => of(STEEL, pick(&[[0.52, 0.66, 0.80], [0.60, 0.70, 0.74], [0.50, 0.60, 0.66]]), 0.29),
@@ -130,7 +125,6 @@ fn skin(c: Vec3, sz: Vec3, col: Color, world: &str) -> Skin {
         return of(CONCRETE, grey, full);
     }
     match place {
-        Place::Castle => of(STONE, [0.80, 0.86, 1.0], full),
         Place::Works if h > 0.62 => of(BRICK, [1.0, 0.94, 0.90], full),
         Place::Works => of(CONCRETE, pick(&[[1.0, 0.98, 0.93], [0.90, 0.92, 0.93]]), full),
         Place::City | Place::Homes => {
@@ -158,7 +152,6 @@ fn look(c: Vec3, sz: Vec3, s: &Skin, world: &str) -> Look {
         (_, PLANKS) => if sz.y > 6.0 { Look::Home } else { Look::Bare },
         (_, STEEL) if place == Place::City => Look::Glass,
         (_, STEEL) => if h > 0.35 && sz.y > 6.5 { Look::Shed } else { Look::Bare },
-        (Place::Castle, _) => Look::Slit,
         (Place::Works, _) => Look::Works,
         (Place::City, _) => if h > 0.4 { Look::Office } else { Look::Home },
         (Place::Homes, _) => Look::Home,
@@ -742,7 +735,7 @@ mod tests {
             let walls: Vec<_> = v.iter().filter(|v| v.normal.y.abs() < 0.1).map(unpack).filter(|w| (1..=7).contains(&w.0)).collect();
             assert!(!walls.is_empty(), "{world}: a blind building");
             for (k, cols, rows) in walls {
-                let l = [Look::Home, Look::Works, Look::Office, Look::Bare, Look::Slit, Look::Shed, Look::Glass][k - 1];
+                let l = [Look::Home, Look::Works, Look::Office, Look::Bare, Look::Bare, Look::Shed, Look::Glass][k - 1];
                 assert_eq!(l as usize, k);
                 let (w, h) = l.grid();
                 assert!(cols >= 1 && rows >= 1 && cols as f32 * w <= 16.0 && rows as f32 * h <= 19.0, "{world} {l:?} {cols}x{rows}");

@@ -63,7 +63,7 @@ for bar, chord in enumerate([(38,57,61,64,66),(33,56,59,61,64),(35,54,57,61,62),
         mix += .61*(1-np.exp(-u/.012))*np.exp(-u/.65)*np.sin(tau*f*u+.48*np.exp(-u/.14)*np.sin(tau*2*f*u))
 write('music_menu',mix+.24*np.roll(mix,13500)+.14*np.roll(mix,27000),.275)
 
-for i, band in enumerate(['5to30','30to50','50to70','70to110','110toEnd']):
+for i, band in enumerate('12345'):
     t = clock(20)
     gust = 1+.14*np.sin(tau*.35*t+i)+.09*np.sin(tau*.8*t)
     write('wind_'+band, gust*(noise(t,40,260+i*85)+(.09+i*.04)*noise(t,750,2400)),.304 if not i else .344)
@@ -76,15 +76,15 @@ for seconds in (12, 4):
 
 sr = 24000
 for name, length, level, notes in [
-    ('race_Start_Ready_3',.052,.266,[552]), ('race_Start_Go_3',.058,.20,[1250]),
-    ('race_Finish',1.219,.202,[587,740,880,1175]), ('race_Fail_03',.11,.244,[311,147]),
+    ('race_count',.052,.266,[552]), ('race_go',.058,.20,[1250]),
+    ('race_done',1.219,.202,[587,740,880,1175]), ('race_out',.11,.244,[311,147]),
     ('medal',1.219,.213,[784,1175,1568]), ('gate_chime',.3,.347,[932]),
     ('gate_best',.291,.387,[1175,1760]), ('arm_up',.462,.45,[330,494,660]),
     ('arm_dn',.3,.442,[440,220]), ('challenge_start',2.4,.315,[294,440,587]),
     ('challenge_win',3.125,.292,[392,494,587,988,784]),
     ('challenge_lose',2.268,.295,[370,330,247,185]),
     ('gate_blip',.09,.219,[880]), ('gate_blip_s2',.0802,.215,[988]),
-    ('gate_blip_s4',.0714,.215,[1109]), ('ui_ratchet01',.1,.189,[1540]),
+    ('gate_blip_s4',.0714,.215,[1109]), ('ui_hover',.1,.189,[1540]),
     ('ui_click',.081,.093,[720]), ('ui_click_b',.075,.157,[810]), ('ui_click_c',.065,.136,[960])]:
     t = clock(length)
     x = np.zeros_like(t)

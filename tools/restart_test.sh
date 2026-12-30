@@ -38,7 +38,7 @@ fi
 
 old=$(jq -r .commit "$W/old/update.json")
 new=$(jq -r .commit "$W/new/update.json")
-export DISPLAY=${RESTART_DISPLAY:-:97} vblank_mode=0 HOME="$W/home" TRYP_MP_HOST=127.0.0.1:1
+export DISPLAY=${RESTART_DISPLAY:-:97} vblank_mode=0 HOME="$W/home" BOSCO_MP_HOST=127.0.0.1:1
 export BOSCO_UPDATE_URL=http://127.0.0.1:8397 BOSCO_UPDATE_REPO="$W/hub"
 mkdir -p "$HOME" "$W/bin"
 # a conversion to MP4 that takes longer than anybody waits

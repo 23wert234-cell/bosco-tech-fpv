@@ -2299,7 +2299,7 @@ pub fn shadow_reach(tier: usize) -> f32 {
     SHADOW_DIST[tier]
 }
 
-/// Dev hook TRYP_AUDIT: count what stands in the wrong place.
+/// Dev hook BOSCO_AUDIT: count what stands in the wrong place.
 pub fn audit(ctx: &GroundCtx, obstacles: &[Obstacle], gates: &[Gate]) {
     let grid = |c: Vec3, h: Vec3| -> Vec<f32> {
         (0..49).map(|k| ctx.terr.height(c.x + ((k % 7) as f32 / 3.0 - 1.0) * h.x * 0.95, c.z + ((k / 7) as f32 / 3.0 - 1.0) * h.z * 0.95)).collect()

@@ -8,16 +8,18 @@ from PIL import Image, ImageDraw
 root = Path('assets')
 rng = np.random.default_rng(9701)
 # Palette targets in sRGB, relief contrast, base aggregate.
+# Each uses up random numbers, so those no longer in the game stay in the row
+# and aren't written.
 materials = {
     'cement': ((130,128,134),16,'concrete'),
     'alpine': ((72,70,33),18,'turf'),
-    'megabando': ((49,72,15),16,'turf'),
-    'odertwins': ((110,110,105),20,'gravel'), 'desert': ((96,69,47),12,'rock'),
-    'stadium': ((133,124,89),19,'turf'),
-    'forges': ((108,101,95),21,'gravel'), 'sancarlo': ((98,78,62),20,'rock'),
-    'quarry': ((185,185,185),19,'gravel'), 'alizol': ((73,75,45),17,'turf'),
-    'snow_road': ((178,177,175),12,'concrete'), 'cliff_wall': ((75,74,60),28,'rock'),
-    'cliff_snow': ((201,201,200),26,'rock'),
+    'unused_1': ((49,72,15),16,'turf'),
+    'unused_2': ((110,110,105),20,'gravel'), 'unused_3': ((96,69,47),12,'rock'),
+    'unused_4': ((133,124,89),19,'turf'),
+    'unused_5': ((108,101,95),21,'gravel'), 'unused_6': ((98,78,62),20,'rock'),
+    'unused_7': ((185,185,185),19,'gravel'), 'lea': ((73,75,45),17,'turf'),
+    'unused_8': ((178,177,175),12,'concrete'), 'cliff_wall': ((75,74,60),28,'rock'),
+    'cliff_unused': ((201,201,200),26,'rock'),
 }
 
 
@@ -46,13 +48,14 @@ for name, (rgb, contrast, base) in materials.items():
         relief = .44*relief+.52*grain+.75*field(380,103)+.5*field(220,170)
     if name.startswith('cliff'):
         relief += .55*field(16,78)+.34*field(6,30)
-    if name=='snow_road':
+    if name=='unused_8':
         relief += .5*field(60,8)
     value = norm(relief)*contrast
     hue = np.array([4,-2,-3] if turf else [1.7,.25,-1.5])
     pixels = rgb+value[:,:,None]+mottling[:,:,None]*hue
-    path = name if name.startswith(('snow','cliff')) else 'ground_'+name
-    Image.fromarray(np.rint(pixels.clip(0,255)).astype('uint8')).save(root/f'{path}.png')
+    path = name if name.startswith('cliff') else 'ground_'+name
+    if 'unused' not in name:
+        Image.fromarray(np.rint(pixels.clip(0,255)).astype('uint8')).save(root/f'{path}.png')
 
 # Mirror-safe symbols: chevrons point to the centre from either approach;
 # black and white checks identify the finish even without colour perception.
