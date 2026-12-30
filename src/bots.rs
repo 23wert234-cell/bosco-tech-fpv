@@ -236,6 +236,25 @@ impl Field {
     }
 }
 
+/// The same for the tests that look for a way through a course.
+#[cfg(test)]
+pub(crate) struct Room(Field);
+
+#[cfg(test)]
+impl Room {
+    pub(crate) fn new(sc: &Scene) -> Room {
+        Room(Field::new(sc))
+    }
+    pub(crate) fn blocked(&self, sc: Scene, water: &[WaterRect], a: Vec3, b: Vec3, r: f32, low: f32) -> bool {
+        let v = View { sc, water, others: &[], jobs: &[], vitals: &[], events: &[], now: 0, epoch: 1, round: 1, phase: P_RUNNING, time: 0.0, wind: 0.0, exposure: 0.0, mini: None };
+        self.0.blocked(&v, a, b, r, low)
+    }
+    /// speed, lean and quickest turn of a level
+    pub(crate) fn pace(level: usize) -> (f32, f32, f32) {
+        (LEVEL[level].speed, LEVEL[level].lean * DEG, LEVEL[level].rate)
+    }
+}
+
 // ---- a bot ----
 
 /// What it knows about somebody.

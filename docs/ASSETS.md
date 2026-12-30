@@ -17,9 +17,8 @@ What is still the same as in that game, or comes from it:
 
 * `data/worlds.json`: the order of the first maps, some of their internal keys and their names on the screen.
 * `RATE_PROFILE_MULT` in src/main.rs: the turn rates of the rate profiles. They stay so that nobody's drone flies differently.
-* The medal times of most races (`MEDAL_T` in src/main.rs), until they are worked out for each course.
 
-Of our own since: the colours of the gates and their flags, the pages that measure a controller (src/calpage.rs, src/calwalk.rs), and the names of the medals, the rate profiles and the wind.
+Of our own since: the colours of the gates and their flags, the pages that measure a controller (src/calpage.rs, src/calwalk.rs), the names of the medals, the rate profiles and the wind, and the [medal times](MEDALS.md) of the races.
 
 ## Where the numbers come from
 

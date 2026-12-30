@@ -5,7 +5,7 @@ use super::*;
 
 pub(crate) struct World {
     /// like the game's: "FrostDam/HighWire"
-    key: String,
+    pub(crate) key: String,
     pub(crate) gates: Vec<Gate>,
     pub(crate) terr: Terrain,
     pub(crate) lm: Vec<Landmark>,
@@ -58,7 +58,7 @@ fn courses() -> Vec<(String, String)> {
 
 pub(crate) struct Sim {
     pub(crate) d: Drone,
-    time: f32,
+    pub(crate) time: f32,
     was_wet: bool,
     pub(crate) block_from: Vec3,
     /// where it was a frame before it was put somewhere else, and in water
@@ -76,7 +76,7 @@ impl Sim {
     }
 
     /// The countdown.
-    fn wait(&mut self, w: &mut World) {
+    pub(crate) fn wait(&mut self, w: &mut World) {
         for _ in 0..10 {
             self.frame(w, 1.0 / 60.0, [0.0; 4], 1.0, [1.0; 3]);
         }
@@ -139,7 +139,7 @@ impl Sim {
 }
 
 /// The game's demo pilot for the quads.
-fn demo(d: &mut Drone, key: &str, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32; 4] {
+pub(crate) fn demo(d: &mut Drone, key: &str, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32; 4] {
     d.acro = false;
     d.mot.airmode = true;
     if is_wing(d.class) {

@@ -349,10 +349,13 @@ fn effective_drone_spec(base: DroneSpec, b: DroneBuild) -> DroneSpec {
         batt_mah: (base.batt_mah * batt_scale).round(),
     }
 }
-// medal times of courses without a lap of their own, LEGEND..BRONZE
+// medal times of courses without a lap of their own, best..BRONZE
 const MEDAL_T: [f32; 6] = [6.9, 7.5, 8.7, 10.0, 16.7, 21.2];
-/// the same as shares of an easy, clean lap
+/// the same as shares of an easy, clean lap, where that is all there is
 const MEDAL_LAP: [f32; 6] = [0.7, 0.75, 0.8, 0.87, 1.0, 1.15];
+/// The best medal asks for a lap that takes so much longer than the fastest
+/// one flown by a program (docs/MEDALS.md).
+const MEDAL_FAST: f32 = 1.6;
 const MEDAL_N: [&str; 6] = ["LEGEND", "DIAMOND", "PLATINUM", "GOLD", "SILVER", "BRONZE"];
 // wind: where it blows to, its speed in m/s and how much it pushes
 const WIND_DIR_DEG: f32 = 45.0;
@@ -397,6 +400,9 @@ struct WorldEntry {
     /// what an easy, clean lap takes; the medals of the race go by it
     #[serde(default)]
     race_laps: std::collections::BTreeMap<String, f32>,
+    /// the fastest clean lap of src/fast_lap.rs with a new player's drone
+    #[serde(default)]
+    race_fast: std::collections::BTreeMap<String, f32>,
     #[serde(default)]
     #[allow(dead_code)]
     spots: Vec<String>,
@@ -404,7 +410,7 @@ struct WorldEntry {
 impl WorldEntry {
     /// A map of the editor; its course is named by what is on it.
     fn custom(course: String) -> WorldEntry {
-        WorldEntry { world: places::CUSTOM.into(), races: vec![course], challenges: Vec::new(), challenge_targets: Default::default(), race_laps: Default::default(), spots: Vec::new() }
+        WorldEntry { world: places::CUSTOM.into(), races: vec![course], challenges: Vec::new(), challenge_targets: Default::default(), race_laps: Default::default(), race_fast: Default::default(), spots: Vec::new() }
     }
 }
 const WORLDS_JSON: &str = include_str!("../data/worlds.json");
@@ -1140,17 +1146,28 @@ fn target_for(key: &str, worlds: &[WorldEntry]) -> Option<f32> {
         .copied()
 }
 
-/// The six medal times of a course: from its own lap where there is one, a
-/// challenge's from its target.
+/// The six medal times of a course (docs/MEDALS.md): SILVER is the demo pilot's
+/// lap and BRONZE a little more, the best one goes by the fastest lap there is
+/// and those between are equal steps. A challenge's come from its target.
 fn medal_times(key: &str, worlds: &[WorldEntry]) -> [f32; 6] {
-    let lap = key.trim_end_matches(TRACK).split_once('/').and_then(|(w, c)| {
+    let at = key.trim_end_matches(TRACK).split_once('/');
+    let half = |t: f32| (t * 2.0).round() / 2.0;
+    if let Some((lap, fast)) = at.filter(|_| !key.ends_with(TRACK)).and_then(|(w, c)| {
+        let e = worlds.iter().find(|e| e.world == w)?;
+        Some((*e.race_laps.get(c)?, *e.race_fast.get(c)?))
+    }) {
+        let best = fast * MEDAL_FAST;
+        let step = (lap / best).powf(0.25);
+        return std::array::from_fn(|i| half(if i == 5 { lap * MEDAL_LAP[5] } else { best * step.powi(i as i32) }));
+    }
+    let lap = at.and_then(|(w, c)| {
         if w == places::CUSTOM {
             return Some(custom::lap_time());
         }
         let e = worlds.iter().find(|e| e.world == w).filter(|e| !e.race_laps.is_empty())?;
         e.race_laps.get(c).copied().or_else(|| e.challenge_targets.get(c).map(|t| t / MEDAL_LAP[5]))
     });
-    lap.map_or(MEDAL_T, |lap| MEDAL_LAP.map(|k| (lap * k * 2.0).round() / 2.0))
+    lap.map_or(MEDAL_T, |lap| MEDAL_LAP.map(|k| half(lap * k)))
 }
 
 /// HUD text with a 1.5 px dark drop shadow, so telemetry stays legible
@@ -20022,6 +20039,8 @@ mod down_tests;
 #[cfg(test)]
 mod landing_tests;
 #[cfg(test)]
+mod fast_lap;
+#[cfg(test)]
 mod phys_tests;
 #[cfg(test)]
 mod tests {
@@ -22098,6 +22117,27 @@ mod challenge99_tests {
                 let t = medal_times(&format!("{}/{c}", e.world), &w);
                 assert!(t != MEDAL_T && t.windows(2).all(|t| t[0] < t[1]), "{c}: {t:?}");
                 assert_eq!(e.races.contains(c), e.race_laps.contains_key(c), "{c}");
+            }
+        }
+    }
+
+    /// Nobody may lose a medal to the times of docs/MEDALS.md, and the best one
+    /// has to be hard but possible.
+    #[test]
+    fn medal_times_of_races_are_hard_at_the_top_and_never_below_the_old_ones() {
+        let w = worlds();
+        for e in &w {
+            for c in &e.races {
+                let t = medal_times(&format!("{}/{c}", e.world), &w);
+                assert!(t.iter().zip(MEDAL_T).all(|(t, old)| *t >= old), "{c}: {t:?}");
+                // the first map had times of its own, more generous than these
+                if e.world == places::QUARRY {
+                    assert_eq!(t, MEDAL_LAP.map(|k| (e.race_laps[c] * k * 2.0).round() / 2.0));
+                    continue;
+                }
+                let (lap, fast) = (e.race_laps[c], e.race_fast[c]);
+                assert!((1.5..1.7).contains(&(t[0] / fast)) && t[0] < 0.6 * lap, "{c}: {t:?}, flown in {fast}, demo {lap}");
+                assert!((t[4] - lap).abs() <= 0.5 && t[5] > t[4] && t.windows(2).all(|t| t[1] / t[0] > 1.1), "{c}: {t:?}");
             }
         }
     }
