@@ -6030,10 +6030,15 @@ struct DemoHint {
 }
 
 /// Where its usual way takes it into a slope: course, gate it flies to.
-const DEMO_HINTS: [(&str, usize, DemoHint); 3] = [
+const DEMO_HINTS: [(&str, usize, DemoHint); 8] = [
     ("FrostDam/HighWire", 28, DemoHint { slope: 0.42, fast: 8.0 }),
     ("FrostDam/FrostbiteRun", 5, DemoHint { slope: -0.25, fast: 10.0 }),
     ("FrostDam/FrostbiteRun", 8, DemoHint { slope: 0.0, fast: 5.0 }),
+    ("Landwasser/Landwasser_Viaduct", 31, DemoHint { slope: 0.45, fast: 16.0 }),
+    ("CollegeCampus/CollegeCampus_Loop", 31, DemoHint { slope: 0.1, fast: 16.0 }),
+    ("PalosVerdes/PalosVerdes_CliffDive", 1, DemoHint { slope: 0.2, fast: 5.0 }),
+    ("ParisSeine/Paris_TowerDive", 6, DemoHint { slope: 0.3, fast: 12.0 }),
+    ("OderPowerhouse/OderTwins_BunkerHouse", 20, DemoHint { slope: -0.1, fast: 16.0 }),
 ];
 
 fn demo_hint(course: &str, gate: usize) -> DemoHint {
