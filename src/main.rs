@@ -6546,7 +6546,7 @@ fn splash_burst(at: Vec3, speed: f32, seed: u32) -> Vec<Droplet> {
 /// Active in forested and golden-hour worlds by day with the sun below
 /// ~45 degrees, and only while looking roughly toward the sun.
 fn shaft_strength(world: &str, night: bool, sun: Vec3, cam_fwd: Vec3) -> f32 {
-    if !matches!(world, minigames::arena::HEATH | places::FJORD) || night || sun.y >= 0.7 {
+    if world != minigames::arena::HEATH || night || sun.y >= 0.7 {
         return 0.0;
     }
     let d = cam_fwd.normalize_or_zero().dot(sun);
@@ -6608,16 +6608,21 @@ fn build_shafts(obstacles: &[Obstacle], pal: &Palette, cam: Vec3, fwd: Vec3, sun
 }
 
 /// rainy worlds (issue #84): the weather hook (#35) picks per world; rain
-/// falls in the Paris streets and over the Fjordland sea cliffs
+/// falls in the Paris streets and over the heath of an arena
 fn rain_world(world: &str) -> bool {
-    matches!(world, places::PARIS | minigames::arena::HEATH | places::FJORD)
+    matches!(world, places::PARIS | minigames::arena::HEATH)
 }
 
 /// ground tint multiplier while the weather is wet: ~20 % darker
 const RAIN_WET: f32 = 0.8;
 
 fn wet_ground(world: &str) -> f32 {
-    if rain_world(world) { RAIN_WET } else { 1.0 }
+    if damp(world) { RAIN_WET } else { 1.0 }
+}
+
+/// wet all over: where it rains, and a fjord under low clouds, where it just has
+fn damp(world: &str) -> bool {
+    rain_world(world) || world == places::FJORD
 }
 
 /// Rain bed loop (issue #84): synthesised, 6 s so the loop seam never
@@ -17390,7 +17395,7 @@ async fn main() {
                     under_water: murky,
                     eye: cam.position,
                     time: sky_clock,
-                    wet: if rain_world(&cur_pal.world) { 1.0 } else { 0.0 },
+                    wet: if damp(&cur_pal.world) { 1.0 } else { 0.0 },
                     state,
                     bounds: active_map_bounds(),
                     flyers: &flyers,
@@ -22799,8 +22804,8 @@ mod foliage184_tests {
 
     #[test]
     fn rain_darkens_only_rainy_worlds() {
-        assert!(rain_world(places::PARIS) && rain_world("Fjordland"));
-        assert!(!rain_world(places::FROST) && !rain_world(places::QUARRY));
+        assert!(rain_world(places::PARIS) && rain_world(minigames::arena::HEATH));
+        assert!(!rain_world(places::FJORD) && !rain_world(places::FROST) && !rain_world(places::QUARRY));
         assert!((wet_ground(places::PARIS) - 0.8).abs() < 1e-6);
         assert_eq!(wet_ground(minigames::arena::DUNES), 1.0);
     }
@@ -22859,11 +22864,11 @@ mod banners114_tests {
         let pal = palette_for("Fjordland");
         let sun = pal.sun;
         assert!(sun.y < 0.7, "its sun counts as low");
-        assert!(shaft_strength("Fjordland", false, sun, sun) > 0.99);
-        assert_eq!(shaft_strength("Fjordland", true, sun, sun), 0.0, "night palette stays clean");
+        assert!(shaft_strength(minigames::arena::HEATH, false, sun, sun) > 0.99);
+        assert_eq!(shaft_strength(minigames::arena::HEATH, true, sun, sun), 0.0, "night palette stays clean");
         assert_eq!(shaft_strength(minigames::arena::LEA, false, sun, sun), 0.0);
-        assert_eq!(shaft_strength("Fjordland", false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
-        assert_eq!(shaft_strength("Fjordland", false, sun, -sun), 0.0, "sun behind the camera");
+        assert_eq!(shaft_strength(minigames::arena::HEATH, false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
+        assert_eq!(shaft_strength(minigames::arena::HEATH, false, sun, -sun), 0.0, "sun behind the camera");
         let mut ob = Obstacle { p: Vec3::new(0.0, 0.0, -40.0), r: 1.5, tree: true, flash: 0.0, sp: Species::Pine, hp: f32::INFINITY, fall: 0.0, fall_dir: Vec3::X };
         let m = build_shafts(std::slice::from_ref(&ob), &pal, Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, sun, pal.sun_col, 1.0, 0.0);
         assert_eq!(m.vertices.len(), 6);

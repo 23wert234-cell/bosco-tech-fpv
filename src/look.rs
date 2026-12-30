@@ -285,8 +285,8 @@ pub const FJORDS: Style = Style {
         (Mat::Wood, ("SOLID;MOSS;WEAR 0.0", "wood_c", "wood_n", [0.52, 0.588, 0.6, 0.66, 0.12, 1.6, 0.4, 0.0])),
         (Mat::Plank, ("SOLID;TURN;MOSS;WEAR 0.0", "wood_c", "wood_n", [0.52, 0.588, 0.4, 0.70, 0.12, 1.6, 0.4, 0.0])),
         (Mat::Stone, ("SOLID;VARY;MOSS;WEAR 1.0", "blocks_c", "blocks_n", [0.30, 0.587, 0.6, 0.72, 0.10, 0.9, 0.4, 0.8])),
-        // wet concrete, moss in its corners
-        (Mat::Concrete, ("SOLID;MOSS;WEAR 1.6", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 0.10, 1.0, 0.6, 1.5])),
+        // wet concrete, moss in its corners (the same shader as Stone: a driver makes it once)
+        (Mat::Concrete, ("SOLID;VARY;MOSS;WEAR 1.0", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 0.10, 1.0, 0.6, 1.5])),
         (Mat::Shingle, ("SOLID;MOSS;WEAR 11.0", "slate_c", "tiles_n", [0.40, 0.50, 0.0, 1.0, 0.0, 1.8, 0.4, 0.8])),
         (Mat::Sheet, ("SOLID;RUSTY;WEAR 2.0", "sheet_c", "sheet_n", [0.42, 0.667, 0.7, 0.355, 0.12, 1.0, 0.4, 0.45])),
         (Mat::Metal, ("SOLID;METAL;VARY", "metal_c", "metal_n", [0.7, 0.37, 0.0, 1.0, 0.25, 0.8, 1.2, 0.0])),
@@ -1362,7 +1362,10 @@ impl Mats {
             };
             // (what the shared light knows of dirt on the ground is not for snow)
             let set = if style.snow && set.contains("GROUND") && !set.contains("WEAR 0.0") { set.split(';').filter(|s| !s.starts_with("WEAR")).collect::<Vec<_>>().join(";") } else { set.to_string() };
-            let set = clouds(shader(&format!("{}{}{}{}{}{set}", if style.misty { "MISTY;" } else { "" }, if lit { "LIT;" } else { "" }, if style.snow { "SNOWS;" } else if style.lamps { "LAMPS;" } else { "" }, if style.noon { if style.dry { "NOON;SCRUB;" } else { "NOON;" } } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" })));
+            // (what is built stands below the clouds and away from the spray)
+            let high = style.misty && ["GROUND", "CRAGGY", "FALLS", "PLANTS"].iter().any(|k| set.contains(k));
+            let clouds = |s: String| if high { clouds(s) } else { s };
+            let set = clouds(shader(&format!("{}{}{}{}{}{set}", if high { "MISTY;" } else { "" }, if lit { "LIT;" } else { "" }, if style.snow { "SNOWS;" } else if style.lamps { "LAMPS;" } else { "" }, if style.noon { if style.dry { "NOON;SCRUB;" } else { "NOON;" } } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" })));
             let (kind, vertex, fragment) = if set.contains("PLANTS") { (crate::light::Kind::LookLeaf, &plants, &*leaf) } else { (crate::light::Kind::Look, &vs, &*set) };
             let new = lit.then(|| crate::light::patch(kind, vertex, fragment));
             let source = new.as_ref().map_or(ShaderSource::Glsl { vertex, fragment }, |n| ShaderSource::Glsl { vertex: &n.0, fragment: &n.1 });
