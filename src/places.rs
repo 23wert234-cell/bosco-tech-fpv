@@ -418,12 +418,13 @@ pub fn spread<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<
     return items.iter().map(f).collect();
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let n = std::thread::available_parallelism().map_or(4, |n| n.get()).min(12);
+        let n = crate::cores::count().min(12);
         let next = std::sync::atomic::AtomicUsize::new(0);
         let mut out: Vec<(usize, R)> = std::thread::scope(|s| {
             let workers: Vec<_> = (0..n)
                 .map(|_| {
                     s.spawn(|| {
+                        crate::cores::all();
                         let mut mine = Vec::new();
                         loop {
                             let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1331,6 +1332,13 @@ pub fn active() -> bool {
 pub fn leave() {
     crate::look::leave();
     ACTIVE.with(|a| *a.borrow_mut() = None);
+}
+
+/// The map before makes room while the next one is on its way.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn forget() {
+    leave();
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 fn kind_of(world: &str) -> usize {

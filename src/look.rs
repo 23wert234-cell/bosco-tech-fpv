@@ -2,6 +2,7 @@
 //! of the sun's shadows, the open sky worked out for every corner, plants cut
 //! out of scans. Shared by all maps that are made this way; the materials are
 //! in assets/look/ (sources: docs/LOOK.md).
+use crate::phase::phase;
 use super::*;
 use ::core::future::Future;
 use std::sync::Arc;
@@ -50,6 +51,7 @@ pub struct Scene {
 pub type Grow = Box<dyn Fn(&mut Kit, &Ground, Vec2, f32) + Send + Sync>;
 
 /// What a map is made of.
+#[derive(PartialEq)]
 pub struct Style {
     /// the material under all others, and the second ones by `GRASS`, `GRAVEL`,
     /// `ASPHALT` and `CLIFF`: name of the picture, how many times a metre it
@@ -678,7 +680,7 @@ async fn step(show: &mut Option<Bar>, done: f32) {
 }
 
 fn cores() -> usize {
-    if cfg!(target_arch = "wasm32") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(12) }
+    crate::cores::count().min(12)
 }
 
 /// Get the map that was entered ready to be drawn, behind a progress bar.
@@ -693,7 +695,7 @@ pub async fn prepare(sun: Vec3) {
             let cooked = match ready {
                 Some(c) => c,
                 #[cfg(not(target_arch = "wasm32"))]
-                None => cook(&scene, sun, want, || Arc::new(pictures(scene.style, want))),
+                None => cook(&scene, sun, want, || Some(Arc::new(pictures(scene.style, want)))),
                 #[cfg(target_arch = "wasm32")]
                 None => cook(&scene, sun, want, &mut show).await,
             };
@@ -828,7 +830,8 @@ type Pictures = std::collections::HashMap<String, Image>;
 /// All of a map that can be worked out without the graphics card.
 struct Cooked {
     light: shade::Lit,
-    pictures: Arc<Pictures>,
+    /// none if they went another way
+    pictures: Option<Arc<Pictures>>,
     air: Image,
     packs: Vec<Pack>,
     /// leaves and bark
@@ -852,6 +855,7 @@ fn pictures(style: &Style, want: Quality) -> Pictures {
     one.sort_unstable();
     one.dedup();
     jobs.extend(one);
+    let _p = phase("  pictures");
     places::spread(&jobs, |n| {
         if !two.contains(n) {
             return vec![(n.to_string(), picture(dir, n))];
@@ -1220,16 +1224,21 @@ fn wide(s: &Scene) -> impl Iterator<Item = Cut> + '_ {
 
 /// `pictures` may come from elsewhere.
 #[cfg(not(target_arch = "wasm32"))]
-fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Arc<Pictures> + Send) -> Cooked {
+fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Option<Arc<Pictures>> + Send) -> Cooked {
     std::thread::scope(|t| {
         let pictures = t.spawn(pictures);
-        let open = t.spawn(|| shade::Open::load(s.light, s.sharp));
-        let air = t.spawn(|| air(s));
-        let ground = t.spawn(|| ground(s, want == Quality::Low, None));
-        let stock = t.spawn(|| stock(s, want == Quality::Low));
-        let light = Sky::new(s).lit(sun, s.sharp, want == Quality::Low);
-        let mut packs = built(s, &light, &open.join().unwrap(), want == Quality::Low);
+        let open = t.spawn(|| { let _p = phase("  cook: open sky"); shade::Open::load(s.light, s.sharp) });
+        let air = t.spawn(|| { let _p = phase("  cook: air"); air(s) });
+        let ground = t.spawn(|| { let _p = phase("  cook: ground"); ground(s, want == Quality::Low, None) });
+        let stock = t.spawn(|| { let _p = phase("  cook: stock"); stock(s, want == Quality::Low) });
+        let light = { let _p = phase("  cook: sun"); Sky::new(s).lit(sun, s.sharp, want == Quality::Low) };
+        let open = open.join().unwrap();
+        let p = phase("  cook: built");
+        let mut packs = built(s, &light, &open, want == Quality::Low);
+        drop(p);
+        let p = phase("  cook: woods");
         let woods = woods(s, &light);
+        drop(p);
         packs.extend(ground.join().unwrap());
         Cooked { light, pictures: pictures.join().unwrap(), air: air.join().unwrap(), packs, stock: stock.join().unwrap(), woods, sun, want }
     })
@@ -1240,7 +1249,7 @@ fn cook(s: &Scene, sun: Vec3, want: Quality, pictures: impl FnOnce() -> Arc<Pict
 async fn cook(s: &Scene, sun: Vec3, want: Quality, show: &mut Option<Bar>) -> Cooked {
     let low = want == Quality::Low;
     step(show, 0.35).await;
-    let pictures = Arc::new(pictures(s.style, want));
+    let pictures = Some(Arc::new(pictures(s.style, want)));
     step(show, 0.5).await;
     let light = shade::lit(s, sun, s.sharp, low);
     step(show, 0.6).await;
@@ -1438,13 +1447,14 @@ impl Mats {
 
 impl Look {
     /// `ready` are materials made before.
-    async fn new(s: &Scene, c: Cooked, ready: Option<Mats>, mut show: Option<Bar>) -> Look {
+    async fn new(s: &Scene, mut c: Cooked, ready: Option<Mats>, mut show: Option<Bar>) -> Look {
         let t0 = std::time::Instant::now();
         let (want, sun) = (c.want, c.sun);
-        let Mats { lit, mats, mut tex_of, reads, named, .. } = match ready.filter(|m| m.want == want && std::ptr::eq(m.style, s.style)) {
+        let Mats { lit, mats, mut tex_of, reads, named, .. } = match ready.filter(|m| m.want == want && m.style == s.style) {
             Some(m) => m,
             None => {
-                let mut f: Making<Mats> = Box::pin(Mats::new(Some(c.pictures.clone()), s.style, Named::new(), want, LIT.with(|l| l.get())));
+                let p = c.pictures.take().unwrap_or_else(|| Arc::new(pictures(s.style, want)));
+                let mut f: Making<Mats> = Box::pin(Mats::new(Some(p), s.style, Named::new(), want, LIT.with(|l| l.get())));
                 loop {
                     if let Some(m) = go_on(&mut f) {
                         break m;
@@ -1453,6 +1463,7 @@ impl Look {
                 }
             }
         };
+        c.pictures = None;
         LOW.with(|l| l.set(want == Quality::Low));
         let (axes, size) = (c.light.axes, c.light.size);
         let air = upload(&c.air, false, 1);
@@ -1579,19 +1590,22 @@ pub fn early(world: &str, sun: Vec3) {
     let (name, want, style) = (world.to_string(), wanted(), places::style(world));
     let (send, got) = std::sync::mpsc::channel();
     let made = std::thread::spawn(move || {
+        crate::cores::all();
         stand_back();
         let scans = std::thread::spawn(move || {
-            let p = Arc::new(pictures(style, want));
-            let _ = send.send(p.clone());
-            p
+            let _ = send.send(Arc::new(pictures(style, want)));
         });
+        let p = phase("  plan");
         let plan = places::plan(&name);
+        drop(p);
         let scene = SCENE.with(|s| s.borrow_mut().take()).expect("a map with a scene").0;
         let (place, cooked) = std::thread::scope(|t| {
-            let place = t.spawn(|| places::build(&name, plan));
-            let cooked = cook(&scene, sun, want, || scans.join().unwrap());
+            let place = t.spawn(|| { let _p = phase("  collision"); places::build(&name, plan) });
+            let _p = phase("  cook");
+            let cooked = cook(&scene, sun, want, || None);
             (place.join().unwrap(), cooked)
         });
+        scans.join().unwrap();
         (place, scene, cooked)
     });
     *job = Some(Job { world: world.to_string(), style, want, scans: got, made });
@@ -1664,6 +1678,12 @@ pub fn ready() -> bool {
     idle && finished()
 }
 
+/// Whether this one is being made.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn coming(world: &str) -> bool {
+    JOB.lock().unwrap().as_ref().is_some_and(|j| j.world == world)
+}
+
 /// Shows a progress bar until the map begun with `early` is there; makes its
 /// materials in the meantime. Another map than `world` is dropped.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1689,7 +1709,9 @@ pub async fn arrive(world: &str) {
 pub fn arrived(_world: &str) -> Option<Arc<places::Place>> {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(job) = JOB.lock().unwrap().take_if(|j| j.world == _world) {
-        let (place, scene, cooked) = job.made.join().ok()?;
+        let (place, scene, mut cooked) = job.made.join().ok()?;
+        // (nobody has begun the materials yet)
+        cooked.pictures = job.scans.try_recv().ok();
         SCENE.with(|s| *s.borrow_mut() = Some((scene, None)));
         COOKED.with(|c| *c.borrow_mut() = Some(cooked));
         return Some(place);
@@ -1802,7 +1824,7 @@ pub fn draw(cam: Vec3, reach: f32, l: &places::Light, lit: &crate::light::Lit, s
             // (without a bar it never waits)
             let made = ::core::pin::pin!(async {
                 #[cfg(not(target_arch = "wasm32"))]
-                let cooked = cook(scene, l.sun, want, || Arc::new(pictures(scene.style, want)));
+                let cooked = cook(scene, l.sun, want, || Some(Arc::new(pictures(scene.style, want))));
                 #[cfg(target_arch = "wasm32")]
                 let cooked = cook(scene, l.sun, want, &mut None).await;
                 Look::new(scene, cooked, None, None).await

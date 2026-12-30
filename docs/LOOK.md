@@ -71,6 +71,21 @@ Everything of one material lies in few common buffers (`pack`), neighbours next 
 each other, a corner in 24 bytes (`small`): a driver minds the changes between
 buffers most. Whoever leaves the map frees it (`places::enter`, `places::leave`).
 
+What keeps loading short and small on Linux:
+
+- NVIDIA's driver ties the thread that opens the window to two cores, and all
+  threads begun later inherit that. `src/cores.rs` notes at the start what the
+  program may use and gives it back to those that make a map.
+- The map before is freed as soon as nothing of it is drawn any more, not when
+  the next one is finished (`places::forget`); the scans, when the graphics card
+  has them.
+- glibc has a memory pool per thread, and the threads that make a map live
+  shortly: two pools for all of them (`few_pools`).
+
+`TRYP_LOAD=1` says where time and memory go, one line per phase (`src/phase.rs`).
+To measure, don't send the sound to ALSA's `null` device: it never waits, and
+the sound thread then takes a whole core.
+
 ## Light
 
 On the desktop with LIGHTING on MEDIUM or more it is the one of all maps, see

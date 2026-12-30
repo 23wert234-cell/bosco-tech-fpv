@@ -26,6 +26,7 @@ mod capture;
 #[cfg(target_arch = "wasm32")]
 #[path = "capture_web.rs"]
 mod capture;
+mod cores;
 mod custom;
 mod down;
 mod downwash;
@@ -55,6 +56,7 @@ mod pace;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod pads;
 mod pause;
+mod phase;
 mod placement;
 mod places;
 mod pointer;
@@ -8803,6 +8805,8 @@ fn train_advance(step: usize, total: usize) -> usize {
 }
 
 fn conf() -> macroquad::conf::Conf {
+    few_pools();
+    cores::note();
     light::Bench::arrange();
     #[cfg(not(target_arch = "wasm32"))]
     update::begin();
@@ -9512,6 +9516,20 @@ fn give_back_memory() {
             fn malloc_trim(keep: usize) -> i32;
         }
         unsafe { malloc_trim(0) };
+    }
+}
+
+/// glibc keeps freed memory in a pool per thread, up to eight for every core.
+/// The threads that make a map live shortly, and what they freed stayed in
+/// theirs: up to half a gigabyte while a map loads.
+fn few_pools() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn mallopt(what: i32, to: i32) -> i32;
+        }
+        const M_ARENA_MAX: i32 = -8;
+        unsafe { mallopt(M_ARENA_MAX, 2) };
     }
 }
 
@@ -12477,6 +12495,7 @@ async fn main() {
         gallery::run(&dir).await;
         std::process::exit(0);
     }
+    phase::mark("start");
     gpu::up();
     let opts = load_opts();
     #[cfg(not(target_arch = "wasm32"))]
@@ -12489,6 +12508,7 @@ async fn main() {
         apply_time_of_day(&mut pal, tod.min(TIME_OF_DAY_NAMES.len() - 1));
         look::early(places::QUARRY, pal.sun);
     }
+    let boot = phase::phase("boot: everything but maps");
     gamepad_thread();
     pointer::begin();
     let foliage_img = later(nature::atlas_image);
@@ -13024,6 +13044,7 @@ async fn main() {
     // the world/course, so they are built once per race start - they used to
     // be rebuilt (26k vertices, 280k indices, plus the rock scatter) and
     // logged on EVERY frame
+    drop(boot);
     let make_world = |pal: &Palette, gs: &mut [Gate], ground: &Texture2D| -> (Mesh, StaticMesh, Terrain, Mesh, Vec<Landmark>) {
         SUN.with(|c| c.set(pal.sun));
         if pal.world == voxel::WORLD {
@@ -13079,10 +13100,16 @@ async fn main() {
         (bare(), StaticMesh::new(&bare()), Terrain { h: vec![0.0; 9] }, bare(), Vec::new())
     } else {
         #[cfg(not(target_arch = "wasm32"))]
-        look::arrive(places::QUARRY).await;
+        {
+            let _p = phase::phase("first map: waited for");
+            look::arrive(places::QUARRY).await;
+        }
         make_world(&cur_pal, &mut gates, &ground.1)
     };
+    let p = phase::phase("first map: to the card");
     look::prepare(cur_pal.sun).await;
+    give_back_memory();
+    drop(p);
     let mut base_terrain_h: Vec<f32> = terrain.h.clone();
     let mut relief = StaticMesh::new(&relief_src);
     let mut rocks = StaticMesh::new(&rocks_src);
@@ -13633,6 +13660,8 @@ async fn main() {
         screen_width(),
         screen_height()
     );
+    phase::mark("main loop");
+    let mut first_frames = 0;
     let mut ft_prev = std::time::Instant::now();
     #[cfg(target_arch = "wasm32")]
     {
@@ -15125,6 +15154,7 @@ async fn main() {
         // Run start_race outside `if menu` so in-game multiplayer map vote changes take effect immediately.
         if start_race {
                 start_race = false;
+                phase::mark("MAP BEGINS");
                 // before the world loads, which may take a while
                 cockpit.stop();
                 menu = false;
@@ -15211,7 +15241,9 @@ async fn main() {
                 }
                 // the map whose looks it has: its own, except for an arena
                 let looks = minigames::arena::enter(&w.world);
+                let p = phase::phase("old ground");
                 ground = load_ground(&looks, Some(ground)).await;
+                drop(p);
                 cur_pal = palette_for(&looks);
                 cur_pal.open = race_mode == 1;
                 apply_time_of_day(&mut cur_pal, set_tod);
@@ -15237,6 +15269,12 @@ async fn main() {
                 {
                     to_come = false;
                     look::early(&w.world, cur_pal.sun);
+                    if look::coming(&w.world) {
+                        // nothing is drawn of the map before any more
+                        places::forget();
+                        give_back_memory();
+                    }
+                    let _p = phase::phase("map: waited for");
                     look::arrive(&w.world).await;
                 }
                 #[cfg(target_arch = "wasm32")]
@@ -15244,7 +15282,9 @@ async fn main() {
                     look::loading("LOADING WORLD", 0.1);
                     next_frame().await;
                 }
+                let p = phase::phase("map: entered");
                 (relief_src, cliffs, terrain, rocks_src, landmarks) = make_world(&cur_pal, &mut gates, &ground.1);
+                drop(p);
                 if let Some((pad, yaw)) = minigames::arena::pad_at() {
                     set_active_pad(pad, yaw);
                 }
@@ -15253,7 +15293,10 @@ async fn main() {
                     gates = f.gates(|x, z| terrain.height(x, z));
                     custom::set_lap(if f.race() { f.map.gates.len() } else { 0 }, f.lap());
                 }
+                let p = phase::phase("map: to the card");
                 look::prepare(cur_pal.sun).await;
+                drop(p);
+                let rest = phase::phase("map: the rest");
                 #[cfg(target_arch = "wasm32")]
                 {
                     block_field.load(&blocks.atlas, active_pad().0, cur_pal.sun, [0.68f32, 1.0, 1.35, 1.75][set_vdist]).await;
@@ -15381,6 +15424,8 @@ async fn main() {
                     gates.len()
                 );
                 give_back_memory();
+                drop(rest);
+                first_frames = 4;
             }
         // between quad and wing the run starts over, against its own records
         if rec_key != wing::record_key(&course_key, set_drone_class) {
@@ -20361,6 +20406,11 @@ async fn main() {
             let built = block_field.built();
             t.frame(&cur_pal.world, obstacles.len(), lit.loading() || built != tour_built);
             tour_built = built;
+        }
+        if first_frames > 0 && phase::on() {
+            first_frames -= 1;
+            unsafe { get_internal_gl() }.quad_context.finish_gl();
+            phase::mark(["frame 4, card done", "frame 3, card done", "frame 2, card done", "MAP THERE: frame 1, card done"][first_frames]);
         }
         next_frame().await;
     }
