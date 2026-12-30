@@ -718,6 +718,34 @@ mod tests {
         assert_eq!((s.room().round, score(&s, &c[0])), (2, (0, 0)));
     }
 
+    /// As in the other modes: the votes are counted again when a pilot leaves,
+    /// in the middle of a round as well as after it.
+    #[test]
+    fn who_leaves_may_decide_the_vote() {
+        for ms in [0, ROUND_MS] {
+            let (mut s, mut c) = fight(4);
+            hover(&mut s, &c, ms);
+            assert_eq!(s.room().phase, if ms == 0 { P_RUNNING } else { P_RESULTS });
+            let want = s.room().vote.candidates[1].clone();
+            s.send(&c[0], C2S::Vote(1));
+            s.send(&c[1], C2S::Vote(1));
+            assert_eq!(s.room().epoch, 1, "three of four are needed");
+            c[0].got();
+            let gone = c.pop().unwrap();
+            s.w.leave(3, gone.id, &gone.out, s.now);
+            assert_eq!((s.room().epoch, &s.room().vote.current, s.room().phase), (2, &want, P_WAIT), "two of three are enough");
+            assert!(c[0].got().iter().any(|m| matches!(m, S2C::Map { epoch: 2, current, .. } if *current == want)));
+            // and the next round begins there
+            hover(&mut s, &c, 9_000);
+            assert_eq!((s.room().phase, s.room().epoch), (P_RUNNING, 2));
+        }
+        // one vote of three decides nothing when the fourth goes
+        let (mut s, c) = fight(4);
+        s.send(&c[0], C2S::Vote(1));
+        s.w.leave(3, c[3].id, &c[3].out, s.now);
+        assert_eq!((s.room().epoch, s.room().phase, s.room().vote.counts()), (1, P_RUNNING, [0, 1, 0]));
+    }
+
     #[test]
     fn time_limit_no_votes_and_a_lone_pilot() {
         let (mut s, mut c) = fight(2);
