@@ -64,7 +64,7 @@ pub fn homes(world: &str) -> bool {
 
 fn place_of(world: &str) -> Place {
     match world {
-        "Alizol" | crate::minigames::arena::LEA => Place::City,
+        crate::minigames::arena::LEA => Place::City,
         "Bardwell" | "61RA" | "Fjordland" | crate::minigames::arena::HEATH | crate::minigames::arena::BOWL => Place::Homes,
         "Disney" => Place::Castle,
         _ => Place::Works,
@@ -741,7 +741,7 @@ mod tests {
     #[test]
     fn windows_fit_the_wall_and_survive_the_packing() {
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in [crate::minigames::arena::YARD, "Alizol"] {
+        for world in [crate::minigames::arena::YARD, crate::minigames::arena::LEA] {
             let v = all(&build(&[HOUSE], &[], &palette_for(world), &t));
             let walls: Vec<_> = v.iter().filter(|v| v.normal.y.abs() < 0.1).map(unpack).filter(|w| (1..=7).contains(&w.0)).collect();
             assert!(!walls.is_empty(), "{world}: a blind building");
@@ -762,7 +762,7 @@ mod tests {
     fn parapets_only_on_open_roofs() {
         let crown = |lm: &[Landmark]| {
             let mut b = Batches::default();
-            roofs(&mut b, lm, &palette_for("Alizol"));
+            roofs(&mut b, lm, &palette_for(crate::minigames::arena::LEA));
             all(&b).len()
         };
         let mansard = (Vec3::new(30.0, 20.5, -100.0), Vec3::new(14.4, 3.0, 10.8), HOUSE.2);

@@ -163,7 +163,7 @@ pub fn report(name: &str, frames: &[Frame]) -> String {
     };
     let calls = frames.iter().map(|f| f.calls).sum::<u64>() / n as u64;
     let mut out = format!(
-        "RT LIGHTING {name:7} average {:6.1} FPS   1 % low {low:6.1} FPS   longest {:6.1} ms   {calls:5} draw calls\n    of {ms:.1} ms a frame: card {}, processor {} for the game and {} for drawing; {pace}\n    longest:",
+        "LIGHTING {name:7} average {:6.1} FPS   1 % low {low:6.1} FPS   longest {:6.1} ms   {calls:5} draw calls\n    of {ms:.1} ms a frame: card {}, processor {} for the game and {} for drawing; {pace}\n    longest:",
         1000.0 / ms,
         long.first().map_or(0.0, |f| f.ms),
         say(card),

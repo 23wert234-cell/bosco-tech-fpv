@@ -1,6 +1,6 @@
 # Custom maps and games
 
-CREATION > MAP EDITOR makes maps, SOLO > CUSTOM GAMES plays them. The game
+CREATE > MAP EDITOR makes maps, SOLO > CUSTOM GAMES plays them. The game
 comes with two, CONTAINER YARD (a race of three laps) and CASTLE RUIN
 (freestyle); EDIT A COPY shows how they are built.
 
@@ -8,7 +8,7 @@ comes with two, CONTAINER YARD (a race of three laps) and CASTLE RUIN
 
 ![Course, objects, ground, and the map in flight](pr/editor.jpg)
 
-1. **New map.** CREATION > MAP EDITOR > NEW MAP. Click a landscape (PLAIN is
+1. **New map.** CREATE > MAP EDITOR > NEW MAP. Click a landscape (PLAIN is
    the easiest), then START BUILDING.
 2. **Gates.** COURSE is open already: click onto the ground five times, in a
    wide circle, in the order they are flown. The gates turn by themselves and

@@ -149,35 +149,10 @@ pub fn draw(world: &str, r: Rect, name: bool) {
     draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, EDGE);
 }
 
-/// The largest picture with its corner at `x`, `y` in the window, if it is
-/// large enough to show something.
-fn fit(x: f32, y: f32, sw: f32, sh: f32) -> Option<Rect> {
-    let w = W.min(sw - 16.0 - x).min((sh - 44.0 - y) * W / H).floor();
-    (w >= 160.0).then(|| Rect::new(x, y, w, (w * H / W).round()))
-}
-
-/// Its place on a page of the menu; `wide` is where the texts of the rows end.
-fn place(sub: usize, rows: usize, wide: f32, sw: f32, sh: f32) -> Option<Rect> {
-    let mid = sw / 2.0;
-    match sub {
-        1 => fit(mid + 210.0, 308.0, sw, sh),
-        // below the TOP 5 beside the courses
-        2 => fit(mid + 210.0, 456.0, sw, sh),
-        // beside the rows, or below them over the hint
-        _ => fit((wide + 24.0).max(mid + 210.0), 308.0, sw, sh).filter(|r| r.w >= 300.0).or_else(|| {
-            let y = 330.0 + (rows as f32 - 1.0) * MENU_ROW_H + 22.0;
-            fit(mid - 120.0, y, sw, sh.min(330.0 + 9.0 * MENU_ROW_H + 38.0))
-        }),
-    }
-}
-
-/// The picture on a page of the menu, for the highlighted map.
-pub fn draw_menu(sub: usize, world: &str, items: &[String]) {
-    let (sw, sh) = (screen_width(), screen_height());
-    let wide = if matches!(sub, 15 | crate::minigames::MENU) { items.iter().map(|t| measure_text(&format!("> {t}"), None, 26, 1.0).width).fold(0.0, f32::max) } else { 0.0 };
-    if let Some(r) = place(sub, items.len(), sw / 2.0 - 120.0 + wide, sw, sh) {
-        draw(world, r, true);
-    }
+/// The largest picture at the top of `r`.
+pub fn fit(r: Rect) -> Rect {
+    let w = W.min(r.w).min(r.h * W / H).floor();
+    Rect::new(r.x, r.y, w, (w * H / W).round())
 }
 
 /// Height the `n` pictures of a vote take in a panel `w` wide, if `free`
@@ -271,7 +246,7 @@ mod tests {
     fn removed_maps_leave_a_gap() {
         let worlds: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
         let name = |n: usize| worlds[row(&n.to_string())].world.as_str();
-        let numbers = [(0, "QuarryWorks"), (7, "Alizol"), (9, "DryKiln"), (14, "RedLode"), (16, "ParisSeine"), (19, "PrairieRanch"), (22, "BlockWorld"), (25, "Petra")];
+        let numbers = [(0, "QuarryWorks"), (7, "DryDock"), (9, "DryKiln"), (14, "RedLode"), (16, "ParisSeine"), (19, "PrairieRanch"), (22, "BlockWorld"), (25, "Petra")];
         assert!(numbers.iter().all(|&(n, w)| name(n) == w && worlds[row(w)].world == w));
         for (n, w) in REMOVED {
             assert_eq!(name(n), "QuarryWorks");
@@ -292,20 +267,15 @@ mod tests {
     }
 
     #[test]
-    fn pictures_stay_in_the_window_and_off_the_rows() {
-        for (sw, sh) in [(1280.0, 720.0), (1920.0, 1080.0), (1120.0, 630.0), (800.0, 600.0), (640.0, 480.0), (3840.0, 2160.0)] {
-            for sub in [1, 2, 15] {
-                let wide = sw / 2.0 + 360.0;
-                let Some(r) = place(sub, 5, wide, sw, sh) else { continue };
-                assert!(r.right() <= sw - 16.0 && r.bottom() <= sh - 40.0, "{sub} {sw}x{sh}: {r:?}");
-                // rows are clicked up to 210 px right of the middle
-                let below = r.y >= 330.0 + 4.0 * MENU_ROW_H + 12.0;
-                assert!(r.x >= sw / 2.0 + 210.0 || sub == 15 && below, "{sub} {sw}x{sh}: {r:?}");
-                assert!(sub != 15 || r.x > wide || below);
-                assert!(sub != 2 || r.y > 442.0, "TOP 5");
+    fn pictures_stay_beside_the_rows() {
+        for (sw, sh) in [(1180.0, 720.0), (1280.0, 720.0), (1920.0, 1080.0), (1180.0, 885.0), (3840.0, 2160.0)] {
+            let (rows, side) = pages::lay(sw, sh).split(true);
+            // below the TOP 5 there is less room
+            for top in [0.0, 156.0] {
+                let r = fit(Rect::new(side.x, side.y + top, side.w, side.h - top));
+                assert!(r.x > rows.right() && r.right() <= side.right() && r.bottom() <= side.bottom(), "{sw}x{sh}: {r:?}");
+                assert!(r.w >= 360.0, "{r:?}");
             }
         }
-        let big = |sub| place(sub, 5, 1000.0, 1280.0, 720.0).unwrap().w;
-        assert!(big(1) > 400.0 && big(2) > 380.0 && big(15) > 230.0, "{} {} {}", big(1), big(2), big(15));
     }
 }

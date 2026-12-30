@@ -1,7 +1,7 @@
 // The parts of touch.js that need no page: node --test web/
 const test = require("node:test"), assert = require("node:assert"), fs = require("node:fs"), vm = require("node:vm");
 const src = fs.readFileSync(__dirname + "/touch.js", "utf8").split("// ---- what is in use ----")[0];
-const t = vm.runInNewContext(src + "; ({ stick_axes, throttle_side, stick_move, stick_size, sharpness, is_radio, page_font, info_look, info_split, menu_keys, phone_like, STICK_MODES })");
+const t = vm.runInNewContext(src + "; ({ stick_axes, throttle_side, stick_move, stick_size, sharpness, is_radio, page_font, info_look, info_split, menu_keys, phone_like, with_heads, STICK_MODES })");
 const list = a => Array.from(a);
 
 test("stick modes 1 to 4", () => {
@@ -82,4 +82,38 @@ test("the weight tag of a drone stands out", () => {
 
 test("UI SIZE is the size of the page's letters", () => {
     assert.deepEqual([undefined, 100, 140, 70, 200].map(t.page_font), ["", "", "22.4px", "11.2px", "25.6px"]);
+});
+
+test("the pause screen offers PLACE TO START where a flight may start anywhere", () => {
+    const all = fs.readFileSync(__dirname + "/touch.js", "utf8");
+    const pause = "({ " + all.slice(all.indexOf("    pause: p => {"), all.indexOf("    done: p =>")) + "}).pause";
+    const flat = e => Array.isArray(e) ? e.flatMap(flat) : [e];
+    const none = () => {};
+    const page = p => flat(vm.runInNewContext(pause, { h: (what, props, ...kids) => kids, key_btn: (t, key) => key, btn: none, touch_settings: none, pad_help: none, show_votes: none })(p));
+    assert.ok(page({ start: true }).includes("KeyP"));
+    assert.ok(page({ start: true, mp: true, live: true }).includes("KeyP"), "on a freestyle server too");
+    assert.ok(!page({ start: false }).includes("KeyP"));
+});
+
+test("headings stand above their rows and take no number", () => {
+    const rows = [{ head: "LOOKS", t: "GRAPHICS PRESET" }, { head: "", t: "LIGHTING" }, { head: "SPEED", t: "MAX FPS" }, { t: "VSYNC" }];
+    const all = t.with_heads(rows);
+    assert.deepEqual(list(all).map(([r, i]) => i === null ? r : i), ["LOOKS", 0, 1, "SPEED", 2, 3]);
+    assert.ok(all.every(([r, i]) => i === null || r === rows[i]));
+});
+
+test("texts send nobody to a page that is not there", () => {
+    const read = f => fs.readFileSync(__dirname + "/../" + f, "utf8");
+    const rust = read("src/pages.rs"), page = read("web/touch.js");
+    let n = 0;
+    for (const f of ["web/touch.js", "web/README.md", "README.md", "docs/UI_SIZE.md", "docs/CUSTOM_MAPS.md", "src/main.rs", "src/pause.rs", "src/down.rs", "src/alarms.rs"]) {
+        for (const [all, tab, name, row] of read(f).matchAll(/\b(SOLO|MULTIPLAYER|DRONE|CREATE|CREATION|OPTIONS)\s>\s([A-Z][A-Z& ]*[A-Z])(?:\s>\s([A-Z][A-Z\s]*[A-Z])\b)?/g)) {
+            n++;
+            assert.ok(rust.includes(`"${tab}"`) && rust.includes(`entry("${name}"`), `${f}: ${all}`);
+            // (NEW MAP is a row of the maps)
+            const r = row && row.replace(/\s+/g, " ");
+            if (r && r !== "NEW MAP") assert.ok(rust.includes(`"${r}", "`) || page.includes(`"${r}"`), `${f}: ${all}`);
+        }
+    }
+    assert.ok(n > 20, `${n}`);
 });

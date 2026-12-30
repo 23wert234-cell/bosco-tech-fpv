@@ -323,13 +323,46 @@
   "challenge_targets": {}
  },
  {
-  "world": "Alizol",
+  "world": "DryDock",
   "races": [
-   "Alizol"
+   "SplitHull",
+   "OutToTheLight",
+   "PlateShopTour",
+   "GraveyardShift"
   ],
-  "challenges": [],
-  "spots": [],
-  "challenge_targets": {}
+  "challenges": [
+   "KeelHaul",
+   "HatchHopper",
+   "ThroughTheRing",
+   "ShedLight",
+   "BrickAndIron",
+   "UnderTheCrane",
+   "BeaconBound",
+   "LeewardLine",
+   "RiveterRow",
+   "TugboatTwist",
+   "BowAndStern",
+   "CaissonHop"
+  ],
+  "spots": [
+   "Spots_DD_Caisson",
+   "Spots_DD_Breakwater",
+   "Spots_DD_PlateShop"
+  ],
+  "challenge_targets": {
+   "KeelHaul": 68,
+   "HatchHopper": 65.5,
+   "ThroughTheRing": 46,
+   "ShedLight": 39.5,
+   "BrickAndIron": 66,
+   "UnderTheCrane": 66,
+   "BeaconBound": 69.5,
+   "LeewardLine": 50.5,
+   "RiveterRow": 33,
+   "TugboatTwist": 53.5,
+   "BowAndStern": 54,
+   "CaissonHop": 48
+  }
  },
  {
   "world": "DryKiln",

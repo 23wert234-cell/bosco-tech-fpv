@@ -4,14 +4,10 @@
 use super::*;
 use crate::net::{proto::*, Profile};
 
-/// `menu_sub` of the two choices, and of the pages behind them
+/// `menu_sub` of the page there was for the two, and of theirs
 pub const MENU: usize = 16;
 pub const DOGFIGHT: usize = 17;
 pub const KAMIKAZE: usize = 18;
-/// SOLO > DOGFIGHT, from where the first page can be opened too
-const SOLO: usize = 15;
-/// rows of the garage that belong to an aircraft; the rest is for all of them
-const BUILD_ROWS: usize = 11;
 
 const OWN: Color = Color::new(1.0, 0.85, 0.35, 1.0);
 const THEIRS: Color = Color::new(1.0, 0.5, 0.3, 1.0);
@@ -129,12 +125,11 @@ impl Loadouts {
     }
 
     /// The aircraft a page of the menu is about.
-    pub fn shown(&self, tab: usize, sub: usize, mode: Option<u8>) -> Place {
-        match (tab, sub) {
-            (_, DOGFIGHT) => self.flown(Some(3)),
-            (_, KAMIKAZE) => self.flown(Some(2)),
-            // the garage, and the lists of courses and ghosts
-            (4, 10) | (_, 2 | 4) => 0,
+    pub fn shown(&self, sub: usize, mode: Option<u8>) -> Place {
+        match sub {
+            DOGFIGHT => self.flown(Some(3)),
+            KAMIKAZE => self.flown(Some(2)),
+            pages::GARAGE | pages::COURSES | pages::GHOSTS => 0,
             _ => self.flown(mode),
         }
     }
@@ -148,27 +143,27 @@ impl Loadouts {
         format!("{}, {}", Self::craft_name(&self.dogfight), gun(self.gun).name)
     }
 
-    /// Rows of a page; `garage` are those of the garage for its aircraft.
-    pub fn rows(&self, sub: usize, garage: &[String]) -> Vec<String> {
-        let s = match sub {
-            DOGFIGHT => &self.dogfight,
-            KAMIKAZE => &self.kamikaze,
-            _ => return vec![format!("DOGFIGHT        {}", self.summary()), format!("KAMIKAZE        {}", Self::craft_name(&self.kamikaze))],
+    /// Rows of a page; `craft` are those of the garage for an aircraft.
+    pub fn lines(&self, sub: usize, craft: Vec<pages::Line>) -> Vec<pages::Line> {
+        let set = |head: &str, name: &str, value: &str, help: &str| pages::Line { head: head.into(), name: name.into(), value: value.into(), kind: pages::Kind::Set, help: help.into() };
+        let (s, head, help) = match sub {
+            DOGFIGHT => (&self.dogfight, "FOR DOGFIGHTS", "the one from the garage, or an aircraft only for dogfights."),
+            _ => (&self.kamikaze, "FOR KAMIKAZE", "the one from the garage, or an aircraft only for this. Every blast is the same."),
         };
-        let mut v = vec![format!("FLY WITH        {}", if s.own { "OWN DRONE" } else { "USE GARAGE DRONE" })];
+        let mut v = vec![set(head, "FLY WITH", if s.own { "OWN DRONE" } else { "USE GARAGE DRONE" }, help)];
         if sub == DOGFIGHT {
-            v.push(format!("GUN             {}", gun(self.gun).name));
-            v.push(format!("TRACERS         {}", TRACERS[self.tracer as usize].0));
+            v.push(set("GUN", "GUN", gun(self.gun).name, "each has its strengths. In a fight a new one comes with the next respawn."));
+            v.push(set("", "TRACERS", TRACERS[self.tracer as usize].0, "the colour of your shots, as everybody sees them."));
         }
         if s.own {
-            v.extend(garage.iter().take(garage.len().saturating_sub(3).min(BUILD_ROWS)).cloned());
+            v.extend(craft);
         }
         v
     }
 }
 
-/// Another value for a row of a page. Rows of the aircraft are the garage's:
-/// then this is their number there.
+/// Another value for a row of a page. For a row of the aircraft this is its
+/// number among them.
 pub fn turn(p: &mut Profile, sub: usize, row: usize, dir: i32, garage: Airframe) -> Option<usize> {
     let l = &mut p.loadouts;
     let step = |i: u8, n: usize| (i as i32 + dir).rem_euclid(n as i32) as u8;
@@ -195,8 +190,8 @@ pub fn page(sub: usize) -> bool {
 }
 
 /// Pages with the turntable: the garage and those here.
-pub fn turntable(tab: usize, sub: usize) -> bool {
-    tab == 4 && sub == 10 || page(sub)
+pub fn turntable(sub: usize) -> bool {
+    sub == pages::GARAGE || page(sub)
 }
 
 /// class, build and camera tilt as the game has them
@@ -207,13 +202,11 @@ pub type Vars<'a> = (&'a mut usize, &'a mut DroneBuild, &'a mut usize);
 pub struct Hangar {
     garage: Airframe,
     at: Place,
-    /// from where the page was opened
-    pub back: usize,
 }
 
 impl Hangar {
     pub fn new() -> Hangar {
-        Hangar { garage: Airframe { class: default_drone_class(), build: DroneBuild::default(), tilt: default_cam_tilt() }, at: 0, back: MENU }
+        Hangar { garage: Airframe { class: default_drone_class(), build: DroneBuild::default(), tilt: default_cam_tilt() }, at: 0 }
     }
 
     /// Puts the aircraft away and takes out another one. True if it was one
@@ -235,11 +228,11 @@ impl Hangar {
     }
 
     /// The same place, or the lent quad where aeroplanes can't play and
-    /// `class` or the one in the garage is one. The garage's own page (10)
-    /// always shows what is in it.
+    /// `class` or the one in the garage is one. The garage's own page always
+    /// shows what is in it.
     pub fn instead(&self, to: Place, sub: usize, no_planes: bool, class: usize) -> Place {
         let own = if self.at == 0 { class } else { self.garage.class };
-        if to == 0 && no_planes && sub != 10 && is_wing(own) { LENT } else { to }
+        if to == 0 && no_planes && sub != pages::GARAGE && is_wing(own) { LENT } else { to }
     }
 
     /// The garage's aircraft; `now` is the one in hand.
@@ -247,14 +240,6 @@ impl Hangar {
         if self.at == 0 { Airframe { class, build, tilt } } else { self.garage }
     }
 
-    /// Where Escape leads to.
-    pub fn leave(&self, sub: usize) -> (usize, usize) {
-        match sub {
-            DOGFIGHT if self.back == SOLO => (SOLO, 4),
-            DOGFIGHT | KAMIKAZE => (MENU, sub - DOGFIGHT),
-            _ => (0, 0),
-        }
-    }
 }
 
 impl Airframe {
@@ -263,50 +248,60 @@ impl Airframe {
     }
 }
 
-/// The hint below the rows.
-pub fn hint(sub: usize) -> Option<&'static str> {
-    Some(match sub {
-        MENU => "AN AIRCRAFT OF ITS OWN FOR EACH MODE  ·  ENTER OR CLICK OPENS  ·  ESC BACK",
-        DOGFIGHT => "DOGFIGHT LOADOUT  ·  A/D OR CLICK ADJUSTS  ·  ESC BACK",
-        KAMIKAZE => "KAMIKAZE LOADOUT  ·  A/D OR CLICK ADJUSTS  ·  ESC BACK",
-        _ => return None,
-    })
+/// What stands beside the rows: the turntable with its buttons.
+pub struct Panel {
+    pub all: Rect,
 }
 
-/// [G], a shot of the gun to listen to, below the turntable's other button.
-/// With `ask` nothing is drawn: is it clicked?
-pub fn gun_button(sw: f32, ask: bool) -> bool {
-    let r = Rect::new(sw / 2.0 + 306.0, 339.0, 142.0, 22.0);
-    if ask {
-        return is_mouse_button_pressed(MouseButton::Left) && r.contains(mouse_position().into());
+pub fn panel() -> Panel {
+    panel_in(pages::here().split(true).1)
+}
+
+fn panel_in(side: Rect) -> Panel {
+    Panel { all: Rect { h: side.h.min(side.w * 0.69 + 156.0), ..side } }
+}
+
+impl Panel {
+    /// Of the aircraft; below it are the numbers.
+    pub fn picture(&self) -> Rect {
+        let r = self.all;
+        Rect::new(r.x + 4.0, r.y + 32.0, r.w - 8.0, ((r.w - 8.0) * 0.69).round())
     }
-    draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.12, 0.16, 0.21, 0.95));
-    draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.0, Color::new(0.45, 1.0, 0.6, 0.75));
-    draw_text("[G] HEAR GUN", r.x + 10.0, r.y + 16.0, 15.0, Color::new(0.85, 0.95, 0.90, 1.0));
-    false
+
+    /// PROPS, the tag of the weight, HEAR GUN.
+    pub fn button(&self, i: usize) -> Rect {
+        Rect::new(self.all.right() - 154.0, self.all.y + 6.0 + i as f32 * 28.0, 142.0, 22.0)
+    }
+
+    /// [G], a shot of the gun to listen to. With `ask` nothing is drawn: is it
+    /// clicked?
+    pub fn gun_button(&self, ask: bool) -> bool {
+        let r = self.button(2);
+        if ask {
+            return is_mouse_button_pressed(MouseButton::Left) && r.contains(mouse_position().into());
+        }
+        draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.12, 0.16, 0.21, 0.95));
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, Color::new(0.45, 1.0, 0.6, 0.75));
+        draw_text("[G] HEAR GUN", r.x + 10.0, r.y + 16.0, 15.0, Color::new(0.85, 0.95, 0.90, 1.0));
+        false
+    }
 }
 
-/// What the page's choices do, over the turntable at `x`, `y`.
+/// What the gun does, below the numbers of the aircraft.
 pub fn draw_info(sub: usize, l: &Loadouts, x: f32, y: f32) {
-    let (g, k) = (gun(l.gun), look(l.gun));
-    let grey = Color::new(0.80, 0.85, 0.90, 1.0);
-    if sub == KAMIKAZE {
-        draw_text("LOOKS AND HANDLING ONLY: EVERY BLAST IS THE SAME", x, y, 14.0, grey);
-    }
     if sub != DOGFIGHT {
         return;
     }
-    let col = tracer_color(l.tracer, true);
-    draw_text(g.name, x, y, 20.0, WHITE);
-    let w = measure_text(g.name, None, 20, 1.0).width;
+    let (g, k) = (gun(l.gun), look(l.gun));
+    let grey = Color::new(0.80, 0.85, 0.90, 1.0);
+    let w = draw_text(g.name, x, y, 20.0, WHITE).width;
     // a tracer in its colour, growing towards its end like in the air
     let (a, b, t) = (x + w + 14.0, x + w + 24.0 + 3.0 * k.long, 2.5 * k.wide);
-    draw_triangle(vec2(a, y - 6.0), vec2(b, y - 6.0 - t), vec2(b, y - 6.0 + t), col);
+    draw_triangle(vec2(a, y - 6.0), vec2(b, y - 6.0 - t), vec2(b, y - 6.0 + t), tracer_color(l.tracer, true));
     let dmg = if g.pellets > 1 { format!("{}x{:.0}", g.pellets, g.damage.0) } else { format!("{:.0}", g.damage.0) };
-    draw_text(&format!("DAMAGE {dmg}   {:.1} SHOTS/s   REACH {:.0} m", 1.0 / g.dt, g.range), x, y + 20.0, 16.0, grey);
-    draw_text(&format!("+ {}", k.good), x, y + 38.0, 14.0, Color::new(0.45, 1.0, 0.6, 1.0));
-    draw_text(&format!("- {}", k.bad), x, y + 54.0, 14.0, Color::new(1.0, 0.62, 0.45, 1.0));
-    draw_text("IN A FIGHT IT COMES WITH THE NEXT RESPAWN", x, y + 262.0, 14.0, Color::new(0.55, 0.65, 0.72, 1.0));
+    draw_text(&format!("DAMAGE {dmg}   {:.1} SHOTS/s   REACH {:.0} m", 1.0 / g.dt, g.range), x, y + 19.0, 15.0, grey);
+    draw_text(&format!("+ {}", k.good), x, y + 36.0, 14.0, Color::new(0.45, 1.0, 0.6, 1.0));
+    draw_text(&format!("- {}", k.bad), x, y + 52.0, 14.0, Color::new(1.0, 0.62, 0.45, 1.0));
 }
 
 /// The same as lines of text, for the page's menu on phones.
@@ -455,10 +450,10 @@ mod tests {
             };
         }
         // on the page of Dogfight: a copy at first, then another one
-        assert!(!show!(l.shown(2, DOGFIGHT, None)));
-        assert_eq!(l.shown(2, DOGFIGHT, None), 0);
+        assert!(!show!(l.shown(DOGFIGHT, None)));
+        assert_eq!(l.shown(DOGFIGHT, None), 0);
         l.dogfight = Slot { own: true, craft: Some(h.garage(class, build, tilt)) };
-        assert!(!show!(l.shown(2, DOGFIGHT, None)));
+        assert!(!show!(l.shown(DOGFIGHT, None)));
         assert_eq!((class, build, tilt), garage);
         (class, tilt, build.accent_col) = (9, 3, 2);
         assert_eq!(h.garage(class, build, tilt).parts(), garage, "options.json gets the garage's");
@@ -469,7 +464,7 @@ mod tests {
         assert!(!show!(l.flown(Some(3))));
         assert_eq!((class, tilt, build.accent_col), (9, 3, 2));
         // the garage page shows the garage's in between
-        assert!(!show!(l.shown(4, 10, Some(3))));
+        assert!(!show!(l.shown(pages::GARAGE, Some(3))));
         assert_eq!((class, build, tilt), garage);
         class = 5;
         show!(l.flown(Some(3)));
@@ -484,22 +479,33 @@ mod tests {
     #[test]
     fn rows_and_what_they_change() {
         let mut p = profile();
-        let garage: Vec<String> = (0..14).map(|i| i.to_string()).collect();
+        let garage = || -> Vec<pages::Line> { (0..11).map(|i| pages::Line::go(i.to_string())).collect() };
         let g = Hangar::new().garage;
-        assert_eq!((p.loadouts.rows(MENU, &garage).len(), p.loadouts.rows(DOGFIGHT, &garage).len(), p.loadouts.rows(KAMIKAZE, &garage).len()), (2, 3, 1));
+        assert_eq!((p.loadouts.lines(DOGFIGHT, garage()).len(), p.loadouts.lines(KAMIKAZE, garage()).len()), (3, 1));
         let l = &mut p.loadouts;
         (l.dogfight, l.kamikaze) = (Slot { own: true, craft: Some(g) }, Slot { own: true, craft: Some(g) });
-        // the three switches at the end of the garage are for all aircraft
         for (sub, first) in [(DOGFIGHT, 3), (KAMIKAZE, 1)] {
-            for n in [14, 13] {
-                let rows = p.loadouts.rows(sub, &garage[..n]);
-                assert_eq!((rows.len(), &rows[first..]), (first + n - 3, &garage[..n - 3]));
-                assert_eq!(turn(&mut p, sub, first + 4, 1, g), Some(4));
-            }
+            let rows = p.loadouts.lines(sub, garage());
+            assert_eq!((rows.len(), &rows[first..]), (first + 11, &garage()[..]));
+            assert!(rows[..first].iter().all(|r| r.help.ends_with('.')));
+            assert_eq!(turn(&mut p, sub, first + 4, 1, g), Some(4));
         }
         assert_eq!(turn(&mut p, MENU, 0, 1, g), None);
         assert_eq!(tracer_color(0, true), OWN);
         assert_eq!((tracer_color(0, false), tracer_color(250, false)), (THEIRS, THEIRS));
         assert_eq!(tracer_color(2, true), tracer_color(2, false));
+    }
+
+    #[test]
+    fn the_panel_fits_beside_the_rows() {
+        for (sw, sh) in [(1180.0, 720.0), (1920.0, 1080.0), (1180.0, 885.0)] {
+            let l = pages::lay(sw, sh);
+            let p = panel_in(l.split(true).1);
+            assert!(p.all.right() <= sw && p.all.bottom() <= l.body.bottom(), "{:?} in {:?}", p.all, l.body);
+            // below the picture: three lines of numbers and the four of a gun
+            assert!(p.all.bottom() - p.picture().bottom() >= 24.0 + 3.0 * 18.0 + 6.0 - 18.0 + 52.0 + 6.0, "{:?}", p.picture());
+            assert!((0..3).all(|i| p.button(i).right() < p.all.right()) && p.button(0).x > p.all.x + 14.0 + pages::width("3D DRONE PREVIEW", 18.0));
+            assert!(p.button(0).bottom() < p.button(1).y && p.button(1).bottom() < p.button(2).y);
+        }
     }
 }

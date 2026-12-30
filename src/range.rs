@@ -145,9 +145,9 @@ impl Range {
     }
 
     /// Heat of the guns, as in the fight.
-    pub fn draw_heat(&self, x: f32, y: f32) {
+    pub fn draw_heat(&self, x: f32, y: f32, w: f32) {
         let grey = Color::new(0.80, 0.85, 0.90, 1.0);
-        draw_rectangle(x - 10.0, y - 15.0, 432.0, 47.0, Color::new(0.06, 0.08, 0.11, 0.8));
+        draw_rectangle(x - 10.0, y - 15.0, w, 47.0, Color::new(0.06, 0.08, 0.11, 0.8));
         draw_text("HEAT", x, y, 14.0, grey);
         heat_bar(x + 40.0, y - 7.0, 130.0, &self.fx.guns);
         let (t, col) = if self.rest { ("COOLING DOWN", Color::new(1.0, 0.7, 0.25, 1.0)) } else { ("TARGET AT 30 m", grey) };

@@ -8,7 +8,7 @@ use super::*;
 pub const AIRCRAFT: usize = 4;
 /// others are followed this far from the camera
 const NEAR: f32 = 45.0;
-/// Particles by POST EFFECTS tier, and the share of them that is born.
+/// Particles by tier of EFFECTS, and the share of them that is born.
 const MOST: [usize; 4] = [90, 220, 360, 420];
 const SHARE: [f32; 4] = [0.3, 0.65, 1.0, 1.15];
 
@@ -27,7 +27,7 @@ pub fn loose(world: &str) -> f32 {
     match world {
         crate::minigames::arena::DUNES | places::WADI => 1.0,
         places::PETRA => 0.8,
-        places::QUARRY | places::RANCH | places::COVE | places::KILN | places::LODE => 0.6,
+        places::QUARRY | places::RANCH | places::DOCK | places::COVE | places::KILN | places::LODE => 0.6,
         places::FORGE | places::RIDGE | places::ODER | places::KARST => 0.4,
         places::LANDWASSER | places::ALPINE => 0.3,
         // pebbles
@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn it_spreads_outward_and_stays_within_its_budget() {
         let t = flat();
-        for (world, tier) in [(crate::minigames::arena::DUNES, 0), (crate::places::FROST, 2), (crate::places::FROST, 3), ("Alizol", 3)] {
+        for (world, tier) in [(crate::minigames::arena::DUNES, 0), (crate::places::FROST, 2), (crate::places::FROST, 3), (crate::minigames::arena::LEA, 3)] {
             let pal = palette_for(world);
             let sc = Scene { terr: &t, water: &[], boxes: &[], pal: &pal };
             let mut w = Downwash::still();

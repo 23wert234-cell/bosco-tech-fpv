@@ -10,7 +10,7 @@ Baseline 3679b9b. Unclear means no commercial clearance. Removal from this tree 
 
 ## Replacement
 
-Removed UE binaries, unused icons, masks, textures and sounds. The menu and direction markers were already drawn in code. Replaced all active legacy WAVs with original procedural PCM and all active legacy PNGs with generated materials and signs. See tools/own_audio.py and tools/own_materials.py. The generated ground uses Gravel041 for gravel and grass, Concrete036 for concrete and snow, and Rock030 for rock and cliffs, with project-generated periodic detail. Their individual pages linked below confirm CC0 for commercial use. Old names in history and README describe earlier builds. The map and gate data below still include TRYP FPV content.
+Removed UE binaries, unused icons, masks, textures and sounds. The menu and direction markers were already drawn in code. Replaced all active legacy WAVs with original procedural PCM and all active legacy PNGs with generated materials and signs. See tools/own_audio.py and tools/own_materials.py. The generated ground uses Gravel041 for gravel and grass, Concrete036 for concrete and snow, and Rock030 for rock and cliffs, with project-generated periodic detail. Their individual pages linked below confirm CC0 for commercial use. Old names in history and README describe earlier builds. The last map and gate data of TRYP FPV went with Alizol; of its list of maps `data/worlds.json` still keeps the order.
 
 ## Files
 
@@ -257,7 +257,6 @@ Path | Status | Evidence and use
 `assets/models/whoop85_lo.baf` | own | airframe.rs; tools/cad/multirotors.py
 `assets/models/xclass.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/xclass_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
-`assets/previews/Alizol.jpg` | own render of map from TRYP FPV | maps.rs; tools/render_maps.sh
 `assets/previews/AlpineTarn.jpg` | own render; underlying rights: swisstopo open government data | maps.rs; tools/render_maps.sh
 `assets/previews/BlockWorld.jpg` | own render; project block world | maps.rs; tools/render_maps.sh
 `assets/previews/CampusTurf.jpg` | own render of the campus map; rights as `assets/previews/CollegeCampus.jpg` | maps.rs; tools/render_maps.sh
@@ -277,6 +276,7 @@ Path | Status | Evidence and use
 `assets/previews/PalosVerdes.jpg` | own render of map from public domain survey data | maps.rs; tools/render_maps.sh
 `assets/previews/ParisSeine.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Petra.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/DryDock.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
 `assets/previews/PrairieRanch.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
 `assets/previews/QuarryWorks.jpg` | own render; underlying rights: swisstopo open data | maps.rs; tools/render_maps.sh
 `assets/previews/RedLode.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
@@ -310,9 +310,6 @@ Path | Status | Evidence and use
 `assets/surface/rock.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Rock030
 `assets/surface/steel.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=CorrugatedSteel005
 `assets/surface/stone.jpg` | free licence: CC0 1.0 | facade.rs; https://ambientcg.com/view?id=Bricks112B
-`data/gates/Alizol.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: race transforms; README map extraction notes
-`data/maps/Alizol.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
-`data/maps/Alizol_height.f32` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: terrain and placements; README map extraction notes
 `data/places/AlpineTarn.hgt` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
 `data/places/AlpineTarn.jpg` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
 `data/places/AlpineTarn.json` | free licence: swisstopo open government data | places/; tools/look_land.py; PLACES.md
@@ -412,15 +409,25 @@ Path | Status | Evidence and use
 `data/places/Petra.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
 `data/places/Petra.json` | free licence: ODbL 1.0 + local surveys | places.rs scenery; PLACES.md
 `data/places/Petra_far.hgt` | free licence: Copernicus DEM | places.rs scenery; PLACES.md
+`data/places/DryDock.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock.json` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch.json` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock.sky` | own, worked out from the map | places/; tools/look_light.py
 `data/places/PrairieRanch.sky` | own, worked out from the map | places/; tools/look_light.py
+`data/places/DryDock_far.hgt` | free licence: Copernicus DEM | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch_far.hgt` | free licence: Copernicus DEM | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock_land.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch_land.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock_land.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch_land.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock_light.jpg` | own, worked out from the map | places/; tools/look_light.py
 `data/places/PrairieRanch_light.jpg` | own, worked out from the map | places/; tools/look_light.py
+`data/places/DryDock_wide.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch_wide.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
+`data/places/DryDock_wide.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/PrairieRanch_wide.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/Quarry_look.hgt` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md
 `data/places/Quarry_look.jpg` | free licence: swisstopo open data | places/quarry.rs; tools/look_data.py; PLACES.md

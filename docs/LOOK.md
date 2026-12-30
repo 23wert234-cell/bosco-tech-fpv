@@ -4,7 +4,7 @@ How remade maps are drawn: scanned materials, light worked out from the real
 shapes, things built in detail. Gravel Canyon (`QuarryWorks`), Summit Lake
 (`AlpineTarn`), Stadium (`ValleyStadium`), Harbor Town (`CoveTown`), Sunken Sands
 (`WadiTemple`), Frozen Dam (`FrostDam`), Rust Works (`OldForge`), Silo Valley (`DryKiln`), Ghost Hotel (`RidgeShell`), IronMine (`RedLode`),
-Lantern Lake (`KarstTown`), Dust Creek (`PrairieRanch`) and Stormfjord (`Fjordland`) are made this way; what they show and where that comes from is in
+Lantern Lake (`KarstTown`), Dust Creek (`PrairieRanch`), Drydock Bay (`DryDock`) and Stormfjord (`Fjordland`) are made this way; what they show and where that comes from is in
 [PLACES.md](PLACES.md).
 
 - `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
@@ -58,10 +58,10 @@ Lantern Lake (`KarstTown`), Dust Creek (`PrairieRanch`) and Stormfjord (`Fjordla
 | --- | --- |
 | LOW | pictures half as large, one shadow sample, no reliefs far off, thinner crowns, plants and small parts end sooner |
 | MEDIUM, HIGH | glass, painted steel and puddles mirror the works around (`assets/look/env.jpg`, or the picture of LIGHT.md) |
-| ULTRA, EPIC | without RT LIGHTING, shadows get softer the further what throws them is away |
+| ULTRA, EPIC | without LIGHTING, shadows get softer the further what throws them is away |
 
 A browser gets the same shapes with the light between LOW and MEDIUM: no
-mirrors, no soft shadows. FOLIAGE QUALITY and VIEW DISTANCE work as on all maps.
+mirrors, no soft shadows. TREES and VIEW DISTANCE work as on all maps.
 
 ## Loading and drawing
 
@@ -73,7 +73,7 @@ buffers most. Whoever leaves the map frees it (`places::enter`, `places::leave`)
 
 ## Light
 
-On the desktop with RT LIGHTING on MEDIUM or more it is the one of all maps, see
+On the desktop with LIGHTING on MEDIUM or more it is the one of all maps, see
 [LIGHT.md](LIGHT.md): `src/light/look.glsl` and `look_leaf.glsl` end the shaders
 here, `look::cast` draws what throws shadows. Of what was worked out beforehand
 only the open sky stays, and for leaves the sun, corner by corner; so nothing is
@@ -106,7 +106,7 @@ not meant to be a likeness of the firm that runs it, and shows no names.
 | --- | --- | --- | --- |
 | swissALTI3D, swissSURFACE3D, SWISSIMAGE, swisstopo | relief, places and sizes of what stands there, trees, colour of the ground; the same for Alpine Ride and, with houses out of swissBUILDINGS3D 3.0, for Stadium | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo, data changed |
 | LiDAR HD, BD TOPO, BD ORTHO, IGN | relief, houses, retaining walls, streets, rails, trees and colour of the ground of San Carlo | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | ©IGN, data changed |
-| 3D Elevation Program and NAIP, U.S. Geological Survey / USDA | relief and colour of the ground of Desert Lost Temple, CementFactory, MegaBando, IronMine, Lantern Lake and Dust Creek | public domain | Data courtesy of the U.S. Geological Survey; USDA; data changed |
+| 3D Elevation Program and NAIP, U.S. Geological Survey / USDA | relief and colour of the ground of Desert Lost Temple, CementFactory, MegaBando, IronMine, Lantern Lake, Dust Creek and Drydock Bay | public domain | Data courtesy of the U.S. Geological Survey; USDA; data changed |
 | Copernicus GLO-30 | the mountains around | [Copernicus DEM licence](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | see [PLACES.md](PLACES.md) |
 
 Scans of [Poly Haven](https://polyhaven.com/license), changed:

@@ -51,6 +51,8 @@ const info_look = t => t === "UNDER 250 g" ? "p.good" : t === "250 g OR MORE" ? 
 // the tag stands beside the buttons, where it is seen without scrolling
 const info_split = (info, tag) => info.filter(t => tag === null || (info_look(t) !== "p.dim") === tag);
 const info_lines = (info, tag) => info_split(info, tag).map(t => h(info_look(t), null, t));
+/** The rows of a page with the headings between them: [heading, null] or [row, its number]. */
+const with_heads = rows => rows.flatMap((r, i) => r.head ? [[r.head, null], [r, i]] : [[r, i]]);
 const page_font = percent => percent && percent !== 100 ? Math.round(Math.min(160, Math.max(70, percent)) * 1.6) / 10 + "px" : "";
 const is_radio = id => /radiomaster|jumper|edgetx|opentx|expresslrs|elrs|frsky|taranis|horus|flysky|betafpv|literadio|iflight|commando|tbs|tango|mambo|tx1[256]|boxer|zorro|t-lite|t-pro/i.test(id);
 
@@ -333,19 +335,21 @@ function show_votes(e, v) {
 /** A row of the list: opens, starts, turns a value or takes a text. */
 function menu_row(r, i) {
     const value = h("span.v", null, r.v || "");
+    // (.t is the name alone: it may change while the row stays)
+    const name = () => r.help ? h("span.what", null, h("span.t", null, r.t), h("small", null, r.help)) : h("span.t", null, r.t);
     const press = () => r.k === "text" ? ask_text(r, i) : tap("row " + i, "Enter");
     let e;
     if (r.k === "set") {
         const turn = key => () => tap("row " + i, key);
         e = h("div.row.set", { role: "group" },
-            scr.sub === 5 ? btn(r.t, () => tap("row " + i), ".t") : h("span.t", null, r.t),
+            scr.sub === 5 ? btn(r.t, () => tap("row " + i), ".t") : name(),
             h("button.step.less", { type: "button", onclick: turn("ArrowLeft"), "aria-label": r.t + ": previous" }, "\u2212"), value,
             h("button.step.more", { type: "button", onclick: turn("ArrowRight"), "aria-label": r.t + ": next" }, "+"));
         e.tabIndex = -1;
     } else if (r.k === "map") {
         e = h("button.row.map", { type: "button", onclick: press }, map_img(r.map), h("span.t", null, r.t));
     } else {
-        e = h("button.row", { type: "button", onclick: press }, h("span.t", null, r.t), value);
+        e = h("button.row", { type: "button", onclick: press }, name(), value);
     }
     return e;
 }
@@ -359,12 +363,13 @@ const HINTS = {
     13: "Tap a row, then press the button on your controller.",
 };
 
+const list_rows = list => [...list.querySelectorAll(".row")];
 function draw_menu() {
-    const m = scr, key = ["menu", m.id, m.rows.length, m.rows.map(r => r.k).join(), m.cap, !!m.mp, m.live, m.paused].join("|");
+    const m = scr, key = ["menu", m.id, m.rows.length, m.rows.map(r => r.k + (r.head || "")).join(), m.cap, !!m.mp, m.live, m.paused].join("|");
     const old = page_key === key && ui.querySelector(".rows");
     if (old) {
         m.rows.forEach((r, i) => {
-            const e = old.children[i + old.dataset.extra * 1], v = e.querySelector(".v"), t = e.querySelector(".t");
+            const e = list_rows(old)[i + old.dataset.extra * 1], v = e.querySelector(".v"), t = e.querySelector(".t");
             if (v && v.textContent !== (r.v || "")) v.textContent = r.v || "";
             if (t.textContent !== r.t) t.textContent = r.t;
         });
@@ -373,8 +378,7 @@ function draw_menu() {
         if (was && page_key.startsWith("menu|")) scroll_of[page_key.split("|")[1]] = was.scrollTop;
         page_key = key;
         const extra = m.sub === 9 ? [btn("TOUCH STICKS", touch_settings, ".row"), btn("BLUETOOTH CONTROLLER", pad_help, ".row")] : [];
-        const rows = h("div.rows" + (m.sub === 1 ? ".maps" : ""), null, extra, m.rows.map(menu_row),
-            m.id === 100 && btn("GHOSTS", () => tap("do ghosts"), ".row"));
+        const rows = h("div.rows" + (m.sub === 1 ? ".maps" : ""), null, extra, with_heads(m.rows).map(([r, i]) => i === null ? h("h2.head", null, r) : menu_row(r, i)));
         rows.dataset.extra = extra.length;
         const back = m.sub > 0 ? btn("\u2039 Back", () => tap("", "Escape"), ".back")
             : m.live ? btn(m.paused ? "\u2039 Pause" : "\u2039 Flight", () => tap("", "Escape"), ".back") : h("b.brand", null, "BOSCO ", h("span", null, "TECH"), " FPV");
@@ -402,7 +406,7 @@ function draw_menu() {
     }
     if (m.sub === 5) ui.querySelector(".target").textContent = "Target: " + (m.target ? m.target + " s" : "off");
     const list = ui.querySelector(".rows");
-    if (list) [...list.children].forEach((e, i) => {
+    if (list) list_rows(list).forEach((e, i) => {
         const sel = (m.sub === 5 || keyed) && i - list.dataset.extra === m.sel;
         if (sel && keyed && !e.classList.contains("sel")) e.scrollIntoView({ block: "nearest" });
         e.classList.toggle("sel", sel);
@@ -486,7 +490,7 @@ const SHEETS = {
         const votes = p.vote && h("div.votes");
         if (votes) show_votes(votes, p.vote);
         return h("div.sheet", null, h("h1", null, p.live ? "Pause" : "Paused"), p.live && h("p.goes_on", null, "THE GAME GOES ON"),
-            key_btn("Resume", "Escape", ".main"), !p.mp && key_btn("Restart", "KeyR"), key_btn("Options", "KeyO"),
+            key_btn("Resume", "Escape", ".main"), !p.mp && key_btn("Restart", "KeyR"), p.start && key_btn("Place to start", "KeyP"), key_btn("Options", "KeyO"),
             btn("Touch sticks", touch_settings), btn("Bluetooth controller", pad_help), key_btn(p.live ? "Leave" : "Quit to menu", "KeyQ"),
             votes && h("h2", null, p.vote.title || "Vote for the next map"), votes);
     },
@@ -711,7 +715,7 @@ function touch_settings() {
         opt("Size", "size", ["Small", "Medium", "Large"], [0, 1, 2]),
         opt("Visibility", "opacity", ["Faint", "Medium", "Strong"], [0, 1, 2]),
         opt("Sharpness of the picture", "sharp", ["Fast", "Medium", "Sharp", "Full"], [1, 1.5, 2, 4]),
-        h("p.dim", null, "Lower it if the game stutters. More picture quality is in OPTIONS > VIDEO."));
+        h("p.dim", null, "Lower it if the game stutters. More picture quality is in OPTIONS > PICTURE."));
 }
 const PAD_STATE = h("p.say");
 function pad_news() {
