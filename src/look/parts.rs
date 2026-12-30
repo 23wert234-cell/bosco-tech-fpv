@@ -1412,7 +1412,11 @@ pub fn tree(k: &mut Kit, foot: Vec3, h: f32, seed: i32, near: bool) {
         }
     };
     if near {
-        leaves(k, 3, if bush { 13 } else { 17 }, 0.74);
+        if k.leafy {
+            leaves(k, 3, if bush { 30 } else { 34 }, 0.47);
+        } else {
+            leaves(k, 3, if bush { 13 } else { 17 }, 0.74);
+        }
         leaves(k, 4, if bush { 5 } else { 7 }, 1.05);
         leaves(k, 5, 3, 1.25);
     } else {

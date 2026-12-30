@@ -89,12 +89,13 @@ const fn jump(s: f32, h: f32, top: f32) -> Jump {
 }
 
 /// No maps to fly on, only the land around an arena: green around the cage,
-/// sand, a dry works yard, and a mild meadow.
+/// sand, a dry works yard, a mild meadow, and a windy one between cliffs.
 pub const BOWL: &str = "GreenBowl";
 pub const DUNES: &str = "SandPlain";
 pub const YARD: &str = "DryYard";
 pub const LEA: &str = "MildLea";
-pub const LANDS: [&str; 4] = [BOWL, DUNES, YARD, LEA];
+pub const HEATH: &str = "CliffHeath";
+pub const LANDS: [&str; 5] = [BOWL, DUNES, YARD, LEA, HEATH];
 
 /// To add a place: one more entry. A game with several of them takes the
 /// next one each time it is voted for.
@@ -102,7 +103,7 @@ pub static ARENAS: [Arena; 6] = [
     Arena {
         name: "WindyMeadow",
         game: RIBBON,
-        map: "Fjordland",
+        map: HEATH,
         on_map: false,
         dress: true,
         at: [0.0; 3],

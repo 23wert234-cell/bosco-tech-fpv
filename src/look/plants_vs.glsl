@@ -72,6 +72,11 @@ void main() {
     frost = vec4(l * vec3(0.62, 0.655, 0.71), (0.35 + 0.65 * smoothstep(0.05, 0.75, n.y)) * smoothstep(0.15, 0.6, c.a));
 #endif
     fog = vec4(air(-V), mix(0.42, 0.24, clamp(d / 120.0, 0.0, 1.0)));
+#ifdef MISTY
+    float bank = ms_bank(w.xyz, d, LtV[0].z);
+    fog.rgb = mix(fog.rgb, LtV[1].rgb * 0.12 + LtV[5].rgb * 0.58, bank / max(bank + light.a, 0.001));
+    light.a = 1.0 - (1.0 - light.a) * (1.0 - bank);
+#endif
     return;
 #endif
     toward *= toward;
