@@ -69,8 +69,9 @@ impl Tour {
         })
     }
 
-    /// The sky stands still, so two visits show the same clouds.
-    pub fn clock(&self) -> f32 {
+    /// Sky, water, leaves and all else that moves by itself stand still, so
+    /// two visits show the same.
+    pub fn clock(&self) -> f64 {
         1.0
     }
 

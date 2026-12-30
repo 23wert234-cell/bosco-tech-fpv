@@ -17293,9 +17293,10 @@ async fn main() {
         let frustum = Frustum::from_matrix(cam.matrix());
         let sees = |min: Vec3, max: Vec3| frustum.sees_box(min, max);
         let mut billboards: Vec<Mesh> = Vec::new();
-        let sky_clock = get_time() as f32;
+        // everything that moves by itself in the picture goes by this clock
+        let pic_clock = get_time();
         #[cfg(not(target_arch = "wasm32"))]
-        let sky_clock = tour.as_ref().map_or(sky_clock, tour::Tour::clock);
+        let pic_clock = tour.as_ref().map_or(pic_clock, tour::Tour::clock);
         // ---- clouds (issue #80): unlit alpha-blended billboards drifting
         // with the WIND preset and parallaxing with the camera, culled toward
         // the sun; before the world so terrain occludes them
@@ -17305,7 +17306,7 @@ async fn main() {
                 billboards.push(build_clouds(
                     cam.position,
                     cfwd,
-                    sky_clock,
+                    pic_clock as f32,
                     WIND_PRESET_MULT[wind_preset],
                     SUN.with(|s| s.get()),
                     backdrop::cloud_tint(&cur_pal),
@@ -17321,7 +17322,7 @@ async fn main() {
             billboards.push(build_dust(
                 cam.position,
                 cfwd,
-                sky_clock,
+                pic_clock as f32,
                 WIND_PRESET_MULT[wind_preset],
                 &|x: f32, z: f32| terrain.height(x, z),
                 &puff_tex,
@@ -17441,7 +17442,7 @@ async fn main() {
                     haze,
                     under_water: murky,
                     eye: cam.position,
-                    time: sky_clock,
+                    time: pic_clock as f32,
                     wet: if rain_world(&cur_pal.world) { 1.0 } else { 0.0 },
                     state,
                     bounds: active_map_bounds(),
@@ -17537,7 +17538,7 @@ async fn main() {
                 sm.set_uniform("Horizon", Vec3::from(cur_pal.haze));
                 sm.set_uniform("SunDir", cur_pal.sun);
                 sm.set_uniform("SunColor", Vec3::from(cur_pal.sun_col));
-                sm.set_uniform("SkyCfg", vec2(if set_night { 1.0 } else { 0.0 }, sky_clock));
+                sm.set_uniform("SkyCfg", vec2(if set_night { 1.0 } else { 0.0 }, pic_clock as f32));
                 gl_use_material(sm);
                 draw_mesh(&sky_dome);
                 gl_use_default_material();
@@ -17548,7 +17549,7 @@ async fn main() {
             if voxel::active() && picker.is_some() {
                 // (its clouds would lie over the map)
             } else if voxel::active() {
-                let drift = cloud_drift(sky_clock, WIND_PRESET_MULT[wind_preset]);
+                let drift = cloud_drift(pic_clock as f32, WIND_PRESET_MULT[wind_preset]);
                 let gl = unsafe { get_internal_gl() }.quad_gl;
                 gl.push_model_matrix(Mat4::from_translation(voxel::cloud_offset(cam.position, drift)));
                 block_clouds[set_night as usize].get_or_init(|| StaticMesh::new(&voxel::clouds(set_night))).draw();
@@ -17579,7 +17580,7 @@ async fn main() {
                 m.set_uniform("RtBounds", Vec4::new(rb[0], rb[1], rb[2], rb[3]));
                 m.set_uniform("RtYRange", Vec2::new(ry[0], ry[1]));
             }
-            m.set_uniform("RtCfg", Vec4::new(set_rt as f32, tag, if set_night { 1.0 } else { 0.0 }, sky_clock));
+            m.set_uniform("RtCfg", Vec4::new(set_rt as f32, tag, if set_night { 1.0 } else { 0.0 }, pic_clock as f32));
             m.set_uniform("DronePos", drone.pos);
             m.set_uniform("BoomAt", boom_at);
             m.set_uniform("BoomCol", boom_col);
@@ -17682,7 +17683,7 @@ async fn main() {
             gl_use_material(m);
         }
         relief.draw_near_first(cam.position, sees);
-        let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: get_time() as f32 };
+        let light = places::Light { haze, fog: fog_range, sun: cur_pal.sun, sun_col: Vec3::from(cur_pal.sun_col), night: set_night, time: pic_clock as f32 };
         look::set_quality(set_gfx);
         place_field.draw(cam.position, vdist_mult, &light, &lit, depth_mat.as_ref(), sees);
         block_field.update(&blocks.atlas, cam.position, cur_pal.sun, vdist_mult);
@@ -17733,7 +17734,7 @@ async fn main() {
                 if o.broken() {
                     moving.push((oi, o.fallen_model()));
                 } else if o.flash > 0.0 {
-                    moving.push((oi, nature::shaken(o, get_time() as f32)));
+                    moving.push((oi, nature::shaken(o, pic_clock as f32)));
                 } else {
                     plants.pick(oi, o, dist_sq.sqrt() / vdist_mult, &mut pick);
                 }
@@ -17777,7 +17778,7 @@ async fn main() {
             if !frustum.sees(f.p + Vec3::Y * 2.0, 5.0) {
                 continue;
             }
-            draw_furniture(f, get_time() as f32);
+            draw_furniture(f, pic_clock as f32);
         }
         // vegetation (issue #184): shadows on the ground first, then trees,
         // bushes and the grass around the camera
@@ -17846,11 +17847,11 @@ async fn main() {
             }
             fm.set_uniform(
                 "RtCfg",
-                Vec4::new(set_rt as f32, 0.0, if set_night { 1.0 } else { 0.0 }, get_time() as f32),
+                Vec4::new(set_rt as f32, 0.0, if set_night { 1.0 } else { 0.0 }, pic_clock as f32),
             );
             let reach = |far: f32| {
                 let wind = WIND_PRESET_MULT[wind_preset].clamp(0.4, 2.4);
-                fm.set_uniform("FolCfg", Vec4::new((get_time() % 3600.0) as f32, wind, far, sss));
+                fm.set_uniform("FolCfg", Vec4::new((pic_clock % 3600.0) as f32, wind, far, sss));
             };
             wash.bend(fm, set_foliage > 0);
             gl_use_material(fm);
@@ -17900,7 +17901,7 @@ async fn main() {
         // harder as the WIND preset rises
         {
             let ws = WIND_MS * WIND_PRESET_MULT[wind_preset];
-            let t = get_time() as f32;
+            let t = pic_clock as f32;
             let socks = sock_spots.get_or_insert_with(|| {
                 let spots = windsock_spots(&gates, &terrain).into_iter().enumerate();
                 spots.filter(|&(_, p)| !scatter_blocked(p, 0.3, &landmarks, &structs)).collect()
@@ -17924,7 +17925,7 @@ async fn main() {
                 flocks = build_flocks(&gates, cur_pal.kind, |x, z| terrain.height(x, z).max(0.0));
                 flock_key = key;
             }
-            let t = get_time() as f32;
+            let t = pic_clock as f32;
             let dt = get_frame_time().min(0.05);
             for (k, f) in flocks.iter_mut().enumerate() {
                 if !paused && !photo {
@@ -17956,7 +17957,7 @@ async fn main() {
         // crash marks (issue #45): two stacked flat boxes on the slope, a
         // wide soft rim and a darker core, fading out over 30 s
         {
-            let now = get_time() as f32;
+            let now = pic_clock as f32;
             for d in &decals {
                 let a = d.alpha(now) * d.seen_from(cam.position);
                 if a <= 0.0 || !frustum.sees(d.p, d.size) {
@@ -18073,7 +18074,7 @@ async fn main() {
             m.set_uniform(
                 "WatCfg",
                 Vec4::new(
-                    (get_time() % 3600.0) as f32,
+                    (pic_clock % 3600.0) as f32,
                     set_water as f32,
                     // (2 and 3: sheltered water, no surf at its edge)
                     if set_night { 1.0 } else { 0.0 } + if matches!(cur_pal.world.as_str(), places::RANCH | places::DOCK) { 2.0 } else { 0.0 },
@@ -18269,7 +18270,7 @@ async fn main() {
         }
         // Kamikaze moving ground targets (cars, SUVs, vans, trucks, buses)
         if mp_client.is_some() && mp_mode == 2 {
-            let now_t = get_time() as f32;
+            let now_t = pic_clock as f32;
             for t in &kami_targets {
                 draw_kamikaze_target(t, now_t);
             }
@@ -18396,7 +18397,7 @@ async fn main() {
             let fwd = (cam.target - cam.position).normalize_or_zero();
             let k = shaft_strength(&cur_pal.world, set_night, cur_pal.sun, fwd) * post_k;
             if k > 0.01 {
-                let sh = build_shafts(&obstacles, &cur_pal, cam.position, fwd, cur_pal.sun, cur_pal.sun_col, k, get_time() as f32);
+                let sh = build_shafts(&obstacles, &cur_pal, cam.position, fwd, cur_pal.sun, cur_pal.sun_col, k, pic_clock as f32);
                 if !sh.indices.is_empty() {
                     gl_use_material(m);
                     draw_mesh(&sh);
@@ -18506,7 +18507,7 @@ async fn main() {
             if let Some((rt, w, h)) = scene_rt.as_ref() {
                 let (w, h) = (*w, *h);
                 let scene_id = rt.texture.raw_miniquad_id();
-                let gt = get_time() as f32;
+                let gt = pic_clock as f32;
                 let sig_origin = spawn::pilot(&terrain).0;
                 let dist = (drone.pos - sig_origin).length();
                 let flick = 0.5 + 0.5 * (gt * 2.7).sin() * (gt * 7.3).sin();
@@ -18758,7 +18759,7 @@ async fn main() {
                     ]);
                 }
                 wx.truncate(wxn);
-                let gt = get_time() as f32;
+                let gt = pic_clock as f32;
                 for p in wx.iter_mut() {
                     if rain {
                         // streaks fall fast with a slight wind slant
@@ -18831,7 +18832,7 @@ async fn main() {
         // airspeed is high enough to read as motion ----
         if !menu && replay.is_none() && drone.vel.length() > 14.0 {
             let sp = ((drone.vel.length() - 14.0) / 10.0).clamp(0.0, 1.0);
-            let gt = get_time() as f32;
+            let gt = pic_clock as f32;
             let (cx, cy) = (screen_width() / 2.0, screen_height() / 2.0);
             for k in 0..20 {
                 let a = k as f32 * 2.39996 + gt * 0.7;
