@@ -912,6 +912,24 @@ impl NetClient {
         Self::new(Line::Solo(crate::local::Local::mini(at, bots, level, random())), "OFFLINE".into(), MINI, name, craft)
     }
 
+    /// Every time the same.
+    #[cfg(test)]
+    pub fn solo_seed(at: &'static crate::minigames::rules::arena::Arena, bots: usize, level: u8, seed: u64) -> NetClient {
+        Self::new(Line::Solo(crate::local::Local::mini(at, bots, level, seed)), "OFFLINE".into(), MINI, "ME", [5; 11])
+    }
+
+    /// Another game on the server that is in this program.
+    #[cfg(test)]
+    pub fn beside(&self, name: &str) -> NetClient {
+        Self::new(Line::Solo(self.server_here().beside()), "OFFLINE".into(), self.mode, name, self.craft)
+    }
+
+    #[cfg(test)]
+    pub fn server_here(&self) -> &crate::local::Local {
+        let Some(Line::Solo(l)) = &self.link else { panic!("no server here") };
+        l
+    }
+
     /// It can be paused, and nobody else is there.
     pub fn is_solo(&self) -> bool {
         matches!(self.link, Some(Line::Solo(_)))

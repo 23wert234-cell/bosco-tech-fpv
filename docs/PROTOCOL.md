@@ -127,8 +127,8 @@ version understands the answer.
    server and other clients drop states of another epoch. The first one tells
    the server that this pilot is ready.
 3. A MAP with a new epoch: load that map. Maps only change by vote.
-   In racing, freestyle and kamikaze the votes are counted again when a pilot
-   leaves or is given up after a silence, as in the mini games: the others may
+   In every mode the votes are counted again when a pilot leaves or is given up
+   after a silence, also in the middle of a Dogfight round: the others may
    be a majority now. A pilot who comes back over a new connection has not left.
 
 There is one room per mode, and all its pilots are on the same map.
@@ -226,7 +226,10 @@ inside of BOT, up to 30 states a second each. The server picks a player who said
 it can (HELLO), has loaded the map and has the best ping, and keeps it. If the
 host leaves, or says nothing about the bots for 1.5 s, another one is picked and
 goes on from the last pose with the same `jump`; health, kills and the round are
-the server's and are not touched. If nobody can fly them, they leave.
+the server's and are not touched. If nobody can fly them, they leave. In DRONE
+BALL the new host may count the touches of a bot from 1 again, or go on from the
+last one in BALL, which older servers need. A new host that never saw where a
+bot is may begin with it at a starting place (`ON_PAD`), once.
 
 What a bot does is judged by the rules above, with limits of its own: rate and
 heat of the guns, range, place of the shooter, place of the victim,

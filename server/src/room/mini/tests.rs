@@ -347,6 +347,46 @@ fn teams_stay_even() {
     assert_eq!(tallies(&c[0].got()).iter().filter(|t| t.side == 0).count(), 2, "and everybody knows");
 }
 
+/// Another game that flies the bots counts their touches from 1 again. The
+/// last number of the one before must neither refuse nor confirm them.
+#[test]
+fn touches_of_bots_count_anew_for_another_game() {
+    let mut s = Sim::new(MINI);
+    s.w = World::new(1).with_bots(4, 1).on_game(BALL);
+    let enter = |s: &mut Sim, key: u64| {
+        let out = Arc::new(Out::default());
+        let id = s.w.join(MINI, key, "ACE", [5; 11], CAN_HOST, [0; 2], out.clone(), s.now).unwrap();
+        Client { id, out }
+    };
+    let (a, b) = (enter(&mut s, 1), enter(&mut s, 2));
+    let hit = |s: &mut Sim, host: &Client, n: u8| {
+        let id = *s.room().players.iter().find(|p| p.1.bot.is_some()).unwrap().0;
+        let pos = add(ball(s).pos, AHEAD, -ball::R - 0.3);
+        let pose = State { t: s.now, epoch: s.room().epoch, pos, flags: F_ARMED, rot: [0.0, 0.0, 0.0, 1.0], ..Default::default() };
+        s.send(host, C2S::Bot(id, Box::new(C2S::State(pose))));
+        let t = Touch { n, t: s.now, pos, vel: [0.0; 3], ball: ball(s).pos };
+        s.send(host, C2S::Bot(id, Box::new(C2S::Touch(t))));
+        id
+    };
+    let ack = |c: &Client, id: u16| c.got().iter().rev().find_map(|m| if let S2C::Ball(b) = m { Some(b.acks.iter().find(|a| a.0 == id).map(|a| a.1)) } else { None }).unwrap();
+    s.pose(&a, [40.0, 0.0, 0.0], F_ARMED);
+    s.pose(&b, [44.0, 0.0, 0.0], F_ARMED);
+    s.run(500);
+    assert_eq!(s.room().bots.host, a.id);
+    let id = hit(&mut s, &a, 1);
+    s.run(50);
+    assert_eq!(ack(&b, id), Some(1));
+    s.w.leave(MINI, a.id, &a.out, s.now);
+    s.pose(&b, [44.0, 0.0, 0.0], F_ARMED);
+    s.run(100);
+    assert_eq!((s.room().bots.host, ack(&b, id)), (b.id, None), "nothing of b is confirmed yet");
+    let was = len(ball(&s).vel);
+    assert_eq!(hit(&mut s, &b, 1), id);
+    s.run(50);
+    assert!(len(ball(&s).vel) > was + 1.0, "the first touch counts: {was} {:?}", ball(&s));
+    assert_eq!(ack(&b, id), Some(1));
+}
+
 #[test]
 fn a_ball_nobody_can_reach_goes_back() {
     let mut s = sim(BALL);
