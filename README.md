@@ -1878,6 +1878,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 
 ## Round 65: rain in Paris and Fjordland (#84)
 
+(The new Fjordland, Stormfjord, is damp but dry; the arena WindyMeadow kept the rain.)
+
 - Rain falls in Paris and Fjordland, picked through the #35 weather hook (`rain_world`), so per-world selection stays in one place.
 - Screen-space streaks: 320 slanted streaks falling at 900–1600 px/s.
 - Wet ground: the ground tint is 20 % darker in rainy worlds (`RAIN_WET`).
@@ -2026,7 +2028,8 @@ only, so the gates, built at flat-world height, sat up to 40 m inside the
 island and the course could not be flown. `island_dome(world, x, z)` is now
 shared by the terrain and the race setup, which raises each gate by the
 dome height under it. The demo now clears all 19 Fjordland gates.
-Shot: docs/fjordland_gates_229.jpg. Tests: `fjordgates229_tests`.
+(Dome, picture and test went with the old map; see Stormfjord in
+docs/PLACES.md.)
 
 Seed-4 matrix summary (22 worlds x VTX presets 0-4 x day/night, frame 300):
 no black or white frames, no NaN geometry, no panics besides the expected
@@ -2044,7 +2047,7 @@ WinterMood, Rudersdorf and Fjordland now have the same treatment: the
 the "after" build is current main, and both states of a pair share one
 camera pose so the diff is honest.
 
-(Rudersdorf's pair went with the old map.)
+(The pairs of Rudersdorf and Fjordland went with the old maps.)
 
 WinterMood and Rudersdorf ship top-pose pairs only: the low chase pose
 renders at ~5 min/frame under llvmpipe on those two worlds (foliage SSS

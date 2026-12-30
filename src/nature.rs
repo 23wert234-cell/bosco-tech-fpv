@@ -2373,7 +2373,7 @@ mod tests {
     #[test]
     fn trees_fill_their_collision_shape_and_lods_get_cheaper() {
         let t = flat();
-        for w in ["Fjordland", crate::places::FROST, crate::minigames::arena::DUNES] {
+        for w in [crate::minigames::arena::HEATH, crate::places::FROST, crate::minigames::arena::DUNES] {
             let pal = palette_for(w);
             for sp in [Species::Broadleaf, Species::Pine, Species::Palm, Species::DeadTree] {
                 for (x, z) in [(10.0, 20.0), (-55.0, 31.0), (140.0, -90.0)] {

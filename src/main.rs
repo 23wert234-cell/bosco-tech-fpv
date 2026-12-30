@@ -669,7 +669,7 @@ fn palette_for(world: &str) -> Palette {
         // limestone ground, bright quarry faces
         minigames::arena::YARD => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
         // cold sea air, wet dark rock, deep green grass
-        minigames::arena::HEATH | places::FJORD => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
+        minigames::arena::HEATH => ([0.42, 0.58, 0.76], [0.40, 0.58, 0.36], [0.44, 0.46, 0.48]),
         minigames::arena::BOWL => ([0.34, 0.56, 0.82], [0.54, 0.68, 0.42], [0.66, 0.68, 0.70]),
         voxel::WORLD => ([0.30, 0.56, 0.95], [0.40, 0.62, 0.28], [0.52, 0.52, 0.54]),
         // dusty quarry floor
@@ -1495,7 +1495,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
             // same 96 m cliff step; cities get a low haze rim, deserts smooth
             // dunes, alpine/fjord worlds tall spires, stadium a smooth bowl
             let (wb, wv, pb, sp) = match pal.world.as_str() {
-                minigames::arena::HEATH | places::FJORD => (150.0, 60.0, 40.0, 0.9),
+                minigames::arena::HEATH => (150.0, 60.0, 40.0, 0.9),
                 minigames::arena::BOWL => (120.0, 8.0, 24.0, 0.08),
                 minigames::arena::DUNES => (42.0, 12.0, 46.0, 0.12),
                 minigames::arena::YARD => (110.0, 30.0, 70.0, 0.9),
@@ -7266,8 +7266,8 @@ fn obstacle_profile(kind: WorldKind) -> ObstacleProfile {
 /// (its ground point) with footprint radius `r` would sit inside a
 /// landmark or a freestyle structure. A box blocks the spot when the
 /// footprints overlap and the ground there is below the box top, so water
-/// slabs, ponds and buildings all reject it, while the Fjordland sea
-/// slab, which lies under the island, doesn't.
+/// slabs, ponds and buildings all reject it, while a sea
+/// slab that lies under an island, doesn't.
 fn scatter_blocked(p: Vec3, r: f32, landmarks: &[Landmark], structs: &[Prop]) -> bool {
     if minigames::arena::taken(p, r) {
         return true;
@@ -9607,7 +9607,7 @@ fn build_outer_world_lods(
         if x >= core_x0 && x <= core_x1 && z >= core_z0 && z <= core_z1 {
             return true;
         }
-        if matches!(pal.world.as_str(), minigames::arena::HEATH | places::FJORD) && y < -8.0 {
+        if pal.world == minigames::arena::HEATH && y < -8.0 {
             return true;
         }
         water.iter().any(|w| (x - w.x).abs() <= w.hx + 8.0 && (z - w.z).abs() <= w.hz + 8.0)
@@ -21153,7 +21153,7 @@ mod collision_tests {
 
     #[test]
     fn every_world_scatters_its_own_species_off_the_race_line() {
-        for w in ["Fjordland", minigames::arena::DUNES, minigames::arena::LEA] {
+        for w in [minigames::arena::HEATH, minigames::arena::DUNES, minigames::arena::LEA] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -21201,7 +21201,7 @@ mod collision_tests {
 
     #[test]
     fn freestyle_worlds_get_structures_with_gaps() {
-        for w in [minigames::arena::LEA, "Fjordland"] {
+        for w in [minigames::arena::LEA, minigames::arena::HEATH] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -22596,7 +22596,7 @@ mod photo97_ceiling_tests {
         assert!(scatter_blocked(Vec3::new(100.0, 0.0, 0.0), 1.0, &lm, &st), "inside the hall");
         assert!(scatter_blocked(Vec3::new(-101.0, 0.0, 1.0), 1.0, &lm, &st), "inside a structure");
         assert!(!scatter_blocked(Vec3::new(50.0, 0.0, 0.0), 1.0, &lm, &st), "open ground");
-        // a sea slab far below the ground (Fjordland) doesn't block the island
+        // a sea slab far below the ground doesn't block the island
         let sea: Landmark = (Vec3::new(0.0, -9.9, 0.0), Vec3::new(19000.0, 0.4, 19000.0), WHITE);
         assert!(!scatter_blocked(Vec3::new(10.0, 2.0, 10.0), 1.0, &[sea], &[]));
         assert!(scatter_blocked(Vec3::new(10.0, -12.0, 10.0), 1.0, &[sea], &[]), "flooded pit");
@@ -22861,7 +22861,7 @@ mod banners114_tests {
 
     #[test]
     fn sun_shafts_only_in_daylight_toward_the_sun() {
-        let pal = palette_for("Fjordland");
+        let pal = palette_for(minigames::arena::HEATH);
         let sun = pal.sun;
         assert!(sun.y < 0.7, "its sun counts as low");
         assert!(shaft_strength(minigames::arena::HEATH, false, sun, sun) > 0.99);
@@ -22943,8 +22943,8 @@ mod trees215_tests {
         // the age scale spans sapling to overgrown and radii follow it
         assert_eq!(age_scale(0.05), 0.5);
         assert_eq!(age_scale(0.95), 1.3);
-        let mut pal = palette_for("Fjordland");
-        pal.seed = course_seed("Fjordland", "x");
+        let mut pal = palette_for(minigames::arena::HEATH);
+        pal.seed = course_seed(minigames::arena::HEATH, "x");
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         let obs = build_obstacles(pal.seed, &pal, &terr, &[], &[]);
         let pines: Vec<&Obstacle> = obs.iter().filter(|o| o.sp == Species::Pine).collect();
@@ -22952,7 +22952,7 @@ mod trees215_tests {
         let big = pines.iter().filter(|o| o.r > 2.3).count();
         assert!(small > 5 && big > 5, "mixed ages: {small} small, {big} big");
         // no world is a monoculture, and snags stay sparse
-        for (w, k) in [("Fjordland", WorldKind::Alpine), (places::PARIS, WorldKind::City), (minigames::arena::DUNES, WorldKind::Desert), (minigames::arena::YARD, WorldKind::Industrial)] {
+        for (w, k) in [(minigames::arena::HEATH, WorldKind::Alpine), (places::PARIS, WorldKind::City), (minigames::arena::DUNES, WorldKind::Desert), (minigames::arena::YARD, WorldKind::Industrial)] {
             let sp = obstacle_profile(k).tree_sp;
             let first = sp[0];
             assert!(sp.iter().any(|s| *s != first), "{w} monoculture");
@@ -22963,7 +22963,7 @@ mod trees215_tests {
 
     #[test]
     fn tree_shapes_vary_and_stay_inside_the_collision_height() {
-        let pal = palette_for("Fjordland");
+        let pal = palette_for(minigames::arena::HEATH);
         for sp in [Species::Broadleaf, Species::Pine, Species::Palm, Species::DeadTree] {
             let mut shapes = std::collections::HashSet::new();
             for i in 0..40 {
@@ -23108,7 +23108,7 @@ mod yard217_tests {
     #[test]
     fn the_yard_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for(minigames::arena::YARD);
-        for w in [minigames::arena::LEA, "Fjordland"] {
+        for w in [minigames::arena::LEA, minigames::arena::HEATH] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "the yard shares a palette with {w}");
         }
@@ -24231,7 +24231,7 @@ mod landmark_sets217_tests {
         let names = [
             minigames::arena::YARD,
             minigames::arena::LEA,
-            "Fjordland",
+            minigames::arena::HEATH,
         ];
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         let sig_of = |lm: &[Landmark]| -> Vec<[i32; 11]> {
