@@ -157,17 +157,18 @@ pub fn nearest(sc: &Scene, class: usize, at: Vec2, yaw: f32) -> Option<Start> {
     Some(Start { at: found, yaw, pilot: beside(sc, found, yaw) })
 }
 
-/// A place for the pilot: as at the pad, or wherever there is one close by.
+/// A place for the pilot: as at the pad, or closer by. Never behind the start,
+/// from where the chase camera looks.
 fn beside(sc: &Scene, at: Vec3, yaw: f32) -> Vec3 {
     let turn = Quat::from_rotation_y(yaw);
     let usual = vec3(6.5, 0.0, -5.5);
-    [usual, vec3(-6.5, 0.0, -5.5), vec3(6.5, 0.0, 3.0), vec3(-6.5, 0.0, 3.0), vec3(3.0, 0.0, 3.0), vec3(-3.0, 0.0, 3.0), vec3(1.5, 0.0, 1.5)]
+    [usual, vec3(-6.5, 0.0, -5.5), vec3(4.0, 0.0, -3.5), vec3(-4.0, 0.0, -3.5), vec3(3.0, 0.0, -2.0), vec3(-3.0, 0.0, -2.0), vec3(2.0, 0.0, -1.0), vec3(-2.0, 0.0, -1.0)]
         .into_iter()
         .find_map(|o| {
             let q = at + turn * o;
             stand(sc, q.x, q.z, 0.4).filter(|p| (p.y - at.y).abs() < 3.0)
         })
-        .unwrap_or(at + turn * vec3(1.0, 0.0, 1.0))
+        .unwrap_or(at + turn * vec3(2.0, 0.0, -1.0))
 }
 
 // ---- the map from above ----
@@ -298,10 +299,6 @@ impl Pick {
         self.moving = false;
         self.pad = false;
         self.spot = nearest(sc, class, self.aim, self.yaw);
-    }
-
-    pub fn at_pad(&self) -> bool {
-        self.pad || self.spot.is_none()
     }
 
     /// What is chosen now, for `keep`.
@@ -687,6 +684,9 @@ mod tests {
         // a tree that is gone is in nobody's way
         land.3[0].hp = 0.0;
         assert_eq!(at(&land, 0.0, 60.0), vec3(0.0, 0.0, 60.0));
+        // the pilot stands beside it, not in the picture of the chase camera
+        let roof = nearest(&land.scene(), 5, vec2(50.0, 0.0), 0.0).unwrap();
+        assert!(roof.pilot.z < roof.at.z && (roof.pilot.y - roof.at.y).abs() < 0.1, "{roof:?}");
         // a slope is no place to stand
         land.0.h = (0..9).map(|i| (i % 3) as f32 * 200.0).collect();
         land.1.clear();

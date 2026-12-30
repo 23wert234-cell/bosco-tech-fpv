@@ -18307,7 +18307,9 @@ async fn main() {
                 draw_mesh(&sky_dome);
                 draw_mesh(&build_sun(cam.position, &cur_pal));
             }
-            if voxel::active() {
+            if voxel::active() && picker.is_some() {
+                // (its clouds would lie over the map)
+            } else if voxel::active() {
                 let drift = cloud_drift(sky_clock, WIND_PRESET_MULT[wind_preset]);
                 let gl = unsafe { get_internal_gl() }.quad_gl;
                 gl.push_model_matrix(Mat4::from_translation(voxel::cloud_offset(cam.position, drift)));
