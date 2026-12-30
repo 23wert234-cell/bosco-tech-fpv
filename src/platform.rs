@@ -6,7 +6,7 @@
 //! `use crate::platform::std;`, so the game's code stays the same everywhere:
 //!   files        read from the downloaded assets; what the game writes
 //!                (options, records, ghosts) goes to localStorage
-//!   environment  `TRYP_...` hooks come from the page address, `?TRYP_X=1`
+//!   environment  `BOSCO_...` hooks come from the page address, `?BOSCO_X=1`
 //!   threads      scoped ones run at once, there are no others
 use macroquad::prelude::*;
 use ::std::cell::RefCell;

@@ -55,7 +55,7 @@ pub struct Mesh {
     pub texture: Option<Texture2D>,
 }
 
-// Per-frame draw-workload counters for the TRYP_STATS dev hook (issue #217):
+// Per-frame draw-workload counters for the BOSCO_STATS dev hook (issue #217):
 // draw_mesh is the single funnel every 3D mesh passes through after frustum
 // culling, so counting here gives a deterministic structural proxy for frame
 // cost that does not depend on wall-clock noise under llvmpipe.

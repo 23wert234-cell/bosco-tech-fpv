@@ -5,7 +5,7 @@ use super::*;
 
 pub(crate) struct World {
     /// like the game's: "FrostDam/HighWire"
-    key: String,
+    pub(crate) key: String,
     pub(crate) gates: Vec<Gate>,
     pub(crate) terr: Terrain,
     pub(crate) lm: Vec<Landmark>,
@@ -58,7 +58,7 @@ fn courses() -> Vec<(String, String)> {
 
 pub(crate) struct Sim {
     pub(crate) d: Drone,
-    time: f32,
+    pub(crate) time: f32,
     was_wet: bool,
     pub(crate) block_from: Vec3,
     /// where it was a frame before it was put somewhere else, and in water
@@ -76,7 +76,7 @@ impl Sim {
     }
 
     /// The countdown.
-    fn wait(&mut self, w: &mut World) {
+    pub(crate) fn wait(&mut self, w: &mut World) {
         for _ in 0..10 {
             self.frame(w, 1.0 / 60.0, [0.0; 4], 1.0, [1.0; 3]);
         }
@@ -139,7 +139,7 @@ impl Sim {
 }
 
 /// The game's demo pilot for the quads.
-fn demo(d: &mut Drone, key: &str, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32; 4] {
+pub(crate) fn demo(d: &mut Drone, key: &str, gates: &[Gate], terr: &Terrain, last_pitch: f32) -> [f32; 4] {
     d.acro = false;
     d.mot.airmode = true;
     if is_wing(d.class) {
@@ -169,16 +169,22 @@ const MOST_WORK: u64 = 150_000;
 /// The demo pilot flies through all gates: seconds from the start, how often
 /// it hit something and the gate it got to.
 fn lap(w: &mut World) -> (f32, usize, usize) {
-    lap_of(0, w)
+    lap_of(0, w, false)
 }
 
-fn lap_of(class: usize, w: &mut World) -> (f32, usize, usize) {
+thread_local!(static LEFT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) });
+
+/// `swap`: with a fresh pack when the first one is nearly empty.
+fn lap_of(class: usize, w: &mut World, swap: bool) -> (f32, usize, usize) {
     let mut s = Sim::new(class, w);
     s.wait(w);
     let (mut pitch, mut hits, mut stuck, mut work) = (0.0, Vec::new(), (0, 0.0), 0);
     while s.d.next < w.gates.len() && !s.d.finished && s.time < 400.0 && s.time - stuck.1 < 30.0 {
         let st = demo(&mut s.d, &w.key, &w.gates, &w.terr, pitch);
         pitch = st[0];
+        if swap && s.d.soc < 0.12 {
+            s.d.soc = 1.0;
+        }
         let was = s.d.crash_t;
         places::work::take();
         s.frame(w, 1.0 / 60.0, st, 0.0, [1.0; 3]);
@@ -193,6 +199,7 @@ fn lap_of(class: usize, w: &mut World) -> (f32, usize, usize) {
     if !hits.is_empty() || s.d.next < w.gates.len() && !s.d.finished {
         println!("  before gate, at: {hits:?}, stopped before {} at {:.0}", s.d.next, s.d.pos);
     }
+    LEFT.set(s.d.soc);
     println!("  work of a frame at most {work}");
     assert!(work < MOST_WORK || is_wing(class), "{}: {work}", w.key);
     (s.time, hits.len(), s.d.next)
@@ -606,7 +613,7 @@ fn new_sizes_fly_courses_on_autopilot() {
         let mut w = load(places::QUARRY, Some(course));
         for c in WING_END..DRONE_SPECS.len() {
             w.gates = places::course(places::QUARRY, course).unwrap();
-            let (time, hits, next) = lap_of(c, &mut w);
+            let (time, hits, next) = lap_of(c, &mut w, false);
             println!("T class {c} {course}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
             assert!(next == w.gates.len() && hits <= most && time < 180.0, "class {c} on {course}: {time:.1} s, {hits} hits, {next} of {} gates", w.gates.len());
         }
@@ -1001,6 +1008,34 @@ fn make_courses() {
     assert_eq!(bad, 0);
     std::fs::write(file, out + "]\n").unwrap();
     std::fs::write(format!("target/{world}_times.json"), format!("{{{}}}", times.join(", "))).unwrap();
+    places::leave();
+}
+
+/// How long the demo pilot takes for the races: `race_laps` in data/worlds.json,
+/// to half a second. `cargo test --release demo_laps -- --ignored --nocapture`,
+/// LAPS=<world> only for that one.
+#[test]
+#[ignore = "a table"]
+fn demo_laps() {
+    let only = std::env::var("LAPS").ok();
+    let all: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
+    for e in all.iter().filter(|e| only.as_ref().is_none_or(|o| *o == e.world)) {
+        for c in &e.races {
+            let mut w = load(&e.world, Some(c));
+            let way: f32 = w.gates.windows(2).map(|g| g[0].c.distance(g[1].c)).sum();
+            let (mut time, mut hits, mut next) = lap(&mut w);
+            let left = LEFT.get();
+            // the whoop's pack doesn't last for the longest ones at the demo
+            // pilot's pace
+            let swap = next < w.gates.len();
+            if swap {
+                w = load(&e.world, Some(c));
+                (time, hits, next) = lap_of(0, &mut w, true);
+            }
+            println!("L {}/{c}: {time:.1} s, {hits} hits, {next} of {} gates, {way:.0} m, pack {left:.2}{}", e.world, w.gates.len(), if swap { ", then a fresh one" } else { "" });
+        }
+    }
+    voxel::leave();
     places::leave();
 }
 

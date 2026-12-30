@@ -1,5 +1,5 @@
 //! Studio pictures of every aircraft, rendered without a menu or a map:
-//! `TRYP_RENDER_DRONES=<dir>` writes one JPEG per class, an overview and a
+//! `BOSCO_RENDER_DRONES=<dir>` writes one JPEG per class, an overview and a
 //! sheet of frame styles and colours, then the game exits
 //! (`tools/render_drones.sh`).
 #![allow(unsafe_op_in_unsafe_fn)]

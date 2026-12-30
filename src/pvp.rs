@@ -322,7 +322,7 @@ impl Pvp {
             hurt: Vec::new(),
             aim: Vec3::ZERO,
             spawn: None,
-            is_demo: std::env::var_os("TRYP_DEMO").is_some(),
+            is_demo: crate::hook::var_os("BOSCO_DEMO").is_some(),
             way: 1.0,
             shot_snd: Vec::new(),
             hit_snd: None,
@@ -385,7 +385,7 @@ impl Pvp {
         let first = if start { mp.seat() } else { (self.seed >> 8) % 1000 + (get_time() * 10.0) as u32 };
         settle(d, sc, first, (!start).then_some(&others[..]));
         // dev hook: always the same place
-        if let Some(at) = env_vec3(&std::env::var("TRYP_AT").unwrap_or_default()) {
+        if let Some(at) = env_vec3(&crate::hook::var("BOSCO_AT").unwrap_or_default()) {
             (d.pos, d.wing.prev) = (at, at);
         }
         eprintln!("mp: starting place {:.0} (pad {:.0})", d.pos, active_pad().0);
@@ -394,7 +394,7 @@ impl Pvp {
         self.hurt.clear();
     }
 
-    /// Dev hook TRYP_DEMO: circles above the starting place, turns to the
+    /// Dev hook BOSCO_DEMO: circles above the starting place, turns to the
     /// nearest pilot and shoots. True while the trigger is held.
     pub fn demo(&self, d: &mut Drone, mp: &NetClient, tilt: usize, dt: f32) -> bool {
         let Some(home) = self.spawn.filter(|_| self.is_demo && d.crash_t <= 0.0) else { return false };

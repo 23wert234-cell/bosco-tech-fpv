@@ -267,7 +267,7 @@ CLASSES = {
                    batt=[(29, 24, 52), (31, 28, 58), (34, 32, 64), (37, 37, 70)], lead=74),
     "freestyle5": dict(s=0.92, mah=1300, kind="open", motor=(28.5, 18, 8, 12), arm=(14, 5), chord=1.0,
                        ends=[(-68, 62), (-86, 40), (-66, 60), (-68, 62)], batt=STD_BATT, lead=80),
-    "tryp5": dict(s=1.00, mah=1500, kind="open", armour=True, motor=(30, 19, 6, 12), arm=(17, 5.4), chord=1.06,
+    "classic5": dict(s=1.00, mah=1500, kind="open", armour=True, motor=(30, 19, 6, 12), arm=(17, 5.4), chord=1.06,
                   ends=[(-70, 64), (-88, 42), (-68, 62), (-70, 64)],
                   batt=[(35, 30, 60), (38, 35, 68), (41, 40, 74), (44, 45, 79)], lead=80),
     "longrange7": dict(s=1.35, mah=3300, kind="open", gps=True, legs=True, motor=(25, 15.5, 10, 12), arm=(11.5, 4.4), chord=0.8,

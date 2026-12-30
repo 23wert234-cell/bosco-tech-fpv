@@ -202,7 +202,7 @@ pub fn hint(p: &net::Profile) -> &'static str {
 
 impl MiniGames {
     pub async fn new() -> MiniGames {
-        let demo = std::env::var_os("TRYP_DEMO").is_some();
+        let demo = crate::hook::var_os("BOSCO_DEMO").is_some();
         MiniGames { stage: Stage { snd: sound::Sounds::load().await, ..Self::silent().stage }, demo, ..Self::silent() }
     }
 
@@ -328,7 +328,7 @@ impl MiniGames {
         }
     }
 
-    /// Dev hook TRYP_DEMO: plays by itself, like a bot without a flight model.
+    /// Dev hook BOSCO_DEMO: plays by itself, like a bot without a flight model.
     pub fn demo(&mut self, d: &mut Drone, mp: &NetClient, tilt: usize, dt: f32) {
         let Some(site) = self.site.as_ref().filter(|_| self.demo && d.crash_t <= 0.0 && mp.mini_game().is_some()) else { return };
         d.on_pad = false;

@@ -82,7 +82,7 @@ What keeps loading short and small on Linux:
 - glibc has a memory pool per thread, and the threads that make a map live
   shortly: two pools for all of them (`few_pools`).
 
-`TRYP_LOAD=1` says where time and memory go, one line per phase (`src/phase.rs`).
+`BOSCO_LOAD=1` says where time and memory go, one line per phase (`src/phase.rs`).
 To measure, don't send the sound to ALSA's `null` device: it never waits, and
 the sound thread then takes a whole core.
 

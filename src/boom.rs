@@ -1027,8 +1027,8 @@ impl Fx {
         let mut fx = Fx::new();
         fx.rng ^= (macroquad::miniquad::date::now() * 1000.0) as u32 | 1;
         // dev hooks: they replace the choice from the menu
-        fx.forced = ["TRYP_BOOM", "TRYP_BOOM_SIZE", "TRYP_BOOM_PARTS"]
-            .map(|n| std::env::var(n).ok().and_then(|v| v.split(',').next()?.trim().parse().ok()));
+        fx.forced = ["BOSCO_BOOM", "BOSCO_BOOM_SIZE", "BOSCO_BOOM_PARTS"]
+            .map(|n| crate::hook::var(n).ok().and_then(|v| v.split(',').next()?.trim().parse().ok()));
         fx.gfx = Gfx::new();
         for k in 0..KINDS as u8 {
             fx.sounds.push(match k {

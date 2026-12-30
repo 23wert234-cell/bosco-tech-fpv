@@ -472,9 +472,10 @@ fn the_pilot_always_gets_away() {
                     }
                 } else {
                     // hands off: it may slide on a moment, then it lies still
-                    // (or falls on down a cliff)
+                    // (or falls on down a cliff; the walls of the quarry are
+                    // 200 m of steep slope, which takes a minute)
                     let mut still = 0;
-                    for _ in 0..3000 {
+                    for _ in 0..12000 {
                         s.frame(&mut w, DT, [0.0, 0.0, 0.0, 0.5], 1.0, [1.0; 3]);
                         still = if s.d.vel.length() < 0.2 && s.d.crash_t <= 0.0 { still + 1 } else { 0 };
                         if still > 100 || s.d.fined > 0 {
@@ -573,7 +574,7 @@ fn a_crash_on_purpose_never_pays() {
             let w = load(&e.world, Some(&c));
             let pad = active_pad().0;
             let way: f32 = w.gates.windows(2).map(|g| g[0].c.distance(g[1].c)).sum();
-            let bronze = e.challenge_targets.get(&c).copied().or((c == "SimpleLine").then_some(MEDAL_T[5])).map(|t| way / t);
+            let bronze = e.challenge_targets.get(&c).copied().map(|t| way / t);
             courses += 1;
             for i in 0..w.gates.len() {
                 let g = &w.gates[i];
@@ -622,9 +623,9 @@ fn medal_speeds() {
     let _g = TEST_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
     let ws: Vec<WorldEntry> = serde_json::from_str(WORLDS_JSON).unwrap();
     for w in &ws {
-        for c in course_list(w).into_iter().filter(|c| w.challenge_targets.contains_key(c) || c == "SimpleLine") {
+        for c in course_list(w).into_iter().filter(|c| w.challenge_targets.contains_key(c)) {
             let l: f32 = load(&w.world, Some(&c)).gates.windows(2).map(|g| g[0].c.distance(g[1].c)).sum();
-            let t: Vec<f32> = w.challenge_targets.get(&c).map_or(MEDAL_T.to_vec(), |t| vec![0.8 * t, 0.9 * t, *t]);
+            let t: Vec<f32> = w.challenge_targets.get(&c).map_or(Vec::new(), |t| vec![0.8 * t, 0.9 * t, *t]);
             println!("V {c}: {l:.0} m, {:.1?} m/s", t.iter().map(|t| l / t).collect::<Vec<_>>());
         }
     }

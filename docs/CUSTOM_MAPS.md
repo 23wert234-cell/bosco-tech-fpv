@@ -96,21 +96,21 @@ alone. `FUZZ=1000000 cargo test --release fuzz` reads a million broken files.
 
 800,000 triangles are what a full map may have to draw no slower than the
 campus. `cargo test --release full_maps -- --ignored` with `ED_FULL=<folder>`
-writes such maps, `TRYP_MAP=<file> bosco-tech-fpv --benchmark` measures one.
+writes such maps, `BOSCO_MAP=<file> bosco-tech-fpv --benchmark` measures one.
 
 ## Adding things
 
 - **An object**: a row in `src/editor/kit.rs` with a new number and its builder
   in `src/places/custom.rs`. A test checks every kind in its least, usual and
-  largest size. `TRYP_MAP=cards:<file.png>` renders the pictures of the
+  largest size. `BOSCO_MAP=cards:<file.png>` renders the pictures of the
   catalogue (`assets/look/catalogue.jpg`).
 - **A mode**: a row in `src/custom.rs`. RACE and FREESTYLE can be picked. The
   rows for DOGFIGHT and KAMIKAZE are there, and so are spawns, targets and a
   route in the file, but nothing offers them yet: bots find their way by data
   worked out for each map of the game.
 
-`TRYP_MAP=<file.bosco>` flies a map at once, with `TRYP_EDIT=1` it opens in the
-editor; `TRYP_MAP=create` opens the page of a new map.
+`BOSCO_MAP=<file.bosco>` flies a map at once, with `BOSCO_EDIT=1` it opens in the
+editor; `BOSCO_MAP=create` opens the page of a new map.
 
 ## Custom maps online: a proposal, not built
 

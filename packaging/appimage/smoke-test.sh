@@ -4,7 +4,7 @@
 set -eu
 APP="$(readlink -f "$1")"
 export BOSCO_SAVE_DIR="$(mktemp -d)" APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1
-export TRYP_NOVSYNC=1 TRYP_NOMENU=1 TRYP_AUTOSTART=1 TRYP_STATS=1
+export BOSCO_NOVSYNC=1 BOSCO_NOMENU=1 BOSCO_AUTOSTART=1 BOSCO_STATS=1
 LOG="$BOSCO_SAVE_DIR/log.txt"
 status=0
 timeout 120 xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX" "$APP" >"$LOG" 2>&1 || status=$?

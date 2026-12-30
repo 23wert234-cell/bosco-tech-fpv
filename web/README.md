@@ -158,7 +158,7 @@ such port, so there the game plays on the server of the page,
 - Settings, records and ghosts are in `localStorage` as `bosco:<file>`.
 
 `?debug` prints the game's messages to the console and fills
-`window.game_stats`. `TRYP_...` hooks work as URL parameters. `?ws_echo=<url>`
+`window.game_stats`. `BOSCO_...` hooks work as URL parameters. `?ws_echo=<url>`
 tests the socket against an echo server.
 
 ## Multiplayer

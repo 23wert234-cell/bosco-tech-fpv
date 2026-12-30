@@ -102,6 +102,22 @@
    "HighPasture": 124,
    "ShoreTower": 107,
    "YardLoop": 86
+  },
+  "race_laps": {
+   "CastleKeys": 135,
+   "FarShore": 106.5,
+   "HighTrail": 123.5,
+   "MeadowSprint": 103,
+   "RidgeAndShore": 138,
+   "TarnCircuit": 135
+  },
+  "race_fast": {
+   "CastleKeys": 29.0,
+   "FarShore": 23.4,
+   "HighTrail": 27.5,
+   "MeadowSprint": 23.1,
+   "RidgeAndShore": 23.7,
+   "TarnCircuit": 30.5
   }
  },
  {
@@ -158,6 +174,22 @@
    "SanctumKey": 64,
    "TombRaid": 79.5,
    "WellSpring": 85
+  },
+  "race_laps": {
+   "BazaarDash": 113,
+   "CaravanTrail": 119.5,
+   "CliffShadow": 137.5,
+   "LostValleyTour": 123,
+   "PharaohsMile": 114.5,
+   "ThreeTombs": 117.5
+  },
+  "race_fast": {
+   "BazaarDash": 25.0,
+   "CaravanTrail": 27.0,
+   "CliffShadow": 30.7,
+   "LostValleyTour": 28.5,
+   "PharaohsMile": 24.3,
+   "ThreeTombs": 26.3
   }
  },
  {
@@ -219,6 +251,22 @@
    "ChaletSlalom": 147.5,
    "ColdStart": 84.5,
    "MastCircle": 145
+  },
+  "race_laps": {
+   "AvalancheAlley": 128,
+   "CrestLine": 92.5,
+   "FrostbiteRun": 120,
+   "HighWire": 135.5,
+   "TimberlineTour": 123,
+   "WhiteoutMile": 127.5
+  },
+  "race_fast": {
+   "AvalancheAlley": 26.7,
+   "CrestLine": 19.9,
+   "FrostbiteRun": 24.2,
+   "HighWire": 27.0,
+   "TimberlineTour": 28.7,
+   "WhiteoutMile": 26.9
   }
  },
  {
@@ -255,7 +303,67 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "ArcadeRun": 83,
+   "BayCrossing": 101.5,
+   "BeachDash": 78.5,
+   "CliffLine": 122.5,
+   "CoastRoad": 102.5,
+   "FootbridgeDive": 131.5,
+   "FreightYard": 113.5,
+   "GrandTour": 140,
+   "GullyDrop": 105.5,
+   "HeadlandTour": 131,
+   "HilltopTour": 134.5,
+   "LastFerry": 107,
+   "LighthouseTurn": 72.5,
+   "MastAlley": 63.5,
+   "MoleRun": 72,
+   "OldTownLanes": 117,
+   "PalmSlalom": 91.5,
+   "PontoonLoop": 72,
+   "QuaysideSprint": 81,
+   "RoofSkimmer": 105.5,
+   "SlateSteps": 119.5,
+   "SouthShore": 82.5,
+   "StationLoop": 122,
+   "TerraceClimb": 100,
+   "TwinBridges": 141.5,
+   "ViaductWeave": 107.5,
+   "WallToWall": 98,
+   "WestValley": 147
+  },
+  "race_fast": {
+   "ArcadeRun": 18.3,
+   "BayCrossing": 22.6,
+   "BeachDash": 16.0,
+   "CliffLine": 28.1,
+   "CoastRoad": 23.5,
+   "FootbridgeDive": 27.8,
+   "FreightYard": 26.2,
+   "GrandTour": 33.6,
+   "GullyDrop": 20.0,
+   "HeadlandTour": 26.5,
+   "HilltopTour": 30.0,
+   "LastFerry": 25.1,
+   "LighthouseTurn": 16.1,
+   "MastAlley": 13.1,
+   "MoleRun": 15.2,
+   "OldTownLanes": 25.6,
+   "PalmSlalom": 17.6,
+   "PontoonLoop": 14.8,
+   "QuaysideSprint": 16.4,
+   "RoofSkimmer": 21.0,
+   "SlateSteps": 27.1,
+   "SouthShore": 16.9,
+   "StationLoop": 27.3,
+   "TerraceClimb": 22.8,
+   "TwinBridges": 31.3,
+   "ViaductWeave": 23.4,
+   "WallToWall": 21.3,
+   "WestValley": 30.7
+  }
  },
  {
   "world": "OldForge",
@@ -306,6 +414,22 @@
    "GasMainWeave": 45,
    "ApprenticeLap": 35,
    "NightWatch": 62
+  },
+  "race_laps": {
+   "BlastRound": 92.5,
+   "CinderMile": 89,
+   "HoistAndHammer": 90,
+   "RollingThunder": 91.5,
+   "SlagAndSparks": 110.5,
+   "TerraceTwist": 97
+  },
+  "race_fast": {
+   "BlastRound": 19.1,
+   "CinderMile": 21.2,
+   "HoistAndHammer": 20.9,
+   "RollingThunder": 18.2,
+   "SlagAndSparks": 24.1,
+   "TerraceTwist": 22.8
   }
  },
  {
@@ -320,7 +444,23 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "FloodlightChase": 100,
+   "GrandstandRun": 92,
+   "GymCircuit": 77.5,
+   "RoadAndRail": 85.5,
+   "TrackLap": 67,
+   "ValleyMile": 116
+  },
+  "race_fast": {
+   "FloodlightChase": 21.1,
+   "GrandstandRun": 16.8,
+   "GymCircuit": 16.7,
+   "RoadAndRail": 20.6,
+   "TrackLap": 12.6,
+   "ValleyMile": 27.6
+  }
  },
  {
   "world": "DryDock",
@@ -362,6 +502,18 @@
    "TugboatTwist": 53.5,
    "BowAndStern": 54,
    "CaissonHop": 48
+  },
+  "race_laps": {
+   "GraveyardShift": 112,
+   "OutToTheLight": 94,
+   "PlateShopTour": 97,
+   "SplitHull": 105.5
+  },
+  "race_fast": {
+   "GraveyardShift": 24.6,
+   "OutToTheLight": 18.0,
+   "PlateShopTour": 23.4,
+   "SplitHull": 23.9
   }
  },
  {
@@ -411,6 +563,18 @@
    "DayShift": 38,
    "BeltLine": 56.5,
    "NightWatchman": 66.5
+  },
+  "race_laps": {
+   "ClinkerExpress": 84.5,
+   "DustDevil": 96.5,
+   "HighFeed": 80.5,
+   "LimestoneLoop": 87
+  },
+  "race_fast": {
+   "ClinkerExpress": 18.0,
+   "DustDevil": 19.7,
+   "HighFeed": 16.5,
+   "LimestoneLoop": 21.0
   }
  },
  {
@@ -423,7 +587,19 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "PalosVerdes_CliffDive": 287.5,
+   "PalosVerdes_Fairways": 286.5,
+   "PalosVerdes_Hillside": 306,
+   "PalosVerdes_OceanSweep": 271
+  },
+  "race_fast": {
+   "PalosVerdes_CliffDive": 65.8,
+   "PalosVerdes_Fairways": 70.1,
+   "PalosVerdes_Hillside": 69.7,
+   "PalosVerdes_OceanSweep": 66.7
+  }
  },
  {
   "world": "RidgeShell",
@@ -472,6 +648,18 @@
    "GroundFloorTour": 80.5,
    "ServiceEntrance": 59,
    "InspectionRound": 83.5
+  },
+  "race_laps": {
+   "BridgeToNowhere": 103.5,
+   "HalfBuiltHustle": 73.5,
+   "RoughcastRally": 91,
+   "TopStorey": 113.5
+  },
+  "race_fast": {
+   "BridgeToNowhere": 23.4,
+   "HalfBuiltHustle": 15.5,
+   "RoughcastRally": 21.9,
+   "TopStorey": 27.9
   }
  },
  {
@@ -482,7 +670,15 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "Rudersdorf_KilnHalls": 95.5,
+   "Rudersdorf_QuarryDive": 222.5
+  },
+  "race_fast": {
+   "Rudersdorf_KilnHalls": 23.5,
+   "Rudersdorf_QuarryDive": 52.4
+  }
  },
  {
   "world": "KarstTown",
@@ -524,6 +720,18 @@
    "BackLaneBlues": 56.0,
    "GardenVisit": 97.0,
    "CloseOfMarket": 50.0
+  },
+  "race_laps": {
+   "LakeAndMoons": 115.5,
+   "LanternLane": 88,
+   "PagodaSpiral": 111,
+   "UnderTheArches": 102.5
+  },
+  "race_fast": {
+   "LakeAndMoons": 22.2,
+   "LanternLane": 18.3,
+   "PagodaSpiral": 21.6,
+   "UnderTheArches": 19.0
   }
  },
  {
@@ -566,6 +774,18 @@
    "ShovelShuffle": 58.5,
    "UnderTheWheels": 52.5,
    "NightShift": 57.5
+  },
+  "race_laps": {
+   "CageDrop": 102,
+   "HeadframeHustle": 79.5,
+   "RedDustRun": 91.5,
+   "TrestleTangle": 84
+  },
+  "race_fast": {
+   "CageDrop": 20.8,
+   "HeadframeHustle": 16.8,
+   "RedDustRun": 23.6,
+   "TrestleTangle": 18.3
   }
  },
  {
@@ -578,7 +798,19 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "Paris_ChampDeMars": 271.5,
+   "Paris_Rooftops": 223.5,
+   "Paris_SeineBridges": 282.5,
+   "Paris_TowerDive": 212.5
+  },
+  "race_fast": {
+   "Paris_ChampDeMars": 65.2,
+   "Paris_Rooftops": 49.7,
+   "Paris_SeineBridges": 63.0,
+   "Paris_TowerDive": 49.3
+  }
  },
  {
   "world": "PrairieRanch",
@@ -620,6 +852,18 @@
    "BinSlalom": 92.5,
    "SupperBell": 36.5,
    "PondAndBack": 53
+  },
+  "race_laps": {
+   "CreekAndTruss": 95,
+   "HaymakerMile": 85,
+   "RodeoRoundup": 94.5,
+   "SilverSilos": 118.5
+  },
+  "race_fast": {
+   "CreekAndTruss": 21.4,
+   "HaymakerMile": 19.7,
+   "RodeoRoundup": 18.5,
+   "SilverSilos": 24.9
   }
  },
  {
@@ -630,7 +874,15 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "OderTwins_BunkerHouse": 85.5,
+   "OderTwins_RiverRun": 195
+  },
+  "race_fast": {
+   "OderTwins_BunkerHouse": 20.7,
+   "OderTwins_RiverRun": 44.8
+  }
  },
  {
   "world": "Fjordland",
@@ -672,6 +924,18 @@
    "PenPatrol": 69.0,
    "HeadlandFalls": 82.0,
    "PaintedRow": 54.5
+  },
+  "race_laps": {
+   "ChurchBells": 98,
+   "HarbourLap": 67,
+   "Stormfjord": 96,
+   "WallOfWater": 108.5
+  },
+  "race_fast": {
+   "ChurchBells": 19.9,
+   "HarbourLap": 14.1,
+   "Stormfjord": 20.6,
+   "WallOfWater": 23.1
   }
  },
  {
@@ -682,7 +946,15 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "Block_Peaks": 62,
+   "Block_Run": 68
+  },
+  "race_fast": {
+   "Block_Peaks": 12.4,
+   "Block_Run": 14.9
+  }
  },
  {
   "world": "Landwasser",
@@ -691,7 +963,13 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "Landwasser_Viaduct": 130
+  },
+  "race_fast": {
+   "Landwasser_Viaduct": 29.1
+  }
  },
  {
   "world": "Etretat",
@@ -700,7 +978,13 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "Etretat_Arches": 173.5
+  },
+  "race_fast": {
+   "Etretat_Arches": 37.3
+  }
  },
  {
   "world": "Petra",
@@ -709,7 +993,13 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "Petra_Siq": 167
+  },
+  "race_fast": {
+   "Petra_Siq": 40.7
+  }
  },
  {
   "world": "CollegeCampus",
@@ -718,7 +1008,13 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "CollegeCampus_Loop": 147
+  },
+  "race_fast": {
+   "CollegeCampus_Loop": 34.6
+  }
  },
  {
   "world": "SantaMonica",
@@ -730,6 +1026,18 @@
   ],
   "challenges": [],
   "spots": [],
-  "challenge_targets": {}
+  "challenge_targets": {},
+  "race_laps": {
+   "SantaMonica_BigLoop": 204,
+   "SantaMonica_CampusRun": 94,
+   "SantaMonica_DecksAndPools": 116.5,
+   "SantaMonica_PalmStreets": 252
+  },
+  "race_fast": {
+   "SantaMonica_BigLoop": 47.7,
+   "SantaMonica_CampusRun": 23.4,
+   "SantaMonica_DecksAndPools": 27.1,
+   "SantaMonica_PalmStreets": 60.7
+  }
  }
 ]
