@@ -32,18 +32,46 @@
         alpha = max(alpha, foam * 0.8);
     }
     if (LtV[21].w > 1.5 && CamPos.y > wpos.y) {
-        // white horses in the wind of the open fjord, foam below the falls
-        vec2 e = vec2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
+        // white horses in the wind of the open fjord, foam below the falls.
+        // They ride on the crests of the longest swell (`wave` above): small
+        // wisps, soft in front, strands of foam behind them along the wind,
+        // gone after two seconds. None in the lee of quays, island and arch.
         float t = WatCfg.x;
-        float crest = noise(vec2(e.x * 0.42 - t * 0.55, e.y * 0.13)) * 0.6 + noise(vec2(e.x * 1.7 - t * 0.9, e.y * 0.55)) * 0.4;
-        float gust = noise(p * 0.021 + vec2(-t * 0.03, 0.0));
-        float fine = noise(e * vec2(5.0, 2.4) - vec2(t * 0.8, 0.0)) * 0.6 + noise(e * 9.0) * 0.4;
-        // (only out in the open: between island and quay it is calmer)
-        float out_there = smoothstep(20.0, 110.0, length(p - vec2(-10.0, 70.0)));
-        float horse = smoothstep(0.76, 0.86, crest + 0.22 * (gust - 0.5)) * smoothstep(0.25, 0.75, fine + 0.15) * smoothstep(3.0, 4.1, depth) * (0.25 + 0.75 * out_there) * (1.0 - smoothstep(90.0, 420.0, d)) * 0.75;
+        float lee = smoothstep(105.0, 200.0, length((p - vec2(-20.0, 60.0)) * vec2(0.6, 1.0)));
+        float horse = 0.0;
+        if (lee > 0.0 && d < 900.0) {
+            vec2 e = vec2(dot(q, vec2(0.80, 0.60)), dot(q, vec2(-0.60, 0.80)));
+            float gust = smoothstep(0.35, 0.75, noise(p * 0.017 + vec2(t * 0.03, 0.0)));
+            // (which crest, how far behind it in m; a stretch of 3.4 m along it)
+            float crest = e.x / 9.0 + t * 0.17507 - 0.25;
+            vec2 cell = vec2(floor(crest + 0.5), floor(e.y / 3.4));
+            float behind = (crest - cell.x) * 9.0;
+            vec4 h = fract(sin(vec4(dot(mod(cell, 211.0), vec2(12.99, 78.23))) + vec4(0.0, 1.7, 3.1, 4.9)) * vec4(437.58, 397.29, 541.37, 613.73));
+            float age = t * 0.45 + h.x * 7.0;
+            float some = fract(sin(mod(floor(age), 61.0) * 7.13 + h.y * 41.0) * 437.58);
+            age = fract(age);
+            // what is smaller than a dot is wider and fainter
+            float px = d * 0.0016;
+            float side = 0.22 + 0.38 * h.z;
+            float across = (e.y / 3.4 - cell.y - 0.5) * 3.4 + (h.w - 0.5) * 1.1;
+            float x = behind + (h.y - 0.5) * 1.6 + across * across * 0.35;
+            float body = x < 0.0 ? exp(-x * x / (0.045 + px * px)) : exp(-x / (0.35 + 1.1 * age + px));
+            body *= exp(-across * across / (side * side + px * px)) * side / (side + px * 0.6);
+            // (bubbles in front, drawn out into threads that wander)
+            float bend = noise(vec2(e.y * 1.3, x * 1.1) + h.xy * 30.0);
+            float strands = noise(vec2(e.y * 4.0 + bend * 3.5, x * 1.5 + h.x * 30.0)) * 0.55 + noise(vec2(e.y * 9.0, x * 5.0) + bend * 4.0) * 0.45;
+            strands = mix(smoothstep(0.22, 0.85, strands), 0.5, clamp(px * 4.0, 0.0, 1.0));
+            horse = body * strands * step(1.0 - 0.34 * gust * lee, some) * smoothstep(0.0, 0.18, age) * (1.0 - smoothstep(0.35, 1.0, age));
+            horse *= 1.2 * smoothstep(3.0, 4.1, depth) * (1.0 - smoothstep(450.0, 900.0, d));
+        }
         vec4 a = vec4(length(p - vec2(-113.0, -303.0)) / 17.0, length(p - vec2(137.0, -325.0)) / 10.0, length(p - vec2(334.0, -265.0)) / 9.0, length(p - vec2(223.0, 74.0)) / 9.0);
         float foot = min(min(a.x, a.y), min(a.z, a.w));
-        float churn = (1.0 - smoothstep(0.4, 1.5, foot + 0.8 * (noise(p * 0.6 + t * 0.4) - 0.5)));
+        float churn = 0.0;
+        if (foot < 1.8) {
+            // whole where it falls in, lace further out
+            float lace = noise(p * 0.9 + vec2(t * 0.35, -t * 0.2)) * 0.5 + noise(p * 2.7 - vec2(t * 0.3, t * 0.5)) * 0.3 + noise(p * 7.0 + t * 0.6) * 0.2;
+            churn = exp(-foot * foot * 1.6) * mix(1.0, smoothstep(0.25, 0.80, lace), smoothstep(0.1, 0.7, foot)) * (1.0 - smoothstep(1.2, 1.8, foot));
+        }
         white = max(white, max(horse, churn * 1.3));
     }
     col = mix(col, light * 0.78, min(white, 1.6) * 0.5);
