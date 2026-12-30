@@ -245,6 +245,33 @@ What counts as a crash has not changed.
 
 ![Three landings on gravel: flat, fast and nose down](docs/pr/landing.jpg)
 
+### Place to start
+
+![The map from above with the chosen place, and the flight that starts there](docs/pr/spawn.jpg)
+
+In freestyle, in the training and on custom maps a flight can start anywhere on
+the map, not only on the pad. SOLO > PLACE TO START picks a map and the place
+before the flight; PLACE TO START on the pause screen (`P`) does it on the way.
+
+The map is seen from above. A click or a tap picks the place, dragging moves the
+map, the wheel or two fingers zoom.
+
+| | Place | Direction | Zoom | Fly / back |
+|---|---|---|---|---|
+| Mouse | click | hold the right button | wheel | the buttons |
+| Keyboard | W A S D, arrows | Q, E | + -, page up / down | Enter / Esc |
+| Gamepad | right stick | left stick, sideways | shoulder buttons | A / B |
+| Phone | tap | < TURN > | two fingers, - + | the buttons |
+
+- START HERE (`H`) takes the drone's own place, BACK TO THE PAD (`P`) the pad.
+- A flight starts on the ground or on a flat roof, never in water, a wall, a tree
+  or outside the map: if there is no room, the nearest free place is taken and
+  shown. Aeroplanes also need a free way for their launch.
+- Every map keeps its place, in `starts.json`. The way back after a crash and RTH
+  lead there too.
+- It works on freestyle servers. Races, challenges, ranked flights and all combat
+  keep their own starts, so times and records mean what they did.
+
 ### After a crash
 
 A quad stays where it falls, as in reality, and the clock runs on:
@@ -255,7 +282,8 @@ A quad stays where it falls, as in reality, and the clock runs on:
 
 If it is stuck, or you don't want to, hold BACKSPACE (left shoulder button on a
 gamepad, START on a touch screen, or throttle down and full yaw on any
-controller or radio) to go back to the start pad. Gates you passed stay passed
+controller or radio) to go back to the start pad, or to your
+[place to start](#place-to-start). Gates you passed stay passed
 and the clock runs on. In a race it costs 2 s, and if the next gate is nearer to
 the pad than to you, also the time for the metres saved at 8 m/s, so that a crash
 is never a short cut. The price is on the screen: BACK TO START +7.4 s. The key
@@ -579,6 +607,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - `TRYP_SHOT_ON_FINISH=<path>` — capture the finish frame.
 - `TRYP_WARP=<s>` — force finished with race_t = s (medal ladder checks).
 - `TRYP_GATESHOT=<i>` — park in front of gate i for shape verification.
+- `TRYP_PICK=1` — with `TRYP_AUTOSTART=1 TRYP_MODE=1`: PLACE TO START before the flight.
 - `TRYP_NOVSYNC=1` — never wait for the screen, whatever VSYNC says.
 - `TRYP_SINGLE_THREAD=1` — no separate render thread (Linux/X11 uses one).
 - `TRYP_CHASE=1` — chase cam. `TRYP_TUNING=<path>` — tuning.json override.
