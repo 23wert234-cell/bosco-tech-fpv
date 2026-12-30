@@ -2,12 +2,15 @@
 //! the bots as they are in the game.
 use super::*;
 use crate::wing::{tests::world, Scene};
+use ::std::rc::Rc;
+
+type Land = (Palette, Terrain, Vec<Landmark>, Vec<Prop>, Vec<Obstacle>);
 
 struct Session {
     mp: NetClient,
     games: MiniGames,
     crew: bots::Host,
-    land: (Palette, Terrain, Vec<Landmark>, Vec<Prop>, Vec<Obstacle>),
+    land: Rc<Land>,
     d: Drone,
     goals: u32,
     events: u32,
@@ -43,7 +46,16 @@ impl Session {
             let off = terr.height(p.x, p.z) - p.y;
             assert!(off.abs() < 0.3, "{} at {p}: {off}", a.name);
         }
-        let mut mp = NetClient::solo_mini(a, bots, level, "ME", [5; 11]);
+        Session::with(a, Rc::new(land), NetClient::solo_mini(a, bots, level, "ME", [5; 11]))
+    }
+
+    /// Somebody else's game on the same server.
+    fn beside(&self) -> Session {
+        Session::with(self.games.site().unwrap().at, self.land.clone(), self.mp.beside("YOU"))
+    }
+
+    fn with(a: &'static Arena, land: Rc<Land>, mut mp: NetClient) -> Session {
+        let terr = &land.1;
         mp.poll(0.016);
         assert_eq!(mp.map_to_load(), Some(a.name));
         mp.loaded(a.name, &[]);
@@ -63,7 +75,7 @@ impl Session {
                 self.goals += (*what == E_GOAL) as u32;
             }
         }
-        let (_, terr, lm, st, obs) = &self.land;
+        let (_, terr, lm, st, obs) = &*self.land;
         let sc = Scene { gates: &[], terr, landmarks: lm, structs: st, obstacles: obs };
         places::work::take();
         let t0 = std::time::Instant::now();
@@ -132,6 +144,48 @@ fn bots_play_every_game() {
             }
         }
     }
+}
+
+/// The server has no flight model: when the game that flies the bots leaves,
+/// another one goes on with them. For it the ball flies on as before, also
+/// after the first touches of its bots.
+#[test]
+fn the_ball_does_not_jerk_when_another_game_flies_the_bots() {
+    let (mut touches, mut jerks, mut worst) = (0, 0, 0.0f32);
+    let games = std::env::var("MG_GAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(40);
+    let land = Session::new(of_game(BALL, 0), 0, 0).land;
+    for seed in 1..=games {
+        let mut a = Session::with(of_game(BALL, 0), land.clone(), NetClient::solo_seed(of_game(BALL, 0), 6, 3, seed));
+        a.run(20.0);
+        let mut b = a.beside();
+        for s in [&a, &b] {
+            s.mp.server_here().lag(50.0);
+        }
+        for _ in 0..40 * 60 {
+            a.step(1.0 / 60.0);
+            b.step(1.0 / 60.0);
+        }
+        assert!(a.mp.hosting() && !b.mp.hosting());
+        a.mp.server_here().quit();
+        drop(a);
+        // the last touches of the other game are still on their way
+        b.run(0.3);
+        assert!(b.mp.hosting() && b.crew.bots.len() >= 5);
+        let mut off = false;
+        for i in 0..25 * 60 {
+            b.step(1.0 / 60.0);
+            touches += b.crew.out.iter().filter(|(_, m)| matches!(m, C2S::Touch(_))).count();
+            let miss = b.games.ball.missed;
+            if miss > 0.5 && !off {
+                jerks += 1;
+                println!("T game {seed}: {miss:.2} m after {:.1} s", i as f32 / 60.0);
+            }
+            (off, worst) = (miss > 0.5, worst.max(miss));
+        }
+    }
+    println!("T {touches} touches, {jerks} jerks, the largest {worst:.2} m");
+    // a touch that the server refuses may still take the ball back
+    assert!(touches > 100 && jerks * 40 <= touches, "{jerks} of {touches}");
 }
 
 #[test]

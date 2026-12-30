@@ -15,6 +15,8 @@ pub struct Play<'a> {
     pub ribbons: &'a Ribbons,
     pub ball: ball::Ball,
     pub pause: bool,
+    /// the last touch of everybody that the server has
+    pub acks: &'a [(u16, u8)],
     pub goats: &'a [Goat],
     pub rides: &'a [film::Ride],
     pub time: f32,
@@ -299,7 +301,8 @@ impl Bot {
             }
             BALL => {
                 let (id, m) = (self.id, &mut self.mind);
-                let hit = p.site.inside(&mut self.d, |_, d| crate::minigames::ball::meet(&p.ball, d, v.now, m.n.wrapping_add(1).max(1)));
+                let n = crate::minigames::ball::next(p.acks, id, m.n);
+                let hit = p.site.inside(&mut self.d, |_, d| crate::minigames::ball::meet(&p.ball, d, v.now, n));
                 if let Some(t) = hit.filter(|_| !p.pause && v.now.wrapping_sub(m.touched) as i32 >= crate::minigames::ball::AGAIN) {
                     (m.n, m.touched) = (t.n, v.now);
                     out.push((id, C2S::Touch(t)));

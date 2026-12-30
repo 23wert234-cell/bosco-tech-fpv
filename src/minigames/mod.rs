@@ -355,7 +355,7 @@ impl MiniGames {
         let sides = mp.mini.scores.iter().map(|t| (t.id, t.side)).collect();
         let up = mp.peers.iter().filter_map(|(&id, p)| Some((id, p.now.filter(|n| n.flags & F_CRASHED == 0)?.pos)));
         let who = up.chain((me.crash_t <= 0.0).then_some((mp.id, me.pos))).map(|(id, p)| (id, site.at.local(p.into()).into())).collect();
-        Some(bots::mini::Play { site, sides, who, ribbons: &self.ribbons, ball: self.ball.now, pause: self.ball.pause, goats: &self.herd.goats, rides: &self.film.rides, time: mp.map_ms() as f32 / 1000.0 })
+        Some(bots::mini::Play { site, sides, who, ribbons: &self.ribbons, ball: self.ball.now, pause: self.ball.pause, acks: self.ball.acks(), goats: &self.herd.goats, rides: &self.film.rides, time: mp.map_ms() as f32 / 1000.0 })
     }
 
     /// What the bots flown here did: it counts at once, as for the pilot.
