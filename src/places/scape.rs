@@ -139,6 +139,7 @@ pub fn data(name: &str) -> Data {
         P((usize, Vec<u8>)),
         J(serde_json::Value),
     }
+    let _p = crate::phase::phase("    plan: data");
     let made = spread(&[0, 1, 2, 3, 4, 5, 6, 7], |k| match k {
         0 => One::R(Relief::load(&format!("{name}_land"))),
         1 => One::P(picture(name)),
@@ -332,15 +333,18 @@ fn shape(g: &mut Ground, s: &Spec) {
 /// Room for floors that lie on the ground.
 fn dig(g: &mut Ground, s: &Spec) {
     let n = g.n;
-    for k in 0..g.h.len() {
-        let p = vec2(g.lo.x + (k % (n + 1)) as f32 * g.cell, g.lo.y + (k / (n + 1)) as f32 * g.cell);
-        let h = (g.h[k] - (s.dig)(p)).min((s.cap)(p));
+    let rows: Vec<usize> = (0..=n).collect();
+    let q = &*g;
+    let made = spread(&rows, |&j| (0..=n).map(|i| {
+        let p = vec2(q.lo.x + i as f32 * q.cell, q.lo.y + j as f32 * q.cell);
+        let h = (q.h[j * (n + 1) + i] - (s.dig)(p)).min((s.cap)(p));
         // a frozen lake is a plain, not its bed; snow was blown over it
-        g.h[k] = match s.lakes.iter().find(|l| s.style.snow && h < l[0] && p.x > l[1] && p.x < l[3] && p.y > l[2] && p.y < l[4]) {
+        match s.lakes.iter().find(|l| s.style.snow && h < l[0] && p.x > l[1] && p.x < l[3] && p.y > l[2] && p.y < l[4]) {
             Some(l) if (s.cap)(p) > l[0] - 0.1 => l[0] + 0.02 + 0.10 * (1.0 - swept(p)) * (0.6 + 0.4 * noise2(p.x / 5.0, p.y / 3.0, 57.0)),
             _ => h,
-        };
-    }
+        }
+    }).collect::<Vec<f32>>());
+    g.h = made.concat();
 }
 
 /// Where the wind keeps the ice of a lake bare, 0..1: long patches across.
@@ -570,6 +574,7 @@ fn square(r: &mut Relief, pic: &mut (usize, Vec<u8>)) -> Ground {
 /// Both squares and the country around. Heights of `flats` that are not given
 /// are filled in.
 pub fn ground(d: &mut Data, s: &mut Spec) -> Ground {
+    let _p = crate::phase::phase("    plan: ground");
     let mut land = square(&mut d.land, &mut d.pics[1]);
     let mut near = square(&mut d.near, &mut d.pics[0]);
     if land.n != 1024 || near.n != 512 {
@@ -754,6 +759,8 @@ use macroquad::math::Affine3A;
 
 /// Trees of the survey, where nothing else stands.
 pub fn woods(k: &mut Kit, room: (usize, usize), g: &Ground, d: &Data, s: &Spec) {
+    crate::phase::mark("    plan: built");
+    let _p = crate::phase::phase("    plan: woods");
     k.end();
     let full = boxes(k);
     let list = floats(&d.j["trees"]);
@@ -1024,6 +1031,7 @@ pub fn turf(k: &Kit, s: &Spec) -> crate::look::Grow {
 
 /// The ground every metre, and all together.
 pub fn scene(kit: Kit, g: Ground, s: &Spec) -> (Vec<f32>, Scene) {
+    let _p = crate::phase::phase("    plan: scene");
     let rows: Vec<usize> = (0..1025).collect();
     let fine = spread(&rows, |j| (0..1025).map(|i| g.at(i as f32 - HALF, *j as f32 - HALF)).collect::<Vec<f32>>()).concat();
     let grass = s.grass.then(|| turf(&kit, s));
@@ -1049,6 +1057,7 @@ impl Shape for Bare {
 
 /// What one hits, and the picture handed to `look`.
 pub fn plan((fine, scene): (Vec<f32>, Scene), water: Vec<Landmark>, pad: (Vec2, Vec2)) -> Plan {
+    let _p = crate::phase::phase("    plan: to be hit");
     let relief = Relief { w: 1025, d: 1025, x0: -HALF, z0: -HALF, cell: 1.0, h: fine, near: None };
     let mut b = Build::default();
     let mut of = std::collections::HashMap::new();
