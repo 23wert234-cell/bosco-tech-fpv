@@ -18,7 +18,7 @@ pub struct View {
     pub pause: bool,
     goals: [u32; 2],
     msgs: VecDeque<BallMsg>,
-    /// those the server hasn't taken over yet, also of bots flown here
+    /// the last ones, also of bots flown here, oldest first
     pub(super) mine: VecDeque<(u16, Touch)>,
     n: u8,
     last: u32,
@@ -29,6 +29,8 @@ pub struct View {
     rot: Quat,
     serve: u8,
     air: f32,
+    #[cfg(test)]
+    pub(super) missed: f32,
 }
 
 impl Default for View {
@@ -46,6 +48,8 @@ impl Default for View {
             rot: Quat::IDENTITY,
             serve: 0,
             air: 0.0,
+            #[cfg(test)]
+            missed: 0.0,
         }
     }
 }
@@ -67,6 +71,28 @@ fn run(on: &Pitch, mut b: Ball, mut t: u32, now: u32, touches: &VecDeque<(u16, T
         t = end;
     }
     (t, b)
+}
+
+/// Has the server taken this touch over in that word, or a later one?
+fn has(m: &BallMsg, (id, t): &(u16, Touch)) -> bool {
+    m.acks.iter().any(|a| a.0 == *id && a.1.wrapping_sub(t.n) < 128)
+}
+
+/// The ball at `now`: from the newest word of the server that is from before
+/// all touches it doesn't have, and with those.
+fn ahead(on: &Pitch, msgs: &VecDeque<BallMsg>, mine: &VecDeque<(u16, Touch)>, now: u32) -> Option<(u32, Ball)> {
+    let whole = |m: &&BallMsg| mine.iter().all(|k| has(m, k) || since(k.1.t, m.t) >= 0);
+    let base = msgs.iter().rev().find(whole).or(msgs.back())?;
+    let start = Ball { pos: base.pos, vel: base.vel, spin: base.spin };
+    let open = mine.iter().filter(|t| !has(base, t)).copied().collect();
+    Some(run(on, start, base.t, now, &open))
+}
+
+/// The number of the next touch after `n`. Another game may have flown this
+/// bot before, or this one may have begun again: then the server knows more.
+pub fn next(acks: &[(u16, u8)], id: u16, n: u8) -> u8 {
+    let known = acks.iter().find(|a| a.0 == id).map(|a| a.1).filter(|a| a.wrapping_sub(n) < 128);
+    known.unwrap_or(n).wrapping_add(1).max(1)
 }
 
 /// Aircraft and ball meet: what the server is told, and the aircraft
@@ -95,8 +121,6 @@ impl View {
                         (self.was, self.off) = (None, Vec3::ZERO);
                         st.confetti(Ball::kickoff().pos.into(), 10, 3.0, &[WHITE]);
                     }
-                    // that one, and those before it
-                    self.mine.retain(|(id, t)| !b.acks.iter().any(|a| a.0 == *id && a.1.wrapping_sub(t.n) < 128));
                     (self.goals, self.pause) = (b.goals, b.pause != 0);
                     self.msgs.push_back(b.clone());
                     if self.msgs.len() > 40 {
@@ -123,6 +147,11 @@ impl View {
         }
     }
 
+    /// What the server has taken over last, of everybody.
+    pub fn acks(&self) -> &[(u16, u8)] {
+        self.msgs.back().map_or(&[], |m| &m.acks)
+    }
+
     /// A bot of this game had it.
     pub fn also(&mut self, id: u16, t: Touch) {
         self.mine.push_back((id, t));
@@ -132,23 +161,22 @@ impl View {
     pub fn step(&mut self, st: &mut Stage, on: &Pitch, mp: &NetClient, d: &mut Drone, live: bool, side: u8, news: &[S2C], dt: f32) {
         self.hear(st, mp, on, side, news);
         let now = mp.moment().0;
+        // another game flies the bots now, and nothing of these is taken
+        if !mp.hosting() {
+            self.mine.retain(|t| t.0 == mp.id);
+        }
         while self.mine.front().is_some_and(|t| since(now, t.1.t) > FORGET) {
             self.mine.pop_front();
         }
-        let Some(newest) = self.msgs.back() else { return };
-        // the newest word from before a touch it doesn't know yet
-        let base = match self.mine.front() {
-            Some((_, t)) => self.msgs.iter().rev().find(|m| since(t.t, m.t) >= 0).unwrap_or(newest),
-            None => newest,
-        };
-        let start = Ball { pos: base.pos, vel: base.vel, spin: base.spin };
+        let Some((t, b)) = ahead(on, &self.msgs, &self.mine, now) else { return };
         let speed = Vec3::from(self.now.vel).length();
-        let (t, b) = run(on, start, base.t, now, &self.mine);
         // what the last frame would have made of it: the difference is
         // taken away over a moment
         if let Some((t0, b0)) = self.was.filter(|w| since(now, w.0) < 1_000) {
             let (_, old) = run(on, b0, t0, now, &self.mine);
             let miss = Vec3::from(old.pos) - Vec3::from(b.pos);
+            #[cfg(test)]
+            (self.missed = miss.length());
             self.off = if miss.length() < 8.0 { self.off + miss } else { Vec3::ZERO };
         }
         self.was = Some((t, b));
@@ -169,7 +197,7 @@ impl View {
         if !live || is_wing(d.class) {
             return;
         }
-        if let Some(touch) = meet(&self.now, d, now, self.n.wrapping_add(1).max(1)) {
+        if let Some(touch) = meet(&self.now, d, now, next(self.acks(), mp.id, self.n)) {
             if !self.pause && since(now, self.last) >= AGAIN {
                 (self.last, self.n) = (now, touch.n);
                 mp.send_mini(C2S::Touch(touch));
@@ -244,6 +272,39 @@ mod tests {
         assert_eq!(here, then);
         let (t, _) = run(on, here, 1_500, 90_000, &VecDeque::new());
         assert_eq!(t, 2_500, "a lost line lets it rest");
+    }
+
+    /// Two bump into it shortly after one another, and the server's word about
+    /// the first comes before the one about the second.
+    #[test]
+    fn a_touch_stays_until_the_word_it_is_flown_from_has_it() {
+        let on = of_game(BALL, 0).pitch().unwrap();
+        let hit = |id: u16, t: u32, z: f32| (id, Touch { n: 1, t, pos: [0.0, R, z], vel: [0.0, 0.0, -7.0 * z], ball: [0.0, R, 0.0] });
+        let mine = VecDeque::from([hit(7, 1_035, 2.1), hit(8, 1_075, 2.1)]);
+        let word = |t: u32, n: usize| {
+            let known = mine.iter().take(n).copied().collect();
+            let (t, b) = run(on, Ball::kickoff(), 1_000, t, &known);
+            BallMsg { t, serve: 1, pause: 0, goals: [0; 2], pos: b.pos, vel: b.vel, spin: b.spin, acks: known.iter().map(|k| (k.0, 1)).collect() }
+        };
+        let mut msgs = VecDeque::from([word(1_000, 0), word(1_050, 0)]);
+        let (_, want) = run(on, Ball::kickoff(), 1_000, 1_300, &mine);
+        for m in [word(1_100, 1), word(1_150, 2)] {
+            assert_eq!(ahead(on, &msgs, &mine, 1_300).unwrap().1, want);
+            msgs.push_back(m);
+        }
+        assert_eq!(ahead(on, &msgs, &mine, 1_300).unwrap().1, want);
+        // the server refused the second one: without it when it is given up
+        msgs.truncate(3);
+        let first = VecDeque::from([mine[0]]);
+        assert_eq!(ahead(on, &msgs, &first, 1_300).unwrap().1, run(on, Ball::kickoff(), 1_000, 1_300, &first).1);
+    }
+
+    /// Where the server knows more than this game, that counts.
+    #[test]
+    fn touches_are_numbered_on_from_the_servers_word() {
+        let acks = [(7, 57), (8, 255), (9, 3)];
+        assert_eq!([7, 8, 9, 10].map(|id| next(&acks, id, 0)), [58, 1, 4, 1]);
+        assert_eq!((next(&acks, 7, 60), next(&acks, 8, 255), next(&acks, 9, 250)), (61, 1, 4));
     }
 
     #[test]

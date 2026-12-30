@@ -177,6 +177,8 @@ struct Player {
     out: Arc<Out>,
     state: Option<State>,
     fresh: bool,
+    /// a bot that another game flies from now on, and nothing of it came yet
+    anew: bool,
     score: Score,
     /// was in this very race before its connection was lost
     back: bool,
@@ -209,6 +211,7 @@ impl Player {
             out,
             state: None,
             fresh: false,
+            anew: false,
             score: Score::default(),
             back: false,
             ping: 0,
@@ -540,7 +543,7 @@ impl Room {
         if s.flags & F_CRASHED == 0 && p.down.is_some_and(|d| since(now, d) > 1500) {
             p.down = None;
         }
-        (p.state, p.fresh) = (Some(s), true);
+        (p.state, p.fresh, p.anew) = (Some(s), true, false);
         if self.mode == 3 {
             self.fight_state(id, s, now);
         } else if self.mode == MINI {

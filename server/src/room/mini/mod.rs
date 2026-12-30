@@ -73,7 +73,7 @@ pub struct Mine {
     heal: u32,
     took_off: Option<u32>,
     rate: Bucket,
-    touch: u8,
+    pub(super) touch: u8,
     run_at: u32,
     /// s
     take: f32,

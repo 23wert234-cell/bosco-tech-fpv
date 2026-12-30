@@ -43,7 +43,7 @@ pub struct Bots {
     /// 0..3, or MIXED
     level: u8,
     /// who flies them
-    host: u16,
+    pub(super) host: u16,
     /// last word of a bot, or since when there is a host
     heard: u32,
     failed: Vec<(u16, u32)>,
@@ -124,6 +124,10 @@ impl Room {
         let Some(l) = p.state else { return false };
         let far = (0..3).map(|i| (s.pos[i] - l.pos[i]).powi(2)).sum::<f32>().sqrt();
         let ms = since(s.t, l.t).clamp(0, 1000) as f32;
+        // who has just taken over may never have seen where it is
+        if p.anew && s.flags & F_ON_PAD != 0 {
+            return false;
+        }
         far > 6.0 + TOP_SPEED * ms / 1000.0 && self.phase == P_RUNNING && l.flags & (F_CRASHED | F_ON_PAD) == 0
     }
 
@@ -150,6 +154,12 @@ impl Room {
             // the quickest line, but rather anybody than one that has just failed
             let rank = |(id, p): (&u16, &Player)| (b.failed.iter().any(|f| f.0 == *id), p.ping, *id);
             let next = self.players.iter().filter(|p| ready(p.1)).map(rank).min().map_or(0, |r| r.2);
+            if next != b.host {
+                // that game counts their touches of the ball from 1 again
+                for p in self.players.values_mut().filter(|p| p.bot.is_some()) {
+                    (p.anew, p.mine.touch) = (true, 0);
+                }
+            }
             (b.host, b.heard) = (next, now);
         }
         // while a map is loading nobody has a pose, and nothing is lost
@@ -334,6 +344,37 @@ mod tests {
         }
         fly(&mut s, &[&d], None, 300);
         assert_eq!((bots(&s).len(), s.w.players()), (0, 1));
+    }
+
+    /// A game that has just joined and gets the job doesn't know where the bots
+    /// are, so it begins with them at a starting place.
+    #[test]
+    fn who_takes_over_blindly_may_begin_at_a_starting_place() {
+        let mut s = sim(3);
+        let a = enter(&mut s, 1, CAN_HOST);
+        fly(&mut s, &[&a], Some(&a), 8_000);
+        assert_eq!(s.room().phase, P_RUNNING);
+        // a's game hangs, and b joins
+        s.run(1_600);
+        let b = enter(&mut s, 2, CAN_HOST);
+        fly(&mut s, &[&b], None, 1_700);
+        assert_eq!(s.room().bots.host, b.id);
+        let id = bots(&s)[0];
+        let x = |s: &Sim| s.room().players[&id].state.unwrap().pos[0];
+        let to = |s: &mut Sim, x: f32, flags: u8| {
+            s.now = s.now.wrapping_add(33);
+            let m = C2S::Bot(id, Box::new(at(s, x, flags)));
+            s.send(&b, m);
+        };
+        let was = x(&s);
+        to(&mut s, was + 400.0, F_ARMED);
+        assert_eq!(x(&s), was, "not to anywhere");
+        to(&mut s, was + 400.0, F_ARMED | F_ON_PAD);
+        assert_eq!(x(&s), was + 400.0);
+        // from there on it flies like any other
+        to(&mut s, was + 401.0, F_ARMED);
+        to(&mut s, was, F_ARMED | F_ON_PAD);
+        assert_eq!(x(&s), was + 401.0, "only once");
     }
 
     #[test]
