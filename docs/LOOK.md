@@ -58,10 +58,10 @@ Lantern Lake (`KarstTown`), Dust Creek (`PrairieRanch`) and Drydock Bay (`DryDoc
 | --- | --- |
 | LOW | pictures half as large, one shadow sample, no reliefs far off, thinner crowns, plants and small parts end sooner |
 | MEDIUM, HIGH | glass, painted steel and puddles mirror the works around (`assets/look/env.jpg`, or the picture of LIGHT.md) |
-| ULTRA, EPIC | without RT LIGHTING, shadows get softer the further what throws them is away |
+| ULTRA, EPIC | without LIGHTING, shadows get softer the further what throws them is away |
 
 A browser gets the same shapes with the light between LOW and MEDIUM: no
-mirrors, no soft shadows. FOLIAGE QUALITY and VIEW DISTANCE work as on all maps.
+mirrors, no soft shadows. TREES and VIEW DISTANCE work as on all maps.
 
 ## Loading and drawing
 
@@ -88,7 +88,7 @@ the sound thread then takes a whole core.
 
 ## Light
 
-On the desktop with RT LIGHTING on MEDIUM or more it is the one of all maps, see
+On the desktop with LIGHTING on MEDIUM or more it is the one of all maps, see
 [LIGHT.md](LIGHT.md): `src/light/look.glsl` and `look_leaf.glsl` end the shaders
 here, `look::cast` draws what throws shadows. Of what was worked out beforehand
 only the open sky stays, and for leaves the sun, corner by corner; so nothing is

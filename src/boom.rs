@@ -8,7 +8,7 @@
 //! light share a draw call.
 use super::*;
 
-/// `menu_sub` of OPTIONS > EXPLOSIONS
+/// `menu_sub` of the page explosions had; they are in OPTIONS > WORLD now
 pub const MENU: usize = loadout::KAMIKAZE + 1;
 
 // ---- types ----
@@ -95,16 +95,7 @@ impl Prefs {
         let kind = if self.kind == RANDOM { RANDOM } else { s.kind };
         Prefs { kind, size: s.size, parts: self.parts.min(QUALITY_TIER_NAMES.len() as u8 - 1), soft: self.soft }
     }
-    /// The rows of the EXPLOSIONS menu.
-    pub fn rows(&self) -> Vec<String> {
-        vec![
-            format!("EXPLOSION TYPE {}", name(self.kind)),
-            format!("EXPLOSION SIZE {}", SIZE_NAMES[self.size as usize]),
-            format!("EXPLOSION PARTICLES {}", QUALITY_TIER_NAMES[self.parts as usize]),
-            format!("REDUCED FLASHES {}", if self.soft { "ON" } else { "OFF" }),
-        ]
-    }
-    /// Change one of the rows.
+    /// Changes type, size, particles or reduced flashes.
     pub fn cycle(&mut self, row: usize, dir: i32) {
         let turn = |v: u8, n: usize| (v as i32 + dir).rem_euclid(n as i32) as u8;
         match row {
@@ -132,12 +123,6 @@ pub fn prefs() -> Prefs {
 
 pub fn set_prefs(p: Prefs) {
     PREFS.with(|c| c.set(p.clamped()));
-}
-
-pub fn edit_prefs(f: impl FnOnce(&mut Prefs)) {
-    let mut p = prefs();
-    f(&mut p);
-    set_prefs(p);
 }
 
 // ---- pool ----
@@ -2415,18 +2400,14 @@ impl Fx {
         }
     }
 
-    pub fn draw_preview(&self, x: f32, y: f32) {
+    pub fn draw_preview(&self, x: f32, y: f32, w: f32) {
         let Some(pv) = &self.preview else { return };
-        let w = (screen_width() - x - 16.0).min(372.0);
-        if w < 150.0 {
-            return;
-        }
         let h = w * 0.75;
         let green = Color::new(0.45, 1.0, 0.6, 1.0);
-        draw_rectangle(x, y, w, h + 30.0, Color::new(0.06, 0.08, 0.11, 0.95));
+        draw_rectangle(x, y, w, h + 26.0, Color::new(0.06, 0.08, 0.11, 0.95));
         let params = DrawTextureParams { dest_size: Some(vec2(w - 8.0, h - 6.0)), flip_y: true, ..Default::default() };
         draw_texture_ex(&pv.rt.texture, x + 4.0, y + 28.0, WHITE, params);
-        draw_rectangle_lines(x, y, w, h + 30.0, 1.5, Color { a: 0.55, ..green });
+        draw_rectangle_lines(x, y, w, h + 26.0, 2.0, Color { a: 0.55, ..green });
         let p = &pv.prefs;
         let text = format!("{}  ·  {}  ·  {}", name(pv.showing), SIZE_NAMES[p.size as usize], QUALITY_TIER_NAMES[p.parts as usize]);
         draw_text(&text, x + 12.0, y + 20.0, 17.0, green);
@@ -2733,7 +2714,7 @@ mod tests {
         assert_eq!(p, Prefs::default());
         assert_eq!(seen.last(), Some(&RANDOM));
         p.cycle(0, -1);
-        assert!(p.rows()[0].ends_with("RANDOM"));
+        assert_eq!(name(p.kind), "RANDOM");
         for row in 1..3 {
             let was = p;
             p.cycle(row, -1);

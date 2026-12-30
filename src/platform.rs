@@ -323,8 +323,7 @@ pub async fn fetch_world(world: &str) {
     // an arena needs what it borrows from a map, and perhaps its track
     let arena = super::minigames::arena::files(world);
     let (world, more) = arena.unwrap_or((world, Vec::new()));
-    let mut files = vec![format!("data/maps/{world}_height.f32")];
-    files.extend(super::GROUND_TEX.iter().filter(|(w, _)| *w == world).map(|(_, p)| p.to_string()));
+    let mut files: Vec<String> = super::GROUND_TEX.iter().filter(|(w, _)| *w == world).map(|(_, p)| p.to_string()).collect();
     if let Some((name, style)) = super::places::modern(world) {
         // (a map of the player's has no files of its own)
         files.extend(super::look::files(name, style).into_iter().filter(|f| world != super::places::CUSTOM || f.starts_with("assets")));

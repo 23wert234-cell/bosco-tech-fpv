@@ -49,7 +49,7 @@ pub fn biome(world: &str) -> Biome {
         // straw poking through the snow; its lakes would be frozen over
         places::FROST => b(0.10, 0.34, [0.52, 0.47, 0.34], [0.62, 0.57, 0.44], 0.7, 0.0, 120, 200, 0.0, pond),
         // mown turf
-        "Alizol" | crate::minigames::arena::LEA => b(0.92, 0.34, meadow, straw, 0.25, 0.22, 240, 160, 60.0, pond),
+        crate::minigames::arena::LEA => b(0.92, 0.34, meadow, straw, 0.25, 0.22, 240, 160, 60.0, pond),
         crate::minigames::arena::YARD => b(0.14, 0.32, olive, straw, 0.65, 0.02, 120, 50, 46.0, turquoise),
         // the sea and the rivers are already there
         places::LANDWASSER => b(0.96, 0.44, lush, straw, 0.16, 0.30, 380, 0, 0.0, pond),
@@ -2397,7 +2397,7 @@ mod tests {
     #[test]
     fn grass_stays_off_buildings_pad_and_water() {
         let t = flat();
-        let pal = palette_for("Alizol");
+        let pal = palette_for(crate::minigames::arena::LEA);
         let hall: Landmark = (Vec3::new(8.0, 3.0, 8.0), Vec3::new(8.0, 8.0, 16.0), GRAY);
         let deck: Landmark = (Vec3::new(24.0, 9.0, 8.0), Vec3::new(16.0, 1.0, 16.0), GRAY);
         let lake = WaterRect { x: 40.0, z: 8.0, hx: 8.0, hz: 8.0, top: 2.0 };

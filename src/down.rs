@@ -1,4 +1,4 @@
-//! After a crash (OPTIONS > DRONE GARAGE > AFTER A CRASH). REAL: a quad stays
+//! After a crash (OPTIONS > FLIGHT & CRASHES > AFTER A CRASH). REAL: a quad stays
 //! where it came to rest. The motors are off until the throttle is down, then
 //! the pilot turns it over (turtle mode, motors.rs) and takes off again, or
 //! holds a button and starts anew at the pad for the usual 2 s and the time
@@ -47,9 +47,9 @@ pub fn is_real(choice: usize, online: Option<u8>, demo: bool) -> bool {
     }
 }
 
-/// The row in the options.
+/// The choice in the options.
 pub fn row(choice: usize) -> String {
-    format!("AFTER A CRASH   {}{}", NAMES[choice], if choice == 0 { "" } else { " (REAL IN ONLINE RACES)" })
+    format!("{}{}", NAMES[choice], if choice == 0 { "" } else { " (REAL IN ONLINE RACES)" })
 }
 
 pub fn secs(ms: u32) -> String {
@@ -332,7 +332,7 @@ impl Drone {
 
     /// The way back to the start is open.
     pub fn may_go_back(&self) -> bool {
-        let pad = active_pad().0;
+        let pad = spawn::home().0;
         self.real && !is_wing(self.class) && self.down.on && self.crash_t <= 0.0 && !self.on_pad && !self.finished
             && (self.pos.x - pad.x).hypot(self.pos.z - pad.z) > AT_PAD
     }
