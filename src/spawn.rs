@@ -716,7 +716,7 @@ mod tests {
 
     #[test]
     fn every_way_back_leads_to_the_chosen_place() {
-        let land = Land::new("Alizol");
+        let land = Land::new(crate::minigames::arena::LEA);
         set_active_pad(vec3(0.0, land.0.height(0.0, 0.0), 0.0), 0.0);
         let s = nearest(&land.scene(), 5, vec2(120.0, -90.0), 1.0).unwrap();
         START.set(Some(s));
@@ -750,12 +750,12 @@ mod tests {
     #[test]
     fn every_map_keeps_its_own_place() {
         let dir = saves::test_dir("starts");
-        let land = Land::new("Alizol");
+        let land = Land::new(crate::minigames::arena::LEA);
         let sc = land.scene();
         let s = |x: f32| nearest(&sc, 5, vec2(x, 50.0), 0.5);
-        keep("Alizol", s(100.0));
+        keep(crate::places::DOCK, s(100.0));
         keep("custom/MY MAP", s(-100.0));
-        enter(Some("Alizol"), 5, &sc);
+        enter(Some(crate::places::DOCK), 5, &sc);
         assert_eq!(chosen().map(|c| (c.at, c.yaw)), s(100.0).map(|c| (c.at, c.yaw)));
         enter(Some("custom/MY MAP"), 5, &sc);
         assert_eq!(chosen().map(|c| c.at), s(-100.0).map(|c| c.at));
@@ -764,14 +764,14 @@ mod tests {
         assert_eq!(chosen(), None);
         enter(Some("Fjordland"), 5, &sc);
         assert_eq!(chosen(), None);
-        keep("Alizol", None);
-        enter(Some("Alizol"), 5, &sc);
+        keep(crate::places::DOCK, None);
+        enter(Some(crate::places::DOCK), 5, &sc);
         assert_eq!(chosen(), None);
         enter(Some("custom/MY MAP"), 5, &sc);
         assert!(chosen().is_some());
         // a broken file is the pad, not the end of the game
-        std::fs::write(dir.join(FILE), b"{\"Alizol\":[1,").unwrap();
-        enter(Some("Alizol"), 5, &sc);
+        std::fs::write(dir.join(FILE), b"{\"DryDock\":[1,").unwrap();
+        enter(Some(crate::places::DOCK), 5, &sc);
         assert_eq!(chosen(), None);
         saves::HERE.set(None);
         let _ = std::fs::remove_dir_all(dir);

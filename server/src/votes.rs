@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 pub const MAPS: [&str; 24] = [
     "QuarryWorks", "AlpineTarn", "WadiTemple", "FrostDam", "CoveTown",
-    "OldForge", "ValleyStadium", "Alizol", "DryKiln", "PalosVerdes",
+    "OldForge", "ValleyStadium", "DryDock", "DryKiln", "PalosVerdes",
     "RidgeShell", "ParisSeine", "RudersdorfWorks", "KarstTown", "RedLode",
     "OderPowerhouse", "PrairieRanch", "Fjordland", "BlockWorld", "Landwasser",
     "Etretat", "Petra", "CollegeCampus", "SantaMonica",
@@ -14,7 +14,7 @@ pub const MAPS: [&str; 24] = [
 /// it is never the same map online, nor in records and ghosts.
 pub const REMADE: &[(&str, &str)] = &[
     ("QuarryValley", "QuarryWorks"), ("Rudersdorf", "RudersdorfWorks"), ("Paris", "ParisSeine"), ("OderTwins", "OderPowerhouse"),
-    ("Luminy", "PalosVerdes"), ("AlpineRide", "AlpineTarn"), ("SanCarlo", "CoveTown"), ("DesertLostTemple", "WadiTemple"), ("WinterMood", "FrostDam"), ("Forges", "OldForge"), ("CementFactory", "DryKiln"), ("MegaBando", "RidgeShell"), ("IronMine", "RedLode"), ("ChinaRace", "KarstTown"), ("SpecialBeef", "PrairieRanch"), ("Stadium", "ValleyStadium"),
+    ("Luminy", "PalosVerdes"), ("AlpineRide", "AlpineTarn"), ("SanCarlo", "CoveTown"), ("DesertLostTemple", "WadiTemple"), ("WinterMood", "FrostDam"), ("Forges", "OldForge"), ("CementFactory", "DryKiln"), ("MegaBando", "RidgeShell"), ("IronMine", "RedLode"), ("ChinaRace", "KarstTown"), ("SpecialBeef", "PrairieRanch"), ("Alizol", "DryDock"), ("Stadium", "ValleyStadium"),
 ];
 
 /// Maps the menus call otherwise than files, servers and records do.
@@ -23,7 +23,7 @@ pub const REMADE: &[(&str, &str)] = &[
 const SHOWN: &[(&str, &str)] = &[
     ("CollegeCampus", "Bosco Tech"), ("PalosVerdes", "Palos Verdes Cliffs"), ("QuarryWorks", "Gravel Canyon"), ("AlpineTarn", "Summit Lake"),
     ("CoveTown", "Harbor Town"), ("WadiTemple", "Sunken Sands"), ("FrostDam", "Frozen Dam"), ("OldForge", "Rust Works"),
-    ("DryKiln", "Silo Valley"), ("RidgeShell", "Ghost Hotel"), ("ChinaRace", "Lantern Lake"), ("Fjordland", "Stormfjord"), ("SpecialBeef", "Dust Creek"),
+    ("DryKiln", "Silo Valley"), ("RidgeShell", "Ghost Hotel"), ("ChinaRace", "Lantern Lake"), ("Fjordland", "Stormfjord"), ("SpecialBeef", "Dust Creek"), ("Alizol", "Drydock Bay"),
 ];
 
 /// What a map is called today, for names in saved files and settings.
@@ -197,7 +197,7 @@ mod tests {
         for (key, old, shown) in [
             ("QuarryWorks", "Quarry Valley", "Gravel Canyon"), ("AlpineTarn", "Alpine Ride", "Summit Lake"), ("CoveTown", "San Carlo", "Harbor Town"),
             ("WadiTemple", "Desert Lost Temple", "Sunken Sands"), ("FrostDam", "WinterMood", "Frozen Dam"), ("OldForge", "Forges", "Rust Works"),
-            ("DryKiln", "CementFactory", "Silo Valley"), ("RidgeShell", "MegaBando", "Ghost Hotel"), ("ChinaRace", "ChinaRace", "Lantern Lake"), ("Fjordland", "Fjordland", "Stormfjord"), ("SpecialBeef", "SpecialBeef", "Dust Creek"),
+            ("DryKiln", "CementFactory", "Silo Valley"), ("RidgeShell", "MegaBando", "Ghost Hotel"), ("ChinaRace", "ChinaRace", "Lantern Lake"), ("Fjordland", "Fjordland", "Stormfjord"), ("SpecialBeef", "SpecialBeef", "Dust Creek"), ("Alizol", "Alizol", "Drydock Bay"),
         ] {
             // (a map made anew has a new key)
             let key = name_now(key);

@@ -342,7 +342,7 @@ fn sky(s: &Scene) -> Sky {
         crate::places::FROST => 0.72,
         _ => 1.0,
     };
-    if matches!(s.pal.world.as_str(), crate::places::QUARRY | crate::places::ALPINE | crate::places::ARENA | crate::places::COVE | crate::places::WADI | crate::places::FROST | crate::places::FORGE | crate::places::KILN | crate::places::RIDGE | crate::places::LODE | crate::places::KARST | crate::places::RANCH) {
+    if matches!(s.pal.world.as_str(), crate::places::QUARRY | crate::places::ALPINE | crate::places::ARENA | crate::places::COVE | crate::places::WADI | crate::places::FROST | crate::places::FORGE | crate::places::KILN | crate::places::RIDGE | crate::places::LODE | crate::places::KARST | crate::places::RANCH | crate::places::DOCK) {
         // its shade is deep and warm by day; at sunset it is that of all maps
         // (look.glsl does the rest)
         let day = (1.0 - low) * (1.0 - low);
@@ -583,7 +583,7 @@ impl Lit {
         // an open sea far from the start mirrors no trees; by the Oder all
         // ground is soil, not only what lies above the quarry
         v[21] = fill.extend(match s.pal.world.as_str() {
-            "BlockWorld" | crate::places::PALOS_VERDES | crate::places::COVE => 1.0,
+            "BlockWorld" | crate::places::PALOS_VERDES | crate::places::COVE | crate::places::DOCK => 1.0,
             crate::places::ODER => -1.0,
             _ => 0.0,
         });
@@ -778,7 +778,7 @@ unsafe fn software() -> bool {
 /// Which scan lies on the ground of the drawn worlds; -1 for none (snow).
 fn soil(world: &str) -> f32 {
     match world {
-        "Alizol" | crate::minigames::arena::LEA | "Fjordland" => 5.0,
+        crate::minigames::arena::LEA | "Fjordland" => 5.0,
         crate::minigames::arena::BOWL => 4.0,
         crate::minigames::arena::DUNES => 8.0,
         crate::places::FROST => -1.0,

@@ -1836,7 +1836,7 @@ pub mod tests {
     #[test]
     fn a_bot_needs_time_and_a_free_view() {
         let _g = lock();
-        let land = Land::new("Alizol");
+        let land = Land::new(crate::minigames::arena::LEA);
         let mut last = 100.0;
         for level in 0..4 {
             let lv = &LEVEL[level as usize];

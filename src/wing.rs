@@ -1876,9 +1876,9 @@ pub(crate) mod tests {
         let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
         let (mut g, _, mut t) = build_terrain(&tex, &tex, &pal);
         placement::settle_gates(&mut gates, &t);
-        let (pad, yaw) = pad_for_world(name, &gates, &t);
+        let (pad, yaw) = pad_for_world(&gates, &t);
         set_active_pad(pad, yaw);
-        let mut lm = build_world_landmarks(&pal, &mut t, &gates, pad);
+        let mut lm = build_world_landmarks(&pal, &t, &gates, pad);
         let structs = if pal.open { build_freestyle(pal.seed, &pal, &t) } else { Vec::new() };
         nature::carve_lake(&mut t, &mut g, &mut lm, &structs, &pal, &gates, pad);
         let obs = build_world_obstacles(pal.seed, &pal, &t, &lm, &structs, &gates, pad);

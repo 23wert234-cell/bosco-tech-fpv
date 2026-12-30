@@ -581,54 +581,6 @@ fn course_profile(kind: WorldKind) -> CourseProfile {
     }
 }
 
-#[derive(Clone)]
-struct RealBox {
-    c: Vec3,
-    sz: Vec3,
-    col: Color,
-}
-
-#[derive(Clone)]
-struct RealTree {
-    p: Vec3,
-    r: f32,
-    sp: Species,
-}
-
-#[derive(Clone)]
-struct RealMap {
-    ox: f32,
-    oz: f32,
-    sx: f32,
-    sz: f32,
-    w: usize,
-    heights: Vec<f32>,
-    start: Vec3,
-    boxes: Vec<RealBox>,
-    trees: Vec<RealTree>,
-}
-
-impl RealMap {
-    fn sample(&self, x: f32, z: f32) -> f32 {
-        if self.w < 2 || self.heights.len() < self.w * self.w {
-            return 0.0;
-        }
-        let w = self.w;
-        let n = (w - 1) as f32;
-        let u = ((x - self.ox) / self.sx.max(1.0)).clamp(0.0, 1.0) * n;
-        let v = ((z - self.oz) / self.sz.max(1.0)).clamp(0.0, 1.0) * n;
-        let i0 = (u as usize).min(w - 2);
-        let j0 = (v as usize).min(w - 2);
-        let fx = u - i0 as f32;
-        let fv = v - j0 as f32;
-        let at = |i: usize, j: usize| self.heights[j * w + i];
-        at(i0, j0) * (1.0 - fx) * (1.0 - fv)
-            + at(i0 + 1, j0) * fx * (1.0 - fv)
-            + at(i0, j0 + 1) * (1.0 - fx) * fv
-            + at(i0 + 1, j0 + 1) * fx * fv
-    }
-}
-
 thread_local! {
     static ACTIVE_MAP_BOUNDS: std::cell::Cell<(f32, f32, f32, f32)> =
         const { std::cell::Cell::new((-1000.0, -1430.0, 2000.0, 2000.0)) };
@@ -652,132 +604,15 @@ fn set_active_pad(pos: Vec3, yaw: f32) {
     ACTIVE_PAD.with(|c| c.set((pos, yaw)));
 }
 
-fn parse_real_species(s: &str) -> Species {
-    match s {
-        "pine" => Species::Pine,
-        "palm" => Species::Palm,
-        "dead" => Species::DeadTree,
-        _ => Species::Broadleaf,
+fn pad_for_world(gates: &[Gate], terr: &Terrain) -> (Vec3, f32) {
+    if let Some(g0) = gates.first().filter(|g| g.c.x.abs() > 1.0 || (g.c.z + 60.0).abs() > 1.0) {
+        let p = g0.c - g0.normal() * 14.0;
+        let gy = terr.height(p.x, p.z) + 0.06;
+        // Keep pad seated on the terrain; only track minor gate lip height (<= 2.5 m)
+        let y = if (g0.c.y - gy) <= 2.5 { (g0.c.y - 0.35).max(gy) } else { gy };
+        return (Vec3::new(p.x, y, p.z), g0.yaw + std::f32::consts::PI);
     }
-}
-
-fn load_real_map_uncached(world: &str) -> Option<std::sync::Arc<RealMap>> {
-    let meta_path = format!("data/maps/{world}.json");
-    let txt = std::fs::read_to_string(&meta_path).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&txt).ok()?;
-    let hm_file = v.get("heightmap")?.as_str()?;
-    let w = v.get("width")?.as_u64()? as usize;
-    let ox = v.get("origin_x")?.as_f64()? as f32;
-    let oz = v.get("origin_z")?.as_f64()? as f32;
-    let sx = v.get("size_x")?.as_f64()? as f32;
-    let sz = v.get("size_z")?.as_f64()? as f32;
-    let bytes = std::fs::read(format!("data/maps/{hm_file}")).ok()?;
-    if w < 2 || bytes.len() < w * w * 4 || sx <= 1.0 || sz <= 1.0 {
-        return None;
-    }
-    let mut heights = Vec::with_capacity(w * w);
-    for chunk in bytes[..w * w * 4].chunks_exact(4) {
-        let h = f32::from_le_bytes(chunk.try_into().unwrap());
-        heights.push(if h.is_finite() { h } else { 0.0 });
-    }
-    let st = v.get("start")?.as_array()?;
-    let start = Vec3::new(
-        st.first()?.as_f64()? as f32,
-        st.get(1)?.as_f64()? as f32,
-        st.get(2)?.as_f64()? as f32,
-    );
-    let mut boxes = Vec::new();
-    if let Some(arr) = v.get("boxes").and_then(|b| b.as_array()) {
-        for item in arr {
-            let x = item.get("x").and_then(|q| q.as_f64()).unwrap_or(0.0) as f32;
-            let y = item.get("y").and_then(|q| q.as_f64()).unwrap_or(0.0) as f32;
-            let z = item.get("z").and_then(|q| q.as_f64()).unwrap_or(0.0) as f32;
-            let bw = item.get("w").and_then(|q| q.as_f64()).unwrap_or(0.0) as f32;
-            let bh = item.get("h").and_then(|q| q.as_f64()).unwrap_or(0.0) as f32;
-            let bd = item.get("d").and_then(|q| q.as_f64()).unwrap_or(0.0) as f32;
-            if !x.is_finite() || !y.is_finite() || !z.is_finite() || bw <= 0.1 || bh <= 0.1 || bd <= 0.1 {
-                continue;
-            }
-            let c_arr = item.get("c").and_then(|q| q.as_array());
-            let col = if let Some(ca) = c_arr {
-                Color::new(
-                    ca.first().and_then(|q| q.as_f64()).unwrap_or(0.5) as f32,
-                    ca.get(1).and_then(|q| q.as_f64()).unwrap_or(0.5) as f32,
-                    ca.get(2).and_then(|q| q.as_f64()).unwrap_or(0.5) as f32,
-                    1.0,
-                )
-            } else {
-                Color::new(0.5, 0.5, 0.5, 1.0)
-            };
-            boxes.push(RealBox {
-                c: Vec3::new(x, y, z),
-                sz: Vec3::new(bw, bh, bd),
-                col,
-            });
-        }
-    }
-    let mut trees = Vec::new();
-    if let Some(arr) = v.get("trees").and_then(|t| t.as_array()) {
-        for item in arr {
-            let x = item.get("x").and_then(|q| q.as_f64()).unwrap_or(0.0) as f32;
-            let y = item.get("y").and_then(|q| q.as_f64()).unwrap_or(0.0) as f32;
-            let z = item.get("z").and_then(|q| q.as_f64()).unwrap_or(0.0) as f32;
-            let r = item.get("r").and_then(|q| q.as_f64()).unwrap_or(2.0) as f32;
-            let sp = item.get("sp").and_then(|q| q.as_str()).unwrap_or("broadleaf");
-            if x.is_finite() && y.is_finite() && z.is_finite() && r > 0.2 {
-                trees.push(RealTree {
-                    p: Vec3::new(x, y, z),
-                    r: r.clamp(1.1, 4.4),
-                    sp: parse_real_species(sp),
-                });
-            }
-        }
-    }
-    Some(std::sync::Arc::new(RealMap { ox, oz, sx, sz, w, heights, start, boxes, trees }))
-}
-
-fn real_map_for(world: &str) -> Option<std::sync::Arc<RealMap>> {
-    // an arena only borrows the looks of a map
-    if minigames::arena::active() {
-        return None;
-    }
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<std::sync::Arc<RealMap>>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut map = cache.lock().unwrap();
-    if let Some(hit) = map.get(world) {
-        return hit.clone();
-    }
-    let loaded = load_real_map_uncached(world);
-    map.insert(world.to_string(), loaded.clone());
-    loaded
-}
-
-fn pad_for_world(world: &str, gates: &[Gate], terr: &Terrain) -> (Vec3, f32) {
-    let rm = real_map_for(world);
-    if let Some(g0) = gates.first() {
-        let off_origin = g0.c.x.abs() > 1.0 || (g0.c.z + 60.0).abs() > 1.0;
-        if rm.is_some() || off_origin {
-            let p = g0.c - g0.normal() * 14.0;
-            let gy = terr.height(p.x, p.z) + 0.06;
-            // Keep pad seated on the terrain; only track minor gate lip height (<= 2.5 m)
-            let y = if (g0.c.y - gy) <= 2.5 { (g0.c.y - 0.35).max(gy) } else { gy };
-            return (Vec3::new(p.x, y, p.z), g0.yaw + std::f32::consts::PI);
-        }
-        return (Vec3::new(0.0, terr.height(0.0, 0.0) + 0.06, 0.0), 0.0);
-    }
-    if let Some(rm) = rm {
-        let cx = rm.ox + rm.sx * 0.5;
-        let cz = rm.oz + rm.sz * 0.5;
-        let dx = cx - rm.start.x;
-        let dz = cz - rm.start.z;
-        let yaw = if dx * dx + dz * dz > 4.0 { (-dx).atan2(-dz) } else { 0.0 };
-        let y = terr.height(rm.start.x, rm.start.z) + 0.06;
-        (Vec3::new(rm.start.x, y, rm.start.z), yaw)
-    } else {
-        (Vec3::new(0.0, terr.height(0.0, 0.0) + 0.06, 0.0), 0.0)
-    }
+    (Vec3::new(0.0, terr.height(0.0, 0.0) + 0.06, 0.0), 0.0)
 }
 
 fn link_quality_from_pad(pos: Vec3, pad: Vec3) -> (u32, i32) {
@@ -813,39 +648,21 @@ fn rc_link_filter(lq: u32, stick_in: [f32; 4], held: &mut [f32; 4], tick: u32) -
     (*held, false)
 }
 
-fn dq_bounds(world: &str, gates: &[Gate], pad: Vec3) -> (f32, f32, f32, f32, f32, f32) {
+fn dq_bounds(world: &str) -> (f32, f32, f32, f32, f32, f32) {
     if let Some(b) = places::bounds(world) {
         return b;
     }
     if world == voxel::WORLD {
         return (-450.0, 450.0, -5.0, 260.0, -1020.0, 250.0);
     }
-    if real_map_for(world).is_none() {
-        return (-430.0, 430.0, -2.0, 90.0, -880.0, 50.0);
-    }
-    let (mut min_x, mut max_x) = (pad.x, pad.x);
-    let (mut min_y, mut max_y) = (pad.y, pad.y);
-    let (mut min_z, mut max_z) = (pad.z, pad.z);
-    for g in gates {
-        min_x = min_x.min(g.c.x);
-        max_x = max_x.max(g.c.x);
-        min_y = min_y.min(g.c.y);
-        max_y = max_y.max(g.c.y);
-        min_z = min_z.min(g.c.z);
-        max_z = max_z.max(g.c.z);
-    }
-    let (ox, oz, sx, sz) = active_map_bounds();
-    min_x = min_x.min(ox) - 220.0;
-    max_x = max_x.max(ox + sx) + 220.0;
-    min_z = min_z.min(oz) - 220.0;
-    max_z = max_z.max(oz + sz) + 220.0;
-    (min_x, max_x, min_y - 120.0, max_y + 420.0, min_z, max_z)
+    (-430.0, 430.0, -2.0, 90.0, -880.0, 50.0)
 }
+
 fn palette_for(world: &str) -> Palette {
     let (sky, ground, cliff) = match world {
         // warm hazy desert sky, not overcast grey
         minigames::arena::DUNES => ([0.80, 0.72, 0.58], [0.85, 0.74, 0.52], [0.80, 0.68, 0.50]),
-        "Alizol" | minigames::arena::LEA => ([0.38, 0.68, 0.88], [0.58, 0.70, 0.44], [0.74, 0.70, 0.62]),
+        minigames::arena::LEA => ([0.38, 0.68, 0.88], [0.58, 0.70, 0.44], [0.74, 0.70, 0.62]),
         // the drift yard is chalk and dust - milky sky, pale
         // limestone ground, bright quarry faces
         minigames::arena::YARD => ([0.62, 0.66, 0.70], [0.86, 0.84, 0.78], [0.80, 0.79, 0.74]),
@@ -983,7 +800,7 @@ fn haze_for(world: &str, sky: [f32; 3]) -> [f32; 3] {
         minigames::arena::BOWL => (0.5, [0.84, 0.88, 0.94]),
         minigames::arena::DUNES => (0.45, [0.95, 0.85, 0.68]),
         minigames::arena::YARD => (0.55, [0.88, 0.88, 0.86]),
-        "Alizol" | minigames::arena::LEA => (0.5, [0.86, 0.90, 0.92]),
+        minigames::arena::LEA => (0.5, [0.86, 0.90, 0.92]),
         _ => (0.55, [0.88, 0.91, 0.95]),
     };
     [
@@ -1024,7 +841,6 @@ const GROUND_TEX: &[(&str, &str)] = &[
     ("QuarryWorks", "assets/look/low/gravel_c.jpg"),
     (minigames::arena::DUNES, "assets/look/low/grit_c.jpg"),
     (minigames::arena::YARD, "assets/ground_cement.png"),
-    ("Alizol", "assets/ground_alizol.png"),
     (minigames::arena::LEA, "assets/ground_alizol.png"),
     ("Fjordland", "assets/ground_alpine.png"),
     (minigames::arena::BOWL, "assets/ground_alpine.png"),
@@ -1198,7 +1014,7 @@ fn ground_tile_m(world: &str) -> f32 {
         minigames::arena::DUNES => 8.0,
         // decodes as a foliage atlas, not a ground surface: keep it coarse
         // until the right texture is pulled from the paks
-        "Alizol" | minigames::arena::LEA => 65.0,
+        minigames::arena::LEA => 65.0,
         // shared fallback grass / snow
         _ => 8.0,
     }
@@ -1207,7 +1023,7 @@ fn ground_tile_m(world: &str) -> f32 {
 /// "QuarryWorks" -> "GRAVEL CANYON" for menu display
 /// The freestyle side of the map split: the four spot maps plus the
 /// real-location worlds. Everything else is a race circuit.
-const FREE_WORLDS: [&str; 22] = [
+const FREE_WORLDS: [&str; 23] = [
     "Fjordland",
     voxel::WORLD,
     places::LANDWASSER,
@@ -1230,6 +1046,7 @@ const FREE_WORLDS: [&str; 22] = [
     places::LODE,
     places::KARST,
     places::RANCH,
+    places::DOCK,
 ];
 fn is_free(world: &str) -> bool {
     FREE_WORLDS.contains(&world)
@@ -1625,62 +1442,13 @@ fn island_dome(world: &str, x: f32, z: f32) -> f32 {
     46.0 * (-d2 / (2.0 * 320.0 * 320.0)).exp()
 }
 
-/// Compute world terrain bounds enclosing the UE5 `RealMap` heightmap,
-/// player spawn, nearby boxes/trees, and standard course corridor, enforcing a
-/// minimum 2400x2400 m continuous floor so small 300-750 m chunks never drop
-/// off into empty air.
-fn real_map_world_bounds(rm: &RealMap) -> (f32, f32, f32, f32) {
-    let mut min_x = rm.ox;
-    let mut max_x = rm.ox + rm.sx;
-    let mut min_z = rm.oz;
-    let mut max_z = rm.oz + rm.sz;
-    let include = |x: f32, z: f32, mn_x: &mut f32, mx_x: &mut f32, mn_z: &mut f32, mx_z: &mut f32| {
-        if (x - rm.start.x).abs() <= 2200.0 && (z - rm.start.z).abs() <= 2200.0 {
-            *mn_x = (*mn_x).min(x);
-            *mx_x = (*mx_x).max(x);
-            *mn_z = (*mn_z).min(z);
-            *mx_z = (*mx_z).max(z);
-        }
-    };
-    include(rm.start.x, rm.start.z, &mut min_x, &mut max_x, &mut min_z, &mut max_z);
-    for b in &rm.boxes {
-        include(b.c.x, b.c.z, &mut min_x, &mut max_x, &mut min_z, &mut max_z);
-    }
-    for t in &rm.trees {
-        include(t.p.x, t.p.z, &mut min_x, &mut max_x, &mut min_z, &mut max_z);
-    }
-    // Small UE5 chunks whose replica gate circuits sit on the [-200..200] x [-800..80] strip
-    if rm.sx < 1400.0 || rm.sz < 1400.0 {
-        min_x = min_x.min(-240.0);
-        max_x = max_x.max(240.0);
-        min_z = min_z.min(-820.0);
-        max_z = max_z.max(120.0);
-    }
-    let pad = 320.0;
-    min_x -= pad;
-    max_x += pad;
-    min_z -= pad;
-    max_z += pad;
-    let min_span = 2400.0;
-    let cx = 0.5 * (min_x + max_x);
-    let cz = 0.5 * (min_z + max_z);
-    let sx = (max_x - min_x).max(min_span);
-    let sz = (max_z - min_z).max(min_span);
-    (cx - sx * 0.5, cz - sz * 0.5, sx, sz)
-}
-
 fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, Mesh, Terrain) {
     const N: usize = 250;
     const HALF: f32 = 1000.0;
     // the middle; an arena has it at the origin
     #[allow(non_snake_case)]
     let ZC: f32 = -430.0 - minigames::arena::shift();
-    let rm = real_map_for(&pal.world);
-    let (ox, oz, sx, sz) = if let Some(ref rm) = rm {
-        real_map_world_bounds(rm)
-    } else {
-        (-HALF, ZC - HALF, 2.0 * HALF, 2.0 * HALF)
-    };
+    let (ox, oz, sx, sz) = (-HALF, ZC - HALF, 2.0 * HALF, 2.0 * HALF);
     set_active_map_bounds(ox, oz, sx, sz);
     let cell_x = sx / N as f32;
     let cell_z = sz / N as f32;
@@ -1699,29 +1467,6 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
         for i in 0..=N {
             let x = ox + cell_x * i as f32;
             let z = oz + cell_z * j as f32;
-            if let Some(ref rm) = rm {
-                let base_h = rm.sample(x, z);
-                let dx_out = (rm.ox - x).max(x - (rm.ox + rm.sx)).max(0.0);
-                let dz_out = (rm.oz - z).max(z - (rm.oz + rm.sz)).max(0.0);
-                let d_out = (dx_out * dx_out + dz_out * dz_out).sqrt();
-                if d_out <= 0.0 {
-                    h[j * (N + 1) + i] = base_h;
-                } else {
-                    let roll = ss(d_out / 140.0)
-                        * (5.5 * (vnoise2(x * 0.008, z * 0.008, pal.seed) - 0.5)
-                            + 2.2 * (vnoise2(x * 0.022, z * 0.022, pal.seed + 5.1) - 0.5));
-                    let rim_h = match pal.world.as_str() {
-                        "Fjordland" | minigames::arena::DUNES => 12.0,
-                        minigames::arena::BOWL => 18.0,
-                        _ => 42.0,
-                    };
-                    let rim = ss((d_out - 460.0) / 540.0)
-                        * rim_h
-                        * (0.45 + 0.55 * vnoise2(x * 0.003, z * 0.003, pal.seed + 19.0));
-                    h[j * (N + 1) + i] = base_h + roll + rim;
-                }
-                continue;
-            }
             let dz = z - ZC;
             let rr = (x * x + dz * dz).sqrt();
             let ang = dz.atan2(x);
@@ -1789,17 +1534,13 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
     // Freestyle spawn pad: flatten a disc around the launch point so the
     // drone never spawns inside a hill or hanging over a dip.
     if pal.open {
-        let (px0, pz0, r_search, r_inner, r_outer) = if let Some(ref rm) = rm {
-            (rm.start.x, rm.start.z, 12.0f32, 6.0f32, 12.0f32)
-        } else {
-            (0.0, 0.0, 40.0, 10.0, 24.0)
-        };
+        let (r_search, r_inner, r_outer) = (40.0f32, 10.0f32, 24.0f32);
         let mut h0 = f32::NEG_INFINITY;
         for j in 0..=N {
             for i in 0..=N {
                 let x = ox + cell_x * i as f32;
                 let z = oz + cell_z * j as f32;
-                if (x - px0) * (x - px0) + (z - pz0) * (z - pz0) < r_search * r_search {
+                if x * x + z * z < r_search * r_search {
                     h0 = h0.max(h[j * (N + 1) + i]);
                 }
             }
@@ -1809,7 +1550,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
                 for i in 0..=N {
                     let x = ox + cell_x * i as f32;
                     let z = oz + cell_z * j as f32;
-                    let d = ((x - px0) * (x - px0) + (z - pz0) * (z - pz0)).sqrt();
+                    let d = (x * x + z * z).sqrt();
                     if d < r_outer {
                         let w = ss((d - r_inner) / (r_outer - r_inner));
                         let k = j * (N + 1) + i;
@@ -1851,7 +1592,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
     };
     let map_cx = ox + sx * 0.5;
     let map_cz = oz + sz * 0.5;
-    let lod_r = if rm.is_some() { (sx.max(sz) * 0.45).max(TERR_LOD_R) } else { TERR_LOD_R };
+    let lod_r = TERR_LOD_R;
     let cell_out = |i: usize, j: usize| -> bool {
         let x = ox + cell_x * (i as f32 + 0.5);
         let z = oz + cell_z * (j as f32 + 0.5);
@@ -1912,7 +1653,7 @@ fn build_terrain(grass: &Texture2D, cliff: &Texture2D, pal: &Palette) -> (Mesh, 
     }
     sorted.extend_from_slice(&gi[tri * 6..]);
     gi.copy_from_slice(&sorted);
-    if rm.is_none() && !minigames::arena::active() {
+    if !minigames::arena::active() {
         let (rv, ri) = course_ribbon(pal, &h, N, HALF, ZC, cell_avg, tile);
         let rbase = gv.len() as u16;
         gv.extend(rv);
@@ -7815,31 +7556,6 @@ fn is_bridge_span(sz: Vec3, gap_min: f32) -> bool {
     max_h >= 20.0 && max_h >= min_h * 2.2 && sz.y <= 5.5 && gap_min <= 28.0
 }
 
-/// Remove overlapping duplicate spline/cluster AABBs emitted by UE5 rotated
-/// road, track, roof, or rock sub-meshes while keeping stacked floors intact.
-fn dedup_overlapping_boxes(raw: Vec<Landmark>) -> Vec<Landmark> {
-    let mut kept: Vec<Landmark> = Vec::with_capacity(raw.len());
-    for (c, sz, col) in raw {
-        if is_water(&(c, sz, col)) {
-            kept.push((c, sz, col));
-            continue;
-        }
-        let dup = kept.iter().any(|(kc, ksz, _)| {
-            !is_water(&(*kc, *ksz, col))
-                && (ksz.x - sz.x).abs() <= sz.x * 0.28 + 0.5
-                && (ksz.z - sz.z).abs() <= sz.z * 0.28 + 0.5
-                && (ksz.y - sz.y).abs() <= sz.y * 0.35 + 1.0
-                && (kc.x - c.x).abs() < sz.x.min(ksz.x) * 0.55
-                && (kc.z - c.z).abs() < sz.z.min(ksz.z) * 0.55
-                && (kc.y - c.y).abs() < sz.y.min(ksz.y) * 0.65 + 0.8
-        });
-        if !dup {
-            kept.push((c, sz, col));
-        }
-    }
-    kept
-}
-
 /// Ground every landmark foundation cleanly to the minimum terrain height under
 /// its corners, add bridge piers under long elevated spans, and prune stray
 /// isolated floating fragments so zero objects hover unnaturally over slopes.
@@ -7966,48 +7682,8 @@ fn retain_supported_hollow_parts(parts: Vec<Landmark>, bot: f32) -> Vec<Landmark
         .collect()
 }
 
-fn build_world_landmarks(pal: &Palette, terrain: &mut Terrain, gates: &[Gate], pad: Vec3) -> Vec<Landmark> {
-    let (box_ox, box_oz, box_sx, box_sz) = active_map_bounds();
-    let mut standing = Vec::new();
-    let raw: Vec<Landmark> = if let Some(rm) = real_map_for(&pal.world) {
-        let mut v = Vec::with_capacity(rm.boxes.len());
-        for b in &rm.boxes {
-            if b.c.x < box_ox
-                || b.c.x > box_ox + box_sx
-                || b.c.z < box_oz
-                || b.c.z > box_oz + box_sz
-            {
-                continue;
-            }
-            let max_h = b.sz.x.max(b.sz.z);
-            let min_h = b.sz.x.min(b.sz.z);
-            if max_h > 85.0
-                || b.sz.x * b.sz.z > 3200.0
-                || (b.sz.y > 110.0 && min_h > 24.0)
-                || (min_h < 0.45 && b.sz.y >= 8.0)
-            {
-                continue;
-            }
-            // the map data has blue floors and roofs; only teal slabs are pools
-            let mut col = b.col;
-            if is_water(&(b.c, b.sz, col)) && col.b <= col.r + 0.35 {
-                col.b = col.r + 0.11;
-            }
-            v.push((b.c, b.sz, col));
-        }
-        let v = dedup_overlapping_boxes(v);
-        // what stands on the ground as the map has it
-        standing = ground_and_prune_landmarks(v.clone(), terrain);
-        let v = placement::settle(v, terrain, gates);
-        let sites: Vec<Landmark> = v.iter().filter(|b| b.1).map(|b| b.0).collect();
-        placement::level_sites(&sites, terrain, pad);
-        v.into_iter().map(|b| b.0).collect()
-    } else {
-        build_landmarks(pal, terrain)
-    };
-    let terrain = &*terrain;
-    let mut clean = ground_and_prune_landmarks(raw, terrain);
-    placement::bring_back(&mut clean, standing, terrain);
+fn build_world_landmarks(pal: &Palette, terrain: &Terrain, gates: &[Gate], pad: Vec3) -> Vec<Landmark> {
+    let clean = ground_and_prune_landmarks(build_landmarks(pal, terrain), terrain);
 
     let mut out: Vec<Landmark> = Vec::with_capacity(clean.len() + 320);
     let mut hollowed = 0usize;
@@ -8063,16 +7739,6 @@ fn build_world_landmarks(pal: &Palette, terrain: &mut Terrain, gates: &[Gate], p
         }
     }
 
-    if real_map_for(&pal.world).is_some() {
-        // dark trims turn blue-grey; only the teal pools are water
-        for l in &mut out {
-            if is_water(l) && l.2.b <= l.2.r + 0.35 {
-                l.2.b = l.2.r + 0.11;
-            }
-        }
-        out = placement::clean_up(out, terrain);
-        placement::set_down(&mut out, terrain, |c, sz| box_blocks_course(c, sz, gates, pad));
-    }
     if out.len() < 10 {
         out = ground_and_prune_landmarks(build_landmarks(pal, terrain), terrain);
         out.retain(|(c, sz, col)| is_water(&(*c, *sz, *col)) || !box_blocks_course(*c, *sz, gates, pad));
@@ -8110,55 +7776,6 @@ fn build_world_obstacles(
     }
     if let Some(o) = places::obstacles() {
         return o;
-    }
-    if let Some(rm) = real_map_for(&pal.world) {
-        let (ax, az, asx, asz) = active_map_bounds();
-        let prof = obstacle_profile(pal.kind);
-        let mut out: Vec<Obstacle> = Vec::new();
-        for t in &rm.trees {
-            if t.p.x < ax || t.p.x > ax + asx || t.p.z < az || t.p.z > az + asz {
-                continue;
-            }
-            let y = terr.height(t.p.x, t.p.z);
-            let p = Vec3::new(t.p.x, y, t.p.z);
-            if pt_blocks_course(p, t.r + 3.5, gates, pad) || scatter_blocked(p, t.r, landmarks, structs) {
-                continue;
-            }
-            out.push(Obstacle::new(p, t.r, t.sp));
-        }
-        let mut s = ((seed * 977.0).abs() as u32 | 1) + 7;
-        let mut rnd = move || {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            (s >> 8) as f32 / 16_777_216.0
-        };
-        let extra = prof.count.min(380);
-        let sx0 = (rm.start.x - 1150.0).max(ax + 30.0);
-        let sx1 = (rm.start.x + 1150.0).min(ax + asx - 30.0);
-        let sz0 = (rm.start.z - 1150.0).max(az + 30.0);
-        let sz1 = (rm.start.z + 1150.0).min(az + asz - 30.0);
-        for _ in 0..extra {
-            let x = sx0 + rnd() * (sx1 - sx0).max(1.0);
-            let z = sz0 + rnd() * (sz1 - sz0).max(1.0);
-            let inside_rm = x >= rm.ox && x <= rm.ox + rm.sx && z >= rm.oz && z <= rm.oz + rm.sz;
-            let want_trees = (prof.trees > 0.1 || !rm.trees.is_empty()) && (rm.trees.len() < 180 || !inside_rm);
-            let use_tree = want_trees && rnd() < prof.trees.max(0.35);
-            let pick = rnd();
-            let rs = rnd();
-            let list = if use_tree { prof.tree_sp } else { prof.rock_sp };
-            let sp = list[((pick * list.len() as f32) as usize).min(list.len() - 1)];
-            let r = if use_tree { 1.8 + rs * 1.4 } else { 1.2 + rs * 2.4 };
-            let y = terr.height(x, z);
-            let p = Vec3::new(x, y, z);
-            if pt_blocks_course(p, r + 5.0, gates, pad) || scatter_blocked(p, r, landmarks, structs) {
-                continue;
-            }
-            out.push(Obstacle::new(p, r, sp));
-        }
-        nature::plant_woods(&mut out, pal, terr, landmarks, structs, gates, pad);
-        placement::settle_scatter(&mut out, terr);
-        return out;
     }
     let mut out = build_obstacles(seed, pal, terr, landmarks, structs);
     nature::plant_woods(&mut out, pal, terr, landmarks, structs, gates, pad);
@@ -8912,6 +8529,24 @@ fn draw_bird(b: &Bird, t: f32, k: f32) {
     unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
 }
 
+/// Floor below the posts of the gates. It takes a ray through all that is
+/// built, so an answer stays for half a second (blocks can be blown away).
+#[derive(Default)]
+struct LegFloor(std::collections::HashMap<[u32; 3], (f32, u64)>);
+
+impl LegFloor {
+    fn at(&mut self, p: Vec3, frame: u64, floor: impl Fn(Vec3) -> f32) -> f32 {
+        if self.0.len() > 256 {
+            self.0.clear();
+        }
+        let e = self.0.entry(p.to_array().map(f32::to_bits)).or_insert_with(|| (floor(p), frame));
+        if frame.wrapping_sub(e.1) >= 30 {
+            *e = (floor(p), frame);
+        }
+        e.0
+    }
+}
+
 /// how close a gate has to be before its ground chevrons show (issue #78)
 const CHEVRON_RANGE: f32 = 150.0;
 
@@ -8990,100 +8625,13 @@ fn build_gates(seed: f32, prof: &CourseProfile) -> Vec<Gate> {
     gates
 }
 
-fn fit_gates_to_real_map(gates: &mut [Gate], rm: &RealMap) {
-    if gates.is_empty() {
-        return;
-    }
-    let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
-    let (mut min_z, mut max_z) = (f32::INFINITY, f32::NEG_INFINITY);
-    for g in gates.iter() {
-        min_x = min_x.min(g.c.x);
-        max_x = max_x.max(g.c.x);
-        min_z = min_z.min(g.c.z);
-        max_z = max_z.max(g.c.z);
-    }
-    let span_x = (max_x - min_x).max(40.0);
-    let span_z = (max_z - min_z).max(120.0);
-    let scale = (rm.sx * 0.72 / span_x).min(rm.sz * 0.72 / span_z).min(1.0);
-    let src_cx = 0.5 * (min_x + max_x);
-    let src_cz = 0.5 * (min_z + max_z);
-    let dst_cx = rm.ox + rm.sx * 0.5;
-    let dst_cz = rm.oz + rm.sz * 0.5;
-    for g in gates.iter_mut() {
-        let gx = dst_cx + (g.c.x - src_cx) * scale;
-        let gz = dst_cz + (g.c.z - src_cz) * scale;
-        let clear = g.c.y.clamp(1.2, 18.0);
-        g.c = Vec3::new(gx, rm.sample(gx, gz) + clear, gz);
-    }
-}
-
-/// Consumer half of gate-polyline data files (`data/gates/<World>.json`):
-/// when a world/course entry exists, load its exported `[x, y, z, yaw]`
-/// polyline directly; for `real_ue5` courses keep true UE5 world coordinates
-/// (including lower beach/valley elevations), otherwise drape synthetic
-/// replica polylines cleanly onto the real world terrain when present.
-fn load_gates_from_file(world: &str, course: &str) -> Option<Vec<Gate>> {
-    let path = format!("data/gates/{world}.json");
-    let txt = std::fs::read_to_string(&path).ok()?;
-    let root: serde_json::Value = serde_json::from_str(&txt).ok()?;
-    let cobj = root.get("courses")?.get(course)?;
-    let arr = cobj.get("gates")?.as_array()?;
-    if arr.is_empty() {
-        return None;
-    }
-    let real_ue5 = cobj.get("real_ue5").and_then(|v| v.as_bool()).unwrap_or(false);
-    let rm = real_map_for(world);
-    let n = arr.len().min(32);
-    let mut gates = Vec::with_capacity(n);
-    for (i, row) in arr.iter().take(n).enumerate() {
-        let vals = row.as_array()?;
-        if vals.len() < 4 {
-            return None;
-        }
-        let x = vals[0].as_f64()? as f32;
-        let raw_y = vals[1].as_f64()? as f32;
-        let y = if real_ue5 {
-            if let Some(ref rm) = rm {
-                raw_y.max(rm.sample(x, vals[2].as_f64()? as f32) + 0.5)
-            } else {
-                raw_y
-            }
-        } else {
-            raw_y.max(1.0)
-        };
-        let z = vals[2].as_f64()? as f32;
-        let yaw = vals[3].as_f64()? as f32;
-        let shape = if i + 1 == n {
-            5
-        } else if i == 12 && n > 20 {
-            4
-        } else {
-            0
-        };
-        gates.push(Gate { c: Vec3::new(x, y, z), yaw, flash: 0.0, shape });
-    }
-    if !real_ue5 {
-        if let Some(ref rm) = rm {
-            fit_gates_to_real_map(&mut gates, rm);
-        }
-    }
-    Some(gates)
-}
-
 fn build_gates_for_course(
     world: &str,
     course: &str,
     seed: f32,
     prof: &CourseProfile,
 ) -> Vec<Gate> {
-    if let Some(g) = places::course(world, course).or_else(|| load_gates_from_file(world, course)) {
-        return g;
-    }
-    let mut g = build_gates(seed, prof);
-    if let Some(ref rm) = real_map_for(world) {
-        fit_gates_to_real_map(&mut g, rm);
-    }
-    g
+    places::course(world, course).unwrap_or_else(|| build_gates(seed, prof))
 }
 
 /// lay gates out along the course profile from an explicit shape list
@@ -9351,10 +8899,10 @@ impl Frustum {
 /// Per-family static landmarks, built once per race start off the racing
 /// line (relative to the course centre at that z) and sat on the terrain.
 /// Only boxes: no new mesh formats, drawn with draw_cube.
-/// Alizol identity: tank farm with catwalk bridges, flare stack with
+/// Round the meadow: a tank farm with catwalk bridges, flare stack with
 /// glowing tip, pipe manifolds, and course-side valve stations and
 /// drum pallets outside the keep-clear band.
-fn alizol_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
+fn tank_dressing(out: &mut Vec<Landmark>, put: &dyn Fn(&mut Vec<Landmark>, f32, f32, f32, f32, f32, f32, Color), corridor: f32) {
     let steel = Color::new(0.46, 0.48, 0.50, 1.0);
     let conc = Color::new(0.58, 0.56, 0.52, 1.0);
     let rust = Color::new(0.52, 0.30, 0.20, 1.0);
@@ -9730,7 +9278,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
         // ---- real-content kits: SM_ names taken from each world's own
         // persistent umap name table (tools/rar-extract/mapinventory.mjs),
         // placed off the race line with the same ground-sink helper ----
-        "Alizol" | minigames::arena::LEA => {
+        minigames::arena::LEA => {
             let steel = Color::new(0.42, 0.44, 0.46, 1.0);
             let conc = Color::new(0.55, 0.54, 0.52, 1.0);
             let rust = Color::new(0.48, 0.30, 0.22, 1.0);
@@ -9743,7 +9291,7 @@ fn build_landmarks(pal: &Palette, terrain: &Terrain) -> Vec<Landmark> {
             for i in 0..3 {
                 put(&mut out, -45.0 + i as f32 * 10.0, -250.0, 0.0, 8.0, 4.0, 0.6, conc); // SM_Wall_*
             }
-            alizol_dressing(&mut out, &put, prof.corridor);
+            tank_dressing(&mut out, &put, prof.corridor);
         }
         minigames::arena::YARD => {
             let white = Color::new(0.85, 0.85, 0.83, 1.0);
@@ -10095,12 +9643,8 @@ fn build_outer_world_lods(
     let pine_dom = prof.tree_sp.first().copied() == Some(Species::Pine);
     let palm_dom = prof.tree_sp.first().copied() == Some(Species::Palm);
 
-    // Exclude the playable inner core (RealMap rectangle, gate lines, start pad)
-    let (mut core_x0, mut core_x1, mut core_z0, mut core_z1) = if let Some(rm) = real_map_for(&pal.world) {
-        (rm.ox - 70.0, rm.ox + rm.sx + 70.0, rm.oz - 70.0, rm.oz + rm.sz + 70.0)
-    } else {
-        (-420.0, 420.0, -1040.0, 160.0)
-    };
+    // Exclude the playable inner core (gate lines, start pad)
+    let (mut core_x0, mut core_x1, mut core_z0, mut core_z1): (f32, f32, f32, f32) = (-420.0, 420.0, -1040.0, 160.0);
     core_x0 = core_x0.min(-260.0).min(pad.x - 160.0);
     core_x1 = core_x1.max(260.0).max(pad.x + 160.0);
     core_z0 = core_z0.min(-860.0).min(pad.z - 160.0);
@@ -13601,7 +13145,7 @@ async fn main() {
         places::leave();
         let (mut g, c, mut t) = build_terrain(ground, &cliff_tex, pal);
         placement::settle_gates(gs, &t);
-        let (pad, pad_yaw) = minigames::arena::pad_at().unwrap_or_else(|| pad_for_world(&pal.world, gs, &t));
+        let (pad, pad_yaw) = minigames::arena::pad_at().unwrap_or_else(|| pad_for_world(gs, &t));
         set_active_pad(pad, pad_yaw);
         eprintln!(
             "terrain gv={} gi={} cv={} ci={} pad={:?}",
@@ -13616,8 +13160,7 @@ async fn main() {
             let rocks = build_rocks(&t, &[], &[]);
             return (g, StaticMesh::new(&c), t, rocks, Vec::new());
         }
-        let mut marks = build_world_landmarks(pal, &mut t, gs, pad);
-        placement::sync_relief(&mut g, &t);
+        let mut marks = build_world_landmarks(pal, &t, gs, pad);
         let spots = if pal.open { build_freestyle(pal.seed, pal, &t) } else { Vec::new() };
         nature::tint_ground(&mut g, pal, &t);
         nature::carve_lake(&mut t, &mut g, &mut marks, &spots, pal, gs, pad);
@@ -14201,6 +13744,7 @@ async fn main() {
     }
     let has = |k| std::env::var_os(k).is_some();
     let (ft_hook, stats_hook, top_hook) = (has("TRYP_FT"), has("TRYP_STATS"), has("TRYP_TOP"));
+    let mut leg_floor = LegFloor::default();
     let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
     #[cfg(not(target_arch = "wasm32"))]
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
@@ -16975,7 +16519,7 @@ async fn main() {
         // Freestyle is an open playground: the valley box does not apply.
         if race_mode != 1 && !menu && !drone.finished && disq_t < 0.0 {
             let p = drone.pos;
-            let (min_x, max_x, min_y, max_y, min_z, max_z) = dq_bounds(&cur_pal.world, &gates, active_pad().0);
+            let (min_x, max_x, min_y, max_y, min_z, max_z) = dq_bounds(&cur_pal.world);
             if p.x < min_x || p.x > max_x || p.z < min_z || p.z > max_z || p.y > max_y || p.y < min_y {
                 disq_t = 2.0;
                 eprintln!("*** DISQUALIFIED ***");
@@ -18540,8 +18084,8 @@ async fn main() {
                 Vec4::new(
                     (get_time() % 3600.0) as f32,
                     set_water as f32,
-                    // (2 and 3: a pond, no surf at its edge)
-                    if set_night { 1.0 } else { 0.0 } + if cur_pal.world == places::RANCH { 2.0 } else { 0.0 },
+                    // (2 and 3: sheltered water, no surf at its edge)
+                    if set_night { 1.0 } else { 0.0 } + if matches!(cur_pal.world.as_str(), places::RANCH | places::DOCK) { 2.0 } else { 0.0 },
                     WIND_PRESET_MULT[wind_preset].clamp(0.5, 2.2),
                 ),
             );
@@ -18569,7 +18113,11 @@ async fn main() {
             // on the ground instead of leaving it hanging in the air
             for s in [-1.0f32, 1.0f32] {
                 let p = g.c + side * (s * hw);
-                let gy = if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) };
+                // (a leg is at most 14 m long there; asking for the floor is dear)
+                if places::active() && !frustum.sees(p - Vec3::Y * 7.0, 7.3) {
+                    continue;
+                }
+                let gy = if places::active() { leg_floor.at(p, frame as u64, |p| terrain.floor(p)) } else { terrain.height(p.x, p.z) };
                 let leg = p.y - gy;
                 // high above a gorge or the sea a gate hangs free
                 let hung = places::active() && leg > 14.0;
@@ -19206,7 +18754,7 @@ async fn main() {
                 320
             } else if cur_pal.world == minigames::arena::YARD {
                 60
-            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE | places::KARST | places::RANCH) {
+            } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE | places::KARST | places::RANCH | places::DOCK) {
                 25 * set_post
             } else {
                 0
@@ -19281,7 +18829,7 @@ async fn main() {
                         );
                     } else if cur_pal.world == places::FROST {
                         draw_rectangle(p[0], p[1], p[3], p[3], Color::new(1.0, 1.0, 1.0, 0.65));
-                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE | places::KARST | places::RANCH) {
+                    } else if set_post >= 1 && !set_night && matches!(cur_pal.world.as_str(), places::COVE | places::ALPINE | places::QUARRY | places::WADI | places::FROST | places::FORGE | places::KILN | places::RIDGE | places::LODE | places::KARST | places::RANCH | places::DOCK) {
                         let c = Color::new(0.45 + 0.35 * (p[2] * 3.0).fract(), 0.68, 0.25, 0.38);
                         draw_rectangle(p[0], p[1], 3.5 + p[3] * 1.5, 2.0, c);
                     } else {
@@ -21656,7 +21204,7 @@ mod collision_tests {
 
     #[test]
     fn every_world_scatters_its_own_species_off_the_race_line() {
-        for w in ["Fjordland", minigames::arena::DUNES, "Alizol"] {
+        for w in ["Fjordland", minigames::arena::DUNES, minigames::arena::LEA] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -21704,7 +21252,7 @@ mod collision_tests {
 
     #[test]
     fn freestyle_worlds_get_structures_with_gaps() {
-        for w in ["Alizol", "Fjordland"] {
+        for w in [minigames::arena::LEA, "Fjordland"] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23104,7 +22652,7 @@ mod photo97_ceiling_tests {
         assert!(!scatter_blocked(Vec3::new(10.0, 2.0, 10.0), 1.0, &[sea], &[]));
         assert!(scatter_blocked(Vec3::new(10.0, -12.0, 10.0), 1.0, &[sea], &[]), "flooded pit");
         // real worlds: no obstacle overlaps a landmark it sits below the top of
-        for w in [minigames::arena::DUNES, "Alizol"] {
+        for w in [minigames::arena::DUNES, minigames::arena::LEA] {
             let mut pal = palette_for(w);
             pal.seed = course_seed(w, "x");
             let terr = Terrain { h: vec![0.0; 161 * 161] };
@@ -23162,6 +22710,15 @@ mod start_gate181_tests {
         assert_eq!(env_vec3(""), None);
         assert_eq!(env_vec3("1,2"), None);
         assert_eq!(env_vec3("a,b,c"), None);
+    }
+
+    #[test]
+    fn floor_below_a_post_is_asked_for_again_in_time() {
+        let mut l = LegFloor::default();
+        let p = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(l.at(p, 0, |_| 1.0), 1.0);
+        assert_eq!(l.at(p, 29, |_| 0.0), 1.0);
+        assert_eq!(l.at(p, 30, |_| 0.0), 0.0);
     }
 
     #[test]
@@ -23360,7 +22917,7 @@ mod banners114_tests {
         assert!(sun.y < 0.7, "its sun counts as low");
         assert!(shaft_strength("Fjordland", false, sun, sun) > 0.99);
         assert_eq!(shaft_strength("Fjordland", true, sun, sun), 0.0, "night palette stays clean");
-        assert_eq!(shaft_strength("Alizol", false, sun, sun), 0.0);
+        assert_eq!(shaft_strength(minigames::arena::LEA, false, sun, sun), 0.0);
         assert_eq!(shaft_strength("Fjordland", false, Vec3::new(0.0, 0.9, 0.44).normalize(), Vec3::Y), 0.0, "high sun");
         assert_eq!(shaft_strength("Fjordland", false, sun, -sun), 0.0, "sun behind the camera");
         let mut ob = Obstacle { p: Vec3::new(0.0, 0.0, -40.0), r: 1.5, tree: true, flash: 0.0, sp: Species::Pine, hp: f32::INFINITY, fall: 0.0, fall_dir: Vec3::X };
@@ -23564,7 +23121,7 @@ mod amb105_tests {
         assert_eq!(amb_family(places::FROST), AmbFamily::Alpine);
         assert_eq!(amb_family(minigames::arena::DUNES), AmbFamily::Desert);
         assert_eq!(amb_family(places::ARENA), AmbFamily::Stadium);
-        assert_eq!(amb_family("Alizol"), AmbFamily::Rural);
+        assert_eq!(amb_family(minigames::arena::LEA), AmbFamily::Rural);
         assert_eq!(amb_family(places::QUARRY), AmbFamily::Plant);
     }
 
@@ -23602,7 +23159,7 @@ mod yard217_tests {
     #[test]
     fn the_yard_has_its_own_palette_landmarks_and_clear_race_line() {
         let f = palette_for(minigames::arena::YARD);
-        for w in ["Alizol", "Fjordland"] {
+        for w in [minigames::arena::LEA, "Fjordland"] {
             let o = palette_for(w);
             assert!(o.ground != f.ground && o.sky != f.sky, "the yard shares a palette with {w}");
         }
@@ -23849,7 +23406,7 @@ mod all_worlds_identity_tests {
     fn upgraded_world_dressings_keep_race_line_clear() {
         let terr = Terrain { h: vec![0.0; 161 * 161] };
         let upgraded = [
-            "Alizol",
+            minigames::arena::LEA,
         ];
         for w in upgraded {
             let mut pal = palette_for(w);
@@ -23863,7 +23420,7 @@ mod all_worlds_identity_tests {
                 o.push((Vec3::new(x, lift + h * 0.5, z), Vec3::new(bw, h, d), col));
             };
             match w {
-                "Alizol" => alizol_dressing(&mut dressing, &put, pal.course.corridor),
+                minigames::arena::LEA => tank_dressing(&mut dressing, &put, pal.course.corridor),
                 _ => unreachable!(),
             }
             for l in &dressing {
@@ -23906,91 +23463,6 @@ mod all_worlds_identity_tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn gate_polylines_load_from_data_files() {
-        let sc = load_gates_from_file("Alizol", &worlds().iter().find(|w| w.world == "Alizol").unwrap().races[0]);
-        assert!(sc.as_ref().is_some_and(|g| !g.is_empty()), "Alizol gates");
-        assert!(load_gates_from_file("NoSuchWorld", "NoSuchCourse").is_none());
-    }
-
-    #[test]
-    fn real_maps_load_terrain_landmarks_and_courses() {
-        let ws = worlds();
-        assert_eq!(ws.len(), 24);
-        let mut real_count = 0usize;
-        let mut real_ue5_gate_courses = 0usize;
-        for w in &ws {
-            let rm = real_map_for(&w.world);
-            if w.world == "Fjordland" || w.world == voxel::WORLD || places::is(&w.world) {
-                assert!(rm.is_none(), "{} stays procedural", w.world);
-                continue;
-            }
-            let rm = rm.unwrap_or_else(|| panic!("{} missing real map in data/maps/", w.world));
-            real_count += 1;
-            assert!(rm.w >= 256, "{} invalid heightmap width {}", w.world, rm.w);
-            assert!(rm.sx > 50.0 && rm.sz > 50.0, "{} tiny span", w.world);
-            assert!(rm.heights.iter().all(|h| h.is_finite()), "{} has non-finite height", w.world);
-            assert!(!rm.boxes.is_empty(), "{} has no extracted boxes", w.world);
-
-            let pal = palette_for(&w.world);
-            set_active_map_bounds(rm.ox, rm.oz, rm.sx, rm.sz);
-            let terr = Terrain { h: rm.heights.clone() };
-            let sy = terr.height(rm.start.x, rm.start.z);
-            assert!(sy.is_finite(), "{} non-finite height at start", w.world);
-
-            for c in course_list(w) {
-                if c == "FREESTYLE" {
-                    let (pad, _) = pad_for_world(&w.world, &[], &terr);
-                    let lm = build_world_landmarks(&pal, &mut terr.clone(), &[], pad);
-                    assert!(!lm.is_empty(), "{} freestyle no landmarks", w.world);
-                    let obs = build_world_obstacles(pal.seed, &pal, &terr, &lm, &[], &[], pad);
-                    for o in &obs {
-                        assert!(o.p.x.is_finite() && o.p.y.is_finite() && o.p.z.is_finite());
-                    }
-                    continue;
-                }
-                let gs = build_gates_for_course(
-                    &w.world,
-                    &c,
-                    course_seed(&w.world, &c),
-                    &pal.course,
-                );
-                assert!(!gs.is_empty(), "{}/{} empty gates", w.world, c);
-                let (pad, _) = pad_for_world(&w.world, &gs, &terr);
-                let (min_x, max_x, min_y, max_y, min_z, max_z) = dq_bounds(&w.world, &gs, pad);
-                assert!(
-                    pad.x >= min_x && pad.x <= max_x && pad.y >= min_y && pad.y <= max_y && pad.z >= min_z && pad.z <= max_z,
-                    "{}/{} pad outside dq_bounds",
-                    w.world,
-                    c
-                );
-                for g in &gs {
-                    assert!(
-                        g.c.x >= min_x && g.c.x <= max_x && g.c.y >= min_y && g.c.y <= max_y && g.c.z >= min_z && g.c.z <= max_z,
-                        "{}/{} gate {:?} outside dq_bounds",
-                        w.world,
-                        c,
-                        g.c
-                    );
-                    let th = rm.sample(g.c.x, g.c.z);
-                    assert!(
-                        g.c.y >= th - 0.5,
-                        "{}/{} gate {:?} buried below terrain {th}",
-                        w.world,
-                        c,
-                        g.c
-                    );
-                }
-                let lm = build_world_landmarks(&pal, &mut terr.clone(), &gs, pad);
-                assert!(!lm.is_empty(), "{}/{} no landmarks", w.world, c);
-                real_ue5_gate_courses += 1;
-            }
-        }
-        // (one less with every map that is made anew)
-        assert_eq!(real_count, 1);
-        assert_eq!(real_ue5_gate_courses, 1);
     }
 
     #[test]
@@ -24382,37 +23854,6 @@ mod all_worlds_identity_tests {
         assert_eq!(rssi, -38);
     }
 
-    #[test]
-    fn all_real_maps_pad_sits_on_ground_inside_bounds_with_full_signal() {
-        let ws = worlds();
-        assert!(!ws.is_empty());
-        for w in &ws {
-            if w.world == "Fjordland" || w.world == voxel::WORLD || places::is(&w.world) {
-                continue;
-            }
-            let rm = real_map_for(&w.world).expect("real map exists");
-            set_active_map_bounds(rm.ox, rm.oz, rm.sx, rm.sz);
-            let terr = Terrain { h: rm.heights.clone() };
-            let (pad, _) = pad_for_world(&w.world, &[], &terr);
-            let gy = terr.height(pad.x, pad.z) + 0.06;
-            assert!(
-                (pad.y - gy).abs() < 0.05,
-                "{} pad must sit on ground ({gy}), got {}",
-                w.world,
-                pad.y
-            );
-            let (min_x, max_x, min_y, max_y, min_z, max_z) = dq_bounds(&w.world, &[], pad);
-            assert!(
-                pad.x >= min_x && pad.x <= max_x && pad.y >= min_y && pad.y <= max_y && pad.z >= min_z && pad.z <= max_z,
-                "{} freestyle pad {:?} outside dq_bounds",
-                w.world,
-                pad
-            );
-            let (lq, rssi) = link_quality_from_pad(pad, pad);
-            assert_eq!(lq, 100, "{} LQ at pad", w.world);
-            assert_eq!(rssi, -38, "{} RSSI at pad", w.world);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -24432,7 +23873,7 @@ mod fjordgates229_tests {
         }
         assert!(flat.iter().filter(|g| g.c.y < island_dome("Fjordland", g.c.x, g.c.z)).count() > flat.len() / 2);
         // every other world is untouched
-        for w in [minigames::arena::DUNES, "Alizol"] {
+        for w in [minigames::arena::DUNES, minigames::arena::LEA] {
             assert_eq!(island_dome(w, 0.0, -430.0), 0.0, "{w}");
         }
         // the dome peaks over the course centre and fades to the sea
@@ -24834,12 +24275,7 @@ mod realism_collision_rt_tests {
     }
 
     #[test]
-    fn spline_overlap_dedup_collapses_clusters_and_keeps_multi_floor_stacks() {
-        let s1 = (Vec3::new(10.0, 2.0, 10.0), Vec3::new(12.0, 4.0, 8.0), WHITE);
-        let s2 = (Vec3::new(12.5, 2.2, 11.0), Vec3::new(12.0, 4.0, 8.0), WHITE);
-        let upper_floor = (Vec3::new(10.0, 12.0, 10.0), Vec3::new(12.0, 4.0, 8.0), WHITE);
-        let deduped = dedup_overlapping_boxes(vec![s1, s2, upper_floor]);
-        assert_eq!(deduped.len(), 2, "overlapping spline dup collapses while upper floor stays");
+    fn only_long_spans_get_bridge_piers() {
         assert!(!is_bridge_span(Vec3::new(20.0, 4.0, 20.0), 10.0), "square floor must not spawn bridge piers");
         assert!(is_bridge_span(Vec3::new(28.0, 2.0, 6.0), 10.0), "elongated span gets bridge piers");
     }
@@ -24852,21 +24288,10 @@ mod realism_collision_rt_tests {
     }
 
     #[test]
-    fn expanded_real_map_bounds_cover_small_chunks_and_nearby_props() {
-        for world in ["Alizol"] {
-            let rm = real_map_for(world).unwrap();
-            let (ox, oz, sx, sz) = real_map_world_bounds(&rm);
-            assert!(sx >= 2400.0 && sz >= 2400.0, "{world}: {sx}x{sz} too small");
-            assert!(rm.start.x >= ox && rm.start.x <= ox + sx, "{world}: start outside X");
-            assert!(rm.start.z >= oz && rm.start.z <= oz + sz, "{world}: start outside Z");
-        }
-    }
-
-    #[test]
     fn outer_world_lods_populate_outside_core_and_stay_clear_of_gates() {
         set_active_map_bounds(-1200.0, -1630.0, 2400.0, 2400.0);
         let t = Terrain { h: vec![0.0; 251 * 251] };
-        for world in [minigames::arena::DUNES, "Alizol"] {
+        for world in [minigames::arena::DUNES, minigames::arena::LEA] {
             let pal = palette_for(world);
             let gates = vec![Gate { c: Vec3::new(0.0, 2.0, -60.0), yaw: std::f32::consts::PI, flash: 0.0, shape: 0 }];
             let ol = build_outer_world_lods(&t, &pal, &gates, &[], Vec3::ZERO);
@@ -24911,7 +24336,7 @@ mod landmark_sets217_tests {
     fn the_217_worlds_do_not_share_a_landmark_set() {
         let names = [
             minigames::arena::YARD,
-            "Alizol",
+            minigames::arena::LEA,
             "Fjordland",
         ];
         let terr = Terrain { h: vec![0.0; 161 * 161] };

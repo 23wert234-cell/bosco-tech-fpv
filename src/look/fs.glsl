@@ -277,6 +277,20 @@ void main() {
     c = mix(paint, lin(t) * vec3(1.35, 1.15, 1.05), rust);
     rough = mix(0.42 + 0.25 * big.b, 0.9, rust);
     bend *= 0.35 + 0.65 * rust;
+#if defined(DOCK_STEEL) && !defined(LOW)
+    // Narrow trails of oxide on vertical plates.
+    float leak = texture2D(Nrm, uv * vec2(0.34, 0.021) + big.r * 0.014).b;
+    float oxide = smoothstep(0.68, 0.83, leak + (big.b - 0.65) * 0.52 + (n.b - 0.6) * 0.21);
+    // On the bow water collects on the welds and under the hawse.
+    float bow = step(-82.0, wpos.x) * step(wpos.x, -68.0) * step(abs(wpos.z), 7.1);
+    float anchor = (1.0 - smoothstep(0.06, 0.82, abs(wpos.x + 76.68 + 0.12 * (leak - 0.5))))
+        * smoothstep(-3.5, 0.6, wpos.y) * step(wpos.y, 1.65);
+    float weld = fract((2.6 - wpos.y) / 1.38);
+    float run = smoothstep(0.53, 0.73, leak + 0.4 * (big.b - 0.65)) * (1.0 - weld);
+    oxide = max(oxide * smoothstep(0.30, 0.7, foot), bow * max(anchor * (0.48 + leak), run * 0.68));
+    oxide *= (1.0 - abs(N.y)) * close;
+    c = mix(c, vec3(0.18, 0.056, 0.016) * (0.5 + t.r), oxide * 0.76);
+#endif
 #else
     c = lin(t / MEAN) * lin(color.rgb);
 #ifdef LANTERN
@@ -338,6 +352,32 @@ void main() {
     dust = max(dust, smoothstep(0.7, 0.95, N.y) * (0.25 + 0.5 * big.b));
     c = mix(c, vec3(0.255, 0.215, 0.165) * (0.7 + 0.5 * n.b), clamp(dust * DUST, 0.0, 0.85));
     rough = mix(rough, 0.95, clamp(dust, 0.0, 1.0));
+#ifdef DOCK_WALL
+    // The high-water stain, and patchy wet slabs down by the drains.
+    float soaked = 1.0 - smoothstep(-0.28, 0.14, wpos.y + (n.b - 0.5) * 0.38);
+    float damp = soaked * smoothstep(0.4, 0.72, big.b + (n.b - 0.6) * 0.5);
+    c *= mix(vec3(1.0, 0.97, 0.91), vec3(0.46, 0.43, 0.38), 0.45 * soaked + 0.55 * damp);
+    rough = mix(rough, 0.60, damp);
+    // (mud of the lake in the pores: grey-brown in the shade as well)
+    float bottom = (1.0 - step(-5.45, wpos.y)) * smoothstep(0.9, 0.99, N.y);
+    c *= mix(vec3(1.0), vec3(1.10, 0.96, 0.80), bottom);
+#ifndef LOW
+    float silt = smoothstep(0.52, 0.81, big.b + 0.29 * (n.r - 0.5));
+    c = mix(c, vec3(0.18, 0.087, 0.034) * (0.4 + n.b), wall * dirt * 0.5);
+    // Wet where it runs to the drains, in broken patches with a tide mark of silt.
+    float lies = texture2D(Nrm, wpos.xz * vec2(0.013, 0.027), 3.0).b * 0.72 + texture2D(Nrm, wpos.zx * 0.19 + 0.3).b * 0.18 + n.b * 0.10
+        + 0.05 * smoothstep(5.0, 10.0, abs(wpos.z)) * 0.25 - 0.805;
+    float wets = smoothstep(-0.004, 0.010, lies) * bottom;
+    c *= 1.0 - 0.52 * wets;
+    c = mix(c, vec3(0.150, 0.112, 0.070) * (0.5 + n.b), 0.5 * bottom * smoothstep(-0.022, -0.004, lies) * (1.0 - wets));
+    rough = mix(rough, 0.48, wets);
+    // Pockets of still water in the recessed drains, silt on the flats.
+    float standing = bottom * (1.0 - step(-5.6, wpos.y)) * smoothstep(0.34, 0.72, silt);
+    c = mix(c, vec3(0.082, 0.070, 0.052) * (0.5 + n.b), silt * bottom * 0.6);
+    rough = mix(rough, 0.55, standing);
+    bend *= 1.0 - 0.5 * max(standing, wets);
+#endif
+#endif
 #endif
 #endif
 
@@ -468,6 +508,27 @@ void main() {
 #else
     c = air * mix(vec3(1.0), det * mix(hue, TINT, w), fade) * (0.70 + 0.55 * far);
 #endif
+#ifdef SLABS
+    // Tar in the seams of the six-metre concrete apron.
+    vec2 edge = abs(fract((q + vec2(50.0, 0.0)) / 6.0 + 0.5) - 0.5) * 6.0;
+    float seam = 1.0 - smoothstep(0.01, 0.038 + d * 0.001, min(edge.x, edge.y) + (m.r - 0.6) * 0.10);
+    c *= 1.0 - seam * w * 0.7 * close;
+    // Faded safety lines beside the crane rails and along the launch lane.
+    float rail = abs(abs(q.y) - 20.2) + max(abs(q.x + 42.5) - 51.0, 0.0);
+    vec2 pad = abs(q - vec2(-16.0, 66.0));
+    float lane = abs(pad.y - 3.5) + max(abs(q.x + 49.0) - 42.0, 0.0);
+    float mark = abs(max(pad.x, pad.y) - 1.75) + max(1.0 - min(pad.x, pad.y), 0.0);
+    float stripe = 1.0 - smoothstep(0.049, 0.08 + 0.001 * d, min(mark, min(rail, lane)));
+    c = mix(c, vec3(0.58, 0.35, 0.045) * det, stripe * w * close * smoothstep(0.47, 0.70, m.r + (far - 0.45) * 0.32) * (1.0 - seam));
+#ifndef LOW
+    // Parallel tyre scuffs turning towards the quay; scattered oil drops.
+    float tread = abs(abs(length(q - vec2(-28.0, 43.0)) - 21.8) - 0.82);
+    float rub = (1.0 - smoothstep(0.065, 0.16, tread)) * smoothstep(39.0, 57.0, q.y);
+    vec2 drip = fract(q * vec2(1.7, 2.2) + m.r * 0.21) - 0.5;
+    float drops = (1.0 - smoothstep(0.03, 0.14, length(drip))) * smoothstep(0.73, 0.86, far) * step(pad.y, 3.0);
+    c *= 1.0 - w * close * (0.35 * rub * smoothstep(0.36, 0.70, m.r) + 0.56 * drops);
+#endif
+#endif
 #ifndef CLIFF
     bend *= fade;
 #endif
@@ -489,6 +550,9 @@ void main() {
 #else
     c *= 1.0 - 0.5 * smoothstep(0.12, 0.50, wet + (0.45 - m.r) * 0.5 + (far - 0.5) * 0.4) * step(0.01, wet);
     float pool = smoothstep(0.42, 0.92, wet + (0.45 - m.r) * 0.6 + (far - 0.5) * 0.5);
+#ifdef SLABS
+    pool *= 0.68 * smoothstep(0.997, 0.999, N.y);
+#endif
     rough = mix(rough, 0.05, pool);
     bend *= 1.0 - pool;
     c = mix(c, vec3(0.055, 0.048, 0.038), pool * 0.7);
@@ -563,6 +627,10 @@ void main() {
     // light from above, and thrown back by the pale yard
     vec3 amb = mix(YardLight, blue * 1.12, M.y * 0.5 + 0.5);
     amb *= 0.05 + 0.95 * sky * (0.45 + 0.55 * sky);
+#ifdef DOCK_WALL
+    // down in the dock hull and walls throw back the light, little of the sky does
+    amb = mix(amb, dot(amb, vec3(0.3, 0.5, 0.2)) * vec3(1.12, 0.99, 0.82), 0.85 * soaked);
+#endif
     // the light that finds its way in through gates and leaves
     amb += vec3(0.052, 0.050, 0.045) * (1.0 - sky) * (0.05 + 0.95 * day);
     vec3 col = c * (sunc * lit * open * face + amb);
@@ -576,6 +644,9 @@ void main() {
     col += sunc * lit * open * face * min(a2 / (den * den) * 0.045, 6.0);
     vec3 R = reflect(-V, M);
     vec3 env = mix(vec3(0.20, 0.18, 0.15), mix(Haze, blue * 1.3, clamp(R.y * 1.6, 0.0, 1.0)), smoothstep(-0.12, 0.10, R.y)) * day;
+#ifdef DOCK_WALL
+    env = mix(env, vec3(0.19, 0.165, 0.13) * day, 0.88 * soaked);
+#endif
 #ifdef RICH
 #if defined(GLASS) || defined(METAL) || defined(GROUND)
     // no pane is quite even

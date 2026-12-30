@@ -6,7 +6,7 @@
     ("CoveTown", include_bytes!("CoveTown.bin")),
     ("OldForge", include_bytes!("OldForge.bin")),
     ("ValleyStadium", include_bytes!("ValleyStadium.bin")),
-    ("Alizol", include_bytes!("Alizol.bin")),
+    ("DryDock", include_bytes!("DryDock.bin")),
     ("DryKiln", include_bytes!("DryKiln.bin")),
     ("PalosVerdes", include_bytes!("PalosVerdes.bin")),
     ("RidgeShell", include_bytes!("RidgeShell.bin")),
