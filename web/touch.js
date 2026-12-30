@@ -476,7 +476,7 @@ function draw_cal() {
     }
     if (c.phase === 1) return ui.querySelectorAll(".dev").forEach((e, i) => e.classList.toggle("sel", i === c.dev));
     const [stick, way] = AXIS_STEPS[c.step];
-    ui.querySelector(".say").textContent = c.phase === 2 ? `Push the ${stick} ${way}, then let go.` : "All four bars should be full.";
+    ui.querySelector(".say").textContent = c.phase === 2 ? c.gone ? "The controller is gone. Connect it again, and it goes on from here." : c.radio && c.step === 0 ? "Throttle all the way down first. Then push the left stick up." : `Push the ${stick} ${way}, then let go.` : "All four bars should be full.";
     const [pitch, roll, yaw, thr] = c.at;
     ui.querySelectorAll(".pad i").forEach((e, i) => { const [x, y] = i ? [roll, pitch] : [yaw, thr]; e.style.transform = `translate(${x * 1.4}%, ${-y * 1.4}%)`; });
     ui.querySelectorAll("progress").forEach((e, i) => e.value = c.full[i]);

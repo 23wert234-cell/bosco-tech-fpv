@@ -60,11 +60,11 @@ for name, (rgb, contrast, base) in materials.items():
 # Mirror-safe symbols: chevrons point to the centre from either approach;
 # black and white checks identify the finish even without colour perception.
 for finish in (False,True):
-    img = Image.new('RGB',(1024,256),'#102030')
+    img = Image.new('RGB',(1024,256),'#0b1220')
     draw = ImageDraw.Draw(img)
-    accent = '#ffba32' if finish else '#24e6cc'
+    accent, edge = '#ff9a1a', '#4aa8ff'
     for y in (0,236):
-        draw.rectangle((0,y,1023,y+19),accent)
+        draw.rectangle((0,y,1023,y+19),edge)
     if finish:
         for x in range(16):
             for y in range(4):

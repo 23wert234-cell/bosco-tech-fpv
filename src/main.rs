@@ -20,6 +20,8 @@ mod alarms;
 mod awake;
 mod backdrop;
 mod boom;
+mod calpage;
+mod calwalk;
 mod bots;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
@@ -347,18 +349,19 @@ fn effective_drone_spec(base: DroneSpec, b: DroneBuild) -> DroneSpec {
         batt_mah: (base.batt_mah * batt_scale).round(),
     }
 }
-// medal times of courses without a lap of their own, MASTER..BRONZE
+// medal times of courses without a lap of their own, LEGEND..BRONZE
 const MEDAL_T: [f32; 6] = [6.9, 7.5, 8.7, 10.0, 16.7, 21.2];
 /// the same as shares of an easy, clean lap
 const MEDAL_LAP: [f32; 6] = [0.7, 0.75, 0.8, 0.87, 1.0, 1.15];
-const MEDAL_N: [&str; 6] = ["MASTER", "TITANE", "PLATINUM", "GOLD", "SILVER", "BRONZE"];
+const MEDAL_N: [&str; 6] = ["LEGEND", "DIAMOND", "PLATINUM", "GOLD", "SILVER", "BRONZE"];
 // wind: where it blows to, its speed in m/s and how much it pushes
-const WIND_DIR_DEG: f32 = 45.57;
+const WIND_DIR_DEG: f32 = 45.0;
 const WIND_MS: f32 = 2.0;
 const WIND_K: f32 = 0.25;
-// wind strength: shares of WIND_MS
-const WIND_PRESET_NAMES: [&str; 4] = ["WEAK", "MID", "DEFAULT", "STRONG"];
-const WIND_PRESET_MULT: [f32; 4] = [0.1, 0.5, 1.0, 5.0];
+// wind strength: shares of WIND_MS, the middle of forces 0, 1, 2 and 5 of the
+// Beaufort scale: 0.1, 0.9, 2.0 and 9.4 m/s (docs/ASSETS.md)
+const WIND_PRESET_NAMES: [&str; 4] = ["CALM", "LIGHT AIR", "LIGHT BREEZE", "FRESH BREEZE"];
+const WIND_PRESET_MULT: [f32; 4] = [0.05, 0.45, 1.0, 4.7];
 const RATE_PITCH: f32 = 720f32.to_radians();
 const RATE_ROLL: f32 = 720f32.to_radians();
 const RATE_YAW: f32 = 320f32.to_radians();
@@ -372,14 +375,14 @@ const STALL_BLEED: f32 = 0.25;
 // rate profiles: shares of the full rates above for roll, pitch and yaw. They
 // come from the game this one began with (docs/ASSETS.md) and stay as they are,
 // so that nobody's drone flies differently.
-const RATE_PROFILE_NAMES: [&str; 6] = ["FAST", "MEDIUM", "NONE", "SMOOTH", "SUPER SMOOTH", "SUPER_SMOOTH"];
+const RATE_PROFILE_NAMES: [&str; 6] = ["RAPID", "SPORT", "NEUTRAL", "CRUISE", "CINEMA", "TRAINER"];
 const RATE_PROFILE_MULT: [[f32; 3]; 6] = [
-    [1.875, 1.825, 1.45], // FAST
-    [1.75, 1.7625, 1.45], // MEDIUM
-    [1.0, 1.0, 1.0],      // NONE
-    [0.8, 0.8, 0.8],      // SMOOTH
-    [0.65, 0.65, 0.65],   // SUPER SMOOTH
-    [0.55, 0.55, 0.55],   // SUPER_SMOOTH
+    [1.875, 1.825, 1.45], // RAPID
+    [1.75, 1.7625, 1.45], // SPORT
+    [1.0, 1.0, 1.0],      // NEUTRAL
+    [0.8, 0.8, 0.8],      // CRUISE
+    [0.65, 0.65, 0.65],   // CINEMA
+    [0.55, 0.55, 0.55],   // TRAINER
 ];
 /// One row of data/worlds.json: a map and the names of its courses.
 #[derive(serde::Deserialize)]
@@ -4540,6 +4543,12 @@ fn cal_axes_sgn(
         axes[1] = chk_ax[1][1];
         sgs[1] = chk_sgn[1][1]; // roll: stick right -> +1
     }
+    // a stick that was not found has none of the axes of the other one
+    for i in 0..4 {
+        if sgs[i] == 0.0 && (0..4).any(|k| sgs[k] != 0.0 && axes[k] == axes[i]) {
+            axes[i] = chan_axes(kind).into_iter().chain(0..8).find(|a| !axes.contains(a)).unwrap_or(axes[i]);
+        }
+    }
     for i in 0..4 {
         if sgs[i] == 0.0 {
             sgs[i] = chan_sign(i);
@@ -6326,7 +6335,11 @@ fn sticks(
             // (the radio slider keeps its (x+1)/2 mapping); `limit_thr`
             // forces the same on a radio
             let centring = pad_kind() == 0;
-            thr = if lim || centring {
+            let none = cal.is_some_and(|c| c.ch[3].max - c.ch[3].min <= 1.0 && PAD_MAX.lock().unwrap()[c.ax[3].min(7)] < 1.0);
+            thr = if none {
+                // (a joystick without an axis for it leaves it to the keys)
+                *kbd_thr
+            } else if lim || centring {
                 if o(3) < 0.02 {
                     0.0
                 } else {
@@ -10841,19 +10854,19 @@ fn make_cloud_texture(soft: bool) -> Texture2D {
     t
 }
 
-/// issue #77: the original gate palette, proven from the material graph
-/// (MI_Shapes_Gates_V1 -> M_Master_FPV_Gate -> T_Forme_Gates_V1_BC): teal
-/// and white ring bands separated by mustard lines. One period is 32 px -
-/// teal 14, white 14, mustard 4 - repeated over the 128 px strip so a gate
-/// bar shows four periods end to end at any distance.
-fn gate_band_rgb(x: u32) -> [f32; 3] {
-    const TEAL: [f32; 3] = [0.04, 0.52, 0.58];
-    const WHITE: [f32; 3] = [0.93, 0.93, 0.9];
-    const MUSTARD: [f32; 3] = [0.83, 0.64, 0.11];
-    match x % 32 {
-        0..=13 => TEAL,
-        14..=27 => WHITE,
-        _ => MUSTARD,
+/// The bands of a gate's bars, in the colours of our logo: slanted stripes of
+/// blue, white and orange. Blue and orange are the pair that stays apart for
+/// every common kind of colour blindness, and the white between them stands
+/// out from grass, rock and night. One period is 32 px, the strip has four, so
+/// a bar shows several of them at any distance.
+fn gate_band_rgb(x: u32, y: u32) -> [f32; 3] {
+    const BLUE: [f32; 3] = [0.10, 0.50, 1.0];
+    const WHITE: [f32; 3] = [0.95, 0.95, 0.93];
+    const ORANGE: [f32; 3] = [1.0, 0.55, 0.0];
+    match (x + y) % 32 {
+        0..=11 => BLUE,
+        12..=16 | 27..=31 => WHITE,
+        _ => ORANGE,
     }
 }
 
@@ -10862,7 +10875,7 @@ fn gate_ring_image() -> Image {
     let mut bytes = vec![0u8; w as usize * h as usize * 4];
     for y in 0..h {
         for x in 0..w {
-            let [r, g, b] = gate_band_rgb(x as u32);
+            let [r, g, b] = gate_band_rgb(x as u32, y as u32);
             // a touch of vertical shading so the ring reads as a tube
             let k = 0.85 + 0.3 * (1.0 - ((y as f32 - 7.5) / 8.0).abs());
             let o = ((y * w + x) * 4) as usize;
@@ -10885,55 +10898,39 @@ fn make_gate_ring_texture() -> Texture2D {
     t
 }
 
-/// issue #77: the teardrop flags on the posts of the gates.
-/// A mustard drop with a white rim: circle head plus a tapered tail.
-fn teardrop_mask(x: i32, y: i32) -> bool {
-    let dx = x - 16;
-    let dy = y - 21;
-    if dx * dx + dy * dy <= 49 {
-        return true;
+/// The flags on the posts of a gate: a pennant with two tails on its pole.
+/// 0 nothing, 1 rim and pole, 2 orange, 3 blue.
+fn pennant(x: i32, y: i32) -> u8 {
+    let cloth = |x: i32, y: i32| {
+        let up = (y - 10).abs();
+        (4..=30).contains(&x) && up <= 8 && x <= 22 + up
+    };
+    if (2..=4).contains(&x) && (1..=31).contains(&y) {
+        1
+    } else if !cloth(x, y) {
+        0
+    } else if [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| !cloth(x + d.0, y + d.1)) {
+        1
+    } else if x <= 12 {
+        3
+    } else {
+        2
     }
-    if (3..=21).contains(&y) {
-        let t = (21 - y) as f32 / 18.0;
-        let wdt = 7.0 * (1.0 - t);
-        return (x - 16).abs() as f32 <= wdt;
-    }
-    false
 }
 
-fn teardrop_image() -> Image {
+fn pennant_image() -> Image {
     let (w, h) = (32u16, 32u16);
-    let mut bytes = vec![0u8; w as usize * h as usize * 4];
+    let mut bytes = Vec::with_capacity(w as usize * h as usize * 4);
     for y in 0..h as i32 {
         for x in 0..w as i32 {
-            if !teardrop_mask(x, y) {
-                continue;
-            }
-            let rim = !teardrop_mask(x + 1, y)
-                || !teardrop_mask(x - 1, y)
-                || !teardrop_mask(x, y + 1)
-                || !teardrop_mask(x, y - 1);
-            let (r, g, b) = if rim {
-                (0.93, 0.93, 0.9)
-            } else {
-                (0.83, 0.64, 0.11)
-            };
-            let o = ((y as u32 * w as u32 + x as u32) * 4) as usize;
-            bytes[o] = (r * 255.0) as u8;
-            bytes[o + 1] = (g * 255.0) as u8;
-            bytes[o + 2] = (b * 255.0) as u8;
-            bytes[o + 3] = 255;
+            bytes.extend([[0, 0, 0, 0], [242, 242, 237, 255], [255, 140, 0, 255], [26, 128, 255, 255]][pennant(x, y) as usize]);
         }
     }
-    Image {
-        width: w,
-        height: h,
-        bytes,
-    }
+    Image { width: w, height: h, bytes }
 }
 
-fn make_teardrop_texture() -> Texture2D {
-    let t = Texture2D::from_image(&teardrop_image());
+fn make_pennant_texture() -> Texture2D {
+    let t = Texture2D::from_image(&pennant_image());
     t.set_trilinear_mipmaps();
     t
 }
@@ -11138,7 +11135,7 @@ fn build_rt_lightmap(
     (tex, [ox, oz, inv_sx, inv_sz], [min_h, inv_span])
 }
 
-/// issue #77 + #125 together: the ring now carries the teal/white
+/// issue #77 + #125 together: the ring now carries the
 /// stripe texture, and this tint keeps the flown/next feedback on top of it.
 /// Colour-blind mode keeps its orange-next / grey-flown / white-upcoming set;
 /// the default mode dims flown gates and leaves upcoming ones at full
@@ -12601,9 +12598,9 @@ async fn main() {
     set_repeat(&lawn_tex);
     lawn_tex.set_trilinear_mipmaps();
     let glare_tex = make_glare_texture();
-    // issue #77: teal/white ring bands + teardrop flags
+    // issue #77: ring bands and flags
     let ring_tex = make_gate_ring_texture();
-    let tear_tex = make_teardrop_texture();
+    let flag_tex = make_pennant_texture();
     let wall_tex = wall_tex();
     let shaft_mat = load_shaft_material();
     // world material with distance fog (issue #15), atmospheric sky shader, and wind-swaying foliage shader
@@ -12754,7 +12751,7 @@ async fn main() {
         platform::first_run(od)
     };
     let mut wind_preset = od.wind;
-    let mut rate_profile = od.rate; // MEDIUM default
+    let mut rate_profile = od.rate;
     // OPTIONS-tab settings: the menu rows below cycle these live
     let mut set_audio = od.audio; // AUDIO_LEVELS index -> 80%
     let mut set_expo = od.expo; // EXPO_LEVELS index -> 0.30
@@ -13338,46 +13335,13 @@ async fn main() {
     let mut cal_sel = 0usize;
     let mut cal_dev = 0usize;
     let mut cal_kind = 0usize;
-    let mut cal_lo = [f32::MAX; 8];
-    let mut cal_hi = [f32::MIN; 8];
-    // stick position when the calibration started: coverage and the axis
-    // check both measure travel from this rest point
-    let mut cal_rest = [0f32; 8];
+    let mut walk = calwalk::Walk::NEW;
     // no thrust at the middle of the throttle stick
     let mut cal_limit_thr = true;
-    // axis check: per stick, per prompt (UP then RIGHT), the axis that moved and the
-    // sign of its delta. usize::MAX = not yet discovered.
-    let mut chk_step = 0usize;
-    let mut chk_ax = [[usize::MAX; 2]; 2];
-    let mut chk_sgn = [[0f32; 2]; 2];
-    let mut chk_armed = false;
-    // save the sweep as per-channel min/max;
-    // axes/signs come from the axis check when it ran, else the fixed table
+    // save what the walk has measured
     macro_rules! save_cal {
         () => {{
-            let (axes, sgs) =
-                cal_axes_sgn(cal_kind as u8, &chk_ax, &chk_sgn);
-            let mut ch = [AxisCal { min: 0.0, max: 0.0 }; 4];
-            for (i, &a) in axes.iter().enumerate() {
-                let pr = PAD_RANGE.lock().unwrap()[a];
-                ch[i] = if let Some(c) = swept(cal_lo[a], cal_hi[a], cal_rest[a]) {
-                    c
-                } else if pr > 1.0 {
-                    // joydev axes are centred: -range..+range (min 0 put
-                    // the centre of a never-walked axis at half travel)
-                    AxisCal { min: -pr, max: pr }
-                } else {
-                    AxisCal { min: 0.0, max: 0.0 }
-                };
-            }
-            let cal = PadCal {
-                ver: 3,
-                kind: cal_kind as u8,
-                ch,
-                ax: axes,
-                sgn: sgs,
-                limit_thr: cal_limit_thr,
-            };
+            let cal = walk.result(cal_kind as u8, cal_limit_thr, &PAD_RANGE.lock().unwrap());
             if let Ok(js) = serde_json::to_string_pretty(&cal) {
                 let wrote = saves::write("controller.json", &js);
                 #[cfg(target_arch = "wasm32")]
@@ -13388,17 +13352,11 @@ async fn main() {
                 }
             }
             *CAL.lock().unwrap() = Some(cal);
+            // what was read by the old table is no push in the menu
+            stick_sm = [0.0; 3];
+            *PAD_REST.lock().unwrap() = StickRest::NEW;
             cal_phase = 0;
             eprintln!("controller: calibration saved");
-        }};
-    }
-    // reset the AXIS CHECK discovery (connect, back-step, recalibrate)
-    macro_rules! chk_reset {
-        () => {{
-            chk_step = 0;
-            chk_ax = [[usize::MAX; 2]; 2];
-            chk_sgn = [[0f32; 2]; 2];
-            chk_armed = false;
         }};
     }
     // ver gates older file formats: a stale axis map from an earlier
@@ -14312,120 +14270,39 @@ async fn main() {
             // a click belongs to the page it was made on: CONFIRM lies where
             // DONE was
             let bars = cal_phase == 3;
-            // every axis is recorded for the whole calibration walk so
-            // nothing the user moves is ever lost
+            let raw = *PAD_RAW.lock().unwrap();
             if cal_phase == 2 || cal_phase == 3 {
-                if let Some(r) = *PAD_RAW.lock().unwrap() {
-                    for a in 0..8 {
-                        let v = r[a] as f32;
-                        if v < cal_lo[a] {
-                            cal_lo[a] = v;
-                        }
-                        if v > cal_hi[a] {
-                            cal_hi[a] = v;
-                        }
-                    }
-                }
+                walk.record(raw);
             }
-            // follow the arrow
-            // (UP then RIGHT, left stick then right stick). The check
-            // watches every axis and records which one each prompt really
-            // moves, plus the sign of its delta - a mis-wired pad ends up
-            // with its real axes in the saved calibration. Done-per-step:
-            // nothing times out; DONE/ENTER continues.
             if cal_phase == 2 {
-                if let Some(r) = *PAD_RAW.lock().unwrap() {
-                    let pm = *PAD_MAX.lock().unwrap();
-                    let pmx = pm.iter().cloned().fold(0.25f32, f32::max);
-                    let th = (pmx * 0.2).max(100.0);
-                    let mut best = (usize::MAX, 0f32, 0f32);
-                    for a in 0..8 {
-                        let d = r[a] as f32 - cal_rest[a];
-                        if d.abs() > best.1 {
-                            best = (a, d.abs(), d);
-                        }
-                    }
-                    // re-arm at rest so drifting back to centre between
-                    // prompts never latches the wrong axis
-                    if best.1 < th * 0.3 {
-                        chk_armed = true;
-                    }
-                    if chk_armed && best.0 != usize::MAX && best.1 > th {
-                        let st = chk_step / 2;
-                        let slot = if chk_step % 2 == 0 { 0 } else { 1 };
-                        chk_ax[st][slot] = best.0;
-                        chk_sgn[st][slot] =
-                            if best.2 >= 0.0 { 1.0 } else { -1.0 };
-                        // the step advances on its own once a
-                        // round is followed; arming keeps a held stick from
-                        // racing through the remaining prompts
-                        chk_step += 1;
-                        chk_armed = false;
-                        if chk_step >= 4 {
-                            cal_phase = 3;
-                        }
-                    }
+                if walk.follow(raw, &PAD_MAX.lock().unwrap(), get_frame_time()) {
+                    cal_phase = 3;
                 }
-                let (sw2, sh2) = (screen_width(), screen_height());
-                let (cmx, cmy) = mouse_position();
                 if is_mouse_button_pressed(MouseButton::Left)
-                    && cmx >= sw2 - 190.0
-                    && cmx <= sw2 - 40.0
-                    && cmy >= sh2 - 74.0
-                    && cmy <= sh2 - 30.0
+                    && calpage::next(screen_width(), screen_height()).contains(mouse_position().into())
                 {
                     cal_phase = 3;
                 }
             }
             if bars {
-                // the original dialog: live bars, no prompts, no timer.
-                // L toggles the LIMIT THROTTLE checkbox like the original.
-                if is_key_pressed(KeyCode::L) {
-                    cal_limit_thr = !cal_limit_thr;
-                }
                 let (sw, sh) = (screen_width(), screen_height());
-                let (cmx, cmy) = mouse_position();
-                let click = is_mouse_button_pressed(MouseButton::Left);
-                let cbx = 60.0;
-                let cby = sh - 150.0;
-                if click
-                    && cmx >= cbx
-                    && cmx <= cbx + 22.0
-                    && cmy >= cby
-                    && cmy <= cby + 22.0
-                {
+                let click = |r: Rect| is_mouse_button_pressed(MouseButton::Left) && r.contains(mouse_position().into());
+                if is_key_pressed(KeyCode::L) || click(calpage::middle(sw, sh)) {
                     cal_limit_thr = !cal_limit_thr;
                 }
-                // CANCEL aborts and keeps the previous calibration
-                let ax = 60.0;
-                let ay = sh - 74.0;
-                if click
-                    && cmx >= ax
-                    && cmx <= ax + 150.0
-                    && cmy >= ay
-                    && cmy <= ay + 44.0
-                {
+                // (what was saved before stays)
+                if click(calpage::discard(sw, sh)) {
                     cal_phase = 0;
                 }
-                // CONFIRM saves the per-channel min/max, like the original
-                let fx = sw - 210.0;
-                let fy = sh - 74.0;
-                if click
-                    && cmx >= fx
-                    && cmx <= fx + 150.0
-                    && cmy >= fy
-                    && cmy <= fy + 44.0
-                {
+                if click(calpage::next(sw, sh)) {
                     save_cal!();
                 }
             }
             // BACKSPACE steps back one calibration phase (recalibrate)
             if is_key_pressed(KeyCode::Backspace) && cal_phase > 1 {
                 cal_phase -= 1;
-                cal_lo = [f32::MAX; 8];
-                cal_hi = [f32::MIN; 8];
                 // (the arrows start over too)
-                chk_reset!();
+                walk = calwalk::Walk::start(raw);
             }
             // ESC on the first screen is SKIP: never a dead end (#229)
             if cal_phase == 1 && is_key_pressed(KeyCode::Escape) || touch::did("cancel") {
@@ -14445,20 +14322,11 @@ async fn main() {
                             cal_sel = 2;
                         } else {
                             cal_kind = cal_sel;
-                            if touch::on() {
-                                // the throttle of a radio does not spring back
-                                cal_limit_thr = cal_kind == 0;
-                            }
+                            // the throttle of a radio does not spring back
+                            cal_limit_thr = cal_kind == 0;
                             *PAD_DEV.lock().unwrap() = Some(cal_dev);
                             cal_phase = 2;
-                            cal_lo = [f32::MAX; 8];
-                            cal_hi = [f32::MIN; 8];
-                            chk_reset!();
-                            if let Some(r) = *PAD_RAW.lock().unwrap() {
-                                for a in 0..8 {
-                                    cal_rest[a] = r[a] as f32;
-                                }
-                            }
+                            walk = calwalk::Walk::start(raw);
                         }
                     }
                     2 => {
@@ -15158,9 +15026,7 @@ async fn main() {
                         Some(pages::Set::Recalibrate) => {
                             cal_phase = 1;
                             cal_sel = 0;
-                            cal_lo = [f32::MAX; 8];
-                            cal_hi = [f32::MIN; 8];
-                            chk_reset!();
+                            walk = calwalk::Walk::NEW;
                         }
                         Some(pages::Set::OsdLayout) => {
                             menu_sub = pages::OSD;
@@ -18155,7 +18021,7 @@ async fn main() {
                 bar3d(apex, br, nrm, 0.2, col, Some(&ring_tex));
                 bar3d(br, bl, nrm, 0.2, col, Some(&ring_tex));
             }
-            // teardrop flags on the post tops (issue #77), facing the
+            // flags on the post tops (issue #77), facing the
             // direction of travel like the banners
             if seen && g.shape != 6 {
                 for s in [-1.0f32, 1.0f32] {
@@ -18169,7 +18035,7 @@ async fn main() {
                         Vertex::new2(bc + a + b, vec2(1.0, 0.0), tc),
                         Vertex::new2(bc + a - b, vec2(1.0, 1.0), tc),
                     ];
-                    draw_triangles(&vs, &TWO_SIDED, Some(&tear_tex));
+                    draw_triangles(&vs, &TWO_SIDED, Some(&flag_tex));
                 }
             }
             // banner facing the direction of travel, mounted ABOVE the top
@@ -19934,262 +19800,42 @@ async fn main() {
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.88));
         }
         if cal_phase > 0 && !touch::on() {
-            let (sw, sh) = (screen_width(), screen_height());
-            let title = match cal_phase {
-                1 => "CONNECT CONTROLLER",
-                2 => "AXIS CHECK",
-                3 => "CALIBRATION",
-                _ => "CONTROLLER CALIBRATION",
-            };
-            let w = measure_text(title, None, 40, 1.0).width;
-            draw_text(title, (sw - w) / 2.0, 80.0, 40.0, WHITE);
             if cal_phase == 1 {
-                // device picker first, then the controller kind, so the
-                // chosen js node is the one that gets read
-                draw_text("DEVICES", 80.0, 170.0, 20.0,
-                    Color::new(1.0, 1.0, 1.0, 0.7));
-                let mut k = 0usize;
-                for d in (0..4).filter(|&i| pad_dev_exists(i)) {
-                    let y = 210.0 + k as f32 * 34.0;
+                let label = |d: usize| {
                     #[cfg(target_os = "windows")]
-                    let dev_lbl = format!("{}   XInput #{d}", pad_dev_name(d));
+                    return format!("{}   XInput #{d}", pad_dev_name(d));
                     #[cfg(target_arch = "wasm32")]
-                    let dev_lbl = format!("{}   #{d}", pad_dev_name(d));
+                    return format!("{}   #{d}", pad_dev_name(d));
                     #[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
-                    let dev_lbl = format!("{}   /dev/input/js{d}", pad_dev_name(d));
-                    draw_text(
-                        &dev_lbl,
-                        100.0,
-                        y,
-                        20.0,
-                        if k == cal_dev {
-                            Color::new(0.4, 0.9, 1.0, 1.0)
-                        } else {
-                            Color::new(1.0, 1.0, 1.0, 0.7)
-                        },
-                    );
-                    k += 1;
-                }
-                if k == 0 {
-                    draw_text("none detected - plug in a controller",
-                        100.0, 210.0, 20.0, Color::new(1.0, 0.6, 0.4, 1.0));
-                    let a = if cal_nodev_t > 0.0 { 1.0 } else { 0.75 };
-                    draw_text("or press ENTER on SKIP / ESC to fly with the keyboard",
-                        100.0, 244.0, 18.0, Color::new(1.0, 0.85, 0.5, a));
-                }
-                const OPTS: [&str; 3] =
-                    ["GAME CONTROLLER", "FPV RADIO CONTROLLER", "SKIP"];
-                draw_text("TYPE", sw / 2.0 + 60.0, 170.0, 20.0,
-                    Color::new(1.0, 1.0, 1.0, 0.7));
-                for (i, o) in OPTS.iter().enumerate() {
-                    let y = 210.0 + i as f32 * 34.0;
-                    draw_text(
-                        o,
-                        sw / 2.0 + 80.0,
-                        y,
-                        20.0,
-                        if i == cal_sel {
-                            Color::new(0.4, 0.9, 1.0, 1.0)
-                        } else {
-                            Color::new(1.0, 1.0, 1.0, 0.7)
-                        },
-                    );
-                }
-                draw_text("W/S device · A/D type · ENTER connect",
-                    16.0, sh - 40.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            } else if cal_phase == 2 {
-                // an arrow points
-                // UP then RIGHT on each stick in turn; follow it and the
-                // check records which physical axis that direction really
-                // is, so mis-wired pads still end up correctly assigned
-                let stick = (chk_step / 2).min(1);
-                let up = chk_step % 2 == 0;
-                let label =
-                    if stick == 0 { "LEFT STICK" } else { "RIGHT STICK" };
-                let dir = if up { "MOVE IT UP" } else { "MOVE IT RIGHT" };
-                let lw = measure_text(label, None, 24, 1.0).width;
-                draw_text(label, (sw - lw) / 2.0, 170.0, 24.0,
-                    Color::new(0.4, 0.9, 1.0, 1.0));
-                let dw = measure_text(dir, None, 32, 1.0).width;
-                draw_text(dir, (sw - dw) / 2.0, 220.0, 32.0, WHITE);
-                // the arrow to follow
-                let cx = sw / 2.0;
-                let cy = sh / 2.0 - 40.0;
-                if up {
-                    draw_triangle(
-                        Vec2::new(cx, cy - 80.0),
-                        Vec2::new(cx - 36.0, cy - 30.0),
-                        Vec2::new(cx + 36.0, cy - 30.0),
-                        WHITE,
-                    );
-                    draw_rectangle(cx - 13.0, cy - 30.0, 26.0, 100.0, WHITE);
-                } else {
-                    draw_triangle(
-                        Vec2::new(cx + 80.0, cy),
-                        Vec2::new(cx + 30.0, cy - 36.0),
-                        Vec2::new(cx + 30.0, cy + 36.0),
-                        WHITE,
-                    );
-                    draw_rectangle(cx - 100.0, cy - 13.0, 130.0, 26.0, WHITE);
-                }
-                // what the check has recorded so far
-                let mut y = sh / 2.0 + 100.0;
-                for (st, sname) in [(0usize, "LEFT"), (1, "RIGHT")] {
-                    for (slot, dname) in [(0usize, "UP"), (1, "RIGHT")] {
-                        let txt = if chk_ax[st][slot] != usize::MAX {
-                            format!(
-                                "{} {}: axis {} {}",
-                                sname,
-                                dname,
-                                chk_ax[st][slot],
-                                if chk_sgn[st][slot] >= 0.0 { "+" } else { "-" }
-                            )
-                        } else {
-                            format!("{} {}: -", sname, dname)
-                        };
-                        let cur = st == stick && slot == if up { 0 } else { 1 };
-                        draw_text(txt, sw / 2.0 - 150.0, y, 18.0,
-                            if cur {
-                                Color::new(0.4, 0.9, 1.0, 1.0)
-                            } else {
-                                Color::new(1.0, 1.0, 1.0, 0.7)
-                            });
-                        y += 28.0;
-                    }
-                }
-                // DONE button, same rect the bars screen uses
-                let bx = sw - 190.0;
-                let by = sh - 74.0;
-                draw_rectangle(bx, by, 150.0, 44.0,
-                    Color::new(0.4, 0.9, 1.0, 0.18));
-                draw_rectangle_lines(bx, by, 150.0, 44.0, 2.0,
-                    Color::new(0.4, 0.9, 1.0, 0.9));
-                let tw2 = measure_text("DONE", None, 24, 1.0).width;
-                draw_text("DONE", bx + (150.0 - tw2) / 2.0, by + 30.0,
-                    24.0, WHITE);
-                draw_text(
-                    "follow the arrow · it advances on its own · DONE or ENTER to skip",
-                    16.0, sh - 40.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6),
-                );
-            } else {
-                // port of GUI__Common_Dialogs_W_Calibration: two stick
-                // panels with live horizontal + vertical coverage bars, the
-                // instruction line, the LIMIT THROTTLE checkbox and the
-                // CANCEL / CONFIRM buttons - no prompts, no timer
-                let raw = *PAD_RAW.lock().unwrap();
-                let instr = "Move your axes in the corners until all the bars are full.";
-                let iw = measure_text(instr, None, 22, 1.0).width;
-                draw_text(instr, (sw - iw) / 2.0, 140.0, 22.0,
-                    Color::new(1.0, 1.0, 1.0, 0.85));
-                let detected = raw.is_some() || (0..4).any(pad_dev_exists);
-                if !detected {
-                    draw_text("no controller detected - plug it in",
-                        16.0, 176.0, 16.0, Color::new(1.0, 0.6, 0.4, 1.0));
-                }
-                let pm = {
-                    let pr = PAD_RANGE.lock().unwrap();
-                    let g = PAD_MAX.lock().unwrap();
-                    let mut d = [0.0f32; 8];
-                    for a in 0..8 {
-                        d[a] = pr[a].max(g[a]);
-                    }
-                    d
+                    return format!("{}   /dev/input/js{d}", pad_dev_name(d));
                 };
-                for stick in 0..2 {
-                    // panels show the AXIS CHECK discovery when it ran
-                    // (left = yaw horizontal + throttle vertical, right =
-                    // roll horizontal + pitch vertical), else the fixed
-                    // per-kind table
-                    let (axes, _) =
-                        cal_axes_sgn(cal_kind as u8, &chk_ax, &chk_sgn);
-                    let (a0, a1) = if stick == 0 {
-                        (axes[2], axes[3])
-                    } else {
-                        (axes[1], axes[0])
-                    };
-                    let cx = sw / 2.0 + if stick == 0 { -170.0 } else { 170.0 };
-                    let cy = 340.0;
-                    let track = 240.0;
-                    let x0 = cx - track / 2.0;
-                    let y0 = cy - track / 2.0;
-                    let label = if stick == 0 { "LEFT STICK" } else { "RIGHT STICK" };
-                    let lw = measure_text(label, None, 20, 1.0).width;
-                    draw_text(label, cx - lw / 2.0, y0 - 16.0, 20.0,
-                        Color::new(1.0, 1.0, 1.0, 0.8));
-                    draw_rectangle_lines(x0, y0, track, track, 2.0,
-                        Color::new(1.0, 1.0, 1.0, 0.4));
-                    // coverage bars: vertical up the left edge and horizontal
-                    // along the bottom, green once the axis is full
-                    for (k, &a) in [a1, a0].iter().enumerate() {
-                        let d_of =
-                            (cal_hi[a] - cal_rest[a]).max(cal_rest[a] - cal_lo[a]);
-                        let c = (d_of / pm[a].max(1.0)).clamp(0.0, 1.0);
-                        let col = if c >= 0.95 {
-                            Color::new(0.4, 1.0, 0.5, 0.85)
-                        } else {
-                            Color::new(0.4, 0.9, 1.0, 0.8)
-                        };
-                        if k == 0 {
-                            draw_rectangle(
-                                x0 + 8.0,
-                                y0 + track - 8.0 - c * (track - 16.0),
-                                14.0,
-                                c * (track - 16.0),
-                                col,
-                            );
-                        } else {
-                            draw_rectangle(
-                                x0 + 8.0,
-                                y0 + track - 22.0,
-                                c * (track - 16.0),
-                                14.0,
-                                col,
-                            );
-                        }
-                    }
-                    // live crosshair so the user sees exactly which axes move
-                    // (vertical axes negated: js reports Y-up as negative)
-                    let v0 = raw
-                        .map(|r| (r[a0] as f32 / pm[a0].max(0.25)).clamp(-1.0, 1.0))
-                        .unwrap_or(0.0);
-                    let v1 = raw
-                        .map(|r| -(r[a1] as f32 / pm[a1].max(0.25)))
-                        .map(|v| v.clamp(-1.0, 1.0))
-                        .unwrap_or(0.0);
-                    draw_circle(
-                        cx + v0 * (track / 2.0 - 16.0),
-                        cy - v1 * (track / 2.0 - 16.0),
-                        9.0,
-                        Color::new(1.0, 1.0, 1.0, 0.9),
-                    );
-                }
-                // LIMIT THROTTLE checkbox, copied from the original dialog
-                let cbx = 60.0;
-                let cby = sh - 150.0;
-                draw_rectangle(cbx, cby, 22.0, 22.0, Color::new(1.0, 1.0, 1.0, 0.5));
-                if cal_limit_thr {
-                    draw_line(cbx + 3.0, cby + 9.0, cbx + 8.0, cby + 16.0, 2.0,
-                        Color::new(0.4, 1.0, 0.5, 1.0));
-                    draw_line(cbx + 8.0, cby + 16.0, cbx + 18.0, cby + 5.0, 2.0,
-                        Color::new(0.4, 1.0, 0.5, 1.0));
-                    draw_text("* THROTTLE 0 AT MIDDLE is activated",
-                        cbx, cby + 44.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-                }
-                draw_text("LIMIT THROTTLE  (L)", cbx + 32.0, cby + 18.0, 18.0, WHITE);
-                // CANCEL / SB_Button_Confirm, like the original dialog
-                for (bx, txt, col) in [
-                    (60.0f32, "CANCEL", Color::new(1.0, 1.0, 1.0, 0.8)),
-                    (sw - 210.0, "CONFIRM", Color::new(0.4, 0.9, 1.0, 0.9)),
-                ] {
-                    let by = sh - 74.0;
-                    draw_rectangle(
-                        bx, by, 150.0, 44.0,
-                        Color::new(col.r, col.g, col.b, 0.18),
-                    );
-                    draw_rectangle_lines(bx, by, 150.0, 44.0, 2.0, col);
-                    let tw2 = measure_text(txt, None, 24, 1.0).width;
-                    draw_text(txt, bx + (150.0 - tw2) / 2.0, by + 30.0, 24.0, WHITE);
-                }
+                let names: Vec<String> = (0..4).filter(|&i| pad_dev_exists(i)).map(label).collect();
+                calpage::choose(&names, cal_dev, cal_sel, cal_nodev_t > 0.0);
+            } else if cal_phase == 2 {
+                let of = |st: usize, k: usize| (walk.ax[st][k] != usize::MAX).then_some((walk.ax[st][k], walk.sgn[st][k] >= 0.0));
+                calpage::directions(walk.step, [[of(0, 0), of(0, 1)], [of(1, 0), of(1, 1)]], cal_kind == 1, PAD_RAW.lock().unwrap().is_some());
+            } else {
+                let raw = *PAD_RAW.lock().unwrap();
+                let full = {
+                    let (pr, pm) = (PAD_RANGE.lock().unwrap(), PAD_MAX.lock().unwrap());
+                    std::array::from_fn::<f32, 8, _>(|a| pr[a].max(pm[a]).max(1.0))
+                };
+                // the axes the arrows have found, else those of the kind:
+                // left = yaw and throttle, right = roll and pitch
+                let (ax, sgn) = cal_axes_sgn(cal_kind as u8, &walk.ax, &walk.sgn);
+                let of = |i: usize, dir: f32| {
+                    let a = ax[i];
+                    let part = |v: f32| v / full[a] * sgn[i] * dir;
+                    let rest = part(walk.rest[a]);
+                    let (p, q) = if walk.lo[a] <= walk.hi[a] { (part(walk.lo[a]), part(walk.hi[a])) } else { (rest, rest) };
+                    let now = raw.map_or(rest, |r| part(r[a] as f32));
+                    calpage::Travel { low: p.min(q), high: p.max(q), now }
+                };
+                calpage::travel(
+                    [[of(2, -1.0), of(3, 1.0)], [of(1, 1.0), of(0, 1.0)]],
+                    raw.is_some(),
+                    cal_limit_thr,
+                );
             }
         }
 
@@ -20267,12 +19913,12 @@ async fn main() {
             let guns = mp_client.is_some() && mp_mode == 3;
             let screen = if cal_phase > 0 {
                 let raw = PAD_RAW.lock().unwrap().unwrap_or([0; 8]);
-                let (axes, sgn) = cal_axes_sgn(cal_kind as u8, &chk_ax, &chk_sgn);
+                let (axes, sgn) = cal_axes_sgn(cal_kind as u8, &walk.ax, &walk.sgn);
                 // pitch, roll, yaw, throttle: where it is and how far it was
                 let at: Vec<i32> = (0..4).map(|i| (raw[axes[i]] as f32 / 327.67 * sgn[i] * if i == 2 { -1.0 } else { 1.0 }) as i32).collect();
-                let full: Vec<i32> = axes.iter().map(|&a| ((cal_hi[a] - cal_rest[a]).max(cal_rest[a] - cal_lo[a]) / 327.67).clamp(0.0, 100.0) as i32).collect();
+                let full: Vec<i32> = axes.iter().map(|&a| (calpage::Travel { low: walk.lo[a] / 32767.0, high: walk.hi[a] / 32767.0, now: 0.0 }.done() * 100.0) as i32).collect();
                 let devices: Vec<String> = (0..4).filter(|&i| pad_dev_exists(i)).map(pad_dev_name).collect();
-                json!({ "s": "cal", "phase": cal_phase, "devices": devices, "dev": cal_dev, "step": chk_step.min(3), "at": at, "full": full, "limit": cal_limit_thr, "none": cal_nodev_t > 0.0 })
+                json!({ "s": "cal", "phase": cal_phase, "gone": devices.is_empty(), "devices": devices, "dev": cal_dev, "step": walk.step.min(3), "radio": cal_kind == 1, "at": at, "full": full, "limit": cal_limit_thr, "none": cal_nodev_t > 0.0 })
             } else if menu && menu_sub == 14 {
                 json!({ "s": "osd", "name": OSD_WIDGET_NAMES[osd_ed_sel], "on": osd_layout.on[osd_ed_sel] })
             } else if menu {
@@ -21611,6 +21257,21 @@ mod collision_tests {
         assert!(far[0].2 > 0.0 && far[0].2 < 0.5, "fading in: {}", far[0].2);
     }
 
+    /// Options and own maps save the place in the list, not the name: another
+    /// name is fine, another order or turn rate is not.
+    #[test]
+    fn rates_and_winds_keep_their_places() {
+        assert_eq!(RATE_PROFILE_MULT, [[1.875, 1.825, 1.45], [1.75, 1.7625, 1.45], [1.0; 3], [0.8; 3], [0.65; 3], [0.55; 3]]);
+        let o = opts_defaults();
+        assert_eq!((RATE_PROFILE_NAMES[o.rate], WIND_PRESET_NAMES[o.wind]), ("SPORT", "LIGHT BREEZE"));
+        // what most have flown with so far stays
+        assert_eq!(WIND_PRESET_MULT[o.wind] * WIND_MS, 2.0);
+        // the forces of the Beaufort scale, m/s
+        for (k, (lo, hi)) in WIND_PRESET_MULT.iter().zip([(0.0, 0.2), (0.3, 1.5), (1.6, 3.3), (8.0, 10.7)]) {
+            assert!((lo..=hi).contains(&(k * WIND_MS)), "{}", k * WIND_MS);
+        }
+    }
+
     #[test]
     fn windsocks_read_the_wind_preset() {
         let calm = WIND_MS * WIND_PRESET_MULT[0];
@@ -22769,30 +22430,35 @@ mod gate77_tests {
     use super::*;
 
     #[test]
-    fn gate_band_pattern_is_teal_white_mustard_with_a_32px_period() {
-        let teal = gate_band_rgb(0);
-        let white = gate_band_rgb(14);
-        let mustard = gate_band_rgb(28);
-        assert!(teal[1] > teal[0] && teal[2] > teal[0], "teal band: {teal:?}");
-        assert!(white[0] > 0.9 && white[1] > 0.9, "white band: {white:?}");
-        assert!(mustard[0] > 0.7 && mustard[2] < 0.2, "mustard band: {mustard:?}");
-        assert_eq!(gate_band_rgb(32), teal, "period must be 32 px");
-        // four full periods fit the 128 px strip
-        for p in 0..4u32 {
-            assert_eq!(gate_band_rgb(p * 32), teal);
-            assert_eq!(gate_band_rgb(p * 32 + 14), white);
-            assert_eq!(gate_band_rgb(p * 32 + 28), mustard);
+    fn gate_bands_are_blue_white_and_orange_with_a_32px_period() {
+        let (blue, white, orange) = (gate_band_rgb(0, 0), gate_band_rgb(14, 0), gate_band_rgb(20, 0));
+        assert!(blue[2] > 0.9 && blue[0] < 0.2, "blue: {blue:?}");
+        assert!(white.iter().all(|c| *c > 0.9), "white: {white:?}");
+        assert!(orange[0] > 0.9 && orange[2] < 0.2, "orange: {orange:?}");
+        // four full periods fit the 128 px strip, each row a pixel further
+        for (x, y) in [(0, 0), (14, 0), (20, 0), (5, 7), (31, 15)] {
+            assert!((0..4).all(|p| gate_band_rgb(p * 32 + x, y) == gate_band_rgb(x, y)));
+            assert_eq!(gate_band_rgb(x + 1, y), gate_band_rgb(x, y + 1));
         }
     }
 
+    /// The bars have to be as easy to see as with the bands before these: as
+    /// bright on the whole, and with dark and light next to each other.
     #[test]
-    fn teardrop_mask_is_a_drop_not_a_square() {
-        assert!(teardrop_mask(16, 21), "head centre must be filled");
-        assert!(teardrop_mask(16, 3), "apex must be filled");
-        assert!(teardrop_mask(10, 21), "head rim must be filled");
-        assert!(!teardrop_mask(0, 31), "corner must stay transparent");
-        assert!(!teardrop_mask(16, 29), "below the head must stay transparent");
-        assert!(!teardrop_mask(2, 10), "outside the tail taper must be transparent");
+    fn gate_bands_are_as_bright_as_before_and_full_of_contrast() {
+        let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let mean = (0..32).map(|x| lum(gate_band_rgb(x, 0))).sum::<f32>() / 32.0;
+        assert!((mean - 0.67).abs() < 0.03, "{mean}");
+        assert!(lum(gate_band_rgb(14, 0)) > 2.0 * lum(gate_band_rgb(0, 0)));
+    }
+
+    #[test]
+    fn the_flag_is_a_pennant_with_two_tails() {
+        assert_eq!((pennant(3, 30), pennant(8, 10), pennant(17, 10)), (1, 3, 2), "pole, blue, orange");
+        assert_eq!((pennant(26, 4), pennant(28, 10), pennant(26, 16)), (2, 0, 2), "the cut between the tails");
+        assert_eq!((pennant(0, 0), pennant(31, 31), pennant(16, 25)), (0, 0, 0), "nothing around it");
+        // no smaller than the flag before it, which had 228 pixels
+        assert!((0..32).flat_map(|y| (0..32).map(move |x| pennant(x, y))).filter(|p| *p > 0).count() >= 228);
     }
 
     #[test]

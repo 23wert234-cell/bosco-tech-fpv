@@ -17,7 +17,13 @@ What is still the same as in that game, or comes from it:
 
 * `data/worlds.json`: the order of the first maps, some of their internal keys and their names on the screen.
 * `RATE_PROFILE_MULT` in src/main.rs: the turn rates of the rate profiles. They stay so that nobody's drone flies differently.
-* Until the next change also the names of the medals, the wind and the rate profiles, the medal times of most races, the colours of the gates and the page for calibration.
+* The medal times of most races (`MEDAL_T` in src/main.rs), until they are worked out for each course.
+
+Of our own since: the colours of the gates and their flags, the pages that measure a controller (src/calpage.rs, src/calwalk.rs), and the names of the medals, the rate profiles and the wind.
+
+## Where the numbers come from
+
+* Wind: the [Beaufort scale](https://weather.metoffice.gov.uk/guides/coast-and-sea/beaufort-scale). CALM is force 0 (0.1 m/s), LIGHT AIR force 1 (0.9), LIGHT BREEZE force 2 (2.0) and FRESH BREEZE force 5 (9.4), each about the middle of its force. It blows to the north-east, 45 degrees.
 
 ## Other sources
 

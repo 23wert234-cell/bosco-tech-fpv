@@ -472,9 +472,10 @@ fn the_pilot_always_gets_away() {
                     }
                 } else {
                     // hands off: it may slide on a moment, then it lies still
-                    // (or falls on down a cliff)
+                    // (or falls on down a cliff; the walls of the quarry are
+                    // 200 m of steep slope, which takes a minute)
                     let mut still = 0;
-                    for _ in 0..3000 {
+                    for _ in 0..12000 {
                         s.frame(&mut w, DT, [0.0, 0.0, 0.0, 0.5], 1.0, [1.0; 3]);
                         still = if s.d.vel.length() < 0.2 && s.d.crash_t <= 0.0 { still + 1 } else { 0 };
                         if still > 100 || s.d.fined > 0 {

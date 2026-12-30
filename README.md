@@ -218,10 +218,12 @@ survive updates.
 
 ### First launch
 
-The game asks to calibrate your controller: choose GAME CONTROLLER or FPV
-RADIO CONTROLLER and follow the on-screen prompts (move the sticks to every
-corner, then confirm). You can skip and calibrate later: OPTIONS > CONTROLS >
-RECALIBRATE.
+The game asks what you fly with: GAMEPAD, FPV RADIO or SKIP (keyboard). Then
+follow the arrows with the sticks, so that it knows which axis is which and
+which way it goes, and lead both sticks round their edges. Begin with the
+throttle of a radio all the way down; it may stay up after its arrow. BACKSPACE
+goes back a page, and a controller that comes loose goes on where it was when
+it is plugged in again. You can do it later: OPTIONS > CONTROLS > RECALIBRATE.
 
 ### Menus and settings
 
@@ -552,6 +554,9 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - `C` switches first-person / chase camera, `V` angle / acro mode, `R` puts
   the drone back on its feet.
 - `B` and `X` cycle the wind strength and the control rates in flight.
+  Wind: CALM (0.1 m/s), LIGHT AIR (0.9), LIGHT BREEZE (2.0, as set at first),
+  FRESH BREEZE (9.4). Rates, from quick to slow: RAPID, SPORT (as set at
+  first), NEUTRAL, CRUISE, CINEMA, TRAINER.
 - `Esc` pauses in flight. The keys of the menus are [above](#menus-and-settings).
 
 ### Flying the wings
