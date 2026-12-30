@@ -2,7 +2,7 @@
 
 One lighting model for everything out of doors: `src/light.rs` and
 `src/light/chunk.glsl`. The website does not have it; there, and with
-RT LIGHTING on OFF or LOW, the shaders run as they stand in their modules and
+LIGHTING on OFF or LOW, the shaders run as they stand in their modules and
 the picture is the same as before, dot for dot.
 
 ## How it works
@@ -34,7 +34,7 @@ the picture is the same as before, dot for dot.
 
 ## Steps
 
-| RT LIGHTING | shadow texture | scans | graphics memory in all |
+| LIGHTING | shadow texture | scans | graphics memory in all |
 |---|---|---|---|
 | OFF, LOW | none, the old look | | 189 MiB |
 | MEDIUM (default) | 2048 | 512 | 256 MiB |
@@ -45,11 +45,11 @@ Memory is the peak on the campus at 1280x720. There is no extra pass over the
 screen on any step.
 
 In the first seconds of flying the game may take the setting down a step if it
-stays under 53 FPS (or 88 % of a lower FPS cap). RT LIGHTING goes first, the
+stays under 53 FPS (or 88 % of a lower FPS cap). LIGHTING goes first, the
 render scale (to 0.75) only when no light is left. It says so on the screen,
 never goes up by itself, never picks HIGH or ULTRA, and LOWER IF SLOW in the
 video settings turns it off, as does any choice there. If the card says it is
-out of memory, RT LIGHTING goes down a step in any case.
+out of memory, LIGHTING goes down a step in any case.
 
 What MEDIUM leaves to HIGH and ULTRA: scans and `lt_wear` beyond 45 m on walls
 and 34 m on the ground, relief of dirt beyond 18 m, soft shadow edges beyond 12 m, the finest octave of the

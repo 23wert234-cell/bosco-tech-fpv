@@ -294,7 +294,7 @@ fn races_online_are_real_for_everybody() {
         // fights, mini games and the demo never
         assert!(!is_real(choice, Some(2), false) && !is_real(choice, Some(3), false) && !is_real(choice, Some(4), false) && !is_real(choice, None, true));
     }
-    assert_eq!((row(0).as_str(), row(1).as_str()), ("AFTER A CRASH   REAL", "AFTER A CRASH   QUICK (REAL IN ONLINE RACES)"));
+    assert_eq!((row(0).as_str(), row(1).as_str()), ("REAL", "QUICK (REAL IN ONLINE RACES)"));
 }
 
 /// As in the main loop: the replay is shown until the wreck lies, then the

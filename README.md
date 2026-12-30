@@ -205,7 +205,8 @@ behind it shows what changed, downloads the version GitHub has already built
 (nothing is compiled), checks it and offers a restart; LATER uses it at the
 next start. It works for the AppImage and for a clone on Linux x86_64 that is
 on `main` without changes of its own; any other clone is left alone. The game
-looks for new versions every few hours; OPTIONS > UPDATE CHECK turns that off.
+looks for new versions every few hours; UPDATE CHECK in OPTIONS > CLIPS & UPDATES
+turns that off.
 
 After such an update start the game with `./target/release/bosco-tech-fpv`:
 `cargo run` would compile it again. To compile the newest version yourself,
@@ -223,10 +224,35 @@ survive updates.
 
 The game asks to calibrate your controller: choose GAME CONTROLLER or FPV
 RADIO CONTROLLER and follow the on-screen prompts (move the sticks to every
-corner, then confirm). You can skip and calibrate later from the OPTIONS tab.
-In OPTIONS you can change volume, expo, rate profile, wind, sticks overlay,
-pitch invert, field of view, sensitivity, deadzone, music and night mode;
-settings are saved to `options.json` next to the game.
+corner, then confirm). You can skip and calibrate later: OPTIONS > CONTROLS >
+RECALIBRATE.
+
+### Menus and settings
+
+![OPTIONS before and now](docs/pr/menus.jpg)
+
+The tabs are at the top, what they have is at the left, and its rows are beside
+it. The line at the bottom says what the picked row does.
+
+| Tab | |
+|---|---|
+| HOME | QUICK RACE, TRAINING, WHAT'S NEW, UPDATE |
+| SOLO | FREESTYLE, PLACE TO START, RACE, RANDOM RACE, RANKED, GHOSTS, DOGFIGHT, MINI GAMES, CUSTOM GAMES |
+| MULTIPLAYER | the five servers, PILOT NAME, SERVER ADDRESS |
+| DRONE | GARAGE, DOGFIGHT LOADOUT, KAMIKAZE LOADOUT |
+| CREATE | MAP EDITOR, TRACK EDITOR |
+| OPTIONS | PICTURE, CAMERA & GOGGLES, SOUND, CONTROLS, SCREEN & TEXT, FLIGHT & CRASHES, WORLD, CLIPS & UPDATES |
+
+| | Row | Change | Open | Back | Next tab | Next page of settings |
+|---|---|---|---|---|---|---|
+| Keyboard | W S, up down | A D, left right | Enter | Esc | Tab | Q E |
+| Mouse | click, wheel | click; `<` goes back | click | click at the left | click | click at the left |
+| Gamepad | left stick or cross, up down | left right | A | B | shoulder buttons | |
+| Radio | pitch | roll | yaw right | yaw left | | |
+
+While you fly on a server the sticks go on flying behind the menu; there only
+the buttons and the cross of a gamepad work in it. Settings are kept in
+`options.json` next to the game.
 
 ### Landing
 
@@ -291,7 +317,7 @@ and the button can be changed in OPTIONS > CONTROLS. This happens by itself only
 water or falls out of the world. Aeroplanes can't take off from a wreck and always go back to
 their launch, for the same price.
 
-OPTIONS > DRONE GARAGE > AFTER A CRASH: QUICK puts you back into the air at the
+OPTIONS > FLIGHT & CRASHES > AFTER A CRASH: QUICK puts you back into the air at the
 last gate for 2 s, as earlier versions did. Races online are REAL for everybody,
 whatever is chosen; Freestyle online is as you choose. A light crash (below 10 m/s into
 what is hit, where no prop cracks) holds you up in neither: REAL lets you fly on or turn over at
@@ -314,7 +340,7 @@ and shows the card in use. If you set `__NV_PRIME_RENDER_OFFLOAD`,
 
 ![The campus before and after](docs/pr/light-campus.jpg)
 
-**RT LIGHTING** sets light, shadows, reflections and surfaces: LOW is the old
+**LIGHTING** sets light, shadows, reflections and surfaces: LOW is the old
 look, MEDIUM the default, HIGH and ULTRA are for strong cards. If the game runs
 too slowly it goes down a step and says so; LOWER IF SLOW turns that off.
 `cargo run --release -- --benchmark` measures every step on your machine in
@@ -328,19 +354,19 @@ Under Wayland the desktop may hold the screen's rate anyway, mainly in full
 screen with NVIDIA drivers before 545. On the website the browser decides.
 [Picture](docs/pr/vsync.jpg).
 
-VIDEO SETTINGS has presets and separate rows, so you can trade looks for frame
+OPTIONS > PICTURE has presets and separate rows, so you can trade looks for frame
 rate one thing at a time. The nature rows are:
 
-- **FOLIAGE QUALITY** (LOW to ULTRA): detail and distance of trees and bushes.
+- **TREES** (LOW to ULTRA): detail and distance of trees and bushes.
 - **GRASS** (OFF to ULTRA): how much grass is drawn, and how far out.
-- **WATER QUALITY** (LOW to HIGH): waves, reflections and shoreline foam.
+- **WATER** (LOW to HIGH): waves, reflections and shoreline foam.
 
 Water is not solid: a drone that goes in is lost, and you start again from the
 last gate or the pad.
 
 ### Explosions
 
-OPTIONS > EXPLOSIONS sets how a Kamikaze explosion looks and sounds. The
+OPTIONS > WORLD sets how a Kamikaze explosion looks and sounds. The
 panel beside the rows plays the current choice.
 
 ![All explosion types](docs/explosions.jpg)
@@ -363,9 +389,9 @@ panel beside the rows plays the current choice.
   others on the map it is drawn at most a little larger than normal.
 - In multiplayer everybody sees the type and size its pilot chose; aircraft
   shot down in a Dogfight go off in your own type, always small.
-- **EXPLOSION PARTICLES** (LOW to ULTRA): fewer are faster. The presets in
-  VIDEO SETTINGS set it too.
-- **REDUCED FLASHES**: light swells instead of flashing. Even without it there
+- **EXPLOSION PARTICLES** (LOW to ULTRA), in OPTIONS > PICTURE: fewer are
+  faster. The presets there set it too.
+- **REDUCED FLASHES**, in OPTIONS > SCREEN & TEXT: light swells instead of flashing. Even without it there
   are never more than three flashes a second.
 
 The types live in `src/boom.rs`. Nothing passes 6000 particles or lets smoke
@@ -377,7 +403,7 @@ type costs:
 
 ![The map editor](docs/pr/editor.jpg)
 
-CREATION > MAP EDITOR > NEW MAP: choose a landscape, click gates onto the
+CREATE > MAP EDITOR > NEW MAP: choose a landscape, click gates onto the
 ground, put buildings, containers, ramps, trees and vehicles around them, press
 F5 to fly it and Esc to go on building. Everything can be undone, the map saves
 itself. GAME sets race or freestyle, laps, time of day, wind and drone.
@@ -426,9 +452,9 @@ scores belong to the pilot and run on. A crash only costs a moment.
 
 How they work and how to add a place: [docs/MINIGAMES.md](docs/MINIGAMES.md).
 
-**Loadout.** MULTIPLAYER > LOADOUT (or the last row of SOLO > DOGFIGHT) keeps an
-aircraft of its own for Dogfight and another for Kamikaze. USE GARAGE DRONE, the
-default, flies the one from OPTIONS > DRONES; with OWN DRONE the rows of the garage
+**Loadout.** DRONE > DOGFIGHT LOADOUT (or the last row of SOLO > DOGFIGHT) keeps an
+aircraft of its own for Dogfight, KAMIKAZE LOADOUT another for Kamikaze. USE GARAGE DRONE, the
+default, flies the one from DRONE > GARAGE; with OWN DRONE the rows of the garage
 appear, and your garage drone is back when you leave. In Kamikaze this changes
 looks and handling only, the blast is the same for everybody. For Dogfight there is
 also the colour of your tracers and the gun:
@@ -530,12 +556,11 @@ PCM device — quad-snd panics harmlessly on its own thread.
 - `C` switches first-person / chase camera, `V` angle / acro mode, `R` puts
   the drone back on its feet.
 - `B` and `X` cycle the wind strength and the control rates in flight.
-- Main menu: W/S or arrows pick a row, A/D or arrows switch tabs, Enter or
-  click launches, QUIT exits. `Esc` pauses mid-race.
+- `Esc` pauses in flight. The keys of the menus are [above](#menus-and-settings).
 
 ### Flying the wings
 
-The five fixed-wing planes (OPTIONS > DRONES) use the same sticks, but they
+The five fixed-wing planes (DRONE > GARAGE) use the same sticks, but they
 only stay up while air flows over the wing:
 
 - Raise the throttle past a third and the launcher throws the plane into the
@@ -557,8 +582,8 @@ only stay up while air flows over the wing:
 ### Cockpit alarms
 
 The planes have warning sounds in two sets, in the style of Boeing and in the
-style of Airbus cockpits: OPTIONS > AUDIO > COCKPIT ALARMS (`BOEING`, `AIRBUS`
-or `OFF`), with an ALARM VOLUME of their own. Changing a row plays a sample.
+style of Airbus cockpits: COCKPIT ALARMS in OPTIONS > SOUND (`BOEING`, `AIRBUS`
+or `OFF`), with a VOLUME of their own. Changing a row plays a sample.
 The multirotors have none. Only the most urgent one is heard, in this order:
 
 | Reason | Boeing | Airbus |
@@ -595,8 +620,8 @@ trademarks of their owners, who have nothing to do with this game.
 | Start or stop recording | `F9` | `data/videos` |
 | Save the last moments | `F10` | `data/replays` |
 
-Set your own keys or pad buttons in the key binding settings; only the
-guns have a pad button at first. `F10` needs SAVE CLIP switched on in VIDEO SETTINGS. It is
+Set your own keys or pad buttons in OPTIONS > CONTROLS; only the
+guns have a pad button at first. `F10` needs SAVE CLIP switched on in OPTIONS > CLIPS & UPDATES. It is
 off by default because it keeps recording while you fly. Videos are AVI files,
 or MP4 if `ffmpeg` is installed, and have no sound.
 
@@ -624,7 +649,10 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   `TRYP_BLAST_AT=<tick>`, `x` and `z` metres from the pad (0,-40), several of
   them 14 m apart. Types are 0 to 8 in the order of the table above, 255 is
   RANDOM. `TRYP_BOOM_SIZE=<0..3>` and `TRYP_BOOM_PARTS=<0..3>` replace the
-  size and particle settings. The menu page is `TRYP_TAB=4 TRYP_MENUSUB=19`.
+  size and particle settings. Their rows are `TRYP_MENUSUB=12`.
+- `TRYP_TAB=<n>`, `TRYP_MENUSUB=<n>` — the tab and the page the menu begins
+  with. Tabs have the numbers they always had: 0 HOME, 1 SOLO, 2 MULTIPLAYER,
+  3 CREATE, 4 OPTIONS, and 5 is DRONE. The pages are in `src/pages.rs`.
 - `tools/render_maps.sh [world...]` — take the pictures of the maps in the menus,
   `assets/previews/<world>.jpg`; a new map gets a line with its view in there.
 - `tools/render_drones.sh` — render every aircraft to `docs/drones` (needs Xvfb

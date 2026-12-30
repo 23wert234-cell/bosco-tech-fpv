@@ -90,6 +90,11 @@ button.row:active { background: #263043; }
 .row.sel { border-color: #73ffa0; }
 .row .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .row .v { color: #73ffa0; text-align: right; overflow-wrap: anywhere; }
+.row .what { flex: 1; min-width: 0; display: grid; gap: .1rem; }
+.row .what small { color: #9aa0ae; font-size: .78rem; line-height: 1.25; }
+.row .what small::first-letter { text-transform: uppercase; }
+.rows .head { grid-column: 1 / -1; margin: .7rem 0 0; color: #9aa0ae; font-size: .82rem; font-weight: normal; letter-spacing: .04em; }
+.rows .head:first-child { margin-top: .1rem; }
 .row.set { padding-right: .35rem; }
 .row.set button.t { border: 0; background: none; padding: 0; text-align: left; }
 .row.set .v { width: 8.2rem; text-align: center; font-size: .92rem; line-height: 1.25; }
