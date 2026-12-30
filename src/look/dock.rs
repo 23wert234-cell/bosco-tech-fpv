@@ -74,7 +74,7 @@ pub fn riprap(k: &mut Kit, mut base: [Vec3; 4], seed: i32) {
         base[j as usize].lerp(centre, 1.0 - width * (1.0 + 0.34 * q(0))) + Vec3::Y * (h * (up + 0.36 * q(1)) + lean.dot(r) * 0.42 * up)
     });
     let rings = [base, ring(1, 0.90, 0.52), ring(2, 0.60, 1.0)];
-    let mut face = |k: &mut Kit, p: [Vec3; 4], shade: f32| {
+    let face = |k: &mut Kit, p: [Vec3; 4], shade: f32| {
         k.paint(Mat::Rock, tone(tint, shade));
         for t in [[p[0], p[1], p[2]], [p[0], p[2], p[3]]] {
             let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();

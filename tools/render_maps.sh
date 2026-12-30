@@ -26,7 +26,6 @@ view() {
     OldForge) echo "1 =106,30,-20,40,1,-3" ;;
     FrostDam) echo "1 =-75,40,330,-30,4,420" ;;
     CoveTown) echo "1 12,30,72,-70,8,-30" ;;
-    Alizol) echo "1 110,40,-110,0,5,0" ;;
     PalosVerdes) echo "1 =-620,120,380,-250,50,-60" ;;
     Fjordland) echo "1 0,30,70,0,8,-60" ;;
     BlockWorld) echo "1 110,40,-110,0,5,0" ;;

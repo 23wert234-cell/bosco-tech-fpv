@@ -43,9 +43,9 @@ pub(crate) fn load(name: &str, course: Option<&str>) -> World {
     let tex = Texture2D::from_miniquad_texture(miniquad::TextureId::from_raw_id(miniquad::RawId::OpenGl(0)));
     let (mut g, _, mut terr) = build_terrain(&tex, &tex, &pal);
     placement::settle_gates(&mut gates, &terr);
-    let (pad, yaw) = pad_for_world(name, &gates, &terr);
+    let (pad, yaw) = pad_for_world(&gates, &terr);
     set_active_pad(pad, yaw);
-    let mut lm = build_world_landmarks(&pal, &mut terr, &gates, pad);
+    let mut lm = build_world_landmarks(&pal, &terr, &gates, pad);
     let structs = if pal.open { build_freestyle(pal.seed, &pal, &terr) } else { Vec::new() };
     nature::carve_lake(&mut terr, &mut g, &mut lm, &structs, &pal, &gates, pad);
     let obs = build_world_obstacles(pal.seed, &pal, &terr, &lm, &structs, &gates, pad);

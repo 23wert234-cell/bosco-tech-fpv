@@ -27,8 +27,9 @@ What you get:
 - A calibration screen at first launch for gamepads and FPV radios
 - Synthesized menu music, propeller, wind, impacts and race signals
 
-**Asset rights:** [Inventory and credits](docs/ASSETS.md). Legacy maps,
-placements, courses and some tuning values still come from TRYP FPV.
+**Asset rights:** [Inventory and credits](docs/ASSETS.md). The maps,
+placements and gate files of TRYP FPV are gone; the list of maps and some
+tuning values still come from it.
 Commercial redistribution is unresolved. Earlier development rounds below
 record historical extractions; the current tree replaces those sounds and
 textures and removes the unused UE interface exports. Rendered previews
@@ -792,8 +793,8 @@ or MP4 if `ffmpeg` is installed, and have no sound.
 - Real-content map conversion (PR #154): `tools/rar-extract/mapinventory.mjs`
   lists every `Maps/<World>/` entry in all 51 paks; the persistent umaps hold
   each world's real static-mesh name table (AlpineRide alone names 545 SMs).
-  Twelve worlds now place landmark kits built from those names - Alizol tank
-  yard + warehouse.
+  Twelve worlds placed landmark kits built from those names; one is left, the
+  tank yard + warehouse round the meadow of the mini games.
 - Drifting cloud billboards (issue #80): a sparse layer of soft, unlit,
   alpha-blended billboards at altitude that drift with the WIND preset
   direction, wrap around the camera (parallax) and fade out between the
@@ -1451,7 +1452,7 @@ or MP4 if `ffmpeg` is installed, and have no sound.
   | world | tile (m) | texels/m | texture shows |
   |---|---|---|---|
   | DriftYard | 8 | 64 | asphalt, concrete slabs |
-  | Alizol | 65 | 8 | foliage atlas, wrong texture (unchanged) |
+  | the meadow of the mini games | 65 | 8 | foliage atlas, wrong texture (unchanged) |
   | fallback grass/snow | 8 | 32 (256 px) | |
 
 - Before/after sheet (Alpine, Paris, Forges, on the pad and in flight):
