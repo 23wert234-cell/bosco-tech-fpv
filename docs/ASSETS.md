@@ -1,16 +1,34 @@
 # Asset register
 
-Baseline 3679b9b. Unclear means no commercial clearance. Removal from this tree does not remove copies from public Git history or old releases. Review redistribution separately, including derived screenshots, school identity and the map data embedded in builds and server collision fixtures.
+Unclear means no commercial clearance. Removal from this tree does not remove copies from public Git history or old releases. Review redistribution separately, including derived screenshots, school identity and the map data embedded in builds and server collision fixtures.
 
-## Legacy sources
+## Where the game began
 
-* TRYP FPV: `assets/orig/` contained UE containers and audio (ea6bd3d, 066daaf, 037da12), including unused unpanned impacts. `assets/ui/` held unused binary UE exports renamed in 00a8e2b. README extraction notes and f3d0172 document the battery, corners, direction mask, door, material and race/UI assets; see 9ccb26d for ground. Impact variants (aa1c8fe) inherited the recording rights. The old `ui_click_b/c` were project synths per e0b34ed; the base click and swap had unclear provenance. The old short gate blip appears synthesized per README, with resampled variants in b6de1ec; absent a verifiable source for that base all were replaced. Unused race rank/score samples were removed alongside the replaced countdown, race and medal sounds. Unverified files are treated as third party.
-* `src/tuning.rs` optionally reads extracted floats (external TRYP_TUNING table, not shipped); `src/main.rs` uses battery offset 633, SimpleLine medal thresholds, wind preset direction/strength, DT_RatesProfiless names and values, QuarryMaster ordering and gate_band_rgb palette (issue 77). See MEDAL_T, MEDAL_N, WIND_DIR_DEG, WIND_PRESET_MULT, RATE_PROFILE_NAMES, RATE_PROFILE_MULT and the DA_ and DT_ comments and README tuning notes. No flight or scoring changes.
-* Existing surface credits: ambientCG (Lennart Demes), CC0 1.0, commit 69ac167; each material links to its asset page below. Alarm synthesis and Piper voice sources: tools/alarm_sounds.py and README (e223766, b032ea2); Norman public-domain readings, Joe CC0 data/base. No external audio recordings added. See [PLACES](PLACES.md) for attribution, adaptations and database terms.
+The project began on 19 December 2026 as a fan-made remake of TRYP FPV and used files taken from that game: sounds, textures, terrain, placements and a table of tuning values. None of those files is in this tree any more. The public Git history before this change still has them.
 
-## Replacement
+What took their place:
 
-Removed UE binaries, unused icons, masks, textures and sounds. The menu and direction markers were already drawn in code. Replaced all active legacy WAVs with original procedural PCM and all active legacy PNGs with generated materials and signs. See tools/own_audio.py and tools/own_materials.py. The generated ground uses Gravel041 for gravel and grass, Concrete036 for concrete and snow, and Rock030 for rock and cliffs, with project-generated periodic detail. Their individual pages linked below confirm CC0 for commercial use. Old names in history and README describe earlier builds. The last map and gate data of TRYP FPV went with Alizol; of its list of maps `data/worlds.json` still keeps the order.
+* Sounds: own synthesis, tools/own_audio.py and tools/quad_audio.py.
+* Ground pictures and signs: own, made with tools/own_materials.py from CC0 surfaces of ambientCG (Gravel041, Concrete036, Rock030, linked below).
+* Maps: own work on open survey data, see [PLACES](PLACES.md).
+* The table of tuning values and the code that read it: gone. The size of the pack (1300 mAh, a common size for a 5 inch quad) is a constant of ours.
+
+What is still the same as in that game, or comes from it:
+
+* `data/worlds.json`: the order of the first maps, some of their internal keys and their names on the screen.
+* `RATE_PROFILE_MULT` in src/main.rs: the turn rates of the rate profiles. They stay so that nobody's drone flies differently.
+
+Of our own since: the colours of the gates and their flags, the pages that measure a controller (src/calpage.rs, src/calwalk.rs), the names of the medals, the rate profiles and the wind, and the [medal times](MEDALS.md) of the races.
+
+## Where the numbers come from
+
+* Wind: the [Beaufort scale](https://weather.metoffice.gov.uk/guides/coast-and-sea/beaufort-scale). CALM is force 0 (0.1 m/s), LIGHT AIR force 1 (0.9), LIGHT BREEZE force 2 (2.0) and FRESH BREEZE force 5 (9.4), each about the middle of its force. It blows to the north-east, 45 degrees.
+
+## Other sources
+
+* Surfaces: ambientCG (Lennart Demes), CC0 1.0, commit 69ac167; each material links to its asset page below.
+* Alarms and voices: tools/alarm_sounds.py and README (e223766, b032ea2); Norman public-domain readings, Joe CC0 data/base. No external audio recordings.
+* See [PLACES](PLACES.md) for attribution, adaptations and database terms.
 
 ## Files
 
@@ -75,26 +93,26 @@ Path | Status | Evidence and use
 `assets/audio/motor.wav` | own | main.rs; tools/quad_audio.py
 `assets/audio/motor_big.wav` | own | main.rs; tools/quad_audio.py
 `assets/audio/music_menu.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/race_Fail_03.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/race_Finish.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/race_Start_Go_3.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/race_Start_Ready_3.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/race_out.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/race_done.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/race_go.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/race_count.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/rotor.wav` | own | main.rs; tools/quad_audio.py
 `assets/audio/rotor_big.wav` | own | main.rs; tools/quad_audio.py
 `assets/audio/stop.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/ui_click.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/ui_click_b.wav` | own | main.rs; tools/own_audio.py
 `assets/audio/ui_click_c.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/ui_ratchet01.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/wind_110toEnd.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/wind_30to50.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/wind_50to70.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/wind_5to30.wav` | own | main.rs; tools/own_audio.py
-`assets/audio/wind_70to110.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/ui_hover.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/wind_5.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/wind_2.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/wind_3.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/wind_1.wav` | own | main.rs; tools/own_audio.py
+`assets/audio/wind_4.wav` | own | main.rs; tools/own_audio.py
 `assets/big_gate.png` | own | main.rs; tools/own_materials.py
 `assets/cliff_wall.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/end_gate.png` | own | main.rs; tools/own_materials.py
-`assets/ground_alizol.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
+`assets/ground_lea.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_alpine.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/ground_cement.png` | own + CC0 1.0 | main.rs; tools/own_materials.py (ambientCG surfaces below)
 `assets/logo.svg` | own | launcher and website; 1c90c85
@@ -104,7 +122,7 @@ Path | Status | Evidence and use
 `assets/look/blocks_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_more.py; list with authors in docs/LOOK.md
 `assets/look/brick_c.jpg` | CC0 1.0, from assets/scan/red_brick_03.jpg | look.rs; tools/look_brick.py; https://polyhaven.com/a/red_brick_03
 `assets/look/brick_n.jpg` | CC0 1.0, from assets/scan/red_brick_03.jpg | look.rs; tools/look_brick.py; https://polyhaven.com/a/red_brick_03
-`assets/look/catalogue.jpg` | own | edit.rs; pictures of the game's own objects, made with `TRYP_MAP=cards:<file.png>`
+`assets/look/catalogue.jpg` | own | edit.rs; pictures of the game's own objects, made with `BOSCO_MAP=cards:<file.png>`
 `assets/look/concrete_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/concrete_n.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_assets.py; list with authors in docs/LOOK.md
 `assets/look/crust_c.jpg` | CC0 1.0 scans of Poly Haven | look.rs; tools/look_snow.py; list with authors in docs/LOOK.md
@@ -237,8 +255,8 @@ Path | Status | Evidence and use
 `assets/models/toothpick2_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/trainer.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/trainer_far.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
-`assets/models/tryp5.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
-`assets/models/tryp5_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
+`assets/models/classic5.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
+`assets/models/classic5_lo.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/twin_bush.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/twin_bush_far.baf` | own | airframe.rs; tools/cad, 63cad3a, 353561b, 6d3d160
 `assets/models/ultra3.baf` | own | airframe.rs; tools/cad/multirotors.py
@@ -488,5 +506,4 @@ Path | Status | Evidence and use
 `data/places/WadiTemple_light.jpg` | own, worked out from the map | places/; tools/look_light.py
 `data/places/WadiTemple_wide.hgt` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
 `data/places/WadiTemple_wide.jpg` | free licence: USGS, public domain | places/; tools/look_land.py; PLACES.md
-`data/worlds.json` | from TRYP FPV (mixed with project additions) | main.rs / map loaders: world catalogue; README map extraction notes
-`data/worlds_old.json` | own (empty list) | main.rs / map loaders: legacy index migration; README map extraction notes
+`data/worlds.json` | order, some keys and names from TRYP FPV, courses own | main.rs; see "Where the game began"

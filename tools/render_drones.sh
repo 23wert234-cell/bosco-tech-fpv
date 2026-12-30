@@ -13,5 +13,5 @@ Xvfb ":$n" -screen 0 1280x720x24 +extension GLX >/dev/null 2>&1 &
 xvfb=$!
 trap 'kill $xvfb 2>/dev/null' EXIT
 sleep 2
-DISPLAY=":$n" LIBGL_ALWAYS_SOFTWARE=1 TRYP_NOVSYNC=1 TRYP_RENDER_DRONES="$out" "$bin"
+DISPLAY=":$n" LIBGL_ALWAYS_SOFTWARE=1 BOSCO_NOVSYNC=1 BOSCO_RENDER_DRONES="$out" "$bin"
 ls -l "$out"

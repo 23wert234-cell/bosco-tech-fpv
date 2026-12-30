@@ -146,7 +146,7 @@ static FILES: [[&[u8]; 2]; DRONE_SPECS.len()] = baf![
     "cinewhoop25" "cinewhoop25_lo",
     "micro3" "micro3_lo",
     "freestyle5" "freestyle5_lo",
-    "tryp5" "tryp5_lo",
+    "classic5" "classic5_lo",
     "longrange7" "longrange7_lo",
     "xclass" "xclass_lo",
     "flying_wing" "flying_wing_far",

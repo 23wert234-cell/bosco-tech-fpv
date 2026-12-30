@@ -56,7 +56,7 @@ light adds the scans of [LOOK.md](LOOK.md) and the ageing of [LIGHT.md](LIGHT.md
 (`#ifdef ARENA` in `src/light/fog.glsl`). Trodden earth (`trail`, `spot`) is a mesh of its
 own over the ground whose alpha is how much earth there is; no grass grows on it.
 
-`TRYP_GLSL=<folder>` with a copy of `arena.glsl` tries changes without a build.
+`BOSCO_GLSL=<folder>` with a copy of `arena.glsl` tries changes without a build.
 Models, sounds and names were made for this game.
 
 ## Texts in the picture

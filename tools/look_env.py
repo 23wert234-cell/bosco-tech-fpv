@@ -2,7 +2,7 @@
 box beside each other (+x, +z, -x, -z; from 0.25 below to 0.95 above the
 horizon), sharp and below that soft, out of pictures the game took itself:
 
-    TRYP_WIDX=0 TRYP_PHOTO=1 TRYP_CAM="=x,y,z,tx,ty,tz"
+    BOSCO_WIDX=0 BOSCO_PHOTO=1 BOSCO_CAM="=x,y,z,tx,ty,tz"
 
 look_env.py <out.jpg> <vertical angle in degrees> <tx,ty,tz from the camera> <picture> ...
 """

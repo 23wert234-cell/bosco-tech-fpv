@@ -128,7 +128,7 @@ pub fn owner(tab: usize, sub: usize, free: bool, pick: bool) -> &'static str {
     ENTRIES[tab].iter().find(|e| e.page == page && page != 0).map_or("", |e| e.name)
 }
 
-/// The tab of a page, for the hook `TRYP_MENUSUB`. `TRYP_TAB` has the numbers
+/// The tab of a page, for the hook `BOSCO_MENUSUB`. `BOSCO_TAB` has the numbers
 /// the tabs had before DRONE came between them; that one is 5.
 pub fn hook(tab: usize, sub: usize) -> (usize, usize) {
     let tab = match tab {

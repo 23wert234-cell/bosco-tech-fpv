@@ -13,7 +13,7 @@ html = ['<!doctype html><html lang="en"><meta charset="utf-8"><title>Bosco Tech 
         '<h1>Bosco Tech sound check</h1><p>New sounds only. Start at low volume. Flight layers play separately here at their file levels. In play, speed and throttle change the mix.</p>']
 labels = {'rotor':'Propeller wash','motor':'Motor whine','rotor_big':'Propeller wash, big','motor_big':'Motor whine, big','music_menu':'Menu music',
           'dirt':'Ground impact','glass':'Camera break','metal':'Metal impact','stop':'Propeller stop',
-          'ui_ratchet01':'Menu hover','gate_best':'Best gate time','arm_dn':'Disarm','arm_up':'Arm'}
+          'ui_hover':'Menu hover','gate_best':'Best gate time','arm_dn':'Disarm','arm_up':'Arm'}
 for path in sorted(Path('assets/audio').glob('*.wav')):
     name = path.stem
     with wave.open(str(path)) as w:
@@ -38,7 +38,7 @@ for path in sorted(Path('assets/audio').glob('*.wav')):
     Image.fromarray((255*pixels).astype('uint8')).resize((560,150)).save(folder/(name+'.png'))
     shutil.copyfile(path,folder/path.name)
     key,_,pan = name.partition('_')
-    title = labels.get(name,labels[key]+' '+pan if key in ('dirt','metal','glass') else name.replace('_',' ').replace('toEnd','+').replace('to','–').title())
+    title = labels.get(name,labels[key]+' '+pan if key in ('dirt','metal','glass') else name.replace('_',' ').title())
     metrics = f'{len(x)/rate:.4f} s · RMS {20*np.log10(rms):.2f} dBFS · peak {20*np.log10(peak):.2f} dBFS · strongest bin {hz:.0f} Hz'
     if loop:
         metrics += f' · seam step {seam:.2f} × RMS sample step'

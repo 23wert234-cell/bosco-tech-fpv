@@ -167,7 +167,7 @@ impl Profile {
     /// environment first (per mode, then for all), then the saved address
     #[cfg(not(target_arch = "wasm32"))]
     pub fn host_for(&self, mode: u8) -> String {
-        std::env::var(format!("TRYP_MP_HOST_{}", mode_name(mode))).or_else(|_| std::env::var("TRYP_MP_HOST")).unwrap_or_else(|_| self.host.clone())
+        crate::hook::var(&format!("BOSCO_MP_HOST_{}", mode_name(mode))).or_else(|_| crate::hook::var("BOSCO_MP_HOST")).unwrap_or_else(|_| self.host.clone())
     }
 
     /// the saved address (defaults to `DEFAULT_HOST`), or the page's server if

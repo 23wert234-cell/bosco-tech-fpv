@@ -16,7 +16,7 @@ thread_local! {
 
 /// Their entries behind those of data/worlds.json.
 pub fn entries() -> impl Iterator<Item = WorldEntry> {
-    ARENAS.iter().map(|a| WorldEntry { world: a.name.into(), races: vec!["FREESTYLE".into()], race_laps: Default::default(), challenges: Vec::new(), challenge_targets: Default::default(), spots: Vec::new() })
+    ARENAS.iter().map(|a| WorldEntry { world: a.name.into(), races: vec!["FREESTYLE".into()], race_laps: Default::default(), race_fast: Default::default(), challenges: Vec::new(), challenge_targets: Default::default(), spots: Vec::new() })
 }
 
 /// Texture of the track, or the first one again.
@@ -42,7 +42,7 @@ pub fn shaders(vs: &str, fs: &str, ground: bool) -> (String, String) {
     let mut own = include_str!("arena.glsl").to_string();
     // dev hook, as in light.rs
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(t) = ::std::env::var("TRYP_GLSL").ok().and_then(|d| ::std::fs::read_to_string(d + "/arena.glsl").ok()) {
+    if let Some(t) = crate::hook::var("BOSCO_GLSL").ok().and_then(|d| ::std::fs::read_to_string(d + "/arena.glsl").ok()) {
         own = t;
     }
     let (rock, things) = own.split_once("//THINGS\n").expect("two parts");

@@ -1281,7 +1281,7 @@ fn runs(p: &Path, commit: &str) -> bool {
 /// Test runs and screenshots neither ask GitHub nor install anything.
 pub fn hands_off() -> bool {
     let trial = cfg!(debug_assertions) && std::env::var_os("BOSCO_UPDATE_URL").is_some();
-    !trial && std::env::vars_os().any(|(k, _)| k.to_string_lossy().starts_with("TRYP_"))
+    !trial && std::env::vars_os().any(|(k, _)| crate::hook::is_one(&k.to_string_lossy()))
 }
 
 /// Before the window opens: `--version`, and what the last update left to do.
