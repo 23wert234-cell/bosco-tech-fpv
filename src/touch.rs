@@ -156,9 +156,7 @@ pub fn split(row: &str) -> (&str, Option<&str>) {
     if let Some((name, key)) = row.split_once(" [") {
         return (name.trim_end(), Some(key.trim_end_matches(']')));
     }
-    const BOOM: [&str; 4] = ["EXPLOSION TYPE ", "EXPLOSION SIZE ", "EXPLOSION PARTICLES ", "REDUCED FLASHES "];
-    let at = BOOM.iter().find(|l| row.starts_with(**l)).map_or(16, |l| l.len());
-    match (row.get(..at), row.get(at..)) {
+    match (row.get(..16), row.get(16..)) {
         (Some(a), Some(b)) if !b.trim().is_empty() && a.ends_with(' ') => (a.trim_end(), Some(b.trim())),
         _ => (row.trim_end(), None),
     }
@@ -239,14 +237,11 @@ mod tests {
 
     #[test]
     fn rows_fall_into_label_and_value() {
-        assert_eq!(split("MASTER VOLUME   80%"), ("MASTER VOLUME", Some("80%")));
-        assert_eq!(split("GRAPHICS PRESET LOW"), ("GRAPHICS PRESET", Some("LOW")));
-        assert_eq!(split("EXPLOSION PARTICLES HIGH"), ("EXPLOSION PARTICLES", Some("HIGH")));
-        assert_eq!(split("EXPLOSION TYPE BIG ONE"), ("EXPLOSION TYPE", Some("BIG ONE")));
-        assert_eq!(split("REDUCED FLASHES ON"), ("REDUCED FLASHES", Some("ON")));
+        assert_eq!(split("TIME OF DAY     AS IN OPTIONS"), ("TIME OF DAY", Some("AS IN OPTIONS")));
+        assert_eq!(split("RIBBON RACE     2 OF 3 VOTES"), ("RIBBON RACE", Some("2 OF 3 VOTES")));
         assert_eq!(split("ARM / DISARM   [BTN 3]"), ("ARM / DISARM", Some("BTN 3")));
         assert_eq!(split("PITCH UP     [UP]"), ("PITCH UP", Some("UP")));
-        assert_eq!(split("QUICK FLY"), ("QUICK FLY", None));
+        assert_eq!(split("BACK TO THE GAME"), ("BACK TO THE GAME", None));
         assert_eq!(split("START THE DOGFIGHT"), ("START THE DOGFIGHT", None));
         assert_eq!(split("PILOT NAME      "), ("PILOT NAME", None));
     }

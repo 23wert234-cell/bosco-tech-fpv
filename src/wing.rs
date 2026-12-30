@@ -18,7 +18,7 @@ const CLIMB_MAX: f32 = 35f32.to_radians();
 /// flight cameras look almost straight ahead on an aeroplane; same option
 /// steps as `CAM_TILTS`
 pub const CAM_TILTS: [f32; 6] = [0.0, 3.0, 6.0, 9.0, 12.0, 18.0];
-/// the MOTOR KV option by effect: the quad figures would be wrong here
+/// the MOTORS option by effect: the quad figures would be wrong here
 pub const KV_NAMES: [&str; 3] = ["CRUISE", "STOCK", "RACE"];
 /// no aircraft gets faster than this, whatever happens to it
 const V_MAX: f32 = 90.0;
@@ -708,6 +708,22 @@ fn ready(d: &mut Drone, sc: &Scene) {
     d.rot = orient(yaw, ramp + s.a0 + s.cl_max / (LAUNCH_K * LAUNCH_K) / s.slope(), 0.0);
 }
 
+/// Is there a way into the air for this aircraft from a place on the ground or
+/// a roof? It may lead another way than `yaw`, or need a taller ramp.
+pub fn can_launch(class: usize, at: Vec3, yaw: f32, sc: &Scene) -> bool {
+    let mut d = Drone::new();
+    d.class = class;
+    (d.pos, d.rot) = (at + Vec3::Y * 0.06, orient(yaw, 0.0, 0.0));
+    ready(&mut d, sc);
+    let s = wing(class);
+    let (rolls, yaw) = (d.wing.phase == Phase::Air, d.yaw());
+    let climb = if rolls { 0.055 } else { d.wing.ramp };
+    let to = |far: f32| d.pos + heading(yaw, climb) * far;
+    // thin walls and branches too, which have no inside
+    let hits = places::blocks(to(0.5), to(35.0), s.span * 0.5 + 0.3, 0.1) == Some(true);
+    !hits && (rolls || sc.clearest(s.span, [(d.pos, yaw, climb, 0.0)].into_iter()).is_some_and(|b| b.0 > 40.0))
+}
+
 /// Waiting for the throttle.
 pub fn hold(d: &mut Drone, gates: &[Gate], terr: &Terrain) {
     if d.wing.ramp == 0.0 {
@@ -1208,26 +1224,6 @@ pub fn build_for(class: usize, mut b: DroneBuild) -> DroneBuild {
     b
 }
 
-/// Option row of the DRONES page behind a visible row.
-pub fn menu_row(class: usize, row: usize) -> usize {
-    if is_wing(class) && row >= 1 { row + 1 } else { row }
-}
-
-/// Turn the DRONES page's rows into an aeroplane's.
-pub fn menu_rows(class: usize, mut rows: Vec<String>, b: DroneBuild, tilt: usize) -> Vec<String> {
-    if !is_wing(class) {
-        return rows;
-    }
-    let eff = effective_drone_spec(DRONE_SPECS[class], build_for(class, b));
-    rows[0] = format!("AIRCRAFT        {}", DRONE_SPECS[class].name);
-    rows[2] = rows[2].replace("FRAME COLOR   ", "AIRFRAME COLOR");
-    rows[6] = format!("MOTOR           {}", KV_NAMES[b.motor_kv]);
-    rows[7] = format!("BATTERY PACK    {:.0} mAh", eff.batt_mah);
-    rows[10] = format!("CAMERA TILT     {} deg", CAM_TILTS[tilt] as i32);
-    rows.remove(1);
-    rows
-}
-
 const RECORD_TAG: &str = " (WING)";
 
 /// Records and ghosts of aeroplanes live beside the quads' under their own
@@ -1411,6 +1407,11 @@ pub(crate) mod tests {
         d.rot = orient(0.0, alpha_for(wing(c), e.mass, 1.0, v), 0.0);
         d
     }
+    /// The stick for a climb as steep as the launch.
+    pub(crate) fn climb(d: &Drone) -> f32 {
+        (d.wing.ramp / CLIMB_MAX).max(0.1)
+    }
+
     pub(crate) fn step(d: &mut Drone, dt: f32, [p, r, y, t]: [f32; 4], gates: &mut [Gate], terr: &Terrain, wind: f32) {
         d.soc = 1.0;
         d.batt_mah = 1e6;

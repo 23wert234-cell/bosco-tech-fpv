@@ -21,7 +21,7 @@ use crate::meter::{Frame, Meter};
 /// on the website.
 pub const ON: bool = cfg!(not(target_arch = "wasm32"));
 
-/// Steps of the setting RT LIGHTING: 0 the old look, 1 to 3 the new one.
+/// Steps of the setting LIGHTING: 0 the old look, 1 to 3 the new one.
 pub fn level(rt: usize) -> usize {
     if ON { rt.saturating_sub(1) } else { 0 }
 }

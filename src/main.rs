@@ -50,6 +50,7 @@ mod nature;
 mod gpu;
 mod near;
 mod net;
+mod pages;
 mod pace;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod pads;
@@ -61,6 +62,7 @@ mod pvp;
 mod saves;
 mod scale;
 mod sentry;
+mod spawn;
 mod touch;
 #[cfg(not(target_arch = "wasm32"))]
 mod tour;
@@ -144,27 +146,6 @@ fn under_250(class: usize, build: DroneBuild) -> bool {
 fn weight_tag(class: usize, build: DroneBuild) -> &'static str {
     if under_250(class, build) { "UNDER 250 g" } else { "250 g OR MORE" }
 }
-/// Row of the garage page that limits its list; the others keep their numbers.
-const LIGHT_ROW: usize = 1;
-/// and its number among the options
-const ONLY_LIGHT: usize = 100;
-
-/// The row of the clip that a key saves (capture.rs). Not called a replay: that
-/// is what is seen after a crash.
-fn clip_row(key: u32, touch: bool, secs: usize) -> String {
-    let name = if touch { "SAVE CLIP".into() } else { format!("SAVE CLIP ({})", key_name(key_from_code(key))) };
-    format!("{name:<15} {}", capture::replay_label(secs))
-}
-
-/// Number of the option in a visible row of an OPTIONS page.
-fn option_row(sub: usize, row: usize) -> usize {
-    match row {
-        LIGHT_ROW if sub == 10 => ONLY_LIGHT,
-        _ if sub == 10 && row > LIGHT_ROW => row - 1,
-        _ => row,
-    }
-}
-
 const DRONE_SPECS: [DroneSpec; 24] = [
     DroneSpec { name: "65mm WHOOP (24g)", mass: 0.024, max_thrust: 0.95, motor_spool: 0.012, drag: 0.028, vis_scale: 0.30, batt_mah: 300.0 },
     DroneSpec { name: "75mm WHOOP (38g)", mass: 0.038, max_thrust: 1.55, motor_spool: 0.015, drag: 0.025, vis_scale: 0.36, batt_mah: 450.0 },
@@ -1452,19 +1433,8 @@ fn osd_goggle_glyph(x: f32, y_top: f32, col: Color) {
     draw_rectangle(x + 16.0, y_top + 4.5, 8.0, 6.0, col);
 }
 
-/// menu row pitch: 9 rows from y 330 end above the hint line at 720 px
-const MENU_ROW_H: f32 = 38.0;
-/// rows of HUD SETTINGS
-const UI_SIZE: usize = 6;
-const OSD_SIZE: usize = 7;
-
-/// keep the selected row on screen in long submenu lists
-fn menu_window(sel: usize, len: usize) -> usize {
-    sel.saturating_sub(4).min(len.saturating_sub(9))
-}
-
 const ANGLE_MAX: f32 = 55f32.to_radians();
-/// default stick deadzone (the PAD DEADZONE row starts at 5%)
+/// default stick deadzone (the DEADZONE row starts at 5%)
 #[cfg(test)]
 const DEADZONE: f32 = 0.05;
 const EXPO_LEVELS: [f32; 5] = [0.1, 0.2, 0.3, 0.4, 0.5];
@@ -1478,7 +1448,7 @@ fn default_vol_full() -> usize {
 const FOV_LEVELS: [f32; 4] = [90.0, 100.0, 110.0, 120.0];
 /// OPTIONS SENSITIVITY: global multiplier on the rate profile (all devices)
 const SENS_LEVELS: [f32; 9] = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5];
-/// OPTIONS PAD DEADZONE: analog stick deadzone on pitch/roll/yaw
+/// OPTIONS DEADZONE: analog stick deadzone on pitch/roll/yaw
 const DEADZONE_LEVELS: [f32; 6] = [0.0, 0.03, 0.05, 0.08, 0.12, 0.15];
 // keyboard sticks are binary; full deflection at rate-profile speeds is
 // uncontrollable, so keyboard axes get scaled (gamepads are untouched)
@@ -2331,7 +2301,7 @@ fn shape(v: f32, expo: f32) -> f32 {
     shape_dz(v, expo, DEADZONE)
 }
 
-/// expo curve with an explicit deadzone (the OPTIONS PAD DEADZONE row)
+/// expo curve with an explicit deadzone (the OPTIONS DEADZONE row)
 fn shape_dz(v: f32, expo: f32, dz: f32) -> f32 {
     let dz = dz.clamp(0.0, 0.5);
     let a = v.abs();
@@ -2773,6 +2743,12 @@ fn default_true() -> bool {
 fn pause_options_rect(sw: f32, sh: f32) -> (f32, f32, f32, f32) {
     let (w, h) = (220.0, 44.0);
     ((sw - w) / 2.0, sh / 2.0 + 64.0, w, h)
+}
+
+/// PLACE TO START, below it
+fn pause_start_rect(sw: f32, sh: f32) -> (f32, f32, f32, f32) {
+    let (x, y, w, h) = pause_options_rect(sw, sh);
+    (x, y + h + 10.0, w, h)
 }
 
 /// Course target profile (issue #93): the pace the course was designed
@@ -4761,7 +4737,7 @@ fn list_ghosts(wings: bool) -> Vec<(String, f32)> {
     out
 }
 
-/// the CREATION tab's track editor persists its gate list here
+/// the track editor (CREATE) persists its gate list here
 fn load_custom_shapes() -> Vec<u8> {
     for p in data_paths("custom_course.json") {
         if let Ok(txt) = std::fs::read_to_string(&p) {
@@ -5424,7 +5400,11 @@ fn blows(mut hits: [Option<(Vec3, Vec3, f32)>; 4]) -> [Option<(Vec3, Vec3, f32)>
 /// dips on others.
 fn place_on_pad(d: &mut Drone, terr: &Terrain) {
     let (pad, yaw) = active_pad();
-    if pad == Vec3::ZERO && yaw == 0.0 {
+    if let Some(s) = spawn::chosen() {
+        // (which may be a roof)
+        d.pos = s.at + Vec3::Y * 0.06;
+        d.rot = orient(s.yaw, 0.0, 0.0);
+    } else if pad == Vec3::ZERO && yaw == 0.0 {
         d.pos = Vec3::new(0.0, terr.height(0.0, 0.0) + 0.06, 0.0);
         d.rot = Quat::IDENTITY;
     } else {
@@ -9126,7 +9106,7 @@ fn build_gates_for_course(
 }
 
 /// lay gates out along the course profile from an explicit shape list
-/// (the CREATION tab's track editor test-flies these)
+/// (the track editor (CREATE) test-flies these)
 fn gates_from_shapes(seed: f32, shapes: &[u8], prof: &CourseProfile) -> Vec<Gate> {
     let mut gates = Vec::new();
     for (i, &shape) in shapes.iter().enumerate() {
@@ -13338,7 +13318,7 @@ async fn main() {
     let mut watch_size = scale::Watch::default();
     // where the pointer was when it last changed a size: the row moves away
     // from under it, but goes on listening until it is moved
-    let mut size_click: Option<(Vec2, usize)> = None;
+    let mut size_click: Option<(Vec2, pages::Hit)> = None;
     let mut set_osd_mode = od.osd_mode.min(OSD_MODE_NAMES.len() - 1);
     let mut rt_map_state: Option<(Texture2D, [f32; 4], [f32; 2])> = None;
     let mut rt_key: (String, f32, usize, usize, bool, bool) = (String::new(), f32::NAN, usize::MAX, usize::MAX, false, false);
@@ -13491,14 +13471,11 @@ async fn main() {
     // the player's own maps, and the one that is built or flown
     let mut shelf = shelf::Shelf::new();
     let mut lent = shelf::Lent::default();
-    // write every current setting to options.json
-    macro_rules! save_now {
-        () => {{
-            let (class, build, tilt) = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt).parts();
-            // (what a custom game set for itself is not the player's choice)
-            let (tod, class) = (lent.own(shelf::TOD, set_tod), lent.own(shelf::CLASS, class));
-            save_opts(&Opts {
-                wind: lent.own(shelf::WIND, wind_preset),
+    // the settings as they are in use now, with the aircraft in hand
+    macro_rules! live {
+        () => {
+            Opts {
+                wind: wind_preset,
                 rate: rate_profile,
                 audio: set_audio,
                 expo: set_expo,
@@ -13518,8 +13495,8 @@ async fn main() {
                 vtx: set_vtx,
                 vtx_preset: set_vtx_preset as u8,
                 vtx_intensity: set_vtx_intensity,
-                night: tod == 5,
-                time_of_day: tod,
+                night: set_tod == 5,
+                time_of_day: set_tod,
                 cb_gates: set_cb,
                 rscale: set_rscale,
                 rt: set_rt,
@@ -13533,15 +13510,15 @@ async fn main() {
                 view_dist: set_vdist,
                 fps_cap: set_fps,
                 vsync: set_vsync,
-                cam_tilt: tilt,
+                cam_tilt: set_cam_tilt,
                 dyn_fov: set_dyn_fov,
                 prop_dmg: set_prop_dmg,
                 after_crash: set_after_crash,
                 crash_replay: set_crash_replay,
                 batt_sim: set_batt_sim,
                 goggle: set_goggle,
-                drone_class: class,
-                drone_build: build,
+                drone_class: set_drone_class,
+                drone_build: set_drone_build,
                 only_light: set_only_light,
                 ui_size: set_ui_size,
                 osd_size: set_osd_size,
@@ -13553,7 +13530,35 @@ async fn main() {
                 boom: boom::prefs(),
                 update_check: set_update_check,
                 version: OPTIONS_VERSION,
-            })
+            }
+        };
+    }
+    // and back: every one that a row of the menu can change
+    macro_rules! take {
+        ($o:expr) => {{
+            let o: Opts = $o;
+            (wind_preset, rate_profile, set_expo, set_fov, set_sens, set_dz) = (o.wind, o.rate, o.expo, o.fov, o.sens, o.dz);
+            (set_sticks, set_invert, set_minimap, set_cb, set_osd_mode) = (o.sticks, o.invert, o.minimap, o.cb_gates, o.osd_mode);
+            (set_audio, set_music, set_vol_music, set_vol_props) = (o.audio, o.music, o.vol_music, o.vol_props);
+            (set_vol_wind, set_vol_crash, set_alarms, set_vol_alarms) = (o.vol_wind, o.vol_crash, o.alarms, o.vol_alarms);
+            (set_vtx, set_vtx_preset, set_vtx_intensity, set_goggle, set_dyn_fov) = (o.vtx, o.vtx_preset as usize, o.vtx_intensity, o.goggle, o.dyn_fov);
+            (set_tod, set_night) = (o.time_of_day, o.time_of_day == 5);
+            (set_gfx, set_rscale, set_rt, set_rt_auto) = (o.gfx_preset, o.rscale, o.rt, o.rt_auto == Some(true));
+            (set_foliage, set_grass, set_water, set_post, set_vdist) = (o.foliage_q, o.grass_q, o.water_q, o.post_fx, o.view_dist);
+            (set_fps, set_vsync, set_replay, set_update_check) = (o.fps_cap, o.vsync, o.replay_buf, o.update_check);
+            (set_prop_dmg, set_after_crash, set_crash_replay, set_batt_sim) = (o.prop_dmg, o.after_crash, o.crash_replay, o.batt_sim);
+            (set_drone_class, set_drone_build, set_cam_tilt, set_only_light) = (o.drone_class, o.drone_build, o.cam_tilt, o.only_light);
+            (set_ui_size, set_osd_size) = (o.ui_size, o.osd_size);
+            boom::set_prefs(o.boom);
+        }};
+    }
+    // write every current setting to options.json
+    macro_rules! save_now {
+        () => {{
+            let (class, build, tilt) = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt).parts();
+            // (what a custom game set for itself is not the player's choice)
+            let (tod, class) = (lent.own(shelf::TOD, set_tod), lent.own(shelf::CLASS, class));
+            save_opts(&Opts { wind: lent.own(shelf::WIND, wind_preset), night: tod == 5, time_of_day: tod, cam_tilt: tilt, drone_class: class, drone_build: build, ..live!() })
         }};
     }
     // issue #124 headless hook: TRYP_BIND="row:code" rebinds one capture
@@ -13767,50 +13772,6 @@ async fn main() {
     let gate_shot: Option<usize> = std::env::var("TRYP_GATESHOT").ok().and_then(|v| v.parse().ok());
     // dev hook: dump a screenshot at the moment of finishing
     let finish_shot: Option<String> = std::env::var("TRYP_SHOT_ON_FINISH").ok();
-    // main menu mirroring WB_MainMenu_NEW_FRESH's button set
-    // tabbed main menu: tab names anchored from WB_MainMenu_NEW_FRESH strings
-    // (HOME/SOLO/MULTIPLAYER/CREATION/OPTIONS); the item->tab assignment and
-    // the OPTIONS rows come from the BTTN_* / options-submenu strings. The
-    // original ships one map, so every non-OPTIONS entry launches the race.
-    const MENU_TABS: [&str; 5] = ["HOME", "SOLO", "MULTIPLAYER", "CREATION", "OPTIONS"];
-    const MENU_TAB_ITEMS: [&[&str]; 5] = [
-        &["QUICK FLY", "WHATS NEW", "TRAINING", "UPDATE", "QUIT"],
-        &[
-            "QUICK RACE",
-            "FREESTYLE",
-            "DOGFIGHT",
-            "MINI GAMES",
-            "CHALLENGE",
-            "SELECT MAP",
-            "CUSTOM GAMES",
-            "QUIT",
-        ],
-        &[
-            "RACING SERVER",
-            "FREESTYLE SERVER",
-            "KAMIKAZE SERVER",
-            "DOGFIGHT SERVER",
-            "MINI GAMES SERVER",
-            "LOADOUT",
-            "PILOT NAME",
-            "SERVER ADDRESS",
-            "LEAVE SERVER",
-            "RANKED",
-            "QUIT",
-        ],
-        &["MAP EDITOR", "TRACK EDITOR", "CHALLENGE EDITOR", "QUIT"],
-        &[
-            "AUDIO",
-            "CONTROLS",
-            "DRONES",
-            "HUD SETTINGS",
-            "WORLD & WEATHER",
-            "VIDEO SETTINGS",
-            "EXPLOSIONS",
-            "UI SIZE",
-            "UPDATE CHECK",
-        ],
-    ];
     let mut menu = std::env::var("TRYP_NOMENU").is_err();
     // true while the menu was opened from a live race (pause -> Q): ESC on
     // its top level goes back to that race instead of doing nothing
@@ -13818,13 +13779,17 @@ async fn main() {
     // dev hook: open the menu over the live race at tick N (same as
     // pause -> Q), to verify the world keeps running behind it headless
     let menu_at: Option<u32> = std::env::var("TRYP_MENU_AT").ok().and_then(|v| v.parse().ok());
-    let mut menu_tab = std::env::var("TRYP_TAB")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1usize); // SOLO as the landing tab
+    // SOLO is where the menu begins
+    let hook = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
+    // 0 is the tab itself, see pages.rs for the others
+    let (mut menu_tab, mut menu_sub) = pages::hook(hook("TRYP_TAB").unwrap_or(pages::SOLO), hook("TRYP_MENUSUB").unwrap_or(0));
     let mut menu_sel = 0usize;
-    let mut menu_hover = -1isize;
-    let mut tab_hover = -1isize;
+    // the first row shown of a list that is longer than its page
+    let mut menu_top = 0usize;
+    let mut menu_hover: Option<pages::Hit> = None;
+    // from where PLACE TO START was opened, if not from its entry
+    let mut menu_back: Option<(usize, usize, usize)> = None;
+    let mut steps = pages::Steps::default();
     // race mode: 0 = race, 1 = freestyle (free flight, trick score, no
     // gates/timer), 2 = ranked (ghost duel)
     let mut race_mode: u8 = std::env::var("TRYP_MODE")
@@ -13842,13 +13807,10 @@ async fn main() {
     let mut challenge_t = 0.0f32;
     let mut challenge_missed = false;
     let mut info_scroll = 0usize;
-    // medals and best times of the courses on show, for the page's menu
-    let mut touch_courses: Option<Vec<String>> = None;
-    // a page is always the newest version, closing it is up to the player, and
-    // it plays on the server it came from
-    let shown_row = |s: &str| !cfg!(target_arch = "wasm32") || !matches!(s, "UPDATE" | "UPDATE CHECK" | "QUIT");
+    // medals and best times of the courses on show: map, aircraft, texts
+    let mut course_notes: Option<(usize, usize, Vec<String>)> = None;
     let mut updates = update_page::Page::new();
-    // CREATION tab track editor
+    // CREATE > TRACK EDITOR
     let mut ed_shapes: Vec<u8> = load_custom_shapes();
     let mut ed_cur = 0usize;
     let mut ed_target_idx = 0usize;
@@ -13953,7 +13915,7 @@ async fn main() {
     }
     if !pad_cal_loaded {
         eprintln!(
-            "controller: no ver-3 calibration file found (cwd or exe dir) - using the fixed axis table; if stick directions feel wrong run OPTIONS > RECALIBRATE"
+            "controller: no ver-3 calibration file found (cwd or exe dir) - using the fixed axis table; if stick directions feel wrong run OPTIONS > CONTROLS > RECALIBRATE"
         );
     }
     // issue #229: with no controller plugged in, SKIP is pre-selected so
@@ -13982,10 +13944,6 @@ async fn main() {
             }
         }
     }
-    let mut menu_sub = std::env::var("TRYP_MENUSUB")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0usize); // 0 main menu, 1 world list, 2 course list
     // issue #124: the bind row armed for key/pad capture, if any
     let mut bind_sel: Option<usize> = None;
     let mut pad_bind_sel: Option<usize> = None;
@@ -14050,6 +14008,15 @@ async fn main() {
             .collect()
     };
     let mut list_free = std::env::var("TRYP_FREE").is_ok();
+    // the map is picked for its place to start; and that page itself
+    let mut list_pick = false;
+    let mut picker: Option<spawn::Pick> = None;
+    // PLACE TO START in the options, over a flight
+    let mut pick_now = false;
+    let mut pick_next = std::env::var("TRYP_PICK").is_ok();
+    let mut from_pick = false;
+    // under which name the place to start is kept; None: it is the pad
+    let mut start_key: Option<String> = None;
     // race entry points stay on the racing side of the split
     let race_world = |s: &mut usize| {
         if is_free(&worlds[*s].world) && !races_too(&worlds[*s].world) {
@@ -14316,7 +14283,7 @@ async fn main() {
             }
         }
         if menu && cal_phase == 0 && !set_size_hint && frame > 30 && !touch::device() {
-            capture_notes.push(("TEXT TOO SMALL?  CTRL + / -   OR   OPTIONS > UI SIZE".to_string(), 12.0));
+            capture_notes.push(("TEXT TOO SMALL?  CTRL + / -   OR   OPTIONS > SCREEN & TEXT".to_string(), 12.0));
             set_size_hint = true;
             save_now!();
         }
@@ -14411,6 +14378,18 @@ async fn main() {
         // the overlay sees the stick move the way their hands move it
         last_thr = thr;
         let raw_pit = pit;
+        let (stick_go, stick_turn) = (vec2(rol, pit), yw);
+        let latched = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed);
+        let nav = steps.step(
+            *PAD_RAW.lock().unwrap(),
+            pad_btns_now,
+            CAL.lock().unwrap().as_ref().is_some_and(|c| c.kind == 1),
+            if latched { stick_go } else { Vec2::ZERO },
+            if latched { stick_turn } else { 0.0 },
+            online,
+            menu && cal_phase == 0 && !touch::on(),
+            get_frame_time(),
+        );
         // the keyboard's reduced deflection suits a quad's rates; surfaces
         // and bank angles need the whole travel
         if is_wing(set_drone_class) && !PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed) {
@@ -14441,11 +14420,23 @@ async fn main() {
         let v_crash = VOL_LEVELS[set_vol_crash];
         let v_music = VOL_LEVELS[set_vol_music];
         let no_planes = mp_client.as_ref().is_some_and(|m| m.mini.game.is_some_and(minigames::no_planes));
+        // the page on the screen: the open one, or the one of the entry that is
+        // picked, to look at
+        macro_rules! menu_view {
+            () => {
+                if menu_sub > 0 || touch::on() {
+                    menu_sub
+                } else {
+                    pages::entries(menu_tab, mp_client.is_some()).get(menu_sel).map_or(0, |e| e.page)
+                }
+            };
+        }
         // a page about another aircraft than the one that is flown has it in
         // hand while it reads the keys and draws, the flight in between has not
         macro_rules! hangar_page {
             () => {
-                hangar_show!(hangar.instead(mp_profile.loadouts.shown(menu_tab, menu_sub, mp_client.as_ref().map(|m| m.mode)), menu_sub, no_planes, set_drone_class))
+                let page = menu_view!();
+                hangar_show!(hangar.instead(mp_profile.loadouts.shown(page, mp_client.as_ref().map(|m| m.mode)), page, no_planes, set_drone_class))
             };
         }
         macro_rules! hangar_fly {
@@ -14453,150 +14444,71 @@ async fn main() {
                 hangar_show!(hangar.instead(mp_profile.loadouts.flown(mp_client.as_ref().map(|m| m.mode)), 0, no_planes, set_drone_class))
             };
         }
-        if menu {
-            hangar_page!();
-        }
-        // OPTIONS rows of menu_sub 7..=12
-        let opt_rows: [Vec<String>; 6] = if menu {
-            let onoff = |b: bool| if b { "ON" } else { "OFF" };
-            let audio_rows: Vec<String> = vec![
-                format!("MASTER VOLUME   {}%", (AUDIO_LEVELS[set_audio] * 100.0).round() as i32),
-                format!("DRONE PROPS     {}%", (v_props * 100.0).round() as i32),
-                format!("WIND & AMBIENCE {}%", (v_wind * 100.0).round() as i32),
-                format!("CRASHING        {}%", (v_crash * 100.0).round() as i32),
-                format!("MUSIC VOLUME    {}%", (v_music * 100.0).round() as i32),
-                format!("MUSIC           {}", onoff(set_music)),
-                format!("COCKPIT ALARMS  {}", alarms::SETS[set_alarms]),
-                format!("ALARM VOLUME    {}%", (VOL_LEVELS[set_vol_alarms] * 100.0).round() as i32),
-            ];
-            #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
-            let mut ctrl_rows: Vec<String> = vec![
-                format!("RATE PROFILE    {}", RATE_PROFILE_NAMES[rate_profile]),
-                format!("EXPO            {:.2}", EXPO_LEVELS[set_expo]),
-                format!("SENSITIVITY     {}%", (SENS_LEVELS[set_sens] * 100.0).round() as i32),
-                format!("PAD DEADZONE    {}%", (DEADZONE_LEVELS[set_dz] * 100.0).round() as i32),
-                format!("INVERT PITCH    {}", onoff(set_invert)),
-                format!(
-                    "KEY BINDINGS    {}",
-                    if binds == key_binds_defaults() { "DEFAULT" } else { "CUSTOM" }
-                ),
-                format!(
-                    "PAD BINDINGS    {}",
-                    if pad_binds == pad_binds_defaults() { "DEFAULT" } else { "CUSTOM" }
-                ),
-                format!(
-                    "RECALIBRATE     {}",
-                    if calibrated() { "SAVED" } else { "NOT SET" }
-                ),
-            ];
-            #[cfg(target_arch = "wasm32")]
-            ctrl_rows.push(format!("PHONE CONTROLS  {}", platform::phone_controls(0)));
-            let drone_rows: Vec<String> = vec![
-                format!("DRONE SIZE/WT   {}", DRONE_SPECS[set_drone_class].name),
-                format!("FRAME STYLE     {}", FRAME_STYLE_NAMES[set_drone_build.frame_style]),
-                format!("FRAME COLOR     {}", FRAME_COL_NAMES[set_drone_build.frame_col]),
-                format!("ACCENT COLOR    {}", ACCENT_COL_NAMES[set_drone_build.accent_col]),
-                format!("PROP BLADES     {}", PROP_STYLE_NAMES[set_drone_build.prop_style]),
-                format!("PROP COLOR      {}", PROP_COL_NAMES[set_drone_build.prop_col]),
-                format!("MOTOR KV        {}", MOTOR_KV_NAMES[set_drone_build.motor_kv]),
-                format!("BATTERY PACK    {}", BATT_SPEC_NAMES[set_drone_build.batt_spec]),
-                format!("ACTION CAM      {}", CAM_MOUNT_NAMES[set_drone_build.cam_mount]),
-                format!("LED COLOR       {}", LED_COL_NAMES[set_drone_build.led_col]),
-                format!("CAMERA TILT     {} deg", CAM_TILTS[set_cam_tilt] as i32),
-                format!("DYNAMIC FOV     {}", onoff(set_dyn_fov)),
-                format!("PROP DAMAGE     {}", pause::always_row(set_prop_dmg, online)),
-                format!("BATTERY SAG     {}", pause::always_row(set_batt_sim, online)),
-                down::row(set_after_crash),
-                format!("CRASH REPLAY    {}", onoff(set_crash_replay)),
-            ];
-            let drone_rows = wing::menu_rows(set_drone_class, drone_rows, set_drone_build, set_cam_tilt);
-            let hud_rows: Vec<String> = vec![
-                format!("STICKS OVERLAY  {}", onoff(set_sticks)),
-                format!("MINIMAP         {}", onoff(set_minimap)),
-                format!("GOGGLE OPTICS   {}", onoff(set_goggle)),
-                format!("OSD DETAIL      {}", OSD_MODE_NAMES[set_osd_mode]),
-                format!("COLOURBLIND     {}", onoff(set_cb)),
-                format!(
-                    "EDIT OSD LAYOUT {}",
-                    if osd_layout == osd_layout_defaults() { "DEFAULT" } else { "CUSTOM" }
-                ),
-                format!("UI SIZE         {}", scale::rows(set_ui_size, set_osd_size)[0]),
-                format!("OSD SIZE        {}", scale::rows(set_ui_size, set_osd_size)[1]),
-            ];
-            let world_rows: Vec<String> = vec![
-                format!("WIND            {}", WIND_PRESET_NAMES[wind_preset]),
-                format!("TIME OF DAY     {}", TIME_OF_DAY_NAMES[set_tod]),
-            ];
-            let video_rows: Vec<String> = {
-                let mut rows = vec![
-                    format!("GRAPHICS PRESET {}", GFX_PRESET_NAMES[set_gfx]),
-                    format!("RENDER SCALE    {:.2}x", RENDER_SCALES[set_rscale]),
-                    format!("RT LIGHTING     {}", RT_QUALITY_NAMES[set_rt]),
-                    format!("FOLIAGE QUALITY {}", QUALITY_TIER_NAMES[set_foliage]),
-                    format!("GRASS           {}", nature::GRASS_NAMES[set_grass]),
-                    format!("WATER QUALITY   {}", nature::WATER_NAMES[set_water]),
-                    format!("POST EFFECTS    {}", QUALITY_TIER_NAMES[set_post]),
-                    format!("VIEW DISTANCE   {}", VIEW_DIST_NAMES[set_vdist]),
-                    format!("MAX FPS         {}", pace.cap_row(FPS_CAPS[set_fps], set_vsync)),
-                    format!("VSYNC           {}", pace.row(set_vsync)),
-                    format!("FIELD OF VIEW   {}", FOV_LEVELS[set_fov] as i32),
-                    format!("ANALOG VTX      {}", onoff(set_vtx)),
-                    format!("VTX PRESET      {}", VTX_PRESET_NAMES[set_vtx_preset]),
-                    format!("VTX INTENSITY   {}%", (VTX_INTENSITY_LEVELS[set_vtx_intensity] * 100.0).round() as i32),
-                    clip_row(binds.replay, touch::on(), set_replay),
-                    format!("LOWER IF SLOW   {}", if light::ON { onoff(set_rt_auto).to_string() } else { "OFF".into() }),
-                ];
-                rows.extend(gpu::row().map(|c| format!("GRAPHICS CARD   {c}")));
-                rows
+        // under which name this map keeps its place to start, and its name:
+        // the one that is flown, or the one that would be
+        macro_rules! start_name {
+            () => {
+                match (&start_key, &shelf.flight) {
+                    (Some(k), Some(f)) => Some((k.clone(), f.map.name.clone())),
+                    (Some(k), None) => Some((k.clone(), pretty_world(&cur_pal.world))),
+                    (None, None) => worlds.get(sel_world).map(|w| (w.world.clone(), pretty_world(&w.world))),
+                    (None, Some(_)) => None,
+                }
             };
-            [video_rows, audio_rows, ctrl_rows, drone_rows, hud_rows, world_rows]
-        } else {
-            Default::default()
-        };
-        hangar_fly!();
-        macro_rules! menu_items {
-            () => {{
-                let items: Vec<String> = match menu_sub {
-                    0 => MENU_TAB_ITEMS[menu_tab]
-                        .iter()
-                        .filter(|s| shown_row(s))
-                        .map(|s| match (*s, &mp_edit) {
-                            ("PILOT NAME", Some((false, t))) | ("SERVER ADDRESS", Some((true, t))) => format!("{s:<16}{t}_"),
-                            ("PILOT NAME", _) => format!("{s:<16}{}", mp_profile.name),
-                            ("SERVER ADDRESS", _) => format!("{s:<16}{}", mp_profile.shown_host()),
-                            ("UPDATE CHECK", _) => format!("{s:<16}{}", if set_update_check { "ON" } else { "OFF" }),
-                            _ => s.to_string(),
-                        })
-                        .collect(),
-                    1 => wl_of(list_free).iter().map(|&i| world_names[i].clone()).collect(),
-                    3 | update_page::MENU => Vec::new(),
-                    4 => {
-                        let gh = list_ghosts(is_wing(set_drone_class));
-                        if gh.is_empty() {
-                            vec!["NO GHOSTS YET - SET ONE IN RANKED".to_string()]
-                        } else {
-                            gh.iter().map(|(c, t)| format!("{}  {t:.1}s", key_shown(c))).collect()
+        }
+        // the rows of a page
+        macro_rules! menu_lines {
+            ($page:expr) => {{
+                use pages::{Line, headed};
+                let page: usize = $page;
+                let vote = mp_client.as_ref().filter(|m| menu_tab == pages::ONLINE && m.votes_in_menu());
+                let around = pages::Around { online, pace: &pace, calibrated: calibrated(), place: start_name!().filter(|k| spawn::kept(&k.0)).map(|k| k.1) };
+                let wing = is_wing(set_drone_class);
+                let plain = |rows: Vec<String>, set: &dyn Fn(usize) -> bool| -> Vec<Line> { rows.iter().enumerate().map(|(i, t)| Line::split(t, set(i))).collect() };
+                let lines: Vec<Line> = match page {
+                    p if pages::options(p) || p == pages::GARAGE => live!().lines(&pages::rows(p, wing), &around),
+                    p if loadout::page(p) => mp_profile.loadouts.lines(p, live!().lines(&pages::parts(wing), &around)),
+                    pages::MAPS => {
+                        let head = if list_pick { "PICK A MAP, THEN THE PLACE ON IT" } else if list_free { "MAPS TO FLY FREELY" } else { "MAPS TO RACE ON" };
+                        headed(head, wl_of(list_free).iter().map(|&i| Line::go(world_names[i].clone())).collect())
+                    }
+                    pages::COURSES => {
+                        let cl = course_list(&worlds[menu_world]);
+                        if course_notes.as_ref().is_none_or(|n| (n.0, n.1) != (menu_world, set_drone_class)) {
+                            let note = |c: &String| -> String {
+                                let key = format!("{}/{c}", worlds[menu_world].world);
+                                let rec = wing::record_key(&key, set_drone_class);
+                                // issue #99: the medal for the best ghost's time
+                                let medal = target_for(&key, &worlds).and_then(|tgt| load_ghost(&rec).and_then(|g| chal_medal(g.time, tgt)));
+                                let best = board.top(&rec).first().map(|e| format!("{:.2} s", e.time));
+                                [medal.map(str::to_string), best].into_iter().flatten().collect::<Vec<_>>().join("  ")
+                            };
+                            course_notes = Some((menu_world, set_drone_class, cl.iter().map(note).collect()));
                         }
+                        let notes = course_notes.as_ref().map_or(&[][..], |n| &n.2);
+                        headed(&format!("COURSES ON {}", world_names[menu_world]), cl.iter().enumerate().map(|(i, c)| Line { value: notes.get(i).cloned().unwrap_or_default(), ..Line::go(course_shown(c)) }).collect())
                     }
-                    6 => bind_rows(&binds, bind_sel),
-                    10 => {
-                        let mut rows = opt_rows[3].clone();
-                        rows.insert(LIGHT_ROW, format!("LIST            {}", if set_only_light { "ONLY UNDER 250 g" } else { "ALL DRONES" }));
-                        rows
+                    pages::GHOSTS => {
+                        let gh = list_ghosts(wing);
+                        headed("YOUR BEST RUNS", if gh.is_empty() { vec![Line::go("NO GHOSTS YET - SET ONE IN RANKED")] } else { gh.iter().map(|(c, t)| Line { value: format!("{t:.1} s"), ..Line::go(key_shown(c)) }).collect() })
                     }
-                    7..=12 => opt_rows[menu_sub - 7].clone(),
-                    13 => pad_bind_rows(&pad_binds, pad_bind_sel),
-                    15 => mp_profile.solo_rows(),
-                    minigames::MENU => match mp_client.as_ref().filter(|m| menu_tab == 2 && m.votes_in_menu()) {
-                        Some(mp) => minigames::vote_rows(mp),
-                        None => minigames::solo_rows(&mp_profile),
+                    pages::TRACK => headed(&format!("{} GATES, TARGET TIME {}", ed_shapes.len(), if TARGET_TIMES[ed_target_idx] > 0.0 { format!("{:.0} s", TARGET_TIMES[ed_target_idx]) } else { "OFF".into() }), ed_shapes.iter().enumerate().map(|(i, s)| Line {
+                        value: GATE_SHAPE_NAMES[GATE_SHAPES.iter().position(|x| x == s).unwrap_or(0)].into(),
+                        kind: pages::Kind::Set,
+                        ..Line::go(format!("GATE {:02}", i + 1))
+                    }).collect()),
+                    pages::KEYS => headed("KEYS OF THE KEYBOARD", plain(bind_rows(&binds, bind_sel), &|_| false)),
+                    pages::BUTTONS => headed("BUTTONS OF THE CONTROLLER", plain(pad_bind_rows(&pad_binds, pad_bind_sel), &|_| false)),
+                    pages::DOGFIGHT => headed("DOGFIGHT AGAINST BOTS", plain(mp_profile.solo_rows(), &|i| (1..4).contains(&i))),
+                    minigames::MENU => match vote {
+                        Some(mp) => headed("VOTE FOR THE NEXT GAME", plain(minigames::vote_rows(mp), &|_| false)),
+                        None if menu_tab == pages::ONLINE => Vec::new(),
+                        None => headed("AGAINST BOTS", plain(minigames::solo_rows(&mp_profile), &|i| i > 0)),
                     },
-                    loadout::MENU..=loadout::KAMIKAZE => mp_profile.loadouts.rows(menu_sub, &opt_rows[3]),
-                    boom::MENU => boom::prefs().rows(),
-                    shelf::MAPS..=shelf::LAST => shelf.rows(menu_sub),
-                    _ => course_list(&worlds[menu_world]),
+                    p if shelf::is_page(p) && menu_sub > 0 => headed(&shelf.title(p), shelf.rows(p).iter().enumerate().map(|(i, t)| if shelf.turns(p, i) { Line::split(t, true) } else { Line::go(t.clone()) }).collect()),
+                    _ => Vec::new(),
                 };
-                items
+                lines
             }};
         }
         // a map of the player's is flown or built from now on
@@ -14834,7 +14746,7 @@ async fn main() {
                 eprintln!("rth: cancelled");
             } else {
                 drone.acro = false;
-                let (pad_home, _) = active_pad();
+                let (pad_home, _) = spawn::home();
                 let home = Vec3::new(pad_home.x, terrain.height(pad_home.x, pad_home.z).max(pad_home.y), pad_home.z);
                 let gy = terrain.floor(drone.pos).max(0.0);
                 let (next, cmd) = if is_wing(set_drone_class) {
@@ -15139,11 +15051,20 @@ async fn main() {
                 }
                 if act == update_page::Act::Close {
                     menu_sub = 0;
-                    menu_sel = MENU_TAB_ITEMS[0].iter().position(|s| *s == "UPDATE").unwrap_or(0);
+                    menu_sel = pages::find(pages::HOME, true, "UPDATE");
                 }
             }
             #[cfg(target_arch = "wasm32")]
             let _ = act;
+            // its tabs and entries lead away like everywhere
+            let to = pages::hit(&pages::here(), pages::entries(menu_tab, true).len(), mouse_position().into());
+            if let (true, Some(to)) = (is_mouse_button_pressed(MouseButton::Left) && !touch::on(), to) {
+                (menu_tab, menu_sub, menu_sel) = match to {
+                    pages::Hit::Tab(t) => (t, 0, 0),
+                    pages::Hit::Entry(i) => (menu_tab, 0, i),
+                    _ => (menu_tab, menu_sub, menu_sel),
+                };
+            }
         }
         // main-menu input: arrows/W-S to pick, Enter/Space/click to launch.
         // cal_was: the frame calibration ends (save/skip) must not leak its
@@ -15156,16 +15077,13 @@ async fn main() {
         if menu && cal_phase == 0 && !cal_was && !typing && !on_update {
             hangar_page!();
             if let Some(t) = touch::tab() {
-                (menu_tab, menu_sub, menu_sel) = (t.min(MENU_TABS.len() - 1), 0, 0);
-            }
-            if touch::did("ghosts") {
-                (menu_sub, menu_sel) = (4, 0);
+                (menu_tab, menu_sub, menu_sel) = (t.min(pages::TABS.len() - 1), 0, 0);
             }
             if let Some(i) = touch::row() {
-                (menu_sel, ed_cur) = if menu_sub == 5 { (0, i.min(ed_shapes.len().saturating_sub(1))) } else { (i, ed_cur) };
+                (menu_sel, ed_cur) = if menu_sub == pages::TRACK { (0, i.min(ed_shapes.len().saturating_sub(1))) } else { (i, ed_cur) };
             }
             if let Some((i, t)) = touch::text().filter(|_| menu_sub == 0) {
-                let row = MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).nth(i).copied();
+                let row = pages::entries(menu_tab, mp_client.is_some()).get(i).map(|e| e.name);
                 let t = net::proto::clean_text(&t, if row == Some("PILOT NAME") { net::proto::MAX_NAME } else { 80 });
                 match row {
                     Some("PILOT NAME") if !t.is_empty() => mp_profile.name = t,
@@ -15285,29 +15203,37 @@ async fn main() {
                 if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Enter) {
                     osd_drag = None;
                     save_now!();
-                    menu_sub = 11;
-                    menu_sel = 5;
+                    (menu_sub, menu_sel) = (pages::SCREEN, pages::at(pages::SCREEN, pages::Set::OsdLayout));
                     cap_used = true;
                 }
                 scale::ui();
             }
-            if is_key_pressed(KeyCode::Escape) && !cap_used && menu_sub != 14 {
-                if (shelf::MAPS..=shelf::LAST).contains(&menu_sub) {
-                    (menu_sub, menu_sel) = (shelf.back(menu_sub), 0);
-                } else if menu_sub == 6 {
-                    menu_sub = 9;
-                    menu_sel = 5;
-                } else if menu_sub == 13 {
-                    menu_sub = 9;
-                    menu_sel = 6;
-                } else if (loadout::MENU..=loadout::KAMIKAZE).contains(&menu_sub) {
-                    (menu_sub, menu_sel) = hangar.leave(menu_sub);
-                } else if menu_sub >= 7 || menu_sub == 3 || touch::on() && matches!(menu_sub, 4 | 5) {
-                    menu_sub = 0;
-                    menu_sel = 0;
+            // a key that was just bound, or that closed the page before, is not
+            // for the menu too
+            let keys = bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != pages::OSD && !cap_used;
+            let key = |k: &[KeyCode]| keys && k.iter().any(|&k| is_key_pressed(k));
+            let connected = mp_client.is_some();
+            if menu_sub == 0 {
+                menu_back = None;
+            }
+            if is_key_pressed(KeyCode::Escape) && !cap_used && menu_sub != pages::OSD || keys && nav.back {
+                // the entry of a page, or the row that opened it
+                let up = |page: usize| match page {
+                    0 => (0, pages::find(menu_tab, connected, pages::owner(menu_tab, menu_sub, list_free, list_pick))),
+                    p => (p, 0),
+                };
+                if shelf::is_page(menu_sub) {
+                    (menu_sub, menu_sel) = up(shelf.back(menu_sub));
+                } else if let (pages::MAPS, Some(to)) = (menu_sub, menu_back.take()) {
+                    (menu_tab, menu_sub, menu_sel) = to;
                 } else if menu_sub > 0 {
-                    menu_sub -= 1;
-                    menu_sel = 0;
+                    (menu_sub, menu_sel) = match menu_sub {
+                        pages::KEYS => (pages::CONTROLS, pages::at(pages::CONTROLS, pages::Set::Keys)),
+                        pages::BUTTONS => (pages::CONTROLS, pages::at(pages::CONTROLS, pages::Set::Buttons)),
+                        loadout::DOGFIGHT if menu_tab == pages::SOLO => (pages::DOGFIGHT, 4),
+                        pages::COURSES => (pages::MAPS, wl_of(list_free).iter().position(|&i| i == menu_world).unwrap_or(0)),
+                        _ => up(0),
+                    };
                 } else if menu_from_race {
                     // back to the race that is still live behind the menu
                     menu = false;
@@ -15315,172 +15241,47 @@ async fn main() {
                     eprintln!("menu: back to race");
                 }
             }
-            if menu_sub == minigames::MENU && menu_tab == 2 && !mp_client.as_ref().is_some_and(|m| m.votes_in_menu()) {
+            if menu_sub == minigames::MENU && menu_tab == pages::ONLINE && !mp_client.as_ref().is_some_and(|m| m.votes_in_menu()) {
                 // the server is gone
                 (menu_sub, menu_sel) = (0, 0);
             }
-            let items = menu_items!();
-            if touch::row().is_some() {
-                menu_sel = menu_sel.min(items.len().saturating_sub(1));
+            if key(&[KeyCode::Tab]) || keys && (nav.next || nav.prev) {
+                let n = pages::TABS.len();
+                (menu_tab, menu_sub, menu_sel) = ((menu_tab + if nav.prev { n - 1 } else { 1 }) % n, 0, 0);
             }
-            let in_opt_cat = menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU);
-            let garage = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt);
-            // cycle the value on the selected OPTIONS category row
-            let mut cycle_opt = |sub: usize, row: usize, dir: i32| {
-                let row = if sub == 10 && row != ONLY_LIGHT { wing::menu_row(set_drone_class, row) } else { row };
-                let up = |i: usize, n: usize, d: i32| -> usize {
-                    ((i as i32 + d).rem_euclid(n as i32)) as usize
-                };
-                match (sub, row) {
-                    (8, 0) => set_audio = up(set_audio, AUDIO_LEVELS.len(), dir),
-                    (8, 1) => set_vol_props = up(set_vol_props, VOL_LEVELS.len(), dir),
-                    (8, 2) => set_vol_wind = up(set_vol_wind, VOL_LEVELS.len(), dir),
-                    (8, 3) => set_vol_crash = up(set_vol_crash, VOL_LEVELS.len(), dir),
-                    (8, 4) => {
-                        set_vol_music = up(set_vol_music, VOL_LEVELS.len(), dir);
-                        set_music = set_vol_music > 0;
-                    }
-                    (8, 5) => {
-                        set_music = !set_music;
-                        if set_music && set_vol_music == 0 {
-                            set_vol_music = default_vol_full();
-                        }
-                    }
-                    (8, 6 | 7) => {
-                        if row == 6 {
-                            set_alarms = up(set_alarms, alarms::SETS.len(), dir);
-                        } else {
-                            set_vol_alarms = up(set_vol_alarms, VOL_LEVELS.len(), dir);
-                        }
-                        cockpit.preview(set_alarms, mv * VOL_LEVELS[set_vol_alarms]);
-                    }
-                    (9, 0) => rate_profile = up(rate_profile, RATE_PROFILE_NAMES.len(), dir),
-                    (9, 1) => set_expo = up(set_expo, EXPO_LEVELS.len(), dir),
-                    (9, 2) => set_sens = up(set_sens, SENS_LEVELS.len(), dir),
-                    (9, 3) => set_dz = up(set_dz, DEADZONE_LEVELS.len(), dir),
-                    (9, 4) => set_invert = !set_invert,
-                    #[cfg(target_arch = "wasm32")]
-                    (9, 8) => {
-                        platform::phone_controls(dir);
-                    }
-                    (10, 0) => {
-                        let to = turn_class(set_drone_class, dir, set_only_light.then_some(set_drone_build));
-                        set_drone_build = set_drone_build.moved(set_drone_class, to);
-                        set_drone_class = to;
-                    }
-                    (10, ONLY_LIGHT) => set_only_light = !set_only_light,
-                    (10, 1) => set_drone_build.frame_style = up(set_drone_build.frame_style, FRAME_STYLE_NAMES.len(), dir),
-                    (10, 2) => set_drone_build.frame_col = up(set_drone_build.frame_col, FRAME_COL_NAMES.len(), dir),
-                    (10, 3) => set_drone_build.accent_col = up(set_drone_build.accent_col, ACCENT_COL_NAMES.len(), dir),
-                    (10, 4) => set_drone_build.prop_style = up(set_drone_build.prop_style, PROP_STYLE_NAMES.len(), dir),
-                    (10, 5) => set_drone_build.prop_col = up(set_drone_build.prop_col, PROP_COL_NAMES.len(), dir),
-                    (10, 6) => set_drone_build.motor_kv = up(set_drone_build.motor_kv, MOTOR_KV_NAMES.len(), dir),
-                    (10, 7) => set_drone_build.batt_spec = up(set_drone_build.batt_spec, BATT_SPEC_NAMES.len(), dir),
-                    (10, 8) => set_drone_build.cam_mount = up(set_drone_build.cam_mount, CAM_MOUNT_NAMES.len(), dir),
-                    (10, 9) => set_drone_build.led_col = up(set_drone_build.led_col, LED_COL_NAMES.len(), dir),
-                    (10, 10) => set_cam_tilt = up(set_cam_tilt, CAM_TILTS.len(), dir),
-                    (10, 11) => set_dyn_fov = !set_dyn_fov,
-                    (10, 12 | 13) if online => {}
-                    (10, 12) => set_prop_dmg = !set_prop_dmg,
-                    (10, 13) => set_batt_sim = !set_batt_sim,
-                    (10, 14) => set_after_crash = up(set_after_crash, down::NAMES.len(), dir),
-                    (10, 15) => set_crash_replay = !set_crash_replay,
-                    (11, 0) => set_sticks = !set_sticks,
-                    (11, 1) => set_minimap = !set_minimap,
-                    (11, 2) => set_goggle = !set_goggle,
-                    (11, 3) => set_osd_mode = up(set_osd_mode, OSD_MODE_NAMES.len(), dir),
-                    (11, 4) => set_cb = !set_cb,
-                    (11, UI_SIZE) => set_ui_size = scale::turn(scale::now().base, scale::now().most, set_ui_size, dir),
-                    (11, OSD_SIZE) => set_osd_size = scale::turn(scale::now().base, scale::now().osd_most, set_osd_size, dir),
-                    (12, 0) => wind_preset = up(wind_preset, WIND_PRESET_NAMES.len(), dir),
-                    (12, 1) => {
-                        set_tod = up(set_tod, TIME_OF_DAY_NAMES.len(), dir);
-                        set_night = set_tod == 5;
-                        let was_open = cur_pal.open;
-                        let old_seed = cur_pal.seed;
-                        cur_pal = palette_for(&cur_pal.world);
-                        cur_pal.open = was_open;
-                        cur_pal.seed = old_seed;
-                        apply_time_of_day(&mut cur_pal, set_tod);
-                        SUN.with(|c| c.set(cur_pal.sun));
-                    }
-                    (boom::MENU, _) => boom::edit_prefs(|p| p.cycle(row, dir)),
-                    (7, 0) => {
-                        set_gfx = up(set_gfx, GFX_PRESET_NAMES.len(), dir);
-                        let (rs, rt, fq, gq, wq, px, vd) = match set_gfx {
-                            0 => (0, 1, 0, 1, 0, 0, 0),
-                            1 => (1, 2, 1, 2, 1, 1, 1),
-                            2 => (1, 3, 2, 3, 2, 2, 2),
-                            3 => (2, 3, 3, 4, 2, 3, 3),
-                            _ => (2, 4, 3, 4, 2, 3, 3),
-                        };
-                        set_grass = gq;
-                        set_water = wq;
-                        set_rscale = rs;
-                        set_rt = rt;
-                        set_rt_auto = false;
-                        set_foliage = fq;
-                        set_post = px;
-                        set_vdist = vd;
-                        boom::edit_prefs(|p| p.parts = set_gfx.min(3) as u8);
-                    }
-                    (7, 1) => {
-                        set_rscale = up(set_rscale, RENDER_SCALES.len(), dir);
-                        set_rt_auto = false;
-                    }
-                    (7, 2) => {
-                        set_rt = up(set_rt, RT_QUALITY_NAMES.len(), dir);
-                        set_rt_auto = false;
-                    }
-                    (7, 3) => set_foliage = up(set_foliage, QUALITY_TIER_NAMES.len(), dir),
-                    (7, 4) => set_grass = up(set_grass, nature::GRASS_NAMES.len(), dir),
-                    (7, 5) => set_water = up(set_water, nature::WATER_NAMES.len(), dir),
-                    (7, 6) => set_post = up(set_post, QUALITY_TIER_NAMES.len(), dir),
-                    (7, 7) => set_vdist = up(set_vdist, VIEW_DIST_NAMES.len(), dir),
-                    (7, 8) => set_fps = up(set_fps, FPS_CAPS.len(), dir),
-                    (7, 9) => set_vsync ^= pace::free(),
-                    (7, 10) => set_fov = up(set_fov, FOV_LEVELS.len(), dir),
-                    (7, 11) => set_vtx = !set_vtx,
-                    (7, 12) => set_vtx_preset = up(set_vtx_preset, VTX_PRESET_NAMES.len(), dir),
-                    (7, 13) => set_vtx_intensity = up(set_vtx_intensity, VTX_INTENSITY_LEVELS.len(), dir),
-                    (7, 14) => set_replay = up(set_replay, capture::REPLAY_SECS.len(), dir),
-                    (7, 15) => {
-                        set_rt_auto = !set_rt_auto && light::ON;
-                        watch = light::Watch::default();
-                    }
-                    (7, 16) => gpu::cycle(),
-                    _ => {}
-                }
-                save_now!();
-            };
-            let wstart = menu_window(menu_sel, items.len());
-            // (the page draws its own rows)
-            let (mx, my) = if touch::on() { (-1e4, -1e4) } else { mouse_position() };
-            let cw = screen_width();
-            let mut hov = -1isize;
-            let row_x0 = if loadout::turntable(menu_tab, menu_sub) { cw / 2.0 - 460.0 } else { cw / 2.0 - 210.0 };
-            let row_w = if loadout::turntable(menu_tab, menu_sub) { 440.0 } else { 420.0 };
-            for i in wstart..(wstart + 9).min(items.len()) {
-                let y = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
-                if mx >= row_x0 && mx <= row_x0 + row_w && my >= y - 26.0 && my <= y + 12.0 {
-                    hov = i as isize;
+            let entries = pages::entries(menu_tab, connected);
+            // Q and E: the next page with settings
+            if let (true, true, Some(i)) = (key(&[KeyCode::Q, KeyCode::E]), matches!(menu_tab, pages::DRONE | pages::OPTIONS), entries.iter().position(|e| e.page == menu_sub && menu_sub > 0)) {
+                let n = entries.len();
+                (menu_sub, menu_sel) = (entries[(i + if is_key_pressed(KeyCode::E) { 1 } else { n - 1 }) % n].page, 0);
+            }
+            if menu_sub == 0 {
+                menu_sel = menu_sel.min(entries.len() - 1);
+                if let ("FREESTYLE" | "PLACE TO START" | "RACE", pages::SOLO) = (entries[menu_sel].name, menu_tab) {
+                    (list_free, list_pick) = (entries[menu_sel].name != "RACE", entries[menu_sel].name == "PLACE TO START");
                 }
             }
-            // tab-row hit boxes across the top of the panel
-            let tw = 150.0;
-            let tx0 = cw / 2.0 - tw * 2.5;
-            let mut hov_tab = -1isize;
-            for t in 0..MENU_TABS.len() {
-                let x0 = tx0 + t as f32 * tw;
-                if mx >= x0 && mx <= x0 + tw && my >= 252.0 && my <= 282.0 {
-                    hov_tab = t as isize;
-                }
+            // (another page may have come up by now)
+            hangar_page!();
+            let view = menu_view!();
+            if view != pages::COURSES {
+                course_notes = None;
             }
-            if let Some((at, row)) = size_click {
-                let m = macroquad::miniquad::window::screen_size();
-                let here = vec2(mx / cw * m.0, my / cw * m.0);
-                if menu_sub == 11 && here.distance(at) < 6.0 {
-                    (hov, hov_tab) = (row as isize, -1);
+            let lines = menu_lines!(view);
+            if menu_sub > 0 {
+                menu_sel = menu_sel.min(lines.len().saturating_sub(1));
+            }
+            let frame = pages::here();
+            let (area, _) = frame.split(pages::beside(menu_tab, view));
+            let picked = if menu_sub == 0 { 0 } else if menu_sub == pages::TRACK { ed_cur } else { menu_sel };
+            // the page draws its own rows on a phone
+            let at = if touch::on() { vec2(-1e4, -1e4) } else { Vec2::from(mouse_position()) };
+            let placed = pages::list(&lines, picked, &mut menu_top, area);
+            let mut hov = pages::hit(&frame, entries.len(), at).or_else(|| placed.hit(&lines, (menu_sub > 0).then_some(picked), at));
+            let px = |v: Vec2| v / screen_width() * macroquad::miniquad::window::screen_size().0;
+            if let Some((was, what)) = size_click {
+                if menu_sub == pages::SCREEN && px(at).distance(was) < 6.0 {
+                    hov = Some(what);
                 } else {
                     size_click = None;
                 }
@@ -15488,11 +15289,12 @@ async fn main() {
             if hover_cd > 0.0 {
                 hover_cd -= dt;
             }
+            let tab_was = menu_hover;
             if hov != menu_hover {
                 menu_hover = hov;
                 // rate-limit the hover blip: sweeping the mouse across the
                 // rows used to machine-gun ui_swap once per row boundary
-                if hov >= 0 && hover_cd <= 0.0 {
+                if hov.is_some() && hover_cd <= 0.0 {
                     hover_cd = 0.25;
                     // issue #117: vary the hover blip among the original
                     // ratchet and the two synth variants
@@ -15515,137 +15317,146 @@ async fn main() {
                     }
                 }
             }
-            // a key that was just bound, or that closed the page before, is not
-            // for the menu too
-            let keys = bind_sel.is_none() && pad_bind_sel.is_none() && menu_sub != 14 && !cap_used;
-            if keys && (is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left)) {
-                if in_opt_cat {
-                    cycle_opt(menu_sub, option_row(menu_sub, menu_sel), -1);
-                } else if menu_sub == 15 {
-                    mp_profile.solo_turn(menu_sel, -1);
-                } else if menu_sub == minigames::MENU && menu_tab == 2 {
-                    // the vote has nothing to adjust
-                } else if menu_sub == minigames::MENU {
-                    minigames::solo_turn(&mut mp_profile, menu_sel, -1);
-                } else if menu_sub >= shelf::MAPS {
-                    shelf.turn(menu_sub, menu_sel, -1);
-                } else if menu_sub >= loadout::MENU {
-                    if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, -1, garage) {
-                        cycle_opt(10, row, -1);
+            // a row under a pointer that moves is the picked one
+            if let (true, Some(pages::Hit::Row(i))) = (keys && menu_sub > 0 && mouse_delta_position() != Vec2::ZERO && size_click.is_none(), hov) {
+                *(if menu_sub == pages::TRACK { &mut ed_cur } else { &mut menu_sel }) = i;
+            }
+            let garage = hangar.garage(set_drone_class, set_drone_build, set_cam_tilt);
+            macro_rules! turn_set {
+                ($set:expr, $dir:expr) => {{
+                    let set: pages::Set = $set;
+                    let mut o = live!();
+                    o.turn(set, $dir, online);
+                    take!(o);
+                    match set {
+                        pages::Set::TimeOfDay => {
+                            let was_open = cur_pal.open;
+                            let old_seed = cur_pal.seed;
+                            cur_pal = palette_for(&cur_pal.world);
+                            cur_pal.open = was_open;
+                            cur_pal.seed = old_seed;
+                            apply_time_of_day(&mut cur_pal, set_tod);
+                            SUN.with(|c| c.set(cur_pal.sun));
+                        }
+                        pages::Set::Alarms | pages::Set::AlarmVolume => cockpit.preview(set_alarms, mv * VOL_LEVELS[set_vol_alarms]),
+                        pages::Set::LowerIfSlow => watch = light::Watch::default(),
+                        _ => {}
                     }
-                } else if menu_sub == 0 {
-                    menu_tab = (menu_tab + MENU_TABS.len() - 1) % MENU_TABS.len();
-                    menu_sel = 0;
-                }
+                    save_now!();
+                }};
             }
-            if keys && (is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right)) {
-                if in_opt_cat {
-                    cycle_opt(menu_sub, option_row(menu_sub, menu_sel), 1);
-                } else if menu_sub == 15 {
-                    mp_profile.solo_turn(menu_sel, 1);
-                } else if menu_sub == minigames::MENU && menu_tab == 2 {
-                } else if menu_sub == minigames::MENU {
-                    minigames::solo_turn(&mut mp_profile, menu_sel, 1);
-                } else if menu_sub >= shelf::MAPS {
-                    shelf.turn(menu_sub, menu_sel, 1);
-                } else if menu_sub >= loadout::MENU {
-                    if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, menu_sel, 1, garage) {
-                        cycle_opt(10, row, 1);
+            // another value for a row of the page that is open
+            macro_rules! turn_row {
+                ($row:expr, $dir:expr) => {{
+                    let (row, dir): (usize, i32) = ($row, $dir);
+                    let wing = is_wing(set_drone_class);
+                    match menu_sub {
+                        p if pages::options(p) || p == pages::GARAGE => {
+                            if let Some(r) = pages::rows(p, wing).get(row) {
+                                turn_set!(r.set, dir);
+                            }
+                        }
+                        p if loadout::page(p) => {
+                            if let Some(r) = loadout::turn(&mut mp_profile, p, row, dir, garage).and_then(|i| pages::parts(wing).get(i).copied()) {
+                                turn_set!(r.set, dir);
+                            }
+                        }
+                        p if shelf::is_page(p) => shelf.turn(p, row, dir),
+                        pages::DOGFIGHT => mp_profile.solo_turn(row, dir),
+                        // the vote has nothing to adjust
+                        minigames::MENU if menu_tab != pages::ONLINE => minigames::solo_turn(&mut mp_profile, row, dir),
+                        pages::TRACK => {
+                            if let Some(g) = ed_shapes.get_mut(row) {
+                                let i = GATE_SHAPES.iter().position(|s| s == g).unwrap_or(0) as i32;
+                                *g = GATE_SHAPES[(i + dir).rem_euclid(GATE_SHAPES.len() as i32) as usize];
+                            }
+                        }
+                        _ => {}
                     }
-                } else if menu_sub == 0 {
-                    menu_tab = (menu_tab + 1) % MENU_TABS.len();
-                    menu_sel = 0;
-                }
+                }};
             }
-            if keys && is_key_pressed(KeyCode::Tab) {
-                menu_sub = 0;
-                menu_tab = (menu_tab + 1) % MENU_TABS.len();
-                menu_sel = 0;
+            let side = (key(&[KeyCode::D, KeyCode::Right]) || keys && nav.right) as i32 - (key(&[KeyCode::A, KeyCode::Left]) || keys && nav.left) as i32;
+            if side != 0 && menu_sub == 0 {
+                let n = pages::TABS.len() as i32;
+                (menu_tab, menu_sel) = ((menu_tab as i32 + side).rem_euclid(n) as usize, 0);
+            } else if side != 0 {
+                turn_row!(picked, side);
             }
-            if keys && (is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up))
-            {
-                if !items.is_empty() {
-                    menu_sel = (menu_sel + items.len() - 1) % items.len();
-                }
-                if menu_sub == 3 {
-                    info_scroll = info_scroll.saturating_sub(1);
-                }
-            }
-            if keys && (is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down))
-            {
-                if !items.is_empty() {
-                    menu_sel = (menu_sel + 1) % items.len();
-                }
-                if menu_sub == 3 {
-                    info_scroll += 1;
-                }
-            }
+            let go = (key(&[KeyCode::S, KeyCode::Down]) || keys && nav.down) as i32 - (key(&[KeyCode::W, KeyCode::Up]) || keys && nav.up) as i32;
             // the wheel reaches what is outside of a long list's window
             let wheel = mouse_wheel().1;
-            if menu_sub == 3 && wheel.abs() > 0.01 {
-                info_scroll = if wheel < 0.0 { info_scroll + 1 } else { info_scroll.saturating_sub(1) };
+            let roll = if wheel.abs() > 0.01 { -wheel.signum() as i32 } else { 0 };
+            let n = if menu_sub == 0 { entries.len() } else { lines.len() };
+            if menu_sub == pages::NEWS {
+                info_scroll = info_scroll.saturating_add_signed((go + roll) as isize);
+            } else if go != 0 && n > 0 {
+                let to = if menu_sub == pages::TRACK {
+                    (ed_cur as i32 + go).clamp(0, n as i32 - 1) as usize
+                } else {
+                    (menu_sel as i32 + go).rem_euclid(n as i32) as usize
+                };
+                *(if menu_sub == pages::TRACK { &mut ed_cur } else { &mut menu_sel }) = to;
+            } else if roll != 0 && keys && at.x > area.x && at.x < area.right() + 14.0 {
+                let to = pages::wheel(&lines, picked, &mut menu_top, 2 * roll, area);
+                if menu_sub > 0 {
+                    *(if menu_sub == pages::TRACK { &mut ed_cur } else { &mut menu_sel }) = to;
+                }
             }
-            if items.len() > 9 && wheel.abs() > 0.01 && mx < row_x0 + row_w && bind_sel.is_none() && pad_bind_sel.is_none() {
-                menu_sel = if wheel < 0.0 { (menu_sel.max(4) + 1).min(items.len() - 1) } else { menu_sel.min(items.len() - 5).saturating_sub(1) };
-            }
-            // CREATION tab track editor: the shape list is edited in place
-            if menu_sub == 5 && !ed_shapes.is_empty() {
-                let ci = ed_cur.min(ed_shapes.len().saturating_sub(1));
-                if is_key_pressed(KeyCode::A) || is_key_pressed(KeyCode::Left) {
-                    let pi =
-                        GATE_SHAPES.iter().position(|s| *s == ed_shapes[ci]).unwrap_or(0);
-                    ed_shapes[ci] = GATE_SHAPES[(pi + 4) % 5];
-                }
-                if is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Right) {
-                    let pi =
-                        GATE_SHAPES.iter().position(|s| *s == ed_shapes[ci]).unwrap_or(0);
-                    ed_shapes[ci] = GATE_SHAPES[(pi + 1) % 5];
-                }
-                if is_key_pressed(KeyCode::W) || is_key_pressed(KeyCode::Up) {
-                    ed_cur = ed_cur.saturating_sub(1);
-                }
-                if is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::Down) {
-                    ed_cur = (ed_cur + 1).min(ed_shapes.len().saturating_sub(1));
-                }
-                if is_key_pressed(KeyCode::Backspace) {
+            // CREATE > TRACK EDITOR: the shape list is edited in place
+            if menu_sub == pages::TRACK && keys {
+                if is_key_pressed(KeyCode::Backspace) && !ed_shapes.is_empty() {
                     ed_shapes.remove(ed_cur.min(ed_shapes.len() - 1));
                     ed_cur = ed_cur.saturating_sub(1);
                 }
+                if is_key_pressed(KeyCode::Enter) || nav.ok {
+                    // ENTER inserts a copy of the cursor gate after it
+                    let s = ed_shapes.get(ed_cur).copied().unwrap_or(0);
+                    ed_shapes.insert((ed_cur + 1).min(ed_shapes.len()), s);
+                    ed_cur += 1;
+                }
+                if is_key_pressed(KeyCode::T) {
+                    ed_target_idx = (ed_target_idx + 1) % TARGET_TIMES.len();
+                }
+                if is_key_pressed(KeyCode::R) {
+                    save_custom_shapes(&ed_shapes);
+                    use_custom = true;
+                    (race_mode, training, mp_client) = (0, false, None);
+                    challenge_t = TARGET_TIMES[ed_target_idx];
+                    start_race = true;
+                }
             }
-            if menu_sub == 5 && is_key_pressed(KeyCode::Enter) {
-                // ENTER inserts a copy of the cursor gate after it
-                let s = ed_shapes.get(ed_cur).copied().unwrap_or(0);
-                ed_shapes.insert((ed_cur + 1).min(ed_shapes.len()), s);
-                ed_cur += 1;
+            let kb = menu_sub != pages::TRACK && (key(&[KeyCode::Enter, KeyCode::Space]) || keys && nav.ok);
+            let click = keys && !kb && is_mouse_button_pressed(MouseButton::Left);
+            let mut act = kb.then_some(menu_sel);
+            let mut dir = 1;
+            match hov {
+                Some(pages::Hit::Tab(t)) if keys && !kb && (click || menu_sub == 0 && tab_was != hov) => {
+                    // the tabs change when the pointer comes onto one. A page is
+                    // only left by a click, and a pointer that rests there leaves
+                    // the rows to the keys
+                    (menu_tab, menu_sub, menu_sel) = (t, 0, 0);
+                }
+                Some(pages::Hit::Entry(i)) if click => {
+                    if shelf::is_page(menu_sub) {
+                        shelf.back(menu_sub);
+                    }
+                    (menu_sub, menu_sel, act) = (0, i, Some(i));
+                }
+                Some(pages::Hit::Row(i) | pages::Hit::Less(i)) if click => {
+                    // on the page of the entry that is picked it opens it too
+                    if menu_sub == 0 {
+                        menu_sub = view;
+                    }
+                    if hov == Some(pages::Hit::Less(i)) {
+                        dir = -1;
+                    }
+                    *(if menu_sub == pages::TRACK { &mut ed_cur } else { &mut menu_sel }) = i;
+                    act = Some(i);
+                }
+                _ => {}
             }
-            if menu_sub == 5 && is_key_pressed(KeyCode::T) {
-                ed_target_idx = (ed_target_idx + 1) % TARGET_TIMES.len();
-            }
-            if menu_sub == 5 && is_key_pressed(KeyCode::R) {
-                save_custom_shapes(&ed_shapes);
-                use_custom = true;
-                (race_mode, training, mp_client) = (0, false, None);
-                challenge_t = TARGET_TIMES[ed_target_idx];
-                start_race = true;
-            }
-            let kb = !cap_used && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space));
-            let clicked = kb || is_mouse_button_pressed(MouseButton::Left);
-            let act = if kb {
-                menu_sel
-            } else if hov >= 0 {
-                hov as usize
-            } else if hov_tab >= 0 && keys && (tab_hover != hov_tab && menu_sub == 0 || clicked) {
-                // the tabs change when the pointer comes onto one. A page is
-                // only left by a click, and a pointer that rests there leaves
-                // the rows to the keys
-                (menu_tab, menu_sub, menu_sel) = (hov_tab as usize, 0, 0);
-                usize::MAX
-            } else {
-                usize::MAX
-            };
-            tab_hover = hov_tab;
             let mut to_train = false;
-            if act != usize::MAX && clicked && bind_sel.is_none() {
+            if let Some(act) = act {
                 // issue #117: vary the confirm click among the original
                 // and the two synth variants
                 let mut pool: Vec<&macroquad::audio::Sound> = Vec::new();
@@ -15667,160 +15478,89 @@ async fn main() {
                 }
                 if menu_sub == 0 {
                     // (none if the tab changed in this very frame)
-                    let row = MENU_TAB_ITEMS[menu_tab].iter().filter(|s| shown_row(s)).nth(act).map_or(String::new(), |s| s.to_string());
-                    if row.is_empty() {
-                    } else if row == "QUIT" {
-                        recorder.close();
-                        updates.quit();
-                        std::process::exit(0);
-                    } else if row == "UPDATE" {
-                        updates.open();
-                        menu_sub = update_page::MENU;
-                    } else if row == "UPDATE CHECK" {
-                        set_update_check = !set_update_check;
-                        save_now!();
-                    } else if menu_tab == 4 {
-                        menu_sub = match act {
-                            0 => 8,
-                            1 => 9,
-                            2 => 10,
-                            3 | 7 => 11,
-                            4 => 12,
-                            6 => boom::MENU,
-                            _ => 7,
-                        };
-                        menu_sel = if row == "UI SIZE" { UI_SIZE } else { 0 };
-                    } else if row == "SELECT MAP" {
-                        list_free = false;
-                        menu_sub = 1;
-                        menu_world = sel_world;
-                        menu_sel = 0;
-                    } else if menu_tab == 0 {
-                        match row.as_str() {
-                            "TRAINING" => {
-                                // issue #38: the guided quarry course, not a
-                                // plain freestyle run
-                                mp_client = None;
-                                sel_world = 0;
-                                to_train = true;
-                                race_mode = 1;
-                                start_race = true;
-                            }
-                            "WHATS NEW" => {
-                                menu_sub = 3;
-                                menu_sel = 0;
-                                info_scroll = 0;
-                            }
-                            _ => {
-                                mp_client = None;
-                                race_world(&mut sel_world);
-                                race_mode = 0;
-                                start_race = true;
-                            }
+                    let entry = entries.get(act).copied();
+                    match entry.map_or("", |e| e.name) {
+                        "" => {}
+                        "QUIT" => {
+                            recorder.close();
+                            updates.quit();
+                            std::process::exit(0);
                         }
-                    } else if menu_tab == 1 {
-                        match row.as_str() {
-                            "CUSTOM GAMES" => {
-                                shelf.open(1);
-                                (menu_sub, menu_sel) = (shelf::MAPS, shelf.first());
-                            }
-                            "FREESTYLE" => {
-                                // freestyle side of the split: the spot
-                                // maps and real locations only
-                                list_free = true;
-                                menu_world = worlds
-                                    .iter()
-                                    .position(|w| is_free(&w.world))
-                                    .unwrap_or(0);
-                                menu_sel = 0;
-                                menu_sub = 1;
-                            }
-                            "DOGFIGHT" => {
-                                menu_sub = 15;
-                                menu_sel = 0;
-                            }
-                            "MINI GAMES" => {
-                                menu_sub = minigames::MENU;
-                                menu_sel = 0;
-                            }
-                            "CHALLENGE" => {
-                                // random world + random course, straight in
-                                mp_client = None;
-                                let h = (tick as u64)
-                                    .wrapping_mul(6364136223846793005)
-                                    >> 33;
-                                sel_world = (h as usize) % maps_n;
-                                race_world(&mut sel_world);
-                                let cl = course_list(&worlds[sel_world]);
-                                sel_course = ((h >> 8) as usize % cl.len()).min(cl.len() - 1);
-                                race_mode = if cl[sel_course] == "FREESTYLE" { 1 } else { 0 };
-                                start_race = true;
-                            }
-                            "RANKED" => {
-                                mp_client = None;
-                                (sel_world, sel_course) = race_pick(&worlds, Some((sel_world, sel_course)));
-                                race_mode = 2;
-                                start_race = true;
-                            }
-                            _ => {
-                                mp_client = None;
-                                (sel_world, sel_course) = race_pick(&worlds, own_map);
-                                race_mode = 0;
-                                start_race = true;
-                            }
+                        "UPDATE" => {
+                            updates.open();
+                            menu_sub = update_page::MENU;
                         }
-                    } else if menu_tab == 2 {
-                        match row.as_str() {
-                            "RANKED" => {
-                                mp_client = None;
-                                (sel_world, sel_course) = race_pick(&worlds, Some((sel_world, sel_course)));
-                                race_mode = 2;
-                                start_race = true;
-                            }
-                            "MINI GAMES SERVER" if mp_client.as_ref().is_some_and(|m| m.votes_in_menu()) => {
-                                menu_sub = minigames::MENU;
-                                menu_sel = 0;
-                            }
-                            "RACING SERVER" | "FREESTYLE SERVER" | "KAMIKAZE SERVER" | "DOGFIGHT SERVER" | "MINI GAMES SERVER" => {
-                                // the race starts when the server has told its map
-                                mp_mode = act as u8;
-                                mp_client = Some(net::NetClient::connect(
-                                    &mp_profile.host_for(mp_mode),
-                                    mp_mode,
-                                    &mp_profile.name,
-                                    net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt),
-                                ));
-                            }
-                            "LOADOUT" => {
-                                menu_sub = loadout::MENU;
-                                menu_sel = 0;
-                            }
-                            "PILOT NAME" => mp_edit = Some((false, mp_profile.name.clone())),
-                            "SERVER ADDRESS" => mp_edit = Some((true, mp_profile.shown_host())),
-                            "LEAVE SERVER" => mp_client = None,
-                            _ => {
-                                race_mode = 0;
-                                start_race = true;
-                            }
+                        "TRAINING" => {
+                            // issue #38: the guided quarry course, not a
+                            // plain freestyle run
+                            mp_client = None;
+                            sel_world = 0;
+                            to_train = true;
+                            race_mode = 1;
+                            start_race = true;
                         }
-                    } else if menu_tab == 3 {
-                        match row.as_str() {
-                            "MAP EDITOR" => {
-                                shelf.open(3);
-                                (menu_sub, menu_sel) = (shelf::MAPS, 0);
-                            }
-                            "TRACK EDITOR" | "CHALLENGE EDITOR" => {
-                                menu_sub = 5;
-                                menu_sel = 0;
-                                ed_cur = 0;
-                            }
-                            _ => {
-                                race_mode = 0;
-                                start_race = true;
-                            }
+                        "QUICK RACE" => {
+                            mp_client = None;
+                            (sel_world, sel_course) = race_pick(&worlds, own_map);
+                            race_mode = 0;
+                            start_race = true;
+                        }
+                        "RANDOM RACE" => {
+                            // random world + random course, straight in
+                            mp_client = None;
+                            let h = (tick as u64)
+                                .wrapping_mul(6364136223846793005)
+                                >> 33;
+                            sel_world = (h as usize) % maps_n;
+                            race_world(&mut sel_world);
+                            let cl = course_list(&worlds[sel_world]);
+                            sel_course = ((h >> 8) as usize % cl.len()).min(cl.len() - 1);
+                            race_mode = if cl[sel_course] == "FREESTYLE" { 1 } else { 0 };
+                            start_race = true;
+                        }
+                        "RANKED" => {
+                            mp_client = None;
+                            (sel_world, sel_course) = race_pick(&worlds, Some((sel_world, sel_course)));
+                            race_mode = 2;
+                            start_race = true;
+                        }
+                        "CUSTOM GAMES" => {
+                            shelf.open(pages::SOLO);
+                            (menu_sub, menu_sel) = (shelf::MAPS, shelf.first());
+                        }
+                        "MAP EDITOR" => {
+                            shelf.open(pages::CREATE);
+                            (menu_sub, menu_sel) = (shelf::MAPS, 0);
+                        }
+                        "MINI GAMES SERVER" if mp_client.as_ref().is_some_and(|m| m.votes_in_menu()) => {
+                            menu_sub = minigames::MENU;
+                            menu_sel = 0;
+                        }
+                        "RACING SERVER" | "FREESTYLE SERVER" | "KAMIKAZE SERVER" | "DOGFIGHT SERVER" | "MINI GAMES SERVER" => {
+                            // the race starts when the server has told its map
+                            mp_mode = act as u8;
+                            mp_client = Some(net::NetClient::connect(
+                                &mp_profile.host_for(mp_mode),
+                                mp_mode,
+                                &mp_profile.name,
+                                net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt),
+                            ));
+                        }
+                        "PILOT NAME" => mp_edit = Some((false, mp_profile.name.clone())),
+                        "SERVER ADDRESS" => mp_edit = Some((true, mp_profile.shown_host())),
+                        "LEAVE SERVER" => {
+                            mp_client = None;
+                            menu_sel = 0;
+                        }
+                        // all others are pages
+                        _ => {
+                            menu_sub = entry.map_or(0, |e| e.page);
+                            (info_scroll, ed_cur) = (0, 0);
+                            // the map that is flown, or the first one
+                            menu_sel = if menu_sub == pages::MAPS && !list_free { wl_of(false).iter().position(|&i| i == sel_world).unwrap_or(0) } else { 0 };
                         }
                     }
-                } else if menu_sub == 1 {
+                } else if menu_sub == pages::MAPS {
                     let wl = wl_of(list_free);
                     if let Some(&wi) = wl.get(act) {
                         if list_free {
@@ -15830,13 +15570,14 @@ async fn main() {
                             own_map = Some((wi, 0));
                             race_mode = 1;
                             start_race = true;
+                            pick_next = list_pick;
                         } else {
                             menu_world = wi;
                             menu_sel = 0;
-                            menu_sub = 2;
+                            menu_sub = pages::COURSES;
                         }
                     }
-                } else if menu_sub == 4 {
+                } else if menu_sub == pages::GHOSTS {
                     // ghost duel: fly the selected saved best
                     let gh = list_ghosts(is_wing(set_drone_class));
                     if let Some((ck, _)) = gh.get(act) {
@@ -15853,30 +15594,25 @@ async fn main() {
                             }
                         }
                     }
-                } else if menu_sub == 6 {
+                } else if menu_sub == pages::KEYS {
                     // issue #124: selecting a bind row arms key capture
                     if act < BIND_NAMES.len() {
                         bind_sel = Some(act);
                         eprintln!("keys: capturing {}", BIND_NAMES[act]);
                     }
-                } else if menu_sub == 13 {
+                } else if menu_sub == pages::BUTTONS {
                     if act < PAD_BIND_NAMES.len() {
                         pad_bind_sel = Some(act);
                         eprintln!("pad_binds: capturing {}", PAD_BIND_NAMES[act]);
                     }
-                } else if menu_sub == 15 {
-                    if act == 0 {
-                        let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
-                        mp_mode = 3;
-                        mp_client = Some(net::NetClient::solo(mp_profile.arena(), mp_profile.bots, mp_profile.level, &mp_profile.name, craft));
-                    } else if act == 4 {
-                        hangar.back = menu_sub;
-                        menu_sub = loadout::DOGFIGHT;
-                        menu_sel = 0;
-                    } else {
-                        mp_profile.solo_turn(act, 1);
-                    }
-                } else if menu_sub == minigames::MENU && menu_tab == 2 {
+                } else if menu_sub == pages::DOGFIGHT && act == 0 {
+                    let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
+                    mp_mode = 3;
+                    mp_client = Some(net::NetClient::solo(mp_profile.arena(), mp_profile.bots, mp_profile.level, &mp_profile.name, craft));
+                } else if menu_sub == pages::DOGFIGHT && act == 4 {
+                    menu_sub = loadout::DOGFIGHT;
+                    menu_sel = 0;
+                } else if menu_sub == minigames::MENU && menu_tab == pages::ONLINE {
                     if let Some(mp) = mp_client.as_mut().filter(|_| act > 0) {
                         mp_notice_txt = mp.vote_said(act - 1);
                         mp_notice_t = 1.6;
@@ -15887,57 +15623,17 @@ async fn main() {
                     }
                     menu_sub = 0;
                     menu_sel = 0;
-                } else if menu_sub == minigames::MENU {
-                    if act == 0 {
-                        let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
-                        mp_mode = net::proto::MINI;
-                        mp_client = Some(net::NetClient::solo_mini(mp_profile.place(), mp_profile.bots, mp_profile.level, &mp_profile.name, craft));
-                    } else {
-                        minigames::solo_turn(&mut mp_profile, act, 1);
-                    }
-                } else if menu_sub == loadout::MENU {
-                    hangar.back = menu_sub;
-                    menu_sub = loadout::DOGFIGHT + act.min(1);
-                    menu_sel = 0;
-                } else if loadout::page(menu_sub) {
-                    if let Some(row) = loadout::turn(&mut mp_profile, menu_sub, act, 1, garage) {
-                        cycle_opt(10, row, 1);
-                    }
-                } else if menu_sub == 14 {
-                    // OSD layout editor handles its own input
-                } else if matches!(menu_sub, 7..=12 | boom::MENU) {
-                    if menu_sub == 9 && act == 5 {
-                        menu_sub = 6;
-                        menu_sel = 0;
-                    } else if menu_sub == 9 && act == 6 {
-                        menu_sub = 13;
-                        menu_sel = 0;
-                    } else if menu_sub == 9 && act == 7 {
-                        cal_phase = 1;
-                        cal_sel = 0;
-                        cal_lo = [f32::MAX; 8];
-                        cal_hi = [f32::MIN; 8];
-                        chk_reset!();
-                    } else if menu_sub == 11 && act == 5 {
-                        menu_sub = 14;
-                        osd_drag = None;
-                        eprintln!("osd: layout editor opened");
-                    } else {
-                        cycle_opt(menu_sub, option_row(menu_sub, act), 1);
-                        if menu_sub == 11 && matches!(act, UI_SIZE | OSD_SIZE) && !kb && !touch::on() {
-                            let m = macroquad::miniquad::window::screen_size();
-                            size_click = Some((vec2(mx / cw * m.0, my / cw * m.0), act));
-                        }
-                    }
-                } else if (shelf::MAPS..=shelf::LAST).contains(&menu_sub) {
+                } else if menu_sub == minigames::MENU && act == 0 {
+                    let craft = net::craft_of(set_drone_class, &set_drone_build, set_cam_tilt);
+                    mp_mode = net::proto::MINI;
+                    mp_client = Some(net::NetClient::solo_mini(mp_profile.place(), mp_profile.bots, mp_profile.level, &mp_profile.name, craft));
+                } else if shelf::is_page(menu_sub) && !(dir < 0 && shelf.turns(menu_sub, act)) {
                     match shelf.act(menu_sub, act) {
                         shelf::Act::Page(p, row) => (menu_sub, menu_sel) = (p, row),
                         shelf::Act::Start => start_custom!(),
                         _ => {}
                     }
-                } else if menu_sub == 5 {
-                    // the editor handles its own keys (see above)
-                } else {
+                } else if menu_sub == pages::COURSES {
                     sel_world = menu_world;
                     mp_client = None;
                     let cl = course_list(&worlds[menu_world]);
@@ -15949,6 +15645,45 @@ async fn main() {
                     }
                     own_map = Some((sel_world, act));
                     start_race = true;
+                } else {
+                    let set = pages::rows(menu_sub, false).get(act).map(|r| r.set).filter(|_| pages::options(menu_sub));
+                    match set {
+                        Some(pages::Set::Keys) => (menu_sub, menu_sel) = (pages::KEYS, 0),
+                        Some(pages::Set::Buttons) => (menu_sub, menu_sel) = (pages::BUTTONS, 0),
+                        Some(pages::Set::Recalibrate) => {
+                            cal_phase = 1;
+                            cal_sel = 0;
+                            cal_lo = [f32::MAX; 8];
+                            cal_hi = [f32::MIN; 8];
+                            chk_reset!();
+                        }
+                        Some(pages::Set::OsdLayout) => {
+                            menu_sub = pages::OSD;
+                            osd_drag = None;
+                            eprintln!("osd: layout editor opened");
+                        }
+                        Some(pages::Set::Place) if menu_from_race && start_key.is_some() => {
+                            // on the map that is flown, and back into the flight
+                            (menu, menu_from_race, pick_now) = (false, false, true);
+                            paused |= !online;
+                        }
+                        Some(pages::Set::Place) => {
+                            menu_back = Some((menu_tab, menu_sub, menu_sel));
+                            (list_free, list_pick) = (true, true);
+                            (menu_tab, menu_sub, menu_sel) = (pages::SOLO, pages::MAPS, 0);
+                        }
+                        Some(pages::Set::Pad) => {
+                            if let Some((k, _)) = start_name!() {
+                                spawn::forget(&k, start_key.is_some());
+                            }
+                        }
+                        _ => {
+                            turn_row!(act, dir);
+                            if let (true, Some(what), Some(pages::Set::UiSize | pages::Set::OsdSize)) = (click && !touch::on(), hov, set) {
+                                size_click = Some((px(at), what));
+                            }
+                        }
+                    }
                 }
                 if start_race {
                     training = to_train;
@@ -16168,6 +15903,17 @@ async fn main() {
                         &gates,
                     );
                 }
+                picker = None;
+                start_key = if shelf.building() || shelf.testing() || !spawn::allowed(race_mode, mp_client.as_ref().map(|_| mp_mode)) {
+                    None
+                } else {
+                    Some(shelf.flight.as_ref().map_or(w.world.clone(), |f| format!("custom/{}", f.map.name)))
+                };
+                spawn::enter(start_key.as_deref(), set_drone_class, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
+                if std::mem::take(&mut pick_next) && start_key.is_some() {
+                    picker = Some(spawn::Pick::new(pretty_world(&w.world), None));
+                    paused = true;
+                }
                 // the pad sits on the ground in every world, not at y = 0
                 place_on_pad_mp(
                     &mut drone,
@@ -16228,6 +15974,7 @@ async fn main() {
             let acro = drone.acro;
             drone = Drone::new();
             drone.acro = acro;
+            spawn::enter(start_key.as_deref(), set_drone_class, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
             place_on_pad_mp(&mut drone, &terrain, mp_client.as_ref().map_or(0, |m| m.seat()), mp_mode, mp_client.is_some());
             if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
                 pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, false);
@@ -16246,7 +15993,7 @@ async fn main() {
         }
         drone.class = set_drone_class;
         // (nor is a key that was just bound to something)
-        let typing = typing || bind_captured;
+        let typing = typing || bind_captured || picker.is_some();
         if (!typing && is_key_pressed(KeyCode::C)) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.camera)) { fpv = !fpv; }
         if (!typing && is_key_pressed(KeyCode::V)) || (!menu && cal_phase == 0 && pad_btn_pressed(pad_pressed_mask, pad_binds.acro_mode)) { drone.acro = !drone.acro; }
         if !typing && is_key_pressed(KeyCode::B) {
@@ -16263,6 +16010,7 @@ async fn main() {
         if !menu
             && !spectate
             && !menu_was
+            && picker.is_none()
             && (is_key_pressed(KeyCode::Escape)
                 || {
                     let pb = key_from_code(binds.pause);
@@ -16288,11 +16036,18 @@ async fn main() {
         }
         (paused, overlay) = pause::settle(paused, overlay, mp_client.as_ref().is_some_and(|m| !m.is_solo()));
         let mut vote_click = None;
-        if overlay && !menu && cal_phase == 0 && !is_key_down(KeyCode::Tab) {
+        if menu || cal_phase > 0 || !(paused || overlay) {
+            picker = None;
+        }
+        let mut to_pick = !overlay && paused && !menu && picker.is_none() && (is_key_pressed(KeyCode::P) || {
+            let (x, y, w, h) = pause_start_rect(screen_width(), screen_height());
+            is_mouse_button_pressed(MouseButton::Left) && !touch::on() && Rect::new(x, y, w, h).contains(mouse_position().into())
+        });
+        if overlay && !menu && picker.is_none() && cal_phase == 0 && !is_key_down(KeyCode::Tab) {
             let n = pause::ballots(&mp_client.as_ref().and_then(|m| m.vote_for_page()));
             let click = is_mouse_button_pressed(MouseButton::Left) && !touch::on();
-            let hit = pause::place(screen_width(), screen_height(), n).at(mouse_position().into()).filter(|_| click);
-            let leave_row = MENU_TAB_ITEMS[2].iter().filter(|s| shown_row(s)).position(|s| *s == "LEAVE SERVER").unwrap_or(0);
+            let hit = pause::place(screen_width(), screen_height(), n, start_key.is_some()).at(mouse_position().into()).filter(|_| click);
+            let leave_row = pages::find(pages::ONLINE, true, "LEAVE SERVER");
             let page = match hit {
                 Some(pause::Hit::Resume) => {
                     overlay = false;
@@ -16302,10 +16057,18 @@ async fn main() {
                     vote_click = Some(i);
                     None
                 }
-                Some(pause::Hit::Options) => Some((4, 0)),
-                Some(pause::Hit::Leave) => Some((2, leave_row)),
-                None if is_key_pressed(KeyCode::O) => Some((4, 0)),
-                None if is_key_pressed(KeyCode::Q) => Some((2, leave_row)),
+                Some(pause::Hit::Start) => {
+                    to_pick = true;
+                    None
+                }
+                Some(pause::Hit::Options) => Some((pages::OPTIONS, 0)),
+                Some(pause::Hit::Leave) => Some((pages::ONLINE, leave_row)),
+                None if is_key_pressed(KeyCode::P) => {
+                    to_pick = true;
+                    None
+                }
+                None if is_key_pressed(KeyCode::O) => Some((pages::OPTIONS, 0)),
+                None if is_key_pressed(KeyCode::Q) => Some((pages::ONLINE, leave_row)),
                 None => None,
             };
             if let Some((tab, sel)) = page {
@@ -16313,6 +16076,12 @@ async fn main() {
                 (menu_tab, menu_sub, menu_sel) = (tab, 0, sel);
                 eprintln!("menu: opened from the pause screen");
             }
+        }
+        to_pick |= std::mem::take(&mut pick_now);
+        if to_pick && start_key.is_some() {
+            let name = shelf.flight.as_ref().map_or(pretty_world(&cur_pal.world), |f| f.map.name.clone());
+            picker = Some(spawn::Pick::new(name, Some((drone.pos, drone.yaw()))));
+            eprintln!("start: the map is open");
         }
         if shelf.testing() && !menu && (is_key_pressed(KeyCode::F5) || drone.finished && is_key_pressed(KeyCode::Q)) {
             shelf.resume();
@@ -16335,7 +16104,7 @@ async fn main() {
         }
         // the world stands still while a map is built
         #[cfg(target_arch = "wasm32")]
-        platform::building(shelf.building() && !menu);
+        platform::building((shelf.building() || picker.is_some()) && !menu);
         if shelf.building() && !menu {
             if !photo {
                 drone.finished = false;
@@ -16393,7 +16162,7 @@ async fn main() {
             spec_chase = !spec_chase;
             eprintln!("spectate: {}", if spec_chase { "chase" } else { "orbit" });
         }
-        if paused && is_key_pressed(KeyCode::Q) {
+        if paused && picker.is_none() && is_key_pressed(KeyCode::Q) {
             // leave the pause for the menu overlay but STAY paused: the
             // user expects the pause to hold through the menu (the drone
             // must not fly around behind it). Starting a race or ESCing
@@ -16408,7 +16177,7 @@ async fn main() {
         // issue #104: the pause overlay's OPTIONS row (click or O) opens
         // the OPTIONS tab while the pause holds; ESC back out of the menu
         // lands on the pause overlay again because paused never dropped
-        if paused && !menu && (is_key_pressed(KeyCode::O) || {
+        if paused && !menu && picker.is_none() && !to_pick && (is_key_pressed(KeyCode::O) || {
             let (rx, ry, rw, rh) = pause_options_rect(screen_width(), screen_height());
             let (mx, my) = mouse_position();
             is_mouse_button_pressed(MouseButton::Left)
@@ -16418,7 +16187,7 @@ async fn main() {
                 && my <= ry + rh
         }) {
             menu = true;
-            menu_tab = 4;
+            menu_tab = pages::OPTIONS;
             menu_sub = 0;
             menu_sel = 0;
             menu_from_race = true;
@@ -16427,17 +16196,25 @@ async fn main() {
         if mp_notice_t > 0.0 {
             mp_notice_t = (mp_notice_t - dt).max(0.0);
         }
+        let picked = std::mem::take(&mut from_pick);
         if mp_reset
+            || picked
             || (is_key_pressed(KeyCode::R) && !typing || pad_btn_pressed(pad_pressed_mask, pad_binds.restart) && !(paused && touch::device()))
                 && !menu
                 && (mp_reset || !overlay)
                 && cal_phase == 0
         {
-            if mp_reset || mp_restart_allowed(mp_client.is_some()) {
+            if mp_reset || picked || mp_restart_allowed(mp_client.is_some()) {
+                let acro = drone.acro;
                 drone = Drone::new();
+                if picked {
+                    (drone.class, drone.acro) = (set_drone_class, acro);
+                }
                 place_on_pad(&mut drone, &terrain);
-                for o in obstacles.iter_mut() {
-                    o.restore();
+                if mp_reset || mp_client.is_none() {
+                    for o in obstacles.iter_mut() {
+                        o.restore();
+                    }
                 }
                 if let Some(mp) = mp_client.as_ref().filter(|_| mp_mode == 3) {
                     pvp.place(&mut drone, mp, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, true);
@@ -17904,6 +17681,12 @@ async fn main() {
                 eprintln!("spectate: spec_camera None at t={:.2} n={}", spec_t, sg.s.len());
             }
         }
+        if let Some(p) = picker.as_mut() {
+            let radio = CAL.lock().unwrap().as_ref().is_some_and(|c| c.kind == 1);
+            let held = if radio { 0 } else { pad_btns_now };
+            let pad = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed).then_some(spawn::Pad { go: stick_go, turn: stick_turn, held, pressed: held & pad_pressed_mask });
+            p.step(&wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, set_drone_class, &mut cam, dt, pad);
+        }
         // issue #121: render the 3D scene offscreen at the chosen scale
         let rs_idx = rscale_env.unwrap_or(set_rscale).min(RENDER_SCALES.len() - 1);
         let win = scale::window_size();
@@ -17920,7 +17703,7 @@ async fn main() {
             None => {
                 // the VTX post-process needs an offscreen scene even at
                 // native scale, so build one here when it is on
-                if set_vtx && !menu && !shelf.building() {
+                if set_vtx && !menu && !shelf.building() && picker.is_none() {
                     let (w, h) = (win.x.round() as u32, win.y.round() as u32);
                     if scene_rt.as_ref().map(|r| (r.1, r.2)) != Some((w, h)) {
                         let rt = render_target_ex(
@@ -18003,7 +17786,7 @@ async fn main() {
         // the sun; before the world so terrain occludes them
         {
             let cfwd = (cam.target - cam.position).normalize();
-            if !voxel::active() {
+            if !voxel::active() && picker.is_none() {
                 billboards.push(build_clouds(
                     cam.position,
                     cfwd,
@@ -18071,8 +17854,10 @@ async fn main() {
             horizon_key = (cur_pal.world.clone(), cur_pal.seed, cur_pal.sun, cur_pal.haze);
         }
         // ---- light.rs: the pictures the light needs, then this frame's values ----
-        let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist];
-        let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult);
+        // (the map from above is looked at from far away, without haze)
+        let vdist_mult = [0.68f32, 1.0, 1.35, 1.75][set_vdist] * picker.as_ref().map_or(1.0, |p| p.sight());
+        let clear = if picker.is_some() { 20.0 } else { 1.0 };
+        let fog_range = vec2(cur_pal.fog.0 * vdist_mult.min(1.25), cur_pal.fog.1 * vdist_mult) * clear;
         // under water you see a few metres of murk
         let murky = nature::in_water(&water, cam.position);
         let (haze, fog_range) = if murky { nature::murk(set_night) } else { (Vec3::from(cur_pal.haze), fog_range) };
@@ -18087,7 +17872,7 @@ async fn main() {
             // fewer dots only when there is no light left to save on
             if light::level(set_rt) > 0 {
                 set_rt -= 1;
-                slow_note.0 = format!("SLOW: RT LIGHTING NOW {}  -  OPTIONS, VIDEO", RT_QUALITY_NAMES[set_rt]);
+                slow_note.0 = format!("SLOW: LIGHTING NOW {}  -  OPTIONS > PICTURE", RT_QUALITY_NAMES[set_rt]);
             } else {
                 set_rscale = 0;
                 slow_note.0 = format!("SLOW: RENDER SCALE NOW {:.2}x  -  OPTIONS, VIDEO", RENDER_SCALES[set_rscale]);
@@ -18245,7 +18030,9 @@ async fn main() {
                 draw_mesh(&sky_dome);
                 draw_mesh(&build_sun(cam.position, &cur_pal));
             }
-            if voxel::active() {
+            if voxel::active() && picker.is_some() {
+                // (its clouds would lie over the map)
+            } else if voxel::active() {
                 let drift = cloud_drift(sky_clock, WIND_PRESET_MULT[wind_preset]);
                 let gl = unsafe { get_internal_gl() }.quad_gl;
                 gl.push_model_matrix(Mat4::from_translation(voxel::cloud_offset(cam.position, drift)));
@@ -18743,8 +18530,7 @@ async fn main() {
         }
         // FPV pilot standing with radio controller + goggles at the signal origin
         {
-            let (pad, pad_yaw) = active_pad();
-            let (ppos, pyaw) = pilot_station(pad, pad_yaw, &terrain);
+            let (ppos, pyaw) = spawn::pilot(&terrain);
             let m_pilot = Mat4::from_translation(ppos) * Mat4::from_rotation_y(pyaw);
             unsafe { get_internal_gl() }.quad_gl.push_model_matrix(m_pilot);
             pilot_mesh.draw();
@@ -19106,22 +18892,21 @@ async fn main() {
         }
 
         gl_use_default_material();
-        if menu && menu_tab == 4 && menu_sub == boom::MENU {
+        if menu && menu_view!() == pages::WORLD {
             explosions.preview(dt, boom::prefs());
         }
         // Live 3D rotating Drone Preview turntable when DRONES customizer is open
-        if menu && loadout::turntable(menu_tab, menu_sub) {
+        if menu && loadout::turntable(menu_view!()) {
             let rt = preview_rt.get_or_insert_with(|| {
                 let r = render_target_ex(560, 420, RenderTargetParams { sample_count: 1, depth: true });
                 r.texture.set_filter(FilterMode::Linear);
                 r
             });
-            let cw = screen_width();
-            let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
+            let panel = loadout::panel();
             let (mx, my) = mouse_position();
             let in_box = match touch::hole() {
                 Some(r) => r.contains(vec2(mx, my)),
-                None => mx >= px && mx <= px + pw && my >= py + 34.0 && my <= py + ph,
+                None => panel.picture().contains(vec2(mx, my)),
             };
             if is_mouse_button_pressed(MouseButton::Left) && in_box {
                 preview_drag = Some((mx, my));
@@ -19134,7 +18919,7 @@ async fn main() {
                 preview_pitch = (preview_pitch + (my - ly) * 0.009).clamp(0.12, 1.25);
                 preview_drag = Some((mx, my));
             } else {
-                preview_yaw = if menu_sub == loadout::DOGFIGHT { gun_range.sway(preview_yaw, dt) } else { preview_yaw + dt * 0.50 };
+                preview_yaw = if menu_view!() == loadout::DOGFIGHT { gun_range.sway(preview_yaw, dt) } else { preview_yaw + dt * 0.50 };
             }
             let (_, wy) = mouse_wheel();
             if in_box && wy.abs() > 0.01 {
@@ -19158,10 +18943,10 @@ async fn main() {
             );
             let mut p_cam_tgt = Vec3::new(0.0, 0.025, 0.0);
             // the page of the guns has a target too
-            let firing = menu_sub == loadout::DOGFIGHT;
+            let firing = menu_view!() == loadout::DOGFIGHT;
             if firing {
                 let arms = mp_profile.loadouts.arms();
-                if gun_range.step(arms, set_drone_class, set_cam_tilt, dt) || is_key_pressed(KeyCode::G) || !touch::on() && loadout::gun_button(cw, true) {
+                if gun_range.step(arms, set_drone_class, set_cam_tilt, dt) || is_key_pressed(KeyCode::G) || !touch::on() && panel.gun_button(true) {
                     pvp.sample(arms[0], 0.25 * mv * v_crash);
                 }
                 (p_cam_pos, p_cam_tgt) = gun_range.camera(preview_yaw, preview_pitch, preview_zoom);
@@ -19204,13 +18989,12 @@ async fn main() {
         // ---- analog VTX post-process (issue #22 v2): must draw BEFORE any
         // deferred 2D HUD/overlay quads so macroquad's 2D batcher never
         // overwrites the VTX blit with an unfiltered rt.texture draw ----
-        if set_vtx && !menu && !shelf.building() {
+        if set_vtx && !menu && !shelf.building() && picker.is_none() {
             if let Some((rt, w, h)) = scene_rt.as_ref() {
                 let (w, h) = (*w, *h);
                 let scene_id = rt.texture.raw_miniquad_id();
                 let gt = get_time() as f32;
-                let (pad, pad_yaw) = active_pad();
-                let sig_origin = pilot_station(pad, pad_yaw, &terrain).0;
+                let sig_origin = spawn::pilot(&terrain).0;
                 let dist = (drone.pos - sig_origin).length();
                 let flick = 0.5 + 0.5 * (gt * 2.7).sin() * (gt * 7.3).sin();
                 let sig = (1.0 - dist / 1400.0).clamp(0.08, 1.0) * (0.82 + 0.18 * flick);
@@ -19280,7 +19064,26 @@ async fn main() {
         if let Some(f) = map_pic.take_if(|_| frame == if games.site().is_some() { 900 } else { 20 }) {
             maps::shoot(f);
         }
-        if photo {
+        if let Some(p) = picker.as_mut() {
+            scale::ui();
+            let act = p.draw(&wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles }, set_drone_class);
+            if let (Some(s), true) = (&ui_click, p.clicked()) {
+                macroquad::audio::play_sound(s, macroquad::audio::PlaySoundParams { looped: false, volume: 0.6 * mv });
+            }
+            if act == spawn::Act::Fly {
+                if let Some(k) = &start_key {
+                    spawn::keep(k, p.result());
+                }
+                spawn::enter(start_key.as_deref(), set_drone_class, &wing::Scene { gates: &gates, terr: &terrain, landmarks: &landmarks, structs: &structs, obstacles: &obstacles });
+                from_pick = true;
+                overlay = false;
+            }
+            if act != spawn::Act::None {
+                // before a flight there is no pause to go back to
+                paused &= !p.before && act == spawn::Act::Close;
+                picker = None;
+            }
+        } else if photo {
             if photo_flash > 0.0 {
                 draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(1.0, 1.0, 1.0, photo_flash * 0.8));
                 photo_flash = (photo_flash - dt * 3.0).max(0.0);
@@ -19305,7 +19108,7 @@ async fn main() {
                     editor::edit::Act::Close => if shelf.close() {
                         photo = false;
                         menu = true;
-                        (menu_tab, menu_sub, menu_sel, menu_from_race) = (3, shelf::GAME, 0, false);
+                        (menu_tab, menu_sub, menu_sel, menu_from_race) = (pages::CREATE, shelf::GAME, 0, false);
                     }
                 }
             } else {
@@ -19318,7 +19121,7 @@ async fn main() {
             );
             }
         }
-        if !photo {
+        if !photo && picker.is_none() {
         // (what is part of the picture has its own size)
 
         // ---- sun glare (issue #81): screen-space halo + ghost dots ----
@@ -19555,8 +19358,7 @@ async fn main() {
         scale::osd();
         let (sw, sh) = (screen_width(), screen_height());
         let in_osd_edit = menu && menu_sub == 14;
-        let (pad_home, pad_home_yaw) = active_pad();
-        let pilot_home = pilot_station(pad_home, pad_home_yaw, &terrain).0;
+        let pilot_home = spawn::pilot(&terrain).0;
         let home_delta = pilot_home - drone.pos;
         let home_dist = Vec2::new(home_delta.x, home_delta.z).length();
         let mut home_rel = if home_dist > 1.0 {
@@ -19946,7 +19748,7 @@ async fn main() {
         }
         // RTH status (issue #92), blinking amber under the compass
         if rth != Rth::Off && (get_time() * 2.0) as i64 % 2 == 0 {
-            let to = drone.pos - active_pad().0;
+            let to = drone.pos - spawn::home().0;
             let home_d = to.x.hypot(to.z);
             let txt = match rth {
                 Rth::Climb => "RTH  CLIMB".to_string(),
@@ -20433,7 +20235,7 @@ async fn main() {
             // the page's menu lies on this, with a gap for the model
             draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.05, 0.06, 0.08, 0.92));
             if let Some(r) = touch::hole() {
-                if menu_sub == boom::MENU {
+                if menu_sub == pages::WORLD {
                     explosions.draw_preview_in(r);
                 } else if let Some(rt) = &preview_rt {
                     draw_picture(&rt.texture, 560.0 / 420.0, r);
@@ -20441,310 +20243,170 @@ async fn main() {
             }
         } else if menu {
             scale::ui();
-            // WB_MainMenu_NEW_FRESH: dark full-screen menu over the live scene
-            let cw = screen_width();
-            let chh = screen_height();
-            draw_rectangle(0.0, 0.0, cw, chh, Color::new(0.05, 0.06, 0.08, 0.92));
-            draw_text("BOSCO TECH FPV", cw / 2.0 - 260.0, 130.0, 64.0, Color::new(0.95, 0.35, 0.15, 1.0));
-            let sub = match &shelf.flight {
-                Some(f) if menu_sub != 1 => &f.map.name,
-                _ => &world_names[if menu_sub == 1 { menu_world } else { sel_world }],
+            // a dark full-screen menu over the live scene, see pages.rs
+            hangar_page!();
+            draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.05, 0.06, 0.08, 0.94));
+            let frame = pages::here();
+            let connected = mp_client.is_some();
+            let entries = pages::entries(menu_tab, connected);
+            let map = match &shelf.flight {
+                Some(f) => f.map.name.clone(),
+                None => world_names[sel_world].clone(),
             };
-            // in a small window a page covers what is above the list
-            let page_y = if matches!(menu_sub, 3 | update_page::MENU) { version::frame(update_page::HEIGHT).0.y } else { f32::MAX };
-            draw_text(
-                if page_y > 220.0 && !shelf::is_page(menu_sub) { sub } else { "" },
-                cw / 2.0 - sub.len() as f32 * 6.0,
-                215.0,
-                22.0,
-                Color::new(0.8, 0.8, 0.85, 1.0),
-            );
-            // tab row (A/D or arrows switch tabs)
-            let tw = 150.0;
-            let tx0 = cw / 2.0 - tw * 2.5;
-            for (t, tab) in MENU_TABS.iter().enumerate().filter(|_| page_y > 286.0) {
-                let sel = t == menu_tab;
-                let col = if sel {
-                    Color::new(0.45, 1.0, 0.6, 1.0)
-                } else {
-                    Color::new(0.6, 0.63, 0.68, 1.0)
-                };
-                draw_text(
-                    *tab,
-                    tx0 + t as f32 * tw + 20.0,
-                    274.0,
-                    22.0,
-                    col,
-                );
-                if sel {
-                    draw_rectangle(
-                        tx0 + t as f32 * tw + 14.0,
-                        282.0,
-                        tab.len() as f32 * 11.0,
-                        3.0,
-                        Color::new(0.45, 1.0, 0.6, 1.0),
-                    );
-                }
+            let entry = if menu_sub == 0 { menu_sel.min(entries.len() - 1) } else { pages::find(menu_tab, connected, pages::owner(menu_tab, menu_sub, list_free, list_pick)) };
+            pages::draw_frame(&frame, &map, menu_tab, &entries, entry, menu_sub > 0, menu_hover);
+            if let Some(i) = entries.iter().position(|e| e.name == "UPDATE") {
+                let r = frame.entry(i);
+                updates.draw_mark(r.x + 100.0, r.y + 24.0);
             }
-            let items = menu_items!();
-            let wstart = menu_window(menu_sel, items.len());
-            let in_drone_gar = loadout::turntable(menu_tab, menu_sub);
-            let list_x = if in_drone_gar { cw / 2.0 - 440.0 } else { cw / 2.0 - 120.0 };
-            let list_fs = if in_drone_gar { 22.0 } else { 26.0 };
-            if !matches!(menu_sub, 3 | 5 | update_page::MENU) {
-                for i in wstart..(wstart + 9).min(items.len()) {
-                let sel = i == menu_sel;
-                let col = if sel {
-                    Color::new(0.45, 1.0, 0.6, 1.0)
-                } else {
-                    Color::new(0.75, 0.78, 0.82, 1.0)
+            let view = menu_view!();
+            let lines = menu_lines!(view);
+            let picked = if menu_sub == pages::TRACK { ed_cur } else if menu_sub == 0 { 0 } else { menu_sel };
+            let (area, side) = frame.split(pages::beside(menu_tab, view));
+            let e = entries[entry];
+            if !lines.is_empty() {
+                let hov = match menu_hover {
+                    Some(pages::Hit::Row(i) | pages::Hit::Less(i)) => Some(i),
+                    _ => None,
                 };
-                let prefix = if sel { "> " } else { "  " };
-                let ry = 330.0 + (i - wstart) as f32 * MENU_ROW_H;
-                draw_text(&format!("{prefix}{}", course_shown(&items[i])), list_x, ry, list_fs, col);
-                if menu_sub == 0 && items[i] == "UPDATE" {
-                    updates.draw_mark(list_x + 112.0, ry);
-                }
-                // issue #99: medal tag beside challenge names, earned from
-                // the best ghost time against the worlds.json target
-                if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=13 | 15..=minigames::MENU) {
-                    let key = format!("{}/{}", worlds[menu_world].world, items[i]);
-                    if let Some(m) = target_for(&key, &worlds)
-                        .and_then(|tgt| load_ghost(&wing::record_key(&key, set_drone_class)).and_then(|g| chal_medal(g.time, tgt)))
-                    {
-                        let tag = format!("[{m}]");
-                        let tw = measure_text(&tag, None, 26, 1.0).width;
-                        let col = match m {
-                            "GOLD" => Color::new(0.95, 0.85, 0.3, 1.0),
-                            "SILVER" => Color::new(0.82, 0.84, 0.88, 1.0),
-                            _ => Color::new(0.82, 0.52, 0.26, 1.0),
-                        };
-                        draw_text(&tag, cw / 2.0 + 214.0 - tw, ry, 26.0, col);
+                pages::list(&lines, picked, &mut menu_top, area).draw(&lines, (menu_sub > 0).then_some(picked), hov);
+            } else if menu_sub == pages::NEWS {
+                version::draw_news(&mut info_scroll);
+            } else if menu_sub == update_page::MENU {
+                updates.draw(upd_ends);
+            } else if !shelf::is_page(menu_sub) {
+                let text = match (e.name, &mp_edit) {
+                    ("PILOT NAME", Some((false, t))) | ("SERVER ADDRESS", Some((true, t))) => Some(format!("{t}_")),
+                    ("PILOT NAME", _) => Some(mp_profile.name.clone()),
+                    ("SERVER ADDRESS", _) => Some(mp_profile.shown_host()),
+                    ("QUICK RACE", _) => {
+                        let (w, c) = race_pick(&worlds, own_map);
+                        course_list(&worlds[w]).get(c).map(|c| format!("{} / {}", world_names[w], course_shown(c)))
                     }
+                    ("RANKED", _) => {
+                        let (w, c) = race_pick(&worlds, Some((sel_world, sel_course)));
+                        course_list(&worlds[w]).get(c).map(|c| format!("{} / {}", world_names[w], course_shown(c)))
+                    }
+                    _ => None,
+                };
+                let y = pages::draw_about(&frame, e, text.as_deref());
+                if let Some(mp) = mp_client.as_ref().filter(|_| menu_tab == pages::ONLINE) {
+                    mp.draw_menu_panel(frame.body.x + 6.0, y + 14.0);
                 }
-                }
             }
-            if menu_tab == 2 && menu_sub == 0 {
-                if let Some(mp) = &mp_client {
-                    mp.draw_menu_panel(cw / 2.0 + 250.0, 306.0);
-                }
-                let hint = if mp_edit.is_some() {
-                    "TYPE  ·  CTRL+V PASTES  ·  ENTER SAVES  ·  ESC CANCELS"
-                } else if mp_client.is_some() {
-                    "PICK A SERVER TO SWITCH  ·  ESC BACK TO THE FLIGHT"
-                } else {
-                    "PICK A SERVER TO JOIN  ·  ADDRESS IS HOST:PORT"
-                };
-                draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
-            }
-            if menu_sub == minigames::MENU {
-                let hint = if menu_tab == 2 { "PICK A GAME: MORE THAN HALF OF THE PILOTS DECIDE  ·  ESC MAIN MENU" } else { minigames::hint(&mp_profile) };
-                draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
-            }
-            if menu_sub == 15 {
-                let hint = "DOGFIGHT AGAINST BOTS, OFFLINE  ·  A/D OR CLICK ADJUSTS  ·  ESC BACK";
-                draw_text(hint, cw / 2.0 - 120.0, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
-            }
-            if (shelf::MAPS..=shelf::LAST).contains(&menu_sub) {
-                shelf.draw(menu_sub, menu_sel);
-            }
-            if let Some(hint) = loadout::hint(menu_sub) {
-                let x = if in_drone_gar { list_x } else { cw / 2.0 - 120.0 };
-                draw_text(hint, x, 330.0 + 9.0 * MENU_ROW_H + 16.0, 15.0, Color::new(0.45, 1.0, 0.6, 0.9));
-            }
-            // issue #124: tell the pilot what the capture list wants
-            if menu_tab == 4 && menu_sub == 6 {
-                let hint = if bind_sel.is_some() {
-                    "PRESS A KEY  ·  ESC CANCELS"
-                } else {
-                    "PICK A ROW  ·  ENTER CAPTURES THAT BINDING"
-                };
-                draw_text(
-                    hint,
-                    cw / 2.0 - 120.0,
-                    330.0 + 9.0 * MENU_ROW_H + 16.0,
-                    15.0,
-                    Color::new(0.45, 1.0, 0.6, 0.9),
-                );
-            }
-            if menu_tab == 4 && menu_sub == 13 {
-                let hint = if pad_bind_sel.is_some() {
-                    "PRESS CONTROLLER BUTTON  ·  DEL CLEARS  ·  ESC CANCELS"
-                } else {
-                    "PICK ACTION  ·  ENTER BINDS CONTROLLER BUTTON"
-                };
-                draw_text(
-                    hint,
-                    cw / 2.0 - 120.0,
-                    330.0 + 9.0 * MENU_ROW_H + 16.0,
-                    15.0,
-                    Color::new(0.45, 1.0, 0.6, 0.9),
-                );
-            }
-            if menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU) {
-                let title = match menu_sub {
-                    7 => "VIDEO SETTINGS",
-                    8 => "AUDIO",
-                    9 => "CONTROLS",
-                    10 => "DRONE GARAGE",
-                    11 => "HUD SETTINGS",
-                    boom::MENU => "EXPLOSIONS",
-                    _ => "WORLD & WEATHER",
-                };
-                draw_text(
-                    &format!("{title}  ·  A/D OR CLICK ADJUSTS  ·  ESC BACK"),
-                    if menu_sub == 10 { cw / 2.0 - 440.0 } else { cw / 2.0 - 120.0 },
-                    330.0 + 9.0 * MENU_ROW_H + 16.0,
-                    15.0,
-                    Color::new(0.45, 1.0, 0.6, 0.9),
-                );
-            }
-            if menu_tab == 4 && menu_sub == boom::MENU {
-                explosions.draw_preview(cw / 2.0 + 250.0, 306.0);
-            }
-            if in_drone_gar {
-                let (px, py, pw, ph) = (cw / 2.0 + 20.0, 305.0, 440.0, 330.0);
-                draw_rectangle(px, py, pw, ph + 86.0, Color::new(0.06, 0.08, 0.11, 0.95));
-                draw_rectangle_lines(px, py, pw, ph + 86.0, 1.5, Color::new(0.45, 1.0, 0.6, 0.55));
+            // beside the rows
+            if loadout::turntable(view) {
+                let panel = loadout::panel();
+                let (r, pic) = (panel.all, panel.picture());
+                draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.06, 0.08, 0.11, 0.95));
+                draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, Color::new(0.45, 1.0, 0.6, 0.55));
                 if let Some(rt) = &preview_rt {
-                    draw_texture_ex(
-                        &rt.texture,
-                        px + 4.0,
-                        py + 32.0,
-                        WHITE,
-                        DrawTextureParams {
-                            dest_size: Some(vec2(pw - 8.0, ph - 36.0)),
-                            flip_y: true,
-                            ..Default::default()
-                        },
-                    );
+                    draw_texture_ex(&rt.texture, pic.x, pic.y, WHITE, DrawTextureParams { dest_size: Some(pic.size()), flip_y: true, ..Default::default() });
                 }
-                if menu_sub == loadout::DOGFIGHT {
-                    loadout::gun_button(cw, false);
-                    gun_range.draw_heat(px + 14.0, py + 294.0);
+                if view == loadout::DOGFIGHT {
+                    panel.gun_button(false);
+                    gun_range.draw_heat(pic.x + 10.0, pic.bottom() - 36.0, pic.w - 4.0);
                 }
-                loadout::draw_info(menu_sub, &mp_profile.loadouts, px + 14.0, py + 50.0);
-                draw_text("3D DRONE PREVIEW", px + 14.0, py + 22.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
-                let spin_lbl = if preview_spin { "[P] PROPS: ON" } else { "[P] PROPS: OFF" };
-                let (sx, sy, sw, sh) = (px + pw - 154.0, py + 6.0, 142.0, 22.0);
-                draw_rectangle(sx, sy, sw, sh, Color::new(0.12, 0.16, 0.21, 0.95));
-                draw_rectangle_lines(sx, sy, sw, sh, 1.0, Color::new(0.45, 1.0, 0.6, 0.75));
-                draw_text(spin_lbl, sx + 10.0, sy + 16.0, 15.0, Color::new(0.85, 0.95, 0.90, 1.0));
-                let (mx, my) = mouse_position();
-                if is_mouse_button_pressed(MouseButton::Left)
-                    && mx >= sx && mx <= sx + sw && my >= sy && my <= sy + sh
-                {
+                draw_text("3D DRONE PREVIEW", r.x + 14.0, r.y + 22.0, 18.0, Color::new(0.45, 1.0, 0.6, 1.0));
+                let spin = panel.button(0);
+                draw_rectangle(spin.x, spin.y, spin.w, spin.h, Color::new(0.12, 0.16, 0.21, 0.95));
+                draw_rectangle_lines(spin.x, spin.y, spin.w, spin.h, 2.0, Color::new(0.45, 1.0, 0.6, 0.75));
+                draw_text(if preview_spin { "[P] PROPS: ON" } else { "[P] PROPS: OFF" }, spin.x + 10.0, spin.y + 16.0, 15.0, Color::new(0.85, 0.95, 0.90, 1.0));
+                if is_mouse_button_pressed(MouseButton::Left) && spin.contains(mouse_position().into()) {
                     preview_spin = !preview_spin;
                 }
                 let specs = drone_specs(set_drone_class, set_drone_build);
                 let tag_col = if under_250(set_drone_class, set_drone_build) { Color::new(0.45, 1.0, 0.6, 1.0) } else { Color::new(1.0, 0.78, 0.25, 1.0) };
-                let (tx, ty) = (sx, sy + sh + 6.0);
-                draw_rectangle(tx, ty, sw, sh, Color::new(0.06, 0.08, 0.11, 0.9));
-                draw_rectangle_lines(tx, ty, sw, sh, 1.5, tag_col);
+                let tag = panel.button(1);
+                draw_rectangle(tag.x, tag.y, tag.w, tag.h, Color::new(0.06, 0.08, 0.11, 0.9));
+                draw_rectangle_lines(tag.x, tag.y, tag.w, tag.h, 2.0, tag_col);
                 let tw = measure_text(&specs[2], None, 16, 1.0).width;
-                draw_text(&specs[2], tx + (sw - tw) * 0.5, ty + 16.0, 16.0, tag_col);
-                let spec_y = py + ph + 16.0;
-                draw_line(px + 10.0, spec_y - 12.0, px + pw - 10.0, spec_y - 12.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
-                draw_text(&specs[0], px + 14.0, spec_y + 10.0, 16.0, Color::new(0.86, 0.90, 0.94, 1.0));
-                draw_text(&format!("{} · DRAG / SCROLL / R RESET", specs[1]), px + 14.0, spec_y + 34.0, 13.0, Color::new(0.55, 0.65, 0.72, 1.0));
+                draw_text(&specs[2], tag.x + (tag.w - tw) * 0.5, tag.y + 16.0, 16.0, tag_col);
+                let mut y = pic.bottom() + 24.0;
+                draw_line(r.x + 10.0, pic.bottom() + 5.0, r.right() - 10.0, pic.bottom() + 5.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.16));
+                for (i, t) in specs[..2].iter().enumerate() {
+                    for l in shelf::wrap(t, r.w - 28.0, 15.0) {
+                        draw_text(&l, r.x + 14.0, y, 15.0, if i == 0 { Color::new(0.86, 0.90, 0.94, 1.0) } else { Color::new(0.55, 0.65, 0.72, 1.0) });
+                        y += 18.0;
+                    }
+                }
+                loadout::draw_info(view, &mp_profile.loadouts, r.x + 14.0, y + 6.0);
             }
-            // course list: TOP 5 for the highlighted course (issue #96)
-            if !matches!(menu_sub, 0 | 1 | 3 | 4 | 5 | 6 | 7..=12 | 15..=minigames::MENU) {
-                if let Some(c) = items.get(menu_sel) {
+            if view == pages::WORLD {
+                explosions.draw_preview(side.x, side.y, side.w);
+            }
+            if shelf::is_page(menu_sub) {
+                shelf.draw(menu_sub, menu_sel, side);
+            }
+            let mut below = side;
+            // TOP 5 of the highlighted course (issue #96)
+            if view == pages::COURSES {
+                if let Some(c) = course_list(&worlds[menu_world]).get(menu_sel) {
                     let key = format!("{}/{}", worlds[menu_world].world, c);
-                    draw_top5(cw / 2.0 + 220.0, 330.0, &format!("TOP 5  {}", course_shown(c)), board.top(&wing::record_key(&key, set_drone_class)), None);
+                    draw_top5(side.x + 10.0, side.y + 22.0, &format!("TOP 5  {}", course_shown(c)), board.top(&wing::record_key(&key, set_drone_class)), None);
+                    below.y += 156.0;
+                    below.h -= 156.0;
                 }
             }
             // the highlighted map
-            let map = match menu_sub {
-                1 => wl_of(list_free).get(menu_sel).map(|&i| worlds[i].world.as_str()),
-                2 => Some(worlds[menu_world].world.as_str()),
-                15 => Some(mp_profile.arena()),
-                minigames::MENU if menu_tab == 2 => menu_sel.checked_sub(1).map(|g| minigames::of_game(g as u8, 0).name),
+            let map = match view {
+                pages::MAPS => wl_of(list_free).get(picked).map(|&i| worlds[i].world.as_str()),
+                pages::COURSES => Some(worlds[menu_world].world.as_str()),
+                pages::DOGFIGHT => Some(mp_profile.arena()),
+                minigames::MENU if menu_tab == pages::ONLINE => menu_sel.checked_sub(1).map(|g| minigames::of_game(g as u8, 0).name),
                 minigames::MENU => Some(mp_profile.place().name),
                 _ => None,
             };
             if let Some(map) = map {
-                maps::draw_menu(menu_sub, map, &items);
+                maps::draw(map, maps::fit(below), true);
             }
-            if (menu_sub, menu_sel) == (7, 9) {
-                draw_text(pace.note(set_vsync), 16.0, screen_height() - 54.0, 16.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            // what is picked, in words
+            let row = lines.get(picked).filter(|_| menu_sub > 0);
+            let set = pages::rows(view, is_wing(set_drone_class)).get(picked).map(|r| r.set).filter(|_| menu_sub > 0);
+            let note = match set {
+                Some(pages::Set::Vsync) => pace.note(set_vsync).to_string(),
+                Some(pages::Set::Card) => gpu::note(),
+                _ => String::new(),
+            };
+            let help = match (row, menu_sub) {
+                _ if mp_edit.is_some() => "TYPE  ·  CTRL+V PASTES  ·  ENTER SAVES  ·  ESC CANCELS".into(),
+                _ if bind_sel.is_some() => "PRESS A KEY  ·  ESC CANCELS".into(),
+                _ if pad_bind_sel.is_some() => "PRESS A BUTTON OF THE CONTROLLER  ·  DEL CLEARS  ·  ESC CANCELS".into(),
+                (_, p) if shelf::is_page(p) => shelf.hint(p),
+                (Some(l), _) if !note.is_empty() => format!("{}: {note}", l.name),
+                (Some(l), _) if !l.help.is_empty() => format!("{}: {}", l.name, l.help),
+                (Some(_), pages::MAPS) if list_pick => "The map opens and you see it from above.".into(),
+                (Some(_), pages::MAPS) if !list_free => "Next you pick a course.".into(),
+                (Some(_), pages::KEYS) => "ENTER or a click, then press the new key.".into(),
+                (Some(_), pages::BUTTONS) => "ENTER or a click, then press the new button of the controller.".into(),
+                (_, pages::TRACK) => "ENTER adds a gate, BACKSPACE takes one out, T changes the target time, R flies the track.".into(),
+                (Some(_), minigames::MENU) if menu_tab == pages::ONLINE => "Pick a game: more than half of the pilots decide.".into(),
+                (Some(_), minigames::MENU) => minigames::hint(&mp_profile).into(),
+                _ if menu_tab == pages::ONLINE && menu_sub == 0 && connected => "Pick a server to switch to it.".into(),
+                // (it stands above already)
+                _ if menu_sub == 0 && lines.is_empty() => String::new(),
+                _ => e.help.to_string(),
+            };
+            let turns = row.is_some_and(pages::Line::turns);
+            let mut hints = vec![match menu_sub {
+                pages::NEWS => "W/S OR WHEEL SCROLLS",
+                update_page::MENU => "A/D PICKS    ENTER",
+                _ => "W/S ROW",
+            }];
+            hints.extend(match (menu_sub, turns) {
+                (0, _) => &["ENTER OPENS", "A/D OR TAB NEXT TAB"][..],
+                (pages::NEWS | update_page::MENU, _) => &[],
+                (_, true) => &["A/D OR CLICK CHANGES", "TAB NEXT TAB"],
+                _ => &["ENTER PICKS", "TAB NEXT TAB"],
+            });
+            if menu_sub > 0 && matches!(menu_tab, pages::OPTIONS | pages::DRONE) {
+                hints.push("Q/E NEXT PAGE");
             }
-            if (menu_sub, menu_sel) == (7, 16) {
-                draw_text(&gpu::note(), 16.0, screen_height() - 54.0, 16.0, Color::new(0.45, 1.0, 0.6, 0.9));
+            if loadout::turntable(view) {
+                hints.extend(["P PROPS", "DRAG TURNS IT, R BACK"]);
             }
-            // info screen
-            if menu_sub == 3 {
-                version::draw_news(&mut info_scroll);
-            }
-            if menu_sub == update_page::MENU {
-                updates.draw(upd_ends);
-            }
-            // CREATION tab track editor
-            if menu_sub == 5 {
-                draw_text(
-                    "TRACK EDITOR",
-                    cw / 2.0 - 100.0,
-                    300.0,
-                    24.0,
-                    Color::new(0.45, 1.0, 0.6, 1.0),
-                );
-                let ew = menu_window(ed_cur, ed_shapes.len().max(1));
-                for i in ew..(ew + 9).min(ed_shapes.len()) {
-                    let sel = i == ed_cur;
-                    let pi = GATE_SHAPES
-                        .iter()
-                        .position(|s| *s == ed_shapes[i])
-                        .unwrap_or(0);
-                    let prefix = if sel { "> " } else { "  " };
-                    draw_text(
-                        &format!("{prefix}GATE {:02}  {}", i + 1, GATE_SHAPE_NAMES[pi]),
-                        cw / 2.0 - 120.0,
-                        336.0 + (i - ew) as f32 * MENU_ROW_H,
-                        22.0,
-                        if sel {
-                            Color::new(0.45, 1.0, 0.6, 1.0)
-                        } else {
-                            Color::new(0.75, 0.78, 0.82, 1.0)
-                        },
-                    );
-                }
-                let tgt = if TARGET_TIMES[ed_target_idx] > 0.0 {
-                    format!("{:.0}s", TARGET_TIMES[ed_target_idx])
-                } else {
-                    "OFF".to_string()
-                };
-                draw_text(
-                    &format!("gates: {} · target: {tgt}", ed_shapes.len()),
-                    cw / 2.0 - 120.0,
-                    336.0 + 9.0 * MENU_ROW_H,
-                    18.0,
-                    Color::new(1.0, 0.9, 0.4, 0.9),
-                );
-                draw_text(
-                    "A/D shape · W/S cursor · ENTER insert · BKSP delete · T target · R test fly",
-                    16.0,
-                    chh - 52.0,
-                    14.0,
-                    Color::new(1.0, 1.0, 1.0, 0.6),
-                );
-            }
-            if menu_tab == 4 && menu_sub == 0 {
-                draw_text("Enter or click opens a category · W/S picks row · A/D switches tab",
-                    16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            } else if menu_tab == 4 && matches!(menu_sub, 7..=12 | boom::MENU) {
-                draw_text("A/D or click adjusts value · W/S picks a row · ESC back to categories",
-                    16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            } else if !loadout::page(menu_sub) && !matches!(menu_sub, 3 | update_page::MENU) {
-                let hint = if menu_from_race {
-                    "W/S or arrows · Enter flies · ESC back to race · QUIT exits"
-                } else {
-                    "W/S or arrows · Enter flies · QUIT exits"
-                };
-                draw_text(
-                    if cfg!(target_arch = "wasm32") { hint.trim_end_matches(" · QUIT exits") } else { hint },
-                    16.0, chh - 30.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.6));
-            }
+            hints.extend(if menu_sub > 0 { Some("ESC BACK") } else if menu_from_race { Some("ESC BACK TO THE FLIGHT") } else { None });
+            pages::draw_help(&frame, &help, &hints.join("    "));
         }
 
         hangar_fly!();
@@ -21021,7 +20683,7 @@ async fn main() {
         } else if overlay && !menu {
             // (TAB shows the pilots instead)
             if !is_key_down(KeyCode::Tab) {
-                pause::draw(&mp_client.as_ref().and_then(|m| m.vote_for_page()));
+                pause::draw(&mp_client.as_ref().and_then(|m| m.vote_for_page()), start_key.is_some());
             }
         } else if paused && !menu {
             let (sw, sh) = (screen_width(), screen_height());
@@ -21045,6 +20707,14 @@ async fn main() {
             let opt = "OPTIONS";
             let wo = measure_text(opt, None, 24, 1.0).width;
             draw_text(opt, rx + (rw - wo) / 2.0, ry + 30.0, 24.0, WHITE);
+            if start_key.is_some() {
+                let (rx, ry, rw, rh) = pause_start_rect(sw, sh);
+                draw_rectangle(rx, ry, rw, rh, Color::new(0.4, 0.9, 1.0, 0.18));
+                draw_rectangle_lines(rx, ry, rw, rh, 2.0, Color::new(0.4, 0.9, 1.0, 0.9));
+                let t = "PLACE TO START";
+                let w = measure_text(t, None, 24, 1.0).width;
+                draw_text(t, rx + (rw - w) / 2.0, ry + 30.0, 24.0, WHITE);
+            }
         } else if paused && menu {
             // pause holds through the menu overlay now: say so, because the
             // world behind is frozen and that is not obvious from a still
@@ -21088,89 +20758,48 @@ async fn main() {
             } else if menu && menu_sub == 14 {
                 json!({ "s": "osd", "name": OSD_WIDGET_NAMES[osd_ed_sel], "on": osd_layout.on[osd_ed_sel] })
             } else if menu {
-                let items = menu_items!();
-                if menu_sub != 2 {
-                    touch_courses = None;
-                }
-                let courses = |i: usize| -> String {
-                    let key = format!("{}/{}", worlds[menu_world].world, items[i]);
-                    let rec = wing::record_key(&key, set_drone_class);
-                    let medal = target_for(&key, &worlds).and_then(|tgt| load_ghost(&rec).and_then(|g| chal_medal(g.time, tgt)));
-                    let best = board.top(&rec).first().map(|e| format!("{:.2} s", e.time));
-                    [medal.map(str::to_string), best].into_iter().flatten().collect::<Vec<_>>().join("  ")
+                hangar_page!();
+                let entries = pages::entries(menu_tab, mp_client.is_some());
+                let entry = |e: &&pages::Entry| match e.name {
+                    "PILOT NAME" => json!({ "t": e.name, "v": mp_profile.name, "k": "text", "max": net::proto::MAX_NAME, "help": e.help }),
+                    "SERVER ADDRESS" => json!({ "t": e.name, "v": mp_profile.shown_host(), "k": "text", "max": 80, "help": e.help }),
+                    _ => json!({ "t": e.name, "k": "go", "help": e.help }),
                 };
-                if menu_sub == 2 && touch_courses.is_none() {
-                    touch_courses = Some((0..items.len()).map(courses).collect());
-                }
-                let rows: Vec<serde_json::Value> = items
-                    .iter()
-                    .enumerate()
-                    .map(|(i, t)| match menu_sub {
-                        0 if t.starts_with("PILOT NAME") => json!({ "t": "PILOT NAME", "v": mp_profile.name, "k": "text", "max": net::proto::MAX_NAME }),
-                        0 if t.starts_with("SERVER ADDRESS") => json!({ "t": "SERVER ADDRESS", "v": mp_profile.shown_host(), "k": "text", "max": 80 }),
-                        1 => json!({ "t": t, "k": "map", "map": worlds[wl_of(list_free)[i]].world }),
-                        2 => json!({ "t": course_shown(t), "v": touch_courses.as_ref().and_then(|c| c.get(i)), "k": "go" }),
-                        shelf::MAPS..=shelf::LAST => {
-                            let turns = shelf.turns(menu_sub, i);
-                            let (t, v) = if turns { touch::split(t) } else { (t.as_str(), None) };
-                            json!({ "t": t, "v": v, "k": if turns { "set" } else { "go" } })
-                        }
-                        6 | 13 => {
-                            let (t, v) = touch::split(t);
-                            json!({ "t": t, "v": v, "k": "go" })
-                        }
-                        7..=12 | 15.. => {
-                            let (t, v) = touch::split(t);
-                            let go = matches!((menu_sub, i), (9, 5..=7) | (11, 5) | (15, 0 | 4) | (loadout::MENU, _) | (minigames::MENU, 0)) || menu_sub == minigames::MENU && menu_tab == 2;
-                            json!({ "t": t, "v": v, "k": if go { "go" } else { "set" } })
-                        }
-                        _ => json!({ "t": t, "k": "go" }),
-                    })
-                    .collect();
+                let rows: Vec<serde_json::Value> = if menu_sub == 0 {
+                    entries.iter().map(entry).collect()
+                } else {
+                    let free = wl_of(list_free);
+                    menu_lines!(menu_sub).iter().enumerate().map(|(i, l)| match menu_sub {
+                        pages::MAPS => json!({ "t": l.name, "k": "map", "map": worlds[free[i]].world, "head": l.head }),
+                        _ => json!({ "t": l.name, "v": l.value, "k": if l.turns() { "set" } else { "go" }, "head": l.head, "help": l.help }),
+                    }).collect()
+                };
                 let title = match menu_sub {
-                    0 => MENU_TABS[menu_tab].to_string(),
-                    1 if list_free => "FREESTYLE MAPS".into(),
-                    1 => "SELECT MAP".into(),
-                    2 => world_names[menu_world].clone(),
-                    3 => "WHATS NEW".into(),
-                    4 => "GHOSTS".into(),
-                    5 => "TRACK EDITOR".into(),
-                    6 => "KEY BINDINGS".into(),
-                    7 => "VIDEO".into(),
-                    8 => "AUDIO".into(),
-                    9 => "CONTROLS".into(),
-                    10 => "DRONE GARAGE".into(),
-                    11 => "HUD SETTINGS".into(),
-                    12 => "WORLD & WEATHER".into(),
-                    13 => "PAD BINDINGS".into(),
-                    15 => "SOLO DOGFIGHT".into(),
-                    minigames::MENU => if menu_tab == 2 { "VOTE" } else { "MINI GAMES" }.into(),
-                    loadout::MENU => "LOADOUT".into(),
-                    loadout::DOGFIGHT => "DOGFIGHT LOADOUT".into(),
-                    loadout::KAMIKAZE => "KAMIKAZE LOADOUT".into(),
-                    shelf::MAPS..=shelf::LAST => shelf.title(menu_sub),
-                    _ => "EXPLOSIONS".into(),
+                    pages::COURSES => world_names[menu_world].clone(),
+                    pages::KEYS => "KEYS".into(),
+                    pages::BUTTONS => "CONTROLLER BUTTONS".into(),
+                    p if shelf::is_page(p) => shelf.title(p),
+                    0 => pages::TABS[menu_tab].to_string(),
+                    p => pages::owner(menu_tab, p, list_free, list_pick).to_string(),
                 };
-                let table = loadout::turntable(menu_tab, menu_sub);
+                let table = loadout::turntable(menu_sub);
                 let mut v = json!({ "s": "menu", "id": menu_tab * 100 + menu_sub, "sub": menu_sub, "title": title, "rows": rows, "sel": menu_sel, "live": menu_from_race, "paused": paused || overlay });
                 if menu_sub == 0 {
-                    v["tabs"] = json!(MENU_TABS);
+                    v["tabs"] = json!(pages::TABS);
                     v["tab"] = json!(menu_tab);
-                    if menu_tab == 2 {
+                    if menu_tab == pages::ONLINE {
                         v["mp"] = json!(mp_client.as_ref().map(|m| m.for_page(None)));
                     }
                 }
                 match menu_sub {
-                    2 => v["map"] = json!(worlds[menu_world].world),
-                    15 => v["map"] = json!(mp_profile.arena()),
+                    pages::COURSES => v["map"] = json!(worlds[menu_world].world),
+                    pages::DOGFIGHT => v["map"] = json!(mp_profile.arena()),
                     3 => {
                         let news: Vec<_> = version::CHANGES.iter().filter(|c| !c.text.is_empty()).map(|c| [version::day(c.date), c.text.clone()]).collect();
                         v["news"] = json!(news);
                         v["own"] = json!(version::own_label());
                     }
-                    5 => {
-                        let shape = |s: &u8| GATE_SHAPE_NAMES[GATE_SHAPES.iter().position(|x| x == s).unwrap_or(0)];
-                        v["rows"] = json!(ed_shapes.iter().enumerate().map(|(i, s)| json!({ "t": format!("GATE {:02}", i + 1), "v": shape(s), "k": "set" })).collect::<Vec<_>>());
+                    pages::TRACK => {
                         v["sel"] = json!(ed_cur);
                         v["target"] = json!(TARGET_TIMES[ed_target_idx]);
                     }
@@ -21186,9 +20815,9 @@ async fn main() {
                     v["info"] = json!(info);
                     v["spin"] = json!(preview_spin);
                 }
-                v["hole"] = json!(if table { 4.0 / 3.0 } else if menu_sub == boom::MENU { 1.35 } else { 0.0 });
+                v["hole"] = json!(if table { 4.0 / 3.0 } else if menu_sub == pages::WORLD { 1.35 } else { 0.0 });
                 v
-            } else if shelf.building() {
+            } else if shelf.building() || picker.is_some() {
                 // (all its buttons are on the canvas)
                 json!({ "s": "edit" })
             } else if photo {
@@ -21196,9 +20825,9 @@ async fn main() {
             } else if spectate {
                 json!({ "s": "spec" })
             } else if paused {
-                json!({ "s": "pause", "mp": mp_client.is_some() })
+                json!({ "s": "pause", "mp": mp_client.is_some(), "start": start_key.is_some() })
             } else if overlay {
-                json!({ "s": "pause", "mp": true, "live": true, "vote": mp_client.as_ref().and_then(|m| m.vote_for_page()) })
+                json!({ "s": "pause", "mp": true, "live": true, "start": start_key.is_some(), "vote": mp_client.as_ref().and_then(|m| m.vote_for_page()) })
             } else if drone.finished {
                 let gh = if !ghost_best.s.is_empty() { &ghost_best } else { &ghost_rec };
                 json!({ "s": "done", "go": !mp_client.as_ref().is_some_and(|mp| mp.racing()), "ghost": !gh.s.is_empty(), "mp": mp_client.is_some() })
@@ -21237,7 +20866,7 @@ async fn main() {
             recorder.set_replay(capture::REPLAY_SECS[set_replay]);
             if hit(binds.replay, pad_binds.replay) {
                 if set_replay == 0 {
-                    capture_notes.push(("SAVE CLIP IS OFF - TURN IT ON IN OPTIONS > VIDEO SETTINGS".to_string(), 4.0));
+                    capture_notes.push(("SAVE CLIP IS OFF - TURN IT ON IN OPTIONS > CLIPS & UPDATES".to_string(), 4.0));
                 } else {
                     recorder.save_replay();
                 }
@@ -21445,6 +21074,12 @@ mod tests {
             d.update(0.01, 1.0, 0.0, 0.0, 0.5, 0.0, [1.0; 3], &mut gates, &t, true, DRONE_SPECS[6]);
         }
         assert!((d.spin.x / RATE_PITCH - 1.0).abs() < 0.03, "{} rad/s", d.spin.x);
+    }
+
+    #[test]
+    fn escape_leaves_the_track_editor_for_its_entry() {
+        // it went to GHOSTS, whose number is one less, and from there to WHATS NEW
+        assert_eq!(pages::owner(pages::CREATE, pages::TRACK, false, false), "TRACK EDITOR");
     }
 
     #[test]
@@ -23054,9 +22689,13 @@ mod crash_cam_tests {
 
     #[test]
     fn the_clip_is_not_called_a_replay() {
-        assert_eq!(clip_row(KeyCode::F10 as u32, false, 0), "SAVE CLIP (F10) OFF");
-        assert_eq!(clip_row(KeyCode::K as u32, false, 2), "SAVE CLIP (K)   LAST 30 S");
-        assert_eq!(touch::split(&clip_row(KeyCode::F10 as u32, true, 1)), ("SAVE CLIP", Some("LAST 15 S")));
+        let pace = pace::Pace::default();
+        let around = pages::Around { online: false, pace: &pace, calibrated: false, place: None };
+        let clip = |o: &Opts| o.lines(&pages::rows(pages::CLIPS, false)[..1], &around).remove(0);
+        let mut o = opts_defaults();
+        assert_eq!((clip(&o).name.as_str(), clip(&o).value.as_str()), ("SAVE CLIP", "OFF"));
+        (o.replay_buf, o.keys.replay) = (2, KeyCode::K as u32);
+        assert_eq!(clip(&o).value, "LAST 30 S, KEY K");
         assert!(!PAD_BIND_NAMES.iter().chain(BIND_NAMES.iter()).any(|n| n.contains("REPLAY")));
     }
 
@@ -24986,9 +24625,9 @@ mod realism_collision_rt_tests {
         assert_eq!(round(8, 1, std), [0, 1, 14, 2, 3, 20, 4, 21, 22, 23]);
         assert_eq!(round(5, -1, std), [23, 22, 21, 4, 20, 3, 2, 14, 1, 0]);
         assert!(!round(8, 1, DroneBuild { other_cam: Some(0), ..std }).contains(&4), "the parts count");
-        // its row stands second, all others keep their numbers
-        assert_eq!([0, 1, 2, 11].map(|r| option_row(10, r)), [0, ONLY_LIGHT, 1, 10]);
-        assert_eq!([0, 1, 2].map(|r| option_row(9, r)), [0, 1, 2]);
+        // the row that limits it is in the garage, not in a loadout
+        assert_eq!(pages::at(pages::GARAGE, pages::Set::Show), 1);
+        assert!(pages::parts(false).iter().all(|r| r.set != pages::Set::Show));
     }
 
     /// The MICRO starts without the action cam; nobody loses a choice.

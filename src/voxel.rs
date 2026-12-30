@@ -178,6 +178,12 @@ pub fn is_solid(p: Vec3) -> bool {
     with(|g| g.solid(x, y, z)).unwrap_or(false)
 }
 
+/// A tree or a cactus.
+pub fn is_plant(p: Vec3) -> bool {
+    let (x, y, z) = cell(p);
+    with(|g| matches!(g.at(x, y, z), LOG | BIRCH | LEAVES | BIRCH_LEAVES | SPRUCE_LEAVES | CACTUS)).unwrap_or(false)
+}
+
 fn cell(p: Vec3) -> (i32, i32, i32) {
     (p.x.floor() as i32 - OX, p.y.floor() as i32, p.z.floor() as i32 - OZ)
 }
