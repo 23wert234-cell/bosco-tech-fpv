@@ -779,6 +779,43 @@ middle.
 Up to 8 m above them nothing is in the way. The goals stand just outside of the
 turf's lines, 54.9 m from the middle.
 
+## Stormfjord
+
+![Stormfjord](worlds/stormfjord.jpg)
+
+1 x 1 km of a deep fjord with a fishing village on piles. **The village does not stand
+there:** the ground is that of a stretch of coast in the north of Norway, where nothing
+is built that the game shows. The game does not say which one.
+
+- From data (Kartverket, 1 m, CC BY 4.0): relief, shore and every tree
+  (`tools/look_fjord.py`). Copernicus GLO-30 further off.
+- Made up: the island, the skerries and the bed of the sea; it is nowhere deeper than
+  4.3 m, as the game knows no more than 4.5 m of water and what sinks deeper would fly
+  on below it. No picture from the air is open to all, so the colours are worked out
+  from the shape of the land: rock where it is steep, dark where water runs, lichen,
+  heath and grass where something can grow, a black line and weed at the shore.
+- Made up, too (`src/look/fjord.rs`, `src/places/fjord.rs`): cabins on piles, quays and
+  jetties, an open fish hall, sheds for boats, racks with fish, a church of tarred
+  wood, a square white light, a hanging bridge, an arch of rock, boats and pens. They
+  are no likeness of a certain place and carry no writing.
+- Water falls where the land is steepest above the sea: four high falls and a brook.
+  They hang a metre clear of the wall, as it is drawn coarser from afar.
+- Weather: low clouds on the walls (`src/light/mist.glsl`), spray below the falls, a
+  grey sky and white horses out in the open. No rain, and none of it stands
+  where one races: the clouds begin 90 m away.
+- Lamps on the quays, in the hall, on the ropes of the bridge and in the arch burn from
+  late afternoon until morning.
+- Simplified: boats, nets and fish hang and lie still.
+- Courses: 16, through the arch (Through The Arch, Harbour Lap), the hall (Hall Of
+  Nets, Church Bells), below the bridge (Under The Ropes, Stormfjord), around the light
+  (Keepers Round), the racks (Stockfish Row), the pens (Pen Patrol), the skerries
+  (Skerry Slalom) and the sheds (Boathouse Bay), down the brook (Down The Brook), along
+  the shelf (Shelf Road), behind the cabins (Painted Row) and out to the falls (Wall Of
+  Water, Headland Falls). The demo pilot flies them all in the test
+  `new_maps_can_be_flown`.
+- It took the place of an older map under the same name and number, which had no
+  courses. The mini game Ribbon Cutting was played on the old land and still is.
+
 ## Old maps that are real places
 
 Being rebuilt one after the other from open data. The old maps' own data is not
@@ -819,6 +856,7 @@ credits below their earlier names; typed in, every name of a map finds it.
 | swissALTI3D, swisstopo | relief of Landwasser | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | Source: Federal Office of Topography swisstopo |
 | swissALTI3D, swissSURFACE3D, SWISSIMAGE, swissBUILDINGS3D, swisstopo | relief, trees, colour of the ground, houses, rails and motorway of Quarry Valley; relief, trees and colour of the ground of Alpine Ride; relief, trees, colour of the ground and houses of Stadium; relief and woods of Winter Mood | [open government data, free use with credit](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | ©swisstopo |
 | LiDAR HD (terrain and surface models), IGN | relief and trees of Étretat; relief, tower, roofs and trees of Paris; relief, roofs and trees of San Carlo; relief of Forges | [Licence Ouverte / Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | IGN – LiDAR HD |
+| National height model (terrain and surface, 1 m), Kartverket (Norway) | relief, shore and trees of Stormfjord; the colours of its ground are worked out from the shape of the land | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | © Kartverket |
 | BD TOPO, IGN | houses and waters of Paris; houses, streets, bridges and rails of San Carlo | Licence Ouverte / Etalab 2.0 | IGN – BD TOPO |
 | BD ORTHO, IGN | colour of the ground of San Carlo and Forges | Licence Ouverte / Etalab 2.0 | IGN – BD ORTHO |
 | DGM1, bDOM, laser points, LoD2 and DOP20, Landesvermessung und Geobasisinformation Brandenburg | relief, buildings, trees and ground cover of Rüdersdorf and OderTwins | [Data licence Germany – attribution – version 2.0](https://www.govdata.de/dl-de/by-2-0) | © GeoBasis-DE / LGB, dl-de/by-2-0, data changed |
@@ -829,8 +867,8 @@ credits below their earlier names; typed in, every name of a map finds it.
 | OpenStreetMap | roads, rails, houses, water, woods, paths, sites | [ODbL 1.0](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors |
 
 The `.json` files in `data/places/` are databases derived from OpenStreetMap
-and are available under the ODbL 1.0 as well, except `SantaMonica.json` and `PalosVerdes.json`, which have
-nothing from OpenStreetMap in them: they and the other files of these two maps were made from public domain
+and are available under the ODbL 1.0 as well, except `Fjordland.json` (trees only, from the data of Kartverket, CC BY 4.0) and `SantaMonica.json` and `PalosVerdes.json`, which have
+nothing from OpenStreetMap in them: the latter two and the other files of these two maps were made from public domain
 data only. The tree list inside
 `Etretat.json` comes from LiDAR HD, those in `RudersdorfWorks.json` and
 `OderPowerhouse.json` and most houses in the latter from the data of the LGB,

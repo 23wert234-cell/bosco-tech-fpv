@@ -4,7 +4,7 @@ How remade maps are drawn: scanned materials, light worked out from the real
 shapes, things built in detail. Gravel Canyon (`QuarryWorks`), Summit Lake
 (`AlpineTarn`), Stadium (`ValleyStadium`), Harbor Town (`CoveTown`), Sunken Sands
 (`WadiTemple`), Frozen Dam (`FrostDam`), Rust Works (`OldForge`), Silo Valley (`DryKiln`), Ghost Hotel (`RidgeShell`), IronMine (`RedLode`),
-Lantern Lake (`KarstTown`), Dust Creek (`PrairieRanch`) and Drydock Bay (`DryDock`) are made this way; what they show and where that comes from is in
+Lantern Lake (`KarstTown`), Dust Creek (`PrairieRanch`), Drydock Bay (`DryDock`) and Stormfjord (`Fjordland`) are made this way; what they show and where that comes from is in
 [PLACES.md](PLACES.md).
 
 - `src/look.rs`, `src/look/fs.glsl`: drawing. The colour of the ground comes
