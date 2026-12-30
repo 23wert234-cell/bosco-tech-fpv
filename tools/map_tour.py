@@ -17,7 +17,7 @@ size. --short leaves out most of it, for a graphics card made of software.
 """
 import argparse, json, os, random, re, subprocess, sys, tempfile, time
 
-# RT LIGHTING, foliage, grass, view distance
+# LIGHTING, trees, grass, view distance
 SETS = {'low': (1, 1, 1, 1), 'medium': (2, 2, 2, 1), 'high': (3, 3, 3, 2), 'ultra': (4, 3, 4, 3), 'thin': (2, 0, 0, 0), 'off': (0, 2, 2, 1)}
 FAR = 40        # a dot counts as different from here on, of 255
 SHARE = 0.06    # so many different dots are a different picture (clouds make up to 0.04)

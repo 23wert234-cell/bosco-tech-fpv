@@ -1,6 +1,6 @@
 # UI SIZE and OSD SIZE
 
-OPTIONS > UI SIZE leads to both (they are rows of HUD SETTINGS). Ctrl with + and - goes a step
+Both are in OPTIONS > SCREEN & TEXT. Ctrl with + and - goes a step
 up or down from anywhere, Ctrl+0 back to AUTO; in a browser these keys zoom the page and the
 game goes with it. `src/scale.rs` works it out, macroquad (`set_screen_scale`) applies it: one
 factor for the size of the screen, the mouse and all flat drawing. Letters are made at
