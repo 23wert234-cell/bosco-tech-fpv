@@ -277,6 +277,7 @@ Path | Status | Evidence and use
 `assets/previews/PalosVerdes.jpg` | own render of map from public domain survey data | maps.rs; tools/render_maps.sh
 `assets/previews/ParisSeine.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
 `assets/previews/Petra.jpg` | own render; underlying rights depend on map | maps.rs; tools/render_maps.sh
+`assets/previews/DryDock.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
 `assets/previews/PrairieRanch.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh
 `assets/previews/QuarryWorks.jpg` | own render; underlying rights: swisstopo open data | maps.rs; tools/render_maps.sh
 `assets/previews/RedLode.jpg` | own render; underlying rights: USGS, public domain | maps.rs; tools/render_maps.sh

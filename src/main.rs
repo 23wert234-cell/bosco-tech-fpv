@@ -8933,6 +8933,24 @@ fn draw_bird(b: &Bird, t: f32, k: f32) {
     unsafe { get_internal_gl() }.quad_gl.pop_model_matrix();
 }
 
+/// Floor below the posts of the gates. It takes a ray through all that is
+/// built, so an answer stays for half a second (blocks can be blown away).
+#[derive(Default)]
+struct LegFloor(std::collections::HashMap<[u32; 3], (f32, u64)>);
+
+impl LegFloor {
+    fn at(&mut self, p: Vec3, frame: u64, floor: impl Fn(Vec3) -> f32) -> f32 {
+        if self.0.len() > 256 {
+            self.0.clear();
+        }
+        let e = self.0.entry(p.to_array().map(f32::to_bits)).or_insert_with(|| (floor(p), frame));
+        if frame.wrapping_sub(e.1) >= 30 {
+            *e = (floor(p), frame);
+        }
+        e.0
+    }
+}
+
 /// how close a gate has to be before its ground chevrons show (issue #78)
 const CHEVRON_RANGE: f32 = 150.0;
 
@@ -14235,6 +14253,7 @@ async fn main() {
     }
     let has = |k| std::env::var_os(k).is_some();
     let (ft_hook, stats_hook, top_hook) = (has("TRYP_FT"), has("TRYP_STATS"), has("TRYP_TOP"));
+    let mut leg_floor = LegFloor::default();
     let photo_snap_at: Option<u32> = std::env::var("TRYP_PHOTO_SNAP").ok().and_then(|v| v.parse().ok());
     #[cfg(not(target_arch = "wasm32"))]
     let mut map_pic = std::env::var("TRYP_MAP_PIC").ok();
@@ -18784,7 +18803,11 @@ async fn main() {
             // on the ground instead of leaving it hanging in the air
             for s in [-1.0f32, 1.0f32] {
                 let p = g.c + side * (s * hw);
-                let gy = if places::active() { terrain.floor(p) } else { terrain.height(p.x, p.z) };
+                // (a leg is at most 14 m long there; asking for the floor is dear)
+                if places::active() && !frustum.sees(p - Vec3::Y * 7.0, 7.3) {
+                    continue;
+                }
+                let gy = if places::active() { leg_floor.at(p, frame as u64, |p| terrain.floor(p)) } else { terrain.height(p.x, p.z) };
                 let leg = p.y - gy;
                 // high above a gorge or the sea a gate hangs free
                 let hung = places::active() && leg > 14.0;
@@ -23527,6 +23550,15 @@ mod start_gate181_tests {
     }
 
     #[test]
+    fn floor_below_a_post_is_asked_for_again_in_time() {
+        let mut l = LegFloor::default();
+        let p = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(l.at(p, 0, |_| 1.0), 1.0);
+        assert_eq!(l.at(p, 29, |_| 0.0), 1.0);
+        assert_eq!(l.at(p, 30, |_| 0.0), 0.0);
+    }
+
+    #[test]
     fn water_slabs_splash_and_drag_but_are_not_solid() {
         let lake: Landmark = (Vec3::new(0.0, -1.0, 0.0), Vec3::new(40.0, 1.5, 60.0), Color::new(0.18, 0.38, 0.50, 1.0));
         let ice: Landmark = (Vec3::new(100.0, -1.0, 0.0), Vec3::new(40.0, 1.0, 40.0), Color::new(0.88, 0.92, 0.97, 1.0));
@@ -24352,7 +24384,7 @@ mod all_worlds_identity_tests {
         }
         // (one less with every map that is made anew)
         assert_eq!(real_count, 0);
-        assert_eq!(real_ue5_gate_courses, 1);
+        assert_eq!(real_ue5_gate_courses, 0);
     }
 
     #[test]

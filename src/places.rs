@@ -4543,6 +4543,11 @@ mod tests {
                 (y - z).abs() > 0.42 * loose * a.distance(b)
                     || (p.height(a.x + 1.5, a.y) - p.height(a.x - 1.5, a.y)).hypot(p.height(a.x, a.y + 1.5) - p.height(a.x, a.y - 1.5)) > 1.3 * loose
                     || p.blocks(q + Vec3::Y * 6.0, q + Vec3::Y * 1.9, 1.8, 0.0)
+                    // (boulders between those points)
+                    || WORLDS[p.kind] == DOCK && (0..40).any(|i| {
+                        let m = a.lerp(b, (i / 4) as f32 * 0.1);
+                        p.is_solid(Vec3::new(m.x, p.height(m.x, m.y) + 0.8 + 0.3 * (i % 4) as f32, m.y))
+                    })
                     || p.streams(q + Vec3::Y * 0.1)
                     || (p.floor(q + Vec3::Y * 1.5) - y).abs() > 0.3
                     || (p.kind == 1 && y < 3.0)
@@ -4565,7 +4570,7 @@ mod tests {
                 out += "    &[],\n";
                 return;
             }
-            let (pad, mut seed, mut done) = (active_pad().0, 7i32, Vec::<(Vec2, f32)>::new());
+            let (pad, mut seed, mut done) = (active_pad().0, if w == DOCK { 1_000_007 } else { 7i32 }, Vec::<(Vec2, f32)>::new());
             let mut rnd = || {
                 seed += 1;
                 hash3(seed, 5, 9)
@@ -4607,7 +4612,7 @@ mod tests {
             for _ in 0..600 {
                 step_kamikaze_targets(&mut l, &terr, 0.1);
                 for t in &l {
-                    assert!(!solid::is_solid(t.pos + Vec3::Y) && !wet(t.pos), "{w}: {:?} at {:.0}", t.kind, t.pos);
+                    assert!(!solid::is_solid(t.pos + Vec3::Y) && !wet(t.pos), "{w}: {:?} at {:.2}, height {} under {} solid {} grid {} round {} {}", t.kind, t.pos, p.height(t.pos.x, t.pos.z), terr.under(t.pos + Vec3::Y * 0.5), solid::is_solid(t.pos + Vec3::Y), p.grid(t.pos.x, t.pos.z), t.center, t.rx);
                     assert!((t.pos.y - terr.under(t.pos + Vec3::Y * 0.5)).abs() < 2.5, "{w}: {:?} hangs at {:.2}, height {} floor {} solid {} rock {}", t.kind, t.pos, p.height(t.pos.x, t.pos.z), p.floor(t.pos), p.is_solid(t.pos + Vec3::Y * 0.5), p.is_rock(t.pos.x, t.pos.z));
                 }
             }
