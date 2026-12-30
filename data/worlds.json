@@ -601,14 +601,45 @@
  },
  {
   "world": "Fjordland",
-  "races": [],
-  "challenges": [],
+  "races": [
+   "HarbourLap",
+   "Stormfjord",
+   "ChurchBells",
+   "WallOfWater"
+  ],
+  "challenges": [
+   "ThroughTheArch",
+   "HallOfNets",
+   "KeepersRound",
+   "UnderTheRopes",
+   "StockfishRow",
+   "DownTheBrook",
+   "ShelfRoad",
+   "BoathouseBay",
+   "SkerrySlalom",
+   "PenPatrol",
+   "HeadlandFalls",
+   "PaintedRow"
+  ],
   "spots": [
    "Spot_FJ_Cliffside",
    "Spot_FJ_Boathouse",
    "Spot_FJ_Village"
   ],
-  "challenge_targets": {}
+  "challenge_targets": {
+   "ThroughTheArch": 43.5,
+   "HallOfNets": 54.5,
+   "KeepersRound": 57.0,
+   "UnderTheRopes": 43.0,
+   "StockfishRow": 48.5,
+   "DownTheBrook": 65.5,
+   "ShelfRoad": 50.0,
+   "BoathouseBay": 56.5,
+   "SkerrySlalom": 60.5,
+   "PenPatrol": 69.0,
+   "HeadlandFalls": 82.0,
+   "PaintedRow": 54.5
+  }
  },
  {
   "world": "BlockWorld",

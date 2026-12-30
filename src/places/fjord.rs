@@ -55,6 +55,11 @@ const RACKS: [(f32, f32, f32, f32, f32); 4] = [(-123.0, 104.0, 0.0, 17.0, 0.95),
 /// The brook behind the church, from its fall to the sea.
 const BROOK: [(f32, f32); 10] = [(-50.0, 205.0), (-52.5, 196.0), (-58.0, 186.0), (-66.0, 177.0), (-64.0, 165.0), (-60.5, 153.0), (-60.0, 140.0), (-60.0, 128.0), (-56.0, 117.0), (-53.0, 108.5)];
 
+/// High falls: from where, how wide above and below. The water finds its way down.
+const FALLS: [(f32, f32, f32, f32); 4] = [(-120.0, -420.0, 5.0, 13.0), (130.0, -340.0, 3.0, 7.0), (370.0, -340.0, 3.0, 7.0), (250.0, 110.0, 2.6, 6.0)];
+/// The same as lines, every few metres (`print_falls`): the rock is wet there.
+const WET: [&[(f32, f32)]; 4] = include!("fjord_falls.in");
+
 fn pts(l: &[(f32, f32)]) -> Vec<Vec2> {
     l.iter().map(|p| vec2(p.0, p.1)).collect()
 }
@@ -95,6 +100,18 @@ fn own(p: Vec2) -> Option<Own> {
         let c = [0, 1, 2].map(|i| mix([112.0, 109.0, 102.0][i] * v, [78.0, 82.0, 52.0][i], moss));
         return Some(Own { kind: ASPHALT, share: smooth(0.8, -0.6, d), col: c, much: 0.92 * smooth(0.8, 0.1, d), short: true });
     }
+    // streaks of black rock beside the high falls
+    let d = WET.iter().zip(FALLS).filter(|(l, _)| l.iter().any(|q| (q.0 - p.x).abs() < 24.0 && (q.1 - p.y).abs() < 24.0)).map(|(l, f)| off_line(&pts(l), p) - f.3 * 0.5).fold(f32::MAX, f32::min);
+    let d = d + 1.6 * n(6.0, 37.0) + 0.7 * n(1.9, 38.0);
+    if d < 5.0 {
+        return Some(Own { kind: CLIFF, share: 1.0, col: [40.0, 43.0, 42.0], much: 0.85 * smooth(5.0, 0.5, d), short: d < 1.0 });
+    }
+    // turf where people go about between the racks
+    let d = ((p.x + 105.0).abs() - 25.0).max((p.y - 109.0).abs() - 10.0) + 2.2 * n(4.5, 39.0) + 0.8 * n(1.4, 40.0);
+    if d < 0.0 && n(3.1, 43.0) > -0.35 {
+        let t = 0.5 + 0.5 * n(2.3, 44.0);
+        return Some(Own { kind: GRASS, share: 0.55 + 0.35 * t, col: [mix(84.0, 70.0, t), mix(86.0, 88.0, t), mix(58.0, 52.0, t)], much: 0.85 * smooth(0.0, -1.5, d), short: false });
+    }
     let d = brook(p) + 0.5 * n(1.3, 36.0);
     if d < 1.7 {
         return Some(Own { kind: CLIFF, share: 1.0, col: [66.0, 65.0, 60.0], much: 0.8 * smooth(1.7, 0.7, d), short: d < 1.2 });
@@ -134,7 +151,7 @@ fn spec() -> Spec {
         treads: 0.0,
         pools: vec![[-78.0, 104.0, 1.8, 0.9, 0.5]],
         rubble: vec![],
-        clear: vec![[PAD.0, PAD.1, 14.0], [CHURCH.0, CHURCH.1, 19.0], [30.0, -8.0, 45.0], [-15.0, 122.0, 9.0], [8.0, 180.0, 13.0]],
+        clear: WET.iter().zip(FALLS).flat_map(|(l, f)| l.iter().map(move |p| [p.0, p.1, f.3 * 0.5 + 3.0])).chain([[PAD.0, PAD.1, 14.0], [CHURCH.0, CHURCH.1, 19.0], [30.0, -8.0, 45.0], [-15.0, 122.0, 9.0], [8.0, 180.0, 13.0]]).collect(),
         stones: (0.05, [0.44, 0.43, 0.41]),
         kind: soil,
         own,
@@ -354,13 +371,13 @@ fn waters(k: &mut Kit, g: &Ground) {
     let up = |x: f32, z: f32| g.at(x, z).max(-0.1);
     k.thing("brook", Kind::Grows, &[]);
     k.place(Vec3::ZERO, 0.0);
-    f::falls(k, &resample(&pts(&BROOK), 1.0), &|t| 2.6 - 0.8 * smooth(0.0, 0.25, t), &up);
+    f::falls(k, &resample(&pts(&BROOK), 1.0), &|t| 2.6 - 0.8 * smooth(0.0, 0.25, t), 0.0, &up);
     // over the great wall, the headland, and from the shelf in the west
-    for (i, (x, z, w0, w1)) in [(-141.0f32, -505.0f32, 3.0f32, 7.5f32), (372.0, -500.0, 3.0, 7.0), (105.0, -470.0, 1.6, 4.0), (-330.0, -420.0, 1.6, 4.0), (262.0, 250.0, 1.6, 4.0)].into_iter().enumerate() {
+    for (i, (x, z, w0, w1)) in FALLS.into_iter().enumerate() {
         k.thing(format!("fall {i}"), Kind::Grows, &[]);
         k.place(Vec3::ZERO, 0.0);
-        let l = descent(g, vec2(x, z), HALF - 4.0);
-        f::falls(k, &l, &|t| 2.0 * mix(w0, w1, t), &up);
+        let l = resample(&descent(g, vec2(x, z), HALF - 4.0), 0.75);
+        f::falls(k, &l, &|t| mix(w0, w1, t), 1.3, &up);
     }
 }
 
@@ -369,7 +386,7 @@ fn small(k: &mut Kit, g: &Ground) {
     let on = |x: f32, z: f32| {
         DECKS.iter().enumerate().filter(|(_, d)| { let (s, c) = d.3.sin_cos(); let (u, w) = (x - d.1, z - d.2); let (u, w) = (u * c - w * s, u * s + w * c); u > 0.0 && u < d.4 && w.abs() < d.5 * 0.5 }).map(|(i, _)| DECK - 0.018 * (i % 4) as f32 - 0.012).fold(if yard(vec2(x, z)) < -1.0 { DECK + 0.035 } else { g.at(x, z) }, f32::max)
     };
-    for (i, (x, z, yaw)) in [(-53.6, 95.5, -FRAC_PI_2), (-41.0, 95.5, -FRAC_PI_2), (-19.0, 95.5, -FRAC_PI_2), (-7.5, 95.5, -FRAC_PI_2), (18.0, 95.5, -FRAC_PI_2), (32.5, 95.5, -FRAC_PI_2), (-31.1, 70.0, 0.0), (-39.6, 61.6, 0.0), (-20.4, 61.6, PI), (7.0, 68.0, 0.0), (-73.0, 103.0, 0.6), (-13.8, 113.5, PI), (-36.8, 161.8, -0.4), (18.0, 158.6, FRAC_PI_2), (45.0, -2.0, 2.0)].into_iter().enumerate() {
+    for (i, (x, z, yaw)) in [(-53.6, 95.5, -FRAC_PI_2), (-41.0, 95.5, -FRAC_PI_2), (-19.0, 95.5, -FRAC_PI_2), (-7.5, 95.5, -FRAC_PI_2), (18.0, 95.5, -FRAC_PI_2), (32.5, 95.5, -FRAC_PI_2), (-31.1, 70.0, 0.0), (-39.6, 61.6, 0.0), (-20.4, 61.6, PI), (7.0, 68.0, 0.0), (-73.0, 103.0, 0.6), (-13.8, 113.5, PI), (-36.8, 161.8, -0.4), (18.0, 158.6, FRAC_PI_2), (45.0, -2.0, 2.0), (35.2, 94.0, -FRAC_PI_2), (59.0, 95.2, FRAC_PI_2), (59.0, 101.2, FRAC_PI_2), (116.5, 66.5, 2.6)].into_iter().enumerate() {
         k.thing(format!("lamp {i}"), if on(x, z) > g.at(x, z) + 0.05 { Kind::Held } else { Kind::Stands }, &["quay", "boulder", "slabs"]);
         k.place(v3(x, on(x, z), z), yaw + PI * (yaw == -FRAC_PI_2) as u8 as f32 * 0.0);
         f::quay_lamp(k, 3.5);
@@ -387,7 +404,8 @@ fn stones(k: &mut Kit, g: &Ground, s: &Spec) {
     boulders(k, g, s, 26, (-15.0, 116.0, 48.0), (0.35, 1.3), grey, 1);
     boulders(k, g, s, 22, (-110.0, 112.0, 40.0), (0.4, 1.6), grey, 2);
     boulders(k, g, s, 14, (30.0, -8.0, 34.0), (0.35, 1.2), grey, 3);
-    boulders(k, g, s, 40, (-10.0, 160.0, 95.0), (0.5, 2.4), grey, 4);
+    boulders(k, g, s, 80, (24.0, 170.0, 68.0), (0.5, 2.8), grey, 4);
+    boulders(k, g, s, 34, (-190.0, 128.0, 38.0), (0.4, 2.4), grey, 6);
     boulders(k, g, s, 30, (120.0, 100.0, 60.0), (0.5, 2.2), grey, 5);
 }
 
@@ -395,6 +413,75 @@ fn stones(k: &mut Kit, g: &Ground, s: &Spec) {
 #[ignore]
 fn bake_fjord() {
     crate::look::shade::bake(&make().1, &std::env::var("LIGHT").expect("LIGHT: where to write"));
+}
+
+/// Where the courses go (route.rs finds the way between these places).
+#[cfg(test)]
+pub fn routes(g: &dyn Fn(f32, f32) -> f32) -> (Vec<super::route::Route>, f32, Option<f32>, &'static str) {
+    let m = |x: f32, z: f32, h: f32| v3(x, g(x, z).max(0.0) + h, z);
+    let a = |x: f32, z: f32, y: f32| v3(x, y, z);
+    let run = |l: &[&[Vec3]]| std::iter::once(a(PAD.0 + 0.5, PAD.1 - 6.0, 5.6)).chain(l.iter().flat_map(|l| l.iter().copied())).collect::<Vec<_>>();
+    let back = |l: &[Vec3]| l.iter().rev().copied().collect::<Vec<_>>();
+    let jetty = [a(-47.0, 66.0, 4.0), a(-30.0, 50.0, 3.6)];
+    // from the harbour out, from the sea to the village, from the quay to the arch
+    let bridge = [a(66.0, 41.0, 3.4), a(80.0, 28.5, 3.2), a(94.0, 16.0, 3.6)];
+    let arch = [a(102.0, 52.0, 5.2), a(91.5, 63.5, 4.6), a(81.0, 75.0, 5.0)];
+    let hall = [a(66.0, HALL.1, 5.2), a(59.5, HALL.1, 4.6), a(36.5, HALL.1, 4.6), a(30.0, 97.6, 5.0)];
+    let quay = [a(9.0, 97.8, 5.6), a(-20.0, 97.8, 5.6), a(-46.0, 97.6, 5.6)];
+    let light = [m(3.0, -30.0, 5.0), a(20.0, -45.0, 6.0), a(50.0, -40.0, 6.0), m(52.0, 10.0, 6.0)];
+    let racks = [m(-127.0, 109.0, 3.2), m(-105.0, 108.9, 3.2), m(-84.0, 109.6, 3.6)];
+    let church = [m(-15.0, 163.0, 5.0), m(-14.0, 185.0, 5.0), m(-34.0, 194.0, 11.0), m(-53.0, 186.0, 7.0), m(-53.0, 165.0, 5.0)];
+    let brook = [m(-52.0, 190.0, 9.0), m(-62.0, 180.0, 5.0), m(-64.0, 165.0, 6.0), m(-60.5, 150.0, 5.0), m(-60.0, 133.0, 5.0), m(-57.0, 118.0, 5.0)];
+    let shelf = [m(-110.0, 137.0, 4.0), m(-78.0, 150.0, 4.6), m(-47.0, 157.0, 5.0), m(-12.0, 156.0, 4.6), m(14.0, 158.0, 4.6), m(40.0, 163.0, 8.0)];
+    let pens = [a(-150.0, 14.0, 4.0), a(-178.0, 20.0, 4.0), a(-207.0, 18.0, 4.0), a(-205.0, 52.0, 4.0), a(-172.0, 48.0, 4.0)];
+    let home = [a(-60.0, 70.0, 5.0)];
+    let list: Vec<(&str, Vec<Vec3>)> = vec![
+        ("HarbourLap", run(&[&jetty, &[a(8.0, 50.0, 3.6)], &bridge, &[a(112.0, 28.0, 5.0)], &arch, &hall, &quay])),
+        ("Stormfjord", run(&[&[a(-92.0, 62.0, 4.0), a(-140.0, 46.0, 4.0), a(-178.0, 20.0, 4.0), a(-150.0, -16.0, 5.0), a(-60.0, -40.0, 4.6)], &light[..3], &back(&bridge)[..], &[a(36.0, 62.0, 4.0), a(-8.0, 56.0, 4.0)], &home])),
+        ("ChurchBells", run(&[&[a(-92.0, 80.0, 5.0), m(-82.0, 118.0, 5.0)], &shelf[1..2], &back(&church)[..], &shelf[4..], &[m(66.0, 150.0, 6.0), a(74.0, 104.0, 7.0)], &hall, &quay])),
+        ("WallOfWater", run(&[&[a(-72.0, 20.0, 5.0), a(-86.0, -60.0, 5.0), a(-98.0, -150.0, 5.0), a(-134.0, -240.0, 8.0), a(-108.0, -274.0, 13.0), a(-66.0, -250.0, 9.0), a(0.0, -190.0, 5.0), a(26.0, -110.0, 5.0)], &light[1..2], &light[..1], &[a(-24.0, 6.0, 4.4), a(-58.0, 46.0, 4.6)], &home])),
+        ("ThroughTheArch", run(&[&jetty[1..], &[a(20.0, 66.0, 4.0), a(62.0, 84.0, 5.0)], &back(&arch)[..], &[a(118.0, 34.0, 5.0)]])),
+        ("HallOfNets", run(&[&[a(-46.0, 86.0, 4.6), a(-8.0, 62.0, 4.4), a(30.0, 84.0, 4.6), a(28.0, 97.6, 5.0)], &back(&hall)[1..], &[a(74.0, 84.0, 5.0), a(52.0, 70.0, 4.0), a(24.0, 76.0, 4.0)]])),
+        ("KeepersRound", run(&[&[a(-40.0, 40.0, 4.0), a(-12.0, 8.0, 4.4)], &light, &[a(30.0, 34.0, 5.0)]])),
+        ("UnderTheRopes", run(&[&jetty[1..], &[a(22.0, 56.0, 3.8)], &bridge, &[a(84.0, -2.0, 4.0), a(62.0, 6.0, 3.6), a(58.0, 24.0, 4.0)]])),
+        ("StockfishRow", run(&[&[a(-82.0, 78.0, 4.6), a(-118.0, 82.0, 4.6), a(-138.0, 92.0, 4.4)], &racks, &home])),
+        ("DownTheBrook", run(&[&[a(-92.0, 84.0, 6.0), m(-82.0, 130.0, 8.0), m(-48.0, 157.0, 8.0), m(-43.0, 182.0, 8.0)], &brook, &[a(-50.0, 86.0, 5.0)]])),
+        ("ShelfRoad", run(&[&[a(-96.0, 86.0, 5.0), m(-112.0, 124.0, 10.0)], &shelf])),
+        ("BoathouseBay", run(&[&[a(-96.0, 74.0, 4.0), a(-126.0, 78.0, 3.6), a(-147.0, 94.0, 3.6), a(-172.0, 86.0, 3.6), a(-160.0, 62.0, 3.6), a(-124.0, 56.0, 3.6), a(-86.0, 62.0, 4.0)]])),
+        ("SkerrySlalom", run(&[&[a(-78.0, 50.0, 3.6), a(-94.0, 32.0, 3.6), a(-120.0, 10.0, 4.0), a(-84.0, -8.0, 3.6), a(-48.0, -14.0, 3.6), a(-28.0, -8.0, 3.6), a(-10.0, -40.0, 3.6), a(24.0, -48.0, 4.0)]])),
+        ("PenPatrol", run(&[&[a(-100.0, 52.0, 4.0)], &pens, &[a(-130.0, 62.0, 4.0)]])),
+        ("HeadlandFalls", run(&[&[a(-30.0, 52.0, 4.0), a(36.0, 58.0, 4.0)], &bridge, &[a(130.0, 20.0, 5.0), a(178.0, 28.0, 5.0), a(214.0, 58.0, 9.0), a(222.0, 40.0, 8.0), a(180.0, 8.0, 5.0)]])),
+        ("PaintedRow", run(&[&[a(-50.0, 86.0, 5.0)], &back(&quay)[..], &[a(32.0, 98.0, 5.8), a(32.2, 111.0, 6.4), m(26.0, 120.0, 6.5), m(6.0, 125.0, 6.5), m(-22.0, 124.0, 6.0), m(-48.0, 124.0, 5.0)]])),
+    ];
+    (list, 13.0, Some(0.0), "src/places/fjord_courses.in")
+}
+
+#[cfg(test)]
+pub fn probes() -> (Vec<(Vec3, Vec3)>, Vec<Vec3>) {
+    let open = vec![
+        // through the arch, through the fish hall, below and above the hanging bridge,
+        // along the racks, past the cabins, into a shed for boats
+        (v3(103.0, 5.0, 50.5), v3(80.0, 5.0, 76.5)),
+        (v3(32.0, 4.8, HALL.1), v3(66.0, 4.8, HALL.1)),
+        (v3(68.0, 3.2, 39.0), v3(92.0, 3.2, 18.0)),
+        (v3(-127.0, 9.0, 109.0), v3(-84.0, 9.0, 109.4)),
+        (v3(26.0, 5.4, 97.6), v3(-50.0, 5.4, 97.6)),
+        (v3(SHEDS[1].0, 2.9, 98.0), v3(SHEDS[1].0, 2.9, SHEDS[1].1)),
+    ];
+    // rock of the arch, the pier of the bridge, below the church
+    (open, vec![v3(91.5, 13.0, 63.5), v3(49.0, 7.0, -7.0), v3(CHURCH.0, 10.0, CHURCH.1)])
+}
+
+/// The ways of the high falls, for `FALLS`.
+#[test]
+#[ignore]
+fn print_falls() {
+    let mut d = data(NAME);
+    let g = ground(&mut d, &mut spec());
+    for (x, z, ..) in FALLS {
+        let l = descent(&g, vec2(x, z), HALF - 4.0);
+        println!("FALL &{:?},", l.iter().enumerate().filter(|(i, _)| i % 4 == 0 || i + 1 == l.len()).map(|(_, p)| (p.x.round(), p.y.round())).collect::<Vec<_>>());
+    }
 }
 
 /// Nothing clips, floats or flickers.

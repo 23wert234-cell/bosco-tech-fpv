@@ -223,12 +223,6 @@ pub const KARSTS: Style = Style {
     plants: "plants_alp",
     swap: &[
         STUCCO,
-        // boards rain keeps clean of dust
-        (Mat::Wood, ("SOLID;MOSS;WEAR 0.0", "wood_c", "wood_n", [0.52, 0.588, 0.6, 0.66, 0.12, 1.6, 0.4, 0.0])),
-        (Mat::Plank, ("SOLID;TURN;MOSS;WEAR 0.0", "wood_c", "wood_n", [0.52, 0.588, 0.4, 0.70, 0.12, 1.6, 0.4, 0.0])),
-        (Mat::Stone, ("SOLID;VARY;MOSS;WEAR 1.0", "blocks_c", "blocks_n", [0.30, 0.587, 0.6, 0.72, 0.10, 0.9, 0.4, 0.8])),
-        // wet concrete, moss in its corners
-        (Mat::Concrete, ("SOLID;MOSS;WEAR 1.6", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 0.10, 1.0, 0.6, 1.5])),
         (Mat::Shingle, ("SOLID;MOSS;WEAR 11.0", "slate_c", "tiles_n", [0.40, 0.50, 0.0, 1.0, 0.0, 1.8, 0.4, 0.8])),
         (Mat::Stone, ("SOLID;VARY;WEAR 1.0", "blocks_c", "blocks_n", [0.42, 0.587, 0.6, 0.72, 0.35, 1.6, 0.4, 1.0])),
         // cloth
@@ -269,6 +263,12 @@ pub const FJORDS: Style = Style {
     misty: true,
     plants: "plants_alp",
     swap: &[
+        // boards rain keeps clean of dust
+        (Mat::Wood, ("SOLID;MOSS;WEAR 0.0", "wood_c", "wood_n", [0.52, 0.588, 0.6, 0.66, 0.12, 1.6, 0.4, 0.0])),
+        (Mat::Plank, ("SOLID;TURN;MOSS;WEAR 0.0", "wood_c", "wood_n", [0.52, 0.588, 0.4, 0.70, 0.12, 1.6, 0.4, 0.0])),
+        (Mat::Stone, ("SOLID;VARY;MOSS;WEAR 1.0", "blocks_c", "blocks_n", [0.30, 0.587, 0.6, 0.72, 0.10, 0.9, 0.4, 0.8])),
+        // wet concrete, moss in its corners
+        (Mat::Concrete, ("SOLID;MOSS;WEAR 1.6", "concrete_c", "concrete_n", [0.33, 0.60, 0.8, 0.86, 0.10, 1.0, 0.6, 1.5])),
         (Mat::Shingle, ("SOLID;MOSS;WEAR 11.0", "slate_c", "tiles_n", [0.40, 0.50, 0.0, 1.0, 0.0, 1.8, 0.4, 0.8])),
         (Mat::Sheet, ("SOLID;RUSTY;WEAR 2.0", "sheet_c", "sheet_n", [0.42, 0.667, 0.7, 0.355, 0.12, 1.0, 0.4, 0.45])),
         (Mat::Metal, ("SOLID;METAL;VARY", "metal_c", "metal_n", [0.7, 0.37, 0.0, 1.0, 0.25, 0.8, 1.2, 0.0])),
@@ -1017,6 +1017,7 @@ fn stock(s: &Scene, low: bool) -> Vec<[(Vec<Vertex>, Vec<u16>); 2]> {
     (0..TREES + BUSHES + firs).map(|i| {
         let mut k = Kit::new();
         k.sheet = s.kit.sheet;
+        k.leafy = s.style.rocky;
         match kind_of(i) {
             2 => parts::fir(&mut k, Vec3::ZERO, TALL[2], -7000 - i as i32 * 13, true),
             n => parts::tree(&mut k, Vec3::ZERO, TALL[n], 7000 + i as i32 * 13, true),

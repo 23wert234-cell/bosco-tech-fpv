@@ -138,6 +138,8 @@ pub struct Kit {
     pub foot: f32,
     /// which sheet of plants is used: 0 leaf trees, 1 firs, too
     pub sheet: u8,
+    /// close trees have more and smaller twigs
+    pub leafy: bool,
     /// where lanterns hang (`Style::lamps`), and how bright
     pub lamps: Vec<(Vec3, f32)>,
 }
@@ -150,7 +152,7 @@ pub fn v3(x: f32, y: f32, z: f32) -> Vec3 {
 
 impl Kit {
     pub fn new() -> Kit {
-        Kit { v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, pass: 0, sharp: false, grain: 2.6, woods: Vec::new(), foot: 0.0, sheet: 0, lamps: Vec::new() }
+        Kit { leafy: false, v: Vec::new(), t: Vec::new(), things: Vec::new(), reach: REACH.to_vec(), at: Affine3A::IDENTITY, mat: Mat::Concrete, col: [0.6; 3], wear: 0.3, lod: 0, solid: true, plain: false, pass: 0, sharp: false, grain: 2.6, woods: Vec::new(), foot: 0.0, sheet: 0, lamps: Vec::new() }
     }
 
     /// Puts what `f` builds for each of `jobs` behind this kit. `room` is about

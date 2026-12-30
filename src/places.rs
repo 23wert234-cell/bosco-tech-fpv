@@ -2520,6 +2520,7 @@ pub fn routes(world: &str, g: &dyn Fn(f32, f32) -> f32) -> Option<(Vec<route::Ro
         LODE => Some(lode::routes(g)),
         KARST => Some(karst::routes(g)),
         RANCH => Some(ranch::routes(g)),
+        FJORD => Some(fjord::routes(g)),
         _ => None,
     }
 }
@@ -4509,6 +4510,7 @@ mod tests {
                 LODE => lode::probes(),
                 KARST => karst::probes(),
                 RANCH => ranch::probes(),
+                FJORD => fjord::probes(),
                 _ => campus::probes(),
             };
             for (a, b) in open {

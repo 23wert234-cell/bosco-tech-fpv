@@ -100,31 +100,68 @@ pub fn quay(k: &mut Kit, l: f32, w: f32, bed: &dyn Fn(f32, f32) -> f32, seed: i3
 /// Old paving of a quay: long blocks of granite in rows, no two of one size,
 /// sunk under what was put on them, some mended with concrete.
 pub fn paving(k: &mut Kit, a: f32, b: f32) {
-    let mut z = -b;
-    let mut row = 0;
-    while z < b - 0.01 {
-        let r = |c: i32| dice(9100 + row, c);
-        let next = if b - z < 1.5 { b } else { z + 0.72 + 0.34 * r(1) };
-        let mut x = -a;
-        let mut i = 0;
+    // moss and earth between the setts; further off it is one floor
+    k.paint(Mat::Gravel, [0.20, 0.22, 0.13]);
+    k.block(v3(-a + 0.05, -0.30, -b + 0.05), v3(a - 0.05, -0.024, b - 0.05), 0.0);
+    k.paint(Mat::Concrete, STONE);
+    k.fine(8, |k| k.block(v3(-a + 0.05, -0.20, -b + 0.05), v3(a - 0.05, -0.010, b - 0.05), 0.0));
+    // kerb
+    k.paint(Mat::Concrete, tone(STONE, 0.86));
+    for s in [-1.0f32, 1.0] {
+        for i in 0..11 {
+            let d = |c: i32| 0.012 * dice(9400 + i * 2 + s as i32, c);
+            let (l, m) = (2.0 * a / 11.0, 2.0 * (b - 0.3) / 11.0);
+            let (x, z) = (-a + l * i as f32, -b + 0.3 + m * i as f32);
+            k.block(v3(x + 0.006, -0.30, (s * b).min(s * (b - 0.3))), v3(x + l - 0.006, -d(1), (s * b).max(s * (b - 0.3))), 0.02);
+            k.block(v3((s * a).min(s * (a - 0.3)), -0.30, z + 0.006), v3((s * a).max(s * (a - 0.3)), -d(2), z + m - 0.006), 0.02);
+        }
+    }
+    let (a, b) = (a - 0.31, b - 0.31);
+    // (one stands on the floor, the setts are for the eye)
+    k.sharp = true;
+    let rows = (2.0 * b / 0.27).round() as i32;
+    let deep = 2.0 * b / rows as f32;
+    k.fine(7, |k| for row in 0..rows {
+        let z = -b + deep * row as f32;
+        let (mut x, mut i) = (-a, 0);
         while x < a - 0.01 {
-            let d = |c: i32| dice(9200 + row * 41 + i, c);
-            let l = if i == 0 { 0.6 + 0.9 * d(1) } else { 1.05 + 1.15 * d(1) };
-            let to = if a - x - l < 0.7 { a } else { x + l };
-            if d(2) < 0.07 {
-                k.paint(Mat::Concrete, tone([0.36, 0.375, 0.37], 0.9 + 0.2 * d(3)));
-            } else {
-                let warm = d(4) - 0.5;
-                k.paint(Mat::Stone, tone([0.325 + 0.03 * warm, 0.355, 0.375 - 0.04 * warm], 0.72 + 0.42 * d(3)));
-            }
-            k.block(v3(x + 0.013, -0.28, z + 0.013), v3(to - 0.013, -0.030 * d(5), next - 0.013), 0.018);
+            let d = |c: i32| dice(9200 + row * 97 + i, c);
+            let l = if i == 0 { 0.16 + 0.24 * d(1) } else { 0.30 + 0.17 * d(1) };
+            let to = if a - x - l < 0.2 { a } else { x + l };
+            let p = vec2((x + to) * 0.5, z);
+            // carts and boots have worn a way from the quay to the shore path
+            let worn = smooth(2.2, 0.4, (p.y - 0.35 * p.x + 1.0).abs() + 0.8 * noise2(p.x / 2.0, p.y / 2.0, 41.0));
+            let grime = 0.5 + 0.5 * noise2(p.x / 2.7, p.y / 2.7, 42.0);
+            let cool = d(4) - 0.5;
+            let t = (0.72 + 0.40 * d(3)) * (0.86 + 0.20 * worn) * (0.82 + 0.26 * grime);
+            k.paint(Mat::Concrete, [(STONE[0] + 0.03 * cool) * t, STONE[1] * t, (STONE[2] - 0.03 * cool) * t]);
+            // (hardly uneven: one walks here)
+            let y = -0.010 * d(5) * (1.0 - 0.6 * worn) - 0.004;
+            k.block(v3(x + 0.010, -0.06, z + 0.010 + 0.006 * d(6)), v3(to - 0.010, y, z + deep - 0.010 - 0.006 * d(7)), 0.0);
             x = to;
             i += 1;
         }
-        z = next;
-        row += 1;
-    }
+    });
+    k.sharp = false;
+    // scales where fish is cleaned, bits of twine
+    k.fine(1, |k| for i in 0..260 {
+        let d = |c: i32| dice(9700 + i, c);
+        let (c, r) = ([(-5.0f32, -4.3f32), (4.8, -4.0), (-6.4, 1.4)][i as usize % 3], 1.7 * d(1));
+        let (s, e) = (TAU * d(2)).sin_cos();
+        let q = v3(c.0 + e * r, 0.0005, c.1 + s * r * 0.8);
+        if i % 9 == 0 {
+            k.paint(Mat::Plaster, [[0.10, 0.24, 0.27], [0.62, 0.27, 0.07]][(d(3) * 1.99) as usize]);
+            k.bar(q, q + v3(0.22 * d(4) - 0.11, 0.0, 0.22 * d(5) - 0.11), 0.008, 0.006);
+        } else {
+            k.paint(Mat::Metal, tone([0.62, 0.64, 0.66], 0.6 + 0.5 * d(3)));
+            k.wear = 0.0;
+            let h = 0.010 + 0.012 * d(4);
+            k.block(q - v3(h, 0.004, h * 0.7), q + v3(h, 0.0015, h * 0.7), 0.0);
+        }
+    });
 }
+/// Granite of the setts.
+const STONE: [f32; 3] = [0.262, 0.296, 0.332];
 
 /// Boards across, worn by feet and weather, some of them mended.
 fn boards(k: &mut Kit, l: f32, w: f32, seed: i32) {
@@ -275,8 +312,8 @@ pub fn fish_hall(k: &mut Kit, seed: i32) {
         if i < 4 {
             k.block(v3(-5.18, 4.98, z + 1.99), v3(5.18, 5.22, z + 2.21), 0.012);
         }
-        if i % 2 == 0 && i < 4 {
-            super::ranch::bulb(k, v3(0.0, 4.98, z + 2.1), 4.0);
+        if i < 4 {
+            super::ranch::bulb(k, v3(0.0, 4.98, z + 2.1), 4.6);
         }
     }
     // the beam for the hoist over the seaward gate
@@ -819,6 +856,16 @@ pub fn hanging(k: &mut Kit, a: Vec3, b: Vec3, low: [f32; 2]) {
             });
         }
         k.sharp = false;
+        // lamps on the ropes, over the water in turns on both sides
+        for i in (2..n - 1).step_by(4) {
+            let s = if i % 8 == 2 { 1.35 } else { -1.35 };
+            k.paint(Mat::Metal, IRON);
+            k.bar(v3(x(i), deck(x(i)) + 1.75, s * 0.80), v3(x(i), deck(x(i)) + 1.75, s), 0.03, 0.03);
+            super::ranch::bulb(k, v3(x(i), deck(x(i)) + 1.75, s), 3.0);
+        }
+        for (x, y) in [(0.0, 0.0), (l, rise)] {
+            super::ranch::bulb(k, v3(x, y + tall - 1.35, 1.0), 3.6);
+        }
     });
 }
 
@@ -874,12 +921,13 @@ pub fn arch(k: &mut Kit, a: Vec3, b: Vec3, high: f32, thick: f32, deep: f32, see
             let n = nr(i, j) * sign;
             let v = noise2(p.x / 3.0 + s, p.z / 3.0 + p.y / 4.0, 27.0) * 0.5 + 0.5;
             let run = noise2((p.x + p.z) / 1.3 + s, p.y / 11.0, 28.0) * 0.5 + 0.5;
-            let base = [0.40, 0.40, 0.385].map(|c| c * (0.72 + 0.45 * v) * (1.0 - 0.42 * smooth(0.5, 0.8, run) * (1.0 - n.y.max(0.0))));
+            let base = [0.285, 0.288, 0.278].map(|c| c * (0.72 + 0.45 * v) * (1.0 - 0.42 * smooth(0.5, 0.8, run) * (1.0 - n.y.max(0.0))));
             let to = |c: [f32; 3], o: [f32; 3], t: f32| [0, 1, 2].map(|q| mix(c[q], o[q], t));
             // moss above, black lichen and weed towards the sea
-            let c = to(base, [0.30, 0.33, 0.18], smooth(0.45, 0.85, n.y + 0.4 * (v - 0.5)) * smooth(3.0, 5.5, p.y));
-            let c = to(c, [0.23, 0.23, 0.22], 0.75 * smooth(3.4, 1.4, p.y + 1.2 * v));
-            let c = to(c, [0.23, 0.19, 0.09], smooth(0.75, 0.35, p.y + 0.4 * v));
+            let c = to(base, [0.225, 0.240, 0.195], 0.6 * smooth(0.45, 0.8, noise2(p.x / 2.1 - s, p.z / 2.1 + p.y / 2.6, 29.0) * 0.5 + 0.5));
+            let c = to(c, [0.21, 0.25, 0.12], smooth(0.45, 0.85, n.y + 0.4 * (v - 0.5)) * smooth(3.0, 5.5, p.y));
+            let c = to(c, [0.070, 0.074, 0.072], 0.92 * smooth(4.4, 2.8, p.y + 1.2 * v));
+            let c = to(c, [0.052, 0.058, 0.026], smooth(1.7, 1.1, p.y + 0.5 * v));
             k.col = c;
             id.push(k.vert(*p, n));
         }
@@ -893,11 +941,25 @@ pub fn arch(k: &mut Kit, a: Vec3, b: Vec3, high: f32, thick: f32, deep: f32, see
             }
         }
     }
+    // lamps on iron arms in the opening, two on each leg
+    let c = (a + b) * 0.5;
+    for side in [0usize, 1] {
+        for j in [3 * M / 4 - 5, 3 * M / 4 + 5] {
+            let ring = |n: usize| if side == 0 { n } else { N - n };
+            let Some(i) = (2..N / 2).map(ring).find(|i| pts[*i][j].y > 5.4) else { continue };
+            let p = pts[i][j];
+            let to = (c - p).with_y(0.0);
+            let to = (along * along.dot(to)).normalize();
+            k.paint(Mat::Metal, IRON);
+            k.bar(p - to * 0.5, p + to * 0.55, 0.05, 0.05);
+            super::ranch::bulb(k, p + to * 0.52, 6.0);
+        }
+    }
 }
 
 /// Falling water along a line down the rock, `w` wide; where it is steep it is
 /// white. `g`: height of the ground.
-pub fn falls(k: &mut Kit, line: &[Vec2], w: &dyn Fn(f32) -> f32, g: &dyn Fn(f32, f32) -> f32) {
+pub fn falls(k: &mut Kit, line: &[Vec2], w: &dyn Fn(f32) -> f32, off: f32, g: &dyn Fn(f32, f32) -> f32) {
     k.solid = false;
     k.paint(FALLS, [0.5, 0.5, 0.5]);
     let n = line.len();
@@ -910,16 +972,27 @@ pub fn falls(k: &mut Kit, line: &[Vec2], w: &dyn Fn(f32) -> f32, g: &dyn Fn(f32,
         if i > 0 {
             s += line[i].distance(line[i - 1]);
         }
-        let d = (line[(i + 1).min(n - 1)] - line[i.saturating_sub(1)]).normalize_or_zero();
+        // (a high one bends slowly)
+        let far = if off > 0.0 { 9 } else { 1 };
+        let d = (line[(i + far).min(n - 1)] - line[i.saturating_sub(far)]).normalize_or_zero();
         let o = vec2(-d.y, d.x);
         let h = w(s / total) * 0.5;
         // level across, over the highest stone below it
         let up: Vec<f32> = (0..=M).map(|j| { let e = (j as f32 / M as f32 * 2.0 - 1.0) * h; let p = line[i] + o * e; g(p.x, p.y) }).collect();
         let most = up.iter().fold(f32::MIN, |a, b| a.max(*b));
         let mean = up.iter().sum::<f32>() / up.len() as f32;
+        // high falls hang clear of the wall (from afar it is drawn coarser)
+        let (a, b) = (line[i.saturating_sub(6)], line[(i + 6).min(n - 1)]);
+        let run = a.distance(b).max(0.1);
+        let out = vec2(g(a.x, a.y) - g(b.x, b.y), run).normalize() * off * smooth(0.0, 6.0, s) * smooth(0.0, 2.0, total - s);
         rows.push((0..=M).map(|j| {
             let u = j as f32 / M as f32 * 2.0 - 1.0;
             let p = line[i] + o * u * h;
+            if off > 0.0 {
+                let e = 1.0 - 0.6 * u * u;
+                let q = p + d * out.x * e;
+                return v3(q.x, up[j].max(mean) + out.y * e + 0.1, q.y);
+            }
             let y = up[j].max(mix(mean, most, 0.6)) + 0.16 * (1.0 - u * u) + 0.05;
             v3(p.x, if u.abs() > 0.9 { up[j] - 0.12 } else { y }, p.y)
         }).collect());
@@ -935,9 +1008,9 @@ pub fn falls(k: &mut Kit, line: &[Vec2], w: &dyn Fn(f32) -> f32, g: &dyn Fn(f32,
         let nr = if nr.y < 0.0 { -nr } else { nr };
         for j in 0..M {
             let q = [(i, j, s0), (i, j + 1, s0), (i + 1, j + 1, s1), (i + 1, j, s1)].map(|(a, b, t)| {
-                k.col = [t, (b as f32 / M as f32), 0.5];
+                k.col = [t, (b as f32 / M as f32), if off > 0.0 { 1.0 } else { 0.0 }];
                 let v = k.vert(rows[a][b], nr);
-                k.v.last_mut().unwrap().uv = vec2(b as f32 / M as f32 * w(0.5), way[a]);
+                k.v.last_mut().unwrap().uv = vec2(b as f32 / M as f32 * w(0.7), way[a]);
                 v
             });
             let (a, b, c) = (rows[i][j], rows[i][j + 1], rows[i + 1][j + 1]);
@@ -1003,14 +1076,4 @@ pub fn graves(k: &mut Kit, seed: i32) {
             k.block(v3(-0.30, -0.35, -0.06), v3(0.30, h, 0.06), 0.03);
         }
     });
-}
-
-/// A wall one can stand before: stones laid dry along the edge of made ground.
-pub fn bank(k: &mut Kit, l: f32, low: &dyn Fn(f32) -> f32) {
-    k.paint(Mat::Stone, [0.40, 0.40, 0.385]);
-    let n = (l / 2.5).ceil() as usize;
-    for i in 0..n {
-        let (a, b) = (l * i as f32 / n as f32, l * (i + 1) as f32 / n as f32);
-        k.block(v3(a, low(a).min(low(b)) - 0.4, -0.45), v3(b + 0.002, 0.10 + 0.02 * (i % 2) as f32, 0.45), 0.03);
-    }
 }

@@ -104,7 +104,9 @@ low |= (size < 120)[bits] & (bits > 0)
 parts, _ = label(low)
 sea = gaussian_filter((parts == parts[1024, 1024]).astype(np.float32), 1.5) > 0.5
 d = distance_transform_edt(sea) * 0.5
-fine = np.where(sea, -(1 - np.exp(-np.maximum(d - 0.5, 0) / 11.0)) * 16 - 0.12 * d.clip(0, 5) - 0.1, fine)
+# (the game knows only 4.5 m of water: what sinks deeper would fly on below it)
+BED = -4.3
+fine = np.where(sea, -(1 - np.exp(-np.maximum(d - 0.5, 0) / 6.0)) * 3.6 - 0.12 * d.clip(0, 5) - 0.1, fine)
 near = distance_transform_edt(~sea) * 0.5
 fine = np.where(~sea & (near < 1.5), np.maximum(fine, 0.10 * near + 0.02), fine)
 over[sea] = 0
@@ -128,6 +130,7 @@ def rocks(x, z, a, b, turn, high, seed):
 for i in ((30, -8, 38, 25, 0.35, 9.5, 1), (73, -24, 11, 6, 0.9, 2.2, 2), (-19, -26, 9, 6, 0.2, 1.7, 3), (-34, -14, 5, 3.4, 1.0, 1.0, 4), (80, 8, 6, 4, 0.4, 1.3, 5), (-112, 36, 13, 7, 0.5, 2.0, 6), (-128, 22, 6, 4, 0.1, 1.1, 7), (80, 53, 8, 7, 0.6, 3.6, 8)):
     fine = np.maximum(fine, rocks(*i))
 
+fine = np.maximum(fine, BED)
 nx, nz = grid(X1, Z1, 513, 0.5)
 i, j = (X1 + 512) * 2, (Z1 + 512) * 2
 write_hgt(f"{NAME}.hgt", fine[j:j + 513, i:i + 513], X1, Z1, 0.5, 0.02, 3)
@@ -193,33 +196,35 @@ def paint(h, cell, x, z, canopy):
     t = lambda v: np.clip(v, 0, 1)[..., None]
     mix = lambda p, q, v: p * (1 - t(v)) + q * t(v)
     steep = step(0.5, 1.5, slope)
-    rock = mix(col(94, 93, 90), col(124, 120, 112), 0.5 + 0.6 * a + 0.5 * beds)
-    rock = mix(rock, col(112, 96, 76), step(0.15, 0.9, b + 0.6 * bands) * 0.45)
+    rock = mix(col(86, 89, 88), col(114, 116, 112), 0.5 + 0.6 * a + 0.5 * beds)
+    # lichen, green and grey, and a little rust
+    rock = mix(rock, col(92, 98, 82), step(0.1, 0.8, b + 0.6 * bands) * 0.55)
+    rock = mix(rock, col(104, 94, 80), step(0.45, 0.95, bands - b) * 0.30)
     rock = mix(rock, col(50, 51, 52), step(0.0, 0.75, bands * 0.9 + 0.35 * lines + 0.35 * a - 0.15) * steep * 0.78)
     rock = mix(rock, col(46, 48, 47), w * steep * 0.8)
-    rock = mix(rock, col(148, 145, 135), step(0.35, 0.95, -lines * 0.6 + c * 0.6 - 0.3 * b) * 0.38 * (1 - w))
+    rock = mix(rock, col(136, 138, 133), step(0.35, 0.95, -lines * 0.6 + c * 0.6 - 0.3 * b) * 0.34 * (1 - w))
     # moss on ledges and where it is always damp
-    ledge = step(1.15, 0.45, slope + 0.5 * b + 0.35 * c)
-    moss = mix(col(66, 74, 46), col(90, 92, 60), 0.5 + b + 0.5 * c)
-    grass = mix(col(80, 88, 56), col(112, 106, 76), 0.45 + 0.8 * a + 0.5 * b)
-    heath = mix(col(98, 80, 62), col(82, 74, 56), 0.5 + c)
+    ledge = step(1.55, 0.75, slope + 0.5 * b + 0.35 * c)
+    moss = mix(col(62, 74, 46), col(84, 92, 58), 0.5 + b + 0.5 * c)
+    grass = mix(col(74, 88, 54), col(100, 104, 72), 0.45 + 0.8 * a + 0.5 * b)
+    heath = mix(col(88, 78, 70), col(70, 76, 56), 0.5 + c)
     green = mix(grass, moss, step(0.0, 0.6, b - 0.4 * c) * 0.7 + 0.3 * steep)
-    green = mix(green, heath, step(0.05, 0.55, 0.9 * fbm(x, z, 31, 6) + 0.4 * c) * 0.7)
+    green = mix(green, heath, step(0.05, 0.55, 0.9 * fbm(x, z, 31, 6) + 0.4 * c) * 0.55)
     green = mix(green, green * 0.86, 0.5 + lines * 0.5)
-    share = ledge * step(0.75, 0.28, rough + 0.12 * c)
-    share = np.maximum(share, step(0.4, 1.6, canopy) * step(2.2, 0.9, slope) * 0.85)
+    share = ledge * step(1.0, 0.45, rough + 0.12 * c)
+    share = np.maximum(share, step(0.4, 1.6, canopy) * step(2.4, 1.2, slope) * 0.95)
     share = np.maximum(share, w * step(2.6, 1.2, slope) * 0.6)
     # (salt keeps the rocks above the sea bare)
-    share *= step(1.2, 3.8, h + 1.6 * b + 0.8 * c)
+    share *= step(1.0, 2.6, h + 1.2 * b + 0.8 * c)
     out = mix(rock, green, share)
-    # leaves and earth below bushes
-    out = mix(out, col(84, 74, 50), step(1.5, 4.0, canopy) * 0.5)
+    # ferns, moss and old leaves below bushes
+    out = mix(out, col(70, 76, 46), step(1.5, 4.0, canopy) * 0.5)
     # weed, then barnacles, then black lichen along the sea
     q = h + 0.35 * c
-    out = mix(out, col(62, 62, 60), step(3.2, 1.2, q + 0.8 * b) * 0.72)
-    out = mix(out, col(128, 122, 106), step(0.75, 0.55, q) * 0.5)
-    out = mix(out, col(66, 56, 30), step(0.42, 0.22, q))
-    out = mix(out, col(40, 44, 38), step(-0.5, -4.0, h))
+    out = mix(out, col(36, 38, 36), step(3.0, 1.7, q + 0.8 * b) * 0.92)
+    out = mix(out, col(104, 104, 96), step(0.75, 0.55, q) * 0.4)
+    out = mix(out, col(46, 46, 33), step(0.50, 0.25, q))
+    out = mix(out, col(40, 44, 38), step(-0.5, -3.0, h))
     out *= 1 + 0.10 * c[..., None] + 0.05 * lines[..., None]
     print("  bare", float((share < 0.35).mean().round(2)))
     return out
