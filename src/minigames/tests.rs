@@ -12,6 +12,8 @@ struct Session {
     goals: u32,
     events: u32,
     cost: f64,
+    /// the most that one frame asked of the map
+    work: u64,
 }
 
 impl Session {
@@ -50,7 +52,7 @@ impl Session {
         d.class = 5;
         place_on_pad(&mut d, terr);
         games.place(&mut d, &mp, terr, true);
-        Session { mp, games, crew: Default::default(), land, d, goals: 0, events: 0, cost: 0.0 }
+        Session { mp, games, crew: Default::default(), land, d, goals: 0, events: 0, cost: 0.0, work: 0 }
     }
 
     fn step(&mut self, dt: f32) {
@@ -63,6 +65,7 @@ impl Session {
         }
         let (_, terr, lm, st, obs) = &self.land;
         let sc = Scene { gates: &[], terr, landmarks: lm, structs: st, obstacles: obs };
+        places::work::take();
         let t0 = std::time::Instant::now();
         let play = self.games.play(&self.mp, &self.d);
         assert!(play.is_some());
@@ -70,6 +73,7 @@ impl Session {
         self.games.heard(&self.crew.out);
         self.games.step(Some(&mut self.mp), &mut self.d, 1, false, dt, 0.0);
         self.cost += t0.elapsed().as_secs_f64();
+        self.work = self.work.max(places::work::take());
         self.mp.send_state(&self.d, 0, F_MENU | F_ON_PAD, [0.0; 3]);
     }
 
@@ -115,7 +119,8 @@ fn bots_play_every_game() {
                     println!("T   {} side {} {} / {}", s.mp.name_of(t.id), t.side, t.score, t.best);
                 }
             }
-            println!("T {:<13} {}: {sum:>5} points, {:>3} events, {} goals, {crashes} crashes, {lost} lost, still {stuck:.0} s, {:.0} us a frame", a.name, LEVELS[level as usize], s.events, s.goals, s.cost / (secs as f64 * 60.0) * 1e6);
+            println!("T {:<13} {}: {sum:>5} points, {:>3} events, {} goals, {crashes} crashes, {lost} lost, still {stuck:.0} s, {:.0} us a frame, work at most {}", a.name, LEVELS[level as usize], s.events, s.goals, s.cost / (secs as f64 * 60.0) * 1e6, s.work);
+            assert!(s.work < 300_000, "{}: {}", a.name, s.work);
             assert_eq!((s.crew.bots.len(), lost), (6, 0));
             goals += s.goals;
             if a.game == BALL {

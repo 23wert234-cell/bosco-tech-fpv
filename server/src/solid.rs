@@ -57,6 +57,12 @@ fn across(d: V3) -> (V3, V3) {
     (side, [d[1] * side[2] - d[2] * side[1], d[2] * side[0] - d[0] * side[2], d[0] * side[1] - d[1] * side[0]])
 }
 
+#[cfg(test)]
+thread_local! {
+    /// boxes, trees and columns looked at, for tests that count the work
+    pub static LOOKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 struct Block {
     lo: V3,
     hi: V3,
@@ -362,6 +368,8 @@ impl Columns {
         let (mut t, mut run) = (0.0f32, 0.0f32);
         // (a line crosses two columns a metre at most)
         for _ in 0..(2.0 * len) as usize + 4 {
+            #[cfg(test)]
+            LOOKED.with(|l| l.set(l.get() + 1));
             let to = tx.min(tz).min(len);
             let col = self.at(x as i32, z as i32);
             let mut inside = 0.0f32;
@@ -475,6 +483,11 @@ impl Solid {
 
     /// Calls `f` with every box and tree near a line until one says true.
     fn each(&self, a: V3, d: V3, len: f32, mut f: impl FnMut(usize) -> bool) -> bool {
+        #[cfg(test)]
+        let mut f = |i| {
+            LOOKED.with(|l| l.set(l.get() + 1));
+            f(i)
+        };
         if self.huge.iter().any(|&i| f(i as usize)) {
             return true;
         }

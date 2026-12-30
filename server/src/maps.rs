@@ -11,7 +11,7 @@ pub fn data(map: &str) -> Option<&'static [u8]> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{solid::Solid, votes::MAPS};
+    use super::super::{solid::{Solid, LOOKED}, votes::MAPS};
 
     #[test]
     fn every_map_can_be_read_and_none_is_large() {
@@ -33,6 +33,44 @@ mod tests {
         }
         assert!(sum < 9 << 20, "{sum} bytes");
         assert!(super::data("Nowhere").is_none());
+    }
+
+    /// What the server asks about the longest shot of a gun, in the worst case
+    /// (`shot_fault`): every place of late behind a wall, no part of the
+    /// victim in sight. Counted, not timed.
+    #[test]
+    fn a_shot_is_quickly_judged() {
+        let mut r = 7u64;
+        let mut rnd = move || {
+            r ^= r << 13;
+            r ^= r >> 7;
+            r ^= r << 17;
+            (r >> 40) as f32 / 16_777_216.0 - 0.5
+        };
+        for m in MAPS {
+            let Some(d) = super::data(m) else { continue };
+            let s = Solid::read(d).unwrap();
+            let (mut most, mut sum, mut slow) = (0, 0, 0.0f64);
+            const N: u64 = 2_000;
+            for _ in 0..N {
+                let mut at = |r: f32, h: f32| [s.pad[0] + rnd() * r, s.pad[1] + (rnd() + 0.45) * h, s.pad[2] + rnd() * r];
+                let (a, o) = (at(420.0, 40.0), at(420.0, 40.0));
+                let l = super::super::solid::dist(a, o).max(1.0);
+                let b = [0, 1, 2].map(|i| a[i] + (o[i] - a[i]) / l * 250.0);
+                let before = [0, 1, 2].map(|i| a[i] + (o[i] - a[i]) / l * 9.0);
+                LOOKED.with(|l| l.set(0));
+                let t = std::time::Instant::now();
+                s.is_inside(a);
+                // a quarter of a second of poses, and ten looks at the victim
+                (0..8).for_each(|_| _ = s.is_through(before, a, 6.0));
+                (0..10).for_each(|_| _ = s.stops_shot(a, b));
+                slow = slow.max(t.elapsed().as_secs_f64() * 1e6);
+                let n = LOOKED.with(|l| l.get());
+                (most, sum) = (most.max(n), sum + n);
+            }
+            println!("T {m}: {} looked at, at most {most}, {slow:.0} us", sum / N);
+            assert!(most < 20_000, "{m}: {most}");
+        }
     }
 
     /// Whatever a client or a damaged file says, there is an answer.

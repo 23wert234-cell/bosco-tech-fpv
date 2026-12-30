@@ -19,6 +19,12 @@ noise, and every building, arch and tomb is made in code.
   tunnel or a canyon, squares of 32 m become solid rock, meshed at load time.
 - Drones and planes collide with the same triangles that are drawn, so what
   looks open is open. `cargo test places::` flies every gate, opening and pad.
+- Collisions, shots and bots look the triangles up in boxes of 4 x 8 x 4 m
+  (`Tris` in `src/places.rs`). A scanned thing can put thousands into one box;
+  every 16 and every 256 neighbours have the space they take up beside them, so
+  most are left out without a look. The tests `leaving_out_changes_no_answer`
+  and `no_frame_asks_too_much_of_a_map` (`BT_WORLDS=<world>` for one map) hold
+  a new map to that: they count the work, so a slow computer passes too.
 - In Kamikaze the targets stand on open ground, from a fixed list. A blast
   destroys targets, trees, gates, furniture and vehicles. Rock, ground,
   buildings and the viaduct stay whole and only keep a scorch mark.

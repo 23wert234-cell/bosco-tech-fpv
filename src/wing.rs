@@ -604,30 +604,40 @@ impl Scene<'_> {
             .collect();
         let round: Vec<&Obstacle> = self.obstacles.iter().filter(|o| !o.broken() && near(o.p, o.r)).collect();
         let bars: Vec<(Vec3, Vec3)> = self.gates.iter().filter(|g| near(g.c, 4.0)).flat_map(|g| g.bars(self.terr)).collect();
-        let free = |from: Vec3, dir: Vec3| {
+        let steps: Vec<f32> = std::iter::successors(Some(0.3f32), |s| Some(s + 0.4)).take_while(|s| *s < LOOK).collect();
+        // `middle`: only the point in the middle, which is quickly known
+        let blocked = |from: Vec3, dir: Vec3, s: f32, middle: bool| {
             let tip = Vec3::new(-dir.z, 0.0, dir.x).normalize_or_zero() * w;
-            let mut s = 0.3;
-            while s < LOOK {
-                let p = from + dir * s;
-                let gap = Vec3::Y * (s * 0.05).clamp(0.1, 1.0);
-                let under = |q: Vec3| if solid::active() { solid::is_solid(q) || solid::is_solid(q - gap) } else { q.y < self.terr.height(q.x, q.z) + gap.y };
-                if [p, p + tip, p - tip].into_iter().any(under)
-                    || boxes.iter().any(|b| (p - b.0).abs().cmple(b.1).all())
-                    || round.iter().any(|o| p.y < o.top() + 0.4 && (p.x - o.p.x).hypot(p.z - o.p.z) < o.r * 1.1 + w)
-                    || bars.iter().any(|b| closest_on_segment(p, b.0, b.1).distance_squared(p) < w * w)
-                {
-                    break;
-                }
-                s += 0.4;
-            }
-            s.min(LOOK)
+            let p = from + dir * s;
+            let gap = Vec3::Y * (s * 0.05).clamp(0.1, 1.0);
+            let under = |q: Vec3| if solid::active() { solid::is_solid(q) || !middle && solid::is_solid(q - gap) } else { q.y < self.terr.height(q.x, q.z) + gap.y };
+            boxes.iter().any(|b| (p - b.0).abs().cmple(b.1).all())
+                || round.iter().any(|o| p.y < o.top() + 0.4 && (p.x - o.p.x).hypot(p.z - o.p.z) < o.r * 1.1 + w)
+                || bars.iter().any(|b| closest_on_segment(p, b.0, b.1).distance_squared(p) < w * w)
+                || [p, p + tip, p - tip].into_iter().take(if middle { 1 } else { 3 }).any(under)
         };
         let mut best: Option<(f32, Vec3, f32, f32)> = None;
+        let mut wall = 0usize;
         for (from, yaw, climb, cost) in tries {
             if best.is_some_and(|b| b.0 >= LOOK - cost) {
                 continue;
             }
-            let score = free(from, heading(yaw, climb)) - cost;
+            let dir = heading(yaw, climb);
+            // blocked anywhere in here it isn't better than the best so far.
+            // Mostly it is the wall that stopped the one before, or one that is
+            // found sooner in long strides
+            let must = best.map_or(0, |b| steps.partition_point(|s| s - cost <= b.0));
+            let here = |i: &usize| blocked(from, dir, steps[*i], false);
+            let mid = |i: &usize| blocked(from, dir, steps[*i], true);
+            let strides = || (0..8).flat_map(|k| (7 - k..must).step_by(8));
+            let mut around = [0, 1, -1, 2, -2].into_iter().filter_map(|k| wall.checked_add_signed(k)).filter(|i| *i < must);
+            if let Some(i) = around.find(here).or_else(|| strides().find(mid)).or_else(|| strides().find(here)) {
+                wall = i;
+                continue;
+            }
+            let first = (must..steps.len()).find(here);
+            wall = first.unwrap_or(wall);
+            let score = first.map_or(LOOK, |i| steps[i]) - cost;
             if best.is_none_or(|b| score > b.0) {
                 best = Some((score, from, yaw, climb));
             }
