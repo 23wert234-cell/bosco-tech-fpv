@@ -545,14 +545,14 @@ fn built_well() {
     assert!(f.is_empty(), "{} faults:\n{}", f.len(), f.join("\n"));
 }
 
-/// Clouds and spray are only drawn on ground, rock, water that falls and plants
+/// Clouds and spray are only drawn on ground, rock, boulders, water that falls and plants
 /// (`high` in look.rs): what is built has to stand below the clouds
 /// (light/mist.glsl) and away from the high falls.
 #[test]
 fn what_is_built_is_below_the_clouds() {
     let (_, s) = make();
     let k = &s.kit;
-    for t in k.t.iter().filter(|t| !matches!(t.mat, M::Rock | M::Brick | M::Plants)) {
+    for t in k.t.iter().filter(|t| !matches!(t.mat, M::Rock | M::Brick | M::Plants | M::Props)) {
         let p = k.v[t.i[0] as usize].position;
         let foot = [(-113.0, -303.0, 26.0), (137.0, -325.0, 15.0), (334.0, -265.0, 14.0), (223.0, 74.0, 14.0)].iter().any(|f| vec2(p.x - f.0, p.z - f.1).length() < 2.0 * f.2);
         // (from 45 m on there are a few wisps; the spire of the church and the poles above it have none)

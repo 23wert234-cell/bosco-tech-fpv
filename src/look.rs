@@ -1363,7 +1363,7 @@ impl Mats {
             // (what the shared light knows of dirt on the ground is not for snow)
             let set = if style.snow && set.contains("GROUND") && !set.contains("WEAR 0.0") { set.split(';').filter(|s| !s.starts_with("WEAR")).collect::<Vec<_>>().join(";") } else { set.to_string() };
             // (what is built stands below the clouds and away from the spray)
-            let high = style.misty && ["GROUND", "CRAGGY", "FALLS", "PLANTS"].iter().any(|k| set.contains(k));
+            let high = style.misty && ["GROUND", "CRAGGY", "PROPS", "FALLS", "PLANTS"].iter().any(|k| set.contains(k));
             let clouds = |s: String| if high { clouds(s) } else { s };
             let set = clouds(shader(&format!("{}{}{}{}{}{set}", if high { "MISTY;" } else { "" }, if lit { "LIT;" } else { "" }, if style.snow { "SNOWS;" } else if style.lamps { "LAMPS;" } else { "" }, if style.noon { if style.dry { "NOON;SCRUB;" } else { "NOON;" } } else { "" }, match want { Quality::Low => "LOW;", Quality::Plain => "", Quality::Rich => "RICH;", Quality::Best => "RICH;SOFT;" })));
             let (kind, vertex, fragment) = if set.contains("PLANTS") { (crate::light::Kind::LookLeaf, &plants, &*leaf) } else { (crate::light::Kind::Look, &vs, &*set) };
